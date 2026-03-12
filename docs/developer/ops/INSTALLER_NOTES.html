@@ -1,0 +1,152 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>BSAFE Installer and Deployment Notes</title>
+  <link rel="stylesheet" href="../style.css">
+</head>
+<body>
+  <header class="doc-header">
+    <a href="../README.html" class="doc-logo-wrap">
+      <span class="doc-logo-svg" aria-hidden="true"><svg viewBox="0 0 32 32" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M16 2L4 8v8c0 6.5 5.2 12.3 12 14 6.8-1.7 12-7.5 12-14V8L16 2z" fill="#1d2a40" stroke="#7db5ff" stroke-width="1.5"/><text x="16" y="20" text-anchor="middle" fill="#7db5ff" font-family="Segoe UI,Arial,sans-serif" font-size="12" font-weight="700">B</text></svg></span>
+      BSAFE
+    </a>
+    <span class="doc-title">Documentation</span>
+    <nav class="doc-nav"><a href="../README.html">Docs index</a></nav>
+  </header>
+  <div class="container">
+    <div class="card">
+      <div class="crumbs"><a href="../README.html">Docs index</a> / Operations</div>
+      <h1>BSAFE Installer and Deployment Notes</h1>
+
+      <h2>1. Installer privilege and scope</h2>
+      <ul>
+        <li>Installer is per-machine and must run elevated (administrator).</li>
+        <li>Service install and registry writes are machine-scoped.</li>
+      </ul>
+
+      <h2>2. Installer UI: Upgrade, Remove</h2>
+      <p>When you run the MSI interactively (without <code>/qn</code>):</p>
+      <ul>
+        <li><strong>Fresh install (BSAFE not installed)</strong> – Welcome leads directly to Manager join options, then license, then install. No choice screen.</li>
+        <li><strong>Already installed</strong> – Welcome leads to a choice screen with two options: <strong>Upgrade (install newer version)</strong> and <strong>Remove (uninstall)</strong>. Upgrade is greyed out when the installed version matches the package version.</li>
+      </ul>
+      <p>Detection uses registry:</p>
+      <ul>
+        <li><code>HKLM\Software\BSAFE</code> <code>Installed</code> – presence indicates an existing install (used to show the Upgrade/Remove choice screen; when absent, Welcome goes directly to Manager join for fresh install).</li>
+        <li><code>HKLM\Software\BSAFE\Config</code> <code>InstalledVersion</code> – used to grey out Upgrade when the version matches the MSI.</li>
+      </ul>
+      <p>After choosing Upgrade, the wizard continues with license and install. Choosing Remove goes to the ready-to-uninstall confirmation and then performs the uninstall.</p>
+
+      <h3>UI flow and cost calculation</h3>
+      <p>The installer skips the directory selection screen (InstallDirDlg). Flow: Welcome &rarr; ManagerJoinDlg or BsafeChoiceDlg &rarr; License &rarr; VerifyReadyDlg (Ready to Install). The "Computing space requirements" step runs when transitioning from License to VerifyReadyDlg (CostInitialize, FileCost, CostFinalize in the UI sequence).</p>
+      <p><strong>If cost calculation feels slow:</strong> The MSI sets <code>MSIFASTINSTALL=3</code> (skip restore point + only file costing) to speed this up. Override via command line: <code>msiexec /i BSAFE_Installer.msi MSIFASTINSTALL=0</code> to restore full costing. Large packages (thousands of files/components) can hit MSI limits; BSAFE has a small footprint (~20 components). Slow disks, antivirus, or network drives can also delay costing.</p>
+
+      <h2>3. Installed components</h2>
+      <table>
+        <thead><tr><th>Binary</th><th>Purpose</th></tr></thead>
+        <tbody>
+          <tr><td><code>BSAFE.exe</code></td><td>CLI agent (backup, restore, verify, all repo operations)</td></tr>
+          <tr><td><code>BSAFE_Service.exe</code></td><td>Windows service (scheduling, IPC, updates)</td></tr>
+          <tr><td><code>BSAFE_GUI_WPF.exe</code></td><td>WPF desktop configurator (GUI, no Windows App Runtime required)</td></tr>
+        </tbody>
+      </table>
+      <p>All installed to <code>C:\Program Files\BSAFE\</code>. The install folder is appended to the system PATH so <code>BSAFE.exe</code> is globally accessible from any terminal.</p>
+      <p>Windows service: <code>BSAFEService</code> (auto-start, LocalSystem).</p>
+
+      <h2>4. Initial configuration defaults</h2>
+      <p>Written to <code>HKLM\Software\BSAFE\Config\</code>:</p>
+      <table>
+        <thead><tr><th>Key</th><th>Default</th></tr></thead>
+        <tbody>
+          <tr><td><code>InstalledVersion</code></td><td><code>1.0.0.0</code></td></tr>
+          <tr><td><code>UpdateChannel</code></td><td><code>stable</code></td></tr>
+          <tr><td><code>ConfigSchemaVersion</code></td><td><code>1</code></td></tr>
+          <tr><td><code>SigningPolicy</code></td><td><code>sha256-required</code></td></tr>
+          <tr><td><code>LocalIpcTrustMode</code></td><td><code>enforced</code> (upgrade-safe: not overwritten if already set)</td></tr>
+          <tr><td><code>ServiceFailureActionsEnabled</code></td><td><code>1</code></td></tr>
+          <tr><td><code>ServiceFailureRestartDelaySec</code></td><td><code>60</code></td></tr>
+        </tbody>
+      </table>
+
+      <h2>5. Environment variables</h2>
+      <table>
+        <thead><tr><th>Variable</th><th>Value</th></tr></thead>
+        <tbody>
+          <tr><td><code>BSAFE_BRAND_DOMAIN</code></td><td><code>bsafesoft.com</code></td></tr>
+          <tr><td><code>BSAFE_PORTAL_URL</code></td><td><code>https://www.bsafesoft.com</code></td></tr>
+          <tr><td><code>BSAFE_LICENSE_SERVER_URL</code></td><td><code>https://www.bsafesoft.com</code></td></tr>
+          <tr><td><code>BSAFE_INSTALL_DIR</code></td><td>Install folder (e.g. <code>C:\Program Files\BSAFE\</code>). Use <code>%BSAFE_INSTALL_DIR%BSAFE.exe</code> if PATH is not yet updated.</td></tr>
+          <tr><td><code>Path</code></td><td>Install folder is appended to system PATH so <code>BSAFE.exe</code> can be run from any terminal. Open a new terminal after install for PATH changes to take effect.</td></tr>
+        </tbody>
+      </table>
+
+      <h2>6. Upgrade behavior</h2>
+      <ul>
+        <li><code>LocalIpcTrustMode</code> is upgrade-safe. Existing value is preserved if already set.</li>
+        <li>Updater state and logs live under <code>%ProgramData%\BSAFE\Updater</code>.</li>
+      </ul>
+
+      <h2>7. Build notes</h2>
+      <ul>
+        <li>WiX project packages binaries from <code>x64\&lt;Configuration&gt;\</code>.</li>
+        <li>Ensure <code>BSAFE.exe</code> and <code>BSAFE_Service.exe</code> exist before MSI build.</li>
+        <li>Ensure <code>BSAFE_GUI_WPF</code> publish output exists at: <code>BSAFE_GUI_WPF\bin\x64\Release\net8.0-windows\win-x64\</code> (including <code>BSAFE_GUI_WPF.exe</code>).</li>
+      </ul>
+
+      <h3>MSI install arguments</h3>
+      <p>Silent install and optional pre-configuration:</p>
+      <pre>msiexec /i BSAFE_Installer.msi /qn</pre>
+      <p>With license server URL and Manager join key:</p>
+      <pre>msiexec /i BSAFE_Installer.msi /qn LICENSE_SERVER_URL="https://api.example.com" MANAGER_JOIN_KEY="your-join-key"</pre>
+      <p>Optional: <code>MANAGER_SERVER_URL</code> overrides the Manager URL when different from the license server. <code>NOSTART=1</code> skips launching the app after install.</p>
+      <h4>Interactive (GUI) install</h4>
+      <p>When run without <code>/qn</code>, the installer shows a wizard. On fresh install, Welcome leads to "Select a Management Option" (Manager join); on upgrade/remove, to the choice screen. The install directory is fixed to <code>C:\Program Files\BSAFE\</code> (no directory picker).</p>
+      <ul>
+        <li><strong>Yes, join a Manager</strong> – Enter the Manager URL and connection key. These are written to <code>HKLM\Software\BSAFE\Config</code> on first install.</li>
+        <li><strong>No, install standalone</strong> – Skips Manager configuration. The agent can be joined later from the Configurator.</li>
+      </ul>
+      <table>
+        <thead><tr><th>Argument</th><th>Description</th></tr></thead>
+        <tbody>
+          <tr><td><code>/qn</code></td><td>Silent install (no UI)</td></tr>
+          <tr><td><code>LICENSE_SERVER_URL</code></td><td>License server URL (env + registry). Default: https://www.bsafesoft.com</td></tr>
+          <tr><td><code>MANAGER_SERVER_URL</code></td><td>Manager URL (registry). Defaults to LICENSE_SERVER_URL when not set</td></tr>
+          <tr><td><code>MANAGER_JOIN_KEY</code></td><td>Manager connection/join key (registry)</td></tr>
+          <tr><td><code>NOSTART=1</code></td><td>Do not launch the Configurator app after install</td></tr>
+        </tbody>
+      </table>
+
+      <h3>MSI build command</h3>
+      <pre>dotnet build "BSAFE_Installer/BSAFE_Installer.wixproj" -c Release -p:Platform=x64</pre>
+
+      <h3>Recovery/PE build</h3>
+      <pre>msbuild BSAFE.sln /t:BSAFE /p:Configuration=Recovery /p:Platform=x64</pre>
+      <p>Produces <code>BSAFE_Recovery.exe</code> for WinPE rescue disks.</p>
+
+      <h2>8. Prerequisites (BSAFE Configurator GUI)</h2>
+      <p>The Configurator (<code>BSAFE_GUI_WPF.exe</code>) is a WPF app and requires .NET 8 Desktop Runtime. Windows 10/11 often include it; on Windows Server 2016 or older systems, install it separately. No Windows App Runtime is needed.</p>
+      <p><strong>Download .NET 8 Desktop Runtime:</strong> <a href="https://dotnet.microsoft.com/en-us/download/dotnet/8.0" target="_blank" rel="noopener noreferrer">Microsoft .NET 8 download page</a> (choose Desktop Runtime, x64 for typical installs).</p>
+      <p>The CLI (<code>BSAFE.exe</code>) and service have no extra prerequisites.</p>
+
+      <h2>9. Optional ProjFS feature</h2>
+      <p>Required only for the <code>mount</code> command when using a drive letter (browse in File Explorer). ProjFS is available on Windows 10 1809+.</p>
+      <p><strong>If ProjFS is not available</strong> (older Windows, or feature disabled):</p>
+      <ul>
+        <li>The <code>mount</code> command automatically falls back to an interactive CLI shell (ls, cd, get, etc.).</li>
+        <li>The Configurator recovery flow uses <code>browse</code> and <code>get</code> directly, so it never needs ProjFS.</li>
+      </ul>
+      <p>To enable ProjFS for drive-letter mounting (optional):</p>
+      <pre>Enable-WindowsOptionalFeature -Online -FeatureName Client-ProjFS -NoRestart</pre>
+
+      <h2>Related</h2>
+      <ul>
+        <li><a href="../protocol/ARCHITECTURE_BASELINE.html">Architecture</a> - how CLI, service, and GUI connect</li>
+        <li><a href="RUNTIME_SMOKE_CHECKLIST.html">Runtime smoke checklist</a></li>
+      </ul>
+    </div>
+  </div>
+  <footer class="doc-footer"><a href="https://www.bsafesoft.com">BSAFE Software</a> &nbsp;&ndash;&nbsp; &#169; 2026 bsafesoft.com. &nbsp;&ndash;&nbsp; All rights reserved.</footer>
+</body>
+</html>

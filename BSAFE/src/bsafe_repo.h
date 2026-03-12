@@ -1,0 +1,185 @@
+#pragma once
+#include "bsafe_format.h"
+#include "bsafe_crypto.h"
+
+#include <array>
+#include <unordered_map>
+
+// Encryption at rest: repo.encrypted holds version + 16-byte salt. Key is derived via PBKDF2 from password + salt.
+constexpr size_t kRepoEncryptionSaltBytes = 16;
+bool IsRepoEncrypted(const fs::path& repoRoot);
+
+// Best-effort detection: return true if the index indicates encrypted chunk payloads exist in this repo
+// (storedLength > length in index v2 records). This is useful to detect inconsistent repos where the
+// repo.encrypted marker is missing but encrypted data exists.
+bool RepoHasEncryptedChunksBestEffort(const fs::path& repoRoot);
+
+// repo.encrypted marker format (v2):
+// - 1 byte version
+// - 16 bytes salt (public)
+// - 4 bytes PBKDF2 iterations (uint32 little-endian)
+struct RepoEncryptionParams {
+  std::array<uint8_t, kRepoEncryptionSaltBytes> salt{};
+  uint32_t iterations = 0;
+};
+
+// Read v2 marker. Returns false if missing/invalid/unsupported.
+bool ReadRepoEncryptionParams(const fs::path& repoRoot, RepoEncryptionParams& out);
+void CreateRepoEncrypted(const fs::path& repoRoot, const RepoEncryptionParams& p);
+
+// Get password from --password spec: "env:VARNAME", "file:path", or "stdin". Returns empty string on parse error or if source empty.
+std::string GetPasswordFromSource(const std::string& passwordSource);
+
+enum class PasswordSourceKind {
+  Empty = 0,
+  Env,
+  File,
+  Stdin,
+  Literal,
+};
+
+// Classify the --password source string (does not read the password).
+PasswordSourceKind ClassifyPasswordSource(const std::string& passwordSource);
+inline bool PasswordSourceIsLiteral(const std::string& passwordSource) {
+  return ClassifyPasswordSource(passwordSource) == PasswordSourceKind::Literal;
+}
+
+// Default PBKDF2 iterations for new encrypted repos (stored in repo.encrypted).
+constexpr uint32_t kRepoEncryptionPBKDF2IterationsDefault = 600000;
+
+// RAII: zeros key in destructor. Use with LoadDecryptionKeyIfNeeded or DeriveKeyFromPassword.
+struct DecryptionKeyGuard {
+  std::array<uint8_t, 32> key{};
+  bool loaded = false;
+  ~DecryptionKeyGuard() { if (loaded) SecureZeroMemory(key.data(), key.size()); }
+};
+
+// Load decryption key if repo is encrypted. Returns true if key loaded (use keyGuard.key.data()), false if repo not encrypted. Throws if encrypted but password missing or salt invalid.
+bool LoadDecryptionKeyIfNeeded(const fs::path& repoRoot, const std::string& passwordSource, DecryptionKeyGuard& keyGuard);
+
+
+// Derive key from password and salt; clear password after. For backup when creating new encrypted repo. Throws if password empty.
+void DeriveKeyFromPassword(const std::string& passwordSource, const uint8_t* salt, size_t saltLen, uint32_t iterations, DecryptionKeyGuard& keyGuard);
+
+class RepoLock {
+public:
+  explicit RepoLock(const fs::path& repoRoot);
+  ~RepoLock();
+
+  RepoLock(const RepoLock&) = delete;
+  RepoLock& operator=(const RepoLock&) = delete;
+
+private:
+  fs::path lockPath_;
+  UniqueHandle h_;
+};
+
+class AtomicManifest {
+public:
+  AtomicManifest(const fs::path& finalPath, const fs::path& tempDir, bool resume, bool keepOnFailure);
+  ~AtomicManifest();
+
+  AtomicManifest(const AtomicManifest&) = delete;
+  AtomicManifest& operator=(const AtomicManifest&) = delete;
+
+  void write_line(const std::string& line);
+  void flush();
+  void commit();
+  fs::path tmp_path() const { return tmpPath_; }
+
+
+private:
+  fs::path finalPath_;
+  fs::path tmpPath_;
+  UniqueHandle h_;
+  bool committed_ = false;
+  bool keepOnFailure_ = false;
+};
+
+bool WriteLatestPointerAtomic(const fs::path& repoRoot, const fs::path& manifestFileName);
+bool ReadLatestPointer(const fs::path& repoRoot, fs::path& outManifestPath);
+
+// Resolve manifest path from repo and one of: --manifest path, --at prefix, --latest. Throws if none specified or not found.
+fs::path ResolveManifestPath(const fs::path& repoRoot, const std::wstring& manifestPathArg, const std::string& atArg, bool useLatest);
+
+// Write a small text file atomically: write temp then MoveFileEx(REPLACE_EXISTING|WRITE_THROUGH).
+// Returns false on failure (no throw).
+bool WriteTextFileAtomic(const fs::path& finalPath, const std::string& text);
+
+// Read-only index
+class IndexReader {
+public:
+  explicit IndexReader(const fs::path& repoRoot);
+  bool TryGet(const std::array<uint8_t,32>& sha, ChunkLoc& out) const;
+
+private:
+  struct ShaKey {
+    std::array<uint8_t, 32> b{};
+    bool operator==(const ShaKey& o) const noexcept { return b == o.b; }
+  };
+  struct ShaKeyHash {
+    size_t operator()(const ShaKey& k) const noexcept;
+  };
+  std::unordered_map<ShaKey, ChunkLoc, ShaKeyHash> map_;
+};
+
+// Writer store (packs + index)
+class PackStore {
+public:
+  // If encryptionKey is non-null, chunk payloads are encrypted (AES-256-GCM) before writing to pack.
+  PackStore(fs::path repoRoot, uint64_t packMaxBytes, bool useCompression = true,
+            const std::array<uint8_t, 32>* encryptionKey = nullptr);
+  ~PackStore();
+
+  // Flush pack/index, finalize current pack, write index checksum, and close handles.
+  // Call before committing the manifest so readers see a consistent index when they see the new manifest.
+  void Finalize();
+
+  ChunkLoc Put(const std::array<uint8_t,32>& sha, const uint8_t* data, uint32_t len, bool* storedNew);
+
+private:
+  fs::path repoRoot_;
+  fs::path packsDir_;
+  fs::path manifestsDir_;
+  fs::path indexPath_;
+
+  uint64_t packMaxBytes_;
+  bool useCompression_ = true;
+  const std::array<uint8_t, 32>* encryptionKey_ = nullptr;  // null = no encryption
+  bool indexV2_ = false;  // true if we wrote v2 header (new repo)
+  UniqueHandle hIndex_;
+  UniqueHandle hPack_;
+
+  uint32_t currentPackId_ = 1;
+  uint64_t currentPackPayloadBytes_ = 0;
+  Sha256Stream packHash_;
+  uint64_t indexRecordsWritten_ = 0;
+
+  // Periodic flush: flush pack+index every flushIntervalBytes_ instead of every Put().
+  // On crash, at most flushIntervalBytes_ of pack data may be lost; index truncation
+  // handles the mismatch on resume (CRC validation drops unmatched records).
+  static constexpr uint64_t flushIntervalBytes_ = 64ull * 1024ull * 1024ull;  // 64 MiB
+  uint64_t bytesSinceFlush_ = 0;
+
+
+  struct ShaKey {
+    std::array<uint8_t, 32> b{};
+    bool operator==(const ShaKey& o) const noexcept { return b == o.b; }
+  };
+  struct ShaKeyHash {
+    size_t operator()(const ShaKey& k) const noexcept;
+  };
+
+  std::unordered_map<ShaKey, ChunkLoc, ShaKeyHash> map_;
+
+  void open_or_create();
+  void load_index();
+  void open_current_pack();
+  void rotate_pack_if_needed(uint32_t nextWriteLen);
+};
+
+
+bool WriteIndexChecksumAtomic(const fs::path& repoRoot, uint64_t indexBytes, uint64_t records, const std::array<uint8_t,32>& sha);
+bool ReadIndexChecksum(const fs::path& repoRoot, IndexChecksum& out);
+
+bool ReadPackTrailer(const fs::path& packPath, PackTrailer& out);

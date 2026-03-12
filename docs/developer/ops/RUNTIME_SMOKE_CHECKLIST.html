@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>BSAFE Runtime Smoke Checklist</title>
+  <link rel="stylesheet" href="../style.css">
+</head>
+<body>
+  <header class="doc-header">
+    <a href="../README.html" class="doc-logo-wrap">
+      <span class="doc-logo-svg" aria-hidden="true"><svg viewBox="0 0 32 32" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M16 2L4 8v8c0 6.5 5.2 12.3 12 14 6.8-1.7 12-7.5 12-14V8L16 2z" fill="#1d2a40" stroke="#7db5ff" stroke-width="1.5"/><text x="16" y="20" text-anchor="middle" fill="#7db5ff" font-family="Segoe UI,Arial,sans-serif" font-size="12" font-weight="700">B</text></svg></span>
+      BSAFE
+    </a>
+    <span class="doc-title">Documentation</span>
+    <nav class="doc-nav"><a href="../README.html">Docs index</a></nav>
+  </header>
+  <div class="container">
+    <div class="card">
+      <div class="crumbs"><a href="../README.html">Docs index</a> / Operations</div>
+      <h1>BSAFE Runtime Smoke Checklist</h1>
+      <p>Use this checklist for quick post-change validation of manager, service, and licensing flows.</p>
+
+      <h2>1. Licensing Server</h2>
+      <ul>
+        <li>Start server: PHP via your web server (e.g. Apache, nginx) pointing to <code>licensing-php</code>.</li>
+        <li>Health: <code>GET /api/health</code> or <code>GET /api/healthz</code> returns <code>status: ok</code>.</li>
+        <li>Store locale: <code>GET /api/store/locale</code> returns <code>currency</code>, <code>country</code>, <code>source</code>, <code>rates</code>.</li>
+        <li>Activation flow:
+          <ul>
+            <li><code>POST /api/licenses/activate</code> for first machine succeeds.</li>
+            <li>Second distinct machine on seat-limit=1 returns <code>409 Seat limit reached</code>.</li>
+            <li>Re-activate the first machine still succeeds.</li>
+          </ul>
+        </li>
+        <li>Refresh flow:
+          <ul>
+            <li><code>POST /api/licenses/refresh</code> for activated machine succeeds.</li>
+            <li>Verify friendly <code>machineName</code> is preserved in activation data.</li>
+          </ul>
+        </li>
+      </ul>
+
+      <h2>2. Manager</h2>
+      <ul>
+        <li>Start manager and open dashboard.</li>
+        <li>Confirm auto-refresh shows "Refreshing..." then "Updated ...".</li>
+        <li>Confirm UI errors are surfaced in refresh info area for failed calls.</li>
+        <li>Queue command spam check: rapidly submit command twice. Second request is blocked with in-flight message.</li>
+        <li>Disconnect spam check: trigger disconnect twice quickly. Second request is blocked with in-flight message.</li>
+      </ul>
+
+      <h2>3. Service + CLI Operations</h2>
+      <ul>
+        <li>Start service in console mode with manager URL + API key configured.</li>
+        <li>Queue one long-running operation (<code>backup</code>, <code>verify</code>, <code>gc</code>, or <code>repack</code>).</li>
+        <li>Confirm activity stream updates phase/progress in manager.</li>
+        <li>Cancel or timeout scenario: ensure final status reports <code>cancelled</code> for timeout/cancel exit paths.</li>
+        <li>Confirm no crash or hang when operation ends.</li>
+      </ul>
+
+      <h2>4. Update Check Contract</h2>
+      <ul>
+        <li><code>POST /api/updates/check</code> with valid activation returns <code>status: ok</code>.</li>
+        <li>Wrong <code>apiVersion</code> returns structured <code>error.update.unsupported_api_version</code>.</li>
+      </ul>
+
+      <h2>5. Shutdown Safety</h2>
+      <ul>
+        <li>Stop manager while one or more clients are connected.</li>
+        <li>Confirm clean shutdown without socket/TLS crash.</li>
+        <li>Restart manager and ensure agent reconnection still works.</li>
+      </ul>
+
+      <h2>6. Replay + Failover (Manager &lt;-&gt; Agent)</h2>
+      <p>Automated option:</p>
+      <pre>powershell -ExecutionPolicy Bypass -File docs/developer/ops/MANAGER_REPLAY_SMOKE.ps1 -ManagerUrl "https://127.0.0.1:8443" -ApiKey "YOUR_API_KEY" -Username "admin" -Password "YOUR_PASSWORD"</pre>
+      <ul>
+        <li>Queue one command and let agent pick it up.</li>
+        <li>Call <code>POST /api/commands/&lt;id&gt;/ack</code> twice. Verify second response has <code>duplicate=true</code> and incremented <code>ack_count</code>/<code>dup_ack_count</code>.</li>
+        <li>Submit one terminal result, then submit the same result again. Verify duplicate response includes incremented <code>result_count</code>/<code>dup_result_count</code>.</li>
+        <li>Open Manager machine command table and confirm Delivery column shows ack/result totals and duplicate totals.</li>
+        <li>Pause agent heartbeat for 2-4 minutes and verify badge transitions <code>online -> stale -> offline</code>.</li>
+      </ul>
+
+      <h2>7. Admin Panel</h2>
+      <ul>
+        <li>Login as admin and verify all tabs load: General, Users, Licenses, Updates, Security, Backup, Manager.</li>
+        <li>Backup tab: test Browse button opens folder picker, save an absolute path, download a backup.</li>
+        <li>Manager tab: save URL/API key, test connection.</li>
+      </ul>
+
+      <h2>Related</h2>
+      <ul>
+        <li><a href="INSTALLER_NOTES.html">Installer notes</a></li>
+        <li><a href="../protocol/ARCHITECTURE_BASELINE.html">Architecture</a></li>
+      </ul>
+    </div>
+  </div>
+  <footer class="doc-footer"><a href="https://www.bsafesoft.com">BSAFE Software</a> &nbsp;&ndash;&nbsp; &#169; 2026 bsafesoft.com. &nbsp;&ndash;&nbsp; All rights reserved.</footer>
+</body>
+</html>

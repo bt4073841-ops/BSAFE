@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Retention and GC</title>
+  <link rel="stylesheet" href="../style.css">
+</head>
+<body>
+  <header class="doc-header">
+    <a href="../README.html" class="doc-logo-wrap">
+      <span class="doc-logo-svg" aria-hidden="true"><svg viewBox="0 0 32 32" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M16 2L4 8v8c0 6.5 5.2 12.3 12 14 6.8-1.7 12-7.5 12-14V8L16 2z" fill="#1d2a40" stroke="#7db5ff" stroke-width="1.5"/><text x="16" y="20" text-anchor="middle" fill="#7db5ff" font-family="Segoe UI,Arial,sans-serif" font-size="12" font-weight="700">B</text></svg></span>
+      BSAFE
+    </a>
+    <span class="doc-title">Documentation</span>
+    <nav class="doc-nav"><a href="../README.html">Docs index</a></nav>
+  </header>
+  <div class="container">
+    <div class="card">
+      <div class="crumbs"><a href="../README.html">Docs index</a> / BSAFE</div>
+      <h1>Retention and GC</h1>
+      <p>GC and repack implement rolling retention while preserving recoverability, including delta-chain parent protection.</p>
+
+      <h2>How restore points work</h2>
+      <ul>
+        <li>Each backup run writes a manifest.</li>
+        <li>Standard mode manifests are full logical points; delta mode uses parent chains.</li>
+        <li>Restore resolves required chain automatically for retained manifests.</li>
+      </ul>
+
+      <h2>GC behavior (<code>gc</code>)</h2>
+      <ol>
+        <li>Build keep set by time window and keep-latest policy.</li>
+        <li>Protect parent chains of kept delta manifests.</li>
+        <li>Delete dropped manifests and rewrite index to live chunk set.</li>
+        <li>Delete unreferenced packs.</li>
+      </ol>
+
+      <h2>Repack behavior (<code>repack</code>)</h2>
+      <p>Uses the same keep set logic, then rewrites packs/index to compact live data.</p>
+
+      <h2>Current limits</h2>
+      <ul>
+        <li>Retention is repo-scoped, not per-volume policy.</li>
+        <li>Single latest pointer per repo (not latest per volume).</li>
+      </ul>
+    </div>
+  </div>
+  <footer class="doc-footer"><a href="https://www.bsafesoft.com">BSAFE Software</a> &nbsp;&ndash;&nbsp; &#169; 2026 bsafesoft.com. &nbsp;&ndash;&nbsp; All rights reserved.</footer>
+</body>
+</html>

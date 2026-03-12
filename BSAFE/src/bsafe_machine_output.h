@@ -1,0 +1,112 @@
+#pragma once
+// Line-based telemetry output for GUI/service automation. No JSON.
+// With --telemetry, stdout uses only these lines so a host can parse by prefix.
+// Tab separates fields. Flush after each line for incremental reading.
+//
+// Line format (one prefix per line):
+//   PROTO     <version>                           (first line when --telemetry is enabled)
+//   PROGRESS  <current_bytes>  <total_bytes>     (total 0 if unknown)
+//   STATS2    <avg_bps> <win_bps> <eta_sec> <elapsed_sec> [<eta_human> <elapsed_human>]  (e.g. 5h2m, 10m42s)
+//   PHASE     <name>           <current>         <total>            (current/total 0 if unknown)
+//   RESULT    OK | FAIL
+//   ERROR     <message>                           (only after RESULT FAIL)
+//   MANIFEST  <filename>                          (backup)
+//   BYTES     <number>
+//   NEW_CHUNKS <number>
+//   OUT       <output_path>                       (restore)
+//   OK        <count>                              (verify)
+//   BAD       <count>
+//   ENTRY     <file> <ts> <machine> <volume> <mode> <fs> <size>   (list)
+//   DISK      <filename>                           (list --list-disks)
+//   INCOMPLETE <manifest> <state_file> <tmp_file> <extentIndex> <extentOffset>   (status)
+//   CLEANUP_DELETE <name> <reason> <file|dir>       (cleanup)
+//   deletedManifests, deletedPacks, keptManifests, uniqueChunks, bytesCopied, etc.
+
+#include "bsafe_common.h"
+
+#include <iostream>
+#include <sstream>
+#include <string>
+
+namespace Machine {
+
+// Format seconds as compact human string (e.g. 5h2m, 10m42s, 45s)
+inline std::string format_duration(uint64_t sec) {
+  if (sec == 0) return "0s";
+  std::ostringstream o;
+  uint64_t h = sec / 3600;
+  uint64_t m = (sec % 3600) / 60;
+  uint64_t s = sec % 60;
+  if (h) o << h << "h";
+  if (m) o << m << "m";
+  if (s || (h == 0 && m == 0)) o << s << "s";
+  return o.str();
+}
+
+inline void line(bool enable, const std::string& prefix, const std::string& rest = "") {
+  if (!enable) return;
+  std::cout << prefix;
+  if (!rest.empty()) std::cout << "\t" << rest;
+  std::cout << "\n";
+  std::cout.flush();
+}
+
+inline void progress(bool enable, uint64_t current, uint64_t total) {
+  if (!enable) return;
+  std::cout << "PROGRESS\t" << current << "\t" << total << "\n";
+  std::cout.flush();
+}
+
+inline void stats2(bool enable, uint64_t avgBytesPerSec, uint64_t winBytesPerSec, uint64_t etaSeconds, uint64_t elapsedSeconds) {
+  if (!enable) return;
+  std::cout << "STATS2\t" << avgBytesPerSec << "\t" << winBytesPerSec << "\t" << etaSeconds << "\t" << elapsedSeconds
+            << "\t" << format_duration(etaSeconds) << "\t" << format_duration(elapsedSeconds) << "\n";
+  std::cout.flush();
+}
+
+inline void phase(bool enable, const std::string& name, uint64_t current = 0, uint64_t total = 0) {
+  if (!enable) return;
+  std::cout << "PHASE\t" << name << "\t" << current << "\t" << total << "\n";
+  std::cout.flush();
+}
+
+inline void result_ok(bool enable) {
+  line(enable, "RESULT", "OK");
+}
+
+inline void result_fail(bool enable, const std::string& message) {
+  if (enable) {
+    std::cout << "RESULT\tFAIL\n";
+    if (!message.empty()) std::cout << "ERROR\t" << message << "\n";
+    std::cout.flush();
+  }
+}
+
+inline void key(bool enable, const char* key, const std::string& value) {
+  if (!enable) return;
+  std::cout << key << "\t" << value << "\n";
+  std::cout.flush();
+}
+
+inline void key(bool enable, const char* key, uint64_t value) {
+  if (!enable) return;
+  std::cout << key << "\t" << value << "\n";
+  std::cout.flush();
+}
+
+// List: one ENTRY per manifest (filename, ts, machine, volume, mode, fs, size tab-separated)
+inline void list_entry(bool enable, const std::string& filename,
+  const std::string& ts, const std::string& machine, const std::string& volume,
+  const std::string& mode, const std::string& fs, uint64_t size) {
+  if (!enable) return;
+  std::cout << "ENTRY\t" << filename << "\t" << ts << "\t" << machine << "\t"
+    << volume << "\t" << mode << "\t" << fs << "\t" << size << "\n";
+  std::cout.flush();
+}
+
+// List: one DISK line per disk manifest filename
+inline void list_disk(bool enable, const std::string& filename) {
+  line(enable, "DISK", filename);
+}
+
+} // namespace Machine

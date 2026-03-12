@@ -1,0 +1,79 @@
+<Project Sdk="WixToolset.Sdk/5.0.2">
+  <PropertyGroup>
+    <Configuration Condition=" '$(Configuration)' == '' ">Release</Configuration>
+    <Platform Condition=" '$(Platform)' == '' ">x64</Platform>
+    <OutputName>BSAFE_Installer</OutputName>
+    <OutputType>Package</OutputType>
+    <InstallerPlatform>x64</InstallerPlatform>
+    <SuppressIces>ICE61;ICE03</SuppressIces>
+    <!-- Suppress ICE validation to avoid 1631 when build context cannot access Windows Installer API (e.g. IDE, some CI). Set to false to re-enable. -->
+    <SuppressValidation Condition=" '$(SuppressValidation)' == '' ">true</SuppressValidation>
+    <BsafeWebsite Condition="'$(BsafeWebsite)' == '' and '$(BSAFE_PORTAL_URL)' != ''">$(BSAFE_PORTAL_URL)</BsafeWebsite>
+    <BsafeWebsite Condition="'$(BsafeWebsite)' == ''">https://www.bsafesoft.com</BsafeWebsite>
+    <BsafeBinDir>$(MSBuildThisFileDirectory)..\x64\$(Configuration)\</BsafeBinDir>
+    <BsafeExeName>BSAFE.exe</BsafeExeName>
+    <BsafeServiceBinDir>$(MSBuildThisFileDirectory)..\x64\$(Configuration)\</BsafeServiceBinDir>
+    <BsafeServiceExeName>BSAFE_Service.exe</BsafeServiceExeName>
+    <BsafeLocalGuiBinDir>$(MSBuildThisFileDirectory)..\BSAFE_GUI_WPF\bin\$(Platform)\$(Configuration)\net8.0-windows\win-x64\</BsafeLocalGuiBinDir>
+    <BSAFE_DRIVERS_DIR Condition="'$(BSAFE_DRIVERS_DIR)' == ''">$(MSBuildThisFileDirectory)..\drivers\</BSAFE_DRIVERS_DIR>
+    <BsafeUninstallHelperExe>$(BsafeBinDir)UninstallHelper.exe</BsafeUninstallHelperExe>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">
+    <OutputPath>bin\Debug\</OutputPath>
+    <IntermediateOutputPath>obj\Debug\</IntermediateOutputPath>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Release|x64' Or '$(Configuration)|$(Platform)'=='Recovery|x64'">
+    <OutputPath>bin\Release\</OutputPath>
+    <IntermediateOutputPath>obj\Release\</IntermediateOutputPath>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Recovery|x64'">
+    <BsafeBinDir>$(MSBuildThisFileDirectory)..\x64\Recovery\</BsafeBinDir>
+    <BsafeExeName>BSAFE_Recovery.exe</BsafeExeName>
+    <!-- WPF GUI does not emit Recovery artifacts; installer packages Release output in Recovery builds. -->
+    <BsafeLocalGuiBinDir>$(MSBuildThisFileDirectory)..\BSAFE_GUI_WPF\bin\$(Platform)\Release\net8.0-windows\win-x64\</BsafeLocalGuiBinDir>
+  </PropertyGroup>
+  <PropertyGroup>
+    <DefineConstants>$(DefineConstants);BSAFE_EXE=$(BsafeBinDir)$(BsafeExeName);BSAFE_SERVICE_EXE=$(BsafeServiceBinDir)$(BsafeServiceExeName);BSAFE_LOCAL_DIR=$(BsafeLocalGuiBinDir);BSAFE_WEBSITE=$(BsafeWebsite);BSAFE_DRIVERS_DIR=$(BSAFE_DRIVERS_DIR);BSAFE_UNINSTALL_HELPER_EXE=$(BsafeUninstallHelperExe)</DefineConstants>
+  </PropertyGroup>
+  <PropertyGroup>
+    <CoreCompileDependsOn>BuildNativePrereqs;PublishBsafeGui;$(CoreCompileDependsOn)</CoreCompileDependsOn>
+  </PropertyGroup>
+  <ItemGroup>
+    <NativePrereqProjects Include="$(MSBuildThisFileDirectory)..\BSAFE\BSAFE.vcxproj" />
+    <NativePrereqProjects Include="$(MSBuildThisFileDirectory)..\BSAFE_Service\BSAFE_Service.vcxproj" />
+    <NativePrereqProjects Include="$(MSBuildThisFileDirectory)..\BSAFE_UninstallHelper\BSAFE_UninstallHelper.vcxproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="WixToolset.UI.wixext" Version="5.0.1" />
+    <PackageReference Include="WixToolset.Util.wixext" Version="5.0.2" />
+  </ItemGroup>
+  <!-- When building from solution (e.g. Service post-build), SolutionDir is set and native projects are already built; skip. When building wixproj alone, build native prereqs with MSBuild (dotnet build cannot build C++). -->
+  <Target Name="BuildNativePrereqs" Condition="'$(BuildingSolutionFile)' != 'true' and '$(SolutionDir)' == '' and (!Exists('$(MSBuildThisFileDirectory)..\x64\Release\BSAFE.exe') or !Exists('$(MSBuildThisFileDirectory)..\x64\Release\BSAFE_Service.exe') or !Exists('$(MSBuildThisFileDirectory)..\x64\Release\UninstallHelper.exe'))">
+    <PropertyGroup>
+      <_InstallerSolutionDir Condition="'$(SolutionDir)' != ''">$(SolutionDir)</_InstallerSolutionDir>
+      <_InstallerSolutionDir Condition="'$(_InstallerSolutionDir)' == ''">$([System.IO.Path]::GetFullPath('$(MSBuildProjectDirectory)\..\'))\</_InstallerSolutionDir>
+      <_NativeMsBuild Condition="'$(MSBuildBinPath)' != ''">$(MSBuildBinPath)MSBuild.exe</_NativeMsBuild>
+      <_NativeMsBuild Condition="'$(_NativeMsBuild)' == ''">$(MSBuildToolsPath)MSBuild.exe</_NativeMsBuild>
+    </PropertyGroup>
+    <Exec Condition="'$(_NativeMsBuild)' != ''" Command="&quot;$(_NativeMsBuild)&quot; &quot;$(MSBuildThisFileDirectory)..\BSAFE\BSAFE.vcxproj&quot; /p:Configuration=Release /p:Platform=x64 /p:SolutionDir=$(_InstallerSolutionDir) /p:SkipAutoMsi=true /t:Build /v:minimal" />
+    <Exec Condition="'$(_NativeMsBuild)' != ''" Command="&quot;$(_NativeMsBuild)&quot; &quot;$(MSBuildThisFileDirectory)..\BSAFE_Service\BSAFE_Service.vcxproj&quot; /p:Configuration=Release /p:Platform=x64 /p:SolutionDir=$(_InstallerSolutionDir) /p:SkipAutoMsi=true /t:Build /v:minimal" />
+    <Exec Condition="'$(_NativeMsBuild)' != ''" Command="&quot;$(_NativeMsBuild)&quot; &quot;$(MSBuildThisFileDirectory)..\BSAFE_UninstallHelper\BSAFE_UninstallHelper.vcxproj&quot; /p:Configuration=Release /p:Platform=x64 /p:SolutionDir=$(_InstallerSolutionDir) /t:Build /v:minimal" />
+    <Error Condition="'$(_NativeMsBuild)' == ''" Text="BuildNativePrereqs: MSBuild not found (need Visual Studio MSBuild for C++ projects). Build the solution in Visual Studio first, or build BSAFE and BSAFE_Service so x64\Release\BSAFE.exe and BSAFE_Service.exe exist, then build the installer." />
+  </Target>
+  <Target Name="PublishBsafeGui" DependsOnTargets="BuildNativePrereqs" Condition="'$(BuildingSolutionFile)' != 'true'">
+    <PropertyGroup>
+      <_LocalConfig Condition="'$(Configuration)' == ''">Release</_LocalConfig>
+      <_LocalConfig Condition="'$(_LocalConfig)' == ''">$(Configuration)</_LocalConfig>
+      <_LocalPlatform Condition="'$(Platform)' == ''">x64</_LocalPlatform>
+      <_LocalPlatform Condition="'$(_LocalPlatform)' == ''">$(Platform)</_LocalPlatform>
+    </PropertyGroup>
+    <Exec Command="dotnet build &quot;$(MSBuildThisFileDirectory)..\BSAFE_GUI_WPF\BSAFE_GUI_WPF.csproj&quot; -c $(_LocalConfig) -p:Platform=$(_LocalPlatform)" />
+  </Target>
+  <Target Name="CleanInstallerOutputs" BeforeTargets="Clean">
+    <ItemGroup>
+      <InstallerArtifacts Include="$(MSBuildThisFileDirectory)bin\**\*.msi" />
+      <InstallerArtifacts Include="$(MSBuildThisFileDirectory)bin\**\*.wixpdb" />
+    </ItemGroup>
+    <Delete Files="@(InstallerArtifacts)" />
+  </Target>
+</Project>

@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Encryption at Rest</title>
+  <link rel="stylesheet" href="../style.css">
+</head>
+<body>
+  <header class="doc-header">
+    <a href="../README.html" class="doc-logo-wrap">
+      <span class="doc-logo-svg" aria-hidden="true"><svg viewBox="0 0 32 32" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M16 2L4 8v8c0 6.5 5.2 12.3 12 14 6.8-1.7 12-7.5 12-14V8L16 2z" fill="#1d2a40" stroke="#7db5ff" stroke-width="1.5"/><text x="16" y="20" text-anchor="middle" fill="#7db5ff" font-family="Segoe UI,Arial,sans-serif" font-size="12" font-weight="700">B</text></svg></span>
+      BSAFE
+    </a>
+    <span class="doc-title">Documentation</span>
+    <nav class="doc-nav"><a href="../README.html">Docs index</a></nav>
+  </header>
+  <div class="container">
+    <div class="card">
+      <div class="crumbs"><a href="../README.html">Docs index</a> / BSAFE</div>
+      <h1>Encryption at Rest</h1>
+      <p>BSAFE optionally encrypts chunk payloads in pack files using AES-256-GCM. Index and manifest metadata remain plaintext for structure and dedup operation.</p>
+
+      <h2>Design</h2>
+      <ul>
+        <li>Cipher: AES-256-GCM, 12-byte IV, 16-byte tag.</li>
+        <li>Key derivation: PBKDF2-HMAC-SHA256 with per-repo salt and iteration count.</li>
+        <li>Marker: <code>repo/manifests/repo.encrypted</code> stores version/salt/iterations.</li>
+        <li>Chunk layout: <code>IV || ciphertext || tag</code>.</li>
+      </ul>
+
+      <h2>What is encrypted</h2>
+      <ul><li>Chunk payload data in <code>.bspack</code> files.</li></ul>
+
+      <h2>What is not encrypted</h2>
+      <ul>
+        <li><code>index.bsi</code>, manifests, encryption marker, repo metadata layout.</li>
+      </ul>
+
+      <h2>Command behavior</h2>
+      <p>Encrypted repos require password for <code>restore</code>, <code>verify</code>, <code>get</code>, and <code>repack</code>. <code>gc</code>, <code>list</code>, and status views can run without decrypting payloads.</p>
+    </div>
+  </div>
+  <footer class="doc-footer"><a href="https://www.bsafesoft.com">BSAFE Software</a> &nbsp;&ndash;&nbsp; &#169; 2026 bsafesoft.com. &nbsp;&ndash;&nbsp; All rights reserved.</footer>
+</body>
+</html>

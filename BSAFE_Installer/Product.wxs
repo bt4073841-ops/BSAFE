@@ -1,0 +1,214 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs"
+     xmlns:ui="http://wixtoolset.org/schemas/v4/wxs/ui">
+  <Package
+      Name="BSAFE Software"
+      Language="1033"
+      Version="0.0.0.1"
+      Manufacturer="BSAFE"
+      UpgradeCode="5888B865-6A70-4532-9398-10C6BE5AB430"
+      Scope="perMachine"
+      InstallerVersion="500">
+    <!-- Install arguments: LICENSE_SERVER_URL, MANAGER_SERVER_URL, MANAGER_JOIN_KEY. Silent: msiexec /qn -->
+    <Property Id="LICENSE_SERVER_URL" Secure="yes" />
+    <Property Id="MANAGER_SERVER_URL" Secure="yes" />
+    <Property Id="MANAGER_JOIN_KEY" Secure="yes" />
+    <Property Id="MANAGER_JOIN" Value="2" />
+    <Property Id="MANAGER_SKIP_CERT_VERIFY" Secure="yes" />
+    <!-- MSIFASTINSTALL=3: skip restore point (1) + only file costing (2). Speeds up "Computing space requirements" and install. Win7+ / WinInstaller 5.0+. -->
+    <Property Id="MSIFASTINSTALL" Value="3" />
+    <SetProperty Id="LICENSE_SERVER_URL" Value="https://www.bsafesoft.com" Before="CostInitialize" Sequence="execute" Condition="LICENSE_SERVER_URL = &quot;&quot;" />
+    <SetProperty Id="MANAGER_SERVER_URL" Value="[LICENSE_SERVER_URL]" Before="CostInitialize" Sequence="execute" Condition="MANAGER_SERVER_URL = &quot;&quot;" />
+    <SetProperty Id="MANAGER_SKIP_CERT_VERIFY" Value="0" Before="CostInitialize" Sequence="execute" Condition="MANAGER_SKIP_CERT_VERIFY = &quot;&quot;" />
+    <Property Id="BSAFE_LOCALIPCTRUSTMODE_EXISTS">
+      <RegistrySearch Root="HKLM" Key="Software\BSAFE\Config" Name="LocalIpcTrustMode" Type="raw" />
+    </Property>
+    <Property Id="BSAFE_UPDATECHANNEL_EXISTS">
+      <RegistrySearch Root="HKLM" Key="Software\BSAFE\Config" Name="UpdateChannel" Type="raw" />
+    </Property>
+    <!-- Upgrade preserves user data: backup plans (stored in each repo), destinations (HKLM\SOFTWARE\BSAFE\Destinations), default backup path (HKLM\SOFTWARE\BSAFE\RecoveryInfo), and config (ManagerServerUrl, ReportEmail*, etc. under Config). Only InstalledVersion and ConfigSchemaVersion are updated by the installer. Do not add components that remove or overwrite RecoveryInfo or Destinations. -->
+    <!-- Detect existing BSAFE installation and version for Install/Upgrade/Remove choice and grey-out logic. Bitness=always64 so we read the same 64-bit key our install writes. -->
+    <Property Id="BSAFE_CURRENT_INSTALL_EXISTS">
+      <RegistrySearch Id="SearchBsafeInstalled" Root="HKLM" Key="Software\BSAFE" Name="Installed" Type="raw" Bitness="always64" />
+    </Property>
+    <Property Id="BSAFE_INSTALLED_VERSION">
+      <RegistrySearch Id="SearchBsafeInstalledVersion" Root="HKLM" Key="Software\BSAFE\Config" Name="InstalledVersion" Type="raw" Bitness="always64" />
+    </Property>
+    <Property Id="BSAFE_INSTALLED_PRODUCT_CODE">
+      <RegistrySearch Id="SearchBsafeProductCode" Root="HKLM" Key="Software\BSAFE\Installer" Name="ProductCode" Type="raw" Bitness="always64" />
+    </Property>
+    <!-- Upgrade disabled when no existing install. Same-version: Upgrade stays enabled (AllowSameVersionUpgrades handles it). Any [ProductVersion] comparison in SetProperty condition causes 2717. -->
+    <SetProperty Id="BSAFE_UPGRADE_DISABLED" Value="1" After="AppSearch" Sequence="both"
+      Condition="NOT BSAFE_CURRENT_INSTALL_EXISTS" />
+    <Property Id="BSAFE_CHOICE" Value="1" />
+    <Property Id="BSAFE_DO_REMOVE" Value="0" />
+    <!-- BSAFE_CHOICE default for start page: 1=Install, 2=Upgrade, 3=Remove -->
+    <SetProperty Id="BSAFE_CHOICE" Value="1" After="AppSearch" Sequence="both" Action="SetBSAFE_CHOICE_Install"
+      Condition="NOT BSAFE_CURRENT_INSTALL_EXISTS" />
+    <SetProperty Id="BSAFE_CHOICE" Value="3" After="AppSearch" Sequence="both" Action="SetBSAFE_CHOICE_Remove"
+      Condition="BSAFE_CURRENT_INSTALL_EXISTS AND BSAFE_UPGRADE_DISABLED" />
+    <SetProperty Id="BSAFE_CHOICE" Value="2" After="AppSearch" Sequence="both" Action="SetBSAFE_CHOICE_Upgrade"
+      Condition="BSAFE_CURRENT_INSTALL_EXISTS AND NOT BSAFE_UPGRADE_DISABLED" />
+    <WixVariable Id="WixUILicenseRtf" Value="resources\license.rtf" />
+    <WixVariable Id="WixUIBannerBmp" Value="resources\bannrbmp.bmp" />
+    <WixVariable Id="WixUIDialogBmp" Value="resources\background.bmp" />
+    <ui:WixUI Id="WixUI_InstallDir" InstallDirectory="INSTALLFOLDER" />
+    <UI>
+      <TextStyle Id="BsafeTitleFont" FaceName="Tahoma" Size="12" Bold="yes" Red="135" Green="206" Blue="250" />
+      <UIRef Id="ManagerJoinUI" />
+    </UI>
+    <Launch
+        Condition="Privileged"
+        Message="Administrator privileges are required. Run this installer as administrator." />
+    <!-- Windows build check removed from Launch: RegistrySearch Type="raw" returns DWORD with "#" prefix (e.g. "#22621" on Win11), and MSI treats that as 0 in numeric comparison, wrongly blocking. BSAFE still requires Win10 1607+ (build 14393); document and enforce at runtime if needed. -->
+    <!-- MajorUpgrade replaces files and the cmpServiceInstall registry values only; HKLM\SOFTWARE\BSAFE\RecoveryInfo, Destinations, and Config (except InstalledVersion/ConfigSchemaVersion) are never removed. -->
+    <MajorUpgrade DowngradeErrorMessage="A newer version is already installed."
+                  AllowSameVersionUpgrades="yes"
+                  Schedule="afterInstallInitialize" />
+    <MediaTemplate EmbedCab="yes" />
+    <Icon Id="IcoBsafeArp" SourceFile="resources\bsafe_arp.ico" />
+    <Property Id="ARPPRODUCTICON" Value="IcoBsafeArp" />
+    <Property Id="ARPURLINFOABOUT" Value="$(var.BSAFE_WEBSITE)" />
+
+    <Feature Id="ProductFeature" Title="BSAFE Software" Level="1">
+      <ComponentRef Id="cmpBsafeCli" />
+      <ComponentRef Id="cmpBsafeService" />
+      <ComponentRef Id="cmpBsafeLocalLauncher" />
+      <ComponentRef Id="cmpBrandingEnv" />
+      <ComponentRef Id="cmpServerConfigFromInstall" />
+      <ComponentGroupRef Id="cgBsafeLocalGui" />
+      <ComponentRef Id="cmpServiceInstall" />
+      <ComponentRef Id="cmpServiceConfigDefaults" />
+      <ComponentRef Id="cmpLocalIpcTrustModeDefault" />
+      <ComponentRef Id="cmpStartMenuShortcut" />
+      <ComponentGroupRef Id="cgDrivers" />
+    </Feature>
+
+    <StandardDirectory Id="ProgramFiles64Folder">
+      <Directory Id="INSTALLFOLDER" Name="BSAFE">
+        <Component Id="cmpBsafeCli" Guid="9F77FD70-45EC-4CA8-9A8A-59FE1B8C9F13" Bitness="always64">
+          <File Id="filBsafeCli" Source="$(var.BSAFE_EXE)" Name="BSAFE.exe" KeyPath="yes" />
+        </Component>
+        <Component Id="cmpBsafeService" Guid="C4CF2AE8-2B89-4CFD-8DD1-3EC3B76DD2D6" Bitness="always64">
+          <File Id="filBsafeService" Source="$(var.BSAFE_SERVICE_EXE)" KeyPath="yes" />
+          <ServiceInstall
+              Id="svcInstall"
+              Type="ownProcess"
+              Name="BSAFEService"
+              DisplayName="BSAFE Service"
+              Description="Local BSAFE background service for GUI and scheduling operations."
+              Start="auto"
+              ErrorControl="normal"
+              Vital="yes"
+              Account="LocalSystem"
+              Interactive="no" />
+          <ServiceControl Id="svcControlStart" Name="BSAFEService" Start="install" Stop="both" Remove="uninstall" Wait="yes" />
+        </Component>
+        <Component Id="cmpServiceInstall" Guid="61F39E74-4A7F-401B-99EB-8C50C6615D26" Bitness="always64">
+          <CreateFolder />
+          <RegistryValue Root="HKLM" Key="Software\BSAFE" Name="Installed" Type="integer" Value="1" KeyPath="yes" />
+          <RegistryValue Root="HKLM" Key="Software\BSAFE\Config" Name="InstalledVersion" Type="string" Value="0.0.0.1" />
+          <RegistryValue Root="HKLM" Key="Software\BSAFE\Config" Name="ConfigSchemaVersion" Type="string" Value="1" />
+        </Component>
+        <Component Id="cmpServiceConfigDefaults" Guid="F1AC3B28-7F9B-4D72-8E15-DA3E3CCF6A01" Bitness="always64" Condition="NOT BSAFE_UPDATECHANNEL_EXISTS">
+          <RegistryValue Root="HKLM" Key="Software\BSAFE\Config" Name="UpdateChannel" Type="string" Value="stable" KeyPath="yes" />
+          <RegistryValue Root="HKLM" Key="Software\BSAFE\Config" Name="SigningPolicy" Type="string" Value="sha256-required" />
+          <RegistryValue Root="HKLM" Key="Software\BSAFE\Config" Name="ServiceFailureActionsEnabled" Type="string" Value="1" />
+          <RegistryValue Root="HKLM" Key="Software\BSAFE\Config" Name="ServiceFailureRestartDelaySec" Type="string" Value="60" />
+        </Component>
+        <Component Id="cmpBsafeLocalLauncher" Guid="30E75BEA-B37B-445E-B7F6-90EAF8854D89" Bitness="always64">
+          <File Id="filBsafeLocalLauncher" Source="$(var.BSAFE_LOCAL_DIR)BSAFE_GUI_WPF.exe" Name="BSAFE_GUI_WPF.exe" KeyPath="yes" />
+        </Component>
+        <Component Id="cmpBrandingEnv" Guid="D39C2255-BE54-4E8E-82F6-B9495074E8C3" Bitness="always64">
+          <CreateFolder />
+          <Environment Id="envBrandDomain" Name="BSAFE_BRAND_DOMAIN" Action="set" Part="all" Value="bsafesoft.com" System="yes" />
+          <Environment Id="envPortalUrl" Name="BSAFE_PORTAL_URL" Action="set" Part="all" Value="https://www.bsafesoft.com" System="yes" />
+          <Environment Id="envLicenseServerUrl" Name="BSAFE_LICENSE_SERVER_URL" Action="set" Part="all" Value="[LICENSE_SERVER_URL]" System="yes" />
+          <Environment Id="envInstallFolderPath" Name="Path" Action="set" Part="last" Value="[INSTALLFOLDER]" System="yes" />
+          <Environment Id="envBsafeInstallDir" Name="BSAFE_INSTALL_DIR" Action="set" Part="all" Value="[INSTALLFOLDER]" System="yes" />
+          <RegistryValue Root="HKLM" Key="Software\BSAFE\Installer" Name="BrandingEnvSet" Type="integer" Value="1" KeyPath="yes" />
+          <RegistryValue Root="HKLM" Key="Software\BSAFE\Installer" Name="ProductCode" Type="string" Value="[ProductCode]" />
+        </Component>
+        <Component Id="cmpServerConfigFromInstall" Guid="E8A2B3C4-5D6E-4F7A-8B9C-0D1E2F3A4B5C" Bitness="always64" Condition="NOT Installed AND MANAGER_JOIN &lt;&gt; &quot;2&quot;">
+          <CreateFolder />
+          <RegistryValue Root="HKLM" Key="Software\BSAFE\Config" Name="ManagerServerUrl" Type="string" Value="[MANAGER_SERVER_URL]" KeyPath="yes" />
+          <RegistryValue Root="HKLM" Key="Software\BSAFE\Config" Name="ManagerApiKey" Type="string" Value="[MANAGER_JOIN_KEY]" />
+          <RegistryValue Root="HKLM" Key="Software\BSAFE\Config" Name="ManagerSkipCertVerify" Type="integer" Value="[MANAGER_SKIP_CERT_VERIFY]" />
+        </Component>
+        <Component Id="cmpLocalIpcTrustModeDefault" Guid="A4C92391-03D4-4B48-BB1C-4A20296F7725" Bitness="always64" Condition="NOT BSAFE_LOCALIPCTRUSTMODE_EXISTS">
+          <RegistryValue Root="HKLM" Key="Software\BSAFE\Config" Name="LocalIpcTrustMode" Type="string" Value="enforced" KeyPath="yes" />
+        </Component>
+      </Directory>
+    </StandardDirectory>
+
+    <StandardDirectory Id="ProgramMenuFolder">
+      <Directory Id="ProgramMenuDir" Name="BSAFE">
+        <Component Id="cmpStartMenuShortcut" Guid="6D657BC9-D696-4292-BAB4-4C7659164B8D" Bitness="always64">
+          <Shortcut
+              Id="scBsafeLocal"
+              Name="BSAFE Configurator"
+              Target="[INSTALLFOLDER]BSAFE_GUI_WPF.exe"
+              WorkingDirectory="INSTALLFOLDER" />
+          <RemoveFolder Id="ProgramMenuDir" On="uninstall" />
+          <RegistryValue Root="HKCU" Key="Software\BSAFE\Installer" Name="Shortcut" Type="integer" Value="1" KeyPath="yes" />
+        </Component>
+      </Directory>
+    </StandardDirectory>
+
+    <Property Id="NOSTART" Secure="yes" />
+    <Binary Id="UninstallHelperExe" SourceFile="$(var.BSAFE_UNINSTALL_HELPER_EXE)" />
+    <CustomAction
+        Id="caLaunchLocalApp"
+        FileRef="filBsafeLocalLauncher"
+        ExeCommand=""
+        Execute="immediate"
+        Return="asyncNoWait"
+        Impersonate="yes" />
+    <!-- Remove flow: run embedded UninstallHelper.exe which finds ProductCode and launches msiexec /x ... /passive. -->
+    <CustomAction Id="CA_RunUninstallHelper" BinaryRef="UninstallHelperExe" ExeCommand="" Execute="immediate" Return="ignore" Impersonate="no" />
+    <InstallExecuteSequence>
+      <Custom Action="caLaunchLocalApp" After="InstallFinalize" Condition="NOT Installed AND NOT REMOVE AND NOT NOSTART" />
+    </InstallExecuteSequence>
+  </Package>
+
+  <Fragment>
+    <ComponentGroup Id="cgBsafeLocalGui" Directory="INSTALLFOLDER">
+      <Files Include="$(var.BSAFE_LOCAL_DIR)**">
+        <Exclude Files="$(var.BSAFE_LOCAL_DIR)BSAFE_GUI_WPF.exe" />
+      </Files>
+    </ComponentGroup>
+  </Fragment>
+
+  <Fragment>
+    <DirectoryRef Id="INSTALLFOLDER">
+      <Directory Id="dirDrivers" Name="drivers">
+        <Directory Id="dirDriverStorahci" Name="storahci" />
+        <Directory Id="dirDriverStornvme" Name="stornvme" />
+        <Directory Id="dirDriverStorvsc" Name="storvsc" />
+        <Directory Id="dirDriverPvscsi" Name="pvscsi" />
+        <Directory Id="dirDriverViostor" Name="viostor" />
+        <Directory Id="dirDriverIaStorAC" Name="iaStorAC" />
+      </Directory>
+    </DirectoryRef>
+    <ComponentGroup Id="cgDrivers">
+      <Component Id="cmpDrvStorahci" Directory="dirDriverStorahci" Guid="A1B2C3D4-0001-4D01-B001-D00000000001" Bitness="always64">
+        <File Id="filStorahciInf" Source="$(var.BSAFE_DRIVERS_DIR)storahci\storahci.inf" KeyPath="yes" />
+      </Component>
+      <Component Id="cmpDrvStornvme" Directory="dirDriverStornvme" Guid="A1B2C3D4-0002-4D02-B002-D00000000002" Bitness="always64">
+        <File Id="filStornvmeInf" Source="$(var.BSAFE_DRIVERS_DIR)stornvme\stornvme.inf" KeyPath="yes" />
+      </Component>
+      <Component Id="cmpDrvStorvsc" Directory="dirDriverStorvsc" Guid="A1B2C3D4-0003-4D03-B003-D00000000003" Bitness="always64">
+        <File Id="filStorvscInf" Source="$(var.BSAFE_DRIVERS_DIR)storvsc\storvsc.inf" KeyPath="yes" />
+      </Component>
+      <Component Id="cmpDrvPvscsi" Directory="dirDriverPvscsi" Guid="A1B2C3D4-0004-4D04-B004-D00000000004" Bitness="always64">
+        <File Id="filPvscsiInf" Source="$(var.BSAFE_DRIVERS_DIR)pvscsi\pvscsi.inf" KeyPath="yes" />
+      </Component>
+      <Component Id="cmpDrvViostor" Directory="dirDriverViostor" Guid="A1B2C3D4-0005-4D05-B005-D00000000005" Bitness="always64">
+        <File Id="filViostorInf" Source="$(var.BSAFE_DRIVERS_DIR)viostor\viostor.inf" KeyPath="yes" />
+      </Component>
+      <Component Id="cmpDrvIaStorAC" Directory="dirDriverIaStorAC" Guid="A1B2C3D4-0006-4D06-B006-D00000000006" Bitness="always64">
+        <File Id="filIaStorACInf" Source="$(var.BSAFE_DRIVERS_DIR)iaStorAC\iaStorAC.inf" KeyPath="yes" />
+      </Component>
+    </ComponentGroup>
+  </Fragment>
+</Wix>

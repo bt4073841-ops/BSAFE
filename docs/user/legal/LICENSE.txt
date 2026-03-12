@@ -1,0 +1,56 @@
+PROPRIETARY SOFTWARE LICENSE
+
+Copyright (c) 2026 BSAFE Software. All rights reserved.
+
+1. OWNERSHIP
+This software, including all source code, binaries, documentation, and related materials,
+is proprietary and confidential. All intellectual property rights are retained exclusively
+by BSAFE Software.
+
+2. NO PUBLIC LICENSE GRANT
+No rights are granted to the public to copy, modify, distribute, sublicense, publish, host,
+reverse engineer, decompile, disassemble, sell, lease, or otherwise exploit this software,
+except where such rights are explicitly granted in a separate written agreement signed by
+BSAFE Software.
+
+3. AUTHORIZED USE ONLY
+Use of this software is permitted only by:
+  (a) BSAFE Software, or
+  (b) a person or entity that has a current written commercial license or written reseller/
+      distribution authorization from BSAFE Software.
+Any use outside those conditions is strictly prohibited.
+
+4. NO TRANSFER
+You may not transfer, assign, or sublicense any rights in this software without prior
+written consent from BSAFE Software.
+
+5. TERMINATION
+Any unauthorized use automatically and immediately terminates any permission to use this
+software. Upon termination, all copies must be destroyed.
+
+6. ENFORCEMENT
+BSAFE Software reserves all rights and remedies available under applicable law, including
+injunctive relief and damages, for unauthorized use or distribution.
+
+7. DISCLAIMER
+TO THE MAXIMUM EXTENT PERMITTED BY LAW, THIS SOFTWARE IS PROVIDED "AS IS" WITHOUT WARRANTY
+OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE,
+AND NON-INFRINGEMENT.
+
+8. LIABILITY LIMITATION
+TO THE MAXIMUM EXTENT PERMITTED BY LAW, BSAFE SOFTWARE SHALL NOT BE LIABLE FOR ANY INDIRECT,
+INCIDENTAL, SPECIAL, CONSEQUENTIAL, OR PUNITIVE DAMAGES ARISING FROM USE OF THE SOFTWARE.
+
+9. DATA PROTECTION AND RECOVERY RESPONSIBILITY
+While BSAFE Software applies testing, verification, and security auditing processes, the
+Software is provided "as is" and no guarantee is made that operation will be uninterrupted,
+error-free, or free from data loss or corruption. To the maximum extent permitted by applicable
+law, BSAFE Software is not liable for loss of data, corruption of data, loss of profits, business
+interruption, or other indirect, special, incidental, consequential, or punitive damages arising
+from use of the Software. Users are solely responsible for implementing and regularly testing
+backup and recovery procedures, including periodic restore tests, to confirm that recovery
+objectives are being met.
+
+10. COMMERCIAL AND LEGAL CONTACT
+For commercial licensing, reseller authorization, or legal permissions, contact:
+licensing@bsafe.example

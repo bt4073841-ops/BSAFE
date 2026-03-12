@@ -1,0 +1,30 @@
+{
+    "maxRecordsPerShard": 1000,
+    "tables": {
+        "users": [
+            "users_1.json"
+        ],
+        "licenses": [],
+        "activations": [],
+        "user_profiles": [
+            "user_profiles_1.json"
+        ],
+        "admin_users": [
+            "admin_users_1.json"
+        ],
+        "releases": [],
+        "signup_pending": [],
+        "email_challenges": [],
+        "external_identities": [],
+        "machine_inventory": [],
+        "site_settings": [
+            "site_settings_1.json"
+        ],
+        "update_events": [],
+        "payments": [],
+        "activity_log": [],
+        "activity_summary": [],
+        "audit_log": [],
+        "alerts": []
+    }
+}

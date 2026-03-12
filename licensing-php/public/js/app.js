@@ -1,0 +1,240 @@
+/* BSAFE client-side helpers. Auth via HttpOnly cookie only (no sessionStorage) for XSS safety. */
+(function () {
+  'use strict';
+
+  window.getToken = function getToken() {
+    return '';
+  };
+
+  window.setToken = function setToken() {
+    /* no-op: auth is cookie-based */
+  };
+
+  window.clearToken = function clearToken() {
+    /* no-op: cookie cleared by /api/auth/logout */
+  };
+
+  window.api = async function api(path, method, body) {
+    method = method || 'GET';
+    const base = window.BSAFE_BASE_PATH || '';
+    const url = (base + path).replace(/([^:])\/\/+/, '$1/');
+    const headers = {};
+    if (body) headers['Content-Type'] = 'application/json';
+    var csrfEl = document.querySelector('meta[name="csrf-token"]');
+    if (csrfEl && csrfEl.content && (method === 'POST' || method === 'PUT' || method === 'DELETE')) {
+      headers['X-CSRF-Token'] = csrfEl.content;
+    }
+    try {
+      const res = await fetch(url, {
+        method: method,
+        headers: headers,
+        credentials: 'same-origin',
+        body: body ? JSON.stringify(body) : null
+      });
+      let data = {};
+      try {
+        data = await res.json();
+      } catch (e) {
+        data = { error: res.ok ? 'Parse error' : 'HTTP ' + res.status };
+      }
+      if (res.status === 401) {
+        return Object.assign({}, data, {
+          error: (data && data.error) || 'Session expired. Please sign in again.',
+          unauthorized: true,
+          httpStatus: 401
+        });
+      }
+      return Object.assign({}, data, { httpStatus: res.status });
+    } catch (e) {
+      return { error: 'Connection error.' };
+    }
+  };
+
+  window.show = function show(id, html) {
+    const el = document.getElementById(id);
+    if (el) el.innerHTML = html;
+  };
+
+  /** setMsg / clearMsg: provided by layout (fixed toast). Do not override. */
+
+  window.formatDate = function formatDate(iso, tz, locale) {
+    if (!iso) return '-';
+    try {
+      const d = new Date(iso);
+      if (isNaN(d.getTime())) return iso;
+      const t = tz || (window.__bsafeTz || 'UTC');
+      const loc = locale || (window.__bsafeLocale || '') || 'en';
+      return new Intl.DateTimeFormat(loc, { timeZone: t, dateStyle: 'short', timeStyle: 'medium' }).format(d);
+    } catch (e) { return iso; }
+  };
+
+  /** Central date formatter: all user-facing timestamps go through this. Uses Account timezone/locale. */
+  window.bsafeFormatDate = function (iso) {
+    if (!iso) return '-';
+    return (typeof window.formatDate === 'function' ? window.formatDate(iso) : String(iso).slice(0, 19));
+  };
+
+  /** Auto-format all elements with data-iso-date, data-created-at, or data-expires-at (server-rendered dates). */
+  function bsafeFormatDates() {
+    document.querySelectorAll('[data-iso-date], [data-created-at], [data-expires-at]').forEach(function (el) {
+      var v = el.getAttribute('data-iso-date') || el.getAttribute('data-created-at') || el.getAttribute('data-expires-at');
+      if (v && v.trim() && typeof window.bsafeFormatDate === 'function') el.textContent = window.bsafeFormatDate(v);
+    });
+  }
+  document.addEventListener('DOMContentLoaded', bsafeFormatDates);
+  document.addEventListener('bsafe-admin-ready', bsafeFormatDates);
+
+  /** Password visibility toggle: init all .pw-wrap elements. */
+  function initPwToggles() {
+    var eyeOn = '<svg class="pw-icon-on" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>';
+    var eyeOff = '<svg class="pw-icon-off" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M17.94 17.94A10.07 10.07 0 0112 20c-7 0-11-8-11-8a18.45 18.45 0 015.06-5.94M9.9 4.24A9.12 9.12 0 0112 4c7 0 11 8 11 8a18.5 18.5 0 01-2.16 3.19m-6.72-1.07a3 3 0 11-4.24-4.24"/><line x1="1" y1="1" x2="23" y2="23"/></svg>';
+    document.querySelectorAll('.pw-wrap').forEach(function (wrap) {
+      if (wrap.querySelector('.pw-toggle-btn')) return;
+      var input = wrap.querySelector('input[type="password"], input[type="text"]');
+      if (!input || input.type !== 'password') return;
+      var btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'pw-toggle-btn';
+      btn.setAttribute('aria-label', 'Show password');
+      btn.setAttribute('title', 'Show password');
+      btn.innerHTML = eyeOn + eyeOff;
+      btn.addEventListener('click', function () {
+        var visible = input.type === 'text';
+        input.type = visible ? 'password' : 'text';
+        wrap.classList.toggle('pw-visible', !visible);
+        btn.setAttribute('aria-label', visible ? 'Show password' : 'Hide password');
+        btn.setAttribute('title', visible ? 'Show password' : 'Hide password');
+      });
+      wrap.appendChild(btn);
+    });
+  }
+  document.addEventListener('DOMContentLoaded', initPwToggles);
+  document.addEventListener('bsafe-admin-ready', initPwToggles);
+
+  window.redirect = function redirect(url, delay) {
+    setTimeout(function () {
+      location.href = url;
+    }, delay || 600);
+  };
+
+  window.logout = function logout() {
+    var headers = {};
+    var csrfEl = document.querySelector('meta[name="csrf-token"]');
+    if (csrfEl && csrfEl.content) headers['X-CSRF-Token'] = csrfEl.content;
+    fetch((window.BSAFE_BASE_PATH || '') + '/api/auth/logout', { method: 'POST', credentials: 'same-origin', headers: headers })
+      .catch(function () {})
+      .finally(function () {
+        window.clearToken();
+        location.href = (window.BSAFE_BASE_PATH || '') + '/login';
+      });
+  };
+
+  window.escHtml = function escHtml(s) {
+    const d = document.createElement('div');
+    d.textContent = s;
+    return d.innerHTML;
+  };
+
+  /** Password validation (matches server rules). Fetches rules from API or uses defaults. */
+  window.bsafeValidatePassword = async function bsafeValidatePassword(password, rules) {
+    if (!rules) {
+      try {
+        var r = await fetch((window.BSAFE_BASE_PATH || '') + '/api/auth/password-rules', { credentials: 'same-origin' });
+        if (r.ok) rules = await r.json();
+      } catch (e) {}
+      rules = rules || { min_length: 8, max_length: 256, require_upper: true, require_lower: true, require_digit: true, require_symbol: false };
+    }
+    var pw = String(password || '');
+    if (pw.length < rules.min_length) return { ok: false, error: 'Password must be at least ' + rules.min_length + ' characters.' };
+    if (pw.length > rules.max_length) return { ok: false, error: 'Password must be no more than ' + rules.max_length + ' characters.' };
+    if (rules.require_upper && !/[A-Z]/.test(pw)) return { ok: false, error: 'Password must contain at least one uppercase letter.' };
+    if (rules.require_lower && !/[a-z]/.test(pw)) return { ok: false, error: 'Password must contain at least one lowercase letter.' };
+    if (rules.require_digit && !/\d/.test(pw)) return { ok: false, error: 'Password must contain at least one digit.' };
+    if (rules.require_symbol && !/[^A-Za-z0-9]/.test(pw)) return { ok: false, error: 'Password must contain at least one symbol (e.g. !@#$%).' };
+    return { ok: true };
+  };
+
+  window.updateNavAuth = function updateNavAuth() {
+    const signIn = document.getElementById('nav-signin');
+    if (signIn) signIn.style.display = '';
+    const accountEl = document.getElementById('nav-account');
+    if (accountEl) accountEl.style.display = 'none';
+    const adminEl = document.getElementById('nav-admin');
+    function setAdminNav(show) {
+      if (adminEl) { adminEl.style.display = show ? '' : 'none'; adminEl.style.visibility = show ? 'visible' : 'hidden'; adminEl.style.pointerEvents = show ? 'auto' : 'none'; }
+    }
+    if (adminEl) {
+      setAdminNav(false);
+    }
+    fetch((window.BSAFE_BASE_PATH || '') + '/api/account/me', { credentials: 'same-origin' })
+      .then(function (r) {
+        if (r.status === 401) return { admin: false, isAdmin: false };
+        return r.ok ? r.json() : { admin: false, isAdmin: false };
+      })
+      .then(function (d) {
+        var hasSession = d && d.email;
+        if (hasSession) {
+          if (signIn) signIn.style.display = 'none';
+          if (accountEl) accountEl.style.display = '';
+        }
+        setAdminNav(d && d.isAdmin === true);
+        var logoutEl = document.getElementById('nav-logout');
+        if (logoutEl) logoutEl.style.display = hasSession ? '' : 'none';
+      })
+      .catch(function () { setAdminNav(false); });
+  };
+
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', window.updateNavAuth);
+  } else {
+    window.updateNavAuth();
+  }
+
+  /** Admin form password validation before submit */
+  function initAdminPwValidation() {
+    if (!document.body.classList.contains('bsafe-admin-page')) return;
+    document.querySelectorAll('form').forEach(function (form) {
+      var action = (form.querySelector('input[name="action"]') || {}).value;
+      if (!action) return;
+      if (form.dataset.pwValidated) return;
+      form.dataset.pwValidated = '1';
+      form.addEventListener('submit', function (e) {
+        if (action === 'create-user') {
+          var pw = (form.querySelector('input[name="password"]') || {}).value || '';
+          if (pw.length > 0) {
+            e.preventDefault();
+            window.bsafeValidatePassword(pw).then(function (r) {
+              if (!r.ok) { if (window.setMsg) window.setMsg(r.error, 'error'); else alert(r.error); return; }
+              form.submit();
+            });
+            return false;
+          }
+        } else if (action === 'create-admin') {
+          var pw = (form.querySelector('input[name="password"]') || {}).value || '';
+          if (pw.length > 0) {
+            e.preventDefault();
+            window.bsafeValidatePassword(pw).then(function (r) {
+              if (!r.ok) { if (window.setMsg) window.setMsg(r.error, 'error'); else alert(r.error); return; }
+              form.submit();
+            });
+            return false;
+          }
+        } else if (action === 'reset-password') {
+          var np = (form.querySelector('input[name="new_password"]') || {}).value || '';
+          var cp = (form.querySelector('input[name="confirm_password"]') || {}).value || '';
+          if (np !== cp) { e.preventDefault(); if (window.setMsg) window.setMsg('Passwords do not match.', 'error'); else alert('Passwords do not match.'); return false; }
+          if (np.length > 0) {
+            e.preventDefault();
+            window.bsafeValidatePassword(np).then(function (r) {
+              if (!r.ok) { if (window.setMsg) window.setMsg(r.error, 'error'); else alert(r.error); return; }
+              form.submit();
+            });
+            return false;
+          }
+        }
+      });
+    });
+  }
+  document.addEventListener('DOMContentLoaded', initAdminPwValidation);
+  document.addEventListener('bsafe-admin-ready', initAdminPwValidation);
+})();

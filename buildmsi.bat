@@ -1,0 +1,1 @@
+dotnet build "BSAFE_Installer\BSAFE_Installer.wixproj" -c Release -p:Platform=x64

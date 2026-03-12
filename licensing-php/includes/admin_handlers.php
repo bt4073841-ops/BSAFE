@@ -1,0 +1,1053 @@
+<?php
+/**
+ * Admin web handlers: POST actions and redirects.
+ * Included by admin.php after auth. Expects: $store, $cfg, $dataDir, $adminBaseUrl, $action, $message, $plans.
+ * All handlers redirect and exit; control only returns if no handler matched.
+ */
+declare(strict_types=1);
+
+require_once __DIR__ . '/admin_resolve.php';
+require_once __DIR__ . '/csrf.php';
+
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && !csrf_validate()) {
+    $_SESSION['admin_message'] = 'Invalid request. Please refresh the page and try again.';
+    header('Location: ' . $adminBaseUrl . '/' . ($adminSection ?? 'products'));
+    exit;
+}
+
+// Detect post_max_size exceeded: POST with empty $_POST but large body (common when uploading big files)
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && empty($_POST) && isset($_SERVER['CONTENT_LENGTH']) && (int) $_SERVER['CONTENT_LENGTH'] > 0) {
+    $postMax = ini_get('post_max_size');
+    $errMsg = 'Request too large. If uploading a file, increase post_max_size and upload_max_filesize in php.ini. Current post_max_size: ' . ($postMax ?: 'unknown') . '.';
+    $_SESSION['admin_message'] = $errMsg;
+    $isXhr = !empty($_SERVER['HTTP_X_REQUESTED_WITH']) && strtolower($_SERVER['HTTP_X_REQUESTED_WITH']) === 'xmlhttprequest';
+    if ($isXhr) {
+        header('Content-Type: application/json; charset=utf-8');
+        echo json_encode(['ok' => false, 'message' => $errMsg, 'redirect' => $adminBaseUrl . '/products?sub=releases']);
+        exit;
+    }
+    header('Location: ' . $adminBaseUrl . '/products?sub=releases');
+    exit;
+}
+
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && $action === 'create-user') {
+    require_once __DIR__ . '/validation.php';
+    $email = validation_email($_POST['email'] ?? null);
+    $password = (string) ($_POST['password'] ?? '');
+    $pwCheck = validation_password($password, $cfg['password_rules'] ?? null);
+    if ($email !== null && $pwCheck['ok']) {
+        if (!$store->findUserByEmail($email)) {
+            $uid = 'usr-' . auth_generate_license_key();
+            $hash = auth_hash_password($password);
+            $now = iso_utc();
+            $store->createUser($uid, $email, $hash, $now, '', '');
+            $ip = $_SERVER['REMOTE_ADDR'] ?? '?';
+            $store->addActivityLog('account_created', $ip, '/admin', json_encode(['email' => $email, 'userId' => $uid, 'source' => 'admin']), $now);
+            $message = 'User created: ' . htmlspecialchars($email);
+        } else {
+            $message = 'User already exists for this email.';
+        }
+        unset($_SESSION['admin_form_create_user']);
+        $redirectSub = '';
+    } else {
+        $message = $email === null ? 'Invalid email.' : ($pwCheck['error'] ?? 'Invalid password.');
+        if ($email !== null) {
+            $_SESSION['admin_form_create_user'] = ['email' => $email];  // $email already validated, max 254
+        }
+        $redirectSub = '?sub=create-user';
+    }
+    $_SESSION['admin_message'] = $message;
+    header('Location: ' . $adminBaseUrl . '/users' . $redirectSub);
+    exit;
+}
+
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && $action === 'update-reseller-pricing') {
+    require_once __DIR__ . '/reseller.php';
+    $accountId = trim((string) ($_POST['account_id'] ?? ''));
+    if ($accountId === '') {
+        $_SESSION['admin_message'] = 'Account ID required.';
+        header('Location: ' . $adminBaseUrl . '/resellers');
+        exit;
+    }
+    $priceCentsOverride = isset($_POST['price_cents_override']) && $_POST['price_cents_override'] !== '' ? (int) $_POST['price_cents_override'] : null;
+    $priceOverridesRaw = $_POST['price_overrides'] ?? [];
+    $priceOverrides = [];
+    if (is_array($priceOverridesRaw)) {
+        foreach ($priceOverridesRaw as $k => $v) {
+            if (is_string($k) && $v !== null && $v !== '' && is_numeric($v)) {
+                $priceOverrides[$k] = (int) $v;
+            }
+        }
+    }
+    $opts = ['priceCentsOverride' => $priceCentsOverride, 'priceOverrides' => $priceOverrides ?: null];
+    $result = reseller_update_pricing($dataDir, $accountId, $opts);
+    if (isset($result['error'])) {
+        $_SESSION['admin_message'] = $result['error'];
+    } else {
+        $_SESSION['admin_message'] = 'Pricing updated.';
+    }
+    header('Location: ' . $adminBaseUrl . '/resellers');
+    exit;
+}
+
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && $action === 'regenerate-reseller-key') {
+    require_once __DIR__ . '/reseller.php';
+    $accountId = trim((string) ($_POST['account_id'] ?? ''));
+    if ($accountId === '') {
+        $_SESSION['admin_message'] = 'Account ID required.';
+        header('Location: ' . $adminBaseUrl . '/resellers');
+        exit;
+    }
+    $result = reseller_regenerate_api_key($dataDir, $accountId);
+    if (isset($result['error'])) {
+        $_SESSION['admin_message'] = $result['error'];
+    } else {
+        $_SESSION['admin_message'] = 'New API key generated. Copy it now; it will not be shown again: ' . ($result['apiKey'] ?? '');
+    }
+    header('Location: ' . $adminBaseUrl . '/resellers');
+    exit;
+}
+
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && $action === 'create-reseller-account') {
+    require_once __DIR__ . '/validation.php';
+    require_once __DIR__ . '/reseller.php';
+    $email = validation_email($_POST['email'] ?? null);
+    $applicationId = trim($_POST['application_id'] ?? '');
+    $companyName = trim($_POST['company_name'] ?? '');
+    $priceCentsOverride = isset($_POST['price_cents_override']) && $_POST['price_cents_override'] !== '' ? (int) $_POST['price_cents_override'] : null;
+    if ($email === null) {
+        $_SESSION['admin_message'] = 'Valid email required.';
+        $_SESSION['admin_form_create_reseller'] = ['email' => substr(trim($_POST['email'] ?? ''), 0, 254), 'company_name' => substr($companyName, 0, 200)];
+    } else {
+        unset($_SESSION['admin_form_create_reseller']);
+        $result = reseller_create_account($dataDir, [
+            'applicationId' => $applicationId ?: null,
+            'email' => $email,
+            'companyName' => $companyName,
+            'priceCentsOverride' => $priceCentsOverride,
+        ]);
+        if (isset($result['error'])) {
+            $_SESSION['admin_message'] = $result['error'];
+            $_SESSION['admin_form_create_reseller'] = ['email' => $email, 'company_name' => substr($companyName, 0, 200)];
+        } else {
+            $user = $store->findUserByEmail($email);
+            if (!$user) {
+                $uid = 'usr-' . auth_generate_license_key();
+                $hash = auth_hash_password(bin2hex(random_bytes(24)));
+                $now = iso_utc();
+                $store->createUser($uid, $email, $hash, $now, '', $companyName);
+                $store->setUserType($uid, 'reseller');
+                $ip = $_SERVER['REMOTE_ADDR'] ?? '?';
+                $store->addActivityLog('account_created', $ip, '/admin', json_encode(['email' => $email, 'userId' => $uid, 'source' => 'reseller']), $now);
+            } else {
+                $uid = (string) ($user['id'] ?? '');
+                if ($uid !== '') $store->setUserType($uid, 'reseller');
+            }
+            $_SESSION['admin_message'] = 'Reseller account created. API key (copy now, not shown again): ' . ($result['apiKey'] ?? '');
+        }
+    }
+    $redirectSection = ($_POST['redirect_section'] ?? '') === 'users' ? 'users' : 'resellers';
+    header('Location: ' . $adminBaseUrl . '/' . $redirectSection . ($redirectSection === 'users' ? '?sub=create-reseller' : ''));
+    exit;
+}
+
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && $action === 'approve-nonprofit') {
+    require_once __DIR__ . '/validation.php';
+    $email = validation_email($_POST['email'] ?? null);
+    $orgName = trim($_POST['org_name'] ?? '');
+    if ($email === null) {
+        $_SESSION['admin_message'] = 'Valid email required.';
+        $_SESSION['admin_form_approve_nonprofit'] = ['email' => substr(trim($_POST['email'] ?? ''), 0, 254), 'org_name' => substr($orgName, 0, 200)];
+    } else {
+        unset($_SESSION['admin_form_approve_nonprofit']);
+        $user = $store->findUserByEmail($email);
+        if (!$user) {
+            $uid = 'usr-' . auth_generate_license_key();
+            $hash = auth_hash_password(bin2hex(random_bytes(24)));
+            $now = iso_utc();
+            $store->createUser($uid, $email, $hash, $now, '', $orgName);
+            $store->setUserType($uid, 'nonprofit');
+            $ip = $_SERVER['REMOTE_ADDR'] ?? '?';
+            $store->addActivityLog('account_created', $ip, '/admin', json_encode(['email' => $email, 'userId' => $uid, 'source' => 'nonprofit']), $now);
+            $_SESSION['admin_message'] = 'Nonprofit approved. User created. They can reset password at /reset-password to sign in.';
+        } else {
+            $uid = (string) ($user['id'] ?? '');
+            if ($uid !== '') {
+                $store->setUserType($uid, 'nonprofit');
+                $_SESSION['admin_message'] = 'Nonprofit approved. User will see 50% off pricing when they sign in.';
+            } else {
+                $_SESSION['admin_message'] = 'Could not find user.';
+            }
+        }
+    }
+    $redirectSection = ($_POST['redirect_section'] ?? '') === 'users' ? 'users' : 'resellers';
+    header('Location: ' . $adminBaseUrl . '/' . $redirectSection . ($redirectSection === 'users' ? '?sub=create-nonprofit' : '?sub=nonprofit-apps'));
+    exit;
+}
+
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && $action === 'create-admin') {
+    require_once __DIR__ . '/validation.php';
+    $email = validation_email($_POST['email'] ?? null) ?? 'admin@localhost';
+    $password = (string) ($_POST['password'] ?? '');
+    $pwCheck = validation_password($password, $cfg['password_rules'] ?? null);
+    if (!$pwCheck['ok']) {
+        $password = bin2hex(random_bytes(12));
+    }
+    $hash = auth_hash_password($password);
+    $now = iso_utc();
+    $user = $store->findUserByEmail($email);
+    if (!$user) {
+        $uid = 'usr-' . auth_generate_license_key();
+        $store->createUser($uid, $email, $hash, $now, 'Admin', 'BSAFE');
+    } else {
+        $uid = (string) ($user['id'] ?? '');
+        if ($uid !== '') {
+            $store->updateUserPassword($uid, $hash);
+        }
+    }
+    $store->grantAdmin($uid, $now);
+    $message = 'Admin created/updated: ' . htmlspecialchars($email) . '. Password: ' . htmlspecialchars($password) . ' (save it).';
+    $_SESSION['admin_message'] = $message;
+    header('Location: ' . $adminBaseUrl . '/users?sub=create-admin');
+    exit;
+}
+
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && $action === 'revoke-admin') {
+    $userId = trim((string) ($_POST['user_id'] ?? ''));
+    $adminIds = $store->listAdminUserIds();
+    if (count($adminIds) <= 1) {
+        $_SESSION['admin_message'] = 'Cannot revoke the last admin.';
+    } elseif ($userId !== '' && in_array($userId, $adminIds, true)) {
+        $store->revokeAdmin($userId);
+        $_SESSION['admin_message'] = 'Admin rights revoked.';
+    } else {
+        $_SESSION['admin_message'] = 'Invalid user or user is not an admin.';
+    }
+    header('Location: ' . $adminBaseUrl . '/users?sub=list');
+    exit;
+}
+
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && $action === 'delete-admin-user') {
+    $userId = trim((string) ($_POST['user_id'] ?? ''));
+    $adminIds = $store->listAdminUserIds();
+    if (count($adminIds) <= 1 && in_array($userId, $adminIds, true)) {
+        $_SESSION['admin_message'] = 'Cannot delete the last admin.';
+    } elseif ($userId !== '') {
+        $user = $store->findUserById($userId);
+        $email = (string) ($user['email'] ?? '');
+        $ip = $_SERVER['REMOTE_ADDR'] ?? '?';
+        $now = iso_utc();
+        $store->addActivityLog('account_deleted', $ip, '/admin', json_encode(['email' => $email, 'userId' => $userId, 'source' => 'admin']), $now);
+        $store->revokeAdmin($userId);
+        $store->deleteUserCascade($userId);
+        $_SESSION['admin_message'] = 'User and account deleted.';
+    } else {
+        $_SESSION['admin_message'] = 'Invalid user.';
+    }
+    header('Location: ' . $adminBaseUrl . '/users?sub=list');
+    exit;
+}
+
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && $action === 'reset-password') {
+    require_once __DIR__ . '/validation.php';
+    $userId = trim((string) ($_POST['user_id'] ?? ''));
+    $newPassword = (string) ($_POST['new_password'] ?? '');
+    $confirmPassword = (string) ($_POST['confirm_password'] ?? '');
+    if ($userId !== '' && $store->findUserById($userId)) {
+        $pwCheck = validation_password($newPassword, $cfg['password_rules'] ?? null);
+        if (!$pwCheck['ok']) {
+            $_SESSION['admin_message'] = $pwCheck['error'];
+        } elseif ($newPassword !== $confirmPassword) {
+            $_SESSION['admin_message'] = 'Passwords do not match.';
+        } else {
+            $store->updateUserPassword($userId, auth_hash_password($newPassword));
+            $_SESSION['admin_message'] = 'Password reset.';
+        }
+    } else {
+        $_SESSION['admin_message'] = 'User not found.';
+    }
+    header('Location: ' . $adminBaseUrl . '/users' . ($userId ? '?user=' . rawurlencode($userId) : ''));
+    exit;
+}
+
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && $action === 'update-user') {
+    $userId = trim((string) ($_POST['user_id'] ?? ''));
+    $fullName = trim((string) ($_POST['full_name'] ?? ''));
+    $companyName = trim((string) ($_POST['company_name'] ?? ''));
+    $userType = in_array($_POST['user_type'] ?? '', ['user', 'reseller', 'nonprofit'], true) ? $_POST['user_type'] : 'user';
+    $accountStatus = in_array($_POST['account_status'] ?? '', ['active', 'hold'], true) ? $_POST['account_status'] : 'active';
+    if ($userId !== '' && $store->findUserById($userId)) {
+        $store->upsertUserProfile($userId, $fullName, $companyName, iso_utc());
+        $store->setUserType($userId, $userType);
+        $store->setUserAccountStatus($userId, $accountStatus);
+        $_SESSION['admin_message'] = 'User updated.';
+    } else {
+        $_SESSION['admin_message'] = 'User not found.';
+    }
+    header('Location: ' . $adminBaseUrl . '/users' . ($userId ? '?user=' . rawurlencode($userId) : ''));
+    exit;
+}
+
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && $action === 'delete-user') {
+    $userId = trim((string) ($_POST['user_id'] ?? ''));
+    $adminIds = $store->listAdminUserIds();
+    if ($userId !== '' && in_array($userId, $adminIds, true) && count($adminIds) <= 1) {
+        $_SESSION['admin_message'] = 'Cannot delete the last admin.';
+    } elseif ($userId !== '' && $store->findUserById($userId)) {
+        $user = $store->findUserById($userId);
+        $email = (string) ($user['email'] ?? '');
+        $ip = $_SERVER['REMOTE_ADDR'] ?? '?';
+        $now = iso_utc();
+        $store->addActivityLog('account_deleted', $ip, '/admin', json_encode(['email' => $email, 'userId' => $userId, 'source' => 'admin']), $now);
+        $store->revokeAdmin($userId);
+        $store->deleteUserCascade($userId);
+        $_SESSION['admin_message'] = 'User deleted.';
+    } else {
+        $_SESSION['admin_message'] = 'User not found.';
+    }
+    header('Location: ' . $adminBaseUrl . '/users');
+    exit;
+}
+
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && $action === 'add-release') {
+    $addReleaseSuccess = false;
+    $version = trim($_POST['version'] ?? '');
+    $channel = trim($_POST['channel'] ?? 'stable');
+    $productType = validation_product_type($_POST['product_type'] ?? null);
+    $downloadUrl = trim($_POST['download_url'] ?? '');
+    $sha256 = trim($_POST['sha256'] ?? '');
+    $notes = trim($_POST['notes'] ?? '');
+    if ($version !== '' && preg_match('/^[\d.]+$/', $version) && strlen($version) <= 32) {
+        $baseUrl = (isset($_SERVER['HTTPS']) && $_SERVER['HTTPS'] === 'on' ? 'https' : 'http') . '://' . ($_SERVER['HTTP_HOST'] ?? '');
+        $releasesDir = rtrim($dataDir, DIRECTORY_SEPARATOR) . DIRECTORY_SEPARATOR . 'releases';
+        if (!is_dir($releasesDir)) {
+            @mkdir($releasesDir, 0755, true);
+        }
+        $prefix = ['agent' => 'BSAFE_Installer', 'manager' => 'BSAFE_Manager', 'rescue' => 'BSAFE_Rescue', 'other' => 'BSAFE_Other'][$productType] ?? 'BSAFE_Installer';
+        $uploadError = null;
+        $msiFile = $_FILES['msi_file'] ?? null;
+        if ($msiFile && is_array($msiFile) && ($msiFile['name'] ?? '') !== '' && $msiFile['error'] !== UPLOAD_ERR_OK) {
+            require_once __DIR__ . '/validation.php';
+            $uploadCheck = validation_release_upload($msiFile);
+            $uploadError = $uploadCheck['error'] ?? 'Upload failed.';
+        } elseif ($msiFile && $msiFile['error'] === UPLOAD_ERR_OK && $msiFile['size'] > 0) {
+            require_once __DIR__ . '/validation.php';
+            $uploadCheck = validation_release_upload($msiFile);
+            if (!$uploadCheck['ok']) {
+                $uploadError = $uploadCheck['error'] ?? 'Invalid upload.';
+            } else {
+            $versionDir = $releasesDir . DIRECTORY_SEPARATOR . $version;
+            if (!is_dir($versionDir)) {
+                @mkdir($versionDir, 0755, true);
+            }
+            $ext = strtolower(pathinfo($msiFile['name'], PATHINFO_EXTENSION) ?: 'msi');
+            if (!in_array($ext, VALID_EXTENSIONS, true)) $ext = 'msi';
+            $destName = $prefix . '_' . $version . '.' . $ext;
+            $destPath = $versionDir . DIRECTORY_SEPARATOR . $destName;
+            if (move_uploaded_file($msiFile['tmp_name'], $destPath)) {
+                $downloadUrl = ($productType === 'agent' && strtolower($ext) === 'msi')
+                    ? rtrim($baseUrl, '/') . '/api/updates/download/' . $version
+                    : rtrim($baseUrl, '/') . '/api/updates/download/' . $version . '?productType=' . urlencode($productType) . '&ext=' . urlencode(strtolower($ext));
+                if ($sha256 === '' && is_file($destPath) && function_exists('hash_file')) {
+                    $sha256 = hash_file('sha256', $destPath);
+                }
+            } else {
+                $message = 'Release saved but MSI upload failed (check releases dir is writable).';
+            }
+            }
+        }
+        if ($uploadError !== null) {
+            $message = $uploadError;
+        } elseif ($downloadUrl === '') {
+            $downloadUrl = rtrim($baseUrl, '/') . '/api/updates/download/' . $version;
+        } else {
+            $dl = $downloadUrl;
+            $dlLower = strtolower($dl);
+            if (strpos($dlLower, 'javascript:') === 0 || strpos($dlLower, 'data:') === 0 || strpos($dlLower, 'vbscript:') === 0) {
+                $message = 'Download URL must be http/https or a relative path.';
+                $downloadUrl = rtrim($baseUrl, '/') . '/api/updates/download/' . $version;
+            } elseif (!preg_match('#^(https?://|/)#', $dl)) {
+                $message = 'Download URL must start with http://, https://, or /.';
+                $downloadUrl = rtrim($baseUrl, '/') . '/api/updates/download/' . $version;
+            }
+        }
+        if ($uploadError === null) {
+        $now = iso_utc();
+        $id = 'rel-' . preg_replace('/[^a-z0-9.]/i', '-', $version) . '-' . preg_replace('/[^a-z0-9]/i', '-', $channel) . '-' . $productType;
+        try {
+            $store->upsertRelease($id, $version, $channel, $downloadUrl, $sha256, $notes, $now, false, $productType);
+            $addReleaseSuccess = true;
+            $message = $message ?: ('Release added (hidden). Use the Publish checkbox in the list to make it visible in downloads and update checks.');
+        } catch (Throwable $e) {
+            $message = 'Failed: ' . htmlspecialchars($e->getMessage());
+        }
+        }
+    } else {
+        $message = 'Invalid version (use digits and dots only).';
+    }
+    $_SESSION['admin_message'] = $message;
+    $isXhr = !empty($_SERVER['HTTP_X_REQUESTED_WITH']) && strtolower($_SERVER['HTTP_X_REQUESTED_WITH']) === 'xmlhttprequest';
+    if ($isXhr) {
+        header('Content-Type: application/json; charset=utf-8');
+        $redirectUrl = $adminBaseUrl . '/products?sub=releases';
+        echo json_encode(['ok' => $addReleaseSuccess, 'message' => $message, 'redirect' => $redirectUrl]);
+        exit;
+    }
+    header('Location: ' . $adminBaseUrl . '/products?sub=releases');
+    exit;
+}
+
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && $action === 'set-release-published') {
+    $version = trim($_POST['version'] ?? '');
+    $channel = trim($_POST['channel'] ?? 'stable');
+    $productType = validation_product_type($_POST['product_type'] ?? null);
+    $published = !empty($_POST['published']);
+    if ($version !== '' && preg_match('/^[\d.]+$/', $version) && strlen($version) <= 32) {
+        try {
+            $store->setReleasePublished($version, $channel, $productType, $published);
+            $message = $published ? ('Release published: ' . htmlspecialchars($version) . '.') : ('Release hidden: ' . htmlspecialchars($version) . '.');
+        } catch (Throwable $e) {
+            $message = 'Failed: ' . htmlspecialchars($e->getMessage());
+        }
+    } else {
+        $message = 'Invalid version.';
+    }
+    $_SESSION['admin_message'] = $message;
+    header('Location: ' . $adminBaseUrl . '/products?sub=releases');
+    exit;
+}
+
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && $action === 'delete-release') {
+    $version = trim($_POST['version'] ?? '');
+    $channel = trim($_POST['channel'] ?? 'stable');
+    $productType = validation_product_type($_POST['product_type'] ?? null);
+    if ($version !== '' && preg_match('/^[\d.]+$/', $version) && strlen($version) <= 32) {
+        $current = $store->getPublishedRelease($channel, $productType);
+        if ($current && ($current['version'] ?? '') === $version) {
+            $message = 'Cannot delete the published release. Publish another version first.';
+        } else {
+            $store->deleteRelease($version, $channel, $productType);
+            $releasesDir = rtrim($dataDir, DIRECTORY_SEPARATOR) . DIRECTORY_SEPARATOR . 'releases';
+            $deleteFile = !empty($_POST['delete_file']);
+            if ($deleteFile && is_dir($releasesDir)) {
+                $prefix = ['agent' => 'BSAFE_Installer', 'manager' => 'BSAFE_Manager', 'rescue' => 'BSAFE_Rescue', 'other' => 'BSAFE_Other'][$productType] ?? 'BSAFE_Installer';
+                $exts = $productType === 'agent' ? ['msi'] : ['msi', 'exe', 'iso', 'img', 'zip'];
+                $versionDir = $releasesDir . DIRECTORY_SEPARATOR . $version;
+                $realReleases = realpath($releasesDir);
+                $deleted = false;
+                foreach ($exts as $e) {
+                    $fp = $versionDir . DIRECTORY_SEPARATOR . $prefix . '_' . $version . '.' . $e;
+                    if (is_file($fp) && $realReleases !== false && realpath($fp) !== false && validation_path_under(realpath($fp), $realReleases)) {
+                        @unlink($fp);
+                        $deleted = true;
+                        break;
+                    }
+                }
+                if (!$deleted) {
+                    foreach ($exts as $e) {
+                        $fp = $releasesDir . DIRECTORY_SEPARATOR . $prefix . '_' . $version . '.' . $e;
+                        if (is_file($fp) && $realReleases !== false && realpath($fp) !== false && validation_path_under(realpath($fp), $realReleases)) {
+                            @unlink($fp);
+                            break;
+                        }
+                    }
+                }
+                if (is_dir($versionDir) && count(scandir($versionDir)) <= 2) {
+                    @rmdir($versionDir);
+                }
+            }
+            $message = 'Release deleted: ' . htmlspecialchars($version) . ' (' . htmlspecialchars($channel) . ').';
+        }
+    } else {
+        $message = 'Invalid version.';
+    }
+    $_SESSION['admin_message'] = $message;
+    header('Location: ' . $adminBaseUrl . '/products?sub=releases');
+    exit;
+}
+
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && $action === 'regenerate-admin-secret') {
+    $newSecret = base64_encode(random_bytes(32));
+    $now = iso_utc();
+    $store->upsertSiteSetting('admin_secret', $newSecret, $now);
+    $_SESSION['admin_message'] = 'Admin secret generated/regenerated. Update cron jobs or scripts that use it.';
+    header('Location: ' . $adminBaseUrl . '/site');
+    exit;
+}
+
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && $action === 'regenerate-auth-secret') {
+    $newSecret = base64_encode(random_bytes(32));
+    $now = iso_utc();
+    $store->upsertSiteSetting('auth_secret', $newSecret, $now);
+    $_SESSION['admin_message'] = 'Auth secret regenerated. All users have been logged out.';
+    header('Location: ' . $adminBaseUrl . '/site');
+    exit;
+}
+
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && $action === 'save-site-settings') {
+    $now = iso_utc();
+    $siteName = substr(trim((string) ($_POST['site_name'] ?? '')), 0, 120);
+    $siteUrl = substr(trim((string) ($_POST['site_url'] ?? '')), 0, 300);
+    $supportEmail = substr(trim((string) ($_POST['support_email'] ?? '')), 0, 255);
+    if ($siteName !== '') $store->upsertSiteSetting('site_name', $siteName, $now);
+    if ($siteUrl !== '' || $store->getSiteSetting('site_url') !== null) $store->upsertSiteSetting('site_url', $siteUrl, $now);
+    if ($supportEmail !== '' || $store->getSiteSetting('support_email') !== null) $store->upsertSiteSetting('support_email', $supportEmail, $now);
+    $_SESSION['admin_message'] = 'Site settings saved.';
+    header('Location: ' . $adminBaseUrl . '/site');
+    exit;
+}
+
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && $action === 'save-site-access') {
+    $enabled = !empty($_POST['staging_gate_enabled']);
+    $maintenance = !empty($_POST['maintenance_mode_enabled']);
+    $timeout = (int) ($_POST['session_timeout_minutes'] ?? 60);
+    if ($timeout < 1) $timeout = 60;
+    if ($timeout > 1440) $timeout = 1440;
+    $now = iso_utc();
+    $store->upsertSiteSetting('staging_gate_enabled', $enabled ? '1' : '0', $now);
+    $maintFile = $dataDir . DIRECTORY_SEPARATOR . 'maintenance.on';
+    if ($maintenance) {
+        @file_put_contents($maintFile, '');
+    } else {
+        @unlink($maintFile);
+    }
+    $store->upsertSiteSetting('session_timeout_minutes', (string) $timeout, $now);
+    $_SESSION['admin_message'] = 'Site access settings saved.';
+    header('Location: ' . $adminBaseUrl . '/site');
+    exit;
+}
+
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && $action === 'test-smtp') {
+    require_once __DIR__ . '/../includes/email.php';
+    $host = trim((string) ($_POST['smtp_host'] ?? ''));
+    $port = max(1, min(65535, (int) ($_POST['smtp_port'] ?? 587)));
+    $encryption = (string) ($_POST['smtp_encryption'] ?? 'starttls');
+    if (!in_array($encryption, ['starttls', 'ssl', 'none'], true)) $encryption = 'starttls';
+    $user = trim((string) ($_POST['smtp_user'] ?? ''));
+    $pass = (string) ($_POST['smtp_pass'] ?? '');
+    if ($pass === '' && $user !== '') {
+        $pass = (string) ($store->getSiteSetting('smtp_pass') ?? '');
+    }
+    $from = trim((string) ($_POST['smtp_from'] ?? ''));
+    $emailCfg = array_merge($cfg ?? [], ['smtp_encryption' => $encryption, 'smtp_ssl_verify' => ($cfg['smtp_ssl_verify'] ?? true)]);
+    $result = bsafe_smtp_test_connection($host, $port, $encryption, $user, $pass, $from, $emailCfg);
+    header('Content-Type: application/json; charset=utf-8');
+    echo json_encode($result);
+    exit;
+}
+
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && $action === 'send-test-email') {
+    require_once __DIR__ . '/validation.php';
+    require_once __DIR__ . '/../includes/email.php';
+    require_once __DIR__ . '/email_config.php';
+    $testTo = validation_email($_POST['smtp_test_to'] ?? null);
+    if ($testTo === null) {
+        header('Content-Type: application/json; charset=utf-8');
+        echo json_encode(['ok' => false, 'message' => 'Enter a valid email in "Test email to". Use a different address than From (many providers filter self-sent emails).']);
+        exit;
+    }
+    $emailCfg = get_email_cfg($store, $cfg ?? []);
+    $host = substr(trim((string) ($_POST['smtp_host'] ?? '')), 0, 255);
+    $port = max(1, min(65535, (int) ($_POST['smtp_port'] ?? 587)));
+    $encryption = (string) ($_POST['smtp_encryption'] ?? 'starttls');
+    if (!in_array($encryption, ['starttls', 'ssl', 'none'], true)) $encryption = 'starttls';
+    $user = substr(trim((string) ($_POST['smtp_user'] ?? '')), 0, 255);
+    $passFromForm = (string) ($_POST['smtp_pass'] ?? '');
+    $from = substr(trim((string) ($_POST['smtp_from'] ?? '')), 0, 255);
+    if ($host !== '') $emailCfg['smtp_host'] = $host;
+    if ($port > 0) $emailCfg['smtp_port'] = $port;
+    $emailCfg['smtp_encryption'] = $encryption;
+    if ($user !== '') $emailCfg['smtp_user'] = $user;
+    if ($passFromForm !== '') $emailCfg['smtp_pass'] = $passFromForm;
+    if ($from !== '') $emailCfg['smtp_from'] = $from;
+    if ($passFromForm !== '') {
+        $now = iso_utc();
+        $store->upsertSiteSetting('smtp_host', $host, $now);
+        $store->upsertSiteSetting('smtp_port', (string) $port, $now);
+        $store->upsertSiteSetting('smtp_encryption', $encryption, $now);
+        $store->upsertSiteSetting('smtp_user', $user, $now);
+        $store->upsertSiteSetting('smtp_pass', $passFromForm, $now);
+        $store->upsertSiteSetting('smtp_from', $from, $now);
+    }
+    if (trim((string) ($emailCfg['smtp_host'] ?? '')) === '' || trim((string) ($emailCfg['smtp_user'] ?? '')) === '' || trim((string) ($emailCfg['smtp_from'] ?? '')) === '') {
+        header('Content-Type: application/json; charset=utf-8');
+        echo json_encode(['ok' => false, 'message' => 'Fill in SMTP host, username, and From address (and password).']);
+        exit;
+    }
+    if (($emailCfg['smtp_pass'] ?? '') === '') {
+        header('Content-Type: application/json; charset=utf-8');
+        echo json_encode(['ok' => false, 'message' => 'Enter SMTP password in the form and send test again. Signup uses the saved password; saving it now will fix signup.']);
+        exit;
+    }
+    header('Content-Type: application/json; charset=utf-8');
+    try {
+        bsafe_send_email($testTo, 'signup', '123456', $emailCfg);
+        $note = ' If it does not arrive, check spam.';
+        if ($passFromForm !== '') {
+            $note .= ' SMTP settings (including password) were saved so signup will work.';
+        }
+        echo json_encode(['ok' => true, 'message' => 'Test email sent to ' . $testTo . '.' . $note]);
+    } catch (Throwable $e) {
+        error_log('[BSAFE] send-test-email failed: ' . $e->getMessage());
+        echo json_encode(['ok' => false, 'message' => $e->getMessage()]);
+    }
+    exit;
+}
+
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && $action === 'save-smtp') {
+    $now = iso_utc();
+    $host = substr(trim((string) ($_POST['smtp_host'] ?? '')), 0, 255);
+    $port = max(1, min(65535, (int) ($_POST['smtp_port'] ?? 587)));
+    $encryption = (string) ($_POST['smtp_encryption'] ?? 'starttls');
+    if (!in_array($encryption, ['starttls', 'ssl', 'none'], true)) $encryption = 'starttls';
+    $user = substr(trim((string) ($_POST['smtp_user'] ?? '')), 0, 255);
+    $pass = (string) ($_POST['smtp_pass'] ?? '');
+    $from = substr(trim((string) ($_POST['smtp_from'] ?? '')), 0, 255);
+    $store->upsertSiteSetting('smtp_host', $host, $now);
+    $store->upsertSiteSetting('smtp_port', (string) $port, $now);
+    $store->upsertSiteSetting('smtp_encryption', $encryption, $now);
+    $store->upsertSiteSetting('smtp_user', $user, $now);
+    $store->upsertSiteSetting('smtp_from', $from, $now);
+    if ($pass !== '') $store->upsertSiteSetting('smtp_pass', $pass, $now);
+    $_SESSION['admin_message'] = 'SMTP settings saved.';
+    header('Location: ' . $adminBaseUrl . '/email');
+    exit;
+}
+
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && $action === 'save-email-templates') {
+    $now = iso_utc();
+    $templates = [];
+    $pairs = [
+        'signup' => ['et_signup_subject', 'et_signup_body'],
+        'login_mfa' => ['et_mfa_subject', 'et_mfa_body'],
+        'password_reset' => ['et_reset_subject', 'et_reset_body'],
+    ];
+    foreach ($pairs as $purpose => $keys) {
+        $subjKey = $keys[0];
+        $bodyKey = $keys[1];
+        $subj = substr(trim((string) ($_POST[$subjKey] ?? '')), 0, 200);
+        $body = substr(trim((string) ($_POST[$bodyKey] ?? '')), 0, 4000);
+        if ($subj !== '' || $body !== '') {
+            $templates[$purpose] = [];
+            if ($subj !== '') $templates[$purpose]['subject'] = $subj;
+            if ($body !== '') $templates[$purpose]['body_text'] = $body;
+        }
+    }
+    $store->upsertSiteSetting('email_templates', json_encode($templates), $now);
+    $_SESSION['admin_message'] = 'Email templates saved.';
+    header('Location: ' . $adminBaseUrl . '/email');
+    exit;
+}
+
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && $action === 'save-log-settings') {
+    $now = iso_utc();
+    $emails = substr(trim((string) ($_POST['log_notify_emails'] ?? '')), 0, 500);
+    $attacks = max(1, min(10000, (int) ($_POST['log_notify_attacks'] ?? 50)));
+    $errors = max(1, min(1000, (int) ($_POST['log_notify_errors'] ?? 10)));
+    $store->upsertSiteSetting('log_notify_emails', $emails, $now);
+    $store->upsertSiteSetting('log_notify_attacks_per_hour', (string) $attacks, $now);
+    $store->upsertSiteSetting('log_notify_errors_per_hour', (string) $errors, $now);
+    $_SESSION['admin_message'] = 'Alert settings saved.';
+    header('Location: ' . $adminBaseUrl . '/email');
+    exit;
+}
+
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && $action === 'save-license-settings') {
+    $h = (int)($_POST['check_interval_hours'] ?? 24);
+    if ($h < 1) $h = 24;
+    if ($h > 168) $h = 168;
+    $now = iso_utc();
+    $store->upsertSiteSetting('check_interval_hours', (string)$h, $now);
+    $_SESSION['admin_message'] = 'License settings saved.';
+    header('Location: ' . $adminBaseUrl . '/licenses');
+    exit;
+}
+
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && $action === 'post-maintenance-alert') {
+    $title = substr(trim((string) ($_POST['alert_title'] ?? '')), 0, 200);
+    $message = substr(trim((string) ($_POST['alert_message'] ?? '')), 0, 2000);
+    $severity = strtolower(trim((string) ($_POST['alert_severity'] ?? 'info')));
+    if (!in_array($severity, ['info', 'warning', 'error', 'critical'], true)) $severity = 'info';
+    $expiresAt = trim((string) ($_POST['alert_expires'] ?? ''));
+    $expiresAt = $expiresAt !== '' ? $expiresAt : null;
+    if ($title !== '') {
+        $id = 'alt-' . bin2hex(random_bytes(16));
+        $now = iso_utc();
+        $store->createAlert($id, null, 'site', 'maintenance', $severity, $title, $message, '{}', $now, $expiresAt);
+        $_SESSION['admin_message'] = 'Maintenance alert posted.';
+    } else {
+        $_SESSION['admin_message'] = 'Title is required for maintenance alert.';
+    }
+    header('Location: ' . $adminBaseUrl . '/site');
+    exit;
+}
+
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && $action === 'unblock-rate-limit') {
+    require_once __DIR__ . '/validation.php';
+    require_once __DIR__ . '/rate_limit_unblock.php';
+    $unblockType = strtolower(trim((string) ($_POST['unblock_type'] ?? '')));
+    $unblockValue = trim((string) ($_POST['unblock_value'] ?? ''));
+    $redirectSection = ($_POST['redirect_section'] ?? '') === 'intrusion' ? 'intrusion' : (($_POST['redirect_section'] ?? '') === 'users' ? 'users' : 'site');
+    $count = 0;
+    $unblockEmail = validation_email($unblockValue);
+    if ($unblockType === 'email' && $unblockEmail !== null) {
+        $count = rate_limit_unblock_by_email($dataDir, $store, $unblockEmail);
+    } elseif ($unblockType === 'ip' && $unblockValue !== '' && strlen($unblockValue) <= 45 && !preg_match('/[\s\r\n]/', $unblockValue)) {
+        $count = rate_limit_unblock_by_ip($dataDir, $unblockValue);
+        require_once __DIR__ . '/blocklist.php';
+        blocklist_warning_clear_ip($dataDir, $unblockValue);
+    } else {
+        $_SESSION['admin_message'] = 'Invalid type or value. Use email or IP address.';
+        header('Location: ' . $adminBaseUrl . '/' . $redirectSection);
+        exit;
+    }
+    $_SESSION['admin_message'] = $count > 0
+        ? 'Cleared ' . $count . ' rate limit(s) for ' . ($unblockEmail ?? $unblockValue) . '.'
+        : 'No rate limits found for ' . ($unblockEmail ?? $unblockValue) . '. If the user cannot log in, set Account status to Active and Save.';
+    header('Location: ' . $adminBaseUrl . '/' . $redirectSection);
+    exit;
+}
+
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && $action === 'add-block') {
+    require_once __DIR__ . '/validation.php';
+    require_once __DIR__ . '/blocklist.php';
+    $blockType = strtolower(trim((string) ($_POST['block_type'] ?? '')));
+    $blockValue = trim((string) ($_POST['block_value'] ?? ''));
+    $reason = substr(trim((string) ($_POST['block_reason'] ?? '')), 0, 200);
+    $duration = trim((string) ($_POST['block_duration'] ?? ''));
+    $durationSeconds = 0;
+    if ($duration === '15min') $durationSeconds = 900;
+    elseif ($duration === '1h') $durationSeconds = 3600;
+    elseif ($duration === '24h') $durationSeconds = 86400;
+    elseif ($duration === '7d') $durationSeconds = 604800;
+    $blockEmail = validation_email($blockValue);
+    if ($blockType === 'ip' && $blockValue !== '' && strlen($blockValue) <= 45 && !preg_match('/[\s\r\n]/', $blockValue)) {
+        blocklist_add_ip($dataDir, $blockValue, $reason ?: 'Manual block', $durationSeconds);
+        $_SESSION['admin_message'] = 'IP ' . htmlspecialchars($blockValue) . ' added to blocklist.';
+    } elseif ($blockType === 'email' && $blockEmail !== null) {
+        blocklist_add_email($dataDir, $blockEmail, $reason ?: 'Manual block', $durationSeconds);
+        $_SESSION['admin_message'] = 'Email ' . htmlspecialchars($blockEmail) . ' added to blocklist.';
+    } else {
+        $_SESSION['admin_message'] = 'Invalid type or value. Use a valid IP or email.';
+    }
+    header('Location: ' . $adminBaseUrl . '/intrusion');
+    exit;
+}
+
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && $action === 'clear-block-warning') {
+    require_once __DIR__ . '/blocklist.php';
+    $ip = trim((string) ($_POST['warning_ip'] ?? ''));
+    if ($ip !== '' && strlen($ip) <= 45 && !preg_match('/[\s\r\n]/', $ip)) {
+        blocklist_warning_clear_ip($dataDir, $ip);
+        $_SESSION['admin_message'] = 'Warning cleared for ' . htmlspecialchars($ip) . '.';
+    }
+    header('Location: ' . $adminBaseUrl . '/intrusion');
+    exit;
+}
+
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && $action === 'remove-block') {
+    require_once __DIR__ . '/validation.php';
+    require_once __DIR__ . '/blocklist.php';
+    $blockType = strtolower(trim((string) ($_POST['block_type'] ?? '')));
+    $blockValue = trim((string) ($_POST['block_value'] ?? ''));
+    $removed = false;
+    $blockEmail = validation_email($blockValue);
+    if ($blockType === 'ip' && $blockValue !== '') {
+        $removed = blocklist_remove_ip($dataDir, $blockValue);
+        if ($removed) blocklist_warning_clear_ip($dataDir, $blockValue);
+    } elseif ($blockType === 'email' && $blockEmail !== null) {
+        $removed = blocklist_remove_email($dataDir, $blockEmail);
+    }
+    $_SESSION['admin_message'] = $removed ? 'Block removed.' : 'Block not found or already expired.';
+    header('Location: ' . $adminBaseUrl . '/intrusion');
+    exit;
+}
+
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && $action === 'save-rate-limit-settings') {
+    require_once __DIR__ . '/rate_limit_unblock.php';
+    $now = iso_utc();
+    $warningResetHours = isset($_POST['block_warning_reset_hours']) ? max(1, min(168, (int) $_POST['block_warning_reset_hours'])) : null;
+    if ($warningResetHours !== null) {
+        $store->upsertSiteSetting('block_warning_reset_hours', (string) $warningResetHours, $now);
+    }
+    $keys = ['login_ip', 'login_email', 'admin_access_ip', 'unsafe_url', 'pw_reset_ip', 'pw_reset_email', 'signup_ip', 'signup_email', 'support_ip', 'support_user', 'checkout', 'emergency_token', 'emergency_token_upload', 'reseller_apply', 'nonprofit_apply', 'account_pw_change'];
+    foreach ($keys as $k) {
+        $max = isset($_POST["rate_limit_{$k}_max"]) ? max(0, min(1000, (int) $_POST["rate_limit_{$k}_max"])) : null;
+        $window = null;
+        if (!empty($_POST["rate_limit_{$k}_forever"])) {
+            $window = 999999999;
+        } elseif (isset($_POST["rate_limit_{$k}_val"]) && isset($_POST["rate_limit_{$k}_unit"])) {
+            $window = rate_limit_display_to_seconds((int) $_POST["rate_limit_{$k}_val"], (string) $_POST["rate_limit_{$k}_unit"]);
+        }
+        if ($max !== null) $store->upsertSiteSetting("rate_limit_{$k}_max", (string) $max, $now);
+        if ($window !== null) $store->upsertSiteSetting("rate_limit_{$k}_window", (string) $window, $now);
+    }
+    $_SESSION['admin_message'] = 'Rate limit settings saved.';
+    header('Location: ' . $adminBaseUrl . '/intrusion');
+    exit;
+}
+
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && $action === 'save-billing-secret') {
+    $secretField = trim((string) ($_POST['secret_field'] ?? ''));
+    $allowed = ['stripe_secret_key', 'stripe_webhook_secret', 'paypal_client_secret'];
+    if (in_array($secretField, $allowed, true)) {
+        $value = trim((string) ($_POST[$secretField] ?? ''));
+        if ($value !== '') {
+            $store->upsertSiteSetting($secretField, $value, iso_utc());
+            $_SESSION['admin_message'] = 'Secret updated.';
+        } else {
+            $_SESSION['admin_message'] = 'Enter a value to update. Leave blank to keep current.';
+        }
+    }
+    header('Location: ' . $adminBaseUrl . '/products?sub=billing');
+    exit;
+}
+
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && $action === 'save-billing') {
+    $now = iso_utc();
+    $siteUrl = trim((string) ($_POST['site_url'] ?? ''));
+    $stripeSecret = trim((string) ($_POST['stripe_secret_key'] ?? ''));
+    $stripeWebhook = trim((string) ($_POST['stripe_webhook_secret'] ?? ''));
+    $stripeLogoUrl = trim((string) ($_POST['stripe_logo_url'] ?? ''));
+    $stripeDisplayName = trim((string) ($_POST['stripe_display_name'] ?? ''));
+    $stripeBgColor = preg_match('/^#[0-9a-fA-F]{6}$/', trim((string) ($_POST['stripe_background_color'] ?? ''))) ? trim($_POST['stripe_background_color']) : '#0b0f19';
+    $stripeBtnColor = preg_match('/^#[0-9a-fA-F]{6}$/', trim((string) ($_POST['stripe_button_color'] ?? ''))) ? trim($_POST['stripe_button_color']) : '#2563eb';
+    $stripeFont = in_array(trim((string) ($_POST['stripe_font_family'] ?? '')), ['source_sans_pro', 'open_sans', 'roboto', 'raleway', 'nunito', 'pt_sans', 'roboto_slab'], true) ? trim($_POST['stripe_font_family']) : 'source_sans_pro';
+    $stripeBorder = in_array(trim((string) ($_POST['stripe_border_style'] ?? '')), ['rounded', 'sharp'], true) ? trim($_POST['stripe_border_style']) : 'rounded';
+    $paypalBrandName = substr(trim((string) ($_POST['paypal_brand_name'] ?? '')), 0, 127);
+    $paypalClientId = trim((string) ($_POST['paypal_client_id'] ?? ''));
+    $paypalSecret = trim((string) ($_POST['paypal_client_secret'] ?? ''));
+    $paypalMode = in_array($_POST['paypal_mode'] ?? '', ['sandbox', 'live'], true) ? $_POST['paypal_mode'] : 'sandbox';
+    $store->upsertSiteSetting('site_url', $siteUrl, $now);
+    $store->upsertSiteSetting('paypal_client_id', $paypalClientId, $now);
+    $store->upsertSiteSetting('paypal_mode', $paypalMode, $now);
+    $store->upsertSiteSetting('stripe_logo_url', $stripeLogoUrl, $now);
+    $store->upsertSiteSetting('stripe_display_name', $stripeDisplayName, $now);
+    $store->upsertSiteSetting('stripe_background_color', $stripeBgColor, $now);
+    $store->upsertSiteSetting('stripe_button_color', $stripeBtnColor, $now);
+    $store->upsertSiteSetting('stripe_font_family', $stripeFont, $now);
+    $store->upsertSiteSetting('stripe_border_style', $stripeBorder, $now);
+    $store->upsertSiteSetting('paypal_brand_name', $paypalBrandName, $now);
+    if ($stripeSecret !== '') $store->upsertSiteSetting('stripe_secret_key', $stripeSecret, $now);
+    if ($stripeWebhook !== '') $store->upsertSiteSetting('stripe_webhook_secret', $stripeWebhook, $now);
+    if ($paypalSecret !== '') $store->upsertSiteSetting('paypal_client_secret', $paypalSecret, $now);
+    $message = 'Billing settings saved.';
+    $_SESSION['admin_message'] = $message;
+    header('Location: ' . $adminBaseUrl . '/products?sub=billing');
+    exit;
+}
+
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && $action === 'save-product-pricing') {
+    $planIds = ['home', 'small_business', 'enterprise'];
+    $productPricing = [];
+    foreach ($planIds as $planId) {
+        $desc = trim((string) ($_POST["product_{$planId}_description"] ?? ''));
+        $priceCents = isset($_POST["product_{$planId}_price_cents"]) && $_POST["product_{$planId}_price_cents"] !== '' ? (int) $_POST["product_{$planId}_price_cents"] : null;
+        $pricePerpetual = isset($_POST["product_{$planId}_price_perpetual_cents"]) && $_POST["product_{$planId}_price_perpetual_cents"] !== '' ? (int) $_POST["product_{$planId}_price_perpetual_cents"] : null;
+        $productPricing[$planId] = [
+            'description' => $desc,
+            'priceCents' => $priceCents !== null ? $priceCents : 0,
+            'priceCentsPerpetual' => $pricePerpetual !== null ? $pricePerpetual : 0,
+        ];
+    }
+    $store->upsertSiteSetting('product_pricing', json_encode($productPricing), iso_utc());
+    $_SESSION['admin_message'] = 'Product pricing saved.';
+    header('Location: ' . $adminBaseUrl . '/products');
+    exit;
+}
+
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && $action === 'create-license') {
+    require_once __DIR__ . '/validation.php';
+    $email = validation_email($_POST['email'] ?? null);
+    $planId = $_POST['plan_id'] ?? 'home';
+    $seats = max(1, min(5000, (int) ($_POST['seats'] ?? 1)));
+    $sendEmail = !empty($_POST['send_email']);
+    $licenseType = strtolower(trim((string) ($_POST['license_type'] ?? 'perpetual')));
+    $expiresAt = '';
+    if ($licenseType === 'subscription') {
+        $preset = (int) ($_POST['expiry_preset'] ?? 0);
+        $dateInput = trim((string) ($_POST['expires_at'] ?? ''));
+        if ($preset > 0) {
+            $expiresAt = gmdate('Y-m-d\TH:i:s\Z', strtotime('+' . $preset . ' days'));
+        } elseif (preg_match('/^\d{4}-\d{2}-\d{2}$/', $dateInput)) {
+            $expiresAt = $dateInput . 'T23:59:59Z';
+        } else {
+            $expiresAt = gmdate('Y-m-d\TH:i:s\Z', strtotime('+30 days'));
+        }
+    }
+    $planOk = false;
+    $planName = '';
+    foreach ($plans as $p) {
+        if ($p['id'] === $planId) {
+            $planOk = true;
+            $planName = (string) ($p['name'] ?? $planId);
+            break;
+        }
+    }
+    if ($email !== null && $planOk) {
+        $user = $store->findUserByEmail($email);
+        $userCreated = false;
+        $tempPassword = '';
+        if (!$user) {
+            $securePassword = bin2hex(random_bytes(16));
+            $uid = 'usr-' . auth_generate_license_key();
+            $hash = auth_hash_password($securePassword);
+            $now = iso_utc();
+            $store->createUser($uid, $email, $hash, $now, '', '');
+            if (method_exists($store, 'setUserMustChangePassword')) {
+                $store->setUserMustChangePassword($uid, true, $now);
+            }
+            $ip = $_SERVER['REMOTE_ADDR'] ?? '?';
+            $store->addActivityLog('account_created', $ip, '/admin', json_encode(['email' => $email, 'userId' => $uid, 'source' => 'create-license']), $now);
+            $user = $store->findUserByEmail($email);
+            $userCreated = true;
+        }
+        $uid = (string) ($user['id'] ?? '');
+        if ($uid === '') {
+            $message = 'User record invalid (no id).';
+        } else {
+            $licenseId = 'lic-' . bin2hex(random_bytes(16));
+            $key = auth_generate_license_key();
+            $now = iso_utc();
+            $store->insertLicense($licenseId, $key, $uid, $planId, $seats, $now, $expiresAt);
+            $typeLabel = $expiresAt === '' ? 'perpetual' : 'subscription';
+            $message = 'License created: ' . htmlspecialchars($key) . ' (plan=' . htmlspecialchars($planId) . ', seats=' . $seats . ', ' . $typeLabel . ($expiresAt !== '' ? ', expires ' . substr($expiresAt, 0, 10) : '') . ').';
+            if ($userCreated) {
+                $message .= ' User created with secure password.';
+                if ($sendEmail) {
+                    $resetCode = str_pad((string) random_int(0, 999999), 6, '0', STR_PAD_LEFT);
+                    require_once __DIR__ . '/email_config.php';
+                    require_once __DIR__ . '/email.php';
+                    $ticket = bin2hex(random_bytes(24));
+                    $codeHash = auth_hash_password($resetCode);
+                    $ecId = 'ec-' . auth_generate_license_key();
+                    $store->insertEmailChallenge($ecId, $ticket, 'password_reset', $email, $uid, $codeHash, time() + 900, $now);
+                    $siteUrl = rtrim((string) ($store->getSiteSetting('site_url') ?: ($cfg['site_url'] ?? '') ?: getenv('BSAFE_SITE_URL') ?: ''), '/');
+                    $resetUrl = $siteUrl !== '' ? $siteUrl . '/reset-password/verify?ticket=' . rawurlencode($ticket) : '';
+                    $emailCfg = get_email_cfg($store, $cfg);
+                    $smtpHost = trim((string) ($emailCfg['smtp_host'] ?? ''));
+                    $smtpUser = trim((string) ($emailCfg['smtp_user'] ?? ''));
+                    $smtpFrom = trim((string) ($emailCfg['smtp_from'] ?? ''));
+                    if ($smtpHost === '' || $smtpUser === '' || $smtpFrom === '') {
+                        $message .= ' Welcome email not sent: SMTP not configured. Go to Admin > Email, enter host, username, and From address, then click Save SMTP. User can use /reset-password to set their password.';
+                    } else {
+                        $expiresAtForEmail = $expiresAt !== '' ? substr($expiresAt, 0, 10) : '';
+                        if (bsafe_send_license_created_email($email, $key, $planName, $seats, $expiresAtForEmail, $resetCode, $resetUrl, $emailCfg)) {
+                            $message .= ' Welcome email sent.';
+                        } else {
+                            $message .= ' Welcome email failed (SMTP error). Check Admin > Email settings and server error log. User can use /reset-password to set their password.';
+                        }
+                    }
+                } else {
+                    $message .= ' User can use /reset-password to set their password.';
+                }
+            } else {
+                $message .= ' Give this key to the user.';
+            }
+        }
+    } else {
+        $message = 'Invalid email or plan.';
+    }
+    $_SESSION['admin_message'] = $message;
+    header('Location: ' . $adminBaseUrl . '/licenses');
+    exit;
+}
+
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && $action === 'update-license-seats') {
+    $licenseId = trim((string) ($_POST['license_id'] ?? ''));
+    $seats = max(1, min(5000, (int) ($_POST['seats'] ?? 1)));
+    if ($licenseId === '') {
+        $message = 'Invalid license.';
+    } else {
+        $lic = $store->getLicenseById($licenseId);
+        if (!$lic) {
+            $message = 'License not found.';
+        } else {
+            $activationCount = $store->countActivationsForLicense($licenseId);
+            if ($seats < $activationCount) {
+                $message = 'Cannot reduce seats to ' . $seats . ': license has ' . $activationCount . ' active machine(s). Revoke activations first (Admin > Intrusion or user account).';
+            } else {
+                $store->updateLicenseSeats($licenseId, $seats);
+                $store->addAuditEvent('license.seats_updated', json_encode(['licenseId' => $licenseId, 'seats' => $seats, 'ip' => $_SERVER['REMOTE_ADDR'] ?? '?']), iso_utc());
+                $message = 'License seats updated to ' . $seats . '.';
+            }
+        }
+    }
+    $_SESSION['admin_message'] = $message;
+    header('Location: ' . $adminBaseUrl . '/licenses');
+    exit;
+}
+
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && $action === 'change-license-plan') {
+    $licenseId = trim((string) ($_POST['license_id'] ?? ''));
+    $newPlanId = trim((string) ($_POST['new_plan_id'] ?? ''));
+    $newType = strtolower(trim((string) ($_POST['new_type'] ?? 'perpetual')));
+    if ($newType !== 'subscription') $newType = 'perpetual';
+    if ($licenseId === '' || $newPlanId === '') {
+        $_SESSION['admin_message'] = 'Invalid license or plan.';
+        header('Location: ' . $adminBaseUrl . '/licenses');
+        exit;
+    }
+    $planOk = false;
+    foreach ($plans as $p) {
+        if (($p['id'] ?? '') === $newPlanId) { $planOk = true; break; }
+    }
+    if (!$planOk) {
+        $_SESSION['admin_message'] = 'Invalid plan.';
+        header('Location: ' . $adminBaseUrl . '/licenses');
+        exit;
+    }
+    $lic = $store->getLicenseById($licenseId);
+    if (!$lic) {
+        $_SESSION['admin_message'] = 'License not found.';
+        header('Location: ' . $adminBaseUrl . '/licenses');
+        exit;
+    }
+    $currentExpires = trim((string) ($lic['expiresAt'] ?? ''));
+    $expiresAt = '';
+    if ($newType === 'subscription') {
+        if ($currentExpires === '') {
+            $_SESSION['admin_message'] = 'Cannot change perpetual license to subscription. Once a customer pays for permanent, it cannot be taken away.';
+            header('Location: ' . $adminBaseUrl . '/licenses');
+            exit;
+        }
+        $preset = (int) ($_POST['expiry_preset'] ?? 0);
+        $dateInput = trim((string) ($_POST['expires_at'] ?? ''));
+        if ($preset > 0) {
+            $expiresAt = gmdate('Y-m-d\TH:i:s\Z', strtotime('+' . $preset . ' days'));
+        } elseif (preg_match('/^\d{4}-\d{2}-\d{2}$/', $dateInput)) {
+            $expiresAt = $dateInput . 'T23:59:59Z';
+        } else {
+            $expiresAt = $currentExpires !== '' ? $currentExpires : gmdate('Y-m-d\TH:i:s\Z', strtotime('+30 days'));
+        }
+    }
+    try {
+        $store->updateLicensePlanAndExpiry($licenseId, $newPlanId, $expiresAt, iso_utc());
+        $store->addAuditEvent('license.plan_changed', json_encode(['licenseId' => $licenseId, 'newPlanId' => $newPlanId, 'newType' => $newType, 'ip' => $_SERVER['REMOTE_ADDR'] ?? '?']), iso_utc());
+        $_SESSION['admin_message'] = 'License updated: plan=' . htmlspecialchars($newPlanId) . ', type=' . $newType . '.';
+    } catch (InvalidArgumentException $e) {
+        $_SESSION['admin_message'] = $e->getMessage();
+    }
+    header('Location: ' . $adminBaseUrl . '/licenses');
+    exit;
+}
+
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && $action === 'delete-license') {
+    $licenseId = trim((string) ($_POST['license_id'] ?? ''));
+    if ($licenseId === '') {
+        $_SESSION['admin_message'] = 'Invalid license.';
+        header('Location: ' . $adminBaseUrl . '/licenses');
+        exit;
+    }
+    $lic = $store->getLicenseById($licenseId);
+    if (!$lic) {
+        $_SESSION['admin_message'] = 'License not found.';
+        header('Location: ' . $adminBaseUrl . '/licenses');
+        exit;
+    }
+    $store->deleteLicense($licenseId);
+    $store->addAuditEvent('license.deleted', json_encode(['licenseId' => $licenseId, 'ip' => $_SERVER['REMOTE_ADDR'] ?? '?']), iso_utc());
+    $_SESSION['admin_message'] = 'License deleted.';
+    header('Location: ' . $adminBaseUrl . '/licenses');
+    exit;
+}

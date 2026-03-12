@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>BSAFE Roadmap</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="doc-header">
+    <a href="README.html" class="doc-logo-wrap">
+      <span class="doc-logo-svg" aria-hidden="true"><svg viewBox="0 0 32 32" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M16 2L4 8v8c0 6.5 5.2 12.3 12 14 6.8-1.7 12-7.5 12-14V8L16 2z" fill="#1d2a40" stroke="#7db5ff" stroke-width="1.5"/><text x="16" y="20" text-anchor="middle" fill="#7db5ff" font-family="Segoe UI,Arial,sans-serif" font-size="12" font-weight="700">B</text></svg></span>
+      BSAFE
+    </a>
+    <span class="doc-title">Documentation</span>
+    <nav class="doc-nav"><a href="README.html">Docs index</a></nav>
+  </header>
+  <div class="container">
+    <div class="card">
+      <div class="crumbs"><a href="README.html">Docs index</a> / Roadmap</div>
+      <h1>BSAFE Roadmap</h1>
+
+      <h2>Completed</h2>
+      <ul>
+        <li>Core backup/restore/verify + repo layout consolidation.</li>
+        <li>Encryption at rest (AES-256-GCM), mount/browse/get workflows, rescue/resume support.</li>
+        <li>Licensing server with portal, admin panel, OAuth (Google/Microsoft), MFA, billing (Stripe/PayPal).</li>
+        <li>Admin panel: General, Users, Licenses, Updates, Security, Backup, and Manager tabs.</li>
+        <li>Backup management: server-side folder browser (cross-platform), absolute path support, scheduled backup groundwork.</li>
+        <li>Manager connection settings (API key, URL, TLS cert ignore for dev).</li>
+        <li>Management Server with auth, TLS, admin dashboard, remote operations.</li>
+        <li>Service suite: <code>BSAFE_Service</code> (Windows service), <code>BSAFE_GUI</code> (WinUI configurator), <code>BSAFE_Core</code> (shared library).</li>
+        <li>WinUI local app with license status indicator, dark-theme input styling, dashboard metrics.</li>
+        <li>MSI installer (<code>BSAFE_Installer</code>) with WiX.</li>
+        <li>Recovery build (<code>BSAFE_Recovery.exe</code>) for WinPE rescue disks.</li>
+        <li>Updater control-plane baseline and service-side updater verbs.</li>
+        <li>IPC named-pipe protocol with trust model and machine-parseable output.</li>
+        <li>Hardening guides and OWASP ASVS readiness assessment.</li>
+      </ul>
+
+      <h2>In progress</h2>
+      <ul>
+        <li>Different Hardware Restore (DHR): inject boot-critical storage drivers so restored images boot on dissimilar hardware. Uses DISM offline injection with bundled and user-supplied driver INFs.</li>
+        <li>Scheduled backup automation (server-side cron/timer).</li>
+        <li>Direct extraction of MVP service verbs to typed <code>BSAFE_Core</code> calls (reducing <code>run_cli</code> reliance).</li>
+        <li>Updater telemetry event coverage expansion.</li>
+      </ul>
+
+      <h2>Future</h2>
+      <ul>
+        <li>Signed binaries and MSI (code signing).</li>
+        <li>Dashboard remote control and policy assignment from Manager.</li>
+        <li>Fleet management: centralized backup scheduling across managed clients.</li>
+        <li>Multi-volume latest pointers and optional iSCSI path.</li>
+        <li>Cloud backup destination support (Azure Blob, S3).</li>
+        <li><strong>Cloud backup</strong> (business licensing): auto git on changes. Service monitors folder, backs up each new version on save. Retention: keep last 3 versions per file (configurable). Restore: browse and restore individual files, or export to ISO/IMG/VHDX. Design: <a href="design/ONEDRIVE_BACKUP_DESIGN.html">Cloud backup design</a>.</li>
+        <li>PE rescue disk ISO builder / documentation.</li>
+      </ul>
+    </div>
+  </div>
+  <footer class="doc-footer"><a href="https://www.bsafesoft.com">BSAFE Software</a> &nbsp;&ndash;&nbsp; &#169; 2026 bsafesoft.com. &nbsp;&ndash;&nbsp; All rights reserved.</footer>
+</body>
+</html>

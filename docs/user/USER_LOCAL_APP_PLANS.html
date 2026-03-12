@@ -1,0 +1,122 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>BSAFE User Guide - Local App Plans</title>
+  <link rel="stylesheet" href="../style.css">
+</head>
+<body>
+  <header class="doc-header">
+    <a href="../README.html" class="doc-logo-wrap">
+      <span class="doc-logo-svg" aria-hidden="true"><svg viewBox="0 0 32 32" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M16 2L4 8v8c0 6.5 5.2 12.3 12 14 6.8-1.7 12-7.5 12-14V8L16 2z" fill="#1d2a40" stroke="#7db5ff" stroke-width="1.5"/><text x="16" y="20" text-anchor="middle" fill="#7db5ff" font-family="Segoe UI,Arial,sans-serif" font-size="12" font-weight="700">B</text></svg></span>
+      BSAFE
+    </a>
+    <span class="doc-title">Documentation</span>
+    <nav class="doc-nav"><a href="index.html">Web docs</a> &nbsp; <a href="../README.html">Docs index</a></nav>
+  </header>
+  <div class="container">
+    <div class="card">
+      <div class="crumbs"><a href="../README.html">Docs index</a> / User guides</div>
+      <h1>BSAFE User Guide - Local App Plans</h1>
+      <p class="lead">This page covers how to create, run, and maintain backup plans in the Local app.</p>
+
+      <h2>Plan fields at a glance</h2>
+      <ul>
+        <li><strong>Repo:</strong> backup repository path.</li>
+        <li><strong>Plan Name:</strong> short unique name, for example <code>daily-c</code>.</li>
+        <li><strong>Plan Type:</strong> usually <code>incremental</code>.</li>
+        <li><strong>Keep Days:</strong> retention period.</li>
+        <li><strong>Volume:</strong> source volume such as <code>C:</code>.</li>
+        <li><strong>Schedule:</strong> none, daily, or weekly with time.</li>
+      </ul>
+
+      <h2>Including cloud-sync and other folders</h2>
+      <p>When running backup from the CLI you can include volumes that contain OneDrive, Dropbox, Box, Google Drive, or iCloud:</p>
+      <ul>
+        <li><strong>--include-path &lt;path&gt;</strong> (repeatable): Add the volume that contains the given path. Use for any folder, e.g. <code>--include-path "D:\Dropbox"</code> or <code>--include-path "C:\Users\You\OneDrive"</code>.</li>
+        <li><strong>--include-cloud-folders</strong>: Automatically add volumes that contain standard cloud-sync folders under your user profile (OneDrive, Dropbox, Box, Google Drive, iCloud Drive). Only folders that exist are included.</li>
+      </ul>
+      <p>You can combine <code>--volume C:</code> with <code>--include-path</code> or <code>--include-cloud-folders</code>. Each distinct volume is backed up once; the backup destination (repo) can be on a network share that is larger than the source drive.</p>
+
+      <h2>Create your first plan</h2>
+      <ol>
+        <li>Open <strong>Plans</strong> tab.</li>
+        <li>Enter repo path and plan details.</li>
+        <li>Select <strong>Add Plan</strong>.</li>
+        <li>Select <strong>List Plans</strong> to verify it exists.</li>
+      </ol>
+      <div class="callout callout-tip">
+        <div class="callout-title">Tip</div>
+        <p>Run <strong>List Plans</strong> immediately after add/update to confirm the saved values.</p>
+      </div>
+
+      <h2>Run a plan now</h2>
+      <ol>
+        <li>Select the plan name.</li>
+        <li>Select <strong>Run Plan</strong>.</li>
+        <li>Watch progress and final result in <strong>Output</strong>.</li>
+      </ol>
+
+      <h2>Change or remove a plan</h2>
+      <ul>
+        <li><strong>Update Plan:</strong> edit fields and apply update.</li>
+        <li><strong>Delete Plan:</strong> removes schedule/definition for that plan name.</li>
+      </ul>
+
+      <h2>Scheduled backup automation</h2>
+      <p>Scheduled backups run automatically when the <strong>BSAFE Windows service</strong> is running. The service checks plans every 15 seconds and starts a backup when the current <strong>local system time</strong> matches the plan schedule.</p>
+      <ul>
+        <li><strong>Schedule times are local time.</strong> The start/end window you set in the GUI (e.g. 6:00 to 18:00) is stored as-is and compared to the machine's local time. So "2 PM to 6 PM" runs at 2 PM to 6 PM on that PC.</li>
+        <li>Ensure the service is running (Service tab: Status / Start Service). If the service is stopped, no scheduled backups will run.</li>
+        <li>For encrypted repos, store the encryption password in Windows Credential Manager when creating the plan so the service can run backups without user input.</li>
+      </ul>
+
+      <h2>Scheduler status</h2>
+      <p>Select <strong>Scheduler Status</strong> to view current plan schedule and run state. Check:</p>
+      <ul>
+        <li>Next run time (local)</li>
+        <li>Last run result</li>
+        <li>Last error text</li>
+      </ul>
+      <p>If a plan never runs: confirm the service is running, the repo path is reachable (and credentials set for UNC), and the schedule window and days match when you expect (all times are local).</p>
+
+      <h2>Common plan mistakes</h2>
+      <ul>
+        <li><strong>Wrong repo path:</strong> plan creates but runs fail.</li>
+        <li><strong>Invalid volume:</strong> source not available on machine.</li>
+        <li><strong>Schedule typo:</strong> unexpected run timing.</li>
+        <li><strong>Retention too small:</strong> restore points disappear earlier than expected.</li>
+        <li><strong>Repo already exists (e.g. NAS path already has bsafe.bst/bsafe.bse):</strong> If the folder is already a BSAFE repo and is encrypted, you must enter the encryption password and save again so it can be stored in Credential Manager; otherwise the app cannot update the plan. If the share was not connected, set destination credentials first. The app now shows a specific message instead of a generic &quot;failed to save plan&quot;.</li>
+      </ul>
+      <div class="callout callout-important">
+        <div class="callout-title">Important</div>
+        <p>Always confirm repo path and source volume before scheduled runs are enabled.</p>
+      </div>
+
+      <h2>Good naming convention</h2>
+      <p>Use predictable plan names so operators can target the right plan quickly:</p>
+      <pre>&lt;machine-or-role&gt;-&lt;volume&gt;-&lt;frequency&gt;
+example: acct-pc-c-daily</pre>
+
+      <h2>Server Core / no desktop (CLI only)</h2>
+      <p>On Windows Server without Desktop Experience (Server Core), or any machine where the BSAFE Manager GUI is not installed, everything works via <code>BSAFE.exe</code> and the BSAFE service:</p>
+      <ul>
+        <li>Install <code>BSAFE.exe</code> and <code>BSAFE_Service.exe</code> (e.g. under Program Files). Do not install the Manager.</li>
+        <li>Install and start the service: <code>BSAFE_Service.exe --install</code>, then start the service.</li>
+        <li>Use <code>BSAFE add-destination --name &lt;label&gt; --repo &lt;path&gt;</code> so the scheduler sees the repo.</li>
+        <li>Use <code>BSAFE plan add</code> / <code>plan update</code> with <code>--schedule-mode daily|weekly</code> and <code>--schedule-time</code> (UTC). Licensing, backup, restore, gc, and report all work from the CLI.</li>
+        <li>Mount: <code>BSAFE mount --repo &lt;path&gt; --latest</code> mounts a drive letter; <code>cd Z:\</code> (or the shown path) to browse. Use <code>--browse</code> for the built-in CLI shell (ls, cd, get, etc.) instead.</li>
+      </ul>
+      <p>All configuration (destinations, plans, license cache, server URL) is stored in <code>HKEY_LOCAL_MACHINE</code>, so no user profile or desktop is required.</p>
+
+      <h2>Next steps</h2>
+      <ul>
+        <li>Start-to-finish setup: <a href="USER_GETTING_STARTED.html"><code>USER_GETTING_STARTED.html</code></a></li>
+        <li>Connection/license troubleshooting: <a href="USER_TROUBLESHOOTING_ACTIVATION_CONNECTION.html"><code>USER_TROUBLESHOOTING_ACTIVATION_CONNECTION.html</code></a></li>
+      </ul>
+    </div>
+  </div>
+  <footer class="doc-footer"><a href="https://www.bsafesoft.com">BSAFE Software</a> &nbsp;&ndash;&nbsp; &#169; 2026 bsafesoft.com. &nbsp;&ndash;&nbsp; All rights reserved.</footer>
+</body>
+</html>

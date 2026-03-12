@@ -1,0 +1,1023 @@
+#include "bsafe_repo.h"
+#include "bsafe_compress.h"
+#include "bsafe_format.h"
+#include "bsafe_log.h"
+#include "bsafe_recovery.h"
+
+#include <fstream>
+#include <iostream>
+#include <sstream>
+#include <stdexcept>
+#include <cstdlib>
+#include <thread>
+#include <chrono>
+#include <system_error>
+
+namespace {
+constexpr uint8_t kRepoEncryptedVersion = 2;
+const wchar_t* kRepoEncryptedName = L"repo.encrypted";
+} // namespace
+
+static std::array<uint8_t,32> sha256_file(HANDLE h, uint64_t& outBytes);
+static void finalize_pack_with_trailer(HANDLE hPack, uint32_t packId, uint64_t payloadBytes, const std::array<uint8_t,32>& payloadSha);
+
+static uint32_t record_crc(const IndexRecord& rec) {
+  return crc32(reinterpret_cast<const uint8_t*>(&rec), sizeof(IndexRecord) - sizeof(uint32_t));
+}
+
+static uint32_t record_v2_crc(const IndexRecordV2& rec) {
+  return crc32(reinterpret_cast<const uint8_t*>(&rec), sizeof(IndexRecordV2) - sizeof(uint32_t));
+}
+
+static size_t hash_sha(const std::array<uint8_t,32>& b) noexcept {
+  const uint64_t* p = reinterpret_cast<const uint64_t*>(b.data());
+  uint64_t h = 1469598103934665603ull;
+  for (int i = 0; i < 4; ++i) { h ^= p[i]; h *= 1099511628211ull; }
+  return (size_t)h;
+}
+
+// --- Repo encryption marker (repo.encrypted v2: version 1 byte, salt 16 bytes, iterations u32) ---
+
+static fs::path RepoEncryptedPath(const fs::path& repoRoot) {
+  return RepoManifestsDir(repoRoot) / kRepoEncryptedName;
+}
+
+bool IsRepoEncrypted(const fs::path& repoRoot) {
+  fs::path p = RepoEncryptedPath(repoRoot);
+  std::error_code ec;
+  return fs::is_regular_file(p, ec) && !ec;
+}
+
+bool RepoHasEncryptedChunksBestEffort(const fs::path& repoRoot) {
+  try {
+    fs::path indexPath = RepoIndexPath(repoRoot);
+    UniqueHandle h(CreateFileW(indexPath.c_str(), GENERIC_READ,
+                              FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                              nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr));
+    if (!h) return false;
+
+    DWORD got = 0;
+    uint32_t fileMagic = 0;
+    if (!ReadFile(h.get(), &fileMagic, sizeof(fileMagic), &got, nullptr) || got != sizeof(fileMagic)) return false;
+    if (fileMagic != kIndexFileMagicV2) return false;
+
+    uint32_t version = 0;
+    if (!ReadFile(h.get(), &version, sizeof(version), &got, nullptr) || got != sizeof(version)) return false;
+
+    // Scan a bounded number of records to keep status/restore fast even on huge repos.
+    constexpr uint32_t kMaxScanRecords = 20000;
+    for (uint32_t i = 0; i < kMaxScanRecords; ++i) {
+      IndexRecordV2 rec{};
+      if (!ReadFile(h.get(), &rec, sizeof(rec), &got, nullptr) || got != sizeof(rec)) break;
+      if (rec.magic != kIndexMagic) break;
+      if (record_v2_crc(rec) != rec.crc) break;
+      const uint32_t stored = (rec.storedLength != 0) ? rec.storedLength : rec.length;
+      if (stored > rec.length) {
+        // Encryption adds IV+tag overhead, so stored bytes exceed plaintext length.
+        return true;
+      }
+    }
+  } catch (...) {
+  }
+  return false;
+}
+
+bool ReadRepoEncryptionParams(const fs::path& repoRoot, RepoEncryptionParams& out) {
+  fs::path p = RepoEncryptedPath(repoRoot);
+  std::ifstream f(p, std::ios::binary);
+  if (!f) return false;
+  uint8_t ver = 0;
+  if (!f.read(reinterpret_cast<char*>(&ver), 1) || ver != kRepoEncryptedVersion) return false;
+  if (!f.read(reinterpret_cast<char*>(out.salt.data()), out.salt.size())) return false;
+  uint32_t it = 0;
+  if (!f.read(reinterpret_cast<char*>(&it), sizeof(it))) return false;
+  if (it == 0 || it > 50'000'000u) return false; // sanity bound
+  out.iterations = it;
+  return true;
+}
+
+void CreateRepoEncrypted(const fs::path& repoRoot, const RepoEncryptionParams& ep) {
+  fs::path dir = RepoManifestsDir(repoRoot);
+  ensure_dir(dir);
+  fs::path p = RepoEncryptedPath(repoRoot);
+  std::ofstream f(p, std::ios::binary);
+  if (!f) throw std::runtime_error("Create repo.encrypted failed: " + narrow(p.wstring()));
+  if (ep.iterations == 0) throw std::runtime_error("Create repo.encrypted failed: iterations was 0");
+  uint8_t ver = kRepoEncryptedVersion;
+  f.write(reinterpret_cast<const char*>(&ver), 1);
+  f.write(reinterpret_cast<const char*>(ep.salt.data()), ep.salt.size());
+  f.write(reinterpret_cast<const char*>(&ep.iterations), sizeof(ep.iterations));
+  if (!f) throw std::runtime_error("Write repo.encrypted failed");
+}
+
+std::string GetPasswordFromSource(const std::string& passwordSource) {
+  if (passwordSource.empty()) return "";
+  if (passwordSource.size() >= 4 && passwordSource.compare(0, 4, "env:") == 0) {
+    std::string var = passwordSource.substr(4);
+    if (var.empty()) return "";
+    // Use Win32 environment APIs instead of CRT getenv/putenv.
+    // This avoids subtle issues when different CRT instances are present (e.g. mixed /MT and /MD code).
+    DWORD need = GetEnvironmentVariableA(var.c_str(), nullptr, 0);
+    if (need == 0) return ""; // missing or empty
+    // need includes the trailing NUL terminator.
+    std::string result;
+    result.resize((size_t)need);
+    DWORD got = GetEnvironmentVariableA(var.c_str(), result.data(), need);
+    if (got == 0) return "";
+    // got does not include the trailing NUL terminator.
+    if (got <= need) result.resize((size_t)got);
+    return result;
+  }
+  if (passwordSource.size() >= 5 && passwordSource.compare(0, 5, "file:") == 0) {
+    std::string path = passwordSource.substr(5);
+    std::ifstream f(path);
+    if (!f) return "";
+    std::string line;
+    if (!std::getline(f, line)) return "";
+    while (!line.empty() && (line.back() == '\r' || line.back() == '\n')) line.pop_back();
+    return line;
+  }
+  if (passwordSource == "stdin") {
+    std::string line;
+    if (!std::getline(std::cin, line)) return "";
+    while (!line.empty() && (line.back() == '\r' || line.back() == '\n')) line.pop_back();
+    return line;
+  }
+  // Literal password on command line (e.g. --password mysecret). No prefix = use as-is.
+  return passwordSource;
+}
+
+PasswordSourceKind ClassifyPasswordSource(const std::string& passwordSource) {
+  if (passwordSource.empty()) return PasswordSourceKind::Empty;
+  if (passwordSource == "stdin") return PasswordSourceKind::Stdin;
+  if (passwordSource.size() >= 4 && passwordSource.compare(0, 4, "env:") == 0) return PasswordSourceKind::Env;
+  if (passwordSource.size() >= 5 && passwordSource.compare(0, 5, "file:") == 0) return PasswordSourceKind::File;
+  return PasswordSourceKind::Literal;
+}
+
+bool LoadDecryptionKeyIfNeeded(const fs::path& repoRoot, const std::string& passwordSource, DecryptionKeyGuard& keyGuard) {
+  if (!IsRepoEncrypted(repoRoot)) return false;
+  std::string password = GetPasswordFromSource(passwordSource);
+  if (password.empty()) {
+    throw std::runtime_error(
+      "Repo is encrypted but no decryption key supplied (missing --password). "
+      "BSAFE does not prompt. Use --password env:VAR, --password file:path, --password stdin, or --password <literal>.");
+  }
+  RepoEncryptionParams ep{};
+  if (!ReadRepoEncryptionParams(repoRoot, ep)) throw std::runtime_error("Repo encryption marker missing, invalid, or unsupported");
+  keyGuard.key = derive_key_pbkdf2_sha256(password.c_str(), password.size(), ep.salt.data(), ep.salt.size(), ep.iterations);
+  keyGuard.loaded = true;
+  if (!password.empty()) SecureZeroMemory(&password[0], password.size());
+  password.clear();
+  return true;
+}
+
+
+void DeriveKeyFromPassword(const std::string& passwordSource, const uint8_t* salt, size_t saltLen, uint32_t iterations, DecryptionKeyGuard& keyGuard) {
+  std::string password = GetPasswordFromSource(passwordSource);
+  if (password.empty()) {
+    throw std::runtime_error(
+      "Encryption enabled but no decryption key supplied (missing --password). "
+      "BSAFE does not prompt. Use --password env:VAR, --password file:path, --password stdin, or --password <literal>.");
+  }
+  if (password.size() < 8)
+    throw std::runtime_error("Encryption password must be at least 8 characters.");
+  if (iterations == 0) throw std::runtime_error("Encryption enabled but KDF iterations was 0");
+  keyGuard.key = derive_key_pbkdf2_sha256(password.c_str(), password.size(), salt, saltLen, iterations);
+  keyGuard.loaded = true;
+  if (!password.empty()) SecureZeroMemory(&password[0], password.size());
+  password.clear();
+}
+
+// RepoLock
+static std::string read_text_file_best_effort(const fs::path& p) {
+  UniqueHandle h(CreateFileW(p.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                            nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr));
+  if (!h) return "";
+
+  std::string out;
+  out.reserve(128);
+  uint8_t buf[512];
+  while (true) {
+    DWORD got = 0;
+    if (!ReadFile(h.get(), buf, (DWORD)sizeof(buf), &got, nullptr)) break;
+    if (got == 0) break;
+    out.append((const char*)buf, (size_t)got);
+    if (out.size() > 4096) break;
+  }
+  return out;
+}
+
+static bool try_parse_lock_pid(const std::string& s, DWORD& pidOut) {
+  std::istringstream iss(s);
+  std::string line;
+  while (std::getline(iss, line)) {
+    const char* k = "pid=";
+    if (line.rfind(k, 0) == 0) {
+      try {
+        unsigned long pid = std::stoul(line.substr(strlen(k)));
+        pidOut = (DWORD)pid;
+        return true;
+      } catch (...) {
+        return false;
+      }
+    }
+  }
+  return false;
+}
+
+static bool is_pid_running(DWORD pid) {
+  UniqueHandle ph(OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid));
+  if (!ph) return false;
+  DWORD code = 0;
+  if (!GetExitCodeProcess(ph.get(), &code)) return false;
+  return code == STILL_ACTIVE;
+}
+
+RepoLock::RepoLock(const fs::path& repoRoot) : lockPath_(RepoLockPath(repoRoot)) {
+  auto try_create = [&]() -> bool {
+    h_.reset(CreateFileW(lockPath_.c_str(), GENERIC_READ | GENERIC_WRITE, 0, nullptr, CREATE_NEW,
+                         FILE_ATTRIBUTE_NORMAL, nullptr));
+    return (bool)h_;
+  };
+
+  // Try multiple rounds to safely heal stale lock races:
+  // another process may create/delete between our check and acquire.
+  for (int attempt = 0; attempt < 5; ++attempt) {
+    if (try_create()) goto created;
+    DWORD e = GetLastError();
+    if (!(e == ERROR_FILE_EXISTS || e == ERROR_ALREADY_EXISTS)) {
+      throw std::runtime_error("Failed to create repo.lock: " + narrow(winerr(e)));
+    }
+
+    std::string info = read_text_file_best_effort(lockPath_);
+    DWORD pid = 0;
+    bool havePid = try_parse_lock_pid(info, pid);
+    bool running = havePid ? is_pid_running(pid) : false;
+
+    if (havePid && !running) {
+      std::error_code ec;
+      const bool removed = fs::remove(lockPath_, ec);
+      if (removed || ec == std::errc::no_such_file_or_directory) {
+        // Small backoff to reduce thrash when two healers race.
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        continue;
+      }
+      std::ostringstream oss;
+      oss << "Repo is locked (repo.lock appears stale), but stale lock removal failed: " << ec.message()
+          << ". lock info: " << info;
+      throw std::runtime_error(oss.str());
+    }
+
+    std::ostringstream oss;
+    oss << "Repo is locked (repo.lock exists).";
+    if (!info.empty()) {
+      oss << " lock info: " << info;
+    }
+    if (havePid) {
+      oss << " pid " << pid << (running ? " is running." : " is not running (lock may be stale).");
+    }
+    oss << " If no other BSAFE is running, delete " << narrow(lockPath_.wstring()) << " and retry.";
+    throw std::runtime_error(oss.str());
+  }
+  throw std::runtime_error("Repo lock acquisition failed after retries due to stale-lock race. Retry.");
+
+created:
+  DWORD pid = GetCurrentProcessId();
+  std::wstring ts = iso_utc_now();
+  std::ostringstream oss;
+  oss << "pid=" << pid << "\n";
+  oss << "ts=" << narrow(ts) << "\n";
+  const std::string s = oss.str();
+  write_all(h_.get(), s.data(), s.size());
+  flush_handle(h_.get());
+}
+
+RepoLock::~RepoLock() {
+  h_.reset();
+  std::error_code ec;
+  fs::remove(lockPath_, ec);
+}
+
+// AtomicManifest
+AtomicManifest::AtomicManifest(const fs::path& finalPath, const fs::path& tempDir, bool resume, bool keepOnFailure)
+  : finalPath_(finalPath), keepOnFailure_(keepOnFailure) {
+  ensure_dir(tempDir);
+  const std::wstring base = finalPath.filename().wstring();
+  const std::wstring prefix = base + L".tmp.";
+
+  // For resume, try to find and append to the previous temp manifest file.
+  // RepoLock prevents concurrent writers, so reusing the previous temp file is safe and required for correctness.
+  if (resume) {
+    fs::path best;
+    fs::file_time_type bestTime{};
+    bool have = false;
+    std::error_code ec;
+    for (const auto& e : fs::directory_iterator(tempDir, ec)) {
+      if (ec) break;
+      if (!e.is_regular_file()) continue;
+      const std::wstring name = e.path().filename().wstring();
+      if (name.rfind(prefix, 0) != 0) continue;
+      std::error_code tec;
+      auto t = fs::last_write_time(e.path(), tec);
+      if (tec) continue;
+      if (!have || t > bestTime) {
+        best = e.path();
+        bestTime = t;
+        have = true;
+      }
+    }
+    if (have) tmpPath_ = best;
+  }
+
+  if (tmpPath_.empty()) {
+    tmpPath_ = tempDir / (base + L".tmp." + std::to_wstring(GetCurrentProcessId()));
+  }
+
+  DWORD disp = resume ? OPEN_ALWAYS : CREATE_ALWAYS;
+  // Allow read-sharing so we can re-open the temp manifest for reading (seal computation) while it is still open
+  // for writes in this process. RepoLock prevents concurrent BSAFE writers.
+  h_.reset(CreateFileW(tmpPath_.c_str(), GENERIC_WRITE, FILE_SHARE_READ, nullptr, disp, FILE_ATTRIBUTE_NORMAL, nullptr));
+  if (!h_) {
+    DWORD e = GetLastError();
+    throw std::runtime_error("Failed to open temp manifest: " + narrow(winerr(e)));
+  }
+
+  if (resume) {
+    LARGE_INTEGER li{}; li.QuadPart = 0;
+    if (!SetFilePointerEx(h_.get(), li, nullptr, FILE_END)) {
+      DWORD e = GetLastError();
+      throw std::runtime_error("Seek temp manifest end failed: " + narrow(winerr(e)));
+    }
+  }
+}
+
+AtomicManifest::~AtomicManifest() {
+  try {
+    h_.reset();
+    if (!committed_ && !keepOnFailure_) {
+      std::error_code ec;
+      fs::remove(tmpPath_, ec);
+    }
+  } catch (...) {}
+}
+
+void AtomicManifest::write_line(const std::string& line) {
+  write_all(h_.get(), line.data(), line.size());
+}
+
+void AtomicManifest::flush() {
+  if (!h_) return;
+  flush_handle(h_.get());
+}
+
+void AtomicManifest::commit() {
+  if (committed_) return;
+
+  flush_handle(h_.get());
+  h_.reset();
+
+  ensure_dir(finalPath_.parent_path());
+
+  if (!MoveFileExW(tmpPath_.c_str(), finalPath_.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
+    DWORD e = GetLastError();
+    throw std::runtime_error("MoveFileExW(manifest) failed: " + narrow(winerr(e)));
+  }
+
+  committed_ = true;
+}
+
+bool WriteTextFileAtomic(const fs::path& finalPath, const std::string& text) {
+  ensure_parent_dir(finalPath);
+  fs::path tmp = finalPath;
+  tmp += L".tmp.";
+  tmp += std::to_wstring(GetCurrentProcessId());
+
+  UniqueHandle h(CreateFileW(tmp.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr));
+  if (!h) return false;
+  write_all(h.get(), text.data(), text.size());
+  flush_handle(h.get());
+  h.reset();
+
+  if (!MoveFileExW(tmp.c_str(), finalPath.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
+    std::error_code ec;
+    fs::remove(tmp, ec);
+    return false;
+  }
+  return true;
+}
+
+bool WriteLatestPointerAtomic(const fs::path& repoRoot, const fs::path& manifestFileName) {
+  // Updates bsafe.bst <latest> element.
+  return Recovery::UpdateLatestInBst(repoRoot, manifestFileName);
+}
+
+bool ReadLatestPointer(const fs::path& repoRoot, fs::path& outManifestPath) {
+  std::wstring fromBst = Recovery::ReadLatestFromBst(repoRoot);
+  if (!fromBst.empty()) {
+    outManifestPath = RepoManifestsDir(repoRoot) / fromBst;
+    return true;
+  }
+  return false;
+}
+
+fs::path ResolveManifestPath(const fs::path& repoRoot, const std::wstring& manifestPathArg, const std::string& atArg, bool useLatest) {
+  fs::path manifestPath;
+  if (!atArg.empty()) {
+    std::string prefix = atArg;
+    fs::path best;
+    for (const auto& de : fs::directory_iterator(RepoManifestsDir(repoRoot))) {
+      if (!de.is_regular_file()) continue;
+      fs::path p = de.path();
+      if (p.extension() != L".bsm") continue;
+      ManifestMeta m = ReadManifestMeta(p);
+      bool match = (!m.ts.empty() && m.ts.rfind(prefix, 0) == 0);
+      if (!match) {
+        std::string fn = narrow(p.filename().wstring());
+        if (fn.find(prefix) != std::string::npos) match = true;
+      }
+      if (!match) continue;
+      if (best.empty() || p.filename().wstring() > best.filename().wstring()) best = p;
+    }
+    if (best.empty()) throw std::runtime_error("No manifest matched --at " + prefix);
+    manifestPath = best;
+  } else if (!manifestPathArg.empty()) {
+    manifestPath = RepoManifestsDir(repoRoot) / fs::path(manifestPathArg);
+    if (!fs::exists(manifestPath)) manifestPath = fs::path(manifestPathArg);
+  } else if (useLatest) {
+    fs::path latest;
+    if (!ReadLatestPointer(repoRoot, latest)) throw std::runtime_error("Latest manifest not found (no <latest> in bsafe.bst; run a backup first)");
+    manifestPath = latest;
+  } else {
+    throw std::runtime_error("Specify --manifest <file.bsm> or --latest or --at <prefix>");
+  }
+  if (!fs::exists(manifestPath)) throw std::runtime_error("Manifest not found: " + narrow(manifestPath.wstring()));
+  return manifestPath;
+}
+
+// IndexReader
+size_t IndexReader::ShaKeyHash::operator()(const ShaKey& k) const noexcept { return hash_sha(k.b); }
+
+IndexReader::IndexReader(const fs::path& repoRoot) {
+  fs::path indexPath = RepoIndexPath(repoRoot);
+  UniqueHandle h(CreateFileW(indexPath.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                            nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr));
+  if (!h) {
+    DWORD e = GetLastError();
+    throw std::runtime_error("Open index failed: " + narrow(winerr(e)));
+  }
+
+  // Validate index checksum if present. A stale checksum (from a crash before ~PackStore ran)
+  // is treated as a warning, not a hard error, since per-record CRC validation still protects data.
+  IndexChecksum chk{};
+  if (ReadIndexChecksum(repoRoot, chk)) {
+    uint64_t bytes = 0;
+    auto sha = sha256_file(h.get(), bytes);
+    if (bytes != chk.bytes || memcmp(sha.data(), chk.sha256, 32) != 0) {
+      Log::Warn("repo", "Index checksum mismatch (index.bsi.chk). The checksum may be stale from a previous crash. Per-record CRC validation will be used instead.");
+    }
+    LARGE_INTEGER li{}; li.QuadPart = 0;
+    if (!SetFilePointerEx(h.get(), li, nullptr, FILE_BEGIN)) {
+      DWORD e = GetLastError();
+      throw std::runtime_error("Seek index begin failed: " + narrow(winerr(e)));
+    }
+  }
+
+  uint32_t fileMagic = 0;
+  DWORD got = 0;
+  if (!ReadFile(h.get(), &fileMagic, sizeof(fileMagic), &got, nullptr) || got != sizeof(fileMagic)) return;
+
+  if (fileMagic == kIndexFileMagicV2) {
+    uint32_t version = 0;
+    if (!ReadFile(h.get(), &version, sizeof(version), &got, nullptr) || got != sizeof(version)) return;
+    while (true) {
+      IndexRecordV2 rec{};
+      if (!ReadFile(h.get(), &rec, sizeof(rec), &got, nullptr)) break;
+      if (got != sizeof(rec)) break;
+      if (rec.magic != kIndexMagic) break;
+      if (record_v2_crc(rec) != rec.crc) break;
+      ShaKey key{};
+      memcpy(key.b.data(), rec.sha, 32);
+      uint32_t stored = (rec.storedLength != 0) ? rec.storedLength : rec.length;
+      map_[key] = ChunkLoc{rec.packId, rec.offset, rec.length, stored};
+    }
+  } else {
+    IndexRecord rec{};
+    rec.magic = fileMagic;
+    if (ReadFile(h.get(), &rec.sha, sizeof(IndexRecord) - sizeof(uint32_t), &got, nullptr) && got == sizeof(IndexRecord) - sizeof(uint32_t)) {
+      if (rec.magic == kIndexMagic && record_crc(rec) == rec.crc) {
+        ShaKey key{};
+        memcpy(key.b.data(), rec.sha, 32);
+        map_[key] = ChunkLoc{rec.packId, rec.offset, rec.length, rec.length};
+      }
+    }
+    while (true) {
+      if (!ReadFile(h.get(), &rec, sizeof(rec), &got, nullptr)) break;
+      if (got != sizeof(rec)) break;
+      if (rec.magic != kIndexMagic) break;
+      if (record_crc(rec) != rec.crc) break;
+      ShaKey key{};
+      memcpy(key.b.data(), rec.sha, 32);
+      map_[key] = ChunkLoc{rec.packId, rec.offset, rec.length, rec.length};
+    }
+  }
+}
+
+bool IndexReader::TryGet(const std::array<uint8_t,32>& sha, ChunkLoc& out) const {
+  ShaKey key{sha};
+  auto it = map_.find(key);
+  if (it == map_.end()) return false;
+  out = it->second;
+  return true;
+}
+
+// PackStore
+size_t PackStore::ShaKeyHash::operator()(const ShaKey& k) const noexcept { return hash_sha(k.b); }
+
+PackStore::PackStore(fs::path repoRoot, uint64_t packMaxBytes, bool useCompression,
+                     const std::array<uint8_t, 32>* encryptionKey)
+  : repoRoot_(std::move(repoRoot)), packMaxBytes_(packMaxBytes), useCompression_(useCompression),
+    encryptionKey_(encryptionKey) {
+  open_or_create();
+  load_index();
+  open_current_pack();
+}
+
+void PackStore::open_or_create() {
+  ensure_dir(repoRoot_);
+  packsDir_ = RepoPacksDir(repoRoot_);
+  manifestsDir_ = RepoManifestsDir(repoRoot_);
+  indexPath_ = RepoIndexPath(repoRoot_);
+
+  ensure_dir(packsDir_);
+  ensure_dir(manifestsDir_);
+
+  const bool needIndexV2 = (useCompression_ || encryptionKey_ != nullptr);
+  bool createdNewIndex = false;
+  hIndex_.reset(CreateFileW(indexPath_.c_str(), GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ,
+                            nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr));
+  if (!hIndex_) {
+    DWORD e = GetLastError();
+    if (e != ERROR_FILE_NOT_FOUND) {
+      throw std::runtime_error("Open index failed: " + narrow(winerr(e)));
+    }
+    hIndex_.reset(CreateFileW(indexPath_.c_str(), GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ,
+                              nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr));
+    if (!hIndex_) {
+      DWORD e2 = GetLastError();
+      throw std::runtime_error("Create index failed: " + narrow(winerr(e2)));
+    }
+    createdNewIndex = true;
+  }
+
+  // Determine index version. Index v2 is required when compression or encryption are enabled, because it
+  // stores storedLength (bytes in pack). Index v1 cannot represent compressed or encrypted payload sizes
+  // and would lead to silent corruption on restore/verify.
+  {
+    LARGE_INTEGER li{}; li.QuadPart = 0;
+    if (!SetFilePointerEx(hIndex_.get(), li, nullptr, FILE_BEGIN)) {
+      DWORD e = GetLastError();
+      throw std::runtime_error("Seek index begin failed: " + narrow(winerr(e)));
+    }
+    DWORD got = 0;
+    uint32_t fileMagic = 0;
+    bool indexEmpty = false;
+    if (!ReadFile(hIndex_.get(), &fileMagic, sizeof(fileMagic), &got, nullptr) || got != sizeof(fileMagic)) {
+      indexEmpty = true;
+    }
+    // Reset file pointer for later reads/appends.
+    li.QuadPart = 0;
+    if (!SetFilePointerEx(hIndex_.get(), li, nullptr, FILE_BEGIN)) {
+      DWORD e = GetLastError();
+      throw std::runtime_error("Seek index begin failed: " + narrow(winerr(e)));
+    }
+
+    if (indexEmpty) {
+      // Treat as a new empty index file.
+      createdNewIndex = true;
+    } else if (fileMagic == kIndexFileMagicV2) {
+      indexV2_ = true;
+    } else {
+      indexV2_ = false;
+      if (needIndexV2) {
+        throw std::runtime_error(
+          "Repo index is v1 and cannot safely store compressed or encrypted chunks. "
+          "Use --no-compress for unencrypted backups, or use a new repo / run diag rebuild-index to upgrade the index.");
+      }
+    }
+  }
+
+  // Write v2 header when needed and index file is new/empty.
+  if (createdNewIndex && needIndexV2) {
+    indexV2_ = true;
+    const uint32_t header[2] = { kIndexFileMagicV2, 1u };
+    write_all(hIndex_.get(), header, sizeof(header));
+    flush_handle(hIndex_.get());  // Ensure header is durable before any records
+  }
+
+  uint32_t maxId = 0;
+  for (auto& e : fs::directory_iterator(packsDir_)) {
+    if (!e.is_regular_file()) continue;
+    auto name = e.path().filename().wstring();
+    if (name.size() != 13) continue;
+    if (name.substr(6) != L".bspack") continue;
+    uint32_t id = 0;
+    try { id = (uint32_t)std::stoul(name.substr(0, 6)); }
+    catch (...) { continue; }
+    maxId = (id > maxId) ? id : maxId;
+  }
+  // Use highest existing pack so we can append to it if incomplete (resume); otherwise open_current_pack will create next.
+  currentPackId_ = (maxId == 0) ? 1u : maxId;
+}
+
+void PackStore::load_index() {
+  LARGE_INTEGER li{}; li.QuadPart = 0;
+  if (!SetFilePointerEx(hIndex_.get(), li, nullptr, FILE_BEGIN)) {
+    DWORD e = GetLastError();
+    throw std::runtime_error("Seek index begin failed: " + narrow(winerr(e)));
+  }
+
+  uint32_t fileMagic = 0;
+  DWORD got = 0;
+  if (!ReadFile(hIndex_.get(), &fileMagic, sizeof(fileMagic), &got, nullptr) || got != sizeof(fileMagic)) {
+    li.QuadPart = 0;
+    if (!SetFilePointerEx(hIndex_.get(), li, nullptr, FILE_END)) {
+      DWORD e = GetLastError();
+      throw std::runtime_error("Seek index end failed: " + narrow(winerr(e)));
+    }
+    return;
+  }
+
+  // Track the file position after the last valid record so we can truncate any partial trailing data.
+  uint64_t validEndPos = 0;
+
+  if (fileMagic == kIndexFileMagicV2) {
+    indexV2_ = true;  // Must be set so Put() writes V2 records to match the header
+    uint32_t version = 0;
+    if (!ReadFile(hIndex_.get(), &version, sizeof(version), &got, nullptr) || got != sizeof(version)) {
+      li.QuadPart = 0;
+      if (!SetFilePointerEx(hIndex_.get(), li, nullptr, FILE_END)) {
+        DWORD e = GetLastError();
+        throw std::runtime_error("Seek index end failed: " + narrow(winerr(e)));
+      }
+      return;
+    }
+    validEndPos = sizeof(uint32_t) * 2;  // past 8-byte header
+    while (true) {
+      IndexRecordV2 rec{};
+      if (!ReadFile(hIndex_.get(), &rec, sizeof(rec), &got, nullptr)) break;
+      if (got != sizeof(rec)) break;
+      if (rec.magic != kIndexMagic) break;
+      if (record_v2_crc(rec) != rec.crc) break;
+      ShaKey key{};
+      memcpy(key.b.data(), rec.sha, 32);
+      indexRecordsWritten_++;
+      uint32_t stored = (rec.storedLength != 0) ? rec.storedLength : rec.length;
+      map_[key] = ChunkLoc{rec.packId, rec.offset, rec.length, stored};
+      validEndPos += sizeof(IndexRecordV2);
+    }
+  } else {
+    // V1 index: first 4 bytes are first record's magic; read rest of first record
+    IndexRecord rec{};
+    rec.magic = fileMagic;
+    if (ReadFile(hIndex_.get(), &rec.sha, sizeof(IndexRecord) - sizeof(uint32_t), &got, nullptr) && got == sizeof(IndexRecord) - sizeof(uint32_t)) {
+      if (rec.magic == kIndexMagic && record_crc(rec) == rec.crc) {
+        ShaKey key{};
+        memcpy(key.b.data(), rec.sha, 32);
+        indexRecordsWritten_++;
+        map_[key] = ChunkLoc{rec.packId, rec.offset, rec.length, rec.length};
+        validEndPos = sizeof(IndexRecord);
+      }
+    }
+    while (true) {
+      if (!ReadFile(hIndex_.get(), &rec, sizeof(rec), &got, nullptr)) break;
+      if (got != sizeof(rec)) break;
+      if (rec.magic != kIndexMagic) break;
+      if (record_crc(rec) != rec.crc) break;
+      ShaKey key{};
+      memcpy(key.b.data(), rec.sha, 32);
+      indexRecordsWritten_++;
+      map_[key] = ChunkLoc{rec.packId, rec.offset, rec.length, rec.length};
+      validEndPos += sizeof(IndexRecord);
+    }
+  }
+
+  // Truncate any partial/corrupt trailing bytes so new records append cleanly.
+  li.QuadPart = (LONGLONG)validEndPos;
+  if (!SetFilePointerEx(hIndex_.get(), li, nullptr, FILE_BEGIN)) {
+    DWORD e = GetLastError();
+    throw std::runtime_error("Seek index to valid end failed: " + narrow(winerr(e)));
+  }
+  SetEndOfFile(hIndex_.get());
+}
+
+void PackStore::open_current_pack() {
+  fs::path p = PackPath(repoRoot_, currentPackId_);
+  hPack_.reset(CreateFileW(p.c_str(), GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ,
+                           nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr));
+  if (!hPack_) {
+    DWORD e = GetLastError();
+    if (e == ERROR_FILE_NOT_FOUND) {
+      hPack_.reset(CreateFileW(p.c_str(), GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ,
+                               nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr));
+      if (!hPack_) {
+        DWORD e2 = GetLastError();
+        throw std::runtime_error("Create pack failed: " + narrow(winerr(e2)));
+      }
+      currentPackPayloadBytes_ = 0;
+      packHash_.Reset();
+      LARGE_INTEGER li{}; li.QuadPart = 0;
+      if (!SetFilePointerEx(hPack_.get(), li, nullptr, FILE_END)) {
+        DWORD e3 = GetLastError();
+        throw std::runtime_error("Seek pack end failed: " + narrow(winerr(e3)));
+      }
+      return;
+    }
+    throw std::runtime_error("Open pack failed: " + narrow(winerr(e)));
+  }
+
+  PackTrailer trailer{};
+  if (ReadPackTrailer(p, trailer)) {
+    CloseHandle(hPack_.release());
+    hPack_.reset();
+    currentPackId_++;
+    open_current_pack();
+    return;
+  }
+
+  currentPackPayloadBytes_ = 0;
+  packHash_.Reset();
+  LARGE_INTEGER li{}; li.QuadPart = 0;
+  if (!SetFilePointerEx(hPack_.get(), li, nullptr, FILE_BEGIN)) {
+    DWORD e = GetLastError();
+    throw std::runtime_error("Seek pack begin failed: " + narrow(winerr(e)));
+  }
+  const uint32_t bufSz = 1u << 20;
+  std::vector<uint8_t> buf(bufSz);
+  while (true) {
+    DWORD got = 0;
+    if (!ReadFile(hPack_.get(), buf.data(), bufSz, &got, nullptr)) {
+      DWORD e = GetLastError();
+      throw std::runtime_error("Read pack for hash failed: " + narrow(winerr(e)));
+    }
+    if (got == 0) break;
+    currentPackPayloadBytes_ += got;
+    packHash_.Update(buf.data(), got);
+  }
+  li.QuadPart = (LONGLONG)currentPackPayloadBytes_;
+  if (!SetFilePointerEx(hPack_.get(), li, nullptr, FILE_BEGIN)) {
+    DWORD e = GetLastError();
+    throw std::runtime_error("Seek pack end for append failed: " + narrow(winerr(e)));
+  }
+}
+
+void PackStore::rotate_pack_if_needed(uint32_t nextWriteLen) {
+  const uint64_t size = file_size_bytes(hPack_.get());
+  if (size <= packMaxBytes_ && (packMaxBytes_ - size) >= nextWriteLen) return;
+  // Seal current pack
+  {
+    auto digest = packHash_.Final();
+    finalize_pack_with_trailer(hPack_.get(), currentPackId_, currentPackPayloadBytes_, digest);
+    CloseHandle(hPack_.release());
+  }
+  currentPackId_++;
+  open_current_pack();
+}
+
+ChunkLoc PackStore::Put(const std::array<uint8_t,32>& sha, const uint8_t* data, uint32_t len, bool* storedNew) {
+  ShaKey key{sha};
+  auto it = map_.find(key);
+  if (it != map_.end()) {
+    // Chunk content already in repo (same SHA). Return existing location; no duplicate write.
+    if (storedNew) *storedNew = false;
+    return it->second;
+  }
+
+  uint32_t plainStoredLen = len;
+  std::vector<uint8_t> compressed;
+  const uint8_t* payloadPtr = data;
+  if (useCompression_ && len > 0) {
+    if (CompressChunk(data, len, compressed) && compressed.size() < len) {
+      plainStoredLen = (uint32_t)compressed.size();
+      payloadPtr = compressed.data();
+    }
+  }
+
+  uint32_t storedLen = plainStoredLen;
+  if (encryptionKey_) {
+    storedLen = (uint32_t)(kEncIVBytes + plainStoredLen + kEncTagBytes);
+  }
+  rotate_pack_if_needed(storedLen);
+
+  uint64_t off = file_size_bytes(hPack_.get());
+  if (encryptionKey_) {
+    uint8_t iv[kEncIVBytes];
+    fill_random(iv, kEncIVBytes);
+    std::vector<uint8_t> cipher(plainStoredLen);
+    uint8_t tag[kEncTagBytes];
+    if (!aes256_gcm_encrypt(encryptionKey_->data(), iv, payloadPtr, plainStoredLen, cipher.data(), tag))
+      throw std::runtime_error("Chunk encryption failed");
+    write_all(hPack_.get(), iv, kEncIVBytes);
+    packHash_.Update(iv, kEncIVBytes);
+    write_all(hPack_.get(), cipher.data(), plainStoredLen);
+    packHash_.Update(cipher.data(), plainStoredLen);
+    write_all(hPack_.get(), tag, kEncTagBytes);
+    packHash_.Update(tag, kEncTagBytes);
+  } else {
+    write_all(hPack_.get(), payloadPtr, plainStoredLen);
+    packHash_.Update(payloadPtr, plainStoredLen);
+  }
+  currentPackPayloadBytes_ += storedLen;
+  bytesSinceFlush_ += storedLen;
+
+  // Periodic flush: flush pack+index every flushIntervalBytes_ instead of every Put().
+  // This dramatically improves throughput on USB/network drives where FlushFileBuffers is expensive.
+  // On crash, at most flushIntervalBytes_ of unflushed data may be lost. The index truncation
+  // logic (load_index CRC validation) handles the mismatch on resume: records referencing
+  // unflushed pack data will have valid CRCs but point to truncated/missing pack bytes,
+  // which is detected and the records are discarded.
+  bool doFlush = (bytesSinceFlush_ >= flushIntervalBytes_);
+  if (doFlush) {
+    flush_handle(hPack_.get());
+    bytesSinceFlush_ = 0;
+  }
+
+  ChunkLoc loc{currentPackId_, off, len, storedLen};
+
+  if (indexV2_) {
+    IndexRecordV2 rec{};
+    rec.magic = kIndexMagic;
+    memcpy(rec.sha, sha.data(), 32);
+    rec.packId = loc.packId;
+    rec.offset = loc.offset;
+    rec.length = loc.length;
+    rec.storedLength = loc.storedLength;
+    rec.crc = record_v2_crc(rec);
+    write_all(hIndex_.get(), &rec, sizeof(rec));
+  } else {
+    IndexRecord rec{};
+    rec.magic = kIndexMagic;
+    memcpy(rec.sha, sha.data(), 32);
+    rec.packId = loc.packId;
+    rec.offset = loc.offset;
+    rec.length = loc.length;
+    rec.crc = crc32(reinterpret_cast<const uint8_t*>(&rec), sizeof(IndexRecord) - sizeof(uint32_t));
+    write_all(hIndex_.get(), &rec, sizeof(rec));
+  }
+
+  if (doFlush) {
+    flush_handle(hIndex_.get());
+  }
+
+  map_.emplace(key, loc);
+  indexRecordsWritten_++;
+  if (storedNew) *storedNew = true;
+  return loc;
+}
+
+
+static uint32_t pack_trailer_crc(PackTrailer& t) {
+  t.crc = 0;
+  return crc32(reinterpret_cast<const uint8_t*>(&t), sizeof(PackTrailer) - sizeof(uint32_t));
+}
+
+static uint32_t index_checksum_crc(IndexChecksum& c) {
+  c.crc = 0;
+  return crc32(reinterpret_cast<const uint8_t*>(&c), sizeof(IndexChecksum) - sizeof(uint32_t));
+}
+
+static std::array<uint8_t,32> sha256_file(HANDLE h, uint64_t& outBytes) {
+  LARGE_INTEGER li{}; li.QuadPart = 0;
+  if (!SetFilePointerEx(h, li, nullptr, FILE_BEGIN)) {
+    DWORD e = GetLastError();
+    throw std::runtime_error("Seek file begin failed: " + narrow(winerr(e)));
+  }
+  Sha256Stream s;
+  const uint32_t bufSz = 1u << 20; // 1 MiB
+  std::vector<uint8_t> buf(bufSz);
+  uint64_t total = 0;
+  while (true) {
+    DWORD got = 0;
+    if (!ReadFile(h, buf.data(), bufSz, &got, nullptr)) {
+      DWORD e = GetLastError();
+      throw std::runtime_error("Read file failed: " + narrow(winerr(e)));
+    }
+    if (got == 0) break;
+    total += got;
+    s.Update(buf.data(), got);
+  }
+  outBytes = total;
+  return s.Final();
+}
+
+static void write_index_checksum_atomic(const fs::path& repoRoot, uint64_t indexBytes, uint64_t records, const std::array<uint8_t,32>& sha) {
+  IndexChecksum c{};
+  c.magic = 0x43495342u; // 'BSIC'
+  c.ver = 1;
+  c.bytes = indexBytes;
+  c.records = records;
+  memcpy(c.sha256, sha.data(), 32);
+  c.crc = index_checksum_crc(c);
+
+  fs::path chk = RepoIndexChkPath(repoRoot);
+  fs::path tmp = RepoManifestsDir(repoRoot) / "index.bsi.chk.tmp";
+  UniqueHandle h(CreateFileW(tmp.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr));
+  if (!h) { DWORD e = GetLastError(); throw std::runtime_error("Create index checksum tmp failed: " + narrow(winerr(e))); }
+  DWORD bw=0;
+  if (!WriteFile(h.get(), &c, sizeof(c), &bw, nullptr) || bw != sizeof(c)) {
+    DWORD e = GetLastError(); throw std::runtime_error("Write index checksum tmp failed: " + narrow(winerr(e)));
+  }
+  flush_handle(h.get());
+  CloseHandle(h.release());
+  if (!MoveFileExW(tmp.c_str(), chk.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
+    DWORD e = GetLastError(); throw std::runtime_error("Swap index checksum failed: " + narrow(winerr(e)));
+  }
+}
+
+static void finalize_pack_with_trailer(HANDLE hPack, uint32_t packId, uint64_t payloadBytes, const std::array<uint8_t,32>& payloadSha) {
+  // Seek to end (should be payload end)
+  LARGE_INTEGER li{}; li.QuadPart = 0;
+  if (!SetFilePointerEx(hPack, li, nullptr, FILE_END)) {
+    DWORD e = GetLastError();
+    throw std::runtime_error("Seek pack end failed: " + narrow(winerr(e)));
+  }
+
+  PackTrailer t{};
+  t.magic = 0x54505342u; // 'BSPT'
+  t.ver = 1;
+  t.packId = packId;
+  t.payloadBytes = payloadBytes;
+  memcpy(t.payloadSha256, payloadSha.data(), 32);
+  t.crc = pack_trailer_crc(t);
+
+  DWORD bw=0;
+  if (!WriteFile(hPack, &t, sizeof(t), &bw, nullptr) || bw != sizeof(t)) {
+    DWORD e = GetLastError();
+    throw std::runtime_error("Write pack trailer failed: " + narrow(winerr(e)));
+  }
+  flush_handle(hPack);
+}
+
+void PackStore::Finalize() {
+  if (hPack_) flush_handle(hPack_.get());
+  if (hIndex_) flush_handle(hIndex_.get());
+
+  if (hPack_) {
+    auto digest = packHash_.Final();
+    finalize_pack_with_trailer(hPack_.get(), currentPackId_, currentPackPayloadBytes_, digest);
+    CloseHandle(hPack_.release());
+  }
+
+  if (hIndex_) {
+    uint64_t bytes = 0;
+    auto sha = sha256_file(hIndex_.get(), bytes);
+    write_index_checksum_atomic(repoRoot_, bytes, indexRecordsWritten_, sha);
+    CloseHandle(hIndex_.release());
+  }
+}
+
+PackStore::~PackStore() {
+  try {
+    Finalize();
+  } catch (...) {
+    // best-effort: do not throw from destructor
+  }
+}
+
+bool ReadIndexChecksum(const fs::path& repoRoot, IndexChecksum& out) {
+  fs::path chk = RepoIndexChkPath(repoRoot);
+  if (!fs::exists(chk)) return false;
+  UniqueHandle h(CreateFileW(chk.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr));
+  if (!h) return false;
+  DWORD got=0;
+  IndexChecksum c{};
+  if (!ReadFile(h.get(), &c, sizeof(c), &got, nullptr) || got != sizeof(c)) return false;
+  if (c.magic != 0x43495342u) return false;
+  uint32_t want = c.crc;
+  if (index_checksum_crc(c) != want) return false;
+  out = c;
+  return true;
+}
+
+bool WriteIndexChecksumAtomic(const fs::path& repoRoot, uint64_t indexBytes, uint64_t records, const std::array<uint8_t,32>& sha) {
+  try { write_index_checksum_atomic(repoRoot, indexBytes, records, sha); return true; }
+  catch (...) { return false; }
+}
+
+bool ReadPackTrailer(const fs::path& packPath, PackTrailer& out) {
+  UniqueHandle h(CreateFileW(packPath.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr));
+  if (!h) return false;
+  LARGE_INTEGER sz{};
+  if (!GetFileSizeEx(h.get(), &sz) || sz.QuadPart < (LONGLONG)sizeof(PackTrailer)) return false;
+  LARGE_INTEGER li{};
+  li.QuadPart = -(LONGLONG)sizeof(PackTrailer);
+  if (!SetFilePointerEx(h.get(), li, nullptr, FILE_END)) return false;
+  DWORD got=0;
+  PackTrailer t{};
+  if (!ReadFile(h.get(), &t, sizeof(t), &got, nullptr) || got != sizeof(t)) return false;
+  if (t.magic != 0x54505342u) return false;
+  uint32_t want = t.crc;
+  if (pack_trailer_crc(t) != want) return false;
+  out = t;
+  return true;
+}

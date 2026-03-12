@@ -1,0 +1,1558 @@
+<?php
+/**
+ * JSON file storage for BSAFE licensing. No PDO/SQLite required.
+ * Uses per-table sharded files: index in _index.json, data in table_1.json, table_2.json, ...
+ * When a table exceeds maxRecordsPerShard, new shards are added. flock on .lock for consistency.
+ * Implements LicensingStorageInterface for easy swap to SQLite/MySQL/Postgres/Mongo.
+ */
+declare(strict_types=1);
+
+require_once __DIR__ . '/includes/storage_interface.php';
+
+/** Default table list; used for index init and default data shape. */
+function _json_store_table_names(): array {
+    return [
+        'users', 'licenses', 'activations', 'user_profiles', 'admin_users', 'releases',
+        'signup_pending', 'email_challenges', 'external_identities', 'machine_inventory',
+        'site_settings', 'update_events', 'payments', 'activity_log', 'activity_summary', 'audit_log', 'alerts',
+        'renewal_reminders',
+    ];
+}
+
+/**
+ * Multi-file table storage: one index file and one or more shard files per table.
+ * Index: _index.json { "maxRecordsPerShard": N, "tables": { "users": ["users_1.json"], ... } }
+ * Shards: users_1.json, users_2.json, ... each holds a JSON array of rows.
+ */
+class TableStorage {
+    private string $dir;
+    private string $indexPath;
+    private string $lockPath;
+    private int $maxRecordsPerShard;
+
+    public function __construct(string $dataDir, int $maxRecordsPerShard = 1000) {
+        $this->dir = rtrim(str_replace(['/', '\\'], DIRECTORY_SEPARATOR, $dataDir), DIRECTORY_SEPARATOR);
+        $this->indexPath = $this->dir . DIRECTORY_SEPARATOR . '_index.json';
+        $this->lockPath = $this->dir . DIRECTORY_SEPARATOR . '.lock';
+        $this->maxRecordsPerShard = max(100, $maxRecordsPerShard);
+    }
+
+    private function ensureDir(): void {
+        if (!is_dir($this->dir)) {
+            @mkdir($this->dir, 0755, true);
+        }
+    }
+
+    private function readIndex(): array {
+        if (!is_file($this->indexPath)) {
+            return ['maxRecordsPerShard' => $this->maxRecordsPerShard, 'tables' => []];
+        }
+        $raw = @file_get_contents($this->indexPath);
+        $idx = $raw ? json_decode($raw, true) : null;
+        return is_array($idx) ? $idx : ['maxRecordsPerShard' => $this->maxRecordsPerShard, 'tables' => []];
+    }
+
+    private function writeIndex(array $index): void {
+        $this->ensureDir();
+        file_put_contents(
+            $this->indexPath,
+            json_encode($index, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES),
+            LOCK_EX
+        );
+    }
+
+    /** Ensure index has all tables (empty shards if missing). Call when holding exclusive lock. */
+    private function ensureIndex(array $index): array {
+        $tables = $index['tables'] ?? [];
+        $maxPerShard = (int)($index['maxRecordsPerShard'] ?? $this->maxRecordsPerShard);
+        $index['maxRecordsPerShard'] = $maxPerShard;
+        foreach (_json_store_table_names() as $table) {
+            if (isset($tables[$table]) && is_array($tables[$table]) && $tables[$table] !== []) {
+                continue;
+            }
+            $tables[$table] = [$table . '_1.json'];
+            $shardPath = $this->dir . DIRECTORY_SEPARATOR . $table . '_1.json';
+            if (!is_file($shardPath)) {
+                file_put_contents($shardPath, "[]", LOCK_EX);
+            }
+        }
+        $index['tables'] = $tables;
+        return $index;
+    }
+
+    /** Migrate legacy data.json into table shards if present. Call when holding exclusive lock. */
+    private function migrateLegacyData(array $index): array {
+        $legacyPath = $this->dir . DIRECTORY_SEPARATOR . 'data.json';
+        if (!is_file($legacyPath)) {
+            return $this->ensureIndex($index);
+        }
+        $raw = @file_get_contents($legacyPath);
+        $data = $raw ? json_decode($raw, true) : null;
+        if (!is_array($data)) {
+            return $this->ensureIndex($index);
+        }
+        $tables = [];
+        $maxPerShard = (int)($index['maxRecordsPerShard'] ?? $this->maxRecordsPerShard);
+        foreach (_json_store_table_names() as $table) {
+            $rows = isset($data[$table]) && is_array($data[$table]) ? $data[$table] : [];
+            if ($rows === []) {
+                $tables[$table] = [$table . '_1.json'];
+                $shardPath = $this->dir . DIRECTORY_SEPARATOR . $table . '_1.json';
+                file_put_contents($shardPath, "[]", LOCK_EX);
+                continue;
+            }
+            $chunks = array_chunk($rows, $maxPerShard);
+            $shards = [];
+            foreach ($chunks as $i => $chunk) {
+                $num = $i + 1;
+                $name = $table . '_' . $num . '.json';
+                $shards[] = $name;
+                $path = $this->dir . DIRECTORY_SEPARATOR . $name;
+                file_put_contents($path, json_encode($chunk, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES), LOCK_EX);
+            }
+            $tables[$table] = $shards;
+        }
+        $index['tables'] = $tables;
+        $this->writeIndex($index);
+        @unlink($legacyPath);
+        return $index;
+    }
+
+    /** Load one table from its shards (read-only; no migration). */
+    public function loadTable(string $table): array {
+        $this->ensureDir();
+        $index = $this->readIndex();
+        $shards = $index['tables'][$table] ?? null;
+        if (!is_array($shards) || $shards === []) {
+            return [];
+        }
+        return $this->loadTableUnlocked($table, $index);
+    }
+
+    /** Load all tables. Uses shared lock so reads are consistent. Does not run migration (mutation does). */
+    public function loadAll(): array {
+        $this->ensureDir();
+        $index = $this->readIndex();
+        if (!isset($index['tables']) || $index['tables'] === []) {
+            $legacyPath = $this->dir . DIRECTORY_SEPARATOR . 'data.json';
+            if (is_file($legacyPath)) {
+                $raw = @file_get_contents($legacyPath);
+                $data = $raw ? json_decode($raw, true) : null;
+                if (is_array($data)) {
+                    $default = array_fill_keys(_json_store_table_names(), []);
+                    return array_merge($default, $data);
+                }
+            }
+            return array_fill_keys(_json_store_table_names(), []);
+        }
+        $fp = @fopen($this->lockPath, 'cb');
+        if ($fp === false) {
+            throw new RuntimeException('Cannot open lock file');
+        }
+        flock($fp, LOCK_SH);
+        try {
+            $index = $this->readIndex();
+            $default = array_fill_keys(_json_store_table_names(), []);
+            foreach (array_keys($default) as $table) {
+                $default[$table] = $this->loadTableUnlocked($table, $index);
+            }
+            return $default;
+        } finally {
+            flock($fp, LOCK_UN);
+            fclose($fp);
+        }
+    }
+
+    private function loadTableUnlocked(string $table, array $index): array {
+        $shards = $index['tables'][$table] ?? [];
+        if (!is_array($shards)) {
+            return [];
+        }
+        $rows = [];
+        foreach ($shards as $name) {
+            $path = $this->dir . DIRECTORY_SEPARATOR . $name;
+            if (!is_file($path)) {
+                continue;
+            }
+            $raw = file_get_contents($path);
+            $chunk = $raw ? json_decode($raw, true) : null;
+            if (is_array($chunk)) {
+                foreach ($chunk as $row) {
+                    $rows[] = $row;
+                }
+            }
+        }
+        return $rows;
+    }
+
+    /** Save one table; split into multiple shards if over maxRecordsPerShard. */
+    public function saveTable(string $table, array $rows, array $index): array {
+        $maxPerShard = (int)($index['maxRecordsPerShard'] ?? $this->maxRecordsPerShard);
+        $chunks = array_chunk($rows, $maxPerShard);
+        $shards = [];
+        foreach ($chunks as $i => $chunk) {
+            $num = $i + 1;
+            $name = $table . '_' . $num . '.json';
+            $shards[] = $name;
+            $path = $this->dir . DIRECTORY_SEPARATOR . $name;
+            file_put_contents($path, json_encode($chunk, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES), LOCK_EX);
+        }
+        $oldShards = $index['tables'][$table] ?? [];
+        foreach (array_slice($oldShards, count($shards)) as $oldName) {
+            $oldPath = $this->dir . DIRECTORY_SEPARATOR . $oldName;
+            if (is_file($oldPath)) {
+                @unlink($oldPath);
+            }
+        }
+        $index['tables'][$table] = $shards;
+        return $index;
+    }
+
+    /** Save all tables and update index. Exclusive lock. Runs migration if index missing. */
+    public function saveAll(array $data): void {
+        $this->ensureDir();
+        $fp = fopen($this->lockPath, 'cb');
+        if ($fp === false) {
+            throw new RuntimeException('Cannot open lock file');
+        }
+        flock($fp, LOCK_EX);
+        try {
+            $index = $this->readIndex();
+            $index = $this->migrateLegacyData($index);
+            foreach (_json_store_table_names() as $table) {
+                $rows = isset($data[$table]) && is_array($data[$table]) ? $data[$table] : [];
+                $index = $this->saveTable($table, $rows, $index);
+            }
+            $this->writeIndex($index);
+        } finally {
+            flock($fp, LOCK_UN);
+            fclose($fp);
+        }
+    }
+
+    /** Read-modify-write under exclusive lock. */
+    public function mutate(callable $fn): void {
+        $this->ensureDir();
+        $fp = fopen($this->lockPath, 'cb');
+        if ($fp === false) {
+            throw new RuntimeException('Cannot open lock file');
+        }
+        flock($fp, LOCK_EX);
+        try {
+            $index = $this->readIndex();
+            $index = $this->migrateLegacyData($index);
+            $data = [];
+            foreach (_json_store_table_names() as $table) {
+                $data[$table] = $this->loadTableUnlocked($table, $index);
+            }
+            $data = $fn($data);
+            if (!is_array($data)) {
+                return;
+            }
+            foreach (_json_store_table_names() as $table) {
+                $rows = isset($data[$table]) && is_array($data[$table]) ? $data[$table] : [];
+                $index = $this->saveTable($table, $rows, $index);
+            }
+            $this->writeIndex($index);
+        } finally {
+            flock($fp, LOCK_UN);
+            fclose($fp);
+        }
+    }
+}
+
+class JsonStore implements LicensingStorageInterface {
+    private string $dir;
+    private TableStorage $tables;
+
+    public function __construct(string $dataDir, int $maxRecordsPerShard = 1000) {
+        $this->dir = rtrim(str_replace(['/', '\\'], DIRECTORY_SEPARATOR, $dataDir), DIRECTORY_SEPARATOR);
+        $this->tables = new TableStorage($this->dir, $maxRecordsPerShard);
+    }
+
+    private function ensureDir(): void {
+        if (!is_dir($this->dir)) {
+            @mkdir($this->dir, 0755, true);
+        }
+    }
+
+    /** Load full data (all tables merged from shards). */
+    public function load(): array {
+        $this->ensureDir();
+        $default = array_fill_keys(_json_store_table_names(), []);
+        $loaded = $this->tables->loadAll();
+        return array_merge($default, $loaded);
+    }
+
+    /** Save full data to table shards. */
+    public function save(array $data): void {
+        $this->ensureDir();
+        $this->tables->saveAll($data);
+    }
+
+    /** Read-modify-write under one exclusive lock. */
+    public function mutate(callable $fn): void {
+        $this->ensureDir();
+        $this->tables->mutate($fn);
+    }
+
+    public function findUserByEmail(string $email): ?array {
+        $email = strtolower(trim($email));
+        $data = $this->load();
+        foreach ($data['users'] as $u) {
+            if (strtolower((string)($u['email'] ?? '')) === $email) {
+                return $u;
+            }
+        }
+        return null;
+    }
+
+    public function findUserById(string $userId): ?array {
+        $data = $this->load();
+        foreach ($data['users'] as $u) {
+            if (($u['id'] ?? '') === $userId) {
+                return $u;
+            }
+        }
+        return null;
+    }
+
+    public function getUserMfaEnabled(string $userId): bool {
+        $data = $this->load();
+        foreach ($data['user_profiles'] ?? [] as $p) {
+            if (($p['user_id'] ?? '') === $userId) {
+                return !empty($p['mfa_email_enabled']);
+            }
+        }
+        return false;
+    }
+
+    public function getUserMustChangePassword(string $userId): bool {
+        $data = $this->load();
+        foreach ($data['user_profiles'] ?? [] as $p) {
+            if (($p['user_id'] ?? '') === $userId) {
+                return !empty($p['must_change_password']);
+            }
+        }
+        return false;
+    }
+
+    public function setUserMustChangePassword(string $userId, bool $must, string $now): void {
+        $this->mutate(function (array $data) use ($userId, $must, $now) {
+            $found = false;
+            foreach ($data['user_profiles'] as &$p) {
+                if (($p['user_id'] ?? '') === $userId) {
+                    $p['must_change_password'] = $must ? 1 : 0;
+                    $p['updated_at'] = $now;
+                    $found = true;
+                    break;
+                }
+            }
+            if (!$found) {
+                $data['user_profiles'][] = ['user_id' => $userId, 'full_name' => '', 'company_name' => '', 'mfa_email_enabled' => 0, 'must_change_password' => $must ? 1 : 0, 'created_at' => $now, 'updated_at' => $now];
+            }
+            return $data;
+        });
+    }
+
+    public function setUserMfaEnabled(string $userId, bool $enabled, string $now): void {
+        $this->mutate(function (array $data) use ($userId, $enabled, $now) {
+            $found = false;
+            foreach ($data['user_profiles'] as &$p) {
+                if (($p['user_id'] ?? '') === $userId) {
+                    $p['mfa_email_enabled'] = $enabled ? 1 : 0;
+                    $p['updated_at'] = $now;
+                    $found = true;
+                    break;
+                }
+            }
+            if (!$found) {
+                $data['user_profiles'][] = ['user_id' => $userId, 'full_name' => '', 'company_name' => '', 'mfa_email_enabled' => $enabled ? 1 : 0, 'created_at' => $now, 'updated_at' => $now];
+            }
+            return $data;
+        });
+    }
+
+    public function getLicenseByKey(string $key): ?array {
+        $data = $this->load();
+        foreach ($data['licenses'] as $l) {
+            if (($l['license_key'] ?? '') === $key) {
+                return [
+                    'id' => $l['id'] ?? '',
+                    'userId' => $l['user_id'] ?? '',
+                    'planId' => $l['plan_id'] ?? '',
+                    'status' => $l['status'] ?? '',
+                    'seatLimit' => (int)($l['seat_limit'] ?? 0),
+                    'expiresAt' => $l['expires_at'] ?? '',
+                    'licenseKey' => $l['license_key'] ?? '',
+                ];
+            }
+        }
+        return null;
+    }
+
+    public function getLicenseById(string $id): ?array {
+        $data = $this->load();
+        foreach ($data['licenses'] as $l) {
+            if (($l['id'] ?? '') === $id) {
+                return [
+                    'id' => $l['id'] ?? '',
+                    'userId' => $l['user_id'] ?? '',
+                    'planId' => $l['plan_id'] ?? '',
+                    'status' => $l['status'] ?? '',
+                    'seatLimit' => (int)($l['seat_limit'] ?? 0),
+                    'expiresAt' => $l['expires_at'] ?? '',
+                    'licenseKey' => $l['license_key'] ?? '',
+                ];
+            }
+        }
+        return null;
+    }
+
+    public function hasActivation(string $licenseId, string $machineId): bool {
+        $data = $this->load();
+        foreach ($data['activations'] as $a) {
+            if (($a['license_id'] ?? '') === $licenseId && ($a['machine_id'] ?? '') === $machineId) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    public function getActivation(string $licenseId, string $machineId): ?array {
+        $data = $this->load();
+        foreach ($data['activations'] as $a) {
+            if (($a['license_id'] ?? '') === $licenseId && ($a['machine_id'] ?? '') === $machineId) {
+                return ['machineName' => $a['machine_name'] ?? ''];
+            }
+        }
+        return null;
+    }
+
+    public function touchActivationWithSeatLimit(string $licenseId, string $machineId, string $machineName, int $seatLimit, string $now): array {
+        $result = ['ok' => false, 'existed' => false, 'seatLimitHit' => false];
+        $this->mutate(function (array $data) use ($licenseId, $machineId, $machineName, $seatLimit, $now, &$result) {
+            $idx = null;
+            foreach ($data['activations'] as $i => $a) {
+                if (($a['license_id'] ?? '') === $licenseId && ($a['machine_id'] ?? '') === $machineId) {
+                    $idx = $i;
+                    break;
+                }
+            }
+            if ($idx !== null) {
+                $data['activations'][$idx]['last_seen_at'] = $now;
+                $data['activations'][$idx]['machine_name'] = $machineName;
+                $result = ['ok' => true, 'existed' => true, 'seatLimitHit' => false];
+                return $data;
+            }
+            $count = 0;
+            foreach ($data['activations'] as $a) {
+                if (($a['license_id'] ?? '') === $licenseId) $count++;
+            }
+            if ($count >= $seatLimit) {
+                $result = ['ok' => false, 'existed' => false, 'seatLimitHit' => true];
+                return $data;
+            }
+            $data['activations'][] = [
+                'id' => 'act-' . bin2hex(random_bytes(16)),
+                'license_id' => $licenseId,
+                'machine_id' => $machineId,
+                'machine_name' => $machineName,
+                'created_at' => $now,
+                'last_seen_at' => $now,
+            ];
+            $result = ['ok' => true, 'existed' => false, 'seatLimitHit' => false];
+            return $data;
+        });
+        return $result;
+    }
+
+    public function touchActivation(string $licenseId, string $machineId, string $machineName, string $now): void {
+        $this->mutate(function (array $data) use ($licenseId, $machineId, $machineName, $now) {
+            foreach ($data['activations'] as &$a) {
+                if (($a['license_id'] ?? '') === $licenseId && ($a['machine_id'] ?? '') === $machineId) {
+                    $a['last_seen_at'] = $now;
+                    $a['machine_name'] = $machineName;
+                    break;
+                }
+            }
+            return $data;
+        });
+    }
+
+    public function getLicenseOwner(string $licenseId): ?string {
+        $data = $this->load();
+        foreach ($data['licenses'] as $l) {
+            if (($l['id'] ?? '') === $licenseId) {
+                return $l['user_id'] ?? null;
+            }
+        }
+        return null;
+    }
+
+    public function upsertMachineInventory(string $id, string $userId, string $licenseId, string $machineId, string $machineName, string $now): void {
+        $this->mutate(function (array $data) use ($id, $userId, $licenseId, $machineId, $machineName, $now) {
+            $found = false;
+            foreach ($data['machine_inventory'] as &$m) {
+                if (($m['license_id'] ?? '') === $licenseId && ($m['machine_id'] ?? '') === $machineId) {
+                    $m['machine_name'] = $machineName;
+                    $m['last_seen_at'] = $now;
+                    $m['status'] = 'active';
+                    $found = true;
+                    break;
+                }
+            }
+            if (!$found) {
+                $data['machine_inventory'][] = [
+                    'id' => $id, 'user_id' => $userId, 'license_id' => $licenseId, 'machine_id' => $machineId,
+                    'machine_name' => $machineName, 'first_seen_at' => $now, 'last_seen_at' => $now, 'status' => 'active',
+                ];
+            }
+            return $data;
+        });
+    }
+
+    public function getSiteSetting(string $key): ?string {
+        $data = $this->load();
+        $settings = $data['site_settings'] ?? [];
+        if (!is_array($settings)) return null;
+        foreach ($settings as $s) {
+            if (($s['key'] ?? '') === $key) {
+                $v = $s['value'] ?? null;
+                return $v !== null ? (string) $v : null;
+            }
+        }
+        return null;
+    }
+
+    public function upsertSiteSetting(string $key, string $value, string $now): void {
+        $this->mutate(function (array $data) use ($key, $value, $now) {
+            $found = false;
+            foreach ($data['site_settings'] as &$s) {
+                if (($s['key'] ?? '') === $key) {
+                    $s['value'] = $value;
+                    $s['updated_at'] = $now;
+                    $found = true;
+                    break;
+                }
+            }
+            if (!$found) {
+                $data['site_settings'][] = ['key' => $key, 'value' => $value, 'updated_at' => $now];
+            }
+            return $data;
+        });
+    }
+
+    public function getPublishedRelease(string $channel = 'stable', string $productType = 'agent'): ?array {
+        $data = $this->load();
+        $pt = strtolower($productType ?: 'agent');
+        $candidates = [];
+        foreach ($data['releases'] as $r) {
+            $rpt = strtolower($r['product_type'] ?? 'agent');
+            if (($r['channel'] ?? '') === $channel && $rpt === $pt && !empty($r['published'])) {
+                $candidates[] = $r;
+            }
+        }
+        usort($candidates, function ($a, $b) {
+            return strcmp($b['published_at'] ?? $b['created_at'] ?? '', $a['published_at'] ?? $a['created_at'] ?? '');
+        });
+        $row = $candidates[0] ?? null;
+        if (!$row) return null;
+        return [
+            'id' => $row['id'] ?? '',
+            'version' => $row['version'] ?? '',
+            'channel' => $row['channel'] ?? '',
+            'productType' => $row['product_type'] ?? 'agent',
+            'productType' => $row['product_type'] ?? 'agent',
+            'downloadUrl' => $row['download_url'] ?? '',
+            'sha256' => $row['sha256'] ?? '',
+            'notes' => $row['notes'] ?? '',
+            'minVersion' => $row['min_version'] ?? '',
+            'rolloutPercent' => (int)($row['rollout_percent'] ?? 100),
+            'published' => (int)($row['published'] ?? 0),
+            'createdAt' => $row['created_at'] ?? '',
+            'publishedAt' => $row['published_at'] ?? '',
+        ];
+    }
+
+    public function addUpdateEvent(array $evt): void {
+        $this->mutate(function (array $data) use ($evt) {
+            $data['update_events'][] = [
+                'id' => $evt['id'] ?? '',
+                'license_id' => $evt['licenseId'] ?? '',
+                'machine_id' => $evt['machineId'] ?? '',
+                'event_type' => $evt['eventType'] ?? '',
+                'status' => $evt['status'] ?? '',
+                'from_version' => $evt['fromVersion'] ?? '',
+                'to_version' => $evt['toVersion'] ?? '',
+                'correlation_id' => $evt['correlationId'] ?? '',
+                'error_code' => $evt['errorCode'] ?? '',
+                'error_message' => $evt['errorMessage'] ?? '',
+                'detail_json' => $evt['detailJson'] ?? '{}',
+                'created_at' => $evt['createdAt'] ?? gmdate('Y-m-d\TH:i:s\Z'),
+            ];
+            return $data;
+        });
+    }
+
+    public function insertSignupPending(string $ticket, string $email, string $pwHash, string $fullName, int $expiresEpoch, string $now, string $agreementVersion): void {
+        $this->mutate(function (array $data) use ($ticket, $email, $pwHash, $fullName, $expiresEpoch, $now, $agreementVersion) {
+            $data['signup_pending'][] = [
+                'ticket' => $ticket, 'email' => $email, 'password_hash' => $pwHash, 'full_name' => $fullName,
+                'expires_epoch' => $expiresEpoch, 'created_at' => $now, 'terms_accepted' => 1, 'terms_version' => $agreementVersion,
+            ];
+            return $data;
+        });
+    }
+
+    public function insertEmailChallenge(string $id, string $ticket, string $purpose, string $email, string $userId, string $codeHash, int $expiresEpoch, string $now): void {
+        $this->mutate(function (array $data) use ($id, $ticket, $purpose, $email, $userId, $codeHash, $expiresEpoch, $now) {
+            $data['email_challenges'][] = [
+                'id' => $id, 'ticket' => $ticket, 'purpose' => $purpose, 'email' => $email, 'user_id' => $userId,
+                'code_hash' => $codeHash, 'expires_epoch' => $expiresEpoch, 'created_at' => $now, 'consumed' => 0,
+            ];
+            return $data;
+        });
+    }
+
+    public function getEmailChallenge(string $ticket, string $purpose): ?array {
+        $data = $this->load();
+        foreach ($data['email_challenges'] as $c) {
+            if (($c['ticket'] ?? '') === $ticket && ($c['purpose'] ?? '') === $purpose && empty($c['consumed'])) {
+                return $c;
+            }
+        }
+        return null;
+    }
+
+    public function getSignupPending(string $ticket): ?array {
+        $data = $this->load();
+        foreach ($data['signup_pending'] as $p) {
+            if (($p['ticket'] ?? '') === $ticket) {
+                return $p;
+            }
+        }
+        return null;
+    }
+
+    public function createUserFromSignup(string $uid, array $pending, string $now): void {
+        $ticket = $pending['ticket'] ?? '';
+        $pwHash = $pending['password_hash'] ?? $pending['passwordHash'] ?? '';
+        $this->mutate(function (array $data) use ($uid, $pending, $now, $ticket, $pwHash) {
+            $data['users'][] = [
+                'id' => $uid, 'email' => $pending['email'] ?? '', 'password_hash' => $pwHash,
+                'created_at' => $now, 'terms_accepted_at' => $now, 'terms_version' => $pending['terms_version'] ?? 'UA-2026-02-19', 'account_status' => 'active', 'user_type' => 'user',
+            ];
+            $data['user_profiles'][] = [
+                'user_id' => $uid, 'full_name' => $pending['full_name'] ?? '', 'company_name' => '', 'mfa_email_enabled' => 0, 'created_at' => $now, 'updated_at' => $now,
+            ];
+            foreach ($data['email_challenges'] as &$c) {
+                if (($c['ticket'] ?? '') === $ticket && ($c['purpose'] ?? '') === 'signup') {
+                    $c['consumed'] = 1;
+                }
+            }
+            $data['signup_pending'] = array_values(array_filter($data['signup_pending'], function ($p) use ($ticket) {
+                return ($p['ticket'] ?? '') !== $ticket;
+            }));
+            return $data;
+        });
+    }
+
+    public function consumeEmailChallenge(string $ticket, string $purpose): void {
+        $this->mutate(function (array $data) use ($ticket, $purpose) {
+            foreach ($data['email_challenges'] as &$c) {
+                if (($c['ticket'] ?? '') === $ticket && ($c['purpose'] ?? '') === $purpose) {
+                    $c['consumed'] = 1;
+                    break;
+                }
+            }
+            return $data;
+        });
+    }
+
+    public function deleteSignupPending(string $ticket): void {
+        $this->mutate(function (array $data) use ($ticket) {
+            $data['signup_pending'] = array_values(array_filter($data['signup_pending'], function ($p) use ($ticket) {
+                return ($p['ticket'] ?? '') !== $ticket;
+            }));
+            return $data;
+        });
+    }
+
+    public function getAccountOverview(string $userId): ?array {
+        $data = $this->load();
+        $user = null;
+        foreach ($data['users'] as $u) {
+            if (($u['id'] ?? '') === $userId) { $user = $u; break; }
+        }
+        if (!$user) return null;
+        $pro = null;
+        foreach ($data['user_profiles'] as $p) {
+            if (($p['user_id'] ?? '') === $userId) { $pro = $p; break; }
+        }
+        if (!$pro) return null;
+        $licenses = [];
+        foreach ($data['licenses'] as $l) {
+            if (($l['user_id'] ?? '') === $userId) {
+                $licenses[] = ['id' => $l['id'], 'licenseKey' => $l['license_key'], 'planId' => $l['plan_id'], 'status' => $l['status'], 'seatLimit' => (int)($l['seat_limit'] ?? 0), 'createdAt' => $l['created_at'] ?? '', 'expiresAt' => $l['expires_at'] ?? ''];
+            }
+        }
+        $identities = [];
+        foreach ($data['external_identities'] as $e) {
+            if (($e['user_id'] ?? '') === $userId) {
+                $identities[] = ['provider' => $e['provider'], 'email' => $e['email']];
+            }
+        }
+        $licIds = array_column($licenses, 'id');
+        $licKeyMap = [];
+        foreach ($licenses as $l) { $licKeyMap[$l['id']] = $l['licenseKey']; }
+        $machines = [];
+        foreach ($data['activations'] as $a) {
+            if (in_array($a['license_id'] ?? '', $licIds, true)) {
+                $machines[] = [
+                    'machineId' => $a['machine_id'], 'machineName' => $a['machine_name'], 'licenseId' => $a['license_id'],
+                    'licenseKey' => $licKeyMap[$a['license_id']] ?? '', 'status' => 'active', 'lastSeenAt' => $a['last_seen_at'] ?? '',
+                ];
+            }
+        }
+        return [
+            'profile' => [
+                'email' => $user['email'],
+                'full_name' => $pro['full_name'] ?? '',
+                'company_name' => $pro['company_name'] ?? '',
+                'mfa_email_enabled' => (bool)($pro['mfa_email_enabled'] ?? 0),
+                'timezone' => $pro['timezone'] ?? 'UTC',
+                'date_locale' => $pro['date_locale'] ?? '',
+            ],
+            'licenses' => $licenses,
+            'identities' => $identities,
+            'machines' => $machines,
+        ];
+    }
+
+    public function upsertUserProfile(string $userId, string $fullName, string $companyName, string $now): void {
+        $this->mutate(function (array $data) use ($userId, $fullName, $companyName, $now) {
+            $found = false;
+            foreach ($data['user_profiles'] as &$p) {
+                if (($p['user_id'] ?? '') === $userId) {
+                    $p['full_name'] = $fullName;
+                    $p['company_name'] = $companyName;
+                    $p['updated_at'] = $now;
+                    $found = true;
+                    break;
+                }
+            }
+            if (!$found) {
+                $data['user_profiles'][] = ['user_id' => $userId, 'full_name' => $fullName, 'company_name' => $companyName, 'mfa_email_enabled' => 0, 'timezone' => 'UTC', 'date_locale' => '', 'created_at' => $now, 'updated_at' => $now];
+            }
+            return $data;
+        });
+    }
+
+    public function setUserProfilePreferences(string $userId, string $timezone, string $dateLocale, string $now): void {
+        $tz = trim($timezone) ?: 'UTC';
+        $loc = trim($dateLocale);
+        $this->mutate(function (array $data) use ($userId, $tz, $loc, $now) {
+            foreach ($data['user_profiles'] as &$p) {
+                if (($p['user_id'] ?? '') === $userId) {
+                    $p['timezone'] = $tz;
+                    $p['date_locale'] = $loc;
+                    $p['updated_at'] = $now;
+                    break;
+                }
+            }
+            return $data;
+        });
+    }
+
+    public function deleteActivation(string $licenseId, string $machineId): void {
+        $this->mutate(function (array $data) use ($licenseId, $machineId) {
+            $data['activations'] = array_values(array_filter($data['activations'], function ($a) use ($licenseId, $machineId) {
+                return ($a['license_id'] ?? '') !== $licenseId || ($a['machine_id'] ?? '') !== $machineId;
+            }));
+            $data['machine_inventory'] = array_values(array_filter($data['machine_inventory'], function ($m) use ($licenseId, $machineId) {
+                return ($m['license_id'] ?? '') !== $licenseId || ($m['machine_id'] ?? '') !== $machineId;
+            }));
+            return $data;
+        });
+    }
+
+    public function insertLicense(string $id, string $licenseKey, string $userId, string $planId, int $seats, string $now, string $expiresAt = ''): void {
+        $this->mutate(function (array $data) use ($id, $licenseKey, $userId, $planId, $seats, $now, $expiresAt) {
+            $data['licenses'][] = [
+                'id' => $id, 'license_key' => $licenseKey, 'user_id' => $userId, 'plan_id' => $planId,
+                'status' => 'active', 'seat_limit' => $seats, 'created_at' => $now, 'expires_at' => $expiresAt ?? '',
+            ];
+            return $data;
+        });
+    }
+
+    public function updateLicenseSeats(string $licenseId, int $seats): void {
+        $seats = max(1, min(5000, $seats));
+        $this->mutate(function (array $data) use ($licenseId, $seats) {
+            foreach ($data['licenses'] as &$l) {
+                if (($l['id'] ?? '') === $licenseId) {
+                    $l['seat_limit'] = $seats;
+                    break;
+                }
+            }
+            return $data;
+        });
+    }
+
+    public function updateLicensePlanAndExpiry(string $licenseId, string $planId, string $expiresAt, string $now): void {
+        $lic = $this->getLicenseById($licenseId);
+        if (!$lic) return;
+        $currentExpires = trim((string) ($lic['expiresAt'] ?? ''));
+        if ($currentExpires === '' && $expiresAt !== '') {
+            throw new InvalidArgumentException('Cannot change perpetual license to subscription. Once paid for permanent, it cannot be taken away.');
+        }
+        $this->mutate(function (array $data) use ($licenseId, $planId, $expiresAt) {
+            foreach ($data['licenses'] as &$l) {
+                if (($l['id'] ?? '') === $licenseId) {
+                    $l['plan_id'] = $planId;
+                    $l['expires_at'] = $expiresAt ?? '';
+                    break;
+                }
+            }
+            return $data;
+        });
+    }
+
+    public function countActivationsForLicense(string $licenseId): int {
+        $data = $this->load();
+        $count = 0;
+        foreach ($data['activations'] ?? [] as $a) {
+            if (($a['license_id'] ?? '') === $licenseId) $count++;
+        }
+        return $count;
+    }
+
+    public function hasRenewalReminderSent(string $licenseId, string $reminderType): bool {
+        $data = $this->load();
+        foreach ($data['renewal_reminders'] ?? [] as $r) {
+            if (($r['license_id'] ?? '') === $licenseId && ($r['reminder_type'] ?? '') === $reminderType) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    public function recordRenewalReminderSent(string $licenseId, string $reminderType, string $now): void {
+        $this->mutate(function (array $data) use ($licenseId, $reminderType, $now) {
+            $data['renewal_reminders'] = $data['renewal_reminders'] ?? [];
+            $found = false;
+            foreach ($data['renewal_reminders'] as &$r) {
+                if (($r['license_id'] ?? '') === $licenseId && ($r['reminder_type'] ?? '') === $reminderType) {
+                    $r['sent_at'] = $now;
+                    $found = true;
+                    break;
+                }
+            }
+            if (!$found) {
+                $data['renewal_reminders'][] = ['license_id' => $licenseId, 'reminder_type' => $reminderType, 'sent_at' => $now];
+            }
+            return $data;
+        });
+    }
+
+    private function getTrialUsedPath(): string {
+        return $this->dir . DIRECTORY_SEPARATOR . 'trial_used_emails.json';
+    }
+
+    public function hasTrialUsed(string $email): bool {
+        $email = trim(strtolower($email));
+        if ($email === '') return false;
+        $path = $this->getTrialUsedPath();
+        if (!is_file($path)) return false;
+        $fp = @fopen($path, 'rb');
+        if ($fp === false) return false;
+        flock($fp, LOCK_SH);
+        $raw = stream_get_contents($fp);
+        flock($fp, LOCK_UN);
+        fclose($fp);
+        $data = json_decode($raw ?: '{}', true);
+        if (!is_array($data)) return false;
+        return isset($data[$email]);
+    }
+
+    public function recordTrialUsed(string $email, string $now): void {
+        $email = trim(strtolower($email));
+        if ($email === '') return;
+        $this->ensureDir();
+        $path = $this->getTrialUsedPath();
+        $fp = fopen($path, 'c+b');
+        if ($fp === false) return;
+        flock($fp, LOCK_EX);
+        $raw = stream_get_contents($fp);
+        $data = is_array(json_decode($raw ?: '{}', true)) ? json_decode($raw, true) : [];
+        $data[$email] = $now;
+        ftruncate($fp, 0);
+        rewind($fp);
+        fwrite($fp, json_encode($data));
+        flock($fp, LOCK_UN);
+        fclose($fp);
+    }
+
+    public function hasPaymentByProviderId(string $provider, string $providerPaymentId): bool {
+        $data = $this->load();
+        $payments = $data['payments'] ?? [];
+        foreach ($payments as $p) {
+            if (($p['provider'] ?? '') === $provider && ($p['provider_payment_id'] ?? '') === $providerPaymentId) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    public function createLicenseAndPaymentIfNew(array $params): array {
+        $provider = $params['paymentProvider'] ?? '';
+        $providerId = $params['paymentProviderId'] ?? '';
+        if ($provider === '' || $providerId === '') {
+            return ['created' => false, 'licenseKey' => null];
+        }
+        $data = $this->load();
+        foreach ($data['payments'] ?? [] as $p) {
+            if (($p['provider'] ?? '') === $provider && ($p['provider_payment_id'] ?? '') === $providerId) {
+                $licenseId = $p['license_id'] ?? '';
+                foreach ($data['licenses'] ?? [] as $l) {
+                    if (($l['id'] ?? '') === $licenseId) {
+                        return ['created' => false, 'licenseKey' => $l['license_key'] ?? null];
+                    }
+                }
+                return ['created' => false, 'licenseKey' => null];
+            }
+        }
+        $userId = $params['userId'] ?? '';
+        $planId = $params['planId'] ?? '';
+        $seatLimit = (int) ($params['seatLimit'] ?? 1);
+        $amountCents = (int) ($params['amountCents'] ?? 0);
+        $currency = $params['currency'] ?? 'usd';
+        $now = $params['now'] ?? gmdate('Y-m-d\TH:i:s\Z');
+        $upgradeLicId = trim((string) ($params['upgradeLicenseId'] ?? ''));
+        $metadata = $params['metadata'] ?? [];
+        $metadataJson = is_array($metadata) ? json_encode($metadata) : '{}';
+        $purchaseType = ($params['purchaseType'] ?? '') === 'perpetual' ? 'perpetual' : 'subscription';
+        $expiresAt = $purchaseType === 'perpetual' ? '' : gmdate('Y-m-d\TH:i:s\Z', strtotime($now) + 30 * 24 * 60 * 60);
+        if ($upgradeLicId !== '') {
+            $lic = $this->getLicenseById($upgradeLicId);
+            if (!$lic) {
+                return ['created' => false, 'licenseKey' => null];
+            }
+            $this->updateLicensePlanAndExpiry($upgradeLicId, $planId, $expiresAt, $now);
+            $activationCount = $this->countActivationsForLicense($upgradeLicId);
+            if ($seatLimit >= $activationCount) {
+                $this->updateLicenseSeats($upgradeLicId, $seatLimit);
+            }
+            $licenseKey = $lic['licenseKey'] ?? $lic['license_key'] ?? '';
+            $newPaymentId = $params['newPaymentId'] ?? 'pay-' . bin2hex(random_bytes(16));
+            $this->mutate(function (array $d) use ($newPaymentId, $userId, $planId, $amountCents, $currency, $provider, $providerId, $upgradeLicId, $metadataJson, $now) {
+                $d['payments'][] = [
+                    'id' => $newPaymentId, 'user_id' => $userId, 'provider' => $provider, 'provider_payment_id' => $providerId,
+                    'amount_cents' => $amountCents, 'currency' => $currency, 'status' => 'completed', 'plan_id' => $planId,
+                    'license_id' => $upgradeLicId, 'metadata_json' => $metadataJson, 'created_at' => $now,
+                ];
+                return $d;
+            });
+            return ['created' => true, 'licenseKey' => $licenseKey];
+        }
+        $newId = $params['newId'] ?? 'lic-' . bin2hex(random_bytes(16));
+        $newLicenseKey = $params['newLicenseKey'] ?? bin2hex(random_bytes(16));
+        $newPaymentId = $params['newPaymentId'] ?? 'pay-' . bin2hex(random_bytes(16));
+        $this->mutate(function (array $d) use ($newId, $newLicenseKey, $newPaymentId, $userId, $planId, $seatLimit, $amountCents, $currency, $provider, $providerId, $now, $metadataJson, $expiresAt) {
+            $d['licenses'][] = [
+                'id' => $newId, 'license_key' => $newLicenseKey, 'user_id' => $userId, 'plan_id' => $planId,
+                'status' => 'active', 'seat_limit' => $seatLimit, 'created_at' => $now, 'expires_at' => $expiresAt,
+            ];
+            $d['payments'][] = [
+                'id' => $newPaymentId, 'user_id' => $userId, 'provider' => $provider, 'provider_payment_id' => $providerId,
+                'amount_cents' => $amountCents, 'currency' => $currency, 'status' => 'completed', 'plan_id' => $planId,
+                'license_id' => $newId, 'metadata_json' => $metadataJson, 'created_at' => $now,
+            ];
+            return $d;
+        });
+        return ['created' => true, 'licenseKey' => $newLicenseKey];
+    }
+
+    /** List all licenses (for admin). */
+    public function listLicenses(): array {
+        $data = $this->load();
+        $lic = $data['licenses'] ?? [];
+        return is_array($lic) ? $lic : [];
+    }
+
+    public function deleteLicense(string $licenseId): void {
+        $this->mutate(function (array $data) use ($licenseId) {
+            $data['activations'] = array_values(array_filter($data['activations'] ?? [], fn ($a) => ($a['license_id'] ?? '') !== $licenseId));
+            $data['machine_inventory'] = array_values(array_filter($data['machine_inventory'] ?? [], fn ($m) => ($m['license_id'] ?? '') !== $licenseId));
+            $data['renewal_reminders'] = array_values(array_filter($data['renewal_reminders'] ?? [], fn ($r) => ($r['license_id'] ?? '') !== $licenseId));
+            $data['payments'] = array_values(array_filter($data['payments'] ?? [], fn ($p) => ($p['license_id'] ?? '') !== $licenseId));
+            $data['licenses'] = array_values(array_filter($data['licenses'] ?? [], fn ($l) => ($l['id'] ?? '') !== $licenseId));
+            return $data;
+        });
+    }
+
+    public function listPayments(array $opts = []): array {
+        $fromDate = $opts['fromDate'] ?? null;
+        $toDate = $opts['toDate'] ?? null;
+        $data = $this->load();
+        $payments = $data['payments'] ?? [];
+        $users = [];
+        foreach ($data['users'] ?? [] as $u) {
+            $users[$u['id'] ?? ''] = $u['email'] ?? '';
+        }
+        $out = [];
+        foreach ($payments as $p) {
+            $created = $p['created_at'] ?? '';
+            if ($fromDate && $created < $fromDate) continue;
+            if ($toDate && $created > $toDate) continue;
+            $meta = [];
+            if (!empty($p['metadata_json'])) {
+                $decoded = json_decode($p['metadata_json'], true);
+                if (is_array($decoded)) $meta = $decoded;
+            }
+            $out[] = [
+                'id' => $p['id'] ?? '',
+                'userId' => $p['user_id'] ?? '',
+                'email' => $users[$p['user_id'] ?? ''] ?? '',
+                'provider' => $p['provider'] ?? '',
+                'providerPaymentId' => $p['provider_payment_id'] ?? '',
+                'amountCents' => (int) ($p['amount_cents'] ?? 0),
+                'currency' => $p['currency'] ?? 'usd',
+                'status' => $p['status'] ?? '',
+                'planId' => $p['plan_id'] ?? '',
+                'licenseId' => $p['license_id'] ?? '',
+                'country' => $meta['country'] ?? null,
+                'region' => $meta['region'] ?? null,
+                'createdAt' => $created,
+            ];
+        }
+        usort($out, function ($a, $b) {
+            return strcmp($b['createdAt'], $a['createdAt']);
+        });
+        return $out;
+    }
+
+    /** List all users (for admin). */
+    public function listUsers(): array {
+        return $this->load()['users'];
+    }
+
+    /** List all activations (for admin). */
+    public function listActivations(): array {
+        return $this->load()['activations'];
+    }
+
+    /** List admin user ids. */
+    public function listAdminUserIds(): array {
+        $ids = [];
+        foreach ($this->load()['admin_users'] as $a) {
+            $ids[] = $a['user_id'] ?? '';
+        }
+        return $ids;
+    }
+
+    /** Grant admin to user. */
+    public function grantAdmin(string $userId, string $now): void {
+        $this->mutate(function (array $data) use ($userId, $now) {
+            $exists = false;
+            foreach ($data['admin_users'] as $a) {
+                if (($a['user_id'] ?? '') === $userId) { $exists = true; break; }
+            }
+            if (!$exists) {
+                $data['admin_users'][] = ['user_id' => $userId, 'granted_at' => $now];
+            }
+            return $data;
+        });
+    }
+
+    /** Revoke admin from user. */
+    public function revokeAdmin(string $userId): void {
+        $this->mutate(function (array $data) use ($userId) {
+            $data['admin_users'] = array_values(array_filter($data['admin_users'], fn ($a) => ($a['user_id'] ?? '') !== $userId));
+            return $data;
+        });
+    }
+
+    /** Delete user and all related data (licenses, activations, etc). */
+    public function deleteUserCascade(string $userId): void {
+        $this->mutate(function (array $data) use ($userId) {
+            $licIds = [];
+            foreach ($data['licenses'] ?? [] as $l) {
+                if (($l['user_id'] ?? '') === $userId) $licIds[] = $l['id'] ?? '';
+            }
+            $data['activations'] = array_values(array_filter($data['activations'] ?? [], fn ($a) => !in_array($a['license_id'] ?? '', $licIds, true)));
+            $data['machine_inventory'] = array_values(array_filter($data['machine_inventory'] ?? [], fn ($m) => ($m['user_id'] ?? '') !== $userId && !in_array($m['license_id'] ?? '', $licIds, true)));
+            $data['renewal_reminders'] = array_values(array_filter($data['renewal_reminders'] ?? [], fn ($r) => !in_array($r['license_id'] ?? '', $licIds, true)));
+            $data['licenses'] = array_values(array_filter($data['licenses'] ?? [], fn ($l) => ($l['user_id'] ?? '') !== $userId));
+            $data['payments'] = array_values(array_filter($data['payments'] ?? [], fn ($p) => ($p['user_id'] ?? '') !== $userId));
+            $data['external_identities'] = array_values(array_filter($data['external_identities'] ?? [], fn ($e) => ($e['user_id'] ?? '') !== $userId));
+            $data['user_profiles'] = array_values(array_filter($data['user_profiles'] ?? [], fn ($p) => ($p['user_id'] ?? '') !== $userId));
+            $data['admin_users'] = array_values(array_filter($data['admin_users'] ?? [], fn ($a) => ($a['user_id'] ?? '') !== $userId));
+            $data['users'] = array_values(array_filter($data['users'] ?? [], fn ($u) => ($u['id'] ?? '') !== $userId));
+            return $data;
+        });
+    }
+
+    /** Upsert release by version+channel+productType. */
+    public function upsertRelease(string $id, string $version, string $channel, string $downloadUrl, string $sha256, string $notes, string $now, bool $published, string $productType = 'agent'): void {
+        $pt = strtolower($productType ?: 'agent');
+        $this->mutate(function (array $data) use ($id, $version, $channel, $pt, $downloadUrl, $sha256, $notes, $now, $published) {
+            $found = false;
+            foreach ($data['releases'] as &$r) {
+                $rpt = strtolower($r['product_type'] ?? 'agent');
+                if (($r['version'] ?? '') === $version && ($r['channel'] ?? '') === $channel && $rpt === $pt) {
+                    $r['id'] = $id;
+                    $r['download_url'] = $downloadUrl;
+                    $r['sha256'] = $sha256;
+                    $r['notes'] = $notes;
+                    $r['published'] = $published ? 1 : 0;
+                    $r['published_at'] = $published ? $now : ($r['published_at'] ?? '');
+                    $found = true;
+                    break;
+                }
+            }
+            if (!$found) {
+                $data['releases'][] = [
+                    'id' => $id, 'version' => $version, 'channel' => $channel, 'product_type' => $pt, 'download_url' => $downloadUrl,
+                    'sha256' => $sha256, 'notes' => $notes, 'min_version' => '', 'rollout_percent' => 100,
+                    'published' => $published ? 1 : 0, 'created_at' => $now, 'published_at' => $published ? $now : '',
+                ];
+            }
+            return $data;
+        });
+    }
+
+    public function isAdmin(string $userId): bool {
+        return in_array($userId, $this->listAdminUserIds(), true);
+    }
+
+    /** Create user + profile (admin CLI). */
+    public function createUser(string $id, string $email, string $passwordHash, string $now, string $fullName = '', string $companyName = ''): void {
+        $this->mutate(function (array $data) use ($id, $email, $passwordHash, $now, $fullName, $companyName) {
+            $data['users'][] = [
+                'id' => $id, 'email' => $email, 'password_hash' => $passwordHash,
+                'created_at' => $now, 'terms_accepted_at' => '', 'terms_version' => '', 'account_status' => 'active', 'user_type' => 'user',
+            ];
+            $data['user_profiles'][] = [
+                'user_id' => $id, 'full_name' => $fullName, 'company_name' => $companyName, 'mfa_email_enabled' => 0, 'created_at' => $now, 'updated_at' => $now,
+            ];
+            return $data;
+        });
+    }
+
+    public function updateUserPassword(string $userId, string $passwordHash): void {
+        $this->mutate(function (array $data) use ($userId, $passwordHash) {
+            foreach ($data['users'] as &$u) {
+                if (($u['id'] ?? '') === $userId) {
+                    $u['password_hash'] = $passwordHash;
+                    break;
+                }
+            }
+            return $data;
+        });
+    }
+
+    public function setUserAccountStatus(string $userId, string $status): void {
+        $this->mutate(function (array $data) use ($userId, $status) {
+            foreach ($data['users'] as &$u) {
+                if (($u['id'] ?? '') === $userId) {
+                    $u['account_status'] = $status;
+                    break;
+                }
+            }
+            return $data;
+        });
+    }
+
+    public function getUserType(string $userId): string {
+        $u = $this->findUserById($userId);
+        $t = $u['user_type'] ?? 'user';
+        return in_array($t, ['user', 'reseller', 'nonprofit'], true) ? $t : 'user';
+    }
+
+    public function setUserType(string $userId, string $userType): void {
+        $t = in_array($userType, ['user', 'reseller', 'nonprofit'], true) ? $userType : 'user';
+        $this->mutate(function (array $data) use ($userId, $t) {
+            foreach ($data['users'] as &$u) {
+                if (($u['id'] ?? '') === $userId) {
+                    $u['user_type'] = $t;
+                    break;
+                }
+            }
+            return $data;
+        });
+    }
+
+    /** List releases (for admin, published only). */
+    public function listReleases(): array {
+        $data = $this->load();
+        $out = [];
+        foreach ($data['releases'] as $r) {
+            if (!empty($r['published'])) {
+                $out[] = ['version' => $r['version'] ?? '', 'channel' => $r['channel'] ?? '', 'download_url' => $r['download_url'] ?? '', 'published_at' => $r['published_at'] ?? ''];
+            }
+        }
+        usort($out, function ($a, $b) {
+            return strcmp($b['published_at'] ?? '', $a['published_at'] ?? '');
+        });
+        return $out;
+    }
+
+    /** List all releases (including unpublished) for admin. */
+    public function listAllReleases(): array {
+        $data = $this->load();
+        $out = [];
+        foreach ($data['releases'] as $r) {
+            $out[] = [
+                'version' => $r['version'] ?? '',
+                'channel' => $r['channel'] ?? '',
+                'productType' => $r['product_type'] ?? 'agent',
+                'download_url' => $r['download_url'] ?? '',
+                'sha256' => $r['sha256'] ?? '',
+                'published_at' => $r['published_at'] ?? '',
+                'published' => !empty($r['published']),
+            ];
+        }
+        usort($out, function ($a, $b) {
+            return strcmp($b['published_at'] ?? '', $a['published_at'] ?? '');
+        });
+        return $out;
+    }
+
+    public function deleteRelease(string $version, string $channel, string $productType = 'agent'): void {
+        $pt = strtolower($productType ?: 'agent');
+        $this->mutate(function (array $data) use ($version, $channel, $pt) {
+            $data['releases'] = array_values(array_filter($data['releases'], function ($r) use ($version, $channel, $pt) {
+                $v = $r['version'] ?? '';
+                $c = $r['channel'] ?? '';
+                $rpt = strtolower($r['product_type'] ?? 'agent');
+                return $v !== $version || $c !== $channel || $rpt !== $pt;
+            }));
+            return $data;
+        });
+    }
+
+    public function unpublishReleases(string $channel, string $productType = 'agent'): void {
+        $pt = strtolower($productType ?: 'agent');
+        $this->mutate(function (array $data) use ($channel, $pt) {
+            foreach ($data['releases'] as &$r) {
+                $rpt = strtolower($r['product_type'] ?? 'agent');
+                if (($r['channel'] ?? '') === $channel && $rpt === $pt) {
+                    $r['published'] = 0;
+                    $r['published_at'] = '';
+                }
+            }
+            return $data;
+        });
+    }
+
+    public function setReleasePublished(string $version, string $channel, string $productType, bool $published): void {
+        $pt = strtolower($productType ?: 'agent');
+        if ($published) {
+            $this->unpublishReleases($channel, $productType);
+        }
+        $now = gmdate('Y-m-d\TH:i:s\Z');
+        $this->mutate(function (array $data) use ($version, $channel, $pt, $published, $now) {
+            foreach ($data['releases'] as &$r) {
+                $rpt = strtolower($r['product_type'] ?? 'agent');
+                if (($r['version'] ?? '') === $version && ($r['channel'] ?? '') === $channel && $rpt === $pt) {
+                    $r['published'] = $published ? 1 : 0;
+                    $r['published_at'] = $published ? $now : '';
+                    break;
+                }
+            }
+            return $data;
+        });
+    }
+
+    /** Get license row by key for admin (id only). */
+    public function getLicenseIdByKey(string $key): ?string {
+        $lic = $this->getLicenseByKey($key);
+        return $lic ? $lic['id'] : null;
+    }
+
+    public function addActivityLog(string $eventType, string $ip, string $path, string $detail, string $now): void {
+        $this->mutate(function (array $data) use ($eventType, $ip, $path, $detail, $now) {
+            $maxId = 0;
+            foreach ($data['activity_log'] ?? [] as $r) {
+                $maxId = max($maxId, (int)($r['id'] ?? 0));
+            }
+            $data['activity_log'][] = [
+                'id' => (string)($maxId + 1),
+                'created_at' => $now,
+                'event_type' => $eventType,
+                'ip' => substr($ip, 0, 64),
+                'path' => substr($path, 0, 512),
+                'detail' => substr($detail, 0, 4096),
+            ];
+            return $data;
+        });
+    }
+
+    public function upsertActivitySummary(string $period, array $delta): void {
+        $r = (int)($delta['requests'] ?? 0);
+        $a = (int)($delta['attacks'] ?? 0);
+        $d = (int)($delta['downloads'] ?? 0);
+        $e = (int)($delta['errors'] ?? 0);
+        $this->mutate(function (array $data) use ($period, $r, $a, $d, $e) {
+            $found = false;
+            foreach ($data['activity_summary'] ?? [] as &$row) {
+                if (($row['period'] ?? '') === $period) {
+                    $row['requests'] = (int)($row['requests'] ?? 0) + $r;
+                    $row['attacks'] = (int)($row['attacks'] ?? 0) + $a;
+                    $row['downloads'] = (int)($row['downloads'] ?? 0) + $d;
+                    $row['errors'] = (int)($row['errors'] ?? 0) + $e;
+                    $found = true;
+                    break;
+                }
+            }
+            if (!$found) {
+                $data['activity_summary'][] = ['period' => $period, 'requests' => $r, 'attacks' => $a, 'downloads' => $d, 'errors' => $e];
+            }
+            return $data;
+        });
+    }
+
+    public function getActivitySummary(int $hoursBack = 24): array {
+        $cutoff = gmdate('Y-m-d\TH', time() - $hoursBack * 3600);
+        $data = $this->load();
+        $req = $atk = $dwn = $err = 0;
+        foreach ($data['activity_summary'] ?? [] as $row) {
+            if (($row['period'] ?? '') >= $cutoff) {
+                $req += (int)($row['requests'] ?? 0);
+                $atk += (int)($row['attacks'] ?? 0);
+                $dwn += (int)($row['downloads'] ?? 0);
+                $err += (int)($row['errors'] ?? 0);
+            }
+        }
+        return ['requests' => $req, 'attacks' => $atk, 'downloads' => $dwn, 'errors' => $err];
+    }
+
+    public function getActivitySummaryByPeriod(int $hoursBack = 24): array {
+        $cutoff = gmdate('Y-m-d\TH', time() - $hoursBack * 3600);
+        $data = $this->load();
+        $out = [];
+        foreach ($data['activity_summary'] ?? [] as $row) {
+            if (($row['period'] ?? '') >= $cutoff) {
+                $out[] = ['period' => $row['period'], 'requests' => (int)($row['requests'] ?? 0), 'attacks' => (int)($row['attacks'] ?? 0), 'downloads' => (int)($row['downloads'] ?? 0), 'errors' => (int)($row['errors'] ?? 0)];
+            }
+        }
+        usort($out, fn($a, $b) => strcmp($a['period'] ?? '', $b['period'] ?? ''));
+        return $out;
+    }
+
+    public function listActivityLog(array $opts = []): array {
+        $eventType = $opts['eventType'] ?? null;
+        $ip = $opts['ip'] ?? null;
+        $path = $opts['path'] ?? null;
+        $q = trim($opts['q'] ?? '');
+        $limit = min(500, max(1, (int)($opts['limit'] ?? 200)));
+        $offset = max(0, (int)($opts['offset'] ?? 0));
+        $data = $this->load();
+        $rows = $data['activity_log'] ?? [];
+        usort($rows, fn($a, $b) => strcmp((string)($b['id'] ?? '0'), (string)($a['id'] ?? '0')));
+        if ($eventType) {
+            $rows = array_values(array_filter($rows, fn($r) => ($r['event_type'] ?? '') === $eventType));
+        }
+        if ($ip && $ip !== '') {
+            $rows = array_values(array_filter($rows, fn($r) => str_contains($r['ip'] ?? '', $ip)));
+        }
+        if ($path && $path !== '') {
+            $rows = array_values(array_filter($rows, fn($r) => str_contains($r['path'] ?? '', $path)));
+        }
+        if ($q !== '') {
+            $rows = array_values(array_filter($rows, fn($r) => str_contains($r['ip'] ?? '', $q) || str_contains($r['path'] ?? '', $q) || str_contains($r['detail'] ?? '', $q)));
+        }
+        $total = count($rows);
+        $rows = array_slice($rows, $offset, $limit);
+        $out = [];
+        foreach ($rows as $r) {
+            $out[] = ['id' => $r['id'], 'createdAt' => $r['created_at'] ?? '', 'eventType' => $r['event_type'] ?? '', 'ip' => $r['ip'] ?? '', 'path' => $r['path'] ?? '', 'detail' => $r['detail'] ?? '{}'];
+        }
+        return ['rows' => $out, 'total' => $total];
+    }
+
+    public function deleteActivityLogById($id): bool {
+        $id = (string) $id;
+        if ($id === '' || $id === '0') return false;
+        $deleted = false;
+        $this->mutate(function (array $data) use ($id, &$deleted) {
+            $before = count($data['activity_log'] ?? []);
+            $data['activity_log'] = array_values(array_filter($data['activity_log'] ?? [], fn($r) => (string)($r['id'] ?? '') !== $id));
+            $deleted = count($data['activity_log'] ?? []) < $before;
+            return $data;
+        });
+        return $deleted;
+    }
+
+    public function resetActivitySummary(int $hoursBack = 24): int {
+        $cutoff = gmdate('Y-m-d\TH', time() - $hoursBack * 3600);
+        $count = 0;
+        $this->mutate(function (array $data) use ($cutoff, &$count) {
+            $before = count($data['activity_summary'] ?? []);
+            $data['activity_summary'] = array_values(array_filter($data['activity_summary'] ?? [], fn($r) => ($r['period'] ?? '') < $cutoff));
+            $count = $before - count($data['activity_summary'] ?? []);
+            return $data;
+        });
+        return $count;
+    }
+
+    public function clearAllActivityLog(): int {
+        $count = 0;
+        $this->mutate(function (array $data) use (&$count) {
+            $count = count($data['activity_log'] ?? []);
+            $data['activity_log'] = [];
+            return $data;
+        });
+        return $count;
+    }
+
+    public function addAuditEvent(string $eventType, string $detail, string $now): void {
+        $this->mutate(function (array $data) use ($eventType, $detail, $now) {
+            $data['audit_log'] = $data['audit_log'] ?? [];
+            $data['audit_log'][] = [
+                'created_at' => $now,
+                'event_type' => substr($eventType, 0, 64),
+                'detail' => substr($detail, 0, 4096),
+            ];
+            return $data;
+        });
+    }
+
+    public function listAuditEvents(string $eventTypePrefix = '', int $limit = 200): array {
+        $data = $this->load();
+        $rows = $data['audit_log'] ?? [];
+        if ($eventTypePrefix !== '') {
+            $rows = array_filter($rows, fn($r) => str_starts_with((string)($r['event_type'] ?? ''), $eventTypePrefix));
+        }
+        usort($rows, fn($a, $b) => strcmp($b['created_at'] ?? '', $a['created_at'] ?? ''));
+        $rows = array_slice($rows, 0, max(1, min(1000, $limit)));
+        $out = [];
+        foreach ($rows as $i => $r) {
+            $out[] = [
+                'id' => $i + 1,
+                'createdAt' => $r['created_at'] ?? '',
+                'eventType' => $r['event_type'] ?? '',
+                'detail' => $r['detail'] ?? '',
+            ];
+        }
+        return $out;
+    }
+
+    public function createAlert(string $id, ?string $userId, string $scope, string $type, string $severity, string $title, string $message, string $detailJson, string $now, ?string $expiresAt): void {
+        $this->mutate(function (array $data) use ($id, $userId, $scope, $type, $severity, $title, $message, $detailJson, $now, $expiresAt) {
+            $data['alerts'][] = [
+                'id' => $id,
+                'user_id' => $userId,
+                'scope' => $scope,
+                'type' => $type,
+                'severity' => $severity,
+                'title' => $title,
+                'message' => $message,
+                'detail_json' => $detailJson,
+                'created_at' => $now,
+                'read_at' => null,
+                'expires_at' => $expiresAt,
+            ];
+            return $data;
+        });
+    }
+
+    public function listAlertsForUser(string $userId, bool $isAdmin, int $limit = 50, int $offset = 0): array {
+        $out = [];
+        $data = $this->load();
+        $rows = $data['alerts'] ?? [];
+        $now = gmdate('Y-m-d\TH:i:s\Z');
+        $rows = array_filter($rows, function ($r) use ($userId, $isAdmin, $now) {
+            $exp = $r['expires_at'] ?? null;
+            if ($exp && $exp < $now) return false;
+            if ($isAdmin) {
+                return ($r['user_id'] ?? '') === $userId || ($r['scope'] ?? '') === 'site';
+            }
+            return ($r['user_id'] ?? '') === $userId;
+        });
+        usort($rows, fn($a, $b) => strcmp($b['created_at'] ?? '', $a['created_at'] ?? ''));
+        $rows = array_slice($rows, $offset, $limit);
+        foreach ($rows as $r) {
+            $out[] = [
+                'id' => $r['id'], 'userId' => $r['user_id'] ?? null, 'scope' => $r['scope'] ?? 'user',
+                'type' => $r['type'] ?? '', 'severity' => $r['severity'] ?? 'warning', 'title' => $r['title'] ?? '',
+                'message' => $r['message'] ?? '', 'detailJson' => $r['detail_json'] ?? '{}',
+                'createdAt' => $r['created_at'] ?? '', 'readAt' => $r['read_at'] ?? null, 'expiresAt' => $r['expires_at'] ?? null,
+            ];
+        }
+        return $out;
+    }
+
+    public function countUnreadAlerts(string $userId, bool $isAdmin): int {
+        $data = $this->load();
+        $rows = $data['alerts'] ?? [];
+        $now = gmdate('Y-m-d\TH:i:s\Z');
+        $n = 0;
+        foreach ($rows as $r) {
+            if (($r['read_at'] ?? null) !== null) continue;
+            $exp = $r['expires_at'] ?? null;
+            if ($exp && $exp < $now) continue;
+            if ($isAdmin) {
+                if (($r['user_id'] ?? '') === $userId || ($r['scope'] ?? '') === 'site') $n++;
+            } else {
+                if (($r['user_id'] ?? '') === $userId) $n++;
+            }
+        }
+        return $n;
+    }
+
+    public function markAlertRead(string $alertId, string $userId, bool $isAdmin): bool {
+        $found = false;
+        $this->mutate(function (array $data) use ($alertId, $userId, $isAdmin, &$found) {
+            foreach ($data['alerts'] as &$r) {
+                if (($r['id'] ?? '') !== $alertId) continue;
+                if ($r['scope'] === 'site' && !$isAdmin) return $data;
+                if (($r['user_id'] ?? '') !== '' && $r['user_id'] !== $userId && !$isAdmin) return $data;
+                $r['read_at'] = gmdate('Y-m-d\TH:i:s\Z');
+                $found = true;
+                break;
+            }
+            return $data;
+        });
+        return $found;
+    }
+
+    public function markAllAlertsRead(string $userId, bool $isAdmin): int {
+        $now = gmdate('Y-m-d\TH:i:s\Z');
+        $count = 0;
+        $this->mutate(function (array $data) use ($userId, $isAdmin, $now, &$count) {
+            foreach ($data['alerts'] ?? [] as &$r) {
+                if (($r['read_at'] ?? null) !== null) continue;
+                $exp = $r['expires_at'] ?? null;
+                if ($exp && $exp < $now) continue;
+                if ($isAdmin) {
+                    if (($r['user_id'] ?? '') === $userId || ($r['scope'] ?? '') === 'site') {
+                        $r['read_at'] = $now;
+                        $count++;
+                    }
+                } else {
+                    if (($r['user_id'] ?? '') === $userId) {
+                        $r['read_at'] = $now;
+                        $count++;
+                    }
+                }
+            }
+            return $data;
+        });
+        return $count;
+    }
+
+    public function hasRecentRenewalAlert(string $userId, string $licenseId, int $hours = 24): bool {
+        $cutoff = gmdate('Y-m-d\TH:i:s\Z', time() - $hours * 3600);
+        $data = $this->load();
+        foreach ($data['alerts'] ?? [] as $r) {
+            if (($r['user_id'] ?? '') !== $userId || ($r['type'] ?? '') !== 'renewal_near') continue;
+            if (($r['created_at'] ?? '') < $cutoff) continue;
+            $detail = json_decode($r['detail_json'] ?? '{}', true);
+            if (is_array($detail) && ($detail['licenseId'] ?? '') === $licenseId) return true;
+        }
+        return false;
+    }
+}

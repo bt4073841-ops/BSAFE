@@ -1,0 +1,3363 @@
+#include <winsock2.h>
+#include <windows.h>
+#include <winhttp.h>
+#include <bcrypt.h>
+#include <sddl.h>
+
+#include <algorithm>
+#include <atomic>
+#include <cctype>
+#include <chrono>
+#include <cstring>
+#include <cwctype>
+#include <filesystem>
+#include <fstream>
+#include <iomanip>
+#include <map>
+#include <memory>
+#include <mutex>
+#include <random>
+#include <set>
+#include <sstream>
+#include <string>
+#include <thread>
+#include <vector>
+
+#include "../../BSAFE_Core/include/bsafe_core.h"
+#include "../../BSAFE_ServiceCommon/ipc_protocol.h"
+#include "../../BSAFE_ServiceCommon/structured_log.h"
+
+namespace fs = std::filesystem;
+
+static std::wstring widen_utf8(const std::string& s);
+static std::string narrow_utf8(const std::wstring& w);
+
+static const wchar_t* kServiceName = L"BSAFEService";
+static const wchar_t* kPipeName = L"\\\\.\\pipe\\BSAFE.LocalControl";
+static const char* kUpdateApiVersion = "2026-02-20";
+static const char* kUpdateCheckContract = "updates.check.v1";
+
+static SERVICE_STATUS_HANDLE g_statusHandle = nullptr;
+static SERVICE_STATUS g_serviceStatus{};
+static std::atomic<bool> g_stopping{false};
+static std::atomic<bool> g_backupCancelRequested{false};
+static std::mutex g_pauseMtx;
+static std::string g_pauseToken;
+static HANDLE g_pausePauseRequested = nullptr;
+static HANDLE g_pauseResumeRequested = nullptr;
+static HANDLE g_pauseWeArePaused = nullptr;
+static std::atomic<uint64_t> g_pauseTokenCounter{0};
+
+static std::wstring widen_utf8(const std::string& s);
+
+static std::string make_pause_token() {
+  return std::to_string(GetTickCount64()) + "-" + std::to_string(g_pauseTokenCounter.fetch_add(1));
+}
+static std::wstring pause_event_name(const std::string& token, const char* suffix) {
+  std::string s = "BSAFE_Pause_";
+  s += suffix;
+  s += "_";
+  s += token;
+  return widen_utf8(s);
+}
+static bool create_pause_events(const std::string& token) {
+  std::lock_guard<std::mutex> lock(g_pauseMtx);
+  if (!g_pauseToken.empty()) return false;  // already have a run
+  g_pausePauseRequested = CreateEventW(nullptr, TRUE, FALSE, pause_event_name(token, "PauseRequested").c_str());
+  g_pauseResumeRequested = CreateEventW(nullptr, TRUE, FALSE, pause_event_name(token, "ResumeRequested").c_str());
+  g_pauseWeArePaused = CreateEventW(nullptr, TRUE, FALSE, pause_event_name(token, "WeArePaused").c_str());
+  if (!g_pausePauseRequested || !g_pauseResumeRequested || !g_pauseWeArePaused) {
+    if (g_pausePauseRequested) { CloseHandle(g_pausePauseRequested); g_pausePauseRequested = nullptr; }
+    if (g_pauseResumeRequested) { CloseHandle(g_pauseResumeRequested); g_pauseResumeRequested = nullptr; }
+    if (g_pauseWeArePaused) { CloseHandle(g_pauseWeArePaused); g_pauseWeArePaused = nullptr; }
+    return false;
+  }
+  g_pauseToken = token;
+  return true;
+}
+static void clear_pause_events() {
+  std::lock_guard<std::mutex> lock(g_pauseMtx);
+  g_pauseToken.clear();
+  if (g_pausePauseRequested) { CloseHandle(g_pausePauseRequested); g_pausePauseRequested = nullptr; }
+  if (g_pauseResumeRequested) { CloseHandle(g_pauseResumeRequested); g_pauseResumeRequested = nullptr; }
+  if (g_pauseWeArePaused) { CloseHandle(g_pauseWeArePaused); g_pauseWeArePaused = nullptr; }
+}
+static std::thread g_pipeThread;
+static std::thread g_schedulerThread;
+static std::thread g_agentCommThread;
+struct PipeClientWorker {
+  std::thread thread;
+  std::shared_ptr<std::atomic<bool>> done;
+};
+static std::mutex g_pipeClientsMtx;
+static std::vector<PipeClientWorker> g_pipeClientWorkers;
+static thread_local DWORD tls_pipeSehCode = 0;
+static ULONGLONG g_serviceStartTick = 0;
+static std::mutex g_stateMtx;
+static std::string g_lastOutput;
+static std::string g_updateStatus = "idle";
+static std::string g_updateCorrelationId;
+static std::mutex g_updateMtx;
+
+static void set_update_status(const std::string& s) {
+  std::lock_guard<std::mutex> lock(g_updateMtx);
+  g_updateStatus = s;
+}
+static std::string get_update_status() {
+  std::lock_guard<std::mutex> lock(g_updateMtx);
+  return g_updateStatus;
+}
+static void set_update_correlation(const std::string& s) {
+  std::lock_guard<std::mutex> lock(g_updateMtx);
+  if (g_updateCorrelationId.empty()) g_updateCorrelationId = s;
+}
+static std::string get_update_correlation() {
+  std::lock_guard<std::mutex> lock(g_updateMtx);
+  return g_updateCorrelationId;
+}
+static std::mutex g_schedulerMtx;
+static std::set<std::wstring> g_knownScheduleRepos;
+static std::map<std::string, std::string> g_lastScheduleFireMinute;
+struct ScheduleRunState {
+  std::string lastRunUtc;
+  std::string lastResult;
+  int lastExitCode = 0;
+  std::string lastError;
+};
+static std::map<std::string, ScheduleRunState> g_lastScheduleRun;
+
+struct ActivityState {
+  std::string operation;
+  std::string status;
+  std::string phase;
+  std::string planName;
+  std::string source;
+  int progressPct = -1;
+  uint64_t bytesProcessed = 0;
+  uint64_t bytesTotal = 0;
+  uint64_t avgBps = 0;
+  uint64_t winBps = 0;
+  uint64_t etaSec = 0;
+  uint64_t elapsedSec = 0;
+  std::string lastError;
+};
+static std::mutex g_activityMtx;
+static ActivityState g_activity;
+
+static std::string narrow_utf8(const std::wstring& w);
+static std::string lower_ascii_copy(std::string s);
+
+static void wake_pipe_server_for_shutdown() {
+  HANDLE h = CreateFileW(kPipeName, GENERIC_READ | GENERIC_WRITE, 0, nullptr, OPEN_EXISTING, 0, nullptr);
+  if (h == INVALID_HANDLE_VALUE) return;
+  const char* req = "verb=status\n\n";
+  DWORD written = 0;
+  WriteFile(h, req, (DWORD)strlen(req), &written, nullptr);
+  FlushFileBuffers(h);
+  CloseHandle(h);
+}
+
+static void reap_pipe_client_workers(bool joinAll) {
+  std::vector<std::thread> toJoin;
+  {
+    std::lock_guard<std::mutex> lock(g_pipeClientsMtx);
+    auto it = g_pipeClientWorkers.begin();
+    while (it != g_pipeClientWorkers.end()) {
+      const bool finished = it->done && it->done->load();
+      if (joinAll || finished) {
+        if (it->thread.joinable()) toJoin.push_back(std::move(it->thread));
+        it = g_pipeClientWorkers.erase(it);
+      } else {
+        ++it;
+      }
+    }
+  }
+  for (auto& t : toJoin) {
+    if (t.joinable()) t.join();
+  }
+}
+
+struct UpdateState {
+  std::string pendingVersion;
+  std::string pendingChannel;
+  std::string pendingUrl;
+  std::string pendingSha256;
+  std::string pendingNotes;
+  std::string rollbackPackage;
+  std::string lastGoodPackage;
+  std::string lastFromVersion;
+  std::string lastError;
+  std::string lastPolicyMode;
+  std::string lastScheduleUtc;
+};
+
+static fs::path updater_dir() {
+  wchar_t p[MAX_PATH] = {};
+  DWORD n = GetEnvironmentVariableW(L"ProgramData", p, MAX_PATH);
+  fs::path base = (n > 0) ? fs::path(p) : fs::path(L"C:\\ProgramData");
+  base /= L"BSAFE";
+  base /= L"Updater";
+  std::error_code ec;
+  fs::create_directories(base, ec);
+  return base;
+}
+
+static fs::path updater_state_file() {
+  return updater_dir() / L"updater_state.txt";
+}
+
+static std::string trim_copy(std::string s) {
+  auto notWs = [](unsigned char c) { return c != ' ' && c != '\t' && c != '\r' && c != '\n'; };
+  auto b = std::find_if(s.begin(), s.end(), notWs);
+  auto e = std::find_if(s.rbegin(), s.rend(), notWs).base();
+  if (b >= e) return {};
+  return std::string(b, e);
+}
+
+static std::string now_iso_utc() {
+  SYSTEMTIME st{};
+  GetSystemTime(&st);
+  char buf[64];
+  snprintf(buf, sizeof(buf), "%04u-%02u-%02uT%02u:%02u:%02uZ",
+           (unsigned)st.wYear, (unsigned)st.wMonth, (unsigned)st.wDay,
+           (unsigned)st.wHour, (unsigned)st.wMinute, (unsigned)st.wSecond);
+  return buf;
+}
+
+static std::string random_hex(size_t nBytes) {
+  std::random_device rd;
+  std::mt19937_64 gen(rd());
+  std::uniform_int_distribution<unsigned> dist(0, 255);
+  std::ostringstream o;
+  for (size_t i = 0; i < nBytes; ++i) {
+    o << std::hex << std::setw(2) << std::setfill('0') << dist(gen);
+  }
+  return o.str();
+}
+
+static void append_audit_log(const std::string& line,
+                             BsafeStructuredLog::Level level = BsafeStructuredLog::Level::Info) {
+  BsafeStructuredLog::write_line(
+      updater_dir() / L"service_audit.log",
+      level,
+      "service",
+      "runtime",
+      line);
+}
+
+static std::string get_machine_id() {
+  wchar_t name[256] = {};
+  DWORD n = (DWORD)std::size(name);
+  if (!GetComputerNameW(name, &n)) return "unknown-machine";
+  return narrow_utf8(name);
+}
+
+static bool read_update_state(UpdateState& s) {
+  s = UpdateState{};
+  std::ifstream f(updater_state_file(), std::ios::binary);
+  if (!f.good()) return false;
+  std::string line;
+  while (std::getline(f, line)) {
+    auto eq = line.find('=');
+    if (eq == std::string::npos) continue;
+    std::string k = trim_copy(line.substr(0, eq));
+    std::string v = trim_copy(line.substr(eq + 1));
+    if (k == "pendingVersion") s.pendingVersion = v;
+    else if (k == "pendingChannel") s.pendingChannel = v;
+    else if (k == "pendingUrl") s.pendingUrl = v;
+    else if (k == "pendingSha256") s.pendingSha256 = v;
+    else if (k == "pendingNotes") s.pendingNotes = v;
+    else if (k == "rollbackPackage") s.rollbackPackage = v;
+    else if (k == "lastGoodPackage") s.lastGoodPackage = v;
+    else if (k == "lastFromVersion") s.lastFromVersion = v;
+    else if (k == "lastError") s.lastError = v;
+    else if (k == "lastPolicyMode") s.lastPolicyMode = v;
+    else if (k == "lastScheduleUtc") s.lastScheduleUtc = v;
+  }
+  return true;
+}
+
+static void write_update_state(const UpdateState& s) {
+  std::ofstream f(updater_state_file(), std::ios::binary | std::ios::trunc);
+  f << "pendingVersion=" << s.pendingVersion << "\n";
+  f << "pendingChannel=" << s.pendingChannel << "\n";
+  f << "pendingUrl=" << s.pendingUrl << "\n";
+  f << "pendingSha256=" << s.pendingSha256 << "\n";
+  f << "pendingNotes=" << s.pendingNotes << "\n";
+  f << "rollbackPackage=" << s.rollbackPackage << "\n";
+  f << "lastGoodPackage=" << s.lastGoodPackage << "\n";
+  f << "lastFromVersion=" << s.lastFromVersion << "\n";
+  f << "lastError=" << s.lastError << "\n";
+  f << "lastPolicyMode=" << s.lastPolicyMode << "\n";
+  f << "lastScheduleUtc=" << s.lastScheduleUtc << "\n";
+}
+
+static std::string get_registry_string(HKEY root, const wchar_t* path, const wchar_t* name, const std::string& fallback = "") {
+  HKEY h = nullptr;
+  if (RegOpenKeyExW(root, path, 0, KEY_READ, &h) != ERROR_SUCCESS) return fallback;
+  wchar_t buf[1024] = {};
+  DWORD type = 0, cb = sizeof(buf);
+  std::string out = fallback;
+  if (RegQueryValueExW(h, name, nullptr, &type, (BYTE*)buf, &cb) == ERROR_SUCCESS && (type == REG_SZ || type == REG_EXPAND_SZ)) {
+    out = narrow_utf8(std::wstring(buf));
+  }
+  RegCloseKey(h);
+  return out;
+}
+
+static int get_registry_int(HKEY root, const wchar_t* path, const wchar_t* name, int fallback) {
+  std::string s = get_registry_string(root, path, name, "");
+  if (s.empty()) return fallback;
+  try {
+    return std::stoi(s);
+  } catch (...) {
+    return fallback;
+  }
+}
+
+static int get_registry_dword(HKEY root, const wchar_t* path, const wchar_t* name, int fallback) {
+  HKEY h = nullptr;
+  if (RegOpenKeyExW(root, path, 0, KEY_READ, &h) != ERROR_SUCCESS) return fallback;
+  DWORD val = 0, type = 0, cb = sizeof(val);
+  int out = fallback;
+  if (RegQueryValueExW(h, name, nullptr, &type, (BYTE*)&val, &cb) == ERROR_SUCCESS && type == REG_DWORD) {
+    out = (int)val;
+  }
+  RegCloseKey(h);
+  return out;
+}
+
+static bool set_registry_string(HKEY root, const wchar_t* path, const wchar_t* name, const std::string& value) {
+  HKEY h = nullptr;
+  if (RegCreateKeyExW(root, path, 0, nullptr, REG_OPTION_NON_VOLATILE, KEY_WRITE, nullptr, &h, nullptr) != ERROR_SUCCESS) return false;
+  std::wstring w = widen_utf8(value);
+  bool ok = RegSetValueExW(h, name, 0, REG_SZ, (BYTE*)w.c_str(), (DWORD)((w.size() + 1) * sizeof(wchar_t))) == ERROR_SUCCESS;
+  RegCloseKey(h);
+  return ok;
+}
+
+static void ensure_update_registry_defaults() {
+  std::string schema = get_registry_string(HKEY_LOCAL_MACHINE, L"SOFTWARE\\BSAFE\\Config", L"ConfigSchemaVersion", "");
+  if (schema.empty()) set_registry_string(HKEY_LOCAL_MACHINE, L"SOFTWARE\\BSAFE\\Config", L"ConfigSchemaVersion", "1");
+  std::string iv = get_registry_string(HKEY_LOCAL_MACHINE, L"SOFTWARE\\BSAFE\\Config", L"InstalledVersion", "");
+  if (iv.empty()) set_registry_string(HKEY_LOCAL_MACHINE, L"SOFTWARE\\BSAFE\\Config", L"InstalledVersion", "0.0.0.1");
+  std::string rec = get_registry_string(HKEY_LOCAL_MACHINE, L"SOFTWARE\\BSAFE\\Config", L"ServiceFailureActionsEnabled", "");
+  if (rec.empty()) set_registry_string(HKEY_LOCAL_MACHINE, L"SOFTWARE\\BSAFE\\Config", L"ServiceFailureActionsEnabled", "1");
+  std::string delay = get_registry_string(HKEY_LOCAL_MACHINE, L"SOFTWARE\\BSAFE\\Config", L"ServiceFailureRestartDelaySec", "");
+  if (delay.empty()) set_registry_string(HKEY_LOCAL_MACHINE, L"SOFTWARE\\BSAFE\\Config", L"ServiceFailureRestartDelaySec", "60");
+}
+
+struct ScheduledPlan {
+  std::wstring repo;
+  std::string name;
+  std::string mode;
+  std::string timeSpec;
+};
+
+static const wchar_t* kSchedulerReposPath = L"SOFTWARE\\BSAFE\\Scheduler\\Repos";
+
+static void load_known_schedule_repos() {
+  std::lock_guard<std::mutex> lock(g_schedulerMtx);
+  std::set<std::wstring> fromReg;
+  HKEY h = nullptr;
+  if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, kSchedulerReposPath, 0, KEY_READ, &h) == ERROR_SUCCESS) {
+    wchar_t buf[32768] = {};
+    DWORD type = 0, cb = sizeof(buf);
+    if (RegQueryValueExW(h, L"Repos", nullptr, &type, (BYTE*)buf, &cb) == ERROR_SUCCESS && (type == REG_SZ || type == REG_EXPAND_SZ)) {
+      std::wistringstream in(buf);
+      std::wstring line;
+      while (std::getline(in, line)) {
+        while (!line.empty() && (line.back() == L'\r' || line.back() == L'\n' || line.back() == L' ' || line.back() == L'\t')) line.pop_back();
+        while (!line.empty() && (line.front() == L' ' || line.front() == L'\t')) line.erase(0, 1);
+        if (!line.empty()) fromReg.insert(line);
+      }
+    }
+    RegCloseKey(h);
+  }
+  g_knownScheduleRepos = std::move(fromReg);
+}
+
+static void save_known_schedule_repos_locked() {
+  HKEY hScheduler = nullptr;
+  if (RegCreateKeyExW(HKEY_LOCAL_MACHINE, L"SOFTWARE\\BSAFE\\Scheduler", 0, nullptr, REG_OPTION_NON_VOLATILE, KEY_WRITE, nullptr, &hScheduler, nullptr) != ERROR_SUCCESS) return;
+  RegCloseKey(hScheduler);
+  std::ostringstream o;
+  for (const auto& repo : g_knownScheduleRepos) {
+    o << narrow_utf8(repo) << "\n";
+  }
+  set_registry_string(HKEY_LOCAL_MACHINE, kSchedulerReposPath, L"Repos", o.str());
+}
+
+static void remember_schedule_repo(const std::wstring& repo) {
+  if (repo.empty()) return;
+  std::lock_guard<std::mutex> lock(g_schedulerMtx);
+  if (g_knownScheduleRepos.insert(repo).second) {
+    save_known_schedule_repos_locked();
+  }
+}
+
+static bool parse_hhmm(const std::string& s, int& hh, int& mm) {
+  if (s.size() != 5 || s[2] != ':') return false;
+  if (!isdigit((unsigned char)s[0]) || !isdigit((unsigned char)s[1]) ||
+      !isdigit((unsigned char)s[3]) || !isdigit((unsigned char)s[4])) return false;
+  hh = (s[0] - '0') * 10 + (s[1] - '0');
+  mm = (s[3] - '0') * 10 + (s[4] - '0');
+  return hh >= 0 && hh <= 23 && mm >= 0 && mm <= 59;
+}
+
+static std::string utc_weekday_short(const SYSTEMTIME& st) {
+  static const char* days[7] = {"sun", "mon", "tue", "wed", "thu", "fri", "sat"};
+  return days[(st.wDayOfWeek >= 0 && st.wDayOfWeek < 7) ? st.wDayOfWeek : 0];
+}
+
+static std::string utc_minute_key(const SYSTEMTIME& st) {
+  char b[32];
+  snprintf(b, sizeof(b), "%04u-%02u-%02uT%02u:%02uZ",
+           (unsigned)st.wYear, (unsigned)st.wMonth, (unsigned)st.wDay,
+           (unsigned)st.wHour, (unsigned)st.wMinute);
+  return b;
+}
+
+static std::string utc_second_key(const SYSTEMTIME& st) {
+  char b[40];
+  snprintf(b, sizeof(b), "%04u-%02u-%02uT%02u:%02u:%02uZ",
+           (unsigned)st.wYear, (unsigned)st.wMonth, (unsigned)st.wDay,
+           (unsigned)st.wHour, (unsigned)st.wMinute, (unsigned)st.wSecond);
+  return b;
+}
+
+static uint64_t to_filetime_u64(const SYSTEMTIME& st) {
+  FILETIME ft{};
+  if (!SystemTimeToFileTime(&st, &ft)) return 0;
+  ULARGE_INTEGER u{};
+  u.LowPart = ft.dwLowDateTime;
+  u.HighPart = ft.dwHighDateTime;
+  return u.QuadPart;
+}
+
+static bool from_filetime_u64(uint64_t v, SYSTEMTIME& stOut) {
+  ULARGE_INTEGER u{};
+  u.QuadPart = v;
+  FILETIME ft{};
+  ft.dwLowDateTime = u.LowPart;
+  ft.dwHighDateTime = u.HighPart;
+  return FileTimeToSystemTime(&ft, &stOut) == TRUE;
+}
+
+static bool add_days_utc(const SYSTEMTIME& base, int days, SYSTEMTIME& out) {
+  const uint64_t ft = to_filetime_u64(base);
+  if (ft == 0) return false;
+  const uint64_t dayTicks = 24ull * 60ull * 60ull * 10000000ull;
+  return from_filetime_u64(ft + (uint64_t)days * dayTicks, out);
+}
+
+static bool weekday_index(const std::string& day, int& idx) {
+  const std::string d = lower_ascii_copy(trim_copy(day));
+  if (d == "sun") { idx = 0; return true; }
+  if (d == "mon") { idx = 1; return true; }
+  if (d == "tue") { idx = 2; return true; }
+  if (d == "wed") { idx = 3; return true; }
+  if (d == "thu") { idx = 4; return true; }
+  if (d == "fri") { idx = 5; return true; }
+  if (d == "sat") { idx = 6; return true; }
+  return false;
+}
+
+static bool day_in_list(const std::string& dayList, const std::string& today) {
+  if (dayList.empty() || dayList == "daily") return true;
+  std::istringstream in(dayList);
+  std::string d;
+  while (std::getline(in, d, ',')) {
+    d = trim_copy(lower_ascii_copy(d));
+    if (d == today) return true;
+  }
+  return false;
+}
+
+static bool parse_window(const std::string& window, int& startMin, int& endMin) {
+  size_t dash = window.find('-');
+  if (dash == std::string::npos) return false;
+  int sh = 0, sm = 0, eh = 0, em = 0;
+  if (!parse_hhmm(trim_copy(window.substr(0, dash)), sh, sm)) return false;
+  if (!parse_hhmm(trim_copy(window.substr(dash + 1)), eh, em)) return false;
+  startMin = sh * 60 + sm;
+  endMin = eh * 60 + em;
+  return true;
+}
+
+static bool compute_next_run_utc(const std::string& modeIn, const std::string& timeSpecIn, const SYSTEMTIME& nowUtc, std::string& outIso) {
+  outIso.clear();
+  const std::string mode = lower_ascii_copy(trim_copy(modeIn));
+  const std::string spec = lower_ascii_copy(trim_copy(timeSpecIn));
+  int hh = 0, mm = 0;
+  SYSTEMTIME candidate = nowUtc;
+  candidate.wSecond = 0;
+  candidate.wMilliseconds = 0;
+
+  if (mode == "daily") {
+    if (!parse_hhmm(spec, hh, mm)) return false;
+    candidate.wHour = (WORD)hh;
+    candidate.wMinute = (WORD)mm;
+    if (to_filetime_u64(candidate) <= to_filetime_u64(nowUtc)) {
+      SYSTEMTIME next{};
+      if (!add_days_utc(candidate, 1, next)) return false;
+      candidate = next;
+    }
+    outIso = utc_second_key(candidate);
+    return true;
+  }
+  if (mode == "weekly") {
+    const size_t at = spec.find('@');
+    if (at == std::string::npos) return false;
+    const std::string day = trim_copy(spec.substr(0, at));
+    const std::string hhmm = trim_copy(spec.substr(at + 1));
+    if (!parse_hhmm(hhmm, hh, mm)) return false;
+    int targetDow = 0;
+    if (!weekday_index(day, targetDow)) return false;
+    const int nowDow = (nowUtc.wDayOfWeek >= 0 && nowUtc.wDayOfWeek <= 6) ? (int)nowUtc.wDayOfWeek : 0;
+    int deltaDays = (targetDow - nowDow + 7) % 7;
+    SYSTEMTIME dayCandidate{};
+    if (!add_days_utc(candidate, deltaDays, dayCandidate)) return false;
+    dayCandidate.wHour = (WORD)hh;
+    dayCandidate.wMinute = (WORD)mm;
+    dayCandidate.wSecond = 0;
+    dayCandidate.wMilliseconds = 0;
+    if (to_filetime_u64(dayCandidate) <= to_filetime_u64(nowUtc)) {
+      SYSTEMTIME next{};
+      if (!add_days_utc(dayCandidate, 7, next)) return false;
+      dayCandidate = next;
+    }
+    outIso = utc_second_key(dayCandidate);
+    return true;
+  }
+  if (mode == "custom") {
+    size_t at1 = spec.find('@');
+    if (at1 == std::string::npos) return false;
+    size_t at2 = spec.find('@', at1 + 1);
+    if (at2 == std::string::npos) return false;
+    std::string daysStr = trim_copy(spec.substr(0, at1));
+    std::string interval = trim_copy(spec.substr(at1 + 1, at2 - (at1 + 1)));
+    std::string window = trim_copy(spec.substr(at2 + 1));
+    int startMin = 0, endMin = 0;
+    if (!parse_window(window, startMin, endMin)) return false;
+    int nowMin = nowUtc.wHour * 60 + nowUtc.wMinute;
+    SYSTEMTIME next = nowUtc;
+    next.wSecond = 0;
+    next.wMilliseconds = 0;
+    next.wMinute = (WORD)(startMin % 60);
+    next.wHour = (WORD)(startMin / 60);
+    if (nowMin >= endMin) {
+      SYSTEMTIME tomorrow{};
+      if (!add_days_utc(next, 1, tomorrow)) return false;
+      next = tomorrow;
+    } else if (nowMin < startMin) {
+      // before window today
+    } else {
+      std::string iv = lower_ascii_copy(interval);
+      if (iv != "24h" && iv != "once" && iv.size() >= 2 && iv[iv.size() - 1] == 'h') {
+        int intervalHours = 0;
+        try { intervalHours = std::stoi(iv.substr(0, iv.size() - 1)); } catch (...) {}
+        if (intervalHours > 0 && intervalHours <= 24) {
+          int minutesFromStart = nowMin - startMin;
+          int nextOffset = ((minutesFromStart / (intervalHours * 60)) + 1) * (intervalHours * 60);
+          if (nextOffset + startMin <= endMin) {
+            int nextMin = startMin + nextOffset;
+            next.wMinute = (WORD)(nextMin % 60);
+            next.wHour = (WORD)(nextMin / 60);
+          } else {
+            SYSTEMTIME tomorrow{};
+            next.wMinute = (WORD)(startMin % 60);
+            next.wHour = (WORD)(startMin / 60);
+            if (!add_days_utc(next, 1, tomorrow)) return false;
+            next = tomorrow;
+          }
+        }
+      }
+    }
+    for (int skip = 0; skip < 8; skip++) {
+      SYSTEMTIME cand{};
+      if (skip == 0) cand = next;
+      else if (!add_days_utc(next, skip, cand)) break;
+      if (day_in_list(daysStr, utc_weekday_short(cand))) {
+        outIso = utc_second_key(cand);
+        return true;
+      }
+    }
+    outIso = utc_second_key(next);
+    return true;
+  }
+  return false;
+}
+
+static std::string schedule_plan_key(const ScheduledPlan& p) {
+  return narrow_utf8(p.repo) + "|" + p.name;
+}
+
+static std::string schedule_plan_key(const std::wstring& repo, const std::string& name) {
+  return narrow_utf8(repo) + "|" + name;
+}
+
+// Schedule times (scheduleTimeUtc field) are stored and interpreted as LOCAL time so "2 PM" runs at 2 PM on the machine.
+static bool is_plan_due_now(const std::string& modeIn, const std::string& timeSpecIn, const SYSTEMTIME& nowLocal) {
+  const std::string mode = lower_ascii_copy(trim_copy(modeIn));
+  const std::string timeSpec = lower_ascii_copy(trim_copy(timeSpecIn));
+  int hh = 0, mm = 0;
+  if (mode == "daily") {
+    return parse_hhmm(timeSpec, hh, mm) && nowLocal.wHour == hh && nowLocal.wMinute == mm;
+  }
+  if (mode == "weekly") {
+    size_t at = timeSpec.find('@');
+    if (at == std::string::npos) return false;
+    std::string day = trim_copy(timeSpec.substr(0, at));
+    std::string hhmm = trim_copy(timeSpec.substr(at + 1));
+    return day == utc_weekday_short(nowLocal) && parse_hhmm(hhmm, hh, mm) &&
+           nowLocal.wHour == hh && nowLocal.wMinute == mm;
+  }
+  if (mode == "custom") {
+    size_t at1 = timeSpec.find('@');
+    if (at1 == std::string::npos) return false;
+    size_t at2 = timeSpec.find('@', at1 + 1);
+    if (at2 == std::string::npos) return false;
+    std::string days = trim_copy(timeSpec.substr(0, at1));
+    std::string interval = trim_copy(timeSpec.substr(at1 + 1, at2 - (at1 + 1)));
+    std::string window = trim_copy(timeSpec.substr(at2 + 1));
+    if (!day_in_list(days, utc_weekday_short(nowLocal))) return false;
+    int startMin = 0, endMin = 0;
+    if (!parse_window(window, startMin, endMin)) return false;
+    int nowMin = nowLocal.wHour * 60 + nowLocal.wMinute;
+    if (nowMin < startMin || nowMin > endMin) return false;
+    std::string iv = lower_ascii_copy(interval);
+    if (iv == "24h" || iv == "once") {
+      return nowMin == startMin;
+    }
+    int intervalHours = 0;
+    if (iv.size() >= 2 && iv[iv.size() - 1] == 'h') {
+      try { intervalHours = std::stoi(iv.substr(0, iv.size() - 1)); } catch (...) { return false; }
+    }
+    if (intervalHours <= 0 || intervalHours > 24) return false;
+    int minutesFromStart = nowMin - startMin;
+    if (minutesFromStart < 0) return false;
+    return (minutesFromStart % (intervalHours * 60)) == 0;
+  }
+  return false;
+}
+
+static std::vector<std::wstring> collect_destination_repos() {
+  std::vector<std::wstring> repos;
+  auto r = BsafeCore::ListDestinations();
+  if (r.exitCode != 0) return repos;
+  std::istringstream in(r.output);
+  std::string line;
+  while (std::getline(in, line)) {
+    line = trim_copy(line);
+    if (line.empty()) continue;
+    size_t tab = line.find('\t');
+    if (tab == std::string::npos || tab + 1 >= line.size()) continue;
+    std::string repo = trim_copy(line.substr(tab + 1));
+    if (!repo.empty()) repos.push_back(widen_utf8(repo));
+  }
+  return repos;
+}
+
+static std::vector<ScheduledPlan> list_scheduled_plans_for_repo(const std::wstring& repo) {
+  std::vector<ScheduledPlan> out;
+  if (!BsafeCore::EnsureRepoConnected(repo)) {
+    append_audit_log("scheduler: could not connect to repo " + narrow_utf8(repo) + " (UNC credentials or network?). No scheduled plans run for this repo.", BsafeStructuredLog::Level::Warn);
+    return out;
+  }
+  auto r = BsafeCore::PlanList(repo);
+  if (r.exitCode != 0) {
+    append_audit_log("scheduler: plan-list failed for repo " + narrow_utf8(repo) + " exitCode=" + std::to_string(r.exitCode) + ". No scheduled plans run.", BsafeStructuredLog::Level::Warn);
+    return out;
+  }
+  std::istringstream in(r.output);
+  std::string line;
+  while (std::getline(in, line)) {
+    line = trim_copy(line);
+    if (line.empty()) continue;
+    std::istringstream ls(line);
+    std::string token;
+    ScheduledPlan p;
+    p.repo = repo;
+    bool first = true;
+    while (std::getline(ls, token, '\t')) {
+      token = trim_copy(token);
+      if (first) {
+        p.name = token;
+        first = false;
+      } else if (token.rfind("schedule=", 0) == 0) {
+        p.mode = token.substr(9);
+      } else if (token.rfind("time=", 0) == 0) {
+        p.timeSpec = token.substr(5);
+      }
+    }
+    p.mode = lower_ascii_copy(trim_copy(p.mode));
+    p.timeSpec = lower_ascii_copy(trim_copy(p.timeSpec));
+    if (!p.name.empty() && p.mode != "none" && !p.timeSpec.empty()) out.push_back(std::move(p));
+  }
+  return out;
+}
+
+static void run_scheduled_plan(const ScheduledPlan& p);
+
+static void scheduler_loop() {
+  while (!g_stopping.load()) {
+    try {
+      // Reload repos from file so schedules set via BSAFE.exe (GUI/CLI) are picked up without restarting the service.
+      load_known_schedule_repos();
+
+      // Schedule evaluation uses LOCAL time so "2 PM" in the GUI runs at 2 PM on this machine. Stored window is local.
+      SYSTEMTIME nowLocal{};
+      GetLocalTime(&nowLocal);
+      const std::string minuteKey = utc_minute_key(nowLocal);
+
+      {
+        std::lock_guard<std::mutex> lock(g_schedulerMtx);
+        for (auto it = g_lastScheduleFireMinute.begin(); it != g_lastScheduleFireMinute.end(); ) {
+          if (it->second < minuteKey) it = g_lastScheduleFireMinute.erase(it);
+          else ++it;
+        }
+      }
+
+      std::set<std::wstring> repos;
+      {
+        std::lock_guard<std::mutex> lock(g_schedulerMtx);
+        repos.insert(g_knownScheduleRepos.begin(), g_knownScheduleRepos.end());
+      }
+      for (const auto& r : collect_destination_repos()) repos.insert(r);
+
+      for (const auto& repo : repos) {
+        if (repo.empty()) continue;
+        for (const auto& p : list_scheduled_plans_for_repo(repo)) {
+          if (!is_plan_due_now(p.mode, p.timeSpec, nowLocal)) continue;
+          const std::string planKey = narrow_utf8(p.repo) + "|" + p.name;
+          {
+            std::lock_guard<std::mutex> lock(g_schedulerMtx);
+            auto it = g_lastScheduleFireMinute.find(planKey);
+            if (it != g_lastScheduleFireMinute.end() && it->second == minuteKey) continue;
+            g_lastScheduleFireMinute[planKey] = minuteKey;
+          }
+          append_audit_log("scheduler: starting plan " + p.name + " repo=" + narrow_utf8(p.repo) + " (scheduled time reached)", BsafeStructuredLog::Level::Info);
+          run_scheduled_plan(p);
+          if (g_stopping.load()) break;
+        }
+        if (g_stopping.load()) break;
+      }
+    } catch (const std::exception& ex) {
+      append_audit_log(std::string("scheduler exception: ") + ex.what(), BsafeStructuredLog::Level::Error);
+    } catch (...) {
+      append_audit_log("scheduler exception: unknown", BsafeStructuredLog::Level::Error);
+    }
+
+    for (int i = 0; i < 15 && !g_stopping.load(); ++i) Sleep(1000);
+  }
+}
+
+static void apply_service_recovery_policy() {
+  int enabled = get_registry_int(HKEY_LOCAL_MACHINE, L"SOFTWARE\\BSAFE\\Config", L"ServiceFailureActionsEnabled", 1);
+  if (enabled == 0) return;
+  int delaySec = get_registry_int(HKEY_LOCAL_MACHINE, L"SOFTWARE\\BSAFE\\Config", L"ServiceFailureRestartDelaySec", 60);
+  if (delaySec < 5) delaySec = 5;
+  if (delaySec > 3600) delaySec = 3600;
+
+  SC_HANDLE scm = OpenSCManagerW(nullptr, nullptr, SC_MANAGER_CONNECT);
+  if (!scm) return;
+  SC_HANDLE svc = OpenServiceW(scm, kServiceName, SERVICE_CHANGE_CONFIG);
+  if (!svc) {
+    CloseServiceHandle(scm);
+    return;
+  }
+
+  SC_ACTION acts[3] = {};
+  acts[0].Type = SC_ACTION_RESTART;
+  acts[0].Delay = (DWORD)(delaySec * 1000);
+  acts[1].Type = SC_ACTION_RESTART;
+  acts[1].Delay = (DWORD)(delaySec * 1000);
+  acts[2].Type = SC_ACTION_RESTART;
+  acts[2].Delay = (DWORD)(delaySec * 1000);
+
+  SERVICE_FAILURE_ACTIONSW sfa{};
+  sfa.dwResetPeriod = 24 * 60 * 60;
+  sfa.cActions = 3;
+  sfa.lpsaActions = acts;
+  ChangeServiceConfig2W(svc, SERVICE_CONFIG_FAILURE_ACTIONS, &sfa);
+
+  SERVICE_FAILURE_ACTIONS_FLAG flag{};
+  flag.fFailureActionsOnNonCrashFailures = FALSE;
+  ChangeServiceConfig2W(svc, SERVICE_CONFIG_FAILURE_ACTIONS_FLAG, &flag);
+
+  CloseServiceHandle(svc);
+  CloseServiceHandle(scm);
+}
+
+static int run_process(const std::wstring& exe, const std::wstring& args, DWORD timeoutMs, std::string* output = nullptr) {
+  std::wstring cmd = L"\"" + exe + L"\" " + args;
+  std::wstring mutableCmd = cmd;
+  SECURITY_ATTRIBUTES sa{ sizeof(sa), nullptr, TRUE };
+  HANDLE outR = nullptr, outW = nullptr;
+  if (!CreatePipe(&outR, &outW, &sa, 0)) return 2;
+  if (!SetHandleInformation(outR, HANDLE_FLAG_INHERIT, 0)) {
+    CloseHandle(outW);
+    CloseHandle(outR);
+    return 2;
+  }
+  STARTUPINFOW si{};
+  si.cb = sizeof(si);
+  si.dwFlags = STARTF_USESTDHANDLES;
+  si.hStdInput = GetStdHandle(STD_INPUT_HANDLE);
+  si.hStdOutput = outW;
+  si.hStdError = outW;
+  PROCESS_INFORMATION pi{};
+  if (!CreateProcessW(nullptr, &mutableCmd[0], nullptr, nullptr, TRUE, CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi)) {
+    CloseHandle(outW);
+    CloseHandle(outR);
+    return 2;
+  }
+  CloseHandle(outW);
+  DWORD wr = WaitForSingleObject(pi.hProcess, timeoutMs);
+  if (wr == WAIT_TIMEOUT) {
+    TerminateProcess(pi.hProcess, 124);
+  }
+  DWORD code = 1;
+  GetExitCodeProcess(pi.hProcess, &code);
+  if (output) {
+    char buf[2048];
+    DWORD n = 0;
+    while (ReadFile(outR, buf, sizeof(buf), &n, nullptr) && n > 0) output->append(buf, buf + n);
+  }
+  CloseHandle(outR);
+  CloseHandle(pi.hProcess);
+  CloseHandle(pi.hThread);
+  return (int)code;
+}
+
+static bool download_file(const std::string& url, const fs::path& outFile, std::string& err,
+                          const std::string& apiKeyForHeader = "") {
+  std::error_code ec;
+  fs::create_directories(outFile.parent_path(), ec);
+  std::wstring wUrl = widen_utf8(url);
+  std::wstring wOut = outFile.wstring();
+  std::wstring args = L"-NoProfile -ExecutionPolicy Bypass -Command \"Invoke-WebRequest -UseBasicParsing -Uri '";
+  for (wchar_t c : wUrl) args.push_back(c == L'\'' ? L'_' : c);
+  args += L"' -OutFile '";
+  for (wchar_t c : wOut) args.push_back(c == L'\'' ? L'_' : c);
+  if (!apiKeyForHeader.empty()) {
+    std::string escaped;
+    for (char c : apiKeyForHeader) {
+      if (c == '\\') escaped += "\\\\";
+      else if (c == '"') escaped += "\\\"";
+      else escaped += c;
+    }
+    args += L" -Headers @{ \\\"X-Api-Key\\\" = \\\"" + widen_utf8(escaped) + L"\\\" }";
+  }
+  args += L"'\"";
+  std::string out;
+  int rc = run_process(L"powershell.exe", args, 10 * 60 * 1000, &out);
+  if (rc != 0) {
+    err = "Invoke-WebRequest failed: " + std::to_string(rc);
+    return false;
+  }
+  return fs::exists(outFile, ec) && !ec;
+}
+
+static bool sha256_file_hex(const fs::path& p, std::string& outHex, std::string& err) {
+  outHex.clear();
+  BCRYPT_ALG_HANDLE hAlg = nullptr;
+  BCRYPT_HASH_HANDLE hHash = nullptr;
+  DWORD cbObj = 0, cbRes = 0, cbHash = 0;
+  if (BCryptOpenAlgorithmProvider(&hAlg, BCRYPT_SHA256_ALGORITHM, nullptr, 0) < 0) {
+    err = "BCryptOpenAlgorithmProvider failed";
+    return false;
+  }
+  BCryptGetProperty(hAlg, BCRYPT_OBJECT_LENGTH, (PUCHAR)&cbObj, sizeof(cbObj), &cbRes, 0);
+  BCryptGetProperty(hAlg, BCRYPT_HASH_LENGTH, (PUCHAR)&cbHash, sizeof(cbHash), &cbRes, 0);
+  std::vector<unsigned char> obj(cbObj), digest(cbHash);
+  if (BCryptCreateHash(hAlg, &hHash, obj.data(), (ULONG)obj.size(), nullptr, 0, 0) < 0) {
+    BCryptCloseAlgorithmProvider(hAlg, 0);
+    err = "BCryptCreateHash failed";
+    return false;
+  }
+  std::ifstream f(p, std::ios::binary);
+  if (!f.good()) {
+    BCryptDestroyHash(hHash);
+    BCryptCloseAlgorithmProvider(hAlg, 0);
+    err = "Could not open file for hash";
+    return false;
+  }
+  char buf[8192];
+  while (f.good()) {
+    f.read(buf, sizeof(buf));
+    auto n = (ULONG)f.gcount();
+    if (n > 0 && BCryptHashData(hHash, (PUCHAR)buf, n, 0) < 0) {
+      BCryptDestroyHash(hHash);
+      BCryptCloseAlgorithmProvider(hAlg, 0);
+      err = "BCryptHashData failed";
+      return false;
+    }
+  }
+  if (BCryptFinishHash(hHash, digest.data(), (ULONG)digest.size(), 0) < 0) {
+    BCryptDestroyHash(hHash);
+    BCryptCloseAlgorithmProvider(hAlg, 0);
+    err = "BCryptFinishHash failed";
+    return false;
+  }
+  std::ostringstream o;
+  for (unsigned char b : digest) o << std::hex << std::setw(2) << std::setfill('0') << (unsigned)b;
+  outHex = o.str();
+  BCryptDestroyHash(hHash);
+  BCryptCloseAlgorithmProvider(hAlg, 0);
+  return true;
+}
+
+static std::string json_field(const std::string& json, const std::string& key) {
+  std::string needle = "\"" + key + "\"";
+  int depth = 0;
+  size_t i = 0;
+  while (i < json.size()) {
+    char c = json[i];
+    if (c == '{' || c == '[') { ++depth; ++i; continue; }
+    if (c == '}' || c == ']') { --depth; ++i; continue; }
+    if (c == '"') {
+      if (depth == 1 && json.compare(i, needle.size(), needle) == 0) {
+        size_t p = i + needle.size();
+        while (p < json.size() && (json[p] == ' ' || json[p] == '\t')) ++p;
+        if (p < json.size() && json[p] == ':') {
+          ++p;
+          while (p < json.size() && (json[p] == ' ' || json[p] == '\n' || json[p] == '\r' || json[p] == '\t')) ++p;
+          if (p < json.size() && json[p] == '"') {
+            ++p;
+            std::string out;
+            bool esc = false;
+            for (; p < json.size(); ++p) {
+              if (esc) { out.push_back(json[p]); esc = false; continue; }
+              if (json[p] == '\\') { esc = true; continue; }
+              if (json[p] == '"') break;
+              out.push_back(json[p]);
+            }
+            return out;
+          }
+          size_t e = p;
+          while (e < json.size() && json[e] != ',' && json[e] != '}' && json[e] != '\n' && json[e] != '\r') ++e;
+          return trim_copy(json.substr(p, e - p));
+        }
+      }
+      ++i;
+      while (i < json.size()) {
+        if (json[i] == '\\') { i += 2; continue; }
+        if (json[i] == '"') { ++i; break; }
+        ++i;
+      }
+    } else {
+      ++i;
+    }
+  }
+  return {};
+}
+
+static std::string json_escape(const std::string& s) {
+  std::string out;
+  out.reserve(s.size() + 16);
+  for (unsigned char c : s) {
+    switch (c) {
+      case '\"': out += "\\\""; break;
+      case '\\': out += "\\\\"; break;
+      case '\b': out += "\\b"; break;
+      case '\f': out += "\\f"; break;
+      case '\n': out += "\\n"; break;
+      case '\r': out += "\\r"; break;
+      case '\t': out += "\\t"; break;
+      default:
+        if (c < 0x20) {
+          char b[7];
+          snprintf(b, sizeof(b), "\\u%04x", (unsigned)c);
+          out += b;
+        } else {
+          out.push_back((char)c);
+        }
+        break;
+    }
+  }
+  return out;
+}
+
+static void winhttp_apply_cert_bypass(HINTERNET hReq) {
+  DWORD flags = SECURITY_FLAG_IGNORE_UNKNOWN_CA |
+                SECURITY_FLAG_IGNORE_CERT_DATE_INVALID |
+                SECURITY_FLAG_IGNORE_CERT_CN_INVALID |
+                SECURITY_FLAG_IGNORE_CERT_WRONG_USAGE;
+  WinHttpSetOption(hReq, WINHTTP_OPTION_SECURITY_FLAGS, &flags, sizeof(flags));
+}
+
+static bool get_manager_skip_cert_verify() {
+  return get_registry_dword(HKEY_LOCAL_MACHINE, L"SOFTWARE\\BSAFE\\Config", L"ManagerSkipCertVerify", 0) != 0;
+}
+
+// Manager communication is HTTPS-only; rewrite http:// to https:// (option to skip cert verification remains).
+static std::string ensure_manager_https(std::string url) {
+  if (url.size() >= 7 && (url[0] == 'h' || url[0] == 'H') && (url[1] == 't' || url[1] == 'T') &&
+      (url[2] == 't' || url[2] == 'T') && (url[3] == 'p' || url[3] == 'P') && url[4] == ':' && url[5] == '/' && url[6] == '/') {
+    if (url.size() == 7 || (url[7] != 's' && url[7] != 'S'))
+      return "https://" + url.substr(7);
+  }
+  return url;
+}
+
+static bool post_json(const std::string& url, const std::string& body, std::string& response, std::string& err,
+                      const std::string& extraHeaders = "") {
+  response.clear();
+  URL_COMPONENTSW uc{};
+  wchar_t host[256] = {};
+  wchar_t path[1024] = {};
+  uc.dwStructSize = sizeof(uc);
+  uc.lpszHostName = host;
+  uc.dwHostNameLength = (DWORD)std::size(host);
+  uc.lpszUrlPath = path;
+  uc.dwUrlPathLength = (DWORD)std::size(path);
+  std::wstring wurl = widen_utf8(url);
+  if (!WinHttpCrackUrl(wurl.c_str(), 0, 0, &uc)) {
+    err = "WinHttpCrackUrl failed";
+    return false;
+  }
+  bool https = (uc.nScheme == INTERNET_SCHEME_HTTPS);
+  HINTERNET ses = WinHttpOpen(L"BSAFEUpdater/1.0", WINHTTP_ACCESS_TYPE_DEFAULT_PROXY, WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
+  if (!ses) { err = "WinHttpOpen failed"; return false; }
+  if (https) {
+    DWORD protocols = WINHTTP_FLAG_SECURE_PROTOCOL_TLS1_2;
+    WinHttpSetOption(ses, WINHTTP_OPTION_SECURE_PROTOCOLS, &protocols, sizeof(protocols));
+  }
+  HINTERNET con = WinHttpConnect(ses, host, uc.nPort, 0);
+  if (!con) { WinHttpCloseHandle(ses); err = "WinHttpConnect failed"; return false; }
+  HINTERNET req = WinHttpOpenRequest(con, L"POST", path, nullptr, WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES, https ? WINHTTP_FLAG_SECURE : 0);
+  if (!req) {
+    WinHttpCloseHandle(con); WinHttpCloseHandle(ses); err = "WinHttpOpenRequest failed"; return false;
+  }
+  if (https && get_manager_skip_cert_verify()) winhttp_apply_cert_bypass(req);
+  std::wstring hdr = L"Content-Type: application/json\r\n";
+  if (!extraHeaders.empty()) {
+    hdr += widen_utf8(extraHeaders);
+    if (hdr.size() < 2 || hdr.substr(hdr.size() - 2) != L"\r\n") hdr += L"\r\n";
+  }
+  BOOL ok = WinHttpSendRequest(req, hdr.c_str(), (DWORD)-1L, (LPVOID)body.data(), (DWORD)body.size(), (DWORD)body.size(), 0);
+  ok = ok && WinHttpReceiveResponse(req, nullptr);
+  if (!ok) {
+    WinHttpCloseHandle(req); WinHttpCloseHandle(con); WinHttpCloseHandle(ses); err = "HTTP request failed"; return false;
+  }
+  DWORD status = 0, slen = sizeof(status);
+  WinHttpQueryHeaders(req, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_HEADER_NAME_BY_INDEX, &status, &slen, WINHTTP_NO_HEADER_INDEX);
+  for (;;) {
+    DWORD avail = 0;
+    if (!WinHttpQueryDataAvailable(req, &avail) || avail == 0) break;
+    std::string chunk(avail, '\0');
+    DWORD rd = 0;
+    if (!WinHttpReadData(req, &chunk[0], avail, &rd)) break;
+    response.append(chunk.data(), chunk.data() + rd);
+  }
+  WinHttpCloseHandle(req);
+  WinHttpCloseHandle(con);
+  WinHttpCloseHandle(ses);
+  if (status < 200 || status >= 300) {
+    err = "HTTP status " + std::to_string(status);
+    return false;
+  }
+  return true;
+}
+
+static bool get_json(const std::string& url, std::string& response, std::string& err,
+                     const std::string& extraHeaders = "") {
+  response.clear();
+  URL_COMPONENTSW uc{};
+  wchar_t host[256] = {};
+  wchar_t path[1024] = {};
+  uc.dwStructSize = sizeof(uc);
+  uc.lpszHostName = host;  uc.dwHostNameLength = (DWORD)std::size(host);
+  uc.lpszUrlPath = path;   uc.dwUrlPathLength = (DWORD)std::size(path);
+  std::wstring wurl = widen_utf8(url);
+  if (!WinHttpCrackUrl(wurl.c_str(), 0, 0, &uc)) { err = "WinHttpCrackUrl failed"; return false; }
+  bool https = (uc.nScheme == INTERNET_SCHEME_HTTPS);
+  HINTERNET ses = WinHttpOpen(L"BSAFEAgent/1.0", WINHTTP_ACCESS_TYPE_DEFAULT_PROXY, WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
+  if (!ses) { err = "WinHttpOpen failed"; return false; }
+  if (https) {
+    DWORD protocols = WINHTTP_FLAG_SECURE_PROTOCOL_TLS1_2;
+    WinHttpSetOption(ses, WINHTTP_OPTION_SECURE_PROTOCOLS, &protocols, sizeof(protocols));
+  }
+  HINTERNET con = WinHttpConnect(ses, host, uc.nPort, 0);
+  if (!con) { WinHttpCloseHandle(ses); err = "WinHttpConnect failed"; return false; }
+  HINTERNET req = WinHttpOpenRequest(con, L"GET", path, nullptr, WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES, https ? WINHTTP_FLAG_SECURE : 0);
+  if (!req) { WinHttpCloseHandle(con); WinHttpCloseHandle(ses); err = "WinHttpOpenRequest failed"; return false; }
+  if (https && get_manager_skip_cert_verify()) winhttp_apply_cert_bypass(req);
+  std::wstring hdr;
+  if (!extraHeaders.empty()) {
+    hdr = widen_utf8(extraHeaders);
+    if (hdr.size() < 2 || hdr.substr(hdr.size() - 2) != L"\r\n") hdr += L"\r\n";
+  }
+  BOOL ok = WinHttpSendRequest(req, hdr.empty() ? WINHTTP_NO_ADDITIONAL_HEADERS : hdr.c_str(),
+                               hdr.empty() ? 0 : (DWORD)-1L, WINHTTP_NO_REQUEST_DATA, 0, 0, 0);
+  ok = ok && WinHttpReceiveResponse(req, nullptr);
+  if (!ok) { WinHttpCloseHandle(req); WinHttpCloseHandle(con); WinHttpCloseHandle(ses); err = "HTTP request failed"; return false; }
+  DWORD status = 0, slen = sizeof(status);
+  WinHttpQueryHeaders(req, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_HEADER_NAME_BY_INDEX, &status, &slen, WINHTTP_NO_HEADER_INDEX);
+  for (;;) {
+    DWORD avail = 0;
+    if (!WinHttpQueryDataAvailable(req, &avail) || avail == 0) break;
+    std::string chunk(avail, '\0');
+    DWORD rd = 0;
+    if (!WinHttpReadData(req, &chunk[0], avail, &rd)) break;
+    response.append(chunk.data(), chunk.data() + rd);
+  }
+  WinHttpCloseHandle(req); WinHttpCloseHandle(con); WinHttpCloseHandle(ses);
+  if (status < 200 || status >= 300) { err = "HTTP status " + std::to_string(status); return false; }
+  return true;
+}
+
+// Download URL to file using WinHTTP so we can apply cert bypass when skipCertVerify (e.g. Manager with self-signed).
+static bool download_to_file_winhttp(const std::string& url, const fs::path& outFile, std::string& err,
+                                     const std::string& apiKeyHeader = "", bool skipCertVerify = false) {
+  URL_COMPONENTSW uc{};
+  wchar_t host[256] = {};
+  wchar_t path[1024] = {};
+  uc.dwStructSize = sizeof(uc);
+  uc.lpszHostName = host;
+  uc.dwHostNameLength = (DWORD)std::size(host);
+  uc.lpszUrlPath = path;
+  uc.dwUrlPathLength = (DWORD)std::size(path);
+  std::wstring wurl = widen_utf8(url);
+  if (!WinHttpCrackUrl(wurl.c_str(), 0, 0, &uc)) {
+    err = "WinHttpCrackUrl failed";
+    return false;
+  }
+  bool https = (uc.nScheme == INTERNET_SCHEME_HTTPS);
+  HINTERNET ses = WinHttpOpen(L"BSAFEAgent/1.0", WINHTTP_ACCESS_TYPE_DEFAULT_PROXY, WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
+  if (!ses) { err = "WinHttpOpen failed"; return false; }
+  if (https) {
+    DWORD protocols = WINHTTP_FLAG_SECURE_PROTOCOL_TLS1_2;
+    WinHttpSetOption(ses, WINHTTP_OPTION_SECURE_PROTOCOLS, &protocols, sizeof(protocols));
+  }
+  HINTERNET con = WinHttpConnect(ses, host, uc.nPort, 0);
+  if (!con) { WinHttpCloseHandle(ses); err = "WinHttpConnect failed"; return false; }
+  HINTERNET req = WinHttpOpenRequest(con, L"GET", path, nullptr, WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES, https ? WINHTTP_FLAG_SECURE : 0);
+  if (!req) { WinHttpCloseHandle(con); WinHttpCloseHandle(ses); err = "WinHttpOpenRequest failed"; return false; }
+  if (https && skipCertVerify) winhttp_apply_cert_bypass(req);
+  std::wstring hdr;
+  if (!apiKeyHeader.empty()) {
+    hdr = L"X-Api-Key: " + widen_utf8(apiKeyHeader) + L"\r\n";
+  }
+  BOOL ok = WinHttpSendRequest(req, hdr.empty() ? WINHTTP_NO_ADDITIONAL_HEADERS : hdr.c_str(),
+                               hdr.empty() ? 0 : (DWORD)-1L, WINHTTP_NO_REQUEST_DATA, 0, 0, 0);
+  ok = ok && WinHttpReceiveResponse(req, nullptr);
+  if (!ok) {
+    WinHttpCloseHandle(req); WinHttpCloseHandle(con); WinHttpCloseHandle(ses);
+    err = "HTTP request failed";
+    return false;
+  }
+  DWORD status = 0, slen = sizeof(status);
+  WinHttpQueryHeaders(req, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_HEADER_NAME_BY_INDEX, &status, &slen, WINHTTP_NO_HEADER_INDEX);
+  if (status < 200 || status >= 300) {
+    WinHttpCloseHandle(req); WinHttpCloseHandle(con); WinHttpCloseHandle(ses);
+    err = "HTTP status " + std::to_string(status);
+    return false;
+  }
+  std::ofstream ofs(outFile, std::ios::binary);
+  if (!ofs) {
+    WinHttpCloseHandle(req); WinHttpCloseHandle(con); WinHttpCloseHandle(ses);
+    err = "Failed to open output file";
+    return false;
+  }
+  for (;;) {
+    DWORD avail = 0;
+    if (!WinHttpQueryDataAvailable(req, &avail) || avail == 0) break;
+    std::vector<char> chunk(avail);
+    DWORD rd = 0;
+    if (!WinHttpReadData(req, chunk.data(), avail, &rd)) break;
+    ofs.write(chunk.data(), rd);
+  }
+  WinHttpCloseHandle(req);
+  WinHttpCloseHandle(con);
+  WinHttpCloseHandle(ses);
+  ofs.close();
+  if (!ofs.good()) {
+    err = "Failed to write output file";
+    return false;
+  }
+  return true;
+}
+
+static std::wstring get_arg_value(const std::vector<std::wstring>& args, const std::wstring& key) {
+  auto lower = [](std::wstring s) {
+    std::transform(s.begin(), s.end(), s.begin(), [](wchar_t c) { return (wchar_t)towlower(c); });
+    return s;
+  };
+  const std::wstring want = lower(key);
+  for (size_t i = 0; i < args.size(); ++i) {
+    if (lower(args[i]) == want) {
+      if (i + 1 < args.size()) return args[i + 1];
+      return {};
+    }
+  }
+  return {};
+}
+
+static void post_activity_event(const std::string& operation,
+                                const std::string& status,
+                                const std::string& phase,
+                                const std::string& planName,
+                                const std::string& volume,
+                                int progressPct,
+                                uint64_t bytesProcessed,
+                                const std::string& errorMsg = "",
+                                uint64_t avgBps = 0,
+                                uint64_t winBps = 0,
+                                uint64_t etaSec = 0,
+                                uint64_t elapsedSec = 0) {
+  std::string server = get_registry_string(HKEY_LOCAL_MACHINE, L"SOFTWARE\\BSAFE\\Config", L"ManagerServerUrl", "");
+  std::string apiKey = get_registry_string(HKEY_LOCAL_MACHINE, L"SOFTWARE\\BSAFE\\Config", L"ManagerApiKey", "");
+  if (server.empty() || apiKey.empty()) return;
+  if (!server.empty() && server.back() == '/') server.pop_back();
+  server = ensure_manager_https(server);
+
+  std::ostringstream b;
+  b << "{"
+    << "\"operation\":\"" << json_escape(operation) << "\","
+    << "\"status\":\"" << json_escape(status) << "\","
+    << "\"machine\":\"" << json_escape(get_machine_id()) << "\","
+    << "\"plan_name\":\"" << json_escape(planName.empty() ? "default" : planName) << "\","
+    << "\"volume\":\"" << json_escape(volume) << "\","
+    << "\"phase\":\"" << json_escape(phase) << "\","
+    << "\"timestamp\":\"" << json_escape(now_iso_utc()) << "\","
+    << "\"bytes_processed\":" << bytesProcessed << ","
+    << "\"progress_pct\":" << progressPct << ","
+    << "\"avg_bps\":" << avgBps << ","
+    << "\"win_bps\":" << winBps << ","
+    << "\"eta_sec\":" << etaSec << ","
+    << "\"elapsed_sec\":" << elapsedSec;
+  if (!errorMsg.empty()) b << ",\"error\":\"" << json_escape(errorMsg) << "\"";
+  b << "}";
+
+  std::string resp, err;
+  const std::string hdr = "x-api-key: " + apiKey + "\r\n";
+  (void)post_json(server + "/api/activity", b.str(), resp, err, hdr);
+}
+
+struct MachineTelemetryState {
+  uint64_t currentBytes = 0;
+  uint64_t totalBytes = 0;
+  uint64_t avgBps = 0;
+  uint64_t winBps = 0;
+  uint64_t etaSec = 0;
+  uint64_t elapsedSec = 0;
+  std::string phase = "running";
+  std::string lastError;
+};
+
+static std::vector<std::string> split_tabs(const std::string& s) {
+  std::vector<std::string> out;
+  size_t p = 0;
+  for (;;) {
+    size_t t = s.find('\t', p);
+    if (t == std::string::npos) {
+      out.push_back(s.substr(p));
+      break;
+    }
+    out.push_back(s.substr(p, t - p));
+    p = t + 1;
+  }
+  return out;
+}
+
+static uint64_t parse_u64_or_zero(const std::string& s) {
+  try { return (uint64_t)std::stoull(s); } catch (...) { return 0; }
+}
+
+static void run_scheduled_plan_worker(ScheduledPlan p) {
+  const std::string planKey = schedule_plan_key(p);
+  const std::string planName = p.name;
+  const std::string volume;
+  {
+    std::lock_guard<std::mutex> lock(g_schedulerMtx);
+    auto& rs = g_lastScheduleRun[planKey];
+    rs.lastRunUtc = now_iso_utc();
+    rs.lastResult = "running";
+    rs.lastExitCode = 0;
+    rs.lastError.clear();
+  }
+  append_audit_log("scheduler launching plan repo=" + narrow_utf8(p.repo) + " plan=" + p.name +
+                   " mode=" + p.mode + " time=" + p.timeSpec,
+                   BsafeStructuredLog::Level::Info);
+  g_backupCancelRequested.store(false);
+  std::string pauseToken = make_pause_token();
+  if (!create_pause_events(pauseToken)) pauseToken.clear();
+  {
+    std::lock_guard<std::mutex> lock(g_activityMtx);
+    g_activity = {};
+    g_activity.operation = "backup";
+    g_activity.status = "running";
+    g_activity.phase = "starting";
+    g_activity.planName = planName;
+    g_activity.source = "scheduler";
+  }
+  post_activity_event("backup", "running", "starting", planName, volume, 0, 0);
+  MachineTelemetryState mt;
+  DWORD lastEmitTick = GetTickCount();
+  std::vector<std::wstring> args{
+      L"backup", L"--repo", p.repo, L"--plan", widen_utf8(p.name), L"--telemetry"};
+  if (!pauseToken.empty()) {
+    args.push_back(L"--pause-token");
+    args.push_back(widen_utf8(pauseToken));
+  }
+  auto r = BsafeCore::RunBsafeStream(
+      args,
+      [&](const std::string& line) {
+        if (line.empty()) return;
+        auto parts = split_tabs(line);
+        if (parts.empty()) return;
+        const std::string tag = parts[0];
+        if (tag == "PROGRESS" && parts.size() >= 3) {
+          mt.currentBytes = parse_u64_or_zero(parts[1]);
+          mt.totalBytes = parse_u64_or_zero(parts[2]);
+        } else if (tag == "STATS2" && parts.size() >= 5) {
+          mt.avgBps = parse_u64_or_zero(parts[1]);
+          mt.winBps = parse_u64_or_zero(parts[2]);
+          mt.etaSec = parse_u64_or_zero(parts[3]);
+          mt.elapsedSec = parse_u64_or_zero(parts[4]);
+        } else if (tag == "PHASE" && parts.size() >= 2) {
+          mt.phase = parts[1];
+        } else if (tag == "ERROR" && parts.size() >= 2) {
+          mt.lastError = parts[1];
+        }
+        {
+          std::lock_guard<std::mutex> lock(g_activityMtx);
+          g_activity.bytesProcessed = mt.currentBytes;
+          g_activity.bytesTotal = mt.totalBytes;
+          g_activity.avgBps = mt.avgBps;
+          g_activity.winBps = mt.winBps;
+          g_activity.etaSec = mt.etaSec;
+          g_activity.elapsedSec = mt.elapsedSec;
+          g_activity.phase = mt.phase.empty() ? "running" : mt.phase;
+          g_activity.lastError = mt.lastError;
+          if (mt.phase == "paused") g_activity.status = "paused";
+          else if (mt.phase == "resumed") g_activity.status = "running";
+          bool isDataPhase = (mt.phase.find("backup_data") != std::string::npos || mt.phase == "seal" || mt.phase == "commit");
+          g_activity.progressPct = (isDataPhase && mt.totalBytes > 0) ? (int)((mt.currentBytes * 100ULL) / mt.totalBytes) : -1;
+        }
+        DWORD nowTick = GetTickCount();
+        if (nowTick - lastEmitTick < 1500) return;
+        lastEmitTick = nowTick;
+        int pct = mt.totalBytes > 0 ? (int)((mt.currentBytes * 100ULL) / mt.totalBytes) : -1;
+        std::string phaseText = mt.phase.empty() ? "running" : mt.phase;
+        std::string evStatus = (mt.phase == "paused") ? "paused" : "running";
+        post_activity_event("backup", evStatus, phaseText, planName, volume, pct, mt.currentBytes, "",
+                            mt.avgBps, mt.winBps, mt.etaSec, mt.elapsedSec);
+      },
+      6 * 60 * 60 * 1000,
+      []() { return g_stopping.load() || g_backupCancelRequested.load(); });
+  clear_pause_events();
+  {
+    std::lock_guard<std::mutex> lock(g_stateMtx);
+    g_lastOutput = r.output + (r.error.empty() ? "" : ("\n" + r.error));
+  }
+  g_backupCancelRequested.store(false);
+  const bool cancelled = (r.exitCode == 130);
+  {
+    std::lock_guard<std::mutex> lock(g_schedulerMtx);
+    auto& rs = g_lastScheduleRun[planKey];
+    rs.lastRunUtc = now_iso_utc();
+    rs.lastResult = (r.exitCode == 0) ? "success" : (cancelled ? "cancelled" : "failure");
+    rs.lastExitCode = r.exitCode;
+    rs.lastError = trim_copy(r.error);
+  }
+  {
+    std::lock_guard<std::mutex> lock(g_activityMtx);
+    g_activity.status = (r.exitCode == 0) ? "success" : (cancelled ? "cancelled" : "failure");
+    g_activity.phase = (r.exitCode == 0) ? "completed" : (cancelled ? "cancelled" : "failed");
+    if (r.exitCode == 0) g_activity.progressPct = 100;
+  }
+  std::string st = (r.exitCode == 0) ? "success" : (cancelled ? "cancelled" : "failure");
+  std::string endPhase = (r.exitCode == 0) ? "completed" : (cancelled ? "cancelled" : "failed");
+  std::string errMsg = trim_copy(r.error);
+  int pct = (r.exitCode == 0) ? 100 : (mt.totalBytes > 0 ? (int)((mt.currentBytes * 100ULL) / mt.totalBytes) : -1);
+  post_activity_event("backup", st, endPhase, planName, volume, pct, mt.currentBytes,
+                      errMsg.empty() ? mt.lastError : errMsg, mt.avgBps, mt.winBps, mt.etaSec, mt.elapsedSec);
+  append_audit_log(std::string("scheduler plan finished plan=") + p.name +
+                   " exit=" + std::to_string(r.exitCode) + (cancelled ? " (cancelled)" : ""),
+                   r.exitCode == 0 ? BsafeStructuredLog::Level::Info : BsafeStructuredLog::Level::Error);
+
+  if (r.exitCode == 0) {
+    std::thread uploadThread([repo = p.repo]() {
+      auto ur = BsafeCore::RunBsafe({L"license-upload-emergency", L"--repo", repo}, 30000);
+      if (ur.exitCode == 0) {
+        append_audit_log("emergency token uploaded for repo=" + narrow_utf8(repo), BsafeStructuredLog::Level::Info);
+      }
+    });
+    uploadThread.detach();
+  }
+}
+
+static void run_scheduled_plan(const ScheduledPlan& p) {
+  std::thread t(run_scheduled_plan_worker, p);
+  t.detach();
+}
+
+static void run_plan_run_worker(std::wstring repo, std::string planName, std::string password) {
+  const std::string planNameCopy = planName;
+  const std::string volume;
+  {
+    std::lock_guard<std::mutex> lock(g_activityMtx);
+    g_activity = {};
+    g_activity.operation = "backup";
+    g_activity.status = "running";
+    g_activity.phase = "starting";
+    g_activity.planName = planNameCopy;
+    g_activity.source = "manual";
+  }
+  post_activity_event("backup", "running", "starting", planNameCopy, volume, 0, 0);
+  append_audit_log("manual plan_run repo=" + narrow_utf8(repo) + " plan=" + planNameCopy,
+                   BsafeStructuredLog::Level::Info);
+  g_backupCancelRequested.store(false);
+  std::string pauseToken = make_pause_token();
+  if (!create_pause_events(pauseToken)) pauseToken.clear();
+  MachineTelemetryState mt;
+  DWORD lastEmitTick = GetTickCount();
+  std::vector<std::wstring> args{
+      L"backup", L"--repo", repo, L"--plan", widen_utf8(planNameCopy), L"--telemetry"};
+  if (!pauseToken.empty()) {
+    args.push_back(L"--pause-token");
+    args.push_back(widen_utf8(pauseToken));
+  }
+  if (!password.empty()) {
+    args.push_back(L"--password");
+    args.push_back(L"literal:" + widen_utf8(password));
+  }
+  auto r = BsafeCore::RunBsafeStream(
+      args,
+      [&](const std::string& line) {
+        if (line.empty()) return;
+        auto parts = split_tabs(line);
+        if (parts.empty()) return;
+        const std::string tag = parts[0];
+        if (tag == "PROGRESS" && parts.size() >= 3) {
+          mt.currentBytes = parse_u64_or_zero(parts[1]);
+          mt.totalBytes = parse_u64_or_zero(parts[2]);
+        } else if (tag == "STATS2" && parts.size() >= 5) {
+          mt.avgBps = parse_u64_or_zero(parts[1]);
+          mt.winBps = parse_u64_or_zero(parts[2]);
+          mt.etaSec = parse_u64_or_zero(parts[3]);
+          mt.elapsedSec = parse_u64_or_zero(parts[4]);
+        } else if (tag == "PHASE" && parts.size() >= 2) {
+          mt.phase = parts[1];
+        } else if (tag == "ERROR" && parts.size() >= 2) {
+          mt.lastError = parts[1];
+        }
+        {
+          std::lock_guard<std::mutex> lock(g_activityMtx);
+          g_activity.bytesProcessed = mt.currentBytes;
+          g_activity.bytesTotal = mt.totalBytes;
+          g_activity.avgBps = mt.avgBps;
+          g_activity.winBps = mt.winBps;
+          g_activity.etaSec = mt.etaSec;
+          g_activity.elapsedSec = mt.elapsedSec;
+          g_activity.phase = mt.phase.empty() ? "running" : mt.phase;
+          g_activity.lastError = mt.lastError;
+          if (mt.phase == "paused") g_activity.status = "paused";
+          else if (mt.phase == "resumed") g_activity.status = "running";
+          bool isDataPhase = (mt.phase.find("backup_data") != std::string::npos || mt.phase == "seal" || mt.phase == "commit");
+          g_activity.progressPct = (isDataPhase && mt.totalBytes > 0) ? (int)((mt.currentBytes * 100ULL) / mt.totalBytes) : -1;
+        }
+        DWORD nowTick = GetTickCount();
+        if (nowTick - lastEmitTick < 1500) return;
+        lastEmitTick = nowTick;
+        int pct = mt.totalBytes > 0 ? (int)((mt.currentBytes * 100ULL) / mt.totalBytes) : -1;
+        std::string phaseText = mt.phase.empty() ? "running" : mt.phase;
+        std::string evStatus = (mt.phase == "paused") ? "paused" : "running";
+        post_activity_event("backup", evStatus, phaseText, planNameCopy, volume, pct, mt.currentBytes, "",
+                            mt.avgBps, mt.winBps, mt.etaSec, mt.elapsedSec);
+      },
+      6 * 60 * 60 * 1000,
+      []() { return g_stopping.load() || g_backupCancelRequested.load(); });
+  clear_pause_events();
+  {
+    std::lock_guard<std::mutex> lock(g_stateMtx);
+    g_lastOutput = r.output + (r.error.empty() ? "" : ("\n" + r.error));
+  }
+  g_backupCancelRequested.store(false);
+  const bool cancelled = (r.exitCode == 130);
+  std::string errMsg = trim_copy(r.error);
+  {
+    std::lock_guard<std::mutex> lock(g_activityMtx);
+    g_activity.status = (r.exitCode == 0) ? "success" : (cancelled ? "cancelled" : "failure");
+    g_activity.phase = (r.exitCode == 0) ? "completed" : (cancelled ? "cancelled" : "failed");
+    if (r.exitCode == 0) g_activity.progressPct = 100;
+    if (r.exitCode != 0 && !errMsg.empty()) g_activity.lastError = errMsg;
+    else if (r.exitCode != 0 && !mt.lastError.empty()) g_activity.lastError = mt.lastError;
+  }
+  const std::string planKey = schedule_plan_key(repo, planNameCopy);
+  {
+    std::lock_guard<std::mutex> lock(g_schedulerMtx);
+    auto& rs = g_lastScheduleRun[planKey];
+    rs.lastRunUtc = now_iso_utc();
+    rs.lastResult = (r.exitCode == 0) ? "success" : (cancelled ? "cancelled" : "failure");
+    rs.lastExitCode = r.exitCode;
+    rs.lastError = errMsg;
+  }
+  std::string st = (r.exitCode == 0) ? "success" : (cancelled ? "cancelled" : "failure");
+  std::string endPhase = (r.exitCode == 0) ? "completed" : (cancelled ? "cancelled" : "failed");
+  int pct = (r.exitCode == 0) ? 100 : (mt.totalBytes > 0 ? (int)((mt.currentBytes * 100ULL) / mt.totalBytes) : -1);
+  post_activity_event("backup", st, endPhase, planNameCopy, volume, pct, mt.currentBytes,
+                      errMsg.empty() ? mt.lastError : errMsg, mt.avgBps, mt.winBps, mt.etaSec, mt.elapsedSec);
+  append_audit_log(std::string("manual plan_run finished plan=") + planNameCopy + " exit=" + std::to_string(r.exitCode),
+                   r.exitCode == 0 ? BsafeStructuredLog::Level::Info : BsafeStructuredLog::Level::Error);
+}
+
+static uint32_t operation_timeout_ms(const std::string& op, uint32_t fallbackMs) {
+  const std::string l = lower_ascii_copy(op);
+  if (l == "backup" || l == "restore") return 6u * 60u * 60u * 1000u;
+  if (l == "verify" || l == "gc" || l == "repack") return 2u * 60u * 60u * 1000u;
+  if (l == "get-details" || l == "store-bitlocker") return 10u * 60u * 1000u;
+  return fallbackMs;
+}
+
+static bool is_cli_allowed(const std::vector<std::wstring>& args, std::string& reason) {
+  static const std::set<std::wstring> kAllow = {
+      L"backup", L"restore",
+      L"list", L"status", L"diag",
+      L"plan-add", L"plan-update", L"plan-delete", L"plan-list", L"plan-run",
+      L"get-details", L"put-details", L"store-bitlocker",
+      L"license-status", L"license-refresh", L"license-clear-cache", L"license-activate",
+      L"license-upload-emergency",
+      L"set-server", L"unset-server", L"gc", L"repack", L"verify", L"get", L"browse",
+      L"report-email-get", L"report-email-set", L"report-email-clear", L"report-email-test"};
+  if (args.empty()) {
+    reason = "empty command";
+    return false;
+  }
+  std::wstring cmd = args[0];
+  std::transform(cmd.begin(), cmd.end(), cmd.begin(), [](wchar_t c) { return (wchar_t)towlower(c); });
+  if (kAllow.find(cmd) == kAllow.end()) {
+    reason = "command not allowed in service mode";
+    return false;
+  }
+  for (const auto& a : args) {
+    if (a.size() > 4096) {
+      reason = "argument too long";
+      return false;
+    }
+  }
+  return true;
+}
+
+static std::string lower_ascii_copy(std::string s) {
+  std::transform(s.begin(), s.end(), s.begin(), [](unsigned char c) { return (char)std::tolower(c); });
+  return s;
+}
+
+static std::string redact_license_key_args(std::string args) {
+  auto mask_after_token = [&](const std::string& token) {
+    size_t pos = 0;
+    while ((pos = args.find(token, pos)) != std::string::npos) {
+      size_t start = pos + token.size();
+      while (start < args.size() && std::isspace((unsigned char)args[start])) ++start;
+      if (start >= args.size()) break;
+      size_t end = start;
+      bool quoted = (args[start] == '"' || args[start] == '\'');
+      char quote = quoted ? args[start] : '\0';
+      if (quoted) {
+        ++start;
+        end = start;
+        while (end < args.size() && args[end] != quote) ++end;
+      } else {
+        while (end < args.size() && !std::isspace((unsigned char)args[end])) ++end;
+      }
+      if (end > start) args.replace(start, end - start, "***REDACTED***");
+      pos = start + 12;
+    }
+  };
+  auto mask_after_equals = [&](const std::string& token) {
+    size_t pos = 0;
+    while ((pos = args.find(token, pos)) != std::string::npos) {
+      size_t start = pos + token.size();
+      if (start >= args.size()) break;
+      size_t end = start;
+      while (end < args.size() && !std::isspace((unsigned char)args[end])) ++end;
+      if (end > start) args.replace(start, end - start, "***REDACTED***");
+      pos = start + 12;
+    }
+  };
+  mask_after_token("--license-key");
+  mask_after_equals("--license-key=");
+  return args;
+}
+
+static std::wstring lower_wide_copy(std::wstring s) {
+  std::transform(s.begin(), s.end(), s.begin(), [](wchar_t c) { return (wchar_t)towlower(c); });
+  return s;
+}
+
+static std::wstring get_process_image_path(DWORD pid, std::string& reason) {
+  HANDLE hProc = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+  if (!hProc) {
+    reason = "OpenProcess failed";
+    return {};
+  }
+  wchar_t buf[2048] = {};
+  DWORD n = (DWORD)std::size(buf);
+  if (!QueryFullProcessImageNameW(hProc, 0, buf, &n) || n == 0) {
+    CloseHandle(hProc);
+    reason = "QueryFullProcessImageNameW failed";
+    return {};
+  }
+  CloseHandle(hProc);
+  return std::wstring(buf, buf + n);
+}
+
+static bool is_under_program_files(const std::wstring& imagePath) {
+  const std::wstring imageLower = lower_wide_copy(imagePath);
+  wchar_t pf[MAX_PATH] = {};
+  wchar_t pfx86[MAX_PATH] = {};
+  DWORD nPf = GetEnvironmentVariableW(L"ProgramFiles", pf, MAX_PATH);
+  DWORD nPf86 = GetEnvironmentVariableW(L"ProgramFiles(x86)", pfx86, MAX_PATH);
+  std::vector<std::wstring> roots;
+  if (nPf > 0) roots.push_back(pf);
+  if (nPf86 > 0) roots.push_back(pfx86);
+  for (auto root : roots) {
+    root = lower_wide_copy(root);
+    if (!root.empty() && root.back() != L'\\' && root.back() != L'/') root.push_back(L'\\');
+    if (!root.empty() && imageLower.rfind(root, 0) == 0) return true;
+  }
+  return false;
+}
+
+static bool requires_trusted_local_client(const std::string& verb) {
+  return !(verb == "status" || verb == "update_status" || verb == "update_plan" || verb == "manager_status");
+}
+
+static bool is_trusted_pipe_client(HANDLE pipe, const std::string& verb, std::string& reason) {
+  (void)verb;
+  std::string trustMode = get_registry_string(HKEY_LOCAL_MACHINE, L"SOFTWARE\\BSAFE\\Config", L"LocalIpcTrustMode", "");
+  if (trustMode.empty()) {
+    char buf[64] = {};
+    DWORD n = GetEnvironmentVariableA("BSAFE_LOCAL_IPC_TRUST_MODE", buf, (DWORD)sizeof(buf));
+    if (n > 0 && n < sizeof(buf)) trustMode.assign(buf, buf + n);
+  }
+  trustMode = lower_ascii_copy(trim_copy(trustMode));
+  if (trustMode.empty()) trustMode = "enforced";
+  if (trustMode == "off") return true;
+  if (trustMode != "enforced" && trustMode != "permissive") trustMode = "enforced";
+
+  DWORD pid = 0;
+  if (!GetNamedPipeClientProcessId(pipe, &pid) || pid == 0) {
+    reason = "could not resolve client process id";
+    return trustMode == "permissive";
+  }
+  std::string why;
+  std::wstring imagePath = get_process_image_path(pid, why);
+  if (imagePath.empty()) {
+    reason = why;
+    return trustMode == "permissive";
+  }
+
+  const std::wstring base = lower_wide_copy(fs::path(imagePath).filename().wstring());
+  const bool exeAllowlisted = (base == L"bsafe_gui.exe" || base == L"bsafe_gui_wpf.exe" || base == L"bsafe_service.exe");
+  if (!exeAllowlisted) {
+    reason = "client executable not allowlisted";
+    if (trustMode == "permissive") return true;
+    return false;
+  }
+  if (!is_under_program_files(imagePath)) {
+    reason = "client executable not under Program Files";
+    if (trustMode == "permissive") return true;
+    return false;
+  }
+  // Enforced mode trusts allowlisted binaries under Program Files without requiring elevation.
+  // This avoids UAC-only operation for routine local GUI workflows while keeping path/exe checks.
+  return true;
+}
+
+static std::wstring widen_utf8(const std::string& s) {
+  if (s.empty()) return {};
+  int n = MultiByteToWideChar(CP_UTF8, 0, s.data(), (int)s.size(), nullptr, 0);
+  std::wstring w(n, L'\0');
+  MultiByteToWideChar(CP_UTF8, 0, s.data(), (int)s.size(), &w[0], n);
+  return w;
+}
+
+static std::string narrow_utf8(const std::wstring& w) {
+  if (w.empty()) return {};
+  int n = WideCharToMultiByte(CP_UTF8, 0, w.data(), (int)w.size(), nullptr, 0, nullptr, nullptr);
+  std::string s(n, '\0');
+  WideCharToMultiByte(CP_UTF8, 0, w.data(), (int)w.size(), &s[0], n, nullptr, nullptr);
+  return s;
+}
+
+static void set_service_state(DWORD state, DWORD win32Exit = NO_ERROR, DWORD waitHint = 0) {
+  if (!g_statusHandle) return;
+  g_serviceStatus.dwServiceType = SERVICE_WIN32_OWN_PROCESS;
+  g_serviceStatus.dwCurrentState = state;
+  g_serviceStatus.dwControlsAccepted = (state == SERVICE_RUNNING) ? (SERVICE_ACCEPT_STOP | SERVICE_ACCEPT_SHUTDOWN) : 0;
+  g_serviceStatus.dwWin32ExitCode = win32Exit;
+  g_serviceStatus.dwWaitHint = waitHint;
+  g_serviceStatus.dwCheckPoint = (state == SERVICE_START_PENDING || state == SERVICE_STOP_PENDING) ? 1 : 0;
+  SetServiceStatus(g_statusHandle, &g_serviceStatus);
+}
+
+static BsafeIpc::Message make_result(bool ok, const std::string& msg, const std::string& out = "", int exitCode = 0,
+                                     const std::string& errorCode = "") {
+  BsafeIpc::Message resp;
+  resp.verb = "response";
+  resp.fields["ok"] = ok ? "1" : "0";
+  resp.fields["message"] = msg;
+  resp.fields["output"] = out;
+  resp.fields["exitCode"] = std::to_string(exitCode);
+  resp.fields["errorCode"] = errorCode.empty() ? (ok ? "ok" : "error.internal") : errorCode;
+  return resp;
+}
+
+static BsafeIpc::Message handle_request(const BsafeIpc::Message& req) {
+  try {
+  const std::string requestId = BsafeIpc::get(req, "requestId", random_hex(8));
+  set_update_correlation(requestId);
+  if (req.verb == "status") {
+    std::lock_guard<std::mutex> lock(g_stateMtx);
+    BsafeIpc::Message resp = make_result(true, "service running", g_lastOutput, 0);
+    resp.fields["service"] = "running";
+    resp.fields["updateStatus"] = get_update_status();
+    resp.fields["correlationId"] = get_update_correlation();
+    return resp;
+  }
+  if (req.verb == "activity_status") {
+    std::lock_guard<std::mutex> lock(g_activityMtx);
+    auto resp = make_result(true, "ok");
+    resp.fields["operation"] = g_activity.operation;
+    resp.fields["activityState"] = g_activity.status;
+    resp.fields["phase"] = g_activity.phase;
+    resp.fields["planName"] = g_activity.planName;
+    resp.fields["source"] = g_activity.source;
+    resp.fields["progressPct"] = std::to_string(g_activity.progressPct);
+    resp.fields["bytesProcessed"] = std::to_string(g_activity.bytesProcessed);
+    resp.fields["bytesTotal"] = std::to_string(g_activity.bytesTotal);
+    resp.fields["avgBps"] = std::to_string(g_activity.avgBps);
+    resp.fields["winBps"] = std::to_string(g_activity.winBps);
+    resp.fields["etaSec"] = std::to_string(g_activity.etaSec);
+    resp.fields["elapsedSec"] = std::to_string(g_activity.elapsedSec);
+    resp.fields["lastError"] = g_activity.lastError;
+    return resp;
+  }
+  if (req.verb == "run_cli") {
+    std::string args = BsafeIpc::get(req, "args");
+    if (args.empty()) return make_result(false, "args is required");
+    std::vector<std::wstring> wargs;
+    std::wstring all = widen_utf8(args);
+    std::wstring token;
+    bool inQuote = false;
+    for (size_t ci = 0; ci < all.size(); ++ci) {
+      wchar_t ch = all[ci];
+      if (inQuote && ch == L'\\' && ci + 1 < all.size() && (all[ci + 1] == L'"' || all[ci + 1] == L'\\')) {
+        token.push_back(all[++ci]);
+      } else if (ch == L'"') {
+        inQuote = !inQuote;
+      } else if ((ch == L' ' || ch == L'\t') && !inQuote) {
+        if (!token.empty()) { wargs.push_back(token); token.clear(); }
+      } else {
+        token.push_back(ch);
+      }
+    }
+    if (!token.empty()) wargs.push_back(token);
+    std::string deny;
+    if (!is_cli_allowed(wargs, deny)) {
+      append_audit_log("run_cli denied requestId=" + requestId + " reason=" + deny, BsafeStructuredLog::Level::Warn);
+      return make_result(false, "run_cli blocked by policy: " + deny, "", 403, "error.policy.blocked");
+    }
+    append_audit_log("run_cli allowed requestId=" + requestId + " args=" + redact_license_key_args(args));
+
+    std::string op;
+    if (!wargs.empty()) op = lower_ascii_copy(narrow_utf8(wargs[0]));
+    std::string planName = BsafeIpc::get(req, "planName", "default");
+    std::string volume = narrow_utf8(get_arg_value(wargs, L"--volume"));
+    const bool trackActivity = (op == "backup" || op == "restore" || op == "verify" || op == "gc" || op == "repack");
+    MachineTelemetryState mt;
+    DWORD lastEmitTick = GetTickCount();
+
+    if (trackActivity) {
+      // Force telemetry output so we can parse progress/stats lines.
+      bool hasMachine = false;
+      for (const auto& a : wargs) {
+        if (lower_wide_copy(a) == L"--telemetry" || lower_wide_copy(a) == L"-t") { hasMachine = true; break; }
+      }
+      if (!hasMachine) wargs.push_back(L"--telemetry");
+    }
+
+    if (trackActivity) {
+      {
+        std::lock_guard<std::mutex> lock(g_activityMtx);
+        g_activity = {};
+        g_activity.operation = op;
+        g_activity.status = "running";
+        g_activity.phase = "starting";
+        g_activity.planName = planName;
+        g_activity.source = "run_cli";
+      }
+      post_activity_event(op, "running", "starting", planName, volume, 0, 0);
+    }
+    const uint32_t timeoutMs = operation_timeout_ms(op, 20u * 60u * 1000u);
+    auto r = BsafeCore::RunBsafeStream(
+        wargs,
+        [&](const std::string& line) {
+          if (!trackActivity || line.empty()) return;
+          auto parts = split_tabs(line);
+          if (parts.empty()) return;
+          const std::string tag = parts[0];
+          if (tag == "PROGRESS" && parts.size() >= 3) {
+            mt.currentBytes = parse_u64_or_zero(parts[1]);
+            mt.totalBytes = parse_u64_or_zero(parts[2]);
+          } else if (tag == "STATS2" && parts.size() >= 5) {
+            mt.avgBps = parse_u64_or_zero(parts[1]);
+            mt.winBps = parse_u64_or_zero(parts[2]);
+            mt.etaSec = parse_u64_or_zero(parts[3]);
+            mt.elapsedSec = parse_u64_or_zero(parts[4]);
+          } else if (tag == "PHASE" && parts.size() >= 2) {
+            mt.phase = parts[1];
+          } else if (tag == "ERROR" && parts.size() >= 2) {
+            mt.lastError = parts[1];
+          }
+          {
+            std::lock_guard<std::mutex> lock(g_activityMtx);
+            g_activity.bytesProcessed = mt.currentBytes;
+            g_activity.bytesTotal = mt.totalBytes;
+            g_activity.avgBps = mt.avgBps;
+            g_activity.winBps = mt.winBps;
+            g_activity.etaSec = mt.etaSec;
+            g_activity.elapsedSec = mt.elapsedSec;
+            g_activity.phase = mt.phase.empty() ? "running" : mt.phase;
+            g_activity.lastError = mt.lastError;
+            bool isDataPhase = (mt.phase.find("backup_data") != std::string::npos || mt.phase == "seal" || mt.phase == "commit");
+          g_activity.progressPct = (isDataPhase && mt.totalBytes > 0) ? (int)((mt.currentBytes * 100ULL) / mt.totalBytes) : -1;
+          }
+
+          DWORD nowTick = GetTickCount();
+          if (nowTick - lastEmitTick < 1500) return;
+          lastEmitTick = nowTick;
+          int pct = -1;
+          if (mt.totalBytes > 0) pct = (int)((mt.currentBytes * 100ULL) / mt.totalBytes);
+          std::string phaseText = mt.phase.empty() ? "running" : mt.phase;
+          if (mt.winBps > 0 || mt.etaSec > 0) {
+            phaseText += " avg=" + std::to_string(mt.avgBps) + "B/s win=" + std::to_string(mt.winBps) + "B/s eta=" + std::to_string(mt.etaSec) + "s";
+          }
+          post_activity_event(op, "running", phaseText, planName, volume, pct, mt.currentBytes, "",
+                              mt.avgBps, mt.winBps, mt.etaSec, mt.elapsedSec);
+        },
+        timeoutMs,
+        []() { return g_stopping.load(); });
+    std::string capturedOutput;
+    {
+      std::lock_guard<std::mutex> lock(g_stateMtx);
+      g_lastOutput = r.output + (r.error.empty() ? "" : ("\n" + r.error));
+      capturedOutput = g_lastOutput;
+    }
+    if (trackActivity) {
+      std::lock_guard<std::mutex> lock(g_activityMtx);
+      g_activity.status = r.exitCode == 0 ? "success" : "failure";
+      g_activity.phase = r.exitCode == 0 ? "completed" : "failed";
+      if (r.exitCode == 0) g_activity.progressPct = 100;
+    }
+    if (trackActivity) {
+      std::string st = "failure";
+      if (r.exitCode == 0) st = "success";
+      else if (r.timedOut || r.exitCode == 124 || r.exitCode == 1223 || r.exitCode == 130) st = "cancelled";
+      int pct = (st == "success") ? 100 : (mt.totalBytes > 0 ? (int)((mt.currentBytes * 100ULL) / mt.totalBytes) : -1);
+      std::string endPhase = st == "success" ? "completed" : "failed";
+      if (!mt.phase.empty() && st != "success") endPhase = mt.phase;
+      post_activity_event(op, st, endPhase, planName, volume, pct, mt.currentBytes, mt.lastError.empty() ? r.error : mt.lastError);
+    }
+    append_audit_log(
+        "run_cli completed requestId=" + requestId +
+        " op=" + (op.empty() ? "unknown" : op) +
+        " exit=" + std::to_string(r.exitCode) +
+        " timeout=" + std::string(r.timedOut ? "1" : "0") +
+        " stderr=" + redact_license_key_args(trim_copy(r.error)),
+        (r.exitCode == 0) ? BsafeStructuredLog::Level::Info : BsafeStructuredLog::Level::Error);
+    return make_result(r.exitCode == 0, r.exitCode == 0 ? "ok" : "command failed", capturedOutput, r.exitCode);
+  }
+  if (req.verb == "update_check") {
+    std::string server = BsafeIpc::get(req, "server");
+    if (server.empty()) server = get_registry_string(HKEY_LOCAL_MACHINE, L"SOFTWARE\\BSAFE\\Config", L"ManagerServerUrl", "");
+    if (server.empty()) return make_result(false, "No update server configured.");
+    if (!server.empty() && server.back() == '/') server.pop_back();
+    server = ensure_manager_https(server);
+    std::string licenseKey = BsafeIpc::get(req, "licenseKey");
+    std::string machineId = BsafeIpc::get(req, "machineId", get_machine_id());
+    std::string currentVersion = BsafeIpc::get(req, "currentVersion", "0.0.0.1");
+    std::string channel = BsafeIpc::get(req, "channel", "stable");
+    std::string managed = BsafeIpc::get(req, "managed", "0");
+    std::ostringstream b;
+    b << "{\"licenseKey\":\"" << json_escape(licenseKey) << "\",\"machineId\":\"" << json_escape(machineId)
+      << "\",\"currentVersion\":\"" << json_escape(currentVersion) << "\",\"channel\":\"" << json_escape(channel)
+      << "\",\"managed\":" << (managed == "1" ? "true" : "false")
+      << ",\"apiVersion\":\"" << json_escape(kUpdateApiVersion) << "\"}";
+    std::string resp, err;
+    set_update_status("checking");
+    std::string apiKey = get_registry_string(HKEY_LOCAL_MACHINE, L"SOFTWARE\\BSAFE\\Config", L"ManagerApiKey", "");
+    std::string updateCheckHeaders;
+    if (!apiKey.empty()) updateCheckHeaders = "x-api-key: " + apiKey + "\r\n";
+    if (!post_json(server + "/api/updates/check", b.str(), resp, err, updateCheckHeaders)) {
+      set_update_status("check_failed");
+      return make_result(false, "update check failed: " + err, resp, 2, "error.update.check_failed");
+    }
+    const std::string status = json_field(resp, "status");
+    if (!status.empty() && status != "ok") {
+      const std::string bodyErrorCode = json_field(resp, "errorCode");
+      const std::string bodyMessage = json_field(resp, "message");
+      set_update_status("check_failed");
+      return make_result(false,
+                         bodyMessage.empty() ? "update check rejected by server" : bodyMessage,
+                         resp,
+                         2,
+                         bodyErrorCode.empty() ? "error.update.check_rejected" : bodyErrorCode);
+    }
+    const std::string apiVersion = json_field(resp, "apiVersion");
+    const std::string contract = json_field(resp, "contract");
+    if (apiVersion != kUpdateApiVersion || contract != kUpdateCheckContract) {
+      set_update_status("check_failed");
+      return make_result(false, "update check protocol mismatch", resp, 2, "error.update.protocol_mismatch");
+    }
+    UpdateState st;
+    read_update_state(st);
+    st.pendingVersion = json_field(resp, "version");
+    st.pendingChannel = channel;
+    st.pendingUrl = json_field(resp, "downloadUrl");
+    st.pendingSha256 = json_field(resp, "sha256");
+    st.pendingNotes = json_field(resp, "notes");
+    st.lastPolicyMode = json_field(resp, "mode");
+    st.lastScheduleUtc = json_field(resp, "scheduleUtc");
+    write_update_state(st);
+    set_update_status((json_field(resp, "updateAvailable") == "true" || json_field(resp, "updateAvailable") == "1")
+                         ? "update_available"
+                         : "up_to_date");
+    BsafeIpc::Message out = make_result(true, "update check complete", resp, 0);
+    out.fields["correlationId"] = requestId;
+    return out;
+  }
+  if (req.verb == "update_apply") {
+    std::string server = BsafeIpc::get(req, "server");
+    if (server.empty()) server = get_registry_string(HKEY_LOCAL_MACHINE, L"SOFTWARE\\BSAFE\\Config", L"ManagerServerUrl", "");
+    if (!server.empty() && server.back() == '/') server.pop_back();
+    server = ensure_manager_https(server);
+    UpdateState st;
+    read_update_state(st);
+    if (st.pendingUrl.empty() || st.pendingVersion.empty()) {
+      return make_result(false, "No pending update. Run update_check first.", "", 2, "error.update.no_pending");
+    }
+    fs::path msi = updater_dir() / widen_utf8("BSAFE_Installer_" + st.pendingVersion + ".msi");
+    std::string err;
+    set_update_status("downloading");
+    std::string downloadApiKey;
+    if (!server.empty() && server.back() == '/') server.pop_back();
+    bool downloadFromManager = false;
+    if (!server.empty() && st.pendingUrl.size() >= server.size()) {
+      std::string u = st.pendingUrl;
+      if (_stricmp(u.substr(0, server.size()).c_str(), server.c_str()) == 0 &&
+          (u.size() == server.size() || u[server.size()] == '/' || u[server.size()] == '?')) {
+        downloadApiKey = get_registry_string(HKEY_LOCAL_MACHINE, L"SOFTWARE\\BSAFE\\Config", L"ManagerApiKey", "");
+        downloadFromManager = true;
+      }
+    }
+    bool downloaded = false;
+    if (downloadFromManager) {
+      // Use WinHTTP so we apply the same cert skip as for other Manager communication.
+      downloaded = download_to_file_winhttp(st.pendingUrl, msi, err, downloadApiKey, get_manager_skip_cert_verify());
+    } else {
+      downloaded = download_file(st.pendingUrl, msi, err, downloadApiKey);
+    }
+    if (!downloaded) {
+      st.lastError = err;
+      write_update_state(st);
+      set_update_status("download_failed");
+      return make_result(false, "download failed: " + err, "", 2, "error.update.download_failed");
+    }
+    if (!st.pendingSha256.empty()) {
+      std::string h;
+      if (!sha256_file_hex(msi, h, err)) {
+        st.lastError = err;
+        write_update_state(st);
+        set_update_status("verify_failed");
+        return make_result(false, "hash failed: " + err, "", 2, "error.update.hash_failed");
+      }
+      std::string want = st.pendingSha256;
+      std::transform(h.begin(), h.end(), h.begin(), ::tolower);
+      std::transform(want.begin(), want.end(), want.begin(), ::tolower);
+      if (h != want) {
+        st.lastError = "sha256 mismatch";
+        write_update_state(st);
+        set_update_status("verify_failed");
+        return make_result(false, "sha256 mismatch", "", 2, "error.update.sha256_mismatch");
+      }
+    }
+    if (!st.lastGoodPackage.empty()) st.rollbackPackage = st.lastGoodPackage;
+    st.lastFromVersion = get_registry_string(HKEY_LOCAL_MACHINE, L"SOFTWARE\\BSAFE\\Config", L"InstalledVersion", "0.0.0.1");
+    write_update_state(st);
+
+    set_update_status("installing");
+    std::string out;
+    int rc = run_process(L"msiexec.exe", L"/i \"" + msi.wstring() + L"\" /qn /norestart", 20 * 60 * 1000, &out);
+    if (rc != 0) {
+      st.lastError = "msiexec failed: " + std::to_string(rc);
+      write_update_state(st);
+      set_update_status("install_failed");
+      return make_result(false, "install failed", out, rc, "error.update.install_failed");
+    }
+    // Health check: service should be running and pipe should respond.
+    set_update_status("health_check");
+    bool healthy = false;
+    for (int i = 0; i < 30; ++i) {
+      HANDLE h = CreateFileW(kPipeName, GENERIC_READ | GENERIC_WRITE, 0, nullptr, OPEN_EXISTING, 0, nullptr);
+      if (h != INVALID_HANDLE_VALUE) {
+        std::string reqTxt = "verb=status\n\n";
+        DWORD w = 0;
+        WriteFile(h, reqTxt.data(), (DWORD)reqTxt.size(), &w, nullptr);
+        char b[1024];
+        DWORD r = 0;
+        std::string in;
+        while (ReadFile(h, b, sizeof(b), &r, nullptr) && r > 0) {
+          in.append(b, b + r);
+          if (in.find("\n\n") != std::string::npos) break;
+        }
+        CloseHandle(h);
+        if (in.find("ok=1") != std::string::npos) { healthy = true; break; }
+      }
+      Sleep(1000);
+    }
+    if (!healthy) {
+      set_update_status("health_failed");
+      st.lastError = "post-install health check failed";
+      write_update_state(st);
+      return make_result(false, "health check failed, run update_rollback", "", 2, "error.update.health_failed");
+    }
+    const std::string appliedVersion = st.pendingVersion;
+    st.lastGoodPackage = narrow_utf8(msi.wstring());
+    st.pendingVersion.clear();
+    st.pendingChannel.clear();
+    st.pendingUrl.clear();
+    st.pendingSha256.clear();
+    st.pendingNotes.clear();
+    st.lastError.clear();
+    set_registry_string(HKEY_LOCAL_MACHINE, L"SOFTWARE\\BSAFE\\Config", L"InstalledVersion", appliedVersion.empty() ? st.lastFromVersion : appliedVersion);
+    write_update_state(st);
+    set_update_status("applied");
+    if (!server.empty() && !BsafeIpc::get(req, "licenseKey").empty()) {
+      std::ostringstream b;
+      b << "{\"licenseKey\":\"" << json_escape(BsafeIpc::get(req, "licenseKey")) << "\",\"machineId\":\"" << json_escape(BsafeIpc::get(req, "machineId", get_machine_id()))
+        << "\",\"eventType\":\"install_ok\",\"status\":\"ok\",\"fromVersion\":\"" << json_escape(st.lastFromVersion)
+        << "\",\"toVersion\":\"" << json_escape(appliedVersion.empty() ? st.lastFromVersion : appliedVersion)
+        << "\",\"correlationId\":\"" << json_escape(requestId)
+        << "\",\"apiVersion\":\"" << json_escape(kUpdateApiVersion) << "\"}";
+      std::string rep, e2;
+      (void)post_json(server + "/api/updates/report", b.str(), rep, e2);
+    }
+    return make_result(true, "update applied", out, 0);
+  }
+  if (req.verb == "update_rollback") {
+    UpdateState st;
+    read_update_state(st);
+    if (st.rollbackPackage.empty()) return make_result(false, "No rollback package available.", "", 2, "error.update.no_rollback_package");
+    std::string out;
+    set_update_status("rolling_back");
+    int rc = run_process(L"msiexec.exe", L"/i \"" + widen_utf8(st.rollbackPackage) + L"\" /qn /norestart", 20 * 60 * 1000, &out);
+    if (rc != 0) {
+      set_update_status("rollback_failed");
+      st.lastError = "rollback msiexec failed: " + std::to_string(rc);
+      write_update_state(st);
+      return make_result(false, "rollback failed", out, rc, "error.update.rollback_failed");
+    }
+    set_update_status("rolled_back");
+    st.lastError.clear();
+    write_update_state(st);
+    return make_result(true, "rollback complete", out, 0);
+  }
+  if (req.verb == "update_status") {
+    UpdateState st;
+    read_update_state(st);
+    BsafeIpc::Message out = make_result(true, "ok", "", 0);
+    out.fields["status"] = get_update_status();
+    out.fields["pendingVersion"] = st.pendingVersion;
+    out.fields["pendingChannel"] = st.pendingChannel;
+    out.fields["pendingUrl"] = st.pendingUrl;
+    out.fields["lastError"] = st.lastError;
+    out.fields["lastPolicyMode"] = st.lastPolicyMode;
+    out.fields["lastScheduleUtc"] = st.lastScheduleUtc;
+    out.fields["correlationId"] = requestId;
+    return out;
+  }
+  if (req.verb == "update_plan") {
+    UpdateState st;
+    read_update_state(st);
+    BsafeIpc::Message out = make_result(true, "ok");
+    out.fields["mode"] = st.lastPolicyMode.empty() ? "standalone" : st.lastPolicyMode;
+    out.fields["scheduleUtc"] = st.lastScheduleUtc;
+    out.fields["allowUserTrigger"] = "1";
+    return out;
+  }
+  if (req.verb == "manager_status") {
+    std::string url = get_registry_string(HKEY_LOCAL_MACHINE, L"SOFTWARE\\BSAFE\\Config", L"ManagerServerUrl", "");
+    BsafeIpc::Message resp = make_result(true, "ok");
+    resp.fields["hasManager"] = url.empty() ? "0" : "1";
+    resp.fields["managerUrl"] = url;
+    return resp;
+  }
+  if (req.verb == "set_server") {
+    auto r = BsafeCore::SetServer(widen_utf8(BsafeIpc::get(req, "url")), widen_utf8(BsafeIpc::get(req, "apiKey")),
+                                  BsafeIpc::get(req, "dontVerify") == "1");
+    return make_result(r.exitCode == 0, r.exitCode == 0 ? "server configured" : "set-server failed",
+                       r.output + (r.error.empty() ? "" : ("\n" + r.error)), r.exitCode);
+  }
+  if (req.verb == "report_email_get") {
+    const wchar_t* rootPath = L"SOFTWARE\\BSAFE\\Config";
+    BsafeIpc::Message resp = make_result(true, "ok");
+    resp.fields["to"] = get_registry_string(HKEY_LOCAL_MACHINE, rootPath, L"ReportEmailTo", "");
+    resp.fields["smtpHost"] = get_registry_string(HKEY_LOCAL_MACHINE, rootPath, L"ReportSmtpHost", "");
+    resp.fields["smtpPort"] = get_registry_string(HKEY_LOCAL_MACHINE, rootPath, L"ReportSmtpPort", "587");
+    resp.fields["useTls"] = get_registry_string(HKEY_LOCAL_MACHINE, rootPath, L"ReportSmtpUseTls", "1");
+    resp.fields["smtpUser"] = get_registry_string(HKEY_LOCAL_MACHINE, rootPath, L"ReportSmtpUser", "");
+    resp.fields["smtpPassword"] = get_registry_string(HKEY_LOCAL_MACHINE, rootPath, L"ReportSmtpPassword", "");
+    resp.fields["from"] = get_registry_string(HKEY_LOCAL_MACHINE, rootPath, L"ReportEmailFrom", "");
+    return resp;
+  }
+  if (req.verb == "report_email_set") {
+    const wchar_t* rootPath = L"SOFTWARE\\BSAFE\\Config";
+    bool ok = true;
+    std::string v = BsafeIpc::get(req, "to"); ok = ok && set_registry_string(HKEY_LOCAL_MACHINE, rootPath, L"ReportEmailTo", v);
+    v = BsafeIpc::get(req, "smtpHost"); ok = ok && set_registry_string(HKEY_LOCAL_MACHINE, rootPath, L"ReportSmtpHost", v);
+    v = BsafeIpc::get(req, "smtpPort"); if (v.empty()) v = "587"; ok = ok && set_registry_string(HKEY_LOCAL_MACHINE, rootPath, L"ReportSmtpPort", v);
+    v = BsafeIpc::get(req, "useTls"); if (v.empty()) v = "1"; ok = ok && set_registry_string(HKEY_LOCAL_MACHINE, rootPath, L"ReportSmtpUseTls", v);
+    v = BsafeIpc::get(req, "smtpUser"); ok = ok && set_registry_string(HKEY_LOCAL_MACHINE, rootPath, L"ReportSmtpUser", v);
+    v = BsafeIpc::get(req, "smtpPassword"); ok = ok && set_registry_string(HKEY_LOCAL_MACHINE, rootPath, L"ReportSmtpPassword", v);
+    v = BsafeIpc::get(req, "from"); ok = ok && set_registry_string(HKEY_LOCAL_MACHINE, rootPath, L"ReportEmailFrom", v);
+    return make_result(ok, ok ? "report email settings saved" : "failed to write registry");
+  }
+  if (req.verb == "report_email_clear") {
+    const wchar_t* rootPath = L"SOFTWARE\\BSAFE\\Config";
+    HKEY h = nullptr;
+    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, rootPath, 0, KEY_SET_VALUE, &h) == ERROR_SUCCESS) {
+      RegDeleteValueW(h, L"ReportEmailTo"); RegDeleteValueW(h, L"ReportEmailFrom");
+      RegDeleteValueW(h, L"ReportSmtpHost"); RegDeleteValueW(h, L"ReportSmtpPort");
+      RegDeleteValueW(h, L"ReportSmtpUseTls"); RegDeleteValueW(h, L"ReportSmtpUser"); RegDeleteValueW(h, L"ReportSmtpPassword");
+      RegCloseKey(h);
+    }
+    return make_result(true, "report email settings cleared");
+  }
+  if (req.verb == "report_email_test") {
+    std::string to = get_registry_string(HKEY_LOCAL_MACHINE, L"SOFTWARE\\BSAFE\\Config", L"ReportEmailTo", "");
+    std::string host = get_registry_string(HKEY_LOCAL_MACHINE, L"SOFTWARE\\BSAFE\\Config", L"ReportSmtpHost", "");
+    if (to.empty() || host.empty()) return make_result(false, "Configure email To and SMTP host first.");
+    std::string port = get_registry_string(HKEY_LOCAL_MACHINE, L"SOFTWARE\\BSAFE\\Config", L"ReportSmtpPort", "587");
+    std::string useTls = get_registry_string(HKEY_LOCAL_MACHINE, L"SOFTWARE\\BSAFE\\Config", L"ReportSmtpUseTls", "1");
+    std::string from = get_registry_string(HKEY_LOCAL_MACHINE, L"SOFTWARE\\BSAFE\\Config", L"ReportEmailFrom", "");
+    if (from.empty()) from = "bsafe@localhost";
+    std::string smtpUser = get_registry_string(HKEY_LOCAL_MACHINE, L"SOFTWARE\\BSAFE\\Config", L"ReportSmtpUser", "");
+    std::string smtpPassword = get_registry_string(HKEY_LOCAL_MACHINE, L"SOFTWARE\\BSAFE\\Config", L"ReportSmtpPassword", "");
+    std::string body = "This is a test email from BSAFE report notification.";
+    std::string subj = "BSAFE Report Test";
+    auto quote_escape = [](const std::string& s) {
+      std::string out;
+      for (char c : s) { if (c == '"') out += "\\\""; else out += c; }
+      return widen_utf8(out);
+    };
+    wchar_t tmpDir[MAX_PATH] = {};
+    if (GetTempPathW(MAX_PATH, tmpDir) == 0) return make_result(false, "Could not get temp path");
+    wchar_t tmpPath[MAX_PATH] = {};
+    if (GetTempFileNameW(tmpDir, L"BSA", 0, tmpPath) == 0) return make_result(false, "Could not create temp file");
+    std::string msg = "From: " + from + "\r\nTo: " + to + "\r\nSubject: " + subj + "\r\n\r\n" + body + "\r\n";
+    HANDLE hFile = CreateFileW(tmpPath, GENERIC_WRITE, FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (hFile == INVALID_HANDLE_VALUE) { DeleteFileW(tmpPath); return make_result(false, "Could not write temp file"); }
+    DWORD written = 0;
+    BOOL wr = WriteFile(hFile, msg.data(), (DWORD)msg.size(), &written, nullptr);
+    CloseHandle(hFile);
+    if (!wr || written != msg.size()) { DeleteFileW(tmpPath); return make_result(false, "Could not write temp file"); }
+    std::wstring url;
+    bool tls = (useTls == "1" || useTls == "true");
+    if (tls && port == "465") url = L"smtps://" + widen_utf8(host) + L":465";
+    else url = L"smtp://" + widen_utf8(host) + L":" + widen_utf8(port);
+    std::wstring cmd = L"curl.exe -s -S --url \"" + url + L"\" --mail-from \"" + quote_escape(from) + L"\" --mail-rcpt \"" + quote_escape(to) + L"\" -T \"" + std::wstring(tmpPath) + L"\"";
+    if (tls && port != "465") cmd += L" --ssl-reqd";
+    if (!smtpUser.empty() && !smtpPassword.empty()) cmd += L" --user \"" + quote_escape(smtpUser + ":" + smtpPassword) + L"\"";
+    std::vector<wchar_t> cmdBuf(cmd.size() + 1);
+    for (size_t i = 0; i < cmd.size(); ++i) cmdBuf[i] = cmd[i];
+    cmdBuf[cmd.size()] = L'\0';
+    DWORD exitCode = 1;
+    STARTUPINFOW si = {}; si.cb = sizeof(si);
+    PROCESS_INFORMATION pi = {};
+    if (CreateProcessW(nullptr, cmdBuf.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi)) {
+      WaitForSingleObject(pi.hProcess, 30000);
+      GetExitCodeProcess(pi.hProcess, &exitCode);
+      CloseHandle(pi.hProcess); CloseHandle(pi.hThread);
+    }
+    DeleteFileW(tmpPath);
+    return make_result(exitCode == 0, exitCode == 0 ? "test email sent" : "test email failed (check SMTP settings)");
+  }
+  if (req.verb == "license_activate") {
+    const std::wstring repo = widen_utf8(BsafeIpc::get(req, "repo"));
+    const std::string dv = BsafeIpc::get(req, "dontVerify");
+    const bool skipCert = (dv == "1" || dv == "true");
+    auto r = BsafeCore::LicenseActivate(
+        repo, widen_utf8(BsafeIpc::get(req, "server")),
+        widen_utf8(BsafeIpc::get(req, "licenseKey")), skipCert);
+    std::string out = r.output + (r.error.empty() ? "" : ("\n" + r.error));
+    std::string msg = (r.exitCode == 0) ? "license activated" : "license activation failed";
+    if (r.exitCode != 0 && !r.error.empty()) {
+      std::string first = trim_copy(r.error);
+      size_t nl = first.find('\n');
+      if (nl != std::string::npos) first = first.substr(0, nl);
+      if (first.size() <= 200) msg = first;
+    }
+    auto resp = make_result(r.exitCode == 0, msg, out, r.exitCode);
+    if (r.exitCode == 0) {
+      const auto pol = BsafeCore::GetLicensePolicy(repo);
+      resp.fields["license_plan"] = pol.planName;
+      resp.fields["license_plan_id"] = pol.planId;
+      resp.fields["license_activated"] = pol.activated ? "1" : "0";
+      resp.fields["can_remote_command"] = pol.canRemoteCommand ? "1" : "0";
+      resp.fields["can_bare_metal"] = pol.canBareMetal ? "1" : "0";
+      resp.fields["can_delta"] = pol.canDelta ? "1" : "0";
+      resp.fields["can_encryption"] = pol.canEncryption ? "1" : "0";
+      if (!pol.renewalDate.empty()) resp.fields["renewal_date"] = pol.renewalDate;
+    }
+    return resp;
+  }
+  if (req.verb == "license_refresh") {
+    const std::wstring repo = widen_utf8(BsafeIpc::get(req, "repo"));
+    const std::string dv = BsafeIpc::get(req, "dontVerify");
+    const bool skipCert = (dv == "1" || dv == "true");
+    auto r = BsafeCore::LicenseRefresh(
+        repo, widen_utf8(BsafeIpc::get(req, "server")),
+        skipCert);
+    std::string out = r.output + (r.error.empty() ? "" : ("\n" + r.error));
+    std::string msg = (r.exitCode == 0) ? "license refreshed" : "license refresh failed";
+    if (r.exitCode != 0 && !r.error.empty()) {
+      std::string first = trim_copy(r.error);
+      size_t nl = first.find('\n');
+      if (nl != std::string::npos) first = first.substr(0, nl);
+      if (first.size() <= 200) msg = first;
+    }
+    auto resp = make_result(r.exitCode == 0, msg, out, r.exitCode);
+    if (r.exitCode == 0) {
+      const auto pol = BsafeCore::GetLicensePolicy(repo);
+      resp.fields["license_plan"] = pol.planName;
+      resp.fields["license_plan_id"] = pol.planId;
+      resp.fields["license_activated"] = pol.activated ? "1" : "0";
+      resp.fields["can_remote_command"] = pol.canRemoteCommand ? "1" : "0";
+      resp.fields["can_bare_metal"] = pol.canBareMetal ? "1" : "0";
+      resp.fields["can_delta"] = pol.canDelta ? "1" : "0";
+      resp.fields["can_encryption"] = pol.canEncryption ? "1" : "0";
+      if (!pol.renewalDate.empty()) resp.fields["renewal_date"] = pol.renewalDate;
+    }
+    return resp;
+  }
+  if (req.verb == "license_status") {
+    const std::wstring repo = widen_utf8(BsafeIpc::get(req, "repo"));
+    auto r = BsafeCore::LicenseStatus(repo);
+    auto resp = make_result(r.exitCode == 0, r.exitCode == 0 ? "ok" : "license status failed",
+                            r.output + (r.error.empty() ? "" : ("\n" + r.error)), r.exitCode);
+    const auto pol = BsafeCore::GetLicensePolicy(repo);
+    resp.fields["license_plan"] = pol.planName;
+    resp.fields["license_plan_id"] = pol.planId;
+    resp.fields["license_activated"] = pol.activated ? "1" : "0";
+    resp.fields["can_remote_command"] = pol.canRemoteCommand ? "1" : "0";
+    resp.fields["can_bare_metal"] = pol.canBareMetal ? "1" : "0";
+    resp.fields["can_delta"] = pol.canDelta ? "1" : "0";
+    resp.fields["can_encryption"] = pol.canEncryption ? "1" : "0";
+    if (!pol.renewalDate.empty()) resp.fields["renewal_date"] = pol.renewalDate;
+    return resp;
+  }
+  if (req.verb == "license_clear") {
+    auto r = BsafeCore::LicenseClearCache();
+    return make_result(r.exitCode == 0, r.exitCode == 0 ? "cache cleared" : "clear cache failed",
+                       r.output + (r.error.empty() ? "" : ("\n" + r.error)), r.exitCode);
+  }
+  if (req.verb == "add_destination") {
+    std::wstring repo = widen_utf8(BsafeIpc::get(req, "repo"));
+    auto r = BsafeCore::AddDestination(widen_utf8(BsafeIpc::get(req, "name")), repo);
+    if (r.exitCode == 0 && !repo.empty()) remember_schedule_repo(repo);
+    return make_result(r.exitCode == 0, r.exitCode == 0 ? "destination added" : "add destination failed",
+                       r.output + (r.error.empty() ? "" : ("\n" + r.error)), r.exitCode);
+  }
+  if (req.verb == "list_destinations") {
+    auto r = BsafeCore::ListDestinations();
+    return make_result(r.exitCode == 0, r.exitCode == 0 ? "ok" : "list destinations failed",
+                       r.output + (r.error.empty() ? "" : ("\n" + r.error)), r.exitCode);
+  }
+  if (req.verb == "delete_destination") {
+    std::wstring name = widen_utf8(BsafeIpc::get(req, "name"));
+    if (name.empty()) return make_result(false, "name is required");
+    bool ok = BsafeCore::DeleteDestination(name);
+    return make_result(ok, ok ? "destination deleted" : "failed to delete destination");
+  }
+  if (req.verb == "set_destination_credentials") {
+    std::wstring name = widen_utf8(BsafeIpc::get(req, "name"));
+    std::wstring user = widen_utf8(BsafeIpc::get(req, "user"));
+    std::wstring password = widen_utf8(BsafeIpc::get(req, "password"));
+    if (name.empty()) return make_result(false, "name is required");
+    if (user.empty()) return make_result(false, "user is required (e.g. DOMAIN\\user or .\\user)");
+    bool ok = BsafeCore::SetDestinationCredentials(name, user, password);
+    return make_result(ok, ok ? "credentials saved" : "failed (destination must be UNC path)");
+  }
+  if (req.verb == "get_destination_credentials_user") {
+    std::wstring name = widen_utf8(BsafeIpc::get(req, "name"));
+    if (name.empty()) return make_result(false, "name is required");
+    std::string user;
+    bool ok = BsafeCore::GetDestinationCredentialsUser(name, user);
+    BsafeIpc::Message resp = make_result(true, "ok");
+    if (ok && !user.empty()) resp.fields["user"] = user;
+    return resp;
+  }
+  if (req.verb == "get_backup_path") {
+    std::string path = BsafeCore::GetBackupPath();
+    BsafeIpc::Message resp = make_result(true, path.empty() ? "no path stored" : "ok");
+    if (!path.empty()) resp.fields["path"] = path;
+    return resp;
+  }
+  if (req.verb == "set_backup_path") {
+    std::wstring repo = widen_utf8(BsafeIpc::get(req, "repo"));
+    if (repo.empty()) return make_result(false, "repo is required");
+    bool ok = BsafeCore::SetBackupPath(repo);
+    return make_result(ok, ok ? "backup path saved" : "failed to save backup path to registry");
+  }
+  if (req.verb == "set_backup_credentials") {
+    std::wstring user = widen_utf8(BsafeIpc::get(req, "user"));
+    std::wstring password = widen_utf8(BsafeIpc::get(req, "password"));
+    if (user.empty()) return make_result(false, "user is required (e.g. DOMAIN\\user or .\\user)");
+    bool ok = BsafeCore::SetBackupCredentials(user, password);
+    return make_result(ok, ok ? "credentials saved" : "failed to save credentials (path must be UNC and set first)");
+  }
+  if (req.verb == "get_backup_credentials_user") {
+    std::string user;
+    bool ok = BsafeCore::GetBackupCredentialsUser(user);
+    BsafeIpc::Message resp = make_result(true, "ok");
+    if (ok && !user.empty()) resp.fields["user"] = user;
+    return resp;
+  }
+  if (req.verb == "set_repo_encrypt_password") {
+    std::wstring repo = widen_utf8(BsafeIpc::get(req, "repo"));
+    std::wstring password = widen_utf8(BsafeIpc::get(req, "password"));
+    if (repo.empty()) return make_result(false, "repo is required");
+    bool ok = BsafeCore::SetRepoEncryptPassword(repo, password);
+    return make_result(ok, ok ? "encryption password stored in Credential Manager" : "failed to store");
+  }
+  if (req.verb == "has_repo_encrypt_password") {
+    std::wstring repo = widen_utf8(BsafeIpc::get(req, "repo"));
+    if (repo.empty()) return make_result(false, "repo is required");
+    bool has = BsafeCore::HasRepoEncryptPassword(repo);
+    BsafeIpc::Message resp = make_result(true, "ok");
+    resp.fields["has"] = has ? "1" : "0";
+    return resp;
+  }
+  if (req.verb == "delete_repo_encrypt_password") {
+    std::wstring repo = widen_utf8(BsafeIpc::get(req, "repo"));
+    if (repo.empty()) return make_result(false, "repo is required");
+    bool ok = BsafeCore::DeleteRepoEncryptPassword(repo);
+    return make_result(ok, ok ? "encryption password removed from Credential Manager" : "failed or not stored");
+  }
+  if (req.verb == "plan_add") {
+    int keepDays = atoi(BsafeIpc::get(req, "keepDays", "90").c_str());
+    std::wstring repo = widen_utf8(BsafeIpc::get(req, "repo"));
+    if (!repo.empty()) remember_schedule_repo(repo);
+    std::string encStr = BsafeIpc::get(req, "encrypt", "0");
+    bool encrypt = (encStr == "1" || encStr == "yes" || encStr == "true");
+    auto r = BsafeCore::PlanAdd(repo, widen_utf8(BsafeIpc::get(req, "name")),
+                                widen_utf8(BsafeIpc::get(req, "type", "incremental")), keepDays,
+                                widen_utf8(BsafeIpc::get(req, "volume")),
+                                widen_utf8(BsafeIpc::get(req, "scheduleMode", "none")),
+                                widen_utf8(BsafeIpc::get(req, "scheduleTimeUtc")), encrypt);
+    if (r.exitCode == 0) remember_schedule_repo(repo);
+    const std::string failMsg = r.error.empty() ? "plan add failed" : r.error;
+    return make_result(r.exitCode == 0, r.exitCode == 0 ? "plan added" : failMsg,
+                       r.output + (r.error.empty() ? "" : ("\n" + r.error)), r.exitCode);
+  }
+  if (req.verb == "plan_list") {
+    const std::wstring repo = widen_utf8(BsafeIpc::get(req, "repo"));
+    auto r = BsafeCore::PlanList(repo);
+    if (r.exitCode == 0 && !repo.empty()) remember_schedule_repo(repo);
+    return make_result(r.exitCode == 0, r.exitCode == 0 ? "ok" : "plan list failed",
+                       r.output + (r.error.empty() ? "" : ("\n" + r.error)), r.exitCode);
+  }
+  if (req.verb == "plan_update") {
+    const std::wstring repo = widen_utf8(BsafeIpc::get(req, "repo"));
+    const std::wstring name = widen_utf8(BsafeIpc::get(req, "name"));
+    if (!repo.empty()) remember_schedule_repo(repo);
+    std::vector<std::wstring> args = {L"plan-update", L"--repo", repo, L"--name", name};
+    const std::wstring type = widen_utf8(BsafeIpc::get(req, "type"));
+    const std::wstring volume = widen_utf8(BsafeIpc::get(req, "volume"));
+    const std::wstring keepDays = widen_utf8(BsafeIpc::get(req, "keepDays"));
+    const std::wstring scheduleMode = widen_utf8(BsafeIpc::get(req, "scheduleMode"));
+    const std::wstring scheduleTimeUtc = widen_utf8(BsafeIpc::get(req, "scheduleTimeUtc"));
+    std::string encStr = BsafeIpc::get(req, "encrypt", "");
+    if (encStr == "1" || encStr == "yes" || encStr == "true") args.push_back(L"--encrypt");
+    else if (encStr == "0" || encStr == "no" || encStr == "false") args.push_back(L"--no-encrypt");
+    if (!type.empty()) { args.push_back(L"--plan-type"); args.push_back(type); }
+    if (!volume.empty()) {
+      if (volume.size() > 5 && volume.compare(0, 5, L"disk:") == 0) {
+        std::wstring diskNum = volume.substr(5);
+        if (!diskNum.empty()) { args.push_back(L"--disk"); args.push_back(diskNum); }
+      } else {
+        args.push_back(L"--volume"); args.push_back(volume);
+      }
+    }
+    if (!keepDays.empty()) { args.push_back(L"--keep-days"); args.push_back(keepDays); }
+    if (!scheduleMode.empty()) { args.push_back(L"--schedule-mode"); args.push_back(scheduleMode); }
+    if (!scheduleTimeUtc.empty()) { args.push_back(L"--schedule-time"); args.push_back(scheduleTimeUtc); }
+    auto r = BsafeCore::RunBsafe(args);
+    if (r.exitCode == 0) remember_schedule_repo(repo);
+    return make_result(r.exitCode == 0, r.exitCode == 0 ? "plan updated" : "plan update failed",
+                       r.output + (r.error.empty() ? "" : ("\n" + r.error)), r.exitCode);
+  }
+  if (req.verb == "plan_delete") {
+    const std::wstring repo = widen_utf8(BsafeIpc::get(req, "repo"));
+    auto r = BsafeCore::RunBsafe({L"plan-delete", L"--repo", repo, L"--name", widen_utf8(BsafeIpc::get(req, "name"))});
+    return make_result(r.exitCode == 0, r.exitCode == 0 ? "plan deleted" : "plan delete failed",
+                       r.output + (r.error.empty() ? "" : ("\n" + r.error)), r.exitCode);
+  }
+  if (req.verb == "plan_run") {
+    std::wstring repo = widen_utf8(BsafeIpc::get(req, "repo"));
+    std::string name = BsafeIpc::get(req, "name");
+    if (name.empty()) name = "default";
+    std::string password = BsafeIpc::get(req, "password", "");
+    if (repo.empty()) return make_result(false, "repo is required", "", 2, "error.repo.required");
+    (void)BsafeCore::SetBackupPath(repo);
+    {
+      std::lock_guard<std::mutex> lock(g_activityMtx);
+      g_activity = {};
+      g_activity.operation = "backup";
+      g_activity.status = "running";
+      g_activity.phase = "starting";
+      g_activity.planName = name;
+      g_activity.source = "manual";
+    }
+    std::thread t(run_plan_run_worker, repo, name, password);
+    t.detach();
+    return make_result(true, "backup started", "Backup is running. Poll activity_status for progress.", 0);
+  }
+  if (req.verb == "backup_cancel") {
+    g_backupCancelRequested.store(true);
+    return make_result(true, "cancel requested", "Backup will stop soon. Poll activity_status for status.", 0);
+  }
+  if (req.verb == "backup_pause") {
+    std::lock_guard<std::mutex> lock(g_pauseMtx);
+    if (g_pausePauseRequested) {
+      SetEvent(g_pausePauseRequested);
+      return make_result(true, "pause requested", "Backup will pause. Poll activity_status for status.", 0);
+    }
+    return make_result(false, "no backup running", "No backup is running with pause support.", 1);
+  }
+  if (req.verb == "backup_resume") {
+    std::lock_guard<std::mutex> lock(g_pauseMtx);
+    if (g_pauseResumeRequested) {
+      SetEvent(g_pauseResumeRequested);
+      return make_result(true, "resume requested", "Backup will resume. Poll activity_status for status.", 0);
+    }
+    return make_result(false, "no backup running", "No backup is running with pause support.", 1);
+  }
+  if (req.verb == "scheduler_status") {
+    SYSTEMTIME nowLocal{};
+    GetLocalTime(&nowLocal);
+    std::set<std::wstring> repos;
+    {
+      std::lock_guard<std::mutex> lock(g_schedulerMtx);
+      repos.insert(g_knownScheduleRepos.begin(), g_knownScheduleRepos.end());
+    }
+    for (const auto& r : collect_destination_repos()) repos.insert(r);
+
+    std::vector<ScheduledPlan> plans;
+    for (const auto& repo : repos) {
+      if (repo.empty()) continue;
+      auto one = list_scheduled_plans_for_repo(repo);
+      plans.insert(plans.end(), one.begin(), one.end());
+    }
+    std::sort(plans.begin(), plans.end(), [](const ScheduledPlan& a, const ScheduledPlan& b) {
+      const std::wstring ar = a.repo;
+      const std::wstring br = b.repo;
+      if (ar != br) return ar < br;
+      return a.name < b.name;
+    });
+
+    std::ostringstream out;
+    for (const auto& p : plans) {
+      const std::string key = schedule_plan_key(p);
+      ScheduleRunState rs{};
+      {
+        std::lock_guard<std::mutex> lock(g_schedulerMtx);
+        auto it = g_lastScheduleRun.find(key);
+        if (it != g_lastScheduleRun.end()) rs = it->second;
+      }
+      std::string nextRun;
+      const bool hasNext = compute_next_run_utc(p.mode, p.timeSpec, nowLocal, nextRun);
+      out << "plan\t"
+          << "repo=" << narrow_utf8(p.repo)
+          << "\tname=" << p.name
+          << "\tmode=" << p.mode
+          << "\ttime=" << p.timeSpec
+          << "\tnext_run_local=" << (hasNext ? nextRun : "-")
+          << "\tlast_run_utc=" << (rs.lastRunUtc.empty() ? "-" : rs.lastRunUtc)
+          << "\tlast_result=" << (rs.lastResult.empty() ? "never" : rs.lastResult)
+          << "\tlast_exit_code=" << (rs.lastResult.empty() ? "-" : std::to_string(rs.lastExitCode))
+          << "\tlast_error=" << (rs.lastError.empty() ? "-" : rs.lastError)
+          << "\n";
+    }
+    return make_result(true, "ok", out.str(), 0);
+  }
+  if (req.verb == "browse_repo") {
+    fs::path p = fs::path(widen_utf8(BsafeIpc::get(req, "repo")));
+    std::string out;
+    std::error_code ec;
+    if (!fs::exists(p, ec) || ec) return make_result(false, "repo path not found", "", 2, "error.repo.not_found");
+    int count = 0;
+    for (auto it = fs::directory_iterator(p, ec); !ec && it != fs::directory_iterator() && count < 500; ++it, ++count) {
+      const auto name = it->path().filename().wstring();
+      out += (it->is_directory() ? "[D] " : "[F] ");
+      out += narrow_utf8(name);
+      out += "\n";
+    }
+    return make_result(true, "ok", out, 0);
+  }
+  if (req.verb == "shutdown_service") {
+    g_stopping.store(true);
+    return make_result(true, "service stopping");
+  }
+  return make_result(false, "unknown verb: " + req.verb, "", 404, "error.request.unknown_verb");
+  } catch (const std::exception& ex) {
+    return make_result(false, std::string("request exception: ") + ex.what(), "", 2, "error.request.exception");
+  } catch (...) {
+    return make_result(false, "request exception: unknown", "", 2, "error.request.exception_unknown");
+  }
+}
+
+static void handle_client(HANDLE pipe);
+
+// Wrapper that runs handle_client under SEH. Must not use C++ objects with destructors
+// so that __try/__except is allowed (no object unwinding).
+static DWORD handle_client_with_seh(HANDLE pipe) {
+  DWORD sehCode = 0;
+  __try {
+    handle_client(pipe);
+  } __except (EXCEPTION_EXECUTE_HANDLER) {
+    sehCode = GetExceptionCode();
+  }
+  return sehCode;
+}
+
+static void handle_client(HANDLE pipe) {
+  static constexpr size_t kMaxIpcRequestBytes = 1024 * 1024;
+  std::string in;
+  char buf[4096] = {};
+  DWORD readN = 0, avail = 0;
+  bool requestTooLarge = false;
+  const DWORD startTick = GetTickCount();
+  while (GetTickCount() - startTick < 5000) {
+    if (!PeekNamedPipe(pipe, nullptr, 0, nullptr, &avail, nullptr)) break;
+    if (avail == 0) {
+      Sleep(10);
+      continue;
+    }
+    const DWORD chunk = (DWORD)(avail > sizeof(buf) ? sizeof(buf) : avail);
+    if (in.size() + chunk > kMaxIpcRequestBytes) {
+      requestTooLarge = true;
+      break;
+    }
+    if (!ReadFile(pipe, buf, chunk, &readN, nullptr) || readN == 0) break;
+    in.append(buf, buf + readN);
+    if (in.size() > kMaxIpcRequestBytes) {
+      requestTooLarge = true;
+      break;
+    }
+    if (in.find("\n\n") != std::string::npos) break;
+  }
+
+  BsafeIpc::Message req;
+  BsafeIpc::Message resp;
+  if (requestTooLarge) {
+    resp = make_result(false, "request too large", "", 413, "error.request.too_large");
+  } else if (!BsafeIpc::parse(in, req)) resp = make_result(false, "invalid request", "", 400, "error.request.invalid_payload");
+  else if (requires_trusted_local_client(req.verb)) {
+    std::string trustReason;
+    if (!is_trusted_pipe_client(pipe, req.verb, trustReason)) {
+      append_audit_log("ipc denied verb=" + req.verb + " reason=" + trustReason, BsafeStructuredLog::Level::Warn);
+      resp = make_result(false,
+                         "untrusted local client for verb: " + req.verb,
+                         "",
+                         403,
+                         "error.auth.untrusted_client");
+    } else {
+      resp = handle_request(req);
+    }
+  } else {
+    resp = handle_request(req);
+  }
+
+  std::string out = BsafeIpc::serialize(resp);
+  DWORD written = 0;
+  if (!WriteFile(pipe, out.data(), (DWORD)out.size(), &written, nullptr) || written != out.size()) {
+    append_audit_log("pipe response write failed", BsafeStructuredLog::Level::Error);
+    return;
+  }
+  if (!FlushFileBuffers(pipe)) append_audit_log("pipe flush failed", BsafeStructuredLog::Level::Warn);
+}
+
+// SEH wrapper so __try lives in a function without C++ object unwinding (avoids C2712).
+static void handle_client_seh(HANDLE pipe) {
+  __try {
+    handle_client(pipe);
+  } __except (EXCEPTION_EXECUTE_HANDLER) {
+    tls_pipeSehCode = GetExceptionCode();
+  }
+}
+
+static void pipe_server_loop() {
+  while (!g_stopping.load()) {
+    reap_pipe_client_workers(false);
+    PSECURITY_DESCRIPTOR pipeSd = nullptr;
+    SECURITY_ATTRIBUTES sa{};
+    sa.nLength = sizeof(sa);
+    sa.bInheritHandle = FALSE;
+    // SDDL: SY=System, BA=Administrators, AU=Authenticated Users. AU allows the Manager GUI
+    // (running as logged-in user) to connect. Restricting to BA-only would require admin for GUI.
+    if (ConvertStringSecurityDescriptorToSecurityDescriptorW(
+            L"D:(A;;GA;;;SY)(A;;GA;;;BA)(A;;GRGW;;;AU)", SDDL_REVISION_1, &pipeSd, nullptr)) {
+      sa.lpSecurityDescriptor = pipeSd;
+    }
+    HANDLE pipe = CreateNamedPipeW(
+        kPipeName,
+        PIPE_ACCESS_DUPLEX,
+        PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT,
+        PIPE_UNLIMITED_INSTANCES,
+        1 << 16, 1 << 16, 0, sa.lpSecurityDescriptor ? &sa : nullptr);
+    if (pipeSd) LocalFree(pipeSd);
+    if (pipe == INVALID_HANDLE_VALUE) {
+      Sleep(250);
+      continue;
+    }
+
+    BOOL connected = ConnectNamedPipe(pipe, nullptr) ? TRUE : (GetLastError() == ERROR_PIPE_CONNECTED);
+    if (connected) {
+      auto done = std::make_shared<std::atomic<bool>>(false);
+      std::thread clientThread([pipe, done]() {
+        DWORD sehCode = handle_client_with_seh(pipe);
+        if (sehCode != 0) {
+          append_audit_log("pipe client SEH exception: 0x" + std::to_string(sehCode), BsafeStructuredLog::Level::Error);
+        }
+        DisconnectNamedPipe(pipe);
+        CloseHandle(pipe);
+        done->store(true);
+      });
+      std::lock_guard<std::mutex> lock(g_pipeClientsMtx);
+      g_pipeClientWorkers.push_back(PipeClientWorker{std::move(clientThread), done});
+    } else {
+      DisconnectNamedPipe(pipe);
+      CloseHandle(pipe);
+    }
+  }
+  reap_pipe_client_workers(true);
+}
+
+// ---------------------------------------------------------------------------
+// Agent communication loop - heartbeat + command polling
+// ---------------------------------------------------------------------------
+
+static std::atomic<bool> g_license_server_unreachable{false};
+static ULONGLONG g_last_license_refresh_ticks = 0;
+static const ULONGLONG kLicenseRefreshIntervalMs = 15 * 60 * 1000;  // 15 min
+
+// Parse "  Server: https://..." from license-status output; return empty if not found.
+static std::string parse_license_server_from_status_output(const std::string& output) {
+  std::istringstream in(output);
+  std::string line;
+  while (std::getline(in, line)) {
+    std::string l = trim_copy(line);
+    if (l.size() < 8) continue;
+    if (l.compare(0, 7, "Server:") != 0) continue;
+    return trim_copy(l.substr(7));
+  }
+  return "";
+}
+
+// When connected to a Manager, periodically try to refresh license. On revoked/expired clear cache
+// so heartbeat shows unlicensed; on network failure set flag so Manager can send license-clear-cache.
+static void try_license_refresh_if_due() {
+  ULONGLONG now = GetTickCount64();
+  if (now - g_last_license_refresh_ticks < kLicenseRefreshIntervalMs)
+    return;
+  g_last_license_refresh_ticks = now;
+
+  auto r = BsafeCore::LicenseStatus(L"");
+  const std::string blob = lower_ascii_copy(r.output + "\n" + r.error);
+  if (blob.find("activated: yes") == std::string::npos) {
+    g_license_server_unreachable.store(false);
+    return;  // No cached license, nothing to refresh
+  }
+  std::string serverUrl = parse_license_server_from_status_output(r.output);
+  if (serverUrl.empty())
+    return;
+
+  auto ref = BsafeCore::LicenseRefresh(L"", widen_utf8(serverUrl), false);
+  std::string errBlob = lower_ascii_copy(ref.output + "\n" + ref.error);
+  if (ref.exitCode == 0) {
+    g_license_server_unreachable.store(false);
+    return;
+  }
+  if (errBlob.find("revoked") != std::string::npos ||
+      errBlob.find("expired") != std::string::npos ||
+      errBlob.find("401") != std::string::npos ||
+      errBlob.find("403") != std::string::npos ||
+      errBlob.find("404") != std::string::npos) {
+    (void)BsafeCore::LicenseClearCache();
+    g_license_server_unreachable.store(false);
+    append_audit_log("license refresh failed (revoked/expired), cache cleared", BsafeStructuredLog::Level::Info);
+    return;
+  }
+  g_license_server_unreachable.store(true);
+  append_audit_log("license refresh failed (license server unreachable), notifying Manager", BsafeStructuredLog::Level::Warn);
+}
+
+struct LicenseHeartbeatSnapshot {
+  bool active = false;
+  std::string state = "unknown";
+  std::string planName;
+  std::string planId;
+};
+
+static LicenseHeartbeatSnapshot read_license_heartbeat_snapshot() {
+  LicenseHeartbeatSnapshot s;
+  auto r = BsafeCore::LicenseStatus(L"");
+  const std::string blob = lower_ascii_copy(r.output + "\n" + r.error);
+  if (blob.find("activated: yes") != std::string::npos) {
+    s.active = true;
+    s.state = "active";
+  } else if (blob.find("activated: no") != std::string::npos ||
+             blob.find("not activated") != std::string::npos ||
+             blob.find("no valid cached license") != std::string::npos) {
+    s.state = "inactive";
+  }
+  if (blob.find("expired") != std::string::npos) {
+    s.active = false;
+    s.state = "expired";
+  } else if (blob.find("revoked") != std::string::npos) {
+    s.active = false;
+    s.state = "revoked";
+  }
+
+  std::istringstream in(r.output);
+  std::string line;
+  while (std::getline(in, line)) {
+    const std::string l = trim_copy(line);
+    if (l.rfind("Plan:", 0) != 0) continue;
+    const std::string value = trim_copy(l.substr(5));
+    size_t open = value.rfind('(');
+    size_t close = value.rfind(')');
+    if (open != std::string::npos && close != std::string::npos && close > open) {
+      s.planName = trim_copy(value.substr(0, open));
+      s.planId = trim_copy(value.substr(open + 1, close - open - 1));
+    } else {
+      s.planName = value;
+    }
+    break;
+  }
+  return s;
+}
+
+static std::string build_heartbeat_json() {
+  std::ostringstream o;
+  ULONGLONG upMs = GetTickCount64() - g_serviceStartTick;
+  std::string ver = get_registry_string(HKEY_LOCAL_MACHINE, L"SOFTWARE\\BSAFE\\Config", L"InstalledVersion", "0.0.0.1");
+
+  OSVERSIONINFOEXW ovi{};
+  ovi.dwOSVersionInfoSize = sizeof(ovi);
+  std::string osInfo = "Windows";
+  #pragma warning(suppress:4996)
+  if (GetVersionExW(reinterpret_cast<OSVERSIONINFOW*>(&ovi))) {
+    char buf[128];
+    snprintf(buf, sizeof(buf), "Windows %u.%u.%u",
+             (unsigned)ovi.dwMajorVersion, (unsigned)ovi.dwMinorVersion, (unsigned)ovi.dwBuildNumber);
+    osInfo = buf;
+  }
+  const LicenseHeartbeatSnapshot lic = read_license_heartbeat_snapshot();
+
+  o << "{"
+    << "\"machine\":\"" << json_escape(get_machine_id()) << "\","
+    << "\"version\":\"" << json_escape(ver) << "\","
+    << "\"os\":\"" << json_escape(osInfo) << "\","
+    << "\"uptime_sec\":" << (upMs / 1000) << ","
+    << "\"licensed\":" << (lic.active ? "true" : "false") << ","
+    << "\"license_state\":\"" << json_escape(lic.state) << "\","
+    << "\"license_plan\":\"" << json_escape(lic.planName) << "\","
+    << "\"license_plan_id\":\"" << json_escape(lic.planId) << "\","
+    << "\"timestamp\":\"" << json_escape(now_iso_utc()) << "\"";
+  if (g_license_server_unreachable.load())
+    o << ",\"license_server_unreachable\":true";
+  o << "}";
+  return o.str();
+}
+
+static std::vector<std::string> parse_json_array_items(const std::string& json) {
+  std::vector<std::string> items;
+  int depth = 0;
+  size_t start = 0;
+  bool inStr = false, esc = false;
+  for (size_t i = 0; i < json.size(); ++i) {
+    char c = json[i];
+    if (esc) { esc = false; continue; }
+    if (c == '\\' && inStr) { esc = true; continue; }
+    if (c == '"') { inStr = !inStr; continue; }
+    if (inStr) continue;
+    if (c == '{') { if (depth == 0) start = i; ++depth; }
+    else if (c == '}') {
+      --depth;
+      if (depth == 0) items.push_back(json.substr(start, i - start + 1));
+    }
+  }
+  return items;
+}
+
+static void execute_remote_command_worker(std::string cmdId, std::string command,
+                                         std::string args, std::string planName,
+                                         std::string correlationId,
+                                         std::string server, std::string apiKey) {
+  std::string hdr = "x-api-key: " + apiKey + "\r\n";
+
+  {
+    std::string resp, err;
+    (void)post_json(server + "/api/commands/" + cmdId + "/ack", "{}", resp, err, hdr);
+  }
+
+  std::vector<std::wstring> wargs;
+  std::wstring all = widen_utf8(command + " " + args);
+  std::wstring token;
+  bool inQuote = false;
+  for (size_t ci = 0; ci < all.size(); ++ci) {
+    wchar_t ch = all[ci];
+    if (inQuote && ch == L'\\' && ci + 1 < all.size() && (all[ci + 1] == L'"' || all[ci + 1] == L'\\')) {
+      token.push_back(all[++ci]);
+    } else if (ch == L'"') { inQuote = !inQuote; }
+    else if ((ch == L' ' || ch == L'\t') && !inQuote) {
+      if (!token.empty()) { wargs.push_back(token); token.clear(); }
+    } else { token.push_back(ch); }
+  }
+  if (!token.empty()) wargs.push_back(token);
+
+  std::string deny;
+  if (!is_cli_allowed(wargs, deny)) {
+    std::string body = "{\"status\":\"failed\",\"message\":\"" + json_escape("blocked by policy: " + deny) +
+      "\",\"correlation_id\":\"" + json_escape(correlationId) + "\"}";
+    std::string resp, err;
+    (void)post_json(server + "/api/commands/" + cmdId + "/result", body, resp, err, hdr);
+    return;
+  }
+
+  std::string op;
+  if (!wargs.empty()) op = lower_ascii_copy(narrow_utf8(wargs[0]));
+  std::string volume;
+  for (size_t i = 0; i + 1 < wargs.size(); ++i) {
+    if (lower_wide_copy(wargs[i]) == L"--volume") { volume = narrow_utf8(wargs[i + 1]); break; }
+  }
+  const bool trackActivity = (op == "backup" || op == "restore" || op == "verify" || op == "gc" || op == "repack");
+
+  if (trackActivity) {
+    bool hasMachine = false;
+    for (const auto& a : wargs) {
+      if (lower_wide_copy(a) == L"--telemetry" || lower_wide_copy(a) == L"-t") { hasMachine = true; break; }
+    }
+    if (!hasMachine) wargs.push_back(L"--telemetry");
+  }
+
+  MachineTelemetryState mt;
+  DWORD lastEmitTick = GetTickCount();
+  std::string usePlan = planName.empty() ? "default" : planName;
+
+  if (trackActivity) {
+    {
+      std::lock_guard<std::mutex> lock(g_activityMtx);
+      g_activity = {};
+      g_activity.operation = op;
+      g_activity.status = "running";
+      g_activity.phase = "starting";
+      g_activity.planName = usePlan;
+      g_activity.source = "remote";
+    }
+    post_activity_event(op, "running", "starting", usePlan, volume, 0, 0);
+  }
+
+  const uint32_t timeoutMs = operation_timeout_ms(op, 20u * 60u * 1000u);
+  auto r = BsafeCore::RunBsafeStream(
+      wargs,
+      [&](const std::string& line) {
+        if (!trackActivity || line.empty()) return;
+        auto parts = split_tabs(line);
+        if (parts.empty()) return;
+        const std::string tag = parts[0];
+        if (tag == "PROGRESS" && parts.size() >= 3) {
+          mt.currentBytes = parse_u64_or_zero(parts[1]);
+          mt.totalBytes = parse_u64_or_zero(parts[2]);
+        } else if (tag == "STATS2" && parts.size() >= 5) {
+          mt.avgBps = parse_u64_or_zero(parts[1]);
+          mt.winBps = parse_u64_or_zero(parts[2]);
+          mt.etaSec = parse_u64_or_zero(parts[3]);
+          mt.elapsedSec = parse_u64_or_zero(parts[4]);
+        } else if (tag == "PHASE" && parts.size() >= 2) {
+          mt.phase = parts[1];
+        } else if (tag == "ERROR" && parts.size() >= 2) {
+          mt.lastError = parts[1];
+        }
+        {
+          std::lock_guard<std::mutex> lock(g_activityMtx);
+          g_activity.bytesProcessed = mt.currentBytes;
+          g_activity.bytesTotal = mt.totalBytes;
+          g_activity.avgBps = mt.avgBps;
+          g_activity.winBps = mt.winBps;
+          g_activity.etaSec = mt.etaSec;
+          g_activity.elapsedSec = mt.elapsedSec;
+          g_activity.phase = mt.phase.empty() ? "running" : mt.phase;
+          g_activity.lastError = mt.lastError;
+          bool isDataPhase = (mt.phase.find("backup_data") != std::string::npos || mt.phase == "seal" || mt.phase == "commit");
+          g_activity.progressPct = (isDataPhase && mt.totalBytes > 0) ? (int)((mt.currentBytes * 100ULL) / mt.totalBytes) : -1;
+        }
+
+        DWORD nowTick = GetTickCount();
+        if (nowTick - lastEmitTick < 1500) return;
+        lastEmitTick = nowTick;
+        int pct = mt.totalBytes > 0 ? (int)((mt.currentBytes * 100ULL) / mt.totalBytes) : -1;
+        std::string phaseText = mt.phase.empty() ? "running" : mt.phase;
+        post_activity_event(op, "running", phaseText, usePlan, volume, pct, mt.currentBytes, "",
+                            mt.avgBps, mt.winBps, mt.etaSec, mt.elapsedSec);
+      },
+      timeoutMs,
+      []() { return g_stopping.load(); });
+
+  {
+    std::lock_guard<std::mutex> lock(g_stateMtx);
+    g_lastOutput = r.output + (r.error.empty() ? "" : ("\n" + r.error));
+  }
+  if (trackActivity) {
+    std::lock_guard<std::mutex> lock(g_activityMtx);
+    g_activity.status = r.exitCode == 0 ? "success" : "failure";
+    g_activity.phase = r.exitCode == 0 ? "completed" : "failed";
+    if (r.exitCode == 0) g_activity.progressPct = 100;
+  }
+  if (trackActivity) {
+    std::string st = "failure";
+    if (r.exitCode == 0) st = "success";
+    else if (r.timedOut || r.exitCode == 124 || r.exitCode == 1223 || r.exitCode == 130) st = "cancelled";
+    int pct = (st == "success") ? 100 : (mt.totalBytes > 0 ? (int)((mt.currentBytes * 100ULL) / mt.totalBytes) : -1);
+    std::string endPhase = st == "success" ? "completed" : "failed";
+    post_activity_event(op, st, endPhase, usePlan, volume, pct, mt.currentBytes, mt.lastError.empty() ? r.error : mt.lastError);
+  }
+
+  std::string status = r.exitCode == 0 ? "completed" : "failed";
+  std::string msg = r.exitCode == 0 ? "ok" : ("exit " + std::to_string(r.exitCode));
+  if (!r.error.empty()) msg += ": " + r.error;
+  std::string body = "{\"status\":\"" + json_escape(status) + "\",\"message\":\"" + json_escape(msg) +
+    "\",\"correlation_id\":\"" + json_escape(correlationId) + "\"}";
+  {
+    std::string resp, err;
+    (void)post_json(server + "/api/commands/" + cmdId + "/result", body, resp, err, hdr);
+  }
+}
+
+static void execute_remote_command(const std::string& cmdId, const std::string& command,
+                                   const std::string& args, const std::string& planName,
+                                   const std::string& correlationId,
+                                   const std::string& server, const std::string& apiKey) {
+  std::thread t(execute_remote_command_worker, cmdId, command, args, planName, correlationId, server, apiKey);
+  t.detach();
+}
+
+// ---------------------------------------------------------------------------
+// WebSocket agent loop (real-time command delivery)
+// ---------------------------------------------------------------------------
+
+static bool ws_send_text(HINTERNET hWs, const std::string& msg) {
+  DWORD err = WinHttpWebSocketSend(hWs, WINHTTP_WEB_SOCKET_UTF8_MESSAGE_BUFFER_TYPE,
+                                   (PVOID)msg.data(), (DWORD)msg.size());
+  return err == ERROR_SUCCESS;
+}
+
+static bool ws_agent_loop(const std::string& server, const std::string& apiKey) {
+  URL_COMPONENTSW uc{};
+  wchar_t host[256] = {};
+  wchar_t path[1024] = {};
+  uc.dwStructSize = sizeof(uc);
+  uc.lpszHostName = host; uc.dwHostNameLength = (DWORD)std::size(host);
+  uc.lpszUrlPath = path; uc.dwUrlPathLength = (DWORD)std::size(path);
+  std::wstring wurl = widen_utf8(server + "/ws/agent");
+  if (!WinHttpCrackUrl(wurl.c_str(), 0, 0, &uc)) return false;
+  bool https = (uc.nScheme == INTERNET_SCHEME_HTTPS);
+
+  HINTERNET hSession = WinHttpOpen(L"BSAFEAgent/1.0", WINHTTP_ACCESS_TYPE_DEFAULT_PROXY,
+                                   WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
+  if (!hSession) return false;
+
+  HINTERNET hConnect = WinHttpConnect(hSession, host, uc.nPort, 0);
+  if (!hConnect) { WinHttpCloseHandle(hSession); return false; }
+
+  HINTERNET hRequest = WinHttpOpenRequest(hConnect, L"GET", path, nullptr, WINHTTP_NO_REFERER,
+                                          WINHTTP_DEFAULT_ACCEPT_TYPES, https ? WINHTTP_FLAG_SECURE : 0);
+  if (!hRequest) { WinHttpCloseHandle(hConnect); WinHttpCloseHandle(hSession); return false; }
+
+  if (https && get_manager_skip_cert_verify()) winhttp_apply_cert_bypass(hRequest);
+
+  if (!WinHttpSetOption(hRequest, WINHTTP_OPTION_UPGRADE_TO_WEB_SOCKET, nullptr, 0)) {
+    WinHttpCloseHandle(hRequest); WinHttpCloseHandle(hConnect); WinHttpCloseHandle(hSession);
+    return false;
+  }
+
+  std::string machine = get_machine_id();
+  std::wstring hdr = L"X-Api-Key: " + widen_utf8(apiKey) + L"\r\nX-Machine: " + widen_utf8(machine) + L"\r\n";
+  BOOL ok = WinHttpSendRequest(hRequest, hdr.c_str(), (DWORD)-1L, WINHTTP_NO_REQUEST_DATA, 0, 0, 0);
+  ok = ok && WinHttpReceiveResponse(hRequest, nullptr);
+  if (!ok) {
+    WinHttpCloseHandle(hRequest); WinHttpCloseHandle(hConnect); WinHttpCloseHandle(hSession);
+    return false;
+  }
+
+  DWORD statusCode = 0, sz = sizeof(statusCode);
+  WinHttpQueryHeaders(hRequest, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
+                      WINHTTP_HEADER_NAME_BY_INDEX, &statusCode, &sz, WINHTTP_NO_HEADER_INDEX);
+  if (statusCode != 101) {
+    WinHttpCloseHandle(hRequest); WinHttpCloseHandle(hConnect); WinHttpCloseHandle(hSession);
+    return false;
+  }
+
+  HINTERNET hWs = WinHttpWebSocketCompleteUpgrade(hRequest, 0);
+  WinHttpCloseHandle(hRequest);
+  if (!hWs) {
+    WinHttpCloseHandle(hConnect); WinHttpCloseHandle(hSession);
+    return false;
+  }
+
+  // Set receive timeout so the loop can send heartbeats and check g_stopping
+  DWORD recvTimeout = 5000;
+  WinHttpSetOption(hWs, WINHTTP_OPTION_RECEIVE_TIMEOUT, &recvTimeout, sizeof(recvTimeout));
+
+  append_audit_log("ws_agent: WebSocket connected to " + server);
+
+  // Send initial heartbeat
+  std::string hbJson = "{\"type\":\"heartbeat\"," + build_heartbeat_json().substr(1);
+  ws_send_text(hWs, hbJson);
+
+  ULONGLONG lastHeartbeat = GetTickCount64();
+  std::vector<BYTE> recvBuf(65536);
+  bool connected = true;
+
+  while (!g_stopping.load() && connected) {
+    DWORD bytesRead = 0;
+    WINHTTP_WEB_SOCKET_BUFFER_TYPE bufType;
+    DWORD err = WinHttpWebSocketReceive(hWs, recvBuf.data(), (DWORD)recvBuf.size(), &bytesRead, &bufType);
+
+    if (err == ERROR_SUCCESS) {
+      if (bufType == WINHTTP_WEB_SOCKET_CLOSE_BUFFER_TYPE) {
+        append_audit_log("ws_agent: server sent close frame");
+        connected = false;
+        break;
+      }
+      if (bufType == WINHTTP_WEB_SOCKET_UTF8_MESSAGE_BUFFER_TYPE ||
+          bufType == WINHTTP_WEB_SOCKET_UTF8_FRAGMENT_BUFFER_TYPE) {
+        std::string msg((char*)recvBuf.data(), bytesRead);
+        // Accumulate fragments if needed
+        while (bufType == WINHTTP_WEB_SOCKET_UTF8_FRAGMENT_BUFFER_TYPE) {
+          err = WinHttpWebSocketReceive(hWs, recvBuf.data(), (DWORD)recvBuf.size(), &bytesRead, &bufType);
+          if (err != ERROR_SUCCESS) { connected = false; break; }
+          msg.append((char*)recvBuf.data(), bytesRead);
+        }
+        if (!connected) break;
+
+        std::string type = json_field(msg, "type");
+        if (type == "command") {
+          std::string cmdId = json_field(msg, "id");
+          std::string command = json_field(msg, "command");
+          std::string cmdArgs = json_field(msg, "args");
+          std::string plan = json_field(msg, "plan_name");
+          std::string correlationId = json_field(msg, "correlation_id");
+          if (!cmdId.empty() && !command.empty()) {
+            // Ack over WebSocket
+            ws_send_text(hWs, "{\"type\":\"ack\",\"commandId\":\"" + json_escape(cmdId) + "\"}");
+            append_audit_log("ws_agent executing cmd=" + command + " id=" + cmdId + " corr=" + correlationId +
+                             " args=" + redact_license_key_args(cmdArgs));
+            // Execute command (uses HTTP for ack/result as fallback since execute_remote_command is HTTP-based)
+            // We already sent WS ack above; the HTTP ack in execute_remote_command is idempotent
+            execute_remote_command(cmdId, command, cmdArgs, plan, correlationId, server, apiKey);
+            // Also report result over WebSocket for instant dashboard feedback
+            {
+              std::lock_guard<std::mutex> lock(g_stateMtx);
+              // Read the last result status from g_lastOutput
+            }
+            append_audit_log("ws_agent finished cmd=" + command + " id=" + cmdId);
+          }
+        } else if (type == "ping") {
+          ws_send_text(hWs, "{\"type\":\"pong\"}");
+        }
+      }
+    } else if (err == ERROR_WINHTTP_TIMEOUT) {
+      // Timeout on receive is normal; fall through to heartbeat check
+    } else {
+      append_audit_log("ws_agent: recv error " + std::to_string(err), BsafeStructuredLog::Level::Warn);
+      connected = false;
+      break;
+    }
+
+    // Periodic heartbeat every 30s
+    ULONGLONG now = GetTickCount64();
+    if (now - lastHeartbeat >= 30000) {
+      lastHeartbeat = now;
+      try_license_refresh_if_due();
+      std::string hb = "{\"type\":\"heartbeat\"," + build_heartbeat_json().substr(1);
+      if (!ws_send_text(hWs, hb)) { connected = false; break; }
+    }
+  }
+
+  WinHttpWebSocketClose(hWs, WINHTTP_WEB_SOCKET_SUCCESS_CLOSE_STATUS, nullptr, 0);
+  WinHttpCloseHandle(hWs);
+  WinHttpCloseHandle(hConnect);
+  WinHttpCloseHandle(hSession);
+  append_audit_log("ws_agent: WebSocket disconnected");
+  return true; // was connected (even if dropped); caller should retry
+}
+
+// ---------------------------------------------------------------------------
+// Agent communication loop (WebSocket-first, HTTP polling fallback)
+// ---------------------------------------------------------------------------
+
+static void agent_comm_loop() {
+  int backoffSec = 30;
+  const int kNormalInterval = 30;
+  const int kMaxBackoff = 300;
+
+  while (!g_stopping.load()) {
+    std::string server = get_registry_string(HKEY_LOCAL_MACHINE, L"SOFTWARE\\BSAFE\\Config", L"ManagerServerUrl", "");
+    std::string apiKey = get_registry_string(HKEY_LOCAL_MACHINE, L"SOFTWARE\\BSAFE\\Config", L"ManagerApiKey", "");
+
+    if (server.empty() || apiKey.empty()) {
+      for (int i = 0; i < 60 && !g_stopping.load(); ++i) Sleep(1000);
+      continue;
+    }
+    if (!server.empty() && server.back() == '/') server.pop_back();
+    server = ensure_manager_https(server);
+
+    bool skipCert = get_manager_skip_cert_verify();
+    append_audit_log("agent_comm connecting to " + server + " skipCert=" + (skipCert ? "1" : "0"));
+
+    // Try WebSocket connection first
+    try {
+      if (ws_agent_loop(server, apiKey)) {
+        // Was connected but disconnected; send one HTTP heartbeat so Manager stays "online" during reconnect delay
+        std::string hdr = "x-api-key: " + apiKey + "\r\n";
+        std::string resp, err;
+        (void)post_json(server + "/api/heartbeat", build_heartbeat_json(), resp, err, hdr);
+        backoffSec = 5;
+        for (int i = 0; i < backoffSec && !g_stopping.load(); ++i) Sleep(1000);
+        continue;
+      }
+      append_audit_log("ws_agent: WebSocket connection failed, falling back to HTTP polling", BsafeStructuredLog::Level::Warn);
+    } catch (const std::exception& ex) {
+      append_audit_log(std::string("ws_agent exception: ") + ex.what(), BsafeStructuredLog::Level::Warn);
+    } catch (...) {
+      append_audit_log("ws_agent exception: unknown", BsafeStructuredLog::Level::Warn);
+    }
+
+    // Fallback: HTTP polling
+    std::string hdr = "x-api-key: " + apiKey + "\r\n";
+    bool reachable = false;
+    try {
+      try_license_refresh_if_due();
+      {
+        std::string resp, err;
+        if (post_json(server + "/api/heartbeat", build_heartbeat_json(), resp, err, hdr)) {
+          reachable = true;
+        } else {
+          append_audit_log("agent_comm heartbeat failed: " + err, BsafeStructuredLog::Level::Warn);
+        }
+      }
+
+      if (reachable) {
+        std::string machine = get_machine_id();
+        std::string resp, err;
+        std::string pollUrl = server + "/api/commands/pending?machine=" + machine;
+        if (get_json(pollUrl, resp, err, hdr)) {
+          auto items = parse_json_array_items(resp);
+          for (const auto& item : items) {
+            if (g_stopping.load()) break;
+            std::string cmdId = json_field(item, "id");
+            std::string command = json_field(item, "command");
+            std::string args = json_field(item, "args");
+            std::string plan = json_field(item, "plan_name");
+            std::string correlationId = json_field(item, "correlation_id");
+            if (cmdId.empty() || command.empty()) continue;
+            append_audit_log("agent_comm executing remote cmd=" + command + " id=" + cmdId + " corr=" + correlationId + " args=" + redact_license_key_args(args));
+            execute_remote_command(cmdId, command, args, plan, correlationId, server, apiKey);
+            append_audit_log("agent_comm finished remote cmd=" + command + " id=" + cmdId + " corr=" + correlationId);
+          }
+        }
+      }
+    } catch (const std::exception& ex) {
+      append_audit_log(std::string("agent_comm exception: ") + ex.what(), BsafeStructuredLog::Level::Error);
+    } catch (...) {
+      append_audit_log("agent_comm exception: unknown", BsafeStructuredLog::Level::Error);
+    }
+
+    if (reachable) {
+      backoffSec = kNormalInterval;
+    } else {
+      backoffSec = (std::min)(backoffSec * 2, kMaxBackoff);
+    }
+    for (int i = 0; i < backoffSec && !g_stopping.load(); ++i) Sleep(1000);
+  }
+}
+
+static DWORD WINAPI service_ctrl_handler_ex(DWORD control, DWORD, LPVOID, LPVOID) {
+  if (control == SERVICE_CONTROL_STOP || control == SERVICE_CONTROL_SHUTDOWN) {
+    set_service_state(SERVICE_STOP_PENDING, NO_ERROR, 3000);
+    g_stopping.store(true);
+    // Unblock ConnectNamedPipe so the pipe thread can observe stop and exit.
+    wake_pipe_server_for_shutdown();
+    return NO_ERROR;
+  }
+  return ERROR_CALL_NOT_IMPLEMENTED;
+}
+
+static void WINAPI service_main(DWORD, LPWSTR*) {
+  g_statusHandle = RegisterServiceCtrlHandlerExW(kServiceName, service_ctrl_handler_ex, nullptr);
+  if (!g_statusHandle) return;
+  set_service_state(SERVICE_START_PENDING, NO_ERROR, 1500);
+  apply_service_recovery_policy();
+  load_known_schedule_repos();
+
+  g_stopping.store(false);
+  g_serviceStartTick = GetTickCount64();
+  g_pipeThread = std::thread(pipe_server_loop);
+  g_schedulerThread = std::thread(scheduler_loop);
+  g_agentCommThread = std::thread(agent_comm_loop);
+  set_service_state(SERVICE_RUNNING);
+
+  {
+    std::string trustMode = get_registry_string(HKEY_LOCAL_MACHINE, L"SOFTWARE\\BSAFE\\Config", L"LocalIpcTrustMode", "");
+    if (trustMode.empty()) {
+      char buf[64] = {};
+      DWORD n = GetEnvironmentVariableA("BSAFE_LOCAL_IPC_TRUST_MODE", buf, (DWORD)sizeof(buf));
+      if (n > 0 && n < sizeof(buf)) trustMode.assign(buf, buf + n);
+    }
+    trustMode = lower_ascii_copy(trim_copy(trustMode));
+    if (trustMode == "off") {
+      append_audit_log("LocalIpcTrustMode=off: any local process can connect to the service. Use enforced or permissive for production.", BsafeStructuredLog::Level::Warn);
+    }
+  }
+
+  while (!g_stopping.load()) Sleep(250);
+  if (g_pipeThread.joinable()) g_pipeThread.join();
+  if (g_schedulerThread.joinable()) g_schedulerThread.join();
+  if (g_agentCommThread.joinable()) g_agentCommThread.join();
+
+  set_service_state(SERVICE_STOPPED);
+}
+
+static int install_service() {
+  wchar_t exePath[MAX_PATH] = {};
+  if (!GetModuleFileNameW(nullptr, exePath, MAX_PATH)) return 2;
+  SC_HANDLE scm = OpenSCManagerW(nullptr, nullptr, SC_MANAGER_CREATE_SERVICE);
+  if (!scm) return 2;
+  SC_HANDLE svc = CreateServiceW(
+      scm,
+      kServiceName,
+      L"BSAFE Service",
+      SERVICE_ALL_ACCESS,
+      SERVICE_WIN32_OWN_PROCESS,
+      SERVICE_AUTO_START,
+      SERVICE_ERROR_NORMAL,
+      exePath,
+      nullptr, nullptr, nullptr, nullptr, nullptr);
+  if (!svc) {
+    DWORD e = GetLastError();
+    CloseServiceHandle(scm);
+    return (e == ERROR_SERVICE_EXISTS) ? 0 : 2;
+  }
+  SERVICE_DESCRIPTIONW desc{};
+  desc.lpDescription = const_cast<LPWSTR>(L"Local BSAFE background service for GUI and scheduling operations.");
+  ChangeServiceConfig2W(svc, SERVICE_CONFIG_DESCRIPTION, &desc);
+  CloseServiceHandle(svc);
+  CloseServiceHandle(scm);
+  return 0;
+}
+
+static int uninstall_service() {
+  SC_HANDLE scm = OpenSCManagerW(nullptr, nullptr, SC_MANAGER_CONNECT);
+  if (!scm) return 2;
+  SC_HANDLE svc = OpenServiceW(scm, kServiceName, SERVICE_STOP | DELETE | SERVICE_QUERY_STATUS);
+  if (!svc) {
+    CloseServiceHandle(scm);
+    return 0;
+  }
+
+  SERVICE_STATUS ss{};
+  ControlService(svc, SERVICE_CONTROL_STOP, &ss);
+  for (int i = 0; i < 20; ++i) {
+    if (!QueryServiceStatus(svc, &ss)) break;
+    if (ss.dwCurrentState == SERVICE_STOPPED) break;
+    Sleep(250);
+  }
+
+  BOOL delOk = DeleteService(svc);
+  CloseServiceHandle(svc);
+  CloseServiceHandle(scm);
+  return delOk ? 0 : 2;
+}
+
+// Top-level crash handler. Uses only stack/static buffers and Win32 APIs to avoid
+// allocation in a possibly corrupted process. Logs exception code and returns
+// EXCEPTION_CONTINUE_SEARCH so the process terminates and service recovery can restart.
+static LONG WINAPI unhandled_exception_filter(EXCEPTION_POINTERS* p) {
+  wchar_t exePath[MAX_PATH] = {};
+  if (GetModuleFileNameW(nullptr, exePath, MAX_PATH) == 0) return EXCEPTION_CONTINUE_SEARCH;
+  wchar_t* lastSlash = nullptr;
+  for (wchar_t* t = exePath; *t; ++t)
+    if (*t == L'\\' || *t == L'/') lastSlash = t;
+  wchar_t crashPath[MAX_PATH] = {};
+  if (lastSlash) {
+    size_t len = (size_t)(lastSlash - exePath) + 1;
+    if (len >= MAX_PATH) return EXCEPTION_CONTINUE_SEARCH;
+    wcsncpy_s(crashPath, MAX_PATH, exePath, len);
+    wcscat_s(crashPath, MAX_PATH, L"service_crash.log");
+  } else {
+    wcscpy_s(crashPath, L"service_crash.log");
+  }
+  HANDLE h = CreateFileW(crashPath, GENERIC_WRITE, FILE_SHARE_READ, nullptr,
+                         OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+  if (h != INVALID_HANDLE_VALUE) {
+    SetFilePointer(h, 0, nullptr, FILE_END);
+    char buf[96];
+    DWORD code = (p && p->ExceptionRecord) ? p->ExceptionRecord->ExceptionCode : 0;
+    int n = sprintf_s(buf, "%lu %lu\r\n", (unsigned long)GetTickCount64(), (unsigned long)code);
+    if (n > 0) {
+      DWORD written = 0;
+      WriteFile(h, buf, (DWORD)(size_t)n, &written, nullptr);
+    }
+    CloseHandle(h);
+  }
+  return EXCEPTION_CONTINUE_SEARCH;
+}
+
+int wmain(int argc, wchar_t** argv) {
+  SetUnhandledExceptionFilter(unhandled_exception_filter);
+  ensure_update_registry_defaults();
+  if (argc > 1) {
+    std::wstring arg = argv[1];
+    if (arg == L"--install") return install_service();
+    if (arg == L"--uninstall") return uninstall_service();
+    if (arg == L"--console") {
+      load_known_schedule_repos();
+      g_stopping.store(false);
+      g_serviceStartTick = GetTickCount64();
+      g_pipeThread = std::thread(pipe_server_loop);
+      g_schedulerThread = std::thread(scheduler_loop);
+      g_agentCommThread = std::thread(agent_comm_loop);
+      while (!g_stopping.load()) Sleep(250);
+      if (g_pipeThread.joinable()) g_pipeThread.join();
+      if (g_schedulerThread.joinable()) g_schedulerThread.join();
+      if (g_agentCommThread.joinable()) g_agentCommThread.join();
+      return 0;
+    }
+  }
+
+  SERVICE_TABLE_ENTRYW table[] = {
+      {const_cast<LPWSTR>(kServiceName), service_main},
+      {nullptr, nullptr}};
+  if (!StartServiceCtrlDispatcherW(table)) return 2;
+  return 0;
+}

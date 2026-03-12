@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Reseller API Design</title>
+  <link rel="stylesheet" href="../style.css">
+</head>
+<body>
+  <header class="doc-header">
+    <a href="../README.html" class="doc-logo-wrap">
+      <span class="doc-logo-svg" aria-hidden="true"><svg viewBox="0 0 32 32" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M16 2L4 8v8c0 6.5 5.2 12.3 12 14 6.8-1.7 12-7.5 12-14V8L16 2z" fill="#1d2a40" stroke="#7db5ff" stroke-width="1.5"/><text x="16" y="20" text-anchor="middle" fill="#7db5ff" font-family="Segoe UI,Arial,sans-serif" font-size="12" font-weight="700">B</text></svg></span>
+      BSAFE
+    </a>
+    <span class="doc-title">Documentation</span>
+    <nav class="doc-nav"><a href="../README.html">Docs index</a></nav>
+  </header>
+  <div class="container">
+    <div class="card">
+      <div class="crumbs"><a href="../README.html">Docs index</a> / Design</div>
+      <h1>Reseller API Design</h1>
+      <p class="lead">Design for reseller purchase API and license assignment at discounted prices.</p>
+
+      <h2>Current state</h2>
+      <ul>
+        <li><strong>Reseller signup:</strong> <code>/reseller-signup</code> page collects applications (company, contact, email, integration plans, etc.).</li>
+        <li><strong>Admin view:</strong> Admin > Resellers section lists applications. Use Create license to assign reseller plan at your discounted price.</li>
+        <li><strong>Manual assignment:</strong> Admin > Licenses > Create license. Select user by email, plan <code>reseller</code>, seats. No payment required.</li>
+      </ul>
+
+      <h2>Reseller purchase API (implemented)</h2>
+      <p>Approved resellers can purchase licenses programmatically from their web or mobile apps.</p>
+      <h3>Authentication</h3>
+      <p>Reseller API key in <code>X-Api-Key</code> header. Keys are generated when admin approves an application. Admins can regenerate keys via Admin > Resellers > Regenerate key.</p>
+      <h3>Endpoint</h3>
+      <pre>POST /api/reseller/purchase
+X-Api-Key: res-xxxxxxxxxxxxxxxxxxxxxxxx
+Content-Type: application/json
+
+{
+  "planId": "reseller",
+  "seats": 10,
+  "email": "customer@reseller-client.com",  // optional: end-customer for license
+  "idempotencyKey": "order-12345"           // optional: 1-64 chars [a-zA-Z0-9_-] to avoid duplicate licenses on retries
+}</pre>
+      <p>Returns: <code>{"licenseKey": "BSAFE-XXXX-...", "planId": "reseller", "seatLimit": 10}</code>. On idempotent retry (same <code>idempotencyKey</code>), response includes <code>"duplicate": true</code> and the existing license key.</p>
+      <h3>Rate limits</h3>
+      <p>Per-reseller rate limit: 60 requests per 60 seconds per reseller account (in addition to per-IP limits).</p>
+      <h3>Data model</h3>
+      <p>Add <code>reseller_accounts</code> table or JSON: <code>id</code>, <code>applicationId</code>, <code>email</code>, <code>apiKey</code> (hashed), <code>priceCentsOverride</code> (optional discount), <code>createdAt</code>.</p>
+      <h3>Workflow</h3>
+      <ol>
+        <li>Admin approves application in Resellers tab.</li>
+        <li>Admin clicks "Create reseller account" and optionally sets reseller-specific price.</li>
+        <li>System generates API key, shown once to admin.</li>
+        <li>Reseller uses key in their app to call <code>POST /api/reseller/purchase</code>.</li>
+      </ol>
+
+      <h2>Related</h2>
+      <ul>
+        <li><a href="../ops/INSTALLER_NOTES.html">Installer notes</a></li>
+        <li><a href="../web/DOCUMENTATION_LICENSING_SERVER.html">Licensing server reference</a></li>
+      </ul>
+    </div>
+  </div>
+  <footer class="doc-footer"><a href="https://www.bsafesoft.com">BSAFE Software</a> &nbsp;&ndash;&nbsp; &#169; 2026 bsafesoft.com. &nbsp;&ndash;&nbsp; All rights reserved.</footer>
+</body>
+</html>

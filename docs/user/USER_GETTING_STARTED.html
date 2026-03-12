@@ -1,0 +1,131 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>BSAFE User Guide - Getting Started</title>
+  <link rel="stylesheet" href="../style.css">
+</head>
+<body>
+  <header class="doc-header">
+    <a href="../README.html" class="doc-logo-wrap">
+      <span class="doc-logo-svg" aria-hidden="true"><svg viewBox="0 0 32 32" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M16 2L4 8v8c0 6.5 5.2 12.3 12 14 6.8-1.7 12-7.5 12-14V8L16 2z" fill="#1d2a40" stroke="#7db5ff" stroke-width="1.5"/><text x="16" y="20" text-anchor="middle" fill="#7db5ff" font-family="Segoe UI,Arial,sans-serif" font-size="12" font-weight="700">B</text></svg></span>
+      BSAFE
+    </a>
+    <span class="doc-title">Documentation</span>
+    <nav class="doc-nav"><a href="index.html">User docs</a> &nbsp; <a href="../README.html">Docs home</a></nav>
+  </header>
+  <div class="container">
+    <div class="card">
+      <div class="crumbs"><a href="../README.html">Docs index</a> / User guides</div>
+      <h1>BSAFE User Guide - Getting Started</h1>
+      <p class="lead">This page is for end users who want to install BSAFE, connect to a server, activate licensing, and run a first backup with the Local app.</p>
+
+      <h2>At a glance</h2>
+      <ul>
+        <li>Install BSAFE and open the Local app.</li>
+        <li>Verify service is running.</li>
+        <li>Configure server and activate license.</li>
+        <li>Create and run your first plan.</li>
+        <li>Confirm success in Output tab.</li>
+      </ul>
+
+      <h2>Before you start</h2>
+      <ul>
+        <li>Windows machine with administrator rights for install/service actions.</li>
+        <li>BSAFE installer package provided by your admin.</li>
+        <li>.NET 8 Desktop Runtime (required for the Configurator GUI). If not installed, <a href="https://dotnet.microsoft.com/en-us/download/dotnet/8.0" target="_blank" rel="noopener noreferrer">download from Microsoft</a>.</li>
+        <li>Manager server URL and API key (if your team uses Manager).</li>
+        <li>License key (if your org uses direct licensing activation).</li>
+      </ul>
+
+      <h2>Step 1 - Install BSAFE</h2>
+      <ol>
+        <li>Run the MSI as administrator.</li>
+        <li>Finish setup.</li>
+        <li>By default, the installer starts the Local app after install.</li>
+      </ol>
+      <p>If your deployment script should skip app auto-start, use:</p>
+      <pre>msiexec /i BSAFE_Installer.msi NOSTART=1</pre>
+      <div class="callout callout-important">
+        <div class="callout-title">Important</div>
+        <p>Run install with administrator privileges so service setup completes successfully.</p>
+      </div>
+
+      <h2>Step 2 - Open the Local app</h2>
+      <p>Launch <code>BSAFE Configurator</code> from Start Menu. The app includes tabs for Dashboard, Licensing, Plans, Updates, Manager, Output, and About.</p>
+
+      <h2>Step 3 - Verify service state</h2>
+      <ol>
+        <li>Go to the <strong>Service</strong> tab.</li>
+        <li>Select <strong>Status</strong> (or <strong>Check Service</strong>, depending on build label).</li>
+        <li>If needed, select <strong>Start Service</strong>.</li>
+      </ol>
+      <p>Expected result: service shows as <code>running</code>.</p>
+
+      <h2>Step 4 - Configure licensing connection</h2>
+      <ol>
+        <li>Go to the <strong>Licensing</strong> tab.</li>
+        <li>Set <strong>Server URL</strong>.</li>
+        <li>Enter API key or license key as required by your environment.</li>
+        <li>Use <strong>Set Server</strong> (or <strong>Configure + Connect</strong>).</li>
+      </ol>
+      <p>For dev/test only with self-signed certs, enable <code>Do not verify cert</code>.</p>
+      <div class="callout callout-dev">
+        <div class="callout-title">Dev/Test only</div>
+        <p>Do not leave cert verification disabled in production environments.</p>
+      </div>
+
+      <h2>Step 5 - Activate and verify license</h2>
+      <ol>
+        <li>Select <strong>Activate</strong>.</li>
+        <li>Select <strong>Status</strong> / <strong>Check License</strong>.</li>
+        <li>Confirm activation in output and status text.</li>
+      </ol>
+
+      <h2>Step 6 - Create and run first plan</h2>
+      <ol>
+        <li>Go to <strong>Plans</strong>.</li>
+        <li>Set repo path, plan name, type, and source volume.</li>
+        <li>Select <strong>Add Plan</strong>.</li>
+        <li>Select <strong>Run Plan</strong>.</li>
+      </ol>
+
+      <h2>Step 7 - Confirm result</h2>
+      <ul>
+        <li>Open <strong>Output</strong> tab and check final status lines.</li>
+        <li>If needed, copy output and share with support.</li>
+      </ul>
+
+      <h2>If you get stuck</h2>
+      <ol>
+        <li>Retry Service status first.</li>
+        <li>Retry Set Server and then License Status.</li>
+        <li>Use the troubleshooting page linked below and collect Output logs.</li>
+      </ol>
+      <div class="callout callout-tip">
+        <div class="callout-title">Support tip</div>
+        <p>Include Output tab logs with timestamp when opening a support request.</p>
+      </div>
+
+      <h2>Quick troubleshooting</h2>
+      <ul>
+        <li><strong>Service not running:</strong> use Start Service, then retry status.</li>
+        <li><strong>Activation fails:</strong> verify server URL, key, and cert setting.</li>
+        <li><strong>Seat limit reached:</strong> free a machine seat in portal/admin workflows.</li>
+        <li><strong>No output updates:</strong> retry from Output tab using Status.</li>
+      </ul>
+
+      <h2>Next steps</h2>
+      <ul>
+        <li>Local app licensing details: <a href="USER_LOCAL_APP_LICENSING.html"><code>USER_LOCAL_APP_LICENSING.html</code></a></li>
+        <li>Local app plans guide: <a href="USER_LOCAL_APP_PLANS.html"><code>USER_LOCAL_APP_PLANS.html</code></a></li>
+        <li>Activation/connection troubleshooting: <a href="USER_TROUBLESHOOTING_ACTIVATION_CONNECTION.html"><code>USER_TROUBLESHOOTING_ACTIVATION_CONNECTION.html</code></a></li>
+        <li>Manager/server reference: <a href="DOCUMENTATION_SERVER.html"><code>DOCUMENTATION_SERVER.html</code></a></li>
+        <li>Licensing portal reference: <a href="DOCUMENTATION_LICENSING_SERVER.html"><code>DOCUMENTATION_LICENSING_SERVER.html</code></a></li>
+      </ul>
+    </div>
+  </div>
+  <footer class="doc-footer"><a href="https://www.bsafesoft.com">BSAFE Software</a> &nbsp;&ndash;&nbsp; &#169; 2026 bsafesoft.com. &nbsp;&ndash;&nbsp; All rights reserved.</footer>
+</body>
+</html>

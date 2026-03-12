@@ -1,0 +1,36 @@
+; storvsc.inf - Hyper-V Virtual Storage Controller
+; Bundled with BSAFE DHR for offline driver injection.
+
+[Version]
+Signature   = "$Windows NT$"
+Class       = SCSIAdapter
+ClassGuid   = {4D36E97B-E325-11CE-BFC1-08002BE10318}
+Provider    = %MSFT%
+DriverVer   = 06/21/2006,10.0.0.0
+CatalogFile = storvsc.cat
+
+[Manufacturer]
+%MSFT% = MSFT_Models,NTamd64
+
+[MSFT_Models.NTamd64]
+%storvsc.DeviceDesc% = storvsc_Inst, {BA6163D9-04A1-4D29-B605-72E2FFB1DC7F}\MsstorvscDevice
+%storvsc.DeviceDesc% = storvsc_Inst, VMBUS\{BA6163D9-04A1-4D29-B605-72E2FFB1DC7F}
+
+[storvsc_Inst]
+CopyFiles = @storvsc.sys
+
+[storvsc_Inst.Services]
+AddService = storvsc, 0x00000002, storvsc_Service_Inst
+
+[storvsc_Service_Inst]
+DisplayName    = %storvsc.SVCDESC%
+ServiceType    = 1
+StartType      = 0
+ErrorControl   = 3
+ServiceBinary  = %12%\storvsc.sys
+LoadOrderGroup = SCSI Miniport
+
+[Strings]
+MSFT = "Microsoft"
+storvsc.DeviceDesc = "Hyper-V Virtual Storage Controller"
+storvsc.SVCDESC = "Microsoft Hyper-V Storage Virtualization Driver"

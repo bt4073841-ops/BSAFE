@@ -1,0 +1,68 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Licensing PHP – Implementation Notes - BSAFE Documentation</title>
+  <link rel="stylesheet" href="../style.css">
+  <style>
+    :root { --bg: #1a1b26; --surface: #24283b; --text: #c0caf5; --muted: #9aa5ce; --heading: #7aa2f7; --accent: #bb9af7; --border: #3b4261; --code: #1e2030; }
+    body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe UI", system-ui, sans-serif; line-height: 1.65; }
+    .wrap { max-width: 56rem; margin: 0 auto; background: var(--surface); min-height: 100vh; padding: 2rem 2.5rem 4rem; }
+    h1 { margin-top: 0; color: var(--accent); border-bottom: 2px solid var(--accent); padding-bottom: .35rem; }
+    h2 { color: var(--heading); margin-top: 2rem; border-bottom: 1px solid var(--border); padding-bottom: .25rem; }
+    h3 { color: var(--accent); margin-top: 1.2rem; }
+    code { background: var(--code); padding: .12rem .35rem; border-radius: 4px; }
+    pre { background: var(--code); border: 1px solid var(--border); border-radius: 6px; padding: .8rem 1rem; overflow-x: auto; }
+    table { width: 100%; border-collapse: collapse; margin: .75rem 0; }
+    th, td { border: 1px solid var(--border); padding: .45rem .7rem; text-align: left; }
+    th { background: #1f2335; color: var(--heading); }
+    tr:nth-child(even) td { background: #1e2030; }
+    a { color: #7dcfff; }
+    .muted { color: var(--muted); }
+  </style>
+</head>
+<body>
+  <header class="doc-header">
+    <a href="../README.html" class="doc-logo-wrap"><span class="doc-logo-svg" aria-hidden="true"><svg viewBox="0 0 32 32" fill="none"><path d="M16 2L4 8v8c0 6.5 5.2 12.3 12 14 6.8-1.7 12-7.5 12-14V8L16 2z" fill="#1d2a40" stroke="#7db5ff" stroke-width="1.5"/><text x="16" y="20" text-anchor="middle" fill="#7db5ff" font-size="12" font-weight="700">B</text></svg></span>BSAFE</a>
+    <span class="doc-title">Documentation</span>
+    <nav class="doc-nav"><a href="index.html">Web docs</a> &nbsp; <a href="../README.html">Docs index</a></nav>
+  </header>
+  <div class="wrap">
+    <h1>Licensing PHP – Implementation Notes</h1>
+    <p class="muted">Reference for licensing-php implementation details. (Node deployment has been removed; PHP is the single licensing server.)</p>
+
+    <h2>1. Implementation Summary</h2>
+    <table>
+      <thead><tr><th>Feature</th><th>licensing-php</th></tr></thead>
+      <tbody>
+        <tr><td><strong>Error handler</strong></td><td><code>includes/error_handler.php</code> – redirect to /oops or JSON 500</td></tr>
+        <tr><td><strong>Oops page</strong></td><td>/oops – branded HTML</td></tr>
+        <tr><td><strong>Base path</strong></td><td>BSAFE_BASE_PATH for subdirectory installs</td></tr>
+        <tr><td><strong>Admin structure</strong></td><td>admin.php, admin_handlers.php, admin_views.php</td></tr>
+        <tr><td><strong>Password change</strong></td><td>Implemented (account + admin)</td></tr>
+        <tr><td><strong>Signup email config</strong></td><td><code>get_email_cfg</code> from store</td></tr>
+        <tr><td><strong>App error logging</strong></td><td><code>app_log_error</code> to app-errors.log</td></tr>
+        <tr><td><strong>Rate limiting</strong></td><td><code>rate_limit</code>, <code>rate_limit_by_id</code>; configurable in Admin &gt; Intrusion</td></tr>
+        <tr><td><strong>User agreement</strong></td><td>docs/legal/USER_AGREEMENT.txt</td></tr>
+      </tbody>
+    </table>
+
+    <h2>2. Protocol Documentation</h2>
+    <ul>
+      <li><a href="../protocol/HTTP_REMOTE_PROTOCOL.html">HTTP Remote Protocol</a> – canonical API endpoints</li>
+      <li><a href="../protocol/DATA_DICTIONARY.html">Data Dictionary</a> – field names</li>
+      <li><a href="../protocol/PROTOCOL_MESSAGING.html">Messaging Protocol</a> – wire formats</li>
+    </ul>
+
+    <h2>3. Related Docs</h2>
+    <ul>
+      <li><a href="DOCUMENTATION_LICENSING_SERVER.html">Licensing Server reference</a></li>
+      <li><a href="DOCUMENTATION_LICENSING_STRUCTURE.html">Licensing Portal Structure</a></li>
+      <li><a href="../RUNTIME_NOTES.html">Licensing runtime notes</a> – Debugging signup, logs, fault detection</li>
+      <li><a href="../../licensing-php/docs/API_AND_FEATURES.md">licensing-php API and features</a></li>
+    </ul>
+  </div>
+  <footer class="doc-footer"><a href="https://www.bsafesoft.com">BSAFE Software</a> &nbsp;&ndash;&nbsp; &#169; 2026 bsafesoft.com.</footer>
+</body>
+</html>

@@ -1,0 +1,166 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>BSAFE Licensing Server Hardening Guide</title>
+  <style>
+    :root {
+      --bg: #1a1b26; --surface: #24283b; --text: #c0caf5; --muted: #9aa5ce;
+      --heading: #7aa2f7; --accent: #bb9af7; --border: #3b4261; --code: #1e2030;
+      --green: #9ece6a; --yellow: #e0af68;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe UI", system-ui, -apple-system, sans-serif; line-height: 1.65; }
+    .wrap { max-width: 60rem; margin: 0 auto; background: var(--surface); min-height: 100vh; padding: 2rem 2.25rem 3rem; }
+    h1 { margin-top: 0; color: var(--accent); border-bottom: 2px solid var(--accent); padding-bottom: .35rem; }
+    h2 { color: var(--heading); margin-top: 2rem; border-bottom: 1px solid var(--border); padding-bottom: .25rem; }
+    h3 { color: var(--accent); margin-top: 1.2rem; }
+    code { background: var(--code); padding: .12rem .35rem; border-radius: 4px; font-family: Consolas, monospace; }
+    pre { background: var(--code); border: 1px solid var(--border); border-radius: 6px; padding: .8rem 1rem; overflow-x: auto; }
+    .muted { color: var(--muted); }
+    .ok { color: var(--green); font-weight: 600; }
+    .note { border-left: 3px solid var(--yellow); background: #1f2335; padding: .55rem .8rem; border-radius: 0 4px 4px 0; }
+    table { width: 100%; border-collapse: collapse; margin-top: .6rem; }
+    th, td { border: 1px solid var(--border); padding: .45rem .6rem; text-align: left; vertical-align: top; }
+    th { color: var(--heading); background: #1f2335; }
+  </style>
+  <link rel="stylesheet" href="../style.css">
+</head>
+<body>
+  <header class="doc-header">
+    <a href="../README.html" class="doc-logo-wrap">
+      <span class="doc-logo-svg" aria-hidden="true"><svg viewBox="0 0 32 32" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M16 2L4 8v8c0 6.5 5.2 12.3 12 14 6.8-1.7 12-7.5 12-14V8L16 2z" fill="#1d2a40" stroke="#7db5ff" stroke-width="1.5"/><text x="16" y="20" text-anchor="middle" fill="#7db5ff" font-family="Segoe UI,Arial,sans-serif" font-size="12" font-weight="700">B</text></svg></span>
+      BSAFE
+    </a>
+    <span class="doc-title">Documentation</span>
+    <nav class="doc-nav"><a href="index.html">Web docs</a> &nbsp; <a href="../README.html">Docs index</a></nav>
+  </header>
+<div class="wrap">
+  <h1>Licensing Server Hardening Guide</h1>
+  <p class="muted">Scope: licensing site (<code>licensing-php</code>) web portal, account auth, payment flows, and entitlement APIs.</p>
+
+  <h2>1. Security Objectives</h2>
+  <ul>
+    <li>Protect account authentication and admin operations from web attacks.</li>
+    <li>Protect license activation from abuse and seat bypass attempts.</li>
+    <li>Ensure payment events are idempotent and tamper-resistant.</li>
+    <li>Minimize data exposure through strict validation and encoding.</li>
+  </ul>
+
+  <h2>2. Implemented Hardening Controls</h2>
+
+  <h3>2.1 HTTP Security and Browser Isolation</h3>
+  <ul>
+    <li class="ok">Security headers enabled: <code>X-Content-Type-Options</code>, <code>X-Frame-Options</code>, <code>Referrer-Policy</code>, <code>Permissions-Policy</code>, CSP, HSTS.</li>
+    <li class="ok">CSP moved to nonce-based script policy for script execution control.</li>
+    <li class="ok">Inline HTML event handlers removed from rendered views.</li>
+  </ul>
+
+  <h3>2.2 CSRF and Origin Control</h3>
+  <ul>
+    <li class="ok">State-changing browser API requests under <code>/api/*</code> are origin checked.</li>
+    <li class="ok">Cross-site browser origins are blocked with <code>403</code>.</li>
+    <li class="ok">Allowed origins include same-origin plus configured site/OAuth/CORS origins.</li>
+  </ul>
+
+  <h3>2.3 Proxy and Client IP Trust</h3>
+  <ul>
+    <li class="ok">Proxy trust is configurable via <code>--trust-proxy</code> / <code>BSAFE_TRUST_PROXY</code>.</li>
+    <li class="ok">Auth audit IP metadata now uses <code>req.ip</code> (proxy-aware) instead of raw spoofable headers.</li>
+  </ul>
+
+  <h3>2.4 Auth Flow Hardening</h3>
+  <ul>
+    <li class="ok">Direct signup endpoint disabled. Two-step signup with email verification required.</li>
+    <li class="ok">Password reset with email code verification.</li>
+    <li class="ok">Optional login MFA with email challenge.</li>
+    <li class="ok">Password policy enforcement (length, complexity, common password rejection).</li>
+    <li class="ok">OAuth flow includes state tracking and hardened callback control flow.</li>
+  </ul>
+
+  <h3>2.5 Rate Limiting and Abuse Controls</h3>
+  <ul>
+    <li class="ok">Route-level rate guards on auth/account/license endpoints.</li>
+    <li class="ok">Limiter backend moved to sqlite for durable, shared, atomic enforcement.</li>
+    <li class="ok">Stale limiter entries cleaned by periodic cleanup task.</li>
+    <li class="ok">Login: 3 attempts per day per email, plus 10/min per IP.</li>
+    <li class="ok">Password reset: 3 requests per day per email; 5 verify attempts per ticket per 15 min.</li>
+    <li class="ok">Support messages: 5 per hour per user (members only).</li>
+    <li class="ok">Admin unblock: Security tab lets admins clear rate limits for verified users or IPs.</li>
+  </ul>
+
+  <h3>2.6 Data-at-Rest Protection</h3>
+  <ul>
+    <li class="ok">Sensitive settings encrypted at rest in SQLite via AES-256-GCM.</li>
+    <li class="ok">Keys include Stripe, PayPal, OAuth secrets, SMTP password.</li>
+  </ul>
+
+  <h3>2.7 Payment Integrity</h3>
+  <ul>
+    <li class="ok">Stripe webhook signature verification enforced.</li>
+    <li class="ok">Payment+license creation path made atomic/idempotent.</li>
+    <li class="ok">Unique constraint on provider payment IDs blocks duplicate issuance.</li>
+    <li class="ok">PayPal return validates completion state and amount match.</li>
+  </ul>
+
+  <h3>2.8 License API Hardening</h3>
+  <ul>
+    <li class="ok">Strict input validation for license key and machine metadata.</li>
+    <li class="ok">Seat limits enforced in activation path.</li>
+    <li class="ok"><code>/api/licenses/revoke</code> now requires auth and ownership/admin rights.</li>
+  </ul>
+
+  <h3>2.9 Reliability and Observability</h3>
+  <ul>
+    <li class="ok">Structured request logging with request IDs.</li>
+    <li class="ok">Global error handler prevents stack trace leakage to clients.</li>
+    <li class="ok">SQLite WAL mode, schema migrations, and periodic cleanup jobs enabled.</li>
+    <li class="ok">Auth and admin audit logs available in admin UI/API.</li>
+  </ul>
+
+  <h2>3. Threat to Control Matrix</h2>
+  <table>
+    <thead><tr><th>Threat</th><th>Control</th><th>Status</th></tr></thead>
+    <tbody>
+      <tr><td>Credential stuffing</td><td>Rate limits + MFA option + password policy</td><td>Implemented</td></tr>
+      <tr><td>Cross-site request forgery</td><td>Origin/Referer checks on API writes</td><td>Implemented</td></tr>
+      <tr><td>XSS amplification</td><td>Nonce CSP + no inline event handlers</td><td>Implemented</td></tr>
+      <tr><td>Payment replay / duplicate issue</td><td>Atomic idempotent payment-license transaction</td><td>Implemented</td></tr>
+      <tr><td>Header spoofed IP logs</td><td>Proxy-aware <code>req.ip</code> with configurable trust</td><td>Implemented</td></tr>
+    </tbody>
+  </table>
+
+  <h2>4. Production Checklist</h2>
+  <ul>
+    <li>Set <code>BSAFE_TRUST_PROXY</code> to your exact proxy topology, not broad wildcard values.</li>
+    <li>Set CORS origins narrowly. Avoid <code>*</code> in production.</li>
+    <li>Use valid TLS certs and keep HSTS enabled.</li>
+    <li>Rotate auth secret and signing key under controlled maintenance windows.</li>
+    <li>Back up <code>lic-data</code> and monitor auth/audit log anomalies.</li>
+    <li>Keep PHP and extensions current with regular patching.</li>
+  </ul>
+
+  <h2>5. Residual Risks and Future Work</h2>
+  <ul>
+    <li>Add optional captcha/challenge for high-risk auth events.</li>
+    <li>Add account lockout policy with alerting threshold.</li>
+    <li>Add security config self-check endpoint for operator validation.</li>
+    <li>Add automated security regression tests for CSP and origin-check behavior.</li>
+  </ul>
+
+  <h2>6. Related Docs</h2>
+  <ul>
+    <li><a href="DOCUMENTATION_LICENSING_SERVER.html">Licensing Server reference</a> – full API and portal docs</li>
+    <li><a href="../RUNTIME_NOTES.html">Licensing runtime notes</a> – logs, fault detection, debugging signup</li>
+    <li><a href="../ops/SECURITY_CHECKLIST.html">Production security checklist</a> – pre-launch checklist</li>
+    <li><a href="../../licensing-php/docs/API_AND_FEATURES.md">licensing-php API and features</a></li>
+    <li><a href="HARDENING_BSAFE_EXE.html">Hardening BSAFE.exe</a> – client-side controls</li>
+    <li><a href="HARDENING_BSAFE_MANAGER.html">Hardening BSAFE Manager</a> – manager controls</li>
+  </ul>
+
+  <p class="note">This guide focuses on technical controls already implemented plus operator actions required to keep the deployment hardened in production.</p>
+</div>
+  <footer class="doc-footer"><a href="https://www.bsafesoft.com">BSAFE Software</a> &nbsp;&ndash;&nbsp; &#169; 2026 bsafesoft.com. &nbsp;&ndash;&nbsp; All rights reserved.</footer>
+</body>
+</html>

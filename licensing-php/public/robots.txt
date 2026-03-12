@@ -1,0 +1,12 @@
+# BSAFE Licensing Portal
+# Update Sitemap URL below if deploying to a different domain
+# Admin, API, account, and analytics are not for crawlers or indexing.
+User-agent: *
+Allow: /
+Disallow: /admin
+Disallow: /admin/
+Disallow: /analytics
+Disallow: /api/
+Disallow: /account
+
+Sitemap: https://www.bsafesoft.com/sitemap.xml

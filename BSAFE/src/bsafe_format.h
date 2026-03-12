@@ -1,0 +1,133 @@
+#pragma once
+#include "bsafe_common.h"
+#include "bsafe_crypto.h"
+
+#include <array>
+#include <chrono>
+#include <cstdint>
+#include <ctime>
+#include <string>
+#include <vector>
+
+// Shared time helpers for retention (gc, repack). ISO date or date+time -> UTC time_t.
+bool ParseIsoTimestamp(const std::string& s, std::tm& out);
+std::time_t TimeUtcFromTm(const std::tm& tm);
+std::time_t TimeTFromFileTime(const fs::file_time_type& ftime);
+
+// Sanitize a string for use as a single filename component on Windows.
+// Replaces reserved characters (< > : " / \ | ? *) and control chars with '_',
+// and trims trailing spaces/dots (which Windows forbids).
+std::wstring SanitizeFilenameComponent(std::wstring s);
+
+static constexpr uint32_t kIndexMagic = 0x31534942u;   // 'BSI1' record (v1 index format)
+static constexpr uint32_t kIndexFileMagicV2 = 0x32534942u; // 'BSI2' index file with compression support
+
+#pragma pack(push, 1)
+struct PackTrailer {
+  uint32_t magic;      // 'BSPT'
+  uint32_t ver;        // 1
+  uint32_t packId;
+  uint64_t payloadBytes;
+  uint8_t  payloadSha256[32];
+  uint32_t crc;        // CRC32 over bytes [magic..payloadSha256]
+};
+#pragma pack(pop)
+
+#pragma pack(push, 1)
+struct IndexChecksum {
+  uint32_t magic;   // 'BSIC'
+  uint32_t ver;     // 1
+  uint64_t bytes;   // bytes of index file
+  uint64_t records; // record count
+  uint8_t  sha256[32];
+  uint32_t crc;     // CRC32 over bytes [magic..sha256]
+};
+#pragma pack(pop)
+
+#pragma pack(push, 1)
+struct IndexRecord {
+  uint32_t magic;
+  uint8_t  sha[32];
+  uint32_t packId;
+  uint64_t offset;
+  uint32_t length;
+  uint32_t crc;  // CRC32 over bytes [magic..length]
+};
+
+// Index v2 record (after 8-byte file header): adds storedLength (bytes in pack; if < length, chunk is compressed)
+struct IndexRecordV2 {
+  uint32_t magic;   // kIndexMagic
+  uint8_t  sha[32];
+  uint32_t packId;
+  uint64_t offset;
+  uint32_t length;
+  uint32_t storedLength; // bytes actually stored in pack (<= length; if < length, stored data is compressed)
+  uint32_t crc;     // CRC32 over bytes [magic..storedLength]
+};
+#pragma pack(pop)
+
+static_assert(sizeof(IndexRecord) == 56, "IndexRecord must be packed (56 bytes).");
+static_assert(sizeof(IndexRecordV2) == 60, "IndexRecordV2 must be packed (60 bytes).");
+
+struct ChunkLoc {
+  uint32_t packId = 0;
+  uint64_t offset = 0;
+  uint32_t length = 0;       // uncompressed size
+  uint32_t storedLength = 0; // bytes in pack (0 means same as length, i.e. uncompressed)
+};
+
+// Minimal manifest model (JSONL)
+struct ManifestMeta {
+  uint32_t ver = 0;
+  uint64_t size = 0;
+  uint32_t chunk = 0;
+  std::string ts;
+  std::string machine;
+  std::string volume;
+  std::string fs;
+  std::string mode;
+  // Optional fields (for delta-chain manifests).
+  std::string parent;      // parent manifest filename (relative to manifests/), if any
+  uint32_t chainDepth = 0; // 0 for full/base; increments for each delta
+};
+
+// Manifest mode strings (meta.mode). Keep consistent across code and docs.
+static constexpr const char* kManifestModeNtfsUsedBlocks = "ntfs_used_blocks";
+static constexpr const char* kManifestModeNtfsUsedBlocksDelta = "ntfs_used_blocks_delta";
+static constexpr const char* kManifestModeNtfsUsedBlocksSynth = "ntfs_used_blocks_synth";
+
+#include <array>
+
+struct ManifestSeal {
+  bool present = false;
+  std::array<uint8_t,32> streamSha{};
+  uint64_t bytes = 0;
+};
+
+struct ManifestEntry {
+  uint64_t off = 0;
+  uint32_t len = 0;
+  std::array<uint8_t,32> sha{};
+};
+
+ManifestMeta ReadManifestMeta(const fs::path& manifestPath);
+void ReadManifestEntries(const fs::path& manifestPath, std::vector<ManifestEntry>& out);
+bool ReadManifestSeal(const fs::path& manifestPath, ManifestSeal& out);
+
+fs::path RepoDataDir(const fs::path& repoRoot);    // repo/  (all data lives here)
+fs::path RepoPacksDir(const fs::path& repoRoot);
+fs::path RepoManifestsDir(const fs::path& repoRoot);
+fs::path RepoManifestsTempDir(const fs::path& repoRoot);
+fs::path RepoIndexPath(const fs::path& repoRoot);
+fs::path RepoIndexChkPath(const fs::path& repoRoot);
+fs::path RepoBstPath(const fs::path& repoRoot);   // bsafe.bst at repo root (top level)
+fs::path RepoLogDir(const fs::path& repoRoot);
+fs::path RepoLogPath(const fs::path& repoRoot);
+fs::path RepoBootDir(const fs::path& repoRoot);
+fs::path RepoDisksDir(const fs::path& repoRoot);
+fs::path RepoGcDir(const fs::path& repoRoot);
+fs::path RepoLockPath(const fs::path& repoRoot);
+fs::path RepoReportsDir(const fs::path& repoRoot);
+
+std::wstring PackName(uint32_t id);
+fs::path PackPath(const fs::path& repoRoot, uint32_t id);

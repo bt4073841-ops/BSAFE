@@ -1,0 +1,126 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>BSAFE Manager Hardening Guide</title>
+  <style>
+    :root {
+      --bg: #1a1b26; --surface: #24283b; --text: #c0caf5; --muted: #9aa5ce;
+      --heading: #7aa2f7; --accent: #bb9af7; --border: #3b4261; --code: #1e2030;
+      --green: #9ece6a; --yellow: #e0af68;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe UI", system-ui, -apple-system, sans-serif; line-height: 1.65; }
+    .wrap { max-width: 58rem; margin: 0 auto; background: var(--surface); min-height: 100vh; padding: 2rem 2.25rem 3rem; }
+    h1 { margin-top: 0; color: var(--accent); border-bottom: 2px solid var(--accent); padding-bottom: .35rem; }
+    h2 { color: var(--heading); margin-top: 2rem; border-bottom: 1px solid var(--border); padding-bottom: .25rem; }
+    h3 { color: var(--accent); margin-top: 1.2rem; }
+    code { background: var(--code); padding: .12rem .35rem; border-radius: 4px; font-family: Consolas, monospace; }
+    pre { background: var(--code); border: 1px solid var(--border); border-radius: 6px; padding: .8rem 1rem; overflow-x: auto; }
+    .muted { color: var(--muted); }
+    .ok { color: var(--green); font-weight: 600; }
+    .note { border-left: 3px solid var(--yellow); background: #1f2335; padding: .55rem .8rem; border-radius: 0 4px 4px 0; }
+    table { width: 100%; border-collapse: collapse; margin-top: .6rem; }
+    th, td { border: 1px solid var(--border); padding: .45rem .6rem; text-align: left; vertical-align: top; }
+    th { color: var(--heading); background: #1f2335; }
+  </style>
+  <link rel="stylesheet" href="../style.css">
+</head>
+<body>
+  <header class="doc-header">
+    <a href="../README.html" class="doc-logo-wrap">
+      <span class="doc-logo-svg" aria-hidden="true"><svg viewBox="0 0 32 32" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M16 2L4 8v8c0 6.5 5.2 12.3 12 14 6.8-1.7 12-7.5 12-14V8L16 2z" fill="#1d2a40" stroke="#7db5ff" stroke-width="1.5"/><text x="16" y="20" text-anchor="middle" fill="#7db5ff" font-family="Segoe UI,Arial,sans-serif" font-size="12" font-weight="700">B</text></svg></span>
+      BSAFE
+    </a>
+    <span class="doc-title">Documentation</span>
+    <nav class="doc-nav"><a href="index.html">Web docs</a> &nbsp; <a href="../README.html">Docs index</a></nav>
+  </header>
+<div class="wrap">
+  <h1>BSAFE Manager Hardening Guide</h1>
+  <p class="muted">Scope: <code>BSAFE_Manager.exe</code> monitoring and remote-command server.</p>
+
+  <h2>1. Security Model</h2>
+  <ul>
+    <li>HTTPS dashboard for operators and API for agents.</li>
+    <li>Two auth planes: user session auth for UI, API key auth for agents.</li>
+    <li>Remote command queue to agents with server-side command restrictions.</li>
+  </ul>
+
+  <h2>2. Implemented Hardening Controls</h2>
+
+  <h3>2.1 Transport and Identity</h3>
+  <ul>
+    <li class="ok">HTTPS by default with certificate support.</li>
+    <li class="ok">API key required for agent endpoints.</li>
+    <li class="ok">Session-based user authentication for dashboard endpoints.</li>
+  </ul>
+
+  <h3>2.2 Account and Privilege Safety</h3>
+  <ul>
+    <li class="ok">Admin role gating for sensitive UI and API actions.</li>
+    <li class="ok">Forced password change workflow for default credentials.</li>
+    <li class="ok">Runtime password reset trigger handled in controlled manner.</li>
+  </ul>
+
+  <h3>2.3 Input Validation and API Hardening</h3>
+  <ul>
+    <li class="ok">Strict validation for machine, plan, operation, status, and text fields.</li>
+    <li class="ok">Control-character filtering for payload values.</li>
+    <li class="ok">Additional markup/meta-character restrictions on name-like fields.</li>
+    <li class="ok">Command argument safeguards reject unsafe metacharacters.</li>
+  </ul>
+
+  <h3>2.4 Remote Command Safety</h3>
+  <ul>
+    <li class="ok">Server command allowlist enforced for queued operations.</li>
+    <li class="ok">License commands added with explicit validation requirements.</li>
+    <li class="ok">Agent-side command execution includes additional allowlist and argument checks.</li>
+  </ul>
+
+  <h3>2.5 Output Encoding and XSS Reduction</h3>
+  <ul>
+    <li class="ok">JSON output escaping for user and agent-controlled values.</li>
+    <li class="ok">Frontend rendering hardening with safer validation paths.</li>
+  </ul>
+
+  <h3>2.6 Logging and Auditability</h3>
+  <ul>
+    <li class="ok">Runtime log written to file and console.</li>
+    <li class="ok">Key actions recorded: login, registration, command queue, ack/result, disconnects.</li>
+  </ul>
+
+  <h2>3. Defensive Controls Matrix</h2>
+  <table>
+    <thead><tr><th>Threat</th><th>Primary Control</th><th>Status</th></tr></thead>
+    <tbody>
+      <tr><td>Unauthorized agent posts</td><td>API key check</td><td>Implemented</td></tr>
+      <tr><td>Unauthorized admin action</td><td>Session auth + role check</td><td>Implemented</td></tr>
+      <tr><td>Command abuse</td><td>Allowlist + arg validation</td><td>Implemented</td></tr>
+      <tr><td>Malformed payload crashes</td><td>Input validation</td><td>Implemented</td></tr>
+      <tr><td>Log blind spots</td><td>Persistent runtime logging</td><td>Implemented</td></tr>
+    </tbody>
+  </table>
+
+  <h2>4. Production Checklist</h2>
+  <ul>
+    <li>Use a trusted certificate, avoid permanent self-signed deployments.</li>
+    <li>Rotate API key periodically and after any suspected leak.</li>
+    <li>Enforce strong admin password policy and remove default credentials quickly.</li>
+    <li>Limit network exposure to expected agent and operator networks only.</li>
+    <li>Back up manager data directory and logs regularly.</li>
+  </ul>
+
+  <h2>5. Known Operational Risks</h2>
+  <p class="note">If operators allow <code>--dont-verify-cert</code> on agents permanently, MITM risk increases. This option should stay test-only and be audited.</p>
+
+  <h2>6. Related Docs</h2>
+  <ul>
+    <li><code>DOCUMENTATION_SERVER.html</code> for full manager behavior and API details.</li>
+    <li><code>HARDENING_BSAFE_EXE.html</code> for agent-side controls.</li>
+    <li><code>HARDENING_LICENSING_SERVER.html</code> for portal and licensing controls.</li>
+  </ul>
+</div>
+  <footer class="doc-footer"><a href="https://www.bsafesoft.com">BSAFE Software</a> &nbsp;&ndash;&nbsp; &#169; 2026 bsafesoft.com. &nbsp;&ndash;&nbsp; All rights reserved.</footer>
+</body>
+</html>

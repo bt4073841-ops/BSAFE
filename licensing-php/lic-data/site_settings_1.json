@@ -1,0 +1,107 @@
+[
+    {
+        "key": "staging_gate_enabled",
+        "value": "1",
+        "updated_at": "2026-03-03T05:21:32Z"
+    },
+    {
+        "key": "session_timeout_minutes",
+        "value": "60",
+        "updated_at": "2026-03-03T05:21:32Z"
+    },
+    {
+        "key": "smtp_host",
+        "value": "smtp.gmail.com",
+        "updated_at": "2026-03-03T05:22:16Z"
+    },
+    {
+        "key": "smtp_port",
+        "value": "587",
+        "updated_at": "2026-03-03T05:22:16Z"
+    },
+    {
+        "key": "smtp_encryption",
+        "value": "starttls",
+        "updated_at": "2026-03-03T05:22:16Z"
+    },
+    {
+        "key": "smtp_user",
+        "value": "bsafesoft@gmail.com",
+        "updated_at": "2026-03-03T05:22:16Z"
+    },
+    {
+        "key": "smtp_from",
+        "value": "bsafesoft@gmail.com",
+        "updated_at": "2026-03-03T05:22:16Z"
+    },
+    {
+        "key": "smtp_pass",
+        "value": "vuwzhcnnbhtkoqdz",
+        "updated_at": "2026-03-03T05:22:16Z"
+    },
+    {
+        "key": "stripe_secret_key",
+        "value": "sk_test_51T5lsXCXcIKaT0nuUNHIB5MzP5C3D6puJBNuRjIZFv2C68lhT3QikA0DRB0i49GA5Z0LZ7nVzbCGo71mVCO2YK6O00KAoVeEJR",
+        "updated_at": "2026-03-03T05:22:55Z"
+    },
+    {
+        "key": "stripe_webhook_secret",
+        "value": "whsec_7yc0eqaUqIUEtThFTqIEGKjx0n03xAav",
+        "updated_at": "2026-03-03T05:23:08Z"
+    },
+    {
+        "key": "site_url",
+        "value": "https://www.bsafesoft.com/account",
+        "updated_at": "2026-03-03T05:24:45Z"
+    },
+    {
+        "key": "paypal_client_id",
+        "value": "",
+        "updated_at": "2026-03-03T05:24:33Z"
+    },
+    {
+        "key": "paypal_mode",
+        "value": "sandbox",
+        "updated_at": "2026-03-03T05:24:33Z"
+    },
+    {
+        "key": "stripe_logo_url",
+        "value": "https://www.bsafesoft.com/images/banner-main.png",
+        "updated_at": "2026-03-03T05:24:33Z"
+    },
+    {
+        "key": "stripe_display_name",
+        "value": "BSAFE Software",
+        "updated_at": "2026-03-03T05:24:33Z"
+    },
+    {
+        "key": "stripe_background_color",
+        "value": "#0b0f19",
+        "updated_at": "2026-03-03T05:24:33Z"
+    },
+    {
+        "key": "stripe_button_color",
+        "value": "#2563eb",
+        "updated_at": "2026-03-03T05:24:33Z"
+    },
+    {
+        "key": "stripe_font_family",
+        "value": "source_sans_pro",
+        "updated_at": "2026-03-03T05:24:33Z"
+    },
+    {
+        "key": "stripe_border_style",
+        "value": "rounded",
+        "updated_at": "2026-03-03T05:24:33Z"
+    },
+    {
+        "key": "paypal_brand_name",
+        "value": "",
+        "updated_at": "2026-03-03T05:24:33Z"
+    },
+    {
+        "key": "site_name",
+        "value": "BSAFE Software",
+        "updated_at": "2026-03-03T05:24:45Z"
+    }
+]

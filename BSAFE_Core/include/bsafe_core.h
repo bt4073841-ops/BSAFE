@@ -1,0 +1,66 @@
+#pragma once
+
+#include <cstdint>
+#include <functional>
+#include <string>
+#include <vector>
+
+namespace BsafeCore {
+
+struct ExecResult {
+  int exitCode = -1;
+  std::string output;
+  std::string error;
+  bool timedOut = false;
+};
+
+std::wstring GetBsafeExePath();
+ExecResult RunBsafe(const std::vector<std::wstring>& args, uint32_t timeoutMs = 300000);
+ExecResult RunBsafeStream(const std::vector<std::wstring>& args,
+                          const std::function<void(const std::string&)>& onStdoutLine,
+                          uint32_t timeoutMs = 300000,
+                          const std::function<bool()>& shouldCancel = {});
+
+// Convenience wrappers for common management flows.
+ExecResult SetServer(const std::wstring& serverUrl, const std::wstring& apiKey, bool dontVerifyCert);
+ExecResult LicenseActivate(const std::wstring& repo, const std::wstring& serverUrl, const std::wstring& licenseKey, bool dontVerifyCert);
+ExecResult LicenseRefresh(const std::wstring& repo, const std::wstring& serverUrl, bool dontVerifyCert);
+ExecResult LicenseStatus(const std::wstring& repo);
+struct LicensePolicySnapshot {
+  bool activated = false;
+  std::string planId;
+  std::string planName;
+  bool canRemoteCommand = false;
+  bool canBareMetal = false;
+  bool canDelta = false;
+  bool canEncryption = false;
+  uint64_t maxRepoBytes = 0;
+  std::string renewalDate;
+};
+LicensePolicySnapshot GetLicensePolicy(const std::wstring& repo);
+ExecResult LicenseClearCache();
+ExecResult AddDestination(const std::wstring& name, const std::wstring& repoPath);
+ExecResult ListDestinations();
+bool DeleteDestination(const std::wstring& name);
+bool SetDestinationCredentials(const std::wstring& name, const std::wstring& user, const std::wstring& password);
+bool GetDestinationCredentialsUser(const std::wstring& name, std::string& outUser);
+ExecResult PlanAdd(const std::wstring& repo, const std::wstring& name, const std::wstring& type, int keepDays, const std::wstring& volume,
+                   const std::wstring& scheduleMode, const std::wstring& scheduleTimeUtc, bool encrypt = false);
+ExecResult PlanList(const std::wstring& repo);
+
+// Ensures the current process has a network connection to a UNC repo (using stored credentials).
+// Returns true if repo is local, or connection succeeded or was already present. Call before PlanList for UNC repos.
+bool EnsureRepoConnected(const std::wstring& repo);
+
+// Stored backup path (registry) and share credentials (Credential Manager).
+std::string GetBackupPath();
+bool SetBackupPath(const std::wstring& path);
+bool SetBackupCredentials(const std::wstring& user, const std::wstring& password);
+bool GetBackupCredentialsUser(std::string& outUser);  // user only; password not returned for security
+
+// Repo encryption password (Windows Credential Manager). For scheduled encrypted backups.
+bool SetRepoEncryptPassword(const std::wstring& repoPath, const std::wstring& password);
+bool HasRepoEncryptPassword(const std::wstring& repoPath);
+bool DeleteRepoEncryptPassword(const std::wstring& repoPath);
+
+}  // namespace BsafeCore

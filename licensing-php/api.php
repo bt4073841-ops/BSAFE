@@ -1,0 +1,3479 @@
+<?php
+/**
+ * BSAFE Licensing API (PHP) - single entry point for normal hosting.
+ * License activate/refresh, public key, updates check/download/report, store, auth, cron.
+ * Storage: PDO SQLite if available, else JSON file (no extensions required).
+ * Requires: PHP 7.4+, OpenSSL. No Composer.
+ */
+declare(strict_types=1);
+
+error_reporting(E_ALL);
+ini_set('display_errors', '0');
+ini_set('log_errors', '1');
+
+ob_start();
+require_once __DIR__ . '/includes/security_headers.php';
+bsafe_security_headers();
+header('Content-Type: application/json; charset=utf-8');
+header('X-Content-Type-Options: nosniff');
+
+register_shutdown_function(function () {
+    $e = error_get_last();
+    if ($e !== null && in_array($e['type'], [E_ERROR, E_PARSE, E_CORE_ERROR, E_COMPILE_ERROR], true)) {
+        if (ob_get_level()) ob_end_clean();
+        http_response_code(500);
+        echo json_encode(['error' => 'Server error.']);
+    }
+});
+
+// Parse path/method first (before any heavy setup)
+$method = $_SERVER['REQUEST_METHOD'] ?? 'GET';
+$path = parse_url($_SERVER['REQUEST_URI'] ?? '/', PHP_URL_PATH);
+$path = '/' . trim((string) $path, '/');
+if (($base = dirname($_SERVER['SCRIPT_NAME'] ?? '')) !== '/' && $base !== '' && $base !== '.') {
+    $path = preg_replace('#^' . preg_quote($base, '#') . '#', '', $path) ?: '/';
+}
+$path = '/' . trim($path, '/');
+// Normalize /index.php/api/xyz to /api/xyz (when front controller is index.php)
+if (strpos($path, '/index.php') === 0) {
+    $path = substr($path, 10) ?: '/';
+    $path = '/' . trim($path, '/');
+}
+
+// GET /api/health - liveness for load balancers (no config/store required)
+if ($method === 'GET' && ($path === '/api/health' || $path === '/api/healthz')) {
+    header('Content-Type: application/json; charset=utf-8');
+    echo json_encode(['status' => 'ok', 'service' => 'BSAFE_Licensing']);
+    exit;
+}
+
+// GET /api/store/locale - detect currency from Accept-Language + IP geolocation (no auth)
+// Rates: live from Frankfurter (cached 6h) when available; else LOCALE_USD_RATES_OVERRIDE or static. Stripe has no simple display-rates API.
+if ($method === 'GET' && $path === '/api/store/locale') {
+    require_once __DIR__ . '/includes/locale_detect.php';
+    $locale = detect_locale();
+    if (defined('LOCALE_USD_RATES_OVERRIDE')) {
+        $rates = LOCALE_USD_RATES_OVERRIDE;
+        $locale['ratesSource'] = 'override';
+    } elseif (getenv('BSAFE_DISABLE_LIVE_RATES')) {
+        $rates = LOCALE_USD_RATES;
+        $locale['ratesSource'] = 'static';
+    } else {
+        $cachePath = sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'bsafe_locale_rates.json';
+        $live = locale_get_live_usd_rates($cachePath);
+        if ($live !== null) {
+            $rates = $live;
+            $locale['ratesSource'] = 'live';
+        } else {
+            $rates = LOCALE_USD_RATES;
+            $locale['ratesSource'] = 'static';
+        }
+    }
+    $locale['rates'] = $rates;
+    while (ob_get_level()) ob_end_clean();
+    echo json_encode($locale);
+    exit;
+}
+
+try {
+
+$appRoot = defined('BSAFE_PHP_ROOT') ? BSAFE_PHP_ROOT : __DIR__;
+$configFile = $appRoot . DIRECTORY_SEPARATOR . 'config.php';
+if (!is_file($configFile)) {
+    http_response_code(500);
+    echo json_encode(['error' => 'Missing config.php. Copy config.sample.php to config.php and configure.']);
+    exit;
+}
+
+$cfg = require $configFile;
+require_once $appRoot . DIRECTORY_SEPARATOR . 'includes' . DIRECTORY_SEPARATOR . 'config_validate.php';
+config_validate_production($cfg, $configFile);
+require_once $appRoot . DIRECTORY_SEPARATOR . 'includes' . DIRECTORY_SEPARATOR . 'error_handler.php';
+
+// GET /api/auth/password-rules - public, no auth (for client-side validation on signup, reset, etc.)
+if ($method === 'GET' && $path === '/api/auth/password-rules') {
+    require_once $appRoot . DIRECTORY_SEPARATOR . 'includes' . DIRECTORY_SEPARATOR . 'validation.php';
+    $rules = validation_password_rules_for_client($cfg['password_rules'] ?? null);
+    while (ob_get_level()) ob_end_clean();
+    header('Content-Type: application/json; charset=utf-8');
+    echo json_encode($rules);
+    exit;
+}
+require_once $appRoot . DIRECTORY_SEPARATOR . 'includes' . DIRECTORY_SEPARATOR . 'email.php';
+$dataDir = $cfg['data_dir'] ?? ($appRoot . DIRECTORY_SEPARATOR . 'lic-data');
+$dataDir = str_replace(['/', '\\'], DIRECTORY_SEPARATOR, $dataDir);
+$GLOBALS['bsafe_data_dir'] = $dataDir;
+$issuer = $cfg['issuer'] ?? 'BSAFE_Licensing_Server';
+$audience = $cfg['audience'] ?? 'BSAFE_Agent';
+
+if (!is_dir($dataDir)) {
+    if (!@mkdir($dataDir, 0755, true)) {
+        http_response_code(500);
+        echo json_encode([
+            'error' => 'Could not create data directory. Create it manually and ensure it is writable.',
+            'path' => $dataDir,
+            'app_root' => $appRoot,
+        ]);
+        exit;
+    }
+}
+$dataDir = realpath($dataDir) ?: $dataDir;
+$GLOBALS['bsafe_data_dir'] = $dataDir;
+
+require_once $appRoot . DIRECTORY_SEPARATOR . 'includes' . DIRECTORY_SEPARATOR . 'blocklist.php';
+$clientIp = $_SERVER['REMOTE_ADDR'] ?? '0.0.0.0';
+if (blocklist_is_ip_blocked($dataDir, $clientIp) !== null) {
+    http_response_code(403);
+    echo json_encode(['error' => 'Access denied.', 'unauthorized' => true]);
+    exit;
+}
+
+$useJsonStorage = ($cfg['storage'] ?? '') !== 'sqlite';
+$pdo = null;
+$jsonStore = null;
+
+if ($useJsonStorage) {
+    require_once __DIR__ . '/includes/storage_interface.php';
+    require_once __DIR__ . '/storage_json.php';
+    $maxRecordsPerShard = (int)($cfg['json_max_records_per_shard'] ?? 1000);
+    $store = new JsonStore($dataDir, $maxRecordsPerShard > 0 ? $maxRecordsPerShard : 1000);
+} else {
+    require_once __DIR__ . '/includes/storage_interface.php';
+    require_once __DIR__ . '/storage_pdo.php';
+    $dbPath = $dataDir . DIRECTORY_SEPARATOR . 'licensing.db';
+    $schemaPath = $appRoot . DIRECTORY_SEPARATOR . 'schema.sql';
+    $initDb = !is_file($dbPath) && is_file($schemaPath);
+    try {
+        $pdo = new PDO('sqlite:' . $dbPath, null, null, [
+            PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
+        ]);
+        $pdo->exec('PRAGMA journal_mode=WAL');
+    } catch (PDOException $e) {
+        http_response_code(500);
+        $hint = 'Ensure the lic-data folder exists and is writable. Run the server from the licensing-php directory.';
+        echo json_encode([
+            'error' => 'Database unavailable.',
+            'path' => $dbPath,
+            'detail' => $e->getMessage(),
+            'hint' => $hint,
+        ]);
+        exit;
+    }
+    if ($initDb) {
+        $sql = file_get_contents($schemaPath);
+        $pdo->exec($sql);
+        $pdo->exec("INSERT OR IGNORE INTO schema_version(version, applied_at) VALUES(8, datetime('now'))");
+    }
+    $mig9Path = $appRoot . DIRECTORY_SEPARATOR . 'migrations' . DIRECTORY_SEPARATOR . 'migration_9_product_type.sql';
+    if (is_file($mig9Path)) {
+        $hasProductType = false;
+        $info = [];
+        try {
+            $info = $pdo->query("PRAGMA table_info(releases)")->fetchAll(PDO::FETCH_ASSOC);
+            foreach ($info as $col) {
+                if (($col['name'] ?? '') === 'product_type') { $hasProductType = true; break; }
+            }
+        } catch (Throwable $e) { /* no releases table */ }
+        if (!$hasProductType && $info !== []) {
+            $pdo->exec(file_get_contents($mig9Path));
+            $pdo->exec("INSERT OR IGNORE INTO schema_version(version, applied_at) VALUES(9, datetime('now'))");
+        }
+    }
+    $migAlertsPath = $appRoot . DIRECTORY_SEPARATOR . 'migrations' . DIRECTORY_SEPARATOR . 'migration_13_alerts.sql';
+    if (is_file($migAlertsPath)) {
+        try {
+            $pdo->query("SELECT 1 FROM alerts LIMIT 1");
+        } catch (Throwable $e) {
+            $pdo->exec(file_get_contents($migAlertsPath));
+            $pdo->exec("INSERT OR IGNORE INTO schema_version(version, applied_at) VALUES(13, datetime('now'))");
+        }
+    }
+    $mig14Path = $appRoot . DIRECTORY_SEPARATOR . 'migrations' . DIRECTORY_SEPARATOR . 'migration_14_user_profile_timezone.sql';
+    if (is_file($mig14Path)) {
+        try {
+            $info = $pdo->query("PRAGMA table_info(user_profiles)")->fetchAll(PDO::FETCH_ASSOC);
+            $hasTz = false;
+            foreach ($info as $col) {
+                if (($col['name'] ?? '') === 'timezone') { $hasTz = true; break; }
+            }
+            if (!$hasTz) {
+                $pdo->exec(file_get_contents($mig14Path));
+                $pdo->exec("INSERT OR IGNORE INTO schema_version(version, applied_at) VALUES(14, datetime('now'))");
+            }
+        } catch (Throwable $e) {
+            /* user_profiles may not exist yet; skip migration */
+        }
+    }
+    $mig15Path = $appRoot . DIRECTORY_SEPARATOR . 'migrations' . DIRECTORY_SEPARATOR . 'migration_15_user_type.sql';
+    if (is_file($mig15Path)) {
+        try {
+            $info = $pdo->query("PRAGMA table_info(users)")->fetchAll(PDO::FETCH_ASSOC);
+            $hasUserType = false;
+            foreach ($info as $col) {
+                if (($col['name'] ?? '') === 'user_type') { $hasUserType = true; break; }
+            }
+            if (!$hasUserType) {
+                $pdo->exec(file_get_contents($mig15Path));
+                $pdo->exec("INSERT OR IGNORE INTO schema_version(version, applied_at) VALUES(15, datetime('now'))");
+            }
+        } catch (Throwable $e) {
+            /* users table may not exist yet; skip migration */
+        }
+    }
+    $mig16Path = $appRoot . DIRECTORY_SEPARATOR . 'migrations' . DIRECTORY_SEPARATOR . 'migration_16_must_change_password.sql';
+    if (is_file($mig16Path)) {
+        try {
+            $info = $pdo->query("PRAGMA table_info(user_profiles)")->fetchAll(PDO::FETCH_ASSOC);
+            $hasMustChange = false;
+            foreach ($info as $col) {
+                if (($col['name'] ?? '') === 'must_change_password') { $hasMustChange = true; break; }
+            }
+            if (!$hasMustChange) {
+                $pdo->exec(file_get_contents($mig16Path));
+                $pdo->exec("INSERT OR IGNORE INTO schema_version(version, applied_at) VALUES(16, datetime('now'))");
+            }
+        } catch (Throwable $e) {
+            /* user_profiles may not exist yet; skip migration */
+        }
+    }
+    $mig17Path = $appRoot . DIRECTORY_SEPARATOR . 'migrations' . DIRECTORY_SEPARATOR . 'migration_17_sessions.sql';
+    if (is_file($mig17Path)) {
+        try {
+            $pdo->query("SELECT 1 FROM sessions LIMIT 1");
+        } catch (Throwable $e) {
+            $pdo->exec(file_get_contents($mig17Path));
+            $pdo->exec("INSERT OR IGNORE INTO schema_version(version, applied_at) VALUES(17, datetime('now'))");
+        }
+    }
+    $store = new PdoStore($pdo);
+}
+$GLOBALS['bsafe_store'] = $store;
+require_once __DIR__ . '/includes/session_handler.php';
+session_handler_install($store, $dataDir);
+require_once __DIR__ . '/includes/activity.php';
+
+$privateKeyPem = '';
+if (extension_loaded('openssl')) {
+    $privateKeyPath = $cfg['private_key'] ?? ($dataDir . '/license_private_key.pem');
+    if (!is_file($privateKeyPath)) {
+        $key = openssl_pkey_new([
+            'private_key_bits' => 2048,
+            'private_key_type' => OPENSSL_KEYTYPE_RSA,
+        ]);
+        if ($key === false) {
+            http_response_code(500);
+            echo json_encode(['error' => 'Could not generate key.']);
+            exit;
+        }
+        openssl_pkey_export_to_file($key, $privateKeyPath, null, ['private_key_bits' => 2048]);
+        if (is_resource($key)) {
+            openssl_free_key($key);
+        }
+    }
+    $privateKeyPem = file_get_contents($privateKeyPath);
+    if ($privateKeyPem === false) {
+        $privateKeyPem = '';
+    }
+}
+
+require __DIR__ . '/jwt.php';
+require_once __DIR__ . '/auth.php';
+require __DIR__ . '/includes/session_jwt.php';
+
+$authSecret = bsafe_resolve_auth_secret($store);
+
+if (!function_exists('cleanText')) {
+    function cleanText(mixed $v, int $maxLen = 256): string {
+        if ($v === null || !is_string($v)) return '';
+        $v = preg_replace('/[\x00-\x1f\x7f]/', '', $v);
+        return substr(trim($v), 0, $maxLen);
+    }
+}
+if (!function_exists('isoUtc')) {
+    function isoUtc(): string {
+        return gmdate('Y-m-d\TH:i:s\Z');
+    }
+}
+require_once __DIR__ . '/includes/rate_limit.php';
+require_once __DIR__ . '/includes/rate_limit_unblock.php';
+if (!function_exists('rate_limit_by_id')) {
+    function rate_limit_by_id(string $baseKey, string $identifier, string $dataDir, int $window, int $max): bool {
+        $id = hash('sha256', $identifier, true);
+        $idHex = bin2hex($id);
+        $file = $dataDir . DIRECTORY_SEPARATOR . 'rate_' . preg_replace('/[^a-z0-9_]/', '', $baseKey) . '.json';
+        $now = time();
+        $fp = @fopen($file, 'c+');
+        if (!$fp) {
+            static $rate_limit_by_id_open_failed = [];
+            if (!isset($rate_limit_by_id_open_failed[$baseKey]) && function_exists('app_log_error')) {
+                $rate_limit_by_id_open_failed[$baseKey] = true;
+                app_log_error('rate_limit', 'Rate limit file not writable; blocking disabled for ' . $baseKey, ['file' => $file]);
+            }
+            return true;
+        }
+        if (!flock($fp, LOCK_EX)) { fclose($fp); return true; }
+        $raw = stream_get_contents($fp);
+        $data = $raw ? json_decode($raw, true) : [];
+        if (!is_array($data)) $data = [];
+        foreach ($data as $k => $v) {
+            if (is_array($v) && isset($v['t']) && $now - (int)$v['t'] > $window) unset($data[$k]);
+        }
+        $data[$idHex] = $data[$idHex] ?? ['c' => 0, 't' => $now];
+        if ($now - $data[$idHex]['t'] > $window) { $data[$idHex] = ['c' => 0, 't' => $now]; }
+        $data[$idHex]['c'] = ((int)($data[$idHex]['c'] ?? 0)) + 1;
+        if ($data[$idHex]['c'] > $max) { flock($fp, LOCK_UN); fclose($fp); return false; }
+        ftruncate($fp, 0); rewind($fp); fwrite($fp, json_encode($data)); flock($fp, LOCK_UN); fclose($fp);
+        return true;
+    }
+}
+require_once $appRoot . DIRECTORY_SEPARATOR . 'includes' . DIRECTORY_SEPARATOR . 'email_config.php';
+
+/** Require valid CSRF for state-changing API. Exits with 403 JSON if invalid. */
+function api_require_csrf(): void {
+    require_once __DIR__ . '/includes/session_config.php';
+    if (session_status() === PHP_SESSION_NONE) {
+        session_start();
+    }
+    require_once __DIR__ . '/includes/csrf.php';
+    if (!csrf_validate()) {
+        http_response_code(403);
+        echo json_encode(['error' => 'Invalid request. Please refresh the page and try again.']);
+        exit;
+    }
+}
+
+/**
+ * Resolve portal user ID from request. Portal auth is separate from admin panel (admin.php uses config + PHP session).
+ * Accepts Bearer token (Authorization header) or bsafe_auth cookie (same-origin) for OWASP-safe session handling.
+ * Returns null if token invalid, expired, or user is on hold (blocked).
+ */
+function api_get_user_id(string $authSecret): ?string {
+    global $store;
+    $token = null;
+    $h = $_SERVER['HTTP_AUTHORIZATION'] ?? '';
+    if (preg_match('/^\s*Bearer\s+(.+)$/', $h, $m)) {
+        $token = trim($m[1]);
+    }
+    if ($token === null && $authSecret !== '' && isset($_SERVER['HTTP_COOKIE'])) {
+        foreach (explode(';', $_SERVER['HTTP_COOKIE']) as $c) {
+            $c = trim($c);
+            if (strpos($c, 'bsafe_auth=') === 0) {
+                $token = trim(rawurldecode(substr($c, strlen('bsafe_auth='))));
+                break;
+            }
+        }
+    }
+    $userId = $token !== null && $token !== '' ? bsafe_session_jwt_verify($authSecret, $token) : null;
+    if ($userId === null || $userId === '') return null;
+    $user = $store->findUserById($userId);
+    if (!$user || strtolower((string) ($user['account_status'] ?? 'active')) === 'hold') {
+        return null;
+    }
+    return $userId;
+}
+
+// Handle signup BEFORE bootstrap so users who sign up with admin email are created first.
+// Bootstrap then sees they exist and does NOT grant admin (avoids privilege escalation).
+if ($method === 'POST' && $path === '/api/auth/signup/request-code') {
+    api_require_csrf();
+    if ($authSecret === '') {
+        http_response_code(503);
+        echo json_encode(['error' => 'Auth not configured.']);
+        exit;
+    }
+    require_once __DIR__ . '/includes/validation.php';
+    try {
+        $body = json_decode(file_get_contents('php://input') ?: '{}', true) ?? [];
+        $email = validation_email($body['email'] ?? null);
+        $password = (string) ($body['password'] ?? '');
+        $fullName = cleanText($body['fullName'] ?? null, 256);
+        $agreementAccepted = !empty($body['agreementAccepted']);
+        $agreementVersion = cleanText($body['agreementVersion'] ?? null, 32) ?: 'UA-2026-02-19';
+        if ($email === null || !$agreementAccepted) {
+            http_response_code(400);
+            echo json_encode(['error' => 'Invalid email or agreement not accepted.']);
+            exit;
+        }
+        if (blocklist_is_email_blocked($dataDir, $email) !== null) {
+            http_response_code(403);
+            echo json_encode(['error' => 'Access denied.', 'unauthorized' => true]);
+            exit;
+        }
+        $pwRules = $cfg['password_rules'] ?? null;
+        $pwCheck = validation_password($password, $pwRules);
+        if (!$pwCheck['ok']) {
+            http_response_code(400);
+            echo json_encode(['error' => $pwCheck['error']]);
+            exit;
+        }
+        [$signupIpWindow, $signupIpMax] = rate_limit_config($store, 'signup_ip');
+        if (!rate_limit('signup_ip', $dataDir, $signupIpWindow, $signupIpMax)) {
+            http_response_code(429);
+            echo json_encode(['error' => 'Too many requests. Please wait 1 minute.']);
+            exit;
+        }
+        [$signupEmailWindow, $signupEmailMax] = rate_limit_config($store, 'signup_email');
+        if (!rate_limit_by_id('signup_email', $email, $dataDir, $signupEmailWindow, $signupEmailMax)) {
+            http_response_code(429);
+            echo json_encode(['error' => 'Please wait 1 minute before requesting another code.']);
+            exit;
+        }
+        if ($store->findUserByEmail($email)) {
+            echo json_encode(['status' => 'ok', 'signup_ticket' => bin2hex(random_bytes(24))]);
+            exit;
+        }
+        $emailCfg = get_email_cfg($store, $cfg);
+        $smtpHost = trim((string) ($emailCfg['smtp_host'] ?? ''));
+        $smtpUser = trim((string) ($emailCfg['smtp_user'] ?? ''));
+        $smtpFrom = trim((string) ($emailCfg['smtp_from'] ?? ''));
+        if ($smtpHost === '' || $smtpUser === '' || $smtpFrom === '') {
+            $detail = 'SMTP not configured. Host=' . ($smtpHost ?: '(empty)') . ' User=' . ($smtpUser ?: '(empty)') . ' From=' . ($smtpFrom ?: '(empty)');
+            error_log('[BSAFE signup] ' . $detail);
+            if (function_exists('app_log_error')) {
+                app_log_error('signup_request_code', $detail, []);
+            }
+            http_response_code(503);
+            echo json_encode(['error' => 'Could not send verification code. Please try again or contact support.']);
+            exit;
+        }
+        $pwHash = auth_hash_password($password);
+        $ticket = bin2hex(random_bytes(24));
+        $expiresEpoch = time() + 900;
+        $now = isoUtc();
+        $store->insertSignupPending($ticket, $email, $pwHash, $fullName, $expiresEpoch, $now, $agreementVersion);
+        $ecId = 'ec-' . auth_generate_license_key();
+        $code = str_pad((string) (random_int(0, 999999)), 6, '0', STR_PAD_LEFT);
+        $codeHash = auth_hash_password($code);
+        $store->insertEmailChallenge($ecId, $ticket, 'signup', $email, '', $codeHash, time() + 900, $now);
+        bsafe_send_email($email, 'signup', $code, $emailCfg);
+        echo json_encode(['status' => 'ok', 'signup_ticket' => $ticket]);
+    } catch (Throwable $e) {
+        error_log('[BSAFE signup] request-code failed: ' . $e->getMessage() . ' in ' . $e->getFile() . ':' . $e->getLine());
+        if (function_exists('app_log_error')) {
+            app_log_error('signup_request_code', $e->getMessage(), ['file' => $e->getFile(), 'line' => $e->getLine(), 'class' => get_class($e), 'trace' => $e->getTraceAsString()]);
+        }
+        http_response_code(500);
+        echo json_encode(['error' => 'Could not send verification code. Please try again or contact support.']);
+    }
+    exit;
+}
+
+if ($method === 'POST' && $path === '/api/auth/signup/verify-code') {
+    api_require_csrf();
+    if ($authSecret === '') {
+        http_response_code(503);
+        echo json_encode(['error' => 'Auth not configured.']);
+        exit;
+    }
+    $body = json_decode(file_get_contents('php://input') ?: '{}', true) ?? [];
+    $signupTicket = trim((string) ($body['signupTicket'] ?? ''));
+    $code = trim((string) ($body['code'] ?? ''));
+    if ($signupTicket === '' || !preg_match('/^\d{6}$/', $code)) {
+        http_response_code(400);
+        echo json_encode(['error' => 'Missing signupTicket or invalid 6-digit code.']);
+        exit;
+    }
+    $ch = $store->getEmailChallenge($signupTicket, 'signup');
+    $codeHash = (string) ($ch['code_hash'] ?? $ch['codeHash'] ?? '');
+    if (!$ch || $codeHash === '' || !auth_verify_password($code, $codeHash)) {
+        http_response_code(401);
+        echo json_encode(['error' => 'Signup code invalid or expired.']);
+        exit;
+    }
+    $pending = $store->getSignupPending($signupTicket);
+    if (!$pending || ($pending['expires_epoch'] ?? 0) < time()) {
+        http_response_code(400);
+        echo json_encode(['error' => 'Signup ticket not found or expired.']);
+        exit;
+    }
+    $uid = 'usr-' . auth_generate_license_key();
+    $now = isoUtc();
+    $store->createUserFromSignup($uid, array_merge($pending, ['ticket' => $signupTicket]), $now);
+    $pendingEmail = (string) ($pending['email'] ?? '');
+    $ip = $_SERVER['REMOTE_ADDR'] ?? '?';
+    $store->addActivityLog('account_created', $ip, '/api/auth/signup/verify-code', json_encode(['email' => $pendingEmail, 'userId' => $uid]), $now);
+    $store->addAuditEvent('auth.login.success', json_encode(array_merge(
+        ['email' => $pendingEmail, 'userId' => $uid, 'method' => 'signup'],
+        ['ip' => $ip, 'ua' => $_SERVER['HTTP_USER_AGENT'] ?? '']
+    )), $now);
+    $token = bsafe_session_jwt_sign($authSecret, $uid, $pendingEmail);
+    header('Set-Cookie: bsafe_auth=' . rawurlencode($token) . '; Path=/; HttpOnly' . bsafe_auth_cookie_attrs());
+    echo json_encode(['status' => 'ok', 'token' => $token]);
+    exit;
+}
+
+// Bootstrap default admin only if missing. Do NOT grant admin to existing users (e.g. signup with admin email).
+// Admin can only be granted by an existing admin via the Admin panel.
+$defaultEmail = 'bsafesoft@gmail.com';
+$defaultPassword = 'Bsafe@data';
+if (strlen($defaultPassword) >= 8) {
+    $existing = $store->findUserByEmail($defaultEmail);
+    if ($existing === null) {
+        $uid = 'usr-' . auth_generate_license_key();
+        $hash = auth_hash_password($defaultPassword);
+        $now = gmdate('Y-m-d\TH:i:s\Z');
+        $store->createUser($uid, $defaultEmail, $hash, $now, 'Admin', 'BSAFE');
+        $store->grantAdmin($uid, $now);
+    }
+}
+
+if (!defined('LICENSE_KEY_RE')) define('LICENSE_KEY_RE', '/^BSAFE-[A-Fa-f0-9]{8}-[A-Fa-f0-9]{8}-[A-Fa-f0-9]{8}-[A-Fa-f0-9]{8}$/');
+if (!defined('UPDATE_API_VERSION')) define('UPDATE_API_VERSION', '2026-02-20');
+
+/** Rate limit: max 10 create-checkout attempts per IP per 60 seconds. Returns true if allowed, false if limited. */
+function rate_limit_checkout(string $dataDir): bool {
+    return rate_limit('checkout', $dataDir, 60, 10);
+}
+
+/** Check for unsanitized/dangerous URLs in GET/POST; reject and rate limit if found. */
+function check_unsafe_urls(string $dataDir, object $store): void {
+    $strings = [];
+    $collect = function ($x) use (&$strings) {
+        if (is_string($x)) $strings[] = $x;
+    };
+    foreach (array_merge($_GET ?? [], $_POST ?? []) as $v) {
+        if (is_string($v)) $strings[] = $v;
+        elseif (is_array($v)) array_walk_recursive($v, $collect);
+    }
+    $unsafe = '/^(javascript|data|vbscript|file|blob):/i';
+    foreach ($strings as $s) {
+        $t = trim((string) $s);
+        if (strlen($t) >= 10 && (preg_match($unsafe, $t) || preg_match('/^\s*javascript\s*:/i', $t))) {
+            [$window, $max] = rate_limit_config($store, 'unsafe_url');
+            if (!rate_limit('unsafe_url', $dataDir, $window, $max)) {
+                http_response_code(429);
+                echo json_encode(['error' => 'Too many requests. Try again later.']);
+                exit;
+            }
+            http_response_code(400);
+            echo json_encode(['error' => 'Invalid or unsanitized URL in request.']);
+            exit;
+        }
+    }
+}
+
+/** Billing keys: admin UI can override config; store settings take precedence. */
+function get_billing_cfg(object $store, array $cfg): array {
+    return [
+        'site_url' => $store->getSiteSetting('site_url') ?: ($cfg['site_url'] ?? '') ?: (getenv('BSAFE_SITE_URL') ?: ''),
+        'stripe_secret_key' => $store->getSiteSetting('stripe_secret_key') ?: ($cfg['stripe_secret_key'] ?? ''),
+        'stripe_webhook_secret' => $store->getSiteSetting('stripe_webhook_secret') ?: ($cfg['stripe_webhook_secret'] ?? ''),
+        'stripe_logo_url' => $store->getSiteSetting('stripe_logo_url') ?: ($cfg['stripe_logo_url'] ?? ''),
+        'stripe_display_name' => trim($store->getSiteSetting('stripe_display_name') ?: ($cfg['stripe_display_name'] ?? '') ?: '') ?: trim($store->getSiteSetting('site_name') ?: '') ?: 'BSAFE',
+        'stripe_background_color' => $store->getSiteSetting('stripe_background_color') ?: ($cfg['stripe_background_color'] ?? '#0b0f19'),
+        'stripe_button_color' => $store->getSiteSetting('stripe_button_color') ?: ($cfg['stripe_button_color'] ?? '#2563eb'),
+        'stripe_font_family' => $store->getSiteSetting('stripe_font_family') ?: ($cfg['stripe_font_family'] ?? 'source_sans_pro'),
+        'stripe_border_style' => $store->getSiteSetting('stripe_border_style') ?: ($cfg['stripe_border_style'] ?? 'rounded'),
+        'paypal_client_id' => $store->getSiteSetting('paypal_client_id') ?: ($cfg['paypal_client_id'] ?? ''),
+        'paypal_client_secret' => $store->getSiteSetting('paypal_client_secret') ?: ($cfg['paypal_client_secret'] ?? ''),
+        'paypal_mode' => $store->getSiteSetting('paypal_mode') ?: ($cfg['paypal_mode'] ?? 'sandbox'),
+        'paypal_brand_name' => trim($store->getSiteSetting('paypal_brand_name') ?: ($cfg['paypal_brand_name'] ?? '') ?: ''),
+        'billing_ssl_verify' => $cfg['billing_ssl_verify'] ?? true,
+        'billing_cafile' => $cfg['billing_cafile'] ?? null,
+    ];
+}
+
+require_once $appRoot . DIRECTORY_SEPARATOR . 'includes' . DIRECTORY_SEPARATOR . 'email_config.php';
+if (!defined('CHECK_CONTRACT')) define('CHECK_CONTRACT', 'updates.check.v1');
+if (!defined('REPORT_CONTRACT')) define('REPORT_CONTRACT', 'updates.report.v1');
+if (!defined('MAX_MACHINE_ID')) define('MAX_MACHINE_ID', 128);
+if (!defined('MAX_MACHINE_NAME')) define('MAX_MACHINE_NAME', 128);
+
+$UNLIMITED_MACHINES_PHP = 999999;
+$plans = [
+    ['id' => 'home', 'name' => 'Home', 'description' => 'Small setup. Full features.', 'minMachines' => 1, 'maxMachines' => 10, 'maxRepoBytes' => 5 * 1024**4, 'canRemoteCommand' => true, 'canBareMetal' => true, 'canDelta' => true, 'canEncryption' => true, 'priceCents' => 799, 'priceCentsPerpetual' => 48000],
+    ['id' => 'small_business', 'name' => 'Small Business', 'description' => 'Higher seat limits for growing teams.', 'minMachines' => 11, 'maxMachines' => 100, 'maxRepoBytes' => 100 * 1024**4, 'canRemoteCommand' => true, 'canBareMetal' => true, 'canDelta' => true, 'canEncryption' => true, 'priceCents' => 699, 'priceCentsPerpetual' => 42000],
+    ['id' => 'enterprise', 'name' => 'Enterprise', 'description' => 'High volume. Full features.', 'minMachines' => 101, 'maxMachines' => $UNLIMITED_MACHINES_PHP, 'maxRepoBytes' => 500 * 1024**4, 'canRemoteCommand' => true, 'canBareMetal' => true, 'canDelta' => true, 'canEncryption' => true, 'priceCents' => 599, 'priceCentsPerpetual' => 36000],
+    ['id' => 'trial', 'name' => 'Trial', 'description' => '1 week full operation, one per email.', 'minMachines' => 1, 'maxMachines' => 1, 'maxRepoBytes' => 250 * 1024**3, 'canRemoteCommand' => true, 'canBareMetal' => true, 'canDelta' => true, 'canEncryption' => true, 'priceCents' => 0],
+    ['id' => 'not_for_profit', 'name' => 'Nonprofit', 'description' => '50% off for verified nonprofits.', 'minMachines' => 1, 'maxMachines' => 20, 'maxRepoBytes' => 150 * 1024**4, 'canRemoteCommand' => true, 'canBareMetal' => true, 'canDelta' => true, 'canEncryption' => true, 'priceCents' => 399, 'priceCentsPerpetual' => 24000],
+    ['id' => 'reseller', 'name' => 'Reseller', 'description' => 'Volume licensing for partners. Apply for reseller pricing.', 'minMachines' => 1, 'maxMachines' => $UNLIMITED_MACHINES_PHP, 'maxRepoBytes' => 500 * 1024**4, 'canRemoteCommand' => true, 'canBareMetal' => true, 'canDelta' => true, 'canEncryption' => true, 'priceCents' => null, 'priceCentsPerpetual' => null],
+];
+
+// Merge Admin > Products pricing overrides (description, subscription, outright)
+$productPricingRaw = $store->getSiteSetting('product_pricing') ?: '';
+if ($productPricingRaw !== '') {
+    $productPricing = json_decode($productPricingRaw, true);
+    if (is_array($productPricing)) {
+        foreach ($plans as &$p) {
+            $id = $p['id'] ?? '';
+            if (isset($productPricing[$id]) && is_array($productPricing[$id])) {
+                $ov = $productPricing[$id];
+                if (isset($ov['description'])) $p['description'] = (string) $ov['description'];
+                if (isset($ov['priceCents']) && is_numeric($ov['priceCents'])) $p['priceCents'] = (int) $ov['priceCents'];
+                if (isset($ov['priceCentsPerpetual']) && is_numeric($ov['priceCentsPerpetual'])) $p['priceCentsPerpetual'] = (int) $ov['priceCentsPerpetual'];
+            }
+        }
+        unset($p);
+    }
+}
+
+if ($method === 'GET' && $path === '/api/plans') {
+    $plansToReturn = $plans;
+    $userId = $authSecret ? api_get_user_id($authSecret) : null;
+    if ($userId) {
+        $userType = $store->getUserType($userId);
+        if ($userType === 'nonprofit') {
+            $plansToReturn = array_map(function ($p) {
+                $out = $p;
+                if (isset($p['priceCents']) && $p['priceCents'] !== null && $p['priceCents'] > 0) {
+                    $out['priceCents'] = (int) round($p['priceCents'] * 0.5);
+                }
+                if (isset($p['priceCentsPerpetual']) && $p['priceCentsPerpetual'] !== null && $p['priceCentsPerpetual'] > 0) {
+                    $out['priceCentsPerpetual'] = (int) round($p['priceCentsPerpetual'] * 0.5);
+                }
+                return $out;
+            }, $plansToReturn);
+        } elseif ($userType === 'reseller') {
+            require_once __DIR__ . '/includes/reseller.php';
+            $overview = $store->getAccountOverview($userId);
+            $email = trim(strtolower((string) ($overview['profile']['email'] ?? '')));
+            $resellerAccount = $email !== '' ? reseller_find_by_email($dataDir, $email) : null;
+            if ($resellerAccount) {
+                $plansToReturn = array_map(function ($p) use ($resellerAccount) {
+                    $out = $p;
+                    $listSub = isset($p['priceCents']) ? (int) $p['priceCents'] : null;
+                    $listPerm = isset($p['priceCentsPerpetual']) ? (int) $p['priceCentsPerpetual'] : null;
+                    $resSub = reseller_get_price_for_plan($resellerAccount, $p['id'] ?? '', $listSub);
+                    $resPerm = reseller_get_price_for_plan($resellerAccount, $p['id'] ?? '', $listPerm);
+                    if ($resSub !== null) $out['priceCents'] = $resSub;
+                    if ($resPerm !== null) $out['priceCentsPerpetual'] = $resPerm;
+                    return $out;
+                }, $plansToReturn);
+            }
+        }
+    }
+    $out = [
+        'plans' => array_map(function ($p) {
+            return [
+                'id' => $p['id'],
+                'name' => $p['name'],
+                'description' => $p['description'],
+                'priceCents' => array_key_exists('priceCents', $p) && $p['priceCents'] !== null ? (int) $p['priceCents'] : null,
+                'priceCentsPerpetual' => array_key_exists('priceCentsPerpetual', $p) && $p['priceCentsPerpetual'] !== null ? (int) $p['priceCentsPerpetual'] : null,
+                'policy' => [
+                    'minMachines' => $p['minMachines'] ?? 1,
+                    'maxMachines' => $p['maxMachines'],
+                    'maxRepoBytes' => $p['maxRepoBytes'],
+                    'canRemoteCommand' => $p['canRemoteCommand'],
+                    'canBareMetal' => $p['canBareMetal'],
+                    'canDelta' => $p['canDelta'],
+                    'canEncryption' => $p['canEncryption'],
+                ],
+            ];
+        }, $plansToReturn),
+    ];
+    while (ob_get_level()) ob_end_clean();
+    echo json_encode($out);
+    exit;
+}
+
+function findPlan(array $plans, string $id): ?array {
+    foreach ($plans as $p) {
+        if ($p['id'] === $id) return $p;
+    }
+    return null;
+}
+
+function isLicenseExpired(array $lic): bool {
+    $exp = $lic['expiresAt'] ?? '';
+    if ($exp === '') return false;
+    return strtotime($exp) <= time();
+}
+
+function getLicenseMessages(array $lic): array {
+    $exp = $lic['expiresAt'] ?? '';
+    if ($exp === '') return [];
+    $expTs = strtotime($exp);
+    if ($expTs <= time()) return [];
+    $daysLeft = (int) ceil(($expTs - time()) / 86400);
+    if ($daysLeft > 30) return [];
+    $dateStr = date('M j, Y', $expTs);
+    $msg = $daysLeft <= 1
+        ? "Your license expires tomorrow ({$dateStr}). Please renew to continue."
+        : "Your license expires in {$daysLeft} days ({$dateStr}). Please renew to continue.";
+    return [['code' => 'renewal_due_soon', 'message' => $msg]];
+}
+
+function parseSemver(?string $v): ?array {
+    if ($v === null || $v === '') return null;
+    if (preg_match('/^(\d+)\.(\d+)\.(\d+)(?:[-+].*)?$/', trim($v), $m)) {
+        return [(int)$m[1], (int)$m[2], (int)$m[3]];
+    }
+    return null;
+}
+
+function cmpSemver(?string $a, ?string $b): int {
+    $pa = parseSemver($a);
+    $pb = parseSemver($b);
+    if (!$pa || !$pb) return 0;
+    for ($i = 0; $i < 3; $i++) {
+        if ($pa[$i] < $pb[$i]) return -1;
+        if ($pa[$i] > $pb[$i]) return 1;
+    }
+    return 0;
+}
+
+function createEntitlementToken(string $privateKeyPem, string $issuer, string $audience, string $licenseId, string $licenseKey, array $plan, string $machineId): string {
+    $iat = time();
+    $exp = $iat + 24 * 3600;
+    $payload = [
+        'sub' => $licenseId,
+        'machineId' => $machineId,
+        'licenseKey' => $licenseKey,
+        'planId' => $plan['id'],
+        'planName' => $plan['name'],
+        'policy' => [
+            'maxMachines' => $plan['maxMachines'],
+            'maxRepoBytes' => $plan['maxRepoBytes'],
+            'canRemoteCommand' => $plan['canRemoteCommand'],
+            'canBareMetal' => $plan['canBareMetal'],
+            'canDelta' => $plan['canDelta'],
+            'canEncryption' => $plan['canEncryption'],
+        ],
+        'iss' => $issuer,
+        'aud' => $audience,
+        'iat' => $iat,
+        'exp' => $exp,
+    ];
+    return bsafe_jwt_rs256_sign($payload, $privateKeyPem);
+}
+
+/**
+ * Create an emergency token file for offline recovery.
+ * Token is repo-bound, account-bound (via secret in file). No expiry, no usage limit.
+ * Returns the full file content (BSAFE_EMERGENCY_TOKEN format).
+ */
+function createEmergencyTokenFile(string $privateKeyPem, string $issuer, string $audience, string $licenseId, string $licenseKey, array $plan, string $repoPath): string {
+    $accountSecret = base64_encode(random_bytes(32));
+    $accountBindingId = substr(hash('sha256', $accountSecret, false), 0, 32);
+    $payload = [
+        'sub' => $licenseId,
+        'machineId' => '',
+        'licenseKey' => $licenseKey,
+        'planId' => $plan['id'],
+        'planName' => $plan['name'],
+        'policy' => [
+            'maxMachines' => $plan['maxMachines'],
+            'maxRepoBytes' => $plan['maxRepoBytes'],
+            'canRemoteCommand' => $plan['canRemoteCommand'],
+            'canBareMetal' => $plan['canBareMetal'],
+            'canDelta' => $plan['canDelta'],
+            'canEncryption' => $plan['canEncryption'],
+        ],
+        'purpose' => 'offline_emergency',
+        'repoPath' => $repoPath,
+        'accountBindingId' => $accountBindingId,
+        'iss' => $issuer,
+        'aud' => $audience,
+    ];
+    $token = bsafe_jwt_rs256_sign($payload, $privateKeyPem);
+    $filePayload = [
+        'token' => $token,
+        'accountSecret' => $accountSecret,
+        'repoPath' => $repoPath,
+        'licenseKey' => $licenseKey,
+        'createdAt' => gmdate('Y-m-d\TH:i:s\Z'),
+    ];
+    $payloadB64 = base64_encode(json_encode($filePayload));
+    return "BSAFE_EMERGENCY_TOKEN\nversion=1\n---\n{$payloadB64}\n---\n";
+}
+
+// Reject requests with unsanitized URLs in query or body; rate limit the IP
+check_unsafe_urls($dataDir, $store);
+
+// ----- Portal auth API (users table + JWT). Separate from admin panel: admin.php uses config + PHP session only. -----
+$auth_audit = function (string $eventType, array $detail) use ($store): void {
+    try {
+        $ip = $_SERVER['REMOTE_ADDR'] ?? '?';
+        $ua = substr(trim($_SERVER['HTTP_USER_AGENT'] ?? ''), 0, 300);
+        $store->addAuditEvent($eventType, json_encode(array_merge($detail, ['ip' => $ip, 'ua' => $ua])), isoUtc());
+    } catch (Throwable $e) { /* no-op */ }
+};
+if ($method === 'POST' && $path === '/api/auth/login') {
+    api_require_csrf();
+    if ($authSecret === '' || $authSecret === null) {
+        http_response_code(503);
+        echo json_encode(['error' => 'Auth not configured.']);
+        exit;
+    }
+    require_once __DIR__ . '/includes/validation.php';
+    $body = json_decode(file_get_contents('php://input') ?: '{}', true) ?? [];
+    $email = validation_email($body['email'] ?? null);
+    $password = (string) ($body['password'] ?? '');
+    $requestedRedirect = validation_redirect_path(isset($body['redirect']) ? trim((string) $body['redirect']) : null);
+    if ($email === null || $password === '' || strlen($password) > 256) {
+        http_response_code(401);
+        echo json_encode(['error' => 'Invalid credentials.']);
+        exit;
+    }
+    if (blocklist_is_email_blocked($dataDir, $email) !== null) {
+        http_response_code(403);
+        echo json_encode(['error' => 'Access denied.', 'unauthorized' => true]);
+        exit;
+    }
+    $user = $store->findUserByEmail($email);
+    $pwHash = $user['password_hash'] ?? $user['passwordHash'] ?? '';
+    if (!$user || !is_string($pwHash) || $pwHash === '' || !auth_verify_password($password, $pwHash)) {
+        // Only count failed attempts; block and alert after N failures per IP or per account
+        [$loginIpWindow, $loginIpMax] = rate_limit_config($store, 'login_ip');
+        if (!rate_limit('login_ip', $dataDir, $loginIpWindow, $loginIpMax)) {
+            activity_record($store, 'attack', $_SERVER['REMOTE_ADDR'] ?? '?', $path, ['status' => 429, 'reason' => 'rate_limit_ip']);
+            $auth_audit('auth.login.failed', ['email' => $email, 'reason' => 'rate_limit_ip']);
+            http_response_code(429);
+            echo json_encode(['error' => 'Too many failed attempts from your IP. Try again later.']);
+            exit;
+        }
+        [$loginEmailWindow, $loginEmailMax] = rate_limit_config($store, 'login_email');
+        if (!rate_limit_by_id('login_email', $email, $dataDir, $loginEmailWindow, $loginEmailMax)) {
+            activity_record($store, 'attack', $_SERVER['REMOTE_ADDR'] ?? '?', $path, ['status' => 429, 'reason' => 'rate_limit_email']);
+            $auth_audit('auth.login.failed', ['email' => $email, 'reason' => 'rate_limit_email']);
+            http_response_code(429);
+            echo json_encode(['error' => 'Too many login attempts for this account. Try again tomorrow.']);
+            exit;
+        }
+        activity_record($store, 'error', $_SERVER['REMOTE_ADDR'] ?? '?', $path, ['reason' => 'invalid_credentials', 'status' => 401, 'email' => $email]);
+        $auth_audit('auth.login.failed', ['email' => $email, 'reason' => 'invalid_credentials']);
+        http_response_code(401);
+        echo json_encode(['error' => 'Invalid credentials.']);
+        exit;
+    }
+    // account_status check; auth_verify_password is constant-time (hash_equals)
+    if (($user['account_status'] ?? 'active') !== 'active') {
+        activity_record($store, 'attack', $_SERVER['REMOTE_ADDR'] ?? '?', $path, ['status' => 403, 'reason' => 'account_on_hold']);
+        $auth_audit('auth.login.failed', ['email' => $email, 'userId' => (string)($user['id'] ?? ''), 'reason' => 'account_on_hold']);
+        http_response_code(403);
+        echo json_encode(['error' => 'Account is on hold. Contact support.']);
+        exit;
+    }
+    $userId = (string) ($user['id'] ?? '');
+    $userEmail = (string) ($user['email'] ?? $email);
+    if (method_exists($store, 'getUserMustChangePassword') && $store->getUserMustChangePassword($userId)) {
+        $auth_audit('auth.login.must_change_password', ['email' => $userEmail, 'userId' => $userId]);
+        echo json_encode(['must_change_password' => true, 'message' => 'You must set your password before signing in. Use the password reset link from your welcome email, or request a new code at /reset-password.']);
+        exit;
+    }
+    if ($store->getUserMfaEnabled($userId)) {
+        $auth_audit('auth.login.mfa_required', ['email' => $userEmail, 'userId' => $userId]);
+        $ticket = bin2hex(random_bytes(24));
+        $code = str_pad((string) (random_int(0, 999999)), 6, '0', STR_PAD_LEFT);
+        $codeHash = auth_hash_password($code);
+        $emailCfg = get_email_cfg($store, $cfg);
+        try {
+            bsafe_send_email($userEmail, 'login_mfa', $code, $emailCfg);
+        } catch (Throwable $e) {
+            if (function_exists('app_log_error')) {
+                app_log_error('login_mfa_send', $e->getMessage(), ['email' => $userEmail, 'path' => $path]);
+            }
+            http_response_code(503);
+            echo json_encode(['error' => 'Could not send verification code. Please try again or contact support.']);
+            exit;
+        }
+        $ecId = 'ec-' . auth_generate_license_key();
+        $store->insertEmailChallenge($ecId, $ticket, 'login_mfa', $userEmail, $userId, $codeHash, time() + 600, isoUtc());
+        $mfaPayload = ['mfa_required' => true, 'mfa_ticket' => $ticket];
+        if ($requestedRedirect !== null) {
+            $mfaPayload['allowed_redirect'] = $requestedRedirect;
+        }
+        echo json_encode($mfaPayload);
+        exit;
+    }
+    $auth_audit('auth.login.success', ['email' => $userEmail, 'userId' => $userId, 'method' => 'password']);
+    $token = bsafe_session_jwt_sign($authSecret, $userId, $userEmail);
+    header('Set-Cookie: bsafe_auth=' . rawurlencode($token) . '; Path=/; HttpOnly' . bsafe_auth_cookie_attrs());
+    $loginPayload = ['token' => $token];
+    if ($requestedRedirect !== null) {
+        $loginPayload['allowed_redirect'] = $requestedRedirect;
+    }
+    echo json_encode($loginPayload);
+    exit;
+}
+
+if ($method === 'POST' && $path === '/api/auth/mfa/verify') {
+    api_require_csrf();
+    require_once __DIR__ . '/includes/validation.php';
+    $body = json_decode(file_get_contents('php://input') ?: '{}', true) ?? [];
+    $mfaTicket = trim((string) ($body['mfaTicket'] ?? ''));
+    $code = trim((string) ($body['code'] ?? ''));
+    $requestedRedirect = validation_redirect_path(isset($body['redirect']) ? trim((string) $body['redirect']) : null);
+    if ($mfaTicket === '' || !preg_match('/^\d{6}$/', $code)) {
+        http_response_code(400);
+        echo json_encode(['error' => 'Missing mfaTicket or invalid 6-digit code.']);
+        exit;
+    }
+    if (!rate_limit('mfa_ticket_' . substr(hash('sha256', $mfaTicket), 0, 16), $dataDir, 900, 5)) {
+        activity_record($store, 'attack', $_SERVER['REMOTE_ADDR'] ?? '?', $path, ['status' => 429, 'reason' => 'mfa_rate_limit']);
+        $auth_audit('auth.login.failed', ['reason' => 'mfa_rate_limit']);
+        http_response_code(429);
+        echo json_encode(['error' => 'Too many MFA attempts. Request a new code.']);
+        exit;
+    }
+    $ch = $store->getEmailChallenge($mfaTicket, 'login_mfa');
+    if (!$ch) {
+        activity_record($store, 'attack', $_SERVER['REMOTE_ADDR'] ?? '?', $path, ['status' => 401, 'reason' => 'mfa_invalid_ticket']);
+        $auth_audit('auth.login.failed', ['reason' => 'mfa_invalid_ticket']);
+        http_response_code(401);
+        echo json_encode(['error' => 'MFA verification failed: invalid or expired ticket.']);
+        exit;
+    }
+    $codeHash = (string) ($ch['code_hash'] ?? $ch['codeHash'] ?? '');
+    $resultEmail = (string) ($ch['email'] ?? '');
+    $resultUserId = (string) ($ch['user_id'] ?? '');
+    if ($codeHash === '' || !auth_verify_password($code, $codeHash)) {
+        activity_record($store, 'attack', $_SERVER['REMOTE_ADDR'] ?? '?', $path, ['status' => 401, 'reason' => 'mfa_invalid_code']);
+        $auth_audit('auth.login.failed', ['email' => $resultEmail, 'userId' => $resultUserId, 'reason' => 'mfa_invalid_code']);
+        http_response_code(401);
+        echo json_encode(['error' => 'MFA verification failed: invalid code.']);
+        exit;
+    }
+    if (($ch['expires_epoch'] ?? 0) < time()) {
+        activity_record($store, 'attack', $_SERVER['REMOTE_ADDR'] ?? '?', $path, ['status' => 401, 'reason' => 'mfa_expired']);
+        $auth_audit('auth.login.failed', ['email' => $resultEmail, 'userId' => $resultUserId, 'reason' => 'mfa_expired']);
+        http_response_code(401);
+        echo json_encode(['error' => 'MFA verification failed: code expired.']);
+        exit;
+    }
+    $user = $store->findUserById($resultUserId);
+    if (!$user || ($user['account_status'] ?? 'active') !== 'active') {
+        activity_record($store, 'attack', $_SERVER['REMOTE_ADDR'] ?? '?', $path, ['status' => 403, 'reason' => 'mfa_account_on_hold']);
+        $auth_audit('auth.login.failed', ['email' => $resultEmail, 'userId' => $resultUserId, 'reason' => 'mfa_account_on_hold']);
+        http_response_code(403);
+        echo json_encode(['error' => 'Account is on hold. Contact support.']);
+        exit;
+    }
+    $store->consumeEmailChallenge($mfaTicket, 'login_mfa');
+    $auth_audit('auth.login.success', ['email' => $resultEmail, 'userId' => $resultUserId, 'method' => 'mfa']);
+    $token = bsafe_session_jwt_sign($authSecret, $resultUserId, $resultEmail);
+    header('Set-Cookie: bsafe_auth=' . rawurlencode($token) . '; Path=/; HttpOnly' . bsafe_auth_cookie_attrs());
+    $mfaPayload = ['status' => 'ok', 'token' => $token];
+    if ($requestedRedirect !== null) {
+        $mfaPayload['allowed_redirect'] = $requestedRedirect;
+    }
+    echo json_encode($mfaPayload);
+    exit;
+}
+
+if ($method === 'POST' && $path === '/api/auth/mfa/toggle') {
+    api_require_csrf();
+    $userId = $authSecret ? api_get_user_id($authSecret) : null;
+    if (!$userId) {
+        http_response_code(401);
+        echo json_encode(['error' => 'Invalid or expired token.']);
+        exit;
+    }
+    $body = json_decode(file_get_contents('php://input') ?: '{}', true) ?? [];
+    $enabled = !empty($body['enabled']);
+    if (!$enabled) {
+        $user = $store->findUserById($userId);
+        $pwHash = (string) ($user['password_hash'] ?? $user['passwordHash'] ?? '');
+        if ($pwHash !== '' && strpos($pwHash, 'oauth$') !== 0) {
+            $password = (string) ($body['password'] ?? '');
+            if ($password === '' || !auth_verify_password($password, $pwHash)) {
+                http_response_code(401);
+                echo json_encode(['error' => 'Password required to disable MFA.']);
+                exit;
+            }
+        }
+    }
+    $store->setUserMfaEnabled($userId, $enabled, isoUtc());
+    echo json_encode(['status' => 'ok', 'mfa_email_enabled' => $enabled]);
+    exit;
+}
+
+if ($method === 'POST' && $path === '/api/auth/logout') {
+    api_require_csrf();
+    header('Set-Cookie: bsafe_auth=; Path=/; HttpOnly; Max-Age=0' . bsafe_auth_cookie_attrs());
+    echo json_encode(['status' => 'ok']);
+    exit;
+}
+
+if ($method === 'POST' && $path === '/api/auth/reset-password/request') {
+    api_require_csrf();
+    require_once __DIR__ . '/includes/validation.php';
+    $body = json_decode(file_get_contents('php://input') ?: '{}', true) ?? [];
+    $email = validation_email($body['email'] ?? null);
+    if ($email === null) {
+        http_response_code(400);
+        echo json_encode(['error' => 'Valid email required.']);
+        exit;
+    }
+    if (blocklist_is_email_blocked($dataDir, $email) !== null) {
+        http_response_code(403);
+        echo json_encode(['error' => 'Access denied.', 'unauthorized' => true]);
+        exit;
+    }
+    [$pwResetIpWindow, $pwResetIpMax] = rate_limit_config($store, 'pw_reset_ip');
+    if (!rate_limit('pw_reset_ip', $dataDir, $pwResetIpWindow, $pwResetIpMax)) {
+        http_response_code(429);
+        echo json_encode(['error' => 'Too many password reset requests from this IP. Try again later.']);
+        exit;
+    }
+    [$pwResetWindow, $pwResetMax] = rate_limit_config($store, 'pw_reset_email');
+    if (!rate_limit_by_id('pw_reset_email', $email, $dataDir, $pwResetWindow, $pwResetMax)) {
+        http_response_code(429);
+        echo json_encode(['error' => 'Too many password reset requests. Try again tomorrow.']);
+        exit;
+    }
+    $user = $store->findUserByEmail($email);
+    if (!$user) {
+        echo json_encode(['status' => 'ok']);
+        exit;
+    }
+    $ticket = bin2hex(random_bytes(24));
+    $code = str_pad((string) (random_int(0, 999999)), 6, '0', STR_PAD_LEFT);
+    $codeHash = auth_hash_password($code);
+    $ecId = 'ec-' . auth_generate_license_key();
+    $store->insertEmailChallenge($ecId, $ticket, 'password_reset', $email, (string) ($user['id'] ?? ''), $codeHash, time() + 900, isoUtc());
+    bsafe_send_email($email, 'password_reset', $code, get_email_cfg($store, $cfg));
+    echo json_encode(['status' => 'ok', 'reset_ticket' => $ticket]);
+    exit;
+}
+
+if ($method === 'POST' && $path === '/api/auth/reset-password/verify') {
+    api_require_csrf();
+    $body = json_decode(file_get_contents('php://input') ?: '{}', true) ?? [];
+    $resetTicket = trim((string) ($body['resetTicket'] ?? ''));
+    $code = trim((string) ($body['code'] ?? ''));
+    $newPassword = (string) ($body['newPassword'] ?? '');
+    if ($resetTicket !== '' && !rate_limit('pw_reset_ticket_' . substr(hash('sha256', $resetTicket), 0, 16), $dataDir, 900, 5)) {
+        http_response_code(429);
+        echo json_encode(['error' => 'Too many attempts for this reset. Try requesting a new code.']);
+        exit;
+    }
+    if ($resetTicket === '' || !preg_match('/^\d{6}$/', $code)) {
+        http_response_code(400);
+        echo json_encode(['error' => 'Missing resetTicket or invalid 6-digit code.']);
+        exit;
+    }
+    require_once __DIR__ . '/includes/validation.php';
+    $pwRules = $cfg['password_rules'] ?? null;
+    $pwCheck = validation_password($newPassword, $pwRules);
+    if (!$pwCheck['ok']) {
+        http_response_code(400);
+        echo json_encode(['error' => $pwCheck['error']]);
+        exit;
+    }
+    $ch = $store->getEmailChallenge($resetTicket, 'password_reset');
+    if (!$ch) {
+        http_response_code(401);
+        echo json_encode(['error' => 'Reset code invalid or expired.']);
+        exit;
+    }
+    $codeHash = (string) ($ch['code_hash'] ?? $ch['codeHash'] ?? '');
+    if ($codeHash === '' || !auth_verify_password($code, $codeHash)) {
+        http_response_code(401);
+        echo json_encode(['error' => 'Reset code invalid or expired.']);
+        exit;
+    }
+    if (($ch['expires_epoch'] ?? 0) < time()) {
+        http_response_code(401);
+        echo json_encode(['error' => 'Reset code expired.']);
+        exit;
+    }
+    $resultUserId = (string) ($ch['user_id'] ?? '');
+    $store->updateUserPassword($resultUserId, auth_hash_password($newPassword));
+    $store->consumeEmailChallenge($resetTicket, 'password_reset');
+    if (method_exists($store, 'setUserMustChangePassword')) {
+        $store->setUserMustChangePassword($resultUserId, false, isoUtc());
+    }
+    echo json_encode(['status' => 'ok']);
+    exit;
+}
+
+// GET /api/account/me: current user id, email, admin role (for nav; admin panel access is separate via admin.php)
+if ($method === 'GET' && $path === '/api/account/me') {
+    $token = null;
+    $h = $_SERVER['HTTP_AUTHORIZATION'] ?? '';
+    if (preg_match('/^\s*Bearer\s+(.+)$/', $h, $m)) {
+        $token = trim($m[1]);
+    }
+    if ($token === null && $authSecret !== '' && isset($_SERVER['HTTP_COOKIE'])) {
+        foreach (explode(';', $_SERVER['HTTP_COOKIE']) as $c) {
+            $c = trim($c);
+            if (strpos($c, 'bsafe_auth=') === 0) {
+                $token = trim(rawurldecode(substr($c, strlen('bsafe_auth='))));
+                break;
+            }
+        }
+    }
+    $payload = $token !== null && $authSecret !== '' ? bsafe_session_jwt_verify_full($authSecret, $token) : null;
+    if (!$payload || !isset($payload['sub'])) {
+        http_response_code(401);
+        echo json_encode(['error' => 'Not signed in.', 'unauthorized' => true]);
+        exit;
+    }
+    $userId = (string) $payload['sub'];
+    $user = $store->findUserById($userId);
+    if (!$user || strtolower((string) ($user['account_status'] ?? 'active')) === 'hold') {
+        header('Set-Cookie: bsafe_auth=; Path=/; HttpOnly; Max-Age=0' . bsafe_auth_cookie_attrs(), true);
+        http_response_code(401);
+        echo json_encode(['error' => 'Account blocked. Contact support to restore access.', 'unauthorized' => true]);
+        exit;
+    }
+    $isAdmin = $store->isAdmin($userId);
+    $unreadAlerts = $store->countUnreadAlerts($userId, $isAdmin);
+    $profile = $store->getAccountOverview($userId);
+    $profileData = is_array($profile) && isset($profile['profile']) ? $profile['profile'] : [];
+    echo json_encode([
+        'userId' => $userId,
+        'email' => (string) ($payload['email'] ?? ''),
+        'admin' => $isAdmin,
+        'isAdmin' => $isAdmin,
+        'timezone' => (string) ($profileData['timezone'] ?? 'UTC'),
+        'dateLocale' => (string) ($profileData['date_locale'] ?? ''),
+        'unreadAlerts' => $unreadAlerts,
+    ]);
+    exit;
+}
+
+// GET /api/alerts
+if ($method === 'GET' && preg_match('#^/api/alerts$#', $path)) {
+    $userId = $authSecret ? api_get_user_id($authSecret) : null;
+    if (!$userId) {
+        http_response_code(401);
+        echo json_encode(['error' => 'Invalid or expired token.', 'unauthorized' => true]);
+        exit;
+    }
+    $isAdmin = $store->isAdmin($userId);
+    $limit = min(100, max(1, (int) ($_GET['limit'] ?? 50)));
+    $offset = max(0, (int) ($_GET['offset'] ?? 0));
+    $alerts = $store->listAlertsForUser($userId, $isAdmin, $limit, $offset);
+    $unreadAlerts = $store->countUnreadAlerts($userId, $isAdmin);
+    echo json_encode(['status' => 'ok', 'alerts' => $alerts, 'unreadAlerts' => $unreadAlerts]);
+    exit;
+}
+
+// POST /api/alerts/read-all (must be before :id/read)
+if ($method === 'POST' && preg_match('#^/api/alerts/read-all$#', $path)) {
+    api_require_csrf();
+    $userId = $authSecret ? api_get_user_id($authSecret) : null;
+    if (!$userId) {
+        http_response_code(401);
+        echo json_encode(['error' => 'Invalid or expired token.', 'unauthorized' => true]);
+        exit;
+    }
+    $isAdmin = $store->isAdmin($userId);
+    $count = $store->markAllAlertsRead($userId, $isAdmin);
+    echo json_encode(['status' => 'ok', 'marked' => $count]);
+    exit;
+}
+
+// POST /api/alerts/:id/read
+if ($method === 'POST' && preg_match('#^/api/alerts/([^/]+)/read$#', $path, $m)) {
+    api_require_csrf();
+    $userId = $authSecret ? api_get_user_id($authSecret) : null;
+    if (!$userId) {
+        http_response_code(401);
+        echo json_encode(['error' => 'Invalid or expired token.', 'unauthorized' => true]);
+        exit;
+    }
+    $alertId = $m[1];
+    $isAdmin = $store->isAdmin($userId);
+    $ok = $store->markAlertRead($alertId, $userId, $isAdmin);
+    if (!$ok) {
+        http_response_code(404);
+        echo json_encode(['error' => 'Alert not found or access denied.']);
+        exit;
+    }
+    echo json_encode(['status' => 'ok']);
+    exit;
+}
+
+// Reseller info for logged-in user (if user email matches a reseller account)
+if ($method === 'GET' && $path === '/api/reseller/me') {
+    $userId = $authSecret ? api_get_user_id($authSecret) : null;
+    if (!$userId) {
+        http_response_code(401);
+        echo json_encode(['error' => 'Invalid or expired token.', 'unauthorized' => true]);
+        exit;
+    }
+    $user = $store->findUserById($userId);
+    $email = $user['email'] ?? '';
+    if ($email === '') {
+        http_response_code(404);
+        echo json_encode(['error' => 'User not found.']);
+        exit;
+    }
+    require_once __DIR__ . '/includes/reseller.php';
+    $acct = reseller_find_by_email($dataDir, $email);
+    if (!$acct) {
+        http_response_code(404);
+        echo json_encode(['error' => 'Not a reseller account.']);
+        exit;
+    }
+    $listPriceHome = 799;
+    $listPriceSb = 699;
+    foreach ($plans as $p) {
+        if (($p['id'] ?? '') === 'home') $listPriceHome = (int) ($p['priceCents'] ?? 799);
+        if (($p['id'] ?? '') === 'small_business') $listPriceSb = (int) ($p['priceCents'] ?? 699);
+    }
+    $priceCents = isset($acct['priceCentsOverride']) ? (int) $acct['priceCentsOverride'] : null;
+    $discountPercent = null;
+    $discountTier = 'custom';
+    if ($priceCents !== null && $listPriceHome > 0) {
+        $discountPercent = (int) round((1 - $priceCents / $listPriceHome) * 100);
+        if ($discountPercent >= 40) $discountTier = 'strategic';
+        elseif ($discountPercent >= 30) $discountTier = 'partner';
+        else $discountTier = 'standard';
+    }
+    $prices = [];
+    foreach ($plans as $p) {
+        $pid = $p['id'] ?? '';
+        $listCents = isset($p['priceCents']) && $p['priceCents'] > 0 ? (int) $p['priceCents'] : null;
+        if ($listCents !== null) {
+            $resellerPrice = reseller_get_price_for_plan($acct, $pid, $listCents);
+            if ($resellerPrice !== null) $prices[$pid] = $resellerPrice;
+        }
+    }
+    $base = $GLOBALS['basePath'] ?? '';
+    echo json_encode([
+        'isReseller' => true,
+        'email' => $acct['email'] ?? '',
+        'companyName' => $acct['companyName'] ?? '',
+        'priceCentsOverride' => $priceCents,
+        'priceOverrides' => $acct['priceOverrides'] ?? null,
+        'prices' => $prices ?: null,
+        'discountPercent' => $discountPercent,
+        'discountTier' => $discountTier,
+        'listPriceHome' => $listPriceHome,
+        'listPriceSb' => $listPriceSb,
+        'resellerPrice' => $priceCents,
+        'faqUrl' => $base . '/reseller-faq',
+    ]);
+    exit;
+}
+
+// Account API (require auth)
+if ($method === 'GET' && $path === '/api/account/overview') {
+    $userId = $authSecret ? api_get_user_id($authSecret) : null;
+    if (!$userId) {
+        http_response_code(401);
+        echo json_encode(['error' => 'Invalid or expired token.', 'unauthorized' => true]);
+        exit;
+    }
+    $overview = $store->getAccountOverview($userId);
+    if (!$overview) {
+        http_response_code(404);
+        echo json_encode(['error' => 'User not found.']);
+        exit;
+    }
+    $now = time();
+    $nowIso = gmdate('Y-m-d\TH:i:s\Z');
+    foreach ($overview['licenses'] ?? [] as $i => $lic) {
+        $plan = findPlan($plans, $lic['planId'] ?? '');
+        $overview['licenses'][$i]['planName'] = $plan ? $plan['name'] : ($lic['planId'] ?? '');
+        $overview['licenses'][$i]['licenseType'] = empty($lic['expiresAt']) ? 'perpetual' : 'subscription';
+        if (!empty($lic['expiresAt']) && ($lic['status'] ?? '') === 'active') {
+            $expMs = strtotime($lic['expiresAt']);
+            $daysLeft = (int) ceil(($expMs - $now) / 86400);
+            if ($daysLeft <= 30 && $daysLeft > 0 && !$store->hasRecentRenewalAlert($userId, $lic['id'] ?? '', 24)) {
+                $dateStr = date('M j, Y', $expMs);
+                $title = $daysLeft <= 1 ? 'License expires tomorrow' : "License expires in {$daysLeft} days";
+                $message = $daysLeft <= 1
+                    ? "Your license expires tomorrow ({$dateStr}). Please renew to continue."
+                    : "Your license expires in {$daysLeft} days ({$dateStr}). Please renew to continue.";
+                try {
+                    $store->createAlert('alt-' . bin2hex(random_bytes(16)), $userId, 'user', 'renewal_near', 'warning', $title, $message,
+                        json_encode(['licenseId' => $lic['id'], 'licenseKey' => $lic['licenseKey'] ?? '', 'expiresAt' => $lic['expiresAt'], 'daysLeft' => $daysLeft]), $nowIso, null);
+                } catch (Throwable $e) { /* ignore */ }
+            }
+        }
+    }
+    echo json_encode($overview);
+    exit;
+}
+
+if ($method === 'POST' && $path === '/api/account/profile') {
+    api_require_csrf();
+    $userId = $authSecret ? api_get_user_id($authSecret) : null;
+    if (!$userId) {
+        http_response_code(401);
+        echo json_encode(['error' => 'Invalid or expired token.']);
+        exit;
+    }
+    $body = json_decode(file_get_contents('php://input') ?: '{}', true) ?? [];
+    $fullName = cleanText($body['fullName'] ?? null, 120);
+    $companyName = cleanText($body['companyName'] ?? null, 120);
+    $timezone = cleanText($body['timezone'] ?? null, 64) ?: 'UTC';
+    $dateLocale = cleanText($body['dateLocale'] ?? null, 16) ?: '';
+    $now = isoUtc();
+    $store->upsertUserProfile($userId, $fullName, $companyName, $now);
+    $store->setUserProfilePreferences($userId, $timezone, $dateLocale, $now);
+    echo json_encode(['status' => 'ok']);
+    exit;
+}
+
+if ($method === 'POST' && $path === '/api/account/password') {
+    api_require_csrf();
+    $userId = $authSecret ? api_get_user_id($authSecret) : null;
+    if (!$userId) {
+        http_response_code(401);
+        echo json_encode(['error' => 'Invalid or expired token.']);
+        exit;
+    }
+    [$acctPwWindow, $acctPwMax] = rate_limit_config($store, 'account_pw_change');
+    if (!rate_limit_by_id('account_pw_change', $userId, $dataDir, $acctPwWindow, $acctPwMax)) {
+        http_response_code(429);
+        echo json_encode(['error' => 'Too many password change attempts. Try again later.']);
+        exit;
+    }
+    $body = json_decode(file_get_contents('php://input') ?: '{}', true) ?? [];
+    $newPassword = (string) ($body['newPassword'] ?? '');
+    $user = $store->findUserById($userId);
+    if (!$user) {
+        http_response_code(404);
+        echo json_encode(['error' => 'User not found.']);
+        exit;
+    }
+    require_once __DIR__ . '/includes/validation.php';
+    $pwRules = $cfg['password_rules'] ?? null;
+    $pwCheck = validation_password($newPassword, $pwRules);
+    if (!$pwCheck['ok']) {
+        http_response_code(400);
+        echo json_encode(['error' => $pwCheck['error']]);
+        exit;
+    }
+    $store->updateUserPassword($userId, auth_hash_password($newPassword));
+    echo json_encode(['status' => 'ok']);
+    exit;
+}
+
+if ($method === 'POST' && $path === '/api/account/delete') {
+    api_require_csrf();
+    $userId = $authSecret ? api_get_user_id($authSecret) : null;
+    if (!$userId) {
+        http_response_code(401);
+        echo json_encode(['error' => 'Invalid or expired token.', 'unauthorized' => true]);
+        exit;
+    }
+    $body = json_decode(file_get_contents('php://input') ?: '{}', true) ?? [];
+    $password = (string) ($body['password'] ?? '');
+    $user = $store->findUserById($userId);
+    if (!$user) {
+        http_response_code(404);
+        echo json_encode(['error' => 'User not found.']);
+        exit;
+    }
+    if ($password === '') {
+        http_response_code(400);
+        echo json_encode(['error' => 'Password is required to confirm account deletion.']);
+        exit;
+    }
+    $hash = (string) ($user['password_hash'] ?? $user['passwordHash'] ?? '');
+    if (!auth_verify_password($password, $hash)) {
+        http_response_code(400);
+        echo json_encode(['error' => 'Incorrect password.']);
+        exit;
+    }
+    $adminIds = $store->listAdminUserIds();
+    if (in_array($userId, $adminIds, true) && count($adminIds) <= 1) {
+        http_response_code(400);
+        echo json_encode(['error' => 'Cannot delete the last admin account.']);
+        exit;
+    }
+    $email = (string) ($user['email'] ?? '');
+    $ip = $_SERVER['REMOTE_ADDR'] ?? '?';
+    $now = isoUtc();
+    $store->addActivityLog('account_deleted', $ip, '/api/account/delete', json_encode(['email' => $email, 'userId' => $userId, 'source' => 'self']), $now);
+    $store->revokeAdmin($userId);
+    $store->deleteUserCascade($userId);
+    header('Set-Cookie: bsafe_auth=; Path=/; HttpOnly; Max-Age=0' . bsafe_auth_cookie_attrs(), true);
+    echo json_encode(['status' => 'ok']);
+    exit;
+}
+
+if ($method === 'POST' && $path === '/api/support/send') {
+    api_require_csrf();
+    $userId = $authSecret ? api_get_user_id($authSecret) : null;
+    if (!$userId) {
+        http_response_code(401);
+        echo json_encode(['error' => 'Invalid or expired token.', 'unauthorized' => true]);
+        exit;
+    }
+    if (!rate_limit('support_ip', $dataDir, 60, 10)) {
+        http_response_code(429);
+        echo json_encode(['error' => 'Too many requests. Try again later.']);
+        exit;
+    }
+    if (!rate_limit_by_id('support_user', $userId, $dataDir, 3600, 5)) {
+        http_response_code(429);
+        echo json_encode(['error' => 'Too many messages. Try again in an hour.']);
+        exit;
+    }
+    require_once $appRoot . '/includes/branding.php';
+    $supportEmail = $store->getSiteSetting('support_email') ?: ($BRANDING['supportEmail'] ?? '');
+    if (!$supportEmail) {
+        http_response_code(503);
+        echo json_encode(['error' => 'Support is not configured. Contact the site administrator.']);
+        exit;
+    }
+    $body = json_decode(file_get_contents('php://input') ?: '{}', true) ?? [];
+    $subject = cleanText($body['subject'] ?? null, 200);
+    $msgBody = cleanText($body['body'] ?? null, 4000);
+    if (!$subject || !$msgBody) {
+        http_response_code(400);
+        echo json_encode(['error' => 'Subject and message are required.']);
+        exit;
+    }
+    $overview = $store->getAccountOverview($userId);
+    $fromEmail = (string) ($overview['profile']['email'] ?? '');
+    $fromName = trim(implode(' / ', array_filter([$overview['profile']['full_name'] ?? '', $overview['profile']['company_name'] ?? ''])));
+    $sent = bsafe_send_support_message($supportEmail, $subject, $msgBody, $fromEmail, $fromName, get_email_cfg($store, $cfg));
+    if (!$sent) {
+        http_response_code(500);
+        echo json_encode(['error' => 'Failed to send message. Try again later.']);
+        exit;
+    }
+    echo json_encode(['status' => 'ok']);
+    exit;
+}
+
+if ($method === 'POST' && $path === '/api/account/emergency-token') {
+    api_require_csrf();
+    $userId = $authSecret ? api_get_user_id($authSecret) : null;
+    if (!$userId) {
+        http_response_code(401);
+        echo json_encode(['error' => 'Invalid or expired token.']);
+        exit;
+    }
+    if (!rate_limit('emergency_token', $dataDir, 60, 10)) {
+        http_response_code(429);
+        echo json_encode(['error' => 'Rate limit exceeded.']);
+        exit;
+    }
+    $body = json_decode(file_get_contents('php://input') ?: '{}', true) ?? [];
+    $licenseId = cleanText($body['licenseId'] ?? null, 64);
+    $repoPath = trim((string) ($body['repoPath'] ?? ''));
+    if (!$licenseId) {
+        http_response_code(400);
+        echo json_encode(['error' => 'licenseId is required.']);
+        exit;
+    }
+    if ($repoPath === '') {
+        http_response_code(400);
+        echo json_encode(['error' => 'repoPath is required.']);
+        exit;
+    }
+    if (strlen($repoPath) > 1024) {
+        http_response_code(400);
+        echo json_encode(['error' => 'repoPath is too long.']);
+        exit;
+    }
+    if (preg_match('/\.\.|\x00|[\x00-\x1f]/', $repoPath)) {
+        http_response_code(400);
+        echo json_encode(['error' => 'repoPath contains invalid characters.']);
+        exit;
+    }
+    $lic = $store->getLicenseById($licenseId);
+    if (!$lic) {
+        http_response_code(404);
+        echo json_encode(['error' => 'License not found.']);
+        exit;
+    }
+    $ownerId = $store->getLicenseOwner($licenseId);
+    if ($ownerId !== $userId && !$store->isAdmin($userId)) {
+        http_response_code(403);
+        echo json_encode(['error' => 'Not allowed for this license.']);
+        exit;
+    }
+    if (($lic['status'] ?? '') !== 'active') {
+        http_response_code(403);
+        echo json_encode(['error' => 'License is not active.']);
+        exit;
+    }
+    if (isLicenseExpired($lic)) {
+        http_response_code(403);
+        echo json_encode(['error' => 'License has expired.']);
+        exit;
+    }
+    $plan = findPlan($plans, $lic['planId'] ?? '');
+    if (!$plan) {
+        http_response_code(500);
+        echo json_encode(['error' => 'Unknown plan.']);
+        exit;
+    }
+    $licenseKey = $lic['licenseKey'] ?? $lic['license_key'] ?? '';
+    if (!$licenseKey) {
+        http_response_code(500);
+        echo json_encode(['error' => 'License key missing.']);
+        exit;
+    }
+    if ($privateKeyPem === '') {
+        http_response_code(503);
+        echo json_encode(['error' => 'OpenSSL is required for license operations.']);
+        exit;
+    }
+    try {
+        $fileContent = createEmergencyTokenFile($privateKeyPem, $issuer, $audience, $licenseId, $licenseKey, $plan, $repoPath);
+        header('Content-Type: application/octet-stream');
+        header('Content-Disposition: attachment; filename="bsafe-emergency.token"');
+        echo $fileContent;
+    } catch (Throwable $e) {
+        http_response_code(500);
+        echo json_encode(['error' => 'Failed to generate emergency token.']);
+    }
+    exit;
+}
+
+if ($method === 'POST' && $path === '/api/licenses/emergency-token/upload') {
+    if (!rate_limit('emergency_token_upload', $dataDir, 60, 20)) {
+        http_response_code(429);
+        echo json_encode(['error' => 'Too many requests.']);
+        exit;
+    }
+    $body = json_decode(file_get_contents('php://input') ?: '{}', true) ?? [];
+    $licenseKey = cleanText($body['licenseKey'] ?? null, 64);
+    $machineId = cleanText($body['machineId'] ?? null, MAX_MACHINE_ID);
+    $repoPath = cleanText($body['repoPath'] ?? null, 1024);
+    $tokenFile = (string) ($body['tokenFile'] ?? '');
+    if (!preg_match(LICENSE_KEY_RE, $licenseKey) || $machineId === '' || $repoPath === '' || $tokenFile === '') {
+        http_response_code(400);
+        echo json_encode(['error' => 'Invalid payload. licenseKey, machineId, repoPath, and tokenFile (base64) are required.']);
+        exit;
+    }
+    if (strlen($tokenFile) > 256 * 1024) {
+        http_response_code(400);
+        echo json_encode(['error' => 'tokenFile too large.']);
+        exit;
+    }
+    $lic = $store->getLicenseByKey($licenseKey);
+    if (!$lic) {
+        http_response_code(404);
+        echo json_encode(['error' => 'License not found.']);
+        exit;
+    }
+    if (($lic['status'] ?? '') !== 'active') {
+        http_response_code(403);
+        echo json_encode(['error' => 'License is not active.']);
+        exit;
+    }
+    if (isLicenseExpired($lic)) {
+        http_response_code(403);
+        echo json_encode(['error' => 'License has expired.']);
+        exit;
+    }
+    $licId = (string) ($lic['id'] ?? '');
+    if (!$store->hasActivation($licId, $machineId)) {
+        http_response_code(403);
+        echo json_encode(['error' => 'Machine not activated for this license.']);
+        exit;
+    }
+    $etPath = $dataDir . DIRECTORY_SEPARATOR . 'emergency_tokens.json';
+    $lockPath = $dataDir . DIRECTORY_SEPARATOR . 'emergency_tokens.lock';
+    $fp = @fopen($lockPath, 'c+');
+    if (!$fp || !flock($fp, LOCK_EX)) {
+        http_response_code(500);
+        echo json_encode(['error' => 'Failed to save emergency token.']);
+        exit;
+    }
+    $data = [];
+    if (is_file($etPath)) {
+        $raw = @file_get_contents($etPath);
+        $data = $raw ? json_decode($raw, true) : [];
+    }
+    if (!is_array($data)) $data = [];
+    $key = $licId . '|' . $machineId . '|' . $repoPath;
+    $data[$key] = ['licenseId' => $licId, 'machineId' => $machineId, 'repoPath' => $repoPath, 'token' => $tokenFile, 'createdAt' => isoUtc()];
+    file_put_contents($etPath, json_encode($data, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
+    flock($fp, LOCK_UN);
+    fclose($fp);
+    echo json_encode(['status' => 'ok']);
+    exit;
+}
+
+if ($method === 'POST' && $path === '/api/licenses/revoke') {
+    api_require_csrf();
+    $userId = $authSecret ? api_get_user_id($authSecret) : null;
+    if (!$userId) {
+        http_response_code(401);
+        echo json_encode(['error' => 'Invalid or expired token.']);
+        exit;
+    }
+    $body = json_decode(file_get_contents('php://input') ?: '{}', true) ?? [];
+    $licenseKey = cleanText($body['licenseKey'] ?? null, 64);
+    $machineId = cleanText($body['machineId'] ?? null, MAX_MACHINE_ID);
+    if (!preg_match(LICENSE_KEY_RE, $licenseKey) || $machineId === '') {
+        http_response_code(400);
+        echo json_encode(['error' => 'Invalid licenseKey or machineId.']);
+        exit;
+    }
+    $lic = $store->getLicenseByKey($licenseKey);
+    $licUserId = (string) ($lic['userId'] ?? $lic['user_id'] ?? '');
+    if (!$lic || $licUserId !== $userId) {
+        http_response_code(404);
+        echo json_encode(['error' => 'License not found or not yours.']);
+        exit;
+    }
+    $store->deleteActivation((string) ($lic['id'] ?? ''), $machineId);
+    echo json_encode(['status' => 'ok']);
+    exit;
+}
+
+// POST /api/reseller/apply - reseller application (no auth)
+if ($method === 'POST' && $path === '/api/reseller/apply') {
+    [$resellerWindow, $resellerMax] = rate_limit_config($store, 'reseller_apply');
+    if (!rate_limit('reseller_apply', $dataDir, $resellerWindow, $resellerMax)) {
+        http_response_code(429);
+        echo json_encode(['error' => 'Too many applications. Try again later.']);
+        exit;
+    }
+    $body = json_decode(file_get_contents('php://input') ?: '{}', true) ?? [];
+    if (isset($body['website_url']) && trim((string) $body['website_url']) !== '') {
+        http_response_code(400);
+        echo json_encode(['error' => 'Invalid submission. Please try again.']);
+        exit;
+    }
+    require_once __DIR__ . '/includes/validation.php';
+    $company = trim((string) ($body['company'] ?? ''));
+    $contactName = trim((string) ($body['contactName'] ?? ''));
+    $email = validation_email($body['email'] ?? null);
+    $country = trim((string) ($body['country'] ?? ''));
+    if ($company === '' || $contactName === '' || $email === null || $country === '') {
+        http_response_code(400);
+        echo json_encode(['error' => 'Company, contact name, email, and country are required.']);
+        exit;
+    }
+    $application = [
+        'id' => 'res-' . bin2hex(random_bytes(8)),
+        'company' => $company,
+        'contactName' => $contactName,
+        'email' => $email,
+        'phone' => isset($body['phone']) && $body['phone'] !== '' ? trim((string) $body['phone']) : null,
+        'website' => isset($body['website']) && $body['website'] !== '' ? trim((string) $body['website']) : null,
+        'country' => $country,
+        'expectedVolume' => $body['expectedVolume'] ?? null,
+        'salesChannels' => $body['salesChannels'] ?? null,
+        'integration' => $body['integration'] ?? null,
+        'taxId' => isset($body['taxId']) && $body['taxId'] !== '' ? trim((string) $body['taxId']) : null,
+        'notes' => isset($body['notes']) && $body['notes'] !== '' ? trim((string) $body['notes']) : null,
+        'createdAt' => gmdate('Y-m-d\TH:i:s\Z'),
+        'ip' => $_SERVER['REMOTE_ADDR'] ?? null,
+    ];
+    $resellerPath = $dataDir . DIRECTORY_SEPARATOR . 'reseller_applications.json';
+    if (!is_dir($dataDir)) {
+        @mkdir($dataDir, 0755, true);
+    }
+    if (!is_file($resellerPath)) {
+        file_put_contents($resellerPath, '[]', LOCK_EX);
+    }
+    $fp = @fopen($resellerPath, 'r+');
+    if (!$fp || !flock($fp, LOCK_EX)) {
+        if ($fp) fclose($fp);
+        error_log('[BSAFE reseller] Failed to lock applications file');
+        http_response_code(500);
+        echo json_encode(['error' => 'Failed to save application. Please try again.']);
+        exit;
+    }
+    $existing = [];
+    $raw = stream_get_contents($fp);
+    if ($raw !== false && $raw !== '') {
+        $decoded = json_decode($raw, true);
+        if (is_array($decoded)) {
+            $existing = $decoded;
+        }
+    }
+    $cutoff = gmdate('Y-m-d\TH:i:s\Z', time() - 30 * 86400);
+    foreach ($existing as $a) {
+        if (strcasecmp((string) ($a['email'] ?? ''), $email) === 0 && ((string) ($a['createdAt'] ?? '')) > $cutoff) {
+            flock($fp, LOCK_UN);
+            fclose($fp);
+            http_response_code(400);
+            echo json_encode(['error' => 'An application from this email was already submitted recently. We will contact you.']);
+            exit;
+        }
+    }
+    $existing[] = $application;
+    ftruncate($fp, 0);
+    rewind($fp);
+    if (fwrite($fp, json_encode($existing, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES)) === false) {
+        flock($fp, LOCK_UN);
+        fclose($fp);
+        http_response_code(500);
+        echo json_encode(['error' => 'Failed to save application. Please try again.']);
+        exit;
+    }
+    flock($fp, LOCK_UN);
+    fclose($fp);
+    echo json_encode(['status' => 'ok', 'id' => $application['id']]);
+    exit;
+}
+
+// POST /api/nonprofit/apply - nonprofit application (no auth)
+if ($method === 'POST' && $path === '/api/nonprofit/apply') {
+    [$npWindow, $npMax] = rate_limit_config($store, 'nonprofit_apply');
+    if (!rate_limit('nonprofit_apply', $dataDir, $npWindow, $npMax)) {
+        http_response_code(429);
+        echo json_encode(['error' => 'Too many applications. Try again later.']);
+        exit;
+    }
+    $body = json_decode(file_get_contents('php://input') ?: '{}', true) ?? [];
+    if (isset($body['website_url']) && trim((string) $body['website_url']) !== '') {
+        http_response_code(400);
+        echo json_encode(['error' => 'Invalid submission. Please try again.']);
+        exit;
+    }
+    require_once __DIR__ . '/includes/validation.php';
+    $orgName = trim((string) ($body['orgName'] ?? ''));
+    $contactName = trim((string) ($body['contactName'] ?? ''));
+    $email = validation_email($body['email'] ?? null);
+    $country = trim((string) ($body['country'] ?? ''));
+    if ($orgName === '' || $contactName === '' || $email === null || $country === '') {
+        http_response_code(400);
+        echo json_encode(['error' => 'Organization name, contact name, email, and country are required.']);
+        exit;
+    }
+    $application = [
+        'id' => 'np-' . bin2hex(random_bytes(8)),
+        'orgName' => $orgName,
+        'contactName' => $contactName,
+        'email' => $email,
+        'phone' => isset($body['phone']) && $body['phone'] !== '' ? trim((string) $body['phone']) : null,
+        'website' => isset($body['website']) && $body['website'] !== '' ? trim((string) $body['website']) : null,
+        'country' => $country,
+        'taxId' => isset($body['taxId']) && $body['taxId'] !== '' ? trim((string) $body['taxId']) : null,
+        'notes' => isset($body['notes']) && $body['notes'] !== '' ? trim((string) $body['notes']) : null,
+        'createdAt' => gmdate('Y-m-d\TH:i:s\Z'),
+        'ip' => $_SERVER['REMOTE_ADDR'] ?? null,
+    ];
+    $npPath = $dataDir . DIRECTORY_SEPARATOR . 'nonprofit_applications.json';
+    if (!is_dir($dataDir)) {
+        @mkdir($dataDir, 0755, true);
+    }
+    if (!is_file($npPath)) {
+        file_put_contents($npPath, '[]', LOCK_EX);
+    }
+    $fp = @fopen($npPath, 'r+');
+    if (!$fp || !flock($fp, LOCK_EX)) {
+        if ($fp) fclose($fp);
+        error_log('[BSAFE nonprofit] Failed to lock applications file');
+        http_response_code(500);
+        echo json_encode(['error' => 'Failed to save application. Please try again.']);
+        exit;
+    }
+    $existing = [];
+    $raw = stream_get_contents($fp);
+    if ($raw !== false && $raw !== '') {
+        $decoded = json_decode($raw, true);
+        if (is_array($decoded)) {
+            $existing = $decoded;
+        }
+    }
+    $cutoff = gmdate('Y-m-d\TH:i:s\Z', time() - 30 * 86400);
+    foreach ($existing as $a) {
+        if (strcasecmp((string) ($a['email'] ?? ''), $email) === 0 && ((string) ($a['createdAt'] ?? '')) > $cutoff) {
+            flock($fp, LOCK_UN);
+            fclose($fp);
+            http_response_code(400);
+            echo json_encode(['error' => 'An application from this email was already submitted recently. We will contact you.']);
+            exit;
+        }
+    }
+    $existing[] = $application;
+    ftruncate($fp, 0);
+    rewind($fp);
+    if (fwrite($fp, json_encode($existing, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES)) === false) {
+        flock($fp, LOCK_UN);
+        fclose($fp);
+        http_response_code(500);
+        echo json_encode(['error' => 'Failed to save application. Please try again.']);
+        exit;
+    }
+    flock($fp, LOCK_UN);
+    fclose($fp);
+    echo json_encode(['status' => 'ok', 'id' => $application['id']]);
+    exit;
+}
+
+// POST /api/reseller/purchase - reseller API (X-Api-Key auth)
+if ($method === 'POST' && $path === '/api/reseller/purchase') {
+    if (!rate_limit('reseller_purchase', $dataDir, 60, 30)) {
+        http_response_code(429);
+        echo json_encode(['error' => 'Too many requests. Try again later.']);
+        exit;
+    }
+    require_once __DIR__ . '/includes/reseller.php';
+    $apiKey = trim($_SERVER['HTTP_X_API_KEY'] ?? '');
+    if ($apiKey === '' && function_exists('apache_request_headers')) {
+        $h = apache_request_headers();
+        $apiKey = trim($h['X-Api-Key'] ?? $h['x-api-key'] ?? '');
+    }
+    $resellerAccount = reseller_find_by_api_key($dataDir, $apiKey);
+    if (!$resellerAccount) {
+        http_response_code(401);
+        echo json_encode(['error' => 'Invalid or missing API key. Use X-Api-Key header.']);
+        exit;
+    }
+    if (!rate_limit_by_id('reseller_purchase_reseller', ($resellerAccount['id'] ?? '') . ($resellerAccount['apiKeyHash'] ?? ''), $dataDir, 60, 60)) {
+        http_response_code(429);
+        echo json_encode(['error' => 'Rate limit exceeded. Try again later.']);
+        exit;
+    }
+    $body = json_decode(file_get_contents('php://input') ?: '{}', true) ?? [];
+    $planId = cleanText($body['planId'] ?? 'reseller', 32);
+    $seats = max(1, min(5000, (int) ($body['seats'] ?? 1)));
+    $endCustomerEmail = isset($body['email']) && $body['email'] !== '' ? strtolower(trim((string) $body['email'])) : null;
+    $idempotencyKeyRaw = isset($body['idempotencyKey']) ? trim((string) $body['idempotencyKey']) : null;
+    $idempotencyKey = ($idempotencyKeyRaw !== '' && preg_match('/^[a-zA-Z0-9_-]{1,64}$/', $idempotencyKeyRaw)) ? $idempotencyKeyRaw : null;
+    $plan = findPlan($plans, $planId);
+    if (!$plan) {
+        http_response_code(400);
+        echo json_encode(['error' => 'Invalid planId.']);
+        exit;
+    }
+    if ($plan['id'] !== 'reseller') {
+        http_response_code(400);
+        echo json_encode(['error' => 'Reseller API only supports planId reseller.']);
+        exit;
+    }
+    require_once __DIR__ . '/includes/validation.php';
+    $userId = null;
+    $endCustomerEmailValid = validation_email($endCustomerEmail);
+    if ($endCustomerEmailValid !== null) {
+        $user = $store->findUserByEmail($endCustomerEmailValid);
+        if (!$user) {
+            $uid = 'usr-' . auth_generate_license_key();
+            $hash = auth_hash_password(bin2hex(random_bytes(24)));
+            $now = isoUtc();
+            $store->createUser($uid, $endCustomerEmailValid, $hash, $now, '', '');
+            $userId = $uid;
+            $ip = $_SERVER['REMOTE_ADDR'] ?? '?';
+            $store->addActivityLog('account_created', $ip, '/api/reseller/purchase', json_encode(['email' => $endCustomerEmailValid, 'userId' => $uid, 'source' => 'reseller_api']), $now);
+        } else {
+            $userId = (string) ($user['id'] ?? '');
+        }
+    }
+    if ($userId === null) {
+        $resellerUser = $store->findUserByEmail($resellerAccount['email'] ?? '');
+        if (!$resellerUser) {
+            http_response_code(500);
+            echo json_encode(['error' => 'Reseller user not found. Contact support.']);
+            exit;
+        }
+        $userId = (string) ($resellerUser['id'] ?? '');
+    }
+    $licenseId = 'lic-' . auth_generate_license_key();
+    $licenseKey = auth_generate_license_key();
+    $now = isoUtc();
+    $providerPaymentId = $idempotencyKey
+        ? 'reseller-' . ($resellerAccount['id'] ?? '') . '-idem-' . $idempotencyKey
+        : 'reseller-' . ($resellerAccount['id'] ?? '') . '-' . $licenseId;
+    $out = $store->createLicenseAndPaymentIfNew([
+        'paymentProvider' => 'reseller_api',
+        'paymentProviderId' => $providerPaymentId,
+        'userId' => $userId,
+        'planId' => $plan['id'],
+        'seatLimit' => $seats,
+        'amountCents' => 0,
+        'currency' => 'usd',
+        'now' => $now,
+        'newId' => $licenseId,
+        'newLicenseKey' => $licenseKey,
+        'newPaymentId' => 'pay-' . auth_generate_license_key(),
+    ]);
+    try {
+        $store->addAuditEvent('reseller.purchase', json_encode([
+            'resellerId' => $resellerAccount['id'] ?? '',
+            'resellerEmail' => $resellerAccount['email'] ?? '',
+            'licenseId' => $out['created'] ? $licenseId : null,
+            'licenseKey' => $out['licenseKey'] ?? null,
+            'seats' => $seats,
+            'endCustomerEmail' => $endCustomerEmail,
+            'created' => $out['created'],
+        ]), $now);
+    } catch (Throwable $e) {
+        error_log('BSAFE audit: ' . $e->getMessage());
+    }
+    if ($out['created']) {
+        $volCents = 599 * $seats;
+        if ($volCents > 0) {
+            reseller_add_sale($dataDir, $resellerAccount['id'] ?? '', $volCents);
+        }
+        echo json_encode(['status' => 'ok', 'licenseKey' => $out['licenseKey'], 'planId' => $plan['id'], 'seatLimit' => $seats]);
+    } else {
+        echo json_encode([
+            'status' => 'ok',
+            'licenseKey' => $out['licenseKey'] ?? null,
+            'planId' => $plan['id'],
+            'seatLimit' => $seats,
+            'duplicate' => true,
+        ]);
+    }
+    exit;
+}
+
+// GET /api/store/billing - whether card (Stripe) and PayPal are configured (for store page UI)
+if ($method === 'GET' && $path === '/api/store/billing') {
+    $billingCfg = get_billing_cfg($store, $cfg);
+    echo json_encode([
+        'hasCard' => !empty($billingCfg['stripe_secret_key']),
+        'hasPaypal' => !empty($billingCfg['paypal_client_id']) && !empty($billingCfg['paypal_client_secret']),
+        'siteUrl' => rtrim($billingCfg['site_url'], '/'),
+    ]);
+    exit;
+}
+
+// Store: create-upgrade-checkout (upgrade plan or convert subscription to perpetual)
+if ($method === 'POST' && $path === '/api/store/create-upgrade-checkout') {
+    api_require_csrf();
+    if (!rate_limit_checkout($dataDir)) {
+        http_response_code(429);
+        echo json_encode(['error' => 'Too many checkout attempts. Try again in a minute.']);
+        exit;
+    }
+    $body = json_decode(file_get_contents('php://input') ?: '{}', true) ?? [];
+    $licenseId = cleanText($body['licenseId'] ?? null, 64);
+    $newPlanId = cleanText($body['newPlanId'] ?? null, 32);
+    $newType = strtolower(trim((string) ($body['newType'] ?? 'perpetual')));
+    if ($newType !== 'subscription') $newType = 'perpetual';
+    $paymentMethod = strtolower(trim((string) ($body['paymentMethod'] ?? 'card')));
+    $userId = $authSecret ? api_get_user_id($authSecret) : null;
+    if (!$userId) {
+        http_response_code(401);
+        echo json_encode(['error' => 'Sign in to upgrade.']);
+        exit;
+    }
+    $lic = $licenseId !== '' ? $store->getLicenseById($licenseId) : null;
+    if (!$lic) {
+        http_response_code(404);
+        echo json_encode(['error' => 'License not found.']);
+        exit;
+    }
+    $ownerId = $store->getLicenseOwner($licenseId);
+    if ($ownerId !== $userId) {
+        http_response_code(403);
+        echo json_encode(['error' => 'Not allowed for this license.']);
+        exit;
+    }
+    $currentExpires = trim((string) ($lic['expiresAt'] ?? ''));
+    if ($currentExpires === '' && $newType === 'subscription') {
+        http_response_code(400);
+        echo json_encode(['error' => 'Cannot change perpetual license to subscription. Once paid for permanent, it cannot be taken away.']);
+        exit;
+    }
+    $plan = findPlan($plans, $newPlanId);
+    if (!$plan) {
+        http_response_code(400);
+        echo json_encode(['error' => 'Invalid plan.']);
+        exit;
+    }
+    $seats = max(1, min(5000, (int) ($body['seats'] ?? ($lic['seatLimit'] ?? 1))));
+    $priceCents = isset($plan['priceCents']) ? (int) $plan['priceCents'] : null;
+    $priceCentsPerpetual = isset($plan['priceCentsPerpetual']) ? (int) $plan['priceCentsPerpetual'] : null;
+    $userType = $store->getUserType($userId);
+    if ($userType === 'nonprofit' && $priceCents !== null && $priceCents > 0) {
+        $priceCents = (int) round($priceCents * 0.5);
+    }
+    if ($userType === 'nonprofit' && $priceCentsPerpetual !== null && $priceCentsPerpetual > 0) {
+        $priceCentsPerpetual = (int) round($priceCentsPerpetual * 0.5);
+    }
+    if ($userType === 'reseller') {
+        require_once __DIR__ . '/includes/reseller.php';
+        $overview = $store->getAccountOverview($userId);
+        $email = trim(strtolower((string) ($overview['profile']['email'] ?? '')));
+        $resellerAccount = $email !== '' ? reseller_find_by_email($dataDir, $email) : null;
+        if ($resellerAccount) {
+            $priceCents = reseller_get_price_for_plan($resellerAccount, $newPlanId, $priceCents) ?? $priceCents;
+            $priceCentsPerpetual = reseller_get_price_for_plan($resellerAccount, $newPlanId, $priceCentsPerpetual) ?? $priceCentsPerpetual;
+        }
+    }
+    $effectivePriceCents = ($newType === 'perpetual' && $priceCentsPerpetual > 0) ? $priceCentsPerpetual : $priceCents;
+    if ($effectivePriceCents <= 0) {
+        http_response_code(400);
+        echo json_encode(['error' => 'This plan has no upgrade price. Contact support.']);
+        exit;
+    }
+    $activationCount = $store->countActivationsForLicense($licenseId);
+    if ($seats < $activationCount) {
+        http_response_code(400);
+        echo json_encode(['error' => 'Cannot reduce to ' . $seats . ' seats: license has ' . $activationCount . ' active machine(s). Revoke activations first.']);
+        exit;
+    }
+    require_once __DIR__ . '/includes/billing.php';
+    require_once __DIR__ . '/includes/locale_detect.php';
+    $billingCfg = get_billing_cfg($store, $cfg);
+    $scriptDir = dirname($_SERVER['SCRIPT_NAME'] ?? '');
+    $basePath = ($scriptDir !== '/' && $scriptDir !== '\\' && $scriptDir !== '.') ? rtrim($scriptDir, '/\\') : '';
+    $pathPrefix = ($basePath !== '') ? trim($basePath, '/') . '/' : '';
+    $host = $_SERVER['HTTP_HOST'] ?? '';
+    $scheme = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off') ? 'https' : 'http';
+    $requestOrigin = ($host !== '' && preg_match('/^[a-zA-Z0-9._-]+(\.[a-zA-Z0-9._-]+)*(:[0-9]+)?$/', $host)) ? rtrim($scheme . '://' . $host, '/') : '';
+    $baseUrl = ($requestOrigin !== '') ? $requestOrigin : billing_site_url($billingCfg);
+    if ($baseUrl === '') {
+        http_response_code(500);
+        echo json_encode(['error' => 'Site URL not configured.']);
+        exit;
+    }
+    $planName = $plan['name'] ?? $newPlanId;
+    $upgradeLabel = $newType === 'perpetual' ? 'Convert to perpetual' : 'Upgrade plan';
+    $successUrl = $baseUrl . '/' . $pathPrefix . 'store/success';
+    $cancelUrl = $baseUrl . '/' . $pathPrefix . 'account';
+    $paypalReturnUrl = $baseUrl . '/' . $pathPrefix . 'api/store/paypal/return';
+    $overview = $store->getAccountOverview($userId);
+    $customerEmail = trim(strtolower((string) ($overview['profile']['email'] ?? '')));
+    $extraMetadata = ['licenseId' => $licenseId, 'upgradeType' => 'upgrade'];
+    $requestedCurrency = strtoupper(trim((string) ($body['currency'] ?? '')));
+    $stripeCurrency = null;
+    $stripeAmountSmallest = null;
+    $paypalCurrency = null;
+    $paypalValue = null;
+    if ($requestedCurrency !== '' && $requestedCurrency !== 'USD') {
+        $cachePath = sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'bsafe_locale_rates.json';
+        $rates = get_store_rates($cachePath);
+        $rate = $rates[$requestedCurrency] ?? null;
+        if ($rate !== null && $rate > 0) {
+            $totalUsdCents = $effectivePriceCents * $seats;
+            $stripeCurrency = $requestedCurrency;
+            $stripeAmountSmallest = locale_usd_cents_to_smallest_unit($totalUsdCents, $requestedCurrency, $rate);
+            $paypalCurrency = $requestedCurrency;
+            $paypalValue = locale_usd_cents_to_paypal_value($totalUsdCents, $requestedCurrency, $rate);
+        }
+    }
+    if ($paymentMethod === 'card' && !empty($billingCfg['stripe_secret_key'])) {
+        try {
+            $checkoutUrl = stripe_create_checkout_session($billingCfg, $userId, $newPlanId, $planName . ' - ' . $upgradeLabel, $seats, $effectivePriceCents, $successUrl, $cancelUrl, $customerEmail, $newType, $extraMetadata, $stripeCurrency, $stripeAmountSmallest);
+            echo json_encode(['checkoutUrl' => $checkoutUrl]);
+        } catch (Throwable $e) {
+            error_log('[BSAFE upgrade-checkout Stripe] ' . $e->getMessage());
+            http_response_code(500);
+            echo json_encode(['error' => 'Payment setup failed. Please try again.']);
+        }
+        exit;
+    }
+    if ($paymentMethod === 'paypal' && !empty($billingCfg['paypal_client_id']) && !empty($billingCfg['paypal_client_secret'])) {
+        try {
+            $out = paypal_create_order($billingCfg, $userId, $newPlanId, $planName . ' - ' . $upgradeLabel, $seats, $effectivePriceCents, $paypalReturnUrl, $cancelUrl, $newType, [$licenseId, 'upgrade'], $paypalCurrency, $paypalValue);
+            echo json_encode(['checkoutUrl' => $out['checkoutUrl']]);
+        } catch (Throwable $e) {
+            error_log('[BSAFE upgrade-checkout PayPal] ' . $e->getMessage());
+            http_response_code(500);
+            echo json_encode(['error' => 'PayPal failed. Please try again.']);
+        }
+        exit;
+    }
+    http_response_code(400);
+    echo json_encode(['error' => 'Configure Stripe or PayPal in Admin > Billing.']);
+    exit;
+}
+
+// Store: create-checkout (free/trial/not_for_profit direct; paid plans via Stripe or PayPal)
+if ($method === 'POST' && $path === '/api/store/create-checkout') {
+    api_require_csrf();
+    if (!rate_limit_checkout($dataDir)) {
+        http_response_code(429);
+        echo json_encode(['error' => 'Too many checkout attempts. Try again in a minute.']);
+        exit;
+    }
+    $body = json_decode(file_get_contents('php://input') ?: '{}', true) ?? [];
+    $planId = cleanText($body['planId'] ?? null, 32);
+    $seats = max(1, min(5000, (int) ($body['seats'] ?? 1)));
+    $paymentMethod = strtolower(trim((string) ($body['paymentMethod'] ?? 'card')));
+    $purchaseType = strtolower(trim((string) ($body['purchaseType'] ?? 'subscription')));
+    if ($purchaseType !== 'perpetual') $purchaseType = 'subscription';
+    $plan = findPlan($plans, $planId);
+    if (!$plan) {
+        http_response_code(400);
+        echo json_encode(['error' => 'Invalid plan.']);
+        exit;
+    }
+    $userId = $authSecret ? api_get_user_id($authSecret) : null;
+    if (!$userId) {
+        http_response_code(401);
+        echo json_encode(['error' => 'Sign in to purchase.']);
+        exit;
+    }
+    $priceCents = isset($plan['priceCents']) ? (int) $plan['priceCents'] : null;
+    $priceCentsPerpetual = isset($plan['priceCentsPerpetual']) ? (int) $plan['priceCentsPerpetual'] : null;
+    $userType = $store->getUserType($userId);
+    if ($userType === 'nonprofit' && $priceCents !== null && $priceCents > 0) {
+        $priceCents = (int) round($priceCents * 0.5);
+    }
+    if ($userType === 'nonprofit' && $priceCentsPerpetual !== null && $priceCentsPerpetual > 0) {
+        $priceCentsPerpetual = (int) round($priceCentsPerpetual * 0.5);
+    }
+    if ($userType === 'reseller') {
+        require_once __DIR__ . '/includes/reseller.php';
+        $overview = $store->getAccountOverview($userId);
+        $email = trim(strtolower((string) ($overview['profile']['email'] ?? '')));
+        $resellerAccount = $email !== '' ? reseller_find_by_email($dataDir, $email) : null;
+        if ($resellerAccount) {
+            $priceCents = reseller_get_price_for_plan($resellerAccount, $planId, $priceCents) ?? $priceCents;
+            $priceCentsPerpetual = reseller_get_price_for_plan($resellerAccount, $planId, $priceCentsPerpetual) ?? $priceCentsPerpetual;
+        }
+    }
+    $effectivePriceCents = ($purchaseType === 'perpetual' && $priceCentsPerpetual > 0) ? $priceCentsPerpetual : $priceCents;
+
+    // Paid plan: Stripe or PayPal checkout (optionally in customer currency so invoice matches store)
+    if ($effectivePriceCents > 0) {
+        require_once __DIR__ . '/includes/billing.php';
+        require_once __DIR__ . '/includes/locale_detect.php';
+        $billingCfg = get_billing_cfg($store, $cfg);
+        $scriptDir = dirname($_SERVER['SCRIPT_NAME'] ?? '');
+        $basePath = ($scriptDir !== '/' && $scriptDir !== '\\' && $scriptDir !== '.') ? rtrim($scriptDir, '/\\') : '';
+        $pathPrefix = ($basePath !== '') ? trim($basePath, '/') . '/' : '';
+        // Prefer request origin so Stripe redirects to same host (preserves auth cookie)
+        $host = $_SERVER['HTTP_HOST'] ?? '';
+        $scheme = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off') ? 'https' : 'http';
+        $requestOrigin = ($host !== '' && preg_match('/^[a-zA-Z0-9._-]+(\.[a-zA-Z0-9._-]+)*(:[0-9]+)?$/', $host)) ? rtrim($scheme . '://' . $host, '/') : '';
+        $baseUrl = ($requestOrigin !== '') ? $requestOrigin : billing_site_url($billingCfg);
+        if ($baseUrl === '') {
+            http_response_code(500);
+            echo json_encode(['error' => 'Site URL not configured. Set it in Admin > Billing.']);
+            exit;
+        }
+        $planName = $plan['name'] ?? $planId;
+        $successUrl = $baseUrl . '/' . $pathPrefix . 'store/success';
+        $cancelUrl = $baseUrl . '/' . $pathPrefix . 'store';
+        $paypalReturnUrl = $baseUrl . '/' . $pathPrefix . 'api/store/paypal/return';
+        $requestedCurrency = strtoupper(trim((string) ($body['currency'] ?? '')));
+        $stripeCurrency = null;
+        $stripeAmountSmallest = null;
+        $paypalCurrency = null;
+        $paypalValue = null;
+        if ($requestedCurrency !== '' && $requestedCurrency !== 'USD') {
+            $cachePath = sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'bsafe_locale_rates.json';
+            $rates = get_store_rates($cachePath);
+            $rate = $rates[$requestedCurrency] ?? null;
+            if ($rate !== null && $rate > 0) {
+                $totalUsdCents = $effectivePriceCents * $seats;
+                $stripeCurrency = $requestedCurrency;
+                $stripeAmountSmallest = locale_usd_cents_to_smallest_unit($totalUsdCents, $requestedCurrency, $rate);
+                $paypalCurrency = $requestedCurrency;
+                $paypalValue = locale_usd_cents_to_paypal_value($totalUsdCents, $requestedCurrency, $rate);
+            }
+        }
+        if ($paymentMethod === 'card' && !empty($billingCfg['stripe_secret_key'])) {
+            try {
+                $overview = $store->getAccountOverview($userId);
+                $customerEmail = trim(strtolower((string) ($overview['profile']['email'] ?? '')));
+                $checkoutUrl = stripe_create_checkout_session($billingCfg, $userId, $planId, $planName, $seats, $effectivePriceCents, $successUrl, $cancelUrl, $customerEmail, $purchaseType, [], $stripeCurrency, $stripeAmountSmallest);
+                echo json_encode(['checkoutUrl' => $checkoutUrl]);
+            } catch (Throwable $e) {
+                error_log('[BSAFE create-checkout Stripe] ' . $e->getMessage());
+                $errMsg = substr(preg_replace('/\s+/', ' ', $e->getMessage()), 0, 200);
+                activity_record($store, 'error', $_SERVER['REMOTE_ADDR'] ?? '?', $path, [
+                    'reason' => 'checkout_stripe_failed',
+                    'planId' => $planId,
+                    'userId' => substr($userId, 0, 12) . '...',
+                    'message' => $errMsg,
+                ]);
+                http_response_code(500);
+                $msg = 'Payment setup failed. Please try again or use another payment method.';
+                if (!empty($cfg['show_payment_errors'])) {
+                    $msg = 'Payment setup failed: ' . $e->getMessage();
+                } elseif (stripos($e->getMessage(), 'curl') !== false || stripos($e->getMessage(), 'allow_url_fopen') !== false || stripos($e->getMessage(), 'HTTP request failed') !== false) {
+                    $msg = 'Payment setup failed. Your server needs the PHP curl extension (or allow_url_fopen) to reach Stripe. Ask your host to enable the curl extension in PHP.';
+                } elseif (stripos($e->getMessage(), 'issuer') !== false || stripos($e->getMessage(), 'certificate') !== false || stripos($e->getMessage(), 'SSL') !== false || stripos($e->getMessage(), 'errno 77') !== false) {
+                    $msg = 'Payment setup failed. SSL certificate verification failed. Set billing_cafile in config.php to the path of a CA bundle (download from https://curl.se/ca/cacert.pem), or set billing_ssl_verify to false for dev only.';
+                }
+                echo json_encode(['error' => $msg]);
+            }
+            exit;
+        }
+        if ($paymentMethod === 'paypal' && !empty($billingCfg['paypal_client_id']) && !empty($billingCfg['paypal_client_secret'])) {
+            try {
+                $out = paypal_create_order($billingCfg, $userId, $planId, $planName, $seats, $effectivePriceCents, $paypalReturnUrl, $cancelUrl, $purchaseType, [], $paypalCurrency, $paypalValue);
+                echo json_encode(['checkoutUrl' => $out['checkoutUrl']]);
+            } catch (Throwable $e) {
+                error_log('[BSAFE create-checkout PayPal] ' . $e->getMessage());
+                $errMsg = substr(preg_replace('/\s+/', ' ', $e->getMessage()), 0, 200);
+                activity_record($store, 'error', $_SERVER['REMOTE_ADDR'] ?? '?', $path, [
+                    'reason' => 'checkout_paypal_failed',
+                    'planId' => $planId,
+                    'userId' => substr($userId, 0, 12) . '...',
+                    'message' => $errMsg,
+                ]);
+                http_response_code(500);
+                $msg = 'PayPal failed. Please try again or use another payment method.';
+                if (!empty($cfg['show_payment_errors'])) {
+                    $msg = 'PayPal failed: ' . $e->getMessage();
+                } elseif (stripos($e->getMessage(), 'curl') !== false || stripos($e->getMessage(), 'allow_url_fopen') !== false || stripos($e->getMessage(), 'HTTP request failed') !== false) {
+                    $msg = 'PayPal failed. Your server needs the PHP curl extension (or allow_url_fopen) to reach PayPal. Ask your host to enable the curl extension in PHP.';
+                } elseif (stripos($e->getMessage(), 'issuer') !== false || stripos($e->getMessage(), 'certificate') !== false || stripos($e->getMessage(), 'SSL') !== false || stripos($e->getMessage(), 'errno 77') !== false) {
+                    $msg = 'PayPal failed. SSL certificate verification failed. Set billing_cafile in config.php to the path of a CA bundle (download from https://curl.se/ca/cacert.pem), or set billing_ssl_verify to false for dev only.';
+                }
+                echo json_encode(['error' => $msg]);
+            }
+            exit;
+        }
+        if ($paymentMethod === 'card') {
+            http_response_code(400);
+            echo json_encode(['error' => 'Card payments not configured. Set Stripe secret key in Admin > Billing.']);
+            exit;
+        }
+        if ($paymentMethod === 'paypal') {
+            http_response_code(400);
+            echo json_encode(['error' => 'PayPal not configured. Set PayPal credentials in Admin > Billing.']);
+            exit;
+        }
+        http_response_code(400);
+        echo json_encode(['error' => 'Choose card or PayPal.']);
+        exit;
+    }
+    $overview = $store->getAccountOverview($userId);
+    $email = trim(strtolower($overview['profile']['email'] ?? ''));
+
+    if ($planId === 'trial') {
+        if ($email === '') {
+            http_response_code(400);
+            echo json_encode(['error' => 'Account email is required for trial.']);
+            exit;
+        }
+        if ($store->hasTrialUsed($email)) {
+            http_response_code(409);
+            echo json_encode(['error' => 'One trial per email address. You have already used a trial with this email.']);
+            exit;
+        }
+        $licenseKey = auth_generate_license_key();
+        $licId = 'lic-' . bin2hex(random_bytes(16));
+        $now = isoUtc();
+        $expiresAt = gmdate('Y-m-d\TH:i:s\Z', time() + 7 * 24 * 60 * 60);
+        $store->insertLicense($licId, $licenseKey, $userId, $planId, 1, $now, $expiresAt);
+        $store->recordTrialUsed($email, $now);
+        echo json_encode(['status' => 'ok', 'licenseKey' => $licenseKey, 'expiresAt' => $expiresAt]);
+        exit;
+    }
+
+    if ($planId === 'enterprise' || $planId === 'reseller') {
+        http_response_code(400);
+        echo json_encode(['error' => 'Contact us for pricing for this plan.']);
+        exit;
+    }
+
+    $existing = array_filter($overview['licenses'] ?? [], function ($lic) use ($planId) {
+        return ($lic['planId'] ?? '') === $planId;
+    });
+    if (count($existing) > 0) {
+        http_response_code(409);
+        echo json_encode(['error' => 'You already have a license for this plan.']);
+        exit;
+    }
+    $licenseKey = auth_generate_license_key();
+    $licId = 'lic-' . bin2hex(random_bytes(16));
+    $now = isoUtc();
+    $store->insertLicense($licId, $licenseKey, $userId, $planId, $seats, $now, '');
+    echo json_encode(['status' => 'ok', 'licenseKey' => $licenseKey]);
+    exit;
+}
+
+// Complete Stripe session: create license when user lands on success page with session_id (fallback when webhook not configured)
+if ($method === 'GET' && $path === '/api/store/complete-session') {
+    $sessionId = trim((string) ($_GET['session_id'] ?? ''));
+    if ($sessionId === '') {
+        echo json_encode(['created' => false, 'error' => 'Missing session_id']);
+        exit;
+    }
+    require_once __DIR__ . '/includes/billing.php';
+    $billingCfg = get_billing_cfg($store, $cfg);
+    if (empty($billingCfg['stripe_secret_key'])) {
+        echo json_encode(['created' => false, 'error' => 'Stripe not configured']);
+        exit;
+    }
+    try {
+        $session = stripe_retrieve_session($billingCfg, $sessionId);
+    } catch (Throwable $e) {
+        error_log('[BSAFE complete-session] ' . $e->getMessage());
+        echo json_encode(['created' => false, 'error' => 'Could not retrieve session']);
+        exit;
+    }
+    $paymentStatus = $session['payment_status'] ?? $session['status'] ?? '';
+    if ($paymentStatus !== 'paid' && $paymentStatus !== 'complete') {
+        echo json_encode(['created' => false, 'error' => 'Payment not complete']);
+        exit;
+    }
+    $userId = $session['metadata']['userId'] ?? '';
+    $planId = $session['metadata']['planId'] ?? '';
+    $seatsRaw = $session['metadata']['seats'] ?? '1';
+    $purchaseType = ($session['metadata']['purchaseType'] ?? '') === 'perpetual' ? 'perpetual' : 'subscription';
+    $upgradeLicId = trim((string) ($session['metadata']['licenseId'] ?? ''));
+    $isUpgrade = ($session['metadata']['upgradeType'] ?? '') === 'upgrade' && $upgradeLicId !== '';
+    $seats = max(1, min(500, (int) $seatsRaw));
+    $plan = findPlan($plans, $planId);
+    if ($userId === '' || !$plan) {
+        echo json_encode(['created' => false, 'error' => 'Invalid session metadata']);
+        exit;
+    }
+    $amountCents = (int) ($session['amount_total'] ?? 0);
+    $currency = strtolower($session['currency'] ?? 'usd');
+    $addr = $session['customer_details']['address'] ?? $session['customer_details'] ?? [];
+    $metadata = [];
+    if (!empty($addr['country'])) $metadata['country'] = strtoupper((string) $addr['country']);
+    if (!empty($addr['state'])) $metadata['region'] = (string) $addr['state'];
+    $sessionIdStored = $session['id'] ?? $sessionId;
+    $createParams = [
+        'paymentProvider' => 'stripe',
+        'paymentProviderId' => $sessionIdStored,
+        'userId' => $userId,
+        'planId' => $plan['id'],
+        'seatLimit' => $seats,
+        'amountCents' => $amountCents,
+        'currency' => $currency,
+        'now' => isoUtc(),
+        'newId' => 'lic-' . bin2hex(random_bytes(16)),
+        'newLicenseKey' => auth_generate_license_key(),
+        'newPaymentId' => 'pay-' . bin2hex(random_bytes(16)),
+        'metadata' => $metadata,
+        'purchaseType' => $purchaseType,
+    ];
+    if ($isUpgrade) {
+        $createParams['upgradeLicenseId'] = $upgradeLicId;
+        unset($createParams['newId'], $createParams['newLicenseKey']);
+    }
+    $out = $store->createLicenseAndPaymentIfNew($createParams);
+    if ($out['created'] && $amountCents > 0 && $store->getUserType($userId) === 'reseller') {
+        require_once __DIR__ . '/includes/reseller.php';
+        $overview = $store->getAccountOverview($userId);
+        $email = trim(strtolower((string) ($overview['profile']['email'] ?? '')));
+        $resellerAccount = $email !== '' ? reseller_find_by_email($dataDir, $email) : null;
+        if ($resellerAccount) {
+            reseller_add_sale($dataDir, $resellerAccount['id'] ?? '', $amountCents);
+        }
+    }
+    $resp = ['created' => $out['created'], 'licenseKey' => $out['licenseKey'] ?? null];
+    if ($isUpgrade) $resp['upgrade'] = true;
+    echo json_encode($resp);
+    exit;
+}
+
+// Stripe webhook (create license on checkout.session.completed)
+if ($method === 'POST' && $path === '/api/store/webhook') {
+    $billingCfg = get_billing_cfg($store, $cfg);
+    $webhookSecret = $billingCfg['stripe_webhook_secret'] ?? '';
+    $webhookIp = $_SERVER['REMOTE_ADDR'] ?? '?';
+    if ($webhookSecret === '') {
+        activity_record($store, 'error', $webhookIp, $path, ['reason' => 'stripe_webhook_not_configured']);
+        try {
+            $store->createAlert('alt-' . bin2hex(random_bytes(16)), null, 'site', 'stripe_webhook_failed', 'error',
+                'Stripe webhook failed', 'Webhook received but not configured. Set the webhook signing secret in Admin > Billing. Licenses are created via the success page fallback until fixed.',
+                json_encode(['reason' => 'webhook_secret_missing']), isoUtc(), null);
+        } catch (Throwable $e) {
+            error_log('BSAFE webhook alert: ' . $e->getMessage());
+        }
+        http_response_code(400);
+        echo json_encode(['error' => 'Stripe webhook not configured.']);
+        exit;
+    }
+    $rawBody = file_get_contents('php://input') ?: '';
+    $sigHeader = $_SERVER['HTTP_STRIPE_SIGNATURE'] ?? '';
+    try {
+        require_once __DIR__ . '/includes/billing.php';
+        $event = stripe_verify_webhook($rawBody, $sigHeader, $webhookSecret);
+    } catch (Throwable $e) {
+        $errMsg = substr(preg_replace('/\s+/', ' ', $e->getMessage()), 0, 200);
+        activity_record($store, 'error', $webhookIp, $path, ['reason' => 'stripe_webhook_verify_failed', 'message' => $errMsg]);
+        try {
+            $store->createAlert('alt-' . bin2hex(random_bytes(16)), null, 'site', 'stripe_webhook_failed', 'error',
+                'Stripe webhook failed', 'Signature verification failed. Check that the webhook secret in Admin > Billing matches the signing secret in Stripe Dashboard.',
+                json_encode(['reason' => 'signature_failed', 'message' => $errMsg]), isoUtc(), null);
+        } catch (Throwable $a) {
+            error_log('BSAFE webhook alert: ' . $a->getMessage());
+        }
+        error_log('[BSAFE Stripe webhook] ' . $e->getMessage());
+        http_response_code(400);
+        echo json_encode(['error' => $e->getMessage()]);
+        exit;
+    }
+    if (($event['type'] ?? '') === 'checkout.session.completed') {
+        $session = $event['data']['object'] ?? [];
+        $userId = $session['metadata']['userId'] ?? '';
+        $planId = $session['metadata']['planId'] ?? '';
+        $seatsRaw = $session['metadata']['seats'] ?? '1';
+        $purchaseType = ($session['metadata']['purchaseType'] ?? '') === 'perpetual' ? 'perpetual' : 'subscription';
+        $upgradeLicId = trim((string) ($session['metadata']['licenseId'] ?? ''));
+        $isUpgrade = ($session['metadata']['upgradeType'] ?? '') === 'upgrade' && $upgradeLicId !== '';
+        $seats = max(1, min(500, (int) $seatsRaw));
+        $plan = findPlan($plans, $planId);
+        if ($userId !== '' && $plan) {
+            $amountCents = (int) ($session['amount_total'] ?? 0);
+            $currency = strtolower($session['currency'] ?? 'usd');
+            $sessionId = $session['id'] ?? '';
+            $addr = $session['customer_details']['address'] ?? [];
+            $metadata = [];
+            if (!empty($addr['country'])) $metadata['country'] = strtoupper((string) $addr['country']);
+            if (!empty($addr['state'])) $metadata['region'] = (string) $addr['state'];
+            $createParams = [
+                'paymentProvider' => 'stripe',
+                'paymentProviderId' => $sessionId,
+                'userId' => $userId,
+                'planId' => $plan['id'],
+                'seatLimit' => $seats,
+                'amountCents' => $amountCents,
+                'currency' => $currency,
+                'now' => isoUtc(),
+                'newId' => 'lic-' . bin2hex(random_bytes(16)),
+                'newLicenseKey' => auth_generate_license_key(),
+                'newPaymentId' => 'pay-' . bin2hex(random_bytes(16)),
+                'metadata' => $metadata,
+                'purchaseType' => $purchaseType,
+            ];
+            if ($isUpgrade) {
+                $createParams['upgradeLicenseId'] = $upgradeLicId;
+                unset($createParams['newId'], $createParams['newLicenseKey']);
+            }
+            try {
+                $out = $store->createLicenseAndPaymentIfNew($createParams);
+                if ($out['created'] && $amountCents > 0 && $store->getUserType($userId) === 'reseller') {
+                    require_once __DIR__ . '/includes/reseller.php';
+                    $overview = $store->getAccountOverview($userId);
+                    $email = trim(strtolower((string) ($overview['profile']['email'] ?? '')));
+                    $resellerAccount = $email !== '' ? reseller_find_by_email($dataDir, $email) : null;
+                    if ($resellerAccount) {
+                        reseller_add_sale($dataDir, $resellerAccount['id'] ?? '', $amountCents);
+                    }
+                }
+            } catch (Throwable $e) {
+                $errMsg = substr(preg_replace('/\s+/', ' ', $e->getMessage()), 0, 200);
+                activity_record($store, 'error', $webhookIp, $path, ['reason' => 'stripe_webhook_license_failed', 'userId' => substr($userId, 0, 12) . '...', 'sessionId' => substr($sessionId, 0, 20) . '...', 'message' => $errMsg]);
+                try {
+                    $store->createAlert('alt-' . bin2hex(random_bytes(16)), $userId, 'site', 'stripe_webhook_failed', 'error',
+                        'Stripe webhook failed', 'License creation failed for checkout. Check logs and fix the issue. Stripe will retry.',
+                        json_encode(['reason' => 'license_creation_failed', 'userId' => $userId, 'sessionId' => $sessionId, 'message' => $errMsg]), isoUtc(), null);
+                } catch (Throwable $a) {
+                    error_log('BSAFE webhook alert: ' . $a->getMessage());
+                }
+                error_log('[BSAFE Stripe webhook] License creation failed: ' . $e->getMessage());
+                http_response_code(500);
+                echo json_encode(['error' => 'License creation failed.']);
+                exit;
+            }
+        }
+    }
+    if (($event['type'] ?? '') === 'invoice.payment_failed') {
+        $invoice = $event['data']['object'] ?? [];
+        $customerDetails = $invoice['customer_details'] ?? [];
+        $customerEmail = $invoice['customer_email'] ?? $customerDetails['email'] ?? '';
+        $user = $customerEmail ? $store->findUserByEmail($customerEmail) : null;
+        if ($user && isset($user['id'])) {
+            try {
+                $lastErr = $invoice['last_finalization_error'] ?? [];
+                $errMsg = is_array($lastErr) ? ($lastErr['message'] ?? 'Please update your payment method.') : 'Please update your payment method.';
+                $detail = json_encode(['invoiceId' => $invoice['id'] ?? '', 'amount' => $invoice['amount_due'] ?? 0]);
+                $store->createAlert('alt-' . bin2hex(random_bytes(16)), $user['id'], 'user', 'payment_failed', 'error',
+                    'Payment failed', 'A payment attempt failed. ' . $errMsg, $detail, isoUtc(), null);
+            } catch (Throwable $e) {
+                error_log('BSAFE alert create failed: ' . $e->getMessage());
+            }
+        }
+    }
+    echo json_encode(['received' => true]);
+    exit;
+}
+
+// PayPal return: GET with token=ORDER_ID, capture order and show success/failure HTML
+if ($method === 'GET' && $path === '/api/store/paypal/return') {
+    $orderId = trim((string) ($_GET['token'] ?? ''));
+    $basePath = ($scriptDir = dirname($_SERVER['SCRIPT_NAME'] ?? '')) !== '/' && $scriptDir !== '.' ? rtrim($scriptDir, '/\\') : '';
+    $storeLink = $basePath . '/store';
+    $accountLink = $basePath . '/account';
+    $billingCfg = get_billing_cfg($store, $cfg);
+    if ($orderId === '' || empty($billingCfg['paypal_client_id']) || empty($billingCfg['paypal_client_secret'])) {
+        header('Content-Type: text/html; charset=utf-8');
+        echo '<!DOCTYPE html><html><head><meta charset="utf-8"><title>Checkout</title><link rel="stylesheet" href="' . htmlspecialchars($basePath) . '/public/css/style.css"></head><body><div class="wrap"><div class="card"><h3>Checkout</h3><p>Missing order or PayPal not configured.</p><p><a href="' . htmlspecialchars($storeLink) . '">Return to store</a></p></div></div></body></html>';
+        exit;
+    }
+    require_once __DIR__ . '/includes/billing.php';
+    try {
+        $capture = paypal_capture_order($billingCfg, $orderId);
+    } catch (Throwable $e) {
+        error_log('[BSAFE PayPal capture] ' . $e->getMessage());
+        header('Content-Type: text/html; charset=utf-8');
+        $msg = 'PayPal checkout failed. Please try again or use another payment method.';
+        if (!empty($cfg['show_payment_errors'])) {
+            $msg = 'PayPal checkout failed: ' . $e->getMessage();
+        } elseif (stripos($e->getMessage(), 'curl') !== false || stripos($e->getMessage(), 'allow_url_fopen') !== false || stripos($e->getMessage(), 'HTTP request failed') !== false) {
+            $msg = 'PayPal failed. Your server needs the PHP curl extension (or allow_url_fopen) to reach PayPal. Ask your host to enable the curl extension in PHP.';
+        } elseif (stripos($e->getMessage(), 'issuer') !== false || stripos($e->getMessage(), 'certificate') !== false || stripos($e->getMessage(), 'SSL') !== false || stripos($e->getMessage(), 'errno 77') !== false) {
+            $msg = 'PayPal failed. SSL certificate verification failed. Set billing_cafile in config.php to the path of a CA bundle (download from https://curl.se/ca/cacert.pem), or set billing_ssl_verify to false for dev only.';
+        }
+        echo '<!DOCTYPE html><html><head><meta charset="utf-8"><title>PayPal failed</title><link rel="stylesheet" href="' . htmlspecialchars($basePath) . '/public/css/style.css"></head><body><div class="wrap"><div class="card"><h3>PayPal checkout failed</h3><p>' . htmlspecialchars($msg) . '</p><p><a href="' . htmlspecialchars($storeLink) . '">Return to store</a></p></div></div></body></html>';
+        exit;
+    }
+    $status = strtoupper($capture['status'] ?? '');
+    if ($status !== 'COMPLETED') {
+        header('Content-Type: text/html; charset=utf-8');
+        echo '<!DOCTYPE html><html><head><meta charset="utf-8"><title>PayPal</title><link rel="stylesheet" href="' . htmlspecialchars($basePath) . '/public/css/style.css"></head><body><div class="wrap"><div class="card"><h3>Payment not completed</h3><p><a href="' . htmlspecialchars($storeLink) . '">Return to store</a></p></div></div></body></html>';
+        exit;
+    }
+    $unit = $capture['purchase_units'][0] ?? [];
+    $customId = $unit['custom_id'] ?? '';
+    $parts = explode('|', $customId);
+    if (count($parts) < 3) {
+        header('Content-Type: text/html; charset=utf-8');
+        echo '<!DOCTYPE html><html><head><meta charset="utf-8"><title>Checkout</title><link rel="stylesheet" href="' . htmlspecialchars($basePath) . '/public/css/style.css"></head><body><div class="wrap"><div class="card"><h3>Invalid checkout data</h3><p><a href="' . htmlspecialchars($storeLink) . '">Return to store</a></p></div></div></body></html>';
+        exit;
+    }
+    $userId = $parts[0] ?? '';
+    $planId = $parts[1] ?? '';
+    $seatsRaw = $parts[2] ?? '1';
+    $purchaseType = (isset($parts[3]) && $parts[3] === 'perpetual') ? 'perpetual' : 'subscription';
+    $upgradeLicId = trim((string) ($parts[4] ?? ''));
+    $isUpgrade = (isset($parts[5]) && $parts[5] === 'upgrade') && $upgradeLicId !== '';
+    $plan = findPlan($plans, $planId);
+    $seats = max(1, min(500, (int) $seatsRaw));
+    if (!$plan) {
+        header('Content-Type: text/html; charset=utf-8');
+        echo '<!DOCTYPE html><html><head><meta charset="utf-8"><title>Checkout</title><link rel="stylesheet" href="' . htmlspecialchars($basePath) . '/public/css/style.css"></head><body><div class="wrap"><div class="card"><h3>Plan not found</h3><p><a href="' . htmlspecialchars($storeLink) . '">Return to store</a></p></div></div></body></html>';
+        exit;
+    }
+    $captures = $unit['payments']['captures'] ?? [];
+    $firstCapture = $captures[0] ?? [];
+    $amountCents = (int) round((float) (($firstCapture['amount']['value'] ?? $unit['amount']['value'] ?? 0)) * 100);
+    $currency = strtolower($firstCapture['amount']['currency_code'] ?? $unit['amount']['currency_code'] ?? 'usd');
+    $priceCents = isset($plan['priceCents']) ? (int) $plan['priceCents'] : ($plan['id'] === 'trial' ? 0 : ($plan['id'] === 'home' ? 799 : ($plan['id'] === 'small_business' ? 699 : ($plan['id'] === 'enterprise' ? 599 : ($plan['id'] === 'not_for_profit' ? 399 : 0)))));
+    $priceCentsPerpetual = isset($plan['priceCentsPerpetual']) ? (int) $plan['priceCentsPerpetual'] : ($plan['id'] === 'home' ? 48000 : ($plan['id'] === 'small_business' ? 42000 : ($plan['id'] === 'enterprise' ? 36000 : ($plan['id'] === 'not_for_profit' ? 24000 : null))));
+    $userType = $store->getUserType($userId);
+    if ($userType === 'nonprofit' && $priceCents !== null && $priceCents > 0) {
+        $priceCents = (int) round($priceCents * 0.5);
+    }
+    if ($userType === 'nonprofit' && $priceCentsPerpetual !== null && $priceCentsPerpetual > 0) {
+        $priceCentsPerpetual = (int) round($priceCentsPerpetual * 0.5);
+    }
+    if ($userType === 'reseller') {
+        require_once __DIR__ . '/includes/reseller.php';
+        $overview = $store->getAccountOverview($userId);
+        $email = trim(strtolower((string) ($overview['profile']['email'] ?? '')));
+        $resellerAccount = $email !== '' ? reseller_find_by_email($dataDir, $email) : null;
+        if ($resellerAccount) {
+            $priceCents = reseller_get_price_for_plan($resellerAccount, $planId, $priceCents) ?? $priceCents;
+            $priceCentsPerpetual = reseller_get_price_for_plan($resellerAccount, $planId, $priceCentsPerpetual) ?? $priceCentsPerpetual;
+        }
+    }
+    $effectivePriceCents = ($purchaseType === 'perpetual' && $priceCentsPerpetual > 0) ? $priceCentsPerpetual : $priceCents;
+    $expectedCents = $effectivePriceCents * $seats;
+    if ($amountCents !== $expectedCents) {
+        header('Content-Type: text/html; charset=utf-8');
+        echo '<!DOCTYPE html><html><head><meta charset="utf-8"><title>PayPal</title><link rel="stylesheet" href="' . htmlspecialchars($basePath) . '/public/css/style.css"></head><body><div class="wrap"><div class="card"><h3>Payment amount mismatch</h3><p>The payment amount does not match the expected price. Please contact support.</p><p><a href="' . htmlspecialchars($storeLink) . '">Return to store</a></p></div></div></body></html>';
+        exit;
+    }
+    $captureId = $firstCapture['id'] ?? $orderId;
+    $payerAddr = $capture['payer']['address'] ?? $unit['shipping']['address'] ?? [];
+    $paypalMetadata = [];
+    if (!empty($payerAddr['country_code'])) $paypalMetadata['country'] = strtoupper((string) $payerAddr['country_code']);
+    if (!empty($payerAddr['admin_area_1'])) $paypalMetadata['region'] = (string) $payerAddr['admin_area_1'];
+    $createParams = [
+        'paymentProvider' => 'paypal',
+        'paymentProviderId' => $captureId,
+        'userId' => $userId,
+        'planId' => $plan['id'],
+        'seatLimit' => $seats,
+        'amountCents' => $amountCents,
+        'currency' => $currency,
+        'now' => isoUtc(),
+        'newId' => 'lic-' . bin2hex(random_bytes(16)),
+        'newLicenseKey' => auth_generate_license_key(),
+        'newPaymentId' => 'pay-' . bin2hex(random_bytes(16)),
+        'metadata' => $paypalMetadata,
+        'purchaseType' => $purchaseType,
+    ];
+    if ($isUpgrade) {
+        $createParams['upgradeLicenseId'] = $upgradeLicId;
+        unset($createParams['newId'], $createParams['newLicenseKey']);
+    }
+    $out = $store->createLicenseAndPaymentIfNew($createParams);
+    $created = $out['created'] ?? false;
+    if ($created && $amountCents > 0 && $store->getUserType($userId) === 'reseller') {
+        require_once __DIR__ . '/includes/reseller.php';
+        $overview = $store->getAccountOverview($userId);
+        $email = trim(strtolower((string) ($overview['profile']['email'] ?? '')));
+        $resellerAccount = $email !== '' ? reseller_find_by_email($dataDir, $email) : null;
+        if ($resellerAccount) {
+            reseller_add_sale($dataDir, $resellerAccount['id'] ?? '', $amountCents);
+        }
+    }
+    header('Content-Type: text/html; charset=utf-8');
+    $baseLink = ($basePath !== '') ? $basePath . '/' : '/';
+    $imgSrc = htmlspecialchars($baseLink . 'images/banner-main.png');
+    echo '<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Payment successful</title><link rel="stylesheet" href="' . htmlspecialchars($baseLink) . 'css/style.css"></head><body class="success-page"><div class="success-brand"><a href="' . htmlspecialchars($baseLink) . '"><img src="' . $imgSrc . '" alt="BSAFE"></a></div><div class="success-card"><div class="success-icon" aria-hidden="true">&#10003;</div><h3>Payment successful</h3><p class="success-lead">' . ($created ? 'Your license has been created.' : 'Payment already processed.') . '</p><div class="success-actions"><a href="' . htmlspecialchars($accountLink) . '" class="btn btn-green">View your account</a><a href="' . htmlspecialchars($storeLink) . '" class="btn btn-outline">Back to store</a></div></div></body></html>';
+    exit;
+}
+
+// Router (/api/plans handled above with minimal bootstrap)
+if ($method === 'GET' && $path === '/api/licenses/public-key') {
+    if ($privateKeyPem === '') {
+        http_response_code(503);
+        echo json_encode(['error' => 'OpenSSL is required for license operations. Enable the openssl extension in php.ini.']);
+        exit;
+    }
+    $privRes = openssl_pkey_get_private($privateKeyPem);
+    if ($privRes === false) {
+        http_response_code(500);
+        echo json_encode(['error' => 'Could not load private key.']);
+        exit;
+    }
+    $details = openssl_pkey_get_details($privRes);
+    if (is_resource($privRes)) {
+        openssl_free_key($privRes);
+    }
+    $pubPem = $details['key'] ?? null;
+    if (!$pubPem) {
+        http_response_code(500);
+        echo json_encode(['error' => 'Could not export public key.']);
+        exit;
+    }
+    $pubPem = preg_replace('/-----BEGIN PUBLIC KEY-----|-----END PUBLIC KEY-----|\s/', '', $pubPem);
+    $der = base64_decode($pubPem, true);
+    if ($der === false) {
+        http_response_code(500);
+        echo json_encode(['error' => 'Could not export public key.']);
+        exit;
+    }
+    echo json_encode([
+        'status' => 'ok',
+        'issuer' => $issuer,
+        'audience' => $audience,
+        'publicKeyDerBase64' => base64_encode($der),
+    ]);
+    exit;
+}
+
+if ($method === 'POST' && $path === '/api/licenses/activate') {
+    $body = json_decode(file_get_contents('php://input') ?: '{}', true) ?? [];
+    $licenseKey = cleanText($body['licenseKey'] ?? null, 64);
+    $machineId = cleanText($body['machineId'] ?? null, MAX_MACHINE_ID);
+    $machineName = cleanText($body['machineName'] ?? null, MAX_MACHINE_NAME) ?: $machineId;
+    if (!preg_match(LICENSE_KEY_RE, $licenseKey) || $machineId === '' || $machineName === '') {
+        http_response_code(400);
+        echo json_encode(['error' => 'Invalid activation payload.']);
+        exit;
+    }
+    $lic = $store->getLicenseByKey($licenseKey);
+    if (!$lic) {
+        http_response_code(404);
+        echo json_encode(['error' => 'License not found.']);
+        exit;
+    }
+    if (($lic['status'] ?? '') !== 'active') {
+        http_response_code(403);
+        echo json_encode(['error' => 'License is not active.']);
+        exit;
+    }
+    if (isLicenseExpired($lic)) {
+        http_response_code(403);
+        echo json_encode(['error' => 'License has expired.']);
+        exit;
+    }
+    $licId = (string) ($lic['id'] ?? '');
+    $seatLimit = (int) ($lic['seatLimit'] ?? $lic['seat_limit'] ?? 0);
+    $now = isoUtc();
+    $act = $store->touchActivationWithSeatLimit($licId, $machineId, $machineName, $seatLimit, $now);
+    if (!($act['ok'] ?? false) && ($act['seatLimitHit'] ?? false)) {
+        http_response_code(409);
+        echo json_encode(['error' => 'Seat limit reached.']);
+        exit;
+    }
+    $ownerId = $store->getLicenseOwner($licId);
+    if ($ownerId !== null && $ownerId !== '') {
+        $miId = 'mi-' . bin2hex(random_bytes(16));
+        $store->upsertMachineInventory($miId, (string) $ownerId, $licId, $machineId, $machineName, $now);
+    }
+    $plan = findPlan($plans, $lic['planId'] ?? '');
+    if (!$plan) {
+        http_response_code(500);
+        echo json_encode(['error' => 'Unknown plan.']);
+        exit;
+    }
+    if ($privateKeyPem === '') {
+        http_response_code(503);
+        echo json_encode(['error' => 'OpenSSL is required for license operations. Enable the openssl extension in php.ini.']);
+        exit;
+    }
+    $token = createEntitlementToken($privateKeyPem, $issuer, $audience, $licId, $licenseKey, $plan, $machineId);
+    $messages = getLicenseMessages($lic);
+    $payload = ['status' => 'ok', 'entitlementToken' => $token, 'messages' => $messages];
+    if (!empty($lic['expiresAt'])) $payload['renewalDate'] = $lic['expiresAt'];
+    $checkH = (int)($store->getSiteSetting('check_interval_hours') ?: ($cfg['check_interval_hours'] ?? 24));
+    if ($checkH < 1) $checkH = 24;
+    if ($checkH > 168) $checkH = 168;
+    $payload['nextCheckAt'] = gmdate('Y-m-d\TH:i:s\Z', time() + $checkH * 3600);
+    echo json_encode($payload);
+    exit;
+}
+
+if ($method === 'POST' && $path === '/api/licenses/refresh') {
+    $body = json_decode(file_get_contents('php://input') ?: '{}', true) ?? [];
+    $licenseKey = cleanText($body['licenseKey'] ?? null, 64);
+    $machineId = cleanText($body['machineId'] ?? null, MAX_MACHINE_ID);
+    if (!preg_match(LICENSE_KEY_RE, $licenseKey) || $machineId === '') {
+        http_response_code(400);
+        echo json_encode(['error' => 'Invalid refresh payload.']);
+        exit;
+    }
+    $lic = $store->getLicenseByKey($licenseKey);
+    if (!$lic) {
+        http_response_code(404);
+        echo json_encode(['error' => 'License not found.']);
+        exit;
+    }
+    if (($lic['status'] ?? '') !== 'active') {
+        http_response_code(403);
+        echo json_encode(['error' => 'License is not active.']);
+        exit;
+    }
+    if (isLicenseExpired($lic)) {
+        http_response_code(403);
+        echo json_encode(['error' => 'License has expired.']);
+        exit;
+    }
+    $licId = (string) ($lic['id'] ?? '');
+    if (!$store->hasActivation($licId, $machineId)) {
+        http_response_code(404);
+        echo json_encode(['error' => 'Activation not found for machine.']);
+        exit;
+    }
+    $existing = $store->getActivation($licId, $machineId);
+    $machineName = (string) ($existing['machineName'] ?? $machineId);
+    $now = isoUtc();
+    $store->touchActivation($licId, $machineId, $machineName, $now);
+    $plan = findPlan($plans, $lic['planId'] ?? '');
+    if (!$plan) {
+        http_response_code(500);
+        echo json_encode(['error' => 'Unknown plan.']);
+        exit;
+    }
+    if ($privateKeyPem === '') {
+        http_response_code(503);
+        echo json_encode(['error' => 'OpenSSL is required for license operations. Enable the openssl extension in php.ini.']);
+        exit;
+    }
+    $token = createEntitlementToken($privateKeyPem, $issuer, $audience, $licId, $licenseKey, $plan, $machineId);
+    $messages = getLicenseMessages($lic);
+    $payload = ['status' => 'ok', 'entitlementToken' => $token, 'messages' => $messages];
+    if (!empty($lic['expiresAt'])) $payload['renewalDate'] = $lic['expiresAt'];
+    $checkH = (int)($store->getSiteSetting('check_interval_hours') ?: ($cfg['check_interval_hours'] ?? 24));
+    if ($checkH < 1) $checkH = 24;
+    if ($checkH > 168) $checkH = 168;
+    $payload['nextCheckAt'] = gmdate('Y-m-d\TH:i:s\Z', time() + $checkH * 3600);
+    echo json_encode($payload);
+    exit;
+}
+
+if ($method === 'POST' && $path === '/api/updates/check') {
+    $body = json_decode(file_get_contents('php://input') ?: '{}', true) ?? [];
+    $licenseKey = cleanText($body['licenseKey'] ?? null, 64);
+    $machineId = cleanText($body['machineId'] ?? null, MAX_MACHINE_ID);
+    $channel = strtolower(cleanText($body['channel'] ?? null, 32) ?: 'stable');
+    $productType = strtolower(cleanText($body['productType'] ?? null, 32) ?: 'agent');
+    $currentVersion = cleanText($body['currentVersion'] ?? null, 64);
+    $managed = !empty($body['managed']);
+    if ($machineId === '') {
+        http_response_code(400);
+        echo json_encode([
+            'apiVersion' => UPDATE_API_VERSION,
+            'contract' => CHECK_CONTRACT,
+            'status' => 'error',
+            'errorCode' => 'error.update.invalid_payload',
+            'message' => 'machineId is required.',
+        ]);
+        exit;
+    }
+    $lic = null;
+    if (preg_match(LICENSE_KEY_RE, $licenseKey)) {
+        $lic = $store->getLicenseByKey($licenseKey);
+        if ($lic && ($lic['status'] ?? '') !== 'active') $lic = null;
+        if ($lic && isLicenseExpired($lic)) $lic = null;
+        if ($lic && !$store->hasActivation((string)($lic['id'] ?? ''), $machineId)) $lic = null;
+    }
+    $release = $store->getPublishedRelease($channel, $productType);
+    $mode = $store->getSiteSetting('update_mode') ?: 'standalone';
+    $policy = [
+        'mode' => $managed ? 'managed' : $mode,
+        'scheduleUtc' => $store->getSiteSetting('update_schedule_utc') ?: '',
+        'allowUserTrigger' => ($store->getSiteSetting('update_allow_user_trigger') ?: '1') === '1',
+        'forceAfterHours' => (int)($store->getSiteSetting('update_force_after_hours') ?: '0') ?: 0,
+        'managedJoinKeyRequired' => (bool)$store->getSiteSetting('managed_join_key'),
+    ];
+    $updateAvailable = false;
+    if ($release) {
+        $minOk = empty($release['minVersion']) || cmpSemver($currentVersion, $release['minVersion']) >= 0;
+        $updateAvailable = $minOk && cmpSemver($currentVersion, $release['version']) < 0;
+    }
+    $version = $release['version'] ?? '';
+    $downloadUrl = $release['downloadUrl'] ?? '';
+    $sha256 = $release['sha256'] ?? '';
+    $notes = $release['notes'] ?? '';
+    $releaseData = $release ? [
+        'version' => $release['version'],
+        'downloadUrl' => $release['downloadUrl'],
+        'sha256' => $release['sha256'],
+        'notes' => $release['notes'],
+        'minVersion' => $release['minVersion'] ?? '',
+        'rolloutPercent' => (int)($release['rolloutPercent'] ?? 100),
+    ] : null;
+    echo json_encode([
+        'apiVersion' => UPDATE_API_VERSION,
+        'contract' => CHECK_CONTRACT,
+        'status' => 'ok',
+        'errorCode' => 'ok',
+        'message' => '',
+        'data' => [
+            'updateAvailable' => $updateAvailable,
+            'channel' => $channel,
+            'policy' => $policy,
+            'release' => $releaseData,
+        ],
+        'updateAvailable' => $updateAvailable,
+        'channel' => $channel,
+        'policy' => $policy,
+        'release' => $releaseData,
+        'version' => $version,
+        'downloadUrl' => $downloadUrl,
+        'sha256' => $sha256,
+        'notes' => $notes,
+        'mode' => $policy['mode'] ?? '',
+        'scheduleUtc' => $policy['scheduleUtc'] ?? '',
+    ]);
+    exit;
+}
+
+if ($method === 'GET' && preg_match('#^/api/updates/download/([^/]+)$#', $path, $m)) {
+    require_once __DIR__ . '/includes/validation.php';
+    $version = validation_version($m[1] ?? null);
+    if ($version === null) {
+        http_response_code(400);
+        echo json_encode(['error' => 'Invalid version.']);
+        exit;
+    }
+    $productType = validation_product_type($_GET['productType'] ?? null);
+    $ext = validation_ext($_GET['ext'] ?? null);
+    $prefix = ['agent' => 'BSAFE_Installer', 'manager' => 'BSAFE_Manager', 'rescue' => 'BSAFE_Rescue', 'other' => 'BSAFE_Other'][$productType] ?? 'BSAFE_Installer';
+    $releasesDir = $dataDir . DIRECTORY_SEPARATOR . 'releases';
+    $filePath = $releasesDir . DIRECTORY_SEPARATOR . $version . DIRECTORY_SEPARATOR . $prefix . '_' . $version . '.' . $ext;
+    if (!is_file($filePath)) {
+        $filePath = $releasesDir . DIRECTORY_SEPARATOR . $prefix . '_' . $version . '.' . $ext;
+    }
+    if (!is_file($filePath)) {
+        http_response_code(404);
+        echo json_encode(['error' => 'Release file not found.']);
+        exit;
+    }
+    $realData = realpath($dataDir);
+    $realFile = realpath($filePath);
+    if ($realData === false || $realFile === false || !validation_path_under($realFile, $realData)) {
+        http_response_code(404);
+        echo json_encode(['error' => 'Release file not found.']);
+        exit;
+    }
+    activity_record($store, 'download', $_SERVER['REMOTE_ADDR'] ?? '?', $path, ['version' => $version, 'productType' => $productType]);
+    header('Content-Type: application/octet-stream');
+    header('Content-Disposition: attachment; filename="' . $prefix . '_' . $version . '.' . $ext . '"');
+    readfile($filePath);
+    exit;
+}
+
+if ($method === 'POST' && $path === '/api/updates/report') {
+    $body = json_decode(file_get_contents('php://input') ?: '{}', true) ?? [];
+    $licenseKey = cleanText($body['licenseKey'] ?? null, 64);
+    $machineId = cleanText($body['machineId'] ?? null, MAX_MACHINE_ID);
+    if ($machineId === '') {
+        http_response_code(400);
+        echo json_encode([
+            'apiVersion' => UPDATE_API_VERSION,
+            'contract' => REPORT_CONTRACT,
+            'status' => 'error',
+            'errorCode' => 'error.update.machine_id_required',
+            'message' => 'machineId is required.',
+        ]);
+        exit;
+    }
+    $licenseId = '';
+    if (preg_match(LICENSE_KEY_RE, $licenseKey)) {
+        $lic = $store->getLicenseByKey($licenseKey);
+        if (!$lic) {
+            http_response_code(404);
+            echo json_encode([
+                'apiVersion' => UPDATE_API_VERSION,
+                'contract' => REPORT_CONTRACT,
+                'status' => 'error',
+                'errorCode' => 'error.license.not_found',
+                'message' => 'License not found.',
+            ]);
+            exit;
+        }
+        if (!$store->hasActivation((string)($lic['id'] ?? ''), $machineId)) {
+            http_response_code(404);
+            echo json_encode([
+                'apiVersion' => UPDATE_API_VERSION,
+                'contract' => REPORT_CONTRACT,
+                'status' => 'error',
+                'errorCode' => 'error.license.activation_not_found',
+                'message' => 'Activation not found for machine.',
+            ]);
+            exit;
+        }
+        $licenseId = (string) ($lic['id'] ?? '');
+    }
+    $now = isoUtc();
+    $eventId = 'upd-' . bin2hex(random_bytes(16));
+    $store->addUpdateEvent([
+        'id' => $eventId,
+        'licenseId' => $licenseId,
+        'machineId' => $machineId,
+        'eventType' => cleanText($body['eventType'] ?? null, 64) ?: 'unknown',
+        'status' => cleanText($body['status'] ?? null, 32),
+        'fromVersion' => cleanText($body['fromVersion'] ?? null, 64),
+        'toVersion' => cleanText($body['toVersion'] ?? null, 64),
+        'correlationId' => cleanText($body['correlationId'] ?? null, 128),
+        'errorCode' => cleanText($body['errorCode'] ?? null, 64),
+        'errorMessage' => cleanText($body['errorMessage'] ?? null, 600),
+        'detailJson' => substr(json_encode($body['detail'] ?? []), 0, 10240),
+        'createdAt' => $now,
+    ]);
+    echo json_encode([
+        'apiVersion' => UPDATE_API_VERSION,
+        'contract' => REPORT_CONTRACT,
+        'status' => 'ok',
+        'errorCode' => 'ok',
+        'message' => '',
+        'data' => ['accepted' => true, 'eventId' => $eventId],
+    ]);
+    exit;
+}
+
+// Admin price calculator (require JWT + admin role)
+if ($method === 'GET' && preg_match('#^/api/admin/price-calculator$#', $path)) {
+    $userId = $authSecret ? api_get_user_id($authSecret) : null;
+    if (!$userId || !$store->isAdmin($userId)) {
+        http_response_code($userId ? 403 : 401);
+        echo json_encode(['error' => $userId ? 'Admin access required.' : 'Authentication required.', 'unauthorized' => !$userId]);
+        exit;
+    }
+    $listCents = isset($_GET['listCents']) ? (int) $_GET['listCents'] : null;
+    $discountPercent = isset($_GET['discountPercent']) ? (int) $_GET['discountPercent'] : null;
+    $priceCents = isset($_GET['priceCents']) ? (int) $_GET['priceCents'] : null;
+    if ($listCents === null || $listCents < 0) {
+        http_response_code(400);
+        echo json_encode(['error' => 'listCents is required (list price in cents).']);
+        exit;
+    }
+    if ($discountPercent !== null && $priceCents !== null) {
+        http_response_code(400);
+        echo json_encode(['error' => 'Provide either discountPercent or priceCents, not both.']);
+        exit;
+    }
+    if ($discountPercent !== null) {
+        if ($discountPercent < 0 || $discountPercent > 100) {
+            http_response_code(400);
+            echo json_encode(['error' => 'discountPercent must be 0 to 100.']);
+            exit;
+        }
+        $computed = (int) round($listCents * (1 - $discountPercent / 100));
+        echo json_encode(['listCents' => $listCents, 'discountPercent' => $discountPercent, 'priceCents' => $computed]);
+        exit;
+    }
+    if ($priceCents !== null) {
+        if ($priceCents < 0 || $listCents === 0) {
+            http_response_code(400);
+            echo json_encode(['error' => 'Invalid priceCents or listCents.']);
+            exit;
+        }
+        $pct = (int) round((1 - $priceCents / $listCents) * 100);
+        echo json_encode(['listCents' => $listCents, 'priceCents' => $priceCents, 'discountPercent' => $pct]);
+        exit;
+    }
+    http_response_code(400);
+    echo json_encode(['error' => 'Provide discountPercent or priceCents.']);
+    exit;
+}
+
+// Admin plans pricing (require JWT + admin role)
+if ($method === 'GET' && preg_match('#^/api/admin/plans-pricing$#', $path)) {
+    $userId = $authSecret ? api_get_user_id($authSecret) : null;
+    if (!$userId || !$store->isAdmin($userId)) {
+        http_response_code($userId ? 403 : 401);
+        echo json_encode(['error' => $userId ? 'Admin access required.' : 'Authentication required.', 'unauthorized' => !$userId]);
+        exit;
+    }
+    $plansWithPrice = array_filter($plans, fn ($p) => isset($p['priceCents']) && $p['priceCents'] > 0);
+    $out = array_map(fn ($p) => ['id' => $p['id'], 'name' => $p['name'], 'priceCents' => (int) $p['priceCents']], $plansWithPrice);
+    echo json_encode(['plans' => array_values($out)]);
+    exit;
+}
+
+// Admin reseller applications (require JWT + admin role)
+if ($method === 'GET' && preg_match('#^/api/admin/reseller-applications$#', $path)) {
+    $userId = $authSecret ? api_get_user_id($authSecret) : null;
+    if (!$userId) {
+        http_response_code(401);
+        echo json_encode(['error' => 'Authentication required.', 'unauthorized' => true]);
+        exit;
+    }
+    if (!$store->isAdmin($userId)) {
+        http_response_code(403);
+        echo json_encode(['error' => 'Admin access required.']);
+        exit;
+    }
+    $resellerPath = $dataDir . DIRECTORY_SEPARATOR . 'reseller_applications.json';
+    $applications = [];
+    if (is_file($resellerPath)) {
+        $raw = @file_get_contents($resellerPath);
+        if ($raw !== false) {
+            $decoded = json_decode($raw, true);
+            if (is_array($decoded)) {
+                $applications = $decoded;
+            }
+        }
+    }
+    echo json_encode(['applications' => $applications]);
+    exit;
+}
+
+// Admin reseller accounts list (require JWT + admin role)
+if ($method === 'GET' && preg_match('#^/api/admin/reseller-accounts$#', $path)) {
+    $userId = $authSecret ? api_get_user_id($authSecret) : null;
+    if (!$userId || !$store->isAdmin($userId)) {
+        http_response_code($userId ? 403 : 401);
+        echo json_encode(['error' => $userId ? 'Admin access required.' : 'Authentication required.', 'unauthorized' => !$userId]);
+        exit;
+    }
+    require_once __DIR__ . '/includes/reseller.php';
+    $accounts = reseller_list_accounts($dataDir);
+    echo json_encode(['accounts' => $accounts]);
+    exit;
+}
+
+// Admin reseller accounts PATCH (require JWT + admin role)
+if ($method === 'PATCH' && preg_match('#^/api/admin/reseller-accounts/([^/]+)$#', $path, $m)) {
+    $userId = $authSecret ? api_get_user_id($authSecret) : null;
+    if (!$userId || !$store->isAdmin($userId)) {
+        http_response_code($userId ? 403 : 401);
+        echo json_encode(['error' => $userId ? 'Admin access required.' : 'Authentication required.', 'unauthorized' => !$userId]);
+        exit;
+    }
+    $accountId = $m[1];
+    $body = json_decode((string) file_get_contents('php://input'), true) ?: [];
+    require_once __DIR__ . '/includes/reseller.php';
+    $opts = [];
+    if (array_key_exists('priceCentsOverride', $body)) {
+        $opts['priceCentsOverride'] = $body['priceCentsOverride'] === null ? null : (int) $body['priceCentsOverride'];
+    }
+    if (array_key_exists('priceOverrides', $body)) {
+        $opts['priceOverrides'] = $body['priceOverrides'];
+    }
+    if (empty($opts)) {
+        http_response_code(400);
+        echo json_encode(['error' => 'Provide priceCentsOverride or priceOverrides.']);
+        exit;
+    }
+    $result = reseller_update_pricing($dataDir, $accountId, $opts);
+    if (isset($result['error'])) {
+        http_response_code(400);
+        echo json_encode(['error' => $result['error']]);
+        exit;
+    }
+    echo json_encode(['status' => 'ok', 'account' => $result['account']]);
+    exit;
+}
+
+// Admin analytics (require JWT + admin role)
+if ($method === 'GET' && preg_match('#^/api/admin/analytics$#', $path)) {
+    $userId = $authSecret ? api_get_user_id($authSecret) : null;
+    if (!$userId) {
+        http_response_code(401);
+        echo json_encode(['error' => 'Authentication required.', 'unauthorized' => true]);
+        exit;
+    }
+    if (!$store->isAdmin($userId)) {
+        http_response_code(403);
+        echo json_encode(['error' => 'Admin access required.']);
+        exit;
+    }
+    $hoursBack = max(1, min(168, (int)($_GET['hours'] ?? 24)));
+    $chartData = $store->getActivitySummaryByPeriod($hoursBack);
+    $summary = $store->getActivitySummary($hoursBack);
+    $recentErrors = $store->listActivityLog(['eventType' => 'error', 'limit' => 15, 'offset' => 0]);
+    $recentAttacks = $store->listActivityLog(['eventType' => 'attack', 'limit' => 10, 'offset' => 0]);
+    $recentErrors = $recentErrors['rows'] ?? [];
+    $recentAttacks = $recentAttacks['rows'] ?? [];
+    echo json_encode([
+        'status' => 'ok',
+        'chartData' => $chartData,
+        'summary' => $summary,
+        'recentErrors' => $recentErrors,
+        'recentAttacks' => $recentAttacks,
+        'hoursBack' => $hoursBack,
+    ]);
+    exit;
+}
+
+if ($method === 'GET' && preg_match('#^/api/admin/activity$#', $path)) {
+    $userId = $authSecret ? api_get_user_id($authSecret) : null;
+    if (!$userId) {
+        http_response_code(401);
+        echo json_encode(['error' => 'Authentication required.', 'unauthorized' => true]);
+        exit;
+    }
+    if (!$store->isAdmin($userId)) {
+        http_response_code(403);
+        echo json_encode(['error' => 'Admin access required.']);
+        exit;
+    }
+    $hoursBack = max(1, min(168, (int)($_GET['hours'] ?? 24)));
+    $limit = max(1, min(500, (int)($_GET['limit'] ?? 100)));
+    $offset = max(0, (int)($_GET['offset'] ?? 0));
+    $rawEventType = isset($_GET['eventType']) && $_GET['eventType'] !== '' ? (string) $_GET['eventType'] : null;
+    $eventType = in_array($rawEventType, ['download', 'attack', 'error', 'account_created', 'account_deleted'], true) ? $rawEventType : null;
+    $q = isset($_GET['q']) && $_GET['q'] !== '' ? substr(trim((string) $_GET['q']), 0, 200) : null;
+    $opts = ['limit' => $limit, 'offset' => $offset];
+    if ($eventType) $opts['eventType'] = $eventType;
+    if ($q) $opts['q'] = $q;
+    $result = $store->listActivityLog($opts);
+    $rows = $result['rows'] ?? [];
+    $total = $result['total'] ?? count($rows);
+    $summary = $store->getActivitySummary($hoursBack);
+    $notifyEmails = $store->getSiteSetting('log_notify_emails') ?: '';
+    $notifyAttacks = $store->getSiteSetting('log_notify_attacks_per_hour') ?: '50';
+    $notifyErrors = $store->getSiteSetting('log_notify_errors_per_hour') ?: '10';
+    echo json_encode([
+        'status' => 'ok',
+        'summary' => $summary,
+        'events' => $rows,
+        'total' => $total,
+        'limit' => $limit,
+        'offset' => $offset,
+        'hoursBack' => $hoursBack,
+        'notifyEmails' => $notifyEmails,
+        'notifyAttacks' => $notifyAttacks,
+        'notifyErrors' => $notifyErrors,
+    ]);
+    exit;
+}
+
+if ($method === 'DELETE' && preg_match('#^/api/admin/activity/(\d+)$#', $path, $m)) {
+    $userId = $authSecret ? api_get_user_id($authSecret) : null;
+    if (!$userId) {
+        http_response_code(401);
+        echo json_encode(['error' => 'Authentication required.', 'unauthorized' => true]);
+        exit;
+    }
+    if (!$store->isAdmin($userId)) {
+        http_response_code(403);
+        echo json_encode(['error' => 'Admin access required.']);
+        exit;
+    }
+    $id = (int) $m[1];
+    $deleted = $store->deleteActivityLogById($id);
+    if (!$deleted) {
+        http_response_code(404);
+        echo json_encode(['error' => 'Event not found.']);
+        exit;
+    }
+    $store->addAuditEvent('admin.activity_delete', json_encode(['userId' => $userId, 'eventId' => $id]), gmdate('Y-m-d\TH:i:s\Z'));
+    echo json_encode(['status' => 'ok', 'deleted' => true]);
+    exit;
+}
+
+// POST /api/admin/activity/clear-all (must be before reset-summary)
+if ($method === 'POST' && preg_match('#^/api/admin/activity/clear-all$#', $path)) {
+    api_require_csrf();
+    $userId = $authSecret ? api_get_user_id($authSecret) : null;
+    if (!$userId) {
+        http_response_code(401);
+        echo json_encode(['error' => 'Authentication required.', 'unauthorized' => true]);
+        exit;
+    }
+    if (!$store->isAdmin($userId)) {
+        http_response_code(403);
+        echo json_encode(['error' => 'Admin access required.']);
+        exit;
+    }
+    $count = $store->clearAllActivityLog();
+    $store->addAuditEvent('admin.activity_clear_all', json_encode(['userId' => $userId, 'deleted' => $count]), gmdate('Y-m-d\TH:i:s\Z'));
+    echo json_encode(['status' => 'ok', 'deleted' => $count]);
+    exit;
+}
+
+if ($method === 'POST' && preg_match('#^/api/admin/activity/reset-summary$#', $path)) {
+    api_require_csrf();
+    $userId = $authSecret ? api_get_user_id($authSecret) : null;
+    if (!$userId) {
+        http_response_code(401);
+        echo json_encode(['error' => 'Authentication required.', 'unauthorized' => true]);
+        exit;
+    }
+    if (!$store->isAdmin($userId)) {
+        http_response_code(403);
+        echo json_encode(['error' => 'Admin access required.']);
+        exit;
+    }
+    $body = json_decode(file_get_contents('php://input') ?: '{}', true) ?? [];
+    $hoursBack = max(1, min(168, (int)($body['hoursBack'] ?? 24)));
+    $count = $store->resetActivitySummary($hoursBack);
+    $store->addAuditEvent('admin.activity_reset_summary', json_encode(['userId' => $userId, 'hoursBack' => $hoursBack, 'cleared' => $count]), gmdate('Y-m-d\TH:i:s\Z'));
+    echo json_encode(['status' => 'ok', 'cleared' => $count]);
+    exit;
+}
+
+if ($method === 'POST' && preg_match('#^/api/admin/unblock-rate-limit$#', $path)) {
+    api_require_csrf();
+    $userId = $authSecret ? api_get_user_id($authSecret) : null;
+    if (!$userId) {
+        http_response_code(401);
+        echo json_encode(['error' => 'Authentication required.', 'unauthorized' => true]);
+        exit;
+    }
+    if (!$store->isAdmin($userId)) {
+        http_response_code(403);
+        echo json_encode(['error' => 'Admin access required.']);
+        exit;
+    }
+    $body = json_decode(file_get_contents('php://input') ?: '{}', true) ?? [];
+    $type = strtolower(trim((string) ($body['type'] ?? '')));
+    $value = trim((string) ($body['value'] ?? ''));
+    if ($type === '' || $value === '') {
+        http_response_code(400);
+        echo json_encode(['error' => 'Type and value are required.']);
+        exit;
+    }
+    require_once __DIR__ . '/includes/validation.php';
+    require_once __DIR__ . '/includes/rate_limit_unblock.php';
+    $count = 0;
+    $emailValid = validation_email($value);
+    if ($type === 'email' && $emailValid !== null) {
+        $count = rate_limit_unblock_by_email($dataDir, $store, $emailValid);
+    } elseif ($type === 'ip' && strlen($value) <= 45 && !preg_match('/[\s\r\n]/', $value)) {
+        $count = rate_limit_unblock_by_ip($dataDir, $value);
+    } else {
+        http_response_code(400);
+        echo json_encode(['error' => $type === 'ip' ? 'Invalid IP address.' : 'Valid email required.']);
+        exit;
+    }
+    echo json_encode(['status' => 'ok', 'unblocked' => $count]);
+    exit;
+}
+
+// PATCH /api/admin/licenses/:id/seats
+if ($method === 'PATCH' && preg_match('#^/api/admin/licenses/([^/]+)/seats$#', $path, $m)) {
+    api_require_csrf();
+    $userId = $authSecret ? api_get_user_id($authSecret) : null;
+    if (!$userId) {
+        http_response_code(401);
+        echo json_encode(['error' => 'Authentication required.', 'unauthorized' => true]);
+        exit;
+    }
+    if (!$store->isAdmin($userId)) {
+        http_response_code(403);
+        echo json_encode(['error' => 'Admin access required.']);
+        exit;
+    }
+    $licenseId = $m[1];
+    $body = json_decode(file_get_contents('php://input') ?: '{}', true) ?? [];
+    $seats = max(1, min(5000, (int) ($body['seats'] ?? 0)));
+    if ($seats < 1) {
+        http_response_code(400);
+        echo json_encode(['error' => 'Seats must be 1 or more.']);
+        exit;
+    }
+    $lic = $store->getLicenseById($licenseId);
+    if (!$lic) {
+        http_response_code(404);
+        echo json_encode(['error' => 'License not found.']);
+        exit;
+    }
+    $activationCount = $store->countActivationsForLicense($licenseId);
+    if ($seats < $activationCount) {
+        http_response_code(400);
+        echo json_encode(['error' => 'Cannot reduce seats below ' . $activationCount . ' active machine(s). Revoke activations first.']);
+        exit;
+    }
+    $store->updateLicenseSeats($licenseId, $seats);
+    $store->addAuditEvent('license.seats_updated', json_encode(['licenseId' => $licenseId, 'seats' => $seats, 'userId' => $userId, 'source' => 'api']), gmdate('Y-m-d\TH:i:s\Z'));
+    echo json_encode(['status' => 'ok', 'licenseId' => $licenseId, 'seats' => $seats]);
+    exit;
+}
+
+// POST /api/admin/logs/clear-oops
+if ($method === 'POST' && preg_match('#^/api/admin/logs/clear-oops$#', $path)) {
+    api_require_csrf();
+    $userId = $authSecret ? api_get_user_id($authSecret) : null;
+    if (!$userId) {
+        http_response_code(401);
+        echo json_encode(['error' => 'Authentication required.', 'unauthorized' => true]);
+        exit;
+    }
+    if (!$store->isAdmin($userId)) {
+        http_response_code(403);
+        echo json_encode(['error' => 'Admin access required.']);
+        exit;
+    }
+    $oopsFile = $dataDir . DIRECTORY_SEPARATOR . 'oops-dump.log';
+    $cleared = false;
+    if (is_file($oopsFile) && is_writable($oopsFile)) {
+        $cleared = (file_put_contents($oopsFile, '') !== false);
+    }
+    $store->addAuditEvent('admin.logs_clear_oops', json_encode(['userId' => $userId, 'cleared' => $cleared]), gmdate('Y-m-d\TH:i:s\Z'));
+    echo json_encode(['status' => 'ok', 'cleared' => $cleared]);
+    exit;
+}
+
+// POST /api/admin/logs/clear-app-errors
+if ($method === 'POST' && preg_match('#^/api/admin/logs/clear-app-errors$#', $path)) {
+    api_require_csrf();
+    $userId = $authSecret ? api_get_user_id($authSecret) : null;
+    if (!$userId) {
+        http_response_code(401);
+        echo json_encode(['error' => 'Authentication required.', 'unauthorized' => true]);
+        exit;
+    }
+    if (!$store->isAdmin($userId)) {
+        http_response_code(403);
+        echo json_encode(['error' => 'Admin access required.']);
+        exit;
+    }
+    $appFile = $dataDir . DIRECTORY_SEPARATOR . 'app-errors.log';
+    $cleared = false;
+    if (is_file($appFile) && is_writable($appFile)) {
+        $cleared = (file_put_contents($appFile, '') !== false);
+    }
+    $store->addAuditEvent('admin.logs_clear_app_errors', json_encode(['userId' => $userId, 'cleared' => $cleared]), gmdate('Y-m-d\TH:i:s\Z'));
+    echo json_encode(['status' => 'ok', 'cleared' => $cleared]);
+    exit;
+}
+
+if ($method === 'GET' && preg_match('#^/api/cron/activity-alerts$#', $path)) {
+    require_once $appRoot . DIRECTORY_SEPARATOR . 'includes' . DIRECTORY_SEPARATOR . 'admin_resolve.php';
+    $cronToken = getenv('BSAFE_CRON_TOKEN') ?: (bsafe_resolve_admin_secret($store) ?? $cfg['admin_secret'] ?? '');
+    $provided = trim((string) ($_GET['token'] ?? ''));
+    if ($cronToken === '' || $provided === '' || !hash_equals($cronToken, $provided)) {
+        http_response_code(403);
+        echo json_encode(['error' => 'Invalid or missing token. Set BSAFE_CRON_TOKEN or admin_secret in Admin > Site.']);
+        exit;
+    }
+    $nowIso = gmdate('Y-m-d\TH:i:s\Z');
+    try {
+        $notifyEmails = array_filter(array_map('trim', explode(',', $store->getSiteSetting('log_notify_emails') ?: '')));
+        $attacksThreshold = max(1, min(10000, (int) ($store->getSiteSetting('log_notify_attacks_per_hour') ?: 50)));
+        $errorsThreshold = max(1, min(1000, (int) ($store->getSiteSetting('log_notify_errors_per_hour') ?: 10)));
+        $lastSent = (int) ($store->getSiteSetting('last_log_alert_sent') ?: 0);
+        $nowEpoch = time();
+        $sent = 0;
+        if (count($notifyEmails) > 0 && $nowEpoch - $lastSent >= 3600) {
+            $summary = $store->getActivitySummary(1);
+            $attacks = (int) ($summary['attacks'] ?? 0);
+            $errors = (int) ($summary['errors'] ?? 0);
+            if ($attacks >= $attacksThreshold || $errors >= $errorsThreshold) {
+                $period = gmdate('Y-m-d\TH', $nowEpoch - 3600) . ' to ' . gmdate('Y-m-d\TH', $nowEpoch);
+                $emailCfg = get_email_cfg($store, $cfg);
+                require_once __DIR__ . '/includes/validation.php';
+                foreach ($notifyEmails as $to) {
+                    if (validation_email($to) !== null) {
+                        if (bsafe_send_activity_alert($to, array_merge($summary, ['period' => $period]), $emailCfg)) {
+                            $sent++;
+                        }
+                    }
+                }
+                if ($sent > 0) {
+                    $store->upsertSiteSetting('last_log_alert_sent', (string) $nowEpoch, isoUtc());
+                }
+            }
+        }
+        $store->upsertSiteSetting('last_cron_activity_alerts', $nowIso, $nowIso);
+        echo json_encode(['status' => 'ok', 'alerts_sent' => $sent]);
+    } catch (Throwable $e) {
+        app_log_error('cron/activity-alerts: ' . $e->getMessage(), ['file' => $e->getFile(), 'line' => $e->getLine()]);
+        $store->upsertSiteSetting('last_cron_activity_alerts', $nowIso . ' (error)', $nowIso);
+        http_response_code(500);
+        echo json_encode(['error' => 'Cron failed.', 'detail' => $e->getMessage()]);
+    }
+    exit;
+}
+
+// GET /api/cron/license-expiry - send expiry reminder emails (7d, 3d, 1d, expired). Run daily.
+if ($method === 'GET' && preg_match('#^/api/cron/license-expiry$#', $path)) {
+    require_once $appRoot . DIRECTORY_SEPARATOR . 'includes' . DIRECTORY_SEPARATOR . 'validation.php';
+    require_once $appRoot . DIRECTORY_SEPARATOR . 'includes' . DIRECTORY_SEPARATOR . 'admin_resolve.php';
+    $cronToken = getenv('BSAFE_CRON_TOKEN') ?: (bsafe_resolve_admin_secret($store) ?? $cfg['admin_secret'] ?? '');
+    $provided = trim((string) ($_GET['token'] ?? ''));
+    if ($cronToken === '' || $provided === '' || !hash_equals($cronToken, $provided)) {
+        http_response_code(403);
+        echo json_encode(['error' => 'Invalid or missing token. Set BSAFE_CRON_TOKEN or admin_secret in Admin > Site.']);
+        exit;
+    }
+    require_once $appRoot . DIRECTORY_SEPARATOR . 'includes' . DIRECTORY_SEPARATOR . 'email_config.php';
+    require_once $appRoot . DIRECTORY_SEPARATOR . 'includes' . DIRECTORY_SEPARATOR . 'email.php';
+    $nowIso = gmdate('Y-m-d\TH:i:s\Z');
+    try {
+        $emailCfg = get_email_cfg($store, $cfg);
+        $now = time();
+        $sent = 0;
+        $licenses = $store->listLicenses();
+        $usersById = [];
+        foreach ($store->listUsers() as $u) {
+            $usersById[$u['id'] ?? ''] = $u;
+        }
+        foreach ($licenses as $lic) {
+            $expAt = trim((string) ($lic['expires_at'] ?? $lic['expiresAt'] ?? ''));
+            if ($expAt === '' || ($lic['status'] ?? '') !== 'active') continue;
+            $licId = $lic['id'] ?? $store->getLicenseIdByKey($lic['license_key'] ?? $lic['licenseKey'] ?? '') ?? '';
+            if ($licId === '') continue;
+            $userId = $lic['user_id'] ?? $lic['userId'] ?? '';
+            $user = $usersById[$userId] ?? $store->findUserById($userId);
+            $email = $user['email'] ?? '';
+            if ($email === '' || validation_email($email) === null) continue;
+            $expTs = strtotime($expAt);
+            $daysLeft = (int) ceil(($expTs - $now) / 86400);
+            $plan = findPlan($plans, $lic['plan_id'] ?? $lic['planId'] ?? '');
+            $planName = $plan ? $plan['name'] : ($lic['plan_id'] ?? $lic['planId'] ?? 'License');
+            $licenseKey = $lic['license_key'] ?? $lic['licenseKey'] ?? '';
+            $reminderType = null;
+            if ($daysLeft >= 6 && $daysLeft <= 8 && !$store->hasRenewalReminderSent($licId, '7d')) {
+                $reminderType = '7d';
+            } elseif ($daysLeft >= 2 && $daysLeft <= 4 && !$store->hasRenewalReminderSent($licId, '3d')) {
+                $reminderType = '3d';
+            } elseif ($daysLeft === 1 && !$store->hasRenewalReminderSent($licId, '1d')) {
+                $reminderType = '1d';
+            } elseif ($daysLeft <= 0 && !$store->hasRenewalReminderSent($licId, 'expired')) {
+                $reminderType = 'expired';
+            }
+            if ($reminderType !== null && bsafe_send_license_expiry_email($email, $licenseKey, $planName, $expAt, $daysLeft, $reminderType, $emailCfg)) {
+                $store->recordRenewalReminderSent($licId, $reminderType, $nowIso);
+                $sent++;
+            }
+        }
+        $store->upsertSiteSetting('last_cron_license_expiry', $nowIso, $nowIso);
+        echo json_encode(['status' => 'ok', 'emails_sent' => $sent]);
+    } catch (Throwable $e) {
+        app_log_error('cron/license-expiry: ' . $e->getMessage(), ['file' => $e->getFile(), 'line' => $e->getLine()]);
+        $store->upsertSiteSetting('last_cron_license_expiry', $nowIso . ' (error)', $nowIso);
+        http_response_code(500);
+        echo json_encode(['error' => 'Cron failed.', 'detail' => $e->getMessage()]);
+    }
+    exit;
+}
+
+// GET /api/cron/refresh-rates - probe Frankfurter after 15:00 UTC every 5 min until we have today's date. Run every 5 min.
+if ($method === 'GET' && preg_match('#^/api/cron/refresh-rates$#', $path)) {
+    require_once $appRoot . DIRECTORY_SEPARATOR . 'includes' . DIRECTORY_SEPARATOR . 'admin_resolve.php';
+    $cronToken = getenv('BSAFE_CRON_TOKEN') ?: (bsafe_resolve_admin_secret($store) ?? $cfg['admin_secret'] ?? '');
+    $provided = trim((string) ($_GET['token'] ?? ''));
+    if ($cronToken === '' || $provided === '' || !hash_equals($cronToken, $provided)) {
+        http_response_code(403);
+        echo json_encode(['error' => 'Invalid or missing token.']);
+        exit;
+    }
+    require_once $appRoot . DIRECTORY_SEPARATOR . 'includes' . DIRECTORY_SEPARATOR . 'locale_detect.php';
+    $cachePath = sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'bsafe_locale_rates.json';
+    if (!locale_should_probe_frankfurter($cachePath)) {
+        echo json_encode(['status' => 'ok', 'skipped' => true, 'message' => 'Already have today\'s rates or before refresh window.']);
+        exit;
+    }
+    $rates = locale_get_live_usd_rates($cachePath);
+    if ($rates !== null) {
+        echo json_encode(['status' => 'ok', 'currencies' => count($rates)]);
+    } else {
+        http_response_code(502);
+        echo json_encode(['error' => 'Frankfurter unreachable; cache unchanged.']);
+    }
+    exit;
+}
+
+http_response_code(404);
+echo json_encode(['error' => 'Not found.']);
+
+} catch (Throwable $e) {
+    ob_end_clean();
+    http_response_code(500);
+    echo json_encode([
+        'error' => 'Server error.',
+        'detail' => $e->getMessage(),
+        'file' => basename($e->getFile()),
+        'line' => $e->getLine(),
+    ]);
+}

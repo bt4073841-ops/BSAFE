@@ -1,0 +1,56 @@
+BSAFE SOFTWARE END USER AGREEMENT
+
+Copyright (c) 2026 BSAFE Software. All rights reserved.
+
+This End User Agreement ("Agreement") governs use of BSAFE software and related services
+("Software"). By installing, accessing, or using the Software, you agree to this Agreement.
+
+1. LICENSE SCOPE
+BSAFE Software grants a limited, revocable, non-exclusive, non-transferable license to use
+the Software only under a valid written commercial agreement or written authorization from
+BSAFE Software.
+
+2. RESTRICTIONS
+You may not copy, modify, distribute, sublicense, publish, rent, lease, sell, reverse engineer,
+decompile, disassemble, or otherwise exploit the Software except as expressly authorized in
+writing by BSAFE Software.
+
+3. OWNERSHIP
+The Software is proprietary and confidential. BSAFE Software retains all intellectual property
+rights and all rights not expressly granted in writing.
+
+4. DATA PROTECTION AND RECOVERY RESPONSIBILITY
+While BSAFE Software applies testing, verification, and security auditing processes, the
+Software is provided "as is" and no guarantee is made that operation will be uninterrupted,
+error-free, or free from data loss or corruption.
+
+Users are solely responsible for implementing and regularly testing backup and recovery
+procedures, including periodic restore tests, to verify recoverability and business continuity.
+
+5. NO LIABILITY FOR DATA LOSS
+BSAFE SOFTWARE SHALL HAVE NO LIABILITY WHATSOEVER FOR ANY LOSS, CORRUPTION, OR
+UNAVAILABILITY OF DATA, WHETHER CAUSED BY SOFTWARE DEFECTS, HARDWARE FAILURE, USER
+ERROR, OR ANY OTHER REASON. YOU ACKNOWLEDGE THAT YOU USE THE SOFTWARE AT YOUR OWN RISK
+AND ARE SOLELY RESPONSIBLE FOR MAINTAINING ADEQUATE BACKUPS OF YOUR DATA.
+
+6. DISCLAIMER OF WARRANTIES
+TO THE MAXIMUM EXTENT PERMITTED BY APPLICABLE LAW, THE SOFTWARE IS PROVIDED "AS IS"
+WITHOUT WARRANTIES OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING MERCHANTABILITY, FITNESS FOR
+A PARTICULAR PURPOSE, AND NON-INFRINGEMENT.
+
+7. LIMITATION OF LIABILITY
+TO THE MAXIMUM EXTENT PERMITTED BY APPLICABLE LAW, BSAFE SOFTWARE SHALL NOT BE LIABLE FOR
+ANY LOSS OF DATA, DATA CORRUPTION, LOST PROFITS, BUSINESS INTERRUPTION, OR ANY INDIRECT,
+SPECIAL, INCIDENTAL, CONSEQUENTIAL, OR PUNITIVE DAMAGES, WHETHER IN CONTRACT, TORT, OR
+OTHERWISE, ARISING FROM OR RELATED TO USE OF THE SOFTWARE.
+
+8. TERMINATION
+Any unauthorized use automatically terminates this Agreement. Upon termination, you must
+immediately stop use and destroy all copies in your possession or control.
+
+9. GOVERNING TERMS
+If a signed commercial agreement exists between you and BSAFE Software, that agreement
+controls in the event of conflict with this Agreement.
+
+10. CONTACT
+For licensing and legal requests, contact: licensing@bsafesoft.com

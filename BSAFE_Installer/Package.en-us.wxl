@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<WixLocalization xmlns="http://wixtoolset.org/schemas/v4/wxl" Culture="en-us">
+  <!-- Override dialog titles to use light blue font (BsafeTitleFont) -->
+  <String Id="WelcomeDlgTitle" Overridable="yes" Value="{\BsafeTitleFont}Welcome to the [ProductName] Setup Wizard" />
+  <String Id="LicenseAgreementDlgTitle" Overridable="yes" Value="{\BsafeTitleFont}License Agreement" />
+  <String Id="LicenseAgreementDlgDescription" Overridable="yes" Value="" />
+  <String Id="InstallDirDlgTitle" Overridable="yes" Value="{\BsafeTitleFont}Choose Install Location" />
+  <String Id="InstallDirDlgDescription" Overridable="yes" Value="" />
+  <String Id="VerifyReadyDlgTitle" Overridable="yes" Value="{\BsafeTitleFont}Ready to Install [ProductName]" />
+  <String Id="ExitDlgTitle" Overridable="yes" Value="{\BsafeTitleFont}Completing the [ProductName] Setup Wizard" />
+  <!-- Override exit/user-exit so Remove path and cancel do not show "Setup was interrupted". IDs from WixUI (e.g. Wix3 WixUI_en-us.wxl: ExitDialog*, UserExit*). -->
+  <String Id="ExitDlgDescription" Overridable="yes" Value="You can close this window." />
+  <String Id="ExitDialogTitle" Overridable="yes" Value="{\BsafeTitleFont}Completing the [ProductName] Setup Wizard" />
+  <String Id="ExitDialogDescription" Overridable="yes" Value="You can close this window." />
+  <String Id="UserExitTitle" Overridable="yes" Value="{\BsafeTitleFont}Completing the [ProductName] Setup Wizard" />
+  <String Id="UserExitDescription1" Overridable="yes" Value="You can close this window." />
+  <String Id="UserExitDescription2" Overridable="yes" Value="Click the Finish button to exit the Setup Wizard." />
+</WixLocalization>

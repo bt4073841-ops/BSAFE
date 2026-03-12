@@ -1,0 +1,56 @@
+; viostor.inf - VirtIO SCSI / Block Storage Controller (KVM/QEMU)
+; Bundled with BSAFE DHR for offline driver injection.
+
+[Version]
+Signature   = "$Windows NT$"
+Class       = SCSIAdapter
+ClassGuid   = {4D36E97B-E325-11CE-BFC1-08002BE10318}
+Provider    = %RHEL%
+DriverVer   = 06/21/2006,100.0.0.0
+CatalogFile = viostor.cat
+
+[Manufacturer]
+%RHEL% = RHEL_Models,NTamd64
+
+[RHEL_Models.NTamd64]
+%viostor.DeviceDesc%  = viostor_Inst, PCI\VEN_1AF4&DEV_1001
+%viostor.DeviceDesc%  = viostor_Inst, PCI\VEN_1AF4&DEV_1001&SUBSYS_00021AF4
+%viostor.DeviceDesc%  = viostor_Inst, PCI\VEN_1AF4&DEV_1042
+%vioscsi.DeviceDesc%  = vioscsi_Inst, PCI\VEN_1AF4&DEV_1004
+%vioscsi.DeviceDesc%  = vioscsi_Inst, PCI\VEN_1AF4&DEV_1004&SUBSYS_00081AF4
+%vioscsi.DeviceDesc%  = vioscsi_Inst, PCI\VEN_1AF4&DEV_1048
+
+[viostor_Inst]
+CopyFiles = @viostor.sys
+
+[viostor_Inst.Services]
+AddService = viostor, 0x00000002, viostor_Service_Inst
+
+[viostor_Service_Inst]
+DisplayName    = %viostor.SVCDESC%
+ServiceType    = 1
+StartType      = 0
+ErrorControl   = 3
+ServiceBinary  = %12%\viostor.sys
+LoadOrderGroup = SCSI Miniport
+
+[vioscsi_Inst]
+CopyFiles = @vioscsi.sys
+
+[vioscsi_Inst.Services]
+AddService = vioscsi, 0x00000002, vioscsi_Service_Inst
+
+[vioscsi_Service_Inst]
+DisplayName    = %vioscsi.SVCDESC%
+ServiceType    = 1
+StartType      = 0
+ErrorControl   = 3
+ServiceBinary  = %12%\vioscsi.sys
+LoadOrderGroup = SCSI Miniport
+
+[Strings]
+RHEL = "Red Hat, Inc."
+viostor.DeviceDesc = "VirtIO Block Storage Controller"
+viostor.SVCDESC = "VirtIO Block Storage Driver"
+vioscsi.DeviceDesc = "VirtIO SCSI Controller"
+vioscsi.SVCDESC = "VirtIO SCSI Driver"

@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Data Dictionary</title>
+  <link rel="stylesheet" href="../style.css">
+</head>
+<body>
+  <header class="doc-header">
+    <a href="../README.html" class="doc-logo-wrap">
+      <span class="doc-logo-svg" aria-hidden="true"><svg viewBox="0 0 32 32" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M16 2L4 8v8c0 6.5 5.2 12.3 12 14 6.8-1.7 12-7.5 12-14V8L16 2z" fill="#1d2a40" stroke="#7db5ff" stroke-width="1.5"/><text x="16" y="20" text-anchor="middle" fill="#7db5ff" font-family="Segoe UI,Arial,sans-serif" font-size="12" font-weight="700">B</text></svg></span>
+      BSAFE
+    </a>
+    <span class="doc-title">Documentation</span>
+    <nav class="doc-nav"><a href="../README.html">Docs index</a></nav>
+  </header>
+  <div class="container">
+    <div class="card">
+      <div class="crumbs"><a href="../README.html">Docs index</a> / Protocol</div>
+      <h1>Data Dictionary</h1>
+
+      <h2>Common identifiers</h2>
+      <ul>
+        <li><code>licenseKey</code>, <code>machineId</code>, <code>requestId</code>/<code>correlationId</code></li>
+        <li><code>version</code> (semver-like), <code>channel</code> (stable/beta/extensible)</li>
+      </ul>
+
+      <h2>Local IPC fields</h2>
+      <ul>
+        <li><code>verb</code>, <code>ok</code>, <code>message</code>, <code>output</code>, <code>exitCode</code></li>
+        <li>Updater status fields: <code>status</code>, <code>pendingVersion</code>, <code>pendingChannel</code>, <code>pendingUrl</code>, <code>lastError</code></li>
+      </ul>
+
+      <h2>Web API fields</h2>
+      <ul>
+        <li><code>/api/updates/check</code>: apiVersion, contract, status/errorCode/message, and <code>data</code> policy/release fields.</li>
+        <li><code>/api/updates/report</code> request: eventType/status/fromVersion/toVersion/errorCode/errorMessage/detail.</li>
+        <li><code>/api/updates/report</code> response: apiVersion/contract/status/errorCode/message with accepted + eventId.</li>
+      </ul>
+
+      <h2>Emergency token (offline recovery)</h2>
+      <ul>
+        <li><code>emergency_token</code>: file format <code>bsafe-emergency.token</code>; versioned header; base64 payload.</li>
+        <li><code>repoPath</code>: canonical repo path; client enforces <code>--repo</code> must match.</li>
+        <li><code>purpose</code>: JWT claim <code>offline_emergency</code>; no expiry.</li>
+        <li><code>accountBindingId</code>: first 32 chars of SHA256 hex of accountSecret; client verifies binding.</li>
+      </ul>
+    </div>
+  </div>
+  <footer class="doc-footer"><a href="https://www.bsafesoft.com">BSAFE Software</a> &nbsp;&ndash;&nbsp; &#169; 2026 bsafesoft.com. &nbsp;&ndash;&nbsp; All rights reserved.</footer>
+</body>
+</html>

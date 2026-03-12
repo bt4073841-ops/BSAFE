@@ -1,0 +1,29 @@
+# BSAFE Licensing (PHP) - Apache shared hosting
+# Sends /store, /admin, /docs etc. to index.php. index.php first so / loads the app (not index.html).
+# For local dev with dev defaults: add "SetEnv BSAFE_SKIP_CONFIG_CHECK 1" above (or use php -S which ignores this).
+DirectoryIndex index.php index.html
+
+<IfModule mod_rewrite.c>
+    RewriteEngine On
+    RewriteBase /
+
+    # Block common probe paths (config, db, phpmyadmin, etc.) - return 403 immediately
+    # Includes config.php variants, .env variants, setup/install, phpinfo
+    # ^/? allows both root and subdirectory installs
+    RewriteRule ^/?((config\.php|config\.sample\.php|config\.php\.bak|config\.php\.old|config\.php~|config|\.env|\.env\.local|\.env\.bak|\.env\.backup|\.git|lic-data|licensing\.db|phpmyadmin|pma|mysql|db|database|wp-admin|wp-login\.php|\.htpasswd|setup|install|installer|phpinfo)(/.*)?)$ - [F,L]
+
+    # App routes: send to index.php even when matching dir exists (e.g. docs/ would otherwise 403)
+    RewriteRule ^(docs|store|admin|account|support|login|signup|downloads|reset-password|coming-soon|reseller-faq|reseller-signup|nonprofit-signup|oops)(/.*)?$ index.php [L,QSA]
+
+    # Front controller: non-file, non-dir -> index.php
+    RewriteCond %{REQUEST_FILENAME} !-f
+    RewriteCond %{REQUEST_FILENAME} !-d
+    RewriteRule ^ index.php [L,QSA]
+</IfModule>
+
+# Block direct access to sensitive and debug files
+<FilesMatch "^(config\.php|config\.sample\.php|config\.php\.bak|config\.php\.old|schema\.sql|jwt\.php|auth\.php|bsafebugs\.php|test\.php|\.htpasswd|\.env|\.env\.local|\.env\.bak|\.env\.backup)$">
+    <IfModule mod_authz_core.c>
+        Require all denied
+    </IfModule>
+</FilesMatch>

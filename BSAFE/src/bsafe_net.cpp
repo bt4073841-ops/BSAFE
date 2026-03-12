@@ -1,0 +1,67 @@
+#include "bsafe_net.h"
+#include "bsafe_common.h"
+#include "bsafe_recovery.h"
+
+#include <windows.h>
+#include <winnetwk.h>
+
+#pragma comment(lib, "Mpr.lib")
+
+void ConnectIfRequested(const Args& args) {
+  if (args.connectPath.empty()) return;
+  if (!IsUncPath(args.connectPath)) throw std::runtime_error("--connect must be a UNC path like \\\\server\\share");
+
+  // Disconnect any existing connection to this share so WNetAddConnection2 does not fail with
+  // ERROR_SESSION_CREDENTIAL_CONFLICT (e.g. after a prior test read/write or plan run).
+  WNetCancelConnection2W(args.connectPath.c_str(), 0, TRUE);
+
+  NETRESOURCEW nr{};
+  nr.dwType = RESOURCETYPE_DISK;
+  nr.lpRemoteName = const_cast<LPWSTR>(args.connectPath.c_str());
+
+  const wchar_t* user = args.connectUser.empty() ? nullptr : args.connectUser.c_str();
+  const wchar_t* pass = args.connectPass.empty() ? nullptr : args.connectPass.c_str();
+
+  DWORD rc = WNetAddConnection2W(&nr, pass, user, 0);
+  if (rc == NO_ERROR) return;
+  if (rc == ERROR_ALREADY_ASSIGNED || rc == ERROR_DEVICE_ALREADY_REMEMBERED) return;
+
+  if (rc == ERROR_SESSION_CREDENTIAL_CONFLICT) {
+    throw std::runtime_error("WNetAddConnection2 failed: credential conflict (disconnect existing session first)");
+  }
+  throw std::runtime_error("WNetAddConnection2 failed: " + std::to_string(rc));
+}
+
+void ResolveRepoAndConnect(Args& args) {
+  if (args.noReg) {
+    if (args.repo.empty() && !args.destination.empty())
+      throw std::runtime_error("--no-reg requires explicit --repo (cannot use --destination)");
+    if (args.repo.empty()) return;
+    if (!IsUncPath(args.repo)) return;
+    if (!args.connectPath.empty()) {
+      ConnectIfRequested(args);
+      return;
+    }
+    throw std::runtime_error("--no-reg with UNC repo requires explicit --connect (and --user/--pass if needed)");
+  }
+  if (args.repo.empty()) {
+    if (!args.destination.empty())
+      Recovery::GetDestinationPath(widen(args.destination), args.repo);
+    if (args.repo.empty())
+      Recovery::GetBackupPath(args.repo);
+  }
+  if (args.repo.empty()) return;
+  if (!IsUncPath(args.repo)) return;
+  if (!args.connectPath.empty()) {
+    ConnectIfRequested(args);
+    return;
+  }
+  std::wstring shareRoot = UncShareRoot(args.repo);
+  if (shareRoot.empty()) return;
+  std::wstring user, pass;
+  if (!Recovery::GetCredentialsForShareRoot(shareRoot, user, pass) && !Recovery::GetBackupCredentials(user, pass)) return;
+  args.connectPath = shareRoot;
+  args.connectUser = user;
+  args.connectPass = pass;
+  ConnectIfRequested(args);
+}

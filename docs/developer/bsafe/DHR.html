@@ -1,0 +1,136 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>BSAFE Different Hardware Restore (DHR)</title>
+  <link rel="stylesheet" href="../style.css">
+</head>
+<body>
+  <header class="doc-header">
+    <a href="../README.html" class="doc-logo-wrap">
+      <span class="doc-logo-svg" aria-hidden="true"><svg viewBox="0 0 32 32" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M16 2L4 8v8c0 6.5 5.2 12.3 12 14 6.8-1.7 12-7.5 12-14V8L16 2z" fill="#1d2a40" stroke="#7db5ff" stroke-width="1.5"/><text x="16" y="20" text-anchor="middle" fill="#7db5ff" font-family="Segoe UI,Arial,sans-serif" font-size="12" font-weight="700">B</text></svg></span>
+      BSAFE
+    </a>
+    <span class="doc-title">Documentation</span>
+    <nav class="doc-nav"><a href="../README.html">Docs index</a></nav>
+  </header>
+  <div class="container">
+    <div class="card">
+      <div class="crumbs"><a href="../README.html">Docs index</a> / BSAFE</div>
+      <h1>Different Hardware Restore (DHR)</h1>
+      <p>Inject boot-critical storage drivers into a restored Windows volume so it can boot on hardware that differs from the original backup machine.</p>
+
+      <h2>The Problem</h2>
+      <p>When you restore a bare-metal image to hardware with a different storage controller, Windows typically blue-screens with <strong>STOP 0x7B (INACCESSIBLE_BOOT_DEVICE)</strong>. This happens because the restored OS does not have a driver for the new controller.</p>
+      <p>BSAFE's DHR feature solves this by injecting the correct storage drivers into the offline Windows volume after the restore finishes, before the first boot.</p>
+
+      <h2>How It Works</h2>
+      <ol>
+        <li>BSAFE completes the normal restore (writing the image to disk or VHD/VHDX).</li>
+        <li>If <code>--dhr</code> is set, BSAFE mounts the restored volume.</li>
+        <li>It enumerates PnP hardware IDs for storage controllers on the <em>target</em> machine.</li>
+        <li>It searches the driver folders for INF files whose <code>[Models]</code> sections match the target hardware IDs.</li>
+        <li>It calls <code>dism.exe /Image:&lt;mount&gt; /Add-Driver /Driver:&lt;inf&gt;</code> for each match.</li>
+        <li>The volume is unmounted and the image is ready to boot.</li>
+      </ol>
+
+      <h2>CLI Flags</h2>
+      <table>
+        <thead><tr><th>Flag</th><th>Description</th></tr></thead>
+        <tbody>
+          <tr>
+            <td><code>--dhr</code></td>
+            <td>Enable Different Hardware Restore. Runs automatically after restore completes.</td>
+          </tr>
+          <tr>
+            <td><code>--driver-path &lt;folder&gt;</code></td>
+            <td>Path to a folder containing driver INF files (searched recursively). Can be specified multiple times. If omitted, BSAFE uses the bundled driver set installed at <code>&lt;install_dir&gt;\drivers\</code>.</td>
+          </tr>
+          <tr>
+            <td><code>--dhr-force-unsigned</code></td>
+            <td>Allow unsigned drivers to be injected. Maps to DISM's <code>/ForceUnsigned</code> flag.</td>
+          </tr>
+        </tbody>
+      </table>
+
+      <h2>Examples</h2>
+
+      <h3>Restore to a VHD with DHR (using bundled drivers)</h3>
+      <pre><code>BSAFE.exe restore --repo E:\backups --latest --out D:\restored.vhdx --format vhdx-dynamic --dhr</code></pre>
+
+      <h3>Restore to a physical disk with DHR and custom drivers</h3>
+      <pre><code>BSAFE.exe restore --repo E:\backups --latest --out \\.\PhysicalDrive1 --format raw --dhr --driver-path "D:\my_drivers"</code></pre>
+
+      <h3>Restore with both bundled and custom drivers</h3>
+      <pre><code>BSAFE.exe restore --repo E:\backups --latest --out D:\restored.vhdx --dhr --driver-path "D:\extra_raid_drivers" --driver-path "D:\vendor_nvme"</code></pre>
+
+      <h3>WinPE bare-metal recovery with DHR</h3>
+      <pre><code>BSAFE_Recovery.exe restore --repo \\server\share --latest --out \\.\PhysicalDrive0 --format raw --boot --dhr --no-reg</code></pre>
+
+      <h2>Bundled Drivers</h2>
+      <p>BSAFE ships a curated set of common storage controller driver INFs. These cover the vast majority of hardware encountered during hardware migration:</p>
+      <table>
+        <thead><tr><th>Driver</th><th>Coverage</th></tr></thead>
+        <tbody>
+          <tr><td>storahci</td><td>Standard SATA AHCI controllers (Intel, AMD, Marvell, NVIDIA)</td></tr>
+          <tr><td>stornvme</td><td>Standard NVM Express (Samsung, Intel, WD, Toshiba, Phison, etc.)</td></tr>
+          <tr><td>storvsc</td><td>Hyper-V virtual storage</td></tr>
+          <tr><td>pvscsi</td><td>VMware paravirtual SCSI</td></tr>
+          <tr><td>viostor</td><td>VirtIO block + VirtIO SCSI (KVM/QEMU)</td></tr>
+          <tr><td>iaStorAC</td><td>Intel Rapid Storage Technology (RST) and VMD</td></tr>
+        </tbody>
+      </table>
+
+      <h2>Adding Custom Drivers</h2>
+      <p>For hardware not covered by the bundled set (e.g. proprietary RAID controllers), place the vendor's INF + SYS + CAT files in a folder and pass <code>--driver-path</code>. The folder is searched recursively.</p>
+      <p>To add unsigned drivers (common during development or for very new hardware), also pass <code>--dhr-force-unsigned</code>.</p>
+
+      <h2>Supported Output Formats</h2>
+      <table>
+        <thead><tr><th>Output</th><th>DHR Support</th><th>Notes</th></tr></thead>
+        <tbody>
+          <tr><td>VHD / VHD-dynamic</td><td>Yes</td><td>Attached via <code>OpenVirtualDisk</code>, volume assigned a temp letter.</td></tr>
+          <tr><td>VHDX / VHDX-dynamic</td><td>Yes</td><td>Same approach as VHD.</td></tr>
+          <tr><td><code>\\.\PhysicalDriveN</code> (raw-to-disk)</td><td>Yes</td><td>Volume is already on disk; BSAFE finds the Windows partition automatically.</td></tr>
+          <tr><td>Raw file (<code>.img</code>)</td><td>No</td><td>Raw image files cannot be mounted. Convert to VHDX first.</td></tr>
+        </tbody>
+      </table>
+
+      <h2>What DHR Does NOT Do</h2>
+      <ul>
+        <li>Does not run sysprep or generalize the image.</li>
+        <li>Does not re-activate Windows (hardware changes may trigger reactivation on their own).</li>
+        <li>Does not inject non-boot drivers (NIC, GPU, audio). Windows PnP handles those at first boot.</li>
+        <li>Does not modify the BCD. That is handled by the existing <code>--boot</code> restore option.</li>
+      </ul>
+
+      <h2>Cross-Architecture Restore (Not Supported)</h2>
+      <p>DHR handles restores between machines with different <strong>storage controllers</strong> on the <strong>same CPU architecture</strong>. It does <strong>not</strong> enable cross-architecture restores, because the Windows kernel, HAL, all drivers, and all system binaries are compiled machine code for a specific instruction set.</p>
+      <table>
+        <thead><tr><th>Scenario</th><th>Supported?</th><th>Why</th></tr></thead>
+        <tbody>
+          <tr><td>Intel x64 to AMD x64 (or vice versa)</td><td>Yes</td><td>Same instruction set (AMD64/x86_64). Different storage controller is handled by DHR.</td></tr>
+          <tr><td>x64 to different x64 motherboard/RAID</td><td>Yes</td><td>This is exactly what DHR is for.</td></tr>
+          <tr><td>ARM64 to x86_64 (or vice versa)</td><td>No</td><td>Entirely different instruction sets. The OS binaries will not execute on the other CPU.</td></tr>
+          <tr><td>Itanium (IA-64) to AMD64</td><td>No</td><td>Completely incompatible instruction sets.</td></tr>
+          <tr><td>x64 (64-bit) to x86-only (32-bit) hardware</td><td>No</td><td>A 64-bit kernel cannot run on a 32-bit-only processor.</td></tr>
+          <tr><td>x86 (32-bit) to x64 hardware</td><td>Technically boots</td><td>x64 CPUs support 32-bit mode, but this is not an upgrade path. You get a 32-bit OS on 64-bit hardware.</td></tr>
+        </tbody>
+      </table>
+      <p>In practice, the vast majority of Windows servers and workstations are x86_64 (Intel or AMD), and restoring between any two x86_64 machines is fully supported with DHR.</p>
+
+      <h2>Troubleshooting</h2>
+      <h3>"No driver folders available"</h3>
+      <p>BSAFE could not find the bundled <code>drivers/</code> folder next to the executable, and no <code>--driver-path</code> was specified. Verify the install is intact or provide an explicit path.</p>
+
+      <h3>"Could not find Windows volume"</h3>
+      <p>After mounting the restored image, BSAFE looks for <code>\Windows\System32\config\SYSTEM</code> on each volume. If the backup does not contain a full Windows installation (e.g. a data-only volume), DHR is not applicable.</p>
+
+      <h3>DISM errors</h3>
+      <p>If DISM reports errors for specific drivers, check that the INF + SYS + CAT files are all present and compatible with the target Windows version. DHR errors are warnings and do not cause the restore itself to fail.</p>
+    </div>
+  </div>
+  <footer class="doc-footer"><a href="https://www.bsafesoft.com">BSAFE Software</a> &nbsp;&ndash;&nbsp; &#169; 2026 bsafesoft.com. &nbsp;&ndash;&nbsp; All rights reserved.</footer>
+</body>
+</html>

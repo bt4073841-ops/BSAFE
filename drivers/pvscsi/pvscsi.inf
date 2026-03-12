@@ -1,0 +1,36 @@
+; pvscsi.inf - VMware Paravirtual SCSI Controller
+; Bundled with BSAFE DHR for offline driver injection.
+
+[Version]
+Signature   = "$Windows NT$"
+Class       = SCSIAdapter
+ClassGuid   = {4D36E97B-E325-11CE-BFC1-08002BE10318}
+Provider    = %VMWARE%
+DriverVer   = 06/21/2006,1.3.0.0
+CatalogFile = pvscsi.cat
+
+[Manufacturer]
+%VMWARE% = VMware_Models,NTamd64
+
+[VMware_Models.NTamd64]
+%pvscsi.DeviceDesc% = pvscsi_Inst, PCI\VEN_15AD&DEV_07C0
+%pvscsi.DeviceDesc% = pvscsi_Inst, PCI\VEN_15AD&DEV_07C0&SUBSYS_07C015AD
+
+[pvscsi_Inst]
+CopyFiles = @pvscsi.sys
+
+[pvscsi_Inst.Services]
+AddService = pvscsi, 0x00000002, pvscsi_Service_Inst
+
+[pvscsi_Service_Inst]
+DisplayName    = %pvscsi.SVCDESC%
+ServiceType    = 1
+StartType      = 0
+ErrorControl   = 3
+ServiceBinary  = %12%\pvscsi.sys
+LoadOrderGroup = SCSI Miniport
+
+[Strings]
+VMWARE = "VMware, Inc."
+pvscsi.DeviceDesc = "VMware PVSCSI Controller"
+pvscsi.SVCDESC = "VMware PVSCSI Driver"

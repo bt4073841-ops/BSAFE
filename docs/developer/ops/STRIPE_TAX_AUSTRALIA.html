@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Stripe, Tax, and GST for Australia</title>
+  <link rel="stylesheet" href="../style.css">
+</head>
+<body>
+  <header class="doc-header">
+    <a href="../README.html" class="doc-logo-wrap">
+      <span class="doc-logo-svg" aria-hidden="true"><svg viewBox="0 0 32 32" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M16 2L4 8v8c0 6.5 5.2 12.3 12 14 6.8-1.7 12-7.5 12-14V8L16 2z" fill="#1d2a40" stroke="#7db5ff" stroke-width="1.5"/><text x="16" y="20" text-anchor="middle" fill="#7db5ff" font-family="Segoe UI,Arial,sans-serif" font-size="12" font-weight="700">B</text></svg></span>
+      BSAFE
+    </a>
+    <span class="doc-title">Documentation</span>
+    <nav class="doc-nav"><a href="../README.html">Docs index</a></nav>
+  </header>
+  <div class="container">
+    <div class="card">
+      <div class="crumbs"><a href="../README.html">Docs index</a> / Operations / Stripe Tax Australia</div>
+      <h1>Stripe, Tax, and GST for Australia</h1>
+
+      <h2>GST (Australia)</h2>
+      <ul>
+        <li><strong>Domestic sales:</strong> If you sell to Australian customers (B2C or B2B), GST generally applies at 10%. You must be registered for GST if turnover exceeds the threshold.</li>
+        <li><strong>Overseas sales:</strong> Sales to non-Australian customers are usually GST-free (export).</li>
+        <li><strong>Digital products:</strong> Sales of digital products to Australian consumers may attract GST. Sales to overseas consumers are typically GST-free.</li>
+      </ul>
+
+      <h2>VAT for overseas sales</h2>
+      <p>If you sell to customers in the EU, UK, or other jurisdictions with digital services VAT, you may need to collect and remit VAT. Stripe Tax can automate this.</p>
+
+      <h2>Stripe setup (already implemented)</h2>
+      <ol>
+        <li><strong>Stripe Checkout</strong> – Hosted payment page with <code>billing_address_collection: required</code> so country/region are captured.</li>
+        <li><strong>Webhook</strong> – <code>checkout.session.completed</code> creates the license and stores payment with country in metadata.</li>
+        <li><strong>Admin Sales report</strong> – Admin &gt; Sales: filter by date range (last week, month, quarter, year, or custom), view total, by country, and export-friendly table.</li>
+      </ol>
+
+      <h2>Stripe Tax (optional add-on)</h2>
+      <p>Enable Stripe Tax in the Stripe Dashboard to:</p>
+      <ul>
+        <li>Calculate GST for Australian domestic sales</li>
+        <li>Calculate VAT for EU/UK digital sales</li>
+        <li>Generate tax reports for quarterly (BAS) and annual returns</li>
+      </ul>
+      <p>To enable: Stripe Dashboard &gt; Settings &gt; Tax &gt; Enable Stripe Tax.</p>
+
+      <h2>Reports for BAS and tax returns</h2>
+      <ul>
+        <li><strong>Stripe Dashboard:</strong> Reports &gt; Tax reports for Stripe-collected tax.</li>
+        <li><strong>Admin &gt; Sales:</strong> Use date filters for your reporting period (e.g. 1 Jul–30 Sep for Q1), note the total and by-country breakdown, and reconcile with your accounting system.</li>
+        <li><strong>Export:</strong> Stripe Dashboard allows CSV export of payments. Your stored payments include country for geographic analysis.</li>
+      </ul>
+
+      <h2>Quick presets in Admin &gt; Sales</h2>
+      <ul>
+        <li>Last 7 days</li>
+        <li>Last 30 days</li>
+        <li>Last quarter (3 months)</li>
+        <li>Last year</li>
+        <li>All time</li>
+        <li>Custom: pick From and To dates</li>
+      </ul>
+    </div>
+  </div>
+  <footer class="doc-footer"><a href="https://www.bsafesoft.com">BSAFE Software</a> &nbsp;&ndash;&nbsp; &#169; 2026 bsafesoft.com. &nbsp;&ndash;&nbsp; All rights reserved.</footer>
+</body>
+</html>

@@ -1,0 +1,105 @@
+#pragma once
+
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+
+#ifndef _WIN32_DCOM
+#define _WIN32_DCOM
+#endif
+
+#include <windows.h>
+#include <algorithm>
+#include <atomic>
+#include <cstdint>
+#include <filesystem>
+#include <fstream>
+#include <iostream>
+#include <sstream>
+#include <string>
+#include <vector>
+
+namespace fs = std::filesystem;
+
+// Shared error message for commands that require --repo (avoids string duplication).
+extern const char kRepoRequiredMsg[];
+
+extern std::atomic<bool> g_cancel;
+
+// Install Ctrl+C / console close handler that sets g_cancel.
+void InstallConsoleCancelHandler();
+
+std::wstring winerr(DWORD e);
+std::string  narrow(const std::wstring& w);
+std::wstring widen(const std::string& s);
+
+std::wstring iso_utc_now();
+std::wstring get_machine_name();
+
+void ensure_dir(const fs::path& p);
+void ensure_parent_dir(const fs::path& p);
+
+// UNC path helpers (for credential lookup and connect).
+bool IsUncPath(const std::wstring& path);
+std::wstring UncShareRoot(const std::wstring& uncPath);  // returns \\server\share or empty if not UNC
+
+uint64_t parse_u64(const std::wstring& s);
+// Parse size with optional K/M/G/T suffix (e.g. "100G", "512M"). Throws on invalid.
+uint64_t parse_size_bytes(const std::wstring& s);
+
+// RAII for HANDLE
+struct UniqueHandle {
+  HANDLE h = INVALID_HANDLE_VALUE;
+  UniqueHandle() = default;
+  explicit UniqueHandle(HANDLE hh) : h(hh) {}
+  ~UniqueHandle();
+
+  UniqueHandle(const UniqueHandle&) = delete;
+  UniqueHandle& operator=(const UniqueHandle&) = delete;
+
+  UniqueHandle(UniqueHandle&& o) noexcept;
+  UniqueHandle& operator=(UniqueHandle&& o) noexcept;
+
+  void reset(HANDLE nh = INVALID_HANDLE_VALUE);
+  HANDLE get() const;
+  HANDLE release();
+  explicit operator bool() const;
+};
+
+uint64_t file_size_bytes(HANDLE h);
+
+void write_all(HANDLE h, const void* data, size_t len);
+void read_all(HANDLE h, void* data, size_t len); // exact or throw
+void flush_handle(HANDLE h);
+
+void set_file_size(HANDLE h, uint64_t size);
+
+bool file_exists(const fs::path& p);
+
+// Minimal COM smart pointer (RAII)
+template <typename T>
+class ComPtr {
+public:
+  ComPtr() = default;
+  ComPtr(const ComPtr&) = delete;
+  ComPtr& operator=(const ComPtr&) = delete;
+  ~ComPtr() { reset(); }
+
+  T* get() const { return p_; }
+  T** put() { reset(); return &p_; }
+  T* operator->() const { return p_; }
+  explicit operator bool() const { return p_ != nullptr; }
+
+  void reset(T* p = nullptr) {
+    if (p_) { p_->Release(); }
+    p_ = p;
+  }
+  T* detach() {
+    T* out = p_;
+    p_ = nullptr;
+    return out;
+  }
+
+private:
+  T* p_ = nullptr;
+};

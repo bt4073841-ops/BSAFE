@@ -1,0 +1,200 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Local IPC Protocol</title>
+  <link rel="stylesheet" href="../style.css">
+</head>
+<body>
+  <header class="doc-header">
+    <a href="../README.html" class="doc-logo-wrap">
+      <span class="doc-logo-svg" aria-hidden="true"><svg viewBox="0 0 32 32" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M16 2L4 8v8c0 6.5 5.2 12.3 12 14 6.8-1.7 12-7.5 12-14V8L16 2z" fill="#1d2a40" stroke="#7db5ff" stroke-width="1.5"/><text x="16" y="20" text-anchor="middle" fill="#7db5ff" font-family="Segoe UI,Arial,sans-serif" font-size="12" font-weight="700">B</text></svg></span>
+      BSAFE
+    </a>
+    <span class="doc-title">Documentation</span>
+    <nav class="doc-nav"><a href="../README.html">Docs index</a></nav>
+  </header>
+  <div class="container">
+    <div class="card">
+      <div class="crumbs"><a href="../README.html">Docs index</a> / Protocol</div>
+      <h1>Local IPC Protocol (Service &lt;-&gt; Local GUI)</h1>
+      <p>For the full messaging picture (IPC, Agent–Manager, Agent–License server, and who is the authority for license state), see <a href="PROTOCOL_MESSAGING.html">Messaging Protocol</a>.</p>
+
+      <h2>Transport</h2>
+      <ul>
+        <li>Named pipe: <code>\\.\pipe\BSAFE.LocalControl</code></li>
+        <li>Byte-mode framing. Requests and responses are terminated by a double newline (<code>\n\n</code>).</li>
+        <li>Each client connection handles one request-response pair, then the pipe is disconnected.</li>
+      </ul>
+
+      <h2>Envelope format</h2>
+      <h3>Request</h3>
+      <pre>verb=&lt;verb_name&gt;
+key1=value1
+key2=value2
+
+</pre>
+      <p>The <code>verb</code> field is required. All other fields are verb-specific. An optional <code>requestId</code> field enables correlation tracking.</p>
+
+      <h3>Response</h3>
+      <pre>verb=response
+ok=1
+message=service running
+output=...
+exitCode=0
+errorCode=ok
+
+</pre>
+      <p>All responses include <code>ok</code> (1 or 0), <code>message</code>, <code>output</code>, <code>exitCode</code>, and <code>errorCode</code>. Additional verb-specific fields may be present.</p>
+
+      <h2>Trust gate</h2>
+      <p>High-risk verbs (anything other than <code>status</code>, <code>update_status</code>, and <code>update_plan</code>) require a trusted local client process. The service checks:</p>
+      <ol>
+        <li><strong>Process identity:</strong> resolves the client PID via <code>GetNamedPipeClientProcessId</code> and queries the process image path.</li>
+        <li><strong>Executable allowlist:</strong> the binary filename must be <code>bsafe_gui.exe</code>, <code>bsafe_gui_wpf.exe</code>, or <code>bsafe_service.exe</code> (case-insensitive).</li>
+        <li><strong>Install path:</strong> the binary must reside under a <code>Program Files</code> directory.</li>
+      </ol>
+      <p>Rejection returns <code>errorCode=error.auth.untrusted_client</code>.</p>
+
+      <h3>Trust mode configuration</h3>
+      <table>
+        <thead><tr><th>Mode</th><th>Behavior</th></tr></thead>
+        <tbody>
+          <tr><td><code>enforced</code> (default)</td><td>Rejects untrusted clients for high-risk verbs.</td></tr>
+          <tr><td><code>permissive</code></td><td>Logs warnings but allows untrusted clients. For development only.</td></tr>
+          <tr><td><code>off</code></td><td>No trust checks. Not recommended.</td></tr>
+        </tbody>
+      </table>
+      <p>Set via registry <code>HKLM\SOFTWARE\BSAFE\Config\LocalIpcTrustMode</code> or environment variable <code>BSAFE_LOCAL_IPC_TRUST_MODE</code>.</p>
+
+      <h2>Complete verb reference</h2>
+
+      <h3>Service status and monitoring</h3>
+      <table>
+        <thead><tr><th>Verb</th><th>Trust required</th><th>Fields</th><th>Description</th></tr></thead>
+        <tbody>
+          <tr><td><code>status</code></td><td>No</td><td>(none)</td><td>Returns service state, last operation output, and update status.</td></tr>
+          <tr><td><code>activity_status</code></td><td>Yes</td><td>(none)</td><td>Returns live progress of the currently running operation: phase, progress percent, bytes processed/total, speed (avg/window B/s), ETA, elapsed time, last error.</td></tr>
+          <tr><td><code>scheduler_status</code></td><td>Yes</td><td>(none)</td><td>Returns all known scheduled plans with next run time, last run result, exit code, and last error.</td></tr>
+          <tr><td><code>browse_repo</code></td><td>Yes</td><td><code>repo</code></td><td>Directory listing of a repo path (up to 500 entries). Returns [D]/[F] prefixed lines.</td></tr>
+          <tr><td><code>shutdown_service</code></td><td>Yes</td><td>(none)</td><td>Signals graceful service shutdown.</td></tr>
+        </tbody>
+      </table>
+
+      <h3>Generic CLI execution</h3>
+      <table>
+        <thead><tr><th>Verb</th><th>Trust required</th><th>Fields</th><th>Description</th></tr></thead>
+        <tbody>
+          <tr><td><code>run_cli</code></td><td>Yes</td><td><code>args</code>, optional <code>planName</code></td><td>Spawns <code>BSAFE.exe</code> with the given argument string. Subject to the command allowlist (see below). For long-running operations (backup, restore, verify, gc, repack), automatically appends <code>--machine</code> and streams progress to <code>activity_status</code> and the management server.</td></tr>
+        </tbody>
+      </table>
+
+      <h4><code>run_cli</code> command allowlist</h4>
+      <p>Only the following CLI commands are allowed through <code>run_cli</code>. Any other command returns <code>error.policy.blocked</code>.</p>
+<pre>backup, restore, list, status, diag,
+plan-add, plan-update, plan-delete, plan-list, plan-run,
+license-status, license-refresh, license-clear-cache, license-activate,
+get-details, store-bitlocker,
+set-server, unset-server, gc, repack, verify, get, browse,
+report-email-get, report-email-set, report-email-clear, report-email-test</pre>
+      <p>To add more commands, edit the <code>kAllow</code> set in <code>is_cli_allowed()</code> in <code>BSAFE_Service\src\service_main.cpp</code>.</p>
+
+      <h3>Licensing</h3>
+      <p>Licensing can be done from the Agent UI (Manage tab), Manager UI, or CLI without requiring the machine to be joined to a Manager. The Agent UI sends <code>server</code> (license server URL, e.g. https://www.bsafesoft.com) and <code>licenseKey</code>; <code>repo</code> is optional.</p>
+      <table>
+        <thead><tr><th>Verb</th><th>Trust required</th><th>Fields</th><th>Description</th></tr></thead>
+        <tbody>
+          <tr><td><code>license_activate</code></td><td>Yes</td><td><code>repo</code>, <code>server</code>, <code>licenseKey</code>, <code>dontVerify</code></td><td>Calls <code>BSAFE.exe license-activate</code>.</td></tr>
+          <tr><td><code>license_refresh</code></td><td>Yes</td><td><code>repo</code>, <code>server</code>, <code>dontVerify</code></td><td>Calls <code>BSAFE.exe license-refresh</code>.</td></tr>
+          <tr><td><code>license_status</code></td><td>Yes</td><td><code>repo</code></td><td>Calls <code>BSAFE.exe license-status</code>.</td></tr>
+          <tr><td><code>license_clear</code></td><td>Yes</td><td>(none)</td><td>Calls <code>BSAFE.exe license-clear-cache</code>.</td></tr>
+        </tbody>
+      </table>
+
+      <h3>Server configuration</h3>
+      <table>
+        <thead><tr><th>Verb</th><th>Trust required</th><th>Fields</th><th>Description</th></tr></thead>
+        <tbody>
+          <tr><td><code>set_server</code></td><td>Yes</td><td><code>url</code>, <code>apiKey</code>, <code>dontVerify</code></td><td>Calls <code>BSAFE.exe set-server</code>.</td></tr>
+        </tbody>
+      </table>
+
+      <h3>Destinations</h3>
+      <table>
+        <thead><tr><th>Verb</th><th>Trust required</th><th>Fields</th><th>Description</th></tr></thead>
+        <tbody>
+          <tr><td><code>add_destination</code></td><td>Yes</td><td><code>name</code>, <code>repo</code></td><td>Calls <code>BSAFE.exe add-destination</code>.</td></tr>
+          <tr><td><code>list_destinations</code></td><td>Yes</td><td>(none)</td><td>Calls <code>BSAFE.exe list-destinations</code>.</td></tr>
+        </tbody>
+      </table>
+
+      <h3>Backup plans</h3>
+      <table>
+        <thead><tr><th>Verb</th><th>Trust required</th><th>Fields</th><th>Description</th></tr></thead>
+        <tbody>
+          <tr><td><code>plan_add</code></td><td>Yes</td><td><code>repo</code>, <code>name</code>, <code>type</code>, <code>keepDays</code>, <code>volume</code>, <code>scheduleMode</code>, <code>scheduleTimeUtc</code></td><td>Calls <code>BSAFE.exe plan-add</code>. Also registers the repo for scheduler polling.</td></tr>
+          <tr><td><code>plan_update</code></td><td>Yes</td><td><code>repo</code>, <code>name</code>, and optional: <code>type</code>, <code>volume</code>, <code>keepDays</code>, <code>scheduleMode</code>, <code>scheduleTimeUtc</code></td><td>Calls <code>BSAFE.exe plan-update</code> with only the fields provided.</td></tr>
+          <tr><td><code>plan_delete</code></td><td>Yes</td><td><code>repo</code>, <code>name</code></td><td>Calls <code>BSAFE.exe plan-delete</code>.</td></tr>
+          <tr><td><code>plan_list</code></td><td>Yes</td><td><code>repo</code></td><td>Calls <code>BSAFE.exe plan-list</code>.</td></tr>
+          <tr><td><code>plan_run</code></td><td>Yes</td><td><code>repo</code>, <code>name</code></td><td>Calls <code>BSAFE.exe plan-run</code>.</td></tr>
+        </tbody>
+      </table>
+
+      <h3>Reports (email / SMTP)</h3>
+      <p>Report email config is stored machine-wide in <code>HKLM\SOFTWARE\BSAFE\Config</code>. When set, backup/restore/verify/gc/repack reports are also sent by email.</p>
+      <ul>
+        <li><strong>Local Agent GUI (Backup tab / Reports):</strong> Configure To, From, SMTP host/port/TLS/user/password; use <strong>Save</strong> to persist, then <strong>Test</strong> to send a test email. The status bar shows the service response (e.g. &quot;Report settings saved&quot;, &quot;test email sent&quot;, &quot;test email failed (check SMTP settings)&quot;).</li>
+        <li><strong>Manager GUI:</strong> In the machine panel, the &quot;Report email (notifications)&quot; section lets you Get config, Save (with form fields), Test, and Clear. Commands are queued for the agent; results appear in Command Queue. You can also use Send Remote Command with <code>report-email-get</code>, <code>report-email-set</code>, <code>report-email-clear</code>, or <code>report-email-test</code>.</li>
+      </ul>
+      <p>Always run <strong>Test</strong> after saving to validate delivery. Email is sent via <strong>curl</strong> (not PowerShell): a temp file holds the message (RFC 822 headers + body) and curl is invoked with <code>--url</code>, <code>--mail-from</code>, <code>--mail-rcpt</code>, <code>-T</code> (upload file), and <code>--user</code> when SMTP auth is configured. TLS: port 465 uses <code>smtps://</code>; port 587 uses <code>smtp://</code> with <code>--ssl-reqd</code> (STARTTLS). curl is built-in on Windows 10 1803+ and is standard on Linux.</p>
+      <table>
+        <thead><tr><th>Verb</th><th>Trust required</th><th>Fields</th><th>Description</th></tr></thead>
+        <tbody>
+          <tr><td><code>report_email_get</code></td><td>Yes</td><td>(none)</td><td>Returns current report email/SMTP settings (to, from, smtpHost, smtpPort, useTls, smtpUser). Password is not returned.</td></tr>
+          <tr><td><code>report_email_set</code></td><td>Yes</td><td><code>to</code>, <code>smtpHost</code> (required); optional: <code>from</code>, <code>smtpPort</code>, <code>useTls</code>, <code>smtpUser</code>, <code>smtpPassword</code></td><td>Saves report email and SMTP settings to registry. Validate with <code>report_email_test</code> after saving.</td></tr>
+          <tr><td><code>report_email_clear</code></td><td>Yes</td><td>(none)</td><td>Removes report email config from registry.</td></tr>
+          <tr><td><code>report_email_test</code></td><td>Yes</td><td>(none)</td><td>Sends a test email using current registry settings. Response message: &quot;test email sent&quot; or &quot;test email failed (check SMTP settings)&quot;. Use to validate before relying on report delivery.</td></tr>
+        </tbody>
+      </table>
+      <p>Equivalent CLI commands (for Manager-queued or scripted use): <code>report-email-get</code>, <code>report-email-set</code>, <code>report-email-clear</code>, <code>report-email-test</code>. These are allowlisted for <code>run_cli</code>.</p>
+
+      <h3>Update lifecycle</h3>
+      <table>
+        <thead><tr><th>Verb</th><th>Trust required</th><th>Fields</th><th>Description</th></tr></thead>
+        <tbody>
+          <tr><td><code>update_check</code></td><td>Yes</td><td><code>server</code>, <code>licenseKey</code>, <code>machineId</code>, <code>currentVersion</code>, <code>channel</code>, <code>managed</code></td><td>Posts to <code>/api/updates/check</code> on the management server. Saves pending update state if available.</td></tr>
+          <tr><td><code>update_apply</code></td><td>Yes</td><td><code>server</code>, <code>licenseKey</code>, <code>machineId</code></td><td>Downloads the pending MSI, verifies SHA-256, runs <code>msiexec /qn</code>, performs health check, reports result.</td></tr>
+          <tr><td><code>update_rollback</code></td><td>Yes</td><td>(none)</td><td>Reinstalls the previous MSI package (if available).</td></tr>
+          <tr><td><code>update_status</code></td><td>No</td><td>(none)</td><td>Returns update lifecycle state: pending version, last error, policy mode, schedule.</td></tr>
+          <tr><td><code>update_plan</code></td><td>No</td><td>(none)</td><td>Returns update policy: mode (standalone/managed), schedule, user-trigger allowed.</td></tr>
+        </tbody>
+      </table>
+
+      <h2>Error codes</h2>
+      <table>
+        <thead><tr><th>errorCode</th><th>Meaning</th></tr></thead>
+        <tbody>
+          <tr><td><code>ok</code></td><td>Success.</td></tr>
+          <tr><td><code>error.internal</code></td><td>Generic failure.</td></tr>
+          <tr><td><code>error.auth.untrusted_client</code></td><td>Caller process failed trust check.</td></tr>
+          <tr><td><code>error.policy.blocked</code></td><td><code>run_cli</code> command not in allowlist.</td></tr>
+          <tr><td><code>error.request.unknown_verb</code></td><td>Unrecognized verb.</td></tr>
+          <tr><td><code>error.request.invalid_payload</code></td><td>Could not parse the request.</td></tr>
+          <tr><td><code>error.request.exception</code></td><td>Unhandled exception during request processing.</td></tr>
+          <tr><td><code>error.update.*</code></td><td>Update lifecycle errors (check_failed, protocol_mismatch, download_failed, sha256_mismatch, install_failed, health_failed, no_pending, no_rollback_package, rollback_failed).</td></tr>
+          <tr><td><code>error.repo.not_found</code></td><td><code>browse_repo</code> path does not exist.</td></tr>
+        </tbody>
+      </table>
+
+      <h2>Related documentation</h2>
+      <ul>
+        <li><a href="ARCHITECTURE_BASELINE.html">Architecture</a> - component overview, how CLI/service/GUI connect</li>
+        <li><a href="SECURITY_PROFILE.html">Security profile</a> - trust modes and security gaps</li>
+        <li><a href="DATA_DICTIONARY.html">Data dictionary</a> - field names across IPC and HTTP</li>
+      </ul>
+    </div>
+  </div>
+  <footer class="doc-footer"><a href="https://www.bsafesoft.com">BSAFE Software</a> &nbsp;&ndash;&nbsp; &#169; 2026 bsafesoft.com. &nbsp;&ndash;&nbsp; All rights reserved.</footer>
+</body>
+</html>

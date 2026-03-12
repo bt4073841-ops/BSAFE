@@ -1,0 +1,132 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>BSAFE User Guide - Local App Licensing</title>
+  <link rel="stylesheet" href="../style.css">
+</head>
+<body>
+  <header class="doc-header">
+    <a href="../README.html" class="doc-logo-wrap">
+      <span class="doc-logo-svg" aria-hidden="true"><svg viewBox="0 0 32 32" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M16 2L4 8v8c0 6.5 5.2 12.3 12 14 6.8-1.7 12-7.5 12-14V8L16 2z" fill="#1d2a40" stroke="#7db5ff" stroke-width="1.5"/><text x="16" y="20" text-anchor="middle" fill="#7db5ff" font-family="Segoe UI,Arial,sans-serif" font-size="12" font-weight="700">B</text></svg></span>
+      BSAFE
+    </a>
+    <span class="doc-title">Documentation</span>
+    <nav class="doc-nav"><a href="index.html">Web docs</a> &nbsp; <a href="../README.html">Docs index</a></nav>
+  </header>
+  <div class="container">
+    <div class="card">
+      <div class="crumbs"><a href="../README.html">Docs index</a> / User guides</div>
+      <h1>BSAFE User Guide - Local App Licensing</h1>
+      <p class="lead">This page explains how users should configure, activate, refresh, and troubleshoot licensing from the Local app.</p>
+
+      <h2>At a glance</h2>
+      <ul>
+        <li>Set server first, then activate.</li>
+        <li>Use Status to confirm real state.</li>
+        <li>Use Refresh for stale data.</li>
+        <li>Use Clear Cache only for machine identity/reset scenarios.</li>
+      </ul>
+
+      <h2>When to use this page</h2>
+      <ul>
+        <li>First-time activation on a machine.</li>
+        <li>Refreshing an existing activation.</li>
+        <li>Checking whether the machine is licensed.</li>
+        <li>Clearing cache after machine identity changes or imaging events.</li>
+      </ul>
+
+      <h2>Licensing fields</h2>
+      <ul>
+        <li><strong>Server URL:</strong> licensing server endpoint (e.g. <code>https://api.example.com</code> or <code>https://example.com/license</code> if the portal uses a base path).</li>
+        <li><strong>API Key / License Key:</strong> key used by your deployment model.</li>
+        <li><strong>Do not verify cert:</strong> dev/test only, not recommended in production.</li>
+      </ul>
+
+      <h2>Core actions and what they do</h2>
+      <ul>
+        <li><strong>Set Server</strong> or <strong>Configure + Connect:</strong> saves connection settings and validates reachability.</li>
+        <li><strong>Activate:</strong> attempts machine activation using configured server/key.</li>
+        <li><strong>Refresh:</strong> renews local license state from server.</li>
+        <li><strong>Status</strong> or <strong>Check License:</strong> reads effective machine license status.</li>
+        <li><strong>Clear Cache:</strong> removes local machine license cache (use sparingly).</li>
+      </ul>
+
+      <h2>Safe operating order</h2>
+      <ol>
+        <li>Set Server</li>
+        <li>Activate</li>
+        <li>Status</li>
+        <li>Refresh (if needed)</li>
+      </ol>
+      <div class="section-card">
+        <strong>Recommended flow:</strong> Set Server -> Activate -> Status -> Refresh (if needed)
+      </div>
+
+      <h2>Recommended activation workflow</h2>
+      <ol>
+        <li>Fill Server URL and key.</li>
+        <li>Select <strong>Set Server</strong>.</li>
+        <li>Select <strong>Activate</strong>.</li>
+        <li>Select <strong>Status</strong> to confirm activation.</li>
+      </ol>
+      <p>Expected output includes a successful response and activated state details.</p>
+
+      <h2>When to use Refresh</h2>
+      <ul>
+        <li>After license plan changes on the portal/admin side.</li>
+        <li>After temporary connectivity issues.</li>
+        <li>Before raising a support ticket about stale status.</li>
+      </ul>
+
+      <h2>When to use Clear Cache</h2>
+      <ul>
+        <li>Machine was reimaged, cloned, or significantly renamed.</li>
+        <li>Support specifically asks you to clear local licensing state.</li>
+      </ul>
+      <p>After clearing cache, run <strong>Activate</strong> and then <strong>Status</strong> again.</p>
+      <div class="callout callout-important">
+        <div class="callout-title">Important</div>
+        <p>Only use Clear Cache for reprovisioning, cloning, rename, or support-directed recovery.</p>
+      </div>
+
+      <h2>Common errors and fixes</h2>
+      <ul>
+        <li><strong>Server URL is required:</strong> fill URL and retry.</li>
+        <li><strong>Connection/TLS error:</strong> verify URL and certificate chain; only use no-verify in dev/test.</li>
+        <li><strong>Seat limit reached:</strong> deactivate old machine in portal/admin, then retry activation.</li>
+        <li><strong>Unauthorized/invalid key:</strong> confirm correct key and account/tenant context.</li>
+      </ul>
+
+      <h2>What to collect for support</h2>
+      <ul>
+        <li>Time of failure.</li>
+        <li>Action used (Activate, Refresh, Status, Clear Cache).</li>
+        <li>Output tab logs (copy/paste).</li>
+        <li>Server URL used (mask secrets).</li>
+      </ul>
+
+      <h2>Security guidance</h2>
+      <ul>
+        <li>Treat keys as secrets.</li>
+        <li>Prefer valid TLS certificates.</li>
+        <li>Avoid leaving no-verify enabled outside test environments.</li>
+      </ul>
+      <div class="callout callout-dev">
+        <div class="callout-title">Dev/Test only</div>
+        <p>No-verify certificate mode should be temporary and limited to non-production setups.</p>
+      </div>
+
+      <h2>Next steps</h2>
+      <ul>
+        <li>Full getting started flow: <a href="USER_GETTING_STARTED.html"><code>USER_GETTING_STARTED.html</code></a></li>
+        <li>Plans guide: <a href="USER_LOCAL_APP_PLANS.html"><code>USER_LOCAL_APP_PLANS.html</code></a></li>
+        <li>Troubleshooting guide: <a href="USER_TROUBLESHOOTING_ACTIVATION_CONNECTION.html"><code>USER_TROUBLESHOOTING_ACTIVATION_CONNECTION.html</code></a></li>
+        <li>Portal docs: <a href="DOCUMENTATION_LICENSING_SERVER.html"><code>DOCUMENTATION_LICENSING_SERVER.html</code></a></li>
+      </ul>
+    </div>
+  </div>
+  <footer class="doc-footer"><a href="https://www.bsafesoft.com">BSAFE Software</a> &nbsp;&ndash;&nbsp; &#169; 2026 bsafesoft.com. &nbsp;&ndash;&nbsp; All rights reserved.</footer>
+</body>
+</html>

@@ -1,0 +1,25 @@
+name: Licensing PHP Tests
+
+on:
+  push:
+    paths:
+      - 'licensing-php/**'
+  pull_request:
+    paths:
+      - 'licensing-php/**'
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set up PHP
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.2'
+      - name: Run all unit tests
+        run: php licensing-php/tests/run_all.php
+        working-directory: .
+      - name: Schema and migrations test
+        run: php licensing-php/tests/schema_migrations_test.php
+        working-directory: .

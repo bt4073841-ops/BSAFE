@@ -1,0 +1,566 @@
+#include "bsafe_core.h"
+
+#include <windows.h>
+#include <winnetwk.h>
+
+#include "../../BSAFE/src/bsafe_common.h"
+#include "../../BSAFE/src/bsafe_license.h"
+#include "../../BSAFE/src/bsafe_recovery.h"
+#include "../../BSAFE/src/bsafe_report.h"
+#include "../../BSAFE/src/bsafe_repo.h"
+
+#include <filesystem>
+#include <sstream>
+
+namespace fs = std::filesystem;
+
+namespace {
+
+std::string narrow_utf8(const std::wstring& w) {
+  if (w.empty()) return {};
+  int n = WideCharToMultiByte(CP_UTF8, 0, w.data(), (int)w.size(), nullptr, 0, nullptr, nullptr);
+  std::string s(n, '\0');
+  WideCharToMultiByte(CP_UTF8, 0, w.data(), (int)w.size(), &s[0], n, nullptr, nullptr);
+  return s;
+}
+
+std::wstring quote_arg(const std::wstring& s) {
+  if (s.find_first_of(L" \t\"") == std::wstring::npos) return s;
+  std::wstring out = L"\"";
+  for (wchar_t ch : s) {
+    if (ch == L'"') out += L"\\\"";
+    else out += ch;
+  }
+  out += L"\"";
+  return out;
+}
+
+std::wstring build_cmdline(const std::wstring& exe, const std::vector<std::wstring>& args) {
+  std::wstring cmd = quote_arg(exe);
+  for (const auto& a : args) {
+    cmd += L" ";
+    cmd += quote_arg(a);
+  }
+  return cmd;
+}
+
+bool write_machine_server_config(const Report::ServerConfig& cfg, std::string& errOut) {
+  HKEY hRoot = nullptr;
+  LONG r = RegCreateKeyExW(HKEY_LOCAL_MACHINE, L"SOFTWARE\\BSAFE\\Config", 0, nullptr,
+                           REG_OPTION_NON_VOLATILE, KEY_READ | KEY_WRITE, nullptr, &hRoot, nullptr);
+  if (r != ERROR_SUCCESS || !hRoot) {
+    errOut = "Failed to open HKLM\\SOFTWARE\\BSAFE\\Config for write.";
+    return false;
+  }
+
+  auto close = [&]() { RegCloseKey(hRoot); };
+  const std::wstring wUrl = widen(cfg.url);
+  const std::wstring wKey = widen(cfg.apiKey);
+  const DWORD oneOrZero = cfg.skipCertVerify ? 1u : 0u;
+
+  bool ok = true;
+  ok = ok && (RegSetValueExW(hRoot, L"ManagerServerUrl", 0, REG_SZ,
+                             (const BYTE*)wUrl.c_str(), (DWORD)((wUrl.size() + 1) * sizeof(wchar_t))) == ERROR_SUCCESS);
+  ok = ok && (RegSetValueExW(hRoot, L"ManagerApiKey", 0, REG_SZ,
+                             (const BYTE*)wKey.c_str(), (DWORD)((wKey.size() + 1) * sizeof(wchar_t))) == ERROR_SUCCESS);
+  ok = ok && (RegSetValueExW(hRoot, L"ManagerSkipCertVerify", 0, REG_DWORD,
+                             (const BYTE*)&oneOrZero, sizeof(oneOrZero)) == ERROR_SUCCESS);
+  close();
+  if (!ok) errOut = "Failed to write one or more Manager* registry values.";
+  return ok;
+}
+
+}  // namespace
+
+namespace BsafeCore {
+
+std::wstring GetBsafeExePath() {
+  wchar_t modPath[MAX_PATH] = {};
+  if (!GetModuleFileNameW(nullptr, modPath, MAX_PATH)) return L"BSAFE.exe";
+  fs::path p(modPath);
+  // Service/GUI live beside BSAFE in the same install folder.
+  return (p.parent_path() / L"BSAFE.exe").wstring();
+}
+
+ExecResult RunBsafe(const std::vector<std::wstring>& args, uint32_t timeoutMs) {
+  ExecResult r;
+  std::wstring exe = GetBsafeExePath();
+  std::wstring cmdLine = build_cmdline(exe, args);
+  std::wstring cmdLineMutable = cmdLine;
+
+  SECURITY_ATTRIBUTES sa{};
+  sa.nLength = sizeof(sa);
+  sa.bInheritHandle = TRUE;
+
+  HANDLE outRead = nullptr, outWrite = nullptr;
+  HANDLE errRead = nullptr, errWrite = nullptr;
+  if (!CreatePipe(&outRead, &outWrite, &sa, 0)) {
+    r.error = "CreatePipe stdout failed";
+    return r;
+  }
+  if (!CreatePipe(&errRead, &errWrite, &sa, 0)) {
+    CloseHandle(outRead);
+    CloseHandle(outWrite);
+    r.error = "CreatePipe stderr failed";
+    return r;
+  }
+  SetHandleInformation(outRead, HANDLE_FLAG_INHERIT, 0);
+  SetHandleInformation(errRead, HANDLE_FLAG_INHERIT, 0);
+
+  STARTUPINFOW si{};
+  si.cb = sizeof(si);
+  si.dwFlags = STARTF_USESTDHANDLES;
+  si.hStdInput = GetStdHandle(STD_INPUT_HANDLE);
+  si.hStdOutput = outWrite;
+  si.hStdError = errWrite;
+
+  PROCESS_INFORMATION pi{};
+  BOOL ok = CreateProcessW(nullptr, &cmdLineMutable[0], nullptr, nullptr, TRUE, CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi);
+  CloseHandle(outWrite);
+  CloseHandle(errWrite);
+  if (!ok) {
+    r.error = "CreateProcessW failed: " + std::to_string((int)GetLastError());
+    CloseHandle(outRead);
+    CloseHandle(errRead);
+    return r;
+  }
+
+  DWORD waitRc = WaitForSingleObject(pi.hProcess, timeoutMs);
+  if (waitRc == WAIT_TIMEOUT) {
+    TerminateProcess(pi.hProcess, 124);
+    r.timedOut = true;
+  }
+
+  DWORD exitCode = 1;
+  GetExitCodeProcess(pi.hProcess, &exitCode);
+  r.exitCode = (int)exitCode;
+
+  char buf[4096];
+  DWORD n = 0;
+  while (ReadFile(outRead, buf, sizeof(buf), &n, nullptr) && n > 0) r.output.append(buf, buf + n);
+  while (ReadFile(errRead, buf, sizeof(buf), &n, nullptr) && n > 0) r.error.append(buf, buf + n);
+
+  CloseHandle(outRead);
+  CloseHandle(errRead);
+  CloseHandle(pi.hProcess);
+  CloseHandle(pi.hThread);
+  return r;
+}
+
+ExecResult RunBsafeStream(const std::vector<std::wstring>& args,
+                          const std::function<void(const std::string&)>& onStdoutLine,
+                          uint32_t timeoutMs,
+                          const std::function<bool()>& shouldCancel) {
+  ExecResult r;
+  std::wstring exe = GetBsafeExePath();
+  std::wstring cmdLine = build_cmdline(exe, args);
+  std::wstring cmdLineMutable = cmdLine;
+
+  SECURITY_ATTRIBUTES sa{};
+  sa.nLength = sizeof(sa);
+  sa.bInheritHandle = TRUE;
+
+  HANDLE outRead = nullptr, outWrite = nullptr;
+  HANDLE errRead = nullptr, errWrite = nullptr;
+  if (!CreatePipe(&outRead, &outWrite, &sa, 0)) {
+    r.error = "CreatePipe stdout failed";
+    return r;
+  }
+  if (!CreatePipe(&errRead, &errWrite, &sa, 0)) {
+    CloseHandle(outRead);
+    CloseHandle(outWrite);
+    r.error = "CreatePipe stderr failed";
+    return r;
+  }
+  SetHandleInformation(outRead, HANDLE_FLAG_INHERIT, 0);
+  SetHandleInformation(errRead, HANDLE_FLAG_INHERIT, 0);
+
+  STARTUPINFOW si{};
+  si.cb = sizeof(si);
+  si.dwFlags = STARTF_USESTDHANDLES;
+  si.hStdInput = GetStdHandle(STD_INPUT_HANDLE);
+  si.hStdOutput = outWrite;
+  si.hStdError = errWrite;
+
+  PROCESS_INFORMATION pi{};
+  BOOL ok = CreateProcessW(nullptr, &cmdLineMutable[0], nullptr, nullptr, TRUE, CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi);
+  CloseHandle(outWrite);
+  CloseHandle(errWrite);
+  if (!ok) {
+    r.error = "CreateProcessW failed: " + std::to_string((int)GetLastError());
+    CloseHandle(outRead);
+    CloseHandle(errRead);
+    return r;
+  }
+
+  auto pump_pipe = [&](HANDLE h, std::string& dst, bool callbacks) {
+    char buf[2048];
+    DWORD n = 0, avail = 0;
+    std::string lineBuf;
+    while (PeekNamedPipe(h, nullptr, 0, nullptr, &avail, nullptr) && avail > 0) {
+      if (!ReadFile(h, buf, sizeof(buf), &n, nullptr) || n == 0) break;
+      dst.append(buf, buf + n);
+      if (callbacks && onStdoutLine) {
+        lineBuf.append(buf, buf + n);
+        size_t p = 0;
+        for (;;) {
+          size_t eol = lineBuf.find('\n', p);
+          if (eol == std::string::npos) break;
+          std::string line = lineBuf.substr(p, eol - p);
+          if (!line.empty() && line.back() == '\r') line.pop_back();
+          onStdoutLine(line);
+          p = eol + 1;
+        }
+        if (p > 0) lineBuf.erase(0, p);
+      }
+    }
+    if (callbacks && onStdoutLine && !lineBuf.empty()) onStdoutLine(lineBuf);
+  };
+
+  const ULONGLONG start = GetTickCount64();
+  for (;;) {
+    pump_pipe(outRead, r.output, true);
+    pump_pipe(errRead, r.error, false);
+    DWORD wr = WaitForSingleObject(pi.hProcess, 100);
+    if (wr == WAIT_OBJECT_0) break;
+    if (shouldCancel && shouldCancel()) {
+      TerminateProcess(pi.hProcess, 130);
+      break;
+    }
+    if (timeoutMs > 0 && (GetTickCount64() - start) > timeoutMs) {
+      TerminateProcess(pi.hProcess, 124);
+      r.timedOut = true;
+      break;
+    }
+  }
+
+  pump_pipe(outRead, r.output, true);
+  pump_pipe(errRead, r.error, false);
+
+  DWORD exitCode = 1;
+  GetExitCodeProcess(pi.hProcess, &exitCode);
+  r.exitCode = (int)exitCode;
+
+  CloseHandle(outRead);
+  CloseHandle(errRead);
+  CloseHandle(pi.hProcess);
+  CloseHandle(pi.hThread);
+  return r;
+}
+
+ExecResult SetServer(const std::wstring& serverUrl, const std::wstring& apiKey, bool dontVerifyCert) {
+  ExecResult r;
+  Report::ServerConfig cfg;
+  cfg.url = narrow_utf8(serverUrl);
+  cfg.apiKey = narrow_utf8(apiKey);
+  cfg.skipCertVerify = dontVerifyCert;
+  if (cfg.url.empty() || cfg.apiKey.empty()) {
+    r.exitCode = 2;
+    r.error = "server-url and api-key are required.";
+    return r;
+  }
+
+  auto reg = Report::TestAndRegister(cfg, "", "default", "incremental");
+  if (!reg.ok) {
+    r.exitCode = 2;
+    r.error = "Server connection failed: " + reg.errorMsg;
+    return r;
+  }
+  std::string err;
+  if (!write_machine_server_config(cfg, err)) {
+    r.exitCode = 2;
+    r.error = err;
+    return r;
+  }
+  r.exitCode = 0;
+  r.output = "Dashboard server configured.\nURL: " + cfg.url + "\n";
+  return r;
+}
+
+ExecResult LicenseActivate(const std::wstring& repo, const std::wstring& serverUrl, const std::wstring& licenseKey, bool dontVerifyCert) {
+  ExecResult r;
+  fs::path repoRoot(repo);
+  std::string machineName = narrow(get_machine_name());
+  std::string machineId = machineName;
+  License::Policy p;
+  std::string err;
+  if (!License::ActivateAndCache(repoRoot, narrow_utf8(serverUrl), narrow_utf8(licenseKey), machineId, machineName,
+                                 dontVerifyCert, err, &p)) {
+    r.exitCode = 2;
+    r.error = err;
+    return r;
+  }
+  r.exitCode = 0;
+  r.output = "License activated.\nPlan: " + p.planName + " (" + p.planId + ")";
+  return r;
+}
+
+ExecResult LicenseRefresh(const std::wstring& repo, const std::wstring& serverUrl, bool dontVerifyCert) {
+  ExecResult r;
+  fs::path repoRoot(repo);
+  License::Policy p;
+  std::string err;
+  if (!License::RefreshAndCache(repoRoot, narrow_utf8(serverUrl), dontVerifyCert, err, &p)) {
+    r.exitCode = 2;
+    r.error = err;
+    return r;
+  }
+  r.exitCode = 0;
+  r.output = "License refreshed.\nPlan: " + p.planName + " (" + p.planId + ")";
+  return r;
+}
+
+ExecResult LicenseStatus(const std::wstring& repo) {
+  ExecResult r;
+  fs::path repoRoot(repo);
+  License::Policy p;
+  if (!License::ReadCachedPolicy(repoRoot, p)) {
+    p = License::Policy{};
+  }
+  std::ostringstream o;
+  o << "License status\n"
+    << "  Activated: " << (p.activated ? "yes" : "no") << "\n"
+    << "  Plan: " << p.planName << " (" << p.planId << ")\n"
+    << "  Server: " << p.serverUrl << "\n"
+    << "  Machine ID: " << p.machineId << "\n"
+    << "  Max repo bytes: " << p.maxRepoBytes << "\n"
+    << "  Features: remote=" << (p.canRemoteCommand ? "yes" : "no")
+    << " bare_metal=" << (p.canBareMetal ? "yes" : "no")
+    << " delta=" << (p.canDelta ? "yes" : "no")
+    << " encryption=" << (p.canEncryption ? "yes" : "no") << "\n";
+  if (!p.tokenExpiryUtc.empty()) o << "  Token expiry: " << p.tokenExpiryUtc << "\n";
+  r.exitCode = 0;
+  r.output = o.str();
+  return r;
+}
+
+LicensePolicySnapshot GetLicensePolicy(const std::wstring& repo) {
+  LicensePolicySnapshot s;
+  fs::path repoRoot(repo);
+  License::Policy p;
+  if (!License::ReadCachedPolicy(repoRoot, p)) {
+    p = License::Policy{};
+  }
+  s.activated = p.activated;
+  s.planId = p.planId;
+  s.planName = p.planName;
+  s.canRemoteCommand = p.canRemoteCommand;
+  s.canBareMetal = p.canBareMetal;
+  s.canDelta = p.canDelta;
+  s.canEncryption = p.canEncryption;
+  s.maxRepoBytes = p.maxRepoBytes;
+  s.renewalDate = p.tokenExpiryUtc;
+  return s;
+}
+
+ExecResult LicenseClearCache() {
+  ExecResult r;
+  std::string err;
+  if (!License::ClearCachedPolicy(err)) {
+    r.exitCode = 2;
+    r.error = err;
+    return r;
+  }
+  r.exitCode = 0;
+  r.output = "Machine license cache cleared.";
+  return r;
+}
+
+ExecResult AddDestination(const std::wstring& name, const std::wstring& repoPath) {
+  ExecResult r;
+  Recovery::EnsureRecoveryRegistryKeys();
+  if (name.empty() || repoPath.empty()) {
+    r.exitCode = 2;
+    r.error = "destination name and repo path are required.";
+    return r;
+  }
+  if (!Recovery::AddDestination(name, repoPath)) {
+    r.exitCode = 2;
+    r.error = "failed to add destination.";
+    return r;
+  }
+  r.exitCode = 0;
+  r.output = "Destination added.";
+  return r;
+}
+
+ExecResult ListDestinations() {
+  ExecResult r;
+  auto list = Recovery::ListDestinations();
+  std::ostringstream o;
+  for (const auto& d : list) {
+    o << narrow(d.name) << "\t" << narrow(d.path) << "\n";
+  }
+  r.exitCode = 0;
+  r.output = o.str();
+  return r;
+}
+
+bool DeleteDestination(const std::wstring& name) {
+  return Recovery::DeleteDestination(name);
+}
+
+bool SetDestinationCredentials(const std::wstring& name, const std::wstring& user, const std::wstring& password) {
+  return Recovery::SetDestinationCredentials(name, user, password);
+}
+
+bool GetDestinationCredentialsUser(const std::wstring& name, std::string& outUser) {
+  outUser.clear();
+  std::wstring path;
+  if (!Recovery::GetDestinationPath(name, path) || path.empty()) return false;
+  std::wstring shareRoot = UncShareRoot(path);
+  if (shareRoot.empty()) return false;
+  std::wstring user, pass;
+  if (!Recovery::GetCredentialsForShareRoot(shareRoot, user, pass)) return false;
+  outUser = narrow_utf8(user);
+  return true;
+}
+
+ExecResult PlanAdd(const std::wstring& repo, const std::wstring& name, const std::wstring& type, int keepDays, const std::wstring& volume,
+                   const std::wstring& scheduleMode, const std::wstring& scheduleTimeUtc, bool encrypt) {
+  ExecResult r;
+  fs::path repoRoot(repo);
+  if (repoRoot.empty() || name.empty()) {
+    r.exitCode = 2;
+    r.error = "repo and plan name are required.";
+    return r;
+  }
+  std::error_code ec;
+  fs::create_directories(repoRoot, ec);
+
+  Recovery::BackupPlan p;
+  p.name = narrow_utf8(name);
+  p.type = narrow_utf8(type.empty() ? L"incremental" : type);
+  p.repoPath = repoRoot.wstring();
+  p.keepDays = keepDays > 0 ? (uint32_t)keepDays : 90;
+  p.keepLatest = true;
+  p.enabled = true;
+  p.encrypt = encrypt;
+  if (volume.size() > 5 && volume.compare(0, 5, L"disk:") == 0) {
+    wchar_t* end = nullptr;
+    unsigned long idx = std::wcstoul(volume.c_str() + 5, &end, 10);
+    if (end != volume.c_str() + 5 && idx <= 255) {
+      p.hasDisk = true;
+      p.diskIndex = (uint32_t)idx;
+    } else {
+      p.volume = volume;
+    }
+  } else {
+    p.volume = volume;
+  }
+  p.scheduleMode = narrow_utf8(scheduleMode);
+  p.scheduleTimeUtc = narrow_utf8(scheduleTimeUtc);
+  if (p.scheduleMode.empty()) p.scheduleMode = "none";
+  if (!EnsureRepoConnected(repo)) {
+    r.exitCode = 2;
+    r.error = "Cannot reach the repo path. For a network share (UNC), set destination credentials first, then try again.";
+    return r;
+  }
+  if (!Recovery::UpsertPlanInRepo(repoRoot, p)) {
+    r.exitCode = 2;
+    std::string xml;
+    const bool canRead = Recovery::ReadRepoDatabaseXml(repoRoot, xml);
+    if (!canRead) {
+      if (IsRepoEncrypted(repoRoot)) {
+        r.error = "A repo already exists at this path and is encrypted. Enter the encryption password in the plan form and save again so the password can be stored in Credential Manager, or use a different folder.";
+      } else {
+        r.error = "A repo already exists at this path but the database file (bsafe.bst) cannot be read. Check network share access and permissions.";
+      }
+    } else {
+      r.error = "Cannot write the repo database (bsafe.bst). Check that the share allows write access and that the disk is not full.";
+    }
+    return r;
+  }
+  r.exitCode = 0;
+  r.output = "Plan added/updated.";
+  return r;
+}
+
+ExecResult PlanList(const std::wstring& repo) {
+  ExecResult r;
+  fs::path repoRoot(repo);
+  if (repoRoot.empty()) {
+    r.exitCode = 2;
+    r.error = "repo path is required.";
+    return r;
+  }
+  // Do not create the repo directory here; only list. Folder is created on first backup run or test read/write.
+  std::vector<Recovery::BackupPlan> plans;
+  if (!Recovery::ListPlansFromRepo(repoRoot, plans)) {
+    r.exitCode = 0;
+    r.output = "";
+    return r;
+  }
+  std::ostringstream o;
+  for (const auto& p : plans) {
+    o << p.name << "\ttype=" << p.type << "\trepo=" << narrow(p.repoPath)
+      << "\tschedule=" << (p.scheduleMode.empty() ? "none" : p.scheduleMode)
+      << "\ttime=" << p.scheduleTimeUtc
+      << "\tencrypt=" << (p.encrypt ? "yes" : "no")
+      << "\tkeepDays=" << p.keepDays;
+    if (p.hasDisk) o << "\tvolume=disk:" << p.diskIndex;
+    else if (!p.volume.empty()) o << "\tvolume=" << narrow(p.volume);
+    o << "\n";
+  }
+  r.exitCode = 0;
+  r.output = o.str();
+  return r;
+}
+
+bool EnsureRepoConnected(const std::wstring& repo) {
+  if (!IsUncPath(repo)) return true;
+  std::wstring shareRoot = UncShareRoot(repo);
+  if (shareRoot.empty()) return true;
+  std::wstring user, pass;
+  if (!Recovery::GetCredentialsForShareRoot(shareRoot, user, pass)) return false;
+  WNetCancelConnection2W(shareRoot.c_str(), 0, TRUE);
+  NETRESOURCEW nr = {};
+  nr.dwType = RESOURCETYPE_DISK;
+  nr.lpRemoteName = const_cast<LPWSTR>(shareRoot.c_str());
+  const wchar_t* pu = user.empty() ? nullptr : user.c_str();
+  const wchar_t* pp = pass.empty() ? nullptr : pass.c_str();
+  DWORD rc = WNetAddConnection2W(&nr, pp, pu, 0);
+  if (rc == NO_ERROR || rc == ERROR_ALREADY_ASSIGNED || rc == ERROR_DEVICE_ALREADY_REMEMBERED) return true;
+  return false;
+}
+
+std::string GetBackupPath() {
+  std::wstring out;
+  if (!Recovery::GetBackupPath(out)) return {};
+  return narrow_utf8(out);
+}
+
+bool SetBackupPath(const std::wstring& path) {
+  return Recovery::SetBackupPath(path);
+}
+
+bool SetBackupCredentials(const std::wstring& user, const std::wstring& password) {
+  std::wstring backupPath;
+  if (!Recovery::GetBackupPath(backupPath) || backupPath.empty()) return false;
+  if (!IsUncPath(backupPath)) return false;
+  std::wstring shareRoot = UncShareRoot(backupPath);
+  if (shareRoot.empty()) return false;
+  return Recovery::SetBackupCredentials(shareRoot, user, password);
+}
+
+bool GetBackupCredentialsUser(std::string& outUser) {
+  outUser.clear();
+  std::wstring user, pass;
+  if (!Recovery::GetBackupCredentials(user, pass)) return false;
+  outUser = narrow_utf8(user);
+  return true;
+}
+
+bool SetRepoEncryptPassword(const std::wstring& repoPath, const std::wstring& password) {
+  return Recovery::SetRepoEncryptPassword(repoPath, password);
+}
+
+bool HasRepoEncryptPassword(const std::wstring& repoPath) {
+  return Recovery::HasRepoEncryptPassword(repoPath);
+}
+
+bool DeleteRepoEncryptPassword(const std::wstring& repoPath) {
+  return Recovery::DeleteRepoEncryptPassword(repoPath);
+}
+
+}  // namespace BsafeCore

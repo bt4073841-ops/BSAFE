@@ -1,0 +1,150 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Cloud Backup Design (Future)</title>
+  <link rel="stylesheet" href="../style.css">
+</head>
+<body>
+  <header class="doc-header">
+    <a href="../README.html" class="doc-logo-wrap">
+      <span class="doc-logo-svg" aria-hidden="true"><svg viewBox="0 0 32 32" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M16 2L4 8v8c0 6.5 5.2 12.3 12 14 6.8-1.7 12-7.5 12-14V8L16 2z" fill="#1d2a40" stroke="#7db5ff" stroke-width="1.5"/><text x="16" y="20" text-anchor="middle" fill="#7db5ff" font-family="Segoe UI,Arial,sans-serif" font-size="12" font-weight="700">B</text></svg></span>
+      BSAFE
+    </a>
+    <span class="doc-title">Documentation</span>
+    <nav class="doc-nav"><a href="../README.html">Docs index</a></nav>
+  </header>
+  <div class="container">
+    <div class="card">
+      <div class="crumbs"><a href="../README.html">Docs index</a> / Design</div>
+      <h1>Cloud Backup Design (Future)</h1>
+      <p class="lead"><strong>Purpose:</strong> Business licensing feature to protect cloud-synced folders with deduplication and version history. We do not back up everything; only files that change. Primary approach: auto git on changes. BSAFE_Service monitors OneDrive, Dropbox, Google Drive, etc. when configured, and backs up each new version on save. Retention: configurable like other backups; default keep last 3 versions per file (since there can be many saves). Restore: browse and restore individual files, or export to ISO, IMG, VHDX, etc.</p>
+
+      <h2>1. Problem Statement</h2>
+      <p>Cloud sync (OneDrive, etc.) recycle bins and version history have limits:</p>
+      <ul>
+        <li>Overwriting a file can lose prior versions beyond the provider's retention.</li>
+        <li>Deleted files are only recoverable for a limited time.</li>
+        <li>Business users need stronger protection for critical data in cloud-synced folders.</li>
+      </ul>
+      <p>BSAFE could offer a backup layer that preserves all versions and changes, deduplicated and stored in a BSAFE repository. Only changed files are backed up, not the full tree each run.</p>
+
+      <h2>2. Design Summary</h2>
+      <table>
+        <thead><tr><th>Aspect</th><th>Decision</th></tr></thead>
+        <tbody>
+          <tr><td><strong>Feature name</strong></td><td>Cloud backup</td></tr>
+          <tr><td><strong>Source</strong></td><td>OneDrive, Dropbox, Google Drive, etc. (sync folders on disk). Service monitors when configured.</td></tr>
+          <tr><td><strong>What we back up</strong></td><td>Only changed files; no full-tree backup each run</td></tr>
+          <tr><td><strong>Primary mode</strong></td><td>Auto git on changes: service monitors folder, backs up each new version on save</td></tr>
+          <tr><td><strong>Retention</strong></td><td>Configurable like other backups; default keep last 3 versions per file</td></tr>
+          <tr><td><strong>Restore</strong></td><td>Browse and restore individual files; or export to ISO, IMG, VHDX, etc.</td></tr>
+          <tr><td><strong>Storage</strong></td><td>BSAFE repo (local or network); deduplicated blocks</td></tr>
+          <tr><td><strong>Licensing</strong></td><td>Business/enterprise add-on or plan feature</td></tr>
+        </tbody>
+      </table>
+
+      <h2>3. High-Level Flow</h2>
+      <h3>Mode A: Scheduled incremental (pull from cloud)</h3>
+      <ol>
+        <li>User configures cloud backup: selects OneDrive folder(s), authenticates with Microsoft.</li>
+        <li>Agent uses Microsoft Graph delta API to enumerate changes.</li>
+        <li>For new/changed files only: download content via Graph, chunk, deduplicate, write to BSAFE repo.</li>
+        <li>Each run: delta sync, incremental backup of changes only.</li>
+      </ol>
+
+      <h3>Mode B: Auto git on changes (primary)</h3>
+      <ol>
+        <li>User configures which cloud sync folders to monitor: OneDrive, Dropbox, Google Drive, etc.</li>
+        <li>BSAFE_Service monitors those folders when configured (ReadDirectoryChangesW, USN journal).</li>
+        <li>When a file changes: back up the new version. Over time, version history builds (v1, v2, v3, ...).</li>
+        <li>Retention: keep last N versions per file (default 3). Configurable like other BSAFE backups.</li>
+        <li>Restore: browse by file and version; restore one file or a few. Or export full snapshot to ISO, IMG, VHDX.</li>
+      </ol>
+
+      <h2>4. Technical Components</h2>
+      <h3>4.1 Mode A: Cloud API (e.g. Microsoft Graph)</h3>
+      <ul>
+        <li><strong>Auth:</strong> Azure AD app registration, OAuth 2.0. <code>Files.Read</code>, <code>Files.Read.All</code>. Token refresh stored securely.</li>
+        <li><strong>Delta query:</strong> <code>/me/drive/root/delta</code> or <code>/drives/{drive-id}/root/delta</code> for incremental sync.</li>
+        <li><strong>File download:</strong> <code>/me/drive/items/{id}/content</code> for changed files only.</li>
+        <li><strong>Metadata:</strong> Item ID, path, size, lastModifiedDateTime, content hash (if available).</li>
+      </ul>
+
+      <h3>4.2 Mode B: Auto git on changes (folder monitoring)</h3>
+      <ul>
+        <li><strong>Change detection:</strong> ReadDirectoryChangesW or USN journal. No kernel driver.</li>
+        <li><strong>On change:</strong> Back up the new version. Build version history over time (v1, v2, v3, ...).</li>
+        <li><strong>Scope:</strong> Only changed files; no full scan.</li>
+      </ul>
+
+      <h3>4.3 Service integration</h3>
+      <ul>
+        <li><strong>BSAFE_Service</strong> monitors cloud sync folders when cloud backup is configured.</li>
+        <li><strong>Providers:</strong> OneDrive, Dropbox, Google Drive, etc. User enables each in config.</li>
+        <li><strong>Default paths (Windows):</strong> OneDrive: <code>%USERPROFILE%\OneDrive</code> (personal), <code>%USERPROFILE%\OneDrive - &lt;Tenant&gt;</code> (business); Dropbox: <code>%USERPROFILE%\Dropbox</code>; Google Drive: <code>%USERPROFILE%\Google Drive</code> or <code>%USERPROFILE%\My Drive</code></li>
+        <li>Service starts monitoring on startup; adds/removes watchers when config changes.</li>
+        <li><strong>Implementation note:</strong> Add cloud monitor as a background component in <code>BSAFE_Service/src/service_main.cpp</code>, similar to the scheduler thread. Config stored in registry or config file; see ARCHITECTURE_BASELINE for service structure.</li>
+      </ul>
+
+      <h3>4.4 Retention</h3>
+      <p>Configurable like other BSAFE backups (see RETENTION_AND_GC). Default: keep last 3 versions per file (many saves per day; 3 is small and effective). GC prunes older versions beyond retention.</p>
+
+      <h3>4.5 Restore</h3>
+      <ul>
+        <li><strong>Browse:</strong> List files and versions; select one or a few to restore. Not whole-snapshot-only.</li>
+        <li><strong>Restore:</strong> Extract selected file(s) to a target path.</li>
+        <li><strong>Export:</strong> Export full snapshot to ISO, IMG, VHDX, etc. for bare-metal or VM use.</li>
+      </ul>
+
+      <h3>4.6 BSAFE Repo Integration</h3>
+      <p>Reuse existing repo layout: chunks, index, snapshots. New source type: <code>cloud</code> or <code>cloud-monitored</code> (vs. <code>filesystem</code>). Path mapping: logical path in repo. Deduplication: same chunking and content-addressed storage as file backup.</p>
+
+      <h3>4.7 Scheduling</h3>
+      <ul>
+        <li><strong>Mode A:</strong> Runs on schedule (e.g. daily) or on-demand; delta sync each run.</li>
+        <li><strong>Mode B:</strong> Service monitors continuously; backup on change.</li>
+      </ul>
+
+      <h2>5. Licensing and Plans</h2>
+      <p><strong>Target:</strong> Business, Small Business, Enterprise plans. <strong>Add-on:</strong> Optional "cloud backup" capability per license or plan. <strong>Policy flag:</strong> e.g. <code>canCloudBackup: true</code> in plan policy.</p>
+
+      <h2>6. Out of Scope (Initial)</h2>
+      <ul>
+        <li>SharePoint document libraries (future extension).</li>
+        <li>OneDrive/cloud as a backup <em>destination</em> (cloud tier).</li>
+      </ul>
+
+      <h2>7. Work Items (To Be Done Later)</h2>
+      <p><strong>Mode A (scheduled pull from cloud):</strong></p>
+      <ol>
+        <li>Azure AD app setup and OAuth flow in BSAFE.</li>
+        <li>Graph client library integration (REST or SDK).</li>
+        <li>New <code>backup --source cloud://onedrive</code> or <code>cloud-backup</code> command.</li>
+        <li>Repo schema extension for cloud source type.</li>
+      </ol>
+      <p><strong>Mode B (auto git on changes):</strong></p>
+      <ol start="5">
+        <li>File system change monitoring (ReadDirectoryChangesW or USN journal).</li>
+        <li>BSAFE_Service integration: monitor OneDrive, Dropbox, Google Drive folders when configured; default paths; add/remove watchers on config change.</li>
+        <li>Retention: per-file version limit (default 3); GC integration.</li>
+      </ol>
+      <p><strong>Restore:</strong></p>
+      <ol start="8">
+        <li>Browse UI: list files and versions; restore one or a few.</li>
+        <li>Export: full snapshot to ISO, IMG, VHDX.</li>
+      </ol>
+      <p><strong>Common:</strong></p>
+      <ol start="10">
+        <li>Plan policy and licensing server updates for <code>canCloudBackup</code>.</li>
+        <li>Manager UI for configuring cloud backup plans.</li>
+        <li>Documentation and user guide.</li>
+      </ol>
+
+      <p class="text-muted">Design outlined for future implementation. No implementation started.</p>
+    </div>
+  </div>
+  <footer class="doc-footer"><a href="https://www.bsafesoft.com">BSAFE Software</a> &nbsp;&ndash;&nbsp; &#169; 2026 bsafesoft.com. &nbsp;&ndash;&nbsp; All rights reserved.</footer>
+</body>
+</html>

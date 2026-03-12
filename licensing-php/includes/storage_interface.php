@@ -1,0 +1,124 @@
+<?php
+/**
+ * BSAFE Licensing storage abstraction.
+ * Implement this interface for JSON files, SQLite, MySQL, PostgreSQL, MongoDB, etc.
+ * API and admin code depend only on this interface; swap backends via config.
+ */
+declare(strict_types=1);
+
+interface LicensingStorageInterface {
+    // Auth / users
+    public function findUserByEmail(string $email): ?array;
+    public function findUserById(string $userId): ?array;
+    public function getAccountOverview(string $userId): ?array;
+    public function getUserMfaEnabled(string $userId): bool;
+    public function setUserMfaEnabled(string $userId, bool $enabled, string $now): void;
+    /** True if user must set a new password on next login (e.g. created with temp password). */
+    public function getUserMustChangePassword(string $userId): bool;
+    public function setUserMustChangePassword(string $userId, bool $must, string $now): void;
+    public function upsertUserProfile(string $userId, string $fullName, string $companyName, string $now): void;
+    public function setUserProfilePreferences(string $userId, string $timezone, string $dateLocale, string $now): void;
+    public function createUser(string $id, string $email, string $passwordHash, string $now, string $fullName = '', string $companyName = ''): void;
+    public function updateUserPassword(string $userId, string $passwordHash): void;
+    public function setUserAccountStatus(string $userId, string $status): void;
+    /** Get user type: 'user' | 'reseller' | 'nonprofit'. Admin is separate (admin_users). */
+    public function getUserType(string $userId): string;
+    /** Set user type. */
+    public function setUserType(string $userId, string $userType): void;
+
+    // Licenses
+    public function getLicenseByKey(string $key): ?array;
+    public function getLicenseById(string $id): ?array;
+    public function getLicenseIdByKey(string $key): ?string;
+    public function getLicenseOwner(string $licenseId): ?string;
+    public function insertLicense(string $id, string $licenseKey, string $userId, string $planId, int $seats, string $now, string $expiresAt = ''): void;
+    /** Update seat limit for an existing license. */
+    public function updateLicenseSeats(string $licenseId, int $seats): void;
+    /** Update plan and/or expiry. If license is perpetual (expires_at empty), newExpiresAt must be empty (cannot downgrade to subscription). */
+    public function updateLicensePlanAndExpiry(string $licenseId, string $planId, string $expiresAt, string $now): void;
+    /** Delete a license and its activations, machine_inventory, renewal_reminders, and payment references. Cannot be undone. */
+    public function deleteLicense(string $licenseId): void;
+    /** Count active machines for a license (for validation when reducing seats). */
+    public function countActivationsForLicense(string $licenseId): int;
+    /** Check if a renewal reminder was already sent for this license and type (7d, 3d, 1d, expired). */
+    public function hasRenewalReminderSent(string $licenseId, string $reminderType): bool;
+    /** Record that a renewal reminder was sent. */
+    public function recordRenewalReminderSent(string $licenseId, string $reminderType, string $now): void;
+    /** One trial per email forever (even if account deleted). */
+    public function hasTrialUsed(string $email): bool;
+    public function recordTrialUsed(string $email, string $now): void;
+    /** Check if a payment was already recorded for this provider + id (idempotent checkout). */
+    public function hasPaymentByProviderId(string $provider, string $providerPaymentId): bool;
+    /** Create license and payment record if this payment id not already seen. Returns ['created' => bool, 'licenseKey' => ?string]. Params may include metadata (array) for country, region, etc. */
+    public function createLicenseAndPaymentIfNew(array $params): array;
+
+    /** List payments with optional date range. $opts: fromDate, toDate (ISO strings). */
+    public function listPayments(array $opts = []): array;
+
+    // Activations / machines
+    public function hasActivation(string $licenseId, string $machineId): bool;
+    public function getActivation(string $licenseId, string $machineId): ?array;
+    public function touchActivationWithSeatLimit(string $licenseId, string $machineId, string $machineName, int $seatLimit, string $now): array;
+    public function touchActivation(string $licenseId, string $machineId, string $machineName, string $now): void;
+    public function deleteActivation(string $licenseId, string $machineId): void;
+    public function upsertMachineInventory(string $id, string $userId, string $licenseId, string $machineId, string $machineName, string $now): void;
+
+    // Signup flow
+    public function insertSignupPending(string $ticket, string $email, string $pwHash, string $fullName, int $expiresEpoch, string $now, string $agreementVersion): void;
+    public function insertEmailChallenge(string $id, string $ticket, string $purpose, string $email, string $userId, string $codeHash, int $expiresEpoch, string $now): void;
+    public function getEmailChallenge(string $ticket, string $purpose): ?array;
+    public function getSignupPending(string $ticket): ?array;
+    public function createUserFromSignup(string $uid, array $pending, string $now): void;
+
+    // Site / releases / updates
+    public function getSiteSetting(string $key): ?string;
+    public function upsertSiteSetting(string $key, string $value, string $now): void;
+    public function getPublishedRelease(string $channel = 'stable', string $productType = 'agent'): ?array;
+    public function addUpdateEvent(array $evt): void;
+    public function upsertRelease(string $id, string $version, string $channel, string $downloadUrl, string $sha256, string $notes, string $now, bool $published, string $productType = 'agent'): void;
+    /** Unpublish all releases for the given channel and product type (call before publishing a new one). */
+    public function unpublishReleases(string $channel, string $productType = 'agent'): void;
+    /** Set a release's published state (true = publish, false = hide). When publishing, unpublishes others for same channel+productType. */
+    public function setReleasePublished(string $version, string $channel, string $productType, bool $published): void;
+    public function listReleases(): array;
+    /** List all releases (including unpublished) for admin. */
+    public function listAllReleases(): array;
+    /** Delete a release by version, channel, and product type. */
+    public function deleteRelease(string $version, string $channel, string $productType = 'agent'): void;
+
+    // Admin
+    public function listUsers(): array;
+    public function listLicenses(): array;
+    public function listActivations(): array;
+    public function listAdminUserIds(): array;
+    public function grantAdmin(string $userId, string $now): void;
+    public function revokeAdmin(string $userId): void;
+    public function isAdmin(string $userId): bool;
+    public function deleteUserCascade(string $userId): void;
+
+    // Activity / analytics
+    public function addActivityLog(string $eventType, string $ip, string $path, string $detail, string $now): void;
+    public function upsertActivitySummary(string $period, array $delta): void;
+    public function getActivitySummary(int $hoursBack = 24): array;
+    public function getActivitySummaryByPeriod(int $hoursBack = 24): array;
+    public function listActivityLog(array $opts = []): array;
+    public function deleteActivityLogById($id): bool;
+    public function resetActivitySummary(int $hoursBack = 24): int;
+    /** Delete all activity log entries. Returns count deleted. */
+    public function clearAllActivityLog(): int;
+
+    /** Add audit event for admin/reseller actions. */
+    public function addAuditEvent(string $eventType, string $detail, string $now): void;
+
+    /** List audit events with optional event type prefix (e.g. auth.). Returns [{ id, createdAt, eventType, detail }, ...]. */
+    public function listAuditEvents(string $eventTypePrefix = '', int $limit = 200): array;
+
+    // Alerts
+    public function createAlert(string $id, ?string $userId, string $scope, string $type, string $severity, string $title, string $message, string $detailJson, string $now, ?string $expiresAt): void;
+    public function listAlertsForUser(string $userId, bool $isAdmin, int $limit = 50, int $offset = 0): array;
+    public function countUnreadAlerts(string $userId, bool $isAdmin): int;
+    public function markAlertRead(string $alertId, string $userId, bool $isAdmin): bool;
+    /** Mark all alerts for this user as read. Returns count marked. */
+    public function markAllAlertsRead(string $userId, bool $isAdmin): int;
+    public function hasRecentRenewalAlert(string $userId, string $licenseId, int $hours = 24): bool;
+}

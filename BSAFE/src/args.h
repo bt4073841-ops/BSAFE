@@ -1,0 +1,174 @@
+#pragma once
+#include "bsafe_common.h"
+#include <string>
+#include <vector>
+
+struct Args {
+  std::string cmd;
+  std::string subcmd; // used by commands that take a positional subcommand (e.g. "diag vss")
+
+  std::wstring repo;
+  std::string destination;  // pick named destination for backup/restore (--destination)
+  std::string destinationName;  // name when adding/deleting destination (--name)
+
+  // disk backup
+  bool hasDisk = false;
+  uint32_t diskIndex = 0;
+  bool rawDiskBackup = false;  // --raw: do not use VSS; read all volumes/partitions raw from disk (for damaged or spare disks)
+
+  // backup
+  bool noCompress = false;  // default: use compression
+  bool resumeBackup = false; // resume newest incomplete attempt for this volume/disk
+  bool rescueBackup = false; // continue on read errors by zero-filling unreadable blocks
+  bool fullBackup = false;   // --full: do not use previous manifest for incremental (write all chunks again)
+  bool encrypt = false;      // store chunk payloads encrypted at rest (AES-256-GCM)
+  std::string passwordSource; // --password env:VAR | file:path | stdin (required when using --encrypt or opening encrypted repo)
+  bool deltaBackup = false;   // --delta: write delta-chain manifests (small incrementals; restore replays chain or synthetic full)
+  bool usnBackup = false;     // --usn: use NTFS USN journal to limit reads/hashes to changed files (requires NTFS)
+  uint32_t syntheticFullEvery = 0; // --synthetic-full-every N: after N delta runs, write a synthetic full manifest
+  std::wstring volume; // "C:"
+  std::vector<std::wstring> includePaths;  // backup: additional paths (e.g. OneDrive, Dropbox); resolved to volumes
+  bool includeCloudFolders = false;        // backup: add standard cloud-sync folders (OneDrive, Dropbox, etc.)
+  uint32_t chunkKiB = 4096;
+  uint32_t packMiB  = 4096;
+
+  // restore/verify
+  bool checkSeal = false;
+  bool verifyQuick = false; // verify --quick: metadata-only (no chunk payload hashing)
+  bool verifyPackHash = false; // verify --pack-hash: hash pack payloads and compare trailer SHA-256
+  bool verifyPackHashAll = false; // verify --pack-hash-all: hash all packs in repo
+ // verify stream hash seal
+  bool useLatest = false;
+  std::wstring manifestPath;
+
+  // restore
+  std::wstring outPath;
+  // get (file extraction)
+  std::wstring filePath; // path inside NTFS volume, e.g. \Windows\System32\drivers\etc\hosts
+
+  // mount
+  std::string driveLetter; // --drive Z (single letter); empty = auto-pick Z..D
+  std::wstring mountPath;  // --mount-path C:\bsafe_mount (explicit mount directory; empty = auto temp)
+  bool browseInteractive = false; // --browse: use interactive command shell instead of ProjFS drive mount
+
+  // restore options
+  std::string format = "raw"; // raw|vhd|vhdx
+  std::wstring diskManifestPath; // .bdm for disk restore
+  bool bootableFromC = false;  // create GPT+ESP+MSR+Windows from single C: manifest using boot images
+  uint64_t outSizeBytes = 0;   // if set, restore to this size (smaller = must fit data; larger = use full disk)
+  uint64_t extraFreeBytes = 0; // restore --extra-free: add extra free space to target volume/partition
+  bool bestEffort = false;     // restore --best-effort: zero-fill missing chunks instead of failing
+  uint32_t restoreWorkers = 0; // restore --restore-workers: 0=auto (use hardware concurrency)
+  bool restorePackOrder = false; // restore --restore-pack-order: group tasks by pack to reduce seeks
+  bool restoreWrapVolumeDisk = false; // restore --wrap-volume-disk: write GPT + single partition so Windows can mount
+
+  // list
+  std::wstring filterVolume; // e.g. C:
+  bool listDisks = false;
+
+  // restore selection
+  std::string at; // timestamp prefix to choose manifest
+
+  // gc / retention
+  uint32_t keepDays = 90;
+  bool keepLatest = true;
+  bool keepDaysExplicit = false;  // true if user passed --keep-days (gc/repack then do not use config)
+  bool gcAfter = false;           // backup: run gc after success using config retention
+  bool noDetails = false;         // backup: do not save machine details to bsafe.bst (default: save)
+  bool noTransientBackup = false; // backup: exclude built-in transient OS files/paths
+  std::vector<int> excludeIds;    // backup: numeric exclusion rule ids (repeatable or comma-separated)
+  std::vector<std::string> excludePathSpecs; // backup: user path excludes via --exclude "C:\path\*" or "\path\"
+
+  // network share connect (optional)
+  std::wstring connectPath; // \\server\share
+  std::wstring connectUser;
+  std::wstring connectPass;
+
+  // Skip all registry access (e.g. when running in Windows PE or first-time backup where registry is not available)
+  bool noReg = false;
+
+  // Line-based telemetry output for GUI/service (no JSON): PROTO, PROGRESS, RESULT, KEY lines
+  bool telemetryOutput = false;
+
+  // Coexistence policy with snapshot/redirect software: strict|warn|force
+  // strict: refuse unsafe environments (snapshot boot, redirected target, virtualized NTDS paths)
+  // warn:   log warnings but continue
+  // force:  ignore preflight safety failures and proceed
+  std::string coexist = "strict";
+
+  // VSS async operation timeout (seconds). Prevents indefinite hangs in GatherWriterMetadata/DoSnapshotSet.
+  // 0 = no timeout (not recommended).
+  uint32_t vssTimeoutSec = 900;
+
+  // VSS provider selection for AddToSnapshotSet.
+  // auto: let VSS choose (default)
+  // microsoft: Microsoft Software Shadow Copy provider
+  // storagecraft: StorageCraft provider (if installed)
+  // or a GUID string like "{b5946137-7b9f-4925-af80-51abd60b20d5}"
+  //
+  // NOTE: In mixed environments, letting VSS pick can route snapshots through third-party providers.
+  // Default to preferring the Microsoft provider for stability.
+  std::string vssProvider = "prefer-microsoft";
+
+  // Skip writer metadata and PrepareForBackup. This can work around writer enumeration hangs,
+  // but it produces crash-consistent snapshots and is NOT safe for AD/SQL unless you explicitly force.
+  bool vssNoWriters = false;
+
+  // Auto fallback: if GatherWriterMetadata times out, retry snapshot creation in no-writers mode
+  // using the Microsoft provider. This improves "just works" behavior on systems with broken
+  // VSS writer enumeration. BSAFE will refuse this fallback when AD/SQL are detected unless
+  // you explicitly use --coexist force.
+  bool vssAutoFallbackNoWriters = true;
+
+  // status
+  bool cleanupStale = false; // status --cleanup-stale
+  bool planCleanup = false;  // status --plan-cleanup
+
+  // cleanup
+  bool dryRun = false; // cleanup --dry-run
+
+  // report
+  uint32_t reportCount = 0; // report --count N
+
+  // set-server (configure agent to push reports to BSAFE_Manager)
+  std::string serverApiKey;       // set-server --api-key
+  std::string serverUrl;          // set-server --server-url
+  bool dontVerifyCert = false;    // optional HTTPS bypass for dev/testing: --dont-verify-cert
+
+  // report-email-set (email/SMTP for report notifications)
+  std::string reportEmailTo;
+  std::string reportEmailFrom;
+  std::string reportSmtpHost;
+  std::string reportSmtpPort;
+  std::string reportSmtpUser;
+  std::string reportSmtpPassword;
+  bool reportSmtpUseTls = true;
+
+  // licensing
+  std::string licenseServerUrl;    // license-activate --license-server
+  std::string licenseKey;          // license-activate --license-key
+  std::string licenseMachineId;    // optional override: --machine-id
+  bool recoveryMode = false;       // --recovery-mode: enforce recovery command allowlist
+  std::string peBackupTokenSource; // --pe-backup-token <jwt|file:path|env:VAR>
+  std::string emergencyTokenSource; // --emergency-token <file:path|env:VAR> or auto-discover repo/bsafe-emergency.token
+
+  // plan support (multi-plan + high rescue)
+  std::string planName;           // --plan <name> or plan-* --name <name>
+  std::string planType;           // --plan-type incremental|bare_metal
+  std::string scheduleMode;       // --schedule-mode none|daily|weekly
+  std::string scheduleTimeUtc;    // --schedule-time HH:MM or day@HH:MM (UTC)
+
+  // Pause/resume (used when backup is launched by service with --pause-token <guid>)
+  std::string pauseToken;
+
+  // Different Hardware Restore (DHR): inject boot-critical storage drivers into the restored volume
+  bool dhr = false;
+  std::vector<std::wstring> driverPaths; // --driver-path folders (searched recursively); repeatable
+  bool dhrForceUnsigned = false;
+
+  bool help = false;
+};
+
+Args ParseArgs(int argc, char** argv);
+void PrintHelp();
+void PrintCommandHelp(const std::string& cmd);

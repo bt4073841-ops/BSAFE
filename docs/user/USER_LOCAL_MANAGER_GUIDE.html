@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>BSAFE User Guide - Local Manager</title>
+  <link rel="stylesheet" href="../style.css">
+</head>
+<body>
+  <header class="doc-header">
+    <a href="../README.html" class="doc-logo-wrap">
+      <span class="doc-logo-svg" aria-hidden="true"><svg viewBox="0 0 32 32" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M16 2L4 8v8c0 6.5 5.2 12.3 12 14 6.8-1.7 12-7.5 12-14V8L16 2z" fill="#1d2a40" stroke="#7db5ff" stroke-width="1.5"/><text x="16" y="20" text-anchor="middle" fill="#7db5ff" font-family="Segoe UI,Arial,sans-serif" font-size="12" font-weight="700">B</text></svg></span>
+      BSAFE
+    </a>
+    <span class="doc-title">Documentation</span>
+    <nav class="doc-nav"><a href="index.html">Web docs</a> &nbsp; <a href="../README.html">Docs index</a></nav>
+  </header>
+  <div class="container">
+    <div class="card">
+      <div class="crumbs"><a href="../README.html">Docs index</a> / User guides</div>
+      <h1>BSAFE User Guide - Local Manager</h1>
+      <p class="lead">This page explains how to use the BSAFE Manager dashboard to monitor clients and run safe remote actions.</p>
+
+      <h2>At a glance</h2>
+      <ul>
+        <li>Sign in to dashboard.</li>
+        <li>Confirm clients are registered and healthy.</li>
+        <li>Run targeted remote actions only when needed.</li>
+        <li>Validate outcomes in activity and status views.</li>
+      </ul>
+
+      <h2>What the Manager is for</h2>
+      <ul>
+        <li>View registered client machines and their status.</li>
+        <li>See recent operations and failures in one place.</li>
+        <li>Queue remote operations for specific machines/plans.</li>
+        <li>Manage dashboard user accounts (admin role).</li>
+      </ul>
+
+      <h2>Open and sign in</h2>
+      <ol>
+        <li>Open <code>https://&lt;manager-host&gt;:&lt;port&gt;/</code>.</li>
+        <li>Sign in with your dashboard user.</li>
+        <li>If first login uses default admin credentials, change password immediately.</li>
+      </ol>
+
+      <h2>Connect a local machine to Manager</h2>
+      <p>From the local machine, run:</p>
+      <pre>BSAFE.exe set-server --server-url https://dashboard-host:8443 --api-key YOUR_KEY</pre>
+      <p>For dev/test self-signed certs only:</p>
+      <pre>BSAFE.exe set-server --server-url https://dashboard-host:8443 --api-key YOUR_KEY --dont-verify-cert</pre>
+      <div class="callout callout-dev">
+        <div class="callout-title">Dev/Test only</div>
+        <p>Use <code>--dont-verify-cert</code> only in non-production environments with known self-signed certificates.</p>
+      </div>
+
+      <h2>Daily monitoring workflow</h2>
+      <ol>
+        <li>Open dashboard and check overall status cards.</li>
+        <li>Review machine list for warning/error indicators.</li>
+        <li>Open machine details for affected clients.</li>
+        <li>Use command actions only for required remediation.</li>
+        <li>Verify results in activity/output views.</li>
+      </ol>
+
+      <h2>Remote actions you can run</h2>
+      <ul>
+        <li>Backup/verify/maintenance commands for selected machine or plan.</li>
+        <li>Licensing actions where available: activate, refresh, status, clear-cache.</li>
+        <li>Disconnect actions when retiring clients.</li>
+      </ul>
+      <h3>Emergency token</h3>
+      <p>When a machine has uploaded an emergency token (via <code>BSAFE.exe license-upload-emergency --repo &lt;path&gt;</code>), the machine detail panel shows an <strong>Emergency Token</strong> section. Operators can download the token for offline recovery. Each repo path that has a token is listed with a Download button.</p>
+      <p>Tip: avoid repeated clicks while a command is in progress. The UI includes in-flight guards, but operator discipline still helps reduce queue noise.</p>
+
+      <h2>Troubleshooting Manager connectivity</h2>
+      <ul>
+        <li><strong>Machine not appearing:</strong> rerun <code>set-server</code> on client and verify URL/API key.</li>
+        <li><strong>TLS/cert issues:</strong> install trusted cert or use no-verify for dev/test only.</li>
+        <li><strong>No new reports:</strong> confirm service is running on client and that outbound path to manager is open.</li>
+      </ul>
+
+      <h2>Security basics for operators</h2>
+      <ul>
+        <li>Use least-privilege dashboard accounts.</li>
+        <li>Do not share API keys in chat/screenshots.</li>
+        <li>Prefer trusted TLS certificates in production.</li>
+        <li>Review audit and auth logs regularly.</li>
+      </ul>
+      <div class="callout callout-important">
+        <div class="callout-title">Important</div>
+        <p>Treat API keys and dashboard credentials as secrets. Rotate on suspicion of exposure.</p>
+      </div>
+
+      <h2>Next steps</h2>
+      <ul>
+        <li>Portal account and licensing user workflows: <a href="USER_PORTAL_USER_GUIDE.html"><code>USER_PORTAL_USER_GUIDE.html</code></a></li>
+        <li>Connection/licensing issue playbook: <a href="USER_TROUBLESHOOTING_ACTIVATION_CONNECTION.html"><code>USER_TROUBLESHOOTING_ACTIVATION_CONNECTION.html</code></a></li>
+      </ul>
+    </div>
+  </div>
+  <footer class="doc-footer"><a href="https://www.bsafesoft.com">BSAFE Software</a> &nbsp;&ndash;&nbsp; &#169; 2026 bsafesoft.com. &nbsp;&ndash;&nbsp; All rights reserved.</footer>
+</body>
+</html>

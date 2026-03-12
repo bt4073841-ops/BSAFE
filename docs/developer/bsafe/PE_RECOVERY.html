@@ -1,0 +1,153 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>BSAFE PE Recovery</title>
+  <link rel="stylesheet" href="../style.css">
+</head>
+<body>
+  <header class="doc-header">
+    <a href="../README.html" class="doc-logo-wrap">
+      <span class="doc-logo-svg" aria-hidden="true"><svg viewBox="0 0 32 32" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M16 2L4 8v8c0 6.5 5.2 12.3 12 14 6.8-1.7 12-7.5 12-14V8L16 2z" fill="#1d2a40" stroke="#7db5ff" stroke-width="1.5"/><text x="16" y="20" text-anchor="middle" fill="#7db5ff" font-family="Segoe UI,Arial,sans-serif" font-size="12" font-weight="700">B</text></svg></span>
+      BSAFE
+    </a>
+    <span class="doc-title">Documentation</span>
+    <nav class="doc-nav"><a href="../README.html">Docs index</a></nav>
+  </header>
+  <div class="container">
+    <div class="card">
+      <div class="crumbs"><a href="../README.html">Docs index</a> / BSAFE</div>
+      <h1>BSAFE PE / WinPE Recovery Guide</h1>
+      <p>How to use BSAFE on a WinPE rescue disk for bare-metal restore and emergency recovery.</p>
+
+      <h2>Overview</h2>
+      <p>BSAFE provides two binaries: <code>BSAFE.exe</code> (full CLI agent) and <code>BSAFE_Recovery.exe</code> (stripped recovery build). The recovery build is designed for WinPE environments where the Windows registry is unavailable and the service is not running.</p>
+      <p><code>BSAFE_Recovery.exe</code> supports only the commands needed for recovery: <code>backup</code> (token-gated), <code>get</code>, <code>restore</code>, <code>verify</code>, <code>list</code>, <code>version</code>, and <code>help</code>. Status, diagnostics, licensing, mount, browse, repack, and other management commands are excluded.</p>
+
+      <h2>What is different from BSAFE.exe</h2>
+      <table>
+        <thead><tr><th>Feature</th><th>BSAFE.exe</th><th>BSAFE_Recovery.exe</th></tr></thead>
+        <tbody>
+          <tr><td>Backup</td><td>Yes</td><td>Yes (requires PE backup token)</td></tr>
+          <tr><td>Restore (bare-metal)</td><td>Yes</td><td>Yes</td></tr>
+          <tr><td>Verify</td><td>Yes</td><td>Yes</td></tr>
+          <tr><td>List snapshots</td><td>Yes</td><td>Yes</td></tr>
+          <tr><td>Get (extract files)</td><td>Yes</td><td>Yes</td></tr>
+          <tr><td>Mount / Browse</td><td>Yes</td><td>No</td></tr>
+          <tr><td>GC / Repack</td><td>Yes</td><td>No</td></tr>
+          <tr><td>Licensing commands</td><td>Yes</td><td>No</td></tr>
+          <tr><td>Diagnostics</td><td>Yes</td><td>No</td></tr>
+          <tr><td>Requires Windows service</td><td>No</td><td>No</td></tr>
+          <tr><td>Requires Windows registry</td><td>Optional</td><td>No (<code>--no-reg</code> is implicit)</td></tr>
+        </tbody>
+      </table>
+
+      <h2>Building the recovery binary</h2>
+      <pre>msbuild BSAFE.sln /t:BSAFE /p:Configuration=Recovery /p:Platform=x64</pre>
+      <p>Output: <code>x64\Recovery\BSAFE_Recovery.exe</code> (the Recovery configuration sets <code>TargetName</code> to <code>BSAFE_Recovery</code>).</p>
+      <p>The <code>Recovery|x64</code> configuration defines the <code>BSAFE_RECOVERY_PE</code> preprocessor flag, which strips the binary to recovery-safe commands only.</p>
+
+      <h2>Preparing WinPE media</h2>
+      <ol>
+        <li>Create a WinPE boot image using the Windows ADK (<code>copype</code> and <code>MakeWinPEMedia</code>).</li>
+        <li>Copy <code>BSAFE_Recovery.exe</code> to the WinPE image (for example <code>X:\Tools\BSAFE_Recovery.exe</code>).</li>
+        <li>If the backup repository is encrypted, ensure the passphrase is available (stored securely or entered at runtime).</li>
+        <li>Boot from the WinPE USB/ISO.</li>
+      </ol>
+
+      <h2>Common recovery commands</h2>
+
+      <h3>List available restore points</h3>
+      <pre>BSAFE_Recovery.exe list --repo E:\backup-repo --no-reg</pre>
+
+      <h3>Restore latest to a VHDX</h3>
+      <pre>BSAFE_Recovery.exe restore --repo E:\backup-repo --latest --out D:\restore\disk.vhdx --no-reg</pre>
+
+      <h3>Restore to raw disk (bare-metal)</h3>
+      <pre>BSAFE_Recovery.exe restore --repo E:\backup-repo --latest --out \\.\PhysicalDrive0 --format raw --no-reg</pre>
+      <p>This writes the backup image directly to the physical drive. All existing data on the target drive is overwritten. Requires administrator rights.</p>
+
+      <h3>Restore a bootable disk from a C: backup</h3>
+      <pre>BSAFE_Recovery.exe restore --repo E:\backup-repo --latest --boot --out D:\restore\disk.vhdx --no-reg</pre>
+      <p>Builds a full GPT disk (ESP + MSR + Windows partition) using boot data from the repo.</p>
+
+      <h3>Restore a specific date</h3>
+      <pre>BSAFE_Recovery.exe restore --repo E:\backup-repo --at 2026-02-10 --out D:\restore\disk.vhdx --no-reg</pre>
+
+      <h3>Restore from a disk manifest</h3>
+      <pre>BSAFE_Recovery.exe restore --repo E:\backup-repo --disk-manifest E:\backup-repo\repo\disks\MACHINE-disk0.bdm --out \\.\PhysicalDrive0 --format raw --no-reg</pre>
+
+      <h3>Extract a specific file</h3>
+      <pre>BSAFE_Recovery.exe get --repo E:\backup-repo --latest --path "\Users\Alice\Documents\report.docx" --out D:\recovered\report.docx --no-reg</pre>
+
+      <h3>Verify a backup</h3>
+      <pre>BSAFE_Recovery.exe verify --repo E:\backup-repo --latest --check-seal --no-reg</pre>
+
+      <h3>Offline recovery with emergency token</h3>
+      <p>When the license server is unreachable (e.g. in WinPE with no network), place <code>bsafe-emergency.token</code> in the repo root. Generate it from the Account page when online. BSAFE will use it for restore, list, get, and verify. No expiry, no usage limit.</p>
+      <pre>BSAFE_Recovery.exe list --repo E:\backup-repo --no-reg
+BSAFE_Recovery.exe restore --repo E:\backup-repo --latest --out D:\restore\disk.vhdx --no-reg</pre>
+      <p>The emergency token must match the repo path. See <a href="LICENSING.html">Licensing</a> for details.</p>
+
+      <h3>Backup from PE (requires token)</h3>
+      <p>Recovery-mode backup requires a signed PE backup capability token to prevent unauthorized use of backup on unlicensed machines.</p>
+      <pre># An administrator mints the PE backup token using the licensing server (Admin panel or API, if supported).
+# Use the token in WinPE:
+BSAFE_Recovery.exe backup --repo E:\backup-repo --volume C: --recovery-mode --pe-backup-token file:pe_backup.token --no-reg</pre>
+
+      <h2>Encrypted repositories</h2>
+      <p>If the backup repository uses encryption (AES-256-GCM), supply the password using <code>--password</code>. Password sources:</p>
+      <ul>
+        <li><code>--password env:VARNAME</code> (read from environment variable)</li>
+        <li><code>--password file:path</code> (read from file)</li>
+        <li><code>--password stdin</code> (prompt at runtime)</li>
+        <li><code>--password mysecret</code> (literal, visible in process listing)</li>
+      </ul>
+      <pre># Restore an encrypted repo in WinPE
+BSAFE_Recovery.exe restore --repo E:\backup-repo --latest --out D:\restore\disk.vhdx --password env:BSAFE_PASS --no-reg
+
+# Verify an encrypted repo
+BSAFE_Recovery.exe verify --repo E:\backup-repo --latest --check-seal --password file:X:\keys\password.txt --no-reg</pre>
+
+      <h2>Restore output formats</h2>
+      <p>Use <code>--format</code> to control the output format (default: <code>vhdx-dynamic</code>):</p>
+      <ul>
+        <li><code>raw</code> - raw block image (.img)</li>
+        <li><code>vhd</code> - fixed VHD</li>
+        <li><code>vhd-dynamic</code> - dynamic (sparse) VHD</li>
+        <li><code>vhdx</code> - fixed VHDX</li>
+        <li><code>vhdx-dynamic</code> - dynamic VHDX (default)</li>
+      </ul>
+      <p>Use <code>--out-size</code> to shrink or grow the output image (e.g. <code>--out-size 80G</code>). Use <code>--extra-free</code> to add free space (e.g. <code>--extra-free 20G</code>). See <a href="RESTORE_DISK_SIZE.html">Restore Disk Size</a> for details.</p>
+
+      <h2>Relationship to BSAFE_Service.exe</h2>
+      <p><code>BSAFE_Service.exe</code> is a separate Windows service binary. It handles scheduled backups, GUI communication via named pipes, and update management. The service executes <code>BSAFE.exe</code> as a child process for actual backup/restore operations. See <a href="../protocol/ARCHITECTURE_BASELINE.html">Architecture</a> for the full component diagram.</p>
+      <p>In a WinPE environment, the service is not running and not needed. <code>BSAFE_Recovery.exe</code> operates entirely standalone with no dependencies on the service, registry, or network (unless the repository is on a network share).</p>
+
+      <h2>UNC/network shares in WinPE</h2>
+      <p>If the backup repo is on a NAS or network share, use <code>net use</code> in WinPE to map the drive first, or use the built-in <code>--connect</code> option:</p>
+      <pre># Map with net use
+net use Z: \\NAS\backup /user:DOMAIN\user password
+BSAFE_Recovery.exe list --repo Z:\backup --no-reg
+
+# Or use --connect
+BSAFE_Recovery.exe list --repo \\NAS\backup --connect \\NAS\backup --user DOMAIN\user --pass password --no-reg</pre>
+
+      <h2>Different Hardware Restore (DHR)</h2>
+      <p>When restoring to hardware with a different storage controller, add <code>--dhr</code> to inject boot-critical drivers into the offline volume. This prevents STOP 0x7B blue-screens on first boot. DHR is especially useful in WinPE bare-metal recovery scenarios.</p>
+      <pre>BSAFE_Recovery.exe restore --repo \\NAS\backup --latest --out \\.\PhysicalDrive0 --format raw --boot --dhr --no-reg</pre>
+      <p>See <a href="DHR.html">Different Hardware Restore (DHR)</a> for full details and custom driver options.</p>
+
+      <h2>Tips</h2>
+      <ul>
+        <li>Always verify a backup before relying on it for bare-metal restore.</li>
+        <li>Keep a copy of <code>BSAFE_Recovery.exe</code> alongside the backup repository so it is always available.</li>
+        <li>Use <code>--best-effort</code> on restore if you suspect some pack data may be missing or corrupt; it will zero-fill gaps instead of failing.</li>
+        <li>Use <code>show-machine-info</code> (in the full <code>BSAFE.exe</code>) before recovery to check the original machine's hardware layout for Hyper-V VM creation.</li>
+      </ul>
+    </div>
+  </div>
+  <footer class="doc-footer"><a href="https://www.bsafesoft.com">BSAFE Software</a> &nbsp;&ndash;&nbsp; &#169; 2026 bsafesoft.com. &nbsp;&ndash;&nbsp; All rights reserved.</footer>
+</body>
+</html>

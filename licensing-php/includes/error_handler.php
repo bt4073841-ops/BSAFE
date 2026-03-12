@@ -1,0 +1,224 @@
+<?php
+/**
+ * BSAFE site-wide error handler.
+ * Catches uncaught exceptions and fatal errors, redirects to /oops or outputs clean HTML.
+ * API requests (/api/*) get JSON 500; page requests get oops redirect or self-contained oops HTML.
+ * Use ?debug=1 to bypass and see raw errors.
+ * Writes full dump to lic-data/oops-dump.log and activity_log when store is available.
+ */
+declare(strict_types=1);
+
+if (!function_exists('app_log_error')) {
+    /**
+     * Write caught errors (signup, email, etc.) to app-errors.log for Admin Logs view.
+     * Does not require store. Uses bsafe_data_dir or config data_dir.
+     */
+    function app_log_error(string $context, string $message, array $extra = []): void {
+        $dataDir = $GLOBALS['bsafe_data_dir'] ?? null;
+        if ($dataDir === null && defined('BSAFE_PHP_ROOT')) {
+            $cfg = @(require BSAFE_PHP_ROOT . DIRECTORY_SEPARATOR . 'config.php');
+            $dataDir = $cfg['data_dir'] ?? (BSAFE_PHP_ROOT . DIRECTORY_SEPARATOR . 'lic-data');
+        }
+        if ($dataDir === null) {
+            $dataDir = (__DIR__ . DIRECTORY_SEPARATOR . '..' . DIRECTORY_SEPARATOR . 'lic-data');
+        }
+        $dataDir = str_replace(['/', '\\'], DIRECTORY_SEPARATOR, $dataDir);
+        if (!is_dir($dataDir)) {
+            @mkdir($dataDir, 0755, true);
+        }
+        $file = $dataDir . DIRECTORY_SEPARATOR . 'app-errors.log';
+        $now = gmdate('Y-m-d\TH:i:s\Z');
+        $dump = array_merge(['ts' => $now, 'context' => $context, 'message' => $message, 'path' => $_SERVER['REQUEST_URI'] ?? '?', 'ip' => $_SERVER['REMOTE_ADDR'] ?? '?'], $extra);
+        $line = $now . ' [' . $context . '] ' . json_encode($dump, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) . "\n";
+        @file_put_contents($file, $line, FILE_APPEND | LOCK_EX);
+    }
+}
+
+if (!function_exists('bsafe_oops_dump')) {
+    /**
+     * Write full error context to oops-dump.log for debugging.
+     * Call this whenever an oops occurs.
+     */
+    function bsafe_oops_dump(string $kind, string $message, array $extra = []): void {
+        $dataDir = $GLOBALS['bsafe_data_dir'] ?? (defined('BSAFE_PHP_ROOT') ? BSAFE_PHP_ROOT : __DIR__) . DIRECTORY_SEPARATOR . 'lic-data';
+        if (!is_dir($dataDir)) {
+            @mkdir($dataDir, 0755, true);
+        }
+        $file = $dataDir . DIRECTORY_SEPARATOR . 'oops-dump.log';
+        $now = gmdate('Y-m-d\TH:i:s\Z');
+        $dump = [
+            'ts' => $now,
+            'kind' => $kind,
+            'message' => $message,
+            'path' => $_SERVER['REQUEST_URI'] ?? $_SERVER['PHP_SELF'] ?? '?',
+            'method' => $_SERVER['REQUEST_METHOD'] ?? '?',
+            'ip' => $_SERVER['REMOTE_ADDR'] ?? '?',
+            'user_agent' => $_SERVER['HTTP_USER_AGENT'] ?? '',
+            'query' => $_SERVER['QUERY_STRING'] ?? '',
+            'referer' => $_SERVER['HTTP_REFERER'] ?? '',
+        ];
+        $dump = array_merge($dump, $extra);
+        $line = $now . ' [' . $kind . '] ' . json_encode($dump, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) . "\n";
+        @file_put_contents($file, $line, FILE_APPEND | LOCK_EX);
+    }
+}
+
+if (!function_exists('bsafe_redirect_oops')) {
+    /**
+     * Redirect to oops page. Use when a page catches an error and wants to send the user to oops.
+     */
+    function bsafe_redirect_oops(string $msg = 'Something went wrong.'): void {
+        bsafe_oops_dump('redirect', $msg, ['source' => 'bsafe_redirect_oops']);
+        $store = $GLOBALS['bsafe_store'] ?? null;
+        if ($store instanceof LicensingStorageInterface) {
+            require_once __DIR__ . '/activity.php';
+            activity_record($store, 'error', $_SERVER['REMOTE_ADDR'] ?? '?', $_SERVER['REQUEST_URI'] ?? '/', ['msg' => $msg, 'source' => 'redirect']);
+        }
+        $basePath = $GLOBALS['basePath'] ?? rtrim(dirname($_SERVER['SCRIPT_NAME'] ?? ''), '/\\');
+        if ($basePath === '' || $basePath === '.') $basePath = '';
+        $oopsUrl = $basePath ? rtrim($basePath, '/') . '/oops' : '/oops';
+        header('Location: ' . $oopsUrl . '?msg=' . rawurlencode($msg), true, 302);
+        exit;
+    }
+}
+
+if (!function_exists('bsafe_oops_output')) {
+    /**
+     * Output oops response: redirect if possible, else self-contained HTML.
+     * @param string $msg User-facing message (safe to show)
+     * @param string $basePath Base path for URLs (e.g. '' or '/subdir')
+     * @param bool $isApi If true, output JSON 500 instead of oops
+     */
+    function bsafe_oops_output(string $msg, string $basePath = '', bool $isApi = false): void {
+        if ($isApi) {
+            if (!headers_sent()) {
+                if (ob_get_level()) ob_end_clean();
+                http_response_code(500);
+                header('Content-Type: application/json; charset=utf-8');
+                header('X-Content-Type-Options: nosniff');
+            }
+            echo json_encode(['error' => 'Server error.']);
+            return;
+        }
+        $oopsUrl = $basePath ? rtrim($basePath, '/') . '/oops' : '/oops';
+        $oopsUrl .= '?msg=' . rawurlencode($msg);
+        if (!headers_sent()) {
+            if (ob_get_level()) ob_end_clean();
+            header('Location: ' . $oopsUrl, true, 302);
+            header('Content-Type: text/html; charset=utf-8');
+            echo '<!DOCTYPE html><html><head><meta charset="utf-8"><meta http-equiv="refresh" content="0;url=' . htmlspecialchars($oopsUrl) . '"></head><body><p><a href="' . htmlspecialchars($oopsUrl) . '">Something went wrong. Click to continue.</a></p></body></html>';
+            return;
+        }
+        bsafe_oops_html($msg, $basePath);
+    }
+
+    /**
+     * Output a BSAFE-styled standalone page (rate limit, access denied, etc.).
+     * Same dark theme and card layout as oops. Use for early-exit error pages.
+     */
+    function bsafe_standalone_page(string $title, string $message, string $primaryUrl, string $primaryLabel, string $basePath = '', int $httpCode = 200, string $extraHtml = ''): void {
+        if (!headers_sent()) {
+            http_response_code($httpCode);
+            header('Content-Type: text/html; charset=utf-8');
+            header('X-Content-Type-Options: nosniff');
+        }
+        $base = $basePath ? rtrim($basePath, '/') . '/' : '/';
+        $logoUrl = $base . 'images/banner-main.png';
+        $safeMsg = htmlspecialchars($message, ENT_QUOTES, 'UTF-8');
+        $safeTitle = htmlspecialchars($title, ENT_QUOTES, 'UTF-8');
+        $n = function_exists('bsafe_csp_nonce_attr') ? bsafe_csp_nonce_attr() : '';
+        $css = 'body{font-family:system-ui,sans-serif;margin:0;background:#0b0f19;color:#d1d5db;min-height:100vh;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:2rem;box-sizing:border-box}.standalone-brand{display:block;margin-bottom:1.5rem;text-decoration:none}.standalone-brand img{width:200px;height:auto;display:block}.wrap{max-width:420px;width:100%;text-align:center}.card{background:#111827;border:1px solid #1f2937;border-radius:.75rem;padding:2rem}.oops-title{font-size:1.5rem;color:#7aa2f7;margin:0 0 .5rem}.oops-detail{color:#9ca3af;font-size:.9rem;line-height:1.5;margin-bottom:1.25rem}.oops-actions{display:flex;flex-wrap:wrap;gap:.5rem;justify-content:center}.btn{padding:.6rem 1.25rem;background:#2563eb;color:#fff;border:0;border-radius:.4rem;font-size:.9rem;text-decoration:none;display:inline-block}.btn:hover{background:#1d4ed8}';
+        $logoHtml = '<a href="' . htmlspecialchars($primaryUrl) . '" class="standalone-brand"><img src="' . htmlspecialchars($logoUrl) . '" alt="BSAFE" width="200" height="40"></a>';
+        echo '<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#0b0f19"><title>' . $safeTitle . ' - BSAFE</title><style' . $n . '>' . $css . '</style></head><body>' . $logoHtml . '<div class="wrap"><div class="card"><h1 class="oops-title">' . $safeTitle . '</h1><p class="oops-detail">' . $safeMsg . '</p>' . $extraHtml . '<div class="oops-actions"><a href="' . htmlspecialchars($primaryUrl) . '" class="btn">' . htmlspecialchars($primaryLabel) . '</a></div></div></div></body></html>';
+    }
+
+    /**
+     * Output self-contained oops HTML (no redirect, no layout includes).
+     * Used when headers already sent (e.g. fatal after partial output).
+     */
+    function bsafe_oops_html(string $msg, string $basePath = ''): void {
+        $base = $basePath ? rtrim($basePath, '/') . '/' : '/';
+        $logoUrl = $base . 'images/banner-main.png';
+        $homeUrl = $base ? $base : '/';
+        $loginUrl = $base ? $base . 'login' : '/login';
+        $adminUrl = $base ? $base . 'admin' : '/admin';
+        $safeMsg = htmlspecialchars($msg, ENT_QUOTES, 'UTF-8');
+        $n = function_exists('bsafe_csp_nonce_attr') ? bsafe_csp_nonce_attr() : '';
+        $css = 'body{font-family:system-ui,sans-serif;margin:0;background:#0b0f19;color:#d1d5db;min-height:100vh;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:2rem;box-sizing:border-box}.oops-brand{margin-bottom:1.5rem}.oops-brand img{width:200px;height:auto;display:block}.wrap{min-height:60vh;display:flex;align-items:center;justify-content:center;padding:2rem;font-family:system-ui,sans-serif;background:#0b0f19;color:#d1d5db;margin:0}.card{max-width:420px;text-align:center;background:#111827;border:1px solid #1f2937;border-radius:.75rem;padding:2rem}.oops-title{font-size:1.75rem;color:#7aa2f7;margin:0 0 .5rem}.oops-lead{color:#a9b1d6;margin-bottom:.75rem}.oops-detail{color:#6b7280;font-size:.9rem;margin-bottom:1.5rem}.oops-actions{display:flex;flex-wrap:wrap;gap:.5rem;justify-content:center}.btn{padding:.6rem 1.25rem;background:#2563eb;color:#fff;border:0;border-radius:.4rem;cursor:pointer;font-size:.9rem;text-decoration:none;display:inline-block}.btn-outline{background:transparent;border:1px solid #374151;color:#9ca3af}.btn-outline:hover{color:#fff;border-color:#6b7280}';
+        $logoHtml = '<a href="' . htmlspecialchars($homeUrl) . '" class="oops-brand"><img src="' . htmlspecialchars($logoUrl) . '" alt="BSAFE" width="200" height="40"></a>';
+        echo '<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>BSAFE Oops</title><style' . $n . '>' . $css . '</style></head><body>' . $logoHtml . '<div class="wrap"><div class="card"><h1 class="oops-title">BSAFE Oops</h1><p class="oops-lead">Something went wrong. We have logged you out for security.</p><p class="oops-detail">' . $safeMsg . '</p><div class="oops-actions"><a href="' . htmlspecialchars($homeUrl) . '" class="btn">Go home</a><a href="' . htmlspecialchars($loginUrl) . '" class="btn btn-outline">Sign in again</a><a href="' . htmlspecialchars($adminUrl) . '" class="btn btn-outline">Admin</a></div></div></div></body></html>';
+    }
+}
+
+/**
+ * Install global exception and shutdown handlers.
+ * Call early in index.php after path resolution.
+ * ?debug=1 bypass only when localhost or BSAFE_DEBUG env.
+ */
+function bsafe_oops_install(string $path, string $basePath): void {
+    $isApi = (strpos($path, '/api/') === 0);
+    $basePath = rtrim($basePath, '/');
+    $allowDebug = in_array($_SERVER['REMOTE_ADDR'] ?? '', ['127.0.0.1', '::1'], true) || !empty(getenv('BSAFE_DEBUG'));
+
+    set_exception_handler(function (Throwable $e) use ($isApi, $basePath, $path, $allowDebug): void {
+        if ($allowDebug && !empty($_GET['debug'])) {
+            throw $e;
+        }
+        $msg = $e->getMessage();
+        $file = $e->getFile();
+        $line = $e->getLine();
+        $trace = $e->getTraceAsString();
+        error_log('BSAFE uncaught exception: ' . $msg . ' in ' . $file . ':' . $line . "\n" . $trace);
+        bsafe_oops_dump('exception', $msg, [
+            'file' => $file,
+            'line' => $line,
+            'trace' => $trace,
+            'class' => get_class($e),
+        ]);
+        $store = $GLOBALS['bsafe_store'] ?? null;
+        if ($store instanceof LicensingStorageInterface) {
+            require_once __DIR__ . '/activity.php';
+            activity_record($store, 'error', $_SERVER['REMOTE_ADDR'] ?? '?', $_SERVER['REQUEST_URI'] ?? $path, [
+                'msg' => $msg,
+                'file' => $file,
+                'line' => $line,
+                'source' => 'exception',
+            ]);
+        }
+        $onOopsPage = (strpos($path, '/oops') !== false);
+        if ($onOopsPage) {
+            bsafe_oops_html('Something went wrong. Please try again or contact support.', $basePath);
+            exit(1);
+        }
+        bsafe_oops_output('Something went wrong. Please try again or contact support.', $basePath, $isApi);
+        exit(1);
+    });
+
+    register_shutdown_function(function () use ($isApi, $basePath, $allowDebug): void {
+        if (($allowDebug && !empty($_GET['debug'])) || $isApi) {
+            return;
+        }
+        $err = error_get_last();
+        if ($err === null || !in_array($err['type'], [E_ERROR, E_PARSE, E_CORE_ERROR, E_COMPILE_ERROR], true)) {
+            return;
+        }
+        $msg = $err['message'] . ' in ' . $err['file'] . ':' . $err['line'];
+        error_log('BSAFE fatal error: ' . $msg);
+        bsafe_oops_dump('fatal', $err['message'], [
+            'file' => $err['file'],
+            'line' => $err['line'],
+            'type' => $err['type'],
+        ]);
+        $store = $GLOBALS['bsafe_store'] ?? null;
+        if ($store instanceof LicensingStorageInterface) {
+            require_once __DIR__ . '/activity.php';
+            activity_record($store, 'error', $_SERVER['REMOTE_ADDR'] ?? '?', $_SERVER['REQUEST_URI'] ?? '/', [
+                'msg' => $err['message'],
+                'file' => $err['file'],
+                'line' => $err['line'],
+                'source' => 'fatal',
+            ]);
+        }
+        bsafe_oops_output('A server error occurred. Please try again.', $basePath, $isApi);
+    });
+}

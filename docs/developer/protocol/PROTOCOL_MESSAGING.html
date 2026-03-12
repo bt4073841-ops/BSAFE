@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Messaging Protocol</title>
+  <link rel="stylesheet" href="../style.css">
+</head>
+<body>
+  <header class="doc-header">
+    <a href="../README.html" class="doc-logo-wrap">
+      <span class="doc-logo-svg" aria-hidden="true"><svg viewBox="0 0 32 32" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M16 2L4 8v8c0 6.5 5.2 12.3 12 14 6.8-1.7 12-7.5 12-14V8L16 2z" fill="#1d2a40" stroke="#7db5ff" stroke-width="1.5"/><text x="16" y="20" text-anchor="middle" fill="#7db5ff" font-family="Segoe UI,Arial,sans-serif" font-size="12" font-weight="700">B</text></svg></span>
+      BSAFE
+    </a>
+    <span class="doc-title">Documentation</span>
+    <nav class="doc-nav"><a href="../README.html">Docs index</a></nav>
+  </header>
+  <div class="container">
+    <div class="card">
+      <div class="crumbs"><a href="../README.html">Docs index</a> / Protocol</div>
+      <h1>Messaging Protocol (Rigid Definition)</h1>
+      <p class="lead">Authoritative definition of how the Agent, Manager, License Server, and Local GUI communicate. All implementations must follow this protocol so that state and messaging stay consistent.</p>
+
+      <h2>Protocol family (how they fit together)</h2>
+      <p>The system uses <strong>three distinct wire protocols</strong>. They are not one single format, but they form a single coherent messaging design: each link uses the right protocol for its context, and the same <em>semantics</em> (who is authority, what fields mean) apply across the system.</p>
+      <table>
+        <thead><tr><th>Link</th><th>Wire format</th><th>Transport</th><th>Reference</th></tr></thead>
+        <tbody>
+          <tr><td>Local GUI &harr; Service</td><td>Key-value lines (<code>verb=...\nkey=value\n\n</code>), escaped. Response: <code>ok</code>, <code>message</code>, <code>output</code>, <code>exitCode</code>, <code>errorCode</code>.</td><td>Named pipe (<code>\\.\pipe\BSAFE.LocalControl</code>)</td><td><a href="IPC_LOCAL_PROTOCOL.html">IPC Local Protocol</a></td></tr>
+          <tr><td>Agent &harr; Manager</td><td>JSON. WebSocket: frames with <code>type</code> (heartbeat, command, ack, result, ping, pong) and type-specific payload. HTTP: same JSON bodies (heartbeat body, command array, ack/result body).</td><td>WebSocket (<code>/ws/agent</code>) primary; HTTP (POST /api/heartbeat, GET /api/commands/pending, POST ack/result) fallback</td><td>Sections 3 and <a href="HTTP_REMOTE_PROTOCOL.html">HTTP Remote Protocol</a></td></tr>
+          <tr><td>Agent &harr; License server</td><td>JSON request/response. Same content model as Manager for machine/plan identity where relevant; license-specific fields (e.g. <code>entitlementToken</code>) for activate/refresh.</td><td>HTTP (POST /api/licenses/activate, POST /api/licenses/refresh)</td><td>Section 4 and <a href="HTTP_REMOTE_PROTOCOL.html">HTTP Remote Protocol</a></td></tr>
+        </tbody>
+      </table>
+      <p>So: <strong>IPC is custom (key=value)</strong> for low-friction local use; <strong>all remote links use JSON over HTTP or WebSocket</strong>. Naming and semantics (e.g. <code>machine</code>, <code>licensed</code>, <code>license_state</code>) are aligned so that the Manager heartbeat payload and the license server activate/refresh contracts fit the same conceptual model. Implementations must use the same field names and meanings as defined in this document and the linked specs.</p>
+
+      <h2>1. Roles and authority</h2>
+      <table>
+        <thead><tr><th>Component</th><th>Role</th><th>Authority</th></tr></thead>
+        <tbody>
+          <tr><td><strong>License server</strong></td><td>External HTTP API (e.g. www.bsafesoft.com). Activates and refreshes machine licenses.</td><td><strong>Source of truth</strong> for whether a machine is licensed. Only the license server can grant or revoke.</td></tr>
+          <tr><td><strong>Agent (BSAFE.exe + BSAFE_Service)</strong></td><td>Runs on each managed machine. Holds a <em>cache</em> of license state in registry (HKLM). Sends heartbeats to the Manager. Executes commands from the Manager.</td><td>Cache is derived from the last successful activate/refresh or from Manager-issued license-clear-cache. Agent does not decide license state; it reports cached state.</td></tr>
+          <tr><td><strong>Manager (BSAFE_Manager)</strong></td><td>Central server. Receives heartbeats, stores agent state, queues commands, serves UI.</td><td><strong>Displays only what the agent last sent</strong> in the heartbeat. Manager does not query the license server for "is this machine licensed?"; it shows the agent's reported <code>licensed</code> and <code>license_state</code>.</td></tr>
+          <tr><td><strong>Local GUI (BSAFE_GUI)</strong></td><td>User interface on the machine. Talks to the local Service via IPC only.</td><td>Shows UI state from IPC responses. For license_activate / license_refresh, the GUI must show the <strong>actual server error</strong> (response <code>message</code> and <code>output</code>) on failure so the user sees why activation failed.</td></tr>
+        </tbody>
+      </table>
+      <div class="callout">
+        <div class="callout-title">Why Manager can show "licensed" when the license server says not</div>
+        <p>The Manager shows whatever the agent last sent in its heartbeat. The agent's heartbeat is built from its <em>local cache</em>. If the agent has not successfully refreshed recently, or the license was revoked on the server after the last refresh, the cache can still say "licensed" until: (1) the agent runs a refresh and the server returns revoked/expired (agent then clears cache), or (2) the Manager queues <code>license-clear-cache</code> for the agent (e.g. when the agent reports <code>license_server_unreachable</code>). So "Manager says licensed" and "license server says not" means the agent's cache is stale; the protocol corrects this via periodic refresh and/or Manager-issued clear-cache.</p>
+      </div>
+
+      <h2>2. Local GUI &harr; Service (IPC)</h2>
+      <p>See <a href="IPC_LOCAL_PROTOCOL.html">IPC Local Protocol</a> for transport (named pipe, envelope format, trust).</p>
+      <h3>License verbs: response semantics</h3>
+      <ul>
+        <li><strong>license_activate</strong>: Request fields <code>server</code>, <code>licenseKey</code>, optional <code>repo</code>, <code>dontVerify</code>. Response: <code>ok=1</code> and <code>message=license activated</code> on success. On failure, <code>ok=0</code>, <code>message=license activation failed</code>, and <code>output</code> contains the CLI stderr (e.g. "ERROR: Activation failed (HTTP 403)" or the license layer error). The Local GUI must surface <code>message</code> and/or the first line of <code>output</code> to the user so they see the real error from the license server.</li>
+        <li><strong>license_refresh</strong>: Same idea; on failure <code>output</code> carries the server or network error. GUI must show it.</li>
+        <li><strong>license_status</strong>: Returns current cached state only (no network call). Used for heartbeat snapshot and for UI display.</li>
+      </ul>
+
+      <h2>3. Agent &harr; Manager (WebSocket primary, HTTP fallback)</h2>
+      <p>The agent (BSAFE_Service) connects to the Manager either by <strong>WebSocket</strong> (<code>/ws/agent</code>) or by <strong>HTTP polling</strong>. Both use the same message semantics.</p>
+
+      <h3>3.1 Transport</h3>
+      <ul>
+        <li><strong>WebSocket</strong>: Single long-lived connection per machine. Agent sends JSON frames. Manager pushes commands and pings. Agent sends heartbeats every 30s and responds to ping with pong.</li>
+        <li><strong>HTTP fallback</strong>: Agent POSTs to <code>/api/heartbeat</code> (with body = heartbeat JSON), then GETs <code>/api/commands/pending?machine=&lt;id&gt;</code>. Same heartbeat payload and command payload format as WebSocket. Used when WebSocket is unavailable.</li>
+      </ul>
+
+      <h3>3.2 Message types (WebSocket)</h3>
+      <table>
+        <thead><tr><th>type</th><th>Direction</th><th>Payload</th></tr></thead>
+        <tbody>
+          <tr><td><code>heartbeat</code></td><td>Agent &rarr; Manager</td><td>JSON: <code>machine</code>, <code>version</code>, <code>os</code>, <code>uptime_sec</code>, <code>licensed</code>, <code>license_state</code>, <code>license_plan</code>, <code>license_plan_id</code>, <code>timestamp</code>. Optional: <code>license_server_unreachable</code> (true when agent could not reach the license server on last refresh attempt; Manager may then queue <code>license-clear-cache</code> for that machine).</td></tr>
+          <tr><td><code>command</code></td><td>Manager &rarr; Agent</td><td>JSON: <code>id</code>, <code>command</code>, <code>args</code>, <code>plan_name</code>, <code>correlation_id</code>. Agent executes and sends ack then result.</td></tr>
+          <tr><td><code>ack</code></td><td>Agent &rarr; Manager</td><td>JSON: <code>commandId</code>. Marks command as running.</td></tr>
+          <tr><td><code>result</code></td><td>Agent &rarr; Manager</td><td>JSON: <code>commandId</code>, <code>status</code> (completed|failed), <code>message</code>, <code>correlation_id</code>.</td></tr>
+          <tr><td><code>ping</code> / <code>pong</code></td><td>Both</td><td>Keepalive. Manager pings every 30s; agent replies with pong. Stale client (no pong in 90s) is disconnected.</td></tr>
+        </tbody>
+      </table>
+
+      <h3>3.3 HTTP endpoints (fallback)</h3>
+      <ul>
+        <li><strong>POST /api/heartbeat</strong>: Body = same JSON as WebSocket heartbeat (without <code>type</code> wrapper). Manager updates <code>heartbeats[machine]</code> and, if <code>license_server_unreachable</code> is true, may queue <code>license-clear-cache</code> once per machine.</li>
+        <li><strong>GET /api/commands/pending?machine=&lt;id&gt;&amp;plan=&lt;name&gt;</strong>: Returns JSON array of pending commands for that machine/plan. Agent executes each and POSTs to <code>/api/commands/&lt;id&gt;/ack</code> and <code>/api/commands/&lt;id&gt;/result</code>.</li>
+      </ul>
+
+      <h2>4. Agent &harr; License server</h2>
+      <p>Agent (via BSAFE.exe license-activate / license-refresh, or BsafeCore::LicenseActivate / LicenseRefresh) talks to the license server over HTTP.</p>
+      <ul>
+        <li><strong>POST &lt;serverUrl&gt;/api/licenses/activate</strong>: Body JSON <code>licenseKey</code>, <code>machineId</code>, <code>machineName</code>. 200 + entitlement token = success; agent writes cache. Non-200 or error body = failure; agent does not update cache; error is returned to caller (IPC message/output).</li>
+        <li><strong>POST &lt;serverUrl&gt;/api/licenses/refresh</strong>: Body JSON <code>licenseKey</code>, <code>machineId</code> (from cache). 200 = success; agent updates cache. Non-200 (e.g. 403 revoked) = failure; agent clears cache when response indicates revoked/expired so the next heartbeat reports unlicensed.</li>
+      </ul>
+      <p>When the agent cannot reach the license server (network error), it sets <code>license_server_unreachable</code> in the next heartbeat so the Manager can queue <code>license-clear-cache</code> and "remove" the agent from licensing (clear local cache) when the agent can reach the Manager but not the internet.</p>
+
+      <h3>Emergency token (offline recovery)</h3>
+      <p>When the agent has no valid cached license and cannot reach the license server, it can use an <strong>emergency token</strong> file stored in the repo. The user generates this from the Account page (portal), downloads <code>bsafe-emergency.token</code>, and places it in the repo root (e.g. <code>E:\backups\bsafe-emergency.token</code>). The token is repo-bound and account-bound; it has no expiry and no usage limit. BSAFE auto-discovers when <code>--repo</code> is set and no cached policy exists.</p>
+
+      <h2>5. Consistency rules</h2>
+      <ol>
+        <li><strong>License server is the authority.</strong> Agent cache and Manager display are derived state.</li>
+        <li><strong>Activation/refresh failures must be visible in the Local GUI.</strong> Use IPC response <code>message</code> and <code>output</code> (e.g. first line of output) so the user sees the real error, not a generic "invalid".</li>
+        <li><strong>Manager never invents license state.</strong> It only stores and displays what the agent sent in the last heartbeat.</li>
+        <li><strong>Agent heartbeat license fields</strong> are built from the agent's cached policy (license_status). If the cache was cleared (by refresh failure with revoked/expired, or by license-clear-cache command), the next heartbeat reports <code>licensed: false</code>.</li>
+      </ol>
+    </div>
+  </div>
+  <footer class="doc-footer"><a href="https://www.bsafesoft.com">BSAFE Software</a> &nbsp;&ndash;&nbsp; &#169; 2026 bsafesoft.com. &nbsp;&ndash;&nbsp; All rights reserved.</footer>
+</body>
+</html>

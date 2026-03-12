@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>BSAFE Documentation</title>
+  <link rel="stylesheet" href="style.css">
+  <style>
+    .doc-split { display: grid; grid-template-columns: 1fr 1fr; gap: 2rem; margin: 2rem 0; }
+    @media (max-width: 700px) { .doc-split { grid-template-columns: 1fr; } }
+    .doc-box { background: #1a2332; border: 1px solid #2a3a57; border-radius: 8px; padding: 1.5rem; }
+    .doc-box h2 { margin-top: 0; font-size: 1.2rem; color: #7db5ff; border: none; padding: 0; }
+    .doc-box p { color: #9eb1cf; font-size: 0.95rem; margin: 0.5rem 0 1rem; }
+    .doc-box ul { list-style: none; padding-left: 0; }
+    .doc-box li { margin: 0.5rem 0; }
+    .doc-box a { color: #7db5ff; text-decoration: none; }
+    .doc-box a:hover { text-decoration: underline; }
+  </style>
+</head>
+<body>
+  <header class="doc-header">
+    <a href="README.html" class="doc-logo-wrap">
+      <span class="doc-logo-svg" aria-hidden="true"><svg viewBox="0 0 32 32" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M16 2L4 8v8c0 6.5 5.2 12.3 12 14 6.8-1.7 12-7.5 12-14V8L16 2z" fill="#1d2a40" stroke="#7db5ff" stroke-width="1.5"/><text x="16" y="20" text-anchor="middle" fill="#7db5ff" font-family="Segoe UI,Arial,sans-serif" font-size="12" font-weight="700">B</text></svg></span>
+      BSAFE
+    </a>
+    <span class="doc-title">Documentation</span>
+    <nav class="doc-nav"><a href="README.html">Docs home</a></nav>
+  </header>
+  <div class="container">
+    <div class="card">
+      <h1>BSAFE Documentation</h1>
+      <p class="lead">Choose your path: end-user guides and reference, or developer and operations documentation.</p>
+
+      <div class="doc-split">
+        <div class="doc-box">
+          <h2>User documentation</h2>
+          <p>Getting started, using the Agent and Manager, portal account, licensing, and troubleshooting.</p>
+          <ul>
+            <li><a href="user/index.html">User docs index</a></li>
+            <li><a href="user/USER_GETTING_STARTED.html">Getting started</a></li>
+            <li><a href="user/USER_PORTAL_USER_GUIDE.html">Portal user guide</a></li>
+            <li><a href="user/DOCUMENTATION.html">Agent command reference</a></li>
+            <li><a href="user/DOCUMENTATION_SERVER.html">Manager reference</a></li>
+            <li><a href="legal/USER_AGREEMENT.txt">User agreement</a></li>
+          </ul>
+        </div>
+        <div class="doc-box">
+          <h2>Developer documentation</h2>
+          <p>Architecture, protocols, deployment, security, API, and licensing server internals.</p>
+          <ul>
+            <li><a href="developer/index.html">Developer docs index</a></li>
+            <li><a href="developer/ops/DEPLOYMENT_RUNBOOK.html">Deployment runbook</a></li>
+            <li><a href="developer/protocol/ARCHITECTURE_BASELINE.html">Architecture</a></li>
+            <li><a href="developer/licensing-php/API_AND_FEATURES.md">Licensing PHP API and features</a></li>
+            <li><a href="developer/ROADMAP.html">Roadmap</a></li>
+            <li><a href="legal/LICENSE.txt">License</a></li>
+          </ul>
+        </div>
+      </div>
+
+      <p style="margin-top:1.5rem; color:#6b7a99; font-size:0.9rem;">All documentation lives under <code>docs/</code>. User docs are in <code>docs/user/</code>; developer and ops docs are in <code>docs/developer/</code>. Shared legal text is in <code>docs/legal/</code>.</p>
+    </div>
+  </div>
+  <footer class="doc-footer"><a href="https://www.bsafesoft.com">BSAFE Software</a> &nbsp;&ndash;&nbsp; &copy; 2026 bsafesoft.com. All rights reserved.</footer>
+</body>
+</html>

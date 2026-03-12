@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>BSAFE Licensing</title>
+  <link rel="stylesheet" href="../style.css">
+</head>
+<body>
+  <header class="doc-header">
+    <a href="../README.html" class="doc-logo-wrap">
+      <span class="doc-logo-svg" aria-hidden="true"><svg viewBox="0 0 32 32" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M16 2L4 8v8c0 6.5 5.2 12.3 12 14 6.8-1.7 12-7.5 12-14V8L16 2z" fill="#1d2a40" stroke="#7db5ff" stroke-width="1.5"/><text x="16" y="20" text-anchor="middle" fill="#7db5ff" font-family="Segoe UI,Arial,sans-serif" font-size="12" font-weight="700">B</text></svg></span>
+      BSAFE
+    </a>
+    <span class="doc-title">Documentation</span>
+    <nav class="doc-nav"><a href="../README.html">Docs index</a></nav>
+  </header>
+  <div class="container">
+    <div class="card">
+      <div class="crumbs"><a href="../README.html">Docs index</a> / BSAFE</div>
+      <h1>BSAFE Licensing</h1>
+      <p>Licensing is enforced per machine. Protected operations require a valid activated entitlement and machine-binding checks.</p>
+
+      <h2>Core flow</h2>
+      <ol>
+        <li>Purchase or admin-assigned key.</li>
+        <li>Activate once: <code>BSAFE.exe license-activate --license-server ... --license-key ...</code>.</li>
+        <li>Refresh periodically: <code>BSAFE.exe license-refresh</code>.</li>
+        <li>Client enforces token validity and machine binding before protected operations.</li>
+      </ol>
+
+      <h2>License check and grace period</h2>
+      <p>Licenses are checked once per day. If the software cannot reach the server to renew:</p>
+      <ul>
+        <li><strong>Grace period:</strong> The cached policy continues to allow protected operations for 2 more days.</li>
+        <li><strong>After grace:</strong> The software stops functioning for protected operations. The service keeps running, but no backup, restore, gc, or other licensed actions are allowed. Only the same actions as a first install before licensing (e.g. license-activate, license-status, license-refresh, report, status).</li>
+      </ul>
+      <p>Implementation: entitlement tokens have 1-day expiry. Client attempts refresh when token is near expiry. On refresh failure, a grace window (2 days) is tracked. After grace expires, the client treats the machine as unlicensed.</p>
+      <p><strong>Server-driven check interval:</strong> The activation and refresh responses include <code>nextCheckAt</code> (ISO datetime). The client stores this and checks again when that time is reached. The server can adjust the interval (e.g. 24h default, 48h under high traffic) via <code>BSAFE_CHECK_INTERVAL_HOURS</code> or <code>check_interval_hours</code> config. This lets you reduce license-check traffic without client updates.</p>
+
+      <h2>Server enforcement</h2>
+      <ul>
+        <li>Seat limits and active status.</li>
+        <li>Activation exists for (license, machine).</li>
+        <li>Revocation blocks future refresh.</li>
+      </ul>
+
+      <h2>Client enforcement</h2>
+      <ul>
+        <li>No valid cache means no protected run.</li>
+        <li>Cached machine id mismatch means invalid cache.</li>
+        <li>Refresh uses current machine id to prevent cloned install reuse.</li>
+      </ul>
+
+      <h2>Emergency token (offline recovery)</h2>
+      <p>When the license server is unreachable and no cached license exists, BSAFE can use an emergency token file. Generate it from the Account page (portal), download <code>bsafe-emergency.token</code>, and place it in the repo root. The token is repo-bound and account-bound; no expiry, no usage limit. BSAFE auto-discovers <code>repo/bsafe-emergency.token</code> when <code>--repo</code> is set. Optional: <code>--emergency-token file:path</code> or <code>env:VAR</code> to specify a different location.</p>
+
+      <h2>Recovery policy mode</h2>
+      <p><code>BSAFE_Recovery.exe</code> allows read-only recovery operations in recovery mode. Backup in recovery mode requires a signed PE capability token.</p>
+    </div>
+  </div>
+  <footer class="doc-footer"><a href="https://www.bsafesoft.com">BSAFE Software</a> &nbsp;&ndash;&nbsp; &#169; 2026 bsafesoft.com. &nbsp;&ndash;&nbsp; All rights reserved.</footer>
+</body>
+</html>
