@@ -1337,14 +1337,25 @@ bool SetBackupPath(const std::wstring& path) {
   return (r == ERROR_SUCCESS);
 }
 
+// Normalize UNC share root to lowercase so credential store key matches regardless of path casing.
+static std::wstring NormalizeUncShareRootForCredential(const std::wstring& shareRoot) {
+  std::wstring out = shareRoot;
+  for (auto& c : out) {
+    if (c >= L'A' && c <= L'Z') c = static_cast<wchar_t>(c + (L'a' - L'A'));
+  }
+  return out;
+}
+
 bool SetBackupCredentials(const std::wstring& credentialTarget, const std::wstring& user, const std::wstring& password) {
+  std::wstring key = NormalizeUncShareRootForCredential(credentialTarget);
+  if (key.empty()) return false;
   HKEY h = nullptr;
   if (!OpenRecoveryKey(true, h)) return false;
-  DWORD bytes = static_cast<DWORD>((credentialTarget.size() + 1) * sizeof(wchar_t));
-  LONG r = RegSetValueExW(h, L"CredentialTarget", 0, REG_SZ, reinterpret_cast<const BYTE*>(credentialTarget.c_str()), bytes);
+  DWORD bytes = static_cast<DWORD>((key.size() + 1) * sizeof(wchar_t));
+  LONG r = RegSetValueExW(h, L"CredentialTarget", 0, REG_SZ, reinterpret_cast<const BYTE*>(key.c_str()), bytes);
   RegCloseKey(h);
   if (r != ERROR_SUCCESS) return false;
-  return Settings::StoreCredentials(credentialTarget, user, password);
+  return Settings::StoreCredentials(key, user, password);
 }
 
 bool GetBackupCredentials(std::wstring& outUser, std::wstring& outPassword) {
@@ -1363,7 +1374,8 @@ bool GetBackupCredentials(std::wstring& outUser, std::wstring& outPassword) {
 bool GetCredentialsForShareRoot(const std::wstring& shareRoot, std::wstring& outUser, std::wstring& outPassword) {
   outUser.clear();
   outPassword.clear();
-  return Settings::GetCredentials(shareRoot, outUser, outPassword);
+  std::wstring key = NormalizeUncShareRootForCredential(shareRoot);
+  return Settings::GetCredentials(key, outUser, outPassword);
 }
 
 bool ConnectUncRepoIfNeeded(const fs::path& repoRoot) {
@@ -1380,6 +1392,11 @@ bool ConnectUncRepoIfNeeded(const fs::path& repoRoot) {
   const wchar_t* pu = user.empty() ? nullptr : user.c_str();
   const wchar_t* pp = pass.empty() ? nullptr : pass.c_str();
   DWORD rc = WNetAddConnection2W(&nr, pp, pu, 0);
+  if (rc == NO_ERROR || rc == ERROR_ALREADY_ASSIGNED || rc == ERROR_DEVICE_ALREADY_REMEMBERED) return true;
+  if (rc == ERROR_SESSION_CREDENTIAL_CONFLICT) {
+    WNetCancelConnection2W(shareRoot.c_str(), 0, TRUE);
+    rc = WNetAddConnection2W(&nr, pp, pu, 0);
+  }
   return (rc == NO_ERROR || rc == ERROR_ALREADY_ASSIGNED || rc == ERROR_DEVICE_ALREADY_REMEMBERED);
 }
 
@@ -1388,12 +1405,16 @@ static std::wstring NormalizeRepoPathForCredential(const std::wstring& repoPath)
   fs::path p(repoPath);
   std::wstring s = p.make_preferred().wstring();
   while (s.size() > 1 && (s.back() == L'\\' || s.back() == L'/')) s.pop_back();
+  for (auto& c : s) {
+    if (c >= L'A' && c <= L'Z') c = static_cast<wchar_t>(c + (L'a' - L'A'));
+  }
   return s;
 }
 
 static const wchar_t kRepoEncryptCredPrefix[] = L"RepoEncrypt:";
 
 bool SetRepoEncryptPassword(const std::wstring& repoPath, const std::wstring& password) {
+  if (password.empty()) return false;
   std::wstring key = NormalizeRepoPathForCredential(repoPath);
   if (key.empty()) return false;
   return Settings::StoreCredentials(kRepoEncryptCredPrefix + key, L"", password);
@@ -1494,7 +1515,8 @@ bool SetDestinationCredentials(const std::wstring& destinationName, const std::w
   if (!GetDestinationPath(destinationName, path) || path.empty()) return false;
   std::wstring shareRoot = UncShareRoot(path);
   if (shareRoot.empty()) return false;
-  return Settings::StoreCredentials(shareRoot, user, password);
+  std::wstring key = NormalizeUncShareRootForCredential(shareRoot);
+  return Settings::StoreCredentials(key, user, password);
 }
 
 } // namespace Recovery

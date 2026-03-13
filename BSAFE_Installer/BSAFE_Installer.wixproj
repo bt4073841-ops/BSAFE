@@ -33,7 +33,7 @@
     <BsafeLocalGuiBinDir>$(MSBuildThisFileDirectory)..\BSAFE_GUI_WPF\bin\$(Platform)\Release\net8.0-windows\win-x64\</BsafeLocalGuiBinDir>
   </PropertyGroup>
   <PropertyGroup>
-    <DefineConstants>$(DefineConstants);BSAFE_EXE=$(BsafeBinDir)$(BsafeExeName);BSAFE_SERVICE_EXE=$(BsafeServiceBinDir)$(BsafeServiceExeName);BSAFE_LOCAL_DIR=$(BsafeLocalGuiBinDir);BSAFE_WEBSITE=$(BsafeWebsite);BSAFE_DRIVERS_DIR=$(BSAFE_DRIVERS_DIR);BSAFE_UNINSTALL_HELPER_EXE=$(BsafeUninstallHelperExe)</DefineConstants>
+    <DefineConstants>$(DefineConstants);BSAFE_VERSION=$(BsafeVersion);BSAFE_EXE=$(BsafeBinDir)$(BsafeExeName);BSAFE_SERVICE_EXE=$(BsafeServiceBinDir)$(BsafeServiceExeName);BSAFE_LOCAL_DIR=$(BsafeLocalGuiBinDir);BSAFE_WEBSITE=$(BsafeWebsite);BSAFE_DRIVERS_DIR=$(BSAFE_DRIVERS_DIR);BSAFE_UNINSTALL_HELPER_EXE=$(BsafeUninstallHelperExe)</DefineConstants>
   </PropertyGroup>
   <PropertyGroup>
     <CoreCompileDependsOn>BuildNativePrereqs;PublishBsafeGui;$(CoreCompileDependsOn)</CoreCompileDependsOn>

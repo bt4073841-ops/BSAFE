@@ -75,7 +75,10 @@ struct CmdEntry {
   bool skip_repo_resolve;  // true = do not call ResolveRepoAndConnect before this command
 };
 
-static constexpr const char* kBsafeVersion = "0.0.0.1";
+#ifndef BSAFE_VERSION_STR
+#define BSAFE_VERSION_STR "0.0.0.1"
+#endif
+static constexpr const char* kBsafeVersion = BSAFE_VERSION_STR;
 
 static int cmd_version(const Args& args) {
   if (args.telemetryOutput) {

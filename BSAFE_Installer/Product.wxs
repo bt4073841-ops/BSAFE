@@ -4,7 +4,7 @@
   <Package
       Name="BSAFE Software"
       Language="1033"
-      Version="0.0.0.1"
+      Version="$(var.BSAFE_VERSION)"
       Manufacturer="BSAFE"
       UpgradeCode="5888B865-6A70-4532-9398-10C6BE5AB430"
       Scope="perMachine"
@@ -55,6 +55,8 @@
     <ui:WixUI Id="WixUI_InstallDir" InstallDirectory="INSTALLFOLDER" />
     <UI>
       <TextStyle Id="BsafeTitleFont" FaceName="Tahoma" Size="12" Bold="yes" Red="135" Green="206" Blue="250" />
+      <ProgressText Action="StartServices" Message="Starting services" />
+      <ProgressText Action="StopServices" Message="Stopping services" />
       <UIRef Id="ManagerJoinUI" />
     </UI>
     <Launch
@@ -107,7 +109,7 @@
         <Component Id="cmpServiceInstall" Guid="61F39E74-4A7F-401B-99EB-8C50C6615D26" Bitness="always64">
           <CreateFolder />
           <RegistryValue Root="HKLM" Key="Software\BSAFE" Name="Installed" Type="integer" Value="1" KeyPath="yes" />
-          <RegistryValue Root="HKLM" Key="Software\BSAFE\Config" Name="InstalledVersion" Type="string" Value="0.0.0.1" />
+          <RegistryValue Root="HKLM" Key="Software\BSAFE\Config" Name="InstalledVersion" Type="string" Value="$(var.BSAFE_VERSION)" />
           <RegistryValue Root="HKLM" Key="Software\BSAFE\Config" Name="ConfigSchemaVersion" Type="string" Value="1" />
         </Component>
         <Component Id="cmpServiceConfigDefaults" Guid="F1AC3B28-7F9B-4D72-8E15-DA3E3CCF6A01" Bitness="always64" Condition="NOT BSAFE_UPDATECHANNEL_EXISTS">

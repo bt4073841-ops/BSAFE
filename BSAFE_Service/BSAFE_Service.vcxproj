@@ -61,7 +61,7 @@
       <SDLCheck>true</SDLCheck>
       <ConformanceMode>true</ConformanceMode>
       <LanguageStandard>stdcpp17</LanguageStandard>
-      <PreprocessorDefinitions>NOMINMAX;_UNICODE;UNICODE;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <PreprocessorDefinitions>NOMINMAX;_UNICODE;UNICODE;BSAFE_VERSION_DEFAULT=&quot;$(BsafeVersion)&quot;;%(PreprocessorDefinitions)</PreprocessorDefinitions>
       <AdditionalIncludeDirectories>..\BSAFE_Core\include;..\BSAFE_ServiceCommon;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
       <AdditionalOptions>/FS %(AdditionalOptions)</AdditionalOptions>
     </ClCompile>
@@ -79,7 +79,7 @@
       <LanguageStandard>stdcpp17</LanguageStandard>
       <FunctionLevelLinking>true</FunctionLevelLinking>
       <IntrinsicFunctions>true</IntrinsicFunctions>
-      <PreprocessorDefinitions>NOMINMAX;_UNICODE;UNICODE;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <PreprocessorDefinitions>NOMINMAX;_UNICODE;UNICODE;BSAFE_VERSION_DEFAULT=&quot;$(BsafeVersion)&quot;;%(PreprocessorDefinitions)</PreprocessorDefinitions>
       <RuntimeLibrary>MultiThreaded</RuntimeLibrary>
       <AdditionalIncludeDirectories>..\BSAFE_Core\include;..\BSAFE_ServiceCommon;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
       <AdditionalOptions>/FS %(AdditionalOptions)</AdditionalOptions>
@@ -122,6 +122,15 @@
     <MSBuild Projects="$(MSBuildProjectDirectory)\..\BSAFE_Core\BSAFE_Core.vcxproj"
              Targets="Build"
              Properties="Configuration=$(Configuration);Platform=$(Platform);SolutionDir=$(_CoreSolutionDir)\" />
+  </Target>
+  <Target Name="BuildBSAFE_EngineFirst" BeforeTargets="Link">
+    <PropertyGroup>
+      <_EngineSolutionDir Condition="'$(SolutionDir)' != ''">$(SolutionDir)</_EngineSolutionDir>
+      <_EngineSolutionDir Condition="'$(_EngineSolutionDir)' == ''">$(MSBuildProjectDirectory)\..\</_EngineSolutionDir>
+    </PropertyGroup>
+    <MSBuild Projects="$(MSBuildProjectDirectory)\..\BSAFE_Engine\BSAFE_Engine.vcxproj"
+             Targets="Build"
+             Properties="Configuration=$(Configuration);Platform=$(Platform);SolutionDir=$(_EngineSolutionDir)\" />
   </Target>
   <Target Name="AutoBuildInstallerMsi" AfterTargets="Build"
           Condition="('$(Configuration)|$(Platform)'=='Debug|x64' Or '$(Configuration)|$(Platform)'=='Release|x64') and '$(SkipAutoMsi)'!='true'">

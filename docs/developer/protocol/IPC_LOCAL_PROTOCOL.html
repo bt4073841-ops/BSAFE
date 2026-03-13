@@ -46,7 +46,7 @@ exitCode=0
 errorCode=ok
 
 </pre>
-      <p>All responses include <code>ok</code> (1 or 0), <code>message</code>, <code>output</code>, <code>exitCode</code>, and <code>errorCode</code>. Additional verb-specific fields may be present.</p>
+      <p>All responses include <code>ok</code> (1 or 0), <code>message</code>, <code>output</code>, <code>exitCode</code>, and <code>errorCode</code>. Additional verb-specific fields may be present. For <code>list_destinations</code>, <code>plan_list</code>, and <code>repo_status</code>, the service may also return a <code>data</code> field containing JSON (array of destinations/plans, or object of status keys) for structured parsing.</p>
 
       <h2>Trust gate</h2>
       <p>High-risk verbs (anything other than <code>status</code>, <code>update_status</code>, and <code>update_plan</code>) require a trusted local client process. The service checks:</p>
@@ -86,7 +86,7 @@ errorCode=ok
       <table>
         <thead><tr><th>Verb</th><th>Trust required</th><th>Fields</th><th>Description</th></tr></thead>
         <tbody>
-          <tr><td><code>run_cli</code></td><td>Yes</td><td><code>args</code>, optional <code>planName</code></td><td>Spawns <code>BSAFE.exe</code> with the given argument string. Subject to the command allowlist (see below). For long-running operations (backup, restore, verify, gc, repack), automatically appends <code>--machine</code> and streams progress to <code>activity_status</code> and the management server.</td></tr>
+          <tr><td><code>run_cli</code></td><td>Yes</td><td><code>args</code>, optional <code>planName</code></td><td>Spawns <code>BSAFE.exe</code> with the given argument string. Subject to the command allowlist (see below). For long-running operations (backup, restore, verify, gc, repack), automatically appends <code>--telemetry</code> and streams progress to <code>activity_status</code> and the management server.</td></tr>
         </tbody>
       </table>
 
@@ -125,7 +125,7 @@ report-email-get, report-email-set, report-email-clear, report-email-test</pre>
         <thead><tr><th>Verb</th><th>Trust required</th><th>Fields</th><th>Description</th></tr></thead>
         <tbody>
           <tr><td><code>add_destination</code></td><td>Yes</td><td><code>name</code>, <code>repo</code></td><td>Calls <code>BSAFE.exe add-destination</code>.</td></tr>
-          <tr><td><code>list_destinations</code></td><td>Yes</td><td>(none)</td><td>Calls <code>BSAFE.exe list-destinations</code>.</td></tr>
+          <tr><td><code>list_destinations</code></td><td>Yes</td><td>(none)</td><td>Uses Core to list destinations. Response may include <code>data</code> (JSON array of {name, path}).</td></tr>
         </tbody>
       </table>
 
@@ -136,7 +136,8 @@ report-email-get, report-email-set, report-email-clear, report-email-test</pre>
           <tr><td><code>plan_add</code></td><td>Yes</td><td><code>repo</code>, <code>name</code>, <code>type</code>, <code>keepDays</code>, <code>volume</code>, <code>scheduleMode</code>, <code>scheduleTimeUtc</code></td><td>Calls <code>BSAFE.exe plan-add</code>. Also registers the repo for scheduler polling.</td></tr>
           <tr><td><code>plan_update</code></td><td>Yes</td><td><code>repo</code>, <code>name</code>, and optional: <code>type</code>, <code>volume</code>, <code>keepDays</code>, <code>scheduleMode</code>, <code>scheduleTimeUtc</code></td><td>Calls <code>BSAFE.exe plan-update</code> with only the fields provided.</td></tr>
           <tr><td><code>plan_delete</code></td><td>Yes</td><td><code>repo</code>, <code>name</code></td><td>Calls <code>BSAFE.exe plan-delete</code>.</td></tr>
-          <tr><td><code>plan_list</code></td><td>Yes</td><td><code>repo</code></td><td>Calls <code>BSAFE.exe plan-list</code>.</td></tr>
+          <tr><td><code>plan_list</code></td><td>Yes</td><td><code>repo</code></td><td>Uses Core to list plans in the repo. Response may include <code>data</code> (JSON array of plan objects).</td></tr>
+          <tr><td><code>repo_status</code></td><td>Yes</td><td><code>repo</code></td><td>Uses Core in-process (<code>GetRepoStatus</code>): reads repo manifest count and last run from bsafe.bst, returns <code>data</code> (JSON object with keys such as MANIFEST_COUNT, LAST_OP, LAST_RESULT, LAST_FINISHED). No CLI spawn.</td></tr>
           <tr><td><code>plan_run</code></td><td>Yes</td><td><code>repo</code>, <code>name</code></td><td>Calls <code>BSAFE.exe plan-run</code>.</td></tr>
         </tbody>
       </table>

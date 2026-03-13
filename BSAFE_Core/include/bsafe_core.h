@@ -52,6 +52,20 @@ ExecResult PlanList(const std::wstring& repo);
 // Returns true if repo is local, or connection succeeded or was already present. Call before PlanList for UNC repos.
 bool EnsureRepoConnected(const std::wstring& repo);
 
+// Repo status in-process (no CLI spawn). Same data as "status --repo <path> --telemetry" for GUI: manifest count and last run.
+struct RepoStatusResult {
+  bool ok = false;
+  std::string errorMessage;
+  uint64_t manifestCount = 0;
+  std::string lastOp;
+  std::string lastResult;
+  std::string lastStarted;
+  std::string lastFinished;
+  std::string lastDuration;
+  std::string lastError;
+};
+RepoStatusResult GetRepoStatus(const std::wstring& repo);
+
 // Stored backup path (registry) and share credentials (Credential Manager).
 std::string GetBackupPath();
 bool SetBackupPath(const std::wstring& path);

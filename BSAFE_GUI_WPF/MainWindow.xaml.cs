@@ -237,7 +237,11 @@ public partial class MainWindow : Window
         _statusRefreshTimer.Tick += (_, _) =>
         {
             try { _ = RefreshManagerStatusAsync(); }
-            catch (Exception ex) { Debug.WriteLine($"[BSAFE_GUI_WPF] Timer tick: {ex.Message}"); }
+            catch (Exception ex)
+            {
+                Debug.WriteLine($"[BSAFE_GUI_WPF] Timer tick: {ex.Message}");
+                AppendOutput($"[{DateTime.Now:T}] [status_refresh] ERROR " + ex.Message);
+            }
         };
         _statusRefreshTimer.Start();
 
@@ -245,7 +249,12 @@ public partial class MainWindow : Window
         _activityRefreshTimer.Tick += (_, _) =>
         {
             try { _ = RefreshActivityStateAsync(); }
-            catch (Exception ex) { Debug.WriteLine($"[BSAFE_GUI_WPF] Activity tick: {ex.Message}"); }
+            catch (Exception ex)
+            {
+                Debug.WriteLine($"[BSAFE_GUI_WPF] Activity tick: {ex.Message}");
+                if (IsServiceConnectionException(ex))
+                    AppendOutput($"[{DateTime.Now:T}] [activity_refresh] ERROR " + ex.Message);
+            }
         };
         _activityRefreshTimer.Start();
         _ = RefreshActivityStateAsync();
@@ -741,10 +750,24 @@ public partial class MainWindow : Window
             var resp = await LocalIpcClient.RequestAsync(new IpcMessage { Verb = "list_destinations" });
             _destinationsList.Clear();
             _destinationsData.Clear();
-            var output = GetField(resp, "output") ?? "";
-            if (string.Equals(GetField(resp, "ok"), "1", StringComparison.Ordinal))
+            var ok = string.Equals(GetField(resp, "ok"), "1", StringComparison.Ordinal);
+            if (ok)
             {
-                ParseDestinationsOutput(output);
+                var data = GetField(resp, "data");
+                var usedJson = !string.IsNullOrWhiteSpace(data) && TryParseDestinationsJson(data);
+                if (!usedJson)
+                {
+                    ParseDestinationsOutput(GetField(resp, "output") ?? "");
+                    if (_destinationsList.Count == 0 && !string.IsNullOrWhiteSpace(data))
+                        AppendOutput($"[{DateTime.Now:T}] [list_destinations] Response had data but parsing failed; check service version.");
+                }
+            }
+            else
+            {
+                var msg = GetField(resp, "message") ?? "List destinations failed.";
+                _statusText.Text = "Error: destinations";
+                ShowFeedbackOnDispatcher(msg, true);
+                AppendOutput($"[{DateTime.Now:T}] [list_destinations] ERROR " + msg);
             }
             PopulateDestinationCombos();
             RenderDestinationsList();
@@ -752,8 +775,36 @@ public partial class MainWindow : Window
         catch (Exception ex)
         {
             Debug.WriteLine($"[BSAFE_GUI_WPF] LoadDestinations: {ex.Message}");
+            AppendOutput($"[{DateTime.Now:T}] [list_destinations] ERROR " + ex.Message);
+            _statusText.Text = "Error: destinations";
+            ShowFeedbackOnDispatcher("Could not load destinations: " + ex.Message, true);
             if (IsServiceConnectionException(ex))
                 Dispatcher.Invoke(() => ShowServiceUnreachableOnce());
+        }
+    }
+
+    private bool TryParseDestinationsJson(string json)
+    {
+        try
+        {
+            using var doc = JsonDocument.Parse(json);
+            var root = doc.RootElement;
+            if (root.ValueKind != JsonValueKind.Array) return false;
+            foreach (var el in root.EnumerateArray())
+            {
+                var name = el.TryGetProperty("name", out var n) ? n.GetString()?.Trim() : null;
+                var path = el.TryGetProperty("path", out var p) ? p.GetString()?.Trim() : null;
+                if (!string.IsNullOrEmpty(name) && !string.IsNullOrEmpty(path))
+                {
+                    _destinationsList.Add((name, path));
+                    _destinationsData.Add((name, path));
+                }
+            }
+            return true;
+        }
+        catch
+        {
+            return false;
         }
     }
 
@@ -912,6 +963,7 @@ public partial class MainWindow : Window
         if (_planFormView != null) _planFormView.Visibility = Visibility.Collapsed;
         if (_destinationsView != null) _destinationsView.Visibility = Visibility.Visible;
         SetPlanTabHighlight(listPlans: false, destinations: true);
+        ShowFeedback(null, false);
     }
 
     private async Task TestDestinationAsync()
@@ -923,6 +975,15 @@ public partial class MainWindow : Window
             _statusText.Text = "Error: path required";
             ShowFeedbackOnDispatcher("Enter a path first.", true);
             return;
+        }
+        var name = _destNameBox.Text?.Trim();
+        var user = _destUserBox.Text?.Trim();
+        var password = _destPasswordBox.Password ?? "";
+        if (IsUncPath(path) && !string.IsNullOrWhiteSpace(name) && !string.IsNullOrWhiteSpace(user))
+        {
+            await ExecuteIpcAsync("add_destination", new Dictionary<string, string> { ["name"] = name, ["repo"] = path });
+            if (!string.IsNullOrEmpty(password))
+                await ExecuteIpcAsync("set_destination_credentials", new Dictionary<string, string> { ["name"] = name, ["user"] = user, ["password"] = password });
         }
         AppendOutput($"[{DateTime.Now:T}] [dest] Testing read/write for: {path}");
         _statusText.Text = "Testing read/write...";
@@ -988,8 +1049,9 @@ public partial class MainWindow : Window
         if (ok && IsUncPath(path))
         {
             var user = _destUserBox.Text?.Trim();
-            if (!string.IsNullOrWhiteSpace(user))
-                await ExecuteIpcAsync("set_destination_credentials", new Dictionary<string, string> { ["name"] = name, ["user"] = user, ["password"] = _destPasswordBox.Password ?? "" });
+            var password = _destPasswordBox.Password ?? "";
+            if (!string.IsNullOrWhiteSpace(user) && !string.IsNullOrEmpty(password))
+                await ExecuteIpcAsync("set_destination_credentials", new Dictionary<string, string> { ["name"] = name, ["user"] = user, ["password"] = password });
         }
         if (ok)
         {
@@ -1940,7 +2002,12 @@ public partial class MainWindow : Window
                 if (root.TryGetProperty("updateAvailable", out var avail))
                     updateAvailable = avail.ValueKind == JsonValueKind.True || (avail.ValueKind == JsonValueKind.String && (avail.GetString() == "true" || avail.GetString() == "1"));
             }
-            catch (Exception ex) { Debug.WriteLine($"[BSAFE_GUI_WPF] Update check JSON parse fallback: {ex.Message}"); updateAvailable = output.Contains("\"updateAvailable\":true", StringComparison.Ordinal) || output.Contains("\"updateAvailable\":1", StringComparison.Ordinal); }
+            catch (Exception ex)
+            {
+                Debug.WriteLine($"[BSAFE_GUI_WPF] Update check JSON parse fallback: {ex.Message}");
+                AppendOutput($"[{DateTime.Now:T}] [update_check] Parse fallback: " + ex.Message);
+                updateAvailable = output.Contains("\"updateAvailable\":true", StringComparison.Ordinal) || output.Contains("\"updateAvailable\":1", StringComparison.Ordinal);
+            }
 
             if (updateAvailable && _updateNowBtn != null)
             {
@@ -2281,6 +2348,7 @@ public partial class MainWindow : Window
         catch (Exception ex)
         {
             Debug.WriteLine($"[BSAFE_GUI_WPF] RefreshActivityState: {ex.Message}");
+            Dispatcher.Invoke(() => AppendOutput($"[{DateTime.Now:T}] [activity_status] ERROR " + ex.Message));
         }
     }
 
@@ -2354,7 +2422,11 @@ public partial class MainWindow : Window
             _licenseRefreshTimer?.Stop();
             _licenseRefreshTimer = null;
             try { await DoScheduledLicenseRefreshAsync(); }
-            catch (Exception ex) { Debug.WriteLine($"[BSAFE_GUI_WPF] Scheduled license refresh: {ex.Message}"); }
+            catch (Exception ex)
+            {
+                Debug.WriteLine($"[BSAFE_GUI_WPF] Scheduled license refresh: {ex.Message}");
+                AppendOutput($"[{DateTime.Now:T}] [license_refresh] ERROR " + ex.Message);
+            }
         };
         _licenseRefreshTimer.Start();
     }
@@ -2492,6 +2564,7 @@ public partial class MainWindow : Window
         catch (Exception ex)
         {
             var msg = ex.InnerException?.Message ?? ex.Message;
+            AppendOutput($"[{DateTime.Now:T}] [manager] Connection failed: " + msg);
             _managerStatusText.Text = $"Connection failed: {msg}";
             _managerStatusText.Foreground = new SolidColorBrush(System.Windows.Media.Color.FromArgb(230, 248, 113, 113));
             AppendOutput($"[{DateTime.Now:T}] [manager] Connection failed: {msg}");
@@ -2555,8 +2628,9 @@ public partial class MainWindow : Window
             await RefreshLicenseStatusAsync();
             await RefreshManagerStatusAsync();
         }
-        catch
+        catch (Exception ex)
         {
+            AppendOutput($"[{DateTime.Now:T}] [startup] License/manager probe failed: " + ex.Message);
             ApplyLicenseStatusVisual("unknown");
         }
     }
@@ -2587,8 +2661,9 @@ public partial class MainWindow : Window
             else if (string.IsNullOrWhiteSpace(_managerUrlBox.Text))
                 _managerUrlBox.Text = "https://localhost:8443";
         }
-        catch
+        catch (Exception ex)
         {
+            AppendOutput($"[{DateTime.Now:T}] [manager_status] ERROR " + ex.Message);
             _lastManagerUrl = string.Empty;
             ApplyManagedStatusVisual(false);
         }
@@ -2634,9 +2709,19 @@ public partial class MainWindow : Window
                 var resp = await LocalIpcClient.RequestAsync(req);
                 var ok = string.Equals(GetField(resp, "ok"), "1", StringComparison.Ordinal);
                 AppendOutput($"[{DateTime.Now:T}] [plan_list] {(ok ? "OK" : "ERROR")} {path}");
+                if (!ok)
+                {
+                    var msg = GetField(resp, "message") ?? "plan list failed";
+                    AppendOutput($"[{DateTime.Now:T}] [plan_list] {path}: {msg}");
+                }
                 if (ok)
                 {
-                    var plans = ParsePlanListOutput(GetField(resp, "output") ?? "");
+                    var data = GetField(resp, "data");
+                    var plans = !string.IsNullOrWhiteSpace(data)
+                        ? ParsePlansJson(data)
+                        : ParsePlanListOutput(GetField(resp, "output") ?? "");
+                    if (plans.Count == 0 && !string.IsNullOrWhiteSpace(data))
+                        AppendOutput($"[{DateTime.Now:T}] [plan_list] {path}: response had data but no plans parsed.");
                     foreach (var p in plans)
                     {
                         p["repo"] = path;
@@ -2650,11 +2735,20 @@ public partial class MainWindow : Window
                 }
             }
             _statusText.Text = "Fetching repo status...";
-            _planListData.Clear();
-            _planListData.AddRange(allPlans);
+            if (allPlans.Count > 0)
+            {
+                _planListData.Clear();
+                _planListData.AddRange(allPlans);
+            }
+            else
+            {
+                AppendOutput($"[{DateTime.Now:T}] [plan_list] No plans could be loaded (e.g. UNC credentials needed). Showing last known list if any.");
+                _statusText.Text = "Could not refresh plans (check UNC credentials). Showing last known list.";
+                ShowFeedbackOnDispatcher("Could not refresh plan list. Set destination credentials and click Refresh.", true);
+            }
             _repoStatusByPath.Clear();
             var repos = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            foreach (var p in allPlans)
+            foreach (var p in _planListData)
             {
                 var r = p.GetValueOrDefault("repo", "");
                 if (!string.IsNullOrWhiteSpace(r)) repos.Add(r);
@@ -2665,7 +2759,8 @@ public partial class MainWindow : Window
                 if (status != null && status.Count > 0)
                     _repoStatusByPath[repo] = status;
             }
-            _statusText.Text = "Done: plan_list";
+            if (allPlans.Count > 0)
+                _statusText.Text = "Done: plan_list";
             RenderPlanList();
         }
         catch (Exception ex)
@@ -2702,17 +2797,50 @@ public partial class MainWindow : Window
         if (string.IsNullOrWhiteSpace(repoPath)) return null;
         try
         {
-            var args = "status --repo \"" + EscapeCliArg(repoPath) + "\" --telemetry";
-            var req = new IpcMessage { Verb = "run_cli" };
-            req.Fields["args"] = args;
+            var req = new IpcMessage { Verb = "repo_status" };
+            req.Fields["repo"] = repoPath;
             var resp = await LocalIpcClient.RequestAsync(req);
-            if (!string.Equals(GetField(resp, "ok"), "1", StringComparison.Ordinal)) return null;
+            if (!string.Equals(GetField(resp, "ok"), "1", StringComparison.Ordinal))
+            {
+                var msg = GetField(resp, "message") ?? "repo status failed";
+                AppendOutput($"[{DateTime.Now:T}] [repo_status] {repoPath}: {msg}");
+                return null;
+            }
+            var data = GetField(resp, "data");
+            if (!string.IsNullOrWhiteSpace(data) && TryParseStatusJson(data, out var status))
+                return status;
             var output = GetField(resp, "output") ?? "";
             return ParseStatusTelemetryOutput(output);
         }
+        catch (Exception ex)
+        {
+            AppendOutput($"[{DateTime.Now:T}] [repo_status] {repoPath}: " + ex.Message);
+            return null;
+        }
+    }
+
+    private static bool TryParseStatusJson(string json, out Dictionary<string, string>? dict)
+    {
+        dict = null;
+        try
+        {
+            using var doc = JsonDocument.Parse(json);
+            var root = doc.RootElement;
+            if (root.ValueKind != JsonValueKind.Object) return false;
+            var d = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var prop in root.EnumerateObject())
+            {
+                var v = prop.Value.ValueKind == JsonValueKind.String
+                    ? prop.Value.GetString()
+                    : prop.Value.ToString();
+                if (v != null) d[prop.Name] = v;
+            }
+            dict = d;
+            return true;
+        }
         catch
         {
-            return null;
+            return false;
         }
     }
 
@@ -2722,7 +2850,11 @@ public partial class MainWindow : Window
         try
         {
             var resp = await LocalIpcClient.RequestAsync(new IpcMessage { Verb = "scheduler_status" });
-            if (!string.Equals(GetField(resp, "ok"), "1", StringComparison.Ordinal)) return map;
+            if (!string.Equals(GetField(resp, "ok"), "1", StringComparison.Ordinal))
+            {
+                AppendOutput($"[{DateTime.Now:T}] [scheduler_status] ERROR " + (GetField(resp, "message") ?? "scheduler status failed"));
+                return map;
+            }
             var output = GetField(resp, "output") ?? "";
             foreach (var line in output.Replace("\r", "").Split('\n', StringSplitOptions.RemoveEmptyEntries))
             {
@@ -2746,7 +2878,7 @@ public partial class MainWindow : Window
         }
         catch (Exception ex)
         {
-            Dispatcher.Invoke(() => AppendOutput($"[{DateTime.Now:T}] [plans] ERROR {ex.Message}"));
+            Dispatcher.Invoke(() => AppendOutput($"[{DateTime.Now:T}] [scheduler_status] ERROR {ex.Message}"));
         }
         return map;
     }
@@ -3008,7 +3140,10 @@ public partial class MainWindow : Window
                 _planListProgressText.Text = string.IsNullOrEmpty(detail) ? phaseLabel : $"{phaseLabel}  {detail}";
             });
         }
-        catch { }
+        catch (Exception ex)
+        {
+            Dispatcher.Invoke(() => AppendOutput($"[{DateTime.Now:T}] [activity_status] ERROR " + ex.Message));
+        }
     }
 
     private async Task RunSelectedPlanWithProgressAsync()
@@ -3341,6 +3476,7 @@ public partial class MainWindow : Window
         if (_planFormView != null) _planFormView.Visibility = Visibility.Collapsed;
         if (_destinationsView != null) _destinationsView.Visibility = Visibility.Collapsed;
         SetPlanTabHighlight(listPlans: true, addPlan: false, destinations: false);
+        ShowFeedback(null, false);
     }
 
     private void ShowPlanFormView()
@@ -3349,6 +3485,7 @@ public partial class MainWindow : Window
         if (_planFormView != null) _planFormView.Visibility = Visibility.Visible;
         if (_destinationsView != null) _destinationsView.Visibility = Visibility.Collapsed;
         SetPlanTabHighlight(listPlans: false, addPlan: true, destinations: false);
+        ShowFeedback(null, false);
     }
 
     private void SetPlanTabHighlight(bool listPlans, bool addPlan = false, bool destinations = false)
@@ -3451,6 +3588,31 @@ public partial class MainWindow : Window
             }
         }
         RefreshVolumeList();
+    }
+
+    private static List<Dictionary<string, string>> ParsePlansJson(string json)
+    {
+        var result = new List<Dictionary<string, string>>();
+        try
+        {
+            using var doc = JsonDocument.Parse(json);
+            var root = doc.RootElement;
+            if (root.ValueKind != JsonValueKind.Array) return result;
+            foreach (var el in root.EnumerateArray())
+            {
+                var dict = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                foreach (var prop in el.EnumerateObject())
+                {
+                    var v = prop.Value.ValueKind == JsonValueKind.String
+                        ? prop.Value.GetString()
+                        : prop.Value.ToString();
+                    if (v != null) dict[prop.Name] = v;
+                }
+                if (dict.ContainsKey("name")) result.Add(dict);
+            }
+        }
+        catch { /* fallback to text parsing is done by caller */ }
+        return result;
     }
 
     private static List<Dictionary<string, string>> ParsePlanListOutput(string output)
@@ -3630,7 +3792,9 @@ public partial class MainWindow : Window
             else
             {
                 // ExecuteIpcAsync already surfaces the service message on the feedback strip for plan_add/plan_update.
-                AppendOutput($"[{DateTime.Now:T}] [plan] Save failed. See message above (common: repo already exists on NAS, set credentials; encrypted repo needs password stored first).");
+                AppendOutput($"[{DateTime.Now:T}] [plan] Save failed. See message above.");
+                if (IsUncPath(repo ?? ""))
+                    AppendOutput($"[{DateTime.Now:T}] [plan] For UNC: open Destinations, select this destination, enter username and password, click Save, then try saving the plan again.");
             }
         }
         catch (Exception ex)
@@ -3973,7 +4137,7 @@ public partial class MainWindow : Window
         }
     }
 
-    private static async Task<string> QueryServiceStateAsync()
+    private async Task<string> QueryServiceStateAsync()
     {
         try
         {
@@ -3997,8 +4161,9 @@ public partial class MainWindow : Window
             if (proc.ExitCode != 0) return "not installed";
             return "unknown";
         }
-        catch
+        catch (Exception ex)
         {
+            Dispatcher.Invoke(() => AppendOutput($"[{DateTime.Now:T}] [service] sc query failed: " + ex.Message));
             return "unknown";
         }
     }

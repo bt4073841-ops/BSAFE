@@ -3,13 +3,16 @@
 
 #include <windows.h>
 #include <wincred.h>
+#include <wincrypt.h>
 
 #include <algorithm>
 #include <cstring>
 #include <sstream>
 #include <stdexcept>
+#include <vector>
 
 #pragma comment(lib, "Advapi32.lib")
+#pragma comment(lib, "Crypt32.lib")
 
 namespace Settings {
 
@@ -17,7 +20,9 @@ namespace {
 
 const wchar_t kRoot[] = L"SOFTWARE\\BSAFE";
 const wchar_t kConfig[] = L"Config";
+const wchar_t kCredStoreSubkey[] = L"Credentials";
 const wchar_t kCredPrefix[] = L"BSAFE:";
+const char kDpapiEntropy[] = "BSAFE_Cred_DPAPI_v1";
 
 HKEY OpenRoot(bool create) {
   HKEY h = nullptr;
@@ -112,6 +117,104 @@ static std::wstring CredTargetName(const std::wstring& targetName) {
   return std::wstring(kCredPrefix) + targetName;
 }
 
+// Safe registry subkey from target name (no backslash; max 255 chars). Used for DPAPI fallback.
+static std::wstring CredRegKeyFromTarget(const std::wstring& targetName) {
+  std::wstring out;
+  out.reserve(std::min(targetName.size(), size_t(240)));
+  for (wchar_t c : targetName) {
+    if (c == L'\\') out += L'_';
+    else if (c != L'\0') out += c;
+    if (out.size() >= 240) break;
+  }
+  return out;
+}
+
+// Fallback: store in HKLM\SOFTWARE\BSAFE\Credentials\<key> as DPAPI-encrypted REG_BINARY (user\0password).
+static bool StoreCredentialsRegistryFallback(const std::wstring& targetName, const std::wstring& user, const std::wstring& password) {
+  std::vector<wchar_t> raw;
+  for (wchar_t c : user) raw.push_back(c);
+  raw.push_back(L'\0');
+  for (wchar_t c : password) raw.push_back(c);
+  raw.push_back(L'\0');
+  const BYTE* data = reinterpret_cast<const BYTE*>(raw.data());
+  const DWORD dataLen = static_cast<DWORD>(raw.size() * sizeof(wchar_t));
+  DATA_BLOB in = { dataLen, const_cast<BYTE*>(data) };
+  DATA_BLOB entropy = {};
+  entropy.cbData = sizeof(kDpapiEntropy) - 1;
+  entropy.pbData = reinterpret_cast<BYTE*>(const_cast<char*>(kDpapiEntropy));
+  DATA_BLOB out = {};
+  if (!CryptProtectData(&in, L"BSAFE", &entropy, nullptr, nullptr, 0, &out)) return false;
+  HKEY root = OpenRoot(true);
+  if (!root) { LocalFree(out.pbData); return false; }
+  HKEY hCred = nullptr;
+  LONG r = RegCreateKeyExW(root, kCredStoreSubkey, 0, nullptr, REG_OPTION_NON_VOLATILE, KEY_READ | KEY_WRITE, nullptr, &hCred, nullptr);
+  RegCloseKey(root);
+  if (r != ERROR_SUCCESS) { LocalFree(out.pbData); return false; }
+  std::wstring subkey = CredRegKeyFromTarget(targetName);
+  if (subkey.empty()) { RegCloseKey(hCred); LocalFree(out.pbData); return false; }
+  HKEY hSub = nullptr;
+  r = RegCreateKeyExW(hCred, subkey.c_str(), 0, nullptr, REG_OPTION_NON_VOLATILE, KEY_READ | KEY_WRITE, nullptr, &hSub, nullptr);
+  RegCloseKey(hCred);
+  if (r != ERROR_SUCCESS) { LocalFree(out.pbData); return false; }
+  r = RegSetValueExW(hSub, L"Blob", 0, REG_BINARY, out.pbData, out.cbData);
+  RegCloseKey(hSub);
+  SecureZeroMemory(out.pbData, out.cbData);
+  LocalFree(out.pbData);
+  return (r == ERROR_SUCCESS);
+}
+
+static bool GetCredentialsRegistryFallback(const std::wstring& targetName, std::wstring& outUser, std::wstring& outPassword) {
+  outUser.clear();
+  outPassword.clear();
+  HKEY root = OpenRoot(false);
+  if (!root) return false;
+  HKEY hCred = nullptr;
+  if (RegOpenKeyExW(root, kCredStoreSubkey, 0, KEY_READ, &hCred) != ERROR_SUCCESS) { RegCloseKey(root); return false; }
+  RegCloseKey(root);
+  std::wstring subkey = CredRegKeyFromTarget(targetName);
+  if (subkey.empty()) { RegCloseKey(hCred); return false; }
+  HKEY hSub = nullptr;
+  if (RegOpenKeyExW(hCred, subkey.c_str(), 0, KEY_READ, &hSub) != ERROR_SUCCESS) { RegCloseKey(hCred); return false; }
+  RegCloseKey(hCred);
+  DWORD size = 0, type = 0;
+  if (RegQueryValueExW(hSub, L"Blob", nullptr, &type, nullptr, &size) != ERROR_SUCCESS || type != REG_BINARY || size == 0) {
+    RegCloseKey(hSub);
+    return false;
+  }
+  std::vector<BYTE> buf(size);
+  if (RegQueryValueExW(hSub, L"Blob", nullptr, &type, buf.data(), &size) != ERROR_SUCCESS) { RegCloseKey(hSub); return false; }
+  RegCloseKey(hSub);
+  DATA_BLOB in = { size, buf.data() };
+  DATA_BLOB entropy = {};
+  entropy.cbData = sizeof(kDpapiEntropy) - 1;
+  entropy.pbData = reinterpret_cast<BYTE*>(const_cast<char*>(kDpapiEntropy));
+  DATA_BLOB out = {};
+  if (!CryptUnprotectData(&in, nullptr, &entropy, nullptr, nullptr, 0, &out)) return false;
+  const wchar_t* p = reinterpret_cast<const wchar_t*>(out.pbData);
+  const size_t len = out.cbData / sizeof(wchar_t);
+  if (len == 0) { LocalFree(out.pbData); return false; }
+  size_t i = 0;
+  while (i < len && p[i] != L'\0') { outUser += p[i]; ++i; }
+  if (i < len) ++i;
+  while (i < len && p[i] != L'\0') { outPassword += p[i]; ++i; }
+  SecureZeroMemory(out.pbData, out.cbData);
+  LocalFree(out.pbData);
+  return true;
+}
+
+static bool DeleteCredentialsRegistryFallback(const std::wstring& targetName) {
+  std::wstring subkey = CredRegKeyFromTarget(targetName);
+  if (subkey.empty()) return false;
+  HKEY root = OpenRoot(false);
+  if (!root) return false;
+  HKEY hCred = nullptr;
+  if (RegOpenKeyExW(root, kCredStoreSubkey, 0, KEY_READ | KEY_WRITE, &hCred) != ERROR_SUCCESS) { RegCloseKey(root); return false; }
+  RegCloseKey(root);
+  LONG r = RegDeleteKeyW(hCred, subkey.c_str());
+  RegCloseKey(hCred);
+  return (r == ERROR_SUCCESS || r == ERROR_FILE_NOT_FOUND);
+}
+
 bool StoreCredentials(const std::wstring& targetName, const std::wstring& user, const std::wstring& password) {
   std::wstring target = CredTargetName(targetName);
   std::vector<BYTE> blob((password.size() + 1) * sizeof(wchar_t));
@@ -128,27 +231,35 @@ bool StoreCredentials(const std::wstring& targetName, const std::wstring& user, 
   cred.Persist = CRED_PERSIST_LOCAL_MACHINE;
   cred.UserName = const_cast<LPWSTR>(user.c_str());
 
-  return CredWriteW(&cred, 0) != FALSE;
+  const BOOL credOk = CredWriteW(&cred, 0) != FALSE;
+  SecureZeroMemory(blob.data(), blob.size());
+  if (credOk) return true;
+  return StoreCredentialsRegistryFallback(targetName, user, password);
 }
 
 bool GetCredentials(const std::wstring& targetName, std::wstring& outUser, std::wstring& outPassword) {
   std::wstring target = CredTargetName(targetName);
   PCREDENTIALW cred = nullptr;
-  if (!CredReadW(target.c_str(), CRED_TYPE_GENERIC, 0, &cred)) return false;
-  if (cred->UserName) outUser = cred->UserName;
-  if (cred->CredentialBlob && cred->CredentialBlobSize > 0) {
-    size_t len = cred->CredentialBlobSize / sizeof(wchar_t);
-    if (len == 0) { CredFree(cred); return false; }
-    const wchar_t* p = reinterpret_cast<const wchar_t*>(cred->CredentialBlob);
-    outPassword.assign(p, (p[len - 1] == L'\0') ? len - 1 : len);
+  if (CredReadW(target.c_str(), CRED_TYPE_GENERIC, 0, &cred)) {
+    if (cred->UserName) outUser = cred->UserName;
+    if (cred->CredentialBlob && cred->CredentialBlobSize > 0) {
+      size_t len = cred->CredentialBlobSize / sizeof(wchar_t);
+      if (len != 0) {
+        const wchar_t* p = reinterpret_cast<const wchar_t*>(cred->CredentialBlob);
+        outPassword.assign(p, (p[len - 1] == L'\0') ? len - 1 : len);
+      }
+    }
+    CredFree(cred);
+    return true;
   }
-  CredFree(cred);
-  return true;
+  return GetCredentialsRegistryFallback(targetName, outUser, outPassword);
 }
 
 bool DeleteCredentials(const std::wstring& targetName) {
   std::wstring target = CredTargetName(targetName);
-  return CredDeleteW(target.c_str(), CRED_TYPE_GENERIC, 0) != 0;
+  const bool credOk = (CredDeleteW(target.c_str(), CRED_TYPE_GENERIC, 0) != 0);
+  DeleteCredentialsRegistryFallback(targetName);
+  return credOk;
 }
 
 } // namespace Settings

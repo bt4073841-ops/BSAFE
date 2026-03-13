@@ -27,6 +27,10 @@
 #include "../../BSAFE_ServiceCommon/ipc_protocol.h"
 #include "../../BSAFE_ServiceCommon/structured_log.h"
 
+#ifndef BSAFE_VERSION_DEFAULT
+#define BSAFE_VERSION_DEFAULT "0.0.0.1"
+#endif
+
 namespace fs = std::filesystem;
 
 static std::wstring widen_utf8(const std::string& s);
@@ -340,7 +344,7 @@ static void ensure_update_registry_defaults() {
   std::string schema = get_registry_string(HKEY_LOCAL_MACHINE, L"SOFTWARE\\BSAFE\\Config", L"ConfigSchemaVersion", "");
   if (schema.empty()) set_registry_string(HKEY_LOCAL_MACHINE, L"SOFTWARE\\BSAFE\\Config", L"ConfigSchemaVersion", "1");
   std::string iv = get_registry_string(HKEY_LOCAL_MACHINE, L"SOFTWARE\\BSAFE\\Config", L"InstalledVersion", "");
-  if (iv.empty()) set_registry_string(HKEY_LOCAL_MACHINE, L"SOFTWARE\\BSAFE\\Config", L"InstalledVersion", "0.0.0.1");
+  if (iv.empty()) set_registry_string(HKEY_LOCAL_MACHINE, L"SOFTWARE\\BSAFE\\Config", L"InstalledVersion", BSAFE_VERSION_DEFAULT);
   std::string rec = get_registry_string(HKEY_LOCAL_MACHINE, L"SOFTWARE\\BSAFE\\Config", L"ServiceFailureActionsEnabled", "");
   if (rec.empty()) set_registry_string(HKEY_LOCAL_MACHINE, L"SOFTWARE\\BSAFE\\Config", L"ServiceFailureActionsEnabled", "1");
   std::string delay = get_registry_string(HKEY_LOCAL_MACHINE, L"SOFTWARE\\BSAFE\\Config", L"ServiceFailureRestartDelaySec", "");
@@ -977,6 +981,95 @@ static std::string json_escape(const std::string& s) {
         break;
     }
   }
+  return out;
+}
+
+// Build JSON array of destinations from Core output (name\tpath per line). For structured IPC response.
+static std::string build_destinations_json(const std::string& output) {
+  std::string out = "[";
+  bool first = true;
+  std::istringstream is(output);
+  std::string line;
+  while (std::getline(is, line)) {
+    while (!line.empty() && (line.back() == '\r' || line.back() == '\n')) line.pop_back();
+    if (line.empty()) continue;
+    size_t tab = line.find('\t');
+    std::string name = (tab == std::string::npos) ? line : line.substr(0, tab);
+    std::string path = (tab == std::string::npos) ? "" : line.substr(tab + 1);
+    if (!first) out += ",";
+    first = false;
+    out += "{\"name\":\"" + json_escape(name) + "\",\"path\":\"" + json_escape(path) + "\"}";
+  }
+  out += "]";
+  return out;
+}
+
+// Build JSON array of plans from Core output (name\tkey=value per line). For structured IPC response.
+static std::string build_plans_json(const std::string& output) {
+  std::string out = "[";
+  bool first = true;
+  std::istringstream is(output);
+  std::string line;
+  while (std::getline(is, line)) {
+    while (!line.empty() && (line.back() == '\r' || line.back() == '\n')) line.pop_back();
+    if (line.empty()) continue;
+    std::vector<std::string> parts;
+    for (size_t i = 0; i < line.size(); ) {
+      size_t t = line.find('\t', i);
+      if (t == std::string::npos) { parts.push_back(line.substr(i)); break; }
+      parts.push_back(line.substr(i, t - i));
+      i = t + 1;
+    }
+    if (parts.empty()) continue;
+    std::string obj = "{\"name\":\"" + json_escape(parts[0]) + "\"";
+    for (size_t i = 1; i < parts.size(); ++i) {
+      size_t eq = parts[i].find('=');
+      if (eq == std::string::npos) continue;
+      std::string k = parts[i].substr(0, eq);
+      std::string v = eq + 1 < parts[i].size() ? parts[i].substr(eq + 1) : "";
+      obj += ",\"" + json_escape(k) + "\":\"" + json_escape(v) + "\"";
+    }
+    obj += "}";
+    if (!first) out += ",";
+    first = false;
+    out += obj;
+  }
+  out += "]";
+  return out;
+}
+
+// Parse status --telemetry KEY\tvalue lines into a JSON object.
+static std::string build_status_json(const std::string& output) {
+  std::string out = "{";
+  bool first = true;
+  std::istringstream is(output);
+  std::string line;
+  while (std::getline(is, line)) {
+    while (!line.empty() && (line.back() == '\r' || line.back() == '\n')) line.pop_back();
+    if (line.empty()) continue;
+    size_t tab = line.find('\t');
+    if (tab == std::string::npos) continue;
+    std::string key = line.substr(0, tab);
+    std::string value = tab + 1 < line.size() ? line.substr(tab + 1) : "";
+    if (!first) out += ",";
+    first = false;
+    out += "\"" + json_escape(key) + "\":\"" + json_escape(value) + "\"";
+  }
+  out += "}";
+  return out;
+}
+
+// Build JSON from in-process GetRepoStatus result (same keys as CLI telemetry for GUI).
+static std::string build_status_json_from_result(const BsafeCore::RepoStatusResult& r) {
+  std::string out = "{";
+  out += "\"MANIFEST_COUNT\":\"" + std::to_string(r.manifestCount) + "\"";
+  if (!r.lastOp.empty()) out += ",\"LAST_OP\":\"" + json_escape(r.lastOp) + "\"";
+  if (!r.lastResult.empty()) out += ",\"LAST_RESULT\":\"" + json_escape(r.lastResult) + "\"";
+  if (!r.lastStarted.empty()) out += ",\"LAST_STARTED\":\"" + json_escape(r.lastStarted) + "\"";
+  if (!r.lastFinished.empty()) out += ",\"LAST_FINISHED\":\"" + json_escape(r.lastFinished) + "\"";
+  if (!r.lastDuration.empty()) out += ",\"LAST_DURATION\":\"" + json_escape(r.lastDuration) + "\"";
+  if (!r.lastError.empty()) out += ",\"LAST_ERROR\":\"" + json_escape(r.lastError) + "\"";
+  out += "}";
   return out;
 }
 
@@ -1882,7 +1975,7 @@ static BsafeIpc::Message handle_request(const BsafeIpc::Message& req) {
     server = ensure_manager_https(server);
     std::string licenseKey = BsafeIpc::get(req, "licenseKey");
     std::string machineId = BsafeIpc::get(req, "machineId", get_machine_id());
-    std::string currentVersion = BsafeIpc::get(req, "currentVersion", "0.0.0.1");
+    std::string currentVersion = BsafeIpc::get(req, "currentVersion", BSAFE_VERSION_DEFAULT);
     std::string channel = BsafeIpc::get(req, "channel", "stable");
     std::string managed = BsafeIpc::get(req, "managed", "0");
     std::ostringstream b;
@@ -1989,7 +2082,7 @@ static BsafeIpc::Message handle_request(const BsafeIpc::Message& req) {
       }
     }
     if (!st.lastGoodPackage.empty()) st.rollbackPackage = st.lastGoodPackage;
-    st.lastFromVersion = get_registry_string(HKEY_LOCAL_MACHINE, L"SOFTWARE\\BSAFE\\Config", L"InstalledVersion", "0.0.0.1");
+    st.lastFromVersion = get_registry_string(HKEY_LOCAL_MACHINE, L"SOFTWARE\\BSAFE\\Config", L"InstalledVersion", BSAFE_VERSION_DEFAULT);
     write_update_state(st);
 
     set_update_status("installing");
@@ -2277,8 +2370,11 @@ static BsafeIpc::Message handle_request(const BsafeIpc::Message& req) {
   }
   if (req.verb == "list_destinations") {
     auto r = BsafeCore::ListDestinations();
-    return make_result(r.exitCode == 0, r.exitCode == 0 ? "ok" : "list destinations failed",
-                       r.output + (r.error.empty() ? "" : ("\n" + r.error)), r.exitCode);
+    BsafeIpc::Message resp = make_result(r.exitCode == 0, r.exitCode == 0 ? "ok" : "list destinations failed",
+                                         r.output + (r.error.empty() ? "" : ("\n" + r.error)), r.exitCode);
+    if (r.exitCode == 0 && !r.output.empty())
+      resp.fields["data"] = build_destinations_json(r.output);
+    return resp;
   }
   if (req.verb == "delete_destination") {
     std::wstring name = widen_utf8(BsafeIpc::get(req, "name"));
@@ -2334,6 +2430,7 @@ static BsafeIpc::Message handle_request(const BsafeIpc::Message& req) {
     std::wstring repo = widen_utf8(BsafeIpc::get(req, "repo"));
     std::wstring password = widen_utf8(BsafeIpc::get(req, "password"));
     if (repo.empty()) return make_result(false, "repo is required");
+    if (password.empty()) return make_result(false, "password is required to store for scheduled backups");
     bool ok = BsafeCore::SetRepoEncryptPassword(repo, password);
     return make_result(ok, ok ? "encryption password stored in Credential Manager" : "failed to store");
   }
@@ -2371,8 +2468,28 @@ static BsafeIpc::Message handle_request(const BsafeIpc::Message& req) {
     const std::wstring repo = widen_utf8(BsafeIpc::get(req, "repo"));
     auto r = BsafeCore::PlanList(repo);
     if (r.exitCode == 0 && !repo.empty()) remember_schedule_repo(repo);
-    return make_result(r.exitCode == 0, r.exitCode == 0 ? "ok" : "plan list failed",
-                       r.output + (r.error.empty() ? "" : ("\n" + r.error)), r.exitCode);
+    BsafeIpc::Message resp = make_result(r.exitCode == 0, r.exitCode == 0 ? "ok" : "plan list failed",
+                                         r.output + (r.error.empty() ? "" : ("\n" + r.error)), r.exitCode);
+    if (r.exitCode == 0)
+      resp.fields["data"] = build_plans_json(r.output);
+    return resp;
+  }
+  if (req.verb == "repo_status") {
+    const std::wstring repo = widen_utf8(BsafeIpc::get(req, "repo"));
+    if (repo.empty()) return make_result(false, "repo is required");
+    try {
+      BsafeCore::RepoStatusResult status = BsafeCore::GetRepoStatus(repo);
+      if (!status.ok) {
+        return make_result(false, status.errorMessage.empty() ? "repo status failed" : status.errorMessage, "", 2);
+      }
+      BsafeIpc::Message resp = make_result(true, "ok", "", 0);
+      resp.fields["data"] = build_status_json_from_result(status);
+      return resp;
+    } catch (const std::exception& ex) {
+      return make_result(false, std::string("repo status failed: ") + ex.what(), "", 2);
+    } catch (...) {
+      return make_result(false, "repo status failed: unknown error", "", 2);
+    }
   }
   if (req.verb == "plan_update") {
     const std::wstring repo = widen_utf8(BsafeIpc::get(req, "repo"));
@@ -2759,7 +2876,7 @@ static LicenseHeartbeatSnapshot read_license_heartbeat_snapshot() {
 static std::string build_heartbeat_json() {
   std::ostringstream o;
   ULONGLONG upMs = GetTickCount64() - g_serviceStartTick;
-  std::string ver = get_registry_string(HKEY_LOCAL_MACHINE, L"SOFTWARE\\BSAFE\\Config", L"InstalledVersion", "0.0.0.1");
+  std::string ver = get_registry_string(HKEY_LOCAL_MACHINE, L"SOFTWARE\\BSAFE\\Config", L"InstalledVersion", BSAFE_VERSION_DEFAULT);
 
   OSVERSIONINFOEXW ovi{};
   ovi.dwOSVersionInfoSize = sizeof(ovi);

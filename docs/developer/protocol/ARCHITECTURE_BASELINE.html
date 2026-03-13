@@ -95,6 +95,14 @@ BSAFE.exe backup --repo D:\BACKUP --volume C:</pre>
       <h3>No hook into the service</h3>
       <p>CLI commands go directly to <code>BSAFE.exe</code>. There is no need to route them through <code>BSAFE_Service.exe</code>. The service is only involved when the GUI or scheduled tasks need to trigger operations.</p>
 
+      <h2>Headless and Server Core</h2>
+      <p><code>BSAFE_Service.exe</code> and <code>BSAFE.exe</code> are designed to run <strong>without the Windows desktop experience</strong>. They do not depend on user32, gdi32, or an interactive session:</p>
+      <ul>
+        <li><strong>Service:</strong> Console-style process; uses registry, filesystem, Credential Manager, and named pipes. When it spawns <code>BSAFE.exe</code> it uses <code>CREATE_NO_WINDOW</code>. In-process operations (<code>ListDestinations</code>, <code>PlanList</code>, <code>GetRepoStatus</code>) use only filesystem and bsafe.bst reads.</li>
+        <li><strong>BSAFE.exe:</strong> Console application; can be run from Command Prompt, PowerShell, or by the service. No GUI dependencies.</li>
+      </ul>
+      <p>On Server Core or headless installs you can install and run the service and use <code>BSAFE.exe</code> from the command line or scripts. The GUI is optional; scheduled backups and CLI-only usage work without it.</p>
+
       <h2>The service as orchestrator</h2>
       <p><code>BSAFE_Service.exe</code> runs three background threads:</p>
       <table>
@@ -112,9 +120,9 @@ BSAFE.exe backup --repo D:\BACKUP --volume C:</pre>
         <li><code>BsafeCore::GetBsafeExePath()</code> - locates <code>BSAFE.exe</code> relative to the calling binary.</li>
         <li><code>BsafeCore::RunBsafe(args, timeoutMs)</code> - spawns <code>BSAFE.exe</code> with the given arguments, captures stdout/stderr, returns exit code and output.</li>
         <li><code>BsafeCore::RunBsafeStream(args, onLine, timeoutMs, shouldCancel)</code> - streaming variant that calls a callback for each stdout line (used for real-time progress tracking).</li>
-        <li>Convenience wrappers: <code>SetServer()</code>, <code>LicenseActivate()</code>, <code>LicenseRefresh()</code>, <code>PlanAdd()</code>, <code>PlanList()</code>, <code>ListDestinations()</code>, etc.</li>
+        <li>Convenience wrappers: <code>SetServer()</code>, <code>LicenseActivate()</code>, <code>LicenseRefresh()</code>, <code>PlanAdd()</code>, <code>PlanList()</code>, <code>ListDestinations()</code>, <code>GetRepoStatus()</code> (in-process repo status, no CLI spawn), etc.</li>
       </ul>
-      <p>Every "operation" the service performs ultimately calls <code>BSAFE.exe</code> as a child process. The service never directly reads packs, manifests, or indexes.</p>
+      <p>Data-plane operations (backup, restore, list, browse, etc.) are performed by spawning <code>BSAFE.exe</code>. Read-only repo status for the GUI uses <code>GetRepoStatus()</code> in-process (manifest count and last run from bsafe.bst); the service does not spawn the CLI for that.</p>
       <p><code>BSAFE_Engine</code> is a static library containing all backup/restore/repo logic. <code>BSAFE.exe</code> (CLI) and <code>BSAFE_Core</code> (used by the service) both link it, so there is a single compiled engine; no duplicate backup code in the solution.</p>
 
       <h2>IPC: what the GUI can do through the service</h2>

@@ -471,7 +471,7 @@ Report::RegisterResult Report::TestAndRegister(const ServerConfig& cfg, const st
   for (char c : repoPath) { if (c == '\\') json << "\\\\"; else if (c == '"') json << "\\\""; else json << c; }
   json << "\""
        << ",\"os\":\"" << osInfo << "\""
-       << ",\"version\":\"0.0.0.1\""
+       << ",\"version\":\"" << BSAFE_VERSION_STR << "\""
        << ",\"plan_name\":\"" << jesc(planName.empty() ? "default" : planName) << "\""
        << ",\"plan_type\":\"" << jesc(planType.empty() ? "incremental" : planType) << "\""
        << ",\"registered\":\"" << nowUtc << "\""

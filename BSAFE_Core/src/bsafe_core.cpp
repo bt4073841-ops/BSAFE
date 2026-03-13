@@ -484,6 +484,11 @@ ExecResult PlanList(const std::wstring& repo) {
     r.error = "repo path is required.";
     return r;
   }
+  if (!EnsureRepoConnected(repo)) {
+    r.exitCode = 2;
+    r.error = "Cannot reach the repo path. For a network share (UNC), set destination credentials first, then try again.";
+    return r;
+  }
   // Do not create the repo directory here; only list. Folder is created on first backup run or test read/write.
   std::vector<Recovery::BackupPlan> plans;
   if (!Recovery::ListPlansFromRepo(repoRoot, plans)) {
@@ -521,7 +526,50 @@ bool EnsureRepoConnected(const std::wstring& repo) {
   const wchar_t* pp = pass.empty() ? nullptr : pass.c_str();
   DWORD rc = WNetAddConnection2W(&nr, pp, pu, 0);
   if (rc == NO_ERROR || rc == ERROR_ALREADY_ASSIGNED || rc == ERROR_DEVICE_ALREADY_REMEMBERED) return true;
+  if (rc == ERROR_SESSION_CREDENTIAL_CONFLICT) {
+    WNetCancelConnection2W(shareRoot.c_str(), 0, TRUE);
+    rc = WNetAddConnection2W(&nr, pp, pu, 0);
+    if (rc == NO_ERROR || rc == ERROR_ALREADY_ASSIGNED || rc == ERROR_DEVICE_ALREADY_REMEMBERED) return true;
+  }
   return false;
+}
+
+RepoStatusResult GetRepoStatus(const std::wstring& repo) {
+  RepoStatusResult out;
+  if (repo.empty()) {
+    out.errorMessage = "repo path is required";
+    return out;
+  }
+  if (!EnsureRepoConnected(repo)) {
+    out.errorMessage = "cannot reach repo path (for UNC, set destination credentials first)";
+    return out;
+  }
+  fs::path repoRoot(repo);
+  std::error_code ec;
+  if (!fs::exists(repoRoot, ec) || !fs::is_directory(repoRoot, ec)) {
+    out.errorMessage = "repo path does not exist or is not a directory";
+    return out;
+  }
+  fs::path manDir = RepoManifestsDir(repoRoot);
+  if (fs::exists(manDir, ec)) {
+    for (const auto& de : fs::directory_iterator(manDir, ec)) {
+      if (ec) break;
+      if (de.is_regular_file(ec) && de.path().extension() == ".bsm")
+        ++out.manifestCount;
+    }
+  }
+  RunReport lastRun;
+  if (Report::ReadLastRunFromBst(repoRoot, lastRun)) {
+    out.lastOp = lastRun.operation;
+    out.lastResult = lastRun.result;
+    out.lastStarted = lastRun.startedUtc;
+    out.lastFinished = lastRun.finishedUtc;
+    out.lastDuration = std::to_string(lastRun.durationSeconds);
+    if (!lastRun.errorMessage.empty())
+      out.lastError = lastRun.errorMessage;
+  }
+  out.ok = true;
+  return out;
 }
 
 std::string GetBackupPath() {

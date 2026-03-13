@@ -53,7 +53,10 @@
 
 namespace fs = std::filesystem;
 
-static constexpr const char* kVersion = "0.0.0.1";
+#ifndef BSAFE_VERSION_STR
+#define BSAFE_VERSION_STR "0.0.0.1"
+#endif
+static constexpr const char* kVersion = BSAFE_VERSION_STR;
 
 // ---------------------------------------------------------------------------
 // Utility helpers

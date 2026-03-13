@@ -253,7 +253,7 @@ BSAFE.exe set-server --server-url https://dashboard-host:8443 --api-key YOUR_KEY
 BSAFE.exe set-server --repo E:\backups --server-url https://dashboard-host:8443 --api-key YOUR_KEY</code></pre>
     <p>See <a href="DOCUMENTATION_SERVER.html">BSAFE Management Server documentation</a> for server setup, TLS certificates, and dashboard details.</p>
 
-    <p><strong>Tips:</strong> Add <code>--resume</code> to backup for interrupt/resume support. Add <code>--gc-after</code> to run retention after each backup. Add <code>--machine</code> for structured output (scripting/GUI). Incrementals are automatic (only changed data is stored). The NTFS USN journal is used automatically to skip reading unchanged blocks.</p>
+    <p><strong>Tips:</strong> Add <code>--resume</code> to backup for interrupt/resume support. Add <code>--gc-after</code> to run retention after each backup. Add <code>--telemetry</code> for structured output (scripting/GUI). Incrementals are automatic (only changed data is stored). The NTFS USN journal is used automatically to skip reading unchanged blocks.</p>
   </div>
 
   <main>
@@ -393,11 +393,11 @@ BSAFE.exe help
 BSAFE.exe &lt;command&gt; --help</code></pre>
 
       <h3>backup</h3>
-      <pre><code>BSAFE.exe backup --repo &lt;path&gt; --volume &lt;C:&gt; [--resume] [--rescue] [--full] [--machine] [--coexist strict|warn|force]
+      <pre><code>BSAFE.exe backup --repo &lt;path&gt; --volume &lt;C:&gt; [--resume] [--rescue] [--full] [--telemetry] [--coexist strict|warn|force]
   [--vss-timeout-sec 900] [--vss-provider prefer-microsoft|auto|microsoft|storagecraft|prefer-storagecraft|{GUID}]
   [--vss-no-writers] [--no-vss-auto-fallback-nowriters]
 
-BSAFE.exe backup --repo &lt;path&gt; --disk &lt;N&gt; [--resume] [--rescue] [--machine] [--coexist strict|warn|force]
+BSAFE.exe backup --repo &lt;path&gt; --disk &lt;N&gt; [--resume] [--rescue] [--telemetry] [--coexist strict|warn|force]
   [--vss-timeout-sec 900] [--vss-provider prefer-microsoft|auto|microsoft|storagecraft|prefer-storagecraft|{GUID}]
   [--vss-no-writers] [--no-vss-auto-fallback-nowriters]</code></pre>
       <table>
@@ -426,12 +426,12 @@ BSAFE.exe backup --repo &lt;path&gt; --disk &lt;N&gt; [--resume] [--rescue] [--m
           <tr><td><code>--no-compress</code></td><td>off</td><td>Store chunks uncompressed (default: XPRESS compression)</td></tr>
           <tr><td><code>--encrypt</code></td><td>off</td><td>Encrypt chunk payloads at rest (AES-256-GCM). Requires <code>--password</code>. Creates <code>repo\manifests\repo.encrypted</code> with salt on first use.</td></tr>
           <tr><td><code>--password</code></td><td></td><td>Password: <code>env:VARNAME</code>, <code>file:path</code>, <code>stdin</code>, or literal (e.g. <code>--password mysecret</code>). Required for <code>--encrypt</code> or when opening an encrypted repo (restore, verify, get, repack). Literal is visible in process listings.</td></tr>
-          <tr><td><code>--machine</code></td><td>off</td><td>Structured output for scripting/GUI</td></tr>
+          <tr><td><code>--telemetry</code></td><td>off</td><td>Structured output for scripting/GUI</td></tr>
         </tbody>
       </table>
 
       <h3>get</h3>
-      <pre><code>BSAFE.exe get --repo &lt;path&gt; (--latest | --manifest &lt;file&gt; | --at &lt;prefix&gt;) --path &lt;\path\in\volume&gt; --out &lt;file&gt; [--password ...] [--best-effort] [--machine]</code></pre>
+      <pre><code>BSAFE.exe get --repo &lt;path&gt; (--latest | --manifest &lt;file&gt; | --at &lt;prefix&gt;) --path &lt;\path\in\volume&gt; --out &lt;file&gt; [--password ...] [--best-effort] [--telemetry]</code></pre>
       <p>If the repo is encrypted, use <code>--password env:VAR</code>, <code>--password file:path</code>, <code>--password stdin</code>, or <code>--password &lt;literal&gt;</code>.</p>
       <table>
         <thead><tr><th>Option</th><th>Description</th></tr></thead>
@@ -442,7 +442,7 @@ BSAFE.exe backup --repo &lt;path&gt; --disk &lt;N&gt; [--resume] [--rescue] [--m
           <tr><td><code>--path</code></td><td>NTFS path inside the volume (example: <code>\Windows\System32\drivers\etc\hosts</code>)</td></tr>
           <tr><td><code>--out</code></td><td>Output file path on the local filesystem</td></tr>
           <tr><td><code>--best-effort</code></td><td>If some blocks are missing/corrupt, fill with zeros and continue when possible</td></tr>
-          <tr><td><code>--machine</code></td><td>Structured output for scripting/GUI</td></tr>
+          <tr><td><code>--telemetry</code></td><td>Structured output for scripting/GUI</td></tr>
         </tbody>
       </table>
       <div class="note">Current implementation supports NTFS manifests and extracts the unnamed <code>$DATA</code> stream.</div>
@@ -525,7 +525,7 @@ BSAFE.exe backup --repo &lt;path&gt; --disk &lt;N&gt; [--resume] [--rescue] [--m
       </table>
 
       <h3>verify</h3>
-      <pre><code>BSAFE.exe verify --repo &lt;path&gt; (--latest | --manifest &lt;file&gt; | --at &lt;prefix&gt;) [--password ...] [--check-seal] [--quick] [--pack-hash | --pack-hash-all] [--machine]</code></pre>
+      <pre><code>BSAFE.exe verify --repo &lt;path&gt; (--latest | --manifest &lt;file&gt; | --at &lt;prefix&gt;) [--password ...] [--check-seal] [--quick] [--pack-hash | --pack-hash-all] [--telemetry]</code></pre>
       <p>Exit 0 = OK. Exit 3 = missing/corrupt chunks or seal mismatch. If the repo is encrypted, supply <code>--password</code> so chunk content and seal can be verified.</p>
       <div class="note">
         <p><code>--quick</code> is a fast metadata-only check that does not read and hash chunk payloads. It validates that every manifest chunk is present in the index and references a valid, sealed pack region.</p>
@@ -534,21 +534,21 @@ BSAFE.exe backup --repo &lt;path&gt; --disk &lt;N&gt; [--resume] [--rescue] [--m
       </div>
 
       <h3>status</h3>
-      <pre><code>BSAFE.exe status --repo &lt;path&gt; [--cleanup-stale] [--plan-cleanup] [--machine]</code></pre>
-      <p>Reports lock state, index/pack stats, incomplete attempts, repack staging, and unknown directories. With <code>--machine</code>, emits <code>ENCRYPTED</code> 1 or 0 so scripts know when <code>--password</code> is required for restore/verify/get/repack.</p>
+      <pre><code>BSAFE.exe status --repo &lt;path&gt; [--cleanup-stale] [--plan-cleanup] [--telemetry]</code></pre>
+      <p>Reports lock state, index/pack stats, incomplete attempts, repack staging, and unknown directories. With <code>--telemetry</code>, emits <code>ENCRYPTED</code> 1 or 0 so scripts know when <code>--password</code> is required for restore/verify/get/repack.</p>
 
       <h3>cleanup</h3>
-      <pre><code>BSAFE.exe cleanup --repo &lt;path&gt; [--dry-run] [--machine]</code></pre>
+      <pre><code>BSAFE.exe cleanup --repo &lt;path&gt; [--dry-run] [--telemetry]</code></pre>
       <p>Safely removes stale locks, incomplete attempts, and temp files. Refuses if repo is actively locked.</p>
 
       <h3>diag</h3>
-      <pre><code>BSAFE.exe diag vss [--volume C:] [--machine]     # VSS test (admin)
-BSAFE.exe diag selftest [--machine]               # Self-test (no admin)
-BSAFE.exe diag audit [--repo &lt;path&gt;] [--machine]  # readiness check</code></pre>
+      <pre><code>BSAFE.exe diag vss [--volume C:] [--telemetry]     # VSS test (admin)
+BSAFE.exe diag selftest [--telemetry]               # Self-test (no admin)
+BSAFE.exe diag audit [--repo &lt;path&gt;] [--telemetry]  # readiness check</code></pre>
       <p><code>diag vss</code> reports elevation, VSS service state, writer status, then creates and deletes a test snapshot. <code>diag audit</code> runs a readiness checklist (protocol, privileges, VSS, repo health).</p>
 
       <h3>report</h3>
-      <pre><code>BSAFE.exe report --repo &lt;path&gt; [--count N] [--machine]</code></pre>
+      <pre><code>BSAFE.exe report --repo &lt;path&gt; [--count N] [--telemetry]</code></pre>
       <p>Displays recent operation reports from the repo. Shows timestamp, operation type, result, machine, volume, duration, and bytes processed. Reports are automatically generated after each backup, restore, verify, gc, and repack operation.</p>
       <p>Reports are stored in three locations: JSON files in <code>repo/reports/</code>, the Windows Application Event Log (source "BSAFE"), and the <code>&lt;last_run&gt;</code> section of <code>bsafe.bst</code>. If a dashboard server is configured, reports are also pushed via HTTPS.</p>
 
@@ -561,8 +561,8 @@ BSAFE.exe diag audit [--repo &lt;path&gt;] [--machine]  # readiness check</code>
       <pre><code>BSAFE.exe list --repo &lt;path&gt; [--filter-volume C:] [--list-disks]</code></pre>
 
       <h3>show-machine-info</h3>
-      <pre><code>BSAFE.exe show-machine-info --repo &lt;path&gt; [--latest | --manifest &lt;file&gt; | --at &lt;prefix&gt;] [--machine]</code></pre>
-      <p>Prints the <code>machine_info</code> stored in a backup manifest: CPU cores, architecture (x64/x86/arm), computer name, network adapters with MAC addresses, and disks/partitions/volumes. Use when creating a Hyper-V VM manually or planning a restore so you can match the original machine. With <code>--machine</code>, emits KEY lines (MANIFEST, MACHINE_INFO) for scripting. Exit 1 if the manifest has no machine_info (e.g. backup predates this feature).</p>
+      <pre><code>BSAFE.exe show-machine-info --repo &lt;path&gt; [--latest | --manifest &lt;file&gt; | --at &lt;prefix&gt;] [--telemetry]</code></pre>
+      <p>Prints the <code>machine_info</code> stored in a backup manifest: CPU cores, architecture (x64/x86/arm), computer name, network adapters with MAC addresses, and disks/partitions/volumes. Use when creating a Hyper-V VM manually or planning a restore so you can match the original machine. With <code>--telemetry</code>, emits KEY lines (MANIFEST, MACHINE_INFO) for scripting. Exit 1 if the manifest has no machine_info (e.g. backup predates this feature).</p>
 
       <h3>gc / repack</h3>
       <pre><code>BSAFE.exe gc --repo &lt;path&gt; [--keep-days N] [--no-keep-latest]
@@ -611,7 +611,7 @@ BSAFE.exe add-user --name &lt;destination&gt; --user ... --pass ...  # credentia
           <tr><td><code>--repo &lt;path&gt;</code></td><td>backup, get, restore, verify, list, status, cleanup, gc, repack, put-details, get-details, set-retention, diag audit, add-destination</td><td>Repository path (local or UNC). Required unless <code>--destination</code> or stored path is used.</td></tr>
           <tr><td><code>--destination &lt;label&gt;</code></td><td>backup, restore, get, verify, list, status, browse, mount</td><td>Use stored destination by label instead of <code>--repo</code> (from add-destination).</td></tr>
           <tr><td><code>--no-reg</code></td><td>any</td><td>Do not read or write registry (e.g. Windows PE). Requires explicit <code>--repo</code> for commands that need a repo.</td></tr>
-          <tr><td><code>--machine</code> / <code>-m</code></td><td>backup, get, restore, verify, list, status, cleanup, gc, repack, show-machine-info, diag, browse, mount</td><td>Structured line-based output for scripting/GUI (PROTO, PHASE, PROGRESS, KEY, RESULT).</td></tr>
+          <tr><td><code>--telemetry</code> / <code>-t</code></td><td>backup, get, restore, verify, list, status, cleanup, gc, repack, show-machine-info, diag, browse, mount</td><td>Structured line-based output for scripting/GUI (PROTO, PHASE, PROGRESS, KEY, RESULT).</td></tr>
           <tr><td><code>--password &lt;spec&gt;</code></td><td>backup (with --encrypt), restore, verify, get, repack, mount</td><td>Password: <code>env:VAR</code>, <code>file:path</code>, <code>stdin</code>, or literal. Required for encrypted repos or when creating encrypted backup.</td></tr>
           <tr><td><code>--connect</code> <code>--user</code> <code>--pass</code></td><td>any (before --repo)</td><td>Establish SMB connection to UNC share before accessing repo. Optional when using UNC.</td></tr>
         </tbody>
@@ -686,8 +686,8 @@ BSAFE.exe add-user --name &lt;destination&gt; --user ... --pass ...  # credentia
       <table>
         <thead><tr><th>Command</th><th>Options</th><th>Description</th></tr></thead>
         <tbody>
-          <tr><td><code>status --repo &lt;path&gt;</code></td><td><code>--cleanup-stale</code> <code>--plan-cleanup</code> <code>--machine</code></td><td>Lock, index, packs, incomplete. Optional: remove stale incomplete, or show what cleanup would do.</td></tr>
-          <tr><td><code>cleanup --repo &lt;path&gt;</code></td><td><code>--dry-run</code> <code>--machine</code></td><td>Remove stale incomplete attempts. Refuses if repo locked.</td></tr>
+          <tr><td><code>status --repo &lt;path&gt;</code></td><td><code>--cleanup-stale</code> <code>--plan-cleanup</code> <code>--telemetry</code></td><td>Lock, index, packs, incomplete. Optional: remove stale incomplete, or show what cleanup would do.</td></tr>
+          <tr><td><code>cleanup --repo &lt;path&gt;</code></td><td><code>--dry-run</code> <code>--telemetry</code></td><td>Remove stale incomplete attempts. Refuses if repo locked.</td></tr>
           <tr><td><code>gc --repo &lt;path&gt;</code></td><td><code>--keep-days N</code> <code>--no-keep-latest</code></td><td>Apply retention: delete old manifests and unreferenced pack data. Retention from bsafe.bst if no <code>--keep-days</code>.</td></tr>
           <tr><td><code>repack --repo &lt;path&gt;</code></td><td><code>--keep-days N</code> <code>--no-keep-latest</code> <code>--pack-mib N</code> <code>--password ...</code></td><td>Rewrite packs to keep only live chunks. Frees space. Needs password if repo encrypted.</td></tr>
         </tbody>
@@ -720,11 +720,11 @@ BSAFE.exe add-user --name &lt;destination&gt; --user ... --pass ...  # credentia
       <table>
         <thead><tr><th>Command</th><th>Options</th><th>Description</th></tr></thead>
         <tbody>
-          <tr><td><code>diag vss</code></td><td><code>[--volume C:]</code> <code>[--machine]</code></td><td>Test VSS snapshot (admin). Optional volume.</td></tr>
-          <tr><td><code>diag selftest</code></td><td><code>[--machine]</code></td><td>Self-test: backup/verify/restore to temp dir (no admin).</td></tr>
-          <tr><td><code>diag audit</code></td><td><code>[--repo &lt;path&gt;]</code> <code>[--machine]</code></td><td>Readiness checklist; optional repo checks.</td></tr>
+          <tr><td><code>diag vss</code></td><td><code>[--volume C:]</code> <code>[--telemetry]</code></td><td>Test VSS snapshot (admin). Optional volume.</td></tr>
+          <tr><td><code>diag selftest</code></td><td><code>[--telemetry]</code></td><td>Self-test: backup/verify/restore to temp dir (no admin).</td></tr>
+          <tr><td><code>diag audit</code></td><td><code>[--repo &lt;path&gt;]</code> <code>[--telemetry]</code></td><td>Readiness checklist; optional repo checks.</td></tr>
           <tr><td><code>diag rebuild-index</code></td><td><code>--repo &lt;path&gt;</code></td><td>Rebuild index.bsi from pack trailers (recovery).</td></tr>
-          <tr><td><code>report</code></td><td><code>--repo &lt;path&gt;</code> <code>[--count N]</code> <code>[--machine]</code></td><td>Show recent operation reports from repo/reports/.</td></tr>
+          <tr><td><code>report</code></td><td><code>--repo &lt;path&gt;</code> <code>[--count N]</code> <code>[--telemetry]</code></td><td>Show recent operation reports from repo/reports/.</td></tr>
           <tr><td><code>set-server</code></td><td><code>[--repo &lt;path&gt;]</code> <code>--server-url &lt;url&gt;</code> <code>--api-key &lt;key&gt;</code> <code>[--dont-verify-cert]</code></td><td>Configure dashboard server, test connection, register agent. Without --repo uses machine-level config (HKLM); with --repo uses repo-scoped override. Add --dont-verify-cert for self-signed certs. See <a href="DOCUMENTATION_SERVER.html">server docs</a>.</td></tr>
         </tbody>
       </table>
@@ -798,7 +798,7 @@ BSAFE.exe add-user --name &lt;destination&gt; --user ... --pass ...  # credentia
       <h2>8. Logging and machine protocol</h2>
       <p>Log to <code>&lt;repo&gt;\repo\logs\bsafe.log</code>. JSON-per-line format (ts, level, pid, tid, component, msg). Rotated at 10 MiB (keep 5).</p>
       <h3>Machine-readable protocol (v2)</h3>
-      <p>With <code>--machine</code>, BSAFE prints tab-separated lines to stdout. Unbuffered, safe for pipe/redirect.</p>
+      <p>With <code>--telemetry</code>, BSAFE prints tab-separated lines to stdout. Unbuffered, safe for pipe/redirect.</p>
       <table>
         <thead><tr><th>Line</th><th>Format</th><th>Description</th></tr></thead>
         <tbody>

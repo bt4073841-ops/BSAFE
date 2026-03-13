@@ -27,7 +27,9 @@ void ConnectIfRequested(const Args& args) {
   if (rc == ERROR_ALREADY_ASSIGNED || rc == ERROR_DEVICE_ALREADY_REMEMBERED) return;
 
   if (rc == ERROR_SESSION_CREDENTIAL_CONFLICT) {
-    throw std::runtime_error("WNetAddConnection2 failed: credential conflict (disconnect existing session first)");
+    WNetCancelConnection2W(args.connectPath.c_str(), 0, TRUE);
+    rc = WNetAddConnection2W(&nr, pass, user, 0);
+    if (rc == NO_ERROR || rc == ERROR_ALREADY_ASSIGNED || rc == ERROR_DEVICE_ALREADY_REMEMBERED) return;
   }
   throw std::runtime_error("WNetAddConnection2 failed: " + std::to_string(rc));
 }
