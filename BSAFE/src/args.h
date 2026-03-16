@@ -50,6 +50,8 @@ struct Args {
   std::string driveLetter; // --drive Z (single letter); empty = auto-pick Z..D
   std::wstring mountPath;  // --mount-path C:\bsafe_mount (explicit mount directory; empty = auto temp)
   bool browseInteractive = false; // --browse: use interactive command shell instead of ProjFS drive mount
+  bool noConsole = false;  // --no-console: run without console; wait on named event for unmount
+  std::string unmountDrive; // --unmount Z: unmount the BSAFE drive (set event to signal mount process)
 
   // restore options
   std::string format = "raw"; // raw|vhd|vhdx
@@ -119,6 +121,11 @@ struct Args {
   // VSS writer enumeration. BSAFE will refuse this fallback when AD/SQL are detected unless
   // you explicitly use --coexist force.
   bool vssAutoFallbackNoWriters = true;
+
+  // Skip VSS entirely; read volume live. Use for USB sticks and removable drives where VSS
+  // does not work (AddToSnapshotSet fails with VSS_E_VOLUME_NOT_SUPPORTED_BY_PROVIDER).
+  // Backup is crash-consistent (files may change during read). --resume not supported.
+  bool noVss = false;
 
   // status
   bool cleanupStale = false; // status --cleanup-stale

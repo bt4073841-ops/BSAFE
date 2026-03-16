@@ -11,9 +11,11 @@
 #include "ntfs_reader.h"
 
 #include <windows.h>
+#include <shlobj.h>
 
 #include <algorithm>
 #include <conio.h>
+#include <fstream>
 #include <iostream>
 #include <iomanip>
 #include <mutex>
@@ -71,14 +73,16 @@ typedef struct PRJ_PLACEHOLDER_VERSION_INFO {
 typedef struct PRJ_PLACEHOLDER_INFO {
   PRJ_FILE_BASIC_INFO FileBasicInfo;
   struct {
-    INT64 AllocationSize;
+    UINT32 EaBufferSize;
+    UINT32 OffsetToFirstEa;
   } EaInformation;
   struct {
     UINT32 SecurityBufferSize;
     UINT32 OffsetToSecurityDescriptor;
   } SecurityInformation;
   struct {
-    INT64 AllocationSize;
+    UINT32 StreamsInfoBufferSize;
+    UINT32 OffsetToFirstStreamInfo;
   } StreamsInformation;
   PRJ_PLACEHOLDER_VERSION_INFO VersionInfo;
   UINT8 VariableData[1];
@@ -477,7 +481,7 @@ static HRESULT CALLBACK cb_get_placeholder(
   phInfo.FileBasicInfo.FileAttributes = e->isDirectory ? FILE_ATTRIBUTE_DIRECTORY : FILE_ATTRIBUTE_ARCHIVE;
 
   return g_prj.WritePlaceholderInfo(ctx->virtCtx, cbd->FilePathName, &phInfo,
-    (UINT32)offsetof(PRJ_PLACEHOLDER_INFO, VariableData));
+    (UINT32)sizeof(PRJ_PLACEHOLDER_INFO));
 }
 
 static HRESULT CALLBACK cb_get_file_data(
@@ -541,6 +545,39 @@ static HRESULT CALLBACK cb_query_filename(
   return S_OK;
 }
 
+// ERROR_REPARSE_POINT_ENCOUNTERED - PrjMarkDirectoryAsPlaceholder fails when the
+// target directory (or a parent) has a reparse point (e.g. OneDrive, cloud sync).
+#ifndef ERROR_REPARSE_POINT_ENCOUNTERED
+#define ERROR_REPARSE_POINT_ENCOUNTERED 0x112b
+#endif
+
+// Returns a path suitable for ProjFS virtualization root. Avoids %TEMP% when it
+// may be under a reparse point (OneDrive, cloud sync). Uses ProgramData as
+// primary since it is rarely a reparse target.
+static fs::path get_projfs_safe_mount_base() {
+  wchar_t programData[MAX_PATH] = {};
+  if (SUCCEEDED(SHGetFolderPathW(nullptr, CSIDL_COMMON_APPDATA, nullptr, 0, programData))) {
+    return fs::path(programData) / L"BSAFE" / L"mount";
+  }
+  wchar_t tmpBuf[MAX_PATH + 1] = {};
+  GetTempPathW(MAX_PATH, tmpBuf);
+  return fs::path(tmpBuf) / L"bsafe_mount";
+}
+
+static fs::path get_mounts_info_dir() {
+  wchar_t programData[MAX_PATH] = {};
+  if (SUCCEEDED(SHGetFolderPathW(nullptr, CSIDL_COMMON_APPDATA, nullptr, 0, programData))) {
+    return fs::path(programData) / L"BSAFE" / L"mounts";
+  }
+  return fs::path();
+}
+
+static std::wstring get_unmount_event_name(DWORD pid) {
+  wchar_t buf[64] = {};
+  swprintf_s(buf, L"BSAFE_Mount_%u", pid);
+  return buf;
+}
+
 // ---------------------------------------------------------------------------
 // ProjFS mount: set up virtualization root, map drive letter, wait
 // ---------------------------------------------------------------------------
@@ -579,6 +616,41 @@ static void unmap_drive_letter(char letter, const std::wstring& targetDir) {
   DefineDosDeviceW(DDD_REMOVE_DEFINITION | DDD_RAW_TARGET_PATH | DDD_EXACT_MATCH_ON_REMOVE, drive, target.c_str());
 }
 
+// subst does not require elevation; use as fallback when DefineDosDeviceW fails
+static bool map_drive_letter_subst(char letter, const std::wstring& targetDir) {
+  wchar_t sysDir[MAX_PATH] = {};
+  if (GetSystemDirectoryW(sysDir, MAX_PATH) == 0) return false;
+  std::wstring substExe = std::wstring(sysDir) + L"\\subst.exe";
+  std::wstring cmd = substExe + L" " + (wchar_t)letter + L": \"" + targetDir + L"\"";
+  std::vector<wchar_t> buf(cmd.begin(), cmd.end());
+  buf.push_back(L'\0');
+  STARTUPINFOW si = { sizeof(si) };
+  PROCESS_INFORMATION pi = {};
+  if (!CreateProcessW(nullptr, buf.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi))
+    return false;
+  CloseHandle(pi.hThread);
+  DWORD exitCode = 0;
+  WaitForSingleObject(pi.hProcess, 5000);
+  GetExitCodeProcess(pi.hProcess, &exitCode);
+  CloseHandle(pi.hProcess);
+  return (exitCode == 0);
+}
+
+static void unmap_drive_letter_subst(char letter) {
+  wchar_t sysDir[MAX_PATH] = {};
+  if (GetSystemDirectoryW(sysDir, MAX_PATH) == 0) return;
+  std::wstring cmd = std::wstring(sysDir) + L"\\subst.exe " + (wchar_t)letter + L": /d";
+  std::vector<wchar_t> buf(cmd.begin(), cmd.end());
+  buf.push_back(L'\0');
+  STARTUPINFOW si = { sizeof(si) };
+  PROCESS_INFORMATION pi = {};
+  if (CreateProcessW(nullptr, buf.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi)) {
+    WaitForSingleObject(pi.hProcess, 3000);
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+  }
+}
+
 static int run_projfs_mount(const Args& args,
                             const fs::path& repoRoot,
                             const fs::path& manifestPath,
@@ -589,19 +661,17 @@ static int run_projfs_mount(const Args& args,
                             VirtualVolume& vv,
                             Ntfs::Volume* ntfs) {
   (void)repoRoot;
-  // Determine mount path
+  // Determine mount path. ProjFS requires a path without reparse points (0x8007112b).
+  // %TEMP% is often under OneDrive/sync; prefer ProgramData which is rarely a reparse target.
   fs::path mountDir;
   if (!args.mountPath.empty()) {
     mountDir = fs::path(args.mountPath);
   } else {
-    wchar_t tmpBuf[MAX_PATH + 1] = {};
-    GetTempPathW(MAX_PATH, tmpBuf);
-    mountDir = fs::path(tmpBuf) / L"bsafe_mount";
+    mountDir = get_projfs_safe_mount_base();
   }
 
   // Ensure mount directory exists and is empty
   if (fs::exists(mountDir)) {
-    // Remove old content
     std::error_code ec;
     for (auto& entry : fs::directory_iterator(mountDir, ec)) {
       fs::remove_all(entry.path(), ec);
@@ -639,10 +709,32 @@ static int run_projfs_mount(const Args& args,
     return 2;
   }
 
-  // Mark directory as virtualization root
+  // Mark directory as virtualization root. If the path has a reparse point (e.g. OneDrive),
+  // try the alternate location when user did not specify --mount-path.
   HRESULT hr = g_prj.MarkDirPlaceholder(mountDirStr.c_str(), nullptr, nullptr, &instanceId);
+  if (FAILED(hr) && args.mountPath.empty() &&
+      (hr & 0xFFFF) == ERROR_REPARSE_POINT_ENCOUNTERED) {
+    fs::path altMount = (mountDir == get_projfs_safe_mount_base())
+      ? ([]() { wchar_t tmp[MAX_PATH] = {}; GetTempPathW(MAX_PATH, tmp); return fs::path(tmp) / L"bsafe_mount"; }())
+      : get_projfs_safe_mount_base();
+    if (altMount != mountDir) {
+      if (fs::exists(altMount)) {
+        std::error_code ec;
+        for (auto& entry : fs::directory_iterator(altMount, ec))
+          fs::remove_all(entry.path(), ec);
+      }
+      ensure_dir(altMount);
+      mountDirStr = altMount.wstring();
+      mountDir = altMount;
+      hr = g_prj.MarkDirPlaceholder(mountDirStr.c_str(), nullptr, nullptr, &instanceId);
+    }
+  }
   if (FAILED(hr)) {
     std::cerr << "ERROR: PrjMarkDirectoryAsPlaceholder failed: 0x" << std::hex << hr << std::dec << "\n";
+    if ((hr & 0xFFFF) == ERROR_REPARSE_POINT_ENCOUNTERED) {
+      std::cerr << "  The mount path has a reparse point (e.g. OneDrive, cloud sync).\n"
+                << "  Use --mount-path to specify a different directory, e.g. C:\\BSAFE_mount\n";
+    }
     return 2;
   }
 
@@ -680,61 +772,130 @@ static int run_projfs_mount(const Args& args,
     driveLetter = find_free_drive();
   }
 
+  bool usedSubst = false;
   if (driveLetter != 0) {
-    driveMapped = map_drive_letter(driveLetter, mountDirStr);
-    if (!driveMapped) {
-      Log::Warn("mount", "Could not map drive letter " + std::string(1, driveLetter) + ": (continuing with path only)");
-      driveLetter = 0;
-    }
-  }
-
-  // Print mount info
-  ManifestMeta meta = ReadManifestMeta(manifestPath);
-  std::cout << "\n  BSAFE Backup Mount (ProjFS)\n"
-            << "  Manifest: " << narrow(manifestPath.filename().wstring()) << "\n"
-            << "  Volume:   " << meta.volume << "\n"
-            << "  Date:     " << meta.ts << "\n"
-            << "  Catalog:  " << cat.entries.size() << " files/directories\n\n";
-
-  if (driveMapped) {
-    std::cout << "  Drive:    " << driveLetter << ":\\\n";
-    std::cout << "  Path:     " << narrow(mountDirStr) << "\n\n";
-  } else {
-    std::cout << "  Path:     " << narrow(mountDirStr) << "\n\n";
-  }
-
-  if (desktop_available()) {
-    std::wstring openPath = driveMapped ? (std::wstring(1, (wchar_t)driveLetter) + L":\\") : mountDirStr;
-    HINSTANCE hi = ShellExecuteW(nullptr, L"explore", openPath.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
-    if (hi > (HINSTANCE)32)
-      std::cout << "  File Explorer opened. Press Ctrl+C or type 'quit' to unmount.\n\n" << std::flush;
-    else
-      std::cout << "  cd to the drive or path above to browse. Press Ctrl+C or type 'quit' to unmount.\n\n" << std::flush;
-  } else {
-    if (driveMapped)
-      std::cout << "  cd " << driveLetter << ":\\ to browse. Press Ctrl+C or type 'quit' to unmount.\n\n" << std::flush;
-    else
-      std::cout << "  cd \"" << narrow(mountDirStr) << "\" to browse. Press Ctrl+C or type 'quit' to unmount.\n\n" << std::flush;
-  }
-
-  // Wait for Ctrl+C or user typing quit
-  while (!g_cancel.load()) {
-    // Check for user input (non-blocking via a short sleep + peek)
-    if (_kbhit()) {
-      std::string line;
-      if (std::getline(std::cin, line)) {
-        for (auto& c : line) c = (char)tolower((unsigned char)c);
-        if (line == "quit" || line == "exit" || line == "q" || line == "unmount") break;
+    driveMapped = map_drive_letter_subst(driveLetter, mountDirStr);
+    if (driveMapped) {
+      usedSubst = true;
+    } else {
+      char fallback = find_free_drive();
+      if (fallback != 0) {
+        driveMapped = map_drive_letter_subst(fallback, mountDirStr);
+        if (driveMapped) {
+          usedSubst = true;
+          driveLetter = fallback;
+        }
       }
     }
-    Sleep(200);
+    if (!driveMapped) {
+      driveMapped = map_drive_letter(driveLetter, mountDirStr);
+      if (!driveMapped) {
+        char fallback = find_free_drive();
+        if (fallback != 0) {
+          driveMapped = map_drive_letter(fallback, mountDirStr);
+          if (driveMapped) {
+            Log::Warn("mount", "Drive " + std::string(1, driveLetter) + ": in use; using " + std::string(1, fallback) + ": instead");
+            driveLetter = fallback;
+          }
+        }
+      }
+      if (!driveMapped) {
+        std::string msg = "Could not map drive letter. Mount continues at path only.";
+        Log::Warn("mount", msg);
+        if (args.noConsole) std::cerr << "WARN: " << msg << "\n" << std::flush;
+        driveLetter = 0;
+      }
+    }
+  }
+
+  // Print mount info (skip when --no-console for GUI/background use)
+  if (!args.noConsole) {
+    ManifestMeta meta = ReadManifestMeta(manifestPath);
+    std::cout << "\n  BSAFE Backup Mount (ProjFS)\n"
+              << "  Manifest: " << narrow(manifestPath.filename().wstring()) << "\n"
+              << "  Volume:   " << meta.volume << "\n"
+              << "  Date:     " << meta.ts << "\n"
+              << "  Catalog:  " << cat.entries.size() << " files/directories\n\n";
+
+    if (driveMapped) {
+      std::cout << "  Drive:    " << driveLetter << ":\\\n";
+      std::cout << "  Path:     " << narrow(mountDirStr) << "\n\n";
+    } else {
+      std::cout << "  Path:     " << narrow(mountDirStr) << "\n\n";
+    }
+  }
+
+  HANDLE hUnmountEvent = nullptr;
+  fs::path mountInfoPath;
+  if (args.noConsole && driveLetter != 0) {
+    DWORD pid = GetCurrentProcessId();
+    std::wstring eventName = get_unmount_event_name(pid);
+    hUnmountEvent = CreateEventW(nullptr, TRUE, FALSE, eventName.c_str());
+    if (hUnmountEvent && hUnmountEvent != INVALID_HANDLE_VALUE) {
+      fs::path mountsDir = get_mounts_info_dir();
+      if (!mountsDir.empty()) {
+        ensure_dir(mountsDir);
+        mountInfoPath = mountsDir / (std::to_string(pid) + ".txt");
+        std::ofstream of(mountInfoPath);
+        if (of) {
+          of << pid << "," << driveLetter << "," << narrow(eventName) << "\n";
+        }
+      }
+    }
+  }
+
+  if (!args.noConsole) {
+    if (desktop_available()) {
+      std::wstring openPath = driveMapped ? (std::wstring(1, (wchar_t)driveLetter) + L":\\") : mountDirStr;
+      HINSTANCE hi = ShellExecuteW(nullptr, L"explore", openPath.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+      if (hi > (HINSTANCE)32)
+        std::cout << "  File Explorer opened. Press Ctrl+C or type 'quit' to unmount.\n\n" << std::flush;
+      else
+        std::cout << "  cd to the drive or path above to browse. Press Ctrl+C or type 'quit' to unmount.\n\n" << std::flush;
+    } else {
+      if (driveMapped)
+        std::cout << "  cd " << driveLetter << ":\\ to browse. Press Ctrl+C or type 'quit' to unmount.\n\n" << std::flush;
+      else
+        std::cout << "  cd \"" << narrow(mountDirStr) << "\" to browse. Press Ctrl+C or type 'quit' to unmount.\n\n" << std::flush;
+    }
+  }
+
+  // Wait for unmount: either keyboard (console) or named event (--no-console)
+  if (args.noConsole && hUnmountEvent && hUnmountEvent != INVALID_HANDLE_VALUE) {
+    while (!g_cancel.load()) {
+      DWORD r = WaitForSingleObject(hUnmountEvent, 500);
+      if (r == WAIT_OBJECT_0) break;
+    }
+  } else {
+    while (!g_cancel.load()) {
+      if (_kbhit()) {
+        std::string line;
+        if (std::getline(std::cin, line)) {
+          for (auto& c : line) c = (char)tolower((unsigned char)c);
+          if (line == "quit" || line == "exit" || line == "q" || line == "unmount") break;
+        }
+      }
+      Sleep(200);
+    }
   }
 
   // Cleanup
-  std::cout << "\n  Unmounting..." << std::flush;
+  if (!args.noConsole) std::cout << "\n  Unmounting..." << std::flush;
+
+  if (hUnmountEvent && hUnmountEvent != INVALID_HANDLE_VALUE) {
+    CloseHandle(hUnmountEvent);
+    hUnmountEvent = nullptr;
+  }
+  if (!mountInfoPath.empty() && fs::exists(mountInfoPath)) {
+    std::error_code ec;
+    fs::remove(mountInfoPath, ec);
+  }
 
   if (driveMapped && driveLetter != 0) {
-    unmap_drive_letter(driveLetter, mountDirStr);
+    if (usedSubst)
+      unmap_drive_letter_subst(driveLetter);
+    else
+      unmap_drive_letter(driveLetter, mountDirStr);
   }
 
   g_prj.StopVirtualizing(ctx.virtCtx);
@@ -752,7 +913,7 @@ static int run_projfs_mount(const Args& args,
   fs::remove_all(mountDir, ec);
 
   g_mountCtx = nullptr;
-  std::cout << " done.\n";
+  if (!args.noConsole) std::cout << " done.\n";
   return 0;
 }
 
@@ -1064,8 +1225,58 @@ static int run_interactive_shell(const Args& args,
 // cmd_mount: entry point
 // ---------------------------------------------------------------------------
 
+static int do_unmount(const std::string& driveSpec) {
+  std::string drive = driveSpec;
+  while (!drive.empty() && (drive.back() == '\\' || drive.back() == ':' || drive.back() == '/'))
+    drive.pop_back();
+  if (drive.empty()) {
+    std::cerr << "ERROR: --unmount requires a drive letter (e.g. Z or Z:)\n";
+    return 2;
+  }
+  char letter = (char)toupper((unsigned char)drive[0]);
+  if (drive.size() > 1 || letter < 'A' || letter > 'Z') {
+    std::cerr << "ERROR: --unmount requires a single drive letter (e.g. Z)\n";
+    return 2;
+  }
+  fs::path mountsDir = get_mounts_info_dir();
+  if (mountsDir.empty() || !fs::exists(mountsDir)) {
+    std::cerr << "No BSAFE mounts found.\n";
+    return 0;
+  }
+  std::error_code ec;
+  for (const auto& entry : fs::directory_iterator(mountsDir, ec)) {
+    if (ec || !entry.is_regular_file() || entry.path().extension() != ".txt") continue;
+    std::ifstream f(entry.path());
+    if (!f) continue;
+    std::string line;
+    if (!std::getline(f, line)) continue;
+    size_t c1 = line.find(',');
+    size_t c2 = line.find(',', c1 + 1);
+    if (c1 == std::string::npos || c2 == std::string::npos) continue;
+    std::string pidStr = line.substr(0, c1);
+    std::string driveStr = line.substr(c1 + 1, c2 - c1 - 1);
+    if (driveStr.size() != 1 || (char)toupper((unsigned char)driveStr[0]) != letter) continue;
+    DWORD pid = (DWORD)std::strtoul(pidStr.c_str(), nullptr, 10);
+    if (pid == 0) continue;
+    std::wstring eventName = get_unmount_event_name(pid);
+    HANDLE h = OpenEventW(EVENT_MODIFY_STATE, FALSE, eventName.c_str());
+    if (h && h != INVALID_HANDLE_VALUE) {
+      SetEvent(h);
+      CloseHandle(h);
+      fs::remove(entry.path(), ec);
+      std::cout << "Unmount signal sent for " << driveStr << ":\\\n";
+      return 0;
+    }
+  }
+  std::cerr << "No BSAFE mount found for drive " << letter << ":\\\n";
+  return 1;
+}
+
 int cmd_mount(const Args& args) {
   try {
+    if (!args.unmountDrive.empty()) {
+      return do_unmount(args.unmountDrive);
+    }
     ConnectIfRequested(args);
     InstallConsoleCancelHandler();
 
@@ -1138,7 +1349,7 @@ int cmd_mount(const Args& args) {
   } catch (const std::exception& ex) {
     Log::Error("mount", ex.what());
     if (args.telemetryOutput) Machine::result_fail(true, ex.what());
-    else std::cerr << "ERROR: " << ex.what() << "\n";
+    else std::cerr << "ERROR: " << ex.what() << "\n" << std::flush;
     return 2;
   }
 }

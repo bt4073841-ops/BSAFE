@@ -35,6 +35,7 @@ struct BackupVolumeOptions {
   std::string vssProvider = "prefer-microsoft";
   bool vssNoWriters = false;
   bool vssAutoFallbackNoWriters = true;
+  bool noVss = false;  // skip VSS; read volume live (for USB/removable drives)
 };
 
 // Volume backup only. Disk backup stays in cmd_backup_disk for now.

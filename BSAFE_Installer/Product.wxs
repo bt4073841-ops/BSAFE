@@ -84,6 +84,7 @@
       <ComponentRef Id="cmpServiceConfigDefaults" />
       <ComponentRef Id="cmpLocalIpcTrustModeDefault" />
       <ComponentRef Id="cmpStartMenuShortcut" />
+      <ComponentRef Id="cmpDriveContextMenu" />
       <ComponentGroupRef Id="cgDrivers" />
     </Feature>
 
@@ -144,6 +145,10 @@
         </Component>
         <Component Id="cmpLocalIpcTrustModeDefault" Guid="A4C92391-03D4-4B48-BB1C-4A20296F7725" Bitness="always64" Condition="NOT BSAFE_LOCALIPCTRUSTMODE_EXISTS">
           <RegistryValue Root="HKLM" Key="Software\BSAFE\Config" Name="LocalIpcTrustMode" Type="string" Value="enforced" KeyPath="yes" />
+        </Component>
+        <Component Id="cmpDriveContextMenu" Guid="B8B9C0D1-2E3F-4A5B-6C7D-8E9F0A1B2C3D" Bitness="always64">
+          <RegistryValue Root="HKLM" Key="Software\Classes\Drive\shell\BsafeDismount" Value="Dismount BSAFE archive" Type="string" KeyPath="yes" />
+          <RegistryValue Root="HKLM" Key="Software\Classes\Drive\shell\BsafeDismount\command" Value="&quot;[INSTALLFOLDER]BSAFE.exe&quot; mount --unmount %1" Type="string" />
         </Component>
       </Directory>
     </StandardDirectory>

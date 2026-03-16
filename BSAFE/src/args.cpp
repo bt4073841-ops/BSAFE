@@ -143,6 +143,7 @@ Args ParseArgs(int argc, char** argv) {
     else if (k == "--vss-provider") a.vssProvider = need("--vss-provider");
     else if (k == "--vss-no-writers") a.vssNoWriters = true;
     else if (k == "--no-vss-auto-fallback-nowriters") a.vssAutoFallbackNoWriters = false;
+    else if (k == "--no-vss") a.noVss = true;
     else if (k == "--cleanup-stale") a.cleanupStale = true;
     else if (k == "--plan-cleanup") a.planCleanup = true;
     else if (k == "--dry-run") a.dryRun = true;
@@ -153,6 +154,8 @@ Args ParseArgs(int argc, char** argv) {
     else if (k == "--drive") a.driveLetter = need("--drive");
     else if (k == "--mount-path") a.mountPath = widen(need("--mount-path"));
     else if (k == "--browse") a.browseInteractive = true;
+    else if (k == "--no-console") a.noConsole = true;
+    else if (k == "--unmount") a.unmountDrive = need("--unmount");
     else if (k == "--count") a.reportCount = (uint32_t)parse_u64(widen(need("--count")));
     else if (k == "--api-key") a.serverApiKey = need("--api-key");
     else if (k == "--server-url") a.serverUrl = need("--server-url");
@@ -424,6 +427,8 @@ OPTIONAL:
                      Not safe for AD/SQL unless you explicitly force; intended only as a last-resort workaround
                      when VSS writer enumeration is wedged.
   --no-vss-auto-fallback-nowriters  Disable automatic retry with --vss-no-writers when VSS writer metadata hangs.
+  --no-vss           Skip VSS; read volume live. Use for USB sticks and removable drives where VSS fails
+                     (AddToSnapshotSet 0x8004230e). Backup is crash-consistent. --resume not supported.
   --no-reg       No registry (e.g. Windows PE); requires explicit --repo
   --gc-after     After success, run gc to apply retention (from repo bsafe.bst)
   --no-details   Do not write machine details to bsafe.bst (default: write at start of backup)

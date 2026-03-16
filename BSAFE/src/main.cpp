@@ -221,6 +221,7 @@ int main(int argc, char** argv) {
       if (a.volume.empty() && !p.volume.empty()) a.volume = p.volume;
       a.planType = p.type;
       a.encrypt = p.encrypt;
+      a.noVss = p.noVss;
       if (!a.keepDaysExplicit) {
         a.keepDays = p.keepDays;
         a.keepLatest = p.keepLatest;

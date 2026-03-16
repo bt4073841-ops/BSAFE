@@ -60,8 +60,7 @@
         <Control Id="CompleteDesc" Type="Text" X="25" Y="54" Width="320" Height="60" NoPrefix="yes" Text="The uninstall has been started in another window. Click Finish to close this setup." />
         <Control Id="BottomLineComplete" Type="Line" X="0" Y="234" Width="370" Height="0" />
         <Control Id="FinishRemoveBtn" Type="PushButton" X="304" Y="243" Width="56" Height="17" Default="yes" Cancel="yes" Text="Finish">
-          <Publish Property="WIXUI_EXITDIALOGOPTIONALTEXT" Value="The uninstall has been started in another window. You can close this window." Order="1" />
-          <Publish Event="EndDialog" Value="Exit" Order="2" />
+          <Publish Event="EndDialog" Value="Return" Order="1" />
         </Control>
       </Dialog>
 

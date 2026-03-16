@@ -360,6 +360,8 @@ struct ScheduledPlan {
 
 static const wchar_t* kSchedulerReposPath = L"SOFTWARE\\BSAFE\\Scheduler\\Repos";
 
+static std::wstring normalize_repo_path(std::wstring path);
+
 static void load_known_schedule_repos() {
   std::lock_guard<std::mutex> lock(g_schedulerMtx);
   std::set<std::wstring> fromReg;
@@ -373,7 +375,7 @@ static void load_known_schedule_repos() {
       while (std::getline(in, line)) {
         while (!line.empty() && (line.back() == L'\r' || line.back() == L'\n' || line.back() == L' ' || line.back() == L'\t')) line.pop_back();
         while (!line.empty() && (line.front() == L' ' || line.front() == L'\t')) line.erase(0, 1);
-        if (!line.empty()) fromReg.insert(line);
+        if (!line.empty()) fromReg.insert(normalize_repo_path(line));
       }
     }
     RegCloseKey(h);
@@ -392,10 +394,17 @@ static void save_known_schedule_repos_locked() {
   set_registry_string(HKEY_LOCAL_MACHINE, kSchedulerReposPath, L"Repos", o.str());
 }
 
+static std::wstring normalize_repo_path(std::wstring path) {
+  while (path.size() > 1 && (path.back() == L'\\' || path.back() == L'/')) path.pop_back();
+  return path;
+}
+
 static void remember_schedule_repo(const std::wstring& repo) {
   if (repo.empty()) return;
+  std::wstring norm = normalize_repo_path(repo);
+  if (norm.empty()) return;
   std::lock_guard<std::mutex> lock(g_schedulerMtx);
-  if (g_knownScheduleRepos.insert(repo).second) {
+  if (g_knownScheduleRepos.insert(norm).second) {
     save_known_schedule_repos_locked();
   }
 }
@@ -753,7 +762,7 @@ static void scheduler_loop() {
       append_audit_log("scheduler exception: unknown", BsafeStructuredLog::Level::Error);
     }
 
-    for (int i = 0; i < 15 && !g_stopping.load(); ++i) Sleep(1000);
+    for (int i = 0; i < 5 && !g_stopping.load(); ++i) Sleep(1000);
   }
 }
 
@@ -2376,6 +2385,12 @@ static BsafeIpc::Message handle_request(const BsafeIpc::Message& req) {
       resp.fields["data"] = build_destinations_json(r.output);
     return resp;
   }
+  if (req.verb == "list_snapshots") {
+    std::wstring repo = widen_utf8(BsafeIpc::get(req, "repo"));
+    if (repo.empty()) return make_result(false, "repo is required", "", 2, "error.repo.required");
+    std::string output = BsafeCore::ListSnapshots(repo, true);
+    return make_result(true, "ok", output, 0);
+  }
   if (req.verb == "delete_destination") {
     std::wstring name = widen_utf8(BsafeIpc::get(req, "name"));
     if (name.empty()) return make_result(false, "name is required");
@@ -2454,11 +2469,13 @@ static BsafeIpc::Message handle_request(const BsafeIpc::Message& req) {
     if (!repo.empty()) remember_schedule_repo(repo);
     std::string encStr = BsafeIpc::get(req, "encrypt", "0");
     bool encrypt = (encStr == "1" || encStr == "yes" || encStr == "true");
+    std::string noVssStr = BsafeIpc::get(req, "noVss", "0");
+    bool noVss = (noVssStr == "1" || noVssStr == "yes" || noVssStr == "true");
     auto r = BsafeCore::PlanAdd(repo, widen_utf8(BsafeIpc::get(req, "name")),
                                 widen_utf8(BsafeIpc::get(req, "type", "incremental")), keepDays,
                                 widen_utf8(BsafeIpc::get(req, "volume")),
                                 widen_utf8(BsafeIpc::get(req, "scheduleMode", "none")),
-                                widen_utf8(BsafeIpc::get(req, "scheduleTimeUtc")), encrypt);
+                                widen_utf8(BsafeIpc::get(req, "scheduleTimeUtc")), encrypt, noVss);
     if (r.exitCode == 0) remember_schedule_repo(repo);
     const std::string failMsg = r.error.empty() ? "plan add failed" : r.error;
     return make_result(r.exitCode == 0, r.exitCode == 0 ? "plan added" : failMsg,
@@ -2504,6 +2521,8 @@ static BsafeIpc::Message handle_request(const BsafeIpc::Message& req) {
     std::string encStr = BsafeIpc::get(req, "encrypt", "");
     if (encStr == "1" || encStr == "yes" || encStr == "true") args.push_back(L"--encrypt");
     else if (encStr == "0" || encStr == "no" || encStr == "false") args.push_back(L"--no-encrypt");
+    std::string noVssStr = BsafeIpc::get(req, "noVss", "0");
+    if (noVssStr == "1" || noVssStr == "yes" || noVssStr == "true") args.push_back(L"--no-vss");
     if (!type.empty()) { args.push_back(L"--plan-type"); args.push_back(type); }
     if (!volume.empty()) {
       if (volume.size() > 5 && volume.compare(0, 5, L"disk:") == 0) {

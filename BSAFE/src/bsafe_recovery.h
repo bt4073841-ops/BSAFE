@@ -25,6 +25,7 @@ struct BackupPlan {
   bool keepLatest = true;
   bool enabled = true;
   bool encrypt = false;       // store chunk payloads encrypted at rest (AES-256-GCM)
+  bool noVss = false;         // skip VSS; read volume live (for USB/removable drives)
   std::string scheduleMode;   // none | daily | weekly
   std::string scheduleTimeUtc; // HH:MM or day@HH:MM (weekly: mon@02:00)
 };

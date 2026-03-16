@@ -1,5 +1,6 @@
 // Minimal helper run from BSAFE installer Remove flow. Finds installed BSAFE ProductCode
-// (registry or MsiEnumRelatedProducts) and launches msiexec /x {code} /passive.
+// (registry or MsiEnumRelatedProducts) and launches msiexec /x {code} /qn so only the
+// new installer's finish screen is shown (no second finish from the old uninstaller).
 #include <windows.h>
 #include <msi.h>
 #include <string>
@@ -36,7 +37,7 @@ static bool FindProductByUpgradeCode(std::wstring& out) {
 static bool LaunchUninstall(const wchar_t* productCode) {
   std::wstring cmd = L"msiexec.exe /x ";
   cmd += productCode;
-  cmd += L" /passive";
+  cmd += L" /qn";
   std::vector<wchar_t> buf(cmd.begin(), cmd.end());
   buf.push_back(L'\0');
   STARTUPINFOW si = { sizeof(si) };

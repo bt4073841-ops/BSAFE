@@ -4,11 +4,13 @@
 #include <winnetwk.h>
 
 #include "../../BSAFE/src/bsafe_common.h"
+#include "../../BSAFE/src/bsafe_format.h"
 #include "../../BSAFE/src/bsafe_license.h"
 #include "../../BSAFE/src/bsafe_recovery.h"
 #include "../../BSAFE/src/bsafe_report.h"
 #include "../../BSAFE/src/bsafe_repo.h"
 
+#include <algorithm>
 #include <filesystem>
 #include <sstream>
 
@@ -413,7 +415,7 @@ bool GetDestinationCredentialsUser(const std::wstring& name, std::string& outUse
 }
 
 ExecResult PlanAdd(const std::wstring& repo, const std::wstring& name, const std::wstring& type, int keepDays, const std::wstring& volume,
-                   const std::wstring& scheduleMode, const std::wstring& scheduleTimeUtc, bool encrypt) {
+                   const std::wstring& scheduleMode, const std::wstring& scheduleTimeUtc, bool encrypt, bool noVss) {
   ExecResult r;
   fs::path repoRoot(repo);
   if (repoRoot.empty() || name.empty()) {
@@ -432,6 +434,7 @@ ExecResult PlanAdd(const std::wstring& repo, const std::wstring& name, const std
   p.keepLatest = true;
   p.enabled = true;
   p.encrypt = encrypt;
+  p.noVss = noVss;
   if (volume.size() > 5 && volume.compare(0, 5, L"disk:") == 0) {
     wchar_t* end = nullptr;
     unsigned long idx = std::wcstoul(volume.c_str() + 5, &end, 10);
@@ -498,6 +501,7 @@ ExecResult PlanList(const std::wstring& repo) {
       << "\tschedule=" << (p.scheduleMode.empty() ? "none" : p.scheduleMode)
       << "\ttime=" << p.scheduleTimeUtc
       << "\tencrypt=" << (p.encrypt ? "yes" : "no")
+      << "\tnoVss=" << (p.noVss ? "yes" : "no")
       << "\tkeepDays=" << p.keepDays;
     if (p.hasDisk) o << "\tvolume=disk:" << p.diskIndex;
     else if (!p.volume.empty()) o << "\tvolume=" << narrow(p.volume);
@@ -575,6 +579,55 @@ RepoStatusResult GetRepoStatus(const std::wstring& repo) {
   }
   out.ok = true;
   return out;
+}
+
+std::string ListSnapshots(const std::wstring& repo, bool includeDisks) {
+  std::ostringstream out;
+  if (repo.empty()) return {};
+  if (!EnsureRepoConnected(repo)) return {};
+  fs::path repoRoot(repo);
+  std::error_code ec;
+  if (!fs::exists(repoRoot, ec) || !fs::is_directory(repoRoot, ec)) return {};
+  fs::path manDir = RepoManifestsDir(repoRoot);
+  std::vector<fs::path> manifests;
+  if (fs::exists(manDir, ec)) {
+    for (const auto& de : fs::directory_iterator(manDir, ec)) {
+      if (ec) break;
+      if (de.is_regular_file(ec) && de.path().extension() == ".bsm")
+        manifests.push_back(de.path());
+    }
+    std::sort(manifests.begin(), manifests.end());
+  }
+  for (const auto& p : manifests) {
+    try {
+      ManifestMeta m = ReadManifestMeta(p);
+      std::string fn = narrow(p.filename().wstring());
+      out << "ENTRY\t" << fn << "\t"
+          << (m.ts.empty() ? "" : m.ts) << "\t"
+          << (m.machine.empty() ? "" : m.machine) << "\t"
+          << (m.volume.empty() ? "" : m.volume) << "\t"
+          << (m.mode.empty() ? "" : m.mode) << "\t"
+          << (m.fs.empty() ? "" : m.fs) << "\t"
+          << m.size << "\n";
+    } catch (...) {
+      /* skip corrupt manifest */
+    }
+  }
+  if (includeDisks) {
+    fs::path disksDir = RepoDisksDir(repoRoot);
+    if (fs::exists(disksDir, ec)) {
+      std::vector<fs::path> disks;
+      for (const auto& de : fs::directory_iterator(disksDir, ec)) {
+        if (ec) break;
+        if (de.is_regular_file(ec) && de.path().extension() == ".bdm")
+          disks.push_back(de.path());
+      }
+      std::sort(disks.begin(), disks.end());
+      for (const auto& p : disks)
+        out << "DISK\t" << narrow(p.filename().wstring()) << "\n";
+    }
+  }
+  return out.str();
 }
 
 std::string GetBackupPath() {

@@ -207,6 +207,7 @@ public partial class MainWindow : Window
     private readonly List<string> _recoverBrowsedPaths = new();
     private readonly ComboBox _recoverFormatCombo = new() { Width = 160 };
     private readonly TextBox _recoverOutPathBox = new() { Width = 320 };
+    private StackPanel? _recoverMountedPanel;
 
     private static readonly string BrandDomain = string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("BSAFE_BRAND_DOMAIN"))
         ? "bsafesoft.com"
@@ -266,6 +267,16 @@ public partial class MainWindow : Window
         };
         _activityRefreshTimer.Start();
         _ = RefreshActivityStateAsync();
+
+        Closed += (_, _) =>
+        {
+            _statusRefreshTimer?.Stop();
+            _activityRefreshTimer?.Stop();
+            _planProgressTimer?.Stop();
+            _licenseRefreshTimer?.Stop();
+            _feedbackHideTimer?.Stop();
+            Environment.Exit(0);
+        };
     }
 
     private void OnActivated(object? sender, EventArgs e)
@@ -369,7 +380,7 @@ public partial class MainWindow : Window
         {
             _statusText.Text = "Ready";
             if (IsServiceConnectionException(ex))
-                Dispatcher.Invoke(() => ShowServiceUnreachableOnce());
+                _ = Dispatcher.BeginInvoke(() => ShowServiceUnreachableOnce());
         }
         finally
         {
@@ -434,9 +445,15 @@ public partial class MainWindow : Window
             Stretch = Stretch.Uniform,
             VerticalAlignment = VerticalAlignment.Center
         };
+        RenderOptions.SetBitmapScalingMode(logoImage, BitmapScalingMode.Fant);
         if (File.Exists(bannerPath))
         {
-            logoImage.Source = new BitmapImage(new Uri(bannerPath));
+            var bmp = new BitmapImage();
+            bmp.BeginInit();
+            bmp.CacheOption = BitmapCacheOption.OnLoad;
+            bmp.UriSource = new Uri(bannerPath);
+            bmp.EndInit();
+            logoImage.Source = bmp;
         }
         Grid.SetColumn(logoImage, 0);
         topBar.Children.Add(logoImage);
@@ -787,7 +804,7 @@ public partial class MainWindow : Window
             _statusText.Text = "Error: destinations";
             ShowFeedbackOnDispatcher("Could not load destinations: " + ex.Message, true);
             if (IsServiceConnectionException(ex))
-                Dispatcher.Invoke(() => ShowServiceUnreachableOnce());
+                _ = Dispatcher.BeginInvoke(() => ShowServiceUnreachableOnce());
         }
     }
 
@@ -1257,7 +1274,7 @@ public partial class MainWindow : Window
             if (_recoverDestCombo.SelectedItem is ComboBoxItem c)
             {
                 if (c.Tag is RecoverDestinationInfo d)
-                    _recoverRepoBox.Text = d.Path ?? "";
+                    _recoverRepoBox.Text = NormalizeRepoPath(d.Path ?? "") ?? "";
                 else
                     _recoverRepoBox.Text = "";
             }
@@ -1289,8 +1306,10 @@ public partial class MainWindow : Window
         }, 8));
         cardContent.Children.Add(Row(
             BtnSub("Mount as drive", async (_, _) => await MountRecoveryAsync()),
-            new TextBlock { Text = "  Opens a console; browse the drive then close console to unmount.", FontSize = 11, Foreground = new SolidColorBrush(System.Windows.Media.Color.FromArgb(160, 140, 150, 180)), VerticalAlignment = VerticalAlignment.Center }
+            new TextBlock { Text = "  Runs in background; use Unmount below or right-click drive in Explorer.", FontSize = 11, Foreground = new SolidColorBrush(System.Windows.Media.Color.FromArgb(160, 140, 150, 180)), VerticalAlignment = VerticalAlignment.Center }
         ));
+        _recoverMountedPanel = new StackPanel { Margin = new Thickness(0, 6, 0, 0) };
+        cardContent.Children.Add(Labeled("Mounted BSAFE drives", _recoverMountedPanel));
         cardContent.Children.Add(Row(
             Labeled("Format", StyledInput(_recoverFormatCombo)),
             Labeled("Output path", StyledInput(_recoverOutPathBox)),
@@ -1349,12 +1368,32 @@ public partial class MainWindow : Window
         }
         else
         {
-            path = await PickFolderAsync();
-            if (string.IsNullOrEmpty(path)) return;
+            var picked = await PickFolderAsync();
+            if (string.IsNullOrEmpty(picked)) return;
+            path = picked!;
             var ext = formatTag switch { "img" or "raw" => ".img", "iso" => ".iso", "vhd" or "vhd-dynamic" => ".vhd", _ => ".vhdx" };
             path = System.IO.Path.Combine(path, "restore" + ext);
         }
         _recoverOutPathBox.Text = path;
+    }
+
+    private static string GetBsafeExePath()
+    {
+        var baseDir = AppContext.BaseDirectory;
+        if (!string.IsNullOrEmpty(baseDir))
+        {
+            var exeInSameDir = Path.Combine(baseDir.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar), "BSAFE.exe");
+            if (File.Exists(exeInSameDir))
+                return exeInSameDir;
+        }
+        var installDir = Environment.GetEnvironmentVariable("BSAFE_INSTALL_DIR");
+        if (!string.IsNullOrWhiteSpace(installDir))
+        {
+            var exeInInstall = Path.Combine(installDir.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar), "BSAFE.exe");
+            if (File.Exists(exeInInstall))
+                return exeInInstall;
+        }
+        return "BSAFE.exe";
     }
 
     private async Task MountRecoveryAsync()
@@ -1373,26 +1412,158 @@ public partial class MainWindow : Window
             destArg = $" --destination \"{EscapeCliArg(d.Name)}\"";
         var repoArg = $" --repo \"{EscapeCliArg(repo)}\"";
         var manifestArg = string.IsNullOrEmpty(manifest) ? " --latest" : $" --manifest \"{EscapeCliArg(manifest)}\"";
-        var args = "mount" + repoArg + destArg + manifestArg;
+        var args = "mount" + repoArg + destArg + manifestArg + " --no-console";
+        var exePath = GetBsafeExePath();
         try
         {
             var psi = new ProcessStartInfo
             {
-                FileName = "BSAFE.exe",
+                FileName = exePath,
                 Arguments = args,
-                UseShellExecute = true,
-                WorkingDirectory = Environment.CurrentDirectory
+                UseShellExecute = false,
+                CreateNoWindow = true,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                WorkingDirectory = Path.GetDirectoryName(exePath) ?? Environment.CurrentDirectory
             };
-            Process.Start(psi);
+            var p = Process.Start(psi);
+            if (p == null)
+            {
+                ShowFeedbackOnDispatcher("Could not start mount process.", true);
+                return;
+            }
             AppendOutput($"[{DateTime.Now:T}] [recover] Launched: BSAFE.exe {args}");
-            ShowFeedbackOnDispatcher("Mount started in a new window. Use the drive letter shown there to browse; close that window to unmount.", false);
+            ShowFeedbackOnDispatcher("Mount started. Drive will appear shortly; use Unmount below or right-click the drive in Explorer to dismount.", false);
+            _ = Task.Run(async () =>
+            {
+                var sb = new StringBuilder();
+                void AppendFromReader(StreamReader r)
+                {
+                    try
+                    {
+                        while (r.ReadLine() is { } line)
+                        {
+                            lock (sb) sb.AppendLine(line);
+                        }
+                    }
+                    catch { /* ignore */ }
+                }
+                var outTask = Task.Run(() => AppendFromReader(p.StandardOutput));
+                var errTask = Task.Run(() => AppendFromReader(p.StandardError));
+                await Task.WhenAny(outTask, errTask, Task.Delay(8000));
+                string captured;
+                lock (sb) captured = sb.ToString().Trim();
+                if (!string.IsNullOrEmpty(captured))
+                {
+                    await Dispatcher.InvokeAsync(() =>
+                    {
+                        foreach (var line in captured.Split('\n'))
+                        {
+                            var t = line.Trim();
+                            if (!string.IsNullOrEmpty(t))
+                                AppendOutput($"[{DateTime.Now:T}] [mount] {t}");
+                        }
+                    });
+                }
+                p.WaitForExit(2000);
+                if (p.HasExited && p.ExitCode != 0)
+                {
+                    await Dispatcher.InvokeAsync(() =>
+                    {
+                        AppendOutput($"[{DateTime.Now:T}] [recover] Mount process exited with code " + p.ExitCode);
+                        ShowFeedbackOnDispatcher("Mount failed (exit code " + p.ExitCode + "). Check Logs tab for details.", true);
+                    });
+                }
+                await Task.Delay(500);
+                await Dispatcher.InvokeAsync(RefreshMountedDrives);
+            });
         }
         catch (Exception ex)
         {
             AppendOutput($"[{DateTime.Now:T}] [recover] Mount launch failed: {ex.Message}");
-            ShowFeedbackOnDispatcher("Could not start BSAFE.exe (is it on PATH?). Run from an elevated prompt: BSAFE.exe " + args, true);
+            var hint = exePath == "BSAFE.exe"
+                ? "Could not start BSAFE.exe (not found in app directory or PATH). Run from an elevated prompt: BSAFE.exe " + args
+                : "Could not start BSAFE.exe: " + ex.Message + ". Try running from an elevated prompt: BSAFE.exe " + args;
+            ShowFeedbackOnDispatcher(hint, true);
         }
         await Task.CompletedTask;
+    }
+
+    private static string GetMountsDir()
+    {
+        var path = Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData);
+        return Path.Combine(path, "BSAFE", "mounts");
+    }
+
+    private void RefreshMountedDrives()
+    {
+        if (_recoverMountedPanel == null) return;
+        _recoverMountedPanel.Children.Clear();
+        var dir = GetMountsDir();
+        if (!Directory.Exists(dir)) return;
+        foreach (var f in Directory.EnumerateFiles(dir, "*.txt"))
+        {
+            try
+            {
+                var line = File.ReadAllText(f).Trim();
+                var parts = line.Split(',');
+                if (parts.Length < 2) continue;
+                if (!int.TryParse(parts[0].Trim(), out var pid) || pid <= 0) continue;
+                var drive = parts[1].Trim().ToUpperInvariant();
+                if (drive.Length != 1 || drive[0] < 'A' || drive[0] > 'Z') continue;
+                if (!IsProcessRunning(pid))
+                {
+                    try { File.Delete(f); } catch { /* ignore */ }
+                    continue;
+                }
+                var driveLabel = drive + ":\\";
+                var unbind = BtnSub("Unmount", async (_, _) => await UnmountDriveAsync(driveLabel));
+                _recoverMountedPanel.Children.Add(Row(
+                    new TextBlock { Text = driveLabel, FontSize = 13, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 12, 0) },
+                    unbind
+                ));
+            }
+            catch { /* ignore */ }
+        }
+        if (_recoverMountedPanel.Children.Count == 0)
+            _recoverMountedPanel.Children.Add(new TextBlock { Text = "No BSAFE drives mounted.", FontSize = 12, Foreground = new SolidColorBrush(System.Windows.Media.Color.FromArgb(180, 130, 140, 170)) });
+    }
+
+    private static bool IsProcessRunning(int pid)
+    {
+        try
+        {
+            using var p = Process.GetProcessById(pid);
+            return !p.HasExited;
+        }
+        catch { return false; }
+    }
+
+    private async Task UnmountDriveAsync(string driveLabel)
+    {
+        var letter = driveLabel.Length >= 1 ? driveLabel[0].ToString() : "";
+        if (string.IsNullOrEmpty(letter)) return;
+        var exePath = GetBsafeExePath();
+        try
+        {
+            var psi = new ProcessStartInfo
+            {
+                FileName = exePath,
+                Arguments = $"mount --unmount {letter}",
+                UseShellExecute = false,
+                CreateNoWindow = true,
+                WorkingDirectory = Path.GetDirectoryName(exePath) ?? Environment.CurrentDirectory
+            };
+            var p = Process.Start(psi);
+            if (p != null) await Task.Run(() => p.WaitForExit(5000));
+            RefreshMountedDrives();
+            ShowFeedbackOnDispatcher($"Unmount {driveLabel} requested.", false);
+        }
+        catch (Exception ex)
+        {
+            AppendOutput($"[{DateTime.Now:T}] [recover] Unmount failed: {ex.Message}");
+            ShowFeedbackOnDispatcher("Unmount failed: " + ex.Message, true);
+        }
     }
 
     private async Task RestoreToImageAsync()
@@ -1422,10 +1593,13 @@ public partial class MainWindow : Window
         if (_recoverDestCombo.SelectedItem is ComboBoxItem { Tag: RecoverDestinationInfo d })
             destArg = $" --destination \"{EscapeCliArg(d.Name)}\"";
         var repoArg = $" --repo \"{EscapeCliArg(repo)}\"";
-        var manifestArg = $" --manifest \"{EscapeCliArg(manifest)}\"";
+        var isDiskManifest = manifest.EndsWith(".bdm", StringComparison.OrdinalIgnoreCase);
+        var manifestArg = isDiskManifest
+            ? $" --disk-manifest \"{EscapeCliArg(manifest)}\""
+            : $" --manifest \"{EscapeCliArg(manifest)}\"";
         var outArg = $" --out \"{EscapeCliArg(outPath)}\"";
         string args;
-        if (formatTag == "wim")
+        if (formatTag == "wim" && !isDiskManifest)
         {
             args = "export-wim" + repoArg + destArg + manifestArg + outArg + " --telemetry";
         }
@@ -1782,9 +1956,11 @@ public partial class MainWindow : Window
         }
         if (string.Equals(key, "about", StringComparison.OrdinalIgnoreCase))
             _ = RefreshAboutInfoAsync();
-        if (string.Equals(key, "recover", StringComparison.OrdinalIgnoreCase) && string.IsNullOrWhiteSpace(_recoverRepoBox.Text) && !string.IsNullOrWhiteSpace(_planRepoBox.Text))
+        if (string.Equals(key, "recover", StringComparison.OrdinalIgnoreCase))
         {
-            _recoverRepoBox.Text = _planRepoBox.Text.Trim();
+            if (string.IsNullOrWhiteSpace(_recoverRepoBox.Text) && !string.IsNullOrWhiteSpace(_planRepoBox.Text))
+                _recoverRepoBox.Text = _planRepoBox.Text.Trim();
+            RefreshMountedDrives();
         }
         if (string.Equals(key, "plans", StringComparison.OrdinalIgnoreCase))
         {
@@ -2237,6 +2413,18 @@ public partial class MainWindow : Window
         return $"{m:D2}";
     }
 
+    private static bool TryParseTimeToMinutes(string time, out int totalMinutes)
+    {
+        totalMinutes = 0;
+        if (string.IsNullOrWhiteSpace(time)) return false;
+        var parts = time.Trim().Split(':');
+        if (parts.Length != 2) return false;
+        if (!int.TryParse(parts[0].Trim(), out var h) || !int.TryParse(parts[1].Trim(), out var m)) return false;
+        if (h < 0 || h > 23 || m < 0 || m > 59) return false;
+        totalMinutes = h * 60 + m;
+        return true;
+    }
+
     private static void SetScheduleTime(string time, ComboBox hourBox, TextBox minBox)
     {
         var t = (time ?? "").Trim();
@@ -2522,7 +2710,7 @@ public partial class MainWindow : Window
         catch (Exception ex)
         {
             Debug.WriteLine($"[BSAFE_GUI_WPF] RefreshActivityState: {ex.Message}");
-            Dispatcher.Invoke(() => AppendOutput($"[{DateTime.Now:T}] [activity_status] ERROR " + ex.Message));
+            _ = Dispatcher.BeginInvoke(() => AppendOutput($"[{DateTime.Now:T}] [activity_status] ERROR " + ex.Message));
         }
     }
 
@@ -2875,7 +3063,8 @@ public partial class MainWindow : Window
         try
         {
             var statusMap = await FetchSchedulerStatusMapAsync();
-            foreach (var (_, path) in _destinationsList)
+            var destinationsSnapshot = _destinationsList.ToList();
+            foreach (var (_, path) in destinationsSnapshot)
             {
                 if (string.IsNullOrWhiteSpace(path)) continue;
                 var req = new IpcMessage { Verb = "plan_list" };
@@ -2920,8 +3109,8 @@ public partial class MainWindow : Window
             else
             {
                 AppendOutput($"[{DateTime.Now:T}] [plan_list] No plans could be loaded (UNC needs credentials). Showing last known list if any.");
-                _statusText.Text = "Could not refresh plans. Set credentials in Manage > Destinations, then click Refresh.";
-                ShowFeedbackOnDispatcher("Go to Manage > Destinations, select the UNC destination, enter username and password, click Save, then click Refresh here. Then you can edit plans and run backups.", true);
+                _statusText.Text = "No plans yet. Add a destination first.";
+                ShowFeedbackOnDispatcher("Get started: Go to Manage > Destinations to add a backup destination, then Add Plan to create your first backup. For UNC paths, enter username and password and click Save.", false, 8, infoStyle: true);
             }
             _repoStatusByPath.Clear();
             var repos = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -3055,7 +3244,7 @@ public partial class MainWindow : Window
         }
         catch (Exception ex)
         {
-            Dispatcher.Invoke(() => AppendOutput($"[{DateTime.Now:T}] [scheduler_status] ERROR {ex.Message}"));
+            _ = Dispatcher.BeginInvoke(() => AppendOutput($"[{DateTime.Now:T}] [scheduler_status] ERROR {ex.Message}"));
         }
         return map;
     }
@@ -3319,7 +3508,65 @@ public partial class MainWindow : Window
         }
         catch (Exception ex)
         {
-            Dispatcher.Invoke(() => AppendOutput($"[{DateTime.Now:T}] [activity_status] ERROR " + ex.Message));
+            _ = Dispatcher.BeginInvoke(() => AppendOutput($"[{DateTime.Now:T}] [activity_status] ERROR " + ex.Message));
+        }
+    }
+
+    private async Task DeletePlanAtIndexAsync(int planIndex)
+    {
+        if (planIndex < 0 || planIndex >= _planListData.Count)
+        {
+            AppendOutput($"[{DateTime.Now:T}] [plan] Delete failed: plan index out of range.");
+            _statusText.Text = "Delete failed. Try refreshing the list.";
+            ShowFeedbackOnDispatcher("Delete failed. Try refreshing the plan list.", true);
+            return;
+        }
+        var p = _planListData[planIndex];
+        var repo = p.GetValueOrDefault("repo", "");
+        var name = p.GetValueOrDefault("name", "default");
+        if (string.IsNullOrWhiteSpace(repo))
+        {
+            AppendOutput($"[{DateTime.Now:T}] [plan] Delete failed: no destination (repo) for this plan.");
+            _statusText.Text = "Delete failed: plan has no repo.";
+            ShowFeedbackOnDispatcher("This plan has no destination (repo). Cannot delete.", true);
+            return;
+        }
+        _statusText.Text = "Deleting plan...";
+        try
+        {
+            var req = new IpcMessage { Verb = "plan_delete" };
+            req.Fields["repo"] = repo;
+            req.Fields["name"] = name;
+            var resp = await LocalIpcClient.RequestAsync(req);
+            var ok = string.Equals(GetField(resp, "ok"), "1", StringComparison.Ordinal);
+            var message = GetField(resp, "message") ?? "";
+            AppendOutput($"[{DateTime.Now:T}] [plan_delete] {(ok ? "OK" : "ERROR")} {message}");
+            if (ok)
+            {
+                _planListData.RemoveAt(planIndex);
+                if (_selectedPlanIndex == planIndex)
+                    _selectedPlanIndex = _planListData.Count == 0 ? -1 : Math.Min(planIndex, _planListData.Count - 1);
+                else if (_selectedPlanIndex > planIndex)
+                    _selectedPlanIndex--;
+                if (_editingPlanIndex == planIndex)
+                    _editingPlanIndex = -1;
+                else if (_editingPlanIndex > planIndex)
+                    _editingPlanIndex--;
+                RenderPlanList();
+                _statusText.Text = "Plan deleted.";
+                ShowFeedbackOnDispatcher("Plan deleted.", false);
+            }
+            else
+            {
+                _statusText.Text = "Delete failed. Check Logs.";
+                ShowFeedbackOnDispatcher(!string.IsNullOrWhiteSpace(message) ? message : "Plan delete failed. Check the Logs tab for details.", true);
+            }
+        }
+        catch (Exception ex)
+        {
+            AppendOutput($"[{DateTime.Now:T}] [plan_delete] ERROR " + ex.Message);
+            _statusText.Text = "Delete failed.";
+            ShowFeedbackOnDispatcher("Plan delete failed: " + ex.Message, true);
         }
     }
 
@@ -3423,7 +3670,7 @@ public partial class MainWindow : Window
             }
             return;
         }
-        var header = CreatePlanListRow(new[] { "Name", "Type", "Last Status", "Snapshots", "Schedule" }, true);
+        var header = CreatePlanListRow(new[] { "Name", "Type", "Last Status", "Snapshots", "Retention", "Schedule" }, true);
         _planListHost.Children.Add(header);
         for (var i = 0; i < _planListData.Count; i++)
         {
@@ -3438,17 +3685,17 @@ public partial class MainWindow : Window
                 snapshots = repoStatus.GetValueOrDefault("MANIFEST_COUNT", "-");
                 var lastFinished = repoStatus.GetValueOrDefault("LAST_FINISHED", "");
                 var lastResult = repoStatus.GetValueOrDefault("LAST_RESULT", "");
-                if (!string.IsNullOrWhiteSpace(lastFinished) || !string.IsNullOrWhiteSpace(lastResult))
-                {
-                    if (string.IsNullOrWhiteSpace(status) || status == "-") status = lastResult;
-                    if (!string.IsNullOrWhiteSpace(lastFinished))
-                        status = status + " | " + FormatShortDate(lastFinished);
-                }
+                if (!string.IsNullOrWhiteSpace(lastFinished) && !string.IsNullOrWhiteSpace(status) && status != "-" && status != "never")
+                    status = status + " | " + FormatShortDate(lastFinished);
             }
+            if (string.IsNullOrWhiteSpace(status) || status == "-" || status == "never")
+                status = "created";
+            var keepDays = p.GetValueOrDefault("keepDays", p.GetValueOrDefault("keep_days", "")).Trim();
+            var retention = string.IsNullOrWhiteSpace(keepDays) ? "-" : (int.TryParse(keepDays, out var d) ? $"{d} days" : keepDays);
             var scheduleStr = p.GetValueOrDefault("time", "");
             if (string.IsNullOrWhiteSpace(scheduleStr)) scheduleStr = p.GetValueOrDefault("scheduleTimeUtc", "");
             var schedule = FormatScheduleDisplay(scheduleStr);
-            var row = CreatePlanListRow(new[] { name, type, status, snapshots, schedule }, false, i);
+            var row = CreatePlanListRow(new[] { name, type, status, snapshots, retention, schedule }, false, i);
             _planListHost.Children.Add(row);
         }
 
@@ -3496,27 +3743,28 @@ public partial class MainWindow : Window
         return time;
     }
 
+    private static readonly GridLength[] PlanListColumnWidths = {
+        new GridLength(90, GridUnitType.Pixel),
+        new GridLength(70, GridUnitType.Pixel),
+        new GridLength(85, GridUnitType.Pixel),
+        new GridLength(50, GridUnitType.Pixel),
+        new GridLength(55, GridUnitType.Pixel),
+        new GridLength(1, GridUnitType.Star)
+    };
+
     private UIElement CreatePlanListRow(string[] cells, bool header, int planIndex = -1)
     {
-        var planListAlignments = new[] { System.Windows.HorizontalAlignment.Left, System.Windows.HorizontalAlignment.Center, System.Windows.HorizontalAlignment.Center, System.Windows.HorizontalAlignment.Center, System.Windows.HorizontalAlignment.Left };
         var grid = new Grid();
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(2, GridUnitType.Star) });
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(0.8, GridUnitType.Star) });
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(0.8, GridUnitType.Star) });
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(0.5, GridUnitType.Star) });
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1.5, GridUnitType.Star) });
+        foreach (var w in PlanListColumnWidths) grid.ColumnDefinitions.Add(new ColumnDefinition { Width = w });
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         var muted = new SolidColorBrush(System.Windows.Media.Color.FromArgb(180, 130, 140, 170));
         var body = new SolidColorBrush(System.Windows.Media.Color.FromArgb(220, 200, 210, 230));
+        var cellMargin = new Thickness(4, 4, 8, 4);
 
         if (planIndex >= 0)
         {
             var dataGrid = new Grid();
-            dataGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(2, GridUnitType.Star) });
-            dataGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(0.8, GridUnitType.Star) });
-            dataGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(0.8, GridUnitType.Star) });
-            dataGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(0.5, GridUnitType.Star) });
-            dataGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1.5, GridUnitType.Star) });
+            foreach (var w in PlanListColumnWidths) dataGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = w });
             for (var c = 0; c < cells.Length; c++)
             {
                 var tb = new TextBlock
@@ -3525,8 +3773,9 @@ public partial class MainWindow : Window
                     FontSize = 11,
                     Foreground = body,
                     TextTrimming = TextTrimming.CharacterEllipsis,
-                    Margin = new Thickness(6, 4, 6, 4),
-                    HorizontalAlignment = c < planListAlignments.Length ? planListAlignments[c] : System.Windows.HorizontalAlignment.Left
+                    Margin = cellMargin,
+                    HorizontalAlignment = System.Windows.HorizontalAlignment.Left,
+                    VerticalAlignment = System.Windows.VerticalAlignment.Center
                 };
                 Grid.SetColumn(tb, c);
                 dataGrid.Children.Add(tb);
@@ -3534,7 +3783,7 @@ public partial class MainWindow : Window
             var dataBorder = new Border
             {
                 Child = dataGrid,
-                Padding = new Thickness(2),
+                Padding = new Thickness(0),
                 Cursor = System.Windows.Input.Cursors.Hand,
                 Background = planIndex == _selectedPlanIndex
                     ? new SolidColorBrush(System.Windows.Media.Color.FromArgb(40, 59, 130, 246))
@@ -3546,7 +3795,7 @@ public partial class MainWindow : Window
                 RenderPlanList();
             };
             Grid.SetColumn(dataBorder, 0);
-            Grid.SetColumnSpan(dataBorder, 5);
+            Grid.SetColumnSpan(dataBorder, 6);
             grid.Children.Add(dataBorder);
 
             var btnPanel = new StackPanel { Orientation = Orientation.Horizontal };
@@ -3556,40 +3805,7 @@ public partial class MainWindow : Window
             editBtn.Click += (_, _) => { _editingPlanIndex = planIndex; _selectedPlanIndex = planIndex; PopulateFormFromPlanIndex(planIndex); ShowPlanFormView(); };
             var delBtn = CreateIconButton("\uE74D", "Delete plan");
             var idx = planIndex;
-            delBtn.Click += async (_, _) =>
-            {
-                if (idx < 0 || idx >= _planListData.Count)
-                {
-                    AppendOutput($"[{DateTime.Now:T}] [plan] Delete failed: plan index out of range.");
-                    _statusText.Text = "Delete failed. Try refreshing the list.";
-                    ShowFeedbackOnDispatcher("Delete failed. Try refreshing the plan list.", true);
-                    return;
-                }
-                var p = _planListData[idx];
-                var repo = p.GetValueOrDefault("repo", "");
-                var name = p.GetValueOrDefault("name", "default");
-                if (string.IsNullOrWhiteSpace(repo))
-                {
-                    AppendOutput($"[{DateTime.Now:T}] [plan] Delete failed: no destination (repo) for this plan.");
-                    _statusText.Text = "Delete failed: plan has no repo.";
-                    ShowFeedbackOnDispatcher("This plan has no destination (repo). Cannot delete.", true);
-                    return;
-                }
-                _statusText.Text = "Deleting plan...";
-                var ok = await ExecuteIpcAsync("plan_delete", new Dictionary<string, string> { ["repo"] = repo, ["name"] = name });
-                if (ok)
-                {
-                    _statusText.Text = "Plan deleted. Refreshing list...";
-                    ShowFeedbackOnDispatcher("Plan deleted.", false);
-                    await ListPlansAsync();
-                    _statusText.Text = "Plan deleted.";
-                }
-                else
-                {
-                    _statusText.Text = "Delete failed. Check Logs.";
-                    ShowFeedbackOnDispatcher("Plan delete failed. Check the Logs tab for details.", true);
-                }
-            };
+            delBtn.Click += (_, _) => { _ = DeletePlanAtIndexAsync(idx); };
             btnPanel.Children.Add(runBtn);
             btnPanel.Children.Add(editBtn);
             btnPanel.Children.Add(delBtn);
@@ -3599,7 +3815,7 @@ public partial class MainWindow : Window
             var rowBorder = new Border
             {
                 Child = grid,
-                Padding = new Thickness(2),
+                Padding = new Thickness(0),
                 Background = new SolidColorBrush(System.Windows.Media.Colors.Transparent)
             };
             return rowBorder;
@@ -3614,8 +3830,9 @@ public partial class MainWindow : Window
                 Foreground = header ? muted : body,
                 FontWeight = header ? FontWeights.SemiBold : FontWeights.Normal,
                 TextTrimming = TextTrimming.CharacterEllipsis,
-                Margin = new Thickness(6, 4, 6, 4),
-                HorizontalAlignment = c < planListAlignments.Length ? planListAlignments[c] : System.Windows.HorizontalAlignment.Left
+                Margin = cellMargin,
+                HorizontalAlignment = System.Windows.HorizontalAlignment.Left,
+                VerticalAlignment = System.Windows.VerticalAlignment.Center
             };
             Grid.SetColumn(tb, c);
             grid.Children.Add(tb);
@@ -3930,6 +4147,23 @@ public partial class MainWindow : Window
             {
                 fields["name"] = "default";
             }
+            if (fields.GetValueOrDefault("scheduleMode", "") == "custom")
+            {
+                var timeSpec = fields.GetValueOrDefault("scheduleTimeUtc", "");
+                var at = timeSpec.Split('@');
+                if (at.Length >= 3)
+                {
+                    var range = at[2].Split('-');
+                    if (range.Length >= 2 && TryParseTimeToMinutes(range[0].Trim(), out var startMin) && TryParseTimeToMinutes(range[1].Trim(), out var endMin) && endMin <= startMin)
+                    {
+                        var msg = "Schedule end time must be after start time.";
+                        _statusText.Text = msg;
+                        AppendOutput($"[{DateTime.Now:T}] [plan] {msg}");
+                        ShowFeedbackOnDispatcher(msg, true);
+                        return;
+                    }
+                }
+            }
             var planType = fields.GetValueOrDefault("type", "incremental");
             if (string.Equals(planType, "bare_metal", StringComparison.OrdinalIgnoreCase))
             {
@@ -3990,7 +4224,7 @@ public partial class MainWindow : Window
 
     private async Task ListSnapshotsAsync()
     {
-        var repo = _recoverRepoBox.Text?.Trim();
+        var repo = NormalizeRepoPath(_recoverRepoBox.Text?.Trim());
         if (string.IsNullOrWhiteSpace(repo))
         {
             AppendOutput($"[{DateTime.Now:T}] [recover] Repo path is required.");
@@ -4002,16 +4236,37 @@ public partial class MainWindow : Window
         _statusText.Text = "Listing snapshots...";
         try
         {
-            var args = $"list --repo \"{EscapeCliArg(repo)}\"";
-            if (_recoverDestCombo.SelectedItem is ComboBoxItem { Tag: RecoverDestinationInfo dest })
-                args += $" --destination \"{EscapeCliArg(dest.Name)}\"";
-            args += " --telemetry";
-            var req = new IpcMessage { Verb = "run_cli" };
-            req.Fields["args"] = args;
-            var resp = await LocalIpcClient.RequestAsync(req);
-            var ok = string.Equals(GetField(resp, "ok"), "1", StringComparison.Ordinal);
-            var output = GetField(resp, "output") ?? string.Empty;
-            AppendOutput($"[{DateTime.Now:T}] [list] {(ok ? "OK" : "ERROR")} {GetField(resp, "message")}");
+            string output;
+            bool ok;
+            string msg = "ok";
+            var listReq = new IpcMessage { Verb = "list_snapshots" };
+            listReq.Fields["repo"] = repo;
+            try
+            {
+                var listResp = await LocalIpcClient.RequestAsync(listReq);
+                ok = string.Equals(GetField(listResp, "ok"), "1", StringComparison.Ordinal);
+                output = GetField(listResp, "output") ?? string.Empty;
+                msg = GetField(listResp, "message") ?? msg;
+            }
+            catch
+            {
+                ok = false;
+                output = string.Empty;
+            }
+            if (!ok)
+            {
+                var args = $"list --repo \"{EscapeCliArg(repo)}\" --list-disks";
+                if (_recoverDestCombo.SelectedItem is ComboBoxItem { Tag: RecoverDestinationInfo dest })
+                    args += $" --destination \"{EscapeCliArg(dest.Name)}\"";
+                args += " --telemetry";
+                var req = new IpcMessage { Verb = "run_cli" };
+                req.Fields["args"] = args;
+                var resp = await LocalIpcClient.RequestAsync(req);
+                ok = string.Equals(GetField(resp, "ok"), "1", StringComparison.Ordinal);
+                output = GetField(resp, "output") ?? string.Empty;
+                msg = GetField(resp, "message") ?? msg;
+            }
+            AppendOutput($"[{DateTime.Now:T}] [list] {(ok ? "OK" : "ERROR")} {msg}");
             _statusText.Text = ok ? "Done: list snapshots" : "Error: list snapshots";
             if (!ok) ShowFeedbackOnDispatcher("Could not list snapshots. Check the Logs tab for details.", true);
             _recoverSnapshotCombo.Items.Clear();
@@ -4020,18 +4275,34 @@ public partial class MainWindow : Window
             var lines = output.Replace("\r", string.Empty).Split('\n', StringSplitOptions.RemoveEmptyEntries);
             foreach (var line in lines)
             {
-                if (!line.StartsWith("ENTRY\t", StringComparison.Ordinal)) continue;
-                var parts = line.Split('\t');
-                if (parts.Length < 8) continue;
-                var file = parts[1];
-                var ts = parts.Length > 2 ? parts[2] : "";
-                var vol = parts.Length > 4 ? parts[4] : "";
-                var display = string.IsNullOrWhiteSpace(ts) ? file : $"{ts}  {vol}  {file}";
-                _recoverSnapshotManifests.Add(file);
-                _recoverSnapshotCombo.Items.Add(new ComboBoxItem { Content = display, Tag = file });
+                if (line.StartsWith("ENTRY\t", StringComparison.Ordinal))
+                {
+                    var parts = line.Split('\t');
+                    if (parts.Length < 8) continue;
+                    var file = parts[1];
+                    var ts = parts.Length > 2 ? parts[2] : "";
+                    var vol = parts.Length > 4 ? parts[4] : "";
+                    var display = string.IsNullOrWhiteSpace(ts) ? file : $"{ts}  {vol}  {file}";
+                    _recoverSnapshotManifests.Add(file);
+                    _recoverSnapshotCombo.Items.Add(new ComboBoxItem { Content = display, Tag = file });
+                }
+                else if (line.StartsWith("DISK\t", StringComparison.Ordinal))
+                {
+                    var parts = line.Split('\t');
+                    if (parts.Length < 2) continue;
+                    var file = parts[1];
+                    _recoverSnapshotManifests.Add(file);
+                    _recoverSnapshotCombo.Items.Add(new ComboBoxItem { Content = $"(disk) {file}", Tag = file });
+                }
             }
             if (_recoverSnapshotCombo.Items.Count > 0)
                 _recoverSnapshotCombo.SelectedIndex = 0;
+            else
+            {
+                var hint = $"No snapshots found. Repo: {repo}. Manifests at {repo.TrimEnd('\\')}\\repo\\manifests. Check the path and that backups have completed.";
+                AppendOutput($"[{DateTime.Now:T}] [list] {hint}");
+                ShowFeedbackOnDispatcher("No snapshots found. Verify the repo path and that backups have completed.", true);
+            }
         }
         catch (Exception ex)
         {
@@ -4045,9 +4316,18 @@ public partial class MainWindow : Window
         }
     }
 
+    private static string NormalizeRepoPath(string? path)
+    {
+        if (string.IsNullOrWhiteSpace(path)) return string.Empty;
+        path = path.Trim();
+        while (path.Length > 1 && (path.EndsWith('\\') || path.EndsWith('/')))
+            path = path[..^1];
+        return path;
+    }
+
     private async Task SearchInSnapshotAsync()
     {
-        var repo = _recoverRepoBox.Text?.Trim();
+        var repo = NormalizeRepoPath(_recoverRepoBox.Text?.Trim());
         if (string.IsNullOrWhiteSpace(repo))
         {
             AppendOutput($"[{DateTime.Now:T}] [recover] Repo path is required.");
@@ -4207,7 +4487,7 @@ public partial class MainWindow : Window
         }
         catch (Exception ex)
         {
-            Dispatcher.Invoke(() => AppendOutput($"[{DateTime.Now:T}] [reports] ERROR {ex.Message}"));
+            _ = Dispatcher.BeginInvoke(() => AppendOutput($"[{DateTime.Now:T}] [reports] ERROR {ex.Message}"));
         }
     }
 
@@ -4349,7 +4629,7 @@ public partial class MainWindow : Window
         }
         catch (Exception ex)
         {
-            Dispatcher.Invoke(() => AppendOutput($"[{DateTime.Now:T}] [service] sc query failed: " + ex.Message));
+            _ = Dispatcher.BeginInvoke(() => AppendOutput($"[{DateTime.Now:T}] [service] sc query failed: " + ex.Message));
             return "unknown";
         }
     }
@@ -4401,11 +4681,12 @@ public partial class MainWindow : Window
             : _outputBox.Text + Environment.NewLine + line;
     }
 
-    /// <summary>Show a feedback message in the strip below the nav bar. Visible across all sections. Use for success/error after actions.</summary>
+    /// <summary>Show a feedback message in the strip below the nav bar. Visible across all sections. Use for success/error/info after actions.</summary>
     /// <param name="message">Message to show; null or empty hides the strip.</param>
     /// <param name="isError">True for error styling (red/amber), false for success (green).</param>
     /// <param name="autoHideSeconds">If &gt; 0, hide the message after this many seconds.</param>
-    private void ShowFeedback(string? message, bool isError, int autoHideSeconds = 8)
+    /// <param name="infoStyle">True for blue info/get-started styling instead of success green.</param>
+    private void ShowFeedback(string? message, bool isError, int autoHideSeconds = 8, bool infoStyle = false)
     {
         _feedbackHideTimer?.Stop();
         _feedbackHideTimer = null;
@@ -4418,15 +4699,28 @@ public partial class MainWindow : Window
             return;
         }
         _feedbackText.Text = message.Trim();
-        _feedbackText.Foreground = new SolidColorBrush(isError
-            ? System.Windows.Media.Color.FromArgb(255, 255, 220, 210)
-            : System.Windows.Media.Color.FromArgb(255, 220, 255, 230));
-        _feedbackStrip.Background = new SolidColorBrush(isError
-            ? System.Windows.Media.Color.FromArgb(255, 80, 45, 40)
-            : System.Windows.Media.Color.FromArgb(255, 35, 65, 50));
-        _feedbackStrip.BorderBrush = new SolidColorBrush(isError
-            ? System.Windows.Media.Color.FromArgb(255, 180, 80, 70)
-            : System.Windows.Media.Color.FromArgb(255, 70, 140, 90));
+        System.Windows.Media.Color fg, bg, border;
+        if (isError)
+        {
+            fg = System.Windows.Media.Color.FromArgb(255, 255, 220, 210);
+            bg = System.Windows.Media.Color.FromArgb(255, 80, 45, 40);
+            border = System.Windows.Media.Color.FromArgb(255, 180, 80, 70);
+        }
+        else if (infoStyle)
+        {
+            fg = System.Windows.Media.Color.FromArgb(255, 210, 225, 255);
+            bg = System.Windows.Media.Color.FromArgb(255, 35, 55, 85);
+            border = System.Windows.Media.Color.FromArgb(255, 70, 110, 170);
+        }
+        else
+        {
+            fg = System.Windows.Media.Color.FromArgb(255, 220, 255, 230);
+            bg = System.Windows.Media.Color.FromArgb(255, 35, 65, 50);
+            border = System.Windows.Media.Color.FromArgb(255, 70, 140, 90);
+        }
+        _feedbackText.Foreground = new SolidColorBrush(fg);
+        _feedbackStrip.Background = new SolidColorBrush(bg);
+        _feedbackStrip.BorderBrush = new SolidColorBrush(border);
         _feedbackStrip.BorderThickness = new Thickness(0, 0, 0, 1);
         _feedbackStrip.Visibility = Visibility.Visible;
         if (autoHideSeconds > 0)
@@ -4445,13 +4739,13 @@ public partial class MainWindow : Window
         }
     }
 
-    private void ShowFeedbackOnDispatcher(string? message, bool isError, int autoHideSeconds = 8)
+    private void ShowFeedbackOnDispatcher(string? message, bool isError, int autoHideSeconds = 8, bool infoStyle = false)
     {
         if (!Dispatcher.CheckAccess())
         {
-            Dispatcher.Invoke(() => ShowFeedback(message, isError, autoHideSeconds));
+            Dispatcher.BeginInvoke(() => ShowFeedback(message, isError, autoHideSeconds, infoStyle));
             return;
         }
-        ShowFeedback(message, isError, autoHideSeconds);
+        ShowFeedback(message, isError, autoHideSeconds, infoStyle);
     }
 }

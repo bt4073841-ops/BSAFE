@@ -1309,6 +1309,12 @@ int backup_one_volume_internal(const Args& args,
   bool createdSnapshotThisRun = false;
   std::unique_ptr<VssSnapshot> snap;
 
+  if (args.noVss && args.resumeBackup) {
+    Log::Warn("backup", "--no-vss does not support --resume; ignoring resume.");
+    resume = false;
+    st = BackupState{};
+  }
+
   if (resume) {
     // Try to reopen the original snapshot. If the process was killed (not graceful Ctrl+C),
     // Windows auto-deletes the snapshot when the COM handle is released.
@@ -1357,6 +1363,33 @@ int backup_one_volume_internal(const Args& args,
     }
   }
 
+  auto do_live_read = [&]() {
+    if (reporter) reporter->Phase("open_volume", 0, 0);
+    else if (args.telemetryOutput) Machine::phase(true, "open_volume", 0, 0);
+    Log::Info("backup", "Opening volume for live read (USB/removable; VSS not used)...");
+    if (!reporter && !args.telemetryOutput) std::cout << "[BSAFE] Reading volume live (USB/removable mode).\n" << std::flush;
+    devicePath = volume_root_to_device_for_usn(volumeRoot);
+    while (!devicePath.empty() && (devicePath.back() == L'\\' || devicePath.back() == L'/')) devicePath.pop_back();
+    hRaw = open_snapshot_raw_volume(devicePath);
+    if (!hRaw) {
+      DWORD e = GetLastError();
+      throw std::runtime_error("CreateFile volume failed: " + narrow(winerr(e)) +
+        ". Ensure the volume is accessible and not in use by another process.");
+    }
+    Log::Info("backup", "Volume device: " + narrow(devicePath));
+  };
+
+  if (!resume && !hRaw && args.noVss) {
+    Log::Info("backup", "Skipping VSS (--no-vss); opening volume for live read...");
+    do_live_read();
+  } else if (!resume && !hRaw) {
+    std::wstring rootForType = ensure_trailing_slash(volumeRoot);
+    if (GetDriveTypeW(rootForType.c_str()) == DRIVE_REMOVABLE) {
+      Log::Info("backup", "Removable drive detected; skipping VSS (not supported on USB).");
+      do_live_read();
+    }
+  }
+
   if (!resume && !hRaw) {
     if (reporter) reporter->Phase("snapshot", 0, 0);
     else if (args.telemetryOutput) Machine::phase(true, "snapshot", 0, 0);
@@ -1373,48 +1406,61 @@ int backup_one_volume_internal(const Args& args,
       snap.reset(new VssSnapshot(volumeRoot, VssWriterPolicy::Ignore, 1, args.vssTimeoutSec, provider, wantNoWriters));
     } catch (const std::exception& ex) {
       const std::string msg = ex.what();
+      const bool volumeNotSupported = (msg.find("AddToSnapshotSet") != std::string::npos) &&
+          (msg.find("0x8004230e") != std::string::npos || msg.find("VSS_E_VOLUME_NOT_SUPPORTED_BY_PROVIDER") != std::string::npos);
       const bool gatherTimeout = (msg.find("GatherWriterMetadata timed out") != std::string::npos);
-      const bool canFallback = (!wantNoWriters && args.vssAutoFallbackNoWriters && gatherTimeout && !pf.adDetected && !pf.sqlDetected);
-      if (canFallback) {
+      const bool canFallbackNoWriters = (!wantNoWriters && args.vssAutoFallbackNoWriters && gatherTimeout && !pf.adDetected && !pf.sqlDetected);
+      if (volumeNotSupported) {
+        Log::Warn("backup", "VSS does not support this volume (e.g. USB stick). Falling back to live read.");
+        if (!reporter && !args.telemetryOutput) std::cout << "[BSAFE] VSS failed for removable volume. Reading volume live.\n" << std::flush;
+        devicePath = volume_root_to_device_for_usn(volumeRoot);
+        while (!devicePath.empty() && (devicePath.back() == L'\\' || devicePath.back() == L'/')) devicePath.pop_back();
+        hRaw = open_snapshot_raw_volume(devicePath);
+        if (!hRaw) {
+          DWORD e = GetLastError();
+          throw std::runtime_error("CreateFile volume failed (VSS fallback): " + narrow(winerr(e)) +
+            ". Ensure the volume is accessible and not in use by another process.");
+        }
+        Log::Info("backup", "Volume device: " + narrow(devicePath));
+      } else if (canFallbackNoWriters) {
         Log::Warn("vss", "GatherWriterMetadata timed out. Retrying snapshot creation in no-writers mode with Microsoft provider (crash-consistent).");
         if (!reporter && !args.telemetryOutput) {
           std::cout << "WARNING: VSS writer metadata timed out. Retrying snapshot with no-writers mode (crash-consistent).\n" << std::flush;
         }
-        // Fallback is intentionally conservative: Microsoft provider and no-writers.
         GUID ms = kVssProviderMicrosoft();
         snap.reset(new VssSnapshot(volumeRoot, VssWriterPolicy::Ignore, 1, args.vssTimeoutSec, ms, true));
       } else {
         throw;
       }
     }
-    if (args.resumeBackup) {
-      // Keep snapshot if interrupted so a subsequent --resume can reuse it.
-      snap->KeepSnapshotOnDestruct(true);
-    }
-    createdSnapshotThisRun = true;
-    devicePath = snap->SnapshotDevice();
-    while (!devicePath.empty() && (devicePath.back() == L'\\' || devicePath.back() == L'/')) devicePath.pop_back();
+    if (snap) {
+      if (args.resumeBackup) {
+        snap->KeepSnapshotOnDestruct(true);
+      }
+      createdSnapshotThisRun = true;
+      devicePath = snap->SnapshotDevice();
+      while (!devicePath.empty() && (devicePath.back() == L'\\' || devicePath.back() == L'/')) devicePath.pop_back();
 
-    Log::Info("backup", "Snapshot device: " + narrow(devicePath));
-    if (!args.telemetryOutput && !reporter) std::cout << "Snapshot device: [" << narrow(devicePath) << "]\n";
+      Log::Info("backup", "Snapshot device: " + narrow(devicePath));
+      if (!args.telemetryOutput && !reporter) std::cout << "Snapshot device: [" << narrow(devicePath) << "]\n";
 
-    if (reporter) reporter->Phase("open_snapshot", 0, 0);
-    else if (args.telemetryOutput) Machine::phase(true, "open_snapshot", 0, 0);
-    Log::Info("backup", "Opening snapshot volume for read...");
-    hRaw = open_snapshot_raw_volume(devicePath);
-    if (!hRaw) {
-      DWORD e = GetLastError();
-      throw std::runtime_error("CreateFile snapshot volume failed: " + narrow(winerr(e)));
-    }
+      if (reporter) reporter->Phase("open_snapshot", 0, 0);
+      else if (args.telemetryOutput) Machine::phase(true, "open_snapshot", 0, 0);
+      Log::Info("backup", "Opening snapshot volume for read...");
+      hRaw = open_snapshot_raw_volume(devicePath);
+      if (!hRaw) {
+        DWORD e = GetLastError();
+        throw std::runtime_error("CreateFile snapshot volume failed: " + narrow(winerr(e)));
+      }
 
-    if (args.resumeBackup) {
-      // Initialize resume state as soon as snapshot exists (so a crash can be resumed).
-      st.extentIndex = 0;
-      st.extentOffset = 0;
-      st.snapshotDevice = devicePath;
-      st.snapshotSetId = snap->SnapshotSetId();
-      st.snapshotId = snap->SnapshotId();
-      SaveBackupStateAtomic(statePath, st);
+      if (args.resumeBackup) {
+        st.extentIndex = 0;
+        st.extentOffset = 0;
+        st.snapshotDevice = devicePath;
+        st.snapshotSetId = snap->SnapshotSetId();
+        st.snapshotId = snap->SnapshotId();
+        SaveBackupStateAtomic(statePath, st);
+      }
     }
   }
 

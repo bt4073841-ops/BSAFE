@@ -126,6 +126,7 @@ static std::string vss_error_message(HRESULT hr) {
     case 0x80042301: return "VSS_E_UNEXPECTED: unexpected VSS error. Check Application event log for details.";
     case 0x80042304: return "VSS_E_PROVIDER_NOT_REGISTERED: no VSS provider. Ensure Volume Shadow Copy service is running.";
     case 0x8004230C: return "VSS_E_VOLUME_NOT_SUPPORTED: volume does not support shadow copies.";
+    case 0x8004230E: return "VSS_E_VOLUME_NOT_SUPPORTED_BY_PROVIDER: volume (e.g. USB stick, removable drive) does not support VSS. Use --no-vss to read the volume live instead.";
     case 0x8004231E: return "VSS_E_INSUFFICIENT_STORAGE: not enough storage for shadow copy.";
     default: return hresult_to_string(hr);
   }

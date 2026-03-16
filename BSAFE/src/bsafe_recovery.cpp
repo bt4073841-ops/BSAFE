@@ -603,6 +603,7 @@ static std::string plans_to_xml(const std::vector<BackupPlan>& plans) {
     if (p.hasDisk) o << "<diskIndex>" << p.diskIndex << "</diskIndex>\n";
     if (!p.volume.empty()) o << "<volume>" << xml_escape(narrow(p.volume)) << "</volume>\n";
     if (p.encrypt) o << "<encrypt>1</encrypt>\n";
+    if (p.noVss) o << "<noVss>1</noVss>\n";
     o << "<keepDays>" << p.keepDays << "</keepDays>\n";
     o << "<keepLatest>" << (p.keepLatest ? "1" : "0") << "</keepLatest>\n";
     if (!p.scheduleMode.empty()) o << "<scheduleMode>" << xml_escape(p.scheduleMode) << "</scheduleMode>\n";
@@ -640,6 +641,8 @@ static bool parse_plans_xml(const std::string& xml, std::vector<BackupPlan>& out
     p.volume = widen(xml_unescape(extract_xml_content(body, "volume")));
     std::string encryptStr = to_lower_ascii(extract_xml_content(body, "encrypt"));
     p.encrypt = (encryptStr == "1" || encryptStr == "true" || encryptStr == "yes");
+    std::string noVssStr = to_lower_ascii(extract_xml_content(body, "noVss"));
+    p.noVss = (noVssStr == "1" || noVssStr == "true" || noVssStr == "yes");
     std::string keepDaysStr = extract_xml_content(body, "keepDays");
     std::string keepLatestStr = to_lower_ascii(extract_xml_content(body, "keepLatest"));
     p.scheduleMode = to_lower_ascii(extract_xml_content(body, "scheduleMode"));

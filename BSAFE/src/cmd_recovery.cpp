@@ -787,6 +787,7 @@ int cmd_plan_add(const Args& args) {
   p.keepLatest = args.keepLatest;
   p.enabled = true;
   p.encrypt = args.encrypt;
+  p.noVss = args.noVss;
   p.hasDisk = args.hasDisk;
   p.diskIndex = args.diskIndex;
   p.volume = args.volume;
@@ -837,6 +838,7 @@ int cmd_plan_update(const Args& args) {
   if (args.hasDisk) { p.hasDisk = true; p.diskIndex = args.diskIndex; }
   if (!args.volume.empty()) p.volume = args.volume;
   p.encrypt = args.encrypt;
+  p.noVss = args.noVss;
   if (!apply_schedule_args_to_plan(args, p, true)) return 1;
   if (p.type == "bare_metal" && !p.hasDisk) {
     std::cerr << "bare_metal plan requires --disk <N>.\n";

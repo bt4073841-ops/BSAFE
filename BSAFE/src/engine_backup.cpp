@@ -40,6 +40,7 @@ int BackupVolume(const BackupVolumeOptions& opt, Reporter* reporter) {
   args.vssProvider = opt.vssProvider;
   args.vssNoWriters = opt.vssNoWriters;
   args.vssAutoFallbackNoWriters = opt.vssAutoFallbackNoWriters;
+  args.noVss = opt.noVss;
 
   std::wstring volumeRoot = args.volume;
   if (volumeRoot.size() == 2 && volumeRoot[1] == L':') volumeRoot += L"\\";
