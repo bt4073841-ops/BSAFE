@@ -4,6 +4,18 @@ How the BSAFE GUI reports and handles errors so users and support get useful fee
 
 ---
 
+## Network and share I/O retries (backend)
+
+Backup and repo writes/reads over UNC or network shares use `write_all` / `read_all` / `flush_handle` in `bsafe_common.cpp`. These functions retry on **transient** Windows I/O errors so that brief network glitches do not fail the whole backup.
+
+- **Retryable errors:** e.g. ERROR_UNEXP_NET_ERR (59), ERROR_SEM_TIMEOUT (121), ERROR_NETWORK_BUSY, ERROR_CONNECTION_ABORTED, ERROR_WRITE_FAULT, ERROR_READ_FAULT, and similar transient network/device codes.
+- **Policy:** Up to 6 attempts (5 retries) per chunk or flush, with exponential backoff (1s, 2s, 4s, 8s, 16s, cap 30s).
+- **Non-retryable errors:** Access denied, disk full, invalid handle, etc. are not retried and surface immediately to the user.
+
+If all retries are exhausted, the same error message is thrown so logs and GUI show the underlying Windows error.
+
+---
+
 ## Principles
 
 1. **Logs tab is the primary record.** All IPC failures, parse failures, and background errors are appended to the Logs tab with a timestamp and context (e.g. `[list_destinations]`, `[repo_status]`). Users can copy or save the log for support.

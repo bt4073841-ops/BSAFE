@@ -682,7 +682,7 @@ public partial class MainWindow : Window
         {
             Children =
             {
-                new TextBlock { Text = "Destinations (name and path). Add credentials for UNC; test read/write.", FontSize = 12, Foreground = new SolidColorBrush(System.Windows.Media.Color.FromArgb(180, 130, 140, 170)), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 6) },
+                new TextBlock { Text = "Destinations (name and path). For UNC: enter username and password and click Save to store credentials (required for backup and BSAFE.exe --destination). Test read/write to verify.", FontSize = 12, Foreground = new SolidColorBrush(System.Windows.Media.Color.FromArgb(180, 130, 140, 170)), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 6) },
                 new Border
                 {
                     BorderBrush = new SolidColorBrush(System.Windows.Media.Color.FromArgb(50, 70, 82, 150)),
@@ -1052,6 +1052,8 @@ public partial class MainWindow : Window
             var password = _destPasswordBox.Password ?? "";
             if (!string.IsNullOrWhiteSpace(user) && !string.IsNullOrEmpty(password))
                 await ExecuteIpcAsync("set_destination_credentials", new Dictionary<string, string> { ["name"] = name, ["user"] = user, ["password"] = password });
+            else if (!string.IsNullOrWhiteSpace(user) && string.IsNullOrEmpty(password))
+                ShowFeedbackOnDispatcher("Credentials not saved: enter the password and click Save again so backup and BSAFE.exe --destination can use this destination.", true);
         }
         if (ok)
         {
@@ -2717,9 +2719,12 @@ public partial class MainWindow : Window
                 if (ok)
                 {
                     var data = GetField(resp, "data");
+                    var output = GetField(resp, "output") ?? "";
                     var plans = !string.IsNullOrWhiteSpace(data)
                         ? ParsePlansJson(data)
-                        : ParsePlanListOutput(GetField(resp, "output") ?? "");
+                        : ParsePlanListOutput(output);
+                    if (plans.Count == 0 && !string.IsNullOrWhiteSpace(output))
+                        plans = ParsePlanListOutput(output);
                     if (plans.Count == 0 && !string.IsNullOrWhiteSpace(data))
                         AppendOutput($"[{DateTime.Now:T}] [plan_list] {path}: response had data but no plans parsed.");
                     foreach (var p in plans)
@@ -2742,9 +2747,9 @@ public partial class MainWindow : Window
             }
             else
             {
-                AppendOutput($"[{DateTime.Now:T}] [plan_list] No plans could be loaded (e.g. UNC credentials needed). Showing last known list if any.");
-                _statusText.Text = "Could not refresh plans (check UNC credentials). Showing last known list.";
-                ShowFeedbackOnDispatcher("Could not refresh plan list. Set destination credentials and click Refresh.", true);
+                AppendOutput($"[{DateTime.Now:T}] [plan_list] No plans could be loaded (UNC needs credentials). Showing last known list if any.");
+                _statusText.Text = "Could not refresh plans. Set credentials in Manage > Destinations, then click Refresh.";
+                ShowFeedbackOnDispatcher("Go to Manage > Destinations, select the UNC destination, enter username and password, click Save, then click Refresh here. Then you can edit plans and run backups.", true);
             }
             _repoStatusByPath.Clear();
             var repos = new HashSet<string>(StringComparer.OrdinalIgnoreCase);

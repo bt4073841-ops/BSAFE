@@ -3,6 +3,7 @@
 #include <chrono>
 #include <sstream>
 #include <stdexcept>
+#include <thread>
 
 const char kRepoRequiredMsg[] = "--repo is required";
 
@@ -94,6 +95,22 @@ std::wstring UncShareRoot(const std::wstring& uncPath) {
   return uncPath.substr(0, second);
 }
 
+std::wstring UncUserNameForWNet(const std::wstring& shareRoot, const std::wstring& user) {
+  if (user.empty()) return user;
+  size_t slash = shareRoot.find(L'\\', 2);
+  if (slash == std::wstring::npos || slash <= 2) return user;
+  std::wstring server = shareRoot.substr(2, slash - 2);
+  std::wstring namePart;
+  if (user.size() >= 2 && user[0] == L'.' && user[1] == L'\\')
+    namePart = user.substr(2);  // ".\Admin" -> "Admin"
+  else if (user.find(L'\\') == std::wstring::npos)
+    namePart = user;  // "Admin" (no backslash) -> treat as local on remote server
+  else
+    return user;  // "DOMAIN\user" -> use as-is
+  if (namePart.empty()) return user;
+  return server + L"\\" + namePart;
+}
+
 uint64_t parse_u64(const std::wstring& s) {
   try {
     size_t idx = 0;
@@ -147,13 +164,54 @@ void UniqueHandle::reset(HANDLE nh) {
 HANDLE UniqueHandle::get() const { return h; }
 UniqueHandle::operator bool() const { return h != INVALID_HANDLE_VALUE; }
 
+// Retry policy for network/share I/O (transient errors). Same pattern as rescue reads.
+namespace {
+constexpr int kIoRetryAttempts = 10;      // 10 attempts = 9 retries (~4 min total backoff)
+constexpr unsigned kIoRetryDelayMs = 2000;
+constexpr unsigned kIoRetryMaxDelayMs = 30000;
+constexpr unsigned kIoRetryBackoff = 2;
+
+inline bool is_retryable_io_error(DWORD e) {
+  switch (e) {
+    case 29:   // ERROR_WRITE_FAULT
+    case 30:   // ERROR_READ_FAULT
+    case 31:   // ERROR_GEN_FAILURE
+    case 54:   // ERROR_NETWORK_BUSY
+    case 59:   // ERROR_UNEXP_NET_ERR - "An unexpected network error occurred"
+    case 64:   // ERROR_NETWORK_NAME_DELETED
+    case 121:  // ERROR_SEM_TIMEOUT
+    case 170:  // ERROR_BUSY
+    case 1222: // ERROR_NO_NETWORK
+    case 1231: // ERROR_NETWORK_UNREACHABLE
+    case 1236: // ERROR_CONNECTION_ABORTED
+    case 1240: // ERROR_CANNOT_CONNECT
+    case 1241: // ERROR_CONNECTION_REFUSED
+      return true;
+    default:
+      return false;
+  }
+}
+
+void sleep_backoff(int attempt) {
+  unsigned ms = kIoRetryDelayMs;
+  for (int i = 0; i < attempt && ms < kIoRetryMaxDelayMs; ++i)
+    ms = (ms * kIoRetryBackoff <= kIoRetryMaxDelayMs) ? (ms * kIoRetryBackoff) : kIoRetryMaxDelayMs;
+  std::this_thread::sleep_for(std::chrono::milliseconds(ms));
+}
+}  // namespace
+
 uint64_t file_size_bytes(HANDLE h) {
   LARGE_INTEGER li{};
-  if (!GetFileSizeEx(h, &li)) {
+  int attempt = 0;
+  for (;;) {
+    if (GetFileSizeEx(h, &li))
+      return (uint64_t)li.QuadPart;
     DWORD e = GetLastError();
-    throw std::runtime_error("GetFileSizeEx failed: " + narrow(winerr(e)));
+    if (!is_retryable_io_error(e) || attempt >= kIoRetryAttempts - 1)
+      throw std::runtime_error("GetFileSizeEx failed: " + narrow(winerr(e)));
+    sleep_backoff(attempt);
+    ++attempt;
   }
-  return (uint64_t)li.QuadPart;
 }
 
 void write_all(HANDLE h, const void* data, size_t len) {
@@ -162,34 +220,56 @@ void write_all(HANDLE h, const void* data, size_t len) {
   while (left > 0) {
     DWORD chunk = (left > (1u << 20)) ? (1u << 20) : (DWORD)left;
     DWORD written = 0;
-    if (!WriteFile(h, p, chunk, &written, nullptr)) {
+    int attempt = 0;
+    for (;;) {
+      if (WriteFile(h, p, chunk, &written, nullptr)) {
+        p += written;
+        left -= written;
+        break;
+      }
       DWORD e = GetLastError();
-      throw std::runtime_error("WriteFile failed: " + narrow(winerr(e)));
+      if (!is_retryable_io_error(e) || attempt >= kIoRetryAttempts - 1)
+        throw std::runtime_error("WriteFile failed: " + narrow(winerr(e)));
+      sleep_backoff(attempt);
+      ++attempt;
     }
-    p += written;
-    left -= written;
   }
 }
+
 void read_all(HANDLE h, void* data, size_t len) {
   uint8_t* p = (uint8_t*)data;
   size_t left = len;
   while (left > 0) {
     DWORD chunk = (left > (1u << 20)) ? (1u << 20) : (DWORD)left;
     DWORD got = 0;
-    if (!ReadFile(h, p, chunk, &got, nullptr)) {
+    int attempt = 0;
+    for (;;) {
+      if (ReadFile(h, p, chunk, &got, nullptr)) {
+        if (got == 0)
+          throw std::runtime_error("Unexpected EOF while reading");
+        break;
+      }
       DWORD e = GetLastError();
-      throw std::runtime_error("ReadFile failed: " + narrow(winerr(e)));
+      if (!is_retryable_io_error(e) || attempt >= kIoRetryAttempts - 1)
+        throw std::runtime_error("ReadFile failed: " + narrow(winerr(e)));
+      sleep_backoff(attempt);
+      ++attempt;
     }
-    if (got == 0) throw std::runtime_error("Unexpected EOF while reading");
     p += got;
     left -= got;
   }
 }
 
 void flush_handle(HANDLE h) {
-  if (!FlushFileBuffers(h)) {
+  int attempt = 0;
+  for (;;) {
+    if (FlushFileBuffers(h))
+      return;
     DWORD e = GetLastError();
-    throw std::runtime_error("FlushFileBuffers failed: " + narrow(winerr(e)));
+    if (!is_retryable_io_error(e) || attempt >= kIoRetryAttempts - 1)
+      throw std::runtime_error("FlushFileBuffers failed: " + narrow(winerr(e)));
+    sleep_backoff(attempt);
+    ++attempt;
   }
 }
 

@@ -158,7 +158,8 @@ private:
   // Periodic flush: flush pack+index every flushIntervalBytes_ instead of every Put().
   // On crash, at most flushIntervalBytes_ of pack data may be lost; index truncation
   // handles the mismatch on resume (CRC validation drops unmatched records).
-  static constexpr uint64_t flushIntervalBytes_ = 64ull * 1024ull * 1024ull;  // 64 MiB
+  // Smaller for UNC paths to avoid FlushFileBuffers pushing too much at once (reduces ERROR_UNEXP_NET_ERR).
+  uint64_t flushIntervalBytes_;
   uint64_t bytesSinceFlush_ = 0;
 
 

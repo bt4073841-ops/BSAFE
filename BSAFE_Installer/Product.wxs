@@ -76,6 +76,7 @@
       <ComponentRef Id="cmpBsafeCli" />
       <ComponentRef Id="cmpBsafeService" />
       <ComponentRef Id="cmpBsafeLocalLauncher" />
+      <ComponentRef Id="cmpSystemPath" />
       <ComponentRef Id="cmpBrandingEnv" />
       <ComponentRef Id="cmpServerConfigFromInstall" />
       <ComponentGroupRef Id="cgBsafeLocalGui" />
@@ -121,12 +122,16 @@
         <Component Id="cmpBsafeLocalLauncher" Guid="30E75BEA-B37B-445E-B7F6-90EAF8854D89" Bitness="always64">
           <File Id="filBsafeLocalLauncher" Source="$(var.BSAFE_LOCAL_DIR)BSAFE_GUI_WPF.exe" Name="BSAFE_GUI_WPF.exe" KeyPath="yes" />
         </Component>
+        <Component Id="cmpSystemPath" Guid="E7B8C9D0-1A2B-3C4D-5E6F-7A8B9C0D1E2F" Bitness="always64">
+          <CreateFolder />
+          <Environment Id="envSystemPath" Name="Path" Action="set" Part="last" Value="[INSTALLFOLDER]" System="yes" Permanent="no" />
+          <RegistryValue Root="HKLM" Key="Software\BSAFE\Installer" Name="PathEnvSet" Type="integer" Value="1" KeyPath="yes" />
+        </Component>
         <Component Id="cmpBrandingEnv" Guid="D39C2255-BE54-4E8E-82F6-B9495074E8C3" Bitness="always64">
           <CreateFolder />
           <Environment Id="envBrandDomain" Name="BSAFE_BRAND_DOMAIN" Action="set" Part="all" Value="bsafesoft.com" System="yes" />
           <Environment Id="envPortalUrl" Name="BSAFE_PORTAL_URL" Action="set" Part="all" Value="https://www.bsafesoft.com" System="yes" />
           <Environment Id="envLicenseServerUrl" Name="BSAFE_LICENSE_SERVER_URL" Action="set" Part="all" Value="[LICENSE_SERVER_URL]" System="yes" />
-          <Environment Id="envInstallFolderPath" Name="Path" Action="set" Part="last" Value="[INSTALLFOLDER]" System="yes" />
           <Environment Id="envBsafeInstallDir" Name="BSAFE_INSTALL_DIR" Action="set" Part="all" Value="[INSTALLFOLDER]" System="yes" />
           <RegistryValue Root="HKLM" Key="Software\BSAFE\Installer" Name="BrandingEnvSet" Type="integer" Value="1" KeyPath="yes" />
           <RegistryValue Root="HKLM" Key="Software\BSAFE\Installer" Name="ProductCode" Type="string" Value="[ProductCode]" />
@@ -168,8 +173,11 @@
         Impersonate="yes" />
     <!-- Remove flow: run embedded UninstallHelper.exe which finds ProductCode and launches msiexec /x ... /passive. -->
     <CustomAction Id="CA_RunUninstallHelper" BinaryRef="UninstallHelperExe" ExeCommand="" Execute="immediate" Return="ignore" Impersonate="no" />
+    <!-- On full uninstall (not upgrade/repair), remove stored credentials from Credential Manager and registry before files are removed. -->
+    <CustomAction Id="CA_UninstallCleanup" FileRef="filBsafeCli" ExeCommand="uninstall-cleanup" Execute="immediate" Return="ignore" Impersonate="no" />
     <InstallExecuteSequence>
       <Custom Action="caLaunchLocalApp" After="InstallFinalize" Condition="NOT Installed AND NOT REMOVE AND NOT NOSTART" />
+      <Custom Action="CA_UninstallCleanup" Before="RemoveFiles" Condition="REMOVE=&quot;ALL&quot;" />
     </InstallExecuteSequence>
   </Package>
 

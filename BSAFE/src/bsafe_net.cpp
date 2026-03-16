@@ -19,7 +19,8 @@ void ConnectIfRequested(const Args& args) {
   nr.dwType = RESOURCETYPE_DISK;
   nr.lpRemoteName = const_cast<LPWSTR>(args.connectPath.c_str());
 
-  const wchar_t* user = args.connectUser.empty() ? nullptr : args.connectUser.c_str();
+  std::wstring connectUser = UncUserNameForWNet(args.connectPath, args.connectUser);
+  const wchar_t* user = connectUser.empty() ? nullptr : connectUser.c_str();
   const wchar_t* pass = args.connectPass.empty() ? nullptr : args.connectPass.c_str();
 
   DWORD rc = WNetAddConnection2W(&nr, pass, user, 0);
@@ -61,7 +62,14 @@ void ResolveRepoAndConnect(Args& args) {
   std::wstring shareRoot = UncShareRoot(args.repo);
   if (shareRoot.empty()) return;
   std::wstring user, pass;
-  if (!Recovery::GetCredentialsForShareRoot(shareRoot, user, pass) && !Recovery::GetBackupCredentials(user, pass)) return;
+  if (!args.destination.empty() &&
+      Recovery::GetCredentialsForDestination(widen(args.destination), user, pass)) {
+    // Found by destination name (e.g. Dest:NAS); use it.
+  } else if (!Recovery::GetCredentialsForShareRoot(shareRoot, user, pass) &&
+             !Recovery::GetCredentialsForRepoPath(args.repo, user, pass) &&
+             !Recovery::GetBackupCredentials(user, pass)) {
+    return;
+  }
   args.connectPath = shareRoot;
   args.connectUser = user;
   args.connectPass = pass;

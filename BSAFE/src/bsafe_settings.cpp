@@ -233,7 +233,11 @@ bool StoreCredentials(const std::wstring& targetName, const std::wstring& user, 
 
   const BOOL credOk = CredWriteW(&cred, 0) != FALSE;
   SecureZeroMemory(blob.data(), blob.size());
-  if (credOk) return true;
+  if (credOk) {
+    // Also store in registry fallback so CLI (user) can read credentials stored by the service (SYSTEM).
+    StoreCredentialsRegistryFallback(targetName, user, password);
+    return true;
+  }
   return StoreCredentialsRegistryFallback(targetName, user, password);
 }
 
@@ -260,6 +264,35 @@ bool DeleteCredentials(const std::wstring& targetName) {
   const bool credOk = (CredDeleteW(target.c_str(), CRED_TYPE_GENERIC, 0) != 0);
   DeleteCredentialsRegistryFallback(targetName);
   return credOk;
+}
+
+void DeleteAllBsafeCredentials() {
+  DWORD count = 0;
+  PCREDENTIALW* creds = nullptr;
+  if (CredEnumerateW(L"BSAFE*", 0, &count, &creds)) {
+    for (DWORD i = 0; i < count; ++i) {
+      if (creds[i] && creds[i]->TargetName)
+        CredDeleteW(creds[i]->TargetName, creds[i]->Type, 0);
+    }
+    CredFree(creds);
+  }
+  HKEY root = OpenRoot(false);
+  if (root) {
+    HKEY hCred = nullptr;
+    if (RegOpenKeyExW(root, kCredStoreSubkey, 0, KEY_READ | KEY_WRITE, &hCred) == ERROR_SUCCESS) {
+      wchar_t subkey[256];
+      DWORD subkeySize;
+      for (;;) {
+        subkeySize = static_cast<DWORD>(sizeof(subkey) / sizeof(wchar_t));
+        if (RegEnumKeyExW(hCred, 0, subkey, &subkeySize, nullptr, nullptr, nullptr, nullptr) != ERROR_SUCCESS)
+          break;
+        RegDeleteKeyW(hCred, subkey);
+      }
+      RegCloseKey(hCred);
+      RegDeleteKeyW(root, kCredStoreSubkey);
+    }
+    RegCloseKey(root);
+  }
 }
 
 } // namespace Settings

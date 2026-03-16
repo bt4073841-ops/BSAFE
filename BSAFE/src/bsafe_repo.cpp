@@ -537,7 +537,8 @@ size_t PackStore::ShaKeyHash::operator()(const ShaKey& k) const noexcept { retur
 PackStore::PackStore(fs::path repoRoot, uint64_t packMaxBytes, bool useCompression,
                      const std::array<uint8_t, 32>* encryptionKey)
   : repoRoot_(std::move(repoRoot)), packMaxBytes_(packMaxBytes), useCompression_(useCompression),
-    encryptionKey_(encryptionKey) {
+    encryptionKey_(encryptionKey),
+    flushIntervalBytes_(IsUncPath(repoRoot_.wstring()) ? (4ull * 1024ull * 1024ull) : (64ull * 1024ull * 1024ull)) {
   open_or_create();
   load_index();
   open_current_pack();
@@ -923,10 +924,7 @@ static void write_index_checksum_atomic(const fs::path& repoRoot, uint64_t index
   fs::path tmp = RepoManifestsDir(repoRoot) / "index.bsi.chk.tmp";
   UniqueHandle h(CreateFileW(tmp.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr));
   if (!h) { DWORD e = GetLastError(); throw std::runtime_error("Create index checksum tmp failed: " + narrow(winerr(e))); }
-  DWORD bw=0;
-  if (!WriteFile(h.get(), &c, sizeof(c), &bw, nullptr) || bw != sizeof(c)) {
-    DWORD e = GetLastError(); throw std::runtime_error("Write index checksum tmp failed: " + narrow(winerr(e)));
-  }
+  write_all(h.get(), &c, sizeof(c));
   flush_handle(h.get());
   CloseHandle(h.release());
   if (!MoveFileExW(tmp.c_str(), chk.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
@@ -950,11 +948,7 @@ static void finalize_pack_with_trailer(HANDLE hPack, uint32_t packId, uint64_t p
   memcpy(t.payloadSha256, payloadSha.data(), 32);
   t.crc = pack_trailer_crc(t);
 
-  DWORD bw=0;
-  if (!WriteFile(hPack, &t, sizeof(t), &bw, nullptr) || bw != sizeof(t)) {
-    DWORD e = GetLastError();
-    throw std::runtime_error("Write pack trailer failed: " + narrow(winerr(e)));
-  }
+  write_all(hPack, &t, sizeof(t));
   flush_handle(hPack);
 }
 

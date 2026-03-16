@@ -565,6 +565,15 @@ int cmd_add_user(const Args& args) {
   }
   std::wstring user = normalize_credential_user(args.connectUser);
   std::wstring pass = args.connectPass;
+  if (pass.empty() && !args.passwordSource.empty())
+    pass = widen(GetPasswordFromSource(args.passwordSource));
+  if (pass.empty()) {
+    std::string line;
+    if (std::getline(std::cin, line)) {
+      while (!line.empty() && (line.back() == '\r' || line.back() == '\n')) line.pop_back();
+      pass = widen(line);
+    }
+  }
   if (user.empty() || user == L".\\") {
     std::cerr << "Use --user <DOMAIN\\username> or --user <username> (username only = local account on share).\n";
     return 2;
@@ -576,6 +585,16 @@ int cmd_add_user(const Args& args) {
   }
   std::wstring shareRoot = UncShareRoot(backupPath);
   std::cout << "Added user for \"" << args.destinationName << "\" (" << narrow(shareRoot) << "): " << narrow(user) << "\n";
+  return 0;
+}
+
+int cmd_uninstall_cleanup(const Args& args) {
+  (void)args;
+  if (args.noReg) {
+    std::cerr << "uninstall-cleanup uses Credential Manager and registry; use without --no-reg.\n";
+    return 2;
+  }
+  Settings::DeleteAllBsafeCredentials();
   return 0;
 }
 
@@ -843,7 +862,7 @@ int cmd_plan_delete(const Args& args) {
     return 1;
   }
   if (!Recovery::ConnectUncRepoIfNeeded(repoRoot)) {
-    std::cerr << "Cannot access repo (UNC path requires credentials). Run set-destination-credentials or add-user for this share, or run from a session that can reach the path.\n";
+    std::cerr << "Cannot access repo (UNC path requires credentials). Run add-user --name <destination> --user <user> [--pass <pass>] for this share, or set credentials in the GUI (Manage > Destinations).\n";
     return 1;
   }
   if (!Recovery::DeletePlanFromRepo(repoRoot, args.destinationName)) {

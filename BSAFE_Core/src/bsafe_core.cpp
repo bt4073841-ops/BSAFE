@@ -406,12 +406,8 @@ bool SetDestinationCredentials(const std::wstring& name, const std::wstring& use
 
 bool GetDestinationCredentialsUser(const std::wstring& name, std::string& outUser) {
   outUser.clear();
-  std::wstring path;
-  if (!Recovery::GetDestinationPath(name, path) || path.empty()) return false;
-  std::wstring shareRoot = UncShareRoot(path);
-  if (shareRoot.empty()) return false;
   std::wstring user, pass;
-  if (!Recovery::GetCredentialsForShareRoot(shareRoot, user, pass)) return false;
+  if (!Recovery::GetCredentialsForDestination(name, user, pass)) return false;
   outUser = narrow_utf8(user);
   return true;
 }
@@ -516,13 +512,22 @@ bool EnsureRepoConnected(const std::wstring& repo) {
   if (!IsUncPath(repo)) return true;
   std::wstring shareRoot = UncShareRoot(repo);
   if (shareRoot.empty()) return true;
+  // If already connected (e.g. from a prior plan_list or plan_add in this process), skip credential lookup.
+  WIN32_FILE_ATTRIBUTE_DATA fa{};
+  if (GetFileAttributesExW(repo.c_str(), GetFileExInfoStandard, &fa))
+    return true;
   std::wstring user, pass;
-  if (!Recovery::GetCredentialsForShareRoot(shareRoot, user, pass)) return false;
+  if (!Recovery::GetCredentialsForShareRoot(shareRoot, user, pass)) {
+    if (!Recovery::GetCredentialsForRepoPath(repo, user, pass)) {
+      if (!Recovery::GetBackupCredentials(user, pass)) return false;
+    }
+  }
+  std::wstring connectUser = UncUserNameForWNet(shareRoot, user);
   WNetCancelConnection2W(shareRoot.c_str(), 0, TRUE);
   NETRESOURCEW nr = {};
   nr.dwType = RESOURCETYPE_DISK;
   nr.lpRemoteName = const_cast<LPWSTR>(shareRoot.c_str());
-  const wchar_t* pu = user.empty() ? nullptr : user.c_str();
+  const wchar_t* pu = connectUser.empty() ? nullptr : connectUser.c_str();
   const wchar_t* pp = pass.empty() ? nullptr : pass.c_str();
   DWORD rc = WNetAddConnection2W(&nr, pp, pu, 0);
   if (rc == NO_ERROR || rc == ERROR_ALREADY_ASSIGNED || rc == ERROR_DEVICE_ALREADY_REMEMBERED) return true;

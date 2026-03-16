@@ -1238,7 +1238,8 @@ int backup_one_volume_internal(const Args& args,
 
   fs::path repoRoot(args.repo);
   if (!Recovery::ConnectUncRepoIfNeeded(repoRoot)) {
-    throw std::runtime_error("Cannot access repo path (UNC requires credentials). Set destination credentials for this share.");
+    throw std::runtime_error(
+        "Cannot access repo path (UNC requires credentials). In GUI: Manage > Destinations > Edit > username and password > Save. Or CLI: BSAFE.exe add-destination --name <label> --repo <path> then BSAFE.exe add-user --name <label> --user <user> [--pass <pass>] (see help).");
   }
   ensure_dir(repoRoot);
 

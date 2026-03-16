@@ -1346,6 +1346,32 @@ static std::wstring NormalizeUncShareRootForCredential(const std::wstring& share
   return out;
 }
 
+// Credential key per destination (UNC, FTP, cloud). One key per name.
+// Use canonical (lowercase) name so "NAS" and "nas" resolve to the same credential (GUI vs registry casing).
+static const wchar_t kDestCredPrefix[] = L"Dest:";
+
+static std::wstring DestCredKey(const std::wstring& destinationName) {
+  std::wstring canonical;
+  canonical.reserve(destinationName.size());
+  for (wchar_t c : destinationName) {
+    if (c >= L'A' && c <= L'Z') canonical += static_cast<wchar_t>(c + (L'a' - L'A'));
+    else canonical += c;
+  }
+  return std::wstring(kDestCredPrefix) + canonical;
+}
+
+// True if repoPath is served by the destination (same share for UNC; same or under path for local).
+static bool PathMatchesDestination(const std::wstring& repoPath, const std::wstring& destPath) {
+  if (repoPath.empty() || destPath.empty()) return false;
+  if (IsUncPath(repoPath) && IsUncPath(destPath))
+    return NormalizeUncShareRootForCredential(UncShareRoot(repoPath)) ==
+           NormalizeUncShareRootForCredential(UncShareRoot(destPath));
+  fs::path r(repoPath), d(destPath);
+  std::wstring rn = r.lexically_normal().wstring();
+  std::wstring dn = d.lexically_normal().wstring();
+  if (rn.size() < dn.size()) return dn.compare(0, rn.size(), rn) == 0 && (dn.size() == rn.size() || dn[rn.size()] == L'/' || dn[rn.size()] == L'\\');
+  return rn.compare(0, dn.size(), dn) == 0 && (rn.size() == dn.size() || rn[dn.size()] == L'/' || rn[dn.size()] == L'\\');
+}
 bool SetBackupCredentials(const std::wstring& credentialTarget, const std::wstring& user, const std::wstring& password) {
   std::wstring key = NormalizeUncShareRootForCredential(credentialTarget);
   if (key.empty()) return false;
@@ -1378,18 +1404,49 @@ bool GetCredentialsForShareRoot(const std::wstring& shareRoot, std::wstring& out
   return Settings::GetCredentials(key, outUser, outPassword);
 }
 
+bool GetCredentialsForDestination(const std::wstring& destinationName, std::wstring& outUser, std::wstring& outPassword) {
+  outUser.clear();
+  outPassword.clear();
+  if (destinationName.empty() || destinationName.find(L'\\') != std::wstring::npos) return false;
+  if (Settings::GetCredentials(DestCredKey(destinationName), outUser, outPassword)) return true;
+  // Backward compatibility: credentials may have been stored with original casing (e.g. Dest:NAS).
+  std::wstring legacyKey = std::wstring(kDestCredPrefix) + destinationName;
+  return Settings::GetCredentials(legacyKey, outUser, outPassword);
+}
+
+bool GetCredentialsForRepoPath(const std::wstring& repoPath, std::wstring& outUser, std::wstring& outPassword) {
+  outUser.clear();
+  outPassword.clear();
+  if (repoPath.empty()) return false;
+  auto list = ListDestinations();
+  // Prefer exact path match, then any destination that covers this path (e.g. same UNC share).
+  for (const auto& d : list) {
+    if (!PathMatchesDestination(repoPath, d.path)) continue;
+    if (GetCredentialsForDestination(d.name, outUser, outPassword)) return true;
+  }
+  return false;
+}
+
 bool ConnectUncRepoIfNeeded(const fs::path& repoRoot) {
   std::wstring p = repoRoot.wstring();
   if (!IsUncPath(p)) return true;
   std::wstring shareRoot = UncShareRoot(p);
   if (shareRoot.empty()) return true;
+  // If we are already connected (e.g. ResolveRepoAndConnect connected earlier in this process), skip credential lookup.
+  WIN32_FILE_ATTRIBUTE_DATA fa{};
+  if (GetFileAttributesExW(p.c_str(), GetFileExInfoStandard, &fa))
+    return true;
   std::wstring user, pass;
-  if (!GetCredentialsForShareRoot(shareRoot, user, pass)) return false;
+  if (!GetCredentialsForShareRoot(shareRoot, user, pass) &&
+      !GetCredentialsForRepoPath(p, user, pass) &&
+      !GetBackupCredentials(user, pass))
+    return false;
+  std::wstring connectUser = UncUserNameForWNet(shareRoot, user);
   WNetCancelConnection2W(shareRoot.c_str(), 0, TRUE);
   NETRESOURCEW nr{};
   nr.dwType = RESOURCETYPE_DISK;
   nr.lpRemoteName = const_cast<LPWSTR>(shareRoot.c_str());
-  const wchar_t* pu = user.empty() ? nullptr : user.c_str();
+  const wchar_t* pu = connectUser.empty() ? nullptr : connectUser.c_str();
   const wchar_t* pp = pass.empty() ? nullptr : pass.c_str();
   DWORD rc = WNetAddConnection2W(&nr, pp, pu, 0);
   if (rc == NO_ERROR || rc == ERROR_ALREADY_ASSIGNED || rc == ERROR_DEVICE_ALREADY_REMEMBERED) return true;
@@ -1507,16 +1564,17 @@ bool DeleteDestination(const std::wstring& name) {
   if (!OpenDestinationsKey(true, hDest)) return false;
   LONG r = RegDeleteKeyW(hDest, name.c_str());
   RegCloseKey(hDest);
+  Settings::DeleteCredentials(DestCredKey(name));
   return (r == ERROR_SUCCESS || r == ERROR_FILE_NOT_FOUND);
 }
 
 bool SetDestinationCredentials(const std::wstring& destinationName, const std::wstring& user, const std::wstring& password) {
+  if (destinationName.empty() || destinationName.find(L'\\') != std::wstring::npos) return false;
   std::wstring path;
-  if (!GetDestinationPath(destinationName, path) || path.empty()) return false;
-  std::wstring shareRoot = UncShareRoot(path);
-  if (shareRoot.empty()) return false;
-  std::wstring key = NormalizeUncShareRootForCredential(shareRoot);
-  return Settings::StoreCredentials(key, user, password);
+  if (!GetDestinationPath(destinationName, path)) return false;  // destination must exist
+  (void)path;
+  // Store by destination name only (works for UNC, FTP, cloud).
+  return Settings::StoreCredentials(DestCredKey(destinationName), user, password);
 }
 
 } // namespace Recovery

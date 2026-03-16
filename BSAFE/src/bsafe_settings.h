@@ -31,6 +31,9 @@ bool StoreCredentials(const std::wstring& targetName, const std::wstring& user, 
 bool GetCredentials(const std::wstring& targetName, std::wstring& outUser, std::wstring& outPassword);
 bool DeleteCredentials(const std::wstring& targetName);
 
+// Remove all BSAFE credentials from Credential Manager and registry fallback (for uninstall).
+void DeleteAllBsafeCredentials();
+
 // --- Registry path (for installers or diagnostics)
 std::wstring GetRegistryRoot();
 

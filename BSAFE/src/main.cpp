@@ -135,6 +135,7 @@ static const CmdEntry g_dispatch[] = {
   { "delete-destination", cmd_delete_destination, true },
   { "list-destinations", cmd_list_destinations, true },
   { "add-user", cmd_add_user, true },
+  { "uninstall-cleanup", cmd_uninstall_cleanup, true },
   { "plan-add", cmd_plan_add, false },
   { "plan-update", cmd_plan_update, false },
   { "plan-delete", cmd_plan_delete, false },
@@ -286,15 +287,16 @@ int main(int argc, char** argv) {
           throw std::runtime_error(peErr + " Recovery backup requires an operator-issued signed PE capability token.");
         }
       } else if (!is_recovery_readonly_command(a.cmd) &&
-                 a.cmd != "help" && a.cmd != "version") {
-        throw std::runtime_error("Command not allowed in recovery mode. Allowed: restore, list, verify, get, backup(with PE capability), help, version.");
+                 a.cmd != "help" && a.cmd != "version" && a.cmd != "uninstall-cleanup") {
+        throw std::runtime_error("Command not allowed in recovery mode. Allowed: restore, list, verify, get, backup(with PE capability), uninstall-cleanup, help, version.");
       }
     } else if (a.cmd != "help" && a.cmd != "version" &&
                a.cmd != "license-activate" && a.cmd != "license-refresh" &&
                a.cmd != "license-status" && a.cmd != "license-clear-cache" &&
                a.cmd != "license-upload-emergency" && a.cmd != "license-load-emergency" &&
                a.cmd != "set-server" && a.cmd != "unset-server" &&
-               a.cmd != "get-details" && a.cmd != "put-details") {
+               a.cmd != "get-details" && a.cmd != "put-details" &&
+               a.cmd != "uninstall-cleanup") {
       std::string licErr;
       if (!License::EnforceCommandPolicy(a, licErr, nullptr)) {
         if (licErr.find("Run:") == std::string::npos) {

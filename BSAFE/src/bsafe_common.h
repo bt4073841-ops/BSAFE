@@ -42,6 +42,8 @@ void ensure_parent_dir(const fs::path& p);
 // UNC path helpers (for credential lookup and connect).
 bool IsUncPath(const std::wstring& path);
 std::wstring UncShareRoot(const std::wstring& uncPath);  // returns \\server\share or empty if not UNC
+// For WNetAddConnection2: ".\Username" or "Username" (no backslash) -> "ServerName\Username"; "DOMAIN\user" unchanged.
+std::wstring UncUserNameForWNet(const std::wstring& shareRoot, const std::wstring& user);
 
 uint64_t parse_u64(const std::wstring& s);
 // Parse size with optional K/M/G/T suffix (e.g. "100G", "512M"). Throws on invalid.

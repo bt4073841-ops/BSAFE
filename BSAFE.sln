@@ -3,6 +3,9 @@ Microsoft Visual Studio Solution File, Format Version 12.00
 VisualStudioVersion = 18.3.11512.155
 MinimumVisualStudioVersion = 10.0.40219.1
 Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "BSAFE", "BSAFE\BSAFE.vcxproj", "{C5B6C0D0-6E8B-4A9E-9DBB-5CFA3B616F6C}"
+	ProjectSection(ProjectDependencies) = postProject
+		{B1E2F3A4-5C6D-7E8F-9012-3456789ABCDE} = {B1E2F3A4-5C6D-7E8F-9012-3456789ABCDE}
+	EndProjectSection
 EndProject
 Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "BSAFE_Manager", "BSAFE_Manager\BSAFE_Manager.vcxproj", "{A1E2F3D4-5B6C-7D8E-9F00-112233445566}"
 EndProject

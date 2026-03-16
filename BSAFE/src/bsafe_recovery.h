@@ -121,6 +121,11 @@ bool GetBackupCredentials(std::wstring& outUser, std::wstring& outPassword);
 // Credentials by share root (for UNC). Used when connecting to a named destination.
 bool GetCredentialsForShareRoot(const std::wstring& shareRoot, std::wstring& outUser, std::wstring& outPassword);
 
+// Credentials by destination name (one key per destination; works for UNC, FTP, cloud).
+bool GetCredentialsForDestination(const std::wstring& destinationName, std::wstring& outUser, std::wstring& outPassword);
+// Resolve repo path/URL to a destination and return its credentials (for UNC: match by share root).
+bool GetCredentialsForRepoPath(const std::wstring& repoPath, std::wstring& outUser, std::wstring& outPassword);
+
 // Repo encryption password (Windows Credential Manager). Used for scheduled encrypted backups.
 bool SetRepoEncryptPassword(const std::wstring& repoPath, const std::wstring& password);
 bool GetRepoEncryptPassword(const std::wstring& repoPath, std::wstring& outPassword);

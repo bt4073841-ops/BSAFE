@@ -100,15 +100,22 @@
 example: acct-pc-c-daily</pre>
 
       <h2>Server Core / no desktop (CLI only)</h2>
-      <p>On Windows Server without Desktop Experience (Server Core), or any machine where the BSAFE Manager GUI is not installed, everything works via <code>BSAFE.exe</code> and the BSAFE service:</p>
-      <ul>
-        <li>Install <code>BSAFE.exe</code> and <code>BSAFE_Service.exe</code> (e.g. under Program Files). Do not install the Manager.</li>
-        <li>Install and start the service: <code>BSAFE_Service.exe --install</code>, then start the service.</li>
-        <li>Use <code>BSAFE add-destination --name &lt;label&gt; --repo &lt;path&gt;</code> so the scheduler sees the repo.</li>
-        <li>Use <code>BSAFE plan add</code> / <code>plan update</code> with <code>--schedule-mode daily|weekly</code> and <code>--schedule-time</code> (UTC). Licensing, backup, restore, gc, and report all work from the CLI.</li>
-        <li>Mount: <code>BSAFE mount --repo &lt;path&gt; --latest</code> mounts a drive letter; <code>cd Z:\</code> (or the shown path) to browse. Use <code>--browse</code> for the built-in CLI shell (ls, cd, get, etc.) instead.</li>
-      </ul>
-      <p>All configuration (destinations, plans, license cache, server URL) is stored in <code>HKEY_LOCAL_MACHINE</code>, so no user profile or desktop is required.</p>
+      <p>On Windows Server without Desktop Experience (Server Core), or any machine where the GUI is not installed, configure destinations, credentials, and schedules using only <code>BSAFE.exe</code>. The same credentials and plans are used whether you set them from the GUI or the CLI.</p>
+      <ol>
+        <li><strong>Install</strong> <code>BSAFE.exe</code> and <code>BSAFE_Service.exe</code> (e.g. under Program Files). Start the BSAFE service.</li>
+        <li><strong>Add destination (UNC):</strong><br>
+          <code>BSAFE.exe add-destination --name NAS --repo "\\server\share\BSAFE\backup"</code></li>
+        <li><strong>Store credentials for that destination</strong> (required for backup and scheduled runs):<br>
+          <code>BSAFE.exe add-user --name NAS --user Admin --pass "YourPassword"</code><br>
+          Or without putting the password on the command line: <code>--password env:BSAFE_NAS_PASS</code> (set the env var first), or <code>echo YourPassword | BSAFE.exe add-user --name NAS --user Admin</code> (stdin).</li>
+        <li><strong>Add a plan and schedule:</strong><br>
+          <code>BSAFE.exe plan-add --repo "\\server\share\BSAFE\backup" --name default --plan-type incremental --volume C: --schedule-mode weekly --schedule-time mon@02:00</code><br>
+          Schedule times are in <strong>local time</strong>. Use <code>plan-list --repo &lt;path&gt;</code> to confirm. The service picks up plans from the repo and runs them at the scheduled time.</li>
+        <li><strong>Run a backup now (optional):</strong><br>
+          <code>BSAFE.exe backup --destination NAS --volume C:</code></li>
+      </ol>
+      <p>All configuration (destinations, credentials, plans, license cache) is stored in <code>HKEY_LOCAL_MACHINE</code> and Credential Manager, so no user profile or desktop is required. You can mix GUI and CLI: e.g. set a destination in the GUI and run <code>BSAFE.exe backup --destination &lt;label&gt;</code> from the CLI, or set everything from the CLI on a headless server.</p>
+      <p>Mount: <code>BSAFE mount --repo &lt;path&gt; --latest</code> (or <code>--destination NAS</code>) mounts a drive letter; <code>cd Z:\</code> to browse. Use <code>--browse</code> for the built-in CLI shell (ls, cd, get, etc.) instead.</p>
 
       <h2>Next steps</h2>
       <ul>

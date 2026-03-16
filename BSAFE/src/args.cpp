@@ -861,17 +861,33 @@ RESULT:
 R"(ADD-USER
 
 USAGE:
-  BSAFE.exe add-user --name <destination> --user <DOMAIN\username or username> [--pass <password>]
+  BSAFE.exe add-user --name <destination> --user <DOMAIN\username or username> [--pass <password> | --password env:VAR | --password stdin]
 
 REQUIRED:
   --name  Label of the UNC destination to add credentials for (from add-destination).
   --user  Domain and username (DOMAIN\user) or username only. Username only = local account (.\username).
 
 OPTIONAL:
-  --pass  Password for the account.
+  --pass  Password for the account (avoid in scripts; use --password env:VAR or pipe to stdin).
+  --password  env:VARNAME = read from environment; file:path = read from file; stdin = one line from stdin.
+              If neither --pass nor --password given, reads one line from stdin (for: echo mypass | BSAFE add-user --name NAS --user Admin).
 
 RESULT:
-  Stores credentials in Credential Manager for that destination's share root.
+  Stores credentials for that destination (used by backup, plan-run, and BSAFE.exe --destination). Same store as GUI Manage > Destinations > Save.
+)";
+    return;
+  }
+
+  if (cmd == "uninstall-cleanup") {
+    std::cerr <<
+R"(UNINSTALL-CLEANUP
+
+USAGE:
+  BSAFE.exe uninstall-cleanup
+
+  Removes all BSAFE-stored credentials from Windows Credential Manager and the registry fallback.
+  Used by the installer during uninstall; can also be run manually (e.g. before reinstall).
+  Requires elevation. No options.
 )";
     return;
   }
