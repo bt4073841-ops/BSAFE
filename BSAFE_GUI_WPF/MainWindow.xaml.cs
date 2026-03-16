@@ -83,6 +83,12 @@ public partial class MainWindow : Window
     private readonly TextBox _planRepoBox = new(); // set from selected destination in Add Plan
     private readonly ComboBox _addPlanDestinationCombo = new() { MinWidth = 220 };
     private readonly List<(string Name, string Path)> _destinationsList = new();
+
+    private sealed class RecoverDestinationInfo
+    {
+        public string Name { get; set; } = "";
+        public string Path { get; set; } = "";
+    }
     private readonly TextBox _planNameBox = new() { Text = "default" };
     private readonly ComboBox _planTypeBox = new();
     private readonly TextBox _planDaysBox = new() { Text = "7" };
@@ -199,6 +205,8 @@ public partial class MainWindow : Window
     private readonly ListBox _recoverFileList = new() { SelectionMode = SelectionMode.Multiple, Height = 220 };
     private readonly List<string> _recoverSnapshotManifests = new();
     private readonly List<string> _recoverBrowsedPaths = new();
+    private readonly ComboBox _recoverFormatCombo = new() { Width = 160 };
+    private readonly TextBox _recoverOutPathBox = new() { Width = 320 };
 
     private static readonly string BrandDomain = string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("BSAFE_BRAND_DOMAIN"))
         ? "bsafesoft.com"
@@ -870,9 +878,9 @@ public partial class MainWindow : Window
             SyncPlanRepoFromDestinationCombo();
         }
         _recoverDestCombo.Items.Clear();
-        _recoverDestCombo.Items.Add(new ComboBoxItem { Content = "(choose or type path below)", Tag = (string?)null });
+        _recoverDestCombo.Items.Add(new ComboBoxItem { Content = "(choose or type path below)", Tag = (RecoverDestinationInfo?)null });
         foreach (var (name, path) in _destinationsList)
-            _recoverDestCombo.Items.Add(new ComboBoxItem { Content = $"{name} - {path}", Tag = path });
+            _recoverDestCombo.Items.Add(new ComboBoxItem { Content = $"{name} - {path}", Tag = new RecoverDestinationInfo { Name = name, Path = path } });
         if (_recoverDestCombo.Items.Count > 0 && _recoverDestCombo.SelectedIndex < 0)
             _recoverDestCombo.SelectedIndex = 0;
     }
@@ -1235,10 +1243,10 @@ public partial class MainWindow : Window
     private StackPanel BuildRecoverSection()
     {
         var sp = new StackPanel();
-        sp.Children.Add(SectionTitle("Recover files from backup"));
+        sp.Children.Add(SectionTitle("Recover: browse snapshots, mount as drive, or restore to image"));
         sp.Children.Add(new TextBlock
         {
-            Text = "Search archive snapshots and copy or restore files. Uses list, browse, and get commands.",
+            Text = "Select a destination or repo path, then Refresh to see snapshots. Mount as drive to browse in Explorer, or restore a snapshot to VHD/VHDX/IMG/ISO/WIM. File-level: search in snapshot and restore selected files. Bare-metal restore is done from WinPE.",
             FontSize = 12,
             TextWrapping = TextWrapping.Wrap,
             Foreground = new SolidColorBrush(System.Windows.Media.Color.FromArgb(170, 140, 150, 180)),
@@ -1248,44 +1256,208 @@ public partial class MainWindow : Window
         {
             if (_recoverDestCombo.SelectedItem is ComboBoxItem c)
             {
-                if (c.Tag is string path)
-                    _recoverRepoBox.Text = path;
+                if (c.Tag is RecoverDestinationInfo d)
+                    _recoverRepoBox.Text = d.Path ?? "";
                 else
                     _recoverRepoBox.Text = "";
             }
         };
-        var cardContent = new StackPanel
+        _recoverFormatCombo.Items.Add(new ComboBoxItem { Content = "VHDX (dynamic)", Tag = "vhdx-dynamic" });
+        _recoverFormatCombo.Items.Add(new ComboBoxItem { Content = "VHD (dynamic)", Tag = "vhd-dynamic" });
+        _recoverFormatCombo.Items.Add(new ComboBoxItem { Content = "VHDX (fixed)", Tag = "vhdx" });
+        _recoverFormatCombo.Items.Add(new ComboBoxItem { Content = "VHD (fixed)", Tag = "vhd" });
+        _recoverFormatCombo.Items.Add(new ComboBoxItem { Content = "IMG / raw", Tag = "img" });
+        _recoverFormatCombo.Items.Add(new ComboBoxItem { Content = "ISO", Tag = "iso" });
+        _recoverFormatCombo.Items.Add(new ComboBoxItem { Content = "WIM (Windows Imaging)", Tag = "wim" });
+        if (_recoverFormatCombo.Items.Count > 0) _recoverFormatCombo.SelectedIndex = 0;
+
+        var cardContent = new StackPanel { Margin = new Thickness(0, 4, 0, 0) };
+        cardContent.Children.Add(Labeled("Use destination", StyledInput(_recoverDestCombo)));
+        cardContent.Children.Add(Labeled("Repo path", RepoPathWithBrowse(_recoverRepoBox)));
+        cardContent.Children.Add(Row(
+            BtnSub("Refresh snapshots", async (_, _) => await ListSnapshotsAsync())
+        ));
+        cardContent.Children.Add(Labeled("Snapshot (restore points)", StyledInput(_recoverSnapshotCombo)));
+
+        cardContent.Children.Add(WithTopMargin(new TextBlock
         {
-            Children =
-            {
-                Labeled("Use destination", StyledInput(_recoverDestCombo)),
-                Labeled("Repo path", RepoPathWithBrowse(_recoverRepoBox)),
-                Row(
-                    BtnSub("List snapshots", async (_, _) => await ListSnapshotsAsync()),
-                    BtnSub("Search in snapshot", async (_, _) => await SearchInSnapshotAsync())
-                ),
-                Labeled("Snapshot", StyledInput(_recoverSnapshotCombo)),
-                Labeled("Search path or pattern (e.g. * or C:\\Users\\*.doc)", StyledInput(_recoverSearchBox)),
-                new TextBlock
-                {
-                    Text = "Files in snapshot (select one or more, then Restore)",
-                    FontSize = 12,
-                    Foreground = new SolidColorBrush(System.Windows.Media.Color.FromArgb(180, 130, 140, 170)),
-                    Margin = new Thickness(2, 4, 0, 2)
-                },
-                new Border
-                {
-                    BorderBrush = new SolidColorBrush(System.Windows.Media.Color.FromArgb(50, 70, 82, 150)),
-                    BorderThickness = new Thickness(1),
-                    CornerRadius = new CornerRadius(4),
-                    Padding = new Thickness(4),
-                    Child = StyledInput(_recoverFileList)
-                },
-                Row(BtnSub("Restore selected", async (_, _) => await RestoreSelectedAsync()))
-            }
-        };
+            Text = "Mount or restore to image",
+            FontSize = 12,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = new SolidColorBrush(System.Windows.Media.Color.FromArgb(200, 170, 180, 210)),
+            Margin = new Thickness(0, 12, 0, 4)
+        }, 8));
+        cardContent.Children.Add(Row(
+            BtnSub("Mount as drive", async (_, _) => await MountRecoveryAsync()),
+            new TextBlock { Text = "  Opens a console; browse the drive then close console to unmount.", FontSize = 11, Foreground = new SolidColorBrush(System.Windows.Media.Color.FromArgb(160, 140, 150, 180)), VerticalAlignment = VerticalAlignment.Center }
+        ));
+        cardContent.Children.Add(Row(
+            Labeled("Format", StyledInput(_recoverFormatCombo)),
+            Labeled("Output path", StyledInput(_recoverOutPathBox)),
+            BtnSub("Browse…", (_, _) => _ = PickFileOrFolderForRecoverOutAsync())
+        ));
+        cardContent.Children.Add(Row(BtnSub("Restore to image", async (_, _) => await RestoreToImageAsync())));
+
+        cardContent.Children.Add(WithTopMargin(new TextBlock
+        {
+            Text = "Browse files in snapshot",
+            FontSize = 12,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = new SolidColorBrush(System.Windows.Media.Color.FromArgb(200, 170, 180, 210)),
+            Margin = new Thickness(0, 12, 0, 4)
+        }, 8));
+        cardContent.Children.Add(Row(
+            BtnSub("Search in snapshot", async (_, _) => await SearchInSnapshotAsync())
+        ));
+        cardContent.Children.Add(Labeled("Search path or pattern (e.g. * or C:\\Users\\*.doc)", StyledInput(_recoverSearchBox)));
+        cardContent.Children.Add(new TextBlock
+        {
+            Text = "Files in snapshot (select one or more, then Restore selected)",
+            FontSize = 12,
+            Foreground = new SolidColorBrush(System.Windows.Media.Color.FromArgb(180, 130, 140, 170)),
+            Margin = new Thickness(2, 4, 0, 2)
+        });
+        cardContent.Children.Add(new Border
+        {
+            BorderBrush = new SolidColorBrush(System.Windows.Media.Color.FromArgb(50, 70, 82, 150)),
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(4),
+            Padding = new Thickness(4),
+            Child = StyledInput(_recoverFileList)
+        });
+        cardContent.Children.Add(Row(BtnSub("Restore selected files", async (_, _) => await RestoreSelectedAsync())));
+
         sp.Children.Add(GlassCard(cardContent, 16, 14));
         return sp;
+    }
+
+    private async Task PickFileOrFolderForRecoverOutAsync()
+    {
+        var formatTag = (_recoverFormatCombo.SelectedItem as ComboBoxItem)?.Tag as string ?? "vhdx-dynamic";
+        var isWim = formatTag == "wim";
+        string path;
+        if (isWim)
+        {
+            var dlg = new Microsoft.Win32.SaveFileDialog
+            {
+                Filter = "WIM files|*.wim|All files|*.*",
+                DefaultExt = "wim",
+                FileName = "restore.wim"
+            };
+            if (dlg.ShowDialog() != true) return;
+            path = dlg.FileName;
+        }
+        else
+        {
+            path = await PickFolderAsync();
+            if (string.IsNullOrEmpty(path)) return;
+            var ext = formatTag switch { "img" or "raw" => ".img", "iso" => ".iso", "vhd" or "vhd-dynamic" => ".vhd", _ => ".vhdx" };
+            path = System.IO.Path.Combine(path, "restore" + ext);
+        }
+        _recoverOutPathBox.Text = path;
+    }
+
+    private async Task MountRecoveryAsync()
+    {
+        var repo = _recoverRepoBox.Text?.Trim();
+        if (string.IsNullOrWhiteSpace(repo))
+        {
+            ShowFeedbackOnDispatcher("Enter a repo path or select a destination first.", true);
+            return;
+        }
+        string? manifest = null;
+        if (_recoverSnapshotCombo.SelectedItem is ComboBoxItem item && item.Tag is string tag)
+            manifest = tag;
+        var destArg = "";
+        if (_recoverDestCombo.SelectedItem is ComboBoxItem { Tag: RecoverDestinationInfo d })
+            destArg = $" --destination \"{EscapeCliArg(d.Name)}\"";
+        var repoArg = $" --repo \"{EscapeCliArg(repo)}\"";
+        var manifestArg = string.IsNullOrEmpty(manifest) ? " --latest" : $" --manifest \"{EscapeCliArg(manifest)}\"";
+        var args = "mount" + repoArg + destArg + manifestArg;
+        try
+        {
+            var psi = new ProcessStartInfo
+            {
+                FileName = "BSAFE.exe",
+                Arguments = args,
+                UseShellExecute = true,
+                WorkingDirectory = Environment.CurrentDirectory
+            };
+            Process.Start(psi);
+            AppendOutput($"[{DateTime.Now:T}] [recover] Launched: BSAFE.exe {args}");
+            ShowFeedbackOnDispatcher("Mount started in a new window. Use the drive letter shown there to browse; close that window to unmount.", false);
+        }
+        catch (Exception ex)
+        {
+            AppendOutput($"[{DateTime.Now:T}] [recover] Mount launch failed: {ex.Message}");
+            ShowFeedbackOnDispatcher("Could not start BSAFE.exe (is it on PATH?). Run from an elevated prompt: BSAFE.exe " + args, true);
+        }
+        await Task.CompletedTask;
+    }
+
+    private async Task RestoreToImageAsync()
+    {
+        var repo = _recoverRepoBox.Text?.Trim();
+        if (string.IsNullOrWhiteSpace(repo))
+        {
+            ShowFeedbackOnDispatcher("Enter a repo path or select a destination first.", true);
+            return;
+        }
+        string? manifest = null;
+        if (_recoverSnapshotCombo.SelectedItem is ComboBoxItem item && item.Tag is string tag)
+            manifest = tag;
+        if (string.IsNullOrWhiteSpace(manifest))
+        {
+            ShowFeedbackOnDispatcher("Select a snapshot first (Refresh snapshots, then pick one).", true);
+            return;
+        }
+        var formatTag = (_recoverFormatCombo.SelectedItem as ComboBoxItem)?.Tag as string ?? "vhdx-dynamic";
+        var outPath = _recoverOutPathBox.Text?.Trim();
+        if (string.IsNullOrWhiteSpace(outPath))
+        {
+            ShowFeedbackOnDispatcher("Choose an output path for the image.", true);
+            return;
+        }
+        var destArg = "";
+        if (_recoverDestCombo.SelectedItem is ComboBoxItem { Tag: RecoverDestinationInfo d })
+            destArg = $" --destination \"{EscapeCliArg(d.Name)}\"";
+        var repoArg = $" --repo \"{EscapeCliArg(repo)}\"";
+        var manifestArg = $" --manifest \"{EscapeCliArg(manifest)}\"";
+        var outArg = $" --out \"{EscapeCliArg(outPath)}\"";
+        string args;
+        if (formatTag == "wim")
+        {
+            args = "export-wim" + repoArg + destArg + manifestArg + outArg + " --telemetry";
+        }
+        else
+        {
+            args = "restore" + repoArg + destArg + manifestArg + outArg + $" --format {formatTag}" + " --telemetry";
+        }
+        _busyRing.IsIndeterminate = true;
+        _statusText.Text = "Restoring to image...";
+        var ok = false;
+        try
+        {
+            var req = new IpcMessage { Verb = "run_cli" };
+            req.Fields["args"] = args;
+            var resp = await LocalIpcClient.RequestAsync(req);
+            ok = string.Equals(GetField(resp, "ok"), "1", StringComparison.Ordinal);
+            AppendOutput($"[{DateTime.Now:T}] [recover] {(ok ? "OK" : "ERROR")} {GetField(resp, "message")}");
+            if (ok)
+                ShowFeedbackOnDispatcher("Restore completed: " + outPath, false);
+            else
+                ShowFeedbackOnDispatcher("Restore failed. Check the Logs tab.", true);
+        }
+        catch (Exception ex)
+        {
+            AppendOutput($"[{DateTime.Now:T}] [recover] ERROR " + ex.Message);
+            ShowFeedbackOnDispatcher("Restore failed: " + ex.Message, true);
+        }
+        finally
+        {
+            _busyRing.IsIndeterminate = false;
+            _statusText.Text = ok ? "Done: restore" : "Error: restore";
+        }
     }
 
     private StackPanel BuildReportsSection()
@@ -3830,7 +4002,10 @@ public partial class MainWindow : Window
         _statusText.Text = "Listing snapshots...";
         try
         {
-            var args = $"list --repo \"{EscapeCliArg(repo)}\" --telemetry";
+            var args = $"list --repo \"{EscapeCliArg(repo)}\"";
+            if (_recoverDestCombo.SelectedItem is ComboBoxItem { Tag: RecoverDestinationInfo dest })
+                args += $" --destination \"{EscapeCliArg(dest.Name)}\"";
+            args += " --telemetry";
             var req = new IpcMessage { Verb = "run_cli" };
             req.Fields["args"] = args;
             var resp = await LocalIpcClient.RequestAsync(req);
@@ -3897,7 +4072,10 @@ public partial class MainWindow : Window
         _recoverBrowsedPaths.Clear();
         try
         {
-            var args = $"browse --repo \"{EscapeCliArg(repo)}\" --manifest \"{EscapeCliArg(manifest)}\" --path \"{EscapeCliArg(pattern)}\" --telemetry";
+            var args = $"browse --repo \"{EscapeCliArg(repo)}\"";
+            if (_recoverDestCombo.SelectedItem is ComboBoxItem { Tag: RecoverDestinationInfo dest })
+                args += $" --destination \"{EscapeCliArg(dest.Name)}\"";
+            args += $" --manifest \"{EscapeCliArg(manifest)}\" --path \"{EscapeCliArg(pattern)}\" --telemetry";
             var req = new IpcMessage { Verb = "run_cli" };
             req.Fields["args"] = args;
             var resp = await LocalIpcClient.RequestAsync(req);
@@ -3985,7 +4163,10 @@ public partial class MainWindow : Window
                     candidate = $"{baseName} ({n}){ext}";
                 usedNames.Add(candidate);
                 var outPath = Path.Combine(destDir, candidate);
-                var args = $"get --repo \"{EscapeCliArg(repo)}\" --manifest \"{EscapeCliArg(manifest)}\" --path \"{EscapeCliArg(backupPath)}\" --out \"{EscapeCliArg(outPath)}\" --telemetry";
+                var args = $"get --repo \"{EscapeCliArg(repo)}\"";
+                if (_recoverDestCombo.SelectedItem is ComboBoxItem { Tag: RecoverDestinationInfo d })
+                    args += $" --destination \"{EscapeCliArg(d.Name)}\"";
+                args += $" --manifest \"{EscapeCliArg(manifest)}\" --path \"{EscapeCliArg(backupPath)}\" --out \"{EscapeCliArg(outPath)}\" --telemetry";
                 var req = new IpcMessage { Verb = "run_cli" };
                 req.Fields["args"] = args;
                 var resp = await LocalIpcClient.RequestAsync(req);

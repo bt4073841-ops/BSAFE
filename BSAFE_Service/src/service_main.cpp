@@ -1609,7 +1609,7 @@ static uint32_t operation_timeout_ms(const std::string& op, uint32_t fallbackMs)
 
 static bool is_cli_allowed(const std::vector<std::wstring>& args, std::string& reason) {
   static const std::set<std::wstring> kAllow = {
-      L"backup", L"restore",
+      L"backup", L"restore", L"export-wim",
       L"list", L"status", L"diag",
       L"plan-add", L"plan-update", L"plan-delete", L"plan-list", L"plan-run",
       L"get-details", L"put-details", L"store-bitlocker",
