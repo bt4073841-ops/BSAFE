@@ -17,6 +17,7 @@
 #include <regex>
 #include <sstream>
 #include <windows.h>
+#include <shlobj.h>
 
 static std::string format_size_bytes(uint64_t bytes) {
   if (bytes >= 1024ULL * 1024 * 1024 * 1024) {

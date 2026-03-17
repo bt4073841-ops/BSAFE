@@ -111,6 +111,7 @@ Args ParseArgs(int argc, char** argv) {
     else if (k == "--latest") a.useLatest = true;
     else if (k == "--manifest") a.manifestPath = widen(need("--manifest"));
     else if (k == "--path") a.filePath = widen(need("--path"));
+    else if (k == "--list-dir") a.listDir = true;
     else if (k == "--out") a.outPath = widen(need("--out"));
     else if (k == "--format") a.format = need("--format");
     else if (k == "--disk-manifest") a.diskManifestPath = widen(need("--disk-manifest"));
@@ -151,11 +152,7 @@ Args ParseArgs(int argc, char** argv) {
     else if (k == "--no-details") a.noDetails = true;
     else if (k == "--no-transient") a.noTransientBackup = true;
     else if (k == "--exclude") parse_exclude_value(need("--exclude"), a.excludeIds, a.excludePathSpecs);
-    else if (k == "--drive") a.driveLetter = need("--drive");
-    else if (k == "--mount-path") a.mountPath = widen(need("--mount-path"));
-    else if (k == "--browse") a.browseInteractive = true;
     else if (k == "--no-console") a.noConsole = true;
-    else if (k == "--unmount") a.unmountDrive = need("--unmount");
     else if (k == "--count") a.reportCount = (uint32_t)parse_u64(widen(need("--count")));
     else if (k == "--api-key") a.serverApiKey = need("--api-key");
     else if (k == "--server-url") a.serverUrl = need("--server-url");
@@ -239,7 +236,7 @@ COMMANDS:
   status           Show repo health and incomplete attempts
   version          Show build/version info
   diag             Diagnostics (e.g. VSS)
-  mount            Mount backup as a drive letter (ProjFS); cd to it to browse; or --browse for CLI shell
+  mount            Run interactive command-line browser (ls, cd, find, get)
   save-efi         Extract ESP and MSR from a disk into ./boot for --boot
   show-machine-info  Print machine info (cores, arch, NICs/MACs, disks) from a manifest
   cleanup          Safe cleanup of stale/incomplete state
@@ -904,24 +901,18 @@ R"(MOUNT
 USAGE:
   BSAFE.exe mount --repo <path> (--latest | --manifest <file> | --at <prefix>) [options]
 
-  Mounts the backup as a drive letter (e.g. Z:\); cd to it to browse. Files are read
-  on demand (no full restore or temp VHDX). Uses Windows Projected File System (ProjFS).
-  No GUI: just mount, then cd Z:\ (or the shown path) in this or another shell.
-
-  Falls back to an interactive command-line shell if ProjFS is not enabled.
-  Enable ProjFS (one-time, no reboot):
-    Enable-WindowsOptionalFeature -Online -FeatureName Client-ProjFS -NoRestart
+  Runs an interactive command-line shell to browse and extract files from the backup
+  (no full restore or temp VHDX). Use ls, cd, find, get, etc. No drive letter is mounted.
+  For GUI-style browsing, use the Configurator Repo browser or "bsafe browse --list-dir".
 
 CHOICE (one): --latest | --manifest <file> | --at <prefix>
 
 OPTIONAL:
   --password S      Required when repo is encrypted: env:VAR, file:path, stdin, or literal
-  --drive X         Drive letter to use (default: auto-pick Z..D)
-  --mount-path P    Mount directory (default: %TEMP%\bsafe_mount). Also browsable at this path.
-  --browse          Use interactive command-line shell instead of ProjFS drive mount
   --best-effort     Zero-fill missing/corrupt chunks
+  --no-console      Allocate a console when launched without one (e.g. from GUI)
 
-INTERACTIVE SHELL COMMANDS (--browse mode):
+INTERACTIVE SHELL COMMANDS:
   ls          List current directory
   cd <dir>    Change directory (cd .. to go up)
   find <pat>  Search for files by name
@@ -932,8 +923,7 @@ INTERACTIVE SHELL COMMANDS (--browse mode):
   quit        Exit
 
 RESULT:
-  ProjFS mode: mounts drive (e.g. Z:\). cd to the drive (or path) to browse. Press Ctrl+C or type 'quit' to unmount.
-  Browse mode: interactive shell for browsing and extracting files.
+  Interactive shell for browsing and extracting files.
 )";
     return;
   }
@@ -942,8 +932,7 @@ RESULT:
     std::cerr <<
 R"(BROWSE
 
-  Alias for: mount --browse
-  Interactive command-line shell for browsing backup contents.
+  Alias for: mount (interactive command-line browser).
   See: BSAFE.exe mount --help
 )";
     return;

@@ -37,7 +37,7 @@
         <li><code>HKLM\Software\BSAFE</code> <code>Installed</code> – presence indicates an existing install (used to show the Upgrade/Remove choice screen; when absent, Welcome goes directly to Manager join for fresh install).</li>
         <li><code>HKLM\Software\BSAFE\Config</code> <code>InstalledVersion</code> – used to grey out Upgrade when the version matches the MSI.</li>
       </ul>
-      <p>After choosing Upgrade, the wizard continues with license and install. Choosing Remove goes to the ready-to-uninstall confirmation and then performs the uninstall.</p>
+      <p>After choosing Upgrade, the wizard continues with license and install. Choosing Remove: you see ConfirmRemoveDlg ("Click Remove to continue or Back to cancel"). Clicking Remove runs a helper that will perform the uninstall after this setup exits; you then see RemoveCompleteDlg ("Click Finish to close this setup; the uninstall will then start automatically"). Click Finish to close the installer; the previous BSAFE product is uninstalled in the background (one MSI at a time, so you do not get "Another installation is in progress").</p>
 
       <h3>UI flow and cost calculation</h3>
       <p>The installer skips the directory selection screen (InstallDirDlg). Flow: Welcome &rarr; ManagerJoinDlg or BsafeChoiceDlg &rarr; License &rarr; VerifyReadyDlg (Ready to Install). The "Computing space requirements" step runs when transitioning from License to VerifyReadyDlg (CostInitialize, FileCost, CostFinalize in the UI sequence).</p>
@@ -130,15 +130,9 @@
       <p><strong>Download .NET 8 Desktop Runtime:</strong> <a href="https://dotnet.microsoft.com/en-us/download/dotnet/8.0" target="_blank" rel="noopener noreferrer">Microsoft .NET 8 download page</a> (choose Desktop Runtime, x64 for typical installs).</p>
       <p>The CLI (<code>BSAFE.exe</code>) and service have no extra prerequisites.</p>
 
-      <h2>9. Optional ProjFS feature</h2>
-      <p>Required only for the <code>mount</code> command when using a drive letter (browse in File Explorer). ProjFS is available on Windows 10 1809+.</p>
-      <p><strong>If ProjFS is not available</strong> (older Windows, or feature disabled):</p>
-      <ul>
-        <li>The <code>mount</code> command automatically falls back to an interactive CLI shell (ls, cd, get, etc.).</li>
-        <li>The Configurator recovery flow uses <code>browse</code> and <code>get</code> directly, so it never needs ProjFS.</li>
-      </ul>
-      <p>To enable ProjFS for drive-letter mounting (optional):</p>
-      <pre>Enable-WindowsOptionalFeature -Online -FeatureName Client-ProjFS -NoRestart</pre>
+      <h2>9. Storage drivers (PE rescue only)</h2>
+      <p>The main BSAFE installer does <strong>not</strong> install storage drivers (storahci, stornvme, etc.). Those drivers are intended for <strong>PE rescue media</strong> (USB, ISO, CD, DVD) used for bare-metal recovery and <a href="../bsafe/DHR.html">Different Hardware Restore (DHR)</a>.</p>
+      <p>When restoring from a normal desktop install and using <code>--dhr</code>, pass <code>--driver-path &lt;folder&gt;</code> to point to a folder containing the driver INFs, or boot from PE rescue media where the bundled drivers are included.</p>
 
       <h2>Related</h2>
       <ul>

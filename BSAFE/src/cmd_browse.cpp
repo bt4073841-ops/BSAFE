@@ -64,6 +64,56 @@ int cmd_browse(const Args& args) {
     std::unordered_map<uint64_t, std::wstring> paths;
     ResolveCatalogPaths(cat, paths);
 
+    if (args.listDir) {
+      // One-shot directory listing for GUI browser. Output: DIR\tname\tpath\tisDir\tsize\tmodified
+      std::wstring dirPath = args.filePath;
+      while (!dirPath.empty() && (dirPath.back() == L'\\' || dirPath.back() == L'/')) dirPath.pop_back();
+      if (dirPath.empty()) dirPath = L"\\";
+      if (dirPath.size() == 1 && dirPath[0] == L'/') dirPath = L"\\";
+      // Normalize all consecutive backslashes to one (catalog uses \Path; GUI/argv may send \\Path or \\Path\\\sub)
+      for (size_t i = 0; i < dirPath.size(); ) {
+        if (dirPath[i] == L'\\' || dirPath[i] == L'/') {
+          size_t j = i + 1;
+          while (j < dirPath.size() && (dirPath[j] == L'\\' || dirPath[j] == L'/')) ++j;
+          dirPath.replace(i, j - i, 1, L'\\');
+          i = i + 1;
+        } else
+          ++i;
+      }
+      std::unordered_map<std::wstring, uint64_t> pathToMft;
+      pathToMft[L"\\"] = 5;
+      for (const auto& [mft, path] : paths)
+        pathToMft[path] = mft;
+      auto it = pathToMft.find(dirPath);
+      if (it == pathToMft.end()) {
+        std::wcerr << L"Path not found: " << dirPath << L"\n";
+        return 1;
+      }
+      uint64_t parentMft = it->second;
+      auto children = ListDirectoryChildren(cat, parentMft);
+      std::sort(children.begin(), children.end(), [&](size_t a, size_t b) {
+        const auto& ea = cat.entries[a];
+        const auto& eb = cat.entries[b];
+        if (ea.isDirectory != eb.isDirectory) return ea.isDirectory > eb.isDirectory;
+        return tolower_w(ea.name) < tolower_w(eb.name);
+      });
+      auto escape_tab = [](std::string s) {
+        for (auto& c : s) if (c == '\t') c = ' ';
+        return s;
+      };
+      for (size_t idx : children) {
+        const auto& e = cat.entries[idx];
+        auto pit = paths.find(e.mftRecord);
+        std::wstring fullPath = (pit != paths.end()) ? pit->second : (dirPath == L"\\" ? L"\\" + e.name : dirPath + L"\\" + e.name);
+        std::cout << "DIR\t" << escape_tab(narrow(e.name)) << "\t" << escape_tab(narrow(fullPath)) << "\t"
+                  << (e.isDirectory ? "1" : "0") << "\t" << e.fileSize << "\t"
+                  << format_filetime(e.modifiedTime) << "\n";
+        std::cout.flush();
+      }
+      if (args.telemetryOutput) Machine::result_ok(true);
+      return 0;
+    }
+
     if (!args.filePath.empty()) {
       // Search mode: find files matching the pattern.
       auto results = FindInCatalog(cat, paths, args.filePath);

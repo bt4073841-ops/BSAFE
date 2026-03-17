@@ -762,7 +762,7 @@ void Report::Submit(const fs::path& repoRoot, const RunReport& r) {
   // 5. Prune old reports
   try {
     if (!repoRoot.empty()) PruneReports(repoRoot, 100);
-  } catch (...) {}
+  } catch (...) { Log::Warn("report", "Failed to prune old reports (non-fatal)."); }
 }
 
 std::vector<RunReport> Report::LoadReports(const fs::path& repoRoot, size_t maxCount) {

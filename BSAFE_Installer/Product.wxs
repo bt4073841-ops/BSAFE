@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <Wix xmlns="http://wixtoolset.org/schemas/v4/wxs"
-     xmlns:ui="http://wixtoolset.org/schemas/v4/wxs/ui">
+     xmlns:ui="http://wixtoolset.org/schemas/v4/wxs/ui"
+     xmlns:util="http://wixtoolset.org/schemas/v4/wxs/util">
   <Package
       Name="BSAFE Software"
       Language="1033"
@@ -84,8 +85,6 @@
       <ComponentRef Id="cmpServiceConfigDefaults" />
       <ComponentRef Id="cmpLocalIpcTrustModeDefault" />
       <ComponentRef Id="cmpStartMenuShortcut" />
-      <ComponentRef Id="cmpDriveContextMenu" />
-      <ComponentGroupRef Id="cgDrivers" />
     </Feature>
 
     <StandardDirectory Id="ProgramFiles64Folder">
@@ -146,10 +145,6 @@
         <Component Id="cmpLocalIpcTrustModeDefault" Guid="A4C92391-03D4-4B48-BB1C-4A20296F7725" Bitness="always64" Condition="NOT BSAFE_LOCALIPCTRUSTMODE_EXISTS">
           <RegistryValue Root="HKLM" Key="Software\BSAFE\Config" Name="LocalIpcTrustMode" Type="string" Value="enforced" KeyPath="yes" />
         </Component>
-        <Component Id="cmpDriveContextMenu" Guid="B8B9C0D1-2E3F-4A5B-6C7D-8E9F0A1B2C3D" Bitness="always64">
-          <RegistryValue Root="HKLM" Key="Software\Classes\Drive\shell\BsafeDismount" Value="Dismount BSAFE archive" Type="string" KeyPath="yes" />
-          <RegistryValue Root="HKLM" Key="Software\Classes\Drive\shell\BsafeDismount\command" Value="&quot;[INSTALLFOLDER]BSAFE.exe&quot; mount --unmount %1" Type="string" />
-        </Component>
       </Directory>
     </StandardDirectory>
 
@@ -169,19 +164,18 @@
 
     <Property Id="NOSTART" Secure="yes" />
     <Binary Id="UninstallHelperExe" SourceFile="$(var.BSAFE_UNINSTALL_HELPER_EXE)" />
-    <CustomAction
-        Id="caLaunchLocalApp"
-        FileRef="filBsafeLocalLauncher"
-        ExeCommand=""
-        Execute="immediate"
-        Return="asyncNoWait"
-        Impersonate="yes" />
-    <!-- Remove flow: run embedded UninstallHelper.exe which finds ProductCode and launches msiexec /x ... /passive. -->
-    <CustomAction Id="CA_RunUninstallHelper" BinaryRef="UninstallHelperExe" ExeCommand="" Execute="immediate" Return="ignore" Impersonate="no" />
+    <!-- Close Configurator before upgrade/uninstall so files are not in use (avoids "another process" / Files in use). -->
+    <util:CloseApplication Id="CloseConfigurator"
+        Target="BSAFE_GUI_WPF.exe"
+        Description="BSAFE Configurator must be closed to upgrade or uninstall."
+        TerminateProcess="0"
+        RebootPrompt="no"
+        Condition="BSAFE_CURRENT_INSTALL_EXISTS" />
+    <!-- Remove flow: run UninstallHelper with deferred flag so it waits for this installer to exit, then runs msiexec /x (avoids Another installation is in progress). -->
+    <CustomAction Id="CA_RunUninstallHelper" BinaryRef="UninstallHelperExe" ExeCommand="--launch-deferred" Execute="immediate" Return="ignore" Impersonate="no" />
     <!-- On full uninstall (not upgrade/repair), remove stored credentials from Credential Manager and registry before files are removed. -->
     <CustomAction Id="CA_UninstallCleanup" FileRef="filBsafeCli" ExeCommand="uninstall-cleanup" Execute="immediate" Return="ignore" Impersonate="no" />
     <InstallExecuteSequence>
-      <Custom Action="caLaunchLocalApp" After="InstallFinalize" Condition="NOT Installed AND NOT REMOVE AND NOT NOSTART" />
       <Custom Action="CA_UninstallCleanup" Before="RemoveFiles" Condition="REMOVE=&quot;ALL&quot;" />
     </InstallExecuteSequence>
   </Package>
@@ -191,39 +185,6 @@
       <Files Include="$(var.BSAFE_LOCAL_DIR)**">
         <Exclude Files="$(var.BSAFE_LOCAL_DIR)BSAFE_GUI_WPF.exe" />
       </Files>
-    </ComponentGroup>
-  </Fragment>
-
-  <Fragment>
-    <DirectoryRef Id="INSTALLFOLDER">
-      <Directory Id="dirDrivers" Name="drivers">
-        <Directory Id="dirDriverStorahci" Name="storahci" />
-        <Directory Id="dirDriverStornvme" Name="stornvme" />
-        <Directory Id="dirDriverStorvsc" Name="storvsc" />
-        <Directory Id="dirDriverPvscsi" Name="pvscsi" />
-        <Directory Id="dirDriverViostor" Name="viostor" />
-        <Directory Id="dirDriverIaStorAC" Name="iaStorAC" />
-      </Directory>
-    </DirectoryRef>
-    <ComponentGroup Id="cgDrivers">
-      <Component Id="cmpDrvStorahci" Directory="dirDriverStorahci" Guid="A1B2C3D4-0001-4D01-B001-D00000000001" Bitness="always64">
-        <File Id="filStorahciInf" Source="$(var.BSAFE_DRIVERS_DIR)storahci\storahci.inf" KeyPath="yes" />
-      </Component>
-      <Component Id="cmpDrvStornvme" Directory="dirDriverStornvme" Guid="A1B2C3D4-0002-4D02-B002-D00000000002" Bitness="always64">
-        <File Id="filStornvmeInf" Source="$(var.BSAFE_DRIVERS_DIR)stornvme\stornvme.inf" KeyPath="yes" />
-      </Component>
-      <Component Id="cmpDrvStorvsc" Directory="dirDriverStorvsc" Guid="A1B2C3D4-0003-4D03-B003-D00000000003" Bitness="always64">
-        <File Id="filStorvscInf" Source="$(var.BSAFE_DRIVERS_DIR)storvsc\storvsc.inf" KeyPath="yes" />
-      </Component>
-      <Component Id="cmpDrvPvscsi" Directory="dirDriverPvscsi" Guid="A1B2C3D4-0004-4D04-B004-D00000000004" Bitness="always64">
-        <File Id="filPvscsiInf" Source="$(var.BSAFE_DRIVERS_DIR)pvscsi\pvscsi.inf" KeyPath="yes" />
-      </Component>
-      <Component Id="cmpDrvViostor" Directory="dirDriverViostor" Guid="A1B2C3D4-0005-4D05-B005-D00000000005" Bitness="always64">
-        <File Id="filViostorInf" Source="$(var.BSAFE_DRIVERS_DIR)viostor\viostor.inf" KeyPath="yes" />
-      </Component>
-      <Component Id="cmpDrvIaStorAC" Directory="dirDriverIaStorAC" Guid="A1B2C3D4-0006-4D06-B006-D00000000006" Bitness="always64">
-        <File Id="filIaStorACInf" Source="$(var.BSAFE_DRIVERS_DIR)iaStorAC\iaStorAC.inf" KeyPath="yes" />
-      </Component>
     </ComponentGroup>
   </Fragment>
 </Wix>

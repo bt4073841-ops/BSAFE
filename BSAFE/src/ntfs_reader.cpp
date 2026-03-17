@@ -153,8 +153,11 @@ static std::vector<Ntfs::DataStream::Run> parse_runlist(const uint8_t* rl, uint3
   return runs;
 }
 
-static Ntfs::DataStream parse_unnamed_attr_data(const uint8_t* rec, uint32_t recSize, uint32_t attrType) {
-  // File record header: 0x14 first attr offset, 0x18 flags, etc.
+// Find and parse an attribute by type. When requireUnnamed is true (default), only match
+// unnamed attributes (nameLen==0); when false, match the first attribute of the given type
+// regardless of name (needed for INDEX_ROOT/INDEX_ALLOCATION which are named "$I30").
+static Ntfs::DataStream parse_attr_data(const uint8_t* rec, uint32_t recSize,
+                                        uint32_t attrType, bool requireUnnamed) {
   uint16_t attrOff = rd16(rec + 0x14);
   if (attrOff < 0x30 || attrOff >= recSize) throw std::runtime_error("NTFS: bad attr offset");
 
@@ -166,8 +169,7 @@ static Ntfs::DataStream parse_unnamed_attr_data(const uint8_t* rec, uint32_t rec
     if (len < 24 || off + len > recSize) throw std::runtime_error("NTFS: bad attr length");
     uint8_t nonres = rec[off + 8];
     uint8_t nameLen = rec[off + 9];
-    uint16_t nameOff = rd16(rec + off + 10);
-    if (type == attrType && nameLen == 0) {
+    if (type == attrType && (!requireUnnamed || nameLen == 0)) {
       Ntfs::DataStream ds{};
       if (nonres == 0) {
         uint32_t vlen = rd32(rec + off + 16);
@@ -194,11 +196,14 @@ static Ntfs::DataStream parse_unnamed_attr_data(const uint8_t* rec, uint32_t rec
         return ds;
       }
     }
-    (void)nameOff;
     off += len;
   }
 
   throw std::runtime_error("NTFS: required attribute not found");
+}
+
+static Ntfs::DataStream parse_unnamed_attr_data(const uint8_t* rec, uint32_t recSize, uint32_t attrType) {
+  return parse_attr_data(rec, recSize, attrType, true);
 }
 
 void Volume::init_mft() {
@@ -236,8 +241,86 @@ Volume::FileRecord Volume::read_file_record(uint64_t recordNumber) {
   return fr;
 }
 
+// Forward declaration (defined below, after parse_index_entries_from_header).
+static std::vector<std::pair<uint32_t, uint64_t>> parse_attribute_list_entries(
+    const uint8_t* data, uint32_t dataLen, uint64_t baseRecNum);
+
 Ntfs::DataStream Volume::parse_unnamed_data_stream(const FileRecord& rec) {
-  return parse_unnamed_attr_data(rec.buf.data(), (uint32_t)rec.buf.size(), ATTR_TYPE_DATA);
+  const uint8_t* buf = rec.buf.data();
+  const uint32_t bufSize = (uint32_t)rec.buf.size();
+
+  // First try the base record directly.
+  uint16_t attrOff = rd16(buf + 0x14);
+  uint32_t off = attrOff;
+  bool foundData = false;
+  bool foundAttrList = false;
+  while (off + 8 <= bufSize) {
+    uint32_t type = rd32(buf + off);
+    if (type == ATTR_TYPE_END) break;
+    uint32_t len = rd32(buf + off + 4);
+    if (len < 24 || off + len > bufSize) break;
+    if (type == ATTR_TYPE_DATA && buf[off + 9] == 0) { foundData = true; break; }
+    if (type == ATTR_TYPE_ATTRIBUTE_LIST && buf[off + 9] == 0) foundAttrList = true;
+    off += len;
+  }
+
+  if (foundData)
+    return parse_unnamed_attr_data(buf, bufSize, ATTR_TYPE_DATA);
+
+  // DATA not in base record; check ATTRIBUTE_LIST for extension records.
+  if (foundAttrList) {
+    std::vector<uint8_t> attrListData;
+    uint32_t alOff = attrOff;
+    while (alOff + 8 <= bufSize) {
+      uint32_t type = rd32(buf + alOff);
+      if (type == ATTR_TYPE_END) break;
+      uint32_t len = rd32(buf + alOff + 4);
+      if (len < 24 || alOff + len > bufSize) break;
+      if (type == ATTR_TYPE_ATTRIBUTE_LIST && buf[alOff + 9] == 0) {
+        uint8_t nonres = buf[alOff + 8];
+        if (nonres == 0) {
+          uint32_t vlen = rd32(buf + alOff + 16);
+          uint16_t voff = rd16(buf + alOff + 20);
+          if ((uint32_t)voff + vlen <= len)
+            attrListData.assign(buf + alOff + voff, buf + alOff + voff + vlen);
+        } else {
+          DataStream als = parse_unnamed_attr_data(buf, bufSize, ATTR_TYPE_ATTRIBUTE_LIST);
+          if (!als.resident && als.dataSize > 0 && als.dataSize < 4 * 1024 * 1024) {
+            attrListData.resize((size_t)als.dataSize);
+            read_nonresident(als, 0, attrListData.data(), (uint32_t)attrListData.size());
+          } else if (als.resident) {
+            attrListData = std::move(als.residentData);
+          }
+        }
+        break;
+      }
+      alOff += len;
+    }
+    if (!attrListData.empty()) {
+      auto entries = parse_attribute_list_entries(attrListData.data(), (uint32_t)attrListData.size(), rec.number);
+      for (size_t ei = 0; ei < entries.size(); ++ei) {
+        uint32_t atype = entries[ei].first;
+        uint64_t mftNum = entries[ei].second;
+        if (atype != ATTR_TYPE_DATA) continue;
+        FileRecord extRec = read_file_record(mftNum);
+        const uint8_t* erec = extRec.buf.data();
+        const uint32_t erecSize = (uint32_t)extRec.buf.size();
+        uint16_t eoff0 = rd16(erec + 0x14);
+        uint32_t eoff = eoff0;
+        while (eoff + 8 <= erecSize) {
+          uint32_t etype = rd32(erec + eoff);
+          if (etype == ATTR_TYPE_END) break;
+          uint32_t elen = rd32(erec + eoff + 4);
+          if (elen < 24 || eoff + elen > erecSize) break;
+          if (etype == ATTR_TYPE_DATA && erec[eoff + 9] == 0)
+            return parse_unnamed_attr_data(erec, erecSize, ATTR_TYPE_DATA);
+          eoff += elen;
+        }
+      }
+    }
+  }
+
+  throw std::runtime_error("NTFS: required attribute not found (DATA, including extension records)");
 }
 
 // Read from non-resident stream (cluster runs). Sparse runs return zeros.
@@ -340,8 +423,29 @@ static void parse_index_entries_from_header(const uint8_t* base, uint32_t bytes,
   }
 }
 
+// Parse ATTRIBUTE_LIST entries from raw bytes. Returns a list of (attrType, mftRecordNumber)
+// for each entry whose attribute name length is 0 (unnamed). Skips entries that reference
+// the base record itself (baseRecNum).
+static std::vector<std::pair<uint32_t, uint64_t>> parse_attribute_list_entries(
+    const uint8_t* data, uint32_t dataLen, uint64_t baseRecNum)
+{
+  std::vector<std::pair<uint32_t, uint64_t>> out;
+  uint32_t pos = 0;
+  while (pos + 26 <= dataLen) {
+    uint32_t attrType = rd32(data + pos);
+    uint16_t entryLen = rd16(data + pos + 4);
+    if (entryLen < 26 || pos + entryLen > dataLen) break;
+    uint64_t mftRef = rd64(data + pos + 16) & 0x0000FFFFFFFFFFFF;
+    if (mftRef != baseRecNum)
+      out.push_back({attrType, mftRef});
+    pos += entryLen;
+  }
+  return out;
+}
+
 uint64_t Volume::find_child_in_directory(const FileRecord& dirRec, const std::wstring& name) {
-  // Parse INDEX_ROOT and optionally INDEX_ALLOCATION.
+  // Parse INDEX_ROOT and optionally INDEX_ALLOCATION from base record,
+  // with ATTRIBUTE_LIST fallback for multi-record MFT entries.
   const uint8_t* rec = dirRec.buf.data();
   const uint32_t recSize = (uint32_t)dirRec.buf.size();
   uint16_t attrOff = rd16(rec + 0x14);
@@ -351,6 +455,8 @@ uint64_t Volume::find_child_in_directory(const FileRecord& dirRec, const std::ws
   DataStream indexAlloc{};
   bool haveIndexRoot = false;
   bool haveIndexAlloc = false;
+  std::vector<uint8_t> attrListData;
+  bool haveAttrList = false;
 
   while (off + 8 <= recSize) {
     uint32_t type = rd32(rec + off);
@@ -359,19 +465,73 @@ uint64_t Volume::find_child_in_directory(const FileRecord& dirRec, const std::ws
     if (len < 24 || off + len > recSize) break;
     uint8_t nonres = rec[off + 8];
     uint8_t nameLen = rec[off + 9];
-    if (type == ATTR_TYPE_INDEX_ROOT && nameLen == 0) {
+    if (type == ATTR_TYPE_INDEX_ROOT && !haveIndexRoot) {
+      // INDEX_ROOT for directory contents is named "$I30" (nameLen=4); accept any name.
       if (nonres != 0) throw std::runtime_error("NTFS: INDEX_ROOT nonresident");
       uint32_t vlen = rd32(rec + off + 16);
       uint16_t voff = rd16(rec + off + 20);
       if ((uint32_t)voff + vlen > len) throw std::runtime_error("NTFS: INDEX_ROOT OOB");
       indexRoot.assign(rec + off + voff, rec + off + voff + vlen);
       haveIndexRoot = true;
-    } else if (type == ATTR_TYPE_INDEX_ALLOCATION && nameLen == 0) {
+    } else if (type == ATTR_TYPE_INDEX_ALLOCATION && !haveIndexAlloc) {
       if (nonres == 0) throw std::runtime_error("NTFS: INDEX_ALLOCATION resident");
-      indexAlloc = parse_unnamed_attr_data(rec, recSize, ATTR_TYPE_INDEX_ALLOCATION);
+      indexAlloc = parse_attr_data(rec, recSize, ATTR_TYPE_INDEX_ALLOCATION, false);
       haveIndexAlloc = true;
+    } else if (type == ATTR_TYPE_ATTRIBUTE_LIST && !haveAttrList) {
+      if (nonres == 0) {
+        uint32_t vlen = rd32(rec + off + 16);
+        uint16_t voff = rd16(rec + off + 20);
+        if ((uint32_t)voff + vlen <= len)
+          attrListData.assign(rec + off + voff, rec + off + voff + vlen);
+      } else {
+        DataStream als = parse_unnamed_attr_data(rec, recSize, ATTR_TYPE_ATTRIBUTE_LIST);
+        if (!als.resident && als.dataSize > 0 && als.dataSize < 4 * 1024 * 1024) {
+          attrListData.resize((size_t)als.dataSize);
+          read_nonresident(als, 0, attrListData.data(), (uint32_t)attrListData.size());
+        } else if (als.resident) {
+          attrListData = std::move(als.residentData);
+        }
+      }
+      haveAttrList = !attrListData.empty();
     }
     off += len;
+  }
+
+  // If INDEX_ROOT not found in base record, check extension records via ATTRIBUTE_LIST.
+  if (!haveIndexRoot && haveAttrList) {
+    auto entries = parse_attribute_list_entries(attrListData.data(), (uint32_t)attrListData.size(), dirRec.number);
+    for (size_t ei = 0; ei < entries.size(); ++ei) {
+      if (haveIndexRoot && haveIndexAlloc) break;
+      uint32_t atype = entries[ei].first;
+      uint64_t mftNum = entries[ei].second;
+      if (atype != ATTR_TYPE_INDEX_ROOT && atype != ATTR_TYPE_INDEX_ALLOCATION) continue;
+      FileRecord extRec = read_file_record(mftNum);
+      const uint8_t* erec = extRec.buf.data();
+      const uint32_t erecSize = (uint32_t)extRec.buf.size();
+      uint16_t eoff0 = rd16(erec + 0x14);
+      uint32_t eoff = eoff0;
+      while (eoff + 8 <= erecSize) {
+        uint32_t etype = rd32(erec + eoff);
+        if (etype == ATTR_TYPE_END) break;
+        uint32_t elen = rd32(erec + eoff + 4);
+        if (elen < 24 || eoff + elen > erecSize) break;
+        uint8_t enonres = erec[eoff + 8];
+        uint8_t enameLen = erec[eoff + 9];
+        if (etype == ATTR_TYPE_INDEX_ROOT && !haveIndexRoot) {
+          if (enonres != 0) throw std::runtime_error("NTFS: INDEX_ROOT nonresident (ext)");
+          uint32_t vlen = rd32(erec + eoff + 16);
+          uint16_t voff = rd16(erec + eoff + 20);
+          if ((uint32_t)voff + vlen > elen) throw std::runtime_error("NTFS: INDEX_ROOT OOB (ext)");
+          indexRoot.assign(erec + eoff + voff, erec + eoff + voff + vlen);
+          haveIndexRoot = true;
+        } else if (etype == ATTR_TYPE_INDEX_ALLOCATION && !haveIndexAlloc) {
+          if (enonres == 0) throw std::runtime_error("NTFS: INDEX_ALLOCATION resident (ext)");
+          indexAlloc = parse_attr_data(erec, erecSize, ATTR_TYPE_INDEX_ALLOCATION, false);
+          haveIndexAlloc = true;
+        }
+        eoff += elen;
+      }
+    }
   }
 
   if (!haveIndexRoot) throw std::runtime_error("NTFS: directory INDEX_ROOT missing");
@@ -434,12 +594,18 @@ void Volume::ExtractFileByPath(const std::wstring& ntPath, const fs::path& outPa
   FileRecord fileRec = read_file_record(recNum);
   DataStream data = parse_unnamed_data_stream(fileRec);
 
-  // Write out
-  ensure_parent_dir(outPath);
-  UniqueHandle h(CreateFileW(outPath.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr));
+  // Write out: normalize output path so trailing slashes don't make parent_path() include the filename (which would create a directory instead of a file).
+  fs::path outFile = outPath;
+  {
+    std::wstring s = outFile.wstring();
+    while (s.size() > 1 && (s.back() == L'\\' || s.back() == L'/')) s.pop_back();
+    outFile = fs::path(s);
+  }
+  ensure_parent_dir(outFile);
+  UniqueHandle h(CreateFileW(outFile.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr));
   if (!h) {
     DWORD e = GetLastError();
-    throw std::runtime_error("Failed to create output file: " + narrow(outPath.wstring()) + " : " + narrow(winerr(e)));
+    throw std::runtime_error("Failed to create output file: " + narrow(outFile.wstring()) + " : " + narrow(winerr(e)));
   }
 
   const uint64_t total = data.dataSize;

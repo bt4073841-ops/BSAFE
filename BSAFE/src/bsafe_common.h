@@ -41,6 +41,9 @@ void ensure_parent_dir(const fs::path& p);
 
 // UNC path helpers (for credential lookup and connect).
 bool IsUncPath(const std::wstring& path);
+// Normalize UNC to exactly two leading backslashes (\\\\server -> \\server). No-op for non-UNC.
+std::string NormalizeUncPath(const std::string& path);
+std::wstring NormalizeUncPath(const std::wstring& path);
 std::wstring UncShareRoot(const std::wstring& uncPath);  // returns \\server\share or empty if not UNC
 // For WNetAddConnection2: ".\Username" or "Username" (no backslash) -> "ServerName\Username"; "DOMAIN\user" unchanged.
 std::wstring UncUserNameForWNet(const std::wstring& shareRoot, const std::wstring& user);

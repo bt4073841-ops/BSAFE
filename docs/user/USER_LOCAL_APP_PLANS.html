@@ -115,7 +115,7 @@ example: acct-pc-c-daily</pre>
           <code>BSAFE.exe backup --destination NAS --volume C:</code></li>
       </ol>
       <p>All configuration (destinations, credentials, plans, license cache) is stored in <code>HKEY_LOCAL_MACHINE</code> and Credential Manager, so no user profile or desktop is required. You can mix GUI and CLI: e.g. set a destination in the GUI and run <code>BSAFE.exe backup --destination &lt;label&gt;</code> from the CLI, or set everything from the CLI on a headless server.</p>
-      <p>Mount: <code>BSAFE mount --repo &lt;path&gt; --latest</code> (or <code>--destination NAS</code>) mounts a drive letter; <code>cd Z:\</code> to browse. Use <code>--browse</code> for the built-in CLI shell (ls, cd, get, etc.) instead.</p>
+      <p>Mount: <code>BSAFE mount --repo &lt;path&gt; --latest</code> (or <code>--destination NAS</code>) runs an interactive CLI shell (ls, cd, get, etc.) to browse and extract files. For GUI browsing, use the Configurator Repo browser or <code>bsafe browse --list-dir</code>.</p>
 
       <h2>Next steps</h2>
       <ul>

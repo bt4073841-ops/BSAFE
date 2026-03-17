@@ -56,10 +56,14 @@ int cmd_get(const Args& args) {
     DecryptionKeyGuard keyGuard;
     const uint8_t* decryptionKey = LoadDecryptionKeyIfNeeded(repoRoot, args.passwordSource, keyGuard) ? keyGuard.key.data() : nullptr;
 
+    // Normalize output path (strip trailing slashes) so we never create a directory instead of a file (CLI and logs use same path).
+    std::wstring outPath = args.outPath;
+    while (outPath.size() > 1 && (outPath.back() == L'\\' || outPath.back() == L'/')) outPath.pop_back();
+
     if (!args.telemetryOutput) {
       std::wcout << L"Extracting file from manifest: " << manifestPath.wstring() << L"\n";
       std::wcout << L"Path: " << args.filePath << L"\n";
-      std::wcout << L"Out:  " << args.outPath << L"\n";
+      std::wcout << L"Out:  " << outPath << L"\n";
     }
 
     VirtualVolume::Options opt{};
@@ -73,16 +77,16 @@ int cmd_get(const Args& args) {
     }
 
     Ntfs::Volume nt(vv);
-    nt.ExtractFileByPath(args.filePath, fs::path(args.outPath));
+    nt.ExtractFileByPath(args.filePath, fs::path(outPath));
 
-    Log::Info("get", "Extract complete: " + narrow(args.outPath));
+    Log::Info("get", "Extract complete: " + narrow(outPath));
     if (args.telemetryOutput) {
       Machine::result_ok(true);
       Machine::key(true, "MANIFEST", narrow(manifestPath.wstring()));
       Machine::key(true, "PATH", narrow(args.filePath));
-      Machine::key(true, "OUT", narrow(args.outPath));
+      Machine::key(true, "OUT", narrow(outPath));
     } else {
-      std::cout << "Extract complete: " << narrow(args.outPath) << "\n";
+      std::cout << "Extract complete: " << narrow(outPath) << "\n";
     }
     return 0;
   } catch (const std::exception& ex) {

@@ -1,11 +1,15 @@
 #pragma once
 #include "args.h"
+#include "bsafe_catalog.h"
+#include "bsafe_virtual_volume.h"
+#include <filesystem>
+#include <unordered_map>
+
+namespace Ntfs { class Volume; }
 
 // bsafe mount --repo <path> --latest|--manifest <path>|--at <prefix>
-//   [--drive Z] [--mount-path C:\bsafe_mount] [--browse]
-//   [--password S] [--best-effort]
+//   [--password S] [--best-effort] [--no-console]
 //
-// Default: mounts backup as a drive letter via ProjFS (browse in File Explorer).
-// --browse: interactive command-line shell (no ProjFS required).
-// Falls back to --browse automatically if ProjFS is not enabled.
+// Runs the interactive command-line browser (ls, cd, find, get, etc.).
+// Use the Repo browser in the GUI or "bsafe browse --list-dir" for GUI-style browsing without a drive mount.
 int cmd_mount(const Args& args);

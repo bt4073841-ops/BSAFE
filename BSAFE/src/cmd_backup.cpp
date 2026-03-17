@@ -243,7 +243,11 @@ static bool find_latest_manifest_for_volume(const fs::path& repoRoot, const std:
       if (!best.empty() && t <= bestTime) continue;
       bestTime = t;
       best = e.path();
+    } catch (const std::exception& ex) {
+      Log::Warn("backup", "Skipping manifest (failed to read): " + narrow(e.path().wstring()) + " - " + ex.what());
+      continue;
     } catch (...) {
+      Log::Warn("backup", "Skipping manifest (failed to read): " + narrow(e.path().wstring()));
       continue;
     }
   }
@@ -2024,9 +2028,11 @@ int backup_one_volume_internal(const Args& args,
           SaveCatalogToRepo(repoRoot, manifestStem, cat);
         } else {
           Log::Warn("backup", "Could not build MFT catalog (catalog storage skipped).");
+          if (args.telemetryOutput && !reporter) Machine::key(true, "CATALOG_SAVED", "no");
         }
       } catch (const std::exception& ex) {
         Log::Warn("backup", std::string("Catalog save failed (non-fatal): ") + ex.what());
+        if (args.telemetryOutput && !reporter) Machine::key(true, "CATALOG_SAVED", "no");
       }
     }
 

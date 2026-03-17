@@ -40,7 +40,7 @@ Set by the installer (system env) or for dev/testing.
 | `BSAFE_PORTAL_URL` | Portal URL (installer default). |
 | `BSAFE_LICENSE_SERVER_URL` | License server URL (installer). |
 | `BSAFE_INSTALL_DIR` | Install directory (installer adds to Path and sets this). |
-| `BSAFE_DRIVERS_DIR` | Path to drivers (installer; optional). |
+| `BSAFE_DRIVERS_DIR` | Path to folder containing storage driver INFs. Used when building or running from PE rescue media; not set by the main desktop installer. |
 
 ---
 

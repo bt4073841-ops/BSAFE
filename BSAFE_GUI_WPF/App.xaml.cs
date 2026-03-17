@@ -32,6 +32,11 @@ public partial class App : System.Windows.Application
                 ShowWindow(hwnd, SW_RESTORE);
                 SetForegroundWindow(hwnd);
             }
+            System.Windows.MessageBox.Show(
+                "BSAFE Configurator is already running.\nIf you don't see it, check the taskbar or close the other instance from Task Manager.",
+                "Already running",
+                MessageBoxButton.OK,
+                MessageBoxImage.Information);
             Shutdown(1);
             return;
         }

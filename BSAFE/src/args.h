@@ -45,13 +45,10 @@ struct Args {
   std::wstring outPath;
   // get (file extraction)
   std::wstring filePath; // path inside NTFS volume, e.g. \Windows\System32\drivers\etc\hosts
+  bool listDir = false;  // browse: one-shot list directory at --path (for GUI browser)
 
-  // mount
-  std::string driveLetter; // --drive Z (single letter); empty = auto-pick Z..D
-  std::wstring mountPath;  // --mount-path C:\bsafe_mount (explicit mount directory; empty = auto temp)
-  bool browseInteractive = false; // --browse: use interactive command shell instead of ProjFS drive mount
-  bool noConsole = false;  // --no-console: run without console; wait on named event for unmount
-  std::string unmountDrive; // --unmount Z: unmount the BSAFE drive (set event to signal mount process)
+  // mount (interactive shell only)
+  bool noConsole = false;  // --no-console: allocate console when launched without one (e.g. from GUI)
 
   // restore options
   std::string format = "raw"; // raw|vhd|vhdx

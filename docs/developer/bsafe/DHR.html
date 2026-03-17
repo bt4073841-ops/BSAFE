@@ -45,7 +45,7 @@
           </tr>
           <tr>
             <td><code>--driver-path &lt;folder&gt;</code></td>
-            <td>Path to a folder containing driver INF files (searched recursively). Can be specified multiple times. If omitted, BSAFE uses the bundled driver set installed at <code>&lt;install_dir&gt;\drivers\</code>.</td>
+            <td>Path to a folder containing driver INF files (searched recursively). Can be specified multiple times. If omitted, BSAFE looks for <code>&lt;install_dir&gt;\drivers\</code> (e.g. when running from PE rescue media, where the bundled drivers are included). The main desktop installer does not install a <code>drivers/</code> folder; for DHR from a normal install, use <code>--driver-path</code> or boot from PE rescue media.</td>
           </tr>
           <tr>
             <td><code>--dhr-force-unsigned</code></td>
@@ -56,7 +56,8 @@
 
       <h2>Examples</h2>
 
-      <h3>Restore to a VHD with DHR (using bundled drivers)</h3>
+      <h3>Restore to a VHD with DHR (using bundled or custom drivers)</h3>
+      <p>When using PE rescue media, the bundled drivers are included. When running from a desktop install (which does not include drivers), add <code>--driver-path &lt;folder&gt;</code> with a folder containing the driver INFs.</p>
       <pre><code>BSAFE.exe restore --repo E:\backups --latest --out D:\restored.vhdx --format vhdx-dynamic --dhr</code></pre>
 
       <h3>Restore to a physical disk with DHR and custom drivers</h3>
@@ -69,7 +70,7 @@
       <pre><code>BSAFE_Recovery.exe restore --repo \\server\share --latest --out \\.\PhysicalDrive0 --format raw --boot --dhr --no-reg</code></pre>
 
       <h2>Bundled Drivers</h2>
-      <p>BSAFE ships a curated set of common storage controller driver INFs. These cover the vast majority of hardware encountered during hardware migration:</p>
+      <p>BSAFE provides a curated set of common storage controller driver INFs for DHR. These are included on <strong>PE rescue media</strong> (USB, ISO, CD, DVD); the main desktop installer does not install them. The set covers the vast majority of hardware encountered during hardware migration:</p>
       <table>
         <thead><tr><th>Driver</th><th>Coverage</th></tr></thead>
         <tbody>
@@ -122,7 +123,7 @@
 
       <h2>Troubleshooting</h2>
       <h3>"No driver folders available"</h3>
-      <p>BSAFE could not find the bundled <code>drivers/</code> folder next to the executable, and no <code>--driver-path</code> was specified. Verify the install is intact or provide an explicit path.</p>
+      <p>BSAFE could not find a <code>drivers/</code> folder and no <code>--driver-path</code> was specified. The main desktop installer does not install drivers. Use <code>--driver-path &lt;folder&gt;</code> to point to a folder containing the driver INFs, or use PE rescue media (USB/ISO), which includes the bundled drivers.</p>
 
       <h3>"Could not find Windows volume"</h3>
       <p>After mounting the restored image, BSAFE looks for <code>\Windows\System32\config\SYSTEM</code> on each volume. If the backup does not contain a full Windows installation (e.g. a data-only volume), DHR is not applicable.</p>

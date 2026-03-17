@@ -47,8 +47,10 @@ std::string narrow(const std::wstring& w) {
 std::wstring widen(const std::string& s) {
   if (s.empty()) return L"";
   int n = MultiByteToWideChar(CP_UTF8, 0, s.data(), (int)s.size(), nullptr, 0);
+  if (n <= 0) return L"";  // error or empty result; avoid (size_t)n overflow
   std::wstring w((size_t)n, L'\0');
-  MultiByteToWideChar(CP_UTF8, 0, s.data(), (int)s.size(), w.data(), n);
+  if (MultiByteToWideChar(CP_UTF8, 0, s.data(), (int)s.size(), w.data(), n) == 0)
+    return L"";
   return w;
 }
 
@@ -84,6 +86,20 @@ void ensure_parent_dir(const fs::path& p) {
 
 bool IsUncPath(const std::wstring& path) {
   return path.size() >= 2 && path[0] == L'\\' && path[1] == L'\\';
+}
+
+std::string NormalizeUncPath(const std::string& path) {
+  if (path.size() < 2 || path[0] != '\\' || path[1] != '\\') return path;
+  size_t i = 2;
+  while (i < path.size() && path[i] == '\\') ++i;
+  return "\\\\" + path.substr(i);
+}
+
+std::wstring NormalizeUncPath(const std::wstring& path) {
+  if (path.size() < 2 || path[0] != L'\\' || path[1] != L'\\') return path;
+  size_t i = 2;
+  while (i < path.size() && path[i] == L'\\') ++i;
+  return L"\\\\" + path.substr(i);
 }
 
 std::wstring UncShareRoot(const std::wstring& uncPath) {

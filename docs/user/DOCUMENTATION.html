@@ -210,21 +210,14 @@ BSAFE.exe restore --repo E:\backups --at 2026-02-10T14 --out D:\restore\C
 # Or restore a specific manifest file
 BSAFE.exe restore --repo E:\backups --manifest MACHINE-C_-2026-02-10T143000Z.bsm --out D:\restore\C</code></pre>
 
-    <h3>Browse files inside a backup (File Explorer)</h3>
-    <pre><code># Mount backup as a drive letter - browse in File Explorer (requires ProjFS)
+    <h3>Browse files inside a backup</h3>
+    <pre><code># Interactive command-line browser (ls, cd, find, get, info, tree, quit)
 BSAFE.exe mount --repo E:\backups --latest
-#   Opens e.g. Z:\ in Explorer automatically. Files are read from pack files on demand.
-#   Press Ctrl+C or type 'quit' to unmount.
 
-# Mount encrypted backup with a specific drive letter
-BSAFE.exe mount --repo E:\backups --latest --password env:BSAFE_PASS --drive M
+# Encrypted repo
+BSAFE.exe mount --repo E:\backups --latest --password env:BSAFE_PASS
 
-# Mount to a specific directory (no drive letter)
-BSAFE.exe mount --repo E:\backups --latest --mount-path C:\bsafe_mount
-
-# Interactive command-line browser (no ProjFS needed)
-BSAFE.exe mount --repo E:\backups --latest --browse
-#   ls, cd, find, get, info, tree, quit</code></pre>
+# Or use the Configurator Repo browser (Explorer-like GUI, no drive mount)</code></pre>
 
     <h3>Extract a single file directly</h3>
     <pre><code>BSAFE.exe get --repo E:\backups --latest --path "\Users\Admin\Documents\report.pdf" --out C:\Recovery\report.pdf</code></pre>
@@ -266,7 +259,7 @@ BSAFE.exe set-server --repo E:\backups --server-url https://dashboard-host:8443 
         <li><strong>Restore</strong> - Rebuild a raw disk image, or fixed/dynamic VHD or VHDX, from a manifest. Output size can be shrunk or grown (e.g. <code>--out-size</code>) as long as data fits. <code>--boot</code> builds a bootable GPT disk using the machine's own boot data from the repo (or vanilla images as fallback).</li>
         <li><strong>Get</strong> - Extract a single file from a restore point by NTFS path, without creating an image/VHD first. Reads directly from pack files.</li>
         <li><strong>Browse</strong> - Search the file catalog for a restore point. Find files by name or path pattern, list directory contents. Uses the pre-built <code>.bscat</code> catalog for fast results without reading packs.</li>
-        <li><strong>Mount</strong> - Mount a backup as a drive letter (e.g. Z:\) using Windows ProjFS. Browse files in File Explorer; content is read on demand from pack files with no full restore or temp VHDX. Supports <code>--drive</code>, <code>--mount-path</code>, and <code>--browse</code> for an interactive CLI shell fallback.</li>
+        <li><strong>Mount</strong> - Run interactive command-line browser (ls, cd, find, get) for a backup. Use the Configurator Repo browser for an Explorer-like GUI.</li>
         <li><strong>Verify</strong> - Check all blocks against their SHA-256 hashes. Optional seal verification.</li>
         <li><strong>List</strong> - List restore points in a repo.</li>
         <li><strong>Status</strong> - Show repo health, lock state, incomplete attempts, and diagnostics.</li>
@@ -287,7 +280,6 @@ BSAFE.exe set-server --repo E:\backups --server-url https://dashboard-host:8443 
       <ul>
         <li><strong>OS</strong>: Windows 10/11 or Windows Server (VSS and Win32 APIs)</li>
         <li><strong>Privileges</strong>: Administrator rights for VSS snapshots and volume access</li>
-        <li><strong>ProjFS</strong>: Windows Projected File System (for <code>mount</code> command, drive letter browsing in Explorer). Enable once, no reboot: <code>Enable-WindowsOptionalFeature -Online -FeatureName Client-ProjFS -NoRestart</code>. Falls back to interactive CLI if not enabled.</li>
         <li><strong>Build</strong>: Visual Studio 2022+ with C++17, x64</li>
       </ul>
     </section>
@@ -300,7 +292,7 @@ BSAFE.exe set-server --repo E:\backups --server-url https://dashboard-host:8443 
       <ul>
         <li><code>BSAFE.exe</code> (CLI agent)</li>
         <li><code>BSAFE_Service.exe</code> (Windows service for scheduling, IPC, updates)</li>
-        <li><code>BSAFE_GUI.exe</code> (WinUI desktop configurator)</li>
+        <li><code>BSAFE_GUI_WPF.exe</code> (WPF desktop configurator)</li>
       </ul>
       <p>The installer also:</p>
       <ul>
@@ -472,8 +464,7 @@ BSAFE.exe backup --repo &lt;path&gt; --disk &lt;N&gt; [--resume] [--rescue] [--t
 
       <h3>mount</h3>
       <pre><code>BSAFE.exe mount --repo &lt;path&gt; (--latest | --manifest &lt;file&gt; | --at &lt;prefix&gt;) [options]</code></pre>
-      <p>Mounts a backup as a drive letter (e.g. Z:\) using Windows Projected File System (ProjFS). Browse the backup in File Explorer just like a normal drive. Files are read from pack files on demand; no full restore or temporary VHDX is created. This is the primary tool for granular file recovery.</p>
-      <p>Falls back to an interactive command-line shell automatically if ProjFS is not enabled. Enable ProjFS (one-time, no reboot): <code>Enable-WindowsOptionalFeature -Online -FeatureName Client-ProjFS -NoRestart</code></p>
+      <p>Runs an interactive command-line browser (ls, cd, find, get, etc.) for the backup. Files are read from pack files on demand. Use the Configurator Repo browser for an Explorer-like GUI, or <code>browse --list-dir</code> for scripted directory listing.</p>
       <table>
         <thead><tr><th>Option</th><th>Description</th></tr></thead>
         <tbody>
@@ -481,13 +472,11 @@ BSAFE.exe backup --repo &lt;path&gt; --disk &lt;N&gt; [--resume] [--rescue] [--t
           <tr><td><code>--manifest</code></td><td>Specific .bsm file</td></tr>
           <tr><td><code>--at</code></td><td>Manifest at or before a timestamp/prefix</td></tr>
           <tr><td><code>--password</code></td><td>Required if repo is encrypted</td></tr>
-          <tr><td><code>--drive X</code></td><td>Use drive letter X (default: auto-pick Z..D)</td></tr>
-          <tr><td><code>--mount-path P</code></td><td>Mount directory (default: %TEMP%\bsafe_mount). Also browsable directly.</td></tr>
-          <tr><td><code>--browse</code></td><td>Use interactive CLI shell instead of ProjFS mount</td></tr>
           <tr><td><code>--best-effort</code></td><td>Zero-fill missing/corrupt chunks</td></tr>
+          <tr><td><code>--no-console</code></td><td>Allocate a console when launched without one (e.g. from GUI)</td></tr>
         </tbody>
       </table>
-      <p><strong>Interactive commands (--browse mode):</strong></p>
+      <p><strong>Interactive commands:</strong></p>
       <table>
         <thead><tr><th>Command</th><th>Description</th></tr></thead>
         <tbody>
@@ -498,10 +487,10 @@ BSAFE.exe backup --repo &lt;path&gt; --disk &lt;N&gt; [--resume] [--rescue] [--t
           <tr><td><code>info &lt;file&gt;</code></td><td>Show file details (size, modification time, disk extents)</td></tr>
           <tr><td><code>tree</code></td><td>Display directory tree from current location</td></tr>
           <tr><td><code>pwd</code></td><td>Print current working directory</td></tr>
-          <tr><td><code>quit</code> / <code>exit</code></td><td>Exit the browser / unmount</td></tr>
+          <tr><td><code>quit</code> / <code>exit</code></td><td>Exit the browser</td></tr>
         </tbody>
       </table>
-      <div class="note"><code>browse</code> uses the catalog only (fast, no pack reads). <code>mount</code> (default mode) presents a drive letter in Explorer with on-demand file reads. <code>mount --browse</code> gives an interactive CLI shell. Use <code>browse</code> to quickly search, <code>mount</code> to open in Explorer, <code>mount --browse</code> for CLI extraction.</div>
+      <div class="note"><code>browse</code> uses the catalog only (fast, no pack reads; supports <code>--list-dir</code> for the Repo browser). <code>mount</code> runs the interactive CLI shell for browsing and extracting.</div>
 
       <h3>restore</h3>
       <pre><code>BSAFE.exe restore --repo &lt;path&gt; (--latest | --manifest &lt;file&gt; | --at &lt;prefix&gt;) --out &lt;path&gt; [--password ...] [--format raw|vhd|vhd-dynamic|vhdx|vhdx-dynamic] [--out-size &lt;size&gt;]</code></pre>
@@ -661,10 +650,7 @@ BSAFE.exe add-user --name &lt;destination&gt; --user ... --pass ...  # credentia
           <tr><td><code>--wrap-volume-disk</code></td><td>Single volume: write GPT + one partition so Windows can mount.</td></tr>
           <tr><td><code>get --repo ... --path &lt;\path\in\volume&gt; --out &lt;file&gt;</code></td><td>Extract one file from a restore point. Choice: <code>--latest</code> | <code>--manifest</code> | <code>--at</code>.</td></tr>
           <tr><td><code>browse --repo ... [--latest|--manifest|--at]</code></td><td>Interactive catalog browser. Search and list files. No pack reads.</td></tr>
-          <tr><td><code>mount --repo ... [--latest|--manifest|--at]</code></td><td>Mount backup as drive letter (ProjFS) for Explorer browsing. Files read on demand.</td></tr>
-          <tr><td><code>mount --drive X</code></td><td>Use specific drive letter X (default: auto-pick Z..D).</td></tr>
-          <tr><td><code>mount --mount-path P</code></td><td>Mount to specific directory P (also browsable directly).</td></tr>
-          <tr><td><code>mount --browse</code></td><td>Interactive CLI shell instead of ProjFS mount (no ProjFS needed).</td></tr>
+          <tr><td><code>mount --repo ... [--latest|--manifest|--at]</code></td><td>Run interactive CLI browser (ls, cd, find, get) for backup.</td></tr>
           <tr><td><code>list --repo &lt;path&gt;</code></td><td>List volume manifests. Optional: <code>--filter-volume C:</code>, <code>--list-disks</code>.</td></tr>
           <tr><td><code>show-machine-info --repo ... [--latest|--manifest|--at]</code></td><td>Print machine_info from a manifest (cores, NICs, disks).</td></tr>
         </tbody>
@@ -969,24 +955,14 @@ BSAFE.exe restore --repo E:\backups --disk-manifest E:\backups\repo\disks\MACHIN
 # Browse files in the latest backup (catalog-only, fast)
 BSAFE.exe browse --repo E:\backups --latest
 
-# Mount backup as a drive letter - browse in Windows File Explorer
+# Interactive command-line browser (ls, cd, find, get, quit)
 BSAFE.exe mount --repo E:\backups --latest
-# (auto-assigns Z:\ or next available; opens in Explorer)
 
-# Mount with a specific drive letter
-BSAFE.exe mount --repo E:\backups --latest --drive M
-
-# Mount to a specific directory (no drive letter)
-BSAFE.exe mount --repo E:\backups --latest --mount-path C:\bsafe_mount
-
-# Mount a specific date's backup
+# Specific date
 BSAFE.exe mount --repo E:\backups --at 2026-02-10
 
-# Mount an encrypted repo
+# Encrypted repo
 BSAFE.exe mount --repo E:\backups --latest --password env:BSAFE_PASS
-
-# Interactive command-line browser (no ProjFS needed)
-BSAFE.exe mount --repo E:\backups --latest --browse
 
 # Extract a single file directly (no interactive session)
 BSAFE.exe get --repo E:\backups --latest --path "\Users\Admin\Documents\report.pdf" --out C:\Recovery\report.pdf
@@ -1106,7 +1082,7 @@ BSAFE_Recovery.exe backup --repo E:\backups --volume C: --recovery-mode --pe-bac
         <li><strong>Incremental I/O</strong>: Incremental backups automatically use the NTFS USN journal to skip reading unchanged regions from the snapshot. Only extents of files that changed since the last backup are read and hashed. Unchanged chunks are reused directly from existing pack files in the repo. Combined with bitmap XOR change detection, this provides near-zero false positives while catching all changes, even those that bypass the filesystem (raw writes, defrag, journal wraps).</li>
         <li><strong>Restore</strong>: 4 parallel reader threads overlap pack reads with image writes via a bounded queue. Designed for max throughput when repo and output are on different drives.</li>
         <li><strong>Deduplication</strong>: Chunks are SHA-256 indexed. When bsafe.bst has a latest manifest for the same volume, backup runs incrementally: only chunks whose content changed are written to the pack; unchanged chunks are skipped. The second and later runs therefore grow the repo only by changed data. Use <code>--full</code> to force writing every chunk again.</li>
-        <li><strong>Granular recovery</strong>: The <code>browse</code> command uses the pre-built file catalog and performs no pack reads, so browsing through hundreds of thousands of files is near-instant. The <code>mount</code> command presents the backup as a drive letter via ProjFS; directory listings are served from the catalog (instant), and file content is read from packs only when you actually open or copy a file in Explorer. No temp image or full restore required.</li>
+        <li><strong>Granular recovery</strong>: The <code>browse</code> command uses the pre-built file catalog and performs no pack reads, so browsing is near-instant. Use the Configurator Repo browser or <code>mount</code> (interactive CLI) to browse and extract files on demand; no temp image or full restore required.</li>
       </ul>
     </section>
 

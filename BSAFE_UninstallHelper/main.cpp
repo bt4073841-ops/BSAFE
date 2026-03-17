@@ -1,10 +1,14 @@
 // Minimal helper run from BSAFE installer Remove flow. Finds installed BSAFE ProductCode
-// (registry or MsiEnumRelatedProducts) and launches msiexec /x {code} /qn so only the
-// new installer's finish screen is shown (no second finish from the old uninstaller).
+// (registry or MsiEnumRelatedProducts) and launches msiexec /x {code} /qn.
+// --launch-deferred: spawn self with --deferred <parent_pid> (no window, detached), then exit immediately.
+//   Used so the MSI custom action does not block; the spawned process waits for msiexec to exit then runs uninstall.
+// --deferred [pid]: wait for given PID (or parent if no pid) to exit, then run uninstall.
 #include <windows.h>
 #include <msi.h>
+#include <tlhelp32.h>
 #include <string>
 #include <vector>
+#include <stdlib.h>
 #pragma comment(lib, "msi.lib")
 
 static const wchar_t kRegKey[] = L"SOFTWARE\\BSAFE\\Installer";
@@ -49,7 +53,77 @@ static bool LaunchUninstall(const wchar_t* productCode) {
   return true;
 }
 
-int wmain() {
+static DWORD GetParentProcessId() {
+  DWORD self = GetCurrentProcessId();
+  HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+  if (snap == INVALID_HANDLE_VALUE) return 0;
+  PROCESSENTRY32W pe = { sizeof(pe) };
+  if (!Process32FirstW(snap, &pe)) { CloseHandle(snap); return 0; }
+  do {
+    if (pe.th32ProcessID == self) {
+      DWORD parent = pe.th32ParentProcessID;
+      CloseHandle(snap);
+      return parent;
+    }
+  } while (Process32NextW(snap, &pe));
+  CloseHandle(snap);
+  return 0;
+}
+
+static bool LaunchDeferredHelper(DWORD waitPid) {
+  wchar_t selfPath[MAX_PATH] = {};
+  if (GetModuleFileNameW(nullptr, selfPath, (DWORD)std::size(selfPath)) == 0) return false;
+  std::wstring cmd = L"\"";
+  cmd += selfPath;
+  cmd += L"\" --deferred ";
+  cmd += std::to_wstring(waitPid);
+  std::vector<wchar_t> buf(cmd.begin(), cmd.end());
+  buf.push_back(L'\0');
+  STARTUPINFOW si = { sizeof(si) };
+  si.dwFlags = STARTF_USESHOWWINDOW;
+  si.wShowWindow = SW_HIDE;
+  PROCESS_INFORMATION pi = {};
+  DWORD flags = CREATE_NO_WINDOW;
+  if (!CreateProcessW(nullptr, buf.data(), nullptr, nullptr, FALSE, flags, nullptr, nullptr, &si, &pi))
+    return false;
+  CloseHandle(pi.hThread);
+  CloseHandle(pi.hProcess);
+  return true;
+}
+
+int wmain(int argc, wchar_t** argv) {
+  bool launchDeferred = false;
+  bool deferred = false;
+  DWORD deferredWaitPid = 0;
+  for (int i = 1; i < argc; i++) {
+    if (wcscmp(argv[i], L"--launch-deferred") == 0) {
+      launchDeferred = true;
+      break;
+    }
+    if (wcscmp(argv[i], L"--deferred") == 0) {
+      deferred = true;
+      if (i + 1 < argc) {
+        deferredWaitPid = (DWORD)_wtoi(argv[i + 1]);
+        if (deferredWaitPid != 0) ++i;
+      }
+      break;
+    }
+  }
+  if (launchDeferred) {
+    DWORD parentPid = GetParentProcessId();
+    if (parentPid == 0 || !LaunchDeferredHelper(parentPid)) return 3;
+    return 0;
+  }
+  if (deferred) {
+    DWORD waitPid = (deferredWaitPid != 0) ? deferredWaitPid : GetParentProcessId();
+    if (waitPid != 0) {
+      HANDLE hParent = OpenProcess(SYNCHRONIZE, FALSE, waitPid);
+      if (hParent && hParent != INVALID_HANDLE_VALUE) {
+        WaitForSingleObject(hParent, INFINITE);
+        CloseHandle(hParent);
+      }
+    }
+  }
   std::wstring productCode;
   if (!GetProductCodeFromRegistry(productCode) && !FindProductByUpgradeCode(productCode))
     return 1;

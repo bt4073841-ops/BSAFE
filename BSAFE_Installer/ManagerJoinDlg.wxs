@@ -57,7 +57,7 @@
         <Control Id="BannerBitmapComplete" Type="Bitmap" X="0" Y="0" Width="370" Height="44" TabSkip="no" Text="[ManagerJoinBannerBitmap]" />
         <Control Id="BannerLineComplete" Type="Line" X="0" Y="44" Width="370" Height="0" />
         <Control Id="TitleComplete" Type="Text" X="15" Y="6" Width="340" Height="15" Transparent="yes" NoPrefix="yes" Text="{\BsafeTitleFont}Uninstall started" />
-        <Control Id="CompleteDesc" Type="Text" X="25" Y="54" Width="320" Height="60" NoPrefix="yes" Text="The uninstall has been started in another window. Click Finish to close this setup." />
+        <Control Id="CompleteDesc" Type="Text" X="25" Y="54" Width="320" Height="60" NoPrefix="yes" Text="Uninstall is ready. Click Finish to close this setup; the uninstall will then start automatically." />
         <Control Id="BottomLineComplete" Type="Line" X="0" Y="234" Width="370" Height="0" />
         <Control Id="FinishRemoveBtn" Type="PushButton" X="304" Y="243" Width="56" Height="17" Default="yes" Cancel="yes" Text="Finish">
           <Publish Event="EndDialog" Value="Return" Order="1" />

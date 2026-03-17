@@ -207,7 +207,6 @@ public partial class MainWindow : Window
     private readonly List<string> _recoverBrowsedPaths = new();
     private readonly ComboBox _recoverFormatCombo = new() { Width = 160 };
     private readonly TextBox _recoverOutPathBox = new() { Width = 320 };
-    private StackPanel? _recoverMountedPanel;
 
     private static readonly string BrandDomain = string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("BSAFE_BRAND_DOMAIN"))
         ? "bsafesoft.com"
@@ -1260,10 +1259,10 @@ public partial class MainWindow : Window
     private StackPanel BuildRecoverSection()
     {
         var sp = new StackPanel();
-        sp.Children.Add(SectionTitle("Recover: browse snapshots, mount as drive, or restore to image"));
+        sp.Children.Add(SectionTitle("Recover: browse snapshots or restore to image"));
         sp.Children.Add(new TextBlock
         {
-            Text = "Select a destination or repo path, then Refresh to see snapshots. Mount as drive to browse in Explorer, or restore a snapshot to VHD/VHDX/IMG/ISO/WIM. File-level: search in snapshot and restore selected files. Bare-metal restore is done from WinPE.",
+            Text = "Select a destination or repo path, then Refresh to see snapshots. Use Repo browser to browse files, or restore a snapshot to VHD/VHDX/IMG/ISO/WIM. File-level: search in snapshot and restore selected files. Bare-metal restore is done from WinPE.",
             FontSize = 12,
             TextWrapping = TextWrapping.Wrap,
             Foreground = new SolidColorBrush(System.Windows.Media.Color.FromArgb(170, 140, 150, 180)),
@@ -1298,18 +1297,16 @@ public partial class MainWindow : Window
 
         cardContent.Children.Add(WithTopMargin(new TextBlock
         {
-            Text = "Mount or restore to image",
+            Text = "Restore or browse",
             FontSize = 12,
             FontWeight = FontWeights.SemiBold,
             Foreground = new SolidColorBrush(System.Windows.Media.Color.FromArgb(200, 170, 180, 210)),
             Margin = new Thickness(0, 12, 0, 4)
         }, 8));
         cardContent.Children.Add(Row(
-            BtnSub("Mount as drive", async (_, _) => await MountRecoveryAsync()),
-            new TextBlock { Text = "  Runs in background; use Unmount below or right-click drive in Explorer.", FontSize = 11, Foreground = new SolidColorBrush(System.Windows.Media.Color.FromArgb(160, 140, 150, 180)), VerticalAlignment = VerticalAlignment.Center }
+            BtnSub("Repo browser", (_, _) => OpenSnapshotBrowser()),
+            new TextBlock { Text = "  Browse backup files (Explorer-like, no drive mount).", FontSize = 11, Foreground = new SolidColorBrush(System.Windows.Media.Color.FromArgb(160, 140, 150, 180)), VerticalAlignment = VerticalAlignment.Center }
         ));
-        _recoverMountedPanel = new StackPanel { Margin = new Thickness(0, 6, 0, 0) };
-        cardContent.Children.Add(Labeled("Mounted BSAFE drives", _recoverMountedPanel));
         cardContent.Children.Add(Row(
             Labeled("Format", StyledInput(_recoverFormatCombo)),
             Labeled("Output path", StyledInput(_recoverOutPathBox)),
@@ -1396,9 +1393,9 @@ public partial class MainWindow : Window
         return "BSAFE.exe";
     }
 
-    private async Task MountRecoveryAsync()
+    private void OpenSnapshotBrowser()
     {
-        var repo = _recoverRepoBox.Text?.Trim();
+        var repo = NormalizeRepoPath(_recoverRepoBox.Text?.Trim());
         if (string.IsNullOrWhiteSpace(repo))
         {
             ShowFeedbackOnDispatcher("Enter a repo path or select a destination first.", true);
@@ -1407,163 +1404,20 @@ public partial class MainWindow : Window
         string? manifest = null;
         if (_recoverSnapshotCombo.SelectedItem is ComboBoxItem item && item.Tag is string tag)
             manifest = tag;
-        var destArg = "";
+        if (string.IsNullOrWhiteSpace(manifest))
+        {
+            ShowFeedbackOnDispatcher("List snapshots and select one first.", true);
+            return;
+        }
+        string? destination = null;
         if (_recoverDestCombo.SelectedItem is ComboBoxItem { Tag: RecoverDestinationInfo d })
-            destArg = $" --destination \"{EscapeCliArg(d.Name)}\"";
-        var repoArg = $" --repo \"{EscapeCliArg(repo)}\"";
-        var manifestArg = string.IsNullOrEmpty(manifest) ? " --latest" : $" --manifest \"{EscapeCliArg(manifest)}\"";
-        var args = "mount" + repoArg + destArg + manifestArg + " --no-console";
+            destination = d.Name;
         var exePath = GetBsafeExePath();
-        try
+        var w = new SnapshotBrowserWindow(exePath, repo, manifest, destination)
         {
-            var psi = new ProcessStartInfo
-            {
-                FileName = exePath,
-                Arguments = args,
-                UseShellExecute = false,
-                CreateNoWindow = true,
-                RedirectStandardOutput = true,
-                RedirectStandardError = true,
-                WorkingDirectory = Path.GetDirectoryName(exePath) ?? Environment.CurrentDirectory
-            };
-            var p = Process.Start(psi);
-            if (p == null)
-            {
-                ShowFeedbackOnDispatcher("Could not start mount process.", true);
-                return;
-            }
-            AppendOutput($"[{DateTime.Now:T}] [recover] Launched: BSAFE.exe {args}");
-            ShowFeedbackOnDispatcher("Mount started. Drive will appear shortly; use Unmount below or right-click the drive in Explorer to dismount.", false);
-            _ = Task.Run(async () =>
-            {
-                var sb = new StringBuilder();
-                void AppendFromReader(StreamReader r)
-                {
-                    try
-                    {
-                        while (r.ReadLine() is { } line)
-                        {
-                            lock (sb) sb.AppendLine(line);
-                        }
-                    }
-                    catch { /* ignore */ }
-                }
-                var outTask = Task.Run(() => AppendFromReader(p.StandardOutput));
-                var errTask = Task.Run(() => AppendFromReader(p.StandardError));
-                await Task.WhenAny(outTask, errTask, Task.Delay(8000));
-                string captured;
-                lock (sb) captured = sb.ToString().Trim();
-                if (!string.IsNullOrEmpty(captured))
-                {
-                    await Dispatcher.InvokeAsync(() =>
-                    {
-                        foreach (var line in captured.Split('\n'))
-                        {
-                            var t = line.Trim();
-                            if (!string.IsNullOrEmpty(t))
-                                AppendOutput($"[{DateTime.Now:T}] [mount] {t}");
-                        }
-                    });
-                }
-                p.WaitForExit(2000);
-                if (p.HasExited && p.ExitCode != 0)
-                {
-                    await Dispatcher.InvokeAsync(() =>
-                    {
-                        AppendOutput($"[{DateTime.Now:T}] [recover] Mount process exited with code " + p.ExitCode);
-                        ShowFeedbackOnDispatcher("Mount failed (exit code " + p.ExitCode + "). Check Logs tab for details.", true);
-                    });
-                }
-                await Task.Delay(500);
-                await Dispatcher.InvokeAsync(RefreshMountedDrives);
-            });
-        }
-        catch (Exception ex)
-        {
-            AppendOutput($"[{DateTime.Now:T}] [recover] Mount launch failed: {ex.Message}");
-            var hint = exePath == "BSAFE.exe"
-                ? "Could not start BSAFE.exe (not found in app directory or PATH). Run from an elevated prompt: BSAFE.exe " + args
-                : "Could not start BSAFE.exe: " + ex.Message + ". Try running from an elevated prompt: BSAFE.exe " + args;
-            ShowFeedbackOnDispatcher(hint, true);
-        }
-        await Task.CompletedTask;
-    }
-
-    private static string GetMountsDir()
-    {
-        var path = Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData);
-        return Path.Combine(path, "BSAFE", "mounts");
-    }
-
-    private void RefreshMountedDrives()
-    {
-        if (_recoverMountedPanel == null) return;
-        _recoverMountedPanel.Children.Clear();
-        var dir = GetMountsDir();
-        if (!Directory.Exists(dir)) return;
-        foreach (var f in Directory.EnumerateFiles(dir, "*.txt"))
-        {
-            try
-            {
-                var line = File.ReadAllText(f).Trim();
-                var parts = line.Split(',');
-                if (parts.Length < 2) continue;
-                if (!int.TryParse(parts[0].Trim(), out var pid) || pid <= 0) continue;
-                var drive = parts[1].Trim().ToUpperInvariant();
-                if (drive.Length != 1 || drive[0] < 'A' || drive[0] > 'Z') continue;
-                if (!IsProcessRunning(pid))
-                {
-                    try { File.Delete(f); } catch { /* ignore */ }
-                    continue;
-                }
-                var driveLabel = drive + ":\\";
-                var unbind = BtnSub("Unmount", async (_, _) => await UnmountDriveAsync(driveLabel));
-                _recoverMountedPanel.Children.Add(Row(
-                    new TextBlock { Text = driveLabel, FontSize = 13, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 12, 0) },
-                    unbind
-                ));
-            }
-            catch { /* ignore */ }
-        }
-        if (_recoverMountedPanel.Children.Count == 0)
-            _recoverMountedPanel.Children.Add(new TextBlock { Text = "No BSAFE drives mounted.", FontSize = 12, Foreground = new SolidColorBrush(System.Windows.Media.Color.FromArgb(180, 130, 140, 170)) });
-    }
-
-    private static bool IsProcessRunning(int pid)
-    {
-        try
-        {
-            using var p = Process.GetProcessById(pid);
-            return !p.HasExited;
-        }
-        catch { return false; }
-    }
-
-    private async Task UnmountDriveAsync(string driveLabel)
-    {
-        var letter = driveLabel.Length >= 1 ? driveLabel[0].ToString() : "";
-        if (string.IsNullOrEmpty(letter)) return;
-        var exePath = GetBsafeExePath();
-        try
-        {
-            var psi = new ProcessStartInfo
-            {
-                FileName = exePath,
-                Arguments = $"mount --unmount {letter}",
-                UseShellExecute = false,
-                CreateNoWindow = true,
-                WorkingDirectory = Path.GetDirectoryName(exePath) ?? Environment.CurrentDirectory
-            };
-            var p = Process.Start(psi);
-            if (p != null) await Task.Run(() => p.WaitForExit(5000));
-            RefreshMountedDrives();
-            ShowFeedbackOnDispatcher($"Unmount {driveLabel} requested.", false);
-        }
-        catch (Exception ex)
-        {
-            AppendOutput($"[{DateTime.Now:T}] [recover] Unmount failed: {ex.Message}");
-            ShowFeedbackOnDispatcher("Unmount failed: " + ex.Message, true);
-        }
+            Owner = this
+        };
+        w.Show();
     }
 
     private async Task RestoreToImageAsync()
@@ -1960,7 +1814,6 @@ public partial class MainWindow : Window
         {
             if (string.IsNullOrWhiteSpace(_recoverRepoBox.Text) && !string.IsNullOrWhiteSpace(_planRepoBox.Text))
                 _recoverRepoBox.Text = _planRepoBox.Text.Trim();
-            RefreshMountedDrives();
         }
         if (string.Equals(key, "plans", StringComparison.OrdinalIgnoreCase))
         {
@@ -3751,11 +3604,17 @@ public partial class MainWindow : Window
         new GridLength(55, GridUnitType.Pixel),
         new GridLength(1, GridUnitType.Star)
     };
+    private const double PlanListScheduleMinWidth = 120;
 
     private UIElement CreatePlanListRow(string[] cells, bool header, int planIndex = -1)
     {
         var grid = new Grid();
-        foreach (var w in PlanListColumnWidths) grid.ColumnDefinitions.Add(new ColumnDefinition { Width = w });
+        for (var i = 0; i < PlanListColumnWidths.Length; i++)
+        {
+            var cd = new ColumnDefinition { Width = PlanListColumnWidths[i] };
+            if (i == 5) cd.MinWidth = PlanListScheduleMinWidth;
+            grid.ColumnDefinitions.Add(cd);
+        }
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         var muted = new SolidColorBrush(System.Windows.Media.Color.FromArgb(180, 130, 140, 170));
         var body = new SolidColorBrush(System.Windows.Media.Color.FromArgb(220, 200, 210, 230));
@@ -3764,7 +3623,12 @@ public partial class MainWindow : Window
         if (planIndex >= 0)
         {
             var dataGrid = new Grid();
-            foreach (var w in PlanListColumnWidths) dataGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = w });
+            for (var i = 0; i < PlanListColumnWidths.Length; i++)
+            {
+                var cd = new ColumnDefinition { Width = PlanListColumnWidths[i] };
+                if (i == 5) cd.MinWidth = PlanListScheduleMinWidth;
+                dataGrid.ColumnDefinitions.Add(cd);
+            }
             for (var c = 0; c < cells.Length; c++)
             {
                 var tb = new TextBlock
@@ -3809,7 +3673,7 @@ public partial class MainWindow : Window
             btnPanel.Children.Add(runBtn);
             btnPanel.Children.Add(editBtn);
             btnPanel.Children.Add(delBtn);
-            Grid.SetColumn(btnPanel, 5);
+            Grid.SetColumn(btnPanel, 6);
             grid.Children.Add(btnPanel);
 
             var rowBorder = new Border

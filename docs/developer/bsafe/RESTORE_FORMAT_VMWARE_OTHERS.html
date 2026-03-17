@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Restore: Adding VMware (VMDK) and other formats</title>
+  <link rel="stylesheet" href="../style.css">
+</head>
+<body>
+  <header class="doc-header">
+    <a href="../README.html" class="doc-logo-wrap">
+      <span class="doc-logo-svg" aria-hidden="true"><svg viewBox="0 0 32 32" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M16 2L4 8v8c0 6.5 5.2 12.3 12 14 6.8-1.7 12-7.5 12-14V8L16 2z" fill="#1d2a40" stroke="#7db5ff" stroke-width="1.5"/><text x="16" y="20" text-anchor="middle" fill="#7db5ff" font-family="Segoe UI,Arial,sans-serif" font-size="12" font-weight="700">B</text></svg></span>
+      BSAFE
+    </a>
+    <span class="doc-title">Documentation</span>
+    <nav class="doc-nav"><a href="../README.html">Docs index</a></nav>
+  </header>
+  <div class="container">
+    <div class="card">
+      <div class="crumbs"><a href="../README.html">Docs index</a> / BSAFE</div>
+      <h1>Restore: Adding VMware (VMDK) and other formats</h1>
+      <p>BSAFE restore currently supports <code>--format raw|img|iso|vhd|vhd-dynamic|vhdx|vhdx-dynamic</code>. This note assesses adding VMware (VMDK), QEMU (QCOW2), and related formats.</p>
+
+      <h2>Current architecture</h2>
+      <p>Restore uses an <code>IImageWriter</code> abstraction (<code>image_writer.h</code>):</p>
+      <ul>
+        <li><code>Create(cfg)</code> – create the output file, pre-allocate if needed (<code>sizeBytes</code>, <code>outPath</code>)</li>
+        <li><code>WriteAt(off, data, len)</code> – write payload at logical sector offset</li>
+        <li><code>Read(logicalOff, buf, len)</code> – read back (used for boot-sector patching)</li>
+        <li><code>Finalize()</code> – write footer/metadata</li>
+      </ul>
+      <p>Each format has a dedicated writer: <code>image_writer_raw.cpp</code>, <code>image_writer_vhd.cpp</code>, <code>image_writer_vhdx.cpp</code>. <code>image_writer.cpp</code> parses <code>--format</code> and calls the appropriate factory. <code>cmd_restore.cpp</code> uses <code>resolve_restore_output_path()</code> to set the output extension from the format.</p>
+      <p><strong>DHR (driver injection)</strong> only runs for VHD/VHDX or raw-to-disk; it uses Windows <code>OpenVirtualDisk</code> / <code>AttachVirtualDisk</code>. Any new format (VMDK, QCOW2) would not be mountable by DHR unless we add a separate path (e.g. VMware runtime); document as &quot;DHR not supported for this format; use VHD/VHDX or raw-to-disk for driver injection.&quot;</p>
+
+      <h2>VMware: VMDK</h2>
+      <p><strong>Importance:</strong> Very high for VMware Workstation, Fusion, ESXi, and many cloud/export workflows.</p>
+      <p><strong>Options:</strong></p>
+      <ol>
+        <li><strong>Monolithic flat (easiest)</strong> – Write raw sector data to a <code>-flat.vmdk</code> file and a small text <strong>descriptor</strong> file (e.g. <code>disk.vmdk</code>) that references it. The descriptor contains <code>version=1</code>, <code>CID</code>, <code>parentCID</code>, geometry, and an extent line like <code>RW &lt;num_sectors&gt; FLAT "disk-flat.vmdk" 0</code>. VMware accepts this. Effort: <strong>low</strong> (roughly one day). Implementation: one new writer that creates two files (descriptor + flat); or a &quot;vmdk&quot; format that creates <code>basename.vmdk</code> + <code>basename-flat.vmdk</code> and writes payload to the flat file. <code>Read()</code> and <code>Finalize()</code> only touch the flat file (and descriptor at finalize).</li>
+        <li><strong>Single-file monolithic sparse</strong> – One binary file with VMDK header (e.g. &quot;KDMV&quot; or legacy format), grain tables, and data. Better for tools that expect a single file; more work to implement correctly. Effort: <strong>moderate</strong> (several days). Reference: <a href="https://github.com/libyal/libvmdk/blob/main/documentation/VMWare%20Virtual%20Disk%20Format%20(VMDK).asciidoc" target="_blank" rel="noopener noreferrer">libvmdk VMDK format</a>, <a href="https://www.vmware.com/app/vmdk/?src=vmdk" target="_blank" rel="noopener noreferrer">VMware Virtual Disk Format</a>.</li>
+      </ol>
+      <p>Recommendation: start with <strong>monolithic flat</strong> (descriptor + <code>-flat.vmdk</code>) for fast VMware compatibility; add single-file sparse later if needed.</p>
+
+      <h2>QEMU/KVM: QCOW2</h2>
+      <p><strong>Importance:</strong> High for Linux, KVM, and many cloud/OpenStack environments.</p>
+      <p><strong>Format:</strong> Cluster-based; L1/L2 tables, refcount table, optional compression. Specification is public (QEMU docs). Effort: <strong>moderate to high</strong> (about a week for a correct, non-sparse or sparse writer that matches QEMU expectations). Implementing only a &quot;fixed&quot; (preallocated) QCOW2 variant would reduce effort but may be less useful than sparse.</p>
+
+      <h2>OVF / OVA</h2>
+      <p>OVF is a packaging format: XML descriptor + one or more disk images (often VMDK). OVA is a tar archive of the OVF bundle. Adding &quot;export to OVF/OVA&quot; would mean generating the OVF XML and packaging the disk (e.g. the VMDK from restore). Effort: <strong>low to moderate</strong> once VMDK is available; mainly metadata and file layout.</p>
+
+      <h2>Summary</h2>
+      <table>
+        <thead><tr><th>Format</th><th>Importance</th><th>Effort (estimate)</th><th>Notes</th></tr></thead>
+        <tbody>
+          <tr><td>VMDK (monolithic flat)</td><td>Very high (VMware)</td><td>Low (~1 day)</td><td>Descriptor + <code>-flat.vmdk</code>; DHR not supported for this format</td></tr>
+          <tr><td>VMDK (single-file sparse)</td><td>High</td><td>Moderate (several days)</td><td>Optional follow-up; single file</td></tr>
+          <tr><td>QCOW2</td><td>High (KVM/Linux)</td><td>Moderate–high (~1 week)</td><td>Cluster/L1/L2/refcount; DHR not supported</td></tr>
+          <tr><td>OVF/OVA</td><td>Medium (portability)</td><td>Low–moderate</td><td>Build on top of VMDK (or other) restore</td></tr>
+        </tbody>
+      </table>
+      <p>Integration steps for any new format: (1) Add an <code>IImageWriter</code> implementation; (2) extend <code>ImageFormat</code> and <code>ParseImageFormat()</code> / <code>CreateImageWriter()</code> in <code>image_writer.cpp</code>; (3) add the canonical extension in <code>resolve_restore_output_path()</code> in <code>cmd_restore.cpp</code>; (4) add the format to help text in <code>args.cpp</code>; (5) document DHR support (or lack thereof) for the new format.</p>
+
+      <p><strong>Planned:</strong> A separate converter (optional download) may be offered later to convert between VHD/VHDX and VMDK, QCOW2, etc., rather than building all formats into restore. It may be released open source to attract users and developers to BSAFE.</p>
+
+      <h2>Related</h2>
+      <ul>
+        <li><a href="RESTORE_DISK_SIZE.html">Restore disk size</a></li>
+        <li><a href="DHR.html">DHR (driver injection)</a> – VHD/VHDX and raw-to-disk only</li>
+        <li><a href="../../user/DOCUMENTATION.html">User documentation</a> – restore command</li>
+      </ul>
+    </div>
+  </div>
+  <footer class="doc-footer"><a href="https://www.bsafesoft.com">BSAFE Software</a> &nbsp;&ndash;&nbsp; &#169; 2026 bsafesoft.com. &nbsp;&ndash;&nbsp; All rights reserved.</footer>
+</body>
+</html>

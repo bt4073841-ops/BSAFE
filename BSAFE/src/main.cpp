@@ -239,6 +239,7 @@ int main(int argc, char** argv) {
       ResolveRepoAndConnect(a);
 
     if (!a.repo.empty()) {
+      a.repo = NormalizeUncPath(a.repo);  // \\\\server -> \\server so paths are valid
       fs::path repo(a.repo);
       // Commands that only read or use repo for identity: do not create the repo (avoids recreating a deleted
       // destination folder on plan-list or on the periodic license-status refresh from the GUI).
