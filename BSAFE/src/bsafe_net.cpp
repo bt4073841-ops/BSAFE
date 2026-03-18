@@ -11,8 +11,12 @@ void ConnectIfRequested(const Args& args) {
   if (args.connectPath.empty()) return;
   if (!IsUncPath(args.connectPath)) throw std::runtime_error("--connect must be a UNC path like \\\\server\\share");
 
-  // Disconnect any existing connection to this share so WNetAddConnection2 does not fail with
-  // ERROR_SESSION_CREDENTIAL_CONFLICT (e.g. after a prior test read/write or plan run).
+  // If the share is already reachable (e.g. previous CLI invocation in the same
+  // service session connected), skip reconnection to avoid 1219 credential conflicts.
+  WIN32_FILE_ATTRIBUTE_DATA fa{};
+  if (GetFileAttributesExW(args.connectPath.c_str(), GetFileExInfoStandard, &fa))
+    return;
+
   WNetCancelConnection2W(args.connectPath.c_str(), 0, TRUE);
 
   NETRESOURCEW nr{};
@@ -29,6 +33,13 @@ void ConnectIfRequested(const Args& args) {
 
   if (rc == ERROR_SESSION_CREDENTIAL_CONFLICT) {
     WNetCancelConnection2W(args.connectPath.c_str(), 0, TRUE);
+    // Also cancel server-level session (\\server) which may hold conflicting creds.
+    auto pos = args.connectPath.find(L'\\', 2);
+    if (pos != std::wstring::npos) {
+      auto serverOnly = args.connectPath.substr(0, pos);
+      WNetCancelConnection2W(serverOnly.c_str(), 0, TRUE);
+    }
+    Sleep(50);
     rc = WNetAddConnection2W(&nr, pass, user, 0);
     if (rc == NO_ERROR || rc == ERROR_ALREADY_ASSIGNED || rc == ERROR_DEVICE_ALREADY_REMEMBERED) return;
   }

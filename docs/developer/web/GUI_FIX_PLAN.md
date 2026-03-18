@@ -109,7 +109,10 @@ Ordered implementation plan to address every item in [GUI_ISSUES.md](GUI_ISSUES.
 | File | Phases |
 |------|--------|
 | BSAFE/src/cmd_status.cpp | 5.0 (MANIFEST_COUNT) |
-| BSAFE_GUI_WPF/MainWindow.xaml.cs | 1, 2, 3, 4, 5.1–5.5 |
+| BSAFE_GUI_WPF/MainWindow.xaml.cs | 1 (startup, auto-navigate) |
+| BSAFE_GUI_WPF/MainWindow.Backup.cs | 2, 3, 5.1-5.5 (plans, destinations, backup progress) |
+| BSAFE_GUI_WPF/MainWindow.Recover.cs | 4 (recover repo pre-fill, restore progress + cancel) |
+| BSAFE_GUI_WPF/MainWindow.Helpers.cs | Shared UI helpers and section navigation |
 | BSAFE_GUI_WPF/LocalIpcClient.cs | 1 (optional: expose connection failure) |
 | docs/developer/web/GUI_ISSUES.md | Update as each issue is closed (optional) |
 

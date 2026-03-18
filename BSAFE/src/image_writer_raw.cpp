@@ -1,9 +1,23 @@
 #include "image_writer.h"
 
+#include <windows.h>
 #include <string>
 
 static bool is_device_path(const std::wstring& path) {
   return path.size() >= 4 && path[0] == L'\\' && path[1] == L'\\' && path[2] == L'.' && path[3] == L'\\';
+}
+
+static bool TryEnableManageVolumePrivilege_Raw() {
+  HANDLE tok = nullptr;
+  if (!OpenProcessToken(GetCurrentProcess(), TOKEN_ADJUST_PRIVILEGES | TOKEN_QUERY, &tok)) return false;
+  TOKEN_PRIVILEGES tp{};
+  tp.PrivilegeCount = 1;
+  tp.Privileges[0].Attributes = SE_PRIVILEGE_ENABLED;
+  if (!LookupPrivilegeValueW(nullptr, SE_MANAGE_VOLUME_NAME, &tp.Privileges[0].Luid)) { CloseHandle(tok); return false; }
+  BOOL ok = AdjustTokenPrivileges(tok, FALSE, &tp, 0, nullptr, nullptr);
+  DWORD err = GetLastError();
+  CloseHandle(tok);
+  return ok && err == ERROR_SUCCESS;
 }
 
 class RawWriter final : public IImageWriter {
@@ -13,7 +27,7 @@ public:
     toDisk_ = is_device_path(cfg.outPath.wstring());
 
     DWORD creation = toDisk_ ? OPEN_EXISTING : CREATE_ALWAYS;
-    h_.reset(CreateFileW(cfg.outPath.c_str(), GENERIC_WRITE,
+    h_.reset(CreateFileW(cfg.outPath.c_str(), GENERIC_READ | GENERIC_WRITE,
       FILE_SHARE_READ, nullptr, creation, FILE_ATTRIBUTE_NORMAL, nullptr));
     if (!h_) {
       DWORD e = GetLastError();
@@ -29,6 +43,8 @@ public:
         DWORD e = GetLastError();
         throw std::runtime_error("SetEndOfFile failed: " + narrow(winerr(e)));
       }
+      if (TryEnableManageVolumePrivilege_Raw())
+        SetFileValidData(h_.get(), (LONGLONG)cfg.sizeBytes);
     }
   }
 

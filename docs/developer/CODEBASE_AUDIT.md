@@ -81,7 +81,12 @@ No change is strictly required for correctness; adding `Log::Warn` (or Debug) in
 
 ### 3.1 Structure
 
-- **MainWindow.xaml.cs** is very large (4600+ lines). It holds all sections (Backup, Recover, Reports, Manage, License, Logs, About), destinations, plans, and recovery UI. For production, consider splitting into partials or view models (e.g. RecoverViewModel, LicenseViewModel) to simplify testing and maintenance. Not a bug; a maintainability improvement.
+- **MainWindow** has been split into partial classes for maintainability:
+  - `MainWindow.xaml.cs` (~760 lines) -- startup, layout, shared helpers.
+  - `MainWindow.Backup.cs` (~1500 lines) -- backup plans, destinations, scheduler, backup progress.
+  - `MainWindow.Recover.cs` (~1580 lines) -- recovery wizard, restore progress with cancel, bare metal restore.
+  - `MainWindow.Helpers.cs` (~720 lines) -- UI helpers, section navigation, formatting utilities.
+- Backup and restore progress bars are isolated: each only tracks its own operation type and ignores the other. Restore has a dedicated cancel button (`cli_cancel` IPC verb). On startup, the GUI auto-navigates to the tab of any in-progress operation.
 
 ### 3.2 Error handling and UX
 
@@ -131,7 +136,7 @@ No change is strictly required for correctness; adding `Log::Warn` (or Debug) in
 ## 6. Recommended next steps (priority)
 
 1. **High**: Add optional `Log::Warn` in the remaining silent catch blocks that affect backup/restore/repo (e.g. bsafe_repo pack ID parse, bsafe_recovery plan parse, cmd_diag manifest scan). Already done for Report::Submit prune.
-2. **Medium**: Consider splitting MainWindow into partials or view models for maintainability.
+2. ~~**Medium**: Consider splitting MainWindow into partials or view models for maintainability.~~ **Done.** MainWindow split into four partial-class files.
 3. **Medium**: Repo browser: support encrypted repos (password prompt or stored credentials for get).
 4. **Low**: Add a few CLI integration tests (e.g. backup to temp dir, list, get one file).
 5. **Low**: Unify path normalization in GUI (single helper for path + escape for process) if more call sites appear.
@@ -144,6 +149,11 @@ No change is strictly required for correctness; adding `Log::Warn` (or Debug) in
 |------|--------|
 | BSAFE/src/bsafe_common.cpp | widen(): guard n<=0 and second MultiByteToWideChar |
 | BSAFE/src/bsafe_report.cpp | Report::Submit: log on PruneReports exception |
+| BSAFE_Service/src/service_main.cpp | Added `g_cliCancelRequested` flag and `cli_cancel` IPC verb for restore cancellation; `run_cli` cancel callback checks the flag |
+| BSAFE_GUI_WPF/MainWindow.xaml.cs | Split into partials; added `AutoNavigateToActiveOperationAsync` for startup auto-navigation to active operation tab |
+| BSAFE_GUI_WPF/MainWindow.Backup.cs | Backup progress filtered by operation type (ignores restore activity) |
+| BSAFE_GUI_WPF/MainWindow.Recover.cs | Restore progress filtered by operation type; cancel button (`cli_cancel`); terminal state detection for app-reopen scenario |
+| BSAFE_GUI_WPF/MainWindow.Helpers.cs | Extracted shared UI helpers and section navigation |
 | docs/developer/CODEBASE_AUDIT.md | This document |
 
-*Audit date: 2026-03-17.*
+*Audit date: 2026-03-18.*

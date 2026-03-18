@@ -77,6 +77,19 @@ static const uint8_t kVirtDiskIdGuid[16] = {
   0xab, 0x12, 0xca, 0xbe, 0xe6, 0xb2, 0x23, 0x45, 0x93, 0xef, 0xc3, 0x09, 0xe0, 0x00, 0xc7, 0x46
 };
 
+static bool TryEnableManageVolumePrivilege_VhdxFixed() {
+  HANDLE tok = nullptr;
+  if (!OpenProcessToken(GetCurrentProcess(), TOKEN_ADJUST_PRIVILEGES | TOKEN_QUERY, &tok)) return false;
+  TOKEN_PRIVILEGES tp{};
+  tp.PrivilegeCount = 1;
+  tp.Privileges[0].Attributes = SE_PRIVILEGE_ENABLED;
+  if (!LookupPrivilegeValueW(nullptr, SE_MANAGE_VOLUME_NAME, &tp.Privileges[0].Luid)) { CloseHandle(tok); return false; }
+  BOOL ok = AdjustTokenPrivileges(tok, FALSE, &tp, 0, nullptr, nullptr);
+  DWORD err = GetLastError();
+  CloseHandle(tok);
+  return ok && err == ERROR_SUCCESS;
+}
+
 class VhdxFixedWriter final : public IImageWriter {
 public:
   void Create(const ImageWriterConfig& cfg) override {
@@ -88,28 +101,24 @@ public:
     if (totalBATEntries > kBATMaxEntries)
       throw std::runtime_error("VHDX fixed disk size exceeds BAT capacity; use raw or split the restore");
 
-    h_.reset(CreateFileW(cfg.outPath.c_str(), GENERIC_WRITE, FILE_SHARE_READ,
+    h_.reset(CreateFileW(cfg.outPath.c_str(), GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ,
       nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr));
     if (!h_) {
       DWORD e = GetLastError();
       throw std::runtime_error("Create VHDX failed: " + narrow(cfg.outPath.wstring()) + " : " + narrow(winerr(e)));
     }
 
-    // Build header section first (per MS-VHDX order): identifier, headers, region tables, BAT, metadata.
-    // Do not extend file until header is fully written so no reader can see partial state.
     WriteFileIdentifier();
     WriteHeaders();
     WriteRegionTables();
     WriteBAT();
     WriteMetadata();
 
-    // Flush header section to disk before extending for payload.
     if (!FlushFileBuffers(h_.get())) {
       DWORD e = GetLastError();
       throw std::runtime_error("FlushFileBuffers(VHDX header) failed: " + narrow(winerr(e)));
     }
 
-    // Now extend file for payload (3 MB + numBlocks * 32 MB).
     uint64_t fileSize = kPayloadStartMiB * kMiB + numBlocks_ * kBlockSize;
     LARGE_INTEGER li{};
     li.QuadPart = (LONGLONG)fileSize;
@@ -117,6 +126,8 @@ public:
       DWORD e = GetLastError();
       throw std::runtime_error("SetEndOfFile(VHDX) failed: " + narrow(cfg.outPath.wstring()) + " : " + narrow(winerr(e)));
     }
+    if (TryEnableManageVolumePrivilege_VhdxFixed())
+      SetFileValidData(h_.get(), (LONGLONG)fileSize);
   }
 
   void WriteAt(uint64_t off, const uint8_t* data, uint32_t len) override {
@@ -350,7 +361,7 @@ public:
       throw std::runtime_error("VHDX dynamic disk size exceeds BAT capacity; use raw or split the restore");
     bat_.assign(numBlocks_, 0);
 
-    h_.reset(CreateFileW(cfg.outPath.c_str(), GENERIC_WRITE, FILE_SHARE_READ,
+    h_.reset(CreateFileW(cfg.outPath.c_str(), GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ,
       nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr));
     if (!h_) {
       DWORD e = GetLastError();
@@ -372,6 +383,7 @@ public:
     WriteMetadata();
 
     nextBlockFileOffset_ = kPayloadStartMiB * kMiB;
+    hasManageVolumePriv_ = TryEnableManageVolumePrivilege();
   }
 
   void WriteAt(uint64_t off, const uint8_t* data, uint32_t len) override {
@@ -384,32 +396,18 @@ public:
       uint32_t chunk = (uint32_t)std::min((uint64_t)len, kBlockSize - inner);
 
       if (bat_[blockIndex] == 0) {
-        bat_[blockIndex] = 6u | ((nextBlockFileOffset_ / kMiB) << 20);  // State 6, FileOffsetMB per MS-VHDX 2.5.1
+        bat_[blockIndex] = 6u | ((nextBlockFileOffset_ / kMiB) << 20);
+        batDirty_ = true;
+        uint64_t newEnd = nextBlockFileOffset_ + kBlockSize;
         LARGE_INTEGER li{};
-        li.QuadPart = (LONGLONG)nextBlockFileOffset_;
-        if (!SetFilePointerEx(h_.get(), li, nullptr, FILE_BEGIN)) {
+        li.QuadPart = (LONGLONG)newEnd;
+        if (!SetFilePointerEx(h_.get(), li, nullptr, FILE_BEGIN) || !SetEndOfFile(h_.get())) {
           DWORD e = GetLastError();
-          throw std::runtime_error("SetFilePointerEx(VHDX dynamic) failed: " + narrow(winerr(e)));
+          throw std::runtime_error("SetEndOfFile(VHDX dynamic block) failed: " + narrow(winerr(e)));
         }
-        std::vector<uint8_t> zeros(kBlockSize, 0);
-        DWORD bw = 0;
-        if (!WriteFile(h_.get(), zeros.data(), (DWORD)zeros.size(), &bw, nullptr) || bw != zeros.size()) {
-          DWORD e = GetLastError();
-          throw std::runtime_error("WriteFile(VHDX dynamic block) failed: " + narrow(winerr(e)));
-        }
-        nextBlockFileOffset_ += kBlockSize;
-
-        uint64_t batEntry = bat_[blockIndex];
-        uint64_t batIndex = blockIndex + (blockIndex / kChunkRatio);  // interleaved: payload entries then SB entry per chunk
-        li.QuadPart = (LONGLONG)(kBATRegionMiB * kMiB + batIndex * 8);
-        if (!SetFilePointerEx(h_.get(), li, nullptr, FILE_BEGIN)) {
-          DWORD e = GetLastError();
-          throw std::runtime_error("SetFilePointerEx(VHDX BAT) failed: " + narrow(winerr(e)));
-        }
-        if (!WriteFile(h_.get(), &batEntry, 8, &bw, nullptr) || bw != 8) {
-          DWORD e = GetLastError();
-          throw std::runtime_error("WriteFile(VHDX BAT entry) failed: " + narrow(winerr(e)));
-        }
+        if (hasManageVolumePriv_)
+          SetFileValidData(h_.get(), (LONGLONG)newEnd);
+        nextBlockFileOffset_ = newEnd;
       }
 
       uint64_t fileOff = ((bat_[blockIndex] >> 20) * kMiB) + inner;
@@ -467,6 +465,7 @@ public:
 
   void Finalize() override {
     if (h_) {
+      if (batDirty_) WriteBAT();
       if (!FlushFileBuffers(h_.get())) {
         DWORD e = GetLastError();
         throw std::runtime_error("FlushFileBuffers(VHDX dynamic) failed: " + narrow(winerr(e)));
@@ -475,6 +474,19 @@ public:
   }
 
 private:
+  static bool TryEnableManageVolumePrivilege() {
+    HANDLE tok = nullptr;
+    if (!OpenProcessToken(GetCurrentProcess(), TOKEN_ADJUST_PRIVILEGES | TOKEN_QUERY, &tok)) return false;
+    TOKEN_PRIVILEGES tp{};
+    tp.PrivilegeCount = 1;
+    tp.Privileges[0].Attributes = SE_PRIVILEGE_ENABLED;
+    if (!LookupPrivilegeValueW(nullptr, SE_MANAGE_VOLUME_NAME, &tp.Privileges[0].Luid)) { CloseHandle(tok); return false; }
+    BOOL ok = AdjustTokenPrivileges(tok, FALSE, &tp, 0, nullptr, nullptr);
+    DWORD err = GetLastError();
+    CloseHandle(tok);
+    return ok && err == ERROR_SUCCESS;
+  }
+
   void WriteFileIdentifier() {
     std::vector<uint8_t> buf(64 * 1024, 0);
     memcpy(buf.data(), "vhdxfile", 8);
@@ -482,11 +494,10 @@ private:
   }
 
   void WriteHeaders() {
-    // MS-VHDX 2.2.2: Each header is a 4-KB structure at 64 KB and 128 KB. Checksum over entire 4-KB structure.
     std::array<uint8_t, 4096> header{};
     uint8_t* h = header.data();
     memcpy(h, "head", 4);
-    *(uint64_t*)(h + 8) = 0;   // SequenceNumber (8 bytes)
+    *(uint64_t*)(h + 8) = 0;
     create_guid_or_throw_vhdx((GUID*)(h + 16), "VHDX(dynamic) FileWriteGuid");
     create_guid_or_throw_vhdx((GUID*)(h + 32), "VHDX(dynamic) DataWriteGuid");
     memcpy(fileWriteGuid_.data(), h + 16, 16);
@@ -623,6 +634,8 @@ private:
   uint64_t numBlocks_ = 0;
   std::vector<uint64_t> bat_;
   uint64_t nextBlockFileOffset_ = 0;
+  bool batDirty_ = false;
+  bool hasManageVolumePriv_ = false;
   std::array<uint8_t, 16> fileWriteGuid_{};
   std::array<uint8_t, 16> dataWriteGuid_{};
 };

@@ -37,7 +37,7 @@ static void read_exact(HANDLE h, uint8_t* buf, uint32_t len) {
   }
 }
 
-static const size_t kRestoreWriteQueueMax = 8;
+static const size_t kRestoreWriteQueueMax = 64;
 
 // Thread-safe pack handle pool: up to 16 open packs, per-pack mutex so different packs read in parallel.
 class PackHandlePool {
@@ -50,7 +50,7 @@ public:
     std::unique_lock<std::mutex> poolLock(poolMutex_);
     auto it = pool_.find(loc.packId);
     if (it == pool_.end()) {
-      while (pool_.size() >= 16u) {
+      while (pool_.size() >= 64u) {
         bool evicted = false;
         for (auto it2 = pool_.begin(); it2 != pool_.end(); ++it2) {
           if (it2->second.mutex.try_lock()) {
@@ -69,7 +69,7 @@ public:
       fs::path p = PackPath(repoRoot_, loc.packId);
       UniqueHandle h(CreateFileW(p.c_str(), GENERIC_READ,
         FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING,
-        FILE_ATTRIBUTE_NORMAL, nullptr));
+        FILE_ATTRIBUTE_NORMAL | FILE_FLAG_SEQUENTIAL_SCAN, nullptr));
       if (!h) {
         DWORD e = GetLastError();
         throw std::runtime_error("Open pack failed: " + narrow(p.wstring()) + " : " + narrow(winerr(e)));

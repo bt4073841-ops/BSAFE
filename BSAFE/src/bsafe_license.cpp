@@ -27,7 +27,7 @@ namespace {
 static constexpr const char* kEntIssuer = "BSAFE_Licensing_Server";
 static constexpr const char* kEntAudience = "BSAFE_Agent";
 static constexpr uint64_t kRefreshLeadSeconds = 12 * 3600;   // Refresh when within 12h of expiry (token valid 24h)
-static constexpr uint64_t kGracePeriodSeconds = 2 * 24 * 3600;  // 2 days grace when server unreachable
+static constexpr uint64_t kGracePeriodSeconds = 7 * 24 * 3600;  // 7 days grace when server unreachable
 static constexpr const char* kPeBackupPurpose = "pe_backup";
 static constexpr const char* kOfflineEmergencyPurpose = "offline_emergency";
 static constexpr const wchar_t* kLicenseRootKey = L"SOFTWARE\\BSAFE\\LicenseCache";
@@ -1206,7 +1206,7 @@ bool EnforceCommandPolicy(const Args& args, std::string& errorOut, Policy* outPo
         if (outPolicy) *outPolicy = p;
         return true;
       }
-      errorOut = "License expired and cannot reach server. Grace period (2 days) exceeded. "
+      errorOut = "License expired and cannot reach server. Grace period (7 days) exceeded. "
                  "Reconnect to refresh, or run license-activate.";
       return false;
     }

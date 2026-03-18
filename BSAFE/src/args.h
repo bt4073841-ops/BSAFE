@@ -74,7 +74,8 @@ struct Args {
   bool keepDaysExplicit = false;  // true if user passed --keep-days (gc/repack then do not use config)
   bool gcAfter = false;           // backup: run gc after success using config retention
   bool noDetails = false;         // backup: do not save machine details to bsafe.bst (default: save)
-  bool noTransientBackup = false; // backup: exclude built-in transient OS files/paths
+  bool noTransientBackup = true;  // backup: exclude built-in transient OS files/paths (default: on)
+  bool includeTransient = false;  // backup: override to include transient files
   std::vector<int> excludeIds;    // backup: numeric exclusion rule ids (repeatable or comma-separated)
   std::vector<std::string> excludePathSpecs; // backup: user path excludes via --exclude "C:\path\*" or "\path\"
 

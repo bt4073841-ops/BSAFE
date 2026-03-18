@@ -46,21 +46,10 @@
         </Control>
         <Control Id="RemoveBtn" Type="PushButton" X="236" Y="243" Width="56" Height="17" Default="yes" Text="&amp;Remove">
           <Publish Event="DoAction" Value="CA_RunUninstallHelper" Order="1" />
-          <Publish Event="NewDialog" Value="RemoveCompleteDlg" Order="2" />
+          <Publish Event="EndDialog" Value="Exit" Order="2" />
         </Control>
         <Control Id="CancelRemoveBtn" Type="PushButton" X="304" Y="243" Width="56" Height="17" Cancel="yes" Text="Cancel">
           <Publish Event="SpawnDialog" Value="CancelDlg" />
-        </Control>
-      </Dialog>
-
-      <Dialog Id="RemoveCompleteDlg" Width="370" Height="270" Title="[ProductName] Setup">
-        <Control Id="BannerBitmapComplete" Type="Bitmap" X="0" Y="0" Width="370" Height="44" TabSkip="no" Text="[ManagerJoinBannerBitmap]" />
-        <Control Id="BannerLineComplete" Type="Line" X="0" Y="44" Width="370" Height="0" />
-        <Control Id="TitleComplete" Type="Text" X="15" Y="6" Width="340" Height="15" Transparent="yes" NoPrefix="yes" Text="{\BsafeTitleFont}Uninstall started" />
-        <Control Id="CompleteDesc" Type="Text" X="25" Y="54" Width="320" Height="60" NoPrefix="yes" Text="Click Finish to close this setup. The uninstall will start automatically." />
-        <Control Id="BottomLineComplete" Type="Line" X="0" Y="234" Width="370" Height="0" />
-        <Control Id="FinishRemoveBtn" Type="PushButton" X="304" Y="243" Width="56" Height="17" Default="yes" Cancel="yes" Text="Finish">
-          <Publish Event="EndDialog" Value="Exit" Order="1" />
         </Control>
       </Dialog>
 

@@ -151,6 +151,7 @@ Args ParseArgs(int argc, char** argv) {
     else if (k == "--gc-after") a.gcAfter = true;
     else if (k == "--no-details") a.noDetails = true;
     else if (k == "--no-transient") a.noTransientBackup = true;
+    else if (k == "--include-transient") { a.includeTransient = true; a.noTransientBackup = false; }
     else if (k == "--exclude") parse_exclude_value(need("--exclude"), a.excludeIds, a.excludePathSpecs);
     else if (k == "--no-console") a.noConsole = true;
     else if (k == "--count") a.reportCount = (uint32_t)parse_u64(widen(need("--count")));
@@ -429,7 +430,7 @@ OPTIONAL:
   --no-reg       No registry (e.g. Windows PE); requires explicit --repo
   --gc-after     After success, run gc to apply retention (from repo bsafe.bst)
   --no-details   Do not write machine details to bsafe.bst (default: write at start of backup)
-  --no-transient Exclude built-in transient OS files/paths for volume backup:
+  --include-transient  Include built-in transient OS files (they are excluded by default):
                  1=\\pagefile.sys
                  2=\\hiberfil.sys
                  3=\\swapfile.sys
@@ -438,6 +439,7 @@ OPTIONAL:
                  6=\\$Recycle.Bin\\*
                  7=\\Windows\\SoftwareDistribution\\Download\\*
                  8=\\System Volume Information\\*
+  --no-transient (default, kept for backward compatibility)
   --exclude V       Exclude by numeric ids or path spec (repeatable):
                     ids: --exclude 1,2,5 or --exclude 6
                     path: --exclude "C:\Folder\subfolder\" or --exclude "\Windows\Temp\*"

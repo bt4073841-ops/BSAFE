@@ -45,6 +45,7 @@ static SERVICE_STATUS_HANDLE g_statusHandle = nullptr;
 static SERVICE_STATUS g_serviceStatus{};
 static std::atomic<bool> g_stopping{false};
 static std::atomic<bool> g_backupCancelRequested{false};
+static std::atomic<bool> g_cliCancelRequested{false};
 static std::mutex g_pauseMtx;
 static std::string g_pauseToken;
 static HANDLE g_pausePauseRequested = nullptr;
@@ -1437,7 +1438,7 @@ static void run_scheduled_plan_worker(ScheduledPlan p) {
           g_activity.lastError = mt.lastError;
           if (mt.phase == "paused") g_activity.status = "paused";
           else if (mt.phase == "resumed") g_activity.status = "running";
-          bool isDataPhase = (mt.phase.find("backup_data") != std::string::npos || mt.phase == "seal" || mt.phase == "commit");
+          bool isDataPhase = (mt.phase.find("backup_data") != std::string::npos || mt.phase == "seal" || mt.phase == "commit" || mt.phase == "restore");
           g_activity.progressPct = (isDataPhase && mt.totalBytes > 0) ? (int)((mt.currentBytes * 100ULL) / mt.totalBytes) : -1;
         }
         DWORD nowTick = GetTickCount();
@@ -1560,7 +1561,7 @@ static void run_plan_run_worker(std::wstring repo, std::string planName, std::st
           g_activity.lastError = mt.lastError;
           if (mt.phase == "paused") g_activity.status = "paused";
           else if (mt.phase == "resumed") g_activity.status = "running";
-          bool isDataPhase = (mt.phase.find("backup_data") != std::string::npos || mt.phase == "seal" || mt.phase == "commit");
+          bool isDataPhase = (mt.phase.find("backup_data") != std::string::npos || mt.phase == "seal" || mt.phase == "commit" || mt.phase == "restore");
           g_activity.progressPct = (isDataPhase && mt.totalBytes > 0) ? (int)((mt.currentBytes * 100ULL) / mt.totalBytes) : -1;
         }
         DWORD nowTick = GetTickCount();
@@ -1799,6 +1800,20 @@ static void set_service_state(DWORD state, DWORD win32Exit = NO_ERROR, DWORD wai
   SetServiceStatus(g_statusHandle, &g_serviceStatus);
 }
 
+static bool check_license_active(const std::wstring& repo, std::string& errOut) {
+  auto pol = BsafeCore::GetLicensePolicy(repo);
+  if (pol.activated) return true;
+  if (!repo.empty()) {
+    auto status = BsafeCore::LicenseStatus(repo);
+    if (status.exitCode == 0) {
+      auto polRetry = BsafeCore::GetLicensePolicy(repo);
+      if (polRetry.activated) return true;
+    }
+  }
+  errOut = "No active license. Activate a license before performing this operation.";
+  return false;
+}
+
 static BsafeIpc::Message make_result(bool ok, const std::string& msg, const std::string& out = "", int exitCode = 0,
                                      const std::string& errorCode = "") {
   BsafeIpc::Message resp;
@@ -1870,6 +1885,21 @@ static BsafeIpc::Message handle_request(const BsafeIpc::Message& req) {
 
     std::string op;
     if (!wargs.empty()) op = lower_ascii_copy(narrow_utf8(wargs[0]));
+
+    static const std::set<std::string> kLicensedOps = {
+      "backup", "restore", "export-wim", "verify", "gc", "repack", "browse", "list", "get"
+    };
+    if (kLicensedOps.count(op)) {
+      std::wstring cliRepo = get_arg_value(wargs, L"--repo");
+      if (cliRepo.empty()) cliRepo = widen_utf8(BsafeCore::GetBackupPath());
+      std::string licErr;
+      if (!check_license_active(cliRepo, licErr)) {
+        append_audit_log("run_cli denied license requestId=" + requestId + " op=" + op + " reason=" + licErr,
+                         BsafeStructuredLog::Level::Warn);
+        return make_result(false, licErr, "", 1, "error.license.required");
+      }
+    }
+
     std::string planName = BsafeIpc::get(req, "planName", "default");
     std::string volume = narrow_utf8(get_arg_value(wargs, L"--volume"));
     const bool trackActivity = (op == "backup" || op == "restore" || op == "verify" || op == "gc" || op == "repack");
@@ -1928,7 +1958,7 @@ static BsafeIpc::Message handle_request(const BsafeIpc::Message& req) {
             g_activity.elapsedSec = mt.elapsedSec;
             g_activity.phase = mt.phase.empty() ? "running" : mt.phase;
             g_activity.lastError = mt.lastError;
-            bool isDataPhase = (mt.phase.find("backup_data") != std::string::npos || mt.phase == "seal" || mt.phase == "commit");
+            bool isDataPhase = (mt.phase.find("backup_data") != std::string::npos || mt.phase == "seal" || mt.phase == "commit" || mt.phase == "restore");
           g_activity.progressPct = (isDataPhase && mt.totalBytes > 0) ? (int)((mt.currentBytes * 100ULL) / mt.totalBytes) : -1;
           }
 
@@ -1945,7 +1975,8 @@ static BsafeIpc::Message handle_request(const BsafeIpc::Message& req) {
                               mt.avgBps, mt.winBps, mt.etaSec, mt.elapsedSec);
         },
         timeoutMs,
-        []() { return g_stopping.load(); });
+        []() { return g_stopping.load() || g_cliCancelRequested.load(); });
+    g_cliCancelRequested.store(false);
     std::string capturedOutput;
     {
       std::lock_guard<std::mutex> lock(g_stateMtx);
@@ -1974,7 +2005,17 @@ static BsafeIpc::Message handle_request(const BsafeIpc::Message& req) {
         " timeout=" + std::string(r.timedOut ? "1" : "0") +
         " stderr=" + redact_license_key_args(trim_copy(r.error)),
         (r.exitCode == 0) ? BsafeStructuredLog::Level::Info : BsafeStructuredLog::Level::Error);
-    return make_result(r.exitCode == 0, r.exitCode == 0 ? "ok" : "command failed", capturedOutput, r.exitCode);
+    std::string msg = "ok";
+    if (r.exitCode != 0) {
+      std::string errText = r.error.empty() ? r.output : r.error;
+      std::string firstLine;
+      if (!errText.empty()) {
+        auto nl = errText.find('\n');
+        firstLine = trim_copy(nl == std::string::npos ? errText : errText.substr(0, nl));
+      }
+      msg = firstLine.empty() ? "command failed (exit " + std::to_string(r.exitCode) + ")" : firstLine;
+    }
+    return make_result(r.exitCode == 0, msg, capturedOutput, r.exitCode);
   }
   if (req.verb == "update_check") {
     std::string server = BsafeIpc::get(req, "server");
@@ -2552,6 +2593,13 @@ static BsafeIpc::Message handle_request(const BsafeIpc::Message& req) {
     if (name.empty()) name = "default";
     std::string password = BsafeIpc::get(req, "password", "");
     if (repo.empty()) return make_result(false, "repo is required", "", 2, "error.repo.required");
+    {
+      std::string licErr;
+      if (!check_license_active(repo, licErr)) {
+        append_audit_log("plan_run denied: " + licErr, BsafeStructuredLog::Level::Warn);
+        return make_result(false, licErr, "", 1, "error.license.required");
+      }
+    }
     (void)BsafeCore::SetBackupPath(repo);
     {
       std::lock_guard<std::mutex> lock(g_activityMtx);
@@ -2569,6 +2617,10 @@ static BsafeIpc::Message handle_request(const BsafeIpc::Message& req) {
   if (req.verb == "backup_cancel") {
     g_backupCancelRequested.store(true);
     return make_result(true, "cancel requested", "Backup will stop soon. Poll activity_status for status.", 0);
+  }
+  if (req.verb == "cli_cancel") {
+    g_cliCancelRequested.store(true);
+    return make_result(true, "cancel requested", "Operation will stop soon. Poll activity_status for status.", 0);
   }
   if (req.verb == "backup_pause") {
     std::lock_guard<std::mutex> lock(g_pauseMtx);
@@ -3044,7 +3096,7 @@ static void execute_remote_command_worker(std::string cmdId, std::string command
           g_activity.elapsedSec = mt.elapsedSec;
           g_activity.phase = mt.phase.empty() ? "running" : mt.phase;
           g_activity.lastError = mt.lastError;
-          bool isDataPhase = (mt.phase.find("backup_data") != std::string::npos || mt.phase == "seal" || mt.phase == "commit");
+          bool isDataPhase = (mt.phase.find("backup_data") != std::string::npos || mt.phase == "seal" || mt.phase == "commit" || mt.phase == "restore");
           g_activity.progressPct = (isDataPhase && mt.totalBytes > 0) ? (int)((mt.currentBytes * 100ULL) / mt.totalBytes) : -1;
         }
 

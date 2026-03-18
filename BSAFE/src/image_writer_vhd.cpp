@@ -86,19 +86,31 @@ static uint32_t vhd_checksum(const uint8_t* buf, size_t len) {
   return ~sum;
 }
 
+static bool TryEnableManageVolumePrivilege_VhdFixed() {
+  HANDLE tok = nullptr;
+  if (!OpenProcessToken(GetCurrentProcess(), TOKEN_ADJUST_PRIVILEGES | TOKEN_QUERY, &tok)) return false;
+  TOKEN_PRIVILEGES tp{};
+  tp.PrivilegeCount = 1;
+  tp.Privileges[0].Attributes = SE_PRIVILEGE_ENABLED;
+  if (!LookupPrivilegeValueW(nullptr, SE_MANAGE_VOLUME_NAME, &tp.Privileges[0].Luid)) { CloseHandle(tok); return false; }
+  BOOL ok = AdjustTokenPrivileges(tok, FALSE, &tp, 0, nullptr, nullptr);
+  DWORD err = GetLastError();
+  CloseHandle(tok);
+  return ok && err == ERROR_SUCCESS;
+}
+
 class VhdFixedWriter final : public IImageWriter {
 public:
   void Create(const ImageWriterConfig& cfg) override {
     cfg_ = cfg;
 
-    h_.reset(CreateFileW(cfg.outPath.c_str(), GENERIC_WRITE,
+    h_.reset(CreateFileW(cfg.outPath.c_str(), GENERIC_READ | GENERIC_WRITE,
       FILE_SHARE_READ, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr));
     if (!h_) {
       DWORD e = GetLastError();
       throw std::runtime_error("Create VHD failed: " + narrow(cfg.outPath.wstring()) + " : " + narrow(winerr(e)));
     }
 
-    // Pre-size to payload + footer
     uint64_t total = cfg.sizeBytes + 512;
     LARGE_INTEGER li{};
     li.QuadPart = (LONGLONG)total;
@@ -106,6 +118,8 @@ public:
       DWORD e = GetLastError();
       throw std::runtime_error("SetEndOfFile(VHD) failed: " + narrow(winerr(e)));
     }
+    if (TryEnableManageVolumePrivilege_VhdFixed())
+      SetFileValidData(h_.get(), (LONGLONG)total);
   }
 
   void WriteAt(uint64_t off, const uint8_t* data, uint32_t len) override {
@@ -215,7 +229,7 @@ public:
     if (numBlocks_ == 0) numBlocks_ = 1;
     bat_.assign(numBlocks_, 0xFFFFFFFFu);
 
-    h_.reset(CreateFileW(cfg.outPath.c_str(), GENERIC_WRITE, FILE_SHARE_READ,
+    h_.reset(CreateFileW(cfg.outPath.c_str(), GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ,
       nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr));
     if (!h_) {
       DWORD e = GetLastError();
@@ -252,6 +266,7 @@ public:
     if (nextBlockFileOffset_ % 512 != 0) {
       nextBlockFileOffset_ = (nextBlockFileOffset_ + 511) & ~(uint64_t)511;
     }
+    hasManageVolumePriv_ = TryEnableManageVolumePrivilege();
   }
 
   void WriteAt(uint64_t off, const uint8_t* data, uint32_t len) override {
@@ -264,30 +279,17 @@ public:
 
       if (bat_[blockIndex] == 0xFFFFFFFFu) {
         bat_[blockIndex] = (uint32_t)(nextBlockFileOffset_ / 512);
+        batDirty_ = true;
+        uint64_t newEnd = nextBlockFileOffset_ + kVhdDynamicBlockSize;
         LARGE_INTEGER li{};
-        li.QuadPart = (LONGLONG)nextBlockFileOffset_;
-        if (!SetFilePointerEx(h_.get(), li, nullptr, FILE_BEGIN)) {
+        li.QuadPart = (LONGLONG)newEnd;
+        if (!SetFilePointerEx(h_.get(), li, nullptr, FILE_BEGIN) || !SetEndOfFile(h_.get())) {
           DWORD e = GetLastError();
-          throw std::runtime_error("SetFilePointerEx(VHD dynamic) failed: " + narrow(winerr(e)));
+          throw std::runtime_error("SetEndOfFile(VHD dynamic block) failed: " + narrow(winerr(e)));
         }
-        std::vector<uint8_t> zeros(kVhdDynamicBlockSize, 0);
-        DWORD bw = 0;
-        if (!WriteFile(h_.get(), zeros.data(), (DWORD)zeros.size(), &bw, nullptr) || bw != zeros.size()) {
-          DWORD e = GetLastError();
-          throw std::runtime_error("Write VHD dynamic block zeros failed: " + narrow(winerr(e)));
-        }
-        nextBlockFileOffset_ += kVhdDynamicBlockSize;
-
-        uint32_t beEnt = be32(bat_[blockIndex]);
-        li.QuadPart = (LONGLONG)(1024 + blockIndex * 4);
-        if (!SetFilePointerEx(h_.get(), li, nullptr, FILE_BEGIN)) {
-          DWORD e = GetLastError();
-          throw std::runtime_error("SetFilePointerEx(VHD BAT update) failed: " + narrow(winerr(e)));
-        }
-        if (!WriteFile(h_.get(), &beEnt, 4, &bw, nullptr) || bw != 4) {
-          DWORD e = GetLastError();
-          throw std::runtime_error("Write VHD BAT entry failed: " + narrow(winerr(e)));
-        }
+        if (hasManageVolumePriv_)
+          SetFileValidData(h_.get(), (LONGLONG)newEnd);
+        nextBlockFileOffset_ = newEnd;
       }
 
       uint64_t fileOff = (uint64_t)bat_[blockIndex] * 512 + inner;
@@ -344,6 +346,7 @@ public:
   }
 
   void Finalize() override {
+    if (batDirty_) FlushBAT();
     VhdFooter f{};
     memcpy(f.cookie, "conectix", 8);
     f.features = be32(0x00000002u);
@@ -400,11 +403,40 @@ public:
   }
 
 private:
+  static bool TryEnableManageVolumePrivilege() {
+    HANDLE tok = nullptr;
+    if (!OpenProcessToken(GetCurrentProcess(), TOKEN_ADJUST_PRIVILEGES | TOKEN_QUERY, &tok)) return false;
+    TOKEN_PRIVILEGES tp{};
+    tp.PrivilegeCount = 1;
+    tp.Privileges[0].Attributes = SE_PRIVILEGE_ENABLED;
+    if (!LookupPrivilegeValueW(nullptr, SE_MANAGE_VOLUME_NAME, &tp.Privileges[0].Luid)) { CloseHandle(tok); return false; }
+    BOOL ok = AdjustTokenPrivileges(tok, FALSE, &tp, 0, nullptr, nullptr);
+    DWORD err = GetLastError();
+    CloseHandle(tok);
+    return ok && err == ERROR_SUCCESS;
+  }
+
+  void FlushBAT() {
+    std::vector<uint8_t> batBuf(numBlocks_ * 4);
+    for (uint64_t i = 0; i < numBlocks_; ++i) {
+      uint32_t beEnt = be32(bat_[i]);
+      memcpy(batBuf.data() + i * 4, &beEnt, 4);
+    }
+    LARGE_INTEGER li{};
+    li.QuadPart = 1024;
+    SetFilePointerEx(h_.get(), li, nullptr, FILE_BEGIN);
+    DWORD bw = 0;
+    WriteFile(h_.get(), batBuf.data(), (DWORD)batBuf.size(), &bw, nullptr);
+    batDirty_ = false;
+  }
+
   ImageWriterConfig cfg_{};
   UniqueHandle h_;
   uint64_t numBlocks_ = 0;
   std::vector<uint32_t> bat_;
   uint64_t nextBlockFileOffset_ = 0;
+  bool batDirty_ = false;
+  bool hasManageVolumePriv_ = false;
 };
 
 std::unique_ptr<IImageWriter> CreateVhdDynamicWriter() {

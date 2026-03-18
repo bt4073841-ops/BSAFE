@@ -537,6 +537,12 @@ bool EnsureRepoConnected(const std::wstring& repo) {
   if (rc == NO_ERROR || rc == ERROR_ALREADY_ASSIGNED || rc == ERROR_DEVICE_ALREADY_REMEMBERED) return true;
   if (rc == ERROR_SESSION_CREDENTIAL_CONFLICT) {
     WNetCancelConnection2W(shareRoot.c_str(), 0, TRUE);
+    auto pos = shareRoot.find(L'\\', 2);
+    if (pos != std::wstring::npos) {
+      auto serverOnly = shareRoot.substr(0, pos);
+      WNetCancelConnection2W(serverOnly.c_str(), 0, TRUE);
+    }
+    Sleep(50);
     rc = WNetAddConnection2W(&nr, pp, pu, 0);
     if (rc == NO_ERROR || rc == ERROR_ALREADY_ASSIGNED || rc == ERROR_DEVICE_ALREADY_REMEMBERED) return true;
   }

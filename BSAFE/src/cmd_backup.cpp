@@ -51,7 +51,7 @@
 #include <objbase.h>
 
 static const unsigned kBackupWorkers = 4;
-static const size_t kBackupWriteQueueMax = 8;
+static const size_t kBackupWriteQueueMax = 32;
 
 struct BackupChunkTask {
   uint64_t offset = 0;
@@ -1104,7 +1104,7 @@ static void run_parallel_backup(const std::wstring& devicePath,
   for (unsigned i = 0; i < kBackupWorkers; ++i) {
     UniqueHandle h(CreateFileW(devicePath.c_str(), GENERIC_READ,
       FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
-      nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr));
+      nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL | FILE_FLAG_SEQUENTIAL_SCAN, nullptr));
     if (!h) {
       DWORD e = GetLastError();
       throw std::runtime_error("CreateFile snapshot for worker failed: " + narrow(winerr(e)));
@@ -2276,17 +2276,18 @@ int cmd_backup(const Args& args) {
     return 2;
   }
 
-  // Persisted exclude policy: when user does not pass exclusion flags, load
-  // the last successful policy from bsafe.bst so successive incrementals use it.
-  const bool excludeCliProvided = run.noTransientBackup || !run.excludeIds.empty() || !run.excludePathSpecs.empty();
-  if (!excludeCliProvided) {
+  // Persisted exclude policy: load custom exclude ids/paths from bsafe.bst
+  // when the user did not pass any on the CLI, so successive incrementals
+  // carry forward the policy. --no-transient is now the default; only
+  // --include-transient explicitly disables it.
+  const bool customExcludesProvided = !run.excludeIds.empty() || !run.excludePathSpecs.empty();
+  if (!customExcludesProvided && !run.includeTransient) {
     Recovery::BackupExcludePolicy persisted{};
     if (Recovery::ReadBackupExcludeFromBst(fs::path(run.repo), persisted)) {
-      run.noTransientBackup = persisted.noTransient;
-      run.excludeIds = persisted.excludeIds;
-      run.excludePathSpecs = persisted.excludePaths;
-      if (run.noTransientBackup || !run.excludeIds.empty() || !run.excludePathSpecs.empty()) {
-        Log::Info("backup", "Loaded backup exclusion policy from bsafe.bst for this run.");
+      if (!persisted.excludeIds.empty() || !persisted.excludePaths.empty()) {
+        run.excludeIds = persisted.excludeIds;
+        run.excludePathSpecs = persisted.excludePaths;
+        Log::Info("backup", "Loaded custom backup exclusion policy from bsafe.bst for this run.");
       }
     }
   }

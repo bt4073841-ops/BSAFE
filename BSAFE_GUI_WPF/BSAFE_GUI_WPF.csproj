@@ -10,6 +10,7 @@
     <RootNamespace>BSAFE_GUI_WPF</RootNamespace>
     <AssemblyName>BSAFE_GUI_WPF</AssemblyName>
     <ApplicationIcon>Assets\bsafe_gui.ico</ApplicationIcon>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
     <Platforms>x64</Platforms>
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>
   </PropertyGroup>

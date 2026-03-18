@@ -43,9 +43,15 @@ Tick each item when verified. Use "Code/docs" to confirm implementation and "Tes
 
 - [ ] **Code/docs:** Restore to VHDX (fixed and dynamic) and VHD produces attachable image; Finalize and BAT/metadata correct.
 - [ ] **Code/docs:** Restore to raw (file and \\.\PhysicalDriveN) works; DHR supported for VHD/VHDX/raw.
+- [ ] **Code/docs:** Restore progress bar is isolated from backup progress (each tracks only its own operation type via the `operation` field from `activity_status`).
+- [ ] **Code/docs:** Restore cancel button sends `cli_cancel` IPC verb; service sets `g_cliCancelRequested` flag checked by the `run_cli` cancel callback. Cancelled restores report exit code 130 and terminal state "cancelled".
+- [ ] **Code/docs:** On startup, if a restore is in progress the GUI auto-navigates to the Recover tab and shows the restore progress bar with cancel button. If a backup is in progress it auto-navigates to the Backup tab.
 - [ ] **Test:** Restore from last backup to a VHDX; attach in Hyper-V/VM; boot (with DHR if different hardware).
 - [ ] **Test:** Volume-only restore (single volume manifest) produces expected layout; --wrap-volume-disk if applicable.
 - [ ] **Test:** Restore from encrypted repo with correct password; wrong password gives clear error.
+- [ ] **Test:** Cancel a running restore; verify progress shows "Restore cancelled." and operation stops.
+- [ ] **Test:** Close and reopen the GUI during a running restore; verify it auto-navigates to Recover and shows progress.
+- [ ] **Test:** Close and reopen the GUI during a running backup; verify it auto-navigates to Backup and shows progress.
 - [ ] **Docs:** Restore --format options and DHR (--dhr, --driver-path) documented.
 
 ### Install / Uninstall
@@ -90,7 +96,7 @@ Tick each item when verified. Use "Code/docs" to confirm implementation and "Tes
 | Area | Key files |
 |------|-----------|
 | Backup | cmd_backup.cpp, catalog generation, service backup path |
-| Restore | cmd_restore.cpp, image_writer_*.cpp, bsafe_dhr.cpp |
+| Restore | cmd_restore.cpp, image_writer_*.cpp, bsafe_dhr.cpp, MainWindow.Recover.cs (progress + cancel) |
 | Install/Uninstall | Product.wxs, ManagerJoinDlg.wxs, UninstallHelper main.cpp |
 | Licensing | License checks in main.cpp, license-activate/status, GUI |
 | Browse/Get | cmd_browse.cpp, cmd_get.cpp, ntfs_reader.cpp, SnapshotBrowserWindow.xaml.cs |

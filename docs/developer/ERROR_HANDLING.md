@@ -52,6 +52,7 @@ If all retries are exhausted, the same error message is thrown so logs and GUI s
 | **Manager set/clear** | exception | Yes: [manager] Connection failed | Yes: _managerStatusText |
 | **Service (sc query / start / stop)** | exception | Yes: [service] | Yes: "Service command failed" or "Cancelled" |
 | **Backup cancel / Pause-Resume** | exception | Yes | Yes: status bar |
+| **Restore cancel** | exception | Yes | Yes: cancel button disables; progress bar shows "Restore cancelled." |
 
 ---
 

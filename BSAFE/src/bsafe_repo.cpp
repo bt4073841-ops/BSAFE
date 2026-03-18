@@ -538,7 +538,7 @@ PackStore::PackStore(fs::path repoRoot, uint64_t packMaxBytes, bool useCompressi
                      const std::array<uint8_t, 32>* encryptionKey)
   : repoRoot_(std::move(repoRoot)), packMaxBytes_(packMaxBytes), useCompression_(useCompression),
     encryptionKey_(encryptionKey),
-    flushIntervalBytes_(IsUncPath(repoRoot_.wstring()) ? (4ull * 1024ull * 1024ull) : (64ull * 1024ull * 1024ull)) {
+    flushIntervalBytes_(IsUncPath(repoRoot_.wstring()) ? (32ull * 1024ull * 1024ull) : (64ull * 1024ull * 1024ull)) {
   open_or_create();
   load_index();
   open_current_pack();
