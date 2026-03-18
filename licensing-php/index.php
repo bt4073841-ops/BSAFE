@@ -99,6 +99,72 @@ bsafe_security_headers();
 
 require_once __DIR__ . '/includes/session_config.php';
 
+function bsafe_render_not_found(): void {
+    if (!headers_sent()) {
+        http_response_code(404);
+        header('Content-Type: text/plain; charset=utf-8');
+        header('X-Robots-Tag: noindex, nofollow');
+    }
+    echo 'Not Found';
+    exit;
+}
+
+function bsafe_portal_auth_state(object $store, string $authSecret): array {
+    $token = '';
+    if ($authSecret !== '' && isset($_SERVER['HTTP_COOKIE'])) {
+        foreach (explode(';', $_SERVER['HTTP_COOKIE']) as $cookiePart) {
+            $cookiePart = trim($cookiePart);
+            if (strpos($cookiePart, 'bsafe_auth=') === 0) {
+                $token = trim(rawurldecode(substr($cookiePart, strlen('bsafe_auth='))));
+                break;
+            }
+        }
+    }
+
+    if ($token === '') {
+        return ['authenticated' => false, 'isAdmin' => false, 'userId' => null];
+    }
+
+    $payload = bsafe_session_jwt_verify_full($authSecret, $token);
+    if ($payload === null || !isset($payload['sub'])) {
+        return ['authenticated' => false, 'isAdmin' => false, 'userId' => null];
+    }
+
+    $userId = (string) $payload['sub'];
+    $user = $store->findUserById($userId);
+    if (!$user || strtolower((string) ($user['account_status'] ?? 'active')) === 'hold') {
+        return ['authenticated' => false, 'isAdmin' => false, 'userId' => $userId];
+    }
+
+    return [
+        'authenticated' => true,
+        'isAdmin' => $store->isAdmin($userId),
+        'userId' => $userId,
+    ];
+}
+
+function bsafe_log_admin_probe(object $store, string $path, array $authState, bool $repeated = false): void {
+    require_once __DIR__ . '/includes/activity.php';
+    $ip = $_SERVER['REMOTE_ADDR'] ?? '?';
+    $reason = $authState['authenticated']
+        ? ($authState['isAdmin'] ? 'admin_alias_mismatch' : 'admin_non_admin_probe')
+        : 'admin_unauthenticated_probe';
+    activity_record($store, 'attack', $ip, $path, [
+        'status' => 404,
+        'reason' => $reason,
+        'userId' => $authState['userId'] ?? '',
+        'repeated' => $repeated,
+    ]);
+    $store->addAuditEvent('attack.admin_route_probe', json_encode([
+        'path' => $path,
+        'ip' => $ip,
+        'userId' => $authState['userId'] ?? '',
+        'authenticated' => !empty($authState['authenticated']),
+        'isAdmin' => !empty($authState['isAdmin']),
+        'repeated' => $repeated,
+    ]), gmdate('Y-m-d\TH:i:s\Z'));
+}
+
 // Diagnostic: ?ping=1 returns immediately (use to confirm PHP runs; remove in production if desired)
 if (!empty($_GET['ping'])) {
     header('Content-Type: text/plain; charset=utf-8');
@@ -258,73 +324,55 @@ if (!$skipGate && !$isStoreSuccess && !$isOopsPage && is_file($configFile) && st
     require_once $appRoot . '/includes/session_handler.php';
     session_handler_install($store, $dataDir);
     require_once $appRoot . '/includes/session_jwt.php';
-    // Block non-admin portal users and unauthenticated access to /admin: flag as attack, block user or IP
-    // Admin is only accessible when an admin is logged in via the portal. No separate admin login form.
-    if (stripos($path, '/admin') === 0) {
-        $authSecret = bsafe_resolve_auth_secret($store);
-        $portalToken = '';
-        if ($authSecret !== '' && isset($_SERVER['HTTP_COOKIE'])) {
-            foreach (explode(';', $_SERVER['HTTP_COOKIE']) as $c) {
-                $c = trim($c);
-                if (strpos($c, 'bsafe_auth=') === 0) {
-                    $portalToken = trim(rawurldecode(substr($c, strlen('bsafe_auth='))));
-                    break;
-                }
-            }
-        }
-        $adminAllowed = false;
-        if ($portalToken !== '') {
-            $payload = bsafe_session_jwt_verify_full($authSecret, $portalToken);
-            if ($payload !== null && isset($payload['sub'])) {
-                $userId = (string) $payload['sub'];
-                if ($store->isAdmin($userId)) {
-                    $adminAllowed = true;
-                } else {
-                    require_once $appRoot . '/includes/activity.php';
-                    activity_record($store, 'attack', $_SERVER['REMOTE_ADDR'] ?? '?', $path, ['status' => 403, 'reason' => 'admin_access_attempt', 'userId' => $userId]);
-                    $store->setUserAccountStatus($userId, 'hold');
-                    $store->addAuditEvent('attack.admin_access_blocked', json_encode(['userId' => $userId, 'path' => $path, 'ip' => $_SERVER['REMOTE_ADDR'] ?? '?']), gmdate('Y-m-d\TH:i:s\Z'));
-                    if (session_status() === PHP_SESSION_NONE) {
-                        session_set_cookie_params(['lifetime' => 0, 'path' => '/', 'domain' => '', 'secure' => !empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off', 'httponly' => true, 'samesite' => 'Lax']);
-                        session_start();
-                    }
-                    session_destroy();
-                    if (session_status() === PHP_SESSION_NONE) session_start();
-                    $_SESSION = [];
-                    header('Set-Cookie: bsafe_auth=; Path=/; HttpOnly; Max-Age=0' . bsafe_auth_cookie_attrs(), true);
-                    header('X-Robots-Tag: noindex, nofollow');
-                    $base = $basePath ?? '';
-                    $homeUrl = $base ? rtrim($base, '/') . '/' : '/';
-                    bsafe_standalone_page('Access denied', 'You are trying to access an area you are not allowed to view. This has been flagged as a security incident. Your account has been blocked. Contact support to restore access.', $homeUrl, 'Return to site', $base, 403);
-                    exit;
-                }
-            }
-        }
-        if (!$adminAllowed) {
-            require_once $appRoot . '/includes/rate_limit.php';
-            require_once $appRoot . '/includes/rate_limit_unblock.php';
-            require_once $appRoot . '/includes/activity.php';
-            require_once $appRoot . '/includes/blocklist.php';
-            $ip = $_SERVER['REMOTE_ADDR'] ?? '?';
-            activity_record($store, 'attack', $ip, $path, ['status' => 403, 'reason' => 'admin_access_attempt', 'unauthenticated' => true]);
-            $store->addAuditEvent('attack.admin_access_blocked', json_encode(['path' => $path, 'ip' => $ip, 'unauthenticated' => true]), gmdate('Y-m-d\TH:i:s\Z'));
-            [$adminWindow, $adminMax] = rate_limit_config($store, 'admin_access_ip');
-            $rateLimitExceeded = !rate_limit('admin_access_ip', $dataDir, $adminWindow, $adminMax);
-            $alreadyWarned = blocklist_warning_is_ip_warned($dataDir, $ip);
-            if ($rateLimitExceeded || $alreadyWarned) {
-                blocklist_add_ip($dataDir, $ip, 'Admin access attempt (unauthorized)', 0);
-                $permanentBlock = ($adminMax === 0);
-                header('X-Robots-Tag: noindex, nofollow');
-                $base = $basePath ?? '';
-                $homeUrl = $base ? rtrim($base, '/') . '/' : '/';
-                $msg = $permanentBlock ? 'Unauthorized access attempt. Your IP has been permanently blocked.' : 'Too many unauthorized access attempts. Your IP has been blocked.';
-                bsafe_standalone_page('Access denied', $msg, $homeUrl, 'Return to site', $base, $permanentBlock ? 403 : 429);
+    require_once $appRoot . '/includes/admin_session.php';
+    $authSecret = bsafe_resolve_auth_secret($store);
+    $authState = bsafe_portal_auth_state($store, $authSecret);
+    $isLegacyAdminPath = (stripos($path, '/admin') === 0);
+    $isBootstrapAdminPath = bsafe_admin_is_bootstrap_path($path);
+    $aliasMatch = bsafe_admin_matches_alias_path($path, $store, $authState['userId'] ?? null);
+    if ($isLegacyAdminPath || $isBootstrapAdminPath || $aliasMatch !== null) {
+        require_once $appRoot . '/includes/rate_limit.php';
+        require_once $appRoot . '/includes/rate_limit_unblock.php';
+        require_once $appRoot . '/includes/blocklist.php';
+        $ip = $_SERVER['REMOTE_ADDR'] ?? '?';
+
+        if (!empty($authState['authenticated']) && !empty($authState['isAdmin'])) {
+            if ($isBootstrapAdminPath) {
+                $launchPath = bsafe_admin_touch_session($store, (string) $authState['userId'], true);
+                $store->addAuditEvent('admin.session_launch', json_encode([
+                    'userId' => (string) $authState['userId'],
+                    'path' => $path,
+                    'ip' => $ip,
+                ]), gmdate('Y-m-d\TH:i:s\Z'));
+                header('Location: ' . ($basePath ?: '') . $launchPath, true, 302);
                 exit;
             }
-            $resetSec = blocklist_warning_reset_seconds($store);
-            blocklist_warning_add_ip($dataDir, $ip, $resetSec);
-            blocklist_render_warning_page($basePath ?? '', 'forbidden admin area', time() + $resetSec);
-            exit;
+            if ($aliasMatch !== null && !empty($aliasMatch['valid'])) {
+                $path = (string) ($aliasMatch['internalPath'] ?? '/admin');
+            } elseif ($isLegacyAdminPath) {
+                bsafe_log_admin_probe($store, $path, $authState);
+                bsafe_render_not_found();
+            } else {
+                bsafe_log_admin_probe($store, $path, $authState);
+                bsafe_render_not_found();
+            }
+        } elseif (!empty($authState['authenticated'])) {
+            bsafe_admin_session_start();
+            $_SESSION['bsafe_admin_non_admin_probe_count'] = (int) ($_SESSION['bsafe_admin_non_admin_probe_count'] ?? 0) + 1;
+            $repeated = (int) $_SESSION['bsafe_admin_non_admin_probe_count'] >= 3;
+            bsafe_log_admin_probe($store, $path, $authState, $repeated);
+            bsafe_render_not_found();
+        } else {
+            [$adminWindow, $adminMax] = rate_limit_config($store, 'admin_access_ip');
+            $rateLimitExceeded = false;
+            if ($adminMax > 0) {
+                $rateLimitExceeded = !rate_limit('admin_access_ip', $dataDir, $adminWindow, $adminMax);
+            }
+            if ($adminMax > 0 && $rateLimitExceeded) {
+                blocklist_add_ip($dataDir, $ip, 'Admin route probing', 0);
+            }
+            bsafe_log_admin_probe($store, $path, $authState, $rateLimitExceeded);
+            bsafe_render_not_found();
         }
     }
     $gateEnabled = $store->getSiteSetting('staging_gate_enabled') === '1';

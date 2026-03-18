@@ -141,7 +141,7 @@ if (!function_exists('bsafe_oops_output')) {
         $logoUrl = $base . 'images/banner-main.png';
         $homeUrl = $base ? $base : '/';
         $loginUrl = $base ? $base . 'login' : '/login';
-        $adminUrl = $base ? $base . 'admin' : '/admin';
+        $adminUrl = $base ? $base . 'badmin' : '/badmin';
         $safeMsg = htmlspecialchars($msg, ENT_QUOTES, 'UTF-8');
         $n = function_exists('bsafe_csp_nonce_attr') ? bsafe_csp_nonce_attr() : '';
         $css = 'body{font-family:system-ui,sans-serif;margin:0;background:#0b0f19;color:#d1d5db;min-height:100vh;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:2rem;box-sizing:border-box}.oops-brand{margin-bottom:1.5rem}.oops-brand img{width:200px;height:auto;display:block}.wrap{min-height:60vh;display:flex;align-items:center;justify-content:center;padding:2rem;font-family:system-ui,sans-serif;background:#0b0f19;color:#d1d5db;margin:0}.card{max-width:420px;text-align:center;background:#111827;border:1px solid #1f2937;border-radius:.75rem;padding:2rem}.oops-title{font-size:1.75rem;color:#7aa2f7;margin:0 0 .5rem}.oops-lead{color:#a9b1d6;margin-bottom:.75rem}.oops-detail{color:#6b7280;font-size:.9rem;margin-bottom:1.5rem}.oops-actions{display:flex;flex-wrap:wrap;gap:.5rem;justify-content:center}.btn{padding:.6rem 1.25rem;background:#2563eb;color:#fff;border:0;border-radius:.4rem;cursor:pointer;font-size:.9rem;text-decoration:none;display:inline-block}.btn-outline{background:transparent;border:1px solid #374151;color:#9ca3af}.btn-outline:hover{color:#fff;border-color:#6b7280}';

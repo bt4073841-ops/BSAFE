@@ -1,8 +1,8 @@
 <?php
 /**
  * BSAFE Licensing Admin (PHP) - CLI and web.
- * Auth: Admin panel access is portal-only. Sign in at the main site with a user that has the admin role; then /admin grants access via JWT. No separate config admin login.
- * Portal Sign in uses api.php: users table + JWT (bsafe_auth). Admin role in DB only affects portal nav; /admin access is config-only.
+ * Auth: Admin panel access is portal-only. Sign in at the main site with a user that has the admin role; then the short-lived admin session grants access via a per-session route alias.
+ * Portal sign in uses api.php: users table + JWT (bsafe_auth). Admin role in DB only affects portal nav; the real admin UI is reached through a session-bound alias.
  * CLI: php admin.php show-plans | list-users | list-licenses | list-activations | list-admins
  *      php admin.php create-user --email x --password y
  *      php admin.php create-admin [--email x] [--password y]
@@ -173,6 +173,7 @@ require_once __DIR__ . '/includes/session_handler.php';
 session_handler_install($store, $dataDir);
 require_once __DIR__ . '/auth.php';
 require_once __DIR__ . '/includes/session_jwt.php';
+require_once __DIR__ . '/includes/admin_session.php';
 require_once __DIR__ . '/includes/admin_resolve.php';
 require_once __DIR__ . '/includes/validation.php';
 
@@ -185,10 +186,6 @@ $plans = [
     ['id' => 'reseller', 'name' => 'Reseller'],
     ['id' => 'not_for_profit', 'name' => 'Nonprofit'],
 ];
-
-if (!defined('BSAFE_ADMIN_SESSION_KEY')) {
-    define('BSAFE_ADMIN_SESSION_KEY', 'bsafe_admin_ok');
-}
 
 function iso_utc(): string {
     return gmdate('Y-m-d\TH:i:s\Z');
@@ -219,8 +216,7 @@ function require_admin_auth_web(object $store): void {
         ]);
         session_start();
     }
-    $sessionOk = isset($_SESSION[BSAFE_ADMIN_SESSION_KEY]) && $_SESSION[BSAFE_ADMIN_SESSION_KEY] === true;
-    if ($sessionOk) {
+    if (bsafe_admin_has_active_session($store)) {
         return;
     }
     header('Content-Type: text/html; charset=utf-8');
@@ -229,7 +225,7 @@ function require_admin_auth_web(object $store): void {
     if ($base === '' || $base === '.') {
         $base = '';
     }
-    $loginUrl = $base ? $base . '/login?redirect=' . rawurlencode($base ? $base . '/admin' : '/admin') : '/login?redirect=' . rawurlencode('/admin');
+    $loginUrl = $base ? $base . '/login?redirect=' . rawurlencode($base . BSAFE_ADMIN_BOOTSTRAP_PATH) : '/login?redirect=' . rawurlencode(BSAFE_ADMIN_BOOTSTRAP_PATH);
     $n = function_exists('bsafe_csp_nonce_attr') ? bsafe_csp_nonce_attr() : '';
     echo '<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Admin access - BSAFE</title>';
     echo '<style' . $n . '>body{font-family:system-ui,sans-serif;margin:0;padding:2rem;background:#1a1b26;color:#c0caf5;min-height:100vh;display:flex;align-items:center;justify-content:center;}';
@@ -266,20 +262,20 @@ if (isset($_GET['action']) && $_GET['action'] === 'admin-logout') {
             'samesite' => $p['samesite'] ?? 'Lax',
         ]);
     }
-    session_destroy();
+    bsafe_admin_clear_session();
     $base = rtrim(dirname($_SERVER['SCRIPT_NAME'] ?? ''), '/');
     if ($base === '' || $base === '.') $base = '';
-    header('Location: ' . ($base ? $base . '/admin' : '/admin'));
+    header('Location: ' . ($base ? $base . '/account' : '/account'));
     exit;
 }
 
-// If no admin session yet but portal JWT cookie is present and user is admin, grant admin session (no second login).
+// If no admin session yet but portal JWT cookie is present and user is admin, grant the short-lived admin session.
 if (session_status() === PHP_SESSION_NONE) {
     session_set_cookie_params(['lifetime' => 0, 'path' => '/', 'domain' => '', 'secure' => !empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off', 'httponly' => true, 'samesite' => 'Lax']);
     session_start();
 }
 $authSecret = bsafe_resolve_auth_secret($store);
-if ($authSecret !== '' && (!isset($_SESSION[BSAFE_ADMIN_SESSION_KEY]) || $_SESSION[BSAFE_ADMIN_SESSION_KEY] !== true)) {
+if ($authSecret !== '' && !bsafe_admin_has_active_session($store)) {
     $portalToken = $_COOKIE['bsafe_auth'] ?? '';
     if ($portalToken !== '') {
         $portalToken = rawurldecode($portalToken);
@@ -287,7 +283,7 @@ if ($authSecret !== '' && (!isset($_SESSION[BSAFE_ADMIN_SESSION_KEY]) || $_SESSI
         if ($payload !== null && isset($payload['sub'])) {
             $userId = (string) $payload['sub'];
             if ($store->isAdmin($userId)) {
-                $_SESSION[BSAFE_ADMIN_SESSION_KEY] = true;
+                bsafe_admin_touch_session($store, $userId);
             }
         }
     }
@@ -319,7 +315,8 @@ $webBasePath = rtrim(dirname($_SERVER['SCRIPT_NAME'] ?? ''), '/');
 if ($webBasePath === '' || $webBasePath === '.') {
     $webBasePath = '';
 }
-$adminBaseUrl = ($GLOBALS['basePath'] ?? $webBasePath) ? (($GLOBALS['basePath'] ?? $webBasePath) . '/admin') : '/admin';
+$adminRoutePath = bsafe_admin_current_route_path($store);
+$adminBaseUrl = (($GLOBALS['basePath'] ?? $webBasePath) ?: '') . ($adminRoutePath ?: BSAFE_ADMIN_BOOTSTRAP_PATH);
 $validAdminSections = ['licenses', 'users', 'site', 'email', 'logs', 'resellers', 'intrusion', 'products', 'analytics'];
 $sectionAliases = ['licences' => 'licenses', 'licencing' => 'licenses', 'admins' => 'users'];
 $path = $GLOBALS['path'] ?? '/';
@@ -484,5 +481,5 @@ try {
     require __DIR__ . '/includes/layout.php';
 } catch (Throwable $e) {
     error_log('BSAFE Admin layout error: ' . $e->getMessage() . ' in ' . $e->getFile() . ':' . $e->getLine());
-    echo '<!DOCTYPE html><html><head><meta charset="utf-8"><title>Admin Error</title></head><body style="font-family:system-ui;padding:2rem;background:#1a1b26;color:#c0caf5;"><h1>Error</h1><p>' . htmlspecialchars($e->getMessage()) . '</p><p><a href="' . htmlspecialchars($adminBaseUrl ?? '/admin') . '">Back to Admin</a></p></body></html>';
+    echo '<!DOCTYPE html><html><head><meta charset="utf-8"><title>Admin Error</title></head><body style="font-family:system-ui;padding:2rem;background:#1a1b26;color:#c0caf5;"><h1>Error</h1><p>' . htmlspecialchars($e->getMessage()) . '</p><p><a href="' . htmlspecialchars($adminBaseUrl ?? BSAFE_ADMIN_BOOTSTRAP_PATH) . '">Back to Admin</a></p></body></html>';
 }

@@ -6,7 +6,7 @@
 $base = $basePath ?? '';
 $homeUrl = $base ? $base . '/' : '/';
 $loginUrl = $base ? $base . '/login' : '/login';
-$adminUrl = $base ? $base . '/admin' : '/admin';
+$adminUrl = $base ? $base . '/badmin' : '/badmin';
 ?>
 <div class="wrap oops-wrap">
   <div class="card oops-card">

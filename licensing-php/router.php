@@ -13,6 +13,7 @@ $page = validation_page($rawPage) ?? $rawPage;
 
 require_once __DIR__ . '/includes/session_config.php';
 require_once __DIR__ . '/includes/session_handler.php';
+require_once __DIR__ . '/includes/admin_session.php';
 $store = $GLOBALS['bsafe_store'] ?? null;
 $dataDir = $GLOBALS['bsafe_data_dir'] ?? '';
 if ($dataDir === '') {
@@ -42,7 +43,7 @@ if ($page === 'oops') {
     if (session_status() === PHP_SESSION_NONE) {
         session_start();
     }
-    unset($_SESSION['bsafe_admin_ok']);
+    bsafe_admin_clear_session();
     unset($_SESSION['staging_ok']);
     $pageTitle = 'BSAFE Oops';
     $activeNav = '';
@@ -55,7 +56,7 @@ if ($page === 'oops') {
     return;
 }
 if ($page === 'analytics') {
-    $redirectUrl = ($basePath !== '' ? $basePath : '') . '/admin/analytics';
+    $redirectUrl = ($basePath !== '' ? $basePath : '') . (bsafe_admin_current_route_path($store) ?: BSAFE_ADMIN_BOOTSTRAP_PATH) . '/analytics';
     header('Location: ' . $redirectUrl, true, 302);
     exit;
 }

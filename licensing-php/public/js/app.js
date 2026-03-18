@@ -160,8 +160,13 @@
     const accountEl = document.getElementById('nav-account');
     if (accountEl) accountEl.style.display = 'none';
     const adminEl = document.getElementById('nav-admin');
-    function setAdminNav(show) {
-      if (adminEl) { adminEl.style.display = show ? '' : 'none'; adminEl.style.visibility = show ? 'visible' : 'hidden'; adminEl.style.pointerEvents = show ? 'auto' : 'none'; }
+    function setAdminNav(show, href) {
+      if (adminEl) {
+        adminEl.style.display = show ? '' : 'none';
+        adminEl.style.visibility = show ? 'visible' : 'hidden';
+        adminEl.style.pointerEvents = show ? 'auto' : 'none';
+        if (show && href) adminEl.href = href;
+      }
     }
     if (adminEl) {
       setAdminNav(false);
@@ -177,7 +182,7 @@
           if (signIn) signIn.style.display = 'none';
           if (accountEl) accountEl.style.display = '';
         }
-        setAdminNav(d && d.isAdmin === true);
+        setAdminNav(d && d.isAdmin === true, d && d.adminLaunchPath ? ((window.BSAFE_BASE_PATH || '') + d.adminLaunchPath) : ((window.BSAFE_BASE_PATH || '') + '/badmin'));
         var logoutEl = document.getElementById('nav-logout');
         if (logoutEl) logoutEl.style.display = hasSession ? '' : 'none';
       })

@@ -249,8 +249,10 @@ if ($useJsonStorage) {
 }
 $GLOBALS['bsafe_store'] = $store;
 require_once __DIR__ . '/includes/session_handler.php';
+require_once __DIR__ . '/includes/session_config.php';
 session_handler_install($store, $dataDir);
 require_once __DIR__ . '/includes/activity.php';
+require_once __DIR__ . '/includes/admin_session.php';
 
 $privateKeyPem = '';
 if (extension_loaded('openssl')) {
@@ -981,6 +983,7 @@ if ($method === 'POST' && $path === '/api/auth/mfa/toggle') {
 
 if ($method === 'POST' && $path === '/api/auth/logout') {
     api_require_csrf();
+    bsafe_admin_clear_session();
     header('Set-Cookie: bsafe_auth=; Path=/; HttpOnly; Max-Age=0' . bsafe_auth_cookie_attrs());
     echo json_encode(['status' => 'ok']);
     exit;
@@ -1079,7 +1082,7 @@ if ($method === 'POST' && $path === '/api/auth/reset-password/verify') {
     exit;
 }
 
-// GET /api/account/me: current user id, email, admin role (for nav; admin panel access is separate via admin.php)
+// GET /api/account/me: current user id, email, admin role, and current admin launch path.
 if ($method === 'GET' && $path === '/api/account/me') {
     $token = null;
     $h = $_SERVER['HTTP_AUTHORIZATION'] ?? '';
@@ -1110,6 +1113,12 @@ if ($method === 'GET' && $path === '/api/account/me') {
         exit;
     }
     $isAdmin = $store->isAdmin($userId);
+    $adminLaunchPath = null;
+    if ($isAdmin) {
+        $adminLaunchPath = bsafe_admin_current_route_path($store, $userId);
+    } else {
+        bsafe_admin_clear_session();
+    }
     $unreadAlerts = $store->countUnreadAlerts($userId, $isAdmin);
     $profile = $store->getAccountOverview($userId);
     $profileData = is_array($profile) && isset($profile['profile']) ? $profile['profile'] : [];
@@ -1118,10 +1127,30 @@ if ($method === 'GET' && $path === '/api/account/me') {
         'email' => (string) ($payload['email'] ?? ''),
         'admin' => $isAdmin,
         'isAdmin' => $isAdmin,
+        'adminLaunchPath' => $adminLaunchPath,
         'timezone' => (string) ($profileData['timezone'] ?? 'UTC'),
         'dateLocale' => (string) ($profileData['date_locale'] ?? ''),
         'unreadAlerts' => $unreadAlerts,
     ]);
+    exit;
+}
+
+if ($method === 'POST' && $path === '/api/admin/launch') {
+    api_require_csrf();
+    $userId = $authSecret ? api_get_user_id($authSecret) : null;
+    if (!$userId || !$store->isAdmin($userId)) {
+        http_response_code(404);
+        echo json_encode(['error' => 'Not found.']);
+        exit;
+    }
+    $launchPath = bsafe_admin_touch_session($store, $userId);
+    $store->addAuditEvent('admin.session_launch', json_encode([
+        'userId' => $userId,
+        'ip' => $_SERVER['REMOTE_ADDR'] ?? '?',
+        'path' => $path,
+        'source' => 'api',
+    ]), gmdate('Y-m-d\TH:i:s\Z'));
+    echo json_encode(['status' => 'ok', 'launchPath' => $launchPath]);
     exit;
 }
 
@@ -2927,7 +2956,16 @@ if ($method === 'POST' && $path === '/api/updates/report') {
     exit;
 }
 
-// Admin price calculator (require JWT + admin role)
+if (preg_match('#^/api/admin/#', $path) && $path !== '/api/admin/launch') {
+    $adminUserId = $authSecret ? api_get_user_id($authSecret) : null;
+    if (!$adminUserId || !$store->isAdmin($adminUserId) || !bsafe_admin_has_active_session($store, $adminUserId)) {
+        http_response_code(404);
+        echo json_encode(['error' => 'Not found.']);
+        exit;
+    }
+}
+
+// Admin price calculator (require JWT + active admin session)
 if ($method === 'GET' && preg_match('#^/api/admin/price-calculator$#', $path)) {
     $userId = $authSecret ? api_get_user_id($authSecret) : null;
     if (!$userId || !$store->isAdmin($userId)) {

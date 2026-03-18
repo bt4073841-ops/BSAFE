@@ -103,5 +103,175 @@
         "key": "site_name",
         "value": "BSAFE Software",
         "updated_at": "2026-03-03T05:24:45Z"
+    },
+    {
+        "key": "auth_secret",
+        "value": "dVSrxHuG4zYI5ePm83oalW/DPDzH5zM99MGKAdV0g7o=",
+        "updated_at": "2026-03-18T20:47:14Z"
+    },
+    {
+        "key": "block_warning_reset_hours",
+        "value": "24",
+        "updated_at": "2026-03-18T20:48:31Z"
+    },
+    {
+        "key": "rate_limit_login_ip_max",
+        "value": "3",
+        "updated_at": "2026-03-18T20:48:31Z"
+    },
+    {
+        "key": "rate_limit_login_ip_window",
+        "value": "900",
+        "updated_at": "2026-03-18T20:48:31Z"
+    },
+    {
+        "key": "rate_limit_login_email_max",
+        "value": "3",
+        "updated_at": "2026-03-18T20:48:31Z"
+    },
+    {
+        "key": "rate_limit_login_email_window",
+        "value": "86400",
+        "updated_at": "2026-03-18T20:48:31Z"
+    },
+    {
+        "key": "rate_limit_admin_access_ip_max",
+        "value": "1",
+        "updated_at": "2026-03-18T20:48:31Z"
+    },
+    {
+        "key": "rate_limit_admin_access_ip_window",
+        "value": "999999999",
+        "updated_at": "2026-03-18T20:48:31Z"
+    },
+    {
+        "key": "rate_limit_unsafe_url_max",
+        "value": "5",
+        "updated_at": "2026-03-18T20:48:31Z"
+    },
+    {
+        "key": "rate_limit_unsafe_url_window",
+        "value": "3600",
+        "updated_at": "2026-03-18T20:48:31Z"
+    },
+    {
+        "key": "rate_limit_pw_reset_ip_max",
+        "value": "5",
+        "updated_at": "2026-03-18T20:48:31Z"
+    },
+    {
+        "key": "rate_limit_pw_reset_ip_window",
+        "value": "900",
+        "updated_at": "2026-03-18T20:48:31Z"
+    },
+    {
+        "key": "rate_limit_pw_reset_email_max",
+        "value": "3",
+        "updated_at": "2026-03-18T20:48:31Z"
+    },
+    {
+        "key": "rate_limit_pw_reset_email_window",
+        "value": "86400",
+        "updated_at": "2026-03-18T20:48:31Z"
+    },
+    {
+        "key": "rate_limit_signup_ip_max",
+        "value": "5",
+        "updated_at": "2026-03-18T20:48:31Z"
+    },
+    {
+        "key": "rate_limit_signup_ip_window",
+        "value": "60",
+        "updated_at": "2026-03-18T20:48:31Z"
+    },
+    {
+        "key": "rate_limit_signup_email_max",
+        "value": "1",
+        "updated_at": "2026-03-18T20:48:31Z"
+    },
+    {
+        "key": "rate_limit_signup_email_window",
+        "value": "60",
+        "updated_at": "2026-03-18T20:48:31Z"
+    },
+    {
+        "key": "rate_limit_support_ip_max",
+        "value": "10",
+        "updated_at": "2026-03-18T20:48:31Z"
+    },
+    {
+        "key": "rate_limit_support_ip_window",
+        "value": "60",
+        "updated_at": "2026-03-18T20:48:31Z"
+    },
+    {
+        "key": "rate_limit_support_user_max",
+        "value": "5",
+        "updated_at": "2026-03-18T20:48:31Z"
+    },
+    {
+        "key": "rate_limit_support_user_window",
+        "value": "3600",
+        "updated_at": "2026-03-18T20:48:31Z"
+    },
+    {
+        "key": "rate_limit_checkout_max",
+        "value": "10",
+        "updated_at": "2026-03-18T20:48:31Z"
+    },
+    {
+        "key": "rate_limit_checkout_window",
+        "value": "60",
+        "updated_at": "2026-03-18T20:48:31Z"
+    },
+    {
+        "key": "rate_limit_emergency_token_max",
+        "value": "10",
+        "updated_at": "2026-03-18T20:48:31Z"
+    },
+    {
+        "key": "rate_limit_emergency_token_window",
+        "value": "60",
+        "updated_at": "2026-03-18T20:48:31Z"
+    },
+    {
+        "key": "rate_limit_emergency_token_upload_max",
+        "value": "20",
+        "updated_at": "2026-03-18T20:48:31Z"
+    },
+    {
+        "key": "rate_limit_emergency_token_upload_window",
+        "value": "60",
+        "updated_at": "2026-03-18T20:48:31Z"
+    },
+    {
+        "key": "rate_limit_reseller_apply_max",
+        "value": "5",
+        "updated_at": "2026-03-18T20:48:31Z"
+    },
+    {
+        "key": "rate_limit_reseller_apply_window",
+        "value": "3600",
+        "updated_at": "2026-03-18T20:48:31Z"
+    },
+    {
+        "key": "rate_limit_nonprofit_apply_max",
+        "value": "5",
+        "updated_at": "2026-03-18T20:48:31Z"
+    },
+    {
+        "key": "rate_limit_nonprofit_apply_window",
+        "value": "3600",
+        "updated_at": "2026-03-18T20:48:31Z"
+    },
+    {
+        "key": "rate_limit_account_pw_change_max",
+        "value": "5",
+        "updated_at": "2026-03-18T20:48:31Z"
+    },
+    {
+        "key": "rate_limit_account_pw_change_window",
+        "value": "60",
+        "updated_at": "2026-03-18T20:48:31Z"
     }
 ]

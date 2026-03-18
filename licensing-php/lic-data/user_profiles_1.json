@@ -5,6 +5,8 @@
         "company_name": "BSAFE",
         "mfa_email_enabled": 0,
         "created_at": "2026-03-03T05:21:24Z",
-        "updated_at": "2026-03-03T05:21:24Z"
+        "updated_at": "2026-03-18T20:47:33Z",
+        "timezone": "Australia/Darwin",
+        "date_locale": ""
     }
 ]

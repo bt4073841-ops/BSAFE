@@ -22,9 +22,18 @@
         ],
         "update_events": [],
         "payments": [],
-        "activity_log": [],
-        "activity_summary": [],
-        "audit_log": [],
-        "alerts": []
+        "activity_log": [
+            "activity_log_1.json"
+        ],
+        "activity_summary": [
+            "activity_summary_1.json"
+        ],
+        "audit_log": [
+            "audit_log_1.json"
+        ],
+        "alerts": [
+            "alerts_1.json"
+        ],
+        "renewal_reminders": []
     }
 }

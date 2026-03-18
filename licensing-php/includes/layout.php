@@ -1,7 +1,7 @@
 <?php
 /**
  * Shared layout for portal pages.
- * Admin tab: shown if (1) admin panel session (config login at /admin) or (2) portal user has admin role (from /api/account/me).
+ * Admin tab: shown if the signed-in user has the admin role.
  * Expects: $pageTitle, $activeNav, $bodyHtml, $basePath, $extraHead = '', $scriptHtml = ''
  */
 if (!isset($basePath)) $basePath = '';
@@ -101,7 +101,7 @@ $link = function ($href, $label, $key) use ($basePath, $nav) {
     <a href="<?= $basePath ?>/login" id="nav-signin">Sign in</a>
     <a href="<?= $basePath ?>/support" id="nav-support"<?= $nav === 'support' ? ' class="nav-active"' : '' ?> style="display:none">Support</a>
     <a href="<?= $basePath ?>/account" id="nav-account"<?= $nav === 'account' ? ' class="nav-active"' : '' ?> style="display:none">Account</a>
-    <a href="<?= $basePath ?>/admin" id="nav-admin"<?= $nav === 'admin' ? ' class="nav-active"' : '' ?> style="display:none;min-width:4.2em;">Admin</a>
+    <a href="<?= $basePath ?>/badmin" id="nav-admin"<?= $nav === 'admin' ? ' class="nav-active"' : '' ?> style="display:none;min-width:4.2em;">Admin</a>
     <span id="nav-user-email" class="nav-user" style="display:none" aria-label="Signed in as"></span>
     <a href="<?= $basePath ?>/alerts" id="nav-alerts" title="Alerts"<?= $nav === 'alerts' ? ' class="nav-active"' : '' ?> style="display:none;position:relative"><span class="nav-alerts-icon" aria-hidden="true">&#x1F514;</span><span id="nav-alerts-badge" class="nav-alerts-badge hidden">0</span></a>
     <a href="#" id="nav-logout" style="display:none">Sign out</a>
@@ -206,6 +206,7 @@ window.BSAFE_BASE_PATH = <?= json_encode($basePath) ?>;
         var isAdmin = d && d.isAdmin === true;
         if (isAdmin && adminEl) {
           window.BSAFE_ADMIN = true;
+          adminEl.href = (base || '') + (d.adminLaunchPath || '/badmin');
           adminEl.style.display = '';
           adminEl.style.visibility = 'visible';
           adminEl.style.pointerEvents = 'auto';
@@ -220,6 +221,26 @@ window.BSAFE_BASE_PATH = <?= json_encode($basePath) ?>;
     updateAlertsBadge(0);
   }
   var logoutEl = document.getElementById('nav-logout');
+  if (adminEl) {
+    adminEl.addEventListener('click', function(e) {
+      e.preventDefault();
+      var csrfEl = document.querySelector('meta[name="csrf-token"]');
+      var headers = {};
+      if (csrfEl && csrfEl.content) headers['X-CSRF-Token'] = csrfEl.content;
+      fetch(base + '/api/admin/launch', { method: 'POST', credentials: 'same-origin', headers: headers })
+        .then(function(r) { return r.json().then(function(d) { return { r: r, d: d }; }); })
+        .then(function(x) {
+          if (x.r.ok && x.d && x.d.launchPath) {
+            window.location.href = base + x.d.launchPath;
+            return;
+          }
+          window.location.href = base + '/badmin';
+        })
+        .catch(function() {
+          window.location.href = base + '/badmin';
+        });
+    });
+  }
   if (logoutEl) {
     logoutEl.addEventListener('click', function(e) {
       e.preventDefault();

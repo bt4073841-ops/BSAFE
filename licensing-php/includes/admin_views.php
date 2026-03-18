@@ -19,7 +19,7 @@ if (isset($_GET['msg']) && $_GET['msg'] !== '') {
     $message = substr(trim((string) $_GET['msg']), 0, 500);
 }
 if (!isset($adminBaseUrl)) {
-    $adminBaseUrl = '/admin';
+    $adminBaseUrl = defined('BSAFE_ADMIN_BOOTSTRAP_PATH') ? BSAFE_ADMIN_BOOTSTRAP_PATH : '/badmin';
 }
 if (!isset($adminSection)) {
     $adminSection = 'products';
