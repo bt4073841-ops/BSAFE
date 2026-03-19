@@ -59,7 +59,14 @@ public partial class MainWindow
     private StackPanel? _recoverStep3;
     private StackPanel? _recoverStep3a;
     private TextBlock? _recoverBreadcrumb;
+    private Button? _recoverSnapshotPrimaryBtn;
+    private Button? _recoverSnapshotSecondaryBtn;
     private int _recoverCurrentStep = 1;
+
+    private const string RecoverActionBrowse = "browse";
+    private const string RecoverActionImage = "image";
+    private const string RecoverActionBareMetal = "bare_metal";
+    private string _recoverChosenAction = "";
 
     // Step 1
     private ListView? _recoverRepoList;
@@ -138,16 +145,16 @@ public partial class MainWindow
         };
         root.Children.Add(breadcrumbBar);
 
+        _recoverStep3 = BuildRecoverStep3();
         _recoverStep1 = BuildRecoverStep1();
         _recoverStep2 = BuildRecoverStep2();
-        _recoverStep3 = new StackPanel { Visibility = Visibility.Collapsed };
         _recoverStep3a = BuildRecoverStep3a();
         _recoverStep3b = BuildRecoverStep3b();
         _recoverStep6 = BuildRecoverStep6();
 
+        root.Children.Add(_recoverStep3);
         root.Children.Add(_recoverStep1);
         root.Children.Add(_recoverStep2);
-        root.Children.Add(_recoverStep3);
         root.Children.Add(_recoverStep3a);
         root.Children.Add(_recoverStep3b);
         root.Children.Add(_recoverStep6);
@@ -183,21 +190,21 @@ public partial class MainWindow
     private void ShowRecoverStep(int step)
     {
         _recoverCurrentStep = step;
-        if (_recoverStep1 != null) _recoverStep1.Visibility = step == 1 ? Visibility.Visible : Visibility.Collapsed;
-        if (_recoverStep2 != null) _recoverStep2.Visibility = step == 2 ? Visibility.Visible : Visibility.Collapsed;
-        if (_recoverStep3 != null) _recoverStep3.Visibility = step == 3 ? Visibility.Visible : Visibility.Collapsed;
+        if (_recoverStep3 != null) _recoverStep3.Visibility = step == 1 ? Visibility.Visible : Visibility.Collapsed;
+        if (_recoverStep1 != null) _recoverStep1.Visibility = step == 2 ? Visibility.Visible : Visibility.Collapsed;
+        if (_recoverStep2 != null) _recoverStep2.Visibility = step == 3 ? Visibility.Visible : Visibility.Collapsed;
         if (_recoverStep3a != null) _recoverStep3a.Visibility = step == 4 ? Visibility.Visible : Visibility.Collapsed;
         if (_recoverStep3b != null) _recoverStep3b.Visibility = step == 5 ? Visibility.Visible : Visibility.Collapsed;
         if (_recoverStep6 != null) _recoverStep6.Visibility = step == 6 ? Visibility.Visible : Visibility.Collapsed;
 
-        if (step == 1)
+        if (step == 2)
             RefreshRecoverRepoList();
 
-        if (step == 2 && _recoverStep2Desc != null)
-            _recoverStep2Desc.Text = $"Repository: {_recoverSelectedRepo}";
-
         if (step == 3)
-            RebuildRecoverStep3();
+        {
+            UpdateRecoverStep2Description();
+            UpdateRecoverSnapshotActionButtons();
+        }
 
         if (step == 4 && _recoverStep3aDesc != null && _recoverSelectedSnapshot != null)
             _recoverStep3aDesc.Text = FormatSnapshotDescLine(_recoverSelectedSnapshot);
@@ -256,29 +263,80 @@ public partial class MainWindow
             Foreground = new SolidColorBrush(sepColor)
         });
 
-        AddPart("Repository", step >= 1, step == 1, 1);
+        AddPart("Action", step >= 1, step == 1, 1);
         Sep();
-        AddPart("Snapshot", step >= 2, step == 2, 2);
+        AddPart("Repository", step >= 2, step == 2, 2);
         Sep();
+        AddPart("Snapshot", step >= 3, step == 3, 3);
         if (step == 6)
         {
+            Sep();
             AddPart("Select Volume", true, true, 6);
         }
-        else
+        else if (step >= 4)
         {
-            AddPart("Action", step >= 3, step == 3, 3);
-            if (step >= 4)
-            {
-                Sep();
-                if (step == 5)
-                    AddPart("Bare Metal", true, true, 5);
-                else
-                    AddPart("Image Restore", true, step == 4, 4);
-            }
+            Sep();
+            if (step == 5)
+                AddPart("Bare Metal", true, true, 5);
+            else
+                AddPart("Image Restore", true, step == 4, 4);
         }
     }
 
-    // ── Step 1: Repository Selection ──────────────────────────────────
+    // ── Step 1: Action Selection ──────────────────────────────────────
+
+    private StackPanel BuildRecoverStep3()
+    {
+        var sp = new StackPanel();
+
+        sp.Children.Add(new TextBlock
+        {
+            Text = "Choose Recovery Action",
+            FontSize = 16,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = new SolidColorBrush(System.Windows.Media.Color.FromArgb(255, 240, 244, 248)),
+            Margin = new Thickness(2, 0, 0, 4)
+        });
+        sp.Children.Add(new TextBlock
+        {
+            Text = "Start by choosing what you want to do. Then select the repository and snapshot to open or restore.",
+            FontSize = 12,
+            Foreground = new SolidColorBrush(System.Windows.Media.Color.FromArgb(170, 140, 150, 180)),
+            Margin = new Thickness(2, 0, 0, 16),
+            TextWrapping = TextWrapping.Wrap
+        });
+
+        var cardRow = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 16) };
+        cardRow.Children.Add(CreateRecoverActionCard(
+            "\uE8B7", "Browse Files",
+            "Open a snapshot in the Repo Browser so you can explore folders and extract files.",
+            true, () =>
+            {
+                _recoverChosenAction = RecoverActionBrowse;
+                ShowRecoverStep(2);
+            }));
+        cardRow.Children.Add(CreateRecoverActionCard(
+            "\uEDA2", "Restore to Image",
+            "Recover a snapshot into a virtual disk image such as VHDX, VHD, IMG, or WIM.",
+            true, () =>
+            {
+                _recoverChosenAction = RecoverActionImage;
+                ShowRecoverStep(2);
+            }));
+        cardRow.Children.Add(CreateRecoverActionCard(
+            "\uE977", "Bare Metal Recovery",
+            "Restore a snapshot directly to a physical disk after you choose a target drive.",
+            true, () =>
+            {
+                _recoverChosenAction = RecoverActionBareMetal;
+                ShowRecoverStep(2);
+            }));
+        sp.Children.Add(cardRow);
+
+        return sp;
+    }
+
+    // ── Step 2: Repository Selection ──────────────────────────────────
 
     private StackPanel BuildRecoverStep1()
     {
@@ -355,8 +413,11 @@ public partial class MainWindow
         };
         sp.Children.Add(_recoverEncryptPanel);
 
+        var btnRow = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 16, 0, 0) };
+        var backBtn = BtnSub("\u2039 Back", (_, _) => ShowRecoverStep(1));
+        btnRow.Children.Add(backBtn);
         var nextBtn = CreateBlueAccentButton("Next \u203A");
-        nextBtn.Margin = new Thickness(0, 16, 0, 0);
+        nextBtn.Margin = new Thickness(8, 0, 0, 0);
         nextBtn.Click += async (_, _) =>
         {
             var customPath = _recoverCustomRepoBox.Text?.Trim();
@@ -382,14 +443,15 @@ public partial class MainWindow
             }
             await ListSnapshotsForRecoverAsync();
             if (_recoverSnapshots.Count > 0)
-                ShowRecoverStep(2);
+                ShowRecoverStep(3);
         };
-        sp.Children.Add(nextBtn);
+        btnRow.Children.Add(nextBtn);
+        sp.Children.Add(btnRow);
 
         return sp;
     }
 
-    // ── Step 2: Snapshot Selection ────────────────────────────────────
+    // ── Step 3: Snapshot Selection ────────────────────────────────────
 
     private StackPanel BuildRecoverStep2()
     {
@@ -405,7 +467,7 @@ public partial class MainWindow
         });
         _recoverStep2Desc = new TextBlock
         {
-            Text = "Repository: ...",
+            Text = "",
             FontSize = 12,
             TextWrapping = TextWrapping.Wrap,
             Foreground = new SolidColorBrush(System.Windows.Media.Color.FromArgb(170, 140, 150, 180)),
@@ -444,101 +506,24 @@ public partial class MainWindow
         {
             if (_recoverSnapshotList.SelectedItem is SnapshotDisplayItem item)
                 _recoverSelectedSnapshot = item.Entry;
+            UpdateRecoverSnapshotActionButtons();
         };
         sp.Children.Add(GlassCard(_recoverSnapshotList, 10, 0));
 
         var btnRow = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 12, 0, 0) };
-        var backBtn = BtnSub("\u2039 Back", (_, _) => ShowRecoverStep(1));
+        var backBtn = BtnSub("\u2039 Back", (_, _) => ShowRecoverStep(2));
         btnRow.Children.Add(backBtn);
-        var nextBtn = CreateBlueAccentButton("Next \u203A");
-        nextBtn.Margin = new Thickness(8, 0, 0, 0);
-        nextBtn.Click += (_, _) =>
-        {
-            if (_recoverSelectedSnapshot == null)
-            {
-                ShowFeedbackOnDispatcher("Select a snapshot to continue.", true);
-                return;
-            }
-            ShowRecoverStep(3);
-        };
-        btnRow.Children.Add(nextBtn);
+        _recoverSnapshotSecondaryBtn = BtnSub("Select Volume Instead", (_, _) => ContinueRecoverWithSelectedVolume());
+        _recoverSnapshotSecondaryBtn.Margin = new Thickness(8, 0, 0, 0);
+        _recoverSnapshotSecondaryBtn.Visibility = Visibility.Collapsed;
+        btnRow.Children.Add(_recoverSnapshotSecondaryBtn);
+        _recoverSnapshotPrimaryBtn = CreateBlueAccentButton("Start");
+        _recoverSnapshotPrimaryBtn.Margin = new Thickness(8, 0, 0, 0);
+        _recoverSnapshotPrimaryBtn.Click += (_, _) => ContinueRecoverWithSelectedSnapshot();
+        btnRow.Children.Add(_recoverSnapshotPrimaryBtn);
         sp.Children.Add(btnRow);
 
         return sp;
-    }
-
-    // ── Step 3: Action Selection (rebuilt dynamically for disk vs volume) ──
-
-    private void RebuildRecoverStep3()
-    {
-        if (_recoverStep3 == null) return;
-        _recoverStep3.Children.Clear();
-
-        bool isDisk = _recoverSelectedSnapshot?.IsDisk == true;
-        string subtitle = isDisk ? "This is a disk snapshot. Choose how to recover." : "What would you like to do with this snapshot?";
-
-        _recoverStep3.Children.Add(new TextBlock
-        {
-            Text = "Choose Recovery Action",
-            FontSize = 16,
-            FontWeight = FontWeights.SemiBold,
-            Foreground = new SolidColorBrush(System.Windows.Media.Color.FromArgb(255, 240, 244, 248)),
-            Margin = new Thickness(2, 0, 0, 4)
-        });
-        _recoverStep3.Children.Add(new TextBlock
-        {
-            Text = subtitle,
-            FontSize = 12,
-            Foreground = new SolidColorBrush(System.Windows.Media.Color.FromArgb(170, 140, 150, 180)),
-            Margin = new Thickness(2, 0, 0, 16)
-        });
-
-        var cardRow = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 16) };
-
-        if (isDisk)
-        {
-            cardRow.Children.Add(CreateRecoverActionCard(
-                "\uEDA2", "Entire Disk to Image",
-                "Restore the full disk snapshot to a virtual disk image (VHDX, VHD, IMG).",
-                true, () => ShowRecoverStep(4)));
-
-            cardRow.Children.Add(CreateRecoverActionCard(
-                "\uE977", "Bare Metal (Entire Disk)",
-                "Restore the full disk snapshot directly to a physical disk.",
-                true, () => ShowRecoverStep(5)));
-
-            cardRow.Children.Add(CreateRecoverActionCard(
-                "\uE74C", "Restore Individual Volume",
-                "Pick a single volume from within this disk snapshot to restore separately.",
-                true, () =>
-                {
-                    _recoverOriginalDiskSnapshot = _recoverSelectedSnapshot;
-                    ShowRecoverStep(6);
-                }));
-        }
-        else
-        {
-            cardRow.Children.Add(CreateRecoverActionCard(
-                "\uE8B7", "Browse Files",
-                "Open the Repo Browser to explore files and folders. Extract individual files or directories.",
-                true, () => OpenSnapshotBrowserFromRecover()));
-
-            cardRow.Children.Add(CreateRecoverActionCard(
-                "\uEDA2", "Restore to Image",
-                "Restore to a virtual disk image (VHDX, VHD, IMG, WIM). Configure format, size, and boot options.",
-                true, () => ShowRecoverStep(4)));
-
-            cardRow.Children.Add(CreateRecoverActionCard(
-                "\uE977", "Bare Metal Recovery",
-                "Restore directly to a physical disk. Select a target drive and configure partitions.",
-                true, () => ShowRecoverStep(5)));
-        }
-
-        _recoverStep3.Children.Add(cardRow);
-
-        var backBtn = BtnSub("\u2039 Back", (_, _) => ShowRecoverStep(2));
-        backBtn.Margin = new Thickness(0, 4, 0, 0);
-        _recoverStep3.Children.Add(backBtn);
     }
 
     private Border CreateRecoverActionCard(string iconGlyph, string title, string description, bool enabled, Action? onClick)
@@ -696,7 +681,7 @@ public partial class MainWindow
                 _recoverOriginalDiskSnapshot?.Timestamp ?? DateTime.MinValue,
                 _recoverOriginalDiskSnapshot?.Machine ?? "",
                 vol.Volume, "", vol.FileSystem, vol.SizeBytes, false);
-            ShowRecoverStep(3);
+            ContinueRecoverAfterVolumeSelection();
         };
         btnRow.Children.Add(backBtn);
         btnRow.Children.Add(nextBtn);
@@ -1327,6 +1312,9 @@ public partial class MainWindow
 
     private void OnRecoverSectionShown()
     {
+        _recoverChosenAction = "";
+        _recoverSelectedSnapshot = null;
+        _recoverOriginalDiskSnapshot = null;
         ShowRecoverStep(1);
         ResetRecoverEncryptPanelStyle();
         if (_recoverStoredKeyNote != null)
@@ -1381,6 +1369,121 @@ public partial class MainWindow
                 Content = panel,
                 Tag = Tuple.Create(name, path)
             });
+        }
+    }
+
+    private void UpdateRecoverStep2Description()
+    {
+        if (_recoverStep2Desc == null) return;
+        var actionText = string.IsNullOrWhiteSpace(_recoverChosenAction) ? "Not selected" : RecoverActionDisplayName(_recoverChosenAction);
+        var repoText = string.IsNullOrWhiteSpace(_recoverSelectedRepo) ? "..." : _recoverSelectedRepo;
+        _recoverStep2Desc.Text = $"Action: {actionText}    Repository: {repoText}";
+    }
+
+    private void UpdateRecoverSnapshotActionButtons()
+    {
+        if (_recoverSnapshotPrimaryBtn == null || _recoverSnapshotSecondaryBtn == null) return;
+
+        _recoverSnapshotPrimaryBtn.IsEnabled = _recoverSelectedSnapshot != null;
+        _recoverSnapshotSecondaryBtn.Visibility = Visibility.Collapsed;
+
+        if (_recoverSelectedSnapshot == null)
+        {
+            _recoverSnapshotPrimaryBtn.Content = "Start";
+            return;
+        }
+
+        var isDisk = _recoverSelectedSnapshot.IsDisk;
+        switch (_recoverChosenAction)
+        {
+            case RecoverActionBrowse:
+                _recoverSnapshotPrimaryBtn.Content = isDisk ? "Select Volume to Open" : "Open Browser";
+                break;
+            case RecoverActionImage:
+                _recoverSnapshotPrimaryBtn.Content = isDisk ? "Continue to Full Disk Restore Options" : "Continue to Restore Options";
+                if (isDisk)
+                    _recoverSnapshotSecondaryBtn.Visibility = Visibility.Visible;
+                break;
+            case RecoverActionBareMetal:
+                _recoverSnapshotPrimaryBtn.Content = isDisk ? "Continue to Full Disk Restore Options" : "Continue to Restore Options";
+                if (isDisk)
+                    _recoverSnapshotSecondaryBtn.Visibility = Visibility.Visible;
+                break;
+            default:
+                _recoverSnapshotPrimaryBtn.Content = "Start";
+                break;
+        }
+    }
+
+    private static string RecoverActionDisplayName(string? action)
+    {
+        return action switch
+        {
+            RecoverActionBrowse => "Browse Files",
+            RecoverActionImage => "Restore to Image",
+            RecoverActionBareMetal => "Bare Metal Recovery",
+            _ => "Action"
+        };
+    }
+
+    private void ContinueRecoverWithSelectedSnapshot()
+    {
+        if (_recoverSelectedSnapshot == null)
+        {
+            ShowFeedbackOnDispatcher("Select a snapshot to continue.", true);
+            return;
+        }
+
+        if (_recoverChosenAction == RecoverActionBrowse && _recoverSelectedSnapshot.IsDisk)
+        {
+            ContinueRecoverWithSelectedVolume();
+            return;
+        }
+
+        ContinueRecoverAfterVolumeSelection();
+    }
+
+    private void ContinueRecoverWithSelectedVolume()
+    {
+        if (_recoverSelectedSnapshot == null)
+        {
+            ShowFeedbackOnDispatcher("Select a snapshot to continue.", true);
+            return;
+        }
+
+        if (!_recoverSelectedSnapshot.IsDisk)
+        {
+            ContinueRecoverAfterVolumeSelection();
+            return;
+        }
+
+        _recoverOriginalDiskSnapshot = _recoverSelectedSnapshot;
+        ShowRecoverStep(6);
+    }
+
+    private void ContinueRecoverAfterVolumeSelection()
+    {
+        if (_recoverSelectedSnapshot == null)
+        {
+            ShowFeedbackOnDispatcher("Select a snapshot to continue.", true);
+            return;
+        }
+
+        switch (_recoverChosenAction)
+        {
+            case RecoverActionBrowse:
+                OpenSnapshotBrowserFromRecover();
+                break;
+            case RecoverActionImage:
+                ShowRecoverStep(4);
+                break;
+            case RecoverActionBareMetal:
+                ShowRecoverStep(5);
+                break;
+            default:
+                ShowFeedbackOnDispatcher("Choose a recovery action to continue.", true);
+                ShowRecoverStep(1);
+                break;
         }
     }
 

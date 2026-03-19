@@ -39,7 +39,6 @@ public partial class MainWindow
     private readonly PasswordBox _destPasswordBox = new();
     private int _editingDestIndex = -1;
     private string? _editingDestName;
-    private Button? _destinationsTabBtn;
     private UIElement? _destinationsView;
 
     // ── License fields ──────────────────────────────────────────────────
@@ -527,10 +526,12 @@ public partial class MainWindow
 
     private void ShowDestinationsView()
     {
+        if (_backupLandingView != null) _backupLandingView.Visibility = Visibility.Collapsed;
         if (_planListView != null) _planListView.Visibility = Visibility.Collapsed;
         if (_planFormView != null) _planFormView.Visibility = Visibility.Collapsed;
         if (_destinationsView != null) _destinationsView.Visibility = Visibility.Visible;
-        SetPlanTabHighlight(listPlans: false, destinations: true);
+        _backupCurrentView = "destination";
+        UpdateBackupBreadcrumb();
         ShowFeedback(null, false);
     }
 

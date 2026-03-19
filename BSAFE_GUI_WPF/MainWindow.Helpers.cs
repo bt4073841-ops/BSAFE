@@ -321,7 +321,7 @@ public partial class MainWindow
             if (string.Equals(key, "plans", StringComparison.OrdinalIgnoreCase))
             {
                 _ = LoadDestinationsAsync();
-                ShowPlanListView();
+                ShowBackupHomeView();
                 _ = ListPlansAsync();
             }
             if (string.Equals(key, "reports", StringComparison.OrdinalIgnoreCase))

@@ -195,7 +195,7 @@ public partial class MainWindow : Window
     {
         try
         {
-            ShowPlanListView();
+            ShowBackupHomeView();
             ShowPlanListLoading("Connecting to service...");
             await ProbeServiceOnStartupAsync();
             ShowPlanListLoading("Loading destinations...");

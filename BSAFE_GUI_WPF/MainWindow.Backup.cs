@@ -79,6 +79,9 @@ public partial class MainWindow
     private readonly List<Dictionary<string, string>> _planListData = new();
     private int _editingPlanIndex = -1;
     private int _selectedPlanIndex = -1;
+    private StackPanel? _backupLandingView;
+    private TextBlock? _backupBreadcrumb;
+    private string _backupCurrentView = "home";
     private UIElement? _planListView;
     private bool _planRunInProgress;
     private string _lastActivityState = "";
@@ -88,51 +91,64 @@ public partial class MainWindow
     private DateTime? _progressDataPhaseStartUtc;
     private UIElement? _planFormView;
 
-    private Button? _listPlansBtn;
-    private Button? _addPlanBtn;
-
     private readonly Dictionary<string, Dictionary<string, string>> _repoStatusByPath = new(StringComparer.OrdinalIgnoreCase);
 
     private StackPanel BuildBackupSection()
     {
         var sp = new StackPanel();
         sp.Children.Add(SectionTitle("Backup"));
-        _listPlansBtn = BtnSub("List Plans", async (_, _) => { ShowPlanListView(); await LoadDestinationsAsync(); await ListPlansAsync(); });
-        _addPlanBtn = BtnSub("Add Plan", async (_, _) =>
+        _backupBreadcrumb = new TextBlock
         {
-            ClearPlanForm();
-            _editingPlanIndex = -1;
-            _statusText.Text = "Loading destinations...";
-            await LoadDestinationsAsync();
-            SyncPlanRepoFromDestinationCombo();
-            ShowPlanFormView();
-            _statusText.Text = _addPlanDestinationCombo.Items.Count > 0 ? "Select destination and fill plan details, then Save." : "Add a destination in the Destinations tab first.";
-        });
-        _destinationsTabBtn = BtnSub("Destinations", (_, _) => { ShowDestinationsView(); _ = LoadDestinationsAsync(); });
-        var cardContent = new StackPanel();
+            FontSize = 13,
+            Margin = new Thickness(4, 0, 0, 0),
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        var breadcrumbBar = new Border
+        {
+            Padding = new Thickness(12, 10, 12, 10),
+            Margin = new Thickness(0, 0, 0, 12),
+            Background = new SolidColorBrush(System.Windows.Media.Color.FromArgb(255, 22, 25, 48)),
+            CornerRadius = new CornerRadius(8),
+            BorderBrush = new SolidColorBrush(System.Windows.Media.Color.FromArgb(30, 70, 82, 150)),
+            BorderThickness = new Thickness(1),
+            Child = _backupBreadcrumb
+        };
+        sp.Children.Add(breadcrumbBar);
+
+        _backupLandingView = BuildBackupLandingView();
 
         var planListStack = new StackPanel();
         _planListView = planListStack;
-        planListStack.Children.Add(Row(BtnSub("Refresh", (_, _) => { _ = ListPlansAsync(); })));
-        planListStack.Children.Add(new TextBlock { Text = "Backup Plans", FontSize = 12, Foreground = new SolidColorBrush(System.Windows.Media.Color.FromArgb(180, 130, 140, 170)), Margin = new Thickness(0, 8, 0, 4) });
-        planListStack.Children.Add(new Border
+        var backToHomeListBtn = BtnSub("\u2039 Back", (_, _) => ShowBackupHomeView());
+        var refreshBtn = BtnSub("Refresh", (_, _) => { _ = ListPlansAsync(); });
+        var listActions = new StackPanel { Orientation = Orientation.Horizontal };
+        listActions.Children.Add(backToHomeListBtn);
+        refreshBtn.Margin = new Thickness(6, 0, 0, 0);
+        listActions.Children.Add(refreshBtn);
+        planListStack.Children.Add(BuildBackupViewHeader(
+            "Backup Plans",
+            "Review saved plans, check recent status, and start a backup from the list.",
+            listActions));
+        planListStack.Children.Add(CreateBackupContentSurface(new Border
         {
             BorderBrush = new SolidColorBrush(System.Windows.Media.Color.FromArgb(50, 70, 82, 150)),
             BorderThickness = new Thickness(1),
-            CornerRadius = new CornerRadius(4),
-            MinHeight = 120,
+            CornerRadius = new CornerRadius(8),
+            MinHeight = 140,
             Child = new ScrollViewer
             {
                 VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
                 Content = _planListHost
             }
-        });
-        _planFormView = new StackPanel
+        }));
+        var planFormStack = new StackPanel
         {
-            Visibility = Visibility.Collapsed,
             Children =
             {
-                new TextBlock { Text = "Add Plan / Edit Plan", FontSize = 12, Foreground = new SolidColorBrush(System.Windows.Media.Color.FromArgb(180, 130, 140, 170)) },
+                BuildBackupViewHeader(
+                    "Create or Edit Plan",
+                    "Choose a destination, set retention and schedule, then save or run the plan.",
+                    BtnSub("\u2039 Back", (_, _) => ShowBackupHomeView())),
                 WithTopMargin(Labeled("Destination", StyledInput(_addPlanDestinationCombo)), 6),
                 WithTopMargin(Labeled("Plan Name", StyledInput(_planNameBox)), 6),
                 WithTopMargin(Labeled("Plan Type", StyledInput(_planTypeBox)), 6),
@@ -156,6 +172,8 @@ public partial class MainWindow
                 ), 8)
             }
         };
+        _planFormView = CreateBackupContentSurface(planFormStack);
+        _planFormView.Visibility = Visibility.Collapsed;
         _addPlanDestinationCombo.SelectionChanged += (_, _) => SyncPlanRepoFromDestinationCombo();
         _planEncryptPassword.PasswordChanged += (_, _) => UpdateEncryptPasswordValidationMessage();
         _planEncryptCheck.Checked += (_, _) => UpdateEncryptPasswordValidationMessage();
@@ -166,16 +184,25 @@ public partial class MainWindow
         {
             Children =
             {
-                new TextBlock { Text = "Destinations (name and path). For UNC: enter username and password and click Save to store credentials (required for backup and BSAFE.exe --destination). Test read/write to verify.", FontSize = 12, Foreground = new SolidColorBrush(System.Windows.Media.Color.FromArgb(180, 130, 140, 170)), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 6) },
+                BuildBackupViewHeader(
+                    "Manage Destinations",
+                    "Add or edit local and UNC destinations. For UNC paths, store credentials and test read/write access before saving plans.",
+                    BtnSub("\u2039 Back", (_, _) => ShowBackupHomeView())),
                 new Border
                 {
                     BorderBrush = new SolidColorBrush(System.Windows.Media.Color.FromArgb(50, 70, 82, 150)),
                     BorderThickness = new Thickness(1),
-                    CornerRadius = new CornerRadius(4),
+                    CornerRadius = new CornerRadius(8),
                     MinHeight = 80,
                     Child = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Content = _destinationsListHost }
                 },
-                WithTopMargin(new TextBlock { Text = "Add / Edit destination", FontSize = 12, Foreground = new SolidColorBrush(System.Windows.Media.Color.FromArgb(180, 130, 140, 170)) }, 12),
+                WithTopMargin(new TextBlock
+                {
+                    Text = "Add or Edit Destination",
+                    FontSize = 13,
+                    FontWeight = FontWeights.SemiBold,
+                    Foreground = new SolidColorBrush(System.Windows.Media.Color.FromArgb(220, 200, 210, 230))
+                }, 14),
                 WithTopMargin(Labeled("Name", StyledInput(_destNameBox)), 4),
                 WithTopMargin(Labeled("Path", RepoPathWithBrowse(_destPathBox)), 4),
                 WithTopMargin(Labeled("Username (for UNC, e.g. DOMAIN\\user)", StyledInput(_destUserBox)), 4),
@@ -188,15 +215,187 @@ public partial class MainWindow
                 ), 8)
             }
         };
-        _destinationsView = new StackPanel { Visibility = Visibility.Collapsed, Children = { destListPanel } };
+        _destinationsView = CreateBackupContentSurface(destListPanel);
+        _destinationsView.Visibility = Visibility.Collapsed;
 
-        cardContent.Children.Add(Row(_listPlansBtn, _addPlanBtn, _destinationsTabBtn));
+        var cardContent = new StackPanel();
+        if (_backupLandingView != null) cardContent.Children.Add(_backupLandingView);
         cardContent.Children.Add(_planListView);
         cardContent.Children.Add(_planFormView);
         cardContent.Children.Add(_destinationsView);
         sp.Children.Add(GlassCard(cardContent, 16, 14));
-        SetPlanTabHighlight(listPlans: true);
+        ShowBackupHomeView();
         return sp;
+    }
+
+    private StackPanel BuildBackupLandingView()
+    {
+        var sp = new StackPanel();
+        sp.Children.Add(new TextBlock
+        {
+            Text = "Choose Backup Action",
+            FontSize = 16,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = new SolidColorBrush(System.Windows.Media.Color.FromArgb(255, 240, 244, 248)),
+            Margin = new Thickness(2, 0, 0, 4)
+        });
+        sp.Children.Add(new TextBlock
+        {
+            Text = "Start by choosing what you want to do. Set up a destination, create a plan, or review your existing backup list.",
+            FontSize = 12,
+            Foreground = new SolidColorBrush(System.Windows.Media.Color.FromArgb(170, 140, 150, 180)),
+            Margin = new Thickness(2, 0, 0, 16),
+            TextWrapping = TextWrapping.Wrap
+        });
+
+        var cardRow = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 16) };
+        cardRow.Children.Add(CreateRecoverActionCard(
+            "\uE774", "Destination",
+            "Add or edit a backup destination. Configure local or UNC storage and test access.",
+            true, () =>
+            {
+                ShowDestinationsView();
+                _ = LoadDestinationsAsync();
+            }));
+        cardRow.Children.Add(CreateRecoverActionCard(
+            "\uE70F", "Plan",
+            "Create or edit a backup plan. Choose retention, volumes, encryption, and schedule.",
+            true, async () =>
+            {
+                ClearPlanForm();
+                _editingPlanIndex = -1;
+                _statusText.Text = "Loading destinations...";
+                await LoadDestinationsAsync();
+                SyncPlanRepoFromDestinationCombo();
+                ShowPlanFormView();
+                _statusText.Text = _addPlanDestinationCombo.Items.Count > 0 ? "Select destination and fill plan details, then Save." : "Add a destination first.";
+            }));
+        cardRow.Children.Add(CreateRecoverActionCard(
+            "\uE8A5", "List",
+            "Review saved plans, check recent backup status, and start a backup from the list.",
+            true, async () =>
+            {
+                ShowPlanListView();
+                await LoadDestinationsAsync();
+                await ListPlansAsync();
+            }));
+        sp.Children.Add(cardRow);
+        return sp;
+    }
+
+    private static Border CreateBackupContentSurface(UIElement content)
+    {
+        return new Border
+        {
+            Padding = new Thickness(16, 14, 16, 16),
+            Background = new SolidColorBrush(System.Windows.Media.Color.FromArgb(120, 18, 20, 40)),
+            BorderBrush = new SolidColorBrush(System.Windows.Media.Color.FromArgb(45, 70, 82, 150)),
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(10),
+            Child = content
+        };
+    }
+
+    private static UIElement BuildBackupViewHeader(string title, string description, UIElement? trailingAction = null)
+    {
+        var titleBlock = new TextBlock
+        {
+            Text = title,
+            FontSize = 16,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = new SolidColorBrush(System.Windows.Media.Color.FromArgb(255, 240, 244, 248)),
+            Margin = new Thickness(0, 0, 0, 4)
+        };
+        var descBlock = new TextBlock
+        {
+            Text = description,
+            FontSize = 12,
+            Foreground = new SolidColorBrush(System.Windows.Media.Color.FromArgb(170, 140, 150, 180)),
+            TextWrapping = TextWrapping.Wrap
+        };
+
+        var textStack = new StackPanel();
+        textStack.Children.Add(titleBlock);
+        textStack.Children.Add(descBlock);
+
+        if (trailingAction == null)
+        {
+            textStack.Margin = new Thickness(0, 0, 0, 12);
+            return textStack;
+        }
+
+        var headerRow = new DockPanel { Margin = new Thickness(0, 0, 0, 12) };
+        DockPanel.SetDock(trailingAction, Dock.Right);
+        headerRow.Children.Add(trailingAction);
+        headerRow.Children.Add(textStack);
+        return headerRow;
+    }
+
+    private void ShowBackupHomeView()
+    {
+        _backupCurrentView = "home";
+        if (_backupLandingView != null) _backupLandingView.Visibility = Visibility.Visible;
+        if (_planListView != null) _planListView.Visibility = Visibility.Collapsed;
+        if (_planFormView != null) _planFormView.Visibility = Visibility.Collapsed;
+        if (_destinationsView != null) _destinationsView.Visibility = Visibility.Collapsed;
+        UpdateBackupBreadcrumb();
+        ShowFeedback(null, false);
+    }
+
+    private void UpdateBackupBreadcrumb()
+    {
+        if (_backupBreadcrumb == null) return;
+        _backupBreadcrumb.Inlines.Clear();
+
+        var activeColor = System.Windows.Media.Color.FromArgb(255, 240, 244, 248);
+        var currentColor = System.Windows.Media.Color.FromArgb(255, 59, 130, 246);
+        var dimColor = System.Windows.Media.Color.FromArgb(100, 130, 140, 170);
+        var sepColor = System.Windows.Media.Color.FromArgb(80, 130, 140, 170);
+        var hoverColor = System.Windows.Media.Color.FromArgb(255, 100, 170, 255);
+
+        void AddPart(string text, bool visited, bool current, Action? onClick = null)
+        {
+            var fg = current ? currentColor : (visited ? activeColor : dimColor);
+            var run = new Run
+            {
+                Text = text,
+                Foreground = new SolidColorBrush(fg),
+                FontWeight = current ? FontWeights.SemiBold : FontWeights.Normal
+            };
+
+            if (visited && !current && onClick != null)
+            {
+                run.Cursor = System.Windows.Input.Cursors.Hand;
+                var normalBrush = new SolidColorBrush(fg);
+                var hoverBrush = new SolidColorBrush(hoverColor);
+                run.MouseEnter += (_, _) => run.Foreground = hoverBrush;
+                run.MouseLeave += (_, _) => run.Foreground = normalBrush;
+                run.MouseLeftButtonDown += (_, _) => onClick();
+            }
+
+            _backupBreadcrumb.Inlines.Add(run);
+        }
+
+        void Sep() => _backupBreadcrumb.Inlines.Add(new Run
+        {
+            Text = "  \u203A  ",
+            Foreground = new SolidColorBrush(sepColor)
+        });
+
+        var isHome = _backupCurrentView == "home";
+        AddPart("Action", true, isHome, isHome ? null : ShowBackupHomeView);
+
+        if (!isHome)
+        {
+            Sep();
+            AddPart(_backupCurrentView switch
+            {
+                "destination" => "Destination",
+                "plan" => "Plan",
+                "list" => "List",
+                _ => "Backup"
+            }, true, true);
+        }
     }
 
     private void SyncPlanRepoFromDestinationCombo()
@@ -222,6 +421,14 @@ public partial class MainWindow
         var inner = new StackPanel();
         inner.Children.Add(daysRow1);
         inner.Children.Add(daysRow2);
+        inner.Children.Add(new TextBlock
+        {
+            Text = "Pick the days and interval, then define the allowed backup window.",
+            FontSize = 11,
+            Foreground = new SolidColorBrush(System.Windows.Media.Color.FromArgb(150, 130, 140, 170)),
+            TextWrapping = TextWrapping.Wrap,
+            Margin = new Thickness(0, 8, 0, 0)
+        });
         var intervalLabel = Labeled("Interval", StyledInput(_scheduleIntervalBox));
         intervalLabel.Margin = new Thickness(0, 8, 0, 0);
         inner.Children.Add(intervalLabel);
@@ -246,7 +453,15 @@ public partial class MainWindow
     {
         var labelColor = new SolidColorBrush(System.Windows.Media.Color.FromArgb(180, 130, 140, 170));
         var panel = new StackPanel();
-        panel.Children.Add(new TextBlock { Text = "Volume", FontSize = 12, Foreground = labelColor });
+        panel.Children.Add(new TextBlock { Text = "Volumes and Disks", FontSize = 12, Foreground = labelColor });
+        panel.Children.Add(new TextBlock
+        {
+            Text = "Select a full disk for bare metal protection or add individual volumes.",
+            FontSize = 11,
+            Foreground = new SolidColorBrush(System.Windows.Media.Color.FromArgb(150, 130, 140, 170)),
+            TextWrapping = TextWrapping.Wrap,
+            Margin = new Thickness(0, 2, 0, 0)
+        });
 
         var selectionRow = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 4, 0, 0) };
         selectionRow.Children.Add(StyledInput(_planVolumeCombo));
@@ -1035,29 +1250,24 @@ public partial class MainWindow
     private void ShowPlanListView()
     {
         RenderPlanList();
+        if (_backupLandingView != null) _backupLandingView.Visibility = Visibility.Collapsed;
         if (_planListView != null) _planListView.Visibility = Visibility.Visible;
         if (_planFormView != null) _planFormView.Visibility = Visibility.Collapsed;
         if (_destinationsView != null) _destinationsView.Visibility = Visibility.Collapsed;
-        SetPlanTabHighlight(listPlans: true, addPlan: false, destinations: false);
+        _backupCurrentView = "list";
+        UpdateBackupBreadcrumb();
         ShowFeedback(null, false);
     }
 
     private void ShowPlanFormView()
     {
+        if (_backupLandingView != null) _backupLandingView.Visibility = Visibility.Collapsed;
         if (_planListView != null) _planListView.Visibility = Visibility.Collapsed;
         if (_planFormView != null) _planFormView.Visibility = Visibility.Visible;
         if (_destinationsView != null) _destinationsView.Visibility = Visibility.Collapsed;
-        SetPlanTabHighlight(listPlans: false, addPlan: true, destinations: false);
+        _backupCurrentView = "plan";
+        UpdateBackupBreadcrumb();
         ShowFeedback(null, false);
-    }
-
-    private void SetPlanTabHighlight(bool listPlans, bool addPlan = false, bool destinations = false)
-    {
-        var active = new SolidColorBrush(System.Windows.Media.Color.FromArgb(255, 59, 130, 246));
-        var inactive = new SolidColorBrush(System.Windows.Media.Color.FromArgb(255, 30, 34, 60));
-        if (_listPlansBtn != null) _listPlansBtn.Background = listPlans ? active : inactive;
-        if (_addPlanBtn != null) _addPlanBtn.Background = addPlan ? active : inactive;
-        if (_destinationsTabBtn != null) _destinationsTabBtn.Background = destinations ? active : inactive;
     }
 
     private void UpdateEncryptPasswordValidationMessage()
