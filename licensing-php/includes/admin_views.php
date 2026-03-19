@@ -18,8 +18,8 @@ if (!isset($message)) {
 if (isset($_GET['msg']) && $_GET['msg'] !== '') {
     $message = substr(trim((string) $_GET['msg']), 0, 500);
 }
-if (!isset($adminBaseUrl)) {
-    $adminBaseUrl = defined('BSAFE_ADMIN_BOOTSTRAP_PATH') ? BSAFE_ADMIN_BOOTSTRAP_PATH : '/badmin';
+if (!isset($adminBaseUrl) || $adminBaseUrl === '') {
+    $adminBaseUrl = '/';
 }
 if (!isset($adminSection)) {
     $adminSection = 'products';
@@ -137,67 +137,93 @@ $hideAdminTabs = false;
   </div>
   <?php endif; ?>
   <?php if (empty($adminSubTabs) || ($adminSub ?? '') === 'list'): ?>
+  <?php
+    $licByUser = [];
+    foreach ($licenses as $r) {
+        $userId = (string) ($r['user_id'] ?? $r['userId'] ?? '');
+        $licUser = $userId !== '' ? $store->findUserById($userId) : null;
+        $email = $licUser ? (string) ($licUser['profile']['email'] ?? $licUser['email'] ?? '') : '';
+        if ($email === '') $email = $userId !== '' ? $userId : '(unassigned)';
+        $licByUser[$email][] = $r;
+    }
+    ksort($licByUser, SORT_STRING | SORT_FLAG_CASE);
+    $userKeys = array_keys($licByUser);
+  ?>
   <div class="card">
     <h3>Licenses</h3>
-    <p class="text-muted mb-1">All issued licenses. Create new ones above or via the store. Adjust seats in place; reduce only after revoking activations if needed.</p>
-    <div class="table-scroll licenses-table-wrap">
-    <table class="licenses-table">
-      <thead><tr><th>License key</th><th>Plan</th><th>User</th><th>Status</th><th>Created</th><th>Seats</th><th>Expiry</th><th>Actions</th></tr></thead>
-      <tbody>
-      <?php foreach ($licenses as $r):
+    <p class="text-muted mb-1">Select a user to view their licenses, or show all.</p>
+    <?php if (empty($licenses)): ?>
+    <p class="text-muted">No licenses yet. Create one above or use the store.</p>
+    <?php else: ?>
+    <div class="lic-user-pills">
+      <button type="button" class="lic-user-pill lic-user-pill-active" data-lic-filter="__all__">All (<?= count($licenses) ?>)</button>
+      <?php foreach ($userKeys as $ue): ?>
+      <button type="button" class="lic-user-pill" data-lic-filter="<?= htmlspecialchars($ue) ?>"><?= htmlspecialchars($ue) ?> (<?= count($licByUser[$ue]) ?>)</button>
+      <?php endforeach; ?>
+    </div>
+    <div id="lic-cards-container">
+    <?php foreach ($licenses as $r):
         $licId = (string) ($r['id'] ?? '');
         $licKey = (string) ($r['license_key'] ?? $r['licenseKey'] ?? '');
         $seatLimit = (int) ($r['seat_limit'] ?? $r['seatLimit'] ?? 0);
         $expAt = (string) ($r['expires_at'] ?? $r['expiresAt'] ?? '');
-        $expDisplay = $expAt !== '' ? $expAt : 'Never';
+        $isPerpetual = $expAt === '';
         $userId = (string) ($r['user_id'] ?? $r['userId'] ?? '');
-        $licUser = $userId !== '' ? $store->findUserById($userId) : null;
-        $userEmail = $licUser ? (string) ($licUser['profile']['email'] ?? $licUser['email'] ?? '') : '';
+        $licUser2 = $userId !== '' ? $store->findUserById($userId) : null;
+        $userEmail2 = $licUser2 ? (string) ($licUser2['profile']['email'] ?? $licUser2['email'] ?? '') : '';
+        if ($userEmail2 === '') $userEmail2 = $userId !== '' ? $userId : '(unassigned)';
         $userUrl = $userId !== '' ? $adminBaseUrl . '/users?user=' . rawurlencode($userId) : '';
-        $createdAt = (string) ($r['created_at'] ?? $r['createdAt'] ?? '');
-      ?>
-      <tr>
-        <td data-label="License key" class="lic-key-cell">
-          <span class="mono lic-key-text"><?= htmlspecialchars($licKey) ?></span>
-          <button type="button" class="btn-outline btn-sm license-copy-btn" data-key="<?= htmlspecialchars($licKey) ?>" title="Copy license">Copy</button>
-        </td>
-        <td data-label="Plan"><?= htmlspecialchars((string) ($r['plan_id'] ?? $r['planId'] ?? '')) ?></td>
-        <td data-label="User"><?php if ($userUrl !== ''): ?><a href="<?= htmlspecialchars($userUrl) ?>"><?php endif; ?><?= htmlspecialchars($userEmail !== '' ? $userEmail : (string) $userId) ?><?php if ($userUrl !== ''): ?></a><?php endif; ?></td>
-        <td data-label="Status"><?= htmlspecialchars((string) ($r['status'] ?? '')) ?></td>
-        <td data-label="Created" data-created-at="<?= htmlspecialchars($createdAt) ?>"><?= htmlspecialchars($createdAt) ?></td>
-        <td data-label="Seats">
-          <?php if ($licId !== ''): ?>
+        $activationCount = $licId !== '' ? $store->countActivationsForLicense($licId) : 0;
+        $isUsed = $activationCount > 0;
+        $planName = (string) ($r['plan_id'] ?? $r['planId'] ?? '');
+        $status = (string) ($r['status'] ?? '');
+        if ($isPerpetual) {
+            $expDisplay = 'Permanent';
+        } else {
+            $expTs = strtotime($expAt);
+            $expDisplay = $expTs ? date('M j, Y', $expTs) : $expAt;
+            if ($expTs && $expTs < time()) $expDisplay .= ' (expired)';
+        }
+    ?>
+      <div class="lic-card" data-lic-user="<?= htmlspecialchars($userEmail2) ?>">
+        <div class="lic-card-header">
+          <span class="lic-card-badge <?= $isUsed ? 'lic-badge-used' : 'lic-badge-unused' ?>"><?= $isUsed ? 'Used' : 'Unused' ?></span>
+          <?php if ($isUsed): ?><span class="lic-card-seats"><?= $activationCount ?>/<?= $seatLimit ?> seats</span><?php endif; ?>
+          <span class="lic-card-plan"><?= htmlspecialchars($planName) ?></span>
+          <?php if ($status === 'revoked'): ?><span class="lic-card-badge lic-badge-revoked">Revoked</span><?php endif; ?>
+        </div>
+        <div class="lic-card-key">
+          <code class="mono"><?= htmlspecialchars($licKey) ?></code>
+          <button type="button" class="btn-outline btn-sm license-copy-btn" data-key="<?= htmlspecialchars($licKey) ?>" title="Copy">Copy</button>
+        </div>
+        <div class="lic-card-meta">
+          <span class="lic-card-meta-item"><span class="lic-meta-label">User</span> <?php if ($userUrl !== ''): ?><a href="<?= htmlspecialchars($userUrl) ?>"><?php endif; ?><?= htmlspecialchars($userEmail2) ?><?php if ($userUrl !== ''): ?></a><?php endif; ?></span>
+          <span class="lic-card-meta-item"><span class="lic-meta-label">Expires</span> <?= htmlspecialchars($expDisplay) ?></span>
+          <span class="lic-card-meta-item"><span class="lic-meta-label">Seats</span> <?= $seatLimit ?></span>
+        </div>
+        <?php if ($licId !== ''): ?>
+        <div class="lic-card-actions">
           <form method="post" action="<?= htmlspecialchars($adminAction) ?>" class="lic-seats-form">
             <?= $adminCsrfField ?>
             <input type="hidden" name="action" value="update-license-seats">
-            <input type="hidden" name="license_id" value="<?= htmlspecialchars((string) $licId) ?>">
+            <input type="hidden" name="license_id" value="<?= htmlspecialchars($licId) ?>">
             <input type="number" name="seats" value="<?= (string) $seatLimit ?>" min="1" max="5000" class="lic-seats-input">
-            <button type="submit" class="btn btn-sm">Update</button>
+            <button type="submit" class="btn btn-sm">Update seats</button>
           </form>
-          <?php else: ?>
-          <?= $seatLimit ?>
-          <?php endif; ?>
-        </td>
-        <td data-label="Expiry" data-expires-at="<?= htmlspecialchars($expAt) ?>"><?= htmlspecialchars((string) $expDisplay) ?></td>
-        <td data-label="Actions" class="lic-actions-cell">
-          <?php if ($licId !== ''): ?>
-          <button type="button" class="btn-outline btn-sm change-plan-btn" data-lic-id="<?= htmlspecialchars($licId) ?>" data-plan="<?= htmlspecialchars((string) ($r['plan_id'] ?? $r['planId'] ?? '')) ?>" data-perpetual="<?= $expAt === '' ? '1' : '0' ?>">Change plan</button>
+          <button type="button" class="btn-outline btn-sm change-plan-btn" data-lic-id="<?= htmlspecialchars($licId) ?>" data-plan="<?= htmlspecialchars($planName) ?>" data-perpetual="<?= $isPerpetual ? '1' : '0' ?>">Change plan</button>
           <form method="post" action="<?= htmlspecialchars($adminAction) ?>" style="display:inline" onsubmit="return confirm('Delete this license permanently? Activations and payment links will be removed. This cannot be undone.');">
             <?= $adminCsrfField ?>
             <input type="hidden" name="action" value="delete-license">
             <input type="hidden" name="license_id" value="<?= htmlspecialchars($licId) ?>">
-            <button type="submit" class="btn-outline btn-sm" style="color:#fca5a5;border-color:#dc2626">Delete</button>
+            <button type="submit" class="btn-outline btn-sm lic-btn-delete">Delete</button>
           </form>
-          <?php endif; ?>
-        </td>
-      </tr>
-      <?php endforeach; ?>
-      <?php if (empty($licenses)): ?>
-      <tr class="lic-empty-row"><td colspan="8" class="text-muted">No licenses yet. Create one above or use the store.</td></tr>
-      <?php endif; ?>
-      </tbody>
-    </table>
+        </div>
+        <?php endif; ?>
+      </div>
+    <?php endforeach; ?>
     </div>
+    <?php endif; ?>
+
     <div id="change-plan-modal" class="hidden" style="position:fixed;inset:0;background:rgba(0,0,0,.6);display:none;align-items:center;justify-content:center;z-index:1000">
       <div class="card" style="max-width:28rem;margin:1rem">
         <h3>Change license plan</h3>
@@ -236,6 +262,18 @@ $hideAdminTabs = false;
     </div>
     <script<?= function_exists('bsafe_csp_nonce_attr') ? bsafe_csp_nonce_attr() : '' ?>>
     (function(){
+      var pills = document.querySelectorAll('.lic-user-pill');
+      var cards = document.querySelectorAll('.lic-card');
+      pills.forEach(function(pill){
+        pill.onclick = function(){
+          pills.forEach(function(p){ p.classList.remove('lic-user-pill-active'); });
+          pill.classList.add('lic-user-pill-active');
+          var filter = pill.getAttribute('data-lic-filter');
+          cards.forEach(function(c){
+            c.style.display = (filter === '__all__' || c.getAttribute('data-lic-user') === filter) ? '' : 'none';
+          });
+        };
+      });
       document.querySelectorAll('.license-copy-btn').forEach(function(btn){
         btn.onclick=function(){ var k=this.getAttribute('data-key'); if(k){ try{ navigator.clipboard.writeText(k); if(window.bsafeToast) window.bsafeToast('License copied to clipboard.','success'); }catch(e){ if(window.bsafeToast) window.bsafeToast('Copy failed','error'); else alert('Copy failed'); } } };
       });
@@ -621,6 +659,7 @@ $hideAdminTabs = false;
     </form>
     <script<?= function_exists('bsafe_csp_nonce_attr') ? bsafe_csp_nonce_attr() : '' ?>>
     (function(){
+      var base = <?= json_encode($basePath ?? '') ?>;
       var form = document.getElementById('smtp-form');
       var btn = document.getElementById('smtp-test-btn');
       var sendBtn = document.getElementById('smtp-send-test-btn');
@@ -628,26 +667,43 @@ $hideAdminTabs = false;
       if (!form || !btn || !resultEl) return;
       function runTest(action, label) {
         var fd = new FormData(form);
-        fd.set('action', action);
         resultEl.style.display = 'block';
         resultEl.textContent = label + '...';
         resultEl.style.background = '#374151';
         resultEl.style.color = '#e5e7eb';
         btn.disabled = true;
         if (sendBtn) sendBtn.disabled = true;
-        fetch(form.action, { method: 'POST', body: fd, credentials: 'same-origin' })
-          .then(function(r){ return r.json(); })
+        var endpoint = action === 'send-test-email' ? '/api/admin/email/send-test-email' : '/api/admin/email/test-smtp';
+        var url = (base || '') + endpoint;
+        fetch(url, { method: 'POST', body: fd, credentials: 'same-origin' })
+          .then(function(r){
+            var ct = (r.headers.get('content-type') || '').toLowerCase();
+            if (ct.indexOf('application/json') === -1) {
+              return r.text().then(function(t){
+                if (r.redirected || t.indexOf('<!') === 0) {
+                  return { ok: false, message: 'Session expired or page redirected. Please refresh the page and try again.' };
+                }
+                console.error('SMTP test: unexpected response (HTTP ' + r.status + '):', t.substring(0, 300));
+                return { ok: false, message: 'Unexpected server response (HTTP ' + r.status + '). Please refresh and try again.' };
+              });
+            }
+            if (!r.ok) {
+              return r.json().catch(function(){ return { ok: false, message: 'Server error (HTTP ' + r.status + ').' }; });
+            }
+            return r.json();
+          })
           .then(function(d){
             resultEl.style.background = d.ok ? '#065f46' : '#7f1d1d';
             resultEl.style.color = '#f3f4f6';
             resultEl.textContent = d.message || (d.ok ? 'Success' : 'Failed');
             if (window.bsafeToast) window.bsafeToast(d.message || (d.ok ? 'Success' : 'Failed'), d.ok ? 'success' : 'error');
           })
-          .catch(function(){
+          .catch(function(e){
+            console.error('SMTP test fetch error:', e);
             resultEl.style.background = '#7f1d1d';
             resultEl.style.color = '#f3f4f6';
-            resultEl.textContent = 'Request failed. Check console.';
-            if (window.bsafeToast) window.bsafeToast('Request failed. Check console.', 'error');
+            resultEl.textContent = 'Request failed: ' + (e.message || 'network error');
+            if (window.bsafeToast) window.bsafeToast('Request failed: ' + (e.message || 'network error'), 'error');
           })
           .finally(function(){ btn.disabled = false; if (sendBtn) sendBtn.disabled = false; });
       }

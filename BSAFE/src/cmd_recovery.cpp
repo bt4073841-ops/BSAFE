@@ -765,10 +765,6 @@ int cmd_plan_add(const Args& args) {
     std::cerr << "plan-add requires --repo <path>.\n";
     return 1;
   }
-  if (args.destinationName.empty()) {
-    std::cerr << "plan-add requires --name <plan-name>.\n";
-    return 1;
-  }
   if (!Recovery::ConnectUncRepoIfNeeded(repoRoot)) {
     std::cerr << "Cannot access repo (UNC path requires credentials).\n";
     return 1;
@@ -781,14 +777,23 @@ int cmd_plan_add(const Args& args) {
   ensure_dir(repoRoot);
   (void)load_or_create_default_plan(repoRoot);
 
+  std::string planName = args.destinationName;
+  if (planName.empty()) {
+    planName = Recovery::GenerateUniquePlanName(repoRoot, "default");
+  } else if (Recovery::PlanExistsInRepo(repoRoot, planName)) {
+    std::cerr << "A plan named \"" << planName << "\" already exists in this repo. Choose a different name.\n";
+    return 1;
+  }
+
   Recovery::BackupPlan p;
-  p.name = args.destinationName;
+  p.name = planName;
   p.type = planType;
   p.keepDays = args.keepDaysExplicit ? args.keepDays : 90;
   p.keepLatest = args.keepLatest;
   p.enabled = true;
   p.encrypt = args.encrypt;
   p.noVss = args.noVss;
+  p.includeTransient = args.includeTransient;
   p.hasDisk = args.hasDisk;
   p.diskIndex = args.diskIndex;
   p.volume = args.volume;
@@ -840,6 +845,7 @@ int cmd_plan_update(const Args& args) {
   if (!args.volume.empty()) p.volume = args.volume;
   p.encrypt = args.encrypt;
   p.noVss = args.noVss;
+  if (args.transientSettingSpecified) p.includeTransient = args.includeTransient;
   if (!apply_schedule_args_to_plan(args, p, true)) return 1;
   if (p.type == "bare_metal" && !p.hasDisk) {
     std::cerr << "bare_metal plan requires --disk <N>.\n";
@@ -914,7 +920,8 @@ int cmd_plan_list(const Args& args) {
            << "\tdisk=" << (p.hasDisk ? std::to_string(p.diskIndex) : "")
            << "\tkeep_days=" << p.keepDays
            << "\tkeep_latest=" << (p.keepLatest ? "1" : "0")
-           << "\tencrypt=" << (p.encrypt ? "1" : "0");
+           << "\tencrypt=" << (p.encrypt ? "1" : "0")
+           << "\tinclude_transient=" << (p.includeTransient ? "1" : "0");
       Machine::line(true, "PLAN", rest.str());
     }
     Machine::result_ok(true);
@@ -932,6 +939,7 @@ int cmd_plan_list(const Args& args) {
               << " time_utc=" << (p.scheduleTimeUtc.empty() ? "-" : p.scheduleTimeUtc) << "\n";
     if (p.hasDisk) std::cout << "    disk: " << p.diskIndex << "\n";
     if (!p.volume.empty()) std::cout << "    volume: " << narrow(p.volume) << "\n";
+    std::cout << "    transient files: " << (p.includeTransient ? "included" : "excluded") << "\n";
   }
   return 0;
 }

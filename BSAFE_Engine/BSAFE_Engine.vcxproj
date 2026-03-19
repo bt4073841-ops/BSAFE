@@ -58,8 +58,8 @@
       <SDLCheck>true</SDLCheck>
       <ConformanceMode>true</ConformanceMode>
       <LanguageStandard>stdcpp17</LanguageStandard>
-      <AdditionalIncludeDirectories>..\BSAFE\src;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
-      <PreprocessorDefinitions>_WIN32_DCOM;NOMINMAX;BSAFE_VERSION_STR=&quot;$(BsafeVersion)&quot;;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <AdditionalIncludeDirectories>..\BSAFE\src;..\third_party\curl\include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <PreprocessorDefinitions>CURL_STATICLIB;_WIN32_DCOM;NOMINMAX;BSAFE_VERSION_STR=&quot;$(BsafeVersion)&quot;;%(PreprocessorDefinitions)</PreprocessorDefinitions>
       <AdditionalOptions>/FS %(AdditionalOptions)</AdditionalOptions>
     </ClCompile>
   </ItemDefinitionGroup>
@@ -71,8 +71,8 @@
       <LanguageStandard>stdcpp17</LanguageStandard>
       <FunctionLevelLinking>true</FunctionLevelLinking>
       <IntrinsicFunctions>true</IntrinsicFunctions>
-      <AdditionalIncludeDirectories>..\BSAFE\src;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
-      <PreprocessorDefinitions>_WIN32_DCOM;NOMINMAX;BSAFE_VERSION_STR=&quot;$(BsafeVersion)&quot;;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <AdditionalIncludeDirectories>..\BSAFE\src;..\third_party\curl\include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <PreprocessorDefinitions>CURL_STATICLIB;_WIN32_DCOM;NOMINMAX;BSAFE_VERSION_STR=&quot;$(BsafeVersion)&quot;;%(PreprocessorDefinitions)</PreprocessorDefinitions>
       <RuntimeLibrary>MultiThreaded</RuntimeLibrary>
       <AdditionalOptions>/FS %(AdditionalOptions)</AdditionalOptions>
       <DebugInformationFormat>None</DebugInformationFormat>
@@ -86,8 +86,8 @@
       <LanguageStandard>stdcpp17</LanguageStandard>
       <FunctionLevelLinking>true</FunctionLevelLinking>
       <IntrinsicFunctions>true</IntrinsicFunctions>
-      <AdditionalIncludeDirectories>..\BSAFE\src;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
-      <PreprocessorDefinitions>_WIN32_DCOM;NOMINMAX;BSAFE_RECOVERY_PE;BSAFE_VERSION_STR=&quot;$(BsafeVersion)&quot;;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <AdditionalIncludeDirectories>..\BSAFE\src;..\third_party\curl\include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <PreprocessorDefinitions>CURL_STATICLIB;_WIN32_DCOM;NOMINMAX;BSAFE_RECOVERY_PE;BSAFE_VERSION_STR=&quot;$(BsafeVersion)&quot;;%(PreprocessorDefinitions)</PreprocessorDefinitions>
       <RuntimeLibrary>MultiThreaded</RuntimeLibrary>
       <AdditionalOptions>/FS %(AdditionalOptions)</AdditionalOptions>
       <DebugInformationFormat>None</DebugInformationFormat>
@@ -113,6 +113,7 @@
     <ClCompile Include="..\BSAFE\src\bsafe_rescue.cpp" />
     <ClCompile Include="..\BSAFE\src\bsafe_recovery.cpp" />
     <ClCompile Include="..\BSAFE\src\bsafe_settings.cpp" />
+    <ClCompile Include="..\BSAFE\src\bsafe_smtp.cpp" />
     <ClCompile Include="..\BSAFE\src\bsafe_virtual_volume.cpp" />
     <ClCompile Include="..\BSAFE\src\bsafe_volume_id.cpp" />
     <ClCompile Include="..\BSAFE\src\bsafe_vss.cpp" />

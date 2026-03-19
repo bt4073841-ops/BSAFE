@@ -18,16 +18,18 @@ public sealed partial class SnapshotBrowserWindow : Window
     private readonly string _repo;
     private readonly string _manifest;
     private readonly string _destinationArg;
+    private readonly string _passwordArg;
     private readonly ObservableCollection<BrowserItem> _items = new();
     private readonly ICollectionView _listViewSource;
     private string _currentPath = "\\";
 
-    public SnapshotBrowserWindow(string exePath, string repo, string manifest, string? destination = null)
+    public SnapshotBrowserWindow(string exePath, string repo, string manifest, string? destination = null, string? encryptPassword = null)
     {
         _exePath = exePath;
         _repo = repo;
         _manifest = manifest;
         _destinationArg = string.IsNullOrWhiteSpace(destination) ? "" : $" --destination \"{Escape(destination)}\"";
+        _passwordArg = string.IsNullOrWhiteSpace(encryptPassword) ? "" : $" --password \"{Escape(encryptPassword)}\"";
         InitializeComponent();
         _listViewSource = CollectionViewSource.GetDefaultView(_items);
         _listViewSource.Filter = o => FilterItem((BrowserItem)o);
@@ -181,7 +183,7 @@ public sealed partial class SnapshotBrowserWindow : Window
             _statusText.Text = "Extracting...";
             var pathArg = EscapePathForProcess(NormalizePath(item.Path));
             var outArg = EscapePathForProcess(tempPath);
-            var args = $"get --repo \"{Escape(_repo)}\"{_destinationArg} --manifest \"{Escape(_manifest)}\" --path \"{pathArg}\" --out \"{outArg}\"";
+            var args = $"get --repo \"{Escape(_repo)}\"{_destinationArg}{_passwordArg} --manifest \"{Escape(_manifest)}\" --path \"{pathArg}\" --out \"{outArg}\"";
             var psi = new ProcessStartInfo
             {
                 FileName = _exePath,
@@ -279,7 +281,7 @@ public sealed partial class SnapshotBrowserWindow : Window
                     Directory.CreateDirectory(destDir);
                 var pathArg = EscapePathForProcess(ntfsPath);
                 var outArg = EscapePathForProcess(destPath.TrimEnd('\\', '/'));
-                var args = $"get --repo \"{Escape(_repo)}\"{_destinationArg} --manifest \"{Escape(_manifest)}\" --path \"{pathArg}\" --out \"{outArg}\"";
+                var args = $"get --repo \"{Escape(_repo)}\"{_destinationArg}{_passwordArg} --manifest \"{Escape(_manifest)}\" --path \"{pathArg}\" --out \"{outArg}\"";
                 var psi = new ProcessStartInfo
                 {
                     FileName = _exePath,

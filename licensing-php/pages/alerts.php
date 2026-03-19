@@ -102,9 +102,13 @@ async function markRead(id){
   var r=await api('/api/alerts/'+encodeURIComponent(id)+'/read','POST');
   if(r.status==='ok'){
     var card=document.querySelector('.alert-item[data-id="'+escCssAttrVal(id)+'"]');
-    if(card){card.classList.add('alert-read');var btn=card.querySelector('.alert-mark-read');if(btn)btn.remove();}
+    if(card) card.remove();
+    var remaining=document.querySelectorAll('.alert-item');
+    if(!remaining.length){var emptyEl=document.getElementById('alertsEmpty');if(emptyEl)emptyEl.classList.remove('hidden');}
     var r2=await api('/api/alerts');
     if(r2.unreadAlerts!==undefined&&typeof window.bsafeUpdateAlertsBadge==='function') window.bsafeUpdateAlertsBadge(r2.unreadAlerts);
+    var markAllBtn=document.getElementById('markAllReadBtn');
+    if(markAllBtn){if((r2.unreadAlerts||0)>0)markAllBtn.classList.remove('hidden');else markAllBtn.classList.add('hidden');}
     var m=document.getElementById('alertsMsg'); if(m){ m.classList.add('hidden'); m.textContent=''; }
   }else{
     var err=r.error||'Failed';

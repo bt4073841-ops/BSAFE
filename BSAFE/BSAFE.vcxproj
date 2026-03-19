@@ -65,13 +65,14 @@
       <SDLCheck>true</SDLCheck>
       <ConformanceMode>true</ConformanceMode>
       <LanguageStandard>stdcpp17</LanguageStandard>
-      <PreprocessorDefinitions>_WIN32_DCOM;NOMINMAX;BSAFE_VERSION_STR=&quot;$(BsafeVersion)&quot;;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <PreprocessorDefinitions>CURL_STATICLIB;_WIN32_DCOM;NOMINMAX;BSAFE_VERSION_STR=&quot;$(BsafeVersion)&quot;;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <AdditionalIncludeDirectories>..\third_party\curl\include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
       <AdditionalOptions>/FS %(AdditionalOptions)</AdditionalOptions>
     </ClCompile>
     <Link>
       <SubSystem>Console</SubSystem>
-      <AdditionalLibraryDirectories>$(OutDir);%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
-      <AdditionalDependencies>BSAFE_Engine.lib;VssApi.lib;Ole32.lib;OleAut32.lib;bcrypt.lib;Iphlpapi.lib;Ws2_32.lib;Crypt32.lib;%(AdditionalDependencies)</AdditionalDependencies>
+      <AdditionalLibraryDirectories>$(OutDir);..\third_party\curl\lib;%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
+      <AdditionalDependencies>BSAFE_Engine.lib;libcurl-d.lib;zlibd.lib;VssApi.lib;Ole32.lib;OleAut32.lib;bcrypt.lib;Iphlpapi.lib;Ws2_32.lib;Crypt32.lib;Wldap32.lib;Normaliz.lib;Secur32.lib;%(AdditionalDependencies)</AdditionalDependencies>
       <ProgramDatabaseFile>$(IntDir)BSAFE.pdb</ProgramDatabaseFile>
     </Link>
   </ItemDefinitionGroup>
@@ -83,7 +84,8 @@
       <LanguageStandard>stdcpp17</LanguageStandard>
       <FunctionLevelLinking>true</FunctionLevelLinking>
       <IntrinsicFunctions>true</IntrinsicFunctions>
-      <PreprocessorDefinitions>_WIN32_DCOM;NOMINMAX;BSAFE_VERSION_STR=&quot;$(BsafeVersion)&quot;;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <PreprocessorDefinitions>CURL_STATICLIB;_WIN32_DCOM;NOMINMAX;BSAFE_VERSION_STR=&quot;$(BsafeVersion)&quot;;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <AdditionalIncludeDirectories>..\third_party\curl\include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
       <RuntimeLibrary>MultiThreaded</RuntimeLibrary>
       <AdditionalOptions>/FS %(AdditionalOptions)</AdditionalOptions>
       <DebugInformationFormat>None</DebugInformationFormat>
@@ -92,8 +94,8 @@
       <SubSystem>Console</SubSystem>
       <EnableCOMDATFolding>true</EnableCOMDATFolding>
       <OptimizeReferences>true</OptimizeReferences>
-      <AdditionalLibraryDirectories>$(OutDir);%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
-      <AdditionalDependencies>BSAFE_Engine.lib;VssApi.lib;Ole32.lib;OleAut32.lib;bcrypt.lib;Iphlpapi.lib;Ws2_32.lib;Crypt32.lib;%(AdditionalDependencies)</AdditionalDependencies>
+      <AdditionalLibraryDirectories>$(OutDir);..\third_party\curl\lib;%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
+      <AdditionalDependencies>BSAFE_Engine.lib;libcurl.lib;zlib.lib;VssApi.lib;Ole32.lib;OleAut32.lib;bcrypt.lib;Iphlpapi.lib;Ws2_32.lib;Crypt32.lib;Wldap32.lib;Normaliz.lib;Secur32.lib;%(AdditionalDependencies)</AdditionalDependencies>
       <GenerateDebugInformation>false</GenerateDebugInformation>
     </Link>
   </ItemDefinitionGroup>
@@ -105,7 +107,8 @@
       <LanguageStandard>stdcpp17</LanguageStandard>
       <FunctionLevelLinking>true</FunctionLevelLinking>
       <IntrinsicFunctions>true</IntrinsicFunctions>
-      <PreprocessorDefinitions>_WIN32_DCOM;NOMINMAX;BSAFE_RECOVERY_PE;BSAFE_VERSION_STR=&quot;$(BsafeVersion)&quot;;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <PreprocessorDefinitions>CURL_STATICLIB;_WIN32_DCOM;NOMINMAX;BSAFE_RECOVERY_PE;BSAFE_VERSION_STR=&quot;$(BsafeVersion)&quot;;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <AdditionalIncludeDirectories>..\third_party\curl\include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
       <RuntimeLibrary>MultiThreaded</RuntimeLibrary>
       <AdditionalOptions>/FS %(AdditionalOptions)</AdditionalOptions>
       <DebugInformationFormat>None</DebugInformationFormat>
@@ -114,8 +117,8 @@
       <SubSystem>Console</SubSystem>
       <EnableCOMDATFolding>true</EnableCOMDATFolding>
       <OptimizeReferences>true</OptimizeReferences>
-      <AdditionalLibraryDirectories>$(OutDir);%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
-      <AdditionalDependencies>BSAFE_Engine.lib;VssApi.lib;Ole32.lib;OleAut32.lib;bcrypt.lib;Iphlpapi.lib;Ws2_32.lib;Crypt32.lib;%(AdditionalDependencies)</AdditionalDependencies>
+      <AdditionalLibraryDirectories>$(OutDir);..\third_party\curl\lib;%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
+      <AdditionalDependencies>BSAFE_Engine.lib;libcurl.lib;zlib.lib;VssApi.lib;Ole32.lib;OleAut32.lib;bcrypt.lib;Iphlpapi.lib;Ws2_32.lib;Crypt32.lib;Wldap32.lib;Normaliz.lib;Secur32.lib;%(AdditionalDependencies)</AdditionalDependencies>
       <GenerateDebugInformation>false</GenerateDebugInformation>
     </Link>
   </ItemDefinitionGroup>

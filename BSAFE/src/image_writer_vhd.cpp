@@ -218,8 +218,19 @@ std::unique_ptr<IImageWriter> CreateVhdFixedWriter() {
   return std::make_unique<VhdFixedWriter>();
 }
 
-// Dynamic (sparse) VHD: only allocated 2MB blocks are stored; file grows with data.
-static const uint64_t kVhdDynamicBlockSize = 2ull * 1024ull * 1024ull;
+// ── Dynamic (sparse) VHD ─────────────────────────────────────────────
+//
+// File layout per Microsoft VHD spec:
+//   [0]    Footer copy          512 bytes
+//   [512]  Dynamic Disk Header  1024 bytes
+//   [1536] BAT                  numBlocks*4, padded to sector boundary
+//   [...]  Data blocks          each = 512-byte bitmap + 2 MB payload
+//   [end]  Footer               512 bytes
+//
+static const uint64_t kVhdDynamicBlockSize   = 2ull * 1024ull * 1024ull;
+static const uint32_t kVhdDynamicBitmapBytes = 512;  // ceil(4096 sectors / 8) = 512
+static const uint64_t kVhdDynHeaderOff       = 512;
+static const uint64_t kVhdDynBatOff          = 1536; // 512 + 1024
 
 class VhdDynamicWriter final : public IImageWriter {
 public:
@@ -236,24 +247,32 @@ public:
       throw std::runtime_error("Create VHD dynamic failed: " + narrow(cfg.outPath.wstring()) + " : " + narrow(winerr(e)));
     }
 
-    // Dynamic header: 1024 bytes, cookie "cxsparse", all big-endian
+    // Reserve space for footer copy at offset 0 (filled in during Finalize)
+    std::array<uint8_t, 512> footerReserve{};
+    DWORD bw = 0;
+    if (!WriteFile(h_.get(), footerReserve.data(), 512, &bw, nullptr) || bw != 512) {
+      DWORD e = GetLastError();
+      throw std::runtime_error("Reserve VHD footer copy space failed: " + narrow(winerr(e)));
+    }
+
+    // Dynamic Disk Header at offset 512 (1024 bytes)
     std::vector<uint8_t> header(1024, 0);
     memcpy(header.data(), "cxsparse", 8);
-    *(uint64_t*)(header.data() + 8) = be64(0xFFFFFFFFFFFFFFFFull);
-    *(uint64_t*)(header.data() + 16) = be64(1024ull);
-    *(uint32_t*)(header.data() + 24) = be32(0x00010000u);
-    *(uint32_t*)(header.data() + 28) = be32(0x00200000u);
-    *(uint32_t*)(header.data() + 32) = be32((uint32_t)numBlocks_);
-    uint32_t csum = 0;
-    for (size_t i = 0; i < header.size(); ++i) csum += header[i];
-    *(uint32_t*)(header.data() + 36) = be32(~csum);
+    *(uint64_t*)(header.data() +  8) = be64(0xFFFFFFFFFFFFFFFFull); // data offset (unused)
+    *(uint64_t*)(header.data() + 16) = be64(kVhdDynBatOff);        // table offset (BAT)
+    *(uint32_t*)(header.data() + 24) = be32(0x00010000u);          // header version 1.0
+    *(uint32_t*)(header.data() + 28) = be32((uint32_t)numBlocks_); // max table entries
+    *(uint32_t*)(header.data() + 32) = be32(0x00200000u);          // block size (2 MB)
+    uint32_t hdrCsum = 0;
+    for (size_t i = 0; i < header.size(); ++i) hdrCsum += header[i];
+    *(uint32_t*)(header.data() + 36) = be32(~hdrCsum);
 
-    DWORD bw = 0;
     if (!WriteFile(h_.get(), header.data(), (DWORD)header.size(), &bw, nullptr) || bw != header.size()) {
       DWORD e = GetLastError();
       throw std::runtime_error("Write VHD dynamic header failed: " + narrow(winerr(e)));
     }
 
+    // BAT at offset 1536
     for (uint64_t i = 0; i < numBlocks_; ++i) {
       uint32_t ent = be32(0xFFFFFFFFu);
       if (!WriteFile(h_.get(), &ent, 4, &bw, nullptr) || bw != 4) {
@@ -262,10 +281,9 @@ public:
       }
     }
 
-    nextBlockFileOffset_ = 1024 + numBlocks_ * 4;
-    if (nextBlockFileOffset_ % 512 != 0) {
+    nextBlockFileOffset_ = kVhdDynBatOff + (uint64_t)numBlocks_ * 4;
+    if (nextBlockFileOffset_ % 512 != 0)
       nextBlockFileOffset_ = (nextBlockFileOffset_ + 511) & ~(uint64_t)511;
-    }
     hasManageVolumePriv_ = TryEnableManageVolumePrivilege();
   }
 
@@ -273,26 +291,13 @@ public:
     while (len > 0) {
       uint64_t blockIndex = off / kVhdDynamicBlockSize;
       if (blockIndex >= numBlocks_) return;
-      uint64_t blockStart = blockIndex * kVhdDynamicBlockSize;
-      uint64_t inner = off - blockStart;
+      uint64_t inner = off - blockIndex * kVhdDynamicBlockSize;
       uint32_t chunk = (uint32_t)std::min((uint64_t)len, kVhdDynamicBlockSize - inner);
 
-      if (bat_[blockIndex] == 0xFFFFFFFFu) {
-        bat_[blockIndex] = (uint32_t)(nextBlockFileOffset_ / 512);
-        batDirty_ = true;
-        uint64_t newEnd = nextBlockFileOffset_ + kVhdDynamicBlockSize;
-        LARGE_INTEGER li{};
-        li.QuadPart = (LONGLONG)newEnd;
-        if (!SetFilePointerEx(h_.get(), li, nullptr, FILE_BEGIN) || !SetEndOfFile(h_.get())) {
-          DWORD e = GetLastError();
-          throw std::runtime_error("SetEndOfFile(VHD dynamic block) failed: " + narrow(winerr(e)));
-        }
-        if (hasManageVolumePriv_)
-          SetFileValidData(h_.get(), (LONGLONG)newEnd);
-        nextBlockFileOffset_ = newEnd;
-      }
+      if (bat_[blockIndex] == 0xFFFFFFFFu)
+        AllocateBlock(blockIndex);
 
-      uint64_t fileOff = (uint64_t)bat_[blockIndex] * 512 + inner;
+      uint64_t fileOff = (uint64_t)bat_[blockIndex] * 512 + kVhdDynamicBitmapBytes + inner;
       LARGE_INTEGER li{};
       li.QuadPart = (LONGLONG)fileOff;
       if (!SetFilePointerEx(h_.get(), li, nullptr, FILE_BEGIN)) {
@@ -318,14 +323,13 @@ public:
         memset(buf, 0, len);
         return;
       }
-      uint64_t blockStart = blockIndex * kVhdDynamicBlockSize;
-      uint64_t inner = logicalOff - blockStart;
+      uint64_t inner = logicalOff - blockIndex * kVhdDynamicBlockSize;
       uint32_t chunk = (uint32_t)std::min((uint64_t)len, kVhdDynamicBlockSize - inner);
 
       if (bat_[blockIndex] == 0xFFFFFFFFu) {
         memset(buf, 0, chunk);
       } else {
-        uint64_t fileOff = (uint64_t)bat_[blockIndex] * 512 + inner;
+        uint64_t fileOff = (uint64_t)bat_[blockIndex] * 512 + kVhdDynamicBitmapBytes + inner;
         LARGE_INTEGER li{};
         li.QuadPart = (LONGLONG)fileOff;
         if (!SetFilePointerEx(h_.get(), li, nullptr, FILE_BEGIN)) {
@@ -347,11 +351,12 @@ public:
 
   void Finalize() override {
     if (batDirty_) FlushBAT();
+
     VhdFooter f{};
     memcpy(f.cookie, "conectix", 8);
     f.features = be32(0x00000002u);
     f.fileFormatVersion = be32(0x00010000u);
-    f.dataOffset = be64(0xFFFFFFFFFFFFFFFFull);
+    f.dataOffset = be64(kVhdDynHeaderOff); // points to the Dynamic Disk Header
 
     using namespace std::chrono;
     auto now = system_clock::now();
@@ -385,6 +390,7 @@ public:
     f.checksum = be32(csum);
     memcpy(raw.data(), &f, sizeof(f));
 
+    // Write footer at end of data
     LARGE_INTEGER li{};
     li.QuadPart = (LONGLONG)nextBlockFileOffset_;
     if (!SetFilePointerEx(h_.get(), li, nullptr, FILE_BEGIN)) {
@@ -396,6 +402,18 @@ public:
       DWORD e = GetLastError();
       throw std::runtime_error("Write VHD dynamic footer failed: " + narrow(winerr(e)));
     }
+
+    // Write footer copy at offset 0
+    li.QuadPart = 0;
+    if (!SetFilePointerEx(h_.get(), li, nullptr, FILE_BEGIN)) {
+      DWORD e = GetLastError();
+      throw std::runtime_error("Seek VHD dynamic footer copy failed: " + narrow(winerr(e)));
+    }
+    if (!WriteFile(h_.get(), raw.data(), (DWORD)raw.size(), &bw, nullptr) || bw != raw.size()) {
+      DWORD e = GetLastError();
+      throw std::runtime_error("Write VHD dynamic footer copy failed: " + narrow(winerr(e)));
+    }
+
     if (!FlushFileBuffers(h_.get())) {
       DWORD e = GetLastError();
       throw std::runtime_error("FlushFileBuffers(VHD dynamic) failed: " + narrow(winerr(e)));
@@ -416,6 +434,36 @@ private:
     return ok && err == ERROR_SUCCESS;
   }
 
+  void AllocateBlock(uint64_t blockIndex) {
+    bat_[blockIndex] = (uint32_t)(nextBlockFileOffset_ / 512);
+    batDirty_ = true;
+
+    // Write all-ones bitmap (all sectors present)
+    std::array<uint8_t, kVhdDynamicBitmapBytes> bitmap;
+    bitmap.fill(0xFF);
+    LARGE_INTEGER li{};
+    li.QuadPart = (LONGLONG)nextBlockFileOffset_;
+    if (!SetFilePointerEx(h_.get(), li, nullptr, FILE_BEGIN)) {
+      DWORD e = GetLastError();
+      throw std::runtime_error("Seek VHD block bitmap failed: " + narrow(winerr(e)));
+    }
+    DWORD bw = 0;
+    if (!WriteFile(h_.get(), bitmap.data(), kVhdDynamicBitmapBytes, &bw, nullptr) || bw != kVhdDynamicBitmapBytes) {
+      DWORD e = GetLastError();
+      throw std::runtime_error("Write VHD block bitmap failed: " + narrow(winerr(e)));
+    }
+
+    uint64_t newEnd = nextBlockFileOffset_ + kVhdDynamicBitmapBytes + kVhdDynamicBlockSize;
+    li.QuadPart = (LONGLONG)newEnd;
+    if (!SetFilePointerEx(h_.get(), li, nullptr, FILE_BEGIN) || !SetEndOfFile(h_.get())) {
+      DWORD e = GetLastError();
+      throw std::runtime_error("SetEndOfFile(VHD dynamic block) failed: " + narrow(winerr(e)));
+    }
+    if (hasManageVolumePriv_)
+      SetFileValidData(h_.get(), (LONGLONG)newEnd);
+    nextBlockFileOffset_ = newEnd;
+  }
+
   void FlushBAT() {
     std::vector<uint8_t> batBuf(numBlocks_ * 4);
     for (uint64_t i = 0; i < numBlocks_; ++i) {
@@ -423,7 +471,7 @@ private:
       memcpy(batBuf.data() + i * 4, &beEnt, 4);
     }
     LARGE_INTEGER li{};
-    li.QuadPart = 1024;
+    li.QuadPart = (LONGLONG)kVhdDynBatOff;
     SetFilePointerEx(h_.get(), li, nullptr, FILE_BEGIN);
     DWORD bw = 0;
     WriteFile(h_.get(), batBuf.data(), (DWORD)batBuf.size(), &bw, nullptr);

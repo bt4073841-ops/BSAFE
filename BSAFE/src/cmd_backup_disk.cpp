@@ -23,6 +23,23 @@ static std::wstring safe_name(std::wstring s) {
   return SanitizeFilenameComponent(std::move(s));
 }
 
+static std::wstring volume_display_name(const std::wstring& volumePath) {
+  std::wstring path = volumePath;
+  if (path.empty()) return L"";
+  if (path.back() != L'\\') path += L'\\';
+  DWORD required = 0;
+  (void)GetVolumePathNamesForVolumeNameW(path.c_str(), nullptr, 0, &required);
+  if (required > 0) {
+    std::vector<wchar_t> buf((size_t)required + 1, 0);
+    if (GetVolumePathNamesForVolumeNameW(path.c_str(), buf.data(), (DWORD)buf.size(), &required) && buf[0]) {
+      std::wstring mount(buf.data());
+      if (mount.size() >= 2 && mount[1] == L':') return mount.substr(0, 2);
+      return mount;
+    }
+  }
+  return volumePath;
+}
+
 static uint64_t get_disk_length_bytes(HANDLE hDisk) {
   GET_LENGTH_INFORMATION gli{};
   DWORD br = 0;
@@ -374,8 +391,29 @@ int cmd_backup_disk(const Args& args) {
   DiskLayout layout = ReadDiskLayout(disk);
   auto vols = EnumerateVolumesOnDisk(disk);
 
+  // Pre-count volumes that will actually be backed up.
+  struct VolInfo { std::wstring path; uint64_t start; uint64_t len; std::wstring displayName; };
+  std::vector<VolInfo> validVols;
+  for (const auto& v : vols) {
+    uint64_t s = 0, l = 0;
+    if (!GetVolumeDiskExtent(v, disk, s, l)) continue;
+    validVols.push_back({v, s, l, volume_display_name(v)});
+  }
+  int volCount = (int)validVols.size();
+
+  if (args.telemetryOutput) {
+    std::cout << "DISK_INFO\t" << volCount << "\n";
+    std::cout.flush();
+  } else {
+    std::cout << "[BSAFE] Disk backup: " << volCount << " volume(s) on PhysicalDrive" << disk << "\n";
+  }
+
   std::wstring ts = iso_utc_now();
   std::wstring machine = get_machine_name();
+
+  if (args.telemetryOutput) Machine::phase(true, "disk_meta", 0, 0);
+  if (!args.telemetryOutput)
+    std::cout << "[BSAFE] Backing up disk metadata (MBR/GPT)...\n";
 
   RescueStats diskRescueStats{};
   fs::path diskMetaManifest = backup_diskmeta_manifest(repoRoot, disk, machine, ts, args.chunkKiB, args.packMiB, !args.noCompress, encryptionKeyPtr, args.rescueBackup, &diskRescueStats);
@@ -400,11 +438,21 @@ int cmd_backup_disk(const Args& args) {
   bool first = true;
   struct Covered { uint64_t start; uint64_t len; };
   std::vector<Covered> covered;
+  int volIndex = 0;
 
-  for (const auto& v : vols) {
-    uint64_t start=0, len=0;
-    if (!GetVolumeDiskExtent(v, disk, start, len)) continue;
-    covered.push_back({start,len});
+  for (const auto& vi : validVols) {
+    const auto& v = vi.path;
+    uint64_t start = vi.start, len = vi.len;
+    covered.push_back({start, len});
+    volIndex++;
+
+    std::string volLabel = narrow(vi.displayName);
+    if (args.telemetryOutput) {
+      std::cout << "DISK_VOL\t" << volIndex << "\t" << volCount << "\t" << volLabel << "\n";
+      std::cout.flush();
+    } else {
+      std::cout << "[BSAFE] Volume " << volIndex << "/" << volCount << ": " << volLabel << "\n";
+    }
 
     std::wstring fsW;
     uint64_t total = 0;

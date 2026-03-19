@@ -61,14 +61,14 @@
       <SDLCheck>true</SDLCheck>
       <ConformanceMode>true</ConformanceMode>
       <LanguageStandard>stdcpp17</LanguageStandard>
-      <PreprocessorDefinitions>NOMINMAX;_UNICODE;UNICODE;BSAFE_VERSION_DEFAULT=&quot;$(BsafeVersion)&quot;;%(PreprocessorDefinitions)</PreprocessorDefinitions>
-      <AdditionalIncludeDirectories>..\BSAFE_Core\include;..\BSAFE_ServiceCommon;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <PreprocessorDefinitions>CURL_STATICLIB;NOMINMAX;_UNICODE;UNICODE;BSAFE_VERSION_DEFAULT=&quot;$(BsafeVersion)&quot;;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <AdditionalIncludeDirectories>..\BSAFE_Core\include;..\BSAFE_ServiceCommon;..\BSAFE\src;..\third_party\curl\include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
       <AdditionalOptions>/FS %(AdditionalOptions)</AdditionalOptions>
     </ClCompile>
     <Link>
       <SubSystem>Console</SubSystem>
-      <AdditionalLibraryDirectories>$(OutDir);%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
-      <AdditionalDependencies>BSAFE_Engine.lib;VssApi.lib;Ole32.lib;OleAut32.lib;bcrypt.lib;Iphlpapi.lib;Ws2_32.lib;Winhttp.lib;Crypt32.lib;Advapi32.lib;Mpr.lib;%(AdditionalDependencies)</AdditionalDependencies>
+      <AdditionalLibraryDirectories>$(OutDir);..\third_party\curl\lib;%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
+      <AdditionalDependencies>BSAFE_Engine.lib;libcurl-d.lib;zlibd.lib;VssApi.lib;Ole32.lib;OleAut32.lib;bcrypt.lib;Iphlpapi.lib;Ws2_32.lib;Winhttp.lib;Crypt32.lib;Advapi32.lib;Mpr.lib;Wldap32.lib;Normaliz.lib;Secur32.lib;%(AdditionalDependencies)</AdditionalDependencies>
     </Link>
   </ItemDefinitionGroup>
   <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Release|x64' Or '$(Configuration)|$(Platform)'=='Recovery|x64'">
@@ -79,9 +79,9 @@
       <LanguageStandard>stdcpp17</LanguageStandard>
       <FunctionLevelLinking>true</FunctionLevelLinking>
       <IntrinsicFunctions>true</IntrinsicFunctions>
-      <PreprocessorDefinitions>NOMINMAX;_UNICODE;UNICODE;BSAFE_VERSION_DEFAULT=&quot;$(BsafeVersion)&quot;;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <PreprocessorDefinitions>CURL_STATICLIB;NOMINMAX;_UNICODE;UNICODE;BSAFE_VERSION_DEFAULT=&quot;$(BsafeVersion)&quot;;%(PreprocessorDefinitions)</PreprocessorDefinitions>
       <RuntimeLibrary>MultiThreaded</RuntimeLibrary>
-      <AdditionalIncludeDirectories>..\BSAFE_Core\include;..\BSAFE_ServiceCommon;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <AdditionalIncludeDirectories>..\BSAFE_Core\include;..\BSAFE_ServiceCommon;..\BSAFE\src;..\third_party\curl\include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
       <AdditionalOptions>/FS %(AdditionalOptions)</AdditionalOptions>
       <DebugInformationFormat>None</DebugInformationFormat>
     </ClCompile>
@@ -90,8 +90,8 @@
       <EnableCOMDATFolding>true</EnableCOMDATFolding>
       <OptimizeReferences>true</OptimizeReferences>
       <GenerateDebugInformation>false</GenerateDebugInformation>
-      <AdditionalLibraryDirectories>$(OutDir);%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
-      <AdditionalDependencies>BSAFE_Engine.lib;VssApi.lib;Ole32.lib;OleAut32.lib;bcrypt.lib;Iphlpapi.lib;Ws2_32.lib;Winhttp.lib;Crypt32.lib;Advapi32.lib;Mpr.lib;%(AdditionalDependencies)</AdditionalDependencies>
+      <AdditionalLibraryDirectories>$(OutDir);..\third_party\curl\lib;%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
+      <AdditionalDependencies>BSAFE_Engine.lib;libcurl.lib;zlib.lib;VssApi.lib;Ole32.lib;OleAut32.lib;bcrypt.lib;Iphlpapi.lib;Ws2_32.lib;Winhttp.lib;Crypt32.lib;Advapi32.lib;Mpr.lib;Wldap32.lib;Normaliz.lib;Secur32.lib;%(AdditionalDependencies)</AdditionalDependencies>
     </Link>
   </ItemDefinitionGroup>
   <ItemGroup>

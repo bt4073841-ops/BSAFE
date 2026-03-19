@@ -1113,10 +1113,7 @@ if ($method === 'GET' && $path === '/api/account/me') {
         exit;
     }
     $isAdmin = $store->isAdmin($userId);
-    $adminLaunchPath = null;
-    if ($isAdmin) {
-        $adminLaunchPath = bsafe_admin_current_route_path($store, $userId);
-    } else {
+    if (!$isAdmin) {
         bsafe_admin_clear_session();
     }
     $unreadAlerts = $store->countUnreadAlerts($userId, $isAdmin);
@@ -1127,7 +1124,6 @@ if ($method === 'GET' && $path === '/api/account/me') {
         'email' => (string) ($payload['email'] ?? ''),
         'admin' => $isAdmin,
         'isAdmin' => $isAdmin,
-        'adminLaunchPath' => $adminLaunchPath,
         'timezone' => (string) ($profileData['timezone'] ?? 'UTC'),
         'dateLocale' => (string) ($profileData['date_locale'] ?? ''),
         'unreadAlerts' => $unreadAlerts,
@@ -3008,6 +3004,79 @@ if ($method === 'GET' && preg_match('#^/api/admin/price-calculator$#', $path)) {
     }
     http_response_code(400);
     echo json_encode(['error' => 'Provide discountPercent or priceCents.']);
+    exit;
+}
+
+// POST /api/admin/email/test-smtp
+if ($method === 'POST' && $path === '/api/admin/email/test-smtp') {
+    api_require_csrf();
+    require_once __DIR__ . '/includes/email.php';
+    $host = trim((string) ($_POST['smtp_host'] ?? ''));
+    $port = max(1, min(65535, (int) ($_POST['smtp_port'] ?? 587)));
+    $encryption = (string) ($_POST['smtp_encryption'] ?? 'starttls');
+    if (!in_array($encryption, ['starttls', 'ssl', 'none'], true)) $encryption = 'starttls';
+    $user = trim((string) ($_POST['smtp_user'] ?? ''));
+    $pass = (string) ($_POST['smtp_pass'] ?? '');
+    if ($pass === '' && $user !== '') {
+        $pass = (string) ($store->getSiteSetting('smtp_pass') ?? '');
+    }
+    $from = trim((string) ($_POST['smtp_from'] ?? ''));
+    $emailCfg = array_merge($cfg ?? [], ['smtp_encryption' => $encryption, 'smtp_ssl_verify' => false]);
+    $result = bsafe_smtp_test_connection($host, $port, $encryption, $user, $pass, $from, $emailCfg);
+    echo json_encode($result);
+    exit;
+}
+
+// POST /api/admin/email/send-test-email
+if ($method === 'POST' && $path === '/api/admin/email/send-test-email') {
+    api_require_csrf();
+    require_once __DIR__ . '/includes/validation.php';
+    require_once __DIR__ . '/includes/email.php';
+    require_once __DIR__ . '/includes/email_config.php';
+    $testTo = validation_email($_POST['smtp_test_to'] ?? null);
+    if ($testTo === null) {
+        echo json_encode(['ok' => false, 'message' => 'Enter a valid email in "Test email to". Use a different address than From.']);
+        exit;
+    }
+    $emailCfg = get_email_cfg($store, $cfg ?? []);
+    $host = substr(trim((string) ($_POST['smtp_host'] ?? '')), 0, 255);
+    $port = max(1, min(65535, (int) ($_POST['smtp_port'] ?? 587)));
+    $encryption = (string) ($_POST['smtp_encryption'] ?? 'starttls');
+    if (!in_array($encryption, ['starttls', 'ssl', 'none'], true)) $encryption = 'starttls';
+    $user = substr(trim((string) ($_POST['smtp_user'] ?? '')), 0, 255);
+    $passFromForm = (string) ($_POST['smtp_pass'] ?? '');
+    $from = substr(trim((string) ($_POST['smtp_from'] ?? '')), 0, 255);
+    if ($host !== '') $emailCfg['smtp_host'] = $host;
+    if ($port > 0) $emailCfg['smtp_port'] = $port;
+    $emailCfg['smtp_encryption'] = $encryption;
+    if ($user !== '') $emailCfg['smtp_user'] = $user;
+    if ($passFromForm !== '') $emailCfg['smtp_pass'] = $passFromForm;
+    if ($from !== '') $emailCfg['smtp_from'] = $from;
+
+    if (trim((string) ($emailCfg['smtp_host'] ?? '')) === '' || trim((string) ($emailCfg['smtp_user'] ?? '')) === '' || trim((string) ($emailCfg['smtp_from'] ?? '')) === '') {
+        echo json_encode(['ok' => false, 'message' => 'Fill in SMTP host, username, and From address.']);
+        exit;
+    }
+    if (($emailCfg['smtp_pass'] ?? '') === '') {
+        echo json_encode(['ok' => false, 'message' => 'Enter SMTP password and send test again.']);
+        exit;
+    }
+    if ($passFromForm !== '') {
+        $now = isoUtc();
+        $store->upsertSiteSetting('smtp_host', $host, $now);
+        $store->upsertSiteSetting('smtp_port', (string) $port, $now);
+        $store->upsertSiteSetting('smtp_encryption', $encryption, $now);
+        $store->upsertSiteSetting('smtp_user', $user, $now);
+        $store->upsertSiteSetting('smtp_pass', $passFromForm, $now);
+        $store->upsertSiteSetting('smtp_from', $from, $now);
+    }
+    try {
+        bsafe_send_email($testTo, 'signup', '123456', $emailCfg);
+        echo json_encode(['ok' => true, 'message' => 'Test email sent to ' . $testTo . '.']);
+    } catch (Throwable $e) {
+        error_log('[BSAFE] /api/admin/email/send-test-email failed: ' . $e->getMessage());
+        echo json_encode(['ok' => false, 'message' => $e->getMessage()]);
+    }
     exit;
 }
 

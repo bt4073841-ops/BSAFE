@@ -26,6 +26,7 @@ struct BackupPlan {
   bool enabled = true;
   bool encrypt = false;       // store chunk payloads encrypted at rest (AES-256-GCM)
   bool noVss = false;         // skip VSS; read volume live (for USB/removable drives)
+  bool includeTransient = false; // include transient OS files/paths normally excluded from backups
   std::string scheduleMode;   // none | daily | weekly
   std::string scheduleTimeUtc; // HH:MM or day@HH:MM (weekly: mon@02:00)
 };
@@ -144,6 +145,8 @@ bool SetDestinationCredentials(const std::wstring& destinationName, const std::w
 bool ListPlansFromRepo(const fs::path& repoRoot, std::vector<BackupPlan>& outPlans);
 bool GetPlanFromRepo(const fs::path& repoRoot, const std::string& planName, BackupPlan& outPlan);
 bool UpsertPlanInRepo(const fs::path& repoRoot, const BackupPlan& plan);
+bool PlanExistsInRepo(const fs::path& repoRoot, const std::string& planName);
+std::string GenerateUniquePlanName(const fs::path& repoRoot, const std::string& baseName = "default");
 bool DeletePlanFromRepo(const fs::path& repoRoot, const std::string& planName);
 bool EnsureDefaultPlanInRepo(const fs::path& repoRoot, BackupPlan* outDefaultPlan = nullptr);
 

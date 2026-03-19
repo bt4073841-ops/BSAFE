@@ -541,9 +541,6 @@ public partial class MainWindow
 
     private void UpdateLicenseGateVisuals()
     {
-        if (_planListPlayBtn != null && !_planRunInProgress)
-            _planListPlayBtn.IsEnabled = _licenseActive;
-
         if (_licenseBanner != null)
             _licenseBanner.Visibility = _licenseActive ? Visibility.Collapsed : Visibility.Visible;
     }

@@ -1,15 +1,10 @@
 # BSAFE Licensing Portal
 # Update Sitemap URL below if deploying to a different domain
-# Admin bootstrap, dynamic admin routes, API, account, and analytics are not for crawlers or indexing.
+# API, account, and analytics are not for crawlers or indexing.
 User-agent: *
 Allow: /
-Disallow: /admin
-Disallow: /admin/
-Disallow: /badmin
-Disallow: /badmin/
-Disallow: /panel/
-Disallow: /analytics
 Disallow: /api/
 Disallow: /account
+Disallow: /analytics
 
 Sitemap: https://www.bsafesoft.com/sitemap.xml

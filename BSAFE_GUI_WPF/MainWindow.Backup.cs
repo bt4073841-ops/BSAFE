@@ -32,12 +32,21 @@ public partial class MainWindow
     private readonly TextBox _planRepoBox = new(); // set from selected destination in Add Plan
     private readonly ComboBox _addPlanDestinationCombo = new() { MinWidth = 220 };
 
-    private readonly TextBox _planNameBox = new() { Text = "default" };
+    private readonly TextBox _planNameBox = new() { Text = "" };
     private readonly ComboBox _planTypeBox = new();
     private readonly TextBox _planDaysBox = new() { Text = "7" };
     private readonly CheckBox _planEncryptCheck = new()
     {
         Content = new TextBlock { Text = "Encrypt backup (AES-256-GCM at rest)", Foreground = new SolidColorBrush(System.Windows.Media.Color.FromArgb(255, 200, 210, 230)) }
+    };
+    private readonly CheckBox _planIncludeTransientCheck = new()
+    {
+        Content = new TextBlock
+        {
+            Text = "Include transient OS files (pagefile, hiberfil, temp, recycle bin)",
+            Foreground = new SolidColorBrush(System.Windows.Media.Color.FromArgb(255, 200, 210, 230)),
+            TextWrapping = TextWrapping.Wrap
+        }
     };
     private const int MinEncryptionPasswordLength = 8;
     private readonly PasswordBox _planEncryptPassword = new();
@@ -49,7 +58,6 @@ public partial class MainWindow
         TextWrapping = TextWrapping.Wrap,
         Margin = new Thickness(0, 2, 0, 0)
     };
-    private readonly PasswordBox _planRunEncryptPassword = new() { MinWidth = 160 };
     private readonly ComboBox _planVolumeCombo = new() { MinWidth = 120 };
     private readonly ListBox _planVolumeList = new() { MinHeight = 50, MaxHeight = 80, SelectionMode = SelectionMode.Single };
     private readonly List<string> _selectedVolumes = new();
@@ -72,17 +80,6 @@ public partial class MainWindow
     private int _editingPlanIndex = -1;
     private int _selectedPlanIndex = -1;
     private UIElement? _planListView;
-    private Border? _planListControlStrip;
-    private Border? _planRunEncryptPanel;
-    private ProgressBar? _planListProgressBar;
-    private TextBlock? _planListProgressText;
-    private Button? _planListPlayBtn;
-    private Button? _planListStopBtn;
-    private Button? _planListPauseBtn;
-    private TextBlock? _planListPlayIcon;
-    private TextBlock? _planListStopIcon;
-    private TextBlock? _planListPauseIcon;
-    private DispatcherTimer? _planProgressTimer;
     private bool _planRunInProgress;
     private string _lastActivityState = "";
 
@@ -117,31 +114,6 @@ public partial class MainWindow
         var planListStack = new StackPanel();
         _planListView = planListStack;
         planListStack.Children.Add(Row(BtnSub("Refresh", (_, _) => { _ = ListPlansAsync(); })));
-        _planListControlStrip = BuildPlanListControlStrip();
-        planListStack.Children.Add(_planListControlStrip);
-        StyledInput(_planRunEncryptPassword);
-        _planRunEncryptPanel = new Border
-        {
-            Visibility = Visibility.Collapsed,
-            Margin = new Thickness(0, 6, 0, 0),
-            Child = new StackPanel
-            {
-                Orientation = Orientation.Horizontal,
-                Children =
-                {
-                    new TextBlock
-                    {
-                        Text = "Encryption password (optional if stored in Credential Manager):",
-                        FontSize = 12,
-                        Foreground = new SolidColorBrush(System.Windows.Media.Color.FromArgb(200, 170, 180, 210)),
-                        VerticalAlignment = VerticalAlignment.Center,
-                        Margin = new Thickness(0, 0, 8, 0)
-                    },
-                    new Border { Child = _planRunEncryptPassword, Padding = new Thickness(0), MinWidth = 160 }
-                }
-            }
-        };
-        planListStack.Children.Add(_planRunEncryptPanel);
         planListStack.Children.Add(new TextBlock { Text = "Backup Plans", FontSize = 12, Foreground = new SolidColorBrush(System.Windows.Media.Color.FromArgb(180, 130, 140, 170)), Margin = new Thickness(0, 8, 0, 4) });
         planListStack.Children.Add(new Border
         {
@@ -169,6 +141,7 @@ public partial class MainWindow
                 WithTopMargin(Labeled("Encryption password (stored in Windows Credential Manager for scheduled runs)", PasswordWithReveal(_planEncryptPassword)), 4),
                 WithTopMargin(_planEncryptValidationMessage, 2),
                 WithTopMargin(BuildVolumeSelectionPanel(), 6),
+                WithTopMargin(Row(_planIncludeTransientCheck), 6),
                 WithTopMargin(new TextBlock { Text = "Schedule", FontSize = 12, Foreground = new SolidColorBrush(System.Windows.Media.Color.FromArgb(180, 130, 140, 170)) }, 8),
                 WithTopMargin(BuildScheduleForm(), 4),
                 WithTopMargin(Row(
@@ -426,7 +399,7 @@ public partial class MainWindow
         var dict = new Dictionary<string, string>
         {
             ["repo"] = repo,
-            ["name"] = string.IsNullOrWhiteSpace(_planNameBox.Text) ? "default" : _planNameBox.Text.Trim(),
+            ["name"] = _planNameBox.Text?.Trim() ?? "",
             ["type"] = SelectedText(_planTypeBox, "incremental"),
             ["keepDays"] = _planDaysBox.Text.Trim(),
             ["volume"] = volumeValue,
@@ -434,6 +407,7 @@ public partial class MainWindow
             ["scheduleTimeUtc"] = scheduleTimeUtc
         };
         dict["encrypt"] = _planEncryptCheck.IsChecked == true ? "1" : "0";
+        dict["includeTransient"] = _planIncludeTransientCheck.IsChecked == true ? "1" : "0";
         return dict;
     }
 
@@ -481,61 +455,73 @@ public partial class MainWindow
             var phase = GetField(resp, "phase");
             var op = GetField(resp, "operation");
             var pctStr = GetField(resp, "progressPct");
-            int pct = int.TryParse(pctStr, out var v) && v >= 0 && v <= 100 ? v : 0;
+            int pct = int.TryParse(pctStr, out var v) && v >= 0 && v <= 100 ? v : -1;
             ulong bytesProcessed = ulong.TryParse(GetField(resp, "bytesProcessed"), out var bp) ? bp : 0;
             ulong bytesTotal = ulong.TryParse(GetField(resp, "bytesTotal"), out var bt) ? bt : 0;
             ulong etaSec = ulong.TryParse(GetField(resp, "etaSec"), out var es) ? es : 0;
             ulong elapsedSec = ulong.TryParse(GetField(resp, "elapsedSec"), out var els) ? els : 0;
-            var phaseLabelPlan = string.IsNullOrWhiteSpace(planName) ? $"{op} {GetPhaseDisplayName(phase)}" : $"{planName}: {GetPhaseDisplayName(phase)}";
-            var detail = FormatProgressDetail(pct, bytesProcessed, bytesTotal, etaSec, elapsedSec);
+            var lastError = GetField(resp, "lastError");
+            int diskVolCount = int.TryParse(GetField(resp, "diskVolCount"), out var dvc) ? dvc : 0;
+            int diskVolIndex = int.TryParse(GetField(resp, "diskVolIndex"), out var dvi) ? dvi : 0;
+            var diskVolLabel = GetField(resp, "diskVolLabel") ?? "";
+            var phaseLabel = GetPhaseDisplayName(phase);
+            if (diskVolCount > 1 && diskVolIndex > 0 && !string.IsNullOrEmpty(diskVolLabel))
+                phaseLabel = $"{diskVolLabel} ({diskVolIndex}/{diskVolCount}) {phaseLabel}";
+            var phaseLabelPlan = string.IsNullOrWhiteSpace(planName) ? $"{op} {phaseLabel}" : $"{planName}: {phaseLabel}";
 
             await Dispatcher.InvokeAsync(() =>
             {
-                var isBackupOp = string.IsNullOrEmpty(op) || op.Contains("backup", StringComparison.OrdinalIgnoreCase);
-                if ((string.Equals(state, "running", StringComparison.OrdinalIgnoreCase) || string.Equals(state, "paused", StringComparison.OrdinalIgnoreCase)) && isBackupOp)
+                bool isBackupOp = string.IsNullOrEmpty(op) || op.Contains("backup", StringComparison.OrdinalIgnoreCase);
+                bool isRestoreOp = !string.IsNullOrEmpty(op) && op.Contains("restore", StringComparison.OrdinalIgnoreCase);
+                bool isTrackedOp = isBackupOp || isRestoreOp;
+                bool isRunning = string.Equals(state, "running", StringComparison.OrdinalIgnoreCase) || string.Equals(state, "paused", StringComparison.OrdinalIgnoreCase);
+                bool isTerminal = state is "success" or "cancelled" or "failure" or "failed";
+                bool prevTerminal = _lastActivityState is "success" or "cancelled" or "failure" or "failed";
+
+                _lastActivityState = state ?? "";
+
+                if (isRunning && isTrackedOp)
                 {
                     if (string.Equals(phase, "starting", StringComparison.OrdinalIgnoreCase))
                         _progressDataPhaseStartUtc = null;
-                    _lastActivityState = state ?? "";
+
                     int displayPct = GetDisplayProgressPct(phase, pct, true);
                     var detailForDisplay = FormatProgressDetail(displayPct, bytesProcessed, bytesTotal, etaSec, elapsedSec);
-                    var planTextStable = string.IsNullOrEmpty(detailForDisplay) ? phaseLabelPlan : $"{phaseLabelPlan}  {detailForDisplay}";
-                    if (string.Equals(_currentSection, "plans", StringComparison.OrdinalIgnoreCase))
+                    var activityText = string.IsNullOrEmpty(detailForDisplay) ? phaseLabelPlan : $"{phaseLabelPlan}  {detailForDisplay}";
+
+                    if (isBackupOp)
                     {
                         _planRunInProgress = true;
-                        UpdatePlanControlStripState(true, string.Equals(state, "paused", StringComparison.OrdinalIgnoreCase));
-                        if (_planListPlayBtn != null) _planListPlayBtn.IsEnabled = false;
-                        if (_planListProgressBar != null)
-                        {
-                            _planListProgressBar.Visibility = Visibility.Visible;
-                            _planListProgressBar.Value = displayPct;
-                            _planListProgressBar.IsIndeterminate = displayPct <= 0;
-                        }
-                        if (_planListProgressText != null)
-                        {
-                            _planListProgressText.Text = planTextStable;
-                            _planListProgressText.Visibility = Visibility.Visible;
-                        }
-                        if (_planProgressTimer == null)
-                        {
-                            _planProgressTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
-                            _planProgressTimer.Tick += PlanProgressTimer_Tick;
-                        }
-                        if (!_planProgressTimer.IsEnabled)
-                            _planProgressTimer.Start();
                     }
-                }
-                else
-                {
-                    _progressDataPhaseStartUtc = null;
-                    if (_planRunInProgress && _planProgressTimer == null)
+                    else if (_planRunInProgress)
                     {
                         _planRunInProgress = false;
-                        UpdatePlanControlStripState(false);
-                        if (_planListPlayBtn != null) _planListPlayBtn.IsEnabled = true;
-                        if (_planListProgressBar != null) { _planListProgressBar.Visibility = Visibility.Collapsed; _planListProgressBar.IsIndeterminate = false; }
-                        if (_planListProgressText != null) _planListProgressText.Visibility = Visibility.Collapsed;
                     }
+
+                    bool isPaused = string.Equals(state, "paused", StringComparison.OrdinalIgnoreCase);
+                    UpdateGlobalActivityBar(op ?? "", activityText, displayPct, displayPct <= 0,
+                        showCancel: isRestoreOp,
+                        showBackupControls: isBackupOp,
+                        backupPaused: isPaused);
+                    return;
+                }
+
+                _progressDataPhaseStartUtc = null;
+                if (_planRunInProgress)
+                {
+                    _planRunInProgress = false;
+                }
+                HideGlobalActivityBar();
+
+                if (isTerminal && isBackupOp && !prevTerminal)
+                {
+                    var success = string.Equals(state, "success", StringComparison.OrdinalIgnoreCase);
+                    var cancelled = string.Equals(state, "cancelled", StringComparison.OrdinalIgnoreCase);
+                    if (!success && !cancelled && !string.IsNullOrWhiteSpace(lastError))
+                        AppendOutput($"[{DateTime.Now:T}] [backup] Error: {lastError}");
+                    _statusText.Text = success ? "Backup completed." : (cancelled ? "Backup cancelled." : "Backup failed. Check Logs.");
+                    ShowFeedbackOnDispatcher(success ? "Backup completed." : (cancelled ? "Backup cancelled." : "Backup failed. Check the Logs tab for details."), !success && !cancelled);
+                    _ = ListPlansAsync();
                 }
             });
         }
@@ -612,7 +598,7 @@ public partial class MainWindow
             {
                 AppendOutput($"[{DateTime.Now:T}] [plan_list] No plans could be loaded (UNC needs credentials). Showing last known list if any.");
                 _statusText.Text = "No plans yet. Add a destination first.";
-                ShowFeedbackOnDispatcher("Get started: Go to Manage > Destinations to add a backup destination, then Add Plan to create your first backup. For UNC paths, enter username and password and click Save.", false, 8, infoStyle: true);
+                ShowFeedbackOnDispatcher("Get started: Click Destinations to add a backup destination, then Add Plan to create your first backup. For UNC paths, enter username and password and click Save.", false, 8, infoStyle: true);
             }
             _repoStatusByPath.Clear();
             var repos = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -712,145 +698,6 @@ public partial class MainWindow
         return map;
     }
 
-    private void UpdatePlanControlStripState(bool running, bool paused = false)
-    {
-        // Default (not running): stop is "active" (red), play and pause white. When running: play=green, stop=red, pause=orange.
-        if (_planListPlayIcon != null) _planListPlayIcon.Foreground = running ? s_planBtnGreen : s_planBtnWhite;
-        if (_planListStopIcon != null) _planListStopIcon.Foreground = s_planBtnRed;
-        if (_planListPauseIcon != null) _planListPauseIcon.Foreground = (running || paused) ? s_planBtnOrange : s_planBtnWhite;
-        if (_planListPlayBtn != null) _planListPlayBtn.IsEnabled = !running;
-        if (_planListStopBtn != null) _planListStopBtn.IsEnabled = running;
-        if (_planListPauseBtn != null)
-        {
-            _planListPauseBtn.IsEnabled = running || paused;
-            _planListPauseBtn.ToolTip = paused ? "Resume backup" : "Pause backup";
-        }
-    }
-
-    private Border BuildPlanListControlStrip()
-    {
-        // Default: white icons; stop is "active" (red) since most of the time no backup is running
-        _planListPlayIcon = new TextBlock { Text = "\uE768", FontFamily = new FontFamily("Segoe MDL2 Assets"), FontSize = 11, Foreground = s_planBtnWhite };
-        _planListStopIcon = new TextBlock { Text = "\uE71A", FontFamily = new FontFamily("Segoe MDL2 Assets"), FontSize = 11, Foreground = s_planBtnRed };
-        _planListPauseIcon = new TextBlock { Text = "\uE769", FontFamily = new FontFamily("Segoe MDL2 Assets"), FontSize = 11, Foreground = s_planBtnWhite };
-
-        var planBtnBorderBrush = new SolidColorBrush(System.Windows.Media.Color.FromArgb(120, 80, 85, 100));
-
-        _planListPlayBtn = new Button
-        {
-            Content = _planListPlayIcon,
-            Padding = new Thickness(4, 2, 4, 2),
-            MinWidth = 24,
-            MinHeight = 22,
-            Background = s_planBtnBlack,
-            BorderBrush = planBtnBorderBrush,
-            BorderThickness = new Thickness(1),
-            ToolTip = "Run backup (selected plan)"
-        };
-        _planListPlayBtn.Click += (_, _) => { _ = RunSelectedPlanWithProgressAsync(); };
-        _planListStopBtn = new Button
-        {
-            Content = _planListStopIcon,
-            Padding = new Thickness(4, 2, 4, 2),
-            MinWidth = 24,
-            MinHeight = 22,
-            Background = s_planBtnBlack,
-            BorderBrush = planBtnBorderBrush,
-            BorderThickness = new Thickness(1),
-            ToolTip = "Stop backup"
-        };
-        _planListStopBtn.IsEnabled = false;
-        _planListStopBtn.Click += (_, _) => { _ = StopBackupAsync(); };
-        _planListPauseBtn = new Button
-        {
-            Content = _planListPauseIcon,
-            Padding = new Thickness(4, 2, 4, 2),
-            MinWidth = 24,
-            MinHeight = 22,
-            Background = s_planBtnBlack,
-            BorderBrush = planBtnBorderBrush,
-            BorderThickness = new Thickness(1),
-            ToolTip = "Pause backup"
-        };
-        _planListPauseBtn.IsEnabled = false;
-        _planListPauseBtn.Click += (_, _) => { _ = PauseOrResumeBackupAsync(); };
-
-        static void ApplyPlanButtonStyle(Button btn)
-        {
-            btn.Background = s_planBtnBlack;
-            btn.BorderThickness = new Thickness(0);
-            btn.Foreground = s_planBtnWhite;
-            var borderBrush = new SolidColorBrush(System.Windows.Media.Color.FromArgb(120, 80, 85, 100));
-            var template = new ControlTemplate(typeof(Button));
-            var borderFactory = new FrameworkElementFactory(typeof(System.Windows.Controls.Border));
-            borderFactory.SetBinding(System.Windows.Controls.Border.BackgroundProperty, new System.Windows.Data.Binding(nameof(Button.Background)) { RelativeSource = new RelativeSource(RelativeSourceMode.TemplatedParent) });
-            borderFactory.SetValue(System.Windows.Controls.Border.BorderBrushProperty, borderBrush);
-            borderFactory.SetValue(System.Windows.Controls.Border.BorderThicknessProperty, new Thickness(1));
-            borderFactory.SetValue(System.Windows.Controls.Border.PaddingProperty, new Thickness(4, 2, 4, 2));
-            var contentFactory = new FrameworkElementFactory(typeof(ContentPresenter));
-            contentFactory.SetValue(ContentPresenter.HorizontalAlignmentProperty, System.Windows.HorizontalAlignment.Center);
-            contentFactory.SetValue(ContentPresenter.VerticalAlignmentProperty, System.Windows.VerticalAlignment.Center);
-            borderFactory.AppendChild(contentFactory);
-            template.VisualTree = borderFactory;
-            var disabledTrigger = new Trigger { Property = UIElement.IsEnabledProperty, Value = false };
-            disabledTrigger.Setters.Add(new Setter(UIElement.OpacityProperty, 0.75));
-            template.Triggers.Add(disabledTrigger);
-            btn.Template = template;
-        }
-
-        static Border WrapPlanBtn(Button btn)
-        {
-            ApplyPlanButtonStyle(btn);
-            var border = new Border
-            {
-                Background = s_planBtnBlack,
-                BorderBrush = new SolidColorBrush(System.Windows.Media.Color.FromArgb(120, 80, 85, 100)),
-                BorderThickness = new Thickness(1),
-                Child = btn,
-                Padding = new Thickness(0)
-            };
-            return border;
-        }
-
-        var btnRow = new StackPanel { Orientation = Orientation.Horizontal };
-        btnRow.Children.Add(WrapPlanBtn(_planListPlayBtn));
-        btnRow.Children.Add(new Border { Width = 4, Background = new SolidColorBrush(System.Windows.Media.Colors.Transparent) });
-        btnRow.Children.Add(WrapPlanBtn(_planListStopBtn));
-        btnRow.Children.Add(new Border { Width = 4, Background = new SolidColorBrush(System.Windows.Media.Colors.Transparent) });
-        btnRow.Children.Add(WrapPlanBtn(_planListPauseBtn));
-        UpdatePlanControlStripState(false);
-
-        _planListProgressBar = new ProgressBar
-        {
-            Minimum = 0,
-            Maximum = 100,
-            Value = 0,
-            Height = 8,
-            Margin = new Thickness(0, 8, 0, 0),
-            Visibility = Visibility.Collapsed,
-            Foreground = new SolidColorBrush(System.Windows.Media.Color.FromArgb(255, 59, 130, 246)),
-            Background = new SolidColorBrush(System.Windows.Media.Color.FromArgb(40, 50, 60, 120))
-        };
-        _planListProgressText = new TextBlock
-        {
-            FontSize = 11,
-            Foreground = new SolidColorBrush(System.Windows.Media.Color.FromArgb(180, 130, 140, 170)),
-            Margin = new Thickness(0, 4, 0, 0),
-            Visibility = Visibility.Collapsed,
-            Text = ""
-        };
-
-        var stack = new StackPanel { Margin = new Thickness(0, 8, 0, 0) };
-        stack.Children.Add(btnRow);
-        stack.Children.Add(_planListProgressBar);
-        stack.Children.Add(_planListProgressText);
-
-        return new Border
-        {
-            Padding = new Thickness(0),
-            Child = stack
-        };
-    }
 
     private async Task StopBackupAsync()
     {
@@ -894,90 +741,6 @@ public partial class MainWindow
             AppendOutput($"[{DateTime.Now:T}] [{verb}] Error: {ex.Message}");
             _statusText.Text = (isPaused ? "Resume" : "Pause") + " request failed.";
             ShowFeedbackOnDispatcher((isPaused ? "Resume" : "Pause") + " request failed: " + ex.Message, true);
-        }
-    }
-
-    private async void PlanProgressTimer_Tick(object? sender, EventArgs e)
-    {
-        try
-        {
-            var req = new IpcMessage { Verb = "activity_status" };
-            var resp = await LocalIpcClient.RequestAsync(req);
-            await Dispatcher.InvokeAsync(() =>
-            {
-                if (_planListProgressBar == null || _planListProgressText == null) return;
-                var state = GetField(resp, "activityState");
-                var pctStr = GetField(resp, "progressPct");
-                var phase = GetField(resp, "phase");
-                var op = GetField(resp, "operation");
-                var pn = GetField(resp, "planName");
-                _lastActivityState = state ?? "";
-                var isBackupOp = string.IsNullOrEmpty(op) || op.Contains("backup", StringComparison.OrdinalIgnoreCase);
-                if (!isBackupOp)
-                {
-                    _planProgressTimer?.Stop();
-                    _planProgressTimer = null;
-                    _planRunInProgress = false;
-                    UpdatePlanControlStripState(false);
-                    if (_planListPlayBtn != null) _planListPlayBtn.IsEnabled = true;
-                    if (_planListProgressBar != null) { _planListProgressBar.Visibility = Visibility.Collapsed; _planListProgressBar.IsIndeterminate = false; }
-                    if (_planListProgressText != null) _planListProgressText.Visibility = Visibility.Collapsed;
-                    return;
-                }
-                var terminalState = state is "success" or "cancelled" or "failure" or "failed";
-                if (terminalState)
-                {
-                    _progressDataPhaseStartUtc = null;
-                    _planProgressTimer?.Stop();
-                    _planProgressTimer = null;
-                    _planRunInProgress = false;
-                    UpdatePlanControlStripState(false);
-                    if (_planListPlayBtn != null) _planListPlayBtn.IsEnabled = true;
-                    if (_planListProgressBar != null) { _planListProgressBar.Visibility = Visibility.Collapsed; _planListProgressBar.IsIndeterminate = false; }
-                    var success = string.Equals(state, "success", StringComparison.OrdinalIgnoreCase);
-                    var cancelled = string.Equals(state, "cancelled", StringComparison.OrdinalIgnoreCase);
-                    var lastError = GetField(resp, "lastError");
-                    if (!success && !cancelled && !string.IsNullOrWhiteSpace(lastError))
-                        AppendOutput($"[{DateTime.Now:T}] [backup] Error: {lastError}");
-                    _statusText.Text = success ? "Backup completed." : (cancelled ? "Backup cancelled." : "Backup failed. Check Logs.");
-                    ShowFeedbackOnDispatcher(success ? "Backup completed." : (cancelled ? "Backup cancelled." : "Backup failed. Check the Logs tab for details."), !success && !cancelled);
-                    if (_planListProgressText != null)
-                    {
-                        if (success)
-                            _planListProgressText.Visibility = Visibility.Collapsed;
-                        else
-                        {
-                            _planListProgressText.Text = cancelled ? "Backup cancelled." : "Backup failed. See Logs tab for details.";
-                            _planListProgressText.Visibility = Visibility.Visible;
-                            var hideTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(8) };
-                            hideTimer.Tick += (_, _) =>
-                            {
-                                hideTimer.Stop();
-                                if (_planListProgressText != null) _planListProgressText.Visibility = Visibility.Collapsed;
-                            };
-                            hideTimer.Start();
-                        }
-                    }
-                    _ = ListPlansAsync();
-                    return;
-                }
-                var pct = int.TryParse(pctStr, out var pctVal) ? pctVal : -1;
-                ulong bytesProcessed = ulong.TryParse(GetField(resp, "bytesProcessed"), out var bp) ? bp : 0;
-                ulong bytesTotal = ulong.TryParse(GetField(resp, "bytesTotal"), out var bt) ? bt : 0;
-                ulong etaSec = ulong.TryParse(GetField(resp, "etaSec"), out var es) ? es : 0;
-                ulong elapsedSec = ulong.TryParse(GetField(resp, "elapsedSec"), out var els) ? els : 0;
-                int displayPct = GetDisplayProgressPct(phase, pct, true);
-                _planListProgressBar.IsIndeterminate = displayPct <= 0;
-                _planListProgressBar.Value = displayPct;
-                UpdatePlanControlStripState(true, string.Equals(state, "paused", StringComparison.OrdinalIgnoreCase));
-                var phaseLabel = string.IsNullOrWhiteSpace(pn) ? $"{op} {GetPhaseDisplayName(phase)}" : $"{pn}: {GetPhaseDisplayName(phase)}";
-                var detail = FormatProgressDetail(displayPct, bytesProcessed, bytesTotal, etaSec, elapsedSec);
-                _planListProgressText.Text = string.IsNullOrEmpty(detail) ? phaseLabel : $"{phaseLabel}  {detail}";
-            });
-        }
-        catch (Exception ex)
-        {
-            _ = Dispatcher.BeginInvoke(() => AppendOutput($"[{DateTime.Now:T}] [activity_status] ERROR " + ex.Message));
         }
     }
 
@@ -1071,52 +834,28 @@ public partial class MainWindow
         }
         _planRunInProgress = true;
         _progressDataPhaseStartUtc = null;
-        UpdatePlanControlStripState(true);
-        if (_planListPlayBtn != null) _planListPlayBtn.IsEnabled = false;
-        if (_planListProgressBar != null) { _planListProgressBar.Value = 1; _planListProgressBar.Visibility = Visibility.Visible; _planListProgressBar.IsIndeterminate = false; }
-        if (_planListProgressText != null) { _planListProgressText.Text = "Starting backup..."; _planListProgressText.Visibility = Visibility.Visible; }
-
-        if (_planProgressTimer == null)
-        {
-            _planProgressTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
-            _planProgressTimer.Tick += PlanProgressTimer_Tick;
-        }
-        _planProgressTimer.Start();
+        UpdateGlobalActivityBar("backup", "Starting backup...", 1, indeterminate: false, showCancel: false, showBackupControls: true, backupPaused: false);
 
         var ok = false;
         try
         {
             var runFields = new Dictionary<string, string> { ["repo"] = repo, ["name"] = name };
-            if (!string.IsNullOrEmpty(_planRunEncryptPassword.Password)) runFields["password"] = _planRunEncryptPassword.Password;
             ok = await ExecuteIpcAsync("plan_run", runFields);
             if (!ok)
             {
                 _statusText.Text = "Backup failed to start or timed out. Check Logs.";
-                ShowFeedbackOnDispatcher("Backup failed to start or timed out. Check the Logs tab for details.", true);
+                if (IsPlanEncryptedValue(p.GetValueOrDefault("encrypt", "")))
+                    ShowFeedbackOnDispatcher("Encrypted plan failed to start. Open Add Plan/Edit Plan and save the repository encryption password in Credential Manager.", true);
+                else
+                    ShowFeedbackOnDispatcher("Backup failed to start or timed out. Check the Logs tab for details.", true);
             }
         }
         finally
         {
             if (!ok)
             {
-                _planProgressTimer?.Stop();
-                _planProgressTimer = null;
                 _planRunInProgress = false;
-                UpdatePlanControlStripState(false);
-                if (_planListPlayBtn != null) _planListPlayBtn.IsEnabled = true;
-                if (_planListProgressBar != null) { _planListProgressBar.Visibility = Visibility.Collapsed; _planListProgressBar.IsIndeterminate = false; }
-                if (_planListProgressText != null)
-                {
-                    _planListProgressText.Text = "Backup failed. See Logs tab for details.";
-                    _planListProgressText.Visibility = Visibility.Visible;
-                    var hideTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(8) };
-                    hideTimer.Tick += (_, _) =>
-                    {
-                        hideTimer.Stop();
-                        if (_planListProgressText != null) _planListProgressText.Visibility = Visibility.Collapsed;
-                    };
-                    hideTimer.Start();
-                }
+                HideGlobalActivityBar();
             }
         }
     }
@@ -1160,11 +899,6 @@ public partial class MainWindow
                 Foreground = new SolidColorBrush(System.Windows.Media.Color.FromArgb(140, 130, 140, 170)),
                 Margin = new Thickness(8, 12, 8, 12)
             });
-            if (_planRunEncryptPanel != null)
-            {
-                _planRunEncryptPanel.Visibility = Visibility.Collapsed;
-                _planRunEncryptPassword.Password = "";
-            }
             return;
         }
         var header = CreatePlanListRow(new[] { "Name", "Type", "Last Status", "Snapshots", "Retention", "Schedule" }, true);
@@ -1179,7 +913,9 @@ public partial class MainWindow
             var snapshots = "-";
             if (!string.IsNullOrWhiteSpace(repo) && _repoStatusByPath.TryGetValue(repo, out var repoStatus))
             {
-                snapshots = repoStatus.GetValueOrDefault("MANIFEST_COUNT", "-");
+                snapshots = (type == "bare_metal")
+                    ? repoStatus.GetValueOrDefault("DISK_MANIFEST_COUNT", repoStatus.GetValueOrDefault("MANIFEST_COUNT", "-"))
+                    : repoStatus.GetValueOrDefault("MANIFEST_COUNT", "-");
                 var lastFinished = repoStatus.GetValueOrDefault("LAST_FINISHED", "");
                 var lastResult = repoStatus.GetValueOrDefault("LAST_RESULT", "");
                 if (!string.IsNullOrWhiteSpace(lastFinished) && !string.IsNullOrWhiteSpace(status) && status != "-" && status != "never")
@@ -1196,15 +932,6 @@ public partial class MainWindow
             _planListHost.Children.Add(row);
         }
 
-        if (_planRunEncryptPanel != null)
-        {
-            var enc = _selectedPlanIndex >= 0 && _selectedPlanIndex < _planListData.Count
-                ? _planListData[_selectedPlanIndex].GetValueOrDefault("encrypt", "")
-                : "";
-            var isEncrypted = IsPlanEncryptedValue(enc);
-            _planRunEncryptPanel.Visibility = isEncrypted ? Visibility.Visible : Visibility.Collapsed;
-            if (!isEncrypted) _planRunEncryptPassword.Password = "";
-        }
     }
 
     private UIElement CreatePlanListRow(string[] cells, bool header, int planIndex = -1)
@@ -1354,10 +1081,11 @@ public partial class MainWindow
 
     private void ClearPlanForm()
     {
-        _planNameBox.Text = "default";
+        _planNameBox.Text = "";
         _planTypeBox.SelectedIndex = 0;
         _planDaysBox.Text = "7";
         _planEncryptCheck.IsChecked = false;
+        _planIncludeTransientCheck.IsChecked = false;
         _planEncryptPassword.Password = "";
         UpdateEncryptPasswordValidationMessage();
         ClearVolumeSelection();
@@ -1396,6 +1124,11 @@ public partial class MainWindow
         _planDaysBox.Text = p.GetValueOrDefault("keepDays", "7");
         var enc = p.GetValueOrDefault("encrypt", "");
         _planEncryptCheck.IsChecked = IsPlanEncryptedValue(enc);
+        var includeTransient = p.GetValueOrDefault("include_transient", p.GetValueOrDefault("includeTransient", ""));
+        _planIncludeTransientCheck.IsChecked =
+            string.Equals(includeTransient, "1", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(includeTransient, "true", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(includeTransient, "yes", StringComparison.OrdinalIgnoreCase);
         _planEncryptPassword.Password = "";
         UpdateEncryptPasswordValidationMessage();
         var scheduleTime = p.GetValueOrDefault("time", "");
@@ -1508,10 +1241,6 @@ public partial class MainWindow
                 }
             }
             var fields = BuildPlanFields();
-            if (string.IsNullOrWhiteSpace(fields.GetValueOrDefault("name", "")))
-            {
-                fields["name"] = "default";
-            }
             if (fields.GetValueOrDefault("scheduleMode", "") == "custom")
             {
                 var timeSpec = fields.GetValueOrDefault("scheduleTimeUtc", "");

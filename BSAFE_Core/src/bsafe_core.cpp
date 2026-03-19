@@ -12,6 +12,8 @@
 
 #include <algorithm>
 #include <filesystem>
+#include <fstream>
+#include <regex>
 #include <sstream>
 
 namespace fs = std::filesystem;
@@ -415,19 +417,28 @@ bool GetDestinationCredentialsUser(const std::wstring& name, std::string& outUse
 }
 
 ExecResult PlanAdd(const std::wstring& repo, const std::wstring& name, const std::wstring& type, int keepDays, const std::wstring& volume,
-                   const std::wstring& scheduleMode, const std::wstring& scheduleTimeUtc, bool encrypt, bool noVss) {
+                   const std::wstring& scheduleMode, const std::wstring& scheduleTimeUtc, bool encrypt, bool noVss, bool includeTransient) {
   ExecResult r;
   fs::path repoRoot(repo);
-  if (repoRoot.empty() || name.empty()) {
+  if (repoRoot.empty()) {
     r.exitCode = 2;
-    r.error = "repo and plan name are required.";
+    r.error = "repo is required.";
     return r;
   }
   std::error_code ec;
   fs::create_directories(repoRoot, ec);
 
+  std::string planName = narrow_utf8(name);
+  if (planName.empty()) {
+    planName = Recovery::GenerateUniquePlanName(repoRoot, "default");
+  } else if (Recovery::PlanExistsInRepo(repoRoot, planName)) {
+    r.exitCode = 2;
+    r.error = "A plan named \"" + planName + "\" already exists in this repo. Choose a different name.";
+    return r;
+  }
+
   Recovery::BackupPlan p;
-  p.name = narrow_utf8(name);
+  p.name = planName;
   p.type = narrow_utf8(type.empty() ? L"incremental" : type);
   p.repoPath = repoRoot.wstring();
   p.keepDays = keepDays > 0 ? (uint32_t)keepDays : 90;
@@ -435,6 +446,7 @@ ExecResult PlanAdd(const std::wstring& repo, const std::wstring& name, const std
   p.enabled = true;
   p.encrypt = encrypt;
   p.noVss = noVss;
+  p.includeTransient = includeTransient;
   if (volume.size() > 5 && volume.compare(0, 5, L"disk:") == 0) {
     wchar_t* end = nullptr;
     unsigned long idx = std::wcstoul(volume.c_str() + 5, &end, 10);
@@ -471,7 +483,7 @@ ExecResult PlanAdd(const std::wstring& repo, const std::wstring& name, const std
     return r;
   }
   r.exitCode = 0;
-  r.output = "Plan added/updated.";
+  r.output = "Plan \"" + p.name + "\" added.";
   return r;
 }
 
@@ -573,6 +585,14 @@ RepoStatusResult GetRepoStatus(const std::wstring& repo) {
         ++out.manifestCount;
     }
   }
+  fs::path disksDir = RepoDisksDir(repoRoot);
+  if (fs::exists(disksDir, ec)) {
+    for (const auto& de : fs::directory_iterator(disksDir, ec)) {
+      if (ec) break;
+      if (de.is_regular_file(ec) && de.path().extension() == ".bdm")
+        ++out.diskManifestCount;
+    }
+  }
   RunReport lastRun;
   if (Report::ReadLastRunFromBst(repoRoot, lastRun)) {
     out.lastOp = lastRun.operation;
@@ -629,10 +649,87 @@ std::string ListSnapshots(const std::wstring& repo, bool includeDisks) {
           disks.push_back(de.path());
       }
       std::sort(disks.begin(), disks.end());
-      for (const auto& p : disks)
-        out << "DISK\t" << narrow(p.filename().wstring()) << "\n";
+      for (const auto& p : disks) {
+        std::string fn = narrow(p.filename().wstring());
+        std::string ts, machine, volumesCsv;
+        int volCount = 0;
+        uint64_t totalBytes = 0;
+        try {
+          std::ifstream f(p, std::ios::binary);
+          std::string txt((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+          auto extract = [&](const char* key) -> std::string {
+            std::string pat = std::string("\"") + key + "\"\\s*:\\s*\"([^\"]*)\"";
+            std::regex rg(pat);
+            std::smatch m;
+            if (std::regex_search(txt, m, rg)) return m[1].str();
+            return "";
+          };
+          ts = extract("ts");
+          machine = extract("machine");
+          std::regex volRg("\"volume\"\\s*:\\s*\"([^\"]*)\"");
+          std::regex lenRg("\"length\"\\s*:\\s*([0-9]+)");
+          auto vi = std::sregex_iterator(txt.begin(), txt.end(), volRg);
+          auto ve = std::sregex_iterator();
+          for (; vi != ve; ++vi) {
+            if (volCount > 0) volumesCsv += ",";
+            volumesCsv += (*vi)[1].str();
+            ++volCount;
+          }
+          auto li = std::sregex_iterator(txt.begin(), txt.end(), lenRg);
+          for (; li != ve; ++li) totalBytes += std::stoull((*li)[1].str());
+        } catch (...) {}
+        out << "DISK\t" << fn << "\t"
+            << ts << "\t"
+            << machine << "\t"
+            << volCount << "\t"
+            << totalBytes << "\t"
+            << volumesCsv << "\n";
+      }
     }
   }
+  return out.str();
+}
+
+std::string ListDiskVolumes(const std::wstring& repo, const std::string& bdmFilename) {
+  if (repo.empty() || bdmFilename.empty()) return {};
+  if (!EnsureRepoConnected(repo)) return {};
+  fs::path repoRoot(repo);
+  fs::path disksDir = RepoDisksDir(repoRoot);
+  fs::path bdmPath = disksDir / bdmFilename;
+  std::error_code ec;
+  if (!fs::exists(bdmPath, ec)) return {};
+
+  std::ostringstream out;
+  try {
+    std::ifstream f(bdmPath, std::ios::binary);
+    std::string txt((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+    std::regex volRg(
+      "\\{\\s*\"volume\"\\s*:\\s*\"([^\"]*)\"\\s*,"
+      "\\s*\"fs\"\\s*:\\s*\"([^\"]*)\"\\s*,"
+      "\\s*\"start\"\\s*:\\s*([0-9]+)\\s*,"
+      "\\s*\"length\"\\s*:\\s*([0-9]+)\\s*,"
+      "\\s*\"manifest\"\\s*:\\s*\"([^\"]*)\"\\s*\\}");
+    auto it = std::sregex_iterator(txt.begin(), txt.end(), volRg);
+    auto end = std::sregex_iterator();
+    for (; it != end; ++it) {
+      std::string manifest = (*it)[5].str();
+      fs::path mp(manifest);
+      std::string bsmName = mp.filename().string();
+      std::string volume = (*it)[1].str();
+      std::string fsType = (*it)[2].str();
+      std::string start = (*it)[3].str();
+      std::string length = (*it)[4].str();
+      uint64_t sizeBytes = 0;
+      try {
+        fs::path manPath = RepoManifestsDir(repoRoot) / bsmName;
+        ManifestMeta m = ReadManifestMeta(manPath);
+        sizeBytes = m.size;
+      } catch (...) {
+        sizeBytes = std::stoull(length);
+      }
+      out << "VOL\t" << bsmName << "\t" << volume << "\t" << fsType << "\t" << start << "\t" << sizeBytes << "\n";
+    }
+  } catch (...) {}
   return out.str();
 }
 

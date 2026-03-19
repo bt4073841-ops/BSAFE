@@ -57,6 +57,8 @@ int cmd_browse(const Args& args) {
     FileCatalog cat;
     if (!LoadCatalogFromRepo(repoRoot, stem, cat)) {
       throw std::runtime_error("No file catalog (.bscat) found for this backup. "
+                               "This can happen if the backup was raw (non-NTFS), if catalog generation "
+                               "failed during backup, or if the backup predates the catalog feature. "
                                "Re-run the backup to generate a catalog, or use 'bsafe get --path' for file extraction.");
     }
 

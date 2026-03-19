@@ -45,7 +45,7 @@ bool DeleteDestination(const std::wstring& name);
 bool SetDestinationCredentials(const std::wstring& name, const std::wstring& user, const std::wstring& password);
 bool GetDestinationCredentialsUser(const std::wstring& name, std::string& outUser);
 ExecResult PlanAdd(const std::wstring& repo, const std::wstring& name, const std::wstring& type, int keepDays, const std::wstring& volume,
-                   const std::wstring& scheduleMode, const std::wstring& scheduleTimeUtc, bool encrypt = false, bool noVss = false);
+                   const std::wstring& scheduleMode, const std::wstring& scheduleTimeUtc, bool encrypt = false, bool noVss = false, bool includeTransient = false);
 ExecResult PlanList(const std::wstring& repo);
 
 // Ensures the current process has a network connection to a UNC repo (using stored credentials).
@@ -57,6 +57,7 @@ struct RepoStatusResult {
   bool ok = false;
   std::string errorMessage;
   uint64_t manifestCount = 0;
+  uint64_t diskManifestCount = 0;
   std::string lastOp;
   std::string lastResult;
   std::string lastStarted;
@@ -69,6 +70,10 @@ RepoStatusResult GetRepoStatus(const std::wstring& repo);
 // List snapshots in-process (no CLI spawn). Returns ENTRY/DISK lines in same format as list --telemetry.
 // Use when run_cli may fail (e.g. service vs user drive mapping). includeDisks=true adds disk manifests.
 std::string ListSnapshots(const std::wstring& repo, bool includeDisks = true);
+
+// List volumes contained in a disk manifest (.bdm). Returns tab-separated lines:
+//   VOL\t<manifest_bsm>\t<volume_label>\t<fs>\t<start>\t<length>
+std::string ListDiskVolumes(const std::wstring& repo, const std::string& bdmFilename);
 
 // Stored backup path (registry) and share credentials (Credential Manager).
 std::string GetBackupPath();

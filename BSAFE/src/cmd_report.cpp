@@ -6,6 +6,7 @@
 #include "bsafe_net.h"
 #include "bsafe_common.h"
 #include "bsafe_recovery.h"
+#include "bsafe_smtp.h"
 
 #include <iomanip>
 #include <iostream>
@@ -229,66 +230,22 @@ int cmd_report_email_test(const Args& args) {
       if (args.telemetryOutput) { Machine::result_fail(true, msg); } else std::cerr << "ERROR: " << msg << "\n";
       return 2;
     }
-    if (from.empty()) from = "bsafe@localhost";
-    std::string body = "This is a test email from BSAFE report notification.";
-    std::string subj = "BSAFE Report Test";
-    auto quote_escape = [](const std::string& s) {
-      std::string out;
-      for (char c : s) { if (c == '"') out += "\\\""; else out += c; }
-      return widen(out);
-    };
-    wchar_t tmpDir[MAX_PATH] = {};
-    if (GetTempPathW(MAX_PATH, tmpDir) == 0) {
-      if (args.telemetryOutput) Machine::result_fail(true, "Could not get temp path"); else std::cerr << "ERROR: Could not get temp path\n";
-      return 2;
+    Smtp::Config cfg;
+    cfg.host     = smtpHost;
+    cfg.port     = smtpPort;
+    cfg.from     = from;
+    cfg.user     = smtpUser;
+    cfg.password = smtpPassword;
+    cfg.useTls   = useTls;
+    auto r = Smtp::send(cfg, to, "BSAFE Report Test",
+                        "This is a test email from BSAFE report notification.");
+    if (r.ok) {
+      if (args.telemetryOutput) Machine::result_ok(true); else std::cout << "test email sent.\n";
+      return 0;
     }
-    wchar_t tmpPath[MAX_PATH] = {};
-    if (GetTempFileNameW(tmpDir, L"BSA", 0, tmpPath) == 0) {
-      if (args.telemetryOutput) Machine::result_fail(true, "Could not create temp file"); else std::cerr << "ERROR: Could not create temp file\n";
-      return 2;
-    }
-    std::string msg = "From: " + from + "\r\nTo: " + to + "\r\nSubject: " + subj + "\r\n\r\n" + body + "\r\n";
-    HANDLE hFile = CreateFileW(tmpPath, GENERIC_WRITE, FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
-    if (hFile == INVALID_HANDLE_VALUE) {
-      DeleteFileW(tmpPath);
-      if (args.telemetryOutput) Machine::result_fail(true, "Could not write temp file"); else std::cerr << "ERROR: Could not write temp file\n";
-      return 2;
-    }
-    DWORD written = 0;
-    BOOL wr = WriteFile(hFile, msg.data(), (DWORD)msg.size(), &written, nullptr);
-    CloseHandle(hFile);
-    if (!wr || written != msg.size()) {
-      DeleteFileW(tmpPath);
-      if (args.telemetryOutput) Machine::result_fail(true, "Could not write temp file"); else std::cerr << "ERROR: Could not write temp file\n";
-      return 2;
-    }
-    std::wstring url;
-    if (useTls && smtpPort == "465") url = L"smtps://" + widen(smtpHost) + L":465";
-    else url = L"smtp://" + widen(smtpHost) + L":" + widen(smtpPort);
-    std::wstring cmd = L"curl.exe -s -S --url \"" + url + L"\" --mail-from \"" + quote_escape(from) + L"\" --mail-rcpt \"" + quote_escape(to) + L"\" -T \"" + std::wstring(tmpPath) + L"\"";
-    if (useTls && smtpPort != "465") cmd += L" --ssl-reqd";
-    if (!smtpUser.empty() && !smtpPassword.empty()) cmd += L" --user \"" + quote_escape(smtpUser + ":" + smtpPassword) + L"\"";
-    std::vector<wchar_t> cmdBuf(cmd.size() + 1);
-    for (size_t i = 0; i < cmd.size(); ++i) cmdBuf[i] = cmd[i];
-    cmdBuf[cmd.size()] = L'\0';
-    DWORD exitCode = 1;
-    STARTUPINFOW si = {}; si.cb = sizeof(si);
-    PROCESS_INFORMATION pi = {};
-    if (CreateProcessW(nullptr, cmdBuf.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi)) {
-      WaitForSingleObject(pi.hProcess, 30000);
-      GetExitCodeProcess(pi.hProcess, &exitCode);
-      CloseHandle(pi.hProcess);
-      CloseHandle(pi.hThread);
-    }
-    DeleteFileW(tmpPath);
-    bool ok = (exitCode == 0);
-    const char* resultMsg = ok ? "test email sent" : "test email failed (check SMTP settings)";
-    if (args.telemetryOutput) {
-      if (ok) Machine::result_ok(true); else Machine::result_fail(true, resultMsg);
-    } else {
-      if (ok) std::cout << resultMsg << ".\n"; else std::cerr << "ERROR: " << resultMsg << ".\n";
-    }
-    return ok ? 0 : 2;
+    std::string detail = "test email failed: " + r.error;
+    if (args.telemetryOutput) Machine::result_fail(true, detail.c_str()); else std::cerr << "ERROR: " << detail << ".\n";
+    return 2;
   } catch (const std::exception& ex) {
     Log::Error("report-email-test", ex.what());
     if (args.telemetryOutput) Machine::result_fail(true, ex.what()); else std::cerr << "ERROR: " << ex.what() << "\n";

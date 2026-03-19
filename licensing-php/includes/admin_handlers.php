@@ -9,8 +9,21 @@ declare(strict_types=1);
 require_once __DIR__ . '/admin_resolve.php';
 require_once __DIR__ . '/csrf.php';
 
+$_bsafe_ajax_actions = ['test-smtp', 'send-test-email'];
+
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && in_array($action, $_bsafe_ajax_actions, true)) {
+    error_log('[BSAFE] AJAX handler entry: action=' . $action . ', POST[action]=' . ($_POST['action'] ?? '(unset)') . ', content_type=' . ($_SERVER['CONTENT_TYPE'] ?? '(unset)'));
+}
+
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && !csrf_validate()) {
-    $_SESSION['admin_message'] = 'Invalid request. Please refresh the page and try again.';
+    $csrfMsg = 'Invalid or expired security token. Please refresh the page and try again.';
+    if (in_array($action, $_bsafe_ajax_actions, true)) {
+        header('Content-Type: application/json; charset=utf-8');
+        http_response_code(403);
+        echo json_encode(['ok' => false, 'error' => 'csrf', 'message' => $csrfMsg]);
+        exit;
+    }
+    $_SESSION['admin_message'] = $csrfMsg;
     header('Location: ' . $adminBaseUrl . '/' . ($adminSection ?? 'products'));
     exit;
 }
@@ -518,21 +531,38 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $action === 'save-site-access') {
 }
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && $action === 'test-smtp') {
-    require_once __DIR__ . '/../includes/email.php';
-    $host = trim((string) ($_POST['smtp_host'] ?? ''));
-    $port = max(1, min(65535, (int) ($_POST['smtp_port'] ?? 587)));
-    $encryption = (string) ($_POST['smtp_encryption'] ?? 'starttls');
-    if (!in_array($encryption, ['starttls', 'ssl', 'none'], true)) $encryption = 'starttls';
-    $user = trim((string) ($_POST['smtp_user'] ?? ''));
-    $pass = (string) ($_POST['smtp_pass'] ?? '');
-    if ($pass === '' && $user !== '') {
-        $pass = (string) ($store->getSiteSetting('smtp_pass') ?? '');
-    }
-    $from = trim((string) ($_POST['smtp_from'] ?? ''));
-    $emailCfg = array_merge($cfg ?? [], ['smtp_encryption' => $encryption, 'smtp_ssl_verify' => ($cfg['smtp_ssl_verify'] ?? true)]);
-    $result = bsafe_smtp_test_connection($host, $port, $encryption, $user, $pass, $from, $emailCfg);
+    @set_time_limit(20);
+    @ini_set('default_socket_timeout', '10');
+    if (function_exists('opcache_reset')) { @opcache_reset(); }
+    while (ob_get_level()) @ob_end_clean();
     header('Content-Type: application/json; charset=utf-8');
-    echo json_encode($result);
+    $GLOBALS['_bsafe_smtp_test_started'] = true;
+    register_shutdown_function(function () {
+        if (!empty($GLOBALS['_bsafe_smtp_test_started']) && !isset($GLOBALS['_bsafe_smtp_test_done'])) {
+            echo json_encode(['ok' => false, 'message' => 'Connection timed out. The SMTP server may be unreachable or port 587 is blocked by the server firewall.']);
+        }
+    });
+    try {
+        require_once __DIR__ . '/../includes/email.php';
+        $host = trim((string) ($_POST['smtp_host'] ?? ''));
+        $port = max(1, min(65535, (int) ($_POST['smtp_port'] ?? 587)));
+        $encryption = (string) ($_POST['smtp_encryption'] ?? 'starttls');
+        if (!in_array($encryption, ['starttls', 'ssl', 'none'], true)) $encryption = 'starttls';
+        $user = trim((string) ($_POST['smtp_user'] ?? ''));
+        $pass = (string) ($_POST['smtp_pass'] ?? '');
+        if ($pass === '' && $user !== '') {
+            $pass = (string) ($store->getSiteSetting('smtp_pass') ?? '');
+        }
+        $from = trim((string) ($_POST['smtp_from'] ?? ''));
+        $emailCfg = array_merge($cfg ?? [], ['smtp_encryption' => $encryption, 'smtp_ssl_verify' => false]);
+        $result = bsafe_smtp_test_connection($host, $port, $encryption, $user, $pass, $from, $emailCfg);
+        $GLOBALS['_bsafe_smtp_test_done'] = true;
+        echo json_encode($result);
+    } catch (Throwable $e) {
+        $GLOBALS['_bsafe_smtp_test_done'] = true;
+        error_log('[BSAFE] test-smtp error: ' . $e->getMessage());
+        echo json_encode(['ok' => false, 'message' => 'Server error: ' . $e->getMessage()]);
+    }
     exit;
 }
 
@@ -1049,5 +1079,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $action === 'delete-license') {
     $store->addAuditEvent('license.deleted', json_encode(['licenseId' => $licenseId, 'ip' => $_SERVER['REMOTE_ADDR'] ?? '?']), iso_utc());
     $_SESSION['admin_message'] = 'License deleted.';
     header('Location: ' . $adminBaseUrl . '/licenses');
+    exit;
+}
+
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && in_array($action, $_bsafe_ajax_actions, true)) {
+    error_log('[BSAFE] AJAX action "' . $action . '" reached end of handlers without matching');
+    header('Content-Type: application/json; charset=utf-8');
+    http_response_code(500);
+    echo json_encode(['ok' => false, 'message' => 'Handler not found for action: ' . $action]);
     exit;
 }

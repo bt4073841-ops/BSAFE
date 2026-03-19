@@ -46,6 +46,48 @@ public partial class MainWindow : Window
 
     private readonly ProgressBar _progressBar = new() { Minimum = 0, Maximum = 100, Value = 0, Height = 6, Visibility = Visibility.Collapsed };
     private readonly TextBlock _progressText = new() { FontSize = 12, Visibility = Visibility.Collapsed, Foreground = new SolidColorBrush(System.Windows.Media.Color.FromArgb(200, 170, 180, 210)) };
+    private readonly Button _progressBackupPauseBtn = new()
+    {
+        Content = "Pause",
+        FontSize = 11,
+        Padding = new Thickness(12, 3, 12, 3),
+        Margin = new Thickness(10, 0, 0, 0),
+        Background = new SolidColorBrush(System.Windows.Media.Color.FromArgb(255, 100, 70, 20)),
+        Foreground = new SolidColorBrush(System.Windows.Media.Color.FromArgb(255, 255, 220, 150)),
+        BorderBrush = new SolidColorBrush(System.Windows.Media.Color.FromArgb(80, 230, 150, 70)),
+        BorderThickness = new Thickness(1),
+        Cursor = System.Windows.Input.Cursors.Hand,
+        VerticalAlignment = VerticalAlignment.Center,
+        Visibility = Visibility.Collapsed
+    };
+    private readonly Button _progressBackupStopBtn = new()
+    {
+        Content = "Stop",
+        FontSize = 11,
+        Padding = new Thickness(12, 3, 12, 3),
+        Margin = new Thickness(8, 0, 0, 0),
+        Background = new SolidColorBrush(System.Windows.Media.Color.FromArgb(255, 127, 29, 29)),
+        Foreground = new SolidColorBrush(System.Windows.Media.Color.FromArgb(255, 252, 165, 165)),
+        BorderBrush = new SolidColorBrush(System.Windows.Media.Color.FromArgb(80, 239, 68, 68)),
+        BorderThickness = new Thickness(1),
+        Cursor = System.Windows.Input.Cursors.Hand,
+        VerticalAlignment = VerticalAlignment.Center,
+        Visibility = Visibility.Collapsed
+    };
+    private readonly Button _progressCancelBtn = new()
+    {
+        Content = "Cancel",
+        FontSize = 11,
+        Padding = new Thickness(12, 3, 12, 3),
+        Margin = new Thickness(10, 0, 0, 0),
+        Background = new SolidColorBrush(System.Windows.Media.Color.FromArgb(255, 127, 29, 29)),
+        Foreground = new SolidColorBrush(System.Windows.Media.Color.FromArgb(255, 252, 165, 165)),
+        BorderBrush = new SolidColorBrush(System.Windows.Media.Color.FromArgb(80, 239, 68, 68)),
+        BorderThickness = new Thickness(1),
+        Cursor = System.Windows.Input.Cursors.Hand,
+        VerticalAlignment = VerticalAlignment.Center,
+        Visibility = Visibility.Collapsed
+    };
 
     private static readonly string BrandDomain = string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("BSAFE_BRAND_DOMAIN"))
         ? "bsafesoft.com"
@@ -95,7 +137,6 @@ public partial class MainWindow : Window
         {
             _statusRefreshTimer?.Stop();
             _activityRefreshTimer?.Stop();
-            _planProgressTimer?.Stop();
             _licenseRefreshTimer?.Stop();
             _feedbackHideTimer?.Stop();
             Environment.Exit(0);
@@ -198,7 +239,6 @@ public partial class MainWindow : Window
                 if (isRestore)
                 {
                     ShowSection("recover");
-                    StartRecoverProgress("Restore in progress...");
                 }
                 else if (isBackup)
                 {
@@ -395,9 +435,20 @@ public partial class MainWindow : Window
 
         _progressBar.Foreground = new SolidColorBrush(System.Windows.Media.Color.FromArgb(255, 59, 130, 246));
         _progressBar.Background = new SolidColorBrush(System.Windows.Media.Color.FromArgb(40, 50, 60, 120));
+        _progressBackupPauseBtn.Click += ProgressBackupPauseBtn_Click;
+        _progressBackupStopBtn.Click += ProgressBackupStopBtn_Click;
+        _progressCancelBtn.Click += ProgressCancelBtn_Click;
+        var progressTopRow = new DockPanel { Margin = new Thickness(0, 0, 0, 2) };
+        var progressActions = new StackPanel { Orientation = Orientation.Horizontal };
+        progressActions.Children.Add(_progressBackupPauseBtn);
+        progressActions.Children.Add(_progressBackupStopBtn);
+        progressActions.Children.Add(_progressCancelBtn);
+        DockPanel.SetDock(progressActions, Dock.Right);
+        progressTopRow.Children.Add(progressActions);
+        progressTopRow.Children.Add(_progressText);
         var progressInner = new StackPanel();
+        progressInner.Children.Add(progressTopRow);
         progressInner.Children.Add(_progressBar);
-        progressInner.Children.Add(_progressText);
         var progressPanel = new Border
         {
             Padding = new Thickness(24, 8, 24, 8),
@@ -541,6 +592,81 @@ public partial class MainWindow : Window
         }
     }
 
+    private void UpdateGlobalActivityBar(string operation, string text, int progressPct, bool indeterminate, bool showCancel, bool showBackupControls = false, bool backupPaused = false)
+    {
+        if (_progressBar.Tag is Border panel)
+            panel.Visibility = Visibility.Visible;
+
+        _progressText.Text = text;
+        _progressText.Visibility = Visibility.Visible;
+        _progressBar.Visibility = Visibility.Visible;
+        _progressBar.IsIndeterminate = indeterminate;
+        _progressBar.Value = indeterminate ? 0 : Math.Clamp(progressPct, 0, 100);
+
+        _progressBackupPauseBtn.Visibility = showBackupControls ? Visibility.Visible : Visibility.Collapsed;
+        _progressBackupPauseBtn.IsEnabled = showBackupControls;
+        _progressBackupPauseBtn.Content = backupPaused ? "Resume" : "Pause";
+        _progressBackupPauseBtn.ToolTip = backupPaused ? "Resume backup" : "Pause backup";
+        _progressBackupStopBtn.Visibility = showBackupControls ? Visibility.Visible : Visibility.Collapsed;
+        _progressBackupStopBtn.IsEnabled = showBackupControls;
+
+        _progressCancelBtn.Tag = operation ?? "";
+        _progressCancelBtn.Visibility = showCancel ? Visibility.Visible : Visibility.Collapsed;
+        _progressCancelBtn.IsEnabled = true;
+        _progressCancelBtn.Content = "Cancel";
+        _progressCancelBtn.ToolTip = !string.IsNullOrEmpty(operation) && operation.Contains("backup", StringComparison.OrdinalIgnoreCase)
+            ? "Stop backup"
+            : "Cancel operation";
+    }
+
+    private void HideGlobalActivityBar()
+    {
+        if (_progressBar.Tag is Border panel)
+            panel.Visibility = Visibility.Collapsed;
+        _progressBar.IsIndeterminate = false;
+        _progressBar.Visibility = Visibility.Collapsed;
+        _progressText.Visibility = Visibility.Collapsed;
+        _progressBackupPauseBtn.Visibility = Visibility.Collapsed;
+        _progressBackupPauseBtn.IsEnabled = true;
+        _progressBackupPauseBtn.Content = "Pause";
+        _progressBackupStopBtn.Visibility = Visibility.Collapsed;
+        _progressBackupStopBtn.IsEnabled = true;
+        _progressCancelBtn.Visibility = Visibility.Collapsed;
+        _progressCancelBtn.IsEnabled = true;
+        _progressCancelBtn.Content = "Cancel";
+        _progressCancelBtn.Tag = "";
+    }
+
+    private async void ProgressBackupPauseBtn_Click(object? sender, RoutedEventArgs e)
+    {
+        _progressBackupPauseBtn.IsEnabled = false;
+        try { await PauseOrResumeBackupAsync(); }
+        finally { _progressBackupPauseBtn.IsEnabled = true; }
+    }
+
+    private async void ProgressBackupStopBtn_Click(object? sender, RoutedEventArgs e)
+    {
+        _progressBackupStopBtn.IsEnabled = false;
+        try { await StopBackupAsync(); }
+        finally { _progressBackupStopBtn.IsEnabled = true; }
+    }
+
+    private async void ProgressCancelBtn_Click(object? sender, RoutedEventArgs e)
+    {
+        try
+        {
+            _progressCancelBtn.IsEnabled = false;
+            _progressCancelBtn.Content = "Cancelling...";
+            var op = (_progressCancelBtn.Tag as string) ?? "";
+            var verb = op.Contains("backup", StringComparison.OrdinalIgnoreCase) ? "backup_cancel" : "cli_cancel";
+            await LocalIpcClient.RequestAsync(new IpcMessage { Verb = verb });
+        }
+        catch (Exception ex)
+        {
+            AppendOutput($"[{DateTime.Now:T}] [cancel] ERROR " + ex.Message);
+        }
+    }
+
     private static string GetPhaseDisplayName(string phase)
     {
         if (string.IsNullOrWhiteSpace(phase)) return "Running...";
@@ -548,6 +674,8 @@ public partial class MainWindow : Window
         if (p == "repo_lock") return "Preparing...";
         if (p == "pack_store") return "Opening pack store...";
         if (p == "preflight") return "Preparing...";
+        if (p == "disk_meta") return "Backing up disk metadata...";
+        if (p == "open_volume") return "Opening volume...";
         if (p == "snapshot") return "Creating snapshot...";
         if (p == "open_snapshot") return "Opening snapshot...";
         if (p == "enumerate_extents") return "Scanning...";
@@ -663,11 +791,6 @@ public partial class MainWindow : Window
         }
     }
 
-    private static readonly SolidColorBrush s_planBtnWhite = new(System.Windows.Media.Color.FromArgb(255, 255, 255, 255));
-    private static readonly SolidColorBrush s_planBtnGreen = new(System.Windows.Media.Color.FromArgb(255, 80, 200, 120));
-    private static readonly SolidColorBrush s_planBtnRed = new(System.Windows.Media.Color.FromArgb(255, 220, 90, 90));
-    private static readonly SolidColorBrush s_planBtnOrange = new(System.Windows.Media.Color.FromArgb(255, 230, 150, 70));
-    private static readonly SolidColorBrush s_planBtnBlack = new(System.Windows.Media.Color.FromArgb(255, 25, 25, 28));
 
     private static bool IsPlanEncryptedValue(string? enc)
     {

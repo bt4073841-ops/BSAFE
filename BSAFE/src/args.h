@@ -76,6 +76,7 @@ struct Args {
   bool noDetails = false;         // backup: do not save machine details to bsafe.bst (default: save)
   bool noTransientBackup = true;  // backup: exclude built-in transient OS files/paths (default: on)
   bool includeTransient = false;  // backup: override to include transient files
+  bool transientSettingSpecified = false; // true when caller explicitly chose include/no-transient
   std::vector<int> excludeIds;    // backup: numeric exclusion rule ids (repeatable or comma-separated)
   std::vector<std::string> excludePathSpecs; // backup: user path excludes via --exclude "C:\path\*" or "\path\"
 

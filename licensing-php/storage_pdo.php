@@ -716,10 +716,10 @@ class PdoStore implements LicensingStorageInterface {
     public function listAlertsForUser(string $userId, bool $isAdmin, int $limit = 50, int $offset = 0): array {
         $now = $this->isoUtc();
         if ($isAdmin) {
-            $st = $this->pdo->prepare("SELECT id, user_id AS userId, scope, type, severity, title, message, detail_json AS detailJson, created_at AS createdAt, read_at AS readAt, expires_at AS expiresAt FROM alerts WHERE (user_id=? OR scope='site') AND (expires_at IS NULL OR expires_at > ?) ORDER BY created_at DESC LIMIT ? OFFSET ?");
+            $st = $this->pdo->prepare("SELECT id, user_id AS userId, scope, type, severity, title, message, detail_json AS detailJson, created_at AS createdAt, read_at AS readAt, expires_at AS expiresAt FROM alerts WHERE read_at IS NULL AND (user_id=? OR scope='site') AND (expires_at IS NULL OR expires_at > ?) ORDER BY created_at DESC LIMIT ? OFFSET ?");
             $st->execute([$userId, $now, $limit, $offset]);
         } else {
-            $st = $this->pdo->prepare("SELECT id, user_id AS userId, scope, type, severity, title, message, detail_json AS detailJson, created_at AS createdAt, read_at AS readAt, expires_at AS expiresAt FROM alerts WHERE user_id=? AND (expires_at IS NULL OR expires_at > ?) ORDER BY created_at DESC LIMIT ? OFFSET ?");
+            $st = $this->pdo->prepare("SELECT id, user_id AS userId, scope, type, severity, title, message, detail_json AS detailJson, created_at AS createdAt, read_at AS readAt, expires_at AS expiresAt FROM alerts WHERE read_at IS NULL AND user_id=? AND (expires_at IS NULL OR expires_at > ?) ORDER BY created_at DESC LIMIT ? OFFSET ?");
             $st->execute([$userId, $now, $limit, $offset]);
         }
         return $st->fetchAll(PDO::FETCH_ASSOC);

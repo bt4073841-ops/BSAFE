@@ -2026,6 +2026,16 @@ int backup_one_volume_internal(const Args& args,
         FileCatalog cat;
         if (BuildFileCatalog(devicePath, cat)) {
           SaveCatalogToRepo(repoRoot, manifestStem, cat);
+          // If a synthetic full was generated, the BDM/latest pointer now
+          // references the synthetic manifest.  Copy the catalog so browse
+          // can find it under either name.
+          if (outManifest && *outManifest != manifestFileName) {
+            std::wstring synthStem = outManifest->stem().wstring();
+            if (synthStem != manifestStem) {
+              try { SaveCatalogToRepo(repoRoot, synthStem, cat); }
+              catch (...) { Log::Warn("backup", "Catalog copy for synthetic manifest failed (non-fatal)."); }
+            }
+          }
         } else {
           Log::Warn("backup", "Could not build MFT catalog (catalog storage skipped).");
           if (args.telemetryOutput && !reporter) Machine::key(true, "CATALOG_SAVED", "no");
@@ -2267,6 +2277,10 @@ int cmd_backup(const Args& args) {
       run.encrypt = p.encrypt;
       run.hasDisk = p.hasDisk;
       run.diskIndex = p.diskIndex;
+      if (!run.transientSettingSpecified) {
+        run.includeTransient = p.includeTransient;
+        run.noTransientBackup = !p.includeTransient;
+      }
     }
   }
 

@@ -155,45 +155,11 @@
   };
 
   window.updateNavAuth = function updateNavAuth() {
-    const signIn = document.getElementById('nav-signin');
-    if (signIn) signIn.style.display = '';
-    const accountEl = document.getElementById('nav-account');
-    if (accountEl) accountEl.style.display = 'none';
-    const adminEl = document.getElementById('nav-admin');
-    function setAdminNav(show, href) {
-      if (adminEl) {
-        adminEl.style.display = show ? '' : 'none';
-        adminEl.style.visibility = show ? 'visible' : 'hidden';
-        adminEl.style.pointerEvents = show ? 'auto' : 'none';
-        if (show && href) adminEl.href = href;
-      }
-    }
-    if (adminEl) {
-      setAdminNav(false);
-    }
-    fetch((window.BSAFE_BASE_PATH || '') + '/api/account/me', { credentials: 'same-origin' })
-      .then(function (r) {
-        if (r.status === 401) return { admin: false, isAdmin: false };
-        return r.ok ? r.json() : { admin: false, isAdmin: false };
-      })
-      .then(function (d) {
-        var hasSession = d && d.email;
-        if (hasSession) {
-          if (signIn) signIn.style.display = 'none';
-          if (accountEl) accountEl.style.display = '';
-        }
-        setAdminNav(d && d.isAdmin === true, d && d.adminLaunchPath ? ((window.BSAFE_BASE_PATH || '') + d.adminLaunchPath) : ((window.BSAFE_BASE_PATH || '') + '/badmin'));
-        var logoutEl = document.getElementById('nav-logout');
-        if (logoutEl) logoutEl.style.display = hasSession ? '' : 'none';
-      })
-      .catch(function () { setAdminNav(false); });
+    // Nav auth state (sign-in, account, admin, alerts) is handled by the
+    // inline script in layout.php which calls /api/account/me and registers
+    // the admin launch click handler. This function exists as a hook for
+    // pages that need to refresh nav state after login/logout actions.
   };
-
-  if (document.readyState === 'loading') {
-    document.addEventListener('DOMContentLoaded', window.updateNavAuth);
-  } else {
-    window.updateNavAuth();
-  }
 
   /** Admin form password validation before submit */
   function initAdminPwValidation() {

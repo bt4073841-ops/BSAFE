@@ -2,6 +2,7 @@
 #include "bsafe_format.h"
 #include "bsafe_log.h"
 #include "bsafe_recovery.h"
+#include "bsafe_smtp.h"
 
 #include <algorithm>
 #include <fstream>
@@ -658,7 +659,7 @@ static void WriteJsonReport(const fs::path& repoRoot, const RunReport& r) {
 }
 
 // ---------------------------------------------------------------------------
-// Email report (read config from HKLM, send via curl)
+// Email report (read config from HKLM, send via libcurl)
 // ---------------------------------------------------------------------------
 
 static bool read_report_email_registry(std::string& to, std::string& from, std::string& host, std::string& port, bool& useTls, std::string& smtpUser, std::string& smtpPassword) {
@@ -683,12 +684,6 @@ static bool read_report_email_registry(std::string& to, std::string& from, std::
   return !to.empty() && !host.empty();
 }
 
-static std::wstring quote_escape_cmd(const std::string& s) {
-  std::string out;
-  for (char c : s) { if (c == '"') out += "\\\""; else out += c; }
-  return widen(out);
-}
-
 static void EmailReportAsync(const RunReport& r) {
   std::string to, from, host, port, smtpUser, smtpPassword;
   bool useTls = true;
@@ -697,33 +692,10 @@ static void EmailReportAsync(const RunReport& r) {
   if (!r.errorMessage.empty()) body += "\nError: " + r.errorMessage;
   std::string subj = "BSAFE " + r.operation + " " + r.result + " - " + r.machine;
   std::thread([to, from, host, port, useTls, body, subj, smtpUser, smtpPassword]() {
-    wchar_t tmpDir[MAX_PATH] = {};
-    if (GetTempPathW(MAX_PATH, tmpDir) == 0) return;
-    wchar_t tmpPath[MAX_PATH] = {};
-    if (GetTempFileNameW(tmpDir, L"BSA", 0, tmpPath) == 0) return;
-    std::string msg = "From: " + from + "\r\nTo: " + to + "\r\nSubject: " + subj + "\r\n\r\n" + body + "\r\n";
-    HANDLE hFile = CreateFileW(tmpPath, GENERIC_WRITE, FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
-    if (hFile == INVALID_HANDLE_VALUE) { DeleteFileW(tmpPath); return; }
-    DWORD written = 0;
-    BOOL wr = WriteFile(hFile, msg.data(), (DWORD)msg.size(), &written, nullptr);
-    CloseHandle(hFile);
-    if (!wr || written != msg.size()) { DeleteFileW(tmpPath); return; }
-    std::wstring url;
-    if (useTls && port == "465") url = L"smtps://" + widen(host) + L":465";
-    else url = L"smtp://" + widen(host) + L":" + widen(port);
-    std::wstring cmd = L"curl.exe -s -S --url \"" + url + L"\" --mail-from \"" + quote_escape_cmd(from) + L"\" --mail-rcpt \"" + quote_escape_cmd(to) + L"\" -T \"" + std::wstring(tmpPath) + L"\"";
-    if (useTls && port != "465") cmd += L" --ssl-reqd";
-    if (!smtpUser.empty() && !smtpPassword.empty()) cmd += L" --user \"" + quote_escape_cmd(smtpUser + ":" + smtpPassword) + L"\"";
-    std::vector<wchar_t> cmdBuf(cmd.size() + 1);
-    for (size_t i = 0; i < cmd.size(); ++i) cmdBuf[i] = cmd[i];
-    cmdBuf[cmd.size()] = L'\0';
-    STARTUPINFOW si = {}; si.cb = sizeof(si);
-    PROCESS_INFORMATION pi = {};
-    if (CreateProcessW(nullptr, cmdBuf.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi)) {
-      WaitForSingleObject(pi.hProcess, 15000);
-      CloseHandle(pi.hProcess); CloseHandle(pi.hThread);
-    }
-    DeleteFileW(tmpPath);
+    Smtp::Config cfg;
+    cfg.host = host; cfg.port = port; cfg.from = from;
+    cfg.user = smtpUser; cfg.password = smtpPassword; cfg.useTls = useTls;
+    Smtp::send(cfg, to, subj, body);
   }).detach();
 }
 

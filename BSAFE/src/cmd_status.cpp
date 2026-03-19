@@ -128,8 +128,17 @@ int cmd_status(const Args& args) {
         if (de.path().extension() == ".bsm") ++manifestCount;
       }
     }
+    uint64_t diskManifestCount = 0;
+    fs::path disksDir = RepoDisksDir(repoRoot);
+    if (fs::exists(disksDir)) {
+      for (const auto& de : fs::directory_iterator(disksDir)) {
+        if (!de.is_regular_file()) continue;
+        if (de.path().extension() == ".bdm") ++diskManifestCount;
+      }
+    }
     if (mo) {
       Machine::key(true, "MANIFEST_COUNT", manifestCount);
+      Machine::key(true, "DISK_MANIFEST_COUNT", diskManifestCount);
     }
 
     // Incomplete attempts

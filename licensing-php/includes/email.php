@@ -12,6 +12,21 @@
  */
 declare(strict_types=1);
 
+function bsafe_curl_smtp_available(): bool {
+    return function_exists('curl_init')
+        && function_exists('curl_setopt')
+        && function_exists('curl_exec')
+        && function_exists('curl_error')
+        && function_exists('curl_close')
+        && function_exists('curl_getinfo')
+        && function_exists('curl_slist_append')
+        && function_exists('curl_slist_free_all')
+        && defined('CURLOPT_MAIL_FROM')
+        && defined('CURLOPT_MAIL_RCPT')
+        && defined('CURLOPT_USE_SSL')
+        && defined('CURLINFO_RESPONSE_CODE');
+}
+
 function bsafe_send_email(string $to, string $purpose, string $code, array $cfg): void {
     $host = trim((string) ($cfg['smtp_host'] ?? ''));
     $port = (int) ($cfg['smtp_port'] ?? 587);
@@ -240,6 +255,17 @@ function bsafe_send_activity_alert(string $to, array $payload, array $cfg): bool
 }
 
 function bsafe_smtp_send(string $host, int $port, string $user, string $pass, string $from, string $to, string $subject, string $text, string $html, array $cfg = [], array $inlineAttachments = []): bool {
+    if (bsafe_curl_smtp_available()) {
+        $ok = bsafe_smtp_send_curl($host, $port, $user, $pass, $from, $to, $subject, $text, $html, $cfg, $inlineAttachments);
+        if ($ok) {
+            return true;
+        }
+        error_log('[bsafe-email] cURL SMTP send failed, falling back to socket SMTP');
+    }
+    return bsafe_smtp_send_socket($host, $port, $user, $pass, $from, $to, $subject, $text, $html, $cfg, $inlineAttachments);
+}
+
+function bsafe_smtp_send_socket(string $host, int $port, string $user, string $pass, string $from, string $to, string $subject, string $text, string $html, array $cfg = [], array $inlineAttachments = []): bool {
     $encryption = $cfg['smtp_encryption'] ?? 'starttls';
     if (!in_array($encryption, ['starttls', 'ssl', 'none'], true)) $encryption = 'starttls';
     $useSslFromStart = ($encryption === 'ssl');
@@ -335,11 +361,98 @@ function bsafe_smtp_send(string $host, int $port, string $user, string $pass, st
     return true;
 }
 
+function bsafe_smtp_send_curl(string $host, int $port, string $user, string $pass, string $from, string $to, string $subject, string $text, string $html, array $cfg = [], array $inlineAttachments = []): bool {
+    if (!bsafe_curl_smtp_available()) {
+        return false;
+    }
+    $encryption = $cfg['smtp_encryption'] ?? 'starttls';
+    if (!in_array($encryption, ['starttls', 'ssl', 'none'], true)) $encryption = 'starttls';
+    $verify = ($cfg['smtp_ssl_verify'] ?? true) !== false;
+    $scheme = ($encryption === 'ssl') ? 'smtps' : 'smtp';
+    $smtpUrl = $scheme . '://' . $host . ':' . $port;
+
+    $boundaryAlt = 'bsafe_' . bin2hex(random_bytes(8));
+    $boundaryRel = 'bsafe_r_' . bin2hex(random_bytes(8));
+    if (count($inlineAttachments) > 0) {
+        $related = "--{$boundaryRel}\r\nContent-Type: text/html; charset=utf-8\r\n\r\n{$html}\r\n";
+        foreach ($inlineAttachments as $att) {
+            $cid = $att['cid'] ?? 'banner';
+            $ct = $att['content_type'] ?? 'image/png';
+            $related .= "--{$boundaryRel}\r\nContent-Type: {$ct}\r\nContent-Transfer-Encoding: base64\r\nContent-ID: <{$cid}>\r\nContent-Disposition: inline; filename=\"banner.png\"\r\n\r\n";
+            $related .= chunk_split(base64_encode($att['content'])) . "\r\n";
+        }
+        $related .= "--{$boundaryRel}--\r\n";
+        $payload = "From: {$from}\r\nTo: {$to}\r\nSubject: {$subject}\r\nMIME-Version: 1.0\r\n"
+            . "Content-Type: multipart/alternative; boundary=\"{$boundaryAlt}\"\r\n\r\n"
+            . "--{$boundaryAlt}\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n{$text}\r\n"
+            . "--{$boundaryAlt}\r\nContent-Type: multipart/related; boundary=\"{$boundaryRel}\"\r\n\r\n{$related}"
+            . "--{$boundaryAlt}--\r\n";
+    } else {
+        $payload = "From: {$from}\r\nTo: {$to}\r\nSubject: {$subject}\r\nMIME-Version: 1.0\r\n"
+            . "Content-Type: multipart/alternative; boundary=\"{$boundaryAlt}\"\r\n\r\n"
+            . "--{$boundaryAlt}\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n{$text}\r\n"
+            . "--{$boundaryAlt}\r\nContent-Type: text/html; charset=utf-8\r\n\r\n{$html}\r\n"
+            . "--{$boundaryAlt}--\r\n";
+    }
+    $payloadLen = strlen($payload);
+    $payloadPos = 0;
+    $readFn = function ($ch, $fd, $length) use (&$payload, &$payloadPos, $payloadLen) {
+        if ($payloadPos >= $payloadLen) return '';
+        $chunk = substr($payload, $payloadPos, $length);
+        $payloadPos += strlen($chunk);
+        return $chunk;
+    };
+
+    $ch = curl_init();
+    if ($ch === false) return false;
+    $rcpts = curl_slist_append(null, '<' . $to . '>');
+    if ($rcpts === false) {
+        curl_close($ch);
+        error_log('[bsafe-email] cURL SMTP failed: curl_slist_append returned false');
+        return false;
+    }
+    curl_setopt($ch, CURLOPT_URL, $smtpUrl);
+    curl_setopt($ch, CURLOPT_USERNAME, $user);
+    curl_setopt($ch, CURLOPT_PASSWORD, $pass);
+    curl_setopt($ch, CURLOPT_MAIL_FROM, '<' . $from . '>');
+    curl_setopt($ch, CURLOPT_MAIL_RCPT, $rcpts);
+    curl_setopt($ch, CURLOPT_UPLOAD, true);
+    curl_setopt($ch, CURLOPT_READFUNCTION, $readFn);
+    curl_setopt($ch, CURLOPT_CONNECTTIMEOUT, 10);
+    curl_setopt($ch, CURLOPT_TIMEOUT, 25);
+    curl_setopt($ch, CURLOPT_SSL_VERIFYPEER, $verify);
+    curl_setopt($ch, CURLOPT_SSL_VERIFYHOST, $verify ? 2 : 0);
+    if ($encryption === 'starttls') {
+        curl_setopt($ch, CURLOPT_USE_SSL, CURLUSESSL_ALL);
+    } elseif ($encryption === 'ssl') {
+        curl_setopt($ch, CURLOPT_USE_SSL, CURLUSESSL_ALL);
+    } else {
+        curl_setopt($ch, CURLOPT_USE_SSL, CURLUSESSL_NONE);
+    }
+    curl_setopt($ch, CURLOPT_VERBOSE, false);
+    $ok = curl_exec($ch);
+    $err = $ok ? '' : curl_error($ch);
+    $code = (int) curl_getinfo($ch, CURLINFO_RESPONSE_CODE);
+    curl_slist_free_all($rcpts);
+    curl_close($ch);
+    if ($ok) return true;
+    error_log('[bsafe-email] cURL SMTP error: ' . $err . ' code=' . $code);
+    return false;
+}
+
 /**
  * Test SMTP connection and authentication. Does not send email.
  * Returns ['ok' => bool, 'message' => string].
  */
 function bsafe_smtp_test_connection(string $host, int $port, string $encryption, string $user, string $pass, string $from, array $cfg = []): array {
+    if (bsafe_curl_smtp_available()) {
+        $probe = bsafe_smtp_test_connection_curl($host, $port, $encryption, $user, $pass, $from, $cfg);
+        if ($probe['ok'] || empty($probe['fallback'])) {
+            return $probe;
+        }
+        error_log('[bsafe-email] cURL SMTP probe failed, trying socket fallback: ' . ($probe['message'] ?? 'unknown'));
+    }
+
     $account = $user !== '' ? $user : $from;
     if (trim($host) === '') {
         return ['ok' => false, 'message' => 'SMTP host is required.'];
@@ -351,34 +464,51 @@ function bsafe_smtp_test_connection(string $host, int $port, string $encryption,
         return ['ok' => false, 'message' => 'Password is required to test. Enter the password and try again.'];
     }
 
+    $deadline = time() + 18;
+    $timeout = 8;
     $useSslFromStart = ($encryption === 'ssl');
     $useStarttls = ($encryption === 'starttls');
-    $addr = ($useSslFromStart ? 'ssl://' : '') . $host . ':' . $port;
+    $sslOpts = ['verify_peer' => false, 'verify_peer_name' => false, 'allow_self_signed' => true];
+    $ctx = stream_context_create(['ssl' => $sslOpts]);
+    @ini_set('default_socket_timeout', (string) $timeout);
+
+    $addr = ($useSslFromStart ? 'ssl://' : 'tcp://') . $host . ':' . $port;
     $errno = 0;
     $errstr = '';
-    $verify = ($cfg['smtp_ssl_verify'] ?? true) !== false;
-    $sslOpts = $verify ? ['verify_peer' => true, 'verify_peer_name' => true] : ['verify_peer' => false, 'verify_peer_name' => false];
-    $ctx = stream_context_create(['ssl' => $sslOpts]);
-    $sock = @stream_socket_client($addr, $errno, $errstr, 15, STREAM_CLIENT_CONNECT, $ctx);
+    $sock = @stream_socket_client($addr, $errno, $errstr, $timeout, STREAM_CLIENT_CONNECT, $ctx);
     if (!$sock) {
         $hint = $errstr !== '' ? ': ' . $errstr : '';
-        return ['ok' => false, 'message' => 'Could not connect to ' . $host . ':' . $port . $hint . ' Check host, port, and firewall.'];
+        return ['ok' => false, 'message' => 'Could not connect to ' . $host . ':' . $port . $hint . ' Check host, port, and firewall. Port 587 may be blocked.'];
     }
-    stream_set_timeout($sock, 15);
+    stream_set_timeout($sock, 6);
 
-    $read = function () use ($sock): string {
+    $read = function () use ($sock, &$deadline): string {
+        if (time() >= $deadline) return '';
         $r = @fgets($sock, 1024);
         return $r !== false ? $r : '';
     };
     $write = function (string $s) use ($sock): void {
         @fwrite($sock, $s . "\r\n");
     };
+    $readMultiline = function () use ($read): string {
+        $last = '';
+        $maxLines = 50;
+        while (($line = $read()) && --$maxLines > 0) {
+            $last = $line;
+            if (strlen($line) >= 4 && $line[3] === ' ') break;
+        }
+        return $last;
+    };
 
-    $read();
-    $write('EHLO ' . ($_SERVER['SERVER_NAME'] ?? 'localhost'));
-    while ($line = $read()) {
-        if (substr($line, 3, 1) === ' ') break;
+    $banner = $read();
+    if ($banner === '') {
+        fclose($sock);
+        return ['ok' => false, 'message' => 'No response from ' . $host . ':' . $port . '. Server may be unreachable or slow.'];
     }
+
+    $write('EHLO ' . ($_SERVER['SERVER_NAME'] ?? 'localhost'));
+    $readMultiline();
+
     if ($useStarttls && !$useSslFromStart) {
         $write('STARTTLS');
         $starttlsResp = $read();
@@ -387,16 +517,30 @@ function bsafe_smtp_test_connection(string $host, int $port, string $encryption,
             fclose($sock);
             return ['ok' => false, 'message' => 'Server did not accept STARTTLS. Try SSL/TLS (port 465) or check encryption setting.'];
         }
-        $cryptoOk = @stream_socket_enable_crypto($sock, true, STREAM_CRYPTO_METHOD_TLS_CLIENT);
+        if ($starttlsResp === '') {
+            fclose($sock);
+            return ['ok' => false, 'message' => 'No response to STARTTLS. Connection may have timed out.'];
+        }
+        $cryptoMethod = STREAM_CRYPTO_METHOD_TLSv1_2_CLIENT;
+        if (defined('STREAM_CRYPTO_METHOD_TLSv1_3_CLIENT')) {
+            $cryptoMethod |= STREAM_CRYPTO_METHOD_TLSv1_3_CLIENT;
+        }
+        $cryptoOk = @stream_socket_enable_crypto($sock, true, $cryptoMethod);
         if (!$cryptoOk) {
             fclose($sock);
-            return ['ok' => false, 'message' => 'TLS/SSL handshake failed. Check encryption setting and that the server supports TLS 1.2+.'];
+            $err = error_get_last();
+            $detail = $err ? (' (' . $err['message'] . ')') : '';
+            return ['ok' => false, 'message' => 'TLS handshake failed' . $detail . '. Check that the server supports TLS 1.2+.'];
         }
         $write('EHLO ' . ($_SERVER['SERVER_NAME'] ?? 'localhost'));
-        while ($line = $read()) {
-            if (substr($line, 3, 1) === ' ') break;
-        }
+        $readMultiline();
     }
+
+    if (time() >= $deadline) {
+        fclose($sock);
+        return ['ok' => false, 'message' => 'Connection timed out during SMTP negotiation.'];
+    }
+
     $write('AUTH LOGIN');
     $read();
     $write(base64_encode($user));
@@ -405,15 +549,88 @@ function bsafe_smtp_test_connection(string $host, int $port, string $encryption,
     $authResp = $read();
     fclose($sock);
 
+    if ($authResp === '') {
+        return ['ok' => false, 'message' => 'No response after authentication. Connection may have timed out or been rejected.'];
+    }
     if (strpos($authResp, '235') !== false) {
         return ['ok' => true, 'message' => 'Successful connection for account ' . $account . '.'];
     }
     $code = substr($authResp, 0, 3);
     if ($code === '535' || strpos($authResp, '535') !== false) {
-        return ['ok' => false, 'message' => 'Authentication failed for account ' . $account . '. Check username and password.'];
+        return ['ok' => false, 'message' => 'Authentication failed for account ' . $account . '. Check username and password. For Gmail use an App Password.'];
     }
     if ($code === '530' || strpos($authResp, '530') !== false) {
         return ['ok' => false, 'message' => 'Authentication required. Server may not allow this connection.'];
     }
     return ['ok' => false, 'message' => 'Unexpected response from server: ' . trim($authResp)];
+}
+
+function bsafe_smtp_test_connection_curl(string $host, int $port, string $encryption, string $user, string $pass, string $from, array $cfg = []): array {
+    if (!bsafe_curl_smtp_available()) {
+        return ['ok' => false, 'message' => 'cURL SMTP functions are not fully available on this server.', 'fallback' => true];
+    }
+    if (trim($host) === '') return ['ok' => false, 'message' => 'SMTP host is required.', 'fallback' => false];
+    if (trim($user) === '' || trim($from) === '') return ['ok' => false, 'message' => 'Username and From address are required.', 'fallback' => false];
+    if ($pass === '') return ['ok' => false, 'message' => 'Password is required to test. Enter the password and try again.', 'fallback' => false];
+
+    if (!in_array($encryption, ['starttls', 'ssl', 'none'], true)) $encryption = 'starttls';
+    $verify = ($cfg['smtp_ssl_verify'] ?? true) !== false;
+    $scheme = ($encryption === 'ssl') ? 'smtps' : 'smtp';
+    $smtpUrl = $scheme . '://' . $host . ':' . $port;
+
+    $payload = "From: {$from}\r\nTo: {$from}\r\nSubject: BSAFE SMTP probe\r\n\r\nSMTP probe message.\r\n";
+    $payloadLen = strlen($payload);
+    $payloadPos = 0;
+    $readFn = function ($ch, $fd, $length) use (&$payload, &$payloadPos, $payloadLen) {
+        if ($payloadPos >= $payloadLen) return '';
+        $chunk = substr($payload, $payloadPos, $length);
+        $payloadPos += strlen($chunk);
+        return $chunk;
+    };
+
+    $ch = curl_init();
+    if ($ch === false) return ['ok' => false, 'message' => 'cURL is unavailable for SMTP test.', 'fallback' => true];
+    $rcpts = curl_slist_append(null, '<' . $from . '>');
+    if ($rcpts === false) {
+        curl_close($ch);
+        return ['ok' => false, 'message' => 'cURL SMTP recipient list setup failed.', 'fallback' => true];
+    }
+    curl_setopt($ch, CURLOPT_URL, $smtpUrl);
+    curl_setopt($ch, CURLOPT_USERNAME, $user);
+    curl_setopt($ch, CURLOPT_PASSWORD, $pass);
+    curl_setopt($ch, CURLOPT_MAIL_FROM, '<' . $from . '>');
+    curl_setopt($ch, CURLOPT_MAIL_RCPT, $rcpts);
+    curl_setopt($ch, CURLOPT_UPLOAD, true);
+    curl_setopt($ch, CURLOPT_READFUNCTION, $readFn);
+    curl_setopt($ch, CURLOPT_CONNECTTIMEOUT, 10);
+    curl_setopt($ch, CURLOPT_TIMEOUT, 20);
+    curl_setopt($ch, CURLOPT_SSL_VERIFYPEER, $verify);
+    curl_setopt($ch, CURLOPT_SSL_VERIFYHOST, $verify ? 2 : 0);
+    if ($encryption === 'starttls') {
+        curl_setopt($ch, CURLOPT_USE_SSL, CURLUSESSL_ALL);
+    } elseif ($encryption === 'ssl') {
+        curl_setopt($ch, CURLOPT_USE_SSL, CURLUSESSL_ALL);
+    } else {
+        curl_setopt($ch, CURLOPT_USE_SSL, CURLUSESSL_NONE);
+    }
+    curl_setopt($ch, CURLOPT_VERBOSE, false);
+    $ok = curl_exec($ch);
+    $err = $ok ? '' : trim((string) curl_error($ch));
+    $code = (int) curl_getinfo($ch, CURLINFO_RESPONSE_CODE);
+    curl_slist_free_all($rcpts);
+    curl_close($ch);
+    if ($ok) {
+        return ['ok' => true, 'message' => 'Successful SMTP authentication and send test for account ' . ($user !== '' ? $user : $from) . '.'];
+    }
+
+    $msg = 'SMTP test failed.';
+    $errLc = strtolower($err);
+    if (strpos($errLc, 'timed out') !== false) {
+        $msg = 'Connection timed out to ' . $host . ':' . $port . '. Port may be blocked by firewall.';
+    } elseif (strpos($errLc, 'authentication') !== false || strpos($errLc, 'login denied') !== false || strpos($errLc, '535') !== false) {
+        $msg = 'Authentication failed. Check username/password. For Gmail use an App Password.';
+    } elseif ($err !== '') {
+        $msg = 'SMTP error: ' . $err;
+    }
+    return ['ok' => false, 'message' => $msg, 'fallback' => false, 'code' => $code];
 }

@@ -3,6 +3,7 @@
 #include "bsafe_common.h"
 #include "bsafe_crypto.h"
 #include "bsafe_format.h"
+#include "bsafe_recovery.h"
 #include "bsafe_repo.h"
 #include "bsafe_log.h"
 #include "bsafe_machine_output.h"
@@ -40,13 +41,23 @@ int cmd_get(const Args& args) {
     if (encryptedChunks && !markerEncrypted) {
       throw std::runtime_error("Repo appears to contain encrypted chunks but repo.encrypted marker is missing or invalid. Repo is inconsistent and cannot be safely read.");
     }
-    if (markerEncrypted && args.passwordSource.empty()) {
+
+    std::string passwordSource = args.passwordSource;
+    if (markerEncrypted && passwordSource.empty()) {
+      std::wstring storedPass;
+      if (Recovery::GetRepoEncryptPassword(repoRoot.wstring(), storedPass) && !storedPass.empty()) {
+        passwordSource = narrow(storedPass);
+        SecureZeroMemory(storedPass.data(), storedPass.size() * sizeof(wchar_t));
+        Log::Info("get", "Using encryption password from Windows Credential Manager.");
+      }
+    }
+    if (markerEncrypted && passwordSource.empty()) {
       throw std::runtime_error(
         "Repo is encrypted but no decryption key supplied (missing --password). "
         "BSAFE does not prompt. Use --password env:VAR, --password file:path, --password stdin, or --password <literal>.");
     }
 
-    if (!args.passwordSource.empty() && PasswordSourceIsLiteral(args.passwordSource) && IsRepoEncrypted(repoRoot)) {
+    if (!passwordSource.empty() && PasswordSourceIsLiteral(passwordSource) && markerEncrypted) {
       Log::Warn("get", "WARNING: Using a literal --password on the command line is insecure (visible in process list and shell history). Prefer --password env:VAR, --password file:path, or --password stdin.");
       if (!args.telemetryOutput) {
         std::cerr << "WARNING: Using a literal --password on the command line is insecure (visible in process list and shell history). Prefer --password env:VAR, --password file:path, or --password stdin.\n";
@@ -54,7 +65,7 @@ int cmd_get(const Args& args) {
     }
 
     DecryptionKeyGuard keyGuard;
-    const uint8_t* decryptionKey = LoadDecryptionKeyIfNeeded(repoRoot, args.passwordSource, keyGuard) ? keyGuard.key.data() : nullptr;
+    const uint8_t* decryptionKey = LoadDecryptionKeyIfNeeded(repoRoot, passwordSource, keyGuard) ? keyGuard.key.data() : nullptr;
 
     // Normalize output path (strip trailing slashes) so we never create a directory instead of a file (CLI and logs use same path).
     std::wstring outPath = args.outPath;

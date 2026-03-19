@@ -1465,6 +1465,7 @@ class JsonStore implements LicensingStorageInterface {
         $rows = $data['alerts'] ?? [];
         $now = gmdate('Y-m-d\TH:i:s\Z');
         $rows = array_filter($rows, function ($r) use ($userId, $isAdmin, $now) {
+            if (($r['read_at'] ?? null) !== null) return false;
             $exp = $r['expires_at'] ?? null;
             if ($exp && $exp < $now) return false;
             if ($isAdmin) {

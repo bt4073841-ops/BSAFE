@@ -6,7 +6,6 @@
 $base = $basePath ?? '';
 $homeUrl = $base ? $base . '/' : '/';
 $loginUrl = $base ? $base . '/login' : '/login';
-$adminUrl = $base ? $base . '/badmin' : '/badmin';
 ?>
 <div class="wrap oops-wrap">
   <div class="card oops-card">
@@ -16,7 +15,6 @@ $adminUrl = $base ? $base . '/badmin' : '/badmin';
     <div class="oops-actions">
       <a href="<?= htmlspecialchars($homeUrl) ?>" class="btn">Go home</a>
       <a href="<?= htmlspecialchars($loginUrl) ?>" class="btn btn-outline">Sign in again</a>
-      <a href="<?= htmlspecialchars($adminUrl) ?>" class="btn btn-outline">Admin</a>
     </div>
   </div>
 </div>

@@ -26,6 +26,7 @@
 #include "../../BSAFE_Core/include/bsafe_core.h"
 #include "../../BSAFE_ServiceCommon/ipc_protocol.h"
 #include "../../BSAFE_ServiceCommon/structured_log.h"
+#include "bsafe_smtp.h"
 
 #ifndef BSAFE_VERSION_DEFAULT
 #define BSAFE_VERSION_DEFAULT "0.0.0.1"
@@ -145,6 +146,9 @@ struct ActivityState {
   uint64_t etaSec = 0;
   uint64_t elapsedSec = 0;
   std::string lastError;
+  int diskVolCount = 0;
+  int diskVolIndex = 0;
+  std::string diskVolLabel;
 };
 static std::mutex g_activityMtx;
 static ActivityState g_activity;
@@ -747,6 +751,10 @@ static void scheduler_loop() {
           const std::string planKey = narrow_utf8(p.repo) + "|" + p.name;
           {
             std::lock_guard<std::mutex> lock(g_schedulerMtx);
+            auto runIt = g_lastScheduleRun.find(planKey);
+            if (runIt != g_lastScheduleRun.end() && runIt->second.lastResult == "running") {
+              continue;
+            }
             auto it = g_lastScheduleFireMinute.find(planKey);
             if (it != g_lastScheduleFireMinute.end() && it->second == minuteKey) continue;
             g_lastScheduleFireMinute[planKey] = minuteKey;
@@ -1073,6 +1081,7 @@ static std::string build_status_json(const std::string& output) {
 static std::string build_status_json_from_result(const BsafeCore::RepoStatusResult& r) {
   std::string out = "{";
   out += "\"MANIFEST_COUNT\":\"" + std::to_string(r.manifestCount) + "\"";
+  out += ",\"DISK_MANIFEST_COUNT\":\"" + std::to_string(r.diskManifestCount) + "\"";
   if (!r.lastOp.empty()) out += ",\"LAST_OP\":\"" + json_escape(r.lastOp) + "\"";
   if (!r.lastResult.empty()) out += ",\"LAST_RESULT\":\"" + json_escape(r.lastResult) + "\"";
   if (!r.lastStarted.empty()) out += ",\"LAST_STARTED\":\"" + json_escape(r.lastStarted) + "\"";
@@ -1349,6 +1358,10 @@ struct MachineTelemetryState {
   uint64_t elapsedSec = 0;
   std::string phase = "running";
   std::string lastError;
+  int diskVolCount = 0;
+  int diskVolIndex = 0;
+  std::string diskVolLabel;
+  uint64_t diskCumulativeBytes = 0;
 };
 
 static std::vector<std::string> split_tabs(const std::string& s) {
@@ -1368,6 +1381,65 @@ static std::vector<std::string> split_tabs(const std::string& s) {
 
 static uint64_t parse_u64_or_zero(const std::string& s) {
   try { return (uint64_t)std::stoull(s); } catch (...) { return 0; }
+}
+
+static void parse_telemetry_line(MachineTelemetryState& mt, const std::vector<std::string>& parts) {
+  if (parts.empty()) return;
+  const std::string& tag = parts[0];
+  if (tag == "PROGRESS" && parts.size() >= 3) {
+    mt.currentBytes = parse_u64_or_zero(parts[1]);
+    mt.totalBytes = parse_u64_or_zero(parts[2]);
+  } else if (tag == "STATS2" && parts.size() >= 5) {
+    mt.avgBps = parse_u64_or_zero(parts[1]);
+    mt.winBps = parse_u64_or_zero(parts[2]);
+    mt.etaSec = parse_u64_or_zero(parts[3]);
+    mt.elapsedSec = parse_u64_or_zero(parts[4]);
+  } else if (tag == "PHASE" && parts.size() >= 2) {
+    mt.phase = parts[1];
+  } else if (tag == "DISK_INFO" && parts.size() >= 2) {
+    mt.diskVolCount = (int)parse_u64_or_zero(parts[1]);
+    mt.diskVolIndex = 0;
+    mt.diskCumulativeBytes = 0;
+  } else if (tag == "DISK_VOL" && parts.size() >= 4) {
+    int newIdx = (int)parse_u64_or_zero(parts[1]);
+    if (newIdx > mt.diskVolIndex && mt.diskVolIndex > 0)
+      mt.diskCumulativeBytes += mt.totalBytes;
+    mt.diskVolIndex = newIdx;
+    mt.diskVolLabel = parts[3];
+    mt.currentBytes = 0;
+    mt.totalBytes = 0;
+  } else if (tag == "ERROR" && parts.size() >= 2) {
+    mt.lastError = parts[1];
+  }
+}
+
+static void update_activity_from_telemetry(const MachineTelemetryState& mt) {
+  g_activity.bytesProcessed = mt.currentBytes;
+  g_activity.bytesTotal = mt.totalBytes;
+  g_activity.avgBps = mt.avgBps;
+  g_activity.winBps = mt.winBps;
+  g_activity.etaSec = mt.etaSec;
+  g_activity.elapsedSec = mt.elapsedSec;
+  g_activity.phase = mt.phase.empty() ? "running" : mt.phase;
+  g_activity.lastError = mt.lastError;
+  g_activity.diskVolCount = mt.diskVolCount;
+  g_activity.diskVolIndex = mt.diskVolIndex;
+  g_activity.diskVolLabel = mt.diskVolLabel;
+  if (mt.phase == "paused") g_activity.status = "paused";
+  else if (mt.phase == "resumed") g_activity.status = "running";
+  bool isDataPhase = (mt.phase.find("backup_data") != std::string::npos || mt.phase == "seal" || mt.phase == "commit" || mt.phase == "restore");
+  if (isDataPhase && mt.totalBytes > 0) {
+    if (mt.diskVolCount > 1) {
+      int completedVols = mt.diskVolIndex > 0 ? mt.diskVolIndex - 1 : 0;
+      int pctPerVol = 100 / mt.diskVolCount;
+      int volPct = (int)((mt.currentBytes * 100ULL) / mt.totalBytes);
+      g_activity.progressPct = (completedVols * pctPerVol) + (volPct * pctPerVol / 100);
+    } else {
+      g_activity.progressPct = (int)((mt.currentBytes * 100ULL) / mt.totalBytes);
+    }
+  } else {
+    g_activity.progressPct = -1;
+  }
 }
 
 static void run_scheduled_plan_worker(ScheduledPlan p) {
@@ -1411,40 +1483,15 @@ static void run_scheduled_plan_worker(ScheduledPlan p) {
       [&](const std::string& line) {
         if (line.empty()) return;
         auto parts = split_tabs(line);
-        if (parts.empty()) return;
-        const std::string tag = parts[0];
-        if (tag == "PROGRESS" && parts.size() >= 3) {
-          mt.currentBytes = parse_u64_or_zero(parts[1]);
-          mt.totalBytes = parse_u64_or_zero(parts[2]);
-        } else if (tag == "STATS2" && parts.size() >= 5) {
-          mt.avgBps = parse_u64_or_zero(parts[1]);
-          mt.winBps = parse_u64_or_zero(parts[2]);
-          mt.etaSec = parse_u64_or_zero(parts[3]);
-          mt.elapsedSec = parse_u64_or_zero(parts[4]);
-        } else if (tag == "PHASE" && parts.size() >= 2) {
-          mt.phase = parts[1];
-        } else if (tag == "ERROR" && parts.size() >= 2) {
-          mt.lastError = parts[1];
-        }
+        parse_telemetry_line(mt, parts);
         {
           std::lock_guard<std::mutex> lock(g_activityMtx);
-          g_activity.bytesProcessed = mt.currentBytes;
-          g_activity.bytesTotal = mt.totalBytes;
-          g_activity.avgBps = mt.avgBps;
-          g_activity.winBps = mt.winBps;
-          g_activity.etaSec = mt.etaSec;
-          g_activity.elapsedSec = mt.elapsedSec;
-          g_activity.phase = mt.phase.empty() ? "running" : mt.phase;
-          g_activity.lastError = mt.lastError;
-          if (mt.phase == "paused") g_activity.status = "paused";
-          else if (mt.phase == "resumed") g_activity.status = "running";
-          bool isDataPhase = (mt.phase.find("backup_data") != std::string::npos || mt.phase == "seal" || mt.phase == "commit" || mt.phase == "restore");
-          g_activity.progressPct = (isDataPhase && mt.totalBytes > 0) ? (int)((mt.currentBytes * 100ULL) / mt.totalBytes) : -1;
+          update_activity_from_telemetry(mt);
         }
         DWORD nowTick = GetTickCount();
         if (nowTick - lastEmitTick < 1500) return;
         lastEmitTick = nowTick;
-        int pct = mt.totalBytes > 0 ? (int)((mt.currentBytes * 100ULL) / mt.totalBytes) : -1;
+        int pct = g_activity.progressPct;
         std::string phaseText = mt.phase.empty() ? "running" : mt.phase;
         std::string evStatus = (mt.phase == "paused") ? "paused" : "running";
         post_activity_event("backup", evStatus, phaseText, planName, volume, pct, mt.currentBytes, "",
@@ -1534,40 +1581,15 @@ static void run_plan_run_worker(std::wstring repo, std::string planName, std::st
       [&](const std::string& line) {
         if (line.empty()) return;
         auto parts = split_tabs(line);
-        if (parts.empty()) return;
-        const std::string tag = parts[0];
-        if (tag == "PROGRESS" && parts.size() >= 3) {
-          mt.currentBytes = parse_u64_or_zero(parts[1]);
-          mt.totalBytes = parse_u64_or_zero(parts[2]);
-        } else if (tag == "STATS2" && parts.size() >= 5) {
-          mt.avgBps = parse_u64_or_zero(parts[1]);
-          mt.winBps = parse_u64_or_zero(parts[2]);
-          mt.etaSec = parse_u64_or_zero(parts[3]);
-          mt.elapsedSec = parse_u64_or_zero(parts[4]);
-        } else if (tag == "PHASE" && parts.size() >= 2) {
-          mt.phase = parts[1];
-        } else if (tag == "ERROR" && parts.size() >= 2) {
-          mt.lastError = parts[1];
-        }
+        parse_telemetry_line(mt, parts);
         {
           std::lock_guard<std::mutex> lock(g_activityMtx);
-          g_activity.bytesProcessed = mt.currentBytes;
-          g_activity.bytesTotal = mt.totalBytes;
-          g_activity.avgBps = mt.avgBps;
-          g_activity.winBps = mt.winBps;
-          g_activity.etaSec = mt.etaSec;
-          g_activity.elapsedSec = mt.elapsedSec;
-          g_activity.phase = mt.phase.empty() ? "running" : mt.phase;
-          g_activity.lastError = mt.lastError;
-          if (mt.phase == "paused") g_activity.status = "paused";
-          else if (mt.phase == "resumed") g_activity.status = "running";
-          bool isDataPhase = (mt.phase.find("backup_data") != std::string::npos || mt.phase == "seal" || mt.phase == "commit" || mt.phase == "restore");
-          g_activity.progressPct = (isDataPhase && mt.totalBytes > 0) ? (int)((mt.currentBytes * 100ULL) / mt.totalBytes) : -1;
+          update_activity_from_telemetry(mt);
         }
         DWORD nowTick = GetTickCount();
         if (nowTick - lastEmitTick < 1500) return;
         lastEmitTick = nowTick;
-        int pct = mt.totalBytes > 0 ? (int)((mt.currentBytes * 100ULL) / mt.totalBytes) : -1;
+        int pct = g_activity.progressPct;
         std::string phaseText = mt.phase.empty() ? "running" : mt.phase;
         std::string evStatus = (mt.phase == "paused") ? "paused" : "running";
         post_activity_event("backup", evStatus, phaseText, planNameCopy, volume, pct, mt.currentBytes, "",
@@ -1854,6 +1876,9 @@ static BsafeIpc::Message handle_request(const BsafeIpc::Message& req) {
     resp.fields["etaSec"] = std::to_string(g_activity.etaSec);
     resp.fields["elapsedSec"] = std::to_string(g_activity.elapsedSec);
     resp.fields["lastError"] = g_activity.lastError;
+    resp.fields["diskVolCount"] = std::to_string(g_activity.diskVolCount);
+    resp.fields["diskVolIndex"] = std::to_string(g_activity.diskVolIndex);
+    resp.fields["diskVolLabel"] = g_activity.diskVolLabel;
     return resp;
   }
   if (req.verb == "run_cli") {
@@ -1933,44 +1958,16 @@ static BsafeIpc::Message handle_request(const BsafeIpc::Message& req) {
         [&](const std::string& line) {
           if (!trackActivity || line.empty()) return;
           auto parts = split_tabs(line);
-          if (parts.empty()) return;
-          const std::string tag = parts[0];
-          if (tag == "PROGRESS" && parts.size() >= 3) {
-            mt.currentBytes = parse_u64_or_zero(parts[1]);
-            mt.totalBytes = parse_u64_or_zero(parts[2]);
-          } else if (tag == "STATS2" && parts.size() >= 5) {
-            mt.avgBps = parse_u64_or_zero(parts[1]);
-            mt.winBps = parse_u64_or_zero(parts[2]);
-            mt.etaSec = parse_u64_or_zero(parts[3]);
-            mt.elapsedSec = parse_u64_or_zero(parts[4]);
-          } else if (tag == "PHASE" && parts.size() >= 2) {
-            mt.phase = parts[1];
-          } else if (tag == "ERROR" && parts.size() >= 2) {
-            mt.lastError = parts[1];
-          }
+          parse_telemetry_line(mt, parts);
           {
             std::lock_guard<std::mutex> lock(g_activityMtx);
-            g_activity.bytesProcessed = mt.currentBytes;
-            g_activity.bytesTotal = mt.totalBytes;
-            g_activity.avgBps = mt.avgBps;
-            g_activity.winBps = mt.winBps;
-            g_activity.etaSec = mt.etaSec;
-            g_activity.elapsedSec = mt.elapsedSec;
-            g_activity.phase = mt.phase.empty() ? "running" : mt.phase;
-            g_activity.lastError = mt.lastError;
-            bool isDataPhase = (mt.phase.find("backup_data") != std::string::npos || mt.phase == "seal" || mt.phase == "commit" || mt.phase == "restore");
-          g_activity.progressPct = (isDataPhase && mt.totalBytes > 0) ? (int)((mt.currentBytes * 100ULL) / mt.totalBytes) : -1;
+            update_activity_from_telemetry(mt);
           }
-
           DWORD nowTick = GetTickCount();
           if (nowTick - lastEmitTick < 1500) return;
           lastEmitTick = nowTick;
-          int pct = -1;
-          if (mt.totalBytes > 0) pct = (int)((mt.currentBytes * 100ULL) / mt.totalBytes);
+          int pct = g_activity.progressPct;
           std::string phaseText = mt.phase.empty() ? "running" : mt.phase;
-          if (mt.winBps > 0 || mt.etaSec > 0) {
-            phaseText += " avg=" + std::to_string(mt.avgBps) + "B/s win=" + std::to_string(mt.winBps) + "B/s eta=" + std::to_string(mt.etaSec) + "s";
-          }
           post_activity_event(op, "running", phaseText, planName, volume, pct, mt.currentBytes, "",
                               mt.avgBps, mt.winBps, mt.etaSec, mt.elapsedSec);
         },
@@ -2287,50 +2284,18 @@ static BsafeIpc::Message handle_request(const BsafeIpc::Message& req) {
     std::string to = get_registry_string(HKEY_LOCAL_MACHINE, L"SOFTWARE\\BSAFE\\Config", L"ReportEmailTo", "");
     std::string host = get_registry_string(HKEY_LOCAL_MACHINE, L"SOFTWARE\\BSAFE\\Config", L"ReportSmtpHost", "");
     if (to.empty() || host.empty()) return make_result(false, "Configure email To and SMTP host first.");
-    std::string port = get_registry_string(HKEY_LOCAL_MACHINE, L"SOFTWARE\\BSAFE\\Config", L"ReportSmtpPort", "587");
     std::string useTls = get_registry_string(HKEY_LOCAL_MACHINE, L"SOFTWARE\\BSAFE\\Config", L"ReportSmtpUseTls", "1");
-    std::string from = get_registry_string(HKEY_LOCAL_MACHINE, L"SOFTWARE\\BSAFE\\Config", L"ReportEmailFrom", "");
-    if (from.empty()) from = "bsafe@localhost";
-    std::string smtpUser = get_registry_string(HKEY_LOCAL_MACHINE, L"SOFTWARE\\BSAFE\\Config", L"ReportSmtpUser", "");
-    std::string smtpPassword = get_registry_string(HKEY_LOCAL_MACHINE, L"SOFTWARE\\BSAFE\\Config", L"ReportSmtpPassword", "");
-    std::string body = "This is a test email from BSAFE report notification.";
-    std::string subj = "BSAFE Report Test";
-    auto quote_escape = [](const std::string& s) {
-      std::string out;
-      for (char c : s) { if (c == '"') out += "\\\""; else out += c; }
-      return widen_utf8(out);
-    };
-    wchar_t tmpDir[MAX_PATH] = {};
-    if (GetTempPathW(MAX_PATH, tmpDir) == 0) return make_result(false, "Could not get temp path");
-    wchar_t tmpPath[MAX_PATH] = {};
-    if (GetTempFileNameW(tmpDir, L"BSA", 0, tmpPath) == 0) return make_result(false, "Could not create temp file");
-    std::string msg = "From: " + from + "\r\nTo: " + to + "\r\nSubject: " + subj + "\r\n\r\n" + body + "\r\n";
-    HANDLE hFile = CreateFileW(tmpPath, GENERIC_WRITE, FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
-    if (hFile == INVALID_HANDLE_VALUE) { DeleteFileW(tmpPath); return make_result(false, "Could not write temp file"); }
-    DWORD written = 0;
-    BOOL wr = WriteFile(hFile, msg.data(), (DWORD)msg.size(), &written, nullptr);
-    CloseHandle(hFile);
-    if (!wr || written != msg.size()) { DeleteFileW(tmpPath); return make_result(false, "Could not write temp file"); }
-    std::wstring url;
-    bool tls = (useTls == "1" || useTls == "true");
-    if (tls && port == "465") url = L"smtps://" + widen_utf8(host) + L":465";
-    else url = L"smtp://" + widen_utf8(host) + L":" + widen_utf8(port);
-    std::wstring cmd = L"curl.exe -s -S --url \"" + url + L"\" --mail-from \"" + quote_escape(from) + L"\" --mail-rcpt \"" + quote_escape(to) + L"\" -T \"" + std::wstring(tmpPath) + L"\"";
-    if (tls && port != "465") cmd += L" --ssl-reqd";
-    if (!smtpUser.empty() && !smtpPassword.empty()) cmd += L" --user \"" + quote_escape(smtpUser + ":" + smtpPassword) + L"\"";
-    std::vector<wchar_t> cmdBuf(cmd.size() + 1);
-    for (size_t i = 0; i < cmd.size(); ++i) cmdBuf[i] = cmd[i];
-    cmdBuf[cmd.size()] = L'\0';
-    DWORD exitCode = 1;
-    STARTUPINFOW si = {}; si.cb = sizeof(si);
-    PROCESS_INFORMATION pi = {};
-    if (CreateProcessW(nullptr, cmdBuf.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi)) {
-      WaitForSingleObject(pi.hProcess, 30000);
-      GetExitCodeProcess(pi.hProcess, &exitCode);
-      CloseHandle(pi.hProcess); CloseHandle(pi.hThread);
-    }
-    DeleteFileW(tmpPath);
-    return make_result(exitCode == 0, exitCode == 0 ? "test email sent" : "test email failed (check SMTP settings)");
+    Smtp::Config cfg;
+    cfg.host     = host;
+    cfg.port     = get_registry_string(HKEY_LOCAL_MACHINE, L"SOFTWARE\\BSAFE\\Config", L"ReportSmtpPort", "587");
+    cfg.from     = get_registry_string(HKEY_LOCAL_MACHINE, L"SOFTWARE\\BSAFE\\Config", L"ReportEmailFrom", "");
+    cfg.user     = get_registry_string(HKEY_LOCAL_MACHINE, L"SOFTWARE\\BSAFE\\Config", L"ReportSmtpUser", "");
+    cfg.password = get_registry_string(HKEY_LOCAL_MACHINE, L"SOFTWARE\\BSAFE\\Config", L"ReportSmtpPassword", "");
+    cfg.useTls   = (useTls == "1" || useTls == "true");
+    auto r = Smtp::send(cfg, to, "BSAFE Report Test",
+                        "This is a test email from BSAFE report notification.");
+    if (r.ok) return make_result(true, "test email sent");
+    return make_result(false, "test email failed: " + r.error);
   }
   if (req.verb == "license_activate") {
     const std::wstring repo = widen_utf8(BsafeIpc::get(req, "repo"));
@@ -2432,6 +2397,13 @@ static BsafeIpc::Message handle_request(const BsafeIpc::Message& req) {
     std::string output = BsafeCore::ListSnapshots(repo, true);
     return make_result(true, "ok", output, 0);
   }
+  if (req.verb == "list_disk_volumes") {
+    std::wstring repo = widen_utf8(BsafeIpc::get(req, "repo"));
+    std::string bdm = BsafeIpc::get(req, "bdm");
+    if (repo.empty() || bdm.empty()) return make_result(false, "repo and bdm are required");
+    std::string output = BsafeCore::ListDiskVolumes(repo, bdm);
+    return make_result(true, "ok", output, 0);
+  }
   if (req.verb == "delete_destination") {
     std::wstring name = widen_utf8(BsafeIpc::get(req, "name"));
     if (name.empty()) return make_result(false, "name is required");
@@ -2512,11 +2484,13 @@ static BsafeIpc::Message handle_request(const BsafeIpc::Message& req) {
     bool encrypt = (encStr == "1" || encStr == "yes" || encStr == "true");
     std::string noVssStr = BsafeIpc::get(req, "noVss", "0");
     bool noVss = (noVssStr == "1" || noVssStr == "yes" || noVssStr == "true");
+    std::string includeTransientStr = BsafeIpc::get(req, "includeTransient", "0");
+    bool includeTransient = (includeTransientStr == "1" || includeTransientStr == "yes" || includeTransientStr == "true");
     auto r = BsafeCore::PlanAdd(repo, widen_utf8(BsafeIpc::get(req, "name")),
                                 widen_utf8(BsafeIpc::get(req, "type", "incremental")), keepDays,
                                 widen_utf8(BsafeIpc::get(req, "volume")),
                                 widen_utf8(BsafeIpc::get(req, "scheduleMode", "none")),
-                                widen_utf8(BsafeIpc::get(req, "scheduleTimeUtc")), encrypt, noVss);
+                                widen_utf8(BsafeIpc::get(req, "scheduleTimeUtc")), encrypt, noVss, includeTransient);
     if (r.exitCode == 0) remember_schedule_repo(repo);
     const std::string failMsg = r.error.empty() ? "plan add failed" : r.error;
     return make_result(r.exitCode == 0, r.exitCode == 0 ? "plan added" : failMsg,
@@ -2562,6 +2536,9 @@ static BsafeIpc::Message handle_request(const BsafeIpc::Message& req) {
     std::string encStr = BsafeIpc::get(req, "encrypt", "");
     if (encStr == "1" || encStr == "yes" || encStr == "true") args.push_back(L"--encrypt");
     else if (encStr == "0" || encStr == "no" || encStr == "false") args.push_back(L"--no-encrypt");
+    std::string includeTransientStr = BsafeIpc::get(req, "includeTransient", "");
+    if (includeTransientStr == "1" || includeTransientStr == "yes" || includeTransientStr == "true") args.push_back(L"--include-transient");
+    else if (includeTransientStr == "0" || includeTransientStr == "no" || includeTransientStr == "false") args.push_back(L"--no-transient");
     std::string noVssStr = BsafeIpc::get(req, "noVss", "0");
     if (noVssStr == "1" || noVssStr == "yes" || noVssStr == "true") args.push_back(L"--no-vss");
     if (!type.empty()) { args.push_back(L"--plan-type"); args.push_back(type); }
@@ -3071,39 +3048,15 @@ static void execute_remote_command_worker(std::string cmdId, std::string command
       [&](const std::string& line) {
         if (!trackActivity || line.empty()) return;
         auto parts = split_tabs(line);
-        if (parts.empty()) return;
-        const std::string tag = parts[0];
-        if (tag == "PROGRESS" && parts.size() >= 3) {
-          mt.currentBytes = parse_u64_or_zero(parts[1]);
-          mt.totalBytes = parse_u64_or_zero(parts[2]);
-        } else if (tag == "STATS2" && parts.size() >= 5) {
-          mt.avgBps = parse_u64_or_zero(parts[1]);
-          mt.winBps = parse_u64_or_zero(parts[2]);
-          mt.etaSec = parse_u64_or_zero(parts[3]);
-          mt.elapsedSec = parse_u64_or_zero(parts[4]);
-        } else if (tag == "PHASE" && parts.size() >= 2) {
-          mt.phase = parts[1];
-        } else if (tag == "ERROR" && parts.size() >= 2) {
-          mt.lastError = parts[1];
-        }
+        parse_telemetry_line(mt, parts);
         {
           std::lock_guard<std::mutex> lock(g_activityMtx);
-          g_activity.bytesProcessed = mt.currentBytes;
-          g_activity.bytesTotal = mt.totalBytes;
-          g_activity.avgBps = mt.avgBps;
-          g_activity.winBps = mt.winBps;
-          g_activity.etaSec = mt.etaSec;
-          g_activity.elapsedSec = mt.elapsedSec;
-          g_activity.phase = mt.phase.empty() ? "running" : mt.phase;
-          g_activity.lastError = mt.lastError;
-          bool isDataPhase = (mt.phase.find("backup_data") != std::string::npos || mt.phase == "seal" || mt.phase == "commit" || mt.phase == "restore");
-          g_activity.progressPct = (isDataPhase && mt.totalBytes > 0) ? (int)((mt.currentBytes * 100ULL) / mt.totalBytes) : -1;
+          update_activity_from_telemetry(mt);
         }
-
         DWORD nowTick = GetTickCount();
         if (nowTick - lastEmitTick < 1500) return;
         lastEmitTick = nowTick;
-        int pct = mt.totalBytes > 0 ? (int)((mt.currentBytes * 100ULL) / mt.totalBytes) : -1;
+        int pct = g_activity.progressPct;
         std::string phaseText = mt.phase.empty() ? "running" : mt.phase;
         post_activity_event(op, "running", phaseText, usePlan, volume, pct, mt.currentBytes, "",
                             mt.avgBps, mt.winBps, mt.etaSec, mt.elapsedSec);

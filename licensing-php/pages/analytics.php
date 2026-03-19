@@ -28,7 +28,7 @@ $base = $basePath ?? '';
         <div class="card">
           <h3>Site health</h3>
           <p class="text-muted mb-1">Event logs (errors, attacks, traffic) are in Admin &gt; Logs.</p>
-          <a href="<?= htmlspecialchars(($adminBaseUrl ?? ($base . '/badmin')) . '/logs', ENT_QUOTES, 'UTF-8') ?>" class="btn-outline btn-sm mt-1">Open Admin &gt; Logs</a>
+          <a href="<?= htmlspecialchars(($adminBaseUrl ?? '/') . '/logs', ENT_QUOTES, 'UTF-8') ?>" class="btn-outline btn-sm mt-1">Open Admin &gt; Logs</a>
         </div>
       </div>
     </div>

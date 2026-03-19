@@ -7,6 +7,7 @@
 #include "bsafe_log.h"
 #include "bsafe_machine_output.h"
 #include "bsafe_net.h"
+#include "bsafe_recovery.h"
 #include "bsafe_repo.h"
 #include "bsafe_virtual_volume.h"
 #include "ntfs_reader.h"
@@ -86,14 +87,24 @@ int cmd_export_wim(const Args& args) {
     if (encryptedChunks && !markerEncrypted) {
       throw std::runtime_error("Repo appears to contain encrypted chunks but repo.encrypted marker is missing or invalid.");
     }
-    if (markerEncrypted && args.passwordSource.empty()) {
+    std::string passwordSource = args.passwordSource;
+    if (markerEncrypted && passwordSource.empty()) {
+      std::wstring storedPass;
+      if (Recovery::GetRepoEncryptPassword(repoRoot.wstring(), storedPass) && !storedPass.empty()) {
+        passwordSource = narrow(storedPass);
+        SecureZeroMemory(storedPass.data(), storedPass.size() * sizeof(wchar_t));
+        Log::Info("export-wim", "Using encryption password from Windows Credential Manager.");
+      }
+    }
+
+    if (markerEncrypted && passwordSource.empty()) {
       throw std::runtime_error(
         "Repo is encrypted but no decryption key supplied (missing --password). "
         "Use --password env:VAR, --password file:path, --password stdin, or --password <literal>.");
     }
 
     DecryptionKeyGuard keyGuard;
-    const uint8_t* decryptionKey = LoadDecryptionKeyIfNeeded(repoRoot, args.passwordSource, keyGuard) ? keyGuard.key.data() : nullptr;
+    const uint8_t* decryptionKey = LoadDecryptionKeyIfNeeded(repoRoot, passwordSource, keyGuard) ? keyGuard.key.data() : nullptr;
 
     std::wstring manifestStem = manifestPath.stem().wstring();
     FileCatalog cat;

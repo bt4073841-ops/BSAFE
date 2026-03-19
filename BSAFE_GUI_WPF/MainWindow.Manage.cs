@@ -1011,7 +1011,6 @@ public partial class MainWindow
             ["server"] = server,
             ["licenseKey"] = _apiKeyBox.Text.Trim(),
             ["channel"] = "stable",
-            ["machineId"] = "",
             ["currentVersion"] = typeof(MainWindow).Assembly.GetName().Version?.ToString(3) ?? "0.0.0.1",
             ["managed"] = _managed ? "1" : "0"
         };

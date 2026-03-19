@@ -38,6 +38,34 @@ static bool FindProductByUpgradeCode(std::wstring& out) {
   return false;
 }
 
+static void RunCleanupHidden() {
+  wchar_t installDir[MAX_PATH] = {};
+  GetEnvironmentVariableW(L"BSAFE_INSTALL_DIR", installDir, MAX_PATH);
+  if (installDir[0] == L'\0') {
+    wchar_t progFiles[MAX_PATH] = {};
+    if (GetEnvironmentVariableW(L"ProgramFiles", progFiles, MAX_PATH) > 0) {
+      wsprintfW(installDir, L"%s\\BSAFE", progFiles);
+    }
+  }
+  if (installDir[0] == L'\0') return;
+  std::wstring exe = installDir;
+  if (exe.back() != L'\\') exe += L'\\';
+  exe += L"BSAFE.exe";
+  if (GetFileAttributesW(exe.c_str()) == INVALID_FILE_ATTRIBUTES) return;
+  std::wstring cmd = L"\"" + exe + L"\" uninstall-cleanup";
+  std::vector<wchar_t> buf(cmd.begin(), cmd.end());
+  buf.push_back(L'\0');
+  STARTUPINFOW si = { sizeof(si) };
+  si.dwFlags = STARTF_USESHOWWINDOW;
+  si.wShowWindow = SW_HIDE;
+  PROCESS_INFORMATION pi = {};
+  if (CreateProcessW(nullptr, buf.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi)) {
+    WaitForSingleObject(pi.hProcess, 10000);
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+  }
+}
+
 static bool LaunchUninstall(const wchar_t* productCode) {
   std::wstring cmd = L"msiexec.exe /x ";
   cmd += productCode;
@@ -45,8 +73,10 @@ static bool LaunchUninstall(const wchar_t* productCode) {
   std::vector<wchar_t> buf(cmd.begin(), cmd.end());
   buf.push_back(L'\0');
   STARTUPINFOW si = { sizeof(si) };
+  si.dwFlags = STARTF_USESHOWWINDOW;
+  si.wShowWindow = SW_HIDE;
   PROCESS_INFORMATION pi = {};
-  if (!CreateProcessW(nullptr, buf.data(), nullptr, nullptr, FALSE, 0, nullptr, nullptr, &si, &pi))
+  if (!CreateProcessW(nullptr, buf.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi))
     return false;
   CloseHandle(pi.hThread);
   CloseHandle(pi.hProcess);
@@ -127,6 +157,7 @@ int wmain(int argc, wchar_t** argv) {
   std::wstring productCode;
   if (!GetProductCodeFromRegistry(productCode) && !FindProductByUpgradeCode(productCode))
     return 1;
+  RunCleanupHidden();
   if (!LaunchUninstall(productCode.c_str()))
     return 2;
   return 0;

@@ -19,11 +19,8 @@ if (!defined('BSAFE_ADMIN_EXPIRES_KEY')) {
 if (!defined('BSAFE_ADMIN_LAST_ACTIVITY_KEY')) {
     define('BSAFE_ADMIN_LAST_ACTIVITY_KEY', 'bsafe_admin_last_activity');
 }
-if (!defined('BSAFE_ADMIN_BOOTSTRAP_PATH')) {
-    define('BSAFE_ADMIN_BOOTSTRAP_PATH', '/badmin');
-}
-if (!defined('BSAFE_ADMIN_ROUTE_PREFIX')) {
-    define('BSAFE_ADMIN_ROUTE_PREFIX', '/panel');
+if (!defined('BSAFE_ADMIN_ALIAS_LENGTH')) {
+    define('BSAFE_ADMIN_ALIAS_LENGTH', 24);
 }
 
 function bsafe_admin_session_start(): void
@@ -56,7 +53,7 @@ function bsafe_admin_generate_route_alias(): string
 
 function bsafe_admin_route_path(string $alias, string $suffix = ''): string
 {
-    $path = rtrim(BSAFE_ADMIN_ROUTE_PREFIX, '/') . '/' . rawurlencode($alias);
+    $path = '/' . rawurlencode($alias);
     $suffix = trim($suffix, '/');
     if ($suffix !== '') {
         $path .= '/' . $suffix;
@@ -136,31 +133,35 @@ function bsafe_admin_current_route_path(?object $store, ?string $userId = null):
     return bsafe_admin_route_path((string) $_SESSION[BSAFE_ADMIN_ROUTE_KEY]);
 }
 
-function bsafe_admin_is_bootstrap_path(string $path): bool
-{
-    $trimmed = '/' . trim($path, '/');
-    return $trimmed === BSAFE_ADMIN_BOOTSTRAP_PATH;
-}
-
 function bsafe_admin_matches_alias_path(string $path, ?object $store, ?string $userId = null): ?array
 {
-    $prefix = preg_quote(rtrim(BSAFE_ADMIN_ROUTE_PREFIX, '/'), '#');
-    if (!preg_match('#^' . $prefix . '/([A-Za-z0-9\-_]+)(?:/(.*))?$#', $path, $m)) {
+    $len = BSAFE_ADMIN_ALIAS_LENGTH;
+    if (!preg_match('#^/([A-Za-z0-9\-_]{' . $len . '})(?:/(.*))?$#', $path, $m)) {
         return null;
     }
+    $rawSuffix = trim((string) ($m[2] ?? ''), '/');
+    $suffixParts = $rawSuffix !== '' ? explode('/', $rawSuffix) : [];
+    $safeParts = [];
+    foreach ($suffixParts as $part) {
+        $part = trim($part);
+        if ($part === '' || $part === '.' || $part === '..') continue;
+        if (!preg_match('/^[A-Za-z0-9_\-]+$/', $part)) continue;
+        $safeParts[] = $part;
+    }
+    $suffix = implode('/', $safeParts);
+    $base = ['matched' => true, 'suffix' => $suffix];
+
     if (!bsafe_admin_has_active_session($store, $userId)) {
-        return ['matched' => true, 'valid' => false];
+        return $base + ['valid' => false];
     }
 
     $expected = (string) ($_SESSION[BSAFE_ADMIN_ROUTE_KEY] ?? '');
     $actual = (string) ($m[1] ?? '');
     if ($expected === '' || !hash_equals($expected, $actual)) {
-        return ['matched' => true, 'valid' => false];
+        return $base + ['valid' => false];
     }
 
-    $suffix = trim((string) ($m[2] ?? ''), '/');
-    return [
-        'matched' => true,
+    return $base + [
         'valid' => true,
         'internalPath' => $suffix === '' ? '/admin' : '/admin/' . $suffix,
         'routePath' => bsafe_admin_route_path($expected),

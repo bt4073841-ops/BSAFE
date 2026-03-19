@@ -5,7 +5,7 @@
 ImageFormat ParseImageFormat(const std::string& s) {
   std::string t = s;
   std::transform(t.begin(), t.end(), t.begin(), [](unsigned char c){ return (char)tolower(c); });
-  if (t == "raw" || t == "img" || t == "iso") return ImageFormat::Raw;
+  if (t == "raw" || t == "img") return ImageFormat::Raw;
   if (t == "vhd") return ImageFormat::VhdFixed;
   if (t == "vhd-dynamic") return ImageFormat::VhdDynamic;
   if (t == "vhdx") return ImageFormat::VhdxStub;

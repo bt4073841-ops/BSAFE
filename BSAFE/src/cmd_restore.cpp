@@ -1,6 +1,7 @@
 #include "cmd_restore.h"
 
 #include "bsafe_common.h"
+#include "bsafe_recovery.h"
 #include "bsafe_compress.h"
 #include "bsafe_log.h"
 #include "bsafe_machine_output.h"
@@ -441,7 +442,6 @@ static std::wstring resolve_restore_output_path(const std::string& effectiveForm
 
   const wchar_t* canonicalExt = nullptr;
   if (effectiveFormat == "raw" || effectiveFormat == "img") canonicalExt = L".img";
-  else if (effectiveFormat == "iso") canonicalExt = L".iso";
   else if (effectiveFormat == "vhd" || effectiveFormat == "vhd-dynamic") canonicalExt = L".vhd";
   else if (effectiveFormat == "vhdx" || effectiveFormat == "vhdx-dynamic") canonicalExt = L".vhdx";
   if (!canonicalExt) return outPath;
@@ -961,13 +961,23 @@ int cmd_restore(const Args& args) {
       throw std::runtime_error("Repo appears to contain encrypted chunks but repo.encrypted marker is missing or invalid. Repo is inconsistent and cannot be safely restored.");
     }
 
-    if (markerEncrypted && args.passwordSource.empty()) {
+    std::string passwordSource = args.passwordSource;
+    if (markerEncrypted && passwordSource.empty()) {
+      std::wstring storedPass;
+      if (Recovery::GetRepoEncryptPassword(repoRoot.wstring(), storedPass) && !storedPass.empty()) {
+        passwordSource = narrow(storedPass);
+        SecureZeroMemory(storedPass.data(), storedPass.size() * sizeof(wchar_t));
+        Log::Info("restore", "Using encryption password from Windows Credential Manager.");
+      }
+    }
+
+    if (markerEncrypted && passwordSource.empty()) {
       throw std::runtime_error(
         "Repo is encrypted but no decryption key supplied (missing --password). "
         "BSAFE does not prompt. Use --password env:VAR, --password file:path, --password stdin, or --password <literal>.");
     }
 
-    if (!args.passwordSource.empty() && PasswordSourceIsLiteral(args.passwordSource) && IsRepoEncrypted(repoRoot)) {
+    if (!passwordSource.empty() && PasswordSourceIsLiteral(passwordSource) && IsRepoEncrypted(repoRoot)) {
       Log::Warn("restore", "WARNING: Using a literal --password on the command line is insecure (visible in process list and shell history). Prefer --password env:VAR, --password file:path, or --password stdin.");
       if (!args.telemetryOutput) {
         std::cerr << "WARNING: Using a literal --password on the command line is insecure (visible in process list and shell history). Prefer --password env:VAR, --password file:path, or --password stdin.\n";
@@ -975,7 +985,7 @@ int cmd_restore(const Args& args) {
     }
 
     DecryptionKeyGuard keyGuard;
-    const uint8_t* decryptionKey = LoadDecryptionKeyIfNeeded(repoRoot, args.passwordSource, keyGuard) ? keyGuard.key.data() : nullptr;
+    const uint8_t* decryptionKey = LoadDecryptionKeyIfNeeded(repoRoot, passwordSource, keyGuard) ? keyGuard.key.data() : nullptr;
 
     int rc = 0;
     if (!args.diskManifestPath.empty()) {

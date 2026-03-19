@@ -11,6 +11,27 @@ $rawPage = $path === '/' ? 'landing' : (isset($segments[0]) ? $segments[0] : 'la
 require_once __DIR__ . '/includes/validation.php';
 $page = validation_page($rawPage) ?? $rawPage;
 
+$allowedSubPaths = [
+    'admin'          => null,
+    'store'          => ['success'],
+    'login'          => ['mfa'],
+    'docs'           => null,
+    'reset-password' => ['verify'],
+];
+$segmentCount = count($segments);
+if ($segmentCount > 1) {
+    if (!array_key_exists($page, $allowedSubPaths)) {
+        bsafe_render_not_found();
+    }
+    $allowed = $allowedSubPaths[$page];
+    if (is_array($allowed) && !in_array($segments[1], $allowed, true)) {
+        bsafe_render_not_found();
+    }
+    if ($segmentCount > 2 && $page !== 'admin') {
+        bsafe_render_not_found();
+    }
+}
+
 require_once __DIR__ . '/includes/session_config.php';
 require_once __DIR__ . '/includes/session_handler.php';
 require_once __DIR__ . '/includes/admin_session.php';
@@ -56,7 +77,12 @@ if ($page === 'oops') {
     return;
 }
 if ($page === 'analytics') {
-    $redirectUrl = ($basePath !== '' ? $basePath : '') . (bsafe_admin_current_route_path($store) ?: BSAFE_ADMIN_BOOTSTRAP_PATH) . '/analytics';
+    $adminRoute = bsafe_admin_current_route_path($store);
+    if (!$adminRoute) {
+        $redirectUrl = ($basePath !== '' ? $basePath : '') . '/login?redirect=' . rawurlencode(($basePath !== '' ? $basePath : '') . '/account');
+    } else {
+        $redirectUrl = ($basePath !== '' ? $basePath : '') . $adminRoute . '/analytics';
+    }
     header('Location: ' . $redirectUrl, true, 302);
     exit;
 }
@@ -249,8 +275,7 @@ if ($page === 'landing' || $page === '') {
     echo json_encode(['status' => 'ok', 'service' => 'BSAFE_Licensing', 'mode' => $mode]);
     return;
 } else {
-    $pageTitle = 'BSAFE - Not Found';
-    $bodyHtml = '<div class="wrap"><h1>Not found</h1><p>The page you requested does not exist.</p><a href="' . $basePath . '/">Home</a></div>';
+    bsafe_render_not_found();
 }
 
 include __DIR__ . '/includes/layout.php';

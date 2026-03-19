@@ -29,7 +29,8 @@ public partial class MainWindow
     // ── Recover data model ────────────────────────────────────────────
 
     private record SnapshotEntry(string Filename, DateTime Timestamp, string Machine,
-        string Volume, string Mode, string FileSystem, ulong SizeBytes, bool IsDisk);
+        string Volume, string Mode, string FileSystem, ulong SizeBytes, bool IsDisk,
+        int VolumeCount = 0, string VolumesCsv = "");
 
     private sealed class SnapshotDisplayItem
     {
@@ -65,6 +66,8 @@ public partial class MainWindow
     private TextBox _recoverCustomRepoBox = new();
     private PasswordBox _recoverEncryptPassword = new();
     private Border? _recoverEncryptPanel;
+    private TextBlock? _recoverEncryptMessage;
+    private TextBlock? _recoverStoredKeyNote;
     private string _recoverSelectedRepo = "";
     private string? _recoverSelectedDest;
 
@@ -104,13 +107,10 @@ public partial class MainWindow
     private CheckBox _recoverBmBoot = new();
     private int _recoverBmSelectedDisk = -1;
 
-    // Restore progress
-    private Border? _recoverProgressPanel;
-    private System.Windows.Controls.ProgressBar? _recoverProgressBar;
-    private TextBlock? _recoverProgressText;
-    private Button? _recoverCancelBtn;
-    private System.Windows.Threading.DispatcherTimer? _recoverProgressTimer;
-    private bool _recoverInProgress;
+    // Step 6 - Disk volume picker (individual volume from disk snapshot)
+    private StackPanel? _recoverStep6;
+    private ListView? _recoverDiskVolList;
+    private SnapshotEntry? _recoverOriginalDiskSnapshot;
 
     // ═══════════════════════════════════════════════════════════════════
     //  Recover section UI
@@ -138,70 +138,19 @@ public partial class MainWindow
         };
         root.Children.Add(breadcrumbBar);
 
-        _recoverProgressBar = new System.Windows.Controls.ProgressBar
-        {
-            Minimum = 0,
-            Maximum = 100,
-            Height = 6,
-            IsIndeterminate = true,
-            Margin = new Thickness(0, 0, 0, 4),
-            Foreground = new SolidColorBrush(System.Windows.Media.Color.FromArgb(255, 59, 130, 246)),
-            Background = new SolidColorBrush(System.Windows.Media.Color.FromArgb(40, 59, 130, 246))
-        };
-        _recoverProgressText = new TextBlock
-        {
-            Text = "Restoring...",
-            FontSize = 12,
-            Foreground = new SolidColorBrush(System.Windows.Media.Color.FromArgb(200, 200, 210, 230)),
-            Margin = new Thickness(0, 0, 0, 2),
-            VerticalAlignment = VerticalAlignment.Center
-        };
-        _recoverCancelBtn = new Button
-        {
-            Content = "Cancel",
-            FontSize = 11,
-            Padding = new Thickness(12, 3, 12, 3),
-            Margin = new Thickness(10, 0, 0, 0),
-            Background = new SolidColorBrush(System.Windows.Media.Color.FromArgb(255, 127, 29, 29)),
-            Foreground = new SolidColorBrush(System.Windows.Media.Color.FromArgb(255, 252, 165, 165)),
-            BorderBrush = new SolidColorBrush(System.Windows.Media.Color.FromArgb(80, 239, 68, 68)),
-            BorderThickness = new Thickness(1),
-            Cursor = Cursors.Hand,
-            VerticalAlignment = VerticalAlignment.Center,
-            Visibility = Visibility.Visible
-        };
-        _recoverCancelBtn.Click += RecoverCancelBtn_Click;
-        var progressTopRow = new DockPanel { Margin = new Thickness(0, 0, 0, 2) };
-        DockPanel.SetDock(_recoverCancelBtn, Dock.Right);
-        progressTopRow.Children.Add(_recoverCancelBtn);
-        progressTopRow.Children.Add(_recoverProgressText);
-        var progressStack = new StackPanel { Margin = new Thickness(0) };
-        progressStack.Children.Add(progressTopRow);
-        progressStack.Children.Add(_recoverProgressBar);
-        _recoverProgressPanel = new Border
-        {
-            Visibility = Visibility.Collapsed,
-            Padding = new Thickness(14, 10, 14, 10),
-            Margin = new Thickness(0, 0, 0, 12),
-            Background = new SolidColorBrush(System.Windows.Media.Color.FromArgb(255, 22, 25, 48)),
-            CornerRadius = new CornerRadius(8),
-            BorderBrush = new SolidColorBrush(System.Windows.Media.Color.FromArgb(60, 59, 130, 246)),
-            BorderThickness = new Thickness(1),
-            Child = progressStack
-        };
-        root.Children.Add(_recoverProgressPanel);
-
         _recoverStep1 = BuildRecoverStep1();
         _recoverStep2 = BuildRecoverStep2();
-        _recoverStep3 = BuildRecoverStep3();
+        _recoverStep3 = new StackPanel { Visibility = Visibility.Collapsed };
         _recoverStep3a = BuildRecoverStep3a();
         _recoverStep3b = BuildRecoverStep3b();
+        _recoverStep6 = BuildRecoverStep6();
 
         root.Children.Add(_recoverStep1);
         root.Children.Add(_recoverStep2);
         root.Children.Add(_recoverStep3);
         root.Children.Add(_recoverStep3a);
         root.Children.Add(_recoverStep3b);
+        root.Children.Add(_recoverStep6);
 
         try
         {
@@ -216,7 +165,6 @@ public partial class MainWindow
         _recoverImgFormat.Items.Add(new ComboBoxItem { Content = "VHDX (fixed)", Tag = "vhdx" });
         _recoverImgFormat.Items.Add(new ComboBoxItem { Content = "VHD (fixed)", Tag = "vhd" });
         _recoverImgFormat.Items.Add(new ComboBoxItem { Content = "IMG / raw", Tag = "img" });
-        _recoverImgFormat.Items.Add(new ComboBoxItem { Content = "ISO", Tag = "iso" });
         _recoverImgFormat.Items.Add(new ComboBoxItem { Content = "WIM", Tag = "wim" });
         if (_recoverImgFormat.Items.Count > 0) _recoverImgFormat.SelectedIndex = 0;
 
@@ -240,12 +188,16 @@ public partial class MainWindow
         if (_recoverStep3 != null) _recoverStep3.Visibility = step == 3 ? Visibility.Visible : Visibility.Collapsed;
         if (_recoverStep3a != null) _recoverStep3a.Visibility = step == 4 ? Visibility.Visible : Visibility.Collapsed;
         if (_recoverStep3b != null) _recoverStep3b.Visibility = step == 5 ? Visibility.Visible : Visibility.Collapsed;
+        if (_recoverStep6 != null) _recoverStep6.Visibility = step == 6 ? Visibility.Visible : Visibility.Collapsed;
 
         if (step == 1)
             RefreshRecoverRepoList();
 
         if (step == 2 && _recoverStep2Desc != null)
             _recoverStep2Desc.Text = $"Repository: {_recoverSelectedRepo}";
+
+        if (step == 3)
+            RebuildRecoverStep3();
 
         if (step == 4 && _recoverStep3aDesc != null && _recoverSelectedSnapshot != null)
             _recoverStep3aDesc.Text = FormatSnapshotDescLine(_recoverSelectedSnapshot);
@@ -256,6 +208,9 @@ public partial class MainWindow
                 _recoverStep3bDesc.Text = FormatSnapshotDescLine(_recoverSelectedSnapshot);
             _ = RefreshBareMetalDiskListAsync();
         }
+
+        if (step == 6)
+            _ = LoadDiskVolumesAsync();
 
         UpdateRecoverBreadcrumb(step);
     }
@@ -305,14 +260,21 @@ public partial class MainWindow
         Sep();
         AddPart("Snapshot", step >= 2, step == 2, 2);
         Sep();
-        AddPart("Action", step >= 3, step == 3, 3);
-        if (step >= 4)
+        if (step == 6)
         {
-            Sep();
-            if (step == 5)
-                AddPart("Bare Metal", true, true, 5);
-            else
-                AddPart("Image Restore", true, step == 4, 4);
+            AddPart("Select Volume", true, true, 6);
+        }
+        else
+        {
+            AddPart("Action", step >= 3, step == 3, 3);
+            if (step >= 4)
+            {
+                Sep();
+                if (step == 5)
+                    AddPart("Bare Metal", true, true, 5);
+                else
+                    AddPart("Image Restore", true, step == 4, 4);
+            }
         }
     }
 
@@ -360,24 +322,35 @@ public partial class MainWindow
         sp.Children.Add(RepoPathWithBrowse(_recoverCustomRepoBox));
 
         var encryptContent = new StackPanel();
-        encryptContent.Children.Add(new TextBlock
+        _recoverEncryptMessage = new TextBlock
         {
-            Text = "This repository is encrypted. Enter the decryption password:",
+            Text = "Decryption password (for encrypted repositories):",
             FontSize = 12,
-            Foreground = new SolidColorBrush(System.Windows.Media.Color.FromArgb(220, 251, 191, 36)),
+            Foreground = new SolidColorBrush(System.Windows.Media.Color.FromArgb(200, 170, 180, 210)),
             Margin = new Thickness(0, 0, 0, 6),
             TextWrapping = TextWrapping.Wrap
-        });
+        };
+        encryptContent.Children.Add(_recoverEncryptMessage);
         encryptContent.Children.Add(PasswordWithReveal(_recoverEncryptPassword));
+        _recoverStoredKeyNote = new TextBlock
+        {
+            Text = "",
+            FontSize = 11,
+            Foreground = new SolidColorBrush(System.Windows.Media.Color.FromArgb(200, 74, 222, 128)),
+            Margin = new Thickness(0, 6, 0, 0),
+            TextWrapping = TextWrapping.Wrap,
+            Visibility = Visibility.Collapsed
+        };
+        encryptContent.Children.Add(_recoverStoredKeyNote);
         _recoverEncryptPanel = new Border
         {
-            Visibility = Visibility.Collapsed,
+            Visibility = Visibility.Visible,
             Padding = new Thickness(12),
             Margin = new Thickness(0, 10, 0, 0),
             CornerRadius = new CornerRadius(8),
-            BorderBrush = new SolidColorBrush(System.Windows.Media.Color.FromArgb(120, 234, 179, 8)),
+            BorderBrush = new SolidColorBrush(System.Windows.Media.Color.FromArgb(60, 70, 82, 150)),
             BorderThickness = new Thickness(1),
-            Background = new SolidColorBrush(System.Windows.Media.Color.FromArgb(255, 30, 28, 20)),
+            Background = new SolidColorBrush(System.Windows.Media.Color.FromArgb(255, 22, 25, 48)),
             Child = encryptContent
         };
         sp.Children.Add(_recoverEncryptPanel);
@@ -494,13 +467,17 @@ public partial class MainWindow
         return sp;
     }
 
-    // ── Step 3: Action Selection ──────────────────────────────────────
+    // ── Step 3: Action Selection (rebuilt dynamically for disk vs volume) ──
 
-    private StackPanel BuildRecoverStep3()
+    private void RebuildRecoverStep3()
     {
-        var sp = new StackPanel { Visibility = Visibility.Collapsed };
+        if (_recoverStep3 == null) return;
+        _recoverStep3.Children.Clear();
 
-        sp.Children.Add(new TextBlock
+        bool isDisk = _recoverSelectedSnapshot?.IsDisk == true;
+        string subtitle = isDisk ? "This is a disk snapshot. Choose how to recover." : "What would you like to do with this snapshot?";
+
+        _recoverStep3.Children.Add(new TextBlock
         {
             Text = "Choose Recovery Action",
             FontSize = 16,
@@ -508,9 +485,9 @@ public partial class MainWindow
             Foreground = new SolidColorBrush(System.Windows.Media.Color.FromArgb(255, 240, 244, 248)),
             Margin = new Thickness(2, 0, 0, 4)
         });
-        sp.Children.Add(new TextBlock
+        _recoverStep3.Children.Add(new TextBlock
         {
-            Text = "What would you like to do with this snapshot?",
+            Text = subtitle,
             FontSize = 12,
             Foreground = new SolidColorBrush(System.Windows.Media.Color.FromArgb(170, 140, 150, 180)),
             Margin = new Thickness(2, 0, 0, 16)
@@ -518,28 +495,50 @@ public partial class MainWindow
 
         var cardRow = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 16) };
 
-        cardRow.Children.Add(CreateRecoverActionCard(
-            "\uE8B7", "Browse Files",
-            "Open the Repo Browser to explore files and folders. Extract individual files or directories.",
-            true, () => OpenSnapshotBrowserFromRecover()));
+        if (isDisk)
+        {
+            cardRow.Children.Add(CreateRecoverActionCard(
+                "\uEDA2", "Entire Disk to Image",
+                "Restore the full disk snapshot to a virtual disk image (VHDX, VHD, IMG).",
+                true, () => ShowRecoverStep(4)));
 
-        cardRow.Children.Add(CreateRecoverActionCard(
-            "\uEDA2", "Restore to Image",
-            "Restore to a virtual disk image (VHDX, VHD, IMG, ISO, WIM). Configure format, size, and boot options.",
-            true, () => ShowRecoverStep(4)));
+            cardRow.Children.Add(CreateRecoverActionCard(
+                "\uE977", "Bare Metal (Entire Disk)",
+                "Restore the full disk snapshot directly to a physical disk.",
+                true, () => ShowRecoverStep(5)));
 
-        cardRow.Children.Add(CreateRecoverActionCard(
-            "\uE977", "Bare Metal Recovery",
-            "Restore directly to a physical disk. Select a target drive and configure partitions.",
-            true, () => ShowRecoverStep(5)));
+            cardRow.Children.Add(CreateRecoverActionCard(
+                "\uE74C", "Restore Individual Volume",
+                "Pick a single volume from within this disk snapshot to restore separately.",
+                true, () =>
+                {
+                    _recoverOriginalDiskSnapshot = _recoverSelectedSnapshot;
+                    ShowRecoverStep(6);
+                }));
+        }
+        else
+        {
+            cardRow.Children.Add(CreateRecoverActionCard(
+                "\uE8B7", "Browse Files",
+                "Open the Repo Browser to explore files and folders. Extract individual files or directories.",
+                true, () => OpenSnapshotBrowserFromRecover()));
 
-        sp.Children.Add(cardRow);
+            cardRow.Children.Add(CreateRecoverActionCard(
+                "\uEDA2", "Restore to Image",
+                "Restore to a virtual disk image (VHDX, VHD, IMG, WIM). Configure format, size, and boot options.",
+                true, () => ShowRecoverStep(4)));
+
+            cardRow.Children.Add(CreateRecoverActionCard(
+                "\uE977", "Bare Metal Recovery",
+                "Restore directly to a physical disk. Select a target drive and configure partitions.",
+                true, () => ShowRecoverStep(5)));
+        }
+
+        _recoverStep3.Children.Add(cardRow);
 
         var backBtn = BtnSub("\u2039 Back", (_, _) => ShowRecoverStep(2));
         backBtn.Margin = new Thickness(0, 4, 0, 0);
-        sp.Children.Add(backBtn);
-
-        return sp;
+        _recoverStep3.Children.Add(backBtn);
     }
 
     private Border CreateRecoverActionCard(string iconGlyph, string title, string description, bool enabled, Action? onClick)
@@ -617,6 +616,160 @@ public partial class MainWindow
         }
 
         return card;
+    }
+
+    // ── Step 6: Disk Volume Picker ──────────────────────────────────────
+
+    private record DiskVolumeEntry(string BsmFilename, string Volume, string FileSystem, ulong SizeBytes);
+
+    private sealed class DiskVolumeDisplayItem
+    {
+        public string Volume { get; init; } = "";
+        public string FileSystem { get; init; } = "";
+        public string Size { get; init; } = "";
+        public DiskVolumeEntry? Entry { get; init; }
+    }
+
+    private StackPanel BuildRecoverStep6()
+    {
+        var sp = new StackPanel { Visibility = Visibility.Collapsed };
+
+        sp.Children.Add(new TextBlock
+        {
+            Text = "Select Volume to Restore",
+            FontSize = 16,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = new SolidColorBrush(System.Windows.Media.Color.FromArgb(255, 240, 244, 248)),
+            Margin = new Thickness(2, 0, 0, 4)
+        });
+        sp.Children.Add(new TextBlock
+        {
+            Text = "Choose an individual volume from the disk snapshot.",
+            FontSize = 12,
+            Foreground = new SolidColorBrush(System.Windows.Media.Color.FromArgb(170, 140, 150, 180)),
+            Margin = new Thickness(2, 0, 0, 12)
+        });
+
+        var gridView = new GridView();
+        gridView.Columns.Add(new GridViewColumn { Header = "Volume", DisplayMemberBinding = new System.Windows.Data.Binding("Volume"), Width = 200 });
+        gridView.Columns.Add(new GridViewColumn { Header = "File System", DisplayMemberBinding = new System.Windows.Data.Binding("FileSystem"), Width = 100 });
+        gridView.Columns.Add(new GridViewColumn { Header = "Size", DisplayMemberBinding = new System.Windows.Data.Binding("Size"), Width = 120 });
+
+        var headerStyle = new Style(typeof(GridViewColumnHeader));
+        headerStyle.Setters.Add(new Setter(Control.BackgroundProperty, new SolidColorBrush(System.Windows.Media.Color.FromArgb(255, 18, 21, 42))));
+        headerStyle.Setters.Add(new Setter(Control.ForegroundProperty, new SolidColorBrush(System.Windows.Media.Color.FromArgb(200, 130, 140, 170))));
+        headerStyle.Setters.Add(new Setter(Control.FontSizeProperty, 11.0));
+        headerStyle.Setters.Add(new Setter(Control.PaddingProperty, new Thickness(8, 6, 8, 6)));
+        headerStyle.Setters.Add(new Setter(Control.BorderThicknessProperty, new Thickness(0, 0, 0, 1)));
+        gridView.ColumnHeaderContainerStyle = headerStyle;
+
+        _recoverDiskVolList = new ListView
+        {
+            View = gridView,
+            Height = 250,
+            Background = new SolidColorBrush(System.Windows.Media.Color.FromArgb(255, 18, 21, 42)),
+            Foreground = new SolidColorBrush(System.Windows.Media.Color.FromArgb(255, 200, 210, 230)),
+            BorderBrush = new SolidColorBrush(System.Windows.Media.Color.FromArgb(50, 70, 82, 150)),
+            BorderThickness = new Thickness(1)
+        };
+        ApplyDarkListViewColors(_recoverDiskVolList);
+        sp.Children.Add(GlassCard(_recoverDiskVolList, 10, 0));
+
+        var btnRow = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 12, 0, 0) };
+        var backBtn = BtnSub("\u2039 Back", (_, _) =>
+        {
+            _recoverSelectedSnapshot = _recoverOriginalDiskSnapshot;
+            ShowRecoverStep(3);
+        });
+        var nextBtn = CreateBlueAccentButton("Continue \u203A");
+        nextBtn.Margin = new Thickness(8, 0, 0, 0);
+        nextBtn.Click += (_, _) =>
+        {
+            if (_recoverDiskVolList?.SelectedItem is not DiskVolumeDisplayItem item || item.Entry == null)
+            {
+                ShowFeedbackOnDispatcher("Select a volume to continue.", true);
+                return;
+            }
+            var vol = item.Entry;
+            _recoverSelectedSnapshot = new SnapshotEntry(
+                vol.BsmFilename,
+                _recoverOriginalDiskSnapshot?.Timestamp ?? DateTime.MinValue,
+                _recoverOriginalDiskSnapshot?.Machine ?? "",
+                vol.Volume, "", vol.FileSystem, vol.SizeBytes, false);
+            ShowRecoverStep(3);
+        };
+        btnRow.Children.Add(backBtn);
+        btnRow.Children.Add(nextBtn);
+        sp.Children.Add(btnRow);
+
+        return sp;
+    }
+
+    private async Task LoadDiskVolumesAsync()
+    {
+        if (_recoverDiskVolList == null) return;
+        _recoverDiskVolList.Items.Clear();
+
+        var snap = _recoverOriginalDiskSnapshot ?? _recoverSelectedSnapshot;
+        if (snap == null || !snap.IsDisk) return;
+
+        var repo = _recoverSelectedRepo;
+        if (string.IsNullOrWhiteSpace(repo)) return;
+
+        _busyRing.IsIndeterminate = true;
+        _statusText.Text = "Loading disk volumes...";
+        try
+        {
+            var req = new IpcMessage { Verb = "list_disk_volumes" };
+            req.Fields["repo"] = repo;
+            if (!string.IsNullOrEmpty(_recoverSelectedDest))
+                req.Fields["destination"] = _recoverSelectedDest;
+            req.Fields["bdm"] = snap.Filename;
+
+            var resp = await LocalIpcClient.RequestAsync(req);
+            bool ok = string.Equals(GetField(resp, "ok"), "1", StringComparison.Ordinal);
+            string output = GetField(resp, "output") ?? "";
+
+            if (!ok || string.IsNullOrWhiteSpace(output))
+            {
+                ShowFeedbackOnDispatcher("Could not read disk volumes.", true);
+                return;
+            }
+
+            var lines = output.Replace("\r", "").Split('\n', StringSplitOptions.RemoveEmptyEntries);
+            foreach (var line in lines)
+            {
+                if (!line.StartsWith("VOL\t", StringComparison.Ordinal)) continue;
+                var parts = line.Split('\t');
+                if (parts.Length < 6) continue;
+                var bsm = parts[1];
+                var volName = parts[2];
+                var fsType = parts[3];
+                ulong.TryParse(parts[5], out var size);
+                var entry = new DiskVolumeEntry(bsm, volName, fsType, size);
+                _recoverDiskVolList.Items.Add(new DiskVolumeDisplayItem
+                {
+                    Volume = volName,
+                    FileSystem = fsType,
+                    Size = FormatSizeHuman(size),
+                    Entry = entry
+                });
+            }
+
+            if (_recoverDiskVolList.Items.Count > 0)
+                _recoverDiskVolList.SelectedIndex = 0;
+            else
+                ShowFeedbackOnDispatcher("No volumes found in disk snapshot.", true);
+        }
+        catch (Exception ex)
+        {
+            ShowFeedbackOnDispatcher("Error loading volumes: " + ex.Message, true);
+        }
+        finally
+        {
+            _busyRing.IsIndeterminate = false;
+            _statusText.Text = "";
+        }
     }
 
     // ── Step 3a: Image Restore Options ────────────────────────────────
@@ -1131,11 +1284,11 @@ public partial class MainWindow
 
         var pwd = _recoverEncryptPassword.Password;
         if (!string.IsNullOrEmpty(pwd))
-            args += $" --encrypt-password \"{EscapeCliArg(pwd)}\"";
+            args += $" --password \"{EscapeCliArg(pwd)}\"";
 
         _busyRing.IsIndeterminate = true;
         _statusText.Text = "Restoring to disk...";
-        StartRecoverProgress("Starting bare metal restore...");
+        UpdateGlobalActivityBar("restore", "Starting bare metal restore...", 1, indeterminate: false, showCancel: true);
         var ok = false;
         try
         {
@@ -1164,7 +1317,7 @@ public partial class MainWindow
         {
             _busyRing.IsIndeterminate = false;
             _statusText.Text = ok ? "Done: bare metal restore" : "Error: bare metal restore";
-            StopRecoverProgress(ok ? "Bare metal restore completed." : "Bare metal restore failed.", !ok);
+            if (!ok) HideGlobalActivityBar();
         }
     }
 
@@ -1174,7 +1327,13 @@ public partial class MainWindow
 
     private void OnRecoverSectionShown()
     {
-        RefreshRecoverRepoList();
+        ShowRecoverStep(1);
+        ResetRecoverEncryptPanelStyle();
+        if (_recoverStoredKeyNote != null)
+        {
+            _recoverStoredKeyNote.Text = "";
+            _recoverStoredKeyNote.Visibility = Visibility.Collapsed;
+        }
         if (string.IsNullOrWhiteSpace(_recoverCustomRepoBox.Text) && !string.IsNullOrWhiteSpace(_planRepoBox.Text))
             _recoverCustomRepoBox.Text = _planRepoBox.Text.Trim();
     }
@@ -1334,7 +1493,7 @@ public partial class MainWindow
                     args += $" --destination \"{EscapeCliArg(_recoverSelectedDest)}\"";
                 var pwd = _recoverEncryptPassword.Password;
                 if (!string.IsNullOrEmpty(pwd))
-                    args += $" --encrypt-password \"{EscapeCliArg(pwd)}\"";
+                    args += $" --password \"{EscapeCliArg(pwd)}\"";
                 args += " --telemetry";
 
                 var req = new IpcMessage { Verb = "run_cli" };
@@ -1353,8 +1512,7 @@ public partial class MainWindow
                 var combined = (msg + " " + output).ToLowerInvariant();
                 if (combined.Contains("encrypt") || combined.Contains("password") || combined.Contains("crypt"))
                 {
-                    if (_recoverEncryptPanel != null)
-                        _recoverEncryptPanel.Visibility = Visibility.Visible;
+                    SetRecoverEncryptPanelWarning("This repository is encrypted. Enter the decryption password:");
                     ShowFeedbackOnDispatcher("This repository appears to be encrypted. Enter the password and try again.", true);
                 }
                 else
@@ -1365,8 +1523,7 @@ public partial class MainWindow
             }
 
             _statusText.Text = "Done: list snapshots";
-            if (_recoverEncryptPanel != null)
-                _recoverEncryptPanel.Visibility = Visibility.Collapsed;
+            _ = CheckRecoverStoredPasswordAsync();
 
             var lines = output.Replace("\r", string.Empty).Split('\n', StringSplitOptions.RemoveEmptyEntries);
             foreach (var line in lines)
@@ -1399,7 +1556,32 @@ public partial class MainWindow
                 {
                     var parts = line.Split('\t');
                     if (parts.Length < 2) continue;
-                    _recoverSnapshots.Add(new SnapshotEntry(parts[1], DateTime.MinValue, "", "", "", "", 0, true));
+                    var diskFilename = parts[1];
+                    var diskTs = DateTime.MinValue;
+                    var diskMachine = "";
+                    var diskVolCount = 0;
+                    ulong diskTotalBytes = 0;
+                    var diskVolCsv = "";
+                    if (parts.Length >= 7)
+                    {
+                        var tsRaw = parts[2];
+                        var tIdx2 = tsRaw.IndexOf('T');
+                        if (tIdx2 >= 0)
+                        {
+                            var datePart2 = tsRaw[..tIdx2];
+                            var timePart2 = tsRaw[(tIdx2 + 1)..];
+                            var segs2 = timePart2.TrimEnd('Z', 'z').Split('-');
+                            if (segs2.Length >= 3)
+                                tsRaw = datePart2 + "T" + string.Join(":", segs2) + (timePart2.EndsWith('Z') || timePart2.EndsWith('z') ? "Z" : "");
+                        }
+                        DateTime.TryParse(tsRaw, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal, out var diskTsUtc);
+                        diskTs = diskTsUtc == DateTime.MinValue ? diskTsUtc : diskTsUtc.ToLocalTime();
+                        diskMachine = parts[3];
+                        int.TryParse(parts[4], out diskVolCount);
+                        ulong.TryParse(parts[5], out diskTotalBytes);
+                        diskVolCsv = parts[6];
+                    }
+                    _recoverSnapshots.Add(new SnapshotEntry(diskFilename, diskTs, diskMachine, "", "", "", diskTotalBytes, true, diskVolCount, diskVolCsv));
                 }
             }
 
@@ -1410,10 +1592,16 @@ public partial class MainWindow
                 _recoverSnapshotList.Items.Clear();
                 foreach (var entry in _recoverSnapshots)
                 {
+                    string volText;
+                    if (entry.IsDisk)
+                        volText = string.IsNullOrEmpty(entry.VolumesCsv) ? $"Disk ({entry.VolumeCount} vol)" : entry.VolumesCsv.Replace(",", ", ");
+                    else
+                        volText = entry.Volume;
+
                     _recoverSnapshotList.Items.Add(new SnapshotDisplayItem
                     {
-                        DateTimeText = entry.Timestamp == DateTime.MinValue ? "(disk)" : entry.Timestamp.ToString("G"),
-                        Volume = entry.Volume,
+                        DateTimeText = entry.Timestamp == DateTime.MinValue ? "-" : entry.Timestamp.ToString("G"),
+                        Volume = volText,
                         Type = entry.IsDisk ? "Disk" : "Volume",
                         Size = FormatSizeHuman(entry.SizeBytes),
                         Machine = entry.Machine,
@@ -1456,7 +1644,8 @@ public partial class MainWindow
             return;
         }
         var exePath = GetBsafeExePath();
-        var w = new SnapshotBrowserWindow(exePath, _recoverSelectedRepo, _recoverSelectedSnapshot.Filename, _recoverSelectedDest)
+        var pwd = _recoverEncryptPassword.Password;
+        var w = new SnapshotBrowserWindow(exePath, _recoverSelectedRepo, _recoverSelectedSnapshot.Filename, _recoverSelectedDest, string.IsNullOrEmpty(pwd) ? null : pwd)
         {
             Owner = this
         };
@@ -1556,11 +1745,11 @@ public partial class MainWindow
 
         var pwd = _recoverEncryptPassword.Password;
         if (!string.IsNullOrEmpty(pwd))
-            args += $" --encrypt-password \"{EscapeCliArg(pwd)}\"";
+            args += $" --password \"{EscapeCliArg(pwd)}\"";
 
         _busyRing.IsIndeterminate = true;
         _statusText.Text = "Restoring to image...";
-        StartRecoverProgress("Starting restore...");
+        UpdateGlobalActivityBar("restore", "Starting restore...", 1, indeterminate: false, showCancel: true);
         var ok = false;
         try
         {
@@ -1589,7 +1778,7 @@ public partial class MainWindow
         {
             _busyRing.IsIndeterminate = false;
             _statusText.Text = ok ? "Done: restore" : "Error: restore";
-            StopRecoverProgress(ok ? "Restore completed successfully." : "Restore failed.", !ok);
+            if (!ok) HideGlobalActivityBar();
         }
     }
 
@@ -1614,7 +1803,6 @@ public partial class MainWindow
             var ext = formatTag switch
             {
                 "img" or "raw" => ".img",
-                "iso" => ".iso",
                 "vhd" or "vhd-dynamic" => ".vhd",
                 _ => ".vhdx"
             };
@@ -1622,148 +1810,68 @@ public partial class MainWindow
         }
     }
 
-    private void StartRecoverProgress(string label = "Restoring...")
-    {
-        _recoverInProgress = true;
-        _progressDataPhaseStartUtc = null;
-        if (_recoverProgressBar != null)
-        {
-            _recoverProgressBar.Value = 0;
-            _recoverProgressBar.IsIndeterminate = true;
-            _recoverProgressBar.Visibility = Visibility.Visible;
-        }
-        if (_recoverProgressText != null)
-            _recoverProgressText.Text = label;
-        if (_recoverCancelBtn != null)
-        {
-            _recoverCancelBtn.IsEnabled = true;
-            _recoverCancelBtn.Visibility = Visibility.Visible;
-            _recoverCancelBtn.Content = "Cancel";
-        }
-        if (_recoverProgressPanel != null)
-            _recoverProgressPanel.Visibility = Visibility.Visible;
-
-        if (_recoverProgressTimer == null)
-        {
-            _recoverProgressTimer = new System.Windows.Threading.DispatcherTimer
-            {
-                Interval = TimeSpan.FromMilliseconds(1200)
-            };
-            _recoverProgressTimer.Tick += RecoverProgressTimer_Tick;
-        }
-        _recoverProgressTimer.Start();
-    }
-
-    private void StopRecoverProgress(string? finalMessage = null, bool isError = false)
-    {
-        _recoverInProgress = false;
-        _progressDataPhaseStartUtc = null;
-        _recoverProgressTimer?.Stop();
-
-        if (_recoverCancelBtn != null)
-            _recoverCancelBtn.Visibility = Visibility.Collapsed;
-
-        if (finalMessage != null && _recoverProgressText != null)
-        {
-            _recoverProgressText.Text = finalMessage;
-            _recoverProgressText.Foreground = new SolidColorBrush(isError
-                ? System.Windows.Media.Color.FromArgb(255, 239, 68, 68)
-                : System.Windows.Media.Color.FromArgb(255, 34, 197, 94));
-        }
-        if (_recoverProgressBar != null)
-        {
-            _recoverProgressBar.IsIndeterminate = false;
-            _recoverProgressBar.Value = isError ? 0 : 100;
-        }
-
-        var hideTimer = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromSeconds(8) };
-        hideTimer.Tick += (_, _) =>
-        {
-            hideTimer.Stop();
-            if (!_recoverInProgress && _recoverProgressPanel != null)
-                _recoverProgressPanel.Visibility = Visibility.Collapsed;
-            if (_recoverProgressText != null)
-                _recoverProgressText.Foreground = new SolidColorBrush(System.Windows.Media.Color.FromArgb(200, 200, 210, 230));
-        };
-        hideTimer.Start();
-    }
-
-    private async void RecoverCancelBtn_Click(object sender, RoutedEventArgs e)
-    {
-        if (_recoverCancelBtn != null)
-        {
-            _recoverCancelBtn.IsEnabled = false;
-            _recoverCancelBtn.Content = "Cancelling...";
-        }
-        try
-        {
-            var req = new IpcMessage { Verb = "cli_cancel" };
-            await LocalIpcClient.RequestAsync(req);
-        }
-        catch (Exception ex)
-        {
-            Debug.WriteLine($"[BSAFE_GUI_WPF] RecoverCancel: {ex.Message}");
-        }
-    }
-
-    private async void RecoverProgressTimer_Tick(object? sender, EventArgs e)
-    {
-        if (!_recoverInProgress) return;
-        try
-        {
-            var req = new IpcMessage { Verb = "activity_status" };
-            var resp = await LocalIpcClient.RequestAsync(req);
-            var state = GetField(resp, "activityState");
-            var phase = GetField(resp, "phase");
-            var op = GetField(resp, "operation");
-            var pctStr = GetField(resp, "progressPct");
-
-            var isRestoreOp = !string.IsNullOrEmpty(op) && op.Contains("restore", StringComparison.OrdinalIgnoreCase);
-
-            var isTerminal = state is "success" or "cancelled" or "failure" or "failed";
-            if (isTerminal && isRestoreOp)
-            {
-                bool ok = string.Equals(state, "success", StringComparison.OrdinalIgnoreCase);
-                bool cancelled = string.Equals(state, "cancelled", StringComparison.OrdinalIgnoreCase);
-                string msg = ok ? "Restore completed successfully."
-                    : cancelled ? "Restore cancelled."
-                    : "Restore failed.";
-                StopRecoverProgress(msg, !ok && !cancelled);
-                return;
-            }
-
-            if (!isRestoreOp) return;
-
-            int pct = int.TryParse(pctStr, out var v) && v >= 0 && v <= 100 ? v : -1;
-            ulong bytesProcessed = ulong.TryParse(GetField(resp, "bytesProcessed"), out var bp) ? bp : 0;
-            ulong bytesTotal = ulong.TryParse(GetField(resp, "bytesTotal"), out var bt) ? bt : 0;
-            ulong etaSec = ulong.TryParse(GetField(resp, "etaSec"), out var es) ? es : 0;
-            ulong elapsedSec = ulong.TryParse(GetField(resp, "elapsedSec"), out var els) ? els : 0;
-
-            if (!_recoverInProgress) return;
-
-            int displayPct = GetDisplayProgressPct(phase, pct, true);
-            var phaseLabel = GetPhaseDisplayName(phase);
-            var detail = FormatProgressDetail(displayPct, bytesProcessed, bytesTotal, etaSec, elapsedSec);
-            var text = string.IsNullOrEmpty(detail) ? phaseLabel : $"{phaseLabel}  {detail}";
-
-            if (_recoverProgressBar != null)
-            {
-                _recoverProgressBar.IsIndeterminate = displayPct <= 0;
-                _recoverProgressBar.Value = displayPct > 0 ? displayPct : 0;
-            }
-            if (_recoverProgressText != null)
-                _recoverProgressText.Text = text;
-        }
-        catch
-        {
-        }
-    }
-
     private static string FormatSnapshotDescLine(SnapshotEntry snap)
     {
         var tsText = snap.Timestamp == DateTime.MinValue ? snap.Filename : snap.Timestamp.ToString("G");
         return $"Snapshot: {tsText}  |  {snap.Volume}  |  {(snap.IsDisk ? "Disk" : "Volume")}  |  {FormatSizeHuman(snap.SizeBytes)}";
+    }
+
+    private void SetRecoverEncryptPanelWarning(string message)
+    {
+        if (_recoverEncryptPanel == null) return;
+        _recoverEncryptPanel.BorderBrush = new SolidColorBrush(System.Windows.Media.Color.FromArgb(120, 234, 179, 8));
+        _recoverEncryptPanel.Background = new SolidColorBrush(System.Windows.Media.Color.FromArgb(255, 30, 28, 20));
+        if (_recoverEncryptMessage != null)
+        {
+            _recoverEncryptMessage.Text = message;
+            _recoverEncryptMessage.Foreground = new SolidColorBrush(System.Windows.Media.Color.FromArgb(220, 251, 191, 36));
+        }
+    }
+
+    private void ResetRecoverEncryptPanelStyle()
+    {
+        if (_recoverEncryptPanel == null) return;
+        _recoverEncryptPanel.BorderBrush = new SolidColorBrush(System.Windows.Media.Color.FromArgb(60, 70, 82, 150));
+        _recoverEncryptPanel.Background = new SolidColorBrush(System.Windows.Media.Color.FromArgb(255, 22, 25, 48));
+        if (_recoverEncryptMessage != null)
+        {
+            _recoverEncryptMessage.Text = "Decryption password (for encrypted repositories):";
+            _recoverEncryptMessage.Foreground = new SolidColorBrush(System.Windows.Media.Color.FromArgb(200, 170, 180, 210));
+        }
+    }
+
+    private async Task CheckRecoverStoredPasswordAsync()
+    {
+        if (string.IsNullOrWhiteSpace(_recoverSelectedRepo))
+            return;
+
+        try
+        {
+            var req = new IpcMessage { Verb = "has_repo_encrypt_password" };
+            req.Fields["repo"] = _recoverSelectedRepo;
+            var resp = await LocalIpcClient.RequestAsync(req);
+            var has = string.Equals(GetField(resp, "has"), "1", StringComparison.Ordinal);
+
+            ResetRecoverEncryptPanelStyle();
+            if (_recoverStoredKeyNote != null)
+            {
+                if (has)
+                {
+                    _recoverStoredKeyNote.Text = "A stored encryption password was found in Windows Credential Manager and will be used automatically. You can override it by entering a password above.";
+                    _recoverStoredKeyNote.Foreground = new SolidColorBrush(System.Windows.Media.Color.FromArgb(200, 74, 222, 128));
+                    _recoverStoredKeyNote.Visibility = Visibility.Visible;
+                }
+                else
+                {
+                    _recoverStoredKeyNote.Text = "";
+                    _recoverStoredKeyNote.Visibility = Visibility.Collapsed;
+                }
+            }
+        }
+        catch
+        {
+            // Non-critical; stored password check failure should not block the flow
+        }
     }
 
     private static string FormatSizeHuman(ulong bytes)

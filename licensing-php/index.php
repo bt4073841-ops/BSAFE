@@ -100,12 +100,16 @@ bsafe_security_headers();
 require_once __DIR__ . '/includes/session_config.php';
 
 function bsafe_render_not_found(): void {
-    if (!headers_sent()) {
-        http_response_code(404);
-        header('Content-Type: text/plain; charset=utf-8');
-        header('X-Robots-Tag: noindex, nofollow');
-    }
-    echo 'Not Found';
+    $basePath = $GLOBALS['basePath'] ?? '';
+    $homeUrl = $basePath ? rtrim($basePath, '/') . '/' : '/';
+    bsafe_standalone_page(
+        'Page not found',
+        'The page you requested does not exist or has been moved.',
+        $homeUrl,
+        'Back to home',
+        $basePath,
+        404
+    );
     exit;
 }
 
@@ -327,41 +331,20 @@ if (!$skipGate && !$isStoreSuccess && !$isOopsPage && is_file($configFile) && st
     require_once $appRoot . '/includes/admin_session.php';
     $authSecret = bsafe_resolve_auth_secret($store);
     $authState = bsafe_portal_auth_state($store, $authSecret);
-    $isLegacyAdminPath = (stripos($path, '/admin') === 0);
-    $isBootstrapAdminPath = bsafe_admin_is_bootstrap_path($path);
+    $pathNorm = '/' . trim($path, '/');
+    $isAdminProbe = (stripos($path, '/admin') === 0) || $pathNorm === '/badmin';
     $aliasMatch = bsafe_admin_matches_alias_path($path, $store, $authState['userId'] ?? null);
-    if ($isLegacyAdminPath || $isBootstrapAdminPath || $aliasMatch !== null) {
+
+    if ($isAdminProbe) {
         require_once $appRoot . '/includes/rate_limit.php';
         require_once $appRoot . '/includes/rate_limit_unblock.php';
         require_once $appRoot . '/includes/blocklist.php';
         $ip = $_SERVER['REMOTE_ADDR'] ?? '?';
-
-        if (!empty($authState['authenticated']) && !empty($authState['isAdmin'])) {
-            if ($isBootstrapAdminPath) {
-                $launchPath = bsafe_admin_touch_session($store, (string) $authState['userId'], true);
-                $store->addAuditEvent('admin.session_launch', json_encode([
-                    'userId' => (string) $authState['userId'],
-                    'path' => $path,
-                    'ip' => $ip,
-                ]), gmdate('Y-m-d\TH:i:s\Z'));
-                header('Location: ' . ($basePath ?: '') . $launchPath, true, 302);
-                exit;
-            }
-            if ($aliasMatch !== null && !empty($aliasMatch['valid'])) {
-                $path = (string) ($aliasMatch['internalPath'] ?? '/admin');
-            } elseif ($isLegacyAdminPath) {
-                bsafe_log_admin_probe($store, $path, $authState);
-                bsafe_render_not_found();
-            } else {
-                bsafe_log_admin_probe($store, $path, $authState);
-                bsafe_render_not_found();
-            }
-        } elseif (!empty($authState['authenticated'])) {
+        if (!empty($authState['authenticated'])) {
             bsafe_admin_session_start();
             $_SESSION['bsafe_admin_non_admin_probe_count'] = (int) ($_SESSION['bsafe_admin_non_admin_probe_count'] ?? 0) + 1;
             $repeated = (int) $_SESSION['bsafe_admin_non_admin_probe_count'] >= 3;
             bsafe_log_admin_probe($store, $path, $authState, $repeated);
-            bsafe_render_not_found();
         } else {
             [$adminWindow, $adminMax] = rate_limit_config($store, 'admin_access_ip');
             $rateLimitExceeded = false;
@@ -372,6 +355,24 @@ if (!$skipGate && !$isStoreSuccess && !$isOopsPage && is_file($configFile) && st
                 blocklist_add_ip($dataDir, $ip, 'Admin route probing', 0);
             }
             bsafe_log_admin_probe($store, $path, $authState, $rateLimitExceeded);
+        }
+        bsafe_render_not_found();
+    }
+
+    if ($aliasMatch !== null) {
+        if (!empty($aliasMatch['valid'])) {
+            $path = (string) ($aliasMatch['internalPath'] ?? '/admin');
+        } elseif ($_SERVER['REQUEST_METHOD'] === 'POST') {
+            header('Content-Type: application/json; charset=utf-8');
+            http_response_code(403);
+            echo json_encode(['ok' => false, 'error' => 'session_expired', 'message' => 'Admin session expired. Please refresh the page and sign in again.']);
+            exit;
+        } elseif (!empty($authState['authenticated']) && !empty($authState['isAdmin'])) {
+            bsafe_admin_clear_session();
+            $loginUrl = ($basePath ?: '') . '/login?redirect=' . rawurlencode(($basePath ?: '') . '/account');
+            header('Location: ' . $loginUrl, true, 302);
+            exit;
+        } else {
             bsafe_render_not_found();
         }
     }

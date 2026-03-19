@@ -23,7 +23,9 @@
 #include <algorithm>
 #include <functional>
 #include <mutex>
+#include <set>
 #include <cstring>
+#include <ctime>
 
 #pragma comment(lib, "iphlpapi.lib")
 #pragma comment(lib, "ws2_32.lib")
@@ -604,6 +606,7 @@ static std::string plans_to_xml(const std::vector<BackupPlan>& plans) {
     if (!p.volume.empty()) o << "<volume>" << xml_escape(narrow(p.volume)) << "</volume>\n";
     if (p.encrypt) o << "<encrypt>1</encrypt>\n";
     if (p.noVss) o << "<noVss>1</noVss>\n";
+    if (p.includeTransient) o << "<includeTransient>1</includeTransient>\n";
     o << "<keepDays>" << p.keepDays << "</keepDays>\n";
     o << "<keepLatest>" << (p.keepLatest ? "1" : "0") << "</keepLatest>\n";
     if (!p.scheduleMode.empty()) o << "<scheduleMode>" << xml_escape(p.scheduleMode) << "</scheduleMode>\n";
@@ -643,6 +646,8 @@ static bool parse_plans_xml(const std::string& xml, std::vector<BackupPlan>& out
     p.encrypt = (encryptStr == "1" || encryptStr == "true" || encryptStr == "yes");
     std::string noVssStr = to_lower_ascii(extract_xml_content(body, "noVss"));
     p.noVss = (noVssStr == "1" || noVssStr == "true" || noVssStr == "yes");
+    std::string includeTransientStr = to_lower_ascii(extract_xml_content(body, "includeTransient"));
+    p.includeTransient = (includeTransientStr == "1" || includeTransientStr == "true" || includeTransientStr == "yes");
     std::string keepDaysStr = extract_xml_content(body, "keepDays");
     std::string keepLatestStr = to_lower_ascii(extract_xml_content(body, "keepLatest"));
     p.scheduleMode = to_lower_ascii(extract_xml_content(body, "scheduleMode"));
@@ -1115,6 +1120,29 @@ bool UpsertPlanInRepo(const fs::path& repoRoot, const BackupPlan& plan) {
     xml = xml.substr(0, end) + plansXml + xml.substr(end);
     return true;
   });
+}
+
+bool PlanExistsInRepo(const fs::path& repoRoot, const std::string& planName) {
+  std::vector<BackupPlan> plans;
+  if (!ListPlansFromRepo(repoRoot, plans)) return false;
+  for (const auto& p : plans) {
+    if (p.name == planName) return true;
+  }
+  return false;
+}
+
+std::string GenerateUniquePlanName(const fs::path& repoRoot, const std::string& baseName) {
+  std::string base = baseName.empty() ? "default" : baseName;
+  std::vector<BackupPlan> plans;
+  if (!ListPlansFromRepo(repoRoot, plans) || plans.empty()) return base;
+  std::set<std::string> names;
+  for (const auto& p : plans) names.insert(p.name);
+  if (names.find(base) == names.end()) return base;
+  for (int i = 1; i < 1000; ++i) {
+    std::string candidate = base + std::to_string(i);
+    if (names.find(candidate) == names.end()) return candidate;
+  }
+  return base + "_" + std::to_string(std::time(nullptr));
 }
 
 bool DeletePlanFromRepo(const fs::path& repoRoot, const std::string& planName) {

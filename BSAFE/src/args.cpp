@@ -150,8 +150,8 @@ Args ParseArgs(int argc, char** argv) {
     else if (k == "--dry-run") a.dryRun = true;
     else if (k == "--gc-after") a.gcAfter = true;
     else if (k == "--no-details") a.noDetails = true;
-    else if (k == "--no-transient") a.noTransientBackup = true;
-    else if (k == "--include-transient") { a.includeTransient = true; a.noTransientBackup = false; }
+    else if (k == "--no-transient") { a.noTransientBackup = true; a.includeTransient = false; a.transientSettingSpecified = true; }
+    else if (k == "--include-transient") { a.includeTransient = true; a.noTransientBackup = false; a.transientSettingSpecified = true; }
     else if (k == "--exclude") parse_exclude_value(need("--exclude"), a.excludeIds, a.excludePathSpecs);
     else if (k == "--no-console") a.noConsole = true;
     else if (k == "--count") a.reportCount = (uint32_t)parse_u64(widen(need("--count")));

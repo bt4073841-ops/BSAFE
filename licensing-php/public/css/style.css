@@ -197,35 +197,37 @@ code{font-family:'Cascadia Code',Consolas,monospace;font-size:.85em;background:#
 .table-scroll{overflow-x:auto;-webkit-overflow-scrolling:touch;margin:0 -.5rem}
 .table-scroll table{min-width:500px}
 
-/* Licenses table: aligned columns, responsive card layout on mobile */
-.licenses-table-wrap{margin:0;overflow-x:auto;-webkit-overflow-scrolling:touch}
-.licenses-table{width:100%;min-width:720px;table-layout:fixed}
-.licenses-table th{white-space:nowrap}
-.licenses-table .lic-key-cell{word-break:break-all;min-width:180px}
-.licenses-table .lic-key-cell .lic-key-text{display:block;margin-bottom:.25rem}
-.licenses-table .lic-key-cell .license-copy-btn{margin-top:.15rem}
-.licenses-table .lic-seats-form{display:inline-flex;align-items:center;gap:.35rem;flex-wrap:wrap}
-.licenses-table .lic-seats-input{width:4rem;min-width:3.5rem;padding:.25rem .35rem;font-size:.85rem;display:inline-block}
-.licenses-table .lic-seats-form .btn{margin:0}
-.licenses-table .lic-actions-cell{white-space:nowrap}
-@media(max-width:768px){
-  .licenses-table-wrap{overflow:visible;margin:0}
-  .licenses-table{min-width:0;table-layout:auto;display:block}
-  .licenses-table thead{display:none}
-  .licenses-table tbody{display:block}
-  .licenses-table tbody tr{display:block;padding:1rem;margin-bottom:.75rem;background:#1f2937;border:1px solid #374151;border-radius:.5rem}
-  .licenses-table tbody tr:hover{background:#1f2937}
-  .licenses-table tbody td{display:block;padding:.5rem 0;border-bottom:1px solid #374151;text-align:left}
-  .licenses-table tbody td:last-child{border-bottom:0;padding-bottom:0}
-  .licenses-table tbody td:first-child{padding-top:0;border-top:none}
-  .licenses-table tbody td::before{content:attr(data-label);display:block;font-size:.75rem;color:#6b7280;font-weight:600;margin-bottom:.2rem}
-  .licenses-table .lic-key-cell .lic-key-text{margin-bottom:.35rem}
-  .licenses-table .lic-key-cell .license-copy-btn{margin-top:.25rem}
-  .licenses-table .lic-seats-form{margin-top:.15rem}
-  .licenses-table .lic-actions-cell{padding-top:.75rem;border-top:1px solid #374151}
-  .licenses-table .lic-actions-cell::before{margin-bottom:.35rem}
-  .licenses-table .lic-empty-row td{border:0;padding:1rem;text-align:center}
-  .licenses-table .lic-empty-row td::before{display:none}
+/* License user pills */
+.lic-user-pills{display:flex;flex-wrap:wrap;gap:.4rem;margin-bottom:1rem;padding-bottom:.75rem;border-bottom:1px solid #374151}
+.lic-user-pill{background:#1f2937;color:#9ca3af;border:1px solid #374151;border-radius:2rem;padding:.3rem .85rem;font-size:.8rem;cursor:pointer;white-space:nowrap;transition:all .15s}
+.lic-user-pill:hover{border-color:#6b7280;color:#d1d5db}
+.lic-user-pill-active{background:#3b82f6;color:#fff;border-color:#3b82f6}
+.lic-user-pill-active:hover{background:#2563eb;border-color:#2563eb;color:#fff}
+
+/* License cards */
+.lic-card{background:#1f2937;border:1px solid #374151;border-radius:.5rem;padding:1rem;margin-bottom:.75rem;transition:border-color .15s}
+.lic-card:hover{border-color:#4b5563}
+.lic-card-header{display:flex;align-items:center;gap:.5rem;flex-wrap:wrap;margin-bottom:.5rem}
+.lic-card-badge{font-size:.7rem;font-weight:600;text-transform:uppercase;letter-spacing:.03em;padding:.15rem .5rem;border-radius:2rem}
+.lic-badge-used{background:rgba(34,197,94,.15);color:#4ade80}
+.lic-badge-unused{background:rgba(156,163,175,.12);color:#9ca3af}
+.lic-badge-revoked{background:rgba(239,68,68,.15);color:#fca5a5}
+.lic-card-seats{font-size:.8rem;color:#9ca3af}
+.lic-card-plan{font-size:.8rem;color:#60a5fa;margin-left:auto}
+.lic-card-key{display:flex;align-items:center;gap:.5rem;flex-wrap:wrap;margin-bottom:.6rem}
+.lic-card-key code{font-size:.82rem;word-break:break-all;background:#111827;padding:.3rem .5rem;border-radius:.25rem;flex:1;min-width:0}
+.lic-card-meta{display:flex;flex-wrap:wrap;gap:.25rem .75rem;font-size:.8rem;color:#9ca3af;margin-bottom:.6rem}
+.lic-meta-label{color:#6b7280;margin-right:.2rem}
+.lic-card-actions{display:flex;align-items:center;gap:.4rem;flex-wrap:wrap;padding-top:.5rem;border-top:1px solid #374151}
+.lic-card-actions .lic-seats-form{display:inline-flex;align-items:center;gap:.3rem}
+.lic-card-actions .lic-seats-input{width:3.5rem;padding:.2rem .3rem;font-size:.82rem}
+.lic-card-actions .lic-seats-form .btn{margin:0}
+.lic-btn-delete{color:#fca5a5!important;border-color:#dc2626!important}
+.lic-btn-delete:hover{background:rgba(239,68,68,.1)!important}
+@media(max-width:480px){
+  .lic-card-plan{margin-left:0}
+  .lic-card-meta{flex-direction:column;gap:.15rem}
+  .lic-card-actions{flex-direction:column;align-items:flex-start;gap:.4rem}
 }
 .required{color:#ef4444}
 .hidden{display:none}
