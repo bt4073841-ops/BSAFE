@@ -10,36 +10,36 @@ require_once __DIR__ . '/admin_resolve.php';
 require_once __DIR__ . '/csrf.php';
 
 $_bsafe_ajax_actions = ['test-smtp', 'send-test-email'];
+$_bsafe_is_xhr = !empty($_SERVER['HTTP_X_REQUESTED_WITH']) && strtolower($_SERVER['HTTP_X_REQUESTED_WITH']) === 'xmlhttprequest';
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && in_array($action, $_bsafe_ajax_actions, true)) {
     error_log('[BSAFE] AJAX handler entry: action=' . $action . ', POST[action]=' . ($_POST['action'] ?? '(unset)') . ', content_type=' . ($_SERVER['CONTENT_TYPE'] ?? '(unset)'));
 }
 
-if ($_SERVER['REQUEST_METHOD'] === 'POST' && !csrf_validate()) {
-    $csrfMsg = 'Invalid or expired security token. Please refresh the page and try again.';
-    if (in_array($action, $_bsafe_ajax_actions, true)) {
-        header('Content-Type: application/json; charset=utf-8');
-        http_response_code(403);
-        echo json_encode(['ok' => false, 'error' => 'csrf', 'message' => $csrfMsg]);
-        exit;
-    }
-    $_SESSION['admin_message'] = $csrfMsg;
-    header('Location: ' . $adminBaseUrl . '/' . ($adminSection ?? 'products'));
-    exit;
-}
-
-// Detect post_max_size exceeded: POST with empty $_POST but large body (common when uploading big files)
+// Detect post_max_size exceeded BEFORE CSRF (when exceeded, $_POST is empty so _csrf is missing).
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && empty($_POST) && isset($_SERVER['CONTENT_LENGTH']) && (int) $_SERVER['CONTENT_LENGTH'] > 0) {
     $postMax = ini_get('post_max_size');
-    $errMsg = 'Request too large. If uploading a file, increase post_max_size and upload_max_filesize in php.ini. Current post_max_size: ' . ($postMax ?: 'unknown') . '.';
+    $errMsg = 'Request too large (post_max_size: ' . ($postMax ?: 'unknown') . '). Increase post_max_size and upload_max_filesize in php.ini.';
     $_SESSION['admin_message'] = $errMsg;
-    $isXhr = !empty($_SERVER['HTTP_X_REQUESTED_WITH']) && strtolower($_SERVER['HTTP_X_REQUESTED_WITH']) === 'xmlhttprequest';
-    if ($isXhr) {
+    if ($_bsafe_is_xhr) {
         header('Content-Type: application/json; charset=utf-8');
         echo json_encode(['ok' => false, 'message' => $errMsg, 'redirect' => $adminBaseUrl . '/products?sub=releases']);
         exit;
     }
     header('Location: ' . $adminBaseUrl . '/products?sub=releases');
+    exit;
+}
+
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && !csrf_validate()) {
+    $csrfMsg = 'Invalid or expired security token. Please refresh the page and try again.';
+    if (in_array($action, $_bsafe_ajax_actions, true) || $_bsafe_is_xhr) {
+        header('Content-Type: application/json; charset=utf-8');
+        http_response_code(403);
+        echo json_encode(['ok' => false, 'error' => 'csrf', 'message' => $csrfMsg, 'redirect' => $adminBaseUrl . '/' . ($adminSection ?? 'products')]);
+        exit;
+    }
+    $_SESSION['admin_message'] = $csrfMsg;
+    header('Location: ' . $adminBaseUrl . '/' . ($adminSection ?? 'products'));
     exit;
 }
 

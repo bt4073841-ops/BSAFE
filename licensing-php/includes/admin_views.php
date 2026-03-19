@@ -1408,16 +1408,22 @@ $hideAdminTabs = false;
           overlay.style.display = 'none';
           btn.disabled = false;
           var data;
-          try { data = JSON.parse(xhr.responseText); } catch (_) { data = { ok: false, message: 'Invalid response.', redirect: '' }; }
+          try { data = JSON.parse(xhr.responseText); } catch (_) {
+            var snippet = (xhr.responseText || '').substring(0, 200).replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
+            var hint = xhr.status === 413 ? 'File too large for server.' : (xhr.status === 403 ? 'Session expired or CSRF error.' : 'Server returned HTML instead of JSON (HTTP ' + xhr.status + ').');
+            data = { ok: false, message: hint + (snippet ? ' Server: ' + snippet : ''), redirect: '' };
+          }
+          if (!data.ok) {
+            var msgEl = document.getElementById('admin-msg');
+            if (msgEl) { msgEl.textContent = data.message || 'Upload failed.'; msgEl.className = 'msg msg-error'; msgEl.style.display = ''; }
+            else if (window.bsafeToast) window.bsafeToast(data.message || 'Upload failed.', 'error');
+            else alert(data.message || 'Upload failed.');
+            return;
+          }
           if (data.redirect) {
-            if (data.ok) {
-              window.location.href = data.redirect;
-            } else {
-              if (window.bsafeToast) window.bsafeToast(data.message || 'Upload failed.', 'error'); else alert(data.message || 'Upload failed.');
-              window.location.href = data.redirect;
-            }
+            window.location.href = data.redirect;
           } else {
-            if (window.bsafeToast) window.bsafeToast(data.message || 'Upload failed.', 'error'); else alert(data.message || 'Upload failed.');
+            if (window.bsafeToast) window.bsafeToast(data.message || 'Release added.', 'success');
           }
         };
         xhr.onerror = function() {

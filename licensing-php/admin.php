@@ -219,33 +219,22 @@ function require_admin_auth_web(object $store): void {
     if (bsafe_admin_has_active_session($store)) {
         return;
     }
-    $isAjax = ($_SERVER['REQUEST_METHOD'] === 'POST' && (
+    $isXhr = !empty($_SERVER['HTTP_X_REQUESTED_WITH']) && strtolower($_SERVER['HTTP_X_REQUESTED_WITH']) === 'xmlhttprequest';
+    $isAjax = $isXhr || ($_SERVER['REQUEST_METHOD'] === 'POST' && (
         stripos($_SERVER['HTTP_ACCEPT'] ?? '', 'application/json') !== false
         || stripos($_SERVER['CONTENT_TYPE'] ?? '', 'multipart/form-data') !== false
     ));
     if ($isAjax) {
         header('Content-Type: application/json; charset=utf-8');
-        http_response_code(403);
-        echo json_encode(['ok' => false, 'error' => 'session_expired', 'message' => 'Admin session expired. Please refresh the page and sign in again.']);
+        http_response_code(404);
+        echo json_encode(['ok' => false, 'error' => 'not_found']);
         exit;
     }
-    header('Content-Type: text/html; charset=utf-8');
-    http_response_code(403);
-    $base = rtrim(dirname($_SERVER['SCRIPT_NAME'] ?? ''), '/');
-    if ($base === '' || $base === '.') {
-        $base = '';
+    if (function_exists('bsafe_render_not_found')) {
+        bsafe_render_not_found();
     }
-    $loginUrl = $base ? $base . '/login?redirect=' . rawurlencode($base . '/account') : '/login?redirect=' . rawurlencode('/account');
-    $n = function_exists('bsafe_csp_nonce_attr') ? bsafe_csp_nonce_attr() : '';
-    echo '<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Admin access - BSAFE</title>';
-    echo '<style' . $n . '>body{font-family:system-ui,sans-serif;margin:0;padding:2rem;background:#1a1b26;color:#c0caf5;min-height:100vh;display:flex;align-items:center;justify-content:center;}';
-    echo '.box{background:#24283b;border:1px solid #3b4261;border-radius:8px;padding:2rem;max-width:360px;width:100%;}';
-    echo 'h1{color:#7aa2f7;margin:0 0 1rem;font-size:1.25rem;}';
-    echo 'p{color:#a9b1d6;margin:0 0 1rem;}';
-    echo 'a{color:#7aa2f7;}';
-    echo '</style></head><body><div class="box"><h1>Admin access</h1>';
-    echo '<p>Sign in to the portal with an admin account, then open Admin again.</p>';
-    echo '<p><a href="' . htmlspecialchars($loginUrl) . '">Sign in</a></p></div></body></html>';
+    http_response_code(404);
+    echo 'Not found.';
     exit;
 }
 
@@ -306,13 +295,7 @@ $webBasePath = rtrim(dirname($_SERVER['SCRIPT_NAME'] ?? ''), '/');
 if ($webBasePath === '' || $webBasePath === '.') {
     $webBasePath = '';
 }
-$adminRoutePath = bsafe_admin_current_route_path($store);
-if (!$adminRoutePath) {
-    $loginUrl = (($GLOBALS['basePath'] ?? $webBasePath) ?: '') . '/login?redirect=' . rawurlencode((($GLOBALS['basePath'] ?? $webBasePath) ?: '') . '/account');
-    header('Location: ' . $loginUrl, true, 302);
-    exit;
-}
-$adminBaseUrl = (($GLOBALS['basePath'] ?? $webBasePath) ?: '') . $adminRoutePath;
+$adminBaseUrl = (($GLOBALS['basePath'] ?? $webBasePath) ?: '') . '/admin';
 $validAdminSections = ['licenses', 'users', 'site', 'email', 'logs', 'resellers', 'intrusion', 'products', 'analytics'];
 $sectionAliases = ['licences' => 'licenses', 'licencing' => 'licenses', 'admins' => 'users'];
 $path = $GLOBALS['path'] ?? '/';
@@ -348,6 +331,22 @@ if (isset($_SESSION['admin_message'])) {
 $action = $_GET['ajax_action'] ?? $_POST['action'] ?? $_GET['action'] ?? '';
 
 require_once __DIR__ . '/includes/admin_handlers.php';
+
+// If we reach here on a POST XHR, no handler matched. Return JSON instead of rendering the page.
+if ($_SERVER['REQUEST_METHOD'] === 'POST'
+    && !empty($_SERVER['HTTP_X_REQUESTED_WITH'])
+    && strtolower($_SERVER['HTTP_X_REQUESTED_WITH']) === 'xmlhttprequest') {
+    $debugInfo = 'action=' . ($action ?: '(empty)')
+        . ', POST_keys=' . implode(',', array_keys($_POST ?: []))
+        . ', FILES_keys=' . implode(',', array_keys($_FILES ?: []))
+        . ', content_length=' . ($_SERVER['CONTENT_LENGTH'] ?? '?')
+        . ', content_type=' . substr(($_SERVER['CONTENT_TYPE'] ?? '?'), 0, 80);
+    error_log('[BSAFE] Admin POST XHR fell through handlers: ' . $debugInfo);
+    header('Content-Type: application/json; charset=utf-8');
+    $fallbackMsg = $action !== '' ? ('Unhandled action: ' . $action) : 'Upload not processed. This usually means the file exceeded server limits (post_max_size or upload_max_filesize in php.ini). Current post_max_size: ' . (ini_get('post_max_size') ?: '?') . ', upload_max_filesize: ' . (ini_get('upload_max_filesize') ?: '?') . '.';
+    echo json_encode(['ok' => false, 'message' => $fallbackMsg, 'redirect' => $adminBaseUrl . '/products?sub=releases']);
+    exit;
+}
 
 try {
     $licenses = $store->listLicenses();

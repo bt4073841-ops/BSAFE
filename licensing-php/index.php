@@ -332,10 +332,9 @@ if (!$skipGate && !$isStoreSuccess && !$isOopsPage && is_file($configFile) && st
     $authSecret = bsafe_resolve_auth_secret($store);
     $authState = bsafe_portal_auth_state($store, $authSecret);
     $pathNorm = '/' . trim($path, '/');
-    $isAdminProbe = (stripos($path, '/admin') === 0) || $pathNorm === '/badmin';
-    $aliasMatch = bsafe_admin_matches_alias_path($path, $store, $authState['userId'] ?? null);
 
-    if ($isAdminProbe) {
+    // Rate-limit probes for suspicious admin-like paths (but not /admin itself, which is a real route).
+    if ($pathNorm === '/badmin') {
         require_once $appRoot . '/includes/rate_limit.php';
         require_once $appRoot . '/includes/rate_limit_unblock.php';
         require_once $appRoot . '/includes/blocklist.php';
@@ -357,24 +356,6 @@ if (!$skipGate && !$isStoreSuccess && !$isOopsPage && is_file($configFile) && st
             bsafe_log_admin_probe($store, $path, $authState, $rateLimitExceeded);
         }
         bsafe_render_not_found();
-    }
-
-    if ($aliasMatch !== null) {
-        if (!empty($aliasMatch['valid'])) {
-            $path = (string) ($aliasMatch['internalPath'] ?? '/admin');
-        } elseif ($_SERVER['REQUEST_METHOD'] === 'POST') {
-            header('Content-Type: application/json; charset=utf-8');
-            http_response_code(403);
-            echo json_encode(['ok' => false, 'error' => 'session_expired', 'message' => 'Admin session expired. Please refresh the page and sign in again.']);
-            exit;
-        } elseif (!empty($authState['authenticated']) && !empty($authState['isAdmin'])) {
-            bsafe_admin_clear_session();
-            $loginUrl = ($basePath ?: '') . '/login?redirect=' . rawurlencode(($basePath ?: '') . '/account');
-            header('Location: ' . $loginUrl, true, 302);
-            exit;
-        } else {
-            bsafe_render_not_found();
-        }
     }
     $gateEnabled = $store->getSiteSetting('staging_gate_enabled') === '1';
     if ($gateEnabled) {
@@ -430,6 +411,13 @@ if (!$skipGate && !$isStoreSuccess && !$isOopsPage && is_file($configFile) && st
     } catch (Throwable $e) {
         if ($allowDebug && !empty($_GET['debug'])) {
             throw $e;
+        }
+        $xhrStartup = !empty($_SERVER['HTTP_X_REQUESTED_WITH']) && strtolower($_SERVER['HTTP_X_REQUESTED_WITH']) === 'xmlhttprequest';
+        if ($xhrStartup) {
+            header('Content-Type: application/json; charset=utf-8');
+            http_response_code(500);
+            echo json_encode(['ok' => false, 'message' => 'A startup error occurred. Please refresh and try again.']);
+            exit;
         }
         $base = $basePath ?? '';
         $oopsUrl = $base ? $base . '/oops' : '/oops';

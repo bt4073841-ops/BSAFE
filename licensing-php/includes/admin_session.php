@@ -1,6 +1,7 @@
 <?php
 /**
- * Short-lived server-side admin session helpers with per-session route aliases.
+ * Short-lived server-side admin session helpers.
+ * Admin is accessed via /admin directly; non-admin users see a 404.
  */
 declare(strict_types=1);
 
@@ -18,9 +19,6 @@ if (!defined('BSAFE_ADMIN_EXPIRES_KEY')) {
 }
 if (!defined('BSAFE_ADMIN_LAST_ACTIVITY_KEY')) {
     define('BSAFE_ADMIN_LAST_ACTIVITY_KEY', 'bsafe_admin_last_activity');
-}
-if (!defined('BSAFE_ADMIN_ALIAS_LENGTH')) {
-    define('BSAFE_ADMIN_ALIAS_LENGTH', 24);
 }
 
 function bsafe_admin_session_start(): void
@@ -46,22 +44,6 @@ function bsafe_admin_session_timeout_seconds(?object $store = null): int
     return $minutes * 60;
 }
 
-function bsafe_admin_generate_route_alias(): string
-{
-    return rtrim(strtr(base64_encode(random_bytes(18)), '+/', '-_'), '=');
-}
-
-function bsafe_admin_route_path(string $alias, string $suffix = ''): string
-{
-    $path = '/' . rawurlencode($alias);
-    $suffix = trim($suffix, '/');
-    if ($suffix !== '') {
-        $path .= '/' . $suffix;
-    }
-
-    return $path;
-}
-
 function bsafe_admin_clear_session(): void
 {
     bsafe_admin_session_start();
@@ -79,18 +61,14 @@ function bsafe_admin_touch_session(?object $store, string $userId, bool $forceRo
     bsafe_admin_session_start();
     $now = time();
     $timeout = bsafe_admin_session_timeout_seconds($store);
-    $existingAlias = (string) ($_SESSION[BSAFE_ADMIN_ROUTE_KEY] ?? '');
     $existingUserId = (string) ($_SESSION[BSAFE_ADMIN_USER_KEY] ?? '');
     $existingExpiry = (int) ($_SESSION[BSAFE_ADMIN_EXPIRES_KEY] ?? 0);
-    $needsNewAlias = $forceRotate
-        || $existingAlias === ''
+    $needsNewSession = $forceRotate
         || $existingUserId !== $userId
         || $existingExpiry < $now;
 
-    if ($needsNewAlias) {
+    if ($needsNewSession) {
         session_regenerate_id(true);
-        $existingAlias = bsafe_admin_generate_route_alias();
-        $_SESSION[BSAFE_ADMIN_ROUTE_KEY] = $existingAlias;
     }
 
     $_SESSION[BSAFE_ADMIN_SESSION_KEY] = true;
@@ -98,7 +76,7 @@ function bsafe_admin_touch_session(?object $store, string $userId, bool $forceRo
     $_SESSION[BSAFE_ADMIN_LAST_ACTIVITY_KEY] = $now;
     $_SESSION[BSAFE_ADMIN_EXPIRES_KEY] = $now + $timeout;
 
-    return bsafe_admin_route_path($existingAlias);
+    return '/admin';
 }
 
 function bsafe_admin_has_active_session(?object $store, ?string $userId = null): bool
@@ -106,11 +84,10 @@ function bsafe_admin_has_active_session(?object $store, ?string $userId = null):
     bsafe_admin_session_start();
     $now = time();
     $ok = !empty($_SESSION[BSAFE_ADMIN_SESSION_KEY]);
-    $alias = (string) ($_SESSION[BSAFE_ADMIN_ROUTE_KEY] ?? '');
     $storedUserId = (string) ($_SESSION[BSAFE_ADMIN_USER_KEY] ?? '');
     $expiresAt = (int) ($_SESSION[BSAFE_ADMIN_EXPIRES_KEY] ?? 0);
 
-    if (!$ok || $alias === '' || $storedUserId === '' || $expiresAt < $now) {
+    if (!$ok || $storedUserId === '' || $expiresAt < $now) {
         bsafe_admin_clear_session();
         return false;
     }
@@ -130,40 +107,5 @@ function bsafe_admin_current_route_path(?object $store, ?string $userId = null):
         return null;
     }
 
-    return bsafe_admin_route_path((string) $_SESSION[BSAFE_ADMIN_ROUTE_KEY]);
-}
-
-function bsafe_admin_matches_alias_path(string $path, ?object $store, ?string $userId = null): ?array
-{
-    $len = BSAFE_ADMIN_ALIAS_LENGTH;
-    if (!preg_match('#^/([A-Za-z0-9\-_]{' . $len . '})(?:/(.*))?$#', $path, $m)) {
-        return null;
-    }
-    $rawSuffix = trim((string) ($m[2] ?? ''), '/');
-    $suffixParts = $rawSuffix !== '' ? explode('/', $rawSuffix) : [];
-    $safeParts = [];
-    foreach ($suffixParts as $part) {
-        $part = trim($part);
-        if ($part === '' || $part === '.' || $part === '..') continue;
-        if (!preg_match('/^[A-Za-z0-9_\-]+$/', $part)) continue;
-        $safeParts[] = $part;
-    }
-    $suffix = implode('/', $safeParts);
-    $base = ['matched' => true, 'suffix' => $suffix];
-
-    if (!bsafe_admin_has_active_session($store, $userId)) {
-        return $base + ['valid' => false];
-    }
-
-    $expected = (string) ($_SESSION[BSAFE_ADMIN_ROUTE_KEY] ?? '');
-    $actual = (string) ($m[1] ?? '');
-    if ($expected === '' || !hash_equals($expected, $actual)) {
-        return $base + ['valid' => false];
-    }
-
-    return $base + [
-        'valid' => true,
-        'internalPath' => $suffix === '' ? '/admin' : '/admin/' . $suffix,
-        'routePath' => bsafe_admin_route_path($expected),
-    ];
+    return '/admin';
 }

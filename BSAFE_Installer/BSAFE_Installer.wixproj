@@ -21,6 +21,8 @@
   <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">
     <OutputPath>bin\Debug\</OutputPath>
     <IntermediateOutputPath>obj\Debug\</IntermediateOutputPath>
+    <!-- BSAFE_UninstallHelper has only Release config; use Release build for Debug installer. -->
+    <BsafeUninstallHelperExe>$(MSBuildThisFileDirectory)..\x64\Release\UninstallHelper.exe</BsafeUninstallHelperExe>
   </PropertyGroup>
   <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Release|x64' Or '$(Configuration)|$(Platform)'=='Recovery|x64'">
     <OutputPath>bin\Release\</OutputPath>
@@ -36,7 +38,7 @@
     <DefineConstants>$(DefineConstants);BSAFE_VERSION=$(BsafeVersion);BSAFE_EXE=$(BsafeBinDir)$(BsafeExeName);BSAFE_SERVICE_EXE=$(BsafeServiceBinDir)$(BsafeServiceExeName);BSAFE_LOCAL_DIR=$(BsafeLocalGuiBinDir);BSAFE_WEBSITE=$(BsafeWebsite);BSAFE_DRIVERS_DIR=$(BSAFE_DRIVERS_DIR);BSAFE_UNINSTALL_HELPER_EXE=$(BsafeUninstallHelperExe)</DefineConstants>
   </PropertyGroup>
   <PropertyGroup>
-    <CoreCompileDependsOn>BuildNativePrereqs;PublishBsafeGui;$(CoreCompileDependsOn)</CoreCompileDependsOn>
+    <CoreCompileDependsOn>BuildNativePrereqs;BuildUninstallHelperForDebug;PublishBsafeGui;$(CoreCompileDependsOn)</CoreCompileDependsOn>
   </PropertyGroup>
   <ItemGroup>
     <NativePrereqProjects Include="$(MSBuildThisFileDirectory)..\BSAFE\BSAFE.vcxproj" />
@@ -47,6 +49,17 @@
     <PackageReference Include="WixToolset.UI.wixext" Version="5.0.1" />
     <PackageReference Include="WixToolset.Util.wixext" Version="5.0.2" />
   </ItemGroup>
+  <!-- For Debug builds, UninstallHelper has only Release config; ensure it exists before compile. -->
+  <Target Name="BuildUninstallHelperForDebug" Condition="'$(Configuration)|$(Platform)'=='Debug|x64' and !Exists('$(MSBuildThisFileDirectory)..\x64\Release\UninstallHelper.exe')">
+    <PropertyGroup>
+      <_UninstallHelperSolutionDir Condition="'$(SolutionDir)' != ''">$(SolutionDir)</_UninstallHelperSolutionDir>
+      <_UninstallHelperSolutionDir Condition="'$(_UninstallHelperSolutionDir)' == ''">$([System.IO.Path]::GetFullPath('$(MSBuildProjectDirectory)\..\'))\</_UninstallHelperSolutionDir>
+      <_UninstallHelperMsBuild Condition="'$(MSBuildBinPath)' != ''">$(MSBuildBinPath)MSBuild.exe</_UninstallHelperMsBuild>
+      <_UninstallHelperMsBuild Condition="'$(_UninstallHelperMsBuild)' == ''">$(MSBuildToolsPath)MSBuild.exe</_UninstallHelperMsBuild>
+    </PropertyGroup>
+    <Message Text="Building UninstallHelper (Release) for Debug installer - project has no Debug config" Importance="high" />
+    <Exec Condition="'$(_UninstallHelperMsBuild)' != ''" Command="&quot;$(_UninstallHelperMsBuild)&quot; &quot;$(MSBuildThisFileDirectory)..\BSAFE_UninstallHelper\BSAFE_UninstallHelper.vcxproj&quot; /p:Configuration=Release /p:Platform=x64 /p:SolutionDir=$(_UninstallHelperSolutionDir) /t:Build /v:minimal" />
+  </Target>
   <!-- When building from solution (e.g. Service post-build), SolutionDir is set and native projects are already built; skip. When building wixproj alone, build native prereqs with MSBuild (dotnet build cannot build C++). -->
   <Target Name="BuildNativePrereqs" Condition="'$(BuildingSolutionFile)' != 'true' and '$(SolutionDir)' == '' and (!Exists('$(MSBuildThisFileDirectory)..\x64\Release\BSAFE.exe') or !Exists('$(MSBuildThisFileDirectory)..\x64\Release\BSAFE_Service.exe') or !Exists('$(MSBuildThisFileDirectory)..\x64\Release\UninstallHelper.exe'))">
     <PropertyGroup>

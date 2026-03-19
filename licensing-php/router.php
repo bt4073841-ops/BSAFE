@@ -77,12 +77,7 @@ if ($page === 'oops') {
     return;
 }
 if ($page === 'analytics') {
-    $adminRoute = bsafe_admin_current_route_path($store);
-    if (!$adminRoute) {
-        $redirectUrl = ($basePath !== '' ? $basePath : '') . '/login?redirect=' . rawurlencode(($basePath !== '' ? $basePath : '') . '/account');
-    } else {
-        $redirectUrl = ($basePath !== '' ? $basePath : '') . $adminRoute . '/analytics';
-    }
+    $redirectUrl = ($basePath !== '' ? $basePath : '') . '/admin/analytics';
     header('Location: ' . $redirectUrl, true, 302);
     exit;
 }
