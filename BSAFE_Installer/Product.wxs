@@ -176,7 +176,8 @@
         RebootPrompt="no"
         Condition="BSAFE_CURRENT_INSTALL_EXISTS" />
     <!-- Remove flow: run UninstallHelper with deferred flag so it waits for this installer to exit, then runs msiexec /x (avoids Another installation is in progress). -->
-    <CustomAction Id="CA_RunUninstallHelper" BinaryRef="UninstallHelperExe" ExeCommand="--launch-deferred" Execute="immediate" Return="ignore" Impersonate="no" />
+    <!-- Pass AppSearch product code when set; helper still prefers MsiEnumRelatedProducts when it disagrees. -->
+    <CustomAction Id="CA_RunUninstallHelper" BinaryRef="UninstallHelperExe" ExeCommand="--launch-deferred &quot;[BSAFE_INSTALLED_PRODUCT_CODE]&quot;" Execute="immediate" Return="ignore" Impersonate="no" />
     <!-- Credential cleanup is handled by UninstallHelper (RunCleanupHidden) before msiexec /x, running BSAFE.exe uninstall-cleanup with CREATE_NO_WINDOW to avoid a console flash. -->
   </Package>
 
