@@ -96,7 +96,6 @@ public partial class MainWindow
     private StackPanel BuildBackupSection()
     {
         var sp = new StackPanel();
-        sp.Children.Add(SectionTitle("Backup"));
         _backupBreadcrumb = new TextBlock
         {
             FontSize = 13,
@@ -218,12 +217,10 @@ public partial class MainWindow
         _destinationsView = CreateBackupContentSurface(destListPanel);
         _destinationsView.Visibility = Visibility.Collapsed;
 
-        var cardContent = new StackPanel();
-        if (_backupLandingView != null) cardContent.Children.Add(_backupLandingView);
-        cardContent.Children.Add(_planListView);
-        cardContent.Children.Add(_planFormView);
-        cardContent.Children.Add(_destinationsView);
-        sp.Children.Add(GlassCard(cardContent, 16, 14));
+        if (_backupLandingView != null) sp.Children.Add(_backupLandingView);
+        sp.Children.Add(_planListView);
+        sp.Children.Add(_planFormView);
+        sp.Children.Add(_destinationsView);
         ShowBackupHomeView();
         return sp;
     }

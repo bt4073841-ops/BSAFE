@@ -1,8 +1,20 @@
 // Minimal helper run from BSAFE installer Remove flow. Finds installed BSAFE ProductCode
 // (registry or MsiEnumRelatedProducts) and launches msiexec /x {code} /qn.
-// --launch-deferred: spawn self with --deferred <parent_pid> (no window, detached), then exit immediately.
-//   Used so the MSI custom action does not block; the spawned process waits for msiexec to exit then runs uninstall.
-// --deferred [pid]: wait for given PID (or parent if no pid) to exit, then run uninstall.
+//
+// --launch-deferred  (called from MSI custom action)
+//   Resolves the product code, runs credential cleanup, then spawns a hidden
+//   cmd.exe that waits for the installer (msiexec) process to exit before
+//   invoking msiexec /x. The helper itself exits immediately so the MSI
+//   custom action returns quickly and EndDialog=Exit can close the installer.
+//
+//   Previous versions re-spawned from the MSI-extracted temp path. That was
+//   fragile because MSI deletes the temp file after the CA process exits and
+//   the deferred child could race with the deletion. The cmd.exe approach
+//   avoids this entirely: cmd.exe is a permanent system binary.
+//
+// --deferred [pid]   (legacy / direct invocation)
+//   Waits for the given PID to exit, then resolves the product code, runs
+//   cleanup, and launches msiexec /x.
 #include <windows.h>
 #include <msi.h>
 #include <tlhelp32.h>
@@ -100,22 +112,59 @@ static DWORD GetParentProcessId() {
   return 0;
 }
 
-static bool LaunchDeferredHelper(DWORD waitPid) {
-  wchar_t selfPath[MAX_PATH] = {};
-  if (GetModuleFileNameW(nullptr, selfPath, (DWORD)std::size(selfPath)) == 0) return false;
-  std::wstring cmd = L"\"";
-  cmd += selfPath;
-  cmd += L"\" --deferred ";
-  cmd += std::to_wstring(waitPid);
-  std::vector<wchar_t> buf(cmd.begin(), cmd.end());
+// Spawn a hidden cmd.exe that polls until the installer process exits, then
+// runs msiexec /x with a retry if the MSI mutex has not yet been released.
+static bool LaunchDeferredViaCmdExe(DWORD waitPid, const std::wstring& productCode) {
+  wchar_t sysDir[MAX_PATH] = {};
+  GetSystemDirectoryW(sysDir, MAX_PATH);
+  std::wstring cmdExe = sysDir;
+  cmdExe += L"\\cmd.exe";
+
+  // Build a batch script that:
+  //  1. Polls with tasklist until the msiexec PID is gone (up to ~60s)
+  //  2. Runs msiexec /x ... /qn
+  //  3. On failure (e.g. mutex still held) waits 10s more and retries once
+  //  4. Deletes itself
+  std::wstring pid = std::to_wstring(waitPid);
+  std::wstring script;
+  script += L"@echo off\r\nset /a c=0\r\n:w\r\n";
+  script += L"tasklist /fi \"PID eq " + pid + L"\" /nh 2>nul | findstr /r /c:\"[0-9]\" >nul || goto u\r\n";
+  script += L"set /a c+=1\r\nif %c% geq 60 goto u\r\n";
+  script += L"ping -n 2 127.0.0.1 >nul\r\ngoto w\r\n";
+  script += L":u\r\n";
+  script += L"msiexec.exe /x " + productCode + L" /qn\r\n";
+  script += L"if errorlevel 1 (ping -n 11 127.0.0.1 >nul & msiexec.exe /x " + productCode + L" /qn)\r\n";
+  script += L"del \"%~f0\"\r\n";
+
+  // Write a small batch file to %TEMP% so the logic is not limited by
+  // cmd.exe /c single-line quoting rules.
+  wchar_t tempDir[MAX_PATH] = {};
+  GetTempPathW(MAX_PATH, tempDir);
+  std::wstring batPath = tempDir;
+  batPath += L"bsafe_deferred_uninstall.cmd";
+
+  HANDLE hFile = CreateFileW(batPath.c_str(), GENERIC_WRITE, 0, nullptr,
+      CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+  if (hFile == INVALID_HANDLE_VALUE) return false;
+  // Write as narrow (ASCII) - cmd.exe handles it fine
+  std::string narrow;
+  for (auto wc : script) narrow += (char)wc;
+  DWORD written = 0;
+  WriteFile(hFile, narrow.data(), (DWORD)narrow.size(), &written, nullptr);
+  CloseHandle(hFile);
+
+  std::wstring cmdLine = L"\"" + cmdExe + L"\" /c \"" + batPath + L"\"";
+  std::vector<wchar_t> buf(cmdLine.begin(), cmdLine.end());
   buf.push_back(L'\0');
   STARTUPINFOW si = { sizeof(si) };
   si.dwFlags = STARTF_USESHOWWINDOW;
   si.wShowWindow = SW_HIDE;
   PROCESS_INFORMATION pi = {};
-  DWORD flags = CREATE_NO_WINDOW;
-  if (!CreateProcessW(nullptr, buf.data(), nullptr, nullptr, FALSE, flags, nullptr, nullptr, &si, &pi))
+  if (!CreateProcessW(cmdExe.c_str(), buf.data(), nullptr, nullptr, FALSE,
+      CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi)) {
+    DeleteFileW(batPath.c_str());
     return false;
+  }
   CloseHandle(pi.hThread);
   CloseHandle(pi.hProcess);
   return true;
@@ -139,21 +188,32 @@ int wmain(int argc, wchar_t** argv) {
       break;
     }
   }
+
   if (launchDeferred) {
+    std::wstring productCode;
+    if (!GetProductCodeFromRegistry(productCode) && !FindProductByUpgradeCode(productCode))
+      return 1;
+    RunCleanupHidden();
     DWORD parentPid = GetParentProcessId();
-    if (parentPid == 0 || !LaunchDeferredHelper(parentPid)) return 3;
+    if (parentPid == 0 || !LaunchDeferredViaCmdExe(parentPid, productCode))
+      return 3;
     return 0;
   }
+
   if (deferred) {
     DWORD waitPid = (deferredWaitPid != 0) ? deferredWaitPid : GetParentProcessId();
     if (waitPid != 0) {
       HANDLE hParent = OpenProcess(SYNCHRONIZE, FALSE, waitPid);
       if (hParent && hParent != INVALID_HANDLE_VALUE) {
-        WaitForSingleObject(hParent, INFINITE);
+        WaitForSingleObject(hParent, 60000);
         CloseHandle(hParent);
+      } else {
+        Sleep(5000);
       }
     }
+    Sleep(2000);
   }
+
   std::wstring productCode;
   if (!GetProductCodeFromRegistry(productCode) && !FindProductByUpgradeCode(productCode))
     return 1;
