@@ -750,7 +750,9 @@ public partial class MainWindow
                     }
 
                     bool isPaused = string.Equals(state, "paused", StringComparison.OrdinalIgnoreCase);
-                    UpdateGlobalActivityBar(op ?? "", activityText, displayPct, displayPct <= 0,
+                    bool inDataPhase = IsDataPhase(phase);
+                    bool useIndeterminate = displayPct <= 0 && !inDataPhase;
+                    UpdateGlobalActivityBar(op ?? "", activityText, displayPct, useIndeterminate,
                         showCancel: isRestoreOp,
                         showBackupControls: isBackupOp,
                         backupPaused: isPaused);

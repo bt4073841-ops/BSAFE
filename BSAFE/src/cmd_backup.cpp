@@ -843,6 +843,8 @@ static void run_parallel_backup(const std::wstring& devicePath,
     std::map<size_t, CompletedBackupChunk> pending;
     uint64_t done = 0;
     const uint8_t* encKey = encryptionKey ? encryptionKey->data() : nullptr;
+    auto lastHeartbeat = clock::now();
+    uint64_t lastHeartbeatDone = 0;
     try {
       while (nextTaskIndex < tasks.size()) {
         if (pauseArgs) Pause::CheckPause(*pauseArgs);
@@ -857,6 +859,15 @@ static void run_parallel_backup(const std::wstring& devicePath,
             writeCv.wait_for(lock, std::chrono::milliseconds(250));
             if (pauseArgs) Pause::CheckPause(*pauseArgs);
             if (g_cancel.load()) throw std::runtime_error("Cancelled");
+            auto now = clock::now();
+            if (std::chrono::duration_cast<std::chrono::seconds>(now - lastHeartbeat).count() >= 30) {
+              Log::Warn("backup", "Writer stall: no data from readers for 30s. done=" +
+                        std::to_string(done) + "/" + std::to_string(totalBytesForProgress) +
+                        " tasks=" + std::to_string(nextTaskIndex) + "/" + std::to_string(tasks.size()) +
+                        " workers=" + std::to_string(workersRunning.load()) +
+                        " queueEmpty=" + std::to_string(writeQueue.empty()));
+              lastHeartbeat = now;
+            }
           }
           if (workerEx) std::rethrow_exception(workerEx);
           if (!writeQueue.empty()) {
@@ -865,7 +876,10 @@ static void run_parallel_backup(const std::wstring& devicePath,
             got = true;
           }
         }
-        if (got) writeCv.notify_all();
+        if (got) {
+          writeCv.notify_all();
+          lastHeartbeat = clock::now();
+        }
         if (!got) continue;
 
         if (item.taskIndex != nextTaskIndex) {
@@ -884,7 +898,13 @@ static void run_parallel_backup(const std::wstring& devicePath,
         if (skipPut) skippedCount++;
         bool storedNew = false;
         if (!skipPut) {
+          auto putStart = clock::now();
           store.Put(item.sha, item.data.data(), item.length, &storedNew);
+          auto putMs = std::chrono::duration_cast<std::chrono::milliseconds>(clock::now() - putStart).count();
+          if (putMs > 10000) {
+            Log::Warn("backup", "PackStore::Put took " + std::to_string(putMs) + "ms for chunk " +
+                      std::to_string(item.length) + " bytes at task " + std::to_string(item.taskIndex));
+          }
           if (storedNew) storedNewCount++;
         }
         bytesReadTotal += item.length;
@@ -938,6 +958,20 @@ static void run_parallel_backup(const std::wstring& devicePath,
           done += c.length;
           nextTaskIndex++;
           pending.erase(it);
+        }
+
+        {
+          auto hbNow = clock::now();
+          auto hbSec = std::chrono::duration_cast<std::chrono::seconds>(hbNow - lastHeartbeat).count();
+          if (hbSec >= 60 || (done > 0 && done != lastHeartbeatDone && hbSec >= 30)) {
+            Log::Info("backup", "Heartbeat: done=" + std::to_string(done / (1024ull * 1024ull)) + "MiB/" +
+                      std::to_string(totalBytesForProgress / (1024ull * 1024ull)) + "MiB tasks=" +
+                      std::to_string(nextTaskIndex) + "/" + std::to_string(tasks.size()) +
+                      " pending=" + std::to_string(pending.size()) +
+                      " workers=" + std::to_string(workersRunning.load()));
+            lastHeartbeat = hbNow;
+            lastHeartbeatDone = done;
+          }
         }
 
         if (reporter) {
@@ -1073,7 +1107,14 @@ static void run_parallel_backup(const std::wstring& devicePath,
         }
         std::vector<uint8_t> buf(t.length);
         DWORD gotBytes = 0;
-        if (!ReadFile(h, buf.data(), t.length, &gotBytes, nullptr) || gotBytes != t.length) {
+        auto readStart = clock::now();
+        BOOL readOk = ReadFile(h, buf.data(), t.length, &gotBytes, nullptr);
+        auto readMs = std::chrono::duration_cast<std::chrono::milliseconds>(clock::now() - readStart).count();
+        if (readMs > 10000) {
+          Log::Warn("backup", "Snapshot ReadFile took " + std::to_string(readMs) + "ms for " +
+                    std::to_string(t.length) + " bytes at offset " + std::to_string(t.offset));
+        }
+        if (!readOk || gotBytes != t.length) {
           DWORD e = GetLastError();
           throw std::runtime_error("ReadFile failed at offset " + std::to_string(t.offset) + ": " + narrow(winerr(e)));
         }

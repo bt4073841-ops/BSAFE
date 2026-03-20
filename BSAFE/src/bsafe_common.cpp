@@ -1,4 +1,5 @@
 #include "bsafe_common.h"
+#include "bsafe_log.h"
 
 #include <chrono>
 #include <sstream>
@@ -238,12 +239,21 @@ void write_all(HANDLE h, const void* data, size_t len) {
     DWORD written = 0;
     int attempt = 0;
     for (;;) {
-      if (WriteFile(h, p, chunk, &written, nullptr)) {
+      DWORD startTick = GetTickCount();
+      BOOL ok = WriteFile(h, p, chunk, &written, nullptr);
+      DWORD elapsed = GetTickCount() - startTick;
+      if (elapsed > 10000) {
+        Log::Warn("io", "WriteFile took " + std::to_string(elapsed) + "ms for " +
+                  std::to_string(chunk) + " bytes (attempt " + std::to_string(attempt) + ")");
+      }
+      if (ok) {
         p += written;
         left -= written;
         break;
       }
       DWORD e = GetLastError();
+      Log::Warn("io", "WriteFile failed err=" + std::to_string(e) + " (" + narrow(winerr(e)) +
+                ") attempt " + std::to_string(attempt) + " chunk=" + std::to_string(chunk));
       if (!is_retryable_io_error(e) || attempt >= kIoRetryAttempts - 1)
         throw std::runtime_error("WriteFile failed: " + narrow(winerr(e)));
       sleep_backoff(attempt);
@@ -279,9 +289,17 @@ void read_all(HANDLE h, void* data, size_t len) {
 void flush_handle(HANDLE h) {
   int attempt = 0;
   for (;;) {
-    if (FlushFileBuffers(h))
+    DWORD startTick = GetTickCount();
+    BOOL ok = FlushFileBuffers(h);
+    DWORD elapsed = GetTickCount() - startTick;
+    if (elapsed > 10000) {
+      Log::Warn("io", "FlushFileBuffers took " + std::to_string(elapsed) + "ms (attempt " + std::to_string(attempt) + ")");
+    }
+    if (ok)
       return;
     DWORD e = GetLastError();
+    Log::Warn("io", "FlushFileBuffers failed err=" + std::to_string(e) + " (" + narrow(winerr(e)) +
+              ") attempt " + std::to_string(attempt));
     if (!is_retryable_io_error(e) || attempt >= kIoRetryAttempts - 1)
       throw std::runtime_error("FlushFileBuffers failed: " + narrow(winerr(e)));
     sleep_backoff(attempt);

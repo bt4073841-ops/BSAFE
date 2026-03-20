@@ -810,7 +810,14 @@ ChunkLoc PackStore::Put(const std::array<uint8_t,32>& sha, const uint8_t* data, 
   }
   rotate_pack_if_needed(storedLen);
 
-  uint64_t off = file_size_bytes(hPack_.get());
+  uint64_t off = 0;
+  try {
+    off = file_size_bytes(hPack_.get());
+  } catch (const std::exception& e) {
+    Log::Error("repo", std::string("file_size_bytes(pack) failed in Put: ") + e.what() +
+               " packId=" + std::to_string(currentPackId_));
+    throw;
+  }
   if (encryptionKey_) {
     uint8_t iv[kEncIVBytes];
     fill_random(iv, kEncIVBytes);
