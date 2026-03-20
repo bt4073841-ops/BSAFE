@@ -462,6 +462,86 @@ void VssDeleteSnapshotSet(const std::wstring& snapshotSetIdStr) {
   throw_if_failed(hr, "DeleteSnapshots");
 }
 
+void VssDeleteAllSnapshotsOnVolume(const std::wstring& volumeRoot) {
+  Log::Info("vss", "Deleting all existing VSS snapshots on " + narrow(volumeRoot) + " ...");
+
+  IVssBackupComponents* vss = nullptr;
+  IVssEnumObject* en = nullptr;
+  HRESULT hr = CreateVssBackupComponents(&vss);
+  if (FAILED(hr) || !vss) {
+    Log::Warn("vss", "CreateVssBackupComponents failed during pre-cleanup; skipping.");
+    return;
+  }
+  hr = vss->InitializeForBackup();
+  if (FAILED(hr)) {
+    vss->Release();
+    Log::Warn("vss", "InitializeForBackup failed during pre-cleanup; skipping.");
+    return;
+  }
+  hr = vss->SetContext(VSS_CTX_ALL);
+  if (FAILED(hr)) {
+    vss->Release();
+    Log::Warn("vss", "SetContext failed during pre-cleanup; skipping.");
+    return;
+  }
+
+  hr = vss->Query(GUID_NULL, VSS_OBJECT_NONE, VSS_OBJECT_SNAPSHOT, &en);
+  if (FAILED(hr) || !en) {
+    vss->Release();
+    Log::Warn("vss", "Query snapshots failed during pre-cleanup; skipping.");
+    return;
+  }
+
+  std::wstring rootNorm = volumeRoot;
+  if (!rootNorm.empty() && rootNorm.back() != L'\\') rootNorm += L'\\';
+  for (auto& ch : rootNorm) ch = towupper(ch);
+
+  int deleted = 0;
+  int failed  = 0;
+  for (;;) {
+    ULONG fetched = 0;
+    VSS_OBJECT_PROP prop{};
+    hr = en->Next(1, &prop, &fetched);
+    if (hr != S_OK || fetched == 0) break;
+    if (prop.Type != VSS_OBJECT_SNAPSHOT) continue;
+
+    std::wstring origin;
+    if (prop.Obj.Snap.m_pwszOriginalVolumeName)
+      origin = prop.Obj.Snap.m_pwszOriginalVolumeName;
+
+    if (prop.Obj.Snap.m_pwszOriginalVolumeName) CoTaskMemFree(prop.Obj.Snap.m_pwszOriginalVolumeName);
+    if (prop.Obj.Snap.m_pwszSnapshotDeviceObject) CoTaskMemFree(prop.Obj.Snap.m_pwszSnapshotDeviceObject);
+    if (prop.Obj.Snap.m_pwszExposedName) CoTaskMemFree(prop.Obj.Snap.m_pwszExposedName);
+    if (prop.Obj.Snap.m_pwszExposedPath) CoTaskMemFree(prop.Obj.Snap.m_pwszExposedPath);
+
+    if (!origin.empty() && origin.back() != L'\\') origin += L'\\';
+    for (auto& ch : origin) ch = towupper(ch);
+
+    if (origin != rootNorm) continue;
+
+    LONG del = 0;
+    VSS_ID nonDel = GUID_NULL;
+    HRESULT hrDel = vss->DeleteSnapshots(prop.Obj.Snap.m_SnapshotId, VSS_OBJECT_SNAPSHOT, TRUE, &del, &nonDel);
+    if (SUCCEEDED(hrDel)) {
+      ++deleted;
+    } else {
+      ++failed;
+      Log::Warn("vss", "Failed to delete snapshot " + narrow(guid_to_wstring(prop.Obj.Snap.m_SnapshotId))
+                        + ": " + hresult_to_string(hrDel));
+    }
+  }
+
+  en->Release();
+  vss->Release();
+
+  if (deleted > 0 || failed > 0) {
+    Log::Info("vss", "Pre-cleanup: deleted " + std::to_string(deleted) + " snapshot(s), "
+                     + std::to_string(failed) + " failed.");
+  } else {
+    Log::Info("vss", "Pre-cleanup: no existing snapshots found on volume.");
+  }
+}
+
 static std::string service_state_string(DWORD state) {
   switch (state) {
     case SERVICE_STOPPED: return "STOPPED";

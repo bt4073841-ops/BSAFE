@@ -50,6 +50,10 @@ private:
 // Delete a snapshot set by GUID string (with braces).
 void VssDeleteSnapshotSet(const std::wstring& snapshotSetId);
 
+// Delete all existing VSS shadow copies on a given volume (e.g. L"C:\\").
+// Best-effort: logs warnings on failure but does not throw.
+void VssDeleteAllSnapshotsOnVolume(const std::wstring& volumeRoot);
+
 // VSS diagnostic info (for diag vss).
 struct VssDiagInfo {
   bool elevated = false;          // running as admin / elevated

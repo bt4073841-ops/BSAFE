@@ -1439,6 +1439,10 @@ int backup_one_volume_internal(const Args& args,
   if (!resume && !hRaw) {
     if (reporter) reporter->Phase("snapshot", 0, 0);
     else if (args.telemetryOutput) Machine::phase(true, "snapshot", 0, 0);
+
+    try { VssDeleteAllSnapshotsOnVolume(volumeRoot); }
+    catch (const std::exception& e) { Log::Warn("vss", std::string("Pre-cleanup of old snapshots failed: ") + e.what()); }
+
     Log::Info("backup", "Creating VSS snapshot...");
     if (!reporter && !args.telemetryOutput) std::cout << "[BSAFE] Creating VSS snapshot (this may take a moment)...\n" << std::flush;
     // Writer status checks call into VSS writer status APIs which are not required for snapshot creation
