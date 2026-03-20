@@ -503,8 +503,12 @@ ExecResult PlanList(const std::wstring& repo) {
   // Do not create the repo directory here; only list. Folder is created on first backup run or test read/write.
   std::vector<Recovery::BackupPlan> plans;
   if (!Recovery::ListPlansFromRepo(repoRoot, plans)) {
-    r.exitCode = 0;
-    r.output = "";
+    r.exitCode = 2;
+    if (IsRepoEncrypted(repoRoot)) {
+      r.error = "Cannot read plans from encrypted repo database. Ensure the repo encryption password is stored and UNC access is available.";
+    } else {
+      r.error = "Cannot read plans from repo database (bsafe.bst). Check path access and file integrity.";
+    }
     return r;
   }
   std::ostringstream o;

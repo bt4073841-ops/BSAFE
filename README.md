@@ -8,7 +8,7 @@ All documentation is under **docs/**:
 
 - **[Documentation home](docs/README.html)** – user guides, developer docs, and operations.
 - **User:** [User docs index](docs/user/index.html) – getting started, Agent/Manager reference, licensing, troubleshooting.
-- **Developer:** [Developer docs index](docs/developer/index.html) – architecture, protocols, deployment, [config reference](docs/developer/CONFIG_REFERENCE.md), [error handling](docs/developer/ERROR_HANDLING.md), redesign roadmap.
+- **Developer:** [Developer docs index](docs/developer/index.html) – architecture, protocols, deployment, [config reference](docs/developer/CONFIG_REFERENCE.md), [error handling](docs/developer/ERROR_HANDLING.md), [codebase audit](docs/developer/CODEBASE_AUDIT.md).
 
 ## Build
 

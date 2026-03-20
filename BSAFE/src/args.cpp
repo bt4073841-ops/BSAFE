@@ -169,6 +169,7 @@ Args ParseArgs(int argc, char** argv) {
     else if (k == "--license-server") a.licenseServerUrl = need("--license-server");
     else if (k == "--license-key") a.licenseKey = need("--license-key");
     else if (k == "--machine-id") a.licenseMachineId = need("--machine-id");
+    else if (k == "--scheduler-catchup-minutes") { a.schedulerCatchupMinutes = (uint32_t)parse_u64(widen(need("--scheduler-catchup-minutes"))); a.schedulerCatchupMinutesSet = true; }
     else if (k == "--dhr") a.dhr = true;
     else if (k == "--driver-path") a.driverPaths.push_back(widen(need("--driver-path")));
     else if (k == "--dhr-force-unsigned") a.dhrForceUnsigned = true;
@@ -261,6 +262,8 @@ COMMANDS:
   plan-delete      Delete backup plan (--repo --name)
   plan-list        List backup plans (--repo)
   plan-run         Run a backup plan now (--repo --name)
+  scheduler-catchup-get  Show scheduler catch-up grace minutes (HKLM config)
+  scheduler-catchup-set  Set scheduler catch-up grace minutes (HKLM config)
   license-activate Activate machine license and cache entitlement token (--license-server --license-key [--dont-verify-cert])
   license-refresh  Refresh cached machine entitlement token from licensing server [--license-server <url>] [--dont-verify-cert]
   license-status   Show cached machine license policy
@@ -971,6 +974,40 @@ OPTIONAL:
   --license-server    Override cached licensing server URL for this refresh and cache update
   --dont-verify-cert  DEV/TEST ONLY. Skip TLS certificate verification for licensing HTTPS calls.
                       Use only when testing with self-signed or unavailable certificates.
+
+)";
+    return;
+  }
+
+  if (cmd == "scheduler-catchup-get") {
+    std::cerr <<
+R"(SCHEDULER-CATCHUP-GET
+
+USAGE:
+  BSAFE.exe scheduler-catchup-get [--telemetry]
+
+RESULT:
+  Shows scheduler catch-up grace minutes used when a scheduled minute was briefly missed.
+  Stored at HKLM\SOFTWARE\BSAFE\Config\SchedulerCatchupMinutes.
+
+)";
+    return;
+  }
+
+  if (cmd == "scheduler-catchup-set") {
+    std::cerr <<
+R"(SCHEDULER-CATCHUP-SET
+
+USAGE:
+  BSAFE.exe scheduler-catchup-set --scheduler-catchup-minutes <0-30> [--telemetry]
+
+OPTIONS:
+  --scheduler-catchup-minutes  0 disables catch-up (exact minute only).
+                               1-30 allows delayed start within that many minutes.
+
+RESULT:
+  Writes HKLM\SOFTWARE\BSAFE\Config\SchedulerCatchupMinutes.
+  Restart service not required; scheduler reads it continuously.
 
 )";
     return;

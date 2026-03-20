@@ -5,6 +5,7 @@
 #include "bsafe_smtp.h"
 
 #include <algorithm>
+#include <cctype>
 #include <fstream>
 #include <sstream>
 #include <thread>
@@ -662,7 +663,10 @@ static void WriteJsonReport(const fs::path& repoRoot, const RunReport& r) {
 // Email report (read config from HKLM, send via libcurl)
 // ---------------------------------------------------------------------------
 
-static bool read_report_email_registry(std::string& to, std::string& from, std::string& host, std::string& port, bool& useTls, std::string& smtpUser, std::string& smtpPassword) {
+static bool read_report_email_registry(std::string& to, std::string& from, std::string& host, std::string& port, bool& useTls,
+                                       std::string& smtpUser, std::string& smtpPassword,
+                                       bool& notifyOnBackupSuccess, bool& notifyOnBackupFailure,
+                                       bool& notifyOnConfigChanges, bool& notifyOnUpdatesAvailable) {
   HKEY h = nullptr;
   if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, L"SOFTWARE\\BSAFE\\Config", 0, KEY_READ, &h) != ERROR_SUCCESS) return false;
   wchar_t buf[1024] = {};
@@ -680,14 +684,66 @@ static bool read_report_email_registry(std::string& to, std::string& from, std::
   useTls = (utStr != "0" && utStr != "false");
   cb = sizeof(buf); if (RegQueryValueExW(h, L"ReportSmtpUser", nullptr, &type, (BYTE*)buf, &cb) == ERROR_SUCCESS && (type == REG_SZ || type == REG_EXPAND_SZ)) smtpUser = narrow(std::wstring(buf));
   cb = sizeof(buf); if (RegQueryValueExW(h, L"ReportSmtpPassword", nullptr, &type, (BYTE*)buf, &cb) == ERROR_SUCCESS && (type == REG_SZ || type == REG_EXPAND_SZ)) smtpPassword = narrow(std::wstring(buf));
+  notifyOnBackupSuccess = true;
+  notifyOnBackupFailure = true;
+  notifyOnConfigChanges = false;
+  notifyOnUpdatesAvailable = false;
+  std::string notifyStr;
+  cb = sizeof(buf); if (RegQueryValueExW(h, L"ReportNotifyBackupSuccess", nullptr, &type, (BYTE*)buf, &cb) == ERROR_SUCCESS && (type == REG_SZ || type == REG_EXPAND_SZ)) {
+    notifyStr = narrow(std::wstring(buf));
+    notifyOnBackupSuccess = !(notifyStr == "0" || notifyStr == "false");
+  }
+  cb = sizeof(buf); if (RegQueryValueExW(h, L"ReportNotifyBackupFailure", nullptr, &type, (BYTE*)buf, &cb) == ERROR_SUCCESS && (type == REG_SZ || type == REG_EXPAND_SZ)) {
+    notifyStr = narrow(std::wstring(buf));
+    notifyOnBackupFailure = !(notifyStr == "0" || notifyStr == "false");
+  }
+  cb = sizeof(buf); if (RegQueryValueExW(h, L"ReportNotifyConfigChanges", nullptr, &type, (BYTE*)buf, &cb) == ERROR_SUCCESS && (type == REG_SZ || type == REG_EXPAND_SZ)) {
+    notifyStr = narrow(std::wstring(buf));
+    notifyOnConfigChanges = !(notifyStr == "0" || notifyStr == "false");
+  }
+  cb = sizeof(buf); if (RegQueryValueExW(h, L"ReportNotifyUpdatesAvailable", nullptr, &type, (BYTE*)buf, &cb) == ERROR_SUCCESS && (type == REG_SZ || type == REG_EXPAND_SZ)) {
+    notifyStr = narrow(std::wstring(buf));
+    notifyOnUpdatesAvailable = !(notifyStr == "0" || notifyStr == "false");
+  }
   RegCloseKey(h);
   return !to.empty() && !host.empty();
+}
+
+static bool should_send_report_email(const RunReport& r,
+                                     bool notifyOnBackupSuccess,
+                                     bool notifyOnBackupFailure,
+                                     bool notifyOnConfigChanges,
+                                     bool notifyOnUpdatesAvailable) {
+  auto lower = [](std::string v) {
+    for (char& c : v) c = (char)std::tolower((unsigned char)c);
+    return v;
+  };
+  const std::string op = lower(r.operation);
+  const std::string result = lower(r.result);
+
+  if (op == "backup") {
+    if (result == "success") return notifyOnBackupSuccess;
+    return notifyOnBackupFailure;
+  }
+  if (op == "config") return notifyOnConfigChanges;
+  if (op == "update") return notifyOnUpdatesAvailable;
+
+  // Default behavior for other operations is unchanged.
+  return true;
 }
 
 static void EmailReportAsync(const RunReport& r) {
   std::string to, from, host, port, smtpUser, smtpPassword;
   bool useTls = true;
-  if (!read_report_email_registry(to, from, host, port, useTls, smtpUser, smtpPassword)) return;
+  bool notifyOnBackupSuccess = true;
+  bool notifyOnBackupFailure = true;
+  bool notifyOnConfigChanges = false;
+  bool notifyOnUpdatesAvailable = false;
+  if (!read_report_email_registry(to, from, host, port, useTls, smtpUser, smtpPassword,
+                                  notifyOnBackupSuccess, notifyOnBackupFailure,
+                                  notifyOnConfigChanges, notifyOnUpdatesAvailable)) return;
+  if (!should_send_report_email(r, notifyOnBackupSuccess, notifyOnBackupFailure,
+                                notifyOnConfigChanges, notifyOnUpdatesAvailable)) return;
   std::string body = "BSAFE " + r.operation + " " + r.result + "\nMachine: " + r.machine + "\nPlan: " + r.planName + "\nFinished: " + r.finishedUtc;
   if (!r.errorMessage.empty()) body += "\nError: " + r.errorMessage;
   std::string subj = "BSAFE " + r.operation + " " + r.result + " - " + r.machine;

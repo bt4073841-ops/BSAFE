@@ -123,6 +123,18 @@ public partial class MainWindow
     private readonly CheckBox _reportSmtpUseTls = new() { Content = new TextBlock { Text = "Use TLS", Foreground = new SolidColorBrush(System.Windows.Media.Color.FromArgb(255, 200, 210, 230)) }, IsChecked = true };
     private readonly TextBox _reportSmtpUser = new();
     private readonly PasswordBox _reportSmtpPassword = new();
+    private readonly TextBox _schedulerCatchupMinutes = new() { Text = "5" };
+
+    // ── Report selection checkboxes ─────────────────────────────────────
+    private readonly CheckBox _reportOnBackupSuccess = new() { Content = new TextBlock { Text = "Backup Successful", Foreground = new SolidColorBrush(System.Windows.Media.Color.FromArgb(255, 200, 210, 230)) }, IsChecked = true };
+    private readonly CheckBox _reportOnBackupFailure = new() { Content = new TextBlock { Text = "Backup Failed", Foreground = new SolidColorBrush(System.Windows.Media.Color.FromArgb(255, 200, 210, 230)) }, IsChecked = true };
+    private readonly CheckBox _reportOnConfigChange = new() { Content = new TextBlock { Text = "Configuration Changes Made", Foreground = new SolidColorBrush(System.Windows.Media.Color.FromArgb(255, 200, 210, 230)) }, IsChecked = false };
+    private readonly CheckBox _reportOnUpdates = new() { Content = new TextBlock { Text = "Updates Available", Foreground = new SolidColorBrush(System.Windows.Media.Color.FromArgb(255, 200, 210, 230)) }, IsChecked = false };
+
+    // ── Reports sub-views ───────────────────────────────────────────────
+    private StackPanel? _reportsLandingView;
+    private UIElement? _reportsConnectionView;
+    private UIElement? _reportsSelectionsView;
 
     // ── Update fields ───────────────────────────────────────────────────
     private readonly TextBlock _updateStatusText = new() { FontSize = 12, Foreground = new SolidColorBrush(System.Windows.Media.Color.FromArgb(200, 160, 170, 195)), Visibility = Visibility.Collapsed };
@@ -230,44 +242,157 @@ public partial class MainWindow
     {
         var sp = new StackPanel();
         sp.Children.Add(SectionTitle("Reports"));
-        sp.Children.Add(new TextBlock
+
+        // ── Landing view ────────────────────────────────────────────────
+        _reportsLandingView = new StackPanel();
+        _reportsLandingView.Children.Add(new TextBlock
         {
-            Text = "Email backup/restore reports to an address. Configure SMTP (or use Manager for central notification). Can be managed from the Manager GUI.",
-            FontSize = 12,
-            TextWrapping = TextWrapping.Wrap,
-            Foreground = new SolidColorBrush(System.Windows.Media.Color.FromArgb(170, 140, 150, 180)),
+            Text = "Configure Reporting",
+            FontSize = 16,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = new SolidColorBrush(System.Windows.Media.Color.FromArgb(255, 240, 244, 248)),
             Margin = new Thickness(2, 0, 0, 4)
         });
-        var cardContent = new StackPanel
+        _reportsLandingView.Children.Add(new TextBlock
+        {
+            Text = "Set up how and when BSAFE sends email notifications. Configure your SMTP connection, then choose which events trigger a report.",
+            FontSize = 12,
+            Foreground = new SolidColorBrush(System.Windows.Media.Color.FromArgb(170, 140, 150, 180)),
+            Margin = new Thickness(2, 0, 0, 16),
+            TextWrapping = TextWrapping.Wrap
+        });
+        var landingCards = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 16) };
+        landingCards.Children.Add(CreateRecoverActionCard(
+            "\uE715", "Connection Settings",
+            "Configure the email address, SMTP server, port, TLS, credentials, and scheduler catch-up window.",
+            true, () =>
+            {
+                _ = LoadReportEmailConfigAsync();
+                _ = LoadSchedulerCatchupMinutesAsync();
+                ShowReportsConnectionView();
+            }));
+        landingCards.Children.Add(CreateRecoverActionCard(
+            "\uE8A5", "Report Selections",
+            "Choose which events trigger an email notification: backup success, failure, config changes, or updates.",
+            true, () =>
+            {
+                _ = LoadReportEmailConfigAsync();
+                ShowReportsSelectionsView();
+            }));
+        _reportsLandingView.Children.Add(landingCards);
+
+        // ── Connection Settings view ─────────────────────────────────────
+        var connStack = new StackPanel
         {
             Children =
             {
+                BuildBackupViewHeader(
+                    "Connection Settings",
+                    "Configure the email address and SMTP server used for all report notifications.",
+                    BtnSub("\u2039 Back", (_, _) => ShowReportsHomeView())),
                 Labeled("Email To", StyledInput(_reportEmailTo)),
                 Labeled("From (optional)", StyledInput(_reportEmailFrom)),
                 WithTopMargin(new TextBlock
                 {
-                    Text = "SMTP server settings",
+                    Text = "SMTP server",
                     FontSize = 12,
                     FontWeight = FontWeights.SemiBold,
-                    Foreground = new SolidColorBrush(System.Windows.Media.Color.FromArgb(200, 170, 180, 210)),
-                    Margin = new Thickness(0, 12, 0, 4)
-                }, 0),
-                Labeled("SMTP server (host)", StyledInput(_reportSmtpHost)),
-                Row(
-                    Labeled("SMTP port", StyledInput(_reportSmtpPort)),
-                    StyledInput(_reportSmtpUseTls)
-                ),
-                Labeled("SMTP user (required for authenticated SMTP)", StyledInput(_reportSmtpUser)),
-                Labeled("SMTP password (required for authenticated SMTP)", PasswordWithReveal(_reportSmtpPassword)),
+                    Foreground = new SolidColorBrush(System.Windows.Media.Color.FromArgb(200, 170, 180, 210))
+                }, 12),
+                WithTopMargin(Labeled("Host", StyledInput(_reportSmtpHost)), 4),
+                WithTopMargin(Row(
+                    Labeled("Port", StyledInput(_reportSmtpPort)),
+                    WithTopMargin(StyledInput(_reportSmtpUseTls), 0)
+                ), 4),
+                WithTopMargin(Labeled("User (required for authenticated SMTP)", StyledInput(_reportSmtpUser)), 4),
+                WithTopMargin(Labeled("Password (required for authenticated SMTP)", PasswordWithReveal(_reportSmtpPassword)), 4),
                 WithTopMargin(Row(
                     BtnSub("Save", async (_, _) => await SaveReportEmailConfigAsync()),
                     BtnSub("Clear", async (_, _) => await ClearReportEmailConfigAsync()),
                     BtnSub("Test", async (_, _) => await TestReportEmailAsync())
-                ), 14)
+                ), 14),
+                WithTopMargin(new TextBlock
+                {
+                    Text = "Scheduler catch-up grace window",
+                    FontSize = 12,
+                    FontWeight = FontWeights.SemiBold,
+                    Foreground = new SolidColorBrush(System.Windows.Media.Color.FromArgb(200, 170, 180, 210))
+                }, 20),
+                WithTopMargin(new TextBlock
+                {
+                    Text = "If the exact scheduled minute is missed due to a brief UNC/network issue, the scheduler can still start the plan within this many minutes.",
+                    FontSize = 12,
+                    TextWrapping = TextWrapping.Wrap,
+                    Foreground = new SolidColorBrush(System.Windows.Media.Color.FromArgb(170, 140, 150, 180))
+                }, 4),
+                WithTopMargin(Labeled("Catch-up minutes (0\u201330)", StyledInput(_schedulerCatchupMinutes)), 6),
+                WithTopMargin(Row(
+                    BtnSub("Save Scheduler", async (_, _) => await SaveSchedulerCatchupMinutesAsync()),
+                    BtnSub("Reload Scheduler", async (_, _) => await LoadSchedulerCatchupMinutesAsync())
+                ), 8)
             }
         };
-        sp.Children.Add(GlassCard(cardContent, 16, 14));
+        _reportsConnectionView = CreateBackupContentSurface(connStack);
+        _reportsConnectionView.Visibility = Visibility.Collapsed;
+
+        // ── Report Selections view ────────────────────────────────────────
+        var selStack = new StackPanel
+        {
+            Children =
+            {
+                BuildBackupViewHeader(
+                    "Report Selections",
+                    "Choose which events send an email notification. Connection Settings must be saved before notifications are delivered.",
+                    BtnSub("\u2039 Back", (_, _) => ShowReportsHomeView())),
+                new TextBlock
+                {
+                    Text = "Send a notification when:",
+                    FontSize = 12,
+                    FontWeight = FontWeights.SemiBold,
+                    Foreground = new SolidColorBrush(System.Windows.Media.Color.FromArgb(200, 170, 180, 210)),
+                    Margin = new Thickness(0, 0, 0, 10)
+                },
+                StyledInput(_reportOnBackupSuccess),
+                WithTopMargin(StyledInput(_reportOnBackupFailure), 6),
+                WithTopMargin(StyledInput(_reportOnConfigChange), 6),
+                WithTopMargin(StyledInput(_reportOnUpdates), 6),
+                WithTopMargin(Row(
+                    BtnSub("Save", async (_, _) => await SaveReportSelectionsAsync()),
+                    BtnSub("Clear All", async (_, _) => await ClearReportEmailConfigAsync())
+                ), 16)
+            }
+        };
+        _reportsSelectionsView = CreateBackupContentSurface(selStack);
+        _reportsSelectionsView.Visibility = Visibility.Collapsed;
+
+        sp.Children.Add(_reportsLandingView);
+        sp.Children.Add(_reportsConnectionView);
+        sp.Children.Add(_reportsSelectionsView);
         return sp;
+    }
+
+    private void ShowReportsHomeView()
+    {
+        if (_reportsLandingView != null) _reportsLandingView.Visibility = Visibility.Visible;
+        if (_reportsConnectionView != null) _reportsConnectionView.Visibility = Visibility.Collapsed;
+        if (_reportsSelectionsView != null) _reportsSelectionsView.Visibility = Visibility.Collapsed;
+        ShowFeedback(null, false);
+    }
+
+    private void ShowReportsConnectionView()
+    {
+        if (_reportsLandingView != null) _reportsLandingView.Visibility = Visibility.Collapsed;
+        if (_reportsConnectionView != null) _reportsConnectionView.Visibility = Visibility.Visible;
+        if (_reportsSelectionsView != null) _reportsSelectionsView.Visibility = Visibility.Collapsed;
+        ShowFeedback(null, false);
+    }
+
+    private void ShowReportsSelectionsView()
+    {
+        if (_reportsLandingView != null) _reportsLandingView.Visibility = Visibility.Collapsed;
+        if (_reportsConnectionView != null) _reportsConnectionView.Visibility = Visibility.Collapsed;
+        if (_reportsSelectionsView != null) _reportsSelectionsView.Visibility = Visibility.Visible;
+        ShowFeedback(null, false);
     }
 
     private StackPanel BuildAboutSection(string ver)
@@ -302,6 +427,7 @@ public partial class MainWindow
                 new TextBlock { Margin = new Thickness(0, 12, 0, 0) },
                 new TextBlock { Text = "Site Support", FontSize = 12, FontWeight = FontWeights.SemiBold, Foreground = new SolidColorBrush(System.Windows.Media.Colors.White) },
                 LinkRow("Web", PortalWebsite, mutedBrush),
+                LinkRow("Sales", SalesUrl, mutedBrush),
                 LinkRow("Support", SupportDocsUrl, mutedBrush),
                 new TextBlock { Margin = new Thickness(0, 12, 0, 0) },
                 new TextBlock { Text = "\u00a9 bsafesoft.com", FontSize = 12, Foreground = new SolidColorBrush(System.Windows.Media.Color.FromArgb(180, 140, 150, 180)) },
@@ -349,6 +475,10 @@ public partial class MainWindow
         {
             Debug.WriteLine($"[BSAFE_GUI_WPF] LoadDestinations: {ex.Message}");
             AppendOutput($"[{DateTime.Now:T}] [list_destinations] ERROR " + ex.Message);
+            _destinationsList.Clear();
+            _destinationsData.Clear();
+            PopulateDestinationCombos();
+            RenderDestinationsList();
             _statusText.Text = "Error: destinations";
             ShowFeedbackOnDispatcher("Could not load destinations: " + ex.Message, true);
             if (IsServiceConnectionException(ex))
@@ -1115,11 +1245,36 @@ public partial class MainWindow
                 _reportSmtpUseTls.IsChecked = string.Equals(GetField(resp, "useTls"), "1", StringComparison.Ordinal) || string.Equals(GetField(resp, "useTls"), "true", StringComparison.OrdinalIgnoreCase);
                 _reportSmtpUser.Text = GetField(resp, "smtpUser") ?? "";
                 _reportSmtpPassword.Password = GetField(resp, "smtpPassword") ?? "";
+
+                // Report selection flags (default true for success/failure if not yet stored)
+                var hasFlags = GetField(resp, "notifyOnSuccess") != null;
+                _reportOnBackupSuccess.IsChecked = !hasFlags || string.Equals(GetField(resp, "notifyOnSuccess"), "1", StringComparison.Ordinal);
+                _reportOnBackupFailure.IsChecked = !hasFlags || string.Equals(GetField(resp, "notifyOnFailure"), "1", StringComparison.Ordinal);
+                _reportOnConfigChange.IsChecked = string.Equals(GetField(resp, "notifyOnConfigChange"), "1", StringComparison.Ordinal);
+                _reportOnUpdates.IsChecked = string.Equals(GetField(resp, "notifyOnUpdates"), "1", StringComparison.Ordinal);
             }
         }
         catch (Exception ex)
         {
             _ = Dispatcher.BeginInvoke(() => AppendOutput($"[{DateTime.Now:T}] [reports] ERROR {ex.Message}"));
+        }
+    }
+
+    private async Task LoadSchedulerCatchupMinutesAsync()
+    {
+        try
+        {
+            var resp = await LocalIpcClient.RequestAsync(new IpcMessage { Verb = "scheduler_catchup_get" });
+            if (string.Equals(GetField(resp, "ok"), "1", StringComparison.Ordinal))
+            {
+                var value = GetField(resp, "minutes");
+                if (!string.IsNullOrWhiteSpace(value))
+                    _schedulerCatchupMinutes.Text = value;
+            }
+        }
+        catch (Exception ex)
+        {
+            _ = Dispatcher.BeginInvoke(() => AppendOutput($"[{DateTime.Now:T}] [scheduler_catchup_get] ERROR {ex.Message}"));
         }
     }
 
@@ -1142,8 +1297,28 @@ public partial class MainWindow
             ["smtpPort"] = _reportSmtpPort.Text?.Trim() ?? "587",
             ["useTls"] = _reportSmtpUseTls.IsChecked == true ? "1" : "0",
             ["smtpUser"] = _reportSmtpUser.Text?.Trim() ?? "",
-            ["smtpPassword"] = _reportSmtpPassword.Password?.Trim() ?? ""
+            ["smtpPassword"] = _reportSmtpPassword.Password?.Trim() ?? "",
+            ["notifyOnSuccess"] = _reportOnBackupSuccess.IsChecked == true ? "1" : "0",
+            ["notifyOnFailure"] = _reportOnBackupFailure.IsChecked == true ? "1" : "0",
+            ["notifyOnConfigChange"] = _reportOnConfigChange.IsChecked == true ? "1" : "0",
+            ["notifyOnUpdates"] = _reportOnUpdates.IsChecked == true ? "1" : "0"
         });
+    }
+
+    private async Task SaveReportSelectionsAsync()
+    {
+        var ok = await ExecuteIpcAsync("report_email_set", new Dictionary<string, string>
+        {
+            ["notifyOnSuccess"] = _reportOnBackupSuccess.IsChecked == true ? "1" : "0",
+            ["notifyOnFailure"] = _reportOnBackupFailure.IsChecked == true ? "1" : "0",
+            ["notifyOnConfigChange"] = _reportOnConfigChange.IsChecked == true ? "1" : "0",
+            ["notifyOnUpdates"] = _reportOnUpdates.IsChecked == true ? "1" : "0"
+        });
+        if (ok)
+        {
+            _statusText.Text = "Report selections saved.";
+            ShowFeedbackOnDispatcher("Report selections saved.", false);
+        }
     }
 
     private async Task ClearReportEmailConfigAsync()
@@ -1156,6 +1331,10 @@ public partial class MainWindow
         _reportSmtpUseTls.IsChecked = true;
         _reportSmtpUser.Text = "";
         _reportSmtpPassword.Password = "";
+        _reportOnBackupSuccess.IsChecked = true;
+        _reportOnBackupFailure.IsChecked = true;
+        _reportOnConfigChange.IsChecked = false;
+        _reportOnUpdates.IsChecked = false;
     }
 
     private async Task TestReportEmailAsync()
@@ -1169,6 +1348,27 @@ public partial class MainWindow
         }
         await SaveReportEmailConfigAsync();
         await ExecuteIpcAsync("report_email_test");
+    }
+
+    private async Task SaveSchedulerCatchupMinutesAsync()
+    {
+        var text = (_schedulerCatchupMinutes.Text ?? "").Trim();
+        if (!int.TryParse(text, out var minutes) || minutes < 0 || minutes > 30)
+        {
+            AppendOutput($"[{DateTime.Now:T}] [scheduler_catchup_set] Enter a value from 0 to 30.");
+            _statusText.Text = "Invalid scheduler catch-up minutes";
+            ShowFeedbackOnDispatcher("Enter scheduler catch-up minutes in range 0 to 30.", true);
+            return;
+        }
+        var ok = await ExecuteIpcAsync("scheduler_catchup_set", new Dictionary<string, string>
+        {
+            ["minutes"] = minutes.ToString()
+        });
+        if (ok)
+        {
+            _statusText.Text = "Scheduler catch-up minutes saved.";
+            ShowFeedbackOnDispatcher("Scheduler catch-up minutes saved.", false);
+        }
     }
 
     // ═══════════════════════════════════════════════════════════════════

@@ -150,6 +150,10 @@ struct Args {
   std::string reportSmtpPassword;
   bool reportSmtpUseTls = true;
 
+  // scheduler-catchup-set
+  uint32_t schedulerCatchupMinutes = 0;
+  bool schedulerCatchupMinutesSet = false;
+
   // licensing
   std::string licenseServerUrl;    // license-activate --license-server
   std::string licenseKey;          // license-activate --license-key

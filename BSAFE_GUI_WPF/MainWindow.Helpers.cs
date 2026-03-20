@@ -326,7 +326,7 @@ public partial class MainWindow
             }
             if (string.Equals(key, "reports", StringComparison.OrdinalIgnoreCase))
             {
-                _ = LoadReportEmailConfigAsync();
+                ShowReportsHomeView();
             }
         }
         if (string.Equals(key, "license", StringComparison.OrdinalIgnoreCase) || string.Equals(key, "about", StringComparison.OrdinalIgnoreCase))

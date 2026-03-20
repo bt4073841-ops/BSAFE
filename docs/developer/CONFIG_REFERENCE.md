@@ -21,6 +21,7 @@ All paths under `HKLM\SOFTWARE\BSAFE` (64-bit). Set by the installer or at runti
 | `SOFTWARE\BSAFE\Config` | `SigningPolicy` | e.g. `sha256-required`. |
 | `SOFTWARE\BSAFE\Config` | `ServiceFailureActionsEnabled` | 0 or 1. |
 | `SOFTWARE\BSAFE\Config` | `ServiceFailureRestartDelaySec` | e.g. 60. |
+| `SOFTWARE\BSAFE\Config` | `SchedulerCatchupMinutes` | Integer 0–30. Grace window (in minutes) after a scheduled backup slot is missed. If the service was not polling at the exact scheduled minute (e.g. due to a brief UNC/network hiccup), the scheduler will still start the plan within this many minutes of the slot. Default 5. 0 disables catch-up. Configurable via GUI (Reports tab) or CLI (`scheduler-catchup-get` / `scheduler-catchup-set`). |
 | `SOFTWARE\BSAFE\Config` | `ReportEmailTo`, `ReportEmailFrom`, `ReportSmtpHost`, `ReportSmtpPort`, `ReportSmtpUseTls`, `ReportSmtpUser` | Report email / SMTP (ReportSmtpPassword in credential store). |
 | `SOFTWARE\BSAFE\Destinations` | *(value names)* | Destination names; values = repo path. |
 | `SOFTWARE\BSAFE\Scheduler\Repos` | *(values)* | List of repo paths managed by scheduler. |
@@ -46,4 +47,4 @@ Set by the installer (system env) or for dev/testing.
 
 ## Version source (build time)
 
-Product version is defined in one place: **`Directory.Build.props`** at the repo root (`BsafeVersion`). All components (CLI, Service, Manager, GUI, Installer) consume it. See `REDESIGN_ROADMAP.md` Phase 1.
+Product version is defined in one place: **`Directory.Build.props`** at the repo root (`BsafeVersion`). All components (CLI, Service, Manager, GUI, Installer) consume it via the `BsafeVersion` MSBuild property and the `BSAFE_VERSION_STR` preprocessor define.

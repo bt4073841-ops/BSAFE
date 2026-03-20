@@ -32,3 +32,7 @@ int cmd_report_email_get(const Args& args);
 int cmd_report_email_set(const Args& args);
 int cmd_report_email_clear(const Args& args);
 int cmd_report_email_test(const Args& args);
+
+// Scheduler catch-up grace minutes in HKLM\SOFTWARE\BSAFE\Config\SchedulerCatchupMinutes.
+int cmd_scheduler_catchup_get(const Args& args);
+int cmd_scheduler_catchup_set(const Args& args);

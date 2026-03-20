@@ -1069,6 +1069,8 @@ bool ListPlansFromRepo(const fs::path& repoRoot, std::vector<BackupPlan>& outPla
   outPlans.clear();
   std::string xml;
   if (!ReadRepoDatabaseXml(repoRoot, xml)) return false;
+  // Missing <plans> section means "no plans yet", not parse failure.
+  if (xml.find("<plans>") == std::string::npos) return true;
   return parse_plans_xml(xml, outPlans);
 }
 

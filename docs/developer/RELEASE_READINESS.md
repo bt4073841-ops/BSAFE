@@ -37,6 +37,8 @@ Tick each item when verified. Use "Code/docs" to confirm implementation and "Tes
 - [ ] **Test:** Backup to network (UNC) with stored credentials completes when destination is available.
 - [ ] **Test:** Backup fails with clear error when destination is full or path invalid.
 - [ ] **Test:** Scheduled backup (service) runs and writes to configured repo; check event log or repo timestamps.
+- [ ] **Test:** Scheduler catch-up: confirm a plan that misses its exact minute (e.g. due to a brief share outage) still runs within the configured grace window; confirm no duplicate run when the slot fires again on the next poll.
+- [ ] **Code/docs:** `SchedulerCatchupMinutes` registry key (default 5, range 0–30) is set on first service start; readable/writable via GUI (Reports tab) and CLI (`scheduler-catchup-get` / `scheduler-catchup-set`). Audit log distinguishes "scheduled time reached" vs "catch-up run within grace window".
 - [ ] **Docs:** Backup exclusions and include-path documented; recovery/docs mention catalog requirement for browse/get.
 
 ### Restore

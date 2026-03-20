@@ -187,9 +187,10 @@ static GUID parse_vss_provider_id(const std::string& s) {
     return GUID_NULL;
   }
   if (v == "prefer-microsoft" || v == "prefer_microsoft") {
-    auto prov = VssListProvidersBestEffort();
-    if (provider_present_by_id(prov, kVssProviderMicrosoft())) return kVssProviderMicrosoft();
-    return GUID_NULL;
+    // Always force Microsoft for prefer-microsoft.
+    // If provider enumeration fails, falling back to GUID_NULL would let VSS auto-pick
+    // a third-party provider that can hang at DoSnapshotSet on some systems.
+    return kVssProviderMicrosoft();
   }
   std::wstring ws = widen(s);
   GUID g = GUID_NULL;
@@ -1406,14 +1407,21 @@ int backup_one_volume_internal(const Args& args,
     if (provider != GUID_NULL) Log::Info("vss", "Using explicit VSS provider for snapshot set");
 
     const bool wantNoWriters = args.vssNoWriters;
+    const uint32_t firstAttemptTimeoutSec =
+        (!wantNoWriters && args.vssAutoFallbackNoWriters && args.vssTimeoutSec > 0)
+            ? (std::min)(args.vssTimeoutSec, 180u)
+            : args.vssTimeoutSec;
     try {
-      snap.reset(new VssSnapshot(volumeRoot, VssWriterPolicy::Ignore, 1, args.vssTimeoutSec, provider, wantNoWriters));
+      snap.reset(new VssSnapshot(volumeRoot, VssWriterPolicy::Ignore, 1, firstAttemptTimeoutSec, provider, wantNoWriters));
     } catch (const std::exception& ex) {
       const std::string msg = ex.what();
       const bool volumeNotSupported = (msg.find("AddToSnapshotSet") != std::string::npos) &&
           (msg.find("0x8004230e") != std::string::npos || msg.find("VSS_E_VOLUME_NOT_SUPPORTED_BY_PROVIDER") != std::string::npos);
       const bool gatherTimeout = (msg.find("GatherWriterMetadata timed out") != std::string::npos);
-      const bool canFallbackNoWriters = (!wantNoWriters && args.vssAutoFallbackNoWriters && gatherTimeout && !pf.adDetected && !pf.sqlDetected);
+      const bool snapshotTimeout = (msg.find("DoSnapshotSet timed out") != std::string::npos);
+      const bool canFallbackNoWriters = (!wantNoWriters && args.vssAutoFallbackNoWriters &&
+                                        (gatherTimeout || snapshotTimeout) &&
+                                        !pf.adDetected && !pf.sqlDetected);
       if (volumeNotSupported) {
         Log::Warn("backup", "VSS does not support this volume (e.g. USB stick). Falling back to live read.");
         if (!reporter && !args.telemetryOutput) std::cout << "[BSAFE] VSS failed for removable volume. Reading volume live.\n" << std::flush;
@@ -1427,9 +1435,11 @@ int backup_one_volume_internal(const Args& args,
         }
         Log::Info("backup", "Volume device: " + narrow(devicePath));
       } else if (canFallbackNoWriters) {
-        Log::Warn("vss", "GatherWriterMetadata timed out. Retrying snapshot creation in no-writers mode with Microsoft provider (crash-consistent).");
+        const char* timeoutStage = gatherTimeout ? "GatherWriterMetadata" : "DoSnapshotSet";
+        Log::Warn("vss", std::string(timeoutStage) + " timed out. Retrying snapshot creation in no-writers mode with Microsoft provider (crash-consistent).");
         if (!reporter && !args.telemetryOutput) {
-          std::cout << "WARNING: VSS writer metadata timed out. Retrying snapshot with no-writers mode (crash-consistent).\n" << std::flush;
+          std::cout << "WARNING: VSS timed out during " << timeoutStage
+                    << ". Retrying snapshot with no-writers mode (crash-consistent).\n" << std::flush;
         }
         GUID ms = kVssProviderMicrosoft();
         snap.reset(new VssSnapshot(volumeRoot, VssWriterPolicy::Ignore, 1, args.vssTimeoutSec, ms, true));

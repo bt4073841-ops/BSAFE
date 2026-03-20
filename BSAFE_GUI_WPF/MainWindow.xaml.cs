@@ -93,6 +93,7 @@ public partial class MainWindow : Window
         ? "bsafesoft.com"
         : Environment.GetEnvironmentVariable("BSAFE_BRAND_DOMAIN")!.Trim().ToLowerInvariant();
     private static readonly string PortalWebsite = BuildPortalUrl();
+    private static readonly string SalesUrl = "https://www.bsafesoft.com/store";
     private static readonly string SupportDocsUrl = "https://www." + BrandDomain + "/docs";
     private static readonly string ManagedApiServerUrl = BuildManagedServerUrl();
     private bool _serviceUnreachableShown;
@@ -103,7 +104,7 @@ public partial class MainWindow : Window
         Title = "BSAFE Configurator";
         _planEncryptCheck.Style = (Style)FindResource("EncryptCheckBoxStyle");
         var whiteOutlineCheckStyle = (Style)FindResource("EncryptCheckBoxStyle");
-        foreach (var chk in new CheckBox[] { _dontVerifyCheck, _managerIgnoreCertCheck, _scheduleDayMon, _scheduleDayTue, _scheduleDayWed, _scheduleDayThu, _scheduleDayFri, _scheduleDaySat, _scheduleDaySun })
+        foreach (var chk in new CheckBox[] { _dontVerifyCheck, _managerIgnoreCertCheck, _scheduleDayMon, _scheduleDayTue, _scheduleDayWed, _scheduleDayThu, _scheduleDayFri, _scheduleDaySat, _scheduleDaySun, _scheduleDayEvery })
             chk.Style = whiteOutlineCheckStyle;
         Activated += OnActivated;
         BuildUi();
@@ -865,9 +866,20 @@ public partial class MainWindow : Window
         {
             using var doc = JsonDocument.Parse(json);
             var root = doc.RootElement;
-            if (root.ValueKind != JsonValueKind.Array) return result;
-            foreach (var el in root.EnumerateArray())
+            JsonElement arrayEl = root;
+            if (root.ValueKind == JsonValueKind.Object)
             {
+                if (root.TryGetProperty("plans", out var plans) && plans.ValueKind == JsonValueKind.Array)
+                    arrayEl = plans;
+                else if (root.TryGetProperty("items", out var items) && items.ValueKind == JsonValueKind.Array)
+                    arrayEl = items;
+                else
+                    return result;
+            }
+            if (arrayEl.ValueKind != JsonValueKind.Array) return result;
+            foreach (var el in arrayEl.EnumerateArray())
+            {
+                if (el.ValueKind != JsonValueKind.Object) continue;
                 var dict = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
                 foreach (var prop in el.EnumerateObject())
                 {
@@ -876,7 +888,24 @@ public partial class MainWindow : Window
                         : prop.Value.ToString();
                     if (v != null) dict[prop.Name] = v;
                 }
-                if (dict.ContainsKey("name")) result.Add(dict);
+                if (!dict.ContainsKey("name"))
+                {
+                    if (dict.TryGetValue("plan_name", out var pn) && !string.IsNullOrWhiteSpace(pn))
+                        dict["name"] = pn;
+                    else if (dict.TryGetValue("planName", out var pnc) && !string.IsNullOrWhiteSpace(pnc))
+                        dict["name"] = pnc;
+                }
+                if (!dict.ContainsKey("keepDays") && dict.TryGetValue("keep_days", out var kd))
+                    dict["keepDays"] = kd;
+                if (!dict.ContainsKey("schedule") && dict.TryGetValue("schedule_mode", out var sm))
+                    dict["schedule"] = sm;
+                if (!dict.ContainsKey("time") && dict.TryGetValue("schedule_time_utc", out var st))
+                {
+                    dict["time"] = st;
+                    dict["scheduleTimeUtc"] = st;
+                }
+                if (dict.TryGetValue("name", out var name) && !string.IsNullOrWhiteSpace(name))
+                    result.Add(dict);
             }
         }
         catch { /* fallback to text parsing is done by caller */ }

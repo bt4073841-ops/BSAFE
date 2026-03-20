@@ -151,6 +151,8 @@ static const CmdEntry g_dispatch[] = {
   { "report-email-set", cmd_report_email_set, true },
   { "report-email-clear", cmd_report_email_clear, true },
   { "report-email-test", cmd_report_email_test, true },
+  { "scheduler-catchup-get", cmd_scheduler_catchup_get, true },
+  { "scheduler-catchup-set", cmd_scheduler_catchup_set, true },
   { "set-server", cmd_set_server, true },
   { "unset-server", cmd_unset_server, true },
   { "poll-server", cmd_poll_server, false },
@@ -296,6 +298,7 @@ int main(int argc, char** argv) {
                a.cmd != "license-activate" && a.cmd != "license-refresh" &&
                a.cmd != "license-status" && a.cmd != "license-clear-cache" &&
                a.cmd != "license-upload-emergency" && a.cmd != "license-load-emergency" &&
+               a.cmd != "scheduler-catchup-get" && a.cmd != "scheduler-catchup-set" &&
                a.cmd != "set-server" && a.cmd != "unset-server" &&
                a.cmd != "get-details" && a.cmd != "put-details" &&
                a.cmd != "uninstall-cleanup") {

@@ -345,6 +345,41 @@ static bool set_registry_string(HKEY root, const wchar_t* path, const wchar_t* n
   return ok;
 }
 
+static bool parse_registry_bool(const std::string& v, bool fallback) {
+  if (v.empty()) return fallback;
+  std::string x = v;
+  std::transform(x.begin(), x.end(), x.begin(), [](unsigned char c) { return (char)std::tolower(c); });
+  return !(x == "0" || x == "false" || x == "no" || x == "off");
+}
+
+static bool load_report_email_runtime_config(std::string& toOut, Smtp::Config& cfgOut,
+                                             bool& notifyOnBackupSuccessOut, bool& notifyOnBackupFailureOut,
+                                             bool& notifyOnConfigChangeOut, bool& notifyOnUpdatesOut) {
+  const wchar_t* rootPath = L"SOFTWARE\\BSAFE\\Config";
+  std::string to = get_registry_string(HKEY_LOCAL_MACHINE, rootPath, L"ReportEmailTo", "");
+  std::string host = get_registry_string(HKEY_LOCAL_MACHINE, rootPath, L"ReportSmtpHost", "");
+  if (to.empty() || host.empty()) return false;
+  cfgOut.host = host;
+  cfgOut.port = get_registry_string(HKEY_LOCAL_MACHINE, rootPath, L"ReportSmtpPort", "587");
+  cfgOut.from = get_registry_string(HKEY_LOCAL_MACHINE, rootPath, L"ReportEmailFrom", "");
+  cfgOut.user = get_registry_string(HKEY_LOCAL_MACHINE, rootPath, L"ReportSmtpUser", "");
+  cfgOut.password = get_registry_string(HKEY_LOCAL_MACHINE, rootPath, L"ReportSmtpPassword", "");
+  cfgOut.useTls = parse_registry_bool(get_registry_string(HKEY_LOCAL_MACHINE, rootPath, L"ReportSmtpUseTls", "1"), true);
+  notifyOnBackupSuccessOut = parse_registry_bool(get_registry_string(HKEY_LOCAL_MACHINE, rootPath, L"ReportNotifyBackupSuccess", "1"), true);
+  notifyOnBackupFailureOut = parse_registry_bool(get_registry_string(HKEY_LOCAL_MACHINE, rootPath, L"ReportNotifyBackupFailure", "1"), true);
+  notifyOnConfigChangeOut = parse_registry_bool(get_registry_string(HKEY_LOCAL_MACHINE, rootPath, L"ReportNotifyConfigChanges", "0"), false);
+  notifyOnUpdatesOut = parse_registry_bool(get_registry_string(HKEY_LOCAL_MACHINE, rootPath, L"ReportNotifyUpdatesAvailable", "0"), false);
+  toOut = to;
+  return true;
+}
+
+static void send_report_email_async(const std::string& to, const Smtp::Config& cfg,
+                                    const std::string& subject, const std::string& body) {
+  std::thread([to, cfg, subject, body]() {
+    (void)Smtp::send(cfg, to, subject, body);
+  }).detach();
+}
+
 static void ensure_update_registry_defaults() {
   std::string schema = get_registry_string(HKEY_LOCAL_MACHINE, L"SOFTWARE\\BSAFE\\Config", L"ConfigSchemaVersion", "");
   if (schema.empty()) set_registry_string(HKEY_LOCAL_MACHINE, L"SOFTWARE\\BSAFE\\Config", L"ConfigSchemaVersion", "1");
@@ -354,6 +389,16 @@ static void ensure_update_registry_defaults() {
   if (rec.empty()) set_registry_string(HKEY_LOCAL_MACHINE, L"SOFTWARE\\BSAFE\\Config", L"ServiceFailureActionsEnabled", "1");
   std::string delay = get_registry_string(HKEY_LOCAL_MACHINE, L"SOFTWARE\\BSAFE\\Config", L"ServiceFailureRestartDelaySec", "");
   if (delay.empty()) set_registry_string(HKEY_LOCAL_MACHINE, L"SOFTWARE\\BSAFE\\Config", L"ServiceFailureRestartDelaySec", "60");
+  std::string catchup = get_registry_string(HKEY_LOCAL_MACHINE, L"SOFTWARE\\BSAFE\\Config", L"SchedulerCatchupMinutes", "");
+  if (catchup.empty()) set_registry_string(HKEY_LOCAL_MACHINE, L"SOFTWARE\\BSAFE\\Config", L"SchedulerCatchupMinutes", "5");
+  std::string notifySuccess = get_registry_string(HKEY_LOCAL_MACHINE, L"SOFTWARE\\BSAFE\\Config", L"ReportNotifyBackupSuccess", "");
+  if (notifySuccess.empty()) set_registry_string(HKEY_LOCAL_MACHINE, L"SOFTWARE\\BSAFE\\Config", L"ReportNotifyBackupSuccess", "1");
+  std::string notifyFailure = get_registry_string(HKEY_LOCAL_MACHINE, L"SOFTWARE\\BSAFE\\Config", L"ReportNotifyBackupFailure", "");
+  if (notifyFailure.empty()) set_registry_string(HKEY_LOCAL_MACHINE, L"SOFTWARE\\BSAFE\\Config", L"ReportNotifyBackupFailure", "1");
+  std::string notifyCfg = get_registry_string(HKEY_LOCAL_MACHINE, L"SOFTWARE\\BSAFE\\Config", L"ReportNotifyConfigChanges", "");
+  if (notifyCfg.empty()) set_registry_string(HKEY_LOCAL_MACHINE, L"SOFTWARE\\BSAFE\\Config", L"ReportNotifyConfigChanges", "0");
+  std::string notifyUpdates = get_registry_string(HKEY_LOCAL_MACHINE, L"SOFTWARE\\BSAFE\\Config", L"ReportNotifyUpdatesAvailable", "");
+  if (notifyUpdates.empty()) set_registry_string(HKEY_LOCAL_MACHINE, L"SOFTWARE\\BSAFE\\Config", L"ReportNotifyUpdatesAvailable", "0");
 }
 
 struct ScheduledPlan {
@@ -414,6 +459,42 @@ static void remember_schedule_repo(const std::wstring& repo) {
   }
 }
 
+static void forget_schedule_repo(const std::wstring& repo) {
+  if (repo.empty()) return;
+  std::wstring norm = normalize_repo_path(repo);
+  if (norm.empty()) return;
+  const std::string prefix = narrow_utf8(norm) + "|";
+  std::lock_guard<std::mutex> lock(g_schedulerMtx);
+  const size_t erased = g_knownScheduleRepos.erase(norm);
+  for (auto it = g_lastScheduleFireMinute.begin(); it != g_lastScheduleFireMinute.end();) {
+    if (it->first.rfind(prefix, 0) == 0) it = g_lastScheduleFireMinute.erase(it);
+    else ++it;
+  }
+  for (auto it = g_lastScheduleRun.begin(); it != g_lastScheduleRun.end();) {
+    if (it->first.rfind(prefix, 0) == 0) it = g_lastScheduleRun.erase(it);
+    else ++it;
+  }
+  if (erased > 0) save_known_schedule_repos_locked();
+}
+
+static std::wstring find_destination_repo_by_name(const std::wstring& name) {
+  if (name.empty()) return L"";
+  auto r = BsafeCore::ListDestinations();
+  if (r.exitCode != 0 || r.output.empty()) return L"";
+  std::istringstream in(r.output);
+  std::string line;
+  while (std::getline(in, line)) {
+    line = trim_copy(line);
+    if (line.empty()) continue;
+    size_t tab = line.find('\t');
+    if (tab == std::string::npos || tab + 1 >= line.size()) continue;
+    std::wstring n = widen_utf8(trim_copy(line.substr(0, tab)));
+    std::wstring p = widen_utf8(trim_copy(line.substr(tab + 1)));
+    if (!_wcsicmp(n.c_str(), name.c_str())) return p;
+  }
+  return L"";
+}
+
 static bool parse_hhmm(const std::string& s, int& hh, int& mm) {
   if (s.size() != 5 || s[2] != ':') return false;
   if (!isdigit((unsigned char)s[0]) || !isdigit((unsigned char)s[1]) ||
@@ -433,6 +514,16 @@ static std::string utc_minute_key(const SYSTEMTIME& st) {
   snprintf(b, sizeof(b), "%04u-%02u-%02uT%02u:%02uZ",
            (unsigned)st.wYear, (unsigned)st.wMonth, (unsigned)st.wDay,
            (unsigned)st.wHour, (unsigned)st.wMinute);
+  return b;
+}
+
+static std::string local_minute_key_from_day_and_minute(const SYSTEMTIME& st, int minuteOfDay) {
+  if (minuteOfDay < 0) minuteOfDay = 0;
+  if (minuteOfDay > (23 * 60 + 59)) minuteOfDay = (23 * 60 + 59);
+  char b[40];
+  snprintf(b, sizeof(b), "%04u-%02u-%02uT%02d:%02dL",
+           (unsigned)st.wYear, (unsigned)st.wMonth, (unsigned)st.wDay,
+           minuteOfDay / 60, minuteOfDay % 60);
   return b;
 }
 
@@ -615,22 +706,54 @@ static std::string schedule_plan_key(const std::wstring& repo, const std::string
   return narrow_utf8(repo) + "|" + name;
 }
 
-// Schedule times (scheduleTimeUtc field) are stored and interpreted as LOCAL time so "2 PM" runs at 2 PM on the machine.
-static bool is_plan_due_now(const std::string& modeIn, const std::string& timeSpecIn, const SYSTEMTIME& nowLocal) {
+static constexpr int kSchedulerCatchupMinutesDefault = 5;
+static constexpr int kSchedulerCatchupMinutesMin = 0;
+static constexpr int kSchedulerCatchupMinutesMax = 30;
+
+static int get_scheduler_catchup_minutes() {
+  int v = get_registry_int(HKEY_LOCAL_MACHINE, L"SOFTWARE\\BSAFE\\Config", L"SchedulerCatchupMinutes",
+                           kSchedulerCatchupMinutesDefault);
+  if (v < kSchedulerCatchupMinutesMin) v = kSchedulerCatchupMinutesMin;
+  if (v > kSchedulerCatchupMinutesMax) v = kSchedulerCatchupMinutesMax;
+  return v;
+}
+
+static bool get_due_schedule_slot(const std::string& modeIn, const std::string& timeSpecIn, const SYSTEMTIME& nowLocal,
+                                  int catchupMinutes, std::string& outSlotKey, bool& outExactMinute) {
+  outSlotKey.clear();
+  outExactMinute = false;
   const std::string mode = lower_ascii_copy(trim_copy(modeIn));
   const std::string timeSpec = lower_ascii_copy(trim_copy(timeSpecIn));
+  const int nowMin = nowLocal.wHour * 60 + nowLocal.wMinute;
   int hh = 0, mm = 0;
+
   if (mode == "daily") {
-    return parse_hhmm(timeSpec, hh, mm) && nowLocal.wHour == hh && nowLocal.wMinute == mm;
+    if (!parse_hhmm(timeSpec, hh, mm)) return false;
+    const int dueMin = hh * 60 + mm;
+    if (nowMin < dueMin) return false;
+    const int delta = nowMin - dueMin;
+    if (delta > catchupMinutes) return false;
+    outExactMinute = (delta == 0);
+    outSlotKey = local_minute_key_from_day_and_minute(nowLocal, dueMin);
+    return true;
   }
+
   if (mode == "weekly") {
     size_t at = timeSpec.find('@');
     if (at == std::string::npos) return false;
     std::string day = trim_copy(timeSpec.substr(0, at));
     std::string hhmm = trim_copy(timeSpec.substr(at + 1));
-    return day == utc_weekday_short(nowLocal) && parse_hhmm(hhmm, hh, mm) &&
-           nowLocal.wHour == hh && nowLocal.wMinute == mm;
+    if (day != utc_weekday_short(nowLocal)) return false;
+    if (!parse_hhmm(hhmm, hh, mm)) return false;
+    const int dueMin = hh * 60 + mm;
+    if (nowMin < dueMin) return false;
+    const int delta = nowMin - dueMin;
+    if (delta > catchupMinutes) return false;
+    outExactMinute = (delta == 0);
+    outSlotKey = local_minute_key_from_day_and_minute(nowLocal, dueMin);
+    return true;
   }
+
   if (mode == "custom") {
     size_t at1 = timeSpec.find('@');
     if (at1 == std::string::npos) return false;
@@ -642,21 +765,31 @@ static bool is_plan_due_now(const std::string& modeIn, const std::string& timeSp
     if (!day_in_list(days, utc_weekday_short(nowLocal))) return false;
     int startMin = 0, endMin = 0;
     if (!parse_window(window, startMin, endMin)) return false;
-    int nowMin = nowLocal.wHour * 60 + nowLocal.wMinute;
     if (nowMin < startMin || nowMin > endMin) return false;
+
+    int dueMin = startMin;
     std::string iv = lower_ascii_copy(interval);
-    if (iv == "24h" || iv == "once") {
-      return nowMin == startMin;
+    if (iv != "24h" && iv != "once") {
+      int intervalHours = 0;
+      if (iv.size() >= 2 && iv[iv.size() - 1] == 'h') {
+        try { intervalHours = std::stoi(iv.substr(0, iv.size() - 1)); } catch (...) { return false; }
+      }
+      if (intervalHours <= 0 || intervalHours > 24) return false;
+      const int stepMin = intervalHours * 60;
+      const int minutesFromStart = nowMin - startMin;
+      const int dueOffset = (minutesFromStart / stepMin) * stepMin;
+      dueMin = startMin + dueOffset;
+      if (dueMin > endMin) return false;
     }
-    int intervalHours = 0;
-    if (iv.size() >= 2 && iv[iv.size() - 1] == 'h') {
-      try { intervalHours = std::stoi(iv.substr(0, iv.size() - 1)); } catch (...) { return false; }
-    }
-    if (intervalHours <= 0 || intervalHours > 24) return false;
-    int minutesFromStart = nowMin - startMin;
-    if (minutesFromStart < 0) return false;
-    return (minutesFromStart % (intervalHours * 60)) == 0;
+
+    if (nowMin < dueMin) return false;
+    const int delta = nowMin - dueMin;
+    if (delta > catchupMinutes) return false;
+    outExactMinute = (delta == 0);
+    outSlotKey = local_minute_key_from_day_and_minute(nowLocal, dueMin);
+    return true;
   }
+
   return false;
 }
 
@@ -727,16 +860,7 @@ static void scheduler_loop() {
       // Schedule evaluation uses LOCAL time so "2 PM" in the GUI runs at 2 PM on this machine. Stored window is local.
       SYSTEMTIME nowLocal{};
       GetLocalTime(&nowLocal);
-      const std::string minuteKey = utc_minute_key(nowLocal);
-
-      {
-        std::lock_guard<std::mutex> lock(g_schedulerMtx);
-        for (auto it = g_lastScheduleFireMinute.begin(); it != g_lastScheduleFireMinute.end(); ) {
-          if (it->second < minuteKey) it = g_lastScheduleFireMinute.erase(it);
-          else ++it;
-        }
-      }
-
+      const int catchupMinutes = get_scheduler_catchup_minutes();
       std::set<std::wstring> repos;
       {
         std::lock_guard<std::mutex> lock(g_schedulerMtx);
@@ -747,7 +871,9 @@ static void scheduler_loop() {
       for (const auto& repo : repos) {
         if (repo.empty()) continue;
         for (const auto& p : list_scheduled_plans_for_repo(repo)) {
-          if (!is_plan_due_now(p.mode, p.timeSpec, nowLocal)) continue;
+          std::string dueSlotKey;
+          bool exactMinute = false;
+          if (!get_due_schedule_slot(p.mode, p.timeSpec, nowLocal, catchupMinutes, dueSlotKey, exactMinute)) continue;
           const std::string planKey = narrow_utf8(p.repo) + "|" + p.name;
           {
             std::lock_guard<std::mutex> lock(g_schedulerMtx);
@@ -756,10 +882,13 @@ static void scheduler_loop() {
               continue;
             }
             auto it = g_lastScheduleFireMinute.find(planKey);
-            if (it != g_lastScheduleFireMinute.end() && it->second == minuteKey) continue;
-            g_lastScheduleFireMinute[planKey] = minuteKey;
+            if (it != g_lastScheduleFireMinute.end() && it->second == dueSlotKey) continue;
+            g_lastScheduleFireMinute[planKey] = dueSlotKey;
           }
-          append_audit_log("scheduler: starting plan " + p.name + " repo=" + narrow_utf8(p.repo) + " (scheduled time reached)", BsafeStructuredLog::Level::Info);
+          append_audit_log("scheduler: starting plan " + p.name + " repo=" + narrow_utf8(p.repo) +
+                           (exactMinute ? " (scheduled time reached)"
+                                        : " (catch-up run within grace window after scheduled minute)"),
+                           BsafeStructuredLog::Level::Info);
           run_scheduled_plan(p);
           if (g_stopping.load()) break;
         }
@@ -2066,9 +2195,25 @@ static BsafeIpc::Message handle_request(const BsafeIpc::Message& req) {
     st.lastPolicyMode = json_field(resp, "mode");
     st.lastScheduleUtc = json_field(resp, "scheduleUtc");
     write_update_state(st);
-    set_update_status((json_field(resp, "updateAvailable") == "true" || json_field(resp, "updateAvailable") == "1")
-                         ? "update_available"
-                         : "up_to_date");
+    const bool updateAvailable = (json_field(resp, "updateAvailable") == "true" || json_field(resp, "updateAvailable") == "1");
+    const std::string previousStatus = get_update_status();
+    set_update_status(updateAvailable ? "update_available" : "up_to_date");
+    if (updateAvailable && previousStatus != "update_available") {
+      std::string to;
+      Smtp::Config cfg;
+      bool notifyOnBackupSuccess = true, notifyOnBackupFailure = true, notifyOnConfigChange = false, notifyOnUpdates = false;
+      if (load_report_email_runtime_config(to, cfg, notifyOnBackupSuccess, notifyOnBackupFailure,
+                                           notifyOnConfigChange, notifyOnUpdates) && notifyOnUpdates) {
+        std::ostringstream body;
+        body << "A new BSAFE update is available.\n\n";
+        body << "Current version: " << currentVersion << "\n";
+        body << "Available version: " << st.pendingVersion << "\n";
+        if (!st.pendingChannel.empty()) body << "Channel: " << st.pendingChannel << "\n";
+        if (!st.pendingNotes.empty()) body << "Notes: " << st.pendingNotes << "\n";
+        body << "Time (UTC): " << now_iso_utc() << "\n";
+        send_report_email_async(to, cfg, "BSAFE Updates Available", body.str());
+      }
+    }
     BsafeIpc::Message out = make_result(true, "update check complete", resp, 0);
     out.fields["correlationId"] = requestId;
     return out;
@@ -2255,18 +2400,88 @@ static BsafeIpc::Message handle_request(const BsafeIpc::Message& req) {
     resp.fields["smtpUser"] = get_registry_string(HKEY_LOCAL_MACHINE, rootPath, L"ReportSmtpUser", "");
     resp.fields["smtpPassword"] = get_registry_string(HKEY_LOCAL_MACHINE, rootPath, L"ReportSmtpPassword", "");
     resp.fields["from"] = get_registry_string(HKEY_LOCAL_MACHINE, rootPath, L"ReportEmailFrom", "");
+    resp.fields["notifyOnSuccess"] = get_registry_string(HKEY_LOCAL_MACHINE, rootPath, L"ReportNotifyBackupSuccess", "1");
+    resp.fields["notifyOnFailure"] = get_registry_string(HKEY_LOCAL_MACHINE, rootPath, L"ReportNotifyBackupFailure", "1");
+    resp.fields["notifyOnConfigChange"] = get_registry_string(HKEY_LOCAL_MACHINE, rootPath, L"ReportNotifyConfigChanges", "0");
+    resp.fields["notifyOnUpdates"] = get_registry_string(HKEY_LOCAL_MACHINE, rootPath, L"ReportNotifyUpdatesAvailable", "0");
     return resp;
+  }
+  if (req.verb == "scheduler_catchup_get") {
+    BsafeIpc::Message resp = make_result(true, "ok");
+    const int minutes = get_scheduler_catchup_minutes();
+    resp.fields["minutes"] = std::to_string(minutes);
+    resp.fields["min"] = std::to_string(kSchedulerCatchupMinutesMin);
+    resp.fields["max"] = std::to_string(kSchedulerCatchupMinutesMax);
+    resp.fields["default"] = std::to_string(kSchedulerCatchupMinutesDefault);
+    return resp;
+  }
+  if (req.verb == "scheduler_catchup_set") {
+    std::string v = trim_copy(BsafeIpc::get(req, "minutes"));
+    if (v.empty()) return make_result(false, "minutes is required");
+    int minutes = -1;
+    try {
+      minutes = std::stoi(v);
+    } catch (...) {
+      return make_result(false, "minutes must be an integer");
+    }
+    if (minutes < kSchedulerCatchupMinutesMin || minutes > kSchedulerCatchupMinutesMax) {
+      return make_result(false, "minutes must be in range " + std::to_string(kSchedulerCatchupMinutesMin) + "-" +
+                                    std::to_string(kSchedulerCatchupMinutesMax));
+    }
+    const bool ok = set_registry_string(HKEY_LOCAL_MACHINE, L"SOFTWARE\\BSAFE\\Config", L"SchedulerCatchupMinutes",
+                                        std::to_string(minutes));
+    return make_result(ok, ok ? "scheduler catch-up minutes saved" : "failed to write registry");
   }
   if (req.verb == "report_email_set") {
     const wchar_t* rootPath = L"SOFTWARE\\BSAFE\\Config";
     bool ok = true;
-    std::string v = BsafeIpc::get(req, "to"); ok = ok && set_registry_string(HKEY_LOCAL_MACHINE, rootPath, L"ReportEmailTo", v);
-    v = BsafeIpc::get(req, "smtpHost"); ok = ok && set_registry_string(HKEY_LOCAL_MACHINE, rootPath, L"ReportSmtpHost", v);
-    v = BsafeIpc::get(req, "smtpPort"); if (v.empty()) v = "587"; ok = ok && set_registry_string(HKEY_LOCAL_MACHINE, rootPath, L"ReportSmtpPort", v);
-    v = BsafeIpc::get(req, "useTls"); if (v.empty()) v = "1"; ok = ok && set_registry_string(HKEY_LOCAL_MACHINE, rootPath, L"ReportSmtpUseTls", v);
-    v = BsafeIpc::get(req, "smtpUser"); ok = ok && set_registry_string(HKEY_LOCAL_MACHINE, rootPath, L"ReportSmtpUser", v);
-    v = BsafeIpc::get(req, "smtpPassword"); ok = ok && set_registry_string(HKEY_LOCAL_MACHINE, rootPath, L"ReportSmtpPassword", v);
-    v = BsafeIpc::get(req, "from"); ok = ok && set_registry_string(HKEY_LOCAL_MACHINE, rootPath, L"ReportEmailFrom", v);
+    std::vector<std::string> changedFields;
+    auto write_if_present = [&](const char* field, const wchar_t* regName, const char* fallbackIfEmpty) {
+      auto it = req.fields.find(field);
+      if (it == req.fields.end()) return true;
+      std::string v = it->second;
+      if (v.empty() && fallbackIfEmpty != nullptr) v = fallbackIfEmpty;
+      const bool wrote = set_registry_string(HKEY_LOCAL_MACHINE, rootPath, regName, v);
+      if (wrote) changedFields.push_back(field);
+      return wrote;
+    };
+    auto write_bool01_if_present = [&](const char* field, const wchar_t* regName, const char* defaultValue) {
+      auto it = req.fields.find(field);
+      if (it == req.fields.end()) return true;
+      std::string v = trim_copy(it->second);
+      if (v.empty()) v = defaultValue;
+      const bool enabled = (v == "1" || v == "true" || v == "yes" || v == "on");
+      const bool wrote = set_registry_string(HKEY_LOCAL_MACHINE, rootPath, regName, enabled ? "1" : "0");
+      if (wrote) changedFields.push_back(field);
+      return wrote;
+    };
+    ok = ok && write_if_present("to", L"ReportEmailTo", nullptr);
+    ok = ok && write_if_present("smtpHost", L"ReportSmtpHost", nullptr);
+    ok = ok && write_if_present("smtpPort", L"ReportSmtpPort", "587");
+    ok = ok && write_bool01_if_present("useTls", L"ReportSmtpUseTls", "1");
+    ok = ok && write_if_present("smtpUser", L"ReportSmtpUser", nullptr);
+    ok = ok && write_if_present("smtpPassword", L"ReportSmtpPassword", nullptr);
+    ok = ok && write_if_present("from", L"ReportEmailFrom", nullptr);
+    ok = ok && write_bool01_if_present("notifyOnSuccess", L"ReportNotifyBackupSuccess", "1");
+    ok = ok && write_bool01_if_present("notifyOnFailure", L"ReportNotifyBackupFailure", "1");
+    ok = ok && write_bool01_if_present("notifyOnConfigChange", L"ReportNotifyConfigChanges", "0");
+    ok = ok && write_bool01_if_present("notifyOnUpdates", L"ReportNotifyUpdatesAvailable", "0");
+    if (ok && !changedFields.empty()) {
+      std::string to;
+      Smtp::Config cfg;
+      bool notifyOnBackupSuccess = true, notifyOnBackupFailure = true, notifyOnConfigChange = false, notifyOnUpdates = false;
+      if (load_report_email_runtime_config(to, cfg, notifyOnBackupSuccess, notifyOnBackupFailure,
+                                           notifyOnConfigChange, notifyOnUpdates) && notifyOnConfigChange) {
+        std::ostringstream body;
+        body << "BSAFE configuration settings were updated.\n\nChanged fields:\n";
+        for (const auto& f : changedFields) {
+          if (f == "smtpPassword") continue;
+          body << "- " << f << "\n";
+        }
+        body << "\nTime (UTC): " << now_iso_utc() << "\n";
+        send_report_email_async(to, cfg, "BSAFE Configuration Changes Made", body.str());
+      }
+    }
     return make_result(ok, ok ? "report email settings saved" : "failed to write registry");
   }
   if (req.verb == "report_email_clear") {
@@ -2276,6 +2491,8 @@ static BsafeIpc::Message handle_request(const BsafeIpc::Message& req) {
       RegDeleteValueW(h, L"ReportEmailTo"); RegDeleteValueW(h, L"ReportEmailFrom");
       RegDeleteValueW(h, L"ReportSmtpHost"); RegDeleteValueW(h, L"ReportSmtpPort");
       RegDeleteValueW(h, L"ReportSmtpUseTls"); RegDeleteValueW(h, L"ReportSmtpUser"); RegDeleteValueW(h, L"ReportSmtpPassword");
+      RegDeleteValueW(h, L"ReportNotifyBackupSuccess"); RegDeleteValueW(h, L"ReportNotifyBackupFailure");
+      RegDeleteValueW(h, L"ReportNotifyConfigChanges"); RegDeleteValueW(h, L"ReportNotifyUpdatesAvailable");
       RegCloseKey(h);
     }
     return make_result(true, "report email settings cleared");
@@ -2407,7 +2624,9 @@ static BsafeIpc::Message handle_request(const BsafeIpc::Message& req) {
   if (req.verb == "delete_destination") {
     std::wstring name = widen_utf8(BsafeIpc::get(req, "name"));
     if (name.empty()) return make_result(false, "name is required");
+    std::wstring oldRepo = find_destination_repo_by_name(name);
     bool ok = BsafeCore::DeleteDestination(name);
+    if (ok && !oldRepo.empty()) forget_schedule_repo(oldRepo);
     return make_result(ok, ok ? "destination deleted" : "failed to delete destination");
   }
   if (req.verb == "set_destination_credentials") {
@@ -2561,6 +2780,12 @@ static BsafeIpc::Message handle_request(const BsafeIpc::Message& req) {
   if (req.verb == "plan_delete") {
     const std::wstring repo = widen_utf8(BsafeIpc::get(req, "repo"));
     auto r = BsafeCore::RunBsafe({L"plan-delete", L"--repo", repo, L"--name", widen_utf8(BsafeIpc::get(req, "name"))});
+    if (r.exitCode == 0 && !repo.empty()) {
+      auto pl = BsafeCore::PlanList(repo);
+      if (pl.exitCode == 0 && trim_copy(pl.output).empty()) {
+        forget_schedule_repo(repo);
+      }
+    }
     return make_result(r.exitCode == 0, r.exitCode == 0 ? "plan deleted" : "plan delete failed",
                        r.output + (r.error.empty() ? "" : ("\n" + r.error)), r.exitCode);
   }

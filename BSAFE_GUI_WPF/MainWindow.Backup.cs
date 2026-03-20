@@ -5,6 +5,7 @@ using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using System.Threading;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Data;
@@ -70,6 +71,8 @@ public partial class MainWindow
     private readonly CheckBox _scheduleDayFri = new() { Content = new TextBlock { Text = "Fri", Foreground = new SolidColorBrush(System.Windows.Media.Color.FromArgb(255, 200, 210, 230)) } };
     private readonly CheckBox _scheduleDaySat = new() { Content = new TextBlock { Text = "Sat", Foreground = new SolidColorBrush(System.Windows.Media.Color.FromArgb(255, 200, 210, 230)) } };
     private readonly CheckBox _scheduleDaySun = new() { Content = new TextBlock { Text = "Sun", Foreground = new SolidColorBrush(System.Windows.Media.Color.FromArgb(255, 200, 210, 230)) } };
+    private readonly CheckBox _scheduleDayEvery = new() { Content = new TextBlock { Text = "Every day", Foreground = new SolidColorBrush(System.Windows.Media.Color.FromArgb(255, 200, 210, 230)) } };
+    private bool _suppressEveryDaySync = false;
     private readonly ComboBox _scheduleIntervalBox = new();
     private readonly ComboBox _scheduleStartHourBox = new() { MinWidth = 50 };
     private readonly TextBox _scheduleStartMinBox = new() { Text = "00", MaxWidth = 36 };
@@ -92,6 +95,7 @@ public partial class MainWindow
     private UIElement? _planFormView;
 
     private readonly Dictionary<string, Dictionary<string, string>> _repoStatusByPath = new(StringComparer.OrdinalIgnoreCase);
+    private readonly SemaphoreSlim _planListLoadGate = new(1, 1);
 
     private StackPanel BuildBackupSection()
     {
@@ -415,6 +419,41 @@ public partial class MainWindow
         var daysRow2 = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 4, 0, 0) };
         foreach (var chk in new[] { _scheduleDayFri, _scheduleDaySat, _scheduleDaySun })
             daysRow2.Children.Add(StyledInput(chk));
+        daysRow2.Children.Add(StyledInput(_scheduleDayEvery));
+
+        // "Every day" toggles all seven day boxes
+        _scheduleDayEvery.Checked += (_, _) =>
+        {
+            _suppressEveryDaySync = true;
+            foreach (var d in new[] { _scheduleDayMon, _scheduleDayTue, _scheduleDayWed, _scheduleDayThu, _scheduleDayFri, _scheduleDaySat, _scheduleDaySun })
+                d.IsChecked = true;
+            _suppressEveryDaySync = false;
+        };
+        _scheduleDayEvery.Unchecked += (_, _) =>
+        {
+            _suppressEveryDaySync = true;
+            foreach (var d in new[] { _scheduleDayMon, _scheduleDayTue, _scheduleDayWed, _scheduleDayThu, _scheduleDayFri, _scheduleDaySat, _scheduleDaySun })
+                d.IsChecked = false;
+            _suppressEveryDaySync = false;
+        };
+
+        // When any individual day is toggled, keep "Every day" in sync
+        void SyncEveryDay(object? s, RoutedEventArgs e)
+        {
+            if (_suppressEveryDaySync) return;
+            _suppressEveryDaySync = true;
+            _scheduleDayEvery.IsChecked = _scheduleDayMon.IsChecked == true && _scheduleDayTue.IsChecked == true &&
+                                          _scheduleDayWed.IsChecked == true && _scheduleDayThu.IsChecked == true &&
+                                          _scheduleDayFri.IsChecked == true && _scheduleDaySat.IsChecked == true &&
+                                          _scheduleDaySun.IsChecked == true;
+            _suppressEveryDaySync = false;
+        }
+        foreach (var d in new[] { _scheduleDayMon, _scheduleDayTue, _scheduleDayWed, _scheduleDayThu, _scheduleDayFri, _scheduleDaySat, _scheduleDaySun })
+        {
+            d.Checked += SyncEveryDay;
+            d.Unchecked += SyncEveryDay;
+        }
+
         var inner = new StackPanel();
         inner.Children.Add(daysRow1);
         inner.Children.Add(daysRow2);
@@ -746,6 +785,7 @@ public partial class MainWindow
 
     private async Task ListPlansAsync()
     {
+        await _planListLoadGate.WaitAsync();
         if (_destinationsList.Count == 0)
         {
             await LoadDestinationsAsync();
@@ -784,8 +824,35 @@ public partial class MainWindow
                     var plans = !string.IsNullOrWhiteSpace(data)
                         ? ParsePlansJson(data)
                         : ParsePlanListOutput(output);
+                    if (plans.Count == 0 && !string.IsNullOrWhiteSpace(data))
+                        plans = ParsePlanListOutput(data);
                     if (plans.Count == 0 && !string.IsNullOrWhiteSpace(output))
                         plans = ParsePlanListOutput(output);
+                    if (plans.Count == 0)
+                    {
+                        // Final fallback: ask service to run CLI telemetry output and parse that.
+                        try
+                        {
+                            var cliReq = new IpcMessage { Verb = "run_cli" };
+                            cliReq.Fields["args"] = $"plan-list --repo \"{EscapeCliArg(path)}\" --telemetry";
+                            var cliResp = await LocalIpcClient.RequestAsync(cliReq);
+                            var cliOk = string.Equals(GetField(cliResp, "ok"), "1", StringComparison.Ordinal);
+                            if (cliOk)
+                            {
+                                var cliOut = GetField(cliResp, "output") ?? "";
+                                plans = ParsePlanListOutput(cliOut);
+                            }
+                            else
+                            {
+                                var cliMsg = GetField(cliResp, "message") ?? "run_cli plan-list failed";
+                                AppendOutput($"[{DateTime.Now:T}] [plan_list] {path}: telemetry fallback failed: {cliMsg}");
+                            }
+                        }
+                        catch (Exception ex)
+                        {
+                            AppendOutput($"[{DateTime.Now:T}] [plan_list] {path}: telemetry fallback exception: {ex.Message}");
+                        }
+                    }
                     if (plans.Count == 0 && !string.IsNullOrWhiteSpace(data))
                         AppendOutput($"[{DateTime.Now:T}] [plan_list] {path}: response had data but no plans parsed.");
                     foreach (var p in plans)
@@ -801,16 +868,15 @@ public partial class MainWindow
                 }
             }
             _statusText.Text = "Fetching repo status...";
-            if (allPlans.Count > 0)
+            _planListData.Clear();
+            _planListData.AddRange(allPlans);
+            if (_planListData.Count == 0)
             {
-                _planListData.Clear();
-                _planListData.AddRange(allPlans);
-            }
-            else
-            {
-                AppendOutput($"[{DateTime.Now:T}] [plan_list] No plans could be loaded (UNC needs credentials). Showing last known list if any.");
-                _statusText.Text = "No plans yet. Add a destination first.";
-                ShowFeedbackOnDispatcher("Get started: Click Destinations to add a backup destination, then Add Plan to create your first backup. For UNC paths, enter username and password and click Save.", false, 8, infoStyle: true);
+                _selectedPlanIndex = -1;
+                _editingPlanIndex = -1;
+                AppendOutput($"[{DateTime.Now:T}] [plan_list] No plans loaded from current destinations.");
+                _statusText.Text = "No plans found for current destinations.";
+                ShowFeedbackOnDispatcher("No plans were found for the current destinations. If this is a UNC path, confirm credentials and access.", false, 8, infoStyle: true);
             }
             _repoStatusByPath.Clear();
             var repos = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -825,7 +891,7 @@ public partial class MainWindow
                 if (status != null && status.Count > 0)
                     _repoStatusByPath[repo] = status;
             }
-            if (allPlans.Count > 0)
+            if (_planListData.Count > 0)
                 _statusText.Text = "Done: plan_list";
             RenderPlanList();
         }
@@ -841,6 +907,7 @@ public partial class MainWindow
         {
             _busyRing.IsIndeterminate = false;
             _operationRunning = false;
+            _planListLoadGate.Release();
         }
     }
 
@@ -968,6 +1035,11 @@ public partial class MainWindow
         var p = _planListData[planIndex];
         var repo = p.GetValueOrDefault("repo", "");
         var name = p.GetValueOrDefault("name", "default");
+        await DeletePlanByIdentityAsync(repo, name);
+    }
+
+    private async Task DeletePlanByIdentityAsync(string repo, string name)
+    {
         if (string.IsNullOrWhiteSpace(repo))
         {
             AppendOutput($"[{DateTime.Now:T}] [plan] Delete failed: no destination (repo) for this plan.");
@@ -987,15 +1059,31 @@ public partial class MainWindow
             AppendOutput($"[{DateTime.Now:T}] [plan_delete] {(ok ? "OK" : "ERROR")} {message}");
             if (ok)
             {
-                _planListData.RemoveAt(planIndex);
-                if (_selectedPlanIndex == planIndex)
-                    _selectedPlanIndex = _planListData.Count == 0 ? -1 : Math.Min(planIndex, _planListData.Count - 1);
-                else if (_selectedPlanIndex > planIndex)
-                    _selectedPlanIndex--;
-                if (_editingPlanIndex == planIndex)
-                    _editingPlanIndex = -1;
-                else if (_editingPlanIndex > planIndex)
-                    _editingPlanIndex--;
+                var removedIndex = -1;
+                for (var i = 0; i < _planListData.Count; i++)
+                {
+                    var row = _planListData[i];
+                    var rowRepo = row.GetValueOrDefault("repo", "");
+                    var rowName = row.GetValueOrDefault("name", "default");
+                    if (string.Equals(rowRepo, repo, StringComparison.OrdinalIgnoreCase) &&
+                        string.Equals(rowName, name, StringComparison.OrdinalIgnoreCase))
+                    {
+                        removedIndex = i;
+                        break;
+                    }
+                }
+                if (removedIndex >= 0)
+                {
+                    _planListData.RemoveAt(removedIndex);
+                    if (_selectedPlanIndex == removedIndex)
+                        _selectedPlanIndex = _planListData.Count == 0 ? -1 : Math.Min(removedIndex, _planListData.Count - 1);
+                    else if (_selectedPlanIndex > removedIndex)
+                        _selectedPlanIndex--;
+                    if (_editingPlanIndex == removedIndex)
+                        _editingPlanIndex = -1;
+                    else if (_editingPlanIndex > removedIndex)
+                        _editingPlanIndex--;
+                }
                 RenderPlanList();
                 _statusText.Text = "Plan deleted.";
                 ShowFeedbackOnDispatcher("Plan deleted.", false);
@@ -1140,13 +1228,13 @@ public partial class MainWindow
             var scheduleStr = p.GetValueOrDefault("time", "");
             if (string.IsNullOrWhiteSpace(scheduleStr)) scheduleStr = p.GetValueOrDefault("scheduleTimeUtc", "");
             var schedule = FormatScheduleDisplay(scheduleStr);
-            var row = CreatePlanListRow(new[] { name, type, status, snapshots, retention, schedule }, false, i);
+            var row = CreatePlanListRow(new[] { name, type, status, snapshots, retention, schedule }, false, i, repo, name);
             _planListHost.Children.Add(row);
         }
 
     }
 
-    private UIElement CreatePlanListRow(string[] cells, bool header, int planIndex = -1)
+    private UIElement CreatePlanListRow(string[] cells, bool header, int planIndex = -1, string? planRepo = null, string? planName = null)
     {
         var grid = new Grid();
         for (var i = 0; i < PlanListColumnWidths.Length; i++)
@@ -1208,8 +1296,9 @@ public partial class MainWindow
             var editBtn = CreateIconButton("\uE70F", "Edit plan");
             editBtn.Click += (_, _) => { _editingPlanIndex = planIndex; _selectedPlanIndex = planIndex; PopulateFormFromPlanIndex(planIndex); ShowPlanFormView(); };
             var delBtn = CreateIconButton("\uE74D", "Delete plan");
-            var idx = planIndex;
-            delBtn.Click += (_, _) => { _ = DeletePlanAtIndexAsync(idx); };
+            var repo = planRepo ?? "";
+            var name = planName ?? "";
+            delBtn.Click += (_, _) => { _ = DeletePlanByIdentityAsync(repo, name); };
             btnPanel.Children.Add(runBtn);
             btnPanel.Children.Add(editBtn);
             btnPanel.Children.Add(delBtn);
@@ -1368,6 +1457,7 @@ public partial class MainWindow
 
     private void ParseScheduleIntoForm(string schedule)
     {
+        _suppressEveryDaySync = true;
         _scheduleDayMon.IsChecked = false;
         _scheduleDayTue.IsChecked = false;
         _scheduleDayWed.IsChecked = false;
@@ -1375,6 +1465,7 @@ public partial class MainWindow
         _scheduleDayFri.IsChecked = false;
         _scheduleDaySat.IsChecked = false;
         _scheduleDaySun.IsChecked = false;
+        _scheduleDayEvery.IsChecked = false;
         _scheduleIntervalBox.SelectedIndex = 1;
         SetScheduleTime("06:00", _scheduleStartHourBox, _scheduleStartMinBox);
         SetScheduleTime("18:00", _scheduleEndHourBox, _scheduleEndMinBox);
@@ -1395,7 +1486,12 @@ public partial class MainWindow
                 else if (day == "sat") _scheduleDaySat.IsChecked = true;
                 else if (day == "sun") _scheduleDaySun.IsChecked = true;
             }
+            _scheduleDayEvery.IsChecked = _scheduleDayMon.IsChecked == true && _scheduleDayTue.IsChecked == true &&
+                                          _scheduleDayWed.IsChecked == true && _scheduleDayThu.IsChecked == true &&
+                                          _scheduleDayFri.IsChecked == true && _scheduleDaySat.IsChecked == true &&
+                                          _scheduleDaySun.IsChecked == true;
         }
+        _suppressEveryDaySync = false;
         if (at.Length >= 2)
         {
             var interval = at[1].Trim().ToLowerInvariant();

@@ -129,7 +129,10 @@ static bool reg_write_sz(HKEY h, const wchar_t* name, const std::string& val) {
   return RegSetValueExW(h, name, 0, REG_SZ, (const BYTE*)w.c_str(), (DWORD)((w.size() + 1) * sizeof(wchar_t))) == ERROR_SUCCESS;
 }
 
-static bool read_report_email_config(std::string& to, std::string& from, std::string& smtpHost, std::string& smtpPort, bool& useTls, std::string& smtpUser, std::string& smtpPassword) {
+static bool read_report_email_config(std::string& to, std::string& from, std::string& smtpHost, std::string& smtpPort, bool& useTls,
+                                     std::string& smtpUser, std::string& smtpPassword,
+                                     bool& notifyOnSuccess, bool& notifyOnFailure,
+                                     bool& notifyOnConfigChange, bool& notifyOnUpdates) {
   HKEY h = nullptr;
   if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, L"SOFTWARE\\BSAFE\\Config", 0, KEY_READ, &h) != ERROR_SUCCESS) return false;
   bool ok = reg_read_sz(h, L"ReportEmailTo", to);
@@ -140,15 +143,30 @@ static bool read_report_email_config(std::string& to, std::string& from, std::st
   std::string ut; reg_read_sz(h, L"ReportSmtpUseTls", ut); useTls = (ut != "0" && ut != "false");
   reg_read_sz(h, L"ReportSmtpUser", smtpUser);
   reg_read_sz(h, L"ReportSmtpPassword", smtpPassword);
+  std::string ns, nf, nc, nu;
+  notifyOnSuccess = true;
+  notifyOnFailure = true;
+  notifyOnConfigChange = false;
+  notifyOnUpdates = false;
+  if (reg_read_sz(h, L"ReportNotifyBackupSuccess", ns)) notifyOnSuccess = (ns != "0" && ns != "false");
+  if (reg_read_sz(h, L"ReportNotifyBackupFailure", nf)) notifyOnFailure = (nf != "0" && nf != "false");
+  if (reg_read_sz(h, L"ReportNotifyConfigChanges", nc)) notifyOnConfigChange = (nc != "0" && nc != "false");
+  if (reg_read_sz(h, L"ReportNotifyUpdatesAvailable", nu)) notifyOnUpdates = (nu != "0" && nu != "false");
   RegCloseKey(h);
   return ok;
 }
-static bool write_report_email_config(const std::string& to, const std::string& from, const std::string& smtpHost, const std::string& smtpPort, bool useTls, const std::string& smtpUser, const std::string& smtpPassword) {
+static bool write_report_email_config(const std::string& to, const std::string& from, const std::string& smtpHost, const std::string& smtpPort, bool useTls,
+                                      const std::string& smtpUser, const std::string& smtpPassword,
+                                      bool notifyOnSuccess, bool notifyOnFailure, bool notifyOnConfigChange, bool notifyOnUpdates) {
   HKEY h = nullptr;
   if (RegCreateKeyExW(HKEY_LOCAL_MACHINE, L"SOFTWARE\\BSAFE\\Config", 0, nullptr, REG_OPTION_NON_VOLATILE, KEY_WRITE, nullptr, &h, nullptr) != ERROR_SUCCESS) return false;
   bool ok = reg_write_sz(h, L"ReportEmailTo", to) && reg_write_sz(h, L"ReportEmailFrom", from.empty() ? "bsafe@localhost" : from)
     && reg_write_sz(h, L"ReportSmtpHost", smtpHost) && reg_write_sz(h, L"ReportSmtpPort", smtpPort.empty() ? "587" : smtpPort)
-    && reg_write_sz(h, L"ReportSmtpUseTls", useTls ? "1" : "0") && reg_write_sz(h, L"ReportSmtpUser", smtpUser) && reg_write_sz(h, L"ReportSmtpPassword", smtpPassword);
+    && reg_write_sz(h, L"ReportSmtpUseTls", useTls ? "1" : "0") && reg_write_sz(h, L"ReportSmtpUser", smtpUser) && reg_write_sz(h, L"ReportSmtpPassword", smtpPassword)
+    && reg_write_sz(h, L"ReportNotifyBackupSuccess", notifyOnSuccess ? "1" : "0")
+    && reg_write_sz(h, L"ReportNotifyBackupFailure", notifyOnFailure ? "1" : "0")
+    && reg_write_sz(h, L"ReportNotifyConfigChanges", notifyOnConfigChange ? "1" : "0")
+    && reg_write_sz(h, L"ReportNotifyUpdatesAvailable", notifyOnUpdates ? "1" : "0");
   RegCloseKey(h);
   return ok;
 }
@@ -158,15 +176,104 @@ static bool clear_report_email_config() {
   RegDeleteValueW(h, L"ReportEmailTo"); RegDeleteValueW(h, L"ReportEmailFrom");
   RegDeleteValueW(h, L"ReportSmtpHost"); RegDeleteValueW(h, L"ReportSmtpPort"); RegDeleteValueW(h, L"ReportSmtpUseTls");
   RegDeleteValueW(h, L"ReportSmtpUser"); RegDeleteValueW(h, L"ReportSmtpPassword");
+  RegDeleteValueW(h, L"ReportNotifyBackupSuccess"); RegDeleteValueW(h, L"ReportNotifyBackupFailure");
+  RegDeleteValueW(h, L"ReportNotifyConfigChanges"); RegDeleteValueW(h, L"ReportNotifyUpdatesAvailable");
   RegCloseKey(h);
   return true;
+}
+
+static constexpr int kSchedulerCatchupDefault = 5;
+static constexpr int kSchedulerCatchupMin = 0;
+static constexpr int kSchedulerCatchupMax = 30;
+
+static int clamp_scheduler_catchup_minutes(int v) {
+  if (v < kSchedulerCatchupMin) return kSchedulerCatchupMin;
+  if (v > kSchedulerCatchupMax) return kSchedulerCatchupMax;
+  return v;
+}
+
+static int read_scheduler_catchup_minutes() {
+  HKEY h = nullptr;
+  if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, L"SOFTWARE\\BSAFE\\Config", 0, KEY_READ, &h) != ERROR_SUCCESS)
+    return kSchedulerCatchupDefault;
+  int out = kSchedulerCatchupDefault;
+  std::string s;
+  if (reg_read_sz(h, L"SchedulerCatchupMinutes", s)) {
+    try {
+      out = std::stoi(s);
+    } catch (...) {
+      out = kSchedulerCatchupDefault;
+    }
+  } else {
+    DWORD dw = 0, type = 0, cb = sizeof(dw);
+    if (RegQueryValueExW(h, L"SchedulerCatchupMinutes", nullptr, &type, (BYTE*)&dw, &cb) == ERROR_SUCCESS && type == REG_DWORD)
+      out = (int)dw;
+  }
+  RegCloseKey(h);
+  return clamp_scheduler_catchup_minutes(out);
+}
+
+static bool write_scheduler_catchup_minutes(int minutes) {
+  HKEY h = nullptr;
+  if (RegCreateKeyExW(HKEY_LOCAL_MACHINE, L"SOFTWARE\\BSAFE\\Config", 0, nullptr, REG_OPTION_NON_VOLATILE, KEY_WRITE, nullptr, &h, nullptr) != ERROR_SUCCESS)
+    return false;
+  bool ok = reg_write_sz(h, L"SchedulerCatchupMinutes", std::to_string(minutes));
+  RegCloseKey(h);
+  return ok;
+}
+
+int cmd_scheduler_catchup_get(const Args& args) {
+  try {
+    const int minutes = read_scheduler_catchup_minutes();
+    if (args.telemetryOutput) {
+      Machine::key(true, "SCHEDULER_CATCHUP_MINUTES", (uint64_t)minutes);
+      Machine::key(true, "SCHEDULER_CATCHUP_MIN", (uint64_t)kSchedulerCatchupMin);
+      Machine::key(true, "SCHEDULER_CATCHUP_MAX", (uint64_t)kSchedulerCatchupMax);
+      Machine::result_ok(true);
+    } else {
+      std::cout << "Scheduler catch-up minutes: " << minutes
+                << " (range " << kSchedulerCatchupMin << "-" << kSchedulerCatchupMax << ")\n";
+    }
+    return 0;
+  } catch (const std::exception& ex) {
+    Log::Error("scheduler-catchup-get", ex.what());
+    if (args.telemetryOutput) Machine::result_fail(true, ex.what()); else std::cerr << "ERROR: " << ex.what() << "\n";
+    return 2;
+  }
+}
+
+int cmd_scheduler_catchup_set(const Args& args) {
+  try {
+    if (!args.schedulerCatchupMinutesSet)
+      throw std::runtime_error("--scheduler-catchup-minutes is required.");
+    const int minutes = (int)args.schedulerCatchupMinutes;
+    if (minutes < kSchedulerCatchupMin || minutes > kSchedulerCatchupMax) {
+      throw std::runtime_error("--scheduler-catchup-minutes must be in range " +
+                               std::to_string(kSchedulerCatchupMin) + "-" + std::to_string(kSchedulerCatchupMax));
+    }
+    if (!write_scheduler_catchup_minutes(minutes))
+      throw std::runtime_error("Failed to write SchedulerCatchupMinutes to registry.");
+    if (args.telemetryOutput) {
+      Machine::key(true, "SCHEDULER_CATCHUP_MINUTES", (uint64_t)minutes);
+      Machine::result_ok(true);
+    } else {
+      std::cout << "Scheduler catch-up minutes set to " << minutes << ".\n";
+    }
+    return 0;
+  } catch (const std::exception& ex) {
+    Log::Error("scheduler-catchup-set", ex.what());
+    if (args.telemetryOutput) Machine::result_fail(true, ex.what()); else std::cerr << "ERROR: " << ex.what() << "\n";
+    return 2;
+  }
 }
 
 int cmd_report_email_get(const Args& args) {
   try {
     std::string to, from, smtpHost, smtpPort, smtpUser, smtpPassword;
     bool useTls = true;
-    if (!read_report_email_config(to, from, smtpHost, smtpPort, useTls, smtpUser, smtpPassword)) {
+    bool notifyOnSuccess = true, notifyOnFailure = true, notifyOnConfigChange = false, notifyOnUpdates = false;
+    if (!read_report_email_config(to, from, smtpHost, smtpPort, useTls, smtpUser, smtpPassword,
+                                  notifyOnSuccess, notifyOnFailure, notifyOnConfigChange, notifyOnUpdates)) {
       if (args.telemetryOutput) { Machine::key(true, "TO", ""); Machine::key(true, "SMTP_HOST", ""); Machine::result_ok(true); }
       else std::cout << "No report email config.\n";
       return 0;
@@ -174,9 +281,18 @@ int cmd_report_email_get(const Args& args) {
     if (args.telemetryOutput) {
       Machine::key(true, "TO", to); Machine::key(true, "FROM", from); Machine::key(true, "SMTP_HOST", smtpHost);
       Machine::key(true, "SMTP_PORT", smtpPort); Machine::key(true, "USE_TLS", useTls ? "1" : "0");
-      Machine::key(true, "SMTP_USER", smtpUser); Machine::result_ok(true);
+      Machine::key(true, "SMTP_USER", smtpUser);
+      Machine::key(true, "NOTIFY_ON_SUCCESS", notifyOnSuccess ? "1" : "0");
+      Machine::key(true, "NOTIFY_ON_FAILURE", notifyOnFailure ? "1" : "0");
+      Machine::key(true, "NOTIFY_ON_CONFIG_CHANGE", notifyOnConfigChange ? "1" : "0");
+      Machine::key(true, "NOTIFY_ON_UPDATES", notifyOnUpdates ? "1" : "0");
+      Machine::result_ok(true);
     } else {
-      std::cout << "Report email: To=" << to << " From=" << from << " SMTP=" << smtpHost << ":" << smtpPort << (useTls ? " TLS" : "") << "\n";
+      std::cout << "Report email: To=" << to << " From=" << from << " SMTP=" << smtpHost << ":" << smtpPort << (useTls ? " TLS" : "")
+                << " Notify(success=" << (notifyOnSuccess ? "1" : "0")
+                << ",failure=" << (notifyOnFailure ? "1" : "0")
+                << ",config=" << (notifyOnConfigChange ? "1" : "0")
+                << ",updates=" << (notifyOnUpdates ? "1" : "0") << ")\n";
     }
     return 0;
   } catch (const std::exception& ex) {
@@ -192,7 +308,13 @@ int cmd_report_email_set(const Args& args) {
     std::string host = args.reportSmtpHost;
     std::string port = args.reportSmtpPort.empty() ? "587" : args.reportSmtpPort;
     if (to.empty() || host.empty()) throw std::runtime_error("--report-email-to and --report-smtp-host are required.");
-    if (!write_report_email_config(to, from, host, port, args.reportSmtpUseTls, args.reportSmtpUser, args.reportSmtpPassword))
+    // CLI keeps existing default policy: send on backup success/failure, no notify-only events by default.
+    const bool notifyOnSuccess = true;
+    const bool notifyOnFailure = true;
+    const bool notifyOnConfigChange = false;
+    const bool notifyOnUpdates = false;
+    if (!write_report_email_config(to, from, host, port, args.reportSmtpUseTls, args.reportSmtpUser, args.reportSmtpPassword,
+                                   notifyOnSuccess, notifyOnFailure, notifyOnConfigChange, notifyOnUpdates))
       throw std::runtime_error("Failed to write report email config to registry.");
     if (args.telemetryOutput) Machine::result_ok(true);
     else std::cout << "Report email config saved.\n";
@@ -220,7 +342,9 @@ int cmd_report_email_test(const Args& args) {
   try {
     std::string to, from, smtpHost, smtpPort, smtpUser, smtpPassword;
     bool useTls = true;
-    if (!read_report_email_config(to, from, smtpHost, smtpPort, useTls, smtpUser, smtpPassword)) {
+    bool notifyOnSuccess = true, notifyOnFailure = true, notifyOnConfigChange = false, notifyOnUpdates = false;
+    if (!read_report_email_config(to, from, smtpHost, smtpPort, useTls, smtpUser, smtpPassword,
+                                  notifyOnSuccess, notifyOnFailure, notifyOnConfigChange, notifyOnUpdates)) {
       const char* msg = "No report email config. Set To and SMTP host first.";
       if (args.telemetryOutput) { Machine::result_fail(true, msg); } else std::cerr << "ERROR: " << msg << "\n";
       return 2;
