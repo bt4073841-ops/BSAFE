@@ -1512,6 +1512,11 @@ static uint64_t parse_u64_or_zero(const std::string& s) {
   try { return (uint64_t)std::stoull(s); } catch (...) { return 0; }
 }
 
+static bool is_backup_data_phase(const std::string& phase) {
+  return (phase.find("backup_data") != std::string::npos ||
+          phase == "seal" || phase == "commit" || phase == "restore");
+}
+
 static void parse_telemetry_line(MachineTelemetryState& mt, const std::vector<std::string>& parts) {
   if (parts.empty()) return;
   const std::string& tag = parts[0];
@@ -1556,7 +1561,7 @@ static void update_activity_from_telemetry(const MachineTelemetryState& mt) {
   g_activity.diskVolLabel = mt.diskVolLabel;
   if (mt.phase == "paused") g_activity.status = "paused";
   else if (mt.phase == "resumed") g_activity.status = "running";
-  bool isDataPhase = (mt.phase.find("backup_data") != std::string::npos || mt.phase == "seal" || mt.phase == "commit" || mt.phase == "restore");
+  bool isDataPhase = is_backup_data_phase(mt.phase);
   if (isDataPhase && mt.totalBytes > 0) {
     if (mt.diskVolCount > 1) {
       int completedVols = mt.diskVolIndex > 0 ? mt.diskVolIndex - 1 : 0;
@@ -1572,6 +1577,7 @@ static void update_activity_from_telemetry(const MachineTelemetryState& mt) {
 }
 
 static void run_scheduled_plan_worker(ScheduledPlan p) {
+  static constexpr DWORD kSnapshotPhaseStallMs = 8u * 60u * 1000u;
   const std::string planKey = schedule_plan_key(p);
   const std::string planName = p.name;
   const std::string volume;
@@ -1600,34 +1606,74 @@ static void run_scheduled_plan_worker(ScheduledPlan p) {
   }
   post_activity_event("backup", "running", "starting", planName, volume, 0, 0);
   MachineTelemetryState mt;
-  DWORD lastEmitTick = GetTickCount();
   std::vector<std::wstring> args{
       L"backup", L"--repo", p.repo, L"--plan", widen_utf8(p.name), L"--telemetry"};
+  args.push_back(L"--vss-provider");
+  args.push_back(L"microsoft");
+  args.push_back(L"--vss-timeout-sec");
+  args.push_back(L"180");
   if (!pauseToken.empty()) {
     args.push_back(L"--pause-token");
     args.push_back(widen_utf8(pauseToken));
   }
-  auto r = BsafeCore::RunBsafeStream(
-      args,
-      [&](const std::string& line) {
-        if (line.empty()) return;
-        auto parts = split_tabs(line);
-        parse_telemetry_line(mt, parts);
-        {
-          std::lock_guard<std::mutex> lock(g_activityMtx);
-          update_activity_from_telemetry(mt);
-        }
-        DWORD nowTick = GetTickCount();
-        if (nowTick - lastEmitTick < 1500) return;
-        lastEmitTick = nowTick;
-        int pct = g_activity.progressPct;
-        std::string phaseText = mt.phase.empty() ? "running" : mt.phase;
-        std::string evStatus = (mt.phase == "paused") ? "paused" : "running";
-        post_activity_event("backup", evStatus, phaseText, planName, volume, pct, mt.currentBytes, "",
-                            mt.avgBps, mt.winBps, mt.etaSec, mt.elapsedSec);
-      },
-      6 * 60 * 60 * 1000,
-      []() { return g_stopping.load() || g_backupCancelRequested.load(); });
+  auto run_with_watchdog = [&](const std::vector<std::wstring>& runArgs, bool enableSnapshotStallWatchdog, bool& snapshotStallTriggered) {
+    snapshotStallTriggered = false;
+    const DWORD startTick = GetTickCount();
+    DWORD lastEmitTick = startTick;
+    bool reachedDataPhase = false;
+    return BsafeCore::RunBsafeStream(
+        runArgs,
+        [&](const std::string& line) {
+          if (line.empty()) return;
+          auto parts = split_tabs(line);
+          parse_telemetry_line(mt, parts);
+          if (is_backup_data_phase(mt.phase)) reachedDataPhase = true;
+          {
+            std::lock_guard<std::mutex> lock(g_activityMtx);
+            update_activity_from_telemetry(mt);
+          }
+          DWORD nowTick = GetTickCount();
+          if (nowTick - lastEmitTick < 1500) return;
+          lastEmitTick = nowTick;
+          int pct = g_activity.progressPct;
+          std::string phaseText = mt.phase.empty() ? "running" : mt.phase;
+          std::string evStatus = (mt.phase == "paused") ? "paused" : "running";
+          post_activity_event("backup", evStatus, phaseText, planName, volume, pct, mt.currentBytes, "",
+                              mt.avgBps, mt.winBps, mt.etaSec, mt.elapsedSec);
+        },
+        6 * 60 * 60 * 1000,
+        [&]() {
+          if (g_stopping.load() || g_backupCancelRequested.load()) return true;
+          if (!enableSnapshotStallWatchdog || reachedDataPhase) return false;
+          DWORD now = GetTickCount();
+          if (now - startTick >= kSnapshotPhaseStallMs) {
+            snapshotStallTriggered = true;
+            return true;
+          }
+          return false;
+        });
+  };
+  bool snapshotStallTriggered = false;
+  auto r = run_with_watchdog(args, true, snapshotStallTriggered);
+  if (snapshotStallTriggered && !g_backupCancelRequested.load() && !g_stopping.load()) {
+    append_audit_log("scheduler backup snapshot stage stalled; retrying with --vss-no-writers", BsafeStructuredLog::Level::Warn);
+    {
+      std::lock_guard<std::mutex> lock(g_activityMtx);
+      g_activity.status = "running";
+      g_activity.phase = "retrying_snapshot";
+      g_activity.lastError.clear();
+    }
+    post_activity_event("backup", "running", "retrying_snapshot", planName, volume, 1, 0);
+    std::vector<std::wstring> retryArgs = args;
+    retryArgs.push_back(L"--vss-no-writers");
+    retryArgs.push_back(L"--vss-provider");
+    retryArgs.push_back(L"microsoft");
+    retryArgs.push_back(L"--vss-timeout-sec");
+    retryArgs.push_back(L"120");
+    mt = MachineTelemetryState{};
+    bool retrySnapshotStall = false;
+    r = run_with_watchdog(retryArgs, false, retrySnapshotStall);
+  }
   clear_pause_events();
   {
     std::lock_guard<std::mutex> lock(g_stateMtx);
@@ -1676,6 +1722,7 @@ static void run_scheduled_plan(const ScheduledPlan& p) {
 }
 
 static void run_plan_run_worker(std::wstring repo, std::string planName, std::string password) {
+  static constexpr DWORD kSnapshotPhaseStallMs = 8u * 60u * 1000u;
   const std::string planNameCopy = planName;
   const std::string volume;
   {
@@ -1694,9 +1741,12 @@ static void run_plan_run_worker(std::wstring repo, std::string planName, std::st
   std::string pauseToken = make_pause_token();
   if (!create_pause_events(pauseToken)) pauseToken.clear();
   MachineTelemetryState mt;
-  DWORD lastEmitTick = GetTickCount();
   std::vector<std::wstring> args{
       L"backup", L"--repo", repo, L"--plan", widen_utf8(planNameCopy), L"--telemetry"};
+  args.push_back(L"--vss-provider");
+  args.push_back(L"microsoft");
+  args.push_back(L"--vss-timeout-sec");
+  args.push_back(L"180");
   if (!pauseToken.empty()) {
     args.push_back(L"--pause-token");
     args.push_back(widen_utf8(pauseToken));
@@ -1705,27 +1755,64 @@ static void run_plan_run_worker(std::wstring repo, std::string planName, std::st
     args.push_back(L"--password");
     args.push_back(L"literal:" + widen_utf8(password));
   }
-  auto r = BsafeCore::RunBsafeStream(
-      args,
-      [&](const std::string& line) {
-        if (line.empty()) return;
-        auto parts = split_tabs(line);
-        parse_telemetry_line(mt, parts);
-        {
-          std::lock_guard<std::mutex> lock(g_activityMtx);
-          update_activity_from_telemetry(mt);
-        }
-        DWORD nowTick = GetTickCount();
-        if (nowTick - lastEmitTick < 1500) return;
-        lastEmitTick = nowTick;
-        int pct = g_activity.progressPct;
-        std::string phaseText = mt.phase.empty() ? "running" : mt.phase;
-        std::string evStatus = (mt.phase == "paused") ? "paused" : "running";
-        post_activity_event("backup", evStatus, phaseText, planNameCopy, volume, pct, mt.currentBytes, "",
-                            mt.avgBps, mt.winBps, mt.etaSec, mt.elapsedSec);
-      },
-      6 * 60 * 60 * 1000,
-      []() { return g_stopping.load() || g_backupCancelRequested.load(); });
+  auto run_with_watchdog = [&](const std::vector<std::wstring>& runArgs, bool enableSnapshotStallWatchdog, bool& snapshotStallTriggered) {
+    snapshotStallTriggered = false;
+    const DWORD startTick = GetTickCount();
+    DWORD lastEmitTick = startTick;
+    bool reachedDataPhase = false;
+    return BsafeCore::RunBsafeStream(
+        runArgs,
+        [&](const std::string& line) {
+          if (line.empty()) return;
+          auto parts = split_tabs(line);
+          parse_telemetry_line(mt, parts);
+          if (is_backup_data_phase(mt.phase)) reachedDataPhase = true;
+          {
+            std::lock_guard<std::mutex> lock(g_activityMtx);
+            update_activity_from_telemetry(mt);
+          }
+          DWORD nowTick = GetTickCount();
+          if (nowTick - lastEmitTick < 1500) return;
+          lastEmitTick = nowTick;
+          int pct = g_activity.progressPct;
+          std::string phaseText = mt.phase.empty() ? "running" : mt.phase;
+          std::string evStatus = (mt.phase == "paused") ? "paused" : "running";
+          post_activity_event("backup", evStatus, phaseText, planNameCopy, volume, pct, mt.currentBytes, "",
+                              mt.avgBps, mt.winBps, mt.etaSec, mt.elapsedSec);
+        },
+        6 * 60 * 60 * 1000,
+        [&]() {
+          if (g_stopping.load() || g_backupCancelRequested.load()) return true;
+          if (!enableSnapshotStallWatchdog || reachedDataPhase) return false;
+          DWORD now = GetTickCount();
+          if (now - startTick >= kSnapshotPhaseStallMs) {
+            snapshotStallTriggered = true;
+            return true;
+          }
+          return false;
+        });
+  };
+  bool snapshotStallTriggered = false;
+  auto r = run_with_watchdog(args, true, snapshotStallTriggered);
+  if (snapshotStallTriggered && !g_backupCancelRequested.load() && !g_stopping.load()) {
+    append_audit_log("manual backup snapshot stage stalled; retrying with --vss-no-writers", BsafeStructuredLog::Level::Warn);
+    {
+      std::lock_guard<std::mutex> lock(g_activityMtx);
+      g_activity.status = "running";
+      g_activity.phase = "retrying_snapshot";
+      g_activity.lastError.clear();
+    }
+    post_activity_event("backup", "running", "retrying_snapshot", planNameCopy, volume, 1, 0);
+    std::vector<std::wstring> retryArgs = args;
+    retryArgs.push_back(L"--vss-no-writers");
+    retryArgs.push_back(L"--vss-provider");
+    retryArgs.push_back(L"microsoft");
+    retryArgs.push_back(L"--vss-timeout-sec");
+    retryArgs.push_back(L"120");
+    mt = MachineTelemetryState{};
+    bool retrySnapshotStall = false;
+    r = run_with_watchdog(retryArgs, false, retrySnapshotStall);
+  }
   clear_pause_events();
   {
     std::lock_guard<std::mutex> lock(g_stateMtx);
