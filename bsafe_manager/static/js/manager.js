@@ -467,6 +467,282 @@ function renderManagerSetup() {
 }
 
 // ---------------------------------------------------------------------------
+// Machine sub-tab switching
+// ---------------------------------------------------------------------------
+var currentMachineTab = 'overview';
+function showMachineTab(name, btn) {
+  currentMachineTab = name;
+  var panels = document.querySelectorAll('.mtab-panel');
+  for (var i = 0; i < panels.length; i++) panels[i].classList.remove('active');
+  var target = document.getElementById('mtab' + name.charAt(0).toUpperCase() + name.slice(1));
+  if (target) target.classList.add('active');
+  var tabs = document.querySelectorAll('.mtab');
+  for (var i = 0; i < tabs.length; i++) tabs[i].classList.remove('active');
+  if (btn) btn.classList.add('active');
+  else {
+    var found = document.querySelector('.mtab[data-mtab="' + name + '"]');
+    if (found) found.classList.add('active');
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Remote IPC query helper
+// ---------------------------------------------------------------------------
+async function agentIpc(verb, fields) {
+  if (!selMachine) return { ok: false, error: 'No machine selected' };
+  var res = await api('POST', API + '/agents/' + encodeURIComponent(selMachine) + '/ipc', { verb: verb, fields: fields || {} });
+  if (!res.ok) {
+    var msg = (res.data && res.data.error) ? res.data.error : (res.error || 'IPC query failed');
+    return { ok: false, error: msg };
+  }
+  return res.data || res;
+}
+
+function ipcKvHtml(obj) {
+  if (!obj || typeof obj !== 'object') return '';
+  var keys = Object.keys(obj);
+  if (!keys.length) return '<span class="detail" style="color:var(--muted)">No data</span>';
+  var h = '<dl class="ipc-kv">';
+  for (var i = 0; i < keys.length; i++) {
+    h += '<dt>' + escHtml(keys[i]) + '</dt><dd>' + escHtml(obj[keys[i]]) + '</dd>';
+  }
+  h += '</dl>';
+  return h;
+}
+
+// ---------------------------------------------------------------------------
+// Remote operations: Backup tab
+// ---------------------------------------------------------------------------
+async function loadRemotePlans() {
+  var el = document.getElementById('remotePlansContent');
+  if (!el) return;
+  el.innerHTML = '<span style="color:var(--muted)">Loading plans...</span>';
+  var ag = agents.find(function (a) { return a.machine === selMachine; });
+  var repo = (ag && ag.repo) ? ag.repo : '';
+  var r = await agentIpc('plan_list', { repo: repo });
+  if (!r.ok) { el.innerHTML = '<div class="msg-err">' + escHtml(r.error || 'Failed to load plans') + '</div>'; return; }
+  var data = r.data || r.output || '';
+  if (r.fields && Object.keys(r.fields).length) {
+    el.innerHTML = ipcKvHtml(r.fields);
+    return;
+  }
+  if (data) {
+    el.innerHTML = '<pre style="white-space:pre-wrap;font-size:.8rem;color:var(--text);max-height:400px;overflow:auto">' + escHtml(data) + '</pre>';
+  } else {
+    el.innerHTML = '<span class="detail" style="color:var(--muted)">No plans found (or agent returned empty result).</span>';
+  }
+}
+
+async function loadRemoteDestinations() {
+  var el = document.getElementById('remoteDestContent');
+  if (!el) return;
+  el.innerHTML = '<span style="color:var(--muted)">Loading destinations...</span>';
+  var r = await agentIpc('list_destinations');
+  if (!r.ok) { el.innerHTML = '<div class="msg-err">' + escHtml(r.error || 'Failed to load destinations') + '</div>'; return; }
+  var data = r.data || '';
+  if (data) {
+    try {
+      var parsed = JSON.parse(data);
+      if (Array.isArray(parsed) && parsed.length > 0) {
+        var h = '<table><thead><tr><th>Name</th><th>Path</th></tr></thead><tbody>';
+        for (var i = 0; i < parsed.length; i++) {
+          var d = parsed[i];
+          h += '<tr><td style="font-weight:600">' + escHtml(d.name || d.Name || '') + '</td>';
+          h += '<td style="word-break:break-all">' + escHtml(d.repo || d.Repo || d.path || d.Path || '') + '</td></tr>';
+        }
+        h += '</tbody></table>';
+        el.innerHTML = h;
+        return;
+      }
+    } catch (_) {}
+    el.innerHTML = '<pre style="white-space:pre-wrap;font-size:.8rem;color:var(--text);max-height:300px;overflow:auto">' + escHtml(data) + '</pre>';
+  } else if (r.output) {
+    el.innerHTML = '<pre style="white-space:pre-wrap;font-size:.8rem;color:var(--text);max-height:300px;overflow:auto">' + escHtml(r.output) + '</pre>';
+  } else {
+    el.innerHTML = '<span class="detail" style="color:var(--muted)">No destinations configured.</span>';
+  }
+}
+
+async function addRemoteDestination() {
+  var name = (document.getElementById('destAddName').value || '').trim();
+  var repo = (document.getElementById('destAddRepo').value || '').trim();
+  var msgEl = document.getElementById('destMsg');
+  if (!name || !repo) { if (msgEl) msgEl.innerHTML = '<div class="msg-err">Name and path are required.</div>'; return; }
+  if (msgEl) msgEl.innerHTML = '';
+  var r = await agentIpc('add_destination', { name: name, repo: repo });
+  if (!r.ok) { if (msgEl) msgEl.innerHTML = '<div class="msg-err">' + escHtml(r.error || r.message || 'Failed') + '</div>'; return; }
+  if (msgEl) msgEl.innerHTML = '<div class="msg-ok">Destination added.</div>';
+  document.getElementById('destAddName').value = '';
+  document.getElementById('destAddRepo').value = '';
+  loadRemoteDestinations();
+}
+
+async function loadRemoteScheduler() {
+  var el = document.getElementById('remoteSchedulerContent');
+  if (!el) return;
+  el.innerHTML = '<span style="color:var(--muted)">Loading scheduler...</span>';
+  var r = await agentIpc('scheduler_status');
+  if (!r.ok) { el.innerHTML = '<div class="msg-err">' + escHtml(r.error || 'Failed') + '</div>'; return; }
+  var out = r.output || '';
+  if (out) {
+    el.innerHTML = '<pre style="white-space:pre-wrap;font-size:.8rem;color:var(--text);max-height:300px;overflow:auto">' + escHtml(out) + '</pre>';
+  } else {
+    el.innerHTML = '<span class="detail" style="color:var(--muted)">No scheduler data.</span>';
+  }
+}
+
+async function runRemoteBackup() {
+  var plan = (document.getElementById('backupPlanName').value || 'default').trim();
+  var vol = (document.getElementById('backupVolume').value || '').trim();
+  var args = '';
+  if (vol) args = '--volume "' + vol.replace(/"/g, '\\"') + '"';
+  await queueRemoteCommand('plan-run', '--name "' + plan.replace(/"/g, '\\"') + '" ' + args, 'backupMsg');
+}
+
+async function pauseRemoteBackup() {
+  var r = await agentIpc('backup_pause');
+  var el = document.getElementById('backupMsg');
+  if (!el) return;
+  el.innerHTML = r.ok ? '<div class="msg-ok">Pause requested.</div>' : '<div class="msg-err">' + escHtml(r.error || r.message || 'Failed') + '</div>';
+}
+
+async function resumeRemoteBackup() {
+  var r = await agentIpc('backup_resume');
+  var el = document.getElementById('backupMsg');
+  if (!el) return;
+  el.innerHTML = r.ok ? '<div class="msg-ok">Resume requested.</div>' : '<div class="msg-err">' + escHtml(r.error || r.message || 'Failed') + '</div>';
+}
+
+async function cancelRemoteBackup() {
+  if (!confirm('Cancel the running backup on this agent?')) return;
+  var r = await agentIpc('backup_cancel');
+  var el = document.getElementById('backupMsg');
+  if (!el) return;
+  el.innerHTML = r.ok ? '<div class="msg-ok">Cancel requested.</div>' : '<div class="msg-err">' + escHtml(r.error || r.message || 'Failed') + '</div>';
+}
+
+// ---------------------------------------------------------------------------
+// Remote operations: Recover tab
+// ---------------------------------------------------------------------------
+async function loadRemoteSnapshots() {
+  var el = document.getElementById('remoteSnapshotsContent');
+  if (!el) return;
+  el.innerHTML = '<span style="color:var(--muted)">Loading snapshots...</span>';
+  var ag = agents.find(function (a) { return a.machine === selMachine; });
+  var repo = (ag && ag.repo) ? ag.repo : '';
+  var r = await agentIpc('list_snapshots', { repo: repo });
+  if (!r.ok) { el.innerHTML = '<div class="msg-err">' + escHtml(r.error || 'Failed') + '</div>'; return; }
+  var out = r.output || '';
+  if (out) {
+    el.innerHTML = '<pre style="white-space:pre-wrap;font-size:.8rem;color:var(--text);max-height:500px;overflow:auto">' + escHtml(out) + '</pre>';
+  } else {
+    el.innerHTML = '<span class="detail" style="color:var(--muted)">No snapshots found.</span>';
+  }
+}
+
+async function runRemoteRestore() {
+  var manifest = (document.getElementById('restoreManifest').value || '').trim();
+  var to = (document.getElementById('restoreTo').value || '').trim();
+  var msgEl = document.getElementById('restoreMsg');
+  if (!manifest) { if (msgEl) msgEl.innerHTML = '<div class="msg-err">Manifest or snapshot ID is required.</div>'; return; }
+  var args = '--manifest "' + manifest.replace(/"/g, '\\"') + '"';
+  if (to) args += ' --to "' + to.replace(/"/g, '\\"') + '"';
+  await queueRemoteCommand('restore', args, 'restoreMsg');
+}
+
+async function runRemoteVerify() {
+  await queueRemoteCommand('verify', '--latest', 'verifyMsg');
+}
+
+// ---------------------------------------------------------------------------
+// Remote operations: Reports tab (email config via IPC)
+// ---------------------------------------------------------------------------
+async function loadRemoteEmailConfig() {
+  var msgEl = document.getElementById('reportEmailMsg');
+  if (msgEl) msgEl.innerHTML = '<span style="color:var(--muted)">Loading email config...</span>';
+  var r = await agentIpc('report_email_get');
+  if (!r.ok) { if (msgEl) msgEl.innerHTML = '<div class="msg-err">' + escHtml(r.error || 'Failed') + '</div>'; return; }
+  var f = r.fields || {};
+  var setVal = function (id, val) { var el = document.getElementById(id); if (el) el.value = val || ''; };
+  setVal('reportEmailTo', f.to);
+  setVal('reportEmailFrom', f.from);
+  setVal('reportSmtpHost', f.smtpHost);
+  setVal('reportSmtpPort', f.smtpPort || '587');
+  setVal('reportSmtpUser', f.smtpUser);
+  setVal('reportSmtpPass', f.smtpPassword);
+  var tlsEl = document.getElementById('reportSmtpUseTls');
+  if (tlsEl) tlsEl.checked = (f.useTls === '1' || f.useTls === 'true');
+  if (msgEl) msgEl.innerHTML = '<div class="msg-ok">Config loaded from agent.</div>';
+}
+
+async function saveRemoteEmailConfig() {
+  var to = (document.getElementById('reportEmailTo').value || '').trim();
+  var host = (document.getElementById('reportSmtpHost').value || '').trim();
+  var msgEl = document.getElementById('reportEmailMsg');
+  if (!to || !host) { if (msgEl) msgEl.innerHTML = '<div class="msg-err">Email To and SMTP host are required.</div>'; return; }
+  var r = await agentIpc('report_email_set', {
+    to: to,
+    smtpHost: host,
+    smtpPort: (document.getElementById('reportSmtpPort').value || '587').trim(),
+    useTls: document.getElementById('reportSmtpUseTls') && document.getElementById('reportSmtpUseTls').checked ? '1' : '0',
+    smtpUser: (document.getElementById('reportSmtpUser').value || '').trim(),
+    smtpPassword: (document.getElementById('reportSmtpPass').value || '').trim(),
+    from: (document.getElementById('reportEmailFrom').value || '').trim()
+  });
+  if (msgEl) msgEl.innerHTML = r.ok ? '<div class="msg-ok">Email config saved to agent.</div>' : '<div class="msg-err">' + escHtml(r.error || r.message || 'Failed') + '</div>';
+}
+
+async function testRemoteEmail() {
+  var msgEl = document.getElementById('reportEmailMsg');
+  if (msgEl) msgEl.innerHTML = '<span style="color:var(--muted)">Sending test...</span>';
+  var r = await agentIpc('report_email_test');
+  if (msgEl) msgEl.innerHTML = r.ok ? '<div class="msg-ok">Test email sent.</div>' : '<div class="msg-err">' + escHtml(r.error || r.message || 'Failed') + '</div>';
+}
+
+async function clearRemoteEmailConfig() {
+  if (!confirm('Clear report email config on this agent?')) return;
+  var msgEl = document.getElementById('reportEmailMsg');
+  var r = await agentIpc('report_email_clear');
+  if (msgEl) msgEl.innerHTML = r.ok ? '<div class="msg-ok">Email config cleared on agent.</div>' : '<div class="msg-err">' + escHtml(r.error || r.message || 'Failed') + '</div>';
+}
+
+async function loadRemoteCatchup() {
+  var msgEl = document.getElementById('catchupMsg');
+  if (msgEl) msgEl.innerHTML = '<span style="color:var(--muted)">Loading...</span>';
+  var r = await agentIpc('scheduler_catchup_get');
+  if (!r.ok) { if (msgEl) msgEl.innerHTML = '<div class="msg-err">' + escHtml(r.error || 'Failed') + '</div>'; return; }
+  var f = r.fields || {};
+  var el = document.getElementById('catchupMinutes');
+  if (el) el.value = f.minutes || '';
+  if (msgEl) msgEl.innerHTML = '<div class="msg-ok">Loaded. Range: ' + (f.min || '?') + ' - ' + (f.max || '?') + ' min (default: ' + (f.default || '?') + ')</div>';
+}
+
+async function saveRemoteCatchup() {
+  var min = (document.getElementById('catchupMinutes').value || '').trim();
+  var msgEl = document.getElementById('catchupMsg');
+  if (!min) { if (msgEl) msgEl.innerHTML = '<div class="msg-err">Minutes value required.</div>'; return; }
+  var r = await agentIpc('scheduler_catchup_set', { minutes: min });
+  if (msgEl) msgEl.innerHTML = r.ok ? '<div class="msg-ok">Catch-up window saved.</div>' : '<div class="msg-err">' + escHtml(r.error || r.message || 'Failed') + '</div>';
+}
+
+// ---------------------------------------------------------------------------
+// Remote operations: License tab
+// ---------------------------------------------------------------------------
+async function loadRemoteLicenseStatus() {
+  var el = document.getElementById('remoteLicenseContent');
+  if (!el) return;
+  el.innerHTML = '<span style="color:var(--muted)">Loading license status...</span>';
+  var ag = agents.find(function (a) { return a.machine === selMachine; });
+  var repo = (ag && ag.repo) ? ag.repo : '';
+  var r = await agentIpc('license_status', { repo: repo });
+  if (!r.ok) { el.innerHTML = '<div class="msg-err">' + escHtml(r.error || r.message || 'Failed to load license status') + '</div>'; return; }
+  var f = r.fields || {};
+  var allFields = Object.assign({}, f);
+  if (r.message) allFields.message = r.message;
+  el.innerHTML = ipcKvHtml(allFields);
+}
+
+// ---------------------------------------------------------------------------
 // Render: machine detail panel
 // ---------------------------------------------------------------------------
 function renderMachinePanel() {
@@ -556,15 +832,17 @@ function renderMachinePanel() {
   document.getElementById('machAgentMsg').innerHTML = '';
 
   if (!canOperateAgents()) {
-    document.getElementById('machCmdSection').style.display = 'none';
-    document.getElementById('machLicSection').style.display = 'none';
-    document.getElementById('machReportEmailSection').style.display = 'none';
-    document.getElementById('machEmergencyTokenSection').style.display = 'none';
+    var hideSections = ['machCmdSection', 'machLicSection', 'machReportEmailSection', 'machEmergencyTokenSection'];
+    for (var hi = 0; hi < hideSections.length; hi++) {
+      var he = document.getElementById(hideSections[hi]);
+      if (he) he.style.display = 'none';
+    }
   } else {
-    document.getElementById('machCmdSection').style.display = '';
-    document.getElementById('machLicSection').style.display = '';
-    document.getElementById('machReportEmailSection').style.display = '';
-    document.getElementById('machEmergencyTokenSection').style.display = '';
+    var showSections = ['machCmdSection', 'machLicSection', 'machReportEmailSection', 'machEmergencyTokenSection'];
+    for (var si = 0; si < showSections.length; si++) {
+      var se = document.getElementById(showSections[si]);
+      if (se) se.style.display = '';
+    }
     loadMachineEmergencyTokens();
   }
 
@@ -705,6 +983,7 @@ function openMachine(name, plan) {
   var navLabel = document.getElementById('navMachineLabel');
   if (navM) navM.style.display = '';
   if (navLabel) navLabel.textContent = selPlan ? (name + ' / ' + selPlan) : name;
+  showMachineTab('overview');
   showTab('machine', navM);
 }
 

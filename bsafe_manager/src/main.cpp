@@ -492,6 +492,36 @@ static bool jget_bool(const std::string& j, const char* key, bool defaultValue =
   return defaultValue;
 }
 
+static std::string jget_object(const std::string& j, const char* key) {
+  std::string needle = std::string("\"") + key + "\"";
+  size_t pos = j.find(needle);
+  while (pos != std::string::npos) {
+    size_t colPos = pos + needle.size();
+    while (colPos < j.size() && (j[colPos] == ' ' || j[colPos] == '\t')) ++colPos;
+    if (colPos < j.size() && j[colPos] == ':') {
+      ++colPos;
+      while (colPos < j.size() && (j[colPos] == ' ' || j[colPos] == '\t')) ++colPos;
+      if (colPos < j.size() && j[colPos] == '{') {
+        int depth = 0;
+        size_t start = colPos;
+        bool inStr = false;
+        for (size_t i = colPos; i < j.size(); ++i) {
+          if (inStr) {
+            if (j[i] == '\\') { ++i; continue; }
+            if (j[i] == '"') inStr = false;
+          } else {
+            if (j[i] == '"') inStr = true;
+            else if (j[i] == '{') ++depth;
+            else if (j[i] == '}') { --depth; if (depth == 0) return j.substr(start, i - start + 1); }
+          }
+        }
+      }
+    }
+    pos = j.find(needle, pos + 1);
+  }
+  return "{}";
+}
+
 static RunReport report_from_json(const std::string& j) {
   RunReport r;
   r.operation       = jget_str(j, "operation");
@@ -1452,6 +1482,17 @@ static void ws_unregister_client(const std::string& machine, const std::shared_p
 }
 
 static constexpr size_t kWsOutboxLimit = 256;
+
+// Pending IPC query infrastructure: Manager sends a query to an agent over WS
+// and blocks until the query_result arrives (or timeout).
+struct PendingQuery {
+  std::mutex mtx;
+  std::condition_variable cv;
+  bool ready = false;
+  std::string result;  // raw JSON of the query_result
+};
+static std::mutex g_pendingQueryMtx;
+static std::unordered_map<std::string, std::shared_ptr<PendingQuery>> g_pendingQueries;
 
 static void ws_push_to_machine(const std::string& machine, const std::string& json) {
   std::shared_ptr<WsClient> client;
@@ -3142,6 +3183,24 @@ static void ws_process_heartbeat(ServerState& st, const std::string& json) {
   }
 }
 
+static void ws_process_query_result(ServerState& st, const std::string& json) {
+  std::string qid = trim_copy(jget_str(json, "id"));
+  if (qid.empty()) return;
+  std::shared_ptr<PendingQuery> pq;
+  {
+    std::lock_guard<std::mutex> lock(g_pendingQueryMtx);
+    auto it = g_pendingQueries.find(qid);
+    if (it == g_pendingQueries.end()) return;
+    pq = it->second;
+  }
+  {
+    std::lock_guard<std::mutex> lock(pq->mtx);
+    pq->result = json;
+    pq->ready = true;
+  }
+  pq->cv.notify_one();
+}
+
 static void ws_process_ack(ServerState& st, const std::string& json) {
   std::string cmdId = trim_copy(jget_str(json, "commandId"));
   if (cmdId.empty()) return;
@@ -3298,6 +3357,7 @@ static bool handle_websocket(ServerState& st, Connection& conn, const HttpReques
           if (type == "heartbeat") ws_process_heartbeat(st, f.payload);
           else if (type == "ack") ws_process_ack(st, f.payload);
           else if (type == "result") ws_process_result(st, f.payload);
+          else if (type == "query_result") ws_process_query_result(st, f.payload);
           else if (type == "pong") lastPong = std::chrono::steady_clock::now();
         }
       }
@@ -3829,6 +3889,63 @@ static HttpResponse handle_request(ServerState& st, const HttpRequest& req) {
   if (req.method == "GET" && req.path == "/api/agents") {
     resp.contentType = "application/json";
     resp.body = load_agents_json_scoped(st, session);
+    return resp;
+  }
+
+  // Remote IPC relay: POST /api/agents/<machine>/ipc
+  // Sends a query to a connected agent and waits for the response.
+  if (req.method == "POST" && req.path.rfind("/api/agents/", 0) == 0 &&
+      req.path.size() > 4 && req.path.compare(req.path.size() - 4, 4, "/ipc") == 0) {
+    if (!role_can_operate_agents(session.role)) return json_error(403, "Forbidden", "Operator access required.");
+    std::string seg = req.path.substr(12); // after "/api/agents/"
+    auto slashPos = seg.find('/');
+    if (slashPos == std::string::npos) return json_error(400, "Bad Request", "Missing machine name");
+    std::string machine = seg.substr(0, slashPos);
+    if (machine.empty()) return json_error(400, "Bad Request", "Empty machine name");
+
+    std::string verb = jget_str(req.body, "verb");
+    if (verb.empty()) return json_error(400, "Bad Request", "Missing verb");
+
+    // Check agent is connected via WebSocket
+    {
+      std::lock_guard<std::mutex> lock(g_wsClientsMtx);
+      if (g_wsClients.find(machine) == g_wsClients.end())
+        return json_error(502, "Bad Gateway", "Agent not connected");
+    }
+
+    std::string qid = random_hex(16);
+    auto pq = std::make_shared<PendingQuery>();
+    {
+      std::lock_guard<std::mutex> lock(g_pendingQueryMtx);
+      g_pendingQueries[qid] = pq;
+    }
+
+    // Build fields JSON from request body (extract nested object)
+    std::string fieldsJson = jget_object(req.body, "fields");
+
+    std::ostringstream queryMsg;
+    queryMsg << "{\"type\":\"query\",\"id\":\"" << json_escape(qid)
+             << "\",\"verb\":\"" << json_escape(verb)
+             << "\",\"fields\":" << fieldsJson << "}";
+    ws_push_to_machine(machine, queryMsg.str());
+
+    // Wait for result with timeout (15 seconds)
+    bool got = false;
+    {
+      std::unique_lock<std::mutex> lock(pq->mtx);
+      got = pq->cv.wait_for(lock, std::chrono::seconds(15), [&] { return pq->ready; });
+    }
+
+    // Clean up
+    {
+      std::lock_guard<std::mutex> lock(g_pendingQueryMtx);
+      g_pendingQueries.erase(qid);
+    }
+
+    if (!got) return json_error(504, "Gateway Timeout", "Agent did not respond in time");
+
+    resp.contentType = "application/json";
+    resp.body = pq->result;
     return resp;
   }
 

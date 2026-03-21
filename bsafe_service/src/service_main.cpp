@@ -1164,6 +1164,37 @@ static std::string json_field(const std::string& json, const std::string& key) {
   return {};
 }
 
+// Extract a nested JSON object as a raw string, brace-matched.
+static std::string json_field_object(const std::string& json, const std::string& key) {
+  std::string needle = "\"" + key + "\"";
+  size_t pos = json.find(needle);
+  while (pos != std::string::npos) {
+    size_t p = pos + needle.size();
+    while (p < json.size() && (json[p] == ' ' || json[p] == '\t')) ++p;
+    if (p < json.size() && json[p] == ':') {
+      ++p;
+      while (p < json.size() && (json[p] == ' ' || json[p] == '\t' || json[p] == '\n' || json[p] == '\r')) ++p;
+      if (p < json.size() && json[p] == '{') {
+        int depth = 0;
+        bool inStr = false;
+        size_t start = p;
+        for (size_t i = p; i < json.size(); ++i) {
+          if (inStr) {
+            if (json[i] == '\\') { ++i; continue; }
+            if (json[i] == '"') inStr = false;
+          } else {
+            if (json[i] == '"') inStr = true;
+            else if (json[i] == '{') ++depth;
+            else if (json[i] == '}') { --depth; if (depth == 0) return json.substr(start, i - start + 1); }
+          }
+        }
+      }
+    }
+    pos = json.find(needle, pos + 1);
+  }
+  return "{}";
+}
+
 static std::string json_escape(const std::string& s) {
   std::string out;
   out.reserve(s.size() + 16);
@@ -3614,6 +3645,78 @@ static bool ws_agent_loop(const std::string& server, const std::string& apiKey) 
               // Read the last result status from g_lastOutput
             }
             append_audit_log("ws_agent finished cmd=" + command + " id=" + cmdId);
+          }
+        } else if (type == "query") {
+          std::string queryId = json_field(msg, "id");
+          std::string verb = json_field(msg, "verb");
+          static const char* kAllowedQueryVerbs[] = {
+            "status", "activity_status", "manager_status", "scheduler_status",
+            "list_destinations", "add_destination", "delete_destination",
+            "set_destination_credentials", "get_destination_credentials_user",
+            "get_backup_path", "set_backup_path",
+            "plan_list", "plan_add", "plan_update", "plan_delete", "plan_run",
+            "list_snapshots", "repo_status", "browse_repo", "list_disk_volumes",
+            "license_status", "license_refresh", "license_activate", "license_clear",
+            "report_email_get", "report_email_set", "report_email_clear", "report_email_test",
+            "scheduler_catchup_get", "scheduler_catchup_set",
+            "has_repo_encrypt_password", "set_repo_encrypt_password", "delete_repo_encrypt_password",
+            "backup_pause", "backup_resume", "backup_cancel", "cli_cancel",
+            "update_status", "update_plan",
+            nullptr
+          };
+          bool verbAllowed = false;
+          for (int vi = 0; kAllowedQueryVerbs[vi]; ++vi) {
+            if (verb == kAllowedQueryVerbs[vi]) { verbAllowed = true; break; }
+          }
+          if (!queryId.empty() && !verb.empty() && verbAllowed) {
+            BsafeIpc::Message ipcReq;
+            ipcReq.verb = verb;
+            std::string fieldsRaw = json_field_object(msg, "fields");
+            if (fieldsRaw.size() > 2) {
+              size_t pos = 1;
+              while (pos < fieldsRaw.size()) {
+                size_t kStart = fieldsRaw.find('"', pos);
+                if (kStart == std::string::npos) break;
+                size_t kEnd = fieldsRaw.find('"', kStart + 1);
+                if (kEnd == std::string::npos) break;
+                std::string fk = fieldsRaw.substr(kStart + 1, kEnd - kStart - 1);
+                size_t colon = fieldsRaw.find(':', kEnd + 1);
+                if (colon == std::string::npos) break;
+                size_t vStart = fieldsRaw.find('"', colon + 1);
+                if (vStart == std::string::npos) break;
+                size_t vEnd = vStart + 1;
+                while (vEnd < fieldsRaw.size()) {
+                  if (fieldsRaw[vEnd] == '\\') { vEnd += 2; continue; }
+                  if (fieldsRaw[vEnd] == '"') break;
+                  ++vEnd;
+                }
+                ipcReq.fields[fk] = fieldsRaw.substr(vStart + 1, vEnd - vStart - 1);
+                pos = vEnd + 1;
+              }
+            }
+            auto ipcResp = handle_request(ipcReq);
+            std::ostringstream qr;
+            qr << "{\"type\":\"query_result\",\"id\":\"" << json_escape(queryId)
+               << "\",\"verb\":\"" << json_escape(verb)
+               << "\",\"ok\":" << (BsafeIpc::get(ipcResp, "ok", "0") != "0" ? "true" : "false")
+               << ",\"message\":\"" << json_escape(BsafeIpc::get(ipcResp, "message"))
+               << "\",\"output\":\"" << json_escape(BsafeIpc::get(ipcResp, "output"))
+               << "\",\"data\":\"" << json_escape(BsafeIpc::get(ipcResp, "data"))
+               << "\",\"fields\":{";
+            bool first = true;
+            for (const auto& kv : ipcResp.fields) {
+              if (kv.first == "ok" || kv.first == "message" || kv.first == "output" || kv.first == "data" || kv.first == "exitCode" || kv.first == "errorCode") continue;
+              if (!first) qr << ",";
+              qr << "\"" << json_escape(kv.first) << "\":\"" << json_escape(kv.second) << "\"";
+              first = false;
+            }
+            qr << "}}";
+            ws_send_text(hWs, qr.str());
+          } else if (!queryId.empty() && !verb.empty()) {
+            std::string errJson = "{\"type\":\"query_result\",\"id\":\"" + json_escape(queryId) +
+              "\",\"verb\":\"" + json_escape(verb) +
+              "\",\"ok\":false,\"message\":\"verb not allowed for remote query\",\"output\":\"\",\"data\":\"\",\"fields\":{}}";
+            ws_send_text(hWs, errJson);
           }
         } else if (type == "ping") {
           ws_send_text(hWs, "{\"type\":\"pong\"}");

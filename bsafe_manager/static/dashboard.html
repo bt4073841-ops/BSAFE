@@ -213,81 +213,198 @@
 
 <!-- Machine Detail Panel -->
 <div class="panel" id="panelMachine">
-  <div style="display:flex;align-items:center;gap:1rem;margin-bottom:1.25rem">
+  <div style="display:flex;align-items:center;gap:1rem;margin-bottom:.75rem">
     <button onclick="showTab('agents')" class="btn btn-ghost btn-sm">&larr; Back</button>
     <h2 id="machTitle" style="margin:0;color:var(--text-bright)">Machine</h2>
     <span id="machStatusBadge"></span>
   </div>
-  <div class="cards" id="machInfoCards"></div>
-  <div id="machLiveActivity" style="margin-bottom:1.25rem"></div>
-  <div id="machAgentActions" style="margin-bottom:1.25rem"></div>
-  <div class="panel-card" id="machEmergencyTokenSection">
-    <h3>Emergency Token</h3>
-    <div id="machEmergencyTokenContent" class="detail">Loading...</div>
+  <!-- Sub-tabs -->
+  <div class="mtabs">
+    <button class="mtab active" data-mtab="overview" onclick="showMachineTab('overview',this)">Overview</button>
+    <button class="mtab" data-mtab="backup" onclick="showMachineTab('backup',this)">Backup</button>
+    <button class="mtab" data-mtab="recover" onclick="showMachineTab('recover',this)">Recover</button>
+    <button class="mtab" data-mtab="reports" onclick="showMachineTab('reports',this)">Reports</button>
+    <button class="mtab" data-mtab="license" onclick="showMachineTab('license',this)">License</button>
+    <button class="mtab" data-mtab="commands" onclick="showMachineTab('commands',this)">Commands</button>
   </div>
-  <div id="machAgentMsg" style="margin-bottom:1rem"></div>
-  <div class="panel-card" id="machCmdSection">
-    <h3>Send Remote Command</h3>
-    <div style="display:flex;gap:.75rem;align-items:flex-end;flex-wrap:wrap">
-      <div class="form-row"><label>Command</label><select id="cmdOp" onchange="updateCmdArgsHint()">
-        <option value="backup">Backup</option><option value="restore">Restore</option><option value="verify">Verify</option>
-        <option value="gc">GC (Garbage Collect)</option><option value="repack">Repack</option><option value="status">Status</option>
-        <option value="diag">Diagnostics</option><option value="put-details">Put Details</option><option value="get-details">Get Details</option>
-        <option value="store-bitlocker">Store BitLocker Keys</option>
-        <option value="plan-add">Plan Add</option><option value="plan-update">Plan Update</option><option value="plan-delete">Plan Delete</option>
-        <option value="plan-list">Plan List</option><option value="plan-run">Plan Run</option>
-        <option value="license-status">License Status</option><option value="license-refresh">License Refresh</option>
-        <option value="license-clear-cache">License Clear Cache</option><option value="license-activate">License Activate</option>
-        <option value="report-email-get">Report Email: Get</option><option value="report-email-set">Report Email: Set</option>
-        <option value="report-email-clear">Report Email: Clear</option><option value="report-email-test">Report Email: Test</option>
-      </select></div>
-      <div class="form-row"><label>Extra args</label><input id="cmdArgs" type="text" placeholder="e.g. --volume C:"><div id="cmdArgsHint" class="detail" style="margin-top:.25rem"></div></div>
-      <div class="form-row"><label>Schedule (optional)</label><input id="cmdScheduleLocal" type="datetime-local" step="60"><div class="detail" style="margin-top:.25rem">Leave empty to run now</div></div>
-      <div class="form-row"><label>&nbsp;</label><button class="btn btn-primary btn-sm" onclick="sendCmd()">Send Command</button></div>
+
+  <!-- Overview sub-tab -->
+  <div class="mtab-panel active" id="mtabOverview">
+    <div class="cards" id="machInfoCards"></div>
+    <div id="machLiveActivity" style="margin-bottom:1.25rem"></div>
+    <div id="machAgentActions" style="margin-bottom:1.25rem"></div>
+    <div class="panel-card" id="machEmergencyTokenSection">
+      <h3>Emergency Token</h3>
+      <div id="machEmergencyTokenContent" class="detail">Loading...</div>
     </div>
-    <div id="cmdMsg"></div>
+    <div id="machAgentMsg" style="margin-bottom:1rem"></div>
+    <div class="section-header" style="margin-top:1.25rem"><h3>Recent Reports</h3></div>
+    <div id="machReportTable"></div>
   </div>
-  <div class="panel-card" id="machLicSection">
-    <h3>Licensing</h3>
-    <div class="detail">License server: <strong style="color:var(--text)">https://www.bsafesoft.com</strong></div>
-    <div style="display:flex;gap:.75rem;align-items:flex-end;flex-wrap:wrap">
-      <div class="form-row"><label>License Key</label><input id="licKey" type="text" placeholder="BSAFE-XXXX-XXXX-XXXX-XXXX"></div>
-      <div class="form-row"><label>&nbsp;</label><label style="display:flex;align-items:center;gap:.4rem;text-transform:none;letter-spacing:0;color:var(--text)"><input id="licDontVerify" type="checkbox"> Don't verify cert</label></div>
+
+  <!-- Backup sub-tab -->
+  <div class="mtab-panel" id="mtabBackup">
+    <div class="panel-card">
+      <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:.75rem">
+        <h3 style="margin:0">Backup Plans</h3>
+        <div style="display:flex;gap:.5rem">
+          <button class="btn btn-ghost btn-sm" onclick="loadRemotePlans()">Refresh</button>
+        </div>
+      </div>
+      <div id="remotePlansContent" class="detail" style="color:var(--muted)">Click Refresh to load plans from agent.</div>
     </div>
-    <div style="display:flex;gap:.5rem;flex-wrap:wrap;margin-top:.75rem">
-      <button class="btn btn-primary btn-sm" onclick="queueLicenseActivate()">Activate</button>
-      <button class="btn btn-ghost btn-sm" onclick="queueLicenseRefresh()">Refresh</button>
-      <button class="btn btn-ghost btn-sm" onclick="queueLicenseStatus()">Status</button>
-      <button class="btn btn-outline-danger btn-sm" onclick="queueLicenseClearCache()">Clear Cache</button>
+    <div class="panel-card">
+      <h3>Run Backup</h3>
+      <div style="display:flex;gap:.75rem;align-items:flex-end;flex-wrap:wrap">
+        <div class="form-row"><label>Plan name</label><input id="backupPlanName" type="text" value="default" placeholder="default"></div>
+        <div class="form-row"><label>Volume (optional)</label><input id="backupVolume" type="text" placeholder="e.g. C:"></div>
+        <div class="form-row"><label>&nbsp;</label><button class="btn btn-primary btn-sm" onclick="runRemoteBackup()">Run Backup</button></div>
+        <div class="form-row"><label>&nbsp;</label><button class="btn btn-ghost btn-sm" onclick="pauseRemoteBackup()">Pause</button></div>
+        <div class="form-row"><label>&nbsp;</label><button class="btn btn-ghost btn-sm" onclick="resumeRemoteBackup()">Resume</button></div>
+        <div class="form-row"><label>&nbsp;</label><button class="btn btn-outline-danger btn-sm" onclick="cancelRemoteBackup()">Cancel</button></div>
+      </div>
+      <div id="backupMsg" style="margin-top:.4rem"></div>
     </div>
-    <div id="licMsg"></div>
+    <div class="panel-card">
+      <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:.75rem">
+        <h3 style="margin:0">Destinations</h3>
+        <button class="btn btn-ghost btn-sm" onclick="loadRemoteDestinations()">Refresh</button>
+      </div>
+      <div id="remoteDestContent" class="detail" style="color:var(--muted)">Click Refresh to load destinations from agent.</div>
+      <div style="display:flex;gap:.75rem;align-items:flex-end;flex-wrap:wrap;margin-top:.75rem;padding-top:.75rem;border-top:1px solid var(--border)">
+        <div class="form-row"><label>Name</label><input id="destAddName" type="text" placeholder="my-dest"></div>
+        <div class="form-row"><label>Path / UNC</label><input id="destAddRepo" type="text" placeholder="\\\\server\\share or D:\\Backup"></div>
+        <div class="form-row"><label>&nbsp;</label><button class="btn btn-primary btn-sm" onclick="addRemoteDestination()">Add Destination</button></div>
+      </div>
+      <div id="destMsg" style="margin-top:.4rem"></div>
+    </div>
+    <div class="panel-card">
+      <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:.75rem">
+        <h3 style="margin:0">Scheduler Status</h3>
+        <button class="btn btn-ghost btn-sm" onclick="loadRemoteScheduler()">Refresh</button>
+      </div>
+      <div id="remoteSchedulerContent" class="detail" style="color:var(--muted)">Click Refresh to load scheduler from agent.</div>
+    </div>
   </div>
-  <div class="panel-card" id="machReportEmailSection">
-    <h3>Report Email (notifications)</h3>
-    <div class="detail">Configure backup/restore report email for this machine.</div>
-    <div class="form-grid">
-      <div class="form-row"><label>Email To</label><input id="reportEmailTo" type="text" placeholder="admin@example.com"></div>
-      <div class="form-row"><label>From (optional)</label><input id="reportEmailFrom" type="text" placeholder="bsafe@localhost"></div>
-      <div class="form-row"><label>SMTP host</label><input id="reportSmtpHost" type="text" placeholder="smtp.example.com"></div>
-      <div class="form-row"><label>SMTP port</label><input id="reportSmtpPort" type="number" placeholder="587" value="587"></div>
-      <div class="form-row"><label style="display:flex;align-items:center;gap:.4rem;text-transform:none"><input id="reportSmtpUseTls" type="checkbox" checked> Use TLS</label></div>
-      <div class="form-row"><label>SMTP user</label><input id="reportSmtpUser" type="text"></div>
-      <div class="form-row"><label>SMTP password</label><div class="pw-wrap"><input id="reportSmtpPass" type="password"></div></div>
+
+  <!-- Recover sub-tab -->
+  <div class="mtab-panel" id="mtabRecover">
+    <div class="panel-card">
+      <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:.75rem">
+        <h3 style="margin:0">Snapshots</h3>
+        <button class="btn btn-ghost btn-sm" onclick="loadRemoteSnapshots()">Refresh</button>
+      </div>
+      <div id="remoteSnapshotsContent" class="detail" style="color:var(--muted)">Click Refresh to load snapshots from agent.</div>
     </div>
-    <div style="display:flex;gap:.5rem;flex-wrap:wrap;margin-top:.5rem">
-      <button class="btn btn-ghost btn-sm" onclick="queueReportEmailGet()">Get config</button>
-      <button class="btn btn-primary btn-sm" onclick="queueReportEmailSave()">Save</button>
-      <button class="btn btn-ghost btn-sm" onclick="queueReportEmailTest()">Test</button>
-      <button class="btn btn-outline-danger btn-sm" onclick="queueReportEmailClear()">Clear</button>
+    <div class="panel-card">
+      <h3>Restore</h3>
+      <div class="detail">Restore operations run via the remote command queue.</div>
+      <div style="display:flex;gap:.75rem;align-items:flex-end;flex-wrap:wrap;margin-top:.5rem">
+        <div class="form-row"><label>Manifest file</label><input id="restoreManifest" type="text" placeholder="path to .bmf or snapshot ID"></div>
+        <div class="form-row"><label>Target path</label><input id="restoreTo" type="text" placeholder="e.g. C:\\RestoreTarget"></div>
+        <div class="form-row"><label>&nbsp;</label><button class="btn btn-primary btn-sm" onclick="runRemoteRestore()">Restore</button></div>
+      </div>
+      <div id="restoreMsg" style="margin-top:.4rem"></div>
     </div>
-    <div id="reportEmailMsg" style="margin-top:.4rem"></div>
+    <div class="panel-card">
+      <h3>Verify</h3>
+      <div class="detail">Verify backup integrity for this agent.</div>
+      <div style="display:flex;gap:.75rem;align-items:flex-end;flex-wrap:wrap;margin-top:.5rem">
+        <div class="form-row"><label>&nbsp;</label><button class="btn btn-primary btn-sm" onclick="runRemoteVerify()">Verify Latest</button></div>
+      </div>
+      <div id="verifyMsg" style="margin-top:.4rem"></div>
+    </div>
   </div>
-  <div class="section-header"><h3>Command Queue</h3><button class="btn btn-outline-danger btn-sm" onclick="clearAllCommands()" id="clearCmdsBtn" style="display:none">Clear All</button></div>
-  <div id="machCmdTable"></div>
-  <div class="section-header" style="margin-top:1.25rem"><h3>Machine Logs</h3></div>
-  <div id="machLogsTable"></div>
-  <div class="section-header" style="margin-top:1.25rem"><h3>Recent Reports</h3></div>
-  <div id="machReportTable"></div>
+
+  <!-- Reports sub-tab -->
+  <div class="mtab-panel" id="mtabReports">
+    <div class="panel-card" id="machReportEmailSection">
+      <h3>Report Email (notifications)</h3>
+      <div class="detail">Configure backup/restore report email for this machine.</div>
+      <div style="display:flex;gap:.5rem;flex-wrap:wrap;margin:.75rem 0">
+        <button class="btn btn-ghost btn-sm" onclick="loadRemoteEmailConfig()">Load from Agent</button>
+      </div>
+      <div class="form-grid">
+        <div class="form-row"><label>Email To</label><input id="reportEmailTo" type="text" placeholder="admin@example.com"></div>
+        <div class="form-row"><label>From (optional)</label><input id="reportEmailFrom" type="text" placeholder="bsafe@localhost"></div>
+        <div class="form-row"><label>SMTP host</label><input id="reportSmtpHost" type="text" placeholder="smtp.example.com"></div>
+        <div class="form-row"><label>SMTP port</label><input id="reportSmtpPort" type="number" placeholder="587" value="587"></div>
+        <div class="form-row"><label style="display:flex;align-items:center;gap:.4rem;text-transform:none"><input id="reportSmtpUseTls" type="checkbox" checked> Use TLS</label></div>
+        <div class="form-row"><label>SMTP user</label><input id="reportSmtpUser" type="text"></div>
+        <div class="form-row"><label>SMTP password</label><div class="pw-wrap"><input id="reportSmtpPass" type="password"></div></div>
+      </div>
+      <div style="display:flex;gap:.5rem;flex-wrap:wrap;margin-top:.5rem">
+        <button class="btn btn-primary btn-sm" onclick="saveRemoteEmailConfig()">Save to Agent</button>
+        <button class="btn btn-ghost btn-sm" onclick="testRemoteEmail()">Send Test</button>
+        <button class="btn btn-outline-danger btn-sm" onclick="clearRemoteEmailConfig()">Clear</button>
+      </div>
+      <div id="reportEmailMsg" style="margin-top:.4rem"></div>
+    </div>
+    <div class="panel-card">
+      <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:.75rem">
+        <h3 style="margin:0">Scheduler Catch-up</h3>
+        <button class="btn btn-ghost btn-sm" onclick="loadRemoteCatchup()">Load from Agent</button>
+      </div>
+      <div style="display:flex;gap:.75rem;align-items:flex-end;flex-wrap:wrap">
+        <div class="form-row"><label>Minutes</label><input id="catchupMinutes" type="number" placeholder="60" style="width:120px"></div>
+        <div class="form-row"><label>&nbsp;</label><button class="btn btn-primary btn-sm" onclick="saveRemoteCatchup()">Save</button></div>
+      </div>
+      <div id="catchupMsg" style="margin-top:.4rem"></div>
+    </div>
+  </div>
+
+  <!-- License sub-tab -->
+  <div class="mtab-panel" id="mtabLicense">
+    <div class="panel-card">
+      <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:.75rem">
+        <h3 style="margin:0">License Status</h3>
+        <button class="btn btn-ghost btn-sm" onclick="loadRemoteLicenseStatus()">Refresh</button>
+      </div>
+      <div id="remoteLicenseContent" class="detail" style="color:var(--muted)">Click Refresh to load license status from agent.</div>
+    </div>
+    <div class="panel-card" id="machLicSection">
+      <h3>License Actions</h3>
+      <div class="detail">License server: <strong style="color:var(--text)">https://www.bsafesoft.com</strong></div>
+      <div style="display:flex;gap:.75rem;align-items:flex-end;flex-wrap:wrap;margin-top:.5rem">
+        <div class="form-row"><label>License Key</label><input id="licKey" type="text" placeholder="BSAFE-XXXX-XXXX-XXXX-XXXX"></div>
+        <div class="form-row"><label>&nbsp;</label><label style="display:flex;align-items:center;gap:.4rem;text-transform:none;letter-spacing:0;color:var(--text)"><input id="licDontVerify" type="checkbox"> Don't verify cert</label></div>
+      </div>
+      <div style="display:flex;gap:.5rem;flex-wrap:wrap;margin-top:.75rem">
+        <button class="btn btn-primary btn-sm" onclick="queueLicenseActivate()">Activate</button>
+        <button class="btn btn-ghost btn-sm" onclick="queueLicenseRefresh()">Refresh License</button>
+        <button class="btn btn-outline-danger btn-sm" onclick="queueLicenseClearCache()">Clear Cache</button>
+      </div>
+      <div id="licMsg"></div>
+    </div>
+  </div>
+
+  <!-- Commands sub-tab -->
+  <div class="mtab-panel" id="mtabCommands">
+    <div class="panel-card" id="machCmdSection">
+      <h3>Send Remote Command</h3>
+      <div style="display:flex;gap:.75rem;align-items:flex-end;flex-wrap:wrap">
+        <div class="form-row"><label>Command</label><select id="cmdOp" onchange="updateCmdArgsHint()">
+          <option value="backup">Backup</option><option value="restore">Restore</option><option value="verify">Verify</option>
+          <option value="gc">GC (Garbage Collect)</option><option value="repack">Repack</option><option value="status">Status</option>
+          <option value="diag">Diagnostics</option><option value="put-details">Put Details</option><option value="get-details">Get Details</option>
+          <option value="store-bitlocker">Store BitLocker Keys</option>
+          <option value="plan-add">Plan Add</option><option value="plan-update">Plan Update</option><option value="plan-delete">Plan Delete</option>
+          <option value="plan-list">Plan List</option><option value="plan-run">Plan Run</option>
+          <option value="license-status">License Status</option><option value="license-refresh">License Refresh</option>
+          <option value="license-clear-cache">License Clear Cache</option><option value="license-activate">License Activate</option>
+        </select></div>
+        <div class="form-row"><label>Extra args</label><input id="cmdArgs" type="text" placeholder="e.g. --volume C:"><div id="cmdArgsHint" class="detail" style="margin-top:.25rem"></div></div>
+        <div class="form-row"><label>Schedule (optional)</label><input id="cmdScheduleLocal" type="datetime-local" step="60"><div class="detail" style="margin-top:.25rem">Leave empty to run now</div></div>
+        <div class="form-row"><label>&nbsp;</label><button class="btn btn-primary btn-sm" onclick="sendCmd()">Send Command</button></div>
+      </div>
+      <div id="cmdMsg"></div>
+    </div>
+    <div class="section-header"><h3>Command Queue</h3><button class="btn btn-outline-danger btn-sm" onclick="clearAllCommands()" id="clearCmdsBtn" style="display:none">Clear All</button></div>
+    <div id="machCmdTable"></div>
+    <div class="section-header" style="margin-top:1.25rem"><h3>Machine Logs</h3></div>
+    <div id="machLogsTable"></div>
+  </div>
+
 </div>
 
 </div><!-- /content -->

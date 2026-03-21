@@ -219,6 +219,17 @@ input[type="checkbox"] { display:inline-block; width:auto; margin-right:.35rem; 
 .login-box .btn-secondary { margin-top:.5rem; background:var(--surface2); color:var(--text); border:1px solid var(--border); }
 .change-pw { display:none; }
 
+/* ---- Machine detail sub-tabs ---- */
+.mtabs { display:flex; gap:0; border-bottom:1px solid var(--border); margin-bottom:1.25rem; }
+.mtab { background:none; border:none; border-bottom:2px solid transparent; padding:.55rem 1rem; font-size:.82rem; font-weight:600; color:var(--muted); cursor:pointer; transition:all .15s; }
+.mtab:hover { color:var(--text); background:var(--surface2); }
+.mtab.active { color:var(--accent); border-bottom-color:var(--accent); }
+.mtab-panel { display:none; }
+.mtab-panel.active { display:block; }
+.ipc-kv { display:grid; grid-template-columns:auto 1fr; gap:.25rem .75rem; font-size:.82rem; margin:.5rem 0; }
+.ipc-kv dt { color:var(--muted); font-weight:600; text-align:right; }
+.ipc-kv dd { color:var(--text); word-break:break-all; }
+
 /* ---- Responsive ---- */
 @media (max-width:900px) {
   .sidebar { width:60px; }
