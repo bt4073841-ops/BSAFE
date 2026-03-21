@@ -53,7 +53,7 @@ async function api(method, path, body = null) {
       showToast('Permission denied', 'error');
       return { ok: false, data: data, status: 403, error: 'Forbidden' };
     }
-    if (r.status >= 500) {
+    if (r.status >= 500 && r.status !== 502 && r.status !== 504) {
       showToast('Server error', 'error');
       return { ok: false, data: data, status: r.status, error: 'Server error' };
     }
@@ -493,6 +493,8 @@ async function agentIpc(verb, fields) {
   var res = await api('POST', API + '/agents/' + encodeURIComponent(selMachine) + '/ipc', { verb: verb, fields: fields || {} });
   if (!res.ok) {
     var msg = (res.data && res.data.error) ? res.data.error : (res.error || 'IPC query failed');
+    if (res.status === 502) msg = 'Agent is not connected via WebSocket. Ensure the BSAFE service is running and configured to connect to this Manager.';
+    if (res.status === 504) msg = 'Agent did not respond in time. The service may be busy or unreachable.';
     return { ok: false, error: msg };
   }
   return res.data || res;

@@ -818,7 +818,7 @@ async function api(method, path, body = null) {
       showToast('Permission denied', 'error');
       return { ok: false, data: data, status: 403, error: 'Forbidden' };
     }
-    if (r.status >= 500) {
+    if (r.status >= 500 && r.status !== 502 && r.status !== 504) {
       showToast('Server error', 'error');
       return { ok: false, data: data, status: r.status, error: 'Server error' };
     }
@@ -1259,6 +1259,8 @@ async function agentIpc(verb, fields) {
   var res = await api('POST', API + '/agents/' + encodeURIComponent(selMachine) + '/ipc', { verb: verb, fields: fields || {} });
   if (!res.ok) {
     var msg = (res.data && res.data.error) ? res.data.error : (res.error || 'IPC query failed');
+    if (res.status === 502) msg = 'Agent is not connected via WebSocket. Ensure the BSAFE service is running and configured to connect to this Manager.';
+    if (res.status === 504) msg = 'Agent did not respond in time. The service may be busy or unreachable.';
     return { ok: false, error: msg };
   }
   return res.data || res;
@@ -1315,15 +1317,15 @@ async function loadRemoteDestinations() {
           var d = parsed[i];
           h += '<tr><td style="font-weight:600">' + escHtml(d.name || d.Name || '') + '</td>';
           h += '<td style="word-break:break-all">' + escHtml(d.repo || d.Repo || d.path || d.Path || '') + '</td></tr>';
-        }
+)_BE1_" +
+  R"_BE2_(        }
         h += '</tbody></table>';
         el.innerHTML = h;
         return;
       }
     } catch (_) {}
     el.innerHTML = '<pre style="white-space:pre-wrap;font-size:.8rem;color:var(--text);max-height:300px;overflow:auto">' + escHtml(data) + '</pre>';
-)_BE1_" +
-  R"_BE2_(  } else if (r.output) {
+  } else if (r.output) {
     el.innerHTML = '<pre style="white-space:pre-wrap;font-size:.8rem;color:var(--text);max-height:300px;overflow:auto">' + escHtml(r.output) + '</pre>';
   } else {
     el.innerHTML = '<span class="detail" style="color:var(--muted)">No destinations configured.</span>';
@@ -1564,10 +1566,10 @@ function renderMachinePanel() {
     }
     live += '</div>';
   }
-  if (acts.length) {
-    live += '<div style="margin-top:.75rem;border:1px solid var(--border);border-radius:8px;padding:.6rem .75rem;background:var(--surface)">'
 )_BE2_" +
-  R"_BE3_(      + '<div style="font-weight:600;font-size:.8rem;color:var(--muted);text-transform:uppercase;letter-spacing:.04em;margin-bottom:.4rem">Live operation timeline</div>';
+  R"_BE3_(  if (acts.length) {
+    live += '<div style="margin-top:.75rem;border:1px solid var(--border);border-radius:8px;padding:.6rem .75rem;background:var(--surface)">'
+      + '<div style="font-weight:600;font-size:.8rem;color:var(--muted);text-transform:uppercase;letter-spacing:.04em;margin-bottom:.4rem">Live operation timeline</div>';
     for (var i = 0; i < Math.min(acts.length, 8); i++) {
       var a = acts[i];
       var col = a.status === 'running' ? 'var(--green)' : a.status === 'success' ? 'var(--green)' : a.status === 'failure' ? 'var(--red)' : 'var(--muted)';
@@ -1846,12 +1848,12 @@ function buildLicCommonArgs() {
 async function queueLicenseActivate() {
   var key = (document.getElementById('licKey').value || '').trim();
   if (!key) {
-    document.getElementById('licMsg').innerHTML = '<div class="msg-err">License key is required for activate.</div>';
+)_BE3_" +
+  R"_BE4_(    document.getElementById('licMsg').innerHTML = '<div class="msg-err">License key is required for activate.</div>';
     return;
   }
   var args = buildLicCommonArgs();
-)_BE3_" +
-  R"_BE4_(  args.push('--license-key "' + String(key).replace(/\\/g, '\\\\').replace(/"/g, '\\"') + '"');
+  args.push('--license-key "' + String(key).replace(/\\/g, '\\\\').replace(/"/g, '\\"') + '"');
   await queueRemoteCommand('license-activate', args.join(' '), 'licMsg');
 }
 
@@ -2130,11 +2132,11 @@ function updateCmdArgsHint() {
   var hint = document.getElementById('cmdArgsHint');
   if (!args || !hint) return;
   if (op === 'backup') {
-    args.placeholder = 'e.g. --volume C: --no-transient';
+)_BE4_" +
+  R"_BE5_(    args.placeholder = 'e.g. --volume C: --no-transient';
     hint.textContent = 'Backup example: --volume C: --no-transient';
   } else if (op === 'restore') {
-)_BE4_" +
-  R"_BE5_(    args.placeholder = 'e.g. --manifest <path.bmf> --to C:\\RestoreTarget';
+    args.placeholder = 'e.g. --manifest <path.bmf> --to C:\\RestoreTarget';
     hint.textContent = 'Restore example: --manifest <file> --to <path> (adjust for your workflow).';
   } else if (op === 'license-activate') {
     args.placeholder = 'e.g. --license-key BSAFE-XXXX --dont-verify-cert';
@@ -2409,10 +2411,10 @@ async function loadSettings() {
     if (joinCmdEl) joinCmdEl.value = 'bsafe set-server --server-url ' + proto + '://<host>:' + (s.port || '') + ' --api-key ' + (s.apiKey || '');
     if (versionEl) versionEl.value = s.version || '-';
     if (dataDirEl) dataDirEl.value = s.dataDir || '-';
-    if (tlsEl) tlsEl.value = s.tls ? 'Enabled' : 'Disabled';
-    if (agentCountEl) agentCountEl.value = String(s.agentCount || 0);
 )_BE5_" +
-  R"_BE6_(    if (!managerCfg) managerCfg = { apiKey: s.apiKey };
+  R"_BE6_(    if (tlsEl) tlsEl.value = s.tls ? 'Enabled' : 'Disabled';
+    if (agentCountEl) agentCountEl.value = String(s.agentCount || 0);
+    if (!managerCfg) managerCfg = { apiKey: s.apiKey };
     var sidebarVer = document.getElementById('sidebarVer');
     if (sidebarVer && s.version) sidebarVer.textContent = 'v' + s.version;
   }
