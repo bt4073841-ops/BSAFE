@@ -100,7 +100,7 @@
       <ol>
         <li><strong>LocalIpcTrustMode</strong>
           <ul>
-            <li>Registry: <code>HKLM\SOFTWARE\BSAFE\Config\LocalIpcTrustMode</code></li>
+            <li>Registry: <code>HKLM\SOFTWARE\bsafe\Config\LocalIpcTrustMode</code></li>
             <li>Values: <code>enforced</code> (default), <code>permissive</code>, <code>off</code></li>
             <li><code>off</code>: any local process can connect. Use only for debugging. Service logs a warning at startup.</li>
           </ul>
@@ -113,8 +113,8 @@
         </li>
         <li><strong>Install</strong>
           <ul>
-            <li><code>BSAFE_Service.exe --install</code> (requires admin)</li>
-            <li><code>BSAFE_Service.exe --uninstall</code></li>
+            <li><code>bsafe_service.exe --install</code> (requires admin; normal installs use <code>bsafe_agent.msi</code>)</li>
+            <li><code>bsafe_service.exe --uninstall</code></li>
           </ul>
         </li>
       </ol>
@@ -125,7 +125,7 @@
         <li>Check Event Viewer: Windows Logs &gt; Application for BSAFEService</li>
         <li>Check <code>%ProgramData%\BSAFE\service_audit.log</code> (or updater dir)</li>
         <li>Service recovery policy: 3 restarts, 60s delay; then manual intervention</li>
-        <li>For diagnostics: run <code>BSAFE_Service.exe --console</code> to capture logs</li>
+        <li>For diagnostics: run <code>bsafe_service.exe --console</code> to capture logs</li>
       </ol>
     </div>
   </div>

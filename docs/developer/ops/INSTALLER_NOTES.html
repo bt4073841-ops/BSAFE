@@ -34,22 +34,23 @@
       </ul>
       <p>Detection uses registry:</p>
       <ul>
-        <li><code>HKLM\Software\BSAFE</code> <code>Installed</code> – presence indicates an existing install (used to show the Upgrade/Remove choice screen; when absent, Welcome goes directly to Manager join for fresh install).</li>
-        <li><code>HKLM\Software\BSAFE\Config</code> <code>InstalledVersion</code> – used to grey out Upgrade when the version matches the MSI.</li>
+        <li><code>HKLM\Software\bsafe</code> <code>Installed</code> – presence indicates an existing install (used to show the Upgrade/Remove choice screen; when absent, Welcome goes directly to Manager join for fresh install).</li>
+        <li><code>HKLM\Software\bsafe\Config</code> <code>InstalledVersion</code> – used to grey out Upgrade when the version matches the MSI.</li>
+        <li><code>HKLM\Software\bsafe\Installer</code> <code>ProductCode</code> – product GUID for the installed package; used when Remove runs standard uninstall.</li>
       </ul>
-      <p>After choosing Upgrade, the wizard continues with license and install. Choosing Remove: you see ConfirmRemoveDlg ("Click Remove to continue or Back to cancel"). Clicking Remove runs <code>UninstallHelper.exe</code> (embedded in the MSI, built as a Windows-subsystem app so no console window flashes). The helper copies itself to <code>%ProgramData%\BSAFE\BSAFE_UninstallDefer.exe</code> and starts that copy <strong>outside</strong> the installer process tree. The primary launch is <strong>WMI <code>Win32_Process.Create</code></strong> on that path (avoids the MSI job object killing children when the custom action returns). The deferred copy waits for the parent <code>msiexec</code> to exit, then runs <code>msiexec /x {ProductCode} /passive</code> so you get the normal Windows Installer uninstall progress UI (not a silent <code>/qn</code> run). If WMI fails, the same copied EXE is started with <code>CREATE_BREAKAWAY_FROM_JOB</code> as a fallback.</p>
-      <p><strong>Troubleshooting Remove:</strong> Log file <code>%ProgramData%\BSAFE\uninstall_helper.log</code> (UTF-8) records each step. If Remove still does nothing, check that WMI is not blocked for administrators on the machine.</p>
+      <p>After choosing Upgrade, the wizard continues with license and install. Choosing Remove: you see ConfirmRemoveDlg. Clicking Remove starts the <strong>same Windows Installer uninstall</strong> as Add/Remove Programs: the bootstrap wizard exits, then <code>msiexec /x {ProductCode}</code> runs for the product code stored at <code>HKLM\Software\bsafe\Installer</code> <code>ProductCode</code> (interactive uninstall UI, not silent). A UI custom action uses <code>cmd /c start</code> so the new <code>msiexec</code> session begins after this MSI UI closes, which avoids &quot;another program is being installed&quot; (1618) from a nested uninstall in the same session.</p>
+      <p><strong>Troubleshooting Remove:</strong> If nothing happens, confirm <code>ProductCode</code> exists under <code>HKLM\Software\bsafe\Installer</code> and that you launched the MSI elevated (same as a normal per-machine uninstall).</p>
 
       <h3>UI flow and cost calculation</h3>
       <p>The installer skips the directory selection screen (InstallDirDlg). Flow: Welcome &rarr; ManagerJoinDlg or BsafeChoiceDlg &rarr; License &rarr; VerifyReadyDlg (Ready to Install). The "Computing space requirements" step runs when transitioning from License to VerifyReadyDlg (CostInitialize, FileCost, CostFinalize in the UI sequence).</p>
-      <p><strong>If cost calculation feels slow:</strong> The MSI sets <code>MSIFASTINSTALL=3</code> (skip restore point + only file costing) to speed this up. Override via command line: <code>msiexec /i BSAFE_Installer.msi MSIFASTINSTALL=0</code> to restore full costing. Large packages (thousands of files/components) can hit MSI limits; BSAFE has a small footprint (~20 components). Slow disks, antivirus, or network drives can also delay costing.</p>
+      <p><strong>If cost calculation feels slow:</strong> The MSI sets <code>MSIFASTINSTALL=3</code> (skip restore point + only file costing) to speed this up. Override via command line: <code>msiexec /i bsafe_agent.msi MSIFASTINSTALL=0</code> to restore full costing. Large packages (thousands of files/components) can hit MSI limits; BSAFE has a small footprint (~20 components). Slow disks, antivirus, or network drives can also delay costing.</p>
 
       <h2>3. Installed components</h2>
       <table>
         <thead><tr><th>Binary</th><th>Purpose</th></tr></thead>
         <tbody>
           <tr><td><code>bsafe.exe</code></td><td>CLI agent (backup, restore, verify, all repo operations)</td></tr>
-          <tr><td><code>BSAFE_Service.exe</code></td><td>Windows service (scheduling, IPC, updates)</td></tr>
+          <tr><td><code>bsafe_service.exe</code></td><td>Windows service (scheduling, IPC, updates)</td></tr>
           <tr><td><code>bsafe_ui.exe</code></td><td>WPF desktop configurator (GUI, no Windows App Runtime required)</td></tr>
         </tbody>
       </table>
@@ -57,11 +58,11 @@
       <p>Windows service: <code>BSAFEService</code> (auto-start, LocalSystem).</p>
 
       <h2>4. Initial configuration defaults</h2>
-      <p>Written to <code>HKLM\Software\BSAFE\Config\</code>:</p>
+      <p>Written to <code>HKLM\Software\bsafe\Config\</code>:</p>
       <table>
         <thead><tr><th>Key</th><th>Default</th></tr></thead>
         <tbody>
-          <tr><td><code>InstalledVersion</code></td><td><code>1.0.0.0</code></td></tr>
+          <tr><td><code>InstalledVersion</code></td><td>Set from build (<code>Directory.Build.props</code> / WiX <code>BSAFE_VERSION</code>), not a fixed literal</td></tr>
           <tr><td><code>UpdateChannel</code></td><td><code>stable</code></td></tr>
           <tr><td><code>ConfigSchemaVersion</code></td><td><code>1</code></td></tr>
           <tr><td><code>SigningPolicy</code></td><td><code>sha256-required</code></td></tr>
@@ -92,20 +93,20 @@
       <h2>7. Build notes</h2>
       <ul>
         <li>WiX project packages binaries from <code>x64\&lt;Configuration&gt;\</code>.</li>
-        <li>Ensure <code>bsafe.exe</code> and <code>BSAFE_Service.exe</code> exist before MSI build.</li>
+        <li>Ensure <code>bsafe.exe</code> and <code>bsafe_service.exe</code> exist before MSI build.</li>
         <li>Ensure <code>bsafe_ui</code> publish output exists at: <code>bsafe_ui\bin\x64\Release\net8.0-windows\win-x64\</code> (including <code>bsafe_ui.exe</code>).</li>
       </ul>
 
       <h3>MSI install arguments</h3>
       <p>Silent install and optional pre-configuration:</p>
-      <pre>msiexec /i BSAFE_Installer.msi /qn</pre>
+      <pre>msiexec /i bsafe_agent.msi /qn</pre>
       <p>With license server URL and Manager join key:</p>
-      <pre>msiexec /i BSAFE_Installer.msi /qn LICENSE_SERVER_URL="https://api.example.com" MANAGER_JOIN_KEY="your-join-key"</pre>
+      <pre>msiexec /i bsafe_agent.msi /qn LICENSE_SERVER_URL="https://api.example.com" MANAGER_JOIN_KEY="your-join-key"</pre>
       <p>Optional: <code>MANAGER_SERVER_URL</code> overrides the Manager URL when different from the license server. <code>NOSTART=1</code> skips launching the app after install.</p>
       <h4>Interactive (GUI) install</h4>
       <p>When run without <code>/qn</code>, the installer shows a wizard. On fresh install, Welcome leads to "Select a Management Option" (Manager join); on upgrade/remove, to the choice screen. The install directory is fixed to <code>C:\Program Files\BSAFE\</code> (no directory picker).</p>
       <ul>
-        <li><strong>Yes, join a Manager</strong> – Enter the Manager URL and connection key. These are written to <code>HKLM\Software\BSAFE\Config</code> on first install.</li>
+        <li><strong>Yes, join a Manager</strong> – Enter the Manager URL and connection key. These are written to <code>HKLM\Software\bsafe\Config</code> on first install.</li>
         <li><strong>No, install standalone</strong> – Skips Manager configuration. The agent can be joined later from the Configurator.</li>
       </ul>
       <table>
@@ -120,11 +121,11 @@
       </table>
 
       <h3>MSI build command</h3>
-      <pre>dotnet build "BSAFE_Installer/BSAFE_Installer.wixproj" -c Release -p:Platform=x64</pre>
+      <pre>dotnet build "bsafe_installer/bsafe_installer.wixproj" -c Release -p:Platform=x64</pre>
 
       <h3>Recovery/PE build</h3>
-      <pre>msbuild BSAFE.sln /t:BSAFE /p:Configuration=Recovery /p:Platform=x64</pre>
-      <p>Produces <code>bsafe_recovery.exe</code> for WinPE rescue disks.</p>
+      <pre>msbuild BSAFE.sln /t:bsafe /p:Configuration=Recovery /p:Platform=x64</pre>
+      <p>Native project name in <code>BSAFE.sln</code> is <code>bsafe</code> (not the old all-caps target). Produces <code>x64\Recovery\bsafe_recovery.exe</code> for WinPE rescue disks.</p>
 
       <h2>8. Prerequisites (BSAFE Configurator GUI)</h2>
       <p>The Configurator (<code>bsafe_ui.exe</code>) is a WPF app and requires .NET 8 Desktop Runtime. Windows 10/11 often include it; on Windows Server 2016 or older systems, install it separately. No Windows App Runtime is needed.</p>

@@ -75,6 +75,10 @@ std::string ListSnapshots(const std::wstring& repo, bool includeDisks = true);
 //   VOL\t<manifest_bsm>\t<volume_label>\t<fs>\t<start>\t<length>
 std::string ListDiskVolumes(const std::wstring& repo, const std::string& bdmFilename);
 
+// Enumerate this machine's mounted drives and optional physical disk indices (for Manager plan UI).
+// JSON array of objects: {"value":"C:","label":"C: (NTFS) ~100 GB"}, {"value":"disk:0","label":"Physical disk 0"}, ...
+std::string ListLocalMountedVolumesJson();
+
 // Stored backup path (registry) and share credentials (Credential Manager).
 std::string GetBackupPath();
 bool SetBackupPath(const std::wstring& path);

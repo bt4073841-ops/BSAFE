@@ -38,7 +38,7 @@
       </ul>
 
       <h2>Manager &lt;-&gt; agent command endpoints</h2>
-      <p class="callout"><strong>Note:</strong> Heartbeat and command endpoints are implemented by <strong>BSAFE_Manager</strong>, not by the licensing site (licensing-php). The licensing site implements only license, account, update, and admin endpoints. Agents talk to the Manager for heartbeats and commands; they talk to the licensing site for license activate/refresh and updates.</p>
+      <p class="callout"><strong>Note:</strong> Heartbeat and command endpoints are implemented by <strong>bsafe_manager</strong> (the management server), not by the licensing site (licensing-php). The licensing site implements only license, account, update, and admin endpoints. Agents talk to the Manager for heartbeats and commands; they talk to the licensing site for license activate/refresh and updates.</p>
       <ul>
         <li><code>POST /api/heartbeat</code> - agent heartbeat (machine, version, os, uptime, timestamp)</li>
         <li><code>POST /api/activity</code> - live/terminal activity telemetry</li>

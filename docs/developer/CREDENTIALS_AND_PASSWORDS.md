@@ -7,7 +7,7 @@ How BSAFE stores and uses Windows Credential Manager and related settings so beh
 ## Storage: Credential Manager first, then registry fallback
 
 1. **Primary:** **Windows Credential Manager** with `CRED_PERSIST_LOCAL_MACHINE` so the **service** (LocalSystem) can read them. Target names are prefixed with `BSAFE:`.
-2. **Fallback (Server 2016 / Server Core):** If `CredWriteW` or `CredReadW` fails (e.g. Credential Manager not available or not usable by the service), credentials are stored and read from **HKLM\SOFTWARE\BSAFE\Credentials** as DPAPI-encrypted REG_BINARY blobs. Only the local machine can decrypt them; entropy is used so only BSAFE can decrypt. This allows scheduled backup jobs to access UNC shares and encrypted repos even when Credential Manager is not used.
+2. **Fallback (Server 2016 / Server Core):** If `CredWriteW` or `CredReadW` fails (e.g. Credential Manager not available or not usable by the service), credentials are stored and read from **HKLM\SOFTWARE\bsafe\Credentials** as DPAPI-encrypted REG_BINARY blobs. Only the local machine can decrypt them; entropy is used so only BSAFE can decrypt. This allows scheduled backup jobs to access UNC shares and encrypted repos even when Credential Manager is not used.
 
 | Type | Key (after BSAFE:) | Stored by | Used by |
 |------|--------------------|-----------|---------|
@@ -46,7 +46,7 @@ How BSAFE stores and uses Windows Credential Manager and related settings so beh
 
 - **Test read/write** runs in the **GUI process** (your user). It can use your current logon to the share, so it may succeed even if the service has no stored credentials.
 - **Scheduled jobs** run in the **BSAFE service** (LocalSystem). The service has no user session and must use stored credentials (Credential Manager or registry fallback).
-- If Credential Manager is unavailable or fails for the service (e.g. on some Server 2016 / Server Core setups), **store** now falls back to writing an encrypted blob under `HKLM\SOFTWARE\BSAFE\Credentials`, and **read** falls back to reading and decrypting it. So after saving the destination with username and password, the service will have credentials for the job.
+- If Credential Manager is unavailable or fails for the service (e.g. on some Server 2016 / Server Core setups), **store** now falls back to writing an encrypted blob under `HKLM\SOFTWARE\bsafe\Credentials`, and **read** falls back to reading and decrypting it. So after saving the destination with username and password, the service will have credentials for the job.
 - Ensure you **enter username and password** and click **Save** (or use Test read/write with password filled) so the service receives and stores credentials. If you only run Test without saving credentials, the job will still have nothing to use.
 
 ---

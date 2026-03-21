@@ -13,11 +13,11 @@
       BSAFE
     </a>
     <span class="doc-title">Documentation</span>
-    <nav class="doc-nav"><a href="index.html">Web docs</a> &nbsp; <a href="../README.html">Docs index</a></nav>
+    <nav class="doc-nav"><a href="index.html">User docs</a> &nbsp; <a href="../README.html">Docs home</a></nav>
   </header>
   <div class="container">
     <div class="card">
-      <div class="crumbs"><a href="../README.html">Docs index</a> / User guides</div>
+      <div class="crumbs"><a href="../README.html">Docs home</a> / <a href="index.html">User docs</a> / Local app: Plans</div>
       <h1>BSAFE User Guide - Local App Plans</h1>
       <p class="lead">This page covers how to create, run, and maintain backup plans in the Local app.</p>
 
@@ -41,34 +41,34 @@
 
       <h2>Create your first plan</h2>
       <ol>
-        <li>Open <strong>Plans</strong> tab.</li>
-        <li>Enter repo path and plan details.</li>
-        <li>Select <strong>Add Plan</strong>.</li>
-        <li>Select <strong>List Plans</strong> to verify it exists.</li>
+        <li>Open <strong>Backup</strong>. On <strong>Choose Backup Action</strong>, pick <strong>Destination</strong> if you still need a repo, or <strong>Plan</strong> to open <strong>Create or Edit Plan</strong>.</li>
+        <li>Choose destination, plan name, type, retention, volumes, and schedule.</li>
+        <li>Click <strong>Save</strong>.</li>
+        <li>Use the <strong>List</strong> card to open <strong>Backup Plans</strong> and click <strong>Refresh</strong> to verify the plan appears.</li>
       </ol>
       <div class="callout callout-tip">
         <div class="callout-title">Tip</div>
-        <p>Run <strong>List Plans</strong> immediately after add/update to confirm the saved values.</p>
+        <p>After saving, open <strong>List</strong> and <strong>Refresh</strong> so the grid shows the new plan.</p>
       </div>
 
       <h2>Run a plan now</h2>
       <ol>
-        <li>Select the plan name.</li>
-        <li>Select <strong>Run Plan</strong>.</li>
-        <li>Watch progress and final result in <strong>Output</strong>.</li>
+        <li>From <strong>Backup Plans</strong>, click a row to select it, then the <strong>Run backup</strong> icon (tooltip on the play icon), or open the plan with <strong>Edit plan</strong> and click <strong>Run Plan</strong>.</li>
+        <li>Watch the progress bar and messages at the top of the window when a backup runs.</li>
+        <li>Review details on the <strong>Logs</strong> tab.</li>
       </ol>
 
       <h2>Change or remove a plan</h2>
       <ul>
-        <li><strong>Update Plan:</strong> edit fields and apply update.</li>
-        <li><strong>Delete Plan:</strong> removes schedule/definition for that plan name.</li>
+        <li><strong>Edit plan:</strong> pencil icon on the row in <strong>Backup Plans</strong>, change fields, then <strong>Save</strong>.</li>
+        <li><strong>Delete plan:</strong> trash icon on the row (removes that plan definition for the repo).</li>
       </ul>
 
       <h2>Scheduled backup automation</h2>
       <p>Scheduled backups run automatically when the <strong>BSAFE Windows service</strong> is running. The service checks plans every 15 seconds and starts a backup when the current <strong>local system time</strong> matches the plan schedule.</p>
       <ul>
         <li><strong>Schedule times are local time.</strong> The start/end window you set in the GUI (e.g. 6:00 to 18:00) is stored as-is and compared to the machine's local time. So "2 PM to 6 PM" runs at 2 PM to 6 PM on that PC.</li>
-        <li>Ensure the service is running (Service tab: Status / Start Service). If the service is stopped, no scheduled backups will run.</li>
+        <li>Ensure the <strong>BSAFEService</strong> Windows service is running (use <strong>Logs</strong> &gt; <strong>Status</strong>, <strong>Start service</strong> on the feedback strip if shown, or <code>services.msc</code>). If the service is stopped, no scheduled backups will run.</li>
         <li>For encrypted repos, store the encryption password in Windows Credential Manager when creating the plan so the service can run backups without user input.</li>
       </ul>
 
@@ -78,17 +78,12 @@
         <li><strong>Default:</strong> 5 minutes. The service will catch up any missed slot up to 5 minutes after the scheduled time.</li>
         <li><strong>Range:</strong> 0 (disabled) to 30 minutes.</li>
         <li><strong>To change:</strong> Open the <strong>Reports</strong> tab in the Local app, find <em>Scheduler catch-up grace window</em>, set the minutes value (0–30), and select <strong>Save Scheduler</strong>.</li>
-        <li><strong>CLI alternative:</strong> <code>bsafe.exe scheduler-catchup-get</code> shows the current value; <code>bsafe.exe scheduler-catchup-set --scheduler-catchup-minutes 10</code> sets it to 10 minutes. The setting is stored in the Windows Registry (<code>HKLM\SOFTWARE\BSAFE\Config\SchedulerCatchupMinutes</code>) and takes effect on the next scheduler poll without a service restart.</li>
+        <li><strong>CLI alternative:</strong> <code>bsafe.exe scheduler-catchup-get</code> shows the current value; <code>bsafe.exe scheduler-catchup-set --scheduler-catchup-minutes 10</code> sets it to 10 minutes. The setting is stored in the Windows Registry (<code>HKLM\SOFTWARE\bsafe\Config\SchedulerCatchupMinutes</code>) and takes effect on the next scheduler poll without a service restart.</li>
       </ul>
       <p>The audit log (service_audit.log) records whether each run was triggered at its exact scheduled minute or as a catch-up within the grace window.</p>
 
-      <h2>Scheduler status</h2>
-      <p>Select <strong>Scheduler Status</strong> to view current plan schedule and run state. Check:</p>
-      <ul>
-        <li>Next run time (local)</li>
-        <li>Last run result</li>
-        <li>Last error text</li>
-      </ul>
+      <h2>Scheduler and plan status in the UI</h2>
+      <p>There is no separate &quot;Scheduler Status&quot; button. When you open <strong>Backup Plans</strong> and <strong>Refresh</strong>, the app loads plans and scheduler hints together. Use the <strong>Schedule</strong> column and <strong>Last Status</strong> on each row, and read <strong>Logs</strong> and <code>%ProgramData%\BSAFE\Updater\service_audit.log</code> for detail.</p>
       <p>If a plan never runs: confirm the service is running, the repo path is reachable (and credentials set for UNC), and the schedule window and days match when you expect (all times are local). If the plan runs intermittently and you see UNC errors at the exact scheduled minute in the logs, the catch-up grace window (described above) addresses this.</p>
 
       <h2>Common plan mistakes</h2>
@@ -112,7 +107,7 @@ example: acct-pc-c-daily</pre>
       <h2>Server Core / no desktop (CLI only)</h2>
       <p>On Windows Server without Desktop Experience (Server Core), or any machine where the GUI is not installed, configure destinations, credentials, and schedules using only <code>bsafe.exe</code>. The same credentials and plans are used whether you set them from the GUI or the CLI.</p>
       <ol>
-        <li><strong>Install</strong> <code>bsafe.exe</code> and <code>BSAFE_Service.exe</code> (e.g. under Program Files). Start the BSAFE service.</li>
+        <li><strong>Install</strong> with <code>bsafe_agent.msi</code> (installs <code>bsafe.exe</code>, <code>bsafe_service.exe</code>, <code>bsafe_ui.exe</code> under Program Files) and ensure the BSAFE service is running.</li>
         <li><strong>Add destination (UNC):</strong><br>
           <code>bsafe.exe add-destination --name NAS --repo "\\server\share\BSAFE\backup"</code></li>
         <li><strong>Store credentials for that destination</strong> (required for backup and scheduled runs):<br>
@@ -125,10 +120,11 @@ example: acct-pc-c-daily</pre>
           <code>bsafe.exe backup --destination NAS --volume C:</code></li>
       </ol>
       <p>All configuration (destinations, credentials, plans, license cache) is stored in <code>HKEY_LOCAL_MACHINE</code> and Credential Manager, so no user profile or desktop is required. You can mix GUI and CLI: e.g. set a destination in the GUI and run <code>bsafe.exe backup --destination &lt;label&gt;</code> from the CLI, or set everything from the CLI on a headless server.</p>
-      <p>Mount: <code>BSAFE mount --repo &lt;path&gt; --latest</code> (or <code>--destination NAS</code>) runs an interactive CLI shell (ls, cd, get, etc.) to browse and extract files. For GUI browsing, use the Configurator Repo browser or <code>bsafe browse --list-dir</code>.</p>
+      <p>Mount: <code>bsafe.exe mount --repo &lt;path&gt; --latest</code> (or <code>--destination NAS</code>) runs an interactive CLI shell (ls, cd, get, etc.) to browse and extract files. For GUI browsing, use the Configurator Recover flows or <code>bsafe.exe browse --list-dir</code>.</p>
 
       <h2>Next steps</h2>
       <ul>
+        <li>Configurator labels: <a href="USER_CONFIGURATOR_REFERENCE.html"><code>USER_CONFIGURATOR_REFERENCE.html</code></a></li>
         <li>Start-to-finish setup: <a href="USER_GETTING_STARTED.html"><code>USER_GETTING_STARTED.html</code></a></li>
         <li>Connection/license troubleshooting: <a href="USER_TROUBLESHOOTING_ACTIVATION_CONNECTION.html"><code>USER_TROUBLESHOOTING_ACTIVATION_CONNECTION.html</code></a></li>
       </ul>

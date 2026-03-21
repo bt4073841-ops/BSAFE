@@ -49,7 +49,7 @@
       <h2>Notes (no code change or optional later)</h2>
       <ul>
         <li><strong>SMTP credentials:</strong> Service test, CLI test, and actual report delivery pass SMTP user/password when configured, via <code>curl.exe</code> (smtp:// URL with optional user:password).</li>
-        <li><strong>Report email config in registry:</strong> Passwords are stored in <code>HKLM\SOFTWARE\BSAFE\Config</code> as plain text. For higher security consider DPAPI or a credential store.</li>
+        <li><strong>Report email config in registry:</strong> Passwords are stored in <code>HKLM\SOFTWARE\bsafe\Config</code> as plain text. For higher security consider DPAPI or a credential store.</li>
         <li><strong>Recover list/browse timeouts:</strong> <code>list</code> and <code>browse</code> use the generic <code>run_cli</code> timeout (6.5 hours). For very large repos a longer timeout might be needed.</li>
       </ul>
 
@@ -60,17 +60,17 @@
       <ol>
         <li><strong>IPC client: unbounded response read</strong> – Cap response at 2MB (<code>MaxResponseBytes</code>). (<code>LocalIpcClient.cs</code>)</li>
         <li><strong>IPC client: response verb not validated</strong> – Require <code>response.Verb</code> to be <code>"response"</code> (case-insensitive). (<code>LocalIpcClient.cs</code>)</li>
-        <li><strong>Manager: WebSocket heartbeat machine not validated</strong> – In <code>ws_process_heartbeat</code>, call <code>valid_name_field(machine, 128)</code>; if false, log and return. (<code>BSAFE_Manager/src/main.cpp</code>)</li>
+        <li><strong>Manager: WebSocket heartbeat machine not validated</strong> – In <code>ws_process_heartbeat</code>, call <code>valid_name_field(machine, 128)</code>; if false, log and return. (<code>bsafe_manager/src/main.cpp</code>)</li>
       </ol>
 
       <h3>Files touched in this review</h3>
       <ul>
-        <li><code>BSAFE_Service/src/service_main.cpp</code> – report_email_test escaping and exit code</li>
+        <li><code>bsafe_service/src/service_main.cpp</code> – report_email_test escaping and exit code</li>
         <li><code>BSAFE/src/bsafe_report.cpp</code> – EmailReportAsync escaping</li>
         <li><code>BSAFE/src/cmd_report.cpp</code> – cmd_report_email_test; single-quote escaping</li>
-        <li><code>BSAFE_GUI/MainWindow.cs</code> – restore uniquify, report Save validation</li>
-        <li><code>BSAFE_Manager/src/main.cpp</code> – Report email section, WebSocket heartbeat validation</li>
-        <li><code>BSAFE_GUI/LocalIpcClient.cs</code> – max response size 2MB; require response verb</li>
+        <li><code>bsafe_ui/MainWindow.xaml.cs</code> – restore uniquify, report Save validation</li>
+        <li><code>bsafe_manager/src/main.cpp</code> – Report email section, WebSocket heartbeat validation</li>
+        <li><code>bsafe_ui/LocalIpcClient.cs</code> – max response size 2MB; require response verb</li>
       </ul>
 
       <h2>Related docs</h2>

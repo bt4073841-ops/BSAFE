@@ -19,7 +19,7 @@
     <div class="card">
       <div class="crumbs"><a href="../README.html">Docs index</a> / Design</div>
       <h1>Cloud Backup Design (Future)</h1>
-      <p class="lead"><strong>Purpose:</strong> Business licensing feature to protect cloud-synced folders with deduplication and version history. We do not back up everything; only files that change. Primary approach: auto git on changes. BSAFE_Service monitors OneDrive, Dropbox, Google Drive, etc. when configured, and backs up each new version on save. Retention: configurable like other backups; default keep last 3 versions per file (since there can be many saves). Restore: browse and restore individual files, or export to ISO, IMG, VHDX, etc.</p>
+      <p class="lead"><strong>Purpose:</strong> Business licensing feature to protect cloud-synced folders with deduplication and version history. We do not back up everything; only files that change. Primary approach: auto git on changes. <code>bsafe_service.exe</code> monitors OneDrive, Dropbox, Google Drive, etc. when configured, and backs up each new version on save. Retention: configurable like other backups; default keep last 3 versions per file (since there can be many saves). Restore: browse and restore individual files, or export to ISO, IMG, VHDX, etc.</p>
 
       <h2>1. Problem Statement</h2>
       <p>Cloud sync (OneDrive, etc.) recycle bins and version history have limits:</p>
@@ -57,7 +57,7 @@
       <h3>Mode B: Auto git on changes (primary)</h3>
       <ol>
         <li>User configures which cloud sync folders to monitor: OneDrive, Dropbox, Google Drive, etc.</li>
-        <li>BSAFE_Service monitors those folders when configured (ReadDirectoryChangesW, USN journal).</li>
+        <li>The BSAFE service (<code>bsafe_service.exe</code>) monitors those folders when configured (ReadDirectoryChangesW, USN journal).</li>
         <li>When a file changes: back up the new version. Over time, version history builds (v1, v2, v3, ...).</li>
         <li>Retention: keep last N versions per file (default 3). Configurable like other BSAFE backups.</li>
         <li>Restore: browse by file and version; restore one file or a few. Or export full snapshot to ISO, IMG, VHDX.</li>
@@ -81,11 +81,11 @@
 
       <h3>4.3 Service integration</h3>
       <ul>
-        <li><strong>BSAFE_Service</strong> monitors cloud sync folders when cloud backup is configured.</li>
+        <li><strong>bsafe_service.exe</strong> monitors cloud sync folders when cloud backup is configured.</li>
         <li><strong>Providers:</strong> OneDrive, Dropbox, Google Drive, etc. User enables each in config.</li>
         <li><strong>Default paths (Windows):</strong> OneDrive: <code>%USERPROFILE%\OneDrive</code> (personal), <code>%USERPROFILE%\OneDrive - &lt;Tenant&gt;</code> (business); Dropbox: <code>%USERPROFILE%\Dropbox</code>; Google Drive: <code>%USERPROFILE%\Google Drive</code> or <code>%USERPROFILE%\My Drive</code></li>
         <li>Service starts monitoring on startup; adds/removes watchers when config changes.</li>
-        <li><strong>Implementation note:</strong> Add cloud monitor as a background component in <code>BSAFE_Service/src/service_main.cpp</code>, similar to the scheduler thread. Config stored in registry or config file; see ARCHITECTURE_BASELINE for service structure.</li>
+        <li><strong>Implementation note:</strong> Add cloud monitor as a background component in <code>bsafe_service/src/service_main.cpp</code>, similar to the scheduler thread. Config stored in registry or config file; see ARCHITECTURE_BASELINE for service structure.</li>
       </ul>
 
       <h3>4.4 Retention</h3>
@@ -127,7 +127,7 @@
       <p><strong>Mode B (auto git on changes):</strong></p>
       <ol start="5">
         <li>File system change monitoring (ReadDirectoryChangesW or USN journal).</li>
-        <li>BSAFE_Service integration: monitor OneDrive, Dropbox, Google Drive folders when configured; default paths; add/remove watchers on config change.</li>
+        <li>Service integration (<code>bsafe_service.exe</code>): monitor OneDrive, Dropbox, Google Drive folders when configured; default paths; add/remove watchers on config change.</li>
         <li>Retention: per-file version limit (default 3); GC integration.</li>
       </ol>
       <p><strong>Restore:</strong></p>

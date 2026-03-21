@@ -47,6 +47,7 @@
 #include <string>
 #include <thread>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 #include "structured_log.h"
@@ -1248,6 +1249,7 @@ struct HttpRequest {
   std::string method;
   std::string path;
   std::string rawTarget;
+  std::string peerIp;
   std::unordered_map<std::string, std::string> headers;
   std::string body;
 };
@@ -1334,6 +1336,13 @@ static HttpRequest parse_request(Connection& c) {
 }
 
 static void send_response(Connection& c, const HttpResponse& resp) {
+  bool hasCustomCache = false;
+  for (const auto& h : resp.extraHeaders) {
+    if (h.size() > 13 && (h[0] == 'C' || h[0] == 'c') && h.compare(0, 14, "Cache-Control:") == 0) {
+      hasCustomCache = true;
+      break;
+    }
+  }
   std::ostringstream o;
   o << "HTTP/1.1 " << resp.status << " " << resp.statusText << "\r\n";
   o << "Content-Type: " << resp.contentType << "\r\n";
@@ -1342,7 +1351,7 @@ static void send_response(Connection& c, const HttpResponse& resp) {
   o << "Access-Control-Allow-Methods: GET, POST, DELETE, OPTIONS\r\n";
   o << "X-Content-Type-Options: nosniff\r\n";
   o << "X-Frame-Options: DENY\r\n";
-  o << "Cache-Control: no-store\r\n";
+  if (!hasCustomCache) o << "Cache-Control: no-store\r\n";
   o << "Connection: close\r\n";
   for (const auto& h : resp.extraHeaders) o << h << "\r\n";
   o << "\r\n";
@@ -1481,15 +1490,166 @@ static void ws_unregister_client(const std::string& machine, const std::shared_p
   if (it != g_wsClients.end() && it->second == client) g_wsClients.erase(it);
 }
 
+// Mask sensitive JSON string fields in-place.  Replaces the value of any
+// key matching the list with "********".  Only handles simple "key":"value"
+// patterns (not nested objects or arrays).
+static const char* kSecretFieldNames[] = {
+  "smtpPassword", "password", "secret", "apiKey", "api_key",
+  "token", "licenseKey", "license_key", "credential",
+  "accessKey", "access_key", "authToken", "auth_token",
+  "agent_token",
+  nullptr
+};
+
+static std::string mask_secret_fields(const std::string& json) {
+  std::string masked = json;
+  for (int si = 0; kSecretFieldNames[si]; ++si) {
+    std::string needle = std::string("\"") + kSecretFieldNames[si] + "\":\"";
+    size_t pos = masked.find(needle);
+    while (pos != std::string::npos) {
+      size_t valStart = pos + needle.size();
+      size_t valEnd = valStart;
+      while (valEnd < masked.size() && masked[valEnd] != '"') {
+        if (masked[valEnd] == '\\') { valEnd += 2; continue; }
+        ++valEnd;
+      }
+      if (valEnd > valStart) {
+        masked.replace(valStart, valEnd - valStart, "********");
+      }
+      pos = masked.find(needle, valStart + 8);
+    }
+  }
+  return masked;
+}
+
 static constexpr size_t kWsOutboxLimit = 256;
 
+// Allowlisted IPC verbs the manager will forward to agents.  Any verb not in
+// this list is rejected before reaching the agent.  Keep in sync with the
+// agent-side allowlist in bsafe_service/src/service_main.cpp.
+static const char* kAllowedIpcVerbs[] = {
+  "status", "activity_status", "manager_status", "scheduler_status",
+  "list_destinations", "add_destination", "delete_destination",
+  "set_destination_credentials", "get_destination_credentials_user",
+  "get_backup_path", "set_backup_path",
+  "set_backup_credentials", "get_backup_credentials_user",
+  "plan_list", "plan_add", "plan_update", "plan_delete", "plan_run",
+  "list_snapshots", "repo_status", "browse_repo", "browse_manifest", "list_disk_volumes",
+  "license_status", "license_refresh", "license_activate", "license_clear",
+  "report_email_get", "report_email_set", "report_email_clear", "report_email_test",
+  "scheduler_catchup_get", "scheduler_catchup_set",
+  "has_repo_encrypt_password", "set_repo_encrypt_password", "delete_repo_encrypt_password",
+  "backup_pause", "backup_resume", "backup_cancel", "cli_cancel",
+  "update_status", "update_plan",
+  "browse_filesystem",
+  nullptr
+};
+
+static bool is_allowed_ipc_verb(const std::string& verb) {
+  for (int i = 0; kAllowedIpcVerbs[i]; ++i) {
+    if (verb == kAllowedIpcVerbs[i]) return true;
+  }
+  return false;
+}
+
+// Per-IP REST rate limiter: sliding window, max requests per second
+struct IpRateLimiter {
+  struct Entry { std::chrono::steady_clock::time_point windowStart; int count = 0; };
+  std::mutex mtx;
+  std::unordered_map<std::string, Entry> counters;
+  int maxPerSec = 50;
+
+  bool allow(const std::string& ip) {
+    std::lock_guard<std::mutex> lock(mtx);
+    auto now = std::chrono::steady_clock::now();
+    auto& e = counters[ip];
+    if (std::chrono::duration_cast<std::chrono::seconds>(now - e.windowStart).count() >= 1) {
+      e.windowStart = now;
+      e.count = 1;
+      return true;
+    }
+    e.count++;
+    return e.count <= maxPerSec;
+  }
+
+  void prune() {
+    std::lock_guard<std::mutex> lock(mtx);
+    auto now = std::chrono::steady_clock::now();
+    for (auto it = counters.begin(); it != counters.end(); ) {
+      if (std::chrono::duration_cast<std::chrono::seconds>(now - it->second.windowStart).count() > 60)
+        it = counters.erase(it);
+      else ++it;
+    }
+  }
+};
+static IpRateLimiter g_restRateLimiter;
+
+// ---------------------------------------------------------------------------
+// Browser/dashboard WebSocket client registry
+// ---------------------------------------------------------------------------
+
+struct DashClient {
+  std::string id;
+  std::string username;
+  std::string role;
+  Connection* conn = nullptr;
+  std::mutex sendMtx;
+  std::mutex outboxMtx;
+  std::queue<std::string> outbox;
+  std::atomic<bool> alive{true};
+  std::mutex subMtx;
+  std::unordered_set<std::string> subscribedMachines;
+};
+
+static std::mutex g_dashClientsMtx;
+static std::unordered_map<std::string, std::shared_ptr<DashClient>> g_dashClients;
+
+static void dash_register_client(const std::string& id, std::shared_ptr<DashClient> client) {
+  std::lock_guard<std::mutex> lock(g_dashClientsMtx);
+  g_dashClients[id] = client;
+}
+
+static void dash_unregister_client(const std::string& id, const std::shared_ptr<DashClient>& client) {
+  std::lock_guard<std::mutex> lock(g_dashClientsMtx);
+  auto it = g_dashClients.find(id);
+  if (it != g_dashClients.end() && it->second == client) g_dashClients.erase(it);
+}
+
+static void dash_push(const std::shared_ptr<DashClient>& client, const std::string& json) {
+  std::lock_guard<std::mutex> lock(client->outboxMtx);
+  if (client->outbox.size() >= kWsOutboxLimit) {
+    client->alive.store(false);
+    return;
+  }
+  client->outbox.push(json);
+}
+
+static void dash_broadcast_for_machine(const std::string& machine, const std::string& json) {
+  std::string machineLower = ascii_lower_copy(machine);
+  std::vector<std::shared_ptr<DashClient>> targets;
+  {
+    std::lock_guard<std::mutex> lock(g_dashClientsMtx);
+    for (auto& kv : g_dashClients) {
+      auto& dc = kv.second;
+      std::lock_guard<std::mutex> slock(dc->subMtx);
+      if (dc->subscribedMachines.count("*") || dc->subscribedMachines.count(machineLower)) {
+        targets.push_back(dc);
+      }
+    }
+  }
+  for (auto& dc : targets) dash_push(dc, json);
+}
+
 // Pending IPC query infrastructure: Manager sends a query to an agent over WS
-// and blocks until the query_result arrives (or timeout).
+// and blocks until the query_result arrives (or timeout). Also supports async
+// forwarding to a DashClient.
 struct PendingQuery {
   std::mutex mtx;
   std::condition_variable cv;
   bool ready = false;
-  std::string result;  // raw JSON of the query_result
+  std::string result;
+  std::string dashClientId;
+  std::string browserReqId;
 };
 static std::mutex g_pendingQueryMtx;
 static std::unordered_map<std::string, std::shared_ptr<PendingQuery>> g_pendingQueries;
@@ -1499,7 +1659,12 @@ static void ws_push_to_machine(const std::string& machine, const std::string& js
   {
     std::lock_guard<std::mutex> lock(g_wsClientsMtx);
     auto it = g_wsClients.find(machine);
-    if (it == g_wsClients.end()) return;
+    if (it == g_wsClients.end()) {
+      for (auto& kv : g_wsClients) {
+        if (iequals_ascii(kv.first, machine)) { it = g_wsClients.find(kv.first); break; }
+      }
+      if (it == g_wsClients.end()) return;
+    }
     client = it->second;
   }
   {
@@ -1746,7 +1911,11 @@ static bool check_admin_reset_file(const fs::path& dataDir) {
   std::error_code ec;
   if (!fs::exists(resetFile, ec)) return false;
 
-  runtime_log(dataDir, "RESET_ADMIN_PASSWORD file detected - resetting admin password to default.");
+  runtime_log(dataDir, "WARNING: RESET_ADMIN_PASSWORD file detected - resetting admin password to default.");
+  audit_event(dataDir, "admin_password_reset", "SYSTEM", "admin", "success", "",
+              "Password reset via RESET_ADMIN_PASSWORD file. Ensure this was authorized.");
+  std::cerr << "\n  *** SECURITY WARNING: Admin password is being reset via RESET_ADMIN_PASSWORD file. ***\n"
+            << "  *** If you did not create this file, investigate immediately. ***\n\n";
 
   std::lock_guard<std::mutex> ulock(g_userDbMtx);
   fs::path dbPath = users_db_path(dataDir);
@@ -1795,6 +1964,7 @@ static bool check_admin_reset_file(const fs::path& dataDir) {
 
 struct Session {
   std::string token;
+  std::string csrfToken;
   std::string username;
   std::string role;
   bool mustChangePassword = false;
@@ -1813,6 +1983,7 @@ struct SessionStore {
     std::lock_guard<std::mutex> lock(mtx);
     Session s;
     s.token = random_hex(32);
+    s.csrfToken = random_hex(16);
     s.username = username;
     s.role = role;
     s.mustChangePassword = mustChange;
@@ -1820,6 +1991,13 @@ struct SessionStore {
     s.lastAccess = s.created;
     sessions[s.token] = s;
     return s.token;
+  }
+
+  std::string getCsrfToken(const std::string& token) {
+    std::lock_guard<std::mutex> lock(mtx);
+    auto it = sessions.find(token);
+    if (it == sessions.end()) return "";
+    return it->second.csrfToken;
   }
 
   bool validate(const std::string& token, Session& out) {
@@ -2041,6 +2219,10 @@ struct ServerState {
   };
   std::mutex heartbeatMtx;
   std::unordered_map<std::string, HeartbeatInfo> heartbeats;
+
+  // Per-agent authentication tokens (machine_lowercase -> token)
+  std::mutex agentTokenMtx;
+  std::unordered_map<std::string, std::string> agentTokens;
 
   std::mutex loginMtx;
   struct LoginAttempt { int failures = 0; time_t lockoutUntil = 0; };
@@ -2887,6 +3069,14 @@ static std::string inject_heartbeat(const std::string& json, ServerState& st) {
   {
     std::lock_guard<std::mutex> lock(st.heartbeatMtx);
     auto it = st.heartbeats.find(machine);
+    if (it == st.heartbeats.end()) {
+      for (const auto& kv : st.heartbeats) {
+        if (iequals_ascii(kv.first, machine)) {
+          it = st.heartbeats.find(kv.first);
+          break;
+        }
+      }
+    }
     if (it != st.heartbeats.end()) {
       lastSeen = it->second.lastSeenUtc;
       hbVersion = it->second.version;
@@ -3149,6 +3339,70 @@ static bool check_api_key(const ServerState& st, const HttpRequest& req) {
 // WebSocket connection handler (/ws/agent)
 // ---------------------------------------------------------------------------
 
+// Per-agent token management: each agent gets a unique secret token issued on
+// first connection.  The token is persisted in the state file and must be
+// presented on subsequent connections via the X-Agent-Token header.
+static void load_agent_tokens(ServerState& st) {
+  std::lock_guard<std::mutex> lock(st.agentTokenMtx);
+  auto lines = read_state_kind_lines(st, "agent_token");
+  for (const auto& line : lines) {
+    std::string m = ascii_lower_copy(trim_copy(jget_str(line, "machine")));
+    std::string t = trim_copy(jget_str(line, "token"));
+    if (!m.empty() && !t.empty()) st.agentTokens[m] = t;
+  }
+}
+
+static std::string get_or_create_agent_token(ServerState& st, const std::string& machine) {
+  std::string key = ascii_lower_copy(machine);
+  std::string token;
+  bool created = false;
+  {
+    std::lock_guard<std::mutex> lock(st.agentTokenMtx);
+    auto it = st.agentTokens.find(key);
+    if (it != st.agentTokens.end()) return it->second;
+    token = random_hex(32);
+    st.agentTokens[key] = token;
+    created = true;
+  }
+  if (created) {
+    std::string line = "{\"kind\":\"agent_token\",\"machine\":\"" + json_escape(machine) + "\",\"token\":\"" + json_escape(token) + "\"}";
+    std::lock_guard<std::mutex> lock(st.stateFileMtx);
+    auto lines = read_jsonl_lines(unified_state_path(st));
+    lines.push_back(line);
+    write_jsonl_lines_atomic(unified_state_path(st), lines);
+    runtime_log(st.dataDir, "Agent token created for: " + machine);
+  }
+  return token;
+}
+
+static bool verify_agent_token(ServerState& st, const std::string& machine, const std::string& token) {
+  std::string key = ascii_lower_copy(machine);
+  std::lock_guard<std::mutex> lock(st.agentTokenMtx);
+  auto it = st.agentTokens.find(key);
+  if (it == st.agentTokens.end()) return false;
+  return constant_time_eq(it->second, token);
+}
+
+static std::string rotate_agent_token(ServerState& st, const std::string& machine) {
+  std::string key = ascii_lower_copy(machine);
+  std::string newToken = random_hex(32);
+  {
+    std::lock_guard<std::mutex> lock(st.agentTokenMtx);
+    st.agentTokens[key] = newToken;
+  }
+  // Rewrite persisted tokens
+  std::vector<std::string> tokenLines;
+  {
+    std::lock_guard<std::mutex> lock(st.agentTokenMtx);
+    for (const auto& kv : st.agentTokens) {
+      tokenLines.push_back("{\"kind\":\"agent_token\",\"machine\":\"" + json_escape(kv.first) + "\",\"token\":\"" + json_escape(kv.second) + "\"}");
+    }
+  }
+  write_state_kind_lines(st, "agent_token", tokenLines);
+  runtime_log(st.dataDir, "Agent token rotated for: " + machine);
+  return newToken;
+}
+
 // Auto-register an agent on its first heartbeat if it isn't already in the
 // persisted agent list.  Tracked per manager session so the disk check only
 // happens once per machine.
@@ -3176,13 +3430,10 @@ static void ensure_agent_registered(ServerState& st, const std::string& machine,
   }
 }
 
-static void ws_process_heartbeat(ServerState& st, const std::string& json) {
-  std::string machine = trim_copy(jget_str(json, "machine"));
+static void ws_process_heartbeat(ServerState& st, const std::string& json, const std::string& authedMachine) {
+  // Use the authenticated machine identity from the WS connection, not the JSON payload
+  const std::string& machine = authedMachine;
   if (machine.empty()) return;
-  if (!valid_name_field(machine, 128)) {
-    runtime_log(st.dataDir, "WS: heartbeat rejected (invalid machine name length or chars)");
-    return;
-  }
   ensure_agent_registered(st, machine, json);
   bool licenseServerUnreachable = jget_bool(json, "license_server_unreachable", false);
   bool shouldQueueClear = false;
@@ -3209,6 +3460,8 @@ static void ws_process_heartbeat(ServerState& st, const std::string& json) {
     CommandService::Queue(st, machine, "", "license-clear-cache", "", "", "system", "");
     runtime_log(st.dataDir, "Queued license-clear-cache for " + machine + " (agent reported license server unreachable)");
   }
+  // Forward heartbeat to subscribed browser clients (mask any secrets in payload)
+  dash_broadcast_for_machine(machine, "{\"type\":\"agent_heartbeat\",\"machine\":\"" + json_escape(machine) + "\",\"payload\":" + mask_secret_fields(json) + "}");
 }
 
 static void ws_process_query_result(ServerState& st, const std::string& json) {
@@ -3221,6 +3474,28 @@ static void ws_process_query_result(ServerState& st, const std::string& json) {
     if (it == g_pendingQueries.end()) return;
     pq = it->second;
   }
+
+  if (!pq->dashClientId.empty()) {
+    // Async path: forward result to browser WebSocket client
+    std::shared_ptr<DashClient> dc;
+    {
+      std::lock_guard<std::mutex> lock(g_dashClientsMtx);
+      auto dit = g_dashClients.find(pq->dashClientId);
+      if (dit != g_dashClients.end()) dc = dit->second;
+    }
+    if (dc) {
+      std::string masked = mask_secret_fields(json);
+      std::ostringstream wrapped;
+      wrapped << "{\"type\":\"ipc_result\",\"reqId\":\"" << json_escape(pq->browserReqId)
+              << "\",\"result\":" << masked << "}";
+      dash_push(dc, wrapped.str());
+    }
+    std::lock_guard<std::mutex> lock(g_pendingQueryMtx);
+    g_pendingQueries.erase(qid);
+    return;
+  }
+
+  // Blocking path: wake the waiting HTTP thread
   {
     std::lock_guard<std::mutex> lock(pq->mtx);
     pq->result = json;
@@ -3229,46 +3504,68 @@ static void ws_process_query_result(ServerState& st, const std::string& json) {
   pq->cv.notify_one();
 }
 
-static void ws_process_ack(ServerState& st, const std::string& json) {
+static void ws_process_ack(ServerState& st, const std::string& json, const std::string& authedMachine) {
   std::string cmdId = trim_copy(jget_str(json, "commandId"));
   if (cmdId.empty()) return;
-  std::lock_guard<std::mutex> lock(st.cmdMtx);
-  for (auto& c : st.commands) {
-    if (c.id == cmdId) {
-      c.ackCount++;
-      if (c.status == "pending") c.status = "running";
-      else c.duplicateAckCount++;
-      save_commands_to_disk(st);
-      runtime_log(st.dataDir, "WS: command " + cmdId + " ack");
-      return;
+  std::string machine;
+  {
+    std::lock_guard<std::mutex> lock(st.cmdMtx);
+    for (auto& c : st.commands) {
+      if (c.id == cmdId) {
+        if (!iequals_ascii(c.machine, authedMachine)) {
+          runtime_log(st.dataDir, "WS: ack rejected for cmd " + cmdId + " from " + authedMachine + " (owned by " + c.machine + ")");
+          break;
+        }
+        c.ackCount++;
+        if (c.status == "pending") c.status = "running";
+        else c.duplicateAckCount++;
+        machine = c.machine;
+        save_commands_to_disk(st);
+        runtime_log(st.dataDir, "WS: command " + cmdId + " ack");
+        break;
+      }
     }
   }
+  if (!machine.empty())
+    dash_broadcast_for_machine(machine, "{\"type\":\"agent_ack\",\"machine\":\"" + json_escape(machine) + "\",\"payload\":" + json + "}");
 }
 
-static void ws_process_result(ServerState& st, const std::string& json) {
+static void ws_process_result(ServerState& st, const std::string& json, const std::string& authedMachine) {
   std::string cmdId = trim_copy(jget_str(json, "commandId"));
   std::string status = trim_copy(jget_str(json, "status"));
   std::string msg = jget_str(json, "message");
   std::string corr = jget_str(json, "correlation_id");
   if (cmdId.empty() || (status != "completed" && status != "failed")) return;
-  std::lock_guard<std::mutex> lock(st.cmdMtx);
-  for (auto& c : st.commands) {
-    if (c.id == cmdId) {
-      c.resultCount++;
-      if (c.status == "completed" || c.status == "failed" || c.status == "expired") {
-        c.duplicateResultCount++;
-      } else {
-        c.status = status;
-        c.resultMsg = msg;
-        if (!corr.empty()) c.correlationId = corr;
-        c.finishedUtc = iso_utc_now();
+  std::string machine;
+  {
+    std::lock_guard<std::mutex> lock(st.cmdMtx);
+    for (auto& c : st.commands) {
+      if (c.id == cmdId) {
+        if (!iequals_ascii(c.machine, authedMachine)) {
+          runtime_log(st.dataDir, "WS: result rejected for cmd " + cmdId + " from " + authedMachine + " (owned by " + c.machine + ")");
+          break;
+        }
+        c.resultCount++;
+        if (c.status == "completed" || c.status == "failed" || c.status == "expired") {
+          c.duplicateResultCount++;
+        } else {
+          c.status = status;
+          c.resultMsg = msg;
+          if (!corr.empty()) c.correlationId = corr;
+          c.finishedUtc = iso_utc_now();
+        }
+        machine = c.machine;
+        save_commands_to_disk(st);
+        runtime_log(st.dataDir, "WS: command " + cmdId + " " + status + ": " + msg);
+        break;
       }
-      save_commands_to_disk(st);
-      runtime_log(st.dataDir, "WS: command " + cmdId + " " + status + ": " + msg);
-      return;
     }
   }
+  if (!machine.empty())
+    dash_broadcast_for_machine(machine, "{\"type\":\"agent_result\",\"machine\":\"" + json_escape(machine) + "\",\"payload\":" + json + "}");
 }
+
+static bool handle_dashboard_websocket(ServerState& st, Connection& conn, const HttpRequest& req);
 
 static bool handle_websocket(ServerState& st, Connection& conn, const HttpRequest& req) {
   auto upg = req.headers.find("upgrade");
@@ -3276,9 +3573,10 @@ static bool handle_websocket(ServerState& st, Connection& conn, const HttpReques
   std::string upgVal = upg->second;
   for (auto& ch : upgVal) ch = (char)tolower((unsigned char)ch);
   if (upgVal != "websocket") return false;
+  if (req.path == "/ws/dashboard") return handle_dashboard_websocket(st, conn, req);
   if (req.path != "/ws/agent") return false;
 
-  // Authenticate with API key
+  // Authenticate with API key (shared key gates initial access)
   if (!st.apiKey.empty()) {
     auto keyIt = req.headers.find("x-api-key");
     if (keyIt == req.headers.end() || !constant_time_eq(keyIt->second, st.apiKey)) {
@@ -3302,6 +3600,28 @@ static bool handle_websocket(ServerState& st, Connection& conn, const HttpReques
     err.body = "X-Machine header required";
     send_response(conn, err);
     return true;
+  }
+
+  // Per-agent token authentication: if agent already has a token, it must present it.
+  // First-time agents (no stored token) are allowed through and receive a token.
+  {
+    std::string machineLower = ascii_lower_copy(machine);
+    bool hasStoredToken = false;
+    {
+      std::lock_guard<std::mutex> lock(st.agentTokenMtx);
+      hasStoredToken = st.agentTokens.count(machineLower) > 0;
+    }
+    if (hasStoredToken) {
+      auto tokenIt = req.headers.find("x-agent-token");
+      if (tokenIt == req.headers.end() || !verify_agent_token(st, machine, tokenIt->second)) {
+        HttpResponse err;
+        err.status = 403; err.statusText = "Forbidden";
+        err.body = "Invalid agent token";
+        send_response(conn, err);
+        runtime_log(st.dataDir, "WS: agent token rejected for: " + machine);
+        return true;
+      }
+    }
   }
 
   auto keyIt = req.headers.find("sec-websocket-key");
@@ -3328,6 +3648,17 @@ static bool handle_websocket(ServerState& st, Connection& conn, const HttpReques
   client->conn = &conn;
   ws_register_client(machine, client);
   runtime_log(st.dataDir, "WS: agent connected: " + machine);
+
+  // Issue or confirm per-agent token and send it in a hello message
+  std::string agentToken = get_or_create_agent_token(st, machine);
+  {
+    std::string hello = "{\"type\":\"hello\",\"machine\":\"" + json_escape(machine) + "\",\"agent_token\":\"" + json_escape(agentToken) + "\"}";
+    std::lock_guard<std::mutex> slock(client->sendMtx);
+    ws_send_frame(conn, WS_TEXT, hello);
+  }
+
+  // Notify subscribed browsers that this agent reconnected
+  dash_broadcast_for_machine(machine, "{\"type\":\"agent_connected\",\"machine\":\"" + json_escape(machine) + "\"}");
 
   // Push any already-pending commands for this machine
   {
@@ -3382,9 +3713,9 @@ static bool handle_websocket(ServerState& st, Connection& conn, const HttpReques
           ws_send_frame(conn, WS_PONG, f.payload);
         } else if (f.opcode == WS_TEXT && !f.payload.empty()) {
           std::string type = jget_str(f.payload, "type");
-          if (type == "heartbeat") { ws_process_heartbeat(st, f.payload); lastPong = std::chrono::steady_clock::now(); }
-          else if (type == "ack") { ws_process_ack(st, f.payload); lastPong = std::chrono::steady_clock::now(); }
-          else if (type == "result") { ws_process_result(st, f.payload); lastPong = std::chrono::steady_clock::now(); }
+          if (type == "heartbeat") { ws_process_heartbeat(st, f.payload, client->machine); lastPong = std::chrono::steady_clock::now(); }
+          else if (type == "ack") { ws_process_ack(st, f.payload, client->machine); lastPong = std::chrono::steady_clock::now(); }
+          else if (type == "result") { ws_process_result(st, f.payload, client->machine); lastPong = std::chrono::steady_clock::now(); }
           else if (type == "query_result") { ws_process_query_result(st, f.payload); lastPong = std::chrono::steady_clock::now(); }
           else if (type == "pong") lastPong = std::chrono::steady_clock::now();
         }
@@ -3411,7 +3742,267 @@ static bool handle_websocket(ServerState& st, Connection& conn, const HttpReques
 done:
   ws_unregister_client(machine, client);
   runtime_log(st.dataDir, "WS: agent disconnected: " + machine);
+  dash_broadcast_for_machine(machine, "{\"type\":\"agent_disconnected\",\"machine\":\"" + json_escape(machine) + "\"}");
   // Send close frame with 1000 Normal Closure (best effort)
+  try { ws_send_frame(conn, WS_CLOSE, ws_close_payload(1000, "goodbye")); } catch (...) {}
+  return true;
+}
+
+// ---------------------------------------------------------------------------
+// Browser/dashboard WebSocket handler: /ws/dashboard
+// ---------------------------------------------------------------------------
+static bool handle_dashboard_websocket(ServerState& st, Connection& conn, const HttpRequest& req) {
+  // Authenticate via session cookie
+  std::string sessionToken = get_session_cookie_token(req, st.tlsEnabled);
+  Session session;
+  if (!st.sessions.validate(sessionToken, session)) {
+    HttpResponse err;
+    err.status = 401; err.statusText = "Unauthorized";
+    err.body = "Not logged in";
+    send_response(conn, err);
+    return true;
+  }
+
+  auto keyIt = req.headers.find("sec-websocket-key");
+  if (keyIt == req.headers.end()) {
+    HttpResponse err;
+    err.status = 400; err.statusText = "Bad Request";
+    err.body = "Missing Sec-WebSocket-Key";
+    send_response(conn, err);
+    return true;
+  }
+
+  std::string acceptKey = ws_compute_accept_key(trim_copy(keyIt->second));
+  std::ostringstream hdr;
+  hdr << "HTTP/1.1 101 Switching Protocols\r\n"
+      << "Upgrade: websocket\r\n"
+      << "Connection: Upgrade\r\n"
+      << "Sec-WebSocket-Accept: " << acceptKey << "\r\n"
+      << "\r\n";
+  std::string hdrStr = hdr.str();
+  conn.Send(hdrStr.data(), (int)hdrStr.size());
+
+  auto dc = std::make_shared<DashClient>();
+  dc->id = random_hex(16);
+  dc->username = session.username;
+  dc->role = session.role;
+  dc->conn = &conn;
+  dash_register_client(dc->id, dc);
+  runtime_log(st.dataDir, "WS/dash: browser connected: user=" + session.username + " id=" + dc->id);
+
+  // Send welcome message
+  dash_push(dc, "{\"type\":\"hello\",\"user\":\"" + json_escape(session.username) +
+            "\",\"role\":\"" + json_escape(session.role) + "\"}");
+
+  DWORD timeout = 2000;
+  setsockopt(conn.sock, SOL_SOCKET, SO_RCVTIMEO, (const char*)&timeout, sizeof(timeout));
+
+  auto lastPing = std::chrono::steady_clock::now();
+  auto lastPong = lastPing;
+  auto dashRlWindow = lastPing;
+  int dashRlCount = 0;
+  static constexpr int kDashMsgPerSec = 30;
+
+  while (dc->alive.load() && !g_cancel.load()) {
+    // Drain outbox
+    {
+      std::queue<std::string> batch;
+      {
+        std::lock_guard<std::mutex> lock(dc->outboxMtx);
+        std::swap(batch, dc->outbox);
+      }
+      while (!batch.empty()) {
+        std::lock_guard<std::mutex> slock(dc->sendMtx);
+        if (!ws_send_frame(conn, WS_TEXT, batch.front())) goto dash_done;
+        batch.pop();
+      }
+    }
+
+    // Try to read a frame (may time out after 2s)
+    {
+      WsFrame f;
+      if (ws_read_frame(conn, f)) {
+        if (f.opcode == WS_CLOSE) {
+          std::lock_guard<std::mutex> slock(dc->sendMtx);
+          ws_send_frame(conn, WS_CLOSE, f.payload);
+          break;
+        }
+        if (f.opcode == WS_PONG) {
+          lastPong = std::chrono::steady_clock::now();
+        } else if (f.opcode == WS_PING) {
+          std::lock_guard<std::mutex> slock(dc->sendMtx);
+          ws_send_frame(conn, WS_PONG, f.payload);
+        } else if (f.opcode == WS_TEXT && !f.payload.empty()) {
+          lastPong = std::chrono::steady_clock::now();
+          // Per-connection message rate limiting
+          {
+            auto now2 = std::chrono::steady_clock::now();
+            if (std::chrono::duration_cast<std::chrono::seconds>(now2 - dashRlWindow).count() >= 1) {
+              dashRlWindow = now2;
+              dashRlCount = 1;
+            } else {
+              dashRlCount++;
+              if (dashRlCount > kDashMsgPerSec) {
+                dash_push(dc, "{\"type\":\"error\",\"message\":\"Rate limit exceeded (" + std::to_string(kDashMsgPerSec) + " msg/s)\"}");
+                continue;
+              }
+            }
+          }
+          std::string type = jget_str(f.payload, "type");
+
+          if (type == "subscribe") {
+            std::string machine = ascii_lower_copy(trim_copy(jget_str(f.payload, "machine")));
+            if (!machine.empty()) {
+              std::lock_guard<std::mutex> slock(dc->subMtx);
+              dc->subscribedMachines.insert(machine);
+            }
+          } else if (type == "unsubscribe") {
+            std::string machine = ascii_lower_copy(trim_copy(jget_str(f.payload, "machine")));
+            if (!machine.empty()) {
+              std::lock_guard<std::mutex> slock(dc->subMtx);
+              dc->subscribedMachines.erase(machine);
+            }
+          } else if (type == "query") {
+            // Forward IPC query to an agent over the agent WebSocket
+            std::string machine = trim_copy(jget_str(f.payload, "machine"));
+            std::string verb = trim_copy(jget_str(f.payload, "verb"));
+            std::string reqId = trim_copy(jget_str(f.payload, "reqId"));
+            std::string fieldsJson = jget_object(f.payload, "fields");
+
+            if (machine.empty() || verb.empty() || reqId.empty()) {
+              dash_push(dc, "{\"type\":\"ipc_result\",\"reqId\":\"" + json_escape(reqId) +
+                        "\",\"result\":{\"ok\":false,\"message\":\"Missing machine, verb, or reqId\"}}");
+            } else if (!role_can_operate_agents(dc->role)) {
+              dash_push(dc, "{\"type\":\"ipc_result\",\"reqId\":\"" + json_escape(reqId) +
+                        "\",\"result\":{\"ok\":false,\"message\":\"Operator access required\"}}");
+            } else {
+              // Verify user has access to this machine (scope check)
+              Session scopeSession;
+              scopeSession.username = dc->username;
+              scopeSession.role = dc->role;
+              if (!user_can_access_machine(st, scopeSession, machine)) {
+                dash_push(dc, "{\"type\":\"ipc_result\",\"reqId\":\"" + json_escape(reqId) +
+                          "\",\"result\":{\"ok\":false,\"message\":\"You do not have access to this machine\"}}");
+                continue;
+              }
+              if (!is_allowed_ipc_verb(verb)) {
+                dash_push(dc, "{\"type\":\"ipc_result\",\"reqId\":\"" + json_escape(reqId) +
+                          "\",\"result\":{\"ok\":false,\"message\":\"Unknown or disallowed verb\"}}");
+                continue;
+              }
+              // Rate-limit browse_filesystem: 10 req/s per agent
+              if (verb == "browse_filesystem") {
+                static std::mutex rlMtx;
+                static std::unordered_map<std::string, std::pair<std::chrono::steady_clock::time_point, int>> rlCounters;
+                std::lock_guard<std::mutex> rlLock(rlMtx);
+                auto now2 = std::chrono::steady_clock::now();
+                auto& entry = rlCounters[machine];
+                if (std::chrono::duration_cast<std::chrono::seconds>(now2 - entry.first).count() >= 1) {
+                  entry.first = now2;
+                  entry.second = 1;
+                } else {
+                  entry.second++;
+                  if (entry.second > 10) {
+                    dash_push(dc, "{\"type\":\"ipc_result\",\"reqId\":\"" + json_escape(reqId) +
+                              "\",\"result\":{\"ok\":false,\"message\":\"Rate limit exceeded for browse_filesystem (10/s)\"}}");
+                    continue;
+                  }
+                }
+              }
+
+              // Audit log all IPC queries (structured); mutating verbs are flagged
+              static const char* kMutatingVerbs[] = {
+                "add_destination", "delete_destination", "set_destination_credentials",
+                "set_backup_path", "plan_add", "plan_update", "plan_delete", "plan_run",
+                "report_email_set", "report_email_clear", "report_email_test",
+                "scheduler_catchup_set", "set_repo_encrypt_password", "delete_repo_encrypt_password",
+                "backup_pause", "backup_resume", "backup_cancel", "cli_cancel",
+                "license_activate", "license_refresh", "license_clear",
+                nullptr
+              };
+              bool isMutating = false;
+              for (int mi = 0; kMutatingVerbs[mi]; ++mi) {
+                if (verb == kMutatingVerbs[mi]) { isMutating = true; break; }
+              }
+              if (isMutating) {
+                audit_event(st.dataDir, "ipc_ws_mutate", dc->username, machine, "initiated", "", "verb=" + verb);
+              }
+
+              // Verify agent is connected (case-insensitive)
+              bool agentFound = false;
+              {
+                std::lock_guard<std::mutex> lock(g_wsClientsMtx);
+                for (const auto& kv : g_wsClients) {
+                  if (iequals_ascii(kv.first, machine)) { machine = kv.first; agentFound = true; break; }
+                }
+              }
+              if (!agentFound) {
+                dash_push(dc, "{\"type\":\"ipc_result\",\"reqId\":\"" + json_escape(reqId) +
+                          "\",\"result\":{\"ok\":false,\"message\":\"Agent not connected\"}}");
+              } else {
+                std::string qid = random_hex(16);
+                auto pq = std::make_shared<PendingQuery>();
+                pq->dashClientId = dc->id;
+                pq->browserReqId = reqId;
+                {
+                  std::lock_guard<std::mutex> lock(g_pendingQueryMtx);
+                  g_pendingQueries[qid] = pq;
+                }
+                std::ostringstream queryMsg;
+                queryMsg << "{\"type\":\"query\",\"id\":\"" << json_escape(qid)
+                         << "\",\"verb\":\"" << json_escape(verb)
+                         << "\",\"fields\":" << fieldsJson << "}";
+                ws_push_to_machine(machine, queryMsg.str());
+
+                // Start a timeout thread to clean up stale queries (weak_ptr to avoid keeping dc alive)
+                std::weak_ptr<DashClient> wdc = dc;
+                std::thread([qid, wdc, reqId]() {
+                  Sleep(15000);
+                  std::shared_ptr<PendingQuery> stale;
+                  {
+                    std::lock_guard<std::mutex> lock(g_pendingQueryMtx);
+                    auto it = g_pendingQueries.find(qid);
+                    if (it != g_pendingQueries.end()) {
+                      stale = it->second;
+                      g_pendingQueries.erase(it);
+                    }
+                  }
+                  if (stale) {
+                    auto locked = wdc.lock();
+                    if (locked && locked->alive.load()) {
+                      dash_push(locked, "{\"type\":\"ipc_result\",\"reqId\":\"" + json_escape(reqId) +
+                                "\",\"result\":{\"ok\":false,\"message\":\"Agent did not respond in time\"}}");
+                    }
+                  }
+                }).detach();
+              }
+            }
+          } else if (type == "pong") {
+            // Browser pong -- already handled lastPong above
+          }
+        }
+      }
+    }
+
+    // Send periodic ping every 30s
+    auto now = std::chrono::steady_clock::now();
+    if (std::chrono::duration_cast<std::chrono::seconds>(now - lastPing).count() >= 30) {
+      lastPing = now;
+      std::lock_guard<std::mutex> slock(dc->sendMtx);
+      if (!ws_send_frame(conn, WS_PING, "")) goto dash_done;
+    }
+
+    // Stale browser: no pong for 90s
+    if (std::chrono::duration_cast<std::chrono::seconds>(now - lastPong).count() >= 90) {
+      runtime_log(st.dataDir, "WS/dash: stale browser (no pong in 90s): " + dc->id);
+      try { std::lock_guard<std::mutex> slock(dc->sendMtx); ws_send_frame(conn, WS_CLOSE, ws_close_payload(1001, "pong timeout")); } catch (...) {}
+      break;
+    }
+  }
+
+dash_done:
+  dash_unregister_client(dc->id, dc);
+  runtime_log(st.dataDir, "WS/dash: browser disconnected: user=" + dc->username + " id=" + dc->id);
   try { ws_send_frame(conn, WS_CLOSE, ws_close_payload(1000, "goodbye")); } catch (...) {}
   return true;
 }
@@ -3463,7 +4054,11 @@ static HttpResponse serve_static_file(const fs::path& dataDir, const std::string
   for (auto& ch : ext) ch = (char)tolower((unsigned char)ch);
   resp.contentType = mime_for_ext(ext);
   resp.body = std::move(content);
-  resp.extraHeaders.push_back("Cache-Control: public, max-age=300");
+  bool isImage = (ext == ".png" || ext == ".jpg" || ext == ".jpeg" || ext == ".gif" || ext == ".ico" || ext == ".svg" || ext == ".webp" || ext == ".bmp");
+  if (isImage)
+    resp.extraHeaders.push_back("Cache-Control: public, max-age=3600");
+  else
+    resp.extraHeaders.push_back("Cache-Control: no-cache");
   return resp;
 }
 
@@ -3480,6 +4075,18 @@ static HttpResponse handle_request(ServerState& st, const HttpRequest& req) {
   // Health check (no auth required)
   if (req.method == "GET" && req.path == "/api/health") {
     return json_ok("{\"status\":\"ok\"}\n");
+  }
+
+  // Global per-IP REST rate limiter (50 req/s per client IP)
+  {
+    std::string rlKey = req.peerIp.empty() ? "unknown" : req.peerIp;
+    if (!g_restRateLimiter.allow(rlKey)) {
+      HttpResponse r; r.status = 429; r.statusText = "Too Many Requests";
+      r.contentType = "application/json";
+      r.body = "{\"error\":\"Rate limit exceeded. Try again shortly.\"}\n";
+      r.extraHeaders.push_back("Retry-After: 1");
+      return r;
+    }
   }
 
   // -----------------------------------------------------------------------
@@ -3513,26 +4120,32 @@ static HttpResponse handle_request(ServerState& st, const HttpRequest& req) {
 
         resp.contentType = "application/json";
         resp.extraHeaders.push_back(make_session_cookie_header(token, st.tlsEnabled));
+        std::string csrf = st.sessions.getCsrfToken(token);
         if (u.mustChangePassword) {
-          resp.body = "{\"status\":\"ok\",\"mustChangePassword\":true}\n";
+          resp.body = "{\"status\":\"ok\",\"mustChangePassword\":true,\"csrfToken\":\"" + json_escape(csrf) + "\"}\n";
         } else {
-          resp.body = "{\"status\":\"ok\",\"mustChangePassword\":false}\n";
+          resp.body = "{\"status\":\"ok\",\"mustChangePassword\":false,\"csrfToken\":\"" + json_escape(csrf) + "\"}\n";
         }
         st.clearLoginFailures(user);
         runtime_log(st.dataDir, "Login: " + user);
+        audit_event(st.dataDir, "login", user, "", "success", "", "");
         return resp;
       }
     }
     st.recordLoginFailure(user);
+    audit_event(st.dataDir, "login_failed", user, "", "failure", "", "");
     return json_error(401, "Unauthorized", "Invalid username or password.");
   }
 
   if (req.method == "POST" && req.path == "/auth/logout") {
     std::string token = get_session_cookie_token(req, st.tlsEnabled);
+    Session logoutSess;
+    std::string logoutUser = "(unknown)";
+    if (st.sessions.validate(token, logoutSess)) logoutUser = logoutSess.username;
     if (!token.empty()) st.sessions.remove(token);
     resp.extraHeaders.push_back(make_session_cookie_clear_header(st.tlsEnabled));
-    // Clear both names so migrations between Secure/non-Secure cookie naming do not leave stale sessions.
     resp.extraHeaders.push_back(make_session_cookie_clear_header(!st.tlsEnabled));
+    audit_event(st.dataDir, "logout", logoutUser, "", "success", "", "");
     return json_ok();
   }
 
@@ -3583,7 +4196,7 @@ static HttpResponse handle_request(ServerState& st, const HttpRequest& req) {
 
   if (req.method == "GET" && req.path == "/api/status") {
     if (!check_api_key(st, req))
-      return json_ok("{\"status\":\"running\"}\n");
+      return json_error(401, "Unauthorized", "API key required.");
     std::string v = kVersion;
     return json_ok("{\"status\":\"running\",\"version\":\"" + v + "\"}\n");
   }
@@ -3842,6 +4455,22 @@ static HttpResponse handle_request(ServerState& st, const HttpRequest& req) {
     return redirect("/login");
   }
 
+  // CSRF validation for state-changing requests (POST/PUT/DELETE)
+  if (req.method == "POST" || req.method == "PUT" || req.method == "DELETE") {
+    bool csrfExempt = (req.path == "/auth/logout");
+    // Forced password change: user just authenticated, SameSite=Strict cookie
+    // already prevents cross-origin submissions.
+    if (session.mustChangePassword && req.path == "/auth/change-password")
+      csrfExempt = true;
+    if (!csrfExempt) {
+      auto csrfIt = req.headers.find("x-csrf-token");
+      std::string clientCsrf = (csrfIt != req.headers.end()) ? csrfIt->second : "";
+      if (clientCsrf.empty() || !constant_time_eq(clientCsrf, session.csrfToken)) {
+        return json_error(403, "Forbidden", "Invalid or missing CSRF token.");
+      }
+    }
+  }
+
   // Auth: who am I?
   if (req.method == "GET" && req.path == "/auth/me") {
     auto users = load_users(users_db_path(st.dataDir));
@@ -3856,6 +4485,7 @@ static HttpResponse handle_request(ServerState& st, const HttpRequest& req) {
     return json_ok("{\"username\":\"" + session.username + "\",\"role\":\"" + normalize_role(session.role) +
                    "\",\"scopeMachines\":\"" + json_escape(scopeMachines) +
                    "\",\"scopeGroups\":\"" + json_escape(scopeGroups) +
+                   "\",\"csrfToken\":\"" + json_escape(session.csrfToken) +
                    "\",\"mustChangePassword\":" + (session.mustChangePassword ? "true" : "false") + "}\n");
   }
 
@@ -3927,19 +4557,32 @@ static HttpResponse handle_request(ServerState& st, const HttpRequest& req) {
   if (req.method == "POST" && req.path.rfind("/api/agents/", 0) == 0 &&
       req.path.size() > 4 && req.path.compare(req.path.size() - 4, 4, "/ipc") == 0) {
     if (!role_can_operate_agents(session.role)) return json_error(403, "Forbidden", "Operator access required.");
-    std::string seg = req.path.substr(12); // after "/api/agents/"
+    // Use rawTarget (preserves original case) since req.path is lowercased for routing
+    std::string rawPath = req.rawTarget;
+    size_t qpos = rawPath.find('?');
+    if (qpos != std::string::npos) rawPath.resize(qpos);
+    std::string seg = rawPath.substr(12); // after "/api/agents/"
     auto slashPos = seg.find('/');
     if (slashPos == std::string::npos) return json_error(400, "Bad Request", "Missing machine name");
     std::string machine = url_decode_component(seg.substr(0, slashPos));
     if (machine.empty()) return json_error(400, "Bad Request", "Empty machine name");
 
+    if (!user_can_access_machine(st, session, machine))
+      return json_error(403, "Forbidden", "You do not have access to this machine.");
+
     std::string verb = jget_str(req.body, "verb");
     if (verb.empty()) return json_error(400, "Bad Request", "Missing verb");
+    if (!is_allowed_ipc_verb(verb)) return json_error(400, "Bad Request", "Unknown or disallowed verb.");
+    audit_event(st.dataDir, "ipc_relay", session.username, machine, "initiated", "", "verb=" + verb);
 
-    // Check agent is connected via WebSocket
+    // Check agent is connected via WebSocket (case-insensitive lookup)
     {
       std::lock_guard<std::mutex> lock(g_wsClientsMtx);
-      if (g_wsClients.find(machine) == g_wsClients.end())
+      bool found = false;
+      for (const auto& kv : g_wsClients) {
+        if (iequals_ascii(kv.first, machine)) { machine = kv.first; found = true; break; }
+      }
+      if (!found)
         return json_error(502, "Bad Gateway", "Agent not connected");
     }
 
@@ -4082,6 +4725,41 @@ static HttpResponse handle_request(ServerState& st, const HttpRequest& req) {
        << ",\"activities\":" << dr.activities
        << ",\"commands\":" << dr.commands << "}}\n";
     return json_ok(ob.str());
+  }
+
+  // GET /api/agents/tokens - list all agent tokens (admin only, masked)
+  if (req.method == "GET" && req.path == "/api/agents/tokens") {
+    if (session.role != "admin" && session.role != "superadmin")
+      return json_error(403, "Forbidden", "Admin access required.");
+    std::ostringstream o;
+    o << "[";
+    bool first = true;
+    {
+      std::lock_guard<std::mutex> lock(st.agentTokenMtx);
+      for (const auto& kv : st.agentTokens) {
+        if (!first) o << ",";
+        first = false;
+        std::string masked = kv.second.size() > 8 ? kv.second.substr(0, 8) + "..." : "***";
+        o << "{\"machine\":\"" << json_escape(kv.first) << "\",\"token\":\"" << json_escape(masked) << "\"}";
+      }
+    }
+    o << "]\n";
+    return json_ok(o.str());
+  }
+
+  // POST /api/agents/:machine/rotate-token - rotate a specific agent's token (admin only)
+  if (req.method == "POST" && req.path.rfind("/api/agents/", 0) == 0 &&
+      req.path.size() > 13 && req.path.compare(req.path.size() - 13, 13, "/rotate-token") == 0) {
+    if (session.role != "admin" && session.role != "superadmin")
+      return json_error(403, "Forbidden", "Admin access required.");
+    size_t prefixLen = 12;
+    size_t suffixPos = req.path.find("/rotate-token");
+    if (suffixPos == std::string::npos || suffixPos <= prefixLen)
+      return json_error(400, "Bad Request", "Invalid path.");
+    std::string machine = url_decode_component(req.rawTarget.substr(prefixLen, suffixPos - prefixLen));
+    std::string newToken = rotate_agent_token(st, machine);
+    audit_event(st.dataDir, "rotate_agent_token", session.username, machine, "ok", "", "");
+    return json_ok("{\"status\":\"ok\",\"message\":\"Token rotated. Agent must reconnect.\"}\n");
   }
 
   // List emergency tokens for a machine: GET /api/machines/:id/emergency-tokens
@@ -4584,6 +5262,7 @@ int main(int argc, char** argv) {
   load_commands_from_disk(st);
   load_activities_state(st);
   load_groups_state(st);
+  load_agent_tokens(st);
 
   // Load TLS certificate
   bool useTls = !noTls;
@@ -4691,7 +5370,7 @@ int main(int argc, char** argv) {
       Sleep(5000);
       ++tick;
       check_admin_reset_file(st.dataDir);
-      if (tick % 12 == 0) st.sessions.clearExpired(); // every 60s
+      if (tick % 12 == 0) { st.sessions.clearExpired(); g_restRateLimiter.prune(); } // every 60s
       if (tick % 720 == 0) { // every hour: expire stale pending commands (>24h old), prune old finished commands (>7d)
         std::string cutoff, pruneCutoff;
         if (add_hours_to_iso_utc(iso_utc_now(), -24, cutoff)) {
@@ -4729,10 +5408,21 @@ int main(int argc, char** argv) {
     int sel = select(0, &fds, nullptr, nullptr, &tv);
     if (sel <= 0) continue;
 
-    SOCKET client = accept(listenSock, nullptr, nullptr);
+    sockaddr_storage clientAddr{};
+    int addrLen = sizeof(clientAddr);
+    SOCKET client = accept(listenSock, (sockaddr*)&clientAddr, &addrLen);
     if (client == INVALID_SOCKET) continue;
 
-    std::thread([client, &st, useTls, &tlsServer]() {
+    // Extract peer IP for rate limiting
+    char peerIpBuf[INET6_ADDRSTRLEN] = {};
+    if (clientAddr.ss_family == AF_INET) {
+      inet_ntop(AF_INET, &((sockaddr_in*)&clientAddr)->sin_addr, peerIpBuf, sizeof(peerIpBuf));
+    } else if (clientAddr.ss_family == AF_INET6) {
+      inet_ntop(AF_INET6, &((sockaddr_in6*)&clientAddr)->sin6_addr, peerIpBuf, sizeof(peerIpBuf));
+    }
+    std::string peerIp(peerIpBuf);
+
+    std::thread([client, &st, useTls, &tlsServer, peerIp]() {
       g_activeClientHandlers.fetch_add(1);
       auto done = [&]() {
         shutdown(client, SD_BOTH);
@@ -4755,6 +5445,7 @@ int main(int argc, char** argv) {
         }
 
         HttpRequest req = parse_request(conn);
+        req.peerIp = peerIp;
         if (!req.method.empty()) {
           if (handle_websocket(st, conn, req)) {
             // WebSocket session completed; connection stays open until handler returns

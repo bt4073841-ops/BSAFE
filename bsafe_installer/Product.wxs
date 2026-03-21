@@ -191,7 +191,10 @@
     </StandardDirectory>
 
     <Property Id="NOSTART" Secure="yes" />
-    <Binary Id="UninstallHelperExe" SourceFile="$(var.BSAFE_UNINSTALL_HELPER_EXE)" />
+    <!-- Remove path: launch standard Windows Installer uninstall for the already-installed product (same as appwiz.cpl).
+         Uses cmd start so msiexec runs after this bootstrap UI exits, avoiding another-installation-in-progress (1618). -->
+    <SetProperty Id="BSAFE_CMD_EXE" Value="[SystemFolder]cmd.exe" After="AppSearch" Sequence="ui" />
+    <CustomAction Id="CA_StartUninstallExisting" Property="BSAFE_CMD_EXE" ExeCommand="/c start &quot;&quot; &quot;[SystemFolder]msiexec.exe&quot; /x[BSAFE_INSTALLED_PRODUCT_CODE]" Return="ignore" />
     <!-- Kill BSAFE processes EARLY in the execute sequence (before InstallValidate/RemoveExistingProducts/StopServices).
          The WiX util:CloseApplication action runs at sequence ~3999 which is AFTER StopServices (1900) and RemoveFiles (3500).
          If bsafe_ui.exe or bsafe.exe is running, their files are locked and RemoveFiles fails, causing a silent rollback.
@@ -215,7 +218,6 @@
         Condition="BSAFE_CURRENT_INSTALL_EXISTS" />
     <!-- Credential cleanup during standard REMOVE=ALL flow (runs bsafe.exe uninstall-cleanup before files are removed). -->
     <CustomAction Id="CA_UninstallCleanup" FileRef="filBsafeCli" ExeCommand="uninstall-cleanup" Execute="deferred" Return="ignore" Impersonate="no" />
-    <CustomAction Id="CA_RunUninstallHelper" BinaryRef="UninstallHelperExe" ExeCommand="--launch-deferred &quot;[BSAFE_INSTALLED_PRODUCT_CODE]&quot;" Return="ignore" />
     <InstallExecuteSequence>
       <Custom Action="CA_KillUI" Before="InstallValidate" Condition="Installed OR BSAFE_CURRENT_INSTALL_EXISTS" />
       <Custom Action="CA_KillCLI" After="CA_KillUI" Condition="Installed OR BSAFE_CURRENT_INSTALL_EXISTS" />

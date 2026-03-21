@@ -49,6 +49,7 @@ async function doLogin(){
     const r=await fetch('/auth/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({username:user,password:pass})});
     const j=await r.json();
     if(!r.ok){showErr(j.error||'Login failed.');return}
+    if(j.csrfToken)window._csrf=j.csrfToken;
     if(j.mustChangePassword){$('loginForm').style.display='none';$('changePwForm').style.display='block';return}
     window.location.href='/';
   }catch(e){showErr('Connection error.')}
@@ -59,7 +60,13 @@ async function doChangePw(){
   if(!p1||p1.length<8){showErr('Password must be at least 8 characters.');return}
   if(p1!==p2){showErr('Passwords do not match.');return}
   try{
-    const r=await fetch('/auth/change-password',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({newPassword:p1})});
+    if(!window._csrf){
+      const me=await fetch('/auth/me');
+      if(me.ok){const mj=await me.json();if(mj.csrfToken)window._csrf=mj.csrfToken}
+    }
+    var hdrs={'Content-Type':'application/json'};
+    if(window._csrf)hdrs['X-CSRF-Token']=window._csrf;
+    const r=await fetch('/auth/change-password',{method:'POST',headers:hdrs,body:JSON.stringify({newPassword:p1})});
     const j=await r.json();
     if(!r.ok){showErr(j.error||'Failed to change password.');return}
     window.location.href='/';

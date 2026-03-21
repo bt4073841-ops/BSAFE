@@ -242,75 +242,224 @@
     <div id="machReportTable"></div>
   </div>
 
-  <!-- Backup sub-tab -->
+  <!-- Backup sub-tab with sub-navigation -->
   <div class="mtab-panel" id="mtabBackup">
-    <div class="panel-card">
+    <div id="bkCrumb" class="crumbs" style="margin-bottom:.75rem">Backup</div>
+
+    <!-- Backup Home (landing) -->
+    <div id="bkHome">
+      <h3>Choose Backup Action</h3>
+      <p class="detail">Set up a destination, create a plan, or review your existing backup list.</p>
+      <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:1rem;margin-top:1rem">
+        <div class="card" style="cursor:pointer" onclick="bkShowView('dest')">
+          <h3>Destinations</h3>
+          <div class="detail">Add or edit a backup destination. Configure local or UNC storage.</div>
+        </div>
+        <div class="card" style="cursor:pointer" onclick="bkNewPlan()">
+          <h3>Create Plan</h3>
+          <div class="detail">Create or edit a backup plan. Choose retention, volumes, encryption, and schedule.</div>
+        </div>
+        <div class="card" style="cursor:pointer" onclick="bkShowView('planList')">
+          <h3>Plan List</h3>
+          <div class="detail">Review saved plans, check recent backup status, and start a backup from the list.</div>
+        </div>
+      </div>
+      <div class="panel-card" style="margin-top:1.25rem">
+        <h3>Quick Actions</h3>
+        <div style="display:flex;gap:.75rem;align-items:flex-end;flex-wrap:wrap">
+          <div class="form-row"><label>Plan name</label><input id="backupPlanName" type="text" value="default" placeholder="default"></div>
+          <div class="form-row"><label>Volume (optional)</label><input id="backupVolume" type="text" placeholder="e.g. C:"></div>
+          <div class="form-row"><label>&nbsp;</label><button class="btn btn-primary btn-sm" onclick="runRemoteBackup()">Run Backup</button></div>
+          <div class="form-row"><label>&nbsp;</label><button class="btn btn-ghost btn-sm" onclick="pauseRemoteBackup()">Pause</button></div>
+          <div class="form-row"><label>&nbsp;</label><button class="btn btn-ghost btn-sm" onclick="resumeRemoteBackup()">Resume</button></div>
+          <div class="form-row"><label>&nbsp;</label><button class="btn btn-outline-danger btn-sm" onclick="cancelRemoteBackup()">Cancel</button></div>
+        </div>
+        <div id="backupMsg" style="margin-top:.4rem"></div>
+      </div>
+      <div class="panel-card" style="margin-top:.75rem">
+        <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:.75rem">
+          <h3 style="margin:0">Scheduler Status</h3>
+          <button class="btn btn-ghost btn-sm" onclick="loadRemoteScheduler()">Refresh</button>
+        </div>
+        <div id="remoteSchedulerContent" class="detail" style="color:var(--muted)">Click Refresh to load scheduler from agent.</div>
+      </div>
+    </div>
+
+    <!-- Destinations view -->
+    <div id="bkDest" style="display:none">
+      <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:.75rem">
+        <h3 style="margin:0">Manage Destinations</h3>
+        <div style="display:flex;gap:.5rem">
+          <button class="btn btn-ghost btn-sm" onclick="bkShowView('home')">Back</button>
+          <button class="btn btn-ghost btn-sm" onclick="loadRemoteDestinations()">Refresh</button>
+        </div>
+      </div>
+      <p class="detail">Add or edit local and UNC destinations. For UNC paths, store credentials and test access before saving plans.</p>
+      <div id="remoteDestContent" class="detail" style="color:var(--muted);margin-bottom:1rem">Loading...</div>
+      <div class="panel-card">
+        <h3 id="destFormTitle">Add Destination</h3>
+        <div class="form-grid">
+          <div class="form-row"><label>Name</label><input id="destAddName" type="text" placeholder="my-dest"></div>
+          <div class="form-row"><label>Path / UNC</label><input id="destAddRepo" type="text" placeholder="\\\\server\\share or D:\\Backup"></div>
+          <div class="form-row"><label>Username (UNC)</label><input id="destAddUser" type="text" placeholder="DOMAIN\\user"></div>
+          <div class="form-row"><label>Password (UNC)</label><div class="pw-wrap"><input id="destAddPass" type="password"></div></div>
+        </div>
+        <div style="display:flex;gap:.5rem;flex-wrap:wrap;margin-top:.75rem">
+          <button class="btn btn-primary btn-sm" onclick="saveDestination()">Save</button>
+          <button class="btn btn-ghost btn-sm" onclick="clearDestForm()">Clear / New</button>
+        </div>
+        <div id="destMsg" style="margin-top:.4rem"></div>
+      </div>
+    </div>
+
+    <!-- Plan List view -->
+    <div id="bkPlanList" style="display:none">
       <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:.75rem">
         <h3 style="margin:0">Backup Plans</h3>
         <div style="display:flex;gap:.5rem">
+          <button class="btn btn-ghost btn-sm" onclick="bkShowView('home')">Back</button>
           <button class="btn btn-ghost btn-sm" onclick="loadRemotePlans()">Refresh</button>
+          <button class="btn btn-primary btn-sm" onclick="bkNewPlan()">New Plan</button>
         </div>
       </div>
-      <div id="remotePlansContent" class="detail" style="color:var(--muted)">Click Refresh to load plans from agent.</div>
+      <div id="remotePlansContent" class="detail" style="color:var(--muted)">Loading...</div>
     </div>
-    <div class="panel-card">
-      <h3>Run Backup</h3>
-      <div style="display:flex;gap:.75rem;align-items:flex-end;flex-wrap:wrap">
-        <div class="form-row"><label>Plan name</label><input id="backupPlanName" type="text" value="default" placeholder="default"></div>
-        <div class="form-row"><label>Volume (optional)</label><input id="backupVolume" type="text" placeholder="e.g. C:"></div>
-        <div class="form-row"><label>&nbsp;</label><button class="btn btn-primary btn-sm" onclick="runRemoteBackup()">Run Backup</button></div>
-        <div class="form-row"><label>&nbsp;</label><button class="btn btn-ghost btn-sm" onclick="pauseRemoteBackup()">Pause</button></div>
-        <div class="form-row"><label>&nbsp;</label><button class="btn btn-ghost btn-sm" onclick="resumeRemoteBackup()">Resume</button></div>
-        <div class="form-row"><label>&nbsp;</label><button class="btn btn-outline-danger btn-sm" onclick="cancelRemoteBackup()">Cancel</button></div>
-      </div>
-      <div id="backupMsg" style="margin-top:.4rem"></div>
-    </div>
-    <div class="panel-card">
+
+    <!-- Plan Create/Edit form -->
+    <div id="bkPlanForm" style="display:none">
       <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:.75rem">
-        <h3 style="margin:0">Destinations</h3>
-        <button class="btn btn-ghost btn-sm" onclick="loadRemoteDestinations()">Refresh</button>
+        <h3 style="margin:0" id="planFormTitle">Create Plan</h3>
+        <div style="display:flex;gap:.5rem">
+          <button class="btn btn-ghost btn-sm" onclick="bkShowView('home')">Back</button>
+        </div>
       </div>
-      <div id="remoteDestContent" class="detail" style="color:var(--muted)">Click Refresh to load destinations from agent.</div>
-      <div style="display:flex;gap:.75rem;align-items:flex-end;flex-wrap:wrap;margin-top:.75rem;padding-top:.75rem;border-top:1px solid var(--border)">
-        <div class="form-row"><label>Name</label><input id="destAddName" type="text" placeholder="my-dest"></div>
-        <div class="form-row"><label>Path / UNC</label><input id="destAddRepo" type="text" placeholder="\\\\server\\share or D:\\Backup"></div>
-        <div class="form-row"><label>&nbsp;</label><button class="btn btn-primary btn-sm" onclick="addRemoteDestination()">Add Destination</button></div>
+      <p class="detail">Choose a destination, set retention and schedule, then save or run the plan.</p>
+      <div class="panel-card">
+        <div class="form-grid">
+          <div class="form-row"><label>Destination</label><select id="planDest"></select></div>
+          <div class="form-row"><label>Plan Name</label><input id="planName" type="text" value="default" placeholder="default"></div>
+          <div class="form-row"><label>Plan Type</label><select id="planType"><option value="incremental">Incremental</option><option value="bare_metal">Bare Metal</option></select></div>
+          <div class="form-row"><label>Keep Days</label><input id="planKeepDays" type="number" value="7" placeholder="7" style="width:100px"></div>
+          <div class="form-row"><label style="display:flex;align-items:center;gap:.4rem;text-transform:none"><input id="planEncrypt" type="checkbox"> Encrypt backup (AES-256-GCM)</label></div>
+          <div class="form-row" id="planEncryptPwRow" style="display:none"><label>Encryption Password</label><div class="pw-wrap"><input id="planEncryptPw" type="password" placeholder="Min 8 characters"></div></div>
+          <div class="form-row"><label style="display:flex;align-items:center;gap:.4rem;text-transform:none"><input id="planTransient" type="checkbox"> Include transient OS files</label></div>
+        </div>
+        <div style="margin-top:1rem">
+          <h4 style="margin:0 0 .5rem 0">Volumes</h4>
+          <div style="display:flex;gap:.5rem;align-items:flex-end;flex-wrap:wrap">
+            <select id="planVolumeSelect" style="min-width:120px"></select>
+            <button class="btn btn-ghost btn-sm" onclick="planAddVolume()">Add</button>
+            <button class="btn btn-ghost btn-sm" onclick="planRemoveVolume()">Remove Selected</button>
+            <button class="btn btn-ghost btn-sm" onclick="loadDiskVolumes()">Load Volumes</button>
+          </div>
+          <div id="planVolumeList" style="margin-top:.5rem;min-height:2rem;border:1px solid var(--border);border-radius:6px;padding:.4rem"></div>
+        </div>
+        <div style="margin-top:1rem">
+          <h4 style="margin:0 0 .5rem 0">Schedule</h4>
+          <div class="form-grid">
+            <div class="form-row">
+              <label>Days</label>
+              <div style="display:flex;gap:.5rem;flex-wrap:wrap">
+                <label style="font-size:.82rem;display:flex;align-items:center;gap:.25rem;text-transform:none"><input type="checkbox" class="sched-day" value="mon"> Mon</label>
+                <label style="font-size:.82rem;display:flex;align-items:center;gap:.25rem;text-transform:none"><input type="checkbox" class="sched-day" value="tue"> Tue</label>
+                <label style="font-size:.82rem;display:flex;align-items:center;gap:.25rem;text-transform:none"><input type="checkbox" class="sched-day" value="wed"> Wed</label>
+                <label style="font-size:.82rem;display:flex;align-items:center;gap:.25rem;text-transform:none"><input type="checkbox" class="sched-day" value="thu"> Thu</label>
+                <label style="font-size:.82rem;display:flex;align-items:center;gap:.25rem;text-transform:none"><input type="checkbox" class="sched-day" value="fri"> Fri</label>
+                <label style="font-size:.82rem;display:flex;align-items:center;gap:.25rem;text-transform:none"><input type="checkbox" class="sched-day" value="sat"> Sat</label>
+                <label style="font-size:.82rem;display:flex;align-items:center;gap:.25rem;text-transform:none"><input type="checkbox" class="sched-day" value="sun"> Sun</label>
+                <button class="btn btn-ghost btn-sm" onclick="schedSelectAll()" style="font-size:.75rem">Every Day</button>
+              </div>
+            </div>
+            <div class="form-row"><label>Interval</label><select id="schedInterval">
+              <option value="1h">Every 1 hour</option>
+              <option value="2h">Every 2 hours</option>
+              <option value="4h">Every 4 hours</option>
+              <option value="6h">Every 6 hours</option>
+              <option value="12h">Every 12 hours</option>
+              <option value="daily" selected>Daily (once)</option>
+            </select></div>
+            <div class="form-row"><label>Start Time</label><input id="schedStart" type="time" value="02:00"></div>
+            <div class="form-row"><label>End Time</label><input id="schedEnd" type="time" value="06:00"></div>
+          </div>
+        </div>
+        <div style="display:flex;gap:.5rem;flex-wrap:wrap;margin-top:1rem">
+          <button class="btn btn-primary" onclick="savePlan()">Save Plan</button>
+          <button class="btn btn-ghost" onclick="runPlanFromForm()">Run Now</button>
+        </div>
+        <div id="planFormMsg" style="margin-top:.4rem"></div>
       </div>
-      <div id="destMsg" style="margin-top:.4rem"></div>
-    </div>
-    <div class="panel-card">
-      <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:.75rem">
-        <h3 style="margin:0">Scheduler Status</h3>
-        <button class="btn btn-ghost btn-sm" onclick="loadRemoteScheduler()">Refresh</button>
-      </div>
-      <div id="remoteSchedulerContent" class="detail" style="color:var(--muted)">Click Refresh to load scheduler from agent.</div>
     </div>
   </div>
 
-  <!-- Recover sub-tab -->
+  <!-- Recover sub-tab (Configurator-style snapshot list + repo browser) -->
   <div class="mtab-panel" id="mtabRecover">
-    <div class="panel-card">
-      <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:.75rem">
-        <h3 style="margin:0">Snapshots</h3>
-        <button class="btn btn-ghost btn-sm" onclick="loadRemoteSnapshots()">Refresh</button>
-      </div>
-      <div id="remoteSnapshotsContent" class="detail" style="color:var(--muted)">Click Refresh to load snapshots from agent.</div>
+    <div class="recover-configurator-head">
+      <h2 class="recover-title">Recover</h2>
+      <p class="recover-sub detail">Same workflows as the BSAFE Configurator on the agent, for headless or remote servers. All actions run on the connected machine through the Manager.</p>
     </div>
+    <div class="recover-crumb" id="recoverCrumb">Recover</div>
+    <div id="recoverRepoLine" class="recover-repo-line"></div>
+
+    <div class="panel-card recover-browser-card">
+      <h3>Backups on this agent</h3>
+      <p class="detail">Pick a volume snapshot (.bsm) to open the file browser (same catalog view as the BSAFE Configurator). Disk snapshots (.bdm) can be used for restore commands but do not support this file tree.</p>
+      <div class="recover-toolbar">
+        <span id="recoverSnapHint" class="detail" style="color:var(--muted)"></span>
+        <button type="button" class="btn btn-ghost btn-sm" onclick="loadRemoteSnapshots()">Refresh list</button>
+      </div>
+      <div id="remoteSnapshotsContent" class="recover-table-wrap detail">Open this tab or click Refresh list to load snapshots.</div>
+    </div>
+
+    <div class="panel-card recover-browser-card">
+      <h3>Snapshot file browser</h3>
+      <p class="detail">Navigate folders, filter by name, double-click a folder to open. Select a file and use <strong>Extract on agent</strong> to run <code>get</code> on the machine.</p>
+      <div class="recover-browser-toolbar">
+        <button type="button" class="btn btn-ghost btn-sm" id="manifestUpBtn" onclick="manifestBrowseUp()" disabled>Up</button>
+        <input type="text" id="manifestPathDisplay" class="recover-path-input" readonly value="" placeholder="Select a volume snapshot above">
+        <input type="text" id="manifestFilterBox" class="recover-filter-input" placeholder="Filter by name" oninput="renderManifestBrowseTable()">
+        <button type="button" class="btn btn-ghost btn-sm" onclick="refreshManifestBrowse()">Refresh</button>
+      </div>
+      <div class="form-grid" style="margin-top:.75rem">
+        <div class="form-row"><label>Destination (stored credentials)</label>
+          <select id="recoverBrowseDestSelect"><option value="">Default repo path</option></select></div>
+        <div class="form-row"><label>Encryption password</label><div class="pw-wrap"><input type="password" id="recoverBrowseEncryptPw" autocomplete="off" placeholder="If catalog is encrypted"></div></div>
+      </div>
+      <div id="manifestBrowseContent" class="recover-table-wrap"></div>
+      <div class="recover-browser-actions">
+        <button type="button" class="btn btn-primary btn-sm" onclick="fillRestoreFromBrowser()">Use snapshot for restore</button>
+        <button type="button" class="btn btn-ghost btn-sm" onclick="extractSelectedOnAgent()">Extract selected on agent</button>
+      </div>
+      <div id="manifestBrowseMsg" class="detail" style="margin-top:.4rem"></div>
+    </div>
+
+    <div class="panel-card recover-browser-card">
+      <h3>Repository folder browser</h3>
+      <p class="detail">Browse files and folders on the backup repository disk (raw layout), similar to browsing the repo directory in Explorer.</p>
+      <div class="recover-browser-toolbar">
+        <button type="button" class="btn btn-ghost btn-sm" id="repoBrowseUpBtn" onclick="repoBrowseUp()" disabled>Up</button>
+        <input type="text" id="repoBrowsePath" class="recover-path-input" placeholder="Sub-path under repo (empty = root)">
+        <button type="button" class="btn btn-ghost btn-sm" onclick="browseRepo()">Open / Refresh</button>
+      </div>
+      <div id="repoBrowseContent" class="recover-table-wrap"></div>
+    </div>
+
     <div class="panel-card">
       <h3>Restore</h3>
-      <div class="detail">Restore operations run via the remote command queue.</div>
-      <div style="display:flex;gap:.75rem;align-items:flex-end;flex-wrap:wrap;margin-top:.5rem">
-        <div class="form-row"><label>Manifest file</label><input id="restoreManifest" type="text" placeholder="path to .bmf or snapshot ID"></div>
-        <div class="form-row"><label>Target path</label><input id="restoreTo" type="text" placeholder="e.g. C:\\RestoreTarget"></div>
-        <div class="form-row"><label>&nbsp;</label><button class="btn btn-primary btn-sm" onclick="runRemoteRestore()">Restore</button></div>
+      <p class="detail">Queue a <code>restore</code> on the agent. Set manifest to a .bsm/.bdm name or path. Use <strong>Use snapshot for restore</strong> above to copy the selected snapshot name.</p>
+      <div class="form-grid" style="margin-top:.75rem">
+        <div class="form-row"><label>Manifest (.bsm / .bdm)</label><input id="restoreManifest" type="text" placeholder="e.g. backup-2024.bsm"></div>
+        <div class="form-row"><label>Target path (optional)</label><input id="restoreTo" type="text" placeholder="e.g. C:\\RestoreTarget"></div>
+      </div>
+      <div style="display:flex;gap:.5rem;flex-wrap:wrap;margin-top:.75rem">
+        <button class="btn btn-primary" onclick="runRemoteRestore()">Queue restore</button>
       </div>
       <div id="restoreMsg" style="margin-top:.4rem"></div>
     </div>
     <div class="panel-card">
       <h3>Verify</h3>
       <div class="detail">Verify backup integrity for this agent.</div>
-      <div style="display:flex;gap:.75rem;align-items:flex-end;flex-wrap:wrap;margin-top:.5rem">
-        <div class="form-row"><label>&nbsp;</label><button class="btn btn-primary btn-sm" onclick="runRemoteVerify()">Verify Latest</button></div>
+      <div style="display:flex;gap:.5rem;flex-wrap:wrap;margin-top:.5rem">
+        <button class="btn btn-primary btn-sm" onclick="runRemoteVerify()">Verify Latest</button>
       </div>
       <div id="verifyMsg" style="margin-top:.4rem"></div>
     </div>
@@ -318,6 +467,18 @@
 
   <!-- Reports sub-tab -->
   <div class="mtab-panel" id="mtabReports">
+    <div class="panel-card">
+      <h3>Report Event Selection</h3>
+      <div class="detail">Choose which events trigger email reports for this agent.</div>
+      <div style="display:flex;gap:1rem;flex-wrap:wrap;margin-top:.75rem">
+        <label style="display:flex;align-items:center;gap:.35rem;font-size:.85rem;text-transform:none"><input type="checkbox" id="reportEvtSuccess" checked> Successful backups</label>
+        <label style="display:flex;align-items:center;gap:.35rem;font-size:.85rem;text-transform:none"><input type="checkbox" id="reportEvtFailure" checked> Failed backups</label>
+        <label style="display:flex;align-items:center;gap:.35rem;font-size:.85rem;text-transform:none"><input type="checkbox" id="reportEvtWarning" checked> Warnings</label>
+        <label style="display:flex;align-items:center;gap:.35rem;font-size:.85rem;text-transform:none"><input type="checkbox" id="reportEvtRestore"> Restore operations</label>
+        <label style="display:flex;align-items:center;gap:.35rem;font-size:.85rem;text-transform:none"><input type="checkbox" id="reportEvtVerify"> Verify operations</label>
+        <label style="display:flex;align-items:center;gap:.35rem;font-size:.85rem;text-transform:none"><input type="checkbox" id="reportEvtSchedule"> Schedule changes</label>
+      </div>
+    </div>
     <div class="panel-card" id="machReportEmailSection">
       <h3>Report Email (notifications)</h3>
       <div class="detail">Configure backup/restore report email for this machine.</div>

@@ -44,8 +44,8 @@
       </table>
 
       <h2>Building the recovery binary</h2>
-      <pre>msbuild BSAFE.sln /t:BSAFE /p:Configuration=Recovery /p:Platform=x64</pre>
-      <p>Output: <code>x64\Recovery\bsafe_recovery.exe</code> (the Recovery configuration sets <code>TargetName</code> to <code>BSAFE_Recovery</code>).</p>
+      <pre>msbuild BSAFE.sln /t:bsafe /p:Configuration=Recovery /p:Platform=x64</pre>
+      <p>Output: <code>x64\Recovery\bsafe_recovery.exe</code>. Use MSBuild target <code>bsafe</code> (solution project name in <code>BSAFE.sln</code>).</p>
       <p>The <code>Recovery|x64</code> configuration defines the <code>BSAFE_RECOVERY_PE</code> preprocessor flag, which strips the binary to recovery-safe commands only.</p>
 
       <h2>Preparing WinPE media</h2>
@@ -121,8 +121,8 @@ bsafe_recovery.exe verify --repo E:\backup-repo --latest --check-seal --password
       </ul>
       <p>Use <code>--out-size</code> to shrink or grow the output image (e.g. <code>--out-size 80G</code>). Use <code>--extra-free</code> to add free space (e.g. <code>--extra-free 20G</code>). See <a href="RESTORE_DISK_SIZE.html">Restore Disk Size</a> for details.</p>
 
-      <h2>Relationship to BSAFE_Service.exe</h2>
-      <p><code>BSAFE_Service.exe</code> is a separate Windows service binary. It handles scheduled backups, GUI communication via named pipes, and update management. The service executes <code>bsafe.exe</code> as a child process for actual backup/restore operations. See <a href="../protocol/ARCHITECTURE_BASELINE.html">Architecture</a> for the full component diagram.</p>
+      <h2>Relationship to bsafe_service.exe</h2>
+      <p><code>bsafe_service.exe</code> is the Windows service binary. It handles scheduled backups, GUI communication via named pipes, and update management. The service executes <code>bsafe.exe</code> as a child process for actual backup/restore operations. See <a href="../protocol/ARCHITECTURE_BASELINE.html">Architecture</a> for the full component diagram.</p>
       <p>In a WinPE environment, the service is not running and not needed. <code>bsafe_recovery.exe</code> operates entirely standalone with no dependencies on the service, registry, or network (unless the repository is on a network share).</p>
 
       <h2>UNC/network shares in WinPE</h2>

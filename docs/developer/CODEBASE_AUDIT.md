@@ -10,7 +10,7 @@ Deep analysis of the codebase for errors, bad patterns, broken functionality, an
 |------|--------|--------|
 | C++ core (BSAFE) | Good | Applied fixes for widen() safety and report exception logging. A handful of optional Log::Warn improvements remain (see §2). |
 | GUI (bsafe_ui) | Good | Split into four partial-class files; error reporting complete; single-instance enforced. |
-| Installer / UninstallHelper | Good | Deferred uninstall flow correct; no rot found. |
+| Installer (MSI) | Good | Upgrade/remove UI; remove launches standard `msiexec /x` for the installed product after the bootstrap wizard exits. |
 | Cross-cutting | Good | Path normalization consistent; docs in sync. |
 
 **Fixes applied during this audit**
@@ -44,7 +44,6 @@ No change is strictly required; adding `Log::Warn` in these places improves supp
 ### 2.3 Resource and handle usage
 
 - **UniqueHandle** and **ComPtr** patterns used consistently; no obvious handle or COM leaks found.
-- **UninstallHelper**: All handles closed; no leaks observed.
 
 ### 2.4 Path normalization
 
@@ -84,11 +83,10 @@ See [ERROR_HANDLING.md](ERROR_HANDLING.md) for the full per-flow error reporting
 
 ---
 
-## 4. Installer and UninstallHelper
+## 4. Installer
 
-- **`Product.wxs`**: MajorUpgrade, Remove flow, and custom action for UninstallHelper with `--launch-deferred` are consistent.
-- **UninstallHelper**: `--launch-deferred` spawns detached `--deferred <pid>` with `CREATE_NO_WINDOW`; no black window or deadlock. Clean.
-- **`ManagerJoinDlg`**: RemoveCompleteDlg text describes deferred uninstall. OK.
+- **`Product.wxs`**: MajorUpgrade, existing-install detection, and remove path (`CA_StartUninstallExisting`: `cmd /c start ... msiexec /x [BSAFE_INSTALLED_PRODUCT_CODE]`) align with standard Windows uninstall.
+- **`ManagerJoinDlg`**: BsafeChoiceDlg and ConfirmRemoveDlg offer Upgrade vs Remove; Remove triggers the uninstall launcher then exits the bootstrap UI.
 
 ---
 
@@ -124,7 +122,7 @@ See [ERROR_HANDLING.md](ERROR_HANDLING.md) for the full per-flow error reporting
 |------|--------|
 | BSAFE/src/bsafe_common.cpp | `widen()`: guard n<=0 and second MultiByteToWideChar |
 | BSAFE/src/bsafe_report.cpp | `Report::Submit`: log on PruneReports exception |
-| BSAFE_Service/src/service_main.cpp | `g_cliCancelRequested` + `cli_cancel` IPC verb; `get_due_schedule_slot` (scheduler catch-up); `get_scheduler_catchup_minutes`; `scheduler_catchup_get` / `scheduler_catchup_set` IPC verbs; `ensure_update_registry_defaults` seeds SchedulerCatchupMinutes |
+| bsafe_service/src/service_main.cpp | `g_cliCancelRequested` + `cli_cancel` IPC verb; `get_due_schedule_slot` (scheduler catch-up); `get_scheduler_catchup_minutes`; `scheduler_catchup_get` / `scheduler_catchup_set` IPC verbs; `ensure_update_registry_defaults` seeds SchedulerCatchupMinutes |
 | bsafe_ui/MainWindow.xaml.cs | Split into partials; `AutoNavigateToActiveOperationAsync` for startup auto-navigation |
 | bsafe_ui/MainWindow.Backup.cs | Backup progress filtered by operation type |
 | bsafe_ui/MainWindow.Recover.cs | Restore progress filtered by operation type; cancel button (`cli_cancel`); terminal state detection for app-reopen |

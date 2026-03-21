@@ -13,20 +13,20 @@
       BSAFE
     </a>
     <span class="doc-title">Documentation</span>
-    <nav class="doc-nav"><a href="index.html">Web docs</a> &nbsp; <a href="../README.html">Docs index</a></nav>
+    <nav class="doc-nav"><a href="index.html">User docs</a> &nbsp; <a href="../README.html">Docs home</a></nav>
   </header>
   <div class="container">
     <div class="card">
-      <div class="crumbs"><a href="../README.html">Docs index</a> / User guides</div>
+      <div class="crumbs"><a href="../README.html">Docs home</a> / <a href="index.html">User docs</a> / Local app: Licensing</div>
       <h1>BSAFE User Guide - Local App Licensing</h1>
       <p class="lead">This page explains how users should configure, activate, refresh, and troubleshoot licensing from the Local app.</p>
 
       <h2>At a glance</h2>
       <ul>
-        <li>Set server first, then activate.</li>
-        <li>Use Status to confirm real state.</li>
-        <li>Use Refresh for stale data.</li>
-        <li>Use Clear Cache only for machine identity/reset scenarios.</li>
+        <li>Confirm <strong>License server URL</strong> and <strong>License Key</strong>, then <strong>Activate</strong>.</li>
+        <li>Use <strong>Status</strong> to confirm real state.</li>
+        <li>Use <strong>Refresh</strong> for stale data.</li>
+        <li>Use <strong>Clear Cache</strong> only for machine identity/reset scenarios.</li>
       </ul>
 
       <h2>When to use this page</h2>
@@ -37,39 +37,40 @@
         <li>Clearing cache after machine identity changes or imaging events.</li>
       </ul>
 
-      <h2>Licensing fields</h2>
+      <h2>Where this lives in the app</h2>
+      <p>Open the <strong>License</strong> section (top navigation). Manager connection (URL and API key) is on <strong>Manage</strong>, not here. See <a href="USER_CONFIGURATOR_REFERENCE.html">Configurator UI map</a>.</p>
+
+      <h2>License tab fields</h2>
       <ul>
-        <li><strong>Server URL:</strong> licensing server endpoint (e.g. <code>https://api.example.com</code> or <code>https://example.com/license</code> if the portal uses a base path).</li>
-        <li><strong>API Key / License Key:</strong> key used by your deployment model.</li>
+        <li><strong>License server URL:</strong> licensing server endpoint (e.g. <code>https://api.example.com</code> or <code>https://example.com/license</code> if the portal uses a base path).</li>
+        <li><strong>License Key:</strong> your <code>BSAFE-...</code> activation key.</li>
         <li><strong>Do not verify cert:</strong> dev/test only, not recommended in production.</li>
       </ul>
 
       <h2>Core actions and what they do</h2>
       <ul>
-        <li><strong>Set Server</strong> or <strong>Configure + Connect:</strong> saves connection settings and validates reachability.</li>
-        <li><strong>Activate:</strong> attempts machine activation using configured server/key.</li>
-        <li><strong>Refresh:</strong> renews local license state from server.</li>
-        <li><strong>Status</strong> or <strong>Check License:</strong> reads effective machine license status.</li>
-        <li><strong>Clear Cache:</strong> removes local machine license cache (use sparingly).</li>
+        <li><strong>Activate:</strong> activates this machine with the license server and key shown on the form.</li>
+        <li><strong>Refresh:</strong> renews local license state from the server.</li>
+        <li><strong>Status:</strong> reads current license status through the service.</li>
+        <li><strong>Clear Cache:</strong> clears local license cache (use sparingly; support may ask for this).</li>
       </ul>
 
       <h2>Safe operating order</h2>
       <ol>
-        <li>Set Server</li>
-        <li>Activate</li>
-        <li>Status</li>
-        <li>Refresh (if needed)</li>
+        <li>Confirm <strong>License server URL</strong> and <strong>License Key</strong>.</li>
+        <li><strong>Activate</strong></li>
+        <li><strong>Status</strong></li>
+        <li><strong>Refresh</strong> (if needed)</li>
       </ol>
       <div class="section-card">
-        <strong>Recommended flow:</strong> Set Server -> Activate -> Status -> Refresh (if needed)
+        <strong>Recommended flow:</strong> fill URL and key, then Activate -&gt; Status -&gt; Refresh (if needed)
       </div>
 
       <h2>Recommended activation workflow</h2>
       <ol>
-        <li>Fill Server URL and key.</li>
-        <li>Select <strong>Set Server</strong>.</li>
-        <li>Select <strong>Activate</strong>.</li>
-        <li>Select <strong>Status</strong> to confirm activation.</li>
+        <li>Fill <strong>License server URL</strong> and <strong>License Key</strong>.</li>
+        <li>Click <strong>Activate</strong>.</li>
+        <li>Click <strong>Status</strong> to confirm activation.</li>
       </ol>
       <p>Expected output includes a successful response and activated state details.</p>
 
@@ -103,7 +104,7 @@
       <ul>
         <li>Time of failure.</li>
         <li>Action used (Activate, Refresh, Status, Clear Cache).</li>
-        <li>Output tab logs (copy/paste).</li>
+        <li><strong>Logs</strong> tab text (copy/paste).</li>
         <li>Server URL used (mask secrets).</li>
       </ul>
 
@@ -120,6 +121,7 @@
 
       <h2>Next steps</h2>
       <ul>
+        <li>Configurator labels: <a href="USER_CONFIGURATOR_REFERENCE.html"><code>USER_CONFIGURATOR_REFERENCE.html</code></a></li>
         <li>Full getting started flow: <a href="USER_GETTING_STARTED.html"><code>USER_GETTING_STARTED.html</code></a></li>
         <li>Plans guide: <a href="USER_LOCAL_APP_PLANS.html"><code>USER_LOCAL_APP_PLANS.html</code></a></li>
         <li>Troubleshooting guide: <a href="USER_TROUBLESHOOTING_ACTIVATION_CONNECTION.html"><code>USER_TROUBLESHOOTING_ACTIVATION_CONNECTION.html</code></a></li>

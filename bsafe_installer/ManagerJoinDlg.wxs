@@ -39,13 +39,13 @@
         <Control Id="BannerBitmap" Type="Bitmap" X="0" Y="0" Width="370" Height="44" TabSkip="no" Text="[ManagerJoinBannerBitmap]" />
         <Control Id="BannerLine" Type="Line" X="0" Y="44" Width="370" Height="0" />
         <Control Id="Title" Type="Text" X="15" Y="6" Width="340" Height="15" Transparent="yes" NoPrefix="yes" Text="{\BsafeTitleFont}Uninstall [ProductName]" />
-        <Control Id="RemoveDesc" Type="Text" X="25" Y="54" Width="320" Height="50" NoPrefix="yes" Text="[ProductName] will be removed from your computer. After you click Remove, this window will close and the removal will continue with a progress bar." />
+        <Control Id="RemoveDesc" Type="Text" X="25" Y="54" Width="320" Height="50" NoPrefix="yes" Text="[ProductName] will be removed from your computer. Click Remove to begin." />
         <Control Id="BottomLineRemove" Type="Line" X="0" Y="234" Width="370" Height="0" />
         <Control Id="BackRemoveBtn" Type="PushButton" X="180" Y="243" Width="56" Height="17" Text="&amp;Back">
           <Publish Event="NewDialog" Value="BsafeChoiceDlg" />
         </Control>
         <Control Id="RemoveBtn" Type="PushButton" X="236" Y="243" Width="56" Height="17" Default="yes" Text="&amp;Remove">
-          <Publish Event="DoAction" Value="CA_RunUninstallHelper" Order="1" />
+          <Publish Event="DoAction" Value="CA_StartUninstallExisting" Order="1" Condition="BSAFE_INSTALLED_PRODUCT_CODE" />
           <Publish Event="EndDialog" Value="Exit" Order="2" />
         </Control>
         <Control Id="CancelRemoveBtn" Type="PushButton" X="304" Y="243" Width="56" Height="17" Cancel="yes" Text="Cancel">

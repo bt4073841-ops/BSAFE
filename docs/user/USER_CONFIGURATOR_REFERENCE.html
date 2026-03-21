@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>BSAFE Configurator UI map</title>
+  <link rel="stylesheet" href="../style.css">
+</head>
+<body>
+  <header class="doc-header">
+    <a href="../README.html" class="doc-logo-wrap">
+      <span class="doc-logo-svg" aria-hidden="true"><svg viewBox="0 0 32 32" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M16 2L4 8v8c0 6.5 5.2 12.3 12 14 6.8-1.7 12-7.5 12-14V8L16 2z" fill="#1d2a40" stroke="#7db5ff" stroke-width="1.5"/><text x="16" y="20" text-anchor="middle" fill="#7db5ff" font-family="Segoe UI,Arial,sans-serif" font-size="12" font-weight="700">B</text></svg></span>
+      BSAFE
+    </a>
+    <span class="doc-title">Documentation</span>
+    <nav class="doc-nav"><a href="index.html">User docs</a> &nbsp; <a href="../README.html">Docs home</a></nav>
+  </header>
+  <div class="container">
+    <div class="card">
+      <div class="crumbs"><a href="../README.html">Docs home</a> / <a href="index.html">User docs</a> / Configurator UI map</div>
+      <h1>BSAFE Configurator (Local app) UI map</h1>
+      <p class="lead">Names below match the live app built from <code>bsafe_ui</code> (code-generated UI, not separate XAML tabs). Use this page when other docs mention old labels such as &quot;Plans&quot;, &quot;Output&quot;, or a &quot;Service&quot; tab.</p>
+
+      <h2>Top navigation (main sections)</h2>
+      <p>Left to right under the banner:</p>
+      <ol>
+        <li><strong>Backup</strong> (internal key <code>plans</code>)</li>
+        <li><strong>Recover</strong></li>
+        <li><strong>Reports</strong> (email reporting and scheduler catch-up settings)</li>
+        <li><strong>Manage</strong> (internal key <code>licensing</code>): BSAFE Manager URL and API key</li>
+        <li><strong>License</strong> (internal key <code>license</code>): licensing server and license key</li>
+        <li><strong>Logs</strong> (internal key <code>output</code>)</li>
+        <li><strong>About</strong></li>
+      </ol>
+      <p>There is <strong>no</strong> separate &quot;Dashboard&quot;, &quot;Plans&quot;, &quot;Updates&quot;, &quot;Manager&quot;, &quot;Output&quot;, or &quot;Service&quot; tab in the current UI.</p>
+
+      <h2>Header and service control</h2>
+      <ul>
+        <li><strong>License / Managed</strong> badges may appear on the right when entitlement or Manager join state is known.</li>
+        <li>If the BSAFE Windows service is not running, a <strong>feedback strip</strong> can appear under the header with a short message and a <strong>Start service</strong> button (runs <code>sc start BSAFEService</code> elevated).</li>
+      </ul>
+
+      <h2>Backup</h2>
+      <p>Landing title: <strong>Choose Backup Action</strong>. Three cards:</p>
+      <ul>
+        <li><strong>Destination</strong>: list, add, edit, test, and delete backup destinations (repos).</li>
+        <li><strong>Plan</strong>: opens <strong>Create or Edit Plan</strong> (destination, plan name, type, retention, encryption, volumes, schedule). Buttons: <strong>Run Plan</strong>, <strong>Save</strong>.</li>
+        <li><strong>List</strong>: opens <strong>Backup Plans</strong> with a <strong>Refresh</strong> button. Each row has icon actions (tooltips): <strong>Run backup</strong>, <strong>Edit plan</strong>, <strong>Delete plan</strong>. Click a row to select it.</li>
+      </ul>
+
+      <h2>Recover</h2>
+      <p>Step-based recovery and restore flows (browse snapshots, restore to image or disk, and related options). Breadcrumb text at the top of the section changes with the step.</p>
+
+      <h2>Reports</h2>
+      <p>Landing: <strong>Configure Reporting</strong>. Cards:</p>
+      <ul>
+        <li><strong>Connection Settings</strong>: email To/From, SMTP host/port/TLS/user/password, <strong>Save</strong> / <strong>Clear</strong> / <strong>Test</strong>; <strong>Scheduler catch-up grace window</strong> with <strong>Save Scheduler</strong> / <strong>Reload Scheduler</strong>.</li>
+        <li><strong>Report Selections</strong>: checkboxes for backup success, failure, config changes, updates; <strong>Save</strong> / <strong>Clear All</strong>.</li>
+      </ul>
+
+      <h2>Manage (Manager)</h2>
+      <p>Section title: <strong>Manage</strong>. Fields: <strong>Manager URL</strong>, <strong>API Key</strong>, <strong>Do not verify cert</strong> (for self-signed Manager TLS). Buttons: <strong>Save</strong>, <strong>Test Connection</strong>, <strong>Clear</strong>.</p>
+
+      <h2>License (licensing server)</h2>
+      <p>Section title: <strong>License</strong>. Fields: <strong>License server URL</strong>, <strong>License Key</strong> (format <code>BSAFE-...</code>), <strong>Do not verify cert</strong>. Buttons: <strong>Activate</strong>, <strong>Refresh</strong>, <strong>Status</strong>, <strong>Clear Cache</strong>.</p>
+      <p>Manager API keys are <strong>not</strong> entered on this screen; use <strong>Manage</strong>.</p>
+
+      <h2>Logs</h2>
+      <p>Section title: <strong>Logs</strong>. Buttons: <strong>Status</strong> (runs a service status check and appends output), <strong>Clear</strong> (clears the log view). Large scrollable text area shows timestamped lines.</p>
+
+      <h2>About</h2>
+      <p>Version text, <strong>Check for updates</strong>, optional <strong>Update now</strong>, support links, <strong>Open Portal</strong>.</p>
+
+      <h2>Windows service name</h2>
+      <p>The installed service is <strong>BSAFEService</strong>. You can also start or stop it from <strong>services.msc</strong> or an elevated command prompt (<code>sc query BSAFEService</code>).</p>
+
+      <h2>Next steps</h2>
+      <ul>
+        <li><a href="USER_GETTING_STARTED.html">Getting started</a></li>
+        <li><a href="USER_LOCAL_APP_LICENSING.html">License tab workflows</a></li>
+        <li><a href="USER_LOCAL_APP_PLANS.html">Backup and plans</a></li>
+      </ul>
+    </div>
+  </div>
+  <footer class="doc-footer"><a href="https://www.bsafesoft.com">BSAFE Software</a> &nbsp;&ndash;&nbsp; &#169; 2026 bsafesoft.com. &nbsp;&ndash;&nbsp; All rights reserved.</footer>
+</body>
+</html>

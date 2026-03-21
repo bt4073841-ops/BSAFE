@@ -110,7 +110,7 @@ Complete list of routes, API endpoints, admin sections, and CLI for the PHP lice
 | Method | Path | Description |
 |--------|------|-------------|
 | POST | `/api/updates/check` | Update check (contract updates.check.v1) |
-| GET | `/api/updates/download/:version` | Download MSI (e.g. BSAFE_Installer_1.0.0.msi) |
+| GET | `/api/updates/download/:version` | Serves uploaded release file from `<data-dir>/releases/` (default agent: `BSAFE_Installer_<version>.msi`; see `api.php`). Shipped build artifact is `bsafe_agent.msi`; portal upload stores under the PHP naming convention. Optional `?productType=` / `&ext=` for other artifacts. |
 | POST | `/api/updates/report` | Update report (contract updates.report.v1) |
 
 ### Reseller

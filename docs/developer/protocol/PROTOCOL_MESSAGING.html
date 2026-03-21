@@ -22,13 +22,14 @@
       <p class="lead">Authoritative definition of how the Agent, Manager, License Server, and Local GUI communicate. All implementations must follow this protocol so that state and messaging stay consistent.</p>
 
       <h2>Protocol family (how they fit together)</h2>
-      <p>The system uses <strong>three distinct wire protocols</strong>. They are not one single format, but they form a single coherent messaging design: each link uses the right protocol for its context, and the same <em>semantics</em> (who is authority, what fields mean) apply across the system.</p>
+      <p>The system uses <strong>four distinct wire protocols</strong>. They form a single coherent messaging design: each link uses the right protocol for its context, and the same <em>semantics</em> (who is authority, what fields mean) apply across the system.</p>
       <table>
         <thead><tr><th>Link</th><th>Wire format</th><th>Transport</th><th>Reference</th></tr></thead>
         <tbody>
           <tr><td>Local GUI &harr; Service</td><td>Key-value lines (<code>verb=...\nkey=value\n\n</code>), escaped. Response: <code>ok</code>, <code>message</code>, <code>output</code>, <code>exitCode</code>, <code>errorCode</code>.</td><td>Named pipe (<code>\\.\pipe\BSAFE.LocalControl</code>)</td><td><a href="IPC_LOCAL_PROTOCOL.html">IPC Local Protocol</a></td></tr>
-          <tr><td>Agent &harr; Manager</td><td>JSON. WebSocket: frames with <code>type</code> (heartbeat, command, ack, result, ping, pong) and type-specific payload. HTTP: same JSON bodies (heartbeat body, command array, ack/result body).</td><td>WebSocket (<code>/ws/agent</code>) primary; HTTP (POST /api/heartbeat, GET /api/commands/pending, POST ack/result) fallback</td><td>Sections 3 and <a href="HTTP_REMOTE_PROTOCOL.html">HTTP Remote Protocol</a></td></tr>
-          <tr><td>Agent &harr; License server</td><td>JSON request/response. Same content model as Manager for machine/plan identity where relevant; license-specific fields (e.g. <code>entitlementToken</code>) for activate/refresh.</td><td>HTTP (POST /api/licenses/activate, POST /api/licenses/refresh)</td><td>Section 4 and <a href="HTTP_REMOTE_PROTOCOL.html">HTTP Remote Protocol</a></td></tr>
+          <tr><td>Agent &harr; Manager</td><td>JSON. WebSocket: frames with <code>type</code> (heartbeat, command, ack, result, query, query_result, ping, pong) and type-specific payload. HTTP: same JSON bodies (heartbeat body, command array, ack/result body).</td><td>WebSocket (<code>/ws/agent</code>) primary; HTTP fallback</td><td>Section 3</td></tr>
+          <tr><td>Browser &harr; Manager</td><td>JSON. WebSocket frames with <code>type</code> (hello, subscribe, unsubscribe, query, ipc_result, agent_heartbeat, agent_ack, agent_result, agent_connected, agent_disconnected, ping, pong).</td><td>WebSocket (<code>/ws/dashboard</code>), session cookie auth</td><td>Section 3b</td></tr>
+          <tr><td>Agent &harr; License server</td><td>JSON request/response. Same content model as Manager for machine/plan identity where relevant; license-specific fields (e.g. <code>entitlementToken</code>) for activate/refresh.</td><td>HTTP (POST /api/licenses/activate, POST /api/licenses/refresh)</td><td>Section 4</td></tr>
         </tbody>
       </table>
       <p>So: <strong>IPC is custom (key=value)</strong> for low-friction local use; <strong>all remote links use JSON over HTTP or WebSocket</strong>. Naming and semantics (e.g. <code>machine</code>, <code>licensed</code>, <code>license_state</code>) are aligned so that the Manager heartbeat payload and the license server activate/refresh contracts fit the same conceptual model. Implementations must use the same field names and meanings as defined in this document and the linked specs.</p>
@@ -38,9 +39,9 @@
         <thead><tr><th>Component</th><th>Role</th><th>Authority</th></tr></thead>
         <tbody>
           <tr><td><strong>License server</strong></td><td>External HTTP API (e.g. www.bsafesoft.com). Activates and refreshes machine licenses.</td><td><strong>Source of truth</strong> for whether a machine is licensed. Only the license server can grant or revoke.</td></tr>
-          <tr><td><strong>Agent (bsafe.exe + BSAFE_Service)</strong></td><td>Runs on each managed machine. Holds a <em>cache</em> of license state in registry (HKLM). Sends heartbeats to the Manager. Executes commands from the Manager.</td><td>Cache is derived from the last successful activate/refresh or from Manager-issued license-clear-cache. Agent does not decide license state; it reports cached state.</td></tr>
-          <tr><td><strong>Manager (BSAFE_Manager)</strong></td><td>Central server. Receives heartbeats, stores agent state, queues commands, serves UI.</td><td><strong>Displays only what the agent last sent</strong> in the heartbeat. Manager does not query the license server for "is this machine licensed?"; it shows the agent's reported <code>licensed</code> and <code>license_state</code>.</td></tr>
-          <tr><td><strong>Local GUI (BSAFE_GUI)</strong></td><td>User interface on the machine. Talks to the local Service via IPC only.</td><td>Shows UI state from IPC responses. For license_activate / license_refresh, the GUI must show the <strong>actual server error</strong> (response <code>message</code> and <code>output</code>) on failure so the user sees why activation failed.</td></tr>
+          <tr><td><strong>Agent (bsafe.exe + bsafe_service.exe)</strong></td><td>Runs on each managed machine. Holds a <em>cache</em> of license state in registry (HKLM). Sends heartbeats to the Manager. Executes commands from the Manager.</td><td>Cache is derived from the last successful activate/refresh or from Manager-issued license-clear-cache. Agent does not decide license state; it reports cached state.</td></tr>
+          <tr><td><strong>Manager (bsafe_manager.exe)</strong></td><td>Central HTTPS server. Receives heartbeats, stores agent state, queues commands, serves web UI.</td><td><strong>Displays only what the agent last sent</strong> in the heartbeat. Manager does not query the license server for "is this machine licensed?"; it shows the agent's reported <code>licensed</code> and <code>license_state</code>.</td></tr>
+          <tr><td><strong>Local GUI (bsafe_ui.exe)</strong></td><td>BSAFE Configurator on the machine. Talks to the local service via named-pipe IPC only.</td><td>Shows UI state from IPC responses. For license_activate / license_refresh, the GUI must show the <strong>actual server error</strong> (response <code>message</code> and <code>output</code>) on failure so the user sees why activation failed.</td></tr>
         </tbody>
       </table>
       <div class="callout">
@@ -58,7 +59,7 @@
       </ul>
 
       <h2>3. Agent &harr; Manager (WebSocket primary, HTTP fallback)</h2>
-      <p>The agent (BSAFE_Service) connects to the Manager either by <strong>WebSocket</strong> (<code>/ws/agent</code>) or by <strong>HTTP polling</strong>. Both use the same message semantics.</p>
+      <p>The agent (<code>bsafe_service.exe</code>) connects to the Manager either by <strong>WebSocket</strong> (<code>/ws/agent</code>) or by <strong>HTTP polling</strong>. Both use the same message semantics.</p>
 
       <h3>3.1 Transport</h3>
       <ul>
@@ -66,7 +67,7 @@
         <li><strong>HTTP fallback</strong>: Agent POSTs to <code>/api/heartbeat</code> (with body = heartbeat JSON), then GETs <code>/api/commands/pending?machine=&lt;id&gt;</code>. Same heartbeat payload and command payload format as WebSocket. Used when WebSocket is unavailable.</li>
       </ul>
 
-      <h3>3.2 Message types (WebSocket)</h3>
+      <h3>3.2 Message types (Agent &harr; Manager WebSocket)</h3>
       <table>
         <thead><tr><th>type</th><th>Direction</th><th>Payload</th></tr></thead>
         <tbody>
@@ -74,9 +75,78 @@
           <tr><td><code>command</code></td><td>Manager &rarr; Agent</td><td>JSON: <code>id</code>, <code>command</code>, <code>args</code>, <code>plan_name</code>, <code>correlation_id</code>. Agent executes and sends ack then result.</td></tr>
           <tr><td><code>ack</code></td><td>Agent &rarr; Manager</td><td>JSON: <code>commandId</code>. Marks command as running.</td></tr>
           <tr><td><code>result</code></td><td>Agent &rarr; Manager</td><td>JSON: <code>commandId</code>, <code>status</code> (completed|failed), <code>message</code>, <code>correlation_id</code>.</td></tr>
-          <tr><td><code>ping</code> / <code>pong</code></td><td>Both</td><td>Keepalive. Manager pings every 30s; agent replies with pong. Stale client (no pong in 90s) is disconnected.</td></tr>
+          <tr><td><code>query</code></td><td>Manager &rarr; Agent</td><td>JSON: <code>id</code> (unique query ID), <code>verb</code> (IPC verb name), <code>fields</code> (object of key-value pairs). Manager forwards queries from the browser or HTTP IPC relay to the agent.</td></tr>
+          <tr><td><code>query_result</code></td><td>Agent &rarr; Manager</td><td>JSON: <code>id</code> (matching query ID), <code>verb</code>, <code>ok</code> (boolean), <code>exitCode</code>, <code>errorCode</code>, <code>message</code>, <code>output</code>, <code>data</code> (raw JSON when structured, string otherwise), <code>fields</code> (object of additional key-value pairs).</td></tr>
+          <tr><td><code>ping</code> / <code>pong</code></td><td>Both</td><td>Keepalive. Manager pings every 30s (both WS_PING frame and JSON <code>{"type":"ping"}</code>); agent replies with pong. Stale client (no pong in 90s) is disconnected.</td></tr>
         </tbody>
       </table>
+
+      <h3>3.3 Verb catalog (query/query_result)</h3>
+      <p>The following verbs are allowed for remote queries. Verbs marked <strong>(mutating)</strong> are logged in the audit trail when invoked via the browser WebSocket.</p>
+      <h4>Read-only verbs</h4>
+      <ul>
+        <li><code>status</code>, <code>activity_status</code>, <code>manager_status</code>, <code>scheduler_status</code></li>
+        <li><code>list_destinations</code>, <code>get_destination_credentials_user</code>, <code>get_backup_path</code></li>
+        <li><code>plan_list</code>, <code>list_snapshots</code>, <code>repo_status</code>, <code>browse_repo</code></li>
+        <li><code>list_disk_volumes</code>, <code>browse_filesystem</code> (rate-limited: 10 req/s per agent)</li>
+        <li><code>license_status</code>, <code>report_email_get</code></li>
+        <li><code>scheduler_catchup_get</code>, <code>has_repo_encrypt_password</code></li>
+        <li><code>update_status</code>, <code>update_plan</code></li>
+      </ul>
+      <h4>Mutating verbs (audited)</h4>
+      <ul>
+        <li><code>add_destination</code>, <code>delete_destination</code>, <code>set_destination_credentials</code>, <code>set_backup_path</code></li>
+        <li><code>plan_add</code>, <code>plan_update</code>, <code>plan_delete</code>, <code>plan_run</code></li>
+        <li><code>report_email_set</code>, <code>report_email_clear</code>, <code>report_email_test</code></li>
+        <li><code>scheduler_catchup_set</code>, <code>set_repo_encrypt_password</code>, <code>delete_repo_encrypt_password</code></li>
+        <li><code>backup_pause</code>, <code>backup_resume</code>, <code>backup_cancel</code>, <code>cli_cancel</code></li>
+        <li><code>license_activate</code>, <code>license_refresh</code>, <code>license_clear</code></li>
+      </ul>
+
+      <h3>3.4 browse_filesystem verb</h3>
+      <p>Lists the contents of a directory on the agent machine. Used by the browser UI for remote path selection.</p>
+      <ul>
+        <li><strong>Request fields:</strong> <code>path</code> (directory path, defaults to <code>C:\</code>)</li>
+        <li><strong>Response data:</strong> JSON array of <code>{"name", "type" ("dir"|"file"), "size", "lastModified"}</code></li>
+        <li><strong>Security:</strong> Path traversal protection via <code>fs::canonical</code>. Rate-limited to 10 requests/second per agent when invoked via browser WebSocket. Max 1000 entries per directory.</li>
+      </ul>
+
+      <h3>3.5 browse_repo verb (enhanced)</h3>
+      <p>Lists the contents of a backup repository directory. Supports sub-path navigation.</p>
+      <ul>
+        <li><strong>Request fields:</strong> <code>repo</code> (repository root path), <code>path</code> (optional sub-path within repo)</li>
+        <li><strong>Response data:</strong> JSON array of <code>{"name", "type" ("dir"|"file"), "size", "lastModified"}</code></li>
+      </ul>
+
+      <h2>3b. Browser &harr; Manager (Dashboard WebSocket)</h2>
+      <p>The browser connects to the Manager at <code>/ws/dashboard</code>. Authentication is via session cookie (same as the HTTP dashboard). The Manager authenticates the session on upgrade and rejects unauthenticated connections with HTTP 401.</p>
+
+      <h3>3b.1 Message types</h3>
+      <table>
+        <thead><tr><th>type</th><th>Direction</th><th>Payload</th></tr></thead>
+        <tbody>
+          <tr><td><code>hello</code></td><td>Manager &rarr; Browser</td><td>Sent on connection: <code>user</code>, <code>role</code>. Confirms authentication.</td></tr>
+          <tr><td><code>subscribe</code></td><td>Browser &rarr; Manager</td><td><code>machine</code> (machine name, or <code>"*"</code> for all). Registers interest in events for that machine.</td></tr>
+          <tr><td><code>unsubscribe</code></td><td>Browser &rarr; Manager</td><td><code>machine</code>. Removes subscription for that machine.</td></tr>
+          <tr><td><code>query</code></td><td>Browser &rarr; Manager</td><td><code>machine</code>, <code>verb</code>, <code>reqId</code> (caller-generated), <code>fields</code> (object). Manager forwards to agent via the agent WebSocket.</td></tr>
+          <tr><td><code>ipc_result</code></td><td>Manager &rarr; Browser</td><td><code>reqId</code> (matching the browser's query), <code>result</code> (the agent's <code>query_result</code> payload). Passwords are masked before forwarding.</td></tr>
+          <tr><td><code>agent_heartbeat</code></td><td>Manager &rarr; Browser</td><td><code>machine</code>, <code>payload</code> (full heartbeat JSON). Pushed to subscribed browsers on each agent heartbeat.</td></tr>
+          <tr><td><code>agent_ack</code></td><td>Manager &rarr; Browser</td><td><code>machine</code>, <code>payload</code> (ack JSON). Pushed when agent acknowledges a command.</td></tr>
+          <tr><td><code>agent_result</code></td><td>Manager &rarr; Browser</td><td><code>machine</code>, <code>payload</code> (result JSON). Pushed when agent reports a command result.</td></tr>
+          <tr><td><code>agent_connected</code></td><td>Manager &rarr; Browser</td><td><code>machine</code>. Pushed when an agent establishes a WebSocket connection.</td></tr>
+          <tr><td><code>agent_disconnected</code></td><td>Manager &rarr; Browser</td><td><code>machine</code>. Pushed when an agent WebSocket disconnects.</td></tr>
+          <tr><td><code>ping</code> / <code>pong</code></td><td>Both</td><td>Keepalive. Manager sends WS_PING every 30s. Browser should reply with standard PONG. Stale browser (no pong in 90s) is disconnected.</td></tr>
+        </tbody>
+      </table>
+
+      <h3>3b.2 Security model</h3>
+      <ul>
+        <li><strong>Authentication:</strong> Session cookie validated on WebSocket upgrade. Same 8-hour idle / 24-hour absolute timeout as HTTP.</li>
+        <li><strong>Authorization:</strong> <code>query</code> messages require operator role or higher. Read-only subscriptions are available to all authenticated users.</li>
+        <li><strong>Rate limiting:</strong> <code>browse_filesystem</code> queries are capped at 10/second per agent.</li>
+        <li><strong>Secret masking:</strong> Fields named <code>smtpPassword</code>, <code>password</code>, <code>secret</code>, <code>apiKey</code> in <code>ipc_result</code> payloads are replaced with <code>********</code> before forwarding to the browser. Set operations still accept real values.</li>
+        <li><strong>Audit logging:</strong> All mutating verbs invoked via the browser WebSocket are logged with username, machine, and verb to the manager's runtime log.</li>
+      </ul>
 
       <h3>3.3 HTTP endpoints (fallback)</h3>
       <ul>

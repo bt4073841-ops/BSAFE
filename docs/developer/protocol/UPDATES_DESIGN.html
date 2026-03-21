@@ -24,8 +24,8 @@
       <h2>Roles</h2>
       <ul>
         <li><strong>Licensing server</strong> (licensing-php): Source of truth for <em>agent</em> update metadata and optionally the MSI file. Exposes <code>POST /api/updates/check</code>, <code>POST /api/updates/report</code>, and admin release management. Stores releases (version, channel, downloadUrl, sha256, notes, minVersion, rollout).</li>
-        <li><strong>Manager</strong> (BSAFE_Manager): Dashboard for registered agents. In <strong>managed</strong> mode, agents call the Manager for update_check; the Manager can proxy to the licensing server or serve its own update policy and distribute the MSI (downloadUrl points to Manager).</li>
-        <li><strong>Agent</strong>: bsafe.exe + BSAFE_Service.exe + BSAFE_GUI.exe. One “server” URL in registry (<code>ManagerServerUrl</code>). Update check and apply use that URL today.</li>
+        <li><strong>Manager</strong> (<code>bsafe_manager.exe</code>): Dashboard for registered agents. In <strong>managed</strong> mode, agents call the Manager for update_check; the Manager can proxy to the licensing server or serve its own update policy and distribute the MSI (downloadUrl points to Manager).</li>
+        <li><strong>Agent</strong>: <code>bsafe.exe</code> + <code>bsafe_service.exe</code> + <code>bsafe_ui.exe</code>. One “server” URL in registry (<code>ManagerServerUrl</code>). Update check and apply use that URL today.</li>
       </ul>
 
       <h2>Modes</h2>
@@ -38,7 +38,7 @@
         <li>Licensing server returns <code>updateAvailable</code>, <code>release</code> (version, downloadUrl, sha256, notes). <code>downloadUrl</code> can be the licensing server itself (e.g. <code>https://www.bsafesoft.com/api/updates/download/1.0.0.0</code>) or a CDN.</li>
         <li>Agent <code>update_apply</code> downloads from <code>downloadUrl</code>, verifies SHA-256, runs msiexec, reports via <code>POST /api/updates/report</code> to the same server.</li>
       </ol>
-      <p><strong>Serve MSI from licensing server:</strong> <code>GET /api/updates/download/:version</code> serves from <code>&lt;data-dir&gt;/releases/BSAFE_Installer_&lt;version&gt;.msi</code>. When publishing a release, set <code>downloadUrl</code> to <code>https://&lt;licensing-host&gt;/api/updates/download/&lt;version&gt;</code> so agents download from the same server.</p>
+      <p><strong>Serve MSI from licensing server (current PHP behavior):</strong> <code>GET /api/updates/download/:version</code> looks on disk under <code>&lt;data-dir&gt;/releases/</code> for an <strong>agent</strong> MSI named <code>BSAFE_Installer_&lt;version&gt;.msi</code>. Admin upload stores it as <code>&lt;data-dir&gt;/releases/&lt;version&gt;/BSAFE_Installer_&lt;version&gt;.msi</code> (or the same filename directly under <code>releases/</code>). The shipped Windows installer you build is <code>bsafe_agent.msi</code>; the portal renames on upload to match this lookup. Other product types use different prefixes (see <code>api.php</code>). You can still set <code>downloadUrl</code> on a release to any HTTPS URL (CDN, etc.) if you do not host the file locally.</p>
 
       <h3>Managed (update via Manager, distributed by Manager)</h3>
       <p>Agent is joined to a Manager. Update check goes to the Manager; the Manager decides and distributes.</p>
@@ -48,14 +48,14 @@
         <li>Manager implements <code>/api/updates/check</code>: either <em>proxies</em> to the licensing server (with server-side auth) and returns the same contract, or uses its own release list. To “distribute” the update, Manager returns <code>downloadUrl</code> that points to the <strong>Manager</strong> (e.g. <code>https://manager.company.com/api/updates/download/1.0.0.0</code>). Manager fetches/caches the MSI from the licensing server (or admin upload) and serves it to agents.</li>
         <li>Agent <code>update_apply</code> downloads from that Manager URL, installs, reports to Manager; Manager can forward report to licensing server if desired.</li>
       </ol>
-      <p><strong>Manager implementation:</strong> BSAFE_Manager exposes:</p>
+      <p><strong>Manager implementation:</strong> <code>bsafe_manager</code> exposes:</p>
       <ul>
         <li><code>POST /api/updates/check</code> – same request/response contract as licensing server. Reads <code>&lt;data-dir&gt;/updates/current.json</code>. If that version is greater than the agent's currentVersion, returns <code>downloadUrl</code> = Manager’s own download endpoint.</li>
-        <li><code>GET /api/updates/download/:version</code> – requires API key; serves <code>&lt;data-dir&gt;/updates/releases/BSAFE_Installer_&lt;version&gt;.msi</code>. Place the MSI there and set <code>current.json</code> so agents download from the Manager.</li>
+        <li><code>GET /api/updates/download/:version</code> – requires API key; serves <code>&lt;data-dir&gt;/updates/releases/bsafe_agent.msi</code> (the URL segment <code>:version</code> is validated; the file on disk is the single agent MSI). Place the MSI there and set <code>current.json</code> so agents download from the Manager.</li>
       </ul>
 
       <h2>Update-check response shape (agent compatibility)</h2>
-      <p>The agent (service) parses the JSON response with a simple top-level key lookup. It expects at least: <code>status</code>, <code>apiVersion</code>, <code>contract</code>, <code>updateAvailable</code>, and when a release is available: <code>version</code>, <code>downloadUrl</code>, <code>sha256</code>, <code>notes</code>, and for policy: <code>mode</code>, <code>scheduleUtc</code>. The licensing server returns <code>data.release</code> and <code>data.policy</code>; for the current agent to work, either the response must also expose these as top-level fields (version, downloadUrl, sha256, notes, mode, scheduleUtc) or the agent must be updated to read from <code>data.release</code> and <code>data.policy</code>.</p>
+      <p>The agent (service) parses JSON with a simple <strong>top-level</strong> key lookup (<code>json_field</code> in <code>bsafe_service</code>): it needs <code>updateAvailable</code>, and when an update is offered: <code>downloadUrl</code>, <code>version</code>, <code>sha256</code>, <code>notes</code>, plus policy fields such as <code>mode</code> and <code>scheduleUtc</code> when used. The licensing server response includes nested <code>data.release</code> / <code>data.policy</code> <em>and</em> duplicates the important fields at the top level for this client. Do not remove the top-level keys without updating the agent parser.</p>
 
       <h2>What exists today</h2>
       <table>
@@ -64,15 +64,15 @@
           <tr><td>Licensing server <code>/api/updates/check</code></td><td>Implemented. Uses <code>releases</code> table, site_settings (update_mode, schedule, etc.), returns updateAvailable, release (version, downloadUrl, sha256, notes).</td></tr>
           <tr><td>Licensing server <code>/api/updates/report</code></td><td>Implemented. Writes to <code>update_events</code>.</td></tr>
           <tr><td>Licensing server admin releases</td><td>Implemented. POST/GET releases, publish; <code>downloadUrl</code> is stored per release (any URL).</td></tr>
-          <tr><td>Licensing server <code>GET /api/updates/download/:version</code></td><td>Implemented. Serves from <code>&lt;data-dir&gt;/releases/BSAFE_Installer_&lt;version&gt;.msi</code>. Set release <code>downloadUrl</code> to this endpoint when hosting the file locally.</td></tr>
+          <tr><td>Licensing server <code>GET /api/updates/download/:version</code></td><td>Implemented. Resolves files under <code>&lt;data-dir&gt;/releases/</code>; default agent artifact name is <code>BSAFE_Installer_&lt;version&gt;.msi</code> (see <code>api.php</code>). Admin upload uses the same naming. Optional query <code>productType</code> / <code>ext</code> for non-agent artifacts.</td></tr>
           <tr><td>Agent update_check / update_apply</td><td>Implemented. Uses <code>ManagerServerUrl</code>; POSTs to <code>/api/updates/check</code>, downloads from returned <code>downloadUrl</code>, reports.</td></tr>
           <tr><td>Manager <code>/api/updates/check</code></td><td>Implemented. Requires API key; reads <code>updates/current.json</code>; returns same contract with <code>downloadUrl</code> pointing to Manager.</td></tr>
-          <tr><td>Manager <code>/api/updates/download/:version</code></td><td>Implemented. Requires API key; serves from <code>updates/releases/BSAFE_Installer_&lt;version&gt;.msi</code>. Agent sends API key when download URL host matches Manager.</td></tr>
+          <tr><td>Manager <code>/api/updates/download/:version</code></td><td>Implemented. Requires API key; serves <code>&lt;data-dir&gt;/updates/releases/bsafe_agent.msi</code>. Agent sends API key when download URL host matches Manager.</td></tr>
         </tbody>
       </table>
 
       <h2>Manager’s own updates</h2>
-      <p>BSAFE_Manager (the dashboard executable) is a separate product. Options:</p>
+      <p><code>bsafe_manager.exe</code> (the dashboard server) is a separate deliverable from the agent MSI. Options:</p>
       <ul>
         <li><strong>Manual:</strong> Admin downloads new Manager installer from licensing website and upgrades the server.</li>
         <li><strong>Auto:</strong> Manager checks licensing server (or a dedicated “manager-releases” endpoint) for a newer Manager version and notifies admin or self-updates (design TBD; same idea: check endpoint, downloadUrl, verify, apply).</li>

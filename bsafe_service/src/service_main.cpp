@@ -1,6 +1,9 @@
 #include <winsock2.h>
 #include <windows.h>
 #include <winhttp.h>
+#ifndef WINHTTP_FLAG_SECURE_PROTOCOL_TLS1_3
+#define WINHTTP_FLAG_SECURE_PROTOCOL_TLS1_3 0x00002000
+#endif
 #include <wintrust.h>
 #include <softpub.h>
 #include <bcrypt.h>
@@ -1195,6 +1198,21 @@ static std::string json_field_object(const std::string& json, const std::string&
   return "{}";
 }
 
+static std::vector<std::string> split_tab_fields(const std::string& line) {
+  std::vector<std::string> parts;
+  size_t i = 0;
+  while (i < line.size()) {
+    size_t t = line.find('\t', i);
+    if (t == std::string::npos) {
+      parts.push_back(line.substr(i));
+      break;
+    }
+    parts.push_back(line.substr(i, t - i));
+    i = t + 1;
+  }
+  return parts;
+}
+
 static std::string json_escape(const std::string& s) {
   std::string out;
   out.reserve(s.size() + 16);
@@ -1353,7 +1371,7 @@ static bool post_json(const std::string& url, const std::string& body, std::stri
   HINTERNET ses = WinHttpOpen(L"BSAFEUpdater/1.0", WINHTTP_ACCESS_TYPE_DEFAULT_PROXY, WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
   if (!ses) { err = "WinHttpOpen failed"; return false; }
   if (https) {
-    DWORD protocols = WINHTTP_FLAG_SECURE_PROTOCOL_TLS1_2;
+    DWORD protocols = WINHTTP_FLAG_SECURE_PROTOCOL_TLS1_2 | WINHTTP_FLAG_SECURE_PROTOCOL_TLS1_3;
     WinHttpSetOption(ses, WINHTTP_OPTION_SECURE_PROTOCOLS, &protocols, sizeof(protocols));
   }
   HINTERNET con = WinHttpConnect(ses, host, uc.nPort, 0);
@@ -1408,7 +1426,7 @@ static bool get_json(const std::string& url, std::string& response, std::string&
   HINTERNET ses = WinHttpOpen(L"BSAFEAgent/1.0", WINHTTP_ACCESS_TYPE_DEFAULT_PROXY, WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
   if (!ses) { err = "WinHttpOpen failed"; return false; }
   if (https) {
-    DWORD protocols = WINHTTP_FLAG_SECURE_PROTOCOL_TLS1_2;
+    DWORD protocols = WINHTTP_FLAG_SECURE_PROTOCOL_TLS1_2 | WINHTTP_FLAG_SECURE_PROTOCOL_TLS1_3;
     WinHttpSetOption(ses, WINHTTP_OPTION_SECURE_PROTOCOLS, &protocols, sizeof(protocols));
   }
   HINTERNET con = WinHttpConnect(ses, host, uc.nPort, 0);
@@ -1462,7 +1480,7 @@ static bool download_to_file_winhttp(const std::string& url, const fs::path& out
   HINTERNET ses = WinHttpOpen(L"BSAFEAgent/1.0", WINHTTP_ACCESS_TYPE_DEFAULT_PROXY, WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
   if (!ses) { err = "WinHttpOpen failed"; return false; }
   if (https) {
-    DWORD protocols = WINHTTP_FLAG_SECURE_PROTOCOL_TLS1_2;
+    DWORD protocols = WINHTTP_FLAG_SECURE_PROTOCOL_TLS1_2 | WINHTTP_FLAG_SECURE_PROTOCOL_TLS1_3;
     WinHttpSetOption(ses, WINHTTP_OPTION_SECURE_PROTOCOLS, &protocols, sizeof(protocols));
   }
   HINTERNET con = WinHttpConnect(ses, host, uc.nPort, 0);
@@ -2820,7 +2838,14 @@ static BsafeIpc::Message handle_request(const BsafeIpc::Message& req) {
   if (req.verb == "list_disk_volumes") {
     std::wstring repo = widen_utf8(BsafeIpc::get(req, "repo"));
     std::string bdm = BsafeIpc::get(req, "bdm");
-    if (repo.empty() || bdm.empty()) return make_result(false, "repo and bdm are required");
+    // Manager "Create plan" needs live drives on the agent; omit bdm to get JSON in `data`.
+    if (bdm.empty()) {
+      std::string j = BsafeCore::ListLocalMountedVolumesJson();
+      BsafeIpc::Message resp = make_result(true, "ok", "", 0);
+      resp.fields["data"] = std::move(j);
+      return resp;
+    }
+    if (repo.empty()) return make_result(false, "repo is required when bdm is set");
     std::string output = BsafeCore::ListDiskVolumes(repo, bdm);
     return make_result(true, "ok", output, 0);
   }
@@ -3092,18 +3117,146 @@ static BsafeIpc::Message handle_request(const BsafeIpc::Message& req) {
     return make_result(true, "ok", out.str(), 0);
   }
   if (req.verb == "browse_repo") {
-    fs::path p = fs::path(widen_utf8(BsafeIpc::get(req, "repo")));
-    std::string out;
+    fs::path repoRoot = fs::path(widen_utf8(BsafeIpc::get(req, "repo")));
+    fs::path p = repoRoot;
+    std::string subpath = BsafeIpc::get(req, "path");
+    if (!subpath.empty()) p = p / widen_utf8(subpath);
     std::error_code ec;
     if (!fs::exists(p, ec) || ec) return make_result(false, "repo path not found", "", 2, "error.repo.not_found");
+    // Canonicalize and verify path stays within repo root to prevent traversal
+    fs::path canonRoot = fs::canonical(repoRoot, ec);
+    if (ec) return make_result(false, "cannot resolve repo root", "", 2, "error.repo.resolve_failed");
+    fs::path canonTarget = fs::canonical(p, ec);
+    if (ec) return make_result(false, "cannot resolve target path", "", 2, "error.path.resolve_failed");
+    std::wstring rootStr = canonRoot.wstring();
+    std::wstring targetStr = canonTarget.wstring();
+    // Ensure trailing separator on root so D:\Repo doesn't match D:\Repo-Secret
+    if (!rootStr.empty() && rootStr.back() != L'\\') rootStr += L'\\';
+    bool isExact = (targetStr.size() + 1 == rootStr.size() && _wcsnicmp(targetStr.c_str(), rootStr.c_str(), targetStr.size()) == 0);
+    bool isUnder = (targetStr.size() >= rootStr.size() && _wcsnicmp(targetStr.c_str(), rootStr.c_str(), rootStr.size()) == 0);
+    if (!isExact && !isUnder)
+      return make_result(false, "path outside repository", "", 2, "error.path.traversal");
+    std::ostringstream out;
+    out << "[";
     int count = 0;
-    for (auto it = fs::directory_iterator(p, ec); !ec && it != fs::directory_iterator() && count < 500; ++it, ++count) {
-      const auto name = it->path().filename().wstring();
-      out += (it->is_directory() ? "[D] " : "[F] ");
-      out += narrow_utf8(name);
-      out += "\n";
+    for (auto it = fs::directory_iterator(p, ec); !ec && it != fs::directory_iterator() && count < 1000; ++it, ++count) {
+      if (count > 0) out << ",";
+      bool isDir = it->is_directory(ec); ec.clear();
+      uint64_t sz = 0;
+      std::string mtime;
+      if (!isDir) { sz = (uint64_t)it->file_size(ec); ec.clear(); }
+      {
+        auto ftime = it->last_write_time(ec); ec.clear();
+        auto dur = ftime.time_since_epoch();
+        auto secs = std::chrono::duration_cast<std::chrono::seconds>(dur).count();
+        time_t tt = (time_t)(secs - 11644473600LL);
+        if (tt > 0) {
+          struct tm tm_utc; gmtime_s(&tm_utc, &tt);
+          char buf[32]; strftime(buf, sizeof(buf), "%Y-%m-%dT%H:%M:%SZ", &tm_utc);
+          mtime = buf;
+        }
+      }
+      out << "{\"name\":\"" << json_escape(narrow_utf8(it->path().filename().wstring()))
+          << "\",\"type\":\"" << (isDir ? "dir" : "file")
+          << "\",\"size\":" << sz
+          << ",\"lastModified\":\"" << json_escape(mtime) << "\"}";
     }
-    return make_result(true, "ok", out, 0);
+    out << "]";
+    auto resp = make_result(true, "ok");
+    resp.fields["data"] = out.str();
+    return resp;
+  }
+  if (req.verb == "browse_manifest") {
+    const std::wstring repo = widen_utf8(BsafeIpc::get(req, "repo"));
+    std::string manifest = BsafeIpc::get(req, "manifest");
+    std::string pathUtf8 = BsafeIpc::get(req, "path");
+    const std::string destination = BsafeIpc::get(req, "destination");
+    const std::string password = BsafeIpc::get(req, "password");
+    if (repo.empty() || manifest.empty())
+      return make_result(false, "repo and manifest are required", "", 2, "error.browse_manifest.args");
+    if (pathUtf8.empty()) pathUtf8 = "\\";
+    std::vector<std::wstring> args = {L"browse", L"--repo", repo, L"--manifest", widen_utf8(manifest), L"--path",
+                                        widen_utf8(pathUtf8), L"--list-dir"};
+    if (!destination.empty()) {
+      args.push_back(L"--destination");
+      args.push_back(widen_utf8(destination));
+    }
+    if (!password.empty()) {
+      args.push_back(L"--password");
+      args.push_back(widen_utf8(password));
+    }
+    auto br = BsafeCore::RunBsafe(args, 180000);
+    if (br.timedOut)
+      return make_result(false, "browse timed out", br.output + br.error, 124, "error.browse_manifest.timeout");
+    if (br.exitCode != 0) {
+      const std::string detail = br.output + (br.error.empty() ? "" : ("\n" + br.error));
+      return make_result(false, "browse failed", detail, br.exitCode, "error.browse_manifest.failed");
+    }
+    std::ostringstream jout;
+    jout << "[";
+    int n = 0;
+    std::istringstream ls(br.output);
+    std::string line;
+    while (std::getline(ls, line)) {
+      while (!line.empty() && (line.back() == '\r' || line.back() == '\n')) line.pop_back();
+      if (line.size() < 5 || line.compare(0, 4, "DIR\t") != 0) continue;
+      std::vector<std::string> cols = split_tab_fields(line);
+      if (cols.size() < 6) continue;
+      uint64_t sz = 0;
+      try {
+        sz = std::stoull(cols[4]);
+      } catch (...) {}
+      if (n > 0) jout << ",";
+      jout << "{\"name\":\"" << json_escape(cols[1]) << "\",\"path\":\"" << json_escape(cols[2]) << "\",\"type\":\""
+           << (cols[3] == "1" ? "dir" : "file") << "\",\"size\":" << sz << ",\"lastModified\":\"" << json_escape(cols[5])
+           << "\"}";
+      ++n;
+    }
+    jout << "]";
+    auto resp = make_result(true, "ok");
+    resp.fields["data"] = jout.str();
+    return resp;
+  }
+  if (req.verb == "browse_filesystem") {
+    std::string pathStr = BsafeIpc::get(req, "path");
+    if (pathStr.empty()) pathStr = "C:\\";
+    fs::path p = fs::path(widen_utf8(pathStr));
+    std::error_code ec;
+    if (!fs::exists(p, ec) || ec) return make_result(false, "path not found", "", 2, "error.path.not_found");
+    if (!fs::is_directory(p, ec)) return make_result(false, "not a directory", "", 2, "error.path.not_directory");
+    // Resolve to canonical path to normalize the input (no base-path restriction by design)
+    p = fs::canonical(p, ec);
+    if (ec) return make_result(false, "cannot resolve path", "", 2, "error.path.resolve_failed");
+    std::ostringstream out;
+    out << "[";
+    int count = 0;
+    for (auto it = fs::directory_iterator(p, fs::directory_options::skip_permission_denied, ec);
+         !ec && it != fs::directory_iterator() && count < 1000; ++it, ++count) {
+      if (count > 0) out << ",";
+      bool isDir = it->is_directory(ec); ec.clear();
+      uint64_t sz = 0;
+      std::string mtime;
+      if (!isDir) { sz = (uint64_t)it->file_size(ec); ec.clear(); }
+      {
+        auto ftime = it->last_write_time(ec); ec.clear();
+        auto dur = ftime.time_since_epoch();
+        auto secs = std::chrono::duration_cast<std::chrono::seconds>(dur).count();
+        time_t tt = (time_t)(secs - 11644473600LL);
+        if (tt > 0) {
+          struct tm tm_utc; gmtime_s(&tm_utc, &tt);
+          char buf[32]; strftime(buf, sizeof(buf), "%Y-%m-%dT%H:%M:%SZ", &tm_utc);
+          mtime = buf;
+        }
+      }
+      out << "{\"name\":\"" << json_escape(narrow_utf8(it->path().filename().wstring()))
+          << "\",\"type\":\"" << (isDir ? "dir" : "file")
+          << "\",\"size\":" << sz
+          << ",\"lastModified\":\"" << json_escape(mtime) << "\"}";
+    }
+    out << "]";
+    auto resp = make_result(true, "ok");
+    resp.fields["data"] = out.str();
+    return resp;
   }
   if (req.verb == "shutdown_service") {
     g_stopping.store(true);
@@ -3312,16 +3465,16 @@ struct LicenseHeartbeatSnapshot {
 
 static LicenseHeartbeatSnapshot read_license_heartbeat_snapshot() {
   LicenseHeartbeatSnapshot s;
+  // Prefer structured policy (registry cache) so heartbeat matches GUI / license-status.
+  // String parsing of LicenseStatus output was fragile (ordering, extra stderr lines).
+  const BsafeCore::LicensePolicySnapshot pol = BsafeCore::GetLicensePolicy(L"");
+  s.active = pol.activated;
+  s.planName = pol.planName;
+  s.planId = pol.planId;
+  s.state = pol.activated ? "active" : "inactive";
+
   auto r = BsafeCore::LicenseStatus(L"");
   const std::string blob = lower_ascii_copy(r.output + "\n" + r.error);
-  if (blob.find("activated: yes") != std::string::npos) {
-    s.active = true;
-    s.state = "active";
-  } else if (blob.find("activated: no") != std::string::npos ||
-             blob.find("not activated") != std::string::npos ||
-             blob.find("no valid cached license") != std::string::npos) {
-    s.state = "inactive";
-  }
   if (blob.find("expired") != std::string::npos) {
     s.active = false;
     s.state = "expired";
@@ -3330,21 +3483,23 @@ static LicenseHeartbeatSnapshot read_license_heartbeat_snapshot() {
     s.state = "revoked";
   }
 
-  std::istringstream in(r.output);
-  std::string line;
-  while (std::getline(in, line)) {
-    const std::string l = trim_copy(line);
-    if (l.rfind("Plan:", 0) != 0) continue;
-    const std::string value = trim_copy(l.substr(5));
-    size_t open = value.rfind('(');
-    size_t close = value.rfind(')');
-    if (open != std::string::npos && close != std::string::npos && close > open) {
-      s.planName = trim_copy(value.substr(0, open));
-      s.planId = trim_copy(value.substr(open + 1, close - open - 1));
-    } else {
-      s.planName = value;
+  if (s.planName.empty() || s.planId.empty()) {
+    std::istringstream in(r.output);
+    std::string line;
+    while (std::getline(in, line)) {
+      const std::string l = trim_copy(line);
+      if (l.rfind("Plan:", 0) != 0) continue;
+      const std::string value = trim_copy(l.substr(5));
+      size_t open = value.rfind('(');
+      size_t close = value.rfind(')');
+      if (open != std::string::npos && close != std::string::npos && close > open) {
+        if (s.planName.empty()) s.planName = trim_copy(value.substr(0, open));
+        if (s.planId.empty()) s.planId = trim_copy(value.substr(open + 1, close - open - 1));
+      } else {
+        if (s.planName.empty()) s.planName = value;
+      }
+      break;
     }
-    break;
   }
   return s;
 }
@@ -3555,6 +3710,12 @@ static bool ws_agent_loop(const std::string& server, const std::string& apiKey) 
                                    WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
   if (!hSession) return false;
 
+  // Enforce TLS 1.2+ for HTTPS connections
+  if (https) {
+    DWORD secProtos = WINHTTP_FLAG_SECURE_PROTOCOL_TLS1_2 | WINHTTP_FLAG_SECURE_PROTOCOL_TLS1_3;
+    WinHttpSetOption(hSession, WINHTTP_OPTION_SECURE_PROTOCOLS, &secProtos, sizeof(secProtos));
+  }
+
   HINTERNET hConnect = WinHttpConnect(hSession, host, uc.nPort, 0);
   if (!hConnect) { WinHttpCloseHandle(hSession); return false; }
 
@@ -3570,7 +3731,10 @@ static bool ws_agent_loop(const std::string& server, const std::string& apiKey) 
   }
 
   std::string machine = get_machine_id();
-  std::wstring hdr = L"X-Api-Key: " + widen_utf8(apiKey) + L"\r\nX-Machine: " + widen_utf8(machine) + L"\r\n";
+  std::string agentToken = get_registry_string(HKEY_LOCAL_MACHINE, L"SOFTWARE\\bsafe\\Config", L"AgentToken", "");
+  std::wstring hdr = L"X-Api-Key: " + widen_utf8(apiKey) + L"\r\nX-Machine: " + widen_utf8(machine);
+  if (!agentToken.empty()) hdr += L"\r\nX-Agent-Token: " + widen_utf8(agentToken);
+  hdr += L"\r\n";
   BOOL ok = WinHttpSendRequest(hRequest, hdr.c_str(), (DWORD)-1L, WINHTTP_NO_REQUEST_DATA, 0, 0, 0);
   ok = ok && WinHttpReceiveResponse(hRequest, nullptr);
   if (!ok) {
@@ -3593,21 +3757,40 @@ static bool ws_agent_loop(const std::string& server, const std::string& apiKey) 
     return false;
   }
 
-  // Set receive timeout so the loop can send heartbeats and check g_stopping
-  DWORD recvTimeout = 5000;
+  // WINHTTP_OPTION_RECEIVE_TIMEOUT is unreliable for WebSocket operations;
+  // heartbeats are sent from a dedicated thread instead.
+  DWORD recvTimeout = 10000;
   WinHttpSetOption(hWs, WINHTTP_OPTION_RECEIVE_TIMEOUT, &recvTimeout, sizeof(recvTimeout));
 
   append_audit_log("ws_agent: WebSocket connected to " + server);
+
+  // Mutex protecting all ws_send_text calls (WinHTTP allows concurrent
+  // send+recv on one handle but NOT concurrent sends).
+  std::mutex wsSendMtx;
+  std::atomic<bool> wsAlive{true};
 
   // Send initial heartbeat
   std::string hbJson = "{\"type\":\"heartbeat\"," + build_heartbeat_json().substr(1);
   ws_send_text(hWs, hbJson);
 
-  ULONGLONG lastHeartbeat = GetTickCount64();
+  // Heartbeat thread: sends heartbeats every 30s independent of the receive
+  // loop, which can block if WinHttpWebSocketReceive ignores the timeout.
+  std::thread heartbeatThread([&]() {
+    while (wsAlive.load() && !g_stopping.load()) {
+      for (int i = 0; i < 30 && wsAlive.load() && !g_stopping.load(); ++i)
+        Sleep(1000);
+      if (!wsAlive.load() || g_stopping.load()) break;
+      try_license_refresh_if_due();
+      std::string hb = "{\"type\":\"heartbeat\"," + build_heartbeat_json().substr(1);
+      std::lock_guard<std::mutex> lock(wsSendMtx);
+      if (!ws_send_text(hWs, hb)) { wsAlive.store(false); break; }
+    }
+  });
+
   std::vector<BYTE> recvBuf(65536);
   bool connected = true;
 
-  while (!g_stopping.load() && connected) {
+  while (!g_stopping.load() && connected && wsAlive.load()) {
     DWORD bytesRead = 0;
     WINHTTP_WEB_SOCKET_BUFFER_TYPE bufType;
     DWORD err = WinHttpWebSocketReceive(hWs, recvBuf.data(), (DWORD)recvBuf.size(), &bytesRead, &bufType);
@@ -3621,7 +3804,6 @@ static bool ws_agent_loop(const std::string& server, const std::string& apiKey) 
       if (bufType == WINHTTP_WEB_SOCKET_UTF8_MESSAGE_BUFFER_TYPE ||
           bufType == WINHTTP_WEB_SOCKET_UTF8_FRAGMENT_BUFFER_TYPE) {
         std::string msg((char*)recvBuf.data(), bytesRead);
-        // Accumulate fragments if needed
         while (bufType == WINHTTP_WEB_SOCKET_UTF8_FRAGMENT_BUFFER_TYPE) {
           err = WinHttpWebSocketReceive(hWs, recvBuf.data(), (DWORD)recvBuf.size(), &bytesRead, &bufType);
           if (err != ERROR_SUCCESS) { connected = false; break; }
@@ -3637,18 +3819,11 @@ static bool ws_agent_loop(const std::string& server, const std::string& apiKey) 
           std::string plan = json_field(msg, "plan_name");
           std::string correlationId = json_field(msg, "correlation_id");
           if (!cmdId.empty() && !command.empty()) {
-            // Ack over WebSocket
-            ws_send_text(hWs, "{\"type\":\"ack\",\"commandId\":\"" + json_escape(cmdId) + "\"}");
+            { std::lock_guard<std::mutex> lock(wsSendMtx);
+              ws_send_text(hWs, "{\"type\":\"ack\",\"commandId\":\"" + json_escape(cmdId) + "\"}"); }
             append_audit_log("ws_agent executing cmd=" + command + " id=" + cmdId + " corr=" + correlationId +
                              " args=" + redact_license_key_args(cmdArgs));
-            // Execute command (uses HTTP for ack/result as fallback since execute_remote_command is HTTP-based)
-            // We already sent WS ack above; the HTTP ack in execute_remote_command is idempotent
             execute_remote_command(cmdId, command, cmdArgs, plan, correlationId, server, apiKey);
-            // Also report result over WebSocket for instant dashboard feedback
-            {
-              std::lock_guard<std::mutex> lock(g_stateMtx);
-              // Read the last result status from g_lastOutput
-            }
             append_audit_log("ws_agent finished cmd=" + command + " id=" + cmdId);
           }
         } else if (type == "query") {
@@ -3660,13 +3835,14 @@ static bool ws_agent_loop(const std::string& server, const std::string& apiKey) 
             "set_destination_credentials", "get_destination_credentials_user",
             "get_backup_path", "set_backup_path",
             "plan_list", "plan_add", "plan_update", "plan_delete", "plan_run",
-            "list_snapshots", "repo_status", "browse_repo", "list_disk_volumes",
+            "list_snapshots", "repo_status", "browse_repo", "browse_manifest", "list_disk_volumes",
             "license_status", "license_refresh", "license_activate", "license_clear",
             "report_email_get", "report_email_set", "report_email_clear", "report_email_test",
             "scheduler_catchup_get", "scheduler_catchup_set",
             "has_repo_encrypt_password", "set_repo_encrypt_password", "delete_repo_encrypt_password",
             "backup_pause", "backup_resume", "backup_cancel", "cli_cancel",
             "update_status", "update_plan",
+            "browse_filesystem",
             nullptr
           };
           bool verbAllowed = false;
@@ -3687,27 +3863,44 @@ static bool ws_agent_loop(const std::string& server, const std::string& apiKey) 
                 std::string fk = fieldsRaw.substr(kStart + 1, kEnd - kStart - 1);
                 size_t colon = fieldsRaw.find(':', kEnd + 1);
                 if (colon == std::string::npos) break;
-                size_t vStart = fieldsRaw.find('"', colon + 1);
-                if (vStart == std::string::npos) break;
-                size_t vEnd = vStart + 1;
-                while (vEnd < fieldsRaw.size()) {
-                  if (fieldsRaw[vEnd] == '\\') { vEnd += 2; continue; }
-                  if (fieldsRaw[vEnd] == '"') break;
-                  ++vEnd;
+                size_t vIdx = colon + 1;
+                while (vIdx < fieldsRaw.size() && (fieldsRaw[vIdx] == ' ' || fieldsRaw[vIdx] == '\t')) ++vIdx;
+                if (vIdx >= fieldsRaw.size()) break;
+                if (fieldsRaw[vIdx] == '"') {
+                  size_t vEnd = vIdx + 1;
+                  while (vEnd < fieldsRaw.size()) {
+                    if (fieldsRaw[vEnd] == '\\') { vEnd += 2; continue; }
+                    if (fieldsRaw[vEnd] == '"') break;
+                    ++vEnd;
+                  }
+                  ipcReq.fields[fk] = fieldsRaw.substr(vIdx + 1, vEnd - vIdx - 1);
+                  pos = vEnd + 1;
+                } else {
+                  size_t vEnd = vIdx;
+                  while (vEnd < fieldsRaw.size() && fieldsRaw[vEnd] != ',' && fieldsRaw[vEnd] != '}') ++vEnd;
+                  std::string raw = fieldsRaw.substr(vIdx, vEnd - vIdx);
+                  while (!raw.empty() && (raw.back() == ' ' || raw.back() == '\t' || raw.back() == '\r' || raw.back() == '\n')) raw.pop_back();
+                  if (raw == "true") raw = "1";
+                  else if (raw == "false") raw = "0";
+                  else if (raw == "null") raw = "";
+                  ipcReq.fields[fk] = raw;
+                  pos = vEnd;
                 }
-                ipcReq.fields[fk] = fieldsRaw.substr(vStart + 1, vEnd - vStart - 1);
-                pos = vEnd + 1;
               }
             }
             auto ipcResp = handle_request(ipcReq);
+            std::string dataVal = BsafeIpc::get(ipcResp, "data");
+            bool dataIsJson = !dataVal.empty() && (dataVal.front() == '[' || dataVal.front() == '{');
             std::ostringstream qr;
             qr << "{\"type\":\"query_result\",\"id\":\"" << json_escape(queryId)
                << "\",\"verb\":\"" << json_escape(verb)
                << "\",\"ok\":" << (BsafeIpc::get(ipcResp, "ok", "0") != "0" ? "true" : "false")
-               << ",\"message\":\"" << json_escape(BsafeIpc::get(ipcResp, "message"))
+               << ",\"exitCode\":\"" << json_escape(BsafeIpc::get(ipcResp, "exitCode"))
+               << "\",\"errorCode\":\"" << json_escape(BsafeIpc::get(ipcResp, "errorCode"))
+               << "\",\"message\":\"" << json_escape(BsafeIpc::get(ipcResp, "message"))
                << "\",\"output\":\"" << json_escape(BsafeIpc::get(ipcResp, "output"))
-               << "\",\"data\":\"" << json_escape(BsafeIpc::get(ipcResp, "data"))
-               << "\",\"fields\":{";
+               << "\",\"data\":" << (dataIsJson ? dataVal : ("\"" + json_escape(dataVal) + "\""))
+               << ",\"fields\":{";
             bool first = true;
             for (const auto& kv : ipcResp.fields) {
               if (kv.first == "ok" || kv.first == "message" || kv.first == "output" || kv.first == "data" || kv.first == "exitCode" || kv.first == "errorCode") continue;
@@ -3716,34 +3909,37 @@ static bool ws_agent_loop(const std::string& server, const std::string& apiKey) 
               first = false;
             }
             qr << "}}";
-            ws_send_text(hWs, qr.str());
+            { std::lock_guard<std::mutex> lock(wsSendMtx);
+              ws_send_text(hWs, qr.str()); }
           } else if (!queryId.empty() && !verb.empty()) {
             std::string errJson = "{\"type\":\"query_result\",\"id\":\"" + json_escape(queryId) +
               "\",\"verb\":\"" + json_escape(verb) +
               "\",\"ok\":false,\"message\":\"verb not allowed for remote query\",\"output\":\"\",\"data\":\"\",\"fields\":{}}";
-            ws_send_text(hWs, errJson);
+            { std::lock_guard<std::mutex> lock(wsSendMtx);
+              ws_send_text(hWs, errJson); }
+          }
+        } else if (type == "hello") {
+          std::string receivedToken = json_field(msg, "agent_token");
+          if (!receivedToken.empty()) {
+            set_registry_string(HKEY_LOCAL_MACHINE, L"SOFTWARE\\bsafe\\Config", L"AgentToken", receivedToken);
+            append_audit_log("ws_agent: stored agent token from manager hello");
           }
         } else if (type == "ping") {
+          std::lock_guard<std::mutex> lock(wsSendMtx);
           ws_send_text(hWs, "{\"type\":\"pong\"}");
         }
       }
     } else if (err == ERROR_WINHTTP_TIMEOUT) {
-      // Timeout on receive is normal; fall through to heartbeat check
+      // Timeout on receive is normal; loop continues
     } else {
       append_audit_log("ws_agent: recv error " + std::to_string(err), BsafeStructuredLog::Level::Warn);
       connected = false;
       break;
     }
-
-    // Periodic heartbeat every 30s
-    ULONGLONG now = GetTickCount64();
-    if (now - lastHeartbeat >= 30000) {
-      lastHeartbeat = now;
-      try_license_refresh_if_due();
-      std::string hb = "{\"type\":\"heartbeat\"," + build_heartbeat_json().substr(1);
-      if (!ws_send_text(hWs, hb)) { connected = false; break; }
-    }
   }
+
+  wsAlive.store(false);
+  if (heartbeatThread.joinable()) heartbeatThread.join();
 
   WinHttpWebSocketClose(hWs, WINHTTP_WEB_SOCKET_SUCCESS_CLOSE_STATUS, nullptr, 0);
   WinHttpCloseHandle(hWs);

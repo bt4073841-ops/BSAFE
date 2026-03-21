@@ -98,7 +98,7 @@
   </header>
 <div class="wrap">
   <h1>OWASP ASVS Readiness Report</h1>
-  <p class="muted">Project: BSAFE platform (<code>bsafe.exe</code>, <code>BSAFE_Manager</code>, <code>licensing-php</code>)</p>
+  <p class="muted">Project: BSAFE platform (<code>bsafe.exe</code>, <code>bsafe_manager.exe</code>, <code>licensing-php</code>)</p>
   <p class="muted">Purpose: practical readiness assessment for OWASP ASVS-oriented testing and external security review.</p>
 
   <h2>1. Scope and Method</h2>
@@ -127,7 +127,7 @@
         <td>Need formal abuse/fuzz tests and release security pipeline evidence</td>
       </tr>
       <tr>
-        <td><code>BSAFE_Manager</code></td>
+        <td><code>bsafe_manager</code></td>
         <td>Good API and input hardening</td>
         <td class="status partial">PARTIAL</td>
         <td>Need stronger deployment controls and dedicated web security test evidence</td>
@@ -163,7 +163,7 @@
     </tbody>
   </table>
 
-  <h3>3.2 BSAFE_Manager</h3>
+  <h3>3.2 bsafe_manager</h3>
   <table>
     <thead>
       <tr><th>ASVS Area</th><th>Status</th><th>Notes</th></tr>
@@ -190,7 +190,7 @@
     <tbody>
       <tr><td>V1 Architecture / Threat Model</td><td class="status partial">PARTIAL</td><td>Good control set, formal threat model and abuse stories still needed.</td></tr>
       <tr><td>V2 Authentication</td><td class="status pass">PASS</td><td>MFA option, reset flow, OAuth state checks, auth controls.</td></tr>
-      <tr><td>V3 Session Management</td><td class="status partial">PARTIAL</td><td>Bearer token model is working, formal token revocation and policy docs can improve.</td></tr>
+      <tr><td>V3 Session Management</td><td class="status partial">PARTIAL</td><td>HttpOnly <code>bsafe_auth</code> cookie (JWT) for browsers; <code>Authorization: Bearer</code> where supported. Formal revocation and session policy docs can improve.</td></tr>
       <tr><td>V4 Access Control</td><td class="status pass">PASS</td><td>Admin-gated APIs and ownership checks (including revoke) implemented.</td></tr>
       <tr><td>V5 Validation and Encoding</td><td class="status pass">PASS</td><td>Validation, escaping, and CSP nonce model significantly improved.</td></tr>
       <tr><td>V6 Stored Cryptography</td><td class="status pass">PASS</td><td>Sensitive settings encrypted at rest; RS256 entitlement signing.</td></tr>
@@ -229,7 +229,7 @@
   <h2>6. Expected Outcome if Plan Is Completed</h2>
   <ul>
     <li><code>licensing-php</code>: likely to pass most ASVS L2 web/API controls.</li>
-    <li><code>BSAFE_Manager</code>: likely pass with some compensating controls and deployment evidence.</li>
+    <li><code>bsafe_manager</code>: likely pass with some compensating controls and deployment evidence.</li>
     <li><code>bsafe.exe</code>: strong CLI-side security posture with evidence-backed readiness.</li>
   </ul>
 

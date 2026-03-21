@@ -74,6 +74,46 @@ bool write_machine_server_config(const Report::ServerConfig& cfg, std::string& e
   return ok;
 }
 
+static std::string json_escape_str(const std::string& s) {
+  std::string o;
+  o.reserve(s.size() + 8);
+  for (unsigned char c : s) {
+    switch (c) {
+      case '"':
+        o += "\\\"";
+        break;
+      case '\\':
+        o += "\\\\";
+        break;
+      case '\b':
+        o += "\\b";
+        break;
+      case '\f':
+        o += "\\f";
+        break;
+      case '\n':
+        o += "\\n";
+        break;
+      case '\r':
+        o += "\\r";
+        break;
+      case '\t':
+        o += "\\t";
+        break;
+      default:
+        if (c < 0x20) {
+          static const char* hx = "0123456789abcdef";
+          o += "\\u00";
+          o.push_back(hx[c >> 4]);
+          o.push_back(hx[c & 0xf]);
+        } else {
+          o.push_back(static_cast<char>(c));
+        }
+    }
+  }
+  return o;
+}
+
 }  // namespace
 
 namespace BsafeCore {
@@ -693,6 +733,60 @@ std::string ListSnapshots(const std::wstring& repo, bool includeDisks) {
     }
   }
   return out.str();
+}
+
+std::string ListLocalMountedVolumesJson() {
+  std::ostringstream json;
+  json << '[';
+  bool first = true;
+  DWORD mask = GetLogicalDrives();
+  for (int i = 0; i < 26; ++i) {
+    if ((mask & (1u << i)) == 0) continue;
+    wchar_t root[4] = {(wchar_t)(L'A' + i), L':', L'\\', L'\0'};
+    UINT dt = GetDriveTypeW(root);
+    if (dt != DRIVE_FIXED && dt != DRIVE_REMOVABLE && dt != DRIVE_REMOTE) continue;
+
+    wchar_t fsName[64] = {};
+    (void)GetVolumeInformationW(root, nullptr, 0, nullptr, nullptr, nullptr, fsName, (DWORD)std::size(fsName));
+
+    ULARGE_INTEGER total{};
+    (void)GetDiskFreeSpaceExW(root, nullptr, &total, nullptr);
+
+    std::wstring letter = std::wstring(1, (wchar_t)(L'A' + i)) + L":";
+    std::wstring label = letter;
+    if (fsName[0]) {
+      label += L" (";
+      label += fsName;
+      label += L")";
+    }
+    if (total.QuadPart > 0) {
+      const uint64_t gb = total.QuadPart / (1024ull * 1024ull * 1024ull);
+      wchar_t sz[48] = {};
+      swprintf_s(sz, L" ~%llu GB", static_cast<unsigned long long>(gb));
+      label += sz;
+    }
+
+    if (!first) json << ',';
+    first = false;
+    const std::string val = narrow_utf8(letter);
+    const std::string lab = narrow_utf8(label);
+    json << "{\"value\":\"" << json_escape_str(val) << "\",\"label\":\"" << json_escape_str(lab) << "\"}";
+  }
+
+  for (uint32_t d = 0; d < 64; ++d) {
+    std::wstring path = L"\\\\.\\PhysicalDrive" + std::to_wstring(d);
+    UniqueHandle h(CreateFileW(path.c_str(), 0, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING,
+                               FILE_ATTRIBUTE_NORMAL, nullptr));
+    if (!h) continue;
+    if (!first) json << ',';
+    first = false;
+    const std::string val = "disk:" + std::to_string(d);
+    const std::string lab = "Physical disk " + std::to_string(d);
+    json << "{\"value\":\"" << json_escape_str(val) << "\",\"label\":\"" << json_escape_str(lab) << "\"}";
+  }
+
+  json << ']';
+  return json.str();
 }
 
 std::string ListDiskVolumes(const std::wstring& repo, const std::string& bdmFilename) {

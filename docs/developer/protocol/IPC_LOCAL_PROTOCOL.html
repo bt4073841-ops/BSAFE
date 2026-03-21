@@ -66,7 +66,7 @@ errorCode=ok
           <tr><td><code>off</code></td><td>No trust checks. Not recommended.</td></tr>
         </tbody>
       </table>
-      <p>Set via registry <code>HKLM\SOFTWARE\BSAFE\Config\LocalIpcTrustMode</code> or environment variable <code>BSAFE_LOCAL_IPC_TRUST_MODE</code>.</p>
+      <p>Set via registry <code>HKLM\SOFTWARE\bsafe\Config\LocalIpcTrustMode</code> or environment variable <code>BSAFE_LOCAL_IPC_TRUST_MODE</code>.</p>
 
       <h2>Complete verb reference</h2>
 
@@ -99,7 +99,7 @@ license-status, license-refresh, license-clear-cache, license-activate, license-
 get-details, put-details, store-bitlocker,
 set-server, unset-server, gc, repack, verify, get, browse,
 report-email-get, report-email-set, report-email-clear, report-email-test</pre>
-      <p>To add more commands, edit the <code>kAllow</code> set in <code>is_cli_allowed()</code> in <code>BSAFE_Service\src\service_main.cpp</code>.</p>
+      <p>To add more commands, edit the <code>kAllow</code> set in <code>is_cli_allowed()</code> in <code>bsafe_service\src\service_main.cpp</code>.</p>
 
       <h3>Licensing</h3>
       <p>Licensing can be done from the Agent UI (Manage tab), Manager UI, or CLI without requiring the machine to be joined to a Manager. The Agent UI sends <code>server</code> (license server URL, e.g. https://www.bsafesoft.com) and <code>licenseKey</code>; <code>repo</code> is optional.</p>
@@ -166,7 +166,7 @@ report-email-get, report-email-set, report-email-clear, report-email-test</pre>
           <tr><td><code>repo_status</code></td><td>Yes</td><td><code>repo</code></td><td>Uses Core in-process (<code>GetRepoStatus</code>): reads manifest count and last run from bsafe.bst. Response field: <code>data</code> (JSON with MANIFEST_COUNT, LAST_OP, LAST_RESULT, LAST_FINISHED, etc.). No CLI spawn.</td></tr>
           <tr><td><code>plan_run</code></td><td>Yes</td><td><code>repo</code>, <code>name</code></td><td>Calls <code>bsafe.exe plan-run</code>.</td></tr>
           <tr><td><code>list_snapshots</code></td><td>Yes</td><td><code>repo</code></td><td>Lists snapshots for the repo via Core (<code>ListSnapshots</code>). Result in <code>output</code>.</td></tr>
-          <tr><td><code>list_disk_volumes</code></td><td>Yes</td><td><code>repo</code>, <code>bdm</code></td><td>Lists disk volumes for a repo/BDM via Core (<code>ListDiskVolumes</code>). Result in <code>output</code>.</td></tr>
+          <tr><td><code>list_disk_volumes</code></td><td>Yes</td><td><code>repo</code>, <code>bdm</code> (optional)</td><td>If <code>bdm</code> is set: lists volumes from that disk manifest under the repo via <code>ListDiskVolumes</code> (tab-separated lines in <code>output</code>). If <code>bdm</code> is omitted: enumerates the agent machine&apos;s fixed/removable/network drives and physical disks (<code>ListLocalMountedVolumesJson</code>); JSON array in <code>data</code> with <code>value</code> / <code>label</code> for the Manager plan UI.</td></tr>
         </tbody>
       </table>
 
@@ -182,7 +182,7 @@ report-email-get, report-email-set, report-email-clear, report-email-test</pre>
       </table>
 
       <h3>Reports (email / SMTP)</h3>
-      <p>Report email config is stored machine-wide in <code>HKLM\SOFTWARE\BSAFE\Config</code>. When set, backup/restore/verify/gc/repack reports are also sent by email.</p>
+      <p>Report email config is stored machine-wide in <code>HKLM\SOFTWARE\bsafe\Config</code>. When set, backup/restore/verify/gc/repack reports are also sent by email.</p>
       <ul>
         <li><strong>Local Agent GUI (Reports tab):</strong> Configure To, From, SMTP host/port/TLS/user/password; use <strong>Save</strong> to persist, then <strong>Test</strong> to send a test email. The status bar shows the service response (e.g. &quot;Report settings saved&quot;, &quot;test email sent&quot;, &quot;test email failed (check SMTP settings)&quot;).</li>
         <li><strong>Manager GUI:</strong> In the machine panel, the &quot;Report email (notifications)&quot; section lets you Get config, Save (with form fields), Test, and Clear. Commands are queued for the agent; results appear in Command Queue.</li>
@@ -200,12 +200,12 @@ report-email-get, report-email-set, report-email-clear, report-email-test</pre>
       <p>Equivalent CLI commands: <code>report-email-get</code>, <code>report-email-set</code>, <code>report-email-clear</code>, <code>report-email-test</code>. These are allowlisted for <code>run_cli</code>.</p>
 
       <h3>Scheduler configuration</h3>
-      <p>The scheduler catch-up grace window controls how long after a scheduled minute the service will still start a plan that was missed (e.g. due to a brief UNC/network issue). The value is stored in <code>HKLM\SOFTWARE\BSAFE\Config\SchedulerCatchupMinutes</code> (0–30, default 5). The equivalent CLI commands are <code>scheduler-catchup-get</code> and <code>scheduler-catchup-set</code>.</p>
+      <p>The scheduler catch-up grace window controls how long after a scheduled minute the service will still start a plan that was missed (e.g. due to a brief UNC/network issue). The value is stored in <code>HKLM\SOFTWARE\bsafe\Config\SchedulerCatchupMinutes</code> (0–30, default 5). The equivalent CLI commands are <code>scheduler-catchup-get</code> and <code>scheduler-catchup-set</code>.</p>
       <table>
         <thead><tr><th>Verb</th><th>Trust required</th><th>Fields</th><th>Description</th></tr></thead>
         <tbody>
           <tr><td><code>scheduler_catchup_get</code></td><td>Yes</td><td>(none)</td><td>Returns the current catch-up grace window from the registry. Response fields: <code>minutes</code> (current value), <code>min</code> (0), <code>max</code> (30), <code>default</code> (5).</td></tr>
-          <tr><td><code>scheduler_catchup_set</code></td><td>Yes</td><td><code>minutes</code></td><td>Sets the catch-up grace window (integer string, 0–30). Writes to <code>HKLM\SOFTWARE\BSAFE\Config\SchedulerCatchupMinutes</code>. Returns <code>ok=1</code> with message "scheduler catch-up minutes saved" on success.</td></tr>
+          <tr><td><code>scheduler_catchup_set</code></td><td>Yes</td><td><code>minutes</code></td><td>Sets the catch-up grace window (integer string, 0–30). Writes to <code>HKLM\SOFTWARE\bsafe\Config\SchedulerCatchupMinutes</code>. Returns <code>ok=1</code> with message "scheduler catch-up minutes saved" on success.</td></tr>
         </tbody>
       </table>
 

@@ -12,7 +12,7 @@ These are the 5–10 situations that would embarrass you in front of a paying cu
 |---|----------------|----------------|---------------|
 | 1 | **Backup appears to succeed but data is missing or corrupt** | Backup completes with exit 0; verify a few files (or checksums) after restore; run verify on repo. Encrypted backup decrypts correctly. | Backup completion, catalog generation, verify command, restore of same manifest |
 | 2 | **Customer needs to restore and gets a failure or unbootable image** | Restore to VHDX (and raw) completes; attached VHDX boots in a VM (or on metal with DHR when needed). Volume-only restore works. | cmd_restore, DHR flow, image writers |
-| 3 | **Installer blocks or leaves machine in a bad state** | Fresh install works. Upgrade from previous version works (no "another installation in progress"). Remove (uninstall) completes and UninstallHelper deferred flow runs one MSI at a time. No broken shortcuts or leftover services. | Product.wxs, ManagerJoinDlg, UninstallHelper --deferred, CloseApplication for GUI |
+| 3 | **Installer blocks or leaves machine in a bad state** | Fresh install works. Upgrade from previous version works (no "another installation in progress"). Remove launches standard `msiexec /x` for the installed product (same as appwiz) after the bootstrap MSI exits. No broken shortcuts or leftover services. | Product.wxs, ManagerJoinDlg, CloseApplication for GUI |
 | 4 | **Customer pays then can't use the product (licensing)** | Activate with valid key works. Status shows licensed. Expired or invalid key is clearly reported. Product doesn't silently allow use when unlicensed if you enforce. | license-activate, license-status, License::EnforceCommandPolicy, GUI license state |
 | 5 | **Extract from backup gives wrong file or no file** | Repo browser: save one file and "save selected to folder" produce the correct file on disk (path normalization; no folder-only, no wrong path). CLI `get --path` and `--out` same. | SnapshotBrowserWindow.xaml.cs, ntfs_reader ExtractFileByPath, cmd_get, path normalization |
 | 6 | **Backup runs on schedule but nothing is stored / catalog missing** | Scheduled backup (service) writes to repo; manifest and catalog (.bscat) exist; browse/list work. No silent failure when destination is full or unreachable. | Service backup flow, repo write, catalog creation, error reporting |
@@ -60,7 +60,7 @@ Tick each item when verified. Use "Code/docs" to confirm implementation and "Tes
 
 - [ ] **Test:** Fresh install (no existing BSAFE): Welcome → Manager join (or skip) → License → Install; shortcuts and service present.
 - [ ] **Test:** Upgrade (older version installed): choice screen → Upgrade → License → Install; new version runs; config preserved where designed.
-- [ ] **Test:** Remove: choice screen → Remove → Finish; setup exits; UninstallHelper runs uninstall of old product; no "another installation in progress."
+- [ ] **Test:** Remove: choice screen → Remove → Finish; setup exits; Windows Installer uninstall runs for the existing product (`msiexec /x`); no "another installation in progress."
 - [ ] **Test:** After uninstall, re-install works; no leftover service or registry that blocks install.
 - [ ] **Code/docs:** CloseApplication for bsafe_ui and any other running BSAFE processes during upgrade/uninstall.
 
@@ -99,12 +99,21 @@ Tick each item when verified. Use "Code/docs" to confirm implementation and "Tes
 |------|-----------|
 | Backup | cmd_backup.cpp, catalog generation, service backup path |
 | Restore | cmd_restore.cpp, image_writer_*.cpp, bsafe_dhr.cpp, MainWindow.Recover.cs (progress + cancel) |
-| Install/Uninstall | Product.wxs, ManagerJoinDlg.wxs, UninstallHelper main.cpp |
+| Install/Uninstall | Product.wxs, ManagerJoinDlg.wxs |
 | Licensing | License checks in main.cpp, license-activate/status, GUI |
 | Browse/Get | cmd_browse.cpp, cmd_get.cpp, ntfs_reader.cpp, SnapshotBrowserWindow.xaml.cs |
 | Single instance | App.xaml.cs (GUI mutex) |
 
 ---
+
+## 4. Security verification (each release)
+
+Re-run internal checks in addition to functional backup and restore testing.
+
+- [ ] **`licensing-php`:** `php licensing-php/tests/run_all.php` (exit code `0`).
+- [ ] **Smoke:** [RUNTIME_SMOKE_CHECKLIST.html](ops/RUNTIME_SMOKE_CHECKLIST.html) for surfaces you changed.
+- [ ] **Production gates:** [SECURITY_CHECKLIST.html](ops/SECURITY_CHECKLIST.html).
+- [ ] **Playbook:** Update the verification log in [PENTEST_REPORT.md](ops/PENTEST_REPORT.md). Schedule external DAST or penetration testing when policy or risk warrants it (the markdown file is an internal playbook, not a certificate).
 
 ---
 

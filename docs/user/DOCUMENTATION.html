@@ -139,7 +139,7 @@
       BSAFE
     </a>
     <span class="doc-title">Documentation</span>
-    <nav class="doc-nav"><a href="index.html">Web docs</a> &nbsp; <a href="../README.html">Docs index</a></nav>
+    <nav class="doc-nav"><a href="index.html">User docs</a> &nbsp; <a href="../README.html">Docs home</a></nav>
   </header>
 <div class="wrapper">
   <header>
@@ -288,31 +288,31 @@ bsafe.exe set-server --repo E:\backups --server-url https://dashboard-host:8443 
     <section id="installation">
       <h2>3. Installation</h2>
       <h3>MSI installer (recommended)</h3>
-      <p>The WiX MSI installer (<code>BSAFE_Installer.msi</code>) installs all components to <code>C:\Program Files\BSAFE\</code>:</p>
+      <p>The WiX MSI (<code>bsafe_agent.msi</code>, project <code>bsafe_installer</code>) installs all components to <code>C:\Program Files\BSAFE\</code>:</p>
       <ul>
         <li><code>bsafe.exe</code> (CLI agent)</li>
-        <li><code>BSAFE_Service.exe</code> (Windows service for scheduling, IPC, updates)</li>
-        <li><code>bsafe_ui.exe</code> (WPF desktop configurator)</li>
+        <li><code>bsafe_service.exe</code> (Windows service for scheduling, IPC, updates)</li>
+        <li><code>bsafe_ui.exe</code> (WPF desktop configurator, “BSAFE Configurator”)</li>
       </ul>
       <p>The installer also:</p>
       <ul>
         <li>Registers and starts the <code>BSAFEService</code> Windows service (auto-start, LocalSystem).</li>
         <li>Adds the install folder to the <strong>system PATH</strong> so <code>bsafe.exe</code> is available from any terminal (open a new terminal session after install).</li>
         <li>Sets environment variables (<code>BSAFE_BRAND_DOMAIN</code>, <code>BSAFE_PORTAL_URL</code>, <code>BSAFE_LICENSE_SERVER_URL</code>).</li>
-        <li>Writes initial configuration to <code>HKLM\Software\BSAFE\</code>.</li>
+        <li>Writes initial configuration under <code>HKLM\Software\bsafe\</code>.</li>
         <li>Creates a Start Menu shortcut to the configurator.</li>
       </ul>
       <p>After installation, open a new terminal and run <code>bsafe.exe help</code> to verify. See <a href="../protocol/ARCHITECTURE_BASELINE.html">Architecture</a> for the full component diagram and how CLI, service, and GUI interact.</p>
 
       <h3>Manual / development build</h3>
       <p>Build the solution in Release|x64. The agent executable is produced at <code>x64\Release\bsafe.exe</code>. You can run it directly without the installer, but the service, PATH registration, and registry defaults will not be set up.</p>
-      <p>The solution also builds <code>BSAFE_Manager.exe</code> (management dashboard server, separate executable, optional). See <a href="DOCUMENTATION_SERVER.html">server documentation</a>.</p>
+      <p>The solution also builds <code>bsafe_manager.exe</code> (management dashboard server, separate executable, optional). See <a href="DOCUMENTATION_SERVER.html">server documentation</a>.</p>
 
       <h3>MSI build command</h3>
-      <pre><code>dotnet build "BSAFE_Installer/BSAFE_Installer.wixproj" -c Release -p:Platform=x64</code></pre>
+      <pre><code>dotnet build "bsafe_installer/bsafe_installer.wixproj" -c Release -p:Platform=x64</code></pre>
 
       <h3>Recovery build</h3>
-      <pre><code>msbuild BSAFE.sln /t:BSAFE /p:Configuration=Recovery /p:Platform=x64</code></pre>
+      <pre><code>msbuild BSAFE.sln /t:bsafe /p:Configuration=Recovery /p:Platform=x64</code></pre>
       <p>Produces <code>bsafe_recovery.exe</code> for WinPE rescue disks. See <a href="../bsafe/PE_RECOVERY.html">PE Recovery Guide</a>.</p>
     </section>
 
@@ -808,7 +808,7 @@ bsafe.exe add-user --name &lt;destination&gt; --user ... --pass ...  # credentia
     <hr>
     <section id="registry">
       <h2>9. Registry and settings</h2>
-      <p>Configuration under <strong>HKLM\SOFTWARE\BSAFE</strong>. Creating and writing keys requires Administrator rights (same as for VSS).</p>
+      <p>Configuration under <strong>HKLM\SOFTWARE\bsafe</strong>. Creating and writing keys requires Administrator rights (same as for VSS).</p>
       <table>
         <thead><tr><th>Key</th><th>Type</th><th>Default</th><th>Description</th></tr></thead>
         <tbody>
@@ -820,7 +820,7 @@ bsafe.exe add-user --name &lt;destination&gt; --user ... --pass ...  # credentia
           <tr><td>Config\LogLevel</td><td>DWORD</td><td>1</td><td>0=Debug 1=Info 2=Warn 3=Error</td></tr>
         </tbody>
       </table>
-      <p>Named destinations: <code>HKLM\SOFTWARE\BSAFE\Destinations\&lt;label&gt;</code>. Use <code>add-destination</code> / <code>--destination &lt;label&gt;</code>.</p>
+      <p>Named destinations: <code>HKLM\SOFTWARE\bsafe\Destinations\&lt;label&gt;</code>. Use <code>add-destination</code> / <code>--destination &lt;label&gt;</code>.</p>
     </section>
 
     <hr>
@@ -1023,7 +1023,7 @@ bsafe.exe get-details --repo E:\backups</code></pre>
       <h3>"Repo is locked"</h3>
       <p>Another BSAFE process is using the repo. BSAFE auto-removes stale locks (dead PIDs). If it persists, delete <code>repo\repo.lock</code> manually.</p>
       <h3>"Access denied" / needs Administrator</h3>
-      <p>VSS snapshot creation and registry access (config, recovery info, destinations) require elevation. BSAFE uses <code>HKLM\SOFTWARE\BSAFE</code>; run from an Administrator terminal.</p>
+      <p>VSS snapshot creation and registry access (config, recovery info, destinations) require elevation. BSAFE uses <code>HKLM\SOFTWARE\bsafe</code>; run from an Administrator terminal.</p>
       <h3>"Index checksum mismatch"</h3>
       <p>Common after a crash. BSAFE logs a warning and proceeds with per-record CRC validation (safe). Only a concern if per-record CRCs also fail.</p>
       <h3>"Missing chunk in index"</h3>
@@ -1042,7 +1042,7 @@ bsafe.exe get-details --repo E:\backups</code></pre>
       <p><strong>Available commands in bsafe_recovery.exe:</strong> <code>restore</code>, <code>list</code>, <code>verify</code>, <code>get</code>, <code>backup</code> (token-gated), <code>help</code>, <code>version</code>.</p>
       <p><strong>Not included:</strong> licensing mutation commands, reporting, plan management, mount/browse shell, gc/repack, and other admin/runtime commands.</p>
       <pre><code># Build dedicated recovery binary
-msbuild BSAFE.sln /t:BSAFE /p:Configuration=Recovery /p:Platform=x64
+msbuild BSAFE.sln /t:bsafe /p:Configuration=Recovery /p:Platform=x64
 
 # Output
 x64\Recovery\bsafe_recovery.exe</code></pre>

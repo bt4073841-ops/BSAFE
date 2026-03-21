@@ -17,7 +17,7 @@
   </header>
   <div class="container">
     <div class="card">
-      <div class="crumbs"><a href="../README.html">Docs index</a> / User guides</div>
+      <div class="crumbs"><a href="../README.html">Docs home</a> / <a href="index.html">User docs</a> / Getting started</div>
       <h1>BSAFE User Guide - Getting Started</h1>
       <p class="lead">This page is for end users who want to install BSAFE, connect to a server, activate licensing, and run a first backup with the Local app.</p>
 
@@ -27,7 +27,7 @@
         <li>Verify service is running.</li>
         <li>Configure server and activate license.</li>
         <li>Create and run your first plan.</li>
-        <li>Confirm success in Output tab.</li>
+        <li>Confirm success in the <strong>Logs</strong> section.</li>
       </ul>
 
       <h2>Before you start</h2>
@@ -41,34 +41,32 @@
 
       <h2>Step 1 - Install BSAFE</h2>
       <ol>
-        <li>Run the MSI as administrator.</li>
+        <li>Run the agent MSI as administrator (distribution file is usually <code>bsafe_agent.msi</code>).</li>
         <li>Finish setup.</li>
         <li>By default, the installer starts the Local app after install.</li>
       </ol>
       <p>If your deployment script should skip app auto-start, use:</p>
-      <pre>msiexec /i BSAFE_Installer.msi NOSTART=1</pre>
+      <pre>msiexec /i bsafe_agent.msi NOSTART=1</pre>
       <div class="callout callout-important">
         <div class="callout-title">Important</div>
         <p>Run install with administrator privileges so service setup completes successfully.</p>
       </div>
 
       <h2>Step 2 - Open the Local app</h2>
-      <p>Launch <code>BSAFE Configurator</code> from Start Menu. The app includes tabs for Dashboard, Licensing, Plans, Updates, Manager, Output, and About.</p>
+      <p>Launch <strong>BSAFE Configurator</strong> (<code>bsafe_ui.exe</code>) from the Start Menu. Top navigation sections are: <strong>Backup</strong>, <strong>Recover</strong>, <strong>Reports</strong>, <strong>Manage</strong>, <strong>License</strong>, <strong>Logs</strong>, and <strong>About</strong>. See <a href="USER_CONFIGURATOR_REFERENCE.html">Configurator UI map</a> for the full layout.</p>
 
       <h2>Step 3 - Verify service state</h2>
+      <p>The BSAFE Windows service (<strong>BSAFEService</strong>) must be running for backups and IPC. There is no separate &quot;Service&quot; tab.</p>
       <ol>
-        <li>Go to the <strong>Service</strong> tab.</li>
-        <li>Select <strong>Status</strong> (or <strong>Check Service</strong>, depending on build label).</li>
-        <li>If needed, select <strong>Start Service</strong>.</li>
+        <li>Open the <strong>Logs</strong> section and click <strong>Status</strong> to append a service status check to the log.</li>
+        <li>If you see a message that the service is not running, use <strong>Start service</strong> on the feedback strip below the header (UAC prompt), or start <strong>BSAFEService</strong> from <code>services.msc</code>.</li>
       </ol>
-      <p>Expected result: service shows as <code>running</code>.</p>
+      <p>Expected result: operations succeed without &quot;service not running&quot; or pipe errors; <strong>Status</strong> output should describe a healthy agent.</p>
 
-      <h2>Step 4 - Configure licensing connection</h2>
+      <h2>Step 4 - Configure licensing and Manager (if used)</h2>
       <ol>
-        <li>Go to the <strong>Licensing</strong> tab.</li>
-        <li>Set <strong>Server URL</strong>.</li>
-        <li>Enter API key or license key as required by your environment.</li>
-        <li>Use <strong>Set Server</strong> (or <strong>Configure + Connect</strong>).</li>
+        <li><strong>License</strong> tab: set <strong>License server URL</strong> and your <strong>License Key</strong> (<code>BSAFE-...</code>). Use <strong>Activate</strong> when you are ready (after optional <strong>Do not verify cert</strong> for dev/test only).</li>
+        <li>If your org uses <strong>BSAFE Manager</strong>, open <strong>Manage</strong> and set <strong>Manager URL</strong> and <strong>API Key</strong>, then <strong>Save</strong> or <strong>Test Connection</strong>. Manager credentials are not entered on the License screen.</li>
       </ol>
       <p>For dev/test only with self-signed certs, enable <code>Do not verify cert</code>.</p>
       <div class="callout callout-dev">
@@ -78,46 +76,46 @@
 
       <h2>Step 5 - Activate and verify license</h2>
       <ol>
-        <li>Select <strong>Activate</strong>.</li>
-        <li>Select <strong>Status</strong> / <strong>Check License</strong>.</li>
-        <li>Confirm activation in output and status text.</li>
+        <li>On <strong>License</strong>, click <strong>Activate</strong>.</li>
+        <li>Click <strong>Status</strong> to confirm entitlement.</li>
+        <li>Confirm success in the <strong>Logs</strong> text and the license badge in the header.</li>
       </ol>
 
       <h2>Step 6 - Create and run first plan</h2>
       <ol>
-        <li>Go to <strong>Plans</strong>.</li>
-        <li>Set repo path, plan name, type, and source volume.</li>
-        <li>Select <strong>Add Plan</strong>.</li>
-        <li>Select <strong>Run Plan</strong>.</li>
+        <li>Open <strong>Backup</strong>. On <strong>Choose Backup Action</strong>, use <strong>Destination</strong> first if you need a new repo path, or go to <strong>Plan</strong> to create a plan (pick destination, name, volumes, schedule).</li>
+        <li>Click <strong>Save</strong> on the plan form.</li>
+        <li>Use the <strong>List</strong> card to open <strong>Backup Plans</strong>, then use the row action <strong>Run backup</strong> (play icon) or open the plan form and click <strong>Run Plan</strong>.</li>
       </ol>
 
       <h2>Step 7 - Confirm result</h2>
       <ul>
-        <li>Open <strong>Output</strong> tab and check final status lines.</li>
-        <li>If needed, copy output and share with support.</li>
+        <li>Open <strong>Logs</strong> and review the latest lines.</li>
+        <li>Copy the log text if you need to share it with support.</li>
       </ul>
 
       <h2>If you get stuck</h2>
       <ol>
-        <li>Retry Service status first.</li>
-        <li>Retry Set Server and then License Status.</li>
-        <li>Use the troubleshooting page linked below and collect Output logs.</li>
+        <li>On <strong>Logs</strong>, run <strong>Status</strong> again and confirm the service is up.</li>
+        <li>On <strong>License</strong>, confirm URL and key, then <strong>Activate</strong> / <strong>Status</strong>. On <strong>Manage</strong>, confirm Manager URL and API key if you use Manager.</li>
+        <li>Use the troubleshooting page linked below and attach <strong>Logs</strong> content.</li>
       </ol>
       <div class="callout callout-tip">
         <div class="callout-title">Support tip</div>
-        <p>Include Output tab logs with timestamp when opening a support request.</p>
+        <p>Include <strong>Logs</strong> tab text with timestamps when opening a support request.</p>
       </div>
 
       <h2>Quick troubleshooting</h2>
       <ul>
-        <li><strong>Service not running:</strong> use Start Service, then retry status.</li>
-        <li><strong>Activation fails:</strong> verify server URL, key, and cert setting.</li>
-        <li><strong>Seat limit reached:</strong> free a machine seat in portal/admin workflows.</li>
-        <li><strong>No output updates:</strong> retry from Output tab using Status.</li>
+        <li><strong>Service not running:</strong> use <strong>Start service</strong> on the feedback strip or start <strong>BSAFEService</strong> in Services, then run <strong>Status</strong> on <strong>Logs</strong>.</li>
+        <li><strong>Activation fails:</strong> verify license server URL, license key, and cert setting.</li>
+        <li><strong>Seat limit reached:</strong> free a machine seat in portal or admin workflows.</li>
+        <li><strong>No new log lines:</strong> run <strong>Status</strong> on <strong>Logs</strong> again after your action.</li>
       </ul>
 
       <h2>Next steps</h2>
       <ul>
+        <li>Screen names in the app: <a href="USER_CONFIGURATOR_REFERENCE.html"><code>USER_CONFIGURATOR_REFERENCE.html</code></a></li>
         <li>Local app licensing details: <a href="USER_LOCAL_APP_LICENSING.html"><code>USER_LOCAL_APP_LICENSING.html</code></a></li>
         <li>Local app plans guide: <a href="USER_LOCAL_APP_PLANS.html"><code>USER_LOCAL_APP_PLANS.html</code></a></li>
         <li>Activation/connection troubleshooting: <a href="USER_TROUBLESHOOTING_ACTIVATION_CONNECTION.html"><code>USER_TROUBLESHOOTING_ACTIVATION_CONNECTION.html</code></a></li>

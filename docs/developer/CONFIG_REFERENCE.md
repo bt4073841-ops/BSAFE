@@ -1,32 +1,33 @@
 # BSAFE Agent and Service – Config Reference
 
-Single reference for registry keys and environment variables used by the Windows agent (bsafe.exe), service (BSAFE_Service.exe), and local GUI. For the PHP licensing server and Manager server, see `licensing-php/ENV_VARS.md` and server docs.
+Single reference for registry keys and environment variables used by the Windows agent (`bsafe.exe`), service (`bsafe_service.exe`), and local GUI (`bsafe_ui.exe`). For the PHP licensing server and Manager server, see `licensing-php/ENV_VARS.md` and server docs. Primary machine config lives under `HKLM\SOFTWARE\bsafe\`.
 
 ---
 
 ## Registry (HKLM)
 
-All paths under `HKLM\SOFTWARE\BSAFE` (64-bit). Set by the installer or at runtime.
+All paths under `HKLM\SOFTWARE\bsafe` (64-bit). Set by the installer or at runtime.
 
 | Key | Name | Description |
 |-----|------|-------------|
-| `SOFTWARE\BSAFE` | `Installed` | 1 = product installed (installer). |
-| `SOFTWARE\BSAFE\Config` | `InstalledVersion` | Product version string (e.g. 0.0.0.1). Updated by installer and updates. |
-| `SOFTWARE\BSAFE\Config` | `ConfigSchemaVersion` | Config schema version (e.g. 1). |
-| `SOFTWARE\BSAFE\Config` | `LocalIpcTrustMode` | `enforced` (default), `permissive`, or `off`. See IPC protocol. |
-| `SOFTWARE\BSAFE\Config` | `ManagerServerUrl` | Manager dashboard URL. |
-| `SOFTWARE\BSAFE\Config` | `ManagerApiKey` | API key for Manager. |
-| `SOFTWARE\BSAFE\Config` | `ManagerSkipCertVerify` | 0 or 1. |
-| `SOFTWARE\BSAFE\Config` | `UpdateChannel` | e.g. `stable`. |
-| `SOFTWARE\BSAFE\Config` | `SigningPolicy` | e.g. `sha256-required`. |
-| `SOFTWARE\BSAFE\Config` | `ServiceFailureActionsEnabled` | 0 or 1. |
-| `SOFTWARE\BSAFE\Config` | `ServiceFailureRestartDelaySec` | e.g. 60. |
-| `SOFTWARE\BSAFE\Config` | `SchedulerCatchupMinutes` | Integer 0–30. Grace window (in minutes) after a scheduled backup slot is missed. If the service was not polling at the exact scheduled minute (e.g. due to a brief UNC/network hiccup), the scheduler will still start the plan within this many minutes of the slot. Default 5. 0 disables catch-up. Configurable via GUI (Reports tab) or CLI (`scheduler-catchup-get` / `scheduler-catchup-set`). |
-| `SOFTWARE\BSAFE\Config` | `ReportEmailTo`, `ReportEmailFrom`, `ReportSmtpHost`, `ReportSmtpPort`, `ReportSmtpUseTls`, `ReportSmtpUser` | Report email / SMTP (ReportSmtpPassword in credential store). |
-| `SOFTWARE\BSAFE\Destinations` | *(value names)* | Destination names; values = repo path. |
-| `SOFTWARE\BSAFE\Scheduler\Repos` | *(values)* | List of repo paths managed by scheduler. |
-| `SOFTWARE\BSAFE\RecoveryInfo` | *(agent backup path etc.)* | Recovery-related state. |
-| `SOFTWARE\BSAFE\Installer` | `ProductCode`, `BrandingEnvSet` | Installer metadata. |
+| `SOFTWARE\bsafe` | `Installed` | 1 = product installed (installer). |
+| `SOFTWARE\bsafe\Config` | `InstalledVersion` | Product version string (e.g. 0.0.0.1). Updated by installer and updates. |
+| `SOFTWARE\bsafe\Config` | `ConfigSchemaVersion` | Config schema version (e.g. 1). |
+| `SOFTWARE\bsafe\Config` | `LocalIpcTrustMode` | `enforced` (default), `permissive`, or `off`. See IPC protocol. |
+| `SOFTWARE\bsafe\Config` | `ManagerServerUrl` | Manager dashboard URL. |
+| `SOFTWARE\bsafe\Config` | `ManagerApiKey` | API key for Manager. |
+| `SOFTWARE\bsafe\Config` | `AgentToken` | Per-agent token for Manager WebSocket auth (written by manager hello when used). |
+| `SOFTWARE\bsafe\Config` | `ManagerSkipCertVerify` | 0 or 1. |
+| `SOFTWARE\bsafe\Config` | `UpdateChannel` | e.g. `stable`. |
+| `SOFTWARE\bsafe\Config` | `SigningPolicy` | e.g. `sha256-required`. |
+| `SOFTWARE\bsafe\Config` | `ServiceFailureActionsEnabled` | 0 or 1. |
+| `SOFTWARE\bsafe\Config` | `ServiceFailureRestartDelaySec` | e.g. 60. |
+| `SOFTWARE\bsafe\Config` | `SchedulerCatchupMinutes` | Integer 0–30. Grace window (in minutes) after a scheduled backup slot is missed. If the service was not polling at the exact scheduled minute (e.g. due to a brief UNC/network hiccup), the scheduler will still start the plan within this many minutes of the slot. Default 5. 0 disables catch-up. Configurable via GUI (Reports tab) or CLI (`scheduler-catchup-get` / `scheduler-catchup-set`). |
+| `SOFTWARE\bsafe\Config` | `ReportEmailTo`, `ReportEmailFrom`, `ReportSmtpHost`, `ReportSmtpPort`, `ReportSmtpUseTls`, `ReportSmtpUser` | Report email / SMTP (ReportSmtpPassword in credential store). |
+| `SOFTWARE\bsafe\Destinations` | *(value names)* | Destination names; values = repo path. |
+| `SOFTWARE\bsafe\Scheduler\Repos` | *(values)* | List of repo paths managed by scheduler. |
+| `SOFTWARE\bsafe\RecoveryInfo` | *(agent backup path etc.)* | Recovery-related state. |
+| `SOFTWARE\bsafe\Installer` | `ProductCode`, `BrandingEnvSet`, `PathEnvSet` | Installer metadata. |
 
 ---
 
@@ -47,4 +48,8 @@ Set by the installer (system env) or for dev/testing.
 
 ## Version source (build time)
 
-Product version is defined in one place: **`Directory.Build.props`** at the repo root (`BsafeVersion`). All components (CLI, Service, Manager, GUI, Installer) consume it via the `BsafeVersion` MSBuild property and the `BSAFE_VERSION_STR` preprocessor define.
+Product version is defined in one place: **`Directory.Build.props`** at the repo root (`BsafeVersion`). Components (`bsafe`, `bsafe_service`, `bsafe_manager`, `bsafe_ui`, WiX `bsafe_installer`) consume it via MSBuild and preprocessor defines where applicable. The agent MSI output name is **`bsafe_agent.msi`** (version appears in Windows file properties).
+
+### Licensing portal vs build artifact naming
+
+The Windows build produces **`bsafe_agent.msi`**. The PHP licensing server’s **`GET /api/updates/download/:version`** handler and admin upload logic currently store and look up agent files as **`BSAFE_Installer_<version>.msi`** under `<data-dir>/releases/` (see `licensing-php/api.php`). That is intentional on-disk layout for the portal until PHP naming is aligned with `bsafe_agent.msi`. Manager-hosted updates use a single file path: `<data-dir>/updates/releases/bsafe_agent.msi` (see `UPDATES_DESIGN.html`).

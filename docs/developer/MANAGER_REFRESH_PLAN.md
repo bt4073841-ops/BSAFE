@@ -115,7 +115,7 @@ Adopt the licensing site as the canonical reference and extend it for the Manage
 
 ## 4. WebSocket Robustness
 
-### Server-Side (BSAFE_Manager)
+### Server-Side (bsafe_manager)
 
 | Area | Current | Target |
 |------|---------|--------|
@@ -127,7 +127,7 @@ Adopt the licensing site as the canonical reference and extend it for the Manage
 | Multiple machines | One WS per machine (X-Machine) | Keep; document that plan-level is same machine |
 | Error logging | `runtime_log` | Add structured fields: machine, reason, duration |
 
-### Client-Side (Agent / BSAFE_Service)
+### Client-Side (Agent / bsafe_service)
 
 | Area | Current | Target |
 |------|---------|--------|
@@ -198,14 +198,14 @@ Adopt the licensing site as the canonical reference and extend it for the Manage
 
 ### Option A: Keep Embedded HTML, Refactor
 
-- Extract HTML/CSS/JS into separate files in `BSAFE_Manager/static/` (or `bsafe-server-data/`).
+- Extract HTML/CSS/JS into separate files in `bsafe_manager/static/` (or `bsafe-server-data/`).
 - Serve via `load_static_file_prefer_datadir` like `dashboard.html`.
 - Replace inline styles with shared `manager.css` that uses design tokens from licensing `style.css` (or a minimal copy).
 - Pros: Minimal backend change. Cons: Still one monolith; harder to iterate on frontend.
 
 ### Option B: Split Frontend (Static Site)
 
-- Build Manager UI as a small SPA (e.g. vanilla JS + shared CSS, or Vue/Preact) in `BSAFE_Manager/frontend/`.
+- Build Manager UI as a small SPA (e.g. vanilla JS + shared CSS, or Vue/Preact) in `bsafe_manager/frontend/` (optional; current build embeds static assets).
 - Compile to static HTML/JS/CSS; serve from Manager data dir.
 - Manager C++ only serves API and static files.
 - Pros: Clear separation; can share design system with licensing. Cons: Build step; more moving parts.
@@ -221,7 +221,7 @@ Adopt the licensing site as the canonical reference and extend it for the Manage
 ### File Layout (Example)
 
 ```
-BSAFE_Manager/
+bsafe_manager/
   static/           # or bsafe-server-data/ served as static
     css/
       manager.css   # design tokens + Manager-specific
@@ -261,5 +261,5 @@ BSAFE_Manager/
 - `docs/developer/protocol/PROTOCOL_MESSAGING.html`
 - `docs/developer/protocol/UPDATES_DESIGN.html`
 - `licensing-php/public/css/style.css`
-- `BSAFE_Manager/src/main.cpp` (current implementation)
+- `bsafe_manager/src/main.cpp` (current implementation)
 - `bsafe_ui` (visual reference for desktop consistency)
