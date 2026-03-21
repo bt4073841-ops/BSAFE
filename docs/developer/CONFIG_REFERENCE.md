@@ -1,6 +1,6 @@
 # BSAFE Agent and Service – Config Reference
 
-Single reference for registry keys and environment variables used by the Windows agent (BSAFE.exe), service (BSAFE_Service.exe), and local GUI. For the PHP licensing server and Manager server, see `licensing-php/ENV_VARS.md` and server docs.
+Single reference for registry keys and environment variables used by the Windows agent (bsafe.exe), service (BSAFE_Service.exe), and local GUI. For the PHP licensing server and Manager server, see `licensing-php/ENV_VARS.md` and server docs.
 
 ---
 

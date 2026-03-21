@@ -62,7 +62,7 @@ Tick each item when verified. Use "Code/docs" to confirm implementation and "Tes
 - [ ] **Test:** Upgrade (older version installed): choice screen → Upgrade → License → Install; new version runs; config preserved where designed.
 - [ ] **Test:** Remove: choice screen → Remove → Finish; setup exits; UninstallHelper runs uninstall of old product; no "another installation in progress."
 - [ ] **Test:** After uninstall, re-install works; no leftover service or registry that blocks install.
-- [ ] **Code/docs:** CloseApplication for BSAFE_GUI_WPF and any other running BSAFE processes during upgrade/uninstall.
+- [ ] **Code/docs:** CloseApplication for bsafe_ui and any other running BSAFE processes during upgrade/uninstall.
 
 ### Licensing
 
@@ -89,7 +89,7 @@ Tick each item when verified. Use "Code/docs" to confirm implementation and "Tes
 
 - [ ] **Docs:** User-facing doc (e.g. DOCUMENTATION.html) describes backup, restore, get, browse, mount; --format and DHR.
 - [ ] **Docs:** Install and upgrade/remove flow described; no references to removed features (e.g. ProjFS drive mount).
-- [ ] **Code:** `BSAFE.exe help` and command-specific help (e.g. `restore --help`) match supported options.
+- [ ] **Code:** `bsafe.exe help` and command-specific help (e.g. `restore --help`) match supported options.
 
 ---
 

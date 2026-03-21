@@ -46,9 +46,9 @@
 
       <h2>Connect a local machine to Manager</h2>
       <p>From the local machine, run:</p>
-      <pre>BSAFE.exe set-server --server-url https://dashboard-host:8443 --api-key YOUR_KEY</pre>
+      <pre>bsafe.exe set-server --server-url https://dashboard-host:8443 --api-key YOUR_KEY</pre>
       <p>For dev/test self-signed certs only:</p>
-      <pre>BSAFE.exe set-server --server-url https://dashboard-host:8443 --api-key YOUR_KEY --dont-verify-cert</pre>
+      <pre>bsafe.exe set-server --server-url https://dashboard-host:8443 --api-key YOUR_KEY --dont-verify-cert</pre>
       <div class="callout callout-dev">
         <div class="callout-title">Dev/Test only</div>
         <p>Use <code>--dont-verify-cert</code> only in non-production environments with known self-signed certificates.</p>
@@ -70,7 +70,7 @@
         <li>Disconnect actions when retiring clients.</li>
       </ul>
       <h3>Emergency token</h3>
-      <p>When a machine has uploaded an emergency token (via <code>BSAFE.exe license-upload-emergency --repo &lt;path&gt;</code>), the machine detail panel shows an <strong>Emergency Token</strong> section. Operators can download the token for offline recovery. Each repo path that has a token is listed with a Download button.</p>
+      <p>When a machine has uploaded an emergency token (via <code>bsafe.exe license-upload-emergency --repo &lt;path&gt;</code>), the machine detail panel shows an <strong>Emergency Token</strong> section. Operators can download the token for offline recovery. Each repo path that has a token is listed with a Download button.</p>
       <p>Tip: avoid repeated clicks while a command is in progress. The UI includes in-flight guards, but operator discipline still helps reduce queue noise.</p>
 
       <h2>Troubleshooting Manager connectivity</h2>

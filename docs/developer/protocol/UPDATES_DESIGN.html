@@ -25,7 +25,7 @@
       <ul>
         <li><strong>Licensing server</strong> (licensing-php): Source of truth for <em>agent</em> update metadata and optionally the MSI file. Exposes <code>POST /api/updates/check</code>, <code>POST /api/updates/report</code>, and admin release management. Stores releases (version, channel, downloadUrl, sha256, notes, minVersion, rollout).</li>
         <li><strong>Manager</strong> (BSAFE_Manager): Dashboard for registered agents. In <strong>managed</strong> mode, agents call the Manager for update_check; the Manager can proxy to the licensing server or serve its own update policy and distribute the MSI (downloadUrl points to Manager).</li>
-        <li><strong>Agent</strong>: BSAFE.exe + BSAFE_Service.exe + BSAFE_GUI.exe. One “server” URL in registry (<code>ManagerServerUrl</code>). Update check and apply use that URL today.</li>
+        <li><strong>Agent</strong>: bsafe.exe + BSAFE_Service.exe + BSAFE_GUI.exe. One “server” URL in registry (<code>ManagerServerUrl</code>). Update check and apply use that URL today.</li>
       </ul>
 
       <h2>Modes</h2>

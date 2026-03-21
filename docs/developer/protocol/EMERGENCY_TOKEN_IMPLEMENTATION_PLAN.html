@@ -125,7 +125,7 @@ version=1
       <h3>4.3 Upload emergency token (Agent to Licensing server)</h3>
       <p><strong>Endpoint:</strong> <code>POST /api/licenses/:licenseKey/emergency-token/upload</code>. Phase 2.</p>
 
-      <h2>5. Client Implementation (BSAFE.exe / BSAFE_Recovery.exe)</h2>
+      <h2>5. Client Implementation (bsafe.exe / bsafe_recovery.exe)</h2>
       <p><strong>Repo-id:</strong> On first creation of bst/bse, generate <code>repo-id</code> (e.g. <code>repo-</code> + 32 hex from crypto random). Write <code>&lt;repo_id&gt;...&lt;/repo_id&gt;</code> into bst/bse. Read repo-id when loading repo database. Expose via <code>get-details --repo</code> output.</p>
       <p><strong>New args:</strong> <code>--emergency-token file:E:\backups\bsafe-emergency.token</code> or <code>env:BSAFE_EMERGENCY_TOKEN</code></p>
       <p><strong>Discovery logic:</strong> When no valid cached policy: check <code>args.emergencyTokenSource</code> or auto-discover <code>repo/bsafe-emergency.token</code>.</p>
@@ -139,7 +139,7 @@ version=1
       <h2>7. Implementation Phases</h2>
       <p><strong>Phase 1:</strong> Core (licensing server + client): bsafe_recovery.cpp / bsafe_report.cpp add repo-id generation and persistence in bst/bse; get-details output repo-id; licensing-php (createEmergencyToken, account binding, API endpoint, Account page UI with repo ID input); BSAFE args, bsafe_license.cpp LoadEmergencyToken (validate token.repoId vs bst/bse repo-id), main.cpp integration, cmd_license.cpp license-load-emergency (optional).</p>
       <p><strong>Phase 2:</strong> Upload and retrieval: Manager store/retrieve, Agent upload, Website optional "my emergency tokens" list.</p>
-      <p><strong>Phase 3:</strong> Documentation and messaging: Update all docs, add user-facing message in Agent UI, BSAFE.exe errors, Manager, docs.</p>
+      <p><strong>Phase 3:</strong> Documentation and messaging: Update all docs, add user-facing message in Agent UI, bsafe.exe errors, Manager, docs.</p>
 
       <h2>8. Documentation Updates</h2>
       <p>Protocol docs: DATA_DICTIONARY.html, HTTP_REMOTE_PROTOCOL.html, PROTOCOL_MESSAGING.html. User docs: USER_PORTAL_USER_GUIDE.html, USER_TROUBLESHOOTING_ACTIVATION_CONNECTION.html, LICENSING.html, PE_RECOVERY.html. Technical docs: DOCUMENTATION_LICENSING_SERVER.html, DOCUMENTATION.html, ARCHITECTURE_BASELINE.html.</p>

@@ -150,12 +150,9 @@ if ($useJsonStorage) {
         $pdo->exec('PRAGMA journal_mode=WAL');
     } catch (PDOException $e) {
         http_response_code(500);
-        $hint = 'Ensure the lic-data folder exists and is writable. Run the server from the licensing-php directory.';
+        error_log('[BSAFE] Database init failed: ' . $e->getMessage() . ' path=' . $dbPath);
         echo json_encode([
-            'error' => 'Database unavailable.',
-            'path' => $dbPath,
-            'detail' => $e->getMessage(),
-            'hint' => $hint,
+            'error' => 'Database unavailable. Check server logs for details.',
         ]);
         exit;
     }

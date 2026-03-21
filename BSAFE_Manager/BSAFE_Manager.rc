@@ -1,5 +1,0 @@
-#include <windows.h>
-
-#define IDI_BSAFE_MANAGER_APP 101
-
-IDI_BSAFE_MANAGER_APP ICON "resources\\bsafe_manager.ico"

@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>BSAFE.exe Hardening Guide</title>
+  <title>bsafe.exe Hardening Guide</title>
   <style>
     :root {
       --bg: #1a1b26;
@@ -45,12 +45,12 @@
     <nav class="doc-nav"><a href="index.html">Web docs</a> &nbsp; <a href="../README.html">Docs index</a></nav>
   </header>
 <div class="wrap">
-  <h1>BSAFE.exe Hardening Guide</h1>
-  <p class="muted">Scope: the Windows backup agent binary <code>BSAFE.exe</code>. This document lists implemented hardening controls and production recommendations.</p>
+  <h1>bsafe.exe Hardening Guide</h1>
+  <p class="muted">Scope: the Windows backup agent binary <code>bsafe.exe</code>. This document lists implemented hardening controls and production recommendations.</p>
 
   <h2>1. Security Model</h2>
   <ul>
-    <li>Primary trust boundary is the local machine running <code>BSAFE.exe</code>.</li>
+    <li>Primary trust boundary is the local machine running <code>bsafe.exe</code>.</li>
     <li>Licensing policy is enforced on the client before protected commands run.</li>
     <li>Repository data integrity is enforced with hashes and optional seal checks.</li>
     <li>Recovery mode has a stricter command allowlist than full agent mode.</li>

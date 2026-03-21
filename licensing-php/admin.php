@@ -360,7 +360,7 @@ try {
     $releases = [];
     $allReleases = [];
     $currentPublished = null;
-    $message = 'Error loading data: ' . htmlspecialchars($e->getMessage());
+    $message = 'Error loading data. Check server logs for details.';
     error_log('BSAFE Admin licenses error: ' . $e->getMessage() . ' in ' . $e->getFile() . ':' . $e->getLine());
 }
 $licenses = $licenses ?? [];
@@ -476,5 +476,5 @@ try {
     require __DIR__ . '/includes/layout.php';
 } catch (Throwable $e) {
     error_log('BSAFE Admin layout error: ' . $e->getMessage() . ' in ' . $e->getFile() . ':' . $e->getLine());
-    echo '<!DOCTYPE html><html><head><meta charset="utf-8"><title>Admin Error</title></head><body style="font-family:system-ui;padding:2rem;background:#1a1b26;color:#c0caf5;"><h1>Error</h1><p>' . htmlspecialchars($e->getMessage()) . '</p><p><a href="' . htmlspecialchars($adminBaseUrl ?? '/') . '">Back to Admin</a></p></body></html>';
+    echo '<!DOCTYPE html><html><head><meta charset="utf-8"><title>Admin Error</title></head><body style="font-family:system-ui;padding:2rem;background:#1a1b26;color:#c0caf5;"><h1>Error</h1><p>An unexpected error occurred. Check server logs for details.</p><p><a href="' . htmlspecialchars($adminBaseUrl ?? '/') . '">Back to Admin</a></p></body></html>';
 }

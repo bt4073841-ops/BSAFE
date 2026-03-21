@@ -22,7 +22,7 @@ How it works:
 
 Adding custom drivers:
   Place additional INF + SYS + CAT files in a folder and use:
-    BSAFE.exe restore ... --dhr --driver-path "C:\my_drivers"
+    bsafe.exe restore ... --dhr --driver-path "C:\my_drivers"
   The --driver-path flag can be repeated.  Folders are searched
   recursively.
 

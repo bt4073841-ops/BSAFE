@@ -392,7 +392,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $action === 'add-release') {
             $addReleaseSuccess = true;
             $message = $message ?: ('Release added (hidden). Use the Publish checkbox in the list to make it visible in downloads and update checks.');
         } catch (Throwable $e) {
-            $message = 'Failed: ' . htmlspecialchars($e->getMessage());
+            error_log('[BSAFE] add-release failed: ' . $e->getMessage());
+            $message = 'Failed to save release. Check server logs for details.';
         }
         }
     } else {
@@ -420,7 +421,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $action === 'set-release-published'
             $store->setReleasePublished($version, $channel, $productType, $published);
             $message = $published ? ('Release published: ' . htmlspecialchars($version) . '.') : ('Release hidden: ' . htmlspecialchars($version) . '.');
         } catch (Throwable $e) {
-            $message = 'Failed: ' . htmlspecialchars($e->getMessage());
+            error_log('[BSAFE] set-release-published failed: ' . $e->getMessage());
+            $message = 'Failed to update release. Check server logs for details.';
         }
     } else {
         $message = 'Invalid version.';
@@ -561,7 +563,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $action === 'test-smtp') {
     } catch (Throwable $e) {
         $GLOBALS['_bsafe_smtp_test_done'] = true;
         error_log('[BSAFE] test-smtp error: ' . $e->getMessage());
-        echo json_encode(['ok' => false, 'message' => 'Server error: ' . $e->getMessage()]);
+        echo json_encode(['ok' => false, 'message' => 'SMTP connection test failed. Check server logs for details.']);
     }
     exit;
 }
@@ -619,7 +621,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $action === 'send-test-email') {
         echo json_encode(['ok' => true, 'message' => 'Test email sent to ' . $testTo . '.' . $note]);
     } catch (Throwable $e) {
         error_log('[BSAFE] send-test-email failed: ' . $e->getMessage());
-        echo json_encode(['ok' => false, 'message' => $e->getMessage()]);
+        echo json_encode(['ok' => false, 'message' => 'Failed to send test email. Check server logs for details.']);
     }
     exit;
 }

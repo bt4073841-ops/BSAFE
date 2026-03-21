@@ -38,7 +38,7 @@
         <thead><tr><th>Component</th><th>Role</th><th>Authority</th></tr></thead>
         <tbody>
           <tr><td><strong>License server</strong></td><td>External HTTP API (e.g. www.bsafesoft.com). Activates and refreshes machine licenses.</td><td><strong>Source of truth</strong> for whether a machine is licensed. Only the license server can grant or revoke.</td></tr>
-          <tr><td><strong>Agent (BSAFE.exe + BSAFE_Service)</strong></td><td>Runs on each managed machine. Holds a <em>cache</em> of license state in registry (HKLM). Sends heartbeats to the Manager. Executes commands from the Manager.</td><td>Cache is derived from the last successful activate/refresh or from Manager-issued license-clear-cache. Agent does not decide license state; it reports cached state.</td></tr>
+          <tr><td><strong>Agent (bsafe.exe + BSAFE_Service)</strong></td><td>Runs on each managed machine. Holds a <em>cache</em> of license state in registry (HKLM). Sends heartbeats to the Manager. Executes commands from the Manager.</td><td>Cache is derived from the last successful activate/refresh or from Manager-issued license-clear-cache. Agent does not decide license state; it reports cached state.</td></tr>
           <tr><td><strong>Manager (BSAFE_Manager)</strong></td><td>Central server. Receives heartbeats, stores agent state, queues commands, serves UI.</td><td><strong>Displays only what the agent last sent</strong> in the heartbeat. Manager does not query the license server for "is this machine licensed?"; it shows the agent's reported <code>licensed</code> and <code>license_state</code>.</td></tr>
           <tr><td><strong>Local GUI (BSAFE_GUI)</strong></td><td>User interface on the machine. Talks to the local Service via IPC only.</td><td>Shows UI state from IPC responses. For license_activate / license_refresh, the GUI must show the <strong>actual server error</strong> (response <code>message</code> and <code>output</code>) on failure so the user sees why activation failed.</td></tr>
         </tbody>
@@ -85,7 +85,7 @@
       </ul>
 
       <h2>4. Agent &harr; License server</h2>
-      <p>Agent (via BSAFE.exe license-activate / license-refresh, or BsafeCore::LicenseActivate / LicenseRefresh) talks to the license server over HTTP.</p>
+      <p>Agent (via bsafe.exe license-activate / license-refresh, or BsafeCore::LicenseActivate / LicenseRefresh) talks to the license server over HTTP.</p>
       <ul>
         <li><strong>POST &lt;serverUrl&gt;/api/licenses/activate</strong>: Body JSON <code>licenseKey</code>, <code>machineId</code>, <code>machineName</code>. 200 + entitlement token = success; agent writes cache. Non-200 or error body = failure; agent does not update cache; error is returned to caller (IPC message/output).</li>
         <li><strong>POST &lt;serverUrl&gt;/api/licenses/refresh</strong>: Body JSON <code>licenseKey</code>, <code>machineId</code> (from cache). 200 = success; agent updates cache. Non-200 (e.g. 403 revoked) = failure; agent clears cache when response indicates revoked/expired so the next heartbeat reports unlicensed.</li>

@@ -9,7 +9,7 @@ Deep analysis of the codebase for errors, bad patterns, broken functionality, an
 | Area | Status | Notes |
 |------|--------|--------|
 | C++ core (BSAFE) | Good | Applied fixes for widen() safety and report exception logging. A handful of optional Log::Warn improvements remain (see §2). |
-| GUI (BSAFE_GUI_WPF) | Good | Split into four partial-class files; error reporting complete; single-instance enforced. |
+| GUI (bsafe_ui) | Good | Split into four partial-class files; error reporting complete; single-instance enforced. |
 | Installer / UninstallHelper | Good | Deferred uninstall flow correct; no rot found. |
 | Cross-cutting | Good | Path normalization consistent; docs in sync. |
 
@@ -54,7 +54,7 @@ No change is strictly required; adding `Log::Warn` in these places improves supp
 
 ---
 
-## 3. GUI (BSAFE_GUI_WPF)
+## 3. GUI (bsafe_ui)
 
 ### 3.1 Structure
 
@@ -125,11 +125,11 @@ See [ERROR_HANDLING.md](ERROR_HANDLING.md) for the full per-flow error reporting
 | BSAFE/src/bsafe_common.cpp | `widen()`: guard n<=0 and second MultiByteToWideChar |
 | BSAFE/src/bsafe_report.cpp | `Report::Submit`: log on PruneReports exception |
 | BSAFE_Service/src/service_main.cpp | `g_cliCancelRequested` + `cli_cancel` IPC verb; `get_due_schedule_slot` (scheduler catch-up); `get_scheduler_catchup_minutes`; `scheduler_catchup_get` / `scheduler_catchup_set` IPC verbs; `ensure_update_registry_defaults` seeds SchedulerCatchupMinutes |
-| BSAFE_GUI_WPF/MainWindow.xaml.cs | Split into partials; `AutoNavigateToActiveOperationAsync` for startup auto-navigation |
-| BSAFE_GUI_WPF/MainWindow.Backup.cs | Backup progress filtered by operation type |
-| BSAFE_GUI_WPF/MainWindow.Recover.cs | Restore progress filtered by operation type; cancel button (`cli_cancel`); terminal state detection for app-reopen |
-| BSAFE_GUI_WPF/MainWindow.Manage.cs | Scheduler catch-up UI; `LoadSchedulerCatchupMinutesAsync` / `SaveSchedulerCatchupMinutesAsync` |
-| BSAFE_GUI_WPF/MainWindow.Helpers.cs | Shared UI helpers and section navigation; triggers `LoadSchedulerCatchupMinutesAsync` when Reports section opens |
+| bsafe_ui/MainWindow.xaml.cs | Split into partials; `AutoNavigateToActiveOperationAsync` for startup auto-navigation |
+| bsafe_ui/MainWindow.Backup.cs | Backup progress filtered by operation type |
+| bsafe_ui/MainWindow.Recover.cs | Restore progress filtered by operation type; cancel button (`cli_cancel`); terminal state detection for app-reopen |
+| bsafe_ui/MainWindow.Manage.cs | Scheduler catch-up UI; `LoadSchedulerCatchupMinutesAsync` / `SaveSchedulerCatchupMinutesAsync` |
+| bsafe_ui/MainWindow.Helpers.cs | Shared UI helpers and section navigation; triggers `LoadSchedulerCatchupMinutesAsync` when Reports section opens |
 | BSAFE/src/args.h | `schedulerCatchupMinutes` / `schedulerCatchupMinutesSet` fields |
 | BSAFE/src/args.cpp | `--scheduler-catchup-minutes` argument; help text for new commands |
 | BSAFE/src/cmd_report.cpp | `cmd_scheduler_catchup_get` / `cmd_scheduler_catchup_set` handlers |

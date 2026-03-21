@@ -48,12 +48,12 @@
       <table>
         <thead><tr><th>Binary</th><th>Purpose</th></tr></thead>
         <tbody>
-          <tr><td><code>BSAFE.exe</code></td><td>CLI agent (backup, restore, verify, all repo operations)</td></tr>
+          <tr><td><code>bsafe.exe</code></td><td>CLI agent (backup, restore, verify, all repo operations)</td></tr>
           <tr><td><code>BSAFE_Service.exe</code></td><td>Windows service (scheduling, IPC, updates)</td></tr>
-          <tr><td><code>BSAFE_GUI_WPF.exe</code></td><td>WPF desktop configurator (GUI, no Windows App Runtime required)</td></tr>
+          <tr><td><code>bsafe_ui.exe</code></td><td>WPF desktop configurator (GUI, no Windows App Runtime required)</td></tr>
         </tbody>
       </table>
-      <p>All installed to <code>C:\Program Files\BSAFE\</code>. The install folder is appended to the system PATH so <code>BSAFE.exe</code> is globally accessible from any terminal.</p>
+      <p>All installed to <code>C:\Program Files\BSAFE\</code>. The install folder is appended to the system PATH so <code>bsafe.exe</code> is globally accessible from any terminal.</p>
       <p>Windows service: <code>BSAFEService</code> (auto-start, LocalSystem).</p>
 
       <h2>4. Initial configuration defaults</h2>
@@ -78,8 +78,8 @@
           <tr><td><code>BSAFE_BRAND_DOMAIN</code></td><td><code>bsafesoft.com</code></td></tr>
           <tr><td><code>BSAFE_PORTAL_URL</code></td><td><code>https://www.bsafesoft.com</code></td></tr>
           <tr><td><code>BSAFE_LICENSE_SERVER_URL</code></td><td><code>https://www.bsafesoft.com</code></td></tr>
-          <tr><td><code>BSAFE_INSTALL_DIR</code></td><td>Install folder (e.g. <code>C:\Program Files\BSAFE\</code>). Use <code>%BSAFE_INSTALL_DIR%BSAFE.exe</code> if PATH is not yet updated.</td></tr>
-          <tr><td><code>Path</code></td><td>Install folder is appended to system PATH so <code>BSAFE.exe</code> can be run from any terminal. Open a new terminal after install for PATH changes to take effect.</td></tr>
+          <tr><td><code>BSAFE_INSTALL_DIR</code></td><td>Install folder (e.g. <code>C:\Program Files\BSAFE\</code>). Use <code>%BSAFE_INSTALL_DIR%bsafe.exe</code> if PATH is not yet updated.</td></tr>
+          <tr><td><code>Path</code></td><td>Install folder is appended to system PATH so <code>bsafe.exe</code> can be run from any terminal. Open a new terminal after install for PATH changes to take effect.</td></tr>
         </tbody>
       </table>
 
@@ -92,8 +92,8 @@
       <h2>7. Build notes</h2>
       <ul>
         <li>WiX project packages binaries from <code>x64\&lt;Configuration&gt;\</code>.</li>
-        <li>Ensure <code>BSAFE.exe</code> and <code>BSAFE_Service.exe</code> exist before MSI build.</li>
-        <li>Ensure <code>BSAFE_GUI_WPF</code> publish output exists at: <code>BSAFE_GUI_WPF\bin\x64\Release\net8.0-windows\win-x64\</code> (including <code>BSAFE_GUI_WPF.exe</code>).</li>
+        <li>Ensure <code>bsafe.exe</code> and <code>BSAFE_Service.exe</code> exist before MSI build.</li>
+        <li>Ensure <code>bsafe_ui</code> publish output exists at: <code>bsafe_ui\bin\x64\Release\net8.0-windows\win-x64\</code> (including <code>bsafe_ui.exe</code>).</li>
       </ul>
 
       <h3>MSI install arguments</h3>
@@ -124,12 +124,12 @@
 
       <h3>Recovery/PE build</h3>
       <pre>msbuild BSAFE.sln /t:BSAFE /p:Configuration=Recovery /p:Platform=x64</pre>
-      <p>Produces <code>BSAFE_Recovery.exe</code> for WinPE rescue disks.</p>
+      <p>Produces <code>bsafe_recovery.exe</code> for WinPE rescue disks.</p>
 
       <h2>8. Prerequisites (BSAFE Configurator GUI)</h2>
-      <p>The Configurator (<code>BSAFE_GUI_WPF.exe</code>) is a WPF app and requires .NET 8 Desktop Runtime. Windows 10/11 often include it; on Windows Server 2016 or older systems, install it separately. No Windows App Runtime is needed.</p>
+      <p>The Configurator (<code>bsafe_ui.exe</code>) is a WPF app and requires .NET 8 Desktop Runtime. Windows 10/11 often include it; on Windows Server 2016 or older systems, install it separately. No Windows App Runtime is needed.</p>
       <p><strong>Download .NET 8 Desktop Runtime:</strong> <a href="https://dotnet.microsoft.com/en-us/download/dotnet/8.0" target="_blank" rel="noopener noreferrer">Microsoft .NET 8 download page</a> (choose Desktop Runtime, x64 for typical installs).</p>
-      <p>The CLI (<code>BSAFE.exe</code>) and service have no extra prerequisites.</p>
+      <p>The CLI (<code>bsafe.exe</code>) and service have no extra prerequisites.</p>
 
       <h2>9. Storage drivers (PE rescue only)</h2>
       <p>The main BSAFE installer does <strong>not</strong> install storage drivers (storahci, stornvme, etc.). Those drivers are intended for <strong>PE rescue media</strong> (USB, ISO, CD, DVD) used for bare-metal recovery and <a href="../bsafe/DHR.html">Different Hardware Restore (DHR)</a>.</p>

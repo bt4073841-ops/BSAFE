@@ -78,7 +78,7 @@
         <li><strong>Default:</strong> 5 minutes. The service will catch up any missed slot up to 5 minutes after the scheduled time.</li>
         <li><strong>Range:</strong> 0 (disabled) to 30 minutes.</li>
         <li><strong>To change:</strong> Open the <strong>Reports</strong> tab in the Local app, find <em>Scheduler catch-up grace window</em>, set the minutes value (0–30), and select <strong>Save Scheduler</strong>.</li>
-        <li><strong>CLI alternative:</strong> <code>BSAFE.exe scheduler-catchup-get</code> shows the current value; <code>BSAFE.exe scheduler-catchup-set --scheduler-catchup-minutes 10</code> sets it to 10 minutes. The setting is stored in the Windows Registry (<code>HKLM\SOFTWARE\BSAFE\Config\SchedulerCatchupMinutes</code>) and takes effect on the next scheduler poll without a service restart.</li>
+        <li><strong>CLI alternative:</strong> <code>bsafe.exe scheduler-catchup-get</code> shows the current value; <code>bsafe.exe scheduler-catchup-set --scheduler-catchup-minutes 10</code> sets it to 10 minutes. The setting is stored in the Windows Registry (<code>HKLM\SOFTWARE\BSAFE\Config\SchedulerCatchupMinutes</code>) and takes effect on the next scheduler poll without a service restart.</li>
       </ul>
       <p>The audit log (service_audit.log) records whether each run was triggered at its exact scheduled minute or as a catch-up within the grace window.</p>
 
@@ -110,21 +110,21 @@
 example: acct-pc-c-daily</pre>
 
       <h2>Server Core / no desktop (CLI only)</h2>
-      <p>On Windows Server without Desktop Experience (Server Core), or any machine where the GUI is not installed, configure destinations, credentials, and schedules using only <code>BSAFE.exe</code>. The same credentials and plans are used whether you set them from the GUI or the CLI.</p>
+      <p>On Windows Server without Desktop Experience (Server Core), or any machine where the GUI is not installed, configure destinations, credentials, and schedules using only <code>bsafe.exe</code>. The same credentials and plans are used whether you set them from the GUI or the CLI.</p>
       <ol>
-        <li><strong>Install</strong> <code>BSAFE.exe</code> and <code>BSAFE_Service.exe</code> (e.g. under Program Files). Start the BSAFE service.</li>
+        <li><strong>Install</strong> <code>bsafe.exe</code> and <code>BSAFE_Service.exe</code> (e.g. under Program Files). Start the BSAFE service.</li>
         <li><strong>Add destination (UNC):</strong><br>
-          <code>BSAFE.exe add-destination --name NAS --repo "\\server\share\BSAFE\backup"</code></li>
+          <code>bsafe.exe add-destination --name NAS --repo "\\server\share\BSAFE\backup"</code></li>
         <li><strong>Store credentials for that destination</strong> (required for backup and scheduled runs):<br>
-          <code>BSAFE.exe add-user --name NAS --user Admin --pass "YourPassword"</code><br>
-          Or without putting the password on the command line: <code>--password env:BSAFE_NAS_PASS</code> (set the env var first), or <code>echo YourPassword | BSAFE.exe add-user --name NAS --user Admin</code> (stdin).</li>
+          <code>bsafe.exe add-user --name NAS --user Admin --pass "YourPassword"</code><br>
+          Or without putting the password on the command line: <code>--password env:BSAFE_NAS_PASS</code> (set the env var first), or <code>echo YourPassword | bsafe.exe add-user --name NAS --user Admin</code> (stdin).</li>
         <li><strong>Add a plan and schedule:</strong><br>
-          <code>BSAFE.exe plan-add --repo "\\server\share\BSAFE\backup" --name default --plan-type incremental --volume C: --schedule-mode weekly --schedule-time mon@02:00</code><br>
+          <code>bsafe.exe plan-add --repo "\\server\share\BSAFE\backup" --name default --plan-type incremental --volume C: --schedule-mode weekly --schedule-time mon@02:00</code><br>
           Schedule times are in <strong>local time</strong>. Use <code>plan-list --repo &lt;path&gt;</code> to confirm. The service picks up plans from the repo and runs them at the scheduled time.</li>
         <li><strong>Run a backup now (optional):</strong><br>
-          <code>BSAFE.exe backup --destination NAS --volume C:</code></li>
+          <code>bsafe.exe backup --destination NAS --volume C:</code></li>
       </ol>
-      <p>All configuration (destinations, credentials, plans, license cache) is stored in <code>HKEY_LOCAL_MACHINE</code> and Credential Manager, so no user profile or desktop is required. You can mix GUI and CLI: e.g. set a destination in the GUI and run <code>BSAFE.exe backup --destination &lt;label&gt;</code> from the CLI, or set everything from the CLI on a headless server.</p>
+      <p>All configuration (destinations, credentials, plans, license cache) is stored in <code>HKEY_LOCAL_MACHINE</code> and Credential Manager, so no user profile or desktop is required. You can mix GUI and CLI: e.g. set a destination in the GUI and run <code>bsafe.exe backup --destination &lt;label&gt;</code> from the CLI, or set everything from the CLI on a headless server.</p>
       <p>Mount: <code>BSAFE mount --repo &lt;path&gt; --latest</code> (or <code>--destination NAS</code>) runs an interactive CLI shell (ls, cd, get, etc.) to browse and extract files. For GUI browsing, use the Configurator Repo browser or <code>bsafe browse --list-dir</code>.</p>
 
       <h2>Next steps</h2>

@@ -58,16 +58,16 @@
 
       <h3>Restore to a VHD with DHR (using bundled or custom drivers)</h3>
       <p>When using PE rescue media, the bundled drivers are included. When running from a desktop install (which does not include drivers), add <code>--driver-path &lt;folder&gt;</code> with a folder containing the driver INFs.</p>
-      <pre><code>BSAFE.exe restore --repo E:\backups --latest --out D:\restored.vhdx --format vhdx-dynamic --dhr</code></pre>
+      <pre><code>bsafe.exe restore --repo E:\backups --latest --out D:\restored.vhdx --format vhdx-dynamic --dhr</code></pre>
 
       <h3>Restore to a physical disk with DHR and custom drivers</h3>
-      <pre><code>BSAFE.exe restore --repo E:\backups --latest --out \\.\PhysicalDrive1 --format raw --dhr --driver-path "D:\my_drivers"</code></pre>
+      <pre><code>bsafe.exe restore --repo E:\backups --latest --out \\.\PhysicalDrive1 --format raw --dhr --driver-path "D:\my_drivers"</code></pre>
 
       <h3>Restore with both bundled and custom drivers</h3>
-      <pre><code>BSAFE.exe restore --repo E:\backups --latest --out D:\restored.vhdx --dhr --driver-path "D:\extra_raid_drivers" --driver-path "D:\vendor_nvme"</code></pre>
+      <pre><code>bsafe.exe restore --repo E:\backups --latest --out D:\restored.vhdx --dhr --driver-path "D:\extra_raid_drivers" --driver-path "D:\vendor_nvme"</code></pre>
 
       <h3>WinPE bare-metal recovery with DHR</h3>
-      <pre><code>BSAFE_Recovery.exe restore --repo \\server\share --latest --out \\.\PhysicalDrive0 --format raw --boot --dhr --no-reg</code></pre>
+      <pre><code>bsafe_recovery.exe restore --repo \\server\share --latest --out \\.\PhysicalDrive0 --format raw --boot --dhr --no-reg</code></pre>
 
       <h2>Bundled Drivers</h2>
       <p>BSAFE provides a curated set of common storage controller driver INFs for DHR. These are included on <strong>PE rescue media</strong> (USB, ISO, CD, DVD); the main desktop installer does not install them. The set covers the vast majority of hardware encountered during hardware migration:</p>

@@ -87,7 +87,7 @@ errorCode=ok
       <table>
         <thead><tr><th>Verb</th><th>Trust required</th><th>Fields</th><th>Description</th></tr></thead>
         <tbody>
-          <tr><td><code>run_cli</code></td><td>Yes</td><td><code>args</code>, optional <code>planName</code></td><td>Spawns <code>BSAFE.exe</code> with the given argument string. Subject to the command allowlist (see below). For long-running operations (backup, restore, verify, gc, repack), automatically appends <code>--telemetry</code> and streams progress to <code>activity_status</code> and the management server.</td></tr>
+          <tr><td><code>run_cli</code></td><td>Yes</td><td><code>args</code>, optional <code>planName</code></td><td>Spawns <code>bsafe.exe</code> with the given argument string. Subject to the command allowlist (see below). For long-running operations (backup, restore, verify, gc, repack), automatically appends <code>--telemetry</code> and streams progress to <code>activity_status</code> and the management server.</td></tr>
         </tbody>
       </table>
 
@@ -106,10 +106,10 @@ report-email-get, report-email-set, report-email-clear, report-email-test</pre>
       <table>
         <thead><tr><th>Verb</th><th>Trust required</th><th>Fields</th><th>Description</th></tr></thead>
         <tbody>
-          <tr><td><code>license_activate</code></td><td>Yes</td><td><code>repo</code>, <code>server</code>, <code>licenseKey</code>, <code>dontVerify</code></td><td>Calls <code>BSAFE.exe license-activate</code>.</td></tr>
-          <tr><td><code>license_refresh</code></td><td>Yes</td><td><code>repo</code>, <code>server</code>, <code>dontVerify</code></td><td>Calls <code>BSAFE.exe license-refresh</code>.</td></tr>
-          <tr><td><code>license_status</code></td><td>Yes</td><td><code>repo</code></td><td>Calls <code>BSAFE.exe license-status</code>.</td></tr>
-          <tr><td><code>license_clear</code></td><td>Yes</td><td>(none)</td><td>Calls <code>BSAFE.exe license-clear-cache</code>.</td></tr>
+          <tr><td><code>license_activate</code></td><td>Yes</td><td><code>repo</code>, <code>server</code>, <code>licenseKey</code>, <code>dontVerify</code></td><td>Calls <code>bsafe.exe license-activate</code>.</td></tr>
+          <tr><td><code>license_refresh</code></td><td>Yes</td><td><code>repo</code>, <code>server</code>, <code>dontVerify</code></td><td>Calls <code>bsafe.exe license-refresh</code>.</td></tr>
+          <tr><td><code>license_status</code></td><td>Yes</td><td><code>repo</code></td><td>Calls <code>bsafe.exe license-status</code>.</td></tr>
+          <tr><td><code>license_clear</code></td><td>Yes</td><td>(none)</td><td>Calls <code>bsafe.exe license-clear-cache</code>.</td></tr>
         </tbody>
       </table>
 
@@ -117,7 +117,7 @@ report-email-get, report-email-set, report-email-clear, report-email-test</pre>
       <table>
         <thead><tr><th>Verb</th><th>Trust required</th><th>Fields</th><th>Description</th></tr></thead>
         <tbody>
-          <tr><td><code>set_server</code></td><td>Yes</td><td><code>url</code>, <code>apiKey</code>, <code>dontVerify</code></td><td>Calls <code>BSAFE.exe set-server</code>.</td></tr>
+          <tr><td><code>set_server</code></td><td>Yes</td><td><code>url</code>, <code>apiKey</code>, <code>dontVerify</code></td><td>Calls <code>bsafe.exe set-server</code>.</td></tr>
         </tbody>
       </table>
 
@@ -125,7 +125,7 @@ report-email-get, report-email-set, report-email-clear, report-email-test</pre>
       <table>
         <thead><tr><th>Verb</th><th>Trust required</th><th>Fields</th><th>Description</th></tr></thead>
         <tbody>
-          <tr><td><code>add_destination</code></td><td>Yes</td><td><code>name</code>, <code>repo</code></td><td>Calls <code>BSAFE.exe add-destination</code>.</td></tr>
+          <tr><td><code>add_destination</code></td><td>Yes</td><td><code>name</code>, <code>repo</code></td><td>Calls <code>bsafe.exe add-destination</code>.</td></tr>
           <tr><td><code>list_destinations</code></td><td>Yes</td><td>(none)</td><td>Uses Core to list destinations. Response may include <code>data</code> (JSON array of {name, path}).</td></tr>
           <tr><td><code>delete_destination</code></td><td>Yes</td><td><code>name</code></td><td>Deletes a named destination via Core.</td></tr>
           <tr><td><code>set_destination_credentials</code></td><td>Yes</td><td><code>name</code>, <code>user</code>, <code>password</code></td><td>Stores UNC credentials for a destination in Credential Manager via Core.</td></tr>
@@ -159,12 +159,12 @@ report-email-get, report-email-set, report-email-clear, report-email-test</pre>
       <table>
         <thead><tr><th>Verb</th><th>Trust required</th><th>Fields</th><th>Description</th></tr></thead>
         <tbody>
-          <tr><td><code>plan_add</code></td><td>Yes</td><td><code>repo</code>, <code>name</code>, <code>type</code>, <code>keepDays</code>, <code>volume</code>, <code>scheduleMode</code>, <code>scheduleTimeUtc</code></td><td>Calls <code>BSAFE.exe plan-add</code>. Also registers the repo for scheduler polling.</td></tr>
-          <tr><td><code>plan_update</code></td><td>Yes</td><td><code>repo</code>, <code>name</code>, and optional: <code>type</code>, <code>volume</code>, <code>keepDays</code>, <code>scheduleMode</code>, <code>scheduleTimeUtc</code></td><td>Calls <code>BSAFE.exe plan-update</code> with only the fields provided.</td></tr>
-          <tr><td><code>plan_delete</code></td><td>Yes</td><td><code>repo</code>, <code>name</code></td><td>Calls <code>BSAFE.exe plan-delete</code>.</td></tr>
+          <tr><td><code>plan_add</code></td><td>Yes</td><td><code>repo</code>, <code>name</code>, <code>type</code>, <code>keepDays</code>, <code>volume</code>, <code>scheduleMode</code>, <code>scheduleTimeUtc</code></td><td>Calls <code>bsafe.exe plan-add</code>. Also registers the repo for scheduler polling.</td></tr>
+          <tr><td><code>plan_update</code></td><td>Yes</td><td><code>repo</code>, <code>name</code>, and optional: <code>type</code>, <code>volume</code>, <code>keepDays</code>, <code>scheduleMode</code>, <code>scheduleTimeUtc</code></td><td>Calls <code>bsafe.exe plan-update</code> with only the fields provided.</td></tr>
+          <tr><td><code>plan_delete</code></td><td>Yes</td><td><code>repo</code>, <code>name</code></td><td>Calls <code>bsafe.exe plan-delete</code>.</td></tr>
           <tr><td><code>plan_list</code></td><td>Yes</td><td><code>repo</code></td><td>Uses Core to list plans in the repo. Response may include <code>data</code> (JSON array of plan objects).</td></tr>
           <tr><td><code>repo_status</code></td><td>Yes</td><td><code>repo</code></td><td>Uses Core in-process (<code>GetRepoStatus</code>): reads manifest count and last run from bsafe.bst. Response field: <code>data</code> (JSON with MANIFEST_COUNT, LAST_OP, LAST_RESULT, LAST_FINISHED, etc.). No CLI spawn.</td></tr>
-          <tr><td><code>plan_run</code></td><td>Yes</td><td><code>repo</code>, <code>name</code></td><td>Calls <code>BSAFE.exe plan-run</code>.</td></tr>
+          <tr><td><code>plan_run</code></td><td>Yes</td><td><code>repo</code>, <code>name</code></td><td>Calls <code>bsafe.exe plan-run</code>.</td></tr>
           <tr><td><code>list_snapshots</code></td><td>Yes</td><td><code>repo</code></td><td>Lists snapshots for the repo via Core (<code>ListSnapshots</code>). Result in <code>output</code>.</td></tr>
           <tr><td><code>list_disk_volumes</code></td><td>Yes</td><td><code>repo</code>, <code>bdm</code></td><td>Lists disk volumes for a repo/BDM via Core (<code>ListDiskVolumes</code>). Result in <code>output</code>.</td></tr>
         </tbody>

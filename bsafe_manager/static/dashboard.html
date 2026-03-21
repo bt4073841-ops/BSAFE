@@ -1,0 +1,312 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>BSAFE Dashboard</title>
+<link rel="stylesheet" href="/static/css/manager.css">
+</head>
+<body>
+<div class="toast-container" id="toastContainer"></div>
+
+<div class="layout">
+<!-- Sidebar -->
+<aside class="sidebar">
+  <a class="sidebar-brand" href="/">
+    <img src="/static/images/banner-main.png" alt="BSAFE" style="height:28px;width:auto">
+    <span class="ver" id="sidebarVer">v0.0.0.1</span>
+  </a>
+  <nav class="sidebar-nav">
+    <div class="nav-section">Fleet</div>
+    <a href="#" class="active" data-panel="dashboard" onclick="showTab('dashboard',this)">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg>
+      <span>Dashboard</span>
+    </a>
+    <a href="#" data-panel="agents" onclick="showTab('agents',this)">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg>
+      <span>Agents</span>
+    </a>
+    <a href="#" data-panel="reports" onclick="showTab('reports',this)">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
+      <span>Reports</span>
+    </a>
+    <a href="#" data-panel="commands" onclick="showTab('commands',this)">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>
+      <span>Commands</span>
+    </a>
+    <div class="nav-section">Manage</div>
+    <a href="#" data-panel="groups" onclick="showTab('groups',this)">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M17 21v-2a4 4 0 00-4-4H5a4 4 0 00-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 00-3-3.87"/><path d="M16 3.13a4 4 0 010 7.75"/></svg>
+      <span>Groups</span>
+    </a>
+    <a href="#" data-panel="settings" onclick="showTab('settings',this)">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 01-2.83 2.83l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 01-4 0v-.09A1.65 1.65 0 009 19.4a1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 01-2.83-2.83l.06-.06A1.65 1.65 0 004.68 15a1.65 1.65 0 00-1.51-1H3a2 2 0 010-4h.09A1.65 1.65 0 004.6 9a1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 012.83-2.83l.06.06A1.65 1.65 0 009 4.68a1.65 1.65 0 001-1.51V3a2 2 0 014 0v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 012.83 2.83l-.06.06A1.65 1.65 0 0019.4 9a1.65 1.65 0 001.51 1H21a2 2 0 010 4h-.09a1.65 1.65 0 00-1.51 1z"/></svg>
+      <span>Settings</span>
+    </a>
+    <a href="#" data-panel="audit" onclick="showTab('audit',this)" id="navAudit" style="display:none">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+      <span>Audit Log</span>
+    </a>
+    <a href="#" data-panel="users" onclick="showTab('users',this)" id="navUsers" style="display:none">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M20 21v-2a4 4 0 00-4-4H8a4 4 0 00-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
+      <span>Users</span>
+    </a>
+    <!-- Machine detail tab (hidden, shown on click) -->
+    <a href="#" data-panel="machine" onclick="showTab('machine',this)" id="navMachine" style="display:none">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg>
+      <span id="navMachineLabel">Machine</span>
+    </a>
+  </nav>
+  <div class="sidebar-footer">
+    <span id="userInfo"></span>
+    <button onclick="doLogout()">Logout</button>
+  </div>
+</aside>
+
+<!-- Main content -->
+<div class="main-wrap">
+<div class="topbar">
+  <div class="topbar-title" id="topbarTitle">Dashboard</div>
+  <div class="topbar-spacer"></div>
+  <input class="topbar-search" id="globalSearch" type="text" placeholder="Search agents, machines...">
+  <div class="topbar-info" id="refreshInfo">Loading...</div>
+  <button class="btn btn-ghost btn-sm" onclick="refresh()" title="Refresh now">Refresh</button>
+</div>
+<div class="content">
+
+<!-- Dashboard Panel -->
+<div class="panel active" id="panelDashboard">
+  <div id="managerSetupBox" class="setup-box" style="display:none"></div>
+  <div class="cards" id="summaryCards"></div>
+  <div id="activitySection" style="display:none">
+    <div class="section-header" style="margin-bottom:.75rem"><h2>Live Activity</h2></div>
+    <div id="activityGrid" class="grid"></div>
+  </div>
+</div>
+
+<!-- Agents Panel -->
+<div class="panel" id="panelAgents">
+  <div class="section-header">
+    <h2>Registered Agents</h2>
+    <div style="display:flex;gap:.5rem;align-items:center">
+      <div id="bulkBar" class="bulk-bar" style="display:none">
+        <span class="count" id="bulkCount">0 selected</span>
+        <button class="btn btn-primary btn-sm" onclick="bulkCommand('backup')">Backup All</button>
+        <button class="btn btn-ghost btn-sm" onclick="bulkCommand('status')">Status All</button>
+        <button class="btn btn-ghost btn-sm" onclick="bulkCommand('license-refresh')">Refresh License All</button>
+        <button class="btn btn-sm btn-outline-danger" onclick="clearBulk()">Clear</button>
+      </div>
+    </div>
+  </div>
+  <div style="display:flex;gap:.5rem;align-items:center;margin-bottom:.75rem">
+    <input id="agentSearch" type="text" class="topbar-search" style="width:320px" placeholder="Filter agents (machine, plan, repo, os, version)">
+    <button class="btn btn-ghost btn-sm" onclick="clearAgentSearch()">Clear</button>
+  </div>
+  <div class="grid" id="agentGrid"></div>
+  <div class="section-header" style="margin-top:1.5rem"><h2>Machines (from reports)</h2></div>
+  <div style="display:flex;gap:.5rem;align-items:center;margin-bottom:.75rem">
+    <input id="machineSearch" type="text" class="topbar-search" style="width:320px" placeholder="Filter machines (machine, operation, result)">
+    <button class="btn btn-ghost btn-sm" onclick="clearMachineSearch()">Clear</button>
+  </div>
+  <div class="grid" id="machineGrid"></div>
+</div>
+
+<!-- Reports Panel -->
+<div class="panel" id="panelReports">
+  <div class="section-header">
+    <h2>Recent Reports</h2>
+    <button class="btn btn-ghost btn-sm" onclick="exportReports()">Export CSV</button>
+  </div>
+  <div id="reportTable"></div>
+</div>
+
+<!-- Commands Panel (scheduled jobs) -->
+<div class="panel" id="panelCommands">
+  <div class="section-header"><h2>Scheduled &amp; Queued Commands</h2></div>
+  <div style="display:flex;gap:.75rem;align-items:flex-end;flex-wrap:wrap;margin-bottom:.75rem">
+    <div class="form-row"><label>Machine filter</label><input id="schedFilterMachine" type="text" placeholder="All machines"></div>
+    <div class="form-row"><label>Status</label>
+      <select id="schedFilterStatus"><option value="">All</option><option value="pending">Pending</option><option value="running">Running</option><option value="completed">Completed</option><option value="failed">Failed</option><option value="expired">Expired</option></select></div>
+    <div class="form-row"><label>&nbsp;</label><button class="btn btn-primary btn-sm" onclick="renderScheduledJobs()">Apply</button></div>
+    <div class="form-row"><label>&nbsp;</label><button class="btn btn-ghost btn-sm" onclick="loadScheduledJobs()">Refresh</button></div>
+  </div>
+  <div id="scheduledJobsTable"></div>
+</div>
+
+<!-- Groups Panel -->
+<div class="panel" id="panelGroups">
+  <div class="section-header"><h2>Machine Groups</h2></div>
+  <div class="panel-card">
+    <h3>Create / Update Group</h3>
+    <div style="display:flex;gap:.75rem;align-items:flex-end;flex-wrap:wrap">
+      <div class="form-row"><label>Group name</label><input id="newGroupName" type="text" placeholder="prod"></div>
+      <div class="form-row"><label>Description</label><input id="newGroupDesc" type="text" placeholder="Production servers"></div>
+      <div class="form-row"><label>&nbsp;</label><button class="btn btn-primary btn-sm" onclick="addGroup()">Save Group</button></div>
+    </div>
+  </div>
+  <div class="panel-card">
+    <h3>Add Machine to Group</h3>
+    <div style="display:flex;gap:.75rem;align-items:flex-end;flex-wrap:wrap">
+      <div class="form-row"><label>Group</label><input id="newGroupMemberGroup" type="text" placeholder="prod"></div>
+      <div class="form-row"><label>Machine</label><input id="newGroupMemberMachine" type="text" placeholder="MACHINE01"></div>
+      <div class="form-row"><label>&nbsp;</label><button class="btn btn-primary btn-sm" onclick="addGroupMember()">Add</button></div>
+    </div>
+  </div>
+  <div id="groupTableWrap"></div>
+</div>
+
+<!-- Settings Panel -->
+<div class="panel" id="panelSettings">
+  <div class="section-header"><h2>Manager Settings</h2></div>
+  <div class="panel-card">
+    <h3>Agent Enrollment</h3>
+    <div class="detail">Agents connect using the API key and server URL shown below.</div>
+    <div class="form-grid">
+      <div class="form-row"><label>API Key</label><input id="settingsApiKey" type="text" readonly></div>
+      <div class="form-row"><label>Join Command</label><input id="settingsJoinCmd" type="text" readonly></div>
+    </div>
+  </div>
+  <div class="panel-card">
+    <h3>Server Info</h3>
+    <div class="form-grid">
+      <div class="form-row"><label>Version</label><input id="settingsVersion" type="text" readonly></div>
+      <div class="form-row"><label>Data Directory</label><input id="settingsDataDir" type="text" readonly></div>
+      <div class="form-row"><label>TLS</label><input id="settingsTls" type="text" readonly></div>
+      <div class="form-row"><label>Agents Connected</label><input id="settingsAgentCount" type="text" readonly></div>
+    </div>
+  </div>
+</div>
+
+<!-- Audit Panel -->
+<div class="panel" id="panelAudit">
+  <div class="section-header"><h2>Audit Log</h2></div>
+  <div id="auditTable"></div>
+</div>
+
+<!-- Users Panel -->
+<div class="panel" id="panelUsers">
+  <div class="section-header"><h2>User Management</h2></div>
+  <div class="panel-card">
+    <h3>Add User</h3>
+    <div class="form-grid">
+      <div class="form-row"><label>Username</label><input id="newUser" type="text"></div>
+      <div class="form-row"><label>Password</label><div class="pw-wrap"><input id="newUserPw" type="password"></div></div>
+      <div class="form-row"><label>Role</label><select id="newUserRole"><option value="readonly">ReadOnly</option><option value="auditor">Auditor</option><option value="operator">Operator</option><option value="user">User</option><option value="admin">Admin</option><option value="superadmin">SuperAdmin</option></select></div>
+      <div class="form-row"><label>Machine scope (CSV)</label><input id="newUserScopeMachines" type="text" placeholder="MACHINE1,MACHINE2"></div>
+      <div class="form-row"><label>Group scope (CSV)</label><input id="newUserScopeGroups" type="text" placeholder="prod,branch-office"></div>
+    </div>
+    <button class="btn btn-primary btn-sm" onclick="addUser()" style="margin-top:.5rem">Add User</button>
+    <div id="userMsg"></div>
+  </div>
+  <div id="userTableWrap"></div>
+  <div class="panel-card" style="margin-top:1.25rem">
+    <h3>Change My Password</h3>
+    <div style="display:flex;gap:.75rem;align-items:flex-end;flex-wrap:wrap">
+      <div class="form-row"><label>Current</label><div class="pw-wrap"><input id="cpCur" type="password"></div></div>
+      <div class="form-row"><label>New</label><div class="pw-wrap"><input id="cpNew" type="password"></div></div>
+      <div class="form-row"><label>Confirm</label><div class="pw-wrap"><input id="cpConf" type="password"></div></div>
+      <div class="form-row"><label>&nbsp;</label><button class="btn btn-primary btn-sm" onclick="changeMyPw()">Change</button></div>
+    </div>
+    <div id="cpMsg"></div>
+  </div>
+</div>
+
+<!-- Machine Detail Panel -->
+<div class="panel" id="panelMachine">
+  <div style="display:flex;align-items:center;gap:1rem;margin-bottom:1.25rem">
+    <button onclick="showTab('agents')" class="btn btn-ghost btn-sm">&larr; Back</button>
+    <h2 id="machTitle" style="margin:0;color:var(--text-bright)">Machine</h2>
+    <span id="machStatusBadge"></span>
+  </div>
+  <div class="cards" id="machInfoCards"></div>
+  <div id="machLiveActivity" style="margin-bottom:1.25rem"></div>
+  <div id="machAgentActions" style="margin-bottom:1.25rem"></div>
+  <div class="panel-card" id="machEmergencyTokenSection">
+    <h3>Emergency Token</h3>
+    <div id="machEmergencyTokenContent" class="detail">Loading...</div>
+  </div>
+  <div id="machAgentMsg" style="margin-bottom:1rem"></div>
+  <div class="panel-card" id="machCmdSection">
+    <h3>Send Remote Command</h3>
+    <div style="display:flex;gap:.75rem;align-items:flex-end;flex-wrap:wrap">
+      <div class="form-row"><label>Command</label><select id="cmdOp" onchange="updateCmdArgsHint()">
+        <option value="backup">Backup</option><option value="restore">Restore</option><option value="verify">Verify</option>
+        <option value="gc">GC (Garbage Collect)</option><option value="repack">Repack</option><option value="status">Status</option>
+        <option value="diag">Diagnostics</option><option value="put-details">Put Details</option><option value="get-details">Get Details</option>
+        <option value="store-bitlocker">Store BitLocker Keys</option>
+        <option value="plan-add">Plan Add</option><option value="plan-update">Plan Update</option><option value="plan-delete">Plan Delete</option>
+        <option value="plan-list">Plan List</option><option value="plan-run">Plan Run</option>
+        <option value="license-status">License Status</option><option value="license-refresh">License Refresh</option>
+        <option value="license-clear-cache">License Clear Cache</option><option value="license-activate">License Activate</option>
+        <option value="report-email-get">Report Email: Get</option><option value="report-email-set">Report Email: Set</option>
+        <option value="report-email-clear">Report Email: Clear</option><option value="report-email-test">Report Email: Test</option>
+      </select></div>
+      <div class="form-row"><label>Extra args</label><input id="cmdArgs" type="text" placeholder="e.g. --volume C:"><div id="cmdArgsHint" class="detail" style="margin-top:.25rem"></div></div>
+      <div class="form-row"><label>Schedule (optional)</label><input id="cmdScheduleLocal" type="datetime-local" step="60"><div class="detail" style="margin-top:.25rem">Leave empty to run now</div></div>
+      <div class="form-row"><label>&nbsp;</label><button class="btn btn-primary btn-sm" onclick="sendCmd()">Send Command</button></div>
+    </div>
+    <div id="cmdMsg"></div>
+  </div>
+  <div class="panel-card" id="machLicSection">
+    <h3>Licensing</h3>
+    <div class="detail">License server: <strong style="color:var(--text)">https://www.bsafesoft.com</strong></div>
+    <div style="display:flex;gap:.75rem;align-items:flex-end;flex-wrap:wrap">
+      <div class="form-row"><label>License Key</label><input id="licKey" type="text" placeholder="BSAFE-XXXX-XXXX-XXXX-XXXX"></div>
+      <div class="form-row"><label>&nbsp;</label><label style="display:flex;align-items:center;gap:.4rem;text-transform:none;letter-spacing:0;color:var(--text)"><input id="licDontVerify" type="checkbox"> Don't verify cert</label></div>
+    </div>
+    <div style="display:flex;gap:.5rem;flex-wrap:wrap;margin-top:.75rem">
+      <button class="btn btn-primary btn-sm" onclick="queueLicenseActivate()">Activate</button>
+      <button class="btn btn-ghost btn-sm" onclick="queueLicenseRefresh()">Refresh</button>
+      <button class="btn btn-ghost btn-sm" onclick="queueLicenseStatus()">Status</button>
+      <button class="btn btn-outline-danger btn-sm" onclick="queueLicenseClearCache()">Clear Cache</button>
+    </div>
+    <div id="licMsg"></div>
+  </div>
+  <div class="panel-card" id="machReportEmailSection">
+    <h3>Report Email (notifications)</h3>
+    <div class="detail">Configure backup/restore report email for this machine.</div>
+    <div class="form-grid">
+      <div class="form-row"><label>Email To</label><input id="reportEmailTo" type="text" placeholder="admin@example.com"></div>
+      <div class="form-row"><label>From (optional)</label><input id="reportEmailFrom" type="text" placeholder="bsafe@localhost"></div>
+      <div class="form-row"><label>SMTP host</label><input id="reportSmtpHost" type="text" placeholder="smtp.example.com"></div>
+      <div class="form-row"><label>SMTP port</label><input id="reportSmtpPort" type="number" placeholder="587" value="587"></div>
+      <div class="form-row"><label style="display:flex;align-items:center;gap:.4rem;text-transform:none"><input id="reportSmtpUseTls" type="checkbox" checked> Use TLS</label></div>
+      <div class="form-row"><label>SMTP user</label><input id="reportSmtpUser" type="text"></div>
+      <div class="form-row"><label>SMTP password</label><div class="pw-wrap"><input id="reportSmtpPass" type="password"></div></div>
+    </div>
+    <div style="display:flex;gap:.5rem;flex-wrap:wrap;margin-top:.5rem">
+      <button class="btn btn-ghost btn-sm" onclick="queueReportEmailGet()">Get config</button>
+      <button class="btn btn-primary btn-sm" onclick="queueReportEmailSave()">Save</button>
+      <button class="btn btn-ghost btn-sm" onclick="queueReportEmailTest()">Test</button>
+      <button class="btn btn-outline-danger btn-sm" onclick="queueReportEmailClear()">Clear</button>
+    </div>
+    <div id="reportEmailMsg" style="margin-top:.4rem"></div>
+  </div>
+  <div class="section-header"><h3>Command Queue</h3><button class="btn btn-outline-danger btn-sm" onclick="clearAllCommands()" id="clearCmdsBtn" style="display:none">Clear All</button></div>
+  <div id="machCmdTable"></div>
+  <div class="section-header" style="margin-top:1.25rem"><h3>Machine Logs</h3></div>
+  <div id="machLogsTable"></div>
+  <div class="section-header" style="margin-top:1.25rem"><h3>Recent Reports</h3></div>
+  <div id="machReportTable"></div>
+</div>
+
+</div><!-- /content -->
+</div><!-- /main-wrap -->
+</div><!-- /layout -->
+
+<!-- Schedule edit modal -->
+<div class="modal-overlay" id="schedEditModal" onclick="if(event.target===this)closeSchedEditModal()">
+  <div class="modal-card">
+    <div class="modal-title">Edit Scheduled Time</div>
+    <div class="form-row"><label>New schedule (local time)</label><input id="schedEditWhen" type="datetime-local" step="60"></div>
+    <div id="schedEditMsg"></div>
+    <div class="modal-actions">
+      <button class="btn btn-ghost btn-sm" onclick="closeSchedEditModal()">Cancel</button>
+      <button class="btn btn-primary btn-sm" onclick="saveSchedEditModal()">Save</button>
+    </div>
+  </div>
+</div>
+
+<script src="/static/js/manager.js"></script>
+</body>
+</html>

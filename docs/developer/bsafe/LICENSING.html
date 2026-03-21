@@ -24,8 +24,8 @@
       <h2>Core flow</h2>
       <ol>
         <li>Purchase or admin-assigned key.</li>
-        <li>Activate once: <code>BSAFE.exe license-activate --license-server ... --license-key ...</code>.</li>
-        <li>Refresh periodically: <code>BSAFE.exe license-refresh</code>.</li>
+        <li>Activate once: <code>bsafe.exe license-activate --license-server ... --license-key ...</code>.</li>
+        <li>Refresh periodically: <code>bsafe.exe license-refresh</code>.</li>
         <li>Client enforces token validity and machine binding before protected operations.</li>
       </ol>
 
@@ -56,7 +56,7 @@
       <p>When the license server is unreachable and no cached license exists, BSAFE can use an emergency token file. Generate it from the Account page (portal), download <code>bsafe-emergency.token</code>, and place it in the repo root. The token is repo-bound and account-bound; no expiry, no usage limit. BSAFE auto-discovers <code>repo/bsafe-emergency.token</code> when <code>--repo</code> is set. Optional: <code>--emergency-token file:path</code> or <code>env:VAR</code> to specify a different location.</p>
 
       <h2>Recovery policy mode</h2>
-      <p><code>BSAFE_Recovery.exe</code> allows read-only recovery operations in recovery mode. Backup in recovery mode requires a signed PE capability token.</p>
+      <p><code>bsafe_recovery.exe</code> allows read-only recovery operations in recovery mode. Backup in recovery mode requires a signed PE capability token.</p>
     </div>
   </div>
   <footer class="doc-footer"><a href="https://www.bsafesoft.com">BSAFE Software</a> &nbsp;&ndash;&nbsp; &#169; 2026 bsafesoft.com. &nbsp;&ndash;&nbsp; All rights reserved.</footer>

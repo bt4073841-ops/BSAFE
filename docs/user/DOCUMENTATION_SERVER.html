@@ -184,13 +184,13 @@ BSAFE_Manager.exe --port 8443 --cert server.crt --cert-key server.key</code></pr
     <h3>2. Register a BSAFE agent</h3>
     <p>On each machine running BSAFE, configure it to push reports to the server:</p>
     <pre><code># With a CA-issued certificate (default: cert is verified)
-BSAFE.exe set-server --server-url https://dashboard-host:8443 --api-key YOUR_KEY
+bsafe.exe set-server --server-url https://dashboard-host:8443 --api-key YOUR_KEY
 
 # With a self-signed certificate (skip TLS verification)
-BSAFE.exe set-server --server-url https://dashboard-host:8443 --api-key YOUR_KEY --dont-verify-cert
+bsafe.exe set-server --server-url https://dashboard-host:8443 --api-key YOUR_KEY --dont-verify-cert
 
 # Optional repo-scoped override
-BSAFE.exe set-server --repo E:\backups --server-url https://dashboard-host:8443 --api-key YOUR_KEY</code></pre>
+bsafe.exe set-server --repo E:\backups --server-url https://dashboard-host:8443 --api-key YOUR_KEY</code></pre>
     <p><code>set-server</code> tests the connection, verifies the API key, registers the agent with the server, and saves config. Without <code>--repo</code>, config is machine-level (HKLM). With <code>--repo</code>, config is saved in that repo's <code>bsafe.bst</code>. If the connection fails, config is not saved.</p>
 
     <h3>3. Open the dashboard</h3>
@@ -208,7 +208,7 @@ https://localhost:8443/
     <hr>
     <section id="overview">
       <h2>1. Overview</h2>
-      <p><code>BSAFE_Manager.exe</code> is a standalone HTTPS server that provides centralized monitoring for BSAFE backup agents. It is a separate executable that does not depend on <code>BSAFE.exe</code>.</p>
+      <p><code>BSAFE_Manager.exe</code> is a standalone HTTPS server that provides centralized monitoring for BSAFE backup agents. It is a separate executable that does not depend on <code>bsafe.exe</code>.</p>
       <ul>
         <li><strong>Receives reports</strong> from BSAFE agents via HTTPS POST. Each backup, restore, verify, gc, and repack operation automatically pushes a JSON report.</li>
         <li><strong>Tracks registered agents</strong>. When an agent runs <code>set-server</code>, it registers with the server (machine name, repo path when provided, OS, version).</li>
@@ -358,7 +358,7 @@ echo. > &lt;data-dir&gt;\RESET_ADMIN_PASSWORD
     <section id="agent-config">
       <h2>7. Agent configuration</h2>
       <p>On each machine running BSAFE, configure the agent to push reports to this server:</p>
-      <pre><code>BSAFE.exe set-server [--repo &lt;path&gt;] --server-url https://&lt;server-host&gt;:&lt;port&gt; --api-key &lt;key&gt; [--dont-verify-cert]</code></pre>
+      <pre><code>bsafe.exe set-server [--repo &lt;path&gt;] --server-url https://&lt;server-host&gt;:&lt;port&gt; --api-key &lt;key&gt; [--dont-verify-cert]</code></pre>
       <p>This command does three things:</p>
       <ol>
         <li><strong>Tests the connection</strong> to the server (with a 10-second timeout). Verifies the URL is reachable and the server is a valid BSAFE management server.</li>
@@ -469,7 +469,7 @@ Dashboard server configured.
       </table>
 
       <h3>POST /api/register</h3>
-      <p>Register an agent. Called by <code>BSAFE.exe set-server</code>.</p>
+      <p>Register an agent. Called by <code>bsafe.exe set-server</code>.</p>
       <table>
         <thead><tr><th>Detail</th><th>Value</th></tr></thead>
         <tbody>
@@ -520,7 +520,7 @@ Dashboard server configured.
           <tr><td>Success</td><td>200 <code>{"status":"ok"}</code></td></tr>
         </tbody>
       </table>
-      <p>Called by <code>BSAFE.exe license-upload-emergency --repo &lt;path&gt;</code>.</p>
+      <p>Called by <code>bsafe.exe license-upload-emergency --repo &lt;path&gt;</code>.</p>
 
       <h3>Emergency token (Admin download)</h3>
       <h4>GET /api/machines/:id/emergency-tokens</h4>
@@ -604,19 +604,19 @@ BSAFE_Manager.exe --no-tls --port 8080
 # ---- Registering agents ----
 
 # Agent with CA-issued cert on server (cert verified by default)
-BSAFE.exe set-server --server-url https://dashboard:8443 --api-key MySecretKey123
+bsafe.exe set-server --server-url https://dashboard:8443 --api-key MySecretKey123
 
 # Agent with self-signed cert on server
-BSAFE.exe set-server --server-url https://dashboard:8443 --api-key MySecretKey123 --dont-verify-cert
+bsafe.exe set-server --server-url https://dashboard:8443 --api-key MySecretKey123 --dont-verify-cert
 
 # Optional repo-scoped override (local/UNC)
-BSAFE.exe set-server --repo E:\backups --server-url https://dashboard:8443 --api-key MySecretKey123
-BSAFE.exe set-server --repo \\NAS\backup\MACHINE1 --server-url https://dashboard:8443 --api-key MySecretKey123 --dont-verify-cert
+bsafe.exe set-server --repo E:\backups --server-url https://dashboard:8443 --api-key MySecretKey123
+bsafe.exe set-server --repo \\NAS\backup\MACHINE1 --server-url https://dashboard:8443 --api-key MySecretKey123 --dont-verify-cert
 
 
 # ---- After setup, everything is automatic ----
 # Every backup/restore/verify/gc/repack pushes a report:
-BSAFE.exe backup --repo E:\backups --volume C:
+bsafe.exe backup --repo E:\backups --volume C:
 #   Report automatically pushed to https://dashboard:8443/api/report</code></pre>
     </section>
 
