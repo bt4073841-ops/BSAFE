@@ -2119,6 +2119,8 @@ static std::string narrow_utf8(const std::wstring& w) {
   return s;
 }
 
+static DWORD g_svcCheckpoint = 0;
+
 static void set_service_state(DWORD state, DWORD win32Exit = NO_ERROR, DWORD waitHint = 0) {
   if (!g_statusHandle) return;
   g_serviceStatus.dwServiceType = SERVICE_WIN32_OWN_PROCESS;
@@ -2126,7 +2128,10 @@ static void set_service_state(DWORD state, DWORD win32Exit = NO_ERROR, DWORD wai
   g_serviceStatus.dwControlsAccepted = (state == SERVICE_RUNNING) ? (SERVICE_ACCEPT_STOP | SERVICE_ACCEPT_SHUTDOWN) : 0;
   g_serviceStatus.dwWin32ExitCode = win32Exit;
   g_serviceStatus.dwWaitHint = waitHint;
-  g_serviceStatus.dwCheckPoint = (state == SERVICE_START_PENDING || state == SERVICE_STOP_PENDING) ? 1 : 0;
+  if (state == SERVICE_START_PENDING || state == SERVICE_STOP_PENDING)
+    g_serviceStatus.dwCheckPoint = ++g_svcCheckpoint;
+  else
+    g_serviceStatus.dwCheckPoint = 0;
   SetServiceStatus(g_statusHandle, &g_serviceStatus);
 }
 
@@ -3840,9 +3845,8 @@ static void agent_comm_loop() {
 
 static DWORD WINAPI service_ctrl_handler_ex(DWORD control, DWORD, LPVOID, LPVOID) {
   if (control == SERVICE_CONTROL_STOP || control == SERVICE_CONTROL_SHUTDOWN) {
-    set_service_state(SERVICE_STOP_PENDING, NO_ERROR, 3000);
+    set_service_state(SERVICE_STOP_PENDING, NO_ERROR, 30000);
     g_stopping.store(true);
-    // Unblock ConnectNamedPipe so the pipe thread can observe stop and exit.
     wake_pipe_server_for_shutdown();
     return NO_ERROR;
   }
@@ -3877,9 +3881,22 @@ static void WINAPI service_main(DWORD, LPWSTR*) {
   }
 
   while (!g_stopping.load()) Sleep(250);
-  if (g_pipeThread.joinable()) g_pipeThread.join();
-  if (g_schedulerThread.joinable()) g_schedulerThread.join();
-  if (g_agentCommThread.joinable()) g_agentCommThread.join();
+
+  // Join worker threads. Periodically update SCM checkpoint so the service
+  // controller knows we are still shutting down and does not kill the process.
+  auto joinThread = [](std::thread& t) {
+    if (!t.joinable()) return;
+    std::atomic<bool> done{false};
+    std::thread waiter([&] { t.join(); done.store(true); });
+    while (!done.load()) {
+      set_service_state(SERVICE_STOP_PENDING, NO_ERROR, 10000);
+      for (int i = 0; i < 6 && !done.load(); ++i) Sleep(500);
+    }
+    if (waiter.joinable()) waiter.join();
+  };
+  joinThread(g_pipeThread);
+  joinThread(g_schedulerThread);
+  joinThread(g_agentCommThread);
 
   set_service_state(SERVICE_STOPPED);
 }
