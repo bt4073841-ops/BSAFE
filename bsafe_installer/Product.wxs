@@ -181,10 +181,13 @@
         TerminateProcess="1"
         RebootPrompt="no"
         Condition="BSAFE_CURRENT_INSTALL_EXISTS" />
-    <!-- Remove flow: run UninstallHelper with deferred flag so it waits for this installer to exit, then runs msiexec /x (avoids Another installation is in progress). -->
-    <!-- Pass AppSearch product code when set; helper still prefers MsiEnumRelatedProducts when it disagrees. -->
+    <!-- Legacy: UninstallHelper for standalone/edge-case removal (no longer used by the Remove button in BsafeChoiceDlg). -->
     <CustomAction Id="CA_RunUninstallHelper" BinaryRef="UninstallHelperExe" ExeCommand="--launch-deferred &quot;[BSAFE_INSTALLED_PRODUCT_CODE]&quot;" Execute="immediate" Return="ignore" Impersonate="no" />
-    <!-- Credential cleanup is handled by UninstallHelper (RunCleanupHidden) before msiexec /x, running bsafe.exe uninstall-cleanup with CREATE_NO_WINDOW to avoid a console flash. -->
+    <!-- Credential cleanup during standard REMOVE=ALL flow (runs bsafe.exe uninstall-cleanup before files are removed). -->
+    <CustomAction Id="CA_UninstallCleanup" FileRef="filBsafeCli" ExeCommand="uninstall-cleanup" Execute="deferred" Return="ignore" Impersonate="no" />
+    <InstallExecuteSequence>
+      <Custom Action="CA_UninstallCleanup" Before="RemoveFiles" Condition="REMOVE=&quot;ALL&quot;" />
+    </InstallExecuteSequence>
   </Package>
 
   <Fragment>

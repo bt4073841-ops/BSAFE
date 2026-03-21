@@ -45,8 +45,8 @@
           <Publish Event="NewDialog" Value="BsafeChoiceDlg" />
         </Control>
         <Control Id="RemoveBtn" Type="PushButton" X="236" Y="243" Width="56" Height="17" Default="yes" Text="&amp;Remove">
-          <Publish Event="DoAction" Value="CA_RunUninstallHelper" Order="1" />
-          <Publish Event="EndDialog" Value="Exit" Order="2" />
+          <Publish Property="REMOVE" Value="ALL" Order="1" />
+          <Publish Event="EndDialog" Value="Return" Order="2" />
         </Control>
         <Control Id="CancelRemoveBtn" Type="PushButton" X="304" Y="243" Width="56" Height="17" Cancel="yes" Text="Cancel">
           <Publish Event="SpawnDialog" Value="CancelDlg" />
@@ -95,8 +95,9 @@
       <!-- LicenseAgreementDlg Back: fresh install->ManagerJoinDlg; upgrade->BsafeChoiceDlg. -->
       <Publish Dialog="LicenseAgreementDlg" Control="Back" Event="NewDialog" Value="ManagerJoinDlg" Order="1" Condition="NOT BSAFE_CURRENT_INSTALL_EXISTS" />
       <Publish Dialog="LicenseAgreementDlg" Control="Back" Event="NewDialog" Value="BsafeChoiceDlg" Order="2" Condition="BSAFE_CURRENT_INSTALL_EXISTS" />
-      <!-- VerifyReadyDlg Back: upgrade->LicenseAgreementDlg; fresh install->LicenseAgreementDlg. (Remove uses ConfirmRemoveDlg, not VerifyReadyDlg.) -->
-      <Publish Dialog="VerifyReadyDlg" Control="Back" Event="NewDialog" Value="LicenseAgreementDlg" Order="1" />
+      <!-- VerifyReadyDlg Back: remove->ConfirmRemoveDlg; upgrade/install->LicenseAgreementDlg. -->
+      <Publish Dialog="VerifyReadyDlg" Control="Back" Event="NewDialog" Value="ConfirmRemoveDlg" Order="1" Condition="REMOVE = &quot;ALL&quot;" />
+      <Publish Dialog="VerifyReadyDlg" Control="Back" Event="NewDialog" Value="LicenseAgreementDlg" Order="2" Condition="REMOVE &lt;&gt; &quot;ALL&quot;" />
 
       <!-- No custom first dialog: WixUI_InstallDir shows WelcomeDlg first; we override WelcomeDlg Next to go to BsafeChoiceDlg. -->
     </UI>
