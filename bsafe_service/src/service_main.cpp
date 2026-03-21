@@ -2056,7 +2056,7 @@ static bool is_trusted_pipe_client(HANDLE pipe, const std::string& verb, std::st
   }
 
   const std::wstring base = lower_wide_copy(fs::path(imagePath).filename().wstring());
-  const bool exeAllowlisted = (base == L"bsafe_gui.exe" || base == L"bsafe_gui_wpf.exe" || base == L"bsafe_service.exe");
+  const bool exeAllowlisted = (base == L"bsafe_ui.exe" || base == L"bsafe.exe" || base == L"bsafe_service.exe");
   if (!exeAllowlisted) {
     reason = "client executable not allowlisted";
     if (trustMode == "permissive") return true;
