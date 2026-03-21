@@ -14,7 +14,7 @@
     <Property Id="LICENSE_SERVER_URL" Secure="yes" />
     <Property Id="MANAGER_SERVER_URL" Secure="yes" />
     <Property Id="MANAGER_JOIN_KEY" Secure="yes" />
-    <Property Id="MANAGER_JOIN" Value="2" />
+    <Property Id="MANAGER_JOIN" Value="2" Secure="yes" />
     <Property Id="MANAGER_SKIP_CERT_VERIFY" Secure="yes" />
     <!-- MSIFASTINSTALL=3: skip restore point (1) + only file costing (2). Speeds up "Computing space requirements" and install. Win7+ / WinInstaller 5.0+. -->
     <Property Id="MSIFASTINSTALL" Value="3" />
@@ -34,6 +34,15 @@
     <Property Id="BSAFE_INSTALLED_PRODUCT_CODE">
       <RegistrySearch Id="SearchBsafeProductCode" Root="HKLM" Key="Software\bsafe\Installer" Name="ProductCode" Type="raw" Bitness="always64" />
     </Property>
+    <Property Id="EXISTING_MANAGER_URL">
+      <RegistrySearch Id="SearchExistingManagerUrl" Root="HKLM" Key="Software\bsafe\Config" Name="ManagerServerUrl" Type="raw" Bitness="always64" />
+    </Property>
+    <Property Id="EXISTING_MANAGER_KEY">
+      <RegistrySearch Id="SearchExistingManagerKey" Root="HKLM" Key="Software\bsafe\Config" Name="ManagerApiKey" Type="raw" Bitness="always64" />
+    </Property>
+    <Property Id="EXISTING_MANAGER_SKIP_CERT">
+      <RegistrySearch Id="SearchExistingMgrSkipCert" Root="HKLM" Key="Software\bsafe\Config" Name="ManagerSkipCertVerify" Type="raw" Bitness="always64" />
+    </Property>
     <!-- Upgrade disabled when no existing install. Same-version: Upgrade stays enabled (AllowSameVersionUpgrades handles it). Any [ProductVersion] comparison in SetProperty condition causes 2717. -->
     <SetProperty Id="BSAFE_UPGRADE_DISABLED" Value="1" After="AppSearch" Sequence="both"
       Condition="NOT BSAFE_CURRENT_INSTALL_EXISTS" />
@@ -46,6 +55,18 @@
       Condition="BSAFE_CURRENT_INSTALL_EXISTS AND BSAFE_UPGRADE_DISABLED" />
     <SetProperty Id="BSAFE_CHOICE" Value="2" After="AppSearch" Sequence="both" Action="SetBSAFE_CHOICE_Upgrade"
       Condition="BSAFE_CURRENT_INSTALL_EXISTS AND NOT BSAFE_UPGRADE_DISABLED" />
+    <!-- Pre-populate manager properties from existing config (survives MajorUpgrade) -->
+    <SetProperty Id="MANAGER_SERVER_URL" Value="[EXISTING_MANAGER_URL]" After="AppSearch" Sequence="both" Action="SetMgrUrlFromExisting"
+      Condition="MANAGER_SERVER_URL = &quot;&quot; AND EXISTING_MANAGER_URL" />
+    <SetProperty Id="MANAGER_JOIN_KEY" Value="[EXISTING_MANAGER_KEY]" After="AppSearch" Sequence="both" Action="SetMgrKeyFromExisting"
+      Condition="MANAGER_JOIN_KEY = &quot;&quot; AND EXISTING_MANAGER_KEY" />
+    <SetProperty Id="MANAGER_SKIP_CERT_VERIFY" Value="1" After="AppSearch" Sequence="both" Action="SetMgrSkipCertFromExisting"
+      Condition="MANAGER_SKIP_CERT_VERIFY = &quot;&quot; AND EXISTING_MANAGER_SKIP_CERT = &quot;#1&quot;" />
+    <!-- UI defaults for MANAGER_JOIN radio button (Property table keeps 2 for silent install safety) -->
+    <SetProperty Id="MANAGER_JOIN" Value="1" After="AppSearch" Sequence="ui" Action="SetMgrJoinFreshUI"
+      Condition="NOT BSAFE_CURRENT_INSTALL_EXISTS" />
+    <SetProperty Id="MANAGER_JOIN" Value="1" After="AppSearch" Sequence="ui" Action="SetMgrJoinManagedUI"
+      Condition="BSAFE_CURRENT_INSTALL_EXISTS AND EXISTING_MANAGER_URL" />
     <WixVariable Id="WixUILicenseRtf" Value="resources\license.rtf" />
     <WixVariable Id="WixUIBannerBmp" Value="resources\bannrbmp.bmp" />
     <WixVariable Id="WixUIDialogBmp" Value="resources\background.bmp" />
@@ -194,6 +215,7 @@
         Condition="BSAFE_CURRENT_INSTALL_EXISTS" />
     <!-- Credential cleanup during standard REMOVE=ALL flow (runs bsafe.exe uninstall-cleanup before files are removed). -->
     <CustomAction Id="CA_UninstallCleanup" FileRef="filBsafeCli" ExeCommand="uninstall-cleanup" Execute="deferred" Return="ignore" Impersonate="no" />
+    <CustomAction Id="CA_RunUninstallHelper" BinaryRef="UninstallHelperExe" ExeCommand="--launch-deferred &quot;[BSAFE_INSTALLED_PRODUCT_CODE]&quot;" Return="ignore" />
     <InstallExecuteSequence>
       <Custom Action="CA_KillUI" Before="InstallValidate" Condition="Installed OR BSAFE_CURRENT_INSTALL_EXISTS" />
       <Custom Action="CA_KillCLI" After="CA_KillUI" Condition="Installed OR BSAFE_CURRENT_INSTALL_EXISTS" />

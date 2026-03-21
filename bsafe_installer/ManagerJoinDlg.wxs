@@ -14,7 +14,7 @@
         <!-- This dialog only appears when BSAFE is already installed. Upgrade and Remove only. -->
         <Control Id="BtnUpgrade" Type="PushButton" X="25" Y="85" Width="320" Height="17" Default="yes" Text="Upgrade (install newer version)" DisableCondition="BSAFE_UPGRADE_DISABLED">
           <Publish Property="BSAFE_CHOICE" Value="2" />
-          <Publish Event="NewDialog" Value="LicenseAgreementDlg" />
+          <Publish Event="NewDialog" Value="ManagerJoinDlg" />
         </Control>
         <Control Id="BtnRemove" Type="PushButton" X="25" Y="103" Width="320" Height="17" Text="Remove (uninstall)">
           <Publish Property="BSAFE_DO_REMOVE" Value="1" />
@@ -28,7 +28,7 @@
         <Control Id="NextBtn" Type="PushButton" X="236" Y="243" Width="56" Height="17" Text="&amp;Next" DisableCondition="1=1">
           <Publish Property="BSAFE_DO_REMOVE" Value="1" Order="1" Condition="BSAFE_CHOICE = &quot;3&quot;" />
           <Publish Event="NewDialog" Value="ConfirmRemoveDlg" Order="2" Condition="BSAFE_CHOICE = &quot;3&quot;" />
-          <Publish Event="NewDialog" Value="LicenseAgreementDlg" Order="3" Condition="BSAFE_CHOICE = &quot;2&quot; AND NOT BSAFE_UPGRADE_DISABLED" />
+          <Publish Event="NewDialog" Value="ManagerJoinDlg" Order="3" Condition="BSAFE_CHOICE = &quot;2&quot; AND NOT BSAFE_UPGRADE_DISABLED" />
         </Control>
         <Control Id="CancelBtn" Type="PushButton" X="304" Y="243" Width="56" Height="17" Cancel="yes" Text="Cancel">
           <Publish Event="SpawnDialog" Value="CancelDlg" />
@@ -39,14 +39,14 @@
         <Control Id="BannerBitmap" Type="Bitmap" X="0" Y="0" Width="370" Height="44" TabSkip="no" Text="[ManagerJoinBannerBitmap]" />
         <Control Id="BannerLine" Type="Line" X="0" Y="44" Width="370" Height="0" />
         <Control Id="Title" Type="Text" X="15" Y="6" Width="340" Height="15" Transparent="yes" NoPrefix="yes" Text="{\BsafeTitleFont}Uninstall [ProductName]" />
-        <Control Id="RemoveDesc" Type="Text" X="25" Y="54" Width="320" Height="40" NoPrefix="yes" Text="[ProductName] will be uninstalled from your computer. Click Remove to continue or Back to cancel." />
+        <Control Id="RemoveDesc" Type="Text" X="25" Y="54" Width="320" Height="50" NoPrefix="yes" Text="[ProductName] will be removed from your computer. After you click Remove, this window will close and the removal will continue with a progress bar." />
         <Control Id="BottomLineRemove" Type="Line" X="0" Y="234" Width="370" Height="0" />
         <Control Id="BackRemoveBtn" Type="PushButton" X="180" Y="243" Width="56" Height="17" Text="&amp;Back">
           <Publish Event="NewDialog" Value="BsafeChoiceDlg" />
         </Control>
         <Control Id="RemoveBtn" Type="PushButton" X="236" Y="243" Width="56" Height="17" Default="yes" Text="&amp;Remove">
-          <Publish Property="REMOVE" Value="ALL" Order="1" />
-          <Publish Event="EndDialog" Value="Return" Order="2" />
+          <Publish Event="DoAction" Value="CA_RunUninstallHelper" Order="1" />
+          <Publish Event="EndDialog" Value="Exit" Order="2" />
         </Control>
         <Control Id="CancelRemoveBtn" Type="PushButton" X="304" Y="243" Width="56" Height="17" Cancel="yes" Text="Cancel">
           <Publish Event="SpawnDialog" Value="CancelDlg" />
@@ -75,7 +75,8 @@
 
         <Control Id="BottomLine" Type="Line" X="0" Y="234" Width="370" Height="0" />
         <Control Id="BakBtn" Type="PushButton" X="180" Y="243" Width="56" Height="17" Text="&amp;Back">
-          <Publish Event="NewDialog" Value="WelcomeDlg" />
+          <Publish Event="NewDialog" Value="WelcomeDlg" Order="1" Condition="NOT BSAFE_CURRENT_INSTALL_EXISTS" />
+          <Publish Event="NewDialog" Value="BsafeChoiceDlg" Order="2" Condition="BSAFE_CURRENT_INSTALL_EXISTS" />
         </Control>
         <Control Id="NxtBtn" Type="PushButton" X="236" Y="243" Width="56" Height="17" Default="yes" Text="&amp;Next">
           <Publish Event="NewDialog" Value="LicenseAgreementDlg" />
@@ -85,16 +86,13 @@
         </Control>
       </Dialog>
 
-      <Publish Dialog="ManagerJoinDlg" Control="Back" Event="NewDialog" Value="WelcomeDlg" />
-      <Publish Dialog="ManagerJoinDlg" Control="Next" Event="NewDialog" Value="LicenseAgreementDlg" />
       <!-- WelcomeDlg Next: when not installed go to ManagerJoinDlg; when installed go to BsafeChoiceDlg (Upgrade/Remove only). -->
       <Publish Dialog="WelcomeDlg" Control="Next" Event="NewDialog" Value="ManagerJoinDlg" Order="1" Condition="NOT BSAFE_CURRENT_INSTALL_EXISTS" />
       <Publish Dialog="WelcomeDlg" Control="Next" Event="NewDialog" Value="BsafeChoiceDlg" Order="2" Condition="BSAFE_CURRENT_INSTALL_EXISTS" />
       <!-- LicenseAgreementDlg Next: skip InstallDirDlg. Order 999 overrides WixUI default. Fresh install and upgrade both go to VerifyReadyDlg after acceptance. -->
       <Publish Dialog="LicenseAgreementDlg" Control="Next" Event="NewDialog" Value="VerifyReadyDlg" Order="999" Condition="LicenseAccepted = &quot;1&quot;" />
-      <!-- LicenseAgreementDlg Back: fresh install->ManagerJoinDlg; upgrade->BsafeChoiceDlg. -->
-      <Publish Dialog="LicenseAgreementDlg" Control="Back" Event="NewDialog" Value="ManagerJoinDlg" Order="1" Condition="NOT BSAFE_CURRENT_INSTALL_EXISTS" />
-      <Publish Dialog="LicenseAgreementDlg" Control="Back" Event="NewDialog" Value="BsafeChoiceDlg" Order="2" Condition="BSAFE_CURRENT_INSTALL_EXISTS" />
+      <!-- LicenseAgreementDlg Back: ManagerJoinDlg is now in both fresh install and upgrade flows. -->
+      <Publish Dialog="LicenseAgreementDlg" Control="Back" Event="NewDialog" Value="ManagerJoinDlg" Order="2" />
       <!-- VerifyReadyDlg Back: remove->ConfirmRemoveDlg; upgrade/install->LicenseAgreementDlg. -->
       <Publish Dialog="VerifyReadyDlg" Control="Back" Event="NewDialog" Value="ConfirmRemoveDlg" Order="1" Condition="REMOVE = &quot;ALL&quot;" />
       <Publish Dialog="VerifyReadyDlg" Control="Back" Event="NewDialog" Value="LicenseAgreementDlg" Order="2" Condition="REMOVE &lt;&gt; &quot;ALL&quot;" />

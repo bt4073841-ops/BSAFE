@@ -3149,6 +3149,33 @@ static bool check_api_key(const ServerState& st, const HttpRequest& req) {
 // WebSocket connection handler (/ws/agent)
 // ---------------------------------------------------------------------------
 
+// Auto-register an agent on its first heartbeat if it isn't already in the
+// persisted agent list.  Tracked per manager session so the disk check only
+// happens once per machine.
+static void ensure_agent_registered(ServerState& st, const std::string& machine, const std::string& heartbeatJson) {
+  static std::mutex s_mtx;
+  static std::unordered_map<std::string, bool> s_seen;
+  std::string key = machine;
+  for (auto& c : key) c = (char)tolower((unsigned char)c);
+  {
+    std::lock_guard<std::mutex> lock(s_mtx);
+    if (s_seen.count(key)) return;
+    s_seen[key] = true;
+  }
+  bool exists = false;
+  {
+    std::lock_guard<std::mutex> lock(st.mtx);
+    auto lines = read_state_kind_lines(st, "agent");
+    for (const auto& line : lines) {
+      if (iequals_ascii(trim_copy(jget_str(line, "machine")), machine)) { exists = true; break; }
+    }
+  }
+  if (!exists) {
+    save_agent(st, heartbeatJson);
+    runtime_log(st.dataDir, "Agent auto-registered via heartbeat: " + machine);
+  }
+}
+
 static void ws_process_heartbeat(ServerState& st, const std::string& json) {
   std::string machine = trim_copy(jget_str(json, "machine"));
   if (machine.empty()) return;
@@ -3156,6 +3183,7 @@ static void ws_process_heartbeat(ServerState& st, const std::string& json) {
     runtime_log(st.dataDir, "WS: heartbeat rejected (invalid machine name length or chars)");
     return;
   }
+  ensure_agent_registered(st, machine, json);
   bool licenseServerUnreachable = jget_bool(json, "license_server_unreachable", false);
   bool shouldQueueClear = false;
   {
@@ -3638,6 +3666,7 @@ static HttpResponse handle_request(ServerState& st, const HttpRequest& req) {
     if (!check_api_key(st, req)) return json_error(403, "Forbidden", "Access denied.");
     std::string machine = trim_copy(jget_str(req.body, "machine"));
     if (!valid_name_field(machine, 128)) return json_error(400, "Bad Request", "machine is required.");
+    ensure_agent_registered(st, machine, req.body);
     bool licenseServerUnreachable = jget_bool(req.body, "license_server_unreachable", false);
     bool shouldQueueClear = false;
     {
