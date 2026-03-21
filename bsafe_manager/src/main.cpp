@@ -3354,21 +3354,22 @@ static bool handle_websocket(ServerState& st, Connection& conn, const HttpReques
           ws_send_frame(conn, WS_PONG, f.payload);
         } else if (f.opcode == WS_TEXT && !f.payload.empty()) {
           std::string type = jget_str(f.payload, "type");
-          if (type == "heartbeat") ws_process_heartbeat(st, f.payload);
-          else if (type == "ack") ws_process_ack(st, f.payload);
-          else if (type == "result") ws_process_result(st, f.payload);
-          else if (type == "query_result") ws_process_query_result(st, f.payload);
+          if (type == "heartbeat") { ws_process_heartbeat(st, f.payload); lastPong = std::chrono::steady_clock::now(); }
+          else if (type == "ack") { ws_process_ack(st, f.payload); lastPong = std::chrono::steady_clock::now(); }
+          else if (type == "result") { ws_process_result(st, f.payload); lastPong = std::chrono::steady_clock::now(); }
+          else if (type == "query_result") { ws_process_query_result(st, f.payload); lastPong = std::chrono::steady_clock::now(); }
           else if (type == "pong") lastPong = std::chrono::steady_clock::now();
         }
       }
     }
 
-    // Send periodic ping every 30s
+    // Send periodic ping every 30s (both WS_PING frame and JSON ping for WinHTTP clients)
     auto now = std::chrono::steady_clock::now();
     if (std::chrono::duration_cast<std::chrono::seconds>(now - lastPing).count() >= 30) {
       lastPing = now;
       std::lock_guard<std::mutex> slock(client->sendMtx);
       if (!ws_send_frame(conn, WS_PING, "")) goto done;
+      if (!ws_send_frame(conn, WS_TEXT, "{\"type\":\"ping\"}")) goto done;
     }
 
     // Stale client: no pong for 90s
@@ -3900,7 +3901,7 @@ static HttpResponse handle_request(ServerState& st, const HttpRequest& req) {
     std::string seg = req.path.substr(12); // after "/api/agents/"
     auto slashPos = seg.find('/');
     if (slashPos == std::string::npos) return json_error(400, "Bad Request", "Missing machine name");
-    std::string machine = seg.substr(0, slashPos);
+    std::string machine = url_decode_component(seg.substr(0, slashPos));
     if (machine.empty()) return json_error(400, "Bad Request", "Empty machine name");
 
     std::string verb = jget_str(req.body, "verb");
