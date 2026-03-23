@@ -73,7 +73,8 @@
     <ui:WixUI Id="WixUI_InstallDir" InstallDirectory="INSTALLFOLDER" />
     <UI>
       <TextStyle Id="BsafeTitleFont" FaceName="Tahoma" Size="12" Bold="yes" Red="135" Green="206" Blue="250" />
-      <ProgressText Action="CA_KillUI" Message="Closing BSAFE Configurator" />
+      <ProgressText Action="CA_KillUI" Message="Closing BSAFE Agent" />
+      <ProgressText Action="CA_LaunchAgentUi" Message="Starting BSAFE Agent" />
       <ProgressText Action="CA_KillCLI" Message="Closing BSAFE processes" />
       <ProgressText Action="StartServices" Message="Starting services" />
       <ProgressText Action="StopServices" Message="Stopping services" />
@@ -181,7 +182,7 @@
         <Component Id="cmpStartMenuShortcut" Guid="6D657BC9-D696-4292-BAB4-4C7659164B8D" Bitness="always64">
           <Shortcut
               Id="scBsafeLocal"
-              Name="BSAFE Configurator"
+              Name="BSAFE Agent"
               Target="[INSTALLFOLDER]bsafe_ui.exe"
               WorkingDirectory="INSTALLFOLDER" />
           <RemoveFolder Id="ProgramMenuDir" On="uninstall" />
@@ -206,7 +207,7 @@
     <!-- Graceful close (WiX Util) as a secondary safety net. Runs later in the sequence (~3999) but harmless if processes are already dead. -->
     <util:CloseApplication Id="CloseConfigurator"
         Target="bsafe_ui.exe"
-        Description="BSAFE Configurator must be closed."
+        Description="BSAFE Agent must be closed."
         TerminateProcess="1"
         RebootPrompt="no"
         Condition="BSAFE_CURRENT_INSTALL_EXISTS" />
@@ -218,10 +219,14 @@
         Condition="BSAFE_CURRENT_INSTALL_EXISTS" />
     <!-- Credential cleanup during standard REMOVE=ALL flow (runs bsafe.exe uninstall-cleanup before files are removed). -->
     <CustomAction Id="CA_UninstallCleanup" FileRef="filBsafeCli" ExeCommand="uninstall-cleanup" Execute="deferred" Return="ignore" Impersonate="no" />
+    <!-- Launch GUI after successful install/upgrade: interactive only (UILevel 2 = none/silent), honor NOSTART=1.
+         Must be immediate (not commit/deferred): scheduling commit actions after InstallFinalize causes MSI error 2762. -->
+    <CustomAction Id="CA_LaunchAgentUi" FileRef="filBsafeLocalLauncher" ExeCommand="" Impersonate="yes" Return="asyncNoWait" />
     <InstallExecuteSequence>
       <Custom Action="CA_KillUI" Before="InstallValidate" Condition="Installed OR BSAFE_CURRENT_INSTALL_EXISTS" />
       <Custom Action="CA_KillCLI" After="CA_KillUI" Condition="Installed OR BSAFE_CURRENT_INSTALL_EXISTS" />
       <Custom Action="CA_UninstallCleanup" Before="RemoveFiles" Condition="REMOVE=&quot;ALL&quot;" />
+      <Custom Action="CA_LaunchAgentUi" After="InstallFinalize" Condition="REMOVE&lt;&gt;&quot;ALL&quot; AND NOSTART&lt;&gt;&quot;1&quot; AND UILevel&lt;&gt;2" />
     </InstallExecuteSequence>
   </Package>
 

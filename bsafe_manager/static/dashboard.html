@@ -268,7 +268,12 @@
         <h3>Quick Actions</h3>
         <div style="display:flex;gap:.75rem;align-items:flex-end;flex-wrap:wrap">
           <div class="form-row"><label>Plan name</label><input id="backupPlanName" type="text" value="default" placeholder="default"></div>
-          <div class="form-row"><label>Volume (optional)</label><input id="backupVolume" type="text" placeholder="e.g. C:"></div>
+          <div class="form-row"><label>Volume (optional)</label>
+            <div style="display:flex;gap:.35rem;align-items:center;flex-wrap:wrap">
+              <select id="backupVolumeSelect" class="backup-vol-select" title="Drives and disks from the agent (same source as Create Plan)"></select>
+              <button type="button" class="btn btn-ghost btn-sm" onclick="loadQuickBackupVolumes(true)" title="Reload list from agent">Refresh</button>
+            </div>
+          </div>
           <div class="form-row"><label>&nbsp;</label><button class="btn btn-primary btn-sm" onclick="runRemoteBackup()">Run Backup</button></div>
           <div class="form-row"><label>&nbsp;</label><button class="btn btn-ghost btn-sm" onclick="pauseRemoteBackup()">Pause</button></div>
           <div class="form-row"><label>&nbsp;</label><button class="btn btn-ghost btn-sm" onclick="resumeRemoteBackup()">Resume</button></div>

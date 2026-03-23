@@ -5,7 +5,7 @@
         xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
         xmlns:local="clr-namespace:bsafe_ui"
         mc:Ignorable="d"
-        Title="BSAFE Configurator" Height="620" Width="1040"
+        Title="BSAFE Agent" Height="620" Width="1040"
         ResizeMode="NoResize">
     <Grid>
 

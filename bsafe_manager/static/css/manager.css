@@ -187,7 +187,22 @@ input[type="checkbox"] { display:inline-block; width:auto; margin-right:.35rem; 
 .setup-box { background:var(--surface); border:1px solid var(--border); border-radius:.75rem; padding:1.15rem; margin-bottom:1.25rem; }
 .setup-box h3 { font-size:1rem; margin-bottom:.5rem; color:var(--text-bright); }
 .setup-row { display:flex; gap:.5rem; align-items:center; flex-wrap:wrap; margin:.3rem 0; }
-.setup-row input { flex:1; min-width:200px; max-width:900px; }
+.setup-row-key { align-items:center; }
+.setup-copy-btn { flex-shrink:0; white-space:nowrap; }
+.setup-row .input-api-key {
+  flex:1; min-width:200px; max-width:900px; width:auto;
+  padding:.55rem .75rem; background:var(--bg); border:1px solid var(--border-hover);
+  border-radius:6px; color:var(--text-bright); font-size:.85rem;
+  font-family:ui-monospace, 'Cascadia Code', 'Consolas', monospace; letter-spacing:.02em;
+}
+.setup-row .input-api-key:focus { border-color:var(--accent); outline:none; }
+.setup-row .input-api-key:-webkit-autofill,
+.setup-row .input-api-key:-webkit-autofill:hover,
+.setup-row .input-api-key:-webkit-autofill:focus {
+  -webkit-text-fill-color:var(--text-bright);
+  box-shadow:0 0 0 30px var(--bg) inset;
+  transition:background-color 5000s ease-in-out 0s;
+}
 .setup-row label { min-width:80px; color:var(--muted); font-size:.8rem; flex-shrink:0; }
 
 /* ---- Actions row ---- */

@@ -356,7 +356,12 @@ static const std::string kEmbeddedDashboardHtml =
         <h3>Quick Actions</h3>
         <div style="display:flex;gap:.75rem;align-items:flex-end;flex-wrap:wrap">
           <div class="form-row"><label>Plan name</label><input id="backupPlanName" type="text" value="default" placeholder="default"></div>
-          <div class="form-row"><label>Volume (optional)</label><input id="backupVolume" type="text" placeholder="e.g. C:"></div>
+          <div class="form-row"><label>Volume (optional)</label>
+            <div style="display:flex;gap:.35rem;align-items:center;flex-wrap:wrap">
+              <select id="backupVolumeSelect" class="backup-vol-select" title="Drives and disks from the agent (same source as Create Plan)"></select>
+              <button type="button" class="btn btn-ghost btn-sm" onclick="loadQuickBackupVolumes(true)" title="Reload list from agent">Refresh</button>
+            </div>
+          </div>
           <div class="form-row"><label>&nbsp;</label><button class="btn btn-primary btn-sm" onclick="runRemoteBackup()">Run Backup</button></div>
           <div class="form-row"><label>&nbsp;</label><button class="btn btn-ghost btn-sm" onclick="pauseRemoteBackup()">Pause</button></div>
           <div class="form-row"><label>&nbsp;</label><button class="btn btn-ghost btn-sm" onclick="resumeRemoteBackup()">Resume</button></div>
@@ -520,12 +525,12 @@ static const std::string kEmbeddedDashboardHtml =
       <div id="manifestBrowseMsg" class="detail" style="margin-top:.4rem"></div>
     </div>
 
-    <div class="panel-card recover-browser-card">
+)_BE1_" +
+  R"_BE2_(    <div class="panel-card recover-browser-card">
       <h3>Repository folder browser</h3>
       <p class="detail">Browse files and folders on the backup repository disk (raw layout), similar to browsing the repo directory in Explorer.</p>
       <div class="recover-browser-toolbar">
-)_BE1_" +
-  R"_BE2_(        <button type="button" class="btn btn-ghost btn-sm" id="repoBrowseUpBtn" onclick="repoBrowseUp()" disabled>Up</button>
+        <button type="button" class="btn btn-ghost btn-sm" id="repoBrowseUpBtn" onclick="repoBrowseUp()" disabled>Up</button>
         <input type="text" id="repoBrowsePath" class="recover-path-input" placeholder="Sub-path under repo (empty = root)">
         <button type="button" class="btn btn-ghost btn-sm" onclick="browseRepo()">Open / Refresh</button>
       </div>
@@ -869,7 +874,22 @@ input[type="checkbox"] { display:inline-block; width:auto; margin-right:.35rem; 
 .setup-box { background:var(--surface); border:1px solid var(--border); border-radius:.75rem; padding:1.15rem; margin-bottom:1.25rem; }
 .setup-box h3 { font-size:1rem; margin-bottom:.5rem; color:var(--text-bright); }
 .setup-row { display:flex; gap:.5rem; align-items:center; flex-wrap:wrap; margin:.3rem 0; }
-.setup-row input { flex:1; min-width:200px; max-width:900px; }
+.setup-row-key { align-items:center; }
+.setup-copy-btn { flex-shrink:0; white-space:nowrap; }
+.setup-row .input-api-key {
+  flex:1; min-width:200px; max-width:900px; width:auto;
+  padding:.55rem .75rem; background:var(--bg); border:1px solid var(--border-hover);
+  border-radius:6px; color:var(--text-bright); font-size:.85rem;
+  font-family:ui-monospace, 'Cascadia Code', 'Consolas', monospace; letter-spacing:.02em;
+}
+.setup-row .input-api-key:focus { border-color:var(--accent); outline:none; }
+.setup-row .input-api-key:-webkit-autofill,
+.setup-row .input-api-key:-webkit-autofill:hover,
+.setup-row .input-api-key:-webkit-autofill:focus {
+  -webkit-text-fill-color:var(--text-bright);
+  box-shadow:0 0 0 30px var(--bg) inset;
+  transition:background-color 5000s ease-in-out 0s;
+}
 .setup-row label { min-width:80px; color:var(--muted); font-size:.8rem; flex-shrink:0; }
 
 /* ---- Actions row ---- */
@@ -879,7 +899,8 @@ input[type="checkbox"] { display:inline-block; width:auto; margin-right:.35rem; 
 .modal-overlay { position:fixed; inset:0; background:rgba(11,15,25,.8); display:none; align-items:center; justify-content:center; z-index:200; }
 .modal-overlay.show { display:flex; }
 .modal-card { width:min(520px,94vw); background:var(--surface); border:1px solid var(--border); border-radius:.75rem; padding:1.25rem; }
-.modal-title { font-size:1rem; font-weight:600; margin-bottom:.65rem; color:var(--text-bright); }
+)_BE0_") +
+  R"_BE1_(.modal-title { font-size:1rem; font-weight:600; margin-bottom:.65rem; color:var(--text-bright); }
 .modal-actions { display:flex; gap:.5rem; justify-content:flex-end; margin-top:.75rem; }
 
 /* ---- Bulk select ---- */
@@ -890,8 +911,7 @@ input[type="checkbox"] { display:inline-block; width:auto; margin-right:.35rem; 
 
 /* ---- Login ---- */
 .login-page { min-height:100vh; display:flex; align-items:center; justify-content:center; background:var(--bg); }
-)_BE0_") +
-  R"_BE1_(.login-box { background:var(--surface); border:1px solid var(--border); border-radius:12px; padding:2.5rem; width:100%; max-width:380px; }
+.login-box { background:var(--surface); border:1px solid var(--border); border-radius:12px; padding:2.5rem; width:100%; max-width:380px; }
 .login-box h1 { font-size:1.5rem; margin-bottom:.25rem; color:var(--text-bright); }
 .login-box .sub { color:var(--muted); font-size:.85rem; margin-bottom:1.5rem; }
 .login-box .error { color:var(--red-text); font-size:.82rem; margin-bottom:.75rem; display:none; }
@@ -1120,6 +1140,8 @@ function dashWsConnect() {
     if (dashWsReconnectTimer) { clearTimeout(dashWsReconnectTimer); dashWsReconnectTimer = null; }
     // Subscribe to all agent events for the dashboard overview
     dashWs.send(JSON.stringify({ type: 'subscribe', machine: '*' }));
+    refresh();
+    touchLiveIndicator();
   };
 
   dashWs.onmessage = function (ev) {
@@ -1152,6 +1174,33 @@ function dashWsConnect() {
   };
 }
 
+function activityMergeKey(a) {
+  if (!a) return '';
+  return String(a.machine || '') + '|' + normalizePlanName(a.plan_name) + '|' + String(a.operation || '') + '|' + String(a.volume || '');
+}
+
+function upsertActivityLocal(act) {
+  if (!act || !act.machine) return;
+  var k = activityMergeKey(act);
+  var idx = -1;
+  for (var i = 0; i < activities.length; i++) {
+    if (activityMergeKey(activities[i]) === k) { idx = i; break; }
+  }
+  if (idx >= 0) activities[idx] = act;
+  else activities.push(act);
+}
+
+function upsertReportLocal(rep) {
+  if (!rep || !rep.machine) return;
+  reports.unshift(rep);
+  if (reports.length > 600) reports.length = 600;
+}
+
+function touchLiveIndicator() {
+  var info = document.getElementById('refreshInfo');
+  if (info && dashWsReady) info.textContent = 'Live · last event ' + new Date().toLocaleTimeString();
+}
+
 function dashWsDispatch(msg) {
   var type = msg.type || '';
 
@@ -1166,8 +1215,31 @@ function dashWsDispatch(msg) {
     return;
   }
 
+  if (type === 'activity_update' && msg.activity) {
+    upsertActivityLocal(msg.activity);
+    touchLiveIndicator();
+    renderSummary();
+    renderActivity();
+    renderAgents();
+    renderMachines();
+    renderTable();
+    if (selMachine) renderMachinePanel();
+    return;
+  }
+  if (type === 'report_update' && msg.report) {
+    upsertReportLocal(msg.report);
+    touchLiveIndicator();
+    renderSummary();
+    renderAgents();
+    renderMachines();
+    renderTable();
+    if (selMachine) renderMachinePanel();
+    return;
+  }
+
   if (type === 'agent_heartbeat') {
     dashWsOnHeartbeat(msg);
+    touchLiveIndicator();
     return;
   }
   if (type === 'agent_ack') {
@@ -1196,9 +1268,10 @@ function dashWsOnHeartbeat(msg) {
   var machine = msg.machine || '';
   if (!machine) return;
   var payload = msg.payload || {};
+  var mLower = String(machine).toLowerCase();
   // Update agent heartbeat data in local state
   for (var i = 0; i < agents.length; i++) {
-    if (agents[i].machine === machine) {
+    if (String(agents[i].machine || '').toLowerCase() === mLower) {
       if (payload.version) agents[i].version = payload.version;
       if (payload.os) agents[i].os = payload.os;
       agents[i].last_seen = new Date().toISOString();
@@ -1219,7 +1292,6 @@ function dashWsOnAck(msg) {
 
 function dashWsOnResult(msg) {
   if (selMachine === msg.machine) loadMachineCommands();
-  debouncedRefresh();
 }
 
 // ---------------------------------------------------------------------------
@@ -1339,7 +1411,8 @@ function dot(r) {
 
 function actForM(m, p) {
   p = p || '';
-  var pn = normalizePlanName(p);
+)_BE0_") +
+  R"_BE1_(  var pn = normalizePlanName(p);
   return activities.filter(function (a) { return a.machine === m && (!p || normalizePlanName(a.plan_name) === pn); });
 }
 function runForM(m, p) {
@@ -1374,8 +1447,7 @@ function statusLine(m, p) {
   if (acts.length) {
     var a = acts[0];
     var col = a.status === 'success' ? 'var(--green)' : a.status === 'failure' ? 'var(--red)' : 'var(--muted)';
-)_BE0_") +
-  R"_BE1_(    return '<div class="status-line" style="color:' + col + '">' + a.operation + ' ' + a.status + ' - ' + fmtTs(a.timestamp) + '</div>';
+    return '<div class="status-line" style="color:' + col + '">' + a.operation + ' ' + a.status + ' - ' + fmtTs(a.timestamp) + '</div>';
   }
   return '<div class="status-line" style="color:var(--muted)">Idle</div>';
 }
@@ -1400,11 +1472,17 @@ function agentOnlineBadge(a) {
   if (st === 'never') return '<span class="badge badge-neutral" style="font-size:.65rem">never seen</span>';
   return '<span class="badge badge-neutral" style="font-size:.65rem">offline - ' + fmtTs(a.last_seen) + '</span>';
 }
+function licensedTruthy(v) {
+  return v === true || v === 1 || v === '1' || v === 'true' || v === 'yes';
+}
+function licensedFalsy(v) {
+  return v === false || v === 0 || v === '0' || v === 'false' || v === 'no';
+}
 function agentLicenseState(a) {
   var raw = String(a.license_state || '').toLowerCase();
   if (raw === 'active' || raw === 'inactive' || raw === 'expired' || raw === 'revoked') return raw;
-  if (a.licensed === true) return 'active';
-  if (a.licensed === false) return 'inactive';
+  if (licensedTruthy(a.licensed)) return 'active';
+  if (licensedFalsy(a.licensed)) return 'inactive';
   return 'unknown';
 }
 function agentLicenseBadge(a) {
@@ -1579,7 +1657,8 @@ function buildMachineLogItems() {
   var items = [];
   for (var i = 0; i < activities.length; i++) {
     var a = activities[i];
-    if (a.machine !== m) continue;
+)_BE1_" +
+  R"_BE2_(    if (a.machine !== m) continue;
     if (pRaw && normalizePlanName(a.plan_name) !== p) continue;
     var msg = (a.operation || 'operation') + ' ' + (a.status || '');
     if (a.phase) msg += ' phase=' + a.phase;
@@ -1613,8 +1692,7 @@ function renderMachineLogs() {
   if (!el) return;
   var logs = buildMachineLogItems();
   if (!logs.length) { el.innerHTML = '<div class="empty">No machine log events yet.</div>'; return; }
-)_BE1_" +
-  R"_BE2_(  var h = '<table><thead><tr><th>Time</th><th>Source</th><th>Level</th><th>Message</th></tr></thead><tbody>';
+  var h = '<table><thead><tr><th>Time</th><th>Source</th><th>Level</th><th>Message</th></tr></thead><tbody>';
   for (var i = 0; i < Math.min(logs.length, 150); i++) {
     var x = logs[i];
     h += '<tr><td>' + escHtml(fmtTs(x.ts)) + '</td><td>' + escHtml(x.source) + '</td><td>' + badge(x.level) + '</td><td style="font-size:.8rem">' + escHtml(x.msg) + '</td></tr>';
@@ -1626,6 +1704,31 @@ function renderMachineLogs() {
 // ---------------------------------------------------------------------------
 // Render: manager setup box (API key)
 // ---------------------------------------------------------------------------
+async function copySetupApiKey() {
+  var t = (managerCfg && managerCfg.apiKey) ? managerCfg.apiKey : '';
+  if (!t) { showToast('Nothing to copy', 'warning'); return; }
+  try {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      await navigator.clipboard.writeText(t);
+      showToast('API key copied to clipboard', 'success');
+      return;
+    }
+  } catch (_) { /* fall through */ }
+  try {
+    var input = document.getElementById('setupApiKeyField');
+    if (input) {
+      input.focus();
+      input.select();
+      input.setSelectionRange(0, input.value.length);
+      if (document.execCommand('copy')) {
+        showToast('API key copied to clipboard', 'success');
+        return;
+      }
+    }
+  } catch (_) { /* ignore */ }
+  showToast('Could not copy (clipboard blocked)', 'error');
+}
+
 function renderManagerSetup() {
   var el = document.getElementById('managerSetupBox');
   if (!el) return;
@@ -1634,7 +1737,11 @@ function renderManagerSetup() {
   el.innerHTML =
     '<h3>Agent Setup</h3>'
     + '<div class="detail">Use this API key when enrolling agents.</div>'
-    + '<div class="setup-row"><label style="min-width:80px;color:var(--muted);font-size:.8rem">API Key</label><input readonly value="' + escHtml(managerCfg.apiKey) + '"></div>';
+    + '<div class="setup-row setup-row-key">'
+    + '<label for="setupApiKeyField">API Key</label>'
+    + '<input id="setupApiKeyField" class="input-api-key" type="text" readonly value="' + escHtml(managerCfg.apiKey) + '">'
+    + '<button type="button" class="btn btn-ghost btn-sm setup-copy-btn" onclick="copySetupApiKey()" title="Copy API key">Copy</button>'
+    + '</div>';
 }
 
 // ---------------------------------------------------------------------------
@@ -1658,6 +1765,7 @@ function showMachineTab(name, btn) {
     bkShowView('home');
     loadRemoteDestinations();
     loadRemotePlans();
+    loadQuickBackupVolumes(false);
   }
   if (name === 'recover') {
     updateRecoverRepoLine();
@@ -1776,7 +1884,7 @@ function bkShowView(view) {
     if (crumb) crumb.innerHTML = '<a href="#" onclick="bkShowView(\'home\');return false">Backup</a> / ' + (editingPlanName ? 'Edit Plan' : 'Create Plan');
     var titleEl = document.getElementById('planFormTitle');
     if (titleEl) titleEl.textContent = editingPlanName ? 'Edit Plan: ' + editingPlanName : 'Create Plan';
-    populatePlanDestDropdown();
+    populatePlanDestDropdown().then(function () { loadDiskVolumes(); });
     document.getElementById('planEncrypt').onchange = function () {
       document.getElementById('planEncryptPwRow').style.display = this.checked ? '' : 'none';
     };
@@ -1874,7 +1982,8 @@ async function saveDestination() {
   var r = await agentIpc('add_destination', { name: name, repo: repo });
   if (!r.ok) { if (msgEl) msgEl.innerHTML = '<div class="msg-err">' + escHtml(r.error || r.message || 'Failed') + '</div>'; return; }
   if (user.trim()) {
-    var cr = await agentIpc('set_destination_credentials', { name: name, user: user.trim(), password: pass });
+)_BE2_" +
+  R"_BE3_(    var cr = await agentIpc('set_destination_credentials', { name: name, user: user.trim(), password: pass });
     if (!cr.ok && msgEl) { msgEl.innerHTML = '<div class="msg-err">Destination saved but credentials failed: ' + escHtml(cr.error || cr.message || '') + '</div>'; loadRemoteDestinations(); return; }
   }
   if (msgEl) msgEl.innerHTML = '<div class="msg-ok">Destination saved.</div>';
@@ -1922,8 +2031,7 @@ async function loadRemotePlans() {
       h += '<td>';
       h += '<button class="btn btn-primary btn-sm" onclick="runPlanByName(\'' + pnSafe + '\')">Run</button> ';
       h += '<button class="btn btn-ghost btn-sm" onclick="editPlanByName(\'' + pnSafe + '\')">Edit</button> ';
-)_BE2_" +
-  R"_BE3_(      h += '<button class="btn btn-danger btn-sm" onclick="deletePlanByName(\'' + pnSafe + '\')">Delete</button>';
+      h += '<button class="btn btn-danger btn-sm" onclick="deletePlanByName(\'' + pnSafe + '\')">Delete</button>';
       h += '</td></tr>';
     }
     h += '</tbody></table>';
@@ -1982,27 +2090,54 @@ async function populatePlanDestDropdown() {
   }
 }
 
-// Volume management for plan form
-async function loadDiskVolumes() {
-  var sel = document.getElementById('planVolumeSelect');
+// Volume management for plan form and Quick Actions (agent: list_disk_volumes → JSON drives + physical disks)
+async function populateVolumeSelectFromAgent(target, options) {
+  options = options || {};
+  var sel = typeof target === 'string' ? document.getElementById(target) : target;
   if (!sel) return;
+  var includeBlank = !!options.includeBlank;
+  var blankLabel = options.blankLabel || '(optional)';
+  var showToastOnError = options.showToastOnError !== false;
+  var showToastIfEmpty = options.showToastIfEmpty === true;
+
   sel.innerHTML = '<option value="">Loading...</option>';
-  var r = await agentIpc('list_disk_volumes');
+  var r = await agentIpc('list_disk_volumes', {});
   sel.innerHTML = '';
-  if (!r.ok) { sel.innerHTML = '<option value="">Failed to load</option>'; return; }
-  var data = r.data || r.output || '';
-  var items = [];
-  if (data) {
+  if (includeBlank) {
+    var blankOpt = document.createElement('option');
+    blankOpt.value = '';
+    blankOpt.textContent = blankLabel;
+    sel.appendChild(blankOpt);
+  }
+  if (!ipcOk(r)) {
+    var err = r.message || r.error || 'Failed to load';
+    var errOpt = document.createElement('option');
+    errOpt.value = '';
+    errOpt.textContent = err;
+    sel.appendChild(errOpt);
+    if (showToastOnError) showToast(err, 'error');
+    return;
+  }
+  var items = ipcDataArray(r);
+  if (!items.length && r.output) {
     try {
-      var parsed = typeof data === 'string' ? JSON.parse(data) : data;
+      var parsed = JSON.parse(r.output);
       if (Array.isArray(parsed)) items = parsed;
     } catch (_) {
-      var lines = data.split('\n');
+      var lines = String(r.output).split('\n');
       for (var i = 0; i < lines.length; i++) {
         var l = lines[i].trim();
         if (l) items.push({ label: l, value: l });
       }
     }
+  }
+  if (!items.length) {
+    var emptyOpt = document.createElement('option');
+    emptyOpt.value = '';
+    emptyOpt.textContent = 'No volumes reported';
+    sel.appendChild(emptyOpt);
+    if (showToastIfEmpty) showToast('No volumes reported from agent.', 'info');
+    return;
   }
   for (var i = 0; i < items.length; i++) {
     var opt = document.createElement('option');
@@ -2010,6 +2145,20 @@ async function loadDiskVolumes() {
     opt.textContent = items[i].label || items[i].name || opt.value;
     sel.appendChild(opt);
   }
+}
+
+async function loadDiskVolumes() {
+  await populateVolumeSelectFromAgent('planVolumeSelect', { includeBlank: false, showToastOnError: true, showToastIfEmpty: true });
+}
+
+/** Quick Actions volume dropdown; userRefresh = true when clicking Refresh (toasts on empty). */
+async function loadQuickBackupVolumes(userRefresh) {
+  await populateVolumeSelectFromAgent('backupVolumeSelect', {
+    includeBlank: true,
+    blankLabel: 'Use plan default (no override)',
+    showToastOnError: true,
+    showToastIfEmpty: !!userRefresh
+  });
 }
 
 function planAddVolume() {
@@ -2085,7 +2234,7 @@ async function runPlanFromForm() {
   if (encPw) fields.password = encPw;
   var r = await agentIpc('plan_run', fields);
   if (!r.ok) { if (msgEl) msgEl.innerHTML = '<div class="msg-err">' + escHtml(r.error || r.message || 'Failed') + '</div>'; return; }
-  if (msgEl) msgEl.innerHTML = '<div class="msg-ok">Plan started.</div>';
+  if (msgEl) msgEl.innerHTML = '<div class="msg-ok">Backup started on the agent (saved plan found).</div>';
 }
 
 async function loadRemoteScheduler() {
@@ -2104,7 +2253,8 @@ async function loadRemoteScheduler() {
 
 async function runRemoteBackup() {
   var plan = (document.getElementById('backupPlanName').value || 'default').trim();
-  var vol = (document.getElementById('backupVolume').value || '').trim();
+  var volSel = document.getElementById('backupVolumeSelect');
+  var vol = (volSel && volSel.value) ? String(volSel.value).trim() : '';
   var args = '';
   if (vol) args = '--volume "' + vol.replace(/"/g, '\\"') + '"';
   await queueRemoteCommand('plan-run', '--name "' + plan.replace(/"/g, '\\"') + '" ' + args, 'backupMsg');
@@ -2135,7 +2285,8 @@ async function cancelRemoteBackup() {
 // ---------------------------------------------------------------------------
 // Remote operations: Recover tab (Configurator-style: snapshots + catalog browser)
 // ---------------------------------------------------------------------------
-function updateRecoverRepoLine() {
+)_BE3_" +
+  R"_BE4_(function updateRecoverRepoLine() {
   var el = document.getElementById('recoverRepoLine');
   if (!el) return;
   var ag = agents.find(function (a) { return a.machine === selMachine; });
@@ -2242,8 +2393,7 @@ function ensureManifestBrowseDelegate() {
 }
 
 async function refreshManifestBrowse() {
-)_BE3_" +
-  R"_BE4_(  var el = document.getElementById('manifestBrowseContent');
+  var el = document.getElementById('manifestBrowseContent');
   var msgEl = document.getElementById('manifestBrowseMsg');
   if (msgEl) msgEl.innerHTML = '';
   if (!recoverSelectedManifest || recoverSelectedSnapshotKind !== 'volume') {
@@ -2439,7 +2589,8 @@ async function loadRemoteSnapshots() {
 }
 
 async function runRemoteRestore() {
-  var manifest = (document.getElementById('restoreManifest').value || '').trim();
+)_BE4_" +
+  R"_BE5_(  var manifest = (document.getElementById('restoreManifest').value || '').trim();
   var to = (document.getElementById('restoreTo').value || '').trim();
   var msgEl = document.getElementById('restoreMsg');
   var ag = agents.find(function (a) { return a.machine === selMachine; });
@@ -2514,8 +2665,7 @@ async function loadRemoteCatchup() {
   var f = r.fields || {};
   var el = document.getElementById('catchupMinutes');
   if (el) el.value = f.minutes || '';
-)_BE4_" +
-  R"_BE5_(  if (msgEl) msgEl.innerHTML = '<div class="msg-ok">Loaded. Range: ' + (f.min || '?') + ' - ' + (f.max || '?') + ' min (default: ' + (f.default || '?') + ')</div>';
+  if (msgEl) msgEl.innerHTML = '<div class="msg-ok">Loaded. Range: ' + (f.min || '?') + ' - ' + (f.max || '?') + ' min (default: ' + (f.default || '?') + ')</div>';
 }
 
 async function saveRemoteCatchup() {
@@ -2670,7 +2820,8 @@ function renderMachinePanel() {
 async function loadMachineEmergencyTokens() {
   var el = document.getElementById('machEmergencyTokenContent');
   if (!el || !selMachine) return;
-  var res = await api('GET', API + '/machines/' + encodeURIComponent(selMachine) + '/emergency-tokens');
+)_BE5_" +
+  R"_BE6_(  var res = await api('GET', API + '/machines/' + encodeURIComponent(selMachine) + '/emergency-tokens');
   if (!res.ok) {
     el.innerHTML = '<span style="color:var(--muted)">Unable to load emergency tokens.</span>';
     return;
@@ -2751,8 +2902,7 @@ function showTab(name, navEl) {
   var target = document.getElementById('panel' + name.charAt(0).toUpperCase() + name.slice(1));
   if (target) target.classList.add('active');
 
-)_BE5_" +
-  R"_BE6_(  var links = document.querySelectorAll('.sidebar-nav a');
+  var links = document.querySelectorAll('.sidebar-nav a');
   for (var i = 0; i < links.length; i++) links[i].classList.remove('active');
   if (navEl) {
     navEl.classList.add('active');
@@ -2964,7 +3114,8 @@ function queueReportEmailClear() {
       document.getElementById('reportSmtpPort').value = '587';
       document.getElementById('reportSmtpUseTls').checked = true;
       document.getElementById('reportSmtpUser').value = '';
-      document.getElementById('reportSmtpPass').value = '';
+)_BE6_" +
+  R"_BE7_(      document.getElementById('reportSmtpPass').value = '';
     }
   });
 }
@@ -3055,8 +3206,7 @@ async function loadScheduledJobs() {
   if (!res.ok) return;
   scheduledCommands = res.data || [];
   renderScheduledJobs();
-)_BE6_" +
-  R"_BE7_(}
+}
 
 function renderScheduledJobs() {
   var machineFilter = (document.getElementById('schedFilterMachine').value || '').trim().toLowerCase();
@@ -3239,7 +3389,8 @@ function updateCmdArgsHint() {
 
 // ---------------------------------------------------------------------------
 // User management
-// ---------------------------------------------------------------------------
+)_BE7_" +
+  R"_BE8_(// ---------------------------------------------------------------------------
 async function loadUsers() {
   var res = await api('GET', '/auth/users');
   if (!res.ok) return;
@@ -3318,8 +3469,7 @@ async function changeMyPw() {
 // ---------------------------------------------------------------------------
 async function loadGroups() {
   var res = await api('GET', API + '/groups');
-)_BE7_" +
-  R"_BE8_(  if (!res.ok) return;
+  if (!res.ok) return;
   groups = res.data || [];
   var h = '';
   if (!groups.length) {
@@ -3541,7 +3691,8 @@ async function loadManagerConfig() {
 
 // ---------------------------------------------------------------------------
 // Session, refresh, init
-// ---------------------------------------------------------------------------
+)_BE8_" +
+  R"_BE9_(// ---------------------------------------------------------------------------
 async function checkSession() {
   try {
     var r = await fetch('/auth/me');
@@ -3596,7 +3747,13 @@ async function refresh() {
     if (selMachine) { renderMachinePanel(); loadMachineCommands(); }
     var cmdPanel = document.getElementById('panelCommands');
     if (cmdPanel && cmdPanel.classList.contains('active')) loadScheduledJobs();
-    if (info) info.textContent = 'Updated ' + new Date().toLocaleTimeString() + ' (auto 10s)';
+    if (info) {
+      if (dashWsReady) {
+        info.textContent = 'Synced ' + new Date().toLocaleTimeString() + ' · live WebSocket (activity & reports push)';
+      } else {
+        info.textContent = 'Updated ' + new Date().toLocaleTimeString() + ' (polling — WebSocket offline)';
+      }
+    }
   } catch (e) {
     var info = document.getElementById('refreshInfo');
     if (info) info.textContent = 'Error: ' + (e.message || e);
@@ -3643,8 +3800,7 @@ function setupGlobalSearch() {
     var agentEl = document.getElementById('agentSearch');
     var machineEl = document.getElementById('machineSearch');
     if (agentEl) agentEl.value = v;
-)_BE8_" +
-  R"_BE9_(    if (machineEl) machineEl.value = v;
+    if (machineEl) machineEl.value = v;
     renderAgents();
     renderMachines();
   });
@@ -3664,7 +3820,16 @@ function setupGlobalSearch() {
   initPwToggles();
   await checkSession();
   refresh();
-  setInterval(refresh, 10000);
+  // HTTP fallback only when dashboard WebSocket is down; live updates use WS push from the Manager process.
+  setInterval(function () {
+    if (dashWsReady) return;
+    refresh();
+  }, 10000);
+  // Occasional full reconcile while connected (missed frames, new browser tab, etc.)
+  setInterval(function () {
+    if (!dashWsReady) return;
+    refresh();
+  }, 120000);
 
   dashWsConnect();
 })();

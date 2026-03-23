@@ -412,6 +412,20 @@ public partial class MainWindow
         return path;
     }
 
+    private void ApplyScheduleEveryDaySelectAllWeekdays()
+    {
+        _suppressEveryDaySync = true;
+        try
+        {
+            foreach (var d in new[] { _scheduleDayMon, _scheduleDayTue, _scheduleDayWed, _scheduleDayThu, _scheduleDayFri, _scheduleDaySat, _scheduleDaySun })
+                d.IsChecked = true;
+        }
+        finally
+        {
+            _suppressEveryDaySync = false;
+        }
+    }
+
     private StackPanel BuildScheduleForm()
     {
         var daysRow1 = new StackPanel { Orientation = Orientation.Horizontal };
@@ -422,32 +436,49 @@ public partial class MainWindow
             daysRow2.Children.Add(StyledInput(chk));
         daysRow2.Children.Add(StyledInput(_scheduleDayEvery));
 
-        // "Every day" toggles all seven day boxes
+        // "Every day" selects all seven weekdays. Checked and Click both run so we still sync if one path is skipped (custom template).
         _scheduleDayEvery.Checked += (_, _) =>
         {
-            _suppressEveryDaySync = true;
-            foreach (var d in new[] { _scheduleDayMon, _scheduleDayTue, _scheduleDayWed, _scheduleDayThu, _scheduleDayFri, _scheduleDaySat, _scheduleDaySun })
-                d.IsChecked = true;
-            _suppressEveryDaySync = false;
+            if (_suppressEveryDaySync) return;
+            ApplyScheduleEveryDaySelectAllWeekdays();
+        };
+        _scheduleDayEvery.Click += (_, _) =>
+        {
+            if (_suppressEveryDaySync) return;
+            if (_scheduleDayEvery.IsChecked == true)
+                ApplyScheduleEveryDaySelectAllWeekdays();
         };
         _scheduleDayEvery.Unchecked += (_, _) =>
         {
+            if (_suppressEveryDaySync) return;
             _suppressEveryDaySync = true;
-            foreach (var d in new[] { _scheduleDayMon, _scheduleDayTue, _scheduleDayWed, _scheduleDayThu, _scheduleDayFri, _scheduleDaySat, _scheduleDaySun })
-                d.IsChecked = false;
-            _suppressEveryDaySync = false;
+            try
+            {
+                foreach (var d in new[] { _scheduleDayMon, _scheduleDayTue, _scheduleDayWed, _scheduleDayThu, _scheduleDayFri, _scheduleDaySat, _scheduleDaySun })
+                    d.IsChecked = false;
+            }
+            finally
+            {
+                _suppressEveryDaySync = false;
+            }
         };
 
-        // When any individual day is toggled, keep "Every day" in sync
+        // When any individual day is toggled, keep "Every day" in sync (suppress avoids Every day's Unchecked clearing all days).
         void SyncEveryDay(object? s, RoutedEventArgs e)
         {
             if (_suppressEveryDaySync) return;
             _suppressEveryDaySync = true;
-            _scheduleDayEvery.IsChecked = _scheduleDayMon.IsChecked == true && _scheduleDayTue.IsChecked == true &&
-                                          _scheduleDayWed.IsChecked == true && _scheduleDayThu.IsChecked == true &&
-                                          _scheduleDayFri.IsChecked == true && _scheduleDaySat.IsChecked == true &&
-                                          _scheduleDaySun.IsChecked == true;
-            _suppressEveryDaySync = false;
+            try
+            {
+                _scheduleDayEvery.IsChecked = _scheduleDayMon.IsChecked == true && _scheduleDayTue.IsChecked == true &&
+                                              _scheduleDayWed.IsChecked == true && _scheduleDayThu.IsChecked == true &&
+                                              _scheduleDayFri.IsChecked == true && _scheduleDaySat.IsChecked == true &&
+                                              _scheduleDaySun.IsChecked == true;
+            }
+            finally
+            {
+                _suppressEveryDaySync = false;
+            }
         }
         foreach (var d in new[] { _scheduleDayMon, _scheduleDayTue, _scheduleDayWed, _scheduleDayThu, _scheduleDayFri, _scheduleDaySat, _scheduleDaySun })
         {
@@ -691,6 +722,27 @@ public partial class MainWindow
         return progressPct <= 100 ? progressPct : 100;
     }
 
+    private static double? GetExactProgressPct(int progressPct, ulong bytesProcessed, ulong bytesTotal, int diskVolCount, int diskVolIndex)
+    {
+        if (bytesTotal > 0)
+        {
+            double volPct = Math.Clamp((double)bytesProcessed * 100.0 / bytesTotal, 0.0, 100.0);
+            if (diskVolCount > 1 && diskVolIndex > 0)
+            {
+                double pctPerVol = 100.0 / diskVolCount;
+                int completedVols = Math.Max(0, diskVolIndex - 1);
+                return Math.Min(100.0, (completedVols * pctPerVol) + (volPct * pctPerVol / 100.0));
+            }
+
+            return volPct;
+        }
+
+        if (progressPct >= 0 && progressPct <= 100)
+            return progressPct;
+
+        return null;
+    }
+
     private bool HasPlanContext()
     {
         return !string.IsNullOrWhiteSpace(_planRepoBox.Text);
@@ -738,7 +790,8 @@ public partial class MainWindow
                         _progressDataPhaseStartUtc = null;
 
                     int displayPct = GetDisplayProgressPct(phase, pct, true);
-                    var detailForDisplay = FormatProgressDetail(displayPct, bytesProcessed, bytesTotal, etaSec, elapsedSec);
+                    double? exactPct = GetExactProgressPct(pct, bytesProcessed, bytesTotal, diskVolCount, diskVolIndex);
+                    var detailForDisplay = FormatProgressDetail(displayPct, exactPct, bytesProcessed, bytesTotal, etaSec, elapsedSec);
                     var activityText = string.IsNullOrEmpty(detailForDisplay) ? phaseLabelPlan : $"{phaseLabelPlan}  {detailForDisplay}";
 
                     if (isBackupOp)
@@ -753,10 +806,14 @@ public partial class MainWindow
                     bool isPaused = string.Equals(state, "paused", StringComparison.OrdinalIgnoreCase);
                     bool inDataPhase = IsDataPhase(phase);
                     bool useIndeterminate = displayPct <= 0 && !inDataPhase;
+                    double? barFromBytes = null;
+                    if (inDataPhase && exactPct.HasValue)
+                        barFromBytes = Math.Max(displayPct, exactPct.Value);
                     UpdateGlobalActivityBar(op ?? "", activityText, displayPct, useIndeterminate,
                         showCancel: isRestoreOp,
                         showBackupControls: isBackupOp,
-                        backupPaused: isPaused);
+                        backupPaused: isPaused,
+                        progressBarExactPercent: barFromBytes);
                     return;
                 }
 
@@ -789,127 +846,132 @@ public partial class MainWindow
     private async Task ListPlansAsync()
     {
         await _planListLoadGate.WaitAsync();
-        if (_destinationsList.Count == 0)
-        {
-            await LoadDestinationsAsync();
-        }
-        if (_destinationsList.Count == 0)
-        {
-            _planListData.Clear();
-            RenderPlanList();
-            return;
-        }
-        _operationRunning = true;
-        _busyRing.IsIndeterminate = true;
-        _statusText.Text = "Running: plan_list";
-        var allPlans = new List<Dictionary<string, string>>();
         try
         {
-            var statusMap = await FetchSchedulerStatusMapAsync();
-            var destinationsSnapshot = _destinationsList.ToList();
-            foreach (var (_, path) in destinationsSnapshot)
+            if (_destinationsList.Count == 0)
+                await LoadDestinationsAsync();
+            if (_destinationsList.Count == 0)
             {
-                if (string.IsNullOrWhiteSpace(path)) continue;
-                var req = new IpcMessage { Verb = "plan_list" };
-                req.Fields["repo"] = path;
-                var resp = await LocalIpcClient.RequestAsync(req);
-                var ok = string.Equals(GetField(resp, "ok"), "1", StringComparison.Ordinal);
-                AppendOutput($"[{DateTime.Now:T}] [plan_list] {(ok ? "OK" : "ERROR")} {path}");
-                if (!ok)
+                _planListData.Clear();
+                RenderPlanList();
+                return;
+            }
+
+            _operationRunning = true;
+            _busyRing.IsIndeterminate = true;
+            _statusText.Text = "Running: plan_list";
+            var allPlans = new List<Dictionary<string, string>>();
+            try
+            {
+                var statusMap = await FetchSchedulerStatusMapAsync();
+                var destinationsSnapshot = _destinationsList.ToList();
+                foreach (var (_, path) in destinationsSnapshot)
                 {
-                    var msg = GetField(resp, "message") ?? "plan list failed";
-                    AppendOutput($"[{DateTime.Now:T}] [plan_list] {path}: {msg}");
-                }
-                if (ok)
-                {
-                    var data = GetField(resp, "data");
-                    var output = GetField(resp, "output") ?? "";
-                    var plans = !string.IsNullOrWhiteSpace(data)
-                        ? ParsePlansJson(data)
-                        : ParsePlanListOutput(output);
-                    if (plans.Count == 0 && !string.IsNullOrWhiteSpace(data))
-                        plans = ParsePlanListOutput(data);
-                    if (plans.Count == 0 && !string.IsNullOrWhiteSpace(output))
-                        plans = ParsePlanListOutput(output);
-                    if (plans.Count == 0)
+                    if (string.IsNullOrWhiteSpace(path)) continue;
+                    var req = new IpcMessage { Verb = "plan_list" };
+                    req.Fields["repo"] = path;
+                    var resp = await LocalIpcClient.RequestAsync(req);
+                    var ok = string.Equals(GetField(resp, "ok"), "1", StringComparison.Ordinal);
+                    AppendOutput($"[{DateTime.Now:T}] [plan_list] {(ok ? "OK" : "ERROR")} {path}");
+                    if (!ok)
                     {
-                        // Final fallback: ask service to run CLI telemetry output and parse that.
-                        try
+                        var msg = GetField(resp, "message") ?? "plan list failed";
+                        AppendOutput($"[{DateTime.Now:T}] [plan_list] {path}: {msg}");
+                    }
+                    if (ok)
+                    {
+                        var data = GetField(resp, "data");
+                        var output = GetField(resp, "output") ?? "";
+                        var plans = !string.IsNullOrWhiteSpace(data)
+                            ? ParsePlansJson(data)
+                            : ParsePlanListOutput(output);
+                        if (plans.Count == 0 && !string.IsNullOrWhiteSpace(data))
+                            plans = ParsePlanListOutput(data);
+                        if (plans.Count == 0 && !string.IsNullOrWhiteSpace(output))
+                            plans = ParsePlanListOutput(output);
+                        if (plans.Count == 0)
                         {
-                            var cliReq = new IpcMessage { Verb = "run_cli" };
-                            cliReq.Fields["args"] = $"plan-list --repo \"{EscapeCliArg(path)}\" --telemetry";
-                            var cliResp = await LocalIpcClient.RequestAsync(cliReq);
-                            var cliOk = string.Equals(GetField(cliResp, "ok"), "1", StringComparison.Ordinal);
-                            if (cliOk)
+                            // Final fallback: ask service to run CLI telemetry output and parse that.
+                            try
                             {
-                                var cliOut = GetField(cliResp, "output") ?? "";
-                                plans = ParsePlanListOutput(cliOut);
+                                var cliReq = new IpcMessage { Verb = "run_cli" };
+                                cliReq.Fields["args"] = $"plan-list --repo \"{EscapeCliArg(path)}\" --telemetry";
+                                var cliResp = await LocalIpcClient.RequestAsync(cliReq);
+                                var cliOk = string.Equals(GetField(cliResp, "ok"), "1", StringComparison.Ordinal);
+                                if (cliOk)
+                                {
+                                    var cliOut = GetField(cliResp, "output") ?? "";
+                                    plans = ParsePlanListOutput(cliOut);
+                                }
+                                else
+                                {
+                                    var cliMsg = GetField(cliResp, "message") ?? "run_cli plan-list failed";
+                                    AppendOutput($"[{DateTime.Now:T}] [plan_list] {path}: telemetry fallback failed: {cliMsg}");
+                                }
                             }
+                            catch (Exception ex)
+                            {
+                                AppendOutput($"[{DateTime.Now:T}] [plan_list] {path}: telemetry fallback exception: {ex.Message}");
+                            }
+                        }
+                        if (plans.Count == 0 && !string.IsNullOrWhiteSpace(data))
+                            AppendOutput($"[{DateTime.Now:T}] [plan_list] {path}: response had data but no plans parsed.");
+                        foreach (var p in plans)
+                        {
+                            p["repo"] = path;
+                            var key = $"{path}\t{p.GetValueOrDefault("name", "")}";
+                            if (statusMap.TryGetValue(key, out var status))
+                                p["last_result"] = status;
                             else
-                            {
-                                var cliMsg = GetField(cliResp, "message") ?? "run_cli plan-list failed";
-                                AppendOutput($"[{DateTime.Now:T}] [plan_list] {path}: telemetry fallback failed: {cliMsg}");
-                            }
+                                p["last_result"] = "-";
+                            allPlans.Add(p);
                         }
-                        catch (Exception ex)
-                        {
-                            AppendOutput($"[{DateTime.Now:T}] [plan_list] {path}: telemetry fallback exception: {ex.Message}");
-                        }
-                    }
-                    if (plans.Count == 0 && !string.IsNullOrWhiteSpace(data))
-                        AppendOutput($"[{DateTime.Now:T}] [plan_list] {path}: response had data but no plans parsed.");
-                    foreach (var p in plans)
-                    {
-                        p["repo"] = path;
-                        var key = $"{path}\t{p.GetValueOrDefault("name", "")}";
-                        if (statusMap.TryGetValue(key, out var status))
-                            p["last_result"] = status;
-                        else
-                            p["last_result"] = "-";
-                        allPlans.Add(p);
                     }
                 }
+                _statusText.Text = "Fetching repo status...";
+                _planListData.Clear();
+                _planListData.AddRange(allPlans);
+                if (_planListData.Count == 0)
+                {
+                    _selectedPlanIndex = -1;
+                    _editingPlanIndex = -1;
+                    AppendOutput($"[{DateTime.Now:T}] [plan_list] No plans loaded from current destinations.");
+                    _statusText.Text = "No plans found for current destinations.";
+                    ShowFeedbackOnDispatcher("No plans were found for the current destinations. If this is a UNC path, confirm credentials and access.", false, 8, infoStyle: true);
+                }
+                _repoStatusByPath.Clear();
+                var repos = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                foreach (var p in _planListData)
+                {
+                    var r = p.GetValueOrDefault("repo", "");
+                    if (!string.IsNullOrWhiteSpace(r)) repos.Add(r);
+                }
+                foreach (var repo in repos)
+                {
+                    var status = await FetchRepoStatusAsync(repo);
+                    if (status != null && status.Count > 0)
+                        _repoStatusByPath[repo] = status;
+                }
+                if (_planListData.Count > 0)
+                    _statusText.Text = "Done: plan_list";
+                RenderPlanList();
             }
-            _statusText.Text = "Fetching repo status...";
-            _planListData.Clear();
-            _planListData.AddRange(allPlans);
-            if (_planListData.Count == 0)
+            catch (Exception ex)
             {
-                _selectedPlanIndex = -1;
-                _editingPlanIndex = -1;
-                AppendOutput($"[{DateTime.Now:T}] [plan_list] No plans loaded from current destinations.");
-                _statusText.Text = "No plans found for current destinations.";
-                ShowFeedbackOnDispatcher("No plans were found for the current destinations. If this is a UNC path, confirm credentials and access.", false, 8, infoStyle: true);
+                AppendOutput($"[{DateTime.Now:T}] [plan_list] ERROR {ex.Message}");
+                _statusText.Text = "Error: plan_list";
+                ShowFeedbackOnDispatcher("Could not list plans: " + ex.Message, true);
+                if (IsServiceConnectionException(ex))
+                    ShowServiceUnreachableOnce();
             }
-            _repoStatusByPath.Clear();
-            var repos = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            foreach (var p in _planListData)
+            finally
             {
-                var r = p.GetValueOrDefault("repo", "");
-                if (!string.IsNullOrWhiteSpace(r)) repos.Add(r);
+                _busyRing.IsIndeterminate = false;
+                _operationRunning = false;
             }
-            foreach (var repo in repos)
-            {
-                var status = await FetchRepoStatusAsync(repo);
-                if (status != null && status.Count > 0)
-                    _repoStatusByPath[repo] = status;
-            }
-            if (_planListData.Count > 0)
-                _statusText.Text = "Done: plan_list";
-            RenderPlanList();
-        }
-        catch (Exception ex)
-        {
-            AppendOutput($"[{DateTime.Now:T}] [plan_list] ERROR {ex.Message}");
-            _statusText.Text = "Error: plan_list";
-            ShowFeedbackOnDispatcher("Could not list plans: " + ex.Message, true);
-            if (IsServiceConnectionException(ex))
-                ShowServiceUnreachableOnce();
         }
         finally
         {
-            _busyRing.IsIndeterminate = false;
-            _operationRunning = false;
             _planListLoadGate.Release();
         }
     }
@@ -1471,54 +1533,60 @@ public partial class MainWindow
     private void ParseScheduleIntoForm(string schedule)
     {
         _suppressEveryDaySync = true;
-        _scheduleDayMon.IsChecked = false;
-        _scheduleDayTue.IsChecked = false;
-        _scheduleDayWed.IsChecked = false;
-        _scheduleDayThu.IsChecked = false;
-        _scheduleDayFri.IsChecked = false;
-        _scheduleDaySat.IsChecked = false;
-        _scheduleDaySun.IsChecked = false;
-        _scheduleDayEvery.IsChecked = false;
-        _scheduleIntervalBox.SelectedIndex = 1;
-        SetScheduleTime("06:00", _scheduleStartHourBox, _scheduleStartMinBox);
-        SetScheduleTime("18:00", _scheduleEndHourBox, _scheduleEndMinBox);
-        var s = schedule;
-        if (string.IsNullOrWhiteSpace(s) || s.Equals("none", StringComparison.OrdinalIgnoreCase)) return;
-        var at = s.Split('@');
-        if (at.Length >= 1)
+        try
         {
-            var days = at[0].ToLowerInvariant().Split(',', StringSplitOptions.RemoveEmptyEntries);
-            foreach (var d in days)
+            _scheduleDayMon.IsChecked = false;
+            _scheduleDayTue.IsChecked = false;
+            _scheduleDayWed.IsChecked = false;
+            _scheduleDayThu.IsChecked = false;
+            _scheduleDayFri.IsChecked = false;
+            _scheduleDaySat.IsChecked = false;
+            _scheduleDaySun.IsChecked = false;
+            _scheduleDayEvery.IsChecked = false;
+            _scheduleIntervalBox.SelectedIndex = 1;
+            SetScheduleTime("06:00", _scheduleStartHourBox, _scheduleStartMinBox);
+            SetScheduleTime("18:00", _scheduleEndHourBox, _scheduleEndMinBox);
+            var s = schedule;
+            if (string.IsNullOrWhiteSpace(s) || s.Equals("none", StringComparison.OrdinalIgnoreCase)) return;
+            var at = s.Split('@');
+            if (at.Length >= 1)
             {
-                var day = d.Trim();
-                if (day == "mon") _scheduleDayMon.IsChecked = true;
-                else if (day == "tue") _scheduleDayTue.IsChecked = true;
-                else if (day == "wed") _scheduleDayWed.IsChecked = true;
-                else if (day == "thu") _scheduleDayThu.IsChecked = true;
-                else if (day == "fri") _scheduleDayFri.IsChecked = true;
-                else if (day == "sat") _scheduleDaySat.IsChecked = true;
-                else if (day == "sun") _scheduleDaySun.IsChecked = true;
+                var days = at[0].ToLowerInvariant().Split(',', StringSplitOptions.RemoveEmptyEntries);
+                foreach (var d in days)
+                {
+                    var day = d.Trim();
+                    if (day == "mon") _scheduleDayMon.IsChecked = true;
+                    else if (day == "tue") _scheduleDayTue.IsChecked = true;
+                    else if (day == "wed") _scheduleDayWed.IsChecked = true;
+                    else if (day == "thu") _scheduleDayThu.IsChecked = true;
+                    else if (day == "fri") _scheduleDayFri.IsChecked = true;
+                    else if (day == "sat") _scheduleDaySat.IsChecked = true;
+                    else if (day == "sun") _scheduleDaySun.IsChecked = true;
+                }
+                _scheduleDayEvery.IsChecked = _scheduleDayMon.IsChecked == true && _scheduleDayTue.IsChecked == true &&
+                                              _scheduleDayWed.IsChecked == true && _scheduleDayThu.IsChecked == true &&
+                                              _scheduleDayFri.IsChecked == true && _scheduleDaySat.IsChecked == true &&
+                                              _scheduleDaySun.IsChecked == true;
             }
-            _scheduleDayEvery.IsChecked = _scheduleDayMon.IsChecked == true && _scheduleDayTue.IsChecked == true &&
-                                          _scheduleDayWed.IsChecked == true && _scheduleDayThu.IsChecked == true &&
-                                          _scheduleDayFri.IsChecked == true && _scheduleDaySat.IsChecked == true &&
-                                          _scheduleDaySun.IsChecked == true;
-        }
-        _suppressEveryDaySync = false;
-        if (at.Length >= 2)
-        {
-            var interval = at[1].Trim().ToLowerInvariant();
-            var idx = interval switch { "1h" => 0, "2h" => 1, "4h" => 2, "6h" => 3, "12h" => 4, "24h" => 5, _ => 1 };
-            _scheduleIntervalBox.SelectedIndex = idx;
-        }
-        if (at.Length >= 3)
-        {
-            var range = at[2].Split('-');
-            if (range.Length >= 2)
+            if (at.Length >= 2)
             {
-                SetScheduleTime(range[0].Trim(), _scheduleStartHourBox, _scheduleStartMinBox);
-                SetScheduleTime(range[1].Trim(), _scheduleEndHourBox, _scheduleEndMinBox);
+                var interval = at[1].Trim().ToLowerInvariant();
+                var idx = interval switch { "1h" => 0, "2h" => 1, "4h" => 2, "6h" => 3, "12h" => 4, "24h" => 5, _ => 1 };
+                _scheduleIntervalBox.SelectedIndex = idx;
             }
+            if (at.Length >= 3)
+            {
+                var range = at[2].Split('-');
+                if (range.Length >= 2)
+                {
+                    SetScheduleTime(range[0].Trim(), _scheduleStartHourBox, _scheduleStartMinBox);
+                    SetScheduleTime(range[1].Trim(), _scheduleEndHourBox, _scheduleEndMinBox);
+                }
+            }
+        }
+        finally
+        {
+            _suppressEveryDaySync = false;
         }
     }
 
@@ -1606,6 +1674,7 @@ public partial class MainWindow
                 _statusText.Text = "Plan saved. Refreshing list...";
                 AppendOutput($"[{DateTime.Now:T}] [plan] Plan saved successfully.");
                 ShowFeedbackOnDispatcher("Plan saved successfully.", false);
+                await LoadDestinationsAsync();
                 ShowPlanListView();
                 await ListPlansAsync();
                 _statusText.Text = "Plan saved and list refreshed.";

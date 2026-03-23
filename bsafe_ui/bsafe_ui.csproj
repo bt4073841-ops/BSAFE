@@ -5,7 +5,7 @@
     <InformationalVersion>$(BsafeVersion)</InformationalVersion>
     <Company>BSAFE Software</Company>
     <Product>BSAFE</Product>
-    <Description>BSAFE Configurator</Description>
+    <Description>BSAFE Agent</Description>
     <Copyright>Copyright (C) BSAFE Software</Copyright>
     <Authors>Ben Taylor</Authors>
     <OutputType>WinExe</OutputType>

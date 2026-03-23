@@ -3030,6 +3030,13 @@ static BsafeIpc::Message handle_request(const BsafeIpc::Message& req) {
         return make_result(false, licErr, "", 1, "error.license.required");
       }
     }
+    {
+      std::string preErr;
+      if (!BsafeCore::ValidatePlanRunPrerequisites(repo, name, preErr)) {
+        append_audit_log("plan_run denied: " + preErr, BsafeStructuredLog::Level::Warn);
+        return make_result(false, preErr, "", 2, "error.plan.run");
+      }
+    }
     (void)BsafeCore::SetBackupPath(repo);
     {
       std::lock_guard<std::mutex> lock(g_activityMtx);

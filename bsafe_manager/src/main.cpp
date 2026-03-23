@@ -4162,6 +4162,8 @@ static HttpResponse handle_request(ServerState& st, const HttpRequest& req) {
       return json_error(400, "Bad Request", "Invalid report payload.");
     }
     save_report(st, req.body);
+    dash_broadcast_for_machine(machine, "{\"type\":\"report_update\",\"machine\":\"" + json_escape(machine) +
+                                        "\",\"report\":" + mask_secret_fields(req.body) + "}");
     return json_ok();
   }
 
@@ -4271,6 +4273,8 @@ static HttpResponse handle_request(ServerState& st, const HttpRequest& req) {
     }
     upsert_activity(st, req.body);
     runtime_log(st.dataDir, "Activity: " + machine + " " + op + " -> " + status);
+    dash_broadcast_for_machine(machine, "{\"type\":\"activity_update\",\"machine\":\"" + json_escape(machine) +
+                                        "\",\"activity\":" + mask_secret_fields(req.body) + "}");
     return json_ok();
   }
 
@@ -4306,6 +4310,8 @@ static HttpResponse handle_request(ServerState& st, const HttpRequest& req) {
       runtime_log(st.dataDir, "Queued license-clear-cache for " + machine + " (agent reported license server unreachable)");
     }
     runtime_log(st.dataDir, "Heartbeat: " + machine);
+    dash_broadcast_for_machine(machine, "{\"type\":\"agent_heartbeat\",\"machine\":\"" + json_escape(machine) +
+                                        "\",\"payload\":" + mask_secret_fields(req.body) + "}");
     return json_ok();
   }
 

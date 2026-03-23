@@ -102,9 +102,9 @@
       <pre>msiexec /i bsafe_agent.msi /qn</pre>
       <p>With license server URL and Manager join key:</p>
       <pre>msiexec /i bsafe_agent.msi /qn LICENSE_SERVER_URL="https://api.example.com" MANAGER_JOIN_KEY="your-join-key"</pre>
-      <p>Optional: <code>MANAGER_SERVER_URL</code> overrides the Manager URL when different from the license server. <code>NOSTART=1</code> skips launching the app after install.</p>
+      <p>Optional: <code>MANAGER_SERVER_URL</code> overrides the Manager URL when different from the license server. <code>NOSTART=1</code> skips launching BSAFE Agent after a UI install.</p>
       <h4>Interactive (GUI) install</h4>
-      <p>When run without <code>/qn</code>, the installer shows a wizard. On fresh install, Welcome leads to "Select a Management Option" (Manager join); on upgrade/remove, to the choice screen. The install directory is fixed to <code>C:\Program Files\BSAFE\</code> (no directory picker).</p>
+      <p>When run without <code>/qn</code>, the installer shows a wizard. On fresh install, Welcome leads to "Select a Management Option" (Manager join); on upgrade/remove, to the choice screen. The install directory is fixed to <code>C:\Program Files\BSAFE\</code> (no directory picker). After a successful install or upgrade, <strong>BSAFE Agent</strong> starts automatically unless you pass <code>NOSTART=1</code> on the <code>msiexec</code> command line.</p>
       <ul>
         <li><strong>Yes, join a Manager</strong> – Enter the Manager URL and connection key. These are written to <code>HKLM\Software\bsafe\Config</code> on first install.</li>
         <li><strong>No, install standalone</strong> – Skips Manager configuration. The agent can be joined later from the Configurator.</li>
@@ -116,7 +116,7 @@
           <tr><td><code>LICENSE_SERVER_URL</code></td><td>License server URL (env + registry). Default: https://www.bsafesoft.com</td></tr>
           <tr><td><code>MANAGER_SERVER_URL</code></td><td>Manager URL (registry). Defaults to LICENSE_SERVER_URL when not set</td></tr>
           <tr><td><code>MANAGER_JOIN_KEY</code></td><td>Manager connection/join key (registry)</td></tr>
-          <tr><td><code>NOSTART=1</code></td><td>Do not launch the Configurator app after install</td></tr>
+          <tr><td><code>NOSTART=1</code></td><td>Do not launch BSAFE Agent after a UI install</td></tr>
         </tbody>
       </table>
 

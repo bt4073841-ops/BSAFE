@@ -101,7 +101,7 @@ public partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
-        Title = "BSAFE Configurator";
+        Title = "BSAFE Agent";
         _planEncryptCheck.Style = (Style)FindResource("EncryptCheckBoxStyle");
         var whiteOutlineCheckStyle = (Style)FindResource("EncryptCheckBoxStyle");
         foreach (var chk in new CheckBox[] { _dontVerifyCheck, _managerIgnoreCertCheck, _scheduleDayMon, _scheduleDayTue, _scheduleDayWed, _scheduleDayThu, _scheduleDayFri, _scheduleDaySat, _scheduleDaySun, _scheduleDayEvery })
@@ -593,7 +593,7 @@ public partial class MainWindow : Window
         }
     }
 
-    private void UpdateGlobalActivityBar(string operation, string text, int progressPct, bool indeterminate, bool showCancel, bool showBackupControls = false, bool backupPaused = false)
+    private void UpdateGlobalActivityBar(string operation, string text, int progressPct, bool indeterminate, bool showCancel, bool showBackupControls = false, bool backupPaused = false, double? progressBarExactPercent = null)
     {
         if (_progressBar.Tag is Border panel)
             panel.Visibility = Visibility.Visible;
@@ -602,7 +602,8 @@ public partial class MainWindow : Window
         _progressText.Visibility = Visibility.Visible;
         _progressBar.Visibility = Visibility.Visible;
         _progressBar.IsIndeterminate = indeterminate;
-        _progressBar.Value = indeterminate ? 0 : Math.Clamp(progressPct, 0, 100);
+        double bar = indeterminate ? 0 : (progressBarExactPercent ?? progressPct);
+        _progressBar.Value = Math.Clamp(bar, 0, 100);
 
         _progressBackupPauseBtn.Visibility = showBackupControls ? Visibility.Visible : Visibility.Collapsed;
         _progressBackupPauseBtn.IsEnabled = showBackupControls;
@@ -700,10 +701,22 @@ public partial class MainWindow : Window
     }
 
     /// <summary>Format progress percentage, size, and ETA for display (e.g. "45% · 1.2 GB / 2.5 GB · ~8 min left").</summary>
-    private static string FormatProgressDetail(int progressPct, ulong bytesProcessed, ulong bytesTotal, ulong etaSec, ulong elapsedSec)
+    private static string FormatProgressDetail(int progressPct, double? exactProgressPct, ulong bytesProcessed, ulong bytesTotal, ulong etaSec, ulong elapsedSec)
     {
         var parts = new List<string>();
-        if (progressPct >= 0 && progressPct <= 100)
+        if (exactProgressPct.HasValue)
+        {
+            double exactPct = Math.Clamp(exactProgressPct.Value, 0.0, 100.0);
+            if (bytesProcessed == 0)
+                parts.Add("0%");
+            else if (exactPct >= 99.995)
+                parts.Add("100%");
+            else if (exactPct < 1.0)
+                parts.Add($"{exactPct:F1}%");
+            else
+                parts.Add($"{Math.Min(100, (int)exactPct)}%");
+        }
+        else if (progressPct >= 0 && progressPct <= 100)
             parts.Add($"{progressPct}%");
         if (bytesTotal > 0)
         {

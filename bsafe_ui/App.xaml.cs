@@ -9,7 +9,7 @@ namespace bsafe_ui;
 /// </summary>
 public partial class App : System.Windows.Application
 {
-    private static readonly System.Threading.Mutex SingleInstanceMutex = new(false, @"Global\BSAFE_Configurator_SingleInstance");
+    private static readonly System.Threading.Mutex SingleInstanceMutex = new(false, @"Global\BSAFE_Agent_SingleInstance");
 
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     private static extern IntPtr FindWindow(string? lpClassName, string? lpWindowName);
@@ -26,14 +26,14 @@ public partial class App : System.Windows.Application
     {
         if (!SingleInstanceMutex.WaitOne(0, false))
         {
-            var hwnd = FindWindow(null, "BSAFE Configurator");
+            var hwnd = FindWindow(null, "BSAFE Agent");
             if (hwnd != IntPtr.Zero)
             {
                 ShowWindow(hwnd, SW_RESTORE);
                 SetForegroundWindow(hwnd);
             }
             System.Windows.MessageBox.Show(
-                "BSAFE Configurator is already running.\nIf you don't see it, check the taskbar or close the other instance from Task Manager.",
+                "BSAFE Agent is already running.\nIf you don't see it, check the taskbar or close the other instance from Task Manager.",
                 "Already running",
                 MessageBoxButton.OK,
                 MessageBoxImage.Information);

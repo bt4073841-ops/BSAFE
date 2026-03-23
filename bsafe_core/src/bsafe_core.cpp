@@ -569,6 +569,41 @@ ExecResult PlanList(const std::wstring& repo) {
   return r;
 }
 
+bool ValidatePlanRunPrerequisites(const std::wstring& repo, const std::string& planNameUtf8, std::string& outError) {
+  outError.clear();
+  if (repo.empty()) {
+    outError = "repo path is required.";
+    return false;
+  }
+  if (planNameUtf8.empty()) {
+    outError = "plan name is required.";
+    return false;
+  }
+  if (!EnsureRepoConnected(repo)) {
+    outError =
+        "Cannot reach the repo path. For a network share (UNC), set destination credentials on this machine first "
+        "(Destinations tab or agent credentials), then try again.";
+    return false;
+  }
+  fs::path repoRoot(repo);
+  std::vector<Recovery::BackupPlan> plans;
+  if (!Recovery::ListPlansFromRepo(repoRoot, plans)) {
+    if (IsRepoEncrypted(repoRoot)) {
+      outError =
+          "Cannot read plans from encrypted repo database. Store the repo encryption password on this agent and "
+          "ensure the share is reachable.";
+    } else {
+      outError = "Cannot read plans from repo database (bsafe.bst). Check path access and file integrity.";
+    }
+    return false;
+  }
+  for (const auto& p : plans) {
+    if (p.name == planNameUtf8) return true;
+  }
+  outError = "Plan \"" + planNameUtf8 + "\" is not saved in this repo yet. Use Save Plan first, then run.";
+  return false;
+}
+
 bool EnsureRepoConnected(const std::wstring& repo) {
   if (!IsUncPath(repo)) return true;
   std::wstring shareRoot = UncShareRoot(repo);

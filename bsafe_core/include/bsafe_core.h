@@ -48,6 +48,10 @@ ExecResult PlanAdd(const std::wstring& repo, const std::wstring& name, const std
                    const std::wstring& scheduleMode, const std::wstring& scheduleTimeUtc, bool encrypt = false, bool noVss = false, bool includeTransient = false);
 ExecResult PlanList(const std::wstring& repo);
 
+// For plan_run IPC: ensures UNC/local repo is reachable and the named plan exists in bsafe.bst before reporting success.
+// On failure, outError is a user-facing message (same themes as PlanList / plan-add).
+bool ValidatePlanRunPrerequisites(const std::wstring& repo, const std::string& planNameUtf8, std::string& outError);
+
 // Ensures the current process has a network connection to a UNC repo (using stored credentials).
 // Returns true if repo is local, or connection succeeded or was already present. Call before PlanList for UNC repos.
 bool EnsureRepoConnected(const std::wstring& repo);

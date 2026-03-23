@@ -861,7 +861,9 @@ static void run_parallel_backup(const std::wstring& devicePath,
             if (g_cancel.load()) throw std::runtime_error("Cancelled");
             auto now = clock::now();
             if (std::chrono::duration_cast<std::chrono::seconds>(now - lastHeartbeat).count() >= 30) {
-              Log::Warn("backup", "Writer stall: no data from readers for 30s. done=" +
+              // INFO (not only WARN) so default JSON logs show progress when readers are slow to
+              // produce the first chunk (large ReadFile from snapshot, cold disk, or queue backpressure).
+              Log::Info("backup", "Parallel backup waiting on readers: done=" +
                         std::to_string(done) + "/" + std::to_string(totalBytesForProgress) +
                         " tasks=" + std::to_string(nextTaskIndex) + "/" + std::to_string(tasks.size()) +
                         " workers=" + std::to_string(workersRunning.load()) +
