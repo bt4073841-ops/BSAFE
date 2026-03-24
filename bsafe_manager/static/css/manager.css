@@ -29,8 +29,24 @@
 html, body { height:100%; }
 body { background:var(--bg); color:var(--text); font-family:var(--font); line-height:1.5; }
 
+/* Same backdrop as licensing-php/public/css/style.css (#bsafe-bg-layer, non-admin) */
+#bsafe-bg-layer {
+  position:fixed;
+  inset:0;
+  z-index:-1;
+  pointer-events:none;
+  background:
+    radial-gradient(1200px 600px at 20% -10%, rgba(37, 99, 235, .16), transparent 60%),
+    radial-gradient(900px 500px at 90% 10%, rgba(22, 163, 74, .10), transparent 60%),
+    linear-gradient(rgba(11, 15, 25, .75), rgba(11, 15, 25, .9)),
+    url('/static/images/hero-bg-tile.jpg');
+  background-size:auto, auto, auto, auto;
+  background-position:center;
+  background-repeat:no-repeat, no-repeat, no-repeat, repeat;
+}
+
 /* ---- Layout: sidebar + header + main ---- */
-.layout { display:flex; min-height:100vh; }
+.layout { display:flex; min-height:100vh; position:relative; z-index:0; }
 .sidebar { width:var(--sidebar-w); background:var(--surface); border-right:1px solid var(--border); display:flex; flex-direction:column; position:fixed; top:0; bottom:0; left:0; z-index:100; overflow-y:auto; }
 .sidebar-brand { padding:1.25rem 1rem .75rem; display:flex; align-items:center; gap:.5rem; text-decoration:none; }
 .sidebar-brand svg { width:28px; height:28px; flex-shrink:0; }
@@ -222,7 +238,7 @@ input[type="checkbox"] { display:inline-block; width:auto; margin-right:.35rem; 
 .agent-card { position:relative; }
 
 /* ---- Login ---- */
-.login-page { min-height:100vh; display:flex; align-items:center; justify-content:center; background:var(--bg); }
+.login-page { min-height:100vh; display:flex; align-items:center; justify-content:center; background:transparent; position:relative; z-index:0; }
 .login-box { background:var(--surface); border:1px solid var(--border); border-radius:12px; padding:2.5rem; width:100%; max-width:380px; }
 .login-box h1 { font-size:1.5rem; margin-bottom:.25rem; color:var(--text-bright); }
 .login-box .sub { color:var(--muted); font-size:.85rem; margin-bottom:1.5rem; }
@@ -253,6 +269,21 @@ input[type="checkbox"] { display:inline-block; width:auto; margin-right:.35rem; 
 /* ---- Plan volume items ---- */
 .plan-vol-item.selected { background:var(--accent-soft); border-color:var(--accent); color:var(--text-bright); }
 
+/* ---- Quick Actions (backup home) ---- */
+.qa-fields {
+  display:grid; grid-template-columns:1fr 1fr; gap:.75rem;
+  margin-bottom:.85rem;
+}
+.qa-field label { margin-bottom:.3rem; }
+.qa-vol-row { display:flex; gap:.35rem; align-items:center; }
+.qa-vol-row select { flex:1; min-width:0; }
+.qa-actions {
+  display:flex; gap:.5rem; flex-wrap:wrap; align-items:center;
+}
+@media (max-width:600px) {
+  .qa-fields { grid-template-columns:1fr; }
+}
+
 /* ---- Card landing grid (backup home) ---- */
 .card[style*="cursor:pointer"]:hover { border-color:var(--accent); background:var(--accent-soft); }
 
@@ -266,6 +297,35 @@ input[type="time"]:focus { border-color:var(--accent); }
 /* ---- Table row clickable ---- */
 tbody tr[onclick], tbody td[style*="cursor:pointer"] { cursor:pointer; }
 
+/* ---- Hamburger (hidden on desktop, shown on mobile) ---- */
+.hamburger {
+  display:none; background:none; border:none; cursor:pointer; padding:.25rem;
+  color:var(--muted); flex-shrink:0;
+}
+.hamburger svg { width:22px; height:22px; display:block; }
+.hamburger:hover { color:var(--text); }
+.sidebar-overlay { display:none; position:fixed; inset:0; background:rgba(0,0,0,.55); z-index:199; }
+
+/* ---- Inline form pattern (fields + actions) ---- */
+.inline-form {
+  display:flex; gap:.75rem; align-items:flex-end; flex-wrap:wrap;
+}
+.inline-form-actions {
+  display:flex; gap:.5rem; align-items:center; flex-wrap:wrap;
+  padding-bottom:.65rem;
+}
+
+/* ---- Filter row (search + button) ---- */
+.filter-row { display:flex; gap:.5rem; align-items:center; margin-bottom:.75rem; }
+.filter-input { width:320px; }
+
+/* ---- Sub-tabs: scrollable on overflow ---- */
+.mtabs { overflow-x:auto; -webkit-overflow-scrolling:touch; scrollbar-width:thin; }
+.mtab { white-space:nowrap; flex-shrink:0; }
+
+/* ---- Table horizontal scroll safety ---- */
+.table-wrap { overflow-x:auto; -webkit-overflow-scrolling:touch; }
+
 /* ---- Responsive ---- */
 @media (max-width:900px) {
   .sidebar { width:60px; }
@@ -277,10 +337,55 @@ tbody tr[onclick], tbody td[style*="cursor:pointer"] { cursor:pointer; }
   .cards { grid-template-columns:1fr 1fr; }
   .grid { grid-template-columns:1fr; }
   .topbar-search { width:160px; }
+  .filter-input { width:200px; }
 }
 @media (max-width:600px) {
-  .cards { grid-template-columns:1fr; }
+  /* Off-canvas sidebar */
+  .sidebar {
+    width:var(--sidebar-w); position:fixed; top:0; bottom:0; left:0;
+    transform:translateX(-100%); transition:transform .2s ease; z-index:200;
+  }
+  .sidebar.open { transform:translateX(0); }
+  .sidebar.open ~ .sidebar-overlay,
+  .sidebar-overlay.show { display:block; }
+  .sidebar-brand span, .sidebar-brand .ver, .sidebar-nav a span, .sidebar-nav .nav-section,
+  .sidebar-footer span { display:initial; }
+  .sidebar-nav a { justify-content:flex-start; padding:.55rem 1rem; }
+  .main-wrap { margin-left:0; }
+  .hamburger { display:flex; }
+
+  .topbar { padding:0 .75rem; gap:.5rem; }
   .topbar-search { display:none; }
+  .content { padding:.75rem; }
+  .cards { grid-template-columns:1fr; }
+
+  /* Inline form stacks on mobile */
+  .inline-form { flex-direction:column; align-items:stretch; }
+  .inline-form .form-row { margin-bottom:.4rem; }
+  .inline-form-actions { padding-bottom:0; }
+
+  /* Filter inputs full width */
+  .filter-row { flex-wrap:wrap; }
+  .filter-input { width:100%; }
+
+  /* Form grid single column */
+  .form-grid { grid-template-columns:1fr; }
+
+  /* Panel card tighter on mobile */
+  .panel-card { padding:.85rem; }
+
+  /* Bulk bar wraps */
+  .bulk-bar { font-size:.78rem; }
+
+  /* Section headers stack */
+  .section-header { flex-wrap:wrap; gap:.5rem; }
+
+  /* Table containers: horizontal scroll on mobile */
+  #reportTable, #machReportTable, #machCmdTable, #machLogsTable,
+  #scheduledJobsTable, #userTableWrap, #groupTableWrap, #auditTable,
+  #remoteDestContent, #remotePlansContent { overflow-x:auto; -webkit-overflow-scrolling:touch; }
+
+  /* Recover browser tables already have scroll wrappers */
 }
 
 /* ---- Recover tab: Configurator / repo browser parity (# SnapshotBrowserWindow palette) ---- */

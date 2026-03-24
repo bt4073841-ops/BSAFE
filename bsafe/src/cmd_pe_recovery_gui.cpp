@@ -1,0 +1,202 @@
+#include "cmd_pe_recovery_gui.h"
+
+#include "args.h"
+#include "bsafe_common.h"
+#include "bsafe_format.h"
+#include "bsafe_net.h"
+#include "bsafe_recovery.h"
+#include "bsafe_report.h"
+
+#include <fstream>
+#include <iostream>
+#include <regex>
+#include <sstream>
+
+namespace {
+
+std::string json_escape_str(const std::string& s) {
+  std::string o;
+  o.reserve(s.size() + 8);
+  for (unsigned char c : s) {
+    switch (c) {
+      case '"':
+        o += "\\\"";
+        break;
+      case '\\':
+        o += "\\\\";
+        break;
+      case '\b':
+        o += "\\b";
+        break;
+      case '\f':
+        o += "\\f";
+        break;
+      case '\n':
+        o += "\\n";
+        break;
+      case '\r':
+        o += "\\r";
+        break;
+      case '\t':
+        o += "\\t";
+        break;
+      default:
+        if (c < 0x20) {
+          static const char* hx = "0123456789abcdef";
+          o += "\\u00";
+          o.push_back(hx[c >> 4]);
+          o.push_back(hx[c & 0xf]);
+        } else {
+          o.push_back(static_cast<char>(c));
+        }
+        break;
+    }
+  }
+  return o;
+}
+
+std::string trunc_utf8(const std::string& s, size_t maxBytes) {
+  if (s.size() <= maxBytes) return s;
+  return s.substr(0, maxBytes) + "...";
+}
+
+bool repo_path_reachable_after_connect(const fs::path& repoRoot) {
+  std::error_code ec;
+  return fs::exists(repoRoot, ec) && fs::is_directory(repoRoot, ec);
+}
+
+}  // namespace
+
+int cmd_repo_preview(const Args& args) {
+  try {
+    ConnectIfRequested(args);
+    if (args.repo.empty()) throw std::runtime_error(kRepoRequiredMsg);
+
+    fs::path repoRoot(args.repo);
+    if (!repo_path_reachable_after_connect(repoRoot)) {
+      std::cout << "{\"ok\":false,\"error\":\"" << json_escape_str(
+                       "cannot reach repo path (for UNC, use --connect, --user, and --pass)") << "\"}\n";
+      return 2;
+    }
+
+    std::ostringstream j;
+    auto add = [&j](const char* key, const std::string& val) {
+      if (val.empty()) return;
+      j << ",\"" << key << "\":\"" << json_escape_str(val) << '"';
+    };
+
+    j << "{\"ok\":true";
+    Recovery::MachineDetails d;
+    if (Recovery::LoadDetailsFromRepo(repoRoot, d)) {
+      add("computerName", narrow(d.computerName));
+      add("dnsHostName", narrow(d.dnsHostName));
+      add("systemVolume", narrow(d.systemVolume));
+      add("volumes", trunc_utf8(narrow(d.volumes), 500));
+      add("captureTimeIso", narrow(d.captureTimeIso));
+      add("latestManifestFile", narrow(d.latestManifest));
+      if (!d.latestManifest.empty()) {
+        try {
+          fs::path manPath = RepoManifestsDir(repoRoot) / fs::path(d.latestManifest).filename();
+          ManifestMeta m = ReadManifestMeta(manPath);
+          add("latestVolume", m.volume);
+          add("latestFs", m.fs);
+          add("latestTs", m.ts);
+          add("latestMachine", m.machine);
+        } catch (...) {
+        }
+      }
+    }
+
+    uint32_t manifestCount = 0;
+    uint32_t diskManifestCount = 0;
+    std::error_code ec;
+    fs::path manDir = RepoManifestsDir(repoRoot);
+    if (fs::exists(manDir, ec)) {
+      for (const auto& de : fs::directory_iterator(manDir, ec)) {
+        if (ec) break;
+        if (de.is_regular_file(ec) && de.path().extension() == ".bsm")
+          ++manifestCount;
+      }
+    }
+    fs::path disksDir = RepoDisksDir(repoRoot);
+    if (fs::exists(disksDir, ec)) {
+      for (const auto& de : fs::directory_iterator(disksDir, ec)) {
+        if (ec) break;
+        if (de.is_regular_file(ec) && de.path().extension() == ".bdm")
+          ++diskManifestCount;
+      }
+    }
+    add("manifestCount", std::to_string(manifestCount));
+    add("diskManifestCount", std::to_string(diskManifestCount));
+
+    RunReport lastRun;
+    if (Report::ReadLastRunFromBst(repoRoot, lastRun)) {
+      add("lastOp", lastRun.operation);
+      add("lastResult", lastRun.result);
+      add("lastStarted", lastRun.startedUtc);
+      add("lastFinished", lastRun.finishedUtc);
+      add("lastDuration", std::to_string(lastRun.durationSeconds));
+      if (!lastRun.errorMessage.empty())
+        add("lastError", lastRun.errorMessage);
+    }
+
+    j << "}\n";
+    std::cout << j.str();
+    return 0;
+  } catch (const std::exception& ex) {
+    std::cout << "{\"ok\":false,\"error\":\"" << json_escape_str(ex.what()) << "\"}\n";
+    return 2;
+  }
+}
+
+int cmd_list_disk_volumes(const Args& args) {
+  try {
+    ConnectIfRequested(args);
+    if (args.repo.empty()) throw std::runtime_error(kRepoRequiredMsg);
+    if (args.diskManifestPath.empty()) throw std::runtime_error("--disk-manifest is required");
+
+    fs::path repoRoot(args.repo);
+    if (!repo_path_reachable_after_connect(repoRoot)) {
+      return 2;
+    }
+
+    fs::path bdmPath = RepoDisksDir(repoRoot) / fs::path(args.diskManifestPath).filename();
+
+    std::error_code ec;
+    if (!fs::exists(bdmPath, ec)) return 2;
+
+    std::ifstream f(bdmPath, std::ios::binary);
+    std::string txt((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+    std::regex volRg(
+        "\\{\\s*\"volume\"\\s*:\\s*\"([^\"]*)\"\\s*,"
+        "\\s*\"fs\"\\s*:\\s*\"([^\"]*)\"\\s*,"
+        "\\s*\"start\"\\s*:\\s*([0-9]+)\\s*,"
+        "\\s*\"length\"\\s*:\\s*([0-9]+)\\s*,"
+        "\\s*\"manifest\"\\s*:\\s*\"([^\"]*)\"\\s*\\}");
+    auto it = std::sregex_iterator(txt.begin(), txt.end(), volRg);
+    auto end = std::sregex_iterator();
+    std::ostringstream out;
+    for (; it != end; ++it) {
+      std::string manifest = (*it)[5].str();
+      fs::path mp(manifest);
+      std::string bsmName = mp.filename().string();
+      std::string volume = (*it)[1].str();
+      std::string fsType = (*it)[2].str();
+      std::string start = (*it)[3].str();
+      std::string length = (*it)[4].str();
+      uint64_t sizeBytes = 0;
+      try {
+        fs::path manPath = RepoManifestsDir(repoRoot) / bsmName;
+        ManifestMeta m = ReadManifestMeta(manPath);
+        sizeBytes = m.size;
+      } catch (...) {
+        sizeBytes = std::stoull(length);
+      }
+      out << "VOL\t" << bsmName << "\t" << volume << "\t" << fsType << "\t" << start << "\t" << sizeBytes << "\n";
+    }
+    std::cout << out.str();
+    return 0;
+  } catch (...) {
+    return 2;
+  }
+}

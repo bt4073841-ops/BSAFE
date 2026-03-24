@@ -23,23 +23,24 @@
 
       <h2>Overview</h2>
       <p>BSAFE provides two binaries: <code>bsafe.exe</code> (full CLI agent) and <code>bsafe_recovery.exe</code> (stripped recovery build). The recovery build is designed for WinPE environments where the Windows registry is unavailable and the service is not running.</p>
-      <p><code>bsafe_recovery.exe</code> supports only the commands needed for recovery: <code>backup</code> (token-gated), <code>get</code>, <code>restore</code>, <code>verify</code>, <code>list</code>, <code>version</code>, and <code>help</code>. Status, diagnostics, licensing, mount, browse, repack, and other management commands are excluded.</p>
+      <p>The distributed recovery build of <code>bsafe_recovery.exe</code> is restore-focused: <code>get</code>, <code>restore</code>, <code>verify</code>, <code>list</code>, <code>browse</code>, <code>export-wim</code>, <code>repo-preview</code>, <code>list-disk-volumes</code>, <code>version</code>, and <code>help</code>. There is <strong>no</strong> <code>backup</code> command in this SKU (no PE backup token path on the ISO). Status, diagnostics, licensing, mount, repack, and other agent commands are excluded.</p>
 
       <h2>What is different from bsafe.exe</h2>
       <table>
         <thead><tr><th>Feature</th><th>bsafe.exe</th><th>bsafe_recovery.exe</th></tr></thead>
         <tbody>
-          <tr><td>Backup</td><td>Yes</td><td>Yes (requires PE backup token)</td></tr>
+          <tr><td>Backup</td><td>Yes</td><td>No (omitted on recovery ISO; full agent retains token-gated backup in recovery mode)</td></tr>
           <tr><td>Restore (bare-metal)</td><td>Yes</td><td>Yes</td></tr>
           <tr><td>Verify</td><td>Yes</td><td>Yes</td></tr>
           <tr><td>List snapshots</td><td>Yes</td><td>Yes</td></tr>
           <tr><td>Get (extract files)</td><td>Yes</td><td>Yes</td></tr>
-          <tr><td>Mount / Browse</td><td>Yes</td><td>No</td></tr>
+          <tr><td>Browse (snapshot files)</td><td>Yes</td><td>Yes</td></tr>
+          <tr><td>Mount (interactive)</td><td>Yes</td><td>No</td></tr>
           <tr><td>GC / Repack</td><td>Yes</td><td>No</td></tr>
           <tr><td>Licensing commands</td><td>Yes</td><td>No</td></tr>
           <tr><td>Diagnostics</td><td>Yes</td><td>No</td></tr>
           <tr><td>Requires Windows service</td><td>No</td><td>No</td></tr>
-          <tr><td>Requires Windows registry</td><td>Optional</td><td>No (<code>--no-reg</code> is implicit)</td></tr>
+          <tr><td>Requires Windows registry</td><td>Optional</td><td>Use <code>--no-reg</code> in WinPE; the recovery UI appends it when launching the CLI</td></tr>
         </tbody>
       </table>
 
@@ -48,10 +49,16 @@
       <p>Output: <code>x64\Recovery\bsafe_recovery.exe</code>. Use MSBuild target <code>bsafe</code> (solution project name in <code>BSAFE.sln</code>).</p>
       <p>The <code>Recovery|x64</code> configuration defines the <code>BSAFE_RECOVERY_PE</code> preprocessor flag, which strips the binary to recovery-safe commands only.</p>
 
+      <h2>Recovery GUI (<code>bsafe_recovery_ui</code>) and ISO staging</h2>
+      <p>The WPF app can be built in recovery-only mode (no Backup tab, no agent IPC). It runs <code>bsafe_recovery.exe</code> from the same folder and offers a Command line tab that opens <code>cmd.exe</code> in that directory.</p>
+      <pre>dotnet publish bsafe_ui\bsafe_ui.csproj -c Release -r win-x64 --self-contained true -p:BSAFE_RECOVERY_MEDIA=true -o dist\recovery-publish</pre>
+      <p>Output exe: <code>dist\recovery-publish\bsafe_recovery_ui.exe</code> plus the self-contained runtime layout. Copy <code>x64\Recovery\bsafe_recovery.exe</code> into that same folder before sealing the image.</p>
+      <p>Automated WinPE layout and ISO creation (requires Windows ADK on PATH): run <code>tools\Build-RecoveryIso.ps1</code> from the repo root. It builds the native recovery binary, publishes the GUI, copies files under the mounted WinPE image, and can invoke <code>MakeWinPEMedia</code> when <code>DEPLOYMENT_TOOLS</code> and <code>WinPE_OCs</code> are available. WinPE must satisfy .NET 8 WPF dependencies (use a current ADK WinPE base; test on real hardware before distribution).</p>
+
       <h2>Preparing WinPE media</h2>
       <ol>
         <li>Create a WinPE boot image using the Windows ADK (<code>copype</code> and <code>MakeWinPEMedia</code>).</li>
-        <li>Copy <code>bsafe_recovery.exe</code> to the WinPE image (for example <code>X:\Tools\bsafe_recovery.exe</code>).</li>
+        <li>Copy <code>bsafe_recovery.exe</code> and the published <code>bsafe_recovery_ui</code> folder (or a single-folder layout) into the WinPE image (for example <code>X:\Program Files\BSAFE\</code>).</li>
         <li>If the backup repository is encrypted, ensure the passphrase is available (stored securely or entered at runtime).</li>
         <li>Boot from the WinPE USB/ISO.</li>
       </ol>

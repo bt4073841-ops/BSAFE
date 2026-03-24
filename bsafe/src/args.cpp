@@ -166,6 +166,11 @@ Args ParseArgs(int argc, char** argv) {
     else if (k == "--report-smtp-password") a.reportSmtpPassword = need("--report-smtp-password");
     else if (k == "--report-smtp-use-tls") a.reportSmtpUseTls = true;
     else if (k == "--report-smtp-no-tls") a.reportSmtpUseTls = false;
+    else if (k == "--report-smtp-auth") a.reportSmtpAuth = need("--report-smtp-auth");
+    else if (k == "--report-smtp-oauth-provider") a.reportSmtpOAuthProvider = need("--report-smtp-oauth-provider");
+    else if (k == "--report-smtp-oauth-client-id") a.reportSmtpOAuthClientId = need("--report-smtp-oauth-client-id");
+    else if (k == "--report-smtp-oauth-client-secret") a.reportSmtpOAuthClientSecret = need("--report-smtp-oauth-client-secret");
+    else if (k == "--report-smtp-oauth-tenant-id") a.reportSmtpOAuthTenantId = need("--report-smtp-oauth-tenant-id");
     else if (k == "--license-server") a.licenseServerUrl = need("--license-server");
     else if (k == "--license-key") a.licenseKey = need("--license-key");
     else if (k == "--machine-id") a.licenseMachineId = need("--machine-id");
@@ -201,25 +206,32 @@ Args ParseArgs(int argc, char** argv) {
 void PrintHelp() {
 #ifdef BSAFE_RECOVERY_PE
   std::cerr <<
-R"(BSAFE Recovery PE - restore-first runtime
+R"(BSAFE Recovery - restore and browse (no backup in this build)
 
 USAGE:
   bsafe_recovery.exe <command> [options]
 
 COMMANDS:
-  restore          Rebuild image from manifest/latest
-  list             List restore points in a repo
-  verify           Validate stored data against hashes
-  get              Extract one file from a restore point
-  backup           Allowed only with --pe-backup-token capability
-  version          Show build/version info
-  help             Show this help
+  restore            Rebuild image from manifest/latest
+  list               List restore points in a repo
+  verify             Validate stored data against hashes
+  get                Extract one file from a restore point
+  browse             List directories / files inside a snapshot (with bsafe_recovery_ui)
+  export-wim         Export a volume snapshot to WIM
+  repo-preview       Print JSON summary of repo (machine identity, counts; for GUI)
+  list-disk-volumes  List volumes inside a .bdm (requires --disk-manifest)
+  version            Show build/version info
+  help               Show this help
 
 COMMON:
   --repo <path>
-  --recovery-mode
-  --pe-backup-token <jwt|file:path|env:VAR>
+  --no-reg           Do not use the registry (recommended in WinPE)
   --help
+
+CONNECT (optional, for UNC repos):
+  --connect \\server\share
+  --user DOMAIN\user
+  --pass <password>
 )";
   return;
 #endif
@@ -302,7 +314,8 @@ EXAMPLES:
 
 void PrintCommandHelp(const std::string& cmd) {
 #ifdef BSAFE_RECOVERY_PE
-  if (cmd == "backup" || cmd == "restore" || cmd == "list" || cmd == "verify" || cmd == "get" || cmd == "export-wim") {
+  if (cmd == "restore" || cmd == "list" || cmd == "verify" || cmd == "get" || cmd == "export-wim" || cmd == "browse" ||
+      cmd == "repo-preview" || cmd == "list-disk-volumes") {
     PrintHelp();
     return;
   }
@@ -635,6 +648,9 @@ USAGE:
 OPTIONAL:
   --filter-volume   Show only manifests for this volume (C:, D:, ...)
   --list-disks      Include disk manifests from <repo>\disks
+
+NOTE:
+  Internal disk-backup .bsm files in manifests (names like *-disk0-meta-* and *-disk0-part2-*) are hidden; they are not separate restore points. Use --list-disks and the .bdm name for full-disk restore; use browse/get with a normal volume .bsm or follow disk restore documentation.
 
 )";
     return;

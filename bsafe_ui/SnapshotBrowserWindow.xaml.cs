@@ -18,17 +18,22 @@ public sealed partial class SnapshotBrowserWindow : Window
     private readonly string _repo;
     private readonly string _manifest;
     private readonly string _destinationArg;
+    private readonly string _uncConnectArg;
     private readonly string _passwordArg;
     private readonly ObservableCollection<BrowserItem> _items = new();
     private readonly ICollectionView _listViewSource;
     private string _currentPath = "\\";
 
-    public SnapshotBrowserWindow(string exePath, string repo, string manifest, string? destination = null, string? encryptPassword = null)
+    public SnapshotBrowserWindow(string exePath, string repo, string manifest, string? destination = null, string? encryptPassword = null,
+        string? uncUser = null, string? uncPassword = null)
     {
         _exePath = exePath;
         _repo = repo;
         _manifest = manifest;
         _destinationArg = string.IsNullOrWhiteSpace(destination) ? "" : $" --destination \"{Escape(destination)}\"";
+        _uncConnectArg = "";
+        if (!string.IsNullOrWhiteSpace(uncUser) && TryGetUncShareRoot(repo, out var shr))
+            _uncConnectArg = $" --connect \"{Escape(shr)}\" --user \"{Escape(uncUser)}\" --pass \"{Escape(uncPassword ?? "")}\"";
         _passwordArg = string.IsNullOrWhiteSpace(encryptPassword) ? "" : $" --password \"{Escape(encryptPassword)}\"";
         InitializeComponent();
         _listViewSource = CollectionViewSource.GetDefaultView(_items);
@@ -75,6 +80,24 @@ public sealed partial class SnapshotBrowserWindow : Window
         return s.Replace("\"", "\\\"");
     }
 
+    private static bool TryGetUncShareRoot(string repo, out string shareRoot)
+    {
+        shareRoot = "";
+        var t = repo.Trim().TrimEnd('\\', '/');
+        if (t.Length < 3 || !t.StartsWith(@"\\", StringComparison.OrdinalIgnoreCase)) return false;
+        var slash1 = t.IndexOf('\\', 2);
+        if (slash1 < 0) return false;
+        var slash2 = t.IndexOf('\\', slash1 + 1);
+        if (slash2 < 0)
+        {
+            shareRoot = t;
+            return true;
+        }
+
+        shareRoot = t[..slash2];
+        return true;
+    }
+
     /// <summary>Escape path for use inside quoted Process arguments so Windows command-line parsing receives the intended value (e.g. one backslash for root).</summary>
     private static string EscapePathForProcess(string path)
     {
@@ -88,7 +111,7 @@ public sealed partial class SnapshotBrowserWindow : Window
         try
         {
             var pathArg = string.IsNullOrEmpty(path) || path == "\\" ? "\\" : NormalizePath(path);
-            var args = $"browse --repo \"{Escape(_repo)}\"{_destinationArg} --manifest \"{Escape(_manifest)}\" --path \"{EscapePathForProcess(pathArg)}\" --list-dir";
+            var args = $"browse --repo \"{Escape(_repo)}\"{_destinationArg}{_uncConnectArg} --manifest \"{Escape(_manifest)}\" --path \"{EscapePathForProcess(pathArg)}\" --list-dir";
             var psi = new ProcessStartInfo
             {
                 FileName = _exePath,
@@ -183,7 +206,7 @@ public sealed partial class SnapshotBrowserWindow : Window
             _statusText.Text = "Extracting...";
             var pathArg = EscapePathForProcess(NormalizePath(item.Path));
             var outArg = EscapePathForProcess(tempPath);
-            var args = $"get --repo \"{Escape(_repo)}\"{_destinationArg}{_passwordArg} --manifest \"{Escape(_manifest)}\" --path \"{pathArg}\" --out \"{outArg}\"";
+            var args = $"get --repo \"{Escape(_repo)}\"{_destinationArg}{_uncConnectArg}{_passwordArg} --manifest \"{Escape(_manifest)}\" --path \"{pathArg}\" --out \"{outArg}\"";
             var psi = new ProcessStartInfo
             {
                 FileName = _exePath,
@@ -281,7 +304,7 @@ public sealed partial class SnapshotBrowserWindow : Window
                     Directory.CreateDirectory(destDir);
                 var pathArg = EscapePathForProcess(ntfsPath);
                 var outArg = EscapePathForProcess(destPath.TrimEnd('\\', '/'));
-                var args = $"get --repo \"{Escape(_repo)}\"{_destinationArg}{_passwordArg} --manifest \"{Escape(_manifest)}\" --path \"{pathArg}\" --out \"{outArg}\"";
+                var args = $"get --repo \"{Escape(_repo)}\"{_destinationArg}{_uncConnectArg}{_passwordArg} --manifest \"{Escape(_manifest)}\" --path \"{pathArg}\" --out \"{outArg}\"";
                 var psi = new ProcessStartInfo
                 {
                     FileName = _exePath,
@@ -326,7 +349,7 @@ public sealed partial class SnapshotBrowserWindow : Window
         {
             var current = queue.Dequeue();
             var pathArg = string.IsNullOrEmpty(current) || current == "\\" ? "\\" : NormalizePath(current);
-            var args = $"browse --repo \"{Escape(_repo)}\"{_destinationArg} --manifest \"{Escape(_manifest)}\" --path \"{EscapePathForProcess(pathArg)}\" --list-dir";
+            var args = $"browse --repo \"{Escape(_repo)}\"{_destinationArg}{_uncConnectArg} --manifest \"{Escape(_manifest)}\" --path \"{EscapePathForProcess(pathArg)}\" --list-dir";
             var psi = new ProcessStartInfo
             {
                 FileName = _exePath,

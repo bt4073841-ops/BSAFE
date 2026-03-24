@@ -1534,7 +1534,7 @@ static const char* kAllowedIpcVerbs[] = {
   "get_backup_path", "set_backup_path",
   "set_backup_credentials", "get_backup_credentials_user",
   "plan_list", "plan_add", "plan_update", "plan_delete", "plan_run",
-  "list_snapshots", "repo_status", "browse_repo", "browse_manifest", "list_disk_volumes",
+  "list_snapshots", "repo_status", "recover_repo_preview", "browse_repo", "browse_manifest", "list_disk_volumes",
   "license_status", "license_refresh", "license_activate", "license_clear",
   "report_email_get", "report_email_set", "report_email_clear", "report_email_test",
   "scheduler_catchup_get", "scheduler_catchup_set",
@@ -2501,59 +2501,11 @@ static bool user_can_access_machine(ServerState& st, const Session& session, con
   return false;
 }
 
-// Upsert an activity event. Terminal statuses (success, failure, cancelled) are
-// kept for 2 minutes so the dashboard can show the final state, then expired.
-static void upsert_activity(ServerState& st, const std::string& json) {
-  std::string op     = jget_str(json, "operation");
-  std::string status = jget_str(json, "status");
-  std::string machine= jget_str(json, "machine");
-  std::string volume = jget_str(json, "volume");
-  std::string planName = jget_str(json, "plan_name");
-  std::string planType = jget_str(json, "plan_type");
-  if (planName.empty()) planName = "default";
+static constexpr time_t kTerminalActivityTtlSec = 120;
+static constexpr time_t kStaleRunningTtlSec     = 300;
 
-  ActivityEntry ae;
-  ae.operation     = op;
-  ae.status        = status;
-  ae.machine       = machine;
-  ae.volume        = volume;
-  ae.planName      = planName;
-  ae.planType      = planType;
-  ae.phase         = jget_str(json, "phase");
-  ae.timestampUtc  = jget_str(json, "timestamp");
-  ae.errorMessage  = jget_str(json, "error");
-  ae.receivedAt    = time(nullptr);
-
-  // Parse numeric fields (these are unquoted in JSON, use jget_u64)
-  ae.bytesProcessed = jget_u64(json, "bytes_processed");
-  ae.progressPct    = (int)jget_u64(json, "progress_pct");
-  ae.avgBps         = jget_u64(json, "avg_bps");
-  ae.winBps         = jget_u64(json, "win_bps");
-  ae.etaSec         = jget_u64(json, "eta_sec");
-  ae.elapsedSec     = jget_u64(json, "elapsed_sec");
-  // progress_pct defaults to -1 when unknown; 0 in JSON means "start"
-  // but jget_u64 returns 0 for missing keys too, so re-check if key is present
-  if (json.find("\"progress_pct\"") == std::string::npos) ae.progressPct = -1;
-
-  std::string key = machine + "|" + planName + "|" + op + "|" + volume;
-
-  std::lock_guard<std::mutex> lock(st.activityMtx);
-
-  // Expire old terminal entries (> 2 min)
-  time_t now = time(nullptr);
-  for (auto it = st.activities.begin(); it != st.activities.end(); ) {
-    const auto& e = it->second;
-    bool terminal = (e.status != "running");
-    if (terminal && (now - e.receivedAt) > 120) {
-      it = st.activities.erase(it);
-    } else {
-      ++it;
-    }
-  }
-
-  st.activities[key] = ae;
-
-  // Persist activities as a single transactional state file.
+// Persist the current activity map to the state file.  Caller must hold activityMtx.
+static void persist_activities_locked(ServerState& st) {
   std::vector<std::string> lines;
   lines.reserve(st.activities.size());
   for (const auto& kv : st.activities) {
@@ -2580,20 +2532,97 @@ static void upsert_activity(ServerState& st, const std::string& json) {
   write_state_kind_lines(st, "activity", lines);
 }
 
-static std::string load_activities_json(ServerState& st) {
-  std::lock_guard<std::mutex> lock(st.activityMtx);
+// Expire stale entries.  Caller must hold activityMtx.  Returns true if anything was removed.
+static bool expire_activities_locked(ServerState& st) {
   time_t now = time(nullptr);
-
-  // Expire stale terminal entries
+  bool changed = false;
   for (auto it = st.activities.begin(); it != st.activities.end(); ) {
     const auto& e = it->second;
     bool terminal = (e.status != "running");
-    if (terminal && (now - e.receivedAt) > 120) {
+    bool staleRunning = (e.status == "running" && (now - e.receivedAt) > kStaleRunningTtlSec);
+    if ((terminal && (now - e.receivedAt) > kTerminalActivityTtlSec) || staleRunning) {
       it = st.activities.erase(it);
+      changed = true;
     } else {
       ++it;
     }
   }
+  return changed;
+}
+
+// Upsert an activity event. Terminal statuses (success, failure, cancelled) are
+// kept for 2 minutes so the dashboard can show the final state, then expired.
+// Running entries with no update for 5 minutes are treated as stale and expired.
+static void upsert_activity(ServerState& st, const std::string& json) {
+  std::string op     = jget_str(json, "operation");
+  std::string status = jget_str(json, "status");
+  std::string machine= jget_str(json, "machine");
+  std::string volume = jget_str(json, "volume");
+  std::string planName = jget_str(json, "plan_name");
+  std::string planType = jget_str(json, "plan_type");
+  if (planName.empty()) planName = "default";
+
+  ActivityEntry ae;
+  ae.operation     = op;
+  ae.status        = status;
+  ae.machine       = machine;
+  ae.volume        = volume;
+  ae.planName      = planName;
+  ae.planType      = planType;
+  ae.phase         = jget_str(json, "phase");
+  ae.timestampUtc  = jget_str(json, "timestamp");
+  ae.errorMessage  = jget_str(json, "error");
+  ae.receivedAt    = time(nullptr);
+
+  ae.bytesProcessed = jget_u64(json, "bytes_processed");
+  ae.progressPct    = (int)jget_u64(json, "progress_pct");
+  ae.avgBps         = jget_u64(json, "avg_bps");
+  ae.winBps         = jget_u64(json, "win_bps");
+  ae.etaSec         = jget_u64(json, "eta_sec");
+  ae.elapsedSec     = jget_u64(json, "elapsed_sec");
+  if (json.find("\"progress_pct\"") == std::string::npos) ae.progressPct = -1;
+
+  std::string key = machine + "|" + planName + "|" + op + "|" + volume;
+
+  std::lock_guard<std::mutex> lock(st.activityMtx);
+  expire_activities_locked(st);
+  st.activities[key] = ae;
+  persist_activities_locked(st);
+}
+
+// Reconcile activity state from a heartbeat.  If the agent reports idle,
+// remove all "running" entries for that machine (they are stale).
+// Returns the list of cleared keys for logging.
+static std::vector<std::string> reconcile_heartbeat_activity(
+    ServerState& st, const std::string& machine, const std::string& heartbeatJson) {
+  std::string actStatus = trim_copy(jget_str(heartbeatJson, "activity_status"));
+  std::vector<std::string> cleared;
+  if (actStatus.empty()) return cleared;   // old agent without activity_status
+
+  std::lock_guard<std::mutex> lock(st.activityMtx);
+
+  if (actStatus == "idle") {
+    for (auto it = st.activities.begin(); it != st.activities.end(); ) {
+      if (it->second.status == "running" && iequals_ascii(it->second.machine, machine)) {
+        cleared.push_back(it->first);
+        it = st.activities.erase(it);
+      } else {
+        ++it;
+      }
+    }
+  }
+
+  expire_activities_locked(st);
+
+  if (!cleared.empty())
+    persist_activities_locked(st);
+
+  return cleared;
+}
+
+static std::string load_activities_json(ServerState& st) {
+  std::lock_guard<std::mutex> lock(st.activityMtx);
+  expire_activities_locked(st);
 
   std::ostringstream o;
   o << "[";
@@ -3460,6 +3489,11 @@ static void ws_process_heartbeat(ServerState& st, const std::string& json, const
     CommandService::Queue(st, machine, "", "license-clear-cache", "", "", "system", "");
     runtime_log(st.dataDir, "Queued license-clear-cache for " + machine + " (agent reported license server unreachable)");
   }
+  auto cleared = reconcile_heartbeat_activity(st, machine, json);
+  for (const auto& key : cleared) {
+    runtime_log(st.dataDir, "Activity reconciled (stale running cleared via heartbeat): " + machine + " key=" + key);
+    dash_broadcast_for_machine(machine, "{\"type\":\"activity_cleared\",\"machine\":\"" + json_escape(machine) + "\"}");
+  }
   // Forward heartbeat to subscribed browser clients (mask any secrets in payload)
   dash_broadcast_for_machine(machine, "{\"type\":\"agent_heartbeat\",\"machine\":\"" + json_escape(machine) + "\",\"payload\":" + mask_secret_fields(json) + "}");
 }
@@ -4308,6 +4342,11 @@ static HttpResponse handle_request(ServerState& st, const HttpRequest& req) {
     if (shouldQueueClear) {
       CommandService::Queue(st, machine, "", "license-clear-cache", "", "", "system", "");
       runtime_log(st.dataDir, "Queued license-clear-cache for " + machine + " (agent reported license server unreachable)");
+    }
+    auto cleared = reconcile_heartbeat_activity(st, machine, req.body);
+    for (const auto& key : cleared) {
+      runtime_log(st.dataDir, "Activity reconciled (stale running cleared via heartbeat): " + machine + " key=" + key);
+      dash_broadcast_for_machine(machine, "{\"type\":\"activity_cleared\",\"machine\":\"" + json_escape(machine) + "\"}");
     }
     runtime_log(st.dataDir, "Heartbeat: " + machine);
     dash_broadcast_for_machine(machine, "{\"type\":\"agent_heartbeat\",\"machine\":\"" + json_escape(machine) +

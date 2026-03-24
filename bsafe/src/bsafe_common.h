@@ -81,6 +81,9 @@ void set_file_size(HANDLE h, uint64_t size);
 
 bool file_exists(const fs::path& p);
 
+// True for per-partition .bsm filenames written during disk backup (repo/manifests); not standalone restore points.
+bool IsDiskInternalBsmFilename(const std::wstring& filename);
+
 // Minimal COM smart pointer (RAII)
 template <typename T>
 class ComPtr {

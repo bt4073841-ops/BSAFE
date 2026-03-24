@@ -538,7 +538,7 @@ PackStore::PackStore(fs::path repoRoot, uint64_t packMaxBytes, bool useCompressi
                      const std::array<uint8_t, 32>* encryptionKey)
   : repoRoot_(std::move(repoRoot)), packMaxBytes_(packMaxBytes), useCompression_(useCompression),
     encryptionKey_(encryptionKey),
-    flushIntervalBytes_(IsUncPath(repoRoot_.wstring()) ? (32ull * 1024ull * 1024ull) : (64ull * 1024ull * 1024ull)) {
+    flushIntervalBytes_(IsUncPath(repoRoot_.wstring()) ? (128ull * 1024ull * 1024ull) : (64ull * 1024ull * 1024ull)) {
   open_or_create();
   load_index();
   open_current_pack();
@@ -844,10 +844,23 @@ ChunkLoc PackStore::Put(const std::array<uint8_t,32>& sha, const uint8_t* data, 
   // logic (load_index CRC validation) handles the mismatch on resume: records referencing
   // unflushed pack data will have valid CRCs but point to truncated/missing pack bytes,
   // which is detected and the records are discarded.
+  //
+  // Note: FlushFileBuffers on SMB has no user-mode timeout. A slow or stuck NAS can block here
+  // for a long time; the backup writer then stalls and parallel readers back up (write queue full).
   bool doFlush = (bytesSinceFlush_ >= flushIntervalBytes_);
   if (doFlush) {
+    const uint64_t flushBytes = bytesSinceFlush_;
+    const bool unc = IsUncPath(repoRoot_.wstring());
+    const auto tFlush0 = std::chrono::steady_clock::now();
+    if (unc) {
+      Log::Info("repo", std::string("PackStore: SMB pack flush starting (") + std::to_string(flushBytes) +
+                           " bytes since last flush). If backup appears hung, the wait is often here or index flush.");
+    }
     flush_handle(hPack_.get());
     bytesSinceFlush_ = 0;
+    const auto packMs = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - tFlush0).count();
+    if (unc && packMs >= 3000)
+      Log::Warn("repo", std::string("PackStore: pack flush took ") + std::to_string(packMs) + "ms (UNC)");
   }
 
   ChunkLoc loc{currentPackId_, off, len, storedLen};
@@ -874,7 +887,13 @@ ChunkLoc PackStore::Put(const std::array<uint8_t,32>& sha, const uint8_t* data, 
   }
 
   if (doFlush) {
+    const auto tIdx0 = std::chrono::steady_clock::now();
+    if (IsUncPath(repoRoot_.wstring()))
+      Log::Info("repo", "PackStore: SMB index flush starting");
     flush_handle(hIndex_.get());
+    const auto idxMs = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - tIdx0).count();
+    if (IsUncPath(repoRoot_.wstring()) && idxMs >= 3000)
+      Log::Warn("repo", std::string("PackStore: index flush took ") + std::to_string(idxMs) + "ms (UNC)");
   }
 
   map_.emplace(key, loc);
@@ -979,7 +998,12 @@ void PackStore::Finalize() {
 
 PackStore::~PackStore() {
   try {
-    Finalize();
+    if (lightweight_) {
+      if (hPack_) flush_handle(hPack_.get());
+      if (hIndex_) flush_handle(hIndex_.get());
+    } else {
+      Finalize();
+    }
   } catch (...) {
     // best-effort: do not throw from destructor
   }

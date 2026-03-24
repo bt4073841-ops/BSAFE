@@ -97,6 +97,7 @@ int cmd_list(const Args& args) {
     rows.reserve(manifests.size());
 
     for (const auto& p : manifests) {
+      if (IsDiskInternalBsmFilename(p.filename().wstring())) continue;
       ManifestMeta m = ReadManifestMeta(p);
       if (!match_volume_filter(args, m)) continue;
 

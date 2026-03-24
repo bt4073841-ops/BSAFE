@@ -30,7 +30,7 @@ namespace bsafe_ui;
 
 public partial class MainWindow
 {
-    private readonly TextBox _planRepoBox = new(); // set from selected destination in Add Plan
+    private readonly TextBox _planRepoBox = new(); // set from selected location in Add Plan
     private readonly ComboBox _addPlanDestinationCombo = new() { MinWidth = 220 };
 
     private readonly TextBox _planNameBox = new() { Text = "" };
@@ -151,9 +151,9 @@ public partial class MainWindow
             {
                 BuildBackupViewHeader(
                     "Create or Edit Plan",
-                    "Choose a destination, set retention and schedule, then save or run the plan.",
+                    "Choose a location, set retention and schedule, then save or run the plan.",
                     BtnSub("\u2039 Back", (_, _) => ShowBackupHomeView())),
-                WithTopMargin(Labeled("Destination", StyledInput(_addPlanDestinationCombo)), 6),
+                WithTopMargin(Labeled("Location", StyledInput(_addPlanDestinationCombo)), 6),
                 WithTopMargin(Labeled("Plan Name", StyledInput(_planNameBox)), 6),
                 WithTopMargin(Labeled("Plan Type", StyledInput(_planTypeBox)), 6),
                 WithTopMargin(Labeled("Keep Days", StyledInput(_planDaysBox)), 6),
@@ -189,8 +189,8 @@ public partial class MainWindow
             Children =
             {
                 BuildBackupViewHeader(
-                    "Manage Destinations",
-                    "Add or edit local and UNC destinations. For UNC paths, store credentials and test read/write access before saving plans.",
+                    "Manage Locations",
+                    "Add or edit local and UNC locations. For UNC paths, store credentials and test read/write access before saving plans.",
                     BtnSub("\u2039 Back", (_, _) => ShowBackupHomeView())),
                 new Border
                 {
@@ -202,7 +202,7 @@ public partial class MainWindow
                 },
                 WithTopMargin(new TextBlock
                 {
-                    Text = "Add or Edit Destination",
+                    Text = "Add or Edit Location",
                     FontSize = 13,
                     FontWeight = FontWeights.SemiBold,
                     Foreground = new SolidColorBrush(System.Windows.Media.Color.FromArgb(220, 200, 210, 230))
@@ -243,7 +243,7 @@ public partial class MainWindow
         });
         sp.Children.Add(new TextBlock
         {
-            Text = "Start by choosing what you want to do. Set up a destination, create a plan, or review your existing backup list.",
+            Text = "Start by choosing what you want to do. Set up a location, create a plan, or review your existing backup list.",
             FontSize = 12,
             Foreground = new SolidColorBrush(System.Windows.Media.Color.FromArgb(170, 140, 150, 180)),
             Margin = new Thickness(2, 0, 0, 16),
@@ -252,8 +252,8 @@ public partial class MainWindow
 
         var cardRow = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 16) };
         cardRow.Children.Add(CreateRecoverActionCard(
-            "\uE774", "Destination",
-            "Add or edit a backup destination. Configure local or UNC storage and test access.",
+            "\uE774", "Locations",
+            "Add or edit a backup location. Configure local or UNC storage and test access.",
             true, () =>
             {
                 ShowDestinationsView();
@@ -266,11 +266,11 @@ public partial class MainWindow
             {
                 ClearPlanForm();
                 _editingPlanIndex = -1;
-                _statusText.Text = "Loading destinations...";
+                _statusText.Text = "Loading locations...";
                 await LoadDestinationsAsync();
                 SyncPlanRepoFromDestinationCombo();
                 ShowPlanFormView();
-                _statusText.Text = _addPlanDestinationCombo.Items.Count > 0 ? "Select destination and fill plan details, then Save." : "Add a destination first.";
+                _statusText.Text = _addPlanDestinationCombo.Items.Count > 0 ? "Select a location and fill plan details, then Save." : "Add a location first.";
             }));
         cardRow.Children.Add(CreateRecoverActionCard(
             "\uE8A5", "List",
@@ -392,7 +392,7 @@ public partial class MainWindow
             Sep();
             AddPart(_backupCurrentView switch
             {
-                "destination" => "Destination",
+                "destination" => "Locations",
                 "plan" => "Plan",
                 "list" => "List",
                 _ => "Backup"
@@ -935,9 +935,9 @@ public partial class MainWindow
                 {
                     _selectedPlanIndex = -1;
                     _editingPlanIndex = -1;
-                    AppendOutput($"[{DateTime.Now:T}] [plan_list] No plans loaded from current destinations.");
-                    _statusText.Text = "No plans found for current destinations.";
-                    ShowFeedbackOnDispatcher("No plans were found for the current destinations. If this is a UNC path, confirm credentials and access.", false, 8, infoStyle: true);
+                    AppendOutput($"[{DateTime.Now:T}] [plan_list] No plans loaded from current locations.");
+                    _statusText.Text = "No plans found for current locations.";
+                    ShowFeedbackOnDispatcher("No plans were found for the current locations. If this is a UNC path, confirm credentials and access.", false, 8, infoStyle: true);
                 }
                 _repoStatusByPath.Clear();
                 var repos = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -1053,7 +1053,7 @@ public partial class MainWindow
         _statusText.Text = "Stopping backup...";
         try
         {
-            await ExecuteIpcAsync("backup_cancel", null);
+            await ExecuteIpcAsync("backup_cancel", null, allowDuringBusy: true);
             AppendOutput($"[{DateTime.Now:T}] [backup_cancel] Cancel requested. Backup will stop soon.");
         }
         catch (Exception ex)
@@ -1071,7 +1071,7 @@ public partial class MainWindow
         _statusText.Text = isPaused ? "Resuming backup..." : "Pausing backup...";
         try
         {
-            var ok = await ExecuteIpcAsync(verb, null);
+            var ok = await ExecuteIpcAsync(verb, null, allowDuringBusy: true);
             if (ok)
                 AppendOutput($"[{DateTime.Now:T}] [{verb}] {(isPaused ? "Resume" : "Pause")} requested.");
             else
@@ -1107,9 +1107,9 @@ public partial class MainWindow
     {
         if (string.IsNullOrWhiteSpace(repo))
         {
-            AppendOutput($"[{DateTime.Now:T}] [plan] Delete failed: no destination (repo) for this plan.");
+            AppendOutput($"[{DateTime.Now:T}] [plan] Delete failed: no location (repo) for this plan.");
             _statusText.Text = "Delete failed: plan has no repo.";
-            ShowFeedbackOnDispatcher("This plan has no destination (repo). Cannot delete.", true);
+            ShowFeedbackOnDispatcher("This plan has no location (repo). Cannot delete.", true);
             return;
         }
         _statusText.Text = "Deleting plan...";
@@ -1194,7 +1194,7 @@ public partial class MainWindow
         if (string.IsNullOrWhiteSpace(repo))
         {
             _statusText.Text = "Plan has no repo.";
-            ShowFeedbackOnDispatcher("This plan has no destination (repo).", true);
+            ShowFeedbackOnDispatcher("This plan has no location (repo).", true);
             return;
         }
         _planRunInProgress = true;
@@ -1210,7 +1210,7 @@ public partial class MainWindow
             {
                 _statusText.Text = "Backup failed to start or timed out. Check Logs.";
                 if (IsPlanEncryptedValue(p.GetValueOrDefault("encrypt", "")))
-                    ShowFeedbackOnDispatcher("Encrypted plan failed to start. Open Add Plan/Edit Plan and save the repository encryption password in Credential Manager.", true);
+                    ShowFeedbackOnDispatcher("Encrypted plan failed to start. Open Add Plan/Edit Plan and save the backup encryption password in Credential Manager.", true);
                 else
                     ShowFeedbackOnDispatcher("Backup failed to start or timed out. Check the Logs tab for details.", true);
             }
@@ -1604,8 +1604,8 @@ public partial class MainWindow
             if (string.IsNullOrWhiteSpace(repo))
             {
                 var msg = _destinationsList.Count == 0
-                    ? "Add at least one destination in the Destinations tab, then try again."
-                    : "Select a destination from the list (or add one in Destinations first).";
+                    ? "Add at least one location under Backup > Locations, then try again."
+                    : "Select a location from the list (or add one under Locations first).";
                 AppendOutput($"[{DateTime.Now:T}] [plan] {msg}");
                 _statusText.Text = msg;
                 ShowFeedbackOnDispatcher(msg, true);
@@ -1686,7 +1686,7 @@ public partial class MainWindow
                 // ExecuteIpcAsync already surfaces the service message on the feedback strip for plan_add/plan_update.
                 AppendOutput($"[{DateTime.Now:T}] [plan] Save failed. See message above.");
                 if (IsUncPath(repo ?? ""))
-                    AppendOutput($"[{DateTime.Now:T}] [plan] For UNC: open Destinations, select this destination, enter username and password, click Save, then try saving the plan again.");
+                    AppendOutput($"[{DateTime.Now:T}] [plan] For UNC: open Locations, select this location, enter username and password, click Save, then try saving the plan again.");
             }
         }
         catch (Exception ex)

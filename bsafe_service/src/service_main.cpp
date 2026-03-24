@@ -372,6 +372,14 @@ static bool load_report_email_runtime_config(std::string& toOut, Smtp::Config& c
   cfgOut.user = get_registry_string(HKEY_LOCAL_MACHINE, rootPath, L"ReportSmtpUser", "");
   cfgOut.password = get_registry_string(HKEY_LOCAL_MACHINE, rootPath, L"ReportSmtpPassword", "");
   cfgOut.useTls = parse_registry_bool(get_registry_string(HKEY_LOCAL_MACHINE, rootPath, L"ReportSmtpUseTls", "1"), true);
+  std::string auth = get_registry_string(HKEY_LOCAL_MACHINE, rootPath, L"ReportSmtpAuth", "password");
+  if (auth == "oauth2") {
+    cfgOut.authMethod        = Smtp::AuthMethod::OAuth2;
+    cfgOut.oauthProvider     = get_registry_string(HKEY_LOCAL_MACHINE, rootPath, L"ReportSmtpOAuthProvider", "microsoft");
+    cfgOut.oauthClientId     = get_registry_string(HKEY_LOCAL_MACHINE, rootPath, L"ReportSmtpOAuthClientId", "");
+    cfgOut.oauthClientSecret = get_registry_string(HKEY_LOCAL_MACHINE, rootPath, L"ReportSmtpOAuthClientSecret", "");
+    cfgOut.oauthTenantId     = get_registry_string(HKEY_LOCAL_MACHINE, rootPath, L"ReportSmtpOAuthTenantId", "");
+  }
   notifyOnBackupSuccessOut = parse_registry_bool(get_registry_string(HKEY_LOCAL_MACHINE, rootPath, L"ReportNotifyBackupSuccess", "1"), true);
   notifyOnBackupFailureOut = parse_registry_bool(get_registry_string(HKEY_LOCAL_MACHINE, rootPath, L"ReportNotifyBackupFailure", "1"), true);
   notifyOnConfigChangeOut = parse_registry_bool(get_registry_string(HKEY_LOCAL_MACHINE, rootPath, L"ReportNotifyConfigChanges", "0"), false);
@@ -500,6 +508,34 @@ static std::wstring find_destination_repo_by_name(const std::wstring& name) {
     if (!_wcsicmp(n.c_str(), name.c_str())) return p;
   }
   return L"";
+}
+
+static void ipc_read_unc_creds(const BsafeIpc::Message& req, std::wstring& outUser, std::wstring& outPass) {
+  outUser = widen_utf8(BsafeIpc::get(req, "unc_user"));
+  outPass = widen_utf8(BsafeIpc::get(req, "unc_password"));
+}
+
+// \\\\server\\share from a UNC repo path (same semantics as bsafe UncShareRoot).
+static std::wstring unc_share_root_from_repo(const std::wstring& repo) {
+  if (repo.size() < 3 || repo[0] != L'\\' || repo[1] != L'\\') return L"";
+  const size_t afterHost = repo.find(L'\\', 2);
+  if (afterHost == std::wstring::npos) return L"";
+  const size_t afterShare = repo.find(L'\\', afterHost + 1);
+  if (afterShare == std::wstring::npos) return repo;
+  return repo.substr(0, afterShare);
+}
+
+static void append_unc_cli_args(std::vector<std::wstring>& args, const std::wstring& repo,
+                                const std::wstring& uncUser, const std::wstring& uncPass) {
+  if (uncUser.empty()) return;
+  std::wstring root = unc_share_root_from_repo(repo);
+  if (root.empty()) return;
+  args.push_back(L"--connect");
+  args.push_back(std::move(root));
+  args.push_back(L"--user");
+  args.push_back(uncUser);
+  args.push_back(L"--pass");
+  args.push_back(uncPass);
 }
 
 static bool parse_hhmm(const std::string& s, int& hh, int& mm) {
@@ -1624,6 +1660,7 @@ static uint64_t parse_u64_or_zero(const std::string& s) {
 
 static bool is_backup_data_phase(const std::string& phase) {
   return (phase.find("backup_data") != std::string::npos ||
+          phase == "disk_raw" || phase == "disk_raw_volume" || phase == "disk_meta_read" ||
           phase == "seal" || phase == "commit" || phase == "restore");
 }
 
@@ -1728,8 +1765,8 @@ static void run_scheduled_plan_worker(ScheduledPlan p) {
   }
   auto run_with_watchdog = [&](const std::vector<std::wstring>& runArgs, bool enableSnapshotStallWatchdog, bool& snapshotStallTriggered) {
     snapshotStallTriggered = false;
-    const DWORD startTick = GetTickCount();
-    DWORD lastEmitTick = startTick;
+    const ULONGLONG startTick = GetTickCount64();
+    ULONGLONG lastEmitTick = startTick;
     bool reachedDataPhase = false;
     return BsafeCore::RunBsafeStream(
         runArgs,
@@ -1742,7 +1779,7 @@ static void run_scheduled_plan_worker(ScheduledPlan p) {
             std::lock_guard<std::mutex> lock(g_activityMtx);
             update_activity_from_telemetry(mt);
           }
-          DWORD nowTick = GetTickCount();
+          ULONGLONG nowTick = GetTickCount64();
           if (nowTick - lastEmitTick < 1500) return;
           lastEmitTick = nowTick;
           int pct = g_activity.progressPct;
@@ -1755,7 +1792,7 @@ static void run_scheduled_plan_worker(ScheduledPlan p) {
         [&]() {
           if (g_stopping.load() || g_backupCancelRequested.load()) return true;
           if (!enableSnapshotStallWatchdog || reachedDataPhase) return false;
-          DWORD now = GetTickCount();
+          ULONGLONG now = GetTickCount64();
           if (now - startTick >= kSnapshotPhaseStallMs) {
             snapshotStallTriggered = true;
             return true;
@@ -1867,8 +1904,8 @@ static void run_plan_run_worker(std::wstring repo, std::string planName, std::st
   }
   auto run_with_watchdog = [&](const std::vector<std::wstring>& runArgs, bool enableSnapshotStallWatchdog, bool& snapshotStallTriggered) {
     snapshotStallTriggered = false;
-    const DWORD startTick = GetTickCount();
-    DWORD lastEmitTick = startTick;
+    const ULONGLONG startTick = GetTickCount64();
+    ULONGLONG lastEmitTick = startTick;
     bool reachedDataPhase = false;
     return BsafeCore::RunBsafeStream(
         runArgs,
@@ -1881,7 +1918,7 @@ static void run_plan_run_worker(std::wstring repo, std::string planName, std::st
             std::lock_guard<std::mutex> lock(g_activityMtx);
             update_activity_from_telemetry(mt);
           }
-          DWORD nowTick = GetTickCount();
+          ULONGLONG nowTick = GetTickCount64();
           if (nowTick - lastEmitTick < 1500) return;
           lastEmitTick = nowTick;
           int pct = g_activity.progressPct;
@@ -1894,7 +1931,7 @@ static void run_plan_run_worker(std::wstring repo, std::string planName, std::st
         [&]() {
           if (g_stopping.load() || g_backupCancelRequested.load()) return true;
           if (!enableSnapshotStallWatchdog || reachedDataPhase) return false;
-          DWORD now = GetTickCount();
+          ULONGLONG now = GetTickCount64();
           if (now - startTick >= kSnapshotPhaseStallMs) {
             snapshotStallTriggered = true;
             return true;
@@ -2260,7 +2297,7 @@ static BsafeIpc::Message handle_request(const BsafeIpc::Message& req) {
     std::string volume = narrow_utf8(get_arg_value(wargs, L"--volume"));
     const bool trackActivity = (op == "backup" || op == "restore" || op == "verify" || op == "gc" || op == "repack");
     MachineTelemetryState mt;
-    DWORD lastEmitTick = GetTickCount();
+    ULONGLONG lastEmitTick = GetTickCount64();
 
     if (trackActivity) {
       // Force telemetry output so we can parse progress/stats lines.
@@ -2294,7 +2331,7 @@ static BsafeIpc::Message handle_request(const BsafeIpc::Message& req) {
             std::lock_guard<std::mutex> lock(g_activityMtx);
             update_activity_from_telemetry(mt);
           }
-          DWORD nowTick = GetTickCount();
+          ULONGLONG nowTick = GetTickCount64();
           if (nowTick - lastEmitTick < 1500) return;
           lastEmitTick = nowTick;
           int pct = g_activity.progressPct;
@@ -2621,6 +2658,11 @@ static BsafeIpc::Message handle_request(const BsafeIpc::Message& req) {
     resp.fields["smtpUser"] = get_registry_string(HKEY_LOCAL_MACHINE, rootPath, L"ReportSmtpUser", "");
     resp.fields["smtpPassword"] = get_registry_string(HKEY_LOCAL_MACHINE, rootPath, L"ReportSmtpPassword", "");
     resp.fields["from"] = get_registry_string(HKEY_LOCAL_MACHINE, rootPath, L"ReportEmailFrom", "");
+    resp.fields["smtpAuth"] = get_registry_string(HKEY_LOCAL_MACHINE, rootPath, L"ReportSmtpAuth", "password");
+    resp.fields["oauthProvider"] = get_registry_string(HKEY_LOCAL_MACHINE, rootPath, L"ReportSmtpOAuthProvider", "");
+    resp.fields["oauthClientId"] = get_registry_string(HKEY_LOCAL_MACHINE, rootPath, L"ReportSmtpOAuthClientId", "");
+    resp.fields["oauthClientSecret"] = get_registry_string(HKEY_LOCAL_MACHINE, rootPath, L"ReportSmtpOAuthClientSecret", "");
+    resp.fields["oauthTenantId"] = get_registry_string(HKEY_LOCAL_MACHINE, rootPath, L"ReportSmtpOAuthTenantId", "");
     resp.fields["notifyOnSuccess"] = get_registry_string(HKEY_LOCAL_MACHINE, rootPath, L"ReportNotifyBackupSuccess", "1");
     resp.fields["notifyOnFailure"] = get_registry_string(HKEY_LOCAL_MACHINE, rootPath, L"ReportNotifyBackupFailure", "1");
     resp.fields["notifyOnConfigChange"] = get_registry_string(HKEY_LOCAL_MACHINE, rootPath, L"ReportNotifyConfigChanges", "0");
@@ -2683,6 +2725,11 @@ static BsafeIpc::Message handle_request(const BsafeIpc::Message& req) {
     ok = ok && write_if_present("smtpUser", L"ReportSmtpUser", nullptr);
     ok = ok && write_if_present("smtpPassword", L"ReportSmtpPassword", nullptr);
     ok = ok && write_if_present("from", L"ReportEmailFrom", nullptr);
+    ok = ok && write_if_present("smtpAuth", L"ReportSmtpAuth", "password");
+    ok = ok && write_if_present("oauthProvider", L"ReportSmtpOAuthProvider", nullptr);
+    ok = ok && write_if_present("oauthClientId", L"ReportSmtpOAuthClientId", nullptr);
+    ok = ok && write_if_present("oauthClientSecret", L"ReportSmtpOAuthClientSecret", nullptr);
+    ok = ok && write_if_present("oauthTenantId", L"ReportSmtpOAuthTenantId", nullptr);
     ok = ok && write_bool01_if_present("notifyOnSuccess", L"ReportNotifyBackupSuccess", "1");
     ok = ok && write_bool01_if_present("notifyOnFailure", L"ReportNotifyBackupFailure", "1");
     ok = ok && write_bool01_if_present("notifyOnConfigChange", L"ReportNotifyConfigChanges", "0");
@@ -2696,7 +2743,7 @@ static BsafeIpc::Message handle_request(const BsafeIpc::Message& req) {
         std::ostringstream body;
         body << "BSAFE configuration settings were updated.\n\nChanged fields:\n";
         for (const auto& f : changedFields) {
-          if (f == "smtpPassword") continue;
+          if (f == "smtpPassword" || f == "oauthClientSecret") continue;
           body << "- " << f << "\n";
         }
         body << "\nTime (UTC): " << now_iso_utc() << "\n";
@@ -2712,6 +2759,9 @@ static BsafeIpc::Message handle_request(const BsafeIpc::Message& req) {
       RegDeleteValueW(h, L"ReportEmailTo"); RegDeleteValueW(h, L"ReportEmailFrom");
       RegDeleteValueW(h, L"ReportSmtpHost"); RegDeleteValueW(h, L"ReportSmtpPort");
       RegDeleteValueW(h, L"ReportSmtpUseTls"); RegDeleteValueW(h, L"ReportSmtpUser"); RegDeleteValueW(h, L"ReportSmtpPassword");
+      RegDeleteValueW(h, L"ReportSmtpAuth"); RegDeleteValueW(h, L"ReportSmtpOAuthProvider");
+      RegDeleteValueW(h, L"ReportSmtpOAuthClientId"); RegDeleteValueW(h, L"ReportSmtpOAuthClientSecret");
+      RegDeleteValueW(h, L"ReportSmtpOAuthTenantId");
       RegDeleteValueW(h, L"ReportNotifyBackupSuccess"); RegDeleteValueW(h, L"ReportNotifyBackupFailure");
       RegDeleteValueW(h, L"ReportNotifyConfigChanges"); RegDeleteValueW(h, L"ReportNotifyUpdatesAvailable");
       RegCloseKey(h);
@@ -2722,14 +2772,22 @@ static BsafeIpc::Message handle_request(const BsafeIpc::Message& req) {
     std::string to = get_registry_string(HKEY_LOCAL_MACHINE, L"SOFTWARE\\bsafe\\Config", L"ReportEmailTo", "");
     std::string host = get_registry_string(HKEY_LOCAL_MACHINE, L"SOFTWARE\\bsafe\\Config", L"ReportSmtpHost", "");
     if (to.empty() || host.empty()) return make_result(false, "Configure email To and SMTP host first.");
-    std::string useTls = get_registry_string(HKEY_LOCAL_MACHINE, L"SOFTWARE\\bsafe\\Config", L"ReportSmtpUseTls", "1");
+    std::string useTlsStr = get_registry_string(HKEY_LOCAL_MACHINE, L"SOFTWARE\\bsafe\\Config", L"ReportSmtpUseTls", "1");
     Smtp::Config cfg;
     cfg.host     = host;
     cfg.port     = get_registry_string(HKEY_LOCAL_MACHINE, L"SOFTWARE\\bsafe\\Config", L"ReportSmtpPort", "587");
     cfg.from     = get_registry_string(HKEY_LOCAL_MACHINE, L"SOFTWARE\\bsafe\\Config", L"ReportEmailFrom", "");
     cfg.user     = get_registry_string(HKEY_LOCAL_MACHINE, L"SOFTWARE\\bsafe\\Config", L"ReportSmtpUser", "");
     cfg.password = get_registry_string(HKEY_LOCAL_MACHINE, L"SOFTWARE\\bsafe\\Config", L"ReportSmtpPassword", "");
-    cfg.useTls   = (useTls == "1" || useTls == "true");
+    cfg.useTls   = (useTlsStr == "1" || useTlsStr == "true");
+    std::string auth = get_registry_string(HKEY_LOCAL_MACHINE, L"SOFTWARE\\bsafe\\Config", L"ReportSmtpAuth", "password");
+    if (auth == "oauth2") {
+      cfg.authMethod        = Smtp::AuthMethod::OAuth2;
+      cfg.oauthProvider     = get_registry_string(HKEY_LOCAL_MACHINE, L"SOFTWARE\\bsafe\\Config", L"ReportSmtpOAuthProvider", "microsoft");
+      cfg.oauthClientId     = get_registry_string(HKEY_LOCAL_MACHINE, L"SOFTWARE\\bsafe\\Config", L"ReportSmtpOAuthClientId", "");
+      cfg.oauthClientSecret = get_registry_string(HKEY_LOCAL_MACHINE, L"SOFTWARE\\bsafe\\Config", L"ReportSmtpOAuthClientSecret", "");
+      cfg.oauthTenantId     = get_registry_string(HKEY_LOCAL_MACHINE, L"SOFTWARE\\bsafe\\Config", L"ReportSmtpOAuthTenantId", "");
+    }
     auto r = Smtp::send(cfg, to, "BSAFE Report Test",
                         "This is a test email from BSAFE report notification.");
     if (r.ok) return make_result(true, "test email sent");
@@ -2832,7 +2890,16 @@ static BsafeIpc::Message handle_request(const BsafeIpc::Message& req) {
   if (req.verb == "list_snapshots") {
     std::wstring repo = widen_utf8(BsafeIpc::get(req, "repo"));
     if (repo.empty()) return make_result(false, "repo is required", "", 2, "error.repo.required");
-    std::string output = BsafeCore::ListSnapshots(repo, true);
+    std::wstring uncU, uncP;
+    ipc_read_unc_creds(req, uncU, uncP);
+    std::string output = BsafeCore::ListSnapshots(repo, true, uncU, uncP);
+    static constexpr char kListErr[] = "LIST_ERROR\t";
+    if (output.size() > sizeof(kListErr) - 1 &&
+        std::memcmp(output.data(), kListErr, sizeof(kListErr) - 1) == 0) {
+      std::string userMsg = output.substr(sizeof(kListErr) - 1);
+      while (!userMsg.empty() && (userMsg.back() == '\n' || userMsg.back() == '\r')) userMsg.pop_back();
+      return make_result(false, userMsg, "", 2, "error.repo.unreachable");
+    }
     return make_result(true, "ok", output, 0);
   }
   if (req.verb == "list_disk_volumes") {
@@ -2846,7 +2913,9 @@ static BsafeIpc::Message handle_request(const BsafeIpc::Message& req) {
       return resp;
     }
     if (repo.empty()) return make_result(false, "repo is required when bdm is set");
-    std::string output = BsafeCore::ListDiskVolumes(repo, bdm);
+    std::wstring uncU, uncP;
+    ipc_read_unc_creds(req, uncU, uncP);
+    std::string output = BsafeCore::ListDiskVolumes(repo, bdm, uncU, uncP);
     return make_result(true, "ok", output, 0);
   }
   if (req.verb == "delete_destination") {
@@ -2956,8 +3025,10 @@ static BsafeIpc::Message handle_request(const BsafeIpc::Message& req) {
   if (req.verb == "repo_status") {
     const std::wstring repo = widen_utf8(BsafeIpc::get(req, "repo"));
     if (repo.empty()) return make_result(false, "repo is required");
+    std::wstring uncU, uncP;
+    ipc_read_unc_creds(req, uncU, uncP);
     try {
-      BsafeCore::RepoStatusResult status = BsafeCore::GetRepoStatus(repo);
+      BsafeCore::RepoStatusResult status = BsafeCore::GetRepoStatus(repo, uncU, uncP);
       if (!status.ok) {
         return make_result(false, status.errorMessage.empty() ? "repo status failed" : status.errorMessage, "", 2);
       }
@@ -2969,6 +3040,16 @@ static BsafeIpc::Message handle_request(const BsafeIpc::Message& req) {
     } catch (...) {
       return make_result(false, "repo status failed: unknown error", "", 2);
     }
+  }
+  if (req.verb == "recover_repo_preview") {
+    const std::wstring repo = widen_utf8(BsafeIpc::get(req, "repo"));
+    std::wstring uncU, uncP;
+    ipc_read_unc_creds(req, uncU, uncP);
+    const std::string j = BsafeCore::GetRecoverRepoPreviewJson(repo, uncU, uncP);
+    const bool ok = j.find("\"ok\":true") != std::string::npos;
+    BsafeIpc::Message resp = make_result(ok, ok ? "ok" : "recover_repo_preview failed", "", ok ? 0 : 2);
+    resp.fields["data"] = j;
+    return resp;
   }
   if (req.verb == "plan_update") {
     const std::wstring repo = widen_utf8(BsafeIpc::get(req, "repo"));
@@ -3124,7 +3205,13 @@ static BsafeIpc::Message handle_request(const BsafeIpc::Message& req) {
     return make_result(true, "ok", out.str(), 0);
   }
   if (req.verb == "browse_repo") {
-    fs::path repoRoot = fs::path(widen_utf8(BsafeIpc::get(req, "repo")));
+    const std::wstring repoRootW = widen_utf8(BsafeIpc::get(req, "repo"));
+    if (repoRootW.empty()) return make_result(false, "repo is required", "", 2, "error.repo.required");
+    std::wstring uncU, uncP;
+    ipc_read_unc_creds(req, uncU, uncP);
+    if (!BsafeCore::EnsureRepoConnected(repoRootW, uncU, uncP))
+      return make_result(false, "cannot connect to repo (UNC credentials required)", "", 2, "error.repo.unreachable");
+    fs::path repoRoot = fs::path(repoRootW);
     fs::path p = repoRoot;
     std::string subpath = BsafeIpc::get(req, "path");
     if (!subpath.empty()) p = p / widen_utf8(subpath);
@@ -3179,11 +3266,14 @@ static BsafeIpc::Message handle_request(const BsafeIpc::Message& req) {
     std::string pathUtf8 = BsafeIpc::get(req, "path");
     const std::string destination = BsafeIpc::get(req, "destination");
     const std::string password = BsafeIpc::get(req, "password");
+    std::wstring uncU, uncP;
+    ipc_read_unc_creds(req, uncU, uncP);
     if (repo.empty() || manifest.empty())
       return make_result(false, "repo and manifest are required", "", 2, "error.browse_manifest.args");
     if (pathUtf8.empty()) pathUtf8 = "\\";
     std::vector<std::wstring> args = {L"browse", L"--repo", repo, L"--manifest", widen_utf8(manifest), L"--path",
                                         widen_utf8(pathUtf8), L"--list-dir"};
+    append_unc_cli_args(args, repo, uncU, uncP);
     if (!destination.empty()) {
       args.push_back(L"--destination");
       args.push_back(widen_utf8(destination));
@@ -3297,8 +3387,8 @@ static void handle_client(HANDLE pipe) {
   char buf[4096] = {};
   DWORD readN = 0, avail = 0;
   bool requestTooLarge = false;
-  const DWORD startTick = GetTickCount();
-  while (GetTickCount() - startTick < 5000) {
+  const ULONGLONG startTick = GetTickCount64();
+  while (GetTickCount64() - startTick < 5000) {
     if (!PeekNamedPipe(pipe, nullptr, 0, nullptr, &avail, nullptr)) break;
     if (avail == 0) {
       Sleep(10);
@@ -3540,6 +3630,20 @@ static std::string build_heartbeat_json() {
     << "\"timestamp\":\"" << json_escape(now_iso_utc()) << "\"";
   if (g_license_server_unreachable.load())
     o << ",\"license_server_unreachable\":true";
+
+  {
+    std::lock_guard<std::mutex> alock(g_activityMtx);
+    bool running = (!g_activity.operation.empty() && g_activity.status == "running");
+    o << ",\"activity_status\":\"" << (running ? "running" : "idle") << "\"";
+    if (running) {
+      o << ",\"activity_operation\":\"" << json_escape(g_activity.operation) << "\""
+        << ",\"activity_plan_name\":\"" << json_escape(g_activity.planName.empty() ? "default" : g_activity.planName) << "\""
+        << ",\"activity_phase\":\"" << json_escape(g_activity.phase) << "\""
+        << ",\"activity_progress_pct\":" << g_activity.progressPct
+        << ",\"activity_bytes_processed\":" << g_activity.bytesProcessed;
+    }
+  }
+
   o << "}";
   return o.str();
 }
@@ -3616,7 +3720,7 @@ static void execute_remote_command_worker(std::string cmdId, std::string command
   }
 
   MachineTelemetryState mt;
-  DWORD lastEmitTick = GetTickCount();
+  ULONGLONG lastEmitTick = GetTickCount64();
   std::string usePlan = planName.empty() ? "default" : planName;
 
   if (trackActivity) {
@@ -3643,7 +3747,7 @@ static void execute_remote_command_worker(std::string cmdId, std::string command
           std::lock_guard<std::mutex> lock(g_activityMtx);
           update_activity_from_telemetry(mt);
         }
-        DWORD nowTick = GetTickCount();
+        ULONGLONG nowTick = GetTickCount64();
         if (nowTick - lastEmitTick < 1500) return;
         lastEmitTick = nowTick;
         int pct = g_activity.progressPct;
@@ -3842,7 +3946,7 @@ static bool ws_agent_loop(const std::string& server, const std::string& apiKey) 
             "set_destination_credentials", "get_destination_credentials_user",
             "get_backup_path", "set_backup_path",
             "plan_list", "plan_add", "plan_update", "plan_delete", "plan_run",
-            "list_snapshots", "repo_status", "browse_repo", "browse_manifest", "list_disk_volumes",
+            "list_snapshots", "repo_status", "recover_repo_preview", "browse_repo", "browse_manifest", "list_disk_volumes",
             "license_status", "license_refresh", "license_activate", "license_clear",
             "report_email_get", "report_email_set", "report_email_clear", "report_email_test",
             "scheduler_catchup_get", "scheduler_catchup_set",

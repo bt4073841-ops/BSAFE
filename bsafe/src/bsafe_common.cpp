@@ -2,6 +2,7 @@
 #include "bsafe_log.h"
 
 #include <chrono>
+#include <regex>
 #include <sstream>
 #include <stdexcept>
 #include <thread>
@@ -328,6 +329,15 @@ void set_file_size(HANDLE h, uint64_t size) {
 bool file_exists(const fs::path& p) {
   std::error_code ec;
   return fs::exists(p, ec) && !ec;
+}
+
+bool IsDiskInternalBsmFilename(const std::wstring& filename) {
+  if (filename.size() < 12) return false;
+  const wchar_t* s = filename.c_str();
+  const size_t n = filename.size();
+  if (n < 4 || _wcsicmp(s + n - 4, L".bsm") != 0) return false;
+  static const std::wregex re(LR"(-disk\d+-(?:meta-|part\d+-))", std::regex_constants::icase);
+  return std::regex_search(filename, re);
 }
 
 HANDLE UniqueHandle::release() {

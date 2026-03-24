@@ -280,13 +280,14 @@ public partial class MainWindow
         return grid;
     }
 
-    private void RegisterSection(string key, UIElement content)
+    private void RegisterSection(string key, UIElement content,
+        ScrollBarVisibility horizontalScroll = ScrollBarVisibility.Auto)
     {
         var scroll = new ScrollViewer
         {
             Content = content,
             VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
-            HorizontalScrollBarVisibility = ScrollBarVisibility.Auto
+            HorizontalScrollBarVisibility = horizontalScroll
         };
         var host = new Border
         {
@@ -513,18 +514,36 @@ public partial class MainWindow
         var baseDir = AppContext.BaseDirectory;
         if (!string.IsNullOrEmpty(baseDir))
         {
-            var exeInSameDir = Path.Combine(baseDir.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar), "bsafe.exe");
+            var dir = baseDir.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+#if BSAFE_RECOVERY_MEDIA
+            var recovery = Path.Combine(dir, "bsafe_recovery.exe");
+            if (File.Exists(recovery))
+                return recovery;
+#else
+            var exeInSameDir = Path.Combine(dir, "bsafe.exe");
             if (File.Exists(exeInSameDir))
                 return exeInSameDir;
+#endif
         }
         var installDir = Environment.GetEnvironmentVariable("BSAFE_INSTALL_DIR");
         if (!string.IsNullOrWhiteSpace(installDir))
         {
-            var exeInInstall = Path.Combine(installDir.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar), "bsafe.exe");
+            var id = installDir.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+#if BSAFE_RECOVERY_MEDIA
+            var r = Path.Combine(id, "bsafe_recovery.exe");
+            if (File.Exists(r))
+                return r;
+#else
+            var exeInInstall = Path.Combine(id, "bsafe.exe");
             if (File.Exists(exeInInstall))
                 return exeInInstall;
+#endif
         }
+#if BSAFE_RECOVERY_MEDIA
+        return "bsafe_recovery.exe";
+#else
         return "bsafe.exe";
+#endif
     }
 
     // ── License gating ──────────────────────────────────────────────────
@@ -533,10 +552,14 @@ public partial class MainWindow
 
     private bool RequireLicense(string operation = "This operation")
     {
+#if BSAFE_RECOVERY_MEDIA
+        return true;
+#else
         if (_licenseActive) return true;
         ShowFeedbackOnDispatcher($"{operation} requires an active license. Go to the License tab to activate.", true);
         AppendOutput($"[{DateTime.Now:T}] [{operation}] Blocked: no active license.");
         return false;
+#endif
     }
 
     private void UpdateLicenseGateVisuals()
@@ -547,16 +570,19 @@ public partial class MainWindow
 
     // ── IPC / feedback utilities ─────────────────────────────────────────
 
-    private async Task<bool> ExecuteIpcAsync(string verb, Dictionary<string, string>? fields = null)
+    private async Task<bool> ExecuteIpcAsync(string verb, Dictionary<string, string>? fields = null, bool allowDuringBusy = false)
     {
-        if (_operationRunning)
+        if (!allowDuringBusy)
         {
-            AppendOutput($"[{DateTime.Now:T}] [{verb}] Busy - please wait for the current task to finish.");
-            ShowFeedbackOnDispatcher("Please wait, a task is still running...", false);
-            return false;
+            if (_operationRunning)
+            {
+                AppendOutput($"[{DateTime.Now:T}] [{verb}] Busy - please wait for the current task to finish.");
+                ShowFeedbackOnDispatcher("Please wait, a task is still running...", false);
+                return false;
+            }
+            _operationRunning = true;
+            _busyRing.IsIndeterminate = true;
         }
-        _operationRunning = true;
-        _busyRing.IsIndeterminate = true;
         var result = false;
         if (!LicenseVerbs.Contains(verb))
             _statusText.Text = $"Running: {verb}";
@@ -631,8 +657,11 @@ public partial class MainWindow
         }
         finally
         {
-            _busyRing.IsIndeterminate = false;
-            _operationRunning = false;
+            if (!allowDuringBusy)
+            {
+                _busyRing.IsIndeterminate = false;
+                _operationRunning = false;
+            }
         }
         return result;
     }
@@ -752,7 +781,7 @@ public partial class MainWindow
     {
         if (_serviceUnreachableShown) return;
         _serviceUnreachableShown = true;
-        ShowFeedbackOnDispatcher("BSAFE Service is not running. Start the service to use destinations, plans, and backups.", true, 0);
+        ShowFeedbackOnDispatcher("BSAFE Service is not running. Start the service to use locations, plans, and backups.", true, 0);
         if (_feedbackStripPanel != null && _startServiceBtn != null && !_feedbackStripPanel.Children.Contains(_startServiceBtn))
             _feedbackStripPanel.Children.Add(_startServiceBtn);
         AppendOutput($"[{DateTime.Now:T}] [IPC] BSAFE Service is not running. Start the service (e.g. sc start BSAFEService) or use Services to start BSAFE Service.");

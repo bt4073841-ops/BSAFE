@@ -12,6 +12,7 @@
   <String Id="ExitDlgDescription" Overridable="yes" Value="You can close this window." />
   <String Id="ExitDialogTitle" Overridable="yes" Value="{\BsafeTitleFont}Completing the [ProductName] Setup Wizard" />
   <String Id="ExitDialogDescription" Overridable="yes" Value="You can close this window." />
+  <String Id="WIXUI_EXITDIALOGOPTIONALCHECKBOXTEXT" Overridable="yes" Value="Launch BSAFE Agent" />
   <String Id="UserExitTitle" Overridable="yes" Value="{\BsafeTitleFont}Completing the [ProductName] Setup Wizard" />
   <String Id="UserExitDescription1" Overridable="yes" Value="You can close this window." />
   <String Id="UserExitDescription2" Overridable="yes" Value="Click the Finish button to exit the Setup Wizard." />

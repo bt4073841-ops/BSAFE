@@ -74,7 +74,6 @@
     <UI>
       <TextStyle Id="BsafeTitleFont" FaceName="Tahoma" Size="12" Bold="yes" Red="135" Green="206" Blue="250" />
       <ProgressText Action="CA_KillUI" Message="Closing BSAFE Agent" />
-      <ProgressText Action="CA_LaunchAgentUi" Message="Starting BSAFE Agent" />
       <ProgressText Action="CA_KillCLI" Message="Closing BSAFE processes" />
       <ProgressText Action="StartServices" Message="Starting services" />
       <ProgressText Action="StopServices" Message="Stopping services" />
@@ -192,6 +191,9 @@
     </StandardDirectory>
 
     <Property Id="NOSTART" Secure="yes" />
+    <!-- Exit dialog: optional launch (WixUI). Checked by default; honor NOSTART=1 and silent installs (UILevel 2). -->
+    <Property Id="WIXUI_EXITDIALOGOPTIONALCHECKBOX" Value="1" />
+    <Property Id="WixShellExecTarget" Value="[#filBsafeLocalLauncher]" />
     <!-- Remove path: launch standard Windows Installer uninstall for the already-installed product (same as appwiz.cpl).
          Uses cmd start so msiexec runs after this bootstrap UI exits, avoiding another-installation-in-progress (1618). -->
     <SetProperty Id="BSAFE_CMD_EXE" Value="[SystemFolder]cmd.exe" After="AppSearch" Sequence="ui" />
@@ -219,14 +221,12 @@
         Condition="BSAFE_CURRENT_INSTALL_EXISTS" />
     <!-- Credential cleanup during standard REMOVE=ALL flow (runs bsafe.exe uninstall-cleanup before files are removed). -->
     <CustomAction Id="CA_UninstallCleanup" FileRef="filBsafeCli" ExeCommand="uninstall-cleanup" Execute="deferred" Return="ignore" Impersonate="no" />
-    <!-- Launch GUI after successful install/upgrade: interactive only (UILevel 2 = none/silent), honor NOSTART=1.
-         Must be immediate (not commit/deferred): scheduling commit actions after InstallFinalize causes MSI error 2762. -->
-    <CustomAction Id="CA_LaunchAgentUi" FileRef="filBsafeLocalLauncher" ExeCommand="" Impersonate="yes" Return="asyncNoWait" />
+    <!-- Launch GUI from Exit dialog Finish (WixShellExec + [#fileId]). FileRef CA after InstallFinalize is unreliable in practice. -->
+    <CustomAction Id="CA_LaunchAgentUiExit" BinaryRef="Wix4UtilCA_$(sys.BUILDARCHSHORT)" DllEntry="WixShellExec" Execute="immediate" Impersonate="yes" Return="ignore" />
     <InstallExecuteSequence>
       <Custom Action="CA_KillUI" Before="InstallValidate" Condition="Installed OR BSAFE_CURRENT_INSTALL_EXISTS" />
       <Custom Action="CA_KillCLI" After="CA_KillUI" Condition="Installed OR BSAFE_CURRENT_INSTALL_EXISTS" />
       <Custom Action="CA_UninstallCleanup" Before="RemoveFiles" Condition="REMOVE=&quot;ALL&quot;" />
-      <Custom Action="CA_LaunchAgentUi" After="InstallFinalize" Condition="REMOVE&lt;&gt;&quot;ALL&quot; AND NOSTART&lt;&gt;&quot;1&quot; AND UILevel&lt;&gt;2" />
     </InstallExecuteSequence>
   </Package>
 

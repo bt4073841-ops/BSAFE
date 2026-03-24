@@ -101,7 +101,11 @@ public partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
+#if BSAFE_RECOVERY_MEDIA
+        Title = "BSAFE Recovery";
+#else
         Title = "BSAFE Agent";
+#endif
         _planEncryptCheck.Style = (Style)FindResource("EncryptCheckBoxStyle");
         var whiteOutlineCheckStyle = (Style)FindResource("EncryptCheckBoxStyle");
         foreach (var chk in new CheckBox[] { _dontVerifyCheck, _managerIgnoreCertCheck, _scheduleDayMon, _scheduleDayTue, _scheduleDayWed, _scheduleDayThu, _scheduleDayFri, _scheduleDaySat, _scheduleDaySun, _scheduleDayEvery })
@@ -194,12 +198,24 @@ public partial class MainWindow : Window
 
     private async Task StartupSequenceAsync()
     {
+#if BSAFE_RECOVERY_MEDIA
+        try
+        {
+            _statusText.Text = "Ready";
+            ShowSection("recover");
+        }
+        finally
+        {
+            _startupComplete = true;
+        }
+        return;
+#else
         try
         {
             ShowBackupHomeView();
             ShowPlanListLoading("Connecting to service...");
             await ProbeServiceOnStartupAsync();
-            ShowPlanListLoading("Loading destinations...");
+            ShowPlanListLoading("Loading locations...");
             await LoadDestinationsAsync();
             ShowPlanListLoading("Loading backup plans...");
             await ListPlansAsync();
@@ -218,6 +234,7 @@ public partial class MainWindow : Window
             UpdateLicenseGateVisuals();
             _ = AutoNavigateToActiveOperationAsync();
         }
+#endif
     }
 
     private async Task AutoNavigateToActiveOperationAsync()
@@ -346,6 +363,12 @@ public partial class MainWindow : Window
         topBar.Children.Add(logoImage);
 
         var navRow = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(28, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
+#if BSAFE_RECOVERY_MEDIA
+        navRow.Children.Add(NavBtn("recover", "Recover"));
+        navRow.Children.Add(NavBtn("cli", "Command line"));
+        navRow.Children.Add(NavBtn("output", "Logs"));
+        navRow.Children.Add(NavBtn("about", "About"));
+#else
         navRow.Children.Add(NavBtn("plans", "Backup"));
         navRow.Children.Add(NavBtn("recover", "Recover"));
         navRow.Children.Add(NavBtn("reports", "Reports"));
@@ -353,6 +376,7 @@ public partial class MainWindow : Window
         navRow.Children.Add(NavBtn("license", "License"));
         navRow.Children.Add(NavBtn("output", "Logs"));
         navRow.Children.Add(NavBtn("about", "About"));
+#endif
         Grid.SetColumn(navRow, 1);
         topBar.Children.Add(navRow);
 
@@ -373,6 +397,9 @@ public partial class MainWindow : Window
         _topBarLicenseBadge.Child = _topBarLicenseText;
         statusArea.Children.Add(_topBarLicenseBadge);
         statusArea.Children.Add(_managedStatusBadge);
+#if BSAFE_RECOVERY_MEDIA
+        statusArea.Visibility = Visibility.Collapsed;
+#endif
         Grid.SetColumn(statusArea, 2);
         topBar.Children.Add(statusArea);
 
@@ -460,13 +487,18 @@ public partial class MainWindow : Window
         root.Children.Add(progressPanel);
         _progressBar.Tag = progressPanel;
 
+#if !BSAFE_RECOVERY_MEDIA
         RegisterSection("licensing", BuildManageSection());
         RegisterSection("license", BuildLicenseSection());
         RegisterSection("plans", BuildBackupSection());
-        RegisterSection("recover", BuildRecoverSection());
         RegisterSection("reports", BuildReportsSection());
+#endif
+        RegisterSection("recover", BuildRecoverSection(), ScrollBarVisibility.Disabled);
         RegisterSection("output", BuildLogsSection());
         RegisterSection("about", BuildAboutSection(ver: Assembly.GetExecutingAssembly().GetName().Version?.ToString() ?? "0.0.0.1"));
+#if BSAFE_RECOVERY_MEDIA
+        RegisterSection("cli", BuildRecoveryCliSection());
+#endif
 
         var licBannerText = new TextBlock
         {
@@ -513,7 +545,11 @@ public partial class MainWindow : Window
         Grid.SetRow(outerPanel, 3);
         root.Children.Add(outerPanel);
 
+#if BSAFE_RECOVERY_MEDIA
+        ShowSection("recover");
+#else
         ShowSection("plans");
+#endif
         Content = root;
     }
 
@@ -521,6 +557,31 @@ public partial class MainWindow : Window
     {
         var sp = new StackPanel();
         sp.Children.Add(SectionTitle("Logs"));
+#if BSAFE_RECOVERY_MEDIA
+        sp.Children.Add(GlassCard(new StackPanel
+        {
+            Children =
+            {
+                Row(
+                    BtnSub("Version", async (_, _) =>
+                    {
+                        try
+                        {
+                            var (code, stdout, stderr) =
+                                await RecoveryEnvironment.RunAsync("version", TimeSpan.FromSeconds(30));
+                            AppendOutput($"[{DateTime.Now:T}] [version] exit {code}\n{stdout}{stderr}");
+                        }
+                        catch (Exception ex)
+                        {
+                            AppendOutput($"[{DateTime.Now:T}] [version] ERROR {ex.Message}");
+                        }
+                    }),
+                    BtnSub("Clear", (_, _) => { _outputBox.Text = string.Empty; _statusText.Text = "Logs cleared"; })
+                ),
+                StyledInput(_outputBox)
+            }
+        }, 16, 14));
+#else
         sp.Children.Add(GlassCard(new StackPanel
         {
             Children =
@@ -532,6 +593,7 @@ public partial class MainWindow : Window
                 StyledInput(_outputBox)
             }
         }, 16, 14));
+#endif
         return sp;
     }
 
@@ -653,6 +715,13 @@ public partial class MainWindow : Window
         finally { _progressBackupStopBtn.IsEnabled = true; }
     }
 
+#if BSAFE_RECOVERY_MEDIA
+    private void ProgressCancelBtn_Click(object? sender, RoutedEventArgs e)
+    {
+        AppendOutput(
+            $"[{DateTime.Now:T}] [cancel] Cancel is not wired for recovery media. If the tool hangs, close this window.");
+    }
+#else
     private async void ProgressCancelBtn_Click(object? sender, RoutedEventArgs e)
     {
         try
@@ -668,6 +737,7 @@ public partial class MainWindow : Window
             AppendOutput($"[{DateTime.Now:T}] [cancel] ERROR " + ex.Message);
         }
     }
+#endif
 
     private static string GetPhaseDisplayName(string phase)
     {
@@ -677,6 +747,9 @@ public partial class MainWindow : Window
         if (p == "pack_store") return "Opening pack store...";
         if (p == "preflight") return "Preparing...";
         if (p == "disk_meta") return "Backing up disk metadata...";
+        if (p == "disk_meta_read") return "Reading disk layout (metadata)...";
+        if (p == "disk_raw") return "Backing up raw partition...";
+        if (p == "disk_raw_volume") return "Backing up raw volume extent...";
         if (p == "open_volume") return "Opening volume...";
         if (p == "snapshot") return "Creating snapshot...";
         if (p == "open_snapshot") return "Opening snapshot...";
@@ -690,11 +763,14 @@ public partial class MainWindow : Window
         return phase;
     }
 
-    /// <summary>True if the phase is a data phase where progress percent is meaningful (backup_data, seal, commit).</summary>
+    /// <summary>True if the phase is a data phase where progress percent is meaningful (volume backup, whole-disk raw reads, seal, commit).</summary>
     private static bool IsDataPhase(string? phase)
     {
         if (string.IsNullOrWhiteSpace(phase)) return false;
         return phase.IndexOf("backup_data", StringComparison.OrdinalIgnoreCase) >= 0
+               || string.Equals(phase, "disk_raw", StringComparison.OrdinalIgnoreCase)
+               || string.Equals(phase, "disk_raw_volume", StringComparison.OrdinalIgnoreCase)
+               || string.Equals(phase, "disk_meta_read", StringComparison.OrdinalIgnoreCase)
                || string.Equals(phase, "seal", StringComparison.OrdinalIgnoreCase)
                || string.Equals(phase, "commit", StringComparison.OrdinalIgnoreCase)
                || string.Equals(phase, "restore", StringComparison.OrdinalIgnoreCase);

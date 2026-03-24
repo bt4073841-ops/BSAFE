@@ -4,14 +4,17 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>BSAFE Dashboard</title>
+<link rel="preload" as="image" href="/static/images/hero-bg-tile.jpg" fetchpriority="high">
 <link rel="stylesheet" href="/static/css/manager.css">
 </head>
 <body>
+<div id="bsafe-bg-layer" aria-hidden="true"></div>
 <div class="toast-container" id="toastContainer"></div>
 
 <div class="layout">
+<div class="sidebar-overlay" id="sidebarOverlay" onclick="closeSidebar()"></div>
 <!-- Sidebar -->
-<aside class="sidebar">
+<aside class="sidebar" id="sidebar">
   <a class="sidebar-brand" href="/">
     <img src="/static/images/banner-main.png" alt="BSAFE" style="height:28px;width:auto">
     <span class="ver" id="sidebarVer">v0.0.0.1</span>
@@ -66,6 +69,9 @@
 <!-- Main content -->
 <div class="main-wrap">
 <div class="topbar">
+  <button class="hamburger" id="hamburgerBtn" onclick="toggleSidebar()" aria-label="Menu">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/></svg>
+  </button>
   <div class="topbar-title" id="topbarTitle">Dashboard</div>
   <div class="topbar-spacer"></div>
   <input class="topbar-search" id="globalSearch" type="text" placeholder="Search agents, machines...">
@@ -98,14 +104,14 @@
       </div>
     </div>
   </div>
-  <div style="display:flex;gap:.5rem;align-items:center;margin-bottom:.75rem">
-    <input id="agentSearch" type="text" class="topbar-search" style="width:320px" placeholder="Filter agents (machine, plan, repo, os, version)">
+  <div class="filter-row">
+    <input id="agentSearch" type="text" class="topbar-search filter-input" placeholder="Filter agents (machine, plan, repo, os, version)">
     <button class="btn btn-ghost btn-sm" onclick="clearAgentSearch()">Clear</button>
   </div>
   <div class="grid" id="agentGrid"></div>
   <div class="section-header" style="margin-top:1.5rem"><h2>Machines (from reports)</h2></div>
-  <div style="display:flex;gap:.5rem;align-items:center;margin-bottom:.75rem">
-    <input id="machineSearch" type="text" class="topbar-search" style="width:320px" placeholder="Filter machines (machine, operation, result)">
+  <div class="filter-row">
+    <input id="machineSearch" type="text" class="topbar-search filter-input" placeholder="Filter machines (machine, operation, result)">
     <button class="btn btn-ghost btn-sm" onclick="clearMachineSearch()">Clear</button>
   </div>
   <div class="grid" id="machineGrid"></div>
@@ -123,12 +129,14 @@
 <!-- Commands Panel (scheduled jobs) -->
 <div class="panel" id="panelCommands">
   <div class="section-header"><h2>Scheduled &amp; Queued Commands</h2></div>
-  <div style="display:flex;gap:.75rem;align-items:flex-end;flex-wrap:wrap;margin-bottom:.75rem">
+  <div class="inline-form" style="margin-bottom:.75rem">
     <div class="form-row"><label>Machine filter</label><input id="schedFilterMachine" type="text" placeholder="All machines"></div>
     <div class="form-row"><label>Status</label>
       <select id="schedFilterStatus"><option value="">All</option><option value="pending">Pending</option><option value="running">Running</option><option value="completed">Completed</option><option value="failed">Failed</option><option value="expired">Expired</option></select></div>
-    <div class="form-row"><label>&nbsp;</label><button class="btn btn-primary btn-sm" onclick="renderScheduledJobs()">Apply</button></div>
-    <div class="form-row"><label>&nbsp;</label><button class="btn btn-ghost btn-sm" onclick="loadScheduledJobs()">Refresh</button></div>
+    <div class="inline-form-actions">
+      <button class="btn btn-primary btn-sm" onclick="renderScheduledJobs()">Apply</button>
+      <button class="btn btn-ghost btn-sm" onclick="loadScheduledJobs()">Refresh</button>
+    </div>
   </div>
   <div id="scheduledJobsTable"></div>
 </div>
@@ -138,18 +146,18 @@
   <div class="section-header"><h2>Machine Groups</h2></div>
   <div class="panel-card">
     <h3>Create / Update Group</h3>
-    <div style="display:flex;gap:.75rem;align-items:flex-end;flex-wrap:wrap">
+    <div class="inline-form">
       <div class="form-row"><label>Group name</label><input id="newGroupName" type="text" placeholder="prod"></div>
       <div class="form-row"><label>Description</label><input id="newGroupDesc" type="text" placeholder="Production servers"></div>
-      <div class="form-row"><label>&nbsp;</label><button class="btn btn-primary btn-sm" onclick="addGroup()">Save Group</button></div>
+      <div class="inline-form-actions"><button class="btn btn-primary btn-sm" onclick="addGroup()">Save Group</button></div>
     </div>
   </div>
   <div class="panel-card">
     <h3>Add Machine to Group</h3>
-    <div style="display:flex;gap:.75rem;align-items:flex-end;flex-wrap:wrap">
+    <div class="inline-form">
       <div class="form-row"><label>Group</label><input id="newGroupMemberGroup" type="text" placeholder="prod"></div>
       <div class="form-row"><label>Machine</label><input id="newGroupMemberMachine" type="text" placeholder="MACHINE01"></div>
-      <div class="form-row"><label>&nbsp;</label><button class="btn btn-primary btn-sm" onclick="addGroupMember()">Add</button></div>
+      <div class="inline-form-actions"><button class="btn btn-primary btn-sm" onclick="addGroupMember()">Add</button></div>
     </div>
   </div>
   <div id="groupTableWrap"></div>
@@ -164,6 +172,34 @@
     <div class="form-grid">
       <div class="form-row"><label>API Key</label><input id="settingsApiKey" type="text" readonly></div>
       <div class="form-row"><label>Join Command</label><input id="settingsJoinCmd" type="text" readonly></div>
+    </div>
+  </div>
+  <div class="panel-card">
+    <h3>Display</h3>
+    <div class="detail">Dates show as <strong>12th of Oct 2026</strong> so the day is never confused with the month. The clock (12- or 24-hour) follows the locale you choose; pick <strong>Browser default</strong> for your browser language.</div>
+    <div class="form-grid" style="margin-top:.5rem">
+      <div class="form-row"><label for="settingsDisplayLocale">Date and time locale</label>
+        <select id="settingsDisplayLocale">
+          <option value="">Browser default</option>
+          <option value="en-US">English (United States)</option>
+          <option value="en-GB">English (United Kingdom)</option>
+          <option value="en-AU">English (Australia)</option>
+          <option value="de-DE">German (Germany)</option>
+          <option value="fr-FR">French (France)</option>
+          <option value="es-ES">Spanish (Spain)</option>
+          <option value="it-IT">Italian (Italy)</option>
+          <option value="nl-NL">Dutch (Netherlands)</option>
+          <option value="pl-PL">Polish (Poland)</option>
+          <option value="pt-BR">Portuguese (Brazil)</option>
+          <option value="sv-SE">Swedish (Sweden)</option>
+          <option value="da-DK">Danish (Denmark)</option>
+          <option value="nb-NO">Norwegian Bokmål (Norway)</option>
+          <option value="fi-FI">Finnish (Finland)</option>
+          <option value="ja-JP">Japanese (Japan)</option>
+          <option value="ko-KR">Korean (Korea)</option>
+          <option value="zh-CN">Chinese (China)</option>
+        </select>
+      </div>
     </div>
   </div>
   <div class="panel-card">
@@ -201,11 +237,11 @@
   <div id="userTableWrap"></div>
   <div class="panel-card" style="margin-top:1.25rem">
     <h3>Change My Password</h3>
-    <div style="display:flex;gap:.75rem;align-items:flex-end;flex-wrap:wrap">
+    <div class="inline-form">
       <div class="form-row"><label>Current</label><div class="pw-wrap"><input id="cpCur" type="password"></div></div>
       <div class="form-row"><label>New</label><div class="pw-wrap"><input id="cpNew" type="password"></div></div>
       <div class="form-row"><label>Confirm</label><div class="pw-wrap"><input id="cpConf" type="password"></div></div>
-      <div class="form-row"><label>&nbsp;</label><button class="btn btn-primary btn-sm" onclick="changeMyPw()">Change</button></div>
+      <div class="inline-form-actions"><button class="btn btn-primary btn-sm" onclick="changeMyPw()">Change</button></div>
     </div>
     <div id="cpMsg"></div>
   </div>
@@ -249,11 +285,11 @@
     <!-- Backup Home (landing) -->
     <div id="bkHome">
       <h3>Choose Backup Action</h3>
-      <p class="detail">Set up a destination, create a plan, or review your existing backup list.</p>
+      <p class="detail">Set up a location, create a plan, or review your existing backup list.</p>
       <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:1rem;margin-top:1rem">
         <div class="card" style="cursor:pointer" onclick="bkShowView('dest')">
-          <h3>Destinations</h3>
-          <div class="detail">Add or edit a backup destination. Configure local or UNC storage.</div>
+          <h3>Locations</h3>
+          <div class="detail">Add or edit a backup location. Configure local or UNC storage.</div>
         </div>
         <div class="card" style="cursor:pointer" onclick="bkNewPlan()">
           <h3>Create Plan</h3>
@@ -266,18 +302,24 @@
       </div>
       <div class="panel-card" style="margin-top:1.25rem">
         <h3>Quick Actions</h3>
-        <div style="display:flex;gap:.75rem;align-items:flex-end;flex-wrap:wrap">
-          <div class="form-row"><label>Plan name</label><input id="backupPlanName" type="text" value="default" placeholder="default"></div>
-          <div class="form-row"><label>Volume (optional)</label>
-            <div style="display:flex;gap:.35rem;align-items:center;flex-wrap:wrap">
+        <div class="qa-fields">
+          <div class="qa-field qa-plan">
+            <label for="backupPlanName">Plan name</label>
+            <input id="backupPlanName" type="text" value="default" placeholder="default">
+          </div>
+          <div class="qa-field qa-vol">
+            <label for="backupVolumeSelect">Volume (optional)</label>
+            <div class="qa-vol-row">
               <select id="backupVolumeSelect" class="backup-vol-select" title="Drives and disks from the agent (same source as Create Plan)"></select>
               <button type="button" class="btn btn-ghost btn-sm" onclick="loadQuickBackupVolumes(true)" title="Reload list from agent">Refresh</button>
             </div>
           </div>
-          <div class="form-row"><label>&nbsp;</label><button class="btn btn-primary btn-sm" onclick="runRemoteBackup()">Run Backup</button></div>
-          <div class="form-row"><label>&nbsp;</label><button class="btn btn-ghost btn-sm" onclick="pauseRemoteBackup()">Pause</button></div>
-          <div class="form-row"><label>&nbsp;</label><button class="btn btn-ghost btn-sm" onclick="resumeRemoteBackup()">Resume</button></div>
-          <div class="form-row"><label>&nbsp;</label><button class="btn btn-outline-danger btn-sm" onclick="cancelRemoteBackup()">Cancel</button></div>
+        </div>
+        <div class="qa-actions">
+          <button class="btn btn-primary btn-sm" onclick="runRemoteBackup()">Run Backup</button>
+          <button class="btn btn-ghost btn-sm" onclick="pauseRemoteBackup()">Pause</button>
+          <button class="btn btn-ghost btn-sm" onclick="resumeRemoteBackup()">Resume</button>
+          <button class="btn btn-outline-danger btn-sm" onclick="cancelRemoteBackup()">Cancel</button>
         </div>
         <div id="backupMsg" style="margin-top:.4rem"></div>
       </div>
@@ -290,19 +332,19 @@
       </div>
     </div>
 
-    <!-- Destinations view -->
+    <!-- Locations view -->
     <div id="bkDest" style="display:none">
       <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:.75rem">
-        <h3 style="margin:0">Manage Destinations</h3>
+        <h3 style="margin:0">Manage Locations</h3>
         <div style="display:flex;gap:.5rem">
           <button class="btn btn-ghost btn-sm" onclick="bkShowView('home')">Back</button>
           <button class="btn btn-ghost btn-sm" onclick="loadRemoteDestinations()">Refresh</button>
         </div>
       </div>
-      <p class="detail">Add or edit local and UNC destinations. For UNC paths, store credentials and test access before saving plans.</p>
+      <p class="detail">Add or edit local and UNC locations. For UNC paths, store credentials before saving plans.</p>
       <div id="remoteDestContent" class="detail" style="color:var(--muted);margin-bottom:1rem">Loading...</div>
       <div class="panel-card">
-        <h3 id="destFormTitle">Add Destination</h3>
+        <h3 id="destFormTitle">Add Location</h3>
         <div class="form-grid">
           <div class="form-row"><label>Name</label><input id="destAddName" type="text" placeholder="my-dest"></div>
           <div class="form-row"><label>Path / UNC</label><input id="destAddRepo" type="text" placeholder="\\\\server\\share or D:\\Backup"></div>
@@ -338,10 +380,10 @@
           <button class="btn btn-ghost btn-sm" onclick="bkShowView('home')">Back</button>
         </div>
       </div>
-      <p class="detail">Choose a destination, set retention and schedule, then save or run the plan.</p>
+      <p class="detail">Choose a location, set retention and schedule, then save or run the plan.</p>
       <div class="panel-card">
         <div class="form-grid">
-          <div class="form-row"><label>Destination</label><select id="planDest"></select></div>
+          <div class="form-row"><label>Location</label><select id="planDest"></select></div>
           <div class="form-row"><label>Plan Name</label><input id="planName" type="text" value="default" placeholder="default"></div>
           <div class="form-row"><label>Plan Type</label><select id="planType"><option value="incremental">Incremental</option><option value="bare_metal">Bare Metal</option></select></div>
           <div class="form-row"><label>Keep Days</label><input id="planKeepDays" type="number" value="7" placeholder="7" style="width:100px"></div>
@@ -405,6 +447,29 @@
     <div class="recover-crumb" id="recoverCrumb">Recover</div>
     <div id="recoverRepoLine" class="recover-repo-line"></div>
 
+    <div class="panel-card" style="margin-bottom:1rem">
+      <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:.5rem">
+        <h3 style="margin:0">Backup locations</h3>
+        <button type="button" class="btn btn-ghost btn-sm" id="recoverAddLocToggleBtn" onclick="toggleRecoverAddLocation()">Add Location</button>
+      </div>
+      <p class="detail">Same entries as <strong>Backup &gt; Locations</strong> on the agent. Add a UNC path here if snapshots need stored SMB credentials.</p>
+      <div id="recoverAddLocPanel" style="display:none;margin-top:1rem;padding-top:1rem;border-top:1px solid var(--border)">
+        <h4 style="margin:0 0 .5rem;font-size:1rem">New location</h4>
+        <p class="detail" style="margin-bottom:.75rem">For UNC shares, enter SMB user and password, then Save.</p>
+        <div class="form-grid">
+          <div class="form-row"><label>Name</label><input id="recoverAddLocName" type="text" placeholder="my-share"></div>
+          <div class="form-row"><label>Path / UNC</label><input id="recoverAddLocRepo" type="text" placeholder="\\\\server\\share or D:\\Backup"></div>
+          <div class="form-row"><label>Username (UNC)</label><input id="recoverAddLocUser" type="text" placeholder="DOMAIN\\user"></div>
+          <div class="form-row"><label>Password (UNC)</label><div class="pw-wrap"><input id="recoverAddLocPass" type="password" autocomplete="off"></div></div>
+        </div>
+        <div style="display:flex;gap:.5rem;flex-wrap:wrap;margin-top:.75rem">
+          <button type="button" class="btn btn-primary btn-sm" onclick="recoverSaveAddLocation()">Save</button>
+          <button type="button" class="btn btn-ghost btn-sm" onclick="recoverClearAddLocationForm()">Clear</button>
+        </div>
+        <div id="recoverAddLocMsg" style="margin-top:.4rem"></div>
+      </div>
+    </div>
+
     <div class="panel-card recover-browser-card">
       <h3>Backups on this agent</h3>
       <p class="detail">Pick a volume snapshot (.bsm) to open the file browser (same catalog view as the BSAFE Configurator). Disk snapshots (.bdm) can be used for restore commands but do not support this file tree.</p>
@@ -425,7 +490,7 @@
         <button type="button" class="btn btn-ghost btn-sm" onclick="refreshManifestBrowse()">Refresh</button>
       </div>
       <div class="form-grid" style="margin-top:.75rem">
-        <div class="form-row"><label>Destination (stored credentials)</label>
+        <div class="form-row"><label>Location (stored credentials)</label>
           <select id="recoverBrowseDestSelect"><option value="">Default repo path</option></select></div>
         <div class="form-row"><label>Encryption password</label><div class="pw-wrap"><input type="password" id="recoverBrowseEncryptPw" autocomplete="off" placeholder="If catalog is encrypted"></div></div>
       </div>
@@ -439,7 +504,7 @@
 
     <div class="panel-card recover-browser-card">
       <h3>Repository folder browser</h3>
-      <p class="detail">Browse files and folders on the backup repository disk (raw layout), similar to browsing the repo directory in Explorer.</p>
+      <p class="detail">Browse files and folders on the backup location disk (raw layout), similar to browsing the repo directory in Explorer.</p>
       <div class="recover-browser-toolbar">
         <button type="button" class="btn btn-ghost btn-sm" id="repoBrowseUpBtn" onclick="repoBrowseUp()" disabled>Up</button>
         <input type="text" id="repoBrowsePath" class="recover-path-input" placeholder="Sub-path under repo (empty = root)">
@@ -493,11 +558,29 @@
       <div class="form-grid">
         <div class="form-row"><label>Email To</label><input id="reportEmailTo" type="text" placeholder="admin@example.com"></div>
         <div class="form-row"><label>From (optional)</label><input id="reportEmailFrom" type="text" placeholder="bsafe@localhost"></div>
-        <div class="form-row"><label>SMTP host</label><input id="reportSmtpHost" type="text" placeholder="smtp.example.com"></div>
+        <div class="form-row"><label>SMTP host</label><input id="reportSmtpHost" type="text" placeholder="smtp.office365.com"></div>
         <div class="form-row"><label>SMTP port</label><input id="reportSmtpPort" type="number" placeholder="587" value="587"></div>
         <div class="form-row"><label style="display:flex;align-items:center;gap:.4rem;text-transform:none"><input id="reportSmtpUseTls" type="checkbox" checked> Use TLS</label></div>
-        <div class="form-row"><label>SMTP user</label><input id="reportSmtpUser" type="text"></div>
-        <div class="form-row"><label>SMTP password</label><div class="pw-wrap"><input id="reportSmtpPass" type="password"></div></div>
+        <div class="form-row"><label>Authentication</label>
+          <select id="reportSmtpAuth" onchange="toggleOAuthFields()">
+            <option value="password">Password</option>
+            <option value="oauth2">OAuth2 (M365 / Google)</option>
+          </select>
+        </div>
+        <div class="form-row"><label>SMTP user (email)</label><input id="reportSmtpUser" type="text" placeholder="user@contoso.com"></div>
+        <div class="form-row" id="reportSmtpPassRow"><label>SMTP password</label><div class="pw-wrap"><input id="reportSmtpPass" type="password"></div></div>
+        <div id="oauthFieldsSection" style="display:none">
+          <div class="form-row"><label>Provider</label>
+            <select id="reportOAuthProvider">
+              <option value="microsoft">Microsoft 365</option>
+              <option value="google">Google Workspace</option>
+            </select>
+          </div>
+          <div class="form-row"><label>Client ID</label><input id="reportOAuthClientId" type="text" placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx"></div>
+          <div class="form-row"><label>Client Secret</label><div class="pw-wrap"><input id="reportOAuthClientSecret" type="password"></div></div>
+          <div class="form-row"><label>Tenant ID (M365)</label><input id="reportOAuthTenantId" type="text" placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx"></div>
+          <div class="detail" style="font-size:.78rem;margin-top:.25rem">Register an app in Azure AD or Google Cloud Console with SMTP send permissions. Use Client Credentials grant (no user interaction needed).</div>
+        </div>
       </div>
       <div style="display:flex;gap:.5rem;flex-wrap:wrap;margin-top:.5rem">
         <button class="btn btn-primary btn-sm" onclick="saveRemoteEmailConfig()">Save to Agent</button>
@@ -511,9 +594,9 @@
         <h3 style="margin:0">Scheduler Catch-up</h3>
         <button class="btn btn-ghost btn-sm" onclick="loadRemoteCatchup()">Load from Agent</button>
       </div>
-      <div style="display:flex;gap:.75rem;align-items:flex-end;flex-wrap:wrap">
-        <div class="form-row"><label>Minutes</label><input id="catchupMinutes" type="number" placeholder="60" style="width:120px"></div>
-        <div class="form-row"><label>&nbsp;</label><button class="btn btn-primary btn-sm" onclick="saveRemoteCatchup()">Save</button></div>
+      <div class="inline-form">
+        <div class="form-row"><label>Minutes</label><input id="catchupMinutes" type="number" placeholder="60" style="max-width:120px"></div>
+        <div class="inline-form-actions"><button class="btn btn-primary btn-sm" onclick="saveRemoteCatchup()">Save</button></div>
       </div>
       <div id="catchupMsg" style="margin-top:.4rem"></div>
     </div>
@@ -531,11 +614,11 @@
     <div class="panel-card" id="machLicSection">
       <h3>License Actions</h3>
       <div class="detail">License server: <strong style="color:var(--text)">https://www.bsafesoft.com</strong></div>
-      <div style="display:flex;gap:.75rem;align-items:flex-end;flex-wrap:wrap;margin-top:.5rem">
+      <div class="form-grid" style="margin-top:.5rem">
         <div class="form-row"><label>License Key</label><input id="licKey" type="text" placeholder="BSAFE-XXXX-XXXX-XXXX-XXXX"></div>
-        <div class="form-row"><label>&nbsp;</label><label style="display:flex;align-items:center;gap:.4rem;text-transform:none;letter-spacing:0;color:var(--text)"><input id="licDontVerify" type="checkbox"> Don't verify cert</label></div>
+        <div class="form-row"><label style="display:flex;align-items:center;gap:.4rem;text-transform:none;letter-spacing:0;color:var(--text)"><input id="licDontVerify" type="checkbox"> Don't verify cert</label></div>
       </div>
-      <div style="display:flex;gap:.5rem;flex-wrap:wrap;margin-top:.75rem">
+      <div class="qa-actions" style="margin-top:.75rem">
         <button class="btn btn-primary btn-sm" onclick="queueLicenseActivate()">Activate</button>
         <button class="btn btn-ghost btn-sm" onclick="queueLicenseRefresh()">Refresh License</button>
         <button class="btn btn-outline-danger btn-sm" onclick="queueLicenseClearCache()">Clear Cache</button>
@@ -548,7 +631,7 @@
   <div class="mtab-panel" id="mtabCommands">
     <div class="panel-card" id="machCmdSection">
       <h3>Send Remote Command</h3>
-      <div style="display:flex;gap:.75rem;align-items:flex-end;flex-wrap:wrap">
+      <div class="form-grid">
         <div class="form-row"><label>Command</label><select id="cmdOp" onchange="updateCmdArgsHint()">
           <option value="backup">Backup</option><option value="restore">Restore</option><option value="verify">Verify</option>
           <option value="gc">GC (Garbage Collect)</option><option value="repack">Repack</option><option value="status">Status</option>
@@ -561,8 +644,8 @@
         </select></div>
         <div class="form-row"><label>Extra args</label><input id="cmdArgs" type="text" placeholder="e.g. --volume C:"><div id="cmdArgsHint" class="detail" style="margin-top:.25rem"></div></div>
         <div class="form-row"><label>Schedule (optional)</label><input id="cmdScheduleLocal" type="datetime-local" step="60"><div class="detail" style="margin-top:.25rem">Leave empty to run now</div></div>
-        <div class="form-row"><label>&nbsp;</label><button class="btn btn-primary btn-sm" onclick="sendCmd()">Send Command</button></div>
       </div>
+      <div class="qa-actions" style="margin-top:.75rem"><button class="btn btn-primary btn-sm" onclick="sendCmd()">Send Command</button></div>
       <div id="cmdMsg"></div>
     </div>
     <div class="section-header"><h3>Command Queue</h3><button class="btn btn-outline-danger btn-sm" onclick="clearAllCommands()" id="clearCmdsBtn" style="display:none">Clear All</button></div>

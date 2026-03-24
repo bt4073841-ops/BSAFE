@@ -53,8 +53,10 @@ ExecResult PlanList(const std::wstring& repo);
 bool ValidatePlanRunPrerequisites(const std::wstring& repo, const std::string& planNameUtf8, std::string& outError);
 
 // Ensures the current process has a network connection to a UNC repo (using stored credentials).
+// If uncUser is non-empty, uses uncUser/uncPassword for the share root (Recover IPC); otherwise stored credentials.
 // Returns true if repo is local, or connection succeeded or was already present. Call before PlanList for UNC repos.
-bool EnsureRepoConnected(const std::wstring& repo);
+bool EnsureRepoConnected(const std::wstring& repo, const std::wstring& uncUser = L"",
+                         const std::wstring& uncPassword = L"");
 
 // Repo status in-process (no CLI spawn). Same data as "status --repo <path> --telemetry" for GUI: manifest count and last run.
 struct RepoStatusResult {
@@ -69,15 +71,23 @@ struct RepoStatusResult {
   std::string lastDuration;
   std::string lastError;
 };
-RepoStatusResult GetRepoStatus(const std::wstring& repo);
+RepoStatusResult GetRepoStatus(const std::wstring& repo, const std::wstring& uncUser = L"",
+                               const std::wstring& uncPassword = L"");
+
+// JSON for Recover UI: identity + latest manifest meta + GetRepoStatus. Read in the service process (e.g. Local System).
+// On failure returns {"ok":false,"error":"..."}; on success {"ok":true,...} with optional string fields.
+std::string GetRecoverRepoPreviewJson(const std::wstring& repo, const std::wstring& uncUser = L"",
+                                      const std::wstring& uncPassword = L"");
 
 // List snapshots in-process (no CLI spawn). Returns ENTRY/DISK lines in same format as list --telemetry.
 // Use when run_cli may fail (e.g. service vs user drive mapping). includeDisks=true adds disk manifests.
-std::string ListSnapshots(const std::wstring& repo, bool includeDisks = true);
+std::string ListSnapshots(const std::wstring& repo, bool includeDisks = true, const std::wstring& uncUser = L"",
+                          const std::wstring& uncPassword = L"");
 
 // List volumes contained in a disk manifest (.bdm). Returns tab-separated lines:
 //   VOL\t<manifest_bsm>\t<volume_label>\t<fs>\t<start>\t<length>
-std::string ListDiskVolumes(const std::wstring& repo, const std::string& bdmFilename);
+std::string ListDiskVolumes(const std::wstring& repo, const std::string& bdmFilename,
+                            const std::wstring& uncUser = L"", const std::wstring& uncPassword = L"");
 
 // Enumerate this machine's mounted drives and optional physical disk indices (for Manager plan UI).
 // JSON array of objects: {"value":"C:","label":"C: (NTFS) ~100 GB"}, {"value":"disk:0","label":"Physical disk 0"}, ...

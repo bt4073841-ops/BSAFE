@@ -1,7 +1,10 @@
+using System;
 using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.Text;
+using System.Text.Json;
+using System.Text.RegularExpressions;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Data;
@@ -68,9 +71,20 @@ public partial class MainWindow
     private const string RecoverActionBareMetal = "bare_metal";
     private string _recoverChosenAction = "";
 
-    // Step 1
-    private ListView? _recoverRepoList;
-    private TextBox _recoverCustomRepoBox = new();
+    // Step 2: open backup (browse bsafe.bst / manifest, or saved location)
+    private TextBox? _recoverRepoPathBox;
+    private ComboBox? _recoverSavedLocationCombo;
+    private bool _suppressRecoverSavedLocationCombo;
+    /// <summary>When set, after listing snapshots we select the row with this manifest filename (.bsm/.bdm).</summary>
+    private string? _recoverManifestToSelect;
+
+    private Border? _recoverBackupSummaryPanel;
+    private TextBlock? _recoverBackupSummaryText;
+
+    /// <summary>Optional UNC credentials sent with each recover IPC / run_cli request (not stored as a backup destination).</summary>
+    private readonly TextBox _recoverUncUser = new() { MinWidth = 260 };
+    private readonly PasswordBox _recoverUncPassword = new();
+
     private PasswordBox _recoverEncryptPassword = new();
     private Border? _recoverEncryptPanel;
     private TextBlock? _recoverEncryptMessage;
@@ -78,7 +92,7 @@ public partial class MainWindow
     private string _recoverSelectedRepo = "";
     private string? _recoverSelectedDest;
 
-    // Step 2
+    // Step 3: snapshots
     private ListView? _recoverSnapshotList;
     private readonly List<SnapshotEntry> _recoverSnapshots = new();
     private SnapshotEntry? _recoverSelectedSnapshot;
@@ -198,7 +212,7 @@ public partial class MainWindow
         if (_recoverStep6 != null) _recoverStep6.Visibility = step == 6 ? Visibility.Visible : Visibility.Collapsed;
 
         if (step == 2)
-            RefreshRecoverRepoList();
+            _ = RefreshRecoverSavedLocationsComboAsync();
 
         if (step == 3)
         {
@@ -265,7 +279,7 @@ public partial class MainWindow
 
         AddPart("Action", step >= 1, step == 1, 1);
         Sep();
-        AddPart("Repository", step >= 2, step == 2, 2);
+        AddPart("Open backup", step >= 2, step == 2, 2);
         Sep();
         AddPart("Snapshot", step >= 3, step == 3, 3);
         if (step == 6)
@@ -299,7 +313,7 @@ public partial class MainWindow
         });
         sp.Children.Add(new TextBlock
         {
-            Text = "Start by choosing what you want to do. Then select the repository and snapshot to open or restore.",
+            Text = "Start by choosing what you want to do. Then select the backup location and snapshot to open or restore.",
             FontSize = 12,
             Foreground = new SolidColorBrush(System.Windows.Media.Color.FromArgb(170, 140, 150, 180)),
             Margin = new Thickness(2, 0, 0, 16),
@@ -336,7 +350,7 @@ public partial class MainWindow
         return sp;
     }
 
-    // ── Step 2: Repository Selection ──────────────────────────────────
+    // ── Step 2: Open backup (bsafe.bst / manifest, or saved location) ─
 
     private StackPanel BuildRecoverStep1()
     {
@@ -344,7 +358,7 @@ public partial class MainWindow
 
         sp.Children.Add(new TextBlock
         {
-            Text = "Select Repository",
+            Text = "Open backup",
             FontSize = 16,
             FontWeight = FontWeights.SemiBold,
             Foreground = new SolidColorBrush(System.Windows.Media.Color.FromArgb(255, 240, 244, 248)),
@@ -352,37 +366,93 @@ public partial class MainWindow
         });
         sp.Children.Add(new TextBlock
         {
-            Text = "Choose a backup repository to restore from.",
+#if BSAFE_RECOVERY_MEDIA
+            Text =
+                "Browse to bsafe.bst at the root of the backup (next to the repo folder). You can also pick a volume snapshot (.bsm) or disk snapshot (.bdm); the backup folder is derived from its path. Summary and restore run through bsafe_recovery.exe next to this app (no installed agent). For UNC paths, enter SMB user and password below.",
+#else
+            Text =
+                "Browse to bsafe.bst at the root of the backup (next to the repo folder). You can also pick a volume snapshot (.bsm) or disk snapshot (.bdm); the backup folder is derived from its path. The summary and restore steps use the BSAFE agent service. For UNC paths, enter SMB user and password below so each recover request can authenticate the service, or use a saved backup location whose credentials you already store under Backup > Locations.",
+#endif
             FontSize = 12,
             Foreground = new SolidColorBrush(System.Windows.Media.Color.FromArgb(170, 140, 150, 180)),
-            Margin = new Thickness(2, 0, 0, 12)
+            Margin = new Thickness(2, 0, 0, 12),
+            TextWrapping = TextWrapping.Wrap
         });
 
-        _recoverRepoList = new ListView
+        var browseRow = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 0) };
+        browseRow.Children.Add(BtnSub("Browse for bsafe.bst…", (_, _) => OnBrowseRecoverBackupFile()));
+        browseRow.Children.Add(BtnSub("Clear", (_, _) => ClearRecoverPickedRepo()));
+        sp.Children.Add(browseRow);
+
+        _recoverRepoPathBox = new TextBox
         {
-            Height = 180,
-            Margin = new Thickness(0),
-            Background = new SolidColorBrush(System.Windows.Media.Color.FromArgb(255, 18, 20, 40)),
-            Foreground = new SolidColorBrush(System.Windows.Media.Color.FromArgb(255, 240, 244, 248)),
-            BorderBrush = new SolidColorBrush(System.Windows.Media.Color.FromArgb(50, 70, 82, 150)),
-            BorderThickness = new Thickness(1)
+            IsReadOnly = true,
+            MinHeight = 40,
+            TextWrapping = TextWrapping.Wrap,
+            VerticalContentAlignment = VerticalAlignment.Center
         };
-        ApplyDarkListViewColors(_recoverRepoList);
-        sp.Children.Add(GlassCard(_recoverRepoList, 10, 0));
+        sp.Children.Add(WithTopMargin(Labeled("Backup folder (repo root)", StyledInput(_recoverRepoPathBox)), 10));
 
-        sp.Children.Add(new TextBlock
+        sp.Children.Add(WithTopMargin(new TextBlock
         {
-            Text = "Or enter a custom path:",
+            Text = "UNC only: SMB sign-in for this recovery path (included with each agent request; optional if stored credentials already match this share).",
+            FontSize = 11,
+            Foreground = new SolidColorBrush(System.Windows.Media.Color.FromArgb(150, 130, 140, 170)),
+            Margin = new Thickness(2, 2, 0, 0),
+            TextWrapping = TextWrapping.Wrap
+        }, 6));
+        sp.Children.Add(WithTopMargin(Labeled("SMB user (optional)", StyledInput(_recoverUncUser)), 4));
+        sp.Children.Add(WithTopMargin(Labeled("SMB password (optional)", PasswordWithReveal(_recoverUncPassword)), 4));
+
+        _recoverBackupSummaryText = new TextBlock
+        {
+            Text = "",
             FontSize = 12,
-            Foreground = new SolidColorBrush(System.Windows.Media.Color.FromArgb(180, 130, 140, 170)),
-            Margin = new Thickness(2, 4, 0, 4)
-        });
-        sp.Children.Add(RepoPathWithBrowse(_recoverCustomRepoBox));
+            Foreground = new SolidColorBrush(System.Windows.Media.Color.FromArgb(220, 200, 210, 230)),
+            TextWrapping = TextWrapping.Wrap
+        };
+        _recoverBackupSummaryPanel = new Border
+        {
+            Visibility = Visibility.Collapsed,
+            Padding = new Thickness(12),
+            Margin = new Thickness(0, 10, 0, 0),
+            CornerRadius = new CornerRadius(8),
+            BorderBrush = new SolidColorBrush(System.Windows.Media.Color.FromArgb(60, 70, 82, 150)),
+            BorderThickness = new Thickness(1),
+            Background = new SolidColorBrush(System.Windows.Media.Color.FromArgb(255, 26, 28, 52)),
+            Child = _recoverBackupSummaryText
+        };
+        sp.Children.Add(_recoverBackupSummaryPanel);
+
+        var workW = SystemParameters.WorkArea.Width;
+        if (workW <= 0) workW = SystemParameters.PrimaryScreenWidth;
+        _recoverSavedLocationCombo = new ComboBox
+        {
+            MinWidth = 280,
+            MaxWidth = Math.Max(320, workW - 120),
+            HorizontalAlignment = System.Windows.HorizontalAlignment.Stretch
+        };
+        _recoverSavedLocationCombo.SelectionChanged += RecoverSavedLocationCombo_SelectionChanged;
+        var savedLocRow = WithTopMargin(Labeled("Or saved location", StyledInput(_recoverSavedLocationCombo)), 8);
+        var savedLocHint = new TextBlock
+        {
+            Text = "Saved locations match stored SMB credentials to the same path for the service account.",
+            FontSize = 11,
+            Foreground = new SolidColorBrush(System.Windows.Media.Color.FromArgb(140, 130, 140, 170)),
+            Margin = new Thickness(2, 4, 0, 0),
+            TextWrapping = TextWrapping.Wrap
+        };
+#if BSAFE_RECOVERY_MEDIA
+        savedLocRow.Visibility = Visibility.Collapsed;
+        savedLocHint.Visibility = Visibility.Collapsed;
+#endif
+        sp.Children.Add(savedLocRow);
+        sp.Children.Add(savedLocHint);
 
         var encryptContent = new StackPanel();
         _recoverEncryptMessage = new TextBlock
         {
-            Text = "Decryption password (for encrypted repositories):",
+            Text = "Decryption password (for encrypted backup locations):",
             FontSize = 12,
             Foreground = new SolidColorBrush(System.Windows.Media.Color.FromArgb(200, 170, 180, 210)),
             Margin = new Thickness(0, 0, 0, 6),
@@ -420,28 +490,13 @@ public partial class MainWindow
         nextBtn.Margin = new Thickness(8, 0, 0, 0);
         nextBtn.Click += async (_, _) =>
         {
-            var customPath = _recoverCustomRepoBox.Text?.Trim();
-            if (!string.IsNullOrWhiteSpace(customPath))
-            {
-                _recoverSelectedRepo = NormalizeRepoPath(customPath);
-                _recoverSelectedDest = null;
-            }
-            else if (_recoverRepoList?.SelectedItem is ListViewItem lvi && lvi.Tag is Tuple<string, string> dest)
-            {
-                _recoverSelectedRepo = NormalizeRepoPath(dest.Item2);
-                _recoverSelectedDest = dest.Item1;
-            }
-            else
-            {
-                ShowFeedbackOnDispatcher("Select a repository or enter a custom path.", true);
-                return;
-            }
             if (string.IsNullOrWhiteSpace(_recoverSelectedRepo))
             {
-                ShowFeedbackOnDispatcher("Repository path is empty.", true);
+                ShowFeedbackOnDispatcher("Browse to bsafe.bst or a .bsm/.bdm file, or pick a saved location.", true);
                 return;
             }
             await ListSnapshotsForRecoverAsync();
+            SelectRecoverSnapshotByPickedManifestHint();
             if (_recoverSnapshots.Count > 0)
                 ShowRecoverStep(3);
         };
@@ -477,7 +532,7 @@ public partial class MainWindow
 
         var gridView = new GridView();
         gridView.Columns.Add(new GridViewColumn { Header = "Date/Time", Width = 180, DisplayMemberBinding = new Binding("DateTimeText") });
-        gridView.Columns.Add(new GridViewColumn { Header = "Volume", Width = 100, DisplayMemberBinding = new Binding("Volume") });
+        gridView.Columns.Add(new GridViewColumn { Header = "Volume", Width = 220, DisplayMemberBinding = new Binding("Volume") });
         gridView.Columns.Add(new GridViewColumn { Header = "Type", Width = 70, DisplayMemberBinding = new Binding("Type") });
         gridView.Columns.Add(new GridViewColumn { Header = "Size", Width = 100, DisplayMemberBinding = new Binding("Size") });
         gridView.Columns.Add(new GridViewColumn { Header = "Machine", Width = 120, DisplayMemberBinding = new Binding("Machine") });
@@ -501,7 +556,7 @@ public partial class MainWindow
             BorderBrush = new SolidColorBrush(System.Windows.Media.Color.FromArgb(50, 70, 82, 150)),
             BorderThickness = new Thickness(1)
         };
-        ApplyDarkListViewColors(_recoverSnapshotList);
+        ApplyDarkListViewColors(_recoverSnapshotList, constrainRowHighlightToColumns: true);
         _recoverSnapshotList.SelectionChanged += (_, _) =>
         {
             if (_recoverSnapshotList.SelectedItem is SnapshotDisplayItem item)
@@ -705,15 +760,27 @@ public partial class MainWindow
         _statusText.Text = "Loading disk volumes...";
         try
         {
+            bool ok;
+            string output;
+#if BSAFE_RECOVERY_MEDIA
+            var lvArgs =
+                $"list-disk-volumes --repo \"{EscapeCliArg(repo)}\" --disk-manifest \"{EscapeCliArg(snap.Filename)}\"";
+            lvArgs += BuildRecoverUncCliSuffix(repo);
+            var (lvCode, lvOut, _) = await RecoveryEnvironment.RunAsync(lvArgs, TimeSpan.FromMinutes(2));
+            ok = lvCode == 0;
+            output = lvOut ?? "";
+#else
             var req = new IpcMessage { Verb = "list_disk_volumes" };
             req.Fields["repo"] = repo;
             if (!string.IsNullOrEmpty(_recoverSelectedDest))
                 req.Fields["destination"] = _recoverSelectedDest;
+            ApplyRecoverUncToRequest(req, repo);
             req.Fields["bdm"] = snap.Filename;
 
             var resp = await LocalIpcClient.RequestAsync(req);
-            bool ok = string.Equals(GetField(resp, "ok"), "1", StringComparison.Ordinal);
-            string output = GetField(resp, "output") ?? "";
+            ok = string.Equals(GetField(resp, "ok"), "1", StringComparison.Ordinal);
+            output = GetField(resp, "output") ?? "";
+#endif
 
             if (!ok || string.IsNullOrWhiteSpace(output))
             {
@@ -1203,7 +1270,7 @@ public partial class MainWindow
         var repo = _recoverSelectedRepo;
         if (string.IsNullOrWhiteSpace(repo))
         {
-            ShowFeedbackOnDispatcher("No repository selected.", true);
+            ShowFeedbackOnDispatcher("No location selected.", true);
             return;
         }
 
@@ -1228,6 +1295,7 @@ public partial class MainWindow
         var args = $"restore --repo \"{EscapeCliArg(repo)}\"";
         if (!string.IsNullOrEmpty(_recoverSelectedDest))
             args += $" --destination \"{EscapeCliArg(_recoverSelectedDest)}\"";
+        args += BuildRecoverUncCliSuffix(repo);
 
         if (isDisk)
             args += $" --disk-manifest \"{EscapeCliArg(manifest)}\"";
@@ -1273,23 +1341,39 @@ public partial class MainWindow
 
         _busyRing.IsIndeterminate = true;
         _statusText.Text = "Restoring to disk...";
+#if BSAFE_RECOVERY_MEDIA
+        UpdateGlobalActivityBar("restore", "Starting bare metal restore...", 1, indeterminate: false, showCancel: false);
+#else
         UpdateGlobalActivityBar("restore", "Starting bare metal restore...", 1, indeterminate: false, showCancel: true);
+#endif
         var ok = false;
         try
         {
+            string output;
+#if BSAFE_RECOVERY_MEDIA
+            var (code, stdout, stderr) = await RecoveryEnvironment.RunAsync(args, TimeSpan.FromHours(8));
+            ok = code == 0;
+            output = string.IsNullOrWhiteSpace(stdout) ? stderr : stdout;
+            AppendOutput($"[{DateTime.Now:T}] [bare_metal] {(ok ? "OK" : "ERROR")} exit {code}");
+#else
             var req = new IpcMessage { Verb = "run_cli" };
             req.Fields["args"] = args;
             var resp = await LocalIpcClient.RequestAsync(req);
             ok = string.Equals(GetField(resp, "ok"), "1", StringComparison.Ordinal);
-            var output = GetField(resp, "output") ?? string.Empty;
+            output = GetField(resp, "output") ?? string.Empty;
             AppendOutput($"[{DateTime.Now:T}] [bare_metal] {(ok ? "OK" : "ERROR")} {GetField(resp, "message")}");
+#endif
             if (!string.IsNullOrWhiteSpace(output))
                 AppendOutput(output);
             if (ok)
                 ShowFeedbackOnDispatcher($"Bare metal restore completed to Disk {_recoverBmSelectedDisk}.", false);
             else
             {
+#if BSAFE_RECOVERY_MEDIA
+                var firstErr = ExtractFirstError(output) ?? "restore failed";
+#else
                 var firstErr = ExtractFirstError(output) ?? GetField(resp, "message");
+#endif
                 ShowFeedbackOnDispatcher("Bare metal restore failed: " + firstErr, true);
             }
         }
@@ -1322,53 +1406,437 @@ public partial class MainWindow
             _recoverStoredKeyNote.Text = "";
             _recoverStoredKeyNote.Visibility = Visibility.Collapsed;
         }
-        if (string.IsNullOrWhiteSpace(_recoverCustomRepoBox.Text) && !string.IsNullOrWhiteSpace(_planRepoBox.Text))
-            _recoverCustomRepoBox.Text = _planRepoBox.Text.Trim();
+        ClearRecoverPickedRepo();
     }
 
-    private void RefreshRecoverRepoList()
+    private async Task RefreshRecoverSavedLocationsComboAsync()
     {
-        if (_recoverRepoList == null) return;
-        _recoverRepoList.Items.Clear();
-
-        if (_destinationsList.Count == 0)
+        try
         {
-            _recoverRepoList.Items.Add(new ListViewItem
-            {
-                Content = new TextBlock
-                {
-                    Text = "No destinations configured. Enter a custom path below, or add destinations in the Backup tab.",
-                    FontSize = 12,
-                    Foreground = new SolidColorBrush(System.Windows.Media.Color.FromArgb(100, 130, 140, 170)),
-                    TextWrapping = TextWrapping.Wrap
-                },
-                IsEnabled = false,
-                IsHitTestVisible = false
-            });
-            return;
+            await LoadDestinationsAsync();
+        }
+        catch
+        {
+            /* ignore */
         }
 
+        PopulateRecoverSavedLocationCombo();
+    }
+
+    private void PopulateRecoverSavedLocationCombo()
+    {
+        if (_recoverSavedLocationCombo == null) return;
+        _suppressRecoverSavedLocationCombo = true;
+        try
+        {
+            _recoverSavedLocationCombo.Items.Clear();
+            _recoverSavedLocationCombo.Items.Add(new ComboBoxItem { Content = "— Saved location (optional) —", Tag = null });
+            foreach (var (name, path) in _destinationsList)
+            {
+                var p = path.Trim();
+                if (string.IsNullOrEmpty(p)) continue;
+                var line = $"{name}  —  {p}";
+                _recoverSavedLocationCombo.Items.Add(new ComboBoxItem
+                {
+                    Content = line,
+                    Tag = Tuple.Create(name, p),
+                    ToolTip = line
+                });
+            }
+            _recoverSavedLocationCombo.SelectedIndex = 0;
+        }
+        finally
+        {
+            _suppressRecoverSavedLocationCombo = false;
+        }
+    }
+
+    private void RecoverSavedLocationCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_suppressRecoverSavedLocationCombo || _recoverSavedLocationCombo == null) return;
+        if (_recoverSavedLocationCombo.SelectedItem is not ComboBoxItem c || c.Tag is not Tuple<string, string> t)
+            return;
+        ApplyRecoverPickedRepoRoot(NormalizeRepoPath(t.Item2), manifestBaseName: null, ipcDestinationName: t.Item1);
+    }
+
+    private void ClearRecoverPickedRepo()
+    {
+        _recoverSelectedRepo = "";
+        _recoverSelectedDest = null;
+        _recoverManifestToSelect = null;
+        ClearRecoverBackupSummary();
+        if (_recoverRepoPathBox != null)
+            _recoverRepoPathBox.Text = "";
+        _recoverUncUser.Text = "";
+        _recoverUncPassword.Password = "";
+        if (_recoverSavedLocationCombo == null) return;
+        _suppressRecoverSavedLocationCombo = true;
+        try
+        {
+            if (_recoverSavedLocationCombo.Items.Count > 0)
+                _recoverSavedLocationCombo.SelectedIndex = 0;
+        }
+        finally
+        {
+            _suppressRecoverSavedLocationCombo = false;
+        }
+    }
+
+    private static bool RecoverRepoLayoutLooksLikeBsafe(string repoRoot)
+    {
+        try
+        {
+            return Directory.Exists(Path.Combine(repoRoot, "repo"));
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    private static bool TryResolveRepoRootFromPickedBackupFile(string fullPath, out string repoRoot, out string? manifestBaseName)
+    {
+        repoRoot = "";
+        manifestBaseName = null;
+        string normalized;
+        try
+        {
+            normalized = Path.GetFullPath(fullPath);
+        }
+        catch
+        {
+            normalized = fullPath.Trim();
+        }
+
+        var fileName = Path.GetFileName(normalized);
+        var ext = Path.GetExtension(normalized);
+        if (string.Equals(fileName, "bsafe.bst", StringComparison.OrdinalIgnoreCase))
+        {
+            var dir = Path.GetDirectoryName(normalized);
+            if (string.IsNullOrEmpty(dir)) return false;
+            repoRoot = dir;
+            return true;
+        }
+
+        if (string.Equals(ext, ".bsm", StringComparison.OrdinalIgnoreCase))
+        {
+            var manDir = Path.GetDirectoryName(normalized);
+            if (string.IsNullOrEmpty(manDir)) return false;
+            if (!string.Equals(Path.GetFileName(manDir.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)), "manifests", StringComparison.OrdinalIgnoreCase))
+                return false;
+            var repoDataDir = Directory.GetParent(manDir);
+            var rootDir = repoDataDir?.Parent;
+            if (string.IsNullOrEmpty(rootDir?.FullName)) return false;
+            repoRoot = rootDir.FullName;
+            manifestBaseName = fileName;
+            return true;
+        }
+
+        if (string.Equals(ext, ".bdm", StringComparison.OrdinalIgnoreCase))
+        {
+            var disksDir = Path.GetDirectoryName(normalized);
+            if (string.IsNullOrEmpty(disksDir)) return false;
+            if (!string.Equals(Path.GetFileName(disksDir.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)), "disks", StringComparison.OrdinalIgnoreCase))
+                return false;
+            var repoDataDir = Directory.GetParent(disksDir);
+            var rootDir = repoDataDir?.Parent;
+            if (string.IsNullOrEmpty(rootDir?.FullName)) return false;
+            repoRoot = rootDir.FullName;
+            manifestBaseName = fileName;
+            return true;
+        }
+
+        return false;
+    }
+
+    private string? FindRecoverDestinationNameForRepo(string repoRoot)
+    {
+        var n = NormalizeRepoPath(repoRoot);
         foreach (var (name, path) in _destinationsList)
         {
-            var panel = new StackPanel { Margin = new Thickness(4, 2, 4, 2) };
-            panel.Children.Add(new TextBlock
+            if (string.Equals(NormalizeRepoPath(path), n, StringComparison.OrdinalIgnoreCase))
+                return name;
+        }
+        return null;
+    }
+
+    private void ApplyRecoverUncToRequest(IpcMessage req, string repoPath)
+    {
+        if (string.IsNullOrWhiteSpace(repoPath) || !IsUncPath(repoPath)) return;
+        var u = _recoverUncUser.Text?.Trim();
+        if (string.IsNullOrEmpty(u)) return;
+        req.Fields["unc_user"] = u;
+        req.Fields["unc_password"] = _recoverUncPassword.Password ?? "";
+    }
+
+    /// <summary>Appends <c>--connect</c> / <c>--user</c> / <c>--pass</c> for IPC <c>run_cli</c> when Recover UNC fields are set.</summary>
+    private string BuildRecoverUncCliSuffix(string repo)
+    {
+        if (string.IsNullOrWhiteSpace(repo) || !IsUncPath(repo)) return "";
+        var u = _recoverUncUser.Text?.Trim();
+        if (string.IsNullOrEmpty(u)) return "";
+        if (!TryGetUncShareRoot(repo, out var share)) return "";
+        var p = _recoverUncPassword.Password ?? "";
+        return $" --connect \"{EscapeCliArg(share)}\" --user \"{EscapeCliArg(u)}\" --pass \"{EscapeCliArg(p)}\"";
+    }
+
+    private static bool TryGetUncShareRoot(string repo, out string shareRoot)
+    {
+        shareRoot = "";
+        var t = repo.Trim().TrimEnd('\\', '/');
+        if (t.Length < 3 || !t.StartsWith(@"\\", StringComparison.OrdinalIgnoreCase)) return false;
+        var slash1 = t.IndexOf('\\', 2);
+        if (slash1 < 0) return false;
+        var slash2 = t.IndexOf('\\', slash1 + 1);
+        if (slash2 < 0)
+        {
+            shareRoot = t;
+            return true;
+        }
+
+        shareRoot = t[..slash2];
+        return true;
+    }
+
+    private void ApplyRecoverPickedRepoRoot(string repoRoot, string? manifestBaseName, string? ipcDestinationName = null)
+    {
+        _recoverSelectedRepo = repoRoot;
+        _recoverManifestToSelect = manifestBaseName;
+        _recoverSelectedDest = ipcDestinationName ?? FindRecoverDestinationNameForRepo(repoRoot);
+        if (_recoverRepoPathBox != null)
+            _recoverRepoPathBox.Text = repoRoot;
+        if (_recoverSavedLocationCombo != null && _recoverSavedLocationCombo.Items.Count > 0)
+        {
+            _suppressRecoverSavedLocationCombo = true;
+            try
             {
-                Text = name,
-                FontSize = 13,
-                FontWeight = FontWeights.SemiBold,
-                Foreground = new SolidColorBrush(System.Windows.Media.Color.FromArgb(255, 240, 244, 248))
-            });
-            panel.Children.Add(new TextBlock
+                var matched = false;
+                for (var i = 0; i < _recoverSavedLocationCombo.Items.Count; i++)
+                {
+                    if (_recoverSavedLocationCombo.Items[i] is ComboBoxItem c && c.Tag is Tuple<string, string> t &&
+                        string.Equals(NormalizeRepoPath(t.Item2), repoRoot, StringComparison.OrdinalIgnoreCase))
+                    {
+                        _recoverSavedLocationCombo.SelectedIndex = i;
+                        matched = true;
+                        break;
+                    }
+                }
+                if (!matched)
+                    _recoverSavedLocationCombo.SelectedIndex = 0;
+            }
+            finally
             {
-                Text = path,
-                FontSize = 11,
-                Foreground = new SolidColorBrush(System.Windows.Media.Color.FromArgb(150, 130, 140, 170))
-            });
-            _recoverRepoList.Items.Add(new ListViewItem
+                _suppressRecoverSavedLocationCombo = false;
+            }
+        }
+
+        _ = RefreshRecoverBackupSummaryAsync(repoRoot);
+    }
+
+    private void OnBrowseRecoverBackupFile()
+    {
+        var dlg = new Microsoft.Win32.OpenFileDialog
+        {
+            Title = "Open backup database or restore point",
+            Filter = "Backup database (bsafe.bst)|bsafe.bst|Volume snapshot (*.bsm)|*.bsm|Disk snapshot (*.bdm)|*.bdm|All supported|*.bst;*.bsm;*.bdm",
+            CheckFileExists = true
+        };
+        if (dlg.ShowDialog() != true) return;
+        if (!TryResolveRepoRootFromPickedBackupFile(dlg.FileName, out var root, out var manifestHint))
+        {
+            ShowFeedbackOnDispatcher(
+                "Could not determine the backup folder. Choose bsafe.bst at the backup root, or a .bsm in repo\\manifests, or a .bdm in repo\\disks.",
+                true);
+            return;
+        }
+        var norm = NormalizeRepoPath(root);
+        if (!RecoverRepoLayoutLooksLikeBsafe(norm))
+        {
+            ShowFeedbackOnDispatcher("That path does not look like a BSAFE backup (expected a repo folder next to bsafe.bst).", true);
+            return;
+        }
+        ApplyRecoverPickedRepoRoot(norm, manifestHint);
+    }
+
+    private void ClearRecoverBackupSummary()
+    {
+        if (_recoverBackupSummaryPanel != null)
+            _recoverBackupSummaryPanel.Visibility = Visibility.Collapsed;
+        if (_recoverBackupSummaryText != null)
+            _recoverBackupSummaryText.Text = "";
+    }
+
+    private async Task RefreshRecoverBackupSummaryAsync(string repoRoot)
+    {
+        if (_recoverBackupSummaryText == null || _recoverBackupSummaryPanel == null) return;
+        var norm = NormalizeRepoPath(repoRoot);
+        if (string.IsNullOrEmpty(norm)) return;
+
+        await Dispatcher.InvokeAsync(() =>
+        {
+            _recoverBackupSummaryText.Text = "Loading backup details…";
+            _recoverBackupSummaryPanel.Visibility = Visibility.Visible;
+        });
+
+        static string? PreviewJsonString(JsonElement root, string key)
+        {
+            if (!root.TryGetProperty(key, out var p) || p.ValueKind != JsonValueKind.String) return null;
+            return p.GetString();
+        }
+
+        var bstPath = Path.Combine(norm, "bsafe.bst");
+        var bsePath = Path.Combine(norm, "bsafe.bse");
+        var hasBst = File.Exists(bstPath);
+        var hasBse = File.Exists(bsePath);
+
+        var lines = new List<string>();
+        if (!hasBst && hasBse)
+            lines.Add(
+                "Encrypted backup (bsafe.bse present). Open text details require the repo encryption password; counts below come from the agent if the path is reachable.");
+
+        try
+        {
+            string? previewData = null;
+#if BSAFE_RECOVERY_MEDIA
+            var rpArgs = $"repo-preview --repo \"{EscapeCliArg(norm)}\"{BuildRecoverUncCliSuffix(norm)}";
+            var (rpCode, rpOut, rpErr) = await RecoveryEnvironment.RunAsync(rpArgs, TimeSpan.FromMinutes(2));
+            if (rpCode != 0)
             {
-                Content = panel,
-                Tag = Tuple.Create(name, path)
+                var err = string.IsNullOrWhiteSpace(rpErr) ? rpOut : rpErr;
+                if (!string.IsNullOrWhiteSpace(err))
+                    lines.Add(err.Trim());
+                lines.Add("For UNC paths, enter SMB user and password above.");
+            }
+            else
+            {
+                previewData = rpOut?.Trim();
+            }
+#else
+            var req = new IpcMessage { Verb = "recover_repo_preview" };
+            req.Fields["repo"] = norm;
+            ApplyRecoverUncToRequest(req, norm);
+            var resp = await LocalIpcClient.RequestAsync(req);
+            if (!string.Equals(GetField(resp, "ok"), "1", StringComparison.Ordinal))
+            {
+                var msg = GetField(resp, "message");
+                if (!string.IsNullOrWhiteSpace(msg))
+                    lines.Add("Agent: " + msg.Trim());
+                else
+                    lines.Add("Could not load backup summary from the agent.");
+            }
+            else
+                previewData = GetField(resp, "data");
+#endif
+
+            if (!string.IsNullOrWhiteSpace(previewData))
+            {
+                using var doc = JsonDocument.Parse(previewData);
+                var root = doc.RootElement;
+                    var innerOk = root.TryGetProperty("ok", out var okEl) && okEl.ValueKind == JsonValueKind.True;
+                    if (!innerOk)
+                    {
+                        var err = PreviewJsonString(root, "error")?.Trim();
+                        lines.Add(string.IsNullOrWhiteSpace(err) ? "recover_repo_preview failed." : err);
+                        lines.Add(
+#if BSAFE_RECOVERY_MEDIA
+                            "For UNC paths, enter SMB user and password above.");
+#else
+                            "For UNC paths, enter SMB user and password above, or add matching credentials under Backup > Locations.");
+#endif
+                    }
+                    else
+                    {
+                        if (PreviewJsonString(root, "computerName") is { } cn && !string.IsNullOrWhiteSpace(cn))
+                            lines.Add("Computer: " + cn.Trim());
+                        else if (PreviewJsonString(root, "dnsHostName") is { } dns && !string.IsNullOrWhiteSpace(dns))
+                            lines.Add("Computer: " + dns.Trim());
+
+                        if (PreviewJsonString(root, "systemVolume") is { } sysv && !string.IsNullOrWhiteSpace(sysv))
+                            lines.Add("System volume: " + sysv.Trim());
+
+                        if (PreviewJsonString(root, "volumes") is { } vols && !string.IsNullOrWhiteSpace(vols))
+                        {
+                            var flat = vols.Replace('\r', ' ').Replace('\n', ' ').Trim();
+                            if (flat.Length > 200)
+                                flat = flat[..200] + "…";
+                            lines.Add("Volumes in repo record: " + flat);
+                        }
+
+                        var vol = PreviewJsonString(root, "latestVolume");
+                        var fs = PreviewJsonString(root, "latestFs");
+                        var metaBits = new List<string>();
+                        if (!string.IsNullOrEmpty(vol)) metaBits.Add(vol);
+                        if (!string.IsNullOrEmpty(fs)) metaBits.Add(fs);
+                        if (metaBits.Count > 0)
+                            lines.Add("Latest restore point: " + string.Join(" • ", metaBits));
+
+                        if (PreviewJsonString(root, "latestTs") is { } ts && !string.IsNullOrWhiteSpace(ts))
+                            lines.Add("Latest snapshot time: " + FormatShortDate(ts.Trim()));
+                        else if (PreviewJsonString(root, "latestMachine") is { } mach &&
+                                 !string.IsNullOrWhiteSpace(mach))
+                            lines.Add("Manifest machine tag: " + mach.Trim());
+
+                        if (PreviewJsonString(root, "captureTimeIso") is { } cap && !string.IsNullOrWhiteSpace(cap))
+                            lines.Add("Identity captured: " + FormatShortDate(cap.Trim()));
+
+                        if (PreviewJsonString(root, "manifestCount") is { } mc && !string.IsNullOrWhiteSpace(mc))
+                            lines.Add("Volume snapshots (.bsm): " + mc.Trim());
+
+                        if (PreviewJsonString(root, "diskManifestCount") is { } dc && dc != "0" &&
+                            !string.IsNullOrWhiteSpace(dc))
+                            lines.Add("Disk snapshots (.bdm): " + dc.Trim());
+
+                        if (PreviewJsonString(root, "lastOp") is { } lo && !string.IsNullOrWhiteSpace(lo))
+                            lines.Add("Last operation: " + lo.Trim());
+                        if (PreviewJsonString(root, "lastResult") is { } lr && !string.IsNullOrWhiteSpace(lr))
+                            lines.Add("Last result: " + lr.Trim());
+                        if (PreviewJsonString(root, "lastFinished") is { } lf && !string.IsNullOrWhiteSpace(lf))
+                            lines.Add("Last backup finished: " + FormatShortDate(lf.Trim()));
+                    }
+            }
+
+            await Dispatcher.InvokeAsync(() =>
+            {
+                if (lines.Count == 0)
+                {
+                    _recoverBackupSummaryText.Text =
+#if BSAFE_RECOVERY_MEDIA
+                        "No summary yet. If this is a UNC path, enter SMB user and password above.";
+#else
+                        "No summary yet. If this is a UNC path, enter SMB user and password above or add stored credentials under Backup > Locations.";
+#endif
+                    _recoverBackupSummaryPanel.Visibility = Visibility.Visible;
+                    return;
+                }
+
+                _recoverBackupSummaryText.Text = string.Join(Environment.NewLine, lines);
+                _recoverBackupSummaryPanel.Visibility = Visibility.Visible;
             });
+        }
+        catch
+        {
+            await Dispatcher.InvokeAsync(() =>
+            {
+                _recoverBackupSummaryText.Text =
+                    "Could not load backup summary from the agent. You can still try Next if the service can access the folder.";
+                _recoverBackupSummaryPanel.Visibility = Visibility.Visible;
+            });
+        }
+    }
+
+    private void SelectRecoverSnapshotByPickedManifestHint()
+    {
+        var hint = _recoverManifestToSelect;
+        _recoverManifestToSelect = null;
+        if (string.IsNullOrWhiteSpace(hint) || _recoverSnapshotList == null) return;
+        for (var i = 0; i < _recoverSnapshotList.Items.Count; i++)
+        {
+            if (_recoverSnapshotList.Items[i] is SnapshotDisplayItem s && s.Entry != null &&
+                string.Equals(s.Entry.Filename, hint, StringComparison.OrdinalIgnoreCase))
+            {
+                _recoverSnapshotList.SelectedIndex = i;
+                return;
+            }
         }
     }
 
@@ -1377,7 +1845,7 @@ public partial class MainWindow
         if (_recoverStep2Desc == null) return;
         var actionText = string.IsNullOrWhiteSpace(_recoverChosenAction) ? "Not selected" : RecoverActionDisplayName(_recoverChosenAction);
         var repoText = string.IsNullOrWhiteSpace(_recoverSelectedRepo) ? "..." : _recoverSelectedRepo;
-        _recoverStep2Desc.Text = $"Action: {actionText}    Repository: {repoText}";
+        _recoverStep2Desc.Text = $"Action: {actionText}    Location: {repoText}";
     }
 
     private void UpdateRecoverSnapshotActionButtons()
@@ -1487,7 +1955,18 @@ public partial class MainWindow
         }
     }
 
-    private static void ApplyDarkListViewColors(ListView lv)
+    /// <summary>True for per-partition .bsm files written under repo/manifests during a disk backup (not user-facing restore points).</summary>
+    private static bool IsDiskBackupInternalBsm(string filename)
+    {
+        if (string.IsNullOrEmpty(filename) || !filename.EndsWith(".bsm", StringComparison.OrdinalIgnoreCase))
+            return false;
+        return DiskInternalBsmRegex().IsMatch(filename);
+    }
+
+    [GeneratedRegex(@"-disk\d+-(?:meta-|part\d+-)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex DiskInternalBsmRegex();
+
+    private static void ApplyDarkListViewColors(ListView lv, bool constrainRowHighlightToColumns = false)
     {
         var defaultFg = new SolidColorBrush(System.Windows.Media.Color.FromArgb(220, 200, 210, 230));
         var selectedBg = new SolidColorBrush(System.Windows.Media.Color.FromArgb(80, 59, 130, 246));
@@ -1502,6 +1981,8 @@ public partial class MainWindow
         border.SetValue(Border.BackgroundProperty, transparentBrush);
         border.SetValue(Border.PaddingProperty, new Thickness(4, 4, 4, 4));
         border.SetValue(Border.SnapsToDevicePixelsProperty, true);
+        if (constrainRowHighlightToColumns)
+            border.SetValue(FrameworkElement.HorizontalAlignmentProperty, System.Windows.HorizontalAlignment.Left);
 
         var gridViewPresenter = new FrameworkElementFactory(typeof(GridViewRowPresenter));
         gridViewPresenter.SetValue(FrameworkElement.VerticalAlignmentProperty, VerticalAlignment.Center);
@@ -1558,7 +2039,7 @@ public partial class MainWindow
         var repo = _recoverSelectedRepo;
         if (string.IsNullOrWhiteSpace(repo))
         {
-            ShowFeedbackOnDispatcher("Repository path is empty.", true);
+            ShowFeedbackOnDispatcher("Location path is empty.", true);
             return;
         }
 
@@ -1572,10 +2053,25 @@ public partial class MainWindow
             bool ok;
             string msg = "ok";
 
+#if BSAFE_RECOVERY_MEDIA
+            var listArgs = $"list --repo \"{EscapeCliArg(repo)}\" --list-disks";
+            listArgs += BuildRecoverUncCliSuffix(repo);
+            var listPwd = _recoverEncryptPassword.Password;
+            if (!string.IsNullOrEmpty(listPwd))
+                listArgs += $" --password \"{EscapeCliArg(listPwd)}\"";
+            listArgs += " --telemetry";
+            var (listEx, listStdout, listStderr) = await RecoveryEnvironment.RunAsync(listArgs, TimeSpan.FromHours(1));
+            ok = listEx == 0;
+            output = listStdout ?? "";
+            if (string.IsNullOrWhiteSpace(output))
+                output = listStderr ?? "";
+            msg = ok ? "ok" : "list failed";
+#else
             var listReq = new IpcMessage { Verb = "list_snapshots" };
             listReq.Fields["repo"] = repo;
             if (!string.IsNullOrEmpty(_recoverSelectedDest))
                 listReq.Fields["destination"] = _recoverSelectedDest;
+            ApplyRecoverUncToRequest(listReq, repo);
             try
             {
                 var listResp = await LocalIpcClient.RequestAsync(listReq);
@@ -1594,6 +2090,7 @@ public partial class MainWindow
                 var args = $"list --repo \"{EscapeCliArg(repo)}\" --list-disks";
                 if (!string.IsNullOrEmpty(_recoverSelectedDest))
                     args += $" --destination \"{EscapeCliArg(_recoverSelectedDest)}\"";
+                args += BuildRecoverUncCliSuffix(repo);
                 var pwd = _recoverEncryptPassword.Password;
                 if (!string.IsNullOrEmpty(pwd))
                     args += $" --password \"{EscapeCliArg(pwd)}\"";
@@ -1606,6 +2103,7 @@ public partial class MainWindow
                 output = GetField(resp, "output") ?? string.Empty;
                 msg = GetField(resp, "message") ?? msg;
             }
+#endif
 
             AppendOutput($"[{DateTime.Now:T}] [list] {(ok ? "OK" : "ERROR")} {msg}");
 
@@ -1615,13 +2113,28 @@ public partial class MainWindow
                 var combined = (msg + " " + output).ToLowerInvariant();
                 if (combined.Contains("encrypt") || combined.Contains("password") || combined.Contains("crypt"))
                 {
-                    SetRecoverEncryptPanelWarning("This repository is encrypted. Enter the decryption password:");
-                    ShowFeedbackOnDispatcher("This repository appears to be encrypted. Enter the password and try again.", true);
+                    SetRecoverEncryptPanelWarning("This backup location is encrypted. Enter the decryption password:");
+                    ShowFeedbackOnDispatcher("This backup location appears to be encrypted. Enter the password and try again.", true);
                 }
                 else
                 {
-                    ShowFeedbackOnDispatcher("Could not list snapshots. Check the Logs tab for details.", true);
+                    var detail = msg;
+                    if (string.IsNullOrWhiteSpace(detail) || string.Equals(detail, "ok", StringComparison.OrdinalIgnoreCase))
+                        detail = output.Trim();
+                    ShowFeedbackOnDispatcher(
+                        string.IsNullOrWhiteSpace(detail)
+                            ? "Could not list snapshots. Check the Logs tab for details."
+                            : detail,
+                        true);
                 }
+                return;
+            }
+
+            if (!string.IsNullOrEmpty(output) && output.StartsWith("LIST_ERROR\t", StringComparison.Ordinal))
+            {
+                _statusText.Text = "Error: list snapshots";
+                var u = output["LIST_ERROR\t".Length..].Trim();
+                ShowFeedbackOnDispatcher(string.IsNullOrEmpty(u) ? "Could not access location path." : u, true);
                 return;
             }
 
@@ -1636,6 +2149,8 @@ public partial class MainWindow
                     var parts = line.Split('\t');
                     if (parts.Length < 8) continue;
                     var filename = parts[1];
+                    if (IsDiskBackupInternalBsm(filename))
+                        continue;
                     var tsRaw = parts[2];
                     var tIdx = tsRaw.IndexOf('T');
                     if (tIdx >= 0)
@@ -1717,8 +2232,10 @@ public partial class MainWindow
 
             if (_recoverSnapshots.Count == 0)
             {
-                AppendOutput($"[{DateTime.Now:T}] [list] No snapshots found in {repo}.");
-                ShowFeedbackOnDispatcher("No snapshots found. Verify the repo path and that backups have completed.", true);
+                AppendOutput($"[{DateTime.Now:T}] [list] No snapshots found at backup location {repo}.");
+                ShowFeedbackOnDispatcher(
+                    "No snapshots found. Verify the backup location path, SMB credentials for UNC paths, and that backups have completed.",
+                    true);
             }
         }
         catch (Exception ex)
@@ -1738,7 +2255,7 @@ public partial class MainWindow
         if (!RequireLicense("Browse files")) return;
         if (string.IsNullOrWhiteSpace(_recoverSelectedRepo))
         {
-            ShowFeedbackOnDispatcher("No repository selected.", true);
+            ShowFeedbackOnDispatcher("No location selected.", true);
             return;
         }
         if (_recoverSelectedSnapshot == null)
@@ -1748,7 +2265,9 @@ public partial class MainWindow
         }
         var exePath = GetBsafeExePath();
         var pwd = _recoverEncryptPassword.Password;
-        var w = new SnapshotBrowserWindow(exePath, _recoverSelectedRepo, _recoverSelectedSnapshot.Filename, _recoverSelectedDest, string.IsNullOrEmpty(pwd) ? null : pwd)
+        var uncU = _recoverUncUser.Text?.Trim();
+        var w = new SnapshotBrowserWindow(exePath, _recoverSelectedRepo, _recoverSelectedSnapshot.Filename, _recoverSelectedDest, string.IsNullOrEmpty(pwd) ? null : pwd,
+            string.IsNullOrEmpty(uncU) ? null : uncU, _recoverUncPassword.Password)
         {
             Owner = this
         };
@@ -1767,7 +2286,7 @@ public partial class MainWindow
         var repo = _recoverSelectedRepo;
         if (string.IsNullOrWhiteSpace(repo))
         {
-            ShowFeedbackOnDispatcher("No repository selected.", true);
+            ShowFeedbackOnDispatcher("No location selected.", true);
             return;
         }
 
@@ -1788,6 +2307,7 @@ public partial class MainWindow
             args = $"export-wim --repo \"{EscapeCliArg(repo)}\"";
             if (!string.IsNullOrEmpty(_recoverSelectedDest))
                 args += $" --destination \"{EscapeCliArg(_recoverSelectedDest)}\"";
+            args += BuildRecoverUncCliSuffix(repo);
             args += $" --manifest \"{EscapeCliArg(manifest)}\"";
             args += $" --out \"{EscapeCliArg(outPath)}\"";
             args += " --telemetry";
@@ -1797,6 +2317,7 @@ public partial class MainWindow
             args = $"restore --repo \"{EscapeCliArg(repo)}\"";
             if (!string.IsNullOrEmpty(_recoverSelectedDest))
                 args += $" --destination \"{EscapeCliArg(_recoverSelectedDest)}\"";
+            args += BuildRecoverUncCliSuffix(repo);
 
             if (isDisk)
                 args += $" --disk-manifest \"{EscapeCliArg(manifest)}\"";
@@ -1852,23 +2373,39 @@ public partial class MainWindow
 
         _busyRing.IsIndeterminate = true;
         _statusText.Text = "Restoring to image...";
+#if BSAFE_RECOVERY_MEDIA
+        UpdateGlobalActivityBar("restore", "Starting restore...", 1, indeterminate: false, showCancel: false);
+#else
         UpdateGlobalActivityBar("restore", "Starting restore...", 1, indeterminate: false, showCancel: true);
+#endif
         var ok = false;
         try
         {
+            string output;
+#if BSAFE_RECOVERY_MEDIA
+            var (imgCode, imgOut, imgErr) = await RecoveryEnvironment.RunAsync(args, TimeSpan.FromHours(8));
+            ok = imgCode == 0;
+            output = string.IsNullOrWhiteSpace(imgOut) ? imgErr : imgOut;
+            AppendOutput($"[{DateTime.Now:T}] [recover] {(ok ? "OK" : "ERROR")} exit {imgCode}");
+#else
             var req = new IpcMessage { Verb = "run_cli" };
             req.Fields["args"] = args;
             var resp = await LocalIpcClient.RequestAsync(req);
             ok = string.Equals(GetField(resp, "ok"), "1", StringComparison.Ordinal);
-            var output = GetField(resp, "output") ?? string.Empty;
+            output = GetField(resp, "output") ?? string.Empty;
             AppendOutput($"[{DateTime.Now:T}] [recover] {(ok ? "OK" : "ERROR")} {GetField(resp, "message")}");
+#endif
             if (!string.IsNullOrWhiteSpace(output))
                 AppendOutput(output);
             if (ok)
                 ShowFeedbackOnDispatcher("Restore completed: " + outPath, false);
             else
             {
+#if BSAFE_RECOVERY_MEDIA
+                var firstErr = ExtractFirstError(output) ?? "restore failed";
+#else
                 var firstErr = ExtractFirstError(output) ?? GetField(resp, "message");
+#endif
                 ShowFeedbackOnDispatcher("Restore failed: " + firstErr, true);
             }
         }
@@ -1938,7 +2475,7 @@ public partial class MainWindow
         _recoverEncryptPanel.Background = new SolidColorBrush(System.Windows.Media.Color.FromArgb(255, 22, 25, 48));
         if (_recoverEncryptMessage != null)
         {
-            _recoverEncryptMessage.Text = "Decryption password (for encrypted repositories):";
+            _recoverEncryptMessage.Text = "Decryption password (for encrypted backup locations):";
             _recoverEncryptMessage.Foreground = new SolidColorBrush(System.Windows.Media.Color.FromArgb(200, 170, 180, 210));
         }
     }
@@ -1948,6 +2485,10 @@ public partial class MainWindow
         if (string.IsNullOrWhiteSpace(_recoverSelectedRepo))
             return;
 
+#if BSAFE_RECOVERY_MEDIA
+        await Task.CompletedTask;
+        return;
+#else
         try
         {
             var req = new IpcMessage { Verb = "has_repo_encrypt_password" };
@@ -1975,6 +2516,7 @@ public partial class MainWindow
         {
             // Non-critical; stored password check failure should not block the flow
         }
+#endif
     }
 
     private static string FormatSizeHuman(ulong bytes)

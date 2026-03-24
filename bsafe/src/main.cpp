@@ -24,6 +24,9 @@
 #include "cmd_report.h"
 #include "cmd_license.h"
 #include "bsafe_license.h"
+#ifdef BSAFE_RECOVERY_PE
+#include "cmd_pe_recovery_gui.h"
+#endif
 
 #include <iostream>
 #include <sstream>
@@ -102,11 +105,14 @@ static int cmd_version(const Args& args) {
 
 #ifdef BSAFE_RECOVERY_PE
 static const CmdEntry g_dispatch[] = {
-  { "backup", cmd_backup, false },
   { "get", cmd_get, false },
   { "restore", cmd_restore, false },
   { "verify", cmd_verify, false },
   { "list", cmd_list, false },
+  { "browse", cmd_browse, false },
+  { "export-wim", cmd_export_wim, false },
+  { "repo-preview", cmd_repo_preview, false },
+  { "list-disk-volumes", cmd_list_disk_volumes, false },
   { "version", cmd_version, true },
   { "help", nullptr, true },
 };
@@ -183,7 +189,8 @@ static bool command_has_help(const std::string& c) {
 }
 
 static bool is_recovery_readonly_command(const std::string& c) {
-  return c == "restore" || c == "list" || c == "verify" || c == "get";
+  return c == "restore" || c == "list" || c == "verify" || c == "get" || c == "browse" || c == "export-wim" ||
+         c == "repo-preview" || c == "list-disk-volumes";
 }
 
 int main(int argc, char** argv) {
@@ -283,16 +290,12 @@ int main(int argc, char** argv) {
     }
 
     if (a.recoveryMode) {
-      // Recovery mode: allow read-only restore operations without license.
-      // Backup is allowed only with a signed PE capability token.
-      if (a.cmd == "backup") {
-        std::string peErr;
-        if (!License::VerifyPeBackupCapability(a, peErr)) {
-          throw std::runtime_error(peErr + " Recovery backup requires an operator-issued signed PE capability token.");
-        }
-      } else if (!is_recovery_readonly_command(a.cmd) &&
-                 a.cmd != "help" && a.cmd != "version" && a.cmd != "uninstall-cleanup") {
-        throw std::runtime_error("Command not allowed in recovery mode. Allowed: restore, list, verify, get, backup(with PE capability), uninstall-cleanup, help, version.");
+      // Recovery mode: allow restore-side operations without a desktop license.
+      if (!is_recovery_readonly_command(a.cmd) && a.cmd != "help" && a.cmd != "version" &&
+          a.cmd != "uninstall-cleanup") {
+        throw std::runtime_error(
+            "Command not allowed in recovery mode. Allowed: restore, list, verify, get, browse, export-wim, "
+            "repo-preview, list-disk-volumes, uninstall-cleanup, help, version.");
       }
     } else if (a.cmd != "help" && a.cmd != "version" &&
                a.cmd != "license-activate" && a.cmd != "license-refresh" &&

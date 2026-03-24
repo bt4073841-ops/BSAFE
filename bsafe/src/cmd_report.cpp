@@ -131,6 +131,8 @@ static bool reg_write_sz(HKEY h, const wchar_t* name, const std::string& val) {
 
 static bool read_report_email_config(std::string& to, std::string& from, std::string& smtpHost, std::string& smtpPort, bool& useTls,
                                      std::string& smtpUser, std::string& smtpPassword,
+                                     std::string& smtpAuth, std::string& oauthProvider, std::string& oauthClientId,
+                                     std::string& oauthClientSecret, std::string& oauthTenantId,
                                      bool& notifyOnSuccess, bool& notifyOnFailure,
                                      bool& notifyOnConfigChange, bool& notifyOnUpdates) {
   HKEY h = nullptr;
@@ -143,6 +145,12 @@ static bool read_report_email_config(std::string& to, std::string& from, std::st
   std::string ut; reg_read_sz(h, L"ReportSmtpUseTls", ut); useTls = (ut != "0" && ut != "false");
   reg_read_sz(h, L"ReportSmtpUser", smtpUser);
   reg_read_sz(h, L"ReportSmtpPassword", smtpPassword);
+  reg_read_sz(h, L"ReportSmtpAuth", smtpAuth);
+  if (smtpAuth.empty()) smtpAuth = "password";
+  reg_read_sz(h, L"ReportSmtpOAuthProvider", oauthProvider);
+  reg_read_sz(h, L"ReportSmtpOAuthClientId", oauthClientId);
+  reg_read_sz(h, L"ReportSmtpOAuthClientSecret", oauthClientSecret);
+  reg_read_sz(h, L"ReportSmtpOAuthTenantId", oauthTenantId);
   std::string ns, nf, nc, nu;
   notifyOnSuccess = true;
   notifyOnFailure = true;
@@ -157,12 +165,19 @@ static bool read_report_email_config(std::string& to, std::string& from, std::st
 }
 static bool write_report_email_config(const std::string& to, const std::string& from, const std::string& smtpHost, const std::string& smtpPort, bool useTls,
                                       const std::string& smtpUser, const std::string& smtpPassword,
+                                      const std::string& smtpAuth, const std::string& oauthProvider,
+                                      const std::string& oauthClientId, const std::string& oauthClientSecret, const std::string& oauthTenantId,
                                       bool notifyOnSuccess, bool notifyOnFailure, bool notifyOnConfigChange, bool notifyOnUpdates) {
   HKEY h = nullptr;
   if (RegCreateKeyExW(HKEY_LOCAL_MACHINE, L"SOFTWARE\\bsafe\\Config", 0, nullptr, REG_OPTION_NON_VOLATILE, KEY_WRITE, nullptr, &h, nullptr) != ERROR_SUCCESS) return false;
   bool ok = reg_write_sz(h, L"ReportEmailTo", to) && reg_write_sz(h, L"ReportEmailFrom", from.empty() ? "bsafe@localhost" : from)
     && reg_write_sz(h, L"ReportSmtpHost", smtpHost) && reg_write_sz(h, L"ReportSmtpPort", smtpPort.empty() ? "587" : smtpPort)
     && reg_write_sz(h, L"ReportSmtpUseTls", useTls ? "1" : "0") && reg_write_sz(h, L"ReportSmtpUser", smtpUser) && reg_write_sz(h, L"ReportSmtpPassword", smtpPassword)
+    && reg_write_sz(h, L"ReportSmtpAuth", smtpAuth.empty() ? "password" : smtpAuth)
+    && reg_write_sz(h, L"ReportSmtpOAuthProvider", oauthProvider)
+    && reg_write_sz(h, L"ReportSmtpOAuthClientId", oauthClientId)
+    && reg_write_sz(h, L"ReportSmtpOAuthClientSecret", oauthClientSecret)
+    && reg_write_sz(h, L"ReportSmtpOAuthTenantId", oauthTenantId)
     && reg_write_sz(h, L"ReportNotifyBackupSuccess", notifyOnSuccess ? "1" : "0")
     && reg_write_sz(h, L"ReportNotifyBackupFailure", notifyOnFailure ? "1" : "0")
     && reg_write_sz(h, L"ReportNotifyConfigChanges", notifyOnConfigChange ? "1" : "0")
@@ -176,6 +191,9 @@ static bool clear_report_email_config() {
   RegDeleteValueW(h, L"ReportEmailTo"); RegDeleteValueW(h, L"ReportEmailFrom");
   RegDeleteValueW(h, L"ReportSmtpHost"); RegDeleteValueW(h, L"ReportSmtpPort"); RegDeleteValueW(h, L"ReportSmtpUseTls");
   RegDeleteValueW(h, L"ReportSmtpUser"); RegDeleteValueW(h, L"ReportSmtpPassword");
+  RegDeleteValueW(h, L"ReportSmtpAuth"); RegDeleteValueW(h, L"ReportSmtpOAuthProvider");
+  RegDeleteValueW(h, L"ReportSmtpOAuthClientId"); RegDeleteValueW(h, L"ReportSmtpOAuthClientSecret");
+  RegDeleteValueW(h, L"ReportSmtpOAuthTenantId");
   RegDeleteValueW(h, L"ReportNotifyBackupSuccess"); RegDeleteValueW(h, L"ReportNotifyBackupFailure");
   RegDeleteValueW(h, L"ReportNotifyConfigChanges"); RegDeleteValueW(h, L"ReportNotifyUpdatesAvailable");
   RegCloseKey(h);
@@ -270,9 +288,11 @@ int cmd_scheduler_catchup_set(const Args& args) {
 int cmd_report_email_get(const Args& args) {
   try {
     std::string to, from, smtpHost, smtpPort, smtpUser, smtpPassword;
+    std::string smtpAuth, oauthProvider, oauthClientId, oauthClientSecret, oauthTenantId;
     bool useTls = true;
     bool notifyOnSuccess = true, notifyOnFailure = true, notifyOnConfigChange = false, notifyOnUpdates = false;
     if (!read_report_email_config(to, from, smtpHost, smtpPort, useTls, smtpUser, smtpPassword,
+                                  smtpAuth, oauthProvider, oauthClientId, oauthClientSecret, oauthTenantId,
                                   notifyOnSuccess, notifyOnFailure, notifyOnConfigChange, notifyOnUpdates)) {
       if (args.telemetryOutput) { Machine::key(true, "TO", ""); Machine::key(true, "SMTP_HOST", ""); Machine::result_ok(true); }
       else std::cout << "No report email config.\n";
@@ -282,6 +302,10 @@ int cmd_report_email_get(const Args& args) {
       Machine::key(true, "TO", to); Machine::key(true, "FROM", from); Machine::key(true, "SMTP_HOST", smtpHost);
       Machine::key(true, "SMTP_PORT", smtpPort); Machine::key(true, "USE_TLS", useTls ? "1" : "0");
       Machine::key(true, "SMTP_USER", smtpUser);
+      Machine::key(true, "SMTP_AUTH", smtpAuth);
+      Machine::key(true, "OAUTH_PROVIDER", oauthProvider);
+      Machine::key(true, "OAUTH_CLIENT_ID", oauthClientId);
+      Machine::key(true, "OAUTH_TENANT_ID", oauthTenantId);
       Machine::key(true, "NOTIFY_ON_SUCCESS", notifyOnSuccess ? "1" : "0");
       Machine::key(true, "NOTIFY_ON_FAILURE", notifyOnFailure ? "1" : "0");
       Machine::key(true, "NOTIFY_ON_CONFIG_CHANGE", notifyOnConfigChange ? "1" : "0");
@@ -289,7 +313,9 @@ int cmd_report_email_get(const Args& args) {
       Machine::result_ok(true);
     } else {
       std::cout << "Report email: To=" << to << " From=" << from << " SMTP=" << smtpHost << ":" << smtpPort << (useTls ? " TLS" : "")
-                << " Notify(success=" << (notifyOnSuccess ? "1" : "0")
+                << " Auth=" << smtpAuth;
+      if (smtpAuth == "oauth2") std::cout << " Provider=" << oauthProvider << " ClientId=" << oauthClientId << " TenantId=" << oauthTenantId;
+      std::cout << " Notify(success=" << (notifyOnSuccess ? "1" : "0")
                 << ",failure=" << (notifyOnFailure ? "1" : "0")
                 << ",config=" << (notifyOnConfigChange ? "1" : "0")
                 << ",updates=" << (notifyOnUpdates ? "1" : "0") << ")\n";
@@ -308,12 +334,13 @@ int cmd_report_email_set(const Args& args) {
     std::string host = args.reportSmtpHost;
     std::string port = args.reportSmtpPort.empty() ? "587" : args.reportSmtpPort;
     if (to.empty() || host.empty()) throw std::runtime_error("--report-email-to and --report-smtp-host are required.");
-    // CLI keeps existing default policy: send on backup success/failure, no notify-only events by default.
     const bool notifyOnSuccess = true;
     const bool notifyOnFailure = true;
     const bool notifyOnConfigChange = false;
     const bool notifyOnUpdates = false;
     if (!write_report_email_config(to, from, host, port, args.reportSmtpUseTls, args.reportSmtpUser, args.reportSmtpPassword,
+                                   args.reportSmtpAuth, args.reportSmtpOAuthProvider,
+                                   args.reportSmtpOAuthClientId, args.reportSmtpOAuthClientSecret, args.reportSmtpOAuthTenantId,
                                    notifyOnSuccess, notifyOnFailure, notifyOnConfigChange, notifyOnUpdates))
       throw std::runtime_error("Failed to write report email config to registry.");
     if (args.telemetryOutput) Machine::result_ok(true);
@@ -341,9 +368,11 @@ int cmd_report_email_clear(const Args& args) {
 int cmd_report_email_test(const Args& args) {
   try {
     std::string to, from, smtpHost, smtpPort, smtpUser, smtpPassword;
+    std::string smtpAuth, oauthProvider, oauthClientId, oauthClientSecret, oauthTenantId;
     bool useTls = true;
     bool notifyOnSuccess = true, notifyOnFailure = true, notifyOnConfigChange = false, notifyOnUpdates = false;
     if (!read_report_email_config(to, from, smtpHost, smtpPort, useTls, smtpUser, smtpPassword,
+                                  smtpAuth, oauthProvider, oauthClientId, oauthClientSecret, oauthTenantId,
                                   notifyOnSuccess, notifyOnFailure, notifyOnConfigChange, notifyOnUpdates)) {
       const char* msg = "No report email config. Set To and SMTP host first.";
       if (args.telemetryOutput) { Machine::result_fail(true, msg); } else std::cerr << "ERROR: " << msg << "\n";
@@ -361,6 +390,13 @@ int cmd_report_email_test(const Args& args) {
     cfg.user     = smtpUser;
     cfg.password = smtpPassword;
     cfg.useTls   = useTls;
+    if (smtpAuth == "oauth2") {
+      cfg.authMethod        = Smtp::AuthMethod::OAuth2;
+      cfg.oauthProvider     = oauthProvider;
+      cfg.oauthClientId     = oauthClientId;
+      cfg.oauthClientSecret = oauthClientSecret;
+      cfg.oauthTenantId     = oauthTenantId;
+    }
     auto r = Smtp::send(cfg, to, "BSAFE Report Test",
                         "This is a test email from BSAFE report notification.");
     if (r.ok) {

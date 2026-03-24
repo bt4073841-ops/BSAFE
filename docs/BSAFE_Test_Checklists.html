@@ -1,0 +1,267 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>BSAFE test checklists</title>
+  <style>
+    :root {
+      --bg: #0f1419;
+      --panel: #1a2332;
+      --text: #e6edf3;
+      --muted: #8b949e;
+      --accent: #58a6ff;
+      --border: #30363d;
+    }
+    * { box-sizing: border-box; }
+    body {
+      font-family: "Segoe UI", system-ui, sans-serif;
+      line-height: 1.5;
+      color: var(--text);
+      background: var(--bg);
+      margin: 0;
+      padding: 1.5rem 1.25rem 3rem;
+      max-width: 52rem;
+      margin-left: auto;
+      margin-right: auto;
+    }
+    h1 {
+      font-size: 1.5rem;
+      font-weight: 600;
+      margin: 0 0 0.5rem;
+      border-bottom: 1px solid var(--border);
+      padding-bottom: 0.75rem;
+    }
+    .meta {
+      color: var(--muted);
+      font-size: 0.875rem;
+      margin-bottom: 2rem;
+    }
+    h2 {
+      font-size: 1.2rem;
+      font-weight: 600;
+      margin: 2rem 0 0.75rem;
+      color: var(--accent);
+    }
+    h3 {
+      font-size: 1rem;
+      font-weight: 600;
+      margin: 1.25rem 0 0.5rem;
+      color: var(--text);
+    }
+    p.intro {
+      color: var(--muted);
+      font-size: 0.9rem;
+      margin: 0 0 1rem;
+    }
+    ul.checklist {
+      list-style: none;
+      padding: 0;
+      margin: 0 0 1rem;
+    }
+    ul.checklist li {
+      display: flex;
+      align-items: flex-start;
+      gap: 0.5rem;
+      margin: 0.35rem 0;
+      padding: 0.35rem 0.5rem;
+      border-radius: 6px;
+      background: var(--panel);
+      border: 1px solid var(--border);
+    }
+    ul.checklist input[type="checkbox"] {
+      margin-top: 0.25rem;
+      flex-shrink: 0;
+      width: 1rem;
+      height: 1rem;
+      cursor: pointer;
+    }
+    ul.checklist label {
+      cursor: pointer;
+      flex: 1;
+    }
+    .note {
+      font-size: 0.875rem;
+      color: var(--muted);
+      margin: 0.75rem 0;
+      padding: 0.75rem 1rem;
+      background: var(--panel);
+      border-left: 3px solid var(--accent);
+      border-radius: 0 6px 6px 0;
+    }
+    footer {
+      margin-top: 2.5rem;
+      padding-top: 1rem;
+      border-top: 1px solid var(--border);
+      color: var(--muted);
+      font-size: 0.8rem;
+    }
+    @media print {
+      body { background: #fff; color: #111; max-width: none; }
+      :root { --bg: #fff; --panel: #f6f8fa; --text: #111; --muted: #444; --accent: #0969da; --border: #d0d7de; }
+      ul.checklist li { break-inside: avoid; }
+    }
+  </style>
+</head>
+<body>
+
+<h1>BSAFE test checklists</h1>
+<p class="meta">Use a test repository (local folder and, separately, a UNC share with credentials) and a valid license where required. Each item: run the flow, confirm exit code 0 (CLI) or clear UI success and no hidden errors in logs.</p>
+
+<!-- ========== 1. bsafe.exe ========== -->
+<h2>1. bsafe.exe (full Windows build)</h2>
+<p class="intro">Skip commands your edition does not ship. The Recovery PE build only exposes: backup, get, restore, verify, list, version, help.</p>
+
+<h3>Core backup and repository I/O</h3>
+<ul class="checklist">
+  <li><input type="checkbox" id="c1-1"><label for="c1-1"><strong>version</strong> (and with <code>--telemetry</code> if you use scripted gates): prints version, exit 0.</label></li>
+  <li><input type="checkbox" id="c1-2"><label for="c1-2"><strong>backup</strong> completes against the repo; with <code>--telemetry</code>, structured progress is visible; outcome matches expectation (success or intentional cancel).</label></li>
+  <li><input type="checkbox" id="c1-3"><label for="c1-3"><strong>backup</strong> with <code>--plan</code> after a saved plan: volume and plan fields load from <code>bsafe.bst</code> as expected.</label></li>
+  <li><input type="checkbox" id="c1-4"><label for="c1-4"><strong>plan-add</strong>, <strong>plan-list</strong>, <strong>plan-update</strong>, <strong>plan-delete</strong>, <strong>plan-run</strong>: full cycle on a test plan; <strong>plan-list</strong> shows correct rows.</label></li>
+  <li><input type="checkbox" id="c1-5"><label for="c1-5"><strong>list</strong> shows expected snapshots (including <code>--telemetry</code> if used in automation).</label></li>
+  <li><input type="checkbox" id="c1-6"><label for="c1-6"><strong>get</strong> retrieves a known file from a snapshot; path and outcome are correct.</label></li>
+  <li><input type="checkbox" id="c1-7"><label for="c1-7"><strong>restore</strong> file or folder path you care about (smoke: small tree); data and exit code OK.</label></li>
+  <li><input type="checkbox" id="c1-8"><label for="c1-8"><strong>verify</strong> completes; result matches a known-good backup.</label></li>
+  <li><input type="checkbox" id="c1-9"><label for="c1-9"><strong>gc</strong> runs per your policy; repository remains usable.</label></li>
+  <li><input type="checkbox" id="c1-10"><label for="c1-10"><strong>repack</strong> on a suitable repo or snapshot if you use it in production.</label></li>
+  <li><input type="checkbox" id="c1-11"><label for="c1-11"><strong>status</strong> shows sane repo and last-run fields (<code>--telemetry</code> if automation uses it).</label></li>
+  <li><input type="checkbox" id="c1-12"><label for="c1-12"><strong>diag</strong> runs; output is usable for support; no crash.</label></li>
+  <li><input type="checkbox" id="c1-13"><label for="c1-13"><strong>cleanup</strong> on a disposable clone if you rely on it in runbooks.</label></li>
+  <li><input type="checkbox" id="c1-14"><label for="c1-14"><strong>browse</strong> enumerates catalog as expected.</label></li>
+  <li><input type="checkbox" id="c1-15"><label for="c1-15"><strong>mount</strong>: mount path works; dismount behavior OK.</label></li>
+  <li><input type="checkbox" id="c1-16"><label for="c1-16"><strong>export-wim</strong>: one successful export from a test snapshot if you ship this feature.</label></li>
+  <li><input type="checkbox" id="c1-17"><label for="c1-17"><strong>report</strong> produces expected output for a known run.</label></li>
+</ul>
+
+<h3>Configuration and destinations</h3>
+<ul class="checklist">
+  <li><input type="checkbox" id="c1-18"><label for="c1-18"><strong>set-backup-path</strong>, <strong>set-backup-credentials</strong>, <strong>list-destinations</strong>, <strong>add-destination</strong>, <strong>delete-destination</strong>: round-trip; UNC credentials work from the same machine context as the agent.</label></li>
+  <li><input type="checkbox" id="c1-19"><label for="c1-19"><strong>set-repo-encrypt-password</strong> / <strong>delete-repo-encrypt-password</strong>: with an encrypted-repo test, backup and restore work when the password is correct.</label></li>
+</ul>
+
+<h3>Retention, details, boot</h3>
+<ul class="checklist">
+  <li><input type="checkbox" id="c1-20"><label for="c1-20"><strong>set-retention</strong> applies; visible in plan behavior or listing as expected.</label></li>
+  <li><input type="checkbox" id="c1-21"><label for="c1-21"><strong>put-details</strong> / <strong>get-details</strong> round-trip if you use machine details.</label></li>
+  <li><input type="checkbox" id="c1-22"><label for="c1-22"><strong>store-bitlocker</strong>, <strong>save-efi</strong>, <strong>show-machine-info</strong>: run if your DR runbooks depend on them.</label></li>
+</ul>
+
+<h3>License and server</h3>
+<ul class="checklist">
+  <li><input type="checkbox" id="c1-23"><label for="c1-23"><strong>set-server</strong>, <strong>unset-server</strong>, <strong>poll-server</strong> against staging or production license server.</label></li>
+  <li><input type="checkbox" id="c1-24"><label for="c1-24"><strong>license-activate</strong>, <strong>license-refresh</strong>, <strong>license-status</strong>, <strong>license-clear-cache</strong> each succeed with valid network and credentials.</label></li>
+  <li><input type="checkbox" id="c1-25"><label for="c1-25"><strong>license-upload-emergency</strong> / <strong>license-load-emergency</strong> if you use offline emergency licensing.</label></li>
+</ul>
+
+<h3>Email and scheduler helpers</h3>
+<ul class="checklist">
+  <li><input type="checkbox" id="c1-26"><label for="c1-26"><strong>report-email-get</strong>, <strong>report-email-set</strong>, <strong>report-email-test</strong>, <strong>report-email-clear</strong>: mail or test server path works.</label></li>
+  <li><input type="checkbox" id="c1-27"><label for="c1-27"><strong>scheduler-catchup-get</strong> / <strong>scheduler-catchup-set</strong> read and write as expected.</label></li>
+</ul>
+
+<h3>User and uninstall (if applicable)</h3>
+<ul class="checklist">
+  <li><input type="checkbox" id="c1-28"><label for="c1-28"><strong>add-user</strong> matches your installer or runbook scenario.</label></li>
+  <li><input type="checkbox" id="c1-29"><label for="c1-29"><strong>uninstall-cleanup</strong> on a throwaway install leaves the system in the documented state.</label></li>
+</ul>
+
+<h3>Recovery PE build (if you ship it)</h3>
+<ul class="checklist">
+  <li><input type="checkbox" id="c1-30"><label for="c1-30">Only <strong>backup</strong>, <strong>get</strong>, <strong>restore</strong>, <strong>verify</strong>, <strong>list</strong>, <strong>version</strong>, <strong>help</strong> are available; <strong>help</strong> documents the limitation.</label></li>
+</ul>
+
+<!-- ========== 2. Agent GUI ========== -->
+<h2>2. BSAFE Agent GUI (bsafe_ui)</h2>
+<p class="intro">Assume BSAFE Service is running unless you are testing failure modes. Tabs: Backup, Recover, Reports, Manage, License, Logs, About.</p>
+
+<h3>Shell and license</h3>
+<ul class="checklist">
+  <li><input type="checkbox" id="c2-1"><label for="c2-1">Application starts; Backup and Recover gating matches license state.</label></li>
+  <li><input type="checkbox" id="c2-2"><label for="c2-2"><strong>License</strong> tab: activate, refresh, status, clear cache (as exposed); top badges update.</label></li>
+  <li><input type="checkbox" id="c2-3"><label for="c2-3"><strong>Logs</strong> tab shows operation output; Clear works.</label></li>
+  <li><input type="checkbox" id="c2-4"><label for="c2-4"><strong>About</strong> tab shows a plausible version string.</label></li>
+</ul>
+
+<h3>Backup tab</h3>
+<ul class="checklist">
+  <li><input type="checkbox" id="c2-5"><label for="c2-5"><strong>Destinations</strong>: add, edit, set credentials, delete; UNC works from this machine (the agent).</label></li>
+  <li><input type="checkbox" id="c2-6"><label for="c2-6"><strong>Plan list</strong> loads and matches repository reality.</label></li>
+  <li><input type="checkbox" id="c2-7"><label for="c2-7"><strong>Create / edit plan</strong>: save succeeds; optional encryption password stored in Credential Manager when enabled.</label></li>
+  <li><input type="checkbox" id="c2-8"><label for="c2-8"><strong>Run plan / backup</strong>: starts; progress or activity updates; pause, resume, cancel behave correctly during a run.</label></li>
+  <li><input type="checkbox" id="c2-9"><label for="c2-9">Bad credentials or unreachable repo: clear error on the feedback strip, not a silent failure.</label></li>
+</ul>
+
+<h3>Recover tab</h3>
+<ul class="checklist">
+  <li><input type="checkbox" id="c2-10"><label for="c2-10">Choose repo or destination; snapshot list loads.</label></li>
+  <li><input type="checkbox" id="c2-11"><label for="c2-11"><strong>Volume restore</strong> wizard completes through your policy-approved step on lab data.</label></li>
+  <li><input type="checkbox" id="c2-12"><label for="c2-12"><strong>Restore to image</strong> and <strong>bare metal / disk</strong> flows you support: at least one success each on lab VM or hardware.</label></li>
+</ul>
+
+<h3>Reports and Manage</h3>
+<ul class="checklist">
+  <li><input type="checkbox" id="c2-13"><label for="c2-13"><strong>Reports</strong> tab lists or opens reports as designed; refresh works.</label></li>
+  <li><input type="checkbox" id="c2-14"><label for="c2-14"><strong>Manage</strong>: Manager URL or API key status reflects reality if shown.</label></li>
+  <li><input type="checkbox" id="c2-15"><label for="c2-15">Report email and scheduler catchup controls match CLI behavior.</label></li>
+  <li><input type="checkbox" id="c2-16"><label for="c2-16"><strong>Run CLI</strong> (if present): e.g. <code>status</code> or <code>plan-list</code> succeeds.</label></li>
+</ul>
+
+<!-- ========== 3. Manager ========== -->
+<h2>3. BSAFE Manager (web UI)</h2>
+<p class="intro">Use two agents if possible (online/offline). Test a non-admin user for permission boundaries.</p>
+
+<h3>Access and realtime</h3>
+<ul class="checklist">
+  <li><input type="checkbox" id="c3-1"><label for="c3-1">Login, logout, session refresh; CSRF or stale session handled without silent failure.</label></li>
+  <li><input type="checkbox" id="c3-2"><label for="c3-2">WebSocket connects; dashboard shows live updates; disconnect or reconnect behavior is acceptable.</label></li>
+  <li><input type="checkbox" id="c3-3"><label for="c3-3">HTTP fallback for agent IPC (if used): works or shows the documented error when the agent is unreachable.</label></li>
+</ul>
+
+<h3>Fleet views</h3>
+<ul class="checklist">
+  <li><input type="checkbox" id="c3-4"><label for="c3-4">Agent list: online/offline, license badge, last seen are correct.</label></li>
+  <li><input type="checkbox" id="c3-5"><label for="c3-5">Groups (if used): assign and remove agents; filters work.</label></li>
+  <li><input type="checkbox" id="c3-6"><label for="c3-6">Activity and reports aggregate: new backup or restore events appear for the correct machine.</label></li>
+</ul>
+
+<h3>Per machine: Overview</h3>
+<ul class="checklist">
+  <li><input type="checkbox" id="c3-7"><label for="c3-7">Identity, status, and summary match the agent; failure badges are explainable.</label></li>
+</ul>
+
+<h3>Per machine: Backup</h3>
+<ul class="checklist">
+  <li><input type="checkbox" id="c3-8"><label for="c3-8">Remote destinations CRUD matches the same operations on the agent GUI.</label></li>
+  <li><input type="checkbox" id="c3-9"><label for="c3-9">Plans: list, create, edit, delete; Save fails clearly when the <em>agent</em> cannot reach the repo.</label></li>
+  <li><input type="checkbox" id="c3-10"><label for="c3-10">Run now: success only when a saved plan exists and the service accepts the run; activity shows the backup.</label></li>
+</ul>
+
+<h3>Per machine: Recover</h3>
+<ul class="checklist">
+  <li><input type="checkbox" id="c3-11"><label for="c3-11">Destination dropdown and snapshot list work.</label></li>
+  <li><input type="checkbox" id="c3-12"><label for="c3-12">Manifest browse for volume snapshots; disk-only snapshots show the expected limitation message if catalog browse does not apply.</label></li>
+</ul>
+
+<h3>Per machine: Reports, License, Commands</h3>
+<ul class="checklist">
+  <li><input type="checkbox" id="c3-13"><label for="c3-13">Reports load or link as designed.</label></li>
+  <li><input type="checkbox" id="c3-14"><label for="c3-14">Remote license actions you expose (status, activate, refresh) succeed when valid.</label></li>
+  <li><input type="checkbox" id="c3-15"><label for="c3-15">Commands: queue a command; completion or failure visible; role restrictions enforced.</label></li>
+</ul>
+
+<h3>Security</h3>
+<ul class="checklist">
+  <li><input type="checkbox" id="c3-16"><label for="c3-16">User without rights to a machine cannot run IPC for that machine.</label></li>
+  <li><input type="checkbox" id="c3-17"><label for="c3-17">Audit or server logs (if enabled) record mutating actions.</label></li>
+</ul>
+
+<div class="note">
+  <strong>Definition of done:</strong> For CLI, every shipped command in <code>bsafe help</code> has a signed-off pass (except options you document as optional). For the Agent GUI, every tab and primary path above passes on a clean VM and a production-like image. For Manager, enroll, configure, backup, observe activity, recover smoke, and license flows succeed for at least one UNC and one local path scenario per supported agent type.
+</div>
+
+<footer>
+  BSAFE test checklists. Checkbox state is stored only in this browser session unless you save or print the page.
+</footer>
+
+</body>
+</html>

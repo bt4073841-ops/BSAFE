@@ -74,6 +74,11 @@ bool write_machine_server_config(const Report::ServerConfig& cfg, std::string& e
   return ok;
 }
 
+static std::string trunc_utf8(const std::string& s, size_t maxBytes) {
+  if (s.size() <= maxBytes) return s;
+  return s.substr(0, maxBytes) + "...";
+}
+
 static std::string json_escape_str(const std::string& s) {
   std::string o;
   o.reserve(s.size() + 8);
@@ -604,7 +609,7 @@ bool ValidatePlanRunPrerequisites(const std::wstring& repo, const std::string& p
   return false;
 }
 
-bool EnsureRepoConnected(const std::wstring& repo) {
+bool EnsureRepoConnected(const std::wstring& repo, const std::wstring& uncUser, const std::wstring& uncPassword) {
   if (!IsUncPath(repo)) return true;
   std::wstring shareRoot = UncShareRoot(repo);
   if (shareRoot.empty()) return true;
@@ -613,7 +618,10 @@ bool EnsureRepoConnected(const std::wstring& repo) {
   if (GetFileAttributesExW(repo.c_str(), GetFileExInfoStandard, &fa))
     return true;
   std::wstring user, pass;
-  if (!Recovery::GetCredentialsForShareRoot(shareRoot, user, pass)) {
+  if (!uncUser.empty()) {
+    user = uncUser;
+    pass = uncPassword;
+  } else if (!Recovery::GetCredentialsForShareRoot(shareRoot, user, pass)) {
     if (!Recovery::GetCredentialsForRepoPath(repo, user, pass)) {
       if (!Recovery::GetBackupCredentials(user, pass)) return false;
     }
@@ -641,14 +649,16 @@ bool EnsureRepoConnected(const std::wstring& repo) {
   return false;
 }
 
-RepoStatusResult GetRepoStatus(const std::wstring& repo) {
+RepoStatusResult GetRepoStatus(const std::wstring& repo, const std::wstring& uncUser,
+                               const std::wstring& uncPassword) {
   RepoStatusResult out;
   if (repo.empty()) {
     out.errorMessage = "repo path is required";
     return out;
   }
-  if (!EnsureRepoConnected(repo)) {
-    out.errorMessage = "cannot reach repo path (for UNC, set destination credentials first)";
+  if (!EnsureRepoConnected(repo, uncUser, uncPassword)) {
+    out.errorMessage =
+        "cannot reach repo path (for UNC, use Recover SMB username/password or set a backup destination credential)";
     return out;
   }
   fs::path repoRoot(repo);
@@ -687,10 +697,72 @@ RepoStatusResult GetRepoStatus(const std::wstring& repo) {
   return out;
 }
 
-std::string ListSnapshots(const std::wstring& repo, bool includeDisks) {
+std::string GetRecoverRepoPreviewJson(const std::wstring& repo, const std::wstring& uncUser,
+                                      const std::wstring& uncPassword) {
+  std::ostringstream j;
+  auto add = [&j](const char* key, const std::string& val) {
+    if (val.empty()) return;
+    j << ",\"" << key << "\":\"" << json_escape_str(val) << '"';
+  };
+  if (repo.empty()) {
+    return std::string("{\"ok\":false,\"error\":\"") + json_escape_str("repo path is required") + "\"}";
+  }
+  if (!EnsureRepoConnected(repo, uncUser, uncPassword)) {
+    return std::string("{\"ok\":false,\"error\":\"") +
+           json_escape_str(
+               "cannot reach repo path (for UNC, enter SMB user/password in Recover or set stored destination "
+               "credentials)") +
+           "\"}";
+  }
+  fs::path repoRoot(repo);
+  j << "{\"ok\":true";
+  Recovery::MachineDetails d;
+  if (Recovery::LoadDetailsFromRepo(repoRoot, d)) {
+    add("computerName", narrow_utf8(d.computerName));
+    add("dnsHostName", narrow_utf8(d.dnsHostName));
+    add("systemVolume", narrow_utf8(d.systemVolume));
+    add("volumes", trunc_utf8(narrow_utf8(d.volumes), 500));
+    add("captureTimeIso", narrow_utf8(d.captureTimeIso));
+    add("latestManifestFile", narrow_utf8(d.latestManifest));
+    if (!d.latestManifest.empty()) {
+      fs::path manPath = RepoManifestsDir(repoRoot) / fs::path(d.latestManifest).filename();
+      try {
+        ManifestMeta m = ReadManifestMeta(manPath);
+        add("latestVolume", m.volume);
+        add("latestFs", m.fs);
+        add("latestTs", m.ts);
+        add("latestMachine", m.machine);
+      } catch (...) {
+      }
+    }
+  }
+  RepoStatusResult st = GetRepoStatus(repo, uncUser, uncPassword);
+  if (st.ok) {
+    add("manifestCount", std::to_string(st.manifestCount));
+    add("diskManifestCount", std::to_string(st.diskManifestCount));
+    add("lastOp", st.lastOp);
+    add("lastResult", st.lastResult);
+    add("lastStarted", st.lastStarted);
+    add("lastFinished", st.lastFinished);
+    add("lastDuration", st.lastDuration);
+    add("lastError", st.lastError);
+  }
+  j << '}';
+  return j.str();
+}
+
+std::string ListSnapshots(const std::wstring& repo, bool includeDisks, const std::wstring& uncUser,
+                          const std::wstring& uncPassword) {
   std::ostringstream out;
   if (repo.empty()) return {};
-  if (!EnsureRepoConnected(repo)) return {};
+  if (!EnsureRepoConnected(repo, uncUser, uncPassword)) {
+    // Marker parsed by bsafe_service list_snapshots and Recover UI (avoid silent "no snapshots" on UNC auth failure).
+    return std::string(
+        "LIST_ERROR\t"
+        "The BSAFE service cannot open this path. In Recover, enter SMB username and password for this share, or add "
+        "a Backup destination on the same \\\\server\\share with stored credentials, or set default backup credentials "
+        "for that share root. Then try again.\n");
+  }
   fs::path repoRoot(repo);
   std::error_code ec;
   if (!fs::exists(repoRoot, ec) || !fs::is_directory(repoRoot, ec)) return {};
@@ -706,6 +778,7 @@ std::string ListSnapshots(const std::wstring& repo, bool includeDisks) {
   }
   for (const auto& p : manifests) {
     try {
+      if (IsDiskInternalBsmFilename(p.filename().wstring())) continue;
       ManifestMeta m = ReadManifestMeta(p);
       std::string fn = narrow(p.filename().wstring());
       out << "ENTRY\t" << fn << "\t"
@@ -824,9 +897,10 @@ std::string ListLocalMountedVolumesJson() {
   return json.str();
 }
 
-std::string ListDiskVolumes(const std::wstring& repo, const std::string& bdmFilename) {
+std::string ListDiskVolumes(const std::wstring& repo, const std::string& bdmFilename, const std::wstring& uncUser,
+                            const std::wstring& uncPassword) {
   if (repo.empty() || bdmFilename.empty()) return {};
-  if (!EnsureRepoConnected(repo)) return {};
+  if (!EnsureRepoConnected(repo, uncUser, uncPassword)) return {};
   fs::path repoRoot(repo);
   fs::path disksDir = RepoDisksDir(repoRoot);
   fs::path bdmPath = disksDir / bdmFilename;

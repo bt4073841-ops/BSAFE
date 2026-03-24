@@ -29,7 +29,7 @@ namespace bsafe_ui;
 
 public partial class MainWindow
 {
-    // ── Destination fields ──────────────────────────────────────────────
+    // ── Backup locations (IPC: list_destinations / add_destination, etc.) ─
     private readonly List<(string Name, string Path)> _destinationsList = new();
     private readonly List<(string Name, string Path)> _destinationsData = new();
     private readonly StackPanel _destinationsListHost = new();
@@ -123,6 +123,13 @@ public partial class MainWindow
     private readonly CheckBox _reportSmtpUseTls = new() { Content = new TextBlock { Text = "Use TLS", Foreground = new SolidColorBrush(System.Windows.Media.Color.FromArgb(255, 200, 210, 230)) }, IsChecked = true };
     private readonly TextBox _reportSmtpUser = new();
     private readonly PasswordBox _reportSmtpPassword = new();
+    private readonly ComboBox _reportSmtpAuth = new();
+    private readonly ComboBox _reportSmtpOAuthProvider = new();
+    private readonly TextBox _reportSmtpOAuthClientId = new();
+    private readonly PasswordBox _reportSmtpOAuthClientSecret = new();
+    private readonly TextBox _reportSmtpOAuthTenantId = new();
+    private StackPanel? _oauthFieldsPanel;
+    private UIElement? _passwordFieldRow;
     private readonly TextBox _schedulerCatchupMinutes = new() { Text = "5" };
 
     // ── Report selection checkboxes ─────────────────────────────────────
@@ -282,6 +289,41 @@ public partial class MainWindow
         _reportsLandingView.Children.Add(landingCards);
 
         // ── Connection Settings view ─────────────────────────────────────
+
+        _reportSmtpAuth.Items.Add(new ComboBoxItem { Content = "Password", Tag = "password" });
+        _reportSmtpAuth.Items.Add(new ComboBoxItem { Content = "OAuth2 (M365 / Google)", Tag = "oauth2" });
+        _reportSmtpAuth.SelectedIndex = 0;
+        _reportSmtpAuth.SelectionChanged += (_, _) => UpdateOAuthFieldsVisibility();
+        StyledInput(_reportSmtpAuth);
+
+        _reportSmtpOAuthProvider.Items.Add(new ComboBoxItem { Content = "Microsoft 365", Tag = "microsoft" });
+        _reportSmtpOAuthProvider.Items.Add(new ComboBoxItem { Content = "Google Workspace", Tag = "google" });
+        _reportSmtpOAuthProvider.SelectedIndex = 0;
+        _reportSmtpOAuthProvider.SelectionChanged += (_, _) => UpdateOAuthTenantVisibility();
+        StyledInput(_reportSmtpOAuthProvider);
+
+        _oauthFieldsPanel = new StackPanel { Visibility = Visibility.Collapsed };
+        _oauthFieldsPanel.Children.Add(WithTopMargin(new TextBlock
+        {
+            Text = "OAuth2 settings",
+            FontSize = 12,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = new SolidColorBrush(System.Windows.Media.Color.FromArgb(200, 170, 180, 210))
+        }, 10));
+        _oauthFieldsPanel.Children.Add(WithTopMargin(new TextBlock
+        {
+            Text = "Register an app in Azure AD (M365) or Google Cloud Console. Grant the SMTP.SendAsApp (M365) or Gmail send scope. Enter the Client Credentials below.",
+            FontSize = 11,
+            TextWrapping = TextWrapping.Wrap,
+            Foreground = new SolidColorBrush(System.Windows.Media.Color.FromArgb(150, 140, 150, 180))
+        }, 2));
+        _oauthFieldsPanel.Children.Add(WithTopMargin(Labeled("Provider", _reportSmtpOAuthProvider), 4));
+        _oauthFieldsPanel.Children.Add(WithTopMargin(Labeled("Client ID", StyledInput(_reportSmtpOAuthClientId)), 4));
+        _oauthFieldsPanel.Children.Add(WithTopMargin(Labeled("Client Secret", PasswordWithReveal(_reportSmtpOAuthClientSecret)), 4));
+        _oauthFieldsPanel.Children.Add(WithTopMargin(Labeled("Tenant ID (M365 only)", StyledInput(_reportSmtpOAuthTenantId)), 4));
+
+        _passwordFieldRow = WithTopMargin(Labeled("Password (required for authenticated SMTP)", PasswordWithReveal(_reportSmtpPassword)), 4);
+
         var connStack = new StackPanel
         {
             Children =
@@ -304,8 +346,10 @@ public partial class MainWindow
                     Labeled("Port", StyledInput(_reportSmtpPort)),
                     WithTopMargin(StyledInput(_reportSmtpUseTls), 0)
                 ), 4),
-                WithTopMargin(Labeled("User (required for authenticated SMTP)", StyledInput(_reportSmtpUser)), 4),
-                WithTopMargin(Labeled("Password (required for authenticated SMTP)", PasswordWithReveal(_reportSmtpPassword)), 4),
+                WithTopMargin(Labeled("Authentication", _reportSmtpAuth), 4),
+                WithTopMargin(Labeled("User (email address for SMTP login)", StyledInput(_reportSmtpUser)), 4),
+                _passwordFieldRow,
+                _oauthFieldsPanel,
                 WithTopMargin(Row(
                     BtnSub("Save", async (_, _) => await SaveReportEmailConfigAsync()),
                     BtnSub("Clear", async (_, _) => await ClearReportEmailConfigAsync()),
@@ -439,11 +483,19 @@ public partial class MainWindow
     }
 
     // ═══════════════════════════════════════════════════════════════════
-    //  Destination methods
+    //  Locations (saved backup paths)
     // ═══════════════════════════════════════════════════════════════════
 
     private async Task LoadDestinationsAsync()
     {
+#if BSAFE_RECOVERY_MEDIA
+        _destinationsList.Clear();
+        _destinationsData.Clear();
+        PopulateDestinationCombos();
+        RenderDestinationsList();
+        await Task.CompletedTask;
+        return;
+#else
         try
         {
             var resp = await LocalIpcClient.RequestAsync(new IpcMessage { Verb = "list_destinations" });
@@ -463,8 +515,8 @@ public partial class MainWindow
             }
             else
             {
-                var msg = GetField(resp, "message") ?? "List destinations failed.";
-                _statusText.Text = "Error: destinations";
+                var msg = GetField(resp, "message") ?? "List locations failed.";
+                _statusText.Text = "Error: locations";
                 ShowFeedbackOnDispatcher(msg, true);
                 AppendOutput($"[{DateTime.Now:T}] [list_destinations] ERROR " + msg);
             }
@@ -479,11 +531,12 @@ public partial class MainWindow
             _destinationsData.Clear();
             PopulateDestinationCombos();
             RenderDestinationsList();
-            _statusText.Text = "Error: destinations";
-            ShowFeedbackOnDispatcher("Could not load destinations: " + ex.Message, true);
+            _statusText.Text = "Error: locations";
+            ShowFeedbackOnDispatcher("Could not load locations: " + ex.Message, true);
             if (IsServiceConnectionException(ex))
                 _ = Dispatcher.BeginInvoke(() => ShowServiceUnreachableOnce());
         }
+#endif
     }
 
     private bool TryParseDestinationsJson(string json)
@@ -579,7 +632,7 @@ public partial class MainWindow
         _destinationsListHost.Children.Clear();
         if (_destinationsData.Count == 0)
         {
-            _destinationsListHost.Children.Add(new TextBlock { Text = "No destinations. Add one below.", FontSize = 12, Foreground = new SolidColorBrush(System.Windows.Media.Color.FromArgb(140, 130, 140, 170)), Margin = new Thickness(8, 12, 8, 12) });
+            _destinationsListHost.Children.Add(new TextBlock { Text = "No locations. Add one below.", FontSize = 12, Foreground = new SolidColorBrush(System.Windows.Media.Color.FromArgb(140, 130, 140, 170)), Margin = new Thickness(8, 12, 8, 12) });
             return;
         }
         for (var i = 0; i < _destinationsData.Count; i++)
@@ -608,7 +661,7 @@ public partial class MainWindow
                 _ = LoadDestinationCredentialsUserAsync(destName);
             };
             row.Children.Add(editBtn);
-            var delBtn = CreateIconButton("\uE74D", "Delete this destination");
+            var delBtn = CreateIconButton("\uE74D", "Delete this location");
             delBtn.Click += async (_, _) => await DeleteDestinationByNameAsync(destName);
             row.Children.Add(delBtn);
             _destinationsListHost.Children.Add(row);
@@ -621,8 +674,8 @@ public partial class MainWindow
         var ok = await ExecuteIpcAsync("delete_destination", new Dictionary<string, string> { ["name"] = name });
         if (ok)
         {
-            _statusText.Text = "Destination deleted.";
-            ShowFeedbackOnDispatcher("Destination deleted.", false);
+            _statusText.Text = "Location deleted.";
+            ShowFeedbackOnDispatcher("Location deleted.", false);
             if (string.Equals(_editingDestName, name, StringComparison.Ordinal))
             {
                 _destNameBox.Text = "";
@@ -637,7 +690,7 @@ public partial class MainWindow
         else
         {
             _statusText.Text = "Delete failed. Check Logs.";
-            ShowFeedbackOnDispatcher("Destination delete failed. Check the Logs tab for details.", true);
+            ShowFeedbackOnDispatcher("Location delete failed. Check the Logs tab for details.", true);
         }
     }
 
@@ -667,7 +720,17 @@ public partial class MainWindow
 
     private async Task TestDestinationAsync()
     {
-        var path = _destPathBox.Text?.Trim();
+        await TestLocationReadWriteAsync(
+            _destNameBox.Text?.Trim() ?? "",
+            _destPathBox.Text?.Trim() ?? "",
+            _destUserBox.Text?.Trim() ?? "",
+            _destPasswordBox.Password ?? "");
+    }
+
+    /// <summary>Test read/write for a path; for UNC, optionally registers credentials via IPC first (same as Backup Locations form).</summary>
+    private async Task TestLocationReadWriteAsync(string name, string path, string user, string password)
+    {
+        path = path?.Trim() ?? "";
         if (string.IsNullOrWhiteSpace(path))
         {
             AppendOutput($"[{DateTime.Now:T}] [dest] Enter path first.");
@@ -675,9 +738,8 @@ public partial class MainWindow
             ShowFeedbackOnDispatcher("Enter a path first.", true);
             return;
         }
-        var name = _destNameBox.Text?.Trim();
-        var user = _destUserBox.Text?.Trim();
-        var password = _destPasswordBox.Password ?? "";
+        name = (name ?? "").Trim();
+        user = (user ?? "").Trim();
         if (IsUncPath(path) && !string.IsNullOrWhiteSpace(name) && !string.IsNullOrWhiteSpace(user))
         {
             await ExecuteIpcAsync("add_destination", new Dictionary<string, string> { ["name"] = name, ["repo"] = path });
@@ -700,8 +762,8 @@ public partial class MainWindow
                     throw new Exception("Content mismatch after read-back");
                 System.IO.File.Delete(testFile);
             });
-            _statusText.Text = "Destination is read/writable.";
-            ShowFeedbackOnDispatcher("Destination is read/writable.", false);
+            _statusText.Text = "Location is read/writable.";
+            ShowFeedbackOnDispatcher("Location is read/writable.", false);
             AppendOutput($"[{DateTime.Now:T}] [dest] Result: Read OK, Write OK.");
         }
         catch (Exception ex)
@@ -713,61 +775,74 @@ public partial class MainWindow
         }
     }
 
-    private async Task SaveDestinationAsync()
+    /// <summary>Persist a backup location. <paramref name="replaceOldName"/> is set when renaming (delete old IPC entry first).</summary>
+    private async Task<bool> SaveLocationAsync(string name, string path, string user, string password, string? replaceOldName)
     {
-        var name = _destNameBox.Text?.Trim();
-        var path = _destPathBox.Text?.Trim();
+        name = name?.Trim() ?? "";
+        path = path?.Trim() ?? "";
+        user = user?.Trim() ?? "";
+        password ??= "";
         if (string.IsNullOrWhiteSpace(name) || string.IsNullOrWhiteSpace(path))
         {
             AppendOutput($"[{DateTime.Now:T}] [dest] Name and path required.");
             _statusText.Text = "Error: name and path required";
             ShowFeedbackOnDispatcher("Name and path are required.", true);
-            return;
+            return false;
         }
         if (name.Contains('\\'))
         {
             AppendOutput($"[{DateTime.Now:T}] [dest] Name cannot contain backslash.");
             _statusText.Text = "Error: invalid name";
-            ShowFeedbackOnDispatcher("Destination name cannot contain backslash.", true);
-            return;
+            ShowFeedbackOnDispatcher("Location name cannot contain backslash.", true);
+            return false;
         }
         if (path.Contains('\t') || path.Contains('\n') || path.Contains('\r'))
         {
             AppendOutput($"[{DateTime.Now:T}] [dest] Path cannot contain tab or newline.");
             _statusText.Text = "Error: invalid path";
-            ShowFeedbackOnDispatcher("Destination path cannot contain tab or newline characters.", true);
-            return;
+            ShowFeedbackOnDispatcher("Location path cannot contain tab or newline characters.", true);
+            return false;
         }
-        AppendOutput($"[{DateTime.Now:T}] [dest] Saving destination \"{name}\" -> {path}");
-        _statusText.Text = "Saving destination...";
-        if (!string.IsNullOrEmpty(_editingDestName) && !string.Equals(_editingDestName, name, StringComparison.Ordinal))
-        {
-            await ExecuteIpcAsync("delete_destination", new Dictionary<string, string> { ["name"] = _editingDestName });
-        }
+        AppendOutput($"[{DateTime.Now:T}] [dest] Saving location \"{name}\" -> {path}");
+        _statusText.Text = "Saving location...";
+        if (!string.IsNullOrEmpty(replaceOldName) && !string.Equals(replaceOldName, name, StringComparison.Ordinal))
+            await ExecuteIpcAsync("delete_destination", new Dictionary<string, string> { ["name"] = replaceOldName });
         var ok = await ExecuteIpcAsync("add_destination", new Dictionary<string, string> { ["name"] = name, ["repo"] = path });
         if (ok && IsUncPath(path))
         {
-            var user = _destUserBox.Text?.Trim();
-            var password = _destPasswordBox.Password ?? "";
             if (!string.IsNullOrWhiteSpace(user) && !string.IsNullOrEmpty(password))
                 await ExecuteIpcAsync("set_destination_credentials", new Dictionary<string, string> { ["name"] = name, ["user"] = user, ["password"] = password });
             else if (!string.IsNullOrWhiteSpace(user) && string.IsNullOrEmpty(password))
-                ShowFeedbackOnDispatcher("Credentials not saved: enter the password and click Save again so backup and bsafe.exe --destination can use this destination.", true);
+                ShowFeedbackOnDispatcher("Credentials not saved: enter the password and click Save again so backup and bsafe.exe --destination can use this location.", true);
         }
         if (ok)
         {
-            _statusText.Text = "Destination saved.";
-            ShowFeedbackOnDispatcher("Destination saved successfully.", false);
-            AppendOutput($"[{DateTime.Now:T}] [dest] Destination \"{name}\" saved successfully.");
-            _editingDestIndex = -1;
-            _editingDestName = null;
+            _statusText.Text = "Location saved.";
+            ShowFeedbackOnDispatcher("Location saved successfully.", false);
+            AppendOutput($"[{DateTime.Now:T}] [dest] Location \"{name}\" saved successfully.");
             await LoadDestinationsAsync();
         }
         else
         {
             _statusText.Text = "Save failed. Check Logs.";
-            ShowFeedbackOnDispatcher("Destination save failed. Check the Logs tab for details.", true);
+            ShowFeedbackOnDispatcher("Location save failed. Check the Logs tab for details.", true);
             AppendOutput($"[{DateTime.Now:T}] [dest] Save failed. See message above.");
+        }
+        return ok;
+    }
+
+    private async Task SaveDestinationAsync()
+    {
+        var ok = await SaveLocationAsync(
+            _destNameBox.Text?.Trim() ?? "",
+            _destPathBox.Text?.Trim() ?? "",
+            _destUserBox.Text?.Trim() ?? "",
+            _destPasswordBox.Password ?? "",
+            _editingDestName);
+        if (ok)
+        {
+            _editingDestIndex = -1;
+            _editingDestName = null;
         }
     }
 
@@ -776,7 +851,7 @@ public partial class MainWindow
         var name = _destNameBox.Text?.Trim();
         if (string.IsNullOrWhiteSpace(name))
         {
-            _statusText.Text = "Select a destination (click Edit on a row) or use the delete icon next to a destination.";
+            _statusText.Text = "Select a location (click Edit on a row) or use the delete icon next to a location.";
             return;
         }
         await DeleteDestinationByNameAsync(name);
@@ -1104,7 +1179,7 @@ public partial class MainWindow
         await RefreshLicenseStatusAsync();
     }
 
-    /// <summary>Refresh license status for the status bar (timer, startup, About). Does not pass repo so the destination folder is not recreated.</summary>
+    /// <summary>Refresh license status for the status bar (timer, startup, About). Does not pass repo so the backup location folder is not recreated.</summary>
     private async Task RefreshLicenseStatusAsync()
     {
         await ExecuteIpcAsync("license_status", null);
@@ -1231,6 +1306,37 @@ public partial class MainWindow
     //  Reports email
     // ═══════════════════════════════════════════════════════════════════
 
+    private void UpdateOAuthFieldsVisibility()
+    {
+        bool isOAuth = (_reportSmtpAuth.SelectedItem is ComboBoxItem ci && (string)ci.Tag == "oauth2");
+        if (_oauthFieldsPanel != null)
+            _oauthFieldsPanel.Visibility = isOAuth ? Visibility.Visible : Visibility.Collapsed;
+        if (_passwordFieldRow != null)
+            _passwordFieldRow.Visibility = isOAuth ? Visibility.Collapsed : Visibility.Visible;
+    }
+
+    private void UpdateOAuthTenantVisibility()
+    {
+        // Tenant ID is only needed for Microsoft; could hide for Google, but leave visible
+        // with a hint since it does no harm and avoids layout thrashing.
+    }
+
+    private void SelectComboByTag(ComboBox combo, string? tag)
+    {
+        if (string.IsNullOrEmpty(tag)) { combo.SelectedIndex = 0; return; }
+        for (int i = 0; i < combo.Items.Count; i++)
+        {
+            if (combo.Items[i] is ComboBoxItem item && string.Equals((string)item.Tag, tag, StringComparison.OrdinalIgnoreCase))
+            { combo.SelectedIndex = i; return; }
+        }
+        combo.SelectedIndex = 0;
+    }
+
+    private string GetComboTag(ComboBox combo)
+    {
+        return combo.SelectedItem is ComboBoxItem ci ? (string)ci.Tag : "";
+    }
+
     private async Task LoadReportEmailConfigAsync()
     {
         try
@@ -1246,7 +1352,13 @@ public partial class MainWindow
                 _reportSmtpUser.Text = GetField(resp, "smtpUser") ?? "";
                 _reportSmtpPassword.Password = GetField(resp, "smtpPassword") ?? "";
 
-                // Report selection flags (default true for success/failure if not yet stored)
+                SelectComboByTag(_reportSmtpAuth, GetField(resp, "smtpAuth") ?? "password");
+                SelectComboByTag(_reportSmtpOAuthProvider, GetField(resp, "oauthProvider") ?? "microsoft");
+                _reportSmtpOAuthClientId.Text = GetField(resp, "oauthClientId") ?? "";
+                _reportSmtpOAuthClientSecret.Password = GetField(resp, "oauthClientSecret") ?? "";
+                _reportSmtpOAuthTenantId.Text = GetField(resp, "oauthTenantId") ?? "";
+                UpdateOAuthFieldsVisibility();
+
                 var hasFlags = GetField(resp, "notifyOnSuccess") != null;
                 _reportOnBackupSuccess.IsChecked = !hasFlags || string.Equals(GetField(resp, "notifyOnSuccess"), "1", StringComparison.Ordinal);
                 _reportOnBackupFailure.IsChecked = !hasFlags || string.Equals(GetField(resp, "notifyOnFailure"), "1", StringComparison.Ordinal);
@@ -1289,7 +1401,8 @@ public partial class MainWindow
             ShowFeedbackOnDispatcher("Email To and SMTP server are required to save report settings.", true);
             return;
         }
-        await ExecuteIpcAsync("report_email_set", new Dictionary<string, string>
+        var authTag = GetComboTag(_reportSmtpAuth);
+        var fields = new Dictionary<string, string>
         {
             ["to"] = to,
             ["from"] = _reportEmailFrom.Text?.Trim() ?? "",
@@ -1297,12 +1410,24 @@ public partial class MainWindow
             ["smtpPort"] = _reportSmtpPort.Text?.Trim() ?? "587",
             ["useTls"] = _reportSmtpUseTls.IsChecked == true ? "1" : "0",
             ["smtpUser"] = _reportSmtpUser.Text?.Trim() ?? "",
-            ["smtpPassword"] = _reportSmtpPassword.Password?.Trim() ?? "",
+            ["smtpAuth"] = authTag,
             ["notifyOnSuccess"] = _reportOnBackupSuccess.IsChecked == true ? "1" : "0",
             ["notifyOnFailure"] = _reportOnBackupFailure.IsChecked == true ? "1" : "0",
             ["notifyOnConfigChange"] = _reportOnConfigChange.IsChecked == true ? "1" : "0",
             ["notifyOnUpdates"] = _reportOnUpdates.IsChecked == true ? "1" : "0"
-        });
+        };
+        if (authTag == "oauth2")
+        {
+            fields["oauthProvider"] = GetComboTag(_reportSmtpOAuthProvider);
+            fields["oauthClientId"] = _reportSmtpOAuthClientId.Text?.Trim() ?? "";
+            fields["oauthClientSecret"] = _reportSmtpOAuthClientSecret.Password?.Trim() ?? "";
+            fields["oauthTenantId"] = _reportSmtpOAuthTenantId.Text?.Trim() ?? "";
+        }
+        else
+        {
+            fields["smtpPassword"] = _reportSmtpPassword.Password?.Trim() ?? "";
+        }
+        await ExecuteIpcAsync("report_email_set", fields);
     }
 
     private async Task SaveReportSelectionsAsync()
@@ -1331,6 +1456,12 @@ public partial class MainWindow
         _reportSmtpUseTls.IsChecked = true;
         _reportSmtpUser.Text = "";
         _reportSmtpPassword.Password = "";
+        _reportSmtpAuth.SelectedIndex = 0;
+        _reportSmtpOAuthProvider.SelectedIndex = 0;
+        _reportSmtpOAuthClientId.Text = "";
+        _reportSmtpOAuthClientSecret.Password = "";
+        _reportSmtpOAuthTenantId.Text = "";
+        UpdateOAuthFieldsVisibility();
         _reportOnBackupSuccess.IsChecked = true;
         _reportOnBackupFailure.IsChecked = true;
         _reportOnConfigChange.IsChecked = false;

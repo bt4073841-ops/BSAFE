@@ -6,6 +6,23 @@ const LIC_SERVER_URL = 'https://www.bsafesoft.com';
 var csrfToken = '';
 
 // ---------------------------------------------------------------------------
+// Mobile sidebar toggle
+// ---------------------------------------------------------------------------
+function toggleSidebar() {
+  var sb = document.getElementById('sidebar');
+  var ov = document.getElementById('sidebarOverlay');
+  if (!sb) return;
+  sb.classList.toggle('open');
+  if (ov) ov.classList.toggle('show');
+}
+function closeSidebar() {
+  var sb = document.getElementById('sidebar');
+  var ov = document.getElementById('sidebarOverlay');
+  if (sb) sb.classList.remove('open');
+  if (ov) ov.classList.remove('show');
+}
+
+// ---------------------------------------------------------------------------
 // Toast notification system
 // ---------------------------------------------------------------------------
 function showToast(message, type = 'info', duration = 4000) {
@@ -175,7 +192,7 @@ function upsertReportLocal(rep) {
 
 function touchLiveIndicator() {
   var info = document.getElementById('refreshInfo');
-  if (info && dashWsReady) info.textContent = 'Live · last event ' + new Date().toLocaleTimeString();
+  if (info && dashWsReady) info.textContent = 'Live · last event ' + fmtNowTime();
 }
 
 function dashWsDispatch(msg) {
@@ -194,6 +211,19 @@ function dashWsDispatch(msg) {
 
   if (type === 'activity_update' && msg.activity) {
     upsertActivityLocal(msg.activity);
+    touchLiveIndicator();
+    renderSummary();
+    renderActivity();
+    renderAgents();
+    renderMachines();
+    renderTable();
+    if (selMachine) renderMachinePanel();
+    return;
+  }
+  if (type === 'activity_cleared' && msg.machine) {
+    activities = activities.filter(function(a) {
+      return !(a.status === 'running' && a.machine === msg.machine);
+    });
     touchLiveIndicator();
     renderSummary();
     renderActivity();
@@ -283,12 +313,62 @@ function canOperateAgents() { return currentRole === 'admin' || currentRole === 
 // ---------------------------------------------------------------------------
 // Helpers - formatting
 // ---------------------------------------------------------------------------
+/** BCP 47 tag from Settings, or undefined for browser default (navigator / OS locale). */
+function managerDisplayLocale() {
+  try {
+    var o = localStorage.getItem('bsafe-display-locale');
+    if (o == null) return undefined;
+    o = String(o).trim();
+    if (!o) return undefined;
+    return o;
+  } catch (_) {
+    return undefined;
+  }
+}
+
+var FMT_TS_MONTH_EN = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+/** e.g. 1 -> "1st", 12 -> "12th", 23 -> "23rd" (avoids 03/03 style ambiguity). */
+function ordinalDayEn(dayOfMonth) {
+  var n = Math.floor(Number(dayOfMonth));
+  if (!isFinite(n) || n < 1 || n > 31) return String(dayOfMonth);
+  var mod100 = n % 100;
+  if (mod100 >= 11 && mod100 <= 13) return n + 'th';
+  switch (n % 10) {
+    case 1: return n + 'st';
+    case 2: return n + 'nd';
+    case 3: return n + 'rd';
+    default: return n + 'th';
+  }
+}
+
 function fmtTs(s) {
   if (!s) return '-';
   const iso = s.replace(/(\d{4}-\d{2}-\d{2})T(\d{2})-(\d{2})-(\d{2})Z/, '$1T$2:$3:$4Z');
   const d = new Date(iso);
-  if (isNaN(d)) return s;
-  return d.toLocaleString();
+  if (isNaN(d.getTime())) return s;
+  var datePart = ordinalDayEn(d.getDate()) + ' of ' + FMT_TS_MONTH_EN[d.getMonth()] + ' ' + d.getFullYear();
+  var loc = managerDisplayLocale();
+  var timePart;
+  try {
+    timePart = new Intl.DateTimeFormat(loc, { timeStyle: 'medium' }).format(d);
+  } catch (_) {
+    try {
+      timePart = new Intl.DateTimeFormat(undefined, { timeStyle: 'medium' }).format(d);
+    } catch (__) {
+      timePart = loc ? d.toLocaleTimeString(loc) : d.toLocaleTimeString();
+    }
+  }
+  return datePart + ', ' + timePart;
+}
+
+function fmtNowTime() {
+  var loc = managerDisplayLocale();
+  try {
+    return new Intl.DateTimeFormat(loc, { timeStyle: 'medium' }).format(new Date());
+  } catch (_) {
+    return loc ? new Date().toLocaleTimeString(loc) : new Date().toLocaleTimeString();
+  }
 }
 function fmtSize(b) {
   var v = Number(b);
@@ -745,6 +825,11 @@ function showMachineTab(name, btn) {
   if (name === 'recover') {
     updateRecoverRepoLine();
     ensureManifestBrowseDelegate();
+    var rp = document.getElementById('recoverAddLocPanel');
+    var tb = document.getElementById('recoverAddLocToggleBtn');
+    if (rp) rp.style.display = 'none';
+    if (tb) tb.textContent = 'Add Location';
+    recoverClearAddLocationForm();
     loadRemoteDestinations().then(function () { recoverPopulateDestDropdown(); });
     loadRemoteSnapshots();
   }
@@ -848,7 +933,7 @@ function bkShowView(view) {
     if (crumb) crumb.textContent = 'Backup';
   } else if (view === 'dest') {
     document.getElementById('bkDest').style.display = '';
-    if (crumb) crumb.innerHTML = '<a href="#" onclick="bkShowView(\'home\');return false">Backup</a> / Destinations';
+    if (crumb) crumb.innerHTML = '<a href="#" onclick="bkShowView(\'home\');return false">Backup</a> / Locations';
     loadRemoteDestinations();
   } else if (view === 'planList') {
     document.getElementById('bkPlanList').style.display = '';
@@ -872,14 +957,14 @@ function schedSelectAll() {
 }
 
 // ---------------------------------------------------------------------------
-// Remote operations: Backup tab - Destinations
+// Remote operations: Backup tab - Locations (IPC: list_destinations, etc.)
 // ---------------------------------------------------------------------------
 async function loadRemoteDestinations() {
   var el = document.getElementById('remoteDestContent');
   if (!el) return;
-  el.innerHTML = '<span style="color:var(--muted)">Loading destinations...</span>';
+  el.innerHTML = '<span style="color:var(--muted)">Loading locations...</span>';
   var r = await agentIpc('list_destinations');
-  if (!r.ok) { el.innerHTML = '<div class="msg-err">' + escHtml(r.error || 'Failed to load destinations') + '</div>'; return; }
+  if (!r.ok) { el.innerHTML = '<div class="msg-err">' + escHtml(r.error || 'Failed to load locations') + '</div>'; return; }
   var data = r.data || '';
   var parsed = [];
   if (data) {
@@ -889,7 +974,7 @@ async function loadRemoteDestinations() {
   cachedDestinations = parsed;
   recoverPopulateDestDropdown();
   if (!parsed.length) {
-    el.innerHTML = '<span class="detail" style="color:var(--muted)">No destinations configured.</span>';
+    el.innerHTML = '<span class="detail" style="color:var(--muted)">No locations configured.</span>';
     return;
   }
   var h = '<table><thead><tr><th>Name</th><th>Path</th><th>Actions</th></tr></thead><tbody>';
@@ -934,7 +1019,7 @@ function recoverPopulateDestDropdown() {
 function editDest(name, path) {
   document.getElementById('destAddName').value = name;
   document.getElementById('destAddRepo').value = path;
-  document.getElementById('destFormTitle').textContent = 'Edit Destination: ' + name;
+  document.getElementById('destFormTitle').textContent = 'Edit Location: ' + name;
 }
 
 function clearDestForm() {
@@ -942,8 +1027,19 @@ function clearDestForm() {
   document.getElementById('destAddRepo').value = '';
   var userEl = document.getElementById('destAddUser'); if (userEl) userEl.value = '';
   var passEl = document.getElementById('destAddPass'); if (passEl) passEl.value = '';
-  document.getElementById('destFormTitle').textContent = 'Add Destination';
+  document.getElementById('destFormTitle').textContent = 'Add Location';
   var msgEl = document.getElementById('destMsg'); if (msgEl) msgEl.innerHTML = '';
+}
+
+/** Add or update a saved path on the agent; optional UNC credentials. */
+async function persistAgentLocation(name, repo, user, pass) {
+  var r = await agentIpc('add_destination', { name: name, repo: repo });
+  if (!r.ok) return { ok: false, credsOk: true, addResult: r };
+  if ((user || '').trim()) {
+    var cr = await agentIpc('set_destination_credentials', { name: name, user: user.trim(), password: pass || '' });
+    if (!cr.ok) return { ok: false, credsOk: false, addResult: r, credsResult: cr };
+  }
+  return { ok: true, credsOk: true, addResult: r };
 }
 
 async function saveDestination() {
@@ -954,23 +1050,71 @@ async function saveDestination() {
   var msgEl = document.getElementById('destMsg');
   if (!name || !repo) { if (msgEl) msgEl.innerHTML = '<div class="msg-err">Name and path are required.</div>'; return; }
   if (msgEl) msgEl.innerHTML = '';
-  var r = await agentIpc('add_destination', { name: name, repo: repo });
-  if (!r.ok) { if (msgEl) msgEl.innerHTML = '<div class="msg-err">' + escHtml(r.error || r.message || 'Failed') + '</div>'; return; }
-  if (user.trim()) {
-    var cr = await agentIpc('set_destination_credentials', { name: name, user: user.trim(), password: pass });
-    if (!cr.ok && msgEl) { msgEl.innerHTML = '<div class="msg-err">Destination saved but credentials failed: ' + escHtml(cr.error || cr.message || '') + '</div>'; loadRemoteDestinations(); return; }
+  var pr = await persistAgentLocation(name, repo, user, pass);
+  if (!pr.ok) {
+    if (!pr.credsOk && msgEl) {
+      msgEl.innerHTML = '<div class="msg-err">Location saved but credentials failed: ' + escHtml((pr.credsResult && (pr.credsResult.error || pr.credsResult.message)) || '') + '</div>';
+      loadRemoteDestinations();
+      return;
+    }
+    if (msgEl) msgEl.innerHTML = '<div class="msg-err">' + escHtml((pr.addResult && (pr.addResult.error || pr.addResult.message)) || 'Failed') + '</div>';
+    return;
   }
-  if (msgEl) msgEl.innerHTML = '<div class="msg-ok">Destination saved.</div>';
+  if (msgEl) msgEl.innerHTML = '<div class="msg-ok">Location saved.</div>';
   clearDestForm();
   loadRemoteDestinations();
 }
 
+function toggleRecoverAddLocation() {
+  var p = document.getElementById('recoverAddLocPanel');
+  var b = document.getElementById('recoverAddLocToggleBtn');
+  if (!p || !b) return;
+  var opening = p.style.display === 'none' || !p.style.display;
+  p.style.display = opening ? 'block' : 'none';
+  b.textContent = opening ? 'Hide Add Location' : 'Add Location';
+}
+
+function recoverClearAddLocationForm() {
+  var ids = ['recoverAddLocName', 'recoverAddLocRepo', 'recoverAddLocUser', 'recoverAddLocPass'];
+  for (var i = 0; i < ids.length; i++) {
+    var el = document.getElementById(ids[i]);
+    if (el) el.value = '';
+  }
+  var m = document.getElementById('recoverAddLocMsg');
+  if (m) m.innerHTML = '';
+}
+
+async function recoverSaveAddLocation() {
+  var name = (document.getElementById('recoverAddLocName') && document.getElementById('recoverAddLocName').value || '').trim();
+  var repo = (document.getElementById('recoverAddLocRepo') && document.getElementById('recoverAddLocRepo').value || '').trim();
+  var user = (document.getElementById('recoverAddLocUser') && document.getElementById('recoverAddLocUser').value || '').trim();
+  var pass = (document.getElementById('recoverAddLocPass') && document.getElementById('recoverAddLocPass').value || '');
+  var msgEl = document.getElementById('recoverAddLocMsg');
+  if (!name || !repo) { if (msgEl) msgEl.innerHTML = '<div class="msg-err">Name and path are required.</div>'; return; }
+  if (msgEl) msgEl.innerHTML = '';
+  var pr = await persistAgentLocation(name, repo, user, pass);
+  if (!pr.ok) {
+    if (!pr.credsOk && msgEl) {
+      msgEl.innerHTML = '<div class="msg-err">Location saved but credentials failed: ' + escHtml((pr.credsResult && (pr.credsResult.error || pr.credsResult.message)) || '') + '</div>';
+      await loadRemoteDestinations();
+      loadRemoteSnapshots();
+      return;
+    }
+    if (msgEl) msgEl.innerHTML = '<div class="msg-err">' + escHtml((pr.addResult && (pr.addResult.error || pr.addResult.message)) || 'Failed') + '</div>';
+    return;
+  }
+  if (msgEl) msgEl.innerHTML = '<div class="msg-ok">Location saved.</div>';
+  recoverClearAddLocationForm();
+  await loadRemoteDestinations();
+  loadRemoteSnapshots();
+}
+
 async function deleteDest(name) {
-  if (!confirm('Delete destination "' + name + '"?')) return;
+  if (!confirm('Delete location "' + name + '"?')) return;
   var msgEl = document.getElementById('destMsg');
   var r = await agentIpc('delete_destination', { name: name });
   if (!r.ok) { if (msgEl) msgEl.innerHTML = '<div class="msg-err">' + escHtml(r.error || r.message || 'Failed') + '</div>'; return; }
-  if (msgEl) msgEl.innerHTML = '<div class="msg-ok">Destination deleted.</div>';
+  if (msgEl) msgEl.innerHTML = '<div class="msg-ok">Location deleted.</div>';
   loadRemoteDestinations();
 }
 
@@ -1045,7 +1189,7 @@ async function populatePlanDestDropdown() {
   var sel = document.getElementById('planDest');
   if (!sel) return;
   if (!cachedDestinations.length) {
-    sel.innerHTML = '<option value="">Loading destinations...</option>';
+    sel.innerHTML = '<option value="">Loading locations...</option>';
     await loadRemoteDestinations();
   }
   sel.innerHTML = '';
@@ -1059,7 +1203,7 @@ async function populatePlanDestDropdown() {
   if (!cachedDestinations.length) {
     var opt = document.createElement('option');
     opt.value = '';
-    opt.textContent = '(no destinations configured)';
+    opt.textContent = '(no locations configured)';
     sel.appendChild(opt);
   }
 }
@@ -1184,7 +1328,7 @@ async function savePlan() {
   var schedule = getScheduleString();
   var volume = planVolumes.join(',');
 
-  if (!repo) { if (msgEl) msgEl.innerHTML = '<div class="msg-err">Select a destination.</div>'; return; }
+  if (!repo) { if (msgEl) msgEl.innerHTML = '<div class="msg-err">Select a location.</div>'; return; }
   if (encrypt === '1' && encPw.length < 8) { if (msgEl) msgEl.innerHTML = '<div class="msg-err">Encryption password must be at least 8 characters.</div>'; return; }
 
   var verb = editingPlanName ? 'plan_update' : 'plan_add';
@@ -1202,7 +1346,7 @@ async function runPlanFromForm() {
   var repo = (document.getElementById('planDest').value || '').trim();
   var name = (document.getElementById('planName').value || 'default').trim();
   var msgEl = document.getElementById('planFormMsg');
-  if (!repo) { if (msgEl) msgEl.innerHTML = '<div class="msg-err">Select a destination.</div>'; return; }
+  if (!repo) { if (msgEl) msgEl.innerHTML = '<div class="msg-err">Select a location.</div>'; return; }
   var encPw = (document.getElementById('planEncryptPw').value || '').trim();
   var fields = { repo: repo, name: name };
   if (encPw) fields.password = encPw;
@@ -1267,7 +1411,7 @@ function updateRecoverRepoLine() {
   if (repo) {
     el.innerHTML = '<span class="recover-repo-label">Backup repository</span> <code class="recover-repo-path">' + escHtml(repo) + '</code>';
   } else {
-    el.innerHTML = '<span class="recover-repo-missing">No default repo path on file for this agent. Operations still use the agent service and stored destinations.</span>';
+    el.innerHTML = '<span class="recover-repo-missing">No default repo path on file for this agent. Operations still use the agent service and stored locations.</span>';
   }
 }
 
@@ -1580,6 +1724,16 @@ async function runRemoteVerify() {
 // ---------------------------------------------------------------------------
 // Remote operations: Reports tab (email config via IPC)
 // ---------------------------------------------------------------------------
+
+function toggleOAuthFields() {
+  var auth = document.getElementById('reportSmtpAuth');
+  var oauthSec = document.getElementById('oauthFieldsSection');
+  var passRow = document.getElementById('reportSmtpPassRow');
+  var isOAuth = auth && auth.value === 'oauth2';
+  if (oauthSec) oauthSec.style.display = isOAuth ? '' : 'none';
+  if (passRow) passRow.style.display = isOAuth ? 'none' : '';
+}
+
 async function loadRemoteEmailConfig() {
   var msgEl = document.getElementById('reportEmailMsg');
   if (msgEl) msgEl.innerHTML = '<span style="color:var(--muted)">Loading email config...</span>';
@@ -1595,6 +1749,13 @@ async function loadRemoteEmailConfig() {
   setVal('reportSmtpPass', f.smtpPassword);
   var tlsEl = document.getElementById('reportSmtpUseTls');
   if (tlsEl) tlsEl.checked = (f.useTls === '1' || f.useTls === 'true');
+  var authEl = document.getElementById('reportSmtpAuth');
+  if (authEl) authEl.value = f.smtpAuth === 'oauth2' ? 'oauth2' : 'password';
+  setVal('reportOAuthProvider', f.oauthProvider || 'microsoft');
+  setVal('reportOAuthClientId', f.oauthClientId);
+  setVal('reportOAuthClientSecret', f.oauthClientSecret);
+  setVal('reportOAuthTenantId', f.oauthTenantId);
+  toggleOAuthFields();
   if (msgEl) msgEl.innerHTML = '<div class="msg-ok">Config loaded from agent.</div>';
 }
 
@@ -1603,15 +1764,27 @@ async function saveRemoteEmailConfig() {
   var host = (document.getElementById('reportSmtpHost').value || '').trim();
   var msgEl = document.getElementById('reportEmailMsg');
   if (!to || !host) { if (msgEl) msgEl.innerHTML = '<div class="msg-err">Email To and SMTP host are required.</div>'; return; }
-  var r = await agentIpc('report_email_set', {
+  var authEl = document.getElementById('reportSmtpAuth');
+  var authMethod = authEl ? authEl.value : 'password';
+  var payload = {
     to: to,
     smtpHost: host,
     smtpPort: (document.getElementById('reportSmtpPort').value || '587').trim(),
     useTls: document.getElementById('reportSmtpUseTls') && document.getElementById('reportSmtpUseTls').checked ? '1' : '0',
     smtpUser: (document.getElementById('reportSmtpUser').value || '').trim(),
-    smtpPassword: (document.getElementById('reportSmtpPass').value || '').trim(),
-    from: (document.getElementById('reportEmailFrom').value || '').trim()
-  });
+    from: (document.getElementById('reportEmailFrom').value || '').trim(),
+    smtpAuth: authMethod
+  };
+  if (authMethod === 'oauth2') {
+    var provEl = document.getElementById('reportOAuthProvider');
+    payload.oauthProvider = provEl ? provEl.value : 'microsoft';
+    payload.oauthClientId = (document.getElementById('reportOAuthClientId').value || '').trim();
+    payload.oauthClientSecret = (document.getElementById('reportOAuthClientSecret').value || '').trim();
+    payload.oauthTenantId = (document.getElementById('reportOAuthTenantId').value || '').trim();
+  } else {
+    payload.smtpPassword = (document.getElementById('reportSmtpPass').value || '').trim();
+  }
+  var r = await agentIpc('report_email_set', payload);
   if (msgEl) msgEl.innerHTML = r.ok ? '<div class="msg-ok">Email config saved to agent.</div>' : '<div class="msg-err">' + escHtml(r.error || r.message || 'Failed') + '</div>';
 }
 
@@ -1626,6 +1799,16 @@ async function clearRemoteEmailConfig() {
   if (!confirm('Clear report email config on this agent?')) return;
   var msgEl = document.getElementById('reportEmailMsg');
   var r = await agentIpc('report_email_clear');
+  if (r.ok) {
+    var setVal = function (id, val) { var el = document.getElementById(id); if (el) el.value = val || ''; };
+    setVal('reportEmailTo', ''); setVal('reportEmailFrom', ''); setVal('reportSmtpHost', '');
+    setVal('reportSmtpPort', '587'); setVal('reportSmtpUser', ''); setVal('reportSmtpPass', '');
+    setVal('reportOAuthClientId', ''); setVal('reportOAuthClientSecret', ''); setVal('reportOAuthTenantId', '');
+    var authEl = document.getElementById('reportSmtpAuth'); if (authEl) authEl.value = 'password';
+    var provEl = document.getElementById('reportOAuthProvider'); if (provEl) provEl.value = 'microsoft';
+    var tlsEl = document.getElementById('reportSmtpUseTls'); if (tlsEl) tlsEl.checked = true;
+    toggleOAuthFields();
+  }
   if (msgEl) msgEl.innerHTML = r.ok ? '<div class="msg-ok">Email config cleared on agent.</div>' : '<div class="msg-err">' + escHtml(r.error || r.message || 'Failed') + '</div>';
 }
 
@@ -1868,6 +2051,7 @@ async function loadMachineCommands() {
 var panelNames = ['Dashboard', 'Agents', 'Reports', 'Commands', 'Groups', 'Settings', 'Audit', 'Users', 'Machine'];
 
 function showTab(name, navEl) {
+  closeSidebar();
   var panels = document.querySelectorAll('.panel');
   for (var i = 0; i < panels.length; i++) panels[i].classList.remove('active');
   var target = document.getElementById('panel' + name.charAt(0).toUpperCase() + name.slice(1));
@@ -2049,20 +2233,36 @@ function queueReportEmailSave() {
   var to = (document.getElementById('reportEmailTo').value || '').trim();
   var host = (document.getElementById('reportSmtpHost').value || '').trim();
   if (!to || !host) { reportEmailMsg('reportEmailMsg', '<div class="msg-err">Email To and SMTP host are required.</div>'); return; }
+  var esc = function(s) { return String(s).replace(/\\/g, '\\\\').replace(/"/g, '\\"'); };
   var from = (document.getElementById('reportEmailFrom').value || '').trim();
   var port = (document.getElementById('reportSmtpPort').value || '587').trim() || '587';
   var useTls = document.getElementById('reportSmtpUseTls') && document.getElementById('reportSmtpUseTls').checked;
   var user = (document.getElementById('reportSmtpUser').value || '').trim();
-  var pass = (document.getElementById('reportSmtpPass').value || '').trim();
+  var authEl = document.getElementById('reportSmtpAuth');
+  var authMethod = authEl ? authEl.value : 'password';
   var args = [
-    '--report-email-to "' + String(to).replace(/\\/g, '\\\\').replace(/"/g, '\\"') + '"',
-    '--report-smtp-host "' + String(host).replace(/\\/g, '\\\\').replace(/"/g, '\\"') + '"'
+    '--report-email-to "' + esc(to) + '"',
+    '--report-smtp-host "' + esc(host) + '"'
   ];
-  if (from) args.push('--report-email-from "' + String(from).replace(/\\/g, '\\\\').replace(/"/g, '\\"') + '"');
+  if (from) args.push('--report-email-from "' + esc(from) + '"');
   args.push('--report-smtp-port ' + port);
   args.push(useTls ? '--report-smtp-use-tls' : '--report-smtp-no-tls');
-  if (user) args.push('--report-smtp-user "' + String(user).replace(/\\/g, '\\\\').replace(/"/g, '\\"') + '"');
-  if (pass) args.push('--report-smtp-password "' + String(pass).replace(/\\/g, '\\\\').replace(/"/g, '\\"') + '"');
+  if (user) args.push('--report-smtp-user "' + esc(user) + '"');
+  args.push('--report-smtp-auth ' + authMethod);
+  if (authMethod === 'oauth2') {
+    var provEl = document.getElementById('reportOAuthProvider');
+    var prov = provEl ? provEl.value : 'microsoft';
+    args.push('--report-smtp-oauth-provider ' + prov);
+    var cid = (document.getElementById('reportOAuthClientId').value || '').trim();
+    var csec = (document.getElementById('reportOAuthClientSecret').value || '').trim();
+    var tid = (document.getElementById('reportOAuthTenantId').value || '').trim();
+    if (cid) args.push('--report-smtp-oauth-client-id "' + esc(cid) + '"');
+    if (csec) args.push('--report-smtp-oauth-client-secret "' + esc(csec) + '"');
+    if (tid) args.push('--report-smtp-oauth-tenant-id "' + esc(tid) + '"');
+  } else {
+    var pass = (document.getElementById('reportSmtpPass').value || '').trim();
+    if (pass) args.push('--report-smtp-password "' + esc(pass) + '"');
+  }
   queueRemoteCommand('report-email-set', args.join(' '), 'reportEmailMsg').then(function (ok) {
     if (ok) reportEmailMsg('reportEmailMsg', '<div class="msg-ok">Save queued. Test to validate delivery.</div>');
   });
@@ -2079,13 +2279,14 @@ function queueReportEmailClear() {
   queueRemoteCommand('report-email-clear', '', 'reportEmailMsg').then(function (ok) {
     if (ok) {
       reportEmailMsg('reportEmailMsg', '<div class="msg-ok">Clear queued.</div>');
-      document.getElementById('reportEmailTo').value = '';
-      document.getElementById('reportEmailFrom').value = '';
-      document.getElementById('reportSmtpHost').value = '';
-      document.getElementById('reportSmtpPort').value = '587';
-      document.getElementById('reportSmtpUseTls').checked = true;
-      document.getElementById('reportSmtpUser').value = '';
-      document.getElementById('reportSmtpPass').value = '';
+      var setVal = function (id, val) { var el = document.getElementById(id); if (el) el.value = val || ''; };
+      setVal('reportEmailTo', ''); setVal('reportEmailFrom', ''); setVal('reportSmtpHost', '');
+      setVal('reportSmtpPort', '587'); setVal('reportSmtpUser', ''); setVal('reportSmtpPass', '');
+      setVal('reportOAuthClientId', ''); setVal('reportOAuthClientSecret', ''); setVal('reportOAuthTenantId', '');
+      var authEl = document.getElementById('reportSmtpAuth'); if (authEl) authEl.value = 'password';
+      var provEl = document.getElementById('reportOAuthProvider'); if (provEl) provEl.value = 'microsoft';
+      var tlsEl = document.getElementById('reportSmtpUseTls'); if (tlsEl) tlsEl.checked = true;
+      toggleOAuthFields();
     }
   });
 }
@@ -2343,8 +2544,8 @@ function updateCmdArgsHint() {
     args.placeholder = 'e.g. --telemetry';
     hint.textContent = 'Use --telemetry for parseable output. Or use Report email section below.';
   } else if (op === 'report-email-set') {
-    args.placeholder = 'e.g. --report-email-to admin@example.com --report-smtp-host smtp.example.com --report-smtp-port 587 --report-smtp-use-tls';
-    hint.textContent = 'Required: --report-email-to, --report-smtp-host. Optional: --report-email-from, --report-smtp-port, --report-smtp-use-tls/--report-smtp-no-tls, --report-smtp-user, --report-smtp-password. Or use Report email section.';
+    args.placeholder = 'e.g. --report-email-to admin@example.com --report-smtp-host smtp.office365.com --report-smtp-port 587 --report-smtp-use-tls';
+    hint.textContent = 'Required: --report-email-to, --report-smtp-host. Optional: --report-email-from, --report-smtp-port, --report-smtp-use-tls/--report-smtp-no-tls, --report-smtp-user, --report-smtp-password, --report-smtp-auth [password|oauth2], --report-smtp-oauth-provider [microsoft|google], --report-smtp-oauth-client-id, --report-smtp-oauth-client-secret, --report-smtp-oauth-tenant-id.';
   } else if (op === 'report-email-clear') {
     args.placeholder = 'No args';
     hint.textContent = 'Removes report email config from registry.';
@@ -2558,6 +2759,25 @@ async function bulkCommand(op) {
 // ---------------------------------------------------------------------------
 // Settings panel
 // ---------------------------------------------------------------------------
+function initDisplayLocaleControl() {
+  var sel = document.getElementById('settingsDisplayLocale');
+  if (!sel) return;
+  try {
+    sel.value = localStorage.getItem('bsafe-display-locale') || '';
+  } catch (_) {
+    sel.value = '';
+  }
+  sel.addEventListener('change', function () {
+    try {
+      var v = (sel.value || '').trim();
+      if (!v) localStorage.removeItem('bsafe-display-locale');
+      else localStorage.setItem('bsafe-display-locale', v);
+    } catch (_) {}
+    refresh();
+    showToast('Date and time format updated', 'success');
+  });
+}
+
 async function loadSettings() {
   var res = await api('GET', API + '/settings');
   if (res.ok && res.data) {
@@ -2575,6 +2795,14 @@ async function loadSettings() {
     if (dataDirEl) dataDirEl.value = s.dataDir || '-';
     if (tlsEl) tlsEl.value = s.tls ? 'Enabled' : 'Disabled';
     if (agentCountEl) agentCountEl.value = String(s.agentCount || 0);
+    var localeEl = document.getElementById('settingsDisplayLocale');
+    if (localeEl) {
+      try {
+        localeEl.value = localStorage.getItem('bsafe-display-locale') || '';
+      } catch (_) {
+        localeEl.value = '';
+      }
+    }
     if (!managerCfg) managerCfg = { apiKey: s.apiKey };
     var sidebarVer = document.getElementById('sidebarVer');
     if (sidebarVer && s.version) sidebarVer.textContent = 'v' + s.version;
@@ -2717,9 +2945,9 @@ async function refresh() {
     if (cmdPanel && cmdPanel.classList.contains('active')) loadScheduledJobs();
     if (info) {
       if (dashWsReady) {
-        info.textContent = 'Synced ' + new Date().toLocaleTimeString() + ' · live WebSocket (activity & reports push)';
+        info.textContent = 'Synced ' + fmtNowTime() + ' · live WebSocket (activity & reports push)';
       } else {
-        info.textContent = 'Updated ' + new Date().toLocaleTimeString() + ' (polling — WebSocket offline)';
+        info.textContent = 'Updated ' + fmtNowTime() + ' (polling — WebSocket offline)';
       }
     }
   } catch (e) {
@@ -2786,6 +3014,7 @@ function setupGlobalSearch() {
   setupGlobalSearch();
   updateCmdArgsHint();
   initPwToggles();
+  initDisplayLocaleControl();
   await checkSession();
   refresh();
   // HTTP fallback only when dashboard WebSocket is down; live updates use WS push from the Manager process.

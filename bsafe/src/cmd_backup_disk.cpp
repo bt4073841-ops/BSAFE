@@ -50,7 +50,7 @@ static uint64_t get_disk_length_bytes(HANDLE hDisk) {
   return (uint64_t)gli.Length.QuadPart;
 }
 
-static void read_abs(HANDLE h, uint64_t off, uint8_t* buf, uint32_t len) {
+static uint32_t read_abs(HANDLE h, uint64_t off, uint8_t* buf, uint32_t len) {
   LARGE_INTEGER li{};
   li.QuadPart = (LONGLONG)off;
   if (!SetFilePointerEx(h, li, nullptr, FILE_BEGIN)) {
@@ -58,10 +58,13 @@ static void read_abs(HANDLE h, uint64_t off, uint8_t* buf, uint32_t len) {
     throw std::runtime_error("SetFilePointerEx failed: " + narrow(winerr(e)));
   }
   DWORD got = 0;
-  if (!ReadFile(h, buf, len, &got, nullptr) || got != len) {
+  if (!ReadFile(h, buf, len, &got, nullptr)) {
     DWORD e = GetLastError();
-    throw std::runtime_error("ReadFile failed: " + narrow(winerr(e)));
+    throw std::runtime_error("ReadFile failed at offset " + std::to_string(off) + ": " + narrow(winerr(e)));
   }
+  if (got == 0)
+    throw std::runtime_error("ReadFile returned 0 bytes at offset " + std::to_string(off));
+  return (uint32_t)got;
 }
 
 static fs::path backup_diskmeta_manifest(const fs::path& repoRoot,
@@ -73,13 +76,15 @@ static fs::path backup_diskmeta_manifest(const fs::path& repoRoot,
                                         bool useCompression,
                                         const std::array<uint8_t, 32>* encryptionKey,
                                         bool useRescue,
-                                        RescueStats* rescueStats)
+                                        RescueStats* rescueStats,
+                                        bool telemetryOutput)
 {
   const uint32_t chunkSize = chunkKiB * 1024u;
   const uint64_t packMaxBytes = (uint64_t)packMiB * 1024ull * 1024ull;
 
   RepoLock lock(repoRoot);
   PackStore store(repoRoot, packMaxBytes, useCompression, encryptionKey);
+  store.SetLightweight(true);
 
   std::wstring diskPath = L"\\\\.\\PhysicalDrive" + std::to_wstring(diskIndex);
   UniqueHandle h(CreateFileW(diskPath.c_str(), GENERIC_READ,
@@ -120,28 +125,35 @@ static fs::path backup_diskmeta_manifest(const fs::path& repoRoot,
     if (baseOff > UINT64_MAX - length) throw std::runtime_error("Backup range overflow");
     uint64_t end = baseOff + length;
     while (off < end) {
+      if (g_cancel.load()) throw std::runtime_error("Cancelled");
       uint32_t toRead = chunkSize;
       uint64_t remain = end - off;
       if (remain < toRead) toRead = (uint32_t)remain;
 
-      if (useRescue)
+      uint32_t actualRead;
+      if (useRescue) {
         read_with_rescue(h.get(), off, buf.data(), toRead, true, rescueStats);
-      else
-        read_abs(h.get(), off, buf.data(), toRead);
+        actualRead = toRead;
+      } else {
+        actualRead = read_abs(h.get(), off, buf.data(), toRead);
+      }
 
-      auto sha = sha256_bytes(buf.data(), toRead);
+      auto sha = sha256_bytes(buf.data(), actualRead);
       bool storedNew = false;
-      store.Put(sha, buf.data(), toRead, &storedNew);
+      store.Put(sha, buf.data(), actualRead, &storedNew);
 
       std::string hex = hex_encode(sha.data(), sha.size());
       std::ostringstream line;
-      line << "{\"off\":" << off << ",\"len\":" << toRead << ",\"sha\":\"" << hex << "\"}\n";
+      line << "{\"off\":" << off << ",\"len\":" << actualRead << ",\"sha\":\"" << hex << "\"}\n";
       manifest.write_line(line.str());
 
-      off += toRead;
+      off += actualRead;
+      if (telemetryOutput && length > 0)
+        Machine::progress(telemetryOutput, off - baseOff, length);
     }
   };
 
+  if (telemetryOutput) Machine::phase(telemetryOutput, "disk_meta_read", 0, 0);
   backup_range(0, (diskBytes < metaSpan ? diskBytes : metaSpan));
   if (diskBytes > metaSpan) {
     uint64_t tailStart = (diskBytes > metaSpan) ? (diskBytes - metaSpan) : 0;
@@ -162,13 +174,15 @@ static fs::path backup_partition_manifest(const fs::path& repoRoot,
                                          bool useCompression,
                                          const std::array<uint8_t, 32>* encryptionKey,
                                          bool useRescue,
-                                         RescueStats* rescueStats)
+                                         RescueStats* rescueStats,
+                                         bool telemetryOutput)
 {
   const uint32_t chunkSize = chunkKiB * 1024u;
   const uint64_t packMaxBytes = (uint64_t)packMiB * 1024ull * 1024ull;
 
   RepoLock lock(repoRoot);
   PackStore store(repoRoot, packMaxBytes, useCompression, encryptionKey);
+  store.SetLightweight(true);
 
   std::wstring diskPath = L"\\\\.\\PhysicalDrive" + std::to_wstring(diskIndex);
   UniqueHandle h(CreateFileW(diskPath.c_str(), GENERIC_READ,
@@ -205,26 +219,33 @@ static fs::path backup_partition_manifest(const fs::path& repoRoot,
   uint64_t rel = 0;
   uint64_t remaining = part.length;
 
+  if (telemetryOutput) Machine::phase(telemetryOutput, "disk_raw", 0, 0);
+
   while (remaining > 0) {
+    if (g_cancel.load()) throw std::runtime_error("Cancelled");
     uint32_t toRead = chunkSize;
     if (remaining < toRead) toRead = (uint32_t)remaining;
 
-    if (useRescue)
+    uint32_t actualRead;
+    if (useRescue) {
       read_with_rescue(h.get(), part.startOffset + rel, buf.data(), toRead, true, rescueStats);
-    else
-      read_abs(h.get(), part.startOffset + rel, buf.data(), toRead);
+      actualRead = toRead;
+    } else {
+      actualRead = read_abs(h.get(), part.startOffset + rel, buf.data(), toRead);
+    }
 
-    auto sha = sha256_bytes(buf.data(), toRead);
+    auto sha = sha256_bytes(buf.data(), actualRead);
     bool storedNew = false;
-    store.Put(sha, buf.data(), toRead, &storedNew);
+    store.Put(sha, buf.data(), actualRead, &storedNew);
 
     std::string hex = hex_encode(sha.data(), sha.size());
     std::ostringstream line;
-    line << "{\"off\":" << (unsigned long long)rel << ",\"len\":" << toRead << ",\"sha\":\"" << hex << "\"}\n";
+    line << "{\"off\":" << (unsigned long long)rel << ",\"len\":" << actualRead << ",\"sha\":\"" << hex << "\"}\n";
     manifest.write_line(line.str());
 
-    rel += toRead;
-    remaining -= toRead;
+    rel += actualRead;
+    remaining -= actualRead;
+    if (telemetryOutput && part.length > 0) Machine::progress(telemetryOutput, rel, part.length);
   }
 
   manifest.commit();
@@ -244,13 +265,15 @@ static fs::path backup_volume_raw_manifest(const fs::path& repoRoot,
                                             bool useCompression,
                                             const std::array<uint8_t, 32>* encryptionKey,
                                             bool useRescue,
-                                            RescueStats* rescueStats)
+                                            RescueStats* rescueStats,
+                                            bool telemetryOutput)
 {
   const uint32_t chunkSize = chunkKiB * 1024u;
   const uint64_t packMaxBytes = (uint64_t)packMiB * 1024ull * 1024ull;
 
   RepoLock lock(repoRoot);
   PackStore store(repoRoot, packMaxBytes, useCompression, encryptionKey);
+  store.SetLightweight(true);
 
   std::wstring diskPath = L"\\\\.\\PhysicalDrive" + std::to_wstring(diskIndex);
   UniqueHandle h(CreateFileW(diskPath.c_str(), GENERIC_READ,
@@ -263,6 +286,8 @@ static fs::path backup_volume_raw_manifest(const fs::path& repoRoot,
   fs::path manifestFileName = (machine + L"-" + label + L"-" + ts + L".bsm");
   fs::path finalManifestPath = RepoManifestsDir(repoRoot) / manifestFileName;
   AtomicManifest manifest(finalManifestPath, RepoManifestsTempDir(repoRoot), false, false);
+
+  if (telemetryOutput) Machine::phase(telemetryOutput, "disk_raw_volume", 0, 0);
 
   {
     std::ostringstream meta;
@@ -287,25 +312,30 @@ static fs::path backup_volume_raw_manifest(const fs::path& repoRoot,
   uint64_t remaining = length;
 
   while (remaining > 0) {
+    if (g_cancel.load()) throw std::runtime_error("Cancelled");
     uint32_t toRead = chunkSize;
     if (remaining < toRead) toRead = (uint32_t)remaining;
 
-    if (useRescue)
+    uint32_t actualRead;
+    if (useRescue) {
       read_with_rescue(h.get(), startOffset + rel, buf.data(), toRead, true, rescueStats);
-    else
-      read_abs(h.get(), startOffset + rel, buf.data(), toRead);
+      actualRead = toRead;
+    } else {
+      actualRead = read_abs(h.get(), startOffset + rel, buf.data(), toRead);
+    }
 
-    auto sha = sha256_bytes(buf.data(), toRead);
+    auto sha = sha256_bytes(buf.data(), actualRead);
     bool storedNew = false;
-    store.Put(sha, buf.data(), toRead, &storedNew);
+    store.Put(sha, buf.data(), actualRead, &storedNew);
 
     std::string hex = hex_encode(sha.data(), sha.size());
     std::ostringstream line;
-    line << "{\"off\":" << (unsigned long long)rel << ",\"len\":" << toRead << ",\"sha\":\"" << hex << "\"}\n";
+    line << "{\"off\":" << (unsigned long long)rel << ",\"len\":" << actualRead << ",\"sha\":\"" << hex << "\"}\n";
     manifest.write_line(line.str());
 
-    rel += toRead;
-    remaining -= toRead;
+    rel += actualRead;
+    remaining -= actualRead;
+    if (telemetryOutput && length > 0) Machine::progress(telemetryOutput, rel, length);
   }
 
   manifest.commit();
@@ -324,6 +354,7 @@ static bool extent_covers_partition(uint64_t vStart, uint64_t vLen, const Partit
 
 int cmd_backup_disk(const Args& args) {
   ConnectIfRequested(args);
+  InstallConsoleCancelHandler();
 
   if (!args.hasDisk) throw std::runtime_error("backup disk requires --disk");
   if (args.repo.empty()) throw std::runtime_error(kRepoRequiredMsg);
@@ -416,14 +447,16 @@ int cmd_backup_disk(const Args& args) {
     std::cout << "[BSAFE] Backing up disk metadata (MBR/GPT)...\n";
 
   RescueStats diskRescueStats{};
-  fs::path diskMetaManifest = backup_diskmeta_manifest(repoRoot, disk, machine, ts, args.chunkKiB, args.packMiB, !args.noCompress, encryptionKeyPtr, args.rescueBackup, &diskRescueStats);
+  fs::path diskMetaManifest = backup_diskmeta_manifest(repoRoot, disk, machine, ts, args.chunkKiB, args.packMiB, !args.noCompress, encryptionKeyPtr, args.rescueBackup, &diskRescueStats,
+                                                       args.telemetryOutput);
 
   fs::path disksDir = RepoDisksDir(repoRoot);
   ensure_dir(disksDir);
 
   fs::path diskManifest = disksDir / (machine + L"-disk" + std::to_wstring(disk) + L"-" + ts + L".bdm");
-  std::ofstream dm(diskManifest, std::ios::binary | std::ios::trunc);
-  if (!dm) throw std::runtime_error("Failed to open disk manifest for write: " + narrow(diskManifest.wstring()));
+  fs::path diskManifestTmp = disksDir / (machine + L"-disk" + std::to_wstring(disk) + L"-" + ts + L".bdm.tmp");
+  std::ofstream dm(diskManifestTmp, std::ios::binary | std::ios::trunc);
+  if (!dm) throw std::runtime_error("Failed to open disk manifest for write: " + narrow(diskManifestTmp.wstring()));
 
   dm << "{\n";
   dm << "  \"ver\": 2,\n";
@@ -441,6 +474,7 @@ int cmd_backup_disk(const Args& args) {
   int volIndex = 0;
 
   for (const auto& vi : validVols) {
+    if (g_cancel.load()) throw std::runtime_error("Cancelled");
     const auto& v = vi.path;
     uint64_t start = vi.start, len = vi.len;
     covered.push_back({start, len});
@@ -463,7 +497,8 @@ int cmd_backup_disk(const Args& args) {
 
     fs::path volManifest;
     if (args.rawDiskBackup) {
-      volManifest = backup_volume_raw_manifest(repoRoot, disk, start, len, label, machine, ts, args.chunkKiB, args.packMiB, !args.noCompress, encryptionKeyPtr, args.rescueBackup, &diskRescueStats);
+      volManifest = backup_volume_raw_manifest(repoRoot, disk, start, len, label, machine, ts, args.chunkKiB, args.packMiB, !args.noCompress, encryptionKeyPtr, args.rescueBackup, &diskRescueStats,
+                                               args.telemetryOutput);
     } else {
       int rc = backup_one_volume_internal(args, v, label, &ts, &machine, false, &volManifest, nullptr);
       if (rc != 0) throw std::runtime_error("Volume backup failed for " + narrow(v));
@@ -482,6 +517,7 @@ int cmd_backup_disk(const Args& args) {
   }
 
   for (const auto& p : layout.parts) {
+    if (g_cancel.load()) throw std::runtime_error("Cancelled");
     if (p.length == 0) continue;
 
     bool isCovered = false;
@@ -490,7 +526,8 @@ int cmd_backup_disk(const Args& args) {
     }
     if (isCovered) continue;
 
-    fs::path pm = backup_partition_manifest(repoRoot, disk, p, machine, ts, args.chunkKiB, args.packMiB, !args.noCompress, encryptionKeyPtr, args.rescueBackup, &diskRescueStats);
+    fs::path pm = backup_partition_manifest(repoRoot, disk, p, machine, ts, args.chunkKiB, args.packMiB, !args.noCompress, encryptionKeyPtr, args.rescueBackup, &diskRescueStats,
+                                            args.telemetryOutput);
 
     if (!first) dm << ",\n";
     first = false;
@@ -510,6 +547,12 @@ int cmd_backup_disk(const Args& args) {
   dm << "}\n";
   dm.flush();
   dm.close();
+
+  if (!MoveFileExW(diskManifestTmp.c_str(), diskManifest.c_str(),
+                   MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
+    DWORD e = GetLastError();
+    throw std::runtime_error("Failed to commit disk manifest: " + narrow(winerr(e)));
+  }
 
   if (args.rescueBackup && diskRescueStats.badBytes > 0) {
     report_rescue_stats(diskRescueStats, args.telemetryOutput);

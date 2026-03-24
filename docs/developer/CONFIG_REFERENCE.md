@@ -23,7 +23,9 @@ All paths under `HKLM\SOFTWARE\bsafe` (64-bit). Set by the installer or at runti
 | `SOFTWARE\bsafe\Config` | `ServiceFailureActionsEnabled` | 0 or 1. |
 | `SOFTWARE\bsafe\Config` | `ServiceFailureRestartDelaySec` | e.g. 60. |
 | `SOFTWARE\bsafe\Config` | `SchedulerCatchupMinutes` | Integer 0–30. Grace window (in minutes) after a scheduled backup slot is missed. If the service was not polling at the exact scheduled minute (e.g. due to a brief UNC/network hiccup), the scheduler will still start the plan within this many minutes of the slot. Default 5. 0 disables catch-up. Configurable via GUI (Reports tab) or CLI (`scheduler-catchup-get` / `scheduler-catchup-set`). |
-| `SOFTWARE\bsafe\Config` | `ReportEmailTo`, `ReportEmailFrom`, `ReportSmtpHost`, `ReportSmtpPort`, `ReportSmtpUseTls`, `ReportSmtpUser` | Report email / SMTP (ReportSmtpPassword in credential store). |
+| `SOFTWARE\bsafe\Config` | `ReportEmailTo`, `ReportEmailFrom`, `ReportSmtpHost`, `ReportSmtpPort`, `ReportSmtpUseTls`, `ReportSmtpUser`, `ReportSmtpPassword` | Report email / SMTP basic auth settings. |
+| `SOFTWARE\bsafe\Config` | `ReportSmtpAuth` | `password` (default) or `oauth2`. When `oauth2`, uses XOAUTH2 bearer token instead of password. |
+| `SOFTWARE\bsafe\Config` | `ReportSmtpOAuthProvider`, `ReportSmtpOAuthClientId`, `ReportSmtpOAuthClientSecret`, `ReportSmtpOAuthTenantId` | OAuth2 Client Credentials settings for M365 / Google Workspace SMTP. |
 | `SOFTWARE\bsafe\Destinations` | *(value names)* | Destination names; values = repo path. |
 | `SOFTWARE\bsafe\Scheduler\Repos` | *(values)* | List of repo paths managed by scheduler. |
 | `SOFTWARE\bsafe\RecoveryInfo` | *(agent backup path etc.)* | Recovery-related state. |

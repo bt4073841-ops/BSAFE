@@ -14,7 +14,8 @@ $textFiles = @(
 )
 
 $binaryFiles = @(
-    @{ var = "kEmbeddedBannerPng"; path = "images\banner-main.png" }
+    @{ var = "kEmbeddedBannerPng"; path = "images\banner-main.png" },
+    @{ var = "kEmbeddedHeroBgJpg"; path = "images\hero-bg-tile.jpg" }
 )
 
 $sb = [System.Text.StringBuilder]::new()

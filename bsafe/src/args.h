@@ -151,6 +151,11 @@ struct Args {
   std::string reportSmtpUser;
   std::string reportSmtpPassword;
   bool reportSmtpUseTls = true;
+  std::string reportSmtpAuth;            // "password" (default) or "oauth2"
+  std::string reportSmtpOAuthProvider;   // "microsoft" or "google"
+  std::string reportSmtpOAuthClientId;
+  std::string reportSmtpOAuthClientSecret;
+  std::string reportSmtpOAuthTenantId;   // Azure AD tenant ID (M365 only)
 
   // scheduler-catchup-set
   uint32_t schedulerCatchupMinutes = 0;

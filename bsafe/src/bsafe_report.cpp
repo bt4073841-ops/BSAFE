@@ -663,8 +663,18 @@ static void WriteJsonReport(const fs::path& repoRoot, const RunReport& r) {
 // Email report (read config from HKLM, send via libcurl)
 // ---------------------------------------------------------------------------
 
+static std::string reg_read_string(HKEY h, const wchar_t* name) {
+  wchar_t buf[1024] = {};
+  DWORD type = 0, cb = sizeof(buf);
+  if (RegQueryValueExW(h, name, nullptr, &type, (BYTE*)buf, &cb) == ERROR_SUCCESS && (type == REG_SZ || type == REG_EXPAND_SZ))
+    return narrow(std::wstring(buf));
+  return {};
+}
+
 static bool read_report_email_registry(std::string& to, std::string& from, std::string& host, std::string& port, bool& useTls,
                                        std::string& smtpUser, std::string& smtpPassword,
+                                       std::string& smtpAuth, std::string& oauthProvider,
+                                       std::string& oauthClientId, std::string& oauthClientSecret, std::string& oauthTenantId,
                                        bool& notifyOnBackupSuccess, bool& notifyOnBackupFailure,
                                        bool& notifyOnConfigChanges, bool& notifyOnUpdatesAvailable) {
   HKEY h = nullptr;
@@ -673,17 +683,22 @@ static bool read_report_email_registry(std::string& to, std::string& from, std::
   DWORD type = 0, cb = sizeof(buf);
   if (RegQueryValueExW(h, L"ReportEmailTo", nullptr, &type, (BYTE*)buf, &cb) != ERROR_SUCCESS || (type != REG_SZ && type != REG_EXPAND_SZ)) { RegCloseKey(h); return false; }
   to = narrow(std::wstring(buf));
-  cb = sizeof(buf); if (RegQueryValueExW(h, L"ReportEmailFrom", nullptr, &type, (BYTE*)buf, &cb) == ERROR_SUCCESS && (type == REG_SZ || type == REG_EXPAND_SZ)) from = narrow(std::wstring(buf));
-  else from = "bsafe@localhost";
+  from = reg_read_string(h, L"ReportEmailFrom");
+  if (from.empty()) from = "bsafe@localhost";
   cb = sizeof(buf); if (RegQueryValueExW(h, L"ReportSmtpHost", nullptr, &type, (BYTE*)buf, &cb) != ERROR_SUCCESS || (type != REG_SZ && type != REG_EXPAND_SZ)) { RegCloseKey(h); return false; }
   host = narrow(std::wstring(buf));
-  cb = sizeof(buf); if (RegQueryValueExW(h, L"ReportSmtpPort", nullptr, &type, (BYTE*)buf, &cb) == ERROR_SUCCESS && (type == REG_SZ || type == REG_EXPAND_SZ)) port = narrow(std::wstring(buf));
-  else port = "587";
-  std::string utStr;
-  cb = sizeof(buf); if (RegQueryValueExW(h, L"ReportSmtpUseTls", nullptr, &type, (BYTE*)buf, &cb) == ERROR_SUCCESS && (type == REG_SZ || type == REG_EXPAND_SZ)) utStr = narrow(std::wstring(buf));
+  port = reg_read_string(h, L"ReportSmtpPort");
+  if (port.empty()) port = "587";
+  std::string utStr = reg_read_string(h, L"ReportSmtpUseTls");
   useTls = (utStr != "0" && utStr != "false");
-  cb = sizeof(buf); if (RegQueryValueExW(h, L"ReportSmtpUser", nullptr, &type, (BYTE*)buf, &cb) == ERROR_SUCCESS && (type == REG_SZ || type == REG_EXPAND_SZ)) smtpUser = narrow(std::wstring(buf));
-  cb = sizeof(buf); if (RegQueryValueExW(h, L"ReportSmtpPassword", nullptr, &type, (BYTE*)buf, &cb) == ERROR_SUCCESS && (type == REG_SZ || type == REG_EXPAND_SZ)) smtpPassword = narrow(std::wstring(buf));
+  smtpUser = reg_read_string(h, L"ReportSmtpUser");
+  smtpPassword = reg_read_string(h, L"ReportSmtpPassword");
+  smtpAuth = reg_read_string(h, L"ReportSmtpAuth");
+  if (smtpAuth.empty()) smtpAuth = "password";
+  oauthProvider = reg_read_string(h, L"ReportSmtpOAuthProvider");
+  oauthClientId = reg_read_string(h, L"ReportSmtpOAuthClientId");
+  oauthClientSecret = reg_read_string(h, L"ReportSmtpOAuthClientSecret");
+  oauthTenantId = reg_read_string(h, L"ReportSmtpOAuthTenantId");
   notifyOnBackupSuccess = true;
   notifyOnBackupFailure = true;
   notifyOnConfigChanges = false;
@@ -734,12 +749,14 @@ static bool should_send_report_email(const RunReport& r,
 
 static void EmailReportAsync(const RunReport& r) {
   std::string to, from, host, port, smtpUser, smtpPassword;
+  std::string smtpAuth, oauthProvider, oauthClientId, oauthClientSecret, oauthTenantId;
   bool useTls = true;
   bool notifyOnBackupSuccess = true;
   bool notifyOnBackupFailure = true;
   bool notifyOnConfigChanges = false;
   bool notifyOnUpdatesAvailable = false;
   if (!read_report_email_registry(to, from, host, port, useTls, smtpUser, smtpPassword,
+                                  smtpAuth, oauthProvider, oauthClientId, oauthClientSecret, oauthTenantId,
                                   notifyOnBackupSuccess, notifyOnBackupFailure,
                                   notifyOnConfigChanges, notifyOnUpdatesAvailable)) return;
   if (!should_send_report_email(r, notifyOnBackupSuccess, notifyOnBackupFailure,
@@ -747,10 +764,18 @@ static void EmailReportAsync(const RunReport& r) {
   std::string body = "BSAFE " + r.operation + " " + r.result + "\nMachine: " + r.machine + "\nPlan: " + r.planName + "\nFinished: " + r.finishedUtc;
   if (!r.errorMessage.empty()) body += "\nError: " + r.errorMessage;
   std::string subj = "BSAFE " + r.operation + " " + r.result + " - " + r.machine;
-  std::thread([to, from, host, port, useTls, body, subj, smtpUser, smtpPassword]() {
+  std::thread([to, from, host, port, useTls, body, subj, smtpUser, smtpPassword,
+               smtpAuth, oauthProvider, oauthClientId, oauthClientSecret, oauthTenantId]() {
     Smtp::Config cfg;
     cfg.host = host; cfg.port = port; cfg.from = from;
     cfg.user = smtpUser; cfg.password = smtpPassword; cfg.useTls = useTls;
+    if (smtpAuth == "oauth2") {
+      cfg.authMethod = Smtp::AuthMethod::OAuth2;
+      cfg.oauthProvider = oauthProvider;
+      cfg.oauthClientId = oauthClientId;
+      cfg.oauthClientSecret = oauthClientSecret;
+      cfg.oauthTenantId = oauthTenantId;
+    }
     Smtp::send(cfg, to, subj, body);
   }).detach();
 }

@@ -9,7 +9,11 @@ namespace bsafe_ui;
 /// </summary>
 public partial class App : System.Windows.Application
 {
+#if BSAFE_RECOVERY_MEDIA
+    private static readonly System.Threading.Mutex SingleInstanceMutex = new(false, @"Global\BSAFE_RecoveryUI_SingleInstance");
+#else
     private static readonly System.Threading.Mutex SingleInstanceMutex = new(false, @"Global\BSAFE_Agent_SingleInstance");
+#endif
 
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     private static extern IntPtr FindWindow(string? lpClassName, string? lpWindowName);
@@ -26,14 +30,22 @@ public partial class App : System.Windows.Application
     {
         if (!SingleInstanceMutex.WaitOne(0, false))
         {
+#if BSAFE_RECOVERY_MEDIA
+            var hwnd = FindWindow(null, "BSAFE Recovery");
+#else
             var hwnd = FindWindow(null, "BSAFE Agent");
+#endif
             if (hwnd != IntPtr.Zero)
             {
                 ShowWindow(hwnd, SW_RESTORE);
                 SetForegroundWindow(hwnd);
             }
             System.Windows.MessageBox.Show(
+#if BSAFE_RECOVERY_MEDIA
+                "BSAFE Recovery is already running.\nIf you don't see it, check the taskbar or close the other instance from Task Manager.",
+#else
                 "BSAFE Agent is already running.\nIf you don't see it, check the taskbar or close the other instance from Task Manager.",
+#endif
                 "Already running",
                 MessageBoxButton.OK,
                 MessageBoxImage.Information);

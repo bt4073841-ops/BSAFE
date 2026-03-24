@@ -135,6 +135,11 @@ public:
   // Call before committing the manifest so readers see a consistent index when they see the new manifest.
   void Finalize();
 
+  // When true, the destructor skips the expensive finalization (pack trailer + full-index SHA-256
+  // checksum). Use for intermediate sub-operations in disk backup so only the final operation pays
+  // the cost. Per-record CRC still validates the index on next load.
+  void SetLightweight(bool v) { lightweight_ = v; }
+
   ChunkLoc Put(const std::array<uint8_t,32>& sha, const uint8_t* data, uint32_t len, bool* storedNew);
 
 private:
@@ -161,7 +166,7 @@ private:
   // Smaller for UNC paths to avoid FlushFileBuffers pushing too much at once (reduces ERROR_UNEXP_NET_ERR).
   uint64_t flushIntervalBytes_;
   uint64_t bytesSinceFlush_ = 0;
-
+  bool lightweight_ = false;
 
   struct ShaKey {
     std::array<uint8_t, 32> b{};
