@@ -45,6 +45,22 @@ std::time_t TimeTFromFileTime(const fs::file_time_type& ftime) {
   return std::chrono::system_clock::to_time_t(sctp);
 }
 
+std::string FormatSizeBytes(uint64_t bytes) {
+  if (bytes >= 1024ULL * 1024 * 1024 * 1024) {
+    uint64_t t = bytes / (1024ULL * 1024 * 1024 * 1024);
+    return std::to_string(t) + " TiB";
+  }
+  if (bytes >= 1024ULL * 1024 * 1024) {
+    uint64_t g = bytes / (1024ULL * 1024 * 1024);
+    return std::to_string(g) + " GiB";
+  }
+  if (bytes >= 1024ULL * 1024) {
+    uint64_t m = bytes / (1024ULL * 1024);
+    return std::to_string(m) + " MiB";
+  }
+  return std::to_string(bytes) + " B";
+}
+
 std::wstring SanitizeFilenameComponent(std::wstring s) {
   auto bad = [](wchar_t ch) -> bool {
     // Windows reserved characters for filenames: < > : " / \ | ? *

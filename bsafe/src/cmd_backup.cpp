@@ -1220,6 +1220,33 @@ static void write_manifest_meta(AtomicManifest& manifest,
   if (!machineInfo.empty()) manifest.write_line(machineInfo);
 }
 
+// Fixed overhead reserved for manifest file, index updates, and other repo metadata.
+static constexpr uint64_t kRepoSpaceOverheadBytes = 256ull * 1024ull * 1024ull; // 256 MiB
+
+void CheckRepoFreeSpace(const fs::path& repoRoot, uint64_t estimatedDataBytes, bool telemetryOutput) {
+  uint64_t freeBytes = 0, totalBytes = 0;
+  if (!Recovery::GetVolumeSpaceForPath(repoRoot, freeBytes, totalBytes)) {
+    Log::Warn("backup", "Space check: could not query free space on repo volume; skipping check.");
+    return;
+  }
+  const uint64_t overhead = kRepoSpaceOverheadBytes;
+  const uint64_t required = (estimatedDataBytes <= UINT64_MAX - overhead) ? estimatedDataBytes + overhead : UINT64_MAX;
+  Log::Info("backup", "Space check: estimated=" + FormatSizeBytes(estimatedDataBytes) +
+            " overhead=" + FormatSizeBytes(overhead) +
+            " required=" + FormatSizeBytes(required) +
+            " free=" + FormatSizeBytes(freeBytes));
+  if (freeBytes >= required) return;
+  const std::string msg =
+      "Insufficient free space on backup destination: " +
+      FormatSizeBytes(freeBytes) + " available at \"" + narrow(repoRoot.wstring()) + "\", " +
+      "but this backup requires at least " + FormatSizeBytes(required) +
+      " (" + FormatSizeBytes(estimatedDataBytes) + " estimated data + " +
+      FormatSizeBytes(overhead) + " overhead). " +
+      "Actual usage is typically lower due to compression and deduplication.";
+  if (telemetryOutput) Machine::key(true, "SPACE_CHECK_FAILED", "1");
+  throw std::runtime_error(msg);
+}
+
 int backup_one_volume_internal(const Args& args,
                               const std::wstring& volumeRoot,
                               const std::wstring& volumeLabelForName,
@@ -1759,6 +1786,12 @@ int backup_one_volume_internal(const Args& args,
     const bool noChangedExtents = (usedUsn && deltaManifest && extents.empty());
     uint64_t tasksCreated = 0;
 
+    // Check free space before starting any data transfer. Skip on resume (already in progress)
+    // and when there is nothing to write (USN delta with no changed extents).
+    if (!noChangedExtents && !resume) {
+      CheckRepoFreeSpace(repoRoot, sum_extent_bytes(extents), args.telemetryOutput);
+    }
+
     const bool useParallel = (!args.resumeBackup && !resume && !args.rescueBackup);
     RescueStats rescueStats{};
 
@@ -2157,6 +2190,12 @@ int backup_one_volume_internal(const Args& args,
     Log::Warn("backup", "Exclusion rules were requested but filesystem is not NTFS. Exclusions are only applied to NTFS volume backup mode.");
   }
   uint64_t totalBytes = get_raw_volume_length_bytes(hRaw.get());
+
+  // Check free space before starting data transfer. Skip on resume (already in progress).
+  if (!resume) {
+    CheckRepoFreeSpace(repoRoot, totalBytes, args.telemetryOutput);
+  }
+
   if (reporter) reporter->Phase(args.rescueBackup ? "backup_data_rescue" : "backup_data_raw_full", 0, totalBytes);
   else if (args.telemetryOutput) Machine::phase(true, args.rescueBackup ? "backup_data_rescue" : "backup_data_raw_full", 0, totalBytes);
 

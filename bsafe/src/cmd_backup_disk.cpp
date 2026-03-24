@@ -1,6 +1,7 @@
 #include "cmd_backup_disk.h"
 
 #include "backup_internal.h"
+#include "bsafe_format.h"
 #include "bsafe_preflight.h"
 #include "bsafe_common.h"
 #include "bsafe_crypto.h"
@@ -177,6 +178,8 @@ static fs::path backup_partition_manifest(const fs::path& repoRoot,
                                          RescueStats* rescueStats,
                                          bool telemetryOutput)
 {
+  CheckRepoFreeSpace(repoRoot, part.length, telemetryOutput);
+
   const uint32_t chunkSize = chunkKiB * 1024u;
   const uint64_t packMaxBytes = (uint64_t)packMiB * 1024ull * 1024ull;
 
@@ -268,6 +271,8 @@ static fs::path backup_volume_raw_manifest(const fs::path& repoRoot,
                                             RescueStats* rescueStats,
                                             bool telemetryOutput)
 {
+  CheckRepoFreeSpace(repoRoot, length, telemetryOutput);
+
   const uint32_t chunkSize = chunkKiB * 1024u;
   const uint64_t packMaxBytes = (uint64_t)packMiB * 1024ull * 1024ull;
 

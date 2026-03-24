@@ -115,6 +115,44 @@ var recoverManifestBrowsePath = '\\';
 var recoverManifestLastItems = [];
 var recoverBrowseSelected = null; // { path, type, name }
 var recoverManifestBrowseDelegated = false;
+/** Recover sub-tab layout: home | browse | image | baremetal (matches agent wizard steps). */
+var recoverUiView = 'home';
+
+function updateRecoverCrumbHtml() {
+  var el = document.getElementById('recoverCrumb');
+  if (!el) return;
+  var v = recoverUiView;
+  if (v === 'home') {
+    el.innerHTML = '<span class="bc-current">Action</span>';
+  } else if (v === 'browse') {
+    el.innerHTML = '<a href="#" class="bc-link" onclick="rcvShowView(\'home\');return false">Action</a><span class="bc-sep">&#8250;</span><span class="bc-current">Open backup</span><span class="bc-sep">&#8250;</span><span class="bc-current">Snapshot</span>';
+  } else if (v === 'image') {
+    el.innerHTML = '<a href="#" class="bc-link" onclick="rcvShowView(\'home\');return false">Action</a><span class="bc-sep">&#8250;</span><span class="bc-current">Restore to Image</span>';
+  } else if (v === 'baremetal') {
+    el.innerHTML = '<a href="#" class="bc-link" onclick="rcvShowView(\'home\');return false">Action</a><span class="bc-sep">&#8250;</span><span class="bc-current">Bare Metal Recovery</span>';
+  }
+}
+
+function rcvShowView(v) {
+  recoverUiView = v;
+  var home = document.getElementById('rcvHome');
+  var browse = document.getElementById('rcvBrowse');
+  var img = document.getElementById('rcvImage');
+  var bm = document.getElementById('rcvBareMetal');
+  var rv = document.getElementById('rcvRestoreVerifyWrap');
+  var repoLine = document.getElementById('recoverRepoLine');
+  function vis(el, on) { if (el) el.style.display = on ? '' : 'none'; }
+  vis(home, v === 'home');
+  vis(browse, v === 'browse');
+  vis(img, v === 'image');
+  vis(bm, v === 'baremetal');
+  vis(rv, v === 'image' || v === 'baremetal');
+  if (repoLine) {
+    repoLine.style.display = v === 'home' ? 'none' : '';
+    if (v !== 'home') updateRecoverRepoLine();
+  }
+  updateRecoverCrumbHtml();
+}
 
 // ---------------------------------------------------------------------------
 // Dashboard WebSocket connection
@@ -192,7 +230,7 @@ function upsertReportLocal(rep) {
 
 function touchLiveIndicator() {
   var info = document.getElementById('refreshInfo');
-  if (info && dashWsReady) info.textContent = 'Live · last event ' + fmtNowTime();
+  if (info && dashWsReady) info.textContent = 'Live - last event ' + fmtNowTime();
 }
 
 function dashWsDispatch(msg) {
@@ -308,6 +346,7 @@ function mkReqId() {
   return 'req-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 10);
 }
 function canManageUsers() { return currentRole === 'admin' || currentRole === 'superadmin'; }
+function canManageSites() { return currentRole === 'admin' || currentRole === 'superadmin'; }
 function canOperateAgents() { return currentRole === 'admin' || currentRole === 'superadmin' || currentRole === 'operator'; }
 
 // ---------------------------------------------------------------------------
@@ -420,6 +459,15 @@ function escHtml(s) {
     return ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c];
   });
 }
+/** Clamp to 0..100 integer for use in style="width:%" only (avoids CSS injection). */
+function safeProgressWidthPct(n) {
+  var x = typeof n === 'number' ? n : parseFloat(n);
+  if (!isFinite(x)) return 0;
+  x = Math.round(x);
+  if (x < 0) return 0;
+  if (x > 100) return 100;
+  return x;
+}
 function jsAttrString(s) {
   return String(s == null ? '' : s)
     .replace(/\\/g, '\\\\')
@@ -459,11 +507,22 @@ function deliveryCell(c) {
 // Helpers - badges, dots, status
 // ---------------------------------------------------------------------------
 function badge(r) {
-  var c = r === 'success' ? 'success' : r === 'warning' ? 'warning' : (r === 'cancelled' || r === 'expired') ? 'cancelled' : r === 'idle' || r === 'unknown' ? 'neutral' : 'failure';
-  return '<span class="badge badge-' + c + '">' + r + '</span>';
+  var t = String(r == null ? '' : r);
+  var c = t === 'success' ? 'success' : t === 'warning' ? 'warning' : (t === 'cancelled' || t === 'expired') ? 'cancelled' : t === 'idle' || t === 'unknown' ? 'neutral' : 'failure';
+  return '<span class="badge badge-' + c + '">' + escHtml(t) + '</span>';
 }
 function dot(r) {
   return r === 'success' ? 'dot-green' : r === 'warning' ? 'dot-yellow' : r === 'failure' ? 'dot-red' : r === 'cancelled' ? 'dot-yellow' : 'dot-gray';
+}
+
+/** Whitelist for CSS class suffix (never concatenate raw API status into HTML class names). */
+function opBadgeClass(status) {
+  var s = String(status || '').toLowerCase();
+  if (s === 'running') return 'op-running';
+  if (s === 'success') return 'op-success';
+  if (s === 'failure' || s === 'failed') return 'op-failure';
+  if (s === 'cancelled' || s === 'expired') return 'op-cancelled';
+  return 'op-running';
 }
 
 function actForM(m, p) {
@@ -492,18 +551,22 @@ function statusLine(m, p) {
   p = p || '';
   var run = runForM(m, p);
   if (run) {
-    var t = '<div class="status-line" style="color:var(--green)">' + run.operation.toUpperCase() + ' running';
-    if (run.phase) t += ' (' + run.phase + ')';
+    var opUp = escHtml(String(run.operation || '').toUpperCase());
+    var t = '<div class="status-line" style="color:var(--green)">' + opUp + ' running';
+    if (run.phase) t += ' (' + escHtml(run.phase) + ')';
     if (run.bytes_processed) t += ' - ' + fmtSize(run.bytes_processed);
     t += '</div>';
-    if (run.progress_pct >= 0) t += '<div class="progress-bar" style="margin-top:4px"><div class="progress-fill" style="width:' + run.progress_pct + '%"></div></div>';
+    if (run.progress_pct >= 0) {
+      var pw = safeProgressWidthPct(run.progress_pct);
+      t += '<div class="progress-bar" style="margin-top:4px"><div class="progress-fill" style="width:' + pw + '%"></div></div>';
+    }
     return t;
   }
   var acts = actForM(m, p).filter(function (x) { return x.status !== 'running'; });
   if (acts.length) {
     var a = acts[0];
     var col = a.status === 'success' ? 'var(--green)' : a.status === 'failure' ? 'var(--red)' : 'var(--muted)';
-    return '<div class="status-line" style="color:' + col + '">' + a.operation + ' ' + a.status + ' - ' + fmtTs(a.timestamp) + '</div>';
+    return '<div class="status-line" style="color:' + col + '">' + escHtml(a.operation) + ' ' + escHtml(a.status) + ' - ' + fmtTs(a.timestamp) + '</div>';
   }
   return '<div class="status-line" style="color:var(--muted)">Idle</div>';
 }
@@ -606,7 +669,7 @@ function renderAgents() {
     var planSafe = jsAttrString(plan);
     var dc = run ? 'dot-pulse' : hb === 'online' ? 'dot-green' : hb === 'stale' ? 'dot-yellow' : lr ? dot(lr.result) : 'dot-gray';
     var bc = run ? 'mc-running' : on && !lr ? 'mc-idle' : cardBorder(a.machine, plan);
-    var lo = lr ? ('Last: ' + lr.operation + ' ' + lr.result + ' - ' + fmtTs(lr.finished)) : 'No reports yet';
+    var lo = lr ? ('Last: ' + escHtml(lr.operation) + ' ' + escHtml(lr.result) + ' - ' + fmtTs(lr.finished)) : 'No reports yet';
     var agKey = a.machine + '||' + plan;
     var chk = '';
     if (showCheck) {
@@ -619,7 +682,7 @@ function renderAgents() {
       + '<div class="name">' + escHtml(a.machine) + ' <span class="badge badge-neutral" style="font-size:.7rem">' + escHtml(plan) + '</span> ' + agentOnlineBadge(a) + ' ' + agentLicenseBadge(a) + '</div>'
       + '<div class="detail">' + (a.repo ? ('Repo: ' + escHtml(a.repo)) : '') + '</div>'
       + '<div class="detail">' + escHtml(licenseDetailText) + '</div>'
-      + '<div class="detail">' + (a.plan_type || 'incremental') + ' ' + (a.os || '') + ' ' + (a.version ? 'v' + a.version : '') + '</div>'
+      + '<div class="detail">' + escHtml(a.plan_type || 'incremental') + ' ' + escHtml(a.os || '') + ' ' + (a.version ? ('v' + escHtml(a.version)) : '') + '</div>'
       + '<div class="detail">Registered: ' + fmtTs(a.registered) + '</div>'
       + '<div class="detail" style="margin-top:2px">' + lo + '</div>'
       + statusLine(a.machine, plan) + '</div></div>';
@@ -690,9 +753,9 @@ function renderActivity() {
   el.innerHTML = activities.map(function (a) {
     var isR = a.status === 'running';
     var dc = isR ? 'dot-pulse' : a.status === 'success' ? 'dot-green' : a.status === 'failure' ? 'dot-red' : 'dot-gray';
-    var oc = 'op-' + a.status;
+    var oc = opBadgeClass(a.status);
     var prog = '';
-    if (isR && a.progress_pct >= 0) prog = '<div class="progress-bar"><div class="progress-fill" style="width:' + a.progress_pct + '%"></div></div>';
+    if (isR && a.progress_pct >= 0) prog = '<div class="progress-bar"><div class="progress-fill" style="width:' + safeProgressWidthPct(a.progress_pct) + '%"></div></div>';
     var err = a.error ? '<div class="detail" style="color:var(--red)">' + escHtml(a.error) + '</div>' : '';
     var machineSafe = jsAttrString(a.machine);
     var planSafe = jsAttrString(a.plan_name || 'default');
@@ -706,6 +769,59 @@ function renderActivity() {
 }
 
 // ---------------------------------------------------------------------------
+// ---------------------------------------------------------------------------
+// Human-readable log translation helpers
+// ---------------------------------------------------------------------------
+function translateLogError(err) {
+  if (!err) return null;
+  var t = err.toLowerCase();
+  if (t.indexOf('insufficient free space') >= 0 || t.indexOf('disk full') >= 0 || t.indexOf('not enough space') >= 0)
+    return 'Destination is out of space. Free up space or choose a different destination.';
+  if (t.indexOf('cannot access') >= 0 || t.indexOf('cannot reach') >= 0 || t.indexOf('network share') >= 0)
+    return 'Network share unavailable. Check credentials and connectivity.';
+  if (t.indexOf('vss') >= 0 || t.indexOf('shadow copy') >= 0 || t.indexOf('snapshot') >= 0)
+    return 'VSS snapshot failed. Check the Windows Volume Shadow Copy service.';
+  if (t.indexOf('licence') >= 0 || t.indexOf('license') >= 0 || t.indexOf('not allowed') >= 0)
+    return 'License issue. Check the license in Manager settings.';
+  if (t.indexOf('access denied') >= 0 || t.indexOf('permission denied') >= 0)
+    return 'Permission denied. Check destination share write permissions.';
+  if (t.indexOf('timeout') >= 0 || t.indexOf('timed out') >= 0)
+    return 'Operation timed out. System or network may be under load.';
+  if (t.indexOf('encryption') >= 0 || t.indexOf('password') >= 0)
+    return 'Encryption key issue. Check the plan password settings.';
+  if (t.indexOf('cancelled') >= 0) return null;
+  return null;
+}
+
+function summarizeLogItem(item) {
+  var op = item._op || '', status = item._status || '', err = item._error || '';
+  var opLabel = op === 'backup' ? 'Backup'
+              : op === 'restore' ? 'Restore'
+              : op === 'gc' ? 'Cleanup'
+              : op ? escHtml(op.charAt(0).toUpperCase() + op.slice(1)) : 'Operation';
+  var hint = translateLogError(err);
+  var summary = '';
+  if (item.source === 'activity') {
+    if (status === 'success')           summary = opLabel + ' completed.';
+    else if (status === 'cancelled')    summary = opLabel + ' was cancelled.';
+    else if (status === 'failure' || status === 'failed') summary = opLabel + ' failed.';
+    else if (status === 'running')      summary = opLabel + ' in progress.';
+    else                                summary = opLabel + ' ' + escHtml(status) + '.';
+  } else if (item.source === 'report') {
+    if (status === 'success')           summary = opLabel + ' completed successfully.';
+    else if (status === 'failure' || status === 'failed') summary = opLabel + ' failed.';
+    else                                summary = opLabel + ' ' + escHtml(status) + '.';
+  } else if (item.source === 'command') {
+    if (status === 'success' || status === 'completed') summary = 'Command completed.';
+    else if (status === 'failed' || status === 'failure') summary = 'Command failed.';
+    else summary = 'Command ' + escHtml(status) + '.';
+  } else {
+    summary = escHtml(item.msg || '');
+  }
+  if (hint) summary += '<br><span style="color:var(--accent-blue);font-style:italic;font-size:.75rem">-&gt; ' + escHtml(hint) + '</span>';
+  return summary;
+}
+
 // Render: machine logs (merged timeline)
 // ---------------------------------------------------------------------------
 function buildMachineLogItems() {
@@ -719,7 +835,8 @@ function buildMachineLogItems() {
     if (a.phase) msg += ' phase=' + a.phase;
     if (a.error) msg += ' error=' + a.error;
     if (a.bytes_processed) msg += ' processed=' + fmtSize(a.bytes_processed);
-    items.push({ ts: a.timestamp || '', source: 'activity', level: (a.status || 'info'), msg: msg });
+    items.push({ ts: a.timestamp || '', source: 'activity', level: (a.status || 'info'), msg: msg,
+                 _op: a.operation || '', _status: a.status || '', _error: a.error || '' });
   }
   for (var i = 0; i < reports.length; i++) {
     var r = reports[i];
@@ -729,14 +846,16 @@ function buildMachineLogItems() {
     if (r.volume) msg += ' volume=' + r.volume;
     if (r.error) msg += ' error=' + r.error;
     if (r.manifest) msg += ' manifest=' + r.manifest;
-    items.push({ ts: r.finished || r.started || '', source: 'report', level: (r.result || 'info'), msg: msg });
+    items.push({ ts: r.finished || r.started || '', source: 'report', level: (r.result || 'info'), msg: msg,
+                 _op: r.operation || '', _status: r.result || '', _error: r.error || '' });
   }
   for (var i = 0; i < machineCommands.length; i++) {
     var c = machineCommands[i];
     var msg = (c.command || 'command') + ' ' + (c.status || '');
     if (c.args) msg += ' args=' + c.args;
     if (c.result) msg += ' result=' + c.result;
-    items.push({ ts: c.finished || c.created || '', source: 'command', level: (c.status || 'info'), msg: msg });
+    items.push({ ts: c.finished || c.created || '', source: 'command', level: (c.status || 'info'), msg: msg,
+                 _op: c.command || '', _status: c.status || '', _error: '' });
   }
   items.sort(function (a, b) { return String(b.ts || '').localeCompare(String(a.ts || '')); });
   return items;
@@ -747,10 +866,12 @@ function renderMachineLogs() {
   if (!el) return;
   var logs = buildMachineLogItems();
   if (!logs.length) { el.innerHTML = '<div class="empty">No machine log events yet.</div>'; return; }
-  var h = '<table><thead><tr><th>Time</th><th>Source</th><th>Level</th><th>Message</th></tr></thead><tbody>';
+  var h = '<table><thead><tr><th>Time</th><th>Source</th><th>Level</th><th>What happened</th><th style="font-size:.75rem;color:#7a8ab0">Detail</th></tr></thead><tbody>';
   for (var i = 0; i < Math.min(logs.length, 150); i++) {
     var x = logs[i];
-    h += '<tr><td>' + escHtml(fmtTs(x.ts)) + '</td><td>' + escHtml(x.source) + '</td><td>' + badge(x.level) + '</td><td style="font-size:.8rem">' + escHtml(x.msg) + '</td></tr>';
+    h += '<tr><td>' + escHtml(fmtTs(x.ts)) + '</td><td>' + escHtml(x.source) + '</td><td>' + badge(x.level) + '</td>'
+      + '<td>' + summarizeLogItem(x) + '</td>'
+      + '<td style="font-size:.75rem;color:#6a7a90;max-width:300px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="' + escHtml(x.msg) + '">' + escHtml(x.msg) + '</td></tr>';
   }
   h += '</tbody></table>';
   el.innerHTML = h;
@@ -823,7 +944,7 @@ function showMachineTab(name, btn) {
     loadQuickBackupVolumes(false);
   }
   if (name === 'recover') {
-    updateRecoverRepoLine();
+    rcvShowView('home');
     ensureManifestBrowseDelegate();
     var rp = document.getElementById('recoverAddLocPanel');
     var tb = document.getElementById('recoverAddLocToggleBtn');
@@ -832,6 +953,9 @@ function showMachineTab(name, btn) {
     recoverClearAddLocationForm();
     loadRemoteDestinations().then(function () { recoverPopulateDestDropdown(); });
     loadRemoteSnapshots();
+  }
+  if (name === 'logs') {
+    renderMachineLogs();
   }
 }
 
@@ -930,18 +1054,18 @@ function bkShowView(view) {
   var crumb = document.getElementById('bkCrumb');
   if (view === 'home') {
     document.getElementById('bkHome').style.display = '';
-    if (crumb) crumb.textContent = 'Backup';
+    if (crumb) crumb.innerHTML = '<span class="bc-current">Action</span>';
   } else if (view === 'dest') {
     document.getElementById('bkDest').style.display = '';
-    if (crumb) crumb.innerHTML = '<a href="#" onclick="bkShowView(\'home\');return false">Backup</a> / Locations';
+    if (crumb) crumb.innerHTML = '<a href="#" class="bc-link" onclick="bkShowView(\'home\');return false">Action</a><span class="bc-sep">&#8250;</span><span class="bc-current">Locations</span>';
     loadRemoteDestinations();
   } else if (view === 'planList') {
     document.getElementById('bkPlanList').style.display = '';
-    if (crumb) crumb.innerHTML = '<a href="#" onclick="bkShowView(\'home\');return false">Backup</a> / Plan List';
+    if (crumb) crumb.innerHTML = '<a href="#" class="bc-link" onclick="bkShowView(\'home\');return false">Action</a><span class="bc-sep">&#8250;</span><span class="bc-current">List</span>';
     loadRemotePlans();
   } else if (view === 'planForm') {
     document.getElementById('bkPlanForm').style.display = '';
-    if (crumb) crumb.innerHTML = '<a href="#" onclick="bkShowView(\'home\');return false">Backup</a> / ' + (editingPlanName ? 'Edit Plan' : 'Create Plan');
+    if (crumb) crumb.innerHTML = '<a href="#" class="bc-link" onclick="bkShowView(\'home\');return false">Action</a><span class="bc-sep">&#8250;</span><span class="bc-current">Plan</span>';
     var titleEl = document.getElementById('planFormTitle');
     if (titleEl) titleEl.textContent = editingPlanName ? 'Edit Plan: ' + editingPlanName : 'Create Plan';
     populatePlanDestDropdown().then(function () { loadDiskVolumes(); });
@@ -1006,7 +1130,7 @@ function recoverPopulateDestDropdown() {
     var opt = document.createElement('option');
     opt.value = n;
     var rp = d.repo || d.Repo || d.path || d.Path || '';
-    opt.textContent = rp ? (n + ' — ' + rp) : n;
+    opt.textContent = rp ? (n + ' - ' + rp) : n;
     sel.appendChild(opt);
   }
   if (prev) {
@@ -1208,7 +1332,7 @@ async function populatePlanDestDropdown() {
   }
 }
 
-// Volume management for plan form and Quick Actions (agent: list_disk_volumes → JSON drives + physical disks)
+// Volume management for plan form and Quick Actions (agent: list_disk_volumes -> JSON drives + physical disks)
 async function populateVolumeSelectFromAgent(target, options) {
   options = options || {};
   var sel = typeof target === 'string' ? document.getElementById(target) : target;
@@ -1820,7 +1944,7 @@ async function loadRemoteCatchup() {
   var f = r.fields || {};
   var el = document.getElementById('catchupMinutes');
   if (el) el.value = f.minutes || '';
-  if (msgEl) msgEl.innerHTML = '<div class="msg-ok">Loaded. Range: ' + (f.min || '?') + ' - ' + (f.max || '?') + ' min (default: ' + (f.default || '?') + ')</div>';
+  if (msgEl) msgEl.innerHTML = '<div class="msg-ok">Loaded. Range: ' + escHtml(String(f.min != null ? f.min : '?')) + ' - ' + escHtml(String(f.max != null ? f.max : '?')) + ' min (default: ' + escHtml(String(f.default != null ? f.default : '?')) + ')</div>';
 }
 
 async function saveRemoteCatchup() {
@@ -1862,7 +1986,7 @@ function renderMachinePanel() {
   var ag = agents.find(function (a) { return a.machine === m && (!pRaw || normalizePlanName(a.plan_name) === p); });
 
   document.getElementById('machStatusBadge').innerHTML = run
-    ? '<span class="badge badge-warning" style="font-size:.85rem">RUNNING: ' + run.operation + '</span>'
+    ? '<span class="badge badge-warning" style="font-size:.85rem">RUNNING: ' + escHtml(run.operation) + '</span>'
     : (actForM(m, pRaw).length ? badge(actForM(m, pRaw)[0].status) : '<span class="badge badge-neutral">Idle</span>');
 
   var info = '';
@@ -1871,11 +1995,11 @@ function renderMachinePanel() {
     var machineLicenseLabel = machineLicenseState === 'active'
       ? ('ACTIVE' + (ag.license_plan_id ? (' (' + ag.license_plan_id + ')') : ''))
       : machineLicenseState.toUpperCase();
-    info += '<div class="card"><h3>OS</h3><div class="value" style="font-size:1rem">' + (ag.os || '-') + '</div></div>'
-      + '<div class="card"><h3>Plan</h3><div class="value" style="font-size:1rem">' + normalizePlanName(ag.plan_name) + ' (' + (ag.plan_type || 'incremental') + ')</div></div>'
-      + '<div class="card"><h3>License</h3><div class="value" style="font-size:1rem">' + machineLicenseLabel + '</div></div>'
-      + '<div class="card"><h3>BSAFE Version</h3><div class="value" style="font-size:1rem">' + (ag.version || '-') + '</div></div>'
-      + '<div class="card"><h3>Repo</h3><div class="value" style="font-size:1rem;word-break:break-all">' + (ag.repo || '-') + '</div></div>'
+    info += '<div class="card"><h3>OS</h3><div class="value" style="font-size:1rem">' + escHtml(ag.os || '-') + '</div></div>'
+      + '<div class="card"><h3>Plan</h3><div class="value" style="font-size:1rem">' + escHtml(normalizePlanName(ag.plan_name)) + ' (' + escHtml(ag.plan_type || 'incremental') + ')</div></div>'
+      + '<div class="card"><h3>License</h3><div class="value" style="font-size:1rem">' + escHtml(machineLicenseLabel) + '</div></div>'
+      + '<div class="card"><h3>BSAFE Version</h3><div class="value" style="font-size:1rem">' + escHtml(ag.version || '-') + '</div></div>'
+      + '<div class="card"><h3>Repo</h3><div class="value" style="font-size:1rem;word-break:break-all">' + escHtml(ag.repo || '-') + '</div></div>'
       + '<div class="card"><h3>Registered</h3><div class="value" style="font-size:1rem">' + fmtTs(ag.registered) + '</div></div>'
       + '<div class="card"><h3>Last Heartbeat</h3><div class="value" style="font-size:1rem">' + (ag.last_seen ? fmtTs(ag.last_seen) : 'never') + '</div></div>';
   }
@@ -1888,18 +2012,19 @@ function renderMachinePanel() {
   var acts = actForM(m, pRaw).slice().sort(function (a, b) { return new Date(b.timestamp || 0) - new Date(a.timestamp || 0); });
   if (run) {
     live = '<div style="padding:12px;background:rgba(34,197,94,.06);border:1px solid var(--green);border-radius:8px">'
-      + '<div style="font-weight:600;color:var(--green);font-size:.9rem">' + run.operation.toUpperCase() + ' in progress</div>'
-      + (run.volume ? '<div class="detail">Volume: ' + run.volume + '</div>' : '')
-      + (run.phase ? '<div class="detail">Phase: ' + run.phase + '</div>' : '')
+      + '<div style="font-weight:600;color:var(--green);font-size:.9rem">' + escHtml(String(run.operation || '').toUpperCase()) + ' in progress</div>'
+      + (run.volume ? '<div class="detail">Volume: ' + escHtml(run.volume) + '</div>' : '')
+      + (run.phase ? '<div class="detail">Phase: ' + escHtml(run.phase) + '</div>' : '')
       + (run.bytes_processed ? '<div class="detail">Processed: ' + fmtSize(run.bytes_processed) + '</div>' : '')
       + (run.avg_bps ? '<div class="detail">Avg speed: ' + fmtSize(run.avg_bps) + '/s</div>' : '')
       + (run.win_bps ? '<div class="detail">Current speed: ' + fmtSize(run.win_bps) + '/s</div>' : '')
-      + (run.eta_sec ? '<div class="detail">ETA: ' + run.eta_sec + 's</div>' : '')
-      + (run.elapsed_sec ? '<div class="detail">Elapsed: ' + run.elapsed_sec + 's</div>' : '')
+      + (run.eta_sec ? '<div class="detail">ETA: ' + escHtml(String(run.eta_sec)) + 's</div>' : '')
+      + (run.elapsed_sec ? '<div class="detail">Elapsed: ' + escHtml(String(run.elapsed_sec)) + 's</div>' : '')
       + '<div class="detail">Started: ' + fmtTs(run.timestamp) + '</div>';
     if (run.progress_pct >= 0) {
-      live += '<div class="progress-bar" style="margin-top:6px"><div class="progress-fill" style="width:' + run.progress_pct + '%;background:var(--green)"></div></div>'
-        + '<div class="detail" style="margin-top:2px">' + run.progress_pct + '%</div>';
+      var rp = safeProgressWidthPct(run.progress_pct);
+      live += '<div class="progress-bar" style="margin-top:6px"><div class="progress-fill" style="width:' + rp + '%;background:var(--green)"></div></div>'
+        + '<div class="detail" style="margin-top:2px">' + rp + '%</div>';
     }
     live += '</div>';
   }
@@ -1909,11 +2034,12 @@ function renderMachinePanel() {
     for (var i = 0; i < Math.min(acts.length, 8); i++) {
       var a = acts[i];
       var col = a.status === 'running' ? 'var(--green)' : a.status === 'success' ? 'var(--green)' : a.status === 'failure' ? 'var(--red)' : 'var(--muted)';
-      var phase = a.phase ? (' - ' + a.phase) : '';
-      var vol = a.volume ? (' [' + a.volume + ']') : '';
       var stats = ((a.win_bps || 0) > 0 || (a.avg_bps || 0) > 0) ? (' speed ' + fmtSize(a.win_bps || a.avg_bps) + '/s') : '';
       var eta = (a.eta_sec || 0) > 0 ? (' eta ' + a.eta_sec + 's') : '';
-      live += '<div class="detail" style="margin:.2rem 0"><span style="color:' + col + ';font-weight:600">' + (a.operation || 'op') + ' ' + (a.status || '') + '</span>' + phase + vol + stats + eta + ' <span style="color:var(--muted)">(' + fmtTs(a.timestamp) + ')</span></div>';
+      live += '<div class="detail" style="margin:.2rem 0"><span style="color:' + col + ';font-weight:600">' + escHtml(a.operation || 'op') + ' ' + escHtml(a.status || '') + '</span>'
+        + (a.phase ? (' - ' + escHtml(a.phase)) : '')
+        + (a.volume ? (' [' + escHtml(a.volume) + ']') : '')
+        + escHtml(stats) + escHtml(eta) + ' <span style="color:var(--muted)">(' + fmtTs(a.timestamp) + ')</span></div>';
     }
     live += '</div>';
   } else if (!run) {
@@ -2035,7 +2161,7 @@ async function loadMachineCommands() {
         + '<td style="font-size:.78rem;max-width:320px">' + detailCell(domSafeId(c.id) + '-result', c.result || '-') + '</td>'
         + '<td>';
       if (c.status === 'pending' || c.status === 'completed' || c.status === 'failed' || c.status === 'expired') {
-        h += '<button class="btn btn-danger btn-sm" onclick="delCmd(\'' + c.id + '\')">Del</button>';
+        h += '<button class="btn btn-danger btn-sm" onclick="delCmd(\'' + jsAttrString(String(c.id || '')) + '\')">Del</button>';
       }
       h += '</td></tr>';
     }
@@ -2068,14 +2194,18 @@ function showTab(name, navEl) {
 
   var titleMap = {
     dashboard: 'Dashboard', agents: 'Agents', reports: 'Reports', commands: 'Commands',
-    groups: 'Groups', settings: 'Settings', audit: 'Audit Log', users: 'Users', machine: 'Machine Detail'
+    groups: 'Sites', settings: 'Settings', audit: 'Audit Log', users: 'Users', machine: 'Machine Detail'
   };
   var titleEl = document.getElementById('topbarTitle');
   if (titleEl) titleEl.textContent = titleMap[name] || name;
 
   if (name === 'users') { loadUsers(); loadGroups(); }
   if (name === 'commands') { loadScheduledJobs(); }
-  if (name === 'groups') { loadGroups(); }
+  if (name === 'groups') {
+    var saf = document.getElementById('sitesAdminForms');
+    if (saf) saf.style.display = canManageSites() ? '' : 'none';
+    loadGroups();
+  }
   if (name === 'settings') { loadSettings(); }
   if (name === 'audit') { loadAuditLog(); }
   if (name === 'dashboard') { selMachine = ''; selPlan = ''; }
@@ -2635,17 +2765,32 @@ async function changeMyPw() {
 }
 
 // ---------------------------------------------------------------------------
-// Group management
+// Group management (manager-only sites; reserved name "default")
 // ---------------------------------------------------------------------------
+function siteDisplayName(name) {
+  var n = String(name || '');
+  return n.toLowerCase() === 'default' ? 'Default' : n;
+}
+
+function isDefaultSiteName(name) {
+  return String(name || '').toLowerCase() === 'default';
+}
+
 async function loadGroups() {
   var res = await api('GET', API + '/groups');
-  if (!res.ok) return;
+  if (!res.ok) {
+    groups = [];
+    var wrap = document.getElementById('groupTableWrap');
+    if (wrap) wrap.innerHTML = '<div class="empty" style="padding:1rem">' + escHtml(res.error || 'Could not load sites.') + '</div>';
+    return;
+  }
   groups = res.data || [];
+  var canEdit = canManageSites();
   var h = '';
   if (!groups.length) {
-    h = '<div class="empty" style="padding:1rem">No groups defined.</div>';
+    h = '<div class="empty" style="padding:1rem">No sites visible (or none defined).</div>';
   } else {
-    h = '<table><thead><tr><th>Group</th><th>Description</th><th>Machines</th><th>Actions</th></tr></thead><tbody>';
+    h = '<table><thead><tr><th>Site</th><th>Description</th><th>Servers</th>' + (canEdit ? '<th>Actions</th>' : '') + '</tr></thead><tbody>';
     for (var i = 0; i < groups.length; i++) {
       var g = groups[i];
       var machines = g.machines || [];
@@ -2653,13 +2798,21 @@ async function loadGroups() {
       if (machines.length) {
         mHtml = machines.map(function (m) {
           var mEnc = encodeURIComponent(m), gEnc = encodeURIComponent(g.name);
-          return '<span style="display:inline-flex;align-items:center;gap:.35rem;margin-right:.4rem">' + escHtml(m)
-            + ' <button class="btn btn-danger btn-sm" onclick="delGroupMemberByEnc(\'' + gEnc + '\',\'' + mEnc + '\')">x</button></span>';
+          var rm = !canEdit || isDefaultSiteName(g.name)
+            ? ''
+            : (' <button class="btn btn-danger btn-sm" onclick="delGroupMemberByEnc(\'' + gEnc + '\',\'' + mEnc + '\')">x</button>');
+          return '<span style="display:inline-flex;align-items:center;gap:.35rem;margin-right:.4rem">' + escHtml(m) + rm + '</span>';
         }).join('');
       }
       var gEnc = encodeURIComponent(g.name);
-      h += '<tr><td>' + escHtml(g.name) + '</td><td>' + escHtml(g.description || '') + '</td><td>' + mHtml + '</td>'
-        + '<td><button class="btn btn-danger btn-sm" onclick="delGroupByEnc(\'' + gEnc + '\')">Delete Group</button></td></tr>';
+      var delCell = '';
+      if (canEdit) {
+        delCell = isDefaultSiteName(g.name)
+          ? '<span class="detail" style="font-size:.85rem">Built-in</span>'
+          : ('<button class="btn btn-danger btn-sm" onclick="delGroupByEnc(\'' + gEnc + '\')">Delete Site</button>');
+      }
+      h += '<tr><td>' + escHtml(siteDisplayName(g.name)) + '</td><td>' + escHtml(g.description || '') + '</td><td>' + mHtml + '</td>'
+        + (canEdit ? '<td>' + delCell + '</td>' : '') + '</tr>';
     }
     h += '</tbody></table>';
   }
@@ -2669,38 +2822,44 @@ async function loadGroups() {
 async function addGroup() {
   var name = document.getElementById('newGroupName').value.trim();
   var description = document.getElementById('newGroupDesc').value.trim();
-  if (!name) { umsg('Group name required.', 'err'); return; }
+  if (!name) { umsg('Site name required.', 'err'); return; }
+  if (name.toLowerCase() === 'default') { umsg('The name "default" is reserved for the built-in site.', 'err'); return; }
   var res = await api('POST', API + '/groups', { name: name, description: description });
-  if (!res.ok) { umsg(res.error || 'Group update failed.', 'err'); return; }
-  umsg('Group saved.', 'ok');
+  if (!res.ok) { umsg(res.error || 'Site update failed.', 'err'); return; }
+  umsg('Site saved.', 'ok');
   loadGroups();
 }
 
 async function addGroupMember() {
   var group = document.getElementById('newGroupMemberGroup').value.trim();
   var machine = document.getElementById('newGroupMemberMachine').value.trim();
-  if (!group || !machine) { umsg('Group and machine are required.', 'err'); return; }
+  if (!group || !machine) { umsg('Site and machine name are required.', 'err'); return; }
   var res = await api('POST', API + '/groups/memberships', { group: group, machine: machine });
-  if (!res.ok) { umsg(res.error || 'Membership update failed.', 'err'); return; }
-  umsg('Machine added to group.', 'ok');
+  if (!res.ok) { umsg(res.error || 'Could not move server to that site.', 'err'); return; }
+  umsg(isDefaultSiteName(group) ? 'Server moved back to Default.' : 'Server moved to site.', 'ok');
   loadGroups();
 }
 
 async function delGroup(name) {
-  if (!confirm('Delete group "' + name + '" and all memberships?')) return;
+  if (isDefaultSiteName(name)) { umsg('The default site cannot be deleted.', 'err'); return; }
+  if (!confirm('Delete site "' + siteDisplayName(name) + '" and remove all server assignments to it?')) return;
   var res = await api('DELETE', API + '/groups?name=' + encodeURIComponent(name));
   if (!res.ok) { umsg(res.error || 'Delete failed.', 'err'); return; }
-  umsg('Group deleted.', 'ok');
+  umsg('Site deleted.', 'ok');
   loadGroups();
 }
 function delGroupByEnc(nameEnc) { return delGroup(decodeURIComponent(nameEnc || '')); }
 
 async function delGroupMember(group, machine) {
   if (!group || !machine) return;
-  if (!confirm('Remove machine "' + machine + '" from group "' + group + '"?')) return;
+  if (isDefaultSiteName(group)) {
+    umsg('Move the server to another site instead of removing it from Default.', 'err');
+    return;
+  }
+  if (!confirm('Remove "' + machine + '" from site "' + siteDisplayName(group) + '"? It will return to Default.')) return;
   var res = await api('DELETE', API + '/groups/memberships?group=' + encodeURIComponent(group) + '&machine=' + encodeURIComponent(machine));
-  if (!res.ok) { umsg(res.error || 'Delete membership failed.', 'err'); return; }
-  umsg('Group membership removed.', 'ok');
+  if (!res.ok) { umsg(res.error || 'Update failed.', 'err'); return; }
+  umsg('Server returned to Default.', 'ok');
   loadGroups();
 }
 function delGroupMemberByEnc(groupEnc, machineEnc) {
@@ -2945,9 +3104,9 @@ async function refresh() {
     if (cmdPanel && cmdPanel.classList.contains('active')) loadScheduledJobs();
     if (info) {
       if (dashWsReady) {
-        info.textContent = 'Synced ' + fmtNowTime() + ' · live WebSocket (activity & reports push)';
+        info.textContent = 'Synced ' + fmtNowTime() + ' - live WebSocket (activity & reports push)';
       } else {
-        info.textContent = 'Updated ' + fmtNowTime() + ' (polling — WebSocket offline)';
+        info.textContent = 'Updated ' + fmtNowTime() + ' (polling - WebSocket offline)';
       }
     }
   } catch (e) {

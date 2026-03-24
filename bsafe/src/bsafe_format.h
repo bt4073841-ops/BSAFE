@@ -19,6 +19,9 @@ std::time_t TimeTFromFileTime(const fs::file_time_type& ftime);
 // and trims trailing spaces/dots (which Windows forbids).
 std::wstring SanitizeFilenameComponent(std::wstring s);
 
+// Format a byte count as a human-readable string (e.g. "4 GiB", "512 MiB").
+std::string FormatSizeBytes(uint64_t bytes);
+
 static constexpr uint32_t kIndexMagic = 0x31534942u;   // 'BSI1' record (v1 index format)
 static constexpr uint32_t kIndexFileMagicV2 = 0x32534942u; // 'BSI2' index file with compression support
 

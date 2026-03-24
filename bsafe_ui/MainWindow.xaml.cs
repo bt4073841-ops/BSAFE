@@ -38,6 +38,9 @@ public partial class MainWindow : Window
     private Button? _startServiceBtn;
     private DispatcherTimer? _feedbackHideTimer;
     private readonly TextBox _outputBox = new() { AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, IsReadOnly = true, Height = 260 };
+    private readonly StackPanel _eventsStack = new() { Margin = new Thickness(0) };
+    private UIElement? _eventsView;
+    private UIElement? _rawView;
     private string _currentSection = "plans";
     private DispatcherTimer? _activityRefreshTimer;
     private readonly Dictionary<string, Border> _sections = new(StringComparer.OrdinalIgnoreCase);
@@ -557,12 +560,56 @@ public partial class MainWindow : Window
     {
         var sp = new StackPanel();
         sp.Children.Add(SectionTitle("Logs"));
+
+        // Events view: human-readable translated event cards, newest first.
+        var eventsScroller = new ScrollViewer
+        {
+            MaxHeight = 380,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Hidden,
+            Content = _eventsStack
+        };
+        _eventsView = eventsScroller;
+
+        // Ensure a friendly empty-state message inside the events panel.
+        _eventsStack.Children.Add(new TextBlock
+        {
+            Text = "Events will appear here as actions are performed.",
+            FontSize = 12,
+            TextWrapping = TextWrapping.Wrap,
+            Foreground = new SolidColorBrush(System.Windows.Media.Color.FromArgb(100, 140, 150, 180)),
+            Margin = new Thickness(4, 8, 4, 8),
+            Tag = "events-placeholder"
+        });
+
+        // Raw / debug view: the original verbose output box.
+        StyledInput(_outputBox);
+        _rawView = new Border { Child = _outputBox, Visibility = Visibility.Collapsed };
+
+        Button evtBtn = null!, rawBtn = null!;
+        evtBtn = BtnSub("Events", (_, _) =>
+        {
+            _eventsView!.Visibility = Visibility.Visible;
+            _rawView!.Visibility = Visibility.Collapsed;
+            SetToggleActive(evtBtn, true);
+            SetToggleActive(rawBtn, false);
+        });
+        rawBtn = BtnSub("Raw", (_, _) =>
+        {
+            _eventsView!.Visibility = Visibility.Collapsed;
+            _rawView!.Visibility = Visibility.Visible;
+            SetToggleActive(evtBtn, false);
+            SetToggleActive(rawBtn, true);
+        });
+        SetToggleActive(evtBtn, true);
+
 #if BSAFE_RECOVERY_MEDIA
         sp.Children.Add(GlassCard(new StackPanel
         {
             Children =
             {
                 Row(
+                    evtBtn, rawBtn,
                     BtnSub("Version", async (_, _) =>
                     {
                         try
@@ -576,9 +623,10 @@ public partial class MainWindow : Window
                             AppendOutput($"[{DateTime.Now:T}] [version] ERROR {ex.Message}");
                         }
                     }),
-                    BtnSub("Clear", (_, _) => { _outputBox.Text = string.Empty; _statusText.Text = "Logs cleared"; })
+                    BtnSub("Clear", (_, _) => { ClearEvents(); _outputBox.Text = string.Empty; _statusText.Text = "Logs cleared"; })
                 ),
-                StyledInput(_outputBox)
+                _eventsView,
+                _rawView
             }
         }, 16, 14));
 #else
@@ -587,14 +635,40 @@ public partial class MainWindow : Window
             Children =
             {
                 Row(
+                    evtBtn, rawBtn,
                     BtnSub("Status", async (_, _) => await ExecuteIpcAsync("status")),
-                    BtnSub("Clear", (_, _) => { _outputBox.Text = string.Empty; _statusText.Text = "Logs cleared"; })
+                    BtnSub("Clear", (_, _) => { ClearEvents(); _outputBox.Text = string.Empty; _statusText.Text = "Logs cleared"; })
                 ),
-                StyledInput(_outputBox)
+                _eventsView,
+                _rawView
             }
         }, 16, 14));
 #endif
         return sp;
+    }
+
+    private void ClearEvents()
+    {
+        _eventsStack.Children.Clear();
+        _eventsStack.Children.Add(new TextBlock
+        {
+            Text = "Events will appear here as actions are performed.",
+            FontSize = 12,
+            TextWrapping = TextWrapping.Wrap,
+            Foreground = new SolidColorBrush(System.Windows.Media.Color.FromArgb(100, 140, 150, 180)),
+            Margin = new Thickness(4, 8, 4, 8),
+            Tag = "events-placeholder"
+        });
+    }
+
+    private static void SetToggleActive(Button btn, bool active)
+    {
+        btn.Background = new SolidColorBrush(active
+            ? System.Windows.Media.Color.FromArgb(255, 40, 50, 95)
+            : System.Windows.Media.Color.FromArgb(255, 30, 34, 60));
+        btn.BorderBrush = new SolidColorBrush(active
+            ? System.Windows.Media.Color.FromArgb(180, 75, 100, 175)
+            : System.Windows.Media.Color.FromArgb(48, 75, 88, 155));
     }
 
     private sealed class Win32Window : WinForms.IWin32Window

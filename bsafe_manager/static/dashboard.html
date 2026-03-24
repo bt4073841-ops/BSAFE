@@ -2,9 +2,10 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#101224">
+<meta name="color-scheme" content="dark">
 <title>BSAFE Dashboard</title>
-<link rel="preload" as="image" href="/static/images/hero-bg-tile.jpg" fetchpriority="high">
 <link rel="stylesheet" href="/static/css/manager.css">
 </head>
 <body>
@@ -40,7 +41,7 @@
     <div class="nav-section">Manage</div>
     <a href="#" data-panel="groups" onclick="showTab('groups',this)">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M17 21v-2a4 4 0 00-4-4H5a4 4 0 00-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 00-3-3.87"/><path d="M16 3.13a4 4 0 010 7.75"/></svg>
-      <span>Groups</span>
+      <span>Sites</span>
     </a>
     <a href="#" data-panel="settings" onclick="showTab('settings',this)">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 01-2.83 2.83l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 01-4 0v-.09A1.65 1.65 0 009 19.4a1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 01-2.83-2.83l.06-.06A1.65 1.65 0 004.68 15a1.65 1.65 0 00-1.51-1H3a2 2 0 010-4h.09A1.65 1.65 0 004.6 9a1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 012.83-2.83l.06.06A1.65 1.65 0 009 4.68a1.65 1.65 0 001-1.51V3a2 2 0 014 0v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 012.83 2.83l-.06.06A1.65 1.65 0 0019.4 9a1.65 1.65 0 001.51 1H21a2 2 0 010 4h-.09a1.65 1.65 0 00-1.51 1z"/></svg>
@@ -141,24 +142,27 @@
   <div id="scheduledJobsTable"></div>
 </div>
 
-<!-- Groups Panel -->
+<!-- Sites (stored as groups server-side; agents are unaware) -->
 <div class="panel" id="panelGroups">
-  <div class="section-header"><h2>Machine Groups</h2></div>
+  <div class="section-header"><h2>Sites</h2></div>
+  <p class="detail" style="margin:-.25rem 0 1rem;max-width:48rem">Organize servers into sites for the dashboard only. New agents are placed in the <strong>Default</strong> site until you move them. Use <strong>default</strong> as the site name when moving a server back.</p>
+  <div id="sitesAdminForms">
   <div class="panel-card">
-    <h3>Create / Update Group</h3>
+    <h3>Create / Update Site</h3>
     <div class="inline-form">
-      <div class="form-row"><label>Group name</label><input id="newGroupName" type="text" placeholder="prod"></div>
-      <div class="form-row"><label>Description</label><input id="newGroupDesc" type="text" placeholder="Production servers"></div>
-      <div class="inline-form-actions"><button class="btn btn-primary btn-sm" onclick="addGroup()">Save Group</button></div>
+      <div class="form-row"><label>Site name</label><input id="newGroupName" type="text" placeholder="e.g. Chicago DC"></div>
+      <div class="form-row"><label>Description</label><input id="newGroupDesc" type="text" placeholder="Optional"></div>
+      <div class="inline-form-actions"><button class="btn btn-primary btn-sm" onclick="addGroup()">Save Site</button></div>
     </div>
   </div>
   <div class="panel-card">
-    <h3>Add Machine to Group</h3>
+    <h3>Move Server to Site</h3>
     <div class="inline-form">
-      <div class="form-row"><label>Group</label><input id="newGroupMemberGroup" type="text" placeholder="prod"></div>
-      <div class="form-row"><label>Machine</label><input id="newGroupMemberMachine" type="text" placeholder="MACHINE01"></div>
-      <div class="inline-form-actions"><button class="btn btn-primary btn-sm" onclick="addGroupMember()">Add</button></div>
+      <div class="form-row"><label>Site</label><input id="newGroupMemberGroup" type="text" placeholder="Site name (use default for Default)"></div>
+      <div class="form-row"><label>Machine</label><input id="newGroupMemberMachine" type="text" placeholder="Registered machine name"></div>
+      <div class="inline-form-actions"><button class="btn btn-primary btn-sm" onclick="addGroupMember()">Move</button></div>
     </div>
+  </div>
   </div>
   <div id="groupTableWrap"></div>
 </div>
@@ -193,7 +197,7 @@
           <option value="pt-BR">Portuguese (Brazil)</option>
           <option value="sv-SE">Swedish (Sweden)</option>
           <option value="da-DK">Danish (Denmark)</option>
-          <option value="nb-NO">Norwegian Bokmål (Norway)</option>
+          <option value="nb-NO">Norwegian Bokmal (Norway)</option>
           <option value="fi-FI">Finnish (Finland)</option>
           <option value="ja-JP">Japanese (Japan)</option>
           <option value="ko-KR">Korean (Korea)</option>
@@ -249,10 +253,12 @@
 
 <!-- Machine Detail Panel -->
 <div class="panel" id="panelMachine">
-  <div style="display:flex;align-items:center;gap:1rem;margin-bottom:.75rem">
-    <button onclick="showTab('agents')" class="btn btn-ghost btn-sm">&larr; Back</button>
-    <h2 id="machTitle" style="margin:0;color:var(--text-bright)">Machine</h2>
-    <span id="machStatusBadge"></span>
+  <div class="machine-detail-head">
+    <div class="machine-detail-head-row">
+      <button type="button" onclick="showTab('agents')" class="btn btn-ghost btn-sm">&#8249; Back</button>
+      <h2 id="machTitle" class="machine-detail-title">Machine</h2>
+      <span id="machStatusBadge"></span>
+    </div>
   </div>
   <!-- Sub-tabs -->
   <div class="mtabs">
@@ -262,10 +268,13 @@
     <button class="mtab" data-mtab="reports" onclick="showMachineTab('reports',this)">Reports</button>
     <button class="mtab" data-mtab="license" onclick="showMachineTab('license',this)">License</button>
     <button class="mtab" data-mtab="commands" onclick="showMachineTab('commands',this)">Commands</button>
+    <button class="mtab" data-mtab="logs" onclick="showMachineTab('logs',this)">Logs</button>
   </div>
 
   <!-- Overview sub-tab -->
   <div class="mtab-panel active" id="mtabOverview">
+    <h3 class="agent-landing-title">Overview</h3>
+    <p class="agent-landing-sub">Machine identity, license, repo path, live activity, and recent reports.</p>
     <div class="cards" id="machInfoCards"></div>
     <div id="machLiveActivity" style="margin-bottom:1.25rem"></div>
     <div id="machAgentActions" style="margin-bottom:1.25rem"></div>
@@ -280,24 +289,27 @@
 
   <!-- Backup sub-tab with sub-navigation -->
   <div class="mtab-panel" id="mtabBackup">
-    <div id="bkCrumb" class="crumbs" style="margin-bottom:.75rem">Backup</div>
+    <div class="agent-breadcrumb-bar" aria-label="Backup navigation"><span id="bkCrumb"><span class="bc-current">Action</span></span></div>
 
     <!-- Backup Home (landing) -->
     <div id="bkHome">
-      <h3>Choose Backup Action</h3>
-      <p class="detail">Set up a location, create a plan, or review your existing backup list.</p>
-      <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:1rem;margin-top:1rem">
-        <div class="card" style="cursor:pointer" onclick="bkShowView('dest')">
-          <h3>Locations</h3>
-          <div class="detail">Add or edit a backup location. Configure local or UNC storage.</div>
+      <h3 class="agent-landing-title">Choose Backup Action</h3>
+      <p class="agent-landing-sub">Start by choosing what you want to do. Set up a location, create a plan, or review your existing backup list.</p>
+      <div class="agent-action-card-grid">
+        <div class="agent-action-card" role="button" tabindex="0" onclick="bkShowView('dest')" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();bkShowView('dest');}">
+          <div class="agent-action-card-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M2 12h20M12 2a15 15 0 010 20M12 2a15 15 0 000 20"/></svg></div>
+          <div class="agent-action-card-title">Locations</div>
+          <div class="agent-action-card-desc">Add or edit a backup location. Configure local or UNC storage and test access.</div>
         </div>
-        <div class="card" style="cursor:pointer" onclick="bkNewPlan()">
-          <h3>Create Plan</h3>
-          <div class="detail">Create or edit a backup plan. Choose retention, volumes, encryption, and schedule.</div>
+        <div class="agent-action-card" role="button" tabindex="0" onclick="bkNewPlan()" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();bkNewPlan();}">
+          <div class="agent-action-card-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 20h9M16.5 3.5a2.12 2.12 0 013 3L7 19l-4 1 1-4L16.5 3.5z"/></svg></div>
+          <div class="agent-action-card-title">Plan</div>
+          <div class="agent-action-card-desc">Create or edit a backup plan. Choose retention, volumes, encryption, and schedule.</div>
         </div>
-        <div class="card" style="cursor:pointer" onclick="bkShowView('planList')">
-          <h3>Plan List</h3>
-          <div class="detail">Review saved plans, check recent backup status, and start a backup from the list.</div>
+        <div class="agent-action-card" role="button" tabindex="0" onclick="bkShowView('planList')" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();bkShowView('planList');}">
+          <div class="agent-action-card-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8z"/><path d="M14 2v6h6M16 13H8M16 17H8M10 9H8"/></svg></div>
+          <div class="agent-action-card-title">List</div>
+          <div class="agent-action-card-desc">Review saved plans, check recent backup status, and start a backup from the list.</div>
         </div>
       </div>
       <div class="panel-card" style="margin-top:1.25rem">
@@ -334,14 +346,14 @@
 
     <!-- Locations view -->
     <div id="bkDest" style="display:none">
-      <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:.75rem">
-        <h3 style="margin:0">Manage Locations</h3>
+      <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:.75rem;flex-wrap:wrap;gap:.5rem">
+        <h3 class="agent-landing-title" style="margin:0">Manage Locations</h3>
         <div style="display:flex;gap:.5rem">
           <button class="btn btn-ghost btn-sm" onclick="bkShowView('home')">Back</button>
           <button class="btn btn-ghost btn-sm" onclick="loadRemoteDestinations()">Refresh</button>
         </div>
       </div>
-      <p class="detail">Add or edit local and UNC locations. For UNC paths, store credentials before saving plans.</p>
+      <p class="agent-landing-sub" style="margin-bottom:12px">Add or edit local and UNC locations. For UNC paths, store credentials and test read/write access before saving plans.</p>
       <div id="remoteDestContent" class="detail" style="color:var(--muted);margin-bottom:1rem">Loading...</div>
       <div class="panel-card">
         <h3 id="destFormTitle">Add Location</h3>
@@ -361,8 +373,8 @@
 
     <!-- Plan List view -->
     <div id="bkPlanList" style="display:none">
-      <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:.75rem">
-        <h3 style="margin:0">Backup Plans</h3>
+      <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:.75rem;flex-wrap:wrap;gap:.5rem">
+        <h3 class="agent-landing-title" style="margin:0">Backup Plans</h3>
         <div style="display:flex;gap:.5rem">
           <button class="btn btn-ghost btn-sm" onclick="bkShowView('home')">Back</button>
           <button class="btn btn-ghost btn-sm" onclick="loadRemotePlans()">Refresh</button>
@@ -374,13 +386,13 @@
 
     <!-- Plan Create/Edit form -->
     <div id="bkPlanForm" style="display:none">
-      <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:.75rem">
-        <h3 style="margin:0" id="planFormTitle">Create Plan</h3>
+      <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:.75rem;flex-wrap:wrap;gap:.5rem">
+        <h3 class="agent-landing-title" style="margin:0" id="planFormTitle">Create Plan</h3>
         <div style="display:flex;gap:.5rem">
           <button class="btn btn-ghost btn-sm" onclick="bkShowView('home')">Back</button>
         </div>
       </div>
-      <p class="detail">Choose a location, set retention and schedule, then save or run the plan.</p>
+      <p class="agent-landing-sub" style="margin-bottom:12px">Choose a location, set retention and schedule, then save or run the plan.</p>
       <div class="panel-card">
         <div class="form-grid">
           <div class="form-row"><label>Location</label><select id="planDest"></select></div>
@@ -438,14 +450,39 @@
     </div>
   </div>
 
-  <!-- Recover sub-tab (Configurator-style snapshot list + repo browser) -->
+  <!-- Recover sub-tab (agent-style wizard: landing + browse / image / bare metal) -->
   <div class="mtab-panel" id="mtabRecover">
-    <div class="recover-configurator-head">
-      <h2 class="recover-title">Recover</h2>
-      <p class="recover-sub detail">Same workflows as the BSAFE Configurator on the agent, for headless or remote servers. All actions run on the connected machine through the Manager.</p>
+    <div class="agent-breadcrumb-bar" aria-label="Recovery navigation"><span id="recoverCrumb"><span class="bc-current">Action</span></span></div>
+    <div id="recoverRepoLine" class="recover-repo-line" style="display:none"></div>
+
+    <div id="rcvHome">
+      <h3 class="agent-landing-title">Choose Recovery Action</h3>
+      <p class="agent-landing-sub">Start by choosing what you want to do. Then select the backup location and snapshot to open or restore. Operations run on the agent through the Manager.</p>
+      <div class="agent-action-card-grid">
+        <div class="agent-action-card" role="button" tabindex="0" onclick="rcvShowView('browse')" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();rcvShowView('browse');}">
+          <div class="agent-action-card-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8z"/><path d="M14 2v6h6M16 13H8M16 17H8M10 9H8"/></svg></div>
+          <div class="agent-action-card-title">Browse Files</div>
+          <div class="agent-action-card-desc">Open a snapshot in the Repo Browser so you can explore folders and extract files.</div>
+        </div>
+        <div class="agent-action-card" role="button" tabindex="0" onclick="rcvShowView('image')" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();rcvShowView('image');}">
+          <div class="agent-action-card-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="2" y="6" width="20" height="12" rx="2"/><path d="M6 10h4M6 14h8"/><path d="M18 6V4a2 2 0 00-2-2h-4"/></svg></div>
+          <div class="agent-action-card-title">Restore to Image</div>
+          <div class="agent-action-card-desc">Recover a snapshot into a virtual disk image such as VHDX, VHD, IMG, or WIM. Queue a restore on the agent with the right target options.</div>
+        </div>
+        <div class="agent-action-card" role="button" tabindex="0" onclick="rcvShowView('baremetal')" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();rcvShowView('baremetal');}">
+          <div class="agent-action-card-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4"/></svg></div>
+          <div class="agent-action-card-title">Bare Metal Recovery</div>
+          <div class="agent-action-card-desc">Restore a snapshot directly to a physical disk. Use a disk snapshot (.bdm) and set the target path on the agent.</div>
+        </div>
+      </div>
     </div>
-    <div class="recover-crumb" id="recoverCrumb">Recover</div>
-    <div id="recoverRepoLine" class="recover-repo-line"></div>
+
+    <div id="rcvBrowse" style="display:none">
+    <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:.5rem;margin-bottom:.75rem">
+      <h3 class="agent-landing-title" style="margin:0">Browse &amp; snapshot</h3>
+      <button type="button" class="btn btn-ghost btn-sm" onclick="rcvShowView('home')">Back</button>
+    </div>
+    <p class="agent-landing-sub" style="margin-bottom:1rem">Pick a location, load snapshots, open the catalog for volume backups, or browse the repository tree.</p>
 
     <div class="panel-card" style="margin-bottom:1rem">
       <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:.5rem">
@@ -512,10 +549,28 @@
       </div>
       <div id="repoBrowseContent" class="recover-table-wrap"></div>
     </div>
+    </div>
 
+    <div id="rcvImage" style="display:none">
+      <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:.5rem;margin-bottom:.75rem">
+        <h3 class="agent-landing-title" style="margin:0">Restore to Image</h3>
+        <button type="button" class="btn btn-ghost btn-sm" onclick="rcvShowView('home')">Back</button>
+      </div>
+      <p class="agent-landing-sub" style="margin-bottom:1rem">Queue <code>restore</code> on the agent for VHDX, VHD, IMG, or WIM targets. Set manifest and optional output path. Fine-grained image options are also available in the BSAFE Agent Recover flow on the machine.</p>
+    </div>
+
+    <div id="rcvBareMetal" style="display:none">
+      <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:.5rem;margin-bottom:.75rem">
+        <h3 class="agent-landing-title" style="margin:0">Bare Metal Recovery</h3>
+        <button type="button" class="btn btn-ghost btn-sm" onclick="rcvShowView('home')">Back</button>
+      </div>
+      <p class="agent-landing-sub" style="margin-bottom:1rem">Restore to a physical disk using a disk snapshot (.bdm). Set the manifest and target path for the agent. Use <strong>Browse Files</strong> first if you need to confirm snapshot names.</p>
+    </div>
+
+    <div id="rcvRestoreVerifyWrap" style="display:none">
     <div class="panel-card">
       <h3>Restore</h3>
-      <p class="detail">Queue a <code>restore</code> on the agent. Set manifest to a .bsm/.bdm name or path. Use <strong>Use snapshot for restore</strong> above to copy the selected snapshot name.</p>
+      <p class="detail">Queue a <code>restore</code> on the agent. Set manifest to a .bsm/.bdm name or path. From <strong>Browse Files</strong>, use <strong>Use snapshot for restore</strong> to copy the selected snapshot name.</p>
       <div class="form-grid" style="margin-top:.75rem">
         <div class="form-row"><label>Manifest (.bsm / .bdm)</label><input id="restoreManifest" type="text" placeholder="e.g. backup-2024.bsm"></div>
         <div class="form-row"><label>Target path (optional)</label><input id="restoreTo" type="text" placeholder="e.g. C:\\RestoreTarget"></div>
@@ -533,10 +588,13 @@
       </div>
       <div id="verifyMsg" style="margin-top:.4rem"></div>
     </div>
+    </div>
   </div>
 
   <!-- Reports sub-tab -->
   <div class="mtab-panel" id="mtabReports">
+    <h3 class="agent-landing-title">Reports &amp; email</h3>
+    <p class="agent-landing-sub">Choose report events, SMTP notifications, and scheduler catch-up for this machine.</p>
     <div class="panel-card">
       <h3>Report Event Selection</h3>
       <div class="detail">Choose which events trigger email reports for this agent.</div>
@@ -604,6 +662,8 @@
 
   <!-- License sub-tab -->
   <div class="mtab-panel" id="mtabLicense">
+    <h3 class="agent-landing-title">License</h3>
+    <p class="agent-landing-sub">View activation status from the agent and queue license commands remotely.</p>
     <div class="panel-card">
       <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:.75rem">
         <h3 style="margin:0">License Status</h3>
@@ -629,6 +689,8 @@
 
   <!-- Commands sub-tab -->
   <div class="mtab-panel" id="mtabCommands">
+    <h3 class="agent-landing-title">Remote commands</h3>
+    <p class="agent-landing-sub">Queue operations on the agent. Results appear in the command list below.</p>
     <div class="panel-card" id="machCmdSection">
       <h3>Send Remote Command</h3>
       <div class="form-grid">
@@ -650,7 +712,16 @@
     </div>
     <div class="section-header"><h3>Command Queue</h3><button class="btn btn-outline-danger btn-sm" onclick="clearAllCommands()" id="clearCmdsBtn" style="display:none">Clear All</button></div>
     <div id="machCmdTable"></div>
-    <div class="section-header" style="margin-top:1.25rem"><h3>Machine Logs</h3></div>
+  </div>
+
+  <!-- Logs sub-tab (activity, reports, and command outcomes for this machine) -->
+  <div class="mtab-panel" id="mtabLogs">
+    <h3 class="agent-landing-title">Logs</h3>
+    <p class="agent-landing-sub">Timeline of live activity, finished reports, and remote command results for this machine. Use <strong>Refresh</strong> in the top bar to pull the latest from the manager.</p>
+    <div class="section-header" style="margin-bottom:.75rem">
+      <h3 style="margin:0">Event timeline</h3>
+      <button type="button" class="btn btn-ghost btn-sm" onclick="refresh()">Refresh</button>
+    </div>
     <div id="machLogsTable"></div>
   </div>
 

@@ -16,3 +16,10 @@ int backup_one_volume_internal(const Args& args,
                               bool updateLatest,
                               fs::path* outManifest,
                               Engine::Reporter* reporter = nullptr);
+
+// Checks that the repo destination has enough free space for the estimated backup size.
+// Throws std::runtime_error with a descriptive message if space is insufficient.
+// Skips silently (logs a warning) if the free space cannot be queried (e.g. UNC share
+// that does not report quota). estimatedDataBytes is a worst-case upper bound (raw bytes
+// before compression and deduplication); actual usage is typically much lower.
+void CheckRepoFreeSpace(const fs::path& repoRoot, uint64_t estimatedDataBytes, bool telemetryOutput);

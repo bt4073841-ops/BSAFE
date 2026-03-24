@@ -9,9 +9,10 @@ static const std::string kEmbeddedLoginHtml =
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#101224">
+<meta name="color-scheme" content="dark">
 <title>BSAFE - Login</title>
-<link rel="preload" as="image" href="/static/images/hero-bg-tile.jpg" fetchpriority="high">
 <link rel="stylesheet" href="/static/css/manager.css">
 </head>
 <body class="login-page">
@@ -91,9 +92,10 @@ static const std::string kEmbeddedDashboardHtml =
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#101224">
+<meta name="color-scheme" content="dark">
 <title>BSAFE Dashboard</title>
-<link rel="preload" as="image" href="/static/images/hero-bg-tile.jpg" fetchpriority="high">
 <link rel="stylesheet" href="/static/css/manager.css">
 </head>
 <body>
@@ -129,7 +131,7 @@ static const std::string kEmbeddedDashboardHtml =
     <div class="nav-section">Manage</div>
     <a href="#" data-panel="groups" onclick="showTab('groups',this)">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M17 21v-2a4 4 0 00-4-4H5a4 4 0 00-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 00-3-3.87"/><path d="M16 3.13a4 4 0 010 7.75"/></svg>
-      <span>Groups</span>
+      <span>Sites</span>
     </a>
     <a href="#" data-panel="settings" onclick="showTab('settings',this)">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 01-2.83 2.83l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 01-4 0v-.09A1.65 1.65 0 009 19.4a1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 01-2.83-2.83l.06-.06A1.65 1.65 0 004.68 15a1.65 1.65 0 00-1.51-1H3a2 2 0 010-4h.09A1.65 1.65 0 004.6 9a1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 012.83-2.83l.06.06A1.65 1.65 0 009 4.68a1.65 1.65 0 001-1.51V3a2 2 0 014 0v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 012.83 2.83l-.06.06A1.65 1.65 0 0019.4 9a1.65 1.65 0 001.51 1H21a2 2 0 010 4h-.09a1.65 1.65 0 00-1.51 1z"/></svg>
@@ -230,24 +232,27 @@ static const std::string kEmbeddedDashboardHtml =
   <div id="scheduledJobsTable"></div>
 </div>
 
-<!-- Groups Panel -->
+<!-- Sites (stored as groups server-side; agents are unaware) -->
 <div class="panel" id="panelGroups">
-  <div class="section-header"><h2>Machine Groups</h2></div>
+  <div class="section-header"><h2>Sites</h2></div>
+  <p class="detail" style="margin:-.25rem 0 1rem;max-width:48rem">Organize servers into sites for the dashboard only. New agents are placed in the <strong>Default</strong> site until you move them. Use <strong>default</strong> as the site name when moving a server back.</p>
+  <div id="sitesAdminForms">
   <div class="panel-card">
-    <h3>Create / Update Group</h3>
+    <h3>Create / Update Site</h3>
     <div class="inline-form">
-      <div class="form-row"><label>Group name</label><input id="newGroupName" type="text" placeholder="prod"></div>
-      <div class="form-row"><label>Description</label><input id="newGroupDesc" type="text" placeholder="Production servers"></div>
-      <div class="inline-form-actions"><button class="btn btn-primary btn-sm" onclick="addGroup()">Save Group</button></div>
+      <div class="form-row"><label>Site name</label><input id="newGroupName" type="text" placeholder="e.g. Chicago DC"></div>
+      <div class="form-row"><label>Description</label><input id="newGroupDesc" type="text" placeholder="Optional"></div>
+      <div class="inline-form-actions"><button class="btn btn-primary btn-sm" onclick="addGroup()">Save Site</button></div>
     </div>
   </div>
   <div class="panel-card">
-    <h3>Add Machine to Group</h3>
+    <h3>Move Server to Site</h3>
     <div class="inline-form">
-      <div class="form-row"><label>Group</label><input id="newGroupMemberGroup" type="text" placeholder="prod"></div>
-      <div class="form-row"><label>Machine</label><input id="newGroupMemberMachine" type="text" placeholder="MACHINE01"></div>
-      <div class="inline-form-actions"><button class="btn btn-primary btn-sm" onclick="addGroupMember()">Add</button></div>
+      <div class="form-row"><label>Site</label><input id="newGroupMemberGroup" type="text" placeholder="Site name (use default for Default)"></div>
+      <div class="form-row"><label>Machine</label><input id="newGroupMemberMachine" type="text" placeholder="Registered machine name"></div>
+      <div class="inline-form-actions"><button class="btn btn-primary btn-sm" onclick="addGroupMember()">Move</button></div>
     </div>
+  </div>
   </div>
   <div id="groupTableWrap"></div>
 </div>
@@ -282,7 +287,7 @@ static const std::string kEmbeddedDashboardHtml =
           <option value="pt-BR">Portuguese (Brazil)</option>
           <option value="sv-SE">Swedish (Sweden)</option>
           <option value="da-DK">Danish (Denmark)</option>
-          <option value="nb-NO">Norwegian Bokmål (Norway)</option>
+          <option value="nb-NO">Norwegian Bokmal (Norway)</option>
           <option value="fi-FI">Finnish (Finland)</option>
           <option value="ja-JP">Japanese (Japan)</option>
           <option value="ko-KR">Korean (Korea)</option>
@@ -326,12 +331,12 @@ static const std::string kEmbeddedDashboardHtml =
   <div id="userTableWrap"></div>
   <div class="panel-card" style="margin-top:1.25rem">
     <h3>Change My Password</h3>
-    <div class="inline-form">
+)_BE0_") +
+  R"_BE1_(    <div class="inline-form">
       <div class="form-row"><label>Current</label><div class="pw-wrap"><input id="cpCur" type="password"></div></div>
       <div class="form-row"><label>New</label><div class="pw-wrap"><input id="cpNew" type="password"></div></div>
       <div class="form-row"><label>Confirm</label><div class="pw-wrap"><input id="cpConf" type="password"></div></div>
-)_BE0_") +
-  R"_BE1_(      <div class="inline-form-actions"><button class="btn btn-primary btn-sm" onclick="changeMyPw()">Change</button></div>
+      <div class="inline-form-actions"><button class="btn btn-primary btn-sm" onclick="changeMyPw()">Change</button></div>
     </div>
     <div id="cpMsg"></div>
   </div>
@@ -339,10 +344,12 @@ static const std::string kEmbeddedDashboardHtml =
 
 <!-- Machine Detail Panel -->
 <div class="panel" id="panelMachine">
-  <div style="display:flex;align-items:center;gap:1rem;margin-bottom:.75rem">
-    <button onclick="showTab('agents')" class="btn btn-ghost btn-sm">&larr; Back</button>
-    <h2 id="machTitle" style="margin:0;color:var(--text-bright)">Machine</h2>
-    <span id="machStatusBadge"></span>
+  <div class="machine-detail-head">
+    <div class="machine-detail-head-row">
+      <button type="button" onclick="showTab('agents')" class="btn btn-ghost btn-sm">&#8249; Back</button>
+      <h2 id="machTitle" class="machine-detail-title">Machine</h2>
+      <span id="machStatusBadge"></span>
+    </div>
   </div>
   <!-- Sub-tabs -->
   <div class="mtabs">
@@ -352,10 +359,13 @@ static const std::string kEmbeddedDashboardHtml =
     <button class="mtab" data-mtab="reports" onclick="showMachineTab('reports',this)">Reports</button>
     <button class="mtab" data-mtab="license" onclick="showMachineTab('license',this)">License</button>
     <button class="mtab" data-mtab="commands" onclick="showMachineTab('commands',this)">Commands</button>
+    <button class="mtab" data-mtab="logs" onclick="showMachineTab('logs',this)">Logs</button>
   </div>
 
   <!-- Overview sub-tab -->
   <div class="mtab-panel active" id="mtabOverview">
+    <h3 class="agent-landing-title">Overview</h3>
+    <p class="agent-landing-sub">Machine identity, license, repo path, live activity, and recent reports.</p>
     <div class="cards" id="machInfoCards"></div>
     <div id="machLiveActivity" style="margin-bottom:1.25rem"></div>
     <div id="machAgentActions" style="margin-bottom:1.25rem"></div>
@@ -370,24 +380,27 @@ static const std::string kEmbeddedDashboardHtml =
 
   <!-- Backup sub-tab with sub-navigation -->
   <div class="mtab-panel" id="mtabBackup">
-    <div id="bkCrumb" class="crumbs" style="margin-bottom:.75rem">Backup</div>
+    <div class="agent-breadcrumb-bar" aria-label="Backup navigation"><span id="bkCrumb"><span class="bc-current">Action</span></span></div>
 
     <!-- Backup Home (landing) -->
     <div id="bkHome">
-      <h3>Choose Backup Action</h3>
-      <p class="detail">Set up a location, create a plan, or review your existing backup list.</p>
-      <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:1rem;margin-top:1rem">
-        <div class="card" style="cursor:pointer" onclick="bkShowView('dest')">
-          <h3>Locations</h3>
-          <div class="detail">Add or edit a backup location. Configure local or UNC storage.</div>
+      <h3 class="agent-landing-title">Choose Backup Action</h3>
+      <p class="agent-landing-sub">Start by choosing what you want to do. Set up a location, create a plan, or review your existing backup list.</p>
+      <div class="agent-action-card-grid">
+        <div class="agent-action-card" role="button" tabindex="0" onclick="bkShowView('dest')" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();bkShowView('dest');}">
+          <div class="agent-action-card-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M2 12h20M12 2a15 15 0 010 20M12 2a15 15 0 000 20"/></svg></div>
+          <div class="agent-action-card-title">Locations</div>
+          <div class="agent-action-card-desc">Add or edit a backup location. Configure local or UNC storage and test access.</div>
         </div>
-        <div class="card" style="cursor:pointer" onclick="bkNewPlan()">
-          <h3>Create Plan</h3>
-          <div class="detail">Create or edit a backup plan. Choose retention, volumes, encryption, and schedule.</div>
+        <div class="agent-action-card" role="button" tabindex="0" onclick="bkNewPlan()" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();bkNewPlan();}">
+          <div class="agent-action-card-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 20h9M16.5 3.5a2.12 2.12 0 013 3L7 19l-4 1 1-4L16.5 3.5z"/></svg></div>
+          <div class="agent-action-card-title">Plan</div>
+          <div class="agent-action-card-desc">Create or edit a backup plan. Choose retention, volumes, encryption, and schedule.</div>
         </div>
-        <div class="card" style="cursor:pointer" onclick="bkShowView('planList')">
-          <h3>Plan List</h3>
-          <div class="detail">Review saved plans, check recent backup status, and start a backup from the list.</div>
+        <div class="agent-action-card" role="button" tabindex="0" onclick="bkShowView('planList')" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();bkShowView('planList');}">
+          <div class="agent-action-card-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8z"/><path d="M14 2v6h6M16 13H8M16 17H8M10 9H8"/></svg></div>
+          <div class="agent-action-card-title">List</div>
+          <div class="agent-action-card-desc">Review saved plans, check recent backup status, and start a backup from the list.</div>
         </div>
       </div>
       <div class="panel-card" style="margin-top:1.25rem">
@@ -424,14 +437,14 @@ static const std::string kEmbeddedDashboardHtml =
 
     <!-- Locations view -->
     <div id="bkDest" style="display:none">
-      <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:.75rem">
-        <h3 style="margin:0">Manage Locations</h3>
+      <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:.75rem;flex-wrap:wrap;gap:.5rem">
+        <h3 class="agent-landing-title" style="margin:0">Manage Locations</h3>
         <div style="display:flex;gap:.5rem">
           <button class="btn btn-ghost btn-sm" onclick="bkShowView('home')">Back</button>
           <button class="btn btn-ghost btn-sm" onclick="loadRemoteDestinations()">Refresh</button>
         </div>
       </div>
-      <p class="detail">Add or edit local and UNC locations. For UNC paths, store credentials before saving plans.</p>
+      <p class="agent-landing-sub" style="margin-bottom:12px">Add or edit local and UNC locations. For UNC paths, store credentials and test read/write access before saving plans.</p>
       <div id="remoteDestContent" class="detail" style="color:var(--muted);margin-bottom:1rem">Loading...</div>
       <div class="panel-card">
         <h3 id="destFormTitle">Add Location</h3>
@@ -451,8 +464,8 @@ static const std::string kEmbeddedDashboardHtml =
 
     <!-- Plan List view -->
     <div id="bkPlanList" style="display:none">
-      <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:.75rem">
-        <h3 style="margin:0">Backup Plans</h3>
+      <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:.75rem;flex-wrap:wrap;gap:.5rem">
+        <h3 class="agent-landing-title" style="margin:0">Backup Plans</h3>
         <div style="display:flex;gap:.5rem">
           <button class="btn btn-ghost btn-sm" onclick="bkShowView('home')">Back</button>
           <button class="btn btn-ghost btn-sm" onclick="loadRemotePlans()">Refresh</button>
@@ -464,13 +477,13 @@ static const std::string kEmbeddedDashboardHtml =
 
     <!-- Plan Create/Edit form -->
     <div id="bkPlanForm" style="display:none">
-      <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:.75rem">
-        <h3 style="margin:0" id="planFormTitle">Create Plan</h3>
+      <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:.75rem;flex-wrap:wrap;gap:.5rem">
+        <h3 class="agent-landing-title" style="margin:0" id="planFormTitle">Create Plan</h3>
         <div style="display:flex;gap:.5rem">
           <button class="btn btn-ghost btn-sm" onclick="bkShowView('home')">Back</button>
         </div>
       </div>
-      <p class="detail">Choose a location, set retention and schedule, then save or run the plan.</p>
+      <p class="agent-landing-sub" style="margin-bottom:12px">Choose a location, set retention and schedule, then save or run the plan.</p>
       <div class="panel-card">
         <div class="form-grid">
           <div class="form-row"><label>Location</label><select id="planDest"></select></div>
@@ -515,7 +528,8 @@ static const std::string kEmbeddedDashboardHtml =
               <option value="12h">Every 12 hours</option>
               <option value="daily" selected>Daily (once)</option>
             </select></div>
-            <div class="form-row"><label>Start Time</label><input id="schedStart" type="time" value="02:00"></div>
+)_BE1_" +
+  R"_BE2_(            <div class="form-row"><label>Start Time</label><input id="schedStart" type="time" value="02:00"></div>
             <div class="form-row"><label>End Time</label><input id="schedEnd" type="time" value="06:00"></div>
           </div>
         </div>
@@ -528,14 +542,39 @@ static const std::string kEmbeddedDashboardHtml =
     </div>
   </div>
 
-  <!-- Recover sub-tab (Configurator-style snapshot list + repo browser) -->
+  <!-- Recover sub-tab (agent-style wizard: landing + browse / image / bare metal) -->
   <div class="mtab-panel" id="mtabRecover">
-    <div class="recover-configurator-head">
-      <h2 class="recover-title">Recover</h2>
-      <p class="recover-sub detail">Same workflows as the BSAFE Configurator on the agent, for headless or remote servers. All actions run on the connected machine through the Manager.</p>
+    <div class="agent-breadcrumb-bar" aria-label="Recovery navigation"><span id="recoverCrumb"><span class="bc-current">Action</span></span></div>
+    <div id="recoverRepoLine" class="recover-repo-line" style="display:none"></div>
+
+    <div id="rcvHome">
+      <h3 class="agent-landing-title">Choose Recovery Action</h3>
+      <p class="agent-landing-sub">Start by choosing what you want to do. Then select the backup location and snapshot to open or restore. Operations run on the agent through the Manager.</p>
+      <div class="agent-action-card-grid">
+        <div class="agent-action-card" role="button" tabindex="0" onclick="rcvShowView('browse')" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();rcvShowView('browse');}">
+          <div class="agent-action-card-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8z"/><path d="M14 2v6h6M16 13H8M16 17H8M10 9H8"/></svg></div>
+          <div class="agent-action-card-title">Browse Files</div>
+          <div class="agent-action-card-desc">Open a snapshot in the Repo Browser so you can explore folders and extract files.</div>
+        </div>
+        <div class="agent-action-card" role="button" tabindex="0" onclick="rcvShowView('image')" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();rcvShowView('image');}">
+          <div class="agent-action-card-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="2" y="6" width="20" height="12" rx="2"/><path d="M6 10h4M6 14h8"/><path d="M18 6V4a2 2 0 00-2-2h-4"/></svg></div>
+          <div class="agent-action-card-title">Restore to Image</div>
+          <div class="agent-action-card-desc">Recover a snapshot into a virtual disk image such as VHDX, VHD, IMG, or WIM. Queue a restore on the agent with the right target options.</div>
+        </div>
+        <div class="agent-action-card" role="button" tabindex="0" onclick="rcvShowView('baremetal')" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();rcvShowView('baremetal');}">
+          <div class="agent-action-card-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4"/></svg></div>
+          <div class="agent-action-card-title">Bare Metal Recovery</div>
+          <div class="agent-action-card-desc">Restore a snapshot directly to a physical disk. Use a disk snapshot (.bdm) and set the target path on the agent.</div>
+        </div>
+      </div>
     </div>
-    <div class="recover-crumb" id="recoverCrumb">Recover</div>
-    <div id="recoverRepoLine" class="recover-repo-line"></div>
+
+    <div id="rcvBrowse" style="display:none">
+    <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:.5rem;margin-bottom:.75rem">
+      <h3 class="agent-landing-title" style="margin:0">Browse &amp; snapshot</h3>
+      <button type="button" class="btn btn-ghost btn-sm" onclick="rcvShowView('home')">Back</button>
+    </div>
+    <p class="agent-landing-sub" style="margin-bottom:1rem">Pick a location, load snapshots, open the catalog for volume backups, or browse the repository tree.</p>
 
     <div class="panel-card" style="margin-bottom:1rem">
       <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:.5rem">
@@ -547,8 +586,7 @@ static const std::string kEmbeddedDashboardHtml =
         <h4 style="margin:0 0 .5rem;font-size:1rem">New location</h4>
         <p class="detail" style="margin-bottom:.75rem">For UNC shares, enter SMB user and password, then Save.</p>
         <div class="form-grid">
-)_BE1_" +
-  R"_BE2_(          <div class="form-row"><label>Name</label><input id="recoverAddLocName" type="text" placeholder="my-share"></div>
+          <div class="form-row"><label>Name</label><input id="recoverAddLocName" type="text" placeholder="my-share"></div>
           <div class="form-row"><label>Path / UNC</label><input id="recoverAddLocRepo" type="text" placeholder="\\\\server\\share or D:\\Backup"></div>
           <div class="form-row"><label>Username (UNC)</label><input id="recoverAddLocUser" type="text" placeholder="DOMAIN\\user"></div>
           <div class="form-row"><label>Password (UNC)</label><div class="pw-wrap"><input id="recoverAddLocPass" type="password" autocomplete="off"></div></div>
@@ -603,10 +641,28 @@ static const std::string kEmbeddedDashboardHtml =
       </div>
       <div id="repoBrowseContent" class="recover-table-wrap"></div>
     </div>
+    </div>
 
+    <div id="rcvImage" style="display:none">
+      <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:.5rem;margin-bottom:.75rem">
+        <h3 class="agent-landing-title" style="margin:0">Restore to Image</h3>
+        <button type="button" class="btn btn-ghost btn-sm" onclick="rcvShowView('home')">Back</button>
+      </div>
+      <p class="agent-landing-sub" style="margin-bottom:1rem">Queue <code>restore</code> on the agent for VHDX, VHD, IMG, or WIM targets. Set manifest and optional output path. Fine-grained image options are also available in the BSAFE Agent Recover flow on the machine.</p>
+    </div>
+
+    <div id="rcvBareMetal" style="display:none">
+      <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:.5rem;margin-bottom:.75rem">
+        <h3 class="agent-landing-title" style="margin:0">Bare Metal Recovery</h3>
+        <button type="button" class="btn btn-ghost btn-sm" onclick="rcvShowView('home')">Back</button>
+      </div>
+      <p class="agent-landing-sub" style="margin-bottom:1rem">Restore to a physical disk using a disk snapshot (.bdm). Set the manifest and target path for the agent. Use <strong>Browse Files</strong> first if you need to confirm snapshot names.</p>
+    </div>
+
+    <div id="rcvRestoreVerifyWrap" style="display:none">
     <div class="panel-card">
       <h3>Restore</h3>
-      <p class="detail">Queue a <code>restore</code> on the agent. Set manifest to a .bsm/.bdm name or path. Use <strong>Use snapshot for restore</strong> above to copy the selected snapshot name.</p>
+      <p class="detail">Queue a <code>restore</code> on the agent. Set manifest to a .bsm/.bdm name or path. From <strong>Browse Files</strong>, use <strong>Use snapshot for restore</strong> to copy the selected snapshot name.</p>
       <div class="form-grid" style="margin-top:.75rem">
         <div class="form-row"><label>Manifest (.bsm / .bdm)</label><input id="restoreManifest" type="text" placeholder="e.g. backup-2024.bsm"></div>
         <div class="form-row"><label>Target path (optional)</label><input id="restoreTo" type="text" placeholder="e.g. C:\\RestoreTarget"></div>
@@ -624,10 +680,13 @@ static const std::string kEmbeddedDashboardHtml =
       </div>
       <div id="verifyMsg" style="margin-top:.4rem"></div>
     </div>
+    </div>
   </div>
 
   <!-- Reports sub-tab -->
   <div class="mtab-panel" id="mtabReports">
+    <h3 class="agent-landing-title">Reports &amp; email</h3>
+    <p class="agent-landing-sub">Choose report events, SMTP notifications, and scheduler catch-up for this machine.</p>
     <div class="panel-card">
       <h3>Report Event Selection</h3>
       <div class="detail">Choose which events trigger email reports for this agent.</div>
@@ -650,7 +709,8 @@ static const std::string kEmbeddedDashboardHtml =
         <div class="form-row"><label>Email To</label><input id="reportEmailTo" type="text" placeholder="admin@example.com"></div>
         <div class="form-row"><label>From (optional)</label><input id="reportEmailFrom" type="text" placeholder="bsafe@localhost"></div>
         <div class="form-row"><label>SMTP host</label><input id="reportSmtpHost" type="text" placeholder="smtp.office365.com"></div>
-        <div class="form-row"><label>SMTP port</label><input id="reportSmtpPort" type="number" placeholder="587" value="587"></div>
+)_BE2_" +
+  R"_BE3_(        <div class="form-row"><label>SMTP port</label><input id="reportSmtpPort" type="number" placeholder="587" value="587"></div>
         <div class="form-row"><label style="display:flex;align-items:center;gap:.4rem;text-transform:none"><input id="reportSmtpUseTls" type="checkbox" checked> Use TLS</label></div>
         <div class="form-row"><label>Authentication</label>
           <select id="reportSmtpAuth" onchange="toggleOAuthFields()">
@@ -695,6 +755,8 @@ static const std::string kEmbeddedDashboardHtml =
 
   <!-- License sub-tab -->
   <div class="mtab-panel" id="mtabLicense">
+    <h3 class="agent-landing-title">License</h3>
+    <p class="agent-landing-sub">View activation status from the agent and queue license commands remotely.</p>
     <div class="panel-card">
       <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:.75rem">
         <h3 style="margin:0">License Status</h3>
@@ -720,6 +782,8 @@ static const std::string kEmbeddedDashboardHtml =
 
   <!-- Commands sub-tab -->
   <div class="mtab-panel" id="mtabCommands">
+    <h3 class="agent-landing-title">Remote commands</h3>
+    <p class="agent-landing-sub">Queue operations on the agent. Results appear in the command list below.</p>
     <div class="panel-card" id="machCmdSection">
       <h3>Send Remote Command</h3>
       <div class="form-grid">
@@ -734,15 +798,23 @@ static const std::string kEmbeddedDashboardHtml =
           <option value="license-clear-cache">License Clear Cache</option><option value="license-activate">License Activate</option>
         </select></div>
         <div class="form-row"><label>Extra args</label><input id="cmdArgs" type="text" placeholder="e.g. --volume C:"><div id="cmdArgsHint" class="detail" style="margin-top:.25rem"></div></div>
-)_BE2_" +
-  R"_BE3_(        <div class="form-row"><label>Schedule (optional)</label><input id="cmdScheduleLocal" type="datetime-local" step="60"><div class="detail" style="margin-top:.25rem">Leave empty to run now</div></div>
+        <div class="form-row"><label>Schedule (optional)</label><input id="cmdScheduleLocal" type="datetime-local" step="60"><div class="detail" style="margin-top:.25rem">Leave empty to run now</div></div>
       </div>
       <div class="qa-actions" style="margin-top:.75rem"><button class="btn btn-primary btn-sm" onclick="sendCmd()">Send Command</button></div>
       <div id="cmdMsg"></div>
     </div>
     <div class="section-header"><h3>Command Queue</h3><button class="btn btn-outline-danger btn-sm" onclick="clearAllCommands()" id="clearCmdsBtn" style="display:none">Clear All</button></div>
     <div id="machCmdTable"></div>
-    <div class="section-header" style="margin-top:1.25rem"><h3>Machine Logs</h3></div>
+  </div>
+
+  <!-- Logs sub-tab (activity, reports, and command outcomes for this machine) -->
+  <div class="mtab-panel" id="mtabLogs">
+    <h3 class="agent-landing-title">Logs</h3>
+    <p class="agent-landing-sub">Timeline of live activity, finished reports, and remote command results for this machine. Use <strong>Refresh</strong> in the top bar to pull the latest from the manager.</p>
+    <div class="section-header" style="margin-bottom:.75rem">
+      <h3 style="margin:0">Event timeline</h3>
+      <button type="button" class="btn btn-ghost btn-sm" onclick="refresh()">Refresh</button>
+    </div>
     <div id="machLogsTable"></div>
   </div>
 
@@ -771,19 +843,21 @@ static const std::string kEmbeddedDashboardHtml =
 )_BE3_";
 
 static const std::string kEmbeddedManagerCss =
-  std::string(R"_BE0_(/* BSAFE Manager - Design tokens aligned with licensing site (licensing-php/public/css/style.css) */
+  std::string(R"_BE0_(/* BSAFE Manager - Design tokens aligned with bsafe_ui (WPF agent): root #101224, bar #161930, cards #1a1e37 */
 :root {
-  --bg: #0b0f19;
-  --surface: #111827;
-  --surface2: #1f2937;
-  --border: #1f2937;
-  --border-hover: #374151;
-  --text: #e5e7eb;
-  --text-bright: #f9fafb;
-  --muted: #9ca3af;
-  --dim: #6b7280;
+  --bg: #101224;
+  --surface: #161930;
+  --surface2: #121428;
+  --surface-elevated: #1a1e37;
+  --surface-hover: #222846;
+  --border: rgba(70, 82, 150, 0.28);
+  --border-hover: rgba(90, 120, 200, 0.45);
+  --text: #e8edf5;
+  --text-bright: #f0f4f8;
+  --muted: #8b96b8;
+  --dim: #6e7896;
   --accent: #3b82f6;
-  --accent-soft: rgba(59,130,246,.12);
+  --accent-soft: rgba(59,130,246,.14);
   --accent-hover: #2563eb;
   --green: #16a34a;
   --green-soft: rgba(22,163,74,.12);
@@ -799,48 +873,58 @@ static const std::string kEmbeddedManagerCss =
   --header-h: 52px;
 }
 *, *::before, *::after { margin:0; padding:0; box-sizing:border-box; }
-html, body { height:100%; }
+html, body { height:100%; min-height:100vh; min-height:100dvh; }
 body { background:var(--bg); color:var(--text); font-family:var(--font); line-height:1.5; }
 
-/* Same backdrop as licensing-php/public/css/style.css (#bsafe-bg-layer, non-admin) */
+/* Agent GUI: flat deep navy with a very soft blue wash (no circuit tile) */
 #bsafe-bg-layer {
   position:fixed;
   inset:0;
   z-index:-1;
   pointer-events:none;
   background:
-    radial-gradient(1200px 600px at 20% -10%, rgba(37, 99, 235, .16), transparent 60%),
-    radial-gradient(900px 500px at 90% 10%, rgba(22, 163, 74, .10), transparent 60%),
-    linear-gradient(rgba(11, 15, 25, .75), rgba(11, 15, 25, .9)),
-    url('/static/images/hero-bg-tile.jpg');
-  background-size:auto, auto, auto, auto;
-  background-position:center;
-  background-repeat:no-repeat, no-repeat, no-repeat, repeat;
+    radial-gradient(1000px 520px at 18% -8%, rgba(59, 130, 246, .09), transparent 55%),
+    radial-gradient(800px 420px at 92% 12%, rgba(59, 130, 246, .05), transparent 50%),
+    #101224;
 }
 
 /* ---- Layout: sidebar + header + main ---- */
-.layout { display:flex; min-height:100vh; position:relative; z-index:0; }
-.sidebar { width:var(--sidebar-w); background:var(--surface); border-right:1px solid var(--border); display:flex; flex-direction:column; position:fixed; top:0; bottom:0; left:0; z-index:100; overflow-y:auto; }
+.layout { display:flex; min-height:100vh; min-height:100dvh; position:relative; z-index:0; }
+.sidebar {
+  width:var(--sidebar-w); background:var(--surface); border-right:1px solid var(--border);
+  display:flex; flex-direction:column; position:fixed; top:0; bottom:0; left:0; z-index:100; overflow-y:auto;
+  padding-top:env(safe-area-inset-top, 0px);
+  padding-bottom:env(safe-area-inset-bottom, 0px);
+}
 .sidebar-brand { padding:1.25rem 1rem .75rem; display:flex; align-items:center; gap:.5rem; text-decoration:none; }
 .sidebar-brand svg { width:28px; height:28px; flex-shrink:0; }
-.sidebar-brand span { font-size:1.1rem; font-weight:700; color:#60a5fa; }
+.sidebar-brand span { font-size:1.1rem; font-weight:700; color:#7dd3fc; }
 .sidebar-brand .ver { font-size:.7rem; font-weight:400; color:var(--dim); margin-left:auto; }
 .sidebar-nav { flex:1; padding:.5rem 0; }
-.sidebar-nav a { display:flex; align-items:center; gap:.6rem; padding:.55rem 1rem; color:var(--muted); text-decoration:none; font-size:.85rem; border-left:3px solid transparent; transition:all .15s; }
-.sidebar-nav a:hover { color:var(--text); background:var(--surface2); }
-.sidebar-nav a.active { color:var(--text-bright); border-left-color:var(--accent); background:var(--accent-soft); }
+.sidebar-nav a { display:flex; align-items:center; gap:.6rem; padding:.55rem 1rem; color:var(--dim); text-decoration:none; font-size:.85rem; font-weight:400; border-left:3px solid transparent; transition:all .15s; }
+.sidebar-nav a:hover { color:var(--text-bright); background:rgba(255,255,255,.04); }
+.sidebar-nav a.active { color:var(--text-bright); font-weight:600; border-left-color:var(--accent); background:var(--accent-soft); }
 .sidebar-nav a svg { width:18px; height:18px; flex-shrink:0; opacity:.7; }
 .sidebar-nav a.active svg { opacity:1; }
 .sidebar-nav .nav-section { font-size:.68rem; text-transform:uppercase; letter-spacing:.06em; color:var(--dim); padding:.75rem 1rem .25rem; }
 .sidebar-footer { padding:.75rem 1rem; border-top:1px solid var(--border); font-size:.78rem; color:var(--dim); display:flex; align-items:center; gap:.5rem; }
 .sidebar-footer button { background:none; border:1px solid var(--border); color:var(--muted); padding:.2rem .5rem; border-radius:4px; cursor:pointer; font-size:.75rem; }
 .sidebar-footer button:hover { color:var(--text); border-color:var(--border-hover); }
-.main-wrap { flex:1; margin-left:var(--sidebar-w); display:flex; flex-direction:column; min-height:100vh; }
-.topbar { height:var(--header-h); background:var(--surface); border-bottom:1px solid var(--border); display:flex; align-items:center; padding:0 1.5rem; gap:1rem; position:sticky; top:0; z-index:50; }
-.topbar-title { font-size:1rem; font-weight:600; color:var(--text-bright); white-space:nowrap; }
-.topbar-spacer { flex:1; }
+.main-wrap { flex:1; margin-left:var(--sidebar-w); display:flex; flex-direction:column; min-height:100vh; min-height:100dvh; }
+.topbar {
+  min-height:var(--header-h);
+  background:var(--surface); border-bottom:1px solid var(--border);
+  display:flex; align-items:center; padding:0 1.5rem; gap:.65rem;
+  padding-top:max(0px, env(safe-area-inset-top, 0px));
+  position:sticky; top:0; z-index:50;
+}
+.topbar-title {
+  font-size:1rem; font-weight:600; color:var(--text-bright);
+  flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;
+}
+.topbar-spacer { display:none; }
 .topbar-info { font-size:.78rem; color:var(--dim); white-space:nowrap; }
-.topbar-search { padding:.4rem .65rem; background:var(--surface2); border:1px solid var(--border); border-radius:6px; color:var(--text); font-size:.82rem; outline:none; width:260px; transition:border-color .15s; }
+.topbar-search { padding:.4rem .65rem; background:var(--surface2); border:1px solid rgba(70, 82, 150, 0.35); border-radius:6px; color:var(--text-bright); font-size:.82rem; outline:none; width:260px; transition:border-color .15s; }
 .topbar-search:focus { border-color:var(--accent); }
 .topbar-search::placeholder { color:var(--dim); }
 .content { padding:1.5rem; max-width:1440px; flex:1; }
@@ -851,8 +935,8 @@ body { background:var(--bg); color:var(--text); font-family:var(--font); line-he
 
 /* ---- Cards ---- */
 .cards { display:grid; grid-template-columns:repeat(auto-fill, minmax(190px, 1fr)); gap:.75rem; margin-bottom:1.25rem; }
-.card { background:var(--surface); border:1px solid var(--border); border-radius:.75rem; padding:1.1rem 1.2rem; transition:border-color .2s; }
-.card:hover { border-color:var(--border-hover); }
+.card { background:var(--surface-elevated); border:1px solid var(--border); border-radius:.75rem; padding:1.1rem 1.2rem; transition:border-color .2s, background .15s; }
+.card:hover { border-color:var(--border-hover); background:var(--surface-hover); }
 .card h3 { font-size:.7rem; color:var(--dim); text-transform:uppercase; letter-spacing:.06em; margin-bottom:.4rem; }
 .card .value { font-size:1.6rem; font-weight:700; }
 .card .sub { font-size:.75rem; color:var(--muted); margin-top:.15rem; }
@@ -864,8 +948,8 @@ body { background:var(--bg); color:var(--text); font-family:var(--font); line-he
 
 /* ---- Agent / machine grid ---- */
 .grid { display:grid; grid-template-columns:repeat(auto-fill, minmax(310px, 1fr)); gap:.75rem; }
-.agent-card { background:var(--surface); border:1px solid var(--border); border-radius:.75rem; padding:1rem 1.1rem; display:flex; gap:.75rem; align-items:flex-start; cursor:pointer; transition:border-color .2s, box-shadow .2s; }
-.agent-card:hover { box-shadow:0 0 0 1px var(--accent); border-color:var(--accent); }
+.agent-card { background:var(--surface-elevated); border:1px solid var(--border); border-radius:.75rem; padding:1rem 1.1rem; display:flex; gap:.75rem; align-items:flex-start; cursor:pointer; transition:border-color .2s, box-shadow .2s, background .15s; }
+.agent-card:hover { background:var(--surface-hover); box-shadow:0 0 0 1px var(--accent); border-color:var(--accent); }
 .agent-card.mc-running { border-color:var(--green); box-shadow:0 0 10px rgba(22,163,74,.1); }
 .agent-card.mc-failure { border-color:var(--red); box-shadow:0 0 10px rgba(220,38,38,.1); }
 .agent-card.mc-cancelled { border-color:var(--yellow); }
@@ -890,8 +974,8 @@ body { background:var(--bg); color:var(--text); font-family:var(--font); line-he
 .badge-neutral { background:var(--surface2); color:var(--muted); }
 
 /* ---- Tables ---- */
-table { width:100%; border-collapse:collapse; background:var(--surface); border:1px solid var(--border); border-radius:.75rem; overflow:hidden; font-size:.82rem; }
-thead th { background:var(--surface2); text-align:left; padding:.6rem .85rem; font-size:.7rem; color:var(--dim); text-transform:uppercase; letter-spacing:.04em; font-weight:600; }
+table { width:100%; border-collapse:collapse; background:var(--surface-elevated); border:1px solid var(--border); border-radius:.75rem; overflow:hidden; font-size:.82rem; }
+thead th { background:rgba(18, 20, 40, 0.9); text-align:left; padding:.6rem .85rem; font-size:.7rem; color:var(--dim); text-transform:uppercase; letter-spacing:.04em; font-weight:600; }
 tbody td { padding:.55rem .85rem; border-top:1px solid var(--border); }
 tbody tr:hover td { background:var(--accent-soft); }
 
@@ -902,8 +986,8 @@ tbody tr:hover td { background:var(--accent-soft); }
 .btn-primary:hover { background:var(--accent-hover); }
 .btn-danger { background:var(--red-soft); color:var(--red-text); border:1px solid rgba(220,38,38,.2); }
 .btn-danger:hover { background:rgba(220,38,38,.2); }
-.btn-ghost { background:var(--surface2); color:var(--text); border:1px solid var(--border); }
-.btn-ghost:hover { border-color:var(--accent); color:var(--text-bright); }
+.btn-ghost { background:rgba(30, 34, 60, 0.95); color:rgba(195, 205, 225, 0.92); border:1px solid rgba(75, 88, 155, 0.35); }
+.btn-ghost:hover { border-color:rgba(90, 120, 200, 0.5); color:var(--text-bright); background:rgba(34, 40, 70, 0.95); }
 .btn-outline-danger { background:transparent; color:var(--red-text); border:1px solid rgba(220,38,38,.4); }
 .btn-outline-danger:hover { background:var(--red-soft); }
 .btn-sm { padding:.25rem .55rem; font-size:.72rem; }
@@ -912,8 +996,8 @@ tbody tr:hover td { background:var(--accent-soft); }
 label { display:block; font-size:.78rem; color:var(--muted); margin-bottom:.2rem; }
 input[type="text"], input[type="password"], input[type="number"], input[type="email"],
 input[type="datetime-local"], select, textarea {
-  display:block; width:100%; padding:.5rem .7rem; background:var(--surface2); border:1px solid var(--border);
-  border-radius:6px; color:var(--text); font-size:.82rem; outline:none; transition:border-color .15s;
+  display:block; width:100%; padding:.5rem .7rem; background:var(--surface2); border:1px solid rgba(70, 82, 150, 0.35);
+  border-radius:6px; color:var(--text-bright); font-size:.82rem; outline:none; transition:border-color .15s;
 }
 input:focus, select:focus, textarea:focus { border-color:var(--accent); }
 input::placeholder, textarea::placeholder { color:var(--dim); opacity:.8; }
@@ -931,7 +1015,7 @@ input[type="checkbox"] { display:inline-block; width:auto; margin-right:.35rem; 
 .pw-wrap.pw-visible .pw-toggle-btn .pw-icon-off { display:block; }
 
 /* ---- Panel cards (sections within a panel) ---- */
-.panel-card { background:var(--surface); border:1px solid var(--border); border-radius:.75rem; padding:1.25rem; margin-bottom:1.25rem; }
+.panel-card { background:rgba(18, 20, 40, 0.42); border:1px solid rgba(70, 82, 150, 0.2); border-radius:10px; padding:1.25rem; margin-bottom:1.25rem; }
 .panel-card h3 { font-size:1rem; font-weight:600; color:var(--text-bright); margin:0 0 .75rem; }
 .panel-card .detail { font-size:.82rem; color:var(--muted); line-height:1.5; margin-bottom:.5rem; }
 
@@ -940,7 +1024,19 @@ input[type="checkbox"] { display:inline-block; width:auto; margin-right:.35rem; 
 .section-header h2, .section-header h3 { font-size:1rem; color:var(--text-bright); margin:0; }
 
 /* ---- Toast notifications ---- */
-.toast-container { position:fixed; top:1rem; left:50%; transform:translateX(-50%); z-index:10002; max-width:min(90vw,28rem); pointer-events:none; display:flex; flex-direction:column; gap:.5rem; }
+.toast-container {
+  position:fixed;
+  top:max(1rem, env(safe-area-inset-top, 0px));
+  left:50%;
+  transform:translateX(-50%);
+  z-index:10002;
+  max-width:min(calc(100vw - 1.5rem - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px)), 28rem);
+  padding:0 env(safe-area-inset-right, 0px) 0 env(safe-area-inset-left, 0px);
+  pointer-events:none;
+  display:flex;
+  flex-direction:column;
+  gap:.5rem;
+}
 .toast { pointer-events:auto; padding:.65rem 1.1rem; border-radius:.5rem; font-size:.88rem; font-weight:500; box-shadow:0 4px 20px rgba(0,0,0,.4); cursor:pointer; animation:toast-in .25s ease; }
 .toast-out { animation:toast-out .3s ease forwards; }
 .toast-success { background:#052e16; border:1px solid var(--green); color:var(--green-text); }
@@ -959,8 +1055,8 @@ input[type="checkbox"] { display:inline-block; width:auto; margin-right:.35rem; 
 .progress-fill { height:100%; background:var(--accent); border-radius:3px; transition:width .3s ease; }
 
 /* ---- Activity cards ---- */
-.activity-card { background:var(--surface); border:1px solid var(--border); border-radius:.75rem; padding:.85rem 1rem; display:flex; gap:.75rem; align-items:flex-start; cursor:pointer; transition:border-color .15s; }
-.activity-card:hover { border-color:var(--accent); }
+.activity-card { background:var(--surface-elevated); border:1px solid var(--border); border-radius:.75rem; padding:.85rem 1rem; display:flex; gap:.75rem; align-items:flex-start; cursor:pointer; transition:border-color .15s, background .15s; }
+.activity-card:hover { border-color:var(--accent); background:var(--surface-hover); }
 .activity-card .info { flex:1; min-width:0; }
 .activity-card .name { font-weight:600; font-size:.92rem; color:var(--text-bright); }
 .op-badge { display:inline-block; padding:.1rem .4rem; border-radius:4px; font-size:.66rem; font-weight:600; text-transform:uppercase; margin-left:.4rem; }
@@ -973,9 +1069,10 @@ input[type="checkbox"] { display:inline-block; width:auto; margin-right:.35rem; 
 .empty { text-align:center; color:var(--muted); padding:2rem; }
 
 /* ---- Setup box ---- */
-.setup-box { background:var(--surface); border:1px solid var(--border); border-radius:.75rem; padding:1.15rem; margin-bottom:1.25rem; }
+.setup-box { background:var(--surface-elevated); border:1px solid var(--border); border-radius:.75rem; padding:1.15rem; margin-bottom:1.25rem; }
 .setup-box h3 { font-size:1rem; margin-bottom:.5rem; color:var(--text-bright); }
-.setup-row { display:flex; gap:.5rem; align-items:center; flex-wrap:wrap; margin:.3rem 0; }
+)_BE0_") +
+  R"_BE1_(.setup-row { display:flex; gap:.5rem; align-items:center; flex-wrap:wrap; margin:.3rem 0; }
 .setup-row-key { align-items:center; }
 .setup-copy-btn { flex-shrink:0; white-space:nowrap; }
 .setup-row .input-api-key {
@@ -990,8 +1087,7 @@ input[type="checkbox"] { display:inline-block; width:auto; margin-right:.35rem; 
 .setup-row .input-api-key:-webkit-autofill:focus {
   -webkit-text-fill-color:var(--text-bright);
   box-shadow:0 0 0 30px var(--bg) inset;
-)_BE0_") +
-  R"_BE1_(  transition:background-color 5000s ease-in-out 0s;
+  transition:background-color 5000s ease-in-out 0s;
 }
 .setup-row label { min-width:80px; color:var(--muted); font-size:.8rem; flex-shrink:0; }
 
@@ -999,38 +1095,162 @@ input[type="checkbox"] { display:inline-block; width:auto; margin-right:.35rem; 
 .actions-row { display:flex; flex-wrap:wrap; align-items:center; gap:.65rem; margin-top:.75rem; }
 
 /* ---- Modal ---- */
-.modal-overlay { position:fixed; inset:0; background:rgba(11,15,25,.8); display:none; align-items:center; justify-content:center; z-index:200; }
+.modal-overlay { position:fixed; inset:0; background:rgba(16,18,36,.88); display:none; align-items:center; justify-content:center; z-index:200; }
 .modal-overlay.show { display:flex; }
-.modal-card { width:min(520px,94vw); background:var(--surface); border:1px solid var(--border); border-radius:.75rem; padding:1.25rem; }
+.modal-card { width:min(520px,94vw); background:var(--surface-elevated); border:1px solid var(--border); border-radius:.75rem; padding:1.25rem; }
 .modal-title { font-size:1rem; font-weight:600; margin-bottom:.65rem; color:var(--text-bright); }
 .modal-actions { display:flex; gap:.5rem; justify-content:flex-end; margin-top:.75rem; }
 
 /* ---- Bulk select ---- */
-.bulk-bar { background:var(--surface); border:1px solid var(--accent); border-radius:.75rem; padding:.65rem 1rem; margin-bottom:1rem; display:flex; align-items:center; gap:.75rem; flex-wrap:wrap; }
+.bulk-bar { background:rgba(18, 20, 40, 0.55); border:1px solid rgba(59, 130, 246, 0.45); border-radius:.75rem; padding:.65rem 1rem; margin-bottom:1rem; display:flex; align-items:center; gap:.75rem; flex-wrap:wrap; }
 .bulk-bar .count { font-weight:600; color:var(--accent); }
 .agent-card input[type="checkbox"] { position:absolute; top:.65rem; right:.65rem; }
 .agent-card { position:relative; }
 
 /* ---- Login ---- */
-.login-page { min-height:100vh; display:flex; align-items:center; justify-content:center; background:transparent; position:relative; z-index:0; }
-.login-box { background:var(--surface); border:1px solid var(--border); border-radius:12px; padding:2.5rem; width:100%; max-width:380px; }
+.login-page {
+  min-height:100vh;
+  min-height:100dvh;
+  display:flex;
+  align-items:center;
+  justify-content:center;
+  background:transparent;
+  position:relative;
+  z-index:0;
+  padding:max(1rem, env(safe-area-inset-top, 0px)) max(1rem, env(safe-area-inset-right, 0px))
+          max(1rem, env(safe-area-inset-bottom, 0px)) max(1rem, env(safe-area-inset-left, 0px));
+}
+.login-box {
+  background:var(--surface-elevated); border:1px solid rgba(70, 82, 150, 0.28); border-radius:12px;
+  padding:clamp(1.25rem, 5vw, 2.5rem); width:100%;
+  max-width:min(380px, calc(100vw - 2rem - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px)));
+  box-shadow:0 12px 40px rgba(0,0,0,.35);
+}
 .login-box h1 { font-size:1.5rem; margin-bottom:.25rem; color:var(--text-bright); }
 .login-box .sub { color:var(--muted); font-size:.85rem; margin-bottom:1.5rem; }
 .login-box .error { color:var(--red-text); font-size:.82rem; margin-bottom:.75rem; display:none; }
 .login-box label { text-transform:uppercase; letter-spacing:.04em; font-size:.75rem; margin-bottom:.3rem; }
 .login-box input { margin-bottom:.85rem; }
-.login-box .btn { width:100%; padding:.6rem; background:#223e78; border:1px solid rgba(59,130,246,.28); }
+.login-box .btn { width:100%; min-height:44px; padding:.6rem; background:#223e78; border:1px solid rgba(59,130,246,.28); }
 .login-box .btn:hover { background:var(--accent-hover); }
 .login-box .btn-secondary { margin-top:.5rem; background:var(--surface2); color:var(--text); border:1px solid var(--border); }
 .change-pw { display:none; }
 
-/* ---- Machine detail sub-tabs ---- */
-.mtabs { display:flex; gap:0; border-bottom:1px solid var(--border); margin-bottom:1.25rem; }
-.mtab { background:none; border:none; border-bottom:2px solid transparent; padding:.55rem 1rem; font-size:.82rem; font-weight:600; color:var(--muted); cursor:pointer; transition:all .15s; }
-.mtab:hover { color:var(--text); background:var(--surface2); }
-.mtab.active { color:var(--accent); border-bottom-color:var(--accent); }
+/* ---- Machine detail sub-tabs (agent NavBtn: dim text, active white + blue bar) ---- */
+.mtabs { display:flex; gap:0; border-bottom:1px solid rgba(70, 82, 150, 0.22); margin-bottom:1.25rem; }
+.mtab { background:none; border:none; border-bottom:2px solid transparent; padding:.5rem .85rem .55rem; margin-right:2px; font-size:.8125rem; font-weight:400; color:var(--dim); cursor:pointer; transition:color .15s, background .15s, border-color .15s; border-radius:0; }
+.mtab:hover { color:var(--text-bright); background:rgba(255,255,255,.04); }
+.mtab.active { color:var(--text-bright); font-weight:600; border-bottom-color:var(--accent); }
 .mtab-panel { display:none; }
 .mtab-panel.active { display:block; }
+
+/* Agent-style breadcrumb (backup section, matches WPF backup bar) */
+.agent-breadcrumb-bar {
+  padding:10px 12px;
+  margin-bottom:12px;
+  background:var(--surface);
+  border:1px solid rgba(70, 82, 150, 0.2);
+  border-radius:8px;
+  font-size:13px;
+  line-height:1.4;
+  overflow-wrap:anywhere;
+  word-break:break-word;
+}
+.agent-breadcrumb-bar .bc-current { color:var(--accent); font-weight:600; }
+.agent-breadcrumb-bar .bc-link {
+  color:var(--text-bright);
+  cursor:pointer;
+  text-decoration:none;
+  font-weight:400;
+}
+.agent-breadcrumb-bar .bc-link:hover { color:#93c5fd; }
+.agent-breadcrumb-bar .bc-sep { color:rgba(130, 140, 170, 0.45); margin:0 .35rem; }
+
+/* Agent backup landing action cards (CreateRecoverActionCard) */
+.agent-action-card-grid {
+  display:flex;
+  flex-wrap:wrap;
+  gap:0;
+  margin:0 0 1rem 0;
+}
+.agent-action-card {
+  width:220px;
+  flex:0 0 auto;
+  box-sizing:border-box;
+  padding:18px;
+  margin:0 12px 12px 0;
+  border-radius:12px;
+  background:#1a1e37;
+  border:1px solid rgba(70, 82, 150, 0.2);
+  cursor:pointer;
+  transition:background .15s, border-color .15s;
+}
+.agent-action-card:hover {
+  background:#222846;
+  border-color:rgba(90, 120, 200, 0.35);
+}
+.agent-action-card-icon {
+  margin-bottom:10px;
+  line-height:0;
+  color:var(--accent);
+}
+.agent-action-card-icon svg {
+  width:28px;
+  height:28px;
+  display:block;
+  stroke:var(--accent);
+  fill:none;
+  stroke-width:1.6;
+  stroke-linecap:round;
+  stroke-linejoin:round;
+}
+.agent-action-card-title {
+  font-size:14px;
+  font-weight:600;
+  color:var(--text-bright);
+  margin-bottom:6px;
+}
+.agent-action-card-desc {
+  font-size:12px;
+  line-height:1.45;
+  color:rgba(140, 150, 180, 0.88);
+}
+
+.agent-landing-title {
+  font-size:16px;
+  font-weight:600;
+  color:var(--text-bright);
+  margin:0 0 4px 2px;
+}
+.agent-landing-sub {
+  font-size:12px;
+  color:rgba(140, 150, 180, 0.88);
+  margin:0 0 16px 2px;
+  line-height:1.45;
+  max-width:52rem;
+}
+
+.machine-detail-head { margin-bottom:1rem; }
+.machine-detail-head-row {
+  display:flex;
+  align-items:flex-start;
+  gap:.75rem 1rem;
+  flex-wrap:wrap;
+}
+.machine-detail-head-row .btn { flex-shrink:0; margin-top:2px; }
+.machine-detail-head-row #machStatusBadge { flex-shrink:0; align-self:center; }
+.machine-detail-title {
+  margin:0;
+  font-size:1.25rem;
+  font-weight:600;
+  color:var(--text-bright);
+  word-break:break-word;
+  overflow-wrap:anywhere;
+  line-height:1.25;
+  flex:1;
+  min-width:0;
+}
+
 .ipc-kv { display:grid; grid-template-columns:auto 1fr; gap:.25rem .75rem; font-size:.82rem; margin:.5rem 0; }
 .ipc-kv dt { color:var(--muted); font-weight:600; text-align:right; }
 .ipc-kv dd { color:var(--text); word-break:break-all; }
@@ -1042,6 +1262,11 @@ input[type="checkbox"] { display:inline-block; width:auto; margin-right:.35rem; 
 
 /* ---- Plan volume items ---- */
 .plan-vol-item.selected { background:var(--accent-soft); border-color:var(--accent); color:var(--text-bright); }
+
+@media (max-width:780px) {
+  .agent-action-card-grid { gap:.75rem 0; }
+  .agent-action-card { width:100%; max-width:100%; margin-right:0; }
+}
 
 /* ---- Quick Actions (backup home) ---- */
 .qa-fields {
@@ -1057,9 +1282,6 @@ input[type="checkbox"] { display:inline-block; width:auto; margin-right:.35rem; 
 @media (max-width:600px) {
   .qa-fields { grid-template-columns:1fr; }
 }
-
-/* ---- Card landing grid (backup home) ---- */
-.card[style*="cursor:pointer"]:hover { border-color:var(--accent); background:var(--accent-soft); }
 
 /* ---- Form improvements ---- */
 input[type="time"] {
@@ -1112,6 +1334,7 @@ tbody tr[onclick], tbody td[style*="cursor:pointer"] { cursor:pointer; }
   .grid { grid-template-columns:1fr; }
   .topbar-search { width:160px; }
   .filter-input { width:200px; }
+  .topbar-info { max-width:min(140px, 32vw); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 }
 @media (max-width:600px) {
   /* Off-canvas sidebar */
@@ -1126,9 +1349,19 @@ tbody tr[onclick], tbody td[style*="cursor:pointer"] { cursor:pointer; }
   .sidebar-footer span { display:initial; }
   .sidebar-nav a { justify-content:flex-start; padding:.55rem 1rem; }
   .main-wrap { margin-left:0; }
-  .hamburger { display:flex; }
+  .hamburger {
+    display:flex;
+    align-items:center;
+    justify-content:center;
+    min-width:44px;
+    min-height:44px;
+    margin-left:-.25rem;
+  }
 
-  .topbar { padding:0 .75rem; gap:.5rem; }
+  .topbar {
+    padding:max(0px, env(safe-area-inset-top, 0px)) .75rem 0;
+    gap:.5rem;
+  }
   .topbar-search { display:none; }
   .content { padding:.75rem; }
   .cards { grid-template-columns:1fr; }
@@ -1160,56 +1393,84 @@ tbody tr[onclick], tbody td[style*="cursor:pointer"] { cursor:pointer; }
   #remoteDestContent, #remotePlansContent { overflow-x:auto; -webkit-overflow-scrolling:touch; }
 
   /* Recover browser tables already have scroll wrappers */
+
+  .agent-card .detail { white-space:normal; word-break:break-word; }
+  .agent-card .name { line-height:1.3; }
+  .machine-detail-title { font-size:1.05rem; }
+  .mtab {
+    min-height:44px;
+    padding:.65rem .9rem .7rem;
+    display:inline-flex;
+    align-items:center;
+  }
+  .ipc-kv { grid-template-columns:1fr; gap:.15rem .5rem; }
+  .ipc-kv dt { text-align:left; font-size:.72rem; margin-top:.35rem; }
+  .ipc-kv dt:first-child { margin-top:0; }
+  .qa-actions .btn { min-height:44px; padding:.55rem 1rem; }
+  .agent-action-card {
+    min-height:44px;
+    -webkit-tap-highlight-color:rgba(59, 130, 246, 0.15);
+  }
+  .content {
+    padding-bottom:calc(.75rem + env(safe-area-inset-bottom, 0px));
+  }
+  .recover-table-wrap { max-height:min(50dvh, 380px); }
+
+  #manifestBrowseContent, #repoBrowseContent { overflow-x:auto; -webkit-overflow-scrolling:touch; }
 }
 
-/* ---- Recover tab: Configurator / repo browser parity (# SnapshotBrowserWindow palette) ---- */
-.recover-configurator-head { margin-bottom:1rem; }
-.recover-title { margin:0 0 .25rem 0; font-size:1.25rem; color:var(--text-bright); font-weight:600; }
-.recover-sub { max-width:52rem; line-height:1.45; }
-.recover-crumb {
-  font-size:.85rem; color:#8b949e; margin-bottom:.5rem;
-  padding:.5rem .75rem; background:#161b22; border:1px solid #30363d; border-radius:8px;
+/* ---- Recover tab: aligned with bsafe_ui agent (navy surfaces, blue accents) ---- */
+#mtabRecover .agent-landing-title:first-of-type { margin-top:0; }
+.recover-repo-line { margin-bottom:1rem; font-size:.88rem; line-height:1.45; }
+.recover-repo-label { color:var(--dim); margin-right:.35rem; }
+.recover-repo-path {
+  font-family:ui-monospace,Consolas,monospace; font-size:.82rem; color:var(--text-bright);
+  background:var(--surface2); padding:.15rem .45rem; border-radius:4px;
+  border:1px solid rgba(70, 82, 150, 0.35);
 }
-.recover-repo-line { margin-bottom:1rem; font-size:.88rem; }
-.recover-repo-label { color:#8b949e; margin-right:.35rem; }
-.recover-repo-path { font-family:ui-monospace,Consolas,monospace; font-size:.82rem; color:#c9d1d9; background:#161b22; padding:.15rem .4rem; border-radius:4px; border:1px solid #30363d; }
 .recover-repo-missing { color:var(--yellow-text); font-size:.85rem; }
 .recover-browser-card {
-  background:linear-gradient(180deg, rgba(22,27,34,.95) 0%, var(--surface) 100%);
-  border-color:#30363d;
+  background:rgba(18, 20, 40, 0.42);
+  border:1px solid rgba(70, 82, 150, 0.22);
 }
-.recover-browser-card h3 { color:#c9d1d9; }
+.recover-browser-card h3 { color:var(--text-bright); font-size:1rem; font-weight:600; }
 .recover-toolbar { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:.5rem; margin-bottom:.5rem; }
 .recover-browser-toolbar {
   display:flex; flex-wrap:wrap; align-items:center; gap:.5rem; margin-top:.5rem;
-  padding:.6rem .75rem; background:#161b22; border:1px solid #30363d; border-radius:8px;
+  padding:.6rem .75rem; background:var(--surface2); border:1px solid rgba(70, 82, 150, 0.28); border-radius:8px;
 }
 .recover-path-input {
   flex:1; min-width:180px; padding:.5rem .65rem; font-size:.82rem; font-family:ui-monospace,Consolas,monospace;
-  background:#0d1117; color:#c9d1d9; border:1px solid #30363d; border-radius:6px;
+)_BE1_" +
+  R"_BE2_(  background:var(--surface2); color:var(--text-bright); border:1px solid rgba(70, 82, 150, 0.35); border-radius:6px;
 }
 .recover-filter-input {
   min-width:140px; flex:0 1 200px; padding:.5rem .65rem; font-size:.82rem;
-  background:#0d1117; color:#c9d1d9; border:1px solid #30363d; border-radius:6px;
+  background:var(--surface2); color:var(--text-bright); border:1px solid rgba(70, 82, 150, 0.35); border-radius:6px;
 }
 .recover-browser-actions { display:flex; gap:.5rem; flex-wrap:wrap; margin-top:.75rem; }
-.recover-table-wrap { margin-top:.5rem; overflow:auto; max-height:min(420px,55vh); border:1px solid #30363d; border-radius:8px; background:#0d1117; }
-.recover-hint { padding:.75rem 1rem; color:#8b949e; font-size:.85rem; line-height:1.45; }
+.recover-table-wrap {
+  margin-top:.5rem; overflow:auto; max-height:min(420px,55vh);
+  border:1px solid rgba(70, 82, 150, 0.28); border-radius:8px; background:var(--surface2);
+}
+.recover-hint { padding:.75rem 1rem; color:var(--muted); font-size:.85rem; line-height:1.45; }
 .recover-snapshot-table, .recover-file-table { width:100%; border-collapse:collapse; font-size:.82rem; }
 .recover-snapshot-table th, .recover-file-table th {
-  text-align:left; padding:.5rem .65rem; background:#161b22; color:#8b949e; font-weight:600; border-bottom:1px solid #30363d; position:sticky; top:0; z-index:1;
+  text-align:left; padding:.5rem .65rem; background:rgba(18, 20, 40, 0.95); color:var(--dim);
+  font-weight:600; border-bottom:1px solid rgba(70, 82, 150, 0.25); position:sticky; top:0; z-index:1;
 }
 .recover-snapshot-table td, .recover-file-table td {
-  padding:.45rem .65rem; border-bottom:1px solid #21262d; color:#c9d1d9; vertical-align:middle;
+  padding:.45rem .65rem; border-bottom:1px solid rgba(70, 82, 150, 0.15);
+  color:var(--text); vertical-align:middle;
 }
 .recover-snap-row { cursor:pointer; transition:background .12s; }
-.recover-snap-row:hover { background:rgba(56,139,253,.08); }
+.recover-snap-row:hover { background:var(--accent-soft); }
 .recover-manifest-row { cursor:default; }
-.recover-manifest-row:hover { background:rgba(56,139,253,.06); }
-.recover-row-selected { background:rgba(56,139,253,.18) !important; outline:1px solid rgba(56,139,253,.35); }
-.recover-cd { color:#58a6ff; font-weight:500; }
+.recover-manifest-row:hover { background:rgba(59, 130, 246, 0.06); }
+.recover-row-selected { background:rgba(59, 130, 246, 0.16) !important; outline:1px solid rgba(59, 130, 246, 0.35); }
+.recover-cd { color:var(--accent); font-weight:500; }
 .recover-cd:hover { text-decoration:underline; }
-)_BE1_";
+)_BE2_";
 
 static const std::string kEmbeddedManagerJs =
   std::string(R"_BE0_(/* BSAFE Manager Dashboard - main application logic */
@@ -1329,6 +1590,44 @@ var recoverManifestBrowsePath = '\\';
 var recoverManifestLastItems = [];
 var recoverBrowseSelected = null; // { path, type, name }
 var recoverManifestBrowseDelegated = false;
+/** Recover sub-tab layout: home | browse | image | baremetal (matches agent wizard steps). */
+var recoverUiView = 'home';
+
+function updateRecoverCrumbHtml() {
+  var el = document.getElementById('recoverCrumb');
+  if (!el) return;
+  var v = recoverUiView;
+  if (v === 'home') {
+    el.innerHTML = '<span class="bc-current">Action</span>';
+  } else if (v === 'browse') {
+    el.innerHTML = '<a href="#" class="bc-link" onclick="rcvShowView(\'home\');return false">Action</a><span class="bc-sep">&#8250;</span><span class="bc-current">Open backup</span><span class="bc-sep">&#8250;</span><span class="bc-current">Snapshot</span>';
+  } else if (v === 'image') {
+    el.innerHTML = '<a href="#" class="bc-link" onclick="rcvShowView(\'home\');return false">Action</a><span class="bc-sep">&#8250;</span><span class="bc-current">Restore to Image</span>';
+  } else if (v === 'baremetal') {
+    el.innerHTML = '<a href="#" class="bc-link" onclick="rcvShowView(\'home\');return false">Action</a><span class="bc-sep">&#8250;</span><span class="bc-current">Bare Metal Recovery</span>';
+  }
+}
+
+function rcvShowView(v) {
+  recoverUiView = v;
+  var home = document.getElementById('rcvHome');
+  var browse = document.getElementById('rcvBrowse');
+  var img = document.getElementById('rcvImage');
+  var bm = document.getElementById('rcvBareMetal');
+  var rv = document.getElementById('rcvRestoreVerifyWrap');
+  var repoLine = document.getElementById('recoverRepoLine');
+  function vis(el, on) { if (el) el.style.display = on ? '' : 'none'; }
+  vis(home, v === 'home');
+  vis(browse, v === 'browse');
+  vis(img, v === 'image');
+  vis(bm, v === 'baremetal');
+  vis(rv, v === 'image' || v === 'baremetal');
+  if (repoLine) {
+    repoLine.style.display = v === 'home' ? 'none' : '';
+    if (v !== 'home') updateRecoverRepoLine();
+  }
+  updateRecoverCrumbHtml();
+}
 
 // ---------------------------------------------------------------------------
 // Dashboard WebSocket connection
@@ -1406,7 +1705,7 @@ function upsertReportLocal(rep) {
 
 function touchLiveIndicator() {
   var info = document.getElementById('refreshInfo');
-  if (info && dashWsReady) info.textContent = 'Live · last event ' + fmtNowTime();
+  if (info && dashWsReady) info.textContent = 'Live - last event ' + fmtNowTime();
 }
 
 function dashWsDispatch(msg) {
@@ -1522,6 +1821,7 @@ function mkReqId() {
   return 'req-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 10);
 }
 function canManageUsers() { return currentRole === 'admin' || currentRole === 'superadmin'; }
+function canManageSites() { return currentRole === 'admin' || currentRole === 'superadmin'; }
 function canOperateAgents() { return currentRole === 'admin' || currentRole === 'superadmin' || currentRole === 'operator'; }
 
 // ---------------------------------------------------------------------------
@@ -1568,7 +1868,8 @@ function fmtTs(s) {
     timePart = new Intl.DateTimeFormat(loc, { timeStyle: 'medium' }).format(d);
   } catch (_) {
     try {
-      timePart = new Intl.DateTimeFormat(undefined, { timeStyle: 'medium' }).format(d);
+)_BE0_") +
+  R"_BE1_(      timePart = new Intl.DateTimeFormat(undefined, { timeStyle: 'medium' }).format(d);
     } catch (__) {
       timePart = loc ? d.toLocaleTimeString(loc) : d.toLocaleTimeString();
     }
@@ -1628,12 +1929,20 @@ function fmtDur(s) {
 
 // ---------------------------------------------------------------------------
 // Helpers - encoding / DOM
-)_BE0_") +
-  R"_BE1_(// ---------------------------------------------------------------------------
+// ---------------------------------------------------------------------------
 function escHtml(s) {
   return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
     return ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c];
   });
+}
+/** Clamp to 0..100 integer for use in style="width:%" only (avoids CSS injection). */
+function safeProgressWidthPct(n) {
+  var x = typeof n === 'number' ? n : parseFloat(n);
+  if (!isFinite(x)) return 0;
+  x = Math.round(x);
+  if (x < 0) return 0;
+  if (x > 100) return 100;
+  return x;
 }
 function jsAttrString(s) {
   return String(s == null ? '' : s)
@@ -1674,11 +1983,22 @@ function deliveryCell(c) {
 // Helpers - badges, dots, status
 // ---------------------------------------------------------------------------
 function badge(r) {
-  var c = r === 'success' ? 'success' : r === 'warning' ? 'warning' : (r === 'cancelled' || r === 'expired') ? 'cancelled' : r === 'idle' || r === 'unknown' ? 'neutral' : 'failure';
-  return '<span class="badge badge-' + c + '">' + r + '</span>';
+  var t = String(r == null ? '' : r);
+  var c = t === 'success' ? 'success' : t === 'warning' ? 'warning' : (t === 'cancelled' || t === 'expired') ? 'cancelled' : t === 'idle' || t === 'unknown' ? 'neutral' : 'failure';
+  return '<span class="badge badge-' + c + '">' + escHtml(t) + '</span>';
 }
 function dot(r) {
   return r === 'success' ? 'dot-green' : r === 'warning' ? 'dot-yellow' : r === 'failure' ? 'dot-red' : r === 'cancelled' ? 'dot-yellow' : 'dot-gray';
+}
+
+/** Whitelist for CSS class suffix (never concatenate raw API status into HTML class names). */
+function opBadgeClass(status) {
+  var s = String(status || '').toLowerCase();
+  if (s === 'running') return 'op-running';
+  if (s === 'success') return 'op-success';
+  if (s === 'failure' || s === 'failed') return 'op-failure';
+  if (s === 'cancelled' || s === 'expired') return 'op-cancelled';
+  return 'op-running';
 }
 
 function actForM(m, p) {
@@ -1707,18 +2027,22 @@ function statusLine(m, p) {
   p = p || '';
   var run = runForM(m, p);
   if (run) {
-    var t = '<div class="status-line" style="color:var(--green)">' + run.operation.toUpperCase() + ' running';
-    if (run.phase) t += ' (' + run.phase + ')';
+    var opUp = escHtml(String(run.operation || '').toUpperCase());
+    var t = '<div class="status-line" style="color:var(--green)">' + opUp + ' running';
+    if (run.phase) t += ' (' + escHtml(run.phase) + ')';
     if (run.bytes_processed) t += ' - ' + fmtSize(run.bytes_processed);
     t += '</div>';
-    if (run.progress_pct >= 0) t += '<div class="progress-bar" style="margin-top:4px"><div class="progress-fill" style="width:' + run.progress_pct + '%"></div></div>';
+    if (run.progress_pct >= 0) {
+      var pw = safeProgressWidthPct(run.progress_pct);
+      t += '<div class="progress-bar" style="margin-top:4px"><div class="progress-fill" style="width:' + pw + '%"></div></div>';
+    }
     return t;
   }
   var acts = actForM(m, p).filter(function (x) { return x.status !== 'running'; });
   if (acts.length) {
     var a = acts[0];
     var col = a.status === 'success' ? 'var(--green)' : a.status === 'failure' ? 'var(--red)' : 'var(--muted)';
-    return '<div class="status-line" style="color:' + col + '">' + a.operation + ' ' + a.status + ' - ' + fmtTs(a.timestamp) + '</div>';
+    return '<div class="status-line" style="color:' + col + '">' + escHtml(a.operation) + ' ' + escHtml(a.status) + ' - ' + fmtTs(a.timestamp) + '</div>';
   }
   return '<div class="status-line" style="color:var(--muted)">Idle</div>';
 }
@@ -1821,7 +2145,7 @@ function renderAgents() {
     var planSafe = jsAttrString(plan);
     var dc = run ? 'dot-pulse' : hb === 'online' ? 'dot-green' : hb === 'stale' ? 'dot-yellow' : lr ? dot(lr.result) : 'dot-gray';
     var bc = run ? 'mc-running' : on && !lr ? 'mc-idle' : cardBorder(a.machine, plan);
-    var lo = lr ? ('Last: ' + lr.operation + ' ' + lr.result + ' - ' + fmtTs(lr.finished)) : 'No reports yet';
+    var lo = lr ? ('Last: ' + escHtml(lr.operation) + ' ' + escHtml(lr.result) + ' - ' + fmtTs(lr.finished)) : 'No reports yet';
     var agKey = a.machine + '||' + plan;
     var chk = '';
     if (showCheck) {
@@ -1834,8 +2158,9 @@ function renderAgents() {
       + '<div class="name">' + escHtml(a.machine) + ' <span class="badge badge-neutral" style="font-size:.7rem">' + escHtml(plan) + '</span> ' + agentOnlineBadge(a) + ' ' + agentLicenseBadge(a) + '</div>'
       + '<div class="detail">' + (a.repo ? ('Repo: ' + escHtml(a.repo)) : '') + '</div>'
       + '<div class="detail">' + escHtml(licenseDetailText) + '</div>'
-      + '<div class="detail">' + (a.plan_type || 'incremental') + ' ' + (a.os || '') + ' ' + (a.version ? 'v' + a.version : '') + '</div>'
-      + '<div class="detail">Registered: ' + fmtTs(a.registered) + '</div>'
+      + '<div class="detail">' + escHtml(a.plan_type || 'incremental') + ' ' + escHtml(a.os || '') + ' ' + (a.version ? ('v' + escHtml(a.version)) : '') + '</div>'
+)_BE1_" +
+  R"_BE2_(      + '<div class="detail">Registered: ' + fmtTs(a.registered) + '</div>'
       + '<div class="detail" style="margin-top:2px">' + lo + '</div>'
       + statusLine(a.machine, plan) + '</div></div>';
   }).join('');
@@ -1886,8 +2211,7 @@ function renderTable() {
   var h = '<table><thead><tr><th>Time</th><th>Op</th><th>Result</th><th>Machine</th><th>Vol</th><th>Duration</th><th>Bytes</th><th>Manifest</th></tr></thead><tbody>';
   for (var i = 0; i < Math.min(reports.length, 100); i++) {
     var r = reports[i];
-)_BE1_" +
-  R"_BE2_(    h += '<tr><td>' + fmtTs(r.finished) + '</td><td>' + escHtml(r.operation) + '</td><td>' + badge(r.result) + '</td><td>' + escHtml(r.machine) + '</td><td>' + escHtml(r.volume || '') + '</td><td>' + fmtDur(r.duration_seconds) + '</td><td>' + fmtSize(r.bytes_processed) + '</td><td style="font-size:.75rem;color:var(--muted)">' + escHtml(r.manifest || '') + '</td></tr>';
+    h += '<tr><td>' + fmtTs(r.finished) + '</td><td>' + escHtml(r.operation) + '</td><td>' + badge(r.result) + '</td><td>' + escHtml(r.machine) + '</td><td>' + escHtml(r.volume || '') + '</td><td>' + fmtDur(r.duration_seconds) + '</td><td>' + fmtSize(r.bytes_processed) + '</td><td style="font-size:.75rem;color:var(--muted)">' + escHtml(r.manifest || '') + '</td></tr>';
     if (r.error) h += '<tr><td colspan="8" style="color:var(--red);font-size:.8rem;padding-left:2rem">ERROR: ' + escHtml(r.error) + '</td></tr>';
   }
   h += '</tbody></table>';
@@ -1906,9 +2230,9 @@ function renderActivity() {
   el.innerHTML = activities.map(function (a) {
     var isR = a.status === 'running';
     var dc = isR ? 'dot-pulse' : a.status === 'success' ? 'dot-green' : a.status === 'failure' ? 'dot-red' : 'dot-gray';
-    var oc = 'op-' + a.status;
+    var oc = opBadgeClass(a.status);
     var prog = '';
-    if (isR && a.progress_pct >= 0) prog = '<div class="progress-bar"><div class="progress-fill" style="width:' + a.progress_pct + '%"></div></div>';
+    if (isR && a.progress_pct >= 0) prog = '<div class="progress-bar"><div class="progress-fill" style="width:' + safeProgressWidthPct(a.progress_pct) + '%"></div></div>';
     var err = a.error ? '<div class="detail" style="color:var(--red)">' + escHtml(a.error) + '</div>' : '';
     var machineSafe = jsAttrString(a.machine);
     var planSafe = jsAttrString(a.plan_name || 'default');
@@ -1922,6 +2246,59 @@ function renderActivity() {
 }
 
 // ---------------------------------------------------------------------------
+// ---------------------------------------------------------------------------
+// Human-readable log translation helpers
+// ---------------------------------------------------------------------------
+function translateLogError(err) {
+  if (!err) return null;
+  var t = err.toLowerCase();
+  if (t.indexOf('insufficient free space') >= 0 || t.indexOf('disk full') >= 0 || t.indexOf('not enough space') >= 0)
+    return 'Destination is out of space. Free up space or choose a different destination.';
+  if (t.indexOf('cannot access') >= 0 || t.indexOf('cannot reach') >= 0 || t.indexOf('network share') >= 0)
+    return 'Network share unavailable. Check credentials and connectivity.';
+  if (t.indexOf('vss') >= 0 || t.indexOf('shadow copy') >= 0 || t.indexOf('snapshot') >= 0)
+    return 'VSS snapshot failed. Check the Windows Volume Shadow Copy service.';
+  if (t.indexOf('licence') >= 0 || t.indexOf('license') >= 0 || t.indexOf('not allowed') >= 0)
+    return 'License issue. Check the license in Manager settings.';
+  if (t.indexOf('access denied') >= 0 || t.indexOf('permission denied') >= 0)
+    return 'Permission denied. Check destination share write permissions.';
+  if (t.indexOf('timeout') >= 0 || t.indexOf('timed out') >= 0)
+    return 'Operation timed out. System or network may be under load.';
+  if (t.indexOf('encryption') >= 0 || t.indexOf('password') >= 0)
+    return 'Encryption key issue. Check the plan password settings.';
+  if (t.indexOf('cancelled') >= 0) return null;
+  return null;
+}
+
+function summarizeLogItem(item) {
+  var op = item._op || '', status = item._status || '', err = item._error || '';
+  var opLabel = op === 'backup' ? 'Backup'
+              : op === 'restore' ? 'Restore'
+              : op === 'gc' ? 'Cleanup'
+              : op ? escHtml(op.charAt(0).toUpperCase() + op.slice(1)) : 'Operation';
+  var hint = translateLogError(err);
+  var summary = '';
+  if (item.source === 'activity') {
+    if (status === 'success')           summary = opLabel + ' completed.';
+    else if (status === 'cancelled')    summary = opLabel + ' was cancelled.';
+    else if (status === 'failure' || status === 'failed') summary = opLabel + ' failed.';
+    else if (status === 'running')      summary = opLabel + ' in progress.';
+    else                                summary = opLabel + ' ' + escHtml(status) + '.';
+  } else if (item.source === 'report') {
+    if (status === 'success')           summary = opLabel + ' completed successfully.';
+    else if (status === 'failure' || status === 'failed') summary = opLabel + ' failed.';
+    else                                summary = opLabel + ' ' + escHtml(status) + '.';
+  } else if (item.source === 'command') {
+    if (status === 'success' || status === 'completed') summary = 'Command completed.';
+    else if (status === 'failed' || status === 'failure') summary = 'Command failed.';
+    else summary = 'Command ' + escHtml(status) + '.';
+  } else {
+    summary = escHtml(item.msg || '');
+  }
+  if (hint) summary += '<br><span style="color:var(--accent-blue);font-style:italic;font-size:.75rem">-&gt; ' + escHtml(hint) + '</span>';
+  return summary;
+}
+
 // Render: machine logs (merged timeline)
 // ---------------------------------------------------------------------------
 function buildMachineLogItems() {
@@ -1935,7 +2312,8 @@ function buildMachineLogItems() {
     if (a.phase) msg += ' phase=' + a.phase;
     if (a.error) msg += ' error=' + a.error;
     if (a.bytes_processed) msg += ' processed=' + fmtSize(a.bytes_processed);
-    items.push({ ts: a.timestamp || '', source: 'activity', level: (a.status || 'info'), msg: msg });
+    items.push({ ts: a.timestamp || '', source: 'activity', level: (a.status || 'info'), msg: msg,
+                 _op: a.operation || '', _status: a.status || '', _error: a.error || '' });
   }
   for (var i = 0; i < reports.length; i++) {
     var r = reports[i];
@@ -1945,14 +2323,16 @@ function buildMachineLogItems() {
     if (r.volume) msg += ' volume=' + r.volume;
     if (r.error) msg += ' error=' + r.error;
     if (r.manifest) msg += ' manifest=' + r.manifest;
-    items.push({ ts: r.finished || r.started || '', source: 'report', level: (r.result || 'info'), msg: msg });
+    items.push({ ts: r.finished || r.started || '', source: 'report', level: (r.result || 'info'), msg: msg,
+                 _op: r.operation || '', _status: r.result || '', _error: r.error || '' });
   }
   for (var i = 0; i < machineCommands.length; i++) {
     var c = machineCommands[i];
     var msg = (c.command || 'command') + ' ' + (c.status || '');
     if (c.args) msg += ' args=' + c.args;
     if (c.result) msg += ' result=' + c.result;
-    items.push({ ts: c.finished || c.created || '', source: 'command', level: (c.status || 'info'), msg: msg });
+    items.push({ ts: c.finished || c.created || '', source: 'command', level: (c.status || 'info'), msg: msg,
+                 _op: c.command || '', _status: c.status || '', _error: '' });
   }
   items.sort(function (a, b) { return String(b.ts || '').localeCompare(String(a.ts || '')); });
   return items;
@@ -1963,10 +2343,12 @@ function renderMachineLogs() {
   if (!el) return;
   var logs = buildMachineLogItems();
   if (!logs.length) { el.innerHTML = '<div class="empty">No machine log events yet.</div>'; return; }
-  var h = '<table><thead><tr><th>Time</th><th>Source</th><th>Level</th><th>Message</th></tr></thead><tbody>';
+  var h = '<table><thead><tr><th>Time</th><th>Source</th><th>Level</th><th>What happened</th><th style="font-size:.75rem;color:#7a8ab0">Detail</th></tr></thead><tbody>';
   for (var i = 0; i < Math.min(logs.length, 150); i++) {
     var x = logs[i];
-    h += '<tr><td>' + escHtml(fmtTs(x.ts)) + '</td><td>' + escHtml(x.source) + '</td><td>' + badge(x.level) + '</td><td style="font-size:.8rem">' + escHtml(x.msg) + '</td></tr>';
+    h += '<tr><td>' + escHtml(fmtTs(x.ts)) + '</td><td>' + escHtml(x.source) + '</td><td>' + badge(x.level) + '</td>'
+      + '<td>' + summarizeLogItem(x) + '</td>'
+      + '<td style="font-size:.75rem;color:#6a7a90;max-width:300px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="' + escHtml(x.msg) + '">' + escHtml(x.msg) + '</td></tr>';
   }
   h += '</tbody></table>';
   el.innerHTML = h;
@@ -2039,7 +2421,8 @@ function showMachineTab(name, btn) {
     loadQuickBackupVolumes(false);
   }
   if (name === 'recover') {
-    updateRecoverRepoLine();
+)_BE2_" +
+  R"_BE3_(    rcvShowView('home');
     ensureManifestBrowseDelegate();
     var rp = document.getElementById('recoverAddLocPanel');
     var tb = document.getElementById('recoverAddLocToggleBtn');
@@ -2048,6 +2431,9 @@ function showMachineTab(name, btn) {
     recoverClearAddLocationForm();
     loadRemoteDestinations().then(function () { recoverPopulateDestDropdown(); });
     loadRemoteSnapshots();
+  }
+  if (name === 'logs') {
+    renderMachineLogs();
   }
 }
 
@@ -2146,18 +2532,18 @@ function bkShowView(view) {
   var crumb = document.getElementById('bkCrumb');
   if (view === 'home') {
     document.getElementById('bkHome').style.display = '';
-    if (crumb) crumb.textContent = 'Backup';
+    if (crumb) crumb.innerHTML = '<span class="bc-current">Action</span>';
   } else if (view === 'dest') {
     document.getElementById('bkDest').style.display = '';
-    if (crumb) crumb.innerHTML = '<a href="#" onclick="bkShowView(\'home\');return false">Backup</a> / Locations';
+    if (crumb) crumb.innerHTML = '<a href="#" class="bc-link" onclick="bkShowView(\'home\');return false">Action</a><span class="bc-sep">&#8250;</span><span class="bc-current">Locations</span>';
     loadRemoteDestinations();
   } else if (view === 'planList') {
     document.getElementById('bkPlanList').style.display = '';
-    if (crumb) crumb.innerHTML = '<a href="#" onclick="bkShowView(\'home\');return false">Backup</a> / Plan List';
+    if (crumb) crumb.innerHTML = '<a href="#" class="bc-link" onclick="bkShowView(\'home\');return false">Action</a><span class="bc-sep">&#8250;</span><span class="bc-current">List</span>';
     loadRemotePlans();
   } else if (view === 'planForm') {
     document.getElementById('bkPlanForm').style.display = '';
-    if (crumb) crumb.innerHTML = '<a href="#" onclick="bkShowView(\'home\');return false">Backup</a> / ' + (editingPlanName ? 'Edit Plan' : 'Create Plan');
+    if (crumb) crumb.innerHTML = '<a href="#" class="bc-link" onclick="bkShowView(\'home\');return false">Action</a><span class="bc-sep">&#8250;</span><span class="bc-current">Plan</span>';
     var titleEl = document.getElementById('planFormTitle');
     if (titleEl) titleEl.textContent = editingPlanName ? 'Edit Plan: ' + editingPlanName : 'Create Plan';
     populatePlanDestDropdown().then(function () { loadDiskVolumes(); });
@@ -2190,8 +2576,7 @@ async function loadRemoteDestinations() {
   cachedDestinations = parsed;
   recoverPopulateDestDropdown();
   if (!parsed.length) {
-)_BE2_" +
-  R"_BE3_(    el.innerHTML = '<span class="detail" style="color:var(--muted)">No locations configured.</span>';
+    el.innerHTML = '<span class="detail" style="color:var(--muted)">No locations configured.</span>';
     return;
   }
   var h = '<table><thead><tr><th>Name</th><th>Path</th><th>Actions</th></tr></thead><tbody>';
@@ -2223,7 +2608,7 @@ function recoverPopulateDestDropdown() {
     var opt = document.createElement('option');
     opt.value = n;
     var rp = d.repo || d.Repo || d.path || d.Path || '';
-    opt.textContent = rp ? (n + ' — ' + rp) : n;
+    opt.textContent = rp ? (n + ' - ' + rp) : n;
     sel.appendChild(opt);
   }
   if (prev) {
@@ -2349,7 +2734,8 @@ async function loadRemotePlans() {
   var data = r.data;
   var output = r.output || '';
   // Try to parse structured data
-  var plans = null;
+)_BE3_" +
+  R"_BE4_(  var plans = null;
   if (data) {
     try { plans = typeof data === 'string' ? JSON.parse(data) : data; } catch (_) {}
   }
@@ -2425,7 +2811,7 @@ async function populatePlanDestDropdown() {
   }
 }
 
-// Volume management for plan form and Quick Actions (agent: list_disk_volumes → JSON drives + physical disks)
+// Volume management for plan form and Quick Actions (agent: list_disk_volumes -> JSON drives + physical disks)
 async function populateVolumeSelectFromAgent(target, options) {
   options = options || {};
   var sel = typeof target === 'string' ? document.getElementById(target) : target;
@@ -2513,8 +2899,7 @@ function planRemoveVolume() {
 }
 
 function renderPlanVolumes() {
-)_BE3_" +
-  R"_BE4_(  var el = document.getElementById('planVolumeList');
+  var el = document.getElementById('planVolumeList');
   if (!el) return;
   if (!planVolumes.length) { el.innerHTML = '<span class="detail" style="color:var(--muted)">No volumes selected</span>'; return; }
   el.innerHTML = planVolumes.map(function (v) {
@@ -2662,7 +3047,8 @@ function syncManifestPathUi() {
   var disp = document.getElementById('manifestPathDisplay');
   var up = document.getElementById('manifestUpBtn');
   var p = recoverManifestBrowsePath || '\\';
-  if (disp) disp.value = (recoverSelectedManifest && recoverSelectedSnapshotKind === 'volume') ? p : '';
+)_BE4_" +
+  R"_BE5_(  if (disp) disp.value = (recoverSelectedManifest && recoverSelectedSnapshotKind === 'volume') ? p : '';
   if (up) {
     up.disabled = !recoverSelectedManifest || recoverSelectedSnapshotKind !== 'volume' || p === '\\';
   }
@@ -2805,8 +3191,7 @@ function fillRestoreFromBrowser() {
 }
 
 async function extractSelectedOnAgent() {
-)_BE4_" +
-  R"_BE5_(  var msgEl = document.getElementById('manifestBrowseMsg');
+  var msgEl = document.getElementById('manifestBrowseMsg');
   if (!recoverBrowseSelected || recoverBrowseSelected.type !== 'file') {
     if (msgEl) msgEl.innerHTML = '<div class="msg-err">Select a file in the browser (single click), then extract. Folders open on double-click.</div>';
     return;
@@ -2957,7 +3342,8 @@ async function loadRemoteEmailConfig() {
   var msgEl = document.getElementById('reportEmailMsg');
   if (msgEl) msgEl.innerHTML = '<span style="color:var(--muted)">Loading email config...</span>';
   var r = await agentIpc('report_email_get');
-  if (!r.ok) { if (msgEl) msgEl.innerHTML = '<div class="msg-err">' + escHtml(r.error || 'Failed') + '</div>'; return; }
+)_BE5_" +
+  R"_BE6_(  if (!r.ok) { if (msgEl) msgEl.innerHTML = '<div class="msg-err">' + escHtml(r.error || 'Failed') + '</div>'; return; }
   var f = r.fields || {};
   var setVal = function (id, val) { var el = document.getElementById(id); if (el) el.value = val || ''; };
   setVal('reportEmailTo', f.to);
@@ -3039,7 +3425,7 @@ async function loadRemoteCatchup() {
   var f = r.fields || {};
   var el = document.getElementById('catchupMinutes');
   if (el) el.value = f.minutes || '';
-  if (msgEl) msgEl.innerHTML = '<div class="msg-ok">Loaded. Range: ' + (f.min || '?') + ' - ' + (f.max || '?') + ' min (default: ' + (f.default || '?') + ')</div>';
+  if (msgEl) msgEl.innerHTML = '<div class="msg-ok">Loaded. Range: ' + escHtml(String(f.min != null ? f.min : '?')) + ' - ' + escHtml(String(f.max != null ? f.max : '?')) + ' min (default: ' + escHtml(String(f.default != null ? f.default : '?')) + ')</div>';
 }
 
 async function saveRemoteCatchup() {
@@ -3069,8 +3455,7 @@ async function loadRemoteLicenseStatus() {
 
 // ---------------------------------------------------------------------------
 // Render: machine detail panel
-)_BE5_" +
-  R"_BE6_(// ---------------------------------------------------------------------------
+// ---------------------------------------------------------------------------
 function renderMachinePanel() {
   var m = selMachine;
   if (!m) return;
@@ -3082,7 +3467,7 @@ function renderMachinePanel() {
   var ag = agents.find(function (a) { return a.machine === m && (!pRaw || normalizePlanName(a.plan_name) === p); });
 
   document.getElementById('machStatusBadge').innerHTML = run
-    ? '<span class="badge badge-warning" style="font-size:.85rem">RUNNING: ' + run.operation + '</span>'
+    ? '<span class="badge badge-warning" style="font-size:.85rem">RUNNING: ' + escHtml(run.operation) + '</span>'
     : (actForM(m, pRaw).length ? badge(actForM(m, pRaw)[0].status) : '<span class="badge badge-neutral">Idle</span>');
 
   var info = '';
@@ -3091,11 +3476,11 @@ function renderMachinePanel() {
     var machineLicenseLabel = machineLicenseState === 'active'
       ? ('ACTIVE' + (ag.license_plan_id ? (' (' + ag.license_plan_id + ')') : ''))
       : machineLicenseState.toUpperCase();
-    info += '<div class="card"><h3>OS</h3><div class="value" style="font-size:1rem">' + (ag.os || '-') + '</div></div>'
-      + '<div class="card"><h3>Plan</h3><div class="value" style="font-size:1rem">' + normalizePlanName(ag.plan_name) + ' (' + (ag.plan_type || 'incremental') + ')</div></div>'
-      + '<div class="card"><h3>License</h3><div class="value" style="font-size:1rem">' + machineLicenseLabel + '</div></div>'
-      + '<div class="card"><h3>BSAFE Version</h3><div class="value" style="font-size:1rem">' + (ag.version || '-') + '</div></div>'
-      + '<div class="card"><h3>Repo</h3><div class="value" style="font-size:1rem;word-break:break-all">' + (ag.repo || '-') + '</div></div>'
+    info += '<div class="card"><h3>OS</h3><div class="value" style="font-size:1rem">' + escHtml(ag.os || '-') + '</div></div>'
+      + '<div class="card"><h3>Plan</h3><div class="value" style="font-size:1rem">' + escHtml(normalizePlanName(ag.plan_name)) + ' (' + escHtml(ag.plan_type || 'incremental') + ')</div></div>'
+      + '<div class="card"><h3>License</h3><div class="value" style="font-size:1rem">' + escHtml(machineLicenseLabel) + '</div></div>'
+      + '<div class="card"><h3>BSAFE Version</h3><div class="value" style="font-size:1rem">' + escHtml(ag.version || '-') + '</div></div>'
+      + '<div class="card"><h3>Repo</h3><div class="value" style="font-size:1rem;word-break:break-all">' + escHtml(ag.repo || '-') + '</div></div>'
       + '<div class="card"><h3>Registered</h3><div class="value" style="font-size:1rem">' + fmtTs(ag.registered) + '</div></div>'
       + '<div class="card"><h3>Last Heartbeat</h3><div class="value" style="font-size:1rem">' + (ag.last_seen ? fmtTs(ag.last_seen) : 'never') + '</div></div>';
   }
@@ -3108,18 +3493,19 @@ function renderMachinePanel() {
   var acts = actForM(m, pRaw).slice().sort(function (a, b) { return new Date(b.timestamp || 0) - new Date(a.timestamp || 0); });
   if (run) {
     live = '<div style="padding:12px;background:rgba(34,197,94,.06);border:1px solid var(--green);border-radius:8px">'
-      + '<div style="font-weight:600;color:var(--green);font-size:.9rem">' + run.operation.toUpperCase() + ' in progress</div>'
-      + (run.volume ? '<div class="detail">Volume: ' + run.volume + '</div>' : '')
-      + (run.phase ? '<div class="detail">Phase: ' + run.phase + '</div>' : '')
+      + '<div style="font-weight:600;color:var(--green);font-size:.9rem">' + escHtml(String(run.operation || '').toUpperCase()) + ' in progress</div>'
+      + (run.volume ? '<div class="detail">Volume: ' + escHtml(run.volume) + '</div>' : '')
+      + (run.phase ? '<div class="detail">Phase: ' + escHtml(run.phase) + '</div>' : '')
       + (run.bytes_processed ? '<div class="detail">Processed: ' + fmtSize(run.bytes_processed) + '</div>' : '')
       + (run.avg_bps ? '<div class="detail">Avg speed: ' + fmtSize(run.avg_bps) + '/s</div>' : '')
       + (run.win_bps ? '<div class="detail">Current speed: ' + fmtSize(run.win_bps) + '/s</div>' : '')
-      + (run.eta_sec ? '<div class="detail">ETA: ' + run.eta_sec + 's</div>' : '')
-      + (run.elapsed_sec ? '<div class="detail">Elapsed: ' + run.elapsed_sec + 's</div>' : '')
+      + (run.eta_sec ? '<div class="detail">ETA: ' + escHtml(String(run.eta_sec)) + 's</div>' : '')
+      + (run.elapsed_sec ? '<div class="detail">Elapsed: ' + escHtml(String(run.elapsed_sec)) + 's</div>' : '')
       + '<div class="detail">Started: ' + fmtTs(run.timestamp) + '</div>';
     if (run.progress_pct >= 0) {
-      live += '<div class="progress-bar" style="margin-top:6px"><div class="progress-fill" style="width:' + run.progress_pct + '%;background:var(--green)"></div></div>'
-        + '<div class="detail" style="margin-top:2px">' + run.progress_pct + '%</div>';
+      var rp = safeProgressWidthPct(run.progress_pct);
+      live += '<div class="progress-bar" style="margin-top:6px"><div class="progress-fill" style="width:' + rp + '%;background:var(--green)"></div></div>'
+        + '<div class="detail" style="margin-top:2px">' + rp + '%</div>';
     }
     live += '</div>';
   }
@@ -3129,11 +3515,12 @@ function renderMachinePanel() {
     for (var i = 0; i < Math.min(acts.length, 8); i++) {
       var a = acts[i];
       var col = a.status === 'running' ? 'var(--green)' : a.status === 'success' ? 'var(--green)' : a.status === 'failure' ? 'var(--red)' : 'var(--muted)';
-      var phase = a.phase ? (' - ' + a.phase) : '';
-      var vol = a.volume ? (' [' + a.volume + ']') : '';
       var stats = ((a.win_bps || 0) > 0 || (a.avg_bps || 0) > 0) ? (' speed ' + fmtSize(a.win_bps || a.avg_bps) + '/s') : '';
       var eta = (a.eta_sec || 0) > 0 ? (' eta ' + a.eta_sec + 's') : '';
-      live += '<div class="detail" style="margin:.2rem 0"><span style="color:' + col + ';font-weight:600">' + (a.operation || 'op') + ' ' + (a.status || '') + '</span>' + phase + vol + stats + eta + ' <span style="color:var(--muted)">(' + fmtTs(a.timestamp) + ')</span></div>';
+      live += '<div class="detail" style="margin:.2rem 0"><span style="color:' + col + ';font-weight:600">' + escHtml(a.operation || 'op') + ' ' + escHtml(a.status || '') + '</span>'
+        + (a.phase ? (' - ' + escHtml(a.phase)) : '')
+        + (a.volume ? (' [' + escHtml(a.volume) + ']') : '')
+        + escHtml(stats) + escHtml(eta) + ' <span style="color:var(--muted)">(' + fmtTs(a.timestamp) + ')</span></div>';
     }
     live += '</div>';
   } else if (!run) {
@@ -3180,7 +3567,8 @@ function renderMachinePanel() {
     rh = '<table><thead><tr><th>Time</th><th>Op</th><th>Result</th><th>Volume</th><th>Duration</th><th>Bytes</th></tr></thead><tbody>';
     for (var i = 0; i < Math.min(mr.length, 30); i++) {
       var r = mr[i];
-      rh += '<tr><td>' + fmtTs(r.finished) + '</td><td>' + escHtml(r.operation) + '</td><td>' + badge(r.result) + '</td><td>' + escHtml(r.volume || '') + '</td><td>' + fmtDur(r.duration_seconds) + '</td><td>' + fmtSize(r.bytes_processed) + '</td></tr>';
+)_BE6_" +
+  R"_BE7_(      rh += '<tr><td>' + fmtTs(r.finished) + '</td><td>' + escHtml(r.operation) + '</td><td>' + badge(r.result) + '</td><td>' + escHtml(r.volume || '') + '</td><td>' + fmtDur(r.duration_seconds) + '</td><td>' + fmtSize(r.bytes_processed) + '</td></tr>';
       if (r.error) rh += '<tr><td colspan="6" style="color:var(--red);font-size:.8rem;padding-left:2rem">' + escHtml(r.error) + '</td></tr>';
     }
     rh += '</tbody></table>';
@@ -3255,7 +3643,7 @@ async function loadMachineCommands() {
         + '<td style="font-size:.78rem;max-width:320px">' + detailCell(domSafeId(c.id) + '-result', c.result || '-') + '</td>'
         + '<td>';
       if (c.status === 'pending' || c.status === 'completed' || c.status === 'failed' || c.status === 'expired') {
-        h += '<button class="btn btn-danger btn-sm" onclick="delCmd(\'' + c.id + '\')">Del</button>';
+        h += '<button class="btn btn-danger btn-sm" onclick="delCmd(\'' + jsAttrString(String(c.id || '')) + '\')">Del</button>';
       }
       h += '</td></tr>';
     }
@@ -3288,14 +3676,18 @@ function showTab(name, navEl) {
 
   var titleMap = {
     dashboard: 'Dashboard', agents: 'Agents', reports: 'Reports', commands: 'Commands',
-    groups: 'Groups', settings: 'Settings', audit: 'Audit Log', users: 'Users', machine: 'Machine Detail'
+    groups: 'Sites', settings: 'Settings', audit: 'Audit Log', users: 'Users', machine: 'Machine Detail'
   };
   var titleEl = document.getElementById('topbarTitle');
   if (titleEl) titleEl.textContent = titleMap[name] || name;
 
   if (name === 'users') { loadUsers(); loadGroups(); }
   if (name === 'commands') { loadScheduledJobs(); }
-  if (name === 'groups') { loadGroups(); }
+  if (name === 'groups') {
+    var saf = document.getElementById('sitesAdminForms');
+    if (saf) saf.style.display = canManageSites() ? '' : 'none';
+    loadGroups();
+  }
   if (name === 'settings') { loadSettings(); }
   if (name === 'audit') { loadAuditLog(); }
   if (name === 'dashboard') { selMachine = ''; selPlan = ''; }
@@ -3318,8 +3710,7 @@ function openMachine(name, plan) {
   showMachineTab('overview');
   showTab('machine', navM);
   // Subscribe to this machine's events via dashboard WebSocket
-)_BE6_" +
-  R"_BE7_(  if (dashWs && dashWsReady) {
+  if (dashWs && dashWsReady) {
     dashWs.send(JSON.stringify({ type: 'subscribe', machine: name }));
   }
 }
@@ -3475,7 +3866,8 @@ function queueReportEmailSave() {
     var prov = provEl ? provEl.value : 'microsoft';
     args.push('--report-smtp-oauth-provider ' + prov);
     var cid = (document.getElementById('reportOAuthClientId').value || '').trim();
-    var csec = (document.getElementById('reportOAuthClientSecret').value || '').trim();
+)_BE7_" +
+  R"_BE8_(    var csec = (document.getElementById('reportOAuthClientSecret').value || '').trim();
     var tid = (document.getElementById('reportOAuthTenantId').value || '').trim();
     if (cid) args.push('--report-smtp-oauth-client-id "' + esc(cid) + '"');
     if (csec) args.push('--report-smtp-oauth-client-secret "' + esc(csec) + '"');
@@ -3607,8 +3999,7 @@ function renderScheduledJobs() {
   rows = rows.filter(function (c) { return !!c.schedule_utc; });
   if (machineFilter) rows = rows.filter(function (c) { return String(c.machine || '').toLowerCase().indexOf(machineFilter) >= 0; });
   if (statusFilter) rows = rows.filter(function (c) { return String(c.status || '').toLowerCase() === statusFilter; });
-)_BE7_" +
-  R"_BE8_(  rows.sort(function (a, b) { return String(a.schedule_utc || '').localeCompare(String(b.schedule_utc || '')); });
+  rows.sort(function (a, b) { return String(a.schedule_utc || '').localeCompare(String(b.schedule_utc || '')); });
   var el = document.getElementById('scheduledJobsTable');
   if (!el) return;
   if (!rows.length) { el.innerHTML = '<div class="empty">No scheduled jobs found.</div>'; return; }
@@ -3748,7 +4139,8 @@ function updateCmdArgsHint() {
     args.placeholder = 'e.g. --repo D:\\BSAFERepo';
     hint.textContent = 'Collect BitLocker recovery keys from local drives and store in repo database.';
   } else if (op === 'plan-add') {
-    args.placeholder = 'e.g. --repo D:\\BSAFERepo --name nightly --plan-type incremental --schedule-mode daily --schedule-time 02:00';
+)_BE8_" +
+  R"_BE9_(    args.placeholder = 'e.g. --repo D:\\BSAFERepo --name nightly --plan-type incremental --schedule-mode daily --schedule-time 02:00';
     hint.textContent = 'Create scheduled plan on agent (UTC schedule).';
   } else if (op === 'plan-update') {
     args.placeholder = 'e.g. --repo D:\\BSAFERepo --name nightly --schedule-mode weekly --schedule-time sun@02:00';
@@ -3857,32 +4249,54 @@ async function changeMyPw() {
 }
 
 // ---------------------------------------------------------------------------
-// Group management
+// Group management (manager-only sites; reserved name "default")
 // ---------------------------------------------------------------------------
+function siteDisplayName(name) {
+  var n = String(name || '');
+  return n.toLowerCase() === 'default' ? 'Default' : n;
+}
+
+function isDefaultSiteName(name) {
+  return String(name || '').toLowerCase() === 'default';
+}
+
 async function loadGroups() {
   var res = await api('GET', API + '/groups');
-  if (!res.ok) return;
+  if (!res.ok) {
+    groups = [];
+    var wrap = document.getElementById('groupTableWrap');
+    if (wrap) wrap.innerHTML = '<div class="empty" style="padding:1rem">' + escHtml(res.error || 'Could not load sites.') + '</div>';
+    return;
+  }
   groups = res.data || [];
+  var canEdit = canManageSites();
   var h = '';
   if (!groups.length) {
-    h = '<div class="empty" style="padding:1rem">No groups defined.</div>';
+    h = '<div class="empty" style="padding:1rem">No sites visible (or none defined).</div>';
   } else {
-    h = '<table><thead><tr><th>Group</th><th>Description</th><th>Machines</th><th>Actions</th></tr></thead><tbody>';
+    h = '<table><thead><tr><th>Site</th><th>Description</th><th>Servers</th>' + (canEdit ? '<th>Actions</th>' : '') + '</tr></thead><tbody>';
     for (var i = 0; i < groups.length; i++) {
       var g = groups[i];
       var machines = g.machines || [];
       var mHtml = '-';
       if (machines.length) {
-)_BE8_" +
-  R"_BE9_(        mHtml = machines.map(function (m) {
+        mHtml = machines.map(function (m) {
           var mEnc = encodeURIComponent(m), gEnc = encodeURIComponent(g.name);
-          return '<span style="display:inline-flex;align-items:center;gap:.35rem;margin-right:.4rem">' + escHtml(m)
-            + ' <button class="btn btn-danger btn-sm" onclick="delGroupMemberByEnc(\'' + gEnc + '\',\'' + mEnc + '\')">x</button></span>';
+          var rm = !canEdit || isDefaultSiteName(g.name)
+            ? ''
+            : (' <button class="btn btn-danger btn-sm" onclick="delGroupMemberByEnc(\'' + gEnc + '\',\'' + mEnc + '\')">x</button>');
+          return '<span style="display:inline-flex;align-items:center;gap:.35rem;margin-right:.4rem">' + escHtml(m) + rm + '</span>';
         }).join('');
       }
       var gEnc = encodeURIComponent(g.name);
-      h += '<tr><td>' + escHtml(g.name) + '</td><td>' + escHtml(g.description || '') + '</td><td>' + mHtml + '</td>'
-        + '<td><button class="btn btn-danger btn-sm" onclick="delGroupByEnc(\'' + gEnc + '\')">Delete Group</button></td></tr>';
+      var delCell = '';
+      if (canEdit) {
+        delCell = isDefaultSiteName(g.name)
+          ? '<span class="detail" style="font-size:.85rem">Built-in</span>'
+          : ('<button class="btn btn-danger btn-sm" onclick="delGroupByEnc(\'' + gEnc + '\')">Delete Site</button>');
+      }
+      h += '<tr><td>' + escHtml(siteDisplayName(g.name)) + '</td><td>' + escHtml(g.description || '') + '</td><td>' + mHtml + '</td>'
+        + (canEdit ? '<td>' + delCell + '</td>' : '') + '</tr>';
     }
     h += '</tbody></table>';
   }
@@ -3892,38 +4306,44 @@ async function loadGroups() {
 async function addGroup() {
   var name = document.getElementById('newGroupName').value.trim();
   var description = document.getElementById('newGroupDesc').value.trim();
-  if (!name) { umsg('Group name required.', 'err'); return; }
+  if (!name) { umsg('Site name required.', 'err'); return; }
+  if (name.toLowerCase() === 'default') { umsg('The name "default" is reserved for the built-in site.', 'err'); return; }
   var res = await api('POST', API + '/groups', { name: name, description: description });
-  if (!res.ok) { umsg(res.error || 'Group update failed.', 'err'); return; }
-  umsg('Group saved.', 'ok');
+  if (!res.ok) { umsg(res.error || 'Site update failed.', 'err'); return; }
+  umsg('Site saved.', 'ok');
   loadGroups();
 }
 
 async function addGroupMember() {
   var group = document.getElementById('newGroupMemberGroup').value.trim();
   var machine = document.getElementById('newGroupMemberMachine').value.trim();
-  if (!group || !machine) { umsg('Group and machine are required.', 'err'); return; }
+  if (!group || !machine) { umsg('Site and machine name are required.', 'err'); return; }
   var res = await api('POST', API + '/groups/memberships', { group: group, machine: machine });
-  if (!res.ok) { umsg(res.error || 'Membership update failed.', 'err'); return; }
-  umsg('Machine added to group.', 'ok');
+  if (!res.ok) { umsg(res.error || 'Could not move server to that site.', 'err'); return; }
+  umsg(isDefaultSiteName(group) ? 'Server moved back to Default.' : 'Server moved to site.', 'ok');
   loadGroups();
 }
 
 async function delGroup(name) {
-  if (!confirm('Delete group "' + name + '" and all memberships?')) return;
+  if (isDefaultSiteName(name)) { umsg('The default site cannot be deleted.', 'err'); return; }
+  if (!confirm('Delete site "' + siteDisplayName(name) + '" and remove all server assignments to it?')) return;
   var res = await api('DELETE', API + '/groups?name=' + encodeURIComponent(name));
   if (!res.ok) { umsg(res.error || 'Delete failed.', 'err'); return; }
-  umsg('Group deleted.', 'ok');
+  umsg('Site deleted.', 'ok');
   loadGroups();
 }
 function delGroupByEnc(nameEnc) { return delGroup(decodeURIComponent(nameEnc || '')); }
 
 async function delGroupMember(group, machine) {
   if (!group || !machine) return;
-  if (!confirm('Remove machine "' + machine + '" from group "' + group + '"?')) return;
+  if (isDefaultSiteName(group)) {
+    umsg('Move the server to another site instead of removing it from Default.', 'err');
+    return;
+  }
+  if (!confirm('Remove "' + machine + '" from site "' + siteDisplayName(group) + '"? It will return to Default.')) return;
   var res = await api('DELETE', API + '/groups/memberships?group=' + encodeURIComponent(group) + '&machine=' + encodeURIComponent(machine));
-  if (!res.ok) { umsg(res.error || 'Delete membership failed.', 'err'); return; }
-  umsg('Group membership removed.', 'ok');
+  if (!res.ok) { umsg(res.error || 'Update failed.', 'err'); return; }
+  umsg('Server returned to Default.', 'ok');
   loadGroups();
 }
 function delGroupMemberByEnc(groupEnc, machineEnc) {
@@ -4011,7 +4431,8 @@ async function loadSettings() {
     var dataDirEl = document.getElementById('settingsDataDir');
     var tlsEl = document.getElementById('settingsTls');
     var agentCountEl = document.getElementById('settingsAgentCount');
-    if (apiKeyEl) apiKeyEl.value = s.apiKey || '';
+)_BE9_" +
+  R"_BE10_(    if (apiKeyEl) apiKeyEl.value = s.apiKey || '';
     var proto = s.tls ? 'https' : 'http';
     if (joinCmdEl) joinCmdEl.value = 'bsafe set-server --server-url ' + proto + '://<host>:' + (s.port || '') + ' --api-key ' + (s.apiKey || '');
     if (versionEl) versionEl.value = s.version || '-';
@@ -4168,9 +4589,9 @@ async function refresh() {
     if (cmdPanel && cmdPanel.classList.contains('active')) loadScheduledJobs();
     if (info) {
       if (dashWsReady) {
-        info.textContent = 'Synced ' + fmtNowTime() + ' · live WebSocket (activity & reports push)';
+        info.textContent = 'Synced ' + fmtNowTime() + ' - live WebSocket (activity & reports push)';
       } else {
-        info.textContent = 'Updated ' + fmtNowTime() + ' (polling — WebSocket offline)';
+        info.textContent = 'Updated ' + fmtNowTime() + ' (polling - WebSocket offline)';
       }
     }
   } catch (e) {
@@ -4207,8 +4628,7 @@ function initPwToggles() {
 }
 
 // ---------------------------------------------------------------------------
-)_BE9_" +
-  R"_BE10_(// Global search
+// Global search
 // ---------------------------------------------------------------------------
 function setupGlobalSearch() {
   var gs = document.getElementById('globalSearch');

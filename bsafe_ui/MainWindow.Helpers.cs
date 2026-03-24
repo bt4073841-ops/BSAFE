@@ -600,6 +600,8 @@ public partial class MainWindow
             var message = GetField(resp, "message");
             var output = GetField(resp, "output");
             AppendOutput($"[{DateTime.Now:T}] [{verb}] {(result ? "OK" : "ERROR")} {FormatFields(resp.Fields)}");
+            var evt = EventTranslator.TranslateIpcResponse(verb, result, message, output, errorCode);
+            if (evt != null) AppendEvent(evt);
             if (verb is "report_email_set" or "report_email_clear" or "report_email_test" && !string.IsNullOrWhiteSpace(message))
             {
                 _statusText.Text = message;
@@ -701,6 +703,124 @@ public partial class MainWindow
         _outputBox.Text = string.IsNullOrWhiteSpace(_outputBox.Text)
             ? line
             : _outputBox.Text + Environment.NewLine + line;
+    }
+
+    /// <summary>
+    /// Add a translated, human-readable event card to the Events panel.
+    /// Must be called on the UI thread.
+    /// </summary>
+    private void AppendEvent(BsafeEvent evt)
+    {
+        var card = BuildEventCard(evt);
+        // Remove the empty-state placeholder on first real event (identified by Tag).
+        if (_eventsStack.Children.Count == 1 &&
+            _eventsStack.Children[0] is TextBlock placeholder &&
+            placeholder.Tag as string == "events-placeholder")
+        {
+            _eventsStack.Children.Clear();
+        }
+        // Newest at top; cap at 120 items.
+        _eventsStack.Children.Insert(0, card);
+        while (_eventsStack.Children.Count > 120)
+            _eventsStack.Children.RemoveAt(_eventsStack.Children.Count - 1);
+    }
+
+    private void AppendEventOnDispatcher(BsafeEvent evt)
+    {
+        if (!Dispatcher.CheckAccess())
+            Dispatcher.BeginInvoke(() => AppendEvent(evt));
+        else
+            AppendEvent(evt);
+    }
+
+    private static Border BuildEventCard(BsafeEvent evt)
+    {
+        // Level colours: (foreground, card-background, left-accent-border)
+        var (fg, bg, accent, icon) = evt.Level switch
+        {
+            BsafeEventLevel.Error   => (System.Windows.Media.Color.FromArgb(255, 255, 215, 205),
+                                        System.Windows.Media.Color.FromArgb(255, 55, 28, 25),
+                                        System.Windows.Media.Color.FromArgb(255, 190, 70, 60),
+                                        "\u2715"),  // ✕
+            BsafeEventLevel.Success => (System.Windows.Media.Color.FromArgb(255, 210, 255, 225),
+                                        System.Windows.Media.Color.FromArgb(255, 22, 52, 35),
+                                        System.Windows.Media.Color.FromArgb(255, 60, 155, 90),
+                                        "\u2713"),  // ✓
+            BsafeEventLevel.Warning => (System.Windows.Media.Color.FromArgb(255, 255, 235, 190),
+                                        System.Windows.Media.Color.FromArgb(255, 55, 42, 18),
+                                        System.Windows.Media.Color.FromArgb(255, 185, 135, 50),
+                                        "!"),
+            _                       => (System.Windows.Media.Color.FromArgb(210, 200, 215, 235),
+                                        System.Windows.Media.Color.FromArgb(255, 22, 26, 50),
+                                        System.Windows.Media.Color.FromArgb(255, 65, 90, 155),
+                                        "\u00b7"),  // ·
+        };
+        var dimFg    = System.Windows.Media.Color.FromArgb(130, fg.R, fg.G, fg.B);
+        var hintFg   = System.Windows.Media.Color.FromArgb(200, 130, 175, 230);
+
+        var sp = new StackPanel { Margin = new Thickness(10, 7, 10, 7) };
+
+        // Header row: icon + timestamp + title
+        var header = new StackPanel { Orientation = Orientation.Horizontal };
+        header.Children.Add(new TextBlock
+        {
+            Text = icon,
+            Foreground = new SolidColorBrush(accent),
+            FontSize = 13,
+            FontWeight = FontWeights.Bold,
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(0, 0, 7, 0),
+            Width = 14
+        });
+        header.Children.Add(new TextBlock
+        {
+            Text = $"[{evt.Time:T}]",
+            Foreground = new SolidColorBrush(dimFg),
+            FontSize = 11,
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(0, 0, 8, 0)
+        });
+        header.Children.Add(new TextBlock
+        {
+            Text = evt.Title,
+            Foreground = new SolidColorBrush(fg),
+            FontSize = 13,
+            FontWeight = FontWeights.SemiBold,
+            TextWrapping = TextWrapping.Wrap,
+            VerticalAlignment = VerticalAlignment.Center
+        });
+        sp.Children.Add(header);
+
+        if (!string.IsNullOrWhiteSpace(evt.Detail))
+            sp.Children.Add(new TextBlock
+            {
+                Text = evt.Detail,
+                Foreground = new SolidColorBrush(dimFg),
+                FontSize = 11.5,
+                TextWrapping = TextWrapping.Wrap,
+                Margin = new Thickness(21, 3, 0, 0)
+            });
+
+        if (!string.IsNullOrWhiteSpace(evt.Suggestion))
+            sp.Children.Add(new TextBlock
+            {
+                Text = "\u2192 " + evt.Suggestion,  // →
+                Foreground = new SolidColorBrush(hintFg),
+                FontSize = 11,
+                FontStyle = FontStyles.Italic,
+                TextWrapping = TextWrapping.Wrap,
+                Margin = new Thickness(21, 2, 0, 0)
+            });
+
+        return new Border
+        {
+            Background = new SolidColorBrush(bg),
+            BorderBrush = new SolidColorBrush(accent),
+            BorderThickness = new Thickness(3, 0, 0, 0),
+            CornerRadius = new CornerRadius(4),
+            Margin = new Thickness(0, 0, 0, 4),
+            Child = sp
+        };
     }
 
     /// <summary>Show a feedback message in the strip below the nav bar. Visible across all sections. Use for success/error/info after actions.</summary>

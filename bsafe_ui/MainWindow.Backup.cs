@@ -830,6 +830,8 @@ public partial class MainWindow
                     var cancelled = string.Equals(state, "cancelled", StringComparison.OrdinalIgnoreCase);
                     if (!success && !cancelled && !string.IsNullOrWhiteSpace(lastError))
                         AppendOutput($"[{DateTime.Now:T}] [backup] Error: {lastError}");
+                    var actEvt = EventTranslator.TranslateActivityEnd(op ?? "backup", state ?? "", lastError);
+                    if (actEvt != null) AppendEvent(actEvt);
                     _statusText.Text = success ? "Backup completed." : (cancelled ? "Backup cancelled." : "Backup failed. Check Logs.");
                     ShowFeedbackOnDispatcher(success ? "Backup completed." : (cancelled ? "Backup cancelled." : "Backup failed. Check the Logs tab for details."), !success && !cancelled);
                     _ = ListPlansAsync();

@@ -2184,6 +2184,11 @@ struct GroupMembership {
   std::string machine;
 };
 
+// Reserved manager-only site name: every registered agent is a member until moved to another site.
+static constexpr const char* kDefaultSiteGroupName = "default";
+static const char* kDefaultSiteDescription =
+    "All agents are listed here until you assign them to another site in the Manager.";
+
 struct ServerState {
   fs::path dataDir;
   std::string apiKey;
@@ -2354,6 +2359,83 @@ static void load_groups_state(ServerState& st) {
   st.groups.swap(out);
 }
 
+static bool is_default_site_name(const std::string& groupName) {
+  return iequals_ascii(groupName, kDefaultSiteGroupName);
+}
+
+// Caller must hold st.groupMtx.
+static void ensure_default_site_meta_row_unlocked(ServerState& st) {
+  for (const auto& g : st.groups) {
+    if (is_default_site_name(g.groupName) && g.machine.empty()) return;
+  }
+  GroupMembership meta;
+  meta.groupName = kDefaultSiteGroupName;
+  meta.description = kDefaultSiteDescription;
+  meta.machine = "";
+  st.groups.push_back(meta);
+}
+
+// If the machine is not in any site, add it to the default site (creates meta row if needed).
+static void ensure_machine_in_default_site(ServerState& st, const std::string& machine) {
+  if (!valid_name_field(machine, 128)) return;
+  bool needSave = false;
+  {
+    std::lock_guard<std::mutex> lock(st.groupMtx);
+    for (const auto& g : st.groups) {
+      if (!g.machine.empty() && iequals_ascii(g.machine, machine)) return;
+    }
+    ensure_default_site_meta_row_unlocked(st);
+    GroupMembership m;
+    m.groupName = kDefaultSiteGroupName;
+    m.description = "";
+    m.machine = machine;
+    st.groups.push_back(m);
+    needSave = true;
+  }
+  if (needSave) save_groups_state(st);
+}
+
+// One-time / startup: assign any registered agent machine that has no site row yet.
+static void backfill_agents_into_default_site(ServerState& st) {
+  std::vector<std::string> machines;
+  {
+    std::lock_guard<std::mutex> lock(st.mtx);
+    auto lines = read_state_kind_lines(st, "agent");
+    std::unordered_set<std::string> seenLower;
+    for (const auto& line : lines) {
+      std::string m = trim_copy(jget_str(line, "machine"));
+      if (m.empty()) continue;
+      std::string lk = ascii_lower_copy(m);
+      if (seenLower.count(lk)) continue;
+      seenLower.insert(lk);
+      machines.push_back(m);
+    }
+  }
+  bool changed = false;
+  {
+    std::lock_guard<std::mutex> lock(st.groupMtx);
+    for (const auto& mach : machines) {
+      if (!valid_name_field(mach, 128)) continue;
+      bool hasAny = false;
+      for (const auto& g : st.groups) {
+        if (!g.machine.empty() && iequals_ascii(g.machine, mach)) {
+          hasAny = true;
+          break;
+        }
+      }
+      if (hasAny) continue;
+      ensure_default_site_meta_row_unlocked(st);
+      GroupMembership m;
+      m.groupName = kDefaultSiteGroupName;
+      m.description = "";
+      m.machine = mach;
+      st.groups.push_back(m);
+      changed = true;
+    }
+  }
+  if (changed) save_groups_state(st);
+}
+
 static bool upsert_group(ServerState& st, const std::string& groupName, const std::string& description) {
   if (!valid_name_field(groupName, 64)) return false;
   std::lock_guard<std::mutex> lock(st.groupMtx);
@@ -2378,6 +2460,21 @@ static bool upsert_group(ServerState& st, const std::string& groupName, const st
 static bool add_machine_to_group(ServerState& st, const std::string& groupName, const std::string& machine) {
   if (!valid_name_field(groupName, 64) || !valid_name_field(machine, 128)) return false;
   std::lock_guard<std::mutex> lock(st.groupMtx);
+  if (is_default_site_name(groupName)) {
+    for (auto it = st.groups.begin(); it != st.groups.end(); ) {
+      if (!it->machine.empty() && iequals_ascii(it->machine, machine) && !is_default_site_name(it->groupName))
+        it = st.groups.erase(it);
+      else
+        ++it;
+    }
+  } else {
+    for (auto it = st.groups.begin(); it != st.groups.end(); ) {
+      if (is_default_site_name(it->groupName) && !it->machine.empty() && iequals_ascii(it->machine, machine))
+        it = st.groups.erase(it);
+      else
+        ++it;
+    }
+  }
   bool foundGroup = false;
   bool foundMembership = false;
   std::string desc;
@@ -2410,6 +2507,22 @@ static size_t remove_machine_from_group(ServerState& st, const std::string& grou
   size_t removed = 0;
   for (auto it = st.groups.begin(); it != st.groups.end(); ) {
     if (iequals_ascii(it->groupName, groupName) && iequals_ascii(it->machine, machine) && !it->machine.empty()) {
+      it = st.groups.erase(it);
+      ++removed;
+    } else {
+      ++it;
+    }
+  }
+  return removed;
+}
+
+// Remove this machine from every site row (including default). Caller saves state if return > 0.
+static size_t remove_all_site_memberships_for_machine(ServerState& st, const std::string& machine) {
+  if (!valid_name_field(machine, 128)) return 0;
+  std::lock_guard<std::mutex> lock(st.groupMtx);
+  size_t removed = 0;
+  for (auto it = st.groups.begin(); it != st.groups.end(); ) {
+    if (!it->machine.empty() && iequals_ascii(it->machine, machine)) {
       it = st.groups.erase(it);
       ++removed;
     } else {
@@ -2499,6 +2612,60 @@ static bool user_can_access_machine(ServerState& st, const Session& session, con
   for (const auto& m : machineScopes) if (iequals_ascii(m, machine)) return true;
   for (const auto& g : groupScopes) if (machine_in_group(st, machine, g)) return true;
   return false;
+}
+
+// Dashboard read: same shape as groups_json but only machines the session may access (admins use groups_json).
+static std::string groups_json_scoped(ServerState& st, const Session& session) {
+  struct GroupView {
+    std::string name;
+    std::string desc;
+    std::vector<std::string> machines;
+  };
+  std::vector<GroupView> views;
+  {
+    std::lock_guard<std::mutex> lock(st.groupMtx);
+    for (const auto& g : st.groups) {
+      auto it = std::find_if(views.begin(), views.end(), [&](const GroupView& v){ return iequals_ascii(v.name, g.groupName); });
+      if (it == views.end()) {
+        GroupView v;
+        v.name = g.groupName;
+        v.desc = g.description;
+        if (!g.machine.empty()) v.machines.push_back(g.machine);
+        views.push_back(std::move(v));
+      } else {
+        if (!g.description.empty()) it->desc = g.description;
+        if (!g.machine.empty()) {
+          bool dup = false;
+          for (const auto& m : it->machines) if (iequals_ascii(m, g.machine)) { dup = true; break; }
+          if (!dup) it->machines.push_back(g.machine);
+        }
+      }
+    }
+  }
+  std::sort(views.begin(), views.end(), [](const GroupView& a, const GroupView& b){ return ascii_lower_copy(a.name) < ascii_lower_copy(b.name); });
+  std::ostringstream o;
+  o << "[";
+  bool firstOut = true;
+  for (const auto& v : views) {
+    std::vector<std::string> visible;
+    visible.reserve(v.machines.size());
+    for (const auto& m : v.machines) {
+      if (user_can_access_machine(st, session, m)) visible.push_back(m);
+    }
+    if (visible.empty()) continue;
+    if (!firstOut) o << ",";
+    firstOut = false;
+    o << "{\"name\":\"" << json_escape(v.name)
+      << "\",\"description\":\"" << json_escape(v.desc)
+      << "\",\"machines\":[";
+    for (size_t j = 0; j < visible.size(); ++j) {
+      if (j) o << ",";
+      o << "\"" << json_escape(visible[j]) << "\"";
+    }
+    o << "]}";
+  }
+  o << "]";
+  return o.str();
 }
 
 static constexpr time_t kTerminalActivityTtlSec = 120;
@@ -2921,32 +3088,46 @@ static std::vector<uint8_t> base64_decode_standard(const std::string& in) {
 // ---------------------------------------------------------------------------
 
 static void save_agent(ServerState& st, const std::string& json) {
+  std::string machine;
+  {
+    std::lock_guard<std::mutex> lock(st.mtx);
+    machine = trim_copy(jget_str(json, "machine"));
+    if (machine.empty()) machine = "unknown";
+    const bool planMissingInJson = trim_copy(jget_str(json, "plan_name")).empty();
+    std::string planName = trim_copy(jget_str(json, "plan_name"));
+    if (planName.empty()) planName = "default";
+    std::string normalized = json;
+    if (planMissingInJson) {
+      size_t end = normalized.rfind('}');
+      if (end != std::string::npos) {
+        normalized.insert(end, ",\"plan_name\":\"default\",\"plan_type\":\"incremental\"");
+      }
+    }
+    auto lines = read_state_kind_lines(st, "agent");
+    bool replaced = false;
+    for (auto& line : lines) {
+      std::string m = trim_copy(jget_str(line, "machine"));
+      std::string p = trim_copy(jget_str(line, "plan_name"));
+      if (p.empty()) p = "default";
+      if (iequals_ascii(m, machine) && iequals_ascii(p, planName)) {
+        line = json_with_kind(normalized, "agent");
+        replaced = true;
+        break;
+      }
+    }
+    if (!replaced) lines.push_back(json_with_kind(normalized, "agent"));
+    write_state_kind_lines(st, "agent", lines);
+  }
+  if (machine != "unknown") ensure_machine_in_default_site(st, machine);
+}
+
+static bool machine_has_any_agent_row(ServerState& st, const std::string& machine) {
   std::lock_guard<std::mutex> lock(st.mtx);
-  std::string machine = trim_copy(jget_str(json, "machine"));
-  if (machine.empty()) machine = "unknown";
-  std::string planName = trim_copy(jget_str(json, "plan_name"));
-  if (planName.empty()) planName = "default";
-  std::string normalized = json;
-  if (planName.empty()) {
-    size_t end = normalized.rfind('}');
-    if (end != std::string::npos) {
-      normalized.insert(end, ",\"plan_name\":\"default\",\"plan_type\":\"incremental\"");
-    }
-  }
   auto lines = read_state_kind_lines(st, "agent");
-  bool replaced = false;
-  for (auto& line : lines) {
-    std::string m = trim_copy(jget_str(line, "machine"));
-    std::string p = trim_copy(jget_str(line, "plan_name"));
-    if (p.empty()) p = "default";
-    if (iequals_ascii(m, machine) && iequals_ascii(p, planName)) {
-      line = json_with_kind(normalized, "agent");
-      replaced = true;
-      break;
-    }
+  for (const auto& line : lines) {
+    if (iequals_ascii(trim_copy(jget_str(line, "machine")), machine)) return true;
   }
-  if (!replaced) lines.push_back(json_with_kind(normalized, "agent"));
-  write_state_kind_lines(st, "agent", lines);
+  return false;
 }
 
 static size_t remove_reports_for_agent(ServerState& st, const std::string& machine, const std::string& planName) {
@@ -2990,6 +3171,10 @@ static bool remove_agent(ServerState& st, const std::string& machine, const std:
       }
     }
     if (removedAgentFile) write_state_kind_lines(st, "agent", kept);
+  }
+
+  if (removedAgentFile && !machine_has_any_agent_row(st, machine)) {
+    if (remove_all_site_memberships_for_machine(st, machine) > 0) save_groups_state(st);
   }
 
   size_t removedActivities = 0;
@@ -4668,9 +4853,11 @@ static HttpResponse handle_request(ServerState& st, const HttpRequest& req) {
   }
 
   if (req.method == "GET" && req.path == "/api/groups") {
-    if (!role_can_manage_groups(session.role)) return json_error(403, "Forbidden", "Admin access required.");
     resp.contentType = "application/json";
-    resp.body = groups_json(st);
+    if (role_can_manage_groups(session.role))
+      resp.body = groups_json(st);
+    else
+      resp.body = groups_json_scoped(st, session);
     return resp;
   }
 
@@ -4688,9 +4875,12 @@ static HttpResponse handle_request(ServerState& st, const HttpRequest& req) {
     if (!role_can_manage_groups(session.role)) return json_error(403, "Forbidden", "Admin access required.");
     std::string group = trim_copy(query_param(req.rawTarget, "name"));
     if (!valid_name_field(group, 64)) return json_error(400, "Bad Request", "Invalid group name.");
+    if (is_default_site_name(group))
+      return json_error(400, "Bad Request", "The default site cannot be deleted.");
     size_t removed = delete_group(st, group);
     save_groups_state(st);
     if (removed == 0) return json_error(404, "Not Found", "Group not found.");
+    backfill_agents_into_default_site(st);
     return json_ok();
   }
 
@@ -4708,9 +4898,14 @@ static HttpResponse handle_request(ServerState& st, const HttpRequest& req) {
     std::string group = trim_copy(query_param(req.rawTarget, "group"));
     std::string machine = trim_copy(query_param(req.rawTarget, "machine"));
     if (!valid_name_field(group, 64) || !valid_name_field(machine, 128)) return json_error(400, "Bad Request", "Invalid group or machine.");
+    if (is_default_site_name(group)) {
+      return json_error(400, "Bad Request",
+                        "Cannot remove a machine from the default site. Add it to another site to move it.");
+    }
     size_t removed = remove_machine_from_group(st, group, machine);
     save_groups_state(st);
     if (removed == 0) return json_error(404, "Not Found", "Membership not found.");
+    ensure_machine_in_default_site(st, machine);
     return json_ok();
   }
 
@@ -5307,6 +5502,7 @@ int main(int argc, char** argv) {
   load_commands_from_disk(st);
   load_activities_state(st);
   load_groups_state(st);
+  backfill_agents_into_default_site(st);
   load_agent_tokens(st);
 
   // Load TLS certificate
