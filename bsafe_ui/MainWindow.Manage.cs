@@ -168,7 +168,7 @@ public partial class MainWindow
                 },
                 _managerPlanNoteText,
                 Labeled("Manager URL", StyledInput(_managerUrlBox)),
-                Labeled("API Key", StyledInput(_managerApiKeyBox)),
+                Labeled("Connection Key", StyledInput(_managerApiKeyBox)),
                 StyledInput(_managerIgnoreCertCheck),
                 Row(
                     BtnSub("Save", async (_, _) => await SaveManagerSettingsAsync()),
@@ -1139,16 +1139,27 @@ public partial class MainWindow
         }
     }
 
-    private void ApplyManagedStatusVisual(bool managed)
+    /// <param name="enrolled">Manager URL and Connection Key are both set (service can attempt enrollment).</param>
+    /// <param name="online">A successful Manager heartbeat was seen recently (service-reported).</param>
+    private void ApplyManagedStatusVisual(bool enrolled, bool online)
     {
-        _managed = managed;
-        _managedStatusBadge.Visibility = managed ? Visibility.Visible : Visibility.Collapsed;
-        if (managed)
+        _managed = enrolled;
+        _managedStatusBadge.Visibility = enrolled ? Visibility.Visible : Visibility.Collapsed;
+        if (!enrolled) return;
+
+        if (online)
         {
-            _managedStatusText.Text = "Managed";
+            _managedStatusText.Text = "Manager connected";
             _managedStatusText.Foreground = new SolidColorBrush(System.Windows.Media.Color.FromArgb(245, 110, 231, 183));
             _managedStatusBadge.Background = new SolidColorBrush(System.Windows.Media.Color.FromArgb(255, 20, 32, 38));
             _managedStatusBadge.BorderBrush = new SolidColorBrush(System.Windows.Media.Color.FromArgb(180, 52, 211, 153));
+        }
+        else
+        {
+            _managedStatusText.Text = "Manager: connecting...";
+            _managedStatusText.Foreground = new SolidColorBrush(System.Windows.Media.Color.FromArgb(245, 230, 190, 120));
+            _managedStatusBadge.Background = new SolidColorBrush(System.Windows.Media.Color.FromArgb(255, 28, 24, 18));
+            _managedStatusBadge.BorderBrush = new SolidColorBrush(System.Windows.Media.Color.FromArgb(200, 220, 150, 60));
         }
     }
 
@@ -1158,8 +1169,9 @@ public partial class MainWindow
         {
             var resp = await LocalIpcClient.RequestAsync(new IpcMessage { Verb = "manager_status" });
             var hasManager = string.Equals(GetField(resp, "hasManager"), "1", StringComparison.Ordinal);
+            var managerOnline = string.Equals(GetField(resp, "managerOnline"), "1", StringComparison.Ordinal);
             _lastManagerUrl = GetField(resp, "managerUrl") ?? string.Empty;
-            ApplyManagedStatusVisual(hasManager);
+            ApplyManagedStatusVisual(hasManager, managerOnline);
             if (!string.IsNullOrWhiteSpace(_lastManagerUrl))
                 _managerUrlBox.Text = _lastManagerUrl;
             else if (string.IsNullOrWhiteSpace(_managerUrlBox.Text))
@@ -1169,7 +1181,7 @@ public partial class MainWindow
         {
             AppendOutput($"[{DateTime.Now:T}] [manager_status] ERROR " + ex.Message);
             _lastManagerUrl = string.Empty;
-            ApplyManagedStatusVisual(false);
+            ApplyManagedStatusVisual(false, false);
         }
     }
 

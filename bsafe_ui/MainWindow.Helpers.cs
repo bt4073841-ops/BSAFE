@@ -570,7 +570,7 @@ public partial class MainWindow
 
     // ── IPC / feedback utilities ─────────────────────────────────────────
 
-    private async Task<bool> ExecuteIpcAsync(string verb, Dictionary<string, string>? fields = null, bool allowDuringBusy = false)
+    private async Task<bool> ExecuteIpcAsync(string verb, Dictionary<string, string>? fields = null, bool allowDuringBusy = false, bool silent = false)
     {
         if (!allowDuringBusy)
         {
@@ -584,7 +584,7 @@ public partial class MainWindow
             _busyRing.IsIndeterminate = true;
         }
         var result = false;
-        if (!LicenseVerbs.Contains(verb))
+        if (!silent && !LicenseVerbs.Contains(verb))
             _statusText.Text = $"Running: {verb}";
         try
         {
@@ -599,62 +599,73 @@ public partial class MainWindow
             var errorCode = GetField(resp, "errorCode");
             var message = GetField(resp, "message");
             var output = GetField(resp, "output");
-            AppendOutput($"[{DateTime.Now:T}] [{verb}] {(result ? "OK" : "ERROR")} {FormatFields(resp.Fields)}");
-            var evt = EventTranslator.TranslateIpcResponse(verb, result, message, output, errorCode);
-            if (evt != null) AppendEvent(evt);
-            if (verb is "report_email_set" or "report_email_clear" or "report_email_test" && !string.IsNullOrWhiteSpace(message))
+            if (!silent)
             {
-                _statusText.Text = message;
-                ShowFeedbackOnDispatcher(message, !result);
-            }
-            else if (verb == "plan_run" && result)
-                _statusText.Text = "Backup started.";
-            else if (LicenseVerbs.Contains(verb))
-                _statusText.Text = "Ready";
-            else
-            {
-                _statusText.Text = result ? $"Done: {verb}" : (!string.IsNullOrWhiteSpace(message) ? message : $"Error: {verb}");
-                if (!result)
-                    ShowFeedbackOnDispatcher(!string.IsNullOrWhiteSpace(message) ? message : $"{verb} failed. Check the Logs tab for details.", true);
+                AppendOutput($"[{DateTime.Now:T}] [{verb}] {(result ? "OK" : "ERROR")} {FormatFields(resp.Fields)}");
+                var evt = EventTranslator.TranslateIpcResponse(verb, result, message, output, errorCode);
+                if (evt != null) AppendEvent(evt);
+                if (verb is "report_email_set" or "report_email_clear" or "report_email_test" && !string.IsNullOrWhiteSpace(message))
+                {
+                    _statusText.Text = message;
+                    ShowFeedbackOnDispatcher(message, !result);
+                }
+                else if (verb == "plan_run" && result)
+                    _statusText.Text = "Backup started.";
+                else if (LicenseVerbs.Contains(verb))
+                    _statusText.Text = "Ready";
+                else
+                {
+                    _statusText.Text = result ? $"Done: {verb}" : (!string.IsNullOrWhiteSpace(message) ? message : $"Error: {verb}");
+                    if (!result)
+                        ShowFeedbackOnDispatcher(!string.IsNullOrWhiteSpace(message) ? message : $"{verb} failed. Check the Logs tab for details.", true);
+                }
             }
             UpdateLicenseStatusFromResponse(verb, result, resp);
-            if (!result && (verb == "license_activate" || verb == "license_refresh") && IsCertRelatedError(output))
+            if (!silent)
             {
-                AppendOutput($"[{DateTime.Now:T}] Tip: If using a self-signed or unavailable certificate, check 'Do not verify cert' and try again.");
-            }
-            if (!result && verb == "report_email_test")
-            {
-                AppendOutput($"[{DateTime.Now:T}] Tip: Check SMTP host, port (587 for TLS, 465 for SSL), username/password, and firewall. Many providers require app-specific passwords.");
-            }
-            if (!result && string.Equals(errorCode, "error.auth.untrusted_client", StringComparison.Ordinal))
-            {
-                AppendOutput($"[{DateTime.Now:T}] [IPC] Blocked by LocalIpcTrustMode policy. Install under Program Files or set LocalIpcTrustMode=permissive for testing.");
-                AppendOutput($"[{DateTime.Now:T}] [IPC] To allow dev builds: run as Administrator: reg add HKLM\\SOFTWARE\\bsafe\\Config /v LocalIpcTrustMode /t REG_SZ /d permissive");
-                AppendOutput($"[{DateTime.Now:T}] [IPC] Then restart the BSAFE service.");
+                if (!result && (verb == "license_activate" || verb == "license_refresh") && IsCertRelatedError(output))
+                    AppendOutput($"[{DateTime.Now:T}] Tip: If using a self-signed or unavailable certificate, check 'Do not verify cert' and try again.");
+                if (!result && verb == "report_email_test")
+                    AppendOutput($"[{DateTime.Now:T}] Tip: Check SMTP host, port (587 for TLS, 465 for SSL), username/password, and firewall. Many providers require app-specific passwords.");
+                if (!result && string.Equals(errorCode, "error.auth.untrusted_client", StringComparison.Ordinal))
+                {
+                    AppendOutput($"[{DateTime.Now:T}] [IPC] Blocked by LocalIpcTrustMode policy. Install under Program Files or set LocalIpcTrustMode=permissive for testing.");
+                    AppendOutput($"[{DateTime.Now:T}] [IPC] To allow dev builds: run as Administrator: reg add HKLM\\SOFTWARE\\bsafe\\Config /v LocalIpcTrustMode /t REG_SZ /d permissive");
+                    AppendOutput($"[{DateTime.Now:T}] [IPC] Then restart the BSAFE service.");
+                }
             }
         }
         catch (OperationCanceledException)
         {
-            AppendOutput($"[{DateTime.Now:T}] [{verb}] Operation timed out. The BSAFE service may be busy or unresponsive.");
-            _statusText.Text = LicenseVerbs.Contains(verb) ? "Ready" : $"Timeout: {verb}";
-            if (!LicenseVerbs.Contains(verb))
-                ShowFeedbackOnDispatcher("Operation timed out. The service may be busy or unresponsive.", true);
+            if (!silent)
+            {
+                AppendOutput($"[{DateTime.Now:T}] [{verb}] Operation timed out. The BSAFE service may be busy or unresponsive.");
+                _statusText.Text = LicenseVerbs.Contains(verb) ? "Ready" : $"Timeout: {verb}";
+                if (!LicenseVerbs.Contains(verb))
+                    ShowFeedbackOnDispatcher("Operation timed out. The service may be busy or unresponsive.", true);
+            }
             return false;
         }
         catch (IOException ioEx) when (ioEx.Message.Contains("pipe"))
         {
-            AppendOutput($"[{DateTime.Now:T}] [{verb}] Could not connect. The BSAFE Service may not be running.");
-            _statusText.Text = LicenseVerbs.Contains(verb) ? "Ready" : "Error: service not available";
-            if (!LicenseVerbs.Contains(verb))
-                ShowFeedbackOnDispatcher("Could not connect. The BSAFE service may not be running.", true);
+            if (!silent)
+            {
+                AppendOutput($"[{DateTime.Now:T}] [{verb}] Could not connect. The BSAFE Service may not be running.");
+                _statusText.Text = LicenseVerbs.Contains(verb) ? "Ready" : "Error: service not available";
+                if (!LicenseVerbs.Contains(verb))
+                    ShowFeedbackOnDispatcher("Could not connect. The BSAFE service may not be running.", true);
+            }
             return false;
         }
         catch (Exception ex)
         {
-            AppendOutput($"[{DateTime.Now:T}] [{verb}] ERROR {ex.Message}");
-            _statusText.Text = LicenseVerbs.Contains(verb) ? "Ready" : $"Error: {verb}";
-            if (!LicenseVerbs.Contains(verb))
-                ShowFeedbackOnDispatcher(string.IsNullOrWhiteSpace(ex.Message) ? $"{verb} failed." : ex.Message, true);
+            if (!silent)
+            {
+                AppendOutput($"[{DateTime.Now:T}] [{verb}] ERROR {ex.Message}");
+                _statusText.Text = LicenseVerbs.Contains(verb) ? "Ready" : $"Error: {verb}";
+                if (!LicenseVerbs.Contains(verb))
+                    ShowFeedbackOnDispatcher(string.IsNullOrWhiteSpace(ex.Message) ? $"{verb} failed." : ex.Message, true);
+            }
             return false;
         }
         finally

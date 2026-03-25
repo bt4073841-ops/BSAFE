@@ -161,6 +161,10 @@
           <RegistryValue Root="HKLM" Key="Software\bsafe\Installer" Name="BrandingEnvSet" Type="integer" Value="1" KeyPath="yes" />
           <RegistryValue Root="HKLM" Key="Software\bsafe\Installer" Name="ProductCode" Type="string" Value="[ProductCode]" />
         </Component>
+        <!-- Manager URL/key/skip-cert are written only on first install when the user chooses "Yes, join a Manager"
+             (MANAGER_JOIN &lt;&gt; 2). Standalone (MANAGER_JOIN=2) skips this component entirely, so no Manager* registry
+             values are created. Silent installs default MANAGER_JOIN=2 unless you pass MANAGER_JOIN=1 and set
+             MANAGER_SERVER_URL / MANAGER_JOIN_KEY on the msiexec command line. -->
         <Component Id="cmpServerConfigFromInstall" Guid="E8A2B3C4-5D6E-4F7A-8B9C-0D1E2F3A4B5C" Bitness="always64" Condition="NOT Installed AND MANAGER_JOIN &lt;&gt; &quot;2&quot;">
           <CreateFolder />
           <RegistryValue Root="HKLM" Key="Software\bsafe\Config" Name="ManagerServerUrl" Type="string" Value="[MANAGER_SERVER_URL]" KeyPath="yes" />

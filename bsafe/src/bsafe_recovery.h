@@ -43,7 +43,7 @@ struct MachineDetails {
   std::wstring domainName;
   std::wstring dnsHostName;
   std::wstring captureTimeIso;
-  std::wstring osProductName;   // e.g. "Windows 11 Pro", "Windows Server 2019 Standard"
+  std::wstring osProductName;   // RtlGetVersion + EditionID / ProductName (accurate generation + edition for bsafe.bst)
   std::wstring osDisplayVersion; // e.g. "23H2", "22H2"
   std::wstring osBuild;         // e.g. "22631.2715" (CurrentBuild.UBR)
   std::wstring networkAdapters;  // newline-separated lines: "description\tMAC\tip1,ip2,..." per adapter

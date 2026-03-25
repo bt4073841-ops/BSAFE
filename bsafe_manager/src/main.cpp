@@ -1552,6 +1552,7 @@ static const char* kAllowedIpcVerbs[] = {
   "backup_pause", "backup_resume", "backup_cancel", "cli_cancel",
   "update_status", "update_plan",
   "browse_filesystem",
+  "find_bsafe_bst",
   nullptr
 };
 
@@ -4139,21 +4140,24 @@ static bool handle_dashboard_websocket(ServerState& st, Connection& conn, const 
                           "\",\"result\":{\"ok\":false,\"message\":\"Unknown or disallowed verb\"}}");
                 continue;
               }
-              // Rate-limit browse_filesystem: 10 req/s per agent
-              if (verb == "browse_filesystem") {
+              // Rate-limit filesystem search/list verbs per agent.
+              int rlLimit = 0;
+              if (verb == "browse_filesystem") rlLimit = 10;
+              else if (verb == "find_bsafe_bst") rlLimit = 2;
+              if (rlLimit > 0) {
                 static std::mutex rlMtx;
                 static std::unordered_map<std::string, std::pair<std::chrono::steady_clock::time_point, int>> rlCounters;
                 std::lock_guard<std::mutex> rlLock(rlMtx);
                 auto now2 = std::chrono::steady_clock::now();
-                auto& entry = rlCounters[machine];
+                auto& entry = rlCounters[machine + "|" + verb];
                 if (std::chrono::duration_cast<std::chrono::seconds>(now2 - entry.first).count() >= 1) {
                   entry.first = now2;
                   entry.second = 1;
                 } else {
                   entry.second++;
-                  if (entry.second > 10) {
+                  if (entry.second > rlLimit) {
                     dash_push(dc, "{\"type\":\"ipc_result\",\"reqId\":\"" + json_escape(reqId) +
-                              "\",\"result\":{\"ok\":false,\"message\":\"Rate limit exceeded for browse_filesystem (10/s)\"}}");
+                              "\",\"result\":{\"ok\":false,\"message\":\"Rate limit exceeded for " + json_escape(verb) + " (" + std::to_string(rlLimit) + "/s)\"}}");
                     continue;
                   }
                 }

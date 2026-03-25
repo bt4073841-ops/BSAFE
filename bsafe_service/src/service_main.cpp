@@ -3434,6 +3434,77 @@ static BsafeIpc::Message handle_request(const BsafeIpc::Message& req) {
     resp.fields["resolvedPath"] = resolvedPathUtf8;
     return resp;
   }
+  if (req.verb == "find_bsafe_bst") {
+    std::string pathStr = BsafeIpc::get(req, "path");
+    if (pathStr.empty()) pathStr = "C:\\";
+    int maxDepth = 8;
+    int maxResults = 200;
+    try {
+      std::string d = BsafeIpc::get(req, "maxDepth");
+      if (!d.empty()) maxDepth = std::stoi(d);
+    } catch (...) {}
+    try {
+      std::string r = BsafeIpc::get(req, "maxResults");
+      if (!r.empty()) maxResults = std::stoi(r);
+    } catch (...) {}
+    if (maxDepth < 1) maxDepth = 1;
+    if (maxDepth > 32) maxDepth = 32;
+    if (maxResults < 1) maxResults = 1;
+    if (maxResults > 2000) maxResults = 2000;
+
+    fs::path p = fs::path(widen_utf8(pathStr));
+    std::error_code ec;
+    if (!fs::exists(p, ec) || ec) return make_result(false, "path not found", "", 2, "error.path.not_found");
+    if (!fs::is_directory(p, ec)) return make_result(false, "not a directory", "", 2, "error.path.not_directory");
+    p = fs::canonical(p, ec);
+    if (ec) return make_result(false, "cannot resolve path", "", 2, "error.path.resolve_failed");
+    const std::string resolvedPathUtf8 = narrow_utf8(p.wstring());
+
+    std::ostringstream out;
+    out << "[";
+    int count = 0;
+    int iterations = 0;
+    for (auto it = fs::recursive_directory_iterator(p, fs::directory_options::skip_permission_denied, ec);
+         !ec && it != fs::recursive_directory_iterator() && count < maxResults; ++it) {
+      if (++iterations > 500000) break;
+      if (it.depth() > maxDepth) {
+        it.disable_recursion_pending();
+        continue;
+      }
+      bool isDir = it->is_directory(ec); ec.clear();
+      if (isDir) continue;
+      std::string baseName = narrow_utf8(it->path().filename().wstring());
+      if (lower_ascii_copy(baseName) != "bsafe.bst") continue;
+
+      uint64_t sz = (uint64_t)it->file_size(ec); ec.clear();
+      std::string mtime;
+      {
+        auto ftime = it->last_write_time(ec); ec.clear();
+        auto dur = ftime.time_since_epoch();
+        auto secs = std::chrono::duration_cast<std::chrono::seconds>(dur).count();
+        time_t tt = (time_t)(secs - 11644473600LL);
+        if (tt > 0) {
+          struct tm tm_utc; gmtime_s(&tm_utc, &tt);
+          char buf[32]; strftime(buf, sizeof(buf), "%Y-%m-%dT%H:%M:%SZ", &tm_utc);
+          mtime = buf;
+        }
+      }
+
+      if (count > 0) out << ",";
+      out << "{\"name\":\"" << json_escape(baseName)
+          << "\",\"path\":\"" << json_escape(narrow_utf8(it->path().wstring()))
+          << "\",\"type\":\"file\""
+          << ",\"size\":" << sz
+          << ",\"lastModified\":\"" << json_escape(mtime) << "\"}";
+      ++count;
+    }
+    out << "]";
+    auto resp = make_result(true, "ok");
+    resp.fields["data"] = out.str();
+    resp.fields["resolvedPath"] = resolvedPathUtf8;
+    resp.fields["count"] = std::to_string(count);
+    return resp;
+  }
   if (req.verb == "shutdown_service") {
     g_stopping.store(true);
     return make_result(true, "service stopping");
@@ -3803,6 +3874,7 @@ static const char* kIpcQueryAllowedVerbs[] = {
   "backup_pause", "backup_resume", "backup_cancel", "cli_cancel",
   "update_status", "update_plan",
   "browse_filesystem",
+  "find_bsafe_bst",
   nullptr
 };
 

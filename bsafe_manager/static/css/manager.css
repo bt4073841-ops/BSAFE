@@ -31,16 +31,20 @@
 html, body { height:100%; min-height:100vh; min-height:100dvh; }
 body { background:var(--bg); color:var(--text); font-family:var(--font); line-height:1.5; }
 
-/* Agent GUI: flat deep navy with a very soft blue wash (no circuit tile) */
+/* Background: same hero-bg tile used on the BSAFE website */
 #bsafe-bg-layer {
   position:fixed;
   inset:0;
   z-index:-1;
   pointer-events:none;
   background:
-    radial-gradient(1000px 520px at 18% -8%, rgba(59, 130, 246, .09), transparent 55%),
-    radial-gradient(800px 420px at 92% 12%, rgba(59, 130, 246, .05), transparent 50%),
-    #101224;
+    radial-gradient(1200px 600px at 20% -10%, rgba(37,99,235,.16), transparent 60%),
+    radial-gradient(900px 500px at 90% 10%, rgba(22,163,74,.10), transparent 60%),
+    linear-gradient(rgba(11,15,25,.75), rgba(11,15,25,.9)),
+    url('/static/images/hero-bg-tile.jpg');
+  background-repeat: no-repeat, no-repeat, no-repeat, repeat;
+  background-size: auto, auto, auto, auto;
+  background-position: center;
 }
 
 /* ---- Layout: sidebar + header + main ---- */

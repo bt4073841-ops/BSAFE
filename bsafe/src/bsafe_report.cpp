@@ -418,7 +418,7 @@ Report::RegisterResult Report::TestAndRegister(const ServerConfig& cfg, const st
   // Build JSON payload with agent info
   std::string machine = narrow(get_machine_name());
 
-  // Get OS version with friendly name (e.g. "Windows Server 2019" instead of "10.0.17763")
+  // Get OS version with friendly name for Windows 10/11 and Windows Server 2016+ (NT 10.0); otherwise numeric version.
   std::string osInfo = "Windows";
   {
     OSVERSIONINFOEXW ovi{};
@@ -439,11 +439,6 @@ Report::RegisterResult Report::TestAndRegister(const ServerConfig& cfg, const st
           if      (ovi.dwBuildNumber >= 22000) friendly = "Windows 11";
           else                                 friendly = "Windows 10";
         }
-      } else if (ovi.dwMajorVersion == 6) {
-        if (ovi.dwMinorVersion == 3) friendly = isServer ? "Windows Server 2012 R2" : "Windows 8.1";
-        else if (ovi.dwMinorVersion == 2) friendly = isServer ? "Windows Server 2012" : "Windows 8";
-        else if (ovi.dwMinorVersion == 1) friendly = isServer ? "Windows Server 2008 R2" : "Windows 7";
-        else if (ovi.dwMinorVersion == 0) friendly = isServer ? "Windows Server 2008" : "Windows Vista";
       }
 
       char buf[192];

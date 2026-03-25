@@ -1,5 +1,8 @@
 #pragma once
 
+// Serialized line format is also used by the Local GUI Notify pipe; see BSAFE_LocalGuiNotify.md
+// and local_gui_notify_protocol.h.
+
 #include <map>
 #include <sstream>
 #include <string>

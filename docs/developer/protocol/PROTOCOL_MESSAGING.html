@@ -88,7 +88,7 @@
         <li><code>status</code>, <code>activity_status</code>, <code>manager_status</code>, <code>scheduler_status</code></li>
         <li><code>list_destinations</code>, <code>get_destination_credentials_user</code>, <code>get_backup_path</code></li>
         <li><code>plan_list</code>, <code>list_snapshots</code>, <code>repo_status</code>, <code>browse_repo</code></li>
-        <li><code>list_disk_volumes</code>, <code>browse_filesystem</code> (rate-limited: 10 req/s per agent)</li>
+        <li><code>list_disk_volumes</code>, <code>browse_filesystem</code> (10 req/s per agent), <code>find_bsafe_bst</code> (2 req/s per agent)</li>
         <li><code>license_status</code>, <code>report_email_get</code></li>
         <li><code>scheduler_catchup_get</code>, <code>has_repo_encrypt_password</code></li>
         <li><code>update_status</code>, <code>update_plan</code></li>
@@ -112,7 +112,16 @@
         <li><strong>Security:</strong> Path traversal protection via <code>fs::canonical</code>. Rate-limited to 10 requests/second per agent when invoked via browser WebSocket. Max 1000 entries per directory.</li>
       </ul>
 
-      <h3>3.5 browse_repo verb (enhanced)</h3>
+      <h3>3.5 find_bsafe_bst verb</h3>
+      <p>Recursively searches for <code>bsafe.bst</code> files under a starting directory on the agent. Used by the manager's remote browse modal for GUI-style backup file discovery.</p>
+      <ul>
+        <li><strong>Request fields:</strong> <code>path</code> (start directory), optional <code>maxDepth</code> (default 8, capped 32), optional <code>maxResults</code> (default 200, capped 2000)</li>
+        <li><strong>Response data:</strong> JSON array of <code>{"name","path","type","size","lastModified"}</code> where <code>type</code> is <code>file</code></li>
+        <li><strong>Response fields:</strong> <code>resolvedPath</code> (canonical start directory), <code>count</code> (number of matches returned)</li>
+        <li><strong>Security:</strong> Same canonical path validation as <code>browse_filesystem</code>. Rate-limited to 2 requests/second per agent via browser WebSocket.</li>
+      </ul>
+
+      <h3>3.6 browse_repo verb (enhanced)</h3>
       <p>Lists the contents of a backup repository directory. Supports sub-path navigation.</p>
       <ul>
         <li><strong>Request fields:</strong> <code>repo</code> (repository root path), <code>path</code> (optional sub-path within repo)</li>
@@ -144,7 +153,7 @@
       <ul>
         <li><strong>Authentication:</strong> Session cookie validated on WebSocket upgrade. Same 8-hour idle / 24-hour absolute timeout as HTTP.</li>
         <li><strong>Authorization:</strong> <code>query</code> messages require operator role or higher. Read-only subscriptions are available to all authenticated users.</li>
-        <li><strong>Rate limiting:</strong> <code>browse_filesystem</code> queries are capped at 10/second per agent.</li>
+        <li><strong>Rate limiting:</strong> <code>browse_filesystem</code> is capped at 10/second per agent and <code>find_bsafe_bst</code> at 2/second per agent.</li>
         <li><strong>Secret masking:</strong> Fields named <code>smtpPassword</code>, <code>password</code>, <code>secret</code>, <code>apiKey</code> in <code>ipc_result</code> payloads are replaced with <code>********</code> before forwarding to the browser. Set operations still accept real values.</li>
         <li><strong>Audit logging:</strong> All mutating verbs invoked via the browser WebSocket are logged with username, machine, and verb to the manager's runtime log.</li>
       </ul>

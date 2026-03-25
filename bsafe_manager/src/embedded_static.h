@@ -119,6 +119,7 @@ static const std::string kEmbeddedDashboardHtml =
         <input type="text" id="remoteFsPathInput" class="recover-path-input" style="flex:1;min-width:140px" autocomplete="off" title="Path on the agent">
         <button type="button" class="btn btn-ghost btn-sm" onclick="remoteFsGoOpen()">Go</button>
         <button type="button" class="btn btn-ghost btn-sm" onclick="remoteFsRefresh()">Refresh</button>
+        <button type="button" class="btn btn-ghost btn-sm" onclick="remoteFsFindBst()" title="Recursive search below this folder for bsafe.bst">Find bsafe.bst</button>
       </div>
       <div id="remoteFsTableWrap" class="recover-table-wrap" style="max-height:min(42dvh,340px);margin-top:.5rem"></div>
       <div id="remoteFsMsg" class="detail" style="margin-top:.5rem"></div>
@@ -310,10 +311,10 @@ static const std::string kEmbeddedDashboardHtml =
           <option value="de-DE">German (Germany)</option>
           <option value="fr-FR">French (France)</option>
           <option value="es-ES">Spanish (Spain)</option>
-          <option value="it-IT">Italian (Italy)</option>
-          <option value="nl-NL">Dutch (Netherlands)</option>
 )_BE0_") +
-  R"_BE1_(          <option value="pl-PL">Polish (Poland)</option>
+  R"_BE1_(          <option value="it-IT">Italian (Italy)</option>
+          <option value="nl-NL">Dutch (Netherlands)</option>
+          <option value="pl-PL">Polish (Poland)</option>
           <option value="pt-BR">Portuguese (Brazil)</option>
           <option value="sv-SE">Swedish (Sweden)</option>
           <option value="da-DK">Danish (Denmark)</option>
@@ -516,10 +517,10 @@ static const std::string kEmbeddedDashboardHtml =
           <div style="display:flex;gap:.5rem;align-items:flex-end;flex-wrap:wrap">
             <select id="planVolumeSelect" style="min-width:120px"></select>
             <button class="btn btn-ghost btn-sm" onclick="planAddVolume()">Add</button>
-            <button class="btn btn-ghost btn-sm" onclick="planRemoveVolume()">Remove Selected</button>
-            <button class="btn btn-ghost btn-sm" onclick="loadDiskVolumes()">Load Volumes</button>
 )_BE1_" +
-  R"_BE2_(          </div>
+  R"_BE2_(            <button class="btn btn-ghost btn-sm" onclick="planRemoveVolume()">Remove Selected</button>
+            <button class="btn btn-ghost btn-sm" onclick="loadDiskVolumes()">Load Volumes</button>
+          </div>
           <div id="planVolumeList" style="margin-top:.5rem;min-height:2rem;border:1px solid var(--border);border-radius:6px;padding:.4rem"></div>
           <p class="detail" style="margin:.5rem 0 0">Add a folder on the agent (not only drive letters): browse, then <strong>Add to list</strong>.</p>
           <div class="input-with-browse" style="margin-top:.35rem;max-width:640px">
@@ -685,11 +686,11 @@ static const std::string kEmbeddedDashboardHtml =
     </div>
 
     <div id="rcvBareMetal" style="display:none">
-      <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:.5rem;margin-bottom:.75rem">
+)_BE2_" +
+  R"_BE3_(      <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:.5rem;margin-bottom:.75rem">
         <h3 class="agent-landing-title" style="margin:0">Bare Metal Recovery</h3>
         <button type="button" class="btn btn-ghost btn-sm" onclick="rcvShowView('home')">Back</button>
-)_BE2_" +
-  R"_BE3_(      </div>
+      </div>
       <p class="agent-landing-sub" style="margin-bottom:1rem">Restore to a physical disk using a disk snapshot (.bdm). Set the manifest and target path for the agent. Use <strong>Browse Files</strong> first if you need to confirm snapshot names.</p>
     </div>
 
@@ -917,16 +918,20 @@ static const std::string kEmbeddedManagerCss =
 html, body { height:100%; min-height:100vh; min-height:100dvh; }
 body { background:var(--bg); color:var(--text); font-family:var(--font); line-height:1.5; }
 
-/* Agent GUI: flat deep navy with a very soft blue wash (no circuit tile) */
+/* Background: same hero-bg tile used on the BSAFE website */
 #bsafe-bg-layer {
   position:fixed;
   inset:0;
   z-index:-1;
   pointer-events:none;
   background:
-    radial-gradient(1000px 520px at 18% -8%, rgba(59, 130, 246, .09), transparent 55%),
-    radial-gradient(800px 420px at 92% 12%, rgba(59, 130, 246, .05), transparent 50%),
-    #101224;
+    radial-gradient(1200px 600px at 20% -10%, rgba(37,99,235,.16), transparent 60%),
+    radial-gradient(900px 500px at 90% 10%, rgba(22,163,74,.10), transparent 60%),
+    linear-gradient(rgba(11,15,25,.75), rgba(11,15,25,.9)),
+    url('/static/images/hero-bg-tile.jpg');
+  background-repeat: no-repeat, no-repeat, no-repeat, repeat;
+  background-size: auto, auto, auto, auto;
+  background-position: center;
 }
 
 /* ---- Layout: sidebar + header + main ---- */
@@ -1109,12 +1114,12 @@ input[type="checkbox"] { display:inline-block; width:auto; margin-right:.35rem; 
 .op-failure { background:var(--red-soft); color:var(--red-text); }
 .op-cancelled { background:rgba(107,114,128,.1); color:var(--muted); }
 
-/* ---- Empty state ---- */
+)_BE0_") +
+  R"_BE1_(/* ---- Empty state ---- */
 .empty { text-align:center; color:var(--muted); padding:2rem; }
 
 /* ---- Setup box ---- */
-)_BE0_") +
-  R"_BE1_(.setup-box { background:var(--surface-elevated); border:1px solid var(--border); border-radius:.75rem; padding:1.15rem; margin-bottom:1.25rem; }
+.setup-box { background:var(--surface-elevated); border:1px solid var(--border); border-radius:.75rem; padding:1.15rem; margin-bottom:1.25rem; }
 .setup-box h3 { font-size:1rem; margin-bottom:.5rem; color:var(--text-bright); }
 .setup-row { display:flex; gap:.5rem; align-items:center; flex-wrap:wrap; margin:.3rem 0; }
 .setup-row-key { align-items:center; }
@@ -1483,9 +1488,9 @@ tbody tr[onclick], tbody td[style*="cursor:pointer"] { cursor:pointer; }
 .recover-repo-line { margin-bottom:1rem; font-size:.88rem; line-height:1.45; }
 .recover-repo-label { color:var(--dim); margin-right:.35rem; }
 .recover-repo-path {
-  font-family:ui-monospace,Consolas,monospace; font-size:.82rem; color:var(--text-bright);
 )_BE1_" +
-  R"_BE2_(  background:var(--surface2); padding:.15rem .45rem; border-radius:4px;
+  R"_BE2_(  font-family:ui-monospace,Consolas,monospace; font-size:.82rem; color:var(--text-bright);
+  background:var(--surface2); padding:.15rem .45rem; border-radius:4px;
   border:1px solid rgba(70, 82, 150, 0.35);
 }
 .recover-repo-missing { color:var(--yellow-text); font-size:.85rem; }
@@ -3284,6 +3289,14 @@ function joinAgentFsPath(base, name) {
   return b + n;
 }
 
+function agentFsBaseName(p) {
+  var s = String(p || '').replace(/\//g, '\\').replace(/\\+$/, '');
+  if (!s) return '';
+  var idx = s.lastIndexOf('\\');
+  if (idx < 0) return s;
+  return s.substring(idx + 1);
+}
+
 function parentAgentFsPath(p) {
   var s = String(p || '').replace(/\//g, '\\').replace(/\\+$/, '');
   if (!s) return 'C:\\';
@@ -3445,6 +3458,66 @@ async function remoteFsRefresh() {
   remoteFsRenderTable(items);
 }
 
+function remoteFsRenderBstSearchResults(items) {
+  var wrap = document.getElementById('remoteFsTableWrap');
+  if (!wrap) return;
+  if (!items.length) {
+)_BE5_" +
+  R"_BE6_(    wrap.innerHTML = '<span class="detail" style="color:var(--muted)">No bsafe.bst found under this folder.</span>';
+    return;
+  }
+  items.sort(function (a, b) {
+    return String(a.path || '').localeCompare(String(b.path || ''), undefined, { sensitivity: 'base' });
+  });
+  var h = '<table class="recover-file-table remote-fs-table"><thead><tr><th>File</th><th>Path</th><th>Size</th><th>Modified</th></tr></thead><tbody>';
+  for (var i = 0; i < items.length; i++) {
+    var it = items[i] || {};
+    var full = String(it.path || '').replace(/\//g, '\\');
+    if (!full) continue;
+    var name = it.name || agentFsBaseName(full) || 'bsafe.bst';
+    var fe = encodeURIComponent(full);
+    var ne = encodeURIComponent(name);
+    h += '<tr class="remote-fs-row" data-full="' + fe + '" data-name="' + ne + '" data-type="file">';
+    h += '<td>&#128196; ' + escHtml(name) + '</td>';
+    h += '<td style="word-break:break-all">' + escHtml(full) + '</td>';
+    h += '<td>' + escHtml(fmtSize(it.size || 0)) + '</td>';
+    h += '<td>' + escHtml(it.lastModified || '') + '</td></tr>';
+  }
+  h += '</tbody></table>';
+  wrap.innerHTML = h;
+}
+
+async function remoteFsFindBst() {
+  var msgEl = document.getElementById('remoteFsMsg');
+  var wrap = document.getElementById('remoteFsTableWrap');
+  if (remoteFsLoading) return;
+  var pi = document.getElementById('remoteFsPathInput');
+  remoteFsCurrentPath = (pi && String(pi.value || '').trim()) || 'C:\\';
+  if (/^[A-Za-z]:$/i.test(remoteFsCurrentPath)) remoteFsCurrentPath += '\\';
+  if (pi) pi.value = remoteFsCurrentPath;
+  remoteFsSelected = null;
+  remoteFsUpdateApplyButtons();
+  remoteFsLoading = true;
+  if (wrap) wrap.innerHTML = '<span class="detail" style="color:var(--muted)">Searching for bsafe.bst…</span>';
+  if (msgEl) msgEl.innerHTML = '';
+  var r = await agentIpc('find_bsafe_bst', { path: remoteFsCurrentPath, maxDepth: '8', maxResults: '200' });
+  remoteFsLoading = false;
+  if (!ipcOk(r)) {
+    if (wrap) wrap.innerHTML = '';
+    if (msgEl) msgEl.innerHTML = '<div class="msg-err">' + escHtml(ipcErrMsg(r)) + '</div>';
+    return;
+  }
+  var resolved = ipcFields(r).resolvedPath;
+  if (typeof resolved === 'string' && resolved.length) {
+    remoteFsCurrentPath = resolved.replace(/\//g, '\\');
+    if (/^[A-Za-z]:$/i.test(remoteFsCurrentPath)) remoteFsCurrentPath += '\\';
+    if (pi) pi.value = remoteFsCurrentPath;
+  }
+  var items = ipcDataArray(r);
+  remoteFsRenderBstSearchResults(items);
+  if (msgEl) msgEl.innerHTML = '<span class="detail" style="color:var(--muted)">' + items.length + ' match(es) for bsafe.bst under ' + escHtml(remoteFsCurrentPath) + '.</span>';
+}
+
 function remoteFsRenderTable(items) {
   var wrap = document.getElementById('remoteFsTableWrap');
   if (!wrap) return;
@@ -3456,8 +3529,7 @@ function remoteFsRenderTable(items) {
     var da = a.type === 'dir' ? 0 : 1;
     var db = b.type === 'dir' ? 0 : 1;
     if (da !== db) return da - db;
-)_BE5_" +
-  R"_BE6_(    return String(a.name || '').localeCompare(String(b.name || ''), undefined, { sensitivity: 'base' });
+    return String(a.name || '').localeCompare(String(b.name || ''), undefined, { sensitivity: 'base' });
   });
   var h = '<table class="recover-file-table remote-fs-table"><thead><tr><th>Name</th><th>Type</th><th>Size</th><th>Modified</th></tr></thead><tbody>';
   for (var i = 0; i < items.length; i++) {
@@ -3713,7 +3785,8 @@ function fillRestoreFromBrowser() {
 }
 
 async function extractSelectedOnAgent() {
-  var msgEl = document.getElementById('manifestBrowseMsg');
+)_BE6_" +
+  R"_BE7_(  var msgEl = document.getElementById('manifestBrowseMsg');
   if (!recoverBrowseSelected || recoverBrowseSelected.type !== 'file') {
     if (msgEl) msgEl.innerHTML = '<div class="msg-err">Select a file in the browser (single click), then extract. Folders open on double-click.</div>';
     return;
@@ -3763,8 +3836,7 @@ async function browseRepo() {
   for (var i = 0; i < items.length; i++) {
     var it = items[i];
     var nextPath = it.type === 'dir' ? repoJoinSubpath(subpath, it.name) : '';
-)_BE6_" +
-  R"_BE7_(    var nameClick = it.type === 'dir'
+    var nameClick = it.type === 'dir'
       ? ' class="recover-cd" data-subpath="' + escAttr(nextPath) + '"'
       : '';
     h += '<tr><td' + nameClick + '>' + (it.type === 'dir' ? '&#128193; ' : '&#128196; ') + escHtml(it.name) + '</td>';
@@ -3970,7 +4042,8 @@ async function saveRemoteCatchup() {
   if (msgEl) msgEl.innerHTML = r.ok ? '<div class="msg-ok">Catch-up window saved.</div>' : '<div class="msg-err">' + escHtml(r.error || r.message || 'Failed') + '</div>';
 }
 
-// ---------------------------------------------------------------------------
+)_BE7_" +
+  R"_BE8_(// ---------------------------------------------------------------------------
 // Remote operations: License tab
 // ---------------------------------------------------------------------------
 async function loadRemoteLicenseStatus() {
@@ -4019,8 +4092,7 @@ function renderMachinePanel() {
       + '<div class="card"><h3>BSAFE Version</h3><div class="value" style="font-size:1rem">' + escHtml(ag.version || '-') + '</div></div>'
       + '<div class="card"><h3>Repo</h3><div class="value" style="font-size:1rem;word-break:break-all">' + escHtml(ag.repo || '-') + '</div></div>'
       + '<div class="card"><h3>Registered</h3><div class="value" style="font-size:1rem">' + fmtTs(ag.registered) + '</div></div>'
-)_BE7_" +
-  R"_BE8_(      + '<div class="card"><h3>Last Heartbeat</h3><div class="value" style="font-size:1rem">' + (ag.last_seen ? fmtTs(ag.last_seen) : 'never') + '</div></div>'
+      + '<div class="card"><h3>Last Heartbeat</h3><div class="value" style="font-size:1rem">' + (ag.last_seen ? fmtTs(ag.last_seen) : 'never') + '</div></div>'
       + '<div class="card"><h3>Live channel</h3><div class="value" style="font-size:1rem">' + (agentWsConnected(ag)
         ? '<span style="color:var(--green)">WebSocket OK</span>'
         : (agentOnline(ag) ? '<span style="color:var(--warning, #ca8a04)">HTTP only (no /ws/agent)</span>' : '<span style="color:var(--muted)">Offline</span>'))
@@ -4214,7 +4286,8 @@ function openMachine(name, plan) {
   plan = plan || '';
   selMachine = name;
   selPlan = plan;
-  recoverSelectedManifest = '';
+)_BE8_" +
+  R"_BE9_(  recoverSelectedManifest = '';
   recoverSelectedSnapshotKind = '';
   recoverManifestBrowsePath = '\\';
   recoverManifestLastItems = [];
@@ -4279,8 +4352,7 @@ async function queueRemoteCommand(op, args, msgElId, scheduleUtc) {
       if (msgEl) msgEl.innerHTML = '<div class="msg-err">' + (res.error || 'Failed') + ' (req ' + reqId + ')</div>';
       return false;
     }
-)_BE8_" +
-  R"_BE9_(    if (msgEl) msgEl.innerHTML = '<div class="msg-ok">Command queued (' + op + '). Polling for result...</div>';
+    if (msgEl) msgEl.innerHTML = '<div class="msg-ok">Command queued (' + op + '). Polling for result...</div>';
     await loadMachineCommands();
     if (res.data && res.data.id) pollForCommandResult(res.data.id, msgElId, op);
     return true;
@@ -4509,7 +4581,8 @@ async function loadScheduledJobs() {
 }
 
 function renderScheduledJobs() {
-  var machineFilter = (document.getElementById('schedFilterMachine').value || '').trim().toLowerCase();
+)_BE9_" +
+  R"_BE10_(  var machineFilter = (document.getElementById('schedFilterMachine').value || '').trim().toLowerCase();
   var statusFilter = (document.getElementById('schedFilterStatus').value || '').trim().toLowerCase();
   var rows = (scheduledCommands || []).slice();
   rows = rows.filter(function (c) { return !!c.schedule_utc; });
@@ -4552,8 +4625,7 @@ async function schedRunNow(id) {
 
 async function schedSkipOnce(id) {
   if (!id) return;
-)_BE9_" +
-  R"_BE10_(  var res = await api('POST', API + '/commands/' + encodeURIComponent(id) + '/skip-once');
+  var res = await api('POST', API + '/commands/' + encodeURIComponent(id) + '/skip-once');
   if (!res.ok) { showToast(res.error || 'Skip once failed', 'error'); return; }
   await loadScheduledJobs();
   if (selMachine) loadMachineCommands();
@@ -4765,7 +4837,8 @@ async function changeMyPw() {
 }
 
 // ---------------------------------------------------------------------------
-// Group management (manager-only sites; reserved name "default")
+)_BE10_" +
+  R"_BE11_(// Group management (manager-only sites; reserved name "default")
 // ---------------------------------------------------------------------------
 function siteDisplayName(name) {
   var n = String(name || '');
@@ -4831,8 +4904,7 @@ async function addGroup() {
 }
 
 async function addGroupMember() {
-)_BE10_" +
-  R"_BE11_(  var group = document.getElementById('newGroupMemberGroup').value.trim();
+  var group = document.getElementById('newGroupMemberGroup').value.trim();
   var machine = document.getElementById('newGroupMemberMachine').value.trim();
   if (!group || !machine) { umsg('Site and machine name are required.', 'err'); return; }
   var res = await api('POST', API + '/groups/memberships', { group: group, machine: machine });
@@ -5100,7 +5172,8 @@ async function refresh() {
     ]);
     if (results[0].ok) reports = results[0].data || [];
     if (results[1].ok) agents = results[1].data || [];
-    if (results[2].ok) activities = results[2].data || [];
+)_BE11_" +
+  R"_BE12_(    if (results[2].ok) activities = results[2].data || [];
     renderSummary();
     renderActivity();
     renderAgents();
@@ -5165,8 +5238,7 @@ function setupGlobalSearch() {
     if (machineEl) machineEl.value = v;
     renderAgents();
     renderMachines();
-)_BE11_" +
-  R"_BE12_(  });
+  });
 }
 
 // ---------------------------------------------------------------------------

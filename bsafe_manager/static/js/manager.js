@@ -1745,6 +1745,14 @@ function joinAgentFsPath(base, name) {
   return b + n;
 }
 
+function agentFsBaseName(p) {
+  var s = String(p || '').replace(/\//g, '\\').replace(/\\+$/, '');
+  if (!s) return '';
+  var idx = s.lastIndexOf('\\');
+  if (idx < 0) return s;
+  return s.substring(idx + 1);
+}
+
 function parentAgentFsPath(p) {
   var s = String(p || '').replace(/\//g, '\\').replace(/\\+$/, '');
   if (!s) return 'C:\\';
@@ -1904,6 +1912,65 @@ async function remoteFsRefresh() {
   }
   var items = ipcDataArray(r);
   remoteFsRenderTable(items);
+}
+
+function remoteFsRenderBstSearchResults(items) {
+  var wrap = document.getElementById('remoteFsTableWrap');
+  if (!wrap) return;
+  if (!items.length) {
+    wrap.innerHTML = '<span class="detail" style="color:var(--muted)">No bsafe.bst found under this folder.</span>';
+    return;
+  }
+  items.sort(function (a, b) {
+    return String(a.path || '').localeCompare(String(b.path || ''), undefined, { sensitivity: 'base' });
+  });
+  var h = '<table class="recover-file-table remote-fs-table"><thead><tr><th>File</th><th>Path</th><th>Size</th><th>Modified</th></tr></thead><tbody>';
+  for (var i = 0; i < items.length; i++) {
+    var it = items[i] || {};
+    var full = String(it.path || '').replace(/\//g, '\\');
+    if (!full) continue;
+    var name = it.name || agentFsBaseName(full) || 'bsafe.bst';
+    var fe = encodeURIComponent(full);
+    var ne = encodeURIComponent(name);
+    h += '<tr class="remote-fs-row" data-full="' + fe + '" data-name="' + ne + '" data-type="file">';
+    h += '<td>&#128196; ' + escHtml(name) + '</td>';
+    h += '<td style="word-break:break-all">' + escHtml(full) + '</td>';
+    h += '<td>' + escHtml(fmtSize(it.size || 0)) + '</td>';
+    h += '<td>' + escHtml(it.lastModified || '') + '</td></tr>';
+  }
+  h += '</tbody></table>';
+  wrap.innerHTML = h;
+}
+
+async function remoteFsFindBst() {
+  var msgEl = document.getElementById('remoteFsMsg');
+  var wrap = document.getElementById('remoteFsTableWrap');
+  if (remoteFsLoading) return;
+  var pi = document.getElementById('remoteFsPathInput');
+  remoteFsCurrentPath = (pi && String(pi.value || '').trim()) || 'C:\\';
+  if (/^[A-Za-z]:$/i.test(remoteFsCurrentPath)) remoteFsCurrentPath += '\\';
+  if (pi) pi.value = remoteFsCurrentPath;
+  remoteFsSelected = null;
+  remoteFsUpdateApplyButtons();
+  remoteFsLoading = true;
+  if (wrap) wrap.innerHTML = '<span class="detail" style="color:var(--muted)">Searching for bsafe.bst…</span>';
+  if (msgEl) msgEl.innerHTML = '';
+  var r = await agentIpc('find_bsafe_bst', { path: remoteFsCurrentPath, maxDepth: '8', maxResults: '200' });
+  remoteFsLoading = false;
+  if (!ipcOk(r)) {
+    if (wrap) wrap.innerHTML = '';
+    if (msgEl) msgEl.innerHTML = '<div class="msg-err">' + escHtml(ipcErrMsg(r)) + '</div>';
+    return;
+  }
+  var resolved = ipcFields(r).resolvedPath;
+  if (typeof resolved === 'string' && resolved.length) {
+    remoteFsCurrentPath = resolved.replace(/\//g, '\\');
+    if (/^[A-Za-z]:$/i.test(remoteFsCurrentPath)) remoteFsCurrentPath += '\\';
+    if (pi) pi.value = remoteFsCurrentPath;
+  }
+  var items = ipcDataArray(r);
+  remoteFsRenderBstSearchResults(items);
+  if (msgEl) msgEl.innerHTML = '<span class="detail" style="color:var(--muted)">' + items.length + ' match(es) for bsafe.bst under ' + escHtml(remoteFsCurrentPath) + '.</span>';
 }
 
 function remoteFsRenderTable(items) {

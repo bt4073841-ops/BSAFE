@@ -89,6 +89,8 @@ public partial class MainWindow
     private UIElement? _planListView;
     private bool _planRunInProgress;
     private string _lastActivityState = "";
+    /// <summary>Last licenseStateEpoch from the service; null until first activity_status in this session.</summary>
+    private ulong? _lastSeenLicenseEpoch;
 
     /// <summary>Seconds to hold progress at 1% after entering data phase so the bar does not jump during engine startup.</summary>
     private const int ProgressSettlingSeconds = 25;
@@ -772,6 +774,14 @@ public partial class MainWindow
             if (diskVolCount > 1 && diskVolIndex > 0 && !string.IsNullOrEmpty(diskVolLabel))
                 phaseLabel = $"{diskVolLabel} ({diskVolIndex}/{diskVolCount}) {phaseLabel}";
             var phaseLabelPlan = string.IsNullOrWhiteSpace(planName) ? $"{op} {phaseLabel}" : $"{planName}: {phaseLabel}";
+
+            if (!ulong.TryParse(GetField(resp, "licenseStateEpoch"), System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var licenseEpoch))
+                licenseEpoch = 0;
+            if (!_lastSeenLicenseEpoch.HasValue || licenseEpoch != _lastSeenLicenseEpoch.Value)
+            {
+                _lastSeenLicenseEpoch = licenseEpoch;
+                _ = ExecuteIpcAsync("license_status", null, allowDuringBusy: true, silent: true);
+            }
 
             await Dispatcher.InvokeAsync(() =>
             {

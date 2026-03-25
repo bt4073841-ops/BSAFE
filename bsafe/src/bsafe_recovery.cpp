@@ -243,19 +243,142 @@ static std::wstring capture_boot_type() {
 
 static const wchar_t kWindowsNtCurrentVersion[] = L"SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion";
 
+static bool query_reg_sz(HKEY h, const wchar_t* value, std::wstring& out) {
+  wchar_t buf[512] = {};
+  DWORD size = (DWORD)sizeof(buf);
+  DWORD type = 0;
+  if (RegGetValueW(h, nullptr, value, RRF_RT_REG_SZ, &type, buf, &size) != ERROR_SUCCESS)
+    return false;
+  out.assign(buf);
+  return true;
+}
+
+static std::wstring edition_id_to_display_name(const std::wstring& id) {
+  if (id.empty()) return L"";
+  struct Entry {
+    const wchar_t* id;
+    const wchar_t* name;
+  };
+  static const Entry k[] = {
+      {L"Professional", L"Pro"},
+      {L"ProfessionalEducation", L"Pro Education"},
+      {L"ProfessionalWorkstation", L"Pro for Workstations"},
+      {L"Core", L"Home"},
+      {L"CoreN", L"Home N"},
+      {L"CoreCountrySpecific", L"Home China"},
+      {L"CoreSingleLanguage", L"Home Single Language"},
+      {L"Education", L"Education"},
+      {L"EducationN", L"Education N"},
+      {L"Enterprise", L"Enterprise"},
+      {L"EnterpriseN", L"Enterprise N"},
+      {L"EnterpriseS", L"Enterprise S"},
+      {L"EnterpriseSN", L"Enterprise SN"},
+      {L"EnterpriseG", L"Enterprise G"},
+      {L"EnterpriseGN", L"Enterprise GN"},
+      {L"IoTEnterprise", L"IoT Enterprise"},
+      {L"IoTEnterpriseS", L"IoT Enterprise S"},
+      {L"ServerStandard", L"Standard"},
+      {L"ServerStandardCore", L"Standard Core"},
+      {L"ServerDatacenter", L"Datacenter"},
+      {L"ServerDatacenterCore", L"Datacenter Core"},
+      {L"ServerEssentials", L"Essentials"},
+      {L"ServerAzureCor", L"Azure Core"},
+      {L"ServerTurbine", L"Turbine"},
+      {L"ServerStorageStandard", L"Storage Standard"},
+      {L"ServerStorageWorkgroup", L"Storage Workgroup"},
+      {L"ServerRdsh", L"Remote Desktop Session Host"},
+  };
+  for (const auto& e : k) {
+    if (_wcsicmp(id.c_str(), e.id) == 0) return e.name;
+  }
+  return L"";
+}
+
+// Accurate marketing + edition for bsafe.bst: RtlGetVersion + EditionID. Supported: Windows 10/11 client and Windows Server 2016+ (NT 10.0). Older OS: registry ProductName or numeric string only.
+static std::wstring compose_accurate_os_product_name(const std::wstring& regProductName, const std::wstring& regEditionId) {
+  OSVERSIONINFOEXW ovi{};
+  ovi.dwOSVersionInfoSize = sizeof(ovi);
+  using RtlGetVersionFn = LONG(WINAPI*)(OSVERSIONINFOEXW*);
+  auto rtl = (RtlGetVersionFn)GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "RtlGetVersion");
+  if (!rtl || rtl(&ovi) != 0) {
+    return regProductName.empty() ? L"Windows" : regProductName;
+  }
+
+  const bool isServer = (ovi.wProductType != VER_NT_WORKSTATION);
+  std::wstring base;
+
+  if (ovi.dwMajorVersion == 10 && ovi.dwMinorVersion == 0) {
+    if (isServer) {
+      if (ovi.dwBuildNumber >= 26100) base = L"Windows Server 2025";
+      else if (ovi.dwBuildNumber >= 20348) base = L"Windows Server 2022";
+      else if (ovi.dwBuildNumber >= 17763) base = L"Windows Server 2019";
+      else base = L"Windows Server 2016";
+    } else {
+      if (ovi.dwBuildNumber >= 22000) base = L"Windows 11";
+      else base = L"Windows 10";
+    }
+  }
+
+  if (!base.empty()) {
+    std::wstring sku = edition_id_to_display_name(regEditionId);
+    if (!sku.empty()) return base + L" " + sku;
+
+    // Server: full ProductName usually matches Rtl generation and includes edition (e.g. Datacenter).
+    if (isServer && !regProductName.empty() && regProductName.find(base) != std::wstring::npos) return regProductName;
+
+    // Client: registry already matches Rtl base (e.g. "Windows 11 Pro").
+    if (!isServer && !regProductName.empty() && regProductName.size() >= base.size()
+        && _wcsnicmp(regProductName.c_str(), base.c_str(), base.size()) == 0
+        && (regProductName.size() == base.size() || regProductName[base.size()] == L' ')) {
+      return regProductName;
+    }
+
+    // Client: strip misleading "Windows 10" / "Windows 11" prefix from ProductName and keep edition suffix (e.g. "Pro").
+    if (!isServer && !regProductName.empty()) {
+      static const wchar_t* kStrip[] = {
+          L"Microsoft ",
+          L"Windows 10 ",
+          L"Windows 11 ",
+      };
+      std::wstring tail = regProductName;
+      for (;;) {
+        bool stripped = false;
+        for (const wchar_t* p : kStrip) {
+          const size_t n = wcslen(p);
+          if (tail.size() >= n && _wcsnicmp(tail.c_str(), p, n) == 0) {
+            tail.erase(0, n);
+            stripped = true;
+          }
+        }
+        if (!stripped) break;
+      }
+      while (!tail.empty() && (tail.front() == L' ' || tail.front() == L'\t')) tail.erase(0, 1);
+      if (!tail.empty()) return base + L" " + tail;
+    }
+
+    return base;
+  }
+
+  if (!regProductName.empty()) return regProductName;
+  wchar_t num[96] = {};
+  swprintf_s(num, L"Windows %lu.%lu (build %lu)", ovi.dwMajorVersion, ovi.dwMinorVersion, (unsigned long)ovi.dwBuildNumber);
+  return num;
+}
+
 static void capture_os_info(MachineDetails& out) {
   HKEY h = nullptr;
   if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, kWindowsNtCurrentVersion, 0, KEY_READ, &h) != ERROR_SUCCESS)
     return;
+  std::wstring regProductName;
+  std::wstring regEditionId;
+  query_reg_sz(h, L"ProductName", regProductName);
+  query_reg_sz(h, L"EditionID", regEditionId);
   wchar_t buf[512] = {};
-  DWORD size = (DWORD)(sizeof(buf) / sizeof(wchar_t));
+  DWORD size = (DWORD)sizeof(buf);
   DWORD type = 0;
-  if (RegGetValueW(h, nullptr, L"ProductName", RRF_RT_REG_SZ, &type, buf, &size) == ERROR_SUCCESS)
-    out.osProductName = buf;
-  size = (DWORD)(sizeof(buf) / sizeof(wchar_t));
   if (RegGetValueW(h, nullptr, L"DisplayVersion", RRF_RT_REG_SZ, &type, buf, &size) == ERROR_SUCCESS)
     out.osDisplayVersion = buf;
-  size = (DWORD)(sizeof(buf) / sizeof(wchar_t));
+  size = (DWORD)sizeof(buf);
   if (RegGetValueW(h, nullptr, L"CurrentBuild", RRF_RT_REG_SZ, &type, buf, &size) == ERROR_SUCCESS) {
     out.osBuild = buf;
     DWORD ubr = 0;
@@ -267,6 +390,7 @@ static void capture_os_info(MachineDetails& out) {
     }
   }
   RegCloseKey(h);
+  out.osProductName = compose_accurate_os_product_name(regProductName, regEditionId);
 }
 
 // SMBIOS RawSMBIOSData: first 8 bytes header (Used20CallingMethod, Major, Minor, DmiRev, Length), then SMBIOSTableData.

@@ -43,6 +43,7 @@ public partial class MainWindow : Window
     private UIElement? _rawView;
     private string _currentSection = "plans";
     private DispatcherTimer? _activityRefreshTimer;
+    private CancellationTokenSource? _ipcNotifyCts;
     private readonly Dictionary<string, Border> _sections = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, Button> _navButtons = new(StringComparer.OrdinalIgnoreCase);
     private readonly Grid _sectionHost = new();
@@ -147,6 +148,9 @@ public partial class MainWindow : Window
             _activityRefreshTimer?.Stop();
             _licenseRefreshTimer?.Stop();
             _feedbackHideTimer?.Stop();
+            _ipcNotifyCts?.Cancel();
+            _ipcNotifyCts?.Dispose();
+            _ipcNotifyCts = null;
             Environment.Exit(0);
         };
     }
@@ -236,6 +240,7 @@ public partial class MainWindow : Window
             _ = RefreshActivityStateAsync();
             UpdateLicenseGateVisuals();
             _ = AutoNavigateToActiveOperationAsync();
+            StartIpcNotifyListener();
         }
 #endif
     }
