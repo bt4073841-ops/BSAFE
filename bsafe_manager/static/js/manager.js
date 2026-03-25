@@ -119,6 +119,10 @@ var recoverBrowseSelected = null; // { path, type, name }
 var recoverManifestBrowseDelegated = false;
 /** Recover sub-tab layout: home | browse | image | baremetal (matches agent wizard steps). */
 var recoverUiView = 'home';
+/** When set, overrides the agent default repo for this recover session. */
+var recoverOverrideRepo = '';
+/** Cached disk volume rows for the currently selected .bdm. */
+var recoverDiskVolumes = [];
 
 function normalizeRecoverRepoPath(raw) {
   var t = String(raw || '').trim();
@@ -141,9 +145,95 @@ function normalizeRecoverRepoPath(raw) {
 }
 
 function recoverEffectiveRepo() {
+  if (recoverOverrideRepo) return recoverOverrideRepo;
   var ag = agents.find(function (a) { return a.machine === selMachine; });
   var r = (ag && ag.repo) ? String(ag.repo).trim() : '';
   return r ? normalizeRecoverRepoPath(r) : '';
+}
+
+function recoverSetRepo(path) {
+  var norm = normalizeRecoverRepoPath(path);
+  recoverOverrideRepo = norm;
+  var inp = document.getElementById('recoverRepoInput');
+  if (inp) inp.value = norm || '';
+  loadRepoPreview();
+}
+
+function recoverResetRepo() {
+  recoverOverrideRepo = '';
+  var ag = agents.find(function (a) { return a.machine === selMachine; });
+  var def = (ag && ag.repo) ? normalizeRecoverRepoPath(ag.repo) : '';
+  var inp = document.getElementById('recoverRepoInput');
+  if (inp) inp.value = def;
+  loadRepoPreview();
+}
+
+function recoverApplyRepoInput() {
+  var inp = document.getElementById('recoverRepoInput');
+  if (!inp) return;
+  var v = inp.value.trim();
+  if (!v) { recoverResetRepo(); return; }
+  recoverOverrideRepo = normalizeRecoverRepoPath(v);
+  inp.value = recoverOverrideRepo;
+  loadRepoPreview();
+}
+
+async function loadRepoPreview() {
+  var el = document.getElementById('recoverRepoPreview');
+  if (!el) return;
+  var repo = recoverEffectiveRepo();
+  if (!repo) {
+    el.innerHTML = '<span class="detail" style="color:var(--muted)">No repository path. Register a backup location or set a path above.</span>';
+    return;
+  }
+  el.innerHTML = '<span class="detail" style="color:var(--muted)">Loading repository info...</span>';
+  var fields = { repo: repo };
+  recoverApplyDestCreds(fields);
+  var r = await agentIpc('recover_repo_preview', fields);
+  if (!ipcOk(r)) {
+    el.innerHTML = '<div class="msg-err">' + escHtml(ipcErrMsg(r)) + '</div>';
+    return;
+  }
+  var d;
+  try { d = JSON.parse(ipcFields(r).data || '{}'); } catch (_) { d = {}; }
+  if (!d.ok) { el.innerHTML = '<div class="msg-err">' + escHtml(d.error || 'Unknown error') + '</div>'; return; }
+  var h = '<div class="recover-preview-grid">';
+  if (d.computerName) h += '<div class="recover-preview-item"><span class="recover-preview-label">Computer</span><span class="recover-preview-value">' + escHtml(d.computerName) + '</span></div>';
+  if (d.volumes) h += '<div class="recover-preview-item"><span class="recover-preview-label">Volumes</span><span class="recover-preview-value">' + escHtml(d.volumes) + '</span></div>';
+  var mCount = parseInt(d.manifestCount || '0', 10);
+  var dCount = parseInt(d.diskManifestCount || '0', 10);
+  h += '<div class="recover-preview-item"><span class="recover-preview-label">Snapshots</span><span class="recover-preview-value">' + mCount + ' volume' + (mCount !== 1 ? 's' : '') + ', ' + dCount + ' disk' + (dCount !== 1 ? 's' : '') + '</span></div>';
+  if (d.lastStarted) h += '<div class="recover-preview-item"><span class="recover-preview-label">Last backup</span><span class="recover-preview-value">' + escHtml(d.lastStarted) + (d.lastResult ? ' (' + escHtml(d.lastResult) + ')' : '') + '</span></div>';
+  if (d.latestTs) h += '<div class="recover-preview-item"><span class="recover-preview-label">Latest snapshot</span><span class="recover-preview-value">' + escHtml(d.latestTs) + (d.latestVolume ? ' - ' + escHtml(d.latestVolume) : '') + '</span></div>';
+  if (d.lastError) h += '<div class="recover-preview-item"><span class="recover-preview-label">Last error</span><span class="recover-preview-value" style="color:var(--red-text)">' + escHtml(d.lastError) + '</span></div>';
+  h += '</div>';
+  el.innerHTML = h;
+}
+
+function recoverApplyDestCreds(fields) {
+  var destSel = document.getElementById('recoverBrowseDestSelect');
+  var destName = destSel ? (destSel.value || '').trim() : '';
+  if (!destName) return;
+  fields.destination = destName;
+}
+
+function recoverBrowseForRepo() {
+  openRemoteFsBrowser('recoverRepoInput', {
+    pick: 'any',
+    onApply: function (p) { recoverSetRepo(p); }
+  });
+}
+
+function recoverFindBst() {
+  var repo = recoverEffectiveRepo();
+  openRemoteFsBrowser(null, {
+    pick: 'file',
+    seedPath: repo || 'C:\\',
+    onApply: function (path) {
+      recoverSetRepo(path);
+    }
+  });
+  setTimeout(function () { remoteFsFindBst(); }, 300);
 }
 
 function updateRecoverCrumbHtml() {
@@ -1161,7 +1251,11 @@ function showMachineTab(name, btn) {
     if (rp) rp.style.display = 'none';
     if (tb) tb.textContent = 'Add Location';
     recoverClearAddLocationForm();
+    recoverOverrideRepo = '';
+    var repoInp = document.getElementById('recoverRepoInput');
+    if (repoInp) repoInp.value = recoverEffectiveRepo();
     loadRemoteDestinations().then(function () { recoverPopulateDestDropdown(); });
+    loadRepoPreview();
     loadRemoteSnapshots();
   }
   if (name === 'logs') {
@@ -2079,6 +2173,7 @@ function parseSnapshotList(text) {
       rows.push({ kind: 'disk', filename: p[1], ts: p[2], machine: p[3], volCount: p[4], sizeBytes: p[5], volumes: p[6] });
     }
   }
+  rows.sort(function (a, b) { return (b.ts || '').localeCompare(a.ts || ''); });
   return rows;
 }
 
@@ -2107,12 +2202,78 @@ function selectRecoverSnapshot(filename, kind) {
   recoverManifestBrowsePath = '\\';
   recoverBrowseSelected = null;
   recoverManifestLastItems = [];
+  recoverDiskVolumes = [];
   var hint = document.getElementById('recoverSnapHint');
   if (hint) {
     hint.textContent = recoverSelectedManifest
       ? ('Selected snapshot: ' + recoverSelectedManifest + (recoverSelectedSnapshotKind === 'disk' ? ' (disk image)' : ''))
       : '';
   }
+  syncManifestPathUi();
+  refreshManifestBrowse();
+  if (recoverSelectedSnapshotKind === 'disk' && recoverSelectedManifest) {
+    loadDiskVolumes(recoverSelectedManifest);
+  } else {
+    renderDiskVolumesPicker([]);
+  }
+}
+
+async function loadDiskVolumes(bdmFilename) {
+  var el = document.getElementById('diskVolumesContent');
+  if (!el) return;
+  el.innerHTML = '<span class="detail" style="color:var(--muted)">Loading disk volumes...</span>';
+  var repo = recoverEffectiveRepo();
+  if (!repo) { el.innerHTML = '<div class="msg-err">No repository path.</div>'; return; }
+  var fields = { repo: repo, bdm: bdmFilename };
+  recoverApplyDestCreds(fields);
+  var r = await agentIpc('list_disk_volumes', fields);
+  if (!ipcOk(r)) { el.innerHTML = '<div class="msg-err">' + escHtml(ipcErrMsg(r)) + '</div>'; return; }
+  var vols = [];
+  var lines = String(r.output || '').split(/\r?\n/);
+  for (var i = 0; i < lines.length; i++) {
+    var p = lines[i].split('\t');
+    if (p[0] === 'VOL' && p.length >= 6) {
+      vols.push({ bsm: p[1], label: p[2], fs: p[3], startBytes: p[4], lengthBytes: p[5] });
+    }
+  }
+  recoverDiskVolumes = vols;
+  renderDiskVolumesPicker(vols);
+}
+
+function renderDiskVolumesPicker(vols) {
+  var el = document.getElementById('diskVolumesContent');
+  var panel = document.getElementById('diskVolumesPanel');
+  if (!el) return;
+  if (!vols || !vols.length) { el.innerHTML = ''; if (panel) panel.style.display = 'none'; return; }
+  if (panel) panel.style.display = '';
+  var h = '<table class="recover-snapshot-table"><thead><tr><th>Volume</th><th>Filesystem</th><th>Size</th><th>Manifest</th></tr></thead><tbody>';
+  for (var i = 0; i < vols.length; i++) {
+    var v = vols[i];
+    var sizeStr = fmtSizeBytes(v.lengthBytes || '0');
+    h += '<tr class="recover-snap-row" data-bsm="' + escAttr(v.bsm) + '" onclick="selectDiskVolumeBsm(this)">';
+    h += '<td style="font-weight:600">' + escHtml(v.label || 'Unknown') + '</td>';
+    h += '<td>' + escHtml(v.fs || '') + '</td>';
+    h += '<td>' + escHtml(sizeStr) + '</td>';
+    h += '<td class="detail">' + escHtml(v.bsm) + '</td>';
+    h += '</tr>';
+  }
+  h += '</tbody></table>';
+  el.innerHTML = h;
+}
+
+function selectDiskVolumeBsm(tr) {
+  if (!tr) return;
+  var bsm = tr.getAttribute('data-bsm') || '';
+  var rows = tr.parentElement.querySelectorAll('.recover-snap-row');
+  for (var i = 0; i < rows.length; i++) rows[i].classList.remove('recover-row-selected');
+  tr.classList.add('recover-row-selected');
+  recoverSelectedManifest = bsm;
+  recoverSelectedSnapshotKind = 'volume';
+  recoverManifestBrowsePath = '\\';
+  recoverBrowseSelected = null;
+  recoverManifestLastItems = [];
+  var hint = document.getElementById('recoverSnapHint');
+  if (hint) hint.textContent = 'Selected volume from disk: ' + bsm;
   syncManifestPathUi();
   refreshManifestBrowse();
 }
@@ -2278,7 +2439,9 @@ async function browseRepo() {
   var repo = recoverEffectiveRepo();
   var subpath = (document.getElementById('repoBrowsePath').value || '').trim().replace(/\\/g, '/');
   if (!repo) { el.innerHTML = '<div class="msg-err">No <strong>default backup repository</strong> for this agent.</div>'; if (upBtn) upBtn.disabled = !subpath; return; }
-  var r = await agentIpc('browse_repo', { repo: repo, path: subpath });
+  var browseFields = { repo: repo, path: subpath };
+  recoverApplyDestCreds(browseFields);
+  var r = await agentIpc('browse_repo', browseFields);
   if (!ipcOk(r)) { el.innerHTML = '<div class="msg-err">' + escHtml(ipcErrMsg(r)) + '</div>'; if (upBtn) upBtn.disabled = !subpath; return; }
   var items = ipcDataArray(r);
   if (upBtn) upBtn.disabled = !subpath;
@@ -2337,7 +2500,9 @@ async function loadRemoteSnapshots() {
     el.innerHTML = '<div class="msg-err">No <strong>default backup repository</strong> for this agent. Register a backup location or wait for a heartbeat that includes the repo path.</div>';
     return;
   }
-  var r = await agentIpc('list_snapshots', { repo: repo });
+  var snapFields = { repo: repo };
+  recoverApplyDestCreds(snapFields);
+  var r = await agentIpc('list_snapshots', snapFields);
   if (!ipcOk(r)) { el.innerHTML = '<div class="msg-err">' + escHtml(ipcErrMsg(r)) + '</div>'; return; }
   var out = r.output || '';
   var rows = parseSnapshotList(out);
@@ -2345,14 +2510,17 @@ async function loadRemoteSnapshots() {
     el.innerHTML = '<span class="detail" style="color:var(--muted)">No snapshots in this repository.</span>';
     return;
   }
-  var h = '<table class="recover-snapshot-table"><thead><tr><th></th><th>When (UTC)</th><th>Volume / disk</th><th>Mode</th><th>Size</th><th>Machine</th></tr></thead><tbody>';
+  var h = '<table class="recover-snapshot-table"><thead><tr><th>Type</th><th>When (UTC)</th><th>Volume / disk</th><th>Mode</th><th>Size</th><th>Machine</th></tr></thead><tbody>';
   for (var j = 0; j < rows.length; j++) {
     var row = rows[j];
     var isVol = row.kind === 'volume';
     var volLabel = isVol ? (row.volume || '\u2014') : ((row.volCount || '0') + ' vols');
     var modeLabel = isVol ? (row.mode || 'incremental') : 'disk';
+    var typeBadge = isVol
+      ? '<span class="badge badge-neutral" style="font-size:.7rem">VOL</span>'
+      : '<span class="badge badge-warning" style="font-size:.7rem">DISK</span>';
     h += '<tr class="recover-snap-row" data-filename="' + escAttr(row.filename) + '" data-kind="' + escAttr(row.kind) + '" onclick="selectRecoverSnapshotEl(this)">';
-    h += '<td>' + (isVol ? '&#128196;' : '&#128424;') + '</td>';
+    h += '<td>' + typeBadge + '</td>';
     h += '<td>' + escHtml(row.ts || '\u2014') + '</td>';
     h += '<td style="font-weight:600">' + escHtml(volLabel) + '</td>';
     h += '<td>' + escHtml(modeLabel) + '</td>';

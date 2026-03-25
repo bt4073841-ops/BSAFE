@@ -480,6 +480,19 @@
     <div id="recoverWsBanner" class="panel-card" style="display:none;margin-bottom:1rem" role="status" aria-live="polite"></div>
 
     <div id="rcvHome">
+      <div class="panel-card" style="margin-bottom:1.25rem">
+        <h3 style="margin:0 0 .5rem">Repository</h3>
+        <p class="detail" style="margin-bottom:.65rem">Defaults to the agent's registered backup path. Change to open a different backup location.</p>
+        <div style="display:flex;gap:.5rem;flex-wrap:wrap;align-items:center">
+          <input type="text" id="recoverRepoInput" class="recover-path-input" style="flex:1;min-width:200px" placeholder="e.g. D:\Backup or \\server\share" autocomplete="off">
+          <button type="button" class="btn btn-ghost btn-sm" onclick="recoverApplyRepoInput()" title="Load this repo">Open</button>
+          <button type="button" class="btn btn-ghost btn-sm" onclick="recoverBrowseForRepo()" title="Browse folders on the agent">Browse</button>
+          <button type="button" class="btn btn-ghost btn-sm" onclick="recoverFindBst()" title="Search for bsafe.bst files on the agent">Find bsafe.bst</button>
+          <button type="button" class="btn btn-ghost btn-sm" onclick="recoverResetRepo()" title="Reset to agent default">Reset</button>
+        </div>
+        <div id="recoverRepoPreview" style="margin-top:.75rem"></div>
+      </div>
+
       <h3 class="agent-landing-title">Choose Recovery Action</h3>
       <p class="agent-landing-sub">Start by choosing what you want to do. Then select the backup location and snapshot to open or restore. Operations run on the agent through the Manager.</p>
       <div class="agent-action-card-grid">
@@ -537,12 +550,18 @@
 
     <div class="panel-card recover-browser-card">
       <h3>Backups on this agent</h3>
-      <p class="detail">Pick a volume snapshot (.bsm) to open the file browser (same catalog view as the BSAFE Configurator). Disk snapshots (.bdm) can be used for restore commands but do not support this file tree.</p>
+      <p class="detail">Pick a volume snapshot (.bsm) to open the file browser. Pick a disk snapshot (.bdm) to see volumes inside it.</p>
       <div class="recover-toolbar">
         <span id="recoverSnapHint" class="detail" style="color:var(--muted)"></span>
         <button type="button" class="btn btn-ghost btn-sm" onclick="loadRemoteSnapshots()">Refresh list</button>
       </div>
       <div id="remoteSnapshotsContent" class="recover-table-wrap detail">Open this tab or click Refresh list to load snapshots.</div>
+    </div>
+
+    <div class="panel-card recover-browser-card" id="diskVolumesPanel" style="display:none">
+      <h3>Disk snapshot volumes</h3>
+      <p class="detail">This disk snapshot contains multiple volume backups. Select a volume to open its file browser, or use the disk manifest directly for a full-disk restore.</p>
+      <div id="diskVolumesContent"></div>
     </div>
 
     <div class="panel-card recover-browser-card">
