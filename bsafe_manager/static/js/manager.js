@@ -119,8 +119,6 @@ var recoverBrowseSelected = null; // { path, type, name }
 var recoverManifestBrowseDelegated = false;
 /** Recover sub-tab layout: home | browse | image | baremetal (matches agent wizard steps). */
 var recoverUiView = 'home';
-/** After openMachine(), re-seed recover repo path input from agent default. */
-var recoverRepoPathSeededForMachine = '';
 
 function normalizeRecoverRepoPath(raw) {
   var t = String(raw || '').trim();
@@ -142,46 +140,10 @@ function normalizeRecoverRepoPath(raw) {
   return norm;
 }
 
-function recoverRepoPathRaw() {
-  var inp = document.getElementById('recoverRepoPathInput');
-  return inp ? String(inp.value || '').trim() : '';
-}
-
 function recoverEffectiveRepo() {
-  var raw = recoverRepoPathRaw();
-  if (raw) return normalizeRecoverRepoPath(raw);
   var ag = agents.find(function (a) { return a.machine === selMachine; });
-  return (ag && ag.repo) ? String(ag.repo).trim() : '';
-}
-
-function updateRecoverSessionRepoHint() {
-  var hint = document.getElementById('recoverRepoResolvedLine');
-  if (!hint) return;
-  var ag = agents.find(function (a) { return a.machine === selMachine; });
-  var def = (ag && ag.repo) ? String(ag.repo).trim() : '';
-  var raw = recoverRepoPathRaw();
-  var eff = recoverEffectiveRepo();
-  if (!eff) {
-    hint.textContent = 'Enter a repository path above, or register this agent with a backup location.';
-    return;
-  }
-  var note = '';
-  if (def && eff !== def && raw) note = ' (overrides agent default for this Recover session)';
-  else if (!raw && def) note = ' (agent registered path)';
-  hint.innerHTML = 'Effective path on agent: <code style="word-break:break-all">' + escHtml(eff) + '</code>' + escHtml(note);
-}
-
-function seedRecoverRepoPathInput() {
-  var inp = document.getElementById('recoverRepoPathInput');
-  if (!inp) return;
-  if (recoverRepoPathSeededForMachine === selMachine) {
-    updateRecoverSessionRepoHint();
-    return;
-  }
-  recoverRepoPathSeededForMachine = selMachine;
-  var ag = agents.find(function (a) { return a.machine === selMachine; });
-  inp.value = (ag && ag.repo) ? ag.repo : '';
-  updateRecoverSessionRepoHint();
+  var r = (ag && ag.repo) ? String(ag.repo).trim() : '';
+  return r ? normalizeRecoverRepoPath(r) : '';
 }
 
 function updateRecoverCrumbHtml() {
@@ -212,7 +174,6 @@ function rcvShowView(v) {
   vis(img, v === 'image');
   vis(bm, v === 'baremetal');
   vis(rv, v === 'image' || v === 'baremetal');
-  updateRecoverSessionRepoHint();
   updateRecoverCrumbHtml();
 }
 
@@ -1195,7 +1156,6 @@ function showMachineTab(name, btn) {
     updateLiveChannelBanners();
     rcvShowView('home');
     ensureManifestBrowseDelegate();
-    seedRecoverRepoPathInput();
     var rp = document.getElementById('recoverAddLocPanel');
     var tb = document.getElementById('recoverAddLocToggleBtn');
     if (rp) rp.style.display = 'none';
@@ -1815,7 +1775,7 @@ function repoSubpathFromAgentFullPath(repoRoot, fullPath) {
 
 function openRemoteRepoSubpathBrowser() {
   var repo = recoverEffectiveRepo();
-  if (!repo) { showToast('Set repository root first.', 'error'); return; }
+  if (!repo) { showToast('No default backup repository for this agent. Register a backup location or wait for heartbeat.', 'error'); return; }
   var subEl = document.getElementById('repoBrowsePath');
   var sub = subEl ? String(subEl.value || '').trim().replace(/\//g, '\\') : '';
   var seed = sub ? joinAgentFsPath(repo, sub) : repo;
@@ -1827,7 +1787,7 @@ function openRemoteRepoSubpathBrowser() {
       if (!isDir) return;
       var rel = repoSubpathFromAgentFullPath(repo, fullPath);
       if (rel == null) {
-        showToast('Pick a folder inside the repository root (or align repository root with the agent path).', 'error');
+        showToast('Pick a folder inside the agent default backup repository, or fix the registered repo path.', 'error');
         return;
       }
       var inp = document.getElementById('repoBrowsePath');
@@ -2018,7 +1978,6 @@ function remoteFsApplyCurrentFolder() {
   }
   var inp = document.getElementById(remoteFsTargetInputId);
   if (inp) inp.value = remoteFsCurrentPath;
-  if (remoteFsTargetInputId === 'recoverRepoPathInput') updateRecoverSessionRepoHint();
   closeRemoteFsModal();
   showToast('Folder path applied.', 'success');
 }
@@ -2033,7 +1992,6 @@ function remoteFsApplySelected() {
   if (!remoteFsTargetInputId || !remoteFsSelected) return;
   var inp = document.getElementById(remoteFsTargetInputId);
   if (inp) inp.value = remoteFsSelected.fullPath;
-  if (remoteFsTargetInputId === 'recoverRepoPathInput') updateRecoverSessionRepoHint();
   closeRemoteFsModal();
   showToast('Path applied.', 'success');
 }
@@ -2156,7 +2114,7 @@ async function refreshManifestBrowse() {
   el.innerHTML = '<span class="detail" style="color:var(--muted)">Loading catalog...</span>';
   var repo = recoverEffectiveRepo();
   if (!repo) {
-    el.innerHTML = '<div class="msg-err">Set <strong>Repository root</strong> above (e.g. folder with bsafe.bst), or register this agent with a backup location.</div>';
+    el.innerHTML = '<div class="msg-err">No <strong>default backup repository</strong> for this agent. Register a backup location or wait for a heartbeat that includes the repo path.</div>';
     return;
   }
   var destSel = document.getElementById('recoverBrowseDestSelect');
@@ -2221,7 +2179,7 @@ async function extractSelectedOnAgent() {
     return;
   }
   var repo = recoverEffectiveRepo();
-  if (!repo) { if (msgEl) msgEl.innerHTML = '<div class="msg-err">Set <strong>Repository root</strong> above or register this agent with a repo.</div>'; return; }
+  if (!repo) { if (msgEl) msgEl.innerHTML = '<div class="msg-err">No <strong>default backup repository</strong> for this agent. Register a backup location or wait for heartbeat.</div>'; return; }
   var outInp = document.getElementById('recoverExtractOutPath');
   var outPath = (outInp && String(outInp.value || '').trim()) || '';
   if (!outPath) {
@@ -2252,7 +2210,7 @@ async function browseRepo() {
   el.innerHTML = '<span style="color:var(--muted)">Loading...</span>';
   var repo = recoverEffectiveRepo();
   var subpath = (document.getElementById('repoBrowsePath').value || '').trim().replace(/\\/g, '/');
-  if (!repo) { el.innerHTML = '<div class="msg-err">Set <strong>Repository root</strong> above.</div>'; if (upBtn) upBtn.disabled = !subpath; return; }
+  if (!repo) { el.innerHTML = '<div class="msg-err">No <strong>default backup repository</strong> for this agent.</div>'; if (upBtn) upBtn.disabled = !subpath; return; }
   var r = await agentIpc('browse_repo', { repo: repo, path: subpath });
   if (!ipcOk(r)) { el.innerHTML = '<div class="msg-err">' + escHtml(ipcErrMsg(r)) + '</div>'; if (upBtn) upBtn.disabled = !subpath; return; }
   var items = ipcDataArray(r);
@@ -2309,7 +2267,7 @@ async function loadRemoteSnapshots() {
   el.innerHTML = '<span class="detail" style="color:var(--muted)">Loading snapshots...</span>';
   var repo = recoverEffectiveRepo();
   if (!repo) {
-    el.innerHTML = '<div class="msg-err">Set <strong>Repository root</strong> at the top of this tab (folder with <code>bsafe.bst</code>, or path to <code>bsafe.bst</code> / <code>.bsm</code> / <code>.bdm</code>), or register this agent with a default backup location.</div>';
+    el.innerHTML = '<div class="msg-err">No <strong>default backup repository</strong> for this agent. Register a backup location or wait for a heartbeat that includes the repo path.</div>';
     return;
   }
   var r = await agentIpc('list_snapshots', { repo: repo });
@@ -2345,7 +2303,7 @@ async function runRemoteRestore() {
   var msgEl = document.getElementById('restoreMsg');
   var repo = recoverEffectiveRepo();
   if (!manifest) { if (msgEl) msgEl.innerHTML = '<div class="msg-err">Manifest name is required (e.g. snapshot.bsm).</div>'; return; }
-  if (!repo) { if (msgEl) msgEl.innerHTML = '<div class="msg-err">Set <strong>Repository root</strong> above or register this agent with a repo.</div>'; return; }
+  if (!repo) { if (msgEl) msgEl.innerHTML = '<div class="msg-err">No <strong>default backup repository</strong> for this agent. Register a backup location or wait for heartbeat.</div>'; return; }
   var args = '--repo "' + repo.replace(/"/g, '\\"') + '" --manifest "' + manifest.replace(/"/g, '\\"') + '"';
   if (to) args += ' --to "' + to.replace(/"/g, '\\"') + '"';
   await queueRemoteCommand('restore', args, 'restoreMsg');
@@ -2355,7 +2313,7 @@ async function runRemoteVerify() {
   var repo = recoverEffectiveRepo();
   var msgEl = document.getElementById('verifyMsg');
   if (!repo) {
-    if (msgEl) msgEl.innerHTML = '<div class="msg-err">Set <strong>Repository root</strong> above or register this agent with a repo.</div>';
+    if (msgEl) msgEl.innerHTML = '<div class="msg-err">No <strong>default backup repository</strong> for this agent. Register a backup location or wait for heartbeat.</div>';
     return;
   }
   await queueRemoteCommand('verify', '--repo "' + repo.replace(/"/g, '\\"') + '" --latest', 'verifyMsg');
@@ -2714,7 +2672,6 @@ function openMachine(name, plan) {
   plan = plan || '';
   selMachine = name;
   selPlan = plan;
-  recoverRepoPathSeededForMachine = '';
   recoverSelectedManifest = '';
   recoverSelectedSnapshotKind = '';
   recoverManifestBrowsePath = '\\';

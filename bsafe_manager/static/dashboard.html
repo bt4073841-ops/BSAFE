@@ -478,17 +478,6 @@
     <div class="agent-breadcrumb-bar" aria-label="Recovery navigation"><span id="recoverCrumb"><span class="bc-current">Recover</span></span></div>
     <div id="recoverWsBanner" class="panel-card" style="display:none;margin-bottom:1rem" role="status" aria-live="polite"></div>
 
-    <div id="recoverSessionRepoPanel" class="panel-card recover-session-repo" style="margin-bottom:1rem">
-      <h3 style="margin:0 0 .35rem;font-size:1rem">Backup location (recover)</h3>
-      <p class="detail" style="margin-bottom:.65rem">Like the BSAFE agent app: the folder that contains <code>bsafe.bst</code>, or the full path to <code>bsafe.bst</code>, a volume snapshot (<code>.bsm</code> under <code>…\manifests\</code>), or a disk snapshot (<code>.bdm</code> under <code>…\disks\</code>). UNC paths are allowed if the agent can reach them (use <strong>Backup locations</strong> below for stored credentials).</p>
-      <div class="form-row"><label for="recoverRepoPathInput">Repository root</label>
-        <div class="input-with-browse">
-          <input type="text" id="recoverRepoPathInput" class="recover-path-input" style="max-width:none;width:100%" placeholder="Filled with the agent default when you open Recover; change to open another backup" autocomplete="off" oninput="updateRecoverSessionRepoHint()">
-          <button type="button" class="btn btn-ghost btn-sm" onclick="openRemoteFsBrowser('recoverRepoPathInput',{pick:'any'})" title="Browse bsafe.bst, repo folder, or any path on the agent">Browse…</button>
-        </div></div>
-      <div id="recoverRepoResolvedLine" class="detail" style="color:var(--muted);word-break:break-all;margin-top:.25rem"></div>
-    </div>
-
     <div id="rcvHome">
       <h3 class="agent-landing-title">Choose Recovery Action</h3>
       <p class="agent-landing-sub">Start by choosing what you want to do. Then select the backup location and snapshot to open or restore. Operations run on the agent through the Manager.</p>
@@ -588,7 +577,7 @@
       <div class="recover-browser-toolbar">
         <button type="button" class="btn btn-ghost btn-sm" id="repoBrowseUpBtn" onclick="repoBrowseUp()" disabled>Up</button>
         <input type="text" id="repoBrowsePath" class="recover-path-input" placeholder="Sub-path under repo (empty = root)">
-        <button type="button" class="btn btn-ghost btn-sm" onclick="openRemoteRepoSubpathBrowser()" title="Browse folders on the agent; path must be under repository root">Browse…</button>
+        <button type="button" class="btn btn-ghost btn-sm" onclick="openRemoteRepoSubpathBrowser()" title="Browse folders on the agent; path must be under the agent default backup repository">Browse…</button>
         <button type="button" class="btn btn-ghost btn-sm" onclick="browseRepo()">Open / Refresh</button>
       </div>
       <div id="repoBrowseContent" class="recover-table-wrap"></div>
@@ -614,7 +603,7 @@
     <div id="rcvRestoreVerifyWrap" style="display:none">
     <div class="panel-card">
       <h3>Restore</h3>
-      <p class="detail">Uses <strong>Repository root</strong> at the top of the Recover tab. Queue a <code>restore</code> on the agent. Set manifest to a .bsm/.bdm name or path. From <strong>Browse Files</strong>, use <strong>Use snapshot for restore</strong> to copy the selected snapshot name.</p>
+      <p class="detail">Uses this agent's <strong>default backup repository</strong> from registration or heartbeat. Queue a <code>restore</code> on the agent. Set manifest to a .bsm/.bdm name or path. From <strong>Browse Files</strong>, use <strong>Use snapshot for restore</strong> to copy the selected snapshot name.</p>
       <div class="form-grid" style="margin-top:.75rem">
         <div class="form-row"><label>Manifest (.bsm / .bdm)</label>
           <div class="input-with-browse">

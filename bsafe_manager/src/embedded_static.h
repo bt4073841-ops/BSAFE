@@ -570,17 +570,6 @@ static const std::string kEmbeddedDashboardHtml =
     <div class="agent-breadcrumb-bar" aria-label="Recovery navigation"><span id="recoverCrumb"><span class="bc-current">Recover</span></span></div>
     <div id="recoverWsBanner" class="panel-card" style="display:none;margin-bottom:1rem" role="status" aria-live="polite"></div>
 
-    <div id="recoverSessionRepoPanel" class="panel-card recover-session-repo" style="margin-bottom:1rem">
-      <h3 style="margin:0 0 .35rem;font-size:1rem">Backup location (recover)</h3>
-      <p class="detail" style="margin-bottom:.65rem">Like the BSAFE agent app: the folder that contains <code>bsafe.bst</code>, or the full path to <code>bsafe.bst</code>, a volume snapshot (<code>.bsm</code> under <code>…\manifests\</code>), or a disk snapshot (<code>.bdm</code> under <code>…\disks\</code>). UNC paths are allowed if the agent can reach them (use <strong>Backup locations</strong> below for stored credentials).</p>
-      <div class="form-row"><label for="recoverRepoPathInput">Repository root</label>
-        <div class="input-with-browse">
-          <input type="text" id="recoverRepoPathInput" class="recover-path-input" style="max-width:none;width:100%" placeholder="Filled with the agent default when you open Recover; change to open another backup" autocomplete="off" oninput="updateRecoverSessionRepoHint()">
-          <button type="button" class="btn btn-ghost btn-sm" onclick="openRemoteFsBrowser('recoverRepoPathInput',{pick:'any'})" title="Browse bsafe.bst, repo folder, or any path on the agent">Browse…</button>
-        </div></div>
-      <div id="recoverRepoResolvedLine" class="detail" style="color:var(--muted);word-break:break-all;margin-top:.25rem"></div>
-    </div>
-
     <div id="rcvHome">
       <h3 class="agent-landing-title">Choose Recovery Action</h3>
       <p class="agent-landing-sub">Start by choosing what you want to do. Then select the backup location and snapshot to open or restore. Operations run on the agent through the Manager.</p>
@@ -680,8 +669,7 @@ static const std::string kEmbeddedDashboardHtml =
       <div class="recover-browser-toolbar">
         <button type="button" class="btn btn-ghost btn-sm" id="repoBrowseUpBtn" onclick="repoBrowseUp()" disabled>Up</button>
         <input type="text" id="repoBrowsePath" class="recover-path-input" placeholder="Sub-path under repo (empty = root)">
-)_BE2_" +
-  R"_BE3_(        <button type="button" class="btn btn-ghost btn-sm" onclick="openRemoteRepoSubpathBrowser()" title="Browse folders on the agent; path must be under repository root">Browse…</button>
+        <button type="button" class="btn btn-ghost btn-sm" onclick="openRemoteRepoSubpathBrowser()" title="Browse folders on the agent; path must be under the agent default backup repository">Browse…</button>
         <button type="button" class="btn btn-ghost btn-sm" onclick="browseRepo()">Open / Refresh</button>
       </div>
       <div id="repoBrowseContent" class="recover-table-wrap"></div>
@@ -700,14 +688,15 @@ static const std::string kEmbeddedDashboardHtml =
       <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:.5rem;margin-bottom:.75rem">
         <h3 class="agent-landing-title" style="margin:0">Bare Metal Recovery</h3>
         <button type="button" class="btn btn-ghost btn-sm" onclick="rcvShowView('home')">Back</button>
-      </div>
+)_BE2_" +
+  R"_BE3_(      </div>
       <p class="agent-landing-sub" style="margin-bottom:1rem">Restore to a physical disk using a disk snapshot (.bdm). Set the manifest and target path for the agent. Use <strong>Browse Files</strong> first if you need to confirm snapshot names.</p>
     </div>
 
     <div id="rcvRestoreVerifyWrap" style="display:none">
     <div class="panel-card">
       <h3>Restore</h3>
-      <p class="detail">Uses <strong>Repository root</strong> at the top of the Recover tab. Queue a <code>restore</code> on the agent. Set manifest to a .bsm/.bdm name or path. From <strong>Browse Files</strong>, use <strong>Use snapshot for restore</strong> to copy the selected snapshot name.</p>
+      <p class="detail">Uses this agent's <strong>default backup repository</strong> from registration or heartbeat. Queue a <code>restore</code> on the agent. Set manifest to a .bsm/.bdm name or path. From <strong>Browse Files</strong>, use <strong>Use snapshot for restore</strong> to copy the selected snapshot name.</p>
       <div class="form-grid" style="margin-top:.75rem">
         <div class="form-row"><label>Manifest (.bsm / .bdm)</label>
           <div class="input-with-browse">
@@ -877,8 +866,7 @@ static const std::string kEmbeddedDashboardHtml =
 </div><!-- /layout -->
 
 <!-- Schedule edit modal -->
-)_BE3_" +
-  R"_BE4_(<div class="modal-overlay" id="schedEditModal" onclick="if(event.target===this)closeSchedEditModal()">
+<div class="modal-overlay" id="schedEditModal" onclick="if(event.target===this)closeSchedEditModal()">
   <div class="modal-card">
     <div class="modal-title">Edit Scheduled Time</div>
     <div class="form-row"><label>New schedule (local time)</label><input id="schedEditWhen" type="datetime-local" step="60"></div>
@@ -893,7 +881,7 @@ static const std::string kEmbeddedDashboardHtml =
 <script src="/static/js/manager.js"></script>
 </body>
 </html>
-)_BE4_";
+)_BE3_";
 
 static const std::string kEmbeddedManagerCss =
   std::string(R"_BE0_(/* BSAFE Manager - Design tokens aligned with bsafe_ui (WPF agent): root #101224, bar #161930, cards #1a1e37 */
@@ -1665,8 +1653,6 @@ var recoverBrowseSelected = null; // { path, type, name }
 var recoverManifestBrowseDelegated = false;
 /** Recover sub-tab layout: home | browse | image | baremetal (matches agent wizard steps). */
 var recoverUiView = 'home';
-/** After openMachine(), re-seed recover repo path input from agent default. */
-var recoverRepoPathSeededForMachine = '';
 
 function normalizeRecoverRepoPath(raw) {
   var t = String(raw || '').trim();
@@ -1688,46 +1674,10 @@ function normalizeRecoverRepoPath(raw) {
   return norm;
 }
 
-function recoverRepoPathRaw() {
-  var inp = document.getElementById('recoverRepoPathInput');
-  return inp ? String(inp.value || '').trim() : '';
-}
-
 function recoverEffectiveRepo() {
-  var raw = recoverRepoPathRaw();
-  if (raw) return normalizeRecoverRepoPath(raw);
   var ag = agents.find(function (a) { return a.machine === selMachine; });
-  return (ag && ag.repo) ? String(ag.repo).trim() : '';
-}
-
-function updateRecoverSessionRepoHint() {
-  var hint = document.getElementById('recoverRepoResolvedLine');
-  if (!hint) return;
-  var ag = agents.find(function (a) { return a.machine === selMachine; });
-  var def = (ag && ag.repo) ? String(ag.repo).trim() : '';
-  var raw = recoverRepoPathRaw();
-  var eff = recoverEffectiveRepo();
-  if (!eff) {
-    hint.textContent = 'Enter a repository path above, or register this agent with a backup location.';
-    return;
-  }
-  var note = '';
-  if (def && eff !== def && raw) note = ' (overrides agent default for this Recover session)';
-  else if (!raw && def) note = ' (agent registered path)';
-  hint.innerHTML = 'Effective path on agent: <code style="word-break:break-all">' + escHtml(eff) + '</code>' + escHtml(note);
-}
-
-function seedRecoverRepoPathInput() {
-  var inp = document.getElementById('recoverRepoPathInput');
-  if (!inp) return;
-  if (recoverRepoPathSeededForMachine === selMachine) {
-    updateRecoverSessionRepoHint();
-    return;
-  }
-  recoverRepoPathSeededForMachine = selMachine;
-  var ag = agents.find(function (a) { return a.machine === selMachine; });
-  inp.value = (ag && ag.repo) ? ag.repo : '';
-  updateRecoverSessionRepoHint();
+  var r = (ag && ag.repo) ? String(ag.repo).trim() : '';
+  return r ? normalizeRecoverRepoPath(r) : '';
 }
 
 function updateRecoverCrumbHtml() {
@@ -1758,7 +1708,6 @@ function rcvShowView(v) {
   vis(img, v === 'image');
   vis(bm, v === 'baremetal');
   vis(rv, v === 'image' || v === 'baremetal');
-  updateRecoverSessionRepoHint();
   updateRecoverCrumbHtml();
 }
 
@@ -1933,8 +1882,7 @@ function dashWsOnHeartbeat(msg) {
       if (payload.license_plan) agents[i].license_plan = payload.license_plan;
       if (payload.license_plan_id) agents[i].license_plan_id = payload.license_plan_id;
       if (msg.ws_connected !== undefined && msg.ws_connected !== null) {
-)_BE0_") +
-  R"_BE1_(        agents[i].ws_connected = !!msg.ws_connected;
+        agents[i].ws_connected = !!msg.ws_connected;
       }
       break;
     }
@@ -1981,7 +1929,8 @@ function managerDisplayLocale() {
   }
 }
 
-var FMT_TS_MONTH_EN = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+)_BE0_") +
+  R"_BE1_(var FMT_TS_MONTH_EN = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
 /** e.g. 1 -> "1st", 12 -> "12th", 23 -> "23rd" (avoids 03/03 style ambiguity). */
 function ordinalDayEn(dayOfMonth) {
@@ -2278,8 +2227,7 @@ function agentLicenseBadge(a) {
   if (st === 'active') return '<span class="badge badge-success" style="font-size:.65rem">licensed</span>';
   if (st === 'expired') return '<span class="badge badge-warning" style="font-size:.65rem">expired</span>';
   if (st === 'revoked') return '<span class="badge badge-failure" style="font-size:.65rem">revoked</span>';
-)_BE1_" +
-  R"_BE2_(  if (st === 'inactive') return '<span class="badge badge-neutral" style="font-size:.65rem">not licensed</span>';
+  if (st === 'inactive') return '<span class="badge badge-neutral" style="font-size:.65rem">not licensed</span>';
   return '<span class="badge badge-neutral" style="font-size:.65rem">license unknown</span>';
 }
 
@@ -2306,7 +2254,8 @@ function dashMetricCard(spec) {
   var attrs = '';
   if (clickable) {
     var a11y = spec.ariaLabel || (spec.title + '. Open related view.');
-    attrs = ' tabindex="0" role="button" aria-label="' + escHtml(a11y) + '" data-dash-panel="' + panel + '"';
+)_BE1_" +
+  R"_BE2_(    attrs = ' tabindex="0" role="button" aria-label="' + escHtml(a11y) + '" data-dash-panel="' + panel + '"';
     if (rf) attrs += ' data-dash-report-filter="' + rf + '"';
     if (scrollTo) attrs += ' data-dash-scroll="' + scrollTo + '"';
   }
@@ -2551,8 +2500,7 @@ function renderActivity() {
     var dc = isR ? 'dot-pulse' : a.status === 'success' ? 'dot-green' : a.status === 'failure' ? 'dot-red' : 'dot-gray';
     var oc = opBadgeClass(a.status);
     var prog = '';
-)_BE2_" +
-  R"_BE3_(    if (isR && a.progress_pct >= 0) prog = '<div class="progress-bar"><div class="progress-fill" style="width:' + safeProgressWidthPct(a.progress_pct) + '%"></div></div>';
+    if (isR && a.progress_pct >= 0) prog = '<div class="progress-bar"><div class="progress-fill" style="width:' + safeProgressWidthPct(a.progress_pct) + '%"></div></div>';
     var err = a.error ? '<div class="detail" style="color:var(--red)">' + escHtml(a.error) + '</div>' : '';
     var machineSafe = jsAttrString(a.machine);
     var planSafe = jsAttrString(a.plan_name || 'default');
@@ -2571,7 +2519,8 @@ function renderActivity() {
 // ---------------------------------------------------------------------------
 function translateLogError(err) {
   if (!err) return null;
-  var t = err.toLowerCase();
+)_BE2_" +
+  R"_BE3_(  var t = err.toLowerCase();
   if (t.indexOf('insufficient free space') >= 0 || t.indexOf('disk full') >= 0 || t.indexOf('not enough space') >= 0)
     return 'Destination is out of space. Free up space or choose a different destination.';
   if (t.indexOf('cannot access') >= 0 || t.indexOf('cannot reach') >= 0 || t.indexOf('network share') >= 0)
@@ -2744,7 +2693,6 @@ function showMachineTab(name, btn) {
     updateLiveChannelBanners();
     rcvShowView('home');
     ensureManifestBrowseDelegate();
-    seedRecoverRepoPathInput();
     var rp = document.getElementById('recoverAddLocPanel');
     var tb = document.getElementById('recoverAddLocToggleBtn');
     if (rp) rp.style.display = 'none';
@@ -2846,8 +2794,7 @@ function resetPlanForm() {
 function bkShowView(view) {
   bkCurrentView = view;
   var views = ['bkHome', 'bkDest', 'bkPlanList', 'bkPlanForm'];
-)_BE3_" +
-  R"_BE4_(  for (var i = 0; i < views.length; i++) {
+  for (var i = 0; i < views.length; i++) {
     var el = document.getElementById(views[i]);
     if (el) el.style.display = 'none';
   }
@@ -2869,7 +2816,8 @@ function bkShowView(view) {
     var titleEl = document.getElementById('planFormTitle');
     if (titleEl) titleEl.textContent = editingPlanName ? 'Edit Plan: ' + editingPlanName : 'Create Plan';
     populatePlanDestDropdown().then(function () { loadDiskVolumes(); });
-    document.getElementById('planEncrypt').onchange = function () {
+)_BE3_" +
+  R"_BE4_(    document.getElementById('planEncrypt').onchange = function () {
       document.getElementById('planEncryptPwRow').style.display = this.checked ? '' : 'none';
     };
   }
@@ -3140,8 +3088,7 @@ async function populateVolumeSelectFromAgent(target, options) {
   var includeBlank = !!options.includeBlank;
   var blankLabel = options.blankLabel || '(optional)';
   var showToastOnError = options.showToastOnError !== false;
-)_BE4_" +
-  R"_BE5_(  var showToastIfEmpty = options.showToastIfEmpty === true;
+  var showToastIfEmpty = options.showToastIfEmpty === true;
 
   sel.innerHTML = '<option value="">Loading...</option>';
   var r = await agentIpc('list_disk_volumes', {});
@@ -3185,7 +3132,8 @@ async function populateVolumeSelectFromAgent(target, options) {
   for (var i = 0; i < items.length; i++) {
     var opt = document.createElement('option');
     opt.value = items[i].value || items[i].path || items[i].letter || items[i].label || items[i];
-    opt.textContent = items[i].label || items[i].name || opt.value;
+)_BE4_" +
+  R"_BE5_(    opt.textContent = items[i].label || items[i].name || opt.value;
     sel.appendChild(opt);
   }
 }
@@ -3366,7 +3314,7 @@ function repoSubpathFromAgentFullPath(repoRoot, fullPath) {
 
 function openRemoteRepoSubpathBrowser() {
   var repo = recoverEffectiveRepo();
-  if (!repo) { showToast('Set repository root first.', 'error'); return; }
+  if (!repo) { showToast('No default backup repository for this agent. Register a backup location or wait for heartbeat.', 'error'); return; }
   var subEl = document.getElementById('repoBrowsePath');
   var sub = subEl ? String(subEl.value || '').trim().replace(/\//g, '\\') : '';
   var seed = sub ? joinAgentFsPath(repo, sub) : repo;
@@ -3378,7 +3326,7 @@ function openRemoteRepoSubpathBrowser() {
       if (!isDir) return;
       var rel = repoSubpathFromAgentFullPath(repo, fullPath);
       if (rel == null) {
-        showToast('Pick a folder inside the repository root (or align repository root with the agent path).', 'error');
+        showToast('Pick a folder inside the agent default backup repository, or fix the registered repo path.', 'error');
         return;
       }
       var inp = document.getElementById('repoBrowsePath');
@@ -3473,8 +3421,7 @@ async function remoteFsRefresh() {
   var msgEl = document.getElementById('remoteFsMsg');
   var wrap = document.getElementById('remoteFsTableWrap');
   if (remoteFsLoading) return;
-)_BE5_" +
-  R"_BE6_(  var pi = document.getElementById('remoteFsPathInput');
+  var pi = document.getElementById('remoteFsPathInput');
   remoteFsCurrentPath = (pi && String(pi.value || '').trim()) || 'C:\\';
   if (/^[A-Za-z]:$/i.test(remoteFsCurrentPath)) remoteFsCurrentPath += '\\';
   if (pi) pi.value = remoteFsCurrentPath;
@@ -3509,7 +3456,8 @@ function remoteFsRenderTable(items) {
     var da = a.type === 'dir' ? 0 : 1;
     var db = b.type === 'dir' ? 0 : 1;
     if (da !== db) return da - db;
-    return String(a.name || '').localeCompare(String(b.name || ''), undefined, { sensitivity: 'base' });
+)_BE5_" +
+  R"_BE6_(    return String(a.name || '').localeCompare(String(b.name || ''), undefined, { sensitivity: 'base' });
   });
   var h = '<table class="recover-file-table remote-fs-table"><thead><tr><th>Name</th><th>Type</th><th>Size</th><th>Modified</th></tr></thead><tbody>';
   for (var i = 0; i < items.length; i++) {
@@ -3570,7 +3518,6 @@ function remoteFsApplyCurrentFolder() {
   }
   var inp = document.getElementById(remoteFsTargetInputId);
   if (inp) inp.value = remoteFsCurrentPath;
-  if (remoteFsTargetInputId === 'recoverRepoPathInput') updateRecoverSessionRepoHint();
   closeRemoteFsModal();
   showToast('Folder path applied.', 'success');
 }
@@ -3585,7 +3532,6 @@ function remoteFsApplySelected() {
   if (!remoteFsTargetInputId || !remoteFsSelected) return;
   var inp = document.getElementById(remoteFsTargetInputId);
   if (inp) inp.value = remoteFsSelected.fullPath;
-  if (remoteFsTargetInputId === 'recoverRepoPathInput') updateRecoverSessionRepoHint();
   closeRemoteFsModal();
   showToast('Path applied.', 'success');
 }
@@ -3708,7 +3654,7 @@ async function refreshManifestBrowse() {
   el.innerHTML = '<span class="detail" style="color:var(--muted)">Loading catalog...</span>';
   var repo = recoverEffectiveRepo();
   if (!repo) {
-    el.innerHTML = '<div class="msg-err">Set <strong>Repository root</strong> above (e.g. folder with bsafe.bst), or register this agent with a backup location.</div>';
+    el.innerHTML = '<div class="msg-err">No <strong>default backup repository</strong> for this agent. Register a backup location or wait for a heartbeat that includes the repo path.</div>';
     return;
   }
   var destSel = document.getElementById('recoverBrowseDestSelect');
@@ -3773,7 +3719,7 @@ async function extractSelectedOnAgent() {
     return;
   }
   var repo = recoverEffectiveRepo();
-  if (!repo) { if (msgEl) msgEl.innerHTML = '<div class="msg-err">Set <strong>Repository root</strong> above or register this agent with a repo.</div>'; return; }
+  if (!repo) { if (msgEl) msgEl.innerHTML = '<div class="msg-err">No <strong>default backup repository</strong> for this agent. Register a backup location or wait for heartbeat.</div>'; return; }
   var outInp = document.getElementById('recoverExtractOutPath');
   var outPath = (outInp && String(outInp.value || '').trim()) || '';
   if (!outPath) {
@@ -3786,8 +3732,7 @@ async function extractSelectedOnAgent() {
   var dest = destSel ? (destSel.value || '').trim() : '';
   var args = '--repo "' + repo.replace(/"/g, '\\"') + '" --manifest "' + String(recoverSelectedManifest).replace(/"/g, '\\"') + '" --path "' + String(recoverBrowseSelected.path).replace(/"/g, '\\"') + '" --out "' + String(outPath).replace(/"/g, '\\"') + '"';
   if (dest) args += ' --destination "' + dest.replace(/"/g, '\\"') + '"';
-)_BE6_" +
-  R"_BE7_(  if (password) args += ' --password "' + password.replace(/"/g, '\\"') + '"';
+  if (password) args += ' --password "' + password.replace(/"/g, '\\"') + '"';
   await queueRemoteCommand('get', args, 'manifestBrowseMsg');
 }
 
@@ -3805,7 +3750,7 @@ async function browseRepo() {
   el.innerHTML = '<span style="color:var(--muted)">Loading...</span>';
   var repo = recoverEffectiveRepo();
   var subpath = (document.getElementById('repoBrowsePath').value || '').trim().replace(/\\/g, '/');
-  if (!repo) { el.innerHTML = '<div class="msg-err">Set <strong>Repository root</strong> above.</div>'; if (upBtn) upBtn.disabled = !subpath; return; }
+  if (!repo) { el.innerHTML = '<div class="msg-err">No <strong>default backup repository</strong> for this agent.</div>'; if (upBtn) upBtn.disabled = !subpath; return; }
   var r = await agentIpc('browse_repo', { repo: repo, path: subpath });
   if (!ipcOk(r)) { el.innerHTML = '<div class="msg-err">' + escHtml(ipcErrMsg(r)) + '</div>'; if (upBtn) upBtn.disabled = !subpath; return; }
   var items = ipcDataArray(r);
@@ -3818,7 +3763,8 @@ async function browseRepo() {
   for (var i = 0; i < items.length; i++) {
     var it = items[i];
     var nextPath = it.type === 'dir' ? repoJoinSubpath(subpath, it.name) : '';
-    var nameClick = it.type === 'dir'
+)_BE6_" +
+  R"_BE7_(    var nameClick = it.type === 'dir'
       ? ' class="recover-cd" data-subpath="' + escAttr(nextPath) + '"'
       : '';
     h += '<tr><td' + nameClick + '>' + (it.type === 'dir' ? '&#128193; ' : '&#128196; ') + escHtml(it.name) + '</td>';
@@ -3862,7 +3808,7 @@ async function loadRemoteSnapshots() {
   el.innerHTML = '<span class="detail" style="color:var(--muted)">Loading snapshots...</span>';
   var repo = recoverEffectiveRepo();
   if (!repo) {
-    el.innerHTML = '<div class="msg-err">Set <strong>Repository root</strong> at the top of this tab (folder with <code>bsafe.bst</code>, or path to <code>bsafe.bst</code> / <code>.bsm</code> / <code>.bdm</code>), or register this agent with a default backup location.</div>';
+    el.innerHTML = '<div class="msg-err">No <strong>default backup repository</strong> for this agent. Register a backup location or wait for a heartbeat that includes the repo path.</div>';
     return;
   }
   var r = await agentIpc('list_snapshots', { repo: repo });
@@ -3898,7 +3844,7 @@ async function runRemoteRestore() {
   var msgEl = document.getElementById('restoreMsg');
   var repo = recoverEffectiveRepo();
   if (!manifest) { if (msgEl) msgEl.innerHTML = '<div class="msg-err">Manifest name is required (e.g. snapshot.bsm).</div>'; return; }
-  if (!repo) { if (msgEl) msgEl.innerHTML = '<div class="msg-err">Set <strong>Repository root</strong> above or register this agent with a repo.</div>'; return; }
+  if (!repo) { if (msgEl) msgEl.innerHTML = '<div class="msg-err">No <strong>default backup repository</strong> for this agent. Register a backup location or wait for heartbeat.</div>'; return; }
   var args = '--repo "' + repo.replace(/"/g, '\\"') + '" --manifest "' + manifest.replace(/"/g, '\\"') + '"';
   if (to) args += ' --to "' + to.replace(/"/g, '\\"') + '"';
   await queueRemoteCommand('restore', args, 'restoreMsg');
@@ -3908,7 +3854,7 @@ async function runRemoteVerify() {
   var repo = recoverEffectiveRepo();
   var msgEl = document.getElementById('verifyMsg');
   if (!repo) {
-    if (msgEl) msgEl.innerHTML = '<div class="msg-err">Set <strong>Repository root</strong> above or register this agent with a repo.</div>';
+    if (msgEl) msgEl.innerHTML = '<div class="msg-err">No <strong>default backup repository</strong> for this agent. Register a backup location or wait for heartbeat.</div>';
     return;
   }
   await queueRemoteCommand('verify', '--repo "' + repo.replace(/"/g, '\\"') + '" --latest', 'verifyMsg');
@@ -4054,8 +4000,7 @@ function renderMachinePanel() {
   var run = runForM(m, pRaw);
   var mLc = String(m || '').toLowerCase();
   var ag = agents.find(function (a) {
-)_BE7_" +
-  R"_BE8_(    return String(a.machine || '').toLowerCase() === mLc && (!pRaw || normalizePlanName(a.plan_name) === p);
+    return String(a.machine || '').toLowerCase() === mLc && (!pRaw || normalizePlanName(a.plan_name) === p);
   });
 
   document.getElementById('machStatusBadge').innerHTML = run
@@ -4074,7 +4019,8 @@ function renderMachinePanel() {
       + '<div class="card"><h3>BSAFE Version</h3><div class="value" style="font-size:1rem">' + escHtml(ag.version || '-') + '</div></div>'
       + '<div class="card"><h3>Repo</h3><div class="value" style="font-size:1rem;word-break:break-all">' + escHtml(ag.repo || '-') + '</div></div>'
       + '<div class="card"><h3>Registered</h3><div class="value" style="font-size:1rem">' + fmtTs(ag.registered) + '</div></div>'
-      + '<div class="card"><h3>Last Heartbeat</h3><div class="value" style="font-size:1rem">' + (ag.last_seen ? fmtTs(ag.last_seen) : 'never') + '</div></div>'
+)_BE7_" +
+  R"_BE8_(      + '<div class="card"><h3>Last Heartbeat</h3><div class="value" style="font-size:1rem">' + (ag.last_seen ? fmtTs(ag.last_seen) : 'never') + '</div></div>'
       + '<div class="card"><h3>Live channel</h3><div class="value" style="font-size:1rem">' + (agentWsConnected(ag)
         ? '<span style="color:var(--green)">WebSocket OK</span>'
         : (agentOnline(ag) ? '<span style="color:var(--warning, #ca8a04)">HTTP only (no /ws/agent)</span>' : '<span style="color:var(--muted)">Offline</span>'))
@@ -4268,7 +4214,6 @@ function openMachine(name, plan) {
   plan = plan || '';
   selMachine = name;
   selPlan = plan;
-  recoverRepoPathSeededForMachine = '';
   recoverSelectedManifest = '';
   recoverSelectedSnapshotKind = '';
   recoverManifestBrowsePath = '\\';
@@ -4301,8 +4246,7 @@ async function pollForCommandResult(cmdId, msgElId, op) {
     if (st === 'completed') {
       msgEl.innerHTML = '<div class="msg-ok">Command completed. ' + (res ? 'Result: ' + escHtml(res.substring(0, 200)) : '') + '</div>';
     } else if (st === 'failed') {
-)_BE8_" +
-  R"_BE9_(      msgEl.innerHTML = '<div class="msg-err">Command failed. ' + (res ? ' ' + escHtml(res.substring(0, 200)) : '') + '</div>';
+      msgEl.innerHTML = '<div class="msg-err">Command failed. ' + (res ? ' ' + escHtml(res.substring(0, 200)) : '') + '</div>';
     } else {
       msgEl.innerHTML = '<div class="msg-ok">Command ' + st + '. ' + (res ? ' ' + escHtml(res.substring(0, 200)) : '') + '</div>';
     }
@@ -4335,7 +4279,8 @@ async function queueRemoteCommand(op, args, msgElId, scheduleUtc) {
       if (msgEl) msgEl.innerHTML = '<div class="msg-err">' + (res.error || 'Failed') + ' (req ' + reqId + ')</div>';
       return false;
     }
-    if (msgEl) msgEl.innerHTML = '<div class="msg-ok">Command queued (' + op + '). Polling for result...</div>';
+)_BE8_" +
+  R"_BE9_(    if (msgEl) msgEl.innerHTML = '<div class="msg-ok">Command queued (' + op + '). Polling for result...</div>';
     await loadMachineCommands();
     if (res.data && res.data.id) pollForCommandResult(res.data.id, msgElId, op);
     return true;
@@ -4581,8 +4526,7 @@ function renderScheduledJobs() {
     if ((c.status || '') === 'pending') {
       var id = encodeURIComponent(c.id || '');
       var sch = encodeURIComponent(c.schedule_utc || '');
-)_BE9_" +
-  R"_BE10_(      act = '<button class="btn btn-ghost btn-sm" onclick="schedRunNowByEnc(\'' + id + '\')">Run now</button> '
+      act = '<button class="btn btn-ghost btn-sm" onclick="schedRunNowByEnc(\'' + id + '\')">Run now</button> '
         + '<button class="btn btn-ghost btn-sm" onclick="schedSkipOnceByEnc(\'' + id + '\')">Skip once</button> '
         + '<button class="btn btn-primary btn-sm" onclick="schedOpenEditModalByEnc(\'' + id + '\',\'' + sch + '\')">Edit schedule</button>';
     }
@@ -4608,7 +4552,8 @@ async function schedRunNow(id) {
 
 async function schedSkipOnce(id) {
   if (!id) return;
-  var res = await api('POST', API + '/commands/' + encodeURIComponent(id) + '/skip-once');
+)_BE9_" +
+  R"_BE10_(  var res = await api('POST', API + '/commands/' + encodeURIComponent(id) + '/skip-once');
   if (!res.ok) { showToast(res.error || 'Skip once failed', 'error'); return; }
   await loadScheduledJobs();
   if (selMachine) loadMachineCommands();
@@ -4854,8 +4799,7 @@ async function loadGroups() {
         mHtml = machines.map(function (m) {
           var mEnc = encodeURIComponent(m), gEnc = encodeURIComponent(g.name);
           var rm = !canEdit || isDefaultSiteName(g.name)
-)_BE10_" +
-  R"_BE11_(            ? ''
+            ? ''
             : (' <button class="btn btn-danger btn-sm" onclick="delGroupMemberByEnc(\'' + gEnc + '\',\'' + mEnc + '\')">x</button>');
           return '<span style="display:inline-flex;align-items:center;gap:.35rem;margin-right:.4rem">' + escHtml(m) + rm + '</span>';
         }).join('');
@@ -4887,7 +4831,8 @@ async function addGroup() {
 }
 
 async function addGroupMember() {
-  var group = document.getElementById('newGroupMemberGroup').value.trim();
+)_BE10_" +
+  R"_BE11_(  var group = document.getElementById('newGroupMemberGroup').value.trim();
   var machine = document.getElementById('newGroupMemberMachine').value.trim();
   if (!group || !machine) { umsg('Site and machine name are required.', 'err'); return; }
   var res = await api('POST', API + '/groups/memberships', { group: group, machine: machine });
@@ -5182,8 +5127,7 @@ async function refresh() {
 // ---------------------------------------------------------------------------
 function initPwToggles() {
   var eyeOn = '<svg class="pw-icon-on" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>';
-)_BE11_" +
-  R"_BE12_(  var eyeOff = '<svg class="pw-icon-off" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M17.94 17.94A10.07 10.07 0 0112 20c-7 0-11-8-11-8a18.45 18.45 0 015.06-5.94M9.9 4.24A9.12 9.12 0 0112 4c7 0 11 8 11 8a18.5 18.5 0 01-2.16 3.19m-6.72-1.07a3 3 0 11-4.24-4.24"/><line x1="1" y1="1" x2="23" y2="23"/></svg>';
+  var eyeOff = '<svg class="pw-icon-off" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M17.94 17.94A10.07 10.07 0 0112 20c-7 0-11-8-11-8a18.45 18.45 0 015.06-5.94M9.9 4.24A9.12 9.12 0 0112 4c7 0 11 8 11 8a18.5 18.5 0 01-2.16 3.19m-6.72-1.07a3 3 0 11-4.24-4.24"/><line x1="1" y1="1" x2="23" y2="23"/></svg>';
   document.querySelectorAll('.pw-wrap').forEach(function (w) {
     if (w.querySelector('.pw-toggle-btn')) return;
     var inp = w.querySelector('input[type="password"]');
@@ -5221,7 +5165,8 @@ function setupGlobalSearch() {
     if (machineEl) machineEl.value = v;
     renderAgents();
     renderMachines();
-  });
+)_BE11_" +
+  R"_BE12_(  });
 }
 
 // ---------------------------------------------------------------------------
