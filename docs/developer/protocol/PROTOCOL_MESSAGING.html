@@ -108,6 +108,7 @@
       <ul>
         <li><strong>Request fields:</strong> <code>path</code> (directory path, defaults to <code>C:\</code>)</li>
         <li><strong>Response data:</strong> JSON array of <code>{"name", "type" ("dir"|"file"), "size", "lastModified"}</code></li>
+        <li><strong>Response fields:</strong> <code>resolvedPath</code> (UTF-8 string): directory after <code>fs::canonical</code> on the agent. Clients should display this so the path bar matches the agent.</li>
         <li><strong>Security:</strong> Path traversal protection via <code>fs::canonical</code>. Rate-limited to 10 requests/second per agent when invoked via browser WebSocket. Max 1000 entries per directory.</li>
       </ul>
 

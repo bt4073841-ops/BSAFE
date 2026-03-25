@@ -32,6 +32,7 @@
 
 #include "../../bsafe_core/include/bsafe_core.h"
 #include "../../bsafe_service_common/ipc_protocol.h"
+#include "../../bsafe_service_common/local_gui_notify_protocol.h"
 #include "../../bsafe_service_common/structured_log.h"
 #include "bsafe_smtp.h"
 
@@ -60,6 +61,11 @@ static HANDLE g_pausePauseRequested = nullptr;
 static HANDLE g_pauseResumeRequested = nullptr;
 static HANDLE g_pauseWeArePaused = nullptr;
 static std::atomic<uint64_t> g_pauseTokenCounter{0};
+static std::atomic<uint64_t> g_lastManagerHeartbeatOkTick{0};
+
+static void touch_manager_heartbeat_ok_tick() {
+  g_lastManagerHeartbeatOkTick.store(GetTickCount64(), std::memory_order_relaxed);
+}
 
 static std::wstring widen_utf8(const std::string& s);
 
@@ -96,6 +102,7 @@ static void clear_pause_events() {
   if (g_pauseWeArePaused) { CloseHandle(g_pauseWeArePaused); g_pauseWeArePaused = nullptr; }
 }
 static std::thread g_pipeThread;
+static std::thread g_notifyPipeThread;
 static std::thread g_schedulerThread;
 static std::thread g_agentCommThread;
 struct PipeClientWorker {
@@ -159,6 +166,35 @@ struct ActivityState {
 };
 static std::mutex g_activityMtx;
 static ActivityState g_activity;
+static std::atomic<uint64_t> g_licenseStateEpoch{0};
+static std::mutex g_notifyClientsMtx;
+static std::vector<HANDLE> g_notifyPipeClients;
+
+static void notify_broadcast_to_gui_clients(const std::string& payload) {
+  if (payload.empty()) return;
+  std::lock_guard<std::mutex> lock(g_notifyClientsMtx);
+  std::vector<HANDLE> alive;
+  alive.reserve(g_notifyPipeClients.size());
+  for (HANDLE h : g_notifyPipeClients) {
+    DWORD written = 0;
+    if (WriteFile(h, payload.data(), (DWORD)payload.size(), &written, nullptr) && written == payload.size()) {
+      FlushFileBuffers(h);
+      alive.push_back(h);
+    } else {
+      CloseHandle(h);
+    }
+  }
+  g_notifyPipeClients.swap(alive);
+}
+
+static void bump_license_state_epoch() {
+  uint64_t v = g_licenseStateEpoch.fetch_add(1, std::memory_order_relaxed) + 1;
+  notify_broadcast_to_gui_clients(BsafeLocalGuiNotify::serialize_license_state_frame(v));
+}
+
+static void notify_manager_gui_event(const std::string& source, const std::string& detail, const std::string& status) {
+  notify_broadcast_to_gui_clients(BsafeLocalGuiNotify::serialize_manager_event_frame(source, detail, status));
+}
 
 static std::string narrow_utf8(const std::wstring& w);
 static std::string lower_ascii_copy(std::string s);
@@ -170,6 +206,12 @@ static void wake_pipe_server_for_shutdown() {
   DWORD written = 0;
   WriteFile(h, req, (DWORD)strlen(req), &written, nullptr);
   FlushFileBuffers(h);
+  CloseHandle(h);
+}
+
+static void wake_notify_pipe_for_shutdown() {
+  HANDLE h = CreateFileW(BsafeLocalGuiNotify::kPipePathW, GENERIC_READ, 0, nullptr, OPEN_EXISTING, 0, nullptr);
+  if (h == INVALID_HANDLE_VALUE) return;
   CloseHandle(h);
 }
 
@@ -2271,6 +2313,7 @@ static BsafeIpc::Message handle_request(const BsafeIpc::Message& req) {
     resp.fields["diskVolCount"] = std::to_string(g_activity.diskVolCount);
     resp.fields["diskVolIndex"] = std::to_string(g_activity.diskVolIndex);
     resp.fields["diskVolLabel"] = g_activity.diskVolLabel;
+    resp.fields["licenseStateEpoch"] = std::to_string(g_licenseStateEpoch.load(std::memory_order_relaxed));
     return resp;
   }
   if (req.verb == "run_cli") {
@@ -2661,9 +2704,16 @@ static BsafeIpc::Message handle_request(const BsafeIpc::Message& req) {
   }
   if (req.verb == "manager_status") {
     std::string url = get_registry_string(HKEY_LOCAL_MACHINE, L"SOFTWARE\\bsafe\\Config", L"ManagerServerUrl", "");
+    std::string apiKey = get_registry_string(HKEY_LOCAL_MACHINE, L"SOFTWARE\\bsafe\\Config", L"ManagerApiKey", "");
     BsafeIpc::Message resp = make_result(true, "ok");
-    resp.fields["hasManager"] = url.empty() ? "0" : "1";
+    const bool enrolled = !trim_copy(url).empty() && !trim_copy(apiKey).empty();
+    resp.fields["hasManager"] = enrolled ? "1" : "0";
     resp.fields["managerUrl"] = url;
+    uint64_t lastTick = g_lastManagerHeartbeatOkTick.load(std::memory_order_relaxed);
+    uint64_t nowTick = GetTickCount64();
+    uint64_t elapsedMs = nowTick - lastTick;
+    const bool online = enrolled && lastTick != 0 && elapsedMs < 120000;
+    resp.fields["managerOnline"] = online ? "1" : "0";
     return resp;
   }
   if (req.verb == "set_server") {
@@ -2834,6 +2884,7 @@ static BsafeIpc::Message handle_request(const BsafeIpc::Message& req) {
     }
     auto resp = make_result(r.exitCode == 0, msg, out, r.exitCode);
     if (r.exitCode == 0) {
+      bump_license_state_epoch();
       const auto pol = BsafeCore::GetLicensePolicy(repo);
       resp.fields["license_plan"] = pol.planName;
       resp.fields["license_plan_id"] = pol.planId;
@@ -2863,6 +2914,7 @@ static BsafeIpc::Message handle_request(const BsafeIpc::Message& req) {
     }
     auto resp = make_result(r.exitCode == 0, msg, out, r.exitCode);
     if (r.exitCode == 0) {
+      bump_license_state_epoch();
       const auto pol = BsafeCore::GetLicensePolicy(repo);
       resp.fields["license_plan"] = pol.planName;
       resp.fields["license_plan_id"] = pol.planId;
@@ -2893,6 +2945,7 @@ static BsafeIpc::Message handle_request(const BsafeIpc::Message& req) {
   }
   if (req.verb == "license_clear") {
     auto r = BsafeCore::LicenseClearCache();
+    if (r.exitCode == 0) bump_license_state_epoch();
     return make_result(r.exitCode == 0, r.exitCode == 0 ? "cache cleared" : "clear cache failed",
                        r.output + (r.error.empty() ? "" : ("\n" + r.error)), r.exitCode);
   }
@@ -3348,6 +3401,7 @@ static BsafeIpc::Message handle_request(const BsafeIpc::Message& req) {
     // Resolve to canonical path to normalize the input (no base-path restriction by design)
     p = fs::canonical(p, ec);
     if (ec) return make_result(false, "cannot resolve path", "", 2, "error.path.resolve_failed");
+    const std::string resolvedPathUtf8 = narrow_utf8(p.wstring());
     std::ostringstream out;
     out << "[";
     int count = 0;
@@ -3377,6 +3431,7 @@ static BsafeIpc::Message handle_request(const BsafeIpc::Message& req) {
     out << "]";
     auto resp = make_result(true, "ok");
     resp.fields["data"] = out.str();
+    resp.fields["resolvedPath"] = resolvedPathUtf8;
     return resp;
   }
   if (req.verb == "shutdown_service") {
@@ -3469,6 +3524,45 @@ static void handle_client_seh(HANDLE pipe) {
   } __except (EXCEPTION_EXECUTE_HANDLER) {
     tls_pipeSehCode = GetExceptionCode();
   }
+}
+
+static void notify_pipe_accept_loop() {
+  while (!g_stopping.load()) {
+    PSECURITY_DESCRIPTOR pipeSd = nullptr;
+    SECURITY_ATTRIBUTES sa{};
+    sa.nLength = sizeof(sa);
+    sa.bInheritHandle = FALSE;
+    if (ConvertStringSecurityDescriptorToSecurityDescriptorW(
+            L"D:(A;;GA;;;SY)(A;;GA;;;BA)(A;;GR;;;AU)", SDDL_REVISION_1, &pipeSd, nullptr)) {
+      sa.lpSecurityDescriptor = pipeSd;
+    }
+    HANDLE pipe = CreateNamedPipeW(
+        BsafeLocalGuiNotify::kPipePathW,
+        PIPE_ACCESS_OUTBOUND,
+        PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT,
+        PIPE_UNLIMITED_INSTANCES,
+        4096, 4096, 0, sa.lpSecurityDescriptor ? &sa : nullptr);
+    if (pipeSd) LocalFree(pipeSd);
+    if (pipe == INVALID_HANDLE_VALUE) {
+      Sleep(250);
+      continue;
+    }
+
+    BOOL connected = ConnectNamedPipe(pipe, nullptr) ? TRUE : (GetLastError() == ERROR_PIPE_CONNECTED);
+    if (g_stopping.load()) {
+      CloseHandle(pipe);
+      break;
+    }
+    if (connected) {
+      std::lock_guard<std::mutex> lock(g_notifyClientsMtx);
+      g_notifyPipeClients.push_back(pipe);
+    } else {
+      CloseHandle(pipe);
+    }
+  }
+  std::lock_guard<std::mutex> lock(g_notifyClientsMtx);
+  for (HANDLE h : g_notifyPipeClients) CloseHandle(h);
+  g_notifyPipeClients.clear();
 }
 
 static void pipe_server_loop() {
@@ -3729,6 +3823,9 @@ static void execute_ipc_query_command(const std::string& cmdId, const std::strin
       json_escape("{\"ok\":false,\"message\":\"verb not allowed for IPC query\"}") + "\"}";
     std::string resp, err;
     (void)post_json(server + "/api/commands/" + cmdId + "/result", body, resp, err, hdr);
+    notify_manager_gui_event(BsafeLocalGuiNotify::kSourceIpcQuery,
+                             verb.empty() ? std::string(BsafeLocalGuiNotify::kDetailInvalidVerb) : verb,
+                             BsafeLocalGuiNotify::kStatusDenied);
     return;
   }
 
@@ -3795,6 +3892,9 @@ static void execute_ipc_query_command(const std::string& cmdId, const std::strin
   std::string resp, err;
   (void)post_json(server + "/api/commands/" + cmdId + "/result", body, resp, err, hdr);
   append_audit_log("ipc_query via command queue: verb=" + verb + " cmdId=" + cmdId + " ok=" + BsafeIpc::get(ipcResp, "ok", "0"));
+  const bool ipcOk = BsafeIpc::get(ipcResp, "ok", "0") != "0";
+  notify_manager_gui_event(BsafeLocalGuiNotify::kSourceIpcQuery, verb,
+                           ipcOk ? BsafeLocalGuiNotify::kStatusCompleted : BsafeLocalGuiNotify::kStatusFailed);
 }
 
 static void execute_remote_command_worker(std::string cmdId, std::string command,
@@ -3834,6 +3934,9 @@ static void execute_remote_command_worker(std::string cmdId, std::string command
       "\",\"correlation_id\":\"" + json_escape(correlationId) + "\"}";
     std::string resp, err;
     (void)post_json(server + "/api/commands/" + cmdId + "/result", body, resp, err, hdr);
+    std::string denyOp = BsafeLocalGuiNotify::kDetailPolicyBlocked;
+    if (!wargs.empty()) denyOp = lower_ascii_copy(narrow_utf8(wargs[0]));
+    notify_manager_gui_event(BsafeLocalGuiNotify::kSourceRemoteCli, denyOp, BsafeLocalGuiNotify::kStatusDenied);
     return;
   }
 
@@ -3911,6 +4014,10 @@ static void execute_remote_command_worker(std::string cmdId, std::string command
     post_activity_event(op, st, endPhase, usePlan, volume, pct, mt.currentBytes, mt.lastError.empty() ? r.error : mt.lastError);
   }
 
+  if (r.exitCode == 0 && (op == "license-activate" || op == "license-refresh" || op == "license-clear-cache" ||
+                          op == "license-load-emergency" || op == "license-upload-emergency"))
+    bump_license_state_epoch();
+
   std::string status = r.exitCode == 0 ? "completed" : "failed";
   std::string msg = r.exitCode == 0 ? "ok" : ("exit " + std::to_string(r.exitCode));
   if (!r.error.empty()) msg += ": " + r.error;
@@ -3920,6 +4027,11 @@ static void execute_remote_command_worker(std::string cmdId, std::string command
     std::string resp, err;
     (void)post_json(server + "/api/commands/" + cmdId + "/result", body, resp, err, hdr);
   }
+  std::string notifyStatus = status;
+  if (r.exitCode != 0 && (r.timedOut || r.exitCode == 124 || r.exitCode == 1223 || r.exitCode == 130))
+    notifyStatus = BsafeLocalGuiNotify::kStatusCancelled;
+  notify_manager_gui_event(BsafeLocalGuiNotify::kSourceRemoteCli,
+                           op.empty() ? std::string(BsafeLocalGuiNotify::kDetailUnknown) : op, notifyStatus);
 }
 
 static void execute_remote_command(const std::string& cmdId, const std::string& command,
@@ -4036,7 +4148,7 @@ static bool ws_agent_loop(const std::string& server, const std::string& apiKey) 
 
   // Send initial heartbeat
   std::string hbJson = "{\"type\":\"heartbeat\"," + build_heartbeat_json().substr(1);
-  ws_send_text(hWs, hbJson);
+  if (ws_send_text(hWs, hbJson)) touch_manager_heartbeat_ok_tick();
 
   // Heartbeat thread: sends heartbeats every 30s independent of the receive
   // loop, which can block if WinHttpWebSocketReceive ignores the timeout.
@@ -4048,7 +4160,11 @@ static bool ws_agent_loop(const std::string& server, const std::string& apiKey) 
       try_license_refresh_if_due();
       std::string hb = "{\"type\":\"heartbeat\"," + build_heartbeat_json().substr(1);
       std::lock_guard<std::mutex> lock(wsSendMtx);
-      if (!ws_send_text(hWs, hb)) { wsAlive.store(false); break; }
+      if (!ws_send_text(hWs, hb)) {
+        wsAlive.store(false);
+        break;
+      }
+      touch_manager_heartbeat_ok_tick();
     }
   });
 
@@ -4225,7 +4341,8 @@ static void agent_comm_loop() {
         // Was connected but disconnected; send one HTTP heartbeat so Manager stays "online" during reconnect delay
         std::string hdr = "x-api-key: " + apiKey + "\r\n";
         std::string resp, err;
-        (void)post_json(server + "/api/heartbeat", build_heartbeat_json(), resp, err, hdr);
+        if (post_json(server + "/api/heartbeat", build_heartbeat_json(), resp, err, hdr))
+          touch_manager_heartbeat_ok_tick();
         backoffSec = 5;
         for (int i = 0; i < backoffSec && !g_stopping.load(); ++i) Sleep(1000);
         continue;
@@ -4246,6 +4363,7 @@ static void agent_comm_loop() {
         std::string resp, err;
         if (post_json(server + "/api/heartbeat", build_heartbeat_json(), resp, err, hdr)) {
           reachable = true;
+          touch_manager_heartbeat_ok_tick();
           std::string tok = json_field(resp, "agent_token");
           if (!tok.empty()) {
             std::string cur = get_registry_string(HKEY_LOCAL_MACHINE, L"SOFTWARE\\bsafe\\Config", L"AgentToken", "");
@@ -4299,6 +4417,7 @@ static DWORD WINAPI service_ctrl_handler_ex(DWORD control, DWORD, LPVOID, LPVOID
     set_service_state(SERVICE_STOP_PENDING, NO_ERROR, 30000);
     g_stopping.store(true);
     wake_pipe_server_for_shutdown();
+    wake_notify_pipe_for_shutdown();
     return NO_ERROR;
   }
   return ERROR_CALL_NOT_IMPLEMENTED;
@@ -4314,6 +4433,7 @@ static void WINAPI service_main(DWORD, LPWSTR*) {
   g_stopping.store(false);
   g_serviceStartTick = GetTickCount64();
   g_pipeThread = std::thread(pipe_server_loop);
+  g_notifyPipeThread = std::thread(notify_pipe_accept_loop);
   g_schedulerThread = std::thread(scheduler_loop);
   g_agentCommThread = std::thread(agent_comm_loop);
   set_service_state(SERVICE_RUNNING);
@@ -4345,6 +4465,8 @@ static void WINAPI service_main(DWORD, LPWSTR*) {
     }
     if (waiter.joinable()) waiter.join();
   };
+  wake_notify_pipe_for_shutdown();
+  joinThread(g_notifyPipeThread);
   joinThread(g_pipeThread);
   joinThread(g_schedulerThread);
   joinThread(g_agentCommThread);
@@ -4449,9 +4571,13 @@ int wmain(int argc, wchar_t** argv) {
       g_stopping.store(false);
       g_serviceStartTick = GetTickCount64();
       g_pipeThread = std::thread(pipe_server_loop);
+      g_notifyPipeThread = std::thread(notify_pipe_accept_loop);
       g_schedulerThread = std::thread(scheduler_loop);
       g_agentCommThread = std::thread(agent_comm_loop);
       while (!g_stopping.load()) Sleep(250);
+      wake_pipe_server_for_shutdown();
+      wake_notify_pipe_for_shutdown();
+      if (g_notifyPipeThread.joinable()) g_notifyPipeThread.join();
       if (g_pipeThread.joinable()) g_pipeThread.join();
       if (g_schedulerThread.joinable()) g_schedulerThread.join();
       if (g_agentCommThread.joinable()) g_agentCommThread.join();

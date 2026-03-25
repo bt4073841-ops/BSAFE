@@ -101,6 +101,8 @@ async function api(method, path, body = null) {
 let reports = [], agents = [], activities = [], machineCommands = [], scheduledCommands = [], groups = [];
 let managerCfg = null, currentUser = '', currentRole = '', selMachine = '', selPlan = '';
 let agentSearchTerm = '', machineSearchTerm = '';
+/** When set, Recent Reports table shows only rows with this result (success | warning | failure). Cleared when opening Reports from the sidebar. */
+let reportResultFilter = '';
 let selectedAgents = new Set();
 
 let queueCommandInFlight = false;
@@ -117,19 +119,83 @@ var recoverBrowseSelected = null; // { path, type, name }
 var recoverManifestBrowseDelegated = false;
 /** Recover sub-tab layout: home | browse | image | baremetal (matches agent wizard steps). */
 var recoverUiView = 'home';
+/** After openMachine(), re-seed recover repo path input from agent default. */
+var recoverRepoPathSeededForMachine = '';
+
+function normalizeRecoverRepoPath(raw) {
+  var t = String(raw || '').trim();
+  if (!t) return '';
+  var norm = t.replace(/\//g, '\\');
+  while (norm.length > 1 && (norm[norm.length - 1] === '\\' || norm[norm.length - 1] === '/')) norm = norm.slice(0, -1);
+  if (/\\bsafe\.bst$/i.test(norm) || /^bsafe\.bst$/i.test(norm)) {
+    var cut = norm.lastIndexOf('\\');
+    return cut > 0 ? norm.substring(0, cut) : norm;
+  }
+  if (/\.bsm$/i.test(norm)) {
+    var m = norm.match(/^(.*)\\([^\\]+)\\manifests\\[^\\]+\.bsm$/i);
+    if (m) return m[1];
+  }
+  if (/\.bdm$/i.test(norm)) {
+    var m2 = norm.match(/^(.*)\\([^\\]+)\\disks\\[^\\]+\.bdm$/i);
+    if (m2) return m2[1];
+  }
+  return norm;
+}
+
+function recoverRepoPathRaw() {
+  var inp = document.getElementById('recoverRepoPathInput');
+  return inp ? String(inp.value || '').trim() : '';
+}
+
+function recoverEffectiveRepo() {
+  var raw = recoverRepoPathRaw();
+  if (raw) return normalizeRecoverRepoPath(raw);
+  var ag = agents.find(function (a) { return a.machine === selMachine; });
+  return (ag && ag.repo) ? String(ag.repo).trim() : '';
+}
+
+function updateRecoverSessionRepoHint() {
+  var hint = document.getElementById('recoverRepoResolvedLine');
+  if (!hint) return;
+  var ag = agents.find(function (a) { return a.machine === selMachine; });
+  var def = (ag && ag.repo) ? String(ag.repo).trim() : '';
+  var raw = recoverRepoPathRaw();
+  var eff = recoverEffectiveRepo();
+  if (!eff) {
+    hint.textContent = 'Enter a repository path above, or register this agent with a backup location.';
+    return;
+  }
+  var note = '';
+  if (def && eff !== def && raw) note = ' (overrides agent default for this Recover session)';
+  else if (!raw && def) note = ' (agent registered path)';
+  hint.innerHTML = 'Effective path on agent: <code style="word-break:break-all">' + escHtml(eff) + '</code>' + escHtml(note);
+}
+
+function seedRecoverRepoPathInput() {
+  var inp = document.getElementById('recoverRepoPathInput');
+  if (!inp) return;
+  if (recoverRepoPathSeededForMachine === selMachine) {
+    updateRecoverSessionRepoHint();
+    return;
+  }
+  recoverRepoPathSeededForMachine = selMachine;
+  var ag = agents.find(function (a) { return a.machine === selMachine; });
+  inp.value = (ag && ag.repo) ? ag.repo : '';
+  updateRecoverSessionRepoHint();
+}
 
 function updateRecoverCrumbHtml() {
   var el = document.getElementById('recoverCrumb');
   if (!el) return;
   var v = recoverUiView;
   if (v === 'home') {
-    el.innerHTML = '<span class="bc-current">Action</span>';
+    el.innerHTML = '<span class="bc-current">Recover</span>';
   } else if (v === 'browse') {
-    el.innerHTML = '<a href="#" class="bc-link" onclick="rcvShowView(\'home\');return false">Action</a><span class="bc-sep">&#8250;</span><span class="bc-current">Open backup</span><span class="bc-sep">&#8250;</span><span class="bc-current">Snapshot</span>';
+    el.innerHTML = '<a href="#" class="bc-link" onclick="rcvShowView(\'home\');return false">Recover</a><span class="bc-sep">&#8250;</span><span class="bc-current">Browse files</span>';
   } else if (v === 'image') {
-    el.innerHTML = '<a href="#" class="bc-link" onclick="rcvShowView(\'home\');return false">Action</a><span class="bc-sep">&#8250;</span><span class="bc-current">Restore to Image</span>';
+    el.innerHTML = '<a href="#" class="bc-link" onclick="rcvShowView(\'home\');return false">Recover</a><span class="bc-sep">&#8250;</span><span class="bc-current">Restore to Image</span>';
   } else if (v === 'baremetal') {
-    el.innerHTML = '<a href="#" class="bc-link" onclick="rcvShowView(\'home\');return false">Action</a><span class="bc-sep">&#8250;</span><span class="bc-current">Bare Metal Recovery</span>';
+    el.innerHTML = '<a href="#" class="bc-link" onclick="rcvShowView(\'home\');return false">Recover</a><span class="bc-sep">&#8250;</span><span class="bc-current">Bare Metal Recovery</span>';
   }
 }
 
@@ -140,17 +206,13 @@ function rcvShowView(v) {
   var img = document.getElementById('rcvImage');
   var bm = document.getElementById('rcvBareMetal');
   var rv = document.getElementById('rcvRestoreVerifyWrap');
-  var repoLine = document.getElementById('recoverRepoLine');
   function vis(el, on) { if (el) el.style.display = on ? '' : 'none'; }
   vis(home, v === 'home');
   vis(browse, v === 'browse');
   vis(img, v === 'image');
   vis(bm, v === 'baremetal');
   vis(rv, v === 'image' || v === 'baremetal');
-  if (repoLine) {
-    repoLine.style.display = v === 'home' ? 'none' : '';
-    if (v !== 'home') updateRecoverRepoLine();
-  }
+  updateRecoverSessionRepoHint();
   updateRecoverCrumbHtml();
 }
 
@@ -440,13 +502,21 @@ function ipcErrMsg(r) {
   return r.message || r.error || 'Failed';
 }
 function ipcDataArray(r) {
-  var d = r && r.data;
+  if (!r) return [];
+  var d = r.data;
+  if ((d == null || d === '') && r.fields && r.fields.data != null && r.fields.data !== '') d = r.fields.data;
   if (d == null || d === '') return [];
   if (Array.isArray(d)) return d;
   if (typeof d === 'string') {
     try { var p = JSON.parse(d); return Array.isArray(p) ? p : []; } catch (_) { return []; }
   }
   return [];
+}
+/** Extra IPC key/value pairs from agent (not top-level ok/message/data). WS includes type/id/verb; HTTP ipc fallback omits those. */
+function ipcFields(r) {
+  if (!r || typeof r !== 'object') return {};
+  var f = r.fields;
+  return f && typeof f === 'object' ? f : {};
 }
 function escAttr(s) {
   return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
@@ -666,6 +736,92 @@ function agentLicenseBadge(a) {
 }
 
 // ---------------------------------------------------------------------------
+// Dashboard metric cards (template + navigation)
+// ---------------------------------------------------------------------------
+var DASHBOARD_METRIC_PANELS = { dashboard: true, agents: true, reports: true, commands: true, groups: true, settings: true, audit: true, users: true, machine: true };
+var DASHBOARD_METRIC_REPORT_FILTERS = { success: true, warning: true, failure: true };
+var DASHBOARD_METRIC_SCROLL_IDS = { activitySection: true, sectionMachines: true };
+
+/**
+ * One dashboard stat tile. Pass panel (+ optional reportFilter, scrollTo) for a shortcut; omit panel for a static card.
+ * spec: { panel?, reportFilter?, scrollTo?, title, valueHtml, subHtml?, valueClass?, cardStyle?, ariaLabel? }
+ */
+function dashMetricCard(spec) {
+  spec = spec || {};
+  var panel = spec.panel || '';
+  var clickable = !!DASHBOARD_METRIC_PANELS[panel];
+  var rf = spec.reportFilter || '';
+  if (rf && !DASHBOARD_METRIC_REPORT_FILTERS[rf]) rf = '';
+  var scrollTo = spec.scrollTo || '';
+  if (scrollTo && !DASHBOARD_METRIC_SCROLL_IDS[scrollTo]) scrollTo = '';
+  var cls = 'card' + (clickable ? ' dash-metric-card' : '');
+  var attrs = '';
+  if (clickable) {
+    var a11y = spec.ariaLabel || (spec.title + '. Open related view.');
+    attrs = ' tabindex="0" role="button" aria-label="' + escHtml(a11y) + '" data-dash-panel="' + panel + '"';
+    if (rf) attrs += ' data-dash-report-filter="' + rf + '"';
+    if (scrollTo) attrs += ' data-dash-scroll="' + scrollTo + '"';
+  }
+  return '<div class="' + cls + '"' + (spec.cardStyle ? (' style="' + spec.cardStyle + '"') : '') + attrs + '>'
+    + '<h3>' + escHtml(spec.title) + '</h3>'
+    + '<div class="value' + (spec.valueClass ? (' ' + spec.valueClass) : '') + '">' + spec.valueHtml + '</div>'
+    + (spec.subHtml ? ('<div class="sub">' + spec.subHtml + '</div>') : '')
+    + '</div>';
+}
+
+function dashboardMetricNavigate(card) {
+  if (!card) return;
+  var panel = card.getAttribute('data-dash-panel') || '';
+  if (!DASHBOARD_METRIC_PANELS[panel]) return;
+  var rf = card.getAttribute('data-dash-report-filter') || '';
+  if (rf && !DASHBOARD_METRIC_REPORT_FILTERS[rf]) rf = '';
+  var scrollId = card.getAttribute('data-dash-scroll') || '';
+  if (scrollId && !DASHBOARD_METRIC_SCROLL_IDS[scrollId]) scrollId = '';
+  showTab(panel, null, { reportResultFilter: rf });
+  if (scrollId) {
+    setTimeout(function () {
+      var t = document.getElementById(scrollId);
+      if (t) t.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }, 0);
+  }
+}
+
+function onDashboardMetricClick(ev) {
+  var card = ev.target.closest('.dash-metric-card');
+  if (!card) return;
+  dashboardMetricNavigate(card);
+}
+
+function onDashboardMetricKeydown(ev) {
+  if (ev.key !== 'Enter' && ev.key !== ' ') return;
+  var card = ev.target.closest('.dash-metric-card');
+  if (!card) return;
+  var host = document.getElementById('summaryCards');
+  if (!host || !host.contains(card)) return;
+  ev.preventDefault();
+  dashboardMetricNavigate(card);
+}
+
+function setupDashboardMetricNav() {
+  var host = document.getElementById('summaryCards');
+  if (!host || host.dataset.dashNavBound === '1') return;
+  host.dataset.dashNavBound = '1';
+  host.addEventListener('click', onDashboardMetricClick);
+  host.addEventListener('keydown', onDashboardMetricKeydown);
+}
+
+function clearReportResultFilter() {
+  reportResultFilter = '';
+  renderTable();
+}
+
+/** Reports rows shown in the global Recent Reports table (respects reportResultFilter). */
+function reportsMatchingTableFilter() {
+  if (!reportResultFilter) return reports;
+  return reports.filter(function (r) { return r.result === reportResultFilter; });
+}
+
+// ---------------------------------------------------------------------------
 // Render: summary cards
 // ---------------------------------------------------------------------------
 function renderSummary() {
@@ -679,21 +835,45 @@ function renderSummary() {
   var run = activities.filter(function (a) { return a.status === 'running'; }).length;
   var onlineN = agents.filter(agentOnline).length;
   var liveN = agents.filter(function (a) { return agentOnline(a) && agentWsConnected(a); }).length;
-  var rc = '';
-  if (run > 0) rc = '<div class="card" style="border-color:var(--green)"><h3>Active Operations</h3><div class="value" style="color:var(--green)">' + run + '</div><div class="sub">Currently running</div></div>';
   var onSub = onlineN > 0
     ? ('<span style="color:var(--green)">' + onlineN + ' heartbeat</span>'
       + (liveN === onlineN && liveN > 0
         ? ' · <span style="color:var(--green)">all live WS</span>'
         : ' · <span style="color:var(--muted)">' + liveN + ' live WS</span>'))
     : '<span style="color:var(--muted)">0 heartbeat</span>';
-  el.innerHTML =
-    '<div class="card"><h3>Registered Agents</h3><div class="value">' + agents.length + '</div><div class="sub">' + onSub + '</div></div>' + rc
-    + '<div class="card"><h3>Total Reports</h3><div class="value">' + t + '</div></div>'
-    + '<div class="card"><h3>Successful</h3><div class="value status-ok">' + ok + '</div></div>'
-    + '<div class="card"><h3>Warnings</h3><div class="value status-warn">' + warn + '</div></div>'
-    + '<div class="card"><h3>Failures</h3><div class="value status-fail">' + fail + '</div></div>'
-    + '<div class="card"><h3>Reporting Machines</h3><div class="value">' + mc + '</div></div>';
+  var parts = [];
+  parts.push(dashMetricCard({
+    panel: 'agents', title: 'Registered Agents', ariaLabel: 'Registered agents, open Agents',
+    valueHtml: String(agents.length), subHtml: onSub
+  }));
+  if (run > 0) {
+    parts.push(dashMetricCard({
+      panel: 'dashboard', scrollTo: 'activitySection', title: 'Active Operations', cardStyle: 'border-color:var(--green)',
+      ariaLabel: 'Active operations, scroll to live activity',
+      valueHtml: '<span style="color:var(--green)">' + run + '</span>', subHtml: 'Currently running'
+    }));
+  }
+  parts.push(dashMetricCard({
+    panel: 'reports', title: 'Total Reports', ariaLabel: 'Total reports, open Reports',
+    valueHtml: String(t)
+  }));
+  parts.push(dashMetricCard({
+    panel: 'reports', reportFilter: 'success', title: 'Successful', ariaLabel: 'Successful reports, open Reports',
+    valueHtml: String(ok), valueClass: 'status-ok'
+  }));
+  parts.push(dashMetricCard({
+    panel: 'reports', reportFilter: 'warning', title: 'Warnings', ariaLabel: 'Warnings, open Reports',
+    valueHtml: String(warn), valueClass: 'status-warn'
+  }));
+  parts.push(dashMetricCard({
+    panel: 'reports', reportFilter: 'failure', title: 'Failures', ariaLabel: 'Failures, open Reports',
+    valueHtml: String(fail), valueClass: 'status-fail'
+  }));
+  parts.push(dashMetricCard({
+    panel: 'agents', scrollTo: 'sectionMachines', title: 'Reporting Machines', ariaLabel: 'Reporting machines, open Agents',
+    valueHtml: String(mc)
+  }));
+  el.innerHTML = parts.join('');
 }
 
 // ---------------------------------------------------------------------------
@@ -788,10 +968,20 @@ function renderMachines() {
 function renderTable() {
   var el = document.getElementById('reportTable');
   if (!el) return;
+  var list = reportsMatchingTableFilter();
   if (!reports.length) { el.innerHTML = '<div class="empty">No reports received yet.</div>'; return; }
-  var h = '<table><thead><tr><th>Time</th><th>Op</th><th>Result</th><th>Machine</th><th>Vol</th><th>Duration</th><th>Bytes</th><th>Manifest</th></tr></thead><tbody>';
-  for (var i = 0; i < Math.min(reports.length, 100); i++) {
-    var r = reports[i];
+  var filterBar = '';
+  if (reportResultFilter) {
+    filterBar = '<div class="filter-row" style="margin-bottom:.65rem">Showing <strong>' + escHtml(reportResultFilter) + '</strong> only. '
+      + '<button type="button" class="btn btn-ghost btn-sm" onclick="clearReportResultFilter()">Show all</button></div>';
+  }
+  if (!list.length) {
+    el.innerHTML = filterBar + '<div class="empty">No reports match the current filter.</div>';
+    return;
+  }
+  var h = filterBar + '<table><thead><tr><th>Time</th><th>Op</th><th>Result</th><th>Machine</th><th>Vol</th><th>Duration</th><th>Bytes</th><th>Manifest</th></tr></thead><tbody>';
+  for (var i = 0; i < Math.min(list.length, 100); i++) {
+    var r = list[i];
     h += '<tr><td>' + fmtTs(r.finished) + '</td><td>' + escHtml(r.operation) + '</td><td>' + badge(r.result) + '</td><td>' + escHtml(r.machine) + '</td><td>' + escHtml(r.volume || '') + '</td><td>' + fmtDur(r.duration_seconds) + '</td><td>' + fmtSize(r.bytes_processed) + '</td><td style="font-size:.75rem;color:var(--muted)">' + escHtml(r.manifest || '') + '</td></tr>';
     if (r.error) h += '<tr><td colspan="8" style="color:var(--red);font-size:.8rem;padding-left:2rem">ERROR: ' + escHtml(r.error) + '</td></tr>';
   }
@@ -936,7 +1126,7 @@ function renderMachineLogs() {
 }
 
 // ---------------------------------------------------------------------------
-// Render: manager setup box (API key)
+// Render: manager setup box (Connection Key)
 // ---------------------------------------------------------------------------
 async function copySetupApiKey() {
   var t = (managerCfg && managerCfg.apiKey) ? managerCfg.apiKey : '';
@@ -944,7 +1134,7 @@ async function copySetupApiKey() {
   try {
     if (navigator.clipboard && navigator.clipboard.writeText) {
       await navigator.clipboard.writeText(t);
-      showToast('API key copied to clipboard', 'success');
+      showToast('Connection Key copied to clipboard', 'success');
       return;
     }
   } catch (_) { /* fall through */ }
@@ -955,7 +1145,7 @@ async function copySetupApiKey() {
       input.select();
       input.setSelectionRange(0, input.value.length);
       if (document.execCommand('copy')) {
-        showToast('API key copied to clipboard', 'success');
+        showToast('Connection Key copied to clipboard', 'success');
         return;
       }
     }
@@ -970,11 +1160,11 @@ function renderManagerSetup() {
   el.style.display = '';
   el.innerHTML =
     '<h3>Agent Setup</h3>'
-    + '<div class="detail">Use this API key when enrolling agents.</div>'
+    + '<div class="detail">Use this Connection Key when enrolling agents.</div>'
     + '<div class="setup-row setup-row-key">'
-    + '<label for="setupApiKeyField">API Key</label>'
+    + '<label for="setupApiKeyField">Connection Key</label>'
     + '<input id="setupApiKeyField" class="input-api-key" type="text" readonly value="' + escHtml(managerCfg.apiKey) + '">'
-    + '<button type="button" class="btn btn-ghost btn-sm setup-copy-btn" onclick="copySetupApiKey()" title="Copy API key">Copy</button>'
+    + '<button type="button" class="btn btn-ghost btn-sm setup-copy-btn" onclick="copySetupApiKey()" title="Copy Connection Key">Copy</button>'
     + '</div>';
 }
 
@@ -1000,12 +1190,12 @@ function showMachineTab(name, btn) {
     updateLiveChannelBanners();
     loadRemoteDestinations();
     loadRemotePlans();
-    loadQuickBackupVolumes(false);
   }
   if (name === 'recover') {
     updateLiveChannelBanners();
     rcvShowView('home');
     ensureManifestBrowseDelegate();
+    seedRecoverRepoPathInput();
     var rp = document.getElementById('recoverAddLocPanel');
     var tb = document.getElementById('recoverAddLocToggleBtn');
     if (rp) rp.style.display = 'none';
@@ -1114,18 +1304,18 @@ function bkShowView(view) {
   var crumb = document.getElementById('bkCrumb');
   if (view === 'home') {
     document.getElementById('bkHome').style.display = '';
-    if (crumb) crumb.innerHTML = '<span class="bc-current">Action</span>';
+    if (crumb) crumb.innerHTML = '<span class="bc-current">Backup</span>';
   } else if (view === 'dest') {
     document.getElementById('bkDest').style.display = '';
-    if (crumb) crumb.innerHTML = '<a href="#" class="bc-link" onclick="bkShowView(\'home\');return false">Action</a><span class="bc-sep">&#8250;</span><span class="bc-current">Locations</span>';
+    if (crumb) crumb.innerHTML = '<a href="#" class="bc-link" onclick="bkShowView(\'home\');return false">Backup</a><span class="bc-sep">&#8250;</span><span class="bc-current">Locations</span>';
     loadRemoteDestinations();
   } else if (view === 'planList') {
     document.getElementById('bkPlanList').style.display = '';
-    if (crumb) crumb.innerHTML = '<a href="#" class="bc-link" onclick="bkShowView(\'home\');return false">Action</a><span class="bc-sep">&#8250;</span><span class="bc-current">List</span>';
+    if (crumb) crumb.innerHTML = '<a href="#" class="bc-link" onclick="bkShowView(\'home\');return false">Backup</a><span class="bc-sep">&#8250;</span><span class="bc-current">List</span>';
     loadRemotePlans();
   } else if (view === 'planForm') {
     document.getElementById('bkPlanForm').style.display = '';
-    if (crumb) crumb.innerHTML = '<a href="#" class="bc-link" onclick="bkShowView(\'home\');return false">Action</a><span class="bc-sep">&#8250;</span><span class="bc-current">Plan</span>';
+    if (crumb) crumb.innerHTML = '<a href="#" class="bc-link" onclick="bkShowView(\'home\');return false">Backup</a><span class="bc-sep">&#8250;</span><span class="bc-current">Plan</span>';
     var titleEl = document.getElementById('planFormTitle');
     if (titleEl) titleEl.textContent = editingPlanName ? 'Edit Plan: ' + editingPlanName : 'Create Plan';
     populatePlanDestDropdown().then(function () { loadDiskVolumes(); });
@@ -1392,7 +1582,7 @@ async function populatePlanDestDropdown() {
   }
 }
 
-// Volume management for plan form and Quick Actions (agent: list_disk_volumes -> JSON drives + physical disks)
+// Volume management for plan form (agent: list_disk_volumes -> JSON drives + physical disks)
 async function populateVolumeSelectFromAgent(target, options) {
   options = options || {};
   var sel = typeof target === 'string' ? document.getElementById(target) : target;
@@ -1453,21 +1643,20 @@ async function loadDiskVolumes() {
   await populateVolumeSelectFromAgent('planVolumeSelect', { includeBlank: false, showToastOnError: true, showToastIfEmpty: true });
 }
 
-/** Quick Actions volume dropdown; userRefresh = true when clicking Refresh (toasts on empty). */
-async function loadQuickBackupVolumes(userRefresh) {
-  await populateVolumeSelectFromAgent('backupVolumeSelect', {
-    includeBlank: true,
-    blankLabel: 'Use plan default (no override)',
-    showToastOnError: true,
-    showToastIfEmpty: !!userRefresh
-  });
-}
-
 function planAddVolume() {
   var sel = document.getElementById('planVolumeSelect');
   if (!sel || !sel.value) return;
   if (planVolumes.indexOf(sel.value) < 0) planVolumes.push(sel.value);
   renderPlanVolumes();
+}
+
+function planAddBrowsedVolume() {
+  var inp = document.getElementById('planVolumeBrowsePath');
+  var v = inp ? String(inp.value || '').trim() : '';
+  if (!v) { showToast('Browse or enter a folder path on the agent, then add it.', 'info'); return; }
+  if (planVolumes.indexOf(v) < 0) planVolumes.push(v);
+  renderPlanVolumes();
+  showToast('Path added to plan volumes.', 'success');
 }
 
 function planRemoveVolume() {
@@ -1553,15 +1742,6 @@ async function loadRemoteScheduler() {
   }
 }
 
-async function runRemoteBackup() {
-  var plan = (document.getElementById('backupPlanName').value || 'default').trim();
-  var volSel = document.getElementById('backupVolumeSelect');
-  var vol = (volSel && volSel.value) ? String(volSel.value).trim() : '';
-  var args = '';
-  if (vol) args = '--volume "' + vol.replace(/"/g, '\\"') + '"';
-  await queueRemoteCommand('plan-run', '--name "' + plan.replace(/"/g, '\\"') + '" ' + args, 'backupMsg');
-}
-
 async function pauseRemoteBackup() {
   var r = await agentIpc('backup_pause');
   var el = document.getElementById('backupMsg');
@@ -1585,20 +1765,282 @@ async function cancelRemoteBackup() {
 }
 
 // ---------------------------------------------------------------------------
-// Remote operations: Recover tab (Configurator-style: snapshots + catalog browser)
+// Remote filesystem browser (agent IPC browse_filesystem over WS; canonical + rate-limited on agent)
 // ---------------------------------------------------------------------------
-function updateRecoverRepoLine() {
-  var el = document.getElementById('recoverRepoLine');
-  if (!el) return;
-  var ag = agents.find(function (a) { return a.machine === selMachine; });
-  var repo = (ag && ag.repo) ? ag.repo : '';
-  if (repo) {
-    el.innerHTML = '<span class="recover-repo-label">Backup repository</span> <code class="recover-repo-path">' + escHtml(repo) + '</code>';
-  } else {
-    el.innerHTML = '<span class="recover-repo-missing">No default repo path on file for this agent. Operations still use the agent service and stored locations.</span>';
-  }
+var remoteFsTargetInputId = '';
+var remoteFsPickMode = 'any';
+var remoteFsCurrentPath = 'C:\\';
+var remoteFsSelected = null;
+var remoteFsLoading = false;
+var remoteFsTableDelegated = false;
+var remoteFsEscapeHandler = null;
+/** When set, Apply uses this instead of writing to an input (see openRemoteFsBrowser opts.onApply). */
+var remoteFsApplyHook = null;
+
+function joinAgentFsPath(base, name) {
+  var b = String(base || '').trim().replace(/\//g, '\\');
+  var n = String(name || '').trim().replace(/^\\+/, '');
+  if (!b) return n;
+  if (b.slice(-1) !== '\\') b += '\\';
+  return b + n;
 }
 
+function parentAgentFsPath(p) {
+  var s = String(p || '').replace(/\//g, '\\').replace(/\\+$/, '');
+  if (!s) return 'C:\\';
+  if (/^[A-Za-z]:\\?$/i.test(s)) return s.length === 2 ? s + '\\' : s;
+  if (s.startsWith('\\\\')) {
+    var tail = s.slice(2);
+    var parts = tail.split('\\').filter(Boolean);
+    if (parts.length <= 2) return s;
+    return '\\\\' + parts[0] + '\\' + parts.slice(1, -1).join('\\');
+  }
+  var idx = s.lastIndexOf('\\');
+  if (idx <= 0) return 'C:\\';
+  if (idx === 2 && s[1] === ':') return s.substring(0, 3);
+  return s.substring(0, idx) || 'C:\\';
+}
+
+/** Path under repo root for browse_repo, or null if fullPath is not under repoRoot (case-insensitive). */
+function repoSubpathFromAgentFullPath(repoRoot, fullPath) {
+  var r = String(repoRoot || '').trim().replace(/\\/g, '/').replace(/\/+$/, '');
+  var f = String(fullPath || '').trim().replace(/\\/g, '/').replace(/\/+$/, '');
+  if (!r || !f) return null;
+  var rl = r.toLowerCase();
+  var fl = f.toLowerCase();
+  if (fl === rl) return '';
+  if (!fl.startsWith(rl + '/')) return null;
+  return f.substring(r.length + 1);
+}
+
+function openRemoteRepoSubpathBrowser() {
+  var repo = recoverEffectiveRepo();
+  if (!repo) { showToast('Set repository root first.', 'error'); return; }
+  var subEl = document.getElementById('repoBrowsePath');
+  var sub = subEl ? String(subEl.value || '').trim().replace(/\//g, '\\') : '';
+  var seed = sub ? joinAgentFsPath(repo, sub) : repo;
+  if (/^[A-Za-z]:$/i.test(seed)) seed += '\\';
+  openRemoteFsBrowser('', {
+    pick: 'folder',
+    seedPath: seed,
+    onApply: function (fullPath, isDir) {
+      if (!isDir) return;
+      var rel = repoSubpathFromAgentFullPath(repo, fullPath);
+      if (rel == null) {
+        showToast('Pick a folder inside the repository root (or align repository root with the agent path).', 'error');
+        return;
+      }
+      var inp = document.getElementById('repoBrowsePath');
+      if (inp) inp.value = rel.replace(/\//g, '\\');
+      browseRepo();
+      showToast('Repository subpath updated.', 'success');
+    }
+  });
+}
+
+function openRemoteFsBrowser(inputId, opts) {
+  opts = opts || {};
+  if (!selMachine) { showToast('Select a machine first.', 'error'); return; }
+  remoteFsTargetInputId = inputId || '';
+  remoteFsPickMode = opts.pick || 'any';
+  remoteFsApplyHook = typeof opts.onApply === 'function' ? opts.onApply : null;
+  var inp = inputId ? document.getElementById(inputId) : null;
+  var seedFromOpt = opts.seedPath != null ? String(opts.seedPath).trim() : '';
+  var seed = seedFromOpt || ((inp && String(inp.value || '').trim()) || '');
+  if (seed) {
+    remoteFsCurrentPath = normalizeRecoverRepoPath(seed) || seed.replace(/\//g, '\\');
+  } else {
+    remoteFsCurrentPath = 'C:\\';
+  }
+  if (/^[A-Za-z]:$/i.test(remoteFsCurrentPath)) remoteFsCurrentPath += '\\';
+  var modal = document.getElementById('remoteFsModal');
+  if (modal) {
+    modal.style.display = 'flex';
+    modal.setAttribute('aria-hidden', 'false');
+  }
+  var pi = document.getElementById('remoteFsPathInput');
+  if (pi) pi.value = remoteFsCurrentPath;
+  remoteFsSelected = null;
+  remoteFsUpdateApplyButtons();
+  var msgEl = document.getElementById('remoteFsMsg');
+  if (msgEl) msgEl.innerHTML = '';
+  remoteFsEnsureTableDelegate();
+  remoteFsRefresh();
+  if (remoteFsEscapeHandler) document.removeEventListener('keydown', remoteFsEscapeHandler);
+  remoteFsEscapeHandler = function (ev) {
+    if (ev.key === 'Escape') {
+      ev.preventDefault();
+      closeRemoteFsModal();
+    }
+  };
+  document.addEventListener('keydown', remoteFsEscapeHandler);
+}
+
+function closeRemoteFsModal() {
+  if (remoteFsEscapeHandler) {
+    document.removeEventListener('keydown', remoteFsEscapeHandler);
+    remoteFsEscapeHandler = null;
+  }
+  var modal = document.getElementById('remoteFsModal');
+  if (modal) {
+    modal.style.display = 'none';
+    modal.setAttribute('aria-hidden', 'true');
+  }
+  remoteFsTargetInputId = '';
+  remoteFsSelected = null;
+  remoteFsApplyHook = null;
+}
+
+function remoteFsUpdateApplyButtons() {
+  var bf = document.getElementById('remoteFsApplyFileBtn');
+  var folderBtn = document.getElementById('remoteFsApplyFolderBtn');
+  if (folderBtn) folderBtn.style.display = remoteFsPickMode === 'file' ? 'none' : '';
+  if (!bf) return;
+  var show = remoteFsPickMode !== 'folder' && remoteFsSelected && remoteFsSelected.type === 'file' && (remoteFsPickMode === 'any' || remoteFsPickMode === 'file');
+  bf.style.display = show ? '' : 'none';
+}
+
+function remoteFsGoUp() {
+  remoteFsCurrentPath = parentAgentFsPath(remoteFsCurrentPath);
+  var pi = document.getElementById('remoteFsPathInput');
+  if (pi) pi.value = remoteFsCurrentPath;
+  remoteFsSelected = null;
+  remoteFsUpdateApplyButtons();
+  remoteFsRefresh();
+}
+
+function remoteFsGoOpen() {
+  var pi = document.getElementById('remoteFsPathInput');
+  remoteFsCurrentPath = (pi && String(pi.value || '').trim()) || 'C:\\';
+  if (/^[A-Za-z]:$/i.test(remoteFsCurrentPath)) remoteFsCurrentPath += '\\';
+  remoteFsSelected = null;
+  remoteFsUpdateApplyButtons();
+  remoteFsRefresh();
+}
+
+async function remoteFsRefresh() {
+  var msgEl = document.getElementById('remoteFsMsg');
+  var wrap = document.getElementById('remoteFsTableWrap');
+  if (remoteFsLoading) return;
+  var pi = document.getElementById('remoteFsPathInput');
+  remoteFsCurrentPath = (pi && String(pi.value || '').trim()) || 'C:\\';
+  if (/^[A-Za-z]:$/i.test(remoteFsCurrentPath)) remoteFsCurrentPath += '\\';
+  if (pi) pi.value = remoteFsCurrentPath;
+  remoteFsLoading = true;
+  if (wrap) wrap.innerHTML = '<span class="detail" style="color:var(--muted)">Loading…</span>';
+  if (msgEl) msgEl.innerHTML = '';
+  var r = await agentIpc('browse_filesystem', { path: remoteFsCurrentPath });
+  remoteFsLoading = false;
+  if (!ipcOk(r)) {
+    if (wrap) wrap.innerHTML = '';
+    if (msgEl) msgEl.innerHTML = '<div class="msg-err">' + escHtml(ipcErrMsg(r)) + '</div>';
+    return;
+  }
+  var resolved = ipcFields(r).resolvedPath;
+  if (typeof resolved === 'string' && resolved.length) {
+    remoteFsCurrentPath = resolved.replace(/\//g, '\\');
+    if (/^[A-Za-z]:$/i.test(remoteFsCurrentPath)) remoteFsCurrentPath += '\\';
+    if (pi) pi.value = remoteFsCurrentPath;
+  }
+  var items = ipcDataArray(r);
+  remoteFsRenderTable(items);
+}
+
+function remoteFsRenderTable(items) {
+  var wrap = document.getElementById('remoteFsTableWrap');
+  if (!wrap) return;
+  if (!items.length) {
+    wrap.innerHTML = '<span class="detail" style="color:var(--muted)">Empty folder or nothing returned.</span>';
+    return;
+  }
+  items.sort(function (a, b) {
+    var da = a.type === 'dir' ? 0 : 1;
+    var db = b.type === 'dir' ? 0 : 1;
+    if (da !== db) return da - db;
+    return String(a.name || '').localeCompare(String(b.name || ''), undefined, { sensitivity: 'base' });
+  });
+  var h = '<table class="recover-file-table remote-fs-table"><thead><tr><th>Name</th><th>Type</th><th>Size</th><th>Modified</th></tr></thead><tbody>';
+  for (var i = 0; i < items.length; i++) {
+    var it = items[i];
+    var typ = it.type === 'dir' ? 'dir' : 'file';
+    var full = joinAgentFsPath(remoteFsCurrentPath, it.name);
+    var fe = encodeURIComponent(full);
+    var ne = encodeURIComponent(it.name || '');
+    var te = escAttr(typ);
+    h += '<tr class="remote-fs-row" data-full="' + fe + '" data-name="' + ne + '" data-type="' + te + '">';
+    h += '<td>' + (typ === 'dir' ? '&#128193; ' : '&#128196; ') + escHtml(it.name) + '</td>';
+    h += '<td>' + escHtml(typ) + '</td>';
+    h += '<td>' + (typ === 'dir' ? '\u2014' : escHtml(fmtSize(it.size || 0))) + '</td>';
+    h += '<td>' + escHtml(it.lastModified || '') + '</td></tr>';
+  }
+  h += '</tbody></table>';
+  wrap.innerHTML = h;
+}
+
+function remoteFsEnsureTableDelegate() {
+  var wrap = document.getElementById('remoteFsTableWrap');
+  if (!wrap || remoteFsTableDelegated) return;
+  remoteFsTableDelegated = true;
+  wrap.addEventListener('click', function (ev) {
+    var tr = ev.target.closest('tr.remote-fs-row');
+    if (!tr) return;
+    var typ = tr.getAttribute('data-type') || 'file';
+    var full = decodeURIComponent(tr.getAttribute('data-full') || '');
+    var name = decodeURIComponent(tr.getAttribute('data-name') || '');
+    Array.prototype.forEach.call(wrap.querySelectorAll('tr.remote-fs-row'), function (x) { x.classList.remove('recover-row-selected'); });
+    tr.classList.add('recover-row-selected');
+    remoteFsSelected = { type: typ, name: name, fullPath: full };
+    remoteFsUpdateApplyButtons();
+  });
+  wrap.addEventListener('dblclick', function (ev) {
+    var tr = ev.target.closest('tr.remote-fs-row');
+    if (!tr) return;
+    if ((tr.getAttribute('data-type') || '') !== 'dir') return;
+    var full = decodeURIComponent(tr.getAttribute('data-full') || '');
+    remoteFsCurrentPath = full;
+    var pi = document.getElementById('remoteFsPathInput');
+    if (pi) pi.value = remoteFsCurrentPath;
+    remoteFsSelected = null;
+    remoteFsUpdateApplyButtons();
+    remoteFsRefresh();
+  });
+}
+
+function remoteFsApplyCurrentFolder() {
+  if (typeof remoteFsApplyHook === 'function') {
+    remoteFsApplyHook(remoteFsCurrentPath, true);
+    closeRemoteFsModal();
+    return;
+  }
+  if (!remoteFsTargetInputId) {
+    closeRemoteFsModal();
+    return;
+  }
+  var inp = document.getElementById(remoteFsTargetInputId);
+  if (inp) inp.value = remoteFsCurrentPath;
+  if (remoteFsTargetInputId === 'recoverRepoPathInput') updateRecoverSessionRepoHint();
+  closeRemoteFsModal();
+  showToast('Folder path applied.', 'success');
+}
+
+function remoteFsApplySelected() {
+  if (typeof remoteFsApplyHook === 'function') {
+    if (!remoteFsSelected) return;
+    remoteFsApplyHook(remoteFsSelected.fullPath, false);
+    closeRemoteFsModal();
+    return;
+  }
+  if (!remoteFsTargetInputId || !remoteFsSelected) return;
+  var inp = document.getElementById(remoteFsTargetInputId);
+  if (inp) inp.value = remoteFsSelected.fullPath;
+  if (remoteFsTargetInputId === 'recoverRepoPathInput') updateRecoverSessionRepoHint();
+  closeRemoteFsModal();
+  showToast('Path applied.', 'success');
+}
+
+// ---------------------------------------------------------------------------
+// Remote operations: Recover tab (Configurator-style: snapshots + catalog browser)
+// ---------------------------------------------------------------------------
 function parseSnapshotList(text) {
   var rows = [];
   var lines = String(text || '').split(/\r?\n/);
@@ -1712,9 +2154,11 @@ async function refreshManifestBrowse() {
   }
   if (!el) return;
   el.innerHTML = '<span class="detail" style="color:var(--muted)">Loading catalog...</span>';
-  var ag = agents.find(function (a) { return a.machine === selMachine; });
-  var repo = (ag && ag.repo) ? ag.repo : '';
-  if (!repo) { el.innerHTML = '<div class="msg-err">Agent has no backup repository path. Register the agent with a repo or set backup path on the machine.</div>'; return; }
+  var repo = recoverEffectiveRepo();
+  if (!repo) {
+    el.innerHTML = '<div class="msg-err">Set <strong>Repository root</strong> above (e.g. folder with bsafe.bst), or register this agent with a backup location.</div>';
+    return;
+  }
   var destSel = document.getElementById('recoverBrowseDestSelect');
   var dest = destSel ? (destSel.value || '').trim() : '';
   var pwEl = document.getElementById('recoverBrowseEncryptPw');
@@ -1776,11 +2220,14 @@ async function extractSelectedOnAgent() {
     if (msgEl) msgEl.innerHTML = '<div class="msg-err">Select a file in the browser (single click), then extract. Folders open on double-click.</div>';
     return;
   }
-  var ag = agents.find(function (a) { return a.machine === selMachine; });
-  var repo = (ag && ag.repo) ? ag.repo : '';
-  if (!repo) { if (msgEl) msgEl.innerHTML = '<div class="msg-err">No repository path for this agent.</div>'; return; }
-  var outPath = window.prompt('Output path on the agent computer (e.g. C:\\\\Temp\\\\file.ext):', '');
-  if (!outPath) return;
+  var repo = recoverEffectiveRepo();
+  if (!repo) { if (msgEl) msgEl.innerHTML = '<div class="msg-err">Set <strong>Repository root</strong> above or register this agent with a repo.</div>'; return; }
+  var outInp = document.getElementById('recoverExtractOutPath');
+  var outPath = (outInp && String(outInp.value || '').trim()) || '';
+  if (!outPath) {
+    if (msgEl) msgEl.innerHTML = '<div class="msg-err">Enter <strong>Extract to (on agent)</strong> (full path on the agent PC, e.g. C:\\\\Temp\\\\file.ext).</div>';
+    return;
+  }
   var pwEl = document.getElementById('recoverBrowseEncryptPw');
   var password = pwEl ? (pwEl.value || '').trim() : '';
   var destSel = document.getElementById('recoverBrowseDestSelect');
@@ -1803,9 +2250,9 @@ async function browseRepo() {
   var upBtn = document.getElementById('repoBrowseUpBtn');
   if (!el) return;
   el.innerHTML = '<span style="color:var(--muted)">Loading...</span>';
-  var ag = agents.find(function (a) { return a.machine === selMachine; });
-  var repo = (ag && ag.repo) ? ag.repo : '';
+  var repo = recoverEffectiveRepo();
   var subpath = (document.getElementById('repoBrowsePath').value || '').trim().replace(/\\/g, '/');
+  if (!repo) { el.innerHTML = '<div class="msg-err">Set <strong>Repository root</strong> above.</div>'; if (upBtn) upBtn.disabled = !subpath; return; }
   var r = await agentIpc('browse_repo', { repo: repo, path: subpath });
   if (!ipcOk(r)) { el.innerHTML = '<div class="msg-err">' + escHtml(ipcErrMsg(r)) + '</div>'; if (upBtn) upBtn.disabled = !subpath; return; }
   var items = ipcDataArray(r);
@@ -1860,8 +2307,11 @@ async function loadRemoteSnapshots() {
   var el = document.getElementById('remoteSnapshotsContent');
   if (!el) return;
   el.innerHTML = '<span class="detail" style="color:var(--muted)">Loading snapshots...</span>';
-  var ag = agents.find(function (a) { return a.machine === selMachine; });
-  var repo = (ag && ag.repo) ? ag.repo : '';
+  var repo = recoverEffectiveRepo();
+  if (!repo) {
+    el.innerHTML = '<div class="msg-err">Set <strong>Repository root</strong> at the top of this tab (folder with <code>bsafe.bst</code>, or path to <code>bsafe.bst</code> / <code>.bsm</code> / <code>.bdm</code>), or register this agent with a default backup location.</div>';
+    return;
+  }
   var r = await agentIpc('list_snapshots', { repo: repo });
   if (!ipcOk(r)) { el.innerHTML = '<div class="msg-err">' + escHtml(ipcErrMsg(r)) + '</div>'; return; }
   var out = r.output || '';
@@ -1893,16 +2343,22 @@ async function runRemoteRestore() {
   var manifest = (document.getElementById('restoreManifest').value || '').trim();
   var to = (document.getElementById('restoreTo').value || '').trim();
   var msgEl = document.getElementById('restoreMsg');
-  var ag = agents.find(function (a) { return a.machine === selMachine; });
-  var repo = (ag && ag.repo) ? ag.repo : '';
+  var repo = recoverEffectiveRepo();
   if (!manifest) { if (msgEl) msgEl.innerHTML = '<div class="msg-err">Manifest name is required (e.g. snapshot.bsm).</div>'; return; }
+  if (!repo) { if (msgEl) msgEl.innerHTML = '<div class="msg-err">Set <strong>Repository root</strong> above or register this agent with a repo.</div>'; return; }
   var args = '--repo "' + repo.replace(/"/g, '\\"') + '" --manifest "' + manifest.replace(/"/g, '\\"') + '"';
   if (to) args += ' --to "' + to.replace(/"/g, '\\"') + '"';
   await queueRemoteCommand('restore', args, 'restoreMsg');
 }
 
 async function runRemoteVerify() {
-  await queueRemoteCommand('verify', '--latest', 'verifyMsg');
+  var repo = recoverEffectiveRepo();
+  var msgEl = document.getElementById('verifyMsg');
+  if (!repo) {
+    if (msgEl) msgEl.innerHTML = '<div class="msg-err">Set <strong>Repository root</strong> above or register this agent with a repo.</div>';
+    return;
+  }
+  await queueRemoteCommand('verify', '--repo "' + repo.replace(/"/g, '\\"') + '" --latest', 'verifyMsg');
 }
 
 // ---------------------------------------------------------------------------
@@ -2131,18 +2587,17 @@ function renderMachinePanel() {
   document.getElementById('machAgentMsg').innerHTML = '';
 
   if (!canOperateAgents()) {
-    var hideSections = ['machCmdSection', 'machLicSection', 'machReportEmailSection', 'machEmergencyTokenSection'];
+    var hideSections = ['machCmdSection', 'machLicSection', 'machReportEmailSection'];
     for (var hi = 0; hi < hideSections.length; hi++) {
       var he = document.getElementById(hideSections[hi]);
       if (he) he.style.display = 'none';
     }
   } else {
-    var showSections = ['machCmdSection', 'machLicSection', 'machReportEmailSection', 'machEmergencyTokenSection'];
+    var showSections = ['machCmdSection', 'machLicSection', 'machReportEmailSection'];
     for (var si = 0; si < showSections.length; si++) {
       var se = document.getElementById(showSections[si]);
       if (se) se.style.display = '';
     }
-    loadMachineEmergencyTokens();
   }
 
   // Machine-specific reports table
@@ -2161,42 +2616,6 @@ function renderMachinePanel() {
   document.getElementById('machReportTable').innerHTML = rh;
   renderMachineLogs();
   if (currentMachineTab === 'backup' || currentMachineTab === 'recover') updateLiveChannelBanners();
-}
-
-// ---------------------------------------------------------------------------
-// Emergency tokens
-// ---------------------------------------------------------------------------
-async function loadMachineEmergencyTokens() {
-  var el = document.getElementById('machEmergencyTokenContent');
-  if (!el || !selMachine) return;
-  var res = await api('GET', API + '/machines/' + encodeURIComponent(selMachine) + '/emergency-tokens');
-  if (!res.ok) {
-    el.innerHTML = '<span style="color:var(--muted)">Unable to load emergency tokens.</span>';
-    return;
-  }
-  var tokens = res.data;
-  if (!tokens || !tokens.length) {
-    el.innerHTML = '<span style="color:var(--muted)">No emergency tokens uploaded. Run <code>bsafe license-upload-emergency --repo &lt;path&gt;</code> on the agent.</span>';
-    return;
-  }
-  var h = '<div style="display:flex;flex-direction:column;gap:.5rem">';
-  for (var i = 0; i < tokens.length; i++) {
-    var t = tokens[i];
-    var rp = String(t.repoPath || '');
-    h += '<div style="display:flex;align-items:center;gap:.75rem;flex-wrap:wrap">';
-    h += '<span style="word-break:break-all;font-size:.9rem">' + escHtml(rp) + '</span>';
-    h += '<span style="color:var(--muted);font-size:.8rem">' + fmtTs(t.updatedAt) + '</span>';
-    h += '<button class="btn btn-sm btn-ghost" data-repo="' + escHtml(rp) + '" onclick="downloadEmergencyToken(this.getAttribute(\'data-repo\'))">Download</button>';
-    h += '</div>';
-  }
-  h += '</div>';
-  el.innerHTML = h;
-}
-
-function downloadEmergencyToken(repoPath) {
-  if (!selMachine) return;
-  var url = API + '/machines/' + encodeURIComponent(selMachine) + '/emergency-token?repo=' + encodeURIComponent(repoPath);
-  window.location.href = url;
 }
 
 // ---------------------------------------------------------------------------
@@ -2244,7 +2663,8 @@ async function loadMachineCommands() {
 // ---------------------------------------------------------------------------
 var panelNames = ['Dashboard', 'Agents', 'Reports', 'Commands', 'Groups', 'Settings', 'Audit', 'Users', 'Machine'];
 
-function showTab(name, navEl) {
+function showTab(name, navEl, navOpts) {
+  navOpts = navOpts || {};
   closeSidebar();
   var panels = document.querySelectorAll('.panel');
   for (var i = 0; i < panels.length; i++) panels[i].classList.remove('active');
@@ -2267,6 +2687,16 @@ function showTab(name, navEl) {
   var titleEl = document.getElementById('topbarTitle');
   if (titleEl) titleEl.textContent = titleMap[name] || name;
 
+  if (name === 'reports') {
+    if (navEl) {
+      reportResultFilter = '';
+    } else {
+      var prf = navOpts.reportResultFilter || '';
+      reportResultFilter = (prf && DASHBOARD_METRIC_REPORT_FILTERS[prf]) ? prf : '';
+    }
+    renderTable();
+  }
+
   if (name === 'users') { loadUsers(); loadGroups(); }
   if (name === 'commands') { loadScheduledJobs(); }
   if (name === 'groups') {
@@ -2284,6 +2714,7 @@ function openMachine(name, plan) {
   plan = plan || '';
   selMachine = name;
   selPlan = plan;
+  recoverRepoPathSeededForMachine = '';
   recoverSelectedManifest = '';
   recoverSelectedSnapshotKind = '';
   recoverManifestBrowsePath = '\\';
@@ -3061,10 +3492,15 @@ async function loadAuditLog() {
 // ---------------------------------------------------------------------------
 function exportReports() {
   if (!reports.length) { showToast('No reports to export', 'info'); return; }
+  var list = reportsMatchingTableFilter();
+  if (!list.length) {
+    showToast(reportResultFilter ? 'No reports match the current filter; nothing to export' : 'No reports to export', 'info');
+    return;
+  }
   var headers = ['finished', 'operation', 'result', 'machine', 'volume', 'duration_seconds', 'bytes_processed', 'manifest', 'error'];
   var csvRows = [headers.join(',')];
-  for (var i = 0; i < reports.length; i++) {
-    var r = reports[i];
+  for (var i = 0; i < list.length; i++) {
+    var r = list[i];
     var row = headers.map(function (h) {
       var v = String(r[h] == null ? '' : r[h]);
       if (v.indexOf(',') >= 0 || v.indexOf('"') >= 0 || v.indexOf('\n') >= 0) {
@@ -3078,12 +3514,13 @@ function exportReports() {
   var url = URL.createObjectURL(blob);
   var a = document.createElement('a');
   a.href = url;
-  a.download = 'bsafe-reports-' + new Date().toISOString().slice(0, 10) + '.csv';
+  var day = new Date().toISOString().slice(0, 10);
+  a.download = 'bsafe-reports' + (reportResultFilter ? '-' + reportResultFilter : '') + '-' + day + '.csv';
   document.body.appendChild(a);
   a.click();
   document.body.removeChild(a);
   URL.revokeObjectURL(url);
-  showToast('Exported ' + reports.length + ' reports', 'success');
+  showToast('Exported ' + list.length + ' report' + (list.length === 1 ? '' : 's') + (reportResultFilter ? ' (filtered)' : ''), 'success');
 }
 
 // ---------------------------------------------------------------------------
@@ -3239,6 +3676,7 @@ function setupGlobalSearch() {
   if (machineSearchEl) machineSearchEl.addEventListener('input', function () { machineSearchTerm = machineSearchEl.value || ''; renderMachines(); });
 
   setupGlobalSearch();
+  setupDashboardMetricNav();
   updateCmdArgsHint();
   initPwToggles();
   initDisplayLocaleControl();

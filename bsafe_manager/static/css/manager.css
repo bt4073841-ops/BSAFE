@@ -92,6 +92,9 @@ body { background:var(--bg); color:var(--text); font-family:var(--font); line-he
 .cards { display:grid; grid-template-columns:repeat(auto-fill, minmax(190px, 1fr)); gap:.75rem; margin-bottom:1.25rem; }
 .card { background:var(--surface-elevated); border:1px solid var(--border); border-radius:.75rem; padding:1.1rem 1.2rem; transition:border-color .2s, background .15s; }
 .card:hover { border-color:var(--border-hover); background:var(--surface-hover); }
+.card.dash-metric-card { cursor:pointer; }
+.card.dash-metric-card:focus { outline:2px solid var(--accent); outline-offset:2px; }
+.card.dash-metric-card:focus:not(:focus-visible) { outline:none; }
 .card h3 { font-size:.7rem; color:var(--dim); text-transform:uppercase; letter-spacing:.06em; margin-bottom:.4rem; }
 .card .value { font-size:1.6rem; font-weight:700; }
 .card .sub { font-size:.75rem; color:var(--muted); margin-top:.15rem; }
@@ -422,20 +425,35 @@ input[type="checkbox"] { display:inline-block; width:auto; margin-right:.35rem; 
   .agent-action-card { width:100%; max-width:100%; margin-right:0; }
 }
 
-/* ---- Quick Actions (backup home) ---- */
-.qa-fields {
-  display:grid; grid-template-columns:1fr 1fr; gap:.75rem;
-  margin-bottom:.85rem;
+/* ---- Path field + remote browse button ---- */
+.input-with-browse {
+  display:flex; gap:.4rem; align-items:stretch; flex-wrap:nowrap;
+  width:100%;
 }
-.qa-field label { margin-bottom:.3rem; }
-.qa-vol-row { display:flex; gap:.35rem; align-items:center; }
-.qa-vol-row select { flex:1; min-width:0; }
-.qa-actions {
-  display:flex; gap:.5rem; flex-wrap:wrap; align-items:center;
+.input-with-browse > input,
+.input-with-browse > .recover-path-input {
+  flex:1; min-width:0;
 }
-@media (max-width:600px) {
-  .qa-fields { grid-template-columns:1fr; }
+.input-with-browse .btn { flex-shrink:0; align-self:center; }
+
+/* ---- Remote filesystem modal (browse_filesystem IPC) ---- */
+.remote-fs-modal {
+  position:fixed; inset:0; z-index:400;
+  align-items:center; justify-content:center;
+  padding:max(12px, env(safe-area-inset-bottom, 0px));
 }
+.remote-fs-modal-inner {
+  position:absolute; inset:0; display:flex; align-items:center; justify-content:center; padding:inherit;
+}
+.remote-fs-modal-backdrop {
+  position:absolute; inset:0; background:rgba(0,0,0,.58); cursor:pointer;
+}
+.remote-fs-modal-card {
+  position:relative; z-index:1; width:100%; max-width:700px; max-height:92dvh; overflow:auto;
+  margin:0; box-shadow:0 12px 48px rgba(0,0,0,.45);
+}
+.remote-fs-table tr.remote-fs-row { cursor:pointer; }
+.remote-fs-table tr.remote-fs-row:hover { background:var(--accent-soft); }
 
 /* ---- Form improvements ---- */
 input[type="time"] {
