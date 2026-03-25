@@ -324,11 +324,18 @@ function dashWsOnHeartbeat(msg) {
       if (payload.license_state) agents[i].license_state = payload.license_state;
       if (payload.license_plan) agents[i].license_plan = payload.license_plan;
       if (payload.license_plan_id) agents[i].license_plan_id = payload.license_plan_id;
+      if (msg.ws_connected !== undefined && msg.ws_connected !== null) {
+        agents[i].ws_connected = !!msg.ws_connected;
+      }
       break;
     }
   }
+  renderSummary();
   renderAgents();
-  if (selMachine === machine) renderMachinePanel();
+  if (String(selMachine || '').toLowerCase() === mLower) {
+    renderMachinePanel();
+    updateLiveChannelBanners();
+  }
 }
 
 function dashWsOnAck(msg) {
@@ -584,12 +591,57 @@ function agentHeartbeatState(a) {
   return 'offline';
 }
 function agentOnline(a) { return agentHeartbeatState(a) === 'online'; }
+function agentWsTruthy(v) {
+  return v === true || v === 1 || v === '1' || v === 'true';
+}
+function agentWsConnected(a) {
+  return !!(a && agentWsTruthy(a.ws_connected));
+}
+function findAgentRecord(machine) {
+  var m = String(machine || '').toLowerCase();
+  for (var i = 0; i < agents.length; i++) {
+    if (String(agents[i].machine || '').toLowerCase() === m) return agents[i];
+  }
+  return null;
+}
+function agentRemoteChannelBadge(a) {
+  if (!agentOnline(a)) return '';
+  if (agentWsConnected(a)) {
+    return '<span class="badge badge-success" style="font-size:.65rem" title="WebSocket /ws/agent is connected; live backup controls work">live</span>';
+  }
+  return '<span class="badge badge-warning" style="font-size:.65rem" title="Only HTTP heartbeat; WebSocket to Manager is down. Fix proxy/firewall or use queued commands.">poll only</span>';
+}
 function agentOnlineBadge(a) {
   var st = agentHeartbeatState(a);
-  if (st === 'online') return '<span class="badge badge-success" style="font-size:.65rem">online</span>';
+  if (st === 'online') return '<span class="badge badge-success" style="font-size:.65rem">heartbeat</span>';
   if (st === 'stale') return '<span class="badge badge-warning" style="font-size:.65rem">stale</span>';
   if (st === 'never') return '<span class="badge badge-neutral" style="font-size:.65rem">never seen</span>';
   return '<span class="badge badge-neutral" style="font-size:.65rem">offline - ' + fmtTs(a.last_seen) + '</span>';
+}
+function updateLiveChannelBanners() {
+  var ids = ['backupWsBanner', 'recoverWsBanner'];
+  var show = false;
+  var inner = '';
+  if (selMachine) {
+    var ag = findAgentRecord(selMachine);
+    if (ag && agentOnline(ag) && !agentWsConnected(ag)) {
+      show = true;
+      inner = '<strong>Remote control unavailable.</strong> This PC is sending heartbeats but has no live WebSocket to this Manager (<code>/ws/agent</code>). Backup and Recover actions on this page need that channel. Check firewalls and reverse proxies (allow WebSocket upgrade). You can still use <strong>Commands</strong> to queue work; scheduled backups on the agent are unaffected.';
+    }
+  }
+  for (var bi = 0; bi < ids.length; bi++) {
+    var el = document.getElementById(ids[bi]);
+    if (!el) continue;
+    if (show) {
+      el.style.display = '';
+      el.style.borderColor = 'var(--warning, #ca8a04)';
+      el.style.background = 'rgba(234, 179, 8, 0.08)';
+      el.innerHTML = inner;
+    } else {
+      el.style.display = 'none';
+      el.innerHTML = '';
+    }
+  }
 }
 function licensedTruthy(v) {
   return v === true || v === 1 || v === '1' || v === 'true' || v === 'yes';
@@ -626,9 +678,15 @@ function renderSummary() {
   var mc = new Set(reports.map(function (r) { return r.machine; })).size;
   var run = activities.filter(function (a) { return a.status === 'running'; }).length;
   var onlineN = agents.filter(agentOnline).length;
+  var liveN = agents.filter(function (a) { return agentOnline(a) && agentWsConnected(a); }).length;
   var rc = '';
   if (run > 0) rc = '<div class="card" style="border-color:var(--green)"><h3>Active Operations</h3><div class="value" style="color:var(--green)">' + run + '</div><div class="sub">Currently running</div></div>';
-  var onSub = onlineN > 0 ? '<span style="color:var(--green)">' + onlineN + ' online</span>' : '<span style="color:var(--muted)">0 online</span>';
+  var onSub = onlineN > 0
+    ? ('<span style="color:var(--green)">' + onlineN + ' heartbeat</span>'
+      + (liveN === onlineN && liveN > 0
+        ? ' · <span style="color:var(--green)">all live WS</span>'
+        : ' · <span style="color:var(--muted)">' + liveN + ' live WS</span>'))
+    : '<span style="color:var(--muted)">0 heartbeat</span>';
   el.innerHTML =
     '<div class="card"><h3>Registered Agents</h3><div class="value">' + agents.length + '</div><div class="sub">' + onSub + '</div></div>' + rc
     + '<div class="card"><h3>Total Reports</h3><div class="value">' + t + '</div></div>'
@@ -679,7 +737,7 @@ function renderAgents() {
     return '<div class="agent-card ' + bc + '" onclick="openMachine(\'' + machineSafe + '\',\'' + planSafe + '\')">'
       + chk
       + '<div class="dot ' + dc + '"></div><div class="info">'
-      + '<div class="name">' + escHtml(a.machine) + ' <span class="badge badge-neutral" style="font-size:.7rem">' + escHtml(plan) + '</span> ' + agentOnlineBadge(a) + ' ' + agentLicenseBadge(a) + '</div>'
+      + '<div class="name">' + escHtml(a.machine) + ' <span class="badge badge-neutral" style="font-size:.7rem">' + escHtml(plan) + '</span> ' + agentOnlineBadge(a) + ' ' + agentRemoteChannelBadge(a) + ' ' + agentLicenseBadge(a) + '</div>'
       + '<div class="detail">' + (a.repo ? ('Repo: ' + escHtml(a.repo)) : '') + '</div>'
       + '<div class="detail">' + escHtml(licenseDetailText) + '</div>'
       + '<div class="detail">' + escHtml(a.plan_type || 'incremental') + ' ' + escHtml(a.os || '') + ' ' + (a.version ? ('v' + escHtml(a.version)) : '') + '</div>'
@@ -939,11 +997,13 @@ function showMachineTab(name, btn) {
   }
   if (name === 'backup') {
     bkShowView('home');
+    updateLiveChannelBanners();
     loadRemoteDestinations();
     loadRemotePlans();
     loadQuickBackupVolumes(false);
   }
   if (name === 'recover') {
+    updateLiveChannelBanners();
     rcvShowView('home');
     ensureManifestBrowseDelegate();
     var rp = document.getElementById('recoverAddLocPanel');
@@ -988,7 +1048,7 @@ async function agentIpc(verb, fields) {
   var res = await api('POST', API + '/agents/' + encodeURIComponent(selMachine) + '/ipc', { verb: verb, fields: fields || {} });
   if (!res.ok) {
     var msg = (res.data && res.data.error) ? res.data.error : (res.error || 'IPC query failed');
-    if (res.status === 502) msg = 'Agent is not connected via WebSocket. Ensure the BSAFE service is running and configured to connect to this Manager.';
+    if (res.status === 502) msg = 'No live WebSocket (/ws/agent). The agent may be on HTTP-only mode. See the yellow banner on Backup or the poll only badge on Agents.';
     if (res.status === 504) msg = 'Agent did not respond in time. The service may be busy or unreachable.';
     return { ok: false, error: msg };
   }
@@ -1983,7 +2043,10 @@ function renderMachinePanel() {
   document.getElementById('machTitle').textContent = pRaw ? (m + ' / ' + p) : m;
 
   var run = runForM(m, pRaw);
-  var ag = agents.find(function (a) { return a.machine === m && (!pRaw || normalizePlanName(a.plan_name) === p); });
+  var mLc = String(m || '').toLowerCase();
+  var ag = agents.find(function (a) {
+    return String(a.machine || '').toLowerCase() === mLc && (!pRaw || normalizePlanName(a.plan_name) === p);
+  });
 
   document.getElementById('machStatusBadge').innerHTML = run
     ? '<span class="badge badge-warning" style="font-size:.85rem">RUNNING: ' + escHtml(run.operation) + '</span>'
@@ -2001,7 +2064,11 @@ function renderMachinePanel() {
       + '<div class="card"><h3>BSAFE Version</h3><div class="value" style="font-size:1rem">' + escHtml(ag.version || '-') + '</div></div>'
       + '<div class="card"><h3>Repo</h3><div class="value" style="font-size:1rem;word-break:break-all">' + escHtml(ag.repo || '-') + '</div></div>'
       + '<div class="card"><h3>Registered</h3><div class="value" style="font-size:1rem">' + fmtTs(ag.registered) + '</div></div>'
-      + '<div class="card"><h3>Last Heartbeat</h3><div class="value" style="font-size:1rem">' + (ag.last_seen ? fmtTs(ag.last_seen) : 'never') + '</div></div>';
+      + '<div class="card"><h3>Last Heartbeat</h3><div class="value" style="font-size:1rem">' + (ag.last_seen ? fmtTs(ag.last_seen) : 'never') + '</div></div>'
+      + '<div class="card"><h3>Live channel</h3><div class="value" style="font-size:1rem">' + (agentWsConnected(ag)
+        ? '<span style="color:var(--green)">WebSocket OK</span>'
+        : (agentOnline(ag) ? '<span style="color:var(--warning, #ca8a04)">HTTP only (no /ws/agent)</span>' : '<span style="color:var(--muted)">Offline</span>'))
+      + '</div><div class="sub" style="font-size:.75rem;color:var(--muted);margin-top:4px">Backup and Recover tabs need the WebSocket when using live controls.</div></div>';
   }
   var mr = reports.filter(function (r) { return r.machine === m && (!pRaw || (normalizePlanName(r.plan_name) === p)); });
   info += '<div class="card"><h3>Reports</h3><div class="value">' + mr.length + '</div></div>';
@@ -2093,6 +2160,7 @@ function renderMachinePanel() {
   }
   document.getElementById('machReportTable').innerHTML = rh;
   renderMachineLogs();
+  if (currentMachineTab === 'backup' || currentMachineTab === 'recover') updateLiveChannelBanners();
 }
 
 // ---------------------------------------------------------------------------

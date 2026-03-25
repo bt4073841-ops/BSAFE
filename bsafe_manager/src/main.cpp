@@ -1490,6 +1490,16 @@ static void ws_unregister_client(const std::string& machine, const std::shared_p
   if (it != g_wsClients.end() && it->second == client) g_wsClients.erase(it);
 }
 
+// True if an agent has an active /ws/agent connection (case-insensitive machine id).
+static bool machine_has_agent_websocket(const std::string& machine) {
+  if (machine.empty()) return false;
+  std::lock_guard<std::mutex> lock(g_wsClientsMtx);
+  for (const auto& kv : g_wsClients) {
+    if (iequals_ascii(kv.first, machine)) return true;
+  }
+  return false;
+}
+
 // Mask sensitive JSON string fields in-place.  Replaces the value of any
 // key matching the list with "********".  Only handles simple "key":"value"
 // patterns (not nested objects or arrays).
@@ -1653,6 +1663,18 @@ struct PendingQuery {
 };
 static std::mutex g_pendingQueryMtx;
 static std::unordered_map<std::string, std::shared_ptr<PendingQuery>> g_pendingQueries;
+
+// Pending IPC-over-command-queue queries: used when an agent has no WebSocket
+// but the dashboard still wants synchronous IPC results.  The command result
+// handler signals the condition variable when the agent posts back.
+struct PendingIpcCmd {
+  std::mutex mtx;
+  std::condition_variable cv;
+  bool ready = false;
+  std::string result;
+};
+static std::mutex g_pendingIpcCmdMtx;
+static std::unordered_map<std::string, std::shared_ptr<PendingIpcCmd>> g_pendingIpcCmds;
 
 static void ws_push_to_machine(const std::string& machine, const std::string& json) {
   std::shared_ptr<WsClient> client;
@@ -3272,6 +3294,7 @@ static void Record(ServerState& st, const std::string& action, const std::string
 
 static std::string inject_heartbeat(const std::string& json, ServerState& st) {
   std::string machine = trim_copy(jget_str(json, "machine"));
+  const bool wsConnected = machine_has_agent_websocket(machine);
   std::string lastSeen;
   std::string hbVersion;
   std::string hbOs;
@@ -3302,9 +3325,15 @@ static std::string inject_heartbeat(const std::string& json, ServerState& st) {
       licensePlanId = it->second.licensePlanId;
     }
   }
-  if (lastSeen.empty()) return json;
   size_t end = json.rfind('}');
   if (end == std::string::npos) return json;
+  const std::string wsField = ",\"ws_connected\":" + std::string(wsConnected ? "true" : "false");
+  if (lastSeen.empty()) {
+    if (machine.empty()) return json;
+    std::string out = json;
+    out.insert(end, wsField);
+    return out;
+  }
   std::string extra;
   extra += ",\"last_seen\":\"" + json_escape(lastSeen) + "\"";
   extra += ",\"uptime_sec\":" + std::to_string(uptimeSec);
@@ -3319,6 +3348,7 @@ static std::string inject_heartbeat(const std::string& json, ServerState& st) {
     extra += ",\"license_plan\":\"" + json_escape(licensePlan) + "\"";
   if (!licensePlanId.empty() && jget_str(json, "license_plan_id").empty())
     extra += ",\"license_plan_id\":\"" + json_escape(licensePlanId) + "\"";
+  extra += wsField;
   std::string out = json;
   out.insert(end, extra);
   return out;
@@ -3679,8 +3709,10 @@ static void ws_process_heartbeat(ServerState& st, const std::string& json, const
     runtime_log(st.dataDir, "Activity reconciled (stale running cleared via heartbeat): " + machine + " key=" + key);
     dash_broadcast_for_machine(machine, "{\"type\":\"activity_cleared\",\"machine\":\"" + json_escape(machine) + "\"}");
   }
-  // Forward heartbeat to subscribed browser clients (mask any secrets in payload)
-  dash_broadcast_for_machine(machine, "{\"type\":\"agent_heartbeat\",\"machine\":\"" + json_escape(machine) + "\",\"payload\":" + mask_secret_fields(json) + "}");
+  // Forward heartbeat to subscribed browser clients (mask any secrets in payload).
+  // This path is only used when the agent sent the heartbeat over /ws/agent, so ws_connected is always true.
+  dash_broadcast_for_machine(machine, "{\"type\":\"agent_heartbeat\",\"machine\":\"" + json_escape(machine) +
+                                        "\",\"ws_connected\":true,\"payload\":" + mask_secret_fields(json) + "}");
 }
 
 static void ws_process_query_result(ServerState& st, const std::string& json) {
@@ -3821,8 +3853,10 @@ static bool handle_websocket(ServerState& st, Connection& conn, const HttpReques
     return true;
   }
 
-  // Per-agent token authentication: if agent already has a token, it must present it.
-  // First-time agents (no stored token) are allowed through and receive a token.
+  // Per-agent token authentication: if agent already has a token, validate it.
+  // On mismatch the server rotates the token and allows re-enrollment (the
+  // API key already authenticated the caller). The new token is delivered in
+  // the "hello" frame so the agent can save it for future connections.
   {
     std::string machineLower = ascii_lower_copy(machine);
     bool hasStoredToken = false;
@@ -3833,12 +3867,8 @@ static bool handle_websocket(ServerState& st, Connection& conn, const HttpReques
     if (hasStoredToken) {
       auto tokenIt = req.headers.find("x-agent-token");
       if (tokenIt == req.headers.end() || !verify_agent_token(st, machine, tokenIt->second)) {
-        HttpResponse err;
-        err.status = 403; err.statusText = "Forbidden";
-        err.body = "Invalid agent token";
-        send_response(conn, err);
-        runtime_log(st.dataDir, "WS: agent token rejected for: " + machine);
-        return true;
+        runtime_log(st.dataDir, "WS: agent token mismatch for " + machine + " - rotating token (re-enroll)");
+        rotate_agent_token(st, machine);
       }
     }
   }
@@ -4534,9 +4564,12 @@ static HttpResponse handle_request(ServerState& st, const HttpRequest& req) {
       dash_broadcast_for_machine(machine, "{\"type\":\"activity_cleared\",\"machine\":\"" + json_escape(machine) + "\"}");
     }
     runtime_log(st.dataDir, "Heartbeat: " + machine);
+    const bool wsConn = machine_has_agent_websocket(machine);
     dash_broadcast_for_machine(machine, "{\"type\":\"agent_heartbeat\",\"machine\":\"" + json_escape(machine) +
-                                        "\",\"payload\":" + mask_secret_fields(req.body) + "}");
-    return json_ok();
+                                        "\",\"ws_connected\":" + std::string(wsConn ? "true" : "false") +
+                                        ",\"payload\":" + mask_secret_fields(req.body) + "}");
+    std::string tok = get_or_create_agent_token(st, machine);
+    return json_ok("{\"status\":\"ok\",\"agent_token\":\"" + json_escape(tok) + "\"}\n");
   }
 
   // Agent uploads emergency token: POST /api/machines/:machineId/emergency-token
@@ -4628,8 +4661,27 @@ static HttpResponse handle_request(ServerState& st, const HttpRequest& req) {
     std::string corr = jget_str(req.body, "correlation_id");
     if (!valid_name_field(cmdId, 96, true)) return json_error(400, "Bad Request", "Invalid command id.");
     if (status != "completed" && status != "failed") return json_error(400, "Bad Request", "Invalid status.");
-    if (!valid_text_field(msg, 4096, true)) return json_error(400, "Bad Request", "Invalid command result message.");
+    // ipc_query results can be larger than regular command results
+    bool isIpcQuery = false;
+    { std::lock_guard<std::mutex> lk(g_pendingIpcCmdMtx); isIpcQuery = g_pendingIpcCmds.count(cmdId) > 0; }
+    const size_t maxMsgLen = isIpcQuery ? (256 * 1024) : 4096;
+    if (!valid_text_field(msg, maxMsgLen, true)) return json_error(400, "Bad Request", "Invalid command result message.");
     if (!valid_text_field(corr, 128, true)) return json_error(400, "Bad Request", "Invalid correlation_id.");
+    // Signal any IPC-over-command waiter before taking cmdMtx to avoid lock-ordering issues
+    {
+      std::shared_ptr<PendingIpcCmd> ipcWaiter;
+      {
+        std::lock_guard<std::mutex> lk(g_pendingIpcCmdMtx);
+        auto it = g_pendingIpcCmds.find(cmdId);
+        if (it != g_pendingIpcCmds.end()) ipcWaiter = it->second;
+      }
+      if (ipcWaiter) {
+        std::lock_guard<std::mutex> lk(ipcWaiter->mtx);
+        ipcWaiter->result = msg;
+        ipcWaiter->ready = true;
+        ipcWaiter->cv.notify_one();
+      }
+    }
     std::lock_guard<std::mutex> lock(st.cmdMtx);
     for (auto& c : st.commands) {
       if (c.id == cmdId) {
@@ -4805,50 +4857,106 @@ static HttpResponse handle_request(ServerState& st, const HttpRequest& req) {
     if (!is_allowed_ipc_verb(verb)) return json_error(400, "Bad Request", "Unknown or disallowed verb.");
     audit_event(st.dataDir, "ipc_relay", session.username, machine, "initiated", "", "verb=" + verb);
 
-    // Check agent is connected via WebSocket (case-insensitive lookup)
-    {
-      std::lock_guard<std::mutex> lock(g_wsClientsMtx);
-      bool found = false;
-      for (const auto& kv : g_wsClients) {
-        if (iequals_ascii(kv.first, machine)) { machine = kv.first; found = true; break; }
-      }
-      if (!found)
-        return json_error(502, "Bad Gateway", "Agent not connected");
-    }
-
-    std::string qid = random_hex(16);
-    auto pq = std::make_shared<PendingQuery>();
-    {
-      std::lock_guard<std::mutex> lock(g_pendingQueryMtx);
-      g_pendingQueries[qid] = pq;
-    }
-
-    // Build fields JSON from request body (extract nested object)
     std::string fieldsJson = jget_object(req.body, "fields");
 
-    std::ostringstream queryMsg;
-    queryMsg << "{\"type\":\"query\",\"id\":\"" << json_escape(qid)
-             << "\",\"verb\":\"" << json_escape(verb)
-             << "\",\"fields\":" << fieldsJson << "}";
-    ws_push_to_machine(machine, queryMsg.str());
+    // Check agent is connected via WebSocket (case-insensitive lookup)
+    bool wsFound = false;
+    {
+      std::lock_guard<std::mutex> lock(g_wsClientsMtx);
+      for (const auto& kv : g_wsClients) {
+        if (iequals_ascii(kv.first, machine)) { machine = kv.first; wsFound = true; break; }
+      }
+    }
 
-    // Wait for result with timeout (15 seconds)
+    if (wsFound) {
+      // Primary path: WebSocket IPC
+      std::string qid = random_hex(16);
+      auto pq = std::make_shared<PendingQuery>();
+      {
+        std::lock_guard<std::mutex> lock(g_pendingQueryMtx);
+        g_pendingQueries[qid] = pq;
+      }
+
+      std::ostringstream queryMsg;
+      queryMsg << "{\"type\":\"query\",\"id\":\"" << json_escape(qid)
+               << "\",\"verb\":\"" << json_escape(verb)
+               << "\",\"fields\":" << fieldsJson << "}";
+      ws_push_to_machine(machine, queryMsg.str());
+
+      bool got = false;
+      {
+        std::unique_lock<std::mutex> lock(pq->mtx);
+        got = pq->cv.wait_for(lock, std::chrono::seconds(15), [&] { return pq->ready; });
+      }
+      {
+        std::lock_guard<std::mutex> lock(g_pendingQueryMtx);
+        g_pendingQueries.erase(qid);
+      }
+      if (!got) return json_error(504, "Gateway Timeout", "Agent did not respond in time");
+
+      resp.contentType = "application/json";
+      resp.body = pq->result;
+      return resp;
+    }
+
+    // Fallback: route IPC through the command queue for HTTP-polling agents.
+    // The agent picks this up on its next /api/commands/pending poll, executes
+    // the query locally, and posts the result back, which wakes the waiter.
+    {
+      bool heartbeatOnline = false;
+      {
+        std::lock_guard<std::mutex> lock(st.heartbeatMtx);
+        auto it = st.heartbeats.find(machine);
+        if (it == st.heartbeats.end()) {
+          for (const auto& kv : st.heartbeats) {
+            if (iequals_ascii(kv.first, machine)) { it = st.heartbeats.find(kv.first); break; }
+          }
+        }
+        if (it != st.heartbeats.end() && !it->second.lastSeenUtc.empty()) {
+          heartbeatOnline = true;
+        }
+      }
+      if (!heartbeatOnline)
+        return json_error(502, "Bad Gateway", "Agent not connected (no WebSocket, no recent heartbeat)");
+    }
+
+    std::string cmdId = gen_cmd_id();
+    std::string cmdArgs = "{\"verb\":\"" + json_escape(verb) + "\",\"fields\":" + fieldsJson + "}";
+    auto pending = std::make_shared<PendingIpcCmd>();
+    {
+      std::lock_guard<std::mutex> lk(g_pendingIpcCmdMtx);
+      g_pendingIpcCmds[cmdId] = pending;
+    }
+    {
+      RemoteCommand c;
+      c.id = cmdId;
+      c.machine = machine;
+      c.command = "ipc_query";
+      c.args = cmdArgs;
+      c.status = "pending";
+      c.createdUtc = iso_utc_now();
+      c.createdBy = session.username;
+      std::lock_guard<std::mutex> lock(st.cmdMtx);
+      st.commands.insert(st.commands.begin(), c);
+      save_commands_to_disk(st);
+    }
+    runtime_log(st.dataDir, "IPC routed via command queue: " + verb + " for " + machine + " cmdId=" + cmdId);
+
     bool got = false;
     {
-      std::unique_lock<std::mutex> lock(pq->mtx);
-      got = pq->cv.wait_for(lock, std::chrono::seconds(15), [&] { return pq->ready; });
+      std::unique_lock<std::mutex> lk(pending->mtx);
+      got = pending->cv.wait_for(lk, std::chrono::seconds(20), [&] { return pending->ready; });
     }
-
-    // Clean up
     {
-      std::lock_guard<std::mutex> lock(g_pendingQueryMtx);
-      g_pendingQueries.erase(qid);
+      std::lock_guard<std::mutex> lk(g_pendingIpcCmdMtx);
+      g_pendingIpcCmds.erase(cmdId);
     }
-
-    if (!got) return json_error(504, "Gateway Timeout", "Agent did not respond in time");
+    if (!got) return json_error(504, "Gateway Timeout",
+      "Agent did not respond via command queue within 20 seconds. "
+      "The agent polls every 15 seconds; it may be busy or unreachable.");
 
     resp.contentType = "application/json";
-    resp.body = pq->result;
+    resp.body = pending->result + "\n";
     return resp;
   }
 

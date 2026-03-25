@@ -1249,6 +1249,30 @@ static std::vector<std::string> split_tab_fields(const std::string& line) {
   return parts;
 }
 
+static std::string json_unescape(const std::string& s) {
+  std::string out;
+  out.reserve(s.size());
+  for (size_t i = 0; i < s.size(); ++i) {
+    if (s[i] == '\\' && i + 1 < s.size()) {
+      char n = s[++i];
+      switch (n) {
+        case '"':  out.push_back('"');  break;
+        case '\\': out.push_back('\\'); break;
+        case '/':  out.push_back('/');  break;
+        case 'n':  out.push_back('\n'); break;
+        case 'r':  out.push_back('\r'); break;
+        case 't':  out.push_back('\t'); break;
+        case 'b':  out.push_back('\b'); break;
+        case 'f':  out.push_back('\f'); break;
+        default:   out.push_back(n);    break;
+      }
+    } else {
+      out.push_back(s[i]);
+    }
+  }
+  return out;
+}
+
 static std::string json_escape(const std::string& s) {
   std::string out;
   out.reserve(s.size() + 16);
@@ -3668,6 +3692,111 @@ static std::vector<std::string> parse_json_array_items(const std::string& json) 
   return items;
 }
 
+// Shared allowlist for IPC verbs the agent will process (WebSocket query and command-queue IPC).
+// Keep in sync with kAllowedIpcVerbs on the manager.
+static const char* kIpcQueryAllowedVerbs[] = {
+  "status", "activity_status", "manager_status", "scheduler_status",
+  "list_destinations", "add_destination", "delete_destination",
+  "set_destination_credentials", "get_destination_credentials_user",
+  "get_backup_path", "set_backup_path",
+  "set_backup_credentials", "get_backup_credentials_user",
+  "plan_list", "plan_add", "plan_update", "plan_delete", "plan_run",
+  "list_snapshots", "repo_status", "recover_repo_preview", "browse_repo", "browse_manifest", "list_disk_volumes",
+  "license_status", "license_refresh", "license_activate", "license_clear",
+  "report_email_get", "report_email_set", "report_email_clear", "report_email_test",
+  "scheduler_catchup_get", "scheduler_catchup_set",
+  "has_repo_encrypt_password", "set_repo_encrypt_password", "delete_repo_encrypt_password",
+  "backup_pause", "backup_resume", "backup_cancel", "cli_cancel",
+  "update_status", "update_plan",
+  "browse_filesystem",
+  nullptr
+};
+
+static bool is_allowed_ipc_query_verb(const std::string& verb) {
+  for (int i = 0; kIpcQueryAllowedVerbs[i]; ++i) {
+    if (verb == kIpcQueryAllowedVerbs[i]) return true;
+  }
+  return false;
+}
+
+static void execute_ipc_query_command(const std::string& cmdId, const std::string& args,
+                                      const std::string& server, const std::string& apiKey) {
+  std::string hdr = "x-api-key: " + apiKey + "\r\n";
+  std::string verb = json_field(args, "verb");
+  std::string fieldsRaw = json_field_object(args, "fields");
+  if (verb.empty() || !is_allowed_ipc_query_verb(verb)) {
+    std::string body = "{\"status\":\"completed\",\"message\":\"" +
+      json_escape("{\"ok\":false,\"message\":\"verb not allowed for IPC query\"}") + "\"}";
+    std::string resp, err;
+    (void)post_json(server + "/api/commands/" + cmdId + "/result", body, resp, err, hdr);
+    return;
+  }
+
+  BsafeIpc::Message ipcReq;
+  ipcReq.verb = verb;
+  if (fieldsRaw.size() > 2) {
+    size_t pos = 1;
+    while (pos < fieldsRaw.size()) {
+      size_t kStart = fieldsRaw.find('"', pos);
+      if (kStart == std::string::npos) break;
+      size_t kEnd = fieldsRaw.find('"', kStart + 1);
+      if (kEnd == std::string::npos) break;
+      std::string fk = fieldsRaw.substr(kStart + 1, kEnd - kStart - 1);
+      size_t colon = fieldsRaw.find(':', kEnd + 1);
+      if (colon == std::string::npos) break;
+      size_t vIdx = colon + 1;
+      while (vIdx < fieldsRaw.size() && (fieldsRaw[vIdx] == ' ' || fieldsRaw[vIdx] == '\t')) ++vIdx;
+      if (vIdx >= fieldsRaw.size()) break;
+      if (fieldsRaw[vIdx] == '"') {
+        size_t vEnd = vIdx + 1;
+        while (vEnd < fieldsRaw.size()) {
+          if (fieldsRaw[vEnd] == '\\') { vEnd += 2; continue; }
+          if (fieldsRaw[vEnd] == '"') break;
+          ++vEnd;
+        }
+        ipcReq.fields[fk] = json_unescape(fieldsRaw.substr(vIdx + 1, vEnd - vIdx - 1));
+        pos = vEnd + 1;
+      } else {
+        size_t vEnd = vIdx;
+        while (vEnd < fieldsRaw.size() && fieldsRaw[vEnd] != ',' && fieldsRaw[vEnd] != '}') ++vEnd;
+        std::string raw = fieldsRaw.substr(vIdx, vEnd - vIdx);
+        while (!raw.empty() && (raw.back() == ' ' || raw.back() == '\t' || raw.back() == '\r' || raw.back() == '\n')) raw.pop_back();
+        if (raw == "true") raw = "1";
+        else if (raw == "false") raw = "0";
+        else if (raw == "null") raw = "";
+        ipcReq.fields[fk] = raw;
+        pos = vEnd;
+      }
+    }
+  }
+
+  auto ipcResp = handle_request(ipcReq);
+  std::string dataVal = BsafeIpc::get(ipcResp, "data");
+  bool dataIsJson = !dataVal.empty() && (dataVal.front() == '[' || dataVal.front() == '{');
+  std::ostringstream qr;
+  qr << "{\"ok\":" << (BsafeIpc::get(ipcResp, "ok", "0") != "0" ? "true" : "false")
+     << ",\"exitCode\":\"" << json_escape(BsafeIpc::get(ipcResp, "exitCode"))
+     << "\",\"errorCode\":\"" << json_escape(BsafeIpc::get(ipcResp, "errorCode"))
+     << "\",\"message\":\"" << json_escape(BsafeIpc::get(ipcResp, "message"))
+     << "\",\"output\":\"" << json_escape(BsafeIpc::get(ipcResp, "output"))
+     << "\",\"data\":" << (dataIsJson ? dataVal : ("\"" + json_escape(dataVal) + "\""))
+     << ",\"fields\":{";
+  bool first = true;
+  for (const auto& kv : ipcResp.fields) {
+    if (kv.first == "ok" || kv.first == "message" || kv.first == "output" || kv.first == "data" || kv.first == "exitCode" || kv.first == "errorCode") continue;
+    if (!first) qr << ",";
+    qr << "\"" << json_escape(kv.first) << "\":\"" << json_escape(kv.second) << "\"";
+    first = false;
+  }
+  qr << "}}";
+
+  std::string resultJson = qr.str();
+  std::string body = "{\"status\":\"completed\",\"message\":\"" + json_escape(resultJson) + "\"}";
+  std::string resp, err;
+  (void)post_json(server + "/api/commands/" + cmdId + "/result", body, resp, err, hdr);
+  append_audit_log("ipc_query via command queue: verb=" + verb + " cmdId=" + cmdId + " ok=" + BsafeIpc::get(ipcResp, "ok", "0"));
+}
+
 static void execute_remote_command_worker(std::string cmdId, std::string command,
                                          std::string args, std::string planName,
                                          std::string correlationId,
@@ -3677,6 +3806,11 @@ static void execute_remote_command_worker(std::string cmdId, std::string command
   {
     std::string resp, err;
     (void)post_json(server + "/api/commands/" + cmdId + "/ack", "{}", resp, err, hdr);
+  }
+
+  if (command == "ipc_query") {
+    execute_ipc_query_command(cmdId, args, server, apiKey);
+    return;
   }
 
   std::vector<std::wstring> wargs;
@@ -3814,29 +3948,41 @@ static bool ws_agent_loop(const std::string& server, const std::string& apiKey) 
   uc.lpszHostName = host; uc.dwHostNameLength = (DWORD)std::size(host);
   uc.lpszUrlPath = path; uc.dwUrlPathLength = (DWORD)std::size(path);
   std::wstring wurl = widen_utf8(server + "/ws/agent");
-  if (!WinHttpCrackUrl(wurl.c_str(), 0, 0, &uc)) return false;
+  if (!WinHttpCrackUrl(wurl.c_str(), 0, 0, &uc)) {
+    append_audit_log("ws_agent: WinHttpCrackUrl failed for " + server + "/ws/agent err=" + std::to_string(GetLastError()), BsafeStructuredLog::Level::Warn);
+    return false;
+  }
   bool https = (uc.nScheme == INTERNET_SCHEME_HTTPS);
 
   HINTERNET hSession = WinHttpOpen(L"BSAFEAgent/1.0", WINHTTP_ACCESS_TYPE_DEFAULT_PROXY,
                                    WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
-  if (!hSession) return false;
+  if (!hSession) {
+    append_audit_log("ws_agent: WinHttpOpen failed err=" + std::to_string(GetLastError()), BsafeStructuredLog::Level::Warn);
+    return false;
+  }
 
-  // Enforce TLS 1.2+ for HTTPS connections
   if (https) {
     DWORD secProtos = WINHTTP_FLAG_SECURE_PROTOCOL_TLS1_2 | WINHTTP_FLAG_SECURE_PROTOCOL_TLS1_3;
     WinHttpSetOption(hSession, WINHTTP_OPTION_SECURE_PROTOCOLS, &secProtos, sizeof(secProtos));
   }
 
   HINTERNET hConnect = WinHttpConnect(hSession, host, uc.nPort, 0);
-  if (!hConnect) { WinHttpCloseHandle(hSession); return false; }
+  if (!hConnect) {
+    append_audit_log("ws_agent: WinHttpConnect failed host=" + narrow_utf8(std::wstring(host)) + " port=" + std::to_string(uc.nPort) + " err=" + std::to_string(GetLastError()), BsafeStructuredLog::Level::Warn);
+    WinHttpCloseHandle(hSession); return false;
+  }
 
   HINTERNET hRequest = WinHttpOpenRequest(hConnect, L"GET", path, nullptr, WINHTTP_NO_REFERER,
                                           WINHTTP_DEFAULT_ACCEPT_TYPES, https ? WINHTTP_FLAG_SECURE : 0);
-  if (!hRequest) { WinHttpCloseHandle(hConnect); WinHttpCloseHandle(hSession); return false; }
+  if (!hRequest) {
+    append_audit_log("ws_agent: WinHttpOpenRequest failed err=" + std::to_string(GetLastError()), BsafeStructuredLog::Level::Warn);
+    WinHttpCloseHandle(hConnect); WinHttpCloseHandle(hSession); return false;
+  }
 
   if (https && get_manager_skip_cert_verify()) winhttp_apply_cert_bypass(hRequest);
 
   if (!WinHttpSetOption(hRequest, WINHTTP_OPTION_UPGRADE_TO_WEB_SOCKET, nullptr, 0)) {
+    append_audit_log("ws_agent: WINHTTP_OPTION_UPGRADE_TO_WEB_SOCKET failed err=" + std::to_string(GetLastError()), BsafeStructuredLog::Level::Warn);
     WinHttpCloseHandle(hRequest); WinHttpCloseHandle(hConnect); WinHttpCloseHandle(hSession);
     return false;
   }
@@ -3847,8 +3993,14 @@ static bool ws_agent_loop(const std::string& server, const std::string& apiKey) 
   if (!agentToken.empty()) hdr += L"\r\nX-Agent-Token: " + widen_utf8(agentToken);
   hdr += L"\r\n";
   BOOL ok = WinHttpSendRequest(hRequest, hdr.c_str(), (DWORD)-1L, WINHTTP_NO_REQUEST_DATA, 0, 0, 0);
-  ok = ok && WinHttpReceiveResponse(hRequest, nullptr);
   if (!ok) {
+    append_audit_log("ws_agent: WinHttpSendRequest failed err=" + std::to_string(GetLastError()), BsafeStructuredLog::Level::Warn);
+    WinHttpCloseHandle(hRequest); WinHttpCloseHandle(hConnect); WinHttpCloseHandle(hSession);
+    return false;
+  }
+  ok = WinHttpReceiveResponse(hRequest, nullptr);
+  if (!ok) {
+    append_audit_log("ws_agent: WinHttpReceiveResponse failed err=" + std::to_string(GetLastError()), BsafeStructuredLog::Level::Warn);
     WinHttpCloseHandle(hRequest); WinHttpCloseHandle(hConnect); WinHttpCloseHandle(hSession);
     return false;
   }
@@ -3857,6 +4009,7 @@ static bool ws_agent_loop(const std::string& server, const std::string& apiKey) 
   WinHttpQueryHeaders(hRequest, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
                       WINHTTP_HEADER_NAME_BY_INDEX, &statusCode, &sz, WINHTTP_NO_HEADER_INDEX);
   if (statusCode != 101) {
+    append_audit_log("ws_agent: upgrade rejected status=" + std::to_string(statusCode) + " (expected 101)", BsafeStructuredLog::Level::Warn);
     WinHttpCloseHandle(hRequest); WinHttpCloseHandle(hConnect); WinHttpCloseHandle(hSession);
     return false;
   }
@@ -3864,6 +4017,7 @@ static bool ws_agent_loop(const std::string& server, const std::string& apiKey) 
   HINTERNET hWs = WinHttpWebSocketCompleteUpgrade(hRequest, 0);
   WinHttpCloseHandle(hRequest);
   if (!hWs) {
+    append_audit_log("ws_agent: WinHttpWebSocketCompleteUpgrade failed err=" + std::to_string(GetLastError()), BsafeStructuredLog::Level::Warn);
     WinHttpCloseHandle(hConnect); WinHttpCloseHandle(hSession);
     return false;
   }
@@ -3940,26 +4094,7 @@ static bool ws_agent_loop(const std::string& server, const std::string& apiKey) 
         } else if (type == "query") {
           std::string queryId = json_field(msg, "id");
           std::string verb = json_field(msg, "verb");
-          static const char* kAllowedQueryVerbs[] = {
-            "status", "activity_status", "manager_status", "scheduler_status",
-            "list_destinations", "add_destination", "delete_destination",
-            "set_destination_credentials", "get_destination_credentials_user",
-            "get_backup_path", "set_backup_path",
-            "plan_list", "plan_add", "plan_update", "plan_delete", "plan_run",
-            "list_snapshots", "repo_status", "recover_repo_preview", "browse_repo", "browse_manifest", "list_disk_volumes",
-            "license_status", "license_refresh", "license_activate", "license_clear",
-            "report_email_get", "report_email_set", "report_email_clear", "report_email_test",
-            "scheduler_catchup_get", "scheduler_catchup_set",
-            "has_repo_encrypt_password", "set_repo_encrypt_password", "delete_repo_encrypt_password",
-            "backup_pause", "backup_resume", "backup_cancel", "cli_cancel",
-            "update_status", "update_plan",
-            "browse_filesystem",
-            nullptr
-          };
-          bool verbAllowed = false;
-          for (int vi = 0; kAllowedQueryVerbs[vi]; ++vi) {
-            if (verb == kAllowedQueryVerbs[vi]) { verbAllowed = true; break; }
-          }
+          bool verbAllowed = is_allowed_ipc_query_verb(verb);
           if (!queryId.empty() && !verb.empty() && verbAllowed) {
             BsafeIpc::Message ipcReq;
             ipcReq.verb = verb;
@@ -3984,7 +4119,7 @@ static bool ws_agent_loop(const std::string& server, const std::string& apiKey) 
                     if (fieldsRaw[vEnd] == '"') break;
                     ++vEnd;
                   }
-                  ipcReq.fields[fk] = fieldsRaw.substr(vIdx + 1, vEnd - vIdx - 1);
+                  ipcReq.fields[fk] = json_unescape(fieldsRaw.substr(vIdx + 1, vEnd - vIdx - 1));
                   pos = vEnd + 1;
                 } else {
                   size_t vEnd = vIdx;
@@ -4066,7 +4201,8 @@ static bool ws_agent_loop(const std::string& server, const std::string& apiKey) 
 
 static void agent_comm_loop() {
   int backoffSec = 30;
-  const int kNormalInterval = 30;
+  // Shorter interval so agents retry /ws/agent soon after transient proxy or TLS issues.
+  const int kNormalInterval = 15;
   const int kMaxBackoff = 300;
 
   while (!g_stopping.load()) {
@@ -4110,6 +4246,14 @@ static void agent_comm_loop() {
         std::string resp, err;
         if (post_json(server + "/api/heartbeat", build_heartbeat_json(), resp, err, hdr)) {
           reachable = true;
+          std::string tok = json_field(resp, "agent_token");
+          if (!tok.empty()) {
+            std::string cur = get_registry_string(HKEY_LOCAL_MACHINE, L"SOFTWARE\\bsafe\\Config", L"AgentToken", "");
+            if (tok != cur) {
+              set_registry_string(HKEY_LOCAL_MACHINE, L"SOFTWARE\\bsafe\\Config", L"AgentToken", tok);
+              append_audit_log("agent_comm: updated agent token from heartbeat response");
+            }
+          }
         } else {
           append_audit_log("agent_comm heartbeat failed: " + err, BsafeStructuredLog::Level::Warn);
         }

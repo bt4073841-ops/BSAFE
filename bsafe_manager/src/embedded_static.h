@@ -381,6 +381,7 @@ static const std::string kEmbeddedDashboardHtml =
   <!-- Backup sub-tab with sub-navigation -->
   <div class="mtab-panel" id="mtabBackup">
     <div class="agent-breadcrumb-bar" aria-label="Backup navigation"><span id="bkCrumb"><span class="bc-current">Action</span></span></div>
+    <div id="backupWsBanner" class="panel-card" style="display:none;margin-bottom:1rem" role="status" aria-live="polite"></div>
 
     <!-- Backup Home (landing) -->
     <div id="bkHome">
@@ -526,10 +527,10 @@ static const std::string kEmbeddedDashboardHtml =
               <option value="4h">Every 4 hours</option>
               <option value="6h">Every 6 hours</option>
               <option value="12h">Every 12 hours</option>
-              <option value="daily" selected>Daily (once)</option>
-            </select></div>
 )_BE1_" +
-  R"_BE2_(            <div class="form-row"><label>Start Time</label><input id="schedStart" type="time" value="02:00"></div>
+  R"_BE2_(              <option value="daily" selected>Daily (once)</option>
+            </select></div>
+            <div class="form-row"><label>Start Time</label><input id="schedStart" type="time" value="02:00"></div>
             <div class="form-row"><label>End Time</label><input id="schedEnd" type="time" value="06:00"></div>
           </div>
         </div>
@@ -545,6 +546,7 @@ static const std::string kEmbeddedDashboardHtml =
   <!-- Recover sub-tab (agent-style wizard: landing + browse / image / bare metal) -->
   <div class="mtab-panel" id="mtabRecover">
     <div class="agent-breadcrumb-bar" aria-label="Recovery navigation"><span id="recoverCrumb"><span class="bc-current">Action</span></span></div>
+    <div id="recoverWsBanner" class="panel-card" style="display:none;margin-bottom:1rem" role="status" aria-live="polite"></div>
     <div id="recoverRepoLine" class="recover-repo-line" style="display:none"></div>
 
     <div id="rcvHome">
@@ -707,10 +709,10 @@ static const std::string kEmbeddedDashboardHtml =
       </div>
       <div class="form-grid">
         <div class="form-row"><label>Email To</label><input id="reportEmailTo" type="text" placeholder="admin@example.com"></div>
-        <div class="form-row"><label>From (optional)</label><input id="reportEmailFrom" type="text" placeholder="bsafe@localhost"></div>
-        <div class="form-row"><label>SMTP host</label><input id="reportSmtpHost" type="text" placeholder="smtp.office365.com"></div>
 )_BE2_" +
-  R"_BE3_(        <div class="form-row"><label>SMTP port</label><input id="reportSmtpPort" type="number" placeholder="587" value="587"></div>
+  R"_BE3_(        <div class="form-row"><label>From (optional)</label><input id="reportEmailFrom" type="text" placeholder="bsafe@localhost"></div>
+        <div class="form-row"><label>SMTP host</label><input id="reportSmtpHost" type="text" placeholder="smtp.office365.com"></div>
+        <div class="form-row"><label>SMTP port</label><input id="reportSmtpPort" type="number" placeholder="587" value="587"></div>
         <div class="form-row"><label style="display:flex;align-items:center;gap:.4rem;text-transform:none"><input id="reportSmtpUseTls" type="checkbox" checked> Use TLS</label></div>
         <div class="form-row"><label>Authentication</label>
           <select id="reportSmtpAuth" onchange="toggleOAuthFields()">
@@ -1799,11 +1801,18 @@ function dashWsOnHeartbeat(msg) {
       if (payload.license_state) agents[i].license_state = payload.license_state;
       if (payload.license_plan) agents[i].license_plan = payload.license_plan;
       if (payload.license_plan_id) agents[i].license_plan_id = payload.license_plan_id;
+      if (msg.ws_connected !== undefined && msg.ws_connected !== null) {
+        agents[i].ws_connected = !!msg.ws_connected;
+      }
       break;
     }
   }
+  renderSummary();
   renderAgents();
-  if (selMachine === machine) renderMachinePanel();
+  if (String(selMachine || '').toLowerCase() === mLower) {
+    renderMachinePanel();
+    updateLiveChannelBanners();
+  }
 }
 
 function dashWsOnAck(msg) {
@@ -1861,15 +1870,15 @@ function fmtTs(s) {
   const iso = s.replace(/(\d{4}-\d{2}-\d{2})T(\d{2})-(\d{2})-(\d{2})Z/, '$1T$2:$3:$4Z');
   const d = new Date(iso);
   if (isNaN(d.getTime())) return s;
-  var datePart = ordinalDayEn(d.getDate()) + ' of ' + FMT_TS_MONTH_EN[d.getMonth()] + ' ' + d.getFullYear();
+)_BE0_") +
+  R"_BE1_(  var datePart = ordinalDayEn(d.getDate()) + ' of ' + FMT_TS_MONTH_EN[d.getMonth()] + ' ' + d.getFullYear();
   var loc = managerDisplayLocale();
   var timePart;
   try {
     timePart = new Intl.DateTimeFormat(loc, { timeStyle: 'medium' }).format(d);
   } catch (_) {
     try {
-)_BE0_") +
-  R"_BE1_(      timePart = new Intl.DateTimeFormat(undefined, { timeStyle: 'medium' }).format(d);
+      timePart = new Intl.DateTimeFormat(undefined, { timeStyle: 'medium' }).format(d);
     } catch (__) {
       timePart = loc ? d.toLocaleTimeString(loc) : d.toLocaleTimeString();
     }
@@ -2060,12 +2069,57 @@ function agentHeartbeatState(a) {
   return 'offline';
 }
 function agentOnline(a) { return agentHeartbeatState(a) === 'online'; }
+function agentWsTruthy(v) {
+  return v === true || v === 1 || v === '1' || v === 'true';
+}
+function agentWsConnected(a) {
+  return !!(a && agentWsTruthy(a.ws_connected));
+}
+function findAgentRecord(machine) {
+  var m = String(machine || '').toLowerCase();
+  for (var i = 0; i < agents.length; i++) {
+    if (String(agents[i].machine || '').toLowerCase() === m) return agents[i];
+  }
+  return null;
+}
+function agentRemoteChannelBadge(a) {
+  if (!agentOnline(a)) return '';
+  if (agentWsConnected(a)) {
+    return '<span class="badge badge-success" style="font-size:.65rem" title="WebSocket /ws/agent is connected; live backup controls work">live</span>';
+  }
+  return '<span class="badge badge-warning" style="font-size:.65rem" title="Only HTTP heartbeat; WebSocket to Manager is down. Fix proxy/firewall or use queued commands.">poll only</span>';
+}
 function agentOnlineBadge(a) {
   var st = agentHeartbeatState(a);
-  if (st === 'online') return '<span class="badge badge-success" style="font-size:.65rem">online</span>';
+  if (st === 'online') return '<span class="badge badge-success" style="font-size:.65rem">heartbeat</span>';
   if (st === 'stale') return '<span class="badge badge-warning" style="font-size:.65rem">stale</span>';
   if (st === 'never') return '<span class="badge badge-neutral" style="font-size:.65rem">never seen</span>';
   return '<span class="badge badge-neutral" style="font-size:.65rem">offline - ' + fmtTs(a.last_seen) + '</span>';
+}
+function updateLiveChannelBanners() {
+  var ids = ['backupWsBanner', 'recoverWsBanner'];
+  var show = false;
+  var inner = '';
+  if (selMachine) {
+    var ag = findAgentRecord(selMachine);
+    if (ag && agentOnline(ag) && !agentWsConnected(ag)) {
+      show = true;
+      inner = '<strong>Remote control unavailable.</strong> This PC is sending heartbeats but has no live WebSocket to this Manager (<code>/ws/agent</code>). Backup and Recover actions on this page need that channel. Check firewalls and reverse proxies (allow WebSocket upgrade). You can still use <strong>Commands</strong> to queue work; scheduled backups on the agent are unaffected.';
+    }
+  }
+  for (var bi = 0; bi < ids.length; bi++) {
+    var el = document.getElementById(ids[bi]);
+    if (!el) continue;
+    if (show) {
+      el.style.display = '';
+      el.style.borderColor = 'var(--warning, #ca8a04)';
+      el.style.background = 'rgba(234, 179, 8, 0.08)';
+      el.innerHTML = inner;
+    } else {
+      el.style.display = 'none';
+      el.innerHTML = '';
+    }
+  }
 }
 function licensedTruthy(v) {
   return v === true || v === 1 || v === '1' || v === 'true' || v === 'yes';
@@ -2102,9 +2156,15 @@ function renderSummary() {
   var mc = new Set(reports.map(function (r) { return r.machine; })).size;
   var run = activities.filter(function (a) { return a.status === 'running'; }).length;
   var onlineN = agents.filter(agentOnline).length;
+  var liveN = agents.filter(function (a) { return agentOnline(a) && agentWsConnected(a); }).length;
   var rc = '';
   if (run > 0) rc = '<div class="card" style="border-color:var(--green)"><h3>Active Operations</h3><div class="value" style="color:var(--green)">' + run + '</div><div class="sub">Currently running</div></div>';
-  var onSub = onlineN > 0 ? '<span style="color:var(--green)">' + onlineN + ' online</span>' : '<span style="color:var(--muted)">0 online</span>';
+  var onSub = onlineN > 0
+    ? ('<span style="color:var(--green)">' + onlineN + ' heartbeat</span>'
+      + (liveN === onlineN && liveN > 0
+        ? ' · <span style="color:var(--green)">all live WS</span>'
+        : ' · <span style="color:var(--muted)">' + liveN + ' live WS</span>'))
+    : '<span style="color:var(--muted)">0 heartbeat</span>';
   el.innerHTML =
     '<div class="card"><h3>Registered Agents</h3><div class="value">' + agents.length + '</div><div class="sub">' + onSub + '</div></div>' + rc
     + '<div class="card"><h3>Total Reports</h3><div class="value">' + t + '</div></div>'
@@ -2123,7 +2183,8 @@ function renderAgents() {
   var q = agentSearchTerm.trim().toLowerCase();
   var list = agents.filter(function (a) {
     if (!q) return true;
-    var blob = [a.machine, normalizePlanName(a.plan_name), a.repo, a.os, a.version, a.plan_type, a.license_state, (a.licensed === true ? 'licensed' : 'not licensed')].map(function (x) { return String(x || '').toLowerCase(); }).join(' ');
+)_BE1_" +
+  R"_BE2_(    var blob = [a.machine, normalizePlanName(a.plan_name), a.repo, a.os, a.version, a.plan_type, a.license_state, (a.licensed === true ? 'licensed' : 'not licensed')].map(function (x) { return String(x || '').toLowerCase(); }).join(' ');
     return blob.indexOf(q) >= 0;
   });
   if (!list.length) {
@@ -2155,12 +2216,11 @@ function renderAgents() {
     return '<div class="agent-card ' + bc + '" onclick="openMachine(\'' + machineSafe + '\',\'' + planSafe + '\')">'
       + chk
       + '<div class="dot ' + dc + '"></div><div class="info">'
-      + '<div class="name">' + escHtml(a.machine) + ' <span class="badge badge-neutral" style="font-size:.7rem">' + escHtml(plan) + '</span> ' + agentOnlineBadge(a) + ' ' + agentLicenseBadge(a) + '</div>'
+      + '<div class="name">' + escHtml(a.machine) + ' <span class="badge badge-neutral" style="font-size:.7rem">' + escHtml(plan) + '</span> ' + agentOnlineBadge(a) + ' ' + agentRemoteChannelBadge(a) + ' ' + agentLicenseBadge(a) + '</div>'
       + '<div class="detail">' + (a.repo ? ('Repo: ' + escHtml(a.repo)) : '') + '</div>'
       + '<div class="detail">' + escHtml(licenseDetailText) + '</div>'
       + '<div class="detail">' + escHtml(a.plan_type || 'incremental') + ' ' + escHtml(a.os || '') + ' ' + (a.version ? ('v' + escHtml(a.version)) : '') + '</div>'
-)_BE1_" +
-  R"_BE2_(      + '<div class="detail">Registered: ' + fmtTs(a.registered) + '</div>'
+      + '<div class="detail">Registered: ' + fmtTs(a.registered) + '</div>'
       + '<div class="detail" style="margin-top:2px">' + lo + '</div>'
       + statusLine(a.machine, plan) + '</div></div>';
   }).join('');
@@ -2358,7 +2418,8 @@ function renderMachineLogs() {
 // Render: manager setup box (API key)
 // ---------------------------------------------------------------------------
 async function copySetupApiKey() {
-  var t = (managerCfg && managerCfg.apiKey) ? managerCfg.apiKey : '';
+)_BE2_" +
+  R"_BE3_(  var t = (managerCfg && managerCfg.apiKey) ? managerCfg.apiKey : '';
   if (!t) { showToast('Nothing to copy', 'warning'); return; }
   try {
     if (navigator.clipboard && navigator.clipboard.writeText) {
@@ -2416,13 +2477,14 @@ function showMachineTab(name, btn) {
   }
   if (name === 'backup') {
     bkShowView('home');
+    updateLiveChannelBanners();
     loadRemoteDestinations();
     loadRemotePlans();
     loadQuickBackupVolumes(false);
   }
   if (name === 'recover') {
-)_BE2_" +
-  R"_BE3_(    rcvShowView('home');
+    updateLiveChannelBanners();
+    rcvShowView('home');
     ensureManifestBrowseDelegate();
     var rp = document.getElementById('recoverAddLocPanel');
     var tb = document.getElementById('recoverAddLocToggleBtn');
@@ -2466,7 +2528,7 @@ async function agentIpc(verb, fields) {
   var res = await api('POST', API + '/agents/' + encodeURIComponent(selMachine) + '/ipc', { verb: verb, fields: fields || {} });
   if (!res.ok) {
     var msg = (res.data && res.data.error) ? res.data.error : (res.error || 'IPC query failed');
-    if (res.status === 502) msg = 'Agent is not connected via WebSocket. Ensure the BSAFE service is running and configured to connect to this Manager.';
+    if (res.status === 502) msg = 'No live WebSocket (/ws/agent). The agent may be on HTTP-only mode. See the yellow banner on Backup or the poll only badge on Agents.';
     if (res.status === 504) msg = 'Agent did not respond in time. The service may be busy or unreachable.';
     return { ok: false, error: msg };
   }
@@ -2687,7 +2749,8 @@ function recoverClearAddLocationForm() {
 }
 
 async function recoverSaveAddLocation() {
-  var name = (document.getElementById('recoverAddLocName') && document.getElementById('recoverAddLocName').value || '').trim();
+)_BE3_" +
+  R"_BE4_(  var name = (document.getElementById('recoverAddLocName') && document.getElementById('recoverAddLocName').value || '').trim();
   var repo = (document.getElementById('recoverAddLocRepo') && document.getElementById('recoverAddLocRepo').value || '').trim();
   var user = (document.getElementById('recoverAddLocUser') && document.getElementById('recoverAddLocUser').value || '').trim();
   var pass = (document.getElementById('recoverAddLocPass') && document.getElementById('recoverAddLocPass').value || '');
@@ -2734,8 +2797,7 @@ async function loadRemotePlans() {
   var data = r.data;
   var output = r.output || '';
   // Try to parse structured data
-)_BE3_" +
-  R"_BE4_(  var plans = null;
+  var plans = null;
   if (data) {
     try { plans = typeof data === 'string' ? JSON.parse(data) : data; } catch (_) {}
   }
@@ -2985,7 +3047,8 @@ async function pauseRemoteBackup() {
   var r = await agentIpc('backup_pause');
   var el = document.getElementById('backupMsg');
   if (!el) return;
-  el.innerHTML = r.ok ? '<div class="msg-ok">Pause requested.</div>' : '<div class="msg-err">' + escHtml(r.error || r.message || 'Failed') + '</div>';
+)_BE4_" +
+  R"_BE5_(  el.innerHTML = r.ok ? '<div class="msg-ok">Pause requested.</div>' : '<div class="msg-err">' + escHtml(r.error || r.message || 'Failed') + '</div>';
 }
 
 async function resumeRemoteBackup() {
@@ -3047,8 +3110,7 @@ function syncManifestPathUi() {
   var disp = document.getElementById('manifestPathDisplay');
   var up = document.getElementById('manifestUpBtn');
   var p = recoverManifestBrowsePath || '\\';
-)_BE4_" +
-  R"_BE5_(  if (disp) disp.value = (recoverSelectedManifest && recoverSelectedSnapshotKind === 'volume') ? p : '';
+  if (disp) disp.value = (recoverSelectedManifest && recoverSelectedSnapshotKind === 'volume') ? p : '';
   if (up) {
     up.disabled = !recoverSelectedManifest || recoverSelectedSnapshotKind !== 'volume' || p === '\\';
   }
@@ -3290,7 +3352,8 @@ async function loadRemoteSnapshots() {
     el.innerHTML = '<span class="detail" style="color:var(--muted)">No snapshots in this repository.</span>';
     return;
   }
-  var h = '<table class="recover-snapshot-table"><thead><tr><th></th><th>When (UTC)</th><th>Volume / disk</th><th>Mode</th><th>Size</th><th>Machine</th></tr></thead><tbody>';
+)_BE5_" +
+  R"_BE6_(  var h = '<table class="recover-snapshot-table"><thead><tr><th></th><th>When (UTC)</th><th>Volume / disk</th><th>Mode</th><th>Size</th><th>Machine</th></tr></thead><tbody>';
   for (var j = 0; j < rows.length; j++) {
     var row = rows[j];
     var isVol = row.kind === 'volume';
@@ -3342,8 +3405,7 @@ async function loadRemoteEmailConfig() {
   var msgEl = document.getElementById('reportEmailMsg');
   if (msgEl) msgEl.innerHTML = '<span style="color:var(--muted)">Loading email config...</span>';
   var r = await agentIpc('report_email_get');
-)_BE5_" +
-  R"_BE6_(  if (!r.ok) { if (msgEl) msgEl.innerHTML = '<div class="msg-err">' + escHtml(r.error || 'Failed') + '</div>'; return; }
+  if (!r.ok) { if (msgEl) msgEl.innerHTML = '<div class="msg-err">' + escHtml(r.error || 'Failed') + '</div>'; return; }
   var f = r.fields || {};
   var setVal = function (id, val) { var el = document.getElementById(id); if (el) el.value = val || ''; };
   setVal('reportEmailTo', f.to);
@@ -3464,7 +3526,10 @@ function renderMachinePanel() {
   document.getElementById('machTitle').textContent = pRaw ? (m + ' / ' + p) : m;
 
   var run = runForM(m, pRaw);
-  var ag = agents.find(function (a) { return a.machine === m && (!pRaw || normalizePlanName(a.plan_name) === p); });
+  var mLc = String(m || '').toLowerCase();
+  var ag = agents.find(function (a) {
+    return String(a.machine || '').toLowerCase() === mLc && (!pRaw || normalizePlanName(a.plan_name) === p);
+  });
 
   document.getElementById('machStatusBadge').innerHTML = run
     ? '<span class="badge badge-warning" style="font-size:.85rem">RUNNING: ' + escHtml(run.operation) + '</span>'
@@ -3482,7 +3547,11 @@ function renderMachinePanel() {
       + '<div class="card"><h3>BSAFE Version</h3><div class="value" style="font-size:1rem">' + escHtml(ag.version || '-') + '</div></div>'
       + '<div class="card"><h3>Repo</h3><div class="value" style="font-size:1rem;word-break:break-all">' + escHtml(ag.repo || '-') + '</div></div>'
       + '<div class="card"><h3>Registered</h3><div class="value" style="font-size:1rem">' + fmtTs(ag.registered) + '</div></div>'
-      + '<div class="card"><h3>Last Heartbeat</h3><div class="value" style="font-size:1rem">' + (ag.last_seen ? fmtTs(ag.last_seen) : 'never') + '</div></div>';
+      + '<div class="card"><h3>Last Heartbeat</h3><div class="value" style="font-size:1rem">' + (ag.last_seen ? fmtTs(ag.last_seen) : 'never') + '</div></div>'
+      + '<div class="card"><h3>Live channel</h3><div class="value" style="font-size:1rem">' + (agentWsConnected(ag)
+        ? '<span style="color:var(--green)">WebSocket OK</span>'
+        : (agentOnline(ag) ? '<span style="color:var(--warning, #ca8a04)">HTTP only (no /ws/agent)</span>' : '<span style="color:var(--muted)">Offline</span>'))
+      + '</div><div class="sub" style="font-size:.75rem;color:var(--muted);margin-top:4px">Backup and Recover tabs need the WebSocket when using live controls.</div></div>';
   }
   var mr = reports.filter(function (r) { return r.machine === m && (!pRaw || (normalizePlanName(r.plan_name) === p)); });
   info += '<div class="card"><h3>Reports</h3><div class="value">' + mr.length + '</div></div>';
@@ -3510,7 +3579,8 @@ function renderMachinePanel() {
     live += '</div>';
   }
   if (acts.length) {
-    live += '<div style="margin-top:.75rem;border:1px solid var(--border);border-radius:8px;padding:.6rem .75rem;background:var(--surface)">'
+)_BE6_" +
+  R"_BE7_(    live += '<div style="margin-top:.75rem;border:1px solid var(--border);border-radius:8px;padding:.6rem .75rem;background:var(--surface)">'
       + '<div style="font-weight:600;font-size:.8rem;color:var(--muted);text-transform:uppercase;letter-spacing:.04em;margin-bottom:.4rem">Live operation timeline</div>';
     for (var i = 0; i < Math.min(acts.length, 8); i++) {
       var a = acts[i];
@@ -3567,14 +3637,14 @@ function renderMachinePanel() {
     rh = '<table><thead><tr><th>Time</th><th>Op</th><th>Result</th><th>Volume</th><th>Duration</th><th>Bytes</th></tr></thead><tbody>';
     for (var i = 0; i < Math.min(mr.length, 30); i++) {
       var r = mr[i];
-)_BE6_" +
-  R"_BE7_(      rh += '<tr><td>' + fmtTs(r.finished) + '</td><td>' + escHtml(r.operation) + '</td><td>' + badge(r.result) + '</td><td>' + escHtml(r.volume || '') + '</td><td>' + fmtDur(r.duration_seconds) + '</td><td>' + fmtSize(r.bytes_processed) + '</td></tr>';
+      rh += '<tr><td>' + fmtTs(r.finished) + '</td><td>' + escHtml(r.operation) + '</td><td>' + badge(r.result) + '</td><td>' + escHtml(r.volume || '') + '</td><td>' + fmtDur(r.duration_seconds) + '</td><td>' + fmtSize(r.bytes_processed) + '</td></tr>';
       if (r.error) rh += '<tr><td colspan="6" style="color:var(--red);font-size:.8rem;padding-left:2rem">' + escHtml(r.error) + '</td></tr>';
     }
     rh += '</tbody></table>';
   }
   document.getElementById('machReportTable').innerHTML = rh;
   renderMachineLogs();
+  if (currentMachineTab === 'backup' || currentMachineTab === 'recover') updateLiveChannelBanners();
 }
 
 // ---------------------------------------------------------------------------
@@ -3789,7 +3859,8 @@ async function sendCmd() {
   var ok = await queueRemoteCommand(op, args.trim(), 'cmdMsg', scheduleUtc);
   if (ok) {
     document.getElementById('cmdArgs').value = '';
-    document.getElementById('cmdScheduleLocal').value = '';
+)_BE7_" +
+  R"_BE8_(    document.getElementById('cmdScheduleLocal').value = '';
   }
 }
 
@@ -3866,8 +3937,7 @@ function queueReportEmailSave() {
     var prov = provEl ? provEl.value : 'microsoft';
     args.push('--report-smtp-oauth-provider ' + prov);
     var cid = (document.getElementById('reportOAuthClientId').value || '').trim();
-)_BE7_" +
-  R"_BE8_(    var csec = (document.getElementById('reportOAuthClientSecret').value || '').trim();
+    var csec = (document.getElementById('reportOAuthClientSecret').value || '').trim();
     var tid = (document.getElementById('reportOAuthTenantId').value || '').trim();
     if (cid) args.push('--report-smtp-oauth-client-id "' + esc(cid) + '"');
     if (csec) args.push('--report-smtp-oauth-client-secret "' + esc(csec) + '"');
@@ -4066,7 +4136,8 @@ function schedOpenEditModal(id, currentUtc) {
   schedEditCommandId = id;
   document.getElementById('schedEditMsg').innerHTML = '';
   document.getElementById('schedEditWhen').value = utcIsoToLocalInputValue(currentUtc || '');
-  document.getElementById('schedEditModal').classList.add('show');
+)_BE8_" +
+  R"_BE9_(  document.getElementById('schedEditModal').classList.add('show');
 }
 
 function closeSchedEditModal() {
@@ -4139,8 +4210,7 @@ function updateCmdArgsHint() {
     args.placeholder = 'e.g. --repo D:\\BSAFERepo';
     hint.textContent = 'Collect BitLocker recovery keys from local drives and store in repo database.';
   } else if (op === 'plan-add') {
-)_BE8_" +
-  R"_BE9_(    args.placeholder = 'e.g. --repo D:\\BSAFERepo --name nightly --plan-type incremental --schedule-mode daily --schedule-time 02:00';
+    args.placeholder = 'e.g. --repo D:\\BSAFERepo --name nightly --plan-type incremental --schedule-mode daily --schedule-time 02:00';
     hint.textContent = 'Create scheduled plan on agent (UTC schedule).';
   } else if (op === 'plan-update') {
     args.placeholder = 'e.g. --repo D:\\BSAFERepo --name nightly --schedule-mode weekly --schedule-time sun@02:00';
@@ -4337,7 +4407,8 @@ function delGroupByEnc(nameEnc) { return delGroup(decodeURIComponent(nameEnc || 
 async function delGroupMember(group, machine) {
   if (!group || !machine) return;
   if (isDefaultSiteName(group)) {
-    umsg('Move the server to another site instead of removing it from Default.', 'err');
+)_BE9_" +
+  R"_BE10_(    umsg('Move the server to another site instead of removing it from Default.', 'err');
     return;
   }
   if (!confirm('Remove "' + machine + '" from site "' + siteDisplayName(group) + '"? It will return to Default.')) return;
@@ -4431,8 +4502,7 @@ async function loadSettings() {
     var dataDirEl = document.getElementById('settingsDataDir');
     var tlsEl = document.getElementById('settingsTls');
     var agentCountEl = document.getElementById('settingsAgentCount');
-)_BE9_" +
-  R"_BE10_(    if (apiKeyEl) apiKeyEl.value = s.apiKey || '';
+    if (apiKeyEl) apiKeyEl.value = s.apiKey || '';
     var proto = s.tls ? 'https' : 'http';
     if (joinCmdEl) joinCmdEl.value = 'bsafe set-server --server-url ' + proto + '://<host>:' + (s.port || '') + ' --api-key ' + (s.apiKey || '');
     if (versionEl) versionEl.value = s.version || '-';
