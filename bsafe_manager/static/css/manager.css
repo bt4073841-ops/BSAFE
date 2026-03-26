@@ -167,6 +167,21 @@ input[type="checkbox"] { display:inline-block; width:auto; margin-right:.35rem; 
 .form-row { margin-bottom:.65rem; }
 .form-row label { margin-bottom:.25rem; font-weight:500; letter-spacing:.02em; }
 .form-grid { display:grid; grid-template-columns:repeat(auto-fill, minmax(200px, 1fr)); gap:.5rem .75rem; }
+
+/* Plan form: volume picker sits in a flex row; global select { width:100% } would stretch it full width */
+.plan-volumes-toolbar {
+  display:flex;
+  gap:.5rem;
+  align-items:flex-end;
+  flex-wrap:wrap;
+}
+.panel-card .plan-volumes-toolbar select.plan-volume-select {
+  width:auto;
+  min-width:11rem;
+  max-width:min(22rem, 100%);
+  flex:0 1 auto;
+  display:inline-block;
+}
 .pw-wrap { position:relative; }
 .pw-wrap input { padding-right:2.5rem; }
 .pw-toggle-btn { position:absolute; right:.5rem; top:50%; transform:translateY(-50%); background:transparent; border:0; cursor:pointer; padding:.3rem; color:var(--muted); border-radius:.25rem; }

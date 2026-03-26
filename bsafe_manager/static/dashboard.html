@@ -20,7 +20,7 @@
       <div style="display:flex;align-items:flex-start;justify-content:space-between;gap:.75rem;flex-wrap:wrap;margin-bottom:.35rem">
         <div>
           <h3 id="remoteFsModalTitle" style="margin:0;font-size:1.05rem">Browse agent computer</h3>
-          <p class="detail" style="margin:.35rem 0 0;max-width:42rem">Live directory listing via the manager WebSocket (HTTP fallback if needed). The agent resolves and canonicalizes paths; listing is capped at 1000 entries per folder. Rate limited to 10 requests per second per machine.</p>
+          <p class="detail" style="margin:.35rem 0 0;max-width:42rem">Live directory listing via the manager WebSocket (HTTP fallback if needed). The agent resolves and canonicalizes paths; listing is capped at 1000 entries per folder. Rate limited to 10 requests per second per machine. For UNC shares, browse from <strong>Backup &gt; Locations</strong> or <strong>Recover &gt; Add Location</strong> with username and password filled, or ensure the agent already has stored credentials for that share.</p>
         </div>
         <button type="button" class="btn btn-ghost btn-sm" onclick="closeRemoteFsModal()">Close</button>
       </div>
@@ -376,7 +376,7 @@
           <div class="form-row"><label>Path / UNC</label>
             <div class="input-with-browse">
               <input id="destAddRepo" type="text" placeholder="\\\\server\\share or D:\\Backup" autocomplete="off">
-              <button type="button" class="btn btn-ghost btn-sm" onclick="openRemoteFsBrowser('destAddRepo',{pick:'any'})" title="Browse folders on the agent (WebSocket IPC)">Browse…</button>
+              <button type="button" class="btn btn-ghost btn-sm" onclick="openRemoteFsBrowser('destAddRepo',{pick:'any',uncUserInputId:'destAddUser',uncPassInputId:'destAddPass'})" title="Browse folders on the agent (WebSocket IPC)">Browse…</button>
             </div></div>
           <div class="form-row"><label>Username (UNC)</label><input id="destAddUser" type="text" placeholder="DOMAIN\\user"></div>
           <div class="form-row"><label>Password (UNC)</label><div class="pw-wrap"><input id="destAddPass" type="password"></div></div>
@@ -423,11 +423,11 @@
         </div>
         <div style="margin-top:1rem">
           <h4 style="margin:0 0 .5rem 0">Volumes</h4>
-          <div style="display:flex;gap:.5rem;align-items:flex-end;flex-wrap:wrap">
-            <select id="planVolumeSelect" style="min-width:120px"></select>
+          <div class="plan-volumes-toolbar">
+            <select id="planVolumeSelect" class="plan-volume-select" aria-label="Volume or disk to add"></select>
             <button class="btn btn-ghost btn-sm" onclick="planAddVolume()">Add</button>
             <button class="btn btn-ghost btn-sm" onclick="planRemoveVolume()">Remove Selected</button>
-            <button class="btn btn-ghost btn-sm" onclick="loadDiskVolumes()">Load Volumes</button>
+            <button class="btn btn-ghost btn-sm" onclick="loadPlanDiskVolumes()">Load Volumes</button>
           </div>
           <div id="planVolumeList" style="margin-top:.5rem;min-height:2rem;border:1px solid var(--border);border-radius:6px;padding:.4rem"></div>
           <p class="detail" style="margin:.5rem 0 0">Add a folder on the agent (not only drive letters): browse, then <strong>Add to list</strong>.</p>
@@ -535,7 +535,7 @@
           <div class="form-row"><label>Path / UNC</label>
             <div class="input-with-browse">
               <input id="recoverAddLocRepo" type="text" placeholder="\\\\server\\share or D:\\Backup" autocomplete="off">
-              <button type="button" class="btn btn-ghost btn-sm" onclick="openRemoteFsBrowser('recoverAddLocRepo',{pick:'any'})" title="Browse on the agent">Browse…</button>
+              <button type="button" class="btn btn-ghost btn-sm" onclick="openRemoteFsBrowser('recoverAddLocRepo',{pick:'any',uncUserInputId:'recoverAddLocUser',uncPassInputId:'recoverAddLocPass'})" title="Browse on the agent">Browse…</button>
             </div></div>
           <div class="form-row"><label>Username (UNC)</label><input id="recoverAddLocUser" type="text" placeholder="DOMAIN\\user"></div>
           <div class="form-row"><label>Password (UNC)</label><div class="pw-wrap"><input id="recoverAddLocPass" type="password" autocomplete="off"></div></div>

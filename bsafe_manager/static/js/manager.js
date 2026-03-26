@@ -1266,9 +1266,15 @@ function showMachineTab(name, btn) {
 // ---------------------------------------------------------------------------
 // Remote IPC query helper (WebSocket-based with HTTP fallback)
 // ---------------------------------------------------------------------------
-async function agentIpc(verb, fields) {
-  ensureMachineContext();
-  if (!selMachine) return { ok: false, error: 'No machine selected' };
+async function agentIpc(verb, fields, machineForQuery) {
+  var targetMachine = (machineForQuery != null && String(machineForQuery).trim() !== '')
+    ? String(machineForQuery).trim()
+    : '';
+  if (!targetMachine) {
+    ensureMachineContext();
+    targetMachine = String(selMachine || '').trim();
+  }
+  if (!targetMachine) return { ok: false, error: 'No machine selected' };
 
   // Try WebSocket first
   if (dashWs && dashWsReady) {
@@ -1281,7 +1287,7 @@ async function agentIpc(verb, fields) {
       dashWsPending[reqId] = { resolve: resolve, timer: timer };
       dashWs.send(JSON.stringify({
         type: 'query',
-        machine: selMachine,
+        machine: targetMachine,
         verb: verb,
         reqId: reqId,
         fields: fields || {}
@@ -1290,7 +1296,7 @@ async function agentIpc(verb, fields) {
   }
 
   // HTTP fallback if WebSocket is not connected
-  var res = await api('POST', API + '/agents/' + encodeURIComponent(selMachine) + '/ipc', { verb: verb, fields: fields || {} });
+  var res = await api('POST', API + '/agents/' + encodeURIComponent(targetMachine) + '/ipc', { verb: verb, fields: fields || {} });
   if (!res.ok) {
     var msg = (res.data && res.data.error) ? res.data.error : (res.error || 'IPC query failed');
     if (res.status === 502) msg = 'No live WebSocket (/ws/agent). The agent may be on HTTP-only mode. See the yellow banner on Backup or the poll only badge on Agents.';
@@ -1373,7 +1379,7 @@ function bkShowView(view) {
     if (crumb) crumb.innerHTML = '<a href="#" class="bc-link" onclick="bkShowView(\'home\');return false">Backup</a><span class="bc-sep">&#8250;</span><span class="bc-current">Plan</span>';
     var titleEl = document.getElementById('planFormTitle');
     if (titleEl) titleEl.textContent = editingPlanName ? 'Edit Plan: ' + editingPlanName : 'Create Plan';
-    populatePlanDestDropdown().then(function () { loadDiskVolumes(); });
+    populatePlanDestDropdown().then(function () { loadPlanDiskVolumes(); });
     document.getElementById('planEncrypt').onchange = function () {
       document.getElementById('planEncryptPwRow').style.display = this.checked ? '' : 'none';
     };
@@ -1633,32 +1639,12 @@ async function populatePlanDestDropdown() {
 }
 
 // Volume management for plan form (agent: list_disk_volumes -> JSON drives + physical disks)
-async function populateVolumeSelectFromAgent(target, options) {
-  options = options || {};
-  var sel = typeof target === 'string' ? document.getElementById(target) : target;
-  if (!sel) return;
-  var includeBlank = !!options.includeBlank;
-  var blankLabel = options.blankLabel || '(optional)';
-  var showToastOnError = options.showToastOnError !== false;
-  var showToastIfEmpty = options.showToastIfEmpty === true;
+var agentDiskVolCache = Object.create(null);
+var agentDiskVolInflight = Object.create(null);
 
-  sel.innerHTML = '<option value="">Loading...</option>';
-  var r = await agentIpc('list_disk_volumes', {});
-  sel.innerHTML = '';
-  if (includeBlank) {
-    var blankOpt = document.createElement('option');
-    blankOpt.value = '';
-    blankOpt.textContent = blankLabel;
-    sel.appendChild(blankOpt);
-  }
+function diskVolumesItemsFromResult(r) {
   if (!ipcOk(r)) {
-    var err = r.message || r.error || 'Failed to load';
-    var errOpt = document.createElement('option');
-    errOpt.value = '';
-    errOpt.textContent = err;
-    sel.appendChild(errOpt);
-    if (showToastOnError) showToast(err, 'error');
-    return;
+    return { ok: false, items: [], err: r.message || r.error || 'Failed to load volumes' };
   }
   var items = ipcDataArray(r);
   if (!items.length && r.output) {
@@ -1673,7 +1659,98 @@ async function populateVolumeSelectFromAgent(target, options) {
       }
     }
   }
-  if (!items.length) {
+  return { ok: true, items: items, err: '' };
+}
+
+function fillPlanVolumeSelectOptions(sel, items, includeBlank, blankLabel) {
+  if (!sel) return;
+  sel.innerHTML = '';
+  if (includeBlank) {
+    var blankOpt = document.createElement('option');
+    blankOpt.value = '';
+    blankOpt.textContent = blankLabel || '(optional)';
+    sel.appendChild(blankOpt);
+  }
+  for (var i = 0; i < (items || []).length; i++) {
+    var it = items[i];
+    var opt = document.createElement('option');
+    opt.value = it.value || it.path || it.letter || it.label || it;
+    opt.textContent = it.label || it.name || opt.value;
+    sel.appendChild(opt);
+  }
+}
+
+function getDiskVolumesForMachine(machine, forceRefresh) {
+  var m = String(machine || '').trim();
+  if (!m) return Promise.resolve({ ok: false, items: [], err: 'No machine', at: 0 });
+  if (!forceRefresh && agentDiskVolCache[m] && agentDiskVolCache[m].ok &&
+      (Date.now() - agentDiskVolCache[m].at < 120000)) {
+    return Promise.resolve(agentDiskVolCache[m]);
+  }
+  if (!forceRefresh && agentDiskVolInflight[m]) return agentDiskVolInflight[m];
+  var p = (async function () {
+    var r = await agentIpc('list_disk_volumes', {}, m);
+    var parsed = diskVolumesItemsFromResult(r);
+    var entry = { ok: parsed.ok, items: parsed.items, err: parsed.err, at: Date.now() };
+    if (parsed.ok) agentDiskVolCache[m] = entry;
+    return entry;
+  })();
+  agentDiskVolInflight[m] = p;
+  p.finally(function () { delete agentDiskVolInflight[m]; });
+  return p;
+}
+
+function prefetchAgentDiskVolumes(machine) {
+  var m = String(machine || '').trim();
+  if (!m || !canOperateAgents()) return;
+  getDiskVolumesForMachine(m, false).catch(function () {});
+}
+
+async function populateVolumeSelectFromAgent(target, options) {
+  options = options || {};
+  var sel = typeof target === 'string' ? document.getElementById(target) : target;
+  if (!sel) return;
+  var includeBlank = !!options.includeBlank;
+  var blankLabel = options.blankLabel || '(optional)';
+  var showToastOnError = options.showToastOnError !== false;
+  var showToastIfEmpty = options.showToastIfEmpty === true;
+  var forceRefresh = !!options.forceRefresh;
+
+  ensureMachineContext();
+  var m = String(selMachine || '').trim();
+  if (!m) {
+    sel.innerHTML = '';
+    var needM = document.createElement('option');
+    needM.value = '';
+    needM.textContent = 'Select a machine first';
+    sel.appendChild(needM);
+    return;
+  }
+
+  var cached = !forceRefresh && agentDiskVolCache[m];
+  if (cached && cached.ok && cached.items && cached.items.length) {
+    fillPlanVolumeSelectOptions(sel, cached.items, includeBlank, blankLabel);
+  } else {
+    sel.innerHTML = '<option value="">Loading...</option>';
+  }
+
+  var entry = await getDiskVolumesForMachine(m, forceRefresh);
+  sel.innerHTML = '';
+  if (!entry.ok) {
+    var errOpt = document.createElement('option');
+    errOpt.value = '';
+    errOpt.textContent = entry.err || 'Failed to load';
+    sel.appendChild(errOpt);
+    if (showToastOnError) showToast(entry.err || 'Failed to load', 'error');
+    return;
+  }
+  if (includeBlank) {
+    var blankOpt = document.createElement('option');
+    blankOpt.value = '';
+    blankOpt.textContent = blankLabel;
+    sel.appendChild(blankOpt);
+  }
+  if (!entry.items || !entry.items.length) {
     var emptyOpt = document.createElement('option');
     emptyOpt.value = '';
     emptyOpt.textContent = 'No volumes reported';
@@ -1681,16 +1758,16 @@ async function populateVolumeSelectFromAgent(target, options) {
     if (showToastIfEmpty) showToast('No volumes reported from agent.', 'info');
     return;
   }
-  for (var i = 0; i < items.length; i++) {
-    var opt = document.createElement('option');
-    opt.value = items[i].value || items[i].path || items[i].letter || items[i].label || items[i];
-    opt.textContent = items[i].label || items[i].name || opt.value;
-    sel.appendChild(opt);
-  }
+  fillPlanVolumeSelectOptions(sel, entry.items, includeBlank, blankLabel);
 }
 
-async function loadDiskVolumes() {
-  await populateVolumeSelectFromAgent('planVolumeSelect', { includeBlank: false, showToastOnError: true, showToastIfEmpty: true });
+async function loadPlanDiskVolumes() {
+  await populateVolumeSelectFromAgent('planVolumeSelect', {
+    includeBlank: false,
+    showToastOnError: true,
+    showToastIfEmpty: true,
+    forceRefresh: true
+  });
 }
 
 function planAddVolume() {
@@ -1826,6 +1903,9 @@ var remoteFsTableDelegated = false;
 var remoteFsEscapeHandler = null;
 /** When set, Apply uses this instead of writing to an input (see openRemoteFsBrowser opts.onApply). */
 var remoteFsApplyHook = null;
+/** Optional element ids for UNC SMB creds (e.g. Add Location form); sent as unc_user / unc_password on browse IPC. */
+var remoteFsUncUserId = '';
+var remoteFsUncPassId = '';
 
 function joinAgentFsPath(base, name) {
   var b = String(base || '').trim().replace(/\//g, '\\');
@@ -1871,6 +1951,17 @@ function repoSubpathFromAgentFullPath(repoRoot, fullPath) {
   return f.substring(r.length + 1);
 }
 
+function remoteFsIpcBrowseFields() {
+  var f = { path: remoteFsCurrentPath };
+  var uEl = remoteFsUncUserId ? document.getElementById(remoteFsUncUserId) : null;
+  var pEl = remoteFsUncPassId ? document.getElementById(remoteFsUncPassId) : null;
+  var u = uEl ? String(uEl.value || '').trim() : '';
+  var pw = pEl ? String(pEl.value || '') : '';
+  if (u) f.unc_user = u;
+  if (pw) f.unc_password = pw;
+  return f;
+}
+
 function openRemoteRepoSubpathBrowser() {
   var repo = recoverEffectiveRepo();
   if (!repo) { showToast('No default backup repository for this agent. Register a backup location or wait for heartbeat.', 'error'); return; }
@@ -1902,6 +1993,8 @@ function openRemoteFsBrowser(inputId, opts) {
   remoteFsTargetInputId = inputId || '';
   remoteFsPickMode = opts.pick || 'any';
   remoteFsApplyHook = typeof opts.onApply === 'function' ? opts.onApply : null;
+  remoteFsUncUserId = opts.uncUserInputId ? String(opts.uncUserInputId) : '';
+  remoteFsUncPassId = opts.uncPassInputId ? String(opts.uncPassInputId) : '';
   var inp = inputId ? document.getElementById(inputId) : null;
   var seedFromOpt = opts.seedPath != null ? String(opts.seedPath).trim() : '';
   var seed = seedFromOpt || ((inp && String(inp.value || '').trim()) || '');
@@ -1947,6 +2040,8 @@ function closeRemoteFsModal() {
   remoteFsTargetInputId = '';
   remoteFsSelected = null;
   remoteFsApplyHook = null;
+  remoteFsUncUserId = '';
+  remoteFsUncPassId = '';
 }
 
 function remoteFsUpdateApplyButtons() {
@@ -1987,7 +2082,7 @@ async function remoteFsRefresh() {
   remoteFsLoading = true;
   if (wrap) wrap.innerHTML = '<span class="detail" style="color:var(--muted)">Loading…</span>';
   if (msgEl) msgEl.innerHTML = '';
-  var r = await agentIpc('browse_filesystem', { path: remoteFsCurrentPath });
+  var r = await agentIpc('browse_filesystem', remoteFsIpcBrowseFields());
   remoteFsLoading = false;
   if (!ipcOk(r)) {
     if (wrap) wrap.innerHTML = '';
@@ -2045,7 +2140,10 @@ async function remoteFsFindBst() {
   remoteFsLoading = true;
   if (wrap) wrap.innerHTML = '<span class="detail" style="color:var(--muted)">Searching for bsafe.bst…</span>';
   if (msgEl) msgEl.innerHTML = '';
-  var r = await agentIpc('find_bsafe_bst', { path: remoteFsCurrentPath, maxDepth: '8', maxResults: '200' });
+  var fb = remoteFsIpcBrowseFields();
+  fb.maxDepth = '8';
+  fb.maxResults = '200';
+  var r = await agentIpc('find_bsafe_bst', fb);
   remoteFsLoading = false;
   if (!ipcOk(r)) {
     if (wrap) wrap.innerHTML = '';
@@ -2208,13 +2306,13 @@ function selectRecoverSnapshot(filename, kind) {
   syncManifestPathUi();
   refreshManifestBrowse();
   if (recoverSelectedSnapshotKind === 'disk' && recoverSelectedManifest) {
-    loadDiskVolumes(recoverSelectedManifest);
+    loadRecoverBdmDiskVolumes(recoverSelectedManifest);
   } else {
     renderDiskVolumesPicker([]);
   }
 }
 
-async function loadDiskVolumes(bdmFilename) {
+async function loadRecoverBdmDiskVolumes(bdmFilename) {
   var el = document.getElementById('diskVolumesContent');
   if (!el) return;
   el.innerHTML = '<span class="detail" style="color:var(--muted)">Loading disk volumes...</span>';
@@ -2908,7 +3006,11 @@ function showTab(name, navEl, navOpts) {
   if (name === 'dashboard') { selMachine = ''; selPlan = ''; }
   if (name === 'machine') {
     ensureMachineContext();
-    if (selMachine) { renderMachinePanel(); loadMachineCommands(); }
+    if (selMachine) {
+      prefetchAgentDiskVolumes(selMachine);
+      renderMachinePanel();
+      loadMachineCommands();
+    }
   }
 }
 
@@ -2916,6 +3018,7 @@ function openMachine(name, plan) {
   plan = plan || '';
   selMachine = name;
   selPlan = plan;
+  prefetchAgentDiskVolumes(name);
   recoverSelectedManifest = '';
   recoverSelectedSnapshotKind = '';
   recoverManifestBrowsePath = '\\';
@@ -3810,6 +3913,12 @@ async function refresh() {
     if (results[0].ok) reports = results[0].data || [];
     if (results[1].ok) agents = results[1].data || [];
     if (results[2].ok) activities = results[2].data || [];
+    if (results[1].ok && canOperateAgents() && agents.length) {
+      var prefetchCap = 32;
+      for (var agi = 0; agi < agents.length && agi < prefetchCap; agi++) {
+        prefetchAgentDiskVolumes(agents[agi].machine);
+      }
+    }
     renderSummary();
     renderActivity();
     renderAgents();

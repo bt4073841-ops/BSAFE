@@ -141,6 +141,22 @@ static bool normalize_iso_utc_seconds(const std::string& in, std::string& out) {
   return true;
 }
 
+static std::chrono::system_clock::time_point parse_iso_utc(const std::string& isoUtc) {
+  std::string n;
+  if (!normalize_iso_utc_seconds(isoUtc, n))
+    return std::chrono::system_clock::time_point{};
+  struct tm t{};
+  t.tm_year = atoi(n.substr(0, 4).c_str()) - 1900;
+  t.tm_mon  = atoi(n.substr(5, 2).c_str()) - 1;
+  t.tm_mday = atoi(n.substr(8, 2).c_str());
+  t.tm_hour = atoi(n.substr(11, 2).c_str());
+  t.tm_min  = atoi(n.substr(14, 2).c_str());
+  t.tm_sec  = atoi(n.substr(17, 2).c_str());
+  time_t tt = _mkgmtime(&t);
+  if (tt == (time_t)-1) return std::chrono::system_clock::time_point{};
+  return std::chrono::system_clock::from_time_t(tt);
+}
+
 static bool add_hours_to_iso_utc(const std::string& isoUtc, int hours, std::string& outIsoUtc) {
   std::string n;
   if (!normalize_iso_utc_seconds(isoUtc, n)) return false;
@@ -1029,18 +1045,8 @@ struct TlsConn {
       }
 
       {
-        static std::atomic<int> suppressed{0};
-        static std::atomic<time_t> lastLog{0};
-        if (ss == (SECURITY_STATUS)0x80090327) {
-          suppressed.fetch_add(1);
-          time_t now = time(nullptr);
-          if (now - lastLog.load() >= 300) {
-            lastLog.store(now);
-            int total = suppressed.exchange(0);
-            if (total > 0)
-              std::cerr << "[TLS] " << total << " benign handshake error(s) suppressed (browser connection noise)\n";
-          }
-        } else {
+        // 0x80090327: common benign client probes / browser noise; no log (would spam operators).
+        if (ss != (SECURITY_STATUS)0x80090327) {
           std::cerr << "[TLS] Handshake failed: 0x" << std::hex << (unsigned long)ss << std::dec << "\n";
         }
       }
@@ -1504,7 +1510,7 @@ static bool machine_has_agent_websocket(const std::string& machine) {
 // key matching the list with "********".  Only handles simple "key":"value"
 // patterns (not nested objects or arrays).
 static const char* kSecretFieldNames[] = {
-  "smtpPassword", "password", "secret", "apiKey", "api_key",
+  "smtpPassword", "password", "unc_password", "secret", "apiKey", "api_key",
   "token", "licenseKey", "license_key", "credential",
   "accessKey", "access_key", "authToken", "auth_token",
   "agent_token",
@@ -4906,6 +4912,8 @@ static HttpResponse handle_request(ServerState& st, const HttpRequest& req) {
     // Fallback: route IPC through the command queue for HTTP-polling agents.
     // The agent picks this up on its next /api/commands/pending poll, executes
     // the query locally, and posts the result back, which wakes the waiter.
+    // Require a heartbeat within the last 5 minutes to avoid queueing commands
+    // for agents that disappeared long ago but still have a stale RAM entry.
     {
       bool heartbeatOnline = false;
       {
@@ -4917,7 +4925,9 @@ static HttpResponse handle_request(ServerState& st, const HttpRequest& req) {
           }
         }
         if (it != st.heartbeats.end() && !it->second.lastSeenUtc.empty()) {
-          heartbeatOnline = true;
+          auto tp = parse_iso_utc(it->second.lastSeenUtc);
+          auto age = std::chrono::system_clock::now() - tp;
+          heartbeatOnline = std::chrono::duration_cast<std::chrono::seconds>(age).count() < 300;
         }
       }
       if (!heartbeatOnline)

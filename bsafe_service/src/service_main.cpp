@@ -557,6 +557,8 @@ static void ipc_read_unc_creds(const BsafeIpc::Message& req, std::wstring& outUs
   outPass = widen_utf8(BsafeIpc::get(req, "unc_password"));
 }
 
+static bool ipc_path_is_unc(const std::wstring& p) { return p.size() >= 2 && p[0] == L'\\' && p[1] == L'\\'; }
+
 // \\\\server\\share from a UNC repo path (same semantics as bsafe UncShareRoot).
 static std::wstring unc_share_root_from_repo(const std::wstring& repo) {
   if (repo.size() < 3 || repo[0] != L'\\' || repo[1] != L'\\') return L"";
@@ -3394,7 +3396,15 @@ static BsafeIpc::Message handle_request(const BsafeIpc::Message& req) {
   if (req.verb == "browse_filesystem") {
     std::string pathStr = BsafeIpc::get(req, "path");
     if (pathStr.empty()) pathStr = "C:\\";
-    fs::path p = fs::path(widen_utf8(pathStr));
+    std::wstring pathWide = widen_utf8(pathStr);
+    std::wstring uncU, uncP;
+    ipc_read_unc_creds(req, uncU, uncP);
+    if (ipc_path_is_unc(pathWide)) {
+      if (!BsafeCore::EnsureRepoConnected(pathWide, uncU, uncP))
+        return make_result(false, "cannot connect to UNC path (credentials required or unreachable)", "", 2,
+                           "error.path.unc_unreachable");
+    }
+    fs::path p = fs::path(pathWide);
     std::error_code ec;
     if (!fs::exists(p, ec) || ec) return make_result(false, "path not found", "", 2, "error.path.not_found");
     if (!fs::is_directory(p, ec)) return make_result(false, "not a directory", "", 2, "error.path.not_directory");
@@ -3452,7 +3462,15 @@ static BsafeIpc::Message handle_request(const BsafeIpc::Message& req) {
     if (maxResults < 1) maxResults = 1;
     if (maxResults > 2000) maxResults = 2000;
 
-    fs::path p = fs::path(widen_utf8(pathStr));
+    std::wstring pathWide = widen_utf8(pathStr);
+    std::wstring uncU, uncP;
+    ipc_read_unc_creds(req, uncU, uncP);
+    if (ipc_path_is_unc(pathWide)) {
+      if (!BsafeCore::EnsureRepoConnected(pathWide, uncU, uncP))
+        return make_result(false, "cannot connect to UNC path (credentials required or unreachable)", "", 2,
+                           "error.path.unc_unreachable");
+    }
+    fs::path p = fs::path(pathWide);
     std::error_code ec;
     if (!fs::exists(p, ec) || ec) return make_result(false, "path not found", "", 2, "error.path.not_found");
     if (!fs::is_directory(p, ec)) return make_result(false, "not a directory", "", 2, "error.path.not_directory");
@@ -4389,9 +4407,9 @@ static bool ws_agent_loop(const std::string& server, const std::string& apiKey) 
 
 static void agent_comm_loop() {
   int backoffSec = 30;
-  // Shorter interval so agents retry /ws/agent soon after transient proxy or TLS issues.
   const int kNormalInterval = 15;
-  const int kMaxBackoff = 300;
+  const int kMaxBackoff = 60;
+  const int kWsRetryMax = 3;
 
   while (!g_stopping.load()) {
     std::string server = get_registry_string(HKEY_LOCAL_MACHINE, L"SOFTWARE\\bsafe\\Config", L"ManagerServerUrl", "");
@@ -4407,19 +4425,33 @@ static void agent_comm_loop() {
     bool skipCert = get_manager_skip_cert_verify();
     append_audit_log("agent_comm connecting to " + server + " skipCert=" + (skipCert ? "1" : "0"));
 
-    // Try WebSocket connection first
+    // Try WebSocket connection first.  After a drop, do a few fast WS-only
+    // retries before falling through to HTTP polling so the agent reconnects
+    // promptly when the Manager restarts.
     try {
       if (ws_agent_loop(server, apiKey)) {
-        // Was connected but disconnected; send one HTTP heartbeat so Manager stays "online" during reconnect delay
         std::string hdr = "x-api-key: " + apiKey + "\r\n";
         std::string resp, err;
         if (post_json(server + "/api/heartbeat", build_heartbeat_json(), resp, err, hdr))
           touch_manager_heartbeat_ok_tick();
-        backoffSec = 5;
-        for (int i = 0; i < backoffSec && !g_stopping.load(); ++i) Sleep(1000);
-        continue;
+
+        int wsRetry = 0;
+        for (; wsRetry < kWsRetryMax && !g_stopping.load(); ++wsRetry) {
+          for (int i = 0; i < 5 && !g_stopping.load(); ++i) Sleep(1000);
+          if (g_stopping.load()) break;
+          append_audit_log("agent_comm: fast WS reconnect attempt " + std::to_string(wsRetry + 1));
+          if (ws_agent_loop(server, apiKey)) {
+            wsRetry = -1;
+            break;
+          }
+        }
+        if (wsRetry < 0) {
+          continue;
+        }
+        backoffSec = kNormalInterval;
+      } else {
+        append_audit_log("ws_agent: WebSocket connection failed, falling back to HTTP polling", BsafeStructuredLog::Level::Warn);
       }
-      append_audit_log("ws_agent: WebSocket connection failed, falling back to HTTP polling", BsafeStructuredLog::Level::Warn);
     } catch (const std::exception& ex) {
       append_audit_log(std::string("ws_agent exception: ") + ex.what(), BsafeStructuredLog::Level::Warn);
     } catch (...) {
