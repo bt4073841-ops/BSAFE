@@ -31,9 +31,19 @@ std::string narrow_utf8(const std::wstring& w) {
 std::wstring quote_arg(const std::wstring& s) {
   if (s.find_first_of(L" \t\"") == std::wstring::npos) return s;
   std::wstring out = L"\"";
-  for (wchar_t ch : s) {
-    if (ch == L'"') out += L"\\\"";
-    else out += ch;
+  for (size_t i = 0; i < s.size(); ++i) {
+    size_t numBackslashes = 0;
+    while (i < s.size() && s[i] == L'\\') { ++i; ++numBackslashes; }
+    if (i == s.size()) {
+      out.append(numBackslashes * 2, L'\\');
+      break;
+    } else if (s[i] == L'"') {
+      out.append(numBackslashes * 2 + 1, L'\\');
+      out += L'"';
+    } else {
+      out.append(numBackslashes, L'\\');
+      out += s[i];
+    }
   }
   out += L"\"";
   return out;
@@ -76,7 +86,9 @@ bool write_machine_server_config(const Report::ServerConfig& cfg, std::string& e
 
 static std::string trunc_utf8(const std::string& s, size_t maxBytes) {
   if (s.size() <= maxBytes) return s;
-  return s.substr(0, maxBytes) + "...";
+  size_t pos = maxBytes;
+  while (pos > 0 && (s[pos] & 0xC0) == 0x80) --pos;
+  return s.substr(0, pos) + "...";
 }
 
 static std::string json_escape_str(const std::string& s) {
@@ -242,28 +254,31 @@ ExecResult RunBsafeStream(const std::vector<std::wstring>& args,
     return r;
   }
 
-  auto pump_pipe = [&](HANDLE h, std::string& dst, bool callbacks) {
+  std::string stdoutLineBuf;
+  auto pump_pipe = [&](HANDLE h, std::string& dst, bool callbacks, bool flush = false) {
     char buf[2048];
     DWORD n = 0, avail = 0;
-    std::string lineBuf;
     while (PeekNamedPipe(h, nullptr, 0, nullptr, &avail, nullptr) && avail > 0) {
       if (!ReadFile(h, buf, sizeof(buf), &n, nullptr) || n == 0) break;
       dst.append(buf, buf + n);
       if (callbacks && onStdoutLine) {
-        lineBuf.append(buf, buf + n);
+        stdoutLineBuf.append(buf, buf + n);
         size_t p = 0;
         for (;;) {
-          size_t eol = lineBuf.find('\n', p);
+          size_t eol = stdoutLineBuf.find('\n', p);
           if (eol == std::string::npos) break;
-          std::string line = lineBuf.substr(p, eol - p);
+          std::string line = stdoutLineBuf.substr(p, eol - p);
           if (!line.empty() && line.back() == '\r') line.pop_back();
           onStdoutLine(line);
           p = eol + 1;
         }
-        if (p > 0) lineBuf.erase(0, p);
+        if (p > 0) stdoutLineBuf.erase(0, p);
       }
     }
-    if (callbacks && onStdoutLine && !lineBuf.empty()) onStdoutLine(lineBuf);
+    if (flush && callbacks && onStdoutLine && !stdoutLineBuf.empty()) {
+      onStdoutLine(stdoutLineBuf);
+      stdoutLineBuf.clear();
+    }
   };
 
   const ULONGLONG start = GetTickCount64();
@@ -283,7 +298,7 @@ ExecResult RunBsafeStream(const std::vector<std::wstring>& args,
     }
   }
 
-  pump_pipe(outRead, r.output, true);
+  pump_pipe(outRead, r.output, true, true);
   pump_pipe(errRead, r.error, false);
 
   DWORD exitCode = 1;

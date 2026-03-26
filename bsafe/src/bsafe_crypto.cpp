@@ -124,7 +124,6 @@ uint32_t crc32(const uint8_t* data, size_t len) {
 
 
 // ---- incremental SHA-256 via CNG ----
-#include <bcrypt.h>
 
 Sha256Stream::Sha256Stream() {
   BCRYPT_ALG_HANDLE alg = nullptr;

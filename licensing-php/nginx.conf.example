@@ -1,0 +1,92 @@
+# BSAFE Licensing Portal - nginx configuration example
+#
+# Place this inside your server{} block or include it via:
+#   include /path/to/bsafe/licensing-php/nginx.conf.example;
+#
+# Adjust root, fastcgi_pass, and SSL settings for your environment.
+
+server {
+    listen 443 ssl http2;
+    server_name portal.example.com;
+
+    root /var/www/bsafe/licensing-php;
+    index index.php;
+
+    # SSL (adjust paths)
+    ssl_certificate     /etc/letsencrypt/live/portal.example.com/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/portal.example.com/privkey.pem;
+
+    # --- Security: block access to sensitive files and directories ---
+
+    # Block lic-data/ (contains private keys, user hashes, credentials)
+    location ^~ /lic-data {
+        deny all;
+        return 403;
+    }
+
+    # Block config files, database, env, git, and other sensitive paths
+    location ~ ^/(config\.php|config\.sample\.php|\.env|\.git|schema\.sql|jwt\.php|auth\.php|test\.php|\.htpasswd|\.htaccess|composer\.(json|lock)|storage_.*\.php|admin\.php|api\.php) {
+        deny all;
+        return 403;
+    }
+
+    # Block migrations and includes directories
+    location ^~ /migrations {
+        deny all;
+        return 403;
+    }
+
+    location ^~ /includes {
+        deny all;
+        return 403;
+    }
+
+    location ^~ /tests {
+        deny all;
+        return 403;
+    }
+
+    location ^~ /pages {
+        deny all;
+        return 403;
+    }
+
+    # Block hidden files (dotfiles)
+    location ~ /\. {
+        deny all;
+        return 403;
+    }
+
+    # --- Static assets ---
+
+    location ~* \.(css|js|png|jpg|jpeg|gif|ico|svg|woff2?|ttf|eot)$ {
+        expires 7d;
+        add_header Cache-Control "public, immutable";
+        try_files $uri =404;
+    }
+
+    # --- PHP routing (front controller) ---
+
+    location / {
+        try_files $uri $uri/ /index.php$is_args$args;
+    }
+
+    location ~ \.php$ {
+        # Only allow index.php as entry point
+        location ~ ^/index\.php$ {
+            fastcgi_pass unix:/run/php/php8.2-fpm.sock;
+            fastcgi_param SCRIPT_FILENAME $document_root$fastcgi_script_name;
+            include fastcgi_params;
+        }
+        # Deny direct access to all other .php files
+        deny all;
+        return 403;
+    }
+}
+
+# Redirect HTTP to HTTPS
+server {
+    listen 80;
+    server_name portal.example.com;
+    return 301 https://$host$request_uri;
+}

@@ -1,10 +1,4 @@
 <Project Sdk="Microsoft.NET.Sdk">
-  <PropertyGroup Condition="'$(BSAFE_RECOVERY_MEDIA)' == 'true'">
-    <DefineConstants>$(DefineConstants);BSAFE_RECOVERY_MEDIA</DefineConstants>
-    <AssemblyName>bsafe_recovery_ui</AssemblyName>
-    <Product>BSAFE Recovery</Product>
-    <Description>BSAFE Recovery environment (WinPE / offline)</Description>
-  </PropertyGroup>
   <PropertyGroup>
     <Version>$(BsafeVersion)</Version>
     <FileVersion>$(BsafeVersion)</FileVersion>
@@ -26,6 +20,12 @@
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <Platforms>x64</Platforms>
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(BSAFE_RECOVERY_MEDIA)' == 'true'">
+    <DefineConstants>$(DefineConstants);BSAFE_RECOVERY_MEDIA</DefineConstants>
+    <AssemblyName>bsafe_recovery_ui</AssemblyName>
+    <Product>BSAFE Recovery</Product>
+    <Description>BSAFE Recovery environment (WinPE / offline)</Description>
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="System.Management" Version="8.0.0" />

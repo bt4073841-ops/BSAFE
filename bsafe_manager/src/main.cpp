@@ -1357,6 +1357,8 @@ static void send_response(Connection& c, const HttpResponse& resp) {
   o << "Access-Control-Allow-Methods: GET, POST, DELETE, OPTIONS\r\n";
   o << "X-Content-Type-Options: nosniff\r\n";
   o << "X-Frame-Options: DENY\r\n";
+  o << "Referrer-Policy: strict-origin-when-cross-origin\r\n";
+  o << "Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; frame-ancestors 'none'\r\n";
   if (!hasCustomCache) o << "Cache-Control: no-store\r\n";
   o << "Connection: close\r\n";
   for (const auto& h : resp.extraHeaders) o << h << "\r\n";

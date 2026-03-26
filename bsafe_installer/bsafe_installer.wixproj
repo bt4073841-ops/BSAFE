@@ -59,7 +59,7 @@
   </Target>
   <Target Name="PublishBsafeGui" DependsOnTargets="BuildNativePrereqs" Condition="'$(BuildingSolutionFile)' != 'true'">
     <PropertyGroup>
-      <_LocalConfig Condition="'$(Configuration)' == ''">Release</_LocalConfig>
+      <_LocalConfig Condition="'$(Configuration)' == '' or '$(Configuration)' == 'Recovery'">Release</_LocalConfig>
       <_LocalConfig Condition="'$(_LocalConfig)' == ''">$(Configuration)</_LocalConfig>
       <_LocalPlatform Condition="'$(Platform)' == ''">x64</_LocalPlatform>
       <_LocalPlatform Condition="'$(_LocalPlatform)' == ''">$(Platform)</_LocalPlatform>

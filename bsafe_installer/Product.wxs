@@ -80,9 +80,16 @@
       <ProgressText Action="CA_UninstallCleanup" Message="Cleaning up credentials" />
       <UIRef Id="ManagerJoinUI" />
     </UI>
+    <!-- Any 8.x Desktop runtime creates this shared folder (patch version is a subfolder). -->
+    <Property Id="NETDESKTOP8_INSTALLED">
+      <DirectorySearch Id="SearchNetDesktop8Shared" Path="[ProgramFiles64Folder]dotnet\shared\Microsoft.WindowsDesktop.App" />
+    </Property>
     <Launch
         Condition="Privileged"
         Message="Administrator privileges are required. Run this installer as administrator." />
+    <Launch
+        Condition="NETDESKTOP8_INSTALLED OR Installed"
+        Message="The .NET 8 Desktop Runtime (x64) is required. Download it from https://dotnet.microsoft.com/download/dotnet/8.0 and install it before running this installer." />
     <!-- Windows build check removed from Launch: RegistrySearch Type="raw" returns DWORD with "#" prefix (e.g. "#22621" on Win11), and MSI treats that as 0 in numeric comparison, wrongly blocking. BSAFE still requires Win10 1607+ (build 14393); document and enforce at runtime if needed. -->
     <!-- MajorUpgrade replaces files and the cmpServiceInstall registry values only; HKLM\SOFTWARE\bsafe\RecoveryInfo, Destinations, and Config (except InstalledVersion/ConfigSchemaVersion) are never removed. -->
     <MajorUpgrade DowngradeErrorMessage="A newer version is already installed."

@@ -53,6 +53,7 @@ static const char* kUpdateCheckContract = "updates.check.v1";
 static SERVICE_STATUS_HANDLE g_statusHandle = nullptr;
 static SERVICE_STATUS g_serviceStatus{};
 static std::atomic<bool> g_stopping{false};
+static std::atomic<bool> g_backupRunning{false};
 static std::atomic<bool> g_backupCancelRequested{false};
 static std::atomic<bool> g_cliCancelRequested{false};
 static std::mutex g_pauseMtx;
@@ -105,6 +106,8 @@ static std::thread g_pipeThread;
 static std::thread g_notifyPipeThread;
 static std::thread g_schedulerThread;
 static std::thread g_agentCommThread;
+static std::mutex g_wsHandleMtx;
+static HINTERNET g_wsHandle = nullptr;
 struct PipeClientWorker {
   std::thread thread;
   std::shared_ptr<std::atomic<bool>> done;
@@ -593,7 +596,7 @@ static bool parse_hhmm(const std::string& s, int& hh, int& mm) {
 
 static std::string utc_weekday_short(const SYSTEMTIME& st) {
   static const char* days[7] = {"sun", "mon", "tue", "wed", "thu", "fri", "sat"};
-  return days[(st.wDayOfWeek >= 0 && st.wDayOfWeek < 7) ? st.wDayOfWeek : 0];
+  return days[(st.wDayOfWeek < 7) ? st.wDayOfWeek : 0];
 }
 
 static std::string utc_minute_key(const SYSTEMTIME& st) {
@@ -710,7 +713,7 @@ static bool compute_next_run_utc(const std::string& modeIn, const std::string& t
     if (!parse_hhmm(hhmm, hh, mm)) return false;
     int targetDow = 0;
     if (!weekday_index(day, targetDow)) return false;
-    const int nowDow = (nowUtc.wDayOfWeek >= 0 && nowUtc.wDayOfWeek <= 6) ? (int)nowUtc.wDayOfWeek : 0;
+    const int nowDow = (nowUtc.wDayOfWeek <= 6) ? (int)nowUtc.wDayOfWeek : 0;
     int deltaDays = (targetDow - nowDow + 7) % 7;
     SYSTEMTIME dayCandidate{};
     if (!add_days_utc(candidate, deltaDays, dayCandidate)) return false;
@@ -1079,8 +1082,12 @@ static bool sha256_file_hex(const fs::path& p, std::string& outHex, std::string&
     err = "BCryptOpenAlgorithmProvider failed";
     return false;
   }
-  BCryptGetProperty(hAlg, BCRYPT_OBJECT_LENGTH, (PUCHAR)&cbObj, sizeof(cbObj), &cbRes, 0);
-  BCryptGetProperty(hAlg, BCRYPT_HASH_LENGTH, (PUCHAR)&cbHash, sizeof(cbHash), &cbRes, 0);
+  if (BCryptGetProperty(hAlg, BCRYPT_OBJECT_LENGTH, (PUCHAR)&cbObj, sizeof(cbObj), &cbRes, 0) < 0 ||
+      BCryptGetProperty(hAlg, BCRYPT_HASH_LENGTH, (PUCHAR)&cbHash, sizeof(cbHash), &cbRes, 0) < 0) {
+    BCryptCloseAlgorithmProvider(hAlg, 0);
+    err = "BCryptGetProperty failed";
+    return false;
+  }
   std::vector<unsigned char> obj(cbObj), digest(cbHash);
   if (BCryptCreateHash(hAlg, &hHash, obj.data(), (ULONG)obj.size(), nullptr, 0, 0) < 0) {
     BCryptCloseAlgorithmProvider(hAlg, 0);
@@ -1792,6 +1799,12 @@ static void update_activity_from_telemetry(const MachineTelemetryState& mt) {
 }
 
 static void run_scheduled_plan_worker(ScheduledPlan p) {
+  bool expected = false;
+  if (!g_backupRunning.compare_exchange_strong(expected, true)) {
+    append_audit_log("scheduler skipping plan " + p.name + ": another backup is already running", BsafeStructuredLog::Level::Warn);
+    return;
+  }
+  struct BackupGuard { ~BackupGuard() { g_backupRunning.store(false); } } backupGuard;
   static constexpr DWORD kSnapshotPhaseStallMs = 8u * 60u * 1000u;
   const std::string planKey = schedule_plan_key(p);
   const std::string planName = p.name;
@@ -1879,7 +1892,11 @@ static void run_scheduled_plan_worker(ScheduledPlan p) {
       g_activity.lastError.clear();
     }
     post_activity_event("backup", "running", "retrying_snapshot", planName, volume, 1, 0);
-    std::vector<std::wstring> retryArgs = args;
+    std::vector<std::wstring> retryArgs;
+    for (size_t i = 0; i < args.size(); ++i) {
+      if (args[i] == L"--vss-provider" || args[i] == L"--vss-timeout-sec") { ++i; continue; }
+      retryArgs.push_back(args[i]);
+    }
     retryArgs.push_back(L"--vss-no-writers");
     retryArgs.push_back(L"--vss-provider");
     retryArgs.push_back(L"microsoft");
@@ -1937,6 +1954,16 @@ static void run_scheduled_plan(const ScheduledPlan& p) {
 }
 
 static void run_plan_run_worker(std::wstring repo, std::string planName, std::string password) {
+  bool expected = false;
+  if (!g_backupRunning.compare_exchange_strong(expected, true)) {
+    append_audit_log("plan_run skipping " + planName + ": another backup is already running", BsafeStructuredLog::Level::Warn);
+    std::lock_guard<std::mutex> lock(g_activityMtx);
+    g_activity.status = "failure";
+    g_activity.phase = "rejected";
+    g_activity.lastError = "Another backup is already running.";
+    return;
+  }
+  struct BackupGuard { ~BackupGuard() { g_backupRunning.store(false); } } backupGuard;
   static constexpr DWORD kSnapshotPhaseStallMs = 8u * 60u * 1000u;
   const std::string planNameCopy = planName;
   const std::string volume;
@@ -2018,7 +2045,11 @@ static void run_plan_run_worker(std::wstring repo, std::string planName, std::st
       g_activity.lastError.clear();
     }
     post_activity_event("backup", "running", "retrying_snapshot", planNameCopy, volume, 1, 0);
-    std::vector<std::wstring> retryArgs = args;
+    std::vector<std::wstring> retryArgs;
+    for (size_t i = 0; i < args.size(); ++i) {
+      if (args[i] == L"--vss-provider" || args[i] == L"--vss-timeout-sec") { ++i; continue; }
+      retryArgs.push_back(args[i]);
+    }
     retryArgs.push_back(L"--vss-no-writers");
     retryArgs.push_back(L"--vss-provider");
     retryArgs.push_back(L"microsoft");
@@ -3197,6 +3228,9 @@ static BsafeIpc::Message handle_request(const BsafeIpc::Message& req) {
         return make_result(false, preErr, "", 2, "error.plan.run");
       }
     }
+    if (g_backupRunning.load()) {
+      return make_result(false, "backup already running", "Another backup is already in progress. Cancel it first or wait for it to finish.", 1, "error.backup.concurrent");
+    }
     (void)BsafeCore::SetBackupPath(repo);
     {
       std::lock_guard<std::mutex> lock(g_activityMtx);
@@ -4229,6 +4263,8 @@ static bool ws_agent_loop(const std::string& server, const std::string& apiKey) 
   DWORD recvTimeout = 10000;
   WinHttpSetOption(hWs, WINHTTP_OPTION_RECEIVE_TIMEOUT, &recvTimeout, sizeof(recvTimeout));
 
+  { std::lock_guard<std::mutex> lock(g_wsHandleMtx); g_wsHandle = hWs; }
+
   append_audit_log("ws_agent: WebSocket connected to " + server);
 
   // Mutex protecting all ws_send_text calls (WinHTTP allows concurrent
@@ -4391,6 +4427,7 @@ static bool ws_agent_loop(const std::string& server, const std::string& apiKey) 
   }
 
   wsAlive.store(false);
+  { std::lock_guard<std::mutex> lock(g_wsHandleMtx); g_wsHandle = nullptr; }
   if (heartbeatThread.joinable()) heartbeatThread.join();
 
   WinHttpWebSocketClose(hWs, WINHTTP_WEB_SOCKET_SUCCESS_CLOSE_STATUS, nullptr, 0);
@@ -4524,6 +4561,10 @@ static DWORD WINAPI service_ctrl_handler_ex(DWORD control, DWORD, LPVOID, LPVOID
     wake_notify_pipe_for_shutdown();
     return NO_ERROR;
   }
+  if (control == SERVICE_CONTROL_INTERROGATE) {
+    SetServiceStatus(g_statusHandle, &g_serviceStatus);
+    return NO_ERROR;
+  }
   return ERROR_CALL_NOT_IMPLEMENTED;
 }
 
@@ -4570,6 +4611,14 @@ static void WINAPI service_main(DWORD, LPWSTR*) {
     if (waiter.joinable()) waiter.join();
   };
   wake_notify_pipe_for_shutdown();
+  {
+    std::lock_guard<std::mutex> lock(g_wsHandleMtx);
+    if (g_wsHandle) {
+      WinHttpWebSocketClose(g_wsHandle, WINHTTP_WEB_SOCKET_ABORTED_CLOSE_STATUS, nullptr, 0);
+      WinHttpCloseHandle(g_wsHandle);
+      g_wsHandle = nullptr;
+    }
+  }
   joinThread(g_notifyPipeThread);
   joinThread(g_pipeThread);
   joinThread(g_schedulerThread);
@@ -4671,6 +4720,7 @@ int wmain(int argc, wchar_t** argv) {
     if (arg == L"--install") return install_service();
     if (arg == L"--uninstall") return uninstall_service();
     if (arg == L"--console") {
+      SetConsoleCtrlHandler([](DWORD) -> BOOL { g_stopping.store(true); return TRUE; }, TRUE);
       load_known_schedule_repos();
       g_stopping.store(false);
       g_serviceStartTick = GetTickCount64();
@@ -4681,6 +4731,14 @@ int wmain(int argc, wchar_t** argv) {
       while (!g_stopping.load()) Sleep(250);
       wake_pipe_server_for_shutdown();
       wake_notify_pipe_for_shutdown();
+      {
+        std::lock_guard<std::mutex> lock(g_wsHandleMtx);
+        if (g_wsHandle) {
+          WinHttpWebSocketClose(g_wsHandle, WINHTTP_WEB_SOCKET_ABORTED_CLOSE_STATUS, nullptr, 0);
+          WinHttpCloseHandle(g_wsHandle);
+          g_wsHandle = nullptr;
+        }
+      }
       if (g_notifyPipeThread.joinable()) g_notifyPipeThread.join();
       if (g_pipeThread.joinable()) g_pipeThread.join();
       if (g_schedulerThread.joinable()) g_schedulerThread.join();

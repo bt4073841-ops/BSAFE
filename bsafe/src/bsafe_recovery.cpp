@@ -54,20 +54,24 @@ static bool read_file_all(const fs::path& p, std::string& out) {
 
 static bool write_file_all(const fs::path& p, const std::string& data) {
   ensure_dir(p.parent_path());
-  std::ofstream f(p, std::ios::binary | std::ios::trunc);
+  fs::path tmp = p;
+  tmp += L".tmp";
+  std::ofstream f(tmp, std::ios::binary | std::ios::trunc);
   if (!f) return false;
   f.write(data.data(), (std::streamsize)data.size());
   f.flush();
   if (!f.good()) return false;
   f.close();
   std::error_code ec;
-  const auto sz = fs::file_size(p, ec);
-  return !ec && sz == data.size();
+  const auto sz = fs::file_size(tmp, ec);
+  if (ec || sz != data.size()) return false;
+  if (!MoveFileExW(tmp.c_str(), p.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH))
+    return false;
+  return true;
 }
 
 static bool derive_repo_key_for_bse(const fs::path& repoRoot, std::array<uint8_t, 32>& keyOut) {
   std::string passwordSource = g_repoPasswordSource;
-  g_repoPasswordSource.clear();
   RepoEncryptionParams ep{};
   if (!ReadRepoEncryptionParams(repoRoot, ep)) return false;
   std::string pw = GetPasswordFromSource(passwordSource);

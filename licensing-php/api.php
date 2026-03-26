@@ -47,31 +47,11 @@ if ($method === 'GET' && ($path === '/api/health' || $path === '/api/healthz')) 
     exit;
 }
 
-// GET /api/store/locale - detect currency from Accept-Language + IP geolocation (no auth)
-// Rates: live from Frankfurter (cached 6h) when available; else LOCALE_USD_RATES_OVERRIDE or static. Stripe has no simple display-rates API.
+// GET /api/store/locale - USD only (store display; checkout always charges USD)
 if ($method === 'GET' && $path === '/api/store/locale') {
-    require_once __DIR__ . '/includes/locale_detect.php';
-    $locale = detect_locale();
-    if (defined('LOCALE_USD_RATES_OVERRIDE')) {
-        $rates = LOCALE_USD_RATES_OVERRIDE;
-        $locale['ratesSource'] = 'override';
-    } elseif (getenv('BSAFE_DISABLE_LIVE_RATES')) {
-        $rates = LOCALE_USD_RATES;
-        $locale['ratesSource'] = 'static';
-    } else {
-        $cachePath = sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'bsafe_locale_rates.json';
-        $live = locale_get_live_usd_rates($cachePath);
-        if ($live !== null) {
-            $rates = $live;
-            $locale['ratesSource'] = 'live';
-        } else {
-            $rates = LOCALE_USD_RATES;
-            $locale['ratesSource'] = 'static';
-        }
-    }
-    $locale['rates'] = $rates;
     while (ob_get_level()) ob_end_clean();
-    echo json_encode($locale);
+    header('Content-Type: application/json; charset=utf-8');
+    echo json_encode(['currency' => 'USD', 'rates' => ['USD' => 1.0], 'ratesSource' => 'usd_only']);
     exit;
 }
 
@@ -503,17 +483,21 @@ if ($method === 'POST' && $path === '/api/auth/signup/verify-code') {
 
 // Bootstrap default admin only if missing. Do NOT grant admin to existing users (e.g. signup with admin email).
 // Admin can only be granted by an existing admin via the Admin panel.
-$defaultEmail = 'bsafesoft@gmail.com';
-$defaultPassword = 'Bsafe@data';
-if (strlen($defaultPassword) >= 8) {
-    $existing = $store->findUserByEmail($defaultEmail);
-    if ($existing === null) {
-        $uid = 'usr-' . auth_generate_license_key();
-        $hash = auth_hash_password($defaultPassword);
-        $now = gmdate('Y-m-d\TH:i:s\Z');
-        $store->createUser($uid, $defaultEmail, $hash, $now, 'Admin', 'BSAFE');
-        $store->grantAdmin($uid, $now);
-    }
+// Must be a valid address for validation_email() on /api/auth/login (not a bare local part).
+$defaultEmail = 'admin@bsafesoft.com';
+$existing = $store->findUserByEmail($defaultEmail);
+if ($existing === null) {
+    $generatedPassword = bin2hex(random_bytes(16));
+    $uid = 'usr-' . auth_generate_license_key();
+    $hash = auth_hash_password($generatedPassword);
+    $now = gmdate('Y-m-d\TH:i:s\Z');
+    $store->createUser($uid, $defaultEmail, $hash, $now, 'Admin', 'BSAFE');
+    $store->grantAdmin($uid, $now);
+    $store->setUserMustChangePassword($uid, true, $now);
+    $credFile = ($dataDir ?: (__DIR__ . '/lic-data')) . '/initial_admin_credentials.txt';
+    @file_put_contents($credFile, "BSAFE initial admin credentials (delete this file after first login)\n\nLogin email: {$defaultEmail}\nPassword:    {$generatedPassword}\nCreated:     {$now}\n");
+    @chmod($credFile, 0600);
+    error_log("BSAFE: Admin account bootstrapped. Credentials written to {$credFile}");
 }
 
 if (!defined('LICENSE_KEY_RE')) define('LICENSE_KEY_RE', '/^BSAFE-[A-Fa-f0-9]{8}-[A-Fa-f0-9]{8}-[A-Fa-f0-9]{8}-[A-Fa-f0-9]{8}$/');
@@ -584,7 +568,7 @@ $plans = [
     ['id' => 'small_business', 'name' => 'Small Business', 'description' => 'Higher seat limits for growing teams.', 'minMachines' => 11, 'maxMachines' => 100, 'maxRepoBytes' => 100 * 1024**4, 'canRemoteCommand' => true, 'canBareMetal' => true, 'canDelta' => true, 'canEncryption' => true, 'priceCents' => 699, 'priceCentsPerpetual' => 42000],
     ['id' => 'enterprise', 'name' => 'Enterprise', 'description' => 'High volume. Full features.', 'minMachines' => 101, 'maxMachines' => $UNLIMITED_MACHINES_PHP, 'maxRepoBytes' => 500 * 1024**4, 'canRemoteCommand' => true, 'canBareMetal' => true, 'canDelta' => true, 'canEncryption' => true, 'priceCents' => 599, 'priceCentsPerpetual' => 36000],
     ['id' => 'trial', 'name' => 'Trial', 'description' => '1 week full operation, one per email.', 'minMachines' => 1, 'maxMachines' => 1, 'maxRepoBytes' => 250 * 1024**3, 'canRemoteCommand' => true, 'canBareMetal' => true, 'canDelta' => true, 'canEncryption' => true, 'priceCents' => 0],
-    ['id' => 'not_for_profit', 'name' => 'Nonprofit', 'description' => '50% off for verified nonprofits.', 'minMachines' => 1, 'maxMachines' => 20, 'maxRepoBytes' => 150 * 1024**4, 'canRemoteCommand' => true, 'canBareMetal' => true, 'canDelta' => true, 'canEncryption' => true, 'priceCents' => 399, 'priceCentsPerpetual' => 24000],
+    ['id' => 'not_for_profit', 'name' => 'Nonprofit', 'description' => 'Verified nonprofits: 50% off Small Business per-seat rates. Apply on the Nonprofit signup page.', 'minMachines' => 1, 'maxMachines' => 20, 'maxRepoBytes' => 150 * 1024**4, 'canRemoteCommand' => true, 'canBareMetal' => true, 'canDelta' => true, 'canEncryption' => true, 'priceCents' => null, 'priceCentsPerpetual' => null],
     ['id' => 'reseller', 'name' => 'Reseller', 'description' => 'Volume licensing for partners. Apply for reseller pricing.', 'minMachines' => 1, 'maxMachines' => $UNLIMITED_MACHINES_PHP, 'maxRepoBytes' => 500 * 1024**4, 'canRemoteCommand' => true, 'canBareMetal' => true, 'canDelta' => true, 'canEncryption' => true, 'priceCents' => null, 'priceCentsPerpetual' => null],
 ];
 
@@ -612,16 +596,23 @@ if ($method === 'GET' && $path === '/api/plans') {
     if ($userId) {
         $userType = $store->getUserType($userId);
         if ($userType === 'nonprofit') {
-            $plansToReturn = array_map(function ($p) {
-                $out = $p;
-                if (isset($p['priceCents']) && $p['priceCents'] !== null && $p['priceCents'] > 0) {
-                    $out['priceCents'] = (int) round($p['priceCents'] * 0.5);
-                }
-                if (isset($p['priceCentsPerpetual']) && $p['priceCentsPerpetual'] !== null && $p['priceCentsPerpetual'] > 0) {
-                    $out['priceCentsPerpetual'] = (int) round($p['priceCentsPerpetual'] * 0.5);
-                }
-                return $out;
-            }, $plansToReturn);
+            $npUnit = nonprofit_unit_prices_from_small_business($plansToReturn);
+            if ($npUnit !== null) {
+                $plansToReturn = array_map(function ($p) use ($npUnit) {
+                    $out = $p;
+                    $id = $p['id'] ?? '';
+                    if ($id === 'trial' || $id === 'reseller') {
+                        return $out;
+                    }
+                    if ($npUnit['priceCents'] !== null) {
+                        $out['priceCents'] = $npUnit['priceCents'];
+                    }
+                    if ($npUnit['priceCentsPerpetual'] !== null) {
+                        $out['priceCentsPerpetual'] = $npUnit['priceCentsPerpetual'];
+                    }
+                    return $out;
+                }, $plansToReturn);
+            }
         } elseif ($userType === 'reseller') {
             require_once __DIR__ . '/includes/reseller.php';
             $overview = $store->getAccountOverview($userId);
@@ -671,6 +662,42 @@ function findPlan(array $plans, string $id): ?array {
         if ($p['id'] === $id) return $p;
     }
     return null;
+}
+
+/** Verified nonprofits pay half of Small Business list prices per seat, for any paid tier (seat/repo limits still follow the chosen plan). */
+function nonprofit_unit_prices_from_small_business(array $plans): ?array {
+    $sb = findPlan($plans, 'small_business');
+    if (!$sb) {
+        return null;
+    }
+    $sub = isset($sb['priceCents']) ? (int) $sb['priceCents'] : 0;
+    $perm = isset($sb['priceCentsPerpetual']) ? (int) $sb['priceCentsPerpetual'] : 0;
+    if ($sub <= 0 && $perm <= 0) {
+        return null;
+    }
+    return [
+        'priceCents' => $sub > 0 ? (int) round($sub * 0.5) : null,
+        'priceCentsPerpetual' => $perm > 0 ? (int) round($perm * 0.5) : null,
+    ];
+}
+
+function apply_nonprofit_pricing_from_small_business(?int &$priceCents, ?int &$priceCentsPerpetual, string $planId, array $plans, string $userType): void {
+    if ($userType !== 'nonprofit') {
+        return;
+    }
+    if ($planId === 'trial' || $planId === 'reseller') {
+        return;
+    }
+    $np = nonprofit_unit_prices_from_small_business($plans);
+    if ($np === null) {
+        return;
+    }
+    if ($np['priceCents'] !== null) {
+        $priceCents = $np['priceCents'];
+    }
+    if ($np['priceCentsPerpetual'] !== null) {
+        $priceCentsPerpetual = $np['priceCentsPerpetual'];
+    }
 }
 
 function isLicenseExpired(array $lic): bool {
@@ -1339,11 +1366,17 @@ if ($method === 'POST' && $path === '/api/account/password') {
         exit;
     }
     $body = json_decode(file_get_contents('php://input') ?: '{}', true) ?? [];
+    $currentPassword = (string) ($body['currentPassword'] ?? '');
     $newPassword = (string) ($body['newPassword'] ?? '');
     $user = $store->findUserById($userId);
     if (!$user) {
         http_response_code(404);
         echo json_encode(['error' => 'User not found.']);
+        exit;
+    }
+    if ($currentPassword === '' || !auth_verify_password($currentPassword, $user['password_hash'] ?? $user['passwordHash'] ?? '')) {
+        http_response_code(403);
+        echo json_encode(['error' => 'Current password is incorrect.']);
         exit;
     }
     require_once __DIR__ . '/includes/validation.php';
@@ -1978,15 +2011,15 @@ if ($method === 'POST' && $path === '/api/store/create-upgrade-checkout') {
         exit;
     }
     $seats = max(1, min(5000, (int) ($body['seats'] ?? ($lic['seatLimit'] ?? 1))));
-    $priceCents = isset($plan['priceCents']) ? (int) $plan['priceCents'] : null;
-    $priceCentsPerpetual = isset($plan['priceCentsPerpetual']) ? (int) $plan['priceCentsPerpetual'] : null;
+    $priceCents = isset($plan['priceCents']) && $plan['priceCents'] !== null ? (int) $plan['priceCents'] : null;
+    $priceCentsPerpetual = isset($plan['priceCentsPerpetual']) && $plan['priceCentsPerpetual'] !== null ? (int) $plan['priceCentsPerpetual'] : null;
     $userType = $store->getUserType($userId);
-    if ($userType === 'nonprofit' && $priceCents !== null && $priceCents > 0) {
-        $priceCents = (int) round($priceCents * 0.5);
+    if ($newPlanId === 'not_for_profit' && $userType !== 'nonprofit') {
+        http_response_code(403);
+        echo json_encode(['error' => 'Apply for nonprofit status first, then purchase this plan.']);
+        exit;
     }
-    if ($userType === 'nonprofit' && $priceCentsPerpetual !== null && $priceCentsPerpetual > 0) {
-        $priceCentsPerpetual = (int) round($priceCentsPerpetual * 0.5);
-    }
+    apply_nonprofit_pricing_from_small_business($priceCents, $priceCentsPerpetual, $newPlanId, $plans, $userType);
     if ($userType === 'reseller') {
         require_once __DIR__ . '/includes/reseller.php';
         $overview = $store->getAccountOverview($userId);
@@ -1997,8 +2030,8 @@ if ($method === 'POST' && $path === '/api/store/create-upgrade-checkout') {
             $priceCentsPerpetual = reseller_get_price_for_plan($resellerAccount, $newPlanId, $priceCentsPerpetual) ?? $priceCentsPerpetual;
         }
     }
-    $effectivePriceCents = ($newType === 'perpetual' && $priceCentsPerpetual > 0) ? $priceCentsPerpetual : $priceCents;
-    if ($effectivePriceCents <= 0) {
+    $effectivePriceCents = ($newType === 'perpetual' && $priceCentsPerpetual !== null && $priceCentsPerpetual > 0) ? $priceCentsPerpetual : $priceCents;
+    if ($effectivePriceCents === null || $effectivePriceCents <= 0) {
         http_response_code(400);
         echo json_encode(['error' => 'This plan has no upgrade price. Contact support.']);
         exit;
@@ -2010,7 +2043,6 @@ if ($method === 'POST' && $path === '/api/store/create-upgrade-checkout') {
         exit;
     }
     require_once __DIR__ . '/includes/billing.php';
-    require_once __DIR__ . '/includes/locale_detect.php';
     $billingCfg = get_billing_cfg($store, $cfg);
     $scriptDir = dirname($_SERVER['SCRIPT_NAME'] ?? '');
     $basePath = ($scriptDir !== '/' && $scriptDir !== '\\' && $scriptDir !== '.') ? rtrim($scriptDir, '/\\') : '';
@@ -2032,26 +2064,9 @@ if ($method === 'POST' && $path === '/api/store/create-upgrade-checkout') {
     $overview = $store->getAccountOverview($userId);
     $customerEmail = trim(strtolower((string) ($overview['profile']['email'] ?? '')));
     $extraMetadata = ['licenseId' => $licenseId, 'upgradeType' => 'upgrade'];
-    $requestedCurrency = strtoupper(trim((string) ($body['currency'] ?? '')));
-    $stripeCurrency = null;
-    $stripeAmountSmallest = null;
-    $paypalCurrency = null;
-    $paypalValue = null;
-    if ($requestedCurrency !== '' && $requestedCurrency !== 'USD') {
-        $cachePath = sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'bsafe_locale_rates.json';
-        $rates = get_store_rates($cachePath);
-        $rate = $rates[$requestedCurrency] ?? null;
-        if ($rate !== null && $rate > 0) {
-            $totalUsdCents = $effectivePriceCents * $seats;
-            $stripeCurrency = $requestedCurrency;
-            $stripeAmountSmallest = locale_usd_cents_to_smallest_unit($totalUsdCents, $requestedCurrency, $rate);
-            $paypalCurrency = $requestedCurrency;
-            $paypalValue = locale_usd_cents_to_paypal_value($totalUsdCents, $requestedCurrency, $rate);
-        }
-    }
     if ($paymentMethod === 'card' && !empty($billingCfg['stripe_secret_key'])) {
         try {
-            $checkoutUrl = stripe_create_checkout_session($billingCfg, $userId, $newPlanId, $planName . ' - ' . $upgradeLabel, $seats, $effectivePriceCents, $successUrl, $cancelUrl, $customerEmail, $newType, $extraMetadata, $stripeCurrency, $stripeAmountSmallest);
+            $checkoutUrl = stripe_create_checkout_session($billingCfg, $userId, $newPlanId, $planName . ' - ' . $upgradeLabel, $seats, $effectivePriceCents, $successUrl, $cancelUrl, $customerEmail, $newType, $extraMetadata, null, null);
             echo json_encode(['checkoutUrl' => $checkoutUrl]);
         } catch (Throwable $e) {
             error_log('[BSAFE upgrade-checkout Stripe] ' . $e->getMessage());
@@ -2062,7 +2077,7 @@ if ($method === 'POST' && $path === '/api/store/create-upgrade-checkout') {
     }
     if ($paymentMethod === 'paypal' && !empty($billingCfg['paypal_client_id']) && !empty($billingCfg['paypal_client_secret'])) {
         try {
-            $out = paypal_create_order($billingCfg, $userId, $newPlanId, $planName . ' - ' . $upgradeLabel, $seats, $effectivePriceCents, $paypalReturnUrl, $cancelUrl, $newType, [$licenseId, 'upgrade'], $paypalCurrency, $paypalValue);
+            $out = paypal_create_order($billingCfg, $userId, $newPlanId, $planName . ' - ' . $upgradeLabel, $seats, $effectivePriceCents, $paypalReturnUrl, $cancelUrl, $newType, [$licenseId, 'upgrade'], null, null);
             echo json_encode(['checkoutUrl' => $out['checkoutUrl']]);
         } catch (Throwable $e) {
             error_log('[BSAFE upgrade-checkout PayPal] ' . $e->getMessage());
@@ -2102,15 +2117,15 @@ if ($method === 'POST' && $path === '/api/store/create-checkout') {
         echo json_encode(['error' => 'Sign in to purchase.']);
         exit;
     }
-    $priceCents = isset($plan['priceCents']) ? (int) $plan['priceCents'] : null;
-    $priceCentsPerpetual = isset($plan['priceCentsPerpetual']) ? (int) $plan['priceCentsPerpetual'] : null;
+    $priceCents = isset($plan['priceCents']) && $plan['priceCents'] !== null ? (int) $plan['priceCents'] : null;
+    $priceCentsPerpetual = isset($plan['priceCentsPerpetual']) && $plan['priceCentsPerpetual'] !== null ? (int) $plan['priceCentsPerpetual'] : null;
     $userType = $store->getUserType($userId);
-    if ($userType === 'nonprofit' && $priceCents !== null && $priceCents > 0) {
-        $priceCents = (int) round($priceCents * 0.5);
+    if ($planId === 'not_for_profit' && $userType !== 'nonprofit') {
+        http_response_code(403);
+        echo json_encode(['error' => 'Apply for nonprofit status first, then purchase this plan.']);
+        exit;
     }
-    if ($userType === 'nonprofit' && $priceCentsPerpetual !== null && $priceCentsPerpetual > 0) {
-        $priceCentsPerpetual = (int) round($priceCentsPerpetual * 0.5);
-    }
+    apply_nonprofit_pricing_from_small_business($priceCents, $priceCentsPerpetual, $planId, $plans, $userType);
     if ($userType === 'reseller') {
         require_once __DIR__ . '/includes/reseller.php';
         $overview = $store->getAccountOverview($userId);
@@ -2121,12 +2136,11 @@ if ($method === 'POST' && $path === '/api/store/create-checkout') {
             $priceCentsPerpetual = reseller_get_price_for_plan($resellerAccount, $planId, $priceCentsPerpetual) ?? $priceCentsPerpetual;
         }
     }
-    $effectivePriceCents = ($purchaseType === 'perpetual' && $priceCentsPerpetual > 0) ? $priceCentsPerpetual : $priceCents;
+    $effectivePriceCents = ($purchaseType === 'perpetual' && $priceCentsPerpetual !== null && $priceCentsPerpetual > 0) ? $priceCentsPerpetual : $priceCents;
 
-    // Paid plan: Stripe or PayPal checkout (optionally in customer currency so invoice matches store)
-    if ($effectivePriceCents > 0) {
+    // Paid plan: Stripe or PayPal checkout (USD only)
+    if ($effectivePriceCents !== null && $effectivePriceCents > 0) {
         require_once __DIR__ . '/includes/billing.php';
-        require_once __DIR__ . '/includes/locale_detect.php';
         $billingCfg = get_billing_cfg($store, $cfg);
         $scriptDir = dirname($_SERVER['SCRIPT_NAME'] ?? '');
         $basePath = ($scriptDir !== '/' && $scriptDir !== '\\' && $scriptDir !== '.') ? rtrim($scriptDir, '/\\') : '';
@@ -2145,28 +2159,11 @@ if ($method === 'POST' && $path === '/api/store/create-checkout') {
         $successUrl = $baseUrl . '/' . $pathPrefix . 'store/success';
         $cancelUrl = $baseUrl . '/' . $pathPrefix . 'store';
         $paypalReturnUrl = $baseUrl . '/' . $pathPrefix . 'api/store/paypal/return';
-        $requestedCurrency = strtoupper(trim((string) ($body['currency'] ?? '')));
-        $stripeCurrency = null;
-        $stripeAmountSmallest = null;
-        $paypalCurrency = null;
-        $paypalValue = null;
-        if ($requestedCurrency !== '' && $requestedCurrency !== 'USD') {
-            $cachePath = sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'bsafe_locale_rates.json';
-            $rates = get_store_rates($cachePath);
-            $rate = $rates[$requestedCurrency] ?? null;
-            if ($rate !== null && $rate > 0) {
-                $totalUsdCents = $effectivePriceCents * $seats;
-                $stripeCurrency = $requestedCurrency;
-                $stripeAmountSmallest = locale_usd_cents_to_smallest_unit($totalUsdCents, $requestedCurrency, $rate);
-                $paypalCurrency = $requestedCurrency;
-                $paypalValue = locale_usd_cents_to_paypal_value($totalUsdCents, $requestedCurrency, $rate);
-            }
-        }
         if ($paymentMethod === 'card' && !empty($billingCfg['stripe_secret_key'])) {
             try {
                 $overview = $store->getAccountOverview($userId);
                 $customerEmail = trim(strtolower((string) ($overview['profile']['email'] ?? '')));
-                $checkoutUrl = stripe_create_checkout_session($billingCfg, $userId, $planId, $planName, $seats, $effectivePriceCents, $successUrl, $cancelUrl, $customerEmail, $purchaseType, [], $stripeCurrency, $stripeAmountSmallest);
+                $checkoutUrl = stripe_create_checkout_session($billingCfg, $userId, $planId, $planName, $seats, $effectivePriceCents, $successUrl, $cancelUrl, $customerEmail, $purchaseType, [], null, null);
                 echo json_encode(['checkoutUrl' => $checkoutUrl]);
             } catch (Throwable $e) {
                 error_log('[BSAFE create-checkout Stripe] ' . $e->getMessage());
@@ -2192,7 +2189,7 @@ if ($method === 'POST' && $path === '/api/store/create-checkout') {
         }
         if ($paymentMethod === 'paypal' && !empty($billingCfg['paypal_client_id']) && !empty($billingCfg['paypal_client_secret'])) {
             try {
-                $out = paypal_create_order($billingCfg, $userId, $planId, $planName, $seats, $effectivePriceCents, $paypalReturnUrl, $cancelUrl, $purchaseType, [], $paypalCurrency, $paypalValue);
+                $out = paypal_create_order($billingCfg, $userId, $planId, $planName, $seats, $effectivePriceCents, $paypalReturnUrl, $cancelUrl, $purchaseType, [], null, null);
                 echo json_encode(['checkoutUrl' => $out['checkoutUrl']]);
             } catch (Throwable $e) {
                 error_log('[BSAFE create-checkout PayPal] ' . $e->getMessage());
@@ -2228,6 +2225,18 @@ if ($method === 'POST' && $path === '/api/store/create-checkout') {
         }
         http_response_code(400);
         echo json_encode(['error' => 'Choose card or PayPal.']);
+        exit;
+    }
+    $hasListPrice = (isset($plan['priceCents']) && $plan['priceCents'] !== null && (int) $plan['priceCents'] > 0)
+        || (isset($plan['priceCentsPerpetual']) && $plan['priceCentsPerpetual'] !== null && (int) $plan['priceCentsPerpetual'] > 0);
+    if ($hasListPrice && ($effectivePriceCents === null || $effectivePriceCents <= 0)) {
+        http_response_code(400);
+        echo json_encode(['error' => 'This plan requires payment. Try another purchase type or contact support.']);
+        exit;
+    }
+    if ($planId === 'not_for_profit' && ($effectivePriceCents === null || $effectivePriceCents <= 0)) {
+        http_response_code(400);
+        echo json_encode(['error' => 'Nonprofit pricing unavailable. Contact support.']);
         exit;
     }
     $overview = $store->getAccountOverview($userId);
@@ -2315,6 +2324,10 @@ if ($method === 'GET' && $path === '/api/store/complete-session') {
     }
     $amountCents = (int) ($session['amount_total'] ?? 0);
     $currency = strtolower($session['currency'] ?? 'usd');
+    if ($currency !== 'usd') {
+        echo json_encode(['created' => false, 'error' => 'Checkout currency must be USD.']);
+        exit;
+    }
     $addr = $session['customer_details']['address'] ?? $session['customer_details'] ?? [];
     $metadata = [];
     if (!empty($addr['country'])) $metadata['country'] = strtoupper((string) $addr['country']);
@@ -2407,54 +2420,58 @@ if ($method === 'POST' && $path === '/api/store/webhook') {
             $amountCents = (int) ($session['amount_total'] ?? 0);
             $currency = strtolower($session['currency'] ?? 'usd');
             $sessionId = $session['id'] ?? '';
-            $addr = $session['customer_details']['address'] ?? [];
-            $metadata = [];
-            if (!empty($addr['country'])) $metadata['country'] = strtoupper((string) $addr['country']);
-            if (!empty($addr['state'])) $metadata['region'] = (string) $addr['state'];
-            $createParams = [
-                'paymentProvider' => 'stripe',
-                'paymentProviderId' => $sessionId,
-                'userId' => $userId,
-                'planId' => $plan['id'],
-                'seatLimit' => $seats,
-                'amountCents' => $amountCents,
-                'currency' => $currency,
-                'now' => isoUtc(),
-                'newId' => 'lic-' . bin2hex(random_bytes(16)),
-                'newLicenseKey' => auth_generate_license_key(),
-                'newPaymentId' => 'pay-' . bin2hex(random_bytes(16)),
-                'metadata' => $metadata,
-                'purchaseType' => $purchaseType,
-            ];
-            if ($isUpgrade) {
-                $createParams['upgradeLicenseId'] = $upgradeLicId;
-                unset($createParams['newId'], $createParams['newLicenseKey']);
-            }
-            try {
-                $out = $store->createLicenseAndPaymentIfNew($createParams);
-                if ($out['created'] && $amountCents > 0 && $store->getUserType($userId) === 'reseller') {
-                    require_once __DIR__ . '/includes/reseller.php';
-                    $overview = $store->getAccountOverview($userId);
-                    $email = trim(strtolower((string) ($overview['profile']['email'] ?? '')));
-                    $resellerAccount = $email !== '' ? reseller_find_by_email($dataDir, $email) : null;
-                    if ($resellerAccount) {
-                        reseller_add_sale($dataDir, $resellerAccount['id'] ?? '', $amountCents);
-                    }
+            if ($currency !== 'usd') {
+                error_log('[BSAFE Stripe webhook] checkout.session.completed skipped: currency=' . $currency . ' session=' . substr($sessionId, 0, 24));
+            } else {
+                $addr = $session['customer_details']['address'] ?? [];
+                $metadata = [];
+                if (!empty($addr['country'])) $metadata['country'] = strtoupper((string) $addr['country']);
+                if (!empty($addr['state'])) $metadata['region'] = (string) $addr['state'];
+                $createParams = [
+                    'paymentProvider' => 'stripe',
+                    'paymentProviderId' => $sessionId,
+                    'userId' => $userId,
+                    'planId' => $plan['id'],
+                    'seatLimit' => $seats,
+                    'amountCents' => $amountCents,
+                    'currency' => $currency,
+                    'now' => isoUtc(),
+                    'newId' => 'lic-' . bin2hex(random_bytes(16)),
+                    'newLicenseKey' => auth_generate_license_key(),
+                    'newPaymentId' => 'pay-' . bin2hex(random_bytes(16)),
+                    'metadata' => $metadata,
+                    'purchaseType' => $purchaseType,
+                ];
+                if ($isUpgrade) {
+                    $createParams['upgradeLicenseId'] = $upgradeLicId;
+                    unset($createParams['newId'], $createParams['newLicenseKey']);
                 }
-            } catch (Throwable $e) {
-                $errMsg = substr(preg_replace('/\s+/', ' ', $e->getMessage()), 0, 200);
-                activity_record($store, 'error', $webhookIp, $path, ['reason' => 'stripe_webhook_license_failed', 'userId' => substr($userId, 0, 12) . '...', 'sessionId' => substr($sessionId, 0, 20) . '...', 'message' => $errMsg]);
                 try {
-                    $store->createAlert('alt-' . bin2hex(random_bytes(16)), $userId, 'site', 'stripe_webhook_failed', 'error',
-                        'Stripe webhook failed', 'License creation failed for checkout. Check logs and fix the issue. Stripe will retry.',
-                        json_encode(['reason' => 'license_creation_failed', 'userId' => $userId, 'sessionId' => $sessionId, 'message' => $errMsg]), isoUtc(), null);
-                } catch (Throwable $a) {
-                    error_log('BSAFE webhook alert: ' . $a->getMessage());
+                    $out = $store->createLicenseAndPaymentIfNew($createParams);
+                    if ($out['created'] && $amountCents > 0 && $store->getUserType($userId) === 'reseller') {
+                        require_once __DIR__ . '/includes/reseller.php';
+                        $overview = $store->getAccountOverview($userId);
+                        $email = trim(strtolower((string) ($overview['profile']['email'] ?? '')));
+                        $resellerAccount = $email !== '' ? reseller_find_by_email($dataDir, $email) : null;
+                        if ($resellerAccount) {
+                            reseller_add_sale($dataDir, $resellerAccount['id'] ?? '', $amountCents);
+                        }
+                    }
+                } catch (Throwable $e) {
+                    $errMsg = substr(preg_replace('/\s+/', ' ', $e->getMessage()), 0, 200);
+                    activity_record($store, 'error', $webhookIp, $path, ['reason' => 'stripe_webhook_license_failed', 'userId' => substr($userId, 0, 12) . '...', 'sessionId' => substr($sessionId, 0, 20) . '...', 'message' => $errMsg]);
+                    try {
+                        $store->createAlert('alt-' . bin2hex(random_bytes(16)), $userId, 'site', 'stripe_webhook_failed', 'error',
+                            'Stripe webhook failed', 'License creation failed for checkout. Check logs and fix the issue. Stripe will retry.',
+                            json_encode(['reason' => 'license_creation_failed', 'userId' => $userId, 'sessionId' => $sessionId, 'message' => $errMsg]), isoUtc(), null);
+                    } catch (Throwable $a) {
+                        error_log('BSAFE webhook alert: ' . $a->getMessage());
+                    }
+                    error_log('[BSAFE Stripe webhook] License creation failed: ' . $e->getMessage());
+                    http_response_code(500);
+                    echo json_encode(['error' => 'License creation failed.']);
+                    exit;
                 }
-                error_log('[BSAFE Stripe webhook] License creation failed: ' . $e->getMessage());
-                http_response_code(500);
-                echo json_encode(['error' => 'License creation failed.']);
-                exit;
             }
         }
     }
@@ -2539,15 +2556,15 @@ if ($method === 'GET' && $path === '/api/store/paypal/return') {
     $firstCapture = $captures[0] ?? [];
     $amountCents = (int) round((float) (($firstCapture['amount']['value'] ?? $unit['amount']['value'] ?? 0)) * 100);
     $currency = strtolower($firstCapture['amount']['currency_code'] ?? $unit['amount']['currency_code'] ?? 'usd');
-    $priceCents = isset($plan['priceCents']) ? (int) $plan['priceCents'] : ($plan['id'] === 'trial' ? 0 : ($plan['id'] === 'home' ? 799 : ($plan['id'] === 'small_business' ? 699 : ($plan['id'] === 'enterprise' ? 599 : ($plan['id'] === 'not_for_profit' ? 399 : 0)))));
-    $priceCentsPerpetual = isset($plan['priceCentsPerpetual']) ? (int) $plan['priceCentsPerpetual'] : ($plan['id'] === 'home' ? 48000 : ($plan['id'] === 'small_business' ? 42000 : ($plan['id'] === 'enterprise' ? 36000 : ($plan['id'] === 'not_for_profit' ? 24000 : null))));
+    if ($currency !== 'usd') {
+        header('Content-Type: text/html; charset=utf-8');
+        echo '<!DOCTYPE html><html><head><meta charset="utf-8"><title>PayPal</title><link rel="stylesheet" href="' . htmlspecialchars($basePath) . '/public/css/style.css"></head><body><div class="wrap"><div class="card"><h3>Unsupported currency</h3><p>Checkout is USD only.</p><p><a href="' . htmlspecialchars($storeLink) . '">Return to store</a></p></div></div></body></html>';
+        exit;
+    }
+    $priceCents = isset($plan['priceCents']) && $plan['priceCents'] !== null ? (int) $plan['priceCents'] : null;
+    $priceCentsPerpetual = isset($plan['priceCentsPerpetual']) && $plan['priceCentsPerpetual'] !== null ? (int) $plan['priceCentsPerpetual'] : null;
     $userType = $store->getUserType($userId);
-    if ($userType === 'nonprofit' && $priceCents !== null && $priceCents > 0) {
-        $priceCents = (int) round($priceCents * 0.5);
-    }
-    if ($userType === 'nonprofit' && $priceCentsPerpetual !== null && $priceCentsPerpetual > 0) {
-        $priceCentsPerpetual = (int) round($priceCentsPerpetual * 0.5);
-    }
+    apply_nonprofit_pricing_from_small_business($priceCents, $priceCentsPerpetual, $planId, $plans, $userType);
     if ($userType === 'reseller') {
         require_once __DIR__ . '/includes/reseller.php';
         $overview = $store->getAccountOverview($userId);
@@ -2558,7 +2575,12 @@ if ($method === 'GET' && $path === '/api/store/paypal/return') {
             $priceCentsPerpetual = reseller_get_price_for_plan($resellerAccount, $planId, $priceCentsPerpetual) ?? $priceCentsPerpetual;
         }
     }
-    $effectivePriceCents = ($purchaseType === 'perpetual' && $priceCentsPerpetual > 0) ? $priceCentsPerpetual : $priceCents;
+    $effectivePriceCents = ($purchaseType === 'perpetual' && $priceCentsPerpetual !== null && $priceCentsPerpetual > 0) ? $priceCentsPerpetual : $priceCents;
+    if ($effectivePriceCents === null || $effectivePriceCents <= 0) {
+        header('Content-Type: text/html; charset=utf-8');
+        echo '<!DOCTYPE html><html><head><meta charset="utf-8"><title>PayPal</title><link rel="stylesheet" href="' . htmlspecialchars($basePath) . '/public/css/style.css"></head><body><div class="wrap"><div class="card"><h3>Invalid order</h3><p>Could not verify pricing for this order.</p><p><a href="' . htmlspecialchars($storeLink) . '">Return to store</a></p></div></div></body></html>';
+        exit;
+    }
     $expectedCents = $effectivePriceCents * $seats;
     if ($amountCents !== $expectedCents) {
         header('Content-Type: text/html; charset=utf-8');

@@ -99,8 +99,6 @@ static constexpr const char* kManifestModeNtfsUsedBlocks = "ntfs_used_blocks";
 static constexpr const char* kManifestModeNtfsUsedBlocksDelta = "ntfs_used_blocks_delta";
 static constexpr const char* kManifestModeNtfsUsedBlocksSynth = "ntfs_used_blocks_synth";
 
-#include <array>
-
 struct ManifestSeal {
   bool present = false;
   std::array<uint8_t,32> streamSha{};

@@ -472,9 +472,15 @@ private:
     }
     LARGE_INTEGER li{};
     li.QuadPart = (LONGLONG)kVhdDynBatOff;
-    SetFilePointerEx(h_.get(), li, nullptr, FILE_BEGIN);
+    if (!SetFilePointerEx(h_.get(), li, nullptr, FILE_BEGIN)) {
+      DWORD e = GetLastError();
+      throw std::runtime_error("SetFilePointerEx(VHD BAT) failed: " + narrow(winerr(e)));
+    }
     DWORD bw = 0;
-    WriteFile(h_.get(), batBuf.data(), (DWORD)batBuf.size(), &bw, nullptr);
+    if (!WriteFile(h_.get(), batBuf.data(), (DWORD)batBuf.size(), &bw, nullptr) || bw != batBuf.size()) {
+      DWORD e = GetLastError();
+      throw std::runtime_error("WriteFile(VHD BAT) failed: " + narrow(winerr(e)));
+    }
     batDirty_ = false;
   }
 

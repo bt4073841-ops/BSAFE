@@ -151,7 +151,7 @@ public partial class MainWindow : Window
             _ipcNotifyCts?.Cancel();
             _ipcNotifyCts?.Dispose();
             _ipcNotifyCts = null;
-            Environment.Exit(0);
+            System.Windows.Application.Current.Shutdown();
         };
     }
 

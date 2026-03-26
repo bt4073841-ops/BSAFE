@@ -563,7 +563,6 @@ class JsonStore implements LicensingStorageInterface {
             'version' => $row['version'] ?? '',
             'channel' => $row['channel'] ?? '',
             'productType' => $row['product_type'] ?? 'agent',
-            'productType' => $row['product_type'] ?? 'agent',
             'downloadUrl' => $row['download_url'] ?? '',
             'sha256' => $row['sha256'] ?? '',
             'notes' => $row['notes'] ?? '',
@@ -617,8 +616,10 @@ class JsonStore implements LicensingStorageInterface {
 
     public function getEmailChallenge(string $ticket, string $purpose): ?array {
         $data = $this->load();
+        $now = time();
         foreach ($data['email_challenges'] as $c) {
             if (($c['ticket'] ?? '') === $ticket && ($c['purpose'] ?? '') === $purpose && empty($c['consumed'])) {
+                if (isset($c['expires_epoch']) && (int)$c['expires_epoch'] < $now) continue;
                 return $c;
             }
         }
@@ -911,18 +912,6 @@ class JsonStore implements LicensingStorageInterface {
         if ($provider === '' || $providerId === '') {
             return ['created' => false, 'licenseKey' => null];
         }
-        $data = $this->load();
-        foreach ($data['payments'] ?? [] as $p) {
-            if (($p['provider'] ?? '') === $provider && ($p['provider_payment_id'] ?? '') === $providerId) {
-                $licenseId = $p['license_id'] ?? '';
-                foreach ($data['licenses'] ?? [] as $l) {
-                    if (($l['id'] ?? '') === $licenseId) {
-                        return ['created' => false, 'licenseKey' => $l['license_key'] ?? null];
-                    }
-                }
-                return ['created' => false, 'licenseKey' => null];
-            }
-        }
         $userId = $params['userId'] ?? '';
         $planId = $params['planId'] ?? '';
         $seatLimit = (int) ($params['seatLimit'] ?? 1);
@@ -934,32 +923,47 @@ class JsonStore implements LicensingStorageInterface {
         $metadataJson = is_array($metadata) ? json_encode($metadata) : '{}';
         $purchaseType = ($params['purchaseType'] ?? '') === 'perpetual' ? 'perpetual' : 'subscription';
         $expiresAt = $purchaseType === 'perpetual' ? '' : gmdate('Y-m-d\TH:i:s\Z', strtotime($now) + 30 * 24 * 60 * 60);
-        if ($upgradeLicId !== '') {
-            $lic = $this->getLicenseById($upgradeLicId);
-            if (!$lic) {
-                return ['created' => false, 'licenseKey' => null];
+        $newId = $params['newId'] ?? 'lic-' . bin2hex(random_bytes(16));
+        $newLicenseKey = $params['newLicenseKey'] ?? bin2hex(random_bytes(16));
+        $newPaymentId = $params['newPaymentId'] ?? 'pay-' . bin2hex(random_bytes(16));
+
+        $result = null;
+        $this->mutate(function (array $d) use ($provider, $providerId, $userId, $planId, $seatLimit, $amountCents, $currency, $now, $upgradeLicId, $metadataJson, $expiresAt, $newId, $newLicenseKey, $newPaymentId, &$result) {
+            foreach ($d['payments'] ?? [] as $p) {
+                if (($p['provider'] ?? '') === $provider && ($p['provider_payment_id'] ?? '') === $providerId) {
+                    $licenseId = $p['license_id'] ?? '';
+                    $existingKey = null;
+                    foreach ($d['licenses'] ?? [] as $l) {
+                        if (($l['id'] ?? '') === $licenseId) { $existingKey = $l['license_key'] ?? null; break; }
+                    }
+                    $result = ['created' => false, 'licenseKey' => $existingKey];
+                    return $d;
+                }
             }
-            $this->updateLicensePlanAndExpiry($upgradeLicId, $planId, $expiresAt, $now);
-            $activationCount = $this->countActivationsForLicense($upgradeLicId);
-            if ($seatLimit >= $activationCount) {
-                $this->updateLicenseSeats($upgradeLicId, $seatLimit);
-            }
-            $licenseKey = $lic['licenseKey'] ?? $lic['license_key'] ?? '';
-            $newPaymentId = $params['newPaymentId'] ?? 'pay-' . bin2hex(random_bytes(16));
-            $this->mutate(function (array $d) use ($newPaymentId, $userId, $planId, $amountCents, $currency, $provider, $providerId, $upgradeLicId, $metadataJson, $now) {
+            if ($upgradeLicId !== '') {
+                $lic = null;
+                foreach ($d['licenses'] ?? [] as &$l) {
+                    if (($l['id'] ?? '') === $upgradeLicId) { $lic = &$l; break; }
+                }
+                unset($l);
+                if (!$lic) { $result = ['created' => false, 'licenseKey' => null]; return $d; }
+                $lic['plan_id'] = $planId;
+                $lic['expires_at'] = $expiresAt;
+                $lic['updated_at'] = $now;
+                $activationCount = 0;
+                foreach ($d['activations'] ?? [] as $a) {
+                    if (($a['license_id'] ?? '') === $upgradeLicId && ($a['status'] ?? '') === 'active') ++$activationCount;
+                }
+                if ($seatLimit >= $activationCount) $lic['seat_limit'] = $seatLimit;
+                $licenseKey = $lic['license_key'] ?? '';
                 $d['payments'][] = [
                     'id' => $newPaymentId, 'user_id' => $userId, 'provider' => $provider, 'provider_payment_id' => $providerId,
                     'amount_cents' => $amountCents, 'currency' => $currency, 'status' => 'completed', 'plan_id' => $planId,
                     'license_id' => $upgradeLicId, 'metadata_json' => $metadataJson, 'created_at' => $now,
                 ];
+                $result = ['created' => true, 'licenseKey' => $licenseKey];
                 return $d;
-            });
-            return ['created' => true, 'licenseKey' => $licenseKey];
-        }
-        $newId = $params['newId'] ?? 'lic-' . bin2hex(random_bytes(16));
-        $newLicenseKey = $params['newLicenseKey'] ?? bin2hex(random_bytes(16));
-        $newPaymentId = $params['newPaymentId'] ?? 'pay-' . bin2hex(random_bytes(16));
-        $this->mutate(function (array $d) use ($newId, $newLicenseKey, $newPaymentId, $userId, $planId, $seatLimit, $amountCents, $currency, $provider, $providerId, $now, $metadataJson, $expiresAt) {
+            }
             $d['licenses'][] = [
                 'id' => $newId, 'license_key' => $newLicenseKey, 'user_id' => $userId, 'plan_id' => $planId,
                 'status' => 'active', 'seat_limit' => $seatLimit, 'created_at' => $now, 'expires_at' => $expiresAt,
@@ -969,9 +973,10 @@ class JsonStore implements LicensingStorageInterface {
                 'amount_cents' => $amountCents, 'currency' => $currency, 'status' => 'completed', 'plan_id' => $planId,
                 'license_id' => $newId, 'metadata_json' => $metadataJson, 'created_at' => $now,
             ];
+            $result = ['created' => true, 'licenseKey' => $newLicenseKey];
             return $d;
         });
-        return ['created' => true, 'licenseKey' => $newLicenseKey];
+        return $result ?? ['created' => false, 'licenseKey' => null];
     }
 
     /** List all licenses (for admin). */

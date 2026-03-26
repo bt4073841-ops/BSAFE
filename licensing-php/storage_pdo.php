@@ -230,8 +230,8 @@ class PdoStore implements LicensingStorageInterface {
     }
 
     public function getEmailChallenge(string $ticket, string $purpose): ?array {
-        $st = $this->pdo->prepare('SELECT id, ticket, email, code_hash FROM email_challenges WHERE ticket = ? AND purpose = ? AND consumed = 0');
-        $st->execute([$ticket, $purpose]);
+        $st = $this->pdo->prepare('SELECT id, ticket, email, code_hash, expires_epoch FROM email_challenges WHERE ticket = ? AND purpose = ? AND consumed = 0 AND expires_epoch > ?');
+        $st->execute([$ticket, $purpose, time()]);
         $row = $st->fetch(PDO::FETCH_ASSOC);
         return $row ?: null;
     }

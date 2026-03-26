@@ -90,6 +90,8 @@ $base = $basePath ?? '';
     </div>
     <div class="card">
       <h3>Change password</h3>
+      <label for="currentPw">Current password</label>
+      <div class="pw-wrap"><input id="currentPw" type="password" placeholder="Enter current password" autocomplete="current-password" maxlength="256"></div>
       <label for="newPw">New password</label>
       <div class="pw-wrap"><input id="newPw" type="password" placeholder="Min 8 chars, upper, lower, digit" autocomplete="new-password" maxlength="256"></div>
       <label for="newPw2">Confirm new password</label>
@@ -302,18 +304,21 @@ $GLOBALS['account_script'] = <<<SCRIPT
     }
   }
   async function changePassword(){
+    var curPw = document.getElementById('currentPw');
     var newPw = document.getElementById('newPw');
     var newPw2 = document.getElementById('newPw2');
-    if (!newPw || !newPw2) return;
+    if (!curPw || !newPw || !newPw2) return;
+    var cp = String(curPw.value || '');
     var np = String(newPw.value || '').trim();
     var np2 = String(newPw2.value || '').trim();
+    if (!cp) { window.setMsg('Please enter your current password.', 'error'); return; }
     var pwCheck = await window.bsafeValidatePassword(np);
     if (!pwCheck.ok) { window.setMsg(pwCheck.error, 'error'); return; }
     if (np !== np2) { window.setMsg('New passwords do not match.', 'error'); return; }
-    var r = await window.api('/api/account/password', 'POST', { newPassword: np });
+    var r = await window.api('/api/account/password', 'POST', { currentPassword: cp, newPassword: np });
     if (r.status === 'ok') {
       window.setMsg('Password updated.', 'success');
-      newPw.value = ''; newPw2.value = '';
+      curPw.value = ''; newPw.value = ''; newPw2.value = '';
     } else {
       window.setMsg(r.error || 'Failed.', 'error');
     }
@@ -440,9 +445,7 @@ $GLOBALS['account_script'] = <<<SCRIPT
     btn.disabled = true;
     btn.textContent = 'Redirecting...';
     try {
-      var localeRes = await window.api('/api/store/locale');
-      var currency = (localeRes && localeRes.currency) ? localeRes.currency : 'USD';
-      var r = await window.api('/api/store/create-upgrade-checkout', 'POST', { licenseId: upgradeLicenseId, newPlanId: planId, newType: newType, seats: seats, paymentMethod: paymentMethod, currency: currency });
+      var r = await window.api('/api/store/create-upgrade-checkout', 'POST', { licenseId: upgradeLicenseId, newPlanId: planId, newType: newType, seats: seats, paymentMethod: paymentMethod });
       if (r.checkoutUrl) { window.location.href = r.checkoutUrl; return; }
       window.setMsg(r.error || 'Failed.', 'error');
     } catch (e) { window.setMsg('Request failed.', 'error'); }

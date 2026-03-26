@@ -5,11 +5,7 @@ $base = $basePath ?? '';
 <div class="wrap-wide">
   <h1 style="text-align:center">Plans &amp; Pricing</h1>
   <p class="subtitle" style="text-align:center">Choose the plan that fits your infrastructure</p>
-  <p class="store-currency-row" style="text-align:center;margin:0.5rem 0 1rem;font-size:0.95rem">
-    <label for="storeCurrency">Prices in </label>
-    <select id="storeCurrency" aria-label="Currency"><option value="USD">USD ($)</option></select>
-    <span class="text-muted" style="margin-left:0.5rem;font-size:0.85rem" id="storeCurrencyNote">Charges use the same rate so your invoice matches.</span>
-  </p>
+  <p class="text-muted" style="text-align:center;margin:0.5rem 0 1rem;font-size:0.9rem">All prices in USD.</p>
   <div class="pricing-grid hydrate-pending" id="pricingGrid"><span class="bsafe-spinner"></span> Loading plans...</div>
   <div class="card mt-3" id="checkout-card" style="display:none">
     <h3>Checkout</h3>
@@ -75,57 +71,50 @@ $GLOBALS['store_script'] = <<<SCRIPT
 (function(){
   var base = window.BSAFE_BASE_PATH || '';
   var plans = [];
-  var locale = { currency: 'USD', rates: { USD: 1 } };
   var setMsg = window.setMsg || window.bsafeToast || function(t) { if (typeof alert !== 'undefined') alert(t); };
-  var CURRENCY_SYMBOLS = { USD: '$', GBP: '£', EUR: '€', AUD: 'A$', CAD: 'C$', CHF: 'CHF ', JPY: '¥', PLN: 'zł', SEK: 'kr', DKK: 'kr', NOK: 'kr', CZK: 'Kč', INR: '₹', BRL: 'R$', MXN: 'MX$', NZD: 'NZ$', PHP: '₱', CNY: '¥', HKD: 'HK$', SGD: 'S$', KRW: '₩', THB: '฿', ZAR: 'R', ILS: '₪', HUF: 'Ft', RON: 'lei', MYR: 'RM', IDR: 'Rp', TRY: '₺' };
-  function formatPrice(usdCents, currency, rates) {
-    var rate = (rates && rates[currency]) || 1;
-    var amount = (usdCents / 100) * rate;
-    var sym = CURRENCY_SYMBOLS[currency] || (currency + ' ');
-    if (currency === 'JPY') return sym + Math.round(amount);
-    return sym + amount.toFixed(2).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+  function formatPrice(usdCents) {
+    var amount = (Number(usdCents) / 100).toFixed(2);
+    var parts = amount.split('.');
+    parts[0] = parts[0].replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+    return '$' + parts.join('.');
   }
   function esc(s){
     var d = document.createElement('div');
     d.textContent = s;
     return d.innerHTML;
   }
-  function getPriceHtml(p, cur) {
+  function getPriceHtml(p) {
     var sub = p.priceCents != null ? Number(p.priceCents) : null;
     var perm = p.priceCentsPerpetual != null ? Number(p.priceCentsPerpetual) : null;
-    var rates = locale.rates || { USD: 1 };
-    if (p.id === 'trial') return '<div class="price">' + formatPrice(0, cur, rates) + ' <span>per machine / month</span></div>';
+    if (p.id === 'trial') return '<div class="price">' + formatPrice(0) + ' <span>per machine / month</span></div>';
     if (p.id === 'reseller') return '<div class="price">Contact for pricing</div>';
-    if (p.id === 'not_for_profit') return '<div class="price">50% off for verified nonprofits</div>';
-    if (sub != null && sub > 0 && perm != null && perm > 0) {
-      return '<div class="price price-dual"><span class="price-option"><span class="price-amount">' + formatPrice(sub, cur, rates) + '</span> <span class="price-desc">per seat / month</span></span> <span class="price-or">or</span> <span class="price-option"><span class="price-amount">' + formatPrice(perm, cur, rates) + '</span> <span class="price-desc">per seat one-time</span></span></div>';
+    if (p.id === 'not_for_profit') {
+      if (sub != null && sub > 0 && perm != null && perm > 0) {
+        return '<div class="price price-dual"><span class="price-option"><span class="price-amount">' + formatPrice(sub) + '</span> <span class="price-desc">per seat / month</span></span> <span class="price-or">or</span> <span class="price-option"><span class="price-amount">' + formatPrice(perm) + '</span> <span class="price-desc">per seat one-time</span></span></div>';
+      }
+      if (sub != null && sub > 0) return '<div class="price">' + formatPrice(sub) + ' <span>per machine / month</span></div>';
+      return '<div class="price">50% off Small Business rates (apply to verify)</div>';
     }
-    if (sub != null && sub > 0) return '<div class="price">' + formatPrice(sub, cur, rates) + ' <span>per machine / month</span></div>';
+    if (sub != null && sub > 0 && perm != null && perm > 0) {
+      return '<div class="price price-dual"><span class="price-option"><span class="price-amount">' + formatPrice(sub) + '</span> <span class="price-desc">per seat / month</span></span> <span class="price-or">or</span> <span class="price-option"><span class="price-amount">' + formatPrice(perm) + '</span> <span class="price-desc">per seat one-time</span></span></div>';
+    }
+    if (sub != null && sub > 0) return '<div class="price">' + formatPrice(sub) + ' <span>per machine / month</span></div>';
     return '<div class="price">Contact for pricing</div>';
-  }
-  function updateCardPrices() {
-    var cur = locale.currency || 'USD';
-    var grid = document.getElementById('pricingGrid');
-    if (!grid) return;
-    var cards = grid.querySelectorAll('.pricing-card');
-    cards.forEach(function(card) {
-      var planId = card.getAttribute('data-plan');
-      var plan = plans.find(function(p) { return p.id === planId; });
-      var priceEl = card.querySelector('.price');
-      if (plan && priceEl) priceEl.outerHTML = getPriceHtml(plan, cur);
-    });
   }
   function renderPlans(){
     var grid = document.getElementById('pricingGrid');
     if (!grid) return;
     var html = '';
     function priceHtml(p) {
-      return getPriceHtml(p, locale.currency || 'USD');
+      return getPriceHtml(p);
     }
     function buttonLabel(p) {
       if (p.id === 'trial') return 'Start trial';
       if (p.id === 'reseller') return 'Apply for reseller';
-      if (p.id === 'not_for_profit') return 'Apply for non-profit';
+      if (p.id === 'not_for_profit') {
+        var nc = p.priceCents != null ? Number(p.priceCents) : null;
+        return (nc != null && nc > 0) ? 'Buy now' : 'Apply for non-profit';
+      }
       var cents = p.priceCents != null ? Number(p.priceCents) : null;
       if (cents != null && cents > 0) return 'Buy now';
       return 'Get started';
@@ -160,7 +149,8 @@ $GLOBALS['store_script'] = <<<SCRIPT
         : p.id === 'not_for_profit'
         ? '<a href="' + base + '/nonprofit-signup" class="pricing-card-faq-link" onclick="event.stopPropagation()">Apply for non-profit</a>'
         : '<p class="desc">' + esc(p.description || '') + '</p>';
-      var btn = (p.id === 'reseller' || p.id === 'not_for_profit')
+      var npNoPrice = p.id === 'not_for_profit' && (p.priceCents == null || Number(p.priceCents) <= 0);
+      var btn = (p.id === 'reseller' || npNoPrice)
         ? '<button type="button" class="btn">' + esc(buttonLabel(p)) + '</button>'
         : '<button class="btn js-select-plan" data-plan-id="' + esc(p.id) + '">' + esc(buttonLabel(p)) + '</button>';
       html += '<div class="pricing-card" data-plan="' + esc(p.id) + '"><h3>' + esc(p.name) + '</h3><p class="pricing-card-seats">' + esc(seatsText) + '</p>' + price + descOrFaq + '<ul>' + fl + '</ul>' + btn + '</div>';
@@ -182,7 +172,11 @@ $GLOBALS['store_script'] = <<<SCRIPT
       if (!card) return;
       var planId = card.getAttribute('data-plan') || '';
       if (planId === 'reseller') { window.location.href = base + '/reseller-signup'; return; }
-      if (planId === 'not_for_profit') { window.location.href = base + '/nonprofit-signup'; return; }
+      if (planId === 'not_for_profit') {
+        var npPlan = plans.find(function(x) { return x.id === 'not_for_profit'; });
+        var npc = npPlan && npPlan.priceCents != null ? Number(npPlan.priceCents) : null;
+        if (npc == null || npc <= 0) { window.location.href = base + '/nonprofit-signup'; return; }
+      }
       selectPlan(planId);
     });
   }
@@ -199,7 +193,7 @@ $GLOBALS['store_script'] = <<<SCRIPT
       ? Number(selectedPlan.priceCentsPerpetual) * s
       : (selectedPlan.priceCents != null ? Number(selectedPlan.priceCents) : 0) * s;
     var totalEl = document.getElementById('checkout-paid-total');
-    if (totalEl) totalEl.textContent = 'Total: ' + formatPrice(cents, locale.currency || 'USD', locale.rates || { USD: 1 }) + (isPerpetual ? ' one-time' : '/month');
+    if (totalEl) totalEl.textContent = 'Total: ' + formatPrice(cents) + (isPerpetual ? ' one-time' : '/month');
   }
   function selectPlan(id){
     selectedPlan = plans.find(function(p){ return p.id === id; });
@@ -284,17 +278,6 @@ $GLOBALS['store_script'] = <<<SCRIPT
     document.getElementById('checkout-total').textContent = 'Total: ' + s + ' seat(s)';
   }
   async function loadPlans(){
-    var localeRes = await window.api('/api/store/locale');
-    if (localeRes && !localeRes.error) {
-      locale = { currency: localeRes.currency || 'USD', rates: localeRes.rates || { USD: 1 } };
-      var sel = document.getElementById('storeCurrency');
-      if (sel && locale.rates) {
-        var keys = Object.keys(locale.rates);
-        keys.sort(function(a, b) { return a === 'USD' ? -1 : (b === 'USD' ? 1 : a.localeCompare(b)); });
-        sel.innerHTML = keys.map(function(c) { return '<option value="' + esc(c) + '">' + esc(c) + ' (' + (CURRENCY_SYMBOLS[c] || c) + ')</option>'; }).join('');
-        sel.value = (locale.currency && keys.indexOf(locale.currency) >= 0) ? locale.currency : 'USD';
-      }
-    }
     var authRes = await window.api('/api/account/me');
     isAuthenticated = authRes && !authRes.error && (authRes.userId || authRes.email);
     var r = await window.api('/api/plans');
@@ -313,12 +296,6 @@ $GLOBALS['store_script'] = <<<SCRIPT
     var b = await window.api('/api/store/billing');
     if (b && !b.error) { billing = { hasCard: !!b.hasCard, hasPaypal: !!b.hasPaypal }; }
     renderPlans();
-    var storeCurrencyEl = document.getElementById('storeCurrency');
-    if (storeCurrencyEl) storeCurrencyEl.addEventListener('change', function() {
-      locale.currency = this.value;
-      updateCardPrices();
-      if (selectedPlan) updatePaidTotal();
-    });
   }
   async function purchase(){
     if (typeof window.clearMsg === 'function') window.clearMsg();
@@ -329,15 +306,17 @@ $GLOBALS['store_script'] = <<<SCRIPT
       var method = (document.getElementById('paymentMethod') && document.getElementById('paymentMethod').value) || 'card';
       var purchaseType = (document.getElementById('purchaseType') && document.getElementById('purchaseType').value) || 'subscription';
       try {
-        var cur = locale.currency || 'USD';
-        var r = await window.api('/api/store/create-checkout', 'POST', { planId: selectedPlan.id, seats: s, paymentMethod: method, purchaseType: purchaseType, currency: cur });
+        var r = await window.api('/api/store/create-checkout', 'POST', { planId: selectedPlan.id, seats: s, paymentMethod: method, purchaseType: purchaseType });
         if (r.checkoutUrl) { window.location.href = r.checkoutUrl; return; }
         setMsg(r.detail || r.error || 'Checkout failed.', 'error');
       } catch(e) { setMsg('Connection error.', 'error'); }
       return;
     }
     if (selectedPlan.id === 'enterprise' || selectedPlan.id === 'reseller') { setMsg('Contact us for pricing.', 'info'); window.location.href = base + '/support'; return; }
-    if (selectedPlan.id === 'not_for_profit') { setMsg('Apply for non-profit status to receive the discount.', 'info'); window.location.href = base + '/nonprofit-signup'; return; }
+    if (selectedPlan.id === 'not_for_profit') {
+      var npc = selectedPlan.priceCents != null ? Number(selectedPlan.priceCents) : null;
+      if (npc == null || npc <= 0) { setMsg('Apply for nonprofit verification to unlock pricing.', 'info'); window.location.href = base + '/nonprofit-signup'; return; }
+    }
     var seatsEl = document.getElementById('seats');
     var s = parseInt(seatsEl && seatsEl.value, 10) || 1;
     try {

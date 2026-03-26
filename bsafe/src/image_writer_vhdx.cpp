@@ -7,12 +7,13 @@
 #include <array>
 #include <chrono>
 #include <cstring>
+#include <mutex>
 #include <stdexcept>
 #include <vector>
 
 // CRC-32C (Castagnoli) for VHDX headers. Polynomial 0x1EDC6F41.
 static uint32_t crc32c_table[256];
-static bool crc32c_init;
+static std::once_flag crc32c_init_flag;
 
 static void crc32c_build_table() {
   const uint32_t poly = 0x82F63B78u;  // reflected
@@ -21,11 +22,10 @@ static void crc32c_build_table() {
     for (int k = 0; k < 8; ++k) c = (c >> 1) ^ (poly & ~((c & 1) - 1));
     crc32c_table[i] = c;
   }
-  crc32c_init = true;
 }
 
 static uint32_t crc32c(const uint8_t* data, size_t len) {
-  if (!crc32c_init) crc32c_build_table();
+  std::call_once(crc32c_init_flag, crc32c_build_table);
   uint32_t c = 0xFFFFFFFFu;
   for (size_t i = 0; i < len; ++i) c = (c >> 8) ^ crc32c_table[(c ^ data[i]) & 0xFF];
   // MS-VHDX and QEMU both use final XOR 0xFFFFFFFF for stored checksum

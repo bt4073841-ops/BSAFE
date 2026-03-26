@@ -513,6 +513,8 @@ void VssDeleteAllSnapshotsOnVolume(const std::wstring& volumeRoot) {
     if (prop.Obj.Snap.m_pwszSnapshotDeviceObject) CoTaskMemFree(prop.Obj.Snap.m_pwszSnapshotDeviceObject);
     if (prop.Obj.Snap.m_pwszExposedName) CoTaskMemFree(prop.Obj.Snap.m_pwszExposedName);
     if (prop.Obj.Snap.m_pwszExposedPath) CoTaskMemFree(prop.Obj.Snap.m_pwszExposedPath);
+    if (prop.Obj.Snap.m_pwszOriginatingMachine) CoTaskMemFree(prop.Obj.Snap.m_pwszOriginatingMachine);
+    if (prop.Obj.Snap.m_pwszServiceMachine) CoTaskMemFree(prop.Obj.Snap.m_pwszServiceMachine);
 
     if (!origin.empty() && origin.back() != L'\\') origin += L'\\';
     for (auto& ch : origin) ch = towupper(ch);
