@@ -2836,14 +2836,15 @@ function showMachineTab(name, btn) {
 // Remote IPC query helper (WebSocket-based with HTTP fallback)
 // ---------------------------------------------------------------------------
 async function agentIpc(verb, fields) {
+  ensureMachineContext();
   if (!selMachine) return { ok: false, error: 'No machine selected' };
 
   // Try WebSocket first
   if (dashWs && dashWsReady) {
     var reqId = mkReqId();
-    return new Promise(function (resolve) {
 )_BE3_" +
-  R"_BE4_(      var timer = setTimeout(function () {
+  R"_BE4_(    return new Promise(function (resolve) {
+      var timer = setTimeout(function () {
         delete dashWsPending[reqId];
         resolve({ ok: false, error: 'Agent did not respond in time. The service may be busy or unreachable.' });
       }, 16000);
@@ -2963,12 +2964,7 @@ async function loadRemoteDestinations() {
   el.innerHTML = '<span style="color:var(--muted)">Loading locations...</span>';
   var r = await agentIpc('list_destinations');
   if (!r.ok) { el.innerHTML = '<div class="msg-err">' + escHtml(r.error || 'Failed to load locations') + '</div>'; return; }
-  var data = r.data || '';
-  var parsed = [];
-  if (data) {
-    try { parsed = JSON.parse(typeof data === 'string' ? data : JSON.stringify(data)); } catch (_) {}
-  }
-  if (!Array.isArray(parsed)) parsed = [];
+  var parsed = ipcDataArray(r);
   cachedDestinations = parsed;
   recoverPopulateDestDropdown();
   if (!parsed.length) {
@@ -3145,10 +3141,10 @@ async function loadRemotePlans() {
       h += '<td>' + escHtml(p.keepDays || p.keep_days || '?') + ' days</td>';
       h += '<td style="font-size:.82rem">' + escHtml(p.schedule || p.scheduleTimeUtc || p.time || '-') + '</td>';
       h += '<td>';
-)_BE4_" +
-  R"_BE5_(      h += '<button class="btn btn-primary btn-sm" onclick="runPlanByName(\'' + pnSafe + '\')">Run</button> ';
+      h += '<button class="btn btn-primary btn-sm" onclick="runPlanByName(\'' + pnSafe + '\')">Run</button> ';
       h += '<button class="btn btn-ghost btn-sm" onclick="editPlanByName(\'' + pnSafe + '\')">Edit</button> ';
-      h += '<button class="btn btn-danger btn-sm" onclick="deletePlanByName(\'' + pnSafe + '\')">Delete</button>';
+)_BE4_" +
+  R"_BE5_(      h += '<button class="btn btn-danger btn-sm" onclick="deletePlanByName(\'' + pnSafe + '\')">Delete</button>';
       h += '</td></tr>';
     }
     h += '</tbody></table>';
@@ -3466,17 +3462,17 @@ function openRemoteRepoSubpathBrowser() {
       var inp = document.getElementById('repoBrowsePath');
       if (inp) inp.value = rel.replace(/\//g, '\\');
       browseRepo();
-)_BE5_" +
-  R"_BE6_(      showToast('Repository subpath updated.', 'success');
+      showToast('Repository subpath updated.', 'success');
     }
   });
 }
 
 function openRemoteFsBrowser(inputId, opts) {
   opts = opts || {};
-  if (!selMachine) { showToast('Select a machine first.', 'error'); return; }
+  if (!ensureMachineContext()) { showToast('Select a machine first.', 'error'); return; }
   remoteFsTargetInputId = inputId || '';
-  remoteFsPickMode = opts.pick || 'any';
+)_BE5_" +
+  R"_BE6_(  remoteFsPickMode = opts.pick || 'any';
   remoteFsApplyHook = typeof opts.onApply === 'function' ? opts.onApply : null;
   var inp = inputId ? document.getElementById(inputId) : null;
   var seedFromOpt = opts.seedPath != null ? String(opts.seedPath).trim() : '';
@@ -3809,15 +3805,15 @@ async function loadDiskVolumes(bdmFilename) {
     }
   }
   recoverDiskVolumes = vols;
-)_BE6_" +
-  R"_BE7_(  renderDiskVolumesPicker(vols);
+  renderDiskVolumesPicker(vols);
 }
 
 function renderDiskVolumesPicker(vols) {
   var el = document.getElementById('diskVolumesContent');
   var panel = document.getElementById('diskVolumesPanel');
   if (!el) return;
-  if (!vols || !vols.length) { el.innerHTML = ''; if (panel) panel.style.display = 'none'; return; }
+)_BE6_" +
+  R"_BE7_(  if (!vols || !vols.length) { el.innerHTML = ''; if (panel) panel.style.display = 'none'; return; }
   if (panel) panel.style.display = '';
   var h = '<table class="recover-snapshot-table"><thead><tr><th>Volume</th><th>Filesystem</th><th>Size</th><th>Manifest</th></tr></thead><tbody>';
   for (var i = 0; i < vols.length; i++) {
@@ -4107,11 +4103,11 @@ async function loadRemoteSnapshots() {
 
 async function runRemoteRestore() {
   var manifest = (document.getElementById('restoreManifest').value || '').trim();
-)_BE7_" +
-  R"_BE8_(  var to = (document.getElementById('restoreTo').value || '').trim();
+  var to = (document.getElementById('restoreTo').value || '').trim();
   var msgEl = document.getElementById('restoreMsg');
   var repo = recoverEffectiveRepo();
-  if (!manifest) { if (msgEl) msgEl.innerHTML = '<div class="msg-err">Manifest name is required (e.g. snapshot.bsm).</div>'; return; }
+)_BE7_" +
+  R"_BE8_(  if (!manifest) { if (msgEl) msgEl.innerHTML = '<div class="msg-err">Manifest name is required (e.g. snapshot.bsm).</div>'; return; }
   if (!repo) { if (msgEl) msgEl.innerHTML = '<div class="msg-err">No <strong>default backup repository</strong> for this agent. Register a backup location or wait for heartbeat.</div>'; return; }
   var args = '--repo "' + repo.replace(/"/g, '\\"') + '" --manifest "' + manifest.replace(/"/g, '\\"') + '"';
   if (to) args += ' --to "' + to.replace(/"/g, '\\"') + '"';
@@ -4326,10 +4322,10 @@ function renderMachinePanel() {
       var col = a.status === 'running' ? 'var(--green)' : a.status === 'success' ? 'var(--green)' : a.status === 'failure' ? 'var(--red)' : 'var(--muted)';
       var stats = ((a.win_bps || 0) > 0 || (a.avg_bps || 0) > 0) ? (' speed ' + fmtSize(a.win_bps || a.avg_bps) + '/s') : '';
       var eta = (a.eta_sec || 0) > 0 ? (' eta ' + a.eta_sec + 's') : '';
-)_BE8_" +
-  R"_BE9_(      live += '<div class="detail" style="margin:.2rem 0"><span style="color:' + col + ';font-weight:600">' + escHtml(a.operation || 'op') + ' ' + escHtml(a.status || '') + '</span>'
+      live += '<div class="detail" style="margin:.2rem 0"><span style="color:' + col + ';font-weight:600">' + escHtml(a.operation || 'op') + ' ' + escHtml(a.status || '') + '</span>'
         + (a.phase ? (' - ' + escHtml(a.phase)) : '')
-        + (a.volume ? (' [' + escHtml(a.volume) + ']') : '')
+)_BE8_" +
+  R"_BE9_(        + (a.volume ? (' [' + escHtml(a.volume) + ']') : '')
         + escHtml(stats) + escHtml(eta) + ' <span style="color:var(--muted)">(' + fmtTs(a.timestamp) + ')</span></div>';
     }
     live += '</div>';
@@ -4429,7 +4425,17 @@ async function loadMachineCommands() {
 // ---------------------------------------------------------------------------
 // Tab / navigation (sidebar)
 // ---------------------------------------------------------------------------
-var panelNames = ['Dashboard', 'Agents', 'Reports', 'Commands', 'Groups', 'Settings', 'Audit', 'Users', 'Machine'];
+/** Restore selMachine/selPlan when re-opening the machine panel from the sidebar after Dashboard (showTab clears them). */
+function ensureMachineContext() {
+  if (selMachine) return true;
+  var nm = document.getElementById('navMachine');
+  if (!nm) return false;
+  var dn = nm.getAttribute('data-machine');
+  if (!dn) return false;
+  selMachine = dn;
+  selPlan = nm.getAttribute('data-plan') || '';
+  return true;
+}
 
 function showTab(name, navEl, navOpts) {
   navOpts = navOpts || {};
@@ -4475,7 +4481,10 @@ function showTab(name, navEl, navOpts) {
   if (name === 'settings') { loadSettings(); }
   if (name === 'audit') { loadAuditLog(); }
   if (name === 'dashboard') { selMachine = ''; selPlan = ''; }
-  if (name === 'machine' && selMachine) { renderMachinePanel(); loadMachineCommands(); }
+  if (name === 'machine') {
+    ensureMachineContext();
+    if (selMachine) { renderMachinePanel(); loadMachineCommands(); }
+  }
 }
 
 function openMachine(name, plan) {
@@ -4489,7 +4498,11 @@ function openMachine(name, plan) {
   recoverBrowseSelected = null;
   var navM = document.getElementById('navMachine');
   var navLabel = document.getElementById('navMachineLabel');
-  if (navM) navM.style.display = '';
+  if (navM) {
+    navM.style.display = '';
+    navM.setAttribute('data-machine', name);
+    navM.setAttribute('data-plan', plan || '');
+  }
   if (navLabel) navLabel.textContent = selPlan ? (name + ' / ' + selPlan) : name;
   showMachineTab('overview');
   showTab('machine', navM);
@@ -4531,6 +4544,7 @@ async function pollForCommandResult(cmdId, msgElId, op) {
 
 async function queueRemoteCommand(op, args, msgElId, scheduleUtc) {
   var msgEl = document.getElementById(msgElId || 'cmdMsg');
+  ensureMachineContext();
   if (!selMachine) { if (msgEl) msgEl.innerHTML = '<div class="msg-err">No machine selected.</div>'; return false; }
   if (queueCommandInFlight) { if (msgEl) msgEl.innerHTML = '<div class="msg-err">Another command request is already in flight.</div>'; return false; }
   queueCommandInFlight = true;
@@ -4563,6 +4577,7 @@ async function sendCmd() {
   var op = document.getElementById('cmdOp').value;
   var args = document.getElementById('cmdArgs').value.trim();
   var scheduleUtc = toUtcIsoFromLocalInput((document.getElementById('cmdScheduleLocal').value || '').trim());
+  ensureMachineContext();
   if (!selMachine) { document.getElementById('cmdMsg').innerHTML = '<div class="msg-err">No machine selected.</div>'; return; }
   if (op === 'license-activate') {
     if (args.indexOf('--license-key') < 0) {
@@ -4627,10 +4642,10 @@ function queueReportEmailGet() {
 
 function queueReportEmailSave() {
   var to = (document.getElementById('reportEmailTo').value || '').trim();
-  var host = (document.getElementById('reportSmtpHost').value || '').trim();
-  if (!to || !host) { reportEmailMsg('reportEmailMsg', '<div class="msg-err">Email To and SMTP host are required.</div>'); return; }
 )_BE9_" +
-  R"_BE10_(  var esc = function(s) { return String(s).replace(/\\/g, '\\\\').replace(/"/g, '\\"'); };
+  R"_BE10_(  var host = (document.getElementById('reportSmtpHost').value || '').trim();
+  if (!to || !host) { reportEmailMsg('reportEmailMsg', '<div class="msg-err">Email To and SMTP host are required.</div>'); return; }
+  var esc = function(s) { return String(s).replace(/\\/g, '\\\\').replace(/"/g, '\\"'); };
   var from = (document.getElementById('reportEmailFrom').value || '').trim();
   var port = (document.getElementById('reportSmtpPort').value || '587').trim() || '587';
   var useTls = document.getElementById('reportSmtpUseTls') && document.getElementById('reportSmtpUseTls').checked;
@@ -4753,7 +4768,11 @@ async function disconnectMachine(scope, purgeReports) {
     selMachine = ''; selPlan = '';
     showTab('dashboard');
     var navM = document.getElementById('navMachine');
-    if (navM) navM.style.display = 'none';
+    if (navM) {
+      navM.style.display = 'none';
+      navM.removeAttribute('data-machine');
+      navM.removeAttribute('data-plan');
+    }
     var rem = j.removed || {};
     document.getElementById('refreshInfo').textContent = 'Disconnected ' + target + ' (agent=' + (rem.agentFileRemoved ? 'yes' : 'no') + ', reports=' + (rem.reports || 0) + ', activities=' + (rem.activities || 0) + ', commands=' + (rem.commands || 0) + ')';
     msgEl.innerHTML = '<div class="msg-ok">Disconnect completed. Request ' + (j.requestId || reqId) + '.</div>';
@@ -4896,12 +4915,12 @@ function updateCmdArgsHint() {
     args.placeholder = 'e.g. --volume C: --no-transient';
     hint.textContent = 'Backup example: --volume C: --no-transient';
   } else if (op === 'restore') {
-    args.placeholder = 'e.g. --manifest <path.bmf> --to C:\\RestoreTarget';
+)_BE10_" +
+  R"_BE11_(    args.placeholder = 'e.g. --manifest <path.bmf> --to C:\\RestoreTarget';
     hint.textContent = 'Restore example: --manifest <file> --to <path> (adjust for your workflow).';
   } else if (op === 'license-activate') {
     args.placeholder = 'e.g. --license-key BSAFE-XXXX --dont-verify-cert';
-)_BE10_" +
-  R"_BE11_(    hint.textContent = 'Required: --license-key (server auto-set to ' + LIC_SERVER_URL + ')';
+    hint.textContent = 'Required: --license-key (server auto-set to ' + LIC_SERVER_URL + ')';
   } else if (op === 'license-refresh') {
     args.placeholder = 'e.g. --dont-verify-cert';
     hint.textContent = 'Server auto-set to ' + LIC_SERVER_URL + '.';
@@ -5175,12 +5194,12 @@ async function bulkCommand(op) {
     var parts = entries[i].split('||');
     var machine = parts[0];
     var plan = parts[1] || 'default';
-    var res = await api('POST', API + '/commands', { machine: machine, plan_name: plan, command: op, args: '', schedule_utc: '' });
+)_BE11_" +
+  R"_BE12_(    var res = await api('POST', API + '/commands', { machine: machine, plan_name: plan, command: op, args: '', schedule_utc: '' });
     if (res.ok) sent++; else failed++;
   }
   showToast('Bulk ' + op + ': ' + sent + ' queued, ' + failed + ' failed', failed ? 'warning' : 'success');
-)_BE11_" +
-  R"_BE12_(  clearBulk();
+  clearBulk();
   refresh();
 }
 

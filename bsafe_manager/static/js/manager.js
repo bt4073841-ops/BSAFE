@@ -1267,6 +1267,7 @@ function showMachineTab(name, btn) {
 // Remote IPC query helper (WebSocket-based with HTTP fallback)
 // ---------------------------------------------------------------------------
 async function agentIpc(verb, fields) {
+  ensureMachineContext();
   if (!selMachine) return { ok: false, error: 'No machine selected' };
 
   // Try WebSocket first
@@ -1393,12 +1394,7 @@ async function loadRemoteDestinations() {
   el.innerHTML = '<span style="color:var(--muted)">Loading locations...</span>';
   var r = await agentIpc('list_destinations');
   if (!r.ok) { el.innerHTML = '<div class="msg-err">' + escHtml(r.error || 'Failed to load locations') + '</div>'; return; }
-  var data = r.data || '';
-  var parsed = [];
-  if (data) {
-    try { parsed = JSON.parse(typeof data === 'string' ? data : JSON.stringify(data)); } catch (_) {}
-  }
-  if (!Array.isArray(parsed)) parsed = [];
+  var parsed = ipcDataArray(r);
   cachedDestinations = parsed;
   recoverPopulateDestDropdown();
   if (!parsed.length) {
@@ -1902,7 +1898,7 @@ function openRemoteRepoSubpathBrowser() {
 
 function openRemoteFsBrowser(inputId, opts) {
   opts = opts || {};
-  if (!selMachine) { showToast('Select a machine first.', 'error'); return; }
+  if (!ensureMachineContext()) { showToast('Select a machine first.', 'error'); return; }
   remoteFsTargetInputId = inputId || '';
   remoteFsPickMode = opts.pick || 'any';
   remoteFsApplyHook = typeof opts.onApply === 'function' ? opts.onApply : null;
@@ -2854,7 +2850,17 @@ async function loadMachineCommands() {
 // ---------------------------------------------------------------------------
 // Tab / navigation (sidebar)
 // ---------------------------------------------------------------------------
-var panelNames = ['Dashboard', 'Agents', 'Reports', 'Commands', 'Groups', 'Settings', 'Audit', 'Users', 'Machine'];
+/** Restore selMachine/selPlan when re-opening the machine panel from the sidebar after Dashboard (showTab clears them). */
+function ensureMachineContext() {
+  if (selMachine) return true;
+  var nm = document.getElementById('navMachine');
+  if (!nm) return false;
+  var dn = nm.getAttribute('data-machine');
+  if (!dn) return false;
+  selMachine = dn;
+  selPlan = nm.getAttribute('data-plan') || '';
+  return true;
+}
 
 function showTab(name, navEl, navOpts) {
   navOpts = navOpts || {};
@@ -2900,7 +2906,10 @@ function showTab(name, navEl, navOpts) {
   if (name === 'settings') { loadSettings(); }
   if (name === 'audit') { loadAuditLog(); }
   if (name === 'dashboard') { selMachine = ''; selPlan = ''; }
-  if (name === 'machine' && selMachine) { renderMachinePanel(); loadMachineCommands(); }
+  if (name === 'machine') {
+    ensureMachineContext();
+    if (selMachine) { renderMachinePanel(); loadMachineCommands(); }
+  }
 }
 
 function openMachine(name, plan) {
@@ -2914,7 +2923,11 @@ function openMachine(name, plan) {
   recoverBrowseSelected = null;
   var navM = document.getElementById('navMachine');
   var navLabel = document.getElementById('navMachineLabel');
-  if (navM) navM.style.display = '';
+  if (navM) {
+    navM.style.display = '';
+    navM.setAttribute('data-machine', name);
+    navM.setAttribute('data-plan', plan || '');
+  }
   if (navLabel) navLabel.textContent = selPlan ? (name + ' / ' + selPlan) : name;
   showMachineTab('overview');
   showTab('machine', navM);
@@ -2956,6 +2969,7 @@ async function pollForCommandResult(cmdId, msgElId, op) {
 
 async function queueRemoteCommand(op, args, msgElId, scheduleUtc) {
   var msgEl = document.getElementById(msgElId || 'cmdMsg');
+  ensureMachineContext();
   if (!selMachine) { if (msgEl) msgEl.innerHTML = '<div class="msg-err">No machine selected.</div>'; return false; }
   if (queueCommandInFlight) { if (msgEl) msgEl.innerHTML = '<div class="msg-err">Another command request is already in flight.</div>'; return false; }
   queueCommandInFlight = true;
@@ -2988,6 +3002,7 @@ async function sendCmd() {
   var op = document.getElementById('cmdOp').value;
   var args = document.getElementById('cmdArgs').value.trim();
   var scheduleUtc = toUtcIsoFromLocalInput((document.getElementById('cmdScheduleLocal').value || '').trim());
+  ensureMachineContext();
   if (!selMachine) { document.getElementById('cmdMsg').innerHTML = '<div class="msg-err">No machine selected.</div>'; return; }
   if (op === 'license-activate') {
     if (args.indexOf('--license-key') < 0) {
@@ -3177,7 +3192,11 @@ async function disconnectMachine(scope, purgeReports) {
     selMachine = ''; selPlan = '';
     showTab('dashboard');
     var navM = document.getElementById('navMachine');
-    if (navM) navM.style.display = 'none';
+    if (navM) {
+      navM.style.display = 'none';
+      navM.removeAttribute('data-machine');
+      navM.removeAttribute('data-plan');
+    }
     var rem = j.removed || {};
     document.getElementById('refreshInfo').textContent = 'Disconnected ' + target + ' (agent=' + (rem.agentFileRemoved ? 'yes' : 'no') + ', reports=' + (rem.reports || 0) + ', activities=' + (rem.activities || 0) + ', commands=' + (rem.commands || 0) + ')';
     msgEl.innerHTML = '<div class="msg-ok">Disconnect completed. Request ' + (j.requestId || reqId) + '.</div>';

@@ -41,8 +41,8 @@ bld/
 /licensing-server-laravel/
 /BSAFE_CLASH/
 
-# BSAFE_Manager runtime data (API key, TLS cert, user DB)
-BSAFE_Manager/bsafe-server-data/
+# bsafe_manager runtime data (API key, TLS cert, user DB); local testing only
+bsafe_manager/bsafe-server-data/
 
 # Licensing PHP config (contains secrets)
 licensing-php/config.php
