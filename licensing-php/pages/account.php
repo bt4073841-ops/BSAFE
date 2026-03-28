@@ -43,6 +43,12 @@ $base = $basePath ?? '';
       <h3>Licenses</h3>
       <div id="licList" class="text-muted hydrate-pending"><span class="bsafe-spinner"></span> Loading...</div>
     </div>
+    <div id="billingPortalCard" class="card hidden">
+      <h3>Subscription &amp; billing</h3>
+      <p class="text-muted mb-1">Open Stripe&apos;s secure customer portal to update your payment method, download invoices, or <strong>cancel your subscription</strong>. You keep access until the end of the billing period you already paid for.</p>
+      <button type="button" id="billingPortalBtn">Manage subscription &amp; payment methods</button>
+      <span id="billingPortalStatus" class="text-muted" style="margin-left:.5rem"></span>
+    </div>
     <div id="upgrade-modal" class="hidden" style="position:fixed;inset:0;background:rgba(0,0,0,.6);display:none;align-items:center;justify-content:center;z-index:1000">
       <div class="card" style="max-width:28rem;margin:1rem">
         <h3>Upgrade or change plan</h3>
@@ -53,7 +59,7 @@ $base = $basePath ?? '';
           <label for="upgrade-new-type">License type</label>
           <select id="upgrade-new-type">
             <option value="perpetual">Perpetual (one-time)</option>
-            <option value="subscription">Subscription (monthly)</option>
+            <option value="subscription">Subscription (monthly, auto-renew)</option>
           </select>
           <label for="upgrade-seats">Seats</label>
           <input type="number" id="upgrade-seats" min="1" max="500" value="1">
@@ -200,6 +206,10 @@ $GLOBALS['account_script'] = <<<SCRIPT
         var createdFmt = (window.bsafeFormatDate && l.createdAt) ? window.bsafeFormatDate(l.createdAt) : (window.formatDate && l.createdAt ? window.formatDate(l.createdAt) : (l.createdAt ? String(l.createdAt).slice(0, 19) : ''));
         var expiryFmt = (l.expiresAt && String(l.expiresAt).trim()) ? ((window.bsafeFormatDate && window.bsafeFormatDate(l.expiresAt)) || (window.formatDate && window.formatDate(l.expiresAt)) || String(l.expiresAt).slice(0, 19)) : 'Never';
         var typeLabel = (l.licenseType || '').toLowerCase() === 'perpetual' ? 'Perpetual' : 'Subscription';
+        if (l.stripeSubscriptionId) {
+          typeLabel += ' (auto-bill)';
+          if (l.subscriptionCancelAtPeriodEnd) typeLabel += ', ends at expiry';
+        }
         var isPerpetual = (l.licenseType || '').toLowerCase() === 'perpetual';
         var upgradeBtn = '<button type="button" class="btn-outline btn-sm upgrade-license-btn" data-lic-id="' + window.escHtml(l.id) + '" data-plan="' + window.escHtml(l.planId) + '" data-perpetual="' + (isPerpetual ? '1' : '0') + '" data-seats="' + total + '">Upgrade</button>';
         lh += '<tr><td><code>' + window.escHtml(l.licenseKey) + '</code> <button type="button" class="btn-outline btn-sm license-copy-btn" data-key="' + window.escHtml(l.licenseKey) + '" title="Copy license">Copy</button></td><td>' + window.escHtml(l.planName || l.planId) + '</td><td>' + window.escHtml(typeLabel) + '</td><td>' + window.escHtml(l.status) + '</td><td>' + seatText + '</td><td>' + window.escHtml(createdFmt) + '</td><td>' + window.escHtml(expiryFmt) + '</td><td>' + upgradeBtn + '</td></tr>';
@@ -207,6 +217,26 @@ $GLOBALS['account_script'] = <<<SCRIPT
       lh += '</table>';
     } else lh = 'No licenses yet. <a href="' + base + '/store">Get one</a>';
     window.bsafeHydrate && window.bsafeHydrate('licList', lh);
+    var bpCard = document.getElementById('billingPortalCard');
+    var bpBtn = document.getElementById('billingPortalBtn');
+    var bpStat = document.getElementById('billingPortalStatus');
+    var stripeCid = profile.stripeCustomerId ? String(profile.stripeCustomerId).trim() : '';
+    if (bpCard) {
+      if (stripeCid) bpCard.classList.remove('hidden');
+      else bpCard.classList.add('hidden');
+    }
+    if (bpBtn && bpBtn.dataset.bound !== '1') {
+      bpBtn.dataset.bound = '1';
+      bpBtn.addEventListener('click', async function() {
+        if (bpStat) bpStat.textContent = '';
+        bpBtn.disabled = true;
+        var r = await window.api('/api/account/billing-portal', 'POST', {});
+        bpBtn.disabled = false;
+        if (r.url) { window.location.href = r.url; return; }
+        if (bpStat) bpStat.textContent = r.error || 'Failed.';
+        window.setMsg && window.setMsg(r.error || 'Could not open billing portal.', 'error');
+      });
+    }
     var copyBtns = document.querySelectorAll('#licList .license-copy-btn');
     for (var c = 0; c < copyBtns.length; c++) {
       var btn = copyBtns[c];
@@ -305,7 +335,18 @@ $GLOBALS['account_script'] = <<<SCRIPT
       var appCell = apid
         ? '<code>' + window.escHtml(apid) + '</code> <button type="button" class="btn-outline btn-sm mgr-copy-appid" data-appid="' + window.escHtml(apid) + '">Copy</button>'
         : '<span class="text-muted">Legacy key</span>';
-      h += '<tr><td>' + window.escHtml(t.label || '') + '</td><td style="word-break:break-all">' + appCell + '</td><td>' + window.escHtml(c) + '</td><td>' + window.escHtml(lu) + '</td><td><button type="button" class="btn-outline btn-sm mgr-key-revoke" data-id="' + window.escHtml(t.id) + '" style="color:#dc2626;border-color:#dc2626">Revoke</button></td></tr>';
+      var tid = window.escHtml(t.id);
+      var lbl = window.escHtml(t.label || '');
+      var lblVal = window.escHtml(t.label || '');
+      h += '<tr><td><div class="mgr-label-wrap" data-token-id="' + tid + '"><div class="mgr-label-view">';
+      h += '<span class="mgr-label-display">' + lbl + '</span> ';
+      h += '<button type="button" class="btn-outline btn-sm mgr-label-edit">Rename</button></div>';
+      h += '<div class="mgr-label-editor hidden" style="display:none;align-items:center;gap:.35rem;flex-wrap:wrap;margin-top:.25rem">';
+      h += '<input type="text" class="mgr-label-input" maxlength="120" style="min-width:12rem" value="' + lblVal + '">';
+      h += '<button type="button" class="btn-primary btn-sm mgr-label-save">Save</button>';
+      h += '<button type="button" class="btn-outline btn-sm mgr-label-cancel">Cancel</button></div></div></td>';
+      h += '<td style="word-break:break-all">' + appCell + '</td><td>' + window.escHtml(c) + '</td><td>' + window.escHtml(lu) + '</td>';
+      h += '<td><button type="button" class="btn-outline btn-sm mgr-key-revoke" data-id="' + tid + '" style="color:#dc2626;border-color:#dc2626">Revoke</button></td></tr>';
     }
     h += '</table>';
     window.bsafeHydrate && window.bsafeHydrate('mgrKeyList', h);
@@ -342,6 +383,45 @@ $GLOBALS['account_script'] = <<<SCRIPT
         }
       });
       rb.dataset.bound = '1';
+    }
+    var labelWraps = document.querySelectorAll('#mgrKeyList .mgr-label-wrap');
+    for (var lw = 0; lw < labelWraps.length; lw++) {
+      var wrap = labelWraps[lw];
+      if (wrap.dataset.bound === '1') continue;
+      wrap.dataset.bound = '1';
+      var tokenId = String(wrap.getAttribute('data-token-id') || '').trim();
+      var view = wrap.querySelector('.mgr-label-view');
+      var editor = wrap.querySelector('.mgr-label-editor');
+      var inp = wrap.querySelector('.mgr-label-input');
+      var disp = wrap.querySelector('.mgr-label-display');
+      var editBtn = wrap.querySelector('.mgr-label-edit');
+      var saveBtn = wrap.querySelector('.mgr-label-save');
+      var cancelBtn = wrap.querySelector('.mgr-label-cancel');
+      function showView() {
+        if (view) view.style.display = '';
+        if (editor) { editor.classList.add('hidden'); editor.style.display = 'none'; }
+      }
+      function showEditor() {
+        if (view) view.style.display = 'none';
+        if (editor) { editor.classList.remove('hidden'); editor.style.display = 'inline-flex'; }
+        if (inp && disp) inp.value = disp.textContent || '';
+        if (inp) inp.focus();
+      }
+      if (editBtn) editBtn.addEventListener('click', function () { showEditor(); });
+      if (cancelBtn) cancelBtn.addEventListener('click', function () { showView(); });
+      if (saveBtn) saveBtn.addEventListener('click', async function () {
+        if (!tokenId || !inp) return;
+        var nextLabel = String(inp.value || '').trim() || 'BSAFE Manager';
+        saveBtn.disabled = true;
+        var pr = await window.api('/api/account/manager-tokens/' + encodeURIComponent(tokenId), 'PATCH', { label: nextLabel });
+        saveBtn.disabled = false;
+        if (pr.status === 'ok') {
+          window.setMsg && window.setMsg('Label updated.', 'success');
+          await loadManagerTokens();
+        } else {
+          window.setMsg && window.setMsg(pr.error || 'Failed to update label.', 'error');
+        }
+      });
     }
   }
   async function createManagerConnectionKey(){
@@ -492,6 +572,18 @@ $GLOBALS['account_script'] = <<<SCRIPT
   var upgradeLicenseId = '';
   var upgradePlans = [];
   var upgradeIsPerpetual = false;
+  var upgradeBilling = { hasCard: true, hasPaypal: false };
+  function syncUpgradePayMethod(){
+    var payEl = document.getElementById('upgrade-payment');
+    var typeEl = document.getElementById('upgrade-new-type');
+    if (!payEl || !typeEl) return;
+    var isSub = (typeEl.value || '') === 'subscription';
+    if (payEl.options[0]) payEl.options[0].disabled = !upgradeBilling.hasCard;
+    if (payEl.options[1] && payEl.options[1].value === 'paypal') {
+      payEl.options[1].disabled = isSub || !upgradeBilling.hasPaypal;
+      if (isSub && payEl.value === 'paypal') payEl.value = 'card';
+    }
+  }
   var authedEl = document.getElementById('authed');
   if (authedEl) authedEl.addEventListener('click', async function(e){
     var btn = e.target.closest('.upgrade-license-btn');
@@ -502,6 +594,11 @@ $GLOBALS['account_script'] = <<<SCRIPT
     var seats = parseInt(btn.getAttribute('data-seats') || '1', 10);
     if (!upgradeLicenseId) return;
     var plansRes = await window.api('/api/plans');
+    var billRes = await window.api('/api/store/billing');
+    if (billRes && !billRes.error) {
+      upgradeBilling.hasCard = !!billRes.hasCard;
+      upgradeBilling.hasPaypal = !!billRes.hasPaypal;
+    }
     upgradePlans = (plansRes && plansRes.plans) ? plansRes.plans : [];
     var sel = document.getElementById('upgrade-new-plan');
     if (sel) {
@@ -522,6 +619,7 @@ $GLOBALS['account_script'] = <<<SCRIPT
     var seatsInp = document.getElementById('upgrade-seats');
     if (seatsInp) seatsInp.value = seats;
     updateUpgradePrice();
+    syncUpgradePayMethod();
     if (upgradeModal) { upgradeModal.classList.remove('hidden'); upgradeModal.style.display = 'flex'; }
   });
   function updateUpgradePrice(){
@@ -536,6 +634,7 @@ $GLOBALS['account_script'] = <<<SCRIPT
     if (!plan || !el) return;
     var cents = typeVal === 'perpetual' && plan.priceCentsPerpetual != null ? plan.priceCentsPerpetual : (plan.priceCents != null ? plan.priceCents : null);
     if (cents != null && cents > 0) el.textContent = 'Total: $' + ((cents * seats) / 100).toFixed(2); else el.textContent = 'Contact for pricing.';
+    syncUpgradePayMethod();
   }
   var upPlan = document.getElementById('upgrade-new-plan');
   var upType = document.getElementById('upgrade-new-type');

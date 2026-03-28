@@ -695,7 +695,14 @@ class JsonStore implements LicensingStorageInterface {
         $licenses = [];
         foreach ($data['licenses'] as $l) {
             if (($l['user_id'] ?? '') === $userId) {
-                $licenses[] = ['id' => $l['id'], 'licenseKey' => $l['license_key'], 'planId' => $l['plan_id'], 'status' => $l['status'], 'seatLimit' => (int)($l['seat_limit'] ?? 0), 'createdAt' => $l['created_at'] ?? '', 'expiresAt' => $l['expires_at'] ?? ''];
+                $row = ['id' => $l['id'], 'licenseKey' => $l['license_key'], 'planId' => $l['plan_id'], 'status' => $l['status'], 'seatLimit' => (int)($l['seat_limit'] ?? 0), 'createdAt' => $l['created_at'] ?? '', 'expiresAt' => $l['expires_at'] ?? ''];
+                $ssub = trim((string) ($l['stripe_subscription_id'] ?? ''));
+                if ($ssub !== '') {
+                    $row['stripeSubscriptionId'] = $ssub;
+                    $row['subscriptionStatus'] = (string) ($l['subscription_status'] ?? '');
+                    $row['subscriptionCancelAtPeriodEnd'] = !empty($l['subscription_cancel_at_period_end']);
+                }
+                $licenses[] = $row;
             }
         }
         $identities = [];
@@ -724,6 +731,7 @@ class JsonStore implements LicensingStorageInterface {
                 'mfa_email_enabled' => (bool)($pro['mfa_email_enabled'] ?? 0),
                 'timezone' => $pro['timezone'] ?? 'UTC',
                 'date_locale' => $pro['date_locale'] ?? '',
+                'stripeCustomerId' => trim((string) ($pro['stripe_customer_id'] ?? '')),
             ],
             'licenses' => $licenses,
             'identities' => $identities,
@@ -922,13 +930,22 @@ class JsonStore implements LicensingStorageInterface {
         $metadata = $params['metadata'] ?? [];
         $metadataJson = is_array($metadata) ? json_encode($metadata) : '{}';
         $purchaseType = ($params['purchaseType'] ?? '') === 'perpetual' ? 'perpetual' : 'subscription';
-        $expiresAt = $purchaseType === 'perpetual' ? '' : gmdate('Y-m-d\TH:i:s\Z', strtotime($now) + 30 * 24 * 60 * 60);
+        $subExp = trim((string) ($params['subscriptionExpiresAt'] ?? ''));
+        if ($purchaseType === 'perpetual') {
+            $expiresAt = '';
+        } else {
+            $expiresAt = $subExp !== '' ? $subExp : gmdate('Y-m-d\TH:i:s\Z', strtotime($now) + 30 * 24 * 60 * 60);
+        }
+        $stripeCustomerId = trim((string) ($params['stripeCustomerId'] ?? ''));
+        $stripeSubscriptionId = trim((string) ($params['stripeSubscriptionId'] ?? ''));
+        $subscriptionStatus = trim((string) ($params['subscriptionStatus'] ?? ''));
+        $subscriptionCancelAtPeriodEnd = !empty($params['subscriptionCancelAtPeriodEnd']);
         $newId = $params['newId'] ?? 'lic-' . bin2hex(random_bytes(16));
         $newLicenseKey = $params['newLicenseKey'] ?? bin2hex(random_bytes(16));
         $newPaymentId = $params['newPaymentId'] ?? 'pay-' . bin2hex(random_bytes(16));
 
         $result = null;
-        $this->mutate(function (array $d) use ($provider, $providerId, $userId, $planId, $seatLimit, $amountCents, $currency, $now, $upgradeLicId, $metadataJson, $expiresAt, $newId, $newLicenseKey, $newPaymentId, &$result) {
+        $this->mutate(function (array $d) use ($provider, $providerId, $userId, $planId, $seatLimit, $amountCents, $currency, $now, $upgradeLicId, $metadataJson, $expiresAt, $newId, $newLicenseKey, $newPaymentId, $stripeCustomerId, $stripeSubscriptionId, $subscriptionStatus, $subscriptionCancelAtPeriodEnd, &$result) {
             foreach ($d['payments'] ?? [] as $p) {
                 if (($p['provider'] ?? '') === $provider && ($p['provider_payment_id'] ?? '') === $providerId) {
                     $licenseId = $p['license_id'] ?? '';
@@ -955,6 +972,16 @@ class JsonStore implements LicensingStorageInterface {
                     if (($a['license_id'] ?? '') === $upgradeLicId && ($a['status'] ?? '') === 'active') ++$activationCount;
                 }
                 if ($seatLimit >= $activationCount) $lic['seat_limit'] = $seatLimit;
+                if ($stripeCustomerId !== '') {
+                    $lic['stripe_customer_id'] = $stripeCustomerId;
+                }
+                if ($stripeSubscriptionId !== '') {
+                    $lic['stripe_subscription_id'] = $stripeSubscriptionId;
+                }
+                if ($subscriptionStatus !== '') {
+                    $lic['subscription_status'] = $subscriptionStatus;
+                }
+                $lic['subscription_cancel_at_period_end'] = $subscriptionCancelAtPeriodEnd ? 1 : 0;
                 $licenseKey = $lic['license_key'] ?? '';
                 $d['payments'][] = [
                     'id' => $newPaymentId, 'user_id' => $userId, 'provider' => $provider, 'provider_payment_id' => $providerId,
@@ -964,10 +991,21 @@ class JsonStore implements LicensingStorageInterface {
                 $result = ['created' => true, 'licenseKey' => $licenseKey];
                 return $d;
             }
-            $d['licenses'][] = [
+            $licRow = [
                 'id' => $newId, 'license_key' => $newLicenseKey, 'user_id' => $userId, 'plan_id' => $planId,
                 'status' => 'active', 'seat_limit' => $seatLimit, 'created_at' => $now, 'expires_at' => $expiresAt,
+                'subscription_cancel_at_period_end' => $subscriptionCancelAtPeriodEnd ? 1 : 0,
             ];
+            if ($stripeCustomerId !== '') {
+                $licRow['stripe_customer_id'] = $stripeCustomerId;
+            }
+            if ($stripeSubscriptionId !== '') {
+                $licRow['stripe_subscription_id'] = $stripeSubscriptionId;
+            }
+            if ($subscriptionStatus !== '') {
+                $licRow['subscription_status'] = $subscriptionStatus;
+            }
+            $d['licenses'][] = $licRow;
             $d['payments'][] = [
                 'id' => $newPaymentId, 'user_id' => $userId, 'provider' => $provider, 'provider_payment_id' => $providerId,
                 'amount_cents' => $amountCents, 'currency' => $currency, 'status' => 'completed', 'plan_id' => $planId,
@@ -976,7 +1014,11 @@ class JsonStore implements LicensingStorageInterface {
             $result = ['created' => true, 'licenseKey' => $newLicenseKey];
             return $d;
         });
-        return $result ?? ['created' => false, 'licenseKey' => null];
+        $out = $result ?? ['created' => false, 'licenseKey' => null];
+        if (!empty($out['created']) && $stripeCustomerId !== '') {
+            $this->setUserStripeCustomerId($userId, $stripeCustomerId, $now);
+        }
+        return $out;
     }
 
     /** List all licenses (for admin). */
@@ -1615,6 +1657,24 @@ class JsonStore implements LicensingStorageInterface {
         return ['id' => $id, 'plainToken' => $plain, 'appPublicId' => $appPublicId];
     }
 
+    public function updateManagerConnectionTokenLabel(string $userId, string $tokenId, string $label): bool {
+        $updated = false;
+        $this->mutate(function (array $data) use ($userId, $tokenId, $label, &$updated) {
+            $rows = $data['manager_connection_tokens'] ?? [];
+            foreach ($rows as &$r) {
+                if (($r['id'] ?? '') === $tokenId && ($r['user_id'] ?? '') === $userId) {
+                    $r['label'] = $label;
+                    $updated = true;
+                    break;
+                }
+            }
+            unset($r);
+            $data['manager_connection_tokens'] = $rows;
+            return $data;
+        });
+        return $updated;
+    }
+
     public function deleteManagerConnectionToken(string $userId, string $tokenId): bool {
         $deleted = false;
         $this->mutate(function (array $data) use ($userId, $tokenId, &$deleted) {
@@ -1631,6 +1691,136 @@ class JsonStore implements LicensingStorageInterface {
             return $data;
         });
         return $deleted;
+    }
+
+    public function getUserStripeCustomerId(string $userId): ?string {
+        $data = $this->load();
+        foreach ($data['user_profiles'] ?? [] as $p) {
+            if (($p['user_id'] ?? '') === $userId) {
+                $c = trim((string) ($p['stripe_customer_id'] ?? ''));
+                return $c !== '' ? $c : null;
+            }
+        }
+        return null;
+    }
+
+    public function setUserStripeCustomerId(string $userId, string $customerId, string $now): void {
+        $customerId = preg_replace('/[^a-zA-Z0-9_]/', '', $customerId);
+        if ($customerId === '' || strpos($customerId, 'cus_') !== 0) {
+            return;
+        }
+        $this->mutate(function (array $data) use ($userId, $customerId, $now) {
+            $found = false;
+            foreach ($data['user_profiles'] as &$p) {
+                if (($p['user_id'] ?? '') === $userId) {
+                    $p['stripe_customer_id'] = $customerId;
+                    $p['updated_at'] = $now;
+                    $found = true;
+                    break;
+                }
+            }
+            unset($p);
+            if (!$found) {
+                $data['user_profiles'][] = [
+                    'user_id' => $userId, 'full_name' => '', 'company_name' => '', 'mfa_email_enabled' => 0,
+                    'timezone' => 'UTC', 'date_locale' => '', 'stripe_customer_id' => $customerId,
+                    'created_at' => $now, 'updated_at' => $now,
+                ];
+            }
+            return $data;
+        });
+    }
+
+    public function findLicenseIdByStripeSubscriptionId(string $subscriptionId): ?string {
+        $subscriptionId = preg_replace('/[^a-zA-Z0-9_]/', '', $subscriptionId);
+        if ($subscriptionId === '') {
+            return null;
+        }
+        $data = $this->load();
+        foreach ($data['licenses'] ?? [] as $l) {
+            if (trim((string) ($l['stripe_subscription_id'] ?? '')) === $subscriptionId) {
+                $id = (string) ($l['id'] ?? '');
+                return $id !== '' ? $id : null;
+            }
+        }
+        return null;
+    }
+
+    public function patchLicenseStripeBilling(string $licenseId, array $patch, string $now): void {
+        $this->mutate(function (array $data) use ($licenseId, $patch, $now) {
+            foreach ($data['licenses'] as &$l) {
+                if (($l['id'] ?? '') !== $licenseId) {
+                    continue;
+                }
+                if (array_key_exists('expiresAt', $patch)) {
+                    $l['expires_at'] = (string) $patch['expiresAt'];
+                }
+                if (array_key_exists('stripeCustomerId', $patch) && (string) $patch['stripeCustomerId'] !== '') {
+                    $l['stripe_customer_id'] = (string) $patch['stripeCustomerId'];
+                }
+                if (array_key_exists('stripeSubscriptionId', $patch) && (string) $patch['stripeSubscriptionId'] !== '') {
+                    $l['stripe_subscription_id'] = (string) $patch['stripeSubscriptionId'];
+                }
+                if (array_key_exists('subscriptionStatus', $patch)) {
+                    $l['subscription_status'] = (string) $patch['subscriptionStatus'];
+                }
+                if (array_key_exists('subscriptionCancelAtPeriodEnd', $patch)) {
+                    $l['subscription_cancel_at_period_end'] = !empty($patch['subscriptionCancelAtPeriodEnd']) ? 1 : 0;
+                }
+                if (array_key_exists('licenseStatus', $patch) && (string) $patch['licenseStatus'] !== '') {
+                    $l['status'] = (string) $patch['licenseStatus'];
+                }
+                $l['updated_at'] = $now;
+                break;
+            }
+            unset($l);
+            return $data;
+        });
+    }
+
+    public function applyStripeSubscriptionInvoicePaid(string $invoiceId, string $subscriptionId, int $amountCents, string $currency, string $expiresAtIso, string $now): bool {
+        if ($this->hasPaymentByProviderId('stripe_invoice', $invoiceId)) {
+            return false;
+        }
+        $licId = $this->findLicenseIdByStripeSubscriptionId($subscriptionId);
+        if ($licId === null) {
+            return false;
+        }
+        $this->mutate(function (array $data) use ($invoiceId, $subscriptionId, $amountCents, $currency, $expiresAtIso, $now, $licId) {
+            $userId = '';
+            foreach ($data['licenses'] ?? [] as $l) {
+                if (($l['id'] ?? '') === $licId) {
+                    $userId = (string) ($l['user_id'] ?? '');
+                    break;
+                }
+            }
+            foreach ($data['licenses'] as &$l) {
+                if (($l['id'] ?? '') === $licId) {
+                    $l['expires_at'] = $expiresAtIso;
+                    $l['status'] = 'active';
+                    $l['subscription_status'] = 'active';
+                    $l['updated_at'] = $now;
+                    break;
+                }
+            }
+            unset($l);
+            $payId = 'pay-' . bin2hex(random_bytes(16));
+            $data['payments'][] = [
+                'id' => $payId,
+                'user_id' => $userId,
+                'provider' => 'stripe_invoice',
+                'provider_payment_id' => $invoiceId,
+                'amount_cents' => max(0, $amountCents),
+                'currency' => strtolower($currency ?: 'usd'),
+                'status' => 'completed',
+                'plan_id' => '',
+                'license_id' => $licId,
+                'metadata_json' => json_encode(['subscriptionId' => $subscriptionId]),
+                'created_at' => $now,
+            ];
+            return $data;
+        });
+        return true;
     }
 
     public function resolveManagerBearerToken(string $plainToken, string $pepper, ?string $managerAppId): ?string {

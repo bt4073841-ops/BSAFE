@@ -745,9 +745,18 @@
     </div>
     <div class="panel-card" id="machLicSection">
       <h3>License Actions</h3>
-      <div class="detail">License server: <strong style="color:var(--text)">https://www.bsafesoft.com</strong></div>
+      <div class="detail">License server: <strong id="licServerUrlDisplay" style="color:var(--text)">https://www.bsafesoft.com</strong></div>
       <div class="form-grid" style="margin-top:.5rem">
-        <div class="form-row"><label>License Key</label><input id="licKey" type="text" placeholder="BSAFE-XXXX-XXXX-XXXX-XXXX"></div>
+        <div class="form-row" id="licKeyPortalRow" style="display:none">
+          <label for="licKeyPortalSelect">License from portal account</label>
+          <select id="licKeyPortalSelect" aria-describedby="licKeyPortalHint"></select>
+          <p id="licKeyPortalHint" class="field-hint" style="margin:.35rem 0 0;max-width:36rem">When this Manager is connected to the licensing site (Settings), pick a license here. The key is copied into the manual field below.</p>
+        </div>
+        <div class="form-row">
+          <label for="licKey">License key (manual)</label>
+          <input id="licKey" type="text" placeholder="BSAFE-XXXX-XXXX-XXXX-XXXX" spellcheck="false" autocomplete="off">
+        </div>
+        <p class="detail" style="grid-column:1/-1;margin:0;max-width:40rem;font-size:.88rem">If the licensing site is unreachable, or you are using a key that is not on this account, type or paste the full key here. You can also edit the field after choosing from the dropdown.</p>
         <div class="form-row"><label style="display:flex;align-items:center;gap:.4rem;text-transform:none;letter-spacing:0;color:var(--text)"><input id="licDontVerify" type="checkbox"> Don't verify cert</label></div>
       </div>
       <div class="qa-actions" style="margin-top:.75rem">

@@ -10,6 +10,11 @@ if (php_sapi_name() !== 'cli') {
     exit('Run from CLI only.');
 }
 
+if (!extension_loaded('pdo_sqlite')) {
+    echo "SKIP: pdo_sqlite extension not loaded (enable in php.ini for this test)\n";
+    exit(0);
+}
+
 $root = dirname(__DIR__);
 $schemaPath = $root . DIRECTORY_SEPARATOR . 'schema.sql';
 if (!is_file($schemaPath)) {

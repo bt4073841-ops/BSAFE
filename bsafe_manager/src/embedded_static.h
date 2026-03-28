@@ -938,13 +938,23 @@ static const std::string kEmbeddedDashboardHtml =
     </div>
     <div class="panel-card" id="machLicSection">
       <h3>License Actions</h3>
-      <div class="detail">License server: <strong style="color:var(--text)">https://www.bsafesoft.com</strong></div>
+      <div class="detail">License server: <strong id="licServerUrlDisplay" style="color:var(--text)">https://www.bsafesoft.com</strong></div>
       <div class="form-grid" style="margin-top:.5rem">
-        <div class="form-row"><label>License Key</label><input id="licKey" type="text" placeholder="BSAFE-XXXX-XXXX-XXXX-XXXX"></div>
+        <div class="form-row" id="licKeyPortalRow" style="display:none">
+          <label for="licKeyPortalSelect">License from portal account</label>
+          <select id="licKeyPortalSelect" aria-describedby="licKeyPortalHint"></select>
+          <p id="licKeyPortalHint" class="field-hint" style="margin:.35rem 0 0;max-width:36rem">When this Manager is connected to the licensing site (Settings), pick a license here. The key is copied into the manual field below.</p>
+        </div>
+        <div class="form-row">
+          <label for="licKey">License key (manual)</label>
+          <input id="licKey" type="text" placeholder="BSAFE-XXXX-XXXX-XXXX-XXXX" spellcheck="false" autocomplete="off">
+        </div>
+        <p class="detail" style="grid-column:1/-1;margin:0;max-width:40rem;font-size:.88rem">If the licensing site is unreachable, or you are using a key that is not on this account, type or paste the full key here. You can also edit the field after choosing from the dropdown.</p>
         <div class="form-row"><label style="display:flex;align-items:center;gap:.4rem;text-transform:none;letter-spacing:0;color:var(--text)"><input id="licDontVerify" type="checkbox"> Don't verify cert</label></div>
       </div>
       <div class="qa-actions" style="margin-top:.75rem">
-        <button class="btn btn-primary btn-sm" onclick="queueLicenseActivate()">Activate</button>
+)_BE3_" +
+  R"_BE4_(        <button class="btn btn-primary btn-sm" onclick="queueLicenseActivate()">Activate</button>
         <button class="btn btn-ghost btn-sm" onclick="queueLicenseRefresh()">Refresh License</button>
         <button class="btn btn-outline-danger btn-sm" onclick="queueLicenseClearCache()">Clear Cache</button>
       </div>
@@ -959,8 +969,7 @@ static const std::string kEmbeddedDashboardHtml =
     <div class="panel-card cmd-compose-card" id="machCmdSection">
       <div class="cmd-compose-head">
         <h3>Queue a command</h3>
-)_BE3_" +
-  R"_BE4_(        <button type="button" class="btn btn-ghost btn-sm" onclick="resetCmdForm()" title="Clear args, schedule, and message">Reset form</button>
+        <button type="button" class="btn btn-ghost btn-sm" onclick="resetCmdForm()" title="Clear args, schedule, and message">Reset form</button>
       </div>
       <form class="cmd-compose-form" action="#" onsubmit="event.preventDefault();sendCmd();return false;">
         <div class="cmd-compose-grid">
@@ -1867,6 +1876,12 @@ static const std::string kEmbeddedManagerJs =
 
 const API = '/api';
 const LIC_SERVER_URL = 'https://www.bsafesoft.com';
+/** Licensing server URL for remote license-activate (portal base from settings when configured). */
+var effectiveLicenseServerUrl = LIC_SERVER_URL;
+/** True after last /api/settings load when portal credential is stored on the Manager. */
+var portalJwtConfigured = false;
+/** Licenses from last successful portal overview (for License tab dropdown). */
+var portalAccountLicenses = [];
 var csrfToken = '';
 
 // ---------------------------------------------------------------------------
@@ -1917,7 +1932,7 @@ async function api(method, path, body = null) {
     opts.headers['Content-Type'] = 'application/json';
     opts.body = JSON.stringify(body);
   }
-  if (csrfToken && (method === 'POST' || method === 'PUT' || method === 'DELETE')) {
+  if (csrfToken && (method === 'POST' || method === 'PUT' || method === 'PATCH' || method === 'DELETE')) {
     opts.headers['X-CSRF-Token'] = csrfToken;
   }
   try {
@@ -2199,7 +2214,8 @@ function upsertActivityLocal(act) {
   else activities.push(act);
 }
 
-function upsertReportLocal(rep) {
+)_BE0_") +
+  R"_BE1_(function upsertReportLocal(rep) {
   if (!rep || !rep.machine) return;
   reports.unshift(rep);
   if (reports.length > 600) reports.length = 600;
@@ -2214,8 +2230,7 @@ function dashWsDispatch(msg) {
   var type = msg.type || '';
 
   if (type === 'ipc_result') {
-)_BE0_") +
-  R"_BE1_(    var reqId = msg.reqId || '';
+    var reqId = msg.reqId || '';
     var pending = dashWsPending[reqId];
     if (pending) {
       clearTimeout(pending.timer);
@@ -2584,7 +2599,8 @@ function statusLine(m, p) {
   return '<div class="status-line" style="color:var(--muted)">Idle</div>';
 }
 
-// ---------------------------------------------------------------------------
+)_BE1_" +
+  R"_BE2_(// ---------------------------------------------------------------------------
 // Agent heartbeat / license helpers
 // ---------------------------------------------------------------------------
 function agentHeartbeatState(a) {
@@ -2594,8 +2610,7 @@ function agentHeartbeatState(a) {
   var age = Date.now() - d.getTime();
   if (age < 90000) return 'online';
   if (age < 300000) return 'stale';
-)_BE1_" +
-  R"_BE2_(  return 'offline';
+  return 'offline';
 }
 function agentOnline(a) { return agentHeartbeatState(a) === 'online'; }
 function agentWsTruthy(v) {
@@ -2872,7 +2887,8 @@ function renderMachines() {
   if (!el) return;
   var map = {};
   for (var i = 0; i < reports.length; i++) {
-    var r = reports[i];
+)_BE2_" +
+  R"_BE3_(    var r = reports[i];
     if (!map[r.machine] || r.finished > map[r.machine].finished) map[r.machine] = r;
   }
   var q = machineSearchTerm.trim().toLowerCase();
@@ -2880,8 +2896,7 @@ function renderMachines() {
     if (!q) return true;
     var blob = [r.machine, r.operation, r.volume, r.result].map(function (x) { return String(x || '').toLowerCase(); }).join(' ');
     return blob.indexOf(q) >= 0;
-)_BE2_" +
-  R"_BE3_(  }).sort(function (a, b) { return a.machine.localeCompare(b.machine); });
+  }).sort(function (a, b) { return a.machine.localeCompare(b.machine); });
   if (!entries.length) {
     el.innerHTML = '<div class="empty">' + (Object.keys(map).length ? 'No machines match current filter.' : 'No machines reporting yet.') + '</div>';
     return;
@@ -3132,7 +3147,8 @@ function showMachineTab(name, btn) {
   if (name === 'recover') {
     updateLiveChannelBanners();
     rcvShowView('home');
-    ensureManifestBrowseDelegate();
+)_BE3_" +
+  R"_BE4_(    ensureManifestBrowseDelegate();
     var rp = document.getElementById('recoverAddLocPanel');
     var tb = document.getElementById('recoverAddLocToggleBtn');
     if (rp) rp.style.display = 'none';
@@ -3140,8 +3156,7 @@ function showMachineTab(name, btn) {
     recoverClearAddLocationForm();
     recoverOverrideRepo = '';
     var repoInp = document.getElementById('recoverRepoInput');
-)_BE3_" +
-  R"_BE4_(    if (repoInp) repoInp.value = recoverEffectiveRepo();
+    if (repoInp) repoInp.value = recoverEffectiveRepo();
     loadRemoteDestinations().then(function () { recoverPopulateDestDropdown(); });
     loadRepoPreview();
     loadRemoteSnapshots();
@@ -3152,6 +3167,10 @@ function showMachineTab(name, btn) {
   if (name === 'commands') {
     updateCmdArgsHint();
     loadMachineCommands();
+  }
+  if (name === 'license') {
+    updateLicServerUrlDisplay();
+    rebuildLicKeyPortalSelect();
   }
 }
 
@@ -3453,7 +3472,8 @@ async function recoverSaveAddLocation() {
       loadRemoteSnapshots();
       return;
     }
-    if (msgEl) msgEl.innerHTML = '<div class="msg-err">' + escHtml((pr.addResult && (pr.addResult.error || pr.addResult.message)) || 'Failed') + '</div>';
+)_BE4_" +
+  R"_BE5_(    if (msgEl) msgEl.innerHTML = '<div class="msg-err">' + escHtml((pr.addResult && (pr.addResult.error || pr.addResult.message)) || 'Failed') + '</div>';
     return;
   }
   if (msgEl) msgEl.innerHTML = '<div class="msg-ok">Location saved.</div>';
@@ -3464,8 +3484,7 @@ async function recoverSaveAddLocation() {
 
 async function deleteDest(name) {
   if (!confirm('Delete location "' + name + '"?')) return;
-)_BE4_" +
-  R"_BE5_(  var msgEl = document.getElementById('destMsg');
+  var msgEl = document.getElementById('destMsg');
   var r = await agentIpc('delete_destination', { name: name });
   if (!r.ok) { if (msgEl) msgEl.innerHTML = '<div class="msg-err">' + escHtml(r.error || r.message || 'Failed') + '</div>'; return; }
   if (msgEl) msgEl.innerHTML = '<div class="msg-ok">Location deleted.</div>';
@@ -3819,14 +3838,14 @@ function planRemoveVolume() {
 function renderPlanVolumes() {
   var el = document.getElementById('planVolumeList');
   if (!el) return;
-  if (!planVolumes.length) { el.innerHTML = '<span class="detail" style="color:var(--muted)">No volumes selected</span>'; return; }
+)_BE5_" +
+  R"_BE6_(  if (!planVolumes.length) { el.innerHTML = '<span class="detail" style="color:var(--muted)">No volumes selected</span>'; return; }
   el.innerHTML = planVolumes.map(function (v) {
     return '<span class="plan-vol-item" data-vol="' + escHtml(v) + '" onclick="this.classList.toggle(\'selected\')" style="display:inline-block;padding:.2rem .6rem;margin:.15rem;border:1px solid var(--border);border-radius:4px;cursor:pointer;font-size:.82rem">' + escHtml(v) + '</span>';
   }).join('');
 }
 
-)_BE5_" +
-  R"_BE6_(function getScheduleString() {
+function getScheduleString() {
   var days = [];
   var checks = document.querySelectorAll('.sched-day:checked');
   for (var i = 0; i < checks.length; i++) days.push(checks[i].value);
@@ -4137,7 +4156,8 @@ function remoteFsRenderBstSearchResults(items) {
     var full = String(it.path || '').replace(/\//g, '\\');
     if (!full) continue;
     var name = it.name || agentFsBaseName(full) || 'bsafe.bst';
-    var fe = encodeURIComponent(full);
+)_BE6_" +
+  R"_BE7_(    var fe = encodeURIComponent(full);
     var ne = encodeURIComponent(name);
     h += '<tr class="remote-fs-row" data-full="' + fe + '" data-name="' + ne + '" data-type="file">';
     h += '<td>&#128196; ' + escHtml(name) + '</td>';
@@ -4149,8 +4169,7 @@ function remoteFsRenderBstSearchResults(items) {
   wrap.innerHTML = h;
 }
 
-)_BE6_" +
-  R"_BE7_(async function remoteFsFindBst() {
+async function remoteFsFindBst() {
   var msgEl = document.getElementById('remoteFsMsg');
   var wrap = document.getElementById('remoteFsTableWrap');
   if (remoteFsLoading) return;
@@ -4466,7 +4485,8 @@ async function refreshManifestBrowse() {
       } else if (!recoverSelectedManifest) {
         el.innerHTML = '<div class="recover-hint">Select a volume snapshot row above to load the same file list as the Configurator repo browser.</div>';
       } else {
-        el.innerHTML = '';
+)_BE7_" +
+  R"_BE8_(        el.innerHTML = '';
       }
     }
     syncManifestPathUi();
@@ -4479,8 +4499,7 @@ async function refreshManifestBrowse() {
     el.innerHTML = '<div class="msg-err">No <strong>default backup repository</strong> for this agent. Register a backup location or wait for a heartbeat that includes the repo path.</div>';
     return;
   }
-)_BE7_" +
-  R"_BE8_(  var destSel = document.getElementById('recoverBrowseDestSelect');
+  var destSel = document.getElementById('recoverBrowseDestSelect');
   var dest = destSel ? (destSel.value || '').trim() : '';
   var pwEl = document.getElementById('recoverBrowseEncryptPw');
   var password = pwEl ? (pwEl.value || '').trim() : '';
@@ -4747,14 +4766,14 @@ async function saveRemoteEmailConfig() {
     var provEl = document.getElementById('reportOAuthProvider');
     payload.oauthProvider = provEl ? provEl.value : 'microsoft';
     payload.oauthClientId = (document.getElementById('reportOAuthClientId').value || '').trim();
-    payload.oauthClientSecret = (document.getElementById('reportOAuthClientSecret').value || '').trim();
+)_BE8_" +
+  R"_BE9_(    payload.oauthClientSecret = (document.getElementById('reportOAuthClientSecret').value || '').trim();
     payload.oauthTenantId = (document.getElementById('reportOAuthTenantId').value || '').trim();
   } else {
     payload.smtpPassword = (document.getElementById('reportSmtpPass').value || '').trim();
   }
   var r = await agentIpc('report_email_set', payload);
-)_BE8_" +
-  R"_BE9_(  if (msgEl) msgEl.innerHTML = r.ok ? '<div class="msg-ok">Email config saved to agent.</div>' : '<div class="msg-err">' + escHtml(r.error || r.message || 'Failed') + '</div>';
+  if (msgEl) msgEl.innerHTML = r.ok ? '<div class="msg-ok">Email config saved to agent.</div>' : '<div class="msg-err">' + escHtml(r.error || r.message || 'Failed') + '</div>';
 }
 
 async function testRemoteEmail() {
@@ -4980,15 +4999,15 @@ function cmdQueueRowHtml(c) {
   if (c.schedule_utc) {
     whenHtml += '<div><span class="cmd-k">Scheduled</span> ' + escHtml(fmtTs(c.schedule_utc)) + '</div>';
   }
-  whenHtml += '<div><span class="cmd-k">Queued</span> ' + escHtml(fmtTs(c.created)) + '</div></div>';
+)_BE9_" +
+  R"_BE10_(  whenHtml += '<div><span class="cmd-k">Queued</span> ' + escHtml(fmtTs(c.created)) + '</div></div>';
   var args = (c.args || '').trim();
   var argsHtml = args
     ? detailCell(domSafeId(id) + '-args', args)
     : '<span class="cmd-meta-muted">No arguments</span>';
   var metaBits = [];
   if (c.createdBy) metaBits.push('By ' + escHtml(c.createdBy));
-)_BE9_" +
-  R"_BE10_(  if (c.correlation_id) {
+  if (c.correlation_id) {
     var cid = String(c.correlation_id);
     metaBits.push('Correlation ' + escHtml(cid.length > 22 ? cid.slice(0, 22) + '\u2026' : cid));
   }
@@ -5254,7 +5273,7 @@ async function sendCmd() {
 // License commands
 // ---------------------------------------------------------------------------
 function buildLicCommonArgs() {
-  var a = ['--license-server "' + LIC_SERVER_URL + '"'];
+  var a = ['--license-server "' + String(effectiveLicenseServerUrl || LIC_SERVER_URL).replace(/\\/g, '\\\\').replace(/"/g, '\\"') + '"'];
   var skip = !!document.getElementById('licDontVerify').checked;
   if (skip) a.push('--dont-verify-cert');
   return a;
@@ -5321,14 +5340,14 @@ function queueReportEmailSave() {
   if (authMethod === 'oauth2') {
     var provEl = document.getElementById('reportOAuthProvider');
     var prov = provEl ? provEl.value : 'microsoft';
-    args.push('--report-smtp-oauth-provider ' + prov);
+)_BE10_" +
+  R"_BE11_(    args.push('--report-smtp-oauth-provider ' + prov);
     var cid = (document.getElementById('reportOAuthClientId').value || '').trim();
     var csec = (document.getElementById('reportOAuthClientSecret').value || '').trim();
     var tid = (document.getElementById('reportOAuthTenantId').value || '').trim();
     if (cid) args.push('--report-smtp-oauth-client-id "' + esc(cid) + '"');
     if (csec) args.push('--report-smtp-oauth-client-secret "' + esc(csec) + '"');
-)_BE10_" +
-  R"_BE11_(    if (tid) args.push('--report-smtp-oauth-tenant-id "' + esc(tid) + '"');
+    if (tid) args.push('--report-smtp-oauth-tenant-id "' + esc(tid) + '"');
   } else {
     var pass = (document.getElementById('reportSmtpPass').value || '').trim();
     if (pass) args.push('--report-smtp-password "' + esc(pass) + '"');
@@ -5577,10 +5596,10 @@ function updateCmdArgsHint() {
     hint.textContent = 'Restore example: --manifest <file> --to <path> (adjust for your workflow).';
   } else if (op === 'license-activate') {
     args.placeholder = 'e.g. --license-key BSAFE-XXXX --dont-verify-cert';
-    hint.textContent = 'Required: --license-key (server auto-set to ' + LIC_SERVER_URL + ')';
+    hint.textContent = 'Required: --license-key (server auto-set to ' + (effectiveLicenseServerUrl || LIC_SERVER_URL) + ')';
   } else if (op === 'license-refresh') {
     args.placeholder = 'e.g. --dont-verify-cert';
-    hint.textContent = 'Server auto-set to ' + LIC_SERVER_URL + '.';
+    hint.textContent = 'Server auto-set to ' + (effectiveLicenseServerUrl || LIC_SERVER_URL) + '.';
   } else if (op === 'license-status') {
     args.placeholder = 'No extra args required';
     hint.textContent = 'Reads current machine license cache.';
@@ -5595,7 +5614,8 @@ function updateCmdArgsHint() {
     hint.textContent = 'Refresh machine identity details in repo database.';
   } else if (op === 'get-details') {
     args.placeholder = 'e.g. --repo D:\\BSAFERepo';
-    hint.textContent = 'Read repo details (includes stored BitLocker keys if present).';
+)_BE11_" +
+  R"_BE12_(    hint.textContent = 'Read repo details (includes stored BitLocker keys if present).';
   } else if (op === 'store-bitlocker') {
     args.placeholder = 'e.g. --repo D:\\BSAFERepo';
     hint.textContent = 'Collect BitLocker recovery keys from local drives and store in repo database.';
@@ -5603,8 +5623,7 @@ function updateCmdArgsHint() {
     args.placeholder = 'e.g. --repo D:\\BSAFERepo --name nightly --plan-type incremental --schedule-mode daily --schedule-time 02:00';
     hint.textContent = 'Create scheduled plan on agent (UTC schedule).';
   } else if (op === 'plan-update') {
-)_BE11_" +
-  R"_BE12_(    args.placeholder = 'e.g. --repo D:\\BSAFERepo --name nightly --schedule-mode weekly --schedule-time sun@02:00';
+    args.placeholder = 'e.g. --repo D:\\BSAFERepo --name nightly --schedule-mode weekly --schedule-time sun@02:00';
     hint.textContent = 'Update plan schedule or settings on agent.';
   } else if (op === 'plan-delete') {
     args.placeholder = 'e.g. --repo D:\\BSAFERepo --name nightly';
@@ -5887,7 +5906,8 @@ async function loadSettings() {
   if (res.ok && res.data) {
     var s = res.data;
     var apiKeyEl = document.getElementById('settingsApiKey');
-    var joinCmdEl = document.getElementById('settingsJoinCmd');
+)_BE12_" +
+  R"_BE13_(    var joinCmdEl = document.getElementById('settingsJoinCmd');
     var versionEl = document.getElementById('settingsVersion');
     var dataDirEl = document.getElementById('settingsDataDir');
     var tlsEl = document.getElementById('settingsTls');
@@ -5895,8 +5915,7 @@ async function loadSettings() {
     if (apiKeyEl) apiKeyEl.value = s.apiKey || '';
     var proto = s.tls ? 'https' : 'http';
     if (joinCmdEl) joinCmdEl.value = 'bsafe set-server --server-url ' + proto + '://<host>:' + (s.port || '') + ' --api-key ' + (s.apiKey || '');
-)_BE12_" +
-  R"_BE13_(    if (versionEl) versionEl.value = s.version || '-';
+    if (versionEl) versionEl.value = s.version || '-';
     if (dataDirEl) dataDirEl.value = s.dataDir || '-';
     if (tlsEl) tlsEl.value = s.tls ? 'Enabled' : 'Disabled';
     if (agentCountEl) agentCountEl.value = String(s.agentCount || 0);
@@ -5928,9 +5947,16 @@ async function loadSettings() {
       var b = (s.portalBaseUrl || '').trim() || LIC_SERVER_URL;
       linkAcct.href = b.replace(/\/+$/, '') + '/account';
     }
+    effectiveLicenseServerUrl = ((s.portalBaseUrl || '').trim().replace(/\/+$/, '') || LIC_SERVER_URL);
+    portalJwtConfigured = !!s.portalJwtConfigured;
+    updateLicServerUrlDisplay();
+    if (!portalJwtConfigured) {
+      portalAccountLicenses = [];
+    }
     var ov = document.getElementById('portalOverviewBox');
     if (ov && !ov.dataset.sticky) ov.innerHTML = '';
     if (s.portalJwtConfigured) await refreshPortalOverview();
+    else rebuildLicKeyPortalSelect();
   }
 }
 
@@ -5941,6 +5967,11 @@ function portalOverviewHtml(data) {
   var fullName = escHtml(prof.full_name || prof.fullName || '');
   var company = escHtml(prof.company_name || prof.companyName || '');
   var licenses = data.licenses || [];
+  var licKeyById = {};
+  for (var lix = 0; lix < licenses.length; lix++) {
+    var L0 = licenses[lix];
+    if (L0 && L0.id) licKeyById[L0.id] = String(L0.licenseKey || '').trim();
+  }
   var machines = data.machines || [];
   var h = '<div style="margin-bottom:.5rem"><strong>Account</strong> ';
   if (fullName) h += fullName + ' · ';
@@ -5960,13 +5991,31 @@ function portalOverviewHtml(data) {
   h += '<div style="margin:.5rem 0 .35rem"><strong>Activations</strong> (' + machines.length + ')</div>';
   if (!machines.length) h += '<div class="empty" style="margin:.25rem 0">None</div>';
   else {
-    h += '<table><thead><tr><th>Machine</th><th>Last seen</th></tr></thead><tbody>';
+    h += '<table><thead><tr><th>Machine</th><th>Machine ID</th><th>License</th><th>Last seen</th><th></th></tr></thead><tbody>';
     for (var j = 0; j < machines.length; j++) {
       var M = machines[j];
-      h += '<tr><td>' + escHtml(M.machineName || M.machineId || '') + '</td><td>' + escHtml(M.lastSeenAt || '') + '</td></tr>';
+      var lk = String(M.licenseKey || licKeyById[M.licenseId] || '').trim();
+      var planForMachine = '';
+      for (var px = 0; px < licenses.length; px++) {
+        if ((licenses[px].id || '') === (M.licenseId || '')) {
+          planForMachine = licenses[px].planName || licenses[px].planId || '';
+          break;
+        }
+      }
+      var seen = M.lastSeenAt ? fmtTs(M.lastSeenAt) : '';
+      h += '<tr><td>' + escHtml(M.machineName || M.machineId || '') + '</td>';
+      h += '<td><code style="font-size:.78rem">' + escHtml(M.machineId || '') + '</code></td>';
+      h += '<td>' + escHtml(planForMachine) + '</td><td>' + escHtml(seen) + '</td><td>';
+      if (lk) {
+        h += '<button type="button" class="btn btn-outline-danger btn-sm" onclick="portalRevokeMachine(this)" data-lk="' + escHtml(lk) + '" data-mid="' + escHtml(M.machineId || '') + '">Revoke</button>';
+      } else {
+        h += '<span class="detail">—</span>';
+      }
+      h += '</td></tr>';
     }
     h += '</tbody></table>';
   }
+  h += '<p class="detail" style="margin:.65rem 0 0">On each agent, open the <strong>License</strong> tab: choose a license from the portal dropdown when connected, or type the key manually if the site is unavailable.</p>';
   h += '<div style="margin-top:.75rem;padding-top:.75rem;border-top:1px solid var(--border,#ddd)">';
   h += '<strong>PE media token (optional)</strong>';
   h += '<div class="detail" style="margin:.25rem 0 .5rem">Download <code>bsafe-emergency.token</code> from the licensing server through this Manager (same connection as above). ';
@@ -6075,9 +6124,98 @@ async function disconnectPortal() {
   var res = await api('POST', API + '/settings', { clearPortalJwt: true });
   if (!res.ok) { showToast(res.error || 'Disconnect failed', 'error'); return; }
   showToast('Licensing connection removed from server', 'success');
+  portalAccountLicenses = [];
   var ov = document.getElementById('portalOverviewBox');
   if (ov) { ov.innerHTML = ''; ov.dataset.sticky = ''; }
   await loadSettings();
+}
+
+async function portalRevokeMachine(btn) {
+  if (!btn) return;
+  var lk = String(btn.getAttribute('data-lk') || '').trim();
+  var mid = String(btn.getAttribute('data-mid') || '').trim();
+  if (!lk || !mid) return;
+  if (!confirm('Revoke this activation on the licensing server for machine ID ' + mid + '? The agent must activate again to use that license.')) return;
+  btn.disabled = true;
+  var opts = { method: 'POST', headers: { 'Content-Type': 'application/json' } };
+  if (csrfToken) opts.headers['X-CSRF-Token'] = csrfToken;
+  opts.body = JSON.stringify({ licenseKey: lk, machineId: mid });
+  try {
+    var r = await fetch(API + '/licensing/portal-revoke-activation', opts);
+    if (r.status === 401) {
+      window.location.href = '/login';
+      return;
+    }
+    if (!r.ok) {
+      var msg = 'Revoke failed';
+      try {
+        var j = await r.json();
+        if (j && j.error) msg = j.error;
+      } catch (_) {
+        msg = 'HTTP ' + r.status;
+      }
+      showToast(msg, 'error');
+      return;
+    }
+    showToast('Activation revoked on licensing server', 'success');
+    await refreshPortalOverview();
+  } catch (e) {
+    showToast(e.message || 'Revoke failed', 'error');
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+function updateLicServerUrlDisplay() {
+  var el = document.getElementById('licServerUrlDisplay');
+  if (el) el.textContent = effectiveLicenseServerUrl || LIC_SERVER_URL;
+}
+
+function rebuildLicKeyPortalSelect() {
+  var row = document.getElementById('licKeyPortalRow');
+  var sel = document.getElementById('licKeyPortalSelect');
+  if (!sel) return;
+  if (!portalJwtConfigured) {
+    if (row) row.style.display = 'none';
+    return;
+  }
+  if (row) row.style.display = '';
+  var prev = String(sel.value || '').trim();
+  sel.innerHTML = '';
+  var placeholder = document.createElement('option');
+  placeholder.value = '';
+  placeholder.textContent = 'Select a license from your account…';
+  sel.appendChild(placeholder);
+  var list = portalAccountLicenses || [];
+  for (var i = 0; i < list.length; i++) {
+    var L = list[i];
+    if ((L.status || '') !== 'active') continue;
+    var ak = String(L.licenseKey || '').trim();
+    if (!ak) continue;
+    var opt = document.createElement('option');
+    opt.value = ak;
+    opt.textContent = (L.planName || L.planId || 'License') + ' · ' + ak.slice(0, 14) + '…';
+    sel.appendChild(opt);
+  }
+  if (sel.options.length === 1) {
+    placeholder.textContent = 'No licenses loaded — open Settings and click Refresh overview (or type the key below)';
+  }
+  if (prev) {
+    for (var j = 0; j < sel.options.length; j++) {
+      if (sel.options[j].value === prev) {
+        sel.selectedIndex = j;
+        break;
+      }
+    }
+  }
+  if (sel.dataset.bound !== '1') {
+    sel.dataset.bound = '1';
+    sel.addEventListener('change', function () {
+      var v = String(sel.value || '').trim();
+      var inp = document.getElementById('licKey');
+      if (v && inp) inp.value = v;
+    });
+  }
 }
 
 async function refreshPortalOverview() {
@@ -6088,10 +6226,15 @@ async function refreshPortalOverview() {
   if (!res.ok) {
     ov.innerHTML = '<div class="empty">' + escHtml(res.error || 'Could not load overview') + '</div>';
     ov.dataset.sticky = '1';
-    return;
+    rebuildLicKeyPortalSelect();
+)_BE13_" +
+  R"_BE14_(    return;
   }
+  portalAccountLicenses = (res.data && res.data.licenses && Array.isArray(res.data.licenses)) ? res.data.licenses : [];
   ov.innerHTML = portalOverviewHtml(res.data);
   ov.dataset.sticky = '1';
+  rebuildLicKeyPortalSelect();
+  updateLicServerUrlDisplay();
 }
 
 // ---------------------------------------------------------------------------
@@ -6215,8 +6358,7 @@ function debouncedRefresh() {
 
 async function refresh() {
   try {
-)_BE13_" +
-  R"_BE14_(    var info = document.getElementById('refreshInfo');
+    var info = document.getElementById('refreshInfo');
     if (info) info.textContent = 'Refreshing...';
     if (canOperateAgents() && !managerCfg) loadManagerConfig();
     var results = await Promise.all([
@@ -6315,6 +6457,7 @@ function setupGlobalSearch() {
   initPwToggles();
   initDisplayLocaleControl();
   await checkSession();
+  if (canOperateAgents()) loadSettings();
   refresh();
   // HTTP fallback only when dashboard WebSocket is down; live updates use WS push from the Manager process.
   setInterval(function () {

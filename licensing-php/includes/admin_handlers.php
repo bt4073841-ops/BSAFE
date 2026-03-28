@@ -917,6 +917,282 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $action === 'save-billing') {
     exit;
 }
 
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && $action === 'stripe-catalog-fetch') {
+    require_once __DIR__ . '/billing.php';
+    $billingCfg = get_billing_cfg($store, $cfg);
+    if (($billingCfg['stripe_secret_key'] ?? '') === '') {
+        $_SESSION['admin_message'] = 'Configure your Stripe secret key first.';
+        header('Location: ' . $adminBaseUrl . '/products?sub=billing');
+        exit;
+    }
+    try {
+        $catalog = stripe_admin_fetch_catalog($billingCfg);
+        $_SESSION['stripe_catalog_cache'] = ['at' => time(), 'products' => $catalog];
+        $_SESSION['admin_message'] = 'Loaded ' . count($catalog) . ' Stripe product(s). Use the map below to connect prices to store plans.';
+    } catch (Throwable $e) {
+        error_log('[BSAFE] stripe-catalog-fetch: ' . $e->getMessage());
+        $_SESSION['admin_message'] = 'Stripe catalog failed: ' . $e->getMessage();
+    }
+    header('Location: ' . $adminBaseUrl . '/products?sub=billing');
+    exit;
+}
+
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && $action === 'stripe-catalog-clear') {
+    unset($_SESSION['stripe_catalog_cache']);
+    $_SESSION['admin_message'] = 'Catalog cache cleared.';
+    header('Location: ' . $adminBaseUrl . '/products?sub=billing');
+    exit;
+}
+
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && $action === 'stripe-save-price-map') {
+    require_once __DIR__ . '/billing.php';
+    $planIds = ['home', 'small_business', 'enterprise'];
+    $existing = stripe_parse_price_map_json($store->getSiteSetting('stripe_price_map') ?: '');
+    foreach ($planIds as $pid) {
+        if (!isset($existing[$pid]) || !is_array($existing[$pid])) {
+            $existing[$pid] = [];
+        }
+        $sub = trim((string) ($_POST['map_' . $pid . '_subscription'] ?? ''));
+        $per = trim((string) ($_POST['map_' . $pid . '_perpetual'] ?? ''));
+        if ($sub === '') {
+            unset($existing[$pid]['subscription']);
+        } else {
+            if (!preg_match('/^price_[a-zA-Z0-9]+$/', $sub)) {
+                $_SESSION['admin_message'] = 'Invalid subscription price id for ' . $pid . '.';
+                header('Location: ' . $adminBaseUrl . '/products?sub=billing');
+                exit;
+            }
+            $existing[$pid]['subscription'] = $sub;
+        }
+        if ($per === '') {
+            unset($existing[$pid]['perpetual']);
+        } else {
+            if (!preg_match('/^price_[a-zA-Z0-9]+$/', $per)) {
+                $_SESSION['admin_message'] = 'Invalid perpetual price id for ' . $pid . '.';
+                header('Location: ' . $adminBaseUrl . '/products?sub=billing');
+                exit;
+            }
+            $existing[$pid]['perpetual'] = $per;
+        }
+        if ($existing[$pid] === []) {
+            unset($existing[$pid]);
+        }
+    }
+    $store->upsertSiteSetting('stripe_price_map', json_encode($existing, JSON_UNESCAPED_SLASHES), iso_utc());
+    $_SESSION['admin_message'] = 'Stripe price map saved. It stays in sync with Products and pricing cents when amounts match (see billing docs).';
+    header('Location: ' . $adminBaseUrl . '/products?sub=billing');
+    exit;
+}
+
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && $action === 'stripe-create-product') {
+    require_once __DIR__ . '/billing.php';
+    $billingCfg = get_billing_cfg($store, $cfg);
+    if (($billingCfg['stripe_secret_key'] ?? '') === '') {
+        $_SESSION['admin_message'] = 'Stripe not configured.';
+        header('Location: ' . $adminBaseUrl . '/products?sub=billing');
+        exit;
+    }
+    $name = trim((string) ($_POST['new_product_name'] ?? ''));
+    $desc = trim((string) ($_POST['new_product_description'] ?? ''));
+    $planMeta = trim((string) ($_POST['new_product_plan_id'] ?? ''));
+    if ($name === '') {
+        $_SESSION['admin_message'] = 'Product name is required.';
+        header('Location: ' . $adminBaseUrl . '/products?sub=billing');
+        exit;
+    }
+    $metadata = [];
+    if ($planMeta !== '' && in_array($planMeta, ['home', 'small_business', 'enterprise'], true)) {
+        $metadata['bsafe_plan_id'] = $planMeta;
+    }
+    try {
+        stripe_create_product_api($billingCfg, $name, $desc, $metadata);
+        $_SESSION['admin_message'] = 'Stripe product created. Load catalog again to see it.';
+    } catch (Throwable $e) {
+        error_log('[BSAFE] stripe-create-product: ' . $e->getMessage());
+        $_SESSION['admin_message'] = 'Create product failed: ' . $e->getMessage();
+    }
+    header('Location: ' . $adminBaseUrl . '/products?sub=billing');
+    exit;
+}
+
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && $action === 'stripe-create-price') {
+    require_once __DIR__ . '/billing.php';
+    $billingCfg = get_billing_cfg($store, $cfg);
+    if (($billingCfg['stripe_secret_key'] ?? '') === '') {
+        $_SESSION['admin_message'] = 'Stripe not configured.';
+        header('Location: ' . $adminBaseUrl . '/products?sub=billing');
+        exit;
+    }
+    $prodId = trim((string) ($_POST['stripe_price_product_id'] ?? ''));
+    $kind = trim((string) ($_POST['stripe_price_kind'] ?? 'subscription'));
+    $cents = isset($_POST['stripe_price_unit_cents']) ? (int) $_POST['stripe_price_unit_cents'] : 0;
+    if (!preg_match('/^prod_[a-zA-Z0-9]+$/', $prodId)) {
+        $_SESSION['admin_message'] = 'Enter a valid Stripe product id (prod_...).';
+        header('Location: ' . $adminBaseUrl . '/products?sub=billing');
+        exit;
+    }
+    try {
+        if ($kind === 'one_time') {
+            stripe_create_onetime_price($billingCfg, $prodId, max(1, $cents));
+            $_SESSION['admin_message'] = 'Created one-time (perpetual) price in Stripe.';
+        } else {
+            stripe_create_recurring_price($billingCfg, $prodId, max(1, $cents));
+            $_SESSION['admin_message'] = 'Created monthly recurring subscription price in Stripe.';
+        }
+    } catch (Throwable $e) {
+        error_log('[BSAFE] stripe-create-price: ' . $e->getMessage());
+        $_SESSION['admin_message'] = 'Create price failed: ' . $e->getMessage();
+    }
+    header('Location: ' . $adminBaseUrl . '/products?sub=billing');
+    exit;
+}
+
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && $action === 'stripe-archive-price') {
+    require_once __DIR__ . '/billing.php';
+    $billingCfg = get_billing_cfg($store, $cfg);
+    $priceId = trim((string) ($_POST['stripe_archive_price_id'] ?? ''));
+    if (!preg_match('/^price_[a-zA-Z0-9]+$/', $priceId)) {
+        $_SESSION['admin_message'] = 'Invalid price id.';
+        header('Location: ' . $adminBaseUrl . '/products?sub=billing');
+        exit;
+    }
+    try {
+        stripe_set_price_active($billingCfg, $priceId, false);
+        $_SESSION['admin_message'] = 'Price archived (deactivated) in Stripe. Existing subscriptions keep their price.';
+    } catch (Throwable $e) {
+        error_log('[BSAFE] stripe-archive-price: ' . $e->getMessage());
+        $_SESSION['admin_message'] = 'Archive price failed: ' . $e->getMessage();
+    }
+    header('Location: ' . $adminBaseUrl . '/products?sub=billing');
+    exit;
+}
+
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && $action === 'stripe-archive-product') {
+    require_once __DIR__ . '/billing.php';
+    $billingCfg = get_billing_cfg($store, $cfg);
+    $productId = trim((string) ($_POST['stripe_archive_product_id'] ?? ''));
+    if (!preg_match('/^prod_[a-zA-Z0-9]+$/', $productId)) {
+        $_SESSION['admin_message'] = 'Invalid product id.';
+        header('Location: ' . $adminBaseUrl . '/products?sub=billing');
+        exit;
+    }
+    try {
+        stripe_set_product_active($billingCfg, $productId, false);
+        $_SESSION['admin_message'] = 'Product archived in Stripe.';
+    } catch (Throwable $e) {
+        error_log('[BSAFE] stripe-archive-product: ' . $e->getMessage());
+        $_SESSION['admin_message'] = 'Archive product failed: ' . $e->getMessage();
+    }
+    header('Location: ' . $adminBaseUrl . '/products?sub=billing');
+    exit;
+}
+
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && $action === 'stripe-rename-product') {
+    require_once __DIR__ . '/billing.php';
+    $billingCfg = get_billing_cfg($store, $cfg);
+    $productId = trim((string) ($_POST['stripe_rename_product_id'] ?? ''));
+    $newName = trim((string) ($_POST['stripe_rename_product_name'] ?? ''));
+    if (!preg_match('/^prod_[a-zA-Z0-9]+$/', $productId) || $newName === '') {
+        $_SESSION['admin_message'] = 'Valid product id and name required.';
+        header('Location: ' . $adminBaseUrl . '/products?sub=billing');
+        exit;
+    }
+    try {
+        stripe_update_product_name($billingCfg, $productId, $newName);
+        $_SESSION['admin_message'] = 'Product name updated in Stripe.';
+    } catch (Throwable $e) {
+        error_log('[BSAFE] stripe-rename-product: ' . $e->getMessage());
+        $_SESSION['admin_message'] = 'Rename failed: ' . $e->getMessage();
+    }
+    header('Location: ' . $adminBaseUrl . '/products?sub=billing');
+    exit;
+}
+
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && $action === 'stripe-push-plans-to-stripe') {
+    require_once __DIR__ . '/billing.php';
+    $billingCfg = get_billing_cfg($store, $cfg);
+    if (($billingCfg['stripe_secret_key'] ?? '') === '') {
+        $_SESSION['admin_message'] = 'Stripe not configured.';
+        header('Location: ' . $adminBaseUrl . '/products?sub=billing');
+        exit;
+    }
+    $selected = $_POST['push_plan'] ?? [];
+    if (!is_array($selected)) {
+        $selected = [];
+    }
+    $valid = ['home', 'small_business', 'enterprise'];
+    $selected = array_values(array_intersect($valid, $selected));
+    if ($selected === []) {
+        $_SESSION['admin_message'] = 'Select at least one plan to push.';
+        header('Location: ' . $adminBaseUrl . '/products?sub=billing');
+        exit;
+    }
+    $productPricingRaw = $store->getSiteSetting('product_pricing') ?: '';
+    $productPricing = [];
+    if ($productPricingRaw !== '') {
+        $d = json_decode($productPricingRaw, true);
+        if (is_array($d)) {
+            $productPricing = $d;
+        }
+    }
+    $productPlans = [
+        'home' => ['name' => 'Home', 'description' => 'Small setup. Full features.', 'priceCents' => 799, 'priceCentsPerpetual' => 48000],
+        'small_business' => ['name' => 'Small Business', 'description' => 'Higher seat limits for growing teams.', 'priceCents' => 699, 'priceCentsPerpetual' => 42000],
+        'enterprise' => ['name' => 'Enterprise', 'description' => 'High volume. Full features.', 'priceCents' => 599, 'priceCentsPerpetual' => 36000],
+    ];
+    foreach ($productPlans as $id => $defaults) {
+        $ov = $productPricing[$id] ?? [];
+        $productPlans[$id]['description'] = isset($ov['description']) && $ov['description'] !== '' ? (string) $ov['description'] : $defaults['description'];
+        $productPlans[$id]['priceCents'] = isset($ov['priceCents']) && is_numeric($ov['priceCents']) ? (int) $ov['priceCents'] : $defaults['priceCents'];
+        $productPlans[$id]['priceCentsPerpetual'] = isset($ov['priceCentsPerpetual']) && is_numeric($ov['priceCentsPerpetual']) ? (int) $ov['priceCentsPerpetual'] : $defaults['priceCentsPerpetual'];
+    }
+    $map = stripe_parse_price_map_json($store->getSiteSetting('stripe_price_map') ?: '');
+    $now = iso_utc();
+    try {
+        foreach ($selected as $planId) {
+            $info = $productPlans[$planId];
+            $subCents = max(1, (int) $info['priceCents']);
+            $permCents = max(1, (int) $info['priceCentsPerpetual']);
+            $oldSub = stripe_lookup_price_id_from_map($map, $planId, 'subscription');
+            $oldPerm = stripe_lookup_price_id_from_map($map, $planId, 'perpetual');
+            foreach ([$oldSub, $oldPerm] as $op) {
+                if ($op !== null && $op !== '') {
+                    try {
+                        stripe_set_price_active($billingCfg, $op, false);
+                    } catch (Throwable $e) {
+                        /* continue; old price may already be inactive */
+                    }
+                }
+            }
+            $prodId = stripe_find_product_id_by_plan_metadata($billingCfg, $planId);
+            if ($prodId === null) {
+                $prodId = stripe_create_product_api(
+                    $billingCfg,
+                    'BSAFE ' . $info['name'],
+                    $info['description'],
+                    ['bsafe_plan_id' => $planId]
+                );
+            }
+            $newSub = stripe_create_recurring_price($billingCfg, $prodId, $subCents);
+            $newPerm = stripe_create_onetime_price($billingCfg, $prodId, $permCents);
+            if (!isset($map[$planId]) || !is_array($map[$planId])) {
+                $map[$planId] = [];
+            }
+            $map[$planId]['subscription'] = $newSub;
+            $map[$planId]['perpetual'] = $newPerm;
+        }
+        $store->upsertSiteSetting('stripe_price_map', json_encode($map, JSON_UNESCAPED_SLASHES), $now);
+        $catalog = stripe_admin_fetch_catalog($billingCfg);
+        $_SESSION['stripe_catalog_cache'] = ['at' => time(), 'products' => $catalog];
+        $_SESSION['admin_message'] = 'Created or updated Stripe prices from portal pricing and refreshed the catalog. Previous mapped prices for selected plans were archived in Stripe.';
+    } catch (Throwable $e) {
+        error_log('[BSAFE] stripe-push-plans: ' . $e->getMessage());
+        $_SESSION['admin_message'] = 'Push to Stripe failed: ' . $e->getMessage();
+    }
+    header('Location: ' . $adminBaseUrl . '/products?sub=billing');
+    exit;
+}
+
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && $action === 'save-product-pricing') {
     $planIds = ['home', 'small_business', 'enterprise'];
     $productPricing = [];

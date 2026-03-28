@@ -1551,7 +1551,7 @@ $hideAdminTabs = false;
         </select></div>
       </div>
       <h4 class="mt-1">Stripe catalog Price IDs</h4>
-      <p class="text-muted mb-1" style="font-size:.85rem">Optional. Map each paid plan id to Stripe <code>price_...</code> IDs for <strong>one-time USD</strong> prices where the Stripe unit amount is the <strong>per-seat</strong> price (same cents as Admin &gt; Products). Checkout sends quantity = seat count. If empty, the portal builds line items from server pricing (legacy). Nonprofit and reseller discounts still use server-built amounts so catalog prices stay aligned with list pricing. See <code>docs/developer/licensing-php/STRIPE_SETUP.md</code>.</p>
+      <p class="text-muted mb-1" style="font-size:.85rem">Optional JSON map of plan id to <code>subscription</code> (recurring <strong>monthly</strong> per-seat USD <a href="https://docs.stripe.com/api/prices/object" target="_blank" rel="noopener">Price</a>) and <code>perpetual</code> (one-time per-seat USD Price). Unit amounts must match <strong>Products and pricing</strong> cents so checkout can use catalog mode. Quantity at checkout is seat count. Use <strong>Stripe catalog (API)</strong> below to create prices and fill this map without the Stripe Dashboard. If empty or amounts differ, the portal uses dynamic Checkout line items. Nonprofit and reseller discounts still use server-built amounts when the effective price differs from list.</p>
       <label for="stripe_price_map">stripe_price_map (JSON)</label>
       <textarea id="stripe_price_map" name="stripe_price_map" rows="12" style="width:100%;max-width:50rem;font-family:ui-monospace,monospace;font-size:.85rem" class="mb-1"><?= htmlspecialchars((string) ($store->getSiteSetting('stripe_price_map') ?: '')) ?></textarea>
       <p class="text-muted mb-1" style="font-size:.8rem">Example:<br><code>{"home":{"subscription":"price_xxx","perpetual":"price_yyy"},"small_business":{"subscription":"price_...","perpetual":"price_..."},"enterprise":{"subscription":"price_...","perpetual":"price_..."}}</code></p>
@@ -1570,6 +1570,197 @@ $hideAdminTabs = false;
       <button type="submit" class="btn">Save billing settings</button>
     </form>
   </div>
+  <?php
+  $stripeCatalogCache = $_SESSION['stripe_catalog_cache'] ?? null;
+  $stripeCatalogProducts = (is_array($stripeCatalogCache) && isset($stripeCatalogCache['products']) && is_array($stripeCatalogCache['products']))
+      ? $stripeCatalogCache['products']
+      : null;
+  $stripeMapDecoded = [];
+  $stripeMapRaw = (string) ($store->getSiteSetting('stripe_price_map') ?: '');
+  if ($stripeMapRaw !== '') {
+      $md = json_decode($stripeMapRaw, true);
+      if (is_array($md)) {
+          $stripeMapDecoded = $md;
+      }
+  }
+  $stripeHasKey = (bool) $store->getSiteSetting('stripe_secret_key');
+  ?>
+  <?php if ($stripeHasKey): ?>
+  <div class="card">
+    <h3>Stripe catalog (API)</h3>
+    <p class="text-muted mb-1" style="font-size:.85rem">List and manage <a href="https://docs.stripe.com/api/products" target="_blank" rel="noopener">Products</a> and <a href="https://docs.stripe.com/api/prices/object" target="_blank" rel="noopener">Prices</a> without opening the Stripe Dashboard. Map recurring monthly and one-time per-seat prices to your store plans. <strong>Push from portal</strong> uses the cents from <a href="<?= htmlspecialchars($adminBaseUrl . '/products?sub=pricing') ?>">Products and pricing</a>, creates or reuses a product with metadata <code>bsafe_plan_id</code>, creates new Stripe prices, updates <code>stripe_price_map</code>, and archives the previous mapped prices for those plans.</p>
+    <div class="row" style="flex-wrap:wrap;gap:.5rem;align-items:center;margin-bottom:1rem">
+      <form method="post" action="<?= htmlspecialchars($adminAction) ?>" style="display:inline">
+        <?= $adminCsrfField ?>
+        <input type="hidden" name="action" value="stripe-catalog-fetch">
+        <button type="submit" class="btn btn-green">Load catalog from Stripe</button>
+      </form>
+      <form method="post" action="<?= htmlspecialchars($adminAction) ?>" style="display:inline" onsubmit="return confirm('Clear cached catalog from this browser session?');">
+        <?= $adminCsrfField ?>
+        <input type="hidden" name="action" value="stripe-catalog-clear">
+        <button type="submit" class="btn-outline">Clear cache</button>
+      </form>
+    </div>
+    <?php if ($stripeCatalogProducts !== null): ?>
+    <p class="text-muted mb-1" style="font-size:.8rem">Showing <?= (int) count($stripeCatalogProducts) ?> product(s). Inactive items can still appear; map only active prices for new checkouts.</p>
+    <div class="overflow-auto mb-1">
+    <table class="mb-1">
+      <thead><tr><th>Product</th><th>ID</th><th>Prices</th><th>Actions</th></tr></thead>
+      <tbody>
+      <?php foreach ($stripeCatalogProducts as $sp): ?>
+      <?php if (!is_array($sp)) { continue; } ?>
+      <tr>
+        <td>
+          <strong><?= htmlspecialchars((string) ($sp['name'] ?? '')) ?></strong>
+          <?php if (empty($sp['active'])): ?><span class="text-muted"> (inactive)</span><?php endif; ?>
+          <?php
+            $pm = $sp['metadata'] ?? [];
+            if (is_array($pm) && ($pm['bsafe_plan_id'] ?? '') !== ''):
+          ?>
+          <br><span class="text-muted" style="font-size:.8rem">bsafe_plan_id: <?= htmlspecialchars((string) $pm['bsafe_plan_id']) ?></span>
+          <?php endif; ?>
+        </td>
+        <td class="mono" style="font-size:.8rem"><?= htmlspecialchars((string) ($sp['id'] ?? '')) ?></td>
+        <td style="font-size:.85rem;max-width:28rem">
+          <?php
+          $prices = $sp['prices'] ?? [];
+          if (!is_array($prices) || $prices === []):
+          ?><span class="text-muted">No prices</span><?php else: ?>
+          <ul style="margin:0;padding-left:1.2rem">
+            <?php foreach ($prices as $pr): ?>
+            <?php if (!is_array($pr)) { continue; } ?>
+            <li class="mono"><?= htmlspecialchars((string) ($pr['id'] ?? '')) ?>
+              — <?= strtoupper(htmlspecialchars((string) ($pr['currency'] ?? 'usd'))) ?> <?= number_format(((int) ($pr['unit_amount'] ?? 0)) / 100, 2) ?>
+              <?php if (($pr['type'] ?? '') === 'recurring'): ?>
+                /<?= htmlspecialchars((string) ($pr['interval'] ?? '?')) ?>
+                <?php if ((int) ($pr['interval_count'] ?? 1) !== 1): ?> ×<?= (int) ($pr['interval_count'] ?? 1) ?><?php endif; ?>
+              <?php else: ?> one-time<?php endif; ?>
+              <?php if (empty($pr['active'])): ?><span class="text-muted"> (inactive)</span><?php endif; ?>
+            </li>
+            <?php endforeach; ?>
+          </ul>
+          <?php endif; ?>
+        </td>
+        <td style="white-space:nowrap">
+          <form method="post" action="<?= htmlspecialchars($adminAction) ?>" style="display:inline" onsubmit="return confirm('Archive this product in Stripe?');">
+            <?= $adminCsrfField ?>
+            <input type="hidden" name="action" value="stripe-archive-product">
+            <input type="hidden" name="stripe_archive_product_id" value="<?= htmlspecialchars((string) ($sp['id'] ?? '')) ?>">
+            <button type="submit" class="btn-outline btn-sm">Archive product</button>
+          </form>
+        </td>
+      </tr>
+      <tr>
+        <td colspan="4" style="background:#1a1b26;padding:.5rem">
+          <form method="post" action="<?= htmlspecialchars($adminAction) ?>" class="row" style="flex-wrap:wrap;gap:.5rem;align-items:flex-end">
+            <?= $adminCsrfField ?>
+            <input type="hidden" name="action" value="stripe-rename-product">
+            <input type="hidden" name="stripe_rename_product_id" value="<?= htmlspecialchars((string) ($sp['id'] ?? '')) ?>">
+            <div><label style="font-size:.8rem">Rename</label><input type="text" name="stripe_rename_product_name" value="<?= htmlspecialchars((string) ($sp['name'] ?? '')) ?>" style="max-width:14rem"></div>
+            <button type="submit" class="btn-sm">Save name</button>
+          </form>
+          <form method="post" action="<?= htmlspecialchars($adminAction) ?>" class="row mt-1" style="flex-wrap:wrap;gap:.5rem;align-items:flex-end">
+            <?= $adminCsrfField ?>
+            <input type="hidden" name="action" value="stripe-create-price">
+            <input type="hidden" name="stripe_price_product_id" value="<?= htmlspecialchars((string) ($sp['id'] ?? '')) ?>">
+            <div><label style="font-size:.8rem">New price (cents / seat)</label><input type="number" name="stripe_price_unit_cents" min="1" step="1" placeholder="799" style="max-width:6rem"></div>
+            <div><label style="font-size:.8rem">Type</label>
+              <select name="stripe_price_kind">
+                <option value="subscription">Monthly subscription</option>
+                <option value="one_time">One-time (perpetual)</option>
+              </select>
+            </div>
+            <button type="submit" class="btn-sm btn-green">Add price</button>
+          </form>
+          <?php
+          $priceRows = $sp['prices'] ?? [];
+          if (is_array($priceRows)):
+            foreach ($priceRows as $pr):
+              if (!is_array($pr) || ($pr['id'] ?? '') === '') { continue; }
+              $pid = (string) $pr['id'];
+          ?>
+          <form method="post" action="<?= htmlspecialchars($adminAction) ?>" style="display:inline;margin-left:.35rem" onsubmit="return confirm('Archive price <?= htmlspecialchars($pid) ?>? Subscriptions using it keep billing.');">
+            <?= $adminCsrfField ?>
+            <input type="hidden" name="action" value="stripe-archive-price">
+            <input type="hidden" name="stripe_archive_price_id" value="<?= htmlspecialchars($pid) ?>">
+            <button type="submit" class="btn-outline btn-sm" style="margin-top:.35rem">Archive <?= htmlspecialchars(substr($pid, 0, 14)) ?>…</button>
+          </form>
+          <?php
+            endforeach;
+          endif;
+          ?>
+        </td>
+      </tr>
+      <?php endforeach; ?>
+      </tbody>
+    </table>
+    </div>
+    <?php else: ?>
+    <p class="text-muted mb-1">Click <strong>Load catalog from Stripe</strong> to fetch products and prices.</p>
+    <?php endif; ?>
+
+    <h4 class="mt-1">Map catalog prices to store plans</h4>
+    <p class="text-muted mb-1" style="font-size:.85rem">Subscription = recurring monthly per seat. Perpetual = one-time per seat. Load the catalog first for dropdowns; you can still paste a <code>price_</code> id manually in the JSON field above if needed.</p>
+    <form method="post" action="<?= htmlspecialchars($adminAction) ?>">
+      <?= $adminCsrfField ?>
+      <input type="hidden" name="action" value="stripe-save-price-map">
+      <?php
+      $mapPlans = [
+          'home' => 'Home',
+          'small_business' => 'Small Business',
+          'enterprise' => 'Enterprise',
+      ];
+      foreach ($mapPlans as $mid => $mlabel):
+          $row = (isset($stripeMapDecoded[$mid]) && is_array($stripeMapDecoded[$mid])) ? $stripeMapDecoded[$mid] : [];
+          $curSub = (string) ($row['subscription'] ?? '');
+          $curPerm = (string) ($row['perpetual'] ?? '');
+      ?>
+      <div class="card" style="padding:.75rem;margin-bottom:.75rem">
+        <strong><?= htmlspecialchars($mlabel) ?></strong> <span class="text-muted mono" style="font-size:.8rem"><?= htmlspecialchars($mid) ?></span>
+        <div class="row mt-1" style="gap:1rem;flex-wrap:wrap">
+          <div style="min-width:14rem;flex:1">
+            <label>Subscription (monthly)</label>
+            <select name="map_<?= htmlspecialchars($mid) ?>_subscription" style="width:100%;max-width:100%"><?= stripe_admin_options_for_map($stripeCatalogProducts, 'subscription', $curSub) ?></select>
+          </div>
+          <div style="min-width:14rem;flex:1">
+            <label>Perpetual (one-time)</label>
+            <select name="map_<?= htmlspecialchars($mid) ?>_perpetual" style="width:100%;max-width:100%"><?= stripe_admin_options_for_map($stripeCatalogProducts, 'perpetual', $curPerm) ?></select>
+          </div>
+        </div>
+      </div>
+      <?php endforeach; ?>
+      <button type="submit" class="btn btn-green">Save price map</button>
+    </form>
+
+    <h4 class="mt-1">Create product in Stripe</h4>
+    <form method="post" action="<?= htmlspecialchars($adminAction) ?>" class="row" style="flex-wrap:wrap;gap:.75rem;align-items:flex-end">
+      <?= $adminCsrfField ?>
+      <input type="hidden" name="action" value="stripe-create-product">
+      <div><label>Name</label><input type="text" name="new_product_name" required placeholder="BSAFE Home" style="min-width:12rem"></div>
+      <div><label>Description (optional)</label><input type="text" name="new_product_description" style="min-width:16rem"></div>
+      <div><label>Link to plan (metadata)</label>
+        <select name="new_product_plan_id">
+          <option value="">(none)</option>
+          <option value="home">home</option>
+          <option value="small_business">small_business</option>
+          <option value="enterprise">enterprise</option>
+        </select>
+      </div>
+      <button type="submit" class="btn">Create product</button>
+    </form>
+
+    <h4 class="mt-1">Push portal prices to Stripe</h4>
+    <p class="text-muted mb-1" style="font-size:.85rem">Uses <strong>Products and pricing</strong> cents. For each selected plan: finds or creates a Stripe product with <code>bsafe_plan_id</code>, creates new subscription and perpetual prices, updates the map, and deactivates previously mapped prices for that plan.</p>
+    <form method="post" action="<?= htmlspecialchars($adminAction) ?>">
+      <?= $adminCsrfField ?>
+      <input type="hidden" name="action" value="stripe-push-plans-to-stripe">
+      <label class="mr-1"><input type="checkbox" name="push_plan[]" value="home"> Home</label>
+      <label class="mr-1"><input type="checkbox" name="push_plan[]" value="small_business"> Small Business</label>
+      <label class="mr-1"><input type="checkbox" name="push_plan[]" value="enterprise"> Enterprise</label>
+      <p class="mt-1 mb-0"><button type="submit" class="btn btn-green" onclick="return confirm('Create new Stripe prices and update the price map for selected plans?');">Push selected plans to Stripe</button></p>
+    </form>
+  </div>
+  <?php endif; ?>
   <?php endif; ?>
   <?php if (empty($adminSubTabs) || ($adminSub ?? '') === 'sales'): ?>
   <?php

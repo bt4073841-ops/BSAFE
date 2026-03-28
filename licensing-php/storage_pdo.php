@@ -251,7 +251,8 @@ class PdoStore implements LicensingStorageInterface {
     }
 
     public function getAccountOverview(string $userId): ?array {
-        $st = $this->pdo->prepare('SELECT user_id, full_name, company_name, mfa_email_enabled, timezone, date_locale FROM user_profiles WHERE user_id = ?');
+        $this->ensureStripeBillingSchema();
+        $st = $this->pdo->prepare('SELECT user_id, full_name, company_name, mfa_email_enabled, timezone, date_locale, COALESCE(stripe_customer_id, \'\') AS stripe_customer_id FROM user_profiles WHERE user_id = ?');
         $st->execute([$userId]);
         $pro = $st->fetch(PDO::FETCH_ASSOC);
         $st = $this->pdo->prepare('SELECT email FROM users WHERE id = ?');
@@ -259,10 +260,17 @@ class PdoStore implements LicensingStorageInterface {
         $u = $st->fetch(PDO::FETCH_ASSOC);
         if (!$pro || !$u) return null;
         $licenses = [];
-        $st = $this->pdo->prepare('SELECT id, license_key, plan_id, status, seat_limit, created_at, expires_at FROM licenses WHERE user_id = ? ORDER BY created_at DESC');
+        $st = $this->pdo->prepare('SELECT id, license_key, plan_id, status, seat_limit, created_at, expires_at, COALESCE(stripe_subscription_id, \'\') AS stripe_subscription_id, COALESCE(subscription_status, \'\') AS subscription_status, COALESCE(subscription_cancel_at_period_end, 0) AS subscription_cancel_at_period_end FROM licenses WHERE user_id = ? ORDER BY created_at DESC');
         $st->execute([$userId]);
         while ($row = $st->fetch(PDO::FETCH_ASSOC)) {
-            $licenses[] = ['id' => $row['id'], 'licenseKey' => $row['license_key'], 'planId' => $row['plan_id'], 'status' => $row['status'], 'seatLimit' => (int) $row['seat_limit'], 'createdAt' => $row['created_at'] ?? '', 'expiresAt' => $row['expires_at'] ?? ''];
+            $lic = ['id' => $row['id'], 'licenseKey' => $row['license_key'], 'planId' => $row['plan_id'], 'status' => $row['status'], 'seatLimit' => (int) $row['seat_limit'], 'createdAt' => $row['created_at'] ?? '', 'expiresAt' => $row['expires_at'] ?? ''];
+            $ssub = trim((string) ($row['stripe_subscription_id'] ?? ''));
+            if ($ssub !== '') {
+                $lic['stripeSubscriptionId'] = $ssub;
+                $lic['subscriptionStatus'] = (string) ($row['subscription_status'] ?? '');
+                $lic['subscriptionCancelAtPeriodEnd'] = !empty($row['subscription_cancel_at_period_end']);
+            }
+            $licenses[] = $lic;
         }
         $identities = [];
         $st = $this->pdo->prepare('SELECT provider, email FROM external_identities WHERE user_id = ?');
@@ -284,6 +292,7 @@ class PdoStore implements LicensingStorageInterface {
                 'mfa_email_enabled' => (bool)($pro['mfa_email_enabled'] ?? 0),
                 'timezone' => $pro['timezone'] ?? 'UTC',
                 'date_locale' => $pro['date_locale'] ?? '',
+                'stripeCustomerId' => trim((string) ($pro['stripe_customer_id'] ?? '')),
             ],
             'licenses' => $licenses,
             'identities' => $identities,
@@ -390,6 +399,7 @@ class PdoStore implements LicensingStorageInterface {
     }
 
     public function createLicenseAndPaymentIfNew(array $params): array {
+        $this->ensureStripeBillingSchema();
         $provider = $params['paymentProvider'] ?? '';
         $providerId = $params['paymentProviderId'] ?? '';
         if ($provider === '' || $providerId === '') {
@@ -411,7 +421,17 @@ class PdoStore implements LicensingStorageInterface {
         $metadata = $params['metadata'] ?? [];
         $metadataJson = is_array($metadata) ? json_encode($metadata) : '{}';
         $purchaseType = ($params['purchaseType'] ?? '') === 'perpetual' ? 'perpetual' : 'subscription';
-        $expiresAt = $purchaseType === 'perpetual' ? '' : gmdate('Y-m-d\TH:i:s\Z', strtotime($now) + 30 * 24 * 60 * 60);
+        $subExp = trim((string) ($params['subscriptionExpiresAt'] ?? ''));
+        if ($purchaseType === 'perpetual') {
+            $expiresAt = '';
+        } else {
+            $expiresAt = $subExp !== '' ? $subExp : gmdate('Y-m-d\TH:i:s\Z', strtotime($now) + 30 * 24 * 60 * 60);
+        }
+        $stripeCustomerId = trim((string) ($params['stripeCustomerId'] ?? ''));
+        $stripeSubscriptionId = trim((string) ($params['stripeSubscriptionId'] ?? ''));
+        $subscriptionStatus = trim((string) ($params['subscriptionStatus'] ?? ''));
+        $subscriptionCancelPe = !empty($params['subscriptionCancelAtPeriodEnd']);
+        $out = null;
         $this->pdo->beginTransaction();
         try {
             if ($upgradeLicId !== '') {
@@ -425,23 +445,32 @@ class PdoStore implements LicensingStorageInterface {
                 if ($seatLimit >= $activationCount) {
                     $this->updateLicenseSeats($upgradeLicId, $seatLimit);
                 }
+                if ($stripeCustomerId !== '' || $stripeSubscriptionId !== '') {
+                    $this->pdo->prepare('UPDATE licenses SET stripe_customer_id = ?, stripe_subscription_id = ?, subscription_status = ?, subscription_cancel_at_period_end = ? WHERE id = ?')
+                        ->execute([$stripeCustomerId, $stripeSubscriptionId, $subscriptionStatus, $subscriptionCancelPe ? 1 : 0, $upgradeLicId]);
+                }
                 $licenseKey = $lic['licenseKey'] ?? $lic['license_key'] ?? '';
                 $newPaymentId = $params['newPaymentId'] ?? 'pay-' . bin2hex(random_bytes(16));
                 $this->pdo->prepare('INSERT INTO payments(id, user_id, provider, provider_payment_id, amount_cents, currency, status, plan_id, license_id, metadata_json, created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)')->execute([$newPaymentId, $userId, $provider, $providerId, $amountCents, $currency, 'completed', $planId, $upgradeLicId, $metadataJson, $now]);
                 $this->pdo->commit();
-                return ['created' => true, 'licenseKey' => $licenseKey];
+                $out = ['created' => true, 'licenseKey' => $licenseKey];
+            } else {
+                $newId = $params['newId'] ?? 'lic-' . bin2hex(random_bytes(16));
+                $newLicenseKey = $params['newLicenseKey'] ?? bin2hex(random_bytes(16));
+                $newPaymentId = $params['newPaymentId'] ?? 'pay-' . bin2hex(random_bytes(16));
+                $this->pdo->prepare('INSERT INTO licenses(id, license_key, user_id, plan_id, status, seat_limit, created_at, expires_at, stripe_customer_id, stripe_subscription_id, subscription_status, subscription_cancel_at_period_end) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)')->execute([$newId, $newLicenseKey, $userId, $planId, 'active', $seatLimit, $now, $expiresAt, $stripeCustomerId, $stripeSubscriptionId, $subscriptionStatus, $subscriptionCancelPe ? 1 : 0]);
+                $this->pdo->prepare('INSERT INTO payments(id, user_id, provider, provider_payment_id, amount_cents, currency, status, plan_id, license_id, metadata_json, created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)')->execute([$newPaymentId, $userId, $provider, $providerId, $amountCents, $currency, 'completed', $planId, $newId, $metadataJson, $now]);
+                $this->pdo->commit();
+                $out = ['created' => true, 'licenseKey' => $newLicenseKey];
             }
-            $newId = $params['newId'] ?? 'lic-' . bin2hex(random_bytes(16));
-            $newLicenseKey = $params['newLicenseKey'] ?? bin2hex(random_bytes(16));
-            $newPaymentId = $params['newPaymentId'] ?? 'pay-' . bin2hex(random_bytes(16));
-            $this->pdo->prepare('INSERT INTO licenses(id, license_key, user_id, plan_id, status, seat_limit, created_at, expires_at) VALUES(?,?,?,?,?,?,?,?)')->execute([$newId, $newLicenseKey, $userId, $planId, 'active', $seatLimit, $now, $expiresAt]);
-            $this->pdo->prepare('INSERT INTO payments(id, user_id, provider, provider_payment_id, amount_cents, currency, status, plan_id, license_id, metadata_json, created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)')->execute([$newPaymentId, $userId, $provider, $providerId, $amountCents, $currency, 'completed', $planId, $newId, $metadataJson, $now]);
-            $this->pdo->commit();
-            return ['created' => true, 'licenseKey' => $newLicenseKey];
         } catch (Throwable $e) {
             $this->pdo->rollBack();
             throw $e;
         }
+        if ($out && !empty($out['created']) && $stripeCustomerId !== '') {
+            $this->setUserStripeCustomerId($userId, $stripeCustomerId, $now);
+        }
+        return $out ?? ['created' => false, 'licenseKey' => null];
     }
 
     public function createUser(string $id, string $email, string $passwordHash, string $now, string $fullName = '', string $companyName = ''): void {
@@ -788,6 +817,31 @@ class PdoStore implements LicensingStorageInterface {
         } catch (PDOException $e) { /* column exists */ }
     }
 
+    private function ensureStripeBillingSchema(): void {
+        static $done = false;
+        if ($done) {
+            return;
+        }
+        $done = true;
+        foreach ([
+            'ALTER TABLE licenses ADD COLUMN stripe_customer_id TEXT DEFAULT \'\'',
+            'ALTER TABLE licenses ADD COLUMN stripe_subscription_id TEXT DEFAULT \'\'',
+            'ALTER TABLE licenses ADD COLUMN subscription_status TEXT DEFAULT \'\'',
+            'ALTER TABLE licenses ADD COLUMN subscription_cancel_at_period_end INTEGER DEFAULT 0',
+        ] as $sql) {
+            try {
+                $this->pdo->exec($sql);
+            } catch (PDOException $e) {
+                /* duplicate column */
+            }
+        }
+        try {
+            $this->pdo->exec('ALTER TABLE user_profiles ADD COLUMN stripe_customer_id TEXT DEFAULT \'\'');
+        } catch (PDOException $e) {
+            /* duplicate column */
+        }
+    }
+
     public function listManagerConnectionTokens(string $userId): array {
         $this->ensureManagerTokensTable();
         $st = $this->pdo->prepare('SELECT id, app_public_id AS appPublicId, label, created_at AS createdAt, last_used_at AS lastUsedAt FROM manager_connection_tokens WHERE user_id = ? ORDER BY created_at DESC');
@@ -826,6 +880,118 @@ class PdoStore implements LicensingStorageInterface {
         $st = $this->pdo->prepare('DELETE FROM manager_connection_tokens WHERE id = ? AND user_id = ?');
         $st->execute([$tokenId, $userId]);
         return $st->rowCount() > 0;
+    }
+
+    public function updateManagerConnectionTokenLabel(string $userId, string $tokenId, string $label): bool {
+        $this->ensureManagerTokensTable();
+        $st = $this->pdo->prepare('UPDATE manager_connection_tokens SET label = ? WHERE id = ? AND user_id = ?');
+        $st->execute([$label, $tokenId, $userId]);
+        return $st->rowCount() > 0;
+    }
+
+    public function getUserStripeCustomerId(string $userId): ?string {
+        $this->ensureStripeBillingSchema();
+        $st = $this->pdo->prepare('SELECT COALESCE(stripe_customer_id, \'\') AS c FROM user_profiles WHERE user_id = ?');
+        $st->execute([$userId]);
+        $row = $st->fetch(PDO::FETCH_ASSOC);
+        if (!$row) {
+            return null;
+        }
+        $c = trim((string) ($row['c'] ?? ''));
+        return $c !== '' ? $c : null;
+    }
+
+    public function setUserStripeCustomerId(string $userId, string $customerId, string $now): void {
+        $this->ensureStripeBillingSchema();
+        $customerId = preg_replace('/[^a-zA-Z0-9_]/', '', $customerId);
+        if ($customerId === '' || strpos($customerId, 'cus_') !== 0) {
+            return;
+        }
+        $st = $this->pdo->prepare('UPDATE user_profiles SET stripe_customer_id = ?, updated_at = ? WHERE user_id = ?');
+        $st->execute([$customerId, $now, $userId]);
+        if ($st->rowCount() === 0) {
+            $this->pdo->prepare('INSERT INTO user_profiles(user_id, full_name, company_name, mfa_email_enabled, timezone, date_locale, stripe_customer_id, created_at, updated_at) VALUES(?,?,?,0,\'UTC\',\'\',?,?,?)')
+                ->execute([$userId, '', '', $customerId, $now, $now]);
+        }
+    }
+
+    public function findLicenseIdByStripeSubscriptionId(string $subscriptionId): ?string {
+        $this->ensureStripeBillingSchema();
+        $subscriptionId = preg_replace('/[^a-zA-Z0-9_]/', '', $subscriptionId);
+        if ($subscriptionId === '') {
+            return null;
+        }
+        $st = $this->pdo->prepare('SELECT id FROM licenses WHERE stripe_subscription_id = ? LIMIT 1');
+        $st->execute([$subscriptionId]);
+        $row = $st->fetch(PDO::FETCH_ASSOC);
+        if (!$row) {
+            return null;
+        }
+        $id = (string) ($row['id'] ?? '');
+        return $id !== '' ? $id : null;
+    }
+
+    public function patchLicenseStripeBilling(string $licenseId, array $patch, string $now): void {
+        $this->ensureStripeBillingSchema();
+        $sets = [];
+        $vals = [];
+        if (array_key_exists('expiresAt', $patch)) {
+            $sets[] = 'expires_at = ?';
+            $vals[] = (string) $patch['expiresAt'];
+        }
+        if (array_key_exists('stripeCustomerId', $patch) && (string) $patch['stripeCustomerId'] !== '') {
+            $sets[] = 'stripe_customer_id = ?';
+            $vals[] = (string) $patch['stripeCustomerId'];
+        }
+        if (array_key_exists('stripeSubscriptionId', $patch) && (string) $patch['stripeSubscriptionId'] !== '') {
+            $sets[] = 'stripe_subscription_id = ?';
+            $vals[] = (string) $patch['stripeSubscriptionId'];
+        }
+        if (array_key_exists('subscriptionStatus', $patch)) {
+            $sets[] = 'subscription_status = ?';
+            $vals[] = (string) $patch['subscriptionStatus'];
+        }
+        if (array_key_exists('subscriptionCancelAtPeriodEnd', $patch)) {
+            $sets[] = 'subscription_cancel_at_period_end = ?';
+            $vals[] = !empty($patch['subscriptionCancelAtPeriodEnd']) ? 1 : 0;
+        }
+        if (array_key_exists('licenseStatus', $patch) && (string) $patch['licenseStatus'] !== '') {
+            $sets[] = 'status = ?';
+            $vals[] = (string) $patch['licenseStatus'];
+        }
+        if ($sets === []) {
+            return;
+        }
+        $vals[] = $licenseId;
+        $this->pdo->prepare('UPDATE licenses SET ' . implode(', ', $sets) . ' WHERE id = ?')->execute($vals);
+    }
+
+    public function applyStripeSubscriptionInvoicePaid(string $invoiceId, string $subscriptionId, int $amountCents, string $currency, string $expiresAtIso, string $now): bool {
+        $this->ensureStripeBillingSchema();
+        if ($this->hasPaymentByProviderId('stripe_invoice', $invoiceId)) {
+            return false;
+        }
+        $licId = $this->findLicenseIdByStripeSubscriptionId($subscriptionId);
+        if ($licId === null) {
+            return false;
+        }
+        $st = $this->pdo->prepare('SELECT user_id FROM licenses WHERE id = ?');
+        $st->execute([$licId]);
+        $row = $st->fetch(PDO::FETCH_ASSOC);
+        $userId = $row ? (string) ($row['user_id'] ?? '') : '';
+        $this->pdo->beginTransaction();
+        try {
+            $this->pdo->prepare('UPDATE licenses SET expires_at = ?, status = ?, subscription_status = ? WHERE id = ?')
+                ->execute([$expiresAtIso, 'active', 'active', $licId]);
+            $payId = 'pay-' . bin2hex(random_bytes(16));
+            $this->pdo->prepare('INSERT INTO payments(id, user_id, provider, provider_payment_id, amount_cents, currency, status, plan_id, license_id, metadata_json, created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)')
+                ->execute([$payId, $userId, 'stripe_invoice', $invoiceId, max(0, $amountCents), strtolower($currency ?: 'usd'), 'completed', '', $licId, json_encode(['subscriptionId' => $subscriptionId]), $now]);
+            $this->pdo->commit();
+            return true;
+        } catch (Throwable $e) {
+            $this->pdo->rollBack();
+            throw $e;
+        }
     }
 
     public function resolveManagerBearerToken(string $plainToken, string $pepper, ?string $managerAppId): ?string {

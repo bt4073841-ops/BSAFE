@@ -3,6 +3,12 @@
 
 const API = '/api';
 const LIC_SERVER_URL = 'https://www.bsafesoft.com';
+/** Licensing server URL for remote license-activate (portal base from settings when configured). */
+var effectiveLicenseServerUrl = LIC_SERVER_URL;
+/** True after last /api/settings load when portal credential is stored on the Manager. */
+var portalJwtConfigured = false;
+/** Licenses from last successful portal overview (for License tab dropdown). */
+var portalAccountLicenses = [];
 var csrfToken = '';
 
 // ---------------------------------------------------------------------------
@@ -53,7 +59,7 @@ async function api(method, path, body = null) {
     opts.headers['Content-Type'] = 'application/json';
     opts.body = JSON.stringify(body);
   }
-  if (csrfToken && (method === 'POST' || method === 'PUT' || method === 'DELETE')) {
+  if (csrfToken && (method === 'POST' || method === 'PUT' || method === 'PATCH' || method === 'DELETE')) {
     opts.headers['X-CSRF-Token'] = csrfToken;
   }
   try {
@@ -1284,6 +1290,10 @@ function showMachineTab(name, btn) {
   if (name === 'commands') {
     updateCmdArgsHint();
     loadMachineCommands();
+  }
+  if (name === 'license') {
+    updateLicServerUrlDisplay();
+    rebuildLicKeyPortalSelect();
   }
 }
 
@@ -3380,7 +3390,7 @@ async function sendCmd() {
 // License commands
 // ---------------------------------------------------------------------------
 function buildLicCommonArgs() {
-  var a = ['--license-server "' + LIC_SERVER_URL + '"'];
+  var a = ['--license-server "' + String(effectiveLicenseServerUrl || LIC_SERVER_URL).replace(/\\/g, '\\\\').replace(/"/g, '\\"') + '"'];
   var skip = !!document.getElementById('licDontVerify').checked;
   if (skip) a.push('--dont-verify-cert');
   return a;
@@ -3702,10 +3712,10 @@ function updateCmdArgsHint() {
     hint.textContent = 'Restore example: --manifest <file> --to <path> (adjust for your workflow).';
   } else if (op === 'license-activate') {
     args.placeholder = 'e.g. --license-key BSAFE-XXXX --dont-verify-cert';
-    hint.textContent = 'Required: --license-key (server auto-set to ' + LIC_SERVER_URL + ')';
+    hint.textContent = 'Required: --license-key (server auto-set to ' + (effectiveLicenseServerUrl || LIC_SERVER_URL) + ')';
   } else if (op === 'license-refresh') {
     args.placeholder = 'e.g. --dont-verify-cert';
-    hint.textContent = 'Server auto-set to ' + LIC_SERVER_URL + '.';
+    hint.textContent = 'Server auto-set to ' + (effectiveLicenseServerUrl || LIC_SERVER_URL) + '.';
   } else if (op === 'license-status') {
     args.placeholder = 'No extra args required';
     hint.textContent = 'Reads current machine license cache.';
@@ -4051,9 +4061,16 @@ async function loadSettings() {
       var b = (s.portalBaseUrl || '').trim() || LIC_SERVER_URL;
       linkAcct.href = b.replace(/\/+$/, '') + '/account';
     }
+    effectiveLicenseServerUrl = ((s.portalBaseUrl || '').trim().replace(/\/+$/, '') || LIC_SERVER_URL);
+    portalJwtConfigured = !!s.portalJwtConfigured;
+    updateLicServerUrlDisplay();
+    if (!portalJwtConfigured) {
+      portalAccountLicenses = [];
+    }
     var ov = document.getElementById('portalOverviewBox');
     if (ov && !ov.dataset.sticky) ov.innerHTML = '';
     if (s.portalJwtConfigured) await refreshPortalOverview();
+    else rebuildLicKeyPortalSelect();
   }
 }
 
@@ -4064,6 +4081,11 @@ function portalOverviewHtml(data) {
   var fullName = escHtml(prof.full_name || prof.fullName || '');
   var company = escHtml(prof.company_name || prof.companyName || '');
   var licenses = data.licenses || [];
+  var licKeyById = {};
+  for (var lix = 0; lix < licenses.length; lix++) {
+    var L0 = licenses[lix];
+    if (L0 && L0.id) licKeyById[L0.id] = String(L0.licenseKey || '').trim();
+  }
   var machines = data.machines || [];
   var h = '<div style="margin-bottom:.5rem"><strong>Account</strong> ';
   if (fullName) h += fullName + ' · ';
@@ -4083,13 +4105,31 @@ function portalOverviewHtml(data) {
   h += '<div style="margin:.5rem 0 .35rem"><strong>Activations</strong> (' + machines.length + ')</div>';
   if (!machines.length) h += '<div class="empty" style="margin:.25rem 0">None</div>';
   else {
-    h += '<table><thead><tr><th>Machine</th><th>Last seen</th></tr></thead><tbody>';
+    h += '<table><thead><tr><th>Machine</th><th>Machine ID</th><th>License</th><th>Last seen</th><th></th></tr></thead><tbody>';
     for (var j = 0; j < machines.length; j++) {
       var M = machines[j];
-      h += '<tr><td>' + escHtml(M.machineName || M.machineId || '') + '</td><td>' + escHtml(M.lastSeenAt || '') + '</td></tr>';
+      var lk = String(M.licenseKey || licKeyById[M.licenseId] || '').trim();
+      var planForMachine = '';
+      for (var px = 0; px < licenses.length; px++) {
+        if ((licenses[px].id || '') === (M.licenseId || '')) {
+          planForMachine = licenses[px].planName || licenses[px].planId || '';
+          break;
+        }
+      }
+      var seen = M.lastSeenAt ? fmtTs(M.lastSeenAt) : '';
+      h += '<tr><td>' + escHtml(M.machineName || M.machineId || '') + '</td>';
+      h += '<td><code style="font-size:.78rem">' + escHtml(M.machineId || '') + '</code></td>';
+      h += '<td>' + escHtml(planForMachine) + '</td><td>' + escHtml(seen) + '</td><td>';
+      if (lk) {
+        h += '<button type="button" class="btn btn-outline-danger btn-sm" onclick="portalRevokeMachine(this)" data-lk="' + escHtml(lk) + '" data-mid="' + escHtml(M.machineId || '') + '">Revoke</button>';
+      } else {
+        h += '<span class="detail">—</span>';
+      }
+      h += '</td></tr>';
     }
     h += '</tbody></table>';
   }
+  h += '<p class="detail" style="margin:.65rem 0 0">On each agent, open the <strong>License</strong> tab: choose a license from the portal dropdown when connected, or type the key manually if the site is unavailable.</p>';
   h += '<div style="margin-top:.75rem;padding-top:.75rem;border-top:1px solid var(--border,#ddd)">';
   h += '<strong>PE media token (optional)</strong>';
   h += '<div class="detail" style="margin:.25rem 0 .5rem">Download <code>bsafe-emergency.token</code> from the licensing server through this Manager (same connection as above). ';
@@ -4198,9 +4238,98 @@ async function disconnectPortal() {
   var res = await api('POST', API + '/settings', { clearPortalJwt: true });
   if (!res.ok) { showToast(res.error || 'Disconnect failed', 'error'); return; }
   showToast('Licensing connection removed from server', 'success');
+  portalAccountLicenses = [];
   var ov = document.getElementById('portalOverviewBox');
   if (ov) { ov.innerHTML = ''; ov.dataset.sticky = ''; }
   await loadSettings();
+}
+
+async function portalRevokeMachine(btn) {
+  if (!btn) return;
+  var lk = String(btn.getAttribute('data-lk') || '').trim();
+  var mid = String(btn.getAttribute('data-mid') || '').trim();
+  if (!lk || !mid) return;
+  if (!confirm('Revoke this activation on the licensing server for machine ID ' + mid + '? The agent must activate again to use that license.')) return;
+  btn.disabled = true;
+  var opts = { method: 'POST', headers: { 'Content-Type': 'application/json' } };
+  if (csrfToken) opts.headers['X-CSRF-Token'] = csrfToken;
+  opts.body = JSON.stringify({ licenseKey: lk, machineId: mid });
+  try {
+    var r = await fetch(API + '/licensing/portal-revoke-activation', opts);
+    if (r.status === 401) {
+      window.location.href = '/login';
+      return;
+    }
+    if (!r.ok) {
+      var msg = 'Revoke failed';
+      try {
+        var j = await r.json();
+        if (j && j.error) msg = j.error;
+      } catch (_) {
+        msg = 'HTTP ' + r.status;
+      }
+      showToast(msg, 'error');
+      return;
+    }
+    showToast('Activation revoked on licensing server', 'success');
+    await refreshPortalOverview();
+  } catch (e) {
+    showToast(e.message || 'Revoke failed', 'error');
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+function updateLicServerUrlDisplay() {
+  var el = document.getElementById('licServerUrlDisplay');
+  if (el) el.textContent = effectiveLicenseServerUrl || LIC_SERVER_URL;
+}
+
+function rebuildLicKeyPortalSelect() {
+  var row = document.getElementById('licKeyPortalRow');
+  var sel = document.getElementById('licKeyPortalSelect');
+  if (!sel) return;
+  if (!portalJwtConfigured) {
+    if (row) row.style.display = 'none';
+    return;
+  }
+  if (row) row.style.display = '';
+  var prev = String(sel.value || '').trim();
+  sel.innerHTML = '';
+  var placeholder = document.createElement('option');
+  placeholder.value = '';
+  placeholder.textContent = 'Select a license from your account…';
+  sel.appendChild(placeholder);
+  var list = portalAccountLicenses || [];
+  for (var i = 0; i < list.length; i++) {
+    var L = list[i];
+    if ((L.status || '') !== 'active') continue;
+    var ak = String(L.licenseKey || '').trim();
+    if (!ak) continue;
+    var opt = document.createElement('option');
+    opt.value = ak;
+    opt.textContent = (L.planName || L.planId || 'License') + ' · ' + ak.slice(0, 14) + '…';
+    sel.appendChild(opt);
+  }
+  if (sel.options.length === 1) {
+    placeholder.textContent = 'No licenses loaded — open Settings and click Refresh overview (or type the key below)';
+  }
+  if (prev) {
+    for (var j = 0; j < sel.options.length; j++) {
+      if (sel.options[j].value === prev) {
+        sel.selectedIndex = j;
+        break;
+      }
+    }
+  }
+  if (sel.dataset.bound !== '1') {
+    sel.dataset.bound = '1';
+    sel.addEventListener('change', function () {
+      var v = String(sel.value || '').trim();
+      var inp = document.getElementById('licKey');
+      if (v && inp) inp.value = v;
+    });
+  }
 }
 
 async function refreshPortalOverview() {
@@ -4211,10 +4340,14 @@ async function refreshPortalOverview() {
   if (!res.ok) {
     ov.innerHTML = '<div class="empty">' + escHtml(res.error || 'Could not load overview') + '</div>';
     ov.dataset.sticky = '1';
+    rebuildLicKeyPortalSelect();
     return;
   }
+  portalAccountLicenses = (res.data && res.data.licenses && Array.isArray(res.data.licenses)) ? res.data.licenses : [];
   ov.innerHTML = portalOverviewHtml(res.data);
   ov.dataset.sticky = '1';
+  rebuildLicKeyPortalSelect();
+  updateLicServerUrlDisplay();
 }
 
 // ---------------------------------------------------------------------------
@@ -4437,6 +4570,7 @@ function setupGlobalSearch() {
   initPwToggles();
   initDisplayLocaleControl();
   await checkSession();
+  if (canOperateAgents()) loadSettings();
   refresh();
   // HTTP fallback only when dashboard WebSocket is down; live updates use WS push from the Manager process.
   setInterval(function () {

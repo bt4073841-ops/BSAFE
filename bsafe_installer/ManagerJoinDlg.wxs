@@ -25,11 +25,8 @@
         <Control Id="BackBtn" Type="PushButton" X="180" Y="243" Width="56" Height="17" Text="&amp;Back">
           <Publish Event="NewDialog" Value="WelcomeDlg" />
         </Control>
-        <Control Id="NextBtn" Type="PushButton" X="236" Y="243" Width="56" Height="17" Text="&amp;Next" DisableCondition="1=1">
-          <Publish Property="BSAFE_DO_REMOVE" Value="1" Order="1" Condition="BSAFE_CHOICE = &quot;3&quot;" />
-          <Publish Event="NewDialog" Value="ConfirmRemoveDlg" Order="2" Condition="BSAFE_CHOICE = &quot;3&quot;" />
-          <Publish Event="NewDialog" Value="ManagerJoinDlg" Order="3" Condition="BSAFE_CHOICE = &quot;2&quot; AND NOT BSAFE_UPGRADE_DISABLED" />
-        </Control>
+        <!-- Visible but permanently disabled: navigation is only via Upgrade / Remove (no dead Publish rows). -->
+        <Control Id="NextBtn" Type="PushButton" X="236" Y="243" Width="56" Height="17" Text="&amp;Next" DisableCondition="1=1" />
         <Control Id="CancelBtn" Type="PushButton" X="304" Y="243" Width="56" Height="17" Cancel="yes" Text="Cancel">
           <Publish Event="SpawnDialog" Value="CancelDlg" />
         </Control>
@@ -89,13 +86,11 @@
       <!-- WelcomeDlg Next: when not installed go to ManagerJoinDlg; when installed go to BsafeChoiceDlg (Upgrade/Remove only). -->
       <Publish Dialog="WelcomeDlg" Control="Next" Event="NewDialog" Value="ManagerJoinDlg" Order="1" Condition="NOT BSAFE_CURRENT_INSTALL_EXISTS" />
       <Publish Dialog="WelcomeDlg" Control="Next" Event="NewDialog" Value="BsafeChoiceDlg" Order="2" Condition="BSAFE_CURRENT_INSTALL_EXISTS" />
-      <!-- LicenseAgreementDlg Next: skip InstallDirDlg. Order 999 overrides WixUI default. Fresh install and upgrade both go to VerifyReadyDlg after acceptance. -->
-      <Publish Dialog="LicenseAgreementDlg" Control="Next" Event="NewDialog" Value="VerifyReadyDlg" Order="999" Condition="LicenseAccepted = &quot;1&quot;" />
-      <!-- LicenseAgreementDlg Back: ManagerJoinDlg is now in both fresh install and upgrade flows. -->
-      <Publish Dialog="LicenseAgreementDlg" Control="Back" Event="NewDialog" Value="ManagerJoinDlg" Order="2" />
-      <!-- VerifyReadyDlg Back: remove->ConfirmRemoveDlg; upgrade/install->LicenseAgreementDlg. -->
-      <Publish Dialog="VerifyReadyDlg" Control="Back" Event="NewDialog" Value="ConfirmRemoveDlg" Order="1" Condition="REMOVE = &quot;ALL&quot;" />
-      <Publish Dialog="VerifyReadyDlg" Control="Back" Event="NewDialog" Value="LicenseAgreementDlg" Order="2" Condition="REMOVE &lt;&gt; &quot;ALL&quot;" />
+      <!-- License Next -> InstallDirDlg comes from WixUI_InstallDir (do not duplicate; WIX0130). Previous custom flow skipped InstallDir and jumped to VerifyReady. -->
+      <!-- LicenseAgreementDlg Back: override WixUI default (Welcome); Order 999 so we win over bundled WixUI_InstallDir publishes. -->
+      <Publish Dialog="LicenseAgreementDlg" Control="Back" Event="NewDialog" Value="ManagerJoinDlg" Order="999" />
+      <!-- Install/upgrade only: Back should return to folder page. Do NOT override when REMOVE=ALL (ARP or msiexec /x): stock WixUI handles uninstall Back; routing to ConfirmRemoveDlg was wrong (that dialog is only for re-run installer remove path). -->
+      <Publish Dialog="VerifyReadyDlg" Control="Back" Event="NewDialog" Value="InstallDirDlg" Order="999" Condition="REMOVE &lt;&gt; &quot;ALL&quot;" />
 
       <!-- Launch BSAFE Agent when user clicks Finish on success (optional checkbox; not uninstall/silent/NOSTART). -->
       <Publish Dialog="ExitDialog" Control="Finish" Event="DoAction" Value="CA_LaunchAgentUiExit" Order="999"

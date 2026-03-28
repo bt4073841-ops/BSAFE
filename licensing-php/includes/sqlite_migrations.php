@@ -1,0 +1,127 @@
+<?php
+/**
+ * Single source of truth for SQLite schema migrations after baseline schema.sql.
+ * Used by api.php, admin.php, and index.php (staging gate) so API-first and page-first
+ * boots apply the same DDL (avoids missing activity_log, alerts, etc.).
+ */
+declare(strict_types=1);
+
+/**
+ * @param PDO    $pdo     Open PDO with ERRMODE_EXCEPTION; WAL pragma should already be set by caller when used.
+ * @param string $appRoot Absolute path to licensing-php root (directory containing migrations/).
+ */
+function bsafe_sqlite_apply_pending_migrations(PDO $pdo, string $appRoot): void {
+    $root = rtrim($appRoot, '/\\');
+    $m = $root . DIRECTORY_SEPARATOR . 'migrations' . DIRECTORY_SEPARATOR;
+
+    $mig9Path = $m . 'migration_9_product_type.sql';
+    if (is_file($mig9Path)) {
+        $hasProductType = false;
+        $info = [];
+        try {
+            $info = $pdo->query('PRAGMA table_info(releases)')->fetchAll(PDO::FETCH_ASSOC);
+            foreach ($info as $col) {
+                if (($col['name'] ?? '') === 'product_type') {
+                    $hasProductType = true;
+                    break;
+                }
+            }
+        } catch (Throwable $e) {
+            /* no releases table */
+        }
+        if (!$hasProductType && $info !== []) {
+            $pdo->exec(file_get_contents($mig9Path) ?: '');
+            $pdo->exec("INSERT OR IGNORE INTO schema_version(version, applied_at) VALUES(9, datetime('now'))");
+        }
+    }
+
+    $migActivityPath = $m . 'migration_activity.sql';
+    if (is_file($migActivityPath)) {
+        try {
+            $pdo->query('SELECT 1 FROM activity_log LIMIT 1');
+        } catch (Throwable $e) {
+            $pdo->exec(file_get_contents($migActivityPath) ?: '');
+            $pdo->exec("INSERT OR IGNORE INTO schema_version(version, applied_at) VALUES(12, datetime('now'))");
+        }
+    }
+
+    $migAlertsPath = $m . 'migration_13_alerts.sql';
+    if (is_file($migAlertsPath)) {
+        try {
+            $pdo->query('SELECT 1 FROM alerts LIMIT 1');
+        } catch (Throwable $e) {
+            $pdo->exec(file_get_contents($migAlertsPath) ?: '');
+            $pdo->exec("INSERT OR IGNORE INTO schema_version(version, applied_at) VALUES(13, datetime('now'))");
+        }
+    }
+
+    $mig14Path = $m . 'migration_14_user_profile_timezone.sql';
+    if (is_file($mig14Path)) {
+        try {
+            $info = $pdo->query('PRAGMA table_info(user_profiles)')->fetchAll(PDO::FETCH_ASSOC);
+            $hasTz = false;
+            foreach ($info as $col) {
+                if (($col['name'] ?? '') === 'timezone') {
+                    $hasTz = true;
+                    break;
+                }
+            }
+            if (!$hasTz) {
+                $pdo->exec(file_get_contents($mig14Path) ?: '');
+                $pdo->exec("INSERT OR IGNORE INTO schema_version(version, applied_at) VALUES(14, datetime('now'))");
+            }
+        } catch (Throwable $e) {
+            /* user_profiles may not exist yet; skip migration */
+        }
+    }
+
+    $mig15Path = $m . 'migration_15_user_type.sql';
+    if (is_file($mig15Path)) {
+        try {
+            $info = $pdo->query('PRAGMA table_info(users)')->fetchAll(PDO::FETCH_ASSOC);
+            $hasUserType = false;
+            foreach ($info as $col) {
+                if (($col['name'] ?? '') === 'user_type') {
+                    $hasUserType = true;
+                    break;
+                }
+            }
+            if (!$hasUserType) {
+                $pdo->exec(file_get_contents($mig15Path) ?: '');
+                $pdo->exec("INSERT OR IGNORE INTO schema_version(version, applied_at) VALUES(15, datetime('now'))");
+            }
+        } catch (Throwable $e) {
+            /* users table may not exist yet; skip migration */
+        }
+    }
+
+    $mig16Path = $m . 'migration_16_must_change_password.sql';
+    if (is_file($mig16Path)) {
+        try {
+            $info = $pdo->query('PRAGMA table_info(user_profiles)')->fetchAll(PDO::FETCH_ASSOC);
+            $hasMustChange = false;
+            foreach ($info as $col) {
+                if (($col['name'] ?? '') === 'must_change_password') {
+                    $hasMustChange = true;
+                    break;
+                }
+            }
+            if (!$hasMustChange) {
+                $pdo->exec(file_get_contents($mig16Path) ?: '');
+                $pdo->exec("INSERT OR IGNORE INTO schema_version(version, applied_at) VALUES(16, datetime('now'))");
+            }
+        } catch (Throwable $e) {
+            /* user_profiles may not exist yet; skip migration */
+        }
+    }
+
+    $mig17Path = $m . 'migration_17_sessions.sql';
+    if (is_file($mig17Path)) {
+        try {
+            $pdo->query('SELECT 1 FROM sessions LIMIT 1');
+        } catch (Throwable $e) {
+            $pdo->exec(file_get_contents($mig17Path) ?: '');
+            $pdo->exec("INSERT OR IGNORE INTO schema_version(version, applied_at) VALUES(17, datetime('now'))");
+        }
+    }
+}

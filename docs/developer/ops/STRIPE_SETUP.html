@@ -4,77 +4,67 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Stripe Setup Checklist</title>
-  <link rel="stylesheet" href="../style.css">
+  <link rel="stylesheet" href="../../style.css">
 </head>
 <body>
   <header class="doc-header">
-    <a href="../README.html" class="doc-logo-wrap">
-      <span class="doc-logo-svg" aria-hidden="true"><svg viewBox="0 0 32 32" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M16 2L4 8v8c0 6.5 5.2 12.3 12 14 6.8-1.7 12-7.5 12-14V8L16 2z" fill="#1d2a40" stroke="#7db5ff" stroke-width="1.5"/><text x="16" y="20" text-anchor="middle" fill="#7db5ff" font-family="Segoe UI,Arial,sans-serif" font-size="12" font-weight="700">B</text></svg></span>
-      BSAFE
-    </a>
+    <a href="../../README.html" class="brand doc-logo-wrap" aria-label="BSAFE home"><img src="../../assets/images/banner-main.svg" alt="BSAFE" class="brand-logo-img" width="180" height="36" decoding="async"></a>
     <span class="doc-title">Documentation</span>
-    <nav class="doc-nav"><a href="../README.html">Docs index</a></nav>
+    <nav class="doc-nav"><a href="../../README.html">Docs index</a></nav>
   </header>
   <div class="container">
     <div class="card">
-      <div class="crumbs"><a href="../README.html">Docs index</a> / Operations / Stripe Setup</div>
+      <div class="crumbs"><a href="../../README.html">Docs index</a> / Operations / Stripe Setup</div>
       <h1>Stripe Setup Checklist</h1>
 
-      <h2>Will the flow work?</h2>
-      <p>Yes. The licensing server uses Stripe Checkout with one-time payments. No Products or Prices need to be created in the Stripe Dashboard. The code sends <code>price_data</code> at checkout time, so the amount is built dynamically from your plan (e.g. Home $7.99/seat, Business $6.99/seat).</p>
+      <h2>How checkout works today</h2>
+      <p>Checkout is <strong>USD only</strong>. <strong>Subscription</strong> (monthly, per seat) uses Stripe Checkout <code>mode=subscription</code> (Stripe Billing, auto-renew until canceled). <strong>Perpetual</strong> uses <code>mode=payment</code> (one-time). <strong>PayPal</strong> is only for perpetual purchases.</p>
+      <p>You may either map <strong>Stripe Price</strong> IDs in <code>stripe_price_map</code> (subscription price must be <strong>recurring monthly</strong>, perpetual must be <strong>one-time</strong>), or leave the map empty and let the server send dynamic <code>price_data</code> from <strong>Admin → Products → Products and pricing</strong>.</p>
+      <p>Full detail: <a href="../licensing-php/STRIPE_SETUP.md">docs/developer/licensing-php/STRIPE_SETUP.md</a>.</p>
 
-      <h2>One-time vs subscription</h2>
-      <p>The current flow is <strong>one-time payment</strong> (<code>mode: 'payment'</code>). The customer pays once and receives a license. There is no automatic monthly renewal or recurring billing.</p>
-      <ul>
-        <li><strong>Products and Prices:</strong> In Stripe, Products are what you sell; Prices are predefined amounts (e.g. $7.99/month). You only need those when using Stripe Subscriptions (recurring billing). For one-time Checkout with dynamic amounts, the code uses <code>price_data</code> and nothing is required in the Dashboard.</li>
-        <li><strong>If you want subscriptions later:</strong> You would need to change to <code>mode: 'subscription'</code>, create Products and Prices in Stripe, and update the webhook and license logic. That is a separate change.</li>
-      </ul>
+      <h2>Customer portal</h2>
+      <p>Enable the <a href="https://dashboard.stripe.com/settings/billing/portal">Stripe Customer portal</a> (test and live). Users with a stored Stripe customer id see <strong>Subscription &amp; billing</strong> on <strong>My Account</strong>; it opens a billing portal session to update card, invoices, or cancel.</p>
 
       <h2>What you need to do</h2>
       <h3>1. Stripe account</h3>
       <ul>
         <li>Sign up at <a href="https://stripe.com">stripe.com</a></li>
-        <li>Use <strong>Test mode</strong> first (toggle in Dashboard top-right)</li>
+        <li>Use <strong>Test mode</strong> first (toggle in Dashboard)</li>
       </ul>
       <h3>2. API keys</h3>
       <ul>
-        <li>Stripe Dashboard &gt; Developers &gt; API keys</li>
-        <li>Copy <strong>Publishable key</strong> and <strong>Secret key</strong></li>
-        <li>In your licensing portal: Admin &gt; Billing, paste both keys and save</li>
+        <li>Dashboard → Developers → API keys</li>
+        <li>Copy <strong>Secret key</strong> into <strong>Admin → Products → Billing</strong> (Update next to the secret field)</li>
       </ul>
       <h3>3. Webhook</h3>
       <ul>
-        <li>Stripe Dashboard &gt; Developers &gt; Webhooks &gt; Add endpoint</li>
-        <li><strong>Endpoint URL:</strong> <code>https://your-domain.com/api/store/webhook</code> (include base path if you use one, e.g. <code>/license/api/store/webhook</code>)</li>
-        <li><strong>Events to send:</strong> <code>checkout.session.completed</code> (required). Optionally <code>invoice.payment_failed</code> if you add subscriptions later.</li>
-        <li>After creating, click the webhook and reveal the <strong>Signing secret</strong> (starts with <code>whsec_</code>)</li>
-        <li>In Admin &gt; Billing, paste the webhook signing secret and save</li>
+        <li>Developers → Webhooks → Add endpoint</li>
+        <li><strong>URL:</strong> <code>https://your-domain.com/api/store/webhook</code> (include subdirectory base path if the app is not at the domain root)</li>
+        <li><strong>Events:</strong> <code>checkout.session.completed</code>, <code>invoice.paid</code>, <code>customer.subscription.updated</code>, <code>customer.subscription.deleted</code>, and <code>invoice.payment_failed</code></li>
+        <li>Copy the endpoint <strong>Signing secret</strong> (<code>whsec_...</code>) into Admin → Products → Billing</li>
       </ul>
       <h3>4. Site URL</h3>
       <ul>
-        <li>Admin &gt; Site (or Billing): set <strong>Site URL</strong> to your public URL (e.g. <code>https://www.bsafesoft.com</code>)</li>
-        <li>Used for success/cancel redirects and webhook verification</li>
+        <li>Admin → Products → Billing: set <strong>Site URL</strong> to your public HTTPS origin if redirects or return URLs must be exact</li>
       </ul>
-      <h3>5. Checkout branding (optional)</h3>
+      <h3>5. Optional: catalog from the Dashboard or from Admin</h3>
       <ul>
-        <li><strong>Email autofill:</strong> When a signed-in user starts checkout, their account email is pre-filled on the Stripe page.</li>
-        <li><strong>Logo and display name:</strong> In Admin &gt; Billing, set <strong>Checkout logo URL</strong> (e.g. <code>https://yoursite.com/images/logo.png</code>) and <strong>Checkout display name</strong> (e.g. BSAFE). If left blank, the server uses your Site URL + <code>/images/android-chrome-192x192.png</code> and site name. You can also configure branding in Stripe Dashboard &gt; Branding settings.</li>
+        <li>Create Products/Prices in Stripe, then paste IDs into <code>stripe_price_map</code>, <strong>or</strong></li>
+        <li>Use <strong>Stripe catalog (API)</strong> on the same Billing page: load catalog, map dropdowns, or <strong>Push selected plans to Stripe</strong> from portal cents</li>
       </ul>
       <h3>6. Go live</h3>
       <ul>
-        <li>When ready: switch Stripe to <strong>Live mode</strong></li>
-        <li>Create a new webhook for the live URL</li>
-        <li>Replace keys and webhook secret in Admin &gt; Billing with live values</li>
+        <li>Live mode: new keys, new webhook endpoint, live Prices, Customer portal enabled in live</li>
       </ul>
 
       <h2>Quick reference</h2>
       <table>
         <thead><tr><th>Item</th><th>Where</th></tr></thead>
         <tbody>
-          <tr><td>Stripe secret key</td><td>Admin &gt; Billing</td></tr>
-          <tr><td>Stripe webhook secret</td><td>Admin &gt; Billing</td></tr>
-          <tr><td>Stripe publishable key</td><td>Admin &gt; Billing (for client-side if you add Stripe Elements later; Checkout uses redirect, so optional)</td></tr>
+          <tr><td>Stripe secret key</td><td>Admin → Products → Billing</td></tr>
+          <tr><td>Stripe webhook secret</td><td>Admin → Products → Billing</td></tr>
           <tr><td>Webhook URL</td><td><code>https://your-site/api/store/webhook</code></td></tr>
+          <tr><td>Customer portal</td><td>Stripe Dashboard → Settings → Customer portal</td></tr>
         </tbody>
       </table>
 

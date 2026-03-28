@@ -4,6 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>BSAFE test checklists</title>
+  <link rel="stylesheet" href="style.css">
   <style>
     :root {
       --bg: #0f1419;
@@ -18,12 +19,14 @@
       font-family: "Segoe UI", system-ui, sans-serif;
       line-height: 1.5;
       color: var(--text);
-      background: var(--bg);
+      background: transparent;
       margin: 0;
-      padding: 1.5rem 1.25rem 3rem;
+      padding: 0;
+    }
+    .checklist-page {
       max-width: 52rem;
-      margin-left: auto;
-      margin-right: auto;
+      margin: 0 auto;
+      padding: 1.5rem 1.25rem 3rem;
     }
     h1 {
       font-size: 1.5rem;
@@ -104,6 +107,12 @@
   </style>
 </head>
 <body>
+<header class="doc-header">
+  <a href="README.html" class="brand doc-logo-wrap" aria-label="BSAFE home"><img src="assets/images/banner-main.svg" alt="BSAFE" class="brand-logo-img" width="180" height="36" decoding="async"></a>
+  <span class="doc-title">Test checklists</span>
+  <nav class="doc-nav"><a href="README.html">Docs home</a></nav>
+</header>
+<div class="container checklist-page">
 
 <h1>BSAFE test checklists</h1>
 <p class="meta">Use a test repository (local folder and, separately, a UNC share with credentials) and a valid license where required. Each item: run the flow, confirm exit code 0 (CLI) or clear UI success and no hidden errors in logs.</p>
@@ -259,7 +268,8 @@
   <strong>Definition of done:</strong> For CLI, every shipped command in <code>bsafe help</code> has a signed-off pass (except options you document as optional). For the Agent GUI, every tab and primary path above passes on a clean VM and a production-like image. For Manager, enroll, configure, backup, observe activity, recover smoke, and license flows succeed for at least one UNC and one local path scenario per supported agent type.
 </div>
 
-<footer>
+</div>
+<footer class="doc-footer">
   BSAFE test checklists. Checkbox state is stored only in this browser session unless you save or print the page.
 </footer>
 

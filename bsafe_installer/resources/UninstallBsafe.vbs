@@ -1,6 +1,6 @@
 Option Explicit
-' Runs from MSI UI sequence: find installed BSAFE by UpgradeCode and launch msiexec /x with /passive.
-' Session is passed by the installer when the script runs.
+' Legacy helper (not wired in Product.wxs). Removal from the setup UI uses custom action CA_StartUninstallExisting (cmd + msiexec).
+' Kept for reference or manual scripting. UpgradeCode must match Product.wxs / Package.
 Const UPGRADE_CODE = "{5888B865-6A70-4532-9398-10C6BE5AB430}"
 
 Function UninstallBsafe(Session)

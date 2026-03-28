@@ -8,10 +8,7 @@
 </head>
 <body>
   <header class="doc-header">
-    <a href="../../README.html" class="doc-logo-wrap">
-      <span class="doc-logo-svg" aria-hidden="true"><svg viewBox="0 0 32 32" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M16 2L4 8v8c0 6.5 5.2 12.3 12 14 6.8-1.7 12-7.5 12-14V8L16 2z" fill="#1d2a40" stroke="#7db5ff" stroke-width="1.5"/><text x="16" y="20" text-anchor="middle" fill="#7db5ff" font-family="Segoe UI,Arial,sans-serif" font-size="12" font-weight="700">B</text></svg></span>
-      BSAFE
-    </a>
+    <a href="../../README.html" class="brand doc-logo-wrap" aria-label="BSAFE home"><img src="../../assets/images/banner-main.svg" alt="BSAFE" class="brand-logo-img" width="180" height="36" decoding="async"></a>
     <span class="doc-title">Documentation</span>
     <nav class="doc-nav"><a href="../../README.html">Docs index</a></nav>
   </header>
@@ -33,6 +30,7 @@
         <li><strong>Config:</strong> In <code>config.php</code>, set <code>'storage' => 'sqlite'</code> or <code>'storage' => 'json'</code>. Omit or leave null to auto-choose (SQLite if available, else JSON).</li>
         <li><strong>Adding another backend:</strong> Implement <code>LicensingStorageInterface</code> in a new class (e.g. <code>MysqlStore</code>, <code>PgStore</code>, <code>MongoStore</code>). In <code>api.php</code> and <code>admin.php</code> bootstrap, instantiate it when the chosen config/driver is set, and assign to <code>$store</code>. No other changes needed.</li>
         <li><strong>Key variants:</strong> When reading from the store, API and admin code support both snake_case and camelCase where the schema may differ (e.g. <code>password_hash</code> / <code>passwordHash</code>, <code>code_hash</code> / <code>codeHash</code>) so that JSON and PDO backends stay compatible.</li>
+        <li><strong>Stripe Billing fields:</strong> Migrations add <code>stripe_customer_id</code> on <code>user_profiles</code> and <code>licenses</code>, plus subscription columns on licenses (e.g. <code>stripe_subscription_id</code>, <code>subscription_status</code>). New installs pick these up via migrations; upgrades from older DBs should run the shipped SQL migrations under <code>licensing-php/migrations/</code>.</li>
       </ul>
 
       <h2>Moving to a proper database later</h2>

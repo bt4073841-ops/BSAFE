@@ -136,15 +136,16 @@
              Targets="Build"
              Properties="Configuration=$(Configuration);Platform=$(Platform);SolutionDir=$(_EngineSolutionDir)\" />
   </Target>
+  <!-- Auto MSI only for Release|x64: Debug stays fast; build bsafe_installer.wixproj with -p:Configuration=Debug when you need a Debug MSI. Set SkipAutoMsi=true to disable (recursive wixproj builds already pass this). -->
   <Target Name="AutoBuildInstallerMsi" AfterTargets="Build"
-          Condition="('$(Configuration)|$(Platform)'=='Debug|x64' Or '$(Configuration)|$(Platform)'=='Release|x64') and '$(SkipAutoMsi)'!='true'">
+          Condition="'$(Configuration)|$(Platform)'=='Release|x64' and '$(SkipAutoMsi)'!='true'">
     <PropertyGroup>
       <_MsiSolutionDir Condition="'$(SolutionDir)' != ''">$(SolutionDir)</_MsiSolutionDir>
       <_MsiSolutionDir Condition="'$(_MsiSolutionDir)' == ''">$(MSBuildProjectDirectory)\..\</_MsiSolutionDir>
     </PropertyGroup>
-    <Message Text="Auto-building MSI package via bsafe_installer.wixproj ($(Configuration)|$(Platform))" Importance="high" />
-    <Exec Command="&quot;$(MSBuildToolsPath)\MSBuild.exe&quot; &quot;$(MSBuildProjectDirectory)\..\bsafe_installer\bsafe_installer.wixproj&quot; /t:Build /p:Configuration=$(Configuration) /p:Platform=$(Platform) /p:SolutionDir=$(_MsiSolutionDir)\"
-          ContinueOnError="WarnAndContinue" />
+    <Message Text="Auto-building MSI package via bsafe_installer.wixproj (Release|x64)" Importance="high" />
+    <!-- Fail the build if the MSI step fails (ContinueOnError hid broken WiX/dotnet output and felt like a "successful" build with no MSI). -->
+    <Exec Command="&quot;$(MSBuildToolsPath)\MSBuild.exe&quot; &quot;$(MSBuildProjectDirectory)\..\bsafe_installer\bsafe_installer.wixproj&quot; /t:Build /p:Configuration=Release /p:Platform=x64 /p:SolutionDir=$(_MsiSolutionDir)\" />
   </Target>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
   <ImportGroup Label="ExtensionTargets" />

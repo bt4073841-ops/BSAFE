@@ -4,10 +4,10 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Licensing Portal Structure - BSAFE Documentation</title>
-  <link rel="stylesheet" href="../style.css">
+  <link rel="stylesheet" href="../../style.css">
   <style>
     :root { --bg: #1a1b26; --surface: #24283b; --text: #c0caf5; --muted: #9aa5ce; --heading: #7aa2f7; --accent: #bb9af7; --border: #3b4261; --code: #1e2030; }
-    body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe UI", system-ui, sans-serif; line-height: 1.65; }
+    body { margin: 0; background: transparent; color: var(--text); font-family: "Segoe UI", system-ui, sans-serif; line-height: 1.65; }
     .wrap { max-width: 56rem; margin: 0 auto; background: var(--surface); min-height: 100vh; padding: 2rem 2.5rem 4rem; }
     h1 { margin-top: 0; color: var(--accent); border-bottom: 2px solid var(--accent); padding-bottom: .35rem; }
     h2 { color: var(--heading); margin-top: 2rem; border-bottom: 1px solid var(--border); padding-bottom: .25rem; }
@@ -24,9 +24,9 @@
 </head>
 <body>
   <header class="doc-header">
-    <a href="../README.html" class="doc-logo-wrap"><span class="doc-logo-svg" aria-hidden="true"><svg viewBox="0 0 32 32" fill="none"><path d="M16 2L4 8v8c0 6.5 5.2 12.3 12 14 6.8-1.7 12-7.5 12-14V8L16 2z" fill="#1d2a40" stroke="#7db5ff" stroke-width="1.5"/><text x="16" y="20" text-anchor="middle" fill="#7db5ff" font-size="12" font-weight="700">B</text></svg></span>BSAFE</a>
+    <a href="../../README.html" class="brand doc-logo-wrap" aria-label="BSAFE home"><img src="../../assets/images/banner-main.svg" alt="BSAFE" class="brand-logo-img" width="180" height="36" decoding="async"></a>
     <span class="doc-title">Documentation</span>
-    <nav class="doc-nav"><a href="index.html">Web docs</a> &nbsp; <a href="../README.html">Docs index</a></nav>
+    <nav class="doc-nav"><a href="index.html">Web docs</a> &nbsp; <a href="../../README.html">Docs index</a></nav>
   </header>
   <div class="wrap">
     <h1>Licensing Portal Structure</h1>
@@ -52,6 +52,7 @@
         <tr><td>Admin</td><td>admin.php + includes/admin_*.php</td><td>CLI, handlers, views</td></tr>
         <tr><td>Layout</td><td>includes/layout.php</td><td>Shared layout</td></tr>
         <tr><td>Storage</td><td>storage_pdo.php, storage_json.php</td><td>Implements LicensingStorageInterface</td></tr>
+        <tr><td>Billing / Stripe</td><td>includes/billing.php</td><td>Stripe Checkout, webhooks, catalog helpers, Customer Portal session</td></tr>
       </tbody>
     </table>
 
@@ -64,6 +65,7 @@
         <tr><td>Admin</td><td>admin.php + includes/admin_handlers.php, admin_views.php</td></tr>
         <tr><td>Layout</td><td>includes/layout.php</td></tr>
         <tr><td>Storage</td><td>storage_pdo.php, storage_json.php</td></tr>
+        <tr><td>Billing</td><td>includes/billing.php</td></tr>
         <tr><td>Config</td><td>config.sample.php → config.php</td></tr>
       </tbody>
     </table>
@@ -75,7 +77,7 @@
       <li><a href="DOCUMENTATION_LICENSING_SERVER.html">Licensing Server reference</a></li>
       <li><a href="DOCUMENTATION_PARITY.html">Implementation notes</a></li>
       <li><a href="../RUNTIME_NOTES.html">Licensing runtime notes</a> – Entry points, logs, fault detection</li>
-      <li><a href="../../licensing-php/docs/STORAGE.html">PHP storage abstraction</a> – PdoStore (SQLite), JsonStore</li>
+      <li><a href="../licensing-php/STORAGE.html">PHP storage abstraction</a> – PdoStore (SQLite), JsonStore</li>
     </ul>
   </div>
   <footer class="doc-footer"><a href="https://www.bsafesoft.com">BSAFE Software</a> &nbsp;&ndash;&nbsp; &#169; 2026 bsafesoft.com.</footer>

@@ -14,7 +14,8 @@
     <BsafeExeName>bsafe.exe</BsafeExeName>
     <BsafeServiceBinDir>$(MSBuildThisFileDirectory)..\x64\$(Configuration)\</BsafeServiceBinDir>
     <BsafeServiceExeName>bsafe_service.exe</BsafeServiceExeName>
-    <BsafeLocalGuiBinDir>$(MSBuildThisFileDirectory)..\bsafe_ui\bin\$(Platform)\$(Configuration)\net8.0-windows\win-x64\</BsafeLocalGuiBinDir>
+    <!-- bsafe_ui is x64 / win-x64 only; do not use $(Platform) here (solution ARM64|Release would point at a non-existent ARM64 GUI output folder). -->
+    <BsafeLocalGuiBinDir>$(MSBuildThisFileDirectory)..\bsafe_ui\bin\x64\$(Configuration)\net8.0-windows\win-x64\</BsafeLocalGuiBinDir>
     <BSAFE_DRIVERS_DIR Condition="'$(BSAFE_DRIVERS_DIR)' == ''">$(MSBuildThisFileDirectory)..\drivers\</BSAFE_DRIVERS_DIR>
   </PropertyGroup>
   <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">
@@ -29,7 +30,7 @@
     <BsafeBinDir>$(MSBuildThisFileDirectory)..\x64\Recovery\</BsafeBinDir>
     <BsafeExeName>bsafe_recovery.exe</BsafeExeName>
     <!-- WPF GUI does not emit Recovery artifacts; installer packages Release output in Recovery builds. -->
-    <BsafeLocalGuiBinDir>$(MSBuildThisFileDirectory)..\bsafe_ui\bin\$(Platform)\Release\net8.0-windows\win-x64\</BsafeLocalGuiBinDir>
+    <BsafeLocalGuiBinDir>$(MSBuildThisFileDirectory)..\bsafe_ui\bin\x64\Release\net8.0-windows\win-x64\</BsafeLocalGuiBinDir>
   </PropertyGroup>
   <PropertyGroup>
     <DefineConstants>$(DefineConstants);BSAFE_VERSION=$(BsafeVersion);BSAFE_EXE=$(BsafeBinDir)$(BsafeExeName);BSAFE_SERVICE_EXE=$(BsafeServiceBinDir)$(BsafeServiceExeName);BSAFE_LOCAL_DIR=$(BsafeLocalGuiBinDir);BSAFE_WEBSITE=$(BsafeWebsite);BSAFE_DRIVERS_DIR=$(BSAFE_DRIVERS_DIR)</DefineConstants>
@@ -61,10 +62,8 @@
     <PropertyGroup>
       <_LocalConfig Condition="'$(Configuration)' == '' or '$(Configuration)' == 'Recovery'">Release</_LocalConfig>
       <_LocalConfig Condition="'$(_LocalConfig)' == ''">$(Configuration)</_LocalConfig>
-      <_LocalPlatform Condition="'$(Platform)' == ''">x64</_LocalPlatform>
-      <_LocalPlatform Condition="'$(_LocalPlatform)' == ''">$(Platform)</_LocalPlatform>
     </PropertyGroup>
-    <Exec Command="dotnet build &quot;$(MSBuildThisFileDirectory)..\bsafe_ui\bsafe_ui.csproj&quot; -c $(_LocalConfig) -p:Platform=$(_LocalPlatform)" />
+    <Exec Command="dotnet build &quot;$(MSBuildThisFileDirectory)..\bsafe_ui\bsafe_ui.csproj&quot; -c $(_LocalConfig) -p:Platform=x64" />
   </Target>
   <Target Name="CleanInstallerOutputs" BeforeTargets="Clean">
     <ItemGroup>

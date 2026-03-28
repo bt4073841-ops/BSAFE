@@ -38,7 +38,7 @@ $base = $basePath ?? '';
           <div>
             <label for="purchaseType">Purchase type</label>
             <select id="purchaseType">
-              <option value="subscription">Subscription (monthly)</option>
+              <option value="subscription">Subscription (monthly, auto-renew)</option>
               <option value="perpetual">Perpetual (one-time)</option>
             </select>
           </div>
@@ -232,6 +232,16 @@ $GLOBALS['store_script'] = <<<SCRIPT
           var opt = pt.querySelector('option[value="perpetual"]');
           if (opt) opt.disabled = !hasPerpetual;
         }
+        (function syncPaypalForSub(){
+          var pmEl = document.getElementById('paymentMethod');
+          var ptEl = document.getElementById('purchaseType');
+          if (!pmEl || !ptEl) return;
+          var isSub = (ptEl.value || '') === 'subscription';
+          if (pmEl.options[1] && pmEl.options[1].value === 'paypal') {
+            pmEl.options[1].disabled = isSub || !billing.hasPaypal;
+            if (isSub && pmEl.value === 'paypal') pmEl.value = 'card';
+          }
+        })();
         var policy = selectedPlan.policy || {};
         var minSeats = policy.minMachines != null ? Number(policy.minMachines) : 1;
         var maxSeats = Math.min(500, (policy.maxMachines != null && policy.maxMachines < 999999) ? Number(policy.maxMachines) : 500);
@@ -332,7 +342,7 @@ $GLOBALS['store_script'] = <<<SCRIPT
   var seatsPaidEl = document.getElementById('seats-paid');
   if (seatsPaidEl) seatsPaidEl.addEventListener('input', updatePaidTotal);
   var purchaseTypeEl = document.getElementById('purchaseType');
-  if (purchaseTypeEl) purchaseTypeEl.addEventListener('change', updatePaidTotal);
+  if (purchaseTypeEl) purchaseTypeEl.addEventListener('change', function(){ updatePaidTotal(); var pmEl = document.getElementById('paymentMethod'); var ptEl = document.getElementById('purchaseType'); if (!pmEl || !ptEl) return; var isSub = (ptEl.value || '') === 'subscription'; if (pmEl.options[1] && pmEl.options[1].value === 'paypal') { pmEl.options[1].disabled = isSub || !billing.hasPaypal; if (isSub && pmEl.value === 'paypal') pmEl.value = 'card'; } });
   var purchaseBtn = document.getElementById('purchaseBtn');
   if (purchaseBtn) purchaseBtn.addEventListener('click', purchase);
   var purchasePaidBtn = document.getElementById('purchasePaidBtn');

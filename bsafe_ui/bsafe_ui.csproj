@@ -1,5 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
+    <AnalysisLevel>latest</AnalysisLevel>
+    <EnforceCodeStyleInBuild>true</EnforceCodeStyleInBuild>
     <Version>$(BsafeVersion)</Version>
     <FileVersion>$(BsafeVersion)</FileVersion>
     <InformationalVersion>$(BsafeVersion)</InformationalVersion>

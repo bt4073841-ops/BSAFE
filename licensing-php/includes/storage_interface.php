@@ -52,6 +52,18 @@ interface LicensingStorageInterface {
     /** Create license and payment record if this payment id not already seen. Returns ['created' => bool, 'licenseKey' => ?string]. Params may include metadata (array) for country, region, etc. */
     public function createLicenseAndPaymentIfNew(array $params): array;
 
+    /** Stripe Customer id (cus_...) for Customer Billing Portal; empty if none. */
+    public function getUserStripeCustomerId(string $userId): ?string;
+    public function setUserStripeCustomerId(string $userId, string $customerId, string $now): void;
+    public function findLicenseIdByStripeSubscriptionId(string $subscriptionId): ?string;
+    /**
+     * Partial update of Stripe-linked fields on a license. Only keys present in $patch are updated.
+     * Allowed keys: expiresAt, stripeCustomerId, stripeSubscriptionId, subscriptionStatus, subscriptionCancelAtPeriodEnd (bool), licenseStatus (e.g. active|expired).
+     */
+    public function patchLicenseStripeBilling(string $licenseId, array $patch, string $now): void;
+    /** Extend subscription license after invoice paid; idempotent by invoice id. Returns true if a row was updated. */
+    public function applyStripeSubscriptionInvoicePaid(string $invoiceId, string $subscriptionId, int $amountCents, string $currency, string $expiresAtIso, string $now): bool;
+
     /** List payments with optional date range. $opts: fromDate, toDate (ISO strings). */
     public function listPayments(array $opts = []): array;
 
@@ -128,6 +140,7 @@ interface LicensingStorageInterface {
     /** @return array{id:string,plainToken:string,appPublicId:string} secrets shown once */
     public function createManagerConnectionToken(string $userId, string $label, string $now, string $pepper): array;
     public function deleteManagerConnectionToken(string $userId, string $tokenId): bool;
+    public function updateManagerConnectionTokenLabel(string $userId, string $tokenId, string $label): bool;
     /** $managerAppId required when the stored row has app_public_id (new keys); null/empty skips check for legacy rows */
     public function resolveManagerBearerToken(string $plainToken, string $pepper, ?string $managerAppId): ?string;
 }

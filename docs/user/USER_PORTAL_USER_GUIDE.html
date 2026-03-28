@@ -8,10 +8,7 @@
 </head>
 <body>
   <header class="doc-header">
-    <a href="../README.html" class="doc-logo-wrap">
-      <span class="doc-logo-svg" aria-hidden="true"><svg viewBox="0 0 32 32" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M16 2L4 8v8c0 6.5 5.2 12.3 12 14 6.8-1.7 12-7.5 12-14V8L16 2z" fill="#1d2a40" stroke="#7db5ff" stroke-width="1.5"/><text x="16" y="20" text-anchor="middle" fill="#7db5ff" font-family="Segoe UI,Arial,sans-serif" font-size="12" font-weight="700">B</text></svg></span>
-      BSAFE
-    </a>
+    <a href="../README.html" class="brand doc-logo-wrap" aria-label="BSAFE home"><img src="../assets/images/banner-main.svg" alt="BSAFE" class="brand-logo-img" width="180" height="36" decoding="async"></a>
     <span class="doc-title">Documentation</span>
     <nav class="doc-nav"><a href="index.html">User docs</a> &nbsp; <a href="../README.html">Docs home</a></nav>
   </header>
@@ -89,7 +86,8 @@
         <li>Change password.</li>
         <li>Review licenses and active machine associations.</li>
         <li>Manage linked identities where enabled.</li>
-        <li><strong>BSAFE Manager connection:</strong> create a Manager connection pair from <strong>My account -> BSAFE Manager connection</strong>. Copy the <code>bsapp_...</code> manager app ID and one-time <code>bsm_...</code> manager key into your on-prem Manager <strong>Settings</strong> page. You can revoke any pair from the table when a Manager is retired.</li>
+        <li><strong>BSAFE Manager connection:</strong> create a Manager connection pair from <strong>My account -> BSAFE Manager connection</strong>. Copy the <code>bsapp_...</code> manager app ID and one-time <code>bsm_...</code> manager key into your on-prem Manager <strong>Settings</strong> page. You can revoke any pair from the table when a Manager is retired. You can rename a connection from the account page.</li>
+        <li><strong>Subscription &amp; billing (Stripe):</strong> after you buy a <strong>monthly subscription</strong> with a card, a <strong>Subscription &amp; billing</strong> section may appear on My Account. Use <strong>Manage subscription &amp; payment methods</strong> to open Stripe&apos;s customer portal (update card, invoices, cancel). It only shows when the site has stored a Stripe customer id for your account.</li>
         <li><strong>Alerts:</strong> an alerts icon (bell) in the nav shows unread count. Click it or go to <code>/alerts</code> to view: licenses nearing renewal, payment failures, login/account security events, and site maintenance notices. Mark alerts as read when done.</li>
         <li><strong>Emergency token:</strong> repo-bound file for WinPE or air-gapped preload (<code>license-load-emergency</code>). Select a license, enter the repo path (e.g. <code>E:\backups</code>), and download. Restore and read-only recovery commands do not require it. No expiry, no usage limit.</li>
       </ul>
@@ -112,7 +110,8 @@
       <h2>Checkout basics</h2>
       <ul>
         <li>Free plans can provision immediately.</li>
-        <li>Paid plans may use card checkout (Stripe) or PayPal.</li>
+        <li>Paid plans: choose <strong>Subscription (monthly)</strong> or <strong>Perpetual (one-time)</strong>. Subscriptions bill automatically via Stripe (card). Perpetual may use Stripe or PayPal where enabled.</li>
+        <li>Pricing is in <strong>USD</strong> on the store.</li>
         <li>If payment providers are not configured, your org may use manual provisioning.</li>
       </ul>
       <figure class="doc-screenshot">
@@ -132,7 +131,7 @@
       <p>Check the Alerts page (<code>/alerts</code>) or the bell icon in the nav when you log in. You may see:</p>
       <ul>
         <li><strong>Renewal:</strong> a license is expiring within 30 days. Renew or contact support.</li>
-        <li><strong>Payment failed:</strong> a card or payment attempt failed. Update your payment method in the store or billing settings.</li>
+        <li><strong>Payment failed:</strong> a card or payment attempt failed. If you have <strong>Subscription &amp; billing</strong> on My Account, open it to update your card in Stripe; otherwise use support.</li>
         <li><strong>Security:</strong> login or account attack detected. If it was not you, change your password and enable MFA.</li>
         <li><strong>Maintenance:</strong> planned downtime or site notices from the operator.</li>
       </ul>

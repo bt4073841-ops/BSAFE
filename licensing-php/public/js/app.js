@@ -21,7 +21,7 @@
     const headers = {};
     if (body) headers['Content-Type'] = 'application/json';
     var csrfEl = document.querySelector('meta[name="csrf-token"]');
-    if (csrfEl && csrfEl.content && (method === 'POST' || method === 'PUT' || method === 'DELETE')) {
+    if (csrfEl && csrfEl.content && (method === 'POST' || method === 'PUT' || method === 'PATCH' || method === 'DELETE')) {
       headers['X-CSRF-Token'] = csrfEl.content;
     }
     try {

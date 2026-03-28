@@ -4,6 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>BSAFE Licensing &amp; Portal Server - Documentation</title>
+  <link rel="stylesheet" href="../style.css">
   <style>
     :root {
       --bg: #1a1b26;
@@ -22,7 +23,7 @@
       --code-text: #a9b1d6;
     }
     * { box-sizing: border-box; }
-    body { margin: 0; font-family: "Segoe UI", system-ui, -apple-system, sans-serif; line-height: 1.65; color: var(--text); background: var(--bg); }
+    body { margin: 0; font-family: "Segoe UI", system-ui, -apple-system, sans-serif; line-height: 1.65; color: var(--text); background: transparent; }
     .wrapper { max-width: 56rem; margin: 0 auto; padding: 2rem 2.5rem 4rem; background: var(--bg-surface); min-height: 100vh; box-shadow: 0 0 40px rgba(0,0,0,.4); }
     h1 { font-size: 2rem; color: var(--accent); border-bottom: 2px solid var(--accent); padding-bottom: .4rem; margin-top: 0; }
     h2 { font-size: 1.4rem; color: var(--heading); margin-top: 2.5rem; border-bottom: 1px solid var(--border); padding-bottom: .3rem; }
@@ -43,14 +44,10 @@
     .quickstart { background: linear-gradient(135deg, #1e2340, #1a2030); border: 1px solid var(--heading); border-radius: 8px; padding: 1.5rem 2rem; margin: 1.5rem 0; }
     .quickstart h2 { color: var(--green); border: none; margin-top: 0; }
   </style>
-  <link rel="stylesheet" href="../style.css">
 </head>
 <body>
   <header class="doc-header">
-    <a href="../README.html" class="doc-logo-wrap">
-      <span class="doc-logo-svg" aria-hidden="true"><svg viewBox="0 0 32 32" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M16 2L4 8v8c0 6.5 5.2 12.3 12 14 6.8-1.7 12-7.5 12-14V8L16 2z" fill="#1d2a40" stroke="#7db5ff" stroke-width="1.5"/><text x="16" y="20" text-anchor="middle" fill="#7db5ff" font-family="Segoe UI,Arial,sans-serif" font-size="12" font-weight="700">B</text></svg></span>
-      BSAFE
-    </a>
+    <a href="../README.html" class="brand doc-logo-wrap" aria-label="BSAFE home"><img src="../assets/images/banner-main.svg" alt="BSAFE" class="brand-logo-img" width="180" height="36" decoding="async"></a>
     <span class="doc-title">Documentation</span>
     <nav class="doc-nav"><a href="index.html">User docs</a> &nbsp; <a href="../README.html">Docs home</a></nav>
   </header>
@@ -63,7 +60,7 @@
     <div class="quickstart" style="margin-top:1.25rem;">
       <h2 id="quickstart">Quick start</h2>
       <p>Copy <code>config.sample.php</code> to <code>config.php</code>, set <code>admin_password</code> and SMTP (or configure in Admin after first login). Ensure <code>lic-data/</code> is writable. Point your web server at <code>licensing-php</code> (e.g. document root or a subdirectory). <code>auth_secret</code> is optional (auto-generated on first use).</p>
-      <p><strong>Setup:</strong> <a href="../../licensing-php/README.md">licensing-php/README.md</a>. Full API and features: <a href="../../licensing-php/docs/API_AND_FEATURES.md">licensing-php/docs/API_AND_FEATURES.md</a>. See also <a href="../RUNTIME_NOTES.html">Licensing runtime notes</a> for logs and fault detection.</p>
+      <p><strong>Setup:</strong> <a href="../../licensing-php/README.md">licensing-php/README.md</a>. Full API and features: <a href="../developer/licensing-php/API_AND_FEATURES.md">docs/developer/licensing-php/API_AND_FEATURES.md</a>. See also <a href="../RUNTIME_NOTES.html">Licensing runtime notes</a> for logs and fault detection.</p>
     </div>
   </header>
 
@@ -116,7 +113,7 @@ https://your-site/api/health  JSON health check</code></pre>
       <li>SQLite or JSON file storage (no external database required).</li>
       <li>Web portal: landing page, store/pricing, documentation, user account, admin dashboard, downloads.</li>
       <li>Signup/login with email verification codes, optional email MFA, password reset.</li>
-      <li>Store with Stripe (card) and PayPal checkout for paid plans; currency display and charge in customer currency (Frankfurter rates).</li>
+      <li>Store with Stripe (card) for subscriptions and perpetual, and PayPal for perpetual only; public store pricing and checkout in <strong>USD</strong>. Account page can open Stripe Customer Portal when <code>stripeCustomerId</code> is stored on the profile.</li>
       <li>Admin can assign, revoke, and remove licenses. Admin panel and CLI (admin.php).</li>
       <li>Event-driven alerting: licenses nearing renewal, payment failures, login attacks, site maintenance. Alerts at <code>/alerts</code>.</li>
       <li>SMTP email delivery for verification codes (configure in Admin &gt; Email).</li>
@@ -150,12 +147,12 @@ https://your-site/api/health  JSON health check</code></pre>
   pages/                  Landing, store, login, account, alerts, admin layout
   public/                 CSS, JS, images
   lic-data/               Runtime: licensing.db (or JSON shards), site settings, releases, logs</code></pre>
-    <p>Full file list and API: <code>licensing-php/docs/API_AND_FEATURES.md</code>.</p>
+    <p>Full file list and API: <code>docs/developer/licensing-php/API_AND_FEATURES.md</code>.</p>
   </section>
 
   <section id="config">
     <h2>4. Configuration</h2>
-    <p><code>config.php</code> (copy from <code>config.sample.php</code>) and/or environment variables. See <code>licensing-php/docs/ENV_VARS.md</code> for all <code>BSAFE_*</code> vars.</p>
+    <p><code>config.php</code> (copy from <code>config.sample.php</code>) and/or environment variables. See <code>docs/developer/licensing-php/ENV_VARS.md</code> for all <code>BSAFE_*</code> vars.</p>
     <p>Key settings: <code>data_dir</code>, <code>admin_password</code>, <code>site_url</code>, <code>storage</code> (sqlite or json). <code>auth_secret</code> is optional (auto-generated and saved to the store on first use). Stripe, PayPal, and SMTP can be set in Admin panel (stored in site settings) or in config/env.</p>
     <p><code>BSAFE_BASE_PATH</code> for subdirectory installs (e.g. <code>/license</code>).</p>
   </section>
@@ -197,19 +194,19 @@ https://your-site/api/health  JSON health check</code></pre>
         <tr><td><code>/oops</code></td><td>Generic error page (config/validation failures)</td></tr>
       </tbody>
     </table>
-    <p>Full list for PHP: <code>licensing-php/docs/API_AND_FEATURES.md</code>.</p>
+    <p>Full list for PHP: <code>docs/developer/licensing-php/API_AND_FEATURES.md</code>.</p>
   </section>
 
   <section id="api">
     <h2>7. API reference</h2>
     <p><strong>Canonical spec:</strong> <code>docs/developer/protocol/HTTP_REMOTE_PROTOCOL.html</code> defines licensing endpoints. <code>docs/developer/protocol/DATA_DICTIONARY.html</code> defines field names.</p>
-    <p><strong>Full list:</strong> Every endpoint, public page, admin tab, and CLI command is in <code>licensing-php/docs/API_AND_FEATURES.md</code>.</p>
+    <p><strong>Full list:</strong> Every endpoint, public page, admin tab, and CLI command is in <code>docs/developer/licensing-php/API_AND_FEATURES.md</code>.</p>
     <p>Public: <code>GET /api/health</code>, <code>GET /api/healthz</code>, <code>GET /api/plans</code>, <code>GET /api/licenses/public-key</code>.</p>
     <p>Auth (no token): <code>GET /api/auth/password-rules</code> (PHP), <code>POST /api/auth/login</code>, <code>POST /api/auth/signup/request-code</code>, <code>POST /api/auth/signup/verify-code</code>, <code>POST /api/auth/mfa/verify</code>, <code>POST /api/auth/reset-password/request</code>, <code>POST /api/auth/reset-password/verify</code>.</p>
-    <p>Account (Bearer token): <code>GET /api/account/overview</code>, <code>GET /api/account/me</code> (includes <code>unreadAlerts</code>), <code>POST /api/account/profile</code>, <code>POST /api/account/password</code>, <code>POST /api/account/delete</code>, <code>POST /api/account/emergency-token</code> (binary <code>bsafe-emergency.token</code>; CSRF when using browser cookie session, or Bearer for portal JWT / Manager connection key with <code>X-BSAFE-Manager-App-Id</code>); <code>GET /api/account/manager-tokens</code>, <code>POST /api/account/manager-tokens</code>, <code>DELETE /api/account/manager-tokens/:id</code>; <code>GET /api/alerts</code>, <code>POST /api/alerts/read-all</code>, <code>POST /api/alerts/:id/read</code>; <code>POST /api/support/send</code>; <code>POST /api/auth/mfa/toggle</code>, <code>POST /api/auth/logout</code>.</p>
+    <p>Account (Bearer token): <code>GET /api/account/overview</code>, <code>GET /api/account/me</code> (includes <code>unreadAlerts</code> and profile fields such as <code>stripeCustomerId</code> when set), <code>POST /api/account/profile</code>, <code>POST /api/account/password</code>, <code>POST /api/account/delete</code>, <code>POST /api/account/emergency-token</code> (binary <code>bsafe-emergency.token</code>; CSRF when using browser cookie session, or Bearer for portal JWT / Manager connection key with <code>X-BSAFE-Manager-App-Id</code>); <code>GET /api/account/manager-tokens</code>, <code>POST /api/account/manager-tokens</code>, <code>PATCH /api/account/manager-tokens/:id</code> (rename label), <code>DELETE /api/account/manager-tokens/:id</code>; <code>POST /api/account/billing-portal</code> (returns Stripe Customer Portal URL; CSRF; requires stored Stripe customer id); <code>GET /api/alerts</code>, <code>POST /api/alerts/read-all</code>, <code>POST /api/alerts/:id/read</code>; <code>POST /api/support/send</code>; <code>POST /api/auth/mfa/toggle</code>, <code>POST /api/auth/logout</code>.</p>
     <p><code>POST /api/licenses/revoke</code> is for the signed-in account holder (CSRF + Bearer), body <code>licenseKey</code> and <code>machineId</code>; it is not an anonymous Agent call.</p>
     <p>For Manager connections, the Manager uses <code>Authorization: Bearer &lt;bsm_...&gt;</code> plus <code>X-BSAFE-Manager-App-Id: &lt;bsapp_...&gt;</code> for new connection rows.</p>
-    <p>Store (public): <code>GET /api/store/locale</code>, <code>GET /api/store/billing</code>. Store (Bearer): <code>POST /api/store/create-checkout</code>, <code>POST /api/store/create-upgrade-checkout</code> (PHP), <code>POST /api/store/webhook</code> (Stripe), <code>GET /api/store/complete-session</code>, <code>GET /api/store/paypal/return</code> (PHP).</p>
+    <p>Store (public): <code>GET /api/store/locale</code> (always USD / <code>ratesSource: usd_only</code>), <code>GET /api/store/billing</code>. Store (Bearer + CSRF for checkout): <code>POST /api/store/create-checkout</code> (body: <code>planId</code>, <code>seats</code>, <code>purchaseType</code> <code>subscription</code> or <code>perpetual</code>, <code>paymentMethod</code> <code>card</code> or <code>paypal</code>), <code>POST /api/store/create-upgrade-checkout</code> (upgrade or convert; same payment rules: no PayPal for subscription). <code>POST /api/store/webhook</code> (Stripe signature), <code>GET /api/store/complete-session</code>, <code>GET /api/store/paypal/return</code>.</p>
     <p>License (Agent, no user session): <code>POST /api/licenses/activate</code>, <code>POST /api/licenses/refresh</code>. Optional server archive (not used by shipped Agent/Manager UI): <code>POST /api/licenses/emergency-token/upload</code> (validates key + activation, stores base64 token server-side).</p>
     <p>Updates: <code>POST /api/updates/check</code>, <code>GET /api/updates/download/:version</code>, <code>POST /api/updates/report</code>. Reseller: <code>POST /api/reseller/apply</code>, <code>GET /api/reseller/me</code>, <code>POST /api/reseller/purchase</code> (X-Api-Key). Nonprofit: <code>POST /api/nonprofit/apply</code>.</p>
     <p>Admin: <code>/api/admin/*</code> (activity, analytics, reseller-applications, reseller-accounts, unblock-rate-limit, logs/clear-oops, logs/clear-app-errors, etc.). Admin panel uses form POSTs to <code>admin.php</code> for releases, SMTP, billing, site settings. Maintenance alerts: Site tab form. Cron: <code>GET /api/cron/activity-alerts</code>, <code>GET /api/cron/license-expiry</code>, <code>GET /api/cron/refresh-rates</code> (token in query).</p>
@@ -233,17 +230,18 @@ https://your-site/api/health  JSON health check</code></pre>
 
   <section id="store">
     <h2>9. Store and payments</h2>
-    <p>Free plans: license created immediately. Paid plans: Stripe Checkout or PayPal; configure in Admin panel. Without providers, the server can create licenses directly (manual billing).</p>
-    <p><strong>Currency and invoice match:</strong> <code>GET /api/store/locale</code> detects currency from Accept-Language (e.g. en-GB to GBP) and IP geolocation; falls back to USD. The same FX rate source is used for display and for the payment: when a customer checks out in a non-USD currency (e.g. GBP), the charged amount in that currency matches the store price so the invoice matches. Rates come from Frankfurter (api.frankfurter.dev): data updates once per day around 16:00 CET; the app only probes after 15:00 UTC and every 5 min until it has that day's date, then stops until the next day. Optional cron <code>GET /api/cron/refresh-rates?token=...</code> every 5 min keeps the cache fresh. Response includes <code>ratesSource</code> (<code>live</code>, <code>static</code>, or <code>override</code>). Set <code>BSAFE_DISABLE_LIVE_RATES=1</code> to use static rates only; define <code>LOCALE_USD_RATES_OVERRIDE</code> in config for custom rates. See <code>licensing-php/docs/ENV_VARS.md</code> for details.</p>
+    <p>Free plans: license created immediately. Paid plans: <strong>Subscription</strong> (monthly, per seat) uses Stripe Checkout in <strong>subscription</strong> mode (recurring). <strong>Perpetual</strong> uses one-time checkout (Stripe or PayPal where configured). PayPal is not offered for subscriptions. Configure keys and webhook in <strong>Admin → Products → Billing</strong> (Stripe catalog API and price map live there too). Without providers, the server can create licenses directly (manual billing).</p>
+    <p><strong>Currency:</strong> <code>GET /api/store/locale</code> is <strong>USD only</strong> (<code>currency: USD</code>, <code>ratesSource: usd_only</code>). Checkout amounts are USD. Optional <code>GET /api/cron/refresh-rates</code> still exists for a legacy Frankfurter cache file; it does not drive the public store locale. See <code>docs/developer/licensing-php/ENV_VARS.md</code>.</p>
     <h3>Stripe checkout flow</h3>
     <ul>
       <li><strong>Success URL:</strong> Uses the request origin so Stripe redirects back to the same host (preserves auth cookie).</li>
-      <li><strong>License creation:</strong> Primary path is the Stripe webhook (<code>checkout.session.completed</code>). If the webhook is not configured or unreachable, a fallback creates the license when the user lands on <code>/store/success</code> with <code>session_id</code> (via <code>GET /api/store/complete-session</code>).</li>
+      <li><strong>License creation:</strong> Primary path is the Stripe webhook (<code>checkout.session.completed</code>). Subscription renewals and status are updated via <code>invoice.paid</code>, <code>customer.subscription.updated</code>, and <code>customer.subscription.deleted</code>. If the webhook is not configured or unreachable, a fallback creates the license when the user lands on <code>/store/success</code> with <code>session_id</code> (via <code>GET /api/store/complete-session</code>).</li>
+      <li><strong>Customer portal:</strong> Enable in Stripe Dashboard. Users with a stored Stripe customer id see billing management on the account page (<code>POST /api/account/billing-portal</code>).</li>
       <li><strong>Webhook failures:</strong> When the webhook fails (secret missing, signature verification, or license creation error), the server logs to the activity log and creates a site-scoped admin alert (<code>stripe_webhook_failed</code>). Admins see it in the Alerts page.</li>
     </ul>
     <p><strong>Payment failure alerts:</strong> When Stripe sends <code>invoice.payment_failed</code> to the webhook, the server creates a user-scoped alert. The user sees it when they log in and open the Alerts page.</p>
     <h3>Admin Billing</h3>
-    <p>Stripe secret key, webhook secret, and PayPal client secret each have their own <strong>Update</strong> button. Changing one does not overwrite the others.</p>
+    <p>Stripe secret key, webhook secret, and PayPal client secret each have their own <strong>Update</strong> button. Changing one does not overwrite the others. Use <strong>Admin → Products → Billing</strong> for Stripe catalog fetch/map/push and site URL.</p>
   </section>
 
   <section id="email">
@@ -268,7 +266,7 @@ bsafe.exe license-clear-cache</code></pre>
 
   <section id="admin">
     <h2>13. Admin panel and CLI</h2>
-    <p><strong>Admin panel tabs:</strong> Licenses (and releases), Users, Site (and Billing), Email, Logs, Resellers, Intrusion, Products, Analytics. Site includes: site URL, staging gate, session timeout, admin secret, blocked users/IPs, post maintenance alert. Full list: <code>licensing-php/docs/API_AND_FEATURES.md</code>.</p>
+    <p><strong>Admin panel tabs:</strong> Licenses, Users, Site, Email, Logs, Resellers, Intrusion, <strong>Products</strong> (releases, <strong>Billing</strong> with Stripe keys, webhook, catalog API, pricing), Analytics (traffic). Site includes: staging gate, session timeout, admin secret, blocked users/IPs, post maintenance alert. Billing is under Products, not Site. Full list: <code>docs/developer/licensing-php/API_AND_FEATURES.md</code>.</p>
     <p><strong>CLI</strong> (from <code>licensing-php</code> directory):</p>
     <pre><code>php admin.php create-admin --email admin@example.com --password "YourStrongPass123!"
 php admin.php list-users
@@ -311,7 +309,7 @@ php admin.php list-activations</code></pre>
     <ul>
       <li>Use HTTPS in production (Let's Encrypt or managed certs).</li>
       <li>Store the RS256 private key securely; back up <code>lic-data/</code>.</li>
-      <li><strong>Stripe webhook:</strong> Add endpoint <code>https://your-server&lt;base-path&gt;/api/store/webhook</code> in Stripe Dashboard &gt; Developers &gt; Webhooks. Select event <code>checkout.session.completed</code>. Copy the signing secret (whsec_...) and paste it in Admin &gt; Billing (use the Update button next to the webhook secret field). Without the webhook, licenses are still created via the success-page fallback when the user returns from Stripe.</li>
+      <li><strong>Stripe webhook:</strong> Add endpoint <code>https://your-server&lt;base-path&gt;/api/store/webhook</code> in Stripe Dashboard &gt; Developers &gt; Webhooks. Subscribe to <code>checkout.session.completed</code>, <code>invoice.paid</code>, <code>customer.subscription.updated</code>, <code>customer.subscription.deleted</code>, and <code>invoice.payment_failed</code>. Copy the signing secret (whsec_...) into <strong>Admin → Products → Billing</strong>. Enable the Stripe Customer portal for subscription self-service. Without the webhook, new purchases may still be created via the success-page fallback when the user returns from Stripe; subscription lifecycle updates need webhooks.</li>
       <li>Set <code>--trust-proxy</code> when behind a reverse proxy.</li>
     </ul>
     <p><strong>Pre-launch:</strong> See <a href="../ops/DEPLOYMENT_RUNBOOK.html">Deployment runbook</a>, <a href="../ops/SECURITY_CHECKLIST.html">Security checklist</a>, and <a href="../ops/STRIPE_SETUP.html">Stripe setup</a> for full checklists.</p>
@@ -325,7 +323,7 @@ php admin.php list-activations</code></pre>
     <p><strong>Email codes only in console:</strong> Configure SMTP in Admin panel.</p>
     <p><strong>Signup or email verification fails:</strong> See <a href="../RUNTIME_NOTES.html">Licensing runtime notes</a> for log locations (Admin &gt; Logs, <code>lic-data/app-errors.log</code>), SMTP config, and debugging steps.</p>
     <p><strong>PHP 500 on shared hosting:</strong> Use <code>bsafebugs.php</code> (localhost or <code>BSAFE_DEBUG=1</code>) to diagnose document root, config, and store load. See <a href="../RUNTIME_NOTES.html">Licensing runtime notes</a>. Unblock rate-limited users via Admin &gt; Intrusion.</p>
-    <p><strong>License missing after Stripe payment:</strong> Check Admin &gt; Alerts for <code>stripe_webhook_failed</code>. Configure the webhook in Stripe Dashboard and set the signing secret in Admin &gt; Billing. The success-page fallback creates the license when the user returns; if that fails, the webhook is required.</p>
+    <p><strong>License missing after Stripe payment:</strong> Check Admin &gt; Alerts for <code>stripe_webhook_failed</code>. Configure the webhook in Stripe Dashboard and set the signing secret in <strong>Admin → Products → Billing</strong>. The success-page fallback can create the license when the user returns; if that fails, the webhook is required.</p>
     <p><strong>User rate-limited (login, password reset, support):</strong> Admin panel (Security tab) has an "Unblock user or IP" card. Enter the user's email or IP address, choose type, and click Unblock. Use when a verified user contacts support after being blocked.</p>
   </section>
 

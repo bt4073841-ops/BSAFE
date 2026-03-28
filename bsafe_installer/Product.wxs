@@ -43,7 +43,7 @@
     <Property Id="EXISTING_MANAGER_SKIP_CERT">
       <RegistrySearch Id="SearchExistingMgrSkipCert" Root="HKLM" Key="Software\bsafe\Config" Name="ManagerSkipCertVerify" Type="raw" Bitness="always64" />
     </Property>
-    <!-- Upgrade disabled when no existing install. Same-version: Upgrade stays enabled (AllowSameVersionUpgrades handles it). Any [ProductVersion] comparison in SetProperty condition causes 2717. -->
+    <!-- BSAFE_UPGRADE_DISABLED is set only when there is no prior install (meaning "not an upgrade scenario" for choice UI). Name is historical; it does not mean "upgrade is forbidden" when a product is already installed. -->
     <SetProperty Id="BSAFE_UPGRADE_DISABLED" Value="1" After="AppSearch" Sequence="both"
       Condition="NOT BSAFE_CURRENT_INSTALL_EXISTS" />
     <Property Id="BSAFE_CHOICE" Value="1" />
@@ -51,8 +51,7 @@
     <!-- BSAFE_CHOICE default for start page: 1=Install, 2=Upgrade, 3=Remove -->
     <SetProperty Id="BSAFE_CHOICE" Value="1" After="AppSearch" Sequence="both" Action="SetBSAFE_CHOICE_Install"
       Condition="NOT BSAFE_CURRENT_INSTALL_EXISTS" />
-    <SetProperty Id="BSAFE_CHOICE" Value="3" After="AppSearch" Sequence="both" Action="SetBSAFE_CHOICE_Remove"
-      Condition="BSAFE_CURRENT_INSTALL_EXISTS AND BSAFE_UPGRADE_DISABLED" />
+    <!-- Remove (3) is set only by the Remove button on BsafeChoiceDlg, not here: BSAFE_UPGRADE_DISABLED is only set when no install exists, so "exists AND upgrade disabled" was never true. -->
     <SetProperty Id="BSAFE_CHOICE" Value="2" After="AppSearch" Sequence="both" Action="SetBSAFE_CHOICE_Upgrade"
       Condition="BSAFE_CURRENT_INSTALL_EXISTS AND NOT BSAFE_UPGRADE_DISABLED" />
     <!-- Pre-populate manager properties from existing config (survives MajorUpgrade) -->
@@ -212,31 +211,29 @@
     <!-- Kill BSAFE processes EARLY in the execute sequence (before InstallValidate/RemoveExistingProducts/StopServices).
          The WiX util:CloseApplication action runs at sequence ~3999 which is AFTER StopServices (1900) and RemoveFiles (3500).
          If bsafe_ui.exe or bsafe.exe is running, their files are locked and RemoveFiles fails, causing a silent rollback.
-         These taskkill CAs run before InstallValidate (~1400), well before any service or file operations. -->
-    <SetProperty Id="TASKKILL" Value="[SystemFolder]taskkill.exe" Before="CA_KillUI" Sequence="execute"
-        Condition="Installed OR BSAFE_CURRENT_INSTALL_EXISTS" />
+         Always run taskkill (Return=ignore): first-time installs have no BSAFE_CURRENT_INSTALL_EXISTS yet the user may still
+         have left the Agent or CLI running from a portable copy or partial uninstall. -->
+    <SetProperty Id="TASKKILL" Value="[SystemFolder]taskkill.exe" Before="CA_KillUI" Sequence="execute" />
     <CustomAction Id="CA_KillUI" Property="TASKKILL" ExeCommand="/F /IM bsafe_ui.exe" Return="ignore" />
     <CustomAction Id="CA_KillCLI" Property="TASKKILL" ExeCommand="/F /IM bsafe.exe" Return="ignore" />
-    <!-- Graceful close (WiX Util) as a secondary safety net. Runs later in the sequence (~3999) but harmless if processes are already dead. -->
+    <!-- Graceful close (WiX Util) as a secondary safety net after taskkill. Same rationale as CA_Kill*: run even when BSAFE_CURRENT_INSTALL_EXISTS is unset (portable/partial installs). -->
     <util:CloseApplication Id="CloseConfigurator"
         Target="bsafe_ui.exe"
         Description="BSAFE Agent must be closed."
         TerminateProcess="1"
-        RebootPrompt="no"
-        Condition="BSAFE_CURRENT_INSTALL_EXISTS" />
+        RebootPrompt="no" />
     <util:CloseApplication Id="CloseBsafeCli"
         Target="bsafe.exe"
         Description="A BSAFE operation is running."
         TerminateProcess="1"
-        RebootPrompt="no"
-        Condition="BSAFE_CURRENT_INSTALL_EXISTS" />
+        RebootPrompt="no" />
     <!-- Credential cleanup during standard REMOVE=ALL flow (runs bsafe.exe uninstall-cleanup before files are removed). -->
     <CustomAction Id="CA_UninstallCleanup" FileRef="filBsafeCli" ExeCommand="uninstall-cleanup" Execute="deferred" Return="ignore" Impersonate="no" />
     <!-- Launch GUI from Exit dialog Finish (WixShellExec + [#fileId]). FileRef CA after InstallFinalize is unreliable in practice. -->
     <CustomAction Id="CA_LaunchAgentUiExit" BinaryRef="Wix4UtilCA_$(sys.BUILDARCHSHORT)" DllEntry="WixShellExec" Execute="immediate" Impersonate="yes" Return="ignore" />
     <InstallExecuteSequence>
-      <Custom Action="CA_KillUI" Before="InstallValidate" Condition="Installed OR BSAFE_CURRENT_INSTALL_EXISTS" />
-      <Custom Action="CA_KillCLI" After="CA_KillUI" Condition="Installed OR BSAFE_CURRENT_INSTALL_EXISTS" />
+      <Custom Action="CA_KillUI" Before="InstallValidate" />
+      <Custom Action="CA_KillCLI" After="CA_KillUI" />
       <Custom Action="CA_UninstallCleanup" Before="RemoveFiles" Condition="REMOVE=&quot;ALL&quot;" />
     </InstallExecuteSequence>
   </Package>

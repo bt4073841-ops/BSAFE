@@ -2813,6 +2813,43 @@ static PortalHttpResult fetch_licensing_portal_emergency_token(ServerState& st, 
   return out;
 }
 
+static bool valid_portal_license_key_field(const std::string& k) {
+  std::string t = trim_copy(k);
+  if (!valid_text_field(t, 64)) return false;
+  if (t.size() < 10 || t.rfind("BSAFE-", 0) != 0) return false;
+  return true;
+}
+
+static PortalHttpResult fetch_licensing_portal_revoke_activation(ServerState& st, const std::string& licenseKey,
+                                                                   const std::string& machineId) {
+  PortalHttpResult out;
+  std::string base;
+  std::string jwt;
+  std::string mgrApp;
+  {
+    std::lock_guard<std::mutex> pl(st.portalCfgMtx);
+    base = effective_portal_base_unlocked(st);
+    jwt = st.portalJwt;
+    mgrApp = st.portalManagerAppId;
+  }
+  if (jwt.empty()) {
+    out.error = "No licensing connection configured.";
+    return out;
+  }
+  std::wstring host, objectName;
+  INTERNET_PORT port = 0;
+  bool tls = true;
+  std::string err;
+  if (!portal_build_api_object_name(base, L"api/licenses/revoke", host, port, tls, objectName, err)) {
+    out.error = err;
+    return out;
+  }
+  std::ostringstream js;
+  js << "{\"licenseKey\":\"" << json_escape(licenseKey) << "\",\"machineId\":\"" << json_escape(machineId) << "\"}";
+  portal_https_post_path(host, port, tls, objectName, jwt, trim_copy(mgrApp), js.str(), out);
+  return out;
+}
+
 static std::vector<std::string> read_jsonl_lines(const fs::path& p) {
   std::vector<std::string> out;
   std::ifstream f(p, std::ios::binary);
@@ -5961,6 +5998,33 @@ static HttpResponse handle_request(ServerState& st, const HttpRequest& req) {
     resp.contentType = "application/octet-stream";
     resp.extraHeaders.push_back("Content-Disposition: attachment; filename=\"bsafe-emergency.token\"");
     return resp;
+  }
+
+  if (req.method == "POST" && req.path == "/api/licensing/portal-revoke-activation") {
+    if (!role_can_operate_agents(session.role)) return json_error(403, "Forbidden", "Operator access required.");
+    std::string licenseKey = trim_copy(jget_str(req.body, "licenseKey"));
+    std::string machineId = trim_copy(jget_str(req.body, "machineId"));
+    if (!valid_portal_license_key_field(licenseKey)) return json_error(400, "Bad Request", "licenseKey is invalid.");
+    if (!valid_name_field(machineId, 128)) return json_error(400, "Bad Request", "machineId is invalid.");
+    PortalHttpResult pr = fetch_licensing_portal_revoke_activation(st, licenseKey, machineId);
+    if (!pr.error.empty()) {
+      runtime_log(st.dataDir, "Portal revoke activation: " + pr.error);
+      return json_error(502, "Bad Gateway", pr.error);
+    }
+    if (pr.statusCode == 0) {
+      runtime_log(st.dataDir, "Portal revoke activation: missing HTTP status");
+      return json_error(502, "Bad Gateway", "Invalid portal response.");
+    }
+    if (pr.statusCode != 200) {
+      std::string detail = trim_copy(jget_str(pr.body, "error"));
+      if (detail.empty()) detail = "HTTP " + std::to_string(pr.statusCode);
+      runtime_log(st.dataDir, "Portal revoke activation: status=" + std::to_string(pr.statusCode));
+      return json_error(502, "Bad Gateway", detail);
+    }
+    audit_event(st.dataDir, "licensing.portal_revoke_activation", session.username, machineId, "ok", "", "");
+    HttpResponse r = json_ok("{\"status\":\"ok\"}\n");
+    r.contentType = "application/json";
+    return r;
   }
 
   // Audit log API - reads from audit.log (structured log format, one JSON per line)

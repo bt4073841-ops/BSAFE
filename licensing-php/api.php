@@ -141,87 +141,8 @@ if ($useJsonStorage) {
         $pdo->exec($sql);
         $pdo->exec("INSERT OR IGNORE INTO schema_version(version, applied_at) VALUES(8, datetime('now'))");
     }
-    $mig9Path = $appRoot . DIRECTORY_SEPARATOR . 'migrations' . DIRECTORY_SEPARATOR . 'migration_9_product_type.sql';
-    if (is_file($mig9Path)) {
-        $hasProductType = false;
-        $info = [];
-        try {
-            $info = $pdo->query("PRAGMA table_info(releases)")->fetchAll(PDO::FETCH_ASSOC);
-            foreach ($info as $col) {
-                if (($col['name'] ?? '') === 'product_type') { $hasProductType = true; break; }
-            }
-        } catch (Throwable $e) { /* no releases table */ }
-        if (!$hasProductType && $info !== []) {
-            $pdo->exec(file_get_contents($mig9Path));
-            $pdo->exec("INSERT OR IGNORE INTO schema_version(version, applied_at) VALUES(9, datetime('now'))");
-        }
-    }
-    $migAlertsPath = $appRoot . DIRECTORY_SEPARATOR . 'migrations' . DIRECTORY_SEPARATOR . 'migration_13_alerts.sql';
-    if (is_file($migAlertsPath)) {
-        try {
-            $pdo->query("SELECT 1 FROM alerts LIMIT 1");
-        } catch (Throwable $e) {
-            $pdo->exec(file_get_contents($migAlertsPath));
-            $pdo->exec("INSERT OR IGNORE INTO schema_version(version, applied_at) VALUES(13, datetime('now'))");
-        }
-    }
-    $mig14Path = $appRoot . DIRECTORY_SEPARATOR . 'migrations' . DIRECTORY_SEPARATOR . 'migration_14_user_profile_timezone.sql';
-    if (is_file($mig14Path)) {
-        try {
-            $info = $pdo->query("PRAGMA table_info(user_profiles)")->fetchAll(PDO::FETCH_ASSOC);
-            $hasTz = false;
-            foreach ($info as $col) {
-                if (($col['name'] ?? '') === 'timezone') { $hasTz = true; break; }
-            }
-            if (!$hasTz) {
-                $pdo->exec(file_get_contents($mig14Path));
-                $pdo->exec("INSERT OR IGNORE INTO schema_version(version, applied_at) VALUES(14, datetime('now'))");
-            }
-        } catch (Throwable $e) {
-            /* user_profiles may not exist yet; skip migration */
-        }
-    }
-    $mig15Path = $appRoot . DIRECTORY_SEPARATOR . 'migrations' . DIRECTORY_SEPARATOR . 'migration_15_user_type.sql';
-    if (is_file($mig15Path)) {
-        try {
-            $info = $pdo->query("PRAGMA table_info(users)")->fetchAll(PDO::FETCH_ASSOC);
-            $hasUserType = false;
-            foreach ($info as $col) {
-                if (($col['name'] ?? '') === 'user_type') { $hasUserType = true; break; }
-            }
-            if (!$hasUserType) {
-                $pdo->exec(file_get_contents($mig15Path));
-                $pdo->exec("INSERT OR IGNORE INTO schema_version(version, applied_at) VALUES(15, datetime('now'))");
-            }
-        } catch (Throwable $e) {
-            /* users table may not exist yet; skip migration */
-        }
-    }
-    $mig16Path = $appRoot . DIRECTORY_SEPARATOR . 'migrations' . DIRECTORY_SEPARATOR . 'migration_16_must_change_password.sql';
-    if (is_file($mig16Path)) {
-        try {
-            $info = $pdo->query("PRAGMA table_info(user_profiles)")->fetchAll(PDO::FETCH_ASSOC);
-            $hasMustChange = false;
-            foreach ($info as $col) {
-                if (($col['name'] ?? '') === 'must_change_password') { $hasMustChange = true; break; }
-            }
-            if (!$hasMustChange) {
-                $pdo->exec(file_get_contents($mig16Path));
-                $pdo->exec("INSERT OR IGNORE INTO schema_version(version, applied_at) VALUES(16, datetime('now'))");
-            }
-        } catch (Throwable $e) {
-            /* user_profiles may not exist yet; skip migration */
-        }
-    }
-    $mig17Path = $appRoot . DIRECTORY_SEPARATOR . 'migrations' . DIRECTORY_SEPARATOR . 'migration_17_sessions.sql';
-    if (is_file($mig17Path)) {
-        try {
-            $pdo->query("SELECT 1 FROM sessions LIMIT 1");
-        } catch (Throwable $e) {
-            $pdo->exec(file_get_contents($mig17Path));
-            $pdo->exec("INSERT OR IGNORE INTO schema_version(version, applied_at) VALUES(17, datetime('now'))");
-        }
-    }
+    require_once __DIR__ . '/includes/sqlite_migrations.php';
+    bsafe_sqlite_apply_pending_migrations($pdo, $appRoot);
     $store = new PdoStore($pdo);
 }
 $GLOBALS['bsafe_store'] = $store;
@@ -539,27 +460,7 @@ function check_unsafe_urls(string $dataDir, object $store): void {
     }
 }
 
-/** Billing keys: admin UI can override config; store settings take precedence. */
-function get_billing_cfg(object $store, array $cfg): array {
-    return [
-        'site_url' => $store->getSiteSetting('site_url') ?: ($cfg['site_url'] ?? '') ?: (getenv('BSAFE_SITE_URL') ?: ''),
-        'stripe_secret_key' => $store->getSiteSetting('stripe_secret_key') ?: ($cfg['stripe_secret_key'] ?? ''),
-        'stripe_webhook_secret' => $store->getSiteSetting('stripe_webhook_secret') ?: ($cfg['stripe_webhook_secret'] ?? ''),
-        'stripe_logo_url' => $store->getSiteSetting('stripe_logo_url') ?: ($cfg['stripe_logo_url'] ?? ''),
-        'stripe_display_name' => trim($store->getSiteSetting('stripe_display_name') ?: ($cfg['stripe_display_name'] ?? '') ?: '') ?: trim($store->getSiteSetting('site_name') ?: '') ?: 'BSAFE',
-        'stripe_background_color' => $store->getSiteSetting('stripe_background_color') ?: ($cfg['stripe_background_color'] ?? '#0b0f19'),
-        'stripe_button_color' => $store->getSiteSetting('stripe_button_color') ?: ($cfg['stripe_button_color'] ?? '#2563eb'),
-        'stripe_font_family' => $store->getSiteSetting('stripe_font_family') ?: ($cfg['stripe_font_family'] ?? 'source_sans_pro'),
-        'stripe_border_style' => $store->getSiteSetting('stripe_border_style') ?: ($cfg['stripe_border_style'] ?? 'rounded'),
-        'paypal_client_id' => $store->getSiteSetting('paypal_client_id') ?: ($cfg['paypal_client_id'] ?? ''),
-        'paypal_client_secret' => $store->getSiteSetting('paypal_client_secret') ?: ($cfg['paypal_client_secret'] ?? ''),
-        'paypal_mode' => $store->getSiteSetting('paypal_mode') ?: ($cfg['paypal_mode'] ?? 'sandbox'),
-        'paypal_brand_name' => trim($store->getSiteSetting('paypal_brand_name') ?: ($cfg['paypal_brand_name'] ?? '') ?: ''),
-        'stripe_price_map' => (string) ($store->getSiteSetting('stripe_price_map') ?: ''),
-        'billing_ssl_verify' => $cfg['billing_ssl_verify'] ?? true,
-        'billing_cafile' => $cfg['billing_cafile'] ?? null,
-    ];
-}
+require_once __DIR__ . '/includes/billing.php';
 
 require_once $appRoot . DIRECTORY_SEPARATOR . 'includes' . DIRECTORY_SEPARATOR . 'email_config.php';
 if (!defined('CHECK_CONTRACT')) define('CHECK_CONTRACT', 'updates.check.v1');
@@ -1217,6 +1118,26 @@ if ($method === 'DELETE' && preg_match('#^/api/account/manager-tokens/([^/]+)$#'
     exit;
 }
 
+if ($method === 'PATCH' && preg_match('#^/api/account/manager-tokens/([^/]+)$#', $path, $mgrPatchM)) {
+    api_require_csrf();
+    $userId = $authSecret ? api_get_user_id($authSecret) : null;
+    if (!$userId) {
+        http_response_code(401);
+        echo json_encode(['error' => 'Invalid or expired token.', 'unauthorized' => true]);
+        exit;
+    }
+    $body = json_decode(file_get_contents('php://input') ?: '{}', true) ?? [];
+    $label = cleanText($body['label'] ?? null, 120) ?: 'BSAFE Manager';
+    $tid = $mgrPatchM[1];
+    if (!$store->updateManagerConnectionTokenLabel($userId, $tid, $label)) {
+        http_response_code(404);
+        echo json_encode(['error' => 'Connection key not found.']);
+        exit;
+    }
+    echo json_encode(['status' => 'ok']);
+    exit;
+}
+
 if ($method === 'POST' && $path === '/api/admin/launch') {
     api_require_csrf();
     $userId = $authSecret ? api_get_user_id($authSecret) : null;
@@ -1410,6 +1331,51 @@ if ($method === 'POST' && $path === '/api/account/profile') {
     $store->upsertUserProfile($userId, $fullName, $companyName, $now);
     $store->setUserProfilePreferences($userId, $timezone, $dateLocale, $now);
     echo json_encode(['status' => 'ok']);
+    exit;
+}
+
+if ($method === 'POST' && $path === '/api/account/billing-portal') {
+    api_require_csrf();
+    $userId = $authSecret ? api_get_user_id($authSecret) : null;
+    if (!$userId) {
+        http_response_code(401);
+        echo json_encode(['error' => 'Sign in required.', 'unauthorized' => true]);
+        exit;
+    }
+    $customerId = $store->getUserStripeCustomerId($userId);
+    if ($customerId === null || $customerId === '') {
+        http_response_code(404);
+        echo json_encode(['error' => 'No Stripe billing profile on file. Complete a card subscription checkout first; then you can manage or cancel it here.']);
+        exit;
+    }
+    require_once __DIR__ . '/includes/billing.php';
+    $billingCfg = get_billing_cfg($store, $cfg);
+    if (empty($billingCfg['stripe_secret_key'])) {
+        http_response_code(503);
+        echo json_encode(['error' => 'Card billing is not configured on this site.']);
+        exit;
+    }
+    $host = $_SERVER['HTTP_HOST'] ?? '';
+    $scheme = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off') ? 'https' : 'http';
+    $scriptDir = dirname($_SERVER['SCRIPT_NAME'] ?? '');
+    $basePath = ($scriptDir !== '/' && $scriptDir !== '\\' && $scriptDir !== '.') ? rtrim($scriptDir, '/\\') : '';
+    $pathPrefix = ($basePath !== '') ? '/' . trim($basePath, '/') : '';
+    $requestOrigin = ($host !== '' && preg_match('/^[a-zA-Z0-9._-]+(\.[a-zA-Z0-9._-]+)*(:[0-9]+)?$/', $host)) ? rtrim($scheme . '://' . $host, '/') : '';
+    $baseUrl = ($requestOrigin !== '') ? $requestOrigin : billing_site_url($billingCfg);
+    if ($baseUrl === '') {
+        http_response_code(500);
+        echo json_encode(['error' => 'Site URL not configured.']);
+        exit;
+    }
+    $returnUrl = rtrim($baseUrl, '/') . $pathPrefix . '/account';
+    try {
+        $url = stripe_create_billing_portal_session($billingCfg, $customerId, $returnUrl);
+        echo json_encode(['url' => $url]);
+    } catch (Throwable $e) {
+        error_log('[BSAFE billing-portal] ' . $e->getMessage());
+        http_response_code(502);
+        echo json_encode(['error' => 'Could not open the billing portal. In Stripe Dashboard, enable the Customer portal (Settings) and allow customers to cancel subscriptions.']);
+    }
     exit;
 }
 
@@ -1701,7 +1667,10 @@ if ($method === 'POST' && $path === '/api/licenses/emergency-token/upload') {
 }
 
 if ($method === 'POST' && $path === '/api/licenses/revoke') {
-    api_require_csrf();
+    $authHdr = (string) ($_SERVER['HTTP_AUTHORIZATION'] ?? '');
+    if (!preg_match('/^\s*Bearer\s+\S+/i', $authHdr)) {
+        api_require_csrf();
+    }
     $userId = $authSecret ? api_get_user_id($authSecret) : null;
     if (!$userId) {
         http_response_code(401);
@@ -2143,6 +2112,11 @@ if ($method === 'POST' && $path === '/api/store/create-upgrade-checkout') {
         }
         exit;
     }
+    if ($newType === 'subscription' && $paymentMethod === 'paypal') {
+        http_response_code(400);
+        echo json_encode(['error' => 'PayPal is only available for perpetual purchases. Use a card for subscription billing.']);
+        exit;
+    }
     if ($paymentMethod === 'paypal' && !empty($billingCfg['paypal_client_id']) && !empty($billingCfg['paypal_client_secret'])) {
         try {
             $out = paypal_create_order($billingCfg, $userId, $newPlanId, $planName . ' - ' . $upgradeLabel, $seats, $effectivePriceCents, $paypalReturnUrl, $cancelUrl, $newType, [$licenseId, 'upgrade'], null, null);
@@ -2259,6 +2233,11 @@ if ($method === 'POST' && $path === '/api/store/create-checkout') {
             exit;
         }
         if ($paymentMethod === 'paypal' && !empty($billingCfg['paypal_client_id']) && !empty($billingCfg['paypal_client_secret'])) {
+            if ($purchaseType === 'subscription') {
+                http_response_code(400);
+                echo json_encode(['error' => 'Recurring subscriptions use Stripe (card). PayPal checkout is for one-time perpetual purchases only. Choose Card or buy a perpetual license.']);
+                exit;
+            }
             try {
                 $out = paypal_create_order($billingCfg, $userId, $planId, $planName, $seats, $effectivePriceCents, $paypalReturnUrl, $cancelUrl, $purchaseType, [], null, null);
                 echo json_encode(['checkoutUrl' => $out['checkoutUrl']]);
@@ -2377,9 +2356,13 @@ if ($method === 'GET' && $path === '/api/store/complete-session') {
         exit;
     }
     $paymentStatus = $session['payment_status'] ?? $session['status'] ?? '';
-    if ($paymentStatus !== 'paid' && $paymentStatus !== 'complete') {
-        echo json_encode(['created' => false, 'error' => 'Payment not complete']);
-        exit;
+    $sessMode = $session['mode'] ?? '';
+    $sessSub = is_string($session['subscription'] ?? null) ? $session['subscription'] : '';
+    if ($sessMode !== 'subscription' || $sessSub === '') {
+        if ($paymentStatus !== 'paid' && $paymentStatus !== 'complete') {
+            echo json_encode(['created' => false, 'error' => 'Payment not complete']);
+            exit;
+        }
     }
     $userId = $session['metadata']['userId'] ?? '';
     $planId = $session['metadata']['planId'] ?? '';
@@ -2422,6 +2405,20 @@ if ($method === 'GET' && $path === '/api/store/complete-session') {
     if ($isUpgrade) {
         $createParams['upgradeLicenseId'] = $upgradeLicId;
         unset($createParams['newId'], $createParams['newLicenseKey']);
+    }
+    if (($session['mode'] ?? '') === 'subscription') {
+        try {
+            $sx = stripe_checkout_session_subscription_license_params($session, $billingCfg);
+            if ($sx['stripeSubscriptionId'] !== '') {
+                $createParams['subscriptionExpiresAt'] = $sx['subscriptionExpiresAt'];
+                $createParams['stripeCustomerId'] = $sx['stripeCustomerId'];
+                $createParams['stripeSubscriptionId'] = $sx['stripeSubscriptionId'];
+                $createParams['subscriptionStatus'] = $sx['subscriptionStatus'];
+                $createParams['subscriptionCancelAtPeriodEnd'] = $sx['subscriptionCancelAtPeriodEnd'];
+            }
+        } catch (Throwable $e) {
+            error_log('[BSAFE complete-session] subscription enrich: ' . $e->getMessage());
+        }
     }
     $out = $store->createLicenseAndPaymentIfNew($createParams);
     if ($out['created'] && $amountCents > 0 && $store->getUserType($userId) === 'reseller') {
@@ -2517,6 +2514,20 @@ if ($method === 'POST' && $path === '/api/store/webhook') {
                     $createParams['upgradeLicenseId'] = $upgradeLicId;
                     unset($createParams['newId'], $createParams['newLicenseKey']);
                 }
+                if (($session['mode'] ?? '') === 'subscription') {
+                    try {
+                        $sx = stripe_checkout_session_subscription_license_params($session, $billingCfg);
+                        if ($sx['stripeSubscriptionId'] !== '') {
+                            $createParams['subscriptionExpiresAt'] = $sx['subscriptionExpiresAt'];
+                            $createParams['stripeCustomerId'] = $sx['stripeCustomerId'];
+                            $createParams['stripeSubscriptionId'] = $sx['stripeSubscriptionId'];
+                            $createParams['subscriptionStatus'] = $sx['subscriptionStatus'];
+                            $createParams['subscriptionCancelAtPeriodEnd'] = $sx['subscriptionCancelAtPeriodEnd'];
+                        }
+                    } catch (Throwable $e) {
+                        error_log('[BSAFE Stripe webhook] subscription enrich: ' . $e->getMessage());
+                    }
+                }
                 try {
                     $out = $store->createLicenseAndPaymentIfNew($createParams);
                     if ($out['created'] && $amountCents > 0 && $store->getUserType($userId) === 'reseller') {
@@ -2543,6 +2554,48 @@ if ($method === 'POST' && $path === '/api/store/webhook') {
                     echo json_encode(['error' => 'License creation failed.']);
                     exit;
                 }
+            }
+        }
+    }
+    if (($event['type'] ?? '') === 'invoice.paid') {
+        $inv = $event['data']['object'] ?? [];
+        $subRef = $inv['subscription'] ?? '';
+        $subId = is_string($subRef) ? $subRef : '';
+        if ($subId !== '') {
+            $invoiceId = (string) ($inv['id'] ?? '');
+            $amount = (int) ($inv['amount_paid'] ?? 0);
+            $currency = strtolower((string) ($inv['currency'] ?? 'usd'));
+            try {
+                $sub = stripe_retrieve_subscription($billingCfg, $subId);
+                $pe = (int) ($sub['current_period_end'] ?? 0);
+                if ($pe > 0 && $invoiceId !== '') {
+                    $store->applyStripeSubscriptionInvoicePaid($invoiceId, $subId, $amount, $currency, gmdate('Y-m-d\TH:i:s\Z', $pe), isoUtc());
+                }
+            } catch (Throwable $e) {
+                error_log('[BSAFE Stripe webhook] invoice.paid: ' . $e->getMessage());
+            }
+        }
+    }
+    if (($event['type'] ?? '') === 'customer.subscription.updated' || ($event['type'] ?? '') === 'customer.subscription.deleted') {
+        $sub = $event['data']['object'] ?? [];
+        $subId = (string) ($sub['id'] ?? '');
+        if ($subId !== '') {
+            $licId = $store->findLicenseIdByStripeSubscriptionId($subId);
+            if ($licId !== null && $licId !== '') {
+                $pe = (int) ($sub['current_period_end'] ?? 0);
+                $expiresAt = $pe > 0 ? gmdate('Y-m-d\TH:i:s\Z', $pe) : '';
+                $patch = [
+                    'subscriptionStatus' => (string) ($sub['status'] ?? ''),
+                    'subscriptionCancelAtPeriodEnd' => !empty($sub['cancel_at_period_end']),
+                ];
+                if ($expiresAt !== '') {
+                    $patch['expiresAt'] = $expiresAt;
+                }
+                if (($event['type'] ?? '') === 'customer.subscription.deleted') {
+                    $patch['licenseStatus'] = 'expired';
+                    $patch['subscriptionStatus'] = 'canceled';
+                }
+                $store->patchLicenseStripeBilling($licId, $patch, isoUtc());
             }
         }
     }

@@ -267,61 +267,20 @@ if (!$skipGate && !$isStoreSuccess && !$isOopsPage && is_file($configFile) && st
         $dbPath = $dataDir . DIRECTORY_SEPARATOR . 'licensing.db';
         $schemaPath = $appRoot . DIRECTORY_SEPARATOR . 'schema.sql';
         $initDb = !is_file($dbPath) && is_file($schemaPath);
-        $pdo = new PDO('sqlite:' . $dbPath, null, null, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
+        try {
+            $pdo = new PDO('sqlite:' . $dbPath, null, null, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
+            $pdo->exec('PRAGMA journal_mode=WAL');
+        } catch (PDOException $e) {
+            $homeUrl = $basePath ? rtrim($basePath, '/') . '/' : '/';
+            bsafe_standalone_page('Database error', 'Database unavailable. Check server configuration.', $homeUrl, 'Continue', $basePath ?? '', 500);
+            exit;
+        }
         if ($initDb) {
-            $pdo->exec(file_get_contents($schemaPath));
+            $pdo->exec(file_get_contents($schemaPath) ?: '');
             $pdo->exec("INSERT OR IGNORE INTO schema_version(version, applied_at) VALUES(8, datetime('now'))");
         }
-        $migActivityPath = $appRoot . '/migrations/migration_activity.sql';
-        if (is_file($migActivityPath)) {
-            try {
-                $pdo->query("SELECT 1 FROM activity_log LIMIT 1");
-            } catch (Throwable $e) {
-                $pdo->exec(file_get_contents($migActivityPath));
-                $pdo->exec("INSERT OR IGNORE INTO schema_version(version, applied_at) VALUES(12, datetime('now'))");
-            }
-        }
-        $mig14Path = $appRoot . '/migrations/migration_14_user_profile_timezone.sql';
-        if (is_file($mig14Path)) {
-            try {
-                $info = $pdo->query("PRAGMA table_info(user_profiles)")->fetchAll(PDO::FETCH_ASSOC);
-                $hasTz = false;
-                foreach ($info as $col) {
-                    if (($col['name'] ?? '') === 'timezone') { $hasTz = true; break; }
-                }
-                if (!$hasTz) {
-                    $pdo->exec(file_get_contents($mig14Path));
-                    $pdo->exec("INSERT OR IGNORE INTO schema_version(version, applied_at) VALUES(14, datetime('now'))");
-                }
-            } catch (Throwable $e) {
-                /* user_profiles may not exist yet; skip migration */
-            }
-        }
-        $mig16Path = $appRoot . '/migrations/migration_16_must_change_password.sql';
-        if (is_file($mig16Path)) {
-            try {
-                $info = $pdo->query("PRAGMA table_info(user_profiles)")->fetchAll(PDO::FETCH_ASSOC);
-                $hasMustChange = false;
-                foreach ($info as $col) {
-                    if (($col['name'] ?? '') === 'must_change_password') { $hasMustChange = true; break; }
-                }
-                if (!$hasMustChange) {
-                    $pdo->exec(file_get_contents($mig16Path));
-                    $pdo->exec("INSERT OR IGNORE INTO schema_version(version, applied_at) VALUES(16, datetime('now'))");
-                }
-            } catch (Throwable $e) {
-                /* user_profiles may not exist yet; skip migration */
-            }
-        }
-        $mig17Path = $appRoot . '/migrations/migration_17_sessions.sql';
-        if (is_file($mig17Path)) {
-            try {
-                $pdo->query("SELECT 1 FROM sessions LIMIT 1");
-            } catch (Throwable $e) {
-                $pdo->exec(file_get_contents($mig17Path));
-                $pdo->exec("INSERT OR IGNORE INTO schema_version(version, applied_at) VALUES(17, datetime('now'))");
-            }
-        }
+        require_once $appRoot . '/includes/sqlite_migrations.php';
+        bsafe_sqlite_apply_pending_migrations($pdo, $appRoot);
         $store = new PdoStore($pdo);
     }
     $GLOBALS['bsafe_store'] = $store;

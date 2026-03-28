@@ -246,9 +246,9 @@ function docs_portal() {
 <h4 class="mt-2">Sign in / Sign out</h4>
 <p class="mt-1">Use <strong>Sign in</strong> in the nav to access your Account, Store checkout, and Downloads. When signed in, <strong>Sign out</strong> clears your session.</p>
 <h4 class="mt-2">Store</h4>
-<p class="mt-1">Choose a plan and get a license. Free plans (Trial, Nonprofit) create a license immediately. Paid plans use Stripe or PayPal.</p>
+<p class="mt-1">Choose a plan and get a license. Free plans (Trial, Nonprofit) create a license immediately. <strong>Subscriptions</strong> (monthly) are billed automatically via Stripe after checkout. <strong>Perpetual</strong> is a one-time payment. PayPal is only offered for perpetual purchases; subscriptions use card through Stripe.</p>
 <h4 class="mt-2">Account</h4>
-<p class="mt-1">View your licenses, machines, and profile. Revoke machines, update your details, and generate Manager connection pairs (<code>bsapp_...</code> + <code>bsm_...</code>) under <strong>BSAFE Manager connection</strong>.</p>
+<p class="mt-1">View your licenses, machines, and profile. Revoke machines, update your details, and generate Manager connection pairs (<code>bsapp_...</code> + <code>bsm_...</code>) under <strong>BSAFE Manager connection</strong>. If you have a Stripe customer on file, <strong>Subscription &amp; billing</strong> opens Stripe&apos;s customer portal so you can update payment methods, download invoices, or cancel (you keep access until the period you already paid for ends).</p>
 <h4 class="mt-2">Downloads</h4>
 <p class="mt-1">Get the Agent MSI and Manager installer. New releases appear here when published by an admin.</p>';
 }
@@ -306,15 +306,19 @@ function docs_api_reference() {
   <tr><th>Method</th><th>Path</th><th>Description</th></tr>
   <tr><td>GET</td><td><code>/api/account/overview</code></td><td>Profile, licenses, machines</td></tr>
   <tr><td>POST</td><td><code>/api/account/profile</code></td><td>Update profile</td></tr>
-  <tr><td>POST</td><td><code>/api/licenses/revoke</code></td><td>Deactivate a machine (signed-in user: CSRF + Bearer JWT). Body: <code>{"licenseKey":"...","machineId":"..."}</code></td></tr>
+  <tr><td>POST</td><td><code>/api/licenses/revoke</code></td><td>Deactivate a machine. Body: <code>{"licenseKey":"...","machineId":"..."}</code>. Browser session: CSRF + cookie JWT. <code>Authorization: Bearer</code> (portal JWT or Manager connection key + <code>X-BSAFE-Manager-App-Id</code>): CSRF not required (same pattern as emergency token).</td></tr>
   <tr><td>POST</td><td><code>/api/account/emergency-token</code></td><td>Generate and download <code>bsafe-emergency.token</code> (<code>application/octet-stream</code>). Body: <code>{"licenseId":"...","repoPath":"E:\\\\backups"}</code>. Auth: Bearer (portal JWT or Manager connection key + <code>X-BSAFE-Manager-App-Id</code>). Without Bearer, browser session must send CSRF. Used for optional <code>license-load-emergency</code> preload; not a substitute for <code>license-activate</code> on a full install.</td></tr>
   <tr><td>GET</td><td><code>/api/account/manager-tokens</code></td><td>List manager connections (label, <code>appPublicId</code>, dates; no secrets)</td></tr>
   <tr><td>POST</td><td><code>/api/account/manager-tokens</code></td><td>Create pair. Body: <code>{"label":"optional"}</code>. Response includes <code>appId</code> (<code>bsapp_</code>…) and <code>token</code> once (<code>bsm_</code>…). CSRF.</td></tr>
   <tr><td>DELETE</td><td><code>/api/account/manager-tokens/&lt;id&gt;</code></td><td>Revoke a connection. CSRF.</td></tr>
+  <tr><td>PATCH</td><td><code>/api/account/manager-tokens/&lt;id&gt;</code></td><td>Rename a connection. Body: <code>{"label":"..."}</code> (max 120 chars; empty becomes default label). CSRF.</td></tr>
+  <tr><td>POST</td><td><code>/api/account/billing-portal</code></td><td>Returns <code>{"url":"..."}</code> for Stripe Customer Portal (manage card, invoices, cancel subscription). Requires signed-in user with a stored Stripe customer id. CSRF.</td></tr>
 </table>
 <p class="text-muted mt-1">Session JWT from login works for browser and scripted API clients. Manager keys need both <code>Authorization: Bearer &lt;bsm_…&gt;</code> and <code>X-BSAFE-Manager-App-Id: &lt;bsapp_…&gt;</code> except legacy connection rows that have no app id.</p>
 <h4 class="mt-2">Store</h4>
-<p><code>POST /api/store/create-checkout</code> – Start checkout (Stripe or PayPal). Free plans create license directly.</p>
+<p><code>POST /api/store/create-checkout</code> – Start checkout. Body includes <code>planId</code>, <code>seats</code>, <code>purchaseType</code> (<code>subscription</code> or <code>perpetual</code>), and <code>paymentMethod</code> (<code>card</code> or <code>paypal</code>). Subscriptions use Stripe Checkout in subscription mode (recurring); PayPal is rejected for <code>subscription</code>. Free plans create a license directly. CSRF.</p>
+<p><code>POST /api/store/create-upgrade-checkout</code> – Upgrade plan or convert subscription to perpetual for a license you own. Body: <code>licenseId</code>, <code>newPlanId</code>, optional <code>newType</code> (<code>subscription</code> or <code>perpetual</code>), optional <code>seats</code>, <code>paymentMethod</code> (<code>card</code> or <code>paypal</code>). Cannot move a perpetual license to subscription. CSRF.</p>
+<p class="text-muted mt-1"><code>GET /api/store/locale</code> is USD-only for the public store. <code>POST /api/store/webhook</code> (Stripe): configure <code>checkout.session.completed</code>, <code>invoice.paid</code>, <code>customer.subscription.updated</code>, <code>customer.subscription.deleted</code>, and <code>invoice.payment_failed</code>. In the Stripe Dashboard, enable the Customer Portal. Catalog <code>stripe_price_map</code> subscription entries must be <strong>recurring</strong> monthly Price IDs, not one-time prices.</p>
 <h4 class="mt-2">Updates</h4>
 <p><code>POST /api/updates/check</code> – Agent/Manager check for new releases.</p>';
 }
