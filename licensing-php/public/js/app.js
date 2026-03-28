@@ -57,13 +57,25 @@
 
   /** setMsg / clearMsg: provided by layout (fixed toast). Do not override. */
 
+  /** Locale for Intl when profile "Browser default" is empty: browser language, or en-AU for Australia/* timezones. */
+  function bsafeResolveDateLocale(explicitLocale) {
+    var fromArg = explicitLocale && String(explicitLocale).trim();
+    if (fromArg) return fromArg;
+    var saved = (window.__bsafeLocale && String(window.__bsafeLocale).trim()) || '';
+    if (saved) return saved;
+    var tz = String(window.__bsafeTz || '');
+    if (/^Australia\//.test(tz)) return 'en-AU';
+    if (/^Pacific\/(Auckland|Chatham)/.test(tz)) return 'en-NZ';
+    return undefined;
+  }
+
   window.formatDate = function formatDate(iso, tz, locale) {
     if (!iso) return '-';
     try {
       const d = new Date(iso);
       if (isNaN(d.getTime())) return iso;
       const t = tz || (window.__bsafeTz || 'UTC');
-      const loc = locale || (window.__bsafeLocale || '') || 'en';
+      const loc = bsafeResolveDateLocale(locale);
       return new Intl.DateTimeFormat(loc, { timeZone: t, dateStyle: 'short', timeStyle: 'medium' }).format(d);
     } catch (e) { return iso; }
   };
@@ -83,6 +95,7 @@
   }
   document.addEventListener('DOMContentLoaded', bsafeFormatDates);
   document.addEventListener('bsafe-admin-ready', bsafeFormatDates);
+  document.addEventListener('bsafe-profile-ready', bsafeFormatDates);
 
   /** Password visibility toggle: init all .pw-wrap elements. */
   function initPwToggles() {

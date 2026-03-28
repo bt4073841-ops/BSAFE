@@ -280,11 +280,10 @@ COMMANDS:
   license-refresh  Refresh cached machine entitlement token from licensing server [--license-server <url>] [--dont-verify-cert]
   license-status   Show cached machine license policy
   license-clear-cache  Remove cached machine license from registry
-  license-upload-emergency  Upload emergency token from repo to Manager (--repo)
-  license-load-emergency    Pre-load emergency token into registry cache (--repo [--emergency-token file:path|env:VAR])
-  --recovery-mode  Recovery runtime policy: restore/list/get/verify only unless PE backup capability token is provided
-  --pe-backup-token <jwt|file:path|env:VAR>  Signed capability token allowing backup in recovery mode
-  --emergency-token <file:path|env:VAR>  Offline recovery token (or auto-discover repo/bsafe-emergency.token)
+  license-load-emergency    Pre-load PE/offline emergency token into registry (--repo [--emergency-token file:path|env:VAR])
+  --recovery-mode  Recovery allowlist (restore, backup, …); no license check for those commands
+  --pe-backup-token <jwt|file:path|env:VAR>  Legacy; accepted but ignored (use --recovery-mode for unlicensed backup to an existing repo)
+  --emergency-token <file:path|env:VAR>  bsafe-emergency.token path (or repo auto-discover); use on PE for license-load-emergency preload
   help             Show this help
 
 COMMON:
@@ -461,9 +460,8 @@ OPTIONAL:
                     path: --exclude "C:\Folder\subfolder\" or --exclude "\Windows\Temp\*"
                     successful backup saves this policy in bsafe.bst for successive runs
   --telemetry      Structured output for GUI/scripting
-  --recovery-mode    Recovery policy mode (restore/list/verify/get allowed without license).
-                     backup requires --pe-backup-token with a signed pe_backup capability.
-  --pe-backup-token  Signed capability token source: raw JWT, file:path, or env:VAR
+  --recovery-mode    Recovery allowlist; no license check for commands allowed in that mode.
+  --pe-backup-token  Legacy; ignored by the agent (was a signed PE capability; no longer enforced).
 
 RESULT:
   Writes machine details to bsafe.bst at the start (unless --no-details). Creates restore point (.bsm) in <repo>\\manifests; updates latest in bsafe.bst; writes chunks to packs and index. With --gc-after, applies retention after success.

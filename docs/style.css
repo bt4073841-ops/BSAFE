@@ -182,3 +182,22 @@ th {
 tr:nth-child(even) td {
   background: rgba(29, 42, 64, 0.4);
 }
+
+/* Figures in user guides (PNG screenshots) */
+figure.doc-screenshot {
+  margin: 1.25rem 0;
+}
+figure.doc-screenshot img {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  border: 1px solid #26344d;
+  border-radius: 8px;
+  box-shadow: 0 4px 24px rgba(0, 0, 0, 0.35);
+}
+figure.doc-screenshot figcaption {
+  margin-top: 0.65rem;
+  font-size: 0.9rem;
+  color: #9eb1cf;
+  line-height: 1.45;
+}

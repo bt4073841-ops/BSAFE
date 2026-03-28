@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>BSAFE User Guide - Local App Plans</title>
+  <title>BSAFE User Guide - Backup, plans, destinations, encryption</title>
   <link rel="stylesheet" href="../style.css">
 </head>
 <body>
@@ -17,22 +17,70 @@
   </header>
   <div class="container">
     <div class="card">
-      <div class="crumbs"><a href="../README.html">Docs home</a> / <a href="index.html">User docs</a> / Local app: Plans</div>
-      <h1>BSAFE User Guide - Local App Plans</h1>
-      <p class="lead">This page covers how to create, run, and maintain backup plans in the Local app.</p>
+      <div class="crumbs"><a href="../README.html">Docs home</a> / <a href="index.html">User docs</a> / BSAFE Agent: Backup and plans</div>
+      <h1>BSAFE User Guide - BSAFE Agent Backup and Plans</h1>
+      <p class="lead">Create, run, and maintain backup plans in <strong>BSAFE Agent</strong> (<strong>Backup</strong> and <strong>Reports</strong> for scheduler catch-up).</p>
 
       <h2>Plan fields at a glance</h2>
       <ul>
-        <li><strong>Repo:</strong> backup repository path.</li>
+        <li><strong>Destination / repo:</strong> which saved location (folder) receives the backup.</li>
         <li><strong>Plan Name:</strong> short unique name, for example <code>daily-c</code>.</li>
-        <li><strong>Plan Type:</strong> usually <code>incremental</code>.</li>
+        <li><strong>Plan Type:</strong> <code>incremental</code> (normal files and volumes) or <code>bare_metal</code> (whole physical disk; see <a href="#sources">sources</a>).</li>
         <li><strong>Keep Days:</strong> retention period.</li>
-        <li><strong>Volume:</strong> source volume such as <code>C:</code>.</li>
-        <li><strong>Schedule:</strong> none, daily, or weekly with time.</li>
+        <li><strong>Volumes and Disks:</strong> one or more source volumes, or a whole disk for bare metal.</li>
+        <li><strong>Schedule:</strong> days, time window, and interval.</li>
+        <li><strong>Encrypt backup:</strong> optional AES-256-GCM at rest; see <a href="#encryption">Encryption</a>.</li>
       </ul>
 
+      <h2 id="destinations">Backup destinations (what you back up <em>to</em>)</h2>
+      <p>Destinations are backup <strong>repositories</strong>: a folder on local storage or on the network where BSAFE keeps its catalog and data (<code>bsafe.bst</code> and related files live at the repo root).</p>
+      <ol>
+        <li>On <strong>Backup</strong>, open the <strong>Destination</strong> card. The screen title is <strong>Manage Locations</strong>.</li>
+        <li>Use <strong>Add new</strong> or select an existing row to edit.</li>
+        <li><strong>Name:</strong> short label used when you pick a repo in the plan editor.</li>
+        <li><strong>Path:</strong> full folder path. Examples: <code>D:\Backups\PC1</code>, <code>\\NAS\share\BSAFE</code>. Use <strong>Browse</strong> beside Path to pick a local folder.</li>
+        <li><strong>UNC / SMB:</strong> For <code>\\server\share\...</code> paths, fill <strong>Username</strong> (for example <code>DOMAIN\user</code>) and <strong>Password</strong>. The app stores these with the destination so the service can reach the share for scheduled backups.</li>
+        <li>Click <strong>Test read/write</strong> to confirm the agent can create and read test files there before you depend on it.</li>
+        <li><strong>Save</strong> adds or updates the location; use <strong>Delete</strong> on a row to remove a saved destination (does not delete files on disk).</li>
+      </ol>
+      <p>Plans always reference a destination you defined here (or the same path added via CLI). If the folder is already a BSAFE repo and encrypted, you may need to supply the encryption password again when saving a plan so it can be stored for unattended runs.</p>
+
+      <h2 id="sources">What you back up <em>from</em> (sources)</h2>
+      <p>In <strong>Create or Edit Plan</strong>, the block <strong>Volumes and Disks</strong> defines sources:</p>
+      <ul>
+        <li>The dropdown lists <strong>Disk 0</strong>, <strong>Disk 1</strong>, … (whole physical disks) and mounted volumes such as <code>C:</code> (with the volume label when Windows provides one).</li>
+        <li>Choose an entry and click <strong>Add</strong> to put it in the list; select a line and <strong>Remove</strong> to drop it.</li>
+        <li><strong>incremental</strong> plans: use volume letters for normal file backups. You can add multiple volumes if several drives should be included in the same plan.</li>
+        <li><strong>bare_metal</strong> plans: you must add a <strong>Disk <em>n</em></strong> entry, not only a drive letter. This matches whole-disk imaging in the engine.</li>
+        <li><strong>Include transient OS files (pagefile, hiberfil, temp, recycle bin):</strong> optional checkbox to include large, changing system files that are usually skipped. Use only when you intentionally want them in the backup.</li>
+      </ul>
+
+      <h2 id="encryption">Encryption at rest</h2>
+      <p>In <strong>Create or Edit Plan</strong>:</p>
+      <ul>
+        <li><strong>Encrypt backup (AES-256-GCM at rest):</strong> when checked, backup data is encrypted in the repository.</li>
+        <li><strong>Encryption password (stored in Windows Credential Manager for scheduled runs):</strong> enter a strong password (at least 8 characters). The app stores it in Credential Manager when you <strong>Save</strong> the plan so <strong>BSAFEService</strong> can run scheduled backups without asking you. If storage fails, you will see a warning and interactive runs may still prompt.</li>
+        <li>Keep the password safe: loss means the backup cannot be decrypted.</li>
+        <li><strong>Recover:</strong> for encrypted repos, the Recover flow shows a decryption password field when needed. The same password unlocks listing and the <a href="#repo-browser">Repo browser</a> for file extraction.</li>
+      </ul>
+      <div class="callout callout-important">
+        <div class="callout-title">Important</div>
+        <p>Scheduled encrypted backups require the password to be saved successfully. If you change the encryption password, open the plan, enter the new password, and <strong>Save</strong> again.</p>
+      </div>
+
+      <h2 id="repo-browser">Repo browser (files inside a snapshot)</h2>
+      <p>From <strong>Recover</strong>, after you pick <strong>Browse Files</strong> as the recovery action, point at the backup (<strong>Browse for bsafe.bst…</strong> or a <code>.bsm</code> / <code>.bdm</code> manifest, or a saved location), choose a snapshot in the list, then use <strong>Open Browser</strong> (or <strong>Select Volume to Open</strong> for a disk snapshot). A separate window titled <strong>Repo browser</strong> opens.</p>
+      <ul>
+        <li><strong>Path</strong> bar shows the folder inside the snapshot; <strong>← Up</strong> moves to the parent path.</li>
+        <li><strong>Filter:</strong> narrows the current folder by name (case-insensitive).</li>
+        <li>Double-click folders to open them; select files or folders.</li>
+        <li><strong>Save selected to folder…</strong> copies the selection to a folder on this PC (files directly, or folders recursively per the button tooltip).</li>
+      </ul>
+      <p>Encrypted repos need the decryption password entered on the Recover step before browsing. UNC recovery paths can use optional SMB user and password on that screen so the service can authenticate.</p>
+      <p class="detail">CLI equivalent for interactive browsing: <code>bsafe.exe mount --repo …</code> or <code>bsafe.exe browse --list-dir</code> (see <a href="DOCUMENTATION.html"><code>DOCUMENTATION.html</code></a>).</p>
+
       <h2>Including cloud-sync and other folders</h2>
-      <p>When running backup from the CLI you can include volumes that contain OneDrive, Dropbox, Box, Google Drive, or iCloud:</p>
+      <p>The plan editor adds <strong>whole volumes</strong> or <strong>whole disks</strong>. To pull in an extra folder that lives on another drive (cloud-sync directories, secondary data paths), use the CLI from an elevated prompt:</p>
       <ul>
         <li><strong>--include-path &lt;path&gt;</strong> (repeatable): Add the volume that contains the given path. Use for any folder, e.g. <code>--include-path "D:\Dropbox"</code> or <code>--include-path "C:\Users\You\OneDrive"</code>.</li>
         <li><strong>--include-cloud-folders</strong>: Automatically add volumes that contain standard cloud-sync folders under your user profile (OneDrive, Dropbox, Box, Google Drive, iCloud Drive). Only folders that exist are included.</li>
@@ -46,6 +94,10 @@
         <li>Click <strong>Save</strong>.</li>
         <li>Use the <strong>List</strong> card to open <strong>Backup Plans</strong> and click <strong>Refresh</strong> to verify the plan appears.</li>
       </ol>
+      <figure class="doc-screenshot">
+        <img src="images/agent-backup-tab.png" alt="BSAFE Agent backup plan or plan list" loading="lazy">
+        <figcaption>Example: plan editor or <strong>Backup Plans</strong> list (<code>agent-backup-tab.png</code>).</figcaption>
+      </figure>
       <div class="callout callout-tip">
         <div class="callout-title">Tip</div>
         <p>After saving, open <strong>List</strong> and <strong>Refresh</strong> so the grid shows the new plan.</p>
@@ -74,10 +126,14 @@
 
       <h2>Scheduler catch-up grace window</h2>
       <p>If the service was not polling at the exact scheduled minute (for example, because the UNC share was briefly unavailable when the minute ticked over), the scheduler can still start the plan within a short grace window after the scheduled time. Each plan slot is only started once, so there is no risk of duplicate runs.</p>
+      <figure class="doc-screenshot">
+        <img src="images/agent-reports-tab.png" alt="BSAFE Agent Reports scheduler catch-up" loading="lazy">
+        <figcaption>Scheduler catch-up is configured under <strong>Reports</strong> (<code>agent-reports-tab.png</code>).</figcaption>
+      </figure>
       <ul>
         <li><strong>Default:</strong> 5 minutes. The service will catch up any missed slot up to 5 minutes after the scheduled time.</li>
         <li><strong>Range:</strong> 0 (disabled) to 30 minutes.</li>
-        <li><strong>To change:</strong> Open the <strong>Reports</strong> tab in the Local app, find <em>Scheduler catch-up grace window</em>, set the minutes value (0–30), and select <strong>Save Scheduler</strong>.</li>
+        <li><strong>To change:</strong> In BSAFE Agent, open <strong>Reports</strong>, find <em>Scheduler catch-up grace window</em>, set the minutes value (0–30), and select <strong>Save Scheduler</strong>.</li>
         <li><strong>CLI alternative:</strong> <code>bsafe.exe scheduler-catchup-get</code> shows the current value; <code>bsafe.exe scheduler-catchup-set --scheduler-catchup-minutes 10</code> sets it to 10 minutes. The setting is stored in the Windows Registry (<code>HKLM\SOFTWARE\bsafe\Config\SchedulerCatchupMinutes</code>) and takes effect on the next scheduler poll without a service restart.</li>
       </ul>
       <p>The audit log (service_audit.log) records whether each run was triggered at its exact scheduled minute or as a catch-up within the grace window.</p>
@@ -120,11 +176,11 @@ example: acct-pc-c-daily</pre>
           <code>bsafe.exe backup --destination NAS --volume C:</code></li>
       </ol>
       <p>All configuration (destinations, credentials, plans, license cache) is stored in <code>HKEY_LOCAL_MACHINE</code> and Credential Manager, so no user profile or desktop is required. You can mix GUI and CLI: e.g. set a destination in the GUI and run <code>bsafe.exe backup --destination &lt;label&gt;</code> from the CLI, or set everything from the CLI on a headless server.</p>
-      <p>Mount: <code>bsafe.exe mount --repo &lt;path&gt; --latest</code> (or <code>--destination NAS</code>) runs an interactive CLI shell (ls, cd, get, etc.) to browse and extract files. For GUI browsing, use the Configurator Recover flows or <code>bsafe.exe browse --list-dir</code>.</p>
+      <p>Mount: <code>bsafe.exe mount --repo &lt;path&gt; --latest</code> (or <code>--destination NAS</code>) runs an interactive CLI shell (ls, cd, get, etc.) to browse and extract files. For GUI browsing, use <strong>Recover</strong> in BSAFE Agent (Repo browser and related flows) or <code>bsafe.exe browse --list-dir</code>.</p>
 
       <h2>Next steps</h2>
       <ul>
-        <li>Configurator labels: <a href="USER_CONFIGURATOR_REFERENCE.html"><code>USER_CONFIGURATOR_REFERENCE.html</code></a></li>
+        <li>UI labels: <a href="USER_CONFIGURATOR_REFERENCE.html"><code>USER_CONFIGURATOR_REFERENCE.html</code></a></li>
         <li>Start-to-finish setup: <a href="USER_GETTING_STARTED.html"><code>USER_GETTING_STARTED.html</code></a></li>
         <li>Connection/license troubleshooting: <a href="USER_TROUBLESHOOTING_ACTIVATION_CONNECTION.html"><code>USER_TROUBLESHOOTING_ACTIVATION_CONNECTION.html</code></a></li>
       </ul>

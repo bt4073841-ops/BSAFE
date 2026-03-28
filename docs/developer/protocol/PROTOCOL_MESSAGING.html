@@ -41,7 +41,7 @@
           <tr><td><strong>License server</strong></td><td>External HTTP API (e.g. www.bsafesoft.com). Activates and refreshes machine licenses.</td><td><strong>Source of truth</strong> for whether a machine is licensed. Only the license server can grant or revoke.</td></tr>
           <tr><td><strong>Agent (bsafe.exe + bsafe_service.exe)</strong></td><td>Runs on each managed machine. Holds a <em>cache</em> of license state in registry (HKLM). Sends heartbeats to the Manager. Executes commands from the Manager.</td><td>Cache is derived from the last successful activate/refresh or from Manager-issued license-clear-cache. Agent does not decide license state; it reports cached state.</td></tr>
           <tr><td><strong>Manager (bsafe_manager.exe)</strong></td><td>Central HTTPS server. Receives heartbeats, stores agent state, queues commands, serves web UI.</td><td><strong>Displays only what the agent last sent</strong> in the heartbeat. Manager does not query the license server for "is this machine licensed?"; it shows the agent's reported <code>licensed</code> and <code>license_state</code>.</td></tr>
-          <tr><td><strong>Local GUI (bsafe_ui.exe)</strong></td><td>BSAFE Configurator on the machine. Talks to the local service via named-pipe IPC only.</td><td>Shows UI state from IPC responses. For license_activate / license_refresh, the GUI must show the <strong>actual server error</strong> (response <code>message</code> and <code>output</code>) on failure so the user sees why activation failed.</td></tr>
+          <tr><td><strong>Local GUI (bsafe_ui.exe)</strong></td><td><strong>BSAFE Agent</strong> on the machine. Talks to the local service via named-pipe IPC only.</td><td>Shows UI state from IPC responses. For license_activate / license_refresh, the GUI must show the <strong>actual server error</strong> (response <code>message</code> and <code>output</code>) on failure so the user sees why activation failed.</td></tr>
         </tbody>
       </table>
       <div class="callout">
@@ -113,19 +113,19 @@
       </ul>
 
       <h3>3.4 browse_filesystem verb</h3>
-      <p>Lists the contents of a directory on the agent machine. Used by the browser UI for remote path selection.</p>
+      <p>Lists the contents of a directory on the agent machine (Windows). Used by the browser UI for remote path selection.</p>
       <ul>
-        <li><strong>Request fields:</strong> <code>path</code> (directory path, defaults to <code>C:\</code>)</li>
+        <li><strong>Request fields:</strong> <code>path</code> (directory path). Leading/trailing whitespace is stripped first. If <code>path</code> is empty or omitted after trim, the agent lists logical drives (<code>C:\</code>, <code>D:\</code>, …) as <code>dir</code> entries so the client can start at &quot;This PC&quot; instead of assuming <code>C:\</code>.</li>
         <li><strong>UNC:</strong> When <code>path</code> is a UNC path (<code>\\server\share\...</code>), the agent calls <code>EnsureRepoConnected</code> before listing (same SMB connection logic as <code>browse_repo</code>): optional request fields <code>unc_user</code> and <code>unc_password</code> are used when non-empty; otherwise stored destination or backup credentials for that share root are used. If the share is still unreachable, the agent returns <code>ok=0</code> with <code>error.path.unc_unreachable</code>.</li>
         <li><strong>Response data:</strong> JSON array of <code>{"name", "type" ("dir"|"file"), "size", "lastModified"}</code></li>
-        <li><strong>Response fields:</strong> <code>resolvedPath</code> (UTF-8 string): directory after <code>fs::canonical</code> on the agent. Clients should display this so the path bar matches the agent.</li>
-        <li><strong>Security:</strong> Path traversal protection via <code>fs::canonical</code>. Rate-limited to 10 requests/second per agent when invoked via browser WebSocket. Max 1000 entries per directory.</li>
+        <li><strong>Response fields:</strong> <code>resolvedPath</code> (UTF-8 string): canonical directory on the agent, or empty when the listing was the drive root (empty <code>path</code> request). Clients should show an empty path bar or &quot;This PC&quot; when <code>resolvedPath</code> is empty.</li>
+        <li><strong>Security:</strong> Non-empty paths are normalized with <code>fs::canonical</code>. Rate-limited to 10 requests/second per agent when invoked via browser WebSocket. Max 1000 entries per directory.</li>
       </ul>
 
       <h3>3.5 find_bsafe_bst verb</h3>
       <p>Recursively searches for <code>bsafe.bst</code> files under a starting directory on the agent. Used by the manager's remote browse modal for GUI-style backup file discovery.</p>
       <ul>
-        <li><strong>Request fields:</strong> <code>path</code> (start directory), optional <code>maxDepth</code> (default 8, capped 32), optional <code>maxResults</code> (default 200, capped 2000); optional <code>unc_user</code> / <code>unc_password</code> when <code>path</code> is UNC (same behavior as <code>browse_filesystem</code>)</li>
+        <li><strong>Request fields:</strong> <code>path</code> (required non-empty start directory after trim; omitting or whitespace-only returns <code>error.path.required</code>), optional <code>maxDepth</code> (default 8, capped 32), optional <code>maxResults</code> (default 200, capped 2000); optional <code>unc_user</code> / <code>unc_password</code> when <code>path</code> is UNC (same behavior as <code>browse_filesystem</code>)</li>
         <li><strong>Response data:</strong> JSON array of <code>{"name","path","type","size","lastModified"}</code> where <code>type</code> is <code>file</code></li>
         <li><strong>Response fields:</strong> <code>resolvedPath</code> (canonical start directory), <code>count</code> (number of matches returned)</li>
         <li><strong>Security:</strong> Same canonical path validation as <code>browse_filesystem</code>. Rate-limited to 2 requests/second per agent via browser WebSocket.</li>
@@ -182,8 +182,8 @@
       </ul>
       <p>When the agent cannot reach the license server (network error), it sets <code>license_server_unreachable</code> in the next heartbeat so the Manager can queue <code>license-clear-cache</code> and "remove" the agent from licensing (clear local cache) when the agent can reach the Manager but not the internet.</p>
 
-      <h3>Emergency token (offline recovery)</h3>
-      <p>When the agent has no valid cached license and cannot reach the license server, it can use an <strong>emergency token</strong> file stored in the repo. The user generates this from the Account page (portal), downloads <code>bsafe-emergency.token</code>, and places it in the repo root (e.g. <code>E:\backups\bsafe-emergency.token</code>). The token is repo-bound and account-bound; it has no expiry and no usage limit. BSAFE auto-discovers when <code>--repo</code> is set and no cached policy exists.</p>
+      <h3>Emergency token (PE / offline backup)</h3>
+      <p>Emergency token files support PE media preload (<code>license-load-emergency</code>), not bypassing desktop licensing. Restore/list/verify/get/browse and related read-only commands do not require a license. <code>--recovery-mode</code> allows backup without a license check on an existing repo.</p>
 
       <h2>5. Consistency rules</h2>
       <ol>

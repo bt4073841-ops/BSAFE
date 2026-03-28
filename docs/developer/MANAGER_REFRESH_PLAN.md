@@ -226,9 +226,10 @@ bsafe_manager/
     css/
       manager.css   # design tokens + Manager-specific
     js/
-      manager.js    # all app logic
-    index.html      # shell
+      manager.js    # dashboard app logic
+      login.js      # login + forced password change (loaded by login.html; embedded in exe)
     login.html
+    dashboard.html
   src/
     main.cpp        # HTTP/WS server, routes, no HTML strings
 ```

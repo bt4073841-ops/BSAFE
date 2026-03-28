@@ -6,6 +6,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using System.Windows;
+using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Data;
 using System.Windows.Interop;
@@ -193,6 +194,8 @@ public partial class MainWindow
         };
         b.Background = new SolidColorBrush(System.Windows.Media.Colors.Transparent);
         b.BorderBrush = new SolidColorBrush(System.Windows.Media.Colors.Transparent);
+        AutomationProperties.SetName(b, title);
+        AutomationProperties.SetAutomationId(b, "nav_" + key);
         b.Click += (_, _) => ShowSection(key);
         _navButtons[key] = b;
         return b;

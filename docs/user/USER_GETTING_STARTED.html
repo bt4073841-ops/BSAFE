@@ -19,11 +19,11 @@
     <div class="card">
       <div class="crumbs"><a href="../README.html">Docs home</a> / <a href="index.html">User docs</a> / Getting started</div>
       <h1>BSAFE User Guide - Getting Started</h1>
-      <p class="lead">This page is for end users who want to install BSAFE, connect to a server, activate licensing, and run a first backup with the Local app.</p>
+      <p class="lead">This page is for end users who want to install BSAFE, connect to a server, activate licensing, and run a first backup with <strong>BSAFE Agent</strong> (the desktop app; some docs call it the &quot;Local app&quot;).</p>
 
       <h2>At a glance</h2>
       <ul>
-        <li>Install BSAFE and open the Local app.</li>
+        <li>Install BSAFE and open <strong>BSAFE Agent</strong>.</li>
         <li>Verify service is running.</li>
         <li>Configure server and activate license.</li>
         <li>Create and run your first plan.</li>
@@ -34,7 +34,7 @@
       <ul>
         <li>Windows machine with administrator rights for install/service actions.</li>
         <li>BSAFE installer package provided by your admin.</li>
-        <li>.NET 8 Desktop Runtime (required for the Configurator GUI). If not installed, <a href="https://dotnet.microsoft.com/en-us/download/dotnet/8.0" target="_blank" rel="noopener noreferrer">download from Microsoft</a>.</li>
+        <li>.NET 8 Desktop Runtime (required for <strong>BSAFE Agent</strong>, the local GUI). If not installed, <a href="https://dotnet.microsoft.com/en-us/download/dotnet/8.0" target="_blank" rel="noopener noreferrer">download from Microsoft</a>.</li>
         <li>Manager server URL and API key (if your team uses Manager).</li>
         <li>License key (if your org uses direct licensing activation).</li>
       </ul>
@@ -43,7 +43,7 @@
       <ol>
         <li>Run the agent MSI as administrator (distribution file is usually <code>bsafe_agent.msi</code>).</li>
         <li>Finish setup.</li>
-        <li>By default, the installer starts the Local app after install.</li>
+        <li>By default, the installer starts BSAFE Agent after install.</li>
       </ol>
       <p>If your deployment script should skip app auto-start, use:</p>
       <pre>msiexec /i bsafe_agent.msi NOSTART=1</pre>
@@ -52,8 +52,12 @@
         <p>Run install with administrator privileges so service setup completes successfully.</p>
       </div>
 
-      <h2>Step 2 - Open the Local app</h2>
-      <p>Launch <strong>BSAFE Configurator</strong> (<code>bsafe_ui.exe</code>) from the Start Menu. Top navigation sections are: <strong>Backup</strong>, <strong>Recover</strong>, <strong>Reports</strong>, <strong>Manage</strong>, <strong>License</strong>, <strong>Logs</strong>, and <strong>About</strong>. See <a href="USER_CONFIGURATOR_REFERENCE.html">Configurator UI map</a> for the full layout.</p>
+      <h2>Step 2 - Open BSAFE Agent</h2>
+      <p>Launch <strong>BSAFE Agent</strong> (<code>bsafe_ui.exe</code>) from the Start Menu (shortcut name matches the window title). The app opens on <strong>Backup</strong> with <strong>Choose Backup Action</strong>; there is no separate home page. Top navigation: <strong>Backup</strong>, <strong>Recover</strong>, <strong>Reports</strong>, <strong>Manage</strong>, <strong>License</strong>, <strong>Logs</strong>, and <strong>About</strong>. See <a href="USER_CONFIGURATOR_REFERENCE.html">local app UI map</a> for labels and layout.</p>
+      <figure class="doc-screenshot">
+        <img src="images/agent-backup-landing.png" alt="BSAFE Agent Backup section showing Choose Backup Action with Destination, Plan, and List cards" loading="lazy">
+        <figcaption>Typical first screen: <strong>Backup</strong> and <strong>Choose Backup Action</strong> (example UI; yours may differ slightly by version).</figcaption>
+      </figure>
 
       <h2>Step 3 - Verify service state</h2>
       <p>The BSAFE Windows service (<strong>BSAFEService</strong>) must be running for backups and IPC. There is no separate &quot;Service&quot; tab.</p>
@@ -117,9 +121,11 @@
       <ul>
         <li>Screen names in the app: <a href="USER_CONFIGURATOR_REFERENCE.html"><code>USER_CONFIGURATOR_REFERENCE.html</code></a></li>
         <li>Local app licensing details: <a href="USER_LOCAL_APP_LICENSING.html"><code>USER_LOCAL_APP_LICENSING.html</code></a></li>
-        <li>Local app plans guide: <a href="USER_LOCAL_APP_PLANS.html"><code>USER_LOCAL_APP_PLANS.html</code></a></li>
+        <li>Backup destinations, encryption, Repo browser: <a href="USER_LOCAL_APP_PLANS.html"><code>USER_LOCAL_APP_PLANS.html</code></a></li>
+        <li>Manager recover and remote browsing: <a href="USER_MANAGER_RECOVER_REMOTE.html"><code>USER_MANAGER_RECOVER_REMOTE.html</code></a></li>
         <li>Activation/connection troubleshooting: <a href="USER_TROUBLESHOOTING_ACTIVATION_CONNECTION.html"><code>USER_TROUBLESHOOTING_ACTIVATION_CONNECTION.html</code></a></li>
         <li>Manager/server reference: <a href="DOCUMENTATION_SERVER.html"><code>DOCUMENTATION_SERVER.html</code></a></li>
+        <li>Full CLI reference: <a href="DOCUMENTATION.html"><code>DOCUMENTATION.html</code></a></li>
         <li>Licensing portal reference: <a href="DOCUMENTATION_LICENSING_SERVER.html"><code>DOCUMENTATION_LICENSING_SERVER.html</code></a></li>
       </ul>
     </div>

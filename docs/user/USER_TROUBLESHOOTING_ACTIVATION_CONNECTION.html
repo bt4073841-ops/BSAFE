@@ -19,7 +19,7 @@
     <div class="card">
       <div class="crumbs"><a href="../README.html">Docs home</a> / <a href="index.html">User docs</a> / Troubleshooting</div>
       <h1>BSAFE User Guide - Troubleshooting Activation and Connection</h1>
-      <p class="lead">Use this page when the Local app cannot connect to server/manager, or licensing activation does not complete.</p>
+      <p class="lead">Use this page when <strong>BSAFE Agent</strong> cannot connect to the license server or Manager, or licensing activation does not complete.</p>
 
       <h2>At a glance</h2>
       <ul>
@@ -86,9 +86,10 @@
         <li>If machine identity changed (reimage/clone), use <strong>Clear Cache</strong>, then activate again.</li>
       </ul>
 
-      <h2>Problem: license server unreachable (offline recovery)</h2>
+      <h2>Problem: license server unreachable</h2>
       <p><strong>Symptoms:</strong> no cached license, network unavailable, or license server down.</p>
-      <p><strong>Fix:</strong> use an <strong>emergency token</strong>. When online, go to the Account page, generate an emergency token for your license and repo path, and download <code>bsafe-emergency.token</code>. Place it in the repo root (e.g. <code>E:\backups\bsafe-emergency.token</code>). BSAFE will use it when no cached license exists. No expiry, no usage limit. The token is repo-bound; the path you enter must match the <code>--repo</code> path at runtime.</p>
+      <p><strong>Recovery:</strong> restore, list, verify, get, browse, and related read-only commands do not require a license. For backup without activating on this machine, use <code>--recovery-mode</code> (existing repo). Optional: place <code>bsafe-emergency.token</code> on PE media for <code>license-load-emergency</code> preload (Account page or BSAFE Manager portal download).</p>
+      <p><strong>Normal desktop backup:</strong> activate or refresh so the machine has a cached license. Emergency tokens are not a substitute for that on a standard install.</p>
 
       <h2>Problem: Manager shows agent offline or connection went stale</h2>
       <p>The agent uses <strong>WebSocket</strong> (<code>/ws/agent</code>) for real-time heartbeats and commands; if that fails, it falls back to <strong>HTTP polling</strong> (POST /api/heartbeat, GET /api/commands/pending). Both update the Manager so the agent can stay "online" as long as at least one path works.</p>

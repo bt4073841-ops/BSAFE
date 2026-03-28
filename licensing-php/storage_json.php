@@ -15,7 +15,7 @@ function _json_store_table_names(): array {
         'users', 'licenses', 'activations', 'user_profiles', 'admin_users', 'releases',
         'signup_pending', 'email_challenges', 'external_identities', 'machine_inventory',
         'site_settings', 'update_events', 'payments', 'activity_log', 'activity_summary', 'audit_log', 'alerts',
-        'renewal_reminders',
+        'renewal_reminders', 'manager_connection_tokens',
     ];
 }
 
@@ -1094,6 +1094,7 @@ class JsonStore implements LicensingStorageInterface {
             $data['external_identities'] = array_values(array_filter($data['external_identities'] ?? [], fn ($e) => ($e['user_id'] ?? '') !== $userId));
             $data['user_profiles'] = array_values(array_filter($data['user_profiles'] ?? [], fn ($p) => ($p['user_id'] ?? '') !== $userId));
             $data['admin_users'] = array_values(array_filter($data['admin_users'] ?? [], fn ($a) => ($a['user_id'] ?? '') !== $userId));
+            $data['manager_connection_tokens'] = array_values(array_filter($data['manager_connection_tokens'] ?? [], fn ($t) => ($t['user_id'] ?? '') !== $userId));
             $data['users'] = array_values(array_filter($data['users'] ?? [], fn ($u) => ($u['id'] ?? '') !== $userId));
             return $data;
         });
@@ -1361,13 +1362,13 @@ class JsonStore implements LicensingStorageInterface {
             $rows = array_values(array_filter($rows, fn($r) => ($r['event_type'] ?? '') === $eventType));
         }
         if ($ip && $ip !== '') {
-            $rows = array_values(array_filter($rows, fn($r) => str_contains($r['ip'] ?? '', $ip)));
+            $rows = array_values(array_filter($rows, fn($r) => strpos((string)($r['ip'] ?? ''), $ip) !== false));
         }
         if ($path && $path !== '') {
-            $rows = array_values(array_filter($rows, fn($r) => str_contains($r['path'] ?? '', $path)));
+            $rows = array_values(array_filter($rows, fn($r) => strpos((string)($r['path'] ?? ''), $path) !== false));
         }
         if ($q !== '') {
-            $rows = array_values(array_filter($rows, fn($r) => str_contains($r['ip'] ?? '', $q) || str_contains($r['path'] ?? '', $q) || str_contains($r['detail'] ?? '', $q)));
+            $rows = array_values(array_filter($rows, fn($r) => strpos((string)($r['ip'] ?? ''), $q) !== false || strpos((string)($r['path'] ?? ''), $q) !== false || strpos((string)($r['detail'] ?? ''), $q) !== false));
         }
         $total = count($rows);
         $rows = array_slice($rows, $offset, $limit);
@@ -1429,7 +1430,8 @@ class JsonStore implements LicensingStorageInterface {
         $data = $this->load();
         $rows = $data['audit_log'] ?? [];
         if ($eventTypePrefix !== '') {
-            $rows = array_filter($rows, fn($r) => str_starts_with((string)($r['event_type'] ?? ''), $eventTypePrefix));
+            $plen = strlen($eventTypePrefix);
+            $rows = array_filter($rows, fn($r) => strncmp((string)($r['event_type'] ?? ''), $eventTypePrefix, $plen) === 0);
         }
         usort($rows, fn($a, $b) => strcmp($b['created_at'] ?? '', $a['created_at'] ?? ''));
         $rows = array_slice($rows, 0, max(1, min(1000, $limit)));
@@ -1560,5 +1562,118 @@ class JsonStore implements LicensingStorageInterface {
             if (is_array($detail) && ($detail['licenseId'] ?? '') === $licenseId) return true;
         }
         return false;
+    }
+
+    public function listManagerConnectionTokens(string $userId): array {
+        $data = $this->load();
+        $out = [];
+        foreach ($data['manager_connection_tokens'] ?? [] as $r) {
+            if (($r['user_id'] ?? '') !== $userId) {
+                continue;
+            }
+            $lu = $r['last_used_at'] ?? null;
+            $out[] = [
+                'id' => (string) ($r['id'] ?? ''),
+                'appPublicId' => (string) ($r['app_public_id'] ?? ''),
+                'label' => (string) ($r['label'] ?? ''),
+                'createdAt' => (string) ($r['created_at'] ?? ''),
+                'lastUsedAt' => ($lu !== null && $lu !== '') ? (string) $lu : null,
+            ];
+        }
+        usort($out, static fn ($a, $b) => strcmp($b['createdAt'] ?? '', $a['createdAt'] ?? ''));
+        return $out;
+    }
+
+    public function createManagerConnectionToken(string $userId, string $label, string $now, string $pepper): array {
+        $id = 'mgr-' . bin2hex(random_bytes(16));
+        $plain = 'bsm_' . bin2hex(random_bytes(32));
+        $appPublicId = 'bsapp_' . bin2hex(random_bytes(8));
+        $hash = hash('sha256', $pepper . "\x1e" . $plain);
+        $this->mutate(function (array $data) use ($userId, $label, $now, $hash, $id, $appPublicId) {
+            $rows = $data['manager_connection_tokens'] ?? [];
+            $n = 0;
+            foreach ($rows as $r) {
+                if (($r['user_id'] ?? '') === $userId) {
+                    $n++;
+                }
+            }
+            if ($n >= 20) {
+                throw new RuntimeException('Too many manager connection keys. Revoke one before creating another.');
+            }
+            $rows[] = [
+                'id' => $id,
+                'user_id' => $userId,
+                'label' => $label,
+                'app_public_id' => $appPublicId,
+                'token_hash' => $hash,
+                'created_at' => $now,
+                'last_used_at' => null,
+            ];
+            $data['manager_connection_tokens'] = $rows;
+            return $data;
+        });
+        return ['id' => $id, 'plainToken' => $plain, 'appPublicId' => $appPublicId];
+    }
+
+    public function deleteManagerConnectionToken(string $userId, string $tokenId): bool {
+        $deleted = false;
+        $this->mutate(function (array $data) use ($userId, $tokenId, &$deleted) {
+            $rows = $data['manager_connection_tokens'] ?? [];
+            $keep = [];
+            foreach ($rows as $r) {
+                if (($r['id'] ?? '') === $tokenId && ($r['user_id'] ?? '') === $userId) {
+                    $deleted = true;
+                    continue;
+                }
+                $keep[] = $r;
+            }
+            $data['manager_connection_tokens'] = $keep;
+            return $data;
+        });
+        return $deleted;
+    }
+
+    public function resolveManagerBearerToken(string $plainToken, string $pepper, ?string $managerAppId): ?string {
+        if ($plainToken === '' || strpos($plainToken, 'bsm_') !== 0) {
+            return null;
+        }
+        $hash = hash('sha256', $pepper . "\x1e" . $plainToken);
+        $data = $this->load();
+        $foundUid = null;
+        $lastUsed = null;
+        foreach ($data['manager_connection_tokens'] ?? [] as $r) {
+            if (!hash_equals((string) ($r['token_hash'] ?? ''), $hash)) {
+                continue;
+            }
+            $apid = trim((string) ($r['app_public_id'] ?? ''));
+            if ($apid !== '') {
+                $got = trim((string) ($managerAppId ?? ''));
+                if ($got === '' || !hash_equals($apid, $got)) {
+                    return null;
+                }
+            }
+            $foundUid = (string) ($r['user_id'] ?? '');
+            $lastUsed = $r['last_used_at'] ?? null;
+            break;
+        }
+        if ($foundUid === '') {
+            return null;
+        }
+        $shouldTouch = $lastUsed === null || $lastUsed === '' || strtotime((string) $lastUsed) < time() - 3600;
+        if ($shouldTouch) {
+            $now = gmdate('Y-m-d\TH:i:s\Z');
+            $this->mutate(function (array $data) use ($hash, $now) {
+                $rows = $data['manager_connection_tokens'] ?? [];
+                foreach ($rows as $i => $r) {
+                    if (hash_equals((string) ($r['token_hash'] ?? ''), $hash)) {
+                        $rows[$i]['last_used_at'] = $now;
+                        break;
+                    }
+                }
+                $data['manager_connection_tokens'] = $rows;
+                return $data;
+            });
+        }
+        return $foundUid;
     }
 }

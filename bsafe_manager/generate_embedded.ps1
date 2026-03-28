@@ -8,6 +8,7 @@ $chunkMax  = 14000
 
 $textFiles = @(
     @{ var = "kEmbeddedLoginHtml";     path = "login.html" },
+    @{ var = "kEmbeddedLoginJs";       path = "js\login.js" },
     @{ var = "kEmbeddedDashboardHtml"; path = "dashboard.html" },
     @{ var = "kEmbeddedManagerCss";    path = "css\manager.css" },
     @{ var = "kEmbeddedManagerJs";     path = "js\manager.js" }

@@ -172,6 +172,12 @@
     </ul>
   </nav>
 
+  <div class="card" style="margin-bottom:1.5rem;border:1px solid #26344d;border-radius:10px;padding:1rem 1.25rem;background:#162032">
+    <h2 style="margin-top:0">GUI and operator guides</h2>
+    <p>Most users run <strong>BSAFE Agent</strong> (<code>bsafe_ui.exe</code>) and optional <strong>BSAFE Manager</strong> in the browser. Start with <a href="USER_GETTING_STARTED.html">Getting started</a>, the <a href="USER_CONFIGURATOR_REFERENCE.html">Agent UI map</a>, <a href="USER_LOCAL_MANAGER_GUIDE.html">Manager guide</a>, and <a href="USER_MANAGER_RECOVER_REMOTE.html">Manager recover and remote browsing</a>. The <strong>command reference below</strong> is the full <code>bsafe.exe</code> surface (including Server Core and automation).</p>
+    <p>Screenshot automation: <code>tools/capture_bsafe_agent_screenshots.py</code> and <code>tools/README_DOC_SCREENSHOTS.md</code>.</p>
+  </div>
+
   <div class="quickstart" id="quickstart">
     <h2>Quick start</h2>
 
@@ -217,7 +223,7 @@ bsafe.exe mount --repo E:\backups --latest
 # Encrypted repo
 bsafe.exe mount --repo E:\backups --latest --password env:BSAFE_PASS
 
-# Or use the Configurator Repo browser (Explorer-like GUI, no drive mount)</code></pre>
+# Or use the BSAFE Agent Repo browser in Recover (Explorer-like GUI, no drive mount)</code></pre>
 
     <h3>Extract a single file directly</h3>
     <pre><code>bsafe.exe get --repo E:\backups --latest --path "\Users\Admin\Documents\report.pdf" --out C:\Recovery\report.pdf</code></pre>
@@ -259,7 +265,7 @@ bsafe.exe set-server --repo E:\backups --server-url https://dashboard-host:8443 
         <li><strong>Restore</strong> - Rebuild a raw disk image, or fixed/dynamic VHD or VHDX, from a manifest. Output size can be shrunk or grown (e.g. <code>--out-size</code>) as long as data fits. <code>--boot</code> builds a bootable GPT disk using the machine's own boot data from the repo (or vanilla images as fallback).</li>
         <li><strong>Get</strong> - Extract a single file from a restore point by NTFS path, without creating an image/VHD first. Reads directly from pack files.</li>
         <li><strong>Browse</strong> - Search the file catalog for a restore point. Find files by name or path pattern, list directory contents. Uses the pre-built <code>.bscat</code> catalog for fast results without reading packs.</li>
-        <li><strong>Mount</strong> - Run interactive command-line browser (ls, cd, find, get) for a backup. Use the Configurator Repo browser for an Explorer-like GUI.</li>
+        <li><strong>Mount</strong> - Run interactive command-line browser (ls, cd, find, get) for a backup. Use the BSAFE Agent Repo browser (Recover section) for an Explorer-like GUI.</li>
         <li><strong>Verify</strong> - Check all blocks against their SHA-256 hashes. Optional seal verification.</li>
         <li><strong>List</strong> - List restore points in a repo.</li>
         <li><strong>Status</strong> - Show repo health, lock state, incomplete attempts, and diagnostics.</li>
@@ -292,7 +298,7 @@ bsafe.exe set-server --repo E:\backups --server-url https://dashboard-host:8443 
       <ul>
         <li><code>bsafe.exe</code> (CLI agent)</li>
         <li><code>bsafe_service.exe</code> (Windows service for scheduling, IPC, updates)</li>
-        <li><code>bsafe_ui.exe</code> (WPF desktop configurator, “BSAFE Configurator”)</li>
+        <li><code>bsafe_ui.exe</code> (WPF desktop app, window and Start Menu: <strong>BSAFE Agent</strong>)</li>
       </ul>
       <p>The installer also:</p>
       <ul>
@@ -300,7 +306,7 @@ bsafe.exe set-server --repo E:\backups --server-url https://dashboard-host:8443 
         <li>Adds the install folder to the <strong>system PATH</strong> so <code>bsafe.exe</code> is available from any terminal (open a new terminal session after install).</li>
         <li>Sets environment variables (<code>BSAFE_BRAND_DOMAIN</code>, <code>BSAFE_PORTAL_URL</code>, <code>BSAFE_LICENSE_SERVER_URL</code>).</li>
         <li>Writes initial configuration under <code>HKLM\Software\bsafe\</code>.</li>
-        <li>Creates a Start Menu shortcut to the configurator.</li>
+        <li>Creates a Start Menu shortcut to BSAFE Agent.</li>
       </ul>
       <p>After installation, open a new terminal and run <code>bsafe.exe help</code> to verify. See <a href="../protocol/ARCHITECTURE_BASELINE.html">Architecture</a> for the full component diagram and how CLI, service, and GUI interact.</p>
 
@@ -464,7 +470,7 @@ bsafe.exe backup --repo &lt;path&gt; --disk &lt;N&gt; [--resume] [--rescue] [--t
 
       <h3>mount</h3>
       <pre><code>bsafe.exe mount --repo &lt;path&gt; (--latest | --manifest &lt;file&gt; | --at &lt;prefix&gt;) [options]</code></pre>
-      <p>Runs an interactive command-line browser (ls, cd, find, get, etc.) for the backup. Files are read from pack files on demand. Use the Configurator Repo browser for an Explorer-like GUI, or <code>browse --list-dir</code> for scripted directory listing.</p>
+      <p>Runs an interactive command-line browser (ls, cd, find, get, etc.) for the backup. Files are read from pack files on demand. Use the BSAFE Agent Repo browser (Recover) for an Explorer-like GUI, or <code>browse --list-dir</code> for scripted directory listing.</p>
       <table>
         <thead><tr><th>Option</th><th>Description</th></tr></thead>
         <tbody>
@@ -1039,7 +1045,7 @@ bsafe.exe get-details --repo E:\backups</code></pre>
       <h2>14. Recovery features</h2>
       <h3>Dedicated PE recovery binary</h3>
       <p>BSAFE includes a dedicated recovery build target that produces <code>bsafe_recovery.exe</code> (Configuration: <code>Recovery|x64</code>). This binary is compile-time stripped to recovery-safe commands and is intended for WinPE or break-glass restore environments.</p>
-      <p><strong>Available commands in bsafe_recovery.exe:</strong> <code>restore</code>, <code>list</code>, <code>verify</code>, <code>get</code>, <code>backup</code> (token-gated), <code>help</code>, <code>version</code>.</p>
+      <p><strong>Available commands in bsafe_recovery.exe:</strong> <code>restore</code>, <code>list</code>, <code>verify</code>, <code>get</code>, <code>help</code>, <code>version</code> (recovery ISO SKU; no <code>backup</code>). Full <code>bsafe.exe</code> with <code>--recovery-mode</code> can also run <code>backup</code> without a license check.</p>
       <p><strong>Not included:</strong> licensing mutation commands, reporting, plan management, mount/browse shell, gc/repack, and other admin/runtime commands.</p>
       <pre><code># Build dedicated recovery binary
 msbuild BSAFE.sln /t:bsafe /p:Configuration=Recovery /p:Platform=x64
@@ -1047,18 +1053,13 @@ msbuild BSAFE.sln /t:bsafe /p:Configuration=Recovery /p:Platform=x64
 # Output
 x64\Recovery\bsafe_recovery.exe</code></pre>
 
-      <h3>Recovery mode policy and PE backup capability</h3>
-      <p>In recovery policy mode, read-only recovery operations are allowed without repo activation. Backup is allowed only when a signed PE backup capability token is provided.</p>
-      <pre><code># Restore without license activation (recovery mode)
+      <h3>Recovery mode policy</h3>
+      <p><code>bsafe_recovery.exe</code> always runs in recovery policy mode (stripped command set). Full <code>bsafe.exe</code> accepts <code>--recovery-mode</code> for the same idea: allowed commands are not license-gated because the repository was created under a licensed backup. A normal session still needs activation to run <code>backup</code> (and other licensed operations) without <code>--recovery-mode</code>.</p>
+      <pre><code># Restore without license activation (read-only recovery commands never require a license)
 bsafe_recovery.exe restore --repo E:\backups --latest --out D:\restore\disk.vhdx
 
-# Recovery backup requires signed capability token
-bsafe_recovery.exe backup --repo E:\backups --volume C: --recovery-mode --pe-backup-token file:pe_backup.token
-
-# Token sources:
-#   raw JWT
-#   file:&lt;path&gt;
-#   env:&lt;VAR_NAME&gt;</code></pre>
+# Backup to an existing repo from WinPE / break-glass (no license check in recovery mode)
+bsafe.exe backup --repo E:\backups --volume C: --recovery-mode</code></pre>
 
       <h3>Bootable restore from C: only</h3>
       <p><code>restore --boot</code> builds a full GPT disk (ESP + MSR + Windows partition) from a C: volume manifest.</p>
@@ -1082,7 +1083,7 @@ bsafe_recovery.exe backup --repo E:\backups --volume C: --recovery-mode --pe-bac
         <li><strong>Incremental I/O</strong>: Incremental backups automatically use the NTFS USN journal to skip reading unchanged regions from the snapshot. Only extents of files that changed since the last backup are read and hashed. Unchanged chunks are reused directly from existing pack files in the repo. Combined with bitmap XOR change detection, this provides near-zero false positives while catching all changes, even those that bypass the filesystem (raw writes, defrag, journal wraps).</li>
         <li><strong>Restore</strong>: 4 parallel reader threads overlap pack reads with image writes via a bounded queue. Designed for max throughput when repo and output are on different drives.</li>
         <li><strong>Deduplication</strong>: Chunks are SHA-256 indexed. When bsafe.bst has a latest manifest for the same volume, backup runs incrementally: only chunks whose content changed are written to the pack; unchanged chunks are skipped. The second and later runs therefore grow the repo only by changed data. Use <code>--full</code> to force writing every chunk again.</li>
-        <li><strong>Granular recovery</strong>: The <code>browse</code> command uses the pre-built file catalog and performs no pack reads, so browsing is near-instant. Use the Configurator Repo browser or <code>mount</code> (interactive CLI) to browse and extract files on demand; no temp image or full restore required.</li>
+        <li><strong>Granular recovery</strong>: The <code>browse</code> command uses the pre-built file catalog and performs no pack reads, so browsing is near-instant. Use the BSAFE Agent Repo browser (Recover) or <code>mount</code> (interactive CLI) to browse and extract files on demand; no temp image or full restore required.</li>
       </ul>
     </section>
 
@@ -1107,8 +1108,8 @@ bsafe.exe plan-run --repo E:\backups --name os-c
 bsafe.exe backup --repo E:\backups --plan os-c</code></pre>
 
       <h3>License requirement and activation</h3>
-      <p><strong>Standard agent (bsafe.exe):</strong> any protected command (backup, restore, verify, list, mount, gc, repack, report, status, etc.) requires an activated machine license. If the machine has no valid cached license, BSAFE exits with an error and instructs you to run <code>license-activate</code>. Commands that do not use protected operations (e.g. <code>help</code>, <code>version</code>) do not require a license.</p>
-      <p><strong>Recovery agent (bsafe_recovery.exe):</strong> in recovery policy mode, read-only recovery commands (<code>restore</code>, <code>list</code>, <code>verify</code>, <code>get</code>) are allowed without activation. <code>backup</code> in recovery mode requires a signed PE capability token via <code>--pe-backup-token</code>.</p>
+      <p><strong>Standard agent (bsafe.exe):</strong> <code>backup</code>, <code>gc</code>, <code>repack</code>, <code>mount</code>, <code>status</code>, <code>report</code>, and most other mutating or operational commands require an activated machine license. <strong>Recovery-side read-only commands</strong> (<code>restore</code>, <code>list</code>, <code>verify</code>, <code>get</code>, <code>browse</code>, <code>export-wim</code>, <code>repo-preview</code>, <code>list-disk-volumes</code>) do not require a license: using an existing repository implies a prior licensed backup. <code>help</code> and <code>version</code> never require a license.</p>
+      <p><strong>Recovery mode (<code>--recovery-mode</code>):</strong> extends the same idea to <code>backup</code> (and <code>license-load-emergency</code>) without a license check, for WinPE and break-glass scenarios. A normal desktop session should still activate to run <code>backup</code> without <code>--recovery-mode</code>.</p>
       <p>The license is <strong>bound to the current machine</strong> (Windows computer name). Copying the repo to another PC does not allow that PC to use the same license; the client detects the machine mismatch and refuses to run. Refresh requests send the current machine id so the server can reject cloned installs.</p>
       <p>BSAFE activates against the licensing server, caches the entitlement in the Windows registry (machine-wide cache key), and enforces policy locally. This supports service installs and temporary offline operation until the token nears expiry.</p>
       <pre><code># Activate license and cache entitlement token (required before using the repo)
@@ -1126,17 +1127,18 @@ bsafe.exe license-refresh</code></pre>
       <pre><code>bsafe.exe license-refresh --license-server https://license.example.com</code></pre>
       <p>To remove the cached machine license (for reprovisioning/testing):</p>
       <pre><code>bsafe.exe license-clear-cache</code></pre>
-      <p><strong>Offline recovery (emergency token):</strong> when the license server is unreachable and no cached license exists, place <code>bsafe-emergency.token</code> in the repo root. Generate it from the Account page when online. BSAFE auto-discovers it. Optional: <code>--emergency-token file:path</code> or <code>env:VAR</code> to specify a different location. To pre-load the token into the registry cache before going offline, run <code>bsafe.exe license-load-emergency --repo &lt;path&gt;</code>. To back up the token to the Manager for admin retrieval, run <code>bsafe.exe license-upload-emergency --repo &lt;path&gt;</code> (requires <code>set-server</code> to be configured).</p>
+      <p><strong>PE disk (emergency token):</strong> put <code>bsafe-emergency.token</code> on WinPE or air-gapped media when you want to preload entitlement with <code>license-load-emergency</code> (optional). It is not a way to skip licensing on a normal desktop install. Generate the file from the licensing Account page or from BSAFE Manager Settings (portal proxy). In <code>--recovery-mode</code>, BSAFE does not require a license: recovery is open because using the repo implies a prior paid backup.</p>
 
       <h3>What is enforced</h3>
       <ul>
-        <li>Protected operations require a valid activated machine license.</li>
+        <li><code>backup</code> and most other non-readonly operations on a normal install require a valid activated machine license.</li>
+        <li>Recovery-side read-only commands (restore, list, verify, get, browse, etc.) do not require a license.</li>
         <li><code>backup --disk</code> requires licensed bare metal permission</li>
         <li><code>backup --delta</code> requires licensed delta permission</li>
         <li><code>backup --encrypt</code> requires licensed encryption permission</li>
         <li><code>poll-server</code> requires licensed remote command permission</li>
         <li>Repo size is limited by entitlement <code>maxRepoBytes</code></li>
-        <li>Recovery backup requires a valid signed capability token with <code>purpose=pe_backup</code> when running in recovery mode.</li>
+        <li><code>--recovery-mode</code> skips license checks for allowed commands (restore/backup against an existing repo).</li>
       </ul>
 
       <h3>Token security model</h3>

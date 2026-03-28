@@ -202,6 +202,7 @@ https://localhost:8443/
     <p>The dashboard shows registered agents, machine status, recent operations, success/failure counts, and warnings. Auto-refreshes every 10 seconds. Admin users can manage other users from the Users tab.</p>
 
     <p><strong>That's it.</strong> Every backup, restore, verify, gc, and repack operation on configured agents will automatically push reports to the server.</p>
+    <p><strong>Operator guide:</strong> Recover tab, remote filesystem browse, manifest catalog, and Commands are documented for end users in <a href="USER_MANAGER_RECOVER_REMOTE.html"><code>USER_MANAGER_RECOVER_REMOTE.html</code></a>.</p>
   </div>
 
   <main>
@@ -236,7 +237,9 @@ https://localhost:8443/
     <section id="installation">
       <h2>3. Installation</h2>
       <p>Build the solution in Release|x64. The server executable is produced at <code>x64\Release\bsafe_manager.exe</code>.</p>
+      <p>When you build <code>bsafe_manager</code> through Visual Studio or MSBuild, <code>bsafe_manager\generate_embedded.ps1</code> runs automatically and refreshes <code>bsafe_manager\src\embedded_static.h</code> from files under <code>bsafe_manager\static\</code>. If you compile <code>main.cpp</code> outside that flow, run the script yourself so the binary embeds the current login page, <code>js/login.js</code>, dashboard, CSS, JS, and images.</p>
       <p>Copy <code>bsafe_manager.exe</code> to the monitoring host. No installer required. No config files needed; all options are command-line arguments. State is stored in the data directory (default: <code>.\bsafe-server-data</code>).</p>
+      <p>Optional: you can override the web UI by placing files under <code>&lt;data-dir&gt;\static\</code> (same layout as the repo’s <code>bsafe_manager\static\</code>, for example <code>static\login.html</code>, <code>static\js\login.js</code>). If a file is missing on disk, the server uses the copy embedded in the executable.</p>
       <p>To run as a service, use <code>sc create</code>, NSSM, or a scheduled task with "Run whether user is logged on or not".</p>
     </section>
 
@@ -327,6 +330,9 @@ https://localhost:8443/
       <h3>Sessions</h3>
       <p>After login, the server issues an HttpOnly session cookie (<code>bsafe_session</code>). Sessions expire after 8 hours of inactivity. The server periodically cleans up expired sessions.</p>
 
+      <h3>Content-Security-Policy (browser)</h3>
+      <p>HTTP responses include a Content-Security-Policy header. Scripts are loaded only from the same origin (<code>script-src 'self'</code>); inline <code>&lt;script&gt;</code> blocks are not used. The login page loads logic from <code>/static/js/login.js</code> and binds buttons in script (no inline handlers on Sign In). Dashboard HTML still uses <code>onclick</code> attributes on some controls; the policy allows that via <code>script-src-attr 'unsafe-inline'</code> while keeping external script restricted to <code>'self'</code>.</p>
+
       <h3>User management (admin only)</h3>
       <p>Admins see a "Users" tab in the dashboard. From there you can:</p>
       <ul>
@@ -335,7 +341,7 @@ https://localhost:8443/
         <li><strong>Reset password</strong> - set a new password for any user</li>
         <li><strong>Change own password</strong> - any logged-in user can change their own password (requires current password)</li>
       </ul>
-      <p>Usernames may contain letters, digits, underscore, dash, and dot. Minimum password length is 4 characters.</p>
+      <p>Usernames may contain letters, digits, underscore, dash, and dot. New passwords (add user, reset password, change password, including the forced change after first login) must be at least <strong>8 characters</strong> on the server.</p>
 
       <h3>Admin password reset (emergency)</h3>
       <p>If you lose the admin password, create an empty file named <code>RESET_ADMIN_PASSWORD</code> in the server's data directory:</p>
@@ -406,6 +412,11 @@ Dashboard server configured.
     <section id="dashboard">
       <h2>8. Dashboard</h2>
       <p>Open <code>https://&lt;server-host&gt;:&lt;port&gt;/</code> in any web browser. The dashboard is a single embedded HTML page served by the server (no external dependencies).</p>
+      <p>Illustrated walkthrough: <a href="USER_LOCAL_MANAGER_GUIDE.html"><code>USER_LOCAL_MANAGER_GUIDE.html</code></a>. All current captures in one page: <a href="USER_SCREENSHOT_PREVIEW.html"><code>USER_SCREENSHOT_PREVIEW.html</code></a>. Filenames and redaction: <code>docs/user/images/README.md</code>.</p>
+      <figure class="doc-screenshot">
+        <img src="images/manager-dashboard-overview.png" alt="BSAFE Manager dashboard with summary cards and registered agents list" loading="lazy">
+        <figcaption>Example dashboard: summary row and agent list (see <a href="USER_SCREENSHOT_PREVIEW.html">screenshot preview</a> for more).</figcaption>
+      </figure>
 
       <h3>Summary cards</h3>
       <p>Top row shows: Registered Agents, Total Reports, Successful, Warnings, Failures, Reporting Machines.</p>
@@ -504,35 +515,29 @@ Dashboard server configured.
       <p>The Machine page includes a dedicated <strong>Licensing</strong> card so admins can queue machine-license operations without typing raw command strings. Supported operations are <code>license-activate</code> (requires <code>--license-server</code> and <code>--license-key</code>), <code>license-refresh</code>, <code>license-status</code>, and <code>license-clear-cache</code>. The existing remote command queue still supports backup/verify/gc/repack/status/diag operations.</p>
       <p>Dashboard UX guards prevent duplicate in-flight command submissions and duplicate disconnect actions. Refresh status now explicitly shows a short loading state before data update.</p>
 
+      <h3>Settings - licensing portal (read-only)</h3>
+      <p>The Settings page can link this Manager to your BSAFE website account to show licensing overview data (licenses and activations) inside the dashboard.</p>
+      <ol>
+        <li>On the website, open <strong>My account -> BSAFE Manager connection</strong>.</li>
+        <li>Generate a connection pair and copy both values: <code>bsapp_...</code> manager app ID and one-time <code>bsm_...</code> manager key.</li>
+        <li>In Manager Settings, set the licensing site URL, paste both values, and click <strong>Save connection</strong>.</li>
+        <li>Use <strong>Refresh overview</strong> to fetch latest account licensing data, or <strong>Disconnect</strong> to remove saved credentials.</li>
+      </ol>
+      <p>Use <strong>https</strong> for production portal URLs. <strong>http</strong> is allowed only for localhost development.</p>
+
       <h3>GET /api/status</h3>
       <p>Server health check. Returns <code>{"status":"running","version":"..."}</code> when the request includes a valid <code>X-Api-Key</code> header matching the manager API key. Without a valid key, the server returns <code>401 Unauthorized</code> (agents and automation should always send the key).</p>
 
-      <h3>Emergency token (Agent upload)</h3>
-      <p>Agents can upload emergency tokens for admin retrieval when the license server is unreachable.</p>
-      <h4>POST /api/machines/:machineId/emergency-token</h4>
-      <table>
-        <thead><tr><th>Detail</th><th>Value</th></tr></thead>
-        <tbody>
-          <tr><td>Method</td><td>POST</td></tr>
-          <tr><td>Content-Type</td><td>application/json</td></tr>
-          <tr><td>Authentication</td><td><code>X-Api-Key: &lt;key&gt;</code> header</td></tr>
-          <tr><td>Body</td><td><code>{"repoPath":"E:\\backups","tokenFile":"&lt;base64&gt;"}</code></td></tr>
-          <tr><td>Success</td><td>200 <code>{"status":"ok"}</code></td></tr>
-        </tbody>
-      </table>
-      <p>Called by <code>bsafe.exe license-upload-emergency --repo &lt;path&gt;</code>.</p>
-
-      <h3>Emergency token (Admin download)</h3>
-      <h4>GET /api/machines/:id/emergency-tokens</h4>
-      <p>List emergency tokens for a machine. Returns <code>[{"repoPath":"...","updatedAt":"..."}]</code>. Requires operator session.</p>
-      <h4>GET /api/machines/:id/emergency-token?repo=&lt;path&gt;</h4>
-      <p>Download the emergency token file for a machine and repo. Returns <code>bsafe-emergency.token</code> as attachment. Requires operator session.</p>
+      <h3>PE / offline emergency token (licensing portal proxy)</h3>
+      <p>Emergency tokens are generated on the licensing server. The Manager does <strong>not</strong> store copies uploaded by agents. With a saved licensing connection, operators can download <code>bsafe-emergency.token</code> from Settings (overview section) or call the API below.</p>
+      <h4>POST /api/licensing/portal-emergency-token</h4>
+      <p>Session-authenticated. Proxies <code>POST /api/account/emergency-token</code> on the portal using the saved manager Bearer credentials. Body: <code>{"licenseId":"&lt;id from overview&gt;","repoPath":"E:\\backups"}</code>. Success: <code>200</code> with <code>application/octet-stream</code> attachment <code>bsafe-emergency.token</code>. Errors: JSON with <code>error</code> (often <code>502</code> from the Manager if the portal call fails).</p>
 
       <h3>GET /login</h3>
       <p>Serves the login page. No authentication required.</p>
 
       <h3>GET / (or /index.html)</h3>
-      <p>Serves the embedded dashboard HTML page. Requires a valid session (redirects to <code>/login</code> if not logged in).</p>
+      <p>Serves the dashboard HTML page (from <code>&lt;data-dir&gt;/static/dashboard.html</code>, next to the exe, or the embedded copy). Requires a valid session (redirects to <code>/login</code> if not logged in).</p>
 
       <h3>Authentication endpoints</h3>
       <table>
@@ -541,11 +546,11 @@ Dashboard server configured.
           <tr><td><code>/auth/login</code></td><td>POST</td><td>None</td><td>Authenticate with username/password. Returns session cookie. Body: <code>{"username":"...","password":"..."}</code></td></tr>
           <tr><td><code>/auth/logout</code></td><td>POST</td><td>Session</td><td>Destroy session and clear cookie.</td></tr>
           <tr><td><code>/auth/me</code></td><td>GET</td><td>Session</td><td>Returns current user info: <code>{"username":"...","role":"...","mustChangePassword":...}</code></td></tr>
-          <tr><td><code>/auth/change-password</code></td><td>POST</td><td>Session</td><td>Change own password. Body: <code>{"currentPassword":"...","newPassword":"..."}</code>. During forced change (first login), <code>currentPassword</code> is not required.</td></tr>
+          <tr><td><code>/auth/change-password</code></td><td>POST</td><td>Session</td><td>Change own password. Body: <code>{"currentPassword":"...","newPassword":"..."}</code>. During forced change (first login), <code>currentPassword</code> is not required. <code>newPassword</code> must be at least 8 characters.</td></tr>
           <tr><td><code>/auth/users</code></td><td>GET</td><td>Admin session</td><td>List all users (JSON array).</td></tr>
-          <tr><td><code>/auth/users</code></td><td>POST</td><td>Admin session</td><td>Add user. Body: <code>{"username":"...","password":"...","role":"user|admin"}</code></td></tr>
+          <tr><td><code>/auth/users</code></td><td>POST</td><td>Admin session</td><td>Add user. Body: <code>{"username":"...","password":"...","role":"user|admin"}</code> (password at least 8 characters).</td></tr>
           <tr><td><code>/auth/users/&lt;name&gt;</code></td><td>DELETE</td><td>Admin session</td><td>Delete a user. Cannot delete yourself.</td></tr>
-          <tr><td><code>/auth/users/&lt;name&gt;/reset-password</code></td><td>POST</td><td>Admin session</td><td>Reset a user's password. Body: <code>{"newPassword":"..."}</code></td></tr>
+          <tr><td><code>/auth/users/&lt;name&gt;/reset-password</code></td><td>POST</td><td>Admin session</td><td>Reset a user's password. Body: <code>{"newPassword":"..."}</code> (at least 8 characters).</td></tr>
         </tbody>
       </table>
 
@@ -647,6 +652,9 @@ bsafe.exe backup --repo E:\backups --volume C:
 
       <h3>"Redirected to /login" on API calls</h3>
       <p>Dashboard API endpoints (<code>/api/reports</code>, <code>/api/agents</code>) now require a valid session. Agent endpoints (<code>/api/report</code>, <code>/api/register</code>, <code>/api/status</code>) still use API key auth and do not need a session. If you are scripting against the dashboard APIs, you need to authenticate first via <code>POST /auth/login</code>.</p>
+
+      <h3>Sign In does nothing or login page looks broken</h3>
+      <p>Open the browser developer tools (F12). On the <strong>Network</strong> tab, confirm <code>/static/js/login.js</code> returns HTTP 200. If it is 404, rebuild the manager so <code>embedded_static.h</code> includes <code>js/login.js</code>, or copy <code>static\js\login.js</code> next to the executable under a <code>static</code> folder. On the <strong>Console</strong> tab, look for Content-Security-Policy violations. The shipped login page uses an external script only; do not replace <code>login.html</code> with an old copy that relied on inline script only.</p>
 
       <h3>Self-signed cert regeneration</h3>
       <p>Delete <code>&lt;data-dir&gt;\server.pfx</code> and restart the server. A new self-signed certificate will be generated. Agents using <code>--dont-verify-cert</code> will continue working without reconfiguration.</p>

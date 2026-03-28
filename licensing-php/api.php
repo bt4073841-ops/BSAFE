@@ -343,6 +343,10 @@ function api_get_user_id(string $authSecret): ?string {
         }
     }
     $userId = $token !== null && $token !== '' ? bsafe_session_jwt_verify($authSecret, $token) : null;
+    if (($userId === null || $userId === '') && $token !== null && $token !== '' && strpos($token, 'bsm_') === 0) {
+        $mgrApp = trim((string) ($_SERVER['HTTP_X_BSAFE_MANAGER_APP_ID'] ?? ''));
+        $userId = $store->resolveManagerBearerToken($token, $authSecret, $mgrApp !== '' ? $mgrApp : null);
+    }
     if ($userId === null || $userId === '') return null;
     $user = $store->findUserById($userId);
     if (!$user || strtolower((string) ($user['account_status'] ?? 'active')) === 'hold') {
@@ -551,6 +555,7 @@ function get_billing_cfg(object $store, array $cfg): array {
         'paypal_client_secret' => $store->getSiteSetting('paypal_client_secret') ?: ($cfg['paypal_client_secret'] ?? ''),
         'paypal_mode' => $store->getSiteSetting('paypal_mode') ?: ($cfg['paypal_mode'] ?? 'sandbox'),
         'paypal_brand_name' => trim($store->getSiteSetting('paypal_brand_name') ?: ($cfg['paypal_brand_name'] ?? '') ?: ''),
+        'stripe_price_map' => (string) ($store->getSiteSetting('stripe_price_map') ?: ''),
         'billing_ssl_verify' => $cfg['billing_ssl_verify'] ?? true,
         'billing_cafile' => $cfg['billing_cafile'] ?? null,
     ];
@@ -765,8 +770,8 @@ function createEntitlementToken(string $privateKeyPem, string $issuer, string $a
 }
 
 /**
- * Create an emergency token file for offline recovery.
- * Token is repo-bound, account-bound (via secret in file). No expiry, no usage limit.
+ * Create an emergency token file (PE preload / license-load-emergency). Not a substitute for desktop activate/refresh.
+ * Repo-bound, account-bound (via secret in file). No expiry, no usage limit.
  * Returns the full file content (BSAFE_EMERGENCY_TOKEN format).
  */
 function createEmergencyTokenFile(string $privateKeyPem, string $issuer, string $audience, string $licenseId, string $licenseKey, array $plan, string $repoPath): string {
@@ -1155,6 +1160,63 @@ if ($method === 'GET' && $path === '/api/account/me') {
     exit;
 }
 
+// BSAFE Manager connection keys (Bearer bsm_… for API; manage under My Account)
+if ($method === 'GET' && $path === '/api/account/manager-tokens') {
+    $userId = $authSecret ? api_get_user_id($authSecret) : null;
+    if (!$userId) {
+        http_response_code(401);
+        echo json_encode(['error' => 'Invalid or expired token.', 'unauthorized' => true]);
+        exit;
+    }
+    $list = $store->listManagerConnectionTokens($userId);
+    echo json_encode(['status' => 'ok', 'tokens' => $list]);
+    exit;
+}
+
+if ($method === 'POST' && $path === '/api/account/manager-tokens') {
+    api_require_csrf();
+    $userId = $authSecret ? api_get_user_id($authSecret) : null;
+    if (!$userId) {
+        http_response_code(401);
+        echo json_encode(['error' => 'Invalid or expired token.', 'unauthorized' => true]);
+        exit;
+    }
+    [$mtW, $mtMax] = rate_limit_config($store, 'manager_token_create');
+    if (!rate_limit_by_id('manager_token_create', $userId, $dataDir, $mtW, $mtMax)) {
+        http_response_code(429);
+        echo json_encode(['error' => 'Too many connection keys created. Try again later or revoke an existing key.']);
+        exit;
+    }
+    $body = json_decode(file_get_contents('php://input') ?: '{}', true) ?? [];
+    $label = cleanText($body['label'] ?? null, 120) ?: 'BSAFE Manager';
+    try {
+        $row = $store->createManagerConnectionToken($userId, $label, isoUtc(), $authSecret);
+        echo json_encode(['status' => 'ok', 'id' => $row['id'], 'token' => $row['plainToken'], 'appId' => $row['appPublicId']]);
+    } catch (RuntimeException $e) {
+        http_response_code(400);
+        echo json_encode(['error' => $e->getMessage()]);
+    }
+    exit;
+}
+
+if ($method === 'DELETE' && preg_match('#^/api/account/manager-tokens/([^/]+)$#', $path, $mgrTokM)) {
+    api_require_csrf();
+    $userId = $authSecret ? api_get_user_id($authSecret) : null;
+    if (!$userId) {
+        http_response_code(401);
+        echo json_encode(['error' => 'Invalid or expired token.', 'unauthorized' => true]);
+        exit;
+    }
+    $tid = $mgrTokM[1];
+    if (!$store->deleteManagerConnectionToken($userId, $tid)) {
+        http_response_code(404);
+        echo json_encode(['error' => 'Connection key not found.']);
+        exit;
+    }
+    echo json_encode(['status' => 'ok']);
+    exit;
+}
+
 if ($method === 'POST' && $path === '/api/admin/launch') {
     api_require_csrf();
     $userId = $authSecret ? api_get_user_id($authSecret) : null;
@@ -1483,7 +1545,10 @@ if ($method === 'POST' && $path === '/api/support/send') {
 }
 
 if ($method === 'POST' && $path === '/api/account/emergency-token') {
-    api_require_csrf();
+    $authHdr = (string) ($_SERVER['HTTP_AUTHORIZATION'] ?? '');
+    if (!preg_match('/^\s*Bearer\s+\S+/i', $authHdr)) {
+        api_require_csrf();
+    }
     $userId = $authSecret ? api_get_user_id($authSecret) : null;
     if (!$userId) {
         http_response_code(401);
@@ -2013,6 +2078,8 @@ if ($method === 'POST' && $path === '/api/store/create-upgrade-checkout') {
     $seats = max(1, min(5000, (int) ($body['seats'] ?? ($lic['seatLimit'] ?? 1))));
     $priceCents = isset($plan['priceCents']) && $plan['priceCents'] !== null ? (int) $plan['priceCents'] : null;
     $priceCentsPerpetual = isset($plan['priceCentsPerpetual']) && $plan['priceCentsPerpetual'] !== null ? (int) $plan['priceCentsPerpetual'] : null;
+    $catalogSubCents = $priceCents;
+    $catalogPermCents = $priceCentsPerpetual;
     $userType = $store->getUserType($userId);
     if ($newPlanId === 'not_for_profit' && $userType !== 'nonprofit') {
         http_response_code(403);
@@ -2066,7 +2133,8 @@ if ($method === 'POST' && $path === '/api/store/create-upgrade-checkout') {
     $extraMetadata = ['licenseId' => $licenseId, 'upgradeType' => 'upgrade'];
     if ($paymentMethod === 'card' && !empty($billingCfg['stripe_secret_key'])) {
         try {
-            $checkoutUrl = stripe_create_checkout_session($billingCfg, $userId, $newPlanId, $planName . ' - ' . $upgradeLabel, $seats, $effectivePriceCents, $successUrl, $cancelUrl, $customerEmail, $newType, $extraMetadata, null, null);
+            $stripePriceId = stripe_resolve_price_id_for_checkout($billingCfg, $newPlanId, $newType, $effectivePriceCents, $catalogSubCents, $catalogPermCents);
+            $checkoutUrl = stripe_create_checkout_session($billingCfg, $userId, $newPlanId, $planName . ' - ' . $upgradeLabel, $seats, $effectivePriceCents, $successUrl, $cancelUrl, $customerEmail, $newType, $extraMetadata, null, null, $stripePriceId);
             echo json_encode(['checkoutUrl' => $checkoutUrl]);
         } catch (Throwable $e) {
             error_log('[BSAFE upgrade-checkout Stripe] ' . $e->getMessage());
@@ -2119,6 +2187,8 @@ if ($method === 'POST' && $path === '/api/store/create-checkout') {
     }
     $priceCents = isset($plan['priceCents']) && $plan['priceCents'] !== null ? (int) $plan['priceCents'] : null;
     $priceCentsPerpetual = isset($plan['priceCentsPerpetual']) && $plan['priceCentsPerpetual'] !== null ? (int) $plan['priceCentsPerpetual'] : null;
+    $catalogSubCents = $priceCents;
+    $catalogPermCents = $priceCentsPerpetual;
     $userType = $store->getUserType($userId);
     if ($planId === 'not_for_profit' && $userType !== 'nonprofit') {
         http_response_code(403);
@@ -2163,7 +2233,8 @@ if ($method === 'POST' && $path === '/api/store/create-checkout') {
             try {
                 $overview = $store->getAccountOverview($userId);
                 $customerEmail = trim(strtolower((string) ($overview['profile']['email'] ?? '')));
-                $checkoutUrl = stripe_create_checkout_session($billingCfg, $userId, $planId, $planName, $seats, $effectivePriceCents, $successUrl, $cancelUrl, $customerEmail, $purchaseType, [], null, null);
+                $stripePriceId = stripe_resolve_price_id_for_checkout($billingCfg, $planId, $purchaseType, $effectivePriceCents, $catalogSubCents, $catalogPermCents);
+                $checkoutUrl = stripe_create_checkout_session($billingCfg, $userId, $planId, $planName, $seats, $effectivePriceCents, $successUrl, $cancelUrl, $customerEmail, $purchaseType, [], null, null, $stripePriceId);
                 echo json_encode(['checkoutUrl' => $checkoutUrl]);
             } catch (Throwable $e) {
                 error_log('[BSAFE create-checkout Stripe] ' . $e->getMessage());
@@ -2316,7 +2387,7 @@ if ($method === 'GET' && $path === '/api/store/complete-session') {
     $purchaseType = ($session['metadata']['purchaseType'] ?? '') === 'perpetual' ? 'perpetual' : 'subscription';
     $upgradeLicId = trim((string) ($session['metadata']['licenseId'] ?? ''));
     $isUpgrade = ($session['metadata']['upgradeType'] ?? '') === 'upgrade' && $upgradeLicId !== '';
-    $seats = max(1, min(500, (int) $seatsRaw));
+    $seats = max(1, min(5000, (int) $seatsRaw));
     $plan = findPlan($plans, $planId);
     if ($userId === '' || !$plan) {
         echo json_encode(['created' => false, 'error' => 'Invalid session metadata']);
@@ -2414,7 +2485,7 @@ if ($method === 'POST' && $path === '/api/store/webhook') {
         $purchaseType = ($session['metadata']['purchaseType'] ?? '') === 'perpetual' ? 'perpetual' : 'subscription';
         $upgradeLicId = trim((string) ($session['metadata']['licenseId'] ?? ''));
         $isUpgrade = ($session['metadata']['upgradeType'] ?? '') === 'upgrade' && $upgradeLicId !== '';
-        $seats = max(1, min(500, (int) $seatsRaw));
+        $seats = max(1, min(5000, (int) $seatsRaw));
         $plan = findPlan($plans, $planId);
         if ($userId !== '' && $plan) {
             $amountCents = (int) ($session['amount_total'] ?? 0);
@@ -2546,7 +2617,7 @@ if ($method === 'GET' && $path === '/api/store/paypal/return') {
     $upgradeLicId = trim((string) ($parts[4] ?? ''));
     $isUpgrade = (isset($parts[5]) && $parts[5] === 'upgrade') && $upgradeLicId !== '';
     $plan = findPlan($plans, $planId);
-    $seats = max(1, min(500, (int) $seatsRaw));
+    $seats = max(1, min(5000, (int) $seatsRaw));
     if (!$plan) {
         header('Content-Type: text/html; charset=utf-8');
         echo '<!DOCTYPE html><html><head><meta charset="utf-8"><title>Checkout</title><link rel="stylesheet" href="' . htmlspecialchars($basePath) . '/public/css/style.css"></head><body><div class="wrap"><div class="card"><h3>Plan not found</h3><p><a href="' . htmlspecialchars($storeLink) . '">Return to store</a></p></div></div></body></html>';

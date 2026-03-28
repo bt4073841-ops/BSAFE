@@ -20,13 +20,13 @@
       <div style="display:flex;align-items:flex-start;justify-content:space-between;gap:.75rem;flex-wrap:wrap;margin-bottom:.35rem">
         <div>
           <h3 id="remoteFsModalTitle" style="margin:0;font-size:1.05rem">Browse agent computer</h3>
-          <p class="detail" style="margin:.35rem 0 0;max-width:42rem">Live directory listing via the manager WebSocket (HTTP fallback if needed). The agent resolves and canonicalizes paths; listing is capped at 1000 entries per folder. Rate limited to 10 requests per second per machine. For UNC shares, browse from <strong>Backup &gt; Locations</strong> or <strong>Recover &gt; Add Location</strong> with username and password filled, or ensure the agent already has stored credentials for that share.</p>
+          <p class="detail" style="margin:.35rem 0 0;max-width:42rem">Opens at <strong>This PC</strong> on the agent: all drives (C:, D:, …) are listed first; double-click a drive to open it. You can also type or paste a full path and press Go. Listing uses the manager WebSocket (HTTP fallback); the agent resolves paths; capped at 1000 entries per folder; 10 requests per second per machine. For UNC shares, use <strong>Backup &gt; Locations</strong> or <strong>Recover</strong> with credentials, or ensure the agent can reach the share.</p>
         </div>
         <button type="button" class="btn btn-ghost btn-sm" onclick="closeRemoteFsModal()">Close</button>
       </div>
       <div class="recover-browser-toolbar" style="margin-top:.65rem">
         <button type="button" class="btn btn-ghost btn-sm" id="remoteFsUpBtn" onclick="remoteFsGoUp()">Up</button>
-        <input type="text" id="remoteFsPathInput" class="recover-path-input" style="flex:1;min-width:140px" autocomplete="off" title="Path on the agent">
+        <input type="text" id="remoteFsPathInput" class="recover-path-input" style="flex:1;min-width:140px" autocomplete="off" placeholder="This PC — pick a drive below, or type a path" title="Empty = all drives on the agent; open C:, D:, UNC, etc.">
         <button type="button" class="btn btn-ghost btn-sm" onclick="remoteFsGoOpen()">Go</button>
         <button type="button" class="btn btn-ghost btn-sm" onclick="remoteFsRefresh()">Refresh</button>
         <button type="button" class="btn btn-ghost btn-sm" onclick="remoteFsFindBst()" title="Recursive search below this folder for bsafe.bst">Find bsafe.bst</button>
@@ -237,6 +237,23 @@
     </div>
   </div>
   <div class="panel-card">
+    <h3>Licensing portal (read-only)</h3>
+    <div class="detail">Connect to your account on the BSAFE licensing site. Sign in, open <strong>My account</strong>, then <strong>BSAFE Manager connection</strong>. Click <strong>Generate connection key</strong>. You will get two values (like Microsoft Entra): a <strong>manager app ID</strong> (<code>bsapp_</code>…) and a one-time <strong>manager key</strong> (<code>bsm_</code>…). Paste both below and save. One pair per Manager; you can revoke pairs on the website anytime. Values are stored only on this server. After you save and refresh the overview, you can download an optional <strong>PE media</strong> <code>bsafe-emergency.token</code> from this panel (proxied from the licensing server) for <code>license-load-emergency</code> preload. Use <strong>https</strong> in production; <strong>http</strong> only for localhost.</div>
+    <div class="form-grid" style="margin-top:.5rem">
+      <div class="form-row"><label for="settingsPortalBaseUrl">Licensing site URL</label><input id="settingsPortalBaseUrl" type="text" placeholder="https://www.bsafesoft.com" autocomplete="off"></div>
+      <div class="form-row"><label for="settingsManagerAppId">Manager app ID</label><input id="settingsManagerAppId" type="text" placeholder="bsapp_… (from My account)" spellcheck="false" autocomplete="off"></div>
+      <div class="form-row"><label for="settingsManagerKey">Manager key</label><div class="pw-wrap"><input id="settingsManagerKey" type="password" placeholder="bsm_… shown once; leave blank to keep saved key" spellcheck="false" autocomplete="off"></div></div>
+      <div class="form-row"><label>Key saved on server</label><input id="settingsPortalJwtHint" type="text" readonly placeholder="Not configured"></div>
+    </div>
+    <div class="inline-form" style="margin-top:.5rem;flex-wrap:wrap;gap:.5rem">
+      <button type="button" class="btn btn-primary btn-sm" id="btnPortalSave" onclick="savePortalSettings()">Save connection</button>
+      <button type="button" class="btn btn-sm" id="btnPortalDisconnect" onclick="disconnectPortal()">Disconnect</button>
+      <button type="button" class="btn btn-sm" id="btnPortalRefresh" onclick="refreshPortalOverview()">Refresh overview</button>
+      <a class="btn btn-sm" id="linkPortalAccount" href="#" target="_blank" rel="noopener noreferrer">Open account in browser</a>
+    </div>
+    <div id="portalOverviewBox" class="detail" style="margin-top:.75rem;max-height:28rem;overflow:auto"></div>
+  </div>
+  <div class="panel-card">
     <h3>Server Info</h3>
     <div class="form-grid">
       <div class="form-row"><label>Version</label><input id="settingsVersion" type="text" readonly></div>
@@ -430,12 +447,6 @@
             <button class="btn btn-ghost btn-sm" onclick="loadPlanDiskVolumes()">Load Volumes</button>
           </div>
           <div id="planVolumeList" style="margin-top:.5rem;min-height:2rem;border:1px solid var(--border);border-radius:6px;padding:.4rem"></div>
-          <p class="detail" style="margin:.5rem 0 0">Add a folder on the agent (not only drive letters): browse, then <strong>Add to list</strong>.</p>
-          <div class="input-with-browse" style="margin-top:.35rem;max-width:640px">
-            <input id="planVolumeBrowsePath" type="text" placeholder="Browse agent folder, then Add to list" autocomplete="off">
-            <button type="button" class="btn btn-ghost btn-sm" onclick="openRemoteFsBrowser('planVolumeBrowsePath',{pick:'folder'})" title="Pick a folder on the agent">Browse…</button>
-            <button type="button" class="btn btn-ghost btn-sm" onclick="planAddBrowsedVolume()">Add to list</button>
-          </div>
         </div>
         <div style="margin-top:1rem">
           <h4 style="margin:0 0 .5rem 0">Schedule</h4>
@@ -751,28 +762,77 @@
   <!-- Commands sub-tab -->
   <div class="mtab-panel" id="mtabCommands">
     <h3 class="agent-landing-title">Remote commands</h3>
-    <p class="agent-landing-sub">Queue operations on the agent. Results appear in the command list below.</p>
-    <div class="panel-card" id="machCmdSection">
-      <h3>Send Remote Command</h3>
-      <div class="form-grid">
-        <div class="form-row"><label>Command</label><select id="cmdOp" onchange="updateCmdArgsHint()">
-          <option value="backup">Backup</option><option value="restore">Restore</option><option value="verify">Verify</option>
-          <option value="gc">GC (Garbage Collect)</option><option value="repack">Repack</option><option value="status">Status</option>
-          <option value="diag">Diagnostics</option><option value="put-details">Put Details</option><option value="get-details">Get Details</option>
-          <option value="store-bitlocker">Store BitLocker Keys</option>
-          <option value="plan-add">Plan Add</option><option value="plan-update">Plan Update</option><option value="plan-delete">Plan Delete</option>
-          <option value="plan-list">Plan List</option><option value="plan-run">Plan Run</option>
-          <option value="license-status">License Status</option><option value="license-refresh">License Refresh</option>
-          <option value="license-clear-cache">License Clear Cache</option><option value="license-activate">License Activate</option>
-        </select></div>
-        <div class="form-row"><label>Extra args</label><input id="cmdArgs" type="text" placeholder="e.g. --volume C:"><div id="cmdArgsHint" class="detail" style="margin-top:.25rem"></div></div>
-        <div class="form-row"><label>Schedule (optional)</label><input id="cmdScheduleLocal" type="datetime-local" step="60"><div class="detail" style="margin-top:.25rem">Leave empty to run now</div></div>
+    <p class="agent-landing-sub">Queue work on the agent. The table shows status, output, and delivery. Press Enter in the form to queue immediately.</p>
+    <div class="panel-card cmd-compose-card" id="machCmdSection">
+      <div class="cmd-compose-head">
+        <h3>Queue a command</h3>
+        <button type="button" class="btn btn-ghost btn-sm" onclick="resetCmdForm()" title="Clear args, schedule, and message">Reset form</button>
       </div>
-      <div class="qa-actions" style="margin-top:.75rem"><button class="btn btn-primary btn-sm" onclick="sendCmd()">Send Command</button></div>
-      <div id="cmdMsg"></div>
+      <form class="cmd-compose-form" action="#" onsubmit="event.preventDefault();sendCmd();return false;">
+        <div class="cmd-compose-grid">
+          <div class="form-row cmd-compose-field cmd-compose-op">
+            <label for="cmdOp">Operation</label>
+            <select id="cmdOp" onchange="updateCmdArgsHint()">
+              <optgroup label="Backup and restore">
+                <option value="backup">Backup</option>
+                <option value="restore">Restore</option>
+                <option value="verify">Verify</option>
+              </optgroup>
+              <optgroup label="Maintenance">
+                <option value="gc">GC (garbage collect)</option>
+                <option value="repack">Repack</option>
+                <option value="status">Status</option>
+              </optgroup>
+              <optgroup label="Diagnostics and inventory">
+                <option value="diag">Diagnostics</option>
+                <option value="put-details">Put details</option>
+                <option value="get-details">Get details</option>
+                <option value="store-bitlocker">Store BitLocker keys</option>
+              </optgroup>
+              <optgroup label="Plans (agent repo)">
+                <option value="plan-add">Plan add</option>
+                <option value="plan-update">Plan update</option>
+                <option value="plan-delete">Plan delete</option>
+                <option value="plan-list">Plan list</option>
+                <option value="plan-run">Plan run</option>
+              </optgroup>
+              <optgroup label="License">
+                <option value="license-status">License status</option>
+                <option value="license-refresh">License refresh</option>
+                <option value="license-clear-cache">License clear cache</option>
+                <option value="license-activate">License activate</option>
+              </optgroup>
+            </select>
+          </div>
+          <div class="form-row cmd-compose-field cmd-compose-schedule">
+            <label for="cmdScheduleLocal">Run at <span class="label-hint">(optional)</span></label>
+            <input id="cmdScheduleLocal" type="datetime-local" step="60" title="Leave empty to run as soon as the agent picks up the command">
+            <p class="field-hint">Empty = run now</p>
+          </div>
+          <div class="form-row cmd-compose-field cmd-compose-args">
+            <label for="cmdArgs">Arguments</label>
+            <input id="cmdArgs" type="text" placeholder="CLI-style flags, e.g. --volume C:" autocomplete="off">
+            <p id="cmdArgsHint" class="field-hint" role="status"></p>
+          </div>
+        </div>
+        <div class="cmd-compose-actions">
+          <button type="submit" class="btn btn-primary btn-sm">Queue command</button>
+          <span class="cmd-compose-kbd-hint" title="Shortcut">Enter</span>
+        </div>
+      </form>
+      <div id="cmdMsg" class="cmd-compose-msg"></div>
     </div>
-    <div class="section-header"><h3>Command Queue</h3><button class="btn btn-outline-danger btn-sm" onclick="clearAllCommands()" id="clearCmdsBtn" style="display:none">Clear All</button></div>
-    <div id="machCmdTable"></div>
+    <div class="panel-card cmd-queue-card">
+      <div class="cmd-queue-toolbar">
+        <h3 class="cmd-queue-title">Command queue</h3>
+        <div class="cmd-queue-toolbar-actions">
+          <input type="search" id="cmdQueueFilter" class="cmd-queue-filter" placeholder="Filter by command, args, status…" autocomplete="off" oninput="onCmdQueueFilterInput()" aria-label="Filter command queue">
+          <button type="button" class="btn btn-ghost btn-sm" onclick="loadMachineCommands()" title="Reload queue from server">Refresh</button>
+          <button type="button" class="btn btn-outline-danger btn-sm" onclick="clearAllCommands()" id="clearCmdsBtn" style="display:none" title="Delete all queued rows for this machine">Clear all</button>
+        </div>
+      </div>
+      <div id="machCmdTable" class="cmd-queue-table-wrap"></div>
+    </div>
   </div>
 
   <!-- Logs sub-tab (activity, reports, and command outcomes for this machine) -->

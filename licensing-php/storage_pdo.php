@@ -564,6 +564,9 @@ class PdoStore implements LicensingStorageInterface {
         $this->pdo->prepare('DELETE FROM user_profiles WHERE user_id = ?')->execute([$userId]);
         $this->pdo->prepare('DELETE FROM admin_users WHERE user_id = ?')->execute([$userId]);
         $this->pdo->prepare('DELETE FROM machine_inventory WHERE user_id = ?')->execute([$userId]);
+        try {
+            $this->pdo->prepare('DELETE FROM manager_connection_tokens WHERE user_id = ?')->execute([$userId]);
+        } catch (PDOException $e) { /* table may not exist until migration */ }
         $this->pdo->prepare('DELETE FROM users WHERE id = ?')->execute([$userId]);
     }
 
@@ -765,5 +768,94 @@ class PdoStore implements LicensingStorageInterface {
         $st = $this->pdo->prepare("SELECT 1 FROM alerts WHERE user_id=? AND type='renewal_near' AND created_at > ? AND json_extract(detail_json, '$.licenseId') = ? LIMIT 1");
         $st->execute([$userId, $cutoff, $licenseId]);
         return $st->fetch() !== false;
+    }
+
+    private function ensureManagerTokensTable(): void {
+        $this->pdo->exec('CREATE TABLE IF NOT EXISTS manager_connection_tokens(
+            id TEXT PRIMARY KEY,
+            user_id TEXT NOT NULL,
+            label TEXT NOT NULL,
+            token_hash TEXT NOT NULL UNIQUE,
+            created_at TEXT NOT NULL,
+            last_used_at TEXT,
+            app_public_id TEXT NOT NULL DEFAULT \'\'
+        )');
+        try {
+            $this->pdo->exec('CREATE INDEX IF NOT EXISTS idx_manager_connection_tokens_user ON manager_connection_tokens(user_id)');
+        } catch (PDOException $e) { /* ignore */ }
+        try {
+            $this->pdo->exec('ALTER TABLE manager_connection_tokens ADD COLUMN app_public_id TEXT NOT NULL DEFAULT \'\'');
+        } catch (PDOException $e) { /* column exists */ }
+    }
+
+    public function listManagerConnectionTokens(string $userId): array {
+        $this->ensureManagerTokensTable();
+        $st = $this->pdo->prepare('SELECT id, app_public_id AS appPublicId, label, created_at AS createdAt, last_used_at AS lastUsedAt FROM manager_connection_tokens WHERE user_id = ? ORDER BY created_at DESC');
+        $st->execute([$userId]);
+        $rows = $st->fetchAll(PDO::FETCH_ASSOC);
+        return array_map(static function ($r) {
+            $lu = $r['lastUsedAt'] ?? null;
+            return [
+                'id' => (string) ($r['id'] ?? ''),
+                'appPublicId' => (string) ($r['appPublicId'] ?? ''),
+                'label' => (string) ($r['label'] ?? ''),
+                'createdAt' => (string) ($r['createdAt'] ?? ''),
+                'lastUsedAt' => ($lu !== null && $lu !== '') ? (string) $lu : null,
+            ];
+        }, $rows);
+    }
+
+    public function createManagerConnectionToken(string $userId, string $label, string $now, string $pepper): array {
+        $this->ensureManagerTokensTable();
+        $id = 'mgr-' . bin2hex(random_bytes(16));
+        $plain = 'bsm_' . bin2hex(random_bytes(32));
+        $appPublicId = 'bsapp_' . bin2hex(random_bytes(8));
+        $hash = hash('sha256', $pepper . "\x1e" . $plain);
+        $st = $this->pdo->prepare('SELECT COUNT(*) FROM manager_connection_tokens WHERE user_id = ?');
+        $st->execute([$userId]);
+        if ((int) $st->fetchColumn() >= 20) {
+            throw new RuntimeException('Too many manager connection keys. Revoke one before creating another.');
+        }
+        $this->pdo->prepare('INSERT INTO manager_connection_tokens(id, user_id, label, token_hash, created_at, last_used_at, app_public_id) VALUES (?,?,?,?,?,NULL,?)')
+            ->execute([$id, $userId, $label, $hash, $now, $appPublicId]);
+        return ['id' => $id, 'plainToken' => $plain, 'appPublicId' => $appPublicId];
+    }
+
+    public function deleteManagerConnectionToken(string $userId, string $tokenId): bool {
+        $this->ensureManagerTokensTable();
+        $st = $this->pdo->prepare('DELETE FROM manager_connection_tokens WHERE id = ? AND user_id = ?');
+        $st->execute([$tokenId, $userId]);
+        return $st->rowCount() > 0;
+    }
+
+    public function resolveManagerBearerToken(string $plainToken, string $pepper, ?string $managerAppId): ?string {
+        if ($plainToken === '' || strpos($plainToken, 'bsm_') !== 0) {
+            return null;
+        }
+        $this->ensureManagerTokensTable();
+        $hash = hash('sha256', $pepper . "\x1e" . $plainToken);
+        $st = $this->pdo->prepare('SELECT user_id, last_used_at, app_public_id FROM manager_connection_tokens WHERE token_hash = ?');
+        $st->execute([$hash]);
+        $row = $st->fetch(PDO::FETCH_ASSOC);
+        if (!$row) {
+            return null;
+        }
+        $apid = trim((string) ($row['app_public_id'] ?? ''));
+        if ($apid !== '') {
+            $got = trim((string) ($managerAppId ?? ''));
+            if ($got === '' || !hash_equals($apid, $got)) {
+                return null;
+            }
+        }
+        $uid = (string) ($row['user_id'] ?? '');
+        if ($uid === '') {
+            return null;
+        }
+        $lastUsed = $row['last_used_at'] ?? null;
+        $shouldTouch = $lastUsed === null || $lastUsed === '' || strtotime((string) $lastUsed) < time() - 3600;
+        if ($shouldTouch) {
+            $this->pdo->prepare('UPDATE manager_connection_tokens SET last_used_at = ? WHERE token_hash = ?')->execute([$this->isoUtc(), $hash]);
+        }
+        return $uid;
     }
 }

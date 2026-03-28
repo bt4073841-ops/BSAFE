@@ -30,7 +30,7 @@ $base = $basePath ?? '';
           <option value="ja-JP">Japan (yyyy/mm/dd)</option>
         </select></div>
       </div>
-      <p class="text-muted mt-1" style="font-size:.85rem">Times throughout the site will display in your timezone and format.</p>
+      <p class="text-muted mt-1" style="font-size:.85rem">Times use your timezone. Date order comes from Date format below, or Browser default (your browser language). If you leave Browser default, Australia and NZ timezones use dd/mm/yyyy-style order.</p>
       <button id="saveProfileBtn">Save profile</button>
       <p class="text-muted mt-1" style="font-size:.9rem"><a href="<?= $base ?>/user-agreement" target="_blank" rel="noopener">User Agreement</a></p>
     </div>
@@ -72,13 +72,29 @@ $base = $basePath ?? '';
     </div>
     <div class="card">
       <h3>Emergency token</h3>
-      <p class="text-muted mb-1">Generate a repo-bound token for offline recovery. Store it in your backup repo (e.g. <code>E:\backups\bsafe-emergency.token</code>). When offline, BSAFE will use it automatically. No expiry, no usage limit.</p>
+      <p class="text-muted mb-1">Generate a repo-bound file for WinPE or air-gapped preload (<code>license-load-emergency</code>). Store as <code>bsafe-emergency.token</code> (e.g. in the repo root). Restore and read-only recovery do not require this file. No expiry, no usage limit.</p>
       <div class="row">
         <div><label for="emgLicenseId">License</label><select id="emgLicenseId"></select></div>
         <div><label for="emgRepoPath">Repo path</label><input id="emgRepoPath" placeholder="E:\backups or /mnt/backup"></div>
       </div>
       <button id="emgTokenBtn">Generate and download</button>
       <span id="emgTokenStatus" class="text-muted" style="margin-left:.5rem"></span>
+    </div>
+    <div class="card">
+      <h3>BSAFE Manager connection</h3>
+      <p class="text-muted mb-1">Each on-prem BSAFE Manager that should show your licensing overview needs a pair of values (similar to Microsoft Entra): a <strong>manager app ID</strong> (<code>bsapp_</code>…) and a one-time <strong>manager key</strong> (<code>bsm_</code>…). In the Manager, open <strong>Settings</strong> and paste both under the licensing portal section. You can see the app ID again in the table below; the secret key is shown only once. Revoke a row if a manager is decommissioned or exposed. Up to 20 pairs per account.</p>
+      <div class="row">
+        <div><label for="mgrKeyLabel">Label (optional)</label><input id="mgrKeyLabel" type="text" placeholder="e.g. HQ backup server" maxlength="120" autocomplete="off"></div>
+      </div>
+      <button type="button" id="mgrKeyCreateBtn">Generate connection key</button>
+      <div id="mgrKeyNewWrap" class="hidden mt-1" style="word-break:break-all">
+        <p class="mb-1"><strong>Copy both values into BSAFE Manager now.</strong> The manager key is shown only once.</p>
+        <p class="mb-1">Manager app ID: <code id="mgrKeyNewAppVal"></code> <button type="button" class="btn-outline btn-sm" id="mgrKeyCopyAppBtn">Copy</button></p>
+        <p class="mb-0">Manager key: <code id="mgrKeyNewKeyVal"></code> <button type="button" class="btn-outline btn-sm" id="mgrKeyCopyKeyBtn">Copy</button></p>
+      </div>
+      <p id="mgrKeyStatus" class="text-muted mt-1" style="font-size:.9rem"></p>
+      <h4 class="mt-1" style="font-size:1rem">Active keys</h4>
+      <div id="mgrKeyList" class="text-muted hydrate-pending"><span class="bsafe-spinner"></span> Loading...</div>
     </div>
     <div class="card">
       <h3>Linked identities</h3>
@@ -264,6 +280,89 @@ $GLOBALS['account_script'] = <<<SCRIPT
         emgSel.appendChild(opt);
       }
     }
+    await loadManagerTokens();
+  }
+  async function loadManagerTokens(){
+    var listEl = document.getElementById('mgrKeyList');
+    var newWrap = document.getElementById('mgrKeyNewWrap');
+    if (!listEl) return;
+    var r = await window.api('/api/account/manager-tokens', 'GET');
+    if (r.error || r.status !== 'ok') {
+      listEl.innerHTML = '<span class="text-muted">' + window.escHtml(r.error || 'Could not load keys.') + '</span>';
+      return;
+    }
+    var tokens = r.tokens || [];
+    if (!tokens.length) {
+      listEl.innerHTML = 'No connection keys yet. Generate one above.';
+      return;
+    }
+    var h = '<table><tr><th>Label</th><th>Manager app ID</th><th>Created</th><th>Last used</th><th></th></tr>';
+    for (var i = 0; i < tokens.length; i++) {
+      var t = tokens[i];
+      var c = t.createdAt ? ((window.bsafeFormatDate && window.bsafeFormatDate(t.createdAt)) || String(t.createdAt).slice(0, 19).replace('T', ' ')) : '';
+      var lu = t.lastUsedAt ? ((window.bsafeFormatDate && window.bsafeFormatDate(t.lastUsedAt)) || String(t.lastUsedAt).slice(0, 19).replace('T', ' ')) : 'Never';
+      var apid = String(t.appPublicId || '').trim();
+      var appCell = apid
+        ? '<code>' + window.escHtml(apid) + '</code> <button type="button" class="btn-outline btn-sm mgr-copy-appid" data-appid="' + window.escHtml(apid) + '">Copy</button>'
+        : '<span class="text-muted">Legacy key</span>';
+      h += '<tr><td>' + window.escHtml(t.label || '') + '</td><td style="word-break:break-all">' + appCell + '</td><td>' + window.escHtml(c) + '</td><td>' + window.escHtml(lu) + '</td><td><button type="button" class="btn-outline btn-sm mgr-key-revoke" data-id="' + window.escHtml(t.id) + '" style="color:#dc2626;border-color:#dc2626">Revoke</button></td></tr>';
+    }
+    h += '</table>';
+    window.bsafeHydrate && window.bsafeHydrate('mgrKeyList', h);
+    var appCopyBtns = document.querySelectorAll('#mgrKeyList .mgr-copy-appid');
+    for (var ac = 0; ac < appCopyBtns.length; ac++) {
+      var ab = appCopyBtns[ac];
+      if (ab.dataset.bound === '1') continue;
+      ab.addEventListener('click', function(){
+        var id = String(this.getAttribute('data-appid') || '').trim();
+        if (!id) return;
+        try {
+          navigator.clipboard.writeText(id);
+          window.setMsg && window.setMsg('App ID copied.', 'success');
+        } catch (e) { window.setMsg && window.setMsg('Copy failed', 'error'); }
+      });
+      ab.dataset.bound = '1';
+    }
+    var revBtns = document.querySelectorAll('#mgrKeyList .mgr-key-revoke');
+    for (var j = 0; j < revBtns.length; j++) {
+      var rb = revBtns[j];
+      if (rb.dataset.bound === '1') continue;
+      rb.addEventListener('click', async function(){
+        var id = String(this.getAttribute('data-id') || '').trim();
+        if (!id || !confirm('Revoke this connection key? Managers using it will lose access immediately.')) return;
+        this.disabled = true;
+        var dr = await window.api('/api/account/manager-tokens/' + encodeURIComponent(id), 'DELETE');
+        if (dr.status === 'ok') {
+          window.setMsg && window.setMsg('Key revoked.', 'success');
+          if (newWrap) newWrap.classList.add('hidden');
+          await loadManagerTokens();
+        } else {
+          window.setMsg && window.setMsg(dr.error || 'Failed.', 'error');
+          this.disabled = false;
+        }
+      });
+      rb.dataset.bound = '1';
+    }
+  }
+  async function createManagerConnectionKey(){
+    var labelInp = document.getElementById('mgrKeyLabel');
+    var statusEl = document.getElementById('mgrKeyStatus');
+    var newWrap = document.getElementById('mgrKeyNewWrap');
+    var label = labelInp ? String(labelInp.value || '').trim() : '';
+    if (statusEl) statusEl.textContent = '';
+    var r = await window.api('/api/account/manager-tokens', 'POST', { label: label || 'BSAFE Manager' });
+    if (r.status === 'ok' && r.token) {
+      var appEl = document.getElementById('mgrKeyNewAppVal');
+      var keyEl = document.getElementById('mgrKeyNewKeyVal');
+      if (appEl) appEl.textContent = r.appId || '';
+      if (keyEl) keyEl.textContent = r.token;
+      if (newWrap) newWrap.classList.remove('hidden');
+      window.setMsg && window.setMsg('Connection pair created. Copy both values into the Manager; the manager key will not be shown again.', 'success');
+      await loadManagerTokens();
+    } else {
+      if (statusEl) statusEl.textContent = r.error || 'Failed to create key.';
+      window.setMsg && window.setMsg(r.error || 'Failed.', 'error');
+    }
   }
   async function generateEmergencyToken(){
     var sel = document.getElementById('emgLicenseId');
@@ -367,6 +466,23 @@ $GLOBALS['account_script'] = <<<SCRIPT
   document.getElementById('saveProfileBtn').addEventListener('click', saveProfile);
   var mfaEl = document.getElementById('mfa');
   if (mfaEl) mfaEl.addEventListener('change', toggleMfa);
+  var mgrCreate = document.getElementById('mgrKeyCreateBtn');
+  if (mgrCreate) mgrCreate.addEventListener('click', createManagerConnectionKey);
+  function bindMgrCopy(btnId, valId, okMsg){
+    var b = document.getElementById(btnId);
+    if (!b) return;
+    b.addEventListener('click', function(){
+      var el = document.getElementById(valId);
+      var t = el ? String(el.textContent || '').trim() : '';
+      if (!t) return;
+      try {
+        navigator.clipboard.writeText(t);
+        window.setMsg && window.setMsg(okMsg, 'success');
+      } catch (e) { window.setMsg && window.setMsg('Copy failed', 'error'); }
+    });
+  }
+  bindMgrCopy('mgrKeyCopyAppBtn', 'mgrKeyNewAppVal', 'App ID copied.');
+  bindMgrCopy('mgrKeyCopyKeyBtn', 'mgrKeyNewKeyVal', 'Manager key copied.');
   var emgBtn = document.getElementById('emgTokenBtn');
   if (emgBtn) emgBtn.addEventListener('click', generateEmergencyToken);
   document.getElementById('changePwBtn').addEventListener('click', changePassword);

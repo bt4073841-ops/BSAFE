@@ -30,6 +30,9 @@
 #include <bcrypt.h>
 #pragma comment(lib, "Bcrypt.lib")
 
+#include <winhttp.h>
+#pragma comment(lib, "Winhttp.lib")
+
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -59,6 +62,7 @@ namespace fs = std::filesystem;
 #define BSAFE_VERSION_STR "0.0.0.1"
 #endif
 static constexpr const char* kVersion = BSAFE_VERSION_STR;
+static constexpr const char* kDefaultLicensingPortalBase = "https://www.bsafesoft.com";
 
 // ---------------------------------------------------------------------------
 // Utility helpers
@@ -364,6 +368,75 @@ static BOOL WINAPI console_handler(DWORD evt) {
     return TRUE;
   }
   return FALSE;
+}
+
+// ---------------------------------------------------------------------------
+// Console output (Windows VT sequences when available)
+// ---------------------------------------------------------------------------
+
+#ifndef ENABLE_VIRTUAL_TERMINAL_PROCESSING
+#define ENABLE_VIRTUAL_TERMINAL_PROCESSING 0x0004
+#endif
+
+static bool g_console_vt = false;
+
+static void console_init_styles() {
+  HANDLE h = GetStdHandle(STD_OUTPUT_HANDLE);
+  if (h == INVALID_HANDLE_VALUE || h == nullptr) return;
+  DWORD mode = 0;
+  if (!GetConsoleMode(h, &mode)) return;
+  if (SetConsoleMode(h, mode | ENABLE_VIRTUAL_TERMINAL_PROCESSING)) g_console_vt = true;
+}
+
+static const char* con_reset() { return g_console_vt ? "\033[0m" : ""; }
+static const char* con_bold() { return g_console_vt ? "\033[1m" : ""; }
+static const char* con_dim() { return g_console_vt ? "\033[2m" : ""; }
+static const char* con_cyan() { return g_console_vt ? "\033[96m" : ""; }
+static const char* con_green() { return g_console_vt ? "\033[92m" : ""; }
+static const char* con_yellow() { return g_console_vt ? "\033[93m" : ""; }
+
+static void print_manager_ready_banner(const std::string& proto, uint16_t port, const std::string& bindAddr,
+                                       const fs::path& dataDir, const std::string& apiKey, bool useTls,
+                                       const char* version) {
+  const std::string bar(72, '=');
+  const std::string rule(72, '-');
+  std::cout << "\n"
+            << con_dim() << bar << con_reset() << "\n\n";
+  std::cout << con_bold() << con_cyan() << "  OPEN DASHBOARD (browser)\n"
+            << con_reset();
+  std::cout << con_bold() << con_green() << "    " << proto << "://localhost:" << port << "/\n"
+            << con_reset();
+  std::cout << "\n"
+            << con_dim() << "  Default login:" << con_reset() << "  admin  " << con_dim() << "/" << con_reset()
+            << "  bsafe\n";
+
+  std::cout << "\n"
+            << con_bold() << con_yellow() << "  AGENT CONNECTION KEY\n"
+            << con_reset();
+  std::cout << con_bold() << con_yellow() << "    " << apiKey << "\n"
+            << con_reset();
+
+  std::cout << "\n"
+            << con_dim() << rule << con_reset() << "\n";
+  std::cout << con_dim() << "  BSAFE Management Server v" << version << "  |  listening " << proto << "://"
+            << bindAddr << ":" << port << "  |  TLS " << (useTls ? "on" : "off") << "\n"
+            << "  Data directory: " << narrow(dataDir.wstring()) << con_reset() << "\n";
+
+  std::cout << "\n"
+            << con_bold() << "  Enroll agents" << con_reset() << con_dim() << "  (replace <this-host> with hostname or IP)\n"
+            << con_reset();
+  std::cout << "    bsafe set-server --server-url " << proto << "://<this-host>:" << port << " --api-key " << apiKey
+            << "\n";
+  std::cout << con_dim() << "    Optional: add --repo <path> for a single-repo override (same URL and key).\n"
+            << con_reset();
+
+  std::cout << "\n"
+            << con_dim() << "  Admin password reset: create empty file  "
+            << narrow((dataDir / "RESET_ADMIN_PASSWORD").wstring()) << "\n"
+            << bar << "\n"
+            << "  Press Ctrl+C to stop.\n"
+            << con_reset() << "\n"
+            << std::flush;
 }
 
 // ---------------------------------------------------------------------------
@@ -710,16 +783,16 @@ static PCCERT_CONTEXT load_or_generate_self_signed(const fs::path& dataDir) {
                                                         0, CERT_FIND_ANY, nullptr, nullptr);
       CertCloseStore(hStore, 0);
       if (cert) {
-        std::cout << "  Loaded cached self-signed certificate from server.pfx\n";
+        std::cout << con_dim() << "  Loaded cached self-signed certificate from server.pfx\n" << con_reset();
         return cert;
       }
     }
   }
 
   // Generate new with random password
-  std::cout << "  Generating self-signed certificate...\n";
+  std::cout << con_dim() << "  Generating self-signed certificate...\n" << con_reset();
   PCCERT_CONTEXT cert = generate_self_signed_cert(pfxPath, pass);
-  if (cert) std::cout << "  Self-signed certificate saved to server.pfx\n";
+  if (cert) std::cout << con_dim() << "  Self-signed certificate saved to server.pfx\n" << con_reset();
   return cert;
 }
 
@@ -1242,9 +1315,9 @@ static const std::string kLoginHtmlFallback =
   "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><title>BSAFE - Login</title></head><body>Login HTML file missing.</body></html>\n";
 
 // ---------------------------------------------------------------------------
-// Embedded HTML removed - served from static files on disk.
-// See bsafe_manager/static/ for login.html, dashboard.html, css/, js/.
-// The load_static_file_prefer_datadir() function loads these at runtime.
+// Dashboard and login UI: prefer files under <data-dir>/static/ or next to the exe (see static_file_candidates).
+// Fallback: compiled-in copy from embedded_static.h (regenerate with bsafe_manager/generate_embedded.ps1 before build).
+// Text assets: login.html, js/login.js, dashboard.html, css/manager.css, js/manager.js; images: banner, hero tile.
 // ---------------------------------------------------------------------------
 
 // ---------------------------------------------------------------------------
@@ -1358,7 +1431,7 @@ static void send_response(Connection& c, const HttpResponse& resp) {
   o << "X-Content-Type-Options: nosniff\r\n";
   o << "X-Frame-Options: DENY\r\n";
   o << "Referrer-Policy: strict-origin-when-cross-origin\r\n";
-  o << "Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; frame-ancestors 'none'\r\n";
+  o << "Content-Security-Policy: default-src 'self'; script-src 'self'; script-src-attr 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; frame-ancestors 'none'\r\n";
   if (!hasCustomCache) o << "Cache-Control: no-store\r\n";
   o << "Connection: close\r\n";
   for (const auto& h : resp.extraHeaders) o << h << "\r\n";
@@ -1513,7 +1586,7 @@ static bool machine_has_agent_websocket(const std::string& machine) {
 // patterns (not nested objects or arrays).
 static const char* kSecretFieldNames[] = {
   "smtpPassword", "password", "unc_password", "secret", "apiKey", "api_key",
-  "token", "licenseKey", "license_key", "credential",
+  "token", "licenseKey", "license_key", "credential", "portalJwt", "managerKey",
   "accessKey", "access_key", "authToken", "auth_token",
   "agent_token",
   nullptr
@@ -1606,6 +1679,7 @@ static IpRateLimiter g_restRateLimiter;
 // ---------------------------------------------------------------------------
 // Browser/dashboard WebSocket client registry
 // ---------------------------------------------------------------------------
+struct ServerState;  // full definition later; needed for scoped dashboard broadcast
 
 struct DashClient {
   std::string id;
@@ -1643,21 +1717,7 @@ static void dash_push(const std::shared_ptr<DashClient>& client, const std::stri
   client->outbox.push(json);
 }
 
-static void dash_broadcast_for_machine(const std::string& machine, const std::string& json) {
-  std::string machineLower = ascii_lower_copy(machine);
-  std::vector<std::shared_ptr<DashClient>> targets;
-  {
-    std::lock_guard<std::mutex> lock(g_dashClientsMtx);
-    for (auto& kv : g_dashClients) {
-      auto& dc = kv.second;
-      std::lock_guard<std::mutex> slock(dc->subMtx);
-      if (dc->subscribedMachines.count("*") || dc->subscribedMachines.count(machineLower)) {
-        targets.push_back(dc);
-      }
-    }
-  }
-  for (auto& dc : targets) dash_push(dc, json);
-}
+static void dash_broadcast_for_machine(ServerState& st, const std::string& machine, const std::string& json);
 
 // Pending IPC query infrastructure: Manager sends a query to an agent over WS
 // and blocks until the query_result arrives (or timeout). Also supports async
@@ -1930,7 +1990,7 @@ static void ensure_default_admin(const fs::path& dataDir) {
   admin.created = iso_utc_now();
   users.push_back(admin);
   save_users(dbPath, users);
-  std::cout << "  Created default admin user (password: bsafe)\n";
+  std::cout << con_dim() << "  Created default admin user (password: bsafe)\n" << con_reset();
 }
 
 // ---------------------------------------------------------------------------
@@ -2227,6 +2287,10 @@ struct ServerState {
   uint16_t port = 8443;
   std::mutex mtx;
   std::mutex stateFileMtx;
+  std::mutex portalCfgMtx;
+  std::string portalBaseUrl;
+  std::string portalJwt;
+  std::string portalManagerAppId;
   SessionStore sessions;
 
   // Live activity: keyed by "machine|operation|volume" for upsert
@@ -2290,6 +2354,464 @@ struct ServerState {
 };
 
 static fs::path unified_state_path(const ServerState& st) { return st.dataDir / "manager_state.db.jsonl"; }
+
+static fs::path portal_account_path(const ServerState& st) { return st.dataDir / "portal_account.json"; }
+
+static std::string effective_portal_base_unlocked(const ServerState& st) {
+  std::string b = trim_copy(st.portalBaseUrl);
+  return b.empty() ? std::string(kDefaultLicensingPortalBase) : b;
+}
+
+static void load_portal_account(ServerState& st) {
+  std::ifstream f(portal_account_path(st), std::ios::binary);
+  if (!f) return;
+  std::string content((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+  st.portalBaseUrl = trim_copy(jget_str(content, "portalBaseUrl"));
+  st.portalManagerAppId = trim_copy(jget_str(content, "managerAppId"));
+  std::string mk = trim_copy(jget_str(content, "managerKey"));
+  if (mk.empty()) mk = trim_copy(jget_str(content, "portalJwt"));
+  st.portalJwt = std::move(mk);
+}
+
+static bool save_portal_account(ServerState& st) {
+  std::string base, jwt, appId;
+  {
+    std::lock_guard<std::mutex> pl(st.portalCfgMtx);
+    base = st.portalBaseUrl;
+    jwt = st.portalJwt;
+    appId = st.portalManagerAppId;
+  }
+  fs::path p = portal_account_path(st);
+  fs::path tmp = p;
+  tmp += ".tmp";
+  std::error_code ec;
+  fs::create_directories(p.parent_path(), ec);
+  {
+    std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
+    if (!out) return false;
+    out << "{\"portalBaseUrl\":\"" << json_escape(base) << "\",\"managerAppId\":\"" << json_escape(appId)
+        << "\",\"managerKey\":\"" << json_escape(jwt) << "\"}\n";
+    if (!out.flush()) return false;
+  }
+  fs::rename(tmp, p, ec);
+  return !ec;
+}
+
+static bool json_body_has_key_string(const std::string& j, const char* key) {
+  if (!key || !*key) return false;
+  const std::string wanted(key);
+  int depth = 0;
+  bool inStr = false;
+  bool esc = false;
+  for (size_t i = 0; i < j.size(); ++i) {
+    char c = j[i];
+    if (inStr) {
+      if (esc) {
+        esc = false;
+        continue;
+      }
+      if (c == '\\') {
+        esc = true;
+        continue;
+      }
+      if (c == '"') inStr = false;
+      continue;
+    }
+    if (c == '{') {
+      ++depth;
+      continue;
+    }
+    if (c == '}') {
+      if (depth > 0) --depth;
+      continue;
+    }
+    if (c != '"') continue;
+
+    // Parse a JSON string token outside of string context.
+    std::string token;
+    for (++i; i < j.size(); ++i) {
+      char ch = j[i];
+      if (esc) {
+        esc = false;
+        token.push_back(ch);
+        continue;
+      }
+      if (ch == '\\') {
+        esc = true;
+        continue;
+      }
+      if (ch == '"') break;
+      token.push_back(ch);
+    }
+    if (i >= j.size()) return false;
+    if (depth != 1 || token != wanted) continue;
+
+    size_t p = i + 1;
+    while (p < j.size() && (j[p] == ' ' || j[p] == '\t' || j[p] == '\r' || j[p] == '\n')) ++p;
+    if (p < j.size() && j[p] == ':') return true;
+  }
+  return false;
+}
+
+static bool run_json_body_has_key_string_self_test() {
+  struct Case {
+    const char* name;
+    std::string body;
+    const char* key;
+    bool want;
+  };
+  std::vector<Case> cases = {
+    {"top-level string key", "{\"managerKey\":\"abc\"}", "managerKey", true},
+    {"top-level bool key", "{\"clearPortalJwt\":true}", "clearPortalJwt", true},
+    {"missing key", "{\"portalBaseUrl\":\"https://example.com\"}", "managerKey", false},
+    {"key-like text in value", "{\"note\":\"contains \\\"managerKey\\\" text\"}", "managerKey", false},
+    {"nested only key", "{\"outer\":{\"managerKey\":\"abc\"}}", "managerKey", false},
+    {"array object only key", "{\"items\":[{\"managerKey\":\"abc\"}]}", "managerKey", false},
+    {"spaced key", "{ \"managerAppId\" : \"bsapp_123\" }", "managerAppId", true},
+    {"escaped quote before key text", "{\"x\":\"\\\\\\\"managerKey\\\\\\\"\"}", "managerKey", false},
+    {"malicious mixed payload", "{\"portalBaseUrl\":\"https://x\",\"note\":\"managerKey\",\"extra\":{\"managerKey\":1}}", "managerKey", false},
+    {"empty key reject", "{\"managerKey\":\"abc\"}", "", false},
+    {"null key reject", "{\"managerKey\":\"abc\"}", nullptr, false},
+  };
+
+  bool ok = true;
+  for (const auto& tc : cases) {
+    bool got = json_body_has_key_string(tc.body, tc.key);
+    if (got != tc.want) {
+      ok = false;
+      std::cerr << "[self-test] FAIL " << tc.name << " key=" << (tc.key ? tc.key : "<null>")
+                << " got=" << (got ? "true" : "false")
+                << " want=" << (tc.want ? "true" : "false") << "\n";
+    }
+  }
+  if (ok) {
+    std::cout << "[self-test] json_body_has_key_string passed (" << cases.size() << " cases)\n";
+  }
+  return ok;
+}
+
+static bool portal_validate_base_url(const std::string& raw, std::string& err) {
+  std::string u = trim_copy(raw);
+  if (u.size() > 512) {
+    err = "Portal base URL is too long.";
+    return false;
+  }
+  if (u.size() < 8) {
+    err = "Portal base URL is too short.";
+    return false;
+  }
+  std::wstring w = widen(u);
+  URL_COMPONENTS uc{};
+  uc.dwStructSize = sizeof(uc);
+  wchar_t hostBuf[512]{};
+  wchar_t pathBuf[4096]{};
+  wchar_t extraBuf[256]{};
+  uc.lpszHostName = hostBuf;
+  uc.dwHostNameLength = _countof(hostBuf);
+  uc.lpszUrlPath = pathBuf;
+  uc.dwUrlPathLength = _countof(pathBuf);
+  uc.lpszExtraInfo = extraBuf;
+  uc.dwExtraInfoLength = _countof(extraBuf);
+  if (!WinHttpCrackUrl(w.c_str(), (DWORD)w.size(), 0, &uc)) {
+    err = "Portal base URL is not a valid http(s) URL.";
+    return false;
+  }
+  if (uc.nScheme != INTERNET_SCHEME_HTTPS && uc.nScheme != INTERNET_SCHEME_HTTP) {
+    err = "Portal base URL must use https (or http for localhost only).";
+    return false;
+  }
+  std::wstring hostW(uc.lpszHostName, uc.dwHostNameLength);
+  std::string hostLower = ascii_lower_copy(narrow(hostW));
+  bool local = (hostLower == "localhost" || hostLower == "127.0.0.1" || hostLower == "::1");
+  if (uc.nScheme == INTERNET_SCHEME_HTTP && !local) {
+    err = "http is only allowed when the host is localhost.";
+    return false;
+  }
+  return true;
+}
+
+struct PortalHttpResult {
+  DWORD statusCode = 0;
+  std::string body;
+  std::string error;
+};
+
+static void portal_https_get_path(const std::wstring& host, INTERNET_PORT port, bool useTls,
+                                  const std::wstring& objectName, const std::string& bearerToken,
+                                  const std::string& managerAppIdHeader, PortalHttpResult& out) {
+  out = {};
+  std::wstring ua = L"BSAFE-Manager/" + widen(kVersion);
+  HINTERNET hSession = WinHttpOpen(ua.c_str(), WINHTTP_ACCESS_TYPE_DEFAULT_PROXY,
+                                   WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
+  if (!hSession) {
+    out.error = "WinHttpOpen failed.";
+    return;
+  }
+  WinHttpSetTimeouts(hSession, 15000, 15000, 60000, 60000);
+  HINTERNET hConnect = WinHttpConnect(hSession, host.c_str(), port, 0);
+  if (!hConnect) {
+    out.error = "WinHttpConnect failed.";
+    WinHttpCloseHandle(hSession);
+    return;
+  }
+  DWORD flags = useTls ? WINHTTP_FLAG_SECURE : 0;
+  HINTERNET hRequest = WinHttpOpenRequest(hConnect, L"GET", objectName.c_str(), nullptr,
+                                          WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES, flags);
+  if (!hRequest) {
+    out.error = "WinHttpOpenRequest failed.";
+    WinHttpCloseHandle(hConnect);
+    WinHttpCloseHandle(hSession);
+    return;
+  }
+  std::wstring authHdr = L"Authorization: Bearer " + widen(bearerToken);
+  if (!WinHttpAddRequestHeaders(hRequest, authHdr.c_str(), (DWORD)-1L, WINHTTP_ADDREQ_FLAG_ADD | WINHTTP_ADDREQ_FLAG_REPLACE)) {
+    out.error = "WinHttpAddRequestHeaders failed.";
+    WinHttpCloseHandle(hRequest);
+    WinHttpCloseHandle(hConnect);
+    WinHttpCloseHandle(hSession);
+    return;
+  }
+  if (!managerAppIdHeader.empty()) {
+    std::wstring appHdr = L"X-BSAFE-Manager-App-Id: " + widen(managerAppIdHeader);
+    if (!WinHttpAddRequestHeaders(hRequest, appHdr.c_str(), (DWORD)-1L, WINHTTP_ADDREQ_FLAG_ADD)) {
+      out.error = "WinHttpAddRequestHeaders (app id) failed.";
+      WinHttpCloseHandle(hRequest);
+      WinHttpCloseHandle(hConnect);
+      WinHttpCloseHandle(hSession);
+      return;
+    }
+  }
+  if (!WinHttpSendRequest(hRequest, WINHTTP_NO_ADDITIONAL_HEADERS, 0, WINHTTP_NO_REQUEST_DATA, 0, 0, 0)) {
+    out.error = "WinHttpSendRequest failed.";
+    WinHttpCloseHandle(hRequest);
+    WinHttpCloseHandle(hConnect);
+    WinHttpCloseHandle(hSession);
+    return;
+  }
+  if (!WinHttpReceiveResponse(hRequest, nullptr)) {
+    out.error = "WinHttpReceiveResponse failed.";
+    WinHttpCloseHandle(hRequest);
+    WinHttpCloseHandle(hConnect);
+    WinHttpCloseHandle(hSession);
+    return;
+  }
+  DWORD status = 0;
+  DWORD sz = sizeof(status);
+  if (WinHttpQueryHeaders(hRequest, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
+                          WINHTTP_HEADER_NAME_BY_INDEX, &status, &sz, WINHTTP_NO_HEADER_INDEX)) {
+    out.statusCode = status;
+  }
+  constexpr size_t kMaxBody = 2 * 1024 * 1024;
+  for (;;) {
+    DWORD avail = 0;
+    if (!WinHttpQueryDataAvailable(hRequest, &avail)) {
+      out.error = "WinHttpQueryDataAvailable failed.";
+      break;
+    }
+    if (avail == 0) break;
+    if (out.body.size() + avail > kMaxBody) {
+      out.error = "Response too large.";
+      break;
+    }
+    std::vector<char> buf(avail);
+    DWORD read = 0;
+    if (!WinHttpReadData(hRequest, buf.data(), avail, &read)) {
+      out.error = "WinHttpReadData failed.";
+      break;
+    }
+    out.body.append(buf.data(), read);
+  }
+  WinHttpCloseHandle(hRequest);
+  WinHttpCloseHandle(hConnect);
+  WinHttpCloseHandle(hSession);
+}
+
+static void portal_https_post_path(const std::wstring& host, INTERNET_PORT port, bool useTls,
+                                   const std::wstring& objectName, const std::string& bearerToken,
+                                   const std::string& managerAppIdHeader, const std::string& jsonBody,
+                                   PortalHttpResult& out) {
+  out = {};
+  std::wstring ua = L"BSAFE-Manager/" + widen(kVersion);
+  HINTERNET hSession = WinHttpOpen(ua.c_str(), WINHTTP_ACCESS_TYPE_DEFAULT_PROXY,
+                                   WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
+  if (!hSession) {
+    out.error = "WinHttpOpen failed.";
+    return;
+  }
+  WinHttpSetTimeouts(hSession, 15000, 15000, 120000, 120000);
+  HINTERNET hConnect = WinHttpConnect(hSession, host.c_str(), port, 0);
+  if (!hConnect) {
+    out.error = "WinHttpConnect failed.";
+    WinHttpCloseHandle(hSession);
+    return;
+  }
+  DWORD flags = useTls ? WINHTTP_FLAG_SECURE : 0;
+  HINTERNET hRequest = WinHttpOpenRequest(hConnect, L"POST", objectName.c_str(), nullptr,
+                                          WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES, flags);
+  if (!hRequest) {
+    out.error = "WinHttpOpenRequest failed.";
+    WinHttpCloseHandle(hConnect);
+    WinHttpCloseHandle(hSession);
+    return;
+  }
+  std::wstring hdrs = L"Content-Type: application/json\r\nAuthorization: Bearer " + widen(bearerToken) + L"\r\n";
+  if (!managerAppIdHeader.empty())
+    hdrs += L"X-BSAFE-Manager-App-Id: " + widen(managerAppIdHeader) + L"\r\n";
+  std::vector<char> body(jsonBody.begin(), jsonBody.end());
+  if (!WinHttpSendRequest(hRequest, hdrs.c_str(), (DWORD)hdrs.size(),
+                          body.empty() ? WINHTTP_NO_REQUEST_DATA : body.data(), (DWORD)body.size(),
+                          (DWORD)body.size(), 0)) {
+    out.error = "WinHttpSendRequest failed.";
+    WinHttpCloseHandle(hRequest);
+    WinHttpCloseHandle(hConnect);
+    WinHttpCloseHandle(hSession);
+    return;
+  }
+  if (!WinHttpReceiveResponse(hRequest, nullptr)) {
+    out.error = "WinHttpReceiveResponse failed.";
+    WinHttpCloseHandle(hRequest);
+    WinHttpCloseHandle(hConnect);
+    WinHttpCloseHandle(hSession);
+    return;
+  }
+  DWORD status = 0;
+  DWORD sz = sizeof(status);
+  if (WinHttpQueryHeaders(hRequest, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
+                          WINHTTP_HEADER_NAME_BY_INDEX, &status, &sz, WINHTTP_NO_HEADER_INDEX)) {
+    out.statusCode = status;
+  }
+  constexpr size_t kMaxBody = 2 * 1024 * 1024;
+  for (;;) {
+    DWORD avail = 0;
+    if (!WinHttpQueryDataAvailable(hRequest, &avail)) {
+      out.error = "WinHttpQueryDataAvailable failed.";
+      break;
+    }
+    if (avail == 0) break;
+    if (out.body.size() + avail > kMaxBody) {
+      out.error = "Response too large.";
+      break;
+    }
+    std::vector<char> buf(avail);
+    DWORD read = 0;
+    if (!WinHttpReadData(hRequest, buf.data(), avail, &read)) {
+      out.error = "WinHttpReadData failed.";
+      break;
+    }
+    out.body.append(buf.data(), read);
+  }
+  WinHttpCloseHandle(hRequest);
+  WinHttpCloseHandle(hConnect);
+  WinHttpCloseHandle(hSession);
+}
+
+static bool portal_build_api_object_name(const std::string& baseNormalized, const wchar_t* apiTailNoLeadingSlash,
+                                        std::wstring& hostOut, INTERNET_PORT& portOut, bool& tlsOut,
+                                        std::wstring& objectNameOut, std::string& err) {
+  std::wstring w = widen(trim_copy(baseNormalized));
+  URL_COMPONENTS uc{};
+  uc.dwStructSize = sizeof(uc);
+  wchar_t hostBuf[512]{};
+  wchar_t pathBuf[4096]{};
+  wchar_t extraBuf[256]{};
+  uc.lpszHostName = hostBuf;
+  uc.dwHostNameLength = _countof(hostBuf);
+  uc.lpszUrlPath = pathBuf;
+  uc.dwUrlPathLength = _countof(pathBuf);
+  uc.lpszExtraInfo = extraBuf;
+  uc.dwExtraInfoLength = _countof(extraBuf);
+  if (!WinHttpCrackUrl(w.c_str(), (DWORD)w.size(), 0, &uc)) {
+    err = "Invalid portal base URL.";
+    return false;
+  }
+  if (uc.nScheme != INTERNET_SCHEME_HTTPS && uc.nScheme != INTERNET_SCHEME_HTTP) {
+    err = "Portal URL must use https (or http for localhost only).";
+    return false;
+  }
+  std::wstring hostW(uc.lpszHostName, uc.dwHostNameLength);
+  std::string hostLower = ascii_lower_copy(narrow(hostW));
+  bool local = (hostLower == "localhost" || hostLower == "127.0.0.1" || hostLower == "::1");
+  if (uc.nScheme == INTERNET_SCHEME_HTTP && !local) {
+    err = "http is only allowed when the host is localhost.";
+    return false;
+  }
+  tlsOut = (uc.nScheme == INTERNET_SCHEME_HTTPS);
+  portOut = uc.nPort;
+  if (portOut == 0)
+    portOut = tlsOut ? INTERNET_DEFAULT_HTTPS_PORT : INTERNET_DEFAULT_HTTP_PORT;
+  std::wstring urlPath(uc.lpszUrlPath, uc.dwUrlPathLength);
+  while (!urlPath.empty() && urlPath.back() == L'/') urlPath.pop_back();
+  std::wstring tail = apiTailNoLeadingSlash;
+  while (!tail.empty() && tail.front() == L'/') tail.erase(tail.begin());
+  if (urlPath.empty()) objectNameOut = L"/" + tail;
+  else objectNameOut = urlPath + L"/" + tail;
+  hostOut = hostW;
+  return true;
+}
+
+static bool portal_build_overview_object_name(const std::string& baseNormalized, std::wstring& hostOut,
+                                              INTERNET_PORT& portOut, bool& tlsOut, std::wstring& objectNameOut,
+                                              std::string& err) {
+  return portal_build_api_object_name(baseNormalized, L"api/account/overview", hostOut, portOut, tlsOut,
+                                     objectNameOut, err);
+}
+
+static PortalHttpResult fetch_licensing_portal_overview(ServerState& st) {
+  PortalHttpResult out;
+  std::string base;
+  std::string jwt;
+  std::string mgrApp;
+  {
+    std::lock_guard<std::mutex> pl(st.portalCfgMtx);
+    base = effective_portal_base_unlocked(st);
+    jwt = st.portalJwt;
+    mgrApp = st.portalManagerAppId;
+  }
+  if (jwt.empty()) {
+    out.error = "No licensing connection configured.";
+    return out;
+  }
+  std::wstring host, objectName;
+  INTERNET_PORT port = 0;
+  bool tls = true;
+  std::string err;
+  if (!portal_build_overview_object_name(base, host, port, tls, objectName, err)) {
+    out.error = err;
+    return out;
+  }
+  portal_https_get_path(host, port, tls, objectName, jwt, trim_copy(mgrApp), out);
+  return out;
+}
+
+static PortalHttpResult fetch_licensing_portal_emergency_token(ServerState& st, const std::string& licenseId,
+                                                               const std::string& repoPath) {
+  PortalHttpResult out;
+  std::string base;
+  std::string jwt;
+  std::string mgrApp;
+  {
+    std::lock_guard<std::mutex> pl(st.portalCfgMtx);
+    base = effective_portal_base_unlocked(st);
+    jwt = st.portalJwt;
+    mgrApp = st.portalManagerAppId;
+  }
+  if (jwt.empty()) {
+    out.error = "No licensing connection configured.";
+    return out;
+  }
+  std::wstring host, objectName;
+  INTERNET_PORT port = 0;
+  bool tls = true;
+  std::string err;
+  if (!portal_build_api_object_name(base, L"api/account/emergency-token", host, port, tls, objectName, err)) {
+    out.error = err;
+    return out;
+  }
+  std::ostringstream js;
+  js << "{\"licenseId\":\"" << json_escape(licenseId) << "\",\"repoPath\":\"" << json_escape(repoPath) << "\"}";
+  portal_https_post_path(host, port, tls, objectName, jwt, trim_copy(mgrApp), js.str(), out);
+  return out;
+}
 
 static std::vector<std::string> read_jsonl_lines(const fs::path& p) {
   std::vector<std::string> out;
@@ -2643,6 +3165,25 @@ static bool user_can_access_machine(ServerState& st, const Session& session, con
   for (const auto& m : machineScopes) if (iequals_ascii(m, machine)) return true;
   for (const auto& g : groupScopes) if (machine_in_group(st, machine, g)) return true;
   return false;
+}
+
+static void dash_broadcast_for_machine(ServerState& st, const std::string& machine, const std::string& json) {
+  std::string machineLower = ascii_lower_copy(machine);
+  std::vector<std::shared_ptr<DashClient>> targets;
+  {
+    std::lock_guard<std::mutex> lock(g_dashClientsMtx);
+    for (auto& kv : g_dashClients) {
+      auto& dc = kv.second;
+      std::lock_guard<std::mutex> slock(dc->subMtx);
+      if (!dc->subscribedMachines.count("*") && !dc->subscribedMachines.count(machineLower)) continue;
+      Session scopeSession;
+      scopeSession.username = dc->username;
+      scopeSession.role = dc->role;
+      if (!user_can_access_machine(st, scopeSession, machine)) continue;
+      targets.push_back(dc);
+    }
+  }
+  for (auto& dc : targets) dash_push(dc, json);
 }
 
 // Dashboard read: same shape as groups_json but only machines the session may access (admins use groups_json).
@@ -3019,99 +3560,6 @@ static std::string load_reports_json(ServerState& st) {
   }
   o << "\n]";
   return o.str();
-}
-
-// ---------------------------------------------------------------------------
-// Agent registration
-// ---------------------------------------------------------------------------
-
-// ---------------------------------------------------------------------------
-// Emergency token storage (per machine + repo)
-// ---------------------------------------------------------------------------
-
-static void save_emergency_token(ServerState& st, const std::string& machine,
-                                const std::string& repoPath, const std::string& tokenFileBase64) {
-  std::lock_guard<std::mutex> lock(st.stateFileMtx);
-  auto lines = read_jsonl_lines(unified_state_path(st));
-  std::vector<std::string> kept;
-  kept.reserve(lines.size());
-  std::string newLine = "{\"machine\":\"" + json_escape(machine)
-    + "\",\"repo_path\":\"" + json_escape(repoPath)
-    + "\",\"token_file_b64\":\"" + json_escape(tokenFileBase64)
-    + "\",\"updated_at\":\"" + iso_utc_now() + "\"}";
-  newLine = json_with_kind(newLine, "emergency_token");
-  bool replaced = false;
-  for (const auto& line : lines) {
-    if (!iequals_ascii(jget_str(line, "kind"), "emergency_token")) {
-      kept.push_back(line);
-      continue;
-    }
-    std::string m = trim_copy(jget_str(line, "machine"));
-    std::string r = trim_copy(jget_str(line, "repo_path"));
-    if (iequals_ascii(m, machine) && iequals_ascii(r, repoPath)) {
-      kept.push_back(newLine);
-      replaced = true;
-    } else {
-      kept.push_back(line);
-    }
-  }
-  if (!replaced) kept.push_back(newLine);
-  write_jsonl_lines_atomic(unified_state_path(st), kept);
-}
-
-static bool get_emergency_token(ServerState& st, const std::string& machine,
-                               const std::string& repoPath, std::string& tokenFileBase64Out) {
-  auto lines = read_state_kind_lines(st, "emergency_token");
-  for (const auto& line : lines) {
-    std::string m = trim_copy(jget_str(line, "machine"));
-    std::string r = trim_copy(jget_str(line, "repo_path"));
-    if (iequals_ascii(m, machine) && iequals_ascii(r, repoPath)) {
-      tokenFileBase64Out = jget_str(line, "token_file_b64");
-      return true;
-    }
-  }
-  return false;
-}
-
-static std::vector<std::pair<std::string, std::string>> list_emergency_tokens(ServerState& st,
-                                                                             const std::string& machine) {
-  std::vector<std::pair<std::string, std::string>> out;
-  auto lines = read_state_kind_lines(st, "emergency_token");
-  for (const auto& line : lines) {
-    std::string m = trim_copy(jget_str(line, "machine"));
-    if (!iequals_ascii(m, machine)) continue;
-    std::string r = trim_copy(jget_str(line, "repo_path"));
-    std::string u = trim_copy(jget_str(line, "updated_at"));
-    out.push_back({r, u});
-  }
-  return out;
-}
-
-static std::vector<uint8_t> base64_decode_standard(const std::string& in) {
-  static auto b64val = [](char c) -> int {
-    if (c >= 'A' && c <= 'Z') return c - 'A';
-    if (c >= 'a' && c <= 'z') return c - 'a' + 26;
-    if (c >= '0' && c <= '9') return c - '0' + 52;
-    if (c == '+') return 62;
-    if (c == '/') return 63;
-    return -1;
-  };
-  std::string s = in;
-  while ((s.size() % 4) != 0) s.push_back('=');
-  std::vector<uint8_t> out;
-  int val = 0, valb = -8;
-  for (unsigned char c : s) {
-    if (c == '=') break;
-    int d = b64val((char)c);
-    if (d < 0) return {};
-    val = (val << 6) + d;
-    valb += 6;
-    if (valb >= 0) {
-      out.push_back((uint8_t)((val >> valb) & 0xFF));
-      valb -= 8;
-    }
-  }
-  return out;
 }
 
 // ---------------------------------------------------------------------------
@@ -3716,11 +4164,11 @@ static void ws_process_heartbeat(ServerState& st, const std::string& json, const
   auto cleared = reconcile_heartbeat_activity(st, machine, json);
   for (const auto& key : cleared) {
     runtime_log(st.dataDir, "Activity reconciled (stale running cleared via heartbeat): " + machine + " key=" + key);
-    dash_broadcast_for_machine(machine, "{\"type\":\"activity_cleared\",\"machine\":\"" + json_escape(machine) + "\"}");
+    dash_broadcast_for_machine(st, machine, "{\"type\":\"activity_cleared\",\"machine\":\"" + json_escape(machine) + "\"}");
   }
   // Forward heartbeat to subscribed browser clients (mask any secrets in payload).
   // This path is only used when the agent sent the heartbeat over /ws/agent, so ws_connected is always true.
-  dash_broadcast_for_machine(machine, "{\"type\":\"agent_heartbeat\",\"machine\":\"" + json_escape(machine) +
+  dash_broadcast_for_machine(st, machine, "{\"type\":\"agent_heartbeat\",\"machine\":\"" + json_escape(machine) +
                                         "\",\"ws_connected\":true,\"payload\":" + mask_secret_fields(json) + "}");
 }
 
@@ -3787,7 +4235,7 @@ static void ws_process_ack(ServerState& st, const std::string& json, const std::
     }
   }
   if (!machine.empty())
-    dash_broadcast_for_machine(machine, "{\"type\":\"agent_ack\",\"machine\":\"" + json_escape(machine) + "\",\"payload\":" + json + "}");
+    dash_broadcast_for_machine(st, machine, "{\"type\":\"agent_ack\",\"machine\":\"" + json_escape(machine) + "\",\"payload\":" + json + "}");
 }
 
 static void ws_process_result(ServerState& st, const std::string& json, const std::string& authedMachine) {
@@ -3822,7 +4270,7 @@ static void ws_process_result(ServerState& st, const std::string& json, const st
     }
   }
   if (!machine.empty())
-    dash_broadcast_for_machine(machine, "{\"type\":\"agent_result\",\"machine\":\"" + json_escape(machine) + "\",\"payload\":" + json + "}");
+    dash_broadcast_for_machine(st, machine, "{\"type\":\"agent_result\",\"machine\":\"" + json_escape(machine) + "\",\"payload\":" + json + "}");
 }
 
 static bool handle_dashboard_websocket(ServerState& st, Connection& conn, const HttpRequest& req);
@@ -3916,7 +4364,7 @@ static bool handle_websocket(ServerState& st, Connection& conn, const HttpReques
   }
 
   // Notify subscribed browsers that this agent reconnected
-  dash_broadcast_for_machine(machine, "{\"type\":\"agent_connected\",\"machine\":\"" + json_escape(machine) + "\"}");
+  dash_broadcast_for_machine(st, machine, "{\"type\":\"agent_connected\",\"machine\":\"" + json_escape(machine) + "\"}");
 
   // Push any already-pending commands for this machine
   {
@@ -4000,7 +4448,7 @@ static bool handle_websocket(ServerState& st, Connection& conn, const HttpReques
 done:
   ws_unregister_client(machine, client);
   runtime_log(st.dataDir, "WS: agent disconnected: " + machine);
-  dash_broadcast_for_machine(machine, "{\"type\":\"agent_disconnected\",\"machine\":\"" + json_escape(machine) + "\"}");
+  dash_broadcast_for_machine(st, machine, "{\"type\":\"agent_disconnected\",\"machine\":\"" + json_escape(machine) + "\"}");
   // Send close frame with 1000 Normal Closure (best effort)
   try { ws_send_frame(conn, WS_CLOSE, ws_close_payload(1000, "goodbye")); } catch (...) {}
   return true;
@@ -4423,7 +4871,7 @@ static HttpResponse handle_request(ServerState& st, const HttpRequest& req) {
       return json_error(400, "Bad Request", "Invalid report payload.");
     }
     save_report(st, req.body);
-    dash_broadcast_for_machine(machine, "{\"type\":\"report_update\",\"machine\":\"" + json_escape(machine) +
+    dash_broadcast_for_machine(st, machine, "{\"type\":\"report_update\",\"machine\":\"" + json_escape(machine) +
                                         "\",\"report\":" + mask_secret_fields(req.body) + "}");
     return json_ok();
   }
@@ -4534,7 +4982,7 @@ static HttpResponse handle_request(ServerState& st, const HttpRequest& req) {
     }
     upsert_activity(st, req.body);
     runtime_log(st.dataDir, "Activity: " + machine + " " + op + " -> " + status);
-    dash_broadcast_for_machine(machine, "{\"type\":\"activity_update\",\"machine\":\"" + json_escape(machine) +
+    dash_broadcast_for_machine(st, machine, "{\"type\":\"activity_update\",\"machine\":\"" + json_escape(machine) +
                                         "\",\"activity\":" + mask_secret_fields(req.body) + "}");
     return json_ok();
   }
@@ -4573,36 +5021,15 @@ static HttpResponse handle_request(ServerState& st, const HttpRequest& req) {
     auto cleared = reconcile_heartbeat_activity(st, machine, req.body);
     for (const auto& key : cleared) {
       runtime_log(st.dataDir, "Activity reconciled (stale running cleared via heartbeat): " + machine + " key=" + key);
-      dash_broadcast_for_machine(machine, "{\"type\":\"activity_cleared\",\"machine\":\"" + json_escape(machine) + "\"}");
+      dash_broadcast_for_machine(st, machine, "{\"type\":\"activity_cleared\",\"machine\":\"" + json_escape(machine) + "\"}");
     }
     runtime_log(st.dataDir, "Heartbeat: " + machine);
     const bool wsConn = machine_has_agent_websocket(machine);
-    dash_broadcast_for_machine(machine, "{\"type\":\"agent_heartbeat\",\"machine\":\"" + json_escape(machine) +
+    dash_broadcast_for_machine(st, machine, "{\"type\":\"agent_heartbeat\",\"machine\":\"" + json_escape(machine) +
                                         "\",\"ws_connected\":" + std::string(wsConn ? "true" : "false") +
                                         ",\"payload\":" + mask_secret_fields(req.body) + "}");
     std::string tok = get_or_create_agent_token(st, machine);
     return json_ok("{\"status\":\"ok\",\"agent_token\":\"" + json_escape(tok) + "\"}\n");
-  }
-
-  // Agent uploads emergency token: POST /api/machines/:machineId/emergency-token
-  if (req.method == "POST" && req.path.rfind("/api/machines/", 0) == 0 &&
-      req.path.find("/emergency-token") != std::string::npos) {
-    if (!check_api_key(st, req)) return json_error(403, "Forbidden", "Access denied.");
-    size_t prefixLen = 14;  // "/api/machines/"
-    size_t suffixPos = req.path.find("/emergency-token");
-    if (suffixPos == std::string::npos || suffixPos <= prefixLen) {
-      return json_error(400, "Bad Request", "Invalid path.");
-    }
-    std::string machine = url_decode_component(req.path.substr(prefixLen, suffixPos - prefixLen));
-    std::string repoPath = trim_copy(jget_str(req.body, "repoPath"));
-    std::string tokenFileB64 = trim_copy(jget_str(req.body, "tokenFile"));
-    if (!valid_name_field(machine, 128)) return json_error(400, "Bad Request", "Invalid machine.");
-    if (!valid_text_field(repoPath, 1024)) return json_error(400, "Bad Request", "repoPath is required (max 1024 chars).");
-    if (tokenFileB64.empty()) return json_error(400, "Bad Request", "tokenFile (base64) is required.");
-    if (tokenFileB64.size() > 256 * 1024) return json_error(400, "Bad Request", "tokenFile too large.");
-    save_emergency_token(st, machine, repoPath, tokenFileB64);
-    runtime_log(st.dataDir, "Emergency token uploaded: " + machine + " repo=" + repoPath);
-    return json_ok();
   }
 
   // Agent polls for pending remote commands
@@ -5126,61 +5553,6 @@ static HttpResponse handle_request(ServerState& st, const HttpRequest& req) {
     return json_ok("{\"status\":\"ok\",\"message\":\"Token rotated. Agent must reconnect.\"}\n");
   }
 
-  // List emergency tokens for a machine: GET /api/machines/:id/emergency-tokens
-  if (req.method == "GET" && req.path.rfind("/api/machines/", 0) == 0 &&
-      req.path.find("/emergency-tokens") != std::string::npos) {
-    if (!role_can_operate_agents(session.role)) return json_error(403, "Forbidden", "Operator access required.");
-    size_t prefixLen = 14;
-    size_t suffixPos = req.path.find("/emergency-tokens");
-    if (suffixPos == std::string::npos || suffixPos <= prefixLen) {
-      return json_error(400, "Bad Request", "Invalid path.");
-    }
-    std::string machine = url_decode_component(req.path.substr(prefixLen, suffixPos - prefixLen));
-    machine = trim_copy(machine);
-    if (!valid_name_field(machine, 128)) return json_error(400, "Bad Request", "Invalid machine.");
-    if (!user_can_access_machine(st, session, machine)) return json_error(403, "Forbidden", "Machine is outside your scope.");
-    auto tokens = list_emergency_tokens(st, machine);
-    std::ostringstream o;
-    o << "[";
-    for (size_t i = 0; i < tokens.size(); ++i) {
-      if (i > 0) o << ",";
-      o << "{\"repoPath\":\"" << json_escape(tokens[i].first)
-        << "\",\"updatedAt\":\"" << json_escape(tokens[i].second) << "\"}";
-    }
-    o << "]";
-    resp.contentType = "application/json";
-    resp.body = o.str() + "\n";
-    return resp;
-  }
-
-  // Download emergency token: GET /api/machines/:id/emergency-token?repo=...
-  if (req.method == "GET" && req.path.rfind("/api/machines/", 0) == 0 &&
-      req.path.find("/emergency-token") != std::string::npos &&
-      req.path.find("/emergency-tokens") == std::string::npos) {
-    if (!role_can_operate_agents(session.role)) return json_error(403, "Forbidden", "Operator access required.");
-    size_t prefixLen = 14;
-    size_t suffixPos = req.path.find("/emergency-token");
-    if (suffixPos == std::string::npos || suffixPos <= prefixLen) {
-      return json_error(400, "Bad Request", "Invalid path.");
-    }
-    std::string machine = url_decode_component(req.path.substr(prefixLen, suffixPos - prefixLen));
-    machine = trim_copy(machine);
-    std::string repoPath = trim_copy(query_param(req.rawTarget, "repo"));
-    if (!valid_name_field(machine, 128)) return json_error(400, "Bad Request", "Invalid machine.");
-    if (!valid_text_field(repoPath, 1024)) return json_error(400, "Bad Request", "repo query parameter is required.");
-    if (!user_can_access_machine(st, session, machine)) return json_error(403, "Forbidden", "Machine is outside your scope.");
-    std::string tokenB64;
-    if (!get_emergency_token(st, machine, repoPath, tokenB64)) {
-      return json_error(404, "Not Found", "No emergency token found for this machine and repo.");
-    }
-    auto raw = base64_decode_standard(tokenB64);
-    if (raw.empty()) return json_error(500, "Internal Server Error", "Failed to decode token.");
-    resp.body.assign(raw.begin(), raw.end());
-    resp.contentType = "application/octet-stream";
-    resp.extraHeaders.push_back("Content-Disposition: attachment; filename=\"bsafe-emergency.token\"");
-    return resp;
-  }
-
   if (req.method == "GET" && req.path == "/api/activity") {
     resp.contentType = "application/json";
     resp.body = load_activities_json_scoped(st, session);
@@ -5227,12 +5599,12 @@ static HttpResponse handle_request(ServerState& st, const HttpRequest& req) {
       "backup","restore","verify","gc","repack","status","diag",
       "put-details","get-details","store-bitlocker",
       "plan-add","plan-update","plan-delete","plan-list","plan-run",
-      "license-status","license-refresh","license-clear-cache","license-activate","license-upload-emergency","license-load-emergency",
+      "license-status","license-refresh","license-clear-cache","license-activate","license-load-emergency",
       nullptr
     };
     bool valid = false;
     for (int i = 0; allowed[i]; i++) if (command == allowed[i]) { valid = true; break; }
-    if (!valid) return json_error(400, "Bad Request", "Unknown command. Allowed: backup, restore, verify, gc, repack, status, diag, put-details, get-details, store-bitlocker, plan-add, plan-update, plan-delete, plan-list, plan-run, license-status, license-refresh, license-clear-cache, license-activate.");
+    if (!valid) return json_error(400, "Bad Request", "Unknown command. Allowed: backup, restore, verify, gc, repack, status, diag, put-details, get-details, store-bitlocker, plan-add, plan-update, plan-delete, plan-list, plan-run, license-status, license-refresh, license-clear-cache, license-activate, license-load-emergency.");
     if (command == "license-activate" && args.find("--license-key") == std::string::npos) {
       return json_error(400, "Bad Request", "license-activate requires --license-key in args.");
     }
@@ -5448,6 +5820,17 @@ static HttpResponse handle_request(ServerState& st, const HttpRequest& req) {
     if (!role_can_operate_agents(session.role)) return json_error(403, "Forbidden", "Operator access required.");
     size_t agentCount = 0;
     { std::lock_guard<std::mutex> lock(g_wsClientsMtx); agentCount = g_wsClients.size(); }
+    std::string portalBase, portalHint, managerAppIdOut;
+    bool portalTok = false;
+    {
+      std::lock_guard<std::mutex> pl(st.portalCfgMtx);
+      portalBase = effective_portal_base_unlocked(st);
+      managerAppIdOut = st.portalManagerAppId;
+      portalTok = !st.portalJwt.empty();
+      if (portalTok && st.portalJwt.size() > 4)
+        portalHint = "****" + st.portalJwt.substr(st.portalJwt.size() - 4);
+      else if (portalTok) portalHint = "****";
+    }
     std::ostringstream o;
     o << "{\"apiKey\":\"" << json_escape(st.apiKey) << "\""
       << ",\"version\":\"" << json_escape(kVersion) << "\""
@@ -5455,8 +5838,129 @@ static HttpResponse handle_request(ServerState& st, const HttpRequest& req) {
       << ",\"tls\":" << (st.tlsEnabled ? "true" : "false")
       << ",\"agentCount\":" << agentCount
       << ",\"port\":" << st.port
+      << ",\"portalBaseUrl\":\"" << json_escape(portalBase) << "\""
+      << ",\"managerAppId\":\"" << json_escape(managerAppIdOut) << "\""
+      << ",\"portalJwtConfigured\":" << (portalTok ? "true" : "false")
+      << ",\"portalJwtHint\":\"" << json_escape(portalHint) << "\""
       << "}\n";
     return json_ok(o.str());
+  }
+
+  if (req.method == "POST" && req.path == "/api/settings") {
+    if (!role_can_operate_agents(session.role)) return json_error(403, "Forbidden", "Operator access required.");
+    std::string requestId;
+    {
+      auto hit = req.headers.find("x-request-id");
+      requestId = (hit != req.headers.end()) ? trim_copy(hit->second) : "";
+      if (requestId.empty()) requestId = gen_request_id();
+    }
+    bool clearJwt = jget_bool(req.body, "clearPortalJwt", false);
+    std::string newBase = trim_copy(jget_str(req.body, "portalBaseUrl"));
+    std::string newJwt = trim_copy(jget_str(req.body, "portalJwt"));
+    std::string newManagerKey = trim_copy(jget_str(req.body, "managerKey"));
+    std::string newManagerAppId = trim_copy(jget_str(req.body, "managerAppId"));
+    if (newJwt.size() > 32768 || newManagerKey.size() > 32768)
+      return json_error(400, "Bad Request", "Connection secret is too long.");
+    if (newManagerAppId.size() > 128) return json_error(400, "Bad Request", "Manager app ID is too long.");
+    bool jwtKeyPresent = json_body_has_key_string(req.body, "portalJwt");
+    bool managerKeyPresent = json_body_has_key_string(req.body, "managerKey");
+    bool managerAppIdPresent = json_body_has_key_string(req.body, "managerAppId");
+    if (!clearJwt && newBase.empty() && !jwtKeyPresent && !managerKeyPresent && !managerAppIdPresent)
+      return json_error(400, "Bad Request", "No portal settings to update.");
+    if (!newBase.empty()) {
+      std::string verr;
+      if (!portal_validate_base_url(newBase, verr)) return json_error(400, "Bad Request", verr);
+    }
+
+    std::string curKey, curApp;
+    {
+      std::lock_guard<std::mutex> pl(st.portalCfgMtx);
+      curKey = st.portalJwt;
+      curApp = st.portalManagerAppId;
+    }
+    std::string nextKey = curKey;
+    std::string nextApp = curApp;
+    if (clearJwt) {
+      nextKey.clear();
+      nextApp.clear();
+    } else {
+      if (managerKeyPresent) nextKey = newManagerKey;
+      else if (jwtKeyPresent) nextKey = newJwt;
+      if (managerAppIdPresent) nextApp = newManagerAppId;
+    }
+    if (!nextKey.empty() && nextKey.rfind("bsm_", 0) == 0 && trim_copy(nextApp).empty()) {
+      return json_error(400, "Bad Request",
+                         "Manager app ID is required with a manager key (bsm_...). Copy both values from the licensing "
+                         "website under My account, BSAFE Manager connection.");
+    }
+
+    {
+      std::lock_guard<std::mutex> pl(st.portalCfgMtx);
+      st.portalJwt = nextKey;
+      st.portalManagerAppId = nextApp;
+      if (!newBase.empty()) st.portalBaseUrl = newBase;
+    }
+    if (!save_portal_account(st))
+      return json_error(500, "Internal Server Error", "Could not save portal settings.");
+    audit_event(st.dataDir, clearJwt ? "licensing.portal.disconnect" : "licensing.portal.save", session.username,
+                "-", "ok", requestId, mask_secret_fields(req.body));
+    return json_ok("{\"status\":\"ok\",\"requestId\":\"" + json_escape(requestId) + "\"}\n");
+  }
+
+  if (req.method == "GET" && req.path == "/api/licensing/portal-overview") {
+    if (!role_can_operate_agents(session.role)) return json_error(403, "Forbidden", "Operator access required.");
+    PortalHttpResult pr = fetch_licensing_portal_overview(st);
+    if (!pr.error.empty()) {
+      runtime_log(st.dataDir, "Licensing portal overview: " + pr.error);
+      return json_error(502, "Bad Gateway", pr.error);
+    }
+    if (pr.statusCode == 0) {
+      runtime_log(st.dataDir, "Licensing portal overview: missing HTTP status");
+      return json_error(502, "Bad Gateway", "Invalid portal response.");
+    }
+    if (pr.statusCode != 200) {
+      std::string detail = trim_copy(jget_str(pr.body, "error"));
+      if (detail.empty()) detail = "HTTP " + std::to_string(pr.statusCode);
+      runtime_log(st.dataDir, "Licensing portal overview: status=" + std::to_string(pr.statusCode));
+      return json_error(502, "Bad Gateway", detail);
+    }
+    HttpResponse r = json_ok(pr.body);
+    r.contentType = "application/json";
+    return r;
+  }
+
+  // Proxies POST /api/account/emergency-token on the licensing portal (Bearer + manager app id).
+  if (req.method == "POST" && req.path == "/api/licensing/portal-emergency-token") {
+    if (!role_can_operate_agents(session.role)) return json_error(403, "Forbidden", "Operator access required.");
+    std::string licenseId = trim_copy(jget_str(req.body, "licenseId"));
+    std::string repoPath = trim_copy(jget_str(req.body, "repoPath"));
+    if (!valid_name_field(licenseId, 64)) return json_error(400, "Bad Request", "licenseId is required.");
+    if (!valid_text_field(repoPath, 1024)) return json_error(400, "Bad Request", "repoPath is required.");
+    if (repoPath.find("..") != std::string::npos) return json_error(400, "Bad Request", "repoPath is invalid.");
+    PortalHttpResult pr = fetch_licensing_portal_emergency_token(st, licenseId, repoPath);
+    if (!pr.error.empty()) {
+      runtime_log(st.dataDir, "Portal emergency token: " + pr.error);
+      return json_error(502, "Bad Gateway", pr.error);
+    }
+    if (pr.statusCode == 0) {
+      runtime_log(st.dataDir, "Portal emergency token: missing HTTP status");
+      return json_error(502, "Bad Gateway", "Invalid portal response.");
+    }
+    if (pr.statusCode != 200) {
+      std::string detail = trim_copy(jget_str(pr.body, "error"));
+      if (detail.empty()) detail = "HTTP " + std::to_string(pr.statusCode);
+      runtime_log(st.dataDir, "Portal emergency token: status=" + std::to_string(pr.statusCode));
+      return json_error(502, "Bad Gateway", detail);
+    }
+    if (pr.body.size() < 21 || pr.body.compare(0, 21, "BSAFE_EMERGENCY_TOKEN") != 0) {
+      return json_error(502, "Bad Gateway", "Unexpected response from licensing server.");
+    }
+    audit_event(st.dataDir, "licensing.portal_emergency_token", session.username, licenseId, "ok", "",
+                "repo=" + repoPath);
+    resp.body = pr.body;
+    resp.contentType = "application/octet-stream";
+    resp.extraHeaders.push_back("Content-Disposition: attachment; filename=\"bsafe-emergency.token\"");
+    return resp;
   }
 
   // Audit log API - reads from audit.log (structured log format, one JSON per line)
@@ -5519,6 +6023,7 @@ static void print_help() {
     "  --cert-key FILE       Private key file (PEM) - required when --cert is a PEM cert\n"
     "  --cert-password PASS  Password for PFX/P12 file (default: empty)\n"
     "  --no-tls              Disable TLS, use plain HTTP (not recommended)\n"
+    "  --self-test-json-keys Run regression tests for settings JSON key detection and exit\n"
     "\n"
     "  --help                Show this help\n"
     "\n"
@@ -5558,6 +6063,7 @@ int main(int argc, char** argv) {
   std::string certKeyFile;
   std::string certPassword;
   bool noTls = false;
+  bool selfTestJsonKeys = false;
 
   for (int i = 1; i < argc; ++i) {
     std::string arg = argv[i];
@@ -5585,6 +6091,8 @@ int main(int argc, char** argv) {
       certPassword = need("--cert-password");
     } else if (arg == "--no-tls") {
       noTls = true;
+    } else if (arg == "--self-test-json-keys") {
+      selfTestJsonKeys = true;
     } else if (arg == "--help" || arg == "-h" || arg == "/?") {
       print_help();
       return 0;
@@ -5593,6 +6101,11 @@ int main(int argc, char** argv) {
       print_help();
       return 1;
     }
+  }
+
+  console_init_styles();
+  if (selfTestJsonKeys) {
+    return run_json_body_has_key_string_self_test() ? 0 : 1;
   }
 
   ServerState st;
@@ -5628,6 +6141,7 @@ int main(int argc, char** argv) {
   load_groups_state(st);
   backfill_agents_into_default_site(st);
   load_agent_tokens(st);
+  load_portal_account(st);
 
   // Load TLS certificate
   bool useTls = !noTls;
@@ -5637,13 +6151,13 @@ int main(int argc, char** argv) {
   PCCERT_CONTEXT cert = nullptr;
 
   if (useTls) {
-    std::cout << "TLS mode: ";
+    std::cout << con_dim() << "[setup] TLS certificate: " << con_reset();
     if (!certFile.empty()) {
       fs::path cp(certFile);
       std::wstring ext = cp.extension().wstring();
       for (auto& c : ext) c = towlower(c);
       if (ext == L".pfx" || ext == L".p12") {
-        std::cout << "loading PFX/P12 certificate...\n";
+        std::cout << con_dim() << "loading PFX/P12...\n" << con_reset();
         cert = load_pfx_cert(cp, widen(certPassword));
       } else {
         // PEM cert (+ key file)
@@ -5651,11 +6165,11 @@ int main(int argc, char** argv) {
           std::cerr << "ERROR: PEM certificate requires --cert-key <keyfile>.\n";
           return 2;
         }
-        std::cout << "loading PEM certificate...\n";
+        std::cout << con_dim() << "loading PEM...\n" << con_reset();
         cert = load_pem_cert(cp, fs::path(certKeyFile));
       }
     } else {
-      std::cout << "self-signed\n";
+      std::cout << con_dim() << "self-signed\n" << con_reset();
       cert = load_or_generate_self_signed(st.dataDir);
     }
 
@@ -5707,23 +6221,7 @@ int main(int argc, char** argv) {
   }
 
   std::string proto = useTls ? "https" : "http";
-  std::cout << "\nBSAFE Management Server v" << kVersion << "\n";
-  std::cout << "Listening on " << proto << "://" << bindAddr << ":" << port << "/\n";
-  std::cout << "TLS: " << (useTls ? "ENABLED" : "disabled") << "\n";
-  std::string maskedKey = st.apiKey.size() > 8 ? (st.apiKey.substr(0, 4) + "..." + st.apiKey.substr(st.apiKey.size() - 4)) : st.apiKey;
-  std::cout << "API key: " << maskedKey << "\n";
-  std::cout << "Data dir: " << narrow(st.dataDir.wstring()) << "\n";
-  std::cout << "\nAgent config:\n";
-  std::cout << "  bsafe set-server --server-url " << proto << "://<this-host>:" << port << " --api-key " << st.apiKey << "\n";
-  std::cout << "  (optional repo-scoped override) bsafe set-server --repo <path> --server-url " << proto << "://<this-host>:" << port << " --api-key " << st.apiKey << "\n";
-  std::cout << "\nDashboard:\n";
-  std::cout << "  " << proto << "://localhost:" << port << "/\n";
-  std::cout << "  Default login: admin / bsafe\n";
-  std::cout << "\nPassword reset:\n";
-  std::cout << "  To reset admin password, create an empty file:\n";
-  std::cout << "  " << narrow((st.dataDir / "RESET_ADMIN_PASSWORD").wstring()) << "\n";
-  std::cout << "  The server will detect it within 5 seconds, reset the password, and delete the file.\n";
-  std::cout << "\nPress Ctrl+C to stop.\n" << std::flush;
+  print_manager_ready_banner(proto, port, bindAddr, st.dataDir, st.apiKey, useTls, kVersion);
   runtime_log(st.dataDir, "Server started on " + proto + "://" + bindAddr + ":" + std::to_string(port));
 
   SetConsoleCtrlHandler(console_handler, TRUE);

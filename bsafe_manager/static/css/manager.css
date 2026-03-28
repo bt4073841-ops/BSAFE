@@ -162,6 +162,11 @@ input[type="datetime-local"], select, textarea {
   border-radius:6px; color:var(--text-bright); font-size:.82rem; outline:none; transition:border-color .15s;
 }
 input:focus, select:focus, textarea:focus { border-color:var(--accent); }
+select optgroup {
+  font-weight:600;
+  color:var(--muted);
+  background:var(--surface2);
+}
 input::placeholder, textarea::placeholder { color:var(--dim); opacity:.8; }
 input[type="checkbox"] { display:inline-block; width:auto; margin-right:.35rem; vertical-align:middle; accent-color:var(--accent); }
 .form-row { margin-bottom:.65rem; }
@@ -199,6 +204,124 @@ input[type="checkbox"] { display:inline-block; width:auto; margin-right:.35rem; 
 /* ---- Section headers ---- */
 .section-header { display:flex; align-items:center; justify-content:space-between; margin-bottom:.75rem; }
 .section-header h2, .section-header h3 { font-size:1rem; color:var(--text-bright); margin:0; }
+
+/* ---- Machine: Commands tab ---- */
+.cmd-compose-head {
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:.75rem;
+  margin-bottom:.85rem;
+  flex-wrap:wrap;
+}
+.cmd-compose-head h3 { margin:0; }
+.cmd-compose-form { margin:0; }
+.cmd-compose-grid {
+  display:grid;
+  grid-template-columns:minmax(0, 1fr) minmax(11rem, 14rem);
+  gap:.65rem 1.25rem;
+  align-items:start;
+}
+@media (max-width: 720px) {
+  .cmd-compose-grid { grid-template-columns:1fr; }
+}
+.cmd-compose-field { margin-bottom:0; }
+.cmd-compose-args { grid-column:1 / -1; }
+.label-hint { font-weight:400; color:var(--dim); text-transform:none; letter-spacing:0; }
+.field-hint {
+  font-size:.75rem;
+  color:var(--dim);
+  margin:.28rem 0 0;
+  line-height:1.35;
+  min-height:1.15em;
+}
+.cmd-compose-actions {
+  display:flex;
+  align-items:center;
+  gap:.65rem;
+  margin-top:1rem;
+  padding-top:.85rem;
+  border-top:1px solid rgba(70, 82, 150, 0.18);
+}
+.cmd-compose-kbd-hint {
+  font-size:.68rem;
+  color:var(--dim);
+  border:1px solid var(--border);
+  border-radius:4px;
+  padding:.12rem .4rem;
+  font-family:ui-monospace, monospace;
+}
+.cmd-compose-msg { margin-top:.65rem; }
+
+.cmd-queue-card { margin-bottom:0; }
+.cmd-queue-toolbar {
+  display:flex;
+  align-items:flex-start;
+  justify-content:space-between;
+  gap:.75rem 1rem;
+  margin-bottom:.85rem;
+  flex-wrap:wrap;
+}
+.cmd-queue-title { font-size:1rem; font-weight:600; color:var(--text-bright); margin:0; }
+.cmd-queue-toolbar-actions {
+  display:flex;
+  flex-wrap:wrap;
+  align-items:center;
+  gap:.5rem;
+  flex:1;
+  justify-content:flex-end;
+  min-width:min(100%, 280px);
+}
+.cmd-queue-filter {
+  flex:1;
+  min-width:12rem;
+  max-width:22rem;
+  padding:.45rem .65rem;
+  font-size:.8rem;
+}
+.cmd-queue-table-wrap {
+  overflow-x:auto;
+  -webkit-overflow-scrolling:touch;
+  border-radius:.75rem;
+  border:1px solid var(--border);
+  background:var(--surface-elevated);
+}
+.cmd-queue-table-wrap > table.cmd-queue-table {
+  margin:0;
+  border:0;
+  border-radius:0;
+  min-width:min(920px, 100%);
+  table-layout:fixed;
+}
+table.cmd-queue-table thead th { white-space:nowrap; }
+table.cmd-queue-table .td-status { width:7.5rem; vertical-align:top; }
+table.cmd-queue-table .td-cmd { width:10.5rem; vertical-align:top; }
+table.cmd-queue-table .td-request { vertical-align:top; word-break:break-word; }
+table.cmd-queue-table .td-result { vertical-align:top; min-width:11rem; }
+table.cmd-queue-table .td-actions { width:5.5rem; vertical-align:top; text-align:right; }
+table.cmd-queue-table tbody td { vertical-align:top; }
+.cmd-name {
+  font-family:ui-monospace, 'Cascadia Code', Consolas, monospace;
+  font-size:.78rem;
+  font-weight:600;
+  color:var(--text-bright);
+  word-break:break-all;
+}
+.cmd-when-block { font-size:.78rem; margin-bottom:.4rem; line-height:1.45; }
+.cmd-when-block .cmd-k { color:var(--dim); font-weight:500; margin-right:.25rem; }
+.cmd-args-block { margin:.35rem 0; font-size:.8rem; }
+.cmd-meta-sub {
+  font-size:.72rem;
+  color:var(--muted);
+  line-height:1.4;
+  margin-top:.35rem;
+}
+.cmd-meta-muted { color:var(--dim); font-size:.8rem; }
+.cmd-queue-table-wrap .empty {
+  border:0;
+  background:transparent;
+  padding:1.5rem 1rem;
+}
 
 /* ---- Toast notifications ---- */
 .toast-container {

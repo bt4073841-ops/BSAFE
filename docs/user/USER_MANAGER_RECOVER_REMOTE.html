@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>BSAFE User Guide - Manager recover and remote browsing</title>
+  <link rel="stylesheet" href="../style.css">
+</head>
+<body>
+  <header class="doc-header">
+    <a href="../README.html" class="doc-logo-wrap">
+      <span class="doc-logo-svg" aria-hidden="true"><svg viewBox="0 0 32 32" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M16 2L4 8v8c0 6.5 5.2 12.3 12 14 6.8-1.7 12-7.5 12-14V8L16 2z" fill="#1d2a40" stroke="#7db5ff" stroke-width="1.5"/><text x="16" y="20" text-anchor="middle" fill="#7db5ff" font-family="Segoe UI,Arial,sans-serif" font-size="12" font-weight="700">B</text></svg></span>
+      BSAFE
+    </a>
+    <span class="doc-title">Documentation</span>
+    <nav class="doc-nav"><a href="index.html">User docs</a> &nbsp; <a href="../README.html">Docs home</a></nav>
+  </header>
+  <div class="container">
+    <div class="card">
+      <div class="crumbs"><a href="../README.html">Docs home</a> / <a href="index.html">User docs</a> / Manager recover and remote browsing</div>
+      <h1>BSAFE Manager: Recover, remote filesystem, and catalog browse</h1>
+      <p class="lead">This guide describes operator workflows in the BSAFE Manager web dashboard for recovery planning, browsing the agent&apos;s disks and backup repository remotely, and granular file extract. It complements <a href="USER_LOCAL_MANAGER_GUIDE.html">Manager guide</a> and <a href="DOCUMENTATION_SERVER.html">Manager reference</a>.</p>
+
+      <h2>Where this lives in Manager</h2>
+      <ol>
+        <li>Open <strong>Agents</strong> (or the dashboard machine list) and select a machine.</li>
+        <li>Open the machine detail view (sidebar shows the machine name).</li>
+        <li>Use the <strong>Recover</strong> tab for repo path, recovery actions, repository browser, manifest catalog browse, and extract.</li>
+      </ol>
+      <p>Suggested screenshots: <code>manager-machine-recover-tab.png</code>, <code>manager-remote-fs-modal.png</code>, <code>manager-manifest-browse.png</code> (see <a href="images/README.md"><code>images/README.md</code></a>).</p>
+
+      <h2>Remote filesystem browser (&quot;Browse agent computer&quot;)</h2>
+      <p>Manager can list folders on the <strong>selected agent</strong> over the dashboard WebSocket (with HTTP fallback). This is used to pick paths on the agent without RDP, for example when adding a UNC repo path or choosing a folder under the default backup repository.</p>
+      <ul>
+        <li>Opens at <strong>This PC</strong> logic: drives (C:, D:, …) appear first; double-click to drill in.</li>
+        <li>You can type or paste a full path and press <strong>Go</strong>.</li>
+        <li>Listings are capped (for example 1000 entries per folder) and rate-limited per machine.</li>
+        <li>For UNC paths, ensure the agent OS can reach the share, or enter credentials where the UI offers user and password fields (for example <strong>Backup</strong> locations or <strong>Recover</strong> add-location).</li>
+      </ul>
+      <p>Modal title in the UI: <strong>Browse agent computer</strong>. Buttons include <strong>Up</strong>, <strong>Go</strong>, <strong>Refresh</strong>, and <strong>Find bsafe.bst</strong> (recursive search under the current folder for a repo marker).</p>
+
+      <h2>Recover tab overview</h2>
+      <p>The Recover area mirrors the agent-style flow:</p>
+      <ul>
+        <li><strong>Repository path</strong> for the backup set (typed, <strong>Browse</strong> on agent, <strong>Find bsafe.bst</strong>, or <strong>Reset</strong> to agent default from heartbeat).</li>
+        <li><strong>Choose Recovery Action</strong> cards (for example browse files, disk image recovery, bare metal), matching what your build exposes.</li>
+        <li><strong>Add Location</strong> to register another repo path on the agent with optional UNC credentials.</li>
+      </ul>
+
+      <h2>Repository browser (pack layout on the agent)</h2>
+      <p>After a repo is open, Manager can list repository contents via agent IPC (<code>browse_repo</code>). This is the pack and folder layout on disk, not the same as the file catalog inside a volume snapshot.</p>
+
+      <h2>Manifest catalog browse (file list inside a snapshot)</h2>
+      <p>When you select a <strong>volume</strong> snapshot manifest, Manager can load the same style of file catalog the BSAFE Agent <strong>Recover</strong> flow uses. You can navigate folders and select a file.</p>
+      <p><strong>Extract to (on agent)</strong> queues a remote <code>get</code> command so the agent writes the file to a path you specify on the agent PC (for example <code>C:\Temp\file.ext</code>). This is not a download through the browser.</p>
+      <p>Disk image backups (<code>.bdm</code>) do not populate this catalog in Manager the same way; use <strong>Restore</strong> queuing or complete recovery on the agent as documented for your plan.</p>
+
+      <h2>Commands tab</h2>
+      <p>Use <strong>Commands</strong> in the sidebar to queue allowed <code>bsafe.exe</code> operations on a machine (backup, verify, licensing helpers, and other enabled commands). Output and status appear in Manager after the agent reports back. See <a href="DOCUMENTATION_SERVER.html">Manager reference</a> for API and behavior details.</p>
+      <p>Suggested screenshot: <code>manager-commands-tab.png</code>.</p>
+
+      <h2>Compared to BSAFE Agent on the desktop</h2>
+      <table>
+        <thead><tr><th>Task</th><th>On the agent (BSAFE Agent)</th><th>In Manager</th></tr></thead>
+        <tbody>
+          <tr><td>Browse repo packs</td><td>Recover / repo browser</td><td>Recover tab, repository browser</td></tr>
+          <tr><td>Browse files inside a snapshot</td><td>Recover flows + catalog</td><td>Recover tab, manifest browse + extract on agent</td></tr>
+          <tr><td>Pick any folder on agent disk</td><td>Local dialogs</td><td>Remote filesystem modal</td></tr>
+          <tr><td>Run backup now</td><td>Backup plans UI</td><td>Commands or machine actions (as enabled)</td></tr>
+        </tbody>
+      </table>
+
+      <h2>Next steps</h2>
+      <ul>
+        <li><a href="USER_LOCAL_MANAGER_GUIDE.html"><code>USER_LOCAL_MANAGER_GUIDE.html</code></a> – sign-in, dashboard, settings, audit</li>
+        <li><a href="DOCUMENTATION.html"><code>DOCUMENTATION.html</code></a> – full <code>bsafe.exe</code> command reference</li>
+        <li><a href="USER_CONFIGURATOR_REFERENCE.html"><code>USER_CONFIGURATOR_REFERENCE.html</code></a> – Agent UI labels</li>
+      </ul>
+    </div>
+  </div>
+  <footer class="doc-footer"><a href="https://www.bsafesoft.com">BSAFE Software</a> &nbsp;&ndash;&nbsp; &#169; 2026 bsafesoft.com. &nbsp;&ndash;&nbsp; All rights reserved.</footer>
+</body>
+</html>

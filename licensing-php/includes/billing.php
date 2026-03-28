@@ -139,11 +139,57 @@ function billing_site_url(array $cfg): string {
     return rtrim($url, '/');
 }
 
+/** @return array<string, mixed> Decoded stripe_price_map site setting; empty if invalid. */
+function stripe_parse_price_map_json(string $json): array {
+    if ($json === '') {
+        return [];
+    }
+    $decoded = json_decode($json, true);
+    return is_array($decoded) ? $decoded : [];
+}
+
+/** Look up a Stripe Price id (price_...) for plan + purchase type from Admin JSON map. */
+function stripe_lookup_price_id_from_map(array $map, string $planId, string $purchaseType): ?string {
+    if ($planId === '' || !isset($map[$planId]) || !is_array($map[$planId])) {
+        return null;
+    }
+    $key = $purchaseType === 'perpetual' ? 'perpetual' : 'subscription';
+    $row = $map[$planId];
+    $id = isset($row[$key]) ? trim((string) $row[$key]) : '';
+    if ($id === '' || !preg_match('/^price_[a-zA-Z0-9]+$/', $id)) {
+        return null;
+    }
+    return $id;
+}
+
+/**
+ * Use a catalog Price only when the charged per-seat amount matches list pricing (excludes nonprofit/reseller overrides).
+ */
+function stripe_resolve_price_id_for_checkout(array $cfg, string $planId, string $purchaseType, int $effectivePriceCents, ?int $catalogSubCents, ?int $catalogPermCents): ?string {
+    $mapJson = $cfg['stripe_price_map'] ?? '';
+    if (!is_string($mapJson) || $mapJson === '') {
+        return null;
+    }
+    $map = stripe_parse_price_map_json($mapJson);
+    $id = stripe_lookup_price_id_from_map($map, $planId, $purchaseType);
+    if ($id === null) {
+        return null;
+    }
+    $catalogUnit = ($purchaseType === 'perpetual' && $catalogPermCents !== null && $catalogPermCents > 0)
+        ? $catalogPermCents
+        : ($catalogSubCents ?? 0);
+    if ($catalogUnit <= 0 || $effectivePriceCents !== $catalogUnit) {
+        return null;
+    }
+    return $id;
+}
+
 /**
  * Create Stripe Checkout Session. If $paymentCurrency (e.g. gbp) and $amountSmallestUnit are set,
  * charge in that currency so the invoice matches the store; otherwise charge in USD.
+ * When $stripePriceId is set, Checkout uses that catalog Price with quantity = seats (per-seat unit amount in Stripe).
  */
-function stripe_create_checkout_session(array $cfg, string $userId, string $planId, string $planName, int $seats, int $priceCents, string $successUrl, string $cancelUrl, string $customerEmail = '', string $purchaseType = 'subscription', array $extraMetadata = [], ?string $paymentCurrency = null, ?int $amountSmallestUnit = null): string {
+function stripe_create_checkout_session(array $cfg, string $userId, string $planId, string $planName, int $seats, int $priceCents, string $successUrl, string $cancelUrl, string $customerEmail = '', string $purchaseType = 'subscription', array $extraMetadata = [], ?string $paymentCurrency = null, ?int $amountSmallestUnit = null, ?string $stripePriceId = null): string {
     $secret = $cfg['stripe_secret_key'] ?? '';
     if ($secret === '') throw new RuntimeException('Stripe not configured.');
     $currency = 'usd';
@@ -154,20 +200,39 @@ function stripe_create_checkout_session(array $cfg, string $userId, string $plan
             $unitAmount = $amountSmallestUnit;
         }
     }
-    $payload = [
-        'mode' => 'payment',
-        'billing_address_collection' => 'required',
-        'success_url' => $successUrl,
-        'cancel_url' => $cancelUrl,
-        'metadata[userId]' => $userId,
-        'metadata[planId]' => $planId,
-        'metadata[seats]' => (string) $seats,
-        'metadata[purchaseType]' => $purchaseType === 'perpetual' ? 'perpetual' : 'subscription',
-        'line_items[0][price_data][currency]' => $currency,
-        'line_items[0][price_data][unit_amount]' => (string) $unitAmount,
-        'line_items[0][price_data][product_data][name]' => 'BSAFE ' . $planName . ' - ' . $seats . ' seat' . ($seats > 1 ? 's' : ''),
-        'line_items[0][quantity]' => '1',
-    ];
+    // Catalog Prices are USD-only in this portal; skip if caller passes any currency/amount override.
+    $hasPaymentOverride = $paymentCurrency !== null && $paymentCurrency !== ''
+        && $amountSmallestUnit !== null && $amountSmallestUnit > 0;
+    $useCatalogPrice = $stripePriceId !== null && $stripePriceId !== '' && !$hasPaymentOverride;
+    if ($useCatalogPrice) {
+        $payload = [
+            'mode' => 'payment',
+            'billing_address_collection' => 'required',
+            'success_url' => $successUrl,
+            'cancel_url' => $cancelUrl,
+            'metadata[userId]' => $userId,
+            'metadata[planId]' => $planId,
+            'metadata[seats]' => (string) $seats,
+            'metadata[purchaseType]' => $purchaseType === 'perpetual' ? 'perpetual' : 'subscription',
+            'line_items[0][price]' => $stripePriceId,
+            'line_items[0][quantity]' => (string) max(1, $seats),
+        ];
+    } else {
+        $payload = [
+            'mode' => 'payment',
+            'billing_address_collection' => 'required',
+            'success_url' => $successUrl,
+            'cancel_url' => $cancelUrl,
+            'metadata[userId]' => $userId,
+            'metadata[planId]' => $planId,
+            'metadata[seats]' => (string) $seats,
+            'metadata[purchaseType]' => $purchaseType === 'perpetual' ? 'perpetual' : 'subscription',
+            'line_items[0][price_data][currency]' => $currency,
+            'line_items[0][price_data][unit_amount]' => (string) $unitAmount,
+            'line_items[0][price_data][product_data][name]' => 'BSAFE ' . $planName . ' - ' . $seats . ' seat' . ($seats > 1 ? 's' : ''),
+            'line_items[0][quantity]' => '1',
+        ];
+    }
     foreach ($extraMetadata as $k => $v) {
         if ($k !== '' && (string) $v !== '') {
             $payload['metadata[' . substr($k, 0, 40) . ']'] = (string) substr($v, 0, 500);

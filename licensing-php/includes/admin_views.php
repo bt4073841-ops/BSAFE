@@ -1550,6 +1550,11 @@ $hideAdminTabs = false;
           <option value="sharp"<?= $sb === 'sharp' ? ' selected' : '' ?>>Sharp</option>
         </select></div>
       </div>
+      <h4 class="mt-1">Stripe catalog Price IDs</h4>
+      <p class="text-muted mb-1" style="font-size:.85rem">Optional. Map each paid plan id to Stripe <code>price_...</code> IDs for <strong>one-time USD</strong> prices where the Stripe unit amount is the <strong>per-seat</strong> price (same cents as Admin &gt; Products). Checkout sends quantity = seat count. If empty, the portal builds line items from server pricing (legacy). Nonprofit and reseller discounts still use server-built amounts so catalog prices stay aligned with list pricing. See <code>docs/developer/licensing-php/STRIPE_SETUP.md</code>.</p>
+      <label for="stripe_price_map">stripe_price_map (JSON)</label>
+      <textarea id="stripe_price_map" name="stripe_price_map" rows="12" style="width:100%;max-width:50rem;font-family:ui-monospace,monospace;font-size:.85rem" class="mb-1"><?= htmlspecialchars((string) ($store->getSiteSetting('stripe_price_map') ?: '')) ?></textarea>
+      <p class="text-muted mb-1" style="font-size:.8rem">Example:<br><code>{"home":{"subscription":"price_xxx","perpetual":"price_yyy"},"small_business":{"subscription":"price_...","perpetual":"price_..."},"enterprise":{"subscription":"price_...","perpetual":"price_..."}}</code></p>
       <h4 class="mt-1">PayPal</h4>
       <label>PayPal client ID</label>
       <input type="text" name="paypal_client_id" value="<?= htmlspecialchars((string)($store->getSiteSetting('paypal_client_id') ?: ($cfg['paypal_client_id'] ?? ''))) ?>" placeholder="">

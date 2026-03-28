@@ -121,4 +121,13 @@ interface LicensingStorageInterface {
     /** Mark all alerts for this user as read. Returns count marked. */
     public function markAllAlertsRead(string $userId, bool $isAdmin): int;
     public function hasRecentRenewalAlert(string $userId, string $licenseId, int $hours = 24): bool;
+
+    // BSAFE Manager connection keys (Bearer bsm_… + X-BSAFE-Manager-App-Id: bsapp_… when app_public_id set)
+    /** @return list<array{id:string,appPublicId:string,label:string,createdAt:string,lastUsedAt:?string}> */
+    public function listManagerConnectionTokens(string $userId): array;
+    /** @return array{id:string,plainToken:string,appPublicId:string} secrets shown once */
+    public function createManagerConnectionToken(string $userId, string $label, string $now, string $pepper): array;
+    public function deleteManagerConnectionToken(string $userId, string $tokenId): bool;
+    /** $managerAppId required when the stored row has app_public_id (new keys); null/empty skips check for legacy rows */
+    public function resolveManagerBearerToken(string $plainToken, string $pepper, ?string $managerAppId): ?string;
 }

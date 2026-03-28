@@ -17,7 +17,7 @@ These are the 5–10 situations that would embarrass you in front of a paying cu
 | 5 | **Extract from backup gives wrong file or no file** | Repo browser: save one file and "save selected to folder" produce the correct file on disk (path normalization; no folder-only, no wrong path). CLI `get --path` and `--out` same. | SnapshotBrowserWindow.xaml.cs, ntfs_reader ExtractFileByPath, cmd_get, path normalization |
 | 6 | **Backup runs on schedule but nothing is stored / catalog missing** | Scheduled backup (service) writes to repo; manifest and catalog (.bscat) exist; browse/list work. No silent failure when destination is full or unreachable. | Service backup flow, repo write, catalog creation, error reporting |
 | 7 | **Uninstall leaves junk or breaks something** | Uninstall removes binaries, service, Start Menu; does not remove repo data or HKLM config you intend to keep. Re-install after uninstall works. | Uninstall components, registry/components in Product.wxs |
-| 8 | **GUI crashes or blocks (e.g. "another process")** | Only one Configurator instance runs; second launch shows clear message and exits. No hang when single-instance mutex fails. | App.xaml.cs single-instance, mutex message |
+| 8 | **GUI crashes or blocks (e.g. "another process")** | Only one BSAFE Agent instance runs; second launch shows clear message and exits. No hang when single-instance mutex fails. | App.xaml.cs single-instance, mutex message |
 | 9 | **Encrypted repo: wrong password = confusing or silent failure** | Wrong password on backup/restore/get gives clear error (no "success" with garbage). Help text or docs mention password recovery limitations. | Decryption error paths, args/docs for --password |
 | 10 | **Restore to new hardware: blue screen or "disk not found"** | When restoring to different hardware, DHR (driver injection) runs for VHD/VHDX/raw; documented that DHR is for storage drivers and when to use --driver-path. | bsafe_dhr.cpp, DHR docs, restore help |
 
@@ -74,7 +74,7 @@ Tick each item when verified. Use "Code/docs" to confirm implementation and "Tes
 
 ### GUI and Repo browser
 
-- [ ] **Test:** Configurator starts; single instance enforced; second launch shows message and exits.
+- [ ] **Test:** BSAFE Agent starts; single instance enforced; second launch shows message and exits.
 - [ ] **Test:** Repo browser: open backup, browse folders, filter; double-click file extracts and opens; "Save selected to folder" creates correct files (no missing file, correct path).
 - [ ] **Test:** Destinations and credentials: add/edit/delete; backup using --destination works from CLI.
 - [ ] **Code/docs:** Path normalization for extract (no trailing slash creating directory instead of file); CLI get same behavior.

@@ -107,7 +107,7 @@
       <p>When run without <code>/qn</code>, the installer shows a wizard. On fresh install, Welcome leads to "Select a Management Option" (Manager join); on upgrade/remove, to the choice screen. The install directory is fixed to <code>C:\Program Files\BSAFE\</code> (no directory picker). After a successful install or upgrade, <strong>BSAFE Agent</strong> starts automatically unless you pass <code>NOSTART=1</code> on the <code>msiexec</code> command line.</p>
       <ul>
         <li><strong>Yes, join a Manager</strong> – Enter the Manager URL and connection key. These are written to <code>HKLM\Software\bsafe\Config</code> on first install.</li>
-        <li><strong>No, install standalone</strong> – Skips Manager configuration. The agent can be joined later from the Configurator.</li>
+        <li><strong>No, install standalone</strong> – Skips Manager configuration. The agent can be joined later from BSAFE Agent (<strong>Manage</strong>).</li>
       </ul>
       <table>
         <thead><tr><th>Argument</th><th>Description</th></tr></thead>
@@ -127,8 +127,8 @@
       <pre>msbuild BSAFE.sln /t:bsafe /p:Configuration=Recovery /p:Platform=x64</pre>
       <p>Native project name in <code>BSAFE.sln</code> is <code>bsafe</code> (not the old all-caps target). Produces <code>x64\Recovery\bsafe_recovery.exe</code> for WinPE rescue disks.</p>
 
-      <h2>8. Prerequisites (BSAFE Configurator GUI)</h2>
-      <p>The Configurator (<code>bsafe_ui.exe</code>) is a WPF app and requires .NET 8 Desktop Runtime. Windows 10/11 often include it; on Windows Server 2016 or older systems, install it separately. No Windows App Runtime is needed.</p>
+      <h2>8. Prerequisites (BSAFE Agent GUI)</h2>
+      <p>BSAFE Agent (<code>bsafe_ui.exe</code>) is a WPF app and requires .NET 8 Desktop Runtime. Windows 10/11 often include it; on Windows Server 2016 or older systems, install it separately. No Windows App Runtime is needed.</p>
       <p><strong>Download .NET 8 Desktop Runtime:</strong> <a href="https://dotnet.microsoft.com/en-us/download/dotnet/8.0" target="_blank" rel="noopener noreferrer">Microsoft .NET 8 download page</a> (choose Desktop Runtime, x64 for typical installs).</p>
       <p>The CLI (<code>bsafe.exe</code>) and service have no extra prerequisites.</p>
 

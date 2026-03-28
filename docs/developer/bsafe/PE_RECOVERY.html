@@ -23,13 +23,13 @@
 
       <h2>Overview</h2>
       <p>BSAFE provides two binaries: <code>bsafe.exe</code> (full CLI agent) and <code>bsafe_recovery.exe</code> (stripped recovery build). The recovery build is designed for WinPE environments where the Windows registry is unavailable and the service is not running.</p>
-      <p>The distributed recovery build of <code>bsafe_recovery.exe</code> is restore-focused: <code>get</code>, <code>restore</code>, <code>verify</code>, <code>list</code>, <code>browse</code>, <code>export-wim</code>, <code>repo-preview</code>, <code>list-disk-volumes</code>, <code>version</code>, and <code>help</code>. There is <strong>no</strong> <code>backup</code> command in this SKU (no PE backup token path on the ISO). Status, diagnostics, licensing, mount, repack, and other agent commands are excluded.</p>
+      <p>The distributed recovery build of <code>bsafe_recovery.exe</code> is restore-focused: <code>get</code>, <code>restore</code>, <code>verify</code>, <code>list</code>, <code>browse</code>, <code>export-wim</code>, <code>repo-preview</code>, <code>list-disk-volumes</code>, <code>version</code>, and <code>help</code>. There is <strong>no</strong> <code>backup</code> command in this SKU. For WinPE backup, ship full <code>bsafe.exe</code> and use <code>--recovery-mode</code>. Status, diagnostics, licensing, mount, repack, and other agent commands are excluded.</p>
 
       <h2>What is different from bsafe.exe</h2>
       <table>
         <thead><tr><th>Feature</th><th>bsafe.exe</th><th>bsafe_recovery.exe</th></tr></thead>
         <tbody>
-          <tr><td>Backup</td><td>Yes</td><td>No (omitted on recovery ISO; full agent retains token-gated backup in recovery mode)</td></tr>
+          <tr><td>Backup</td><td>Yes (license required unless <code>--recovery-mode</code>)</td><td>No (use full <code>bsafe.exe</code> with <code>--recovery-mode</code> on PE if needed)</td></tr>
           <tr><td>Restore (bare-metal)</td><td>Yes</td><td>Yes</td></tr>
           <tr><td>Verify</td><td>Yes</td><td>Yes</td></tr>
           <tr><td>List snapshots</td><td>Yes</td><td>Yes</td></tr>
@@ -91,17 +91,15 @@
       <h3>Verify a backup</h3>
       <pre>bsafe_recovery.exe verify --repo E:\backup-repo --latest --check-seal --no-reg</pre>
 
-      <h3>Offline recovery with emergency token</h3>
-      <p>When the license server is unreachable (e.g. in WinPE with no network), place <code>bsafe-emergency.token</code> in the repo root. Generate it from the Account page when online. BSAFE will use it for restore, list, get, and verify. No expiry, no usage limit.</p>
+      <h3>Optional emergency token on PE</h3>
+      <p>Restore, list, get, and verify do not require a license. Optional: place <code>bsafe-emergency.token</code> on the PE media and run <code>license-load-emergency</code> from full <code>bsafe.exe</code> if you want registry preload (Account page or Manager download). No expiry, no usage limit.</p>
       <pre>bsafe_recovery.exe list --repo E:\backup-repo --no-reg
 bsafe_recovery.exe restore --repo E:\backup-repo --latest --out D:\restore\disk.vhdx --no-reg</pre>
       <p>The emergency token must match the repo path. See <a href="LICENSING.html">Licensing</a> for details.</p>
 
-      <h3>Backup from PE (requires token)</h3>
-      <p>Recovery-mode backup requires a signed PE backup capability token to prevent unauthorized use of backup on unlicensed machines.</p>
-      <pre># An administrator mints the PE backup token using the licensing server (Admin panel or API, if supported).
-# Use the token in WinPE:
-bsafe_recovery.exe backup --repo E:\backup-repo --volume C: --recovery-mode --pe-backup-token file:pe_backup.token --no-reg</pre>
+      <h3>Backup from PE</h3>
+      <p>The stripped <code>bsafe_recovery.exe</code> ISO SKU does not include <code>backup</code>. Use full <code>bsafe.exe</code> on WinPE with <code>--recovery-mode</code> to append to an existing repo without a license check (the repo was created under a licensed backup). The <code>--pe-backup-token</code> flag is still accepted for compatibility but is not used.</p>
+      <pre>bsafe.exe backup --repo E:\backup-repo --volume C: --recovery-mode --no-reg</pre>
 
       <h2>Encrypted repositories</h2>
       <p>If the backup repository uses encryption (AES-256-GCM), supply the password using <code>--password</code>. Password sources:</p>

@@ -21,7 +21,7 @@
       <h1>BSAFE Architecture</h1>
       <p class="lead">How the installed components work together: executables, service, IPC, installer, and PATH.</p>
 
-      <p>License policy can come from: (1) cached entitlement in registry (from activate/refresh), or (2) emergency token file in the repo (<code>bsafe-emergency.token</code>) when offline and no cache exists.</p>
+      <p>License policy applies to mutating operations (e.g. backup) on a normal install via cached entitlement (activate/refresh). Read-only recovery commands do not require a license. <code>--recovery-mode</code> skips the license check for backup as well. Emergency token files are optional for PE preload (<code>license-load-emergency</code>).</p>
 
       <h2>Installed components</h2>
       <p>The MSI installer places all binaries into <code>C:\Program Files\BSAFE\</code> and registers a Windows service.</p>
@@ -40,7 +40,7 @@
           </tr>
           <tr>
             <td><code>bsafe_ui.exe</code></td>
-            <td>WPF desktop configurator (“BSAFE Configurator”). Licensing, plans, scheduler, Manager join, and output. Communicates exclusively through the service's named pipe.</td>
+            <td>WPF desktop app (<strong>BSAFE Agent</strong>, <code>bsafe_ui.exe</code>). Licensing, plans, scheduler, Manager join, and output. Communicates exclusively through the service's named pipe.</td>
             <td>User-mode desktop app</td>
           </tr>
         </tbody>
@@ -153,8 +153,7 @@ bsafe.exe backup --repo D:\BACKUP --volume C:</pre>
       <pre>backup, restore, list, status, diag,
 plan-add, plan-update, plan-delete, plan-list, plan-run,
 get-details, store-bitlocker,
-license-status, license-refresh, license-clear-cache, license-activate,
-license-upload-emergency,
+license-status, license-refresh, license-clear-cache, license-activate, license-load-emergency,
 set-server, unset-server, gc, repack, verify, get, browse,
 report-email-get, report-email-set, report-email-clear, report-email-test</pre>
       <p>Commands <strong>not</strong> in the allowlist are blocked with <code>error.policy.blocked</code>. Currently blocked through <code>run_cli</code>:</p>
@@ -201,7 +200,7 @@ report-email-get, report-email-set, report-email-clear, report-email-test</pre>
           <tr><td>Windows service</td><td><code>BSAFEService</code> (auto-start, LocalSystem)</td></tr>
           <tr><td>Environment variables</td><td><code>BSAFE_BRAND_DOMAIN</code>, <code>BSAFE_PORTAL_URL</code>, <code>BSAFE_LICENSE_SERVER_URL</code></td></tr>
           <tr><td>Registry</td><td><code>HKLM\Software\bsafe\Installed</code>, <code>Config\InstalledVersion</code>, <code>Config\UpdateChannel</code>, <code>Config\ConfigSchemaVersion</code>, <code>Config\SigningPolicy</code>, <code>Config\ServiceFailureActionsEnabled</code>, <code>Config\ServiceFailureRestartDelaySec</code>, <code>Config\LocalIpcTrustMode</code> (upgrade-safe), Manager URL/key when joining</td></tr>
-          <tr><td>Start Menu</td><td>Shortcut to <code>bsafe_ui.exe</code> (“BSAFE Configurator”)</td></tr>
+          <tr><td>Start Menu</td><td>Shortcut to <code>bsafe_ui.exe</code> (<strong>BSAFE Agent</strong>)</td></tr>
         </tbody>
       </table>
       <p>Build command:</p>
@@ -222,7 +221,7 @@ report-email-get, report-email-set, report-email-clear, report-email-test</pre>
       </table>
 
       <h2>Recovery build</h2>
-      <p><code>bsafe_recovery.exe</code> is a compile-time stripped variant of <code>bsafe.exe</code> for WinPE rescue disks. It supports only <code>restore</code>, <code>list</code>, <code>verify</code>, <code>get</code>, <code>backup</code> (token-gated), <code>help</code>, and <code>version</code>. It does not require the service, registry, or network (unless the repo is on a share). Build with <code>Configuration=Recovery|x64</code>. See <a href="../bsafe/PE_RECOVERY.html">PE_RECOVERY.html</a> for details.</p>
+      <p><code>bsafe_recovery.exe</code> is a compile-time stripped variant of <code>bsafe.exe</code> for WinPE rescue disks. It supports <code>restore</code>, <code>list</code>, <code>verify</code>, <code>get</code>, <code>browse</code>, <code>export-wim</code>, <code>repo-preview</code>, <code>list-disk-volumes</code>, <code>help</code>, and <code>version</code> (no <code>backup</code> on the recovery ISO SKU). Full <code>bsafe.exe</code> with <code>--recovery-mode</code> can run <code>backup</code> without a license check. Build with <code>Configuration=Recovery|x64</code>. See <a href="../bsafe/PE_RECOVERY.html">PE_RECOVERY.html</a> for details.</p>
 
       <h2>Related documentation</h2>
       <ul>

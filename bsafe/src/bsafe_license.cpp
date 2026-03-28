@@ -28,7 +28,6 @@ static constexpr const char* kEntIssuer = "BSAFE_Licensing_Server";
 static constexpr const char* kEntAudience = "BSAFE_Agent";
 static constexpr uint64_t kRefreshLeadSeconds = 12 * 3600;   // Refresh when within 12h of expiry (token valid 24h)
 static constexpr uint64_t kGracePeriodSeconds = 7 * 24 * 3600;  // 7 days grace when server unreachable
-static constexpr const char* kPeBackupPurpose = "pe_backup";
 static constexpr const char* kOfflineEmergencyPurpose = "offline_emergency";
 static constexpr const wchar_t* kLicenseRootKey = L"SOFTWARE\\bsafe\\LicenseCache";
 static constexpr const wchar_t* kLicenseMachineNode = L"Machine";
@@ -521,46 +520,6 @@ static bool parse_emergency_token_jwt(const std::string& token, Policy& out, std
   return true;
 }
 
-static bool read_token_source(const std::string& source, std::string& tokenOut, std::string& errorOut) {
-  tokenOut.clear();
-  if (source.empty()) {
-    errorOut = "Missing PE backup capability token. Use --pe-backup-token <jwt|file:path|env:VAR>.";
-    return false;
-  }
-  if (source.rfind("file:", 0) == 0) {
-    std::string filePath = source.substr(5);
-    std::ifstream in(filePath, std::ios::binary);
-    if (!in) {
-      errorOut = "Failed reading PE backup token file: " + filePath;
-      return false;
-    }
-    tokenOut.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
-  } else if (source.rfind("env:", 0) == 0) {
-    std::string envName = source.substr(4);
-    if (envName.empty()) {
-      errorOut = "Invalid PE backup token source. env: requires a variable name.";
-      return false;
-    }
-    char* v = nullptr;
-    size_t len = 0;
-    if (_dupenv_s(&v, &len, envName.c_str()) != 0 || !v || !*v) {
-      if (v) free(v);
-      errorOut = "PE backup token environment variable not set: " + envName;
-      return false;
-    }
-    tokenOut = v;
-    free(v);
-  } else {
-    tokenOut = source;
-  }
-  trim(tokenOut);
-  if (tokenOut.empty()) {
-    errorOut = "PE backup capability token is empty.";
-    return false;
-  }
-  return true;
-}
-
 static bool http_post_json(const std::string& url, const std::string& body, bool skipCertVerify,
                            DWORD& statusOut, std::string& respBodyOut, std::string& errorOut) {
   statusOut = 0;
@@ -928,54 +887,6 @@ bool ClearCachedPolicy(std::string& errorOut) {
   return false;
 }
 
-bool VerifyPeBackupCapability(const Args& args, std::string& errorOut) {
-  std::string token;
-  if (!read_token_source(args.peBackupTokenSource, token, errorOut)) return false;
-
-  JwtParts parts{};
-  if (!parse_jwt_parts(token, parts, errorOut)) return false;
-  std::string alg = jget_str(parts.headerJson, "alg");
-  if (alg != "RS256") {
-    errorOut = "Unsupported PE capability algorithm: expected RS256.";
-    return false;
-  }
-  if (!verify_rs256_signature(token, parts, errorOut)) return false;
-
-  std::string iss = jget_str(parts.payloadJson, "iss");
-  std::string aud = jget_str(parts.payloadJson, "aud");
-  uint64_t exp = jget_u64(parts.payloadJson, "exp");
-  std::string purpose = jget_str(parts.payloadJson, "purpose");
-
-  if (iss != kEntIssuer) {
-    errorOut = "PE backup capability issuer mismatch.";
-    return false;
-  }
-  if (aud != kEntAudience) {
-    errorOut = "PE backup capability audience mismatch.";
-    return false;
-  }
-  if (exp == 0 || exp <= now_epoch()) {
-    errorOut = "PE backup capability token expired.";
-    return false;
-  }
-  if (purpose != kPeBackupPurpose) {
-    errorOut = "PE backup capability purpose mismatch.";
-    return false;
-  }
-
-  // Optional machine binding: if present in token, it must match this machine.
-  std::string tokenMachineId = jget_str(parts.payloadJson, "machineId");
-  if (!tokenMachineId.empty()) {
-    std::string currentMachineId = narrow(get_machine_name());
-    if (!currentMachineId.empty() && tokenMachineId != currentMachineId) {
-      errorOut = "PE backup capability token is bound to a different machine.";
-      return false;
-    }
-  }
-
-  return true;
-}
-
 static bool paths_match_repo(const std::wstring& repoRoot, const std::string& tokenRepoPath) {
   if (tokenRepoPath.empty()) return false;
   std::wstring want = widen(tokenRepoPath);
@@ -1167,14 +1078,6 @@ bool EnforceCommandPolicy(const Args& args, std::string& errorOut, Policy* outPo
   Policy p;
   const fs::path repoRoot(args.repo);
   if (!ReadCachedPolicy(repoRoot, p, false)) {
-    if (!args.repo.empty()) {
-      std::string emgErr;
-      std::string tokenSource = args.emergencyTokenSource;
-      if (LoadEmergencyToken(repoRoot, tokenSource, p, emgErr)) {
-        if (outPolicy) *outPolicy = p;
-        return true;
-      }
-    }
     if (has_cached_license()) {
       std::string refErr;
       if (RefreshAndCache(repoRoot, "", args.dontVerifyCert, refErr, &p)) {
@@ -1211,7 +1114,9 @@ bool EnforceCommandPolicy(const Args& args, std::string& errorOut, Policy* outPo
       return false;
     }
     errorOut = "No machine license activated. Run: bsafe.exe license-activate --license-server <url> --license-key <key>. "
-               "For offline recovery, generate an emergency token from your Account page and place bsafe-emergency.token in the repo.";
+               "Restore, list, verify, get, browse, and related read-only recovery commands do not require a license. "
+               "Use --recovery-mode to run backup without a license check on an existing repo. "
+               "Emergency token files are optional on PE media for license-load-emergency preload (see documentation).";
     return false;
   }
   std::string currentMachineName = narrow(get_machine_name());

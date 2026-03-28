@@ -165,8 +165,8 @@ struct Args {
   std::string licenseServerUrl;    // license-activate --license-server
   std::string licenseKey;          // license-activate --license-key
   std::string licenseMachineId;    // optional override: --machine-id
-  bool recoveryMode = false;       // --recovery-mode: enforce recovery command allowlist
-  std::string peBackupTokenSource; // --pe-backup-token <jwt|file:path|env:VAR>
+  bool recoveryMode = false;       // --recovery-mode: recovery command allowlist + no license check for those commands
+  std::string peBackupTokenSource; // --pe-backup-token (legacy; accepted, unused)
   std::string emergencyTokenSource; // --emergency-token <file:path|env:VAR> or auto-discover repo/bsafe-emergency.token
 
   // plan support (multi-plan + high rescue)

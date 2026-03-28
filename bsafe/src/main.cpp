@@ -166,7 +166,6 @@ static const CmdEntry g_dispatch[] = {
   { "license-refresh", cmd_license_refresh, true },
   { "license-status", cmd_license_status, true },
   { "license-clear-cache", cmd_license_clear_cache, true },
-  { "license-upload-emergency", cmd_license_upload_emergency, true },
   { "license-load-emergency", cmd_license_load_emergency, true },
   { "help", nullptr, true },
 };
@@ -253,11 +252,17 @@ int main(int argc, char** argv) {
       // Commands that only read or use repo for identity: do not create the repo (avoids recreating a deleted
       // destination folder on plan-list or on the periodic license-status refresh from the GUI).
       static const char* const kNoCreateRepo[] = {
-        "plan-list", "license-status", "license-refresh", "license-clear-cache", "license-activate"
+        "plan-list", "license-status", "license-refresh", "license-clear-cache", "license-activate",
+        "license-load-emergency"
       };
-      bool skipCreate = false;
-      for (const char* c : kNoCreateRepo) {
-        if (a.cmd == c) { skipCreate = true; break; }
+      bool skipCreate = is_recovery_readonly_command(a.cmd);
+      if (!skipCreate) {
+        for (const char* c : kNoCreateRepo) {
+          if (a.cmd == c) {
+            skipCreate = true;
+            break;
+          }
+        }
       }
       if (!skipCreate) {
         ensure_dir(repo);
@@ -290,21 +295,24 @@ int main(int argc, char** argv) {
     }
 
     if (a.recoveryMode) {
-      // Recovery mode: allow restore-side operations without a desktop license.
+      // Recovery mode: no license re-check. Restore (and related) use a repo that was already backed up under a license.
       if (!is_recovery_readonly_command(a.cmd) && a.cmd != "help" && a.cmd != "version" &&
-          a.cmd != "uninstall-cleanup") {
+          a.cmd != "uninstall-cleanup" && a.cmd != "backup" && a.cmd != "license-load-emergency") {
         throw std::runtime_error(
             "Command not allowed in recovery mode. Allowed: restore, list, verify, get, browse, export-wim, "
-            "repo-preview, list-disk-volumes, uninstall-cleanup, help, version.");
+            "repo-preview, list-disk-volumes, backup, license-load-emergency, uninstall-cleanup, help, version.");
       }
+      if (a.cmd == "backup" && a.repo.empty())
+        throw std::runtime_error("backup in recovery mode requires --repo.");
     } else if (a.cmd != "help" && a.cmd != "version" &&
                a.cmd != "license-activate" && a.cmd != "license-refresh" &&
                a.cmd != "license-status" && a.cmd != "license-clear-cache" &&
-               a.cmd != "license-upload-emergency" && a.cmd != "license-load-emergency" &&
+               a.cmd != "license-load-emergency" &&
                a.cmd != "scheduler-catchup-get" && a.cmd != "scheduler-catchup-set" &&
                a.cmd != "set-server" && a.cmd != "unset-server" &&
                a.cmd != "get-details" && a.cmd != "put-details" &&
-               a.cmd != "uninstall-cleanup") {
+               a.cmd != "uninstall-cleanup" &&
+               !is_recovery_readonly_command(a.cmd)) {
       std::string licErr;
       if (!License::EnforceCommandPolicy(a, licErr, nullptr)) {
         if (licErr.find("Run:") == std::string::npos) {

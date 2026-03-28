@@ -31,6 +31,7 @@ const RATE_LIMIT_FILES = [
     'reseller_apply' => [5, 3600, 'Reseller applications per IP (5/hour)', 'ip'],
     'nonprofit_apply' => [5, 3600, 'Nonprofit applications per IP (5/hour)', 'ip'],
     'account_pw_change' => [5, 60, 'Account password change attempts per user (5/min)', 'user'],
+    'manager_token_create' => [10, 3600, 'Manager connection key creation per user (10/hour)', 'user'],
 ];
 
 /** Convert seconds to human-friendly (value, unit). Forever = 999999999. */
@@ -71,6 +72,7 @@ const RATE_LIMIT_DESCRIPTIONS = [
     'emergency_token' => 'Emergency token generation requests per IP. Limits offline recovery abuse.',
     'emergency_token_upload' => 'Emergency token uploads per IP. Limits token sync abuse.',
     'account_pw_change' => 'Account password change attempts per logged-in user.',
+    'manager_token_create' => 'BSAFE Manager connection keys created per account (revoke old keys if you hit the limit).',
 ];
 
 /** List blocked entries from rate_*.json files. Returns array of {identifier, identifierType, reason, hitCount, maxHits}. */

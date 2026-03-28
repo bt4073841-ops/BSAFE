@@ -1937,15 +1937,6 @@ static void run_scheduled_plan_worker(ScheduledPlan p) {
                    " exit=" + std::to_string(r.exitCode) + (cancelled ? " (cancelled)" : ""),
                    r.exitCode == 0 ? BsafeStructuredLog::Level::Info : BsafeStructuredLog::Level::Error);
 
-  if (r.exitCode == 0) {
-    std::thread uploadThread([repo = p.repo]() {
-      auto ur = BsafeCore::RunBsafe({L"license-upload-emergency", L"--repo", repo}, 30000);
-      if (ur.exitCode == 0) {
-        append_audit_log("emergency token uploaded for repo=" + narrow_utf8(repo), BsafeStructuredLog::Level::Info);
-      }
-    });
-    uploadThread.detach();
-  }
 }
 
 static void run_scheduled_plan(const ScheduledPlan& p) {
@@ -2108,7 +2099,6 @@ static bool is_cli_allowed(const std::vector<std::wstring>& args, std::string& r
       L"plan-add", L"plan-update", L"plan-delete", L"plan-list", L"plan-run",
       L"get-details", L"put-details", L"store-bitlocker",
       L"license-status", L"license-refresh", L"license-clear-cache", L"license-activate",
-      L"license-upload-emergency",
       L"set-server", L"unset-server", L"gc", L"repack", L"verify", L"get", L"browse",
       L"report-email-get", L"report-email-set", L"report-email-clear", L"report-email-test"};
   if (args.empty()) {
@@ -3429,7 +3419,35 @@ static BsafeIpc::Message handle_request(const BsafeIpc::Message& req) {
   }
   if (req.verb == "browse_filesystem") {
     std::string pathStr = BsafeIpc::get(req, "path");
-    if (pathStr.empty()) pathStr = "C:\\";
+    while (!pathStr.empty() && std::isspace(static_cast<unsigned char>(pathStr.back()))) pathStr.pop_back();
+    size_t psStart = 0;
+    while (psStart < pathStr.size() && std::isspace(static_cast<unsigned char>(pathStr[psStart]))) ++psStart;
+    pathStr.erase(0, psStart);
+    // Empty path = "This PC": list logical drives so remotes can pick C:, D:, etc.
+    if (pathStr.empty()) {
+      DWORD need = GetLogicalDriveStringsW(0, nullptr);
+      std::ostringstream out;
+      out << "[";
+      int count = 0;
+      if (need > 0 && need < 65536) {
+        std::vector<wchar_t> dbuf(need + 1);
+        if (GetLogicalDriveStringsW((DWORD)dbuf.size(), dbuf.data()) != 0) {
+          for (const wchar_t* p = dbuf.data(); *p && count < 1000;) {
+            std::wstring drive(p);
+            if (count > 0) out << ",";
+            const std::string nameUtf8 = narrow_utf8(drive);
+            out << "{\"name\":\"" << json_escape(nameUtf8) << "\",\"type\":\"dir\",\"size\":0,\"lastModified\":\"\"}";
+            ++count;
+            p += drive.size() + 1;
+          }
+        }
+      }
+      out << "]";
+      auto resp = make_result(true, "ok");
+      resp.fields["data"] = out.str();
+      resp.fields["resolvedPath"] = "";
+      return resp;
+    }
     std::wstring pathWide = widen_utf8(pathStr);
     std::wstring uncU, uncP;
     ipc_read_unc_creds(req, uncU, uncP);
@@ -3480,7 +3498,12 @@ static BsafeIpc::Message handle_request(const BsafeIpc::Message& req) {
   }
   if (req.verb == "find_bsafe_bst") {
     std::string pathStr = BsafeIpc::get(req, "path");
-    if (pathStr.empty()) pathStr = "C:\\";
+    while (!pathStr.empty() && std::isspace(static_cast<unsigned char>(pathStr.back()))) pathStr.pop_back();
+    size_t fbStart = 0;
+    while (fbStart < pathStr.size() && std::isspace(static_cast<unsigned char>(pathStr[fbStart]))) ++fbStart;
+    pathStr.erase(0, fbStart);
+    if (pathStr.empty())
+      return make_result(false, "path is required (choose a drive or folder, not This PC)", "", 2, "error.path.required");
     int maxDepth = 8;
     int maxResults = 200;
     try {
@@ -4139,7 +4162,7 @@ static void execute_remote_command_worker(std::string cmdId, std::string command
   }
 
   if (r.exitCode == 0 && (op == "license-activate" || op == "license-refresh" || op == "license-clear-cache" ||
-                          op == "license-load-emergency" || op == "license-upload-emergency"))
+                          op == "license-load-emergency"))
     bump_license_state_epoch();
 
   std::string status = r.exitCode == 0 ? "completed" : "failed";

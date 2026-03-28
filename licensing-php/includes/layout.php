@@ -203,6 +203,9 @@ window.BSAFE_BASE_PATH = <?= json_encode($basePath) ?>;
         if (d && d.unreadAlerts !== undefined) updateAlertsBadge(d.unreadAlerts || 0);
         if (d && d.email) setUserDisplay(d.email);
         if (d) { window.__bsafeTz = d.timezone || 'UTC'; window.__bsafeLocale = d.dateLocale || ''; }
+        if (typeof document.dispatchEvent === 'function') {
+          document.dispatchEvent(new CustomEvent('bsafe-profile-ready'));
+        }
         var isAdmin = d && d.isAdmin === true;
         if (isAdmin && adminEl) {
           window.BSAFE_ADMIN = true;

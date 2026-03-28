@@ -23,4 +23,10 @@
     </PropertyGroup>
     <WriteLinesToFile File="$(_BsafeVerHeaderPath)" Lines="$(_BsafeVerHeaderContent)" Overwrite="true" WriteOnlyWhenDifferent="true" />
   </Target>
+
+  <!-- Regenerate bsafe_manager\src\embedded_static.h from bsafe_manager\static\ (login.html, js/login.js, dashboard, css, js, images).
+       Ensures the exe embeds the same UI the repo ships; run bsafe_manager\generate_embedded.ps1 manually if you build without MSBuild. -->
+  <Target Name="GenerateManagerEmbeddedStatic" BeforeTargets="ClCompile" Condition="'$(MSBuildProjectName)' == 'bsafe_manager'">
+    <Exec Command="powershell -NoProfile -ExecutionPolicy Bypass -File &quot;$(MSBuildThisFileDirectory)bsafe_manager\generate_embedded.ps1&quot;" />
+  </Target>
 </Project>

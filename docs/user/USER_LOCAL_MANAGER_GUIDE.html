@@ -37,12 +37,19 @@
         <li>Manage dashboard user accounts (admin role).</li>
       </ul>
 
+      <h2>Recover, remote browsing, and commands</h2>
+      <p>From a machine&apos;s <strong>Recover</strong> tab you can open the agent&apos;s backup repository, browse packs, load snapshot catalogs, and queue extract operations. The <strong>Browse agent computer</strong> modal lists drives and folders on the agent over the dashboard connection. See <a href="USER_MANAGER_RECOVER_REMOTE.html">Manager recover and remote browsing</a> for the full workflow and how it compares to BSAFE Agent on the desktop.</p>
+
       <h2>Open and sign in</h2>
       <ol>
         <li>Open <code>https://&lt;manager-host&gt;:&lt;port&gt;/</code>.</li>
         <li>Sign in with your dashboard user.</li>
         <li>If first login uses default admin credentials, change password immediately.</li>
       </ol>
+      <figure class="doc-screenshot">
+        <img src="images/manager-login.png" alt="BSAFE Manager sign-in page" loading="lazy">
+        <figcaption>Manager sign-in (example; use your real host and credentials).</figcaption>
+      </figure>
 
       <h2>Connect a local machine to Manager</h2>
       <p>From the local machine, run:</p>
@@ -55,6 +62,11 @@
       </div>
 
       <h2>Daily monitoring workflow</h2>
+      <p>The dashboard summarizes health and lists registered machines. Use it as your first stop each day.</p>
+      <figure class="doc-screenshot">
+        <img src="images/manager-dashboard-overview.png" alt="BSAFE Manager dashboard with summary cards and machine list" loading="lazy">
+        <figcaption>Dashboard overview: summary cards and agent list (sample data).</figcaption>
+      </figure>
       <ol>
         <li>Open dashboard and check overall status cards.</li>
         <li>Review machine list for warning/error indicators.</li>
@@ -69,8 +81,23 @@
         <li>Licensing actions where available: activate, refresh, status, clear-cache.</li>
         <li>Disconnect actions when retiring clients.</li>
       </ul>
-      <h3>Emergency token</h3>
-      <p>When a machine has uploaded an emergency token (via <code>bsafe.exe license-upload-emergency --repo &lt;path&gt;</code>), the machine detail panel shows an <strong>Emergency Token</strong> section. Operators can download the token for offline recovery. Each repo path that has a token is listed with a Download button.</p>
+      <figure class="doc-screenshot">
+        <img src="images/manager-machine-licensing-card.png" alt="Machine detail view with licensing card and remote actions" loading="lazy">
+        <figcaption>Example machine detail: licensing card and related actions (layout varies by version).</figcaption>
+      </figure>
+      <h3>Optional licensing portal link</h3>
+      <p>You can connect this Manager to your account on the BSAFE licensing site for a read-only licensing overview in Settings.</p>
+      <ol>
+        <li>Sign in on the website and open <strong>My account -> BSAFE Manager connection</strong>.</li>
+        <li>Click <strong>Generate connection key</strong>.</li>
+        <li>Copy both values: <strong>manager app ID</strong> (<code>bsapp_...</code>) and <strong>manager key</strong> (<code>bsm_...</code>).</li>
+        <li>In Manager <strong>Settings</strong>, paste both values and save.</li>
+      </ol>
+      <figure class="doc-screenshot">
+        <img src="images/manager-settings-portal-link.png" alt="BSAFE Manager Settings showing licensing portal URL and connection fields" loading="lazy">
+        <figcaption>Settings: licensing portal link and Manager connection fields (redact real keys in your own captures).</figcaption>
+      </figure>
+      <p>Use HTTPS for production portal URLs. HTTP is only allowed for localhost development.</p>
       <p>Tip: avoid repeated clicks while a command is in progress. The UI includes in-flight guards, but operator discipline still helps reduce queue noise.</p>
 
       <h2>Troubleshooting Manager connectivity</h2>
@@ -79,6 +106,13 @@
         <li><strong>TLS/cert issues:</strong> install trusted cert or use no-verify for dev/test only.</li>
         <li><strong>No new reports:</strong> confirm service is running on client and that outbound path to manager is open.</li>
       </ul>
+
+      <h2>Audit log</h2>
+      <p>The audit log helps you review who did what on the dashboard. Filter or scan for sign-ins, setting changes, and command activity.</p>
+      <figure class="doc-screenshot">
+        <img src="images/manager-audit-log.png" alt="BSAFE Manager audit log table with sample rows" loading="lazy">
+        <figcaption>Audit log (sample rows).</figcaption>
+      </figure>
 
       <h2>Security basics for operators</h2>
       <ul>

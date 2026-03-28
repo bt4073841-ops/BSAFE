@@ -228,7 +228,7 @@ function recoverFindBst() {
   var repo = recoverEffectiveRepo();
   openRemoteFsBrowser(null, {
     pick: 'file',
-    seedPath: repo || 'C:\\',
+    seedPath: repo || '',
     onApply: function (path) {
       recoverSetRepo(path);
     }
@@ -572,6 +572,14 @@ function ipcFields(r) {
 function escAttr(s) {
   return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
 }
+/** decodeURIComponent without throwing on malformed sequences (e.g. odd % in paths). */
+function safeDecodeUri(s) {
+  try {
+    return decodeURIComponent(String(s || ''));
+  } catch (e) {
+    return String(s || '');
+  }
+}
 function fmtDur(s) {
   if (!s) return '-';
   if (s < 60) return s + 's';
@@ -638,6 +646,18 @@ function badge(r) {
   var t = String(r == null ? '' : r);
   var c = t === 'success' ? 'success' : t === 'warning' ? 'warning' : (t === 'cancelled' || t === 'expired') ? 'cancelled' : t === 'idle' || t === 'unknown' ? 'neutral' : 'failure';
   return '<span class="badge badge-' + c + '">' + escHtml(t) + '</span>';
+}
+
+/** Badge styling from normalized status key; label is user-facing text (Commands queue, etc.). */
+function statusDisplayBadge(statusRaw, labelText) {
+  var st = String(statusRaw || '').toLowerCase();
+  var show = labelText != null ? String(labelText) : String(statusRaw || '');
+  var c = (st === 'completed' || st === 'success') ? 'success'
+    : (st === 'pending' || st === 'running') ? 'warning'
+    : (st === 'cancelled' || st === 'expired') ? 'cancelled'
+    : (st === 'idle' || st === 'unknown') ? 'neutral'
+    : 'failure';
+  return '<span class="badge badge-' + c + '">' + escHtml(show) + '</span>';
 }
 function dot(r) {
   return r === 'success' ? 'dot-green' : r === 'warning' ? 'dot-yellow' : r === 'failure' ? 'dot-red' : r === 'cancelled' ? 'dot-yellow' : 'dot-gray';
@@ -1261,6 +1281,10 @@ function showMachineTab(name, btn) {
   if (name === 'logs') {
     renderMachineLogs();
   }
+  if (name === 'commands') {
+    updateCmdArgsHint();
+    loadMachineCommands();
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -1325,9 +1349,12 @@ var bkCurrentView = 'home';
 var cachedDestinations = [];
 var planVolumes = [];
 var editingPlanName = '';
+/** When opening Edit Plan from the list, select this repo in planDest after locations load. */
+var pendingPlanEditRepo = '';
 
 function bkNewPlan() {
   editingPlanName = '';
+  pendingPlanEditRepo = '';
   resetPlanForm();
   bkShowView('planForm');
 }
@@ -1353,6 +1380,7 @@ function resetPlanForm() {
   renderPlanVolumes();
   var msgEl = document.getElementById('planFormMsg');
   if (msgEl) msgEl.innerHTML = '';
+  pendingPlanEditRepo = '';
 }
 
 function bkShowView(view) {
@@ -1379,7 +1407,25 @@ function bkShowView(view) {
     if (crumb) crumb.innerHTML = '<a href="#" class="bc-link" onclick="bkShowView(\'home\');return false">Backup</a><span class="bc-sep">&#8250;</span><span class="bc-current">Plan</span>';
     var titleEl = document.getElementById('planFormTitle');
     if (titleEl) titleEl.textContent = editingPlanName ? 'Edit Plan: ' + editingPlanName : 'Create Plan';
-    populatePlanDestDropdown().then(function () { loadPlanDiskVolumes(); });
+    populatePlanDestDropdown().then(function () {
+      if (pendingPlanEditRepo) {
+        var sel = document.getElementById('planDest');
+        var want = pendingPlanEditRepo;
+        pendingPlanEditRepo = '';
+        if (sel && want) {
+          sel.value = want;
+          if (sel.value !== want) {
+            for (var j = 0; j < sel.options.length; j++) {
+              if (String(sel.options[j].value).toLowerCase() === want.toLowerCase()) {
+                sel.value = sel.options[j].value;
+                break;
+              }
+            }
+          }
+        }
+      }
+      loadPlanDiskVolumes();
+    });
     document.getElementById('planEncrypt').onchange = function () {
       document.getElementById('planEncryptPwRow').style.display = this.checked ? '' : 'none';
     };
@@ -1394,6 +1440,15 @@ function schedSelectAll() {
 // ---------------------------------------------------------------------------
 // Remote operations: Backup tab - Locations (IPC: list_destinations, etc.)
 // ---------------------------------------------------------------------------
+/** Refresh cachedDestinations from the agent without writing Backup > Locations DOM (safe from plan list / license tab). */
+async function refreshDestinationsCacheQuiet() {
+  var r = await agentIpc('list_destinations');
+  if (!ipcOk(r)) return { ok: false, error: ipcErrMsg(r) };
+  cachedDestinations = ipcDataArray(r);
+  recoverPopulateDestDropdown();
+  return { ok: true };
+}
+
 async function loadRemoteDestinations() {
   var el = document.getElementById('remoteDestContent');
   if (!el) return;
@@ -1548,6 +1603,47 @@ async function deleteDest(name) {
   loadRemoteDestinations();
 }
 
+/**
+ * Repository root for plan_list, plan_run, plan_delete, license_status.
+ * Uses agent registration repo when set; otherwise the first saved backup location (same source as New Plan).
+ */
+async function getEffectiveBackupRepo() {
+  var ag = agents.find(function (a) { return a.machine === selMachine; });
+  var repo = (ag && ag.repo) ? String(ag.repo).trim() : '';
+  if (repo) return { repo: repo };
+  var rr = await refreshDestinationsCacheQuiet();
+  if (!rr.ok) return { repo: '', listError: rr.error };
+  for (var i = 0; i < cachedDestinations.length; i++) {
+    var d = cachedDestinations[i];
+    var p = (d && (d.repo || d.Repo || d.path || d.Path)) ? String(d.repo || d.Repo || d.path || d.Path).trim() : '';
+    if (p) return { repo: p };
+  }
+  return { repo: '' };
+}
+
+/** All distinct repo roots to query for plans: registration repo plus every saved location (deduped). */
+async function collectDistinctBackupRepos() {
+  var out = [];
+  var seen = Object.create(null);
+  var add = function (p) {
+    var k = String(p || '').trim();
+    if (!k) return;
+    var norm = k.toLowerCase();
+    if (seen[norm]) return;
+    seen[norm] = true;
+    out.push(k);
+  };
+  var ag = agents.find(function (a) { return a.machine === selMachine; });
+  if (ag && ag.repo) add(ag.repo);
+  var rr = await refreshDestinationsCacheQuiet();
+  if (!rr.ok) return { repos: [], listError: rr.error };
+  for (var i = 0; i < cachedDestinations.length; i++) {
+    var d = cachedDestinations[i];
+    add(d.repo || d.Repo || d.path || d.Path || '');
+  }
+  return { repos: out, listError: '' };
+}
+
 // ---------------------------------------------------------------------------
 // Remote operations: Backup tab - Plans
 // ---------------------------------------------------------------------------
@@ -1555,61 +1651,126 @@ async function loadRemotePlans() {
   var el = document.getElementById('remotePlansContent');
   if (!el) return;
   el.innerHTML = '<span style="color:var(--muted)">Loading plans...</span>';
-  var ag = agents.find(function (a) { return a.machine === selMachine; });
-  var repo = (ag && ag.repo) ? ag.repo : '';
-  var r = await agentIpc('plan_list', { repo: repo });
-  if (!r.ok) { el.innerHTML = '<div class="msg-err">' + escHtml(r.error || 'Failed to load plans') + '</div>'; return; }
-  var data = r.data;
-  var output = r.output || '';
-  // Try to parse structured data
-  var plans = null;
-  if (data) {
-    try { plans = typeof data === 'string' ? JSON.parse(data) : data; } catch (_) {}
+  var coll = await collectDistinctBackupRepos();
+  if (coll.listError) {
+    el.innerHTML = '<div class="msg-err">' + escHtml(coll.listError) + '</div>';
+    return;
   }
-  if (Array.isArray(plans) && plans.length > 0) {
-    var h = '<table><thead><tr><th>Name</th><th>Type</th><th>Retention</th><th>Schedule</th><th>Actions</th></tr></thead><tbody>';
-    for (var i = 0; i < plans.length; i++) {
-      var p = plans[i];
+  if (!coll.repos.length) {
+    el.innerHTML = '<div class="msg-err">' + escHtml('No backup repository path. Add a location under Backup, or set the agent repository when registering.') + '</div>';
+    return;
+  }
+  var merged = [];
+  var errLines = [];
+  var anyOk = false;
+  var lastOutput = '';
+  var lastFields = null;
+  for (var ri = 0; ri < coll.repos.length; ri++) {
+    var repoPath = coll.repos[ri];
+    var r = await agentIpc('plan_list', { repo: repoPath });
+    if (!ipcOk(r)) {
+      errLines.push(repoPath + ': ' + (r.error || r.message || 'Failed'));
+      continue;
+    }
+    anyOk = true;
+    lastOutput = r.output || lastOutput;
+    if (r.fields) lastFields = r.fields;
+    var data = r.data;
+    var plans = null;
+    if (data) {
+      try { plans = typeof data === 'string' ? JSON.parse(data) : data; } catch (_) {}
+    }
+    if (Array.isArray(plans)) {
+      for (var j = 0; j < plans.length; j++) {
+        var p = plans[j];
+        if (!p || typeof p !== 'object') continue;
+        p._queriedRepo = repoPath;
+        merged.push(p);
+      }
+    }
+  }
+  if (!anyOk) {
+    el.innerHTML = '<div class="msg-err">' + (errLines.length ? errLines.map(function (e) { return escHtml(e); }).join('<br>') : escHtml('Failed to load plans')) + '</div>';
+    return;
+  }
+  if (merged.length > 0) {
+    var multiRepo = coll.repos.length > 1;
+    var h = '<table><thead><tr>';
+    if (multiRepo) h += '<th>Location</th>';
+    h += '<th>Name</th><th>Type</th><th>Retention</th><th>Schedule</th><th>Actions</th></tr></thead><tbody>';
+    for (var i = 0; i < merged.length; i++) {
+      var p = merged[i];
       var pn = p.name || p.planName || p.plan_name || 'default';
       var pnSafe = jsAttrString(pn);
-      h += '<tr><td style="font-weight:600">' + escHtml(pn) + '</td>';
+      var rowRepo = String(p._queriedRepo || p.repo || '').trim();
+      var rowRepoSafe = jsAttrString(rowRepo);
+      h += '<tr>';
+      if (multiRepo) {
+        h += '<td style="font-size:.78rem;word-break:break-all;max-width:14rem">' + escHtml(rowRepo) + '</td>';
+      }
+      h += '<td style="font-weight:600">' + escHtml(pn) + '</td>';
       h += '<td>' + escHtml(p.type || 'incremental') + '</td>';
       h += '<td>' + escHtml(p.keepDays || p.keep_days || '?') + ' days</td>';
       h += '<td style="font-size:.82rem">' + escHtml(p.schedule || p.scheduleTimeUtc || p.time || '-') + '</td>';
       h += '<td>';
-      h += '<button class="btn btn-primary btn-sm" onclick="runPlanByName(\'' + pnSafe + '\')">Run</button> ';
-      h += '<button class="btn btn-ghost btn-sm" onclick="editPlanByName(\'' + pnSafe + '\')">Edit</button> ';
-      h += '<button class="btn btn-danger btn-sm" onclick="deletePlanByName(\'' + pnSafe + '\')">Delete</button>';
+      h += '<button class="btn btn-primary btn-sm" onclick="runPlanByName(\'' + pnSafe + '\',\'' + rowRepoSafe + '\')">Run</button> ';
+      h += '<button class="btn btn-ghost btn-sm" onclick="editPlanByName(\'' + pnSafe + '\',\'' + rowRepoSafe + '\')">Edit</button> ';
+      h += '<button class="btn btn-danger btn-sm" onclick="deletePlanByName(\'' + pnSafe + '\',\'' + rowRepoSafe + '\')">Delete</button>';
       h += '</td></tr>';
     }
     h += '</tbody></table>';
+    if (errLines.length) {
+      h += '<div class="msg-err" style="margin-top:.75rem">Some locations could not be read:<br>' + errLines.map(function (e) { return escHtml(e); }).join('<br>') + '</div>';
+    }
     el.innerHTML = h;
-  } else if (output) {
-    el.innerHTML = '<pre style="white-space:pre-wrap;font-size:.8rem;color:var(--text);max-height:400px;overflow:auto">' + escHtml(output) + '</pre>';
-  } else if (r.fields && Object.keys(r.fields).length) {
-    el.innerHTML = ipcKvHtml(r.fields);
-  } else {
-    el.innerHTML = '<span class="detail" style="color:var(--muted)">No plans found.</span>';
+    return;
+  }
+  if (lastOutput && String(lastOutput).trim()) {
+    el.innerHTML = '<pre style="white-space:pre-wrap;font-size:.8rem;color:var(--text);max-height:400px;overflow:auto">' + escHtml(lastOutput) + '</pre>';
+    return;
+  }
+  if (lastFields && Object.keys(lastFields).length) {
+    el.innerHTML = ipcKvHtml(lastFields);
+    return;
+  }
+  el.innerHTML = '<span class="detail" style="color:var(--muted)">No plans found.</span>';
+  if (errLines.length) {
+    el.innerHTML += '<div class="msg-err" style="margin-top:.75rem">' + errLines.map(function (e) { return escHtml(e); }).join('<br>') + '</div>';
   }
 }
 
-async function runPlanByName(name) {
-  var ag = agents.find(function (a) { return a.machine === selMachine; });
-  var repo = (ag && ag.repo) ? ag.repo : '';
+async function runPlanByName(name, repoOpt) {
+  var repo = String(repoOpt || '').trim();
+  if (!repo) {
+    var eff = await getEffectiveBackupRepo();
+    if (eff.listError || !eff.repo) {
+      showToast(eff.listError || 'No backup repository path. Add a location or set the agent repository.', 'error');
+      return;
+    }
+    repo = eff.repo;
+  }
   var r = await agentIpc('plan_run', { repo: repo, name: name });
   showToast(r.ok ? 'Plan "' + name + '" started.' : ('Failed: ' + (r.error || r.message || '')), r.ok ? 'success' : 'error');
 }
 
-function editPlanByName(name) {
+function editPlanByName(name, repoForPlan) {
   editingPlanName = name;
+  pendingPlanEditRepo = String(repoForPlan || '').trim();
   document.getElementById('planName').value = name;
   bkShowView('planForm');
 }
 
-async function deletePlanByName(name) {
+async function deletePlanByName(name, repoOpt) {
   if (!confirm('Delete plan "' + name + '"?')) return;
-  var ag = agents.find(function (a) { return a.machine === selMachine; });
-  var repo = (ag && ag.repo) ? ag.repo : '';
+  var repo = String(repoOpt || '').trim();
+  if (!repo) {
+    var eff = await getEffectiveBackupRepo();
+    if (eff.listError || !eff.repo) {
+      showToast(eff.listError || 'No backup repository path. Add a location or set the agent repository.', 'error');
+      return;
+    }
+    repo = eff.repo;
+  }
   var r = await agentIpc('plan_delete', { repo: repo, name: name });
   showToast(r.ok ? 'Plan deleted.' : ('Failed: ' + (r.error || r.message || '')), r.ok ? 'success' : 'error');
   if (r.ok) loadRemotePlans();
@@ -1777,15 +1938,6 @@ function planAddVolume() {
   renderPlanVolumes();
 }
 
-function planAddBrowsedVolume() {
-  var inp = document.getElementById('planVolumeBrowsePath');
-  var v = inp ? String(inp.value || '').trim() : '';
-  if (!v) { showToast('Browse or enter a folder path on the agent, then add it.', 'info'); return; }
-  if (planVolumes.indexOf(v) < 0) planVolumes.push(v);
-  renderPlanVolumes();
-  showToast('Path added to plan volumes.', 'success');
-}
-
 function planRemoveVolume() {
   var list = document.getElementById('planVolumeList');
   if (!list) return;
@@ -1896,7 +2048,7 @@ async function cancelRemoteBackup() {
 // ---------------------------------------------------------------------------
 var remoteFsTargetInputId = '';
 var remoteFsPickMode = 'any';
-var remoteFsCurrentPath = 'C:\\';
+var remoteFsCurrentPath = '';
 var remoteFsSelected = null;
 var remoteFsLoading = false;
 var remoteFsTableDelegated = false;
@@ -1925,8 +2077,8 @@ function agentFsBaseName(p) {
 
 function parentAgentFsPath(p) {
   var s = String(p || '').replace(/\//g, '\\').replace(/\\+$/, '');
-  if (!s) return 'C:\\';
-  if (/^[A-Za-z]:\\?$/i.test(s)) return s.length === 2 ? s + '\\' : s;
+  if (!s) return '';
+  if (/^[A-Za-z]:$/i.test(s)) return '';
   if (s.startsWith('\\\\')) {
     var tail = s.slice(2);
     var parts = tail.split('\\').filter(Boolean);
@@ -1934,9 +2086,9 @@ function parentAgentFsPath(p) {
     return '\\\\' + parts[0] + '\\' + parts.slice(1, -1).join('\\');
   }
   var idx = s.lastIndexOf('\\');
-  if (idx <= 0) return 'C:\\';
+  if (idx < 0) return '';
   if (idx === 2 && s[1] === ':') return s.substring(0, 3);
-  return s.substring(0, idx) || 'C:\\';
+  return s.substring(0, idx) || '';
 }
 
 /** Path under repo root for browse_repo, or null if fullPath is not under repoRoot (case-insensitive). */
@@ -2001,7 +2153,7 @@ function openRemoteFsBrowser(inputId, opts) {
   if (seed) {
     remoteFsCurrentPath = normalizeRecoverRepoPath(seed) || seed.replace(/\//g, '\\');
   } else {
-    remoteFsCurrentPath = 'C:\\';
+    remoteFsCurrentPath = '';
   }
   if (/^[A-Za-z]:$/i.test(remoteFsCurrentPath)) remoteFsCurrentPath += '\\';
   var modal = document.getElementById('remoteFsModal');
@@ -2064,7 +2216,7 @@ function remoteFsGoUp() {
 
 function remoteFsGoOpen() {
   var pi = document.getElementById('remoteFsPathInput');
-  remoteFsCurrentPath = (pi && String(pi.value || '').trim()) || 'C:\\';
+  remoteFsCurrentPath = (pi && String(pi.value || '').trim()) || '';
   if (/^[A-Za-z]:$/i.test(remoteFsCurrentPath)) remoteFsCurrentPath += '\\';
   remoteFsSelected = null;
   remoteFsUpdateApplyButtons();
@@ -2076,7 +2228,7 @@ async function remoteFsRefresh() {
   var wrap = document.getElementById('remoteFsTableWrap');
   if (remoteFsLoading) return;
   var pi = document.getElementById('remoteFsPathInput');
-  remoteFsCurrentPath = (pi && String(pi.value || '').trim()) || 'C:\\';
+  remoteFsCurrentPath = (pi && String(pi.value || '').trim()) || '';
   if (/^[A-Za-z]:$/i.test(remoteFsCurrentPath)) remoteFsCurrentPath += '\\';
   if (pi) pi.value = remoteFsCurrentPath;
   remoteFsLoading = true;
@@ -2132,7 +2284,13 @@ async function remoteFsFindBst() {
   var wrap = document.getElementById('remoteFsTableWrap');
   if (remoteFsLoading) return;
   var pi = document.getElementById('remoteFsPathInput');
-  remoteFsCurrentPath = (pi && String(pi.value || '').trim()) || 'C:\\';
+  var rawPath = pi && String(pi.value || '').trim();
+  if (!rawPath) {
+    if (msgEl) msgEl.innerHTML = '<div class="msg-err">Open a drive or folder first (use This PC, then double-click a drive).</div>';
+    showToast('Choose a drive or folder before Find bsafe.bst.', 'info');
+    return;
+  }
+  remoteFsCurrentPath = rawPath;
   if (/^[A-Za-z]:$/i.test(remoteFsCurrentPath)) remoteFsCurrentPath += '\\';
   if (pi) pi.value = remoteFsCurrentPath;
   remoteFsSelected = null;
@@ -2158,14 +2316,18 @@ async function remoteFsFindBst() {
   }
   var items = ipcDataArray(r);
   remoteFsRenderBstSearchResults(items);
-  if (msgEl) msgEl.innerHTML = '<span class="detail" style="color:var(--muted)">' + items.length + ' match(es) for bsafe.bst under ' + escHtml(remoteFsCurrentPath) + '.</span>';
+  var underLabel = remoteFsCurrentPath || 'This PC';
+  if (msgEl) msgEl.innerHTML = '<span class="detail" style="color:var(--muted)">' + items.length + ' match(es) for bsafe.bst under ' + escHtml(underLabel) + '.</span>';
 }
 
 function remoteFsRenderTable(items) {
   var wrap = document.getElementById('remoteFsTableWrap');
   if (!wrap) return;
   if (!items.length) {
-    wrap.innerHTML = '<span class="detail" style="color:var(--muted)">Empty folder or nothing returned.</span>';
+    var emptyMsg = !String(remoteFsCurrentPath || '').trim()
+      ? 'No drives reported by the agent (or listing failed). Check the agent service and try Refresh.'
+      : 'Empty folder or nothing returned.';
+    wrap.innerHTML = '<span class="detail" style="color:var(--muted)">' + emptyMsg + '</span>';
     return;
   }
   items.sort(function (a, b) {
@@ -2177,13 +2339,16 @@ function remoteFsRenderTable(items) {
   var h = '<table class="recover-file-table remote-fs-table"><thead><tr><th>Name</th><th>Type</th><th>Size</th><th>Modified</th></tr></thead><tbody>';
   for (var i = 0; i < items.length; i++) {
     var it = items[i];
+    if (!it) continue;
+    var nmRaw = it.name != null ? String(it.name) : '';
+    if (!nmRaw.trim()) continue;
     var typ = it.type === 'dir' ? 'dir' : 'file';
-    var full = joinAgentFsPath(remoteFsCurrentPath, it.name);
+    var full = joinAgentFsPath(remoteFsCurrentPath, nmRaw);
     var fe = encodeURIComponent(full);
-    var ne = encodeURIComponent(it.name || '');
+    var ne = encodeURIComponent(nmRaw);
     var te = escAttr(typ);
     h += '<tr class="remote-fs-row" data-full="' + fe + '" data-name="' + ne + '" data-type="' + te + '">';
-    h += '<td>' + (typ === 'dir' ? '&#128193; ' : '&#128196; ') + escHtml(it.name) + '</td>';
+    h += '<td>' + (typ === 'dir' ? '&#128193; ' : '&#128196; ') + escHtml(nmRaw) + '</td>';
     h += '<td>' + escHtml(typ) + '</td>';
     h += '<td>' + (typ === 'dir' ? '\u2014' : escHtml(fmtSize(it.size || 0))) + '</td>';
     h += '<td>' + escHtml(it.lastModified || '') + '</td></tr>';
@@ -2200,8 +2365,8 @@ function remoteFsEnsureTableDelegate() {
     var tr = ev.target.closest('tr.remote-fs-row');
     if (!tr) return;
     var typ = tr.getAttribute('data-type') || 'file';
-    var full = decodeURIComponent(tr.getAttribute('data-full') || '');
-    var name = decodeURIComponent(tr.getAttribute('data-name') || '');
+    var full = safeDecodeUri(tr.getAttribute('data-full') || '');
+    var name = safeDecodeUri(tr.getAttribute('data-name') || '');
     Array.prototype.forEach.call(wrap.querySelectorAll('tr.remote-fs-row'), function (x) { x.classList.remove('recover-row-selected'); });
     tr.classList.add('recover-row-selected');
     remoteFsSelected = { type: typ, name: name, fullPath: full };
@@ -2211,7 +2376,7 @@ function remoteFsEnsureTableDelegate() {
     var tr = ev.target.closest('tr.remote-fs-row');
     if (!tr) return;
     if ((tr.getAttribute('data-type') || '') !== 'dir') return;
-    var full = decodeURIComponent(tr.getAttribute('data-full') || '');
+    var full = safeDecodeUri(tr.getAttribute('data-full') || '');
     remoteFsCurrentPath = full;
     var pi = document.getElementById('remoteFsPathInput');
     if (pi) pi.value = remoteFsCurrentPath;
@@ -2222,6 +2387,10 @@ function remoteFsEnsureTableDelegate() {
 }
 
 function remoteFsApplyCurrentFolder() {
+  if (!String(remoteFsCurrentPath || '').replace(/\\/g, '').trim()) {
+    showToast('Open a drive or folder first (double-click a drive from This PC).', 'info');
+    return;
+  }
   if (typeof remoteFsApplyHook === 'function') {
     remoteFsApplyHook(remoteFsCurrentPath, true);
     closeRemoteFsModal();
@@ -2765,9 +2934,16 @@ async function loadRemoteLicenseStatus() {
   var el = document.getElementById('remoteLicenseContent');
   if (!el) return;
   el.innerHTML = '<span style="color:var(--muted)">Loading license status...</span>';
-  var ag = agents.find(function (a) { return a.machine === selMachine; });
-  var repo = (ag && ag.repo) ? ag.repo : '';
-  var r = await agentIpc('license_status', { repo: repo });
+  var eff = await getEffectiveBackupRepo();
+  if (eff.listError) {
+    el.innerHTML = '<div class="msg-err">' + escHtml(eff.listError) + '</div>';
+    return;
+  }
+  if (!eff.repo) {
+    el.innerHTML = '<div class="msg-err">' + escHtml('No backup repository path. Add a location under Backup, or set the agent repository when registering.') + '</div>';
+    return;
+  }
+  var r = await agentIpc('license_status', { repo: eff.repo });
   if (!r.ok) { el.innerHTML = '<div class="msg-err">' + escHtml(r.error || r.message || 'Failed to load license status') + '</div>'; return; }
   var f = r.fields || {};
   var allFields = Object.assign({}, f);
@@ -2908,6 +3084,98 @@ function renderMachinePanel() {
 // ---------------------------------------------------------------------------
 // Load machine commands
 // ---------------------------------------------------------------------------
+function formatCmdDeliveryMeta(c) {
+  var a = Number((c && c.ack_count) || 0);
+  var r = Number((c && c.result_count) || 0);
+  var da = Number((c && c.dup_ack_count) || 0);
+  var dr = Number((c && c.dup_result_count) || 0);
+  var s = 'Delivery ack ' + a + ' / result ' + r;
+  if (da || dr) s += ' · dup ack ' + da + ' / dup result ' + dr;
+  return s;
+}
+
+function cmdQueueStatusBadge(c) {
+  var st = String(c.status || '');
+  var pretty = st ? st.charAt(0).toUpperCase() + st.slice(1) : 'Unknown';
+  return statusDisplayBadge(st, pretty);
+}
+
+function cmdQueueRowHtml(c) {
+  var id = String(c.id || '');
+  var idSafe = jsAttrString(id);
+  var whenHtml = '<div class="cmd-when-block">';
+  if (c.schedule_utc) {
+    whenHtml += '<div><span class="cmd-k">Scheduled</span> ' + escHtml(fmtTs(c.schedule_utc)) + '</div>';
+  }
+  whenHtml += '<div><span class="cmd-k">Queued</span> ' + escHtml(fmtTs(c.created)) + '</div></div>';
+  var args = (c.args || '').trim();
+  var argsHtml = args
+    ? detailCell(domSafeId(id) + '-args', args)
+    : '<span class="cmd-meta-muted">No arguments</span>';
+  var metaBits = [];
+  if (c.createdBy) metaBits.push('By ' + escHtml(c.createdBy));
+  if (c.correlation_id) {
+    var cid = String(c.correlation_id);
+    metaBits.push('Correlation ' + escHtml(cid.length > 22 ? cid.slice(0, 22) + '\u2026' : cid));
+  }
+  metaBits.push(escHtml(formatCmdDeliveryMeta(c)));
+  var metaHtml = '<div class="cmd-meta-sub">' + metaBits.join(' · ') + '</div>';
+  var resRaw = (c.result || '').trim();
+  var resHtml = detailCell(domSafeId(id) + '-res', resRaw || '-');
+  var actions = '';
+  if (c.status === 'pending' || c.status === 'completed' || c.status === 'failed' || c.status === 'expired') {
+    actions = '<button type="button" class="btn btn-ghost btn-sm" onclick="delCmd(\'' + idSafe + '\')" title="Remove this queue entry">Remove</button>';
+  }
+  return '<tr>'
+    + '<td class="td-status">' + cmdQueueStatusBadge(c) + '</td>'
+    + '<td class="td-cmd"><span class="cmd-name">' + escHtml(c.command || '') + '</span></td>'
+    + '<td class="td-request">' + whenHtml + '<div class="cmd-args-block">' + argsHtml + '</div>' + metaHtml + '</td>'
+    + '<td class="td-result">' + resHtml + '</td>'
+    + '<td class="td-actions">' + actions + '</td>'
+    + '</tr>';
+}
+
+function clearCmdQueueFilter() {
+  var finp = document.getElementById('cmdQueueFilter');
+  if (finp) finp.value = '';
+  renderCmdQueueTable();
+}
+
+function onCmdQueueFilterInput() {
+  renderCmdQueueTable();
+}
+
+function renderCmdQueueTable() {
+  var el = document.getElementById('machCmdTable');
+  if (!el) return;
+  var finp = document.getElementById('cmdQueueFilter');
+  var filterRaw = finp ? (finp.value || '') : '';
+  var ft = filterRaw.toLowerCase().trim();
+  var cmds = machineCommands;
+  if (ft) {
+    cmds = cmds.filter(function (c) {
+      var blob = [c.command, c.args, c.status, c.createdBy, c.correlation_id, c.result, c.schedule_utc, c.created].map(function (x) {
+        return String(x || '').toLowerCase();
+      }).join(' ');
+      return blob.indexOf(ft) >= 0;
+    });
+  }
+  if (!machineCommands.length) {
+    el.innerHTML = '<div class="empty">No commands queued for this machine.</div>';
+    return;
+  }
+  if (!cmds.length) {
+    el.innerHTML = '<div class="empty">No commands match this filter. <button type="button" class="btn btn-ghost btn-sm" onclick="clearCmdQueueFilter()">Clear filter</button></div>';
+    return;
+  }
+  var h = '<table class="cmd-queue-table"><thead><tr>'
+    + '<th>Status</th><th>Command</th><th>Request</th><th>Result</th><th></th>'
+    + '</tr></thead><tbody>';
+  for (var i = 0; i < cmds.length; i++) h += cmdQueueRowHtml(cmds[i]);
+  h += '</tbody></table>';
+  el.innerHTML = h;
+}
+
 async function loadMachineCommands() {
   var url = API + '/commands?machine=' + encodeURIComponent(selMachine);
   if (selPlan) url += '&plan=' + encodeURIComponent(selPlan);
@@ -2917,32 +3185,20 @@ async function loadMachineCommands() {
   machineCommands = cmds;
   var clrBtn = document.getElementById('clearCmdsBtn');
   if (clrBtn) clrBtn.style.display = cmds.length ? '' : 'none';
-  var h = '';
-  if (!cmds.length) {
-    h = '<div class="empty" style="padding:1rem">No commands queued.</div>';
-  } else {
-    h = '<table><thead><tr><th>Command</th><th>Args</th><th>Status</th><th>Schedule</th><th>Created</th><th>By</th><th>Delivery</th><th>Correlation</th><th>Result</th><th></th></tr></thead><tbody>';
-    for (var i = 0; i < cmds.length; i++) {
-      var c = cmds[i];
-      h += '<tr><td style="font-weight:600;white-space:nowrap">' + escHtml(c.command) + '</td>'
-        + '<td style="max-width:320px">' + detailCell(domSafeId(c.id) + '-args', c.args || '') + '</td>'
-        + '<td>' + badge(c.status === 'completed' ? 'success' : c.status === 'pending' ? 'warning' : c.status === 'running' ? 'warning' : c.status === 'expired' ? 'cancelled' : c.status) + '</td>'
-        + '<td style="white-space:nowrap">' + (c.schedule_utc ? fmtTs(c.schedule_utc) : 'Now') + '</td>'
-        + '<td style="white-space:nowrap">' + fmtTs(c.created) + '</td>'
-        + '<td>' + escHtml(c.createdBy || '') + '</td>'
-        + '<td style="font-size:.78rem">' + deliveryCell(c) + '</td>'
-        + '<td style="font-size:.78rem;max-width:180px">' + detailCell(domSafeId(c.id) + '-corr', c.correlation_id || '-') + '</td>'
-        + '<td style="font-size:.78rem;max-width:320px">' + detailCell(domSafeId(c.id) + '-result', c.result || '-') + '</td>'
-        + '<td>';
-      if (c.status === 'pending' || c.status === 'completed' || c.status === 'failed' || c.status === 'expired') {
-        h += '<button class="btn btn-danger btn-sm" onclick="delCmd(\'' + jsAttrString(String(c.id || '')) + '\')">Del</button>';
-      }
-      h += '</td></tr>';
-    }
-    h += '</tbody></table>';
-  }
-  document.getElementById('machCmdTable').innerHTML = h;
+  renderCmdQueueTable();
   renderMachineLogs();
+}
+
+function resetCmdForm() {
+  var op = document.getElementById('cmdOp');
+  var args = document.getElementById('cmdArgs');
+  var sched = document.getElementById('cmdScheduleLocal');
+  var msg = document.getElementById('cmdMsg');
+  if (op) op.value = 'backup';
+  if (args) args.value = '';
+  if (sched) sched.value = '';
+  if (msg) msg.innerHTML = '';
+  updateCmdArgsHint();
 }
 
 // ---------------------------------------------------------------------------
@@ -3778,7 +4034,187 @@ async function loadSettings() {
     if (!managerCfg) managerCfg = { apiKey: s.apiKey };
     var sidebarVer = document.getElementById('sidebarVer');
     if (sidebarVer && s.version) sidebarVer.textContent = 'v' + s.version;
+
+    var pBase = document.getElementById('settingsPortalBaseUrl');
+    var pApp = document.getElementById('settingsManagerAppId');
+    var pKey = document.getElementById('settingsManagerKey');
+    var pHint = document.getElementById('settingsPortalJwtHint');
+    var linkAcct = document.getElementById('linkPortalAccount');
+    if (pBase) pBase.value = (s.portalBaseUrl || '').trim() || LIC_SERVER_URL;
+    if (pApp) pApp.value = (s.managerAppId || '').trim();
+    if (pKey) pKey.value = '';
+    if (pHint) {
+      pHint.value = s.portalJwtConfigured ? (s.portalJwtHint || 'Configured') : '';
+      pHint.placeholder = s.portalJwtConfigured ? '' : 'Not configured';
+    }
+    if (linkAcct) {
+      var b = (s.portalBaseUrl || '').trim() || LIC_SERVER_URL;
+      linkAcct.href = b.replace(/\/+$/, '') + '/account';
+    }
+    var ov = document.getElementById('portalOverviewBox');
+    if (ov && !ov.dataset.sticky) ov.innerHTML = '';
+    if (s.portalJwtConfigured) await refreshPortalOverview();
   }
+}
+
+function portalOverviewHtml(data) {
+  if (!data || typeof data !== 'object') return '<div class="empty">No data.</div>';
+  var prof = data.profile || {};
+  var email = escHtml(prof.email || '');
+  var fullName = escHtml(prof.full_name || prof.fullName || '');
+  var company = escHtml(prof.company_name || prof.companyName || '');
+  var licenses = data.licenses || [];
+  var machines = data.machines || [];
+  var h = '<div style="margin-bottom:.5rem"><strong>Account</strong> ';
+  if (fullName) h += fullName + ' · ';
+  h += email;
+  if (company) h += ' · ' + company;
+  h += '</div>';
+  h += '<div style="margin-bottom:.35rem"><strong>Licenses</strong> (' + licenses.length + ')</div>';
+  if (!licenses.length) h += '<div class="empty" style="margin:.25rem 0">None</div>';
+  else {
+    h += '<table><thead><tr><th>Plan</th><th>Seats</th><th>Status</th><th>Expires</th></tr></thead><tbody>';
+    for (var i = 0; i < licenses.length; i++) {
+      var L = licenses[i];
+      h += '<tr><td>' + escHtml(L.planName || L.planId || '') + '</td><td>' + escHtml(String(L.seatLimit != null ? L.seatLimit : '')) + '</td><td>' + escHtml(L.status || '') + '</td><td>' + escHtml(L.expiresAt || '') + '</td></tr>';
+    }
+    h += '</tbody></table>';
+  }
+  h += '<div style="margin:.5rem 0 .35rem"><strong>Activations</strong> (' + machines.length + ')</div>';
+  if (!machines.length) h += '<div class="empty" style="margin:.25rem 0">None</div>';
+  else {
+    h += '<table><thead><tr><th>Machine</th><th>Last seen</th></tr></thead><tbody>';
+    for (var j = 0; j < machines.length; j++) {
+      var M = machines[j];
+      h += '<tr><td>' + escHtml(M.machineName || M.machineId || '') + '</td><td>' + escHtml(M.lastSeenAt || '') + '</td></tr>';
+    }
+    h += '</tbody></table>';
+  }
+  h += '<div style="margin-top:.75rem;padding-top:.75rem;border-top:1px solid var(--border,#ddd)">';
+  h += '<strong>PE media token (optional)</strong>';
+  h += '<div class="detail" style="margin:.25rem 0 .5rem">Download <code>bsafe-emergency.token</code> from the licensing server through this Manager (same connection as above). ';
+  h += 'Use on WinPE if you want <code>license-load-emergency</code> preload. Restore and list/verify do not require a license or this file; normal desktop backup still needs activation.</div>';
+  var licOpts = [];
+  for (var li = 0; li < licenses.length; li++) {
+    var Lic = licenses[li];
+    var lid = Lic.id || Lic.licenseId || '';
+    if (!lid) continue;
+    var label = (Lic.planName || Lic.planId || 'plan') + ' · ' + String(lid).slice(0, 8) + '…';
+    licOpts.push({ id: lid, label: label });
+  }
+  if (!licenses.length) {
+    h += '<div class="empty">Connect licensing and refresh overview to list licenses.</div>';
+  } else if (!licOpts.length) {
+    h += '<div class="empty">No license IDs in overview; check portal data.</div>';
+  } else {
+    h += '<div class="inline-form" style="flex-wrap:wrap;gap:.5rem;align-items:flex-end;margin-top:.35rem">';
+    h += '<div class="form-row"><label for="emergencyLicSel">License</label><select id="emergencyLicSel">';
+    for (var oi = 0; oi < licOpts.length; oi++) {
+      h += '<option value="' + escHtml(licOpts[oi].id) + '">' + escHtml(licOpts[oi].label) + '</option>';
+    }
+    h += '</select></div>';
+    h += '<div class="form-row"><label for="emergencyRepoPath">Repo path (on PE)</label>';
+    h += '<input id="emergencyRepoPath" type="text" placeholder="E:\\\\backups" style="min-width:14rem" spellcheck="false" autocomplete="off"></div>';
+    h += '<button type="button" class="btn btn-sm btn-primary" onclick="downloadEmergencyTokenFromPortal()">Download token</button>';
+    h += '</div>';
+  }
+  h += '</div>';
+  return h;
+}
+
+async function downloadEmergencyTokenFromPortal() {
+  var sel = document.getElementById('emergencyLicSel');
+  var inp = document.getElementById('emergencyRepoPath');
+  var licenseId = sel && sel.value ? String(sel.value).trim() : '';
+  var repoPath = inp && inp.value ? String(inp.value).trim() : '';
+  if (!licenseId) {
+    showToast('Choose a license (refresh overview if the list is empty)', 'error');
+    return;
+  }
+  if (!repoPath) {
+    showToast('Enter the backup repo path as used on the PE machine', 'error');
+    return;
+  }
+  var opts = { method: 'POST', headers: { 'Content-Type': 'application/json' } };
+  if (csrfToken) opts.headers['X-CSRF-Token'] = csrfToken;
+  opts.body = JSON.stringify({ licenseId: licenseId, repoPath: repoPath });
+  try {
+    var r = await fetch(API + '/licensing/portal-emergency-token', opts);
+    if (r.status === 401) {
+      window.location.href = '/login';
+      return;
+    }
+    if (!r.ok) {
+      var msg = 'Download failed';
+      try {
+        var j = await r.json();
+        if (j && j.error) msg = j.error;
+      } catch (_) {
+        msg = 'HTTP ' + r.status;
+      }
+      showToast(msg, 'error');
+      return;
+    }
+    var blob = await r.blob();
+    var url = URL.createObjectURL(blob);
+    var a = document.createElement('a');
+    a.href = url;
+    a.download = 'bsafe-emergency.token';
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+    showToast('Saved bsafe-emergency.token', 'success');
+  } catch (e) {
+    showToast(e.message || 'Download failed', 'error');
+  }
+}
+
+async function savePortalSettings() {
+  var pBase = document.getElementById('settingsPortalBaseUrl');
+  var pApp = document.getElementById('settingsManagerAppId');
+  var pKey = document.getElementById('settingsManagerKey');
+  var base = (pBase && pBase.value) ? pBase.value.trim() : '';
+  var appId = (pApp && pApp.value) ? pApp.value.trim() : '';
+  var key = (pKey && pKey.value) ? pKey.value.trim() : '';
+  if (!base) { showToast('Licensing site URL is required', 'error'); return; }
+  if (key.indexOf('bsm_') === 0 && !appId) {
+    showToast('Paste the manager app ID (bsapp_…) as well as the manager key.', 'error');
+    return;
+  }
+  var body = { portalBaseUrl: base };
+  if (appId) body.managerAppId = appId;
+  if (key) body.managerKey = key;
+  var res = await api('POST', API + '/settings', body);
+  if (!res.ok) { showToast(res.error || 'Save failed', 'error'); return; }
+  showToast('Licensing connection saved', 'success');
+  if (pKey) pKey.value = '';
+  var ov = document.getElementById('portalOverviewBox');
+  if (ov) ov.dataset.sticky = '';
+  await loadSettings();
+}
+
+async function disconnectPortal() {
+  var res = await api('POST', API + '/settings', { clearPortalJwt: true });
+  if (!res.ok) { showToast(res.error || 'Disconnect failed', 'error'); return; }
+  showToast('Licensing connection removed from server', 'success');
+  var ov = document.getElementById('portalOverviewBox');
+  if (ov) { ov.innerHTML = ''; ov.dataset.sticky = ''; }
+  await loadSettings();
+}
+
+async function refreshPortalOverview() {
+  var ov = document.getElementById('portalOverviewBox');
+  if (!ov) return;
+  ov.innerHTML = '<div class="empty">Loading…</div>';
+  var res = await api('GET', API + '/licensing/portal-overview');
+  if (!res.ok) {
+    ov.innerHTML = '<div class="empty">' + escHtml(res.error || 'Could not load overview') + '</div>';
+    ov.dataset.sticky = '1';
+    return;
+  }
+  ov.innerHTML = portalOverviewHtml(res.data);
+  ov.dataset.sticky = '1';
 }
 
 // ---------------------------------------------------------------------------

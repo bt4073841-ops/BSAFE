@@ -16,7 +16,7 @@ Complete list of routes, API endpoints, admin sections, and CLI for the PHP lice
 | `/login/mfa` | MFA verification step (after login when MFA enabled) |
 | `/signup` | Create account (request code, verify code) |
 | `/reset-password` | Password reset (request code, verify and set new password) |
-| `/account` | User dashboard: licenses, machines, upgrade, emergency token, profile, password, delete account |
+| `/account` | User dashboard: licenses, machines, BSAFE Manager connection keys, upgrade, emergency token, profile, password, delete account |
 | `/alerts` | Alerts (renewals, payment failures, security, maintenance); members only |
 | `/support` | Contact support form; members only |
 | `/downloads` | Agent and Manager installers; members only |
@@ -52,16 +52,21 @@ Complete list of routes, API endpoints, admin sections, and CLI for the PHP lice
 | POST | `/api/auth/reset-password/request` | Request password reset code (CSRF) |
 | POST | `/api/auth/reset-password/verify` | Verify code and set new password (CSRF) |
 
-### Account (Bearer JWT)
+### Account (Bearer session JWT or manager key `bsm_…`)
+
+Session JWT and long-lived **manager connection keys** (My account → BSAFE Manager connection) use `Authorization: Bearer <token>`. New manager keys are created with a public **manager app ID** (`appId` / `bsapp_…` in the create response) and a secret **manager key** (`token` / `bsm_…`, shown once). API calls with a `bsm_` bearer token must also send `X-BSAFE-Manager-App-Id: <bsapp_…>` when the stored row has an app id (legacy rows may omit the header).
 
 | Method | Path | Description |
 |--------|------|-------------|
 | GET | `/api/account/me` | Profile and unreadAlerts count |
 | GET | `/api/account/overview` | Licenses, machines, upgrade options |
+| GET | `/api/account/manager-tokens` | List manager connections (`appPublicId`, labels, dates; no secrets) |
+| POST | `/api/account/manager-tokens` | Create pair; response includes `appId` and `token` once (CSRF) |
+| DELETE | `/api/account/manager-tokens/:id` | Revoke a connection (CSRF) |
 | POST | `/api/account/profile` | Update profile (CSRF) |
 | POST | `/api/account/password` | Change password (CSRF) |
 | POST | `/api/account/delete` | Delete account (CSRF) |
-| POST | `/api/account/emergency-token` | Generate and download bsafe-emergency.token (CSRF) |
+| POST | `/api/account/emergency-token` | Generate and download `bsafe-emergency.token` (octet-stream). Body: `licenseId`, `repoPath`. CSRF when no Bearer; Bearer = portal JWT or Manager key + `X-BSAFE-Manager-App-Id`. Optional PE preload (`license-load-emergency`); not normal desktop activate. |
 
 ### Alerts (Bearer JWT)
 
@@ -102,8 +107,8 @@ Complete list of routes, API endpoints, admin sections, and CLI for the PHP lice
 | GET | `/api/licenses/public-key` | RS256 public key (PEM) for client verification |
 | POST | `/api/licenses/activate` | Activate machine (license key in body) |
 | POST | `/api/licenses/refresh` | Refresh entitlement (license key in body) |
-| POST | `/api/licenses/revoke` | Revoke machine (CSRF, auth; body: licenseId, machineId) |
-| POST | `/api/licenses/emergency-token/upload` | Upload emergency token file (ticket-based; no session) |
+| POST | `/api/licenses/revoke` | Revoke machine (CSRF + account Bearer JWT; body: `licenseKey`, `machineId`) |
+| POST | `/api/licenses/emergency-token/upload` | Optional server-side archive: validates license key + machine activation, stores base64 token in `lic-data` (not used by shipped Agent/Manager; prefer `POST /api/account/emergency-token`) |
 
 ### Updates (agent)
 

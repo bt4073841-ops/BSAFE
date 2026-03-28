@@ -15,34 +15,49 @@
   <div class="container">
     <div class="card">
       <h1>User documentation</h1>
-      <p class="lead">Guides and reference for using BSAFE: Agent, Manager, and the web portal.</p>
-      <p style="color:#6b7a99;font-size:0.95rem;">New here? Start with <a href="USER_GETTING_STARTED.html">Getting started</a> (install uses <code>bsafe_agent.msi</code> in most deployments).</p>
+      <p class="lead">Guides and reference for BSAFE Agent (desktop), BSAFE Manager (browser), the licensing portal, and the <code>bsafe.exe</code> command line.</p>
+      <p style="color:#6b7a99;font-size:0.95rem;">New here? Start with <a href="USER_GETTING_STARTED.html">Getting started</a>. Install package is usually <code>bsafe_agent.msi</code>.</p>
 
-      <h2>Getting started</h2>
+      <h2>Quick start and UI map</h2>
       <ul>
-        <li><a href="USER_GETTING_STARTED.html">Getting started</a> – Install, configure, first backup</li>
-        <li><a href="USER_CONFIGURATOR_REFERENCE.html">Configurator UI map</a> – exact Backup, License, Logs, and other labels in the Local app</li>
+        <li><a href="USER_GETTING_STARTED.html">Getting started</a> – Install, service, license, Manager, first backup</li>
+        <li><a href="USER_CONFIGURATOR_REFERENCE.html">BSAFE Agent UI map</a> – Every main section and label</li>
+        <li><a href="USER_SCREENSHOT_PREVIEW.html">Screenshot preview</a> – Images used across these pages</li>
       </ul>
 
-      <h2>Agent and Manager</h2>
+      <h2>BSAFE Agent (desktop)</h2>
       <ul>
-        <li><a href="DOCUMENTATION.html">Agent command reference</a> – bsafe.exe CLI and options</li>
-        <li><a href="DOCUMENTATION_SERVER.html">Manager reference</a> – Dashboard, join keys, remote commands</li>
-        <li><a href="USER_LOCAL_APP_LICENSING.html">Local app: Licensing</a> – Activate, refresh, clear cache</li>
-        <li><a href="USER_LOCAL_APP_PLANS.html">Local app: Plans</a> – Add plans, run backup</li>
-        <li><a href="USER_LOCAL_MANAGER_GUIDE.html">Manager guide</a> – Join keys, managed machines</li>
+        <li><a href="USER_CONFIGURATOR_REFERENCE.html">UI map</a> – Every section, labels, service name</li>
+        <li><a href="USER_LOCAL_APP_LICENSING.html">Licensing</a> – Activate, refresh, status, clear cache</li>
+        <li><a href="USER_LOCAL_APP_PLANS.html">Backup and plans</a> – Destinations, sources, encryption, Repo browser, schedules, catch-up</li>
+        <li><a href="USER_TROUBLESHOOTING_ACTIVATION_CONNECTION.html">Activation and connection</a> – License server or Manager reachability</li>
       </ul>
 
-      <h2>Portal and licensing</h2>
+      <h2>BSAFE Manager (browser)</h2>
       <ul>
-        <li><a href="USER_PORTAL_USER_GUIDE.html">Portal user guide</a> – Account, store, downloads, support</li>
-        <li><a href="DOCUMENTATION_LICENSING_SERVER.html">Licensing and portal overview</a> – Store, plans, admin</li>
+        <li><a href="USER_LOCAL_MANAGER_GUIDE.html">Manager guide</a> – Sign in, dashboard, join keys, settings, audit</li>
+        <li><a href="USER_MANAGER_RECOVER_REMOTE.html">Recover and remote browsing</a> – Recover tab, browse agent computer, manifest browse, Commands</li>
+        <li><a href="DOCUMENTATION_SERVER.html">Manager reference</a> – Install, TLS, API, storage (long-form)</li>
+      </ul>
+
+      <h2>Portal and licensing server</h2>
+      <ul>
+        <li><a href="USER_PORTAL_USER_GUIDE.html">Portal user guide</a> – Account, store, downloads, alerts, support</li>
+        <li><a href="DOCUMENTATION_LICENSING_SERVER.html">Licensing and portal overview</a> – Deployment-oriented reference</li>
+      </ul>
+
+      <h2>Command line (full reference)</h2>
+      <ul>
+        <li><a href="DOCUMENTATION.html">Agent command reference</a> – All <code>bsafe.exe</code> commands and options (includes Server Core)</li>
       </ul>
 
       <h2>Troubleshooting</h2>
       <ul>
-        <li><a href="USER_TROUBLESHOOTING_ACTIVATION_CONNECTION.html">Activation and connection</a> – Connection errors, seat limit, offline</li>
+        <li><a href="USER_TROUBLESHOOTING_ACTIVATION_CONNECTION.html">Activation and connection</a></li>
       </ul>
+
+      <h2>Screenshot capture (maintainers)</h2>
+      <p style="font-size:0.95rem;color:#9eb1cf;">Scripts and requirements: <code>tools/README_DOC_SCREENSHOTS.md</code>, <code>tools/requirements-doc-capture.txt</code>. Image checklist: <a href="images/README.md"><code>images/README.md</code></a>.</p>
 
       <h2>Legal</h2>
       <ul>

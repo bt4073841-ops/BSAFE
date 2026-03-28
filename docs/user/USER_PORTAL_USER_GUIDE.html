@@ -43,6 +43,14 @@
         <li><code>/support</code> contact support (members only; subject and message form, throttled)</li>
       </ul>
       <p>If your portal is deployed under a subdirectory (e.g. <code>https://example.com/license</code>), all paths are prefixed (e.g. <code>/license/store</code>, <code>/license/login</code>).</p>
+      <figure class="doc-screenshot">
+        <img src="images/portal-docs-overview.png" alt="Portal documentation overview" loading="lazy">
+        <figcaption>Website documentation (<code>/docs/overview</code>, <code>portal-docs-overview.png</code>).</figcaption>
+      </figure>
+      <figure class="doc-screenshot">
+        <img src="images/portal-downloads.png" alt="Portal downloads" loading="lazy">
+        <figcaption>Downloads (<code>portal-downloads.png</code>; members only).</figcaption>
+      </figure>
 
       <h2>Account creation and login</h2>
       <ol>
@@ -51,6 +59,14 @@
         <li>Sign in at <code>/login</code>.</li>
         <li>If MFA is enabled, complete MFA verification.</li>
       </ol>
+      <figure class="doc-screenshot">
+        <img src="images/portal-signup.png" alt="Portal sign up page" loading="lazy">
+        <figcaption>Sign up (<code>portal-signup.png</code>).</figcaption>
+      </figure>
+      <figure class="doc-screenshot">
+        <img src="images/portal-login.png" alt="Portal sign in page" loading="lazy">
+        <figcaption>Sign in (<code>portal-login.png</code>).</figcaption>
+      </figure>
 
       <h2>Password reset flow</h2>
       <ol>
@@ -58,6 +74,10 @@
         <li>Request reset code for your email.</li>
         <li>Verify code and set new password.</li>
       </ol>
+      <figure class="doc-screenshot">
+        <img src="images/portal-reset-password.png" alt="Portal password reset" loading="lazy">
+        <figcaption>Password reset request (<code>portal-reset-password.png</code>).</figcaption>
+      </figure>
       <div class="callout callout-tip">
         <div class="callout-title">Tip</div>
         <p>If reset emails are delayed, wait a short period before requesting another code to avoid rate-limit delays.</p>
@@ -69,9 +89,18 @@
         <li>Change password.</li>
         <li>Review licenses and active machine associations.</li>
         <li>Manage linked identities where enabled.</li>
+        <li><strong>BSAFE Manager connection:</strong> create a Manager connection pair from <strong>My account -> BSAFE Manager connection</strong>. Copy the <code>bsapp_...</code> manager app ID and one-time <code>bsm_...</code> manager key into your on-prem Manager <strong>Settings</strong> page. You can revoke any pair from the table when a Manager is retired.</li>
         <li><strong>Alerts:</strong> an alerts icon (bell) in the nav shows unread count. Click it or go to <code>/alerts</code> to view: licenses nearing renewal, payment failures, login/account security events, and site maintenance notices. Mark alerts as read when done.</li>
-        <li><strong>Emergency token:</strong> generate a repo-bound token for offline recovery. Select a license, enter the repo path (e.g. <code>E:\backups</code>), and click "Generate and download". Save the file as <code>bsafe-emergency.token</code> in the repo root. When the license server is unreachable, BSAFE will use it automatically. No expiry, no usage limit.</li>
+        <li><strong>Emergency token:</strong> repo-bound file for WinPE or air-gapped preload (<code>license-load-emergency</code>). Select a license, enter the repo path (e.g. <code>E:\backups</code>), and download. Restore and read-only recovery commands do not require it. No expiry, no usage limit.</li>
       </ul>
+      <figure class="doc-screenshot">
+        <img src="images/portal-account-overview.png" alt="Portal account overview" loading="lazy">
+        <figcaption>Account overview (<code>portal-account-overview.png</code>).</figcaption>
+      </figure>
+      <figure class="doc-screenshot">
+        <img src="images/portal-manager-connection.png" alt="Portal BSAFE Manager connection" loading="lazy">
+        <figcaption><strong>BSAFE Manager connection</strong> (<code>portal-manager-connection.png</code>; blur secrets).</figcaption>
+      </figure>
 
       <h2>Licenses and machines for users</h2>
       <ul>
@@ -86,6 +115,10 @@
         <li>Paid plans may use card checkout (Stripe) or PayPal.</li>
         <li>If payment providers are not configured, your org may use manual provisioning.</li>
       </ul>
+      <figure class="doc-screenshot">
+        <img src="images/portal-store.png" alt="Portal store" loading="lazy">
+        <figcaption>Store (<code>portal-store.png</code>).</figcaption>
+      </figure>
 
       <h2>User-side security tips</h2>
       <ul>
@@ -103,6 +136,10 @@
         <li><strong>Security:</strong> login or account attack detected. If it was not you, change your password and enable MFA.</li>
         <li><strong>Maintenance:</strong> planned downtime or site notices from the operator.</li>
       </ul>
+      <figure class="doc-screenshot">
+        <img src="images/portal-alerts.png" alt="Portal alerts" loading="lazy">
+        <figcaption>Alerts (<code>portal-alerts.png</code>).</figcaption>
+      </figure>
 
       <h2>When to contact support</h2>
       <ul>
@@ -113,6 +150,10 @@
         <li>Account locked out or email change cannot be verified.</li>
       </ul>
       <p>Signed-in members can use the <strong>Support</strong> page (<code>/support</code>) to send a message. Enter a subject and body; the message is emailed to the configured support address. Limited to 5 messages per hour. If you are rate-limited on login or password reset, contact support through another channel (e.g. email) so an admin can unblock you.</p>
+      <figure class="doc-screenshot">
+        <img src="images/portal-support.png" alt="Portal support form" loading="lazy">
+        <figcaption>Support (<code>portal-support.png</code>).</figcaption>
+      </figure>
       <div class="callout callout-important">
         <div class="callout-title">Important</div>
         <p>For billing issues, include order timestamp and account email to speed up verification.</p>
@@ -120,7 +161,8 @@
 
       <h2>Next steps</h2>
       <ul>
-        <li>Local app licensing usage: <a href="USER_LOCAL_APP_LICENSING.html"><code>USER_LOCAL_APP_LICENSING.html</code></a></li>
+        <li>Downloads: capture <code>portal-downloads.png</code> and see <a href="USER_GETTING_STARTED.html">Getting started</a> for install.</li>
+        <li>BSAFE Agent licensing: <a href="USER_LOCAL_APP_LICENSING.html"><code>USER_LOCAL_APP_LICENSING.html</code></a></li>
         <li>Activation and connection troubleshooting: <a href="USER_TROUBLESHOOTING_ACTIVATION_CONNECTION.html"><code>USER_TROUBLESHOOTING_ACTIVATION_CONNECTION.html</code></a></li>
       </ul>
     </div>

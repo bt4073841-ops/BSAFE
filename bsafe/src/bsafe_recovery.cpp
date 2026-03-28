@@ -1195,6 +1195,19 @@ bool UpdateUsnStateInBst(const fs::path& repoRoot, const std::wstring& safeVolum
 
 bool ListPlansFromRepo(const fs::path& repoRoot, std::vector<BackupPlan>& outPlans) {
   outPlans.clear();
+  // No database file yet (no plan save and no backup): same as zero plans, not a read error.
+  std::error_code ec;
+  const fs::path bst = bst_path(repoRoot);
+  const bool bstExists = fs::is_regular_file(bst, ec);
+  ec.clear();
+  if (IsRepoEncrypted(repoRoot)) {
+    const fs::path bse = encrypted_bse_path(repoRoot);
+    const bool bseExists = fs::is_regular_file(bse, ec);
+    ec.clear();
+    if (!bstExists && !bseExists) return true;
+  } else if (!bstExists) {
+    return true;
+  }
   std::string xml;
   if (!ReadRepoDatabaseXml(repoRoot, xml)) return false;
   // Missing <plans> section means "no plans yet", not parse failure.

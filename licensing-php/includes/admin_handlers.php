@@ -850,6 +850,53 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $action === 'save-billing') {
     $paypalClientId = trim((string) ($_POST['paypal_client_id'] ?? ''));
     $paypalSecret = trim((string) ($_POST['paypal_client_secret'] ?? ''));
     $paypalMode = in_array($_POST['paypal_mode'] ?? '', ['sandbox', 'live'], true) ? $_POST['paypal_mode'] : 'sandbox';
+    $stripePriceMapRaw = trim((string) ($_POST['stripe_price_map'] ?? ''));
+    if ($stripePriceMapRaw !== '') {
+        $decoded = json_decode($stripePriceMapRaw, true);
+        if (json_last_error() !== JSON_ERROR_NONE) {
+            $_SESSION['admin_message'] = 'Stripe price map: invalid JSON. Fix or clear the field.';
+            header('Location: ' . $adminBaseUrl . '/products?sub=billing');
+            exit;
+        }
+        if (!is_array($decoded)) {
+            $_SESSION['admin_message'] = 'Stripe price map: must be a JSON object (e.g. {"home":{"subscription":"price_..."}}).';
+            header('Location: ' . $adminBaseUrl . '/products?sub=billing');
+            exit;
+        }
+        // Reject JSON arrays like [{"subscription":"price_..."}] (PHP gives 0,1,... keys).
+        if (count($decoded) > 0 && array_keys($decoded) === range(0, count($decoded) - 1)) {
+            $_SESSION['admin_message'] = 'Stripe price map: must be an object keyed by plan id, not a JSON array.';
+            header('Location: ' . $adminBaseUrl . '/products?sub=billing');
+            exit;
+        }
+        foreach ($decoded as $planKey => $row) {
+            if (!is_string($planKey) || !preg_match('/^[a-z0-9_]{1,64}$/', $planKey)) {
+                $_SESSION['admin_message'] = 'Stripe price map: invalid plan key. Use ids like home, small_business, enterprise.';
+                header('Location: ' . $adminBaseUrl . '/products?sub=billing');
+                exit;
+            }
+            if (!is_array($row)) {
+                $_SESSION['admin_message'] = 'Stripe price map: each plan must be an object with optional subscription and perpetual price ids.';
+                header('Location: ' . $adminBaseUrl . '/products?sub=billing');
+                exit;
+            }
+            foreach (['subscription', 'perpetual'] as $pt) {
+                if (!array_key_exists($pt, $row)) {
+                    continue;
+                }
+                $pid = trim((string) $row[$pt]);
+                if ($pid === '') {
+                    continue;
+                }
+                if (!preg_match('/^price_[a-zA-Z0-9]+$/', $pid)) {
+                    $_SESSION['admin_message'] = 'Stripe price map: ' . $planKey . '.' . $pt . ' must be empty or a Stripe Price id (price_...).';
+                    header('Location: ' . $adminBaseUrl . '/products?sub=billing');
+                    exit;
+                }
+            }
+        }
+        $stripePriceMapRaw = json_encode($decoded, JSON_UNESCAPED_SLASHES);
+    }
     $store->upsertSiteSetting('site_url', $siteUrl, $now);
     $store->upsertSiteSetting('paypal_client_id', $paypalClientId, $now);
     $store->upsertSiteSetting('paypal_mode', $paypalMode, $now);
@@ -860,6 +907,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $action === 'save-billing') {
     $store->upsertSiteSetting('stripe_font_family', $stripeFont, $now);
     $store->upsertSiteSetting('stripe_border_style', $stripeBorder, $now);
     $store->upsertSiteSetting('paypal_brand_name', $paypalBrandName, $now);
+    $store->upsertSiteSetting('stripe_price_map', $stripePriceMapRaw, $now);
     if ($stripeSecret !== '') $store->upsertSiteSetting('stripe_secret_key', $stripeSecret, $now);
     if ($stripeWebhook !== '') $store->upsertSiteSetting('stripe_webhook_secret', $stripeWebhook, $now);
     if ($paypalSecret !== '') $store->upsertSiteSetting('paypal_client_secret', $paypalSecret, $now);
