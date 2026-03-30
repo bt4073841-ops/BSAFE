@@ -8,6 +8,7 @@ declare(strict_types=1);
 
 require_once __DIR__ . '/admin_resolve.php';
 require_once __DIR__ . '/csrf.php';
+require_once __DIR__ . '/secret_store.php';
 
 $_bsafe_ajax_actions = ['test-smtp', 'send-test-email'];
 $_bsafe_is_xhr = !empty($_SERVER['HTTP_X_REQUESTED_WITH']) && strtolower($_SERVER['HTTP_X_REQUESTED_WITH']) === 'xmlhttprequest';
@@ -509,6 +510,164 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $action === 'save-site-settings') {
     if ($supportEmail !== '' || $store->getSiteSetting('support_email') !== null) $store->upsertSiteSetting('support_email', $supportEmail, $now);
     $_SESSION['admin_message'] = 'Site settings saved.';
     header('Location: ' . $adminBaseUrl . '/site');
+    exit;
+}
+
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && $action === 'ensure-secret-store-key') {
+    if (secret_store_get_configured_key_bytes($store, $cfg ?? []) !== '') {
+        $_SESSION['admin_message'] = 'Secret store key is already configured.';
+    } else {
+        secret_store_resolve_key_bytes($store, $cfg ?? []);
+        $_SESSION['admin_message'] = 'Secret store key generated and saved to site settings.';
+    }
+    header('Location: ' . $adminBaseUrl . '/site?sub=site-settings');
+    exit;
+}
+
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && $action === 'download-site-secrets-backup') {
+    require_once __DIR__ . '/admin_site_secrets_backup.php';
+    if (empty($_POST['confirm_secrets_backup'])) {
+        $_SESSION['admin_message'] = 'Confirm the warning checkbox to download the secrets backup.';
+        header('Location: ' . $adminBaseUrl . '/site?sub=secrets-backup');
+        exit;
+    }
+    $body = bsafe_format_site_secrets_backup($store, $cfg ?? []);
+    $fn = 'bsafe-site-secrets-' . gmdate('Ymd-His') . 'Z.txt';
+    header('Content-Type: text/plain; charset=utf-8');
+    header('Content-Disposition: attachment; filename="' . $fn . '"');
+    header('Content-Length: ' . (string) strlen($body));
+    header('Cache-Control: no-store, no-cache, must-revalidate');
+    header('Pragma: no-cache');
+    header('X-Content-Type-Options: nosniff');
+    echo $body;
+    exit;
+}
+
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && $action === 'download-site-full-backup') {
+    require_once __DIR__ . '/admin_site_full_backup.php';
+    if (empty($_POST['confirm_full_site_backup'])) {
+        $_SESSION['admin_message'] = 'Confirm the checkbox to download the full site backup.';
+        header('Location: ' . $adminBaseUrl . '/site?sub=site-archive');
+        exit;
+    }
+    if (!class_exists(ZipArchive::class)) {
+        $_SESSION['admin_message'] = 'PHP zip extension (ZipArchive) is not enabled. Ask your host to enable it.';
+        header('Location: ' . $adminBaseUrl . '/site?sub=site-archive');
+        exit;
+    }
+    @set_time_limit(600);
+    $useJson = ($cfg['storage'] ?? '') !== 'sqlite';
+    $pdo = $GLOBALS['bsafe_admin_pdo'] ?? null;
+    if (!$useJson && !($pdo instanceof PDO) && isset($store) && method_exists($store, 'getPdo')) {
+        $pdo = $store->getPdo();
+    }
+    if (!$useJson && !($pdo instanceof PDO)) {
+        $_SESSION['admin_message'] = 'SQLite connection is not available for backup.';
+        header('Location: ' . $adminBaseUrl . '/site?sub=site-archive');
+        exit;
+    }
+    $includeConfig = !empty($_POST['include_config_php']);
+    $result = bsafe_create_site_full_backup_zip($dataDir, $cfg ?? [], $useJson, $useJson ? null : $pdo, $includeConfig);
+    if (!$result['ok']) {
+        $_SESSION['admin_message'] = $result['error'] ?? 'Backup failed.';
+        header('Location: ' . $adminBaseUrl . '/site?sub=site-archive');
+        exit;
+    }
+    $zipPath = $result['path'];
+    $fn = 'bsafe-site-backup-' . gmdate('Ymd-His') . 'Z.zip';
+    $size = @filesize($zipPath);
+    header('Content-Type: application/zip');
+    header('Content-Disposition: attachment; filename="' . $fn . '"');
+    if ($size !== false) {
+        header('Content-Length: ' . (string) $size);
+    }
+    header('Cache-Control: no-store, no-cache, must-revalidate');
+    header('Pragma: no-cache');
+    header('X-Content-Type-Options: nosniff');
+    readfile($zipPath);
+    @unlink($zipPath);
+    exit;
+}
+
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && $action === 'save-oauth-social-login') {
+    $now = iso_utc();
+    $siteUrl = trim((string) ($store->getSiteSetting('site_url') ?: ($cfg['site_url'] ?? '')));
+    $googleEnabled = !empty($_POST['oauth_google_enabled']);
+    $microsoftEnabled = !empty($_POST['oauth_microsoft_enabled']);
+    $gId = substr(trim((string) ($_POST['oauth_google_client_id'] ?? '')), 0, 512);
+    $gSec = (string) ($_POST['oauth_google_client_secret'] ?? '');
+    $clearGSec = !empty($_POST['oauth_google_clear_secret']);
+    $curGStored = (string) ($store->getSiteSetting('oauth_google_client_secret') ?: '');
+    try {
+        $curGPlain = secret_store_decrypt_value($curGStored, $store, $cfg ?? []);
+    } catch (Throwable $e) {
+        $curGPlain = '';
+    }
+
+    $mId = substr(trim((string) ($_POST['oauth_microsoft_client_id'] ?? '')), 0, 512);
+    $mSec = (string) ($_POST['oauth_microsoft_client_secret'] ?? '');
+    $clearMSec = !empty($_POST['oauth_microsoft_clear_secret']);
+    $curMStored = (string) ($store->getSiteSetting('oauth_microsoft_client_secret') ?: '');
+    try {
+        $curMPlain = secret_store_decrypt_value($curMStored, $store, $cfg ?? []);
+    } catch (Throwable $e) {
+        $curMPlain = '';
+    }
+    $mTenant = strtolower(trim((string) ($_POST['oauth_microsoft_tenant'] ?? 'common')));
+    if ($mTenant === '' || !preg_match('/^[a-z0-9._-]+$/i', $mTenant)) {
+        $mTenant = 'common';
+    }
+    if (strlen($mTenant) > 64) {
+        $mTenant = 'common';
+    }
+
+    if (($googleEnabled || $microsoftEnabled) && $siteUrl === '') {
+        $_SESSION['admin_message'] = 'Set Site URL first (Admin > Site > Site settings) before enabling social login.';
+        header('Location: ' . $adminBaseUrl . '/site?sub=social-login');
+        exit;
+    }
+    // Any non-empty secret must be encrypted before storing.
+    $wantsGoogleSecret = ($gSec !== '') || ($curGPlain !== '' && !$clearGSec);
+    $wantsMicrosoftSecret = ($mSec !== '') || ($curMPlain !== '' && !$clearMSec);
+    if (($wantsGoogleSecret || $wantsMicrosoftSecret) && !secret_store_has_key($store, $cfg ?? [])) {
+        $_SESSION['admin_message'] = 'Secret store key is not available (storage required).';
+        header('Location: ' . $adminBaseUrl . '/site?sub=social-login');
+        exit;
+    }
+
+    $nextGPlain = $gSec !== '' ? substr($gSec, 0, 512) : ($clearGSec ? '' : $curGPlain);
+    $nextMSPlain = $mSec !== '' ? substr($mSec, 0, 512) : ($clearMSec ? '' : $curMPlain);
+    if ($googleEnabled && ($gId === '' || $nextGPlain === '')) {
+        $_SESSION['admin_message'] = 'Google sign-in is enabled but Client ID or Client secret is missing.';
+        header('Location: ' . $adminBaseUrl . '/site?sub=social-login');
+        exit;
+    }
+    if ($microsoftEnabled && ($mId === '' || $nextMSPlain === '')) {
+        $_SESSION['admin_message'] = 'Microsoft sign-in is enabled but Client ID or Client secret is missing.';
+        header('Location: ' . $adminBaseUrl . '/site?sub=social-login');
+        exit;
+    }
+
+    $nextGStored = '';
+    $nextMStored = '';
+    try {
+        $nextGStored = $nextGPlain !== '' ? secret_store_encrypt_value($nextGPlain, $store, $cfg ?? []) : '';
+        $nextMStored = $nextMSPlain !== '' ? secret_store_encrypt_value($nextMSPlain, $store, $cfg ?? []) : '';
+    } catch (Throwable $e) {
+        $_SESSION['admin_message'] = 'Could not encrypt OAuth secret values. Check OpenSSL and secret store key.';
+        header('Location: ' . $adminBaseUrl . '/site?sub=social-login');
+        exit;
+    }
+
+    $store->upsertSiteSetting('oauth_google_enabled', $googleEnabled ? '1' : '0', $now);
+    $store->upsertSiteSetting('oauth_google_client_id', $gId, $now);
+    $store->upsertSiteSetting('oauth_google_client_secret', $nextGStored, $now);
+    $store->upsertSiteSetting('oauth_microsoft_enabled', $microsoftEnabled ? '1' : '0', $now);
+    $store->upsertSiteSetting('oauth_microsoft_client_id', $mId, $now);
+    $store->upsertSiteSetting('oauth_microsoft_client_secret', $nextMStored, $now);
+    $store->upsertSiteSetting('oauth_microsoft_tenant', $mTenant, $now);
+    $_SESSION['admin_message'] = 'Social login settings saved. OAuth secrets are stored encrypted at rest.';
+    header('Location: ' . $adminBaseUrl . '/site?sub=social-login');
     exit;
 }
 

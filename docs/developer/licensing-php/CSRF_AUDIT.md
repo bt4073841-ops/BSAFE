@@ -34,7 +34,7 @@ CSRF tokens protect against cross-site request forgery when a user is tricked in
 | POST /api/store/create-upgrade-checkout | Yes | window.api() | OK |
 | POST /api/account/billing-portal | Yes | window.api() | OK |
 | POST /api/account/manager-tokens | Yes | window.api() | OK |
-| PATCH /api/account/manager-tokens/:id | Yes | window.api() | OK |
+| PATCH /api/account/manager-tokens/:id | If no `Authorization: Bearer` | window.api(); Manager: Bearer renames connection | OK |
 | DELETE /api/account/manager-tokens/:id | Yes | window.api() | OK |
 | POST /api/admin/activity/clear-all | Yes | fetch + X-CSRF-Token | OK |
 | POST /api/admin/activity/reset-summary | Yes | fetch + X-CSRF-Token | OK |

@@ -14,6 +14,10 @@ Complete list of routes, API endpoints, admin sections, and CLI for the PHP lice
 | `/docs` | Documentation |
 | `/login` | Sign in (email + password) |
 | `/login/mfa` | MFA verification step (after login when MFA enabled) |
+| `/oauth/google/start` | Start Google OAuth sign-in |
+| `/oauth/google/callback` | Google OAuth callback |
+| `/oauth/microsoft/start` | Start Microsoft OAuth sign-in |
+| `/oauth/microsoft/callback` | Microsoft OAuth callback |
 | `/signup` | Create account (request code, verify code) |
 | `/reset-password` | Password reset (request code, verify and set new password) |
 | `/account` | User dashboard: licenses, machines, BSAFE Manager connection keys, upgrade, emergency token, profile, password, delete account |
@@ -26,6 +30,8 @@ Complete list of routes, API endpoints, admin sections, and CLI for the PHP lice
 | `/oops` | Generic error page (config/validation failures redirect here) |
 | `/admin` | Admin panel (admin role required) |
 | `/coming-soon` | Placeholder/coming soon page |
+
+**OAuth (Google / Microsoft)** sign-in must follow the email merge and verification rules in **[OAUTH_EMAIL_MERGE_POLICY.md](OAUTH_EMAIL_MERGE_POLICY.md)** so support and security stay aligned. **Admin &gt; Site &gt; Social login (Google / Microsoft)** stores client IDs, encrypted client secrets, redirect URIs (derived from Site URL), and step-by-step setup instructions for each provider.
 
 ---
 

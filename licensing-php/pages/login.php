@@ -1,8 +1,15 @@
 <?php
 /** Login page. Message area is created by JS so no pre-rendered error can flash. */
 $base = $basePath ?? '';
+$oauthGoogleHref = isset($oauthGoogleHref) && is_string($oauthGoogleHref) ? $oauthGoogleHref : '';
+$oauthMicrosoftHref = isset($oauthMicrosoftHref) && is_string($oauthMicrosoftHref) ? $oauthMicrosoftHref : '';
+$oauthErrorMessage = '';
+if (session_status() === PHP_SESSION_ACTIVE && !empty($_SESSION['oauth_error_message'])) {
+    $oauthErrorMessage = substr(trim((string) $_SESSION['oauth_error_message']), 0, 220);
+    unset($_SESSION['oauth_error_message']);
+}
 ?>
-<div class="wrap">
+<div class="wrap wrap-auth-narrow">
   <h1>Sign in</h1>
   <p class="subtitle">Access your BSAFE account</p>
   <div class="card" id="login-card">
@@ -12,6 +19,17 @@ $base = $basePath ?? '';
     <label for="pw">Password</label>
     <div class="pw-wrap"><input id="pw" type="password" placeholder="Password"></div>
     <button id="loginBtn">Sign in</button>
+    <?php if ($oauthGoogleHref !== '' || $oauthMicrosoftHref !== ''): ?>
+    <div class="text-muted" style="margin:.8rem 0 .55rem;text-align:center;font-size:.82rem">or continue with</div>
+    <div class="row" style="gap:.5rem">
+      <?php if ($oauthGoogleHref !== ''): ?>
+      <div style="min-width:0"><a class="btn btn-outline" style="display:block;text-align:center" href="<?= htmlspecialchars($oauthGoogleHref, ENT_QUOTES, 'UTF-8') ?>">Google</a></div>
+      <?php endif; ?>
+      <?php if ($oauthMicrosoftHref !== ''): ?>
+      <div style="min-width:0"><a class="btn btn-outline" style="display:block;text-align:center" href="<?= htmlspecialchars($oauthMicrosoftHref, ENT_QUOTES, 'UTF-8') ?>">Microsoft</a></div>
+      <?php endif; ?>
+    </div>
+    <?php endif; ?>
     <div id="msg-slot"></div>
   </div>
   <p class="mt-2 text-muted">Don't have an account? <a href="<?= $base ?>/signup">Sign up</a> | <a href="<?= $base ?>/reset-password">Forgot password?</a></p>
@@ -23,6 +41,7 @@ $GLOBALS['login_script'] = <<<SCRIPT
   var base = window.BSAFE_BASE_PATH || '';
   var card = document.getElementById('login-card');
   var msgSlot = document.getElementById('msg-slot');
+  var oauthErrorMessage = <?= json_encode($oauthErrorMessage) ?>;
   var msgEl = null;
   if (msgSlot) {
     msgEl = document.createElement('div');
@@ -99,6 +118,7 @@ $GLOBALS['login_script'] = <<<SCRIPT
   if (emailEl) emailEl.addEventListener('keydown', function(e){ if (e.key === 'Enter' && pwEl) pwEl.focus(); });
   if (pwEl) pwEl.addEventListener('keydown', function(e){ if (e.key === 'Enter') doLogin(); });
   if (loginBtn) loginBtn.addEventListener('click', doLogin);
+  if (oauthErrorMessage && window.setMsg) window.setMsg(oauthErrorMessage, 'error');
 })();
 </script>
 SCRIPT;

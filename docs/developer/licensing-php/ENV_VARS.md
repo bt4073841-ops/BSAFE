@@ -13,6 +13,7 @@ All `BSAFE_*` environment variables used by the licensing server. See also [GO_L
 | Variable | Purpose | Example |
 |----------|---------|---------|
 | `BSAFE_SITE_URL` | Public base URL (HTTPS). Used in emails and redirects. | `https://license.example.com` |
+| `BSAFE_SECRET_STORE_KEY` | 32-byte key for encrypting OAuth client secrets at rest. Accepts base64 (preferred) or 64-char hex. If unset, the app can generate and save a key to site settings on first OAuth save (Admin shows readiness on Site settings). | base64 random 32 bytes (or omit) |
 | `BSAFE_SMTP_HOST` | SMTP server host. | `smtp.example.com` |
 | `BSAFE_SMTP_USER` | SMTP username. | `noreply@example.com` |
 | `BSAFE_SMTP_PASS` | SMTP password. Required for signup and transactional emails. | (secret) |
@@ -28,6 +29,13 @@ All `BSAFE_*` environment variables used by the licensing server. See also [GO_L
 | `BSAFE_SMTP_ENCRYPTION` | `starttls`, `ssl`, or `none`. | `starttls` |
 | `BSAFE_DISABLE_LIVE_RATES` | If set, disables Frankfurter live fetches in the locale/rates helper used by `/api/cron/refresh-rates` (not used by the USD-only public store locale). | unset |
 | `BSAFE_DEBUG` | Allow `bsafebugs.php` from non-localhost when set to `1`. | unset |
+| `BSAFE_OAUTH_GOOGLE_ENABLED` | Fallback enable flag for Google sign-in (Admin site settings override this). | unset / `0` |
+| `BSAFE_OAUTH_GOOGLE_CLIENT_ID` | Google OAuth client ID fallback. | unset |
+| `BSAFE_OAUTH_GOOGLE_CLIENT_SECRET` | Google OAuth client secret fallback. | unset |
+| `BSAFE_OAUTH_MICROSOFT_ENABLED` | Fallback enable flag for Microsoft sign-in (Admin site settings override this). | unset / `0` |
+| `BSAFE_OAUTH_MICROSOFT_CLIENT_ID` | Microsoft OAuth client ID fallback. | unset |
+| `BSAFE_OAUTH_MICROSOFT_CLIENT_SECRET` | Microsoft OAuth client secret fallback. | unset |
+| `BSAFE_OAUTH_MICROSOFT_TENANT` | Microsoft authority tenant fallback (`common` or tenant GUID). | `common` |
 
 Config values in `config.php` and settings saved in Admin (e.g. SMTP, site_url) override these when set. Store/database settings take precedence over env and config.
 

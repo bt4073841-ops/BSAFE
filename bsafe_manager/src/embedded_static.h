@@ -429,8 +429,9 @@ static const std::string kEmbeddedDashboardHtml =
   </div>
   <div class="panel-card">
     <h3>Licensing portal (read-only)</h3>
-    <div class="detail">Connect to your account on the BSAFE licensing site. Sign in, open <strong>My account</strong>, then <strong>BSAFE Manager connection</strong>. Click <strong>Generate connection key</strong>. You will get two values (like Microsoft Entra): a <strong>manager app ID</strong> (<code>bsapp_</code>…) and a one-time <strong>manager key</strong> (<code>bsm_</code>…). Paste both below and save. One pair per Manager; you can revoke pairs on the website anytime. Values are stored only on this server. After you save and refresh the overview, you can download an optional <strong>PE media</strong> <code>bsafe-emergency.token</code> from this panel (proxied from the licensing server) for <code>license-load-emergency</code> preload. Use <strong>https</strong> in production; <strong>http</strong> only for localhost.</div>
+    <div class="detail">Connect to your account on the BSAFE licensing site. Sign in, open <strong>My account</strong>, then <strong>BSAFE Manager connection</strong>. Click <strong>Generate connection key</strong>. You will get two values (like Microsoft Entra): a <strong>manager app ID</strong> (<code>bsapp_</code>…) and a one-time <strong>manager key</strong> (<code>bsm_</code>…). Paste both below and save. Optionally set a <strong>connection name</strong> so this pair is easy to spot on the website (and in the Manager). One pair per Manager; you can revoke pairs on the website anytime. Values are stored only on this server. After you save and refresh the overview, you can download an optional <strong>PE media</strong> <code>bsafe-emergency.token</code> from this panel (proxied from the licensing server) for <code>license-load-emergency</code> preload. Use <strong>https</strong> in production; <strong>http</strong> only for localhost.</div>
     <div class="form-grid" style="margin-top:.5rem">
+      <div class="form-row"><label for="settingsPortalConnectionLabel">Connection name</label><input id="settingsPortalConnectionLabel" type="text" placeholder="e.g. Production Manager (optional; syncs to licensing site)" maxlength="120" spellcheck="true" autocomplete="off"></div>
       <div class="form-row"><label for="settingsPortalBaseUrl">Licensing site URL</label><input id="settingsPortalBaseUrl" type="text" placeholder="https://www.bsafesoft.com" autocomplete="off"></div>
       <div class="form-row"><label for="settingsManagerAppId">Manager app ID</label><input id="settingsManagerAppId" type="text" placeholder="bsapp_… (from My account)" spellcheck="false" autocomplete="off"></div>
       <div class="form-row"><label for="settingsManagerKey">Manager key</label><div class="pw-wrap"><input id="settingsManagerKey" type="password" placeholder="bsm_… shown once; leave blank to keep saved key" spellcheck="false" autocomplete="off"></div></div>
@@ -589,7 +590,8 @@ static const std::string kEmbeddedDashboardHtml =
           <div class="form-row"><label>Username (UNC)</label><input id="destAddUser" type="text" placeholder="DOMAIN\\user"></div>
           <div class="form-row"><label>Password (UNC)</label><div class="pw-wrap"><input id="destAddPass" type="password"></div></div>
         </div>
-        <div style="display:flex;gap:.5rem;flex-wrap:wrap;margin-top:.75rem">
+)_BE1_" +
+  R"_BE2_(        <div style="display:flex;gap:.5rem;flex-wrap:wrap;margin-top:.75rem">
           <button class="btn btn-primary btn-sm" onclick="saveDestination()">Save</button>
           <button class="btn btn-ghost btn-sm" onclick="clearDestForm()">Clear / New</button>
         </div>
@@ -598,8 +600,7 @@ static const std::string kEmbeddedDashboardHtml =
     </div>
 
     <!-- Plan List view -->
-)_BE1_" +
-  R"_BE2_(    <div id="bkPlanList" style="display:none">
+    <div id="bkPlanList" style="display:none">
       <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:.75rem;flex-wrap:wrap;gap:.5rem">
         <h3 class="agent-landing-title" style="margin:0">Backup Plans</h3>
         <div style="display:flex;gap:.5rem">
@@ -764,15 +765,15 @@ static const std::string kEmbeddedDashboardHtml =
     <div class="panel-card recover-browser-card" id="diskVolumesPanel" style="display:none">
       <h3>Disk snapshot volumes</h3>
       <p class="detail">This disk snapshot contains multiple volume backups. Select a volume to open its file browser, or use the disk manifest directly for a full-disk restore.</p>
-      <div id="diskVolumesContent"></div>
+)_BE2_" +
+  R"_BE3_(      <div id="diskVolumesContent"></div>
     </div>
 
     <div class="panel-card recover-browser-card">
       <h3>Snapshot file browser</h3>
       <p class="detail">Navigate folders, filter by name, double-click a folder to open. Select a file and use <strong>Extract on agent</strong> to run <code>get</code> on the machine.</p>
       <div class="recover-browser-toolbar">
-)_BE2_" +
-  R"_BE3_(        <button type="button" class="btn btn-ghost btn-sm" id="manifestUpBtn" onclick="manifestBrowseUp()" disabled>Up</button>
+        <button type="button" class="btn btn-ghost btn-sm" id="manifestUpBtn" onclick="manifestBrowseUp()" disabled>Up</button>
         <input type="text" id="manifestPathDisplay" class="recover-path-input" readonly value="" placeholder="Select a volume snapshot above">
         <input type="text" id="manifestFilterBox" class="recover-filter-input" placeholder="Filter by name" oninput="renderManifestBrowseTable()">
         <button type="button" class="btn btn-ghost btn-sm" onclick="refreshManifestBrowse()">Refresh</button>
@@ -949,12 +950,12 @@ static const std::string kEmbeddedDashboardHtml =
           <label for="licKey">License key (manual)</label>
           <input id="licKey" type="text" placeholder="BSAFE-XXXX-XXXX-XXXX-XXXX" spellcheck="false" autocomplete="off">
         </div>
-        <p class="detail" style="grid-column:1/-1;margin:0;max-width:40rem;font-size:.88rem">If the licensing site is unreachable, or you are using a key that is not on this account, type or paste the full key here. You can also edit the field after choosing from the dropdown.</p>
+)_BE3_" +
+  R"_BE4_(        <p class="detail" style="grid-column:1/-1;margin:0;max-width:40rem;font-size:.88rem">If the licensing site is unreachable, or you are using a key that is not on this account, type or paste the full key here. You can also edit the field after choosing from the dropdown.</p>
         <div class="form-row"><label style="display:flex;align-items:center;gap:.4rem;text-transform:none;letter-spacing:0;color:var(--text)"><input id="licDontVerify" type="checkbox"> Don't verify cert</label></div>
       </div>
       <div class="qa-actions" style="margin-top:.75rem">
-)_BE3_" +
-  R"_BE4_(        <button class="btn btn-primary btn-sm" onclick="queueLicenseActivate()">Activate</button>
+        <button class="btn btn-primary btn-sm" onclick="queueLicenseActivate()">Activate</button>
         <button class="btn btn-ghost btn-sm" onclick="queueLicenseRefresh()">Refresh License</button>
         <button class="btn btn-outline-danger btn-sm" onclick="queueLicenseClearCache()">Clear Cache</button>
       </div>
@@ -5934,8 +5935,10 @@ async function loadSettings() {
     var pBase = document.getElementById('settingsPortalBaseUrl');
     var pApp = document.getElementById('settingsManagerAppId');
     var pKey = document.getElementById('settingsManagerKey');
+    var pLbl = document.getElementById('settingsPortalConnectionLabel');
     var pHint = document.getElementById('settingsPortalJwtHint');
     var linkAcct = document.getElementById('linkPortalAccount');
+    if (pLbl) pLbl.value = (s.portalConnectionLabel != null && s.portalConnectionLabel !== undefined) ? String(s.portalConnectionLabel) : '';
     if (pBase) pBase.value = (s.portalBaseUrl || '').trim() || LIC_SERVER_URL;
     if (pApp) pApp.value = (s.managerAppId || '').trim();
     if (pKey) pKey.value = '';
@@ -6100,20 +6103,30 @@ async function savePortalSettings() {
   var pBase = document.getElementById('settingsPortalBaseUrl');
   var pApp = document.getElementById('settingsManagerAppId');
   var pKey = document.getElementById('settingsManagerKey');
+  var pLbl = document.getElementById('settingsPortalConnectionLabel');
   var base = (pBase && pBase.value) ? pBase.value.trim() : '';
   var appId = (pApp && pApp.value) ? pApp.value.trim() : '';
   var key = (pKey && pKey.value) ? pKey.value.trim() : '';
+  var connLabel = (pLbl && pLbl.value) ? String(pLbl.value).trim() : '';
+  if (connLabel.length > 120) {
+    showToast('Connection name must be at most 120 characters', 'error');
+    return;
+  }
   if (!base) { showToast('Licensing site URL is required', 'error'); return; }
   if (key.indexOf('bsm_') === 0 && !appId) {
     showToast('Paste the manager app ID (bsapp_…) as well as the manager key.', 'error');
     return;
   }
-  var body = { portalBaseUrl: base };
+  var body = { portalBaseUrl: base, portalConnectionLabel: connLabel };
   if (appId) body.managerAppId = appId;
   if (key) body.managerKey = key;
   var res = await api('POST', API + '/settings', body);
   if (!res.ok) { showToast(res.error || 'Save failed', 'error'); return; }
-  showToast('Licensing connection saved', 'success');
+  if (res.data && res.data.portalLabelSyncError) {
+    showToast('Saved locally; could not update name on licensing site: ' + res.data.portalLabelSyncError, 'error');
+  } else {
+    showToast('Licensing connection saved', 'success');
+  }
   if (pKey) pKey.value = '';
   var ov = document.getElementById('portalOverviewBox');
   if (ov) ov.dataset.sticky = '';
@@ -6205,7 +6218,8 @@ function rebuildLicKeyPortalSelect() {
       if (sel.options[j].value === prev) {
         sel.selectedIndex = j;
         break;
-      }
+)_BE13_" +
+  R"_BE14_(      }
     }
   }
   if (sel.dataset.bound !== '1') {
@@ -6227,8 +6241,7 @@ async function refreshPortalOverview() {
     ov.innerHTML = '<div class="empty">' + escHtml(res.error || 'Could not load overview') + '</div>';
     ov.dataset.sticky = '1';
     rebuildLicKeyPortalSelect();
-)_BE13_" +
-  R"_BE14_(    return;
+    return;
   }
   portalAccountLicenses = (res.data && res.data.licenses && Array.isArray(res.data.licenses)) ? res.data.licenses : [];
   ov.innerHTML = portalOverviewHtml(res.data);

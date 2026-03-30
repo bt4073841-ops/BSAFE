@@ -2,7 +2,7 @@
 /** MFA verification page. */
 $base = $basePath ?? '';
 ?>
-<div class="wrap">
+<div class="wrap wrap-auth-narrow">
   <h1>Verify your identity</h1>
   <p class="subtitle">Enter the code sent to your email</p>
   <div class="card">

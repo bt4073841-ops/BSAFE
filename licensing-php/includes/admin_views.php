@@ -5,6 +5,7 @@
  *          $licenses, $users, $allReleases, $plans.
  */
 require_once __DIR__ . '/csrf.php';
+require_once __DIR__ . '/secret_store.php';
 $adminCsrfField = csrf_field();
 if (!isset($adminSubTabs)) {
     $adminSubTabs = [];
@@ -552,6 +553,191 @@ $hideAdminTabs = false;
       <input type="email" name="support_email" value="<?= htmlspecialchars((string)($store->getSiteSetting('support_email') ?: ($cfg['support_email'] ?? ''))) ?>" placeholder="support@example.com">
       <button type="submit" class="btn">Save site settings</button>
     </form>
+  </div>
+  <div class="card">
+    <h3>Encryption and OAuth readiness</h3>
+    <p class="text-muted mb-1">Quick check for the secret-store key and how OAuth client secrets are stored. For production, prefer setting <code>BSAFE_SECRET_STORE_KEY</code> in the environment so the encryption key is not only in the database.</p>
+    <?php
+    $healthGStored = (string) ($store->getSiteSetting('oauth_google_client_secret') ?: '');
+    $healthMStored = (string) ($store->getSiteSetting('oauth_microsoft_client_secret') ?: '');
+    $healthGStat = secret_store_oauth_secret_status($healthGStored);
+    $healthMStat = secret_store_oauth_secret_status($healthMStored);
+    $healthSsConfigured = secret_store_get_configured_key_bytes($store, $cfg ?? []) !== '';
+    $healthSsSource = secret_store_key_source($store, $cfg ?? []);
+    $healthStatLabel = static function (string $s): string {
+        if ($s === 'encrypted') return 'Encrypted at rest (AES-256-GCM)';
+        if ($s === 'plaintext') return 'Legacy plaintext (save Social login to encrypt)';
+        return 'Not set';
+    };
+    ?>
+    <table class="admin-readiness-table" style="width:100%;max-width:36rem;border-collapse:collapse;font-size:.9rem">
+      <tbody>
+      <tr><th scope="row" style="text-align:left;padding:.35rem .5rem .35rem 0;color:#9ca3af;font-weight:600">Secret-store key</th><td style="padding:.35rem 0"><?= $healthSsConfigured ? '<span style="color:#86efac">Present</span>' : '<span style="color:#fcd34d">Not in config/env/site yet</span>' ?> <span class="text-muted">(<?= htmlspecialchars($healthSsSource) ?>)</span></td></tr>
+      <tr><th scope="row" style="text-align:left;padding:.35rem .5rem .35rem 0;color:#9ca3af;font-weight:600">Google client secret</th><td style="padding:.35rem 0"><?= htmlspecialchars($healthStatLabel($healthGStat)) ?></td></tr>
+      <tr><th scope="row" style="text-align:left;padding:.35rem .5rem .35rem 0;color:#9ca3af;font-weight:600">Microsoft client secret</th><td style="padding:.35rem 0"><?= htmlspecialchars($healthStatLabel($healthMStat)) ?></td></tr>
+      </tbody>
+    </table>
+    <p class="text-muted mb-1 mt-1" style="font-size:.85rem">Configure providers under <a href="<?= htmlspecialchars($adminBaseUrl) ?>/site?sub=social-login">Social login</a>. For a plain-text backup of critical secrets (USB or vault), use <a href="<?= htmlspecialchars($adminBaseUrl) ?>/site?sub=secrets-backup">Offline secrets backup</a>. For a ZIP of the whole data directory (DB, releases, logs), use <a href="<?= htmlspecialchars($adminBaseUrl) ?>/site?sub=site-archive">Full site backup</a>.</p>
+    <?php if (!$healthSsConfigured): ?>
+    <form method="post" action="<?= htmlspecialchars($adminAction) ?>" class="mt-1">
+      <?= $adminCsrfField ?>
+      <input type="hidden" name="action" value="ensure-secret-store-key">
+      <button type="submit" class="btn btn-outline">Generate secret-store key now</button>
+      <span class="text-muted" style="font-size:.82rem;margin-left:.5rem">Saves a random key to site settings (same as first OAuth save).</span>
+    </form>
+    <?php endif; ?>
+  </div>
+  <?php endif; ?>
+  <?php if (empty($adminSubTabs) || ($adminSub ?? '') === 'social-login'):
+    $oauthSiteRoot = rtrim((string) ($store->getSiteSetting('site_url') ?: ($cfg['site_url'] ?? '')), '/');
+    $oauthGoogleCb = $oauthSiteRoot !== '' ? $oauthSiteRoot . '/oauth/google/callback' : '';
+    $oauthMicrosoftCb = $oauthSiteRoot !== '' ? $oauthSiteRoot . '/oauth/microsoft/callback' : '';
+    $secretStoreReady = secret_store_has_key($store, $cfg ?? []);
+    $gEnabled = $store->getSiteSetting('oauth_google_enabled') === '1';
+    $gIdVal = (string) ($store->getSiteSetting('oauth_google_client_id') ?: '');
+    $gSecStored = (string) ($store->getSiteSetting('oauth_google_client_secret') ?: '');
+    $gSecSet = false;
+    try { $gSecSet = secret_store_decrypt_value($gSecStored, $store, $cfg ?? []) !== ''; } catch (Throwable $e) { $gSecSet = false; }
+    $mEnabled = $store->getSiteSetting('oauth_microsoft_enabled') === '1';
+    $mIdVal = (string) ($store->getSiteSetting('oauth_microsoft_client_id') ?: '');
+    $mSecStored = (string) ($store->getSiteSetting('oauth_microsoft_client_secret') ?: '');
+    $mSecSet = false;
+    try { $mSecSet = secret_store_decrypt_value($mSecStored, $store, $cfg ?? []) !== ''; } catch (Throwable $e) { $mSecSet = false; }
+    $mTenantVal = (string) ($store->getSiteSetting('oauth_microsoft_tenant') ?: 'common');
+    if ($mTenantVal === '') {
+        $mTenantVal = 'common';
+    }
+  ?>
+  <div class="card">
+    <h3>Social login (Google / Microsoft)</h3>
+    <p class="text-muted mb-1">Store OAuth client IDs and secrets here. Set <strong>Site URL</strong> on <a href="<?= htmlspecialchars($adminBaseUrl) ?>/site?sub=site-settings">Site settings</a> first so the redirect addresses below are correct. Linking rules for existing accounts follow <strong>verified email</strong> policy (see <code>docs/developer/licensing-php/OAUTH_EMAIL_MERGE_POLICY.md</code> in the BSAFE repository).</p>
+    <?php if (!$secretStoreReady): ?>
+    <p class="text-muted mb-1" style="font-size:.85rem;color:#fca5a5">Secret store is unavailable (no storage). With a normal install, a key is created in site settings when you save OAuth secrets, or use <a href="<?= htmlspecialchars($adminBaseUrl) ?>/site?sub=site-settings">Site settings</a> to generate it early.</p>
+    <?php else: ?>
+    <p class="text-muted mb-1" style="font-size:.85rem">Optional: set <code>BSAFE_SECRET_STORE_KEY</code> (32-byte base64 or 64-char hex) in the environment so the key is not only in the database. See readiness on <a href="<?= htmlspecialchars($adminBaseUrl) ?>/site?sub=site-settings">Site settings</a>.</p>
+    <?php endif; ?>
+    <p class="text-muted mb-2" style="font-size:.85rem">OAuth endpoints are <code>/oauth/google/start</code>, <code>/oauth/google/callback</code>, <code>/oauth/microsoft/start</code>, and <code>/oauth/microsoft/callback</code>. Login buttons are shown only when provider is enabled and credentials are complete.</p>
+    <form method="post" action="<?= htmlspecialchars($adminAction) ?>">
+      <?= $adminCsrfField ?>
+      <input type="hidden" name="action" value="save-oauth-social-login">
+
+      <h4 class="mt-2" style="font-size:1rem;color:#e5e7eb;border-bottom:1px solid #374151;padding-bottom:.35rem">Google (Gmail / Google account)</h4>
+      <details class="admin-oauth-help mb-1" style="margin:.5rem 0 1rem">
+        <summary style="cursor:pointer;color:#93c5fd;font-size:.9rem">What to do in Google Cloud Console</summary>
+        <ol class="text-muted mt-1" style="font-size:.88rem;line-height:1.65;padding-left:1.25rem;max-width:52rem">
+          <li>Open <a href="https://console.cloud.google.com/" target="_blank" rel="noopener noreferrer">Google Cloud Console</a> and select or create a project.</li>
+          <li>Go to <strong>APIs &amp; Services</strong> &rarr; <strong>OAuth consent screen</strong>. Choose <strong>External</strong> (unless you use Google Workspace only internally). Fill app name, support email, and authorized domains if required.</li>
+          <li>Go to <strong>APIs &amp; Services</strong> &rarr; <strong>Credentials</strong> &rarr; <strong>Create credentials</strong> &rarr; <strong>OAuth client ID</strong>.</li>
+          <li>Application type: <strong>Web application</strong>.</li>
+          <li>Under <strong>Authorized redirect URIs</strong>, click <strong>Add URI</strong> and paste <strong>exactly</strong> the value shown below (no trailing slash unless it is part of your Site URL).</li>
+          <li>Copy the <strong>Client ID</strong> and <strong>Client secret</strong> into the fields below, enable the checkbox, and save this page.</li>
+        </ol>
+      </details>
+      <?php if ($oauthGoogleCb !== ''): ?>
+      <label>Google redirect URI (paste into Google &quot;Authorized redirect URIs&quot;)</label>
+      <input type="text" readonly class="oauth-redirect-readonly" value="<?= htmlspecialchars($oauthGoogleCb) ?>" onclick="this.select()" style="width:100%;max-width:48rem;font-family:ui-monospace,monospace;font-size:.82rem;margin-bottom:.75rem">
+      <?php else: ?>
+      <p class="text-muted mb-1" style="font-size:.88rem"><strong>Set Site URL</strong> in Site settings to generate the redirect URI for Google.</p>
+      <?php endif; ?>
+      <label style="display:flex;align-items:center;gap:.5rem;cursor:pointer;margin-top:.5rem">
+        <input type="checkbox" name="oauth_google_enabled" value="1" <?= $gEnabled ? 'checked' : '' ?> style="width:auto;margin:0">
+        Enable Google sign-in (after portal OAuth is implemented)
+      </label>
+      <label>Google Client ID</label>
+      <input type="text" name="oauth_google_client_id" value="<?= htmlspecialchars($gIdVal) ?>" placeholder="xxxxx.apps.googleusercontent.com" autocomplete="off" maxlength="512" style="max-width:48rem">
+      <label>Google Client secret</label>
+      <div class="pw-wrap" style="max-width:48rem"><input type="password" name="oauth_google_client_secret" autocomplete="off" placeholder="<?= $gSecSet ? '•••••••• (leave blank to keep)' : '' ?>" maxlength="512"></div>
+      <?php if ($gSecSet): ?><span class="text-muted" style="font-size:.85rem">Secret on file</span><?php endif; ?>
+      <?php if ($gSecSet): ?>
+      <label style="display:flex;align-items:center;gap:.5rem;cursor:pointer;margin-top:.5rem">
+        <input type="checkbox" name="oauth_google_clear_secret" value="1" style="width:auto;margin:0">
+        Clear stored Google client secret
+      </label>
+      <?php endif; ?>
+
+      <h4 class="mt-3" style="font-size:1rem;color:#e5e7eb;border-bottom:1px solid #374151;padding-bottom:.35rem">Microsoft (work, school, or personal account)</h4>
+      <details class="admin-oauth-help mb-1" style="margin:.5rem 0 1rem">
+        <summary style="cursor:pointer;color:#93c5fd;font-size:.9rem">What to do in Microsoft Entra admin center</summary>
+        <ol class="text-muted mt-1" style="font-size:.88rem;line-height:1.65;padding-left:1.25rem;max-width:52rem">
+          <li>Open <a href="https://entra.microsoft.com/" target="_blank" rel="noopener noreferrer">Microsoft Entra admin center</a> (or Azure Portal &rarr; Microsoft Entra ID).</li>
+          <li>Go to <strong>Identity</strong> &rarr; <strong>Applications</strong> &rarr; <strong>App registrations</strong> &rarr; <strong>New registration</strong>.</li>
+          <li>Name your app (e.g. BSAFE Licensing). For <strong>Supported account types</strong>, choose <strong>Accounts in any organizational directory and personal Microsoft accounts</strong> if you want both work and personal logins (matches tenant <code>common</code> below), or a stricter option for one tenant only.</li>
+          <li>Set <strong>Redirect URI</strong>: platform <strong>Web</strong>, URL = the value shown below (exact match).</li>
+          <li>After creation, copy the <strong>Application (client) ID</strong> into <strong>Microsoft Client ID</strong> below.</li>
+          <li>Go to <strong>Certificates &amp; secrets</strong> &rarr; <strong>New client secret</strong>. Copy the secret <strong>value</strong> immediately into <strong>Microsoft Client secret</strong> below (it is shown only once).</li>
+          <li>Optional: under <strong>Authentication</strong>, enable <strong>ID tokens</strong> if the OAuth library requests OpenID scope (often required for sign-in).</li>
+          <li><strong>Tenant</strong> field: use <code>common</code> for multi-tenant + personal Microsoft accounts; or your <strong>Directory (tenant) ID</strong> for a single organization only.</li>
+        </ol>
+      </details>
+      <?php if ($oauthMicrosoftCb !== ''): ?>
+      <label>Microsoft redirect URI (paste into app registration &rarr; Authentication &rarr; Web redirect)</label>
+      <input type="text" readonly class="oauth-redirect-readonly" value="<?= htmlspecialchars($oauthMicrosoftCb) ?>" onclick="this.select()" style="width:100%;max-width:48rem;font-family:ui-monospace,monospace;font-size:.82rem;margin-bottom:.75rem">
+      <?php else: ?>
+      <p class="text-muted mb-1" style="font-size:.88rem"><strong>Set Site URL</strong> in Site settings to generate the redirect URI for Microsoft.</p>
+      <?php endif; ?>
+      <label style="display:flex;align-items:center;gap:.5rem;cursor:pointer;margin-top:.5rem">
+        <input type="checkbox" name="oauth_microsoft_enabled" value="1" <?= $mEnabled ? 'checked' : '' ?> style="width:auto;margin:0">
+        Enable Microsoft sign-in (after portal OAuth is implemented)
+      </label>
+      <label>Microsoft Client ID</label>
+      <input type="text" name="oauth_microsoft_client_id" value="<?= htmlspecialchars($mIdVal) ?>" placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx" autocomplete="off" maxlength="512" style="max-width:48rem">
+      <label>Microsoft Client secret</label>
+      <div class="pw-wrap" style="max-width:48rem"><input type="password" name="oauth_microsoft_client_secret" autocomplete="off" placeholder="<?= $mSecSet ? '•••••••• (leave blank to keep)' : '' ?>" maxlength="512"></div>
+      <?php if ($mSecSet): ?><span class="text-muted" style="font-size:.85rem">Secret on file</span><?php endif; ?>
+      <?php if ($mSecSet): ?>
+      <label style="display:flex;align-items:center;gap:.5rem;cursor:pointer;margin-top:.5rem">
+        <input type="checkbox" name="oauth_microsoft_clear_secret" value="1" style="width:auto;margin:0">
+        Clear stored Microsoft client secret
+      </label>
+      <?php endif; ?>
+      <label>Microsoft authority tenant</label>
+      <input type="text" name="oauth_microsoft_tenant" value="<?= htmlspecialchars($mTenantVal) ?>" placeholder="common" maxlength="64" style="max-width:24rem" title="Usually common, or your tenant GUID for one org only">
+      <p class="text-muted mb-1" style="font-size:.82rem">Login URL uses <code>https://login.microsoftonline.com/&lt;tenant&gt;/oauth2/v2.0/authorize</code>. Use <code>common</code> unless you restrict to one directory.</p>
+
+      <button type="submit" class="btn mt-2">Save social login settings</button>
+    </form>
+  </div>
+  <?php endif; ?>
+  <?php if (empty($adminSubTabs) || ($adminSub ?? '') === 'secrets-backup'): ?>
+  <div class="card">
+    <h3>Offline secrets backup</h3>
+    <p class="text-muted mb-1">Download a single plain-text file with site-critical secrets: admin and auth keys, secret-store key, decrypted OAuth client secrets, SMTP password, Stripe and PayPal secrets from site settings, plus non-empty matching entries from <code>config.php</code> and environment variables visible to PHP.</p>
+    <p class="text-muted mb-1" style="color:#fca5a5;font-size:.9rem"><strong>Risk:</strong> Anyone with this file can impersonate your services or decrypt stored data. Save it only on an encrypted drive, USB stick, or paper vault. Remove the download from Downloads and clear browser history after use.</p>
+    <p class="text-muted mb-1" style="font-size:.85rem">Some values may appear in more than one section (database vs config vs env). Environment values only appear if PHP-FPM or the server passes them to this process.</p>
+    <form method="post" action="<?= htmlspecialchars($adminAction) ?>" class="mt-2">
+      <?= $adminCsrfField ?>
+      <input type="hidden" name="action" value="download-site-secrets-backup">
+      <label style="display:flex;align-items:flex-start;gap:.5rem;cursor:pointer;max-width:40rem">
+        <input type="checkbox" name="confirm_secrets_backup" value="1" required style="width:auto;margin:.15rem 0 0 0;flex-shrink:0">
+        <span>I understand this download contains live secrets and I will store it offline only.</span>
+      </label>
+      <button type="submit" class="btn btn-outline mt-1">Download secrets backup (.txt)</button>
+    </form>
+  </div>
+  <?php endif; ?>
+  <?php if (empty($adminSubTabs) || ($adminSub ?? '') === 'site-archive'): ?>
+  <div class="card">
+    <h3>Full site backup (ZIP)</h3>
+    <?php if (!class_exists(ZipArchive::class)): ?>
+    <p class="text-muted mb-1" style="color:#fca5a5">The PHP <code>zip</code> extension is not loaded. Enable <code>ZipArchive</code> on the server to use this feature.</p>
+    <?php else: ?>
+    <p class="text-muted mb-1">Download a ZIP of your <strong>data directory</strong> (<code>lic-data</code> or your configured <code>data_dir</code>): JSON shards or SQLite DB, <code>releases/</code>, logs, blocklists, rate-limit files, file-based sessions, and everything else stored there. SQLite mode runs <code>PRAGMA wal_checkpoint(TRUNCATE)</code> first so <code>licensing.db</code> is a single consistent file when possible.</p>
+    <p class="text-muted mb-1" style="font-size:.88rem">Also included: <code>schema.sql</code> from the app tree, <code>BACKUP-MANIFEST.txt</code> with restore notes. If the <code>sqlite3</code> CLI exists on the server, a <code>licensing-dump.sql</code> text dump is added. If <code>downloads_dir</code> in config is <em>outside</em> <code>data_dir</code>, that folder is added as <code>downloads-dir/</code>.</p>
+    <p class="text-muted mb-1" style="color:#fca5a5;font-size:.9rem"><strong>Warning:</strong> This archive contains live user and license data and encrypted secrets. Treat it like a database dump. Store offline or encrypted. The PHP code and <code>config.php</code> are not included unless you opt in below.</p>
+    <form method="post" action="<?= htmlspecialchars($adminAction) ?>" class="mt-2">
+      <?= $adminCsrfField ?>
+      <input type="hidden" name="action" value="download-site-full-backup">
+      <label style="display:flex;align-items:flex-start;gap:.5rem;cursor:pointer;max-width:42rem">
+        <input type="checkbox" name="confirm_full_site_backup" value="1" required style="width:auto;margin:.15rem 0 0 0;flex-shrink:0">
+        <span>I understand this ZIP contains full site data and I will protect it accordingly.</span>
+      </label>
+      <label style="display:flex;align-items:flex-start;gap:.5rem;cursor:pointer;max-width:42rem;margin-top:.75rem">
+        <input type="checkbox" name="include_config_php" value="1" style="width:auto;margin:.15rem 0 0 0;flex-shrink:0">
+        <span>Also include <code>config.php</code> from the server (optional; makes restore easier but duplicates secrets if you already use Offline secrets backup).</span>
+      </label>
+      <button type="submit" class="btn btn-outline mt-1">Download full backup (.zip)</button>
+    </form>
+    <?php endif; ?>
   </div>
   <?php endif; ?>
   <?php if (empty($adminSubTabs) || ($adminSub ?? '') === 'site-access'): ?>

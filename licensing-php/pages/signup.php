@@ -3,7 +3,7 @@
 $base = $basePath ?? '';
 $agreementVersion = 'UA-2026-02-19';
 ?>
-<div class="wrap">
+<div class="wrap wrap-auth-narrow">
   <h1>Create account</h1>
   <p class="subtitle">Sign up with your email address</p>
   <div class="card" id="step1">

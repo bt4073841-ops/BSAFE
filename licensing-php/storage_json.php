@@ -317,6 +317,49 @@ class JsonStore implements LicensingStorageInterface {
         return null;
     }
 
+    public function findExternalIdentity(string $provider, string $providerSub): ?array {
+        $provider = strtolower(trim($provider));
+        $providerSub = trim($providerSub);
+        $data = $this->load();
+        foreach ($data['external_identities'] ?? [] as $e) {
+            if (strtolower((string) ($e['provider'] ?? '')) === $provider && (string) ($e['provider_sub'] ?? '') === $providerSub) {
+                return $e;
+            }
+        }
+        return null;
+    }
+
+    public function upsertExternalIdentity(string $id, string $userId, string $provider, string $providerSub, string $email, string $now): void {
+        $provider = strtolower(trim($provider));
+        $providerSub = trim($providerSub);
+        $email = strtolower(trim($email));
+        $this->mutate(function (array $data) use ($id, $userId, $provider, $providerSub, $email, $now) {
+            $updated = false;
+            foreach ($data['external_identities'] as &$e) {
+                if (strtolower((string) ($e['provider'] ?? '')) === $provider && (string) ($e['provider_sub'] ?? '') === $providerSub) {
+                    $e['user_id'] = $userId;
+                    $e['email'] = $email;
+                    $e['last_login_at'] = $now;
+                    $updated = true;
+                    break;
+                }
+            }
+            unset($e);
+            if (!$updated) {
+                $data['external_identities'][] = [
+                    'id' => $id,
+                    'user_id' => $userId,
+                    'provider' => $provider,
+                    'provider_sub' => $providerSub,
+                    'email' => $email,
+                    'created_at' => $now,
+                    'last_login_at' => $now,
+                ];
+            }
+            return $data;
+        });
+    }
+
     public function getUserMfaEnabled(string $userId): bool {
         $data = $this->load();
         foreach ($data['user_profiles'] ?? [] as $p) {

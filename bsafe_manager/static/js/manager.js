@@ -4048,8 +4048,10 @@ async function loadSettings() {
     var pBase = document.getElementById('settingsPortalBaseUrl');
     var pApp = document.getElementById('settingsManagerAppId');
     var pKey = document.getElementById('settingsManagerKey');
+    var pLbl = document.getElementById('settingsPortalConnectionLabel');
     var pHint = document.getElementById('settingsPortalJwtHint');
     var linkAcct = document.getElementById('linkPortalAccount');
+    if (pLbl) pLbl.value = (s.portalConnectionLabel != null && s.portalConnectionLabel !== undefined) ? String(s.portalConnectionLabel) : '';
     if (pBase) pBase.value = (s.portalBaseUrl || '').trim() || LIC_SERVER_URL;
     if (pApp) pApp.value = (s.managerAppId || '').trim();
     if (pKey) pKey.value = '';
@@ -4214,20 +4216,30 @@ async function savePortalSettings() {
   var pBase = document.getElementById('settingsPortalBaseUrl');
   var pApp = document.getElementById('settingsManagerAppId');
   var pKey = document.getElementById('settingsManagerKey');
+  var pLbl = document.getElementById('settingsPortalConnectionLabel');
   var base = (pBase && pBase.value) ? pBase.value.trim() : '';
   var appId = (pApp && pApp.value) ? pApp.value.trim() : '';
   var key = (pKey && pKey.value) ? pKey.value.trim() : '';
+  var connLabel = (pLbl && pLbl.value) ? String(pLbl.value).trim() : '';
+  if (connLabel.length > 120) {
+    showToast('Connection name must be at most 120 characters', 'error');
+    return;
+  }
   if (!base) { showToast('Licensing site URL is required', 'error'); return; }
   if (key.indexOf('bsm_') === 0 && !appId) {
     showToast('Paste the manager app ID (bsapp_…) as well as the manager key.', 'error');
     return;
   }
-  var body = { portalBaseUrl: base };
+  var body = { portalBaseUrl: base, portalConnectionLabel: connLabel };
   if (appId) body.managerAppId = appId;
   if (key) body.managerKey = key;
   var res = await api('POST', API + '/settings', body);
   if (!res.ok) { showToast(res.error || 'Save failed', 'error'); return; }
-  showToast('Licensing connection saved', 'success');
+  if (res.data && res.data.portalLabelSyncError) {
+    showToast('Saved locally; could not update name on licensing site: ' + res.data.portalLabelSyncError, 'error');
+  } else {
+    showToast('Licensing connection saved', 'success');
+  }
   if (pKey) pKey.value = '';
   var ov = document.getElementById('portalOverviewBox');
   if (ov) ov.dataset.sticky = '';

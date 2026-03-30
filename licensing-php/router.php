@@ -17,6 +17,7 @@ $allowedSubPaths = [
     'login'          => ['mfa'],
     'docs'           => null,
     'reset-password' => ['verify'],
+    'oauth'          => ['google', 'microsoft'],
 ];
 $segmentCount = count($segments);
 if ($segmentCount > 1) {
@@ -27,7 +28,11 @@ if ($segmentCount > 1) {
     if (is_array($allowed) && !in_array($segments[1], $allowed, true)) {
         bsafe_render_not_found();
     }
-    if ($segmentCount > 2 && $page !== 'admin') {
+    if ($page === 'oauth') {
+        if ($segmentCount !== 3 || !in_array($segments[2] ?? '', ['start', 'callback'], true)) {
+            bsafe_render_not_found();
+        }
+    } elseif ($segmentCount > 2 && $page !== 'admin') {
         bsafe_render_not_found();
     }
 }
@@ -81,6 +86,191 @@ if ($page === 'analytics') {
     header('Location: ' . $redirectUrl, true, 302);
     exit;
 }
+if ($page === 'oauth') {
+    $provider = strtolower(trim((string) ($segments[1] ?? '')));
+    $oauthAction = strtolower(trim((string) ($segments[2] ?? '')));
+    if (!in_array($provider, ['google', 'microsoft'], true) || !in_array($oauthAction, ['start', 'callback'], true)) {
+        bsafe_render_not_found();
+    }
+    $cfgFile = is_file(__DIR__ . '/config.php') ? (__DIR__ . '/config.php') : (__DIR__ . '/config.sample.php');
+    $cfg = require $cfgFile;
+    $store = $GLOBALS['bsafe_store'] ?? null;
+    if (!$store) {
+        $homeUrl = $basePath ? rtrim($basePath, '/') . '/' : '/';
+        bsafe_standalone_page('Configuration required', 'Storage is not available yet. Finish server setup and try again.', $homeUrl, 'Continue', $basePath ?? '', 503);
+        return;
+    }
+    require_once __DIR__ . '/auth.php';
+    require_once __DIR__ . '/includes/session_jwt.php';
+    require_once __DIR__ . '/includes/oauth_social.php';
+    $conf = oauth_social_provider_config($store, $cfg, $provider);
+    $loginUrl = ($basePath !== '' ? $basePath : '') . '/login';
+    $redirectRaw = isset($_GET['redirect']) ? trim((string) $_GET['redirect']) : '';
+    if ($redirectRaw !== '' && $basePath !== '' && strpos($redirectRaw, $basePath) === 0) {
+        $redirectRaw = substr($redirectRaw, strlen($basePath));
+        if ($redirectRaw === '') $redirectRaw = '/';
+    }
+    $redirectParam = validation_redirect_path($redirectRaw !== '' ? $redirectRaw : null);
+    if ($oauthAction === 'start') {
+        if (!$conf['enabled']) {
+            $_SESSION['oauth_error_message'] = ucfirst($provider) . ' sign-in is currently disabled.';
+            header('Location: ' . $loginUrl, true, 302);
+            exit;
+        }
+        if ($conf['client_id'] === '' || $conf['client_secret'] === '' || $conf['callback_uri'] === '') {
+            $_SESSION['oauth_error_message'] = ucfirst($provider) . ' sign-in is not configured correctly yet.';
+            header('Location: ' . $loginUrl, true, 302);
+            exit;
+        }
+        $state = oauth_social_random_hex(24);
+        $verifier = oauth_social_random_hex(48);
+        $challenge = oauth_social_pkce_challenge($verifier);
+        if (!isset($_SESSION['oauth_pending']) || !is_array($_SESSION['oauth_pending'])) $_SESSION['oauth_pending'] = [];
+        $_SESSION['oauth_pending'][$state] = [
+            'provider' => $provider,
+            'created' => time(),
+            'verifier' => $verifier,
+            'redirect' => $redirectParam ?? '/account',
+        ];
+        if (count($_SESSION['oauth_pending']) > 32) {
+            uasort($_SESSION['oauth_pending'], static function ($a, $b) {
+                return (int) ($a['created'] ?? 0) <=> (int) ($b['created'] ?? 0);
+            });
+            while (count($_SESSION['oauth_pending']) > 16) array_shift($_SESSION['oauth_pending']);
+        }
+        if ($provider === 'google') {
+            $qs = http_build_query([
+                'client_id' => $conf['client_id'],
+                'redirect_uri' => $conf['callback_uri'],
+                'response_type' => 'code',
+                'scope' => 'openid email profile',
+                'state' => $state,
+                'code_challenge' => $challenge,
+                'code_challenge_method' => 'S256',
+                'prompt' => 'select_account',
+            ], '', '&', PHP_QUERY_RFC3986);
+            header('Location: https://accounts.google.com/o/oauth2/v2/auth?' . $qs, true, 302);
+            exit;
+        }
+        $msTenant = $conf['tenant'] ?: 'common';
+        $qs = http_build_query([
+            'client_id' => $conf['client_id'],
+            'redirect_uri' => $conf['callback_uri'],
+            'response_type' => 'code',
+            'scope' => 'openid email profile',
+            'state' => $state,
+            'code_challenge' => $challenge,
+            'code_challenge_method' => 'S256',
+            'prompt' => 'select_account',
+        ], '', '&', PHP_QUERY_RFC3986);
+        header('Location: https://login.microsoftonline.com/' . rawurlencode($msTenant) . '/oauth2/v2.0/authorize?' . $qs, true, 302);
+        exit;
+    }
+
+    $state = trim((string) ($_GET['state'] ?? ''));
+    $code = trim((string) ($_GET['code'] ?? ''));
+    $oauthErr = trim((string) ($_GET['error'] ?? ''));
+    if (!$conf['enabled']) {
+        $_SESSION['oauth_error_message'] = ucfirst($provider) . ' sign-in is currently disabled.';
+        header('Location: ' . $loginUrl, true, 302);
+        exit;
+    }
+    if ($oauthErr !== '') {
+        $_SESSION['oauth_error_message'] = ucfirst($provider) . ' sign-in failed: ' . substr($oauthErr, 0, 120);
+        header('Location: ' . $loginUrl, true, 302);
+        exit;
+    }
+    $pending = (isset($_SESSION['oauth_pending']) && is_array($_SESSION['oauth_pending']) && $state !== '') ? ($_SESSION['oauth_pending'][$state] ?? null) : null;
+    if (!is_array($pending) || ($pending['provider'] ?? '') !== $provider || (time() - (int) ($pending['created'] ?? 0)) > 900) {
+        $_SESSION['oauth_error_message'] = 'This sign-in request has expired. Please try again.';
+        header('Location: ' . $loginUrl, true, 302);
+        exit;
+    }
+    unset($_SESSION['oauth_pending'][$state]);
+    if ($code === '' || $conf['client_id'] === '' || $conf['client_secret'] === '' || $conf['callback_uri'] === '') {
+        $_SESSION['oauth_error_message'] = 'OAuth callback is incomplete. Please try again.';
+        header('Location: ' . $loginUrl, true, 302);
+        exit;
+    }
+
+    try {
+        $tokenUrl = $provider === 'google'
+            ? 'https://oauth2.googleapis.com/token'
+            : ('https://login.microsoftonline.com/' . rawurlencode((string) ($conf['tenant'] ?: 'common')) . '/oauth2/v2.0/token');
+        $tokenResp = oauth_social_http_post_form($tokenUrl, [
+            'grant_type' => 'authorization_code',
+            'code' => $code,
+            'redirect_uri' => $conf['callback_uri'],
+            'client_id' => $conf['client_id'],
+            'client_secret' => $conf['client_secret'],
+            'code_verifier' => (string) ($pending['verifier'] ?? ''),
+        ]);
+        $tokenJson = json_decode((string) ($tokenResp['body'] ?? ''), true);
+        if (!is_array($tokenJson) || (int) ($tokenResp['code'] ?? 0) < 200 || (int) ($tokenResp['code'] ?? 0) >= 300) {
+            $_SESSION['oauth_error_message'] = ucfirst($provider) . ' token exchange failed.';
+            header('Location: ' . $loginUrl, true, 302);
+            exit;
+        }
+        $profile = oauth_social_extract_profile($provider, $tokenJson);
+        $providerSub = trim((string) ($profile['sub'] ?? ''));
+        $email = $profile['email'] ?? null;
+        if ($providerSub === '' || $email === null || $email === '') {
+            $_SESSION['oauth_error_message'] = 'Could not read account identity from ' . ucfirst($provider) . '.';
+            header('Location: ' . $loginUrl, true, 302);
+            exit;
+        }
+        $emailNorm = strtolower(trim((string) $email));
+        $emailVerified = !empty($profile['email_verified']);
+        $now = gmdate('Y-m-d\TH:i:s\Z');
+
+        $identity = $store->findExternalIdentity($provider, $providerSub);
+        $userId = is_array($identity) ? (string) ($identity['user_id'] ?? '') : '';
+        if ($userId === '') {
+            $existing = $store->findUserByEmail($emailNorm);
+            if ($existing && !empty($existing['id'])) {
+                if ($emailVerified) {
+                    $userId = (string) $existing['id'];
+                } else {
+                    $_SESSION['oauth_error_message'] = 'An account with this email already exists. Sign in with password first, then link this provider.';
+                    header('Location: ' . $loginUrl, true, 302);
+                    exit;
+                }
+            } else {
+                $userId = 'usr-' . auth_generate_license_key();
+                $oauthPw = 'oauth$' . oauth_social_random_hex(24);
+                $store->createUser($userId, $emailNorm, $oauthPw, $now, '', '');
+            }
+        }
+        $user = $store->findUserById($userId);
+        if (!$user || strtolower((string) ($user['account_status'] ?? 'active')) === 'hold') {
+            $_SESSION['oauth_error_message'] = 'Account is on hold. Contact support.';
+            header('Location: ' . $loginUrl, true, 302);
+            exit;
+        }
+        $eid = 'ext-' . auth_generate_license_key();
+        $store->upsertExternalIdentity($eid, $userId, $provider, $providerSub, $emailNorm, $now);
+        try {
+            $store->addAuditEvent('auth.login.success', json_encode([
+                'email' => $emailNorm,
+                'userId' => $userId,
+                'method' => 'oauth_' . $provider,
+                'email_verified' => $emailVerified,
+                'ip' => $_SERVER['REMOTE_ADDR'] ?? '?',
+                'ua' => substr((string) ($_SERVER['HTTP_USER_AGENT'] ?? ''), 0, 300),
+            ]), $now);
+        } catch (Throwable $e) { /* no-op */ }
+        $authSecret = bsafe_resolve_auth_secret($store);
+        $token = bsafe_session_jwt_sign($authSecret, $userId, $emailNorm);
+        header('Set-Cookie: bsafe_auth=' . rawurlencode($token) . '; Path=/; HttpOnly' . bsafe_auth_cookie_attrs());
+        $finalRedirect = validation_redirect_path((string) ($pending['redirect'] ?? '/account')) ?: '/account';
+        header('Location: ' . ($basePath !== '' ? $basePath : '') . $finalRedirect, true, 302);
+        exit;
+    } catch (Throwable $e) {
+        $_SESSION['oauth_error_message'] = ucfirst($provider) . ' sign-in failed. Please try again.';
+        header('Location: ' . $loginUrl, true, 302);
+        exit;
+    }
+}
 
 $pageTitle = 'BSAFE';
 $activeNav = 'home';
@@ -102,6 +292,31 @@ if ($page === 'landing' || $page === '') {
     $bodyHtml = ob_get_clean();
 } elseif ($page === 'login') {
     $sub = $segments[1] ?? '';
+    $oauthGoogleHref = '';
+    $oauthMicrosoftHref = '';
+    if ($sub !== 'mfa') {
+        $reqRedirectRaw = isset($_GET['redirect']) ? trim((string) $_GET['redirect']) : '';
+        if ($reqRedirectRaw !== '' && $basePath !== '' && strpos($reqRedirectRaw, $basePath) === 0) {
+            $reqRedirectRaw = substr($reqRedirectRaw, strlen($basePath));
+            if ($reqRedirectRaw === '') $reqRedirectRaw = '/';
+        }
+        $reqRedirect = validation_redirect_path($reqRedirectRaw !== '' ? $reqRedirectRaw : null);
+        $reqSuffix = $reqRedirect !== null ? ('?redirect=' . rawurlencode($reqRedirect)) : '';
+        $store = $GLOBALS['bsafe_store'] ?? null;
+        if ($store) {
+            $cfgFile = is_file(__DIR__ . '/config.php') ? (__DIR__ . '/config.php') : (__DIR__ . '/config.sample.php');
+            $cfg = require $cfgFile;
+            require_once __DIR__ . '/includes/oauth_social.php';
+            $g = oauth_social_provider_config($store, $cfg, 'google');
+            $m = oauth_social_provider_config($store, $cfg, 'microsoft');
+            if ($g['enabled'] && $g['client_id'] !== '' && $g['client_secret'] !== '' && $g['callback_uri'] !== '') {
+                $oauthGoogleHref = ($basePath !== '' ? $basePath : '') . '/oauth/google/start' . $reqSuffix;
+            }
+            if ($m['enabled'] && $m['client_id'] !== '' && $m['client_secret'] !== '' && $m['callback_uri'] !== '') {
+                $oauthMicrosoftHref = ($basePath !== '' ? $basePath : '') . '/oauth/microsoft/start' . $reqSuffix;
+            }
+        }
+    }
     if ($sub !== 'mfa' && isset($_GET['reason']) && $_GET['reason'] === 'session_expired') {
         $store = $GLOBALS['bsafe_store'] ?? null;
         if ($store) {

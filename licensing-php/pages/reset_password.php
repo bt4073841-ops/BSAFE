@@ -7,7 +7,7 @@ $sub = $segments[1] ?? '';
 $isVerify = ($sub === 'verify');
 ?>
 <?php if (!$isVerify): ?>
-<div class="wrap">
+<div class="wrap wrap-auth-narrow">
   <h1>Reset password</h1>
   <p class="subtitle">We'll send a verification code to your email</p>
   <div class="card">
@@ -48,7 +48,7 @@ $GLOBALS['reset_script'] = <<<SCRIPT
 SCRIPT;
 ?>
 <?php else: ?>
-<div class="wrap">
+<div class="wrap wrap-auth-narrow">
   <h1>Set new password</h1>
   <p class="subtitle">Enter the code from your email and your new password</p>
   <div class="card">

@@ -37,6 +37,25 @@ class PdoStore implements LicensingStorageInterface {
         return $row ?: null;
     }
 
+    public function findExternalIdentity(string $provider, string $providerSub): ?array {
+        $st = $this->pdo->prepare('SELECT id, user_id, provider, provider_sub, email FROM external_identities WHERE provider = ? AND provider_sub = ? LIMIT 1');
+        $st->execute([strtolower(trim($provider)), trim($providerSub)]);
+        $row = $st->fetch(PDO::FETCH_ASSOC);
+        return $row ?: null;
+    }
+
+    public function upsertExternalIdentity(string $id, string $userId, string $provider, string $providerSub, string $email, string $now): void {
+        $provider = strtolower(trim($provider));
+        $providerSub = trim($providerSub);
+        $email = strtolower(trim($email));
+        $st = $this->pdo->prepare('UPDATE external_identities SET user_id = ?, email = ?, last_login_at = ? WHERE provider = ? AND provider_sub = ?');
+        $st->execute([$userId, $email, $now, $provider, $providerSub]);
+        if ($st->rowCount() === 0) {
+            $this->pdo->prepare('INSERT INTO external_identities(id, user_id, provider, provider_sub, email, created_at, last_login_at) VALUES(?,?,?,?,?,?,?)')
+                ->execute([$id, $userId, $provider, $providerSub, $email, $now, $now]);
+        }
+    }
+
     public function getUserMfaEnabled(string $userId): bool {
         $st = $this->pdo->prepare('SELECT mfa_email_enabled FROM user_profiles WHERE user_id = ?');
         $st->execute([$userId]);

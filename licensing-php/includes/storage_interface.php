@@ -25,6 +25,10 @@ interface LicensingStorageInterface {
     public function getUserType(string $userId): string;
     /** Set user type. */
     public function setUserType(string $userId, string $userType): void;
+    /** Find an external identity by provider and subject. Returns user_id + profile fields when found. */
+    public function findExternalIdentity(string $provider, string $providerSub): ?array;
+    /** Create or update a provider identity link for a user. */
+    public function upsertExternalIdentity(string $id, string $userId, string $provider, string $providerSub, string $email, string $now): void;
 
     // Licenses
     public function getLicenseByKey(string $key): ?array;

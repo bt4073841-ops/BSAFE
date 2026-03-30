@@ -1119,7 +1119,10 @@ if ($method === 'DELETE' && preg_match('#^/api/account/manager-tokens/([^/]+)$#'
 }
 
 if ($method === 'PATCH' && preg_match('#^/api/account/manager-tokens/([^/]+)$#', $path, $mgrPatchM)) {
-    api_require_csrf();
+    $authHdrPatch = (string) ($_SERVER['HTTP_AUTHORIZATION'] ?? '');
+    if (!preg_match('/^\s*Bearer\s+\S+/i', $authHdrPatch)) {
+        api_require_csrf();
+    }
     $userId = $authSecret ? api_get_user_id($authSecret) : null;
     if (!$userId) {
         http_response_code(401);

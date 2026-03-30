@@ -4,9 +4,19 @@ $base = $basePath ?? '';
 ?>
 <div class="wrap">
   <h1>My Account</h1>
-  <p class="subtitle">Manage your profile, licenses, and machines</p>
+  <p class="subtitle">Manage your profile, licenses, activations, and security. Each area is grouped below in tabs, similar to the Admin console.</p>
   <div id="noauth" class="msg msg-error hidden">Not signed in. <a href="<?= $base ?>/login?redirect=<?= urlencode($base . '/account') ?>" style="color:#fca5a5">Sign in</a> first.</div>
   <div id="authed" class="hidden">
+    <nav class="admin-tabs account-tabs" role="tablist" aria-label="Account sections">
+      <a href="#profile" class="account-tab-link admin-tab-active" data-account-tab="profile" role="tab" aria-selected="true" aria-controls="account-panel-profile" id="tab-label-profile">Profile</a>
+      <a href="#licensing" class="account-tab-link" data-account-tab="licensing" role="tab" aria-selected="false" aria-controls="account-panel-licensing" id="tab-label-licensing">Licensing</a>
+      <a href="#devices" class="account-tab-link" data-account-tab="devices" role="tab" aria-selected="false" aria-controls="account-panel-devices" id="tab-label-devices">Devices</a>
+      <a href="#manager" class="account-tab-link" data-account-tab="manager" role="tab" aria-selected="false" aria-controls="account-panel-manager" id="tab-label-manager">BSAFE Manager</a>
+      <a href="#recovery" class="account-tab-link" data-account-tab="recovery" role="tab" aria-selected="false" aria-controls="account-panel-recovery" id="tab-label-recovery">Recovery</a>
+      <a href="#security" class="account-tab-link" data-account-tab="security" role="tab" aria-selected="false" aria-controls="account-panel-security" id="tab-label-security">Security</a>
+    </nav>
+
+    <div id="account-panel-profile" class="account-tab-panel" role="tabpanel" aria-labelledby="tab-label-profile" aria-hidden="false">
     <div class="card">
       <h3>Profile</h3>
       <div class="row">
@@ -39,6 +49,9 @@ $base = $basePath ?? '';
       <div id="resellerCardBody" class="text-muted"></div>
       <p class="mt-1"><a id="resellerFaqLink" href="">Reseller FAQ</a> - discount tiers and how to qualify for better rates.</p>
     </div>
+    </div>
+
+    <div id="account-panel-licensing" class="account-tab-panel hidden" role="tabpanel" aria-labelledby="tab-label-licensing" aria-hidden="true">
     <div class="card">
       <h3>Licenses</h3>
       <div id="licList" class="text-muted hydrate-pending"><span class="bsafe-spinner"></span> Loading...</div>
@@ -49,6 +62,72 @@ $base = $basePath ?? '';
       <button type="button" id="billingPortalBtn">Manage subscription &amp; payment methods</button>
       <span id="billingPortalStatus" class="text-muted" style="margin-left:.5rem"></span>
     </div>
+    </div>
+
+    <div id="account-panel-devices" class="account-tab-panel hidden" role="tabpanel" aria-labelledby="tab-label-devices" aria-hidden="true">
+    <div class="card">
+      <h3>Machines</h3>
+      <div id="machList" class="text-muted hydrate-pending"><span class="bsafe-spinner"></span> Loading...</div>
+    </div>
+    <div class="card">
+      <h3>Linked identities</h3>
+      <div id="idList" class="text-muted hydrate-pending"><span class="bsafe-spinner"></span> Loading...</div>
+    </div>
+    </div>
+
+    <div id="account-panel-manager" class="account-tab-panel hidden" role="tabpanel" aria-labelledby="tab-label-manager" aria-hidden="true">
+    <div class="card">
+      <h3>BSAFE Manager connection</h3>
+      <p class="text-muted mb-1">Each on-prem BSAFE Manager that should show your licensing overview needs a pair of values (similar to Microsoft Entra): a <strong>manager app ID</strong> (<code>bsapp_</code>…) and a one-time <strong>manager key</strong> (<code>bsm_</code>…). In the Manager, open <strong>Settings</strong> and paste both under the licensing portal section. You can see the app ID again in the table below; the secret key is shown only once. Revoke a row if a manager is decommissioned or exposed. Up to 20 pairs per account.</p>
+      <div class="row">
+        <div><label for="mgrKeyLabel">Label (optional)</label><input id="mgrKeyLabel" type="text" placeholder="e.g. HQ backup server" maxlength="120" autocomplete="off"></div>
+      </div>
+      <button type="button" id="mgrKeyCreateBtn">Generate connection key</button>
+      <div id="mgrKeyNewWrap" class="hidden mt-1" style="word-break:break-all">
+        <p class="mb-1"><strong>Copy both values into BSAFE Manager now.</strong> The manager key is shown only once.</p>
+        <p class="mb-1">Manager app ID: <code id="mgrKeyNewAppVal"></code> <button type="button" class="btn-outline btn-sm" id="mgrKeyCopyAppBtn">Copy</button></p>
+        <p class="mb-0">Manager key: <code id="mgrKeyNewKeyVal"></code> <button type="button" class="btn-outline btn-sm" id="mgrKeyCopyKeyBtn">Copy</button></p>
+      </div>
+      <p id="mgrKeyStatus" class="text-muted mt-1" style="font-size:.9rem"></p>
+      <h4 class="mt-1" style="font-size:1rem">Active keys</h4>
+      <div id="mgrKeyList" class="text-muted hydrate-pending"><span class="bsafe-spinner"></span> Loading...</div>
+    </div>
+    </div>
+
+    <div id="account-panel-recovery" class="account-tab-panel hidden" role="tabpanel" aria-labelledby="tab-label-recovery" aria-hidden="true">
+    <div class="card">
+      <h3>Emergency token</h3>
+      <p class="text-muted mb-1">Generate a repo-bound file for WinPE or air-gapped preload (<code>license-load-emergency</code>). Store as <code>bsafe-emergency.token</code> (e.g. in the repo root). Restore and read-only recovery do not require this file. No expiry, no usage limit.</p>
+      <div class="row">
+        <div><label for="emgLicenseId">License</label><select id="emgLicenseId"></select></div>
+        <div><label for="emgRepoPath">Repo path</label><input id="emgRepoPath" placeholder="E:\backups or /mnt/backup"></div>
+      </div>
+      <button id="emgTokenBtn">Generate and download</button>
+      <span id="emgTokenStatus" class="text-muted" style="margin-left:.5rem"></span>
+    </div>
+    </div>
+
+    <div id="account-panel-security" class="account-tab-panel hidden" role="tabpanel" aria-labelledby="tab-label-security" aria-hidden="true">
+    <div class="card">
+      <h3>Change password</h3>
+      <label for="currentPw">Current password</label>
+      <div class="pw-wrap"><input id="currentPw" type="password" placeholder="Enter current password" autocomplete="current-password" maxlength="256"></div>
+      <label for="newPw">New password</label>
+      <div class="pw-wrap"><input id="newPw" type="password" placeholder="Min 8 chars, upper, lower, digit" autocomplete="new-password" maxlength="256"></div>
+      <label for="newPw2">Confirm new password</label>
+      <div class="pw-wrap"><input id="newPw2" type="password" placeholder="Repeat new password"></div>
+      <button id="changePwBtn">Update password</button>
+      <p class="text-muted mt-1">Use a strong password (8+ chars, upper, lower, digit).</p>
+    </div>
+    <div class="card" style="border-color:#dc2626">
+      <h3 style="color:#dc2626">Delete account</h3>
+      <p class="text-muted mb-1">Permanently delete your account and all associated data (licenses, machines, profile). This cannot be undone.</p>
+      <label for="delPw">Confirm your password to delete</label>
+      <div class="pw-wrap" style="max-width:20rem"><input id="delPw" type="password" placeholder="Enter your password"></div>
+      <button id="deleteAccountBtn" style="background:#dc2626;margin-top:.5rem">Delete my account</button>
+    </div>
+    </div>
+
     <div id="upgrade-modal" class="hidden" style="position:fixed;inset:0;background:rgba(0,0,0,.6);display:none;align-items:center;justify-content:center;z-index:1000">
       <div class="card" style="max-width:28rem;margin:1rem">
         <h3>Upgrade or change plan</h3>
@@ -76,58 +155,6 @@ $base = $basePath ?? '';
         </div>
       </div>
     </div>
-    <div class="card">
-      <h3>Emergency token</h3>
-      <p class="text-muted mb-1">Generate a repo-bound file for WinPE or air-gapped preload (<code>license-load-emergency</code>). Store as <code>bsafe-emergency.token</code> (e.g. in the repo root). Restore and read-only recovery do not require this file. No expiry, no usage limit.</p>
-      <div class="row">
-        <div><label for="emgLicenseId">License</label><select id="emgLicenseId"></select></div>
-        <div><label for="emgRepoPath">Repo path</label><input id="emgRepoPath" placeholder="E:\backups or /mnt/backup"></div>
-      </div>
-      <button id="emgTokenBtn">Generate and download</button>
-      <span id="emgTokenStatus" class="text-muted" style="margin-left:.5rem"></span>
-    </div>
-    <div class="card">
-      <h3>BSAFE Manager connection</h3>
-      <p class="text-muted mb-1">Each on-prem BSAFE Manager that should show your licensing overview needs a pair of values (similar to Microsoft Entra): a <strong>manager app ID</strong> (<code>bsapp_</code>…) and a one-time <strong>manager key</strong> (<code>bsm_</code>…). In the Manager, open <strong>Settings</strong> and paste both under the licensing portal section. You can see the app ID again in the table below; the secret key is shown only once. Revoke a row if a manager is decommissioned or exposed. Up to 20 pairs per account.</p>
-      <div class="row">
-        <div><label for="mgrKeyLabel">Label (optional)</label><input id="mgrKeyLabel" type="text" placeholder="e.g. HQ backup server" maxlength="120" autocomplete="off"></div>
-      </div>
-      <button type="button" id="mgrKeyCreateBtn">Generate connection key</button>
-      <div id="mgrKeyNewWrap" class="hidden mt-1" style="word-break:break-all">
-        <p class="mb-1"><strong>Copy both values into BSAFE Manager now.</strong> The manager key is shown only once.</p>
-        <p class="mb-1">Manager app ID: <code id="mgrKeyNewAppVal"></code> <button type="button" class="btn-outline btn-sm" id="mgrKeyCopyAppBtn">Copy</button></p>
-        <p class="mb-0">Manager key: <code id="mgrKeyNewKeyVal"></code> <button type="button" class="btn-outline btn-sm" id="mgrKeyCopyKeyBtn">Copy</button></p>
-      </div>
-      <p id="mgrKeyStatus" class="text-muted mt-1" style="font-size:.9rem"></p>
-      <h4 class="mt-1" style="font-size:1rem">Active keys</h4>
-      <div id="mgrKeyList" class="text-muted hydrate-pending"><span class="bsafe-spinner"></span> Loading...</div>
-    </div>
-    <div class="card">
-      <h3>Linked identities</h3>
-      <div id="idList" class="text-muted hydrate-pending"><span class="bsafe-spinner"></span> Loading...</div>
-    </div>
-    <div class="card">
-      <h3>Machines</h3>
-      <div id="machList" class="text-muted hydrate-pending"><span class="bsafe-spinner"></span> Loading...</div>
-    </div>
-    <div class="card">
-      <h3>Change password</h3>
-      <label for="currentPw">Current password</label>
-      <div class="pw-wrap"><input id="currentPw" type="password" placeholder="Enter current password" autocomplete="current-password" maxlength="256"></div>
-      <label for="newPw">New password</label>
-      <div class="pw-wrap"><input id="newPw" type="password" placeholder="Min 8 chars, upper, lower, digit" autocomplete="new-password" maxlength="256"></div>
-      <label for="newPw2">Confirm new password</label>
-      <div class="pw-wrap"><input id="newPw2" type="password" placeholder="Repeat new password"></div>
-      <button id="changePwBtn">Update password</button>
-      <p class="text-muted mt-1">Use a strong password (8+ chars, upper, lower, digit).</p>
-    </div>
-    <div class="card" style="border-color:#dc2626">
-      <h3 style="color:#dc2626">Delete account</h3>
-      <p class="text-muted mb-1">Permanently delete your account and all associated data (licenses, machines, profile). This cannot be undone.</p>
-      <label for="delPw">Confirm your password to delete</label>
-      <div class="pw-wrap" style="max-width:20rem"><input id="delPw" type="password" placeholder="Enter your password"></div>
-      <button id="deleteAccountBtn" style="background:#dc2626;margin-top:.5rem">Delete my account</button>
-    </div>
   </div>
 </div>
 <?php
@@ -135,6 +162,61 @@ $GLOBALS['account_script'] = <<<SCRIPT
 <script>
 (function(){
   var base = window.BSAFE_BASE_PATH || '';
+  var ACCOUNT_TAB_KEYS = { profile: 1, licensing: 1, devices: 1, manager: 1, recovery: 1, security: 1 };
+  function applyAccountTabFromHash() {
+    var raw = (typeof location !== 'undefined' && location.hash) ? String(location.hash).replace(/^#/, '') : '';
+    var key = ACCOUNT_TAB_KEYS[raw] ? raw : 'profile';
+    var panels = document.querySelectorAll('.account-tab-panel');
+    var tabs = document.querySelectorAll('.account-tab-link');
+    var pi, p, j, t, tk;
+    for (pi = 0; pi < panels.length; pi++) {
+      p = panels[pi];
+      if (p.id === 'account-panel-' + key) {
+        p.classList.remove('hidden');
+        p.setAttribute('aria-hidden', 'false');
+      } else {
+        p.classList.add('hidden');
+        p.setAttribute('aria-hidden', 'true');
+      }
+    }
+    for (j = 0; j < tabs.length; j++) {
+      t = tabs[j];
+      tk = String(t.getAttribute('href') || '').replace(/^#/, '');
+      if (tk === key) {
+        t.classList.add('admin-tab-active');
+        t.setAttribute('aria-selected', 'true');
+      } else {
+        t.classList.remove('admin-tab-active');
+        t.setAttribute('aria-selected', 'false');
+      }
+    }
+  }
+  function initAccountTabs() {
+    if (!document.querySelector('.account-tab-link')) return;
+    var tabs = document.querySelectorAll('.account-tab-link');
+    var i, t;
+    for (i = 0; i < tabs.length; i++) {
+      t = tabs[i];
+      t.addEventListener('click', function (e) {
+        e.preventDefault();
+        var h = this.getAttribute('href') || '#profile';
+        if (typeof location !== 'undefined' && location.hash !== h) {
+          location.hash = h;
+        } else {
+          applyAccountTabFromHash();
+        }
+      });
+    }
+    if (typeof window !== 'undefined') {
+      window.addEventListener('hashchange', applyAccountTabFromHash);
+    }
+    if (typeof location !== 'undefined' && (!location.hash || location.hash === '#')) {
+      if (history.replaceState) {
+        history.replaceState(null, '', '#profile');
+      }
+    }
+    applyAccountTabFromHash();
+  }
   function populateTimezones(){
     var sel = document.getElementById('timezone');
     if (!sel) return;
@@ -667,6 +749,7 @@ $GLOBALS['account_script'] = <<<SCRIPT
     btn.disabled = false;
     btn.textContent = 'Pay and upgrade';
   });
+  initAccountTabs();
   load();
 })();
 </script>

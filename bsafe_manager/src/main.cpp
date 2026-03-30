@@ -612,6 +612,66 @@ static std::string jget_object(const std::string& j, const char* key) {
   return "{}";
 }
 
+/** Find internal manager token id for a given app public id in GET /api/account/manager-tokens JSON body. */
+static bool portal_json_tokens_find_id_by_app_public_id(const std::string& body, const std::string& appPublicId,
+                                                        std::string& idOut) {
+  idOut.clear();
+  std::string want = trim_copy(appPublicId);
+  if (want.empty()) return false;
+  const std::string needle = "\"tokens\"";
+  size_t p = body.find(needle);
+  if (p == std::string::npos) return false;
+  p += needle.size();
+  while (p < body.size() && (body[p] == ' ' || body[p] == '\t' || body[p] == '\n' || body[p] == '\r')) ++p;
+  if (p >= body.size() || body[p] != ':') return false;
+  ++p;
+  while (p < body.size() && (body[p] == ' ' || body[p] == '\t' || body[p] == '\n' || body[p] == '\r')) ++p;
+  if (p >= body.size() || body[p] != '[') return false;
+  ++p;
+  for (;;) {
+    while (p < body.size() && (body[p] == ' ' || body[p] == '\t' || body[p] == '\n' || body[p] == '\r' ||
+                                body[p] == ','))
+      ++p;
+    if (p < body.size() && body[p] == ']') return false;
+    if (p >= body.size()) return false;
+    if (body[p] != '{') return false;
+    size_t objStart = p;
+    int depth = 0;
+    bool inStr = false;
+    size_t i = p;
+    bool closed = false;
+    for (; i < body.size(); ++i) {
+      char c = body[i];
+      if (inStr) {
+        if (c == '\\') {
+          ++i;
+          continue;
+        }
+        if (c == '"') inStr = false;
+      } else {
+        if (c == '"')
+          inStr = true;
+        else if (c == '{')
+          ++depth;
+        else if (c == '}') {
+          --depth;
+          if (depth == 0) {
+            std::string obj = body.substr(objStart, i - objStart + 1);
+            if (jget_str(obj, "appPublicId") == want) {
+              idOut = jget_str(obj, "id");
+              return !idOut.empty();
+            }
+            p = i + 1;
+            closed = true;
+            break;
+          }
+        }
+      }
+    }
+    if (!closed) return false;
+  }
+}
+
 static RunReport report_from_json(const std::string& j) {
   RunReport r;
   r.operation       = jget_str(j, "operation");
@@ -2291,6 +2351,8 @@ struct ServerState {
   std::string portalBaseUrl;
   std::string portalJwt;
   std::string portalManagerAppId;
+  /** Optional label for this Manager connection; pushed to licensing portal when saving (bsm_ + app id). */
+  std::string portalConnectionLabel;
   SessionStore sessions;
 
   // Live activity: keyed by "machine|operation|volume" for upsert
@@ -2368,6 +2430,7 @@ static void load_portal_account(ServerState& st) {
   std::string content((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
   st.portalBaseUrl = trim_copy(jget_str(content, "portalBaseUrl"));
   st.portalManagerAppId = trim_copy(jget_str(content, "managerAppId"));
+  st.portalConnectionLabel = trim_copy(jget_str(content, "portalConnectionLabel"));
   std::string mk = trim_copy(jget_str(content, "managerKey"));
   if (mk.empty()) mk = trim_copy(jget_str(content, "portalJwt"));
   st.portalJwt = std::move(mk);
@@ -2375,11 +2438,13 @@ static void load_portal_account(ServerState& st) {
 
 static bool save_portal_account(ServerState& st) {
   std::string base, jwt, appId;
+  std::string label;
   {
     std::lock_guard<std::mutex> pl(st.portalCfgMtx);
     base = st.portalBaseUrl;
     jwt = st.portalJwt;
     appId = st.portalManagerAppId;
+    label = st.portalConnectionLabel;
   }
   fs::path p = portal_account_path(st);
   fs::path tmp = p;
@@ -2390,7 +2455,8 @@ static bool save_portal_account(ServerState& st) {
     std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
     if (!out) return false;
     out << "{\"portalBaseUrl\":\"" << json_escape(base) << "\",\"managerAppId\":\"" << json_escape(appId)
-        << "\",\"managerKey\":\"" << json_escape(jwt) << "\"}\n";
+        << "\",\"managerKey\":\"" << json_escape(jwt) << "\",\"portalConnectionLabel\":\"" << json_escape(label)
+        << "\"}\n";
     if (!out.flush()) return false;
   }
   fs::rename(tmp, p, ec);
@@ -2754,6 +2820,142 @@ static bool portal_build_overview_object_name(const std::string& baseNormalized,
                                               std::string& err) {
   return portal_build_api_object_name(baseNormalized, L"api/account/overview", hostOut, portOut, tlsOut,
                                      objectNameOut, err);
+}
+
+static void portal_https_patch_path(const std::wstring& host, INTERNET_PORT port, bool useTls,
+                                    const std::wstring& objectName, const std::string& bearerToken,
+                                    const std::string& managerAppIdHeader, const std::string& jsonBody,
+                                    PortalHttpResult& out) {
+  out = {};
+  std::wstring ua = L"BSAFE-Manager/" + widen(kVersion);
+  HINTERNET hSession = WinHttpOpen(ua.c_str(), WINHTTP_ACCESS_TYPE_DEFAULT_PROXY,
+                                   WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
+  if (!hSession) {
+    out.error = "WinHttpOpen failed.";
+    return;
+  }
+  WinHttpSetTimeouts(hSession, 15000, 15000, 120000, 120000);
+  HINTERNET hConnect = WinHttpConnect(hSession, host.c_str(), port, 0);
+  if (!hConnect) {
+    out.error = "WinHttpConnect failed.";
+    WinHttpCloseHandle(hSession);
+    return;
+  }
+  DWORD flags = useTls ? WINHTTP_FLAG_SECURE : 0;
+  HINTERNET hRequest = WinHttpOpenRequest(hConnect, L"PATCH", objectName.c_str(), nullptr,
+                                          WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES, flags);
+  if (!hRequest) {
+    out.error = "WinHttpOpenRequest failed.";
+    WinHttpCloseHandle(hConnect);
+    WinHttpCloseHandle(hSession);
+    return;
+  }
+  std::wstring hdrs = L"Content-Type: application/json\r\nAuthorization: Bearer " + widen(bearerToken) + L"\r\n";
+  if (!managerAppIdHeader.empty())
+    hdrs += L"X-BSAFE-Manager-App-Id: " + widen(managerAppIdHeader) + L"\r\n";
+  std::vector<char> body(jsonBody.begin(), jsonBody.end());
+  if (!WinHttpSendRequest(hRequest, hdrs.c_str(), (DWORD)hdrs.size(),
+                          body.empty() ? WINHTTP_NO_REQUEST_DATA : body.data(), (DWORD)body.size(),
+                          (DWORD)body.size(), 0)) {
+    out.error = "WinHttpSendRequest failed.";
+    WinHttpCloseHandle(hRequest);
+    WinHttpCloseHandle(hConnect);
+    WinHttpCloseHandle(hSession);
+    return;
+  }
+  if (!WinHttpReceiveResponse(hRequest, nullptr)) {
+    out.error = "WinHttpReceiveResponse failed.";
+    WinHttpCloseHandle(hRequest);
+    WinHttpCloseHandle(hConnect);
+    WinHttpCloseHandle(hSession);
+    return;
+  }
+  DWORD status = 0;
+  DWORD sz = sizeof(status);
+  if (WinHttpQueryHeaders(hRequest, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
+                          WINHTTP_HEADER_NAME_BY_INDEX, &status, &sz, WINHTTP_NO_HEADER_INDEX)) {
+    out.statusCode = status;
+  }
+  constexpr size_t kMaxBody = 2 * 1024 * 1024;
+  for (;;) {
+    DWORD avail = 0;
+    if (!WinHttpQueryDataAvailable(hRequest, &avail)) {
+      out.error = "WinHttpQueryDataAvailable failed.";
+      break;
+    }
+    if (avail == 0) break;
+    if (out.body.size() + avail > kMaxBody) {
+      out.error = "Response too large.";
+      break;
+    }
+    std::vector<char> buf(avail);
+    DWORD read = 0;
+    if (!WinHttpReadData(hRequest, buf.data(), avail, &read)) {
+      out.error = "WinHttpReadData failed.";
+      break;
+    }
+    out.body.append(buf.data(), read);
+  }
+  WinHttpCloseHandle(hRequest);
+  WinHttpCloseHandle(hConnect);
+  WinHttpCloseHandle(hSession);
+}
+
+/** After saving portal credentials, set connection label on licensing server (PATCH manager-tokens). */
+static bool portal_push_connection_label(const std::string& portalBase, const std::string& bearerToken,
+                                         const std::string& managerAppId, const std::string& label,
+                                         std::string& errOut) {
+  errOut.clear();
+  std::wstring host, listPath;
+  INTERNET_PORT port = 0;
+  bool tls = true;
+  std::string err;
+  if (!portal_build_api_object_name(portalBase, L"api/account/manager-tokens", host, port, tls, listPath, err)) {
+    errOut = err;
+    return false;
+  }
+  PortalHttpResult listPr;
+  portal_https_get_path(host, port, tls, listPath, bearerToken, trim_copy(managerAppId), listPr);
+  if (!listPr.error.empty()) {
+    errOut = listPr.error;
+    return false;
+  }
+  if (listPr.statusCode != 200) {
+    errOut = trim_copy(jget_str(listPr.body, "error"));
+    if (errOut.empty()) errOut = "Could not list manager connections (HTTP " + std::to_string(listPr.statusCode) + ").";
+    return false;
+  }
+  std::string tokenId;
+  if (!portal_json_tokens_find_id_by_app_public_id(listPr.body, managerAppId, tokenId)) {
+    errOut =
+        "Could not find this manager app ID on the licensing server. Check the URL and app ID, or rename the "
+        "connection on the website.";
+    return false;
+  }
+  std::wstring idW = widen(tokenId);
+  for (wchar_t c : idW) {
+    if (!((c >= L'a' && c <= L'z') || (c >= L'A' && c <= L'Z') || (c >= L'0' && c <= L'9') || c == L'-' ||
+          c == L'_')) {
+      errOut = "Invalid manager token id in portal response.";
+      return false;
+    }
+  }
+  std::wstring patchObj = listPath;
+  if (patchObj.empty() || patchObj.back() != L'/') patchObj += L"/";
+  patchObj += idW;
+  std::string patchJson = std::string("{\"label\":\"") + json_escape(label) + "\"}";
+  PortalHttpResult patchPr;
+  portal_https_patch_path(host, port, tls, patchObj, bearerToken, trim_copy(managerAppId), patchJson, patchPr);
+  if (!patchPr.error.empty()) {
+    errOut = patchPr.error;
+    return false;
+  }
+  if (patchPr.statusCode != 200) {
+    errOut = trim_copy(jget_str(patchPr.body, "error"));
+    if (errOut.empty()) errOut = "Could not update connection name (HTTP " + std::to_string(patchPr.statusCode) + ").";
+    return false;
+  }
+  return true;
 }
 
 static PortalHttpResult fetch_licensing_portal_overview(ServerState& st) {
@@ -5857,12 +6059,13 @@ static HttpResponse handle_request(ServerState& st, const HttpRequest& req) {
     if (!role_can_operate_agents(session.role)) return json_error(403, "Forbidden", "Operator access required.");
     size_t agentCount = 0;
     { std::lock_guard<std::mutex> lock(g_wsClientsMtx); agentCount = g_wsClients.size(); }
-    std::string portalBase, portalHint, managerAppIdOut;
+    std::string portalBase, portalHint, managerAppIdOut, portalLabelOut;
     bool portalTok = false;
     {
       std::lock_guard<std::mutex> pl(st.portalCfgMtx);
       portalBase = effective_portal_base_unlocked(st);
       managerAppIdOut = st.portalManagerAppId;
+      portalLabelOut = st.portalConnectionLabel;
       portalTok = !st.portalJwt.empty();
       if (portalTok && st.portalJwt.size() > 4)
         portalHint = "****" + st.portalJwt.substr(st.portalJwt.size() - 4);
@@ -5877,6 +6080,7 @@ static HttpResponse handle_request(ServerState& st, const HttpRequest& req) {
       << ",\"port\":" << st.port
       << ",\"portalBaseUrl\":\"" << json_escape(portalBase) << "\""
       << ",\"managerAppId\":\"" << json_escape(managerAppIdOut) << "\""
+      << ",\"portalConnectionLabel\":\"" << json_escape(portalLabelOut) << "\""
       << ",\"portalJwtConfigured\":" << (portalTok ? "true" : "false")
       << ",\"portalJwtHint\":\"" << json_escape(portalHint) << "\""
       << "}\n";
@@ -5896,13 +6100,18 @@ static HttpResponse handle_request(ServerState& st, const HttpRequest& req) {
     std::string newJwt = trim_copy(jget_str(req.body, "portalJwt"));
     std::string newManagerKey = trim_copy(jget_str(req.body, "managerKey"));
     std::string newManagerAppId = trim_copy(jget_str(req.body, "managerAppId"));
+    std::string newPortalConnectionLabel = trim_copy(jget_str(req.body, "portalConnectionLabel"));
     if (newJwt.size() > 32768 || newManagerKey.size() > 32768)
       return json_error(400, "Bad Request", "Connection secret is too long.");
     if (newManagerAppId.size() > 128) return json_error(400, "Bad Request", "Manager app ID is too long.");
     bool jwtKeyPresent = json_body_has_key_string(req.body, "portalJwt");
     bool managerKeyPresent = json_body_has_key_string(req.body, "managerKey");
     bool managerAppIdPresent = json_body_has_key_string(req.body, "managerAppId");
-    if (!clearJwt && newBase.empty() && !jwtKeyPresent && !managerKeyPresent && !managerAppIdPresent)
+    bool portalLabelKeyPresent = json_body_has_key_string(req.body, "portalConnectionLabel");
+    if (portalLabelKeyPresent && !valid_text_field(newPortalConnectionLabel, 120, true))
+      return json_error(400, "Bad Request", "Connection name is too long or contains invalid characters.");
+    if (!clearJwt && newBase.empty() && !jwtKeyPresent && !managerKeyPresent && !managerAppIdPresent &&
+        !portalLabelKeyPresent)
       return json_error(400, "Bad Request", "No portal settings to update.");
     if (!newBase.empty()) {
       std::string verr;
@@ -5933,15 +6142,46 @@ static HttpResponse handle_request(ServerState& st, const HttpRequest& req) {
 
     {
       std::lock_guard<std::mutex> pl(st.portalCfgMtx);
-      st.portalJwt = nextKey;
-      st.portalManagerAppId = nextApp;
-      if (!newBase.empty()) st.portalBaseUrl = newBase;
+      if (clearJwt) {
+        st.portalJwt.clear();
+        st.portalManagerAppId.clear();
+        st.portalConnectionLabel.clear();
+      } else {
+        st.portalJwt = nextKey;
+        st.portalManagerAppId = nextApp;
+        if (!newBase.empty()) st.portalBaseUrl = newBase;
+        if (portalLabelKeyPresent) st.portalConnectionLabel = newPortalConnectionLabel;
+      }
     }
     if (!save_portal_account(st))
       return json_error(500, "Internal Server Error", "Could not save portal settings.");
+
+    std::string labelSyncErr;
+    bool triedLabelPush = false;
+    if (!clearJwt && portalLabelKeyPresent) {
+      std::string baseEff, jwt, app, lbl;
+      {
+        std::lock_guard<std::mutex> pl(st.portalCfgMtx);
+        baseEff = effective_portal_base_unlocked(st);
+        jwt = st.portalJwt;
+        app = st.portalManagerAppId;
+        lbl = st.portalConnectionLabel;
+      }
+      if (!jwt.empty() && jwt.rfind("bsm_", 0) == 0 && !trim_copy(app).empty()) {
+        triedLabelPush = true;
+        if (!portal_push_connection_label(baseEff, jwt, app, lbl, labelSyncErr))
+          runtime_log(st.dataDir, "Portal connection label sync: " + labelSyncErr);
+      }
+    }
+
     audit_event(st.dataDir, clearJwt ? "licensing.portal.disconnect" : "licensing.portal.save", session.username,
                 "-", "ok", requestId, mask_secret_fields(req.body));
-    return json_ok("{\"status\":\"ok\",\"requestId\":\"" + json_escape(requestId) + "\"}\n");
+    std::ostringstream settingsResp;
+    settingsResp << "{\"status\":\"ok\",\"requestId\":\"" << json_escape(requestId) << "\"";
+    if (triedLabelPush && !labelSyncErr.empty())
+      settingsResp << ",\"portalLabelSyncError\":\"" << json_escape(labelSyncErr) << "\"";
+    settingsResp << "}\n";
+    return json_ok(settingsResp.str());
   }
 
   if (req.method == "GET" && req.path == "/api/licensing/portal-overview") {

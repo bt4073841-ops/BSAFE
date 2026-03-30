@@ -81,6 +81,8 @@ if ($useJsonStorage) {
     $store = new PdoStore($pdo);
 }
 
+$GLOBALS['bsafe_admin_pdo'] = $pdo;
+
 require_once __DIR__ . '/includes/session_handler.php';
 session_handler_install($store, $dataDir);
 require_once __DIR__ . '/auth.php';
@@ -346,7 +348,7 @@ if ($adminSection === 'intrusion') {
 $adminSubTabsMap = [
     'licenses' => ['list' => 'Licenses list', 'check-interval' => 'Check interval', 'create-license' => 'Create license'],
     'users' => ['list' => 'Users list', 'create-user' => 'Create user', 'create-admin' => 'Create admin', 'create-reseller' => 'Create reseller', 'create-nonprofit' => 'Create nonprofit', 'user-detail' => 'User detail'],
-    'site' => ['admin-secret' => 'Admin secret', 'auth-secret' => 'Auth secret', 'site-settings' => 'Site settings', 'site-access' => 'Site access', 'maintenance-alert' => 'Post alert'],
+    'site' => ['admin-secret' => 'Admin secret', 'auth-secret' => 'Auth secret', 'site-settings' => 'Site settings', 'social-login' => 'Social login (Google / Microsoft)', 'secrets-backup' => 'Offline secrets backup', 'site-archive' => 'Full site backup (ZIP)', 'site-access' => 'Site access', 'maintenance-alert' => 'Post alert'],
     'email' => ['smtp' => 'SMTP', 'templates' => 'Templates', 'alerts' => 'Alerts'],
     'logs' => ['summary' => 'Activity summary', 'event-log' => 'Event log', 'oops-dump' => 'Oops dump', 'app-errors' => 'Application errors'],
     'intrusion' => ['auth-log' => 'Auth log', 'blocked-list' => 'Blocked list', 'clear-rate-limit' => 'Clear rate limit', 'rate-limits' => 'Rate limit timeouts'],

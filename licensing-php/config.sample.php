@@ -24,6 +24,17 @@ return [
 
     'site_url'             => getenv('BSAFE_SITE_URL') ?: '',
     'site_name'            => getenv('BSAFE_SITE_NAME') ?: 'BSAFE',
+    // 32-byte key for encrypting OAuth client secrets at rest. Base64 (recommended) or 64-char hex.
+    // Optional: if empty, a key can be auto-generated into site settings (Admin > Site settings).
+    'secret_store_key'     => getenv('BSAFE_SECRET_STORE_KEY') ?: '',
+    // Optional OAuth fallback values (Admin > Site > Social login usually overrides these in DB site settings)
+    'oauth_google_enabled' => getenv('BSAFE_OAUTH_GOOGLE_ENABLED') === '1',
+    'oauth_google_client_id' => getenv('BSAFE_OAUTH_GOOGLE_CLIENT_ID') ?: '',
+    'oauth_google_client_secret' => getenv('BSAFE_OAUTH_GOOGLE_CLIENT_SECRET') ?: '',
+    'oauth_microsoft_enabled' => getenv('BSAFE_OAUTH_MICROSOFT_ENABLED') === '1',
+    'oauth_microsoft_client_id' => getenv('BSAFE_OAUTH_MICROSOFT_CLIENT_ID') ?: '',
+    'oauth_microsoft_client_secret' => getenv('BSAFE_OAUTH_MICROSOFT_CLIENT_SECRET') ?: '',
+    'oauth_microsoft_tenant' => getenv('BSAFE_OAUTH_MICROSOFT_TENANT') ?: 'common',
     'stripe_secret_key'    => getenv('BSAFE_STRIPE_SECRET_KEY') ?: '',
     'stripe_webhook_secret'=> getenv('BSAFE_STRIPE_WEBHOOK_SECRET') ?: '',
     'paypal_client_id'     => getenv('BSAFE_PAYPAL_CLIENT_ID') ?: '',
