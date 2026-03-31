@@ -494,6 +494,20 @@ if ($page === 'landing' || $page === '') {
     include __DIR__ . '/pages/support.php';
     $bodyHtml = ob_get_clean();
     $scriptHtml = $GLOBALS['support_script'] ?? '';
+} elseif ($page === 'privacy') {
+    $pageTitle = 'Privacy Policy - ' . ($BRANDING['companyName'] ?? 'BSAFE');
+    $activeNav = '';
+    $robotsMeta = 'index, follow';
+    ob_start();
+    include __DIR__ . '/pages/privacy.php';
+    $bodyHtml = ob_get_clean();
+} elseif ($page === 'terms') {
+    $pageTitle = 'Terms of Service - ' . ($BRANDING['companyName'] ?? 'BSAFE');
+    $activeNav = '';
+    $robotsMeta = 'index, follow';
+    ob_start();
+    include __DIR__ . '/pages/terms.php';
+    $bodyHtml = ob_get_clean();
 } elseif ($page === 'alerts') {
     $pageTitle = 'BSAFE - Alerts';
     $activeNav = 'alerts';

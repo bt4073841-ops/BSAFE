@@ -5,6 +5,7 @@
  */
 $BRANDING = [
     'domain'            => getenv('BSAFE_BRAND_DOMAIN') ?: 'bsafesoft.com',
+    /** Public HTTPS base for this portal (use these paths in Google OAuth Branding: Privacy / Terms). */
     'siteUrl'           => getenv('BSAFE_SITE_URL') ?: getenv('BSAFE_PORTAL_URL') ?: ('https://www.' . (getenv('BSAFE_BRAND_DOMAIN') ?: 'bsafesoft.com')),
     'apiUrl'            => getenv('BSAFE_API_URL') ?: getenv('BSAFE_LICENSE_SERVER_URL') ?: ('https://www.' . (getenv('BSAFE_BRAND_DOMAIN') ?: 'bsafesoft.com')),
     'supportEmail'      => getenv('BSAFE_SUPPORT_EMAIL') ?: ('support@' . (getenv('BSAFE_BRAND_DOMAIN') ?: 'bsafesoft.com')),

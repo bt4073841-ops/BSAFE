@@ -271,7 +271,17 @@ echo $bh;
   document.getElementById('app-main').classList.add('app-ready');
 })();
 </script>
-<footer><a href="<?= esc_attr($BRANDING['siteUrl']) ?>">BSAFE Software</a> &nbsp;&ndash;&nbsp; &#169; <?= date('Y') ?> <?= esc_title($BRANDING['domain']) ?>. &nbsp;&ndash;&nbsp; All rights reserved. &nbsp;&ndash;&nbsp; <a href="<?= $basePathSafe ?>/refund-policy">Refund policy</a> &nbsp;&ndash;&nbsp; <a href="<?= $basePathSafe ?>/user-agreement">User agreement</a></footer>
+<footer>
+  <a href="<?= esc_attr($BRANDING['siteUrl']) ?>">BSAFE Software</a>
+  &nbsp;&ndash;&nbsp;
+  <a href="<?= $basePathSafe ?>/privacy">Privacy</a>
+  &middot;
+  <a href="<?= $basePathSafe ?>/terms">Terms</a>
+  &nbsp;&ndash;&nbsp;
+  &#169; <?= date('Y') ?> <?= esc_title($BRANDING['domain']) ?>. &nbsp;&ndash;&nbsp; All rights reserved.
+  &nbsp;&ndash;&nbsp; <a href="<?= $basePathSafe ?>/refund-policy">Refund policy</a>
+  &nbsp;&ndash;&nbsp; <a href="<?= $basePathSafe ?>/user-agreement">User agreement</a>
+</footer>
 <div id="cookie-notice" class="cookie-notice" role="status" aria-live="polite">
   <span>We use essential cookies only when you sign in. No tracking or advertising.</span>
   <button type="button" class="cookie-notice-ok" id="cookie-notice-ok" aria-label="Accept and dismiss">OK</button>

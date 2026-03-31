@@ -222,6 +222,7 @@ if (preg_match('#^(public/)?(css|images|js)/#', $pathForStatic)) {
 
 // Staging gate: if admin enabled "Require sign-in", require login for pages only (skip for /api/* so Stripe webhooks work)
 // Also skip /store/success so users returning from Stripe see the success page without re-auth.
+// OAuth under /oauth/* must run this block so $GLOBALS['bsafe_store'] exists; gateBypass below allows /oauth/* without staging_ok.
 // Skip /oops so the error page can render without re-running config validation (avoids redirect loop).
 $appRoot = defined('BSAFE_PHP_ROOT') ? BSAFE_PHP_ROOT : __DIR__;
 $configFile = $appRoot . '/config.php';
