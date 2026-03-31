@@ -16,11 +16,11 @@ if (!function_exists('rate_limit')) {
             static $rate_limit_open_failed = false;
             if (!$rate_limit_open_failed && function_exists('app_log_error')) {
                 $rate_limit_open_failed = true;
-                app_log_error('rate_limit', 'Rate limit file not writable; blocking disabled for ' . $key, ['file' => $file]);
+                app_log_error('rate_limit', 'Rate limit file not writable; fail-closed for ' . $key, ['file' => $file]);
             }
-            return true;
+            return false;
         }
-        if (!flock($fp, LOCK_EX)) { fclose($fp); return true; }
+        if (!flock($fp, LOCK_EX)) { fclose($fp); return false; }
         $raw = stream_get_contents($fp);
         $data = $raw ? json_decode($raw, true) : [];
         if (!is_array($data)) $data = [];

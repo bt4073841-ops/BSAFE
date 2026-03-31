@@ -12,8 +12,14 @@ DirectoryIndex index.php index.html
     # ^/? allows both root and subdirectory installs
     RewriteRule ^/?((config\.php|config\.sample\.php|config\.php\.bak|config\.php\.old|config\.php~|config|\.env|\.env\.local|\.env\.bak|\.env\.backup|\.git|lic-data|licensing\.db|phpmyadmin|pma|mysql|db|database|wp-admin|wp-login\.php|\.htpasswd|setup|install|installer|phpinfo)(/.*)?)$ - [F,L]
 
+    # API routes: always send to index.php (critical for JS fetch calls)
+    RewriteRule ^api(/.*)?$ index.php [L,QSA]
+
+    # OAuth callback routes
+    RewriteRule ^oauth(/.*)?$ index.php [L,QSA]
+
     # App routes: send to index.php even when matching dir exists (e.g. docs/ would otherwise 403)
-    RewriteRule ^(docs|store|admin|account|support|login|signup|downloads|reset-password|coming-soon|reseller-faq|reseller-signup|nonprofit-signup|oops)(/.*)?$ index.php [L,QSA]
+    RewriteRule ^(docs|store|admin|account|support|login|signup|downloads|reset-password|coming-soon|reseller-faq|reseller-signup|nonprofit-signup|alerts|analytics|oops|user-agreement|refund-policy|refund-policy-text|health|healthz)(/.*)?$ index.php [L,QSA]
 
     # Front controller: non-file, non-dir -> index.php
     RewriteCond %{REQUEST_FILENAME} !-f

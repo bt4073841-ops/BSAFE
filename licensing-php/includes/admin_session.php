@@ -24,6 +24,7 @@ if (!defined('BSAFE_ADMIN_LAST_ACTIVITY_KEY')) {
 function bsafe_admin_session_start(): void
 {
     if (session_status() === PHP_SESSION_NONE) {
+        require_once __DIR__ . '/session_config.php';
         session_start();
     }
 }

@@ -21,6 +21,11 @@ Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "bsafe_installer", "bsafe_in
 		{30393A47-9E84-4D85-A6D1-B6398EE6704E} = {30393A47-9E84-4D85-A6D1-B6398EE6704E}
 	EndProjectSection
 EndProject
+Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "bsafe_manager_installer", "bsafe_manager_installer\bsafe_manager_installer.wixproj", "{D4E5F6A7-B8C9-0123-D456-E789FABCDE01}"
+	ProjectSection(ProjectDependencies) = postProject
+		{A1E2F3D4-5B6C-7D8E-9F00-112233445566} = {A1E2F3D4-5B6C-7D8E-9F00-112233445566}
+	EndProjectSection
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|ARM64 = Debug|ARM64
@@ -160,6 +165,24 @@ Global
 		{98C4F921-C612-4E48-A12C-E5624532AFE2}.Release|x64.Build.0 = Release|x64
 		{98C4F921-C612-4E48-A12C-E5624532AFE2}.Release|x86.ActiveCfg = Release|x86
 		{98C4F921-C612-4E48-A12C-E5624532AFE2}.Release|x86.Build.0 = Release|x86
+		{D4E5F6A7-B8C9-0123-D456-E789FABCDE01}.Debug|ARM64.ActiveCfg = Debug|x64
+		{D4E5F6A7-B8C9-0123-D456-E789FABCDE01}.Debug|ARM64.Build.0 = Debug|x64
+		{D4E5F6A7-B8C9-0123-D456-E789FABCDE01}.Debug|x64.ActiveCfg = Debug|x64
+		{D4E5F6A7-B8C9-0123-D456-E789FABCDE01}.Debug|x64.Build.0 = Debug|x64
+		{D4E5F6A7-B8C9-0123-D456-E789FABCDE01}.Debug|x86.ActiveCfg = Debug|x86
+		{D4E5F6A7-B8C9-0123-D456-E789FABCDE01}.Debug|x86.Build.0 = Debug|x86
+		{D4E5F6A7-B8C9-0123-D456-E789FABCDE01}.Recovery|ARM64.ActiveCfg = Recovery|x64
+		{D4E5F6A7-B8C9-0123-D456-E789FABCDE01}.Recovery|ARM64.Build.0 = Recovery|x64
+		{D4E5F6A7-B8C9-0123-D456-E789FABCDE01}.Recovery|x64.ActiveCfg = Recovery|x64
+		{D4E5F6A7-B8C9-0123-D456-E789FABCDE01}.Recovery|x64.Build.0 = Recovery|x64
+		{D4E5F6A7-B8C9-0123-D456-E789FABCDE01}.Recovery|x86.ActiveCfg = Recovery|x86
+		{D4E5F6A7-B8C9-0123-D456-E789FABCDE01}.Recovery|x86.Build.0 = Recovery|x86
+		{D4E5F6A7-B8C9-0123-D456-E789FABCDE01}.Release|ARM64.ActiveCfg = Release|x64
+		{D4E5F6A7-B8C9-0123-D456-E789FABCDE01}.Release|ARM64.Build.0 = Release|x64
+		{D4E5F6A7-B8C9-0123-D456-E789FABCDE01}.Release|x64.ActiveCfg = Release|x64
+		{D4E5F6A7-B8C9-0123-D456-E789FABCDE01}.Release|x64.Build.0 = Release|x64
+		{D4E5F6A7-B8C9-0123-D456-E789FABCDE01}.Release|x86.ActiveCfg = Release|x86
+		{D4E5F6A7-B8C9-0123-D456-E789FABCDE01}.Release|x86.Build.0 = Release|x86
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE

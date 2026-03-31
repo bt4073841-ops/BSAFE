@@ -237,7 +237,7 @@ if ($page === 'oauth') {
                 }
             } else {
                 $userId = 'usr-' . auth_generate_license_key();
-                $oauthPw = 'oauth$' . oauth_social_random_hex(24);
+                $oauthPw = auth_hash_password('oauth$' . oauth_social_random_hex(24));
                 $store->createUser($userId, $emailNorm, $oauthPw, $now, '', '');
             }
         }
@@ -291,6 +291,8 @@ if ($page === 'landing' || $page === '') {
     include __DIR__ . '/pages/docs.php';
     $bodyHtml = ob_get_clean();
 } elseif ($page === 'login') {
+    // Must load before pages/login.php so the form includes _csrf on first GET (otherwise first POST always fails CSRF).
+    require_once __DIR__ . '/includes/csrf.php';
     $sub = $segments[1] ?? '';
     $oauthGoogleHref = '';
     $oauthMicrosoftHref = '';
@@ -326,6 +328,118 @@ if ($page === 'landing' || $page === '') {
                     'redirect' => isset($_GET['redirect']) ? substr((string) $_GET['redirect'], 0, 500) : '',
                 ]), gmdate('Y-m-d\TH:i:s\Z'));
             } catch (Throwable $e) { /* no-op */ }
+        }
+    }
+    if ($sub !== 'mfa' && ($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
+        $GLOBALS['login_prefill_email'] = trim((string) ($_POST['email'] ?? ''));
+        $GLOBALS['login_form_message'] = '';
+        $GLOBALS['login_form_message_type'] = 'error';
+        $store = $GLOBALS['bsafe_store'] ?? null;
+        if (!$store) {
+            $GLOBALS['login_form_message'] = 'Storage is not available yet. Please try again shortly.';
+        } else {
+            require_once __DIR__ . '/includes/csrf.php';
+            if (!csrf_validate()) {
+                $GLOBALS['login_form_message'] = 'Invalid request. Refresh the page and try again.';
+            } else {
+                require_once __DIR__ . '/auth.php';
+                require_once __DIR__ . '/includes/session_jwt.php';
+                require_once __DIR__ . '/includes/blocklist.php';
+                require_once __DIR__ . '/includes/rate_limit.php';
+                $cfgFile = is_file(__DIR__ . '/config.php') ? (__DIR__ . '/config.php') : (__DIR__ . '/config.sample.php');
+                $cfg = require $cfgFile;
+                $authSecret = bsafe_resolve_auth_secret($store);
+                $email = validation_email($_POST['email'] ?? null);
+                $password = (string) ($_POST['password'] ?? '');
+                $postedRedirectRaw = isset($_POST['redirect']) ? trim((string) $_POST['redirect']) : '';
+                if ($postedRedirectRaw !== '' && $basePath !== '' && strpos($postedRedirectRaw, $basePath) === 0) {
+                    $postedRedirectRaw = substr($postedRedirectRaw, strlen($basePath));
+                    if ($postedRedirectRaw === '') $postedRedirectRaw = '/';
+                }
+                $requestedRedirect = validation_redirect_path($postedRedirectRaw !== '' ? $postedRedirectRaw : null);
+                if ($email === null || $password === '' || strlen($password) > 256) {
+                    $GLOBALS['login_form_message'] = 'Invalid credentials.';
+                } elseif (blocklist_is_email_blocked($dataDir, $email) !== null) {
+                    $GLOBALS['login_form_message'] = 'Access denied.';
+                } else {
+                    $user = $store->findUserByEmail($email);
+                    $pwHash = $user['password_hash'] ?? $user['passwordHash'] ?? '';
+                    if (!$user || !is_string($pwHash) || $pwHash === '' || !auth_verify_password($password, $pwHash)) {
+                        [$loginIpWindow, $loginIpMax] = rate_limit_config($store, 'login_ip');
+                        if (!rate_limit('login_ip', $dataDir, $loginIpWindow, $loginIpMax)) {
+                            $GLOBALS['login_form_message'] = 'Too many failed attempts from your IP. Try again later.';
+                        } else {
+                            if (!function_exists('rate_limit_by_id')) {
+                                function rate_limit_by_id(string $baseKey, string $identifier, string $dataDir, int $window, int $max): bool {
+                                    $id = hash('sha256', $identifier, true);
+                                    $idHex = bin2hex($id);
+                                    $file = $dataDir . DIRECTORY_SEPARATOR . 'rate_' . preg_replace('/[^a-z0-9_]/', '', $baseKey) . '.json';
+                                    $now = time();
+                                    $fp = @fopen($file, 'c+');
+                                    if (!$fp) return false;
+                                    if (!flock($fp, LOCK_EX)) { fclose($fp); return false; }
+                                    $raw = stream_get_contents($fp);
+                                    $data = $raw ? json_decode($raw, true) : [];
+                                    if (!is_array($data)) $data = [];
+                                    foreach ($data as $k => $v) {
+                                        if (is_array($v) && isset($v['t']) && $now - (int) $v['t'] > $window) unset($data[$k]);
+                                    }
+                                    $data[$idHex] = $data[$idHex] ?? ['c' => 0, 't' => $now];
+                                    if ($now - (int) $data[$idHex]['t'] > $window) $data[$idHex] = ['c' => 0, 't' => $now];
+                                    $data[$idHex]['c'] = ((int) ($data[$idHex]['c'] ?? 0)) + 1;
+                                    if ($data[$idHex]['c'] > $max) { flock($fp, LOCK_UN); fclose($fp); return false; }
+                                    ftruncate($fp, 0);
+                                    rewind($fp);
+                                    fwrite($fp, json_encode($data));
+                                    flock($fp, LOCK_UN);
+                                    fclose($fp);
+                                    return true;
+                                }
+                            }
+                            [$loginEmailWindow, $loginEmailMax] = rate_limit_config($store, 'login_email');
+                            if (!rate_limit_by_id('login_email', $email, $dataDir, $loginEmailWindow, $loginEmailMax)) {
+                                $GLOBALS['login_form_message'] = 'Too many login attempts for this account. Try again tomorrow.';
+                            } else {
+                                $GLOBALS['login_form_message'] = 'Invalid credentials.';
+                            }
+                        }
+                    } elseif (($user['account_status'] ?? 'active') !== 'active') {
+                        $GLOBALS['login_form_message'] = 'Account is on hold. Contact support.';
+                    } else {
+                        $userId = (string) ($user['id'] ?? '');
+                        $userEmail = (string) ($user['email'] ?? $email);
+                        if (method_exists($store, 'getUserMustChangePassword') && $store->getUserMustChangePassword($userId)) {
+                            $GLOBALS['login_form_message'] = 'You must set your password before signing in. Use the password reset link from your welcome email, or request a new code at /reset-password.';
+                        } elseif ($store->getUserMfaEnabled($userId)) {
+                            require_once __DIR__ . '/includes/email.php';
+                            require_once __DIR__ . '/includes/email_config.php';
+                            $ticket = bin2hex(random_bytes(24));
+                            $code = str_pad((string) (random_int(0, 999999)), 6, '0', STR_PAD_LEFT);
+                            $codeHash = auth_hash_password($code);
+                            $emailCfg = get_email_cfg($store, $cfg);
+                            try {
+                                bsafe_send_email($userEmail, 'login_mfa', $code, $emailCfg);
+                                $ecId = 'ec-' . auth_generate_license_key();
+                                $store->insertEmailChallenge($ecId, $ticket, 'login_mfa', $userEmail, $userId, $codeHash, time() + 600, gmdate('Y-m-d\TH:i:s\Z'));
+                                $mfaUrl = ($basePath !== '' ? $basePath : '') . '/login/mfa?ticket=' . rawurlencode($ticket);
+                                if ($requestedRedirect !== null) {
+                                    $mfaUrl .= '&redirect=' . rawurlencode(($basePath !== '' ? $basePath : '') . $requestedRedirect);
+                                }
+                                header('Location: ' . $mfaUrl, true, 302);
+                                exit;
+                            } catch (Throwable $e) {
+                                $GLOBALS['login_form_message'] = 'Could not send verification code. Please try again or contact support.';
+                            }
+                        } else {
+                            $token = bsafe_session_jwt_sign($authSecret, $userId, $userEmail);
+                            header('Set-Cookie: bsafe_auth=' . rawurlencode($token) . '; Path=/; HttpOnly' . bsafe_auth_cookie_attrs());
+                            $finalRedirect = ($basePath !== '' ? $basePath : '') . ($requestedRedirect ?? '/account');
+                            header('Location: ' . $finalRedirect, true, 302);
+                            exit;
+                        }
+                    }
+                }
+            }
         }
     }
     $pageTitle = ($sub === 'mfa') ? 'BSAFE - MFA Verification' : 'BSAFE - Sign In';
@@ -458,6 +572,30 @@ if ($page === 'landing' || $page === '') {
     $downloadsList = $releasesList;
     ob_start();
     include __DIR__ . '/pages/downloads.php';
+    $bodyHtml = ob_get_clean();
+} elseif ($page === 'refund-policy-text') {
+    header('Content-Type: text/plain; charset=utf-8');
+    $candidates = [
+        __DIR__ . '/legal/REFUND_POLICY.txt',
+    ];
+    $policy = null;
+    foreach ($candidates as $p) {
+        if (is_file($p)) {
+            $policy = $p;
+            break;
+        }
+    }
+    if ($policy) {
+        readfile($policy);
+    } else {
+        echo "Refund policy is currently unavailable. Please contact licensing@bsafesoft.com for assistance.\n";
+    }
+    return;
+} elseif ($page === 'refund-policy') {
+    $pageTitle = 'BSAFE - Refund Policy';
+    $activeNav = 'store';
+    ob_start();
+    include __DIR__ . '/pages/refund_policy.php';
     $bodyHtml = ob_get_clean();
 } elseif ($page === 'user-agreement') {
     header('Content-Type: text/plain; charset=utf-8');

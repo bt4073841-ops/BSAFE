@@ -246,7 +246,7 @@ function docs_portal() {
 <h4 class="mt-2">Sign in / Sign out</h4>
 <p class="mt-1">Use <strong>Sign in</strong> in the nav to access your Account, Store checkout, and Downloads. When signed in, <strong>Sign out</strong> clears your session.</p>
 <h4 class="mt-2">Store</h4>
-<p class="mt-1">Choose a plan and get a license. Free plans (Trial, Nonprofit) create a license immediately. <strong>Subscriptions</strong> (monthly) are billed automatically via Stripe after checkout. <strong>Perpetual</strong> is a one-time payment. PayPal is only offered for perpetual purchases; subscriptions use card through Stripe.</p>
+<p class="mt-1">Choose a plan and get a license. Free plans (Trial, Nonprofit) create a license immediately. <strong>Subscriptions</strong> (monthly) are billed automatically via Stripe after checkout. <strong>Perpetual</strong> is a one-time payment. PayPal is only offered for perpetual purchases; subscriptions use card through Stripe. See the <a href="' . $b . '/refund-policy">refund policy</a> for returns and billing questions.</p>
 <h4 class="mt-2">Account</h4>
 <p class="mt-1">View your licenses, machines, and profile. Revoke machines, update your details, and generate Manager connection pairs (<code>bsapp_...</code> + <code>bsm_...</code>) under <strong>BSAFE Manager connection</strong>. If you have a Stripe customer on file, <strong>Subscription &amp; billing</strong> opens Stripe&apos;s customer portal so you can update payment methods, download invoices, or cancel (you keep access until the period you already paid for ends).</p>
 <h4 class="mt-2">Downloads</h4>

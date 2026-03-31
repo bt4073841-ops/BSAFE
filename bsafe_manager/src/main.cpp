@@ -32,6 +32,7 @@
 
 #include <winhttp.h>
 #pragma comment(lib, "Winhttp.lib")
+#pragma comment(lib, "Advapi32.lib")
 
 #include <algorithm>
 #include <atomic>
@@ -368,6 +369,101 @@ static BOOL WINAPI console_handler(DWORD evt) {
     return TRUE;
   }
   return FALSE;
+}
+
+// ---------------------------------------------------------------------------
+// Windows service (SCM): same binary; StartServiceCtrlDispatcher when launched by SCM
+// ---------------------------------------------------------------------------
+
+static const wchar_t kManagerServiceName[] = L"BSAFEManagerService";
+
+struct ManagerRunOptions {
+  uint16_t port = 8443;
+  std::string bindAddr = "0.0.0.0";
+  std::string apiKey;
+  fs::path dataDir;
+  std::string certFile;
+  std::string certKeyFile;
+  std::string certPassword;
+  bool noTls = false;
+  bool service_mode = false;
+};
+
+static SERVICE_STATUS_HANDLE g_mgr_svc_status_handle = nullptr;
+static SERVICE_STATUS g_mgr_svc_status{};
+
+static void mgr_report_service_status(DWORD state) {
+  if (!g_mgr_svc_status_handle) return;
+  g_mgr_svc_status.dwServiceType = SERVICE_WIN32_OWN_PROCESS;
+  g_mgr_svc_status.dwCurrentState = state;
+  if (state == SERVICE_START_PENDING) {
+    g_mgr_svc_status.dwControlsAccepted = 0;
+    g_mgr_svc_status.dwWaitHint = 3000;
+  } else if (state == SERVICE_RUNNING) {
+    g_mgr_svc_status.dwControlsAccepted = SERVICE_ACCEPT_STOP | SERVICE_ACCEPT_SHUTDOWN;
+    g_mgr_svc_status.dwWaitHint = 0;
+  } else if (state == SERVICE_STOP_PENDING) {
+    g_mgr_svc_status.dwControlsAccepted = 0;
+    g_mgr_svc_status.dwWaitHint = 10000;
+  } else {
+    g_mgr_svc_status.dwWaitHint = 0;
+  }
+  SetServiceStatus(g_mgr_svc_status_handle, &g_mgr_svc_status);
+}
+
+static DWORD WINAPI mgr_svc_ctrl_handler_ex(DWORD ctrl, DWORD evtType, LPVOID evData, LPVOID ctx) {
+  (void)evtType;
+  (void)evData;
+  (void)ctx;
+  switch (ctrl) {
+    case SERVICE_CONTROL_STOP:
+    case SERVICE_CONTROL_SHUTDOWN:
+      if (g_mgr_svc_status.dwCurrentState != SERVICE_STOP_PENDING &&
+          g_mgr_svc_status.dwCurrentState != SERVICE_STOPPED) {
+        mgr_report_service_status(SERVICE_STOP_PENDING);
+        g_cancel.store(true);
+      }
+      return NO_ERROR;
+    case SERVICE_CONTROL_INTERROGATE:
+      SetServiceStatus(g_mgr_svc_status_handle, &g_mgr_svc_status);
+      return NO_ERROR;
+    default:
+      return ERROR_CALL_NOT_IMPLEMENTED;
+  }
+}
+
+static fs::path manager_default_service_data_dir() {
+  wchar_t buf[MAX_PATH];
+  DWORD n = GetEnvironmentVariableW(L"PROGRAMDATA", buf, MAX_PATH);
+  if (n == 0 || n >= MAX_PATH) return fs::path("C:\\ProgramData") / "BSAFE" / "Manager";
+  return fs::path(buf) / "BSAFE" / "Manager";
+}
+
+static int run_manager_server(const ManagerRunOptions& opt);
+
+static VOID WINAPI manager_service_main(DWORD /*dwArgc*/, LPWSTR* /*lpszArgv*/) {
+  ZeroMemory(&g_mgr_svc_status, sizeof(g_mgr_svc_status));
+  g_mgr_svc_status_handle = RegisterServiceCtrlHandlerExW(kManagerServiceName, mgr_svc_ctrl_handler_ex, nullptr);
+  if (!g_mgr_svc_status_handle) {
+    return;
+  }
+  mgr_report_service_status(SERVICE_START_PENDING);
+
+  ManagerRunOptions svcOpt;
+  svcOpt.port = 8443;
+  svcOpt.bindAddr = "0.0.0.0";
+  svcOpt.apiKey.clear();
+  svcOpt.dataDir = manager_default_service_data_dir();
+  svcOpt.certFile.clear();
+  svcOpt.certKeyFile.clear();
+  svcOpt.certPassword.clear();
+  svcOpt.noTls = false;
+  svcOpt.service_mode = true;
+
+  const int code = run_manager_server(svcOpt);
+  g_mgr_svc_status.dwWin32ExitCode = (code == 0 ? NO_ERROR : ERROR_SERVICE_SPECIFIC_ERROR);
+  g_mgr_svc_status.dwServiceSpecificExitCode = (DWORD)(code & 0xFFFFFFFFu);
+  mgr_report_service_status(SERVICE_STOPPED);
 }
 
 // ---------------------------------------------------------------------------
@@ -6316,6 +6412,11 @@ static void print_help() {
     "Usage:\n"
     "  bsafe_manager.exe [options]\n"
     "\n"
+    "Windows service (MSI install):\n"
+    "  The BSAFE Manager installer registers the service BSAFEManagerService (auto-start).\n"
+    "  Service data directory: %ProgramData%\\BSAFE\\Manager (TLS cert and api_key.txt are created there).\n"
+    "  Interactive console mode still uses --data-dir or .\\bsafe-server-data by default.\n"
+    "\n"
     "OPTIONS:\n"
     "  --port N              Listen port (default: 8443)\n"
     "  --bind ADDR           Bind address (default: 0.0.0.0)\n"
@@ -6358,63 +6459,17 @@ static void print_help() {
 // Entry point
 // ---------------------------------------------------------------------------
 
-int main(int argc, char** argv) {
-  uint16_t port = 8443;
-  std::string bindAddr = "0.0.0.0";
-  std::string apiKey;
-  std::string dataDir;
-  std::string certFile;
-  std::string certKeyFile;
-  std::string certPassword;
-  bool noTls = false;
-  bool selfTestJsonKeys = false;
-
-  for (int i = 1; i < argc; ++i) {
-    std::string arg = argv[i];
-    auto need = [&](const char* name) -> std::string {
-      if (i + 1 >= argc) {
-        std::cerr << "ERROR: " << name << " requires a value.\n";
-        exit(2);
-      }
-      return argv[++i];
-    };
-
-    if (arg == "--port") {
-      port = (uint16_t)std::stoul(need("--port"));
-    } else if (arg == "--bind") {
-      bindAddr = need("--bind");
-    } else if (arg == "--api-key") {
-      apiKey = need("--api-key");
-    } else if (arg == "--data-dir") {
-      dataDir = need("--data-dir");
-    } else if (arg == "--cert") {
-      certFile = need("--cert");
-    } else if (arg == "--cert-key") {
-      certKeyFile = need("--cert-key");
-    } else if (arg == "--cert-password") {
-      certPassword = need("--cert-password");
-    } else if (arg == "--no-tls") {
-      noTls = true;
-    } else if (arg == "--self-test-json-keys") {
-      selfTestJsonKeys = true;
-    } else if (arg == "--help" || arg == "-h" || arg == "/?") {
-      print_help();
-      return 0;
-    } else {
-      std::cerr << "Unknown argument: " << arg << "\n";
-      print_help();
-      return 1;
-    }
-  }
-
-  console_init_styles();
-  if (selfTestJsonKeys) {
-    return run_json_body_has_key_string_self_test() ? 0 : 1;
-  }
+static int run_manager_server(const ManagerRunOptions& opt) {
+  const uint16_t port = opt.port;
+  const std::string& bindAddr = opt.bindAddr;
+  const std::string& certFile = opt.certFile;
+  const std::string& certKeyFile = opt.certKeyFile;
+  const std::string& certPassword = opt.certPassword;
+  const bool noTls = opt.noTls;
 
   ServerState st;
-  st.dataDir = dataDir.empty() ? fs::current_path() / "bsafe-server-data" : fs::path(dataDir);
-  st.apiKey = apiKey;
+  st.dataDir = opt.dataDir;
+  st.apiKey = opt.apiKey;
 
   // Auto-generate or load API key
   if (st.apiKey.empty()) {
@@ -6455,13 +6510,13 @@ int main(int argc, char** argv) {
   PCCERT_CONTEXT cert = nullptr;
 
   if (useTls) {
-    std::cout << con_dim() << "[setup] TLS certificate: " << con_reset();
+    if (!opt.service_mode) std::cout << con_dim() << "[setup] TLS certificate: " << con_reset();
     if (!certFile.empty()) {
       fs::path cp(certFile);
       std::wstring ext = cp.extension().wstring();
       for (auto& c : ext) c = towlower(c);
       if (ext == L".pfx" || ext == L".p12") {
-        std::cout << con_dim() << "loading PFX/P12...\n" << con_reset();
+        if (!opt.service_mode) std::cout << con_dim() << "loading PFX/P12...\n" << con_reset();
         cert = load_pfx_cert(cp, widen(certPassword));
       } else {
         // PEM cert (+ key file)
@@ -6469,11 +6524,11 @@ int main(int argc, char** argv) {
           std::cerr << "ERROR: PEM certificate requires --cert-key <keyfile>.\n";
           return 2;
         }
-        std::cout << con_dim() << "loading PEM...\n" << con_reset();
+        if (!opt.service_mode) std::cout << con_dim() << "loading PEM...\n" << con_reset();
         cert = load_pem_cert(cp, fs::path(certKeyFile));
       }
     } else {
-      std::cout << con_dim() << "self-signed\n" << con_reset();
+      if (!opt.service_mode) std::cout << con_dim() << "self-signed\n" << con_reset();
       cert = load_or_generate_self_signed(st.dataDir);
     }
 
@@ -6525,10 +6580,19 @@ int main(int argc, char** argv) {
   }
 
   std::string proto = useTls ? "https" : "http";
-  print_manager_ready_banner(proto, port, bindAddr, st.dataDir, st.apiKey, useTls, kVersion);
+  if (!opt.service_mode) {
+    print_manager_ready_banner(proto, port, bindAddr, st.dataDir, st.apiKey, useTls, kVersion);
+  } else {
+    runtime_log(st.dataDir,
+                "BSAFE Manager service listening on " + proto + "://" + bindAddr + ":" + std::to_string(port));
+  }
   runtime_log(st.dataDir, "Server started on " + proto + "://" + bindAddr + ":" + std::to_string(port));
 
-  SetConsoleCtrlHandler(console_handler, TRUE);
+  if (opt.service_mode) {
+    mgr_report_service_status(SERVICE_RUNNING);
+  } else {
+    SetConsoleCtrlHandler(console_handler, TRUE);
+  }
 
   // Background thread: periodic admin reset file check + session cleanup + command expiry
   std::thread bgThread([&st]() {
@@ -6631,7 +6695,7 @@ int main(int argc, char** argv) {
     }).detach();
   }
 
-  std::cout << "\nShutting down...\n";
+  if (!opt.service_mode) std::cout << "\nShutting down...\n";
   if (bgThread.joinable()) bgThread.join();
   DWORD waitMs = 0;
   while (g_activeClientHandlers.load() > 0 && waitMs < 10000) {
@@ -6643,4 +6707,84 @@ int main(int argc, char** argv) {
   if (cert) CertFreeCertificateContext(cert);
   WSACleanup();
   return 0;
+}
+
+int main(int argc, char** argv) {
+  SERVICE_TABLE_ENTRYW svcTable[] = {
+      {const_cast<LPWSTR>(kManagerServiceName), manager_service_main},
+      {nullptr, nullptr}};
+  if (!StartServiceCtrlDispatcherW(svcTable)) {
+    const DWORD err = GetLastError();
+    if (err != ERROR_FAILED_SERVICE_CONTROLLER_CONNECT) {
+      return 1;
+    }
+  } else {
+    return 0;
+  }
+
+  uint16_t port = 8443;
+  std::string bindAddr = "0.0.0.0";
+  std::string apiKey;
+  std::string dataDir;
+  std::string certFile;
+  std::string certKeyFile;
+  std::string certPassword;
+  bool noTls = false;
+  bool selfTestJsonKeys = false;
+
+  for (int i = 1; i < argc; ++i) {
+    std::string arg = argv[i];
+    auto need = [&](const char* name) -> std::string {
+      if (i + 1 >= argc) {
+        std::cerr << "ERROR: " << name << " requires a value.\n";
+        exit(2);
+      }
+      return argv[++i];
+    };
+
+    if (arg == "--port") {
+      port = (uint16_t)std::stoul(need("--port"));
+    } else if (arg == "--bind") {
+      bindAddr = need("--bind");
+    } else if (arg == "--api-key") {
+      apiKey = need("--api-key");
+    } else if (arg == "--data-dir") {
+      dataDir = need("--data-dir");
+    } else if (arg == "--cert") {
+      certFile = need("--cert");
+    } else if (arg == "--cert-key") {
+      certKeyFile = need("--cert-key");
+    } else if (arg == "--cert-password") {
+      certPassword = need("--cert-password");
+    } else if (arg == "--no-tls") {
+      noTls = true;
+    } else if (arg == "--self-test-json-keys") {
+      selfTestJsonKeys = true;
+    } else if (arg == "--help" || arg == "-h" || arg == "/?") {
+      print_help();
+      return 0;
+    } else {
+      std::cerr << "Unknown argument: " << arg << "\n";
+      print_help();
+      return 1;
+    }
+  }
+
+  console_init_styles();
+  if (selfTestJsonKeys) {
+    return run_json_body_has_key_string_self_test() ? 0 : 1;
+  }
+
+  ManagerRunOptions opt;
+  opt.port = port;
+  opt.bindAddr = bindAddr;
+  opt.apiKey = apiKey;
+  opt.dataDir = dataDir.empty() ? fs::current_path() / "bsafe-server-data" : fs::path(dataDir);
+  opt.certFile = certFile;
+  opt.certKeyFile = certKeyFile;
+  opt.certPassword = certPassword;
+  opt.noTls = noTls;
+  opt.service_mode = false;
+
+  return run_manager_server(opt);
 }

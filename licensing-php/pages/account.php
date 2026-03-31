@@ -42,7 +42,7 @@ $base = $basePath ?? '';
       </div>
       <p class="text-muted mt-1" style="font-size:.85rem">Times use your timezone. Date order comes from Date format below, or Browser default (your browser language). If you leave Browser default, Australia and NZ timezones use dd/mm/yyyy-style order.</p>
       <button id="saveProfileBtn">Save profile</button>
-      <p class="text-muted mt-1" style="font-size:.9rem"><a href="<?= $base ?>/user-agreement" target="_blank" rel="noopener">User Agreement</a></p>
+      <p class="text-muted mt-1" style="font-size:.9rem"><a href="<?= $base ?>/refund-policy" target="_blank" rel="noopener">Refund policy</a> &middot; <a href="<?= $base ?>/user-agreement" target="_blank" rel="noopener">User Agreement</a></p>
     </div>
     <div id="resellerCard" class="card hidden" style="border-left:4px solid #7aa2f7">
       <h3>Reseller account</h3>

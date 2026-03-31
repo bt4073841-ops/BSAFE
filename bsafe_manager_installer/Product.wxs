@@ -1,0 +1,73 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs"
+     xmlns:ui="http://wixtoolset.org/schemas/v4/wxs/ui"
+     xmlns:util="http://wixtoolset.org/schemas/v4/wxs/util">
+  <!-- Per-machine MSI: installs bsafe_manager.exe and registers Windows service BSAFEManagerService (auto-start, LocalSystem).
+       Silent: msiexec /i bsafe_manager.msi /qn -->
+  <Package
+      Name="BSAFE Manager"
+      Language="1033"
+      Version="$(var.BSAFE_VERSION)"
+      Manufacturer="BSAFE"
+      UpgradeCode="E1F2A3B4-C5D6-7890-ABCD-EF1234567890"
+      Scope="perMachine"
+      InstallerVersion="500">
+    <Property Id="MSIFASTINSTALL" Value="3" />
+    <MajorUpgrade DowngradeErrorMessage="A newer version is already installed."
+                  AllowSameVersionUpgrades="yes"
+                  Schedule="afterInstallInitialize" />
+    <MediaTemplate EmbedCab="yes" />
+    <Icon Id="IcoMgrArp" SourceFile="..\bsafe_manager\resources\bsafe_manager.ico" />
+    <Property Id="ARPPRODUCTICON" Value="IcoMgrArp" />
+    <Property Id="ARPURLINFOABOUT" Value="$(var.BSAFE_WEBSITE)" />
+
+    <Launch
+        Condition="Privileged"
+        Message="Administrator privileges are required. Run this installer as administrator." />
+
+    <WixVariable Id="WixUILicenseRtf" Value="..\bsafe_installer\resources\license.rtf" />
+    <WixVariable Id="WixUIBannerBmp" Value="..\bsafe_installer\resources\bannrbmp.bmp" />
+    <WixVariable Id="WixUIDialogBmp" Value="..\bsafe_installer\resources\background.bmp" />
+    <ui:WixUI Id="WixUI_Minimal" />
+
+    <Feature Id="ManagerFeature" Title="BSAFE Manager" Level="1">
+      <ComponentRef Id="cmpManagerExeAndService" />
+    </Feature>
+
+    <StandardDirectory Id="ProgramFiles64Folder">
+      <Directory Id="INSTALLFOLDER" Name="BSAFE Manager">
+        <Component Id="cmpManagerExeAndService" Guid="C3D4E5F6-A7B8-9012-CDEF-345678901234" Bitness="always64">
+          <File Id="filManagerExe" Source="$(var.BSAFE_MANAGER_EXE)" Name="bsafe_manager.exe" KeyPath="yes" />
+          <ServiceInstall
+              Id="svcMgrInstall"
+              Type="ownProcess"
+              Name="BSAFEManagerService"
+              DisplayName="BSAFE Manager"
+              Description="BSAFE management server: HTTPS dashboard and agent reporting."
+              Start="auto"
+              ErrorControl="normal"
+              Vital="yes"
+              Account="LocalSystem"
+              Interactive="no" />
+          <ServiceControl Id="svcMgrControl" Name="BSAFEManagerService" Start="install" Stop="both" Remove="uninstall" Wait="yes" />
+        </Component>
+      </Directory>
+    </StandardDirectory>
+
+    <UI>
+      <ProgressText Action="CA_KillManager" Message="Stopping BSAFE Manager" />
+    </UI>
+
+    <SetProperty Id="TASKKILL" Value="[SystemFolder]taskkill.exe" Before="CA_KillManager" Sequence="execute" />
+    <CustomAction Id="CA_KillManager" Property="TASKKILL" ExeCommand="/F /IM bsafe_manager.exe" Return="ignore" />
+    <util:CloseApplication Id="CloseManager"
+        Target="bsafe_manager.exe"
+        Description="BSAFE Manager must be closed before updating."
+        TerminateProcess="1"
+        RebootPrompt="no" />
+
+    <InstallExecuteSequence>
+      <Custom Action="CA_KillManager" Before="InstallValidate" />
+    </InstallExecuteSequence>
+  </Package>
+</Wix>

@@ -317,7 +317,13 @@ if (!$skipGate && !$isStoreSuccess && !$isOopsPage && is_file($configFile) && st
         bsafe_render_not_found();
     }
     $gateEnabled = $store->getSiteSetting('staging_gate_enabled') === '1';
-    if ($gateEnabled) {
+    $gateBypass = $pathNorm === '/login'
+        || $pathNorm === '/signup'
+        || $pathNorm === '/reset-password'
+        || $pathNorm === '/oops'
+        || strpos($pathNorm, '/login/') === 0
+        || strpos($pathNorm, '/oauth/') === 0;
+    if ($gateEnabled && !$gateBypass && empty($authState['authenticated'])) {
         require_once $appRoot . '/auth.php';
         require_once $appRoot . '/includes/blocklist.php';
         if (session_status() === PHP_SESSION_NONE) session_start();

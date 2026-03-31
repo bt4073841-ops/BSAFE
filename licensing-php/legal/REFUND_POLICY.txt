@@ -1,0 +1,75 @@
+BSAFE SOFTWARE REFUND POLICY
+
+Last updated: March 31, 2026
+
+This refund policy is written for an Australia-based business and applies to purchases made
+directly through the BSAFE licensing portal. It supplements the BSAFE Software End User
+Agreement.
+
+1. AUSTRALIAN CONSUMER LAW
+Nothing in this policy excludes, restricts, or modifies any rights or remedies you may have
+under the Australian Consumer Law in Schedule 2 of the Competition and Consumer Act 2010
+(Cth), or any other rights that cannot lawfully be excluded.
+
+Where our software or related services come with consumer guarantees under the Australian
+Consumer Law, you may be entitled to a repair, replacement, refund, compensation, or other
+remedy depending on the nature of the failure. This policy adds a voluntary refund window
+for certain purchases, but it does not limit any non-excludable rights.
+
+2. SCOPE
+This policy applies to fees you pay directly to BSAFE Software through the licensing portal,
+including checkout by card or PayPal. It does not cover third-party fees charged by your
+bank, card issuer, payment provider, or marketplace unless applicable law requires otherwise.
+
+3. TRIALS AND NO-CHARGE LICENSES
+Trial and other no-charge licenses do not involve a payment, so there is no purchase price
+to refund. This does not affect any statutory rights you may have in relation to paid
+products or services.
+
+4. PERPETUAL LICENSES
+For a perpetual license purchased through the licensing portal, BSAFE Software offers a
+voluntary 30-day refund window starting on the date payment is successfully received.
+
+To assess a request, we may ask for reasonable proof of purchase such as the account email,
+invoice, receipt, or license key. If approved, the refund is generally returned to the
+original payment method.
+
+If the Australian Consumer Law gives you a right to a refund outside that 30-day voluntary
+window, this policy does not take that right away.
+
+5. SUBSCRIPTIONS
+Subscriptions renew automatically until canceled. You can cancel future renewals from your
+account using Subscription and billing in the Stripe Customer Portal. Cancellation stops
+future charges but does not usually create a refund for a period that has already started.
+
+However, if there has been a billing error, duplicate charge, unauthorized payment, or a
+failure giving rise to a remedy under the Australian Consumer Law, you may request a full
+or partial refund or another appropriate remedy.
+
+6. UPGRADES AND PLAN CHANGES
+Fees paid to upgrade a license or change plans are treated consistently with the underlying
+purchase type, subject always to any rights you have under the Australian Consumer Law.
+
+7. CHARGEBACKS AND PAYMENT DISPUTES
+If you believe a charge is incorrect, please contact us first so we can review it quickly.
+We may suspend or restrict access associated with repeated fraudulent, abusive, or bad-faith
+chargebacks, but we will not treat a genuine exercise of your legal rights as abuse.
+
+8. HOW TO REQUEST A REFUND
+Signed-in customers may send a request from the Support page in the portal. You can also
+email licensing@bsafesoft.com with the email address on the account, a short description of
+the issue, and any receipt, invoice, or license key that helps us locate the order.
+
+9. HOW REFUNDS ARE PROCESSED
+Approved refunds are generally issued to the original payment method. Processing times can
+vary depending on the payment provider, card scheme, bank, or PayPal. If a direct refund to
+the original payment method is not possible, we will contact you to discuss a lawful
+alternative.
+
+10. CHANGES
+We may update this policy from time to time. The version in effect at the time of payment
+will generally apply to that purchase, except to the extent a later change is required by
+law or is more favorable to you.
+
+CONTACT
+For refund, billing, licensing, or legal requests, contact: licensing@bsafesoft.com

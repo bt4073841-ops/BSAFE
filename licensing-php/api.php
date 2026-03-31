@@ -89,10 +89,9 @@ $audience = $cfg['audience'] ?? 'BSAFE_Agent';
 if (!is_dir($dataDir)) {
     if (!@mkdir($dataDir, 0755, true)) {
         http_response_code(500);
+        error_log('[BSAFE] Cannot create data dir: ' . $dataDir . ' (app_root=' . $appRoot . ')');
         echo json_encode([
-            'error' => 'Could not create data directory. Create it manually and ensure it is writable.',
-            'path' => $dataDir,
-            'app_root' => $appRoot,
+            'error' => 'Could not create data directory. Check server logs for details.',
         ]);
         exit;
     }
@@ -207,11 +206,11 @@ if (!function_exists('rate_limit_by_id')) {
             static $rate_limit_by_id_open_failed = [];
             if (!isset($rate_limit_by_id_open_failed[$baseKey]) && function_exists('app_log_error')) {
                 $rate_limit_by_id_open_failed[$baseKey] = true;
-                app_log_error('rate_limit', 'Rate limit file not writable; blocking disabled for ' . $baseKey, ['file' => $file]);
+                app_log_error('rate_limit', 'Rate limit file not writable; fail-closed for ' . $baseKey, ['file' => $file]);
             }
-            return true;
+            return false;
         }
-        if (!flock($fp, LOCK_EX)) { fclose($fp); return true; }
+        if (!flock($fp, LOCK_EX)) { fclose($fp); return false; }
         $raw = stream_get_contents($fp);
         $data = $raw ? json_decode($raw, true) : [];
         if (!is_array($data)) $data = [];
@@ -377,6 +376,11 @@ if ($method === 'POST' && $path === '/api/auth/signup/verify-code') {
         echo json_encode(['error' => 'Missing signupTicket or invalid 6-digit code.']);
         exit;
     }
+    if (!rate_limit('signup_ticket_' . substr(hash('sha256', $signupTicket), 0, 16), $dataDir, 900, 5)) {
+        http_response_code(429);
+        echo json_encode(['error' => 'Too many attempts. Request a new signup code.']);
+        exit;
+    }
     $ch = $store->getEmailChallenge($signupTicket, 'signup');
     $codeHash = (string) ($ch['code_hash'] ?? $ch['codeHash'] ?? '');
     if (!$ch || $codeHash === '' || !auth_verify_password($code, $codeHash)) {
@@ -393,6 +397,7 @@ if ($method === 'POST' && $path === '/api/auth/signup/verify-code') {
     $uid = 'usr-' . auth_generate_license_key();
     $now = isoUtc();
     $store->createUserFromSignup($uid, array_merge($pending, ['ticket' => $signupTicket]), $now);
+    $store->consumeEmailChallenge($signupTicket, 'signup');
     $pendingEmail = (string) ($pending['email'] ?? '');
     $ip = $_SERVER['REMOTE_ADDR'] ?? '?';
     $store->addActivityLog('account_created', $ip, '/api/auth/signup/verify-code', json_encode(['email' => $pendingEmail, 'userId' => $uid]), $now);
@@ -2474,7 +2479,7 @@ if ($method === 'POST' && $path === '/api/store/webhook') {
         }
         error_log('[BSAFE Stripe webhook] ' . $e->getMessage());
         http_response_code(400);
-        echo json_encode(['error' => $e->getMessage()]);
+        echo json_encode(['error' => 'Webhook verification failed.']);
         exit;
     }
     if (($event['type'] ?? '') === 'checkout.session.completed') {
@@ -3284,6 +3289,7 @@ if ($method === 'GET' && preg_match('#^/api/admin/reseller-accounts$#', $path)) 
 
 // Admin reseller accounts PATCH (require JWT + admin role)
 if ($method === 'PATCH' && preg_match('#^/api/admin/reseller-accounts/([^/]+)$#', $path, $m)) {
+    api_require_csrf();
     $userId = $authSecret ? api_get_user_id($authSecret) : null;
     if (!$userId || !$store->isAdmin($userId)) {
         http_response_code($userId ? 403 : 401);
@@ -3390,6 +3396,7 @@ if ($method === 'GET' && preg_match('#^/api/admin/activity$#', $path)) {
 }
 
 if ($method === 'DELETE' && preg_match('#^/api/admin/activity/(\d+)$#', $path, $m)) {
+    api_require_csrf();
     $userId = $authSecret ? api_get_user_id($authSecret) : null;
     if (!$userId) {
         http_response_code(401);

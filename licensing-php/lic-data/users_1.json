@@ -7,5 +7,15 @@
         "terms_accepted_at": "",
         "terms_version": "",
         "account_status": "active"
+    },
+    {
+        "id": "usr-BSAFE-3648cd27-aba70b8d-d5de6ab9-de31fff6",
+        "email": "admin@bsafesoft.com",
+        "password_hash": "pbkdf2$120000$t1bUt49F8so3xzNyHafQTQ$COPN-OeYkvFGpMyTQa9mj26pe_ZCICrBXoyy45hQo64",
+        "created_at": "2026-03-30T23:23:00Z",
+        "terms_accepted_at": "",
+        "terms_version": "",
+        "account_status": "active",
+        "user_type": "user"
     }
 ]

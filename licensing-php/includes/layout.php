@@ -5,6 +5,7 @@
  * Expects: $pageTitle, $activeNav, $bodyHtml, $basePath, $extraHead = '', $scriptHtml = ''
  */
 if (!isset($basePath)) $basePath = '';
+$basePathSafe = htmlspecialchars($basePath, ENT_QUOTES, 'UTF-8');
 $nav = $activeNav ?? '';
 $showAdminNav = !empty($_SESSION['bsafe_admin_ok']);
 $link = function ($href, $label, $key) use ($basePath, $nav) {
@@ -17,7 +18,7 @@ $link = function ($href, $label, $key) use ($basePath, $nav) {
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <link rel="preload" as="image" href="<?= $basePath ?>/images/hero-bg-tile.jpg" fetchpriority="high">
+  <link rel="preload" as="image" href="<?= $basePathSafe ?>/images/hero-bg-tile.jpg" fetchpriority="high">
   <title><?= esc_title($pageTitle ?? 'BSAFE') ?></title>
   <meta name="description" content="BSAFE enterprise backup and recovery portal. Manage licenses, machines, and plans.">
   <meta name="robots" content="<?= esc_attr($robotsMeta ?? 'index, follow') ?>">
@@ -27,14 +28,14 @@ $link = function ($href, $label, $key) use ($basePath, $nav) {
   <meta property="og:description" content="Enterprise backup and recovery, account, and admin portal.">
   <meta property="og:type" content="website">
   <meta property="og:url" content="<?= esc_attr($BRANDING['siteUrl']) ?>">
-  <link rel="icon" type="image/png" sizes="32x32" href="<?= $basePath ?>/images/favicon-32x32.png">
-  <link rel="icon" type="image/png" sizes="16x16" href="<?= $basePath ?>/images/favicon-16x16.png">
-  <link rel="stylesheet" href="<?= $basePath ?>/css/style.css">
+  <link rel="icon" type="image/png" sizes="32x32" href="<?= $basePathSafe ?>/images/favicon-32x32.png">
+  <link rel="icon" type="image/png" sizes="16x16" href="<?= $basePathSafe ?>/images/favicon-16x16.png">
+  <link rel="stylesheet" href="<?= $basePathSafe ?>/css/style.css">
   <style<?= function_exists('bsafe_csp_nonce_attr') ? bsafe_csp_nonce_attr() : '' ?>>
   /* Critical fallback so admin and portal render correctly if external CSS is slow or blocked */
   body{font-family:'Segoe UI',system-ui,sans-serif;background:#0b0f19;color:#d1d5db;min-height:100vh;margin:0}
   #bsafe-bg-layer{position:fixed;inset:0;z-index:-1;pointer-events:none;background:#0b0f19}
-  #bsafe-bg-layer:not(.bsafe-bg-admin){background:radial-gradient(1200px 600px at 20% -10%,rgba(37,99,235,.16),transparent 60%),radial-gradient(900px 500px at 90% 10%,rgba(22,163,74,.10),transparent 60%),linear-gradient(rgba(11,15,25,.75),rgba(11,15,25,.9)),url('<?= $basePath ?>/images/hero-bg-tile.jpg');background-repeat:no-repeat,no-repeat,no-repeat,repeat;background-size:auto,auto,auto,auto;background-position:center}
+  #bsafe-bg-layer:not(.bsafe-bg-admin){background:radial-gradient(1200px 600px at 20% -10%,rgba(37,99,235,.16),transparent 60%),radial-gradient(900px 500px at 90% 10%,rgba(22,163,74,.10),transparent 60%),linear-gradient(rgba(11,15,25,.75),rgba(11,15,25,.9)),url('<?= $basePathSafe ?>/images/hero-bg-tile.jpg');background-repeat:no-repeat,no-repeat,no-repeat,repeat;background-size:auto,auto,auto,auto;background-position:center}
   nav{background:#111827;border-bottom:1px solid #1f2937;padding:.75rem 2rem;display:flex;align-items:center;gap:1.5rem;flex-wrap:wrap;min-height:52px}
   nav .nav-links{display:flex;align-items:center;gap:1.5rem;flex-wrap:wrap}
   .nav-toggle{display:none;background:transparent;border:0;cursor:pointer;padding:.5rem;flex-direction:column;gap:5px;align-items:center;justify-content:center;color:#9ca3af}
@@ -81,12 +82,12 @@ $link = function ($href, $label, $key) use ($basePath, $nav) {
 <body class="bsafe-loading<?= ($nav === 'admin') ? ' bsafe-admin-page' : '' ?>">
 <div id="bsafe-bg-layer" class="<?= ($nav === 'admin') ? 'bsafe-bg-admin' : '' ?>" aria-hidden="true"></div>
 <div id="bsafe-renderer-overlay" class="<?= ($nav === 'admin') ? 'bsafe-overlay-admin' : '' ?>" role="status" aria-live="polite" aria-label="Loading">
-  <img src="<?= $basePath ?>/images/hero-bg-tile.jpg" alt="" class="bsafe-overlay-hero" fetchpriority="high">
+  <img src="<?= $basePathSafe ?>/images/hero-bg-tile.jpg" alt="" class="bsafe-overlay-hero" fetchpriority="high">
   <div class="bsafe-spinner"></div>
 </div>
 <nav class="nav-bar" role="navigation">
-  <a href="<?= $basePath ?>/" class="brand" aria-label="BSAFE home">
-    <img src="<?= $basePath ?>/images/banner-main.png" alt="BSAFE" id="brand-logo" class="brand-logo-img">
+  <a href="<?= $basePathSafe ?>/" class="brand" aria-label="BSAFE home">
+    <img src="<?= $basePathSafe ?>/images/banner-main.png" alt="BSAFE" id="brand-logo" class="brand-logo-img">
   </a>
   <button type="button" class="nav-toggle" id="nav-toggle" aria-label="Toggle menu" aria-expanded="false" aria-controls="nav-links">
     <span class="nav-toggle-bar"></span>
@@ -98,12 +99,12 @@ $link = function ($href, $label, $key) use ($basePath, $nav) {
     <?= $link('/store', 'Store', 'store') ?>
     <?= $link('/docs', 'Docs', 'docs') ?>
     <?= $link('/downloads', 'Downloads', 'downloads') ?>
-    <a href="<?= $basePath ?>/login" id="nav-signin">Sign in</a>
-    <a href="<?= $basePath ?>/support" id="nav-support"<?= $nav === 'support' ? ' class="nav-active"' : '' ?> style="display:none">Support</a>
-    <a href="<?= $basePath ?>/account" id="nav-account"<?= $nav === 'account' ? ' class="nav-active"' : '' ?> style="display:none">Account</a>
+    <a href="<?= $basePathSafe ?>/login" id="nav-signin">Sign in</a>
+    <a href="<?= $basePathSafe ?>/support" id="nav-support"<?= $nav === 'support' ? ' class="nav-active"' : '' ?> style="display:none">Support</a>
+    <a href="<?= $basePathSafe ?>/account" id="nav-account"<?= $nav === 'account' ? ' class="nav-active"' : '' ?> style="display:none">Account</a>
     <a href="#" id="nav-admin"<?= $nav === 'admin' ? ' class="nav-active"' : '' ?> style="display:none;min-width:4.2em;">Admin</a>
     <span id="nav-user-email" class="nav-user" style="display:none" aria-label="Signed in as"></span>
-    <a href="<?= $basePath ?>/alerts" id="nav-alerts" title="Alerts"<?= $nav === 'alerts' ? ' class="nav-active"' : '' ?> style="display:none;position:relative"><span class="nav-alerts-icon" aria-hidden="true">&#x1F514;</span><span id="nav-alerts-badge" class="nav-alerts-badge hidden">0</span></a>
+    <a href="<?= $basePathSafe ?>/alerts" id="nav-alerts" title="Alerts"<?= $nav === 'alerts' ? ' class="nav-active"' : '' ?> style="display:none;position:relative"><span class="nav-alerts-icon" aria-hidden="true">&#x1F514;</span><span id="nav-alerts-badge" class="nav-alerts-badge hidden">0</span></a>
     <a href="#" id="nav-logout" style="display:none">Sign out</a>
   </div>
 </nav>
@@ -270,7 +271,7 @@ echo $bh;
   document.getElementById('app-main').classList.add('app-ready');
 })();
 </script>
-<footer><a href="<?= esc_attr($BRANDING['siteUrl']) ?>">BSAFE Software</a> &nbsp;&ndash;&nbsp; &#169; <?= date('Y') ?> <?= esc_title($BRANDING['domain']) ?>. &nbsp;&ndash;&nbsp; All rights reserved.</footer>
+<footer><a href="<?= esc_attr($BRANDING['siteUrl']) ?>">BSAFE Software</a> &nbsp;&ndash;&nbsp; &#169; <?= date('Y') ?> <?= esc_title($BRANDING['domain']) ?>. &nbsp;&ndash;&nbsp; All rights reserved. &nbsp;&ndash;&nbsp; <a href="<?= $basePathSafe ?>/refund-policy">Refund policy</a> &nbsp;&ndash;&nbsp; <a href="<?= $basePathSafe ?>/user-agreement">User agreement</a></footer>
 <div id="cookie-notice" class="cookie-notice" role="status" aria-live="polite">
   <span>We use essential cookies only when you sign in. No tracking or advertising.</span>
   <button type="button" class="cookie-notice-ok" id="cookie-notice-ok" aria-label="Accept and dismiss">OK</button>
@@ -292,8 +293,8 @@ echo $bh;
   } catch(e) {}
 })();
 </script>
-<script<?= function_exists('bsafe_csp_nonce_attr') ? bsafe_csp_nonce_attr() : '' ?> src="<?= $basePath ?>/js/renderer.js"></script>
-<script<?= function_exists('bsafe_csp_nonce_attr') ? bsafe_csp_nonce_attr() : '' ?> src="<?= $basePath ?>/js/app.js"></script>
+<script<?= function_exists('bsafe_csp_nonce_attr') ? bsafe_csp_nonce_attr() : '' ?> src="<?= $basePathSafe ?>/js/renderer.js"></script>
+<script<?= function_exists('bsafe_csp_nonce_attr') ? bsafe_csp_nonce_attr() : '' ?> src="<?= $basePathSafe ?>/js/app.js"></script>
 <?php
 $sh = $scriptHtml ?? '';
 if ($sh !== '' && function_exists('bsafe_csp_nonce_attr')) {
