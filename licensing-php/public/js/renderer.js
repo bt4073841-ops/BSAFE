@@ -45,7 +45,18 @@
 
   function init() {
     document.body.classList.add('bsafe-loading');
-    Promise.all([waitForHero(), waitForDOM()]).then(showPage);
+    // Do not block the whole page on the hero image: users must be able to click (e.g. login) quickly.
+    var ready = Promise.all([waitForHero(), waitForDOM()]);
+    var maxWait = new Promise(function (resolve) {
+      window.setTimeout(resolve, 1200);
+    });
+    Promise.race([ready, maxWait]).then(showPage);
+    // Last-resort failsafe if neither path settled (should not happen).
+    window.setTimeout(function () {
+      if (!document.body.classList.contains('bsafe-ready')) {
+        showPage();
+      }
+    }, 6000);
   }
 
   window.bsafeHydrate = function (id, content) {

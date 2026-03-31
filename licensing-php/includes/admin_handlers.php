@@ -275,6 +275,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $action === 'reset-password') {
             $_SESSION['admin_message'] = 'Passwords do not match.';
         } else {
             $store->updateUserPassword($userId, auth_hash_password($newPassword));
+            if (method_exists($store, 'setUserMustChangePassword')) {
+                $store->setUserMustChangePassword($userId, false, iso_utc());
+            }
             $_SESSION['admin_message'] = 'Password reset.';
         }
     } else {

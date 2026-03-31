@@ -139,10 +139,12 @@ if ($page === 'oauth') {
             while (count($_SESSION['oauth_pending']) > 16) array_shift($_SESSION['oauth_pending']);
         }
         if ($provider === 'google') {
+            // form_post: Google POSTs code/state to callback (body) instead of huge GET query; many ModSecurity rules only flag QUERY_STRING.
             $qs = http_build_query([
                 'client_id' => $conf['client_id'],
                 'redirect_uri' => $conf['callback_uri'],
                 'response_type' => 'code',
+                'response_mode' => 'form_post',
                 'scope' => 'openid email profile',
                 'state' => $state,
                 'code_challenge' => $challenge,
@@ -157,6 +159,7 @@ if ($page === 'oauth') {
             'client_id' => $conf['client_id'],
             'redirect_uri' => $conf['callback_uri'],
             'response_type' => 'code',
+            'response_mode' => 'form_post',
             'scope' => 'openid email profile',
             'state' => $state,
             'code_challenge' => $challenge,
@@ -167,9 +170,11 @@ if ($page === 'oauth') {
         exit;
     }
 
-    $state = trim((string) ($_GET['state'] ?? ''));
-    $code = trim((string) ($_GET['code'] ?? ''));
-    $oauthErr = trim((string) ($_GET['error'] ?? ''));
+    // After authorize with response_mode=form_post, provider POSTs to this URL; support GET for older links.
+    $cb = (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') ? $_POST : $_GET;
+    $state = trim((string) ($cb['state'] ?? ''));
+    $code = trim((string) ($cb['code'] ?? ''));
+    $oauthErr = trim((string) ($cb['error'] ?? ''));
     if (!$conf['enabled']) {
         $_SESSION['oauth_error_message'] = ucfirst($provider) . ' sign-in is currently disabled.';
         header('Location: ' . $loginUrl, true, 302);

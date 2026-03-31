@@ -221,4 +221,39 @@
   }
   document.addEventListener('DOMContentLoaded', initAdminPwValidation);
   document.addEventListener('bsafe-admin-ready', initAdminPwValidation);
+
+  /** Login: reveal email/password when “Sign in with BSAFE” is clicked (runs from nonce’d app.js so CSP cannot block it). */
+  function bsafeLoginRevealOnClick(ev) {
+    var btn = ev.target && ev.target.closest && ev.target.closest('#btnSigninBsafe');
+    if (!btn) return;
+    var emailReveal = document.getElementById('loginEmailReveal');
+    if (!emailReveal) return;
+    ev.preventDefault();
+    emailReveal.classList.remove('login-email-reveal-collapsed');
+    emailReveal.removeAttribute('hidden');
+    var authFooterWrap = document.getElementById('loginAuthFooterWrap');
+    if (authFooterWrap) {
+      authFooterWrap.classList.remove('login-auth-footer-collapsed');
+      authFooterWrap.removeAttribute('hidden');
+    }
+    btn.setAttribute('aria-expanded', 'true');
+    function focusEmail() {
+      var em = document.getElementById('email');
+      if (!em) return;
+      try {
+        em.focus({ preventScroll: true });
+      } catch (e) {
+        em.focus();
+      }
+      em.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }
+    if (typeof requestAnimationFrame === 'function') {
+      requestAnimationFrame(function () {
+        requestAnimationFrame(focusEmail);
+      });
+    } else {
+      setTimeout(focusEmail, 0);
+    }
+  }
+  document.addEventListener('click', bsafeLoginRevealOnClick, true);
 })();

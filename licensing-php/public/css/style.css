@@ -98,7 +98,7 @@ nav .nav-user{max-width:180px;overflow:hidden;text-overflow:ellipsis;white-space
   width: 100%;
   margin-bottom: 0.5rem;
 }
-.wrap.wrap-auth-narrow .card > button:not(.btn-outline):not(.btn-sm),
+.wrap.wrap-auth-narrow .card > button:not(.btn-outline):not(.btn-sm):not(.btn-oauth),
 .wrap.wrap-auth-narrow .card .btn-green {
   width: 100%;
   margin-top: 0.5rem;
@@ -111,17 +111,146 @@ nav .nav-user{max-width:180px;overflow:hidden;text-overflow:ellipsis;white-space
   min-height: 44px;
 }
 .wrap.wrap-auth-narrow > .mt-2.text-muted,
-.wrap.wrap-auth-narrow > p.mt-2 {
+.wrap.wrap-auth-narrow > p.mt-2,
+.wrap.wrap-auth-narrow .login-auth-footer-wrap > .mt-2.text-muted {
   text-align: center;
   margin-top: 1.25rem !important;
   font-size: 0.88rem;
   line-height: 1.5;
+}
+/* Collapsed until “Sign in with BSAFE” (JS removes these classes; avoids [hidden] quirks) */
+.login-email-reveal-collapsed,
+.login-auth-footer-collapsed {
+  display: none !important;
 }
 .wrap.wrap-auth-narrow #msg-slot {
   margin-top: 0.75rem;
 }
 .wrap.wrap-auth-narrow #msg-slot:empty {
   margin-top: 0;
+}
+
+/* Federated login: Google / Microsoft brand-style rows + BSAFE */
+.login-oauth-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 0.65rem;
+  margin-bottom: 0.25rem;
+}
+.btn-oauth {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.65rem;
+  width: 100%;
+  min-height: 44px;
+  padding: 0.5rem 1rem;
+  border-radius: 0.25rem;
+  font-size: 0.9rem;
+  font-weight: 500;
+  text-decoration: none;
+  cursor: pointer;
+  border: 1px solid transparent;
+  box-sizing: border-box;
+  transition: background 0.15s, border-color 0.15s, box-shadow 0.15s;
+  margin: 0;
+  font-family: inherit;
+  line-height: 1.2;
+}
+.btn-oauth:focus {
+  outline: 2px solid #3b82f6;
+  outline-offset: 2px;
+}
+.btn-oauth-icon {
+  flex-shrink: 0;
+  display: block;
+}
+.btn-oauth-icon-img {
+  border-radius: 0.2rem;
+  object-fit: contain;
+}
+/* Google: white control, dark text (common web pattern) */
+.btn-oauth-google {
+  background: #fff;
+  color: #1f1f1f;
+  border-color: #dadce0;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
+}
+.btn-oauth-google:hover {
+  background: #f8f9fa;
+  border-color: #d2d3d6;
+  text-decoration: none;
+}
+/* Microsoft: light surface + logo */
+.btn-oauth-microsoft {
+  background: #fff;
+  color: #5e5e5e;
+  border-color: #8c8c8c;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
+}
+.btn-oauth-microsoft:hover {
+  background: #f3f3f3;
+  text-decoration: none;
+}
+/* BSAFE: matches portal dark card */
+.btn-oauth-bsafe {
+  background: linear-gradient(180deg, #1e293b 0%, #0f172a 100%);
+  color: #e2e8f0;
+  border-color: #334155;
+}
+.btn-oauth-bsafe:hover {
+  background: #1e293b;
+  border-color: #475569;
+}
+.login-oauth-divider {
+  display: flex;
+  align-items: center;
+  text-align: center;
+  margin: 1rem 0 0.85rem;
+  font-size: 0.78rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: #6b7280;
+}
+.login-oauth-divider::before,
+.login-oauth-divider::after {
+  content: "";
+  flex: 1;
+  border-bottom: 1px solid #334155;
+}
+.login-oauth-divider span {
+  padding: 0 0.75rem;
+}
+.login-bsafe-only-header {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.65rem;
+  margin-bottom: 0.75rem;
+}
+.login-bsafe-only-text {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.15rem;
+  text-align: left;
+}
+.login-bsafe-brand {
+  font-size: 0.95rem;
+  font-weight: 600;
+  color: #e5e7eb;
+  letter-spacing: 0.02em;
+}
+.login-bsafe-sub {
+  font-size: 0.78rem;
+  font-weight: 400;
+  color: #64748b;
+  line-height: 1.3;
+}
+.login-bsafe-mark {
+  border-radius: 0.25rem;
+  flex-shrink: 0;
 }
 
 h1{font-size:1.5rem;color:#f9fafb;margin-bottom:.25rem}
@@ -475,6 +604,8 @@ nav.nav-open .nav-links{visibility:visible;transform:translateX(0);pointer-event
 #bsafe-renderer-overlay.bsafe-overlay-admin{background-image:none;background:#0b0f19}
 #bsafe-renderer-overlay.bsafe-overlay-admin .bsafe-overlay-hero{display:none}
 #bsafe-renderer-overlay.bsafe-hidden{opacity:0;pointer-events:none}
+/* Once the page is marked ready, never let the overlay intercept clicks (defense in depth). */
+body.bsafe-ready #bsafe-renderer-overlay{pointer-events:none!important}
 .bsafe-spinner{display:inline-block;width:32px;height:32px;border:3px solid #1f2937;border-top-color:#60a5fa;border-radius:50%;animation:bsafe-spin .7s linear infinite}
 .hydrate-pending{color:#9ca3af;font-size:.9rem}
 .hydrate-pending .bsafe-spinner{display:inline-block;width:20px;height:20px;border:2px solid #374151;border-top-color:#60a5fa;border-radius:50%;animation:bsafe-spin .7s linear infinite;vertical-align:middle;margin-right:.5rem}

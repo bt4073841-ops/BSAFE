@@ -3,6 +3,11 @@
 # For local dev with dev defaults: add "SetEnv BSAFE_SKIP_CONFIG_CHECK 1" above (or use php -S which ignores this).
 DirectoryIndex index.php index.html
 
+# OAuth: Google/Microsoft callbacks use long ?code= query strings. ModSecurity may return 406 before PHP.
+# Do NOT add SecRule here: many hosts forbid it in .htaccess and return HTTP 500. Fix in cPanel (ModSecurity
+# exclusions / disable for path), LiteSpeed rules, or ask the host to whitelist /oauth/google/callback and
+# /oauth/microsoft/callback in the server config.
+
 <IfModule mod_rewrite.c>
     RewriteEngine On
     RewriteBase /
