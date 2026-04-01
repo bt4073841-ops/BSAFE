@@ -12,7 +12,6 @@ $base = $basePath ?? '';
       <a href="#licensing" class="account-tab-link" data-account-tab="licensing" role="tab" aria-selected="false" aria-controls="account-panel-licensing" id="tab-label-licensing">Licensing</a>
       <a href="#devices" class="account-tab-link" data-account-tab="devices" role="tab" aria-selected="false" aria-controls="account-panel-devices" id="tab-label-devices">Devices</a>
       <a href="#manager" class="account-tab-link" data-account-tab="manager" role="tab" aria-selected="false" aria-controls="account-panel-manager" id="tab-label-manager">BSAFE Manager</a>
-      <a href="#recovery" class="account-tab-link" data-account-tab="recovery" role="tab" aria-selected="false" aria-controls="account-panel-recovery" id="tab-label-recovery">Recovery</a>
       <a href="#security" class="account-tab-link" data-account-tab="security" role="tab" aria-selected="false" aria-controls="account-panel-security" id="tab-label-security">Security</a>
     </nav>
 
@@ -94,14 +93,6 @@ $base = $basePath ?? '';
     </div>
     </div>
 
-    <div id="account-panel-recovery" class="account-tab-panel hidden" role="tabpanel" aria-labelledby="tab-label-recovery" aria-hidden="true">
-    <div class="card">
-      <h3>Recovery and WinPE</h3>
-      <p class="mb-1">You do not need a separate token file to restore. Point the agent or recovery tools at an existing backup repo: <strong>restore, verify, browse, list,</strong> and related read-only commands run <strong>without</strong> a machine license, because value is in creating backups under a licensed install.</p>
-      <p class="mb-0">On <strong>Windows PE</strong> or recovery media, use the <strong>BSAFE Recovery</strong> build (recovery mode). Typical PE use is restore-only. To run <code>backup</code> into an existing repo from a recovery environment, use <code>--recovery-mode</code> as in the product docs.</p>
-    </div>
-    </div>
-
     <div id="account-panel-security" class="account-tab-panel hidden" role="tabpanel" aria-labelledby="tab-label-security" aria-hidden="true">
     <div id="cardChangePassword" class="card">
       <h3>Change password</h3>
@@ -167,7 +158,7 @@ $GLOBALS['account_script'] = <<<SCRIPT
 <script>
 (function(){
   var base = window.BSAFE_BASE_PATH || '';
-  var ACCOUNT_TAB_KEYS = { profile: 1, licensing: 1, devices: 1, manager: 1, recovery: 1, security: 1 };
+  var ACCOUNT_TAB_KEYS = { profile: 1, licensing: 1, devices: 1, manager: 1, security: 1 };
   function applyAccountTabFromHash() {
     var raw = (typeof location !== 'undefined' && location.hash) ? String(location.hash).replace(/^#/, '') : '';
     var key = ACCOUNT_TAB_KEYS[raw] ? raw : 'profile';

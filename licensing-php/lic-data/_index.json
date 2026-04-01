@@ -15,7 +15,9 @@
         "releases": [],
         "signup_pending": [],
         "email_challenges": [],
-        "external_identities": [],
+        "external_identities": [
+            "external_identities_1.json"
+        ],
         "machine_inventory": [],
         "site_settings": [
             "site_settings_1.json"
@@ -33,6 +35,8 @@
         ],
         "alerts": [],
         "renewal_reminders": [],
-        "manager_connection_tokens": []
+        "manager_connection_tokens": [
+            "manager_connection_tokens_1.json"
+        ]
     }
 }

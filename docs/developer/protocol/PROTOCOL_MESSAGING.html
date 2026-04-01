@@ -179,8 +179,8 @@
       </ul>
       <p>When the agent cannot reach the license server (network error), it sets <code>license_server_unreachable</code> in the next heartbeat so the Manager can queue <code>license-clear-cache</code> and "remove" the agent from licensing (clear local cache) when the agent can reach the Manager but not the internet.</p>
 
-      <h3>Emergency token (PE / offline backup)</h3>
-      <p>Restore/list/verify/get/browse and related read-only commands do not require a license against an existing repo. <code>--recovery-mode</code> allows backup without a license check on an existing repo (recovery media).</p>
+      <h3>Recovery and WinPE</h3>
+      <p>You do not need a separate token file to restore. Point the agent or recovery tools at an existing backup repo: restore, verify, browse, list, and related read-only commands do not require a license against an existing repo. On Windows PE or recovery media, use the BSAFE Recovery build (recovery mode); typical PE use is restore-only. To run backup into an existing repo from a recovery environment, use <code>--recovery-mode</code>.</p>
 
       <h2>5. Consistency rules</h2>
       <ol>

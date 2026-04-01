@@ -252,8 +252,9 @@ https://your-site/api/health  JSON health check</code></pre>
   <section id="token">
     <h2>11. Entitlement token</h2>
     <p>Algorithm: RS256. Payload: <code>sub</code>, <code>machineId</code>, <code>licenseKey</code>, <code>planId</code>, <code>planName</code>, <code>policy</code> (feature flags and limits), <code>iss</code>, <code>aud</code>, <code>iat</code>, <code>exp</code>.</p>
-    <h3>Recovery without portal token files</h3>
-    <p>Clients use normal entitlement JWTs from activate/refresh. Recovery from existing repos does not rely on portal-generated token files; see product docs for <code>--recovery-mode</code> and the BSAFE Recovery build.</p>
+    <h3>Recovery and WinPE</h3>
+    <p>You do not need a separate token file to restore. Point the agent or recovery tools at an existing backup repo: <strong>restore, verify, browse, list,</strong> and related read-only commands run <strong>without</strong> a machine license, because value is in creating backups under a licensed install.</p>
+    <p>On <strong>Windows PE</strong> or recovery media, use the <strong>BSAFE Recovery</strong> build (recovery mode). Typical PE use is restore-only. To run <code>backup</code> into an existing repo from a recovery environment, use <code>--recovery-mode</code> as in the product docs.</p>
   </section>
 
   <section id="client">

@@ -262,7 +262,8 @@ function docs_licensing() {
   <li><strong>Activate</strong> on each machine: <code>bsafe.exe license-activate --license-key BSAFE-xxxx --license-server https://...</code></li>
   <li>The server returns a signed <strong>entitlement token</strong> (JWT) with the plan policy.</li>
   <li>BSAFE caches the token. You can run backups offline for a grace period (typically up to about 7 days) while the cached token is still valid; when it expires, refresh requires reaching the licensing server again.</li>
-  <li><strong>Recovery</strong> does not use portal-generated token files: restore, verify, browse, and similar read-only commands work against an existing repo <strong>without</strong> a machine license. Use the <strong>BSAFE Recovery</strong> build on WinPE, or <code>--recovery-mode</code> for backup into an existing repo from recovery media.</li>
+  <li>You do not need a separate token file to restore. Point the agent or recovery tools at an existing backup repo: <strong>restore, verify, browse, list,</strong> and related read-only commands run <strong>without</strong> a machine license, because value is in creating backups under a licensed install.</li>
+  <li>On <strong>Windows PE</strong> or recovery media, use the <strong>BSAFE Recovery</strong> build (recovery mode). Typical PE use is restore-only. To run <code>backup</code> into an existing repo from a recovery environment, use <code>--recovery-mode</code> as in the product docs.</li>
 </ol>
 <h4 class="mt-2">Plans</h4>
 <table class="docs-table mt-1">
@@ -282,8 +283,8 @@ function docs_faq() {
     return '<h4>Do I need internet for backups?</h4>
 <p class="mt-1">No. After activation the token is cached for up to 7 days. Backups work offline during that window.</p>
 <h4 class="mt-2">What if the licensing server is down?</h4>
-<p class="mt-1">The Agent keeps a cached entitlement token. While it is still valid, backups can run offline. When it is too old, normal backup on a full install needs a successful refresh to the licensing server. Restore, browse, verify, and other read-only recovery commands do not require a license on a standard install.</p>
-<p class="mt-1"><strong>WinPE / recovery media:</strong> Use the <strong>BSAFE Recovery</strong> build (recovery mode). Typical use is restore-only from a repo that was backed up under a licensed install. To append backups into an existing repo from recovery environments, use <code>--recovery-mode</code>.</p>
+<p class="mt-1">The Agent keeps a cached entitlement token. While it is still valid, backups can run offline. When it is too old, normal backup on a full install needs a successful refresh to the licensing server. You do not need a separate token file to restore: point the agent at an existing repo; <strong>restore, verify, browse, list,</strong> and related read-only commands run <strong>without</strong> a machine license on a standard install, because value is in creating backups under a licensed install.</p>
+<p class="mt-1">On <strong>Windows PE</strong> or recovery media, use the <strong>BSAFE Recovery</strong> build (recovery mode). Typical PE use is restore-only. To run <code>backup</code> into an existing repo from a recovery environment, use <code>--recovery-mode</code> as in the product docs.</p>
 <h4 class="mt-2">Can I move a license to another machine?</h4>
 <p class="mt-1">Yes. Deactivate the old machine first (Account page or revoke), then activate on the new machine.</p>
 <h4 class="mt-2">Is my data encrypted?</h4>

@@ -20,7 +20,7 @@ Complete list of routes, API endpoints, admin sections, and CLI for the PHP lice
 | `/oauth/microsoft/callback` | Microsoft OAuth callback |
 | `/signup` | Create account (request code, verify code) |
 | `/reset-password` | Password reset (request code, verify and set new password) |
-| `/account` | User dashboard: licenses, machines, BSAFE Manager connection keys, upgrade, recovery guidance, profile, password, delete account |
+| `/account` | User dashboard: licenses, machines, BSAFE Manager connection keys, upgrade, profile, password, delete account |
 | `/alerts` | Alerts (renewals, payment failures, security, maintenance); members only |
 | `/support` | Contact support form; members only |
 | `/downloads` | Agent and Manager installers; members only |

@@ -282,36 +282,36 @@
     {
         "key": "oauth_google_enabled",
         "value": "1",
-        "updated_at": "2026-03-31T09:13:03Z"
+        "updated_at": "2026-04-01T20:41:11Z"
     },
     {
         "key": "oauth_google_client_id",
         "value": "581245069970-9jfe76eb66arl23m3pr2n082mts2v3r4.apps.googleusercontent.com",
-        "updated_at": "2026-03-31T09:13:03Z"
+        "updated_at": "2026-04-01T20:41:11Z"
     },
     {
         "key": "oauth_google_client_secret",
-        "value": "enc:v1:mJ8/aj9i70TH1wMx+7MJRBm7uSj4ywwDl5a1GU+iMnH3FM0nFEooOY3qcZCyfm99+DkJ7NtO8j6I48SP+gau",
-        "updated_at": "2026-03-31T09:13:03Z"
+        "value": "enc:v1:oz+NWL7ZKvLe7P7cAO6LCdqys9lVY1/SR5/OSdWiqRAq3xboiHb+ItiAoaIIvKOxrdPhGRkZ/wx0B3D1TPYC",
+        "updated_at": "2026-04-01T20:41:11Z"
     },
     {
         "key": "oauth_microsoft_enabled",
-        "value": "0",
-        "updated_at": "2026-03-31T09:13:03Z"
+        "value": "1",
+        "updated_at": "2026-04-01T20:41:11Z"
     },
     {
         "key": "oauth_microsoft_client_id",
-        "value": "",
-        "updated_at": "2026-03-31T09:13:03Z"
+        "value": "4be7958b-5716-4b65-bc9c-3fc4c25697b4",
+        "updated_at": "2026-04-01T20:41:11Z"
     },
     {
         "key": "oauth_microsoft_client_secret",
-        "value": "",
-        "updated_at": "2026-03-31T09:13:03Z"
+        "value": "enc:v1:8YWewbP6m1uL8LIPwhAxtG+fXgSPgnE0DjGWcHFMPVuX4XMjno/UVpJY5qc55cK85nHSw1BZR4YzTRk9l02DrQLdaN8=",
+        "updated_at": "2026-04-01T20:41:11Z"
     },
     {
         "key": "oauth_microsoft_tenant",
         "value": "common",
-        "updated_at": "2026-03-31T09:13:03Z"
+        "updated_at": "2026-04-01T20:41:11Z"
     }
 ]

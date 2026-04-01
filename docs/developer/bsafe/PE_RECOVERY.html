@@ -124,7 +124,7 @@ bsafe_recovery.exe restore --repo E:\backup-repo --latest --out D:\restore\disk.
       <p>For how licensing applies outside recovery, see <a href="LICENSING.html">Licensing</a>.</p>
 
       <h3>Backup from PE</h3>
-      <p>The stripped <code>bsafe_recovery.exe</code> ISO SKU does not include <code>backup</code>. Use full <code>bsafe.exe</code> on WinPE with <code>--recovery-mode</code> to append to an existing repo without a license check (the repo was created under a licensed backup). The <code>--pe-backup-token</code> flag is still accepted for compatibility but is not used.</p>
+      <p>The stripped <code>bsafe_recovery.exe</code> ISO SKU does not include <code>backup</code>. Use full <code>bsafe.exe</code> on WinPE with <code>--recovery-mode</code> to append to an existing repo without a license check (the repo was created under a licensed backup). You do not need a separate token file; only <code>--recovery-mode</code> gates backup in that context.</p>
       <pre>bsafe.exe backup --repo E:\backup-repo --volume C: --recovery-mode --no-reg</pre>
 
       <h2>Encrypted repositories</h2>

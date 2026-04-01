@@ -16,7 +16,7 @@
     <div class="card">
       <div class="crumbs"><a href="../../README.html">Docs index</a> / Protocol</div>
       <h1>Offline emergency token (retired)</h1>
-      <p>The previous design (portal-generated <code>bsafe-emergency.token</code>, <code>license-load-emergency</code>, <code>--emergency-token</code>, JWT <code>purpose: offline_emergency</code>, and related licensing-php endpoints) has been removed. Value for recovery is in <strong>backup under a normal license</strong> plus <strong>read-only restore</strong> without a license, and <strong><code>--recovery-mode</code></strong> for backup into an existing repo from recovery media. Use the <strong>BSAFE Recovery</strong> build on WinPE for restore-focused workflows.</p>
+      <p>The previous design (portal-generated <code>bsafe-emergency.token</code>, <code>license-load-emergency</code>, <code>--emergency-token</code>, JWT <code>purpose: offline_emergency</code>, and related licensing-php endpoints) has been removed. You do not need a separate token file to restore: point the agent or recovery tools at an existing backup repo; restore, verify, browse, list, and related read-only commands run without a machine license. Value for ongoing backup is under a normal license; use <strong><code>--recovery-mode</code></strong> for backup into an existing repo from recovery media. Use the <strong>BSAFE Recovery</strong> build on WinPE for restore-focused workflows.</p>
       <p>See <a href="../bsafe/PE_RECOVERY.html">PE / WinPE recovery</a> and <a href="../bsafe/LICENSING.html">Licensing</a>.</p>
     </div>
   </div>

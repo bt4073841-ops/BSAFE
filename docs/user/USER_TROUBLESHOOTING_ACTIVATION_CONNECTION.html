@@ -85,8 +85,8 @@
 
       <h2>Problem: license server unreachable</h2>
       <p><strong>Symptoms:</strong> no cached license, network unavailable, or license server down.</p>
-      <p><strong>Recovery:</strong> restore, list, verify, get, browse, and related read-only commands do not require a license against an existing repo. For backup without activating on this machine, use <code>--recovery-mode</code> with an existing repo, or the BSAFE Recovery build for restore-focused media.</p>
-      <p><strong>Normal desktop backup:</strong> activate or refresh so the machine has a cached license. Emergency tokens are not a substitute for that on a standard install.</p>
+      <p><strong>Recovery:</strong> you do not need a separate token file to restore. Point the agent or recovery tools at an existing backup repo: <strong>restore, verify, browse, list,</strong> and related read-only commands run <strong>without</strong> a machine license. For backup without activating on this machine, use <code>--recovery-mode</code> with an existing repo, or the BSAFE Recovery build for restore-focused media.</p>
+      <p><strong>Normal desktop backup:</strong> activate or refresh so the machine has a cached entitlement when the licensing server is reachable. Scheduled backup under a full install expects a valid cached license, not recovery-only workflows.</p>
 
       <h2>Problem: Manager shows agent offline or connection went stale</h2>
       <p>The agent uses <strong>WebSocket</strong> (<code>/ws/agent</code>) for real-time heartbeats and commands; if that fails, it falls back to <strong>HTTP polling</strong> (POST /api/heartbeat, GET /api/commands/pending). Both update the Manager so the agent can stay "online" as long as at least one path works.</p>
