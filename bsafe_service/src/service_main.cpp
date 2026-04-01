@@ -190,9 +190,12 @@ static void notify_broadcast_to_gui_clients(const std::string& payload) {
   g_notifyPipeClients.swap(alive);
 }
 
+static void try_push_manager_heartbeat_async();
+
 static void bump_license_state_epoch() {
   uint64_t v = g_licenseStateEpoch.fetch_add(1, std::memory_order_relaxed) + 1;
   notify_broadcast_to_gui_clients(BsafeLocalGuiNotify::serialize_license_state_frame(v));
+  try_push_manager_heartbeat_async();
 }
 
 static void notify_manager_gui_event(const std::string& source, const std::string& detail, const std::string& status) {
@@ -3910,6 +3913,34 @@ static std::string build_heartbeat_json() {
 
   o << "}";
   return o.str();
+}
+
+// One-off heartbeat to the Manager after license cache changes so the dashboard updates without
+// waiting for the periodic WS/HTTP heartbeat (often 30s).
+static void try_push_manager_heartbeat_async() {
+  std::thread([]() {
+    if (g_stopping.load(std::memory_order_relaxed)) return;
+    std::string server =
+        get_registry_string(HKEY_LOCAL_MACHINE, L"SOFTWARE\\bsafe\\Config", L"ManagerServerUrl", "");
+    std::string apiKey = get_registry_string(HKEY_LOCAL_MACHINE, L"SOFTWARE\\bsafe\\Config", L"ManagerApiKey", "");
+    if (server.empty() || apiKey.empty()) return;
+    if (!server.empty() && server.back() == '/') server.pop_back();
+    server = ensure_manager_https(server);
+    std::string hdr = "x-api-key: " + apiKey + "\r\n";
+    std::string body = build_heartbeat_json();
+    std::string resp, err;
+    if (post_json(server + "/api/heartbeat", body, resp, err, hdr)) {
+      touch_manager_heartbeat_ok_tick();
+      std::string tok = json_field(resp, "agent_token");
+      if (!tok.empty()) {
+        std::string cur = get_registry_string(HKEY_LOCAL_MACHINE, L"SOFTWARE\\bsafe\\Config", L"AgentToken", "");
+        if (tok != cur)
+          set_registry_string(HKEY_LOCAL_MACHINE, L"SOFTWARE\\bsafe\\Config", L"AgentToken", tok);
+      }
+    } else {
+      append_audit_log("license change: immediate manager heartbeat failed: " + err, BsafeStructuredLog::Level::Warn);
+    }
+  }).detach();
 }
 
 static std::vector<std::string> parse_json_array_items(const std::string& json) {

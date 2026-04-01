@@ -32,7 +32,7 @@ public partial class MainWindow
     // ── Recover data model ────────────────────────────────────────────
 
     private record SnapshotEntry(string Filename, DateTime Timestamp, string Machine,
-        string Volume, string Mode, string FileSystem, ulong SizeBytes, bool IsDisk,
+        string Volume, string Mode, string FileSystem, ulong SizeBytes, ulong BackupSizeBytes, bool IsDisk,
         int VolumeCount = 0, string VolumesCsv = "");
 
     private sealed class SnapshotDisplayItem
@@ -40,7 +40,8 @@ public partial class MainWindow
         public string DateTimeText { get; init; } = "";
         public string Volume { get; init; } = "";
         public string Type { get; init; } = "";
-        public string Size { get; init; } = "";
+        public string SourceSize { get; init; } = "";
+        public string BackupSize { get; init; } = "";
         public string Machine { get; init; } = "";
         public SnapshotEntry? Entry { get; init; }
     }
@@ -380,7 +381,7 @@ public partial class MainWindow
         });
 
         var browseRow = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 0) };
-        browseRow.Children.Add(BtnSub("Browse for bsafe.bst…", (_, _) => OnBrowseRecoverBackupFile()));
+        browseRow.Children.Add(BtnSub("Browse for bsafe.bst...", (_, _) => OnBrowseRecoverBackupFile()));
         browseRow.Children.Add(BtnSub("Clear", (_, _) => ClearRecoverPickedRepo()));
         sp.Children.Add(browseRow);
 
@@ -534,7 +535,8 @@ public partial class MainWindow
         gridView.Columns.Add(new GridViewColumn { Header = "Date/Time", Width = 180, DisplayMemberBinding = new Binding("DateTimeText") });
         gridView.Columns.Add(new GridViewColumn { Header = "Volume", Width = 220, DisplayMemberBinding = new Binding("Volume") });
         gridView.Columns.Add(new GridViewColumn { Header = "Type", Width = 70, DisplayMemberBinding = new Binding("Type") });
-        gridView.Columns.Add(new GridViewColumn { Header = "Size", Width = 100, DisplayMemberBinding = new Binding("Size") });
+        gridView.Columns.Add(new GridViewColumn { Header = "Source size", Width = 100, DisplayMemberBinding = new Binding("SourceSize") });
+        gridView.Columns.Add(new GridViewColumn { Header = "Backup size", Width = 100, DisplayMemberBinding = new Binding("BackupSize") });
         gridView.Columns.Add(new GridViewColumn { Header = "Machine", Width = 120, DisplayMemberBinding = new Binding("Machine") });
 
         var headerStyle = new Style(typeof(GridViewColumnHeader));
@@ -660,13 +662,14 @@ public partial class MainWindow
 
     // ── Step 6: Disk Volume Picker ──────────────────────────────────────
 
-    private record DiskVolumeEntry(string BsmFilename, string Volume, string FileSystem, ulong SizeBytes);
+    private record DiskVolumeEntry(string BsmFilename, string Volume, string FileSystem, ulong SizeBytes, ulong BackupSizeBytes);
 
     private sealed class DiskVolumeDisplayItem
     {
         public string Volume { get; init; } = "";
         public string FileSystem { get; init; } = "";
-        public string Size { get; init; } = "";
+        public string SourceSize { get; init; } = "";
+        public string BackupSize { get; init; } = "";
         public DiskVolumeEntry? Entry { get; init; }
     }
 
@@ -693,7 +696,8 @@ public partial class MainWindow
         var gridView = new GridView();
         gridView.Columns.Add(new GridViewColumn { Header = "Volume", DisplayMemberBinding = new System.Windows.Data.Binding("Volume"), Width = 200 });
         gridView.Columns.Add(new GridViewColumn { Header = "File System", DisplayMemberBinding = new System.Windows.Data.Binding("FileSystem"), Width = 100 });
-        gridView.Columns.Add(new GridViewColumn { Header = "Size", DisplayMemberBinding = new System.Windows.Data.Binding("Size"), Width = 120 });
+        gridView.Columns.Add(new GridViewColumn { Header = "Source size", DisplayMemberBinding = new System.Windows.Data.Binding("SourceSize"), Width = 100 });
+        gridView.Columns.Add(new GridViewColumn { Header = "Backup size", DisplayMemberBinding = new System.Windows.Data.Binding("BackupSize"), Width = 100 });
 
         var headerStyle = new Style(typeof(GridViewColumnHeader));
         headerStyle.Setters.Add(new Setter(Control.BackgroundProperty, new SolidColorBrush(System.Windows.Media.Color.FromArgb(255, 18, 21, 42))));
@@ -735,7 +739,7 @@ public partial class MainWindow
                 vol.BsmFilename,
                 _recoverOriginalDiskSnapshot?.Timestamp ?? DateTime.MinValue,
                 _recoverOriginalDiskSnapshot?.Machine ?? "",
-                vol.Volume, "", vol.FileSystem, vol.SizeBytes, false);
+                vol.Volume, "", vol.FileSystem, vol.SizeBytes, vol.BackupSizeBytes, false);
             ContinueRecoverAfterVolumeSelection();
         };
         btnRow.Children.Add(backBtn);
@@ -798,12 +802,16 @@ public partial class MainWindow
                 var volName = parts[2];
                 var fsType = parts[3];
                 ulong.TryParse(parts[5], out var size);
-                var entry = new DiskVolumeEntry(bsm, volName, fsType, size);
+                ulong backupVol = 0;
+                if (parts.Length > 6)
+                    ulong.TryParse(parts[6], out backupVol);
+                var entry = new DiskVolumeEntry(bsm, volName, fsType, size, backupVol);
                 _recoverDiskVolList.Items.Add(new DiskVolumeDisplayItem
                 {
                     Volume = volName,
                     FileSystem = fsType,
-                    Size = FormatSizeHuman(size),
+                    SourceSize = FormatSizeHuman(size),
+                    BackupSize = backupVol > 0 ? FormatSizeHuman(backupVol) : "-",
                     Entry = entry
                 });
             }
@@ -1430,12 +1438,12 @@ public partial class MainWindow
         try
         {
             _recoverSavedLocationCombo.Items.Clear();
-            _recoverSavedLocationCombo.Items.Add(new ComboBoxItem { Content = "— Saved location (optional) —", Tag = null });
+            _recoverSavedLocationCombo.Items.Add(new ComboBoxItem { Content = "- Saved location (optional) -", Tag = null });
             foreach (var (name, path) in _destinationsList)
             {
                 var p = path.Trim();
                 if (string.IsNullOrEmpty(p)) continue;
-                var line = $"{name}  —  {p}";
+                var line = $"{name}  |  {p}";
                 _recoverSavedLocationCombo.Items.Add(new ComboBoxItem
                 {
                     Content = line,
@@ -1674,7 +1682,7 @@ public partial class MainWindow
 
         await Dispatcher.InvokeAsync(() =>
         {
-            _recoverBackupSummaryText.Text = "Loading backup details…";
+            _recoverBackupSummaryText.Text = "Loading backup details...";
             _recoverBackupSummaryPanel.Visibility = Visibility.Visible;
         });
 
@@ -1758,7 +1766,7 @@ public partial class MainWindow
                         {
                             var flat = vols.Replace('\r', ' ').Replace('\n', ' ').Trim();
                             if (flat.Length > 200)
-                                flat = flat[..200] + "…";
+                                flat = flat[..200] + "...";
                             lines.Add("Volumes in repo record: " + flat);
                         }
 
@@ -2168,7 +2176,10 @@ public partial class MainWindow
                     var mode = parts.Length > 5 ? parts[5] : "";
                     var fs = parts.Length > 6 ? parts[6] : "";
                     ulong.TryParse(parts.Length > 7 ? parts[7] : "0", out var size);
-                    _recoverSnapshots.Add(new SnapshotEntry(filename, ts, machine, volume, mode, fs, size, false));
+                    ulong backupStored = 0;
+                    if (parts.Length > 8)
+                        ulong.TryParse(parts[8], out backupStored);
+                    _recoverSnapshots.Add(new SnapshotEntry(filename, ts, machine, volume, mode, fs, size, backupStored, false));
                 }
                 else if (line.StartsWith("DISK\t", StringComparison.Ordinal))
                 {
@@ -2180,6 +2191,7 @@ public partial class MainWindow
                     var diskVolCount = 0;
                     ulong diskTotalBytes = 0;
                     var diskVolCsv = "";
+                    ulong diskBackupStored = 0;
                     if (parts.Length >= 7)
                     {
                         var tsRaw = parts[2];
@@ -2198,8 +2210,10 @@ public partial class MainWindow
                         int.TryParse(parts[4], out diskVolCount);
                         ulong.TryParse(parts[5], out diskTotalBytes);
                         diskVolCsv = parts[6];
+                        if (parts.Length > 7)
+                            ulong.TryParse(parts[7], out diskBackupStored);
                     }
-                    _recoverSnapshots.Add(new SnapshotEntry(diskFilename, diskTs, diskMachine, "", "", "", diskTotalBytes, true, diskVolCount, diskVolCsv));
+                    _recoverSnapshots.Add(new SnapshotEntry(diskFilename, diskTs, diskMachine, "", "", "", diskTotalBytes, diskBackupStored, true, diskVolCount, diskVolCsv));
                 }
             }
 
@@ -2221,7 +2235,8 @@ public partial class MainWindow
                         DateTimeText = entry.Timestamp == DateTime.MinValue ? "-" : entry.Timestamp.ToString("G"),
                         Volume = volText,
                         Type = entry.IsDisk ? "Disk" : "Volume",
-                        Size = FormatSizeHuman(entry.SizeBytes),
+                        SourceSize = FormatSizeHuman(entry.SizeBytes),
+                        BackupSize = entry.BackupSizeBytes > 0 ? FormatSizeHuman(entry.BackupSizeBytes) : "-",
                         Machine = entry.Machine,
                         Entry = entry
                     });
@@ -2453,7 +2468,9 @@ public partial class MainWindow
     private static string FormatSnapshotDescLine(SnapshotEntry snap)
     {
         var tsText = snap.Timestamp == DateTime.MinValue ? snap.Filename : snap.Timestamp.ToString("G");
-        return $"Snapshot: {tsText}  |  {snap.Volume}  |  {(snap.IsDisk ? "Disk" : "Volume")}  |  {FormatSizeHuman(snap.SizeBytes)}";
+        var src = FormatSizeHuman(snap.SizeBytes);
+        var bak = snap.BackupSizeBytes > 0 ? FormatSizeHuman(snap.BackupSizeBytes) : "-";
+        return $"Snapshot: {tsText}  |  {snap.Volume}  |  {(snap.IsDisk ? "Disk" : "Volume")}  |  source {src}  |  in repo {bak}";
     }
 
     private void SetRecoverEncryptPanelWarning(string message)

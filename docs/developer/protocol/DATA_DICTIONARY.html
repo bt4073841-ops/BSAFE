@@ -43,6 +43,14 @@
         <li><code>purpose</code>: JWT claim <code>offline_emergency</code>; no expiry.</li>
         <li><code>accountBindingId</code>: first 32 chars of SHA256 hex of accountSecret; client verifies binding.</li>
       </ul>
+
+      <h2>Snapshot list text lines (tab-separated)</h2>
+      <p>Used in IPC <code>output</code> for <code>list_snapshots</code>, <code>list_disk_volumes</code> (with <code>bdm</code>), and in <code>bsafe.exe list --telemetry</code>. Full semantics: <a href="../bsafe/REPO_SNAPSHOT_AND_SIZE_REPORTING.html">Repo snapshot listing and backup size reporting</a>.</p>
+      <ul>
+        <li><code>ENTRY</code>: <code>filename.bsm</code>, <code>ts</code>, <code>machine</code>, <code>volume</code>, <code>mode</code>, <code>fs</code>, <code>source_size</code> (bytes), <code>backup_stored</code> (bytes, optional on old agents).</li>
+        <li><code>DISK</code>: <code>filename.bdm</code>, <code>ts</code>, <code>machine</code>, <code>vol_count</code>, <code>total_source_bytes</code>, <code>volumes_csv</code>, <code>backup_stored</code> (bytes).</li>
+        <li><code>VOL</code>: <code>manifest.bsm</code>, <code>volume_label</code>, <code>fs</code>, <code>start_bytes</code>, <code>source_size</code>, <code>backup_stored</code> (bytes, optional).</li>
+      </ul>
     </div>
   </div>
   <footer class="doc-footer"><a href="https://www.bsafesoft.com">BSAFE Software</a> &nbsp;&ndash;&nbsp; &#169; 2026 bsafesoft.com. &nbsp;&ndash;&nbsp; All rights reserved.</footer>

@@ -18,7 +18,7 @@ If all retries are exhausted, the same error message is thrown so logs and GUI s
 
 ## Principles
 
-1. **Logs tab is the primary record.** In BSAFE Agent, the **Logs** section (top navigation) holds the scrollable log. All IPC failures, parse failures, and background errors are appended there with a timestamp and context (e.g. `[list_destinations]`, `[repo_status]`). Users can copy or save the log for support.
+1. **Logs tab is the primary record (in-memory for this session).** In BSAFE Agent, the **Logs** section (top navigation) holds the scrollable log. All IPC failures, parse failures, and background errors are appended there with a timestamp and context (e.g. `[list_destinations]`, `[repo_status]`). Users can copy or save the log for support. **Closing the app or upgrading the agent clears this buffer**; it is not a historical archive. Long-term backup and engine diagnostics are in `<repo>\repo\logs\bsafe.log` on disk (rotated). **Backup Plans “Last Status”** after a service restart: the scheduler’s in-memory last-run map is reset, but the UI falls back to the last operation recorded in `bsafe.bst` at the repo root so successful runs still show when repo status is available.
 
 2. **Feedback strip and status bar for user-facing actions.** When the user triggers an action (e.g. List Destinations, List Plans, Save, Run backup), failures show a short message in the feedback strip and status bar so they know something went wrong without opening Logs.
 

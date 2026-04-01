@@ -47,6 +47,14 @@
       <h2>Repository browser (pack layout on the agent)</h2>
       <p>After a repo is open, Manager can list repository contents via agent IPC (<code>browse_repo</code>). This is the pack and folder layout on disk, not the same as the file catalog inside a volume snapshot.</p>
 
+      <h2>Snapshot tables (source size vs backup size)</h2>
+      <p>After the agent loads restore points for the repository, the <strong>Backups on this agent</strong> table shows two size columns:</p>
+      <ul>
+        <li><strong>Source size</strong> – Capacity of the protected volume or summed partition lengths for a disk snapshot (from manifest metadata). This can be much larger than the folder that holds the backup.</li>
+        <li><strong>Backup size</strong> – Approximate bytes consumed in pack files for the chunks that make up that restore point (after deduplication within that snapshot). The same chunk may be shared with other restore points, so row totals can add up to more than the repository size on disk.</li>
+      </ul>
+      <p>For a <strong>disk</strong> snapshot (<code>.bdm</code>), pick a row then use <strong>Disk snapshot volumes</strong> to see per-volume <strong>Source size</strong> and <strong>Backup size</strong> for each embedded <code>.bsm</code>. Technical line formats (<code>ENTRY</code>, <code>DISK</code>, <code>VOL</code>) are documented for integrators in <a href="../developer/bsafe/REPO_SNAPSHOT_AND_SIZE_REPORTING.html"><code>docs/developer/bsafe/REPO_SNAPSHOT_AND_SIZE_REPORTING.html</code></a>.</p>
+
       <h2>Manifest catalog browse (file list inside a snapshot)</h2>
       <p>When you select a <strong>volume</strong> snapshot manifest, Manager can load the same style of file catalog the BSAFE Agent <strong>Recover</strong> flow uses. You can navigate folders and select a file.</p>
       <p><strong>Extract to (on agent)</strong> queues a remote <code>get</code> command so the agent writes the file to a path you specify on the agent PC (for example <code>C:\Temp\file.ext</code>). This is not a download through the browser.</p>

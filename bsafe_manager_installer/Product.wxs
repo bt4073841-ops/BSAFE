@@ -2,7 +2,7 @@
 <Wix xmlns="http://wixtoolset.org/schemas/v4/wxs"
      xmlns:ui="http://wixtoolset.org/schemas/v4/wxs/ui"
      xmlns:util="http://wixtoolset.org/schemas/v4/wxs/util">
-  <!-- Per-machine MSI: installs bsafe_manager.exe and registers Windows service BSAFEManagerService (auto-start, LocalSystem).
+  <!-- Per-machine MSI: same WiX chrome as the Agent (WixUI_InstallDir + shared banners), without join-a-Manager steps.
        Silent: msiexec /i bsafe_manager.msi /qn -->
   <Package
       Name="BSAFE Manager"
@@ -13,6 +13,16 @@
       Scope="perMachine"
       InstallerVersion="500">
     <Property Id="MSIFASTINSTALL" Value="3" />
+    <!-- Written on install so reruns can offer Upgrade / Remove like the Agent MSI (MajorUpgrade still applies if this key is missing from a legacy build). -->
+    <Property Id="BSM_INSTALL_EXISTS">
+      <RegistrySearch Id="SearchBsmInstalled" Root="HKLM" Key="Software\bsafe\Manager" Name="Installed" Type="raw" Bitness="always64" />
+    </Property>
+    <Property Id="BSM_INSTALLED_PRODUCT_CODE">
+      <RegistrySearch Id="SearchBsmProductCode" Root="HKLM" Key="Software\bsafe\Manager\Installer" Name="ProductCode" Type="raw" Bitness="always64" />
+    </Property>
+    <Property Id="BSM_CHOICE" Value="1" />
+    <Property Id="BSM_DO_REMOVE" Value="0" />
+
     <MajorUpgrade DowngradeErrorMessage="A newer version is already installed."
                   AllowSameVersionUpgrades="yes"
                   Schedule="afterInstallInitialize" />
@@ -28,10 +38,33 @@
     <WixVariable Id="WixUILicenseRtf" Value="..\bsafe_installer\resources\license.rtf" />
     <WixVariable Id="WixUIBannerBmp" Value="..\bsafe_installer\resources\bannrbmp.bmp" />
     <WixVariable Id="WixUIDialogBmp" Value="..\bsafe_installer\resources\background.bmp" />
-    <ui:WixUI Id="WixUI_Minimal" />
+    <ui:WixUI Id="WixUI_InstallDir" InstallDirectory="INSTALLFOLDER" />
+
+    <Property Id="NOSTART" Secure="yes" />
+    <Property Id="WIXUI_EXITDIALOGOPTIONALCHECKBOX" Value="1" />
+    <!-- Default HTTPS dashboard (matches bsafe_manager default port 8443). User can open Manager from Start if the port differs. -->
+    <Property Id="WixShellExecTarget" Value="https://127.0.0.1:8443/" />
+
+    <UI>
+      <TextStyle Id="BsafeTitleFont" FaceName="Tahoma" Size="12" Bold="yes" Red="135" Green="206" Blue="250" />
+      <ProgressText Action="CA_KillManager" Message="Closing BSAFE Manager before update" />
+      <ProgressText Action="StopServices" Message="Stopping service" Template="[1]" />
+      <ProgressText Action="StartServices" Message="Starting service" Template="[1]" />
+      <ProgressText Action="DeleteServices" Message="Removing service" Template="[1]" />
+      <ProgressText Action="InstallServices" Message="Registering BSAFE Manager service" />
+      <UIRef Id="ManagerInstallUI" />
+    </UI>
+
+    <SetProperty Id="BSM_CMD_EXE" Value="[SystemFolder]cmd.exe" After="AppSearch" Sequence="ui" />
+    <!-- Remove: prefer related product from MajorUpgrade (legacy or prior version), else this MSI (maintenance), else registry ProductCode. -->
+    <CustomAction Id="CA_ManagerUninstallUpgrade" Property="BSM_CMD_EXE" ExeCommand="/c start &quot;&quot; &quot;[SystemFolder]msiexec.exe&quot; /x[WIX_UPGRADE_DETECTED]" Return="ignore" />
+    <CustomAction Id="CA_ManagerUninstallThisProduct" Property="BSM_CMD_EXE" ExeCommand="/c start &quot;&quot; &quot;[SystemFolder]msiexec.exe&quot; /x[ProductCode]" Return="ignore" />
+    <CustomAction Id="CA_ManagerStartUninstallExisting" Property="BSM_CMD_EXE" ExeCommand="/c start &quot;&quot; &quot;[SystemFolder]msiexec.exe&quot; /x[BSM_INSTALLED_PRODUCT_CODE]" Return="ignore" />
+    <CustomAction Id="CA_LaunchManagerDashboardExit" BinaryRef="Wix4UtilCA_$(sys.BUILDARCHSHORT)" DllEntry="WixShellExec" Execute="immediate" Impersonate="yes" Return="ignore" />
 
     <Feature Id="ManagerFeature" Title="BSAFE Manager" Level="1">
       <ComponentRef Id="cmpManagerExeAndService" />
+      <ComponentRef Id="cmpManagerInstallRegistry" />
     </Feature>
 
     <StandardDirectory Id="ProgramFiles64Folder">
@@ -51,12 +84,13 @@
               Interactive="no" />
           <ServiceControl Id="svcMgrControl" Name="BSAFEManagerService" Start="install" Stop="both" Remove="uninstall" Wait="yes" />
         </Component>
+        <Component Id="cmpManagerInstallRegistry" Guid="A1B2C3D4-E5F6-7890-ABCD-EF1234567891" Bitness="always64">
+          <RegistryValue Root="HKLM" Key="Software\bsafe\Manager" Name="Installed" Type="integer" Value="1" KeyPath="yes" />
+          <RegistryValue Root="HKLM" Key="Software\bsafe\Manager" Name="InstalledVersion" Type="string" Value="$(var.BSAFE_VERSION)" />
+          <RegistryValue Root="HKLM" Key="Software\bsafe\Manager\Installer" Name="ProductCode" Type="string" Value="[ProductCode]" />
+        </Component>
       </Directory>
     </StandardDirectory>
-
-    <UI>
-      <ProgressText Action="CA_KillManager" Message="Stopping BSAFE Manager" />
-    </UI>
 
     <SetProperty Id="TASKKILL" Value="[SystemFolder]taskkill.exe" Before="CA_KillManager" Sequence="execute" />
     <CustomAction Id="CA_KillManager" Property="TASKKILL" ExeCommand="/F /IM bsafe_manager.exe" Return="ignore" />
@@ -66,6 +100,10 @@
         TerminateProcess="1"
         RebootPrompt="no" />
 
+    <InstallUISequence>
+      <!-- Populate WIX_UPGRADE_DETECTED before Welcome so upgrade/remove routing works (legacy installs without our registry key). -->
+      <FindRelatedProducts After="AppSearch" />
+    </InstallUISequence>
     <InstallExecuteSequence>
       <Custom Action="CA_KillManager" Before="InstallValidate" />
     </InstallExecuteSequence>

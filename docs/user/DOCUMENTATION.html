@@ -551,6 +551,12 @@ bsafe.exe diag audit [--repo &lt;path&gt;] [--telemetry]  # readiness check</cod
 
       <h3>list</h3>
       <pre><code>bsafe.exe list --repo &lt;path&gt; [--filter-volume C:] [--list-disks]</code></pre>
+      <p>Lists volume manifests under <code>repo/repo/manifests/</code>. The console shows two size columns: <strong>source</strong> (manifest metadata volume size) and <strong>in repo</strong> (sum of pack payload bytes for unique chunks in that restore point, after resolving delta parents). When stdout is not a console (redirected output), the header row is tab-separated: <code>ts</code>, <code>machine</code>, <code>volume</code>, <code>mode</code>, <code>fs</code>, <code>source_size</code>, <code>backup_stored</code>, <code>file</code>.</p>
+      <p>With <code>--list-disks</code>, a <strong>DISK MANIFESTS</strong> section lists each <code>.bdm</code> file name and a human-readable &quot;in repo&quot; size (combined backup stored for that disk snapshot). With <code>--telemetry</code>, volume rows use machine-readable <code>ENTRY</code> lines including <code>backup_stored</code>; disk telemetry remains a short <code>DISK</code> filename line (use human mode for per-disk stored size).</p>
+
+      <h3>list-disk-volumes</h3>
+      <pre><code>bsafe.exe list-disk-volumes --repo &lt;path&gt; --disk-manifest &lt;file.bdm&gt;</code></pre>
+      <p>Prints one tab-separated line per volume inside the disk manifest. Fields: <code>VOL</code>, manifest <code>.bsm</code> file name, volume label, file system, start offset, source size (bytes), backup stored (bytes). The <code>--disk-manifest</code> value is normalized to a bare <code>.bdm</code> file name under <code>repo/repo/disks/</code>. Shipped on full <code>bsafe.exe</code> and on <code>bsafe_recovery.exe</code> (WinPE). See <a href="../developer/bsafe/REPO_SNAPSHOT_AND_SIZE_REPORTING.html">developer: snapshot listing and sizes</a> for the exact format.</p>
 
       <h3>show-machine-info</h3>
       <pre><code>bsafe.exe show-machine-info --repo &lt;path&gt; [--latest | --manifest &lt;file&gt; | --at &lt;prefix&gt;] [--telemetry]</code></pre>
@@ -654,7 +660,8 @@ bsafe.exe add-user --name &lt;destination&gt; --user ... --pass ...  # credentia
           <tr><td><code>get --repo ... --path &lt;\path\in\volume&gt; --out &lt;file&gt;</code></td><td>Extract one file from a restore point. Choice: <code>--latest</code> | <code>--manifest</code> | <code>--at</code>.</td></tr>
           <tr><td><code>browse --repo ... [--latest|--manifest|--at]</code></td><td>Interactive catalog browser. Search and list files. No pack reads.</td></tr>
           <tr><td><code>mount --repo ... [--latest|--manifest|--at]</code></td><td>Run interactive CLI browser (ls, cd, find, get) for backup.</td></tr>
-          <tr><td><code>list --repo &lt;path&gt;</code></td><td>List volume manifests. Optional: <code>--filter-volume C:</code>, <code>--list-disks</code>.</td></tr>
+          <tr><td><code>list --repo &lt;path&gt;</code></td><td>List volume manifests (source size and backup stored in repo). Optional: <code>--filter-volume C:</code>, <code>--list-disks</code>.</td></tr>
+          <tr><td><code>list-disk-volumes --repo ... --disk-manifest &lt;bdm&gt;</code></td><td>List volumes inside a disk manifest; tab <code>VOL</code> lines with source and backup sizes.</td></tr>
           <tr><td><code>show-machine-info --repo ... [--latest|--manifest|--at]</code></td><td>Print machine_info from a manifest (cores, NICs, disks).</td></tr>
         </tbody>
       </table>
@@ -918,6 +925,9 @@ bsafe.exe list --repo E:\backups --filter-volume C:
 
 # List disk manifests too
 bsafe.exe list --repo E:\backups --list-disks
+
+# Volumes inside a disk manifest (WinPE: bsafe_recovery.exe)
+bsafe.exe list-disk-volumes --repo E:\backups --disk-manifest MYPC-disk0-2026-04-01T12-00-00Z.bdm
 
 
 # ---- Restore ----

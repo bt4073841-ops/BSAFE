@@ -16,8 +16,8 @@
 //   OUT       <output_path>                       (restore)
 //   OK        <count>                              (verify)
 //   BAD       <count>
-//   ENTRY     <file> <ts> <machine> <volume> <mode> <fs> <size>   (list)
-//   DISK      <filename>                           (list --list-disks)
+//   ENTRY     <file> <ts> <machine> <volume> <mode> <fs> <source_size> <backup_stored>   (list)
+//   DISK      <filename>                           (list --list-disks; see cmd_list / Core for full DISK row)
 //   INCOMPLETE <manifest> <state_file> <tmp_file> <extentIndex> <extentOffset>   (status)
 //   CLEANUP_DELETE <name> <reason> <file|dir>       (cleanup)
 //   deletedManifests, deletedPacks, keptManifests, uniqueChunks, bytesCopied, etc.
@@ -94,13 +94,13 @@ inline void key(bool enable, const char* key, uint64_t value) {
   std::cout.flush();
 }
 
-// List: one ENTRY per manifest (filename, ts, machine, volume, mode, fs, size tab-separated)
+// List: one ENTRY per manifest (filename, ts, machine, volume, mode, fs, source_size, backup_stored tab-separated)
 inline void list_entry(bool enable, const std::string& filename,
   const std::string& ts, const std::string& machine, const std::string& volume,
-  const std::string& mode, const std::string& fs, uint64_t size) {
+  const std::string& mode, const std::string& fs, uint64_t sourceSize, uint64_t backupStored) {
   if (!enable) return;
   std::cout << "ENTRY\t" << filename << "\t" << ts << "\t" << machine << "\t"
-    << volume << "\t" << mode << "\t" << fs << "\t" << size << "\n";
+    << volume << "\t" << mode << "\t" << fs << "\t" << sourceSize << "\t" << backupStored << "\n";
   std::cout.flush();
 }
 

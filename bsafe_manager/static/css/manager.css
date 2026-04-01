@@ -550,6 +550,69 @@ table.cmd-queue-table tbody td { vertical-align:top; }
   min-width:0;
 }
 
+/* Machine panel: solid surfaces over hero/circuit bg (title bar, sub-tabs, disconnect row) */
+#panelMachine .machine-detail-head {
+  background:var(--surface-elevated);
+  border:1px solid var(--border);
+  border-radius:10px;
+  padding:.75rem 1rem;
+  margin-bottom:1rem;
+}
+#panelMachine .mtabs {
+  gap:4px;
+  border-bottom:none;
+  background:var(--surface-elevated);
+  border:1px solid var(--border);
+  border-radius:10px;
+  padding:6px 8px;
+  margin-bottom:1.25rem;
+}
+#panelMachine .mtab {
+  background:transparent;
+  border:none;
+  border-bottom:2px solid transparent;
+  border-radius:8px;
+  font-size:.9375rem;
+  font-weight:500;
+  padding:.55rem 1rem .6rem;
+  margin-right:0;
+  color:var(--muted);
+}
+#panelMachine .mtab:hover {
+  color:var(--text-bright);
+  background:var(--surface-hover);
+}
+#panelMachine .mtab.active {
+  color:var(--text-bright);
+  font-weight:600;
+  background:rgba(59, 130, 246, 0.14);
+  border-bottom-color:transparent;
+  box-shadow:inset 0 -2px 0 var(--accent);
+}
+#panelMachine #machAgentActions.panel-card {
+  background:var(--surface-elevated);
+  border:1px solid var(--border);
+}
+#panelMachine #machAgentActions .actions-row { margin-top:0; }
+#panelMachine #machAgentActions .actions-row .btn-outline-danger {
+  padding:.5rem 1rem;
+  font-size:.875rem;
+  font-weight:600;
+  background:var(--red-soft);
+  border:1px solid rgba(220, 38, 38, 0.5);
+  color:#fecaca;
+}
+#panelMachine #machAgentActions .actions-row .btn-outline-danger:hover {
+  background:rgba(220, 38, 38, 0.22);
+  border-color:rgba(248, 113, 113, 0.65);
+  color:#fef2f2;
+}
+#panelMachine #machAgentActions .actions-row .detail {
+  flex-basis:100%;
+  margin-top:.35rem;
+  color:var(--muted);
+}
+
 .ipc-kv { display:grid; grid-template-columns:auto 1fr; gap:.25rem .75rem; font-size:.82rem; margin:.5rem 0; }
 .ipc-kv dt { color:var(--muted); font-weight:600; text-align:right; }
 .ipc-kv dd { color:var(--text); word-break:break-all; }

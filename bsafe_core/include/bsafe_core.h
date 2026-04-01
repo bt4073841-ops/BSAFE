@@ -85,7 +85,7 @@ std::string ListSnapshots(const std::wstring& repo, bool includeDisks = true, co
                           const std::wstring& uncPassword = L"");
 
 // List volumes contained in a disk manifest (.bdm). Returns tab-separated lines:
-//   VOL\t<manifest_bsm>\t<volume_label>\t<fs>\t<start>\t<length>
+//   VOL\t<manifest_bsm>\t<volume_label>\t<fs>\t<start>\t<source_size>\t<backup_stored>
 std::string ListDiskVolumes(const std::wstring& repo, const std::string& bdmFilename,
                             const std::wstring& uncUser = L"", const std::wstring& uncPassword = L"");
 

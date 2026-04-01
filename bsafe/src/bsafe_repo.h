@@ -123,6 +123,14 @@ private:
   std::unordered_map<ShaKey, ChunkLoc, ShaKeyHash> map_;
 };
 
+// Sum of pack bytes (compressed/encrypted payload sizes) for unique chunk hashes referenced by the snapshot
+// (delta chain resolved). SHA is counted once. Missing index entries are skipped. Returns 0 on failure.
+uint64_t ManifestUniqueStoredBytes(const fs::path& repoRoot, const fs::path& manifestBsmPath,
+                                   const IndexReader* reuseIndex = nullptr);
+
+// Same for a disk manifest (.bdm): union of chunks from diskmeta and all volume manifests in the .bdm.
+uint64_t DiskManifestUniqueStoredBytes(const fs::path& repoRoot, const fs::path& bdmPath);
+
 // Writer store (packs + index)
 class PackStore {
 public:

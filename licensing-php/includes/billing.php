@@ -789,7 +789,7 @@ function stripe_find_product_id_by_plan_metadata(array $cfg, string $planId): ?s
  */
 function stripe_admin_options_for_map(?array $catalogProducts, string $kind, string $selectedPriceId): string {
     $selectedPriceId = trim($selectedPriceId);
-    $html = '<option value="">(none — use dynamic checkout amounts)</option>';
+    $html = '<option value="">(none - use dynamic checkout amounts)</option>';
     $foundSelected = false;
     if ($catalogProducts === null) {
         if ($selectedPriceId !== '' && preg_match('/^price_[a-zA-Z0-9]+$/', $selectedPriceId)) {
@@ -829,11 +829,11 @@ function stripe_admin_options_for_map(?array $catalogProducts, string $kind, str
             }
             $amt = (int) ($pr['unit_amount'] ?? 0);
             $cur = strtoupper((string) ($pr['currency'] ?? 'usd'));
-            $label = $pname . ' — ' . $cur . ' ' . number_format($amt / 100, 2) . ($kind === 'subscription' ? '/mo per seat' : ' per seat one-time');
+            $label = $pname . ' - ' . $cur . ' ' . number_format($amt / 100, 2) . ($kind === 'subscription' ? '/mo per seat' : ' per seat one-time');
             if (empty($pr['active'])) {
                 $label .= ' (inactive)';
             }
-            $label .= ' — ' . $priceId;
+            $label .= ' - ' . $priceId;
             if ($priceId === $selectedPriceId) {
                 $foundSelected = true;
             }

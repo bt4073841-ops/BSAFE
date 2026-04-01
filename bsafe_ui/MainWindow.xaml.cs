@@ -855,7 +855,7 @@ public partial class MainWindow : Window
                || string.Equals(phase, "restore", StringComparison.OrdinalIgnoreCase);
     }
 
-    /// <summary>Format progress percentage, size, and ETA for display (e.g. "45% · 1.2 GB / 2.5 GB · ~8 min left").</summary>
+    /// <summary>Format progress percentage, size, and ETA for display (e.g. "45% | 1.2 GB / 2.5 GB | ~8 min left").</summary>
     private static string FormatProgressDetail(int progressPct, double? exactProgressPct, ulong bytesProcessed, ulong bytesTotal, ulong etaSec, ulong elapsedSec)
     {
         var parts = new List<string>();
@@ -897,7 +897,7 @@ public partial class MainWindow : Window
             else
                 parts.Add($"{elapsedSec} sec elapsed");
         }
-        return parts.Count == 0 ? "" : string.Join(" · ", parts);
+        return parts.Count == 0 ? "" : string.Join(" | ", parts);
     }
 
     private static string FormatByteCount(ulong bytes)

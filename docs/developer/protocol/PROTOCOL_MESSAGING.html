@@ -93,8 +93,8 @@
       <ul>
         <li><code>status</code>, <code>activity_status</code>, <code>manager_status</code>, <code>scheduler_status</code></li>
         <li><code>list_destinations</code>, <code>get_destination_credentials_user</code>, <code>get_backup_path</code></li>
-        <li><code>plan_list</code>, <code>list_snapshots</code>, <code>repo_status</code>, <code>browse_repo</code></li>
-        <li><code>list_disk_volumes</code>, <code>browse_filesystem</code> (10 req/s per agent), <code>find_bsafe_bst</code> (2 req/s per agent)</li>
+        <li><code>plan_list</code>, <code>list_snapshots</code> (tab lines <code>ENTRY</code> / <code>DISK</code>; see <a href="../bsafe/REPO_SNAPSHOT_AND_SIZE_REPORTING.html">snapshot listing reference</a>), <code>list_disk_volumes</code> (<code>VOL</code> lines when <code>bdm</code> set; JSON drives when omitted), <code>repo_status</code>, <code>browse_repo</code></li>
+        <li><code>browse_filesystem</code> (10 req/s per agent), <code>find_bsafe_bst</code> (2 req/s per agent)</li>
         <li><code>license_status</code>, <code>report_email_get</code></li>
         <li><code>scheduler_catchup_get</code>, <code>has_repo_encrypt_password</code></li>
         <li><code>update_status</code>, <code>update_plan</code></li>

@@ -2,12 +2,16 @@
 #include "bsafe_compress.h"
 #include "bsafe_format.h"
 #include "bsafe_log.h"
+#include "bsafe_manifest_chain.h"
 #include "bsafe_recovery.h"
 
 #include <fstream>
 #include <iostream>
+#include <iterator>
+#include <regex>
 #include <sstream>
 #include <stdexcept>
+#include <unordered_set>
 #include <cstdlib>
 #include <thread>
 #include <chrono>
@@ -529,6 +533,89 @@ bool IndexReader::TryGet(const std::array<uint8_t,32>& sha, ChunkLoc& out) const
   if (it == map_.end()) return false;
   out = it->second;
   return true;
+}
+
+namespace {
+
+struct StoredSha {
+  std::array<uint8_t, 32> b{};
+  bool operator==(const StoredSha& o) const noexcept { return b == o.b; }
+};
+struct StoredShaHash {
+  size_t operator()(const StoredSha& k) const noexcept { return hash_sha(k.b); }
+};
+
+static void manifest_collect_unique_shas(const fs::path& repoRoot, const fs::path& manifestBsmPath,
+                                           std::unordered_set<StoredSha, StoredShaHash>& out) {
+  try {
+    ManifestChain::Options opt;
+    opt.allowMissingParent = true;
+    ManifestChain::Chain ch = ManifestChain::Resolve(repoRoot, manifestBsmPath, opt);
+    for (const auto& e : ch.resolvedEntriesByOffset) {
+      StoredSha s;
+      s.b = e.sha;
+      out.insert(s);
+    }
+  } catch (...) {
+  }
+}
+
+static uint64_t sum_stored_for_shas(const IndexReader& idx, const std::unordered_set<StoredSha, StoredShaHash>& shas) {
+  uint64_t sum = 0;
+  for (const auto& s : shas) {
+    ChunkLoc loc{};
+    if (idx.TryGet(s.b, loc)) {
+      uint32_t st = loc.storedLength ? loc.storedLength : loc.length;
+      sum += st;
+    }
+  }
+  return sum;
+}
+
+} // namespace
+
+uint64_t ManifestUniqueStoredBytes(const fs::path& repoRoot, const fs::path& manifestBsmPath,
+                                   const IndexReader* reuseIndex) {
+  std::unordered_set<StoredSha, StoredShaHash> shas;
+  manifest_collect_unique_shas(repoRoot, manifestBsmPath, shas);
+  if (reuseIndex) return sum_stored_for_shas(*reuseIndex, shas);
+  try {
+    IndexReader idx(repoRoot);
+    return sum_stored_for_shas(idx, shas);
+  } catch (...) {
+    return 0;
+  }
+}
+
+uint64_t DiskManifestUniqueStoredBytes(const fs::path& repoRoot, const fs::path& bdmPath) {
+  std::unordered_set<StoredSha, StoredShaHash> shas;
+  try {
+    std::error_code ec;
+    if (!fs::is_regular_file(bdmPath, ec) || ec) return 0;
+    std::ifstream f(bdmPath, std::ios::binary);
+    std::string txt((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+    static const std::regex diskmetaRg("\"diskmeta_manifest\"\\s*:\\s*\"([^\"]*)\"");
+    static const std::regex manRg("\"manifest\"\\s*:\\s*\"([^\"]*)\"");
+    std::smatch dm;
+    auto append_manifest_if_valid = [&](const std::string& rel) {
+      fs::path base = fs::path(rel).filename();
+      if (base.empty() || base.native() == L"." || base.native() == L"..") return;
+      std::wstring ext = base.extension().wstring();
+      if (ext.empty() || _wcsicmp(ext.c_str(), L".bsm") != 0) return;
+      fs::path full = RepoManifestsDir(repoRoot) / base;
+      if (fs::exists(full)) manifest_collect_unique_shas(repoRoot, full, shas);
+    };
+    if (std::regex_search(txt, dm, diskmetaRg)) append_manifest_if_valid(dm[1].str());
+    for (auto it = std::sregex_iterator(txt.begin(), txt.end(), manRg), en = std::sregex_iterator(); it != en; ++it)
+      append_manifest_if_valid((*it)[1].str());
+  } catch (...) {
+  }
+  try {
+    IndexReader idx(repoRoot);
+    return sum_stored_for_shas(idx, shas);
+  } catch (...) {
+    return 0;
+  }
 }
 
 // PackStore

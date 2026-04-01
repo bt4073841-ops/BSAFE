@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Repo snapshot listing and backup size reporting</title>
+  <link rel="stylesheet" href="../../style.css">
+</head>
+<body>
+  <header class="doc-header">
+    <a href="../../README.html" class="brand doc-logo-wrap" aria-label="BSAFE home"><img src="../../assets/images/banner-main.svg" alt="BSAFE" class="brand-logo-img" width="180" height="36" decoding="async"></a>
+    <span class="doc-title">Documentation</span>
+    <nav class="doc-nav"><a href="../../README.html">Docs index</a> &nbsp;|&nbsp; <a href="../index.html">Developer</a></nav>
+  </header>
+  <div class="container">
+    <div class="card">
+      <div class="crumbs"><a href="../../README.html">Docs index</a> / <a href="../index.html">Developer</a> / BSAFE</div>
+      <h1>Repository snapshot listing and backup size reporting</h1>
+      <p class="lead">How BSAFE exposes <strong>source size</strong> (protected volume or disk capacity from manifest metadata) versus <strong>backup size</strong> (bytes stored in pack files for the chunks that restore that snapshot), across CLI, local IPC, WinPE recovery, BSAFE Agent UI, and BSAFE Manager.</p>
+
+      <h2>Definitions</h2>
+      <dl>
+        <dt>Source size</dt>
+        <dd>For a volume <code>.bsm</code> manifest, the <code>size</code> field in the manifest metadata line: logical volume size (or raw length for non-NTFS slices). For a disk snapshot row, the sum of partition <code>length</code> values parsed from the <code>.bdm</code> file (approximate protected disk extent total). Shown in UIs as <strong>Source size</strong>.</dd>
+        <dt>Backup size (stored / in repo)</dt>
+        <dd>Sum of <strong>pack payload bytes</strong> per <strong>unique chunk hash</strong> needed to restore that snapshot. The index stores uncompressed chunk length and optional <code>storedLength</code> (compressed or encrypted payload size); the sum uses stored payload size when present. Delta (incremental) manifests are resolved through the parent chain before summing. Identical chunks referenced multiple times in one snapshot count once. Shown in UIs as <strong>Backup size</strong> or <strong>in repo</strong>.</dd>
+      </dl>
+      <p><strong>Deduplication across snapshots:</strong> The same chunk may be shared by several restore points. Each snapshot row still attributes the full stored size of every chunk it references, so adding numbers across rows can exceed the size of the repository folder on disk. That is expected.</p>
+      <p><strong>Missing index or missing chunks:</strong> If <code>index.bsi</code> cannot be opened, backup size is reported as zero. Chunks not found in the index are omitted from the sum (no fallback to uncompressed size in the listing path).</p>
+
+      <h2>Line formats (tab-separated text)</h2>
+      <p>Fields are separated by a single tab character (<code>\t</code>). Line endings may be <code>\n</code> or <code>\r\n</code>. Parsers should treat an absent optional trailing field as zero or unknown.</p>
+
+      <h3><code>ENTRY</code> (volume manifest)</h3>
+      <p>Emitted by <code>ListSnapshots</code> (Core), <code>list --telemetry</code>, and compatible tooling.</p>
+      <pre>ENTRY	&lt;filename.bsm&gt;	&lt;ts&gt;	&lt;machine&gt;	&lt;volume&gt;	&lt;mode&gt;	&lt;fs&gt;	&lt;source_size_bytes&gt;	&lt;backup_stored_bytes&gt;</pre>
+      <ul>
+        <li><code>source_size_bytes</code>: manifest metadata <code>size</code> (decimal integer).</li>
+        <li><code>backup_stored_bytes</code>: optional for backward compatibility; older agents omit this field.</li>
+      </ul>
+
+      <h3><code>DISK</code> (disk manifest)</h3>
+      <pre>DISK	&lt;filename.bdm&gt;	&lt;ts&gt;	&lt;machine&gt;	&lt;vol_count&gt;	&lt;total_source_bytes&gt;	&lt;volumes_csv&gt;	&lt;backup_stored_bytes&gt;</pre>
+      <ul>
+        <li><code>total_source_bytes</code>: sum of <code>length</code> fields from volume entries in the <code>.bdm</code> JSON (as implemented in Core).</li>
+        <li><code>volumes_csv</code>: comma-separated volume labels from the disk manifest.</li>
+        <li><code>backup_stored_bytes</code>: union of chunk hashes from diskmeta manifest plus every volume <code>.bsm</code> referenced in the <code>.bdm</code>, then sum of pack payload sizes per unique hash.</li>
+      </ul>
+
+      <h3><code>VOL</code> (one row per volume inside a disk manifest)</h3>
+      <p>Emitted by <code>ListDiskVolumes</code> (Core) and <code>list-disk-volumes</code> (recovery CLI). Used when the operator picks a single volume from a <code>.bdm</code> for browse or restore.</p>
+      <pre>VOL	&lt;manifest.bsm&gt;	&lt;volume_label&gt;	&lt;fs&gt;	&lt;start_bytes&gt;	&lt;source_size_bytes&gt;	&lt;backup_stored_bytes&gt;</pre>
+      <ul>
+        <li><code>source_size_bytes</code>: from <code>ReadManifestMeta</code> when the <code>.bsm</code> exists; otherwise the <code>length</code> from the disk JSON entry.</li>
+        <li><code>backup_stored_bytes</code>: <code>ManifestUniqueStoredBytes</code> for that <code>.bsm</code> only.</li>
+      </ul>
+
+      <h2>Where each surface gets the data</h2>
+      <table>
+        <thead><tr><th>Surface</th><th>Mechanism</th></tr></thead>
+        <tbody>
+          <tr><td><code>bsafe.exe list</code> (interactive)</td><td>Human table: columns <strong>source</strong> and <strong>in repo</strong>. Redirected stdout: header includes <code>source_size</code> and <code>backup_stored</code>.</td></tr>
+          <tr><td><code>bsafe.exe list --telemetry</code></td><td><code>ENTRY</code> lines with eight fields after the prefix (includes <code>backup_stored</code>). Disk filenames with <code>--list-disks</code> still use the short <code>DISK</code> telemetry line (filename only); human disk list prints <code>filename&lt;TAB&gt;&lt;human&gt; in repo</code>.</td></tr>
+          <tr><td><code>bsafe_recovery.exe list-disk-volumes</code></td><td>Same <code>VOL</code> format as Core <code>ListDiskVolumes</code>.</td></tr>
+          <tr><td>Local IPC <code>list_snapshots</code></td><td>Core <code>ListSnapshots</code> text in the <code>output</code> field. See <a href="../protocol/IPC_LOCAL_PROTOCOL.html">IPC local protocol</a>.</td></tr>
+          <tr><td>Local IPC <code>list_disk_volumes</code> (with <code>bdm</code>)</td><td>Core <code>ListDiskVolumes</code>. The <code>bdm</code> parameter must be a bare <code>.bdm</code> filename; path components are stripped for safety.</td></tr>
+          <tr><td>BSAFE Agent Recover</td><td>Parses <code>ENTRY</code> / <code>DISK</code> from service IPC or CLI fallback. Snapshot grid: <strong>Source size</strong>, <strong>Backup size</strong>. Disk volume picker: same columns per <code>VOL</code> line.</td></tr>
+          <tr><td>BSAFE Manager Recover tab</td><td>Same parsing as agent; tables show <strong>Source size</strong> and <strong>Backup size</strong>.</td></tr>
+        </tbody>
+      </table>
+
+      <h2>Security notes (listing and paths)</h2>
+      <ul>
+        <li><code>list_disk_volumes</code> resolves the disk manifest as <code>repo/repo/disks/&lt;safe_filename&gt;</code> where <code>safe_filename</code> is the last path component of the supplied string and must end with <code>.bdm</code> (case-insensitive).</li>
+        <li>Manifest paths embedded inside a <code>.bdm</code> are reduced to a basename and must end with <code>.bsm</code> before opening under <code>repo/repo/manifests/</code>.</li>
+        <li>Listing output does not include encryption passwords, SMB passwords, or license keys. It can include machine names, volume identifiers, and manifest filenames already present in the repository.</li>
+      </ul>
+
+      <h2>Related documentation</h2>
+      <ul>
+        <li><a href="../protocol/IPC_LOCAL_PROTOCOL.html"><code>IPC_LOCAL_PROTOCOL.html</code></a> – IPC verbs and fields</li>
+        <li><a href="../protocol/DATA_DICTIONARY.html"><code>DATA_DICTIONARY.html</code></a> – snapshot line field names</li>
+        <li><a href="../../user/DOCUMENTATION.html"><code>DOCUMENTATION.html</code></a> – <code>list</code> and <code>list-disk-volumes</code> command reference</li>
+        <li><a href="../../user/USER_MANAGER_RECOVER_REMOTE.html"><code>USER_MANAGER_RECOVER_REMOTE.html</code></a> – Manager Recover UI</li>
+        <li><a href="PE_RECOVERY.html"><code>PE_RECOVERY.html</code></a> – WinPE recovery commands</li>
+        <li><a href="RETENTION_AND_GC.html"><code>RETENTION_AND_GC.html</code></a> – chunks, index, and retention</li>
+      </ul>
+    </div>
+  </div>
+  <footer class="doc-footer"><a href="https://www.bsafesoft.com">BSAFE Software</a> &nbsp;&ndash;&nbsp; &#169; 2026 bsafesoft.com. &nbsp;&ndash;&nbsp; All rights reserved.</footer>
+</body>
+</html>

@@ -1,0 +1,65 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+  <!-- Parallels bsafe_installer/ManagerJoinDlg.wxs but skips Agent-only Manager join fields. -->
+  <Fragment>
+    <Binary Id="MgrInstBannerBmp" SourceFile="..\bsafe_installer\resources\bannrbmp.bmp" />
+    <Property Id="MgrInstBannerBitmap" Value="MgrInstBannerBmp" />
+    <UI Id="ManagerInstallUI">
+      <Dialog Id="BsafeChoiceDlg" Width="370" Height="270" Title="[ProductName] Setup">
+        <Control Id="BannerBitmap" Type="Bitmap" X="0" Y="0" Width="370" Height="44" TabSkip="no" Text="[MgrInstBannerBitmap]" />
+        <Control Id="BannerLine" Type="Line" X="0" Y="44" Width="370" Height="0" />
+        <Control Id="Title" Type="Text" X="15" Y="6" Width="340" Height="15" Transparent="yes" NoPrefix="yes" Text="{\BsafeTitleFont}[ProductName] Setup" />
+        <Control Id="ChoiceDesc" Type="Text" X="25" Y="54" Width="320" Height="30" NoPrefix="yes" Text="BSAFE Manager is already installed. Choose Upgrade to install this version, or Remove to uninstall." />
+        <Control Id="BtnUpgrade" Type="PushButton" X="25" Y="85" Width="320" Height="17" Default="yes" Text="Upgrade (install newer version)">
+          <Publish Property="BSM_CHOICE" Value="2" />
+          <Publish Event="NewDialog" Value="LicenseAgreementDlg" />
+        </Control>
+        <Control Id="BtnRemove" Type="PushButton" X="25" Y="103" Width="320" Height="17" Text="Remove (uninstall)">
+          <Publish Property="BSM_DO_REMOVE" Value="1" />
+          <Publish Property="BSM_CHOICE" Value="3" />
+          <Publish Event="NewDialog" Value="ConfirmRemoveDlg" />
+        </Control>
+        <Control Id="BottomLine2" Type="Line" X="0" Y="234" Width="370" Height="0" />
+        <Control Id="BackBtn" Type="PushButton" X="180" Y="243" Width="56" Height="17" Text="&amp;Back">
+          <Publish Event="NewDialog" Value="WelcomeDlg" />
+        </Control>
+        <Control Id="NextBtn" Type="PushButton" X="236" Y="243" Width="56" Height="17" Text="&amp;Next" DisableCondition="1=1" />
+        <Control Id="CancelBtn" Type="PushButton" X="304" Y="243" Width="56" Height="17" Cancel="yes" Text="Cancel">
+          <Publish Event="SpawnDialog" Value="CancelDlg" />
+        </Control>
+      </Dialog>
+
+      <Dialog Id="ConfirmRemoveDlg" Width="370" Height="270" Title="[ProductName] Setup">
+        <Control Id="BannerBitmap" Type="Bitmap" X="0" Y="0" Width="370" Height="44" TabSkip="no" Text="[MgrInstBannerBitmap]" />
+        <Control Id="BannerLine" Type="Line" X="0" Y="44" Width="370" Height="0" />
+        <Control Id="Title" Type="Text" X="15" Y="6" Width="340" Height="15" Transparent="yes" NoPrefix="yes" Text="{\BsafeTitleFont}Uninstall [ProductName]" />
+        <Control Id="RemoveDesc" Type="Text" X="25" Y="54" Width="320" Height="50" NoPrefix="yes" Text="[ProductName] will be removed from your computer. Click Remove to begin." />
+        <Control Id="BottomLineRemove" Type="Line" X="0" Y="234" Width="370" Height="0" />
+        <Control Id="BackRemoveBtn" Type="PushButton" X="180" Y="243" Width="56" Height="17" Text="&amp;Back">
+          <Publish Event="NewDialog" Value="BsafeChoiceDlg" />
+        </Control>
+        <Control Id="RemoveBtn" Type="PushButton" X="236" Y="243" Width="56" Height="17" Default="yes" Text="&amp;Remove">
+          <Publish Event="DoAction" Value="CA_ManagerUninstallUpgrade" Order="1" Condition="WIX_UPGRADE_DETECTED" />
+          <Publish Event="DoAction" Value="CA_ManagerUninstallThisProduct" Order="2" Condition="Installed" />
+          <Publish Event="DoAction" Value="CA_ManagerStartUninstallExisting" Order="3" Condition="BSM_INSTALLED_PRODUCT_CODE" />
+          <Publish Event="EndDialog" Value="Exit" Order="4" />
+        </Control>
+        <Control Id="CancelRemoveBtn" Type="PushButton" X="304" Y="243" Width="56" Height="17" Cancel="yes" Text="Cancel">
+          <Publish Event="SpawnDialog" Value="CancelDlg" />
+        </Control>
+      </Dialog>
+
+      <!-- BSM_INSTALL_EXISTS: our registry marker. WIX_UPGRADE_DETECTED: older Manager (same UpgradeCode) found. Installed: maintenance (same ProductCode). -->
+      <Publish Dialog="WelcomeDlg" Control="Next" Event="NewDialog" Value="LicenseAgreementDlg" Order="1" Condition="NOT BSM_INSTALL_EXISTS AND NOT WIX_UPGRADE_DETECTED AND NOT Installed" />
+      <Publish Dialog="WelcomeDlg" Control="Next" Event="NewDialog" Value="BsafeChoiceDlg" Order="2" Condition="BSM_INSTALL_EXISTS OR WIX_UPGRADE_DETECTED OR Installed" />
+
+      <Publish Dialog="LicenseAgreementDlg" Control="Back" Event="NewDialog" Value="BsafeChoiceDlg" Order="998" Condition="BSM_INSTALL_EXISTS OR WIX_UPGRADE_DETECTED OR Installed" />
+      <Publish Dialog="LicenseAgreementDlg" Control="Back" Event="NewDialog" Value="WelcomeDlg" Order="999" Condition="NOT BSM_INSTALL_EXISTS AND NOT WIX_UPGRADE_DETECTED AND NOT Installed" />
+
+      <Publish Dialog="VerifyReadyDlg" Control="Back" Event="NewDialog" Value="InstallDirDlg" Order="999" Condition="REMOVE &lt;&gt; &quot;ALL&quot;" />
+
+      <Publish Dialog="ExitDialog" Control="Finish" Event="DoAction" Value="CA_LaunchManagerDashboardExit" Order="999"
+        Condition="WIXUI_EXITDIALOGOPTIONALCHECKBOX = &quot;1&quot; AND REMOVE &lt;&gt; &quot;ALL&quot; AND NOSTART &lt;&gt; &quot;1&quot; AND UILevel &lt;&gt; 2" />
+    </UI>
+  </Fragment>
+</Wix>

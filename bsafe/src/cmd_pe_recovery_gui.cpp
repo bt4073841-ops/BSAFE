@@ -6,9 +6,11 @@
 #include "bsafe_net.h"
 #include "bsafe_recovery.h"
 #include "bsafe_report.h"
+#include "bsafe_repo.h"
 
 #include <fstream>
 #include <iostream>
+#include <memory>
 #include <regex>
 #include <sstream>
 
@@ -160,7 +162,11 @@ int cmd_list_disk_volumes(const Args& args) {
       return 2;
     }
 
-    fs::path bdmPath = RepoDisksDir(repoRoot) / fs::path(args.diskManifestPath).filename();
+    fs::path safeBdm = fs::path(args.diskManifestPath).filename();
+    if (safeBdm.empty() || safeBdm.native() == L"." || safeBdm.native() == L"..") return 2;
+    std::wstring bdmExt = safeBdm.extension().wstring();
+    if (bdmExt.empty() || _wcsicmp(bdmExt.c_str(), L".bdm") != 0) return 2;
+    fs::path bdmPath = RepoDisksDir(repoRoot) / safeBdm;
 
     std::error_code ec;
     if (!fs::exists(bdmPath, ec)) return 2;
@@ -176,23 +182,45 @@ int cmd_list_disk_volumes(const Args& args) {
     auto it = std::sregex_iterator(txt.begin(), txt.end(), volRg);
     auto end = std::sregex_iterator();
     std::ostringstream out;
+    std::unique_ptr<IndexReader> idx;
+    try {
+      idx = std::make_unique<IndexReader>(repoRoot);
+    } catch (...) {
+    }
     for (; it != end; ++it) {
       std::string manifest = (*it)[5].str();
       fs::path mp(manifest);
-      std::string bsmName = mp.filename().string();
+      fs::path bsmSafe = mp.filename();
+      if (bsmSafe.empty() || bsmSafe.native() == L"." || bsmSafe.native() == L"..") continue;
+      std::wstring bsmExt = bsmSafe.extension().wstring();
+      if (bsmExt.empty() || _wcsicmp(bsmExt.c_str(), L".bsm") != 0) continue;
+      std::string bsmName = bsmSafe.string();
       std::string volume = (*it)[1].str();
       std::string fsType = (*it)[2].str();
       std::string start = (*it)[3].str();
       std::string length = (*it)[4].str();
       uint64_t sizeBytes = 0;
+      fs::path manPath = RepoManifestsDir(repoRoot) / bsmName;
       try {
-        fs::path manPath = RepoManifestsDir(repoRoot) / bsmName;
         ManifestMeta m = ReadManifestMeta(manPath);
         sizeBytes = m.size;
       } catch (...) {
-        sizeBytes = std::stoull(length);
+        try {
+          sizeBytes = std::stoull(length);
+        } catch (...) {
+          sizeBytes = 0;
+        }
       }
-      out << "VOL\t" << bsmName << "\t" << volume << "\t" << fsType << "\t" << start << "\t" << sizeBytes << "\n";
+      uint64_t backupStored = 0;
+      std::error_code ecMan;
+      if (idx && fs::exists(manPath, ecMan)) {
+        try {
+          backupStored = ManifestUniqueStoredBytes(repoRoot, manPath, idx.get());
+        } catch (...) {
+        }
+      }
+      out << "VOL\t" << bsmName << "\t" << volume << "\t" << fsType << "\t" << start << "\t" << sizeBytes << "\t"
+          << backupStored << "\n";
     }
     std::cout << out.str();
     return 0;

@@ -755,11 +755,11 @@ public partial class MainWindow
             BsafeEventLevel.Error   => (System.Windows.Media.Color.FromArgb(255, 255, 215, 205),
                                         System.Windows.Media.Color.FromArgb(255, 55, 28, 25),
                                         System.Windows.Media.Color.FromArgb(255, 190, 70, 60),
-                                        "\u2715"),  // ✕
+                                        "X"),
             BsafeEventLevel.Success => (System.Windows.Media.Color.FromArgb(255, 210, 255, 225),
                                         System.Windows.Media.Color.FromArgb(255, 22, 52, 35),
                                         System.Windows.Media.Color.FromArgb(255, 60, 155, 90),
-                                        "\u2713"),  // ✓
+                                        "+"),
             BsafeEventLevel.Warning => (System.Windows.Media.Color.FromArgb(255, 255, 235, 190),
                                         System.Windows.Media.Color.FromArgb(255, 55, 42, 18),
                                         System.Windows.Media.Color.FromArgb(255, 185, 135, 50),
@@ -767,7 +767,7 @@ public partial class MainWindow
             _                       => (System.Windows.Media.Color.FromArgb(210, 200, 215, 235),
                                         System.Windows.Media.Color.FromArgb(255, 22, 26, 50),
                                         System.Windows.Media.Color.FromArgb(255, 65, 90, 155),
-                                        "\u00b7"),  // ·
+                                        "-"),
         };
         var dimFg    = System.Windows.Media.Color.FromArgb(130, fg.R, fg.G, fg.B);
         var hintFg   = System.Windows.Media.Color.FromArgb(200, 130, 175, 230);
@@ -818,7 +818,7 @@ public partial class MainWindow
         if (!string.IsNullOrWhiteSpace(evt.Suggestion))
             sp.Children.Add(new TextBlock
             {
-                Text = "\u2192 " + evt.Suggestion,  // →
+                Text = "-> " + evt.Suggestion,
                 Foreground = new SolidColorBrush(hintFg),
                 FontSize = 11,
                 FontStyle = FontStyles.Italic,

@@ -440,9 +440,9 @@ function dashWsOnHeartbeat(msg) {
       if (payload.os) agents[i].os = payload.os;
       agents[i].last_seen = new Date().toISOString();
       if (payload.licensed !== undefined) agents[i].licensed = payload.licensed;
-      if (payload.license_state) agents[i].license_state = payload.license_state;
-      if (payload.license_plan) agents[i].license_plan = payload.license_plan;
-      if (payload.license_plan_id) agents[i].license_plan_id = payload.license_plan_id;
+      if ('license_state' in payload) agents[i].license_state = payload.license_state || '';
+      if ('license_plan' in payload) agents[i].license_plan = payload.license_plan || '';
+      if ('license_plan_id' in payload) agents[i].license_plan_id = payload.license_plan_id || '';
       if (msg.ws_connected !== undefined && msg.ws_connected !== null) {
         agents[i].ws_connected = !!msg.ws_connected;
       }
@@ -915,8 +915,8 @@ function renderSummary() {
   var onSub = onlineN > 0
     ? ('<span style="color:var(--green)">' + onlineN + ' heartbeat</span>'
       + (liveN === onlineN && liveN > 0
-        ? ' · <span style="color:var(--green)">all live WS</span>'
-        : ' · <span style="color:var(--muted)">' + liveN + ' live WS</span>'))
+        ? ' | <span style="color:var(--green)">all live WS</span>'
+        : ' | <span style="color:var(--muted)">' + liveN + ' live WS</span>'))
     : '<span style="color:var(--muted)">0 heartbeat</span>';
   var parts = [];
   parts.push(dashMetricCard({
@@ -2242,7 +2242,7 @@ async function remoteFsRefresh() {
   if (/^[A-Za-z]:$/i.test(remoteFsCurrentPath)) remoteFsCurrentPath += '\\';
   if (pi) pi.value = remoteFsCurrentPath;
   remoteFsLoading = true;
-  if (wrap) wrap.innerHTML = '<span class="detail" style="color:var(--muted)">Loading…</span>';
+  if (wrap) wrap.innerHTML = '<span class="detail" style="color:var(--muted)">Loading...</span>';
   if (msgEl) msgEl.innerHTML = '';
   var r = await agentIpc('browse_filesystem', remoteFsIpcBrowseFields());
   remoteFsLoading = false;
@@ -2306,7 +2306,7 @@ async function remoteFsFindBst() {
   remoteFsSelected = null;
   remoteFsUpdateApplyButtons();
   remoteFsLoading = true;
-  if (wrap) wrap.innerHTML = '<span class="detail" style="color:var(--muted)">Searching for bsafe.bst…</span>';
+  if (wrap) wrap.innerHTML = '<span class="detail" style="color:var(--muted)">Searching for bsafe.bst...</span>';
   if (msgEl) msgEl.innerHTML = '';
   var fb = remoteFsIpcBrowseFields();
   fb.maxDepth = '8';
@@ -2441,9 +2441,28 @@ function parseSnapshotList(text) {
     if (!line.trim()) continue;
     var p = line.split('\t');
     if (p[0] === 'ENTRY' && p.length >= 8) {
-      rows.push({ kind: 'volume', filename: p[1], ts: p[2], machine: p[3], volume: p[4], mode: p[5], fs: p[6], sizeBytes: p[7] });
+      rows.push({
+        kind: 'volume',
+        filename: p[1],
+        ts: p[2],
+        machine: p[3],
+        volume: p[4],
+        mode: p[5],
+        fs: p[6],
+        sizeBytes: p[7],
+        backupBytes: p.length > 8 ? p[8] : '0'
+      });
     } else if (p[0] === 'DISK' && p.length >= 7) {
-      rows.push({ kind: 'disk', filename: p[1], ts: p[2], machine: p[3], volCount: p[4], sizeBytes: p[5], volumes: p[6] });
+      rows.push({
+        kind: 'disk',
+        filename: p[1],
+        ts: p[2],
+        machine: p[3],
+        volCount: p[4],
+        sizeBytes: p[5],
+        volumes: p[6],
+        backupBytes: p.length > 7 ? p[7] : '0'
+      });
     }
   }
   rows.sort(function (a, b) { return (b.ts || '').localeCompare(a.ts || ''); });
@@ -2506,7 +2525,14 @@ async function loadRecoverBdmDiskVolumes(bdmFilename) {
   for (var i = 0; i < lines.length; i++) {
     var p = lines[i].split('\t');
     if (p[0] === 'VOL' && p.length >= 6) {
-      vols.push({ bsm: p[1], label: p[2], fs: p[3], startBytes: p[4], lengthBytes: p[5] });
+      vols.push({
+        bsm: p[1],
+        label: p[2],
+        fs: p[3],
+        startBytes: p[4],
+        lengthBytes: p[5],
+        backupBytes: p.length > 6 ? p[6] : '0'
+      });
     }
   }
   recoverDiskVolumes = vols;
@@ -2519,14 +2545,17 @@ function renderDiskVolumesPicker(vols) {
   if (!el) return;
   if (!vols || !vols.length) { el.innerHTML = ''; if (panel) panel.style.display = 'none'; return; }
   if (panel) panel.style.display = '';
-  var h = '<table class="recover-snapshot-table"><thead><tr><th>Volume</th><th>Filesystem</th><th>Size</th><th>Manifest</th></tr></thead><tbody>';
+  var h = '<table class="recover-snapshot-table"><thead><tr><th>Volume</th><th>Filesystem</th><th>Source size</th><th>Backup size</th><th>Manifest</th></tr></thead><tbody>';
   for (var i = 0; i < vols.length; i++) {
     var v = vols[i];
     var sizeStr = fmtSizeBytes(v.lengthBytes || '0');
+    var bb = parseInt(String(v.backupBytes || '0'), 10);
+    var backupStr = (!isNaN(bb) && bb > 0) ? fmtSizeBytes(bb) : '\u2014';
     h += '<tr class="recover-snap-row" data-bsm="' + escAttr(v.bsm) + '" onclick="selectDiskVolumeBsm(this)">';
     h += '<td style="font-weight:600">' + escHtml(v.label || 'Unknown') + '</td>';
     h += '<td>' + escHtml(v.fs || '') + '</td>';
     h += '<td>' + escHtml(sizeStr) + '</td>';
+    h += '<td>' + escHtml(backupStr) + '</td>';
     h += '<td class="detail">' + escHtml(v.bsm) + '</td>';
     h += '</tr>';
   }
@@ -2783,7 +2812,7 @@ async function loadRemoteSnapshots() {
     el.innerHTML = '<span class="detail" style="color:var(--muted)">No snapshots in this repository.</span>';
     return;
   }
-  var h = '<table class="recover-snapshot-table"><thead><tr><th>Type</th><th>When (UTC)</th><th>Volume / disk</th><th>Mode</th><th>Size</th><th>Machine</th></tr></thead><tbody>';
+  var h = '<table class="recover-snapshot-table"><thead><tr><th>Type</th><th>When (UTC)</th><th>Volume / disk</th><th>Mode</th><th>Source size</th><th>Backup size</th><th>Machine</th></tr></thead><tbody>';
   for (var j = 0; j < rows.length; j++) {
     var row = rows[j];
     var isVol = row.kind === 'volume';
@@ -2792,12 +2821,15 @@ async function loadRemoteSnapshots() {
     var typeBadge = isVol
       ? '<span class="badge badge-neutral" style="font-size:.7rem">VOL</span>'
       : '<span class="badge badge-warning" style="font-size:.7rem">DISK</span>';
+    var bb = parseInt(String(row.backupBytes || '0'), 10);
+    var backupFmt = (!isNaN(bb) && bb > 0) ? fmtSizeBytes(bb) : '\u2014';
     h += '<tr class="recover-snap-row" data-filename="' + escAttr(row.filename) + '" data-kind="' + escAttr(row.kind) + '" onclick="selectRecoverSnapshotEl(this)">';
     h += '<td>' + typeBadge + '</td>';
     h += '<td>' + escHtml(row.ts || '\u2014') + '</td>';
     h += '<td style="font-weight:600">' + escHtml(volLabel) + '</td>';
     h += '<td>' + escHtml(modeLabel) + '</td>';
     h += '<td>' + escHtml(fmtSizeBytes(row.sizeBytes)) + '</td>';
+    h += '<td>' + escHtml(backupFmt) + '</td>';
     h += '<td>' + escHtml(row.machine || '\u2014') + '</td>';
     h += '</tr>';
   }
@@ -3047,9 +3079,9 @@ function renderMachinePanel() {
   var actionsEl = document.getElementById('machAgentActions');
   if (canOperateAgents() && ag) {
     actionsEl.className = 'panel-card';
-    var b = '<div class="actions-row"><button class="btn btn-outline-danger btn-sm" onclick="disconnectMachine(\'machine\',false)">Disconnect Machine</button>';
-    if (pRaw) b += '<button class="btn btn-outline-danger btn-sm" onclick="disconnectMachine(\'plan\',false)">Disconnect Plan</button>';
-    b += '<button class="btn btn-outline-danger btn-sm" onclick="disconnectMachine(\'' + (pRaw ? 'plan' : 'machine') + '\',true)">Disconnect + Purge Reports</button>';
+    var b = '<div class="actions-row"><button class="btn btn-outline-danger" onclick="disconnectMachine(\'machine\',false)">Disconnect Machine</button>';
+    if (pRaw) b += '<button class="btn btn-outline-danger" onclick="disconnectMachine(\'plan\',false)">Disconnect Plan</button>';
+    b += '<button class="btn btn-outline-danger" onclick="disconnectMachine(\'' + (pRaw ? 'plan' : 'machine') + '\',true)">Disconnect + Purge Reports</button>';
     b += '<span class="detail">Supports plan-only, machine-wide, and optional report purge modes.</span></div>';
     actionsEl.innerHTML = b;
   } else {
@@ -3100,7 +3132,7 @@ function formatCmdDeliveryMeta(c) {
   var da = Number((c && c.dup_ack_count) || 0);
   var dr = Number((c && c.dup_result_count) || 0);
   var s = 'Delivery ack ' + a + ' / result ' + r;
-  if (da || dr) s += ' · dup ack ' + da + ' / dup result ' + dr;
+  if (da || dr) s += ' | dup ack ' + da + ' / dup result ' + dr;
   return s;
 }
 
@@ -3129,7 +3161,7 @@ function cmdQueueRowHtml(c) {
     metaBits.push('Correlation ' + escHtml(cid.length > 22 ? cid.slice(0, 22) + '\u2026' : cid));
   }
   metaBits.push(escHtml(formatCmdDeliveryMeta(c)));
-  var metaHtml = '<div class="cmd-meta-sub">' + metaBits.join(' · ') + '</div>';
+  var metaHtml = '<div class="cmd-meta-sub">' + metaBits.join(' | ') + '</div>';
   var resRaw = (c.result || '').trim();
   var resHtml = detailCell(domSafeId(id) + '-res', resRaw || '-');
   var actions = '';
@@ -4090,9 +4122,9 @@ function portalOverviewHtml(data) {
   }
   var machines = data.machines || [];
   var h = '<div style="margin-bottom:.5rem"><strong>Account</strong> ';
-  if (fullName) h += fullName + ' · ';
+  if (fullName) h += fullName + ' | ';
   h += email;
-  if (company) h += ' · ' + company;
+  if (company) h += ' | ' + company;
   h += '</div>';
   h += '<div style="margin-bottom:.35rem"><strong>Licenses</strong> (' + licenses.length + ')</div>';
   if (!licenses.length) h += '<div class="empty" style="margin:.25rem 0">None</div>';
@@ -4125,7 +4157,7 @@ function portalOverviewHtml(data) {
       if (lk) {
         h += '<button type="button" class="btn btn-outline-danger btn-sm" onclick="portalRevokeMachine(this)" data-lk="' + escHtml(lk) + '" data-mid="' + escHtml(M.machineId || '') + '">Revoke</button>';
       } else {
-        h += '<span class="detail">—</span>';
+        h += '<span class="detail"> - </span>';
       }
       h += '</td></tr>';
     }
@@ -4141,7 +4173,7 @@ function portalOverviewHtml(data) {
     var Lic = licenses[li];
     var lid = Lic.id || Lic.licenseId || '';
     if (!lid) continue;
-    var label = (Lic.planName || Lic.planId || 'plan') + ' · ' + String(lid).slice(0, 8) + '…';
+    var label = (Lic.planName || Lic.planId || 'plan') + ' | ' + String(lid).slice(0, 8) + '...';
     licOpts.push({ id: lid, label: label });
   }
   if (!licenses.length) {
@@ -4227,7 +4259,7 @@ async function savePortalSettings() {
   }
   if (!base) { showToast('Licensing site URL is required', 'error'); return; }
   if (key.indexOf('bsm_') === 0 && !appId) {
-    showToast('Paste the manager app ID (bsapp_…) as well as the manager key.', 'error');
+    showToast('Paste the manager app ID (bsapp_...) as well as the manager key.', 'error');
     return;
   }
   var body = { portalBaseUrl: base, portalConnectionLabel: connLabel };
@@ -4310,7 +4342,7 @@ function rebuildLicKeyPortalSelect() {
   sel.innerHTML = '';
   var placeholder = document.createElement('option');
   placeholder.value = '';
-  placeholder.textContent = 'Select a license from your account…';
+  placeholder.textContent = 'Select a license from your account...';
   sel.appendChild(placeholder);
   var list = portalAccountLicenses || [];
   for (var i = 0; i < list.length; i++) {
@@ -4320,11 +4352,11 @@ function rebuildLicKeyPortalSelect() {
     if (!ak) continue;
     var opt = document.createElement('option');
     opt.value = ak;
-    opt.textContent = (L.planName || L.planId || 'License') + ' · ' + ak.slice(0, 14) + '…';
+    opt.textContent = (L.planName || L.planId || 'License') + ' | ' + ak.slice(0, 14) + '...';
     sel.appendChild(opt);
   }
   if (sel.options.length === 1) {
-    placeholder.textContent = 'No licenses loaded — open Settings and click Refresh overview (or type the key below)';
+    placeholder.textContent = 'No licenses loaded - open Settings and click Refresh overview (or type the key below)';
   }
   if (prev) {
     for (var j = 0; j < sel.options.length; j++) {
@@ -4347,7 +4379,7 @@ function rebuildLicKeyPortalSelect() {
 async function refreshPortalOverview() {
   var ov = document.getElementById('portalOverviewBox');
   if (!ov) return;
-  ov.innerHTML = '<div class="empty">Loading…</div>';
+  ov.innerHTML = '<div class="empty">Loading...</div>';
   var res = await api('GET', API + '/licensing/portal-overview');
   if (!res.ok) {
     ov.innerHTML = '<div class="empty">' + escHtml(res.error || 'Could not load overview') + '</div>';

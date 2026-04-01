@@ -20,13 +20,13 @@
       <div style="display:flex;align-items:flex-start;justify-content:space-between;gap:.75rem;flex-wrap:wrap;margin-bottom:.35rem">
         <div>
           <h3 id="remoteFsModalTitle" style="margin:0;font-size:1.05rem">Browse agent computer</h3>
-          <p class="detail" style="margin:.35rem 0 0;max-width:42rem">Opens at <strong>This PC</strong> on the agent: all drives (C:, D:, …) are listed first; double-click a drive to open it. You can also type or paste a full path and press Go. Listing uses the manager WebSocket (HTTP fallback); the agent resolves paths; capped at 1000 entries per folder; 10 requests per second per machine. For UNC shares, use <strong>Backup &gt; Locations</strong> or <strong>Recover</strong> with credentials, or ensure the agent can reach the share.</p>
+          <p class="detail" style="margin:.35rem 0 0;max-width:42rem">Opens at <strong>This PC</strong> on the agent: all drives (C:, D:, ...) are listed first; double-click a drive to open it. You can also type or paste a full path and press Go. Listing uses the manager WebSocket (HTTP fallback); the agent resolves paths; capped at 1000 entries per folder; 10 requests per second per machine. For UNC shares, use <strong>Backup &gt; Locations</strong> or <strong>Recover</strong> with credentials, or ensure the agent can reach the share.</p>
         </div>
         <button type="button" class="btn btn-ghost btn-sm" onclick="closeRemoteFsModal()">Close</button>
       </div>
       <div class="recover-browser-toolbar" style="margin-top:.65rem">
         <button type="button" class="btn btn-ghost btn-sm" id="remoteFsUpBtn" onclick="remoteFsGoUp()">Up</button>
-        <input type="text" id="remoteFsPathInput" class="recover-path-input" style="flex:1;min-width:140px" autocomplete="off" placeholder="This PC — pick a drive below, or type a path" title="Empty = all drives on the agent; open C:, D:, UNC, etc.">
+        <input type="text" id="remoteFsPathInput" class="recover-path-input" style="flex:1;min-width:140px" autocomplete="off" placeholder="This PC - pick a drive below, or type a path" title="Empty = all drives on the agent; open C:, D:, UNC, etc.">
         <button type="button" class="btn btn-ghost btn-sm" onclick="remoteFsGoOpen()">Go</button>
         <button type="button" class="btn btn-ghost btn-sm" onclick="remoteFsRefresh()">Refresh</button>
         <button type="button" class="btn btn-ghost btn-sm" onclick="remoteFsFindBst()" title="Recursive search below this folder for bsafe.bst">Find bsafe.bst</button>
@@ -238,12 +238,12 @@
   </div>
   <div class="panel-card">
     <h3>Licensing portal (read-only)</h3>
-    <div class="detail">Connect to your account on the BSAFE licensing site. Sign in, open <strong>My account</strong>, then <strong>BSAFE Manager connection</strong>. Click <strong>Generate connection key</strong>. You will get two values (like Microsoft Entra): a <strong>manager app ID</strong> (<code>bsapp_</code>…) and a one-time <strong>manager key</strong> (<code>bsm_</code>…). Paste both below and save. Optionally set a <strong>connection name</strong> so this pair is easy to spot on the website (and in the Manager). One pair per Manager; you can revoke pairs on the website anytime. Values are stored only on this server. After you save and refresh the overview, you can download an optional <strong>PE media</strong> <code>bsafe-emergency.token</code> from this panel (proxied from the licensing server) for <code>license-load-emergency</code> preload. Use <strong>https</strong> in production; <strong>http</strong> only for localhost.</div>
+    <div class="detail">Connect to your account on the BSAFE licensing site. Sign in, open <strong>My account</strong>, then <strong>BSAFE Manager connection</strong>. Click <strong>Generate connection key</strong>. You will get two values (like Microsoft Entra): a <strong>manager app ID</strong> (<code>bsapp_</code>...) and a one-time <strong>manager key</strong> (<code>bsm_</code>...). Paste both below and save. Optionally set a <strong>connection name</strong> so this pair is easy to spot on the website (and in the Manager). One pair per Manager; you can revoke pairs on the website anytime. Values are stored only on this server. After you save and refresh the overview, you can download an optional <strong>PE media</strong> <code>bsafe-emergency.token</code> from this panel (proxied from the licensing server) for <code>license-load-emergency</code> preload. Use <strong>https</strong> in production; <strong>http</strong> only for localhost.</div>
     <div class="form-grid" style="margin-top:.5rem">
       <div class="form-row"><label for="settingsPortalConnectionLabel">Connection name</label><input id="settingsPortalConnectionLabel" type="text" placeholder="e.g. Production Manager (optional; syncs to licensing site)" maxlength="120" spellcheck="true" autocomplete="off"></div>
       <div class="form-row"><label for="settingsPortalBaseUrl">Licensing site URL</label><input id="settingsPortalBaseUrl" type="text" placeholder="https://www.bsafesoft.com" autocomplete="off"></div>
-      <div class="form-row"><label for="settingsManagerAppId">Manager app ID</label><input id="settingsManagerAppId" type="text" placeholder="bsapp_… (from My account)" spellcheck="false" autocomplete="off"></div>
-      <div class="form-row"><label for="settingsManagerKey">Manager key</label><div class="pw-wrap"><input id="settingsManagerKey" type="password" placeholder="bsm_… shown once; leave blank to keep saved key" spellcheck="false" autocomplete="off"></div></div>
+      <div class="form-row"><label for="settingsManagerAppId">Manager app ID</label><input id="settingsManagerAppId" type="text" placeholder="bsapp_... (from My account)" spellcheck="false" autocomplete="off"></div>
+      <div class="form-row"><label for="settingsManagerKey">Manager key</label><div class="pw-wrap"><input id="settingsManagerKey" type="password" placeholder="bsm_... shown once; leave blank to keep saved key" spellcheck="false" autocomplete="off"></div></div>
       <div class="form-row"><label>Key saved on server</label><input id="settingsPortalJwtHint" type="text" readonly placeholder="Not configured"></div>
     </div>
     <div class="inline-form" style="margin-top:.5rem;flex-wrap:wrap;gap:.5rem">
@@ -394,7 +394,7 @@
           <div class="form-row"><label>Path / UNC</label>
             <div class="input-with-browse">
               <input id="destAddRepo" type="text" placeholder="\\\\server\\share or D:\\Backup" autocomplete="off">
-              <button type="button" class="btn btn-ghost btn-sm" onclick="openRemoteFsBrowser('destAddRepo',{pick:'any',uncUserInputId:'destAddUser',uncPassInputId:'destAddPass'})" title="Browse folders on the agent (WebSocket IPC)">Browse…</button>
+              <button type="button" class="btn btn-ghost btn-sm" onclick="openRemoteFsBrowser('destAddRepo',{pick:'any',uncUserInputId:'destAddUser',uncPassInputId:'destAddPass'})" title="Browse folders on the agent (WebSocket IPC)">Browse...</button>
             </div></div>
           <div class="form-row"><label>Username (UNC)</label><input id="destAddUser" type="text" placeholder="DOMAIN\\user"></div>
           <div class="form-row"><label>Password (UNC)</label><div class="pw-wrap"><input id="destAddPass" type="password"></div></div>
@@ -547,7 +547,7 @@
           <div class="form-row"><label>Path / UNC</label>
             <div class="input-with-browse">
               <input id="recoverAddLocRepo" type="text" placeholder="\\\\server\\share or D:\\Backup" autocomplete="off">
-              <button type="button" class="btn btn-ghost btn-sm" onclick="openRemoteFsBrowser('recoverAddLocRepo',{pick:'any',uncUserInputId:'recoverAddLocUser',uncPassInputId:'recoverAddLocPass'})" title="Browse on the agent">Browse…</button>
+              <button type="button" class="btn btn-ghost btn-sm" onclick="openRemoteFsBrowser('recoverAddLocRepo',{pick:'any',uncUserInputId:'recoverAddLocUser',uncPassInputId:'recoverAddLocPass'})" title="Browse on the agent">Browse...</button>
             </div></div>
           <div class="form-row"><label>Username (UNC)</label><input id="recoverAddLocUser" type="text" placeholder="DOMAIN\\user"></div>
           <div class="form-row"><label>Password (UNC)</label><div class="pw-wrap"><input id="recoverAddLocPass" type="password" autocomplete="off"></div></div>
@@ -592,7 +592,7 @@
         <div class="form-row"><label for="recoverExtractOutPath">Extract to (on agent)</label>
           <div class="input-with-browse">
             <input type="text" id="recoverExtractOutPath" class="recover-path-input" style="max-width:none;width:100%" placeholder="e.g. C:\\Temp\\restored-file.docx" autocomplete="off">
-            <button type="button" class="btn btn-ghost btn-sm" onclick="openRemoteFsBrowser('recoverExtractOutPath',{pick:'any'})" title="Pick folder or full file path on the agent">Browse…</button>
+            <button type="button" class="btn btn-ghost btn-sm" onclick="openRemoteFsBrowser('recoverExtractOutPath',{pick:'any'})" title="Pick folder or full file path on the agent">Browse...</button>
           </div></div>
       </div>
       <div id="manifestBrowseContent" class="recover-table-wrap"></div>
@@ -609,7 +609,7 @@
       <div class="recover-browser-toolbar">
         <button type="button" class="btn btn-ghost btn-sm" id="repoBrowseUpBtn" onclick="repoBrowseUp()" disabled>Up</button>
         <input type="text" id="repoBrowsePath" class="recover-path-input" placeholder="Sub-path under repo (empty = root)">
-        <button type="button" class="btn btn-ghost btn-sm" onclick="openRemoteRepoSubpathBrowser()" title="Browse folders on the agent; path must be under the agent default backup repository">Browse…</button>
+        <button type="button" class="btn btn-ghost btn-sm" onclick="openRemoteRepoSubpathBrowser()" title="Browse folders on the agent; path must be under the agent default backup repository">Browse...</button>
         <button type="button" class="btn btn-ghost btn-sm" onclick="browseRepo()">Open / Refresh</button>
       </div>
       <div id="repoBrowseContent" class="recover-table-wrap"></div>
@@ -640,12 +640,12 @@
         <div class="form-row"><label>Manifest (.bsm / .bdm)</label>
           <div class="input-with-browse">
             <input id="restoreManifest" type="text" placeholder="e.g. backup-2024.bsm or full path on agent" autocomplete="off">
-            <button type="button" class="btn btn-ghost btn-sm" onclick="openRemoteFsBrowser('restoreManifest',{pick:'file'})" title="Pick a file on the agent">Browse…</button>
+            <button type="button" class="btn btn-ghost btn-sm" onclick="openRemoteFsBrowser('restoreManifest',{pick:'file'})" title="Pick a file on the agent">Browse...</button>
           </div></div>
         <div class="form-row"><label>Target path (optional)</label>
           <div class="input-with-browse">
             <input id="restoreTo" type="text" placeholder="e.g. C:\\RestoreTarget" autocomplete="off">
-            <button type="button" class="btn btn-ghost btn-sm" onclick="openRemoteFsBrowser('restoreTo',{pick:'any'})" title="Pick folder or file on the agent">Browse…</button>
+            <button type="button" class="btn btn-ghost btn-sm" onclick="openRemoteFsBrowser('restoreTo',{pick:'any'})" title="Pick folder or file on the agent">Browse...</button>
           </div></div>
       </div>
       <div style="display:flex;gap:.5rem;flex-wrap:wrap;margin-top:.75rem">
@@ -836,7 +836,7 @@
       <div class="cmd-queue-toolbar">
         <h3 class="cmd-queue-title">Command queue</h3>
         <div class="cmd-queue-toolbar-actions">
-          <input type="search" id="cmdQueueFilter" class="cmd-queue-filter" placeholder="Filter by command, args, status…" autocomplete="off" oninput="onCmdQueueFilterInput()" aria-label="Filter command queue">
+          <input type="search" id="cmdQueueFilter" class="cmd-queue-filter" placeholder="Filter by command, args, status..." autocomplete="off" oninput="onCmdQueueFilterInput()" aria-label="Filter command queue">
           <button type="button" class="btn btn-ghost btn-sm" onclick="loadMachineCommands()" title="Reload queue from server">Refresh</button>
           <button type="button" class="btn btn-outline-danger btn-sm" onclick="clearAllCommands()" id="clearCmdsBtn" style="display:none" title="Delete all queued rows for this machine">Clear all</button>
         </div>

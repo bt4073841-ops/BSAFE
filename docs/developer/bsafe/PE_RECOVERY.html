@@ -21,6 +21,7 @@
       <h2>Overview</h2>
       <p>BSAFE provides two binaries: <code>bsafe.exe</code> (full CLI agent) and <code>bsafe_recovery.exe</code> (stripped recovery build). The recovery build is designed for WinPE environments where the Windows registry is unavailable and the service is not running.</p>
       <p>The distributed recovery build of <code>bsafe_recovery.exe</code> is restore-focused: <code>get</code>, <code>restore</code>, <code>verify</code>, <code>list</code>, <code>browse</code>, <code>export-wim</code>, <code>repo-preview</code>, <code>list-disk-volumes</code>, <code>version</code>, and <code>help</code>. There is <strong>no</strong> <code>backup</code> command in this SKU. For WinPE backup, ship full <code>bsafe.exe</code> and use <code>--recovery-mode</code>. Status, diagnostics, licensing, mount, repack, and other agent commands are excluded.</p>
+      <p><code>list</code> and <code>list-disk-volumes</code> use the same tab-separated formats as the full agent where applicable, including per-row <strong>source</strong> and <strong>backup stored</strong> sizes (see <a href="REPO_SNAPSHOT_AND_SIZE_REPORTING.html">Repo snapshot listing and backup size reporting</a>).</p>
 
       <h2>What is different from bsafe.exe</h2>
       <table>

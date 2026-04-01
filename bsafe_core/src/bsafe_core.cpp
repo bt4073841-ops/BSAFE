@@ -13,6 +13,7 @@
 #include <algorithm>
 #include <filesystem>
 #include <fstream>
+#include <memory>
 #include <regex>
 #include <sstream>
 
@@ -791,18 +792,25 @@ std::string ListSnapshots(const std::wstring& repo, bool includeDisks, const std
     }
     std::sort(manifests.begin(), manifests.end());
   }
+  std::unique_ptr<IndexReader> idx;
+  try {
+    idx = std::make_unique<IndexReader>(repoRoot);
+  } catch (...) {
+  }
   for (const auto& p : manifests) {
     try {
       if (IsDiskInternalBsmFilename(p.filename().wstring())) continue;
       ManifestMeta m = ReadManifestMeta(p);
       std::string fn = narrow(p.filename().wstring());
+      uint64_t stored = idx ? ManifestUniqueStoredBytes(repoRoot, p, idx.get()) : 0;
       out << "ENTRY\t" << fn << "\t"
           << (m.ts.empty() ? "" : m.ts) << "\t"
           << (m.machine.empty() ? "" : m.machine) << "\t"
           << (m.volume.empty() ? "" : m.volume) << "\t"
           << (m.mode.empty() ? "" : m.mode) << "\t"
           << (m.fs.empty() ? "" : m.fs) << "\t"
-          << m.size << "\n";
+          << m.size << "\t"
+          << stored << "\n";
     } catch (...) {
       /* skip corrupt manifest */
     }
@@ -846,12 +854,14 @@ std::string ListSnapshots(const std::wstring& repo, bool includeDisks, const std
           auto li = std::sregex_iterator(txt.begin(), txt.end(), lenRg);
           for (; li != ve; ++li) totalBytes += std::stoull((*li)[1].str());
         } catch (...) {}
+        uint64_t stored = DiskManifestUniqueStoredBytes(repoRoot, p);
         out << "DISK\t" << fn << "\t"
             << ts << "\t"
             << machine << "\t"
             << volCount << "\t"
             << totalBytes << "\t"
-            << volumesCsv << "\n";
+            << volumesCsv << "\t"
+            << stored << "\n";
       }
     }
   }
@@ -918,7 +928,11 @@ std::string ListDiskVolumes(const std::wstring& repo, const std::string& bdmFile
   if (!EnsureRepoConnected(repo, uncUser, uncPassword)) return {};
   fs::path repoRoot(repo);
   fs::path disksDir = RepoDisksDir(repoRoot);
-  fs::path bdmPath = disksDir / bdmFilename;
+  fs::path safeBdm = fs::path(bdmFilename).filename();
+  if (safeBdm.empty() || safeBdm.native() == L"." || safeBdm.native() == L"..") return {};
+  std::wstring extw = safeBdm.extension().wstring();
+  if (extw.empty() || _wcsicmp(extw.c_str(), L".bdm") != 0) return {};
+  fs::path bdmPath = disksDir / safeBdm;
   std::error_code ec;
   if (!fs::exists(bdmPath, ec)) return {};
 
@@ -934,23 +948,45 @@ std::string ListDiskVolumes(const std::wstring& repo, const std::string& bdmFile
       "\\s*\"manifest\"\\s*:\\s*\"([^\"]*)\"\\s*\\}");
     auto it = std::sregex_iterator(txt.begin(), txt.end(), volRg);
     auto end = std::sregex_iterator();
+    std::unique_ptr<IndexReader> idx;
+    try {
+      idx = std::make_unique<IndexReader>(repoRoot);
+    } catch (...) {
+    }
     for (; it != end; ++it) {
       std::string manifest = (*it)[5].str();
       fs::path mp(manifest);
-      std::string bsmName = mp.filename().string();
+      fs::path bsmSafe = mp.filename();
+      if (bsmSafe.empty() || bsmSafe.native() == L"." || bsmSafe.native() == L"..") continue;
+      std::wstring bsmExt = bsmSafe.extension().wstring();
+      if (bsmExt.empty() || _wcsicmp(bsmExt.c_str(), L".bsm") != 0) continue;
+      std::string bsmName = bsmSafe.string();
       std::string volume = (*it)[1].str();
       std::string fsType = (*it)[2].str();
       std::string start = (*it)[3].str();
       std::string length = (*it)[4].str();
       uint64_t sizeBytes = 0;
+      fs::path manPath = RepoManifestsDir(repoRoot) / bsmName;
       try {
-        fs::path manPath = RepoManifestsDir(repoRoot) / bsmName;
         ManifestMeta m = ReadManifestMeta(manPath);
         sizeBytes = m.size;
       } catch (...) {
-        sizeBytes = std::stoull(length);
+        try {
+          sizeBytes = std::stoull(length);
+        } catch (...) {
+          sizeBytes = 0;
+        }
       }
-      out << "VOL\t" << bsmName << "\t" << volume << "\t" << fsType << "\t" << start << "\t" << sizeBytes << "\n";
+      uint64_t backupStored = 0;
+      std::error_code ecMan;
+      if (idx && fs::exists(manPath, ecMan)) {
+        try {
+          backupStored = ManifestUniqueStoredBytes(repoRoot, manPath, idx.get());
+        } catch (...) {
+        }
+      }
+      out << "VOL\t" << bsmName << "\t" << volume << "\t" << fsType << "\t" << start << "\t" << sizeBytes << "\t"
+          << backupStored << "\n";
     }
   } catch (...) {}
   return out.str();

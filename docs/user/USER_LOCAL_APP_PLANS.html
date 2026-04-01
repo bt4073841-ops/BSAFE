@@ -65,8 +65,13 @@
         <p>Scheduled encrypted backups require the password to be saved successfully. If you change the encryption password, open the plan, enter the new password, and <strong>Save</strong> again.</p>
       </div>
 
+      <h2 id="backup-plans-last-status">Backup Plans: Last Status after upgrade or service restart</h2>
+      <p>The <strong>Last Status</strong> column prefers the Windows service scheduler&rsquo;s record of the last time that plan ran. That record lives in memory, so it is cleared when <strong>BSAFE Service</strong> restarts (for example after an agent upgrade). The UI then shows the repository&rsquo;s last finished operation from <code>bsafe.bst</code> (same machine) when available, so a successful backup history is not lost. <strong>created</strong> appears only when neither the scheduler nor <code>bsafe.bst</code> has a finished run to show (for example a brand-new plan and repo).</p>
+      <p>The <strong>Logs</strong> tab in the agent is a scrollback for the current app session only; it clears when you close BSAFE Agent or install an update. Use <code>repo\logs\bsafe.log</code> under your backup location for persistent engine logs.</p>
+
       <h2 id="repo-browser">Repo browser (files inside a snapshot)</h2>
       <p>From <strong>Recover</strong>, after you pick <strong>Browse Files</strong> as the recovery action, point at the backup (<strong>Browse for bsafe.bst…</strong> or a <code>.bsm</code> / <code>.bdm</code> manifest, or a saved location), choose a snapshot in the list, then use <strong>Open Browser</strong> (or <strong>Select Volume to Open</strong> for a disk snapshot). A separate window titled <strong>Repo browser</strong> opens.</p>
+      <p>The snapshot list shows <strong>Source size</strong> (volume or disk capacity from the backup metadata) and <strong>Backup size</strong> (how much repository pack space those chunks use; compression and deduplication mean the backup can be far smaller than the source). For disk backups, the volume picker shows the same pair per volume.</p>
       <ul>
         <li><strong>Path</strong> bar shows the folder inside the snapshot; <strong>← Up</strong> moves to the parent path.</li>
         <li><strong>Filter:</strong> narrows the current folder by name (case-insensitive).</li>

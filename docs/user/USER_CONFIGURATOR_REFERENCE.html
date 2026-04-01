@@ -65,7 +65,8 @@
         <li><strong>Choose Recovery Action</strong> includes <strong>Browse Files</strong> (open the <strong>Repo browser</strong> window on a snapshot), image restore, and bare metal flows.</li>
         <li><strong>Browse for bsafe.bst…</strong> / manifest: repo root or a <code>.bsm</code> / <code>.bdm</code> file; <strong>Backup folder (repo root)</strong> shows the resolved path. Optional SMB user/password for UNC.</li>
         <li><strong>Decryption password (for encrypted backup locations):</strong> shown when the repo is encrypted; required for listing and file browse.</li>
-        <li>After snapshots load: primary button <strong>Open Browser</strong> (volume snapshot) or <strong>Select Volume to Open</strong> (disk snapshot) for Browse Files.</li>
+        <li>After snapshots load: the list shows <strong>Source size</strong> (protected volume or disk extent total) and <strong>Backup size</strong> (data stored in packs for that restore point). Primary button <strong>Open Browser</strong> (volume snapshot) or <strong>Select Volume to Open</strong> (disk snapshot) for Browse Files.</li>
+        <li>For a disk snapshot, the volume picker lists each embedded volume with the same two size columns before opening the repo browser for that <code>.bsm</code>.</li>
         <li><strong>Repo browser</strong> (separate window): title bar <strong>Repo browser</strong>; <strong>← Up</strong>, path field, <strong>Filter</strong>, list, <strong>Save selected to folder…</strong>.</li>
       </ul>
       <figure class="doc-screenshot">

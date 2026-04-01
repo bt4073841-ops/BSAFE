@@ -5,9 +5,11 @@
 #include "bsafe_machine_output.h"
 #include "bsafe_net.h"
 #include "bsafe_format.h"
+#include "bsafe_repo.h"
 
 #include <iomanip>
 #include <iostream>
+#include <memory>
 #include <vector>
 
 static std::string format_size_short(uint64_t bytes) {
@@ -91,10 +93,18 @@ int cmd_list(const Args& args) {
       std::string fs;
       std::string sizeStr;  // human-readable for console
       uint64_t sizeRaw = 0; // raw bytes for piped output
+      std::string backupStr;
+      uint64_t backupRaw = 0;
       std::string file;
     };
     std::vector<Row> rows;
     rows.reserve(manifests.size());
+
+    std::unique_ptr<IndexReader> listIdx;
+    try {
+      listIdx = std::make_unique<IndexReader>(repoRoot);
+    } catch (...) {
+    }
 
     for (const auto& p : manifests) {
       if (IsDiskInternalBsmFilename(p.filename().wstring())) continue;
@@ -102,6 +112,7 @@ int cmd_list(const Args& args) {
       if (!match_volume_filter(args, m)) continue;
 
       std::string fn = narrow(p.filename().wstring());
+      uint64_t backupStored = listIdx ? ManifestUniqueStoredBytes(repoRoot, p, listIdx.get()) : 0;
       if (args.telemetryOutput) {
         Machine::list_entry(true, fn,
           m.ts.empty() ? "" : m.ts,
@@ -109,7 +120,8 @@ int cmd_list(const Args& args) {
           m.volume.empty() ? "" : m.volume,
           m.mode.empty() ? "" : m.mode,
           m.fs.empty() ? "" : m.fs,
-          m.size);
+          m.size,
+          backupStored);
       } else {
         Row r;
         r.ts = m.ts.empty() ? "-" : pretty_ts(m.ts);
@@ -120,6 +132,8 @@ int cmd_list(const Args& args) {
         r.fs = m.fs.empty() ? "-" : m.fs;
         r.sizeStr = format_size_short(m.size);
         r.sizeRaw = m.size;
+        r.backupStr = format_size_short(backupStored);
+        r.backupRaw = backupStored;
         r.file = fn;
         rows.push_back(std::move(r));
       }
@@ -130,8 +144,8 @@ int cmd_list(const Args& args) {
       std::cout << "MANIFESTS\n";
 
       if (!pretty) {
-        // Keep the old tab-separated format when output is redirected (easy to parse).
-        std::cout << "ts\tmachine\tvolume\tmode\tfs\tsize\tfile\n";
+        // Tab-separated when output is redirected (easy to parse).
+        std::cout << "ts\tmachine\tvolume\tmode\tfs\tsource_size\tbackup_stored\tfile\n";
         for (const auto& r : rows) {
           std::cout
             << r.tsRaw << "\t"
@@ -140,6 +154,7 @@ int cmd_list(const Args& args) {
             << r.mode << "\t"
             << r.fs << "\t"
             << r.sizeRaw << "\t"
+            << r.backupRaw << "\t"
             << r.file << "\n";
         }
       } else {
@@ -150,7 +165,8 @@ int cmd_list(const Args& args) {
         size_t w_volume = std::string("volume").size();
         size_t w_mode = std::string("mode").size();
         size_t w_fs = std::string("fs").size();
-        size_t w_size = std::string("size").size();
+        size_t w_size = std::string("source").size();
+        size_t w_backup = std::string("in repo").size();
 
         for (const auto& r : rows) {
           w_ts = w(w_ts, r.ts.size());
@@ -159,6 +175,7 @@ int cmd_list(const Args& args) {
           w_mode = w(w_mode, r.mode.size());
           w_fs = w(w_fs, r.fs.size());
           w_size = w(w_size, r.sizeStr.size());
+          w_backup = w(w_backup, r.backupStr.size());
         }
 
         // Cap some columns so a single long string does not destroy layout.
@@ -178,7 +195,8 @@ int cmd_list(const Args& args) {
           << std::setw((int)w_volume) << "volume" << "  "
           << std::setw((int)w_mode) << "mode" << "  "
           << std::setw((int)w_fs) << "fs" << "  "
-          << std::right << std::setw((int)w_size) << "size" << "  "
+          << std::right << std::setw((int)w_size) << "source" << "  "
+          << std::right << std::setw((int)w_backup) << "in repo" << "  "
           << std::left << "file"
           << "\n";
 
@@ -191,6 +209,7 @@ int cmd_list(const Args& args) {
             << std::setw((int)w_mode) << trunc(r.mode, w_mode) << "  "
             << std::setw((int)w_fs) << trunc(r.fs, w_fs) << "  "
             << std::right << std::setw((int)w_size) << r.sizeStr << "  "
+            << std::right << std::setw((int)w_backup) << r.backupStr << "  "
             << std::left << r.file
             << "\n";
         }
@@ -208,10 +227,12 @@ int cmd_list(const Args& args) {
         std::sort(disks.begin(), disks.end());
         if (!args.telemetryOutput) std::cout << "\nDISK MANIFESTS\n";
         for (const auto& p : disks) {
-          if (args.telemetryOutput)
+          if (args.telemetryOutput) {
             Machine::list_disk(true, narrow(p.filename().wstring()));
-          else
-            std::cout << narrow(p.filename().wstring()) << "\n";
+          } else {
+            uint64_t diskStored = DiskManifestUniqueStoredBytes(repoRoot, p);
+            std::cout << narrow(p.filename().wstring()) << "\t" << format_size_short(diskStored) << " in repo\n";
+          }
         }
       }
     }

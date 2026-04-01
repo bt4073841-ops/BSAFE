@@ -11,7 +11,7 @@ Complete list of routes, API endpoints, admin sections, and CLI for the PHP lice
 | `/` | Landing page |
 | `/store` | Plans, pricing, checkout (USD; subscription vs perpetual) |
 | `/store/success` | Post-payment success (Stripe/PayPal return) |
-| `/docs` | Documentation |
+| `/docs` | Documentation (Agent, Manager, Portal, FAQ; mirrors key product UX). Technical formats for snapshot listing (`ENTRY` / `DISK` / `VOL` lines) are specified in the main repo: [`REPO_SNAPSHOT_AND_SIZE_REPORTING.html`](../bsafe/REPO_SNAPSHOT_AND_SIZE_REPORTING.html). See also [PORTAL_DOCS_AND_PRODUCT_PARITY.md](PORTAL_DOCS_AND_PRODUCT_PARITY.md). |
 | `/login` | Sign in (email + password) |
 | `/login/mfa` | MFA verification step (after login when MFA enabled) |
 | `/oauth/google/start` | Start Google OAuth sign-in |
@@ -208,3 +208,18 @@ Run from the `licensing-php` directory. Requires `config.php` and writable `lic-
 | `php admin.php revoke-machine --license-key KEY --machine-id ID` | Revoke machine |
 
 Use `--data-dir ./lic-data` (or config default) so the same data dir as the web app is used.
+
+---
+
+## 5. Portal `/docs` content and product parity
+
+The `/docs` routes render PHP-built HTML for **Overview**, **Agent**, **Manager**, **Portal**, **Licensing**, **FAQ**, and (admins) **API Reference** / **Admin CLI**. This is **not** a copy of the entire `docs/` folder from the BSAFE repository; it highlights tasks customers perform on this site and in the Agent/Manager UIs.
+
+**When to edit:** If you change Recover flows, snapshot tables, or licensing messaging in the product, update:
+
+- `licensing-php/pages/docs.php` (portal help), and
+- The canonical pages under `docs/user/` and `docs/developer/` in the BSAFE repo.
+
+**Snapshot listing and sizes:** Columns **Source size** and **Backup size** (and tab-separated IPC/CLI lines) are documented in [`../bsafe/REPO_SNAPSHOT_AND_SIZE_REPORTING.html`](../bsafe/REPO_SNAPSHOT_AND_SIZE_REPORTING.html). Keep the Agent and Manager sections in `docs.php` consistent with that behavior.
+
+Further notes: [PORTAL_DOCS_AND_PRODUCT_PARITY.md](PORTAL_DOCS_AND_PRODUCT_PARITY.md).

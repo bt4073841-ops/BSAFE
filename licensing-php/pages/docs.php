@@ -199,7 +199,8 @@ function docs_agent() {
 </ol>
 <p>The command line remains available for Server Core, scripting, and advanced use.</p>
 <h4 class="mt-2">Recover and Repo browser</h4>
-<p><strong>Recover</strong> walks through choosing an action (including <strong>Browse Files</strong>), pointing at <code>bsafe.bst</code> or a manifest (<code>.bsm</code> / <code>.bdm</code>), optional SMB credentials, then a snapshot. For file-level restore, the separate <strong>Repo browser</strong> window lists folders and files, supports a path bar and filter, and <strong>Save selected to folder…</strong> copies data to this PC.</p>' .
+<p><strong>Recover</strong> walks through choosing an action (including <strong>Browse Files</strong>), pointing at <code>bsafe.bst</code> or a manifest (<code>.bsm</code> / <code>.bdm</code>), optional SMB credentials, then a snapshot. The snapshot list shows <strong>Source size</strong> (protected disk or volume capacity from backup metadata) and <strong>Backup size</strong> (approximate pack bytes for that restore point; can be much smaller than the source thanks to compression and skipping unused blocks). For a disk backup, the volume picker shows the same pair for each volume inside the disk image.</p>
+<p>For file-level restore, the separate <strong>Repo browser</strong> window lists folders and files, supports a path bar and filter, and <strong>Save selected to folder…</strong> copies data to this PC. Full line formats for automation live in the product tree: <code>docs/developer/bsafe/REPO_SNAPSHOT_AND_SIZE_REPORTING.html</code>.</p>' .
     docs_figure($b, 'agent-recover-landing.png', 'BSAFE Agent Recover', 'Recover: choose action, repository, and snapshot.') .
     $figRepoBrowser . '
 <h4 class="mt-2">Reports, Logs, About</h4>
@@ -233,7 +234,7 @@ function docs_manager() {
 <p class="mt-1">In <strong>Settings</strong>, you can connect the Manager to your account on this website using a <strong>manager app ID</strong> and one-time <strong>manager key</strong> from <strong>My account → BSAFE Manager connection</strong>.</p>' . $settings . '
 <h4 class="mt-2">Machine actions</h4>' . $machine . '
 <h4 class="mt-2">Recover and remote browsing</h4>
-<p class="mt-1">On a machine&apos;s <strong>Recover</strong> tab you can open the agent&apos;s repository, browse packs, load snapshot catalogs, and queue file extract to a path on the agent. <strong>Browse agent computer</strong> lists drives and folders remotely. See the offline guide <code>USER_MANAGER_RECOVER_REMOTE.html</code> in the product documentation package for detail.</p>' .
+<p class="mt-1">On a machine&apos;s <strong>Recover</strong> tab you can open the agent&apos;s repository, browse packs, load snapshot catalogs, and queue file extract to a path on the agent. Snapshot and disk-volume tables include <strong>Source size</strong> and <strong>Backup size</strong> so operators can compare protected capacity to repository footprint. <strong>Browse agent computer</strong> lists drives and folders remotely. See the offline guide <code>USER_MANAGER_RECOVER_REMOTE.html</code> in the product documentation package, and <code>docs/developer/bsafe/REPO_SNAPSHOT_AND_SIZE_REPORTING.html</code> for integrators.</p>' .
     docs_figure($b, 'manager-machine-recover-tab.png', 'Manager Recover tab', 'Recover tab on a selected machine.') .
     docs_figure($b, 'manager-remote-fs-modal.png', 'Manager remote filesystem modal', 'Browse agent computer.') .
     docs_figure($b, 'manager-commands-tab.png', 'Manager Commands', 'Commands panel.') . '

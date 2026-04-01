@@ -1816,7 +1816,7 @@ $hideAdminTabs = false;
             <?php foreach ($prices as $pr): ?>
             <?php if (!is_array($pr)) { continue; } ?>
             <li class="mono"><?= htmlspecialchars((string) ($pr['id'] ?? '')) ?>
-              — <?= strtoupper(htmlspecialchars((string) ($pr['currency'] ?? 'usd'))) ?> <?= number_format(((int) ($pr['unit_amount'] ?? 0)) / 100, 2) ?>
+              - <?= strtoupper(htmlspecialchars((string) ($pr['currency'] ?? 'usd'))) ?> <?= number_format(((int) ($pr['unit_amount'] ?? 0)) / 100, 2) ?>
               <?php if (($pr['type'] ?? '') === 'recurring'): ?>
                 /<?= htmlspecialchars((string) ($pr['interval'] ?? '?')) ?>
                 <?php if ((int) ($pr['interval_count'] ?? 1) !== 1): ?> ×<?= (int) ($pr['interval_count'] ?? 1) ?><?php endif; ?>
@@ -1869,7 +1869,7 @@ $hideAdminTabs = false;
             <?= $adminCsrfField ?>
             <input type="hidden" name="action" value="stripe-archive-price">
             <input type="hidden" name="stripe_archive_price_id" value="<?= htmlspecialchars($pid) ?>">
-            <button type="submit" class="btn-outline btn-sm" style="margin-top:.35rem">Archive <?= htmlspecialchars(substr($pid, 0, 14)) ?>…</button>
+            <button type="submit" class="btn-outline btn-sm" style="margin-top:.35rem">Archive <?= htmlspecialchars(substr($pid, 0, 14)) ?>...</button>
           </form>
           <?php
             endforeach;

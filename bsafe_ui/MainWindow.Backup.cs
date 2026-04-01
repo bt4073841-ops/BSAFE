@@ -1285,9 +1285,10 @@ public partial class MainWindow
             var p = _planListData[i];
             var name = p.GetValueOrDefault("name", "-");
             var type = p.GetValueOrDefault("type", "-");
-            var status = p.GetValueOrDefault("last_result", "-");
+            var schedLast = p.GetValueOrDefault("last_result", "-");
             var repo = p.GetValueOrDefault("repo", "");
             var snapshots = "-";
+            var status = schedLast;
             if (!string.IsNullOrWhiteSpace(repo) && _repoStatusByPath.TryGetValue(repo, out var repoStatus))
             {
                 snapshots = (type == "bare_metal")
@@ -1295,10 +1296,24 @@ public partial class MainWindow
                     : repoStatus.GetValueOrDefault("MANIFEST_COUNT", "-");
                 var lastFinished = repoStatus.GetValueOrDefault("LAST_FINISHED", "");
                 var lastResult = repoStatus.GetValueOrDefault("LAST_RESULT", "");
-                if (!string.IsNullOrWhiteSpace(lastFinished) && !string.IsNullOrWhiteSpace(status) && status != "-" && status != "never")
-                    status = status + " | " + FormatShortDate(lastFinished);
+                var schedKnown = !string.IsNullOrWhiteSpace(schedLast) && schedLast != "-" && schedLast != "never";
+                if (schedKnown)
+                {
+                    status = schedLast;
+                    if (!string.IsNullOrWhiteSpace(lastFinished))
+                        status = status + " | " + FormatShortDate(lastFinished);
+                }
+                else if (!string.IsNullOrWhiteSpace(lastResult))
+                {
+                    // e.g. service restart after upgrade: in-memory scheduler history is empty; bsafe.bst still has last run.
+                    status = lastResult;
+                    if (!string.IsNullOrWhiteSpace(lastFinished))
+                        status = status + " | " + FormatShortDate(lastFinished);
+                }
+                else if (string.IsNullOrWhiteSpace(schedLast) || schedLast == "-" || schedLast == "never")
+                    status = "created";
             }
-            if (string.IsNullOrWhiteSpace(status) || status == "-" || status == "never")
+            else if (string.IsNullOrWhiteSpace(schedLast) || schedLast == "-" || schedLast == "never")
                 status = "created";
             var keepDays = p.GetValueOrDefault("keepDays", p.GetValueOrDefault("keep_days", "")).Trim();
             var retention = string.IsNullOrWhiteSpace(keepDays) ? "-" : (int.TryParse(keepDays, out var d) ? $"{d} days" : keepDays);

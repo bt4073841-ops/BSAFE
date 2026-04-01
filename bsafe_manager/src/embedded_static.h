@@ -210,13 +210,13 @@ static const std::string kEmbeddedDashboardHtml =
       <div style="display:flex;align-items:flex-start;justify-content:space-between;gap:.75rem;flex-wrap:wrap;margin-bottom:.35rem">
         <div>
           <h3 id="remoteFsModalTitle" style="margin:0;font-size:1.05rem">Browse agent computer</h3>
-          <p class="detail" style="margin:.35rem 0 0;max-width:42rem">Opens at <strong>This PC</strong> on the agent: all drives (C:, D:, …) are listed first; double-click a drive to open it. You can also type or paste a full path and press Go. Listing uses the manager WebSocket (HTTP fallback); the agent resolves paths; capped at 1000 entries per folder; 10 requests per second per machine. For UNC shares, use <strong>Backup &gt; Locations</strong> or <strong>Recover</strong> with credentials, or ensure the agent can reach the share.</p>
+          <p class="detail" style="margin:.35rem 0 0;max-width:42rem">Opens at <strong>This PC</strong> on the agent: all drives (C:, D:, ...) are listed first; double-click a drive to open it. You can also type or paste a full path and press Go. Listing uses the manager WebSocket (HTTP fallback); the agent resolves paths; capped at 1000 entries per folder; 10 requests per second per machine. For UNC shares, use <strong>Backup &gt; Locations</strong> or <strong>Recover</strong> with credentials, or ensure the agent can reach the share.</p>
         </div>
         <button type="button" class="btn btn-ghost btn-sm" onclick="closeRemoteFsModal()">Close</button>
       </div>
       <div class="recover-browser-toolbar" style="margin-top:.65rem">
         <button type="button" class="btn btn-ghost btn-sm" id="remoteFsUpBtn" onclick="remoteFsGoUp()">Up</button>
-        <input type="text" id="remoteFsPathInput" class="recover-path-input" style="flex:1;min-width:140px" autocomplete="off" placeholder="This PC — pick a drive below, or type a path" title="Empty = all drives on the agent; open C:, D:, UNC, etc.">
+        <input type="text" id="remoteFsPathInput" class="recover-path-input" style="flex:1;min-width:140px" autocomplete="off" placeholder="This PC - pick a drive below, or type a path" title="Empty = all drives on the agent; open C:, D:, UNC, etc.">
         <button type="button" class="btn btn-ghost btn-sm" onclick="remoteFsGoOpen()">Go</button>
         <button type="button" class="btn btn-ghost btn-sm" onclick="remoteFsRefresh()">Refresh</button>
         <button type="button" class="btn btn-ghost btn-sm" onclick="remoteFsFindBst()" title="Recursive search below this folder for bsafe.bst">Find bsafe.bst</button>
@@ -429,12 +429,12 @@ static const std::string kEmbeddedDashboardHtml =
   </div>
   <div class="panel-card">
     <h3>Licensing portal (read-only)</h3>
-    <div class="detail">Connect to your account on the BSAFE licensing site. Sign in, open <strong>My account</strong>, then <strong>BSAFE Manager connection</strong>. Click <strong>Generate connection key</strong>. You will get two values (like Microsoft Entra): a <strong>manager app ID</strong> (<code>bsapp_</code>…) and a one-time <strong>manager key</strong> (<code>bsm_</code>…). Paste both below and save. Optionally set a <strong>connection name</strong> so this pair is easy to spot on the website (and in the Manager). One pair per Manager; you can revoke pairs on the website anytime. Values are stored only on this server. After you save and refresh the overview, you can download an optional <strong>PE media</strong> <code>bsafe-emergency.token</code> from this panel (proxied from the licensing server) for <code>license-load-emergency</code> preload. Use <strong>https</strong> in production; <strong>http</strong> only for localhost.</div>
+    <div class="detail">Connect to your account on the BSAFE licensing site. Sign in, open <strong>My account</strong>, then <strong>BSAFE Manager connection</strong>. Click <strong>Generate connection key</strong>. You will get two values (like Microsoft Entra): a <strong>manager app ID</strong> (<code>bsapp_</code>...) and a one-time <strong>manager key</strong> (<code>bsm_</code>...). Paste both below and save. Optionally set a <strong>connection name</strong> so this pair is easy to spot on the website (and in the Manager). One pair per Manager; you can revoke pairs on the website anytime. Values are stored only on this server. After you save and refresh the overview, you can download an optional <strong>PE media</strong> <code>bsafe-emergency.token</code> from this panel (proxied from the licensing server) for <code>license-load-emergency</code> preload. Use <strong>https</strong> in production; <strong>http</strong> only for localhost.</div>
     <div class="form-grid" style="margin-top:.5rem">
       <div class="form-row"><label for="settingsPortalConnectionLabel">Connection name</label><input id="settingsPortalConnectionLabel" type="text" placeholder="e.g. Production Manager (optional; syncs to licensing site)" maxlength="120" spellcheck="true" autocomplete="off"></div>
       <div class="form-row"><label for="settingsPortalBaseUrl">Licensing site URL</label><input id="settingsPortalBaseUrl" type="text" placeholder="https://www.bsafesoft.com" autocomplete="off"></div>
-      <div class="form-row"><label for="settingsManagerAppId">Manager app ID</label><input id="settingsManagerAppId" type="text" placeholder="bsapp_… (from My account)" spellcheck="false" autocomplete="off"></div>
-      <div class="form-row"><label for="settingsManagerKey">Manager key</label><div class="pw-wrap"><input id="settingsManagerKey" type="password" placeholder="bsm_… shown once; leave blank to keep saved key" spellcheck="false" autocomplete="off"></div></div>
+      <div class="form-row"><label for="settingsManagerAppId">Manager app ID</label><input id="settingsManagerAppId" type="text" placeholder="bsapp_... (from My account)" spellcheck="false" autocomplete="off"></div>
+      <div class="form-row"><label for="settingsManagerKey">Manager key</label><div class="pw-wrap"><input id="settingsManagerKey" type="password" placeholder="bsm_... shown once; leave blank to keep saved key" spellcheck="false" autocomplete="off"></div></div>
       <div class="form-row"><label>Key saved on server</label><input id="settingsPortalJwtHint" type="text" readonly placeholder="Not configured"></div>
     </div>
     <div class="inline-form" style="margin-top:.5rem;flex-wrap:wrap;gap:.5rem">
@@ -585,7 +585,7 @@ static const std::string kEmbeddedDashboardHtml =
           <div class="form-row"><label>Path / UNC</label>
             <div class="input-with-browse">
               <input id="destAddRepo" type="text" placeholder="\\\\server\\share or D:\\Backup" autocomplete="off">
-              <button type="button" class="btn btn-ghost btn-sm" onclick="openRemoteFsBrowser('destAddRepo',{pick:'any',uncUserInputId:'destAddUser',uncPassInputId:'destAddPass'})" title="Browse folders on the agent (WebSocket IPC)">Browse…</button>
+              <button type="button" class="btn btn-ghost btn-sm" onclick="openRemoteFsBrowser('destAddRepo',{pick:'any',uncUserInputId:'destAddUser',uncPassInputId:'destAddPass'})" title="Browse folders on the agent (WebSocket IPC)">Browse...</button>
             </div></div>
           <div class="form-row"><label>Username (UNC)</label><input id="destAddUser" type="text" placeholder="DOMAIN\\user"></div>
           <div class="form-row"><label>Password (UNC)</label><div class="pw-wrap"><input id="destAddPass" type="password"></div></div>
@@ -739,7 +739,7 @@ static const std::string kEmbeddedDashboardHtml =
           <div class="form-row"><label>Path / UNC</label>
             <div class="input-with-browse">
               <input id="recoverAddLocRepo" type="text" placeholder="\\\\server\\share or D:\\Backup" autocomplete="off">
-              <button type="button" class="btn btn-ghost btn-sm" onclick="openRemoteFsBrowser('recoverAddLocRepo',{pick:'any',uncUserInputId:'recoverAddLocUser',uncPassInputId:'recoverAddLocPass'})" title="Browse on the agent">Browse…</button>
+              <button type="button" class="btn btn-ghost btn-sm" onclick="openRemoteFsBrowser('recoverAddLocRepo',{pick:'any',uncUserInputId:'recoverAddLocUser',uncPassInputId:'recoverAddLocPass'})" title="Browse on the agent">Browse...</button>
             </div></div>
           <div class="form-row"><label>Username (UNC)</label><input id="recoverAddLocUser" type="text" placeholder="DOMAIN\\user"></div>
           <div class="form-row"><label>Password (UNC)</label><div class="pw-wrap"><input id="recoverAddLocPass" type="password" autocomplete="off"></div></div>
@@ -785,7 +785,7 @@ static const std::string kEmbeddedDashboardHtml =
         <div class="form-row"><label for="recoverExtractOutPath">Extract to (on agent)</label>
           <div class="input-with-browse">
             <input type="text" id="recoverExtractOutPath" class="recover-path-input" style="max-width:none;width:100%" placeholder="e.g. C:\\Temp\\restored-file.docx" autocomplete="off">
-            <button type="button" class="btn btn-ghost btn-sm" onclick="openRemoteFsBrowser('recoverExtractOutPath',{pick:'any'})" title="Pick folder or full file path on the agent">Browse…</button>
+            <button type="button" class="btn btn-ghost btn-sm" onclick="openRemoteFsBrowser('recoverExtractOutPath',{pick:'any'})" title="Pick folder or full file path on the agent">Browse...</button>
           </div></div>
       </div>
       <div id="manifestBrowseContent" class="recover-table-wrap"></div>
@@ -802,7 +802,7 @@ static const std::string kEmbeddedDashboardHtml =
       <div class="recover-browser-toolbar">
         <button type="button" class="btn btn-ghost btn-sm" id="repoBrowseUpBtn" onclick="repoBrowseUp()" disabled>Up</button>
         <input type="text" id="repoBrowsePath" class="recover-path-input" placeholder="Sub-path under repo (empty = root)">
-        <button type="button" class="btn btn-ghost btn-sm" onclick="openRemoteRepoSubpathBrowser()" title="Browse folders on the agent; path must be under the agent default backup repository">Browse…</button>
+        <button type="button" class="btn btn-ghost btn-sm" onclick="openRemoteRepoSubpathBrowser()" title="Browse folders on the agent; path must be under the agent default backup repository">Browse...</button>
         <button type="button" class="btn btn-ghost btn-sm" onclick="browseRepo()">Open / Refresh</button>
       </div>
       <div id="repoBrowseContent" class="recover-table-wrap"></div>
@@ -833,12 +833,12 @@ static const std::string kEmbeddedDashboardHtml =
         <div class="form-row"><label>Manifest (.bsm / .bdm)</label>
           <div class="input-with-browse">
             <input id="restoreManifest" type="text" placeholder="e.g. backup-2024.bsm or full path on agent" autocomplete="off">
-            <button type="button" class="btn btn-ghost btn-sm" onclick="openRemoteFsBrowser('restoreManifest',{pick:'file'})" title="Pick a file on the agent">Browse…</button>
+            <button type="button" class="btn btn-ghost btn-sm" onclick="openRemoteFsBrowser('restoreManifest',{pick:'file'})" title="Pick a file on the agent">Browse...</button>
           </div></div>
         <div class="form-row"><label>Target path (optional)</label>
           <div class="input-with-browse">
             <input id="restoreTo" type="text" placeholder="e.g. C:\\RestoreTarget" autocomplete="off">
-            <button type="button" class="btn btn-ghost btn-sm" onclick="openRemoteFsBrowser('restoreTo',{pick:'any'})" title="Pick folder or file on the agent">Browse…</button>
+            <button type="button" class="btn btn-ghost btn-sm" onclick="openRemoteFsBrowser('restoreTo',{pick:'any'})" title="Pick folder or file on the agent">Browse...</button>
           </div></div>
       </div>
       <div style="display:flex;gap:.5rem;flex-wrap:wrap;margin-top:.75rem">
@@ -1030,7 +1030,7 @@ static const std::string kEmbeddedDashboardHtml =
       <div class="cmd-queue-toolbar">
         <h3 class="cmd-queue-title">Command queue</h3>
         <div class="cmd-queue-toolbar-actions">
-          <input type="search" id="cmdQueueFilter" class="cmd-queue-filter" placeholder="Filter by command, args, status…" autocomplete="off" oninput="onCmdQueueFilterInput()" aria-label="Filter command queue">
+          <input type="search" id="cmdQueueFilter" class="cmd-queue-filter" placeholder="Filter by command, args, status..." autocomplete="off" oninput="onCmdQueueFilterInput()" aria-label="Filter command queue">
           <button type="button" class="btn btn-ghost btn-sm" onclick="loadMachineCommands()" title="Reload queue from server">Refresh</button>
           <button type="button" class="btn btn-outline-danger btn-sm" onclick="clearAllCommands()" id="clearCmdsBtn" style="display:none" title="Delete all queued rows for this machine">Clear all</button>
         </div>
@@ -1628,6 +1628,69 @@ table.cmd-queue-table tbody td { vertical-align:top; }
   min-width:0;
 }
 
+/* Machine panel: solid surfaces over hero/circuit bg (title bar, sub-tabs, disconnect row) */
+#panelMachine .machine-detail-head {
+  background:var(--surface-elevated);
+  border:1px solid var(--border);
+  border-radius:10px;
+  padding:.75rem 1rem;
+  margin-bottom:1rem;
+}
+#panelMachine .mtabs {
+  gap:4px;
+  border-bottom:none;
+  background:var(--surface-elevated);
+  border:1px solid var(--border);
+  border-radius:10px;
+  padding:6px 8px;
+  margin-bottom:1.25rem;
+}
+#panelMachine .mtab {
+  background:transparent;
+  border:none;
+  border-bottom:2px solid transparent;
+  border-radius:8px;
+  font-size:.9375rem;
+  font-weight:500;
+  padding:.55rem 1rem .6rem;
+  margin-right:0;
+  color:var(--muted);
+}
+#panelMachine .mtab:hover {
+  color:var(--text-bright);
+  background:var(--surface-hover);
+}
+#panelMachine .mtab.active {
+  color:var(--text-bright);
+  font-weight:600;
+  background:rgba(59, 130, 246, 0.14);
+  border-bottom-color:transparent;
+  box-shadow:inset 0 -2px 0 var(--accent);
+}
+#panelMachine #machAgentActions.panel-card {
+  background:var(--surface-elevated);
+  border:1px solid var(--border);
+}
+#panelMachine #machAgentActions .actions-row { margin-top:0; }
+#panelMachine #machAgentActions .actions-row .btn-outline-danger {
+  padding:.5rem 1rem;
+  font-size:.875rem;
+  font-weight:600;
+  background:var(--red-soft);
+  border:1px solid rgba(220, 38, 38, 0.5);
+  color:#fecaca;
+}
+#panelMachine #machAgentActions .actions-row .btn-outline-danger:hover {
+  background:rgba(220, 38, 38, 0.22);
+  border-color:rgba(248, 113, 113, 0.65);
+  color:#fef2f2;
+}
+#panelMachine #machAgentActions .actions-row .detail {
+  flex-basis:100%;
+  margin-top:.35rem;
+  color:var(--muted);
+}
+
 .ipc-kv { display:grid; grid-template-columns:auto 1fr; gap:.25rem .75rem; font-size:.82rem; margin:.5rem 0; }
 .ipc-kv dt { color:var(--muted); font-weight:600; text-align:right; }
 .ipc-kv dd { color:var(--text); word-break:break-all; }
@@ -1672,7 +1735,8 @@ table.cmd-queue-table tbody td { vertical-align:top; }
   position:relative; z-index:1; width:100%; max-width:700px; max-height:92dvh; overflow:auto;
   margin:0; box-shadow:0 12px 48px rgba(0,0,0,.45);
 }
-.remote-fs-table tr.remote-fs-row { cursor:pointer; }
+)_BE1_" +
+  R"_BE2_(.remote-fs-table tr.remote-fs-row { cursor:pointer; }
 .remote-fs-table tr.remote-fs-row:hover { background:var(--accent-soft); }
 
 /* ---- Form improvements ---- */
@@ -1715,8 +1779,7 @@ tbody tr[onclick], tbody td[style*="cursor:pointer"] { cursor:pointer; }
 .table-wrap { overflow-x:auto; -webkit-overflow-scrolling:touch; }
 
 /* ---- Responsive ---- */
-)_BE1_" +
-  R"_BE2_(@media (max-width:900px) {
+@media (max-width:900px) {
   .sidebar { width:60px; }
   .sidebar-brand span, .sidebar-brand .ver, .sidebar-nav a span, .sidebar-nav .nav-section,
   .sidebar-footer span { display:none; }
@@ -2315,9 +2378,9 @@ function dashWsOnHeartbeat(msg) {
       if (payload.os) agents[i].os = payload.os;
       agents[i].last_seen = new Date().toISOString();
       if (payload.licensed !== undefined) agents[i].licensed = payload.licensed;
-      if (payload.license_state) agents[i].license_state = payload.license_state;
-      if (payload.license_plan) agents[i].license_plan = payload.license_plan;
-      if (payload.license_plan_id) agents[i].license_plan_id = payload.license_plan_id;
+      if ('license_state' in payload) agents[i].license_state = payload.license_state || '';
+      if ('license_plan' in payload) agents[i].license_plan = payload.license_plan || '';
+      if ('license_plan_id' in payload) agents[i].license_plan_id = payload.license_plan_id || '';
       if (msg.ws_connected !== undefined && msg.ws_connected !== null) {
         agents[i].ws_connected = !!msg.ws_connected;
       }
@@ -2791,8 +2854,8 @@ function renderSummary() {
   var onSub = onlineN > 0
     ? ('<span style="color:var(--green)">' + onlineN + ' heartbeat</span>'
       + (liveN === onlineN && liveN > 0
-        ? ' · <span style="color:var(--green)">all live WS</span>'
-        : ' · <span style="color:var(--muted)">' + liveN + ' live WS</span>'))
+        ? ' | <span style="color:var(--green)">all live WS</span>'
+        : ' | <span style="color:var(--muted)">' + liveN + ' live WS</span>'))
     : '<span style="color:var(--muted)">0 heartbeat</span>';
   var parts = [];
   parts.push(dashMetricCard({
@@ -4122,7 +4185,7 @@ async function remoteFsRefresh() {
   if (/^[A-Za-z]:$/i.test(remoteFsCurrentPath)) remoteFsCurrentPath += '\\';
   if (pi) pi.value = remoteFsCurrentPath;
   remoteFsLoading = true;
-  if (wrap) wrap.innerHTML = '<span class="detail" style="color:var(--muted)">Loading…</span>';
+  if (wrap) wrap.innerHTML = '<span class="detail" style="color:var(--muted)">Loading...</span>';
   if (msgEl) msgEl.innerHTML = '';
   var r = await agentIpc('browse_filesystem', remoteFsIpcBrowseFields());
   remoteFsLoading = false;
@@ -4187,7 +4250,7 @@ async function remoteFsFindBst() {
   remoteFsSelected = null;
   remoteFsUpdateApplyButtons();
   remoteFsLoading = true;
-  if (wrap) wrap.innerHTML = '<span class="detail" style="color:var(--muted)">Searching for bsafe.bst…</span>';
+  if (wrap) wrap.innerHTML = '<span class="detail" style="color:var(--muted)">Searching for bsafe.bst...</span>';
   if (msgEl) msgEl.innerHTML = '';
   var fb = remoteFsIpcBrowseFields();
   fb.maxDepth = '8';
@@ -4322,9 +4385,28 @@ function parseSnapshotList(text) {
     if (!line.trim()) continue;
     var p = line.split('\t');
     if (p[0] === 'ENTRY' && p.length >= 8) {
-      rows.push({ kind: 'volume', filename: p[1], ts: p[2], machine: p[3], volume: p[4], mode: p[5], fs: p[6], sizeBytes: p[7] });
+      rows.push({
+        kind: 'volume',
+        filename: p[1],
+        ts: p[2],
+        machine: p[3],
+        volume: p[4],
+        mode: p[5],
+        fs: p[6],
+        sizeBytes: p[7],
+        backupBytes: p.length > 8 ? p[8] : '0'
+      });
     } else if (p[0] === 'DISK' && p.length >= 7) {
-      rows.push({ kind: 'disk', filename: p[1], ts: p[2], machine: p[3], volCount: p[4], sizeBytes: p[5], volumes: p[6] });
+      rows.push({
+        kind: 'disk',
+        filename: p[1],
+        ts: p[2],
+        machine: p[3],
+        volCount: p[4],
+        sizeBytes: p[5],
+        volumes: p[6],
+        backupBytes: p.length > 7 ? p[7] : '0'
+      });
     }
   }
   rows.sort(function (a, b) { return (b.ts || '').localeCompare(a.ts || ''); });
@@ -4387,7 +4469,14 @@ async function loadRecoverBdmDiskVolumes(bdmFilename) {
   for (var i = 0; i < lines.length; i++) {
     var p = lines[i].split('\t');
     if (p[0] === 'VOL' && p.length >= 6) {
-      vols.push({ bsm: p[1], label: p[2], fs: p[3], startBytes: p[4], lengthBytes: p[5] });
+      vols.push({
+        bsm: p[1],
+        label: p[2],
+        fs: p[3],
+        startBytes: p[4],
+        lengthBytes: p[5],
+        backupBytes: p.length > 6 ? p[6] : '0'
+      });
     }
   }
   recoverDiskVolumes = vols;
@@ -4400,14 +4489,17 @@ function renderDiskVolumesPicker(vols) {
   if (!el) return;
   if (!vols || !vols.length) { el.innerHTML = ''; if (panel) panel.style.display = 'none'; return; }
   if (panel) panel.style.display = '';
-  var h = '<table class="recover-snapshot-table"><thead><tr><th>Volume</th><th>Filesystem</th><th>Size</th><th>Manifest</th></tr></thead><tbody>';
+  var h = '<table class="recover-snapshot-table"><thead><tr><th>Volume</th><th>Filesystem</th><th>Source size</th><th>Backup size</th><th>Manifest</th></tr></thead><tbody>';
   for (var i = 0; i < vols.length; i++) {
     var v = vols[i];
     var sizeStr = fmtSizeBytes(v.lengthBytes || '0');
+    var bb = parseInt(String(v.backupBytes || '0'), 10);
+    var backupStr = (!isNaN(bb) && bb > 0) ? fmtSizeBytes(bb) : '\u2014';
     h += '<tr class="recover-snap-row" data-bsm="' + escAttr(v.bsm) + '" onclick="selectDiskVolumeBsm(this)">';
     h += '<td style="font-weight:600">' + escHtml(v.label || 'Unknown') + '</td>';
     h += '<td>' + escHtml(v.fs || '') + '</td>';
     h += '<td>' + escHtml(sizeStr) + '</td>';
+    h += '<td>' + escHtml(backupStr) + '</td>';
     h += '<td class="detail">' + escHtml(v.bsm) + '</td>';
     h += '</tr>';
   }
@@ -4480,14 +4572,14 @@ async function refreshManifestBrowse() {
   var msgEl = document.getElementById('manifestBrowseMsg');
   if (msgEl) msgEl.innerHTML = '';
   if (!recoverSelectedManifest || recoverSelectedSnapshotKind !== 'volume') {
-    if (el) {
+)_BE7_" +
+  R"_BE8_(    if (el) {
       if (recoverSelectedSnapshotKind === 'disk') {
         el.innerHTML = '<div class="recover-hint">Disk images (.bdm) do not open a file catalog here. Queue <strong>Restore</strong> with this manifest name, or use the Configurator on the agent for volume pickers inside a disk backup.</div>';
       } else if (!recoverSelectedManifest) {
         el.innerHTML = '<div class="recover-hint">Select a volume snapshot row above to load the same file list as the Configurator repo browser.</div>';
       } else {
-)_BE7_" +
-  R"_BE8_(        el.innerHTML = '';
+        el.innerHTML = '';
       }
     }
     syncManifestPathUi();
@@ -4665,7 +4757,7 @@ async function loadRemoteSnapshots() {
     el.innerHTML = '<span class="detail" style="color:var(--muted)">No snapshots in this repository.</span>';
     return;
   }
-  var h = '<table class="recover-snapshot-table"><thead><tr><th>Type</th><th>When (UTC)</th><th>Volume / disk</th><th>Mode</th><th>Size</th><th>Machine</th></tr></thead><tbody>';
+  var h = '<table class="recover-snapshot-table"><thead><tr><th>Type</th><th>When (UTC)</th><th>Volume / disk</th><th>Mode</th><th>Source size</th><th>Backup size</th><th>Machine</th></tr></thead><tbody>';
   for (var j = 0; j < rows.length; j++) {
     var row = rows[j];
     var isVol = row.kind === 'volume';
@@ -4674,12 +4766,15 @@ async function loadRemoteSnapshots() {
     var typeBadge = isVol
       ? '<span class="badge badge-neutral" style="font-size:.7rem">VOL</span>'
       : '<span class="badge badge-warning" style="font-size:.7rem">DISK</span>';
+    var bb = parseInt(String(row.backupBytes || '0'), 10);
+    var backupFmt = (!isNaN(bb) && bb > 0) ? fmtSizeBytes(bb) : '\u2014';
     h += '<tr class="recover-snap-row" data-filename="' + escAttr(row.filename) + '" data-kind="' + escAttr(row.kind) + '" onclick="selectRecoverSnapshotEl(this)">';
     h += '<td>' + typeBadge + '</td>';
     h += '<td>' + escHtml(row.ts || '\u2014') + '</td>';
     h += '<td style="font-weight:600">' + escHtml(volLabel) + '</td>';
     h += '<td>' + escHtml(modeLabel) + '</td>';
     h += '<td>' + escHtml(fmtSizeBytes(row.sizeBytes)) + '</td>';
+    h += '<td>' + escHtml(backupFmt) + '</td>';
     h += '<td>' + escHtml(row.machine || '\u2014') + '</td>';
     h += '</tr>';
   }
@@ -4753,7 +4848,8 @@ async function saveRemoteEmailConfig() {
   var msgEl = document.getElementById('reportEmailMsg');
   if (!to || !host) { if (msgEl) msgEl.innerHTML = '<div class="msg-err">Email To and SMTP host are required.</div>'; return; }
   var authEl = document.getElementById('reportSmtpAuth');
-  var authMethod = authEl ? authEl.value : 'password';
+)_BE8_" +
+  R"_BE9_(  var authMethod = authEl ? authEl.value : 'password';
   var payload = {
     to: to,
     smtpHost: host,
@@ -4767,8 +4863,7 @@ async function saveRemoteEmailConfig() {
     var provEl = document.getElementById('reportOAuthProvider');
     payload.oauthProvider = provEl ? provEl.value : 'microsoft';
     payload.oauthClientId = (document.getElementById('reportOAuthClientId').value || '').trim();
-)_BE8_" +
-  R"_BE9_(    payload.oauthClientSecret = (document.getElementById('reportOAuthClientSecret').value || '').trim();
+    payload.oauthClientSecret = (document.getElementById('reportOAuthClientSecret').value || '').trim();
     payload.oauthTenantId = (document.getElementById('reportOAuthTenantId').value || '').trim();
   } else {
     payload.smtpPassword = (document.getElementById('reportSmtpPass').value || '').trim();
@@ -4930,9 +5025,9 @@ function renderMachinePanel() {
   var actionsEl = document.getElementById('machAgentActions');
   if (canOperateAgents() && ag) {
     actionsEl.className = 'panel-card';
-    var b = '<div class="actions-row"><button class="btn btn-outline-danger btn-sm" onclick="disconnectMachine(\'machine\',false)">Disconnect Machine</button>';
-    if (pRaw) b += '<button class="btn btn-outline-danger btn-sm" onclick="disconnectMachine(\'plan\',false)">Disconnect Plan</button>';
-    b += '<button class="btn btn-outline-danger btn-sm" onclick="disconnectMachine(\'' + (pRaw ? 'plan' : 'machine') + '\',true)">Disconnect + Purge Reports</button>';
+    var b = '<div class="actions-row"><button class="btn btn-outline-danger" onclick="disconnectMachine(\'machine\',false)">Disconnect Machine</button>';
+    if (pRaw) b += '<button class="btn btn-outline-danger" onclick="disconnectMachine(\'plan\',false)">Disconnect Plan</button>';
+    b += '<button class="btn btn-outline-danger" onclick="disconnectMachine(\'' + (pRaw ? 'plan' : 'machine') + '\',true)">Disconnect + Purge Reports</button>';
     b += '<span class="detail">Supports plan-only, machine-wide, and optional report purge modes.</span></div>';
     actionsEl.innerHTML = b;
   } else {
@@ -4979,11 +5074,12 @@ function renderMachinePanel() {
 // ---------------------------------------------------------------------------
 function formatCmdDeliveryMeta(c) {
   var a = Number((c && c.ack_count) || 0);
-  var r = Number((c && c.result_count) || 0);
+)_BE9_" +
+  R"_BE10_(  var r = Number((c && c.result_count) || 0);
   var da = Number((c && c.dup_ack_count) || 0);
   var dr = Number((c && c.dup_result_count) || 0);
   var s = 'Delivery ack ' + a + ' / result ' + r;
-  if (da || dr) s += ' · dup ack ' + da + ' / dup result ' + dr;
+  if (da || dr) s += ' | dup ack ' + da + ' / dup result ' + dr;
   return s;
 }
 
@@ -5000,8 +5096,7 @@ function cmdQueueRowHtml(c) {
   if (c.schedule_utc) {
     whenHtml += '<div><span class="cmd-k">Scheduled</span> ' + escHtml(fmtTs(c.schedule_utc)) + '</div>';
   }
-)_BE9_" +
-  R"_BE10_(  whenHtml += '<div><span class="cmd-k">Queued</span> ' + escHtml(fmtTs(c.created)) + '</div></div>';
+  whenHtml += '<div><span class="cmd-k">Queued</span> ' + escHtml(fmtTs(c.created)) + '</div></div>';
   var args = (c.args || '').trim();
   var argsHtml = args
     ? detailCell(domSafeId(id) + '-args', args)
@@ -5013,7 +5108,7 @@ function cmdQueueRowHtml(c) {
     metaBits.push('Correlation ' + escHtml(cid.length > 22 ? cid.slice(0, 22) + '\u2026' : cid));
   }
   metaBits.push(escHtml(formatCmdDeliveryMeta(c)));
-  var metaHtml = '<div class="cmd-meta-sub">' + metaBits.join(' · ') + '</div>';
+  var metaHtml = '<div class="cmd-meta-sub">' + metaBits.join(' | ') + '</div>';
   var resRaw = (c.result || '').trim();
   var resHtml = detailCell(domSafeId(id) + '-res', resRaw || '-');
   var actions = '';
@@ -5326,7 +5421,8 @@ function queueReportEmailSave() {
   var from = (document.getElementById('reportEmailFrom').value || '').trim();
   var port = (document.getElementById('reportSmtpPort').value || '587').trim() || '587';
   var useTls = document.getElementById('reportSmtpUseTls') && document.getElementById('reportSmtpUseTls').checked;
-  var user = (document.getElementById('reportSmtpUser').value || '').trim();
+)_BE10_" +
+  R"_BE11_(  var user = (document.getElementById('reportSmtpUser').value || '').trim();
   var authEl = document.getElementById('reportSmtpAuth');
   var authMethod = authEl ? authEl.value : 'password';
   var args = [
@@ -5341,8 +5437,7 @@ function queueReportEmailSave() {
   if (authMethod === 'oauth2') {
     var provEl = document.getElementById('reportOAuthProvider');
     var prov = provEl ? provEl.value : 'microsoft';
-)_BE10_" +
-  R"_BE11_(    args.push('--report-smtp-oauth-provider ' + prov);
+    args.push('--report-smtp-oauth-provider ' + prov);
     var cid = (document.getElementById('reportOAuthClientId').value || '').trim();
     var csec = (document.getElementById('reportOAuthClientSecret').value || '').trim();
     var tid = (document.getElementById('reportOAuthTenantId').value || '').trim();
@@ -5601,7 +5696,8 @@ function updateCmdArgsHint() {
   } else if (op === 'license-refresh') {
     args.placeholder = 'e.g. --dont-verify-cert';
     hint.textContent = 'Server auto-set to ' + (effectiveLicenseServerUrl || LIC_SERVER_URL) + '.';
-  } else if (op === 'license-status') {
+)_BE11_" +
+  R"_BE12_(  } else if (op === 'license-status') {
     args.placeholder = 'No extra args required';
     hint.textContent = 'Reads current machine license cache.';
   } else if (op === 'license-clear-cache') {
@@ -5615,8 +5711,7 @@ function updateCmdArgsHint() {
     hint.textContent = 'Refresh machine identity details in repo database.';
   } else if (op === 'get-details') {
     args.placeholder = 'e.g. --repo D:\\BSAFERepo';
-)_BE11_" +
-  R"_BE12_(    hint.textContent = 'Read repo details (includes stored BitLocker keys if present).';
+    hint.textContent = 'Read repo details (includes stored BitLocker keys if present).';
   } else if (op === 'store-bitlocker') {
     args.placeholder = 'e.g. --repo D:\\BSAFERepo';
     hint.textContent = 'Collect BitLocker recovery keys from local drives and store in repo database.';
@@ -5884,7 +5979,8 @@ async function bulkCommand(op) {
 // Settings panel
 // ---------------------------------------------------------------------------
 function initDisplayLocaleControl() {
-  var sel = document.getElementById('settingsDisplayLocale');
+)_BE12_" +
+  R"_BE13_(  var sel = document.getElementById('settingsDisplayLocale');
   if (!sel) return;
   try {
     sel.value = localStorage.getItem('bsafe-display-locale') || '';
@@ -5907,8 +6003,7 @@ async function loadSettings() {
   if (res.ok && res.data) {
     var s = res.data;
     var apiKeyEl = document.getElementById('settingsApiKey');
-)_BE12_" +
-  R"_BE13_(    var joinCmdEl = document.getElementById('settingsJoinCmd');
+    var joinCmdEl = document.getElementById('settingsJoinCmd');
     var versionEl = document.getElementById('settingsVersion');
     var dataDirEl = document.getElementById('settingsDataDir');
     var tlsEl = document.getElementById('settingsTls');
@@ -5977,9 +6072,9 @@ function portalOverviewHtml(data) {
   }
   var machines = data.machines || [];
   var h = '<div style="margin-bottom:.5rem"><strong>Account</strong> ';
-  if (fullName) h += fullName + ' · ';
+  if (fullName) h += fullName + ' | ';
   h += email;
-  if (company) h += ' · ' + company;
+  if (company) h += ' | ' + company;
   h += '</div>';
   h += '<div style="margin-bottom:.35rem"><strong>Licenses</strong> (' + licenses.length + ')</div>';
   if (!licenses.length) h += '<div class="empty" style="margin:.25rem 0">None</div>';
@@ -6012,7 +6107,7 @@ function portalOverviewHtml(data) {
       if (lk) {
         h += '<button type="button" class="btn btn-outline-danger btn-sm" onclick="portalRevokeMachine(this)" data-lk="' + escHtml(lk) + '" data-mid="' + escHtml(M.machineId || '') + '">Revoke</button>';
       } else {
-        h += '<span class="detail">—</span>';
+        h += '<span class="detail"> - </span>';
       }
       h += '</td></tr>';
     }
@@ -6028,7 +6123,7 @@ function portalOverviewHtml(data) {
     var Lic = licenses[li];
     var lid = Lic.id || Lic.licenseId || '';
     if (!lid) continue;
-    var label = (Lic.planName || Lic.planId || 'plan') + ' · ' + String(lid).slice(0, 8) + '…';
+    var label = (Lic.planName || Lic.planId || 'plan') + ' | ' + String(lid).slice(0, 8) + '...';
     licOpts.push({ id: lid, label: label });
   }
   if (!licenses.length) {
@@ -6114,7 +6209,7 @@ async function savePortalSettings() {
   }
   if (!base) { showToast('Licensing site URL is required', 'error'); return; }
   if (key.indexOf('bsm_') === 0 && !appId) {
-    showToast('Paste the manager app ID (bsapp_…) as well as the manager key.', 'error');
+    showToast('Paste the manager app ID (bsapp_...) as well as the manager key.', 'error');
     return;
   }
   var body = { portalBaseUrl: base, portalConnectionLabel: connLabel };
@@ -6197,9 +6292,10 @@ function rebuildLicKeyPortalSelect() {
   sel.innerHTML = '';
   var placeholder = document.createElement('option');
   placeholder.value = '';
-  placeholder.textContent = 'Select a license from your account…';
+  placeholder.textContent = 'Select a license from your account...';
   sel.appendChild(placeholder);
-  var list = portalAccountLicenses || [];
+)_BE13_" +
+  R"_BE14_(  var list = portalAccountLicenses || [];
   for (var i = 0; i < list.length; i++) {
     var L = list[i];
     if ((L.status || '') !== 'active') continue;
@@ -6207,19 +6303,18 @@ function rebuildLicKeyPortalSelect() {
     if (!ak) continue;
     var opt = document.createElement('option');
     opt.value = ak;
-    opt.textContent = (L.planName || L.planId || 'License') + ' · ' + ak.slice(0, 14) + '…';
+    opt.textContent = (L.planName || L.planId || 'License') + ' | ' + ak.slice(0, 14) + '...';
     sel.appendChild(opt);
   }
   if (sel.options.length === 1) {
-    placeholder.textContent = 'No licenses loaded — open Settings and click Refresh overview (or type the key below)';
+    placeholder.textContent = 'No licenses loaded - open Settings and click Refresh overview (or type the key below)';
   }
   if (prev) {
     for (var j = 0; j < sel.options.length; j++) {
       if (sel.options[j].value === prev) {
         sel.selectedIndex = j;
         break;
-)_BE13_" +
-  R"_BE14_(      }
+      }
     }
   }
   if (sel.dataset.bound !== '1') {
@@ -6235,7 +6330,7 @@ function rebuildLicKeyPortalSelect() {
 async function refreshPortalOverview() {
   var ov = document.getElementById('portalOverviewBox');
   if (!ov) return;
-  ov.innerHTML = '<div class="empty">Loading…</div>';
+  ov.innerHTML = '<div class="empty">Loading...</div>';
   var res = await api('GET', API + '/licensing/portal-overview');
   if (!res.ok) {
     ov.innerHTML = '<div class="empty">' + escHtml(res.error || 'Could not load overview') + '</div>';
