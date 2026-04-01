@@ -262,7 +262,7 @@ function docs_licensing() {
   <li><strong>Activate</strong> on each machine: <code>bsafe.exe license-activate --license-key BSAFE-xxxx --license-server https://...</code></li>
   <li>The server returns a signed <strong>entitlement token</strong> (JWT) with the plan policy.</li>
   <li>BSAFE caches the token. You can run backups offline for a grace period (typically up to about 7 days) while the cached token is still valid; when it expires, refresh requires reaching the licensing server again.</li>
-  <li><strong>Emergency token file</strong> (<code>bsafe-emergency.token</code>) is optional: only for WinPE / air-gapped preload via <code>license-load-emergency</code>. Generate it from your Account (or from BSAFE Manager when linked to this portal). It does not replace normal activation on a regular Windows install.</li>
+  <li><strong>Recovery</strong> does not use portal-generated token files: restore, verify, browse, and similar read-only commands work against an existing repo <strong>without</strong> a machine license. Use the <strong>BSAFE Recovery</strong> build on WinPE, or <code>--recovery-mode</code> for backup into an existing repo from recovery media.</li>
 </ol>
 <h4 class="mt-2">Plans</h4>
 <table class="docs-table mt-1">
@@ -283,7 +283,7 @@ function docs_faq() {
 <p class="mt-1">No. After activation the token is cached for up to 7 days. Backups work offline during that window.</p>
 <h4 class="mt-2">What if the licensing server is down?</h4>
 <p class="mt-1">The Agent keeps a cached entitlement token. While it is still valid, backups can run offline. When it is too old, normal backup on a full install needs a successful refresh to the licensing server. Restore, browse, verify, and other read-only recovery commands do not require a license on a standard install.</p>
-<p class="mt-1"><strong>WinPE / recovery media:</strong> Optional repo-bound <code>bsafe-emergency.token</code> from your Account page, or download through <strong>BSAFE Manager</strong> when it is connected to this portal (Manager requests the file from the portal; the Agent does not upload tokens to Manager for this). Use <code>license-load-emergency</code> to preload. For backup into an existing repo from recovery environments, use <code>--recovery-mode</code> as described in the product documentation. Emergency token files do not expire on a calendar schedule.</p>
+<p class="mt-1"><strong>WinPE / recovery media:</strong> Use the <strong>BSAFE Recovery</strong> build (recovery mode). Typical use is restore-only from a repo that was backed up under a licensed install. To append backups into an existing repo from recovery environments, use <code>--recovery-mode</code>.</p>
 <h4 class="mt-2">Can I move a license to another machine?</h4>
 <p class="mt-1">Yes. Deactivate the old machine first (Account page or revoke), then activate on the new machine.</p>
 <h4 class="mt-2">Is my data encrypted?</h4>
@@ -299,16 +299,16 @@ function docs_api_reference() {
   <tr><th>Method</th><th>Path</th><th>Description</th></tr>
   <tr><td>POST</td><td><code>/api/licenses/activate</code></td><td>Activate license on a machine (license key in body)</td></tr>
   <tr><td>POST</td><td><code>/api/licenses/refresh</code></td><td>Refresh entitlement token</td></tr>
-  <tr><td>POST</td><td><code>/api/licenses/emergency-token/upload</code></td><td><strong>Optional server-side archive only.</strong> No session. Body: <code>{"licenseKey":"...","machineId":"...","repoPath":"...","tokenFile":"base64"}</code>. Validates key, active license, and that the machine is activated; stores a copy under server data. <strong>Not used by the shipped BSAFE Agent or Manager UI.</strong> Normal flow: generate the file from Account or Manager via <code>/api/account/emergency-token</code>.</td></tr>
   <tr><td>GET</td><td><code>/api/plans</code></td><td>List plans (no auth)</td></tr>
 </table>
 <h4 class="mt-2">Account</h4>
 <table class="docs-table mt-1">
   <tr><th>Method</th><th>Path</th><th>Description</th></tr>
-  <tr><td>GET</td><td><code>/api/account/overview</code></td><td>Profile, licenses, machines</td></tr>
+  <tr><td>GET</td><td><code>/api/account/overview</code></td><td>Profile (<code>local_password_auth</code>: false for Google/Microsoft-only accounts), licenses, machines, linked identities</td></tr>
   <tr><td>POST</td><td><code>/api/account/profile</code></td><td>Update profile</td></tr>
-  <tr><td>POST</td><td><code>/api/licenses/revoke</code></td><td>Deactivate a machine. Body: <code>{"licenseKey":"...","machineId":"..."}</code>. Browser session: CSRF + cookie JWT. <code>Authorization: Bearer</code> (portal JWT or Manager connection key + <code>X-BSAFE-Manager-App-Id</code>): CSRF not required (same pattern as emergency token).</td></tr>
-  <tr><td>POST</td><td><code>/api/account/emergency-token</code></td><td>Generate and download <code>bsafe-emergency.token</code> (<code>application/octet-stream</code>). Body: <code>{"licenseId":"...","repoPath":"E:\\\\backups"}</code>. Auth: Bearer (portal JWT or Manager connection key + <code>X-BSAFE-Manager-App-Id</code>). Without Bearer, browser session must send CSRF. Used for optional <code>license-load-emergency</code> preload; not a substitute for <code>license-activate</code> on a full install.</td></tr>
+  <tr><td>POST</td><td><code>/api/account/password</code></td><td>Change portal password. Fails with a clear error when <code>local_password_auth</code> is false (external sign-in only). CSRF.</td></tr>
+  <tr><td>POST</td><td><code>/api/account/delete</code></td><td>Self-delete. Portal-password accounts: body <code>{"password":"..."}</code>. External-only accounts: <code>{"confirmEmail":"same@email"}</code> (must match account email). CSRF.</td></tr>
+  <tr><td>POST</td><td><code>/api/licenses/revoke</code></td><td>Deactivate a machine. Body: <code>{"licenseKey":"...","machineId":"..."}</code>. Browser session: CSRF + cookie JWT. <code>Authorization: Bearer</code> (portal JWT or Manager connection key + <code>X-BSAFE-Manager-App-Id</code>): CSRF not required.</td></tr>
   <tr><td>GET</td><td><code>/api/account/manager-tokens</code></td><td>List manager connections (label, <code>appPublicId</code>, dates; no secrets)</td></tr>
   <tr><td>POST</td><td><code>/api/account/manager-tokens</code></td><td>Create pair. Body: <code>{"label":"optional"}</code>. Response includes <code>appId</code> (<code>bsapp_</code>…) and <code>token</code> once (<code>bsm_</code>…). CSRF.</td></tr>
   <tr><td>DELETE</td><td><code>/api/account/manager-tokens/&lt;id&gt;</code></td><td>Revoke a connection. CSRF.</td></tr>

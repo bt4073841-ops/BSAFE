@@ -675,46 +675,6 @@ function createEntitlementToken(string $privateKeyPem, string $issuer, string $a
     return bsafe_jwt_rs256_sign($payload, $privateKeyPem);
 }
 
-/**
- * Create an emergency token file (PE preload / license-load-emergency). Not a substitute for desktop activate/refresh.
- * Repo-bound, account-bound (via secret in file). No expiry, no usage limit.
- * Returns the full file content (BSAFE_EMERGENCY_TOKEN format).
- */
-function createEmergencyTokenFile(string $privateKeyPem, string $issuer, string $audience, string $licenseId, string $licenseKey, array $plan, string $repoPath): string {
-    $accountSecret = base64_encode(random_bytes(32));
-    $accountBindingId = substr(hash('sha256', $accountSecret, false), 0, 32);
-    $payload = [
-        'sub' => $licenseId,
-        'machineId' => '',
-        'licenseKey' => $licenseKey,
-        'planId' => $plan['id'],
-        'planName' => $plan['name'],
-        'policy' => [
-            'maxMachines' => $plan['maxMachines'],
-            'maxRepoBytes' => $plan['maxRepoBytes'],
-            'canRemoteCommand' => $plan['canRemoteCommand'],
-            'canBareMetal' => $plan['canBareMetal'],
-            'canDelta' => $plan['canDelta'],
-            'canEncryption' => $plan['canEncryption'],
-        ],
-        'purpose' => 'offline_emergency',
-        'repoPath' => $repoPath,
-        'accountBindingId' => $accountBindingId,
-        'iss' => $issuer,
-        'aud' => $audience,
-    ];
-    $token = bsafe_jwt_rs256_sign($payload, $privateKeyPem);
-    $filePayload = [
-        'token' => $token,
-        'accountSecret' => $accountSecret,
-        'repoPath' => $repoPath,
-        'licenseKey' => $licenseKey,
-        'createdAt' => gmdate('Y-m-d\TH:i:s\Z'),
-    ];
-    $payloadB64 = base64_encode(json_encode($filePayload));
-    return "BSAFE_EMERGENCY_TOKEN\nversion=1\n---\n{$payloadB64}\n---\n";
-}
-
 // Reject requests with unsanitized URLs in query or body; rate limit the IP
 check_unsafe_urls($dataDir, $store);
 
@@ -901,10 +861,10 @@ if ($method === 'POST' && $path === '/api/auth/mfa/toggle') {
     $enabled = !empty($body['enabled']);
     if (!$enabled) {
         $user = $store->findUserById($userId);
-        $pwHash = (string) ($user['password_hash'] ?? $user['passwordHash'] ?? '');
-        if ($pwHash !== '' && strpos($pwHash, 'oauth$') !== 0) {
+        if ($user && bsafe_user_has_local_password_auth($user)) {
             $password = (string) ($body['password'] ?? '');
-            if ($password === '' || !auth_verify_password($password, $pwHash)) {
+            $pwHash = (string) ($user['password_hash'] ?? $user['passwordHash'] ?? '');
+            if ($password === '' || $pwHash === '' || !auth_verify_password($password, $pwHash)) {
                 http_response_code(401);
                 echo json_encode(['error' => 'Password required to disable MFA.']);
                 exit;
@@ -1410,6 +1370,11 @@ if ($method === 'POST' && $path === '/api/account/password') {
         echo json_encode(['error' => 'User not found.']);
         exit;
     }
+    if (!bsafe_user_has_local_password_auth($user)) {
+        http_response_code(400);
+        echo json_encode(['error' => 'This account uses Google, Microsoft, or another external sign-in. Portal password change is not available. Use Forgot password only if you want to add a BSAFE password, or manage your password with your sign-in provider.']);
+        exit;
+    }
     if ($currentPassword === '' || !auth_verify_password($currentPassword, $user['password_hash'] ?? $user['passwordHash'] ?? '')) {
         http_response_code(403);
         echo json_encode(['error' => 'Current password is incorrect.']);
@@ -1438,22 +1403,32 @@ if ($method === 'POST' && $path === '/api/account/delete') {
     }
     $body = json_decode(file_get_contents('php://input') ?: '{}', true) ?? [];
     $password = (string) ($body['password'] ?? '');
+    $confirmEmail = strtolower(trim((string) ($body['confirmEmail'] ?? '')));
     $user = $store->findUserById($userId);
     if (!$user) {
         http_response_code(404);
         echo json_encode(['error' => 'User not found.']);
         exit;
     }
-    if ($password === '') {
-        http_response_code(400);
-        echo json_encode(['error' => 'Password is required to confirm account deletion.']);
-        exit;
-    }
-    $hash = (string) ($user['password_hash'] ?? $user['passwordHash'] ?? '');
-    if (!auth_verify_password($password, $hash)) {
-        http_response_code(400);
-        echo json_encode(['error' => 'Incorrect password.']);
-        exit;
+    if (bsafe_user_has_local_password_auth($user)) {
+        if ($password === '') {
+            http_response_code(400);
+            echo json_encode(['error' => 'Password is required to confirm account deletion.']);
+            exit;
+        }
+        $hash = (string) ($user['password_hash'] ?? $user['passwordHash'] ?? '');
+        if (!auth_verify_password($password, $hash)) {
+            http_response_code(400);
+            echo json_encode(['error' => 'Incorrect password.']);
+            exit;
+        }
+    } else {
+        $acctEmail = strtolower(trim((string) ($user['email'] ?? '')));
+        if ($confirmEmail === '' || $acctEmail === '' || !hash_equals($acctEmail, $confirmEmail)) {
+            http_response_code(400);
+            echo json_encode(['error' => 'Enter your full account email address exactly to confirm deletion.']);
+            exit;
+        }
     }
     $adminIds = $store->listAdminUserIds();
     if (in_array($userId, $adminIds, true) && count($adminIds) <= 1) {
@@ -1514,162 +1489,6 @@ if ($method === 'POST' && $path === '/api/support/send') {
         echo json_encode(['error' => 'Failed to send message. Try again later.']);
         exit;
     }
-    echo json_encode(['status' => 'ok']);
-    exit;
-}
-
-if ($method === 'POST' && $path === '/api/account/emergency-token') {
-    $authHdr = (string) ($_SERVER['HTTP_AUTHORIZATION'] ?? '');
-    if (!preg_match('/^\s*Bearer\s+\S+/i', $authHdr)) {
-        api_require_csrf();
-    }
-    $userId = $authSecret ? api_get_user_id($authSecret) : null;
-    if (!$userId) {
-        http_response_code(401);
-        echo json_encode(['error' => 'Invalid or expired token.']);
-        exit;
-    }
-    if (!rate_limit('emergency_token', $dataDir, 60, 10)) {
-        http_response_code(429);
-        echo json_encode(['error' => 'Rate limit exceeded.']);
-        exit;
-    }
-    $body = json_decode(file_get_contents('php://input') ?: '{}', true) ?? [];
-    $licenseId = cleanText($body['licenseId'] ?? null, 64);
-    $repoPath = trim((string) ($body['repoPath'] ?? ''));
-    if (!$licenseId) {
-        http_response_code(400);
-        echo json_encode(['error' => 'licenseId is required.']);
-        exit;
-    }
-    if ($repoPath === '') {
-        http_response_code(400);
-        echo json_encode(['error' => 'repoPath is required.']);
-        exit;
-    }
-    if (strlen($repoPath) > 1024) {
-        http_response_code(400);
-        echo json_encode(['error' => 'repoPath is too long.']);
-        exit;
-    }
-    if (preg_match('/\.\.|\x00|[\x00-\x1f]/', $repoPath)) {
-        http_response_code(400);
-        echo json_encode(['error' => 'repoPath contains invalid characters.']);
-        exit;
-    }
-    $lic = $store->getLicenseById($licenseId);
-    if (!$lic) {
-        http_response_code(404);
-        echo json_encode(['error' => 'License not found.']);
-        exit;
-    }
-    $ownerId = $store->getLicenseOwner($licenseId);
-    if ($ownerId !== $userId && !$store->isAdmin($userId)) {
-        http_response_code(403);
-        echo json_encode(['error' => 'Not allowed for this license.']);
-        exit;
-    }
-    if (($lic['status'] ?? '') !== 'active') {
-        http_response_code(403);
-        echo json_encode(['error' => 'License is not active.']);
-        exit;
-    }
-    if (isLicenseExpired($lic)) {
-        http_response_code(403);
-        echo json_encode(['error' => 'License has expired.']);
-        exit;
-    }
-    $plan = findPlan($plans, $lic['planId'] ?? '');
-    if (!$plan) {
-        http_response_code(500);
-        echo json_encode(['error' => 'Unknown plan.']);
-        exit;
-    }
-    $licenseKey = $lic['licenseKey'] ?? $lic['license_key'] ?? '';
-    if (!$licenseKey) {
-        http_response_code(500);
-        echo json_encode(['error' => 'License key missing.']);
-        exit;
-    }
-    if ($privateKeyPem === '') {
-        http_response_code(503);
-        echo json_encode(['error' => 'OpenSSL is required for license operations.']);
-        exit;
-    }
-    try {
-        $fileContent = createEmergencyTokenFile($privateKeyPem, $issuer, $audience, $licenseId, $licenseKey, $plan, $repoPath);
-        header('Content-Type: application/octet-stream');
-        header('Content-Disposition: attachment; filename="bsafe-emergency.token"');
-        echo $fileContent;
-    } catch (Throwable $e) {
-        http_response_code(500);
-        echo json_encode(['error' => 'Failed to generate emergency token.']);
-    }
-    exit;
-}
-
-if ($method === 'POST' && $path === '/api/licenses/emergency-token/upload') {
-    if (!rate_limit('emergency_token_upload', $dataDir, 60, 20)) {
-        http_response_code(429);
-        echo json_encode(['error' => 'Too many requests.']);
-        exit;
-    }
-    $body = json_decode(file_get_contents('php://input') ?: '{}', true) ?? [];
-    $licenseKey = cleanText($body['licenseKey'] ?? null, 64);
-    $machineId = cleanText($body['machineId'] ?? null, MAX_MACHINE_ID);
-    $repoPath = cleanText($body['repoPath'] ?? null, 1024);
-    $tokenFile = (string) ($body['tokenFile'] ?? '');
-    if (!preg_match(LICENSE_KEY_RE, $licenseKey) || $machineId === '' || $repoPath === '' || $tokenFile === '') {
-        http_response_code(400);
-        echo json_encode(['error' => 'Invalid payload. licenseKey, machineId, repoPath, and tokenFile (base64) are required.']);
-        exit;
-    }
-    if (strlen($tokenFile) > 256 * 1024) {
-        http_response_code(400);
-        echo json_encode(['error' => 'tokenFile too large.']);
-        exit;
-    }
-    $lic = $store->getLicenseByKey($licenseKey);
-    if (!$lic) {
-        http_response_code(404);
-        echo json_encode(['error' => 'License not found.']);
-        exit;
-    }
-    if (($lic['status'] ?? '') !== 'active') {
-        http_response_code(403);
-        echo json_encode(['error' => 'License is not active.']);
-        exit;
-    }
-    if (isLicenseExpired($lic)) {
-        http_response_code(403);
-        echo json_encode(['error' => 'License has expired.']);
-        exit;
-    }
-    $licId = (string) ($lic['id'] ?? '');
-    if (!$store->hasActivation($licId, $machineId)) {
-        http_response_code(403);
-        echo json_encode(['error' => 'Machine not activated for this license.']);
-        exit;
-    }
-    $etPath = $dataDir . DIRECTORY_SEPARATOR . 'emergency_tokens.json';
-    $lockPath = $dataDir . DIRECTORY_SEPARATOR . 'emergency_tokens.lock';
-    $fp = @fopen($lockPath, 'c+');
-    if (!$fp || !flock($fp, LOCK_EX)) {
-        http_response_code(500);
-        echo json_encode(['error' => 'Failed to save emergency token.']);
-        exit;
-    }
-    $data = [];
-    if (is_file($etPath)) {
-        $raw = @file_get_contents($etPath);
-        $data = $raw ? json_decode($raw, true) : [];
-    }
-    if (!is_array($data)) $data = [];
-    $key = $licId . '|' . $machineId . '|' . $repoPath;
-    $data[$key] = ['licenseId' => $licId, 'machineId' => $machineId, 'repoPath' => $repoPath, 'token' => $tokenFile, 'createdAt' => isoUtc()];
-    file_put_contents($etPath, json_encode($data, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
-    flock($fp, LOCK_UN);
-    fclose($fp);
     echo json_encode(['status' => 'ok']);
     exit;
 }

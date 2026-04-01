@@ -86,14 +86,15 @@
       </figure>
 
       <h2>Manage (Manager)</h2>
-      <p>Section title: <strong>Manage</strong>. Fields: <strong>Manager URL</strong>, <strong>API Key</strong>, <strong>Do not verify cert</strong> (for self-signed Manager TLS). Buttons: <strong>Save</strong>, <strong>Test Connection</strong>, <strong>Clear</strong>.</p>
+      <p>Section title: <strong>Manage</strong>. Fields: <strong>Manager URL</strong>, <strong>Connection Key</strong>, and <strong>Manager HTTPS / TLS</strong> (checkbox to skip TLS verification when the Manager uses HTTPS with a self-signed certificate, a private CA, or another cert Windows does not trust; common on internal networks). The checkbox state is loaded from <code>HKLM\SOFTWARE\bsafe\Config\ManagerSkipCertVerify</code> when status refreshes (for example after install or Save). Buttons: <strong>Save</strong>, <strong>Test Connection</strong>, <strong>Clear</strong>.</p>
+      <p>The Agent MSI setup wizard shows the same Manager URL, connection key, and TLS skip option on the management step for both new installs and upgrades (when you choose Upgrade).</p>
       <figure class="doc-screenshot">
         <img src="images/agent-manage-tab.png" alt="BSAFE Agent Manage section" loading="lazy">
         <figcaption><strong>Manage</strong>: Manager URL and API key.</figcaption>
       </figure>
 
       <h2>License (licensing server)</h2>
-      <p>Section title: <strong>License</strong>. Fields: <strong>License server URL</strong>, <strong>License Key</strong> (format <code>BSAFE-...</code>), <strong>Do not verify cert</strong>. Buttons: <strong>Activate</strong>, <strong>Refresh</strong>, <strong>Status</strong>, <strong>Clear Cache</strong>.</p>
+      <p>Section title: <strong>License</strong>. Fields: <strong>License server URL</strong>, <strong>License Key</strong> (format <code>BSAFE-...</code>), <strong>Do not verify cert</strong> (shown only when <code>HKLM\SOFTWARE\bsafe\Config</code> <code>ShowLicenseDontVerifyCert</code> is non-zero; restart the app after changing). Buttons: <strong>Activate</strong>, <strong>Refresh</strong>, <strong>Status</strong>, <strong>Clear Cache</strong>.</p>
       <p>Manager API keys are <strong>not</strong> entered on this screen; use <strong>Manage</strong>.</p>
       <figure class="doc-screenshot">
         <img src="images/agent-license-tab.png" alt="BSAFE Agent License section" loading="lazy">

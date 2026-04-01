@@ -267,6 +267,10 @@ static const std::string kEmbeddedDashboardHtml =
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 01-2.83 2.83l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 01-4 0v-.09A1.65 1.65 0 009 19.4a1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 01-2.83-2.83l.06-.06A1.65 1.65 0 004.68 15a1.65 1.65 0 00-1.51-1H3a2 2 0 010-4h.09A1.65 1.65 0 004.6 9a1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 012.83-2.83l.06.06A1.65 1.65 0 009 4.68a1.65 1.65 0 001-1.51V3a2 2 0 014 0v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 012.83 2.83l-.06.06A1.65 1.65 0 0019.4 9a1.65 1.65 0 001.51 1H21a2 2 0 010 4h-.09a1.65 1.65 0 00-1.51 1z"/></svg>
       <span>Settings</span>
     </a>
+    <a href="#" data-panel="portal" onclick="showTab('portal',this)">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M10 13a5 5 0 007.54.54l3-3a5 5 0 00-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 00-7.54-.54l-3 3a5 5 0 007.07 7.07l1.71-1.71"/></svg>
+      <span>Licensing portal</span>
+    </a>
     <a href="#" data-panel="audit" onclick="showTab('audit',this)" id="navAudit" style="display:none">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
       <span>Audit Log</span>
@@ -296,6 +300,10 @@ static const std::string kEmbeddedDashboardHtml =
   <div class="topbar-title" id="topbarTitle">Dashboard</div>
   <div class="topbar-spacer"></div>
   <input class="topbar-search" id="globalSearch" type="text" placeholder="Search agents, machines...">
+  <button type="button" class="topbar-portal-chip topbar-portal-off" id="topbarPortalChip" onclick="goToPortalTab(event)" title="Licensing portal connection">
+    <span class="topbar-portal-dot off" aria-hidden="true"></span>
+    <span class="topbar-portal-label">Licensing not linked</span>
+  </button>
   <div class="topbar-info" id="refreshInfo">Loading...</div>
   <button class="btn btn-ghost btn-sm" onclick="refresh()" title="Refresh now">Refresh</button>
 </div>
@@ -395,7 +403,8 @@ static const std::string kEmbeddedDashboardHtml =
     <div class="detail">Agents connect using the Connection Key and server URL shown below.</div>
     <div class="form-grid">
       <div class="form-row"><label>Connection Key</label><input id="settingsApiKey" type="text" readonly></div>
-      <div class="form-row"><label>Join Command</label><input id="settingsJoinCmd" type="text" readonly></div>
+)_BE0_") +
+  R"_BE1_(      <div class="form-row"><label>Join Command</label><input id="settingsJoinCmd" type="text" readonly></div>
     </div>
   </div>
   <div class="panel-card">
@@ -405,8 +414,7 @@ static const std::string kEmbeddedDashboardHtml =
       <div class="form-row"><label for="settingsDisplayLocale">Date and time locale</label>
         <select id="settingsDisplayLocale">
           <option value="">Browser default</option>
-)_BE0_") +
-  R"_BE1_(          <option value="en-US">English (United States)</option>
+          <option value="en-US">English (United States)</option>
           <option value="en-GB">English (United Kingdom)</option>
           <option value="en-AU">English (Australia)</option>
           <option value="de-DE">German (Germany)</option>
@@ -428,24 +436,6 @@ static const std::string kEmbeddedDashboardHtml =
     </div>
   </div>
   <div class="panel-card">
-    <h3>Licensing portal (read-only)</h3>
-    <div class="detail">Connect to your account on the BSAFE licensing site. Sign in, open <strong>My account</strong>, then <strong>BSAFE Manager connection</strong>. Click <strong>Generate connection key</strong>. You will get two values (like Microsoft Entra): a <strong>manager app ID</strong> (<code>bsapp_</code>...) and a one-time <strong>manager key</strong> (<code>bsm_</code>...). Paste both below and save. Optionally set a <strong>connection name</strong> so this pair is easy to spot on the website (and in the Manager). One pair per Manager; you can revoke pairs on the website anytime. Values are stored only on this server. After you save and refresh the overview, you can download an optional <strong>PE media</strong> <code>bsafe-emergency.token</code> from this panel (proxied from the licensing server) for <code>license-load-emergency</code> preload. Use <strong>https</strong> in production; <strong>http</strong> only for localhost.</div>
-    <div class="form-grid" style="margin-top:.5rem">
-      <div class="form-row"><label for="settingsPortalConnectionLabel">Connection name</label><input id="settingsPortalConnectionLabel" type="text" placeholder="e.g. Production Manager (optional; syncs to licensing site)" maxlength="120" spellcheck="true" autocomplete="off"></div>
-      <div class="form-row"><label for="settingsPortalBaseUrl">Licensing site URL</label><input id="settingsPortalBaseUrl" type="text" placeholder="https://www.bsafesoft.com" autocomplete="off"></div>
-      <div class="form-row"><label for="settingsManagerAppId">Manager app ID</label><input id="settingsManagerAppId" type="text" placeholder="bsapp_... (from My account)" spellcheck="false" autocomplete="off"></div>
-      <div class="form-row"><label for="settingsManagerKey">Manager key</label><div class="pw-wrap"><input id="settingsManagerKey" type="password" placeholder="bsm_... shown once; leave blank to keep saved key" spellcheck="false" autocomplete="off"></div></div>
-      <div class="form-row"><label>Key saved on server</label><input id="settingsPortalJwtHint" type="text" readonly placeholder="Not configured"></div>
-    </div>
-    <div class="inline-form" style="margin-top:.5rem;flex-wrap:wrap;gap:.5rem">
-      <button type="button" class="btn btn-primary btn-sm" id="btnPortalSave" onclick="savePortalSettings()">Save connection</button>
-      <button type="button" class="btn btn-sm" id="btnPortalDisconnect" onclick="disconnectPortal()">Disconnect</button>
-      <button type="button" class="btn btn-sm" id="btnPortalRefresh" onclick="refreshPortalOverview()">Refresh overview</button>
-      <a class="btn btn-sm" id="linkPortalAccount" href="#" target="_blank" rel="noopener noreferrer">Open account in browser</a>
-    </div>
-    <div id="portalOverviewBox" class="detail" style="margin-top:.75rem;max-height:28rem;overflow:auto"></div>
-  </div>
-  <div class="panel-card">
     <h3>Server Info</h3>
     <div class="form-grid">
       <div class="form-row"><label>Version</label><input id="settingsVersion" type="text" readonly></div>
@@ -453,6 +443,30 @@ static const std::string kEmbeddedDashboardHtml =
       <div class="form-row"><label>TLS</label><input id="settingsTls" type="text" readonly></div>
       <div class="form-row"><label>Agents Connected</label><input id="settingsAgentCount" type="text" readonly></div>
     </div>
+  </div>
+</div>
+
+<!-- Licensing portal (separate from Settings) -->
+<div class="panel" id="panelPortal">
+  <div class="section-header"><h2>Licensing portal</h2></div>
+  <div class="panel-card">
+    <ul class="portal-help-list">
+      <li>On the licensing site: <strong>My account</strong> → <strong>BSAFE Manager connection</strong> → <strong>Generate</strong>.</li>
+      <li>Copy <code>bsapp_…</code> and one-time <code>bsm_…</code>; paste here. Blank key = keep existing.</li>
+      <li>Rename this connection on the website if needed. HTTPS in production.</li>
+    </ul>
+    <div class="form-grid" style="margin-top:.75rem">
+      <div class="form-row"><label for="settingsPortalBaseUrl">Site URL</label><input id="settingsPortalBaseUrl" type="text" placeholder="https://www.bsafesoft.com" autocomplete="off"></div>
+      <div class="form-row"><label for="settingsManagerAppId">Manager app ID</label><input id="settingsManagerAppId" type="text" placeholder="bsapp_…" spellcheck="false" autocomplete="off"></div>
+      <div class="form-row"><label for="settingsManagerKey">Manager key</label><div class="pw-wrap"><input id="settingsManagerKey" type="password" placeholder="bsm_… (optional if unchanged)" spellcheck="false" autocomplete="off"></div></div>
+    </div>
+    <div class="inline-form" style="margin-top:.75rem;flex-wrap:wrap;gap:.5rem">
+      <button type="button" class="btn btn-primary btn-sm" id="btnPortalSave" onclick="savePortalSettings()">Save</button>
+      <button type="button" class="btn btn-sm" id="btnPortalDisconnect" onclick="disconnectPortal()">Disconnect</button>
+      <button type="button" class="btn btn-sm" id="btnPortalRefresh" onclick="refreshPortalOverview()">Refresh overview</button>
+      <a class="btn btn-sm" id="linkPortalAccount" href="#" target="_blank" rel="noopener noreferrer">Open account</a>
+    </div>
+    <div id="portalOverviewBox" class="detail" style="margin-top:.75rem;max-height:28rem;overflow:auto"></div>
   </div>
 </div>
 
@@ -513,7 +527,7 @@ static const std::string kEmbeddedDashboardHtml =
   <!-- Overview sub-tab -->
   <div class="mtab-panel active" id="mtabOverview">
     <h3 class="agent-landing-title">Overview</h3>
-    <p class="agent-landing-sub">Machine identity, license, repo path, live activity, and recent reports.</p>
+    <p class="agent-landing-sub">Machine identity, license (per agent), default backup repo path, live activity, and recent reports.</p>
     <div class="cards" id="machInfoCards"></div>
     <div id="machLiveActivity" style="margin-bottom:1.25rem"></div>
     <div id="machAgentActions" style="margin-bottom:1.25rem"></div>
@@ -590,12 +604,12 @@ static const std::string kEmbeddedDashboardHtml =
           <div class="form-row"><label>Username (UNC)</label><input id="destAddUser" type="text" placeholder="DOMAIN\\user"></div>
           <div class="form-row"><label>Password (UNC)</label><div class="pw-wrap"><input id="destAddPass" type="password"></div></div>
         </div>
-)_BE1_" +
-  R"_BE2_(        <div style="display:flex;gap:.5rem;flex-wrap:wrap;margin-top:.75rem">
+        <div style="display:flex;gap:.5rem;flex-wrap:wrap;margin-top:.75rem">
           <button class="btn btn-primary btn-sm" onclick="saveDestination()">Save</button>
           <button class="btn btn-ghost btn-sm" onclick="clearDestForm()">Clear / New</button>
         </div>
-        <div id="destMsg" style="margin-top:.4rem"></div>
+)_BE1_" +
+  R"_BE2_(        <div id="destMsg" style="margin-top:.4rem"></div>
       </div>
     </div>
 
@@ -765,13 +779,13 @@ static const std::string kEmbeddedDashboardHtml =
     <div class="panel-card recover-browser-card" id="diskVolumesPanel" style="display:none">
       <h3>Disk snapshot volumes</h3>
       <p class="detail">This disk snapshot contains multiple volume backups. Select a volume to open its file browser, or use the disk manifest directly for a full-disk restore.</p>
-)_BE2_" +
-  R"_BE3_(      <div id="diskVolumesContent"></div>
+      <div id="diskVolumesContent"></div>
     </div>
 
     <div class="panel-card recover-browser-card">
       <h3>Snapshot file browser</h3>
-      <p class="detail">Navigate folders, filter by name, double-click a folder to open. Select a file and use <strong>Extract on agent</strong> to run <code>get</code> on the machine.</p>
+)_BE2_" +
+  R"_BE3_(      <p class="detail">Navigate folders, filter by name, double-click a folder to open. Select a file and use <strong>Extract on agent</strong> to run <code>get</code> on the machine.</p>
       <div class="recover-browser-toolbar">
         <button type="button" class="btn btn-ghost btn-sm" id="manifestUpBtn" onclick="manifestBrowseUp()" disabled>Up</button>
         <input type="text" id="manifestPathDisplay" class="recover-path-input" readonly value="" placeholder="Select a volume snapshot above">
@@ -929,13 +943,13 @@ static const std::string kEmbeddedDashboardHtml =
   <!-- License sub-tab -->
   <div class="mtab-panel" id="mtabLicense">
     <h3 class="agent-landing-title">License</h3>
-    <p class="agent-landing-sub">View activation status from the agent and queue license commands remotely.</p>
+    <p class="agent-landing-sub">Activation is per machine (agent registry), not per backup folder. Status loads automatically; use Refresh after activate or refresh.</p>
     <div class="panel-card">
       <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:.75rem">
         <h3 style="margin:0">License Status</h3>
         <button class="btn btn-ghost btn-sm" onclick="loadRemoteLicenseStatus()">Refresh</button>
       </div>
-      <div id="remoteLicenseContent" class="detail" style="color:var(--muted)">Click Refresh to load license status from agent.</div>
+      <div id="remoteLicenseContent" class="detail" style="color:var(--muted)">Loading license status from agent…</div>
     </div>
     <div class="panel-card" id="machLicSection">
       <h3>License Actions</h3>
@@ -943,20 +957,20 @@ static const std::string kEmbeddedDashboardHtml =
       <div class="form-grid" style="margin-top:.5rem">
         <div class="form-row" id="licKeyPortalRow" style="display:none">
           <label for="licKeyPortalSelect">License from portal account</label>
-          <select id="licKeyPortalSelect" aria-describedby="licKeyPortalHint"></select>
-          <p id="licKeyPortalHint" class="field-hint" style="margin:.35rem 0 0;max-width:36rem">When this Manager is connected to the licensing site (Settings), pick a license here. The key is copied into the manual field below.</p>
+          <select id="licKeyPortalSelect"></select>
         </div>
         <div class="form-row">
           <label for="licKey">License key (manual)</label>
           <input id="licKey" type="text" placeholder="BSAFE-XXXX-XXXX-XXXX-XXXX" spellcheck="false" autocomplete="off">
         </div>
-)_BE3_" +
-  R"_BE4_(        <p class="detail" style="grid-column:1/-1;margin:0;max-width:40rem;font-size:.88rem">If the licensing site is unreachable, or you are using a key that is not on this account, type or paste the full key here. You can also edit the field after choosing from the dropdown.</p>
-        <div class="form-row"><label style="display:flex;align-items:center;gap:.4rem;text-transform:none;letter-spacing:0;color:var(--text)"><input id="licDontVerify" type="checkbox"> Don't verify cert</label></div>
+        <div class="form-row" id="licDontVerifyRow" style="display:none" title="Shown when the Manager server has registry DWORD HKLM SOFTWARE bsafe Manager ShowLicenseDontVerifyCert = 1">
+          <label style="display:flex;align-items:center;gap:.4rem;text-transform:none;letter-spacing:0;color:var(--text)"><input id="licDontVerify" type="checkbox"> Don't verify cert (dev only)</label>
+        </div>
       </div>
       <div class="qa-actions" style="margin-top:.75rem">
         <button class="btn btn-primary btn-sm" onclick="queueLicenseActivate()">Activate</button>
-        <button class="btn btn-ghost btn-sm" onclick="queueLicenseRefresh()">Refresh License</button>
+)_BE3_" +
+  R"_BE4_(        <button class="btn btn-ghost btn-sm" onclick="queueLicenseRefresh()">Refresh License</button>
         <button class="btn btn-outline-danger btn-sm" onclick="queueLicenseClearCache()">Clear Cache</button>
       </div>
       <div id="licMsg"></div>
@@ -1000,7 +1014,7 @@ static const std::string kEmbeddedDashboardHtml =
                 <option value="plan-list">Plan list</option>
                 <option value="plan-run">Plan run</option>
               </optgroup>
-              <optgroup label="License">
+              <optgroup label="License (machine; no repo in args)">
                 <option value="license-status">License status</option>
                 <option value="license-refresh">License refresh</option>
                 <option value="license-clear-cache">License clear cache</option>
@@ -1160,6 +1174,73 @@ body { background:var(--bg); color:var(--text); font-family:var(--font); line-he
 }
 .topbar-spacer { display:none; }
 .topbar-info { font-size:.78rem; color:var(--dim); white-space:nowrap; }
+
+/* Licensing portal status (operators only): global indicator in top bar */
+.topbar-portal-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.28rem 0.6rem;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--surface2);
+  color: var(--muted);
+  font-size: 0.72rem;
+  font-weight: 600;
+  cursor: pointer;
+  font-family: inherit;
+  white-space: nowrap;
+  transition: border-color 0.15s, background 0.15s, color 0.15s;
+}
+.topbar-portal-chip:hover {
+  border-color: var(--border-hover);
+  color: var(--text-bright);
+}
+.topbar-portal-chip.topbar-portal-on {
+  border-color: rgba(22, 163, 74, 0.45);
+  background: var(--green-soft);
+  color: var(--green-text);
+}
+.topbar-portal-chip.topbar-portal-off .topbar-portal-label {
+  color: var(--dim);
+}
+.topbar-portal-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--green);
+  box-shadow: 0 0 0 2px rgba(22, 163, 74, 0.28);
+  flex-shrink: 0;
+}
+.topbar-portal-dot.off {
+  background: var(--dim);
+  box-shadow: none;
+}
+
+.portal-help-list {
+  margin: 0;
+  padding-left: 1.2rem;
+  color: var(--muted);
+  font-size: 0.86rem;
+  line-height: 1.55;
+  max-width: 42rem;
+}
+.portal-help-list li {
+  margin: 0.4rem 0;
+}
+.portal-help-list code {
+  font-size: 0.8rem;
+  color: var(--text);
+  background: var(--surface2);
+  padding: 0.08rem 0.28rem;
+  border-radius: 4px;
+}
+
+@media (max-width: 900px) {
+  .topbar-search { width: min(140px, 28vw); }
+  .topbar-portal-label { display: none; }
+  .topbar-portal-chip { padding: 0.3rem 0.45rem; }
+}
 .topbar-search { padding:.4rem .65rem; background:var(--surface2); border:1px solid rgba(70, 82, 150, 0.35); border-radius:6px; color:var(--text-bright); font-size:.82rem; outline:none; width:260px; transition:border-color .15s; }
 .topbar-search:focus { border-color:var(--accent); }
 .topbar-search::placeholder { color:var(--dim); }
@@ -1179,6 +1260,23 @@ body { background:var(--bg); color:var(--text); font-family:var(--font); line-he
 .card h3 { font-size:.7rem; color:var(--dim); text-transform:uppercase; letter-spacing:.06em; margin-bottom:.4rem; }
 .card .value { font-size:1.6rem; font-weight:700; }
 .card .sub { font-size:.75rem; color:var(--muted); margin-top:.15rem; }
+/* Machine overview: linked metrics open the matching sub-tab */
+.cards .card-metric-link {
+  cursor: pointer;
+  transition: border-color .2s, background .15s, box-shadow .15s;
+}
+.cards .card-metric-link:hover {
+  border-color: var(--border-hover);
+  background: var(--surface-hover);
+  box-shadow: 0 0 0 1px var(--accent-soft);
+}
+.cards .card-metric-link:focus {
+  outline: none;
+}
+.cards .card-metric-link:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
 
 /* ---- Status colors ---- */
 .status-ok { color:var(--green); }
@@ -1287,7 +1385,8 @@ input[type="checkbox"] { display:inline-block; width:auto; margin-right:.35rem; 
   display:flex;
   align-items:center;
   justify-content:space-between;
-  gap:.75rem;
+)_BE0_") +
+  R"_BE1_(  gap:.75rem;
   margin-bottom:.85rem;
   flex-wrap:wrap;
 }
@@ -1372,8 +1471,7 @@ input[type="checkbox"] { display:inline-block; width:auto; margin-right:.35rem; 
 }
 table.cmd-queue-table thead th { white-space:nowrap; }
 table.cmd-queue-table .td-status { width:7.5rem; vertical-align:top; }
-)_BE0_") +
-  R"_BE1_(table.cmd-queue-table .td-cmd { width:10.5rem; vertical-align:top; }
+table.cmd-queue-table .td-cmd { width:10.5rem; vertical-align:top; }
 table.cmd-queue-table .td-request { vertical-align:top; word-break:break-word; }
 table.cmd-queue-table .td-result { vertical-align:top; min-width:11rem; }
 table.cmd-queue-table .td-actions { width:5.5rem; vertical-align:top; text-align:right; }
@@ -1676,7 +1774,8 @@ table.cmd-queue-table tbody td { vertical-align:top; }
   padding:.5rem 1rem;
   font-size:.875rem;
   font-weight:600;
-  background:var(--red-soft);
+)_BE1_" +
+  R"_BE2_(  background:var(--red-soft);
   border:1px solid rgba(220, 38, 38, 0.5);
   color:#fecaca;
 }
@@ -1735,8 +1834,7 @@ table.cmd-queue-table tbody td { vertical-align:top; }
   position:relative; z-index:1; width:100%; max-width:700px; max-height:92dvh; overflow:auto;
   margin:0; box-shadow:0 12px 48px rgba(0,0,0,.45);
 }
-)_BE1_" +
-  R"_BE2_(.remote-fs-table tr.remote-fs-row { cursor:pointer; }
+.remote-fs-table tr.remote-fs-row { cursor:pointer; }
 .remote-fs-table tr.remote-fs-row:hover { background:var(--accent-soft); }
 
 /* ---- Form improvements ---- */
@@ -1944,6 +2042,8 @@ const LIC_SERVER_URL = 'https://www.bsafesoft.com';
 var effectiveLicenseServerUrl = LIC_SERVER_URL;
 /** True after last /api/settings load when portal credential is stored on the Manager. */
 var portalJwtConfigured = false;
+/** License tab: allow --dont-verify-cert only when Manager host has HKLM\SOFTWARE\bsafe\Manager ShowLicenseDontVerifyCert = 1. */
+var showLicenseDontVerifyUi = false;
 /** Licenses from last successful portal overview (for License tab dropdown). */
 var portalAccountLicenses = [];
 var csrfToken = '';
@@ -2271,15 +2371,15 @@ function upsertActivityLocal(act) {
   if (!act || !act.machine) return;
   var k = activityMergeKey(act);
   var idx = -1;
-  for (var i = 0; i < activities.length; i++) {
+)_BE0_") +
+  R"_BE1_(  for (var i = 0; i < activities.length; i++) {
     if (activityMergeKey(activities[i]) === k) { idx = i; break; }
   }
   if (idx >= 0) activities[idx] = act;
   else activities.push(act);
 }
 
-)_BE0_") +
-  R"_BE1_(function upsertReportLocal(rep) {
+function upsertReportLocal(rep) {
   if (!rep || !rep.machine) return;
   reports.unshift(rep);
   if (reports.length > 600) reports.length = 600;
@@ -2587,9 +2687,29 @@ function deliveryCell(c) {
 // Helpers - badges, dots, status
 // ---------------------------------------------------------------------------
 function badge(r) {
-  var t = String(r == null ? '' : r);
-  var c = t === 'success' ? 'success' : t === 'warning' ? 'warning' : (t === 'cancelled' || t === 'expired') ? 'cancelled' : t === 'idle' || t === 'unknown' ? 'neutral' : 'failure';
-  return '<span class="badge badge-' + c + '">' + escHtml(t) + '</span>';
+  var raw = String(r == null ? '' : r);
+  var t = raw.toLowerCase();
+  var c =
+    t === 'success' || t === 'ok' ? 'success'
+    : t === 'warning' || t === 'warn' ? 'warning'
+    : t === 'cancelled' || t === 'expired' ? 'cancelled'
+    : t === 'idle' || t === 'unknown' || t === 'info' || t === 'debug' || t === 'trace' ? 'neutral'
+    : t === 'failure' || t === 'fail' || t === 'failed' || t === 'error' || t === 'err' ? 'failure'
+    : 'neutral';
+  return '<span class="badge badge-' + c + '">' + escHtml(raw) + '</span>';
+}
+
+/** Audit log outcomes (ok, success, failure, initiated, …); do not treat "ok" as failure. */
+function auditOutcomeBadge(outcome) {
+  var raw = String(outcome == null ? '' : outcome);
+  var t = raw.toLowerCase();
+  var c =
+    t === 'success' || t === 'ok' || t === 'pass' || t === 'passed' ? 'success'
+    : t === 'failure' || t === 'fail' || t === 'failed' || t === 'error' || t === 'denied' || t === 'rejected' ? 'failure'
+    : t === 'warning' || t === 'warn' ? 'warning'
+    : t === 'cancelled' || t === 'expired' ? 'cancelled'
+    : 'neutral';
+  return '<span class="badge badge-' + c + '">' + escHtml(raw || '—') + '</span>';
 }
 
 /** Badge styling from normalized status key; label is user-facing text (Commands queue, etc.). */
@@ -2604,7 +2724,12 @@ function statusDisplayBadge(statusRaw, labelText) {
   return '<span class="badge badge-' + c + '">' + escHtml(show) + '</span>';
 }
 function dot(r) {
-  return r === 'success' ? 'dot-green' : r === 'warning' ? 'dot-yellow' : r === 'failure' ? 'dot-red' : r === 'cancelled' ? 'dot-yellow' : 'dot-gray';
+  var t = String(r == null ? '' : r).toLowerCase();
+  if (t === 'success' || t === 'ok') return 'dot-green';
+  if (t === 'warning' || t === 'warn') return 'dot-yellow';
+  if (t === 'failure' || t === 'fail' || t === 'failed' || t === 'error') return 'dot-red';
+  if (t === 'cancelled') return 'dot-yellow';
+  return 'dot-gray';
 }
 
 /** Whitelist for CSS class suffix (never concatenate raw API status into HTML class names). */
@@ -2633,7 +2758,8 @@ function cardBorder(m, p) {
   if (run) return 'mc-running';
   var acts = actForM(m, p).filter(function (x) { return x.status !== 'running'; });
   if (acts.length) {
-    var s = acts[0].status;
+)_BE1_" +
+  R"_BE2_(    var s = acts[0].status;
     if (s === 'failure') return 'mc-failure';
     if (s === 'cancelled') return 'mc-cancelled';
   }
@@ -2663,8 +2789,7 @@ function statusLine(m, p) {
   return '<div class="status-line" style="color:var(--muted)">Idle</div>';
 }
 
-)_BE1_" +
-  R"_BE2_(// ---------------------------------------------------------------------------
+// ---------------------------------------------------------------------------
 // Agent heartbeat / license helpers
 // ---------------------------------------------------------------------------
 function agentHeartbeatState(a) {
@@ -2754,7 +2879,7 @@ function agentLicenseBadge(a) {
 // ---------------------------------------------------------------------------
 // Dashboard metric cards (template + navigation)
 // ---------------------------------------------------------------------------
-var DASHBOARD_METRIC_PANELS = { dashboard: true, agents: true, reports: true, commands: true, groups: true, settings: true, audit: true, users: true, machine: true };
+var DASHBOARD_METRIC_PANELS = { dashboard: true, agents: true, reports: true, commands: true, groups: true, settings: true, portal: true, audit: true, users: true, machine: true };
 var DASHBOARD_METRIC_REPORT_FILTERS = { success: true, warning: true, failure: true };
 var DASHBOARD_METRIC_SCROLL_IDS = { activitySection: true, sectionMachines: true };
 
@@ -2930,7 +3055,8 @@ function renderAgents() {
       var isChecked = selectedAgents.has(agKey) ? ' checked' : '';
       chk = '<input type="checkbox"' + isChecked + ' onclick="event.stopPropagation();toggleAgentSelect(\'' + machineSafe + '\',\'' + planSafe + '\')">';
     }
-    return '<div class="agent-card ' + bc + '" onclick="openMachine(\'' + machineSafe + '\',\'' + planSafe + '\')">'
+)_BE2_" +
+  R"_BE3_(    return '<div class="agent-card ' + bc + '" onclick="openMachine(\'' + machineSafe + '\',\'' + planSafe + '\')">'
       + chk
       + '<div class="dot ' + dc + '"></div><div class="info">'
       + '<div class="name">' + escHtml(a.machine) + ' <span class="badge badge-neutral" style="font-size:.7rem">' + escHtml(plan) + '</span> ' + agentOnlineBadge(a) + ' ' + agentRemoteChannelBadge(a) + ' ' + agentLicenseBadge(a) + '</div>'
@@ -2951,8 +3077,7 @@ function renderMachines() {
   if (!el) return;
   var map = {};
   for (var i = 0; i < reports.length; i++) {
-)_BE2_" +
-  R"_BE3_(    var r = reports[i];
+    var r = reports[i];
     if (!map[r.machine] || r.finished > map[r.machine].finished) map[r.machine] = r;
   }
   var q = machineSearchTerm.trim().toLowerCase();
@@ -3180,7 +3305,8 @@ function renderManagerSetup() {
     + '<div class="detail">Use this Connection Key when enrolling agents.</div>'
     + '<div class="setup-row setup-row-key">'
     + '<label for="setupApiKeyField">Connection Key</label>'
-    + '<input id="setupApiKeyField" class="input-api-key" type="text" readonly value="' + escHtml(managerCfg.apiKey) + '">'
+)_BE3_" +
+  R"_BE4_(    + '<input id="setupApiKeyField" class="input-api-key" type="text" readonly value="' + escHtml(managerCfg.apiKey) + '">'
     + '<button type="button" class="btn btn-ghost btn-sm setup-copy-btn" onclick="copySetupApiKey()" title="Copy Connection Key">Copy</button>'
     + '</div>';
 }
@@ -3189,6 +3315,27 @@ function renderManagerSetup() {
 // Machine sub-tab switching
 // ---------------------------------------------------------------------------
 var currentMachineTab = 'overview';
+
+function machineOverviewTabTitle(tab) {
+  var m = { backup: 'Backup', recover: 'Recover', reports: 'Reports', license: 'License', commands: 'Commands', logs: 'Logs' };
+  return m[tab] || tab;
+}
+
+/** From Overview metric cards: switch machine sub-tab (tab button highlight via showMachineTab). */
+function showMachineTabFromOverview(tab) {
+  if (!tab) return;
+  showMachineTab(tab, null);
+}
+
+/** Wrap overview stat card; optional tab opens that sub-tab when clicked (see machInfoCards delegation). */
+function overviewMetricCard(heading, innerHtml, tab) {
+  var h = '<h3>' + escHtml(heading) + '</h3>' + innerHtml;
+  if (!tab) return '<div class="card">' + h + '</div>';
+  var title = machineOverviewTabTitle(tab);
+  var a11y = 'Open ' + title + ' tab';
+  return '<div class="card card-metric-link" data-mtab-goto="' + escHtml(tab) + '" tabindex="0" role="link" aria-label="' + escHtml(a11y) + '" title="' + escHtml(a11y) + '">' + h + '</div>';
+}
+
 function showMachineTab(name, btn) {
   currentMachineTab = name;
   var panels = document.querySelectorAll('.mtab-panel');
@@ -3211,8 +3358,7 @@ function showMachineTab(name, btn) {
   if (name === 'recover') {
     updateLiveChannelBanners();
     rcvShowView('home');
-)_BE3_" +
-  R"_BE4_(    ensureManifestBrowseDelegate();
+    ensureManifestBrowseDelegate();
     var rp = document.getElementById('recoverAddLocPanel');
     var tb = document.getElementById('recoverAddLocToggleBtn');
     if (rp) rp.style.display = 'none';
@@ -3235,6 +3381,7 @@ function showMachineTab(name, btn) {
   if (name === 'license') {
     updateLicServerUrlDisplay();
     rebuildLicKeyPortalSelect();
+    loadRemoteLicenseStatus();
   }
 }
 
@@ -3391,7 +3538,7 @@ function schedSelectAll() {
 // ---------------------------------------------------------------------------
 // Remote operations: Backup tab - Locations (IPC: list_destinations, etc.)
 // ---------------------------------------------------------------------------
-/** Refresh cachedDestinations from the agent without writing Backup > Locations DOM (safe from plan list / license tab). */
+/** Refresh cachedDestinations from the agent without writing Backup > Locations DOM (e.g. plan list, recover). */
 async function refreshDestinationsCacheQuiet() {
   var r = await agentIpc('list_destinations');
   if (!ipcOk(r)) return { ok: false, error: ipcErrMsg(r) };
@@ -3489,7 +3636,8 @@ async function saveDestination() {
   var pr = await persistAgentLocation(name, repo, user, pass);
   if (!pr.ok) {
     if (!pr.credsOk && msgEl) {
-      msgEl.innerHTML = '<div class="msg-err">Location saved but credentials failed: ' + escHtml((pr.credsResult && (pr.credsResult.error || pr.credsResult.message)) || '') + '</div>';
+)_BE4_" +
+  R"_BE5_(      msgEl.innerHTML = '<div class="msg-err">Location saved but credentials failed: ' + escHtml((pr.credsResult && (pr.credsResult.error || pr.credsResult.message)) || '') + '</div>';
       loadRemoteDestinations();
       return;
     }
@@ -3536,8 +3684,7 @@ async function recoverSaveAddLocation() {
       loadRemoteSnapshots();
       return;
     }
-)_BE4_" +
-  R"_BE5_(    if (msgEl) msgEl.innerHTML = '<div class="msg-err">' + escHtml((pr.addResult && (pr.addResult.error || pr.addResult.message)) || 'Failed') + '</div>';
+    if (msgEl) msgEl.innerHTML = '<div class="msg-err">' + escHtml((pr.addResult && (pr.addResult.error || pr.addResult.message)) || 'Failed') + '</div>';
     return;
   }
   if (msgEl) msgEl.innerHTML = '<div class="msg-ok">Location saved.</div>';
@@ -3556,8 +3703,9 @@ async function deleteDest(name) {
 }
 
 /**
- * Repository root for plan_list, plan_run, plan_delete, license_status.
+ * Default backup repo for plan_list and for plan_run / plan_delete when the UI does not already know which repo row to use.
  * Uses agent registration repo when set; otherwise the first saved backup location (same source as New Plan).
+ * Not used for license status (machine license is registry-only).
  */
 async function getEffectiveBackupRepo() {
   var ag = agents.find(function (a) { return a.machine === selMachine; });
@@ -3609,7 +3757,7 @@ async function loadRemotePlans() {
     return;
   }
   if (!coll.repos.length) {
-    el.innerHTML = '<div class="msg-err">' + escHtml('No backup repository path. Add a location under Backup, or set the agent repository when registering.') + '</div>';
+    el.innerHTML = '<div class="msg-err">' + escHtml('No backup repository path for this agent. Add a location under Backup, or set the default repo when registering the agent.') + '</div>';
     return;
   }
   var merged = [];
@@ -3696,7 +3844,7 @@ async function runPlanByName(name, repoOpt) {
   if (!repo) {
     var eff = await getEffectiveBackupRepo();
     if (eff.listError || !eff.repo) {
-      showToast(eff.listError || 'No backup repository path. Add a location or set the agent repository.', 'error');
+      showToast(eff.listError || 'No backup repository path for plans. Add a location under Backup or set the agent default repo.', 'error');
       return;
     }
     repo = eff.repo;
@@ -3718,7 +3866,7 @@ async function deletePlanByName(name, repoOpt) {
   if (!repo) {
     var eff = await getEffectiveBackupRepo();
     if (eff.listError || !eff.repo) {
-      showToast(eff.listError || 'No backup repository path. Add a location or set the agent repository.', 'error');
+      showToast(eff.listError || 'No backup repository path for plans. Add a location under Backup or set the agent default repo.', 'error');
       return;
     }
     repo = eff.repo;
@@ -3825,7 +3973,8 @@ async function populateVolumeSelectFromAgent(target, options) {
   if (!sel) return;
   var includeBlank = !!options.includeBlank;
   var blankLabel = options.blankLabel || '(optional)';
-  var showToastOnError = options.showToastOnError !== false;
+)_BE5_" +
+  R"_BE6_(  var showToastOnError = options.showToastOnError !== false;
   var showToastIfEmpty = options.showToastIfEmpty === true;
   var forceRefresh = !!options.forceRefresh;
 
@@ -3902,8 +4051,7 @@ function planRemoveVolume() {
 function renderPlanVolumes() {
   var el = document.getElementById('planVolumeList');
   if (!el) return;
-)_BE5_" +
-  R"_BE6_(  if (!planVolumes.length) { el.innerHTML = '<span class="detail" style="color:var(--muted)">No volumes selected</span>'; return; }
+  if (!planVolumes.length) { el.innerHTML = '<span class="detail" style="color:var(--muted)">No volumes selected</span>'; return; }
   el.innerHTML = planVolumes.map(function (v) {
     return '<span class="plan-vol-item" data-vol="' + escHtml(v) + '" onclick="this.classList.toggle(\'selected\')" style="display:inline-block;padding:.2rem .6rem;margin:.15rem;border:1px solid var(--border);border-radius:4px;cursor:pointer;font-size:.82rem">' + escHtml(v) + '</span>';
   }).join('');
@@ -4159,7 +4307,8 @@ function remoteFsUpdateApplyButtons() {
 }
 
 function remoteFsGoUp() {
-  remoteFsCurrentPath = parentAgentFsPath(remoteFsCurrentPath);
+)_BE6_" +
+  R"_BE7_(  remoteFsCurrentPath = parentAgentFsPath(remoteFsCurrentPath);
   var pi = document.getElementById('remoteFsPathInput');
   if (pi) pi.value = remoteFsCurrentPath;
   remoteFsSelected = null;
@@ -4220,8 +4369,7 @@ function remoteFsRenderBstSearchResults(items) {
     var full = String(it.path || '').replace(/\//g, '\\');
     if (!full) continue;
     var name = it.name || agentFsBaseName(full) || 'bsafe.bst';
-)_BE6_" +
-  R"_BE7_(    var fe = encodeURIComponent(full);
+    var fe = encodeURIComponent(full);
     var ne = encodeURIComponent(name);
     h += '<tr class="remote-fs-row" data-full="' + fe + '" data-name="' + ne + '" data-type="file">';
     h += '<td>&#128196; ' + escHtml(name) + '</td>';
@@ -4511,7 +4659,8 @@ function selectDiskVolumeBsm(tr) {
   if (!tr) return;
   var bsm = tr.getAttribute('data-bsm') || '';
   var rows = tr.parentElement.querySelectorAll('.recover-snap-row');
-  for (var i = 0; i < rows.length; i++) rows[i].classList.remove('recover-row-selected');
+)_BE7_" +
+  R"_BE8_(  for (var i = 0; i < rows.length; i++) rows[i].classList.remove('recover-row-selected');
   tr.classList.add('recover-row-selected');
   recoverSelectedManifest = bsm;
   recoverSelectedSnapshotKind = 'volume';
@@ -4572,8 +4721,7 @@ async function refreshManifestBrowse() {
   var msgEl = document.getElementById('manifestBrowseMsg');
   if (msgEl) msgEl.innerHTML = '';
   if (!recoverSelectedManifest || recoverSelectedSnapshotKind !== 'volume') {
-)_BE7_" +
-  R"_BE8_(    if (el) {
+    if (el) {
       if (recoverSelectedSnapshotKind === 'disk') {
         el.innerHTML = '<div class="recover-hint">Disk images (.bdm) do not open a file catalog here. Queue <strong>Restore</strong> with this manifest name, or use the Configurator on the agent for volume pickers inside a disk backup.</div>';
       } else if (!recoverSelectedManifest) {
@@ -4799,7 +4947,8 @@ async function runRemoteVerify() {
   var msgEl = document.getElementById('verifyMsg');
   if (!repo) {
     if (msgEl) msgEl.innerHTML = '<div class="msg-err">No <strong>default backup repository</strong> for this agent. Register a backup location or wait for heartbeat.</div>';
-    return;
+)_BE8_" +
+  R"_BE9_(    return;
   }
   await queueRemoteCommand('verify', '--repo "' + repo.replace(/"/g, '\\"') + '" --latest', 'verifyMsg');
 }
@@ -4848,8 +4997,7 @@ async function saveRemoteEmailConfig() {
   var msgEl = document.getElementById('reportEmailMsg');
   if (!to || !host) { if (msgEl) msgEl.innerHTML = '<div class="msg-err">Email To and SMTP host are required.</div>'; return; }
   var authEl = document.getElementById('reportSmtpAuth');
-)_BE8_" +
-  R"_BE9_(  var authMethod = authEl ? authEl.value : 'password';
+  var authMethod = authEl ? authEl.value : 'password';
   var payload = {
     to: to,
     smtpHost: host,
@@ -4922,16 +5070,8 @@ async function loadRemoteLicenseStatus() {
   var el = document.getElementById('remoteLicenseContent');
   if (!el) return;
   el.innerHTML = '<span style="color:var(--muted)">Loading license status...</span>';
-  var eff = await getEffectiveBackupRepo();
-  if (eff.listError) {
-    el.innerHTML = '<div class="msg-err">' + escHtml(eff.listError) + '</div>';
-    return;
-  }
-  if (!eff.repo) {
-    el.innerHTML = '<div class="msg-err">' + escHtml('No backup repository path. Add a location under Backup, or set the agent repository when registering.') + '</div>';
-    return;
-  }
-  var r = await agentIpc('license_status', { repo: eff.repo });
+  // Machine entitlement is cached in HKLM; repo path is not required to read status.
+  var r = await agentIpc('license_status', { repo: '' });
   if (!r.ok) { el.innerHTML = '<div class="msg-err">' + escHtml(r.error || r.message || 'Failed to load license status') + '</div>'; return; }
   var f = r.fields || {};
   var allFields = Object.assign({}, f);
@@ -4965,20 +5105,20 @@ function renderMachinePanel() {
     var machineLicenseLabel = machineLicenseState === 'active'
       ? ('ACTIVE' + (ag.license_plan_id ? (' (' + ag.license_plan_id + ')') : ''))
       : machineLicenseState.toUpperCase();
-    info += '<div class="card"><h3>OS</h3><div class="value" style="font-size:1rem">' + escHtml(ag.os || '-') + '</div></div>'
-      + '<div class="card"><h3>Plan</h3><div class="value" style="font-size:1rem">' + escHtml(normalizePlanName(ag.plan_name)) + ' (' + escHtml(ag.plan_type || 'incremental') + ')</div></div>'
-      + '<div class="card"><h3>License</h3><div class="value" style="font-size:1rem">' + escHtml(machineLicenseLabel) + '</div></div>'
-      + '<div class="card"><h3>BSAFE Version</h3><div class="value" style="font-size:1rem">' + escHtml(ag.version || '-') + '</div></div>'
-      + '<div class="card"><h3>Repo</h3><div class="value" style="font-size:1rem;word-break:break-all">' + escHtml(ag.repo || '-') + '</div></div>'
-      + '<div class="card"><h3>Registered</h3><div class="value" style="font-size:1rem">' + fmtTs(ag.registered) + '</div></div>'
-      + '<div class="card"><h3>Last Heartbeat</h3><div class="value" style="font-size:1rem">' + (ag.last_seen ? fmtTs(ag.last_seen) : 'never') + '</div></div>'
-      + '<div class="card"><h3>Live channel</h3><div class="value" style="font-size:1rem">' + (agentWsConnected(ag)
+    info += overviewMetricCard('OS', '<div class="value" style="font-size:1rem">' + escHtml(ag.os || '-') + '</div>', null)
+      + overviewMetricCard('Plan', '<div class="value" style="font-size:1rem">' + escHtml(normalizePlanName(ag.plan_name)) + ' (' + escHtml(ag.plan_type || 'incremental') + ')</div>', 'backup')
+      + overviewMetricCard('License', '<div class="value" style="font-size:1rem">' + escHtml(machineLicenseLabel) + '</div>', 'license')
+      + overviewMetricCard('BSAFE Version', '<div class="value" style="font-size:1rem">' + escHtml(ag.version || '-') + '</div>', null)
+      + overviewMetricCard('Repo', '<div class="value" style="font-size:1rem;word-break:break-all">' + escHtml(ag.repo || '-') + '</div>', 'backup')
+      + overviewMetricCard('Registered', '<div class="value" style="font-size:1rem">' + fmtTs(ag.registered) + '</div>', null)
+      + overviewMetricCard('Last Heartbeat', '<div class="value" style="font-size:1rem">' + (ag.last_seen ? fmtTs(ag.last_seen) : 'never') + '</div>', 'logs')
+      + overviewMetricCard('Live channel', '<div class="value" style="font-size:1rem">' + (agentWsConnected(ag)
         ? '<span style="color:var(--green)">WebSocket OK</span>'
         : (agentOnline(ag) ? '<span style="color:var(--warning, #ca8a04)">HTTP only (no /ws/agent)</span>' : '<span style="color:var(--muted)">Offline</span>'))
-      + '</div><div class="sub" style="font-size:.75rem;color:var(--muted);margin-top:4px">Backup and Recover tabs need the WebSocket when using live controls.</div></div>';
+      + '</div><div class="sub" style="font-size:.75rem;color:var(--muted);margin-top:4px">Backup and Recover tabs need the WebSocket when using live controls.</div>', 'backup');
   }
   var mr = reports.filter(function (r) { return r.machine === m && (!pRaw || (normalizePlanName(r.plan_name) === p)); });
-  info += '<div class="card"><h3>Reports</h3><div class="value">' + mr.length + '</div></div>';
+  info += overviewMetricCard('Reports', '<div class="value">' + mr.length + '</div>', 'reports');
   document.getElementById('machInfoCards').innerHTML = info;
 
   // Live activity section
@@ -5027,7 +5167,8 @@ function renderMachinePanel() {
     actionsEl.className = 'panel-card';
     var b = '<div class="actions-row"><button class="btn btn-outline-danger" onclick="disconnectMachine(\'machine\',false)">Disconnect Machine</button>';
     if (pRaw) b += '<button class="btn btn-outline-danger" onclick="disconnectMachine(\'plan\',false)">Disconnect Plan</button>';
-    b += '<button class="btn btn-outline-danger" onclick="disconnectMachine(\'' + (pRaw ? 'plan' : 'machine') + '\',true)">Disconnect + Purge Reports</button>';
+)_BE9_" +
+  R"_BE10_(    b += '<button class="btn btn-outline-danger" onclick="disconnectMachine(\'' + (pRaw ? 'plan' : 'machine') + '\',true)">Disconnect + Purge Reports</button>';
     b += '<span class="detail">Supports plan-only, machine-wide, and optional report purge modes.</span></div>';
     actionsEl.innerHTML = b;
   } else {
@@ -5074,8 +5215,7 @@ function renderMachinePanel() {
 // ---------------------------------------------------------------------------
 function formatCmdDeliveryMeta(c) {
   var a = Number((c && c.ack_count) || 0);
-)_BE9_" +
-  R"_BE10_(  var r = Number((c && c.result_count) || 0);
+  var r = Number((c && c.result_count) || 0);
   var da = Number((c && c.dup_ack_count) || 0);
   var dr = Number((c && c.dup_result_count) || 0);
   var s = 'Delivery ack ' + a + ' / result ' + r;
@@ -5224,7 +5364,7 @@ function showTab(name, navEl, navOpts) {
 
   var titleMap = {
     dashboard: 'Dashboard', agents: 'Agents', reports: 'Reports', commands: 'Commands',
-    groups: 'Sites', settings: 'Settings', audit: 'Audit Log', users: 'Users', machine: 'Machine Detail'
+    groups: 'Sites', settings: 'Settings', portal: 'Licensing portal', audit: 'Audit Log', users: 'Users', machine: 'Machine Detail'
   };
   var titleEl = document.getElementById('topbarTitle');
   if (titleEl) titleEl.textContent = titleMap[name] || name;
@@ -5247,6 +5387,7 @@ function showTab(name, navEl, navOpts) {
     loadGroups();
   }
   if (name === 'settings') { loadSettings(); }
+  if (name === 'portal') { loadPortalPanel(); }
   if (name === 'audit') { loadAuditLog(); }
   if (name === 'dashboard') { selMachine = ''; selPlan = ''; }
   if (name === 'machine') {
@@ -5368,10 +5509,19 @@ async function sendCmd() {
 // ---------------------------------------------------------------------------
 // License commands
 // ---------------------------------------------------------------------------
+function applyLicenseDontVerifyVisibilityFromSettings() {
+  var row = document.getElementById('licDontVerifyRow');
+)_BE10_" +
+  R"_BE11_(  var cb = document.getElementById('licDontVerify');
+  if (row) row.style.display = showLicenseDontVerifyUi ? '' : 'none';
+  if (cb && !showLicenseDontVerifyUi) cb.checked = false;
+  updateCmdArgsHint();
+}
+
 function buildLicCommonArgs() {
   var a = ['--license-server "' + String(effectiveLicenseServerUrl || LIC_SERVER_URL).replace(/\\/g, '\\\\').replace(/"/g, '\\"') + '"'];
-  var skip = !!document.getElementById('licDontVerify').checked;
-  if (skip) a.push('--dont-verify-cert');
+  var cb = document.getElementById('licDontVerify');
+  if (showLicenseDontVerifyUi && cb && cb.checked) a.push('--dont-verify-cert');
   return a;
 }
 
@@ -5421,8 +5571,7 @@ function queueReportEmailSave() {
   var from = (document.getElementById('reportEmailFrom').value || '').trim();
   var port = (document.getElementById('reportSmtpPort').value || '587').trim() || '587';
   var useTls = document.getElementById('reportSmtpUseTls') && document.getElementById('reportSmtpUseTls').checked;
-)_BE10_" +
-  R"_BE11_(  var user = (document.getElementById('reportSmtpUser').value || '').trim();
+  var user = (document.getElementById('reportSmtpUser').value || '').trim();
   var authEl = document.getElementById('reportSmtpAuth');
   var authMethod = authEl ? authEl.value : 'password';
   var args = [
@@ -5639,7 +5788,8 @@ function toUtcIsoFromLocalInput(v) {
 
 function schedOpenEditModal(id, currentUtc) {
   if (!id) return;
-  schedEditCommandId = id;
+)_BE11_" +
+  R"_BE12_(  schedEditCommandId = id;
   document.getElementById('schedEditMsg').innerHTML = '';
   document.getElementById('schedEditWhen').value = utcIsoToLocalInputValue(currentUtc || '');
   document.getElementById('schedEditModal').classList.add('show');
@@ -5691,15 +5841,18 @@ function updateCmdArgsHint() {
     args.placeholder = 'e.g. --manifest <path.bmf> --to C:\\RestoreTarget';
     hint.textContent = 'Restore example: --manifest <file> --to <path> (adjust for your workflow).';
   } else if (op === 'license-activate') {
-    args.placeholder = 'e.g. --license-key BSAFE-XXXX --dont-verify-cert';
-    hint.textContent = 'Required: --license-key (server auto-set to ' + (effectiveLicenseServerUrl || LIC_SERVER_URL) + ')';
+    args.placeholder = showLicenseDontVerifyUi
+      ? 'e.g. --license-key BSAFE-XXXX --dont-verify-cert'
+      : 'e.g. --license-key BSAFE-XXXX';
+    hint.textContent = 'Required: --license-key (server auto-set to ' + (effectiveLicenseServerUrl || LIC_SERVER_URL) + '). Optional --repo only if you want legacy license XML stripped from that repo after activate.'
+      + (showLicenseDontVerifyUi ? ' Or use the License tab checkbox for --dont-verify-cert (dev).' : '');
   } else if (op === 'license-refresh') {
-    args.placeholder = 'e.g. --dont-verify-cert';
-    hint.textContent = 'Server auto-set to ' + (effectiveLicenseServerUrl || LIC_SERVER_URL) + '.';
-)_BE11_" +
-  R"_BE12_(  } else if (op === 'license-status') {
+    args.placeholder = showLicenseDontVerifyUi ? 'e.g. --dont-verify-cert' : '(optional args)';
+    hint.textContent = 'Server auto-set to ' + (effectiveLicenseServerUrl || LIC_SERVER_URL) + '. No --repo required.'
+      + (showLicenseDontVerifyUi ? ' Optional --dont-verify-cert for dev TLS.' : '');
+  } else if (op === 'license-status') {
     args.placeholder = 'No extra args required';
-    hint.textContent = 'Reads current machine license cache.';
+    hint.textContent = 'Reads machine license cache (registry). No --repo needed.';
   } else if (op === 'license-clear-cache') {
     args.placeholder = 'No extra args required';
     hint.textContent = 'Clears local machine license cache (HKLM).';
@@ -5897,7 +6050,8 @@ async function addGroupMember() {
   var res = await api('POST', API + '/groups/memberships', { group: group, machine: machine });
   if (!res.ok) { umsg(res.error || 'Could not move server to that site.', 'err'); return; }
   umsg(isDefaultSiteName(group) ? 'Server moved back to Default.' : 'Server moved to site.', 'ok');
-  loadGroups();
+)_BE12_" +
+  R"_BE13_(  loadGroups();
 }
 
 async function delGroup(name) {
@@ -5976,11 +6130,42 @@ async function bulkCommand(op) {
 }
 
 // ---------------------------------------------------------------------------
-// Settings panel
+// Settings / licensing portal panel
 // ---------------------------------------------------------------------------
+async function loadPortalPanel() {
+  await loadSettings();
+}
+
+function goToPortalTab(ev) {
+  if (ev) ev.preventDefault();
+  var nav = document.querySelector('.sidebar-nav a[data-panel="portal"]');
+  showTab('portal', nav || null);
+}
+
+function updatePortalTopbarIndicator() {
+  var el = document.getElementById('topbarPortalChip');
+  if (!el) return;
+  if (portalJwtConfigured) {
+    el.classList.remove('topbar-portal-off');
+    el.classList.add('topbar-portal-on');
+    el.setAttribute('aria-label', 'Licensing portal: connected. Click to open.');
+    var dot = el.querySelector('.topbar-portal-dot');
+    var lab = el.querySelector('.topbar-portal-label');
+    if (dot) dot.classList.remove('off');
+    if (lab) lab.textContent = 'Licensing linked';
+  } else {
+    el.classList.remove('topbar-portal-on');
+    el.classList.add('topbar-portal-off');
+    el.setAttribute('aria-label', 'Licensing portal: not connected. Click to connect.');
+    var dot2 = el.querySelector('.topbar-portal-dot');
+    var lab2 = el.querySelector('.topbar-portal-label');
+    if (dot2) dot2.classList.add('off');
+    if (lab2) lab2.textContent = 'Licensing not linked';
+  }
+}
+
 function initDisplayLocaleControl() {
-)_BE12_" +
-  R"_BE13_(  var sel = document.getElementById('settingsDisplayLocale');
+  var sel = document.getElementById('settingsDisplayLocale');
   if (!sel) return;
   try {
     sel.value = localStorage.getItem('bsafe-display-locale') || '';
@@ -6030,24 +6215,20 @@ async function loadSettings() {
     var pBase = document.getElementById('settingsPortalBaseUrl');
     var pApp = document.getElementById('settingsManagerAppId');
     var pKey = document.getElementById('settingsManagerKey');
-    var pLbl = document.getElementById('settingsPortalConnectionLabel');
-    var pHint = document.getElementById('settingsPortalJwtHint');
     var linkAcct = document.getElementById('linkPortalAccount');
-    if (pLbl) pLbl.value = (s.portalConnectionLabel != null && s.portalConnectionLabel !== undefined) ? String(s.portalConnectionLabel) : '';
     if (pBase) pBase.value = (s.portalBaseUrl || '').trim() || LIC_SERVER_URL;
     if (pApp) pApp.value = (s.managerAppId || '').trim();
     if (pKey) pKey.value = '';
-    if (pHint) {
-      pHint.value = s.portalJwtConfigured ? (s.portalJwtHint || 'Configured') : '';
-      pHint.placeholder = s.portalJwtConfigured ? '' : 'Not configured';
-    }
     if (linkAcct) {
       var b = (s.portalBaseUrl || '').trim() || LIC_SERVER_URL;
       linkAcct.href = b.replace(/\/+$/, '') + '/account';
     }
     effectiveLicenseServerUrl = ((s.portalBaseUrl || '').trim().replace(/\/+$/, '') || LIC_SERVER_URL);
     portalJwtConfigured = !!s.portalJwtConfigured;
+    showLicenseDontVerifyUi = !!s.showLicenseDontVerifyCert;
+    applyLicenseDontVerifyVisibilityFromSettings();
     updateLicServerUrlDisplay();
+    updatePortalTopbarIndicator();
     if (!portalJwtConfigured) {
       portalAccountLicenses = [];
     }
@@ -6113,112 +6294,29 @@ function portalOverviewHtml(data) {
     }
     h += '</tbody></table>';
   }
-  h += '<p class="detail" style="margin:.65rem 0 0">On each agent, open the <strong>License</strong> tab: choose a license from the portal dropdown when connected, or type the key manually if the site is unavailable.</p>';
-  h += '<div style="margin-top:.75rem;padding-top:.75rem;border-top:1px solid var(--border,#ddd)">';
-  h += '<strong>PE media token (optional)</strong>';
-  h += '<div class="detail" style="margin:.25rem 0 .5rem">Download <code>bsafe-emergency.token</code> from the licensing server through this Manager (same connection as above). ';
-  h += 'Use on WinPE if you want <code>license-load-emergency</code> preload. Restore and list/verify do not require a license or this file; normal desktop backup still needs activation.</div>';
-  var licOpts = [];
-  for (var li = 0; li < licenses.length; li++) {
-    var Lic = licenses[li];
-    var lid = Lic.id || Lic.licenseId || '';
-    if (!lid) continue;
-    var label = (Lic.planName || Lic.planId || 'plan') + ' | ' + String(lid).slice(0, 8) + '...';
-    licOpts.push({ id: lid, label: label });
-  }
-  if (!licenses.length) {
-    h += '<div class="empty">Connect licensing and refresh overview to list licenses.</div>';
-  } else if (!licOpts.length) {
-    h += '<div class="empty">No license IDs in overview; check portal data.</div>';
-  } else {
-    h += '<div class="inline-form" style="flex-wrap:wrap;gap:.5rem;align-items:flex-end;margin-top:.35rem">';
-    h += '<div class="form-row"><label for="emergencyLicSel">License</label><select id="emergencyLicSel">';
-    for (var oi = 0; oi < licOpts.length; oi++) {
-      h += '<option value="' + escHtml(licOpts[oi].id) + '">' + escHtml(licOpts[oi].label) + '</option>';
-    }
-    h += '</select></div>';
-    h += '<div class="form-row"><label for="emergencyRepoPath">Repo path (on PE)</label>';
-    h += '<input id="emergencyRepoPath" type="text" placeholder="E:\\\\backups" style="min-width:14rem" spellcheck="false" autocomplete="off"></div>';
-    h += '<button type="button" class="btn btn-sm btn-primary" onclick="downloadEmergencyTokenFromPortal()">Download token</button>';
-    h += '</div>';
-  }
-  h += '</div>';
+  h += '<p class="detail" style="margin:.65rem 0 0">Agents: <strong>License</strong> tab → pick a portal license, or enter a key manually if the site is unreachable. Recovery and restore do not require a separate token; use the BSAFE Recovery build or read-only commands against an existing repo.</p>';
   return h;
-}
-
-async function downloadEmergencyTokenFromPortal() {
-  var sel = document.getElementById('emergencyLicSel');
-  var inp = document.getElementById('emergencyRepoPath');
-  var licenseId = sel && sel.value ? String(sel.value).trim() : '';
-  var repoPath = inp && inp.value ? String(inp.value).trim() : '';
-  if (!licenseId) {
-    showToast('Choose a license (refresh overview if the list is empty)', 'error');
-    return;
-  }
-  if (!repoPath) {
-    showToast('Enter the backup repo path as used on the PE machine', 'error');
-    return;
-  }
-  var opts = { method: 'POST', headers: { 'Content-Type': 'application/json' } };
-  if (csrfToken) opts.headers['X-CSRF-Token'] = csrfToken;
-  opts.body = JSON.stringify({ licenseId: licenseId, repoPath: repoPath });
-  try {
-    var r = await fetch(API + '/licensing/portal-emergency-token', opts);
-    if (r.status === 401) {
-      window.location.href = '/login';
-      return;
-    }
-    if (!r.ok) {
-      var msg = 'Download failed';
-      try {
-        var j = await r.json();
-        if (j && j.error) msg = j.error;
-      } catch (_) {
-        msg = 'HTTP ' + r.status;
-      }
-      showToast(msg, 'error');
-      return;
-    }
-    var blob = await r.blob();
-    var url = URL.createObjectURL(blob);
-    var a = document.createElement('a');
-    a.href = url;
-    a.download = 'bsafe-emergency.token';
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    URL.revokeObjectURL(url);
-    showToast('Saved bsafe-emergency.token', 'success');
-  } catch (e) {
-    showToast(e.message || 'Download failed', 'error');
-  }
 }
 
 async function savePortalSettings() {
   var pBase = document.getElementById('settingsPortalBaseUrl');
   var pApp = document.getElementById('settingsManagerAppId');
   var pKey = document.getElementById('settingsManagerKey');
-  var pLbl = document.getElementById('settingsPortalConnectionLabel');
   var base = (pBase && pBase.value) ? pBase.value.trim() : '';
   var appId = (pApp && pApp.value) ? pApp.value.trim() : '';
   var key = (pKey && pKey.value) ? pKey.value.trim() : '';
-  var connLabel = (pLbl && pLbl.value) ? String(pLbl.value).trim() : '';
-  if (connLabel.length > 120) {
-    showToast('Connection name must be at most 120 characters', 'error');
-    return;
-  }
   if (!base) { showToast('Licensing site URL is required', 'error'); return; }
   if (key.indexOf('bsm_') === 0 && !appId) {
     showToast('Paste the manager app ID (bsapp_...) as well as the manager key.', 'error');
     return;
   }
-  var body = { portalBaseUrl: base, portalConnectionLabel: connLabel };
+  var body = { portalBaseUrl: base };
   if (appId) body.managerAppId = appId;
   if (key) body.managerKey = key;
   var res = await api('POST', API + '/settings', body);
   if (!res.ok) { showToast(res.error || 'Save failed', 'error'); return; }
   if (res.data && res.data.portalLabelSyncError) {
-    showToast('Saved locally; could not update name on licensing site: ' + res.data.portalLabelSyncError, 'error');
+    showToast('Saved; note: ' + res.data.portalLabelSyncError, 'warning');
   } else {
     showToast('Licensing connection saved', 'success');
   }
@@ -6290,12 +6388,12 @@ function rebuildLicKeyPortalSelect() {
   if (row) row.style.display = '';
   var prev = String(sel.value || '').trim();
   sel.innerHTML = '';
-  var placeholder = document.createElement('option');
+)_BE13_" +
+  R"_BE14_(  var placeholder = document.createElement('option');
   placeholder.value = '';
   placeholder.textContent = 'Select a license from your account...';
   sel.appendChild(placeholder);
-)_BE13_" +
-  R"_BE14_(  var list = portalAccountLicenses || [];
+  var list = portalAccountLicenses || [];
   for (var i = 0; i < list.length; i++) {
     var L = list[i];
     if ((L.status || '') !== 'active') continue;
@@ -6359,7 +6457,7 @@ async function loadAuditLog() {
   var h = '<table><thead><tr><th>Time</th><th>User</th><th>Action</th><th>Target</th><th>Outcome</th><th>Request</th><th>Details</th></tr></thead><tbody>';
   for (var i = 0; i < entries.length; i++) {
     var e = entries[i];
-    h += '<tr><td>' + fmtTs(e.ts || '') + '</td><td>' + escHtml(e.actor || '') + '</td><td>' + escHtml(e.action || '') + '</td><td>' + escHtml(e.target || '') + '</td><td>' + badge(e.outcome || 'info') + '</td><td style="font-size:.76rem">' + escHtml(e.request_id || '') + '</td><td style="font-size:.78rem;max-width:320px">' + detailCell('audit-' + i, e.detail || '') + '</td></tr>';
+    h += '<tr><td>' + fmtTs(e.ts || '') + '</td><td>' + escHtml(e.actor || '') + '</td><td>' + escHtml(e.action || '') + '</td><td>' + escHtml(e.target || '') + '</td><td>' + auditOutcomeBadge(e.outcome || 'info') + '</td><td style="font-size:.76rem">' + escHtml(e.request_id || '') + '</td><td style="font-size:.78rem;max-width:320px">' + detailCell('audit-' + i, e.detail || '') + '</td></tr>';
   }
   h += '</tbody></table>';
   el.innerHTML = h;
@@ -6446,6 +6544,10 @@ async function checkSession() {
     }
     var navAudit = document.getElementById('navAudit');
     if (navAudit && (canManageUsers() || currentRole === 'auditor')) navAudit.style.display = '';
+    var navPortal = document.querySelector('.sidebar-nav a[data-panel="portal"]');
+    if (navPortal) navPortal.style.display = canOperateAgents() ? '' : 'none';
+    var portalChip = document.getElementById('topbarPortalChip');
+    if (portalChip) portalChip.style.display = canOperateAgents() ? '' : 'none';
     if (canOperateAgents()) loadManagerConfig();
   } catch (e) {
     window.location.href = '/login';
@@ -6534,6 +6636,26 @@ function initPwToggles() {
 // ---------------------------------------------------------------------------
 // Global search
 // ---------------------------------------------------------------------------
+function setupMachineOverviewCardNav() {
+  var mic = document.getElementById('machInfoCards');
+  if (!mic || mic.dataset.overviewNavBound) return;
+  mic.dataset.overviewNavBound = '1';
+  mic.addEventListener('click', function (e) {
+    var c = e.target && e.target.closest && e.target.closest('.card-metric-link');
+    if (!c || !mic.contains(c)) return;
+    var t = c.getAttribute('data-mtab-goto');
+    if (t) showMachineTabFromOverview(t);
+  });
+  mic.addEventListener('keydown', function (e) {
+    if (e.key !== 'Enter' && e.key !== ' ') return;
+    var c = e.target && e.target.closest && e.target.closest('.card-metric-link');
+    if (!c || !mic.contains(c)) return;
+    e.preventDefault();
+    var t = c.getAttribute('data-mtab-goto');
+    if (t) showMachineTabFromOverview(t);
+  });
+}
+
 function setupGlobalSearch() {
   var gs = document.getElementById('globalSearch');
   if (!gs) return;
@@ -6561,6 +6683,7 @@ function setupGlobalSearch() {
 
   setupGlobalSearch();
   setupDashboardMetricNav();
+  setupMachineOverviewCardNav();
   updateCmdArgsHint();
   initPwToggles();
   initDisplayLocaleControl();

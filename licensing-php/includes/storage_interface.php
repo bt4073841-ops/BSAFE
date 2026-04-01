@@ -18,7 +18,7 @@ interface LicensingStorageInterface {
     public function setUserMustChangePassword(string $userId, bool $must, string $now): void;
     public function upsertUserProfile(string $userId, string $fullName, string $companyName, string $now): void;
     public function setUserProfilePreferences(string $userId, string $timezone, string $dateLocale, string $now): void;
-    public function createUser(string $id, string $email, string $passwordHash, string $now, string $fullName = '', string $companyName = ''): void;
+    public function createUser(string $id, string $email, string $passwordHash, string $now, string $fullName = '', string $companyName = '', bool $localPasswordAuth = true): void;
     public function updateUserPassword(string $userId, string $passwordHash): void;
     public function setUserAccountStatus(string $userId, string $status): void;
     /** Get user type: 'user' | 'reseller' | 'nonprofit'. Admin is separate (admin_users). */

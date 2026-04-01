@@ -1117,7 +1117,7 @@ bsafe.exe backup --repo E:\backups --plan os-c</code></pre>
 
       <h3>License requirement and activation</h3>
       <p><strong>Standard agent (bsafe.exe):</strong> <code>backup</code>, <code>gc</code>, <code>repack</code>, <code>mount</code>, <code>status</code>, <code>report</code>, and most other mutating or operational commands require an activated machine license. <strong>Recovery-side read-only commands</strong> (<code>restore</code>, <code>list</code>, <code>verify</code>, <code>get</code>, <code>browse</code>, <code>export-wim</code>, <code>repo-preview</code>, <code>list-disk-volumes</code>) do not require a license: using an existing repository implies a prior licensed backup. <code>help</code> and <code>version</code> never require a license.</p>
-      <p><strong>Recovery mode (<code>--recovery-mode</code>):</strong> extends the same idea to <code>backup</code> (and <code>license-load-emergency</code>) without a license check, for WinPE and break-glass scenarios. A normal desktop session should still activate to run <code>backup</code> without <code>--recovery-mode</code>.</p>
+      <p><strong>Recovery mode (<code>--recovery-mode</code>):</strong> extends the same idea to <code>backup</code> without a license check, for WinPE and break-glass scenarios. A normal desktop session should still activate to run <code>backup</code> without <code>--recovery-mode</code>.</p>
       <p>The license is <strong>bound to the current machine</strong> (Windows computer name). Copying the repo to another PC does not allow that PC to use the same license; the client detects the machine mismatch and refuses to run. Refresh requests send the current machine id so the server can reject cloned installs.</p>
       <p>BSAFE activates against the licensing server, caches the entitlement in the Windows registry (machine-wide cache key), and enforces policy locally. This supports service installs and temporary offline operation until the token nears expiry.</p>
       <pre><code># Activate license and cache entitlement token (required before using the repo)
@@ -1130,12 +1130,13 @@ bsafe.exe license-status
 bsafe.exe license-refresh</code></pre>
       <p><strong>Note:</strong> license cache is machine-level in HKLM. <code>--repo</code> is optional for license commands (e.g. when reporting status for a specific repo).</p>
       <p><strong>Dev/test TLS bypass:</strong> if the licensing server is using a self-signed or unavailable certificate during development, add <code>--dont-verify-cert</code> to <code>license-activate</code> and/or <code>license-refresh</code>. This is opt-in and should not be used in production.</p>
+      <p><strong>BSAFE Agent (License tab):</strong> the <em>Do not verify cert</em> checkbox is hidden unless an administrator sets <code>HKLM\SOFTWARE\bsafe\Config</code> value <code>ShowLicenseDontVerifyCert</code> (REG_DWORD) to a non-zero value, then restarts <code>bsafe_ui.exe</code>.</p>
 
       <p>If the licensing endpoint changes, you can override it during refresh (and the cache is updated to the new URL):</p>
       <pre><code>bsafe.exe license-refresh --license-server https://license.example.com</code></pre>
       <p>To remove the cached machine license (for reprovisioning/testing):</p>
       <pre><code>bsafe.exe license-clear-cache</code></pre>
-      <p><strong>PE disk (emergency token):</strong> put <code>bsafe-emergency.token</code> on WinPE or air-gapped media when you want to preload entitlement with <code>license-load-emergency</code> (optional). It is not a way to skip licensing on a normal desktop install. Generate the file from the licensing Account page or from BSAFE Manager Settings (portal proxy). In <code>--recovery-mode</code>, BSAFE does not require a license: recovery is open because using the repo implies a prior paid backup.</p>
+      <p><strong>PE disk:</strong> use the <strong>BSAFE Recovery</strong> build for restore and read-only work against an existing repo without a machine license. To append backups into an existing repo from recovery media, use full <code>bsafe.exe</code> with <code>--recovery-mode</code>. That path does not replace normal desktop activation for day-to-day backups.</p>
 
       <h3>What is enforced</h3>
       <ul>

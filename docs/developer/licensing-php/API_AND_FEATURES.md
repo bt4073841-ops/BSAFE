@@ -20,7 +20,7 @@ Complete list of routes, API endpoints, admin sections, and CLI for the PHP lice
 | `/oauth/microsoft/callback` | Microsoft OAuth callback |
 | `/signup` | Create account (request code, verify code) |
 | `/reset-password` | Password reset (request code, verify and set new password) |
-| `/account` | User dashboard: licenses, machines, BSAFE Manager connection keys, upgrade, emergency token, profile, password, delete account |
+| `/account` | User dashboard: licenses, machines, BSAFE Manager connection keys, upgrade, recovery guidance, profile, password, delete account |
 | `/alerts` | Alerts (renewals, payment failures, security, maintenance); members only |
 | `/support` | Contact support form; members only |
 | `/downloads` | Agent and Manager installers; members only |
@@ -74,7 +74,6 @@ Session JWT and long-lived **manager connection keys** (My account → BSAFE Man
 | POST | `/api/account/billing-portal` | Returns `{"url":"..."}` for Stripe Customer Portal (CSRF; requires `stripeCustomerId` on profile) |
 | POST | `/api/account/password` | Change password (CSRF) |
 | POST | `/api/account/delete` | Delete account (CSRF) |
-| POST | `/api/account/emergency-token` | Generate and download `bsafe-emergency.token` (octet-stream). Body: `licenseId`, `repoPath`. CSRF when no Bearer; Bearer = portal JWT or Manager key + `X-BSAFE-Manager-App-Id`. Optional PE preload (`license-load-emergency`); not normal desktop activate. |
 
 ### Alerts (Bearer JWT)
 
@@ -116,7 +115,6 @@ Session JWT and long-lived **manager connection keys** (My account → BSAFE Man
 | POST | `/api/licenses/activate` | Activate machine (license key in body) |
 | POST | `/api/licenses/refresh` | Refresh entitlement (license key in body) |
 | POST | `/api/licenses/revoke` | Revoke machine. Body: `licenseKey`, `machineId`. Browser: CSRF + cookie session. `Authorization: Bearer` (portal JWT or Manager key + `X-BSAFE-Manager-App-Id`): CSRF not required. |
-| POST | `/api/licenses/emergency-token/upload` | Optional server-side archive: validates license key + machine activation, stores base64 token in `lic-data` (not used by shipped Agent/Manager; prefer `POST /api/account/emergency-token`) |
 
 ### Updates (agent)
 

@@ -36,14 +36,6 @@
         <li><code>/api/updates/report</code> response: apiVersion/contract/status/errorCode/message with accepted + eventId.</li>
       </ul>
 
-      <h2>Emergency token (offline recovery)</h2>
-      <ul>
-        <li><code>emergency_token</code>: file format <code>bsafe-emergency.token</code>; versioned header; base64 payload.</li>
-        <li><code>repoPath</code>: canonical repo path; client enforces <code>--repo</code> must match.</li>
-        <li><code>purpose</code>: JWT claim <code>offline_emergency</code>; no expiry.</li>
-        <li><code>accountBindingId</code>: first 32 chars of SHA256 hex of accountSecret; client verifies binding.</li>
-      </ul>
-
       <h2>Snapshot list text lines (tab-separated)</h2>
       <p>Used in IPC <code>output</code> for <code>list_snapshots</code>, <code>list_disk_volumes</code> (with <code>bdm</code>), and in <code>bsafe.exe list --telemetry</code>. Full semantics: <a href="../bsafe/REPO_SNAPSHOT_AND_SIZE_REPORTING.html">Repo snapshot listing and backup size reporting</a>.</p>
       <ul>

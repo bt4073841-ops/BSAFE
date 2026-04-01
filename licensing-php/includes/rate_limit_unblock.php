@@ -25,8 +25,6 @@ const RATE_LIMIT_FILES = [
     'support_user' => [5, 3600, 'Support messages exceeded (5/hour)', 'user'],
     'support_ip' => [10, 60, 'Support requests per IP (10/min)', 'ip'],
     'checkout' => [10, 60, 'Checkout attempts per IP (10/min)', 'ip'],
-    'emergency_token' => [10, 60, 'Emergency token requests per IP (10/min)', 'ip'],
-    'emergency_token_upload' => [20, 60, 'Emergency token uploads per IP (20/min)', 'ip'],
     'unsafe_url' => [5, 3600, 'Unsanitized or dangerous URL in request', 'ip'],
     'reseller_apply' => [5, 3600, 'Reseller applications per IP (5/hour)', 'ip'],
     'nonprofit_apply' => [5, 3600, 'Nonprofit applications per IP (5/hour)', 'ip'],
@@ -69,8 +67,6 @@ const RATE_LIMIT_DESCRIPTIONS = [
     'checkout' => 'Checkout session creation attempts per IP. Prevents checkout abuse.',
     'reseller_apply' => 'Reseller program applications per IP.',
     'nonprofit_apply' => 'Nonprofit discount applications per IP.',
-    'emergency_token' => 'Emergency token generation requests per IP. Limits offline recovery abuse.',
-    'emergency_token_upload' => 'Emergency token uploads per IP. Limits token sync abuse.',
     'account_pw_change' => 'Account password change attempts per logged-in user.',
     'manager_token_create' => 'BSAFE Manager connection keys created per account (revoke old keys if you hit the limit).',
 ];
@@ -201,7 +197,7 @@ function rate_limit_unblock_by_ip(string $dataDir, string $ip): int {
     $clean = trim($ip);
     if ($clean === '' || strlen($clean) > 45 || preg_match('/[\s\r\n]/', $clean)) return 0;
     $count = 0;
-    $ipBasedFiles = ['admin_access_ip', 'login_ip', 'pw_reset_ip', 'signup_ip', 'support_ip', 'checkout', 'emergency_token', 'emergency_token_upload', 'unsafe_url', 'reseller_apply', 'nonprofit_apply'];
+    $ipBasedFiles = ['admin_access_ip', 'login_ip', 'pw_reset_ip', 'signup_ip', 'support_ip', 'checkout', 'unsafe_url', 'reseller_apply', 'nonprofit_apply'];
     foreach ($ipBasedFiles as $baseKey) {
         $file = $dataDir . DIRECTORY_SEPARATOR . 'rate_' . preg_replace('/[^a-z0-9_]/', '', $baseKey) . '.json';
         if (is_file($file)) {

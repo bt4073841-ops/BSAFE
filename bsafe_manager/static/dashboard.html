@@ -77,6 +77,10 @@
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 01-2.83 2.83l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 01-4 0v-.09A1.65 1.65 0 009 19.4a1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 01-2.83-2.83l.06-.06A1.65 1.65 0 004.68 15a1.65 1.65 0 00-1.51-1H3a2 2 0 010-4h.09A1.65 1.65 0 004.6 9a1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 012.83-2.83l.06.06A1.65 1.65 0 009 4.68a1.65 1.65 0 001-1.51V3a2 2 0 014 0v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 012.83 2.83l-.06.06A1.65 1.65 0 0019.4 9a1.65 1.65 0 001.51 1H21a2 2 0 010 4h-.09a1.65 1.65 0 00-1.51 1z"/></svg>
       <span>Settings</span>
     </a>
+    <a href="#" data-panel="portal" onclick="showTab('portal',this)">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M10 13a5 5 0 007.54.54l3-3a5 5 0 00-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 00-7.54-.54l-3 3a5 5 0 007.07 7.07l1.71-1.71"/></svg>
+      <span>Licensing portal</span>
+    </a>
     <a href="#" data-panel="audit" onclick="showTab('audit',this)" id="navAudit" style="display:none">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
       <span>Audit Log</span>
@@ -106,6 +110,10 @@
   <div class="topbar-title" id="topbarTitle">Dashboard</div>
   <div class="topbar-spacer"></div>
   <input class="topbar-search" id="globalSearch" type="text" placeholder="Search agents, machines...">
+  <button type="button" class="topbar-portal-chip topbar-portal-off" id="topbarPortalChip" onclick="goToPortalTab(event)" title="Licensing portal connection">
+    <span class="topbar-portal-dot off" aria-hidden="true"></span>
+    <span class="topbar-portal-label">Licensing not linked</span>
+  </button>
   <div class="topbar-info" id="refreshInfo">Loading...</div>
   <button class="btn btn-ghost btn-sm" onclick="refresh()" title="Refresh now">Refresh</button>
 </div>
@@ -237,24 +245,6 @@
     </div>
   </div>
   <div class="panel-card">
-    <h3>Licensing portal (read-only)</h3>
-    <div class="detail">Connect to your account on the BSAFE licensing site. Sign in, open <strong>My account</strong>, then <strong>BSAFE Manager connection</strong>. Click <strong>Generate connection key</strong>. You will get two values (like Microsoft Entra): a <strong>manager app ID</strong> (<code>bsapp_</code>...) and a one-time <strong>manager key</strong> (<code>bsm_</code>...). Paste both below and save. Optionally set a <strong>connection name</strong> so this pair is easy to spot on the website (and in the Manager). One pair per Manager; you can revoke pairs on the website anytime. Values are stored only on this server. After you save and refresh the overview, you can download an optional <strong>PE media</strong> <code>bsafe-emergency.token</code> from this panel (proxied from the licensing server) for <code>license-load-emergency</code> preload. Use <strong>https</strong> in production; <strong>http</strong> only for localhost.</div>
-    <div class="form-grid" style="margin-top:.5rem">
-      <div class="form-row"><label for="settingsPortalConnectionLabel">Connection name</label><input id="settingsPortalConnectionLabel" type="text" placeholder="e.g. Production Manager (optional; syncs to licensing site)" maxlength="120" spellcheck="true" autocomplete="off"></div>
-      <div class="form-row"><label for="settingsPortalBaseUrl">Licensing site URL</label><input id="settingsPortalBaseUrl" type="text" placeholder="https://www.bsafesoft.com" autocomplete="off"></div>
-      <div class="form-row"><label for="settingsManagerAppId">Manager app ID</label><input id="settingsManagerAppId" type="text" placeholder="bsapp_... (from My account)" spellcheck="false" autocomplete="off"></div>
-      <div class="form-row"><label for="settingsManagerKey">Manager key</label><div class="pw-wrap"><input id="settingsManagerKey" type="password" placeholder="bsm_... shown once; leave blank to keep saved key" spellcheck="false" autocomplete="off"></div></div>
-      <div class="form-row"><label>Key saved on server</label><input id="settingsPortalJwtHint" type="text" readonly placeholder="Not configured"></div>
-    </div>
-    <div class="inline-form" style="margin-top:.5rem;flex-wrap:wrap;gap:.5rem">
-      <button type="button" class="btn btn-primary btn-sm" id="btnPortalSave" onclick="savePortalSettings()">Save connection</button>
-      <button type="button" class="btn btn-sm" id="btnPortalDisconnect" onclick="disconnectPortal()">Disconnect</button>
-      <button type="button" class="btn btn-sm" id="btnPortalRefresh" onclick="refreshPortalOverview()">Refresh overview</button>
-      <a class="btn btn-sm" id="linkPortalAccount" href="#" target="_blank" rel="noopener noreferrer">Open account in browser</a>
-    </div>
-    <div id="portalOverviewBox" class="detail" style="margin-top:.75rem;max-height:28rem;overflow:auto"></div>
-  </div>
-  <div class="panel-card">
     <h3>Server Info</h3>
     <div class="form-grid">
       <div class="form-row"><label>Version</label><input id="settingsVersion" type="text" readonly></div>
@@ -262,6 +252,30 @@
       <div class="form-row"><label>TLS</label><input id="settingsTls" type="text" readonly></div>
       <div class="form-row"><label>Agents Connected</label><input id="settingsAgentCount" type="text" readonly></div>
     </div>
+  </div>
+</div>
+
+<!-- Licensing portal (separate from Settings) -->
+<div class="panel" id="panelPortal">
+  <div class="section-header"><h2>Licensing portal</h2></div>
+  <div class="panel-card">
+    <ul class="portal-help-list">
+      <li>On the licensing site: <strong>My account</strong> → <strong>BSAFE Manager connection</strong> → <strong>Generate</strong>.</li>
+      <li>Copy <code>bsapp_…</code> and one-time <code>bsm_…</code>; paste here. Blank key = keep existing.</li>
+      <li>Rename this connection on the website if needed. HTTPS in production.</li>
+    </ul>
+    <div class="form-grid" style="margin-top:.75rem">
+      <div class="form-row"><label for="settingsPortalBaseUrl">Site URL</label><input id="settingsPortalBaseUrl" type="text" placeholder="https://www.bsafesoft.com" autocomplete="off"></div>
+      <div class="form-row"><label for="settingsManagerAppId">Manager app ID</label><input id="settingsManagerAppId" type="text" placeholder="bsapp_…" spellcheck="false" autocomplete="off"></div>
+      <div class="form-row"><label for="settingsManagerKey">Manager key</label><div class="pw-wrap"><input id="settingsManagerKey" type="password" placeholder="bsm_… (optional if unchanged)" spellcheck="false" autocomplete="off"></div></div>
+    </div>
+    <div class="inline-form" style="margin-top:.75rem;flex-wrap:wrap;gap:.5rem">
+      <button type="button" class="btn btn-primary btn-sm" id="btnPortalSave" onclick="savePortalSettings()">Save</button>
+      <button type="button" class="btn btn-sm" id="btnPortalDisconnect" onclick="disconnectPortal()">Disconnect</button>
+      <button type="button" class="btn btn-sm" id="btnPortalRefresh" onclick="refreshPortalOverview()">Refresh overview</button>
+      <a class="btn btn-sm" id="linkPortalAccount" href="#" target="_blank" rel="noopener noreferrer">Open account</a>
+    </div>
+    <div id="portalOverviewBox" class="detail" style="margin-top:.75rem;max-height:28rem;overflow:auto"></div>
   </div>
 </div>
 
@@ -322,7 +336,7 @@
   <!-- Overview sub-tab -->
   <div class="mtab-panel active" id="mtabOverview">
     <h3 class="agent-landing-title">Overview</h3>
-    <p class="agent-landing-sub">Machine identity, license, repo path, live activity, and recent reports.</p>
+    <p class="agent-landing-sub">Machine identity, license (per agent), default backup repo path, live activity, and recent reports.</p>
     <div class="cards" id="machInfoCards"></div>
     <div id="machLiveActivity" style="margin-bottom:1.25rem"></div>
     <div id="machAgentActions" style="margin-bottom:1.25rem"></div>
@@ -736,13 +750,13 @@
   <!-- License sub-tab -->
   <div class="mtab-panel" id="mtabLicense">
     <h3 class="agent-landing-title">License</h3>
-    <p class="agent-landing-sub">View activation status from the agent and queue license commands remotely.</p>
+    <p class="agent-landing-sub">Activation is per machine (agent registry), not per backup folder. Status loads automatically; use Refresh after activate or refresh.</p>
     <div class="panel-card">
       <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:.75rem">
         <h3 style="margin:0">License Status</h3>
         <button class="btn btn-ghost btn-sm" onclick="loadRemoteLicenseStatus()">Refresh</button>
       </div>
-      <div id="remoteLicenseContent" class="detail" style="color:var(--muted)">Click Refresh to load license status from agent.</div>
+      <div id="remoteLicenseContent" class="detail" style="color:var(--muted)">Loading license status from agent…</div>
     </div>
     <div class="panel-card" id="machLicSection">
       <h3>License Actions</h3>
@@ -750,15 +764,15 @@
       <div class="form-grid" style="margin-top:.5rem">
         <div class="form-row" id="licKeyPortalRow" style="display:none">
           <label for="licKeyPortalSelect">License from portal account</label>
-          <select id="licKeyPortalSelect" aria-describedby="licKeyPortalHint"></select>
-          <p id="licKeyPortalHint" class="field-hint" style="margin:.35rem 0 0;max-width:36rem">When this Manager is connected to the licensing site (Settings), pick a license here. The key is copied into the manual field below.</p>
+          <select id="licKeyPortalSelect"></select>
         </div>
         <div class="form-row">
           <label for="licKey">License key (manual)</label>
           <input id="licKey" type="text" placeholder="BSAFE-XXXX-XXXX-XXXX-XXXX" spellcheck="false" autocomplete="off">
         </div>
-        <p class="detail" style="grid-column:1/-1;margin:0;max-width:40rem;font-size:.88rem">If the licensing site is unreachable, or you are using a key that is not on this account, type or paste the full key here. You can also edit the field after choosing from the dropdown.</p>
-        <div class="form-row"><label style="display:flex;align-items:center;gap:.4rem;text-transform:none;letter-spacing:0;color:var(--text)"><input id="licDontVerify" type="checkbox"> Don't verify cert</label></div>
+        <div class="form-row" id="licDontVerifyRow" style="display:none" title="Shown when the Manager server has registry DWORD HKLM SOFTWARE bsafe Manager ShowLicenseDontVerifyCert = 1">
+          <label style="display:flex;align-items:center;gap:.4rem;text-transform:none;letter-spacing:0;color:var(--text)"><input id="licDontVerify" type="checkbox"> Don't verify cert (dev only)</label>
+        </div>
       </div>
       <div class="qa-actions" style="margin-top:.75rem">
         <button class="btn btn-primary btn-sm" onclick="queueLicenseActivate()">Activate</button>
@@ -806,7 +820,7 @@
                 <option value="plan-list">Plan list</option>
                 <option value="plan-run">Plan run</option>
               </optgroup>
-              <optgroup label="License">
+              <optgroup label="License (machine; no repo in args)">
                 <option value="license-status">License status</option>
                 <option value="license-refresh">License refresh</option>
                 <option value="license-clear-cache">License clear cache</option>

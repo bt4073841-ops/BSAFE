@@ -12,6 +12,20 @@ class PdoStore implements LicensingStorageInterface {
 
     public function __construct(PDO $pdo) {
         $this->pdo = $pdo;
+        $this->ensureUsersLocalPasswordAuthColumn();
+    }
+
+    private function ensureUsersLocalPasswordAuthColumn(): void {
+        static $done = false;
+        if ($done) {
+            return;
+        }
+        $done = true;
+        try {
+            $this->pdo->exec('ALTER TABLE users ADD COLUMN local_password_auth INTEGER NOT NULL DEFAULT 1');
+        } catch (PDOException $e) {
+            /* duplicate column */
+        }
     }
 
     /** Expose PDO for session handler and other internal use. */
@@ -24,14 +38,14 @@ class PdoStore implements LicensingStorageInterface {
     }
 
     public function findUserByEmail(string $email): ?array {
-        $st = $this->pdo->prepare('SELECT id, email, password_hash, account_status FROM users WHERE email = ?');
+        $st = $this->pdo->prepare('SELECT id, email, password_hash, account_status, COALESCE(local_password_auth, 1) AS local_password_auth FROM users WHERE email = ?');
         $st->execute([strtolower(trim($email))]);
         $row = $st->fetch(PDO::FETCH_ASSOC);
         return $row ?: null;
     }
 
     public function findUserById(string $userId): ?array {
-        $st = $this->pdo->prepare('SELECT id, email, password_hash, account_status, COALESCE(user_type, \'user\') AS user_type FROM users WHERE id = ?');
+        $st = $this->pdo->prepare('SELECT id, email, password_hash, account_status, COALESCE(user_type, \'user\') AS user_type, COALESCE(local_password_auth, 1) AS local_password_auth FROM users WHERE id = ?');
         $st->execute([$userId]);
         $row = $st->fetch(PDO::FETCH_ASSOC);
         return $row ?: null;
@@ -274,7 +288,7 @@ class PdoStore implements LicensingStorageInterface {
         $st = $this->pdo->prepare('SELECT user_id, full_name, company_name, mfa_email_enabled, timezone, date_locale, COALESCE(stripe_customer_id, \'\') AS stripe_customer_id FROM user_profiles WHERE user_id = ?');
         $st->execute([$userId]);
         $pro = $st->fetch(PDO::FETCH_ASSOC);
-        $st = $this->pdo->prepare('SELECT email FROM users WHERE id = ?');
+        $st = $this->pdo->prepare('SELECT email, COALESCE(local_password_auth, 1) AS local_password_auth FROM users WHERE id = ?');
         $st->execute([$userId]);
         $u = $st->fetch(PDO::FETCH_ASSOC);
         if (!$pro || !$u) return null;
@@ -312,6 +326,7 @@ class PdoStore implements LicensingStorageInterface {
                 'timezone' => $pro['timezone'] ?? 'UTC',
                 'date_locale' => $pro['date_locale'] ?? '',
                 'stripeCustomerId' => trim((string) ($pro['stripe_customer_id'] ?? '')),
+                'local_password_auth' => ((int) ($u['local_password_auth'] ?? 1)) === 1,
             ],
             'licenses' => $licenses,
             'identities' => $identities,
@@ -492,13 +507,14 @@ class PdoStore implements LicensingStorageInterface {
         return $out ?? ['created' => false, 'licenseKey' => null];
     }
 
-    public function createUser(string $id, string $email, string $passwordHash, string $now, string $fullName = '', string $companyName = ''): void {
-        $this->pdo->prepare('INSERT INTO users(id, email, password_hash, created_at, terms_accepted_at, terms_version, account_status) VALUES (?,?,?,?,?,?,?)')->execute([$id, $email, $passwordHash, $now, '', '', 'active']);
+    public function createUser(string $id, string $email, string $passwordHash, string $now, string $fullName = '', string $companyName = '', bool $localPasswordAuth = true): void {
+        $lpa = $localPasswordAuth ? 1 : 0;
+        $this->pdo->prepare('INSERT INTO users(id, email, password_hash, created_at, terms_accepted_at, terms_version, account_status, local_password_auth) VALUES (?,?,?,?,?,?,?,?)')->execute([$id, $email, $passwordHash, $now, '', '', 'active', $lpa]);
         $this->pdo->prepare('INSERT OR REPLACE INTO user_profiles(user_id, full_name, company_name, mfa_email_enabled, created_at, updated_at) VALUES (?,?,?,0,?,?)')->execute([$id, $fullName, $companyName, $now, $now]);
     }
 
     public function updateUserPassword(string $userId, string $passwordHash): void {
-        $this->pdo->prepare('UPDATE users SET password_hash = ? WHERE id = ?')->execute([$passwordHash, $userId]);
+        $this->pdo->prepare('UPDATE users SET password_hash = ?, local_password_auth = 1 WHERE id = ?')->execute([$passwordHash, $userId]);
     }
 
     public function setUserAccountStatus(string $userId, string $status): void {

@@ -17,7 +17,7 @@ All paths under `HKLM\SOFTWARE\bsafe` (64-bit). Set by the installer or at runti
 | `SOFTWARE\bsafe\Config` | `ManagerServerUrl` | Manager dashboard URL. |
 | `SOFTWARE\bsafe\Config` | `ManagerApiKey` | Connection Key for Manager enrollment (sent as HTTP `x-api-key`). |
 | `SOFTWARE\bsafe\Config` | `AgentToken` | Per-agent token for Manager WebSocket auth (written by manager hello when used). |
-| `SOFTWARE\bsafe\Config` | `ManagerSkipCertVerify` | 0 or 1. |
+| `SOFTWARE\bsafe\Config` | `ManagerSkipCertVerify` | 0 or 1. When 1, HTTPS calls to the Manager skip TLS certificate validation (WinHTTP flags). Use for self-signed or private-CA Manager certificates on internal networks. The Agent MSI management dialog and **Manage** tab in `bsafe_ui.exe` expose this as a checkbox; the GUI reloads the checkbox from this registry value whenever it refreshes Manager status. |
 | `SOFTWARE\bsafe\Config` | `UpdateChannel` | e.g. `stable`. |
 | `SOFTWARE\bsafe\Config` | `SigningPolicy` | e.g. `sha256-required`. |
 | `SOFTWARE\bsafe\Config` | `ServiceFailureActionsEnabled` | 0 or 1. |
@@ -33,7 +33,7 @@ All paths under `HKLM\SOFTWARE\bsafe` (64-bit). Set by the installer or at runti
 
 ### Installer and Manager enrollment
 
-The MSI writes `ManagerServerUrl`, `ManagerApiKey`, and `ManagerSkipCertVerify` **only** when the user selects **Yes, join a Manager** on the management options page (`MANAGER_JOIN` property not equal to `2`). If you choose **standalone**, those values are **not** created by that component.
+The Agent MSI **always** shows Manager URL, Connection Key, and **Do not verify Manager TLS certificate** on the management options page (`ManagerJoinDlg`) for both first-time install and upgrade (after **Upgrade**). Values are written to the registry **only** when the user selects **Yes, join a Manager** (`MANAGER_JOIN` not equal to `2`). If you choose **standalone**, that component is skipped and those registry values are not created by the installer (you can still set them later in the Agent **Manage** tab or via `bsafe.exe set-server`).
 
 - **Silent install** defaults `MANAGER_JOIN` to `2` (standalone). To enroll silently, pass `MANAGER_JOIN=1` and set `MANAGER_SERVER_URL` and `MANAGER_JOIN_KEY` (see `Product.wxs` properties).
 - If URL or Connection Key is missing or wrong, the service will not send heartbeats and the Manager dashboard will show **no registered agents**. The Agent GUI uses `manager_status`: `hasManager` is `1` only when **both** URL and Connection Key are non-empty; `managerOnline` is `1` when a successful heartbeat occurred within the last two minutes.

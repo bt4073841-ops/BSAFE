@@ -83,6 +83,73 @@ body { background:var(--bg); color:var(--text); font-family:var(--font); line-he
 }
 .topbar-spacer { display:none; }
 .topbar-info { font-size:.78rem; color:var(--dim); white-space:nowrap; }
+
+/* Licensing portal status (operators only): global indicator in top bar */
+.topbar-portal-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.28rem 0.6rem;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--surface2);
+  color: var(--muted);
+  font-size: 0.72rem;
+  font-weight: 600;
+  cursor: pointer;
+  font-family: inherit;
+  white-space: nowrap;
+  transition: border-color 0.15s, background 0.15s, color 0.15s;
+}
+.topbar-portal-chip:hover {
+  border-color: var(--border-hover);
+  color: var(--text-bright);
+}
+.topbar-portal-chip.topbar-portal-on {
+  border-color: rgba(22, 163, 74, 0.45);
+  background: var(--green-soft);
+  color: var(--green-text);
+}
+.topbar-portal-chip.topbar-portal-off .topbar-portal-label {
+  color: var(--dim);
+}
+.topbar-portal-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--green);
+  box-shadow: 0 0 0 2px rgba(22, 163, 74, 0.28);
+  flex-shrink: 0;
+}
+.topbar-portal-dot.off {
+  background: var(--dim);
+  box-shadow: none;
+}
+
+.portal-help-list {
+  margin: 0;
+  padding-left: 1.2rem;
+  color: var(--muted);
+  font-size: 0.86rem;
+  line-height: 1.55;
+  max-width: 42rem;
+}
+.portal-help-list li {
+  margin: 0.4rem 0;
+}
+.portal-help-list code {
+  font-size: 0.8rem;
+  color: var(--text);
+  background: var(--surface2);
+  padding: 0.08rem 0.28rem;
+  border-radius: 4px;
+}
+
+@media (max-width: 900px) {
+  .topbar-search { width: min(140px, 28vw); }
+  .topbar-portal-label { display: none; }
+  .topbar-portal-chip { padding: 0.3rem 0.45rem; }
+}
 .topbar-search { padding:.4rem .65rem; background:var(--surface2); border:1px solid rgba(70, 82, 150, 0.35); border-radius:6px; color:var(--text-bright); font-size:.82rem; outline:none; width:260px; transition:border-color .15s; }
 .topbar-search:focus { border-color:var(--accent); }
 .topbar-search::placeholder { color:var(--dim); }
@@ -102,6 +169,23 @@ body { background:var(--bg); color:var(--text); font-family:var(--font); line-he
 .card h3 { font-size:.7rem; color:var(--dim); text-transform:uppercase; letter-spacing:.06em; margin-bottom:.4rem; }
 .card .value { font-size:1.6rem; font-weight:700; }
 .card .sub { font-size:.75rem; color:var(--muted); margin-top:.15rem; }
+/* Machine overview: linked metrics open the matching sub-tab */
+.cards .card-metric-link {
+  cursor: pointer;
+  transition: border-color .2s, background .15s, box-shadow .15s;
+}
+.cards .card-metric-link:hover {
+  border-color: var(--border-hover);
+  background: var(--surface-hover);
+  box-shadow: 0 0 0 1px var(--accent-soft);
+}
+.cards .card-metric-link:focus {
+  outline: none;
+}
+.cards .card-metric-link:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
 
 /* ---- Status colors ---- */
 .status-ok { color:var(--green); }

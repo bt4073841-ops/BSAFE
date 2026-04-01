@@ -66,10 +66,10 @@
 
       <h2>Step 4 - Configure licensing and Manager (if used)</h2>
       <ol>
-        <li><strong>License</strong> tab: set <strong>License server URL</strong> and your <strong>License Key</strong> (<code>BSAFE-...</code>). Use <strong>Activate</strong> when you are ready (after optional <strong>Do not verify cert</strong> for dev/test only).</li>
+        <li><strong>License</strong> tab: set <strong>License server URL</strong> and your <strong>License Key</strong> (<code>BSAFE-...</code>). Use <strong>Activate</strong> when you are ready. Optional <strong>Do not verify cert</strong> (dev/test) appears only after an admin sets registry <code>ShowLicenseDontVerifyCert</code> under <code>HKLM\SOFTWARE\bsafe\Config</code> and restarts the app.</li>
         <li>If your org uses <strong>BSAFE Manager</strong>, open <strong>Manage</strong> and set <strong>Manager URL</strong> and <strong>API Key</strong>, then <strong>Save</strong> or <strong>Test Connection</strong>. Manager credentials are not entered on the License screen.</li>
       </ol>
-      <p>For dev/test only with self-signed certs, enable <code>Do not verify cert</code>.</p>
+      <p>For dev/test only with self-signed certs, an administrator can enable the optional <code>Do not verify cert</code> control via registry (see <a href="USER_CONFIGURATOR_REFERENCE.html">Agent UI map</a>).</p>
       <div class="callout callout-dev">
         <div class="callout-title">Dev/Test only</div>
         <p>Do not leave cert verification disabled in production environments.</p>

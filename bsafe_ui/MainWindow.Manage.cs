@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.IO;
+using Microsoft.Win32;
 using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Text;
@@ -46,6 +47,7 @@ public partial class MainWindow
     private readonly TextBox _apiKeyBox = new();
     private readonly CheckBox _dontVerifyCheck = new()
     {
+        Visibility = Visibility.Collapsed,
         Content = new TextBlock
         {
             Text = "Do not verify cert (needed for self-signed or dev servers)",
@@ -94,7 +96,8 @@ public partial class MainWindow
     {
         Content = new TextBlock
         {
-            Text = "Do not verify cert",
+            Text = "Do not verify TLS certificate to Manager (typical for internal HTTPS, self-signed, or private CA)",
+            TextWrapping = TextWrapping.Wrap,
             Foreground = new SolidColorBrush(System.Windows.Media.Color.FromArgb(255, 200, 210, 230))
         }
     };
@@ -161,7 +164,7 @@ public partial class MainWindow
             {
                 new TextBlock
                 {
-                    Text = "Connect this client to a BSAFE Manager for centralized monitoring, remote commands, and fleet management.",
+                    Text = "Connect this agent to a BSAFE Manager for centralized monitoring, remote commands, and fleet management. If the Manager uses HTTPS with a certificate that is not trusted by Windows (common on internal networks), enable the TLS option below.",
                     FontSize = 12,
                     TextWrapping = TextWrapping.Wrap,
                     Foreground = new SolidColorBrush(System.Windows.Media.Color.FromArgb(170, 140, 150, 180))
@@ -169,7 +172,7 @@ public partial class MainWindow
                 _managerPlanNoteText,
                 Labeled("Manager URL", StyledInput(_managerUrlBox)),
                 Labeled("Connection Key", StyledInput(_managerApiKeyBox)),
-                StyledInput(_managerIgnoreCertCheck),
+                Labeled("Manager HTTPS / TLS", _managerIgnoreCertCheck),
                 Row(
                     BtnSub("Save", async (_, _) => await SaveManagerSettingsAsync()),
                     BtnSub("Test Connection", async (_, _) => await TestManagerConnectionAsync()),
@@ -180,6 +183,32 @@ public partial class MainWindow
         }, 16, 14));
         return sp;
     }
+
+    /// <summary>HKLM\SOFTWARE\bsafe\Config ShowLicenseDontVerifyCert (REG_DWORD ≠ 0): show License tab TLS bypass checkbox.</summary>
+    private static bool IsLicenseDontVerifyCertRegistryEnabled()
+    {
+        try
+        {
+            using var k = Registry.LocalMachine.OpenSubKey(@"SOFTWARE\bsafe\Config", writable: false);
+            if (k == null) return false;
+            var v = k.GetValue("ShowLicenseDontVerifyCert");
+            return v switch
+            {
+                int i => i != 0,
+                uint u => u != 0,
+                long l => l != 0,
+                string s => int.TryParse(s.Trim(), out var n) && n != 0,
+                _ => false
+            };
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    private string LicenseDontVerifyForIpc()
+        => IsLicenseDontVerifyCertRegistryEnabled() && _dontVerifyCheck.IsChecked == true ? "1" : "0";
 
     private StackPanel BuildLicenseSection()
     {
@@ -206,7 +235,7 @@ public partial class MainWindow
             {
                 ["server"] = server,
                 ["licenseKey"] = licKey,
-                ["dontVerify"] = _dontVerifyCheck.IsChecked == true ? "1" : "0"
+                ["dontVerify"] = LicenseDontVerifyForIpc()
             };
             await ExecuteIpcAsync("license_activate", licenseFields);
         });
@@ -234,7 +263,7 @@ public partial class MainWindow
                     {
                         var srv = _licenseServerUrlBox.Text?.Trim();
                         if (string.IsNullOrWhiteSpace(srv)) srv = ManagedApiServerUrl;
-                        var f = new Dictionary<string, string> { ["server"] = srv, ["dontVerify"] = _dontVerifyCheck.IsChecked == true ? "1" : "0" };
+                        var f = new Dictionary<string, string> { ["server"] = srv, ["dontVerify"] = LicenseDontVerifyForIpc() };
                         await ExecuteIpcAsync("license_refresh", f);
                     }),
                     BtnSub("Status", async (_, _) => await ExecuteIpcAsync("license_status", null)),
@@ -242,6 +271,13 @@ public partial class MainWindow
                 )
             }
         }, 16, 14));
+        if (IsLicenseDontVerifyCertRegistryEnabled())
+            _dontVerifyCheck.Visibility = Visibility.Visible;
+        else
+        {
+            _dontVerifyCheck.Visibility = Visibility.Collapsed;
+            _dontVerifyCheck.IsChecked = false;
+        }
         return sp;
     }
 
@@ -932,7 +968,7 @@ public partial class MainWindow
     {
         var srv = _licenseServerUrlBox.Text?.Trim();
         if (string.IsNullOrWhiteSpace(srv)) srv = ManagedApiServerUrl;
-        var f = new Dictionary<string, string> { ["server"] = srv, ["dontVerify"] = _dontVerifyCheck.IsChecked == true ? "1" : "0" };
+        var f = new Dictionary<string, string> { ["server"] = srv, ["dontVerify"] = LicenseDontVerifyForIpc() };
         await ExecuteIpcAsync("license_refresh", f);
     }
 
@@ -1163,6 +1199,33 @@ public partial class MainWindow
         }
     }
 
+    private static void ApplyManagerSkipCertCheckboxFromRegistry(CheckBox checkBox)
+    {
+        try
+        {
+            using var k = Registry.LocalMachine.OpenSubKey(@"SOFTWARE\bsafe\Config", writable: false);
+            if (k?.GetValue("ManagerSkipCertVerify") is not { } raw)
+            {
+                checkBox.IsChecked = false;
+                return;
+            }
+            var on = raw switch
+            {
+                int i => i != 0,
+                uint u => u != 0,
+                long l => l != 0,
+                byte b => b != 0,
+                string s => s is "1" or "#1",
+                _ => false
+            };
+            checkBox.IsChecked = on;
+        }
+        catch
+        {
+            // Keep current checkbox state if registry is unreadable
+        }
+    }
+
     private async Task RefreshManagerStatusAsync()
     {
         try
@@ -1176,6 +1239,7 @@ public partial class MainWindow
                 _managerUrlBox.Text = _lastManagerUrl;
             else if (string.IsNullOrWhiteSpace(_managerUrlBox.Text))
                 _managerUrlBox.Text = "https://localhost:8443";
+            ApplyManagerSkipCertCheckboxFromRegistry(_managerIgnoreCertCheck);
         }
         catch (Exception ex)
         {

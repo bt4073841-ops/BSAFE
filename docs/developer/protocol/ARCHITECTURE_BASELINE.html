@@ -18,7 +18,7 @@
       <h1>BSAFE Architecture</h1>
       <p class="lead">How the installed components work together: executables, service, IPC, installer, and PATH.</p>
 
-      <p>License policy applies to mutating operations (e.g. backup) on a normal install via cached entitlement (activate/refresh). Read-only recovery commands do not require a license. <code>--recovery-mode</code> skips the license check for backup as well. Emergency token files are optional for PE preload (<code>license-load-emergency</code>).</p>
+      <p>License policy applies to mutating operations (e.g. backup) on a normal install via cached entitlement (activate/refresh). Read-only recovery commands do not require a license. <code>--recovery-mode</code> skips the license check for backup as well on an existing repo.</p>
 
       <h2>Installed components</h2>
       <p>The MSI installer places all binaries into <code>C:\Program Files\BSAFE\</code> and registers a Windows service.</p>
@@ -150,7 +150,7 @@ bsafe.exe backup --repo D:\BACKUP --volume C:</pre>
       <pre>backup, restore, list, status, diag,
 plan-add, plan-update, plan-delete, plan-list, plan-run,
 get-details, store-bitlocker,
-license-status, license-refresh, license-clear-cache, license-activate, license-load-emergency,
+license-status, license-refresh, license-clear-cache, license-activate,
 set-server, unset-server, gc, repack, verify, get, browse,
 report-email-get, report-email-set, report-email-clear, report-email-test</pre>
       <p>Commands <strong>not</strong> in the allowlist are blocked with <code>error.policy.blocked</code>. Currently blocked through <code>run_cli</code>:</p>

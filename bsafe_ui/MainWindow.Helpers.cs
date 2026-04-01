@@ -631,7 +631,12 @@ public partial class MainWindow
             if (!silent)
             {
                 if (!result && (verb == "license_activate" || verb == "license_refresh") && IsCertRelatedError(output))
-                    AppendOutput($"[{DateTime.Now:T}] Tip: If using a self-signed or unavailable certificate, check 'Do not verify cert' and try again.");
+                {
+                    if (IsLicenseDontVerifyCertRegistryEnabled())
+                        AppendOutput($"[{DateTime.Now:T}] Tip: If using a self-signed or unavailable certificate, check 'Do not verify cert' on the License tab and try again.");
+                    else
+                        AppendOutput($"[{DateTime.Now:T}] Tip: Self-signed licensing TLS: an admin can set HKLM\\SOFTWARE\\bsafe\\Config DWORD ShowLicenseDontVerifyCert=1, restart BSAFE Agent, then use 'Do not verify cert' on the License tab (dev only).");
+                }
                 if (!result && verb == "report_email_test")
                     AppendOutput($"[{DateTime.Now:T}] Tip: Check SMTP host, port (587 for TLS, 465 for SSL), username/password, and firewall. Many providers require app-specific passwords.");
                 if (!result && string.Equals(errorCode, "error.auth.untrusted_client", StringComparison.Ordinal))

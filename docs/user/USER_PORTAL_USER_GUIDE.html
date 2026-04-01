@@ -83,13 +83,13 @@
       <h2>Using the account dashboard</h2>
       <ul>
         <li>View profile and update account details.</li>
-        <li>Change password.</li>
+        <li>Change password (only when the account uses a BSAFE portal password; Google or Microsoft sign-in hides that section and explains external password management).</li>
         <li>Review licenses and active machine associations.</li>
         <li>Manage linked identities where enabled.</li>
         <li><strong>BSAFE Manager connection:</strong> create a Manager connection pair from <strong>My account -> BSAFE Manager connection</strong>. Copy the <code>bsapp_...</code> manager app ID and one-time <code>bsm_...</code> manager key into your on-prem Manager <strong>Settings</strong> page. You can revoke any pair from the table when a Manager is retired. You can rename a connection from the account page.</li>
         <li><strong>Subscription &amp; billing (Stripe):</strong> after you buy a <strong>monthly subscription</strong> with a card, a <strong>Subscription &amp; billing</strong> section may appear on My Account. Use <strong>Manage subscription &amp; payment methods</strong> to open Stripe&apos;s customer portal (update card, invoices, cancel). It only shows when the site has stored a Stripe customer id for your account.</li>
         <li><strong>Alerts:</strong> an alerts icon (bell) in the nav shows unread count. Click it or go to <code>/alerts</code> to view: licenses nearing renewal, payment failures, login/account security events, and site maintenance notices. Mark alerts as read when done.</li>
-        <li><strong>Emergency token:</strong> repo-bound file for WinPE or air-gapped preload (<code>license-load-emergency</code>). Select a license, enter the repo path (e.g. <code>E:\backups</code>), and download. Restore and read-only recovery commands do not require it. No expiry, no usage limit.</li>
+        <li><strong>Recovery:</strong> the Recovery tab explains WinPE and <code>--recovery-mode</code>. Restore and read-only recovery commands against an existing repo do not require a separate portal download.</li>
       </ul>
       <figure class="doc-screenshot">
         <img src="images/portal-account-overview.png" alt="Portal account overview" loading="lazy">

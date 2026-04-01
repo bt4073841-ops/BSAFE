@@ -167,7 +167,6 @@ struct Args {
   std::string licenseMachineId;    // optional override: --machine-id
   bool recoveryMode = false;       // --recovery-mode: recovery command allowlist + no license check for those commands
   std::string peBackupTokenSource; // --pe-backup-token (legacy; accepted, unused)
-  std::string emergencyTokenSource; // --emergency-token <file:path|env:VAR> or auto-discover repo/bsafe-emergency.token
 
   // plan support (multi-plan + high rescue)
   std::string planName;           // --plan <name> or plan-* --name <name>

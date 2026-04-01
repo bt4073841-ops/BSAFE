@@ -7,6 +7,8 @@ const LIC_SERVER_URL = 'https://www.bsafesoft.com';
 var effectiveLicenseServerUrl = LIC_SERVER_URL;
 /** True after last /api/settings load when portal credential is stored on the Manager. */
 var portalJwtConfigured = false;
+/** License tab: allow --dont-verify-cert only when Manager host has HKLM\SOFTWARE\bsafe\Manager ShowLicenseDontVerifyCert = 1. */
+var showLicenseDontVerifyUi = false;
 /** Licenses from last successful portal overview (for License tab dropdown). */
 var portalAccountLicenses = [];
 var csrfToken = '';
@@ -649,9 +651,29 @@ function deliveryCell(c) {
 // Helpers - badges, dots, status
 // ---------------------------------------------------------------------------
 function badge(r) {
-  var t = String(r == null ? '' : r);
-  var c = t === 'success' ? 'success' : t === 'warning' ? 'warning' : (t === 'cancelled' || t === 'expired') ? 'cancelled' : t === 'idle' || t === 'unknown' ? 'neutral' : 'failure';
-  return '<span class="badge badge-' + c + '">' + escHtml(t) + '</span>';
+  var raw = String(r == null ? '' : r);
+  var t = raw.toLowerCase();
+  var c =
+    t === 'success' || t === 'ok' ? 'success'
+    : t === 'warning' || t === 'warn' ? 'warning'
+    : t === 'cancelled' || t === 'expired' ? 'cancelled'
+    : t === 'idle' || t === 'unknown' || t === 'info' || t === 'debug' || t === 'trace' ? 'neutral'
+    : t === 'failure' || t === 'fail' || t === 'failed' || t === 'error' || t === 'err' ? 'failure'
+    : 'neutral';
+  return '<span class="badge badge-' + c + '">' + escHtml(raw) + '</span>';
+}
+
+/** Audit log outcomes (ok, success, failure, initiated, …); do not treat "ok" as failure. */
+function auditOutcomeBadge(outcome) {
+  var raw = String(outcome == null ? '' : outcome);
+  var t = raw.toLowerCase();
+  var c =
+    t === 'success' || t === 'ok' || t === 'pass' || t === 'passed' ? 'success'
+    : t === 'failure' || t === 'fail' || t === 'failed' || t === 'error' || t === 'denied' || t === 'rejected' ? 'failure'
+    : t === 'warning' || t === 'warn' ? 'warning'
+    : t === 'cancelled' || t === 'expired' ? 'cancelled'
+    : 'neutral';
+  return '<span class="badge badge-' + c + '">' + escHtml(raw || '—') + '</span>';
 }
 
 /** Badge styling from normalized status key; label is user-facing text (Commands queue, etc.). */
@@ -666,7 +688,12 @@ function statusDisplayBadge(statusRaw, labelText) {
   return '<span class="badge badge-' + c + '">' + escHtml(show) + '</span>';
 }
 function dot(r) {
-  return r === 'success' ? 'dot-green' : r === 'warning' ? 'dot-yellow' : r === 'failure' ? 'dot-red' : r === 'cancelled' ? 'dot-yellow' : 'dot-gray';
+  var t = String(r == null ? '' : r).toLowerCase();
+  if (t === 'success' || t === 'ok') return 'dot-green';
+  if (t === 'warning' || t === 'warn') return 'dot-yellow';
+  if (t === 'failure' || t === 'fail' || t === 'failed' || t === 'error') return 'dot-red';
+  if (t === 'cancelled') return 'dot-yellow';
+  return 'dot-gray';
 }
 
 /** Whitelist for CSS class suffix (never concatenate raw API status into HTML class names). */
@@ -815,7 +842,7 @@ function agentLicenseBadge(a) {
 // ---------------------------------------------------------------------------
 // Dashboard metric cards (template + navigation)
 // ---------------------------------------------------------------------------
-var DASHBOARD_METRIC_PANELS = { dashboard: true, agents: true, reports: true, commands: true, groups: true, settings: true, audit: true, users: true, machine: true };
+var DASHBOARD_METRIC_PANELS = { dashboard: true, agents: true, reports: true, commands: true, groups: true, settings: true, portal: true, audit: true, users: true, machine: true };
 var DASHBOARD_METRIC_REPORT_FILTERS = { success: true, warning: true, failure: true };
 var DASHBOARD_METRIC_SCROLL_IDS = { activitySection: true, sectionMachines: true };
 
@@ -1249,6 +1276,27 @@ function renderManagerSetup() {
 // Machine sub-tab switching
 // ---------------------------------------------------------------------------
 var currentMachineTab = 'overview';
+
+function machineOverviewTabTitle(tab) {
+  var m = { backup: 'Backup', recover: 'Recover', reports: 'Reports', license: 'License', commands: 'Commands', logs: 'Logs' };
+  return m[tab] || tab;
+}
+
+/** From Overview metric cards: switch machine sub-tab (tab button highlight via showMachineTab). */
+function showMachineTabFromOverview(tab) {
+  if (!tab) return;
+  showMachineTab(tab, null);
+}
+
+/** Wrap overview stat card; optional tab opens that sub-tab when clicked (see machInfoCards delegation). */
+function overviewMetricCard(heading, innerHtml, tab) {
+  var h = '<h3>' + escHtml(heading) + '</h3>' + innerHtml;
+  if (!tab) return '<div class="card">' + h + '</div>';
+  var title = machineOverviewTabTitle(tab);
+  var a11y = 'Open ' + title + ' tab';
+  return '<div class="card card-metric-link" data-mtab-goto="' + escHtml(tab) + '" tabindex="0" role="link" aria-label="' + escHtml(a11y) + '" title="' + escHtml(a11y) + '">' + h + '</div>';
+}
+
 function showMachineTab(name, btn) {
   currentMachineTab = name;
   var panels = document.querySelectorAll('.mtab-panel');
@@ -1294,6 +1342,7 @@ function showMachineTab(name, btn) {
   if (name === 'license') {
     updateLicServerUrlDisplay();
     rebuildLicKeyPortalSelect();
+    loadRemoteLicenseStatus();
   }
 }
 
@@ -1450,7 +1499,7 @@ function schedSelectAll() {
 // ---------------------------------------------------------------------------
 // Remote operations: Backup tab - Locations (IPC: list_destinations, etc.)
 // ---------------------------------------------------------------------------
-/** Refresh cachedDestinations from the agent without writing Backup > Locations DOM (safe from plan list / license tab). */
+/** Refresh cachedDestinations from the agent without writing Backup > Locations DOM (e.g. plan list, recover). */
 async function refreshDestinationsCacheQuiet() {
   var r = await agentIpc('list_destinations');
   if (!ipcOk(r)) return { ok: false, error: ipcErrMsg(r) };
@@ -1614,8 +1663,9 @@ async function deleteDest(name) {
 }
 
 /**
- * Repository root for plan_list, plan_run, plan_delete, license_status.
+ * Default backup repo for plan_list and for plan_run / plan_delete when the UI does not already know which repo row to use.
  * Uses agent registration repo when set; otherwise the first saved backup location (same source as New Plan).
+ * Not used for license status (machine license is registry-only).
  */
 async function getEffectiveBackupRepo() {
   var ag = agents.find(function (a) { return a.machine === selMachine; });
@@ -1667,7 +1717,7 @@ async function loadRemotePlans() {
     return;
   }
   if (!coll.repos.length) {
-    el.innerHTML = '<div class="msg-err">' + escHtml('No backup repository path. Add a location under Backup, or set the agent repository when registering.') + '</div>';
+    el.innerHTML = '<div class="msg-err">' + escHtml('No backup repository path for this agent. Add a location under Backup, or set the default repo when registering the agent.') + '</div>';
     return;
   }
   var merged = [];
@@ -1754,7 +1804,7 @@ async function runPlanByName(name, repoOpt) {
   if (!repo) {
     var eff = await getEffectiveBackupRepo();
     if (eff.listError || !eff.repo) {
-      showToast(eff.listError || 'No backup repository path. Add a location or set the agent repository.', 'error');
+      showToast(eff.listError || 'No backup repository path for plans. Add a location under Backup or set the agent default repo.', 'error');
       return;
     }
     repo = eff.repo;
@@ -1776,7 +1826,7 @@ async function deletePlanByName(name, repoOpt) {
   if (!repo) {
     var eff = await getEffectiveBackupRepo();
     if (eff.listError || !eff.repo) {
-      showToast(eff.listError || 'No backup repository path. Add a location or set the agent repository.', 'error');
+      showToast(eff.listError || 'No backup repository path for plans. Add a location under Backup or set the agent default repo.', 'error');
       return;
     }
     repo = eff.repo;
@@ -2976,16 +3026,8 @@ async function loadRemoteLicenseStatus() {
   var el = document.getElementById('remoteLicenseContent');
   if (!el) return;
   el.innerHTML = '<span style="color:var(--muted)">Loading license status...</span>';
-  var eff = await getEffectiveBackupRepo();
-  if (eff.listError) {
-    el.innerHTML = '<div class="msg-err">' + escHtml(eff.listError) + '</div>';
-    return;
-  }
-  if (!eff.repo) {
-    el.innerHTML = '<div class="msg-err">' + escHtml('No backup repository path. Add a location under Backup, or set the agent repository when registering.') + '</div>';
-    return;
-  }
-  var r = await agentIpc('license_status', { repo: eff.repo });
+  // Machine entitlement is cached in HKLM; repo path is not required to read status.
+  var r = await agentIpc('license_status', { repo: '' });
   if (!r.ok) { el.innerHTML = '<div class="msg-err">' + escHtml(r.error || r.message || 'Failed to load license status') + '</div>'; return; }
   var f = r.fields || {};
   var allFields = Object.assign({}, f);
@@ -3019,20 +3061,20 @@ function renderMachinePanel() {
     var machineLicenseLabel = machineLicenseState === 'active'
       ? ('ACTIVE' + (ag.license_plan_id ? (' (' + ag.license_plan_id + ')') : ''))
       : machineLicenseState.toUpperCase();
-    info += '<div class="card"><h3>OS</h3><div class="value" style="font-size:1rem">' + escHtml(ag.os || '-') + '</div></div>'
-      + '<div class="card"><h3>Plan</h3><div class="value" style="font-size:1rem">' + escHtml(normalizePlanName(ag.plan_name)) + ' (' + escHtml(ag.plan_type || 'incremental') + ')</div></div>'
-      + '<div class="card"><h3>License</h3><div class="value" style="font-size:1rem">' + escHtml(machineLicenseLabel) + '</div></div>'
-      + '<div class="card"><h3>BSAFE Version</h3><div class="value" style="font-size:1rem">' + escHtml(ag.version || '-') + '</div></div>'
-      + '<div class="card"><h3>Repo</h3><div class="value" style="font-size:1rem;word-break:break-all">' + escHtml(ag.repo || '-') + '</div></div>'
-      + '<div class="card"><h3>Registered</h3><div class="value" style="font-size:1rem">' + fmtTs(ag.registered) + '</div></div>'
-      + '<div class="card"><h3>Last Heartbeat</h3><div class="value" style="font-size:1rem">' + (ag.last_seen ? fmtTs(ag.last_seen) : 'never') + '</div></div>'
-      + '<div class="card"><h3>Live channel</h3><div class="value" style="font-size:1rem">' + (agentWsConnected(ag)
+    info += overviewMetricCard('OS', '<div class="value" style="font-size:1rem">' + escHtml(ag.os || '-') + '</div>', null)
+      + overviewMetricCard('Plan', '<div class="value" style="font-size:1rem">' + escHtml(normalizePlanName(ag.plan_name)) + ' (' + escHtml(ag.plan_type || 'incremental') + ')</div>', 'backup')
+      + overviewMetricCard('License', '<div class="value" style="font-size:1rem">' + escHtml(machineLicenseLabel) + '</div>', 'license')
+      + overviewMetricCard('BSAFE Version', '<div class="value" style="font-size:1rem">' + escHtml(ag.version || '-') + '</div>', null)
+      + overviewMetricCard('Repo', '<div class="value" style="font-size:1rem;word-break:break-all">' + escHtml(ag.repo || '-') + '</div>', 'backup')
+      + overviewMetricCard('Registered', '<div class="value" style="font-size:1rem">' + fmtTs(ag.registered) + '</div>', null)
+      + overviewMetricCard('Last Heartbeat', '<div class="value" style="font-size:1rem">' + (ag.last_seen ? fmtTs(ag.last_seen) : 'never') + '</div>', 'logs')
+      + overviewMetricCard('Live channel', '<div class="value" style="font-size:1rem">' + (agentWsConnected(ag)
         ? '<span style="color:var(--green)">WebSocket OK</span>'
         : (agentOnline(ag) ? '<span style="color:var(--warning, #ca8a04)">HTTP only (no /ws/agent)</span>' : '<span style="color:var(--muted)">Offline</span>'))
-      + '</div><div class="sub" style="font-size:.75rem;color:var(--muted);margin-top:4px">Backup and Recover tabs need the WebSocket when using live controls.</div></div>';
+      + '</div><div class="sub" style="font-size:.75rem;color:var(--muted);margin-top:4px">Backup and Recover tabs need the WebSocket when using live controls.</div>', 'backup');
   }
   var mr = reports.filter(function (r) { return r.machine === m && (!pRaw || (normalizePlanName(r.plan_name) === p)); });
-  info += '<div class="card"><h3>Reports</h3><div class="value">' + mr.length + '</div></div>';
+  info += overviewMetricCard('Reports', '<div class="value">' + mr.length + '</div>', 'reports');
   document.getElementById('machInfoCards').innerHTML = info;
 
   // Live activity section
@@ -3277,7 +3319,7 @@ function showTab(name, navEl, navOpts) {
 
   var titleMap = {
     dashboard: 'Dashboard', agents: 'Agents', reports: 'Reports', commands: 'Commands',
-    groups: 'Sites', settings: 'Settings', audit: 'Audit Log', users: 'Users', machine: 'Machine Detail'
+    groups: 'Sites', settings: 'Settings', portal: 'Licensing portal', audit: 'Audit Log', users: 'Users', machine: 'Machine Detail'
   };
   var titleEl = document.getElementById('topbarTitle');
   if (titleEl) titleEl.textContent = titleMap[name] || name;
@@ -3300,6 +3342,7 @@ function showTab(name, navEl, navOpts) {
     loadGroups();
   }
   if (name === 'settings') { loadSettings(); }
+  if (name === 'portal') { loadPortalPanel(); }
   if (name === 'audit') { loadAuditLog(); }
   if (name === 'dashboard') { selMachine = ''; selPlan = ''; }
   if (name === 'machine') {
@@ -3421,10 +3464,18 @@ async function sendCmd() {
 // ---------------------------------------------------------------------------
 // License commands
 // ---------------------------------------------------------------------------
+function applyLicenseDontVerifyVisibilityFromSettings() {
+  var row = document.getElementById('licDontVerifyRow');
+  var cb = document.getElementById('licDontVerify');
+  if (row) row.style.display = showLicenseDontVerifyUi ? '' : 'none';
+  if (cb && !showLicenseDontVerifyUi) cb.checked = false;
+  updateCmdArgsHint();
+}
+
 function buildLicCommonArgs() {
   var a = ['--license-server "' + String(effectiveLicenseServerUrl || LIC_SERVER_URL).replace(/\\/g, '\\\\').replace(/"/g, '\\"') + '"'];
-  var skip = !!document.getElementById('licDontVerify').checked;
-  if (skip) a.push('--dont-verify-cert');
+  var cb = document.getElementById('licDontVerify');
+  if (showLicenseDontVerifyUi && cb && cb.checked) a.push('--dont-verify-cert');
   return a;
 }
 
@@ -3743,14 +3794,18 @@ function updateCmdArgsHint() {
     args.placeholder = 'e.g. --manifest <path.bmf> --to C:\\RestoreTarget';
     hint.textContent = 'Restore example: --manifest <file> --to <path> (adjust for your workflow).';
   } else if (op === 'license-activate') {
-    args.placeholder = 'e.g. --license-key BSAFE-XXXX --dont-verify-cert';
-    hint.textContent = 'Required: --license-key (server auto-set to ' + (effectiveLicenseServerUrl || LIC_SERVER_URL) + ')';
+    args.placeholder = showLicenseDontVerifyUi
+      ? 'e.g. --license-key BSAFE-XXXX --dont-verify-cert'
+      : 'e.g. --license-key BSAFE-XXXX';
+    hint.textContent = 'Required: --license-key (server auto-set to ' + (effectiveLicenseServerUrl || LIC_SERVER_URL) + '). Optional --repo only if you want legacy license XML stripped from that repo after activate.'
+      + (showLicenseDontVerifyUi ? ' Or use the License tab checkbox for --dont-verify-cert (dev).' : '');
   } else if (op === 'license-refresh') {
-    args.placeholder = 'e.g. --dont-verify-cert';
-    hint.textContent = 'Server auto-set to ' + (effectiveLicenseServerUrl || LIC_SERVER_URL) + '.';
+    args.placeholder = showLicenseDontVerifyUi ? 'e.g. --dont-verify-cert' : '(optional args)';
+    hint.textContent = 'Server auto-set to ' + (effectiveLicenseServerUrl || LIC_SERVER_URL) + '. No --repo required.'
+      + (showLicenseDontVerifyUi ? ' Optional --dont-verify-cert for dev TLS.' : '');
   } else if (op === 'license-status') {
     args.placeholder = 'No extra args required';
-    hint.textContent = 'Reads current machine license cache.';
+    hint.textContent = 'Reads machine license cache (registry). No --repo needed.';
   } else if (op === 'license-clear-cache') {
     args.placeholder = 'No extra args required';
     hint.textContent = 'Clears local machine license cache (HKLM).';
@@ -4027,8 +4082,40 @@ async function bulkCommand(op) {
 }
 
 // ---------------------------------------------------------------------------
-// Settings panel
+// Settings / licensing portal panel
 // ---------------------------------------------------------------------------
+async function loadPortalPanel() {
+  await loadSettings();
+}
+
+function goToPortalTab(ev) {
+  if (ev) ev.preventDefault();
+  var nav = document.querySelector('.sidebar-nav a[data-panel="portal"]');
+  showTab('portal', nav || null);
+}
+
+function updatePortalTopbarIndicator() {
+  var el = document.getElementById('topbarPortalChip');
+  if (!el) return;
+  if (portalJwtConfigured) {
+    el.classList.remove('topbar-portal-off');
+    el.classList.add('topbar-portal-on');
+    el.setAttribute('aria-label', 'Licensing portal: connected. Click to open.');
+    var dot = el.querySelector('.topbar-portal-dot');
+    var lab = el.querySelector('.topbar-portal-label');
+    if (dot) dot.classList.remove('off');
+    if (lab) lab.textContent = 'Licensing linked';
+  } else {
+    el.classList.remove('topbar-portal-on');
+    el.classList.add('topbar-portal-off');
+    el.setAttribute('aria-label', 'Licensing portal: not connected. Click to connect.');
+    var dot2 = el.querySelector('.topbar-portal-dot');
+    var lab2 = el.querySelector('.topbar-portal-label');
+    if (dot2) dot2.classList.add('off');
+    if (lab2) lab2.textContent = 'Licensing not linked';
+  }
+}
+
 function initDisplayLocaleControl() {
   var sel = document.getElementById('settingsDisplayLocale');
   if (!sel) return;
@@ -4080,24 +4167,20 @@ async function loadSettings() {
     var pBase = document.getElementById('settingsPortalBaseUrl');
     var pApp = document.getElementById('settingsManagerAppId');
     var pKey = document.getElementById('settingsManagerKey');
-    var pLbl = document.getElementById('settingsPortalConnectionLabel');
-    var pHint = document.getElementById('settingsPortalJwtHint');
     var linkAcct = document.getElementById('linkPortalAccount');
-    if (pLbl) pLbl.value = (s.portalConnectionLabel != null && s.portalConnectionLabel !== undefined) ? String(s.portalConnectionLabel) : '';
     if (pBase) pBase.value = (s.portalBaseUrl || '').trim() || LIC_SERVER_URL;
     if (pApp) pApp.value = (s.managerAppId || '').trim();
     if (pKey) pKey.value = '';
-    if (pHint) {
-      pHint.value = s.portalJwtConfigured ? (s.portalJwtHint || 'Configured') : '';
-      pHint.placeholder = s.portalJwtConfigured ? '' : 'Not configured';
-    }
     if (linkAcct) {
       var b = (s.portalBaseUrl || '').trim() || LIC_SERVER_URL;
       linkAcct.href = b.replace(/\/+$/, '') + '/account';
     }
     effectiveLicenseServerUrl = ((s.portalBaseUrl || '').trim().replace(/\/+$/, '') || LIC_SERVER_URL);
     portalJwtConfigured = !!s.portalJwtConfigured;
+    showLicenseDontVerifyUi = !!s.showLicenseDontVerifyCert;
+    applyLicenseDontVerifyVisibilityFromSettings();
     updateLicServerUrlDisplay();
+    updatePortalTopbarIndicator();
     if (!portalJwtConfigured) {
       portalAccountLicenses = [];
     }
@@ -4163,112 +4246,29 @@ function portalOverviewHtml(data) {
     }
     h += '</tbody></table>';
   }
-  h += '<p class="detail" style="margin:.65rem 0 0">On each agent, open the <strong>License</strong> tab: choose a license from the portal dropdown when connected, or type the key manually if the site is unavailable.</p>';
-  h += '<div style="margin-top:.75rem;padding-top:.75rem;border-top:1px solid var(--border,#ddd)">';
-  h += '<strong>PE media token (optional)</strong>';
-  h += '<div class="detail" style="margin:.25rem 0 .5rem">Download <code>bsafe-emergency.token</code> from the licensing server through this Manager (same connection as above). ';
-  h += 'Use on WinPE if you want <code>license-load-emergency</code> preload. Restore and list/verify do not require a license or this file; normal desktop backup still needs activation.</div>';
-  var licOpts = [];
-  for (var li = 0; li < licenses.length; li++) {
-    var Lic = licenses[li];
-    var lid = Lic.id || Lic.licenseId || '';
-    if (!lid) continue;
-    var label = (Lic.planName || Lic.planId || 'plan') + ' | ' + String(lid).slice(0, 8) + '...';
-    licOpts.push({ id: lid, label: label });
-  }
-  if (!licenses.length) {
-    h += '<div class="empty">Connect licensing and refresh overview to list licenses.</div>';
-  } else if (!licOpts.length) {
-    h += '<div class="empty">No license IDs in overview; check portal data.</div>';
-  } else {
-    h += '<div class="inline-form" style="flex-wrap:wrap;gap:.5rem;align-items:flex-end;margin-top:.35rem">';
-    h += '<div class="form-row"><label for="emergencyLicSel">License</label><select id="emergencyLicSel">';
-    for (var oi = 0; oi < licOpts.length; oi++) {
-      h += '<option value="' + escHtml(licOpts[oi].id) + '">' + escHtml(licOpts[oi].label) + '</option>';
-    }
-    h += '</select></div>';
-    h += '<div class="form-row"><label for="emergencyRepoPath">Repo path (on PE)</label>';
-    h += '<input id="emergencyRepoPath" type="text" placeholder="E:\\\\backups" style="min-width:14rem" spellcheck="false" autocomplete="off"></div>';
-    h += '<button type="button" class="btn btn-sm btn-primary" onclick="downloadEmergencyTokenFromPortal()">Download token</button>';
-    h += '</div>';
-  }
-  h += '</div>';
+  h += '<p class="detail" style="margin:.65rem 0 0">Agents: <strong>License</strong> tab → pick a portal license, or enter a key manually if the site is unreachable. Recovery and restore do not require a separate token; use the BSAFE Recovery build or read-only commands against an existing repo.</p>';
   return h;
-}
-
-async function downloadEmergencyTokenFromPortal() {
-  var sel = document.getElementById('emergencyLicSel');
-  var inp = document.getElementById('emergencyRepoPath');
-  var licenseId = sel && sel.value ? String(sel.value).trim() : '';
-  var repoPath = inp && inp.value ? String(inp.value).trim() : '';
-  if (!licenseId) {
-    showToast('Choose a license (refresh overview if the list is empty)', 'error');
-    return;
-  }
-  if (!repoPath) {
-    showToast('Enter the backup repo path as used on the PE machine', 'error');
-    return;
-  }
-  var opts = { method: 'POST', headers: { 'Content-Type': 'application/json' } };
-  if (csrfToken) opts.headers['X-CSRF-Token'] = csrfToken;
-  opts.body = JSON.stringify({ licenseId: licenseId, repoPath: repoPath });
-  try {
-    var r = await fetch(API + '/licensing/portal-emergency-token', opts);
-    if (r.status === 401) {
-      window.location.href = '/login';
-      return;
-    }
-    if (!r.ok) {
-      var msg = 'Download failed';
-      try {
-        var j = await r.json();
-        if (j && j.error) msg = j.error;
-      } catch (_) {
-        msg = 'HTTP ' + r.status;
-      }
-      showToast(msg, 'error');
-      return;
-    }
-    var blob = await r.blob();
-    var url = URL.createObjectURL(blob);
-    var a = document.createElement('a');
-    a.href = url;
-    a.download = 'bsafe-emergency.token';
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    URL.revokeObjectURL(url);
-    showToast('Saved bsafe-emergency.token', 'success');
-  } catch (e) {
-    showToast(e.message || 'Download failed', 'error');
-  }
 }
 
 async function savePortalSettings() {
   var pBase = document.getElementById('settingsPortalBaseUrl');
   var pApp = document.getElementById('settingsManagerAppId');
   var pKey = document.getElementById('settingsManagerKey');
-  var pLbl = document.getElementById('settingsPortalConnectionLabel');
   var base = (pBase && pBase.value) ? pBase.value.trim() : '';
   var appId = (pApp && pApp.value) ? pApp.value.trim() : '';
   var key = (pKey && pKey.value) ? pKey.value.trim() : '';
-  var connLabel = (pLbl && pLbl.value) ? String(pLbl.value).trim() : '';
-  if (connLabel.length > 120) {
-    showToast('Connection name must be at most 120 characters', 'error');
-    return;
-  }
   if (!base) { showToast('Licensing site URL is required', 'error'); return; }
   if (key.indexOf('bsm_') === 0 && !appId) {
     showToast('Paste the manager app ID (bsapp_...) as well as the manager key.', 'error');
     return;
   }
-  var body = { portalBaseUrl: base, portalConnectionLabel: connLabel };
+  var body = { portalBaseUrl: base };
   if (appId) body.managerAppId = appId;
   if (key) body.managerKey = key;
   var res = await api('POST', API + '/settings', body);
   if (!res.ok) { showToast(res.error || 'Save failed', 'error'); return; }
   if (res.data && res.data.portalLabelSyncError) {
-    showToast('Saved locally; could not update name on licensing site: ' + res.data.portalLabelSyncError, 'error');
+    showToast('Saved; note: ' + res.data.portalLabelSyncError, 'warning');
   } else {
     showToast('Licensing connection saved', 'success');
   }
@@ -4408,7 +4408,7 @@ async function loadAuditLog() {
   var h = '<table><thead><tr><th>Time</th><th>User</th><th>Action</th><th>Target</th><th>Outcome</th><th>Request</th><th>Details</th></tr></thead><tbody>';
   for (var i = 0; i < entries.length; i++) {
     var e = entries[i];
-    h += '<tr><td>' + fmtTs(e.ts || '') + '</td><td>' + escHtml(e.actor || '') + '</td><td>' + escHtml(e.action || '') + '</td><td>' + escHtml(e.target || '') + '</td><td>' + badge(e.outcome || 'info') + '</td><td style="font-size:.76rem">' + escHtml(e.request_id || '') + '</td><td style="font-size:.78rem;max-width:320px">' + detailCell('audit-' + i, e.detail || '') + '</td></tr>';
+    h += '<tr><td>' + fmtTs(e.ts || '') + '</td><td>' + escHtml(e.actor || '') + '</td><td>' + escHtml(e.action || '') + '</td><td>' + escHtml(e.target || '') + '</td><td>' + auditOutcomeBadge(e.outcome || 'info') + '</td><td style="font-size:.76rem">' + escHtml(e.request_id || '') + '</td><td style="font-size:.78rem;max-width:320px">' + detailCell('audit-' + i, e.detail || '') + '</td></tr>';
   }
   h += '</tbody></table>';
   el.innerHTML = h;
@@ -4495,6 +4495,10 @@ async function checkSession() {
     }
     var navAudit = document.getElementById('navAudit');
     if (navAudit && (canManageUsers() || currentRole === 'auditor')) navAudit.style.display = '';
+    var navPortal = document.querySelector('.sidebar-nav a[data-panel="portal"]');
+    if (navPortal) navPortal.style.display = canOperateAgents() ? '' : 'none';
+    var portalChip = document.getElementById('topbarPortalChip');
+    if (portalChip) portalChip.style.display = canOperateAgents() ? '' : 'none';
     if (canOperateAgents()) loadManagerConfig();
   } catch (e) {
     window.location.href = '/login';
@@ -4583,6 +4587,26 @@ function initPwToggles() {
 // ---------------------------------------------------------------------------
 // Global search
 // ---------------------------------------------------------------------------
+function setupMachineOverviewCardNav() {
+  var mic = document.getElementById('machInfoCards');
+  if (!mic || mic.dataset.overviewNavBound) return;
+  mic.dataset.overviewNavBound = '1';
+  mic.addEventListener('click', function (e) {
+    var c = e.target && e.target.closest && e.target.closest('.card-metric-link');
+    if (!c || !mic.contains(c)) return;
+    var t = c.getAttribute('data-mtab-goto');
+    if (t) showMachineTabFromOverview(t);
+  });
+  mic.addEventListener('keydown', function (e) {
+    if (e.key !== 'Enter' && e.key !== ' ') return;
+    var c = e.target && e.target.closest && e.target.closest('.card-metric-link');
+    if (!c || !mic.contains(c)) return;
+    e.preventDefault();
+    var t = c.getAttribute('data-mtab-goto');
+    if (t) showMachineTabFromOverview(t);
+  });
+}
+
 function setupGlobalSearch() {
   var gs = document.getElementById('globalSearch');
   if (!gs) return;
@@ -4610,6 +4634,7 @@ function setupGlobalSearch() {
 
   setupGlobalSearch();
   setupDashboardMetricNav();
+  setupMachineOverviewCardNav();
   updateCmdArgsHint();
   initPwToggles();
   initDisplayLocaleControl();

@@ -19,9 +19,9 @@ Comprehensive line-by-line review of the licensing server codebase. Last updated
 ## Issues Found and Fixed
 
 ### 1. Rate limit settings not saved (FIXED)
-- **admin_handlers.php** save-rate-limit-settings: The `$keys` array was missing `pw_reset_ip`, `emergency_token`, `emergency_token_upload`, `account_pw_change`. Settings for these would never be persisted.
+- **admin_handlers.php** save-rate-limit-settings: The `$keys` array was missing `pw_reset_ip` and `account_pw_change`. Settings for those would never be persisted.
 - **admin_views.php** rate-limits tab: The `$rlKeys` map was missing the same keys.
-- **Fix**: Added all keys to both arrays.
+- **Fix**: Added those keys to both arrays. (Emergency-token rate limits were removed with the product feature.)
 
 ### 2. Path traversal via realpath prefix (FIXED)
 - **api.php** download: `strpos($realFile, $realData) !== 0` allowed "D:\data" to match "D:\data2\..." (sibling directory).
@@ -36,8 +36,6 @@ These endpoints use hardcoded window/max instead of `rate_limit_config()`:
 - `rate_limit_checkout()`: 60, 10
 - `support_ip`: 60, 10
 - `support_user`: 3600, 5
-- `emergency_token`: 60, 10
-- `emergency_token_upload`: 60, 20
 
 They match RATE_LIMIT_FILES defaults. To make them configurable from Admin > Intrusion, they would need to call `rate_limit_config($store, $key)` and pass the store. Low priority.
 

@@ -44,7 +44,7 @@ This is a design checkpoint only, not a commitment to implementation order.
 - Unchanged high-level model: **agents** already talk to a license server or use files; Manager might:
   - **Relay** entitlements (if product allows Manager-mediated activation), or
   - **Download** license package from website and operator **applies** via existing `license_activate` / file paths (minimal change).
-- Align with **offline licensing** paths (for example WinPE backup scenarios and emergency tokens on the agent) so cloud outage does not brick operations; recovery workflows in the Manager do not depend on license tokens.
+- Align with **recovery** paths (WinPE restore, `--recovery-mode` backup into an existing repo) so cloud outage does not brick operations; recovery workflows in the Manager do not depend on special portal token files.
 
 ## Security notes
 

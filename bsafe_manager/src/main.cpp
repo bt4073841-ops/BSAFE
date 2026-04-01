@@ -85,6 +85,16 @@ static std::wstring widen(const std::string& s) {
   return w;
 }
 
+/** HKLM\SOFTWARE\bsafe\Manager ShowLicenseDontVerifyCert REG_DWORD != 0: show License tab "Don't verify cert" (dev / lab TLS only). */
+static bool manager_registry_show_license_dont_verify_ui() {
+  DWORD data = 0;
+  DWORD dataSize = sizeof(data);
+  DWORD type = 0;
+  LSTATUS st = RegGetValueW(HKEY_LOCAL_MACHINE, L"SOFTWARE\\bsafe\\Manager", L"ShowLicenseDontVerifyCert",
+                            RRF_RT_REG_DWORD, &type, &data, &dataSize);
+  return st == ERROR_SUCCESS && type == REG_DWORD && data != 0;
+}
+
 static std::string url_decode_component(const std::string& s) {
   auto hex = [](char c) -> int {
     if (c >= '0' && c <= '9') return c - '0';
@@ -2652,6 +2662,98 @@ static bool run_json_body_has_key_string_self_test() {
   return ok;
 }
 
+/** Parse host as four IPv4 octets (no leading/trailing junk). */
+static bool portal_parse_ipv4_octets(const std::string& h, int o[4]) {
+  if (h.empty()) return false;
+  int cur = -1;
+  int seg = 0;
+  for (size_t i = 0; i < h.size(); ++i) {
+    char c = h[i];
+    if (c >= '0' && c <= '9') {
+      int d = c - '0';
+      if (cur < 0)
+        cur = d;
+      else {
+        if (cur > 25) return false;
+        cur = cur * 10 + d;
+        if (cur > 255) return false;
+      }
+    } else if (c == '.') {
+      if (cur < 0) return false;
+      o[seg++] = cur;
+      cur = -1;
+      if (seg > 3) return false;
+    } else {
+      return false;
+    }
+  }
+  if (seg != 3 || cur < 0) return false;
+  o[3] = cur;
+  return true;
+}
+
+/** True if these IPv4 octets must not be used as the licensing portal host (SSRF mitigation). */
+static bool portal_ipv4_octets_blocked_ssrf(int a, int b, int c, int d) {
+  if (a == 127 && b == 0 && c == 0 && d == 1) return false;
+  if (a == 10) return true;
+  if (a == 172 && b >= 16 && b <= 31) return true;
+  if (a == 192 && b == 168) return true;
+  if (a == 169 && b == 254) return true;
+  if (a == 100 && b >= 64 && b <= 127) return true;
+  if (a == 127) return true;
+  if (a == 0) return true;
+  return false;
+}
+
+/**
+ * Block private/link-local IPs and common cloud metadata hostnames for the portal base URL.
+ * Prevents a compromised operator from pointing the Manager at an internal service.
+ */
+static bool portal_host_blocked_ssrf(const std::string& hostLower, std::string& err) {
+  err.clear();
+  if (hostLower == "localhost" || hostLower == "127.0.0.1" || hostLower == "::1" ||
+      hostLower == "[::1]") {
+    return false;
+  }
+  if (hostLower == "metadata.google.internal" || hostLower == "metadata.gce.internal" ||
+      hostLower == "metadata") {
+    err = "That portal hostname is not allowed.";
+    return true;
+  }
+  int v4[4];
+  if (portal_parse_ipv4_octets(hostLower, v4)) {
+    if (portal_ipv4_octets_blocked_ssrf(v4[0], v4[1], v4[2], v4[3])) {
+      err = "Private or link-local IP addresses cannot be used as the licensing portal URL.";
+      return true;
+    }
+    return false;
+  }
+  std::string v6 = hostLower;
+  if (v6.size() >= 2 && v6.front() == '[' && v6.back() == ']') v6 = v6.substr(1, v6.size() - 2);
+  {
+    size_t colon = v6.rfind(':');
+    if (colon != std::string::npos && colon + 1 < v6.size()) {
+      std::string tail = v6.substr(colon + 1);
+      int v4e[4];
+      if (portal_parse_ipv4_octets(tail, v4e)) {
+        if (portal_ipv4_octets_blocked_ssrf(v4e[0], v4e[1], v4e[2], v4e[3])) {
+          err = "Private or link-local IP addresses cannot be used as the licensing portal URL.";
+          return true;
+        }
+      }
+    }
+  }
+  if (v6.rfind("fe80:", 0) == 0) {
+    err = "Link-local IPv6 addresses cannot be used as the licensing portal URL.";
+    return true;
+  }
+  if (v6.rfind("fc", 0) == 0 || v6.rfind("fd", 0) == 0) {
+    err = "Unique-local IPv6 addresses cannot be used as the licensing portal URL.";
+    return true;
+  }
+  return false;
+}
+
 static bool portal_validate_base_url(const std::string& raw, std::string& err) {
   std::string u = trim_copy(raw);
   if (u.size() > 512) {
@@ -2684,11 +2786,13 @@ static bool portal_validate_base_url(const std::string& raw, std::string& err) {
   }
   std::wstring hostW(uc.lpszHostName, uc.dwHostNameLength);
   std::string hostLower = ascii_lower_copy(narrow(hostW));
-  bool local = (hostLower == "localhost" || hostLower == "127.0.0.1" || hostLower == "::1");
+  bool local = (hostLower == "localhost" || hostLower == "127.0.0.1" || hostLower == "::1" ||
+                hostLower == "[::1]");
   if (uc.nScheme == INTERNET_SCHEME_HTTP && !local) {
     err = "http is only allowed when the host is localhost.";
     return false;
   }
+  if (portal_host_blocked_ssrf(hostLower, err)) return false;
   return true;
 }
 
@@ -2892,11 +2996,13 @@ static bool portal_build_api_object_name(const std::string& baseNormalized, cons
   }
   std::wstring hostW(uc.lpszHostName, uc.dwHostNameLength);
   std::string hostLower = ascii_lower_copy(narrow(hostW));
-  bool local = (hostLower == "localhost" || hostLower == "127.0.0.1" || hostLower == "::1");
+  bool local = (hostLower == "localhost" || hostLower == "127.0.0.1" || hostLower == "::1" ||
+                hostLower == "[::1]");
   if (uc.nScheme == INTERNET_SCHEME_HTTP && !local) {
     err = "http is only allowed when the host is localhost.";
     return false;
   }
+  if (portal_host_blocked_ssrf(hostLower, err)) return false;
   tlsOut = (uc.nScheme == INTERNET_SCHEME_HTTPS);
   portOut = uc.nPort;
   if (portOut == 0)
@@ -3078,36 +3184,6 @@ static PortalHttpResult fetch_licensing_portal_overview(ServerState& st) {
     return out;
   }
   portal_https_get_path(host, port, tls, objectName, jwt, trim_copy(mgrApp), out);
-  return out;
-}
-
-static PortalHttpResult fetch_licensing_portal_emergency_token(ServerState& st, const std::string& licenseId,
-                                                               const std::string& repoPath) {
-  PortalHttpResult out;
-  std::string base;
-  std::string jwt;
-  std::string mgrApp;
-  {
-    std::lock_guard<std::mutex> pl(st.portalCfgMtx);
-    base = effective_portal_base_unlocked(st);
-    jwt = st.portalJwt;
-    mgrApp = st.portalManagerAppId;
-  }
-  if (jwt.empty()) {
-    out.error = "No licensing connection configured.";
-    return out;
-  }
-  std::wstring host, objectName;
-  INTERNET_PORT port = 0;
-  bool tls = true;
-  std::string err;
-  if (!portal_build_api_object_name(base, L"api/account/emergency-token", host, port, tls, objectName, err)) {
-    out.error = err;
-    return out;
-  }
-  std::ostringstream js;
-  js << "{\"licenseId\":\"" << json_escape(licenseId) << "\",\"repoPath\":\"" << json_escape(repoPath) << "\"}";
-  portal_https_post_path(host, port, tls, objectName, jwt, trim_copy(mgrApp), js.str(), out);
   return out;
 }
 
@@ -5934,12 +6010,12 @@ static HttpResponse handle_request(ServerState& st, const HttpRequest& req) {
       "backup","restore","verify","gc","repack","status","diag",
       "put-details","get-details","store-bitlocker",
       "plan-add","plan-update","plan-delete","plan-list","plan-run",
-      "license-status","license-refresh","license-clear-cache","license-activate","license-load-emergency",
+      "license-status","license-refresh","license-clear-cache","license-activate",
       nullptr
     };
     bool valid = false;
     for (int i = 0; allowed[i]; i++) if (command == allowed[i]) { valid = true; break; }
-    if (!valid) return json_error(400, "Bad Request", "Unknown command. Allowed: backup, restore, verify, gc, repack, status, diag, put-details, get-details, store-bitlocker, plan-add, plan-update, plan-delete, plan-list, plan-run, license-status, license-refresh, license-clear-cache, license-activate, license-load-emergency.");
+    if (!valid) return json_error(400, "Bad Request", "Unknown command. Allowed: backup, restore, verify, gc, repack, status, diag, put-details, get-details, store-bitlocker, plan-add, plan-update, plan-delete, plan-list, plan-run, license-status, license-refresh, license-clear-cache, license-activate.");
     if (command == "license-activate" && args.find("--license-key") == std::string::npos) {
       return json_error(400, "Bad Request", "license-activate requires --license-key in args.");
     }
@@ -6179,6 +6255,7 @@ static HttpResponse handle_request(ServerState& st, const HttpRequest& req) {
       << ",\"portalConnectionLabel\":\"" << json_escape(portalLabelOut) << "\""
       << ",\"portalJwtConfigured\":" << (portalTok ? "true" : "false")
       << ",\"portalJwtHint\":\"" << json_escape(portalHint) << "\""
+      << ",\"showLicenseDontVerifyCert\":" << (manager_registry_show_license_dont_verify_ui() ? "true" : "false")
       << "}\n";
     return json_ok(o.str());
   }
@@ -6300,40 +6377,6 @@ static HttpResponse handle_request(ServerState& st, const HttpRequest& req) {
     HttpResponse r = json_ok(pr.body);
     r.contentType = "application/json";
     return r;
-  }
-
-  // Proxies POST /api/account/emergency-token on the licensing portal (Bearer + manager app id).
-  if (req.method == "POST" && req.path == "/api/licensing/portal-emergency-token") {
-    if (!role_can_operate_agents(session.role)) return json_error(403, "Forbidden", "Operator access required.");
-    std::string licenseId = trim_copy(jget_str(req.body, "licenseId"));
-    std::string repoPath = trim_copy(jget_str(req.body, "repoPath"));
-    if (!valid_name_field(licenseId, 64)) return json_error(400, "Bad Request", "licenseId is required.");
-    if (!valid_text_field(repoPath, 1024)) return json_error(400, "Bad Request", "repoPath is required.");
-    if (repoPath.find("..") != std::string::npos) return json_error(400, "Bad Request", "repoPath is invalid.");
-    PortalHttpResult pr = fetch_licensing_portal_emergency_token(st, licenseId, repoPath);
-    if (!pr.error.empty()) {
-      runtime_log(st.dataDir, "Portal emergency token: " + pr.error);
-      return json_error(502, "Bad Gateway", pr.error);
-    }
-    if (pr.statusCode == 0) {
-      runtime_log(st.dataDir, "Portal emergency token: missing HTTP status");
-      return json_error(502, "Bad Gateway", "Invalid portal response.");
-    }
-    if (pr.statusCode != 200) {
-      std::string detail = trim_copy(jget_str(pr.body, "error"));
-      if (detail.empty()) detail = "HTTP " + std::to_string(pr.statusCode);
-      runtime_log(st.dataDir, "Portal emergency token: status=" + std::to_string(pr.statusCode));
-      return json_error(502, "Bad Gateway", detail);
-    }
-    if (pr.body.size() < 21 || pr.body.compare(0, 21, "BSAFE_EMERGENCY_TOKEN") != 0) {
-      return json_error(502, "Bad Gateway", "Unexpected response from licensing server.");
-    }
-    audit_event(st.dataDir, "licensing.portal_emergency_token", session.username, licenseId, "ok", "",
-                "repo=" + repoPath);
-    resp.body = pr.body;
-    resp.contentType = "application/octet-stream";
-    resp.extraHeaders.push_back("Content-Disposition: attachment; filename=\"bsafe-emergency.token\"");
-    return resp;
   }
 
   if (req.method == "POST" && req.path == "/api/licensing/portal-revoke-activation") {

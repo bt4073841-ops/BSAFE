@@ -22,9 +22,15 @@
         ],
         "update_events": [],
         "payments": [],
-        "activity_log": [],
-        "activity_summary": [],
-        "audit_log": [],
+        "activity_log": [
+            "activity_log_1.json"
+        ],
+        "activity_summary": [
+            "activity_summary_1.json"
+        ],
+        "audit_log": [
+            "audit_log_1.json"
+        ],
         "alerts": [],
         "renewal_reminders": [],
         "manager_connection_tokens": []

@@ -63,3 +63,20 @@ if (!function_exists('auth_generate_license_key')) {
         return 'BSAFE-' . substr($h, 0, 8) . '-' . substr($h, 8, 8) . '-' . substr($h, 16, 8) . '-' . substr($h, 24, 8);
     }
 }
+
+/** True if the user may use email/password (not OAuth-placeholder-only). Missing flag defaults true for legacy rows. */
+if (!function_exists('bsafe_user_has_local_password_auth')) {
+    function bsafe_user_has_local_password_auth(array $user): bool {
+        if (!array_key_exists('local_password_auth', $user) && !array_key_exists('localPasswordAuth', $user)) {
+            return true;
+        }
+        $v = $user['local_password_auth'] ?? $user['localPasswordAuth'];
+        if ($v === false || $v === 0 || $v === '0') {
+            return false;
+        }
+        if (is_string($v) && strtolower(trim($v)) === 'false') {
+            return false;
+        }
+        return true;
+    }
+}

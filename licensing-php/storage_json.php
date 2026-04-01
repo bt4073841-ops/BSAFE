@@ -766,6 +766,7 @@ class JsonStore implements LicensingStorageInterface {
                 ];
             }
         }
+        $lpa = !isset($user['local_password_auth']) || (int) ($user['local_password_auth'] ?? 1) !== 0;
         return [
             'profile' => [
                 'email' => $user['email'],
@@ -775,6 +776,7 @@ class JsonStore implements LicensingStorageInterface {
                 'timezone' => $pro['timezone'] ?? 'UTC',
                 'date_locale' => $pro['date_locale'] ?? '',
                 'stripeCustomerId' => trim((string) ($pro['stripe_customer_id'] ?? '')),
+                'local_password_auth' => $lpa,
             ],
             'licenses' => $licenses,
             'identities' => $identities,
@@ -1219,11 +1221,12 @@ class JsonStore implements LicensingStorageInterface {
     }
 
     /** Create user + profile (admin CLI). */
-    public function createUser(string $id, string $email, string $passwordHash, string $now, string $fullName = '', string $companyName = ''): void {
-        $this->mutate(function (array $data) use ($id, $email, $passwordHash, $now, $fullName, $companyName) {
+    public function createUser(string $id, string $email, string $passwordHash, string $now, string $fullName = '', string $companyName = '', bool $localPasswordAuth = true): void {
+        $this->mutate(function (array $data) use ($id, $email, $passwordHash, $now, $fullName, $companyName, $localPasswordAuth) {
             $data['users'][] = [
                 'id' => $id, 'email' => $email, 'password_hash' => $passwordHash,
                 'created_at' => $now, 'terms_accepted_at' => '', 'terms_version' => '', 'account_status' => 'active', 'user_type' => 'user',
+                'local_password_auth' => $localPasswordAuth ? 1 : 0,
             ];
             $data['user_profiles'][] = [
                 'user_id' => $id, 'full_name' => $fullName, 'company_name' => $companyName, 'mfa_email_enabled' => 0, 'created_at' => $now, 'updated_at' => $now,
@@ -1237,6 +1240,7 @@ class JsonStore implements LicensingStorageInterface {
             foreach ($data['users'] as &$u) {
                 if (($u['id'] ?? '') === $userId) {
                     $u['password_hash'] = $passwordHash;
+                    $u['local_password_auth'] = 1;
                     break;
                 }
             }

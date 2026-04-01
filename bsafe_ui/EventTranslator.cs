@@ -91,7 +91,7 @@ internal static class EventTranslator
         if (t.Contains("smtp") || t.Contains("email") || t.Contains("mail"))
             return "Check SMTP host, port (587 for TLS, 465 for SSL), credentials, and firewall rules.";
         if (t.Contains("cert") || t.Contains("certificate") || t.Contains("ssl"))
-            return "If using a self-signed certificate, enable 'Do not verify cert' in settings.";
+            return "TLS certificate verification failed. Use a certificate trusted by this machine, or see product documentation for any administrator-approved dev bypass.";
 
         return null;
     }

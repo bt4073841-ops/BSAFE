@@ -964,7 +964,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $action === 'save-rate-limit-settin
     if ($warningResetHours !== null) {
         $store->upsertSiteSetting('block_warning_reset_hours', (string) $warningResetHours, $now);
     }
-    $keys = ['login_ip', 'login_email', 'admin_access_ip', 'unsafe_url', 'pw_reset_ip', 'pw_reset_email', 'signup_ip', 'signup_email', 'support_ip', 'support_user', 'checkout', 'emergency_token', 'emergency_token_upload', 'reseller_apply', 'nonprofit_apply', 'account_pw_change'];
+    $keys = ['login_ip', 'login_email', 'admin_access_ip', 'unsafe_url', 'pw_reset_ip', 'pw_reset_email', 'signup_ip', 'signup_email', 'support_ip', 'support_user', 'checkout', 'reseller_apply', 'nonprofit_apply', 'account_pw_change'];
     foreach ($keys as $k) {
         $max = isset($_POST["rate_limit_{$k}_max"]) ? max(0, min(1000, (int) $_POST["rate_limit_{$k}_max"])) : null;
         $window = null;

@@ -25,7 +25,6 @@ CSRF tokens protect against cross-site request forgery when a user is tricked in
 | POST /api/auth/reset-password/verify | Yes | window.api() | OK |
 | POST /api/account/profile | Yes | window.api() | OK |
 | POST /api/account/password | Yes | window.api() | OK |
-| POST /api/account/emergency-token | If no `Authorization: Bearer` | browser: raw fetch + CSRF; Manager: Bearer, no CSRF | OK |
 | POST /api/support/send | Yes | window.api() | OK |
 | POST /api/alerts/read-all | Yes | window.api() | OK |
 | POST /api/alerts/:id/read | Yes | window.api() | OK |
@@ -48,7 +47,6 @@ CSRF tokens protect against cross-site request forgery when a user is tricked in
 - api/updates/check, report - license key auth
 - api/reseller/apply - public form, rate limited
 - api/reseller/purchase - API key auth
-- api/licenses/emergency-token/upload - no session; validates license key + activation (optional server archive; not primary product flow)
 
 ## Forms
 
@@ -64,7 +62,6 @@ CSRF tokens protect against cross-site request forgery when a user is tricked in
 |------|------------|--------|
 | window.api() | Yes (X-CSRF-Token) | OK |
 | window.logout() | Yes (fixed) | OK |
-| account.php generateEmergencyToken | Yes (X-CSRF-Token) | OK |
 | admin_views test-smtp, send-test-email | Via FormData (csrf_field in form) | OK |
 | admin_views activity reset/clear | Yes (X-CSRF-Token) | OK |
 | admin_views clear-oops, clear-app-errors | Yes (X-CSRF-Token) | OK |

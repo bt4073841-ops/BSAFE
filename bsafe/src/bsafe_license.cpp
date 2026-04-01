@@ -11,7 +11,6 @@
 #pragma comment(lib, "winhttp.lib")
 #pragma comment(lib, "crypt32.lib")
 
-#include <fstream>
 #include <sstream>
 #include <vector>
 #include <ctime>
@@ -28,7 +27,6 @@ static constexpr const char* kEntIssuer = "BSAFE_Licensing_Server";
 static constexpr const char* kEntAudience = "BSAFE_Agent";
 static constexpr uint64_t kRefreshLeadSeconds = 12 * 3600;   // Refresh when within 12h of expiry (token valid 24h)
 static constexpr uint64_t kGracePeriodSeconds = 7 * 24 * 3600;  // 7 days grace when server unreachable
-static constexpr const char* kOfflineEmergencyPurpose = "offline_emergency";
 static constexpr const wchar_t* kLicenseRootKey = L"SOFTWARE\\bsafe\\LicenseCache";
 static constexpr const wchar_t* kLicenseMachineNode = L"Machine";
 
@@ -290,32 +288,6 @@ static bool base64url_decode(const std::string& in, std::vector<uint8_t>& out) {
   return true;
 }
 
-static bool base64_standard_decode(const std::string& in, std::vector<uint8_t>& out) {
-  std::string s = in;
-  while ((s.size() % 4) != 0) s.push_back('=');
-  out.clear();
-  int val = 0, valb = -8;
-  for (unsigned char c : s) {
-    if (c == '=') break;
-    int d = b64val(c);
-    if (d < 0) return false;
-    val = (val << 6) + d;
-    valb += 6;
-    if (valb >= 0) {
-      out.push_back((uint8_t)((val >> valb) & 0xFF));
-      valb -= 8;
-    }
-  }
-  return true;
-}
-
-static bool sha256_hex_prefix(const uint8_t* data, size_t len, std::string& hexOut, size_t prefixLen = 32) {
-  auto hash = sha256_bytes(data, len);
-  std::string fullHex = hex_encode(hash.data(), hash.size());
-  hexOut = fullHex.size() >= prefixLen ? fullHex.substr(0, prefixLen) : fullHex;
-  return true;
-}
-
 static std::string epoch_to_iso_utc(uint64_t epoch) {
   if (epoch == 0) return "";
   time_t t = (time_t)epoch;
@@ -463,7 +435,12 @@ static bool parse_entitlement_token(const std::string& token, Policy& out, std::
   uint64_t exp = jget_u64(parts.payloadJson, "exp");
   if (iss != kEntIssuer) { errorOut = "Entitlement token issuer mismatch."; return false; }
   if (aud != kEntAudience) { errorOut = "Entitlement token audience mismatch."; return false; }
-  if (!allowExpired && purpose != kOfflineEmergencyPurpose && (exp == 0 || exp <= now_epoch())) {
+  if (purpose == "offline_emergency") {
+    errorOut = "Offline emergency entitlement tokens are no longer supported. Run license-activate, or use "
+               "BSAFE Recovery / --recovery-mode for recovery operations.";
+    return false;
+  }
+  if (!allowExpired && (exp == 0 || exp <= now_epoch())) {
     errorOut = "Entitlement token expired.";
     return false;
   }
@@ -472,49 +449,12 @@ static bool parse_entitlement_token(const std::string& token, Policy& out, std::
   out.planName = jget_str(parts.payloadJson, "planName");
   out.machineId = jget_str(parts.payloadJson, "machineId");
   out.licenseKey = jget_str(parts.payloadJson, "licenseKey");
-  out.tokenExpiryEpoch = (purpose == kOfflineEmergencyPurpose) ? 0 : exp;
-  out.tokenExpiryUtc = (purpose == kOfflineEmergencyPurpose) ? "" : epoch_to_iso_utc(exp);
+  out.tokenExpiryEpoch = exp;
+  out.tokenExpiryUtc = epoch_to_iso_utc(exp);
   if (out.planId.empty()) out.planId = "free_home";
   if (out.planName.empty()) out.planName = "Free Home";
   if (!parse_policy_block(parts.payloadJson, out)) {
     errorOut = "Entitlement policy block missing.";
-    return false;
-  }
-  return true;
-}
-
-static bool parse_emergency_token_jwt(const std::string& token, Policy& out, std::string& errorOut,
-                                      const std::string* publicKeyDerBase64Override) {
-  JwtParts parts{};
-  if (!parse_jwt_parts(token, parts, errorOut)) return false;
-  std::string alg = jget_str(parts.headerJson, "alg");
-  if (alg != "RS256") {
-    errorOut = "Unsupported emergency token algorithm: expected RS256.";
-    return false;
-  }
-  if (!verify_rs256_signature(token, parts, errorOut, publicKeyDerBase64Override)) return false;
-
-  std::string purpose = jget_str(parts.payloadJson, "purpose");
-  if (purpose != kOfflineEmergencyPurpose) {
-    errorOut = "Emergency token purpose mismatch.";
-    return false;
-  }
-  std::string iss = jget_str(parts.payloadJson, "iss");
-  std::string aud = jget_str(parts.payloadJson, "aud");
-  if (iss != kEntIssuer) { errorOut = "Emergency token issuer mismatch."; return false; }
-  if (aud != kEntAudience) { errorOut = "Emergency token audience mismatch."; return false; }
-  (void)jget_u64(parts.payloadJson, "exp");  // emergency tokens have no exp; ignore
-
-  out.planId = jget_str(parts.payloadJson, "planId");
-  out.planName = jget_str(parts.payloadJson, "planName");
-  out.machineId = jget_str(parts.payloadJson, "machineId");
-  out.licenseKey = jget_str(parts.payloadJson, "licenseKey");
-  out.tokenExpiryEpoch = 0;
-  out.tokenExpiryUtc = "";
-  if (out.planId.empty()) out.planId = "free_home";
-  if (out.planName.empty()) out.planName = "Free Home";
-  if (!parse_policy_block(parts.payloadJson, out)) {
-    errorOut = "Emergency token policy block missing.";
     return false;
   }
   return true;
@@ -887,193 +827,6 @@ bool ClearCachedPolicy(std::string& errorOut) {
   return false;
 }
 
-static bool paths_match_repo(const std::wstring& repoRoot, const std::string& tokenRepoPath) {
-  if (tokenRepoPath.empty()) return false;
-  std::wstring want = widen(tokenRepoPath);
-  std::wstring have = fs::path(repoRoot).lexically_normal().wstring();
-  want = fs::path(want).lexically_normal().wstring();
-  while (!have.empty() && (have.back() == L'\\' || have.back() == L'/')) have.pop_back();
-  while (!want.empty() && (want.back() == L'\\' || want.back() == L'/')) want.pop_back();
-  if (have.empty() || want.empty()) return false;
-  return _wcsicmp(have.c_str(), want.c_str()) == 0;
-}
-
-bool LoadEmergencyToken(const fs::path& repoRoot, const std::string& tokenSource,
-                       Policy& out, std::string& errorOut) {
-  set_default_policy(out);
-  std::string fileContent;
-  fs::path tokenPath;
-
-  if (tokenSource.empty()) {
-    tokenPath = repoRoot / "bsafe-emergency.token";
-    std::ifstream in(tokenPath, std::ios::binary);
-    if (!in) {
-      errorOut = "No emergency token file found at " + narrow(tokenPath.wstring()) + ".";
-      return false;
-    }
-    fileContent.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
-  } else if (tokenSource.rfind("file:", 0) == 0) {
-    std::string p = tokenSource.substr(5);
-    tokenPath = fs::path(widen(p));
-    std::ifstream in(tokenPath, std::ios::binary);
-    if (!in) {
-      errorOut = "Failed reading emergency token file: " + p;
-      return false;
-    }
-    fileContent.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
-  } else if (tokenSource.rfind("env:", 0) == 0) {
-    std::string envName = tokenSource.substr(4);
-    if (envName.empty()) {
-      errorOut = "Invalid emergency token source. env: requires a variable name.";
-      return false;
-    }
-    char* v = nullptr;
-    size_t len = 0;
-    if (_dupenv_s(&v, &len, envName.c_str()) != 0 || !v || !*v) {
-      if (v) free(v);
-      errorOut = "Emergency token environment variable not set: " + envName;
-      return false;
-    }
-    fileContent = v;
-    free(v);
-  } else {
-    errorOut = "Invalid emergency token source. Use file:path or env:VAR.";
-    return false;
-  }
-
-  trim(fileContent);
-  if (fileContent.empty()) {
-    errorOut = "Emergency token file is empty.";
-    return false;
-  }
-
-  if (fileContent.find("BSAFE_EMERGENCY_TOKEN") != 0) {
-    errorOut = "Invalid emergency token format: missing header.";
-    return false;
-  }
-  size_t sep1 = fileContent.find("---");
-  if (sep1 == std::string::npos) {
-    errorOut = "Invalid emergency token format: missing separator.";
-    return false;
-  }
-  size_t payloadStart = sep1 + 3;
-  while (payloadStart < fileContent.size() && (fileContent[payloadStart] == '\r' || fileContent[payloadStart] == '\n'))
-    ++payloadStart;
-  size_t sep2 = fileContent.find("---", payloadStart);
-  if (sep2 == std::string::npos) {
-    errorOut = "Invalid emergency token format: missing end separator.";
-    return false;
-  }
-  std::string payloadB64 = fileContent.substr(payloadStart, sep2 - payloadStart);
-  trim(payloadB64);
-
-  std::vector<uint8_t> payloadBytes;
-  if (!base64_standard_decode(payloadB64, payloadBytes)) {
-    errorOut = "Failed decoding emergency token payload.";
-    return false;
-  }
-  std::string payloadJson(payloadBytes.begin(), payloadBytes.end());
-
-  std::string token = jget_str(payloadJson, "token");
-  std::string accountSecret = jget_str(payloadJson, "accountSecret");
-  std::string repoPath = jget_str(payloadJson, "repoPath");
-  if (token.empty() || accountSecret.empty() || repoPath.empty()) {
-    errorOut = "Emergency token payload missing token, accountSecret, or repoPath.";
-    return false;
-  }
-
-  JwtParts jwtParts{};
-  std::string jerr;
-  if (!parse_jwt_parts(token, jwtParts, jerr)) {
-    errorOut = "Invalid emergency token JWT: " + jerr;
-    return false;
-  }
-  std::string accountBindingId = jget_str(jwtParts.payloadJson, "accountBindingId");
-  if (accountBindingId.empty()) {
-    errorOut = "Emergency token JWT missing accountBindingId.";
-    return false;
-  }
-
-  std::string computedBinding;
-  if (!sha256_hex_prefix((const uint8_t*)accountSecret.data(), accountSecret.size(), computedBinding, 32)) {
-    errorOut = "Failed verifying account binding.";
-    return false;
-  }
-  std::string wantId = accountBindingId.size() >= 32u ? accountBindingId.substr(0, 32) : accountBindingId;
-  std::string gotId = computedBinding.size() >= 32u ? computedBinding.substr(0, 32) : computedBinding;
-  if (!iequals_ascii(gotId, wantId)) {
-    errorOut = "Emergency token account binding mismatch.";
-    return false;
-  }
-
-  if (!paths_match_repo(repoRoot.wstring(), repoPath)) {
-    errorOut = "Emergency token repo path does not match --repo.";
-    return false;
-  }
-
-  Policy p;
-  set_default_policy(p);
-  if (!parse_emergency_token_jwt(token, p, errorOut, nullptr)) return false;
-  p.activated = true;
-  p.serverUrl = "";
-  out = p;
-  return true;
-}
-
-bool LoadEmergencyTokenAndCache(const fs::path& repoRoot, const std::string& tokenSource,
-                                std::string& errorOut) {
-  Policy p;
-  if (!LoadEmergencyToken(repoRoot, tokenSource, p, errorOut)) return false;
-  std::string fileContent;
-  fs::path tokenPath;
-  if (tokenSource.empty()) {
-    tokenPath = repoRoot / "bsafe-emergency.token";
-    std::ifstream in(tokenPath, std::ios::binary);
-    if (!in) { errorOut = "Failed to re-read emergency token file."; return false; }
-    fileContent.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
-  } else if (tokenSource.rfind("file:", 0) == 0) {
-    std::string path = tokenSource.substr(5);
-    std::ifstream in(fs::path(widen(path)), std::ios::binary);
-    if (!in) { errorOut = "Failed to re-read emergency token file."; return false; }
-    fileContent.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
-  } else if (tokenSource.rfind("env:", 0) == 0) {
-    char* v = nullptr;
-    size_t len = 0;
-    if (_dupenv_s(&v, &len, tokenSource.substr(4).c_str()) != 0 || !v || !*v) {
-      if (v) free(v);
-      errorOut = "Emergency token environment variable not set.";
-      return false;
-    }
-    fileContent = v;
-    free(v);
-  } else {
-    errorOut = "Invalid emergency token source.";
-    return false;
-  }
-  trim(fileContent);
-  size_t sep1 = fileContent.find("---");
-  if (sep1 == std::string::npos) { errorOut = "Invalid emergency token format."; return false; }
-  size_t payloadStart = sep1 + 3;
-  while (payloadStart < fileContent.size() && (fileContent[payloadStart] == '\r' || fileContent[payloadStart] == '\n'))
-    ++payloadStart;
-  size_t sep2 = fileContent.find("---", payloadStart);
-  if (sep2 == std::string::npos) { errorOut = "Invalid emergency token format."; return false; }
-  std::string payloadB64 = fileContent.substr(payloadStart, sep2 - payloadStart);
-  trim(payloadB64);
-  std::vector<uint8_t> payloadBytes;
-  if (!base64_standard_decode(payloadB64, payloadBytes)) { errorOut = "Failed decoding payload."; return false; }
-  std::string payloadJson(payloadBytes.begin(), payloadBytes.end());
-  std::string token = jget_str(payloadJson, "token");
-  if (token.empty()) { errorOut = "Emergency token payload missing token."; return false; }
-  std::string machineName = narrow(get_machine_name());
-  if (machineName.empty()) machineName = "unknown-machine";
-  if (!write_cache(repoRoot, p, token, machineName, "")) {
-    errorOut = "Failed to write license cache into registry.";
-    return false;
-  }
-  return true;
-}
-
 bool EnforceCommandPolicy(const Args& args, std::string& errorOut, Policy* outPolicy) {
   Policy p;
   const fs::path repoRoot(args.repo);
@@ -1114,9 +867,9 @@ bool EnforceCommandPolicy(const Args& args, std::string& errorOut, Policy* outPo
       return false;
     }
     errorOut = "No machine license activated. Run: bsafe.exe license-activate --license-server <url> --license-key <key>. "
-               "Restore, list, verify, get, browse, and related read-only recovery commands do not require a license. "
-               "Use --recovery-mode to run backup without a license check on an existing repo. "
-               "Emergency token files are optional on PE media for license-load-emergency preload (see documentation).";
+               "Restore, list, verify, get, browse, and related read-only recovery commands do not require a license when "
+               "you use an existing backup repo. Use --recovery-mode to run backup without a license check on an existing repo "
+               "(e.g. from recovery media).";
     return false;
   }
   std::string currentMachineName = narrow(get_machine_name());

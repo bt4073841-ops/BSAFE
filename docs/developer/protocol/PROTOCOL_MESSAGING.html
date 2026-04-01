@@ -180,7 +180,7 @@
       <p>When the agent cannot reach the license server (network error), it sets <code>license_server_unreachable</code> in the next heartbeat so the Manager can queue <code>license-clear-cache</code> and "remove" the agent from licensing (clear local cache) when the agent can reach the Manager but not the internet.</p>
 
       <h3>Emergency token (PE / offline backup)</h3>
-      <p>Emergency token files support PE media preload (<code>license-load-emergency</code>), not bypassing desktop licensing. Restore/list/verify/get/browse and related read-only commands do not require a license. <code>--recovery-mode</code> allows backup without a license check on an existing repo.</p>
+      <p>Restore/list/verify/get/browse and related read-only commands do not require a license against an existing repo. <code>--recovery-mode</code> allows backup without a license check on an existing repo (recovery media).</p>
 
       <h2>5. Consistency rules</h2>
       <ol>

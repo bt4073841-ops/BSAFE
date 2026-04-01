@@ -55,20 +55,22 @@
         <Control Id="BannerLine" Type="Line" X="0" Y="44" Width="370" Height="0" />
         <Control Id="Title" Type="Text" X="15" Y="6" Width="340" Height="15" Transparent="yes" NoPrefix="yes" Text="{\BsafeTitleFont}Select a Management Option" />
 
-        <Control Id="JoinGroup" Type="RadioButtonGroup" X="25" Y="54" Width="320" Height="40" Property="MANAGER_JOIN">
+        <Control Id="MgrTlsIntro" Type="Text" X="25" Y="44" Width="320" Height="28" NoPrefix="yes" Text="Connect this agent to a BSAFE Manager (optional). For HTTPS Managers on internal networks, use the TLS option below when the certificate is not from a public CA." />
+
+        <Control Id="JoinGroup" Type="RadioButtonGroup" X="25" Y="76" Width="320" Height="40" Property="MANAGER_JOIN">
           <RadioButtonGroup Property="MANAGER_JOIN">
             <RadioButton Value="1" X="0" Y="0" Width="300" Height="15" Text="Yes, join a Manager" />
             <RadioButton Value="2" X="0" Y="18" Width="300" Height="15" Text="No, install standalone" />
           </RadioButtonGroup>
         </Control>
 
-        <Control Id="UrlLabel" Type="Text" X="25" Y="102" Width="320" Height="12" Text="Manager URL:" />
-        <Control Id="UrlEdit" Type="Edit" X="25" Y="115" Width="320" Height="18" Property="MANAGER_SERVER_URL" />
+        <Control Id="UrlLabel" Type="Text" X="25" Y="124" Width="320" Height="12" Text="Manager URL:" />
+        <Control Id="UrlEdit" Type="Edit" X="25" Y="137" Width="320" Height="18" Property="MANAGER_SERVER_URL" />
 
-        <Control Id="KeyLabel" Type="Text" X="25" Y="139" Width="320" Height="12" Text="Connection Key:" />
-        <Control Id="KeyEdit" Type="Edit" X="25" Y="152" Width="320" Height="18" Property="MANAGER_JOIN_KEY" />
+        <Control Id="KeyLabel" Type="Text" X="25" Y="161" Width="320" Height="12" Text="Connection Key:" />
+        <Control Id="KeyEdit" Type="Edit" X="25" Y="174" Width="320" Height="18" Property="MANAGER_JOIN_KEY" />
 
-        <Control Id="SkipCertCheck" Type="CheckBox" X="25" Y="176" Width="320" Height="17" Property="MANAGER_SKIP_CERT_VERIFY" CheckBoxValue="1" Text="Do not verify Manager TLS certificate (for self-signed or dev servers)" />
+        <Control Id="SkipCertCheck" Type="CheckBox" X="25" Y="198" Width="320" Height="22" Property="MANAGER_SKIP_CERT_VERIFY" CheckBoxValue="1" Text="Do not verify Manager TLS certificate (self-signed, private CA, or internal HTTPS)" />
 
         <Control Id="BottomLine" Type="Line" X="0" Y="234" Width="370" Height="0" />
         <Control Id="BakBtn" Type="PushButton" X="180" Y="243" Width="56" Height="17" Text="&amp;Back">

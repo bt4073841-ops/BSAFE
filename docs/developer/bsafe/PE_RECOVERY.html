@@ -117,11 +117,11 @@
       <h3>Verify a backup</h3>
       <pre>bsafe_recovery.exe verify --repo E:\backup-repo --latest --check-seal --no-reg</pre>
 
-      <h3>Optional emergency token on PE</h3>
-      <p>Restore, list, get, and verify do not require a license. Optional: place <code>bsafe-emergency.token</code> on the PE media and run <code>license-load-emergency</code> from full <code>bsafe.exe</code> if you want registry preload (Account page or Manager download). No expiry, no usage limit.</p>
+      <h3>Licensing on PE</h3>
+      <p>Restore, list, get, and verify do not require a license against an existing repo. You do not need to preload registry entitlement for those commands.</p>
       <pre>bsafe_recovery.exe list --repo E:\backup-repo --no-reg
 bsafe_recovery.exe restore --repo E:\backup-repo --latest --out D:\restore\disk.vhdx --no-reg</pre>
-      <p>The emergency token must match the repo path. See <a href="LICENSING.html">Licensing</a> for details.</p>
+      <p>For how licensing applies outside recovery, see <a href="LICENSING.html">Licensing</a>.</p>
 
       <h3>Backup from PE</h3>
       <p>The stripped <code>bsafe_recovery.exe</code> ISO SKU does not include <code>backup</code>. Use full <code>bsafe.exe</code> on WinPE with <code>--recovery-mode</code> to append to an existing repo without a license check (the repo was created under a licensed backup). The <code>--pe-backup-token</code> flag is still accepted for compatibility but is not used.</p>

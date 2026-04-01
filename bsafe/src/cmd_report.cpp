@@ -415,15 +415,14 @@ int cmd_report_email_test(const Args& args) {
 
 static bool is_license_remote_command(const std::string& c) {
   return c == "license-activate" || c == "license-refresh" ||
-         c == "license-status" || c == "license-clear-cache" ||
-         c == "license-load-emergency";
+         c == "license-status" || c == "license-clear-cache";
 }
 
 static bool is_allowed_remote_command(const std::string& c) {
   static const char* kAllowed[] = {
     "backup","restore","verify","gc","repack","status","diag",
     "plan-add","plan-update","plan-delete","plan-list","plan-run",
-    "license-activate","license-refresh","license-status","license-clear-cache","license-load-emergency",
+    "license-activate","license-refresh","license-status","license-clear-cache",
     nullptr
   };
   for (int i = 0; kAllowed[i]; ++i) {

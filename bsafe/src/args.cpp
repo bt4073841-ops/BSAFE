@@ -180,7 +180,6 @@ Args ParseArgs(int argc, char** argv) {
     else if (k == "--dhr-force-unsigned") a.dhrForceUnsigned = true;
     else if (k == "--recovery-mode") a.recoveryMode = true;
     else if (k == "--pe-backup-token") a.peBackupTokenSource = need("--pe-backup-token");
-    else if (k == "--emergency-token") a.emergencyTokenSource = need("--emergency-token");
     else if (k == "--plan") a.planName = need("--plan");
     else if (k == "--plan-type") a.planType = need("--plan-type");
     else if (k == "--schedule-mode") a.scheduleMode = need("--schedule-mode");
@@ -280,10 +279,8 @@ COMMANDS:
   license-refresh  Refresh cached machine entitlement token from licensing server [--license-server <url>] [--dont-verify-cert]
   license-status   Show cached machine license policy
   license-clear-cache  Remove cached machine license from registry
-  license-load-emergency    Pre-load PE/offline emergency token into registry (--repo [--emergency-token file:path|env:VAR])
   --recovery-mode  Recovery allowlist (restore, backup, …); no license check for those commands
   --pe-backup-token <jwt|file:path|env:VAR>  Legacy; accepted but ignored (use --recovery-mode for unlicensed backup to an existing repo)
-  --emergency-token <file:path|env:VAR>  bsafe-emergency.token path (or repo auto-discover); use on PE for license-load-emergency preload
   help             Show this help
 
 COMMON:

@@ -243,7 +243,7 @@ if ($page === 'oauth') {
             } else {
                 $userId = 'usr-' . auth_generate_license_key();
                 $oauthPw = auth_hash_password('oauth$' . oauth_social_random_hex(24));
-                $store->createUser($userId, $emailNorm, $oauthPw, $now, '', '');
+                $store->createUser($userId, $emailNorm, $oauthPw, $now, '', '', false);
             }
         }
         $user = $store->findUserById($userId);

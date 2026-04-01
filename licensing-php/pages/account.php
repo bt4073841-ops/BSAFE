@@ -96,19 +96,14 @@ $base = $basePath ?? '';
 
     <div id="account-panel-recovery" class="account-tab-panel hidden" role="tabpanel" aria-labelledby="tab-label-recovery" aria-hidden="true">
     <div class="card">
-      <h3>Emergency token</h3>
-      <p class="text-muted mb-1">Generate a repo-bound file for WinPE or air-gapped preload (<code>license-load-emergency</code>). Store as <code>bsafe-emergency.token</code> (e.g. in the repo root). Restore and read-only recovery do not require this file. No expiry, no usage limit.</p>
-      <div class="row">
-        <div><label for="emgLicenseId">License</label><select id="emgLicenseId"></select></div>
-        <div><label for="emgRepoPath">Repo path</label><input id="emgRepoPath" placeholder="E:\backups or /mnt/backup"></div>
-      </div>
-      <button id="emgTokenBtn">Generate and download</button>
-      <span id="emgTokenStatus" class="text-muted" style="margin-left:.5rem"></span>
+      <h3>Recovery and WinPE</h3>
+      <p class="mb-1">You do not need a separate token file to restore. Point the agent or recovery tools at an existing backup repo: <strong>restore, verify, browse, list,</strong> and related read-only commands run <strong>without</strong> a machine license, because value is in creating backups under a licensed install.</p>
+      <p class="mb-0">On <strong>Windows PE</strong> or recovery media, use the <strong>BSAFE Recovery</strong> build (recovery mode). Typical PE use is restore-only. To run <code>backup</code> into an existing repo from a recovery environment, use <code>--recovery-mode</code> as in the product docs.</p>
     </div>
     </div>
 
     <div id="account-panel-security" class="account-tab-panel hidden" role="tabpanel" aria-labelledby="tab-label-security" aria-hidden="true">
-    <div class="card">
+    <div id="cardChangePassword" class="card">
       <h3>Change password</h3>
       <label for="currentPw">Current password</label>
       <div class="pw-wrap"><input id="currentPw" type="password" placeholder="Enter current password" autocomplete="current-password" maxlength="256"></div>
@@ -119,11 +114,21 @@ $base = $basePath ?? '';
       <button id="changePwBtn">Update password</button>
       <p class="text-muted mt-1">Use a strong password (8+ chars, upper, lower, digit).</p>
     </div>
+    <div id="cardExternalPasswordNotice" class="card hidden" style="border-left:4px solid #7aa2f7">
+      <h3>Sign-in with Google or Microsoft</h3>
+      <p class="text-muted mb-0">This account uses an external provider for sign-in, not a BSAFE portal password. You cannot change your Google or Microsoft password here. To add a password for this site only, use <strong>Forgot password</strong> on the login page with this email address.</p>
+    </div>
     <div class="card" style="border-color:#dc2626">
       <h3 style="color:#dc2626">Delete account</h3>
       <p class="text-muted mb-1">Permanently delete your account and all associated data (licenses, machines, profile). This cannot be undone.</p>
-      <label for="delPw">Confirm your password to delete</label>
-      <div class="pw-wrap" style="max-width:20rem"><input id="delPw" type="password" placeholder="Enter your password"></div>
+      <div id="delPwWrap">
+        <label for="delPw">Confirm your password to delete</label>
+        <div class="pw-wrap" style="max-width:20rem"><input id="delPw" type="password" placeholder="Enter your password" autocomplete="current-password"></div>
+      </div>
+      <div id="delConfirmEmailWrap" class="hidden">
+        <label for="delConfirmEmail">Type your full account email to confirm</label>
+        <div class="pw-wrap" style="max-width:24rem"><input id="delConfirmEmail" type="email" inputmode="email" autocomplete="off" placeholder="Same as your profile email"></div>
+      </div>
       <button id="deleteAccountBtn" style="background:#dc2626;margin-top:.5rem">Delete my account</button>
     </div>
     </div>
@@ -260,6 +265,23 @@ $GLOBALS['account_script'] = <<<SCRIPT
       } else if (resellerCard) resellerCard.classList.add('hidden');
     } catch (e) { if (resellerCard) resellerCard.classList.add('hidden'); }
     var profile = j.profile || {};
+    var hasLocalPw = profile.local_password_auth !== false && profile.local_password_auth !== 0;
+    window.__bsafeLocalPasswordAuth = hasLocalPw;
+    var cpCard = document.getElementById('cardChangePassword');
+    var extNotice = document.getElementById('cardExternalPasswordNotice');
+    var delPwWrap = document.getElementById('delPwWrap');
+    var delEmailWrap = document.getElementById('delConfirmEmailWrap');
+    if (hasLocalPw) {
+      if (cpCard) cpCard.classList.remove('hidden');
+      if (extNotice) extNotice.classList.add('hidden');
+      if (delPwWrap) delPwWrap.classList.remove('hidden');
+      if (delEmailWrap) delEmailWrap.classList.add('hidden');
+    } else {
+      if (cpCard) cpCard.classList.add('hidden');
+      if (extNotice) extNotice.classList.remove('hidden');
+      if (delPwWrap) delPwWrap.classList.add('hidden');
+      if (delEmailWrap) delEmailWrap.classList.remove('hidden');
+    }
     document.getElementById('fullName').value = profile.full_name || '';
     document.getElementById('company').value = profile.company_name || '';
     document.getElementById('currentEmail').value = profile.email || '';
@@ -371,26 +393,6 @@ $GLOBALS['account_script'] = <<<SCRIPT
         else { window.setMsg(r.error || 'Failed.', 'error'); this.disabled = false; this.textContent = 'Remove'; }
       });
       btn.dataset.bound = '1';
-    }
-    var emgSel = document.getElementById('emgLicenseId');
-    if (emgSel) {
-      emgSel.innerHTML = '';
-      if (j.licenses && j.licenses.length) {
-        for (var i = 0; i < j.licenses.length; i++) {
-          var l = j.licenses[i];
-          if ((l.status || '') !== 'active') continue;
-          var opt = document.createElement('option');
-          opt.value = l.id;
-          opt.textContent = (l.planName || l.planId) + ' (' + (l.licenseKey || '').slice(0, 20) + '...)';
-          emgSel.appendChild(opt);
-        }
-      }
-      if (!emgSel.options.length) {
-        var opt = document.createElement('option');
-        opt.value = '';
-        opt.textContent = 'No active licenses';
-        emgSel.appendChild(opt);
-      }
     }
     await loadManagerTokens();
   }
@@ -526,44 +528,6 @@ $GLOBALS['account_script'] = <<<SCRIPT
       window.setMsg && window.setMsg(r.error || 'Failed.', 'error');
     }
   }
-  async function generateEmergencyToken(){
-    var sel = document.getElementById('emgLicenseId');
-    var repoInput = document.getElementById('emgRepoPath');
-    var statusEl = document.getElementById('emgTokenStatus');
-    var licenseId = sel ? sel.value : '';
-    var repoPath = repoInput ? String(repoInput.value || '').trim() : '';
-    if (!licenseId) { if (statusEl) statusEl.textContent = 'Select a license.'; return; }
-    if (!repoPath) { if (statusEl) statusEl.textContent = 'Enter repo path.'; return; }
-    var csrfEl = document.querySelector('meta[name="csrf-token"]');
-    if (!csrfEl || !csrfEl.content) {
-      if (statusEl) statusEl.textContent = 'Security token missing. Please refresh the page and try again.';
-      return;
-    }
-    if (statusEl) statusEl.textContent = 'Generating...';
-    try {
-      var base = window.BSAFE_BASE_PATH || '';
-      var url = (base + '/api/account/emergency-token').replace(/([^:])\/\/+/, '$1/');
-      var headers = { 'Content-Type': 'application/json', 'X-CSRF-Token': csrfEl.content };
-      var r = await fetch(url, { method: 'POST', credentials: 'same-origin', headers: headers, body: JSON.stringify({ licenseId: licenseId, repoPath: repoPath }) });
-      if (!r.ok) {
-        var j = await r.json().catch(function(){ return {}; });
-        var err = j.error || 'Failed.';
-        if (r.status === 403) err = 'Session expired or invalid. Please refresh the page and try again.';
-        else if (r.status === 401) err = 'Please sign in again.';
-        if (statusEl) statusEl.textContent = err;
-        return;
-      }
-      var blob = await r.blob();
-      var a = document.createElement('a');
-      a.href = URL.createObjectURL(blob);
-      a.download = 'bsafe-emergency.token';
-      a.click();
-      URL.revokeObjectURL(a.href);
-      if (statusEl) statusEl.textContent = 'Downloaded. Save to your repo folder.';
-    } catch (e) {
-      if (statusEl) statusEl.textContent = 'Failed: ' + (e && e.message ? e.message : 'error');
-    }
-  }
   async function changePassword(){
     var curPw = document.getElementById('currentPw');
     var newPw = document.getElementById('newPw');
@@ -596,26 +560,38 @@ $GLOBALS['account_script'] = <<<SCRIPT
   async function toggleMfa(){
     var mfaEl = document.getElementById('mfa');
     var enabled = mfaEl && mfaEl.checked;
-    if (!enabled) {
-      var pw = prompt('Enter your password to disable MFA:');
+    var pw = '';
+    if (!enabled && window.__bsafeLocalPasswordAuth) {
+      pw = prompt('Enter your password to disable MFA:');
       if (!pw) { mfaEl.checked = true; return; }
     }
     var body = { enabled: enabled };
-    if (!enabled) body.password = pw;
+    if (!enabled && pw) body.password = pw;
     var r = await window.api('/api/auth/mfa/toggle', 'POST', body);
     if (r.status === 'ok') { window.setMsg(enabled ? 'MFA enabled.' : 'MFA disabled.', 'success'); load(); }
     else { window.setMsg(r.error || 'Failed.', 'error'); if (mfaEl) mfaEl.checked = !enabled; }
   }
   async function deleteAccount(){
     var pwEl = document.getElementById('delPw');
+    var emEl = document.getElementById('delConfirmEmail');
     var btn = document.getElementById('deleteAccountBtn');
-    if (!pwEl || !btn) return;
-    var pw = String(pwEl.value || '').trim();
-    if (!pw) { window.setMsg('Enter your password to confirm.', 'error'); return; }
+    if (!btn) return;
+    var payload;
+    if (window.__bsafeLocalPasswordAuth) {
+      if (!pwEl) return;
+      var pw = String(pwEl.value || '').trim();
+      if (!pw) { window.setMsg('Enter your password to confirm.', 'error'); return; }
+      payload = { password: pw };
+    } else {
+      if (!emEl) return;
+      var em = String(emEl.value || '').trim().toLowerCase();
+      if (!em) { window.setMsg('Enter your full account email to confirm.', 'error'); return; }
+      payload = { confirmEmail: em };
+    }
     if (!confirm('Are you sure? This will permanently delete your account and all data. You will be signed out.')) return;
     btn.disabled = true;
     btn.textContent = 'Deleting...';
-    var r = await window.api('/api/account/delete', 'POST', { password: pw });
+    var r = await window.api('/api/account/delete', 'POST', payload);
     if (r.status === 'ok') {
       window.setMsg('Account deleted. Redirecting...', 'success');
       setTimeout(function(){ window.location.href = base + '/'; }, 800);
@@ -645,9 +621,8 @@ $GLOBALS['account_script'] = <<<SCRIPT
   }
   bindMgrCopy('mgrKeyCopyAppBtn', 'mgrKeyNewAppVal', 'App ID copied.');
   bindMgrCopy('mgrKeyCopyKeyBtn', 'mgrKeyNewKeyVal', 'Manager key copied.');
-  var emgBtn = document.getElementById('emgTokenBtn');
-  if (emgBtn) emgBtn.addEventListener('click', generateEmergencyToken);
-  document.getElementById('changePwBtn').addEventListener('click', changePassword);
+  var changePwBtn = document.getElementById('changePwBtn');
+  if (changePwBtn) changePwBtn.addEventListener('click', changePassword);
   var delBtn = document.getElementById('deleteAccountBtn');
   if (delBtn) delBtn.addEventListener('click', deleteAccount);
   var upgradeModal = document.getElementById('upgrade-modal');

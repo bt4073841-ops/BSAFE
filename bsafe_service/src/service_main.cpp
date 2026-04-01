@@ -4192,8 +4192,7 @@ static void execute_remote_command_worker(std::string cmdId, std::string command
     post_activity_event(op, st, endPhase, usePlan, volume, pct, mt.currentBytes, mt.lastError.empty() ? r.error : mt.lastError);
   }
 
-  if (r.exitCode == 0 && (op == "license-activate" || op == "license-refresh" || op == "license-clear-cache" ||
-                          op == "license-load-emergency"))
+  if (r.exitCode == 0 && (op == "license-activate" || op == "license-refresh" || op == "license-clear-cache"))
     bump_license_state_epoch();
 
   std::string status = r.exitCode == 0 ? "completed" : "failed";

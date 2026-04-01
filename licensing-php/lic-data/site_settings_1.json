@@ -273,5 +273,45 @@
         "key": "rate_limit_account_pw_change_window",
         "value": "60",
         "updated_at": "2026-03-18T20:48:31Z"
+    },
+    {
+        "key": "secret_store_key",
+        "value": "XouIXTVUaVvmwEhxAxGJ1rrwc7O7cpU4y9Cp+IsUPqE=",
+        "updated_at": "2026-03-31T09:13:03Z"
+    },
+    {
+        "key": "oauth_google_enabled",
+        "value": "1",
+        "updated_at": "2026-03-31T09:13:03Z"
+    },
+    {
+        "key": "oauth_google_client_id",
+        "value": "581245069970-9jfe76eb66arl23m3pr2n082mts2v3r4.apps.googleusercontent.com",
+        "updated_at": "2026-03-31T09:13:03Z"
+    },
+    {
+        "key": "oauth_google_client_secret",
+        "value": "enc:v1:mJ8/aj9i70TH1wMx+7MJRBm7uSj4ywwDl5a1GU+iMnH3FM0nFEooOY3qcZCyfm99+DkJ7NtO8j6I48SP+gau",
+        "updated_at": "2026-03-31T09:13:03Z"
+    },
+    {
+        "key": "oauth_microsoft_enabled",
+        "value": "0",
+        "updated_at": "2026-03-31T09:13:03Z"
+    },
+    {
+        "key": "oauth_microsoft_client_id",
+        "value": "",
+        "updated_at": "2026-03-31T09:13:03Z"
+    },
+    {
+        "key": "oauth_microsoft_client_secret",
+        "value": "",
+        "updated_at": "2026-03-31T09:13:03Z"
+    },
+    {
+        "key": "oauth_microsoft_tenant",
+        "value": "common",
+        "updated_at": "2026-03-31T09:13:03Z"
     }
 ]

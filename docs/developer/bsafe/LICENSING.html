@@ -49,11 +49,8 @@
         <li>Refresh uses current machine id to prevent cloned install reuse.</li>
       </ul>
 
-      <h2>Emergency token (PE / offline backup)</h2>
-      <p>Emergency token files are for recovery or PE-disk backup scenarios, not for normal desktop licensing. Generate <code>bsafe-emergency.token</code> from the Account page (portal) or via Manager proxy API. Place it in the repo root (or use <code>--emergency-token</code>). <code>license-load-emergency</code> can preload the cache before imaging a PE disk.</p>
-
       <h2>Recovery policy mode</h2>
-      <p>Read-only recovery commands never require a license. With <code>--recovery-mode</code>, backup is also allowed without a license check (repo use implies a prior licensed backup). Put <code>bsafe-emergency.token</code> on PE media when you want <code>license-load-emergency</code> preload.</p>
+      <p>Read-only recovery commands never require a license against an existing repo. With <code>--recovery-mode</code>, backup is also allowed without a license check (repo use implies a prior licensed backup). Use the BSAFE Recovery build on WinPE for restore-centric media; use full <code>bsafe.exe</code> with <code>--recovery-mode</code> when you need backup into an existing repo from recovery environments.</p>
     </div>
   </div>
   <footer class="doc-footer"><a href="https://www.bsafesoft.com">BSAFE Software</a> &nbsp;&ndash;&nbsp; &#169; 2026 bsafesoft.com. &nbsp;&ndash;&nbsp; All rights reserved.</footer>

@@ -29,7 +29,6 @@
       <h2>Account endpoints</h2>
       <ul>
         <li><code>GET /api/account/me</code> (auth required): Returns user profile and <code>unreadAlerts</code> count.</li>
-        <li><code>POST /api/account/emergency-token</code> (auth required): Request body <code>licenseId</code>, <code>repoPath</code>. Returns file download <code>bsafe-emergency.token</code> for PE/offline backup. Browser sessions require CSRF; <code>Authorization: Bearer</code> (e.g. Manager connection key) skips CSRF.</li>
         <li><code>GET /api/alerts</code> (auth required): List alerts for the user (admins see site-wide alerts too). Query: <code>limit</code>, <code>offset</code>.</li>
         <li><code>POST /api/alerts/:id/read</code> (auth required): Mark an alert as read.</li>
       </ul>

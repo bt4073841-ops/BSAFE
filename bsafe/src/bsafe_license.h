@@ -34,12 +34,4 @@ bool RefreshAndCache(const fs::path& repoRoot, const std::string& serverUrlOverr
 bool ClearCachedPolicy(std::string& errorOut);
 bool EnforceCommandPolicy(const Args& args, std::string& errorOut, Policy* outPolicy = nullptr);
 
-/** Load policy from emergency token file (PE / offline backup). Repo path must match. Not used for normal desktop licensing. */
-bool LoadEmergencyToken(const fs::path& repoRoot, const std::string& tokenSource,
-                       Policy& out, std::string& errorOut);
-
-/** Load emergency token into registry cache (optional preload before imaging a PE disk). */
-bool LoadEmergencyTokenAndCache(const fs::path& repoRoot, const std::string& tokenSource,
-                                std::string& errorOut);
-
 } // namespace License

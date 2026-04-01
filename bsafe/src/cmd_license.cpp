@@ -107,20 +107,3 @@ int cmd_license_clear_cache(const Args&) {
     return 2;
   }
 }
-
-int cmd_license_load_emergency(const Args& args) {
-  try {
-    if (args.repo.empty()) throw std::runtime_error("--repo is required.");
-    fs::path repoRoot(args.repo);
-    std::string err;
-    if (!License::LoadEmergencyTokenAndCache(repoRoot, args.emergencyTokenSource, err)) {
-      throw std::runtime_error(err);
-    }
-    std::cout << "Emergency token loaded into license cache (for PE or planned offline backup use).\n";
-    return 0;
-  } catch (const std::exception& ex) {
-    Log::Error("license-load-emergency", ex.what());
-    std::cerr << "ERROR: " << ex.what() << "\n";
-    return 2;
-  }
-}

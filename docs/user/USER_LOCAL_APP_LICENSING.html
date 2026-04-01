@@ -45,7 +45,7 @@
       <ul>
         <li><strong>License server URL:</strong> licensing server endpoint (e.g. <code>https://api.example.com</code> or <code>https://example.com/license</code> if the portal uses a base path).</li>
         <li><strong>License Key:</strong> your <code>BSAFE-...</code> activation key.</li>
-        <li><strong>Do not verify cert:</strong> dev/test only, not recommended in production.</li>
+        <li><strong>Do not verify cert:</strong> dev/test only, not recommended in production. The checkbox appears only if an administrator sets <code>HKLM\SOFTWARE\bsafe\Config</code> DWORD <code>ShowLicenseDontVerifyCert</code> to a non-zero value and restarts BSAFE Agent.</li>
       </ul>
 
       <h2>Core actions and what they do</h2>

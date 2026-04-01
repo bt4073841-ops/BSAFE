@@ -521,14 +521,10 @@ Dashboard server configured.
         <li>Use <strong>Refresh overview</strong> to fetch latest account licensing data, or <strong>Disconnect</strong> to remove saved credentials.</li>
       </ol>
       <p>Use <strong>https</strong> for production portal URLs. <strong>http</strong> is allowed only for localhost development.</p>
+      <p><strong>License tab (dev TLS):</strong> The <code>Don't verify cert</code> control on the machine License page is hidden by default. On the <strong>Manager host</strong>, set <code>HKLM\SOFTWARE\bsafe\Manager</code> value <code>ShowLicenseDontVerifyCert</code> (REG_DWORD) to <code>1</code>, restart <code>bsafe_manager.exe</code>, then reload Settings so the dashboard picks up <code>showLicenseDontVerifyCert</code> from <code>GET /api/settings</code>. This only affects the Manager UI shortcut for queued <code>license-activate</code> / <code>license-refresh</code>. On each <strong>agent</strong> machine, set <code>HKLM\SOFTWARE\bsafe\Config</code> value <code>ShowLicenseDontVerifyCert</code> (REG_DWORD) to <code>1</code> and restart BSAFE Agent to show the same option on the desktop License tab. Production should use valid TLS.</p>
 
       <h3>GET /api/status</h3>
       <p>Server health check. Returns <code>{"status":"running","version":"..."}</code> when the request includes a valid <code>X-Api-Key</code> header matching the manager API key. Without a valid key, the server returns <code>401 Unauthorized</code> (agents and automation should always send the key).</p>
-
-      <h3>PE / offline emergency token (licensing portal proxy)</h3>
-      <p>Emergency tokens are generated on the licensing server. The Manager does <strong>not</strong> store copies uploaded by agents. With a saved licensing connection, operators can download <code>bsafe-emergency.token</code> from Settings (overview section) or call the API below.</p>
-      <h4>POST /api/licensing/portal-emergency-token</h4>
-      <p>Session-authenticated. Proxies <code>POST /api/account/emergency-token</code> on the portal using the saved manager Bearer credentials. Body: <code>{"licenseId":"&lt;id from overview&gt;","repoPath":"E:\\backups"}</code>. Success: <code>200</code> with <code>application/octet-stream</code> attachment <code>bsafe-emergency.token</code>. Errors: JSON with <code>error</code> (often <code>502</code> from the Manager if the portal call fails).</p>
 
       <h3>GET /login</h3>
       <p>Serves the login page. No authentication required.</p>

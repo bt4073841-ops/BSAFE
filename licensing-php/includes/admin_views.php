@@ -1442,7 +1442,7 @@ $hideAdminTabs = false;
     </details>
     <?php
     require_once __DIR__ . '/rate_limit_unblock.php';
-    $rlKeys = ['login_ip' => 'Login attempts (IP)', 'login_email' => 'Login attempts (email)', 'admin_access_ip' => 'Admin area access', 'unsafe_url' => 'Bad URLs', 'pw_reset_ip' => 'Password reset (IP)', 'pw_reset_email' => 'Password reset (email)', 'signup_ip' => 'Signup (IP)', 'signup_email' => 'Signup code', 'support_ip' => 'Support (IP)', 'support_user' => 'Support (user)', 'checkout' => 'Checkout', 'emergency_token' => 'Emergency token', 'emergency_token_upload' => 'Emergency token upload', 'reseller_apply' => 'Reseller applications', 'nonprofit_apply' => 'Nonprofit applications', 'account_pw_change' => 'Account password change'];
+    $rlKeys = ['login_ip' => 'Login attempts (IP)', 'login_email' => 'Login attempts (email)', 'admin_access_ip' => 'Admin area access', 'unsafe_url' => 'Bad URLs', 'pw_reset_ip' => 'Password reset (IP)', 'pw_reset_email' => 'Password reset (email)', 'signup_ip' => 'Signup (IP)', 'signup_email' => 'Signup code', 'support_ip' => 'Support (IP)', 'support_user' => 'Support (user)', 'checkout' => 'Checkout', 'reseller_apply' => 'Reseller applications', 'nonprofit_apply' => 'Nonprofit applications', 'account_pw_change' => 'Account password change'];
     $rlDescriptions = (defined('RATE_LIMIT_DESCRIPTIONS') && is_array(RATE_LIMIT_DESCRIPTIONS)) ? RATE_LIMIT_DESCRIPTIONS : [];
     $units = ['minutes' => 'minutes', 'hours' => 'hours', 'days' => 'days', 'weeks' => 'weeks', 'months' => 'months', 'years' => 'years'];
     ?>
