@@ -10,6 +10,12 @@ namespace bsafe_ui;
 public partial class App : System.Windows.Application
 {
 #if BSAFE_RECOVERY_MEDIA
+    static App()
+    {
+        // WinPE / minimal GPU drivers: avoid HW-accelerated composition crashes with tiled ImageBrush and WIC decode.
+        Environment.SetEnvironmentVariable("WPF_DISABLE_HW_ACCELERATION", "1");
+    }
+
     private static readonly System.Threading.Mutex SingleInstanceMutex = new(false, @"Global\BSAFE_RecoveryUI_SingleInstance");
 #else
     private static readonly System.Threading.Mutex SingleInstanceMutex = new(false, @"Global\BSAFE_Agent_SingleInstance");

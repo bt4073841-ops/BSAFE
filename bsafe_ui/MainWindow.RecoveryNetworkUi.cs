@@ -151,20 +151,37 @@ public partial class MainWindow
 
     private async Task RecoveryNetRefreshAsync()
     {
-        var (_, netshOut) = await RecoveryNetRunProcessAsync("netsh", "interface show interface");
-        RecoveryNetAppend(netshOut);
-        if (_recoveryNetInterfaceCombo == null) return;
-        _recoveryNetInterfaceCombo.Items.Clear();
-        foreach (var name in RecoveryNetParseInterfaceNames(netshOut))
-            _recoveryNetInterfaceCombo.Items.Add(name);
-        if (_recoveryNetInterfaceCombo.Items.Count > 0)
-            _recoveryNetInterfaceCombo.SelectedIndex = 0;
+        try
+        {
+            var (_, netshOut) = await RecoveryNetRunProcessAsync("netsh", "interface show interface");
+            await Dispatcher.InvokeAsync(() =>
+            {
+                RecoveryNetAppend(netshOut);
+                if (_recoveryNetInterfaceCombo == null) return;
+                _recoveryNetInterfaceCombo.Items.Clear();
+                foreach (var name in RecoveryNetParseInterfaceNames(netshOut))
+                    _recoveryNetInterfaceCombo.Items.Add(name);
+                if (_recoveryNetInterfaceCombo.Items.Count > 0)
+                    _recoveryNetInterfaceCombo.SelectedIndex = 0;
+            });
+        }
+        catch (Exception ex)
+        {
+            await Dispatcher.InvokeAsync(() => RecoveryNetAppend("Error: " + ex.Message));
+        }
     }
 
     private async Task RecoveryNetRunIpConfigAsync()
     {
-        var (_, o) = await RecoveryNetRunProcessAsync("ipconfig", "/all");
-        RecoveryNetAppend(o);
+        try
+        {
+            var (_, o) = await RecoveryNetRunProcessAsync("ipconfig", "/all");
+            await Dispatcher.InvokeAsync(() => RecoveryNetAppend(o));
+        }
+        catch (Exception ex)
+        {
+            await Dispatcher.InvokeAsync(() => RecoveryNetAppend("Error: " + ex.Message));
+        }
     }
 
     private static List<string> RecoveryNetParseInterfaceNames(string netshOutput)
@@ -223,14 +240,14 @@ public partial class MainWindow
             ? $"interface ip set address name=\"{EscapeNetshArg(iface)}\" static \"{EscapeNetshArg(ip)}\" \"{EscapeNetshArg(mask)}\""
             : $"interface ip set address name=\"{EscapeNetshArg(iface)}\" static \"{EscapeNetshArg(ip)}\" \"{EscapeNetshArg(mask)}\" \"{EscapeNetshArg(gw)}\"";
         var (code, out1) = await RecoveryNetRunProcessAsync("netsh", args);
-        RecoveryNetAppend($"netsh {args}\r\nexit {code}\r\n{out1}");
+        await Dispatcher.InvokeAsync(() => RecoveryNetAppend($"netsh {args}\r\nexit {code}\r\n{out1}"));
 
         var dns = _recoveryNetDns?.Text?.Trim();
         if (!string.IsNullOrWhiteSpace(dns))
         {
             var (c2, o2) = await RecoveryNetRunProcessAsync("netsh",
                 $"interface ip set dns name=\"{EscapeNetshArg(iface)}\" static \"{EscapeNetshArg(dns)}\"");
-            RecoveryNetAppend($"netsh dns\r\nexit {c2}\r\n{o2}");
+            await Dispatcher.InvokeAsync(() => RecoveryNetAppend($"netsh dns\r\nexit {c2}\r\n{o2}"));
         }
 
         ShowFeedbackOnDispatcher(code == 0 ? "Static IPv4 applied." : "netsh reported an error; see Network output.", code != 0);
@@ -249,7 +266,7 @@ public partial class MainWindow
             $"interface ip set address name=\"{EscapeNetshArg(iface)}\" dhcp");
         var (c2, o2) = await RecoveryNetRunProcessAsync("netsh",
             $"interface ip set dnsservers name=\"{EscapeNetshArg(iface)}\" dhcp");
-        RecoveryNetAppend($"DHCP:\r\n{o1}\r\n{o2}");
+        await Dispatcher.InvokeAsync(() => RecoveryNetAppend($"DHCP:\r\n{o1}\r\n{o2}"));
         ShowFeedbackOnDispatcher(c1 == 0 && c2 == 0 ? "DHCP requested for interface." : "netsh reported an error; see Network output.", c1 != 0 || c2 != 0);
     }
 
@@ -312,10 +329,10 @@ public partial class MainWindow
         }
 
         var (a1, o1) = await RecoveryNetRunProcessAsync("netsh", $"wlan add profile filename=\"{profilePath}\" user=all");
-        RecoveryNetAppend($"wlan add profile\r\n{o1}");
+        await Dispatcher.InvokeAsync(() => RecoveryNetAppend($"wlan add profile\r\n{o1}"));
         var (a2, o2) = await RecoveryNetRunProcessAsync("netsh",
             $"wlan connect name=\"{EscapeNetshArg(ssid)}\" ssid=\"{EscapeNetshArg(ssid)}\"");
-        RecoveryNetAppend($"wlan connect\r\n{o2}");
+        await Dispatcher.InvokeAsync(() => RecoveryNetAppend($"wlan connect\r\n{o2}"));
         ShowFeedbackOnDispatcher(
             a2 == 0 ? "Wi-Fi connect requested. Refresh adapters or run ipconfig if needed." : "Wi-Fi command failed (many WinPE images have no wireless stack). See output.",
             a2 != 0);
