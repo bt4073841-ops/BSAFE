@@ -336,10 +336,50 @@ public partial class MainWindow : Window
         _planTypeBox.Items.Add(new ComboBoxItem { Content = "bare_metal" });
         _planTypeBox.SelectedIndex = 0;
 
-        var root = new Grid
+        var root = new Grid();
+#if BSAFE_RECOVERY_MEDIA
+        var heroPath = Path.Combine(AppContext.BaseDirectory, "Assets", "hero-bg-tile.jpg");
+        var bgBackdrop = new Grid();
+        Grid.SetRow(bgBackdrop, 0);
+        Grid.SetRowSpan(bgBackdrop, 4);
+        if (File.Exists(heroPath))
         {
-            Background = new SolidColorBrush(System.Windows.Media.Color.FromArgb(255, 16, 18, 36))
-        };
+            var heroBmp = new BitmapImage();
+            heroBmp.BeginInit();
+            heroBmp.CacheOption = BitmapCacheOption.OnLoad;
+            heroBmp.UriSource = new Uri(heroPath);
+            heroBmp.EndInit();
+            var tileBrush = new ImageBrush(heroBmp)
+            {
+                TileMode = TileMode.Tile,
+                Stretch = Stretch.None,
+                AlignmentX = AlignmentX.Left,
+                AlignmentY = AlignmentY.Top
+            };
+            if (heroBmp.PixelWidth > 0 && heroBmp.PixelHeight > 0)
+            {
+                tileBrush.Viewport = new Rect(0, 0, heroBmp.PixelWidth, heroBmp.PixelHeight);
+                tileBrush.ViewportUnits = BrushMappingMode.Absolute;
+            }
+
+            bgBackdrop.Children.Add(new Border
+            {
+                Background = tileBrush,
+                HorizontalAlignment = System.Windows.HorizontalAlignment.Stretch,
+                VerticalAlignment = System.Windows.VerticalAlignment.Stretch
+            });
+        }
+
+        bgBackdrop.Children.Add(new Border
+        {
+            Background = new SolidColorBrush(System.Windows.Media.Color.FromArgb(215, 16, 18, 36)),
+            HorizontalAlignment = System.Windows.HorizontalAlignment.Stretch,
+            VerticalAlignment = System.Windows.VerticalAlignment.Stretch
+        });
+        root.Children.Add(bgBackdrop);
+#else
+        root.Background = new SolidColorBrush(System.Windows.Media.Color.FromArgb(255, 16, 18, 36));
+#endif
         root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
@@ -374,6 +414,7 @@ public partial class MainWindow : Window
 #if BSAFE_RECOVERY_MEDIA
         navRow.Children.Add(NavBtn("recover", "Recover"));
         navRow.Children.Add(NavBtn("cli", "Command line"));
+        navRow.Children.Add(NavBtn("network", "Network"));
         navRow.Children.Add(NavBtn("output", "Logs"));
         navRow.Children.Add(NavBtn("about", "About"));
 #else
@@ -414,7 +455,11 @@ public partial class MainWindow : Window
         var topBarBorder = new Border
         {
             Padding = new Thickness(24, 20, 140, 20),
+#if BSAFE_RECOVERY_MEDIA
+            Background = new SolidColorBrush(System.Windows.Media.Color.FromArgb(236, 22, 25, 48)),
+#else
             Background = new SolidColorBrush(System.Windows.Media.Color.FromArgb(255, 22, 25, 48)),
+#endif
             BorderThickness = new Thickness(0),
             Child = topBar
         };
@@ -506,6 +551,7 @@ public partial class MainWindow : Window
         RegisterSection("about", BuildAboutSection(ver: Assembly.GetExecutingAssembly().GetName().Version?.ToString() ?? "0.0.0.1"));
 #if BSAFE_RECOVERY_MEDIA
         RegisterSection("cli", BuildRecoveryCliSection());
+        RegisterSection("network", BuildRecoveryNetworkSection());
 #endif
 
         var licBannerText = new TextBlock

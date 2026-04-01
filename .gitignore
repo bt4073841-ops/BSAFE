@@ -34,6 +34,7 @@ bld/
 [Ll]ogs/
 
 # Local-only top-level folders (do not commit)
+/dist/
 /_runrepo/
 /.cursor/
 /test-server-data/

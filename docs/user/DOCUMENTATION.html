@@ -316,7 +316,7 @@ bsafe.exe set-server --repo E:\backups --server-url https://dashboard-host:8443 
 
       <h3>Recovery build</h3>
       <pre><code>msbuild BSAFE.sln /t:bsafe /p:Configuration=Recovery /p:Platform=x64</code></pre>
-      <p>Produces <code>bsafe_recovery.exe</code> for WinPE rescue disks. See <a href="../bsafe/PE_RECOVERY.html">PE Recovery Guide</a>.</p>
+      <p>Produces <code>bsafe_recovery.exe</code> for WinPE rescue disks. To package the recovery GUI into a WinPE <strong>ISO</strong> or <strong>bootable USB</strong> (ADK required), use <code>tools\Build-RecoveryIso.ps1</code> as described in the <a href="../developer/bsafe/PE_RECOVERY.html">PE Recovery Guide</a>.</p>
     </section>
 
     <hr>
@@ -1059,6 +1059,7 @@ msbuild BSAFE.sln /t:bsafe /p:Configuration=Recovery /p:Platform=x64
 
 # Output
 x64\Recovery\bsafe_recovery.exe</code></pre>
+      <p>For a WinPE rescue <strong>ISO</strong> or <strong>USB</strong> with the recovery GUI, use the automated script and ADK steps in <a href="../developer/bsafe/PE_RECOVERY.html">PE Recovery Guide</a>.</p>
 
       <h3>Recovery mode policy</h3>
       <p><code>bsafe_recovery.exe</code> always runs in recovery policy mode (stripped command set). Full <code>bsafe.exe</code> accepts <code>--recovery-mode</code> for the same idea: allowed commands are not license-gated because the repository was created under a licensed backup. A normal session still needs activation to run <code>backup</code> (and other licensed operations) without <code>--recovery-mode</code>.</p>

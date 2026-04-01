@@ -322,6 +322,10 @@ public partial class MainWindow
                 _ = RefreshAboutInfoAsync();
             if (string.Equals(key, "recover", StringComparison.OrdinalIgnoreCase))
                 OnRecoverSectionShown();
+#if BSAFE_RECOVERY_MEDIA
+            if (string.Equals(key, "network", StringComparison.OrdinalIgnoreCase))
+                _ = RecoveryNetRefreshAsync();
+#endif
             if (string.Equals(key, "plans", StringComparison.OrdinalIgnoreCase))
             {
                 _ = LoadDestinationsAsync();

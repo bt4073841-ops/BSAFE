@@ -47,11 +47,39 @@
       <p>Output: <code>x64\Recovery\bsafe_recovery.exe</code>. Use MSBuild target <code>bsafe</code> (solution project name in <code>BSAFE.sln</code>).</p>
       <p>The <code>Recovery|x64</code> configuration defines the <code>BSAFE_RECOVERY_PE</code> preprocessor flag, which strips the binary to recovery-safe commands only.</p>
 
-      <h2>Recovery GUI (<code>bsafe_recovery_ui</code>) and ISO staging</h2>
+      <h2>Recovery GUI (<code>bsafe_recovery_ui</code>) and WinPE media</h2>
       <p>The WPF app can be built in recovery-only mode (no Backup tab, no agent IPC). It runs <code>bsafe_recovery.exe</code> from the same folder and offers a Command line tab that opens <code>cmd.exe</code> in that directory.</p>
       <pre>dotnet publish bsafe_ui\bsafe_ui.csproj -c Release -r win-x64 --self-contained true -p:BSAFE_RECOVERY_MEDIA=true -o dist\recovery-publish</pre>
-      <p>Output exe: <code>dist\recovery-publish\bsafe_recovery_ui.exe</code> plus the self-contained runtime layout. Copy <code>x64\Recovery\bsafe_recovery.exe</code> into that same folder before sealing the image.</p>
-      <p>Automated WinPE layout and ISO creation (requires Windows ADK on PATH): run <code>tools\Build-RecoveryIso.ps1</code> from the repo root. It builds the native recovery binary, publishes the GUI, copies files under the mounted WinPE image, and can invoke <code>MakeWinPEMedia</code> when <code>DEPLOYMENT_TOOLS</code> and <code>WinPE_OCs</code> are available. WinPE must satisfy .NET 8 WPF dependencies (use a current ADK WinPE base; test on real hardware before distribution).</p>
+      <p>Output exe: <code>dist\recovery-publish\bsafe_recovery_ui.exe</code> plus the self-contained runtime layout (including <code>Assets\banner-main.png</code>, <code>Assets\hero-bg-tile.jpg</code> for the same tiled backdrop as the BSAFE website/manager, and <code>LaunchRecoveryUi.vbs</code> for silent startup). Copy <code>x64\Recovery\bsafe_recovery.exe</code> into that same folder before sealing the image.</p>
+      <p>The scripted WinPE image appends to <code>startnet.cmd</code>: optional driver load (quiet), then <code>wscript.exe //B LaunchRecoveryUi.vbs</code> and <code>exit</code>, so the extra command window from <code>start &quot;title&quot; …</code> does not stay on screen.</p>
+
+      <h3>Automated script: ISO or bootable USB</h3>
+      <p>From an <strong>elevated</strong> PowerShell session, with the Windows ADK <strong>Deployment Tools</strong> on <code>PATH</code> (for example the &quot;Deployment and Imaging Tools Environment&quot;), run <code>tools\Build-RecoveryIso.ps1</code> at the repo root. The script:</p>
+      <ul>
+        <li>Builds <code>bsafe_recovery.exe</code> (<code>Recovery|x64</code>) and publishes the self-contained GUI into <code>dist\recovery-publish</code>.</li>
+        <li>Runs <code>copype</code>, mounts <code>boot.wim</code> with DISM, copies the publish folder under <code>Program Files\BSAFE</code> (or <code>-StagingName</code>), appends a <code>startnet.cmd</code> line to launch the GUI, then commits the image.</li>
+        <li>Finishes with <code>MakeWinPEMedia</code>: either an ISO or a USB stick, depending on parameters below.</li>
+      </ul>
+      <p>The WinPE base must satisfy .NET 8 WPF dependencies (use a current ADK WinPE; test on real hardware before distribution). <code>copype</code> requires the working directory <strong>not</strong> to exist; the script removes <code>dist\winpe-work</code> (or <code>-WorkDir</code>) before calling <code>copype</code>.</p>
+      <p><strong>ISO (default):</strong> writes <code>dist\BSAFE-Recovery.iso</code>.</p>
+      <pre>.\tools\Build-RecoveryIso.ps1</pre>
+      <p><strong>Bootable USB:</strong> pass the drive letter of the USB volume (this uses <code>MakeWinPEMedia /ufd</code>, which <strong>formats</strong> that drive; confirm the letter). Example for <code>I:</code>:</p>
+      <pre>.\tools\Build-RecoveryIso.ps1 -UsbDrive I</pre>
+      <p>To skip the format/overwrite confirmation prompt (use only when you are sure):</p>
+      <pre>.\tools\Build-RecoveryIso.ps1 -UsbDrive I -ForceMedia</pre>
+      <p><strong>Publish only (no WinPE):</strong> stop after <code>dist\recovery-publish</code> for a manual <code>copype</code> / DISM workflow:</p>
+      <pre>.\tools\Build-RecoveryIso.ps1 -SkipIso</pre>
+      <p>Other switches: <code>-WorkDir</code> (alternate WinPE scratch path), <code>-StagingName</code> (folder under <code>Program Files</code> on the image), <code>-ForceMedia</code> with ISO builds passes <code>/f</code> to overwrite an existing ISO without prompting. See the comment-based help on the script for full syntax.</p>
+      <p>Official reference: <a href="https://learn.microsoft.com/en-us/windows-hardware/manufacture/desktop/makewinpemedia-command-line-options">MakeWinPEMedia command-line options</a> (<code>/iso</code>, <code>/ufd</code>, <code>/f</code>).</p>
+
+      <h3>Open backup (WinPE)</h3>
+      <p>Minimal WinPE often cannot host the modern Windows file dialog that WPF uses by default. The recovery GUI therefore uses the <strong>classic</strong> open/save dialogs on the recovery build and sets a safe initial folder (system drive or first ready fixed/removable volume). If Browse still fails, paste the <strong>full path</strong> to <code>bsafe.bst</code> (or to a <code>.bsm</code> / <code>.bdm</code> snapshot file) into the backup path field and click <strong>Apply typed path</strong>.</p>
+
+      <h3>Extra drivers (USB)</h3>
+      <p>When you build <strong>bootable USB</strong> with <code>tools\Build-RecoveryIso.ps1 -UsbDrive …</code>, the script creates an empty folder <code>BSAFE-PE-Drivers</code> on the <strong>root of that USB volume</strong> (with a short README). Copy unpacked Windows driver packages there (any subfolders; each package needs its <code>.inf</code>, usually with <code>.sys</code> / <code>.cat</code>). On each boot, <code>startnet.cmd</code> runs <code>LoadUsbDrivers.cmd</code> from <code>Program Files\BSAFE</code> before the GUI: it calls <code>drvload</code> on every <code>.inf</code> under <code>BSAFE-PE-Drivers</code> on any drive letter except <code>X:</code> (WinPE RAM disk), and also under <code>Program Files\BSAFE\Drivers</code> if you add drivers inside the WIM when customizing the image. Use <strong>amd64</strong> drivers that match WinPE. ISO-only media has no writable sidecar folder; use USB or edit <code>boot.wim</code> for baked-in drivers.</p>
+
+      <h3>Network tab (recovery GUI)</h3>
+      <p>The recovery build includes a <strong>Network</strong> tab: refresh adapter names, run <code>ipconfig /all</code>, set <strong>static IPv4</strong> or <strong>DHCP</strong> via <code>netsh</code>, and optionally connect to <strong>Wi-Fi</strong> (WPA2-PSK with passphrase, or open network with an empty passphrase). Many default WinPE images include <strong>Ethernet only</strong>; Wi-Fi needs optional ADK components when you build WinPE. If the machine had no link because of a missing NIC driver, load a vendor driver first (see extra drivers above).</p>
 
       <h2>Preparing WinPE media</h2>
       <ol>

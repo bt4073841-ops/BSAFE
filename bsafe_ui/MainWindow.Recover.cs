@@ -9,6 +9,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Data;
 using System.Windows.Input;
+using System.Windows.Interop;
 using System.Windows.Media;
 using WinForms = System.Windows.Forms;
 using Button = System.Windows.Controls.Button;
@@ -369,7 +370,7 @@ public partial class MainWindow
         {
 #if BSAFE_RECOVERY_MEDIA
             Text =
-                "Browse to bsafe.bst at the root of the backup (next to the repo folder). You can also pick a volume snapshot (.bsm) or disk snapshot (.bdm); the backup folder is derived from its path. Summary and restore run through bsafe_recovery.exe next to this app (no installed agent). For UNC paths, enter SMB user and password below.",
+                "Browse to bsafe.bst at the root of the backup (next to the repo folder). You can also pick a volume snapshot (.bsm) or disk snapshot (.bdm); the backup folder is derived from its path. Summary and restore run through bsafe_recovery.exe next to this app (no installed agent). On WinPE, if Browse fails, paste the full path to bsafe.bst (or a snapshot file) in the field below and click Apply typed path. For UNC paths, enter SMB user and password below.",
 #else
             Text =
                 "Browse to bsafe.bst at the root of the backup (next to the repo folder). You can also pick a volume snapshot (.bsm) or disk snapshot (.bdm); the backup folder is derived from its path. The summary and restore steps use the BSAFE agent service. For UNC paths, enter SMB user and password below so each recover request can authenticate the service, or use a saved backup location whose credentials you already store under Backup > Locations.",
@@ -383,11 +384,19 @@ public partial class MainWindow
         var browseRow = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 0) };
         browseRow.Children.Add(BtnSub("Browse for bsafe.bst...", (_, _) => OnBrowseRecoverBackupFile()));
         browseRow.Children.Add(BtnSub("Clear", (_, _) => ClearRecoverPickedRepo()));
+#if BSAFE_RECOVERY_MEDIA
+        browseRow.Children.Add(BtnSub("Apply typed path", (_, _) => OnApplyRecoverTypedPath()));
+#endif
         sp.Children.Add(browseRow);
 
         _recoverRepoPathBox = new TextBox
         {
+#if BSAFE_RECOVERY_MEDIA
+            IsReadOnly = false,
+            ToolTip = "Repo root after a successful pick. Or type/paste the full path to bsafe.bst or a .bsm/.bdm file, then Apply typed path (WinPE fallback).",
+#else
             IsReadOnly = true,
+#endif
             MinHeight = 40,
             TextWrapping = TextWrapping.Wrap,
             VerticalContentAlignment = VerticalAlignment.Center
@@ -1643,6 +1652,21 @@ public partial class MainWindow
 
     private void OnBrowseRecoverBackupFile()
     {
+        string? picked;
+#if BSAFE_RECOVERY_MEDIA
+        try
+        {
+            picked = ShowRecoverBackupOpenDialogWinPe();
+        }
+        catch (Exception ex)
+        {
+            ShowFeedbackOnDispatcher(
+                "Could not open the file browser: " + ex.Message
+                + " Paste the full path to bsafe.bst (or a .bsm/.bdm snapshot) in the field below and click Apply typed path.",
+                true);
+            return;
+        }
+#else
         var dlg = new Microsoft.Win32.OpenFileDialog
         {
             Title = "Open backup database or restore point",
@@ -1650,21 +1674,111 @@ public partial class MainWindow
             CheckFileExists = true
         };
         if (dlg.ShowDialog() != true) return;
-        if (!TryResolveRepoRootFromPickedBackupFile(dlg.FileName, out var root, out var manifestHint))
+        picked = dlg.FileName;
+#endif
+        if (string.IsNullOrEmpty(picked)) return;
+        TryApplyRecoverPickedBackupFile(picked);
+    }
+
+    private void TryApplyRecoverPickedBackupFile(string pickedFullPath)
+    {
+        if (!TryResolveRepoRootFromPickedBackupFile(pickedFullPath.Trim(), out var root, out var manifestHint))
         {
             ShowFeedbackOnDispatcher(
                 "Could not determine the backup folder. Choose bsafe.bst at the backup root, or a .bsm in repo\\manifests, or a .bdm in repo\\disks.",
                 true);
             return;
         }
+
         var norm = NormalizeRepoPath(root);
         if (!RecoverRepoLayoutLooksLikeBsafe(norm))
         {
             ShowFeedbackOnDispatcher("That path does not look like a BSAFE backup (expected a repo folder next to bsafe.bst).", true);
             return;
         }
+
         ApplyRecoverPickedRepoRoot(norm, manifestHint);
     }
+
+#if BSAFE_RECOVERY_MEDIA
+    /// <summary>
+    /// WinPE often lacks pieces the WPF <see cref="Microsoft.Win32.OpenFileDialog"/> needs (Vista-style IFileDialog).
+    /// WinForms with <see cref="WinForms.FileDialog.AutoUpgradeEnabled"/> false uses the classic GetOpenFileName path.
+    /// </summary>
+    private string? ShowRecoverBackupOpenDialogWinPe()
+    {
+        using var dlg = new WinForms.OpenFileDialog
+        {
+            Title = "Open backup database or restore point",
+            Filter = "Backup database (bsafe.bst)|bsafe.bst|Volume snapshot (*.bsm)|*.bsm|Disk snapshot (*.bdm)|*.bdm|All supported|*.bst;*.bsm;*.bdm",
+            CheckFileExists = true,
+            AutoUpgradeEnabled = false,
+            RestoreDirectory = true,
+            DereferenceLinks = true
+        };
+        dlg.InitialDirectory = GetRecoverBrowseInitialDirectory();
+        var helper = new WindowInteropHelper(this);
+        Win32Window? owner = helper.Handle != IntPtr.Zero ? new Win32Window(helper.Handle) : null;
+        var dr = owner != null ? dlg.ShowDialog(owner) : dlg.ShowDialog();
+        return dr == WinForms.DialogResult.OK ? dlg.FileName : null;
+    }
+
+    private static string GetRecoverBrowseInitialDirectory()
+    {
+        try
+        {
+            var sys = Environment.GetFolderPath(Environment.SpecialFolder.System);
+            if (!string.IsNullOrEmpty(sys))
+            {
+                var root = Path.GetPathRoot(Path.GetFullPath(sys));
+                if (!string.IsNullOrEmpty(root))
+                {
+                    var r = root.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+                    if (Directory.Exists(r)) return r;
+                }
+            }
+        }
+        catch
+        {
+            /* ignore */
+        }
+
+        try
+        {
+            foreach (var d in DriveInfo.GetDrives())
+            {
+                if (d.DriveType is not DriveType.Fixed and not DriveType.Removable) continue;
+                try
+                {
+                    if (d.IsReady && Directory.Exists(d.Name))
+                        return d.Name.TrimEnd('\\');
+                }
+                catch
+                {
+                    /* ignore */
+                }
+            }
+        }
+        catch
+        {
+            /* ignore */
+        }
+
+        return @"C:\";
+    }
+
+    private void OnApplyRecoverTypedPath()
+    {
+        var t = _recoverRepoPathBox?.Text?.Trim();
+        if (string.IsNullOrEmpty(t))
+        {
+            ShowFeedbackOnDispatcher("Enter the full path to bsafe.bst, or to a .bsm/.bdm file under the repo.", true);
+            return;
+        }
+
+        TryApplyRecoverPickedBackupFile(t);
+    }
+#endif
 
     private void ClearRecoverBackupSummary()
     {
@@ -2442,6 +2556,21 @@ public partial class MainWindow
         var formatTag = (_recoverImgFormat.SelectedItem as ComboBoxItem)?.Tag as string ?? "vhdx-dynamic";
         if (formatTag == "wim")
         {
+#if BSAFE_RECOVERY_MEDIA
+            using var sdlg = new WinForms.SaveFileDialog
+            {
+                Filter = "WIM files|*.wim|All files|*.*",
+                DefaultExt = "wim",
+                FileName = "restore.wim",
+                AutoUpgradeEnabled = false,
+                RestoreDirectory = true,
+                InitialDirectory = GetRecoverBrowseInitialDirectory()
+            };
+            var hh = new WindowInteropHelper(this);
+            Win32Window? sow = hh.Handle != IntPtr.Zero ? new Win32Window(hh.Handle) : null;
+            if ((sow != null ? sdlg.ShowDialog(sow) : sdlg.ShowDialog()) != WinForms.DialogResult.OK) return;
+            _recoverImgOutPath.Text = sdlg.FileName;
+#else
             var dlg = new Microsoft.Win32.SaveFileDialog
             {
                 Filter = "WIM files|*.wim|All files|*.*",
@@ -2450,6 +2579,7 @@ public partial class MainWindow
             };
             if (dlg.ShowDialog() != true) return;
             _recoverImgOutPath.Text = dlg.FileName;
+#endif
         }
         else
         {
