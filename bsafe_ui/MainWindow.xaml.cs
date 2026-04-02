@@ -96,9 +96,11 @@ public partial class MainWindow : Window
     private static readonly string BrandDomain = string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("BSAFE_BRAND_DOMAIN"))
         ? "bsafesoft.com"
         : Environment.GetEnvironmentVariable("BSAFE_BRAND_DOMAIN")!.Trim().ToLowerInvariant();
+#if !BSAFE_RECOVERY_MEDIA
     private static readonly string PortalWebsite = BuildPortalUrl();
     private static readonly string SalesUrl = "https://www.bsafesoft.com/store";
     private static readonly string SupportDocsUrl = "https://www." + BrandDomain + "/docs";
+#endif
     private static readonly string ManagedApiServerUrl = BuildManagedServerUrl();
     private bool _serviceUnreachableShown;
 
@@ -220,6 +222,7 @@ public partial class MainWindow : Window
         }
     }
 
+#if !BSAFE_RECOVERY_MEDIA
     private static string BuildPortalUrl()
     {
         var env = Environment.GetEnvironmentVariable("BSAFE_PORTAL_URL");
@@ -227,6 +230,7 @@ public partial class MainWindow : Window
         while (baseUrl.EndsWith("/", StringComparison.Ordinal) || baseUrl.EndsWith("\\", StringComparison.Ordinal)) baseUrl = baseUrl[..^1];
         return baseUrl;
     }
+#endif
 
     private static string BuildManagedServerUrl()
     {

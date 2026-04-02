@@ -46,9 +46,15 @@
     </Content>
     <Content Include="RecoveryMedia\LoadUsbDrivers.cmd">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      <TargetPath>LoadUsbDrivers.cmd</TargetPath>
     </Content>
     <Content Include="RecoveryMedia\LaunchRecoveryUi.vbs">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      <TargetPath>LaunchRecoveryUi.vbs</TargetPath>
+    </Content>
+    <Content Include="RecoveryMedia\BootHidden.vbs">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      <TargetPath>BootHidden.vbs</TargetPath>
     </Content>
   </ItemGroup>
 </Project>

@@ -1,12 +1,46 @@
 <?php
 /**
- * OAuth social login helpers (Google and Microsoft).
+ * OAuth social login helpers (Google, Microsoft, and Facebook).
  * This file provides provider config resolution, HTTP helpers, and profile extraction.
  */
 declare(strict_types=1);
 
 require_once __DIR__ . '/validation.php';
 require_once __DIR__ . '/secret_store.php';
+require_once __DIR__ . '/request_https.php';
+
+/**
+ * Base URL for OAuth redirect_uri, derived from the current request host when it matches site_url (with/without www).
+ * Falls back to configured site_url for unrecognised hosts.
+ * Register both www and non-www callback URIs in Google Cloud / Azure if both hosts are used.
+ */
+function oauth_social_oauth_callback_base(object $store, array $cfg): string {
+    $siteUrl = rtrim(oauth_social_setting($store, $cfg, 'site_url', (string) ($cfg['site_url'] ?? '')), '/');
+    if ($siteUrl === '') {
+        return '';
+    }
+    $siteHost = strtolower((string) parse_url($siteUrl, PHP_URL_HOST));
+    if ($siteHost === '') {
+        return $siteUrl;
+    }
+    $reqHost = strtolower(trim((string) ($_SERVER['HTTP_HOST'] ?? '')));
+    $reqHost = preg_replace('/:\d+$/', '', $reqHost) ?? '';
+    if ($reqHost === '') {
+        return $siteUrl;
+    }
+    $stripWww = static function (string $h): string {
+        return (preg_match('/^www\./i', $h) ? substr($h, 4) : $h) ?: $h;
+    };
+    $sameHost = ($reqHost === $siteHost);
+    $sameSite = ($stripWww($reqHost) !== '' && $stripWww($reqHost) === $stripWww($siteHost));
+    if (!$sameHost && !$sameSite) {
+        return $siteUrl;
+    }
+    $siteScheme = strtolower((string) (parse_url($siteUrl, PHP_URL_SCHEME) ?: ''));
+    $scheme = ($siteScheme === 'https' || $siteScheme === 'http') ? $siteScheme : (bsafe_request_is_https() ? 'https' : 'http');
+
+    return $scheme . '://' . $reqHost;
+}
 
 function oauth_social_setting(object $store, array $cfg, string $key, string $default = ''): string {
     $v = (string) ($store->getSiteSetting($key) ?? '');
@@ -39,7 +73,8 @@ function oauth_social_provider_config(object $store, array $cfg, string $provide
         } catch (Throwable $e) {
             $out['client_secret'] = '';
         }
-        $out['callback_uri'] = $siteUrl !== '' ? ($siteUrl . '/oauth/google/callback') : '';
+        $cbBase = oauth_social_oauth_callback_base($store, $cfg);
+        $out['callback_uri'] = $cbBase !== '' ? ($cbBase . '/oauth/google/callback') : '';
         return $out;
     }
     if ($provider === 'microsoft') {
@@ -55,7 +90,21 @@ function oauth_social_provider_config(object $store, array $cfg, string $provide
             $out['client_secret'] = '';
         }
         $out['tenant'] = $tenant;
-        $out['callback_uri'] = $siteUrl !== '' ? ($siteUrl . '/oauth/microsoft/callback') : '';
+        $cbBase = oauth_social_oauth_callback_base($store, $cfg);
+        $out['callback_uri'] = $cbBase !== '' ? ($cbBase . '/oauth/microsoft/callback') : '';
+        return $out;
+    }
+    if ($provider === 'facebook') {
+        $out['enabled'] = oauth_social_setting($store, $cfg, 'oauth_facebook_enabled', '0') === '1';
+        $out['client_id'] = oauth_social_setting($store, $cfg, 'oauth_facebook_client_id');
+        $fStored = oauth_social_setting($store, $cfg, 'oauth_facebook_client_secret');
+        try {
+            $out['client_secret'] = secret_store_decrypt_value($fStored, $store, $cfg);
+        } catch (Throwable $e) {
+            $out['client_secret'] = '';
+        }
+        $cbBase = oauth_social_oauth_callback_base($store, $cfg);
+        $out['callback_uri'] = $cbBase !== '' ? ($cbBase . '/oauth/facebook/callback') : '';
         return $out;
     }
     return $out;
@@ -122,6 +171,53 @@ function oauth_social_http_post_form(string $url, array $params): array {
     return ['code' => $code, 'body' => $resp];
 }
 
+/**
+ * Facebook exchanges codes via GET on graph.../oauth/access_token (query string), not OAuth2 RFC POST.
+ *
+ * @see https://developers.facebook.com/docs/facebook-login/guides/advanced/manual-flow
+ */
+function oauth_social_facebook_token_exchange(string $tokenEndpointUrl, array $query): array {
+    $sep = strpos($tokenEndpointUrl, '?') !== false ? '&' : '?';
+    $url = $tokenEndpointUrl . $sep . http_build_query($query, '', '&', PHP_QUERY_RFC3986);
+    $headers = ['Accept: application/json'];
+    if (function_exists('curl_init')) {
+        $ch = curl_init($url);
+        curl_setopt_array($ch, [
+            CURLOPT_HTTPGET => true,
+            CURLOPT_RETURNTRANSFER => true,
+            CURLOPT_HTTPHEADER => $headers,
+            CURLOPT_TIMEOUT => 20,
+            CURLOPT_CONNECTTIMEOUT => 10,
+            CURLOPT_SSL_VERIFYPEER => true,
+            CURLOPT_SSL_VERIFYHOST => 2,
+        ]);
+        $resp = curl_exec($ch);
+        $code = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
+        $err = curl_error($ch);
+        curl_close($ch);
+        if ($resp === false) {
+            throw new RuntimeException('Facebook token request failed: ' . ($err !== '' ? $err : 'unknown error'));
+        }
+        return ['code' => $code, 'body' => $resp];
+    }
+    if (!ini_get('allow_url_fopen')) {
+        throw new RuntimeException('Facebook token request requires curl or allow_url_fopen.');
+    }
+    $ctx = stream_context_create([
+        'http' => ['method' => 'GET', 'header' => implode("\r\n", $headers), 'ignore_errors' => true, 'timeout' => 20],
+        'ssl' => ['verify_peer' => true, 'verify_peer_name' => true],
+    ]);
+    $resp = @file_get_contents($url, false, $ctx);
+    if ($resp === false) {
+        throw new RuntimeException('Facebook token request failed.');
+    }
+    $code = 0;
+    if (!empty($http_response_header[0]) && preg_match('/HTTP\/\d\.\d\s+(\d+)/', $http_response_header[0], $m)) {
+        $code = (int) $m[1];
+    }
+    return ['code' => $code, 'body' => $resp];
+}
+
 function oauth_social_http_get_json(string $url, array $headers = []): array {
     $headers[] = 'Accept: application/json';
     if (function_exists('curl_init')) {
@@ -180,6 +276,43 @@ function oauth_social_truthy($v): bool {
     return false;
 }
 
+/**
+ * Encode OAuth pending state into an HMAC-signed string used as the `state` parameter.
+ * The IdP returns this verbatim on callback, so no session or cookie is needed to recover
+ * the PKCE verifier, redirect_uri, or post-login redirect path.
+ * Format: base64url(json).base64url(hmac-sha256)
+ */
+function oauth_social_pending_encode(string $secret, array $data): string {
+    $json = json_encode($data, JSON_UNESCAPED_SLASHES);
+    $payload = oauth_social_b64url_encode($json);
+    $sig = oauth_social_b64url_encode(hash_hmac('sha256', $payload, $secret, true));
+    return $payload . '.' . $sig;
+}
+
+function oauth_social_pending_decode(string $secret, string $signed, int $maxAgeSec = 900): ?array {
+    if ($signed === '' || strpos($signed, '.') === false) return null;
+    $parts = explode('.', $signed, 2);
+    if (count($parts) !== 2) return null;
+    $expectedSig = oauth_social_b64url_encode(hash_hmac('sha256', $parts[0], $secret, true));
+    if (!hash_equals($expectedSig, $parts[1])) return null;
+    $padded = strtr($parts[0], '-_', '+/');
+    while (strlen($padded) % 4 !== 0) $padded .= '=';
+    $json = base64_decode($padded, true);
+    if ($json === false) return null;
+    $data = json_decode($json, true);
+    if (!is_array($data)) return null;
+    $ts = $data['t'] ?? null;
+    if ($ts !== null && (time() - (int) $ts) > $maxAgeSec) return null;
+    return $data;
+}
+
+function oauth_social_log(string $dataDir, string $message): void {
+    if ($dataDir === '') return;
+    $file = rtrim($dataDir, '/\\') . DIRECTORY_SEPARATOR . 'oauth_debug.log';
+    $line = '[' . gmdate('Y-m-d H:i:s') . ' UTC] ' . $message . "\n";
+    @file_put_contents($file, $line, FILE_APPEND | LOCK_EX);
+}
+
 function oauth_social_extract_profile(string $provider, array $tokenJson): array {
     $provider = strtolower(trim($provider));
     $claims = oauth_social_jwt_payload((string) ($tokenJson['id_token'] ?? ''));
@@ -190,14 +323,23 @@ function oauth_social_extract_profile(string $provider, array $tokenJson): array
             $userinfo = oauth_social_http_get_json('https://openidconnect.googleapis.com/v1/userinfo', ['Authorization: Bearer ' . $access]);
         } elseif ($provider === 'microsoft') {
             $userinfo = oauth_social_http_get_json('https://graph.microsoft.com/oidc/userinfo', ['Authorization: Bearer ' . $access]);
+        } elseif ($provider === 'facebook') {
+            $userinfo = oauth_social_http_get_json('https://graph.facebook.com/v21.0/me?fields=id,email,name', ['Authorization: Bearer ' . $access]);
         }
     }
     $sub = trim((string) (($userinfo['sub'] ?? '') !== '' ? $userinfo['sub'] : ($claims['sub'] ?? '')));
+    if ($sub === '' && $provider === 'facebook') {
+        $sub = trim((string) ($userinfo['id'] ?? ''));
+    }
     $emailRaw = (string) ($userinfo['email'] ?? '');
     if ($emailRaw === '') $emailRaw = (string) ($claims['email'] ?? '');
     if ($emailRaw === '' && $provider === 'microsoft') $emailRaw = (string) ($claims['preferred_username'] ?? '');
     $email = validation_email($emailRaw);
     $emailVerified = oauth_social_truthy($userinfo['email_verified'] ?? null) || oauth_social_truthy($claims['email_verified'] ?? null);
+    // Facebook grants email only when the user approves the permission; treat it as verified.
+    if (!$emailVerified && $provider === 'facebook' && $email !== null && $email !== '') {
+        $emailVerified = true;
+    }
     return [
         'sub' => $sub,
         'email' => $email,

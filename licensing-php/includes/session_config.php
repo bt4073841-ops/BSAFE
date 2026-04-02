@@ -5,6 +5,8 @@
  */
 declare(strict_types=1);
 
+require_once __DIR__ . '/request_https.php';
+
 if (session_status() !== PHP_SESSION_NONE) {
     return;
 }
@@ -14,8 +16,7 @@ ini_set('session.use_strict_mode', '1');
 ini_set('session.use_only_cookies', '1');
 ini_set('session.cookie_httponly', '1');
 
-$secure = !empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off';
-// SameSite=None when HTTPS so session survives return from Stripe/PayPal redirect
+$secure = bsafe_request_is_https();
 $samesite = $secure ? 'None' : 'Lax';
 ini_set('session.cookie_samesite', $samesite);
 session_set_cookie_params([
@@ -47,7 +48,7 @@ function session_validate(?object $store): void
     }
 
     $now = time();
-    $ip = $_SERVER['REMOTE_ADDR'] ?? '';
+    $ip = bsafe_client_ip();
     $ua = $_SERVER['HTTP_USER_AGENT'] ?? '';
 
     if (!isset($_SESSION['_ip']) || !isset($_SESSION['_ua']) || !isset($_SESSION['last_activity'])) {

@@ -1472,9 +1472,30 @@ if ($method === 'POST' && $path === '/api/support/send') {
         echo json_encode(['error' => 'Support is not configured. Contact the site administrator.']);
         exit;
     }
-    $body = json_decode(file_get_contents('php://input') ?: '{}', true) ?? [];
-    $subject = cleanText($body['subject'] ?? null, 200);
-    $msgBody = cleanText($body['body'] ?? null, 4000);
+    $fileAttachments = [];
+    $contentType = (string) ($_SERVER['CONTENT_TYPE'] ?? '');
+    if (stripos($contentType, 'multipart/form-data') !== false) {
+        require_once $appRoot . '/includes/support_attachment.php';
+        $subject = cleanText($_POST['subject'] ?? null, 200);
+        $msgBody = cleanText($_POST['body'] ?? null, 4000);
+        $uploadResult = bsafe_support_process_upload(isset($_FILES['attachment']) && is_array($_FILES['attachment']) ? $_FILES['attachment'] : null);
+        if (!$uploadResult['ok']) {
+            http_response_code(400);
+            echo json_encode(['error' => $uploadResult['error']]);
+            exit;
+        }
+        if (($uploadResult['filename'] ?? '') !== '' && ($uploadResult['content'] ?? '') !== '') {
+            $fileAttachments[] = [
+                'filename' => $uploadResult['filename'],
+                'content' => $uploadResult['content'],
+                'content_type' => $uploadResult['mime'],
+            ];
+        }
+    } else {
+        $body = json_decode(file_get_contents('php://input') ?: '{}', true) ?? [];
+        $subject = cleanText($body['subject'] ?? null, 200);
+        $msgBody = cleanText($body['body'] ?? null, 4000);
+    }
     if (!$subject || !$msgBody) {
         http_response_code(400);
         echo json_encode(['error' => 'Subject and message are required.']);
@@ -1483,12 +1504,25 @@ if ($method === 'POST' && $path === '/api/support/send') {
     $overview = $store->getAccountOverview($userId);
     $fromEmail = (string) ($overview['profile']['email'] ?? '');
     $fromName = trim(implode(' / ', array_filter([$overview['profile']['full_name'] ?? '', $overview['profile']['company_name'] ?? ''])));
-    $sent = bsafe_send_support_message($supportEmail, $subject, $msgBody, $fromEmail, $fromName, get_email_cfg($store, $cfg));
+    $sent = bsafe_send_support_message($supportEmail, $subject, $msgBody, $fromEmail, $fromName, get_email_cfg($store, $cfg), $fileAttachments);
     if (!$sent) {
         http_response_code(500);
         echo json_encode(['error' => 'Failed to send message. Try again later.']);
         exit;
     }
+    $ip = $_SERVER['REMOTE_ADDR'] ?? '?';
+    $logDetail = [
+        'userId' => $userId,
+        'subjectLen' => strlen($subject),
+        'attachment' => $fileAttachments !== [] ? [
+            'filename' => $fileAttachments[0]['filename'],
+            'mime' => $fileAttachments[0]['content_type'],
+            'bytes' => strlen($fileAttachments[0]['content']),
+        ] : null,
+    ];
+    try {
+        $store->addActivityLog('support_message', $ip, '/api/support/send', json_encode($logDetail), isoUtc());
+    } catch (Throwable $e) { /* no-op */ }
     echo json_encode(['status' => 'ok']);
     exit;
 }

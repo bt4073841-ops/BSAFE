@@ -175,6 +175,7 @@ if (!empty($_GET['ping'])) {
     echo 'pong';
     return;
 }
+
 // Diagnostic: ?nogate=1 skips staging gate and config/store load. Only when localhost or BSAFE_DEBUG.
 $skipGate = $allowDebug && !empty($_GET['nogate']);
 

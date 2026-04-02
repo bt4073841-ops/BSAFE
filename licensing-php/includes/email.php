@@ -106,7 +106,10 @@ function bsafe_send_email(string $to, string $purpose, string $code, array $cfg)
     throw new RuntimeException('Email not configured. Configure SMTP in Admin > Email to send verification codes.');
 }
 
-function bsafe_send_support_message(string $to, string $subject, string $body, string $fromEmail, string $fromName, array $cfg): bool {
+/**
+ * @param list<array{filename:string, content:string, content_type:string}> $fileAttachments
+ */
+function bsafe_send_support_message(string $to, string $subject, string $body, string $fromEmail, string $fromName, array $cfg, array $fileAttachments = []): bool {
     $host = trim((string) ($cfg['smtp_host'] ?? ''));
     $port = (int) ($cfg['smtp_port'] ?? 587);
     $user = trim((string) ($cfg['smtp_user'] ?? ''));
@@ -118,11 +121,15 @@ function bsafe_send_support_message(string $to, string $subject, string $body, s
     }
     $subj = '[Support] ' . substr(trim($subject), 0, 100) ?: 'Message from member';
     $text = substr(trim($body), 0, 4000) . "\n\n---\nFrom: {$fromEmail}\nName: {$fromName}";
+    if ($fileAttachments !== []) {
+        $text .= "\n(Includes " . count($fileAttachments) . ' attachment(s).)';
+    }
     $bodyEsc = htmlspecialchars(substr(trim($body), 0, 4000), ENT_QUOTES, 'UTF-8');
     $fromEsc = htmlspecialchars($fromEmail, ENT_QUOTES, 'UTF-8');
     $nameEsc = htmlspecialchars($fromName, ENT_QUOTES, 'UTF-8');
-    $html = "<div style=\"font-family:sans-serif;max-width:560px;margin:0 auto;padding:2rem\"><p style=\"white-space:pre-wrap\">{$bodyEsc}</p><hr><p style=\"color:#6b7280;font-size:.9rem\">From: {$fromEsc}<br>Name: {$nameEsc}</p></div>";
-    return bsafe_smtp_send($host, $port, $user, $pass, $from, $to, $subj, $text, $html, $cfg);
+    $attNote = $fileAttachments !== [] ? '<p style="color:#6b7280;font-size:.9rem">This message includes file attachment(s).</p>' : '';
+    $html = "<div style=\"font-family:sans-serif;max-width:560px;margin:0 auto;padding:2rem\"><p style=\"white-space:pre-wrap\">{$bodyEsc}</p>{$attNote}<hr><p style=\"color:#6b7280;font-size:.9rem\">From: {$fromEsc}<br>Name: {$nameEsc}</p></div>";
+    return bsafe_smtp_send($host, $port, $user, $pass, $from, $to, $subj, $text, $html, $cfg, [], $fileAttachments);
 }
 
 function bsafe_send_license_expiry_email(string $to, string $licenseKey, string $planName, string $expiresAt, int $daysLeft, string $reminderType, array $cfg): bool {
@@ -254,18 +261,22 @@ function bsafe_send_activity_alert(string $to, array $payload, array $cfg): bool
     return bsafe_smtp_send($host, $port, $user, $pass, $from, $to, $subject, $text, $html, $cfg);
 }
 
-function bsafe_smtp_send(string $host, int $port, string $user, string $pass, string $from, string $to, string $subject, string $text, string $html, array $cfg = [], array $inlineAttachments = []): bool {
+/**
+ * @param list<array{cid?:string, content:string, content_type?:string}> $inlineAttachments
+ * @param list<array{filename:string, content:string, content_type:string}> $fileAttachments
+ */
+function bsafe_smtp_send(string $host, int $port, string $user, string $pass, string $from, string $to, string $subject, string $text, string $html, array $cfg = [], array $inlineAttachments = [], array $fileAttachments = []): bool {
     if (bsafe_curl_smtp_available()) {
-        $ok = bsafe_smtp_send_curl($host, $port, $user, $pass, $from, $to, $subject, $text, $html, $cfg, $inlineAttachments);
+        $ok = bsafe_smtp_send_curl($host, $port, $user, $pass, $from, $to, $subject, $text, $html, $cfg, $inlineAttachments, $fileAttachments);
         if ($ok) {
             return true;
         }
         error_log('[bsafe-email] cURL SMTP send failed, falling back to socket SMTP');
     }
-    return bsafe_smtp_send_socket($host, $port, $user, $pass, $from, $to, $subject, $text, $html, $cfg, $inlineAttachments);
+    return bsafe_smtp_send_socket($host, $port, $user, $pass, $from, $to, $subject, $text, $html, $cfg, $inlineAttachments, $fileAttachments);
 }
 
-function bsafe_smtp_send_socket(string $host, int $port, string $user, string $pass, string $from, string $to, string $subject, string $text, string $html, array $cfg = [], array $inlineAttachments = []): bool {
+function bsafe_smtp_send_socket(string $host, int $port, string $user, string $pass, string $from, string $to, string $subject, string $text, string $html, array $cfg = [], array $inlineAttachments = [], array $fileAttachments = []): bool {
     $encryption = $cfg['smtp_encryption'] ?? 'starttls';
     if (!in_array($encryption, ['starttls', 'ssl', 'none'], true)) $encryption = 'starttls';
     $useSslFromStart = ($encryption === 'ssl');
@@ -324,7 +335,26 @@ function bsafe_smtp_send_socket(string $host, int $port, string $user, string $p
     $read();
     $boundaryAlt = 'bsafe_' . bin2hex(random_bytes(8));
     $boundaryRel = 'bsafe_r_' . bin2hex(random_bytes(8));
-    if (count($inlineAttachments) > 0) {
+    if (count($fileAttachments) > 0) {
+        $boundaryMixed = 'bsafe_m_' . bin2hex(random_bytes(8));
+        $inner = "--{$boundaryAlt}\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n{$text}\r\n"
+            . "--{$boundaryAlt}\r\nContent-Type: text/html; charset=utf-8\r\n\r\n{$html}\r\n"
+            . "--{$boundaryAlt}--\r\n";
+        $mixed = "--{$boundaryMixed}\r\nContent-Type: multipart/alternative; boundary=\"{$boundaryAlt}\"\r\n\r\n{$inner}";
+        foreach ($fileAttachments as $fa) {
+            $fn = str_replace(["\r", "\n", '"'], '', (string) ($fa['filename'] ?? 'file.bin'));
+            $fn = substr($fn, 0, 180);
+            $ct = preg_replace('/[^a-z0-9\/+.-]+/i', '', (string) ($fa['content_type'] ?? 'application/octet-stream'));
+            if ($ct === '') {
+                $ct = 'application/octet-stream';
+            }
+            $b64 = chunk_split(base64_encode($fa['content']));
+            $mixed .= "--{$boundaryMixed}\r\nContent-Type: {$ct}\r\nContent-Transfer-Encoding: base64\r\nContent-Disposition: attachment; filename=\"{$fn}\"\r\n\r\n{$b64}\r\n";
+        }
+        $mixed .= "--{$boundaryMixed}--\r\n";
+        $body = "From: {$from}\r\nTo: {$to}\r\nSubject: {$subject}\r\nMIME-Version: 1.0\r\n"
+            . "Content-Type: multipart/mixed; boundary=\"{$boundaryMixed}\"\r\n\r\n{$mixed}.\r\n";
+    } elseif (count($inlineAttachments) > 0) {
         $related = "--{$boundaryRel}\r\nContent-Type: text/html; charset=utf-8\r\n\r\n{$html}\r\n";
         foreach ($inlineAttachments as $att) {
             $cid = $att['cid'] ?? 'banner';
@@ -361,7 +391,7 @@ function bsafe_smtp_send_socket(string $host, int $port, string $user, string $p
     return true;
 }
 
-function bsafe_smtp_send_curl(string $host, int $port, string $user, string $pass, string $from, string $to, string $subject, string $text, string $html, array $cfg = [], array $inlineAttachments = []): bool {
+function bsafe_smtp_send_curl(string $host, int $port, string $user, string $pass, string $from, string $to, string $subject, string $text, string $html, array $cfg = [], array $inlineAttachments = [], array $fileAttachments = []): bool {
     if (!bsafe_curl_smtp_available()) {
         return false;
     }
@@ -373,7 +403,26 @@ function bsafe_smtp_send_curl(string $host, int $port, string $user, string $pas
 
     $boundaryAlt = 'bsafe_' . bin2hex(random_bytes(8));
     $boundaryRel = 'bsafe_r_' . bin2hex(random_bytes(8));
-    if (count($inlineAttachments) > 0) {
+    if (count($fileAttachments) > 0) {
+        $boundaryMixed = 'bsafe_m_' . bin2hex(random_bytes(8));
+        $inner = "--{$boundaryAlt}\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n{$text}\r\n"
+            . "--{$boundaryAlt}\r\nContent-Type: text/html; charset=utf-8\r\n\r\n{$html}\r\n"
+            . "--{$boundaryAlt}--\r\n";
+        $mixed = "--{$boundaryMixed}\r\nContent-Type: multipart/alternative; boundary=\"{$boundaryAlt}\"\r\n\r\n{$inner}";
+        foreach ($fileAttachments as $fa) {
+            $fn = str_replace(["\r", "\n", '"'], '', (string) ($fa['filename'] ?? 'file.bin'));
+            $fn = substr($fn, 0, 180);
+            $ct = preg_replace('/[^a-z0-9\/+.-]+/i', '', (string) ($fa['content_type'] ?? 'application/octet-stream'));
+            if ($ct === '') {
+                $ct = 'application/octet-stream';
+            }
+            $b64 = chunk_split(base64_encode($fa['content']));
+            $mixed .= "--{$boundaryMixed}\r\nContent-Type: {$ct}\r\nContent-Transfer-Encoding: base64\r\nContent-Disposition: attachment; filename=\"{$fn}\"\r\n\r\n{$b64}\r\n";
+        }
+        $mixed .= "--{$boundaryMixed}--\r\n";
+        $payload = "From: {$from}\r\nTo: {$to}\r\nSubject: {$subject}\r\nMIME-Version: 1.0\r\n"
+            . "Content-Type: multipart/mixed; boundary=\"{$boundaryMixed}\"\r\n\r\n{$mixed}";
+    } elseif (count($inlineAttachments) > 0) {
         $related = "--{$boundaryRel}\r\nContent-Type: text/html; charset=utf-8\r\n\r\n{$html}\r\n";
         foreach ($inlineAttachments as $att) {
             $cid = $att['cid'] ?? 'banner';

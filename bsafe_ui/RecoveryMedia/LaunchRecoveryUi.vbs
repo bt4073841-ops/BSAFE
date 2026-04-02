@@ -7,4 +7,5 @@ base = fso.GetParentFolderName(WScript.ScriptFullName)
 exe = base & "\bsafe_recovery_ui.exe"
 If Not fso.FileExists(exe) Then WScript.Quit 1
 sh.CurrentDirectory = base
-sh.Run Chr(34) & exe & Chr(34), 1, False
+' Wait for the GUI (True): if we return immediately, startnet.cmd reaches "exit" and WinPE shuts down.
+sh.Run Chr(34) & exe & Chr(34), 1, True

@@ -6,6 +6,7 @@
 declare(strict_types=1);
 
 require_once __DIR__ . '/../jwt.php';
+require_once __DIR__ . '/request_https.php';
 
 /**
  * Resolve auth secret from site_settings only. Auto-generates and saves if missing.
@@ -19,10 +20,9 @@ function bsafe_resolve_auth_secret(object $store): string {
     return $secret;
 }
 
-/** Cookie attributes for bsafe_auth. Use SameSite=None on HTTPS so cookie is sent when returning from Stripe redirect. */
+/** Cookie attributes for bsafe_auth. Use SameSite=None on HTTPS so cookie is sent when returning from Stripe/OAuth redirects. */
 function bsafe_auth_cookie_attrs(): string {
-    $isHttps = isset($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off';
-    return $isHttps ? '; Secure; SameSite=None' : '; SameSite=Lax';
+    return bsafe_request_is_https() ? '; Secure; SameSite=None' : '; SameSite=Lax';
 }
 
 function bsafe_session_jwt_sign(string $authSecret, string $userId, string $email): string {

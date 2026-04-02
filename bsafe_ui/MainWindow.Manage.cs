@@ -481,6 +481,39 @@ public partial class MainWindow
         var bodyBrush = new SolidColorBrush(System.Windows.Media.Color.FromArgb(220, 200, 210, 230));
         var sp = new StackPanel();
         sp.Children.Add(SectionTitle("About"));
+#if BSAFE_RECOVERY_MEDIA
+        sp.Children.Add(GlassCard(new StackPanel
+        {
+            Children =
+            {
+                new TextBlock { Text = "About", FontSize = 12, FontWeight = FontWeights.SemiBold, Foreground = new SolidColorBrush(System.Windows.Media.Colors.White) },
+                new TextBlock { Text = $"Version {ver} (recovery / WinPE)", FontSize = 12, Foreground = mutedBrush, TextWrapping = TextWrapping.Wrap },
+                new TextBlock { Margin = new Thickness(0, 10, 0, 0) },
+                new TextBlock
+                {
+                    Inlines =
+                    {
+                        new Run { Text = "BSAFE: ", FontSize = 12, Foreground = bodyBrush },
+                        new Run { Text = "protect what matters", FontSize = 12, Foreground = new SolidColorBrush(System.Windows.Media.Color.FromArgb(255, 96, 165, 250)) },
+                        new Run { Text = ", without complexity.", FontSize = 12, Foreground = bodyBrush }
+                    },
+                    TextWrapping = TextWrapping.Wrap,
+                    LineHeight = 18
+                },
+                new TextBlock
+                {
+                    Text = "This environment has no agent service, no in-app update checks, and no portal links. Use Ethernet or the Network tab for IP and Wi‑Fi; add drivers under BSAFE-PE-Drivers on USB if hardware is not detected.",
+                    FontSize = 12,
+                    Foreground = mutedBrush,
+                    TextWrapping = TextWrapping.Wrap,
+                    Margin = new Thickness(0, 10, 0, 0),
+                    LineHeight = 18
+                },
+                new TextBlock { Margin = new Thickness(0, 12, 0, 0) },
+                new TextBlock { Text = "\u00a9 bsafesoft.com", FontSize = 12, Foreground = new SolidColorBrush(System.Windows.Media.Color.FromArgb(180, 140, 150, 180)) }
+            }
+        }, 16, 14));
+#else
         sp.Children.Add(GlassCard(new StackPanel
         {
             Children =
@@ -515,6 +548,7 @@ public partial class MainWindow
                 BtnSub("Open Portal", (_, _) => SafeOpenUrl(PortalWebsite, "about"))
             }
         }, 16, 14));
+#endif
         return sp;
     }
 

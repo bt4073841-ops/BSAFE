@@ -70,6 +70,19 @@ function bsafe_format_site_secrets_backup(object $store, array $cfg): string {
     $parts[] = bsafe_site_secrets_backup_block('oauth_microsoft_tenant', $mTenant);
     $parts[] = bsafe_site_secrets_backup_block('oauth_microsoft_client_secret (decrypted)', $mPlain);
 
+    $fId = trim((string) ($store->getSiteSetting('oauth_facebook_client_id') ?: ''));
+    $fStored = (string) ($store->getSiteSetting('oauth_facebook_client_secret') ?: '');
+    $fPlain = '';
+    if ($fStored !== '') {
+        try {
+            $fPlain = secret_store_decrypt_value($fStored, $store, $cfg);
+        } catch (Throwable $e) {
+            $fPlain = '(decrypt failed)';
+        }
+    }
+    $parts[] = bsafe_site_secrets_backup_block('oauth_facebook_client_id', $fId);
+    $parts[] = bsafe_site_secrets_backup_block('oauth_facebook_client_secret (decrypted)', $fPlain);
+
     $parts[] = bsafe_site_secrets_backup_block('smtp_pass', (string) ($store->getSiteSetting('smtp_pass') ?? ''));
 
     $parts[] = bsafe_site_secrets_backup_block(

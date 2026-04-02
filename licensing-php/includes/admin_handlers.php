@@ -597,6 +597,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $action === 'save-oauth-social-logi
     $siteUrl = trim((string) ($store->getSiteSetting('site_url') ?: ($cfg['site_url'] ?? '')));
     $googleEnabled = !empty($_POST['oauth_google_enabled']);
     $microsoftEnabled = !empty($_POST['oauth_microsoft_enabled']);
+    $facebookEnabled = !empty($_POST['oauth_facebook_enabled']);
     $gId = substr(trim((string) ($_POST['oauth_google_client_id'] ?? '')), 0, 512);
     $gSec = (string) ($_POST['oauth_google_client_secret'] ?? '');
     $clearGSec = !empty($_POST['oauth_google_clear_secret']);
@@ -624,7 +625,17 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $action === 'save-oauth-social-logi
         $mTenant = 'common';
     }
 
-    if (($googleEnabled || $microsoftEnabled) && $siteUrl === '') {
+    $fId = substr(trim((string) ($_POST['oauth_facebook_client_id'] ?? '')), 0, 512);
+    $fSec = (string) ($_POST['oauth_facebook_client_secret'] ?? '');
+    $clearFSec = !empty($_POST['oauth_facebook_clear_secret']);
+    $curFStored = (string) ($store->getSiteSetting('oauth_facebook_client_secret') ?: '');
+    try {
+        $curFPlain = secret_store_decrypt_value($curFStored, $store, $cfg ?? []);
+    } catch (Throwable $e) {
+        $curFPlain = '';
+    }
+
+    if (($googleEnabled || $microsoftEnabled || $facebookEnabled) && $siteUrl === '') {
         $_SESSION['admin_message'] = 'Set Site URL first (Admin > Site > Site settings) before enabling social login.';
         header('Location: ' . $adminBaseUrl . '/site?sub=social-login');
         exit;
@@ -632,7 +643,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $action === 'save-oauth-social-logi
     // Any non-empty secret must be encrypted before storing.
     $wantsGoogleSecret = ($gSec !== '') || ($curGPlain !== '' && !$clearGSec);
     $wantsMicrosoftSecret = ($mSec !== '') || ($curMPlain !== '' && !$clearMSec);
-    if (($wantsGoogleSecret || $wantsMicrosoftSecret) && !secret_store_has_key($store, $cfg ?? [])) {
+    $wantsFacebookSecret = ($fSec !== '') || ($curFPlain !== '' && !$clearFSec);
+    if (($wantsGoogleSecret || $wantsMicrosoftSecret || $wantsFacebookSecret) && !secret_store_has_key($store, $cfg ?? [])) {
         $_SESSION['admin_message'] = 'Secret store key is not available (storage required).';
         header('Location: ' . $adminBaseUrl . '/site?sub=social-login');
         exit;
@@ -640,6 +652,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $action === 'save-oauth-social-logi
 
     $nextGPlain = $gSec !== '' ? substr($gSec, 0, 512) : ($clearGSec ? '' : $curGPlain);
     $nextMSPlain = $mSec !== '' ? substr($mSec, 0, 512) : ($clearMSec ? '' : $curMPlain);
+    $nextFPlain = $fSec !== '' ? substr($fSec, 0, 512) : ($clearFSec ? '' : $curFPlain);
     if ($googleEnabled && ($gId === '' || $nextGPlain === '')) {
         $_SESSION['admin_message'] = 'Google sign-in is enabled but Client ID or Client secret is missing.';
         header('Location: ' . $adminBaseUrl . '/site?sub=social-login');
@@ -650,12 +663,19 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $action === 'save-oauth-social-logi
         header('Location: ' . $adminBaseUrl . '/site?sub=social-login');
         exit;
     }
+    if ($facebookEnabled && ($fId === '' || $nextFPlain === '')) {
+        $_SESSION['admin_message'] = 'Facebook sign-in is enabled but App ID or App secret is missing.';
+        header('Location: ' . $adminBaseUrl . '/site?sub=social-login');
+        exit;
+    }
 
     $nextGStored = '';
     $nextMStored = '';
+    $nextFStored = '';
     try {
         $nextGStored = $nextGPlain !== '' ? secret_store_encrypt_value($nextGPlain, $store, $cfg ?? []) : '';
         $nextMStored = $nextMSPlain !== '' ? secret_store_encrypt_value($nextMSPlain, $store, $cfg ?? []) : '';
+        $nextFStored = $nextFPlain !== '' ? secret_store_encrypt_value($nextFPlain, $store, $cfg ?? []) : '';
     } catch (Throwable $e) {
         $_SESSION['admin_message'] = 'Could not encrypt OAuth secret values. Check OpenSSL and secret store key.';
         header('Location: ' . $adminBaseUrl . '/site?sub=social-login');
@@ -669,6 +689,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $action === 'save-oauth-social-logi
     $store->upsertSiteSetting('oauth_microsoft_client_id', $mId, $now);
     $store->upsertSiteSetting('oauth_microsoft_client_secret', $nextMStored, $now);
     $store->upsertSiteSetting('oauth_microsoft_tenant', $mTenant, $now);
+    $store->upsertSiteSetting('oauth_facebook_enabled', $facebookEnabled ? '1' : '0', $now);
+    $store->upsertSiteSetting('oauth_facebook_client_id', $fId, $now);
+    $store->upsertSiteSetting('oauth_facebook_client_secret', $nextFStored, $now);
     $_SESSION['admin_message'] = 'Social login settings saved. OAuth secrets are stored encrypted at rest.';
     header('Location: ' . $adminBaseUrl . '/site?sub=social-login');
     exit;

@@ -319,7 +319,9 @@ public partial class MainWindow
             if (string.Equals(key, "licensing", StringComparison.OrdinalIgnoreCase))
                 _ = RefreshManagerStatusAsync();
             if (string.Equals(key, "about", StringComparison.OrdinalIgnoreCase))
+#if !BSAFE_RECOVERY_MEDIA
                 _ = RefreshAboutInfoAsync();
+#endif
             if (string.Equals(key, "recover", StringComparison.OrdinalIgnoreCase))
                 OnRecoverSectionShown();
 #if BSAFE_RECOVERY_MEDIA
@@ -339,8 +341,10 @@ public partial class MainWindow
         }
         if (string.Equals(key, "license", StringComparison.OrdinalIgnoreCase) || string.Equals(key, "about", StringComparison.OrdinalIgnoreCase))
         {
+#if !BSAFE_RECOVERY_MEDIA
             if (string.IsNullOrWhiteSpace(_licenseServerUrlBox.Text))
                 _licenseServerUrlBox.Text = ManagedApiServerUrl;
+#endif
         }
         foreach (var kv in _navButtons)
         {

@@ -5,7 +5,9 @@ using System.Text;
 using System.Text.RegularExpressions;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Interop;
 using System.Windows.Media;
+using WinForms = System.Windows.Forms;
 using Button = System.Windows.Controls.Button;
 using ComboBox = System.Windows.Controls.ComboBox;
 using Orientation = System.Windows.Controls.Orientation;
@@ -21,7 +23,7 @@ public partial class MainWindow
     private TextBox? _recoveryNetMask;
     private TextBox? _recoveryNetGateway;
     private TextBox? _recoveryNetDns;
-    private TextBox? _recoveryNetWifiSsid;
+    private ComboBox? _recoveryNetWifiSsid;
     private PasswordBox? _recoveryNetWifiPassword;
 
     private UIElement BuildRecoveryNetworkSection()
@@ -31,7 +33,7 @@ public partial class MainWindow
         sp.Children.Add(new TextBlock
         {
             Text =
-                "Configure TCP/IP and (if your WinPE image includes wireless support) Wi-Fi. Ethernet is available when the correct driver is loaded; use the USB folder BSAFE-PE-Drivers for extra drivers. Many default WinPE images do not include Wi-Fi: use Ethernet or add ADK WinPE optional components when building media.",
+                "Configure TCP/IP and Wi-Fi where the WinPE image exposes netsh wlan (often Ethernet-only on stock copype). Load NIC and wireless drivers from USB folder BSAFE-PE-Drivers if hardware is missing. Personal Wi-Fi: Scan for networks, pick or type SSID, passphrase, Connect. Enterprise (802.1X): use Import Wi-Fi profile (XML) from IT or a reference PC, then Refresh adapters and connect.",
             FontSize = 13,
             TextWrapping = TextWrapping.Wrap,
             Foreground = new SolidColorBrush(System.Windows.Media.Color.FromArgb(210, 180, 190, 215)),
@@ -75,11 +77,19 @@ public partial class MainWindow
 
         var staticRow = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 6, 0, 0), Children = { applyStaticBtn, dhcpBtn } };
 
-        _recoveryNetWifiSsid = new TextBox();
-        _recoveryNetWifiPassword = new PasswordBox();
+        _recoveryNetWifiSsid = new ComboBox { MinWidth = 260, IsEditable = true };
         StyledInput(_recoveryNetWifiSsid);
+        _recoveryNetWifiPassword = new PasswordBox();
         StyledInput(_recoveryNetWifiPassword);
+        var wifiScanBtn = BtnSub("Scan for Wi-Fi networks", async (_, _) => await RecoveryNetWifiScanAsync());
+        var wifiImportBtn = BtnSub("Import Wi-Fi profile (XML)", async (_, _) => await RecoveryNetImportWlanProfileAsync());
         var wifiConnectBtn = BtnSub("Connect Wi-Fi", async (_, _) => await RecoveryNetWifiConnectAsync());
+        var wifiTopRow = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Margin = new Thickness(0, 0, 0, 8),
+            Children = { wifiScanBtn, wifiImportBtn }
+        };
 
         var inner = new StackPanel();
         inner.Children.Add(topRow);
@@ -98,7 +108,8 @@ public partial class MainWindow
             Foreground = new SolidColorBrush(System.Windows.Media.Color.FromArgb(230, 220, 225, 240)),
             Margin = new Thickness(2, 16, 0, 6)
         });
-        inner.Children.Add(Labeled("SSID", _recoveryNetWifiSsid));
+        inner.Children.Add(wifiTopRow);
+        inner.Children.Add(Labeled("SSID (type or choose after scan)", _recoveryNetWifiSsid));
         inner.Children.Add(WithTopMargin(Labeled("Passphrase", _recoveryNetWifiPassword), 4));
         inner.Children.Add(WithTopMargin(wifiConnectBtn, 8));
 
@@ -142,11 +153,84 @@ public partial class MainWindow
         return (p.ExitCode, combined);
     }
 
-    private void RecoveryNetAppend(string text)
+    private void RecoveryNetAppend(string text, bool append = false)
     {
         if (_recoveryNetOutput == null) return;
-        _recoveryNetOutput.Text = text;
+        if (append && !string.IsNullOrWhiteSpace(_recoveryNetOutput.Text))
+            _recoveryNetOutput.Text += "\r\n\r\n" + text;
+        else
+            _recoveryNetOutput.Text = text;
         _recoveryNetOutput.ScrollToEnd();
+    }
+
+    private static List<string> RecoveryNetParseSsidsFromWlanShow(string netshOutput)
+    {
+        var list = new List<string>();
+        foreach (var raw in netshOutput.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries))
+        {
+            var m = Regex.Match(raw.Trim(), @"^SSID\s+\d+\s*:\s*(.+)$", RegexOptions.IgnoreCase);
+            if (!m.Success) continue;
+            var s = m.Groups[1].Value.Trim();
+            if (s.Length == 0) continue;
+            if (!list.Contains(s, StringComparer.Ordinal))
+                list.Add(s);
+        }
+
+        return list;
+    }
+
+    private string? RecoveryNetPickWlanProfilePath()
+    {
+        using var dlg = new WinForms.OpenFileDialog
+        {
+            Title = "WLAN profile XML",
+            Filter = "WLAN profile (*.xml)|*.xml|All files|*.*",
+            CheckFileExists = true,
+            AutoUpgradeEnabled = false,
+            RestoreDirectory = true
+        };
+        dlg.InitialDirectory = GetRecoverBrowseInitialDirectory();
+        var helper = new WindowInteropHelper(this);
+        Win32Window? owner = helper.Handle != IntPtr.Zero ? new Win32Window(helper.Handle) : null;
+        var dr = owner != null ? dlg.ShowDialog(owner) : dlg.ShowDialog();
+        return dr == WinForms.DialogResult.OK ? dlg.FileName : null;
+    }
+
+    private async Task RecoveryNetWifiScanAsync()
+    {
+        try
+        {
+            var (_, o) = await RecoveryNetRunProcessAsync("netsh", "wlan show networks mode=bssid");
+            var ssids = RecoveryNetParseSsidsFromWlanShow(o);
+            await Dispatcher.InvokeAsync(() =>
+            {
+                RecoveryNetAppend(o, append: true);
+                if (_recoveryNetWifiSsid == null) return;
+                _recoveryNetWifiSsid.Items.Clear();
+                foreach (var s in ssids)
+                    _recoveryNetWifiSsid.Items.Add(s);
+                if (_recoveryNetWifiSsid.Items.Count > 0)
+                    _recoveryNetWifiSsid.SelectedIndex = 0;
+            });
+        }
+        catch (Exception ex)
+        {
+            await Dispatcher.InvokeAsync(() => RecoveryNetAppend("Wi-Fi scan error: " + ex.Message));
+        }
+    }
+
+    private async Task RecoveryNetImportWlanProfileAsync()
+    {
+        var path = RecoveryNetPickWlanProfilePath();
+        if (string.IsNullOrWhiteSpace(path) || !File.Exists(path))
+            return;
+
+        var q = path.Replace("\"", "\\\"", StringComparison.Ordinal);
+        var (code, o) = await RecoveryNetRunProcessAsync("netsh", $"wlan add profile filename=\"{q}\" user=all");
+        await Dispatcher.InvokeAsync(() => RecoveryNetAppend($"wlan add profile (import)\r\nexit {code}\r\n{o}", append: true));
+        ShowFeedbackOnDispatcher(
+            code == 0 ? "Profile imported. Click Refresh adapters, then connect to the SSID if needed." : "Profile import failed; see Network output.",
+            code != 0);
     }
 
     private async Task RecoveryNetRefreshAsync()
@@ -275,6 +359,8 @@ public partial class MainWindow
     private async Task RecoveryNetWifiConnectAsync()
     {
         var ssid = _recoveryNetWifiSsid?.Text?.Trim();
+        if (string.IsNullOrWhiteSpace(ssid) && _recoveryNetWifiSsid?.SelectedItem is string sel)
+            ssid = sel.Trim();
         if (string.IsNullOrWhiteSpace(ssid))
         {
             ShowFeedbackOnDispatcher("Enter Wi-Fi SSID.", true);
@@ -282,6 +368,51 @@ public partial class MainWindow
         }
 
         var pass = _recoveryNetWifiPassword?.Password ?? "";
+        if (string.IsNullOrEmpty(pass))
+        {
+            var (c0, o0) = await RecoveryNetRunProcessAsync("netsh",
+                $"wlan connect name=\"{EscapeNetshArg(ssid)}\" ssid=\"{EscapeNetshArg(ssid)}\"");
+            await Dispatcher.InvokeAsync(() => RecoveryNetAppend($"wlan connect (no passphrase)\r\n{o0}"));
+            if (c0 == 0)
+            {
+                ShowFeedbackOnDispatcher("Wi-Fi connect requested. Refresh adapters or run ipconfig if needed.", false);
+                return;
+            }
+
+            var openXml = new StringBuilder();
+            openXml.AppendLine("<?xml version=\"1.0\"?>");
+            openXml.AppendLine("<WLANProfile xmlns=\"http://www.microsoft.com/networking/WLAN/profile/v1\">");
+            openXml.AppendLine($"  <name>{RecoveryNetXmlEscape(ssid)}</name>");
+            openXml.AppendLine("  <SSIDConfig><SSID><name>" + RecoveryNetXmlEscape(ssid) + "</name></SSID></SSIDConfig>");
+            openXml.AppendLine("  <connectionType>ESS</connectionType>");
+            openXml.AppendLine("  <connectionMode>auto</connectionMode>");
+            openXml.AppendLine("  <MSM><security><authEncryption>");
+            openXml.AppendLine("    <authentication>open</authentication><encryption>none</encryption><useOneX>false</useOneX>");
+            openXml.AppendLine("  </authEncryption></security></MSM></WLANProfile>");
+            var openPath = Path.Combine(Path.GetTempPath(), "bsafe_recovery_wifi_open.xml");
+            try
+            {
+                await File.WriteAllTextAsync(openPath, openXml.ToString(), Encoding.UTF8);
+            }
+            catch (Exception ex)
+            {
+                ShowFeedbackOnDispatcher("Could not write profile: " + ex.Message, true);
+                return;
+            }
+
+            var (cOpenAdd, oOpenAdd) = await RecoveryNetRunProcessAsync("netsh", $"wlan add profile filename=\"{openPath.Replace("\"", "\\\"", StringComparison.Ordinal)}\" user=all");
+            await Dispatcher.InvokeAsync(() => RecoveryNetAppend($"wlan add profile (open fallback)\r\n{oOpenAdd}", append: true));
+            var (cOpenConn, oOpenConn) = await RecoveryNetRunProcessAsync("netsh",
+                $"wlan connect name=\"{EscapeNetshArg(ssid)}\" ssid=\"{EscapeNetshArg(ssid)}\"");
+            await Dispatcher.InvokeAsync(() => RecoveryNetAppend($"wlan connect\r\n{oOpenConn}", append: true));
+            ShowFeedbackOnDispatcher(
+                cOpenConn == 0
+                    ? "Wi-Fi connect requested (open network). Refresh adapters or run ipconfig if needed."
+                    : "Connect failed. For enterprise Wi-Fi import an XML profile; for WPA2 personal enter a passphrase.",
+                cOpenConn != 0);
+            return;
+        }
+
         var xml = new StringBuilder();
         xml.AppendLine("<?xml version=\"1.0\"?>");
         xml.AppendLine("<WLANProfile xmlns=\"http://www.microsoft.com/networking/WLAN/profile/v1\">");
@@ -291,28 +422,16 @@ public partial class MainWindow
         xml.AppendLine("  <connectionMode>auto</connectionMode>");
         xml.AppendLine("  <MSM>");
         xml.AppendLine("    <security>");
-        if (string.IsNullOrEmpty(pass))
-        {
-            xml.AppendLine("      <authEncryption>");
-            xml.AppendLine("        <authentication>open</authentication>");
-            xml.AppendLine("        <encryption>none</encryption>");
-            xml.AppendLine("        <useOneX>false</useOneX>");
-            xml.AppendLine("      </authEncryption>");
-        }
-        else
-        {
-            xml.AppendLine("      <authEncryption>");
-            xml.AppendLine("        <authentication>WPA2PSK</authentication>");
-            xml.AppendLine("        <encryption>AES</encryption>");
-            xml.AppendLine("        <useOneX>false</useOneX>");
-            xml.AppendLine("      </authEncryption>");
-            xml.AppendLine("      <sharedKey>");
-            xml.AppendLine("        <keyType>passPhrase</keyType>");
-            xml.AppendLine("        <protected>false</protected>");
-            xml.AppendLine("        <keyMaterial>" + RecoveryNetXmlEscape(pass) + "</keyMaterial>");
-            xml.AppendLine("      </sharedKey>");
-        }
-
+        xml.AppendLine("      <authEncryption>");
+        xml.AppendLine("        <authentication>WPA2PSK</authentication>");
+        xml.AppendLine("        <encryption>AES</encryption>");
+        xml.AppendLine("        <useOneX>false</useOneX>");
+        xml.AppendLine("      </authEncryption>");
+        xml.AppendLine("      <sharedKey>");
+        xml.AppendLine("        <keyType>passPhrase</keyType>");
+        xml.AppendLine("        <protected>false</protected>");
+        xml.AppendLine("        <keyMaterial>" + RecoveryNetXmlEscape(pass) + "</keyMaterial>");
+        xml.AppendLine("      </sharedKey>");
         xml.AppendLine("    </security>");
         xml.AppendLine("  </MSM>");
         xml.AppendLine("</WLANProfile>");

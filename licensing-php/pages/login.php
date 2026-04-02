@@ -3,8 +3,11 @@
 $base = $basePath ?? '';
 $oauthGoogleHref = isset($oauthGoogleHref) && is_string($oauthGoogleHref) ? $oauthGoogleHref : '';
 $oauthMicrosoftHref = isset($oauthMicrosoftHref) && is_string($oauthMicrosoftHref) ? $oauthMicrosoftHref : '';
+$oauthFacebookHref = isset($oauthFacebookHref) && is_string($oauthFacebookHref) ? $oauthFacebookHref : '';
 $oauthErrorMessage = '';
-if (session_status() === PHP_SESSION_ACTIVE && !empty($_SESSION['oauth_error_message'])) {
+if (isset($_GET['oauth_error']) && is_string($_GET['oauth_error']) && trim($_GET['oauth_error']) !== '') {
+    $oauthErrorMessage = substr(strip_tags(trim($_GET['oauth_error'])), 0, 220);
+} elseif (session_status() === PHP_SESSION_ACTIVE && !empty($_SESSION['oauth_error_message'])) {
     $oauthErrorMessage = substr(trim((string) $_SESSION['oauth_error_message']), 0, 220);
     unset($_SESSION['oauth_error_message']);
 }
@@ -27,7 +30,7 @@ $sessionExpiredReason = isset($_GET['reason']) && (string) $_GET['reason'] === '
   <p class="subtitle">Access your BSAFE account</p>
   <div class="card" id="login-card">
     <?php
-    $hasOAuth = ($oauthGoogleHref !== '' || $oauthMicrosoftHref !== '');
+    $hasOAuth = ($oauthGoogleHref !== '' || $oauthMicrosoftHref !== '' || $oauthFacebookHref !== '');
     $revealEmailPanel = !$hasOAuth
         || $initialLoginMessage !== ''
         || $oauthErrorMessage !== ''
@@ -46,6 +49,12 @@ $sessionExpiredReason = isset($_GET['reason']) && (string) $_GET['reason'] === '
       <a class="btn-oauth btn-oauth-microsoft" href="<?= htmlspecialchars($oauthMicrosoftHref, ENT_QUOTES, 'UTF-8') ?>">
         <svg class="btn-oauth-icon" viewBox="0 0 21 21" width="20" height="20" aria-hidden="true"><path fill="#f25022" d="M1 1h9v9H1z"/><path fill="#7fba00" d="M11 1h9v9h-9z"/><path fill="#00a4ef" d="M1 11h9v9H1z"/><path fill="#ffb900" d="M11 11h9v9h-9z"/></svg>
         <span>Sign in with Microsoft</span>
+      </a>
+      <?php endif; ?>
+      <?php if ($oauthFacebookHref !== ''): ?>
+      <a class="btn-oauth btn-oauth-facebook" href="<?= htmlspecialchars($oauthFacebookHref, ENT_QUOTES, 'UTF-8') ?>">
+        <svg class="btn-oauth-icon" viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path fill="#1877F2" d="M24 12.073C24 5.405 18.627 0 12 0S0 5.405 0 12.073C0 18.1 4.388 23.094 10.125 24v-8.437H7.078v-3.49h3.047v-2.66c0-3.025 1.792-4.697 4.533-4.697 1.313 0 2.686.236 2.686.236v2.971h-1.513c-1.491 0-1.956.93-1.956 1.886v2.264h3.328l-.532 3.49h-2.796V24C19.612 23.094 24 18.1 24 12.073z"/></svg>
+        <span>Sign in with Facebook</span>
       </a>
       <?php endif; ?>
       <button type="button" class="btn-oauth btn-oauth-bsafe" id="btnSigninBsafe" aria-controls="loginEmailReveal" aria-expanded="<?= $revealEmailPanel ? 'true' : 'false' ?>">
@@ -141,7 +150,14 @@ $GLOBALS['login_script'] = <<<SCRIPT
       msgEl.classList.remove('hidden');
     }
   }
-  if (oauthErrorMessage && window.setMsg) window.setMsg(oauthErrorMessage, 'error');
+  if (oauthErrorMessage) {
+    if (window.setMsg) window.setMsg(oauthErrorMessage, 'error');
+    if (msgEl) {
+      msgEl.className = 'msg msg-error';
+      msgEl.textContent = oauthErrorMessage;
+      msgEl.classList.remove('hidden');
+    }
+  }
 })();
 </script>
 SCRIPT;

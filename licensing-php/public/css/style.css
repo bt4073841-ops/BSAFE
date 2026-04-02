@@ -130,6 +130,46 @@ nav .nav-user{max-width:180px;overflow:hidden;text-overflow:ellipsis;white-space
   margin-top: 0;
 }
 
+/* Support: optional attachment (dark theme) */
+.support-file-input {
+  display: block;
+  width: 100%;
+  max-width: 100%;
+  padding: 0.45rem 0.5rem;
+  margin-bottom: 0.25rem;
+  background: #1f2937;
+  border: 1px solid #374151;
+  border-radius: 0.4rem;
+  color: #d1d5db;
+  font-size: 0.88rem;
+  box-sizing: border-box;
+}
+.support-file-input::file-selector-button {
+  margin-right: 0.75rem;
+  padding: 0.35rem 0.65rem;
+  border: 1px solid #475569;
+  border-radius: 0.35rem;
+  background: #374151;
+  color: #e5e7eb;
+  cursor: pointer;
+  font-family: inherit;
+  font-size: 0.82rem;
+}
+.support-file-input::file-selector-button:hover {
+  background: #4b5563;
+}
+.support-file-input::-webkit-file-upload-button {
+  margin-right: 0.75rem;
+  padding: 0.35rem 0.65rem;
+  border: 1px solid #475569;
+  border-radius: 0.35rem;
+  background: #374151;
+  color: #e5e7eb;
+  cursor: pointer;
+  font-family: inherit;
+  font-size: 0.82rem;
+}
+
 /* Federated login: Google / Microsoft brand-style rows + BSAFE */
 .login-oauth-stack {
   display: flex;
@@ -169,27 +209,41 @@ nav .nav-user{max-width:180px;overflow:hidden;text-overflow:ellipsis;white-space
   border-radius: 0.2rem;
   object-fit: contain;
 }
-/* Google: white control, dark text (common web pattern) */
+/* Google / Microsoft: dark theme to match BSAFE row and portal card */
 .btn-oauth-google {
-  background: #fff;
-  color: #1f1f1f;
-  border-color: #dadce0;
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
+  background: linear-gradient(180deg, #1e293b 0%, #0f172a 100%);
+  color: #e2e8f0;
+  border-color: #334155;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.35);
 }
 .btn-oauth-google:hover {
-  background: #f8f9fa;
-  border-color: #d2d3d6;
+  background: #1e293b;
+  border-color: #475569;
+  color: #f1f5f9;
   text-decoration: none;
 }
-/* Microsoft: light surface + logo */
 .btn-oauth-microsoft {
-  background: #fff;
-  color: #5e5e5e;
-  border-color: #8c8c8c;
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
+  background: linear-gradient(180deg, #1e293b 0%, #0f172a 100%);
+  color: #e2e8f0;
+  border-color: #334155;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.35);
 }
 .btn-oauth-microsoft:hover {
-  background: #f3f3f3;
+  background: #1e293b;
+  border-color: #475569;
+  color: #f1f5f9;
+  text-decoration: none;
+}
+.btn-oauth-facebook {
+  background: linear-gradient(180deg, #1e293b 0%, #0f172a 100%);
+  color: #e2e8f0;
+  border-color: #334155;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.35);
+}
+.btn-oauth-facebook:hover {
+  background: #1e293b;
+  border-color: #475569;
+  color: #f1f5f9;
   text-decoration: none;
 }
 /* BSAFE: matches portal dark card */

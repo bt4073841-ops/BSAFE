@@ -44,6 +44,134 @@ $ErrorActionPreference = "Stop"
 $RepoRoot = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
 Set-Location -LiteralPath $RepoRoot
 
+function Install-FileOverMountedImage {
+    param(
+        [Parameter(Mandatory = $true)] [string] $SourcePath,
+        [Parameter(Mandatory = $true)] [string] $DestPath
+    )
+    if (-not (Test-Path -LiteralPath $SourcePath)) {
+        throw "Install-FileOverMountedImage: source missing: $SourcePath"
+    }
+    $destParent = Split-Path -Parent $DestPath
+    if (-not (Test-Path -LiteralPath $destParent)) {
+        throw "Install-FileOverMountedImage: parent missing: $destParent"
+    }
+
+    $takeown = Join-Path $env:SystemRoot "System32\takeown.exe"
+    $icacls = Join-Path $env:SystemRoot "System32\icacls.exe"
+
+    function Grant-AndStripProtectedFile {
+        param([string] $Path)
+        if (-not (Test-Path -LiteralPath $Path)) { return }
+        cmd.exe /c "attrib -R -S -H ""$Path""" | Out-Null
+        if (Test-Path -LiteralPath $takeown) {
+            & $takeown /F $Path /A 2>&1 | Out-Null
+            & $takeown /F $Path 2>&1 | Out-Null
+        }
+        if (Test-Path -LiteralPath $icacls) {
+            & $icacls $Path /grant:r "*S-1-5-32-544:(F)" 2>&1 | Out-Null
+            try {
+                $who = [System.Security.Principal.WindowsIdentity]::GetCurrent().Name
+                if ($who) { & $icacls $Path /grant:r "${who}:(F)" 2>&1 | Out-Null }
+            }
+            catch { /* ignore */ }
+        }
+    }
+
+    if (Test-Path -LiteralPath $DestPath) {
+        Grant-AndStripProtectedFile -Path $DestPath
+        Remove-Item -LiteralPath $DestPath -Force -ErrorAction SilentlyContinue
+
+        if (-not (Test-Path -LiteralPath $DestPath)) {
+            try {
+                Copy-Item -LiteralPath $SourcePath -Destination $DestPath -Force -ErrorAction Stop
+                return $true
+            }
+            catch {
+                Write-Warning "Install-FileOverMountedImage: copy after remove failed: $_"
+                return $false
+            }
+        }
+
+        Grant-AndStripProtectedFile -Path $DestPath
+        try {
+            [System.IO.File]::Copy($SourcePath, $DestPath, $true)
+            return $true
+        }
+        catch { }
+
+        cmd.exe /c "copy /Y ""$SourcePath"" ""$DestPath""" | Out-Null
+        if ((Test-Path -LiteralPath $DestPath) -and ((Get-Item -LiteralPath $SourcePath).Length -eq (Get-Item -LiteralPath $DestPath).Length)) {
+            return $true
+        }
+
+        Write-Warning "Install-FileOverMountedImage: could not replace protected file: $DestPath (run elevated; PE still builds with stock wallpaper)."
+        return $false
+    }
+
+    try {
+        Copy-Item -LiteralPath $SourcePath -Destination $DestPath -Force -ErrorAction Stop
+        return $true
+    }
+    catch {
+        Write-Warning "Install-FileOverMountedImage: $_"
+        return $false
+    }
+}
+
+function Write-BsafeWinPeWallpaper {
+    param(
+        [string] $HeroPath,
+        [string] $BannerPath,
+        [string] $OutJpgPath
+    )
+    if (-not (Test-Path -LiteralPath $HeroPath)) { return $false }
+    $tile = $null
+    $bmp = $null
+    $g = $null
+    $ban = $null
+    $tempJpg = $null
+    try {
+        Add-Type -AssemblyName System.Drawing
+        $tile = [System.Drawing.Image]::FromFile((Resolve-Path -LiteralPath $HeroPath).Path)
+        $w, $h = 1920, 1080
+        $bmp = New-Object System.Drawing.Bitmap $w, $h, ([System.Drawing.Imaging.PixelFormat]::Format24bppRgb)
+        $g = [System.Drawing.Graphics]::FromImage($bmp)
+        $g.Clear([System.Drawing.Color]::FromArgb(16, 18, 36))
+        for ($x = 0; $x -lt $w; $x += $tile.Width) {
+            for ($y = 0; $y -lt $h; $y += $tile.Height) {
+                $g.DrawImage($tile, $x, $y)
+            }
+        }
+        if (Test-Path -LiteralPath $BannerPath) {
+            $ban = [System.Drawing.Image]::FromFile((Resolve-Path -LiteralPath $BannerPath).Path)
+            $bh = 72
+            $bw = [int][Math]::Round($ban.Width * ($bh / [double]$ban.Height))
+            $g.DrawImage($ban, 40, 28, $bw, $bh)
+        }
+        # GDI+ often fails saving JPEG directly onto a DISM-mounted path; write to %TEMP% then copy.
+        $tempJpg = Join-Path ([System.IO.Path]::GetTempPath()) ("bsafe-winpe-" + [Guid]::NewGuid().ToString("N") + ".jpg")
+        $bmp.Save($tempJpg, [System.Drawing.Imaging.ImageFormat]::Jpeg)
+        if (-not (Install-FileOverMountedImage -SourcePath $tempJpg -DestPath $OutJpgPath)) {
+            return $false
+        }
+        return $true
+    }
+    catch {
+        Write-Warning "Could not composite winpe.jpg (falling back to hero copy if possible): $_"
+        return $false
+    }
+    finally {
+        if ($null -ne $g) { $g.Dispose() }
+        if ($null -ne $bmp) { $bmp.Dispose() }
+        if ($null -ne $ban) { $ban.Dispose() }
+        if ($null -ne $tile) { $tile.Dispose() }
+        if ($null -ne $tempJpg -and (Test-Path -LiteralPath $tempJpg)) {
+            Remove-Item -LiteralPath $tempJpg -Force -ErrorAction SilentlyContinue
+        }
+    }
+}
+
 $PublishDir = Join-Path $RepoRoot "dist\recovery-publish"
 
 # Absolute path under repo. Do not pass -WorkDir '.' or '..' (that would resolve to F:\BSAFE and wipe the repo).
@@ -132,14 +260,43 @@ try {
     New-Item -ItemType Directory -Path $Dest -Force | Out-Null
     Copy-Item -Recurse -Force (Join-Path $PublishDir "*") $Dest
 
-    $StartNet = Join-Path $MountDir "Windows\System32\startnet.cmd"
-    $LoadDrivers = 'if exist "%ProgramFiles%\' + $StagingName + '\LoadUsbDrivers.cmd" call "%ProgramFiles%\' + $StagingName + '\LoadUsbDrivers.cmd" >nul 2>&1'
-    $GuiLine = '"%SystemRoot%\System32\wscript.exe" //Nologo //B "%ProgramFiles%\' + $StagingName + '\LaunchRecoveryUi.vbs"'
-    if (Test-Path $StartNet) {
-        Add-Content -LiteralPath $StartNet -Value "`r`n$LoadDrivers`r`n$GuiLine`r`nexit`r`n" -Encoding ASCII
-    } else {
-        Write-Warning "startnet.cmd missing; add: $LoadDrivers then $GuiLine then exit"
+    # Branded WinPE desktop wallpaper (hero tile + banner) for the gap before WPF appears.
+    $Sys32 = Join-Path $MountDir "Windows\System32"
+    $WinpeJpg = Join-Path $Sys32 "winpe.jpg"
+    $HeroSrc = Join-Path $PublishDir "Assets\hero-bg-tile.jpg"
+    $BannerSrc = Join-Path $PublishDir "Assets\banner-main.png"
+    if (Write-BsafeWinPeWallpaper -HeroPath $HeroSrc -BannerPath $BannerSrc -OutJpgPath $WinpeJpg) {
+        Write-Host "winpe.jpg: wrote composite hero + banner." -ForegroundColor DarkGray
     }
+    elseif (Test-Path -LiteralPath $HeroSrc) {
+        if (Install-FileOverMountedImage -SourcePath $HeroSrc -DestPath $WinpeJpg) {
+            Write-Host "winpe.jpg: copied hero only (composite failed or banner missing)." -ForegroundColor DarkGray
+        }
+        else {
+            Write-Warning "winpe.jpg: left as stock image (could not take ownership or replace file; run Build-RecoveryIso from an elevated Administrator PowerShell)."
+        }
+    }
+
+    # Do not replace winpeshl.ini: LaunchApps syntax varies by ADK and is easy to break (black screen:
+    # "no commands were successfully launched"). Keep copype's default winpeshl.ini and replace startnet.cmd instead.
+    # Many copype WinPE images do not include wscript.exe; fall back to plain cmd + exe when it is missing.
+    $StartNetPath = Join-Path $Sys32 "startnet.cmd"
+    $pfBsafe = '%ProgramFiles%\' + $StagingName
+    $startNetLines = @(
+        '@echo off'
+        'REM BSAFE Recovery (Build-RecoveryIso.ps1). Use wscript+BootHidden.vbs if present; else wpeinit + LoadUsbDrivers + UI exe.'
+        ('set "BSAFEPE={0}"' -f $pfBsafe)
+        'if exist "%SystemRoot%\System32\wscript.exe" ('
+        '  start "" /wait "%SystemRoot%\System32\wscript.exe" //Nologo //B "%BSAFEPE%\BootHidden.vbs"'
+        ') else ('
+        '  wpeinit >nul 2>&1'
+        '  if exist "%BSAFEPE%\LoadUsbDrivers.cmd" call "%BSAFEPE%\LoadUsbDrivers.cmd" >nul 2>&1'
+        '  start "" /wait "%BSAFEPE%\bsafe_recovery_ui.exe"'
+        ')'
+        'exit'
+    )
+    Set-Content -LiteralPath $StartNetPath -Value ($startNetLines -join "`r`n") -Encoding ASCII
+    Write-Host "startnet.cmd -> wscript BootHidden.vbs if wscript exists, else direct bsafe_recovery_ui.exe." -ForegroundColor DarkGray
 }
 finally {
     Write-Host "== DISM Unmount-Image (commit) ==" -ForegroundColor Cyan

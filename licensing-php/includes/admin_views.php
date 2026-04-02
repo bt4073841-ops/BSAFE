@@ -560,8 +560,10 @@ $hideAdminTabs = false;
     <?php
     $healthGStored = (string) ($store->getSiteSetting('oauth_google_client_secret') ?: '');
     $healthMStored = (string) ($store->getSiteSetting('oauth_microsoft_client_secret') ?: '');
+    $healthFStored = (string) ($store->getSiteSetting('oauth_facebook_client_secret') ?: '');
     $healthGStat = secret_store_oauth_secret_status($healthGStored);
     $healthMStat = secret_store_oauth_secret_status($healthMStored);
+    $healthFStat = secret_store_oauth_secret_status($healthFStored);
     $healthSsConfigured = secret_store_get_configured_key_bytes($store, $cfg ?? []) !== '';
     $healthSsSource = secret_store_key_source($store, $cfg ?? []);
     $healthStatLabel = static function (string $s): string {
@@ -575,6 +577,7 @@ $hideAdminTabs = false;
       <tr><th scope="row" style="text-align:left;padding:.35rem .5rem .35rem 0;color:#9ca3af;font-weight:600">Secret-store key</th><td style="padding:.35rem 0"><?= $healthSsConfigured ? '<span style="color:#86efac">Present</span>' : '<span style="color:#fcd34d">Not in config/env/site yet</span>' ?> <span class="text-muted">(<?= htmlspecialchars($healthSsSource) ?>)</span></td></tr>
       <tr><th scope="row" style="text-align:left;padding:.35rem .5rem .35rem 0;color:#9ca3af;font-weight:600">Google client secret</th><td style="padding:.35rem 0"><?= htmlspecialchars($healthStatLabel($healthGStat)) ?></td></tr>
       <tr><th scope="row" style="text-align:left;padding:.35rem .5rem .35rem 0;color:#9ca3af;font-weight:600">Microsoft client secret</th><td style="padding:.35rem 0"><?= htmlspecialchars($healthStatLabel($healthMStat)) ?></td></tr>
+      <tr><th scope="row" style="text-align:left;padding:.35rem .5rem .35rem 0;color:#9ca3af;font-weight:600">Facebook client secret</th><td style="padding:.35rem 0"><?= htmlspecialchars($healthStatLabel($healthFStat)) ?></td></tr>
       </tbody>
     </table>
     <p class="text-muted mb-1 mt-1" style="font-size:.85rem">Configure providers under <a href="<?= htmlspecialchars($adminBaseUrl) ?>/site?sub=social-login">Social login</a>. For a plain-text backup of critical secrets (USB or vault), use <a href="<?= htmlspecialchars($adminBaseUrl) ?>/site?sub=secrets-backup">Offline secrets backup</a>. For a ZIP of the whole data directory (DB, releases, logs), use <a href="<?= htmlspecialchars($adminBaseUrl) ?>/site?sub=site-archive">Full site backup</a>.</p>
@@ -592,6 +595,7 @@ $hideAdminTabs = false;
     $oauthSiteRoot = rtrim((string) ($store->getSiteSetting('site_url') ?: ($cfg['site_url'] ?? '')), '/');
     $oauthGoogleCb = $oauthSiteRoot !== '' ? $oauthSiteRoot . '/oauth/google/callback' : '';
     $oauthMicrosoftCb = $oauthSiteRoot !== '' ? $oauthSiteRoot . '/oauth/microsoft/callback' : '';
+    $oauthFacebookCb = $oauthSiteRoot !== '' ? $oauthSiteRoot . '/oauth/facebook/callback' : '';
     $secretStoreReady = secret_store_has_key($store, $cfg ?? []);
     $gEnabled = $store->getSiteSetting('oauth_google_enabled') === '1';
     $gIdVal = (string) ($store->getSiteSetting('oauth_google_client_id') ?: '');
@@ -607,16 +611,21 @@ $hideAdminTabs = false;
     if ($mTenantVal === '') {
         $mTenantVal = 'common';
     }
+    $fEnabled = $store->getSiteSetting('oauth_facebook_enabled') === '1';
+    $fIdVal = (string) ($store->getSiteSetting('oauth_facebook_client_id') ?: '');
+    $fSecStored = (string) ($store->getSiteSetting('oauth_facebook_client_secret') ?: '');
+    $fSecSet = false;
+    try { $fSecSet = secret_store_decrypt_value($fSecStored, $store, $cfg ?? []) !== ''; } catch (Throwable $e) { $fSecSet = false; }
   ?>
   <div class="card">
-    <h3>Social login (Google / Microsoft)</h3>
+    <h3>Social login (Google / Microsoft / Facebook)</h3>
     <p class="text-muted mb-1">Store OAuth client IDs and secrets here. Set <strong>Site URL</strong> on <a href="<?= htmlspecialchars($adminBaseUrl) ?>/site?sub=site-settings">Site settings</a> first so the redirect addresses below are correct. Linking rules for existing accounts follow <strong>verified email</strong> policy (see <code>docs/developer/licensing-php/OAUTH_EMAIL_MERGE_POLICY.md</code> in the BSAFE repository).</p>
     <?php if (!$secretStoreReady): ?>
     <p class="text-muted mb-1" style="font-size:.85rem;color:#fca5a5">Secret store is unavailable (no storage). With a normal install, a key is created in site settings when you save OAuth secrets, or use <a href="<?= htmlspecialchars($adminBaseUrl) ?>/site?sub=site-settings">Site settings</a> to generate it early.</p>
     <?php else: ?>
     <p class="text-muted mb-1" style="font-size:.85rem">Optional: set <code>BSAFE_SECRET_STORE_KEY</code> (32-byte base64 or 64-char hex) in the environment so the key is not only in the database. See readiness on <a href="<?= htmlspecialchars($adminBaseUrl) ?>/site?sub=site-settings">Site settings</a>.</p>
     <?php endif; ?>
-    <p class="text-muted mb-2" style="font-size:.85rem">OAuth endpoints are <code>/oauth/google/start</code>, <code>/oauth/google/callback</code>, <code>/oauth/microsoft/start</code>, and <code>/oauth/microsoft/callback</code>. Login buttons are shown only when provider is enabled and credentials are complete.</p>
+    <p class="text-muted mb-2" style="font-size:.85rem">OAuth endpoints are <code>/oauth/google/start</code>, <code>/oauth/google/callback</code>, <code>/oauth/microsoft/start</code>, <code>/oauth/microsoft/callback</code>, <code>/oauth/facebook/start</code>, and <code>/oauth/facebook/callback</code>. Login buttons are shown only when provider is enabled and credentials are complete.</p>
     <form method="post" action="<?= htmlspecialchars($adminAction) ?>">
       <?= $adminCsrfField ?>
       <input type="hidden" name="action" value="save-oauth-social-login">
@@ -693,6 +702,41 @@ $hideAdminTabs = false;
       <label>Microsoft authority tenant</label>
       <input type="text" name="oauth_microsoft_tenant" value="<?= htmlspecialchars($mTenantVal) ?>" placeholder="common" maxlength="64" style="max-width:24rem" title="Usually common, or your tenant GUID for one org only">
       <p class="text-muted mb-1" style="font-size:.82rem">Login URL uses <code>https://login.microsoftonline.com/&lt;tenant&gt;/oauth2/v2.0/authorize</code>. Use <code>common</code> unless you restrict to one directory.</p>
+
+      <h4 class="mt-3" style="font-size:1rem;color:#e5e7eb;border-bottom:1px solid #374151;padding-bottom:.35rem">Facebook (personal account)</h4>
+      <details class="admin-oauth-help mb-1" style="margin:.5rem 0 1rem">
+        <summary style="cursor:pointer;color:#93c5fd;font-size:.9rem">What to do in Meta for Developers</summary>
+        <ol class="text-muted mt-1" style="font-size:.88rem;line-height:1.65;padding-left:1.25rem;max-width:52rem">
+          <li>Open <a href="https://developers.facebook.com/" target="_blank" rel="noopener noreferrer">Meta for Developers</a> and create or select an app (type: <strong>Consumer</strong> or <strong>Business</strong>).</li>
+          <li>Under <strong>App settings</strong> &rarr; <strong>Basic</strong>, note the <strong>App ID</strong> and <strong>App Secret</strong>.</li>
+          <li>Add the <strong>Facebook Login</strong> product. Go to <strong>Facebook Login</strong> &rarr; <strong>Settings</strong>.</li>
+          <li>Under <strong>Valid OAuth Redirect URIs</strong>, paste <strong>exactly</strong> the redirect URI shown below.</li>
+          <li>Ensure <strong>Client OAuth Login</strong> and <strong>Web OAuth Login</strong> are turned on.</li>
+          <li>Copy the <strong>App ID</strong> into <strong>Facebook App ID</strong> below and the <strong>App Secret</strong> into <strong>Facebook App secret</strong>.</li>
+          <li>For production, submit your app for <strong>App Review</strong> with the <strong>email</strong> and <strong>public_profile</strong> permissions.</li>
+        </ol>
+      </details>
+      <?php if ($oauthFacebookCb !== ''): ?>
+      <label>Facebook redirect URI (paste into Facebook Login &quot;Valid OAuth Redirect URIs&quot;)</label>
+      <input type="text" readonly class="oauth-redirect-readonly" value="<?= htmlspecialchars($oauthFacebookCb) ?>" onclick="this.select()" style="width:100%;max-width:48rem;font-family:ui-monospace,monospace;font-size:.82rem;margin-bottom:.75rem">
+      <?php else: ?>
+      <p class="text-muted mb-1" style="font-size:.88rem"><strong>Set Site URL</strong> in Site settings to generate the redirect URI for Facebook.</p>
+      <?php endif; ?>
+      <label style="display:flex;align-items:center;gap:.5rem;cursor:pointer;margin-top:.5rem">
+        <input type="checkbox" name="oauth_facebook_enabled" value="1" <?= $fEnabled ? 'checked' : '' ?> style="width:auto;margin:0">
+        Enable Facebook sign-in
+      </label>
+      <label>Facebook App ID</label>
+      <input type="text" name="oauth_facebook_client_id" value="<?= htmlspecialchars($fIdVal) ?>" placeholder="123456789012345" autocomplete="off" maxlength="512" style="max-width:48rem">
+      <label>Facebook App secret</label>
+      <div class="pw-wrap" style="max-width:48rem"><input type="password" name="oauth_facebook_client_secret" autocomplete="off" placeholder="<?= $fSecSet ? '•••••••• (leave blank to keep)' : '' ?>" maxlength="512"></div>
+      <?php if ($fSecSet): ?><span class="text-muted" style="font-size:.85rem">Secret on file</span><?php endif; ?>
+      <?php if ($fSecSet): ?>
+      <label style="display:flex;align-items:center;gap:.5rem;cursor:pointer;margin-top:.5rem">
+        <input type="checkbox" name="oauth_facebook_clear_secret" value="1" style="width:auto;margin:0">
+        Clear stored Facebook app secret
+      </label>
+      <?php endif; ?>
 
       <button type="submit" class="btn mt-2">Save social login settings</button>
     </form>
