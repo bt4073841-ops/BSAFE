@@ -186,7 +186,7 @@ VerifyResult VerifyManifest(const VerifyOptions& opt, Reporter* reporter) {
   if (checkSeal && !hasSeal) {
     // Delta-chain leaf manifests intentionally omit seal lines today. Also, older manifests may not have seals.
     // Honor help text: check seal if present, otherwise warn and continue.
-    Log::Warn("verify", "Verify: --check-seal requested but manifest has no seal. Skipping seal check.");
+    Log::Warn("verify", "--check-seal: manifest has no seal; skipped");
     checkSeal = false;
   }
 

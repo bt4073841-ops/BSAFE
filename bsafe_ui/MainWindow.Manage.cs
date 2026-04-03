@@ -1327,7 +1327,7 @@ public partial class MainWindow
             ["server"] = server,
             ["licenseKey"] = _apiKeyBox.Text.Trim(),
             ["channel"] = "stable",
-            ["currentVersion"] = typeof(MainWindow).Assembly.GetName().Version?.ToString(3) ?? "0.0.0.1",
+            ["currentVersion"] = typeof(MainWindow).Assembly.GetName().Version?.ToString() ?? "0.1.0.0",
             ["managed"] = _managed ? "1" : "0"
         };
     }

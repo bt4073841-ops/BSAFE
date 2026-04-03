@@ -102,6 +102,7 @@
     <ClCompile Include="..\bsafe\src\bsafe_compress.cpp" />
     <ClCompile Include="..\bsafe\src\bsafe_crypto.cpp" />
     <ClCompile Include="..\bsafe\src\bsafe_dhr.cpp" />
+    <ClCompile Include="..\bsafe\src\bsafe_pe_drivers_capture.cpp" />
     <ClCompile Include="..\bsafe\src\bsafe_format.cpp" />
     <ClCompile Include="..\bsafe\src\bsafe_license.cpp" />
     <ClCompile Include="..\bsafe\src\bsafe_log.cpp" />

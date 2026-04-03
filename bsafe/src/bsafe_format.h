@@ -125,6 +125,8 @@ fs::path RepoBstPath(const fs::path& repoRoot);   // bsafe.bst at repo root (top
 fs::path RepoLogDir(const fs::path& repoRoot);
 fs::path RepoLogPath(const fs::path& repoRoot);
 fs::path RepoBootDir(const fs::path& repoRoot);
+// Unpacked driver packages for WinPE (copy contents to USB \BSAFE-PE-Drivers\).
+fs::path RepoPeDriversDir(const fs::path& repoRoot);
 fs::path RepoDisksDir(const fs::path& repoRoot);
 fs::path RepoGcDir(const fs::path& repoRoot);
 fs::path RepoLockPath(const fs::path& repoRoot);

@@ -25,6 +25,10 @@
 .PARAMETER ForceMedia
   Passes /f to MakeWinPEMedia: skip format/overwrite confirmation (USB or ISO).
 
+.PARAMETER UsbVolumeLabel
+  File system label applied to the USB volume after MakeWinPEMedia (default: BSAFE Recovery).
+  FAT32 allows at most 11 characters; the script truncates automatically and uses BSAFE Recov if needed.
+
 .EXAMPLE
   Set-Location F:\BSAFE
   .\tools\Build-RecoveryIso.ps1
@@ -37,7 +41,8 @@ param(
     [string] $StagingName = "BSAFE",
     [switch] $SkipIso,
     [string] $UsbDrive = "",
-    [switch] $ForceMedia
+    [switch] $ForceMedia,
+    [string] $UsbVolumeLabel = "BSAFE Recovery"
 )
 
 $ErrorActionPreference = "Stop"
@@ -312,6 +317,48 @@ function Normalize-UsbDriveLetter([string]$raw) {
     throw "UsbDrive must be a letter or drive like I: (got '$raw')."
 }
 
+function Set-RecoveryUsbVolumeLabel {
+    param(
+        [Parameter(Mandatory = $true)] [string] $DriveLetterColon,
+        [Parameter(Mandatory = $true)] [string] $Label
+    )
+    $letterPart = $DriveLetterColon.TrimEnd('\').TrimEnd(':').ToUpperInvariant()
+    if ($letterPart.Length -ne 1 -or ($letterPart -notmatch '^[A-Z]$')) {
+        Write-Warning "Set-RecoveryUsbVolumeLabel: invalid drive '$DriveLetterColon' (label not changed)."
+        return
+    }
+    $driveChar = [char]$letterPart
+
+    $clean = ($Label -replace '[\\*:/<>?|"]+', '').Trim()
+    if ([string]::IsNullOrWhiteSpace($clean)) { $clean = "BSAFE" }
+
+    $vol = Get-Volume -DriveLetter $driveChar -ErrorAction SilentlyContinue
+    if (-not $vol) {
+        Write-Warning "Could not read volume for drive ${letterPart}: (label not changed)."
+        return
+    }
+
+    $max = 32
+    $fs = $vol.FileSystemType
+    if ($fs -eq 'FAT32' -or $fs -eq 'FAT') { $max = 11 }
+    elseif ($fs -eq 'NTFS') { $max = 32 }
+    elseif ($fs -eq 'exFAT') { $max = 32 }
+
+    $use = $clean
+    if ($use.Length -gt $max) {
+        $use = $use.Substring(0, $max).TrimEnd()
+        Write-Host "USB volume label truncated to $max characters for $fs filesystem: ""$use""" -ForegroundColor DarkGray
+    }
+
+    try {
+        Set-Volume -DriveLetter $driveChar -NewFileSystemLabel $use -ErrorAction Stop
+        Write-Host "USB volume label: $use" -ForegroundColor Green
+    }
+    catch {
+        Write-Warning "Could not set USB volume label to '$use': $_"
+    }
+}
+
 $UsbDest = $null
 if (-not [string]::IsNullOrWhiteSpace($UsbDrive)) {
     $UsbDest = Normalize-UsbDriveLetter $UsbDrive
@@ -330,6 +377,7 @@ if ($UsbDest) {
         & MakeWinPEMedia /ufd $WorkDir $UsbDest
     }
     if ($LASTEXITCODE -ne 0) { throw "MakeWinPEMedia /ufd failed." }
+    Set-RecoveryUsbVolumeLabel -DriveLetterColon $UsbDest -Label $UsbVolumeLabel
     $UsbDriversDir = Join-Path $UsbDest "BSAFE-PE-Drivers"
     New-Item -ItemType Directory -Path $UsbDriversDir -Force | Out-Null
     $ReadmeSrc = Join-Path $RepoRoot "tools\recovery-pe\BSAFE-PE-Drivers-README.txt"

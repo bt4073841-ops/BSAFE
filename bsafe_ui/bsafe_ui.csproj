@@ -23,6 +23,10 @@
     <Platforms>x64</Platforms>
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>
   </PropertyGroup>
+  <!-- Release MSI packages this folder; include the .NET 8 Windows Desktop runtime so users do not install Desktop Runtime separately. -->
+  <PropertyGroup Condition="'$(Configuration)' == 'Release'">
+    <SelfContained>true</SelfContained>
+  </PropertyGroup>
   <PropertyGroup Condition="'$(BSAFE_RECOVERY_MEDIA)' == 'true'">
     <DefineConstants>$(DefineConstants);BSAFE_RECOVERY_MEDIA</DefineConstants>
     <AssemblyName>bsafe_recovery_ui</AssemblyName>

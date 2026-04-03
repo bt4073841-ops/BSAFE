@@ -66,6 +66,8 @@ if (!is_file($configFile)) {
 }
 
 $cfg = require $configFile;
+require_once $appRoot . DIRECTORY_SEPARATOR . 'includes' . DIRECTORY_SEPARATOR . 'canonical_host_redirect.php';
+bsafe_canonical_host_redirect_if_needed($cfg, (string) ($_SERVER['REQUEST_URI'] ?? '/'));
 require_once $appRoot . DIRECTORY_SEPARATOR . 'includes' . DIRECTORY_SEPARATOR . 'config_validate.php';
 config_validate_production($cfg, $configFile);
 require_once $appRoot . DIRECTORY_SEPARATOR . 'includes' . DIRECTORY_SEPARATOR . 'error_handler.php';

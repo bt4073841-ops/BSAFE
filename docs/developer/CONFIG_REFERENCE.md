@@ -11,7 +11,7 @@ All paths under `HKLM\SOFTWARE\bsafe` (64-bit). Set by the installer or at runti
 | Key | Name | Description |
 |-----|------|-------------|
 | `SOFTWARE\bsafe` | `Installed` | 1 = product installed (installer). |
-| `SOFTWARE\bsafe\Config` | `InstalledVersion` | Product version string (e.g. 0.0.0.1). Updated by installer and updates. |
+| `SOFTWARE\bsafe\Config` | `InstalledVersion` | Product version string (from build). Updated by installer and updates. |
 | `SOFTWARE\bsafe\Config` | `ConfigSchemaVersion` | Config schema version (e.g. 1). |
 | `SOFTWARE\bsafe\Config` | `LocalIpcTrustMode` | `enforced` (default), `permissive`, or `off`. See IPC protocol. |
 | `SOFTWARE\bsafe\Config` | `ManagerServerUrl` | Manager dashboard URL. |
@@ -57,7 +57,7 @@ Set by the installer (system env) or for dev/testing.
 
 ## Version source (build time)
 
-Product version is defined in one place: **`Directory.Build.props`** at the repo root (`BsafeVersion`). Components (`bsafe`, `bsafe_service`, `bsafe_manager`, `bsafe_ui`, WiX `bsafe_installer`) consume it via MSBuild and preprocessor defines where applicable. The agent MSI output name is **`bsafe_agent.msi`** (version appears in Windows file properties).
+**`Directory.Build.props`** at the repo root sets `<BsafeVersion>` (four parts: `major.minor.patch.build`, e.g. `0.1.0.0`). That value flows to C++ `bsafe_version.h`, `BSAFE_VERSION_STR` / `BSAFE_VERSION_DEFAULT`, `bsafe_ui` assembly metadata, and WiX `BSAFE_VERSION`. **Release workflow:** bump `<BsafeVersion>` before you tag or publish; for CI builds use `msbuild /p:BsafeVersion=1.2.3.4` if the pipeline computes the number. The agent MSI is still named **`bsafe_agent.msi`**; file properties show the version.
 
 ### Licensing portal vs build artifact naming
 

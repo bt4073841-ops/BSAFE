@@ -91,6 +91,11 @@ foreach ($probePatterns as $p) {
     }
 }
 
+// Canonical host (e.g. bsafesoft.com -> www): OAuth redirect_uri must match IdP; align with site_url www.
+$appRootEarly = defined('BSAFE_PHP_ROOT') ? BSAFE_PHP_ROOT : __DIR__;
+require_once $appRootEarly . DIRECTORY_SEPARATOR . 'includes' . DIRECTORY_SEPARATOR . 'canonical_host_redirect.php';
+bsafe_canonical_host_redirect_from_request($appRootEarly, $requestUri);
+
 // Site-wide error handler: uncaught exceptions and fatals go to /oops (or JSON for /api/*)
 bsafe_oops_install($path, $basePath);
 

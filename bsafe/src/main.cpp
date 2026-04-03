@@ -79,7 +79,7 @@ struct CmdEntry {
 };
 
 #ifndef BSAFE_VERSION_STR
-#define BSAFE_VERSION_STR "0.0.0.1"
+#define BSAFE_VERSION_STR "0.1.0.0"
 #endif
 static constexpr const char* kBsafeVersion = BSAFE_VERSION_STR;
 

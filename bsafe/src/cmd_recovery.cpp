@@ -35,6 +35,15 @@ static std::string format_size_bytes(uint64_t bytes) {
   return std::to_string(bytes) + " B";
 }
 
+static constexpr size_t kMaxRecoveryPipeCapture = 256u * 1024u;
+
+static void append_recovery_capped(std::string& dst, const char* p, size_t len) {
+  if (len == 0 || dst.size() >= kMaxRecoveryPipeCapture) return;
+  size_t take = len;
+  if (dst.size() + take > kMaxRecoveryPipeCapture) take = kMaxRecoveryPipeCapture - dst.size();
+  dst.append(p, take);
+}
+
 static bool run_process_capture_stdout(const std::wstring& commandLine, std::string& outText) {
   outText.clear();
   SECURITY_ATTRIBUTES sa{};
@@ -77,7 +86,7 @@ static bool run_process_capture_stdout(const std::wstring& commandLine, std::str
         readError = true;
         break;
       }
-      if (got > 0) outText.append(buf, buf + got);
+      if (got > 0) append_recovery_capped(outText, buf, got);
       continue;
     }
 
@@ -94,7 +103,7 @@ static bool run_process_capture_stdout(const std::wstring& commandLine, std::str
         if (!PeekNamedPipe(hRead, nullptr, 0, nullptr, &tailAvail, nullptr) || tailAvail == 0) break;
         DWORD got = 0;
         if (!ReadFile(hRead, buf, sizeof(buf), &got, nullptr) || got == 0) break;
-        outText.append(buf, buf + got);
+        append_recovery_capped(outText, buf, got);
       }
       break;
     }

@@ -253,10 +253,8 @@ int cmd_repack(const Args& args) {
     DecryptionKeyGuard keyGuard;
     const std::array<uint8_t, 32>* encryptionKeyPtr = nullptr;
     if (!args.passwordSource.empty() && PasswordSourceIsLiteral(args.passwordSource) && IsRepoEncrypted(repoRoot)) {
-      Log::Warn("repack", "WARNING: Using a literal --password on the command line is insecure (visible in process list and shell history). Prefer --password env:VAR, --password file:path, or --password stdin.");
-      if (!args.telemetryOutput) {
-        std::cerr << "WARNING: Using a literal --password on the command line is insecure (visible in process list and shell history). Prefer --password env:VAR, --password file:path, or --password stdin.\n";
-      }
+      Log::Warn("repack", kPasswordCliWarn);
+      if (!args.telemetryOutput) std::cerr << kPasswordCliWarn << "\n";
     }
     if (LoadDecryptionKeyIfNeeded(repoRoot, args.passwordSource, keyGuard)) encryptionKeyPtr = &keyGuard.key;
 

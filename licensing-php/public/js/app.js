@@ -180,6 +180,8 @@
     document.querySelectorAll('form').forEach(function (form) {
       var action = (form.querySelector('input[name="action"]') || {}).value;
       if (!action) return;
+      // Release toggles and uploads must not get password-validation submit handlers.
+      if (action === 'set-release-published' || action === 'delete-release' || action === 'add-release') return;
       if (form.dataset.pwValidated) return;
       form.dataset.pwValidated = '1';
       form.addEventListener('submit', function (e) {

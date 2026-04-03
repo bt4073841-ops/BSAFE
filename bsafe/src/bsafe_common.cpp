@@ -2,12 +2,16 @@
 #include "bsafe_log.h"
 
 #include <chrono>
+#include <cwchar>
 #include <regex>
 #include <sstream>
 #include <stdexcept>
 #include <thread>
 
 const char kRepoRequiredMsg[] = "--repo is required";
+const char kPasswordCliWarn[] =
+  "WARNING: Literal --password on the command line is visible to other users "
+  "(process list, shell history). Use env:VAR, file:path, or stdin.";
 
 std::atomic<bool> g_cancel{false};
 
@@ -127,6 +131,80 @@ std::wstring UncUserNameForWNet(const std::wstring& shareRoot, const std::wstrin
     return user;  // "DOMAIN\user" -> use as-is
   if (namePart.empty()) return user;
   return server + L"\\" + namePart;
+}
+
+namespace {
+
+// True if the path ends with \PhysicalDriveN (case-insensitive), N decimal digits, with a device-ish char before \.
+// Avoids false positives like D:\myPhysicalDrive0 (no backslash before PhysicalDrive).
+bool PathEndsWithPhysicalDriveIndex(const std::wstring& p) {
+  std::wstring low = p;
+  for (auto& c : low)
+    if (c >= L'A' && c <= L'Z') c = (wchar_t)(c - L'A' + L'a');
+  const wchar_t needle[] = L"\\physicaldrive";
+  const size_t nl = (sizeof(needle) / sizeof(needle[0])) - 1;
+  const auto pos = low.rfind(needle);
+  if (pos == std::wstring::npos) return false;
+  if (pos > 0) {
+    const wchar_t prev = low[pos - 1];
+    if (prev != L'\\' && prev != L'/' && prev != L'.' && prev != L'?') return false;
+  }
+  const size_t after = pos + nl;
+  if (after >= p.size()) return false;
+  for (size_t i = after; i < p.size(); ++i) {
+    if (p[i] < L'0' || p[i] > L'9') return false;
+  }
+  return true;
+}
+
+// Strips mistaken .img/.vhdx/.vhd, then rewrites to \\.\PhysicalDriveN (Win32 device path).
+std::wstring CanonicalPhysicalDriveRawOut(std::wstring p) {
+  for (auto& c : p)
+    if (c == L'/') c = L'\\';
+  for (;;) {
+    bool changed = false;
+    static const wchar_t* kSfx[] = {L".img", L".vhdx", L".vhd"};
+    for (const wchar_t* ext : kSfx) {
+      const size_t n = std::wcslen(ext);
+      if (p.size() <= n || _wcsicmp(p.c_str() + p.size() - n, ext) != 0) continue;
+      std::wstring base = p.substr(0, p.size() - n);
+      if (PathEndsWithPhysicalDriveIndex(base)) {
+        p = std::move(base);
+        changed = true;
+        break;
+      }
+    }
+    if (!changed) break;
+  }
+  if (!PathEndsWithPhysicalDriveIndex(p)) return p;
+  std::wstring low = p;
+  for (auto& c : low)
+    if (c >= L'A' && c <= L'Z') c = (wchar_t)(c - L'A' + L'a');
+  const wchar_t needle[] = L"\\physicaldrive";
+  const size_t nl = (sizeof(needle) / sizeof(needle[0])) - 1;
+  const size_t pos = low.rfind(needle);
+  return std::wstring(L"\\\\.\\PhysicalDrive") + p.substr(pos + nl);
+}
+
+} // namespace
+
+bool IsPhysicalDriveDevicePath(const std::wstring& path) {
+  const std::wstring c = CanonicalPhysicalDriveRawOut(path);
+  const wchar_t pfx[] = L"\\\\.\\physicaldrive";
+  const size_t ln = (sizeof(pfx) / sizeof(pfx[0])) - 1;
+  if (c.size() <= ln) return false;
+  std::wstring low = c;
+  for (auto& w : low)
+    if (w >= L'A' && w <= L'Z') w = (wchar_t)(w - L'A' + L'a');
+  if (low.compare(0, ln, pfx) != 0) return false;
+  for (size_t i = ln; i < low.size(); ++i) {
+    if (low[i] < L'0' || low[i] > L'9') return false;
+  }
+  return true;
+}
+
+std::wstring StripDiskImageSuffixIfPhysicalDrive(std::wstring path) {
+  return CanonicalPhysicalDriveRawOut(std::move(path));
 }
 
 uint64_t parse_u64(const std::wstring& s) {

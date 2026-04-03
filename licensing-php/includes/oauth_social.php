@@ -12,6 +12,7 @@ require_once __DIR__ . '/request_https.php';
 /**
  * Base URL for OAuth redirect_uri, derived from the current request host when it matches site_url (with/without www).
  * Falls back to configured site_url for unrecognised hosts.
+ * Includes path from Site URL when the request host matches (e.g. https://host/myapp).
  * Register both www and non-www callback URIs in Google Cloud / Azure if both hosts are used.
  */
 function oauth_social_oauth_callback_base(object $store, array $cfg): string {
@@ -23,6 +24,8 @@ function oauth_social_oauth_callback_base(object $store, array $cfg): string {
     if ($siteHost === '') {
         return $siteUrl;
     }
+    $sitePathRaw = parse_url($siteUrl, PHP_URL_PATH);
+    $sitePathNorm = (is_string($sitePathRaw) && $sitePathRaw !== '' && $sitePathRaw !== '/') ? rtrim($sitePathRaw, '/') : '';
     $reqHost = strtolower(trim((string) ($_SERVER['HTTP_HOST'] ?? '')));
     $reqHost = preg_replace('/:\d+$/', '', $reqHost) ?? '';
     if ($reqHost === '') {
@@ -37,9 +40,33 @@ function oauth_social_oauth_callback_base(object $store, array $cfg): string {
         return $siteUrl;
     }
     $siteScheme = strtolower((string) (parse_url($siteUrl, PHP_URL_SCHEME) ?: ''));
-    $scheme = ($siteScheme === 'https' || $siteScheme === 'http') ? $siteScheme : (bsafe_request_is_https() ? 'https' : 'http');
+    // Prefer HTTPS when this request is TLS (typical production + mobile). Avoids redirect_uri_mismatch if Site URL was saved as http:// but users hit https://.
+    if (bsafe_request_is_https()) {
+        $scheme = 'https';
+    } elseif ($siteScheme === 'https') {
+        $scheme = 'https';
+    } elseif ($siteScheme === 'http') {
+        $scheme = 'http';
+    } else {
+        $scheme = 'http';
+    }
 
-    return $scheme . '://' . $reqHost;
+    return $scheme . '://' . $reqHost . $sitePathNorm;
+}
+
+/**
+ * Extra path between origin and /oauth/... when Site URL has no path (e.g. /index.php or subdirectory from SCRIPT_NAME).
+ */
+function oauth_social_app_mount_path(object $store, array $cfg, string $appBasePath): string {
+    $siteUrl = rtrim(oauth_social_setting($store, $cfg, 'site_url', (string) ($cfg['site_url'] ?? '')), '/');
+    $sitePathRaw = parse_url($siteUrl, PHP_URL_PATH);
+    $fromSite = (is_string($sitePathRaw) && $sitePathRaw !== '' && $sitePathRaw !== '/') ? rtrim($sitePathRaw, '/') : '';
+    if ($fromSite !== '') {
+        return '';
+    }
+    $bp = rtrim($appBasePath, '/');
+
+    return $bp;
 }
 
 function oauth_social_setting(object $store, array $cfg, string $key, string $default = ''): string {
@@ -52,7 +79,7 @@ function oauth_social_setting(object $store, array $cfg, string $key, string $de
     return $default;
 }
 
-function oauth_social_provider_config(object $store, array $cfg, string $provider): array {
+function oauth_social_provider_config(object $store, array $cfg, string $provider, string $appBasePath = ''): array {
     $provider = strtolower(trim($provider));
     $siteUrl = rtrim(oauth_social_setting($store, $cfg, 'site_url', (string) ($cfg['site_url'] ?? '')), '/');
     $out = [
@@ -74,7 +101,8 @@ function oauth_social_provider_config(object $store, array $cfg, string $provide
             $out['client_secret'] = '';
         }
         $cbBase = oauth_social_oauth_callback_base($store, $cfg);
-        $out['callback_uri'] = $cbBase !== '' ? ($cbBase . '/oauth/google/callback') : '';
+        $mount = oauth_social_app_mount_path($store, $cfg, $appBasePath);
+        $out['callback_uri'] = $cbBase !== '' ? ($cbBase . $mount . '/oauth/google/callback') : '';
         return $out;
     }
     if ($provider === 'microsoft') {
@@ -91,7 +119,8 @@ function oauth_social_provider_config(object $store, array $cfg, string $provide
         }
         $out['tenant'] = $tenant;
         $cbBase = oauth_social_oauth_callback_base($store, $cfg);
-        $out['callback_uri'] = $cbBase !== '' ? ($cbBase . '/oauth/microsoft/callback') : '';
+        $mount = oauth_social_app_mount_path($store, $cfg, $appBasePath);
+        $out['callback_uri'] = $cbBase !== '' ? ($cbBase . $mount . '/oauth/microsoft/callback') : '';
         return $out;
     }
     if ($provider === 'facebook') {
@@ -104,7 +133,8 @@ function oauth_social_provider_config(object $store, array $cfg, string $provide
             $out['client_secret'] = '';
         }
         $cbBase = oauth_social_oauth_callback_base($store, $cfg);
-        $out['callback_uri'] = $cbBase !== '' ? ($cbBase . '/oauth/facebook/callback') : '';
+        $mount = oauth_social_app_mount_path($store, $cfg, $appBasePath);
+        $out['callback_uri'] = $cbBase !== '' ? ($cbBase . $mount . '/oauth/facebook/callback') : '';
         return $out;
     }
     return $out;

@@ -416,10 +416,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $action === 'add-release') {
 }
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && $action === 'set-release-published') {
-    $version = trim($_POST['version'] ?? '');
-    $channel = trim($_POST['channel'] ?? 'stable');
+    $version = trim((string) ($_POST['version'] ?? ''));
+    $channel = trim((string) ($_POST['channel'] ?? '')) ?: 'stable';
     $productType = validation_product_type($_POST['product_type'] ?? null);
-    $published = !empty($_POST['published']);
+    $pubRaw = isset($_POST['published']) ? trim((string) $_POST['published']) : '';
+    $published = ($pubRaw === '1');
     if ($version !== '' && preg_match('/^[\d.]+$/', $version) && strlen($version) <= 32) {
         try {
             $store->setReleasePublished($version, $channel, $productType, $published);

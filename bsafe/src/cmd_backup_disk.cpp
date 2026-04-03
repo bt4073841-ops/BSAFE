@@ -382,10 +382,8 @@ int cmd_backup_disk(const Args& args) {
       }
     }
     if (!passwordSource.empty() && PasswordSourceIsLiteral(passwordSource)) {
-      Log::Warn("backup", "WARNING: Using a literal --password on the command line is insecure (visible in process list and shell history). Prefer --password env:VAR, --password file:path, or --password stdin.");
-      if (!args.telemetryOutput) {
-        std::cerr << "WARNING: Using a literal --password on the command line is insecure (visible in process list and shell history). Prefer --password env:VAR, --password file:path, or --password stdin.\n";
-      }
+      Log::Warn("backup", kPasswordCliWarn);
+      if (!args.telemetryOutput) std::cerr << kPasswordCliWarn << "\n";
     }
     RepoEncryptionParams ep{};
     if (!IsRepoEncrypted(repoRoot)) {

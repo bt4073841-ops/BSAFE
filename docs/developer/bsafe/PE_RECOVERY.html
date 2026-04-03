@@ -64,7 +64,7 @@
       <p>The WinPE base must satisfy .NET 8 WPF dependencies (use a current ADK WinPE; test on real hardware before distribution). <code>copype</code> requires the working directory <strong>not</strong> to exist; the script removes <code>dist\winpe-work</code> (or <code>-WorkDir</code>) before calling <code>copype</code>.</p>
       <p><strong>ISO (default):</strong> writes <code>dist\BSAFE-Recovery.iso</code>.</p>
       <pre>.\tools\Build-RecoveryIso.ps1</pre>
-      <p><strong>Bootable USB:</strong> pass the drive letter of the USB volume (this uses <code>MakeWinPEMedia /ufd</code>, which <strong>formats</strong> that drive; confirm the letter). Example for <code>I:</code>:</p>
+      <p><strong>Bootable USB:</strong> pass the drive letter of the USB volume (this uses <code>MakeWinPEMedia /ufd</code>, which <strong>formats</strong> that drive; confirm the letter). After the media is written, the script sets the volume label to <strong>BSAFE Recovery</strong> (FAT32 limits labels to 11 characters, so it becomes <code>BSAFE Recov</code> on typical sticks; use <code>-UsbVolumeLabel</code> to override). Example for <code>I:</code>:</p>
       <pre>.\tools\Build-RecoveryIso.ps1 -UsbDrive I</pre>
       <p>To skip the format/overwrite confirmation prompt (use only when you are sure):</p>
       <pre>.\tools\Build-RecoveryIso.ps1 -UsbDrive I -ForceMedia</pre>

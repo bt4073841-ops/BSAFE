@@ -13,6 +13,10 @@ DirectoryIndex index.php index.html
     RewriteEngine On
     RewriteBase /
 
+    # Optional: canonical www at Apache level (uncomment and set host). Otherwise index.php redirects using site_url / canonical_host.
+    # RewriteCond %{HTTP_HOST} ^bsafesoft\.com$ [NC]
+    # RewriteRule ^ https://www.bsafesoft.com%{REQUEST_URI} [L,R=308]
+
     # Block common probe paths (config, db, phpmyadmin, etc.) - return 403 immediately
     # Includes config.php variants, .env variants, setup/install, phpinfo
     # ^/? allows both root and subdirectory installs

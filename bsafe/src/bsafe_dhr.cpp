@@ -47,6 +47,8 @@ struct RunResult {
   std::string output;
 };
 
+static constexpr size_t kMaxDhrPipeCapture = 256u * 1024u;
+
 static RunResult run_process(const std::wstring& cmdLine) {
   RunResult r;
   SECURITY_ATTRIBUTES sa{};
@@ -80,8 +82,12 @@ static RunResult run_process(const std::wstring& cmdLine) {
   std::string buf;
   char tmp[4096];
   DWORD got = 0;
-  while (ReadFile(hReadPipe, tmp, sizeof(tmp), &got, nullptr) && got > 0)
-    buf.append(tmp, got);
+  while (ReadFile(hReadPipe, tmp, sizeof(tmp), &got, nullptr) && got > 0) {
+    if (buf.size() >= kMaxDhrPipeCapture) break;
+    size_t take = got;
+    if (buf.size() + take > kMaxDhrPipeCapture) take = kMaxDhrPipeCapture - buf.size();
+    buf.append(tmp, take);
+  }
   CloseHandle(hReadPipe);
 
   WaitForSingleObject(pi.hProcess, INFINITE);

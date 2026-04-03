@@ -20,14 +20,25 @@ function downloads_safe_href(string $url): bool {
     <?php else: ?>
       <table>
         <thead>
-          <tr><th>Product</th><th>Version</th><th>SHA256</th><th></th></tr>
+          <tr><th>Product</th><th>Version</th><th>Checksum</th><th></th></tr>
         </thead>
         <tbody>
           <?php foreach ($list as $r): ?>
             <tr>
               <td><?= htmlspecialchars($r['name']) ?></td>
               <td class="mono"><?= htmlspecialchars($r['version']) ?></td>
-              <td><?php $sha = trim($r['sha256'] ?? ''); echo $sha ? '<code class="mono" style="font-size:0.85em;word-break:break-all">' . htmlspecialchars($sha) . '</code>' : '<span class="text-muted">-</span>'; ?></td>
+              <td><?php
+                $sha = trim($r['sha256'] ?? '');
+                $rid = trim($r['releaseId'] ?? '');
+                if ($sha !== '' && $rid !== '' && preg_match('/^[a-fA-F0-9]{64}$/', $sha)) {
+                  $shaUrl = ($base !== '' ? $base : '') . '/downloads/sha256?id=' . rawurlencode($rid);
+                  echo '<a href="' . htmlspecialchars($shaUrl) . '">SHA256.txt</a> <span class="text-muted" style="font-size:0.85em">(plain text, one line)</span>';
+                } elseif ($sha !== '') {
+                  echo '<code class="mono" style="font-size:0.85em;word-break:break-all">' . htmlspecialchars($sha) . '</code>';
+                } else {
+                  echo '<span class="text-muted">-</span>';
+                }
+              ?></td>
               <td><?php $url = trim($r['downloadUrl'] ?? ''); echo ($url && downloads_safe_href($url)) ? '<a href="' . htmlspecialchars($url) . '" class="btn btn-green">Download</a>' : '<span class="text-muted">-</span>'; ?></td>
             </tr>
           <?php endforeach; ?>
@@ -37,7 +48,6 @@ function downloads_safe_href(string $url): bool {
   </div>
   <div class="card mt-1">
     <h3 class="mb-1">Prerequisites</h3>
-    <p class="text-muted mb-1">The BSAFE Configurator (GUI) requires .NET 8 Desktop Runtime. If it is not already installed on your system, download it from Microsoft:</p>
-    <p><a href="https://dotnet.microsoft.com/en-us/download/dotnet/8.0" target="_blank" rel="noopener noreferrer" class="btn btn-outline">.NET 8 Desktop Runtime (Microsoft)</a></p>
+    <p class="text-muted mb-1">Published Windows installers here are <strong>self-contained</strong>: the BSAFE Configurator (GUI) and its .NET runtime are bundled with the agent MSI, so you normally do not install .NET 8 Desktop Runtime separately. Manager and Rescue builds follow the same pattern when published as self-contained installers.</p>
   </div>
 </div>

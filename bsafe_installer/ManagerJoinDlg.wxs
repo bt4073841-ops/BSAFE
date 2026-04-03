@@ -94,9 +94,9 @@
       <!-- Install/upgrade only: Back should return to folder page. Do NOT override when REMOVE=ALL (ARP or msiexec /x): stock WixUI handles uninstall Back; routing to ConfirmRemoveDlg was wrong (that dialog is only for re-run installer remove path). -->
       <Publish Dialog="VerifyReadyDlg" Control="Back" Event="NewDialog" Value="InstallDirDlg" Order="999" Condition="REMOVE &lt;&gt; &quot;ALL&quot;" />
 
-      <!-- Launch BSAFE Agent when user clicks Finish on success (optional checkbox; not uninstall/silent/NOSTART). -->
+      <!-- Launch BSAFE Agent when user clicks Finish on success (optional checkbox; not uninstall/silent/NOSTART; not Server Core without GUI unless BSAFE_INSTALL_AGENT_GUI=1). -->
       <Publish Dialog="ExitDialog" Control="Finish" Event="DoAction" Value="CA_LaunchAgentUiExit" Order="999"
-        Condition="WIXUI_EXITDIALOGOPTIONALCHECKBOX = &quot;1&quot; AND REMOVE &lt;&gt; &quot;ALL&quot; AND NOSTART &lt;&gt; &quot;1&quot; AND UILevel &lt;&gt; 2" />
+        Condition="WIXUI_EXITDIALOGOPTIONALCHECKBOX = &quot;1&quot; AND REMOVE &lt;&gt; &quot;ALL&quot; AND NOSTART &lt;&gt; &quot;1&quot; AND UILevel &lt;&gt; 2 AND (BSAFE_WINDOWS_INSTALLATION_TYPE &lt;&gt; &quot;Server Core&quot; OR BSAFE_INSTALL_AGENT_GUI = &quot;1&quot;)" />
 
       <!-- No custom first dialog: WixUI_InstallDir shows WelcomeDlg first; we override WelcomeDlg Next to go to BsafeChoiceDlg. -->
     </UI>

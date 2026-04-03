@@ -135,7 +135,10 @@
     if (noauth) noauth.classList.add('hidden');
     if (authed) authed.classList.remove('hidden');
 
-    var hydrate = window.bsafeHydrate ? window.bsafeHydrate.bind(window) : function(id, html) { var el = document.getElementById(id); if (el) el.innerHTML = html; };
+    var hydrate = window.bsafeHydrate ? window.bsafeHydrate.bind(window) : function (id, html) {
+      var el = document.getElementById(id);
+      if (el) el.innerHTML = html;
+    };
     hydrate('trafficChart', renderChart(r.chartData || []) || '<p class="text-muted">No data for this period.</p>');
     hydrate('analyticsSummary', renderSummary(r.summary || {}));
   }

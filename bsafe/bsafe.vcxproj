@@ -293,6 +293,7 @@
   <ItemGroup>
     <ClInclude Include="src\bsafe_report.h" />
     <ClInclude Include="src\bsafe_dhr.h" />
+    <ClInclude Include="src\bsafe_pe_drivers_capture.h" />
   </ItemGroup>
   <ItemGroup>
     <ClCompile Include="src\cmd_report.cpp">

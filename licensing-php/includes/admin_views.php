@@ -592,10 +592,11 @@ $hideAdminTabs = false;
   </div>
   <?php endif; ?>
   <?php if (empty($adminSubTabs) || ($adminSub ?? '') === 'social-login'):
-    $oauthSiteRoot = rtrim((string) ($store->getSiteSetting('site_url') ?: ($cfg['site_url'] ?? '')), '/');
-    $oauthGoogleCb = $oauthSiteRoot !== '' ? $oauthSiteRoot . '/oauth/google/callback' : '';
-    $oauthMicrosoftCb = $oauthSiteRoot !== '' ? $oauthSiteRoot . '/oauth/microsoft/callback' : '';
-    $oauthFacebookCb = $oauthSiteRoot !== '' ? $oauthSiteRoot . '/oauth/facebook/callback' : '';
+    require_once __DIR__ . '/oauth_social.php';
+    $oauthBp = $basePath ?? '';
+    $oauthGoogleCb = (string) (oauth_social_provider_config($store, $cfg, 'google', $oauthBp)['callback_uri'] ?? '');
+    $oauthMicrosoftCb = (string) (oauth_social_provider_config($store, $cfg, 'microsoft', $oauthBp)['callback_uri'] ?? '');
+    $oauthFacebookCb = (string) (oauth_social_provider_config($store, $cfg, 'facebook', $oauthBp)['callback_uri'] ?? '');
     $secretStoreReady = secret_store_has_key($store, $cfg ?? []);
     $gEnabled = $store->getSiteSetting('oauth_google_enabled') === '1';
     $gIdVal = (string) ($store->getSiteSetting('oauth_google_client_id') ?: '');
@@ -625,7 +626,7 @@ $hideAdminTabs = false;
     <?php else: ?>
     <p class="text-muted mb-1" style="font-size:.85rem">Optional: set <code>BSAFE_SECRET_STORE_KEY</code> (32-byte base64 or 64-char hex) in the environment so the key is not only in the database. See readiness on <a href="<?= htmlspecialchars($adminBaseUrl) ?>/site?sub=site-settings">Site settings</a>.</p>
     <?php endif; ?>
-    <p class="text-muted mb-2" style="font-size:.85rem">OAuth endpoints are <code>/oauth/google/start</code>, <code>/oauth/google/callback</code>, <code>/oauth/microsoft/start</code>, <code>/oauth/microsoft/callback</code>, <code>/oauth/facebook/start</code>, and <code>/oauth/facebook/callback</code>. Login buttons are shown only when provider is enabled and credentials are complete.</p>
+    <p class="text-muted mb-2" style="font-size:.85rem">OAuth endpoints are <code>/oauth/google/start</code>, <code>/oauth/google/callback</code>, <code>/oauth/microsoft/start</code>, <code>/oauth/microsoft/callback</code>, <code>/oauth/facebook/start</code>, and <code>/oauth/facebook/callback</code> (with your site base path in front when the app is not at the domain root, for example <code>/index.php/oauth/…</code>). Login buttons are shown only when provider is enabled and credentials are complete. If Google shows <strong>redirect_uri_mismatch</strong>, add <strong>every</strong> redirect URI you use (with and without <code>www</code>, and exactly <code>https</code> vs <code>http</code>) to the provider console; the values below are what this server sends.</p>
     <form method="post" action="<?= htmlspecialchars($adminAction) ?>">
       <?= $adminCsrfField ?>
       <input type="hidden" name="action" value="save-oauth-social-login">
@@ -672,6 +673,7 @@ $hideAdminTabs = false;
           <li>Go to <strong>Identity</strong> &rarr; <strong>Applications</strong> &rarr; <strong>App registrations</strong> &rarr; <strong>New registration</strong>.</li>
           <li>Name your app (e.g. BSAFE Licensing). For <strong>Supported account types</strong>, choose <strong>Accounts in any organizational directory and personal Microsoft accounts</strong> if you want both work and personal logins (matches tenant <code>common</code> below), or a stricter option for one tenant only.</li>
           <li>Set <strong>Redirect URI</strong>: platform <strong>Web</strong>, URL = the value shown below (exact match).</li>
+          <li>If sign-in fails with <strong>invalid_request</strong> / redirect URI not valid (often on mobile), Entra rejected the URI: add <strong>every</strong> variant you use here under <strong>Authentication</strong> &rarr; <strong>Web</strong> &rarr; <strong>Redirect URIs</strong> (with and without <code>www</code>, exact <code>https</code>, and any <code>/index.php</code> or subpath shown in the field below). Microsoft requires a character-for-character match.</li>
           <li>After creation, copy the <strong>Application (client) ID</strong> into <strong>Microsoft Client ID</strong> below.</li>
           <li>Go to <strong>Certificates &amp; secrets</strong> &rarr; <strong>New client secret</strong>. Copy the secret <strong>value</strong> immediately into <strong>Microsoft Client secret</strong> below (it is shown only once).</li>
           <li>Optional: under <strong>Authentication</strong>, enable <strong>ID tokens</strong> if the OAuth library requests OpenID scope (often required for sign-in).</li>
@@ -1548,7 +1550,7 @@ $hideAdminTabs = false;
   <?php if (empty($adminSubTabs) || ($adminSub ?? '') === 'releases'): ?>
   <div class="card">
     <h3>Add release</h3>
-    <p class="text-muted mb-1">Choose the product type, then upload the file or set a download URL. Releases are hidden by default; use the Publish checkbox in the list below to make them visible in downloads and update checks.</p>
+    <p class="text-muted mb-1">Choose the product type, then upload the file or set a download URL. Releases are hidden by default; click <strong>Publish</strong> in the list below to make them visible in downloads and update checks.</p>
     <div class="add-release-form-wrap" style="position:relative;min-height:280px">
       <div class="add-release-upload-overlay" id="addReleaseUploadOverlay" style="display:none;position:absolute;top:0;right:0;bottom:0;left:0;background:rgba(26,27,38,.85);border-radius:.5rem;z-index:10;align-items:center;justify-content:center;flex-direction:column;gap:.75rem;min-height:200px">
         <div class="release-upload-progress-ring" aria-hidden="true">
@@ -1668,7 +1670,7 @@ $hideAdminTabs = false;
   </div>
   <div class="card">
     <h3>Releases</h3>
-    <p class="text-muted mb-1">All releases. Check Publish to make a release visible in downloads and update checks. Only one per product type can be published. Delete old entries and optionally remove the file from disk.</p>
+    <p class="text-muted mb-1">All releases. Click <strong>Publish</strong> to show a release on the downloads page and in update checks (only one per product type). Use <strong>Hide</strong> to unpublish. Delete old entries and optionally remove the file from disk.</p>
     <table>
       <thead><tr><th>Product</th><th>Version</th><th>Channel</th><th>Download URL</th><th>Publish</th><th></th></tr></thead>
       <tbody>
@@ -1678,7 +1680,6 @@ $hideAdminTabs = false;
         $pt = $r['productType'] ?? $r['product_type'] ?? 'agent';
         $ptLabel = $ptLabels[$pt] ?? $pt;
         $canDelete = empty($r['published']);
-        $pubChecked = !empty($r['published']) ? ' checked' : '';
       ?>
       <tr>
         <td><?= htmlspecialchars($ptLabel) ?></td>
@@ -1689,10 +1690,11 @@ $hideAdminTabs = false;
           <form method="post" action="<?= htmlspecialchars($adminAction) ?>" style="display:inline" class="release-publish-form">
             <?= $adminCsrfField ?>
             <input type="hidden" name="action" value="set-release-published">
-            <input type="hidden" name="version" value="<?= htmlspecialchars($r['version']) ?>">
-            <input type="hidden" name="channel" value="<?= htmlspecialchars($r['channel']) ?>">
+            <input type="hidden" name="version" value="<?= htmlspecialchars(trim((string)($r['version'] ?? ''))) ?>">
+            <input type="hidden" name="channel" value="<?= htmlspecialchars(trim((string)($r['channel'] ?? 'stable')) ?: 'stable') ?>">
             <input type="hidden" name="product_type" value="<?= htmlspecialchars($pt) ?>">
-            <label><input type="checkbox" name="published" value="1"<?= $pubChecked ?> onchange="this.form.submit()"> Publish</label>
+            <input type="hidden" name="published" value="<?= !empty($r['published']) ? '0' : '1' ?>">
+            <button type="submit" class="btn btn-sm btn-outline"><?= !empty($r['published']) ? 'Hide' : 'Publish' ?></button>
           </form>
         </td>
         <td>

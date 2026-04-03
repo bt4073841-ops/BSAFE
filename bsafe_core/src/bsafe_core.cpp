@@ -132,6 +132,15 @@ static std::string json_escape_str(const std::string& s) {
   return o;
 }
 
+static constexpr size_t kMaxChildPipeCapture = 256u * 1024u;
+
+static void append_capped(std::string& dst, const char* p, size_t len) {
+  if (len == 0 || dst.size() >= kMaxChildPipeCapture) return;
+  size_t take = len;
+  if (dst.size() + take > kMaxChildPipeCapture) take = kMaxChildPipeCapture - dst.size();
+  dst.append(p, take);
+}
+
 }  // namespace
 
 namespace BsafeCore {
@@ -199,8 +208,8 @@ ExecResult RunBsafe(const std::vector<std::wstring>& args, uint32_t timeoutMs) {
 
   char buf[4096];
   DWORD n = 0;
-  while (ReadFile(outRead, buf, sizeof(buf), &n, nullptr) && n > 0) r.output.append(buf, buf + n);
-  while (ReadFile(errRead, buf, sizeof(buf), &n, nullptr) && n > 0) r.error.append(buf, buf + n);
+  while (ReadFile(outRead, buf, sizeof(buf), &n, nullptr) && n > 0) append_capped(r.output, buf, n);
+  while (ReadFile(errRead, buf, sizeof(buf), &n, nullptr) && n > 0) append_capped(r.error, buf, n);
 
   CloseHandle(outRead);
   CloseHandle(errRead);
@@ -261,9 +270,9 @@ ExecResult RunBsafeStream(const std::vector<std::wstring>& args,
     DWORD n = 0, avail = 0;
     while (PeekNamedPipe(h, nullptr, 0, nullptr, &avail, nullptr) && avail > 0) {
       if (!ReadFile(h, buf, sizeof(buf), &n, nullptr) || n == 0) break;
-      dst.append(buf, buf + n);
+      append_capped(dst, buf, n);
       if (callbacks && onStdoutLine) {
-        stdoutLineBuf.append(buf, buf + n);
+        append_capped(stdoutLineBuf, buf, n);
         size_t p = 0;
         for (;;) {
           size_t eol = stdoutLineBuf.find('\n', p);

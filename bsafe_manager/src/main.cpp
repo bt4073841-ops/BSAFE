@@ -60,7 +60,7 @@
 namespace fs = std::filesystem;
 
 #ifndef BSAFE_VERSION_STR
-#define BSAFE_VERSION_STR "0.0.0.1"
+#define BSAFE_VERSION_STR "0.1.0.0"
 #endif
 static constexpr const char* kVersion = BSAFE_VERSION_STR;
 static constexpr const char* kDefaultLicensingPortalBase = "https://www.bsafesoft.com";
@@ -521,6 +521,8 @@ static void print_manager_ready_banner(const std::string& proto, uint16_t port, 
             << con_reset();
   std::cout << con_bold() << con_yellow() << "    " << apiKey << "\n"
             << con_reset();
+  std::cout << con_dim() << "    (also api_key.txt in data directory)\n"
+            << con_reset();
 
   std::cout << "\n"
             << con_dim() << rule << con_reset() << "\n";
@@ -531,8 +533,8 @@ static void print_manager_ready_banner(const std::string& proto, uint16_t port, 
   std::cout << "\n"
             << con_bold() << "  Enroll agents" << con_reset() << con_dim() << "  (replace <this-host> with hostname or IP)\n"
             << con_reset();
-  std::cout << "    bsafe set-server --server-url " << proto << "://<this-host>:" << port << " --api-key " << apiKey
-            << "\n";
+  std::cout << "    bsafe set-server --server-url " << proto << "://<this-host>:" << port
+            << " --api-key <use key above or paste from api_key.txt>\n";
   std::cout << con_dim() << "    Optional: add --repo <path> for a single-repo override (same URL and key).\n"
             << con_reset();
 

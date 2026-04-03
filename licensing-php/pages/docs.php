@@ -173,7 +173,7 @@ function docs_agent() {
 <h4 class="mt-2">Requirements and install</h4>
 <ul class="docs-list">
   <li>Windows 10 / Windows Server 2016 or later (x64)</li>
-  <li><strong>.NET 8 Desktop Runtime</strong> for the GUI</li>
+  <li>No separate .NET install for the GUI when using the official MSI (self-contained Agent app)</li>
   <li>Administrator privileges where the engine uses VSS or bare-metal workflows</li>
   <li>Installer from <a href="' . $b . '/downloads">Downloads</a></li>
 </ul>

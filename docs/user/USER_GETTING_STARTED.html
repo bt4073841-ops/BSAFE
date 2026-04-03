@@ -31,7 +31,8 @@
       <ul>
         <li>Windows machine with administrator rights for install/service actions.</li>
         <li>BSAFE installer package provided by your admin.</li>
-        <li>.NET 8 Desktop Runtime (required for <strong>BSAFE Agent</strong>, the local GUI). If not installed, <a href="https://dotnet.microsoft.com/en-us/download/dotnet/8.0" target="_blank" rel="noopener noreferrer">download from Microsoft</a>.</li>
+        <li>No separate .NET install is required for <strong>BSAFE Agent</strong> when you use the official Windows installer; the GUI brings its own runtime files under the BSAFE program folder.</li>
+        <li>On <strong>Windows Server Core</strong>, the installer skips the desktop Agent app by default (service and <code>bsafe.exe</code> still install). Use the CLI, Manager, or automation. To force the GUI on Core: <code>msiexec /i bsafe_agent.msi BSAFE_INSTALL_AGENT_GUI=1</code> (you may need Windows optional components for WPF).</li>
         <li>Manager server URL and API key (if your team uses Manager).</li>
         <li>License key (if your org uses direct licensing activation).</li>
       </ul>

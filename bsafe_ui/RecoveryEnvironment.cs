@@ -1,6 +1,8 @@
 #if BSAFE_RECOVERY_MEDIA
+using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
+using System.Runtime.InteropServices;
 using System.Text;
 
 namespace bsafe_ui;
@@ -26,13 +28,38 @@ internal static class RecoveryEnvironment
         return a;
     }
 
-    public static async Task<(int exitCode, string stdout, string stderr)> RunAsync(string arguments, TimeSpan timeout,
-        CancellationToken ct = default)
+    /// <summary>Same parsing rules as <c>CreateProcess</c> for a command-line string (matches quoted recovery CLI arguments from the UI).</summary>
+    private static string[] TokenizeCmdLine(string cmdLine)
     {
+        var p = CommandLineToArgvW(cmdLine, out int n);
+        if (p == IntPtr.Zero)
+            throw new Win32Exception(Marshal.GetLastWin32Error());
+        try
+        {
+            var args = new string[n];
+            for (var i = 0; i < n; i++)
+            {
+                var s = Marshal.PtrToStringUni(Marshal.ReadIntPtr(p, i * IntPtr.Size));
+                args[i] = s ?? "";
+            }
+
+            return args;
+        }
+        finally
+        {
+            _ = LocalFree(p);
+        }
+    }
+
+    /// <param name="onStdoutLine">Optional: invoked for each stdout line as it arrives (e.g. <c>--telemetry</c> PROGRESS lines).</param>
+    /// <param name="onStderrLine">Optional: invoked for each stderr line as it arrives.</param>
+    public static async Task<(int exitCode, string stdout, string stderr)> RunAsync(string arguments, TimeSpan timeout,
+        CancellationToken ct = default, Action<string>? onStdoutLine = null, Action<string>? onStderrLine = null)
+    {
+        var line = AppendPeFlags(arguments);
         var psi = new ProcessStartInfo
         {
             FileName = CliPath,
-            Arguments = AppendPeFlags(arguments),
             UseShellExecute = false,
             RedirectStandardOutput = true,
             RedirectStandardError = true,
@@ -40,11 +67,31 @@ internal static class RecoveryEnvironment
             StandardErrorEncoding = Encoding.UTF8,
             CreateNoWindow = true
         };
+        try
+        {
+            foreach (var tok in TokenizeCmdLine(line))
+                psi.ArgumentList.Add(tok);
+        }
+        catch (Win32Exception)
+        {
+            psi.ArgumentList.Clear();
+            psi.Arguments = line;
+        }
         using var proc = new Process { StartInfo = psi, EnableRaisingEvents = true };
         var stdout = new StringBuilder();
         var stderr = new StringBuilder();
-        proc.OutputDataReceived += (_, e) => { if (e.Data != null) stdout.AppendLine(e.Data); };
-        proc.ErrorDataReceived += (_, e) => { if (e.Data != null) stderr.AppendLine(e.Data); };
+        proc.OutputDataReceived += (_, e) =>
+        {
+            if (e.Data == null) return;
+            stdout.AppendLine(e.Data);
+            onStdoutLine?.Invoke(e.Data);
+        };
+        proc.ErrorDataReceived += (_, e) =>
+        {
+            if (e.Data == null) return;
+            stderr.AppendLine(e.Data);
+            onStderrLine?.Invoke(e.Data);
+        };
         proc.Start();
         proc.BeginOutputReadLine();
         proc.BeginErrorReadLine();
@@ -70,5 +117,11 @@ internal static class RecoveryEnvironment
 
         return (proc.ExitCode, stdout.ToString(), stderr.ToString());
     }
+
+    [DllImport("shell32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+    private static extern IntPtr CommandLineToArgvW(string lpCmdLine, out int pNumArgs);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern IntPtr LocalFree(IntPtr hMem);
 }
 #endif

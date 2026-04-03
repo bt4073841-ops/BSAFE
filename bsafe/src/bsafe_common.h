@@ -23,6 +23,8 @@ namespace fs = std::filesystem;
 
 // Shared error message for commands that require --repo (avoids string duplication).
 extern const char kRepoRequiredMsg[];
+// Log/stderr text when user passes a literal --password (shared across commands).
+extern const char kPasswordCliWarn[];
 
 extern std::atomic<bool> g_cancel;
 
@@ -38,6 +40,11 @@ std::wstring get_machine_name();
 
 void ensure_dir(const fs::path& p);
 void ensure_parent_dir(const fs::path& p);
+
+// \\.\PhysicalDriveN after normalization (accepts \\?\, messy slashes, mistaken .img/.vhdx from path APIs).
+bool IsPhysicalDriveDevicePath(const std::wstring& path);
+// Canonicalize bare-metal disk targets to \\.\PhysicalDriveN; strips mistaken image extensions.
+std::wstring StripDiskImageSuffixIfPhysicalDrive(std::wstring path);
 
 // UNC path helpers (for credential lookup and connect).
 bool IsUncPath(const std::wstring& path);

@@ -621,7 +621,7 @@ public partial class MainWindow : Window
 #endif
         RegisterSection("recover", BuildRecoverSection(), ScrollBarVisibility.Disabled);
         RegisterSection("output", BuildLogsSection());
-        RegisterSection("about", BuildAboutSection(ver: Assembly.GetExecutingAssembly().GetName().Version?.ToString() ?? "0.0.0.1"));
+        RegisterSection("about", BuildAboutSection(ver: Assembly.GetExecutingAssembly().GetName().Version?.ToString() ?? "0.1.0.0"));
 #if BSAFE_RECOVERY_MEDIA
         RegisterSection("cli", BuildRecoveryCliSection());
         RegisterSection("network", BuildRecoveryNetworkSection());

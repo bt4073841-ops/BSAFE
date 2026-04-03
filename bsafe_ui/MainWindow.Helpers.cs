@@ -514,7 +514,7 @@ public partial class MainWindow
     private static string NormalizeRepoPath(string? path)
     {
         if (string.IsNullOrWhiteSpace(path)) return string.Empty;
-        path = path.Trim();
+        path = path.Trim().Replace('/', '\\');
         while (path.Length > 1 && (path.EndsWith('\\') || path.EndsWith('/')))
             path = path[..^1];
         return path;

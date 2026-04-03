@@ -23,6 +23,8 @@ return [
     'admin_user'      => getenv('BSAFE_ADMIN_USER') ?: 'bsafesoft@gmail.com',
 
     'site_url'             => getenv('BSAFE_SITE_URL') ?: '',
+    // Optional: force one hostname (e.g. www.example.com). Also set BSAFE_CANONICAL_HOST. If empty, and site_url uses www., apex hosts redirect to that www (fixes OAuth redirect_uri mismatch).
+    'canonical_host'       => getenv('BSAFE_CANONICAL_HOST') ?: '',
     'site_name'            => getenv('BSAFE_SITE_NAME') ?: 'BSAFE',
     // 32-byte key for encrypting OAuth client secrets at rest. Base64 (recommended) or 64-char hex.
     // Optional: if empty, a key can be auto-generated into site settings (Admin > Site settings).

@@ -21,6 +21,10 @@
 
 static void wait_vss_async(ComPtr<IVssAsync>& async, const char* op, uint32_t timeoutSec);
 
+static void vss_log_precleanup_skip(const char* step) {
+  Log::Warn("vss", std::string("precleanup: ") + step + " failed; skip");
+}
+
 static std::string hresult_to_string(HRESULT hr) {
   _com_error err(hr);
   const wchar_t* msg = err.ErrorMessage();
@@ -469,26 +473,26 @@ void VssDeleteAllSnapshotsOnVolume(const std::wstring& volumeRoot) {
   IVssEnumObject* en = nullptr;
   HRESULT hr = CreateVssBackupComponents(&vss);
   if (FAILED(hr) || !vss) {
-    Log::Warn("vss", "CreateVssBackupComponents failed during pre-cleanup; skipping.");
+    vss_log_precleanup_skip("CreateVssBackupComponents");
     return;
   }
   hr = vss->InitializeForBackup();
   if (FAILED(hr)) {
     vss->Release();
-    Log::Warn("vss", "InitializeForBackup failed during pre-cleanup; skipping.");
+    vss_log_precleanup_skip("InitializeForBackup");
     return;
   }
   hr = vss->SetContext(VSS_CTX_ALL);
   if (FAILED(hr)) {
     vss->Release();
-    Log::Warn("vss", "SetContext failed during pre-cleanup; skipping.");
+    vss_log_precleanup_skip("SetContext");
     return;
   }
 
   hr = vss->Query(GUID_NULL, VSS_OBJECT_NONE, VSS_OBJECT_SNAPSHOT, &en);
   if (FAILED(hr) || !en) {
     vss->Release();
-    Log::Warn("vss", "Query snapshots failed during pre-cleanup; skipping.");
+    vss_log_precleanup_skip("QuerySnapshots");
     return;
   }
 
@@ -528,8 +532,8 @@ void VssDeleteAllSnapshotsOnVolume(const std::wstring& volumeRoot) {
       ++deleted;
     } else {
       ++failed;
-      Log::Warn("vss", "Failed to delete snapshot " + narrow(guid_to_wstring(prop.Obj.Snap.m_SnapshotId))
-                        + ": " + hresult_to_string(hrDel));
+      Log::Warn("vss", "precleanup: delete snapshot failed " + narrow(guid_to_wstring(prop.Obj.Snap.m_SnapshotId))
+                        + " " + hresult_to_string(hrDel));
     }
   }
 
@@ -537,10 +541,9 @@ void VssDeleteAllSnapshotsOnVolume(const std::wstring& volumeRoot) {
   vss->Release();
 
   if (deleted > 0 || failed > 0) {
-    Log::Info("vss", "Pre-cleanup: deleted " + std::to_string(deleted) + " snapshot(s), "
-                     + std::to_string(failed) + " failed.");
+    Log::Info("vss", "precleanup: deleted " + std::to_string(deleted) + ", failed " + std::to_string(failed));
   } else {
-    Log::Info("vss", "Pre-cleanup: no existing snapshots found on volume.");
+    Log::Info("vss", "precleanup: no snapshots on volume");
   }
 }
 

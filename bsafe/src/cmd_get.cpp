@@ -58,10 +58,8 @@ int cmd_get(const Args& args) {
     }
 
     if (!passwordSource.empty() && PasswordSourceIsLiteral(passwordSource) && markerEncrypted) {
-      Log::Warn("get", "WARNING: Using a literal --password on the command line is insecure (visible in process list and shell history). Prefer --password env:VAR, --password file:path, or --password stdin.");
-      if (!args.telemetryOutput) {
-        std::cerr << "WARNING: Using a literal --password on the command line is insecure (visible in process list and shell history). Prefer --password env:VAR, --password file:path, or --password stdin.\n";
-      }
+      Log::Warn("get", kPasswordCliWarn);
+      if (!args.telemetryOutput) std::cerr << kPasswordCliWarn << "\n";
     }
 
     DecryptionKeyGuard keyGuard;

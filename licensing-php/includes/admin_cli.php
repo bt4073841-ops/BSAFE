@@ -58,7 +58,15 @@ if ($cmd === 'list-admins') {
     exit(0);
 }
 
-$mutating = in_array($cmd, ['create-user', 'create-admin', 'create-license', 'revoke-machine', 'update-license-seats', 'disable-mfa'], true);
+if ($cmd === 'show-site-url') {
+    $fromStore = trim((string) ($store->getSiteSetting('site_url') ?? ''));
+    $fromCfg = trim((string) ($cfg['site_url'] ?? ''));
+    echo 'store=' . ($fromStore !== '' ? $fromStore : '(empty)') . "\n";
+    echo 'config=' . ($fromCfg !== '' ? $fromCfg : '(empty)') . "\n";
+    exit(0);
+}
+
+$mutating = in_array($cmd, ['create-user', 'create-admin', 'create-license', 'revoke-machine', 'update-license-seats', 'disable-mfa', 'set-site-url'], true);
 if ($mutating) {
     require_admin_secret($adminSecret ?? '', true);
 }
@@ -275,6 +283,25 @@ if ($cmd === 'disable-mfa') {
     exit(0);
 }
 
+if ($cmd === 'set-site-url') {
+    $url = '';
+    for ($i = 1; $i < count($args); $i++) {
+        if (($args[$i] ?? '') === '--url' && isset($args[$i + 1])) {
+            $url = trim($args[$i + 1]);
+            $i++;
+        }
+    }
+    $url = substr($url, 0, 300);
+    if ($url === '' || !preg_match('#^https?://#i', $url)) {
+        fwrite(STDERR, "ERROR: set-site-url needs --url https://your-domain (no trailing slash required).\n");
+        exit(2);
+    }
+    $url = rtrim($url, '/');
+    $store->upsertSiteSetting('site_url', $url, iso_utc());
+    echo "ok site_url stored: " . $url . "\n";
+    exit(0);
+}
+
 fwrite(STDERR, "Usage: php admin.php show-plans | list-users | list-licenses | list-activations | list-admins\n");
 fwrite(STDERR, "       php admin.php create-user --email <email> --password <password>\n");
 fwrite(STDERR, "       php admin.php create-admin [--email <email>] [--password <password>]\n");
@@ -282,5 +309,7 @@ fwrite(STDERR, "       php admin.php create-license --email <email> --plan-id tr
 fwrite(STDERR, "       php admin.php revoke-machine --license-key <key> --machine-id <id>\n");
 fwrite(STDERR, "       php admin.php update-license-seats --license-id <id> --seats N\n");
 fwrite(STDERR, "       php admin.php disable-mfa --email <email>\n");
+fwrite(STDERR, "       php admin.php show-site-url\n");
+fwrite(STDERR, "       php admin.php set-site-url --url https://www.example.com\n");
 fwrite(STDERR, "Set admin_secret in Admin > Site. Run the web admin once to generate it.\n");
 exit(2);

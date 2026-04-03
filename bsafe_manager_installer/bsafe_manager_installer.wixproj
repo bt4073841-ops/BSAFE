@@ -11,8 +11,10 @@
     <BsafeBinDir>$(MSBuildThisFileDirectory)..\x64\$(Configuration)\</BsafeBinDir>
     <BsafeManagerExe>$(BsafeBinDir)bsafe_manager.exe</BsafeManagerExe>
   </PropertyGroup>
-  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Recovery|x64'">
+  <!-- Recovery|x64: manager exe is still under x64\Release\ -->
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Recovery|x64' Or '$(Configuration)|$(Platform)'=='Recovery|ARM64'">
     <BsafeBinDir>$(MSBuildThisFileDirectory)..\x64\Release\</BsafeBinDir>
+    <BsafeManagerExe>$(BsafeBinDir)bsafe_manager.exe</BsafeManagerExe>
   </PropertyGroup>
   <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">
     <OutputPath>bin\Debug\</OutputPath>

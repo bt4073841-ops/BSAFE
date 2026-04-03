@@ -1,13 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
 <Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
-  <!-- Single source of truth for BSAFE product version. Change here only when releasing.
-       bsafe_version.h is auto-generated from this value by the GenerateBsafeVersionHeader target. -->
+  <!-- Version: four-part x.y.z.build for Windows VERSIONINFO. Bump for each shipped build.
+       CI/release: msbuild /p:BsafeVersion=1.2.3.4  -->
   <PropertyGroup>
-    <BsafeVersion>0.0.0.1</BsafeVersion>
+    <BsafeVersion>0.1.0.0</BsafeVersion>
   </PropertyGroup>
 
-  <!-- Auto-generate bsafe\bsafe_version.h from $(BsafeVersion) so .rc files stay in sync.
-       Runs before ClCompile for C++ projects; harmless no-op for C#/WiX projects. -->
+  <!-- Writes bsafe\bsafe_version.h before ClCompile (.vcxproj only). -->
   <Target Name="GenerateBsafeVersionHeader" BeforeTargets="ClCompile" Condition="'$(MSBuildProjectExtension)' == '.vcxproj'">
     <PropertyGroup>
       <_BsafeVerComma>$([System.String]::Copy('$(BsafeVersion)').Replace('.', ','))</_BsafeVerComma>
@@ -24,8 +23,7 @@
     <WriteLinesToFile File="$(_BsafeVerHeaderPath)" Lines="$(_BsafeVerHeaderContent)" Overwrite="true" WriteOnlyWhenDifferent="true" />
   </Target>
 
-  <!-- Regenerate bsafe_manager\src\embedded_static.h from bsafe_manager\static\ (login.html, js/login.js, dashboard, css, js, images).
-       Ensures the exe embeds the same UI the repo ships; run bsafe_manager\generate_embedded.ps1 manually if you build without MSBuild. -->
+  <!-- bsafe_manager: refresh embedded_static.h from bsafe_manager\static\ -->
   <Target Name="GenerateManagerEmbeddedStatic" BeforeTargets="ClCompile" Condition="'$(MSBuildProjectName)' == 'bsafe_manager'">
     <Exec Command="powershell -NoProfile -ExecutionPolicy Bypass -File &quot;$(MSBuildThisFileDirectory)bsafe_manager\generate_embedded.ps1&quot;" />
   </Target>

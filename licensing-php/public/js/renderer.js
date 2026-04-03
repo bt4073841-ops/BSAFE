@@ -1,7 +1,4 @@
-/**
- * BSAFE renderer: hero loads first, then wait for DOMContentLoaded with spinner,
- * then display the page. Data fields show a spinner until hydrated via bsafeHydrate().
- */
+/* Page shell: hero + DOM ready, then reveal content; data slots use bsafeHydrate. */
 (function () {
   'use strict';
 

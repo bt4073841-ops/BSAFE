@@ -4,6 +4,7 @@
  * Auth: Admin panel access is portal-only. Sign in at the main site with a user that has the admin role; then the short-lived admin session grants access via a per-session route alias.
  * Portal sign in uses api.php: users table + JWT (bsafe_auth). Admin role in DB only affects portal nav; the real admin UI is reached through a session-bound alias.
  * CLI: php admin.php show-plans | list-users | list-licenses | list-activations | list-admins
+ *      php admin.php show-site-url | set-site-url --url https://www.example.com
  *      php admin.php create-user --email x --password y
  *      php admin.php create-admin [--email x] [--password y]
  *      php admin.php create-license --email x --plan-id pro [--seats 5]
@@ -242,7 +243,10 @@ if (isset($_SESSION['admin_message'])) {
     $message = (string) $_SESSION['admin_message'];
     unset($_SESSION['admin_message']);
 }
-$action = $_GET['ajax_action'] ?? $_POST['action'] ?? $_GET['action'] ?? '';
+// Prefer POST body for actions so a stray ?ajax_action= on the URL cannot override real form posts (e.g. Publish release).
+$action = ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']))
+    ? (string) $_POST['action']
+    : (string) ($_GET['ajax_action'] ?? $_GET['action'] ?? '');
 
 require_once __DIR__ . '/includes/admin_handlers.php';
 

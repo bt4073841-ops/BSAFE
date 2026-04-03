@@ -1300,6 +1300,7 @@ class JsonStore implements LicensingStorageInterface {
         $out = [];
         foreach ($data['releases'] as $r) {
             $out[] = [
+                'id' => $r['id'] ?? '',
                 'version' => $r['version'] ?? '',
                 'channel' => $r['channel'] ?? '',
                 'productType' => $r['product_type'] ?? 'agent',
@@ -1330,10 +1331,12 @@ class JsonStore implements LicensingStorageInterface {
 
     public function unpublishReleases(string $channel, string $productType = 'agent'): void {
         $pt = strtolower($productType ?: 'agent');
+        $channel = trim($channel) ?: 'stable';
         $this->mutate(function (array $data) use ($channel, $pt) {
             foreach ($data['releases'] as &$r) {
                 $rpt = strtolower($r['product_type'] ?? 'agent');
-                if (($r['channel'] ?? '') === $channel && $rpt === $pt) {
+                $rc = trim((string) ($r['channel'] ?? ''));
+                if ($rc === $channel && $rpt === $pt) {
                     $r['published'] = 0;
                     $r['published_at'] = '';
                 }
@@ -1344,21 +1347,30 @@ class JsonStore implements LicensingStorageInterface {
 
     public function setReleasePublished(string $version, string $channel, string $productType, bool $published): void {
         $pt = strtolower($productType ?: 'agent');
+        $version = trim($version);
+        $channel = trim($channel) ?: 'stable';
         if ($published) {
             $this->unpublishReleases($channel, $productType);
         }
         $now = gmdate('Y-m-d\TH:i:s\Z');
-        $this->mutate(function (array $data) use ($version, $channel, $pt, $published, $now) {
+        $matched = false;
+        $this->mutate(function (array $data) use ($version, $channel, $pt, $published, $now, &$matched) {
             foreach ($data['releases'] as &$r) {
                 $rpt = strtolower($r['product_type'] ?? 'agent');
-                if (($r['version'] ?? '') === $version && ($r['channel'] ?? '') === $channel && $rpt === $pt) {
+                $rv = trim((string) ($r['version'] ?? ''));
+                $rc = trim((string) ($r['channel'] ?? ''));
+                if ($rv === $version && $rc === $channel && $rpt === $pt) {
                     $r['published'] = $published ? 1 : 0;
                     $r['published_at'] = $published ? $now : '';
+                    $matched = true;
                     break;
                 }
             }
             return $data;
         });
+        if ($published && !$matched) {
+            throw new RuntimeException('Release not found or could not be published (version/channel/product).');
+        }
     }
 
     /** Get license row by key for admin (id only). */

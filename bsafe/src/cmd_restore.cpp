@@ -14,6 +14,9 @@
 #include "bsafe_report.h"
 #include "bsafe_dhr.h"
 
+#include <algorithm>
+#include <cctype>
+#include <cwchar>
 #include <iostream>
 #include <fstream>
 #include <sstream>
@@ -45,6 +48,16 @@ static void report_best_effort_gaps(const Engine::RestoreResult& r, bool machine
     Machine::key(true, "BEST_EFFORT_ZERO_BYTES", std::to_string(r.bytesZeroFilled));
   } else {
     std::cout << "WARNING: " << msg << "\n";
+  }
+}
+
+static void log_dhr_result(bool telemetry, const DhrResult& dr) {
+  if (dr.driversInjected > 0 || dr.ok) {
+    Log::Info("restore", "DHR: injected " + std::to_string(dr.driversInjected) + " driver(s)");
+    if (!telemetry) std::cout << "DHR: " << dr.driversInjected << " driver(s) injected.\n";
+  } else {
+    Log::Warn("restore", "DHR warnings: " + dr.message);
+    std::cerr << "WARNING: DHR: " << dr.message << "\n";
   }
 }
 
@@ -428,23 +441,68 @@ static std::vector<uint8_t> read_manifest_span(const fs::path& repoRoot, const f
   return out;
 }
 
-// Default format when not specified: vhdx-dynamic. If user passes --format, that is used as-is.
+// Default format when not specified: vhdx-dynamic. Any explicit --format (including raw) is used as-is (lowercased like ParseImageFormat).
 static std::string resolve_restore_format(const std::string& format) {
-  if (!format.empty() && format != "raw") return format;
-  return "vhdx-dynamic";
+  if (format.empty()) return "vhdx-dynamic";
+  std::string t = format;
+  std::transform(t.begin(), t.end(), t.begin(), [](unsigned char c) { return (char)std::tolower(c); });
+  return t;
+}
+
+static std::wstring normalize_path_slashes(std::wstring s) {
+  for (auto& c : s)
+    if (c == L'/') c = L'\\';
+  return s;
 }
 
 // Canonical extension per format. Always correct output path so extension matches the chosen format.
 // Skip when path is a device path (e.g. \\.\PhysicalDrive1) for raw-to-disk.
-static std::wstring resolve_restore_output_path(const std::string& effectiveFormat, const std::wstring& outPath) {
+static std::wstring resolve_restore_output_path(const std::string& effectiveFormat, std::wstring outPath) {
+  outPath = normalize_path_slashes(std::move(outPath));
+  outPath = StripDiskImageSuffixIfPhysicalDrive(std::move(outPath));
+
+  // Do not append .img/.vhdx to any \\.\ device path (PhysicalDrive0.img is never valid).
   if (outPath.size() >= 4 && outPath[0] == L'\\' && outPath[1] == L'\\' && outPath[2] == L'.' && outPath[3] == L'\\')
-    return outPath;
+    return StripDiskImageSuffixIfPhysicalDrive(std::move(outPath));
+  if (IsPhysicalDriveDevicePath(outPath)) return outPath;
+
+  // Catch odd encodings or prefixes after normalize (still a PhysicalDrive target).
+  {
+    std::wstring low = outPath;
+    for (auto& c : low)
+      if (c >= L'A' && c <= L'Z') c = (wchar_t)(c - L'A' + L'a');
+    if (low.find(L"\\\\.\\physicaldrive") != std::wstring::npos || low.find(L"\\\\?\\physicaldrive") != std::wstring::npos)
+      return StripDiskImageSuffixIfPhysicalDrive(std::move(outPath));
+  }
 
   const wchar_t* canonicalExt = nullptr;
   if (effectiveFormat == "raw" || effectiveFormat == "img") canonicalExt = L".img";
   else if (effectiveFormat == "vhd" || effectiveFormat == "vhd-dynamic") canonicalExt = L".vhd";
   else if (effectiveFormat == "vhdx" || effectiveFormat == "vhdx-dynamic") canonicalExt = L".vhdx";
   if (!canonicalExt) return outPath;
+
+  // MSVC std::filesystem treats \\.\PhysicalDrive0 as root + filename; replace_extension(".img") becomes
+  // \\.\PhysicalDrive0.img (invalid device). Never apply image extensions to that leaf name.
+  {
+    const std::wstring probe = StripDiskImageSuffixIfPhysicalDrive(outPath);
+    if (IsPhysicalDriveDevicePath(probe)) return probe;
+    fs::path fp(outPath);
+    std::wstring leaf = fp.filename().wstring();
+    for (auto& c : leaf)
+      if (c >= L'A' && c <= L'Z') c = (wchar_t)(c - L'A' + L'a');
+    static const wchar_t pv[] = L"physicaldrive";
+    constexpr size_t lpv = (sizeof(pv) / sizeof(pv[0])) - 1;
+    if (leaf.size() > lpv && leaf.compare(0, lpv, pv) == 0) {
+      bool digits = true;
+      for (size_t i = lpv; i < leaf.size(); ++i) {
+        if (leaf[i] < L'0' || leaf[i] > L'9') {
+          digits = false;
+          break;
+        }
+      }
+      if (digits) return StripDiskImageSuffixIfPhysicalDrive(std::move(outPath));
+    }
+  }
 
   fs::path p(outPath);
   std::wstring ext = p.extension().wstring();
@@ -470,16 +528,14 @@ static int do_restore_bootable_from_c(const Args& args, const fs::path& repoRoot
   }
   find_boot_image(L"msr.img", msrPath, &repoRoot);
   {
-    // Log which source was used so the user knows.
     bool fromRepo = false;
     if (!repoRoot.empty()) {
       fs::path rp = RepoBootDir(repoRoot) / "esp.img";
       fromRepo = (espPath == rp);
     }
-    Log::Info("restore", std::string("Using ESP from ") + (fromRepo ? "repo (machine's actual boot partition)" : "local (vanilla/bundled image)") +
-              ": " + narrow(espPath.wstring()));
+    Log::Info("restore", std::string("ESP: ") + (fromRepo ? "repo " : "local ") + narrow(espPath.wstring()));
     if (!args.telemetryOutput) {
-      std::cout << "ESP source: " << (fromRepo ? "repo (machine boot)" : "local (vanilla)") << ": " << narrow(espPath.wstring()) << "\n";
+      std::cout << "ESP: " << (fromRepo ? "repo " : "local ") << narrow(espPath.wstring()) << "\n";
     }
   }
 
@@ -594,16 +650,9 @@ static int do_restore_bootable_from_c(const Args& args, const fs::path& repoRoot
   report_best_effort_gaps(rr, args.telemetryOutput);
 
   if (args.dhr) {
-    Log::Info("restore", "Starting Different Hardware Restore (DHR)...");
+    Log::Info("restore", "DHR: starting");
     DhrResult dr = PerformDhr(cfg.outPath.wstring(), formatStr, args.driverPaths, args.dhrForceUnsigned);
-    if (dr.driversInjected > 0 || dr.ok) {
-      Log::Info("restore", "DHR complete: " + std::to_string(dr.driversInjected) + " driver(s) injected.");
-      if (!args.telemetryOutput)
-        std::cout << "DHR: " << dr.driversInjected << " driver(s) injected.\n";
-    } else {
-      Log::Warn("restore", "DHR completed with warnings: " + dr.message);
-      std::cerr << "WARNING: DHR: " << dr.message << "\n";
-    }
+    log_dhr_result(args.telemetryOutput, dr);
   }
 
   Log::Info("restore", "Bootable restore complete: " + narrow(cfg.outPath.wstring()));
@@ -795,16 +844,9 @@ static int do_restore_volume(const Args& args, const fs::path& repoRoot, const f
   report_best_effort_gaps(rr, args.telemetryOutput);
 
   if (args.dhr) {
-    Log::Info("restore", "Starting Different Hardware Restore (DHR)...");
+    Log::Info("restore", "DHR: starting");
     DhrResult dr = PerformDhr(cfg.outPath.wstring(), formatStr, args.driverPaths, args.dhrForceUnsigned);
-    if (dr.driversInjected > 0 || dr.ok) {
-      Log::Info("restore", "DHR complete: " + std::to_string(dr.driversInjected) + " driver(s) injected.");
-      if (!args.telemetryOutput)
-        std::cout << "DHR: " << dr.driversInjected << " driver(s) injected.\n";
-    } else {
-      Log::Warn("restore", "DHR completed with warnings: " + dr.message);
-      std::cerr << "WARNING: DHR: " << dr.message << "\n";
-    }
+    log_dhr_result(args.telemetryOutput, dr);
   }
 
   Log::Info("restore", "Restore complete: " + narrow(cfg.outPath.wstring()));
@@ -907,16 +949,9 @@ static int do_restore_disk(const Args& args, const fs::path& repoRoot, const fs:
   writer->Finalize();
 
   if (args.dhr) {
-    Log::Info("restore", "Starting Different Hardware Restore (DHR)...");
+    Log::Info("restore", "DHR: starting");
     DhrResult dr = PerformDhr(cfg.outPath.wstring(), formatStr, args.driverPaths, args.dhrForceUnsigned);
-    if (dr.driversInjected > 0 || dr.ok) {
-      Log::Info("restore", "DHR complete: " + std::to_string(dr.driversInjected) + " driver(s) injected.");
-      if (!args.telemetryOutput)
-        std::cout << "DHR: " << dr.driversInjected << " driver(s) injected.\n";
-    } else {
-      Log::Warn("restore", "DHR completed with warnings: " + dr.message);
-      std::cerr << "WARNING: DHR: " << dr.message << "\n";
-    }
+    log_dhr_result(args.telemetryOutput, dr);
   }
 
   Log::Info("restore", "Disk restore complete: " + narrow(cfg.outPath.wstring()));
@@ -978,10 +1013,8 @@ int cmd_restore(const Args& args) {
     }
 
     if (!passwordSource.empty() && PasswordSourceIsLiteral(passwordSource) && IsRepoEncrypted(repoRoot)) {
-      Log::Warn("restore", "WARNING: Using a literal --password on the command line is insecure (visible in process list and shell history). Prefer --password env:VAR, --password file:path, or --password stdin.");
-      if (!args.telemetryOutput) {
-        std::cerr << "WARNING: Using a literal --password on the command line is insecure (visible in process list and shell history). Prefer --password env:VAR, --password file:path, or --password stdin.\n";
-      }
+      Log::Warn("restore", kPasswordCliWarn);
+      if (!args.telemetryOutput) std::cerr << kPasswordCliWarn << "\n";
     }
 
     DecryptionKeyGuard keyGuard;
@@ -989,7 +1022,13 @@ int cmd_restore(const Args& args) {
 
     int rc = 0;
     if (!args.diskManifestPath.empty()) {
-      fs::path dm = fs::path(args.diskManifestPath);
+      // .bdm files live under <repo>/data/disks (see cmd_backup_disk, list_disk_volumes). UI passes filename only;
+      // do not open relative to process CWD (WinPE would look on X:\ and fail).
+      fs::path dm = RepoDisksDir(repoRoot) / fs::path(args.diskManifestPath);
+      if (!fs::exists(dm))
+        dm = fs::path(args.diskManifestPath);
+      if (!fs::exists(dm))
+        throw std::runtime_error("Disk manifest not found: " + narrow(fs::path(args.diskManifestPath).wstring()));
       rc = do_restore_disk(args, repoRoot, dm, decryptionKey);
     } else {
       fs::path manifestPath = ResolveManifestPath(repoRoot, args.manifestPath, args.at, args.useLatest);

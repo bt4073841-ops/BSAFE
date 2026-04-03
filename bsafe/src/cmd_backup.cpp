@@ -14,6 +14,7 @@
 #include "bsafe_recovery.h"
 #include "bsafe_repo.h"
 #include "bsafe_format.h"
+#include "bsafe_pe_drivers_capture.h"
 #include "bsafe_machine_inventory.h"
 #include "bsafe_net.h"
 #include "bsafe_vss.h"
@@ -52,6 +53,11 @@
 
 static const unsigned kBackupWorkers = 4;
 static const size_t kBackupWriteQueueMax = 32;
+static constexpr const char kWarnPersistExcludes[] = "Could not persist backup excludes to bsafe.bst";
+static constexpr const char kVssDelSetAfterBackup[] = "vss: post-backup snapshot delete failed: ";
+static constexpr const char kVssDelResumedAfterBackup[] = "vss: post-backup resumed snapshot delete failed: ";
+static constexpr const char kMachineDetailsCaptureFail[] = "machine details: capture failed";
+static constexpr const char kMachineDetailsSaveFail[] = "machine details: save to repo failed";
 
 struct BackupChunkTask {
   uint64_t offset = 0;
@@ -473,10 +479,7 @@ static void run_gc_after_backup_if_requested(const Args& args) {
   }
 }
 
-// Capture the machine's EFI System Partition and Microsoft Reserved Partition
-// from the disk containing the backed-up volume and store them in the repo.
-// This allows restore --boot to use the machine's actual boot files
-// rather than vanilla images. Non-fatal: failures are logged as warnings.
+// Best-effort ESP/MSR images into repo/boot for restore --boot.
 static void capture_boot_partitions_to_repo(const fs::path& repoRoot, const std::wstring& volume) {
   try {
     std::wstring volRoot = volume;
@@ -484,7 +487,7 @@ static void capture_boot_partitions_to_repo(const fs::path& repoRoot, const std:
 
     uint32_t diskIndex = 0;
     if (!GetDiskIndexForVolume(volRoot, diskIndex)) {
-      Log::Info("backup", "Boot capture: could not resolve disk for " + narrow(volume) + " (skipped).");
+      Log::Info("backup", "boot: no disk for volume " + narrow(volume));
       return;
     }
 
@@ -511,10 +514,10 @@ static void capture_boot_partitions_to_repo(const fs::path& repoRoot, const std:
           }
         }
         MoveFileExW(espTmp.c_str(), espPath.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH);
-        Log::Info("backup", "Boot capture: saved ESP (" + std::to_string(espBuf.size()) + " bytes) to repo.");
+        Log::Info("backup", "boot: ESP saved " + std::to_string(espBuf.size()) + " bytes");
       }
     } else {
-      Log::Info("backup", "Boot capture: no ESP found on disk " + std::to_string(diskIndex) + " (BIOS/MBR system?).");
+      Log::Info("backup", "boot: no ESP on disk " + std::to_string(diskIndex));
     }
 
     uint64_t msrOff = 0, msrLen = 0;
@@ -533,23 +536,29 @@ static void capture_boot_partitions_to_repo(const fs::path& repoRoot, const std:
           }
         }
         MoveFileExW(msrTmp.c_str(), msrPath.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH);
-        Log::Info("backup", "Boot capture: saved MSR (" + std::to_string(msrBuf.size()) + " bytes) to repo.");
+        Log::Info("backup", "boot: MSR saved " + std::to_string(msrBuf.size()) + " bytes");
       }
     }
   } catch (const std::exception& ex) {
-    Log::Warn("backup", std::string("Boot capture failed (non-fatal): ") + ex.what());
+    Log::Warn("backup", std::string("boot: ") + ex.what());
   }
+}
+
+static void capture_pe_drivers_if_requested(const fs::path& repoRoot, const Args& run) {
+  if (!run.capturePeDrivers) return;
+  Log::Info("backup", "pe-drivers: exporting (may take a while)");
+  CapturePeDriversToRepo(repoRoot);
 }
 
 static void save_details_after_backup_if_requested(const Args& args, const fs::path& repoRoot) {
   if (args.noDetails) return;
   Recovery::MachineDetails d;
   if (!Recovery::CaptureMachineDetails(d, true)) {
-    Log::Warn("backup", "Failed to capture machine details");
+    Log::Warn("backup", kMachineDetailsCaptureFail);
     return;
   }
   if (!Recovery::SaveDetailsToRepo(repoRoot, d, "backing_up")) {
-    Log::Warn("backup", "Failed to save details to repo");
+    Log::Warn("backup", kMachineDetailsSaveFail);
     return;
   }
   Log::Info("backup", "Saved details to " + narrow(Recovery::RepoDatabasePath(repoRoot).wstring()));
@@ -1570,10 +1579,8 @@ int backup_one_volume_internal(const Args& args,
       }
     }
     if (!passwordSource.empty() && PasswordSourceIsLiteral(passwordSource)) {
-      Log::Warn("backup", "WARNING: Using a literal --password on the command line is insecure (visible in process list and shell history). Prefer --password env:VAR, --password file:path, or --password stdin.");
-      if (!args.telemetryOutput && !reporter) {
-        std::cerr << "WARNING: Using a literal --password on the command line is insecure (visible in process list and shell history). Prefer --password env:VAR, --password file:path, or --password stdin.\n";
-      }
+      Log::Warn("backup", kPasswordCliWarn);
+      if (!args.telemetryOutput && !reporter) std::cerr << kPasswordCliWarn << "\n";
     }
     RepoEncryptionParams ep{};
     if (!IsRepoEncrypted(repoRoot)) {
@@ -1761,7 +1768,7 @@ int backup_one_volume_internal(const Args& args,
           }
         }
       } catch (const std::exception& ex) {
-        Log::Warn("backup", std::string("Bitmap XOR failed (non-fatal, USN extents still used): ") + ex.what());
+        Log::Warn("backup", std::string("USN bitmap XOR failed: ") + ex.what());
       }
     }
 
@@ -2108,7 +2115,7 @@ int backup_one_volume_internal(const Args& args,
           Log::Warn("backup", "Could not read volume bitmap (bitmap storage skipped).");
         }
       } catch (const std::exception& ex) {
-        Log::Warn("backup", std::string("Bitmap save failed (non-fatal): ") + ex.what());
+        Log::Warn("backup", std::string("Bitmap cache save failed: ") + ex.what());
       }
 
       // Build and save MFT file catalog for granular recovery (browse/get --file).
@@ -2123,7 +2130,7 @@ int backup_one_volume_internal(const Args& args,
             std::wstring synthStem = outManifest->stem().wstring();
             if (synthStem != manifestStem) {
               try { SaveCatalogToRepo(repoRoot, synthStem, cat); }
-              catch (...) { Log::Warn("backup", "Catalog copy for synthetic manifest failed (non-fatal)."); }
+              catch (...) { Log::Warn("backup", "Catalog copy failed (synthetic full)"); }
             }
           }
         } else {
@@ -2131,7 +2138,7 @@ int backup_one_volume_internal(const Args& args,
           if (args.telemetryOutput && !reporter) Machine::key(true, "CATALOG_SAVED", "no");
         }
       } catch (const std::exception& ex) {
-        Log::Warn("backup", std::string("Catalog save failed (non-fatal): ") + ex.what());
+        Log::Warn("backup", std::string("Catalog save failed: ") + ex.what());
         if (args.telemetryOutput && !reporter) Machine::key(true, "CATALOG_SAVED", "no");
       }
     }
@@ -2163,10 +2170,10 @@ int backup_one_volume_internal(const Args& args,
     // Cleanup snapshot on success.
     if (createdSnapshotThisRun && snap && args.resumeBackup) {
       try { snap->DeleteNow(); }
-      catch (const std::exception& e) { Log::Warn("vss", std::string("Failed to delete snapshot set after backup: ") + e.what()); }
+      catch (const std::exception& e) { Log::Warn("vss", std::string(kVssDelSetAfterBackup) + e.what()); }
     } else if (resume && args.resumeBackup && !st.snapshotSetId.empty()) {
       try { VssDeleteSnapshotSet(st.snapshotSetId); }
-      catch (const std::exception& e) { Log::Warn("vss", std::string("Failed to delete resumed snapshot set after backup: ") + e.what()); }
+      catch (const std::exception& e) { Log::Warn("vss", std::string(kVssDelResumedAfterBackup) + e.what()); }
     }
 
     if (incremental && chunksSkippedUnchanged > 0) {
@@ -2341,10 +2348,10 @@ int backup_one_volume_internal(const Args& args,
   }
   if (createdSnapshotThisRun && snap && args.resumeBackup) {
     try { snap->DeleteNow(); }
-    catch (const std::exception& e) { Log::Warn("vss", std::string("Failed to delete snapshot set after backup: ") + e.what()); }
+    catch (const std::exception& e) { Log::Warn("vss", std::string(kVssDelSetAfterBackup) + e.what()); }
   } else if (resume && args.resumeBackup && !st.snapshotSetId.empty()) {
     try { VssDeleteSnapshotSet(st.snapshotSetId); }
-    catch (const std::exception& e) { Log::Warn("vss", std::string("Failed to delete resumed snapshot set after backup: ") + e.what()); }
+    catch (const std::exception& e) { Log::Warn("vss", std::string(kVssDelResumedAfterBackup) + e.what()); }
   }
 
   Log::Info("backup", "Backup complete. Manifest: " + narrow(finalManifestPath.wstring()) + " bytes read: " + std::to_string(bytesReadTotal) + " new chunks: " + std::to_string(storedNewCount));
@@ -2463,11 +2470,12 @@ int cmd_backup(const Args& args) {
         pol.excludeIds = run.excludeIds;
         pol.excludePaths = run.excludePathSpecs;
         if (!Recovery::UpdateBackupExcludeInBst(fs::path(run.repo), pol)) {
-          Log::Warn("backup", "Failed to persist backup exclusion policy to bsafe.bst (non-fatal).");
+          Log::Warn("backup", kWarnPersistExcludes);
         }
         Recovery::UpdateBackupStateInBst(fs::path(run.repo), "complete");
         std::wstring vol = run.volume.empty() ? L"C:" : run.volume;
         capture_boot_partitions_to_repo(fs::path(run.repo), vol);
+        capture_pe_drivers_if_requested(fs::path(run.repo), run);
         run_gc_after_backup_if_requested(run);
       }
     } else if (backupVolumes.size() == 1) {
@@ -2480,10 +2488,11 @@ int cmd_backup(const Args& args) {
         pol.excludeIds = run.excludeIds;
         pol.excludePaths = run.excludePathSpecs;
         if (!Recovery::UpdateBackupExcludeInBst(fs::path(run.repo), pol)) {
-          Log::Warn("backup", "Failed to persist backup exclusion policy to bsafe.bst (non-fatal).");
+          Log::Warn("backup", kWarnPersistExcludes);
         }
         Recovery::UpdateBackupStateInBst(fs::path(run.repo), "complete");
         capture_boot_partitions_to_repo(fs::path(run.repo), run.volume);
+        capture_pe_drivers_if_requested(fs::path(run.repo), run);
         run_gc_after_backup_if_requested(run);
       }
     } else {
@@ -2503,9 +2512,10 @@ int cmd_backup(const Args& args) {
         pol.excludeIds = run.excludeIds;
         pol.excludePaths = run.excludePathSpecs;
         if (!Recovery::UpdateBackupExcludeInBst(fs::path(run.repo), pol)) {
-          Log::Warn("backup", "Failed to persist backup exclusion policy to bsafe.bst (non-fatal).");
+          Log::Warn("backup", kWarnPersistExcludes);
         }
         Recovery::UpdateBackupStateInBst(fs::path(run.repo), "complete");
+        capture_pe_drivers_if_requested(fs::path(run.repo), run);
         run_gc_after_backup_if_requested(run);
       }
     }

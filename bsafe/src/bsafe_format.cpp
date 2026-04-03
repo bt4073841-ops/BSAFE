@@ -195,6 +195,7 @@ fs::path RepoBstPath(const fs::path& repoRoot) { return repoRoot / "bsafe.bst"; 
 fs::path RepoLogDir(const fs::path& repoRoot) { return RepoDataDir(repoRoot) / "logs"; }
 fs::path RepoLogPath(const fs::path& repoRoot) { return RepoLogDir(repoRoot) / "bsafe.log"; }
 fs::path RepoBootDir(const fs::path& repoRoot) { return RepoDataDir(repoRoot) / "boot"; }
+fs::path RepoPeDriversDir(const fs::path& repoRoot) { return RepoDataDir(repoRoot) / "pe-drivers"; }
 fs::path RepoDisksDir(const fs::path& repoRoot) { return RepoDataDir(repoRoot) / "disks"; }
 fs::path RepoGcDir(const fs::path& repoRoot) { return RepoDataDir(repoRoot) / "gc"; }
 fs::path RepoLockPath(const fs::path& repoRoot) { return RepoDataDir(repoRoot) / "repo.lock"; }

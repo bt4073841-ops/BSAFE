@@ -648,12 +648,22 @@ class PdoStore implements LicensingStorageInterface {
 
     public function setReleasePublished(string $version, string $channel, string $productType, bool $published): void {
         $pt = strtolower($productType ?: 'agent');
+        $version = trim($version);
+        $channel = trim($channel) ?: 'stable';
         if ($published) {
             $this->unpublishReleases($channel, $productType);
             $now = gmdate('Y-m-d\TH:i:s\Z');
-            $this->pdo->prepare('UPDATE releases SET published = 1, published_at = ? WHERE version = ? AND channel = ? AND product_type = ?')->execute([$now, $version, $channel, $pt]);
+            $st = $this->pdo->prepare('UPDATE releases SET published = 1, published_at = ? WHERE trim(version) = ? AND trim(channel) = ? AND product_type = ?');
+            $st->execute([$now, $version, $channel, $pt]);
+            // SQLite PDO often reports rowCount() === 0 for UPDATE; verify with SELECT.
+            $chk = $this->pdo->prepare('SELECT 1 FROM releases WHERE trim(version) = ? AND trim(channel) = ? AND product_type = ? AND published = 1 LIMIT 1');
+            $chk->execute([$version, $channel, $pt]);
+            if (!$chk->fetchColumn()) {
+                throw new RuntimeException('Release not found or could not be published (version/channel/product).');
+            }
         } else {
-            $this->pdo->prepare('UPDATE releases SET published = 0, published_at = \'\' WHERE version = ? AND channel = ? AND product_type = ?')->execute([$version, $channel, $pt]);
+            $st = $this->pdo->prepare('UPDATE releases SET published = 0, published_at = \'\' WHERE trim(version) = ? AND trim(channel) = ? AND product_type = ?');
+            $st->execute([$version, $channel, $pt]);
         }
     }
 
@@ -662,7 +672,7 @@ class PdoStore implements LicensingStorageInterface {
     }
 
     public function listAllReleases(): array {
-        $st = $this->pdo->query('SELECT version, channel, product_type AS productType, download_url, sha256, published_at, published FROM releases ORDER BY published_at DESC, created_at DESC');
+        $st = $this->pdo->query('SELECT id, version, channel, product_type AS productType, download_url, sha256, published_at, published FROM releases ORDER BY published_at DESC, created_at DESC');
         $rows = $st->fetchAll(PDO::FETCH_ASSOC);
         return array_map(function ($r) {
             $r['published'] = (int)($r['published'] ?? 0) === 1;
@@ -677,7 +687,8 @@ class PdoStore implements LicensingStorageInterface {
 
     public function unpublishReleases(string $channel, string $productType = 'agent'): void {
         $pt = strtolower($productType ?: 'agent');
-        $this->pdo->prepare('UPDATE releases SET published = 0, published_at = \'\' WHERE channel = ? AND product_type = ?')->execute([$channel, $pt]);
+        $channel = trim($channel) ?: 'stable';
+        $this->pdo->prepare('UPDATE releases SET published = 0, published_at = \'\' WHERE trim(channel) = ? AND product_type = ?')->execute([$channel, $pt]);
     }
 
     public function addActivityLog(string $eventType, string $ip, string $path, string $detail, string $now): void {

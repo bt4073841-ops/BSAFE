@@ -359,9 +359,9 @@ static void HttpPushAsync(const std::string& serverUrl, const std::string& apiKe
     WinHttpCloseHandle(hConnect);
     WinHttpCloseHandle(hSession);
     } catch (const std::exception& ex) {
-      Log::Warn("report", std::string("async report push exception: ") + ex.what());
+      Log::Warn("report", std::string("report push: ") + ex.what());
     } catch (...) {
-      Log::Warn("report", "async report push exception: unknown");
+      Log::Warn("report", "report push: unknown error");
     }
   }).detach();
 }
@@ -629,7 +629,7 @@ Report::RegisterResult Report::TestAndRegister(const ServerConfig& cfg, const st
     size_t vend = responseBody.find('"', vpos);
     if (vend != std::string::npos) res.serverVersion = responseBody.substr(vpos, vend - vpos);
   }
-  Log::Info("set-server", "Register test completed successfully.");
+  Log::Info("set-server", "Register test OK");
 
   return res;
 }
@@ -780,20 +780,16 @@ static void EmailReportAsync(const RunReport& r) {
 // ---------------------------------------------------------------------------
 
 void Report::Submit(const fs::path& repoRoot, const RunReport& r) {
-  // 1. JSON file
   try { WriteJsonReport(repoRoot, r); }
-  catch (...) { Log::Warn("report", "Failed to write JSON report (non-fatal)."); }
+  catch (...) { Log::Warn("report", "JSON report write failed"); }
 
-  // 2. Windows Event Log
   try { WriteEventLog(r); }
-  catch (...) { Log::Warn("report", "Failed to write Event Log (non-fatal)."); }
+  catch (...) { Log::Warn("report", "Event Log write failed"); }
 
-  // 3. bsafe.bst <last_run>
   try {
     if (!repoRoot.empty()) UpdateLastRunInBst(repoRoot, r);
-  } catch (...) { Log::Warn("report", "Failed to update last_run in bsafe.bst (non-fatal)."); }
+  } catch (...) { Log::Warn("report", "bsafe.bst last_run update failed"); }
 
-  // 4. HTTP push to dashboard server (if configured)
   try {
     if (!repoRoot.empty()) {
       ServerConfig cfg;
@@ -801,16 +797,14 @@ void Report::Submit(const fs::path& repoRoot, const RunReport& r) {
         HttpPushAsync(cfg.url, cfg.apiKey, Report::ToJson(r), cfg.skipCertVerify);
       }
     }
-  } catch (...) { Log::Warn("report", "Failed to push report to server (non-fatal)."); }
+  } catch (...) { Log::Warn("report", "report HTTP push failed"); }
 
-  // 4b. Email report (if configured in HKLM)
   try { EmailReportAsync(r); }
-  catch (...) { Log::Warn("report", "Failed to send report email (non-fatal)."); }
+  catch (...) { Log::Warn("report", "report email failed"); }
 
-  // 5. Prune old reports
   try {
     if (!repoRoot.empty()) PruneReports(repoRoot, 100);
-  } catch (...) { Log::Warn("report", "Failed to prune old reports (non-fatal)."); }
+  } catch (...) { Log::Warn("report", "report prune failed"); }
 }
 
 std::vector<RunReport> Report::LoadReports(const fs::path& repoRoot, size_t maxCount) {
@@ -1015,9 +1009,9 @@ static void HttpPushActivityAsync(const std::string& serverUrl, const std::strin
     WinHttpCloseHandle(hConnect);
     WinHttpCloseHandle(hSession);
     } catch (const std::exception& ex) {
-      Log::Warn("report", std::string("async activity push exception: ") + ex.what());
+      Log::Warn("report", std::string("activity push: ") + ex.what());
     } catch (...) {
-      Log::Warn("report", "async activity push exception: unknown");
+      Log::Warn("report", "activity push: unknown error");
     }
   }).detach();
 }

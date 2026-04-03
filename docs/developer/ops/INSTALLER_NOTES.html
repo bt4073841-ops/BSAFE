@@ -114,6 +114,7 @@
           <tr><td><code>MANAGER_SERVER_URL</code></td><td>Manager URL (registry). Defaults to LICENSE_SERVER_URL when not set</td></tr>
           <tr><td><code>MANAGER_JOIN_KEY</code></td><td>Manager connection/join key (registry)</td></tr>
           <tr><td><code>NOSTART=1</code></td><td>Do not launch BSAFE Agent after a UI install</td></tr>
+          <tr><td><code>BSAFE_INSTALL_AGENT_GUI=1</code></td><td>On <strong>Windows Server Core</strong> only: install the desktop UI and its self-contained runtime anyway (default on Core is CLI + service only)</td></tr>
         </tbody>
       </table>
 
@@ -124,10 +125,11 @@
       <pre>msbuild BSAFE.sln /t:bsafe /p:Configuration=Recovery /p:Platform=x64</pre>
       <p>Native project name in <code>BSAFE.sln</code> is <code>bsafe</code> (not the old all-caps target). Produces <code>x64\Recovery\bsafe_recovery.exe</code> for WinPE rescue disks.</p>
 
-      <h2>8. Prerequisites (BSAFE Agent GUI)</h2>
-      <p>BSAFE Agent (<code>bsafe_ui.exe</code>) is a WPF app and requires .NET 8 Desktop Runtime. Windows 10/11 often include it; on Windows Server 2016 or older systems, install it separately. No Windows App Runtime is needed.</p>
-      <p><strong>Download .NET 8 Desktop Runtime:</strong> <a href="https://dotnet.microsoft.com/en-us/download/dotnet/8.0" target="_blank" rel="noopener noreferrer">Microsoft .NET 8 download page</a> (choose Desktop Runtime, x64 for typical installs).</p>
-      <p>The CLI (<code>bsafe.exe</code>) and service have no extra prerequisites.</p>
+      <h2>8. Agent GUI and .NET (MSI)</h2>
+      <p><strong>Separate .NET Desktop Runtime install:</strong> Not required. Release <code>bsafe_agent.msi</code> packages <code>bsafe_ui.exe</code> as a <strong>self-contained</strong> .NET 8 WPF app: the Windows Desktop runtime files live under <code>Program Files\BSAFE\</code> next to the executable (and sibling DLLs). Nothing is registered into the shared <code>Program Files\dotnet\</code> store for the GUI to run.</p>
+      <p><strong>Windows Server Core (headless SKU):</strong> The installer reads <code>HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\InstallationType</code>. When it equals <code>Server Core</code>, the <strong>BSAFE Agent (desktop UI)</strong> feature is set to install level 0: <code>bsafe_ui.exe</code>, the Start Menu shortcut, and the self-contained .NET payload in that feature are <strong>not</strong> installed (the MSI file still contains them for desktop clients). <code>bsafe.exe</code> and <code>bsafe_service.exe</code> install as usual. Override: <code>msiexec /i bsafe_agent.msi BSAFE_INSTALL_AGENT_GUI=1</code> if you use desktop compatibility / FOD and want the GUI on Core.</p>
+      <p><strong>Server with Desktop Experience</strong> and <strong>Windows client</strong> SKUs keep other <code>InstallationType</code> values (for example <code>Server</code> or <code>Client</code>), so the GUI feature installs by default. There is no reliable MSI-time signal for &quot;no monitor&quot; on those editions.</p>
+      <p>Local <strong>Debug</strong> builds of <code>bsafe_ui</code> remain framework-dependent for a smaller dev loop; use <strong>Release</strong> (or <code>dotnet publish</code> with <code>--self-contained</code>) when validating the same layout as the installer.</p>
 
       <h2>9. Storage drivers (PE rescue only)</h2>
       <p>The main BSAFE installer does <strong>not</strong> install storage drivers (storahci, stornvme, etc.). Those drivers are intended for <strong>PE rescue media</strong> (USB, ISO, CD, DVD) used for bare-metal recovery and <a href="../bsafe/DHR.html">Different Hardware Restore (DHR)</a>.</p>

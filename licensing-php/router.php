@@ -16,6 +16,7 @@ $allowedSubPaths = [
     'store'          => ['success'],
     'login'          => ['mfa'],
     'docs'           => null,
+    'downloads'      => ['sha256'],
     'reset-password' => ['verify'],
     'oauth'          => ['google', 'microsoft', 'facebook'],
 ];
@@ -103,7 +104,7 @@ if ($page === 'oauth') {
     require_once __DIR__ . '/auth.php';
     require_once __DIR__ . '/includes/session_jwt.php';
     require_once __DIR__ . '/includes/oauth_social.php';
-    $conf = oauth_social_provider_config($store, $cfg, $provider);
+    $conf = oauth_social_provider_config($store, $cfg, $provider, $basePath ?? '');
     $loginUrl = ($basePath !== '' ? $basePath : '') . '/login';
     $oauthDataDir = $GLOBALS['bsafe_data_dir'] ?? '';
     $oauthAuthSecret = bsafe_resolve_auth_secret($store);
@@ -397,9 +398,9 @@ if ($page === 'landing' || $page === '') {
             $cfgFile = is_file(__DIR__ . '/config.php') ? (__DIR__ . '/config.php') : (__DIR__ . '/config.sample.php');
             $cfg = require $cfgFile;
             require_once __DIR__ . '/includes/oauth_social.php';
-            $g = oauth_social_provider_config($store, $cfg, 'google');
-            $m = oauth_social_provider_config($store, $cfg, 'microsoft');
-            $f = oauth_social_provider_config($store, $cfg, 'facebook');
+            $g = oauth_social_provider_config($store, $cfg, 'google', $basePath ?? '');
+            $m = oauth_social_provider_config($store, $cfg, 'microsoft', $basePath ?? '');
+            $f = oauth_social_provider_config($store, $cfg, 'facebook', $basePath ?? '');
             if ($g['enabled'] && $g['client_id'] !== '' && $g['client_secret'] !== '' && $g['callback_uri'] !== '') {
                 $oauthGoogleHref = ($basePath !== '' ? $basePath : '') . '/oauth/google/start' . $reqSuffix;
             }
@@ -648,6 +649,7 @@ if ($page === 'landing' || $page === '') {
     $configFile = is_file($appRoot . '/config.php') ? $appRoot . '/config.php' : $appRoot . '/config.sample.php';
     $cfg = require $configFile;
     require_once $appRoot . '/includes/storage_interface.php';
+    require_once $appRoot . '/includes/downloads_helper.php';
     $useJsonStorage = ($cfg['storage'] ?? '') !== 'sqlite';
     if ($useJsonStorage) {
         require_once $appRoot . '/storage_json.php';
@@ -659,6 +661,42 @@ if ($page === 'landing' || $page === '') {
         $pdo = new PDO('sqlite:' . $dataDir . DIRECTORY_SEPARATOR . 'licensing.db', null, null, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
         $store = new PdoStore($pdo);
     }
+
+    if (($segments[1] ?? '') === 'sha256') {
+        $releaseId = trim((string) ($_GET['id'] ?? ''));
+        if (!preg_match('/^rel-[a-zA-Z0-9._-]{4,200}$/', $releaseId)) {
+            bsafe_render_not_found();
+            return;
+        }
+        $match = null;
+        foreach ($store->listAllReleases() as $r) {
+            if (empty($r['published'])) {
+                continue;
+            }
+            if (downloads_release_row_id($r) === $releaseId) {
+                $match = $r;
+                break;
+            }
+        }
+        if ($match === null) {
+            bsafe_render_not_found();
+            return;
+        }
+        $sha256 = strtolower(trim((string) ($match['sha256'] ?? '')));
+        if ($sha256 === '' || !preg_match('/^[a-f0-9]{64}$/', $sha256)) {
+            bsafe_render_not_found();
+            return;
+        }
+        $pt = strtolower((string) ($match['productType'] ?? $match['product_type'] ?? 'agent'));
+        $ver = preg_replace('/[^a-zA-Z0-9._-]+/', '-', (string) ($match['version'] ?? 'release'));
+        $fname = 'BSAFE-' . $pt . '-' . $ver . '-SHA256.txt';
+        header('Content-Type: text/plain; charset=utf-8');
+        header('X-Content-Type-Options: nosniff');
+        header('Content-Disposition: inline; filename="' . $fname . '"');
+        echo $sha256 . "\n";
+        return;
+    }
+
     $allReleases = $store->listAllReleases();
     $productTypeLabels = ['agent' => 'BSAFE Agent', 'manager' => 'BSAFE Manager', 'rescue' => 'BSAFE Rescue', 'other' => 'BSAFE Other'];
     $releasesList = [];
@@ -668,6 +706,7 @@ if ($page === 'landing' || $page === '') {
         $releasesList[] = [
             'name' => ($productTypeLabels[$pt] ?? $pt) . ' ' . ($r['version'] ?? ''),
             'version' => $r['version'] ?? '',
+            'releaseId' => downloads_release_row_id($r),
             'sha256' => trim($r['sha256'] ?? ''),
             'downloadUrl' => $r['download_url'] ?? '',
         ];

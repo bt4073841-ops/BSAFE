@@ -11,6 +11,7 @@ using System.Windows.Data;
 using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media;
+using System.Windows.Threading;
 using WinForms = System.Windows.Forms;
 using Button = System.Windows.Controls.Button;
 using TextBox = System.Windows.Controls.TextBox;
@@ -129,6 +130,11 @@ public partial class MainWindow
     private ComboBox _recoverBmFreeUnit = new() { Width = 60 };
     private CheckBox _recoverBmBoot = new();
     private int _recoverBmSelectedDisk = -1;
+
+    /// <summary>WinPE restore: parse <c>bsafe --telemetry</c> lines and drive the global progress bar (stdout is otherwise buffered until exit).</summary>
+    private ulong _winPeRestoreTelemetryEtaSec;
+    private ulong _winPeRestoreTelemetryElapsedSec;
+    private DateTime _winPeRestoreLastProgressUiUtc;
 
     // Step 6 - Disk volume picker (individual volume from disk snapshot)
     private StackPanel? _recoverStep6;
@@ -1229,45 +1235,165 @@ public partial class MainWindow
 
         await Task.Run(() =>
         {
+            List<DiskDisplayItem> items;
+            string? wmiError = null;
+#if BSAFE_RECOVERY_MEDIA
+            // WinPE often has no working Win32_DiskDrive WMI provider; use kernel handles only.
+            items = new List<DiskDisplayItem>();
+#else
             try
             {
-                using var searcher = new System.Management.ManagementObjectSearcher(
-                    "SELECT DeviceID, Model, Size, Partitions, Status, Index FROM Win32_DiskDrive");
-                using var results = searcher.Get();
-                var items = new List<DiskDisplayItem>();
-                foreach (System.Management.ManagementObject disk in results)
-                {
-                    var index = Convert.ToInt32(disk["Index"]);
-                    var model = disk["Model"]?.ToString() ?? "Unknown";
-                    var sizeBytes = Convert.ToUInt64(disk["Size"] ?? 0);
-                    var partitions = disk["Partitions"]?.ToString() ?? "0";
-                    var status = disk["Status"]?.ToString() ?? "";
-                    items.Add(new DiskDisplayItem
-                    {
-                        DiskId = $"Disk {index}",
-                        Model = model,
-                        SizeText = FormatSizeHuman(sizeBytes),
-                        Partitions = partitions,
-                        Status = status,
-                        DiskIndex = index
-                    });
-                }
-                items.Sort((a, b) => a.DiskIndex.CompareTo(b.DiskIndex));
-                Dispatcher.Invoke(() =>
-                {
-                    foreach (var item in items)
-                        _recoverBmDiskList!.Items.Add(item);
-                });
+                items = EnumerateBareMetalDisksViaWmi();
             }
             catch (Exception ex)
             {
+                wmiError = ex.Message;
+                items = new List<DiskDisplayItem>();
+            }
+#endif
+
+            if (items.Count == 0)
+            {
+                var native = PhysicalDiskNative.EnumerateBareMetalDisks();
+                foreach (var row in native)
+                {
+                    items.Add(new DiskDisplayItem
+                    {
+                        DiskId = $"Disk {row.DiskIndex}",
+                        Model = row.Model,
+                        SizeText = FormatSizeHuman(row.SizeBytes),
+                        Partitions = row.Partitions,
+                        Status = row.Status,
+                        DiskIndex = row.DiskIndex
+                    });
+                }
+            }
+
+            if (items.Count == 0)
+            {
                 Dispatcher.Invoke(() =>
                 {
-                    AppendOutput($"[{DateTime.Now:T}] [bare_metal] Disk enumeration failed: {ex.Message}");
-                    ShowFeedbackOnDispatcher("Could not enumerate disks: " + ex.Message, true);
+                    var detail = wmiError != null ? wmiError : "No physical disks found.";
+                    AppendOutput($"[{DateTime.Now:T}] [bare_metal] Disk enumeration failed: {detail}");
+                    ShowFeedbackOnDispatcher("Could not enumerate disks: " + detail, true);
                 });
+                return;
             }
+
+            items.Sort((a, b) => a.DiskIndex.CompareTo(b.DiskIndex));
+            Dispatcher.Invoke(() =>
+            {
+                if (wmiError != null)
+                    AppendOutput($"[{DateTime.Now:T}] [bare_metal] WMI unavailable ({wmiError}); listed disks via physical scan.");
+                foreach (var item in items)
+                    _recoverBmDiskList!.Items.Add(item);
+            });
         });
+    }
+
+    private static List<DiskDisplayItem> EnumerateBareMetalDisksViaWmi()
+    {
+        using var searcher = new System.Management.ManagementObjectSearcher(
+            "SELECT DeviceID, Model, Size, Partitions, Status, Index FROM Win32_DiskDrive");
+        using var results = searcher.Get();
+        var items = new List<DiskDisplayItem>();
+        foreach (System.Management.ManagementObject disk in results)
+        {
+            var index = Convert.ToInt32(disk["Index"]);
+            var model = disk["Model"]?.ToString() ?? "Unknown";
+            var sizeBytes = Convert.ToUInt64(disk["Size"] ?? 0);
+            var partitions = disk["Partitions"]?.ToString() ?? "0";
+            var status = disk["Status"]?.ToString() ?? "";
+            items.Add(new DiskDisplayItem
+            {
+                DiskId = $"Disk {index}",
+                Model = model,
+                SizeText = FormatSizeHuman(sizeBytes),
+                Partitions = partitions,
+                Status = status,
+                DiskIndex = index
+            });
+        }
+
+        return items;
+    }
+
+    private void ResetWinPeRestoreTelemetryState()
+    {
+        _winPeRestoreTelemetryEtaSec = 0;
+        _winPeRestoreTelemetryElapsedSec = 0;
+        _winPeRestoreLastProgressUiUtc = DateTime.MinValue;
+    }
+
+    private void QueueWinPeRestoreTelemetryLine(string line, string title)
+    {
+        Dispatcher.BeginInvoke(DispatcherPriority.Normal, new Action(() => ApplyWinPeRestoreTelemetryLine(line, title)));
+    }
+
+    private void ApplyWinPeRestoreTelemetryLine(string line, string title)
+    {
+        if (string.IsNullOrWhiteSpace(line)) return;
+        var parts = line.Split('\t');
+        if (parts.Length < 1) return;
+        var k = parts[0].Trim();
+
+        if (string.Equals(k, "STATS2", StringComparison.Ordinal) && parts.Length >= 5)
+        {
+            if (ulong.TryParse(parts[3], NumberStyles.None, CultureInfo.InvariantCulture, out var eta))
+                _winPeRestoreTelemetryEtaSec = eta;
+            if (ulong.TryParse(parts[4], NumberStyles.None, CultureInfo.InvariantCulture, out var el))
+                _winPeRestoreTelemetryElapsedSec = el;
+            return;
+        }
+
+        if (string.Equals(k, "PROGRESS", StringComparison.Ordinal) && parts.Length >= 3
+            && ulong.TryParse(parts[1], NumberStyles.None, CultureInfo.InvariantCulture, out var cur)
+            && ulong.TryParse(parts[2], NumberStyles.None, CultureInfo.InvariantCulture, out var tot))
+        {
+            var now = DateTime.UtcNow;
+            if (tot > 0 && cur < tot)
+            {
+                var pctGuess = (int)Math.Clamp((double)cur * 100.0 / tot, 0, 100);
+                if (pctGuess < 99 && (now - _winPeRestoreLastProgressUiUtc).TotalMilliseconds < 200)
+                    return;
+            }
+
+            _winPeRestoreLastProgressUiUtc = now;
+
+            var indet = tot == 0;
+            int displayPct;
+            double? barExact = null;
+            if (!indet)
+            {
+                displayPct = (int)Math.Clamp((double)cur * 100.0 / tot, 0, 100);
+                if (displayPct == 0 && cur > 0) displayPct = 1;
+                else if (displayPct == 0 && cur == 0 && tot > 0) displayPct = 1;
+                barExact = displayPct;
+            }
+            else
+            {
+                displayPct = cur > 0 ? 1 : 0;
+            }
+
+            var detail = FormatProgressDetail(displayPct, barExact, cur, tot, _winPeRestoreTelemetryEtaSec, _winPeRestoreTelemetryElapsedSec);
+            var text = string.IsNullOrEmpty(detail) ? title : $"{title}  {detail}";
+            UpdateGlobalActivityBar("restore", text, displayPct, indeterminate: indet, showCancel: false, progressBarExactPercent: barExact);
+            return;
+        }
+
+        if (string.Equals(k, "PHASE", StringComparison.Ordinal) && parts.Length >= 2)
+        {
+            var phaseName = parts[1].Trim();
+            if (string.IsNullOrEmpty(phaseName)) return;
+            ulong ptot = 0;
+            var hasByteTotal = parts.Length >= 4
+                               && ulong.TryParse(parts[3], NumberStyles.None, CultureInfo.InvariantCulture, out ptot)
+                               && ptot > 0;
+            var text = hasByteTotal
+                ? $"{title}: {phaseName} ({FormatByteCount(ptot)})"
+                : $"{title}: {phaseName}";
+            UpdateGlobalActivityBar("restore", text, 1, indeterminate: !hasByteTotal, showCancel: false);
+        }
     }
 
     private async Task BareMetalRestoreAsync()
@@ -1358,8 +1484,9 @@ public partial class MainWindow
 
         _busyRing.IsIndeterminate = true;
         _statusText.Text = "Restoring to disk...";
+        ResetWinPeRestoreTelemetryState();
 #if BSAFE_RECOVERY_MEDIA
-        UpdateGlobalActivityBar("restore", "Starting bare metal restore...", 1, indeterminate: false, showCancel: false);
+        UpdateGlobalActivityBar("restore", "Starting bare metal restore...", 0, indeterminate: true, showCancel: false);
 #else
         UpdateGlobalActivityBar("restore", "Starting bare metal restore...", 1, indeterminate: false, showCancel: true);
 #endif
@@ -1368,7 +1495,7 @@ public partial class MainWindow
         {
             string output;
 #if BSAFE_RECOVERY_MEDIA
-            var (code, stdout, stderr) = await RecoveryEnvironment.RunAsync(args, TimeSpan.FromHours(8));
+            var (code, stdout, stderr) = await RecoveryEnvironment.RunAsync(args, TimeSpan.FromHours(8), onStdoutLine: line => QueueWinPeRestoreTelemetryLine(line, "Bare metal restore"));
             ok = code == 0;
             output = string.IsNullOrWhiteSpace(stdout) ? stderr : stdout;
             AppendOutput($"[{DateTime.Now:T}] [bare_metal] {(ok ? "OK" : "ERROR")} exit {code}");
@@ -1403,7 +1530,7 @@ public partial class MainWindow
         {
             _busyRing.IsIndeterminate = false;
             _statusText.Text = ok ? "Done: bare metal restore" : "Error: bare metal restore";
-            if (!ok) HideGlobalActivityBar();
+            HideGlobalActivityBar();
         }
     }
 
@@ -1515,14 +1642,16 @@ public partial class MainWindow
     {
         repoRoot = "";
         manifestBaseName = null;
+        var trimmed = fullPath.Trim().Replace('/', '\\');
         string normalized;
         try
         {
-            normalized = Path.GetFullPath(fullPath);
+            // GetFullPath can mis-handle or throw for some UNC/device forms; keep typed path as-is.
+            normalized = IsUncPath(trimmed) ? trimmed : Path.GetFullPath(trimmed);
         }
         catch
         {
-            normalized = fullPath.Trim();
+            normalized = trimmed;
         }
 
         var fileName = Path.GetFileName(normalized);
@@ -2502,8 +2631,9 @@ public partial class MainWindow
 
         _busyRing.IsIndeterminate = true;
         _statusText.Text = "Restoring to image...";
+        ResetWinPeRestoreTelemetryState();
 #if BSAFE_RECOVERY_MEDIA
-        UpdateGlobalActivityBar("restore", "Starting restore...", 1, indeterminate: false, showCancel: false);
+        UpdateGlobalActivityBar("restore", "Starting restore...", 0, indeterminate: true, showCancel: false);
 #else
         UpdateGlobalActivityBar("restore", "Starting restore...", 1, indeterminate: false, showCancel: true);
 #endif
@@ -2512,7 +2642,7 @@ public partial class MainWindow
         {
             string output;
 #if BSAFE_RECOVERY_MEDIA
-            var (imgCode, imgOut, imgErr) = await RecoveryEnvironment.RunAsync(args, TimeSpan.FromHours(8));
+            var (imgCode, imgOut, imgErr) = await RecoveryEnvironment.RunAsync(args, TimeSpan.FromHours(8), onStdoutLine: line => QueueWinPeRestoreTelemetryLine(line, "Restore"));
             ok = imgCode == 0;
             output = string.IsNullOrWhiteSpace(imgOut) ? imgErr : imgOut;
             AppendOutput($"[{DateTime.Now:T}] [recover] {(ok ? "OK" : "ERROR")} exit {imgCode}");
@@ -2547,7 +2677,7 @@ public partial class MainWindow
         {
             _busyRing.IsIndeterminate = false;
             _statusText.Text = ok ? "Done: restore" : "Error: restore";
-            if (!ok) HideGlobalActivityBar();
+            HideGlobalActivityBar();
         }
     }
 

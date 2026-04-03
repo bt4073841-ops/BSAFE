@@ -70,6 +70,20 @@ function downloads_list(string $dir): array {
     return $list;
 }
 
+/**
+ * Stable release row id (same pattern as admin add-release); used for checksum URLs.
+ */
+function downloads_release_row_id(array $r): string {
+    $id = trim((string) ($r['id'] ?? ''));
+    if ($id !== '') {
+        return $id;
+    }
+    $version = (string) ($r['version'] ?? '');
+    $channel = (string) ($r['channel'] ?? 'stable');
+    $pt = strtolower((string) ($r['productType'] ?? $r['product_type'] ?? 'agent'));
+    return 'rel-' . preg_replace('/[^a-z0-9.]/i', '-', $version) . '-' . preg_replace('/[^a-z0-9]/i', '-', $channel) . '-' . $pt;
+}
+
 function downloads_format_size(int $bytes): string {
     if ($bytes >= 1073741824) {
         return number_format($bytes / 1073741824, 1) . ' GB';

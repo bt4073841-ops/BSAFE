@@ -192,7 +192,7 @@ report-email-get, report-email-set, report-email-clear, report-email-test</pre>
       <table>
         <thead><tr><th>Item</th><th>Details</th></tr></thead>
         <tbody>
-          <tr><td>Binaries</td><td><code>bsafe.exe</code>, <code>bsafe_service.exe</code>, <code>bsafe_ui.exe</code> to <code>[INSTALLFOLDER]</code> (default <code>C:\Program Files\BSAFE\</code>)</td></tr>
+          <tr><td>Binaries</td><td><code>bsafe.exe</code> and <code>bsafe_service.exe</code> always; <code>bsafe_ui.exe</code> plus self-contained .NET 8 Windows Desktop runtime files when the <strong>BSAFE Agent (desktop UI)</strong> feature is selected (omitted on Windows Server Core by default; see installer notes)</td></tr>
           <tr><td>System PATH</td><td>Appends <code>[INSTALLFOLDER]</code> to system PATH so <code>bsafe.exe</code> is globally accessible from any terminal</td></tr>
           <tr><td>Windows service</td><td><code>BSAFEService</code> (auto-start, LocalSystem)</td></tr>
           <tr><td>Environment variables</td><td><code>BSAFE_BRAND_DOMAIN</code>, <code>BSAFE_PORTAL_URL</code>, <code>BSAFE_LICENSE_SERVER_URL</code></td></tr>
@@ -210,7 +210,7 @@ report-email-get, report-email-set, report-email-clear, report-email-test</pre>
           <tr><td><code>bsafe</code></td><td>C++ console</td><td><code>bsafe.exe</code> (CLI agent)</td></tr>
           <tr><td><code>bsafe_service</code></td><td>C++ console/service</td><td><code>bsafe_service.exe</code></td></tr>
           <tr><td><code>bsafe_core</code></td><td>C++ static library</td><td>Linked by service (spawn/orchestrate CLI)</td></tr>
-          <tr><td><code>bsafe_ui</code></td><td>C# WPF (.NET 8)</td><td><code>bsafe_ui.exe</code> (local configurator)</td></tr>
+          <tr><td><code>bsafe_ui</code></td><td>C# WPF (.NET 8)</td><td><code>bsafe_ui.exe</code> (local configurator); MSI ships self-contained runtime alongside the exe</td></tr>
           <tr><td><code>bsafe_manager</code></td><td>C++ HTTPS server</td><td><code>bsafe_manager.exe</code> (management dashboard)</td></tr>
           <tr><td><code>bsafe_installer</code></td><td>WiX v4</td><td><code>bsafe_agent.msi</code> (agent install package)</td></tr>
           <tr><td><code>licensing-php</code></td><td>PHP</td><td>Licensing API and web portal. Full portal and API (Stripe, PayPal, SMTP, SQLite or JSON storage).</td></tr>

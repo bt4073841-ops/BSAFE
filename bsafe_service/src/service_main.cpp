@@ -37,7 +37,7 @@
 #include "bsafe_smtp.h"
 
 #ifndef BSAFE_VERSION_DEFAULT
-#define BSAFE_VERSION_DEFAULT "0.0.0.1"
+#define BSAFE_VERSION_DEFAULT "0.1.0.0"
 #endif
 
 namespace fs = std::filesystem;
@@ -906,12 +906,12 @@ static std::vector<std::wstring> collect_destination_repos() {
 static std::vector<ScheduledPlan> list_scheduled_plans_for_repo(const std::wstring& repo) {
   std::vector<ScheduledPlan> out;
   if (!BsafeCore::EnsureRepoConnected(repo)) {
-    append_audit_log("scheduler: could not connect to repo " + narrow_utf8(repo) + " (UNC credentials or network?). No scheduled plans run for this repo.", BsafeStructuredLog::Level::Warn);
+    append_audit_log("scheduler: repo unreachable " + narrow_utf8(repo) + " (UNC/network); no plans run", BsafeStructuredLog::Level::Warn);
     return out;
   }
   auto r = BsafeCore::PlanList(repo);
   if (r.exitCode != 0) {
-    append_audit_log("scheduler: plan-list failed for repo " + narrow_utf8(repo) + " exitCode=" + std::to_string(r.exitCode) + ". No scheduled plans run.", BsafeStructuredLog::Level::Warn);
+    append_audit_log("scheduler: plan-list exit " + std::to_string(r.exitCode) + " repo=" + narrow_utf8(repo), BsafeStructuredLog::Level::Warn);
     return out;
   }
   std::istringstream in(r.output);
@@ -978,9 +978,8 @@ static void scheduler_loop() {
             if (it != g_lastScheduleFireMinute.end() && it->second == dueSlotKey) continue;
             g_lastScheduleFireMinute[planKey] = dueSlotKey;
           }
-          append_audit_log("scheduler: starting plan " + p.name + " repo=" + narrow_utf8(p.repo) +
-                           (exactMinute ? " (scheduled time reached)"
-                                        : " (catch-up run within grace window after scheduled minute)"),
+          append_audit_log("scheduler: start plan=" + p.name + " repo=" + narrow_utf8(p.repo) +
+                           (exactMinute ? " on-time" : " catch-up"),
                            BsafeStructuredLog::Level::Info);
           run_scheduled_plan(p);
           if (g_stopping.load()) break;
@@ -1034,6 +1033,16 @@ static void apply_service_recovery_policy() {
   CloseServiceHandle(scm);
 }
 
+static constexpr size_t kMaxRunProcessCapture = 256u * 1024u;
+static constexpr size_t kMaxIpcStatusResponseBytes = 64u * 1024u;
+
+static void append_output_capped(std::string* output, const char* p, size_t len) {
+  if (!output || len == 0 || output->size() >= kMaxRunProcessCapture) return;
+  size_t take = len;
+  if (output->size() + take > kMaxRunProcessCapture) take = kMaxRunProcessCapture - output->size();
+  output->append(p, take);
+}
+
 static int run_process(const std::wstring& exe, const std::wstring& args, DWORD timeoutMs, std::string* output = nullptr) {
   std::wstring cmd = L"\"" + exe + L"\" " + args;
   std::wstring mutableCmd = cmd;
@@ -1067,7 +1076,7 @@ static int run_process(const std::wstring& exe, const std::wstring& args, DWORD 
   if (output) {
     char buf[2048];
     DWORD n = 0;
-    while (ReadFile(outR, buf, sizeof(buf), &n, nullptr) && n > 0) output->append(buf, buf + n);
+    while (ReadFile(outR, buf, sizeof(buf), &n, nullptr) && n > 0) append_output_capped(output, buf, n);
   }
   CloseHandle(outR);
   CloseHandle(pi.hProcess);
@@ -1804,7 +1813,7 @@ static void update_activity_from_telemetry(const MachineTelemetryState& mt) {
 static void run_scheduled_plan_worker(ScheduledPlan p) {
   bool expected = false;
   if (!g_backupRunning.compare_exchange_strong(expected, true)) {
-    append_audit_log("scheduler skipping plan " + p.name + ": another backup is already running", BsafeStructuredLog::Level::Warn);
+    append_audit_log("scheduler: skip plan=" + p.name + " (backup already running)", BsafeStructuredLog::Level::Warn);
     return;
   }
   struct BackupGuard { ~BackupGuard() { g_backupRunning.store(false); } } backupGuard;
@@ -1887,7 +1896,7 @@ static void run_scheduled_plan_worker(ScheduledPlan p) {
   bool snapshotStallTriggered = false;
   auto r = run_with_watchdog(args, true, snapshotStallTriggered);
   if (snapshotStallTriggered && !g_backupCancelRequested.load() && !g_stopping.load()) {
-    append_audit_log("scheduler backup snapshot stage stalled; retrying with --vss-no-writers", BsafeStructuredLog::Level::Warn);
+    append_audit_log("scheduler: snapshot stalled; retry --vss-no-writers", BsafeStructuredLog::Level::Warn);
     {
       std::lock_guard<std::mutex> lock(g_activityMtx);
       g_activity.status = "running";
@@ -1950,7 +1959,7 @@ static void run_scheduled_plan(const ScheduledPlan& p) {
 static void run_plan_run_worker(std::wstring repo, std::string planName, std::string password) {
   bool expected = false;
   if (!g_backupRunning.compare_exchange_strong(expected, true)) {
-    append_audit_log("plan_run skipping " + planName + ": another backup is already running", BsafeStructuredLog::Level::Warn);
+    append_audit_log("plan_run: skip plan=" + planName + " (backup already running)", BsafeStructuredLog::Level::Warn);
     std::lock_guard<std::mutex> lock(g_activityMtx);
     g_activity.status = "failure";
     g_activity.phase = "rejected";
@@ -2031,7 +2040,7 @@ static void run_plan_run_worker(std::wstring repo, std::string planName, std::st
   bool snapshotStallTriggered = false;
   auto r = run_with_watchdog(args, true, snapshotStallTriggered);
   if (snapshotStallTriggered && !g_backupCancelRequested.load() && !g_stopping.load()) {
-    append_audit_log("manual backup snapshot stage stalled; retrying with --vss-no-writers", BsafeStructuredLog::Level::Warn);
+    append_audit_log("manual: snapshot stalled; retry --vss-no-writers", BsafeStructuredLog::Level::Warn);
     {
       std::lock_guard<std::mutex> lock(g_activityMtx);
       g_activity.status = "running";
@@ -2591,6 +2600,8 @@ static BsafeIpc::Message handle_request(const BsafeIpc::Message& req) {
     bool needSha256 = (sigPolicy == "sha256-required" || sigPolicy == "authenticode+sha256");
     bool needAuthenticode = (sigPolicy == "authenticode" || sigPolicy == "authenticode+sha256");
     std::string authSubject = get_registry_string(HKEY_LOCAL_MACHINE, L"SOFTWARE\\bsafe\\Config", L"SigningSubject", "");
+    if (sigPolicy == "none")
+      append_audit_log("update: SigningPolicy=none (MSI not verified)", BsafeStructuredLog::Level::Warn);
 
     if (st.pendingSha256.empty() && needSha256) {
       st.lastError = "server did not provide sha256 and SigningPolicy requires it";
@@ -2650,7 +2661,10 @@ static BsafeIpc::Message handle_request(const BsafeIpc::Message& req) {
         DWORD r = 0;
         std::string in;
         while (ReadFile(h, b, sizeof(b), &r, nullptr) && r > 0) {
-          in.append(b, b + r);
+          if (in.size() >= kMaxIpcStatusResponseBytes) break;
+          size_t take = r;
+          if (in.size() + take > kMaxIpcStatusResponseBytes) take = kMaxIpcStatusResponseBytes - in.size();
+          in.append(b, take);
           if (in.find("\n\n") != std::string::npos) break;
         }
         CloseHandle(h);
@@ -3813,11 +3827,11 @@ static void try_license_refresh_if_due() {
       errBlob.find("404") != std::string::npos) {
     (void)BsafeCore::LicenseClearCache();
     g_license_server_unreachable.store(false);
-    append_audit_log("license refresh failed (revoked/expired), cache cleared", BsafeStructuredLog::Level::Info);
+    append_audit_log("license: refresh failed (revoked/expired); cache cleared", BsafeStructuredLog::Level::Info);
     return;
   }
   g_license_server_unreachable.store(true);
-  append_audit_log("license refresh failed (license server unreachable), notifying Manager", BsafeStructuredLog::Level::Warn);
+  append_audit_log("license: server unreachable; notifying Manager", BsafeStructuredLog::Level::Warn);
 }
 
 struct LicenseHeartbeatSnapshot {
@@ -4645,7 +4659,7 @@ static void WINAPI service_main(DWORD, LPWSTR*) {
     }
     trustMode = lower_ascii_copy(trim_copy(trustMode));
     if (trustMode == "off") {
-      append_audit_log("LocalIpcTrustMode=off: any local process can connect to the service. Use enforced or permissive for production.", BsafeStructuredLog::Level::Warn);
+      append_audit_log("ipc: LocalIpcTrustMode=off (any local client); use enforced or permissive in production", BsafeStructuredLog::Level::Warn);
     }
   }
 
