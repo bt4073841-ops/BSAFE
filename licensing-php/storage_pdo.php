@@ -70,6 +70,17 @@ class PdoStore implements LicensingStorageInterface {
         }
     }
 
+    public function listOrphanedExternalIdentities(): array {
+        $sql = 'SELECT e.id, e.user_id, e.provider, e.provider_sub, e.email, e.created_at, e.last_login_at
+                FROM external_identities e
+                LEFT JOIN users u ON u.id = e.user_id
+                WHERE u.id IS NULL
+                ORDER BY e.last_login_at DESC';
+        $st = $this->pdo->query($sql);
+        $rows = $st ? $st->fetchAll(PDO::FETCH_ASSOC) : [];
+        return is_array($rows) ? $rows : [];
+    }
+
     public function getUserMfaEnabled(string $userId): bool {
         $st = $this->pdo->prepare('SELECT mfa_email_enabled FROM user_profiles WHERE user_id = ?');
         $st->execute([$userId]);

@@ -3,7 +3,7 @@
  * BSAFE Licensing Admin (PHP) - CLI and web.
  * Auth: Admin panel access is portal-only. Sign in at the main site with a user that has the admin role; then the short-lived admin session grants access via a per-session route alias.
  * Portal sign in uses api.php: users table + JWT (bsafe_auth). Admin role in DB only affects portal nav; the real admin UI is reached through a session-bound alias.
- * CLI: php admin.php show-plans | list-users | list-licenses | list-activations | list-admins
+ * CLI: php admin.php show-plans | list-users | list-licenses | list-activations | list-admins | list-oauth-orphans
  *      php admin.php show-site-url | set-site-url --url https://www.example.com
  *      php admin.php create-user --email x --password y
  *      php admin.php create-admin [--email x] [--password y]

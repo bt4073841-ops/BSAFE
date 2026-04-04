@@ -150,6 +150,7 @@ Args ParseArgs(int argc, char** argv) {
     else if (k == "--dry-run") a.dryRun = true;
     else if (k == "--gc-after") a.gcAfter = true;
     else if (k == "--capture-pe-drivers") a.capturePeDrivers = true;
+    else if (k == "--no-capture-pe-drivers") a.capturePeDrivers = false;
     else if (k == "--no-details") a.noDetails = true;
     else if (k == "--no-transient") { a.noTransientBackup = true; a.includeTransient = false; a.transientSettingSpecified = true; }
     else if (k == "--include-transient") { a.includeTransient = true; a.noTransientBackup = false; a.transientSettingSpecified = true; }
@@ -442,7 +443,8 @@ OPTIONAL:
                      (AddToSnapshotSet 0x8004230e). Backup is crash-consistent. --resume not supported.
   --no-reg       No registry (e.g. Windows PE); requires explicit --repo
   --gc-after     After success, run gc to apply retention (from repo bsafe.bst)
-  --capture-pe-drivers  After success, export driver packages to <repo>\\repo\\pe-drivers\\packages (copy into WinPE USB BSAFE-PE-Drivers)
+  --no-capture-pe-drivers  Skip exporting driver packages for WinPE (default is to export after backup)
+  --capture-pe-drivers     Same as default; kept for compatibility
   --no-details   Do not write machine details to bsafe.bst (default: write at start of backup)
   --include-transient  Include built-in transient OS files (they are excluded by default):
                  1=\\pagefile.sys

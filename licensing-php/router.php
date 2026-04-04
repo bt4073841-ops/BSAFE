@@ -305,7 +305,7 @@ if ($page === 'oauth') {
         $now = gmdate('Y-m-d\TH:i:s\Z');
 
         $identity = $store->findExternalIdentity($provider, $providerSub);
-        $userId = is_array($identity) ? (string) ($identity['user_id'] ?? '') : '';
+        $userId = is_array($identity) ? trim((string) ($identity['user_id'] ?? '')) : '';
         if ($userId === '') {
             $existing = $store->findUserByEmail($emailNorm);
             if ($existing && !empty($existing['id'])) {
@@ -323,8 +323,19 @@ if ($page === 'oauth') {
             }
         }
         $user = $store->findUserById($userId);
+        // Orphaned OAuth row: external_identities.user_id points at a missing users row (e.g. user deleted in admin).
+        if (!$user && $userId !== '') {
+            $byEmail = $store->findUserByEmail($emailNorm);
+            if ($byEmail && !empty($byEmail['id'])) {
+                $userId = (string) $byEmail['id'];
+                $user = $store->findUserById($userId);
+                oauth_social_log($oauthDataDir, "HEAL oauth identity had stale user_id; relinked $provider sub=" . substr($providerSub, 0, 24) . "... to user=$userId");
+            }
+        }
         if (!$user) {
-            $oauthFail('Could not load user account. Please try again.');
+            oauth_social_log($oauthDataDir, 'FAIL findUserById after oauth userId=' . $userId . ' email=' . $emailNorm
+                . ' has_identity=' . (is_array($identity) ? 'yes' : 'no'));
+            $oauthFail('Could not load user account. Please try again. If this continues, ask support to check the server OAuth log.');
         }
         if (strtolower((string) ($user['account_status'] ?? 'active')) === 'hold') {
             // If the user has local_password_auth disabled, it was created by OAuth (not manually).
@@ -332,6 +343,11 @@ if ($page === 'oauth') {
             if (empty($user['local_password_auth']) || (string) $user['local_password_auth'] === '0') {
                 $store->setUserAccountStatus($userId, 'active');
                 oauth_social_log($oauthDataDir, "REACTIVATED oauth-created user=$userId (was hold)");
+                $user = $store->findUserById($userId);
+                if (!$user) {
+                    oauth_social_log($oauthDataDir, 'FAIL findUserById after reactivate userId=' . $userId);
+                    $oauthFail('Could not load user account. Please try again.');
+                }
             } else {
                 $oauthFail('Account is on hold. Contact support.');
             }

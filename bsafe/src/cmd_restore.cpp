@@ -711,7 +711,15 @@ static DiskManifestV2 ReadDiskManifestV2(const fs::path& repoRoot, const fs::pat
 
   // Parse volume objects
   // This is a pragmatic parser for our own output, not a general JSON parser.
-  std::regex volRg("\\{\\s*\"volume\"\\s*:\\s*\"([^\"]*)\"\\s*,\\s*\"fs\"\\s*:\\s*\"([^\"]*)\"\\s*,\\s*\"start\"\\s*:\\s*([0-9]+)\\s*,\\s*\"length\"\\s*:\\s*([0-9]+)\\s*,\\s*\"manifest\"\\s*:\\s*\"([^\"]*)\"\\s*\\}");
+  // Pragmatic match for cmd_backup_disk .bdm objects; optional partition_role and extent_fingerprint before manifest.
+  std::regex volRg(
+      "\\{\\s*\"volume\"\\s*:\\s*\"([^\"]*)\"\\s*,"
+      "\\s*\"fs\"\\s*:\\s*\"([^\"]*)\"\\s*,"
+      "\\s*\"start\"\\s*:\\s*([0-9]+)\\s*,"
+      "\\s*\"length\"\\s*:\\s*([0-9]+)\\s*,"
+      "\\s*(?:\"partition_role\"\\s*:\\s*\"([^\"]*)\"\\s*,)?"
+      "\\s*(?:\"extent_fingerprint\"\\s*:\\s*\"([^\"]*)\"\\s*,)?"
+      "\\s*\"manifest\"\\s*:\\s*\"([^\"]*)\"\\s*\\}");
   auto it = std::sregex_iterator(txt.begin(), txt.end(), volRg);
   auto end = std::sregex_iterator();
   for (; it != end; ++it) {
@@ -720,7 +728,7 @@ static DiskManifestV2 ReadDiskManifestV2(const fs::path& repoRoot, const fs::pat
     e.fs = (*it)[2].str();
     e.start = std::stoull((*it)[3].str());
     e.length = std::stoull((*it)[4].str());
-    e.manifestFileName = fs::path(widen((*it)[5].str()));
+    e.manifestFileName = fs::path(widen((*it)[7].str()));
     dm.vols.push_back(std::move(e));
   }
 

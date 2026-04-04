@@ -954,6 +954,8 @@ std::string ListDiskVolumes(const std::wstring& repo, const std::string& bdmFile
       "\\s*\"fs\"\\s*:\\s*\"([^\"]*)\"\\s*,"
       "\\s*\"start\"\\s*:\\s*([0-9]+)\\s*,"
       "\\s*\"length\"\\s*:\\s*([0-9]+)\\s*,"
+      "\\s*(?:\"partition_role\"\\s*:\\s*\"([^\"]*)\"\\s*,)?"
+      "\\s*(?:\"extent_fingerprint\"\\s*:\\s*\"([^\"]*)\"\\s*,)?"
       "\\s*\"manifest\"\\s*:\\s*\"([^\"]*)\"\\s*\\}");
     auto it = std::sregex_iterator(txt.begin(), txt.end(), volRg);
     auto end = std::sregex_iterator();
@@ -963,7 +965,7 @@ std::string ListDiskVolumes(const std::wstring& repo, const std::string& bdmFile
     } catch (...) {
     }
     for (; it != end; ++it) {
-      std::string manifest = (*it)[5].str();
+      std::string manifest = (*it)[7].str();
       fs::path mp(manifest);
       fs::path bsmSafe = mp.filename();
       if (bsmSafe.empty() || bsmSafe.native() == L"." || bsmSafe.native() == L"..") continue;
@@ -974,6 +976,7 @@ std::string ListDiskVolumes(const std::wstring& repo, const std::string& bdmFile
       std::string fsType = (*it)[2].str();
       std::string start = (*it)[3].str();
       std::string length = (*it)[4].str();
+      std::string role = (*it)[5].str();
       uint64_t sizeBytes = 0;
       fs::path manPath = RepoManifestsDir(repoRoot) / bsmName;
       try {
@@ -994,7 +997,7 @@ std::string ListDiskVolumes(const std::wstring& repo, const std::string& bdmFile
         } catch (...) {
         }
       }
-      out << "VOL\t" << bsmName << "\t" << volume << "\t" << fsType << "\t" << start << "\t" << sizeBytes << "\t"
+      out << "VOL\t" << bsmName << "\t" << volume << "\t" << fsType << "\t" << role << "\t" << start << "\t" << sizeBytes << "\t"
           << backupStored << "\n";
     }
   } catch (...) {}

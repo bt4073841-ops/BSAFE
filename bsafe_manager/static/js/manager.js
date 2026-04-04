@@ -2575,13 +2575,22 @@ async function loadRecoverBdmDiskVolumes(bdmFilename) {
   for (var i = 0; i < lines.length; i++) {
     var p = lines[i].split('\t');
     if (p[0] === 'VOL' && p.length >= 6) {
+      var role = '';
+      var startIdx = 4, lenIdx = 5, backupIdx = 6;
+      if (p.length >= 8) {
+        role = p[4];
+        startIdx = 5;
+        lenIdx = 6;
+        backupIdx = 7;
+      }
       vols.push({
         bsm: p[1],
         label: p[2],
         fs: p[3],
-        startBytes: p[4],
-        lengthBytes: p[5],
-        backupBytes: p.length > 6 ? p[6] : '0'
+        role: role,
+        startBytes: p[startIdx],
+        lengthBytes: p[lenIdx],
+        backupBytes: p.length > backupIdx ? p[backupIdx] : '0'
       });
     }
   }
@@ -2595,7 +2604,7 @@ function renderDiskVolumesPicker(vols) {
   if (!el) return;
   if (!vols || !vols.length) { el.innerHTML = ''; if (panel) panel.style.display = 'none'; return; }
   if (panel) panel.style.display = '';
-  var h = '<table class="recover-snapshot-table"><thead><tr><th>Volume</th><th>Filesystem</th><th>Source size</th><th>Backup size</th><th>Manifest</th></tr></thead><tbody>';
+  var h = '<table class="recover-snapshot-table"><thead><tr><th>Volume</th><th>Role</th><th>Filesystem</th><th>Source size</th><th>Backup size</th><th>Manifest</th></tr></thead><tbody>';
   for (var i = 0; i < vols.length; i++) {
     var v = vols[i];
     var sizeStr = fmtSizeBytes(v.lengthBytes || '0');
@@ -2603,6 +2612,7 @@ function renderDiskVolumesPicker(vols) {
     var backupStr = (!isNaN(bb) && bb > 0) ? fmtSizeBytes(bb) : '\u2014';
     h += '<tr class="recover-snap-row" data-bsm="' + escAttr(v.bsm) + '" onclick="selectDiskVolumeBsm(this)">';
     h += '<td style="font-weight:600">' + escHtml(v.label || 'Unknown') + '</td>';
+    h += '<td>' + escHtml(v.role || '') + '</td>';
     h += '<td>' + escHtml(v.fs || '') + '</td>';
     h += '<td>' + escHtml(sizeStr) + '</td>';
     h += '<td>' + escHtml(backupStr) + '</td>';

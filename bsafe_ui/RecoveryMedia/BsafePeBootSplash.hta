@@ -1,0 +1,86 @@
+<html>
+<head>
+<meta http-equiv="x-ua-compatible" content="ie=9" />
+<title>BSAFE Recovery</title>
+<HTA:APPLICATION
+  id="BsafePeSplash"
+  applicationname="BSAFE Recovery"
+  border="none"
+  caption="no"
+  maximizebutton="no"
+  minimizebutton="no"
+  sysmenu="no"
+  showintaskbar="no"
+  singleinstance="yes"
+  scroll="no"
+/>
+<style type="text/css">
+  body {
+    margin: 0;
+    padding: 10px 12px 8px;
+    text-align: center;
+    background: #141824;
+    color: #e4e9f4;
+    font-family: "Segoe UI", Tahoma, sans-serif;
+    border-top: 1px solid #4a5688;
+    overflow: hidden;
+  }
+  .main { font-size: 15px; font-weight: 600; }
+  .sub { font-size: 12px; margin-top: 5px; color: #a8b0c8; }
+  .hint { font-size: 11px; margin-top: 6px; color: #7a849e; }
+</style>
+<script language="JScript">
+var shell = new ActiveXObject("WScript.Shell");
+var fso = new ActiveXObject("Scripting.FileSystemObject");
+var donePath = shell.ExpandEnvironmentStrings("%SystemRoot%\\Temp\\BSAFE_wpeinit.done");
+var t0 = new Date().getTime();
+var maxMs = 300000;
+
+function positionBar() {
+  try {
+    var w = screen.availWidth;
+    var h = 72;
+    window.resizeTo(w, h);
+    window.moveTo(0, screen.availHeight - h);
+  } catch (e) {}
+}
+
+function tick() {
+  try {
+    if (fso.FileExists(donePath)) {
+      window.close();
+      return;
+    }
+    if ((new Date().getTime() - t0) > maxMs) {
+      window.close();
+      return;
+    }
+  } catch (e) {}
+  window.setTimeout(tick, 200);
+}
+
+var pulseStep = 0;
+function pulse() {
+  var el = document.getElementById("busy");
+  if (el) {
+    pulseStep = (pulseStep + 1) % 4;
+    var s = "Starting";
+    for (var i = 0; i <= pulseStep; i++) s += ".";
+    el.innerText = s;
+  }
+  window.setTimeout(pulse, 420);
+}
+
+window.onload = function () {
+  positionBar();
+  tick();
+  pulse();
+};
+</script>
+</head>
+<body>
+  <div class="main">BSAFE Recovery</div>
+  <div class="sub">Preparing the recovery environment</div>
+  <div id="busy" class="hint">Starting</div>
+</body>
+</html>

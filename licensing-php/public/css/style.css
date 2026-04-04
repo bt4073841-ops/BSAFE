@@ -14,10 +14,11 @@ body.bsafe-admin-page{background:#0b0f19}
   background:
     radial-gradient(1200px 600px at 20% -10%,rgba(37,99,235,.16),transparent 60%),
     radial-gradient(900px 500px at 90% 10%,rgba(22,163,74,.10),transparent 60%),
-    linear-gradient(rgba(11,15,25,.75),rgba(11,15,25,.9)),
+    linear-gradient(rgba(11,15,25,.58),rgba(11,15,25,.74)),
     url('../images/hero-bg-tile.jpg');
-  background-size:auto,auto,auto,auto;
-  background-position:center;
+  /* Cap tile size so high-res JPEGs still repeat at a readable scale (auto = one huge tile = looks zoomed). */
+  background-size:auto,auto,auto,512px auto;
+  background-position:center,center,center,0 0;
   background-repeat:no-repeat,no-repeat,no-repeat,repeat
 }
 

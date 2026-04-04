@@ -353,10 +353,37 @@ function oauth_social_extract_profile(string $provider, array $tokenJson): array
             $userinfo = oauth_social_http_get_json('https://openidconnect.googleapis.com/v1/userinfo', ['Authorization: Bearer ' . $access]);
         } elseif ($provider === 'microsoft') {
             $userinfo = oauth_social_http_get_json('https://graph.microsoft.com/oidc/userinfo', ['Authorization: Bearer ' . $access]);
+            $uiCode = (int) ($userinfo['_http_code'] ?? 0);
+            $subUi = trim((string) ($userinfo['sub'] ?? ''));
+            $emailUi = trim((string) ($userinfo['email'] ?? ''));
+            // If OIDC userinfo is empty or non-2xx (tenant policy, missing scope), try Graph profile.
+            // Azure app registration may need delegated permission Microsoft Graph: User.Read (many tenants already grant with openid profile).
+            $needMe = ($uiCode < 200 || $uiCode >= 300) || ($subUi === '' && $emailUi === '');
+            if ($needMe) {
+                try {
+                    $me = oauth_social_http_get_json('https://graph.microsoft.com/v1.0/me', ['Authorization: Bearer ' . $access]);
+                    $meCode = (int) ($me['_http_code'] ?? 0);
+                    if ($meCode >= 200 && $meCode < 300) {
+                        if ($subUi === '' && !empty($me['id'])) {
+                            $userinfo['sub'] = (string) $me['id'];
+                        }
+                        if ($emailUi === '') {
+                            if (!empty($me['mail'])) {
+                                $userinfo['email'] = (string) $me['mail'];
+                            } elseif (!empty($me['userPrincipalName']) && strpos((string) $me['userPrincipalName'], '@') !== false) {
+                                $userinfo['email'] = (string) $me['userPrincipalName'];
+                            }
+                        }
+                    }
+                } catch (Throwable $e) {
+                    // Keep id_token / partial userinfo only
+                }
+            }
         } elseif ($provider === 'facebook') {
             $userinfo = oauth_social_http_get_json('https://graph.facebook.com/v21.0/me?fields=id,email,name', ['Authorization: Bearer ' . $access]);
         }
     }
+    unset($userinfo['_http_code']);
     $sub = trim((string) (($userinfo['sub'] ?? '') !== '' ? $userinfo['sub'] : ($claims['sub'] ?? '')));
     if ($sub === '' && $provider === 'facebook') {
         $sub = trim((string) ($userinfo['id'] ?? ''));

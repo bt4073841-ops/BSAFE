@@ -147,6 +147,29 @@ bool ReadDiskRegion(uint32_t diskIndex, uint64_t offsetBytes, uint64_t sizeBytes
   return true;
 }
 
+namespace {
+
+void normalize_gpt_guid_inplace(std::wstring& g) {
+  if (g.size() >= 2 && g.front() == L'{' && g.back() == L'}') g = g.substr(1, g.size() - 2);
+  for (auto& c : g) {
+    if (c >= L'A' && c <= L'Z') c = (wchar_t)(c - L'A' + L'a');
+  }
+}
+
+} // namespace
+
+std::string PartitionGptRoleEnglish(const PartitionInfo& part) {
+  if (!part.isGpt || part.gptTypeGuid.empty()) return {};
+  std::wstring g = part.gptTypeGuid;
+  normalize_gpt_guid_inplace(g);
+  // Well-known Windows GPT types (case-insensitive, braces optional).
+  if (g.find(L"c12a7328-f81f-11d2-ba4b-00a0c93ec93b") != std::wstring::npos) return "ESP";
+  if (g.find(L"e3c9e316-0b5c-4db8-817d-f92df00215ae") != std::wstring::npos) return "MSR";
+  if (g.find(L"de94bba4-06d1-4d40-a16a-bfd50179d6ac") != std::wstring::npos) return "Recovery";
+  if (g.find(L"ebd0a0a2-b9e5-4433-87c0-68b6b72699c7") != std::wstring::npos) return "Data";
+  return {};
+}
+
 bool GetVolumeDiskExtent(const std::wstring& volumeGuidRoot, uint32_t diskIndex, uint64_t& startOffset, uint64_t& length) {
   std::wstring vol = volumeGuidRoot;
   if (!vol.empty() && vol.back() == L'\\') vol.pop_back();

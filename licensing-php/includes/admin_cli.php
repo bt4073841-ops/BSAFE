@@ -44,6 +44,16 @@ if ($cmd === 'list-activations') {
     exit(0);
 }
 
+if ($cmd === 'list-oauth-orphans') {
+    $rows = $store->listOrphanedExternalIdentities();
+    echo 'orphans=' . count($rows) . "\n";
+    foreach ($rows as $r) {
+        echo ($r['id'] ?? '') . "\t" . ($r['user_id'] ?? '') . "\t" . ($r['provider'] ?? '') . "\t" . ($r['provider_sub'] ?? '')
+            . "\t" . ($r['email'] ?? '') . "\tcreated=" . ($r['created_at'] ?? '') . "\tlast_login=" . ($r['last_login_at'] ?? '') . "\n";
+    }
+    exit(0);
+}
+
 if ($cmd === 'list-admins') {
     $ids = $store->listAdminUserIds();
     $users = $store->listUsers();

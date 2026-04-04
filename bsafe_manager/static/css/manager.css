@@ -43,8 +43,9 @@ body { background:var(--bg); color:var(--text); font-family:var(--font); line-he
     linear-gradient(rgba(11,15,25,.75), rgba(11,15,25,.9)),
     url('/static/images/hero-bg-tile.jpg');
   background-repeat: no-repeat, no-repeat, no-repeat, repeat;
-  background-size: auto, auto, auto, auto;
-  background-position: center;
+  /* Match portal: cap tile size when hero JPEG is high resolution */
+  background-size: auto, auto, auto, 512px auto;
+  background-position: center, center, center, 0 0;
 }
 
 /* ---- Layout: sidebar + header + main ---- */

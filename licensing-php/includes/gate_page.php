@@ -26,7 +26,7 @@ $domain = $BRANDING['domain'] ?? 'bsafesoft.com';
   <style<?= $n ?>>
   body.gate-page{font-family:'Segoe UI',system-ui,sans-serif;background:#0b0f19;color:#d1d5db;min-height:100vh;margin:0}
   #bsafe-bg-layer{position:fixed;inset:0;z-index:-1;pointer-events:none;background:#0b0f19}
-  #bsafe-bg-layer{background:radial-gradient(1200px 600px at 20% -10%,rgba(37,99,235,.16),transparent 60%),radial-gradient(900px 500px at 90% 10%,rgba(22,163,74,.10),transparent 60%),linear-gradient(rgba(11,15,25,.75),rgba(11,15,25,.9)),url('<?= htmlspecialchars(($base ? $base . '/' : '/') . 'images/hero-bg-tile.jpg') ?>');background-repeat:no-repeat,no-repeat,no-repeat,repeat;background-size:auto,auto,auto,auto;background-position:center}
+  #bsafe-bg-layer{background:radial-gradient(1200px 600px at 20% -10%,rgba(37,99,235,.16),transparent 60%),radial-gradient(900px 500px at 90% 10%,rgba(22,163,74,.10),transparent 60%),linear-gradient(rgba(11,15,25,.75),rgba(11,15,25,.9)),url('<?= htmlspecialchars(($base ? $base . '/' : '/') . 'images/hero-bg-tile.jpg') ?>');background-repeat:no-repeat,no-repeat,no-repeat,repeat;background-size:auto,auto,auto,512px auto;background-position:center,center,center,0 0}
   .gate-hero{min-height:60vh;display:flex;flex-direction:column;justify-content:center;align-items:center;padding:3rem 1.5rem 4rem;text-align:center}
   .gate-hero .hero-banner{margin-bottom:2rem}
   .gate-cs-headline{font-size:clamp(1.75rem,5vw,2.75rem);font-weight:700;color:#f9fafb;letter-spacing:.02em;margin-bottom:.75rem;line-height:1.2;text-shadow:0 0 40px rgba(96,165,250,.2)}

@@ -35,7 +35,7 @@ $link = function ($href, $label, $key) use ($basePath, $nav) {
   /* Critical fallback so admin and portal render correctly if external CSS is slow or blocked */
   body{font-family:'Segoe UI',system-ui,sans-serif;background:#0b0f19;color:#d1d5db;min-height:100vh;margin:0}
   #bsafe-bg-layer{position:fixed;inset:0;z-index:-1;pointer-events:none;background:#0b0f19}
-  #bsafe-bg-layer:not(.bsafe-bg-admin){background:radial-gradient(1200px 600px at 20% -10%,rgba(37,99,235,.16),transparent 60%),radial-gradient(900px 500px at 90% 10%,rgba(22,163,74,.10),transparent 60%),linear-gradient(rgba(11,15,25,.75),rgba(11,15,25,.9)),url('<?= $basePathSafe ?>/images/hero-bg-tile.jpg');background-repeat:no-repeat,no-repeat,no-repeat,repeat;background-size:auto,auto,auto,auto;background-position:center}
+  #bsafe-bg-layer:not(.bsafe-bg-admin){background:radial-gradient(1200px 600px at 20% -10%,rgba(37,99,235,.16),transparent 60%),radial-gradient(900px 500px at 90% 10%,rgba(22,163,74,.10),transparent 60%),linear-gradient(rgba(11,15,25,.75),rgba(11,15,25,.9)),url('<?= $basePathSafe ?>/images/hero-bg-tile.jpg');background-repeat:no-repeat,no-repeat,no-repeat,repeat;background-size:auto,auto,auto,512px auto;background-position:center,center,center,0 0}
   nav{background:#111827;border-bottom:1px solid #1f2937;padding:.75rem 2rem;display:flex;align-items:center;gap:1.5rem;flex-wrap:wrap;min-height:52px}
   nav .nav-links{display:flex;align-items:center;gap:1.5rem;flex-wrap:wrap}
   .nav-toggle{display:none;background:transparent;border:0;cursor:pointer;padding:.5rem;flex-direction:column;gap:5px;align-items:center;justify-content:center;color:#9ca3af}

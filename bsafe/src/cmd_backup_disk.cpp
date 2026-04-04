@@ -10,14 +10,18 @@
 #include "bsafe_machine_inventory.h"
 #include "bsafe_machine_output.h"
 #include "bsafe_net.h"
+#include "bsafe_pe_drivers_capture.h"
 #include "bsafe_recovery.h"
 #include "bsafe_repo.h"
 #include "bsafe_rescue.h"
 #include "disk_enum.h"
 
+#include <algorithm>
 #include <fstream>
 #include <iostream>
+#include <regex>
 #include <sstream>
+#include <unordered_map>
 #include <vector>
 
 static std::wstring safe_name(std::wstring s) {
@@ -357,6 +361,148 @@ static bool extent_covers_partition(uint64_t vStart, uint64_t vLen, const Partit
   return (p.length > 0) && (ov * 10 >= p.length * 9);
 }
 
+static std::string extent_key(uint64_t start, uint64_t len) {
+  return std::to_string(start) + ":" + std::to_string(len);
+}
+
+static std::wstring windows_os_drive_letter() {
+  wchar_t wd[MAX_PATH] = {};
+  DWORD n = GetWindowsDirectoryW(wd, (UINT)std::size(wd));
+  if (n < 2) return L"";
+  std::wstring out(wd);
+  if (out.size() >= 2 && out[1] == L':') return out.substr(0, 2);
+  return L"";
+}
+
+static std::string role_for_extent(uint64_t start, uint64_t len, const DiskLayout& layout) {
+  for (const auto& p : layout.parts) {
+    if (extent_covers_partition(start, len, p)) {
+      return PartitionGptRoleEnglish(p);
+    }
+  }
+  return {};
+}
+
+static bool is_static_incremental_role(const std::string& role) {
+  return role == "ESP" || role == "MSR" || role == "Recovery";
+}
+
+// Quick change detector for static partitions: SHA-256 of first 256 KiB + last 256 KiB + length (LE).
+static constexpr uint64_t kExtentFpSlice = 256ull * 1024ull;
+
+static std::string extent_content_fingerprint(HANDLE hDisk, uint64_t startOff, uint64_t length) {
+  if (!hDisk || hDisk == INVALID_HANDLE_VALUE || length == 0) return {};
+  try {
+    uint64_t headLen = (length < kExtentFpSlice) ? length : kExtentFpSlice;
+    std::vector<uint8_t> buf;
+    buf.resize((size_t)headLen);
+    read_abs(hDisk, startOff, buf.data(), (uint32_t)headLen);
+    if (length > headLen) {
+      uint64_t tailLen = std::min(kExtentFpSlice, length - headLen);
+      uint64_t tailOff = startOff + length - tailLen;
+      size_t o = buf.size();
+      buf.resize(o + (size_t)tailLen);
+      read_abs(hDisk, tailOff, buf.data() + o, (uint32_t)tailLen);
+    }
+    for (int i = 0; i < 8; ++i) buf.push_back((uint8_t)((length >> (8 * i)) & 0xff));
+    auto sha = sha256_bytes(buf.data(), buf.size());
+    return hex_encode(sha.data(), sha.size());
+  } catch (...) {
+    return {};
+  }
+}
+
+struct PreviousExtentEntry {
+  std::string manifest;
+  std::string role;
+  std::string fingerprint;
+};
+
+static bool try_reuse_static_incremental(const Args& args,
+                                        const std::string& role,
+                                        uint64_t start,
+                                        uint64_t len,
+                                        HANDLE hDisk,
+                                        const fs::path& repoRoot,
+                                        const std::unordered_map<std::string, PreviousExtentEntry>& prev,
+                                        fs::path& outManifest,
+                                        std::string& outFingerprint,
+                                        bool quiet) {
+  outFingerprint.clear();
+  if (args.fullBackup || !is_static_incremental_role(role)) return false;
+  auto pit = prev.find(extent_key(start, len));
+  if (pit == prev.end() || pit->second.fingerprint.empty()) return false;
+  if (!hDisk || hDisk == INVALID_HANDLE_VALUE) return false;
+  std::string cur = extent_content_fingerprint(hDisk, start, len);
+  if (cur.empty() || cur != pit->second.fingerprint) return false;
+  fs::path prevSafe = fs::path(pit->second.manifest).filename();
+  if (prevSafe.empty() || prevSafe.extension() != L".bsm") return false;
+  std::error_code ecPrev;
+  fs::path prevManifestPath = RepoManifestsDir(repoRoot) / prevSafe;
+  if (!fs::exists(prevManifestPath, ecPrev)) return false;
+  outManifest = prevSafe;
+  outFingerprint = pit->second.fingerprint;
+  if (!quiet) {
+    std::cout << "[BSAFE] Reusing previous manifest for " << role << " partition (content unchanged): " << narrow(prevSafe.wstring()) << "\n";
+  }
+  return true;
+}
+
+static std::unordered_map<std::string, PreviousExtentEntry> load_previous_disk_extent_map(
+  const fs::path& repoRoot, const std::wstring& machine, uint32_t disk, const std::wstring& currentTs)
+{
+  std::unordered_map<std::string, PreviousExtentEntry> out;
+  fs::path disksDir = RepoDisksDir(repoRoot);
+  std::error_code ec;
+  if (!fs::exists(disksDir, ec)) return out;
+
+  const std::wstring prefix = machine + L"-disk" + std::to_wstring(disk) + L"-";
+  fs::path latestPrev;
+  std::wstring latestTs;
+  for (const auto& de : fs::directory_iterator(disksDir, ec)) {
+    if (ec || !de.is_regular_file()) continue;
+    fs::path p = de.path();
+    if (p.extension() != L".bdm") continue;
+    std::wstring fn = p.filename().wstring();
+    if (fn.size() <= prefix.size() + 4) continue;
+    if (fn.rfind(prefix, 0) != 0) continue;
+    std::wstring ts = fn.substr(prefix.size(), fn.size() - prefix.size() - 4);
+    if (ts.empty() || ts >= currentTs) continue;
+    if (latestTs.empty() || ts > latestTs) {
+      latestTs = ts;
+      latestPrev = p;
+    }
+  }
+  if (latestPrev.empty()) return out;
+
+  std::ifstream f(latestPrev, std::ios::binary);
+  std::string txt((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+  std::regex entryRg(
+    "\"start\"\\s*:\\s*([0-9]+)\\s*,\\s*"
+    "\"length\"\\s*:\\s*([0-9]+)\\s*,\\s*"
+    "(?:\"partition_role\"\\s*:\\s*\"([^\"]*)\"\\s*,\\s*)?"
+    "(?:\"extent_fingerprint\"\\s*:\\s*\"([^\"]*)\"\\s*,\\s*)?"
+    "\"manifest\"\\s*:\\s*\"([^\"]*)\"");
+  auto it = std::sregex_iterator(txt.begin(), txt.end(), entryRg);
+  auto end = std::sregex_iterator();
+  for (; it != end; ++it) {
+    uint64_t start = 0;
+    uint64_t len = 0;
+    try {
+      start = std::stoull((*it)[1].str());
+      len = std::stoull((*it)[2].str());
+    } catch (...) {
+      continue;
+    }
+    PreviousExtentEntry pe;
+    pe.role = (*it)[3].str();
+    pe.fingerprint = (*it)[4].str();
+    pe.manifest = (*it)[5].str();
+    out[extent_key(start, len)] = std::move(pe);
+  }
+  return out;
+}
+
 int cmd_backup_disk(const Args& args) {
   ConnectIfRequested(args);
   InstallConsoleCancelHandler();
@@ -444,6 +590,8 @@ int cmd_backup_disk(const Args& args) {
 
   std::wstring ts = iso_utc_now();
   std::wstring machine = get_machine_name();
+  std::wstring osDrive = windows_os_drive_letter();
+  auto previousExtentMap = load_previous_disk_extent_map(repoRoot, machine, disk, ts);
 
   if (args.telemetryOutput) Machine::phase(true, "disk_meta", 0, 0);
   if (!args.telemetryOutput)
@@ -471,6 +619,11 @@ int cmd_backup_disk(const Args& args) {
   dm << "  \"diskmeta_manifest\": \"" << narrow(diskMetaManifest.wstring()) << "\",\n";
   dm << "  \"volumes\": [\n";
 
+  std::wstring diskPathForFp = L"\\\\.\\PhysicalDrive" + std::to_wstring(disk);
+  UniqueHandle hDiskFp(CreateFileW(diskPathForFp.c_str(), GENERIC_READ,
+    FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr));
+  HANDLE hDiskForFp = (hDiskFp && hDiskFp.get() != INVALID_HANDLE_VALUE) ? hDiskFp.get() : nullptr;
+
   bool first = true;
   struct Covered { uint64_t start; uint64_t len; };
   std::vector<Covered> covered;
@@ -495,16 +648,29 @@ int cmd_backup_disk(const Args& args) {
     uint64_t total = 0;
     std::string fsName = "UNKNOWN";
     if (GetVolumeInfo(v, fsW, total)) fsName = narrow(fsW);
+    std::string partitionRole = role_for_extent(start, len, layout);
+    if (!osDrive.empty()) {
+      std::wstring volDisp = vi.displayName;
+      if (volDisp.size() >= 2 && volDisp[1] == L':' && _wcsicmp(volDisp.substr(0, 2).c_str(), osDrive.c_str()) == 0) {
+        partitionRole = "OS";
+      }
+    }
 
     std::wstring label = safe_name(v);
 
     fs::path volManifest;
-    if (args.rawDiskBackup) {
-      volManifest = backup_volume_raw_manifest(repoRoot, disk, start, len, label, machine, ts, args.chunkKiB, args.packMiB, !args.noCompress, encryptionKeyPtr, args.rescueBackup, &diskRescueStats,
-                                               args.telemetryOutput);
-    } else {
-      int rc = backup_one_volume_internal(args, v, label, &ts, &machine, false, &volManifest, nullptr);
-      if (rc != 0) throw std::runtime_error("Volume backup failed for " + narrow(v));
+    std::string extentFp;
+    bool reusedPrevious = try_reuse_static_incremental(args, partitionRole, start, len, hDiskForFp, repoRoot, previousExtentMap, volManifest, extentFp, args.telemetryOutput);
+    if (!reusedPrevious) {
+      if (args.rawDiskBackup) {
+        volManifest = backup_volume_raw_manifest(repoRoot, disk, start, len, label, machine, ts, args.chunkKiB, args.packMiB, !args.noCompress, encryptionKeyPtr, args.rescueBackup, &diskRescueStats,
+                                                 args.telemetryOutput);
+      } else {
+        int rc = backup_one_volume_internal(args, v, label, &ts, &machine, false, &volManifest, nullptr);
+        if (rc != 0) throw std::runtime_error("Volume backup failed for " + narrow(v));
+      }
+      if (is_static_incremental_role(partitionRole) && hDiskForFp)
+        extentFp = extent_content_fingerprint(hDiskForFp, start, len);
     }
 
     if (!first) dm << ",\n";
@@ -515,6 +681,9 @@ int cmd_backup_disk(const Args& args) {
     dm << "      \"fs\": \"" << fsName << "\",\n";
     dm << "      \"start\": " << (unsigned long long)start << ",\n";
     dm << "      \"length\": " << (unsigned long long)len << ",\n";
+    dm << "      \"partition_role\": \"" << partitionRole << "\",\n";
+    if (!extentFp.empty())
+      dm << "      \"extent_fingerprint\": \"" << extentFp << "\",\n";
     dm << "      \"manifest\": \"" << narrow(volManifest.wstring()) << "\"\n";
     dm << "    }";
   }
@@ -529,8 +698,16 @@ int cmd_backup_disk(const Args& args) {
     }
     if (isCovered) continue;
 
-    fs::path pm = backup_partition_manifest(repoRoot, disk, p, machine, ts, args.chunkKiB, args.packMiB, !args.noCompress, encryptionKeyPtr, args.rescueBackup, &diskRescueStats,
-                                            args.telemetryOutput);
+    std::string partitionRole = PartitionGptRoleEnglish(p);
+    fs::path pm;
+    std::string extentFp;
+    bool reusedPrevious = try_reuse_static_incremental(args, partitionRole, p.startOffset, p.length, hDiskForFp, repoRoot, previousExtentMap, pm, extentFp, args.telemetryOutput);
+    if (!reusedPrevious) {
+      pm = backup_partition_manifest(repoRoot, disk, p, machine, ts, args.chunkKiB, args.packMiB, !args.noCompress, encryptionKeyPtr, args.rescueBackup, &diskRescueStats,
+                                     args.telemetryOutput);
+      if (is_static_incremental_role(partitionRole) && hDiskForFp)
+        extentFp = extent_content_fingerprint(hDiskForFp, p.startOffset, p.length);
+    }
 
     if (!first) dm << ",\n";
     first = false;
@@ -542,6 +719,9 @@ int cmd_backup_disk(const Args& args) {
     dm << "      \"fs\": \"RAW\",\n";
     dm << "      \"start\": " << (unsigned long long)p.startOffset << ",\n";
     dm << "      \"length\": " << (unsigned long long)p.length << ",\n";
+    dm << "      \"partition_role\": \"" << partitionRole << "\",\n";
+    if (!extentFp.empty())
+      dm << "      \"extent_fingerprint\": \"" << extentFp << "\",\n";
     dm << "      \"manifest\": \"" << narrow(pm.wstring()) << "\"\n";
     dm << "    }";
   }
@@ -563,6 +743,15 @@ int cmd_backup_disk(const Args& args) {
   }
 
   std::wcout << L"Disk manifest: " << diskManifest.wstring() << L"\n";
+
+  if (args.capturePeDrivers) {
+    try {
+      Log::Info("backup", "pe-drivers: exporting (disk backup)");
+      CapturePeDriversToRepo(repoRoot);
+    } catch (const std::exception& ex) {
+      Log::Warn("backup", std::string("pe-drivers export failed: ") + ex.what());
+    }
+  }
 
   return 0;
 }

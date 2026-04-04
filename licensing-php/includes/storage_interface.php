@@ -29,6 +29,13 @@ interface LicensingStorageInterface {
     public function findExternalIdentity(string $provider, string $providerSub): ?array;
     /** Create or update a provider identity link for a user. */
     public function upsertExternalIdentity(string $id, string $userId, string $provider, string $providerSub, string $email, string $now): void;
+    /**
+     * Rows in external_identities whose user_id does not match any users.id (e.g. user deleted in admin).
+     * OAuth for that provider/sub can fail until the row is removed or relinked.
+     *
+     * @return list<array{id:string,user_id:string,provider:string,provider_sub:string,email:string,created_at:string,last_login_at:string}>
+     */
+    public function listOrphanedExternalIdentities(): array;
 
     // Licenses
     public function getLicenseByKey(string $key): ?array;

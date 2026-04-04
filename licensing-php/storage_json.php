@@ -360,6 +360,28 @@ class JsonStore implements LicensingStorageInterface {
         });
     }
 
+    public function listOrphanedExternalIdentities(): array {
+        $data = $this->load();
+        $userIds = [];
+        foreach ($data['users'] ?? [] as $u) {
+            $uid = trim((string) ($u['id'] ?? ''));
+            if ($uid !== '') {
+                $userIds[$uid] = true;
+            }
+        }
+        $out = [];
+        foreach ($data['external_identities'] ?? [] as $e) {
+            $uid = trim((string) ($e['user_id'] ?? ''));
+            if ($uid === '' || !isset($userIds[$uid])) {
+                $out[] = $e;
+            }
+        }
+        usort($out, static function (array $a, array $b): int {
+            return strcmp((string) ($b['last_login_at'] ?? ''), (string) ($a['last_login_at'] ?? ''));
+        });
+        return $out;
+    }
+
     public function getUserMfaEnabled(string $userId): bool {
         $data = $this->load();
         foreach ($data['user_profiles'] ?? [] as $p) {

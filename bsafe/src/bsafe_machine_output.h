@@ -17,7 +17,7 @@
 //   OK        <count>                              (verify)
 //   BAD       <count>
 //   ENTRY     <file> <ts> <machine> <volume> <mode> <fs> <source_size> <backup_stored>   (list)
-//   DISK      <filename>                           (list --list-disks; see cmd_list / Core for full DISK row)
+//   DISK      <filename> <ts> <machine> <vol_count> <source_size> <volumes_csv> <backup_stored>  (list --list-disks)
 //   INCOMPLETE <manifest> <state_file> <tmp_file> <extentIndex> <extentOffset>   (status)
 //   CLEANUP_DELETE <name> <reason> <file|dir>       (cleanup)
 //   deletedManifests, deletedPacks, keptManifests, uniqueChunks, bytesCopied, etc.
@@ -104,9 +104,18 @@ inline void list_entry(bool enable, const std::string& filename,
   std::cout.flush();
 }
 
-// List: one DISK line per disk manifest filename
+// List: one DISK line per disk manifest.
+inline void list_disk(bool enable, const std::string& filename,
+  const std::string& ts, const std::string& machine, int volumeCount,
+  uint64_t sourceSize, const std::string& volumesCsv, uint64_t backupStored) {
+  if (!enable) return;
+  std::cout << "DISK\t" << filename << "\t" << ts << "\t" << machine << "\t"
+    << volumeCount << "\t" << sourceSize << "\t" << volumesCsv << "\t" << backupStored << "\n";
+  std::cout.flush();
+}
+
 inline void list_disk(bool enable, const std::string& filename) {
-  line(enable, "DISK", filename);
+  list_disk(enable, filename, "", "", 0, 0, "", 0);
 }
 
 } // namespace Machine

@@ -74,7 +74,7 @@ struct Args {
   bool keepLatest = true;
   bool keepDaysExplicit = false;  // true if user passed --keep-days (gc/repack then do not use config)
   bool gcAfter = false;           // backup: run gc after success using config retention
-  bool capturePeDrivers = false; // backup: export NIC/storage/USB/system driver packages for WinPE USB folder
+  bool capturePeDrivers = true; // backup: export NIC/storage/USB/system driver packages for WinPE USB folder (disable with --no-capture-pe-drivers)
   bool noDetails = false;         // backup: do not save machine details to bsafe.bst (default: save)
   bool noTransientBackup = true;  // backup: exclude built-in transient OS files/paths (default: on)
   bool includeTransient = false;  // backup: override to include transient files

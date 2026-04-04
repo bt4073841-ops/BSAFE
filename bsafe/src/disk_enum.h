@@ -44,3 +44,6 @@ std::vector<std::wstring> EnumerateVolumesOnDisk(uint32_t diskIndex);
 bool GetVolumeInfo(const std::wstring& volumeGuidRoot, std::wstring& fsName, uint64_t& totalBytes);
 
 bool GetVolumeDiskExtent(const std::wstring& volumeGuidRoot, uint32_t diskIndex, uint64_t& startOffset, uint64_t& length);
+
+// Short English label from GPT type GUID: ESP, MSR, Recovery, Data, or empty (unknown / MBR).
+std::string PartitionGptRoleEnglish(const PartitionInfo& part);

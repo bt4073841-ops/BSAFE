@@ -24,7 +24,7 @@ and optional XML profile import (enterprise Wi-Fi). Microsoft documents that
 WinPE is not a full consumer Wi-Fi environment; many copype images are
 Ethernet-first. Add NIC/wireless drivers here if Wi-Fi hardware is not seen.
 
-Optional: on the full Windows agent, run backup with --capture-pe-drivers.
+By default the Windows agent runs driver export after backup. Use --no-capture-pe-drivers on bsafe.exe backup to skip it.
   BSAFE writes driver packages under <backup>\repo\pe-drivers\packages\ (one
   folder per package). Copy those folders into BSAFE-PE-Drivers on the USB.
 

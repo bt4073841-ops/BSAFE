@@ -79,6 +79,22 @@ Without verified-email rules, an attacker who can obtain OAuth sign-in with an *
 
 ---
 
+## Orphaned `external_identities` (operations)
+
+If a **user** row was removed (admin delete, bad migration, manual DB edit) but a row in **`external_identities`** still references that `user_id`, the next OAuth callback can hit “Could not load user account” because `findUserById` returns nothing.
+
+**List orphan rows** (read-only; uses the same `config.php` / `data_dir` as the live site):
+
+```bash
+php admin.php list-oauth-orphans
+```
+
+Output columns: `id`, stale `user_id`, `provider`, `provider_sub`, cached `email`, `created_at`, `last_login_at`.
+
+**Cleanup:** After confirming each row, delete it or point `user_id` at the correct surviving user (SQLite: `DELETE FROM external_identities WHERE id = '…';`). For **JSON** storage, edit the shard files under `lic-data` and remove or fix the matching object in `external_identities` (take a backup first; the store uses file locking).
+
+---
+
 ## Change control
 
 Any change to this policy (e.g. loosening Microsoft rules for a specific tenant) must be **documented in writing** for that deployment and reviewed for security impact.

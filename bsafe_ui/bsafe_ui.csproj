@@ -60,5 +60,6 @@
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
       <TargetPath>BootHidden.vbs</TargetPath>
     </Content>
+    <SplashScreen Include="Assets\banner-main.png" />
   </ItemGroup>
 </Project>

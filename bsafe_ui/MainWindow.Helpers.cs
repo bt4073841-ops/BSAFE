@@ -370,11 +370,49 @@ public partial class MainWindow
     {
         return Dispatcher.InvokeAsync(() =>
         {
-            var dialog = new WinForms.FolderBrowserDialog();
-            var helper = new WindowInteropHelper(this);
-            if (dialog.ShowDialog(new Win32Window(helper.Handle)) == WinForms.DialogResult.OK)
-                return dialog.SelectedPath;
+#if BSAFE_RECOVERY_MEDIA
+            // WinPE: FolderBrowserDialog (SHBrowseForFolder) often crashes or kills the shell; use classic OpenFileDialog instead.
+            try
+            {
+                using var dlg = new WinForms.OpenFileDialog
+                {
+                    Title = "Pick any file inside the folder (we use that folder path)",
+                    Filter = "All files (*.*)|*.*",
+                    CheckFileExists = true,
+                    AutoUpgradeEnabled = false,
+                    RestoreDirectory = true
+                };
+                var init = GetRecoverBrowseInitialDirectory();
+                if (!string.IsNullOrEmpty(init)) dlg.InitialDirectory = init;
+                var helper = new WindowInteropHelper(this);
+                var dr = helper.Handle != IntPtr.Zero
+                    ? dlg.ShowDialog(new Win32Window(helper.Handle))
+                    : dlg.ShowDialog();
+                if (dr != WinForms.DialogResult.OK) return null;
+                var dir = Path.GetDirectoryName(dlg.FileName);
+                return string.IsNullOrEmpty(dir) ? null : dir;
+            }
+            catch
+            {
+                return null;
+            }
+#else
+            try
+            {
+                using var dialog = new WinForms.FolderBrowserDialog();
+                var helper = new WindowInteropHelper(this);
+                var dr = helper.Handle != IntPtr.Zero
+                    ? dialog.ShowDialog(new Win32Window(helper.Handle))
+                    : dialog.ShowDialog();
+                if (dr == WinForms.DialogResult.OK) return dialog.SelectedPath;
+            }
+            catch
+            {
+                /* ignore */
+            }
+
             return null;
+#endif
         }).Task;
     }
 
@@ -922,6 +960,23 @@ public partial class MainWindow
     {
         var msg = (ex.Message ?? "").ToLowerInvariant();
         return msg.Contains("pipe") || msg.Contains("connect") || msg.Contains("could not connect") || ex is IOException;
+    }
+
+    /// <summary>
+    /// Starts a console-subsystem EXE (e.g. <c>wpeutil</c>, <c>shutdown</c>) without flashing a black window.
+    /// Do not use for <c>cmd.exe</c> / <c>powershell.exe</c> when the user expects a visible terminal.
+    /// </summary>
+    private static void StartConsoleSubsystemNoWindow(string fileName, string? arguments = null)
+    {
+        using var _ = Process.Start(new ProcessStartInfo
+        {
+            FileName = fileName,
+            Arguments = arguments ?? "",
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            WindowStyle = ProcessWindowStyle.Hidden,
+            WorkingDirectory = Environment.GetFolderPath(Environment.SpecialFolder.System)
+        });
     }
 
     private void ShowServiceUnreachableOnce()

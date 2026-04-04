@@ -109,6 +109,7 @@ public partial class MainWindow : Window
         InitializeComponent();
 #if BSAFE_RECOVERY_MEDIA
         Title = "BSAFE Recovery";
+        WindowStartupLocation = WindowStartupLocation.Manual;
 #else
         Title = "BSAFE Agent";
 #endif
@@ -185,6 +186,19 @@ public partial class MainWindow : Window
             }
         }
         catch { /* ignore if OS does not support */ }
+#if BSAFE_RECOVERY_MEDIA
+        try
+        {
+            var wa = SystemParameters.WorkArea;
+            var winW = ActualWidth > 0 ? ActualWidth : (Width > 0 ? Width : 1040);
+            Left = wa.Left + Math.Max(0, (wa.Width - winW) / 2);
+            Top = wa.Top + 16;
+        }
+        catch
+        {
+            /* ignore */
+        }
+#endif
     }
 
     private static bool TryCreateFileUri(string fullPath, out Uri uri)
@@ -220,6 +234,38 @@ public partial class MainWindow : Window
             uri = null!;
             return false;
         }
+    }
+
+    private Image BuildTopBarBannerImage()
+    {
+        var bannerPath = Path.Combine(AppContext.BaseDirectory, "Assets", "banner-main.png");
+        var logoImage = new Image
+        {
+            Height = 36,
+            Stretch = Stretch.Uniform,
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        RenderOptions.SetBitmapScalingMode(logoImage, BitmapScalingMode.Fant);
+        if (!File.Exists(bannerPath))
+            return logoImage;
+        try
+        {
+            var bannerFull = Path.GetFullPath(bannerPath);
+            if (!TryCreateFileUri(bannerFull, out var bannerUri))
+                return logoImage;
+            var bmp = new BitmapImage();
+            bmp.BeginInit();
+            bmp.CacheOption = BitmapCacheOption.OnLoad;
+            bmp.UriSource = bannerUri;
+            bmp.EndInit();
+            logoImage.Source = bmp;
+        }
+        catch (Exception ex)
+        {
+            Debug.WriteLine($"[bsafe_ui] banner-main: {ex.Message}");
+        }
+
+        return logoImage;
     }
 
 #if !BSAFE_RECOVERY_MEDIA
@@ -394,7 +440,11 @@ public partial class MainWindow : Window
         root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
 #if BSAFE_RECOVERY_MEDIA
         var heroPath = Path.Combine(AppContext.BaseDirectory, "Assets", "hero-bg-tile.jpg");
-        var bgBackdrop = new Grid();
+        var bgBackdrop = new Grid
+        {
+            HorizontalAlignment = System.Windows.HorizontalAlignment.Stretch,
+            VerticalAlignment = VerticalAlignment.Stretch
+        };
         Grid.SetRow(bgBackdrop, 0);
         Grid.SetRowSpan(bgBackdrop, 4);
         if (File.Exists(heroPath))
@@ -409,25 +459,37 @@ public partial class MainWindow : Window
                     heroBmp.CacheOption = BitmapCacheOption.OnLoad;
                     heroBmp.UriSource = heroUri;
                     heroBmp.EndInit();
+                    // DIP-sized relative viewport updated on layout. WinPE uses software rendering;
+                    // absolute-pixel viewports often paint a single tile instead of repeating.
+                    var dipW = heroBmp.Width;
+                    var dipH = heroBmp.Height;
                     var tileBrush = new ImageBrush(heroBmp)
                     {
                         TileMode = TileMode.Tile,
-                        Stretch = Stretch.None,
+                        Stretch = Stretch.Fill,
                         AlignmentX = AlignmentX.Left,
                         AlignmentY = AlignmentY.Top
                     };
-                    if (heroBmp.PixelWidth > 0 && heroBmp.PixelHeight > 0)
-                    {
-                        tileBrush.Viewport = new Rect(0, 0, heroBmp.PixelWidth, heroBmp.PixelHeight);
-                        tileBrush.ViewportUnits = BrushMappingMode.Absolute;
-                    }
-
-                    bgBackdrop.Children.Add(new Border
+                    var heroBorder = new Border
                     {
                         Background = tileBrush,
                         HorizontalAlignment = System.Windows.HorizontalAlignment.Stretch,
-                        VerticalAlignment = System.Windows.VerticalAlignment.Stretch
-                    });
+                        VerticalAlignment = VerticalAlignment.Stretch,
+                        SnapsToDevicePixels = true
+                    };
+                    void SyncRecoveryHeroViewport()
+                    {
+                        var aw = heroBorder.ActualWidth;
+                        var ah = heroBorder.ActualHeight;
+                        if (aw <= 0 || ah <= 0 || dipW <= 0 || dipH <= 0)
+                            return;
+                        tileBrush.Viewport = new Rect(0, 0, dipW / aw, dipH / ah);
+                        tileBrush.ViewportUnits = BrushMappingMode.RelativeToBoundingBox;
+                    }
+
+                    heroBorder.SizeChanged += (_, _) => SyncRecoveryHeroViewport();
+                    heroBorder.Loaded += (_, _) => SyncRecoveryHeroViewport();
+                    bgBackdrop.Children.Add(heroBorder);
                 }
             }
             catch (Exception ex)
@@ -452,36 +514,16 @@ public partial class MainWindow : Window
         topBar.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         topBar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
-        var bannerPath = Path.Combine(AppContext.BaseDirectory, "Assets", "banner-main.png");
-        var logoImage = new Image
-        {
-            Height = 36,
-            Stretch = Stretch.Uniform,
-            VerticalAlignment = VerticalAlignment.Center
-        };
-        RenderOptions.SetBitmapScalingMode(logoImage, BitmapScalingMode.Fant);
-        if (File.Exists(bannerPath))
-        {
-            try
-            {
-                var bannerFull = Path.GetFullPath(bannerPath);
-                if (TryCreateFileUri(bannerFull, out var bannerUri))
-                {
-                    var bmp = new BitmapImage();
-                    bmp.BeginInit();
-                    bmp.CacheOption = BitmapCacheOption.OnLoad;
-                    bmp.UriSource = bannerUri;
-                    bmp.EndInit();
-                    logoImage.Source = bmp;
-                }
-            }
-            catch (Exception ex)
-            {
-                Debug.WriteLine($"[bsafe_ui] banner-main: {ex.Message}");
-            }
-        }
-        Grid.SetColumn(logoImage, 0);
-        topBar.Children.Add(logoImage);
+        var topBarLogo = BuildTopBarBannerImage();
+        Grid.SetColumn(topBarLogo, 0);
+        topBar.Children.Add(topBarLogo);
+#if BSAFE_RECOVERY_MEDIA
+        var powerRow = BuildRecoveryPowerButtons();
+        if (powerRow is FrameworkElement powerFe)
+            powerFe.HorizontalAlignment = System.Windows.HorizontalAlignment.Right;
+        Grid.SetColumn(powerRow, 2);
+        topBar.Children.Add(powerRow);
+#endif
 
         var navRow = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(28, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
 #if BSAFE_RECOVERY_MEDIA
@@ -527,10 +569,11 @@ public partial class MainWindow : Window
 
         var topBarBorder = new Border
         {
-            Padding = new Thickness(24, 20, 140, 20),
 #if BSAFE_RECOVERY_MEDIA
+            Padding = new Thickness(24, 20, 24, 20),
             Background = new SolidColorBrush(System.Windows.Media.Color.FromArgb(236, 22, 25, 48)),
 #else
+            Padding = new Thickness(24, 20, 140, 20),
             Background = new SolidColorBrush(System.Windows.Media.Color.FromArgb(255, 22, 25, 48)),
 #endif
             BorderThickness = new Thickness(0),

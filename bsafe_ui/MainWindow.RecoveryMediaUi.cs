@@ -2,8 +2,10 @@
 using System.Diagnostics;
 using System.IO;
 using System.Windows;
+using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Documents;
+using System.Windows.Media;
 using FontFamily = System.Windows.Media.FontFamily;
 using Orientation = System.Windows.Controls.Orientation;
 
@@ -18,7 +20,8 @@ public partial class MainWindow
         var intro = new TextBlock
         {
             Text =
-                "Use bsafe_recovery.exe from this folder for scripting and advanced workflows. This build has no backup commands. Typical flow: list snapshots, then restore or get files.",
+                "Use bsafe_recovery.exe from this folder for scripting and advanced workflows. This build has no backup commands. Typical flow: list snapshots, then restore or get files. " +
+                "Use Command Prompt for diskpart, dism, and drvload. Windows PowerShell appears only if your WinPE image was built with the optional PowerShell packages (see Build-RecoveryIso.ps1).",
             FontSize = 13,
             TextWrapping = TextWrapping.Wrap,
             Foreground = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromArgb(210, 180, 190, 215)),
@@ -44,24 +47,8 @@ public partial class MainWindow
         sp.Children.Add(examples);
 
         var row = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 8, 0, 0) };
-        row.Children.Add(BtnSub("Open console here", (_, _) =>
-        {
-            try
-            {
-                var dir = Path.GetDirectoryName(RecoveryEnvironment.CliPath);
-                if (string.IsNullOrEmpty(dir)) dir = AppContext.BaseDirectory;
-                Process.Start(new ProcessStartInfo
-                {
-                    FileName = "cmd.exe",
-                    Arguments = "/k cd /d \"" + dir.Replace("\"", "\"\"") + "\"",
-                    UseShellExecute = true
-                });
-            }
-            catch (Exception ex)
-            {
-                ShowFeedbackOnDispatcher("Could not open console: " + ex.Message, true);
-            }
-        }));
+        row.Children.Add(BtnSub("Command Prompt", (_, _) => OpenRecoveryExternalShell(usePowerShell: false)));
+        row.Children.Add(BtnSub("Windows PowerShell", (_, _) => OpenRecoveryExternalShell(usePowerShell: true)));
         row.Children.Add(BtnSub("Copy tool path", (_, _) =>
         {
             try
@@ -77,6 +64,144 @@ public partial class MainWindow
         sp.Children.Add(GlassCard(row, 12, 12));
 
         return sp;
+    }
+
+    /// <summary>Directory containing bsafe_recovery.exe (starting folder for cmd/powershell).</summary>
+    private static string GetRecoveryToolsDirectory()
+    {
+        var dir = Path.GetDirectoryName(RecoveryEnvironment.CliPath);
+        if (string.IsNullOrEmpty(dir)) dir = AppContext.BaseDirectory;
+        return dir;
+    }
+
+    private void OpenRecoveryExternalShell(bool usePowerShell)
+    {
+        try
+        {
+            var dir = GetRecoveryToolsDirectory();
+            var systemDir = Environment.GetFolderPath(Environment.SpecialFolder.System);
+            if (usePowerShell)
+            {
+                var psExe = Path.Combine(systemDir, "WindowsPowerShell", "v1.0", "powershell.exe");
+                if (!File.Exists(psExe))
+                {
+                    ShowFeedbackOnDispatcher(
+                        "PowerShell is not in this WinPE image. Rebuild the recovery ISO/USB with tools\\Build-RecoveryIso.ps1 " +
+                        "(it adds WinPE-WMI, WinPE-NetFx, and WinPE-PowerShell when the ADK WinPE_OCs folder is present). " +
+                        "Or pass -SkipWinPePowerShell only when you want a smaller image without PowerShell.",
+                        true);
+                    return;
+                }
+
+                Process.Start(new ProcessStartInfo
+                {
+                    FileName = psExe,
+                    Arguments = "-NoExit -NoLogo",
+                    WorkingDirectory = dir,
+                    UseShellExecute = true
+                });
+            }
+            else
+            {
+                var cmdExe = Path.Combine(systemDir, "cmd.exe");
+                Process.Start(new ProcessStartInfo
+                {
+                    FileName = File.Exists(cmdExe) ? cmdExe : "cmd.exe",
+                    Arguments = "/k",
+                    WorkingDirectory = dir,
+                    UseShellExecute = true
+                });
+            }
+        }
+        catch (Exception ex)
+        {
+            ShowFeedbackOnDispatcher(usePowerShell
+                ? "Could not open PowerShell: " + ex.Message
+                : "Could not open Command Prompt: " + ex.Message, true);
+        }
+    }
+
+    /// <summary>Shut down and restart icons (Segoe MDL2). Cmd/PowerShell stay on the Command line tab.</summary>
+    private UIElement BuildRecoveryPowerButtons()
+    {
+        var row = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+        row.Children.Add(BuildRecoveryPowerIconButton(
+            "\uE7E8",
+            "Shut down",
+            "Shut down",
+            (_, _) => RunRecoveryShutdownOrReboot(isReboot: false)));
+        row.Children.Add(BuildRecoveryPowerIconButton(
+            "\uE777",
+            "Restart",
+            "Restart",
+            (_, _) => RunRecoveryShutdownOrReboot(isReboot: true)));
+        return row;
+    }
+
+    private static System.Windows.Controls.Button BuildRecoveryPowerIconButton(string mdl2Glyph, string automationName, string toolTip, RoutedEventHandler click)
+    {
+        var fg = new SolidColorBrush(System.Windows.Media.Color.FromArgb(255, 236, 238, 248));
+        var glyph = new TextBlock
+        {
+            Text = mdl2Glyph,
+            FontFamily = new FontFamily("Segoe MDL2 Assets"),
+            FontSize = 18,
+            Foreground = fg,
+            HorizontalAlignment = System.Windows.HorizontalAlignment.Center,
+            VerticalAlignment = System.Windows.VerticalAlignment.Center
+        };
+        var btn = new System.Windows.Controls.Button
+        {
+            Content = glyph,
+            Width = 40,
+            Height = 34,
+            Padding = new Thickness(0),
+            Margin = new Thickness(0, 0, 8, 0),
+            Cursor = System.Windows.Input.Cursors.Hand,
+            Background = new SolidColorBrush(System.Windows.Media.Color.FromArgb(255, 52, 58, 92)),
+            BorderBrush = new SolidColorBrush(System.Windows.Media.Color.FromArgb(120, 100, 120, 200)),
+            BorderThickness = new Thickness(1),
+            ToolTip = toolTip
+        };
+        AutomationProperties.SetName(btn, automationName);
+        btn.Click += click;
+        return btn;
+    }
+
+    /// <summary>WinPE: <c>wpeutil</c>. Full Windows: <c>shutdown.exe</c>.</summary>
+    private void RunRecoveryShutdownOrReboot(bool isReboot)
+    {
+        var sys = Environment.GetFolderPath(Environment.SpecialFolder.System);
+        var wpe = Path.Combine(sys, "wpeutil.exe");
+        if (File.Exists(wpe))
+        {
+            try
+            {
+                StartConsoleSubsystemNoWindow(wpe, isReboot ? "reboot" : "shutdown");
+            }
+            catch (Exception ex)
+            {
+                ShowFeedbackOnDispatcher("Could not run wpeutil: " + ex.Message, true);
+            }
+
+            return;
+        }
+
+        var shutdownExe = Path.Combine(sys, "shutdown.exe");
+        if (!File.Exists(shutdownExe))
+        {
+            ShowFeedbackOnDispatcher("Could not find wpeutil or shutdown.exe.", true);
+            return;
+        }
+
+        try
+        {
+            StartConsoleSubsystemNoWindow(shutdownExe, isReboot ? "/r /t 0 /f" : "/s /t 0 /f");
+        }
+        catch (Exception ex)
+        {
+            ShowFeedbackOnDispatcher("Could not run shutdown: " + ex.Message, true);
+        }
     }
 }
 #endif

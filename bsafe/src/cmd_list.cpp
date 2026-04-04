@@ -7,9 +7,11 @@
 #include "bsafe_format.h"
 #include "bsafe_repo.h"
 
+#include <fstream>
 #include <iomanip>
 #include <iostream>
 #include <memory>
+#include <regex>
 #include <vector>
 
 static std::string format_size_short(uint64_t bytes) {
@@ -64,6 +66,14 @@ static bool stdout_is_console() {
   HANDLE h = GetStdHandle(STD_OUTPUT_HANDLE);
   if (!h || h == INVALID_HANDLE_VALUE) return false;
   return GetConsoleMode(h, &mode) != 0;
+}
+
+static std::string extract_json_str(const std::string& txt, const char* key) {
+  std::string pat = std::string("\"") + key + "\"\\s*:\\s*\"([^\"]*)\"";
+  std::regex rg(pat);
+  std::smatch m;
+  if (std::regex_search(txt, m, rg)) return m[1].str();
+  return "";
 }
 
 int cmd_list(const Args& args) {
@@ -227,11 +237,33 @@ int cmd_list(const Args& args) {
         std::sort(disks.begin(), disks.end());
         if (!args.telemetryOutput) std::cout << "\nDISK MANIFESTS\n";
         for (const auto& p : disks) {
+          std::string fn = narrow(p.filename().wstring());
+          std::string ts, machine, volumesCsv;
+          int volCount = 0;
+          uint64_t totalBytes = 0;
+          try {
+            std::ifstream f(p, std::ios::binary);
+            std::string txt((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+            ts = extract_json_str(txt, "ts");
+            machine = extract_json_str(txt, "machine");
+            std::regex volRg("\"volume\"\\s*:\\s*\"([^\"]*)\"");
+            std::regex lenRg("\"length\"\\s*:\\s*([0-9]+)");
+            auto vi = std::sregex_iterator(txt.begin(), txt.end(), volRg);
+            auto ve = std::sregex_iterator();
+            for (; vi != ve; ++vi) {
+              if (volCount > 0) volumesCsv += ",";
+              volumesCsv += (*vi)[1].str();
+              ++volCount;
+            }
+            auto li = std::sregex_iterator(txt.begin(), txt.end(), lenRg);
+            for (; li != ve; ++li) totalBytes += std::stoull((*li)[1].str());
+          } catch (...) {
+          }
+          uint64_t diskStored = DiskManifestUniqueStoredBytes(repoRoot, p);
           if (args.telemetryOutput) {
-            Machine::list_disk(true, narrow(p.filename().wstring()));
+            Machine::list_disk(true, fn, ts, machine, volCount, totalBytes, volumesCsv, diskStored);
           } else {
-            uint64_t diskStored = DiskManifestUniqueStoredBytes(repoRoot, p);
-            std::cout << narrow(p.filename().wstring()) << "\t" << format_size_short(diskStored) << " in repo\n";
+            std::cout << fn << "\t" << format_size_short(diskStored) << " in repo\n";
           }
         }
       }

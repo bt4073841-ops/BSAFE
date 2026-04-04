@@ -115,6 +115,7 @@ public partial class MainWindow
     private CheckBox _recoverImgBestEffort = new();
     private TextBox _recoverImgWorkers = new() { Width = 60 };
     private CheckBox _recoverImgPackOrder = new();
+    private CheckBox _recoverImgRebootAfter = new();
     private TextBlock? _recoverStep3aDesc;
 
     // Step 3b - Bare metal recovery
@@ -129,6 +130,7 @@ public partial class MainWindow
     private TextBox _recoverBmExtraFree = new() { Width = 100 };
     private ComboBox _recoverBmFreeUnit = new() { Width = 60 };
     private CheckBox _recoverBmBoot = new();
+    private CheckBox _recoverBmRebootAfter = new();
     private int _recoverBmSelectedDisk = -1;
 
     /// <summary>WinPE restore: parse <c>bsafe --telemetry</c> lines and drive the global progress bar (stdout is otherwise buffered until exit).</summary>
@@ -184,7 +186,7 @@ public partial class MainWindow
         try
         {
             var chkStyle = (Style)FindResource("EncryptCheckBoxStyle");
-            foreach (var chk in new[] { _recoverImgBootable, _recoverImgWrapDisk, _recoverImgDhr, _recoverImgBestEffort, _recoverImgPackOrder, _recoverBmDhr, _recoverBmBestEffort, _recoverBmPackOrder, _recoverBmBoot })
+            foreach (var chk in new[] { _recoverImgBootable, _recoverImgWrapDisk, _recoverImgDhr, _recoverImgBestEffort, _recoverImgPackOrder, _recoverImgRebootAfter, _recoverBmDhr, _recoverBmBestEffort, _recoverBmPackOrder, _recoverBmBoot, _recoverBmRebootAfter })
                 chk.Style = chkStyle;
         }
         catch { /* style may not be available in all configurations */ }
@@ -677,11 +679,12 @@ public partial class MainWindow
 
     // ── Step 6: Disk Volume Picker ──────────────────────────────────────
 
-    private record DiskVolumeEntry(string BsmFilename, string Volume, string FileSystem, ulong SizeBytes, ulong BackupSizeBytes);
+    private record DiskVolumeEntry(string BsmFilename, string Volume, string Role, string FileSystem, ulong SizeBytes, ulong BackupSizeBytes);
 
     private sealed class DiskVolumeDisplayItem
     {
         public string Volume { get; init; } = "";
+        public string Role { get; init; } = "";
         public string FileSystem { get; init; } = "";
         public string SourceSize { get; init; } = "";
         public string BackupSize { get; init; } = "";
@@ -710,6 +713,7 @@ public partial class MainWindow
 
         var gridView = new GridView();
         gridView.Columns.Add(new GridViewColumn { Header = "Volume", DisplayMemberBinding = new System.Windows.Data.Binding("Volume"), Width = 200 });
+        gridView.Columns.Add(new GridViewColumn { Header = "Role", DisplayMemberBinding = new System.Windows.Data.Binding("Role"), Width = 110 });
         gridView.Columns.Add(new GridViewColumn { Header = "File System", DisplayMemberBinding = new System.Windows.Data.Binding("FileSystem"), Width = 100 });
         gridView.Columns.Add(new GridViewColumn { Header = "Source size", DisplayMemberBinding = new System.Windows.Data.Binding("SourceSize"), Width = 100 });
         gridView.Columns.Add(new GridViewColumn { Header = "Backup size", DisplayMemberBinding = new System.Windows.Data.Binding("BackupSize"), Width = 100 });
@@ -816,14 +820,24 @@ public partial class MainWindow
                 var bsm = parts[1];
                 var volName = parts[2];
                 var fsType = parts[3];
-                ulong.TryParse(parts[5], out var size);
+                var role = "";
+                var sizeIndex = 5;
+                var backupIndex = 6;
+                if (parts.Length >= 8)
+                {
+                    role = parts[4];
+                    sizeIndex = 6;
+                    backupIndex = 7;
+                }
+                ulong.TryParse(parts.Length > sizeIndex ? parts[sizeIndex] : "0", out var size);
                 ulong backupVol = 0;
-                if (parts.Length > 6)
-                    ulong.TryParse(parts[6], out backupVol);
-                var entry = new DiskVolumeEntry(bsm, volName, fsType, size, backupVol);
+                if (parts.Length > backupIndex)
+                    ulong.TryParse(parts[backupIndex], out backupVol);
+                var entry = new DiskVolumeEntry(bsm, volName, role, fsType, size, backupVol);
                 _recoverDiskVolList.Items.Add(new DiskVolumeDisplayItem
                 {
                     Volume = volName,
+                    Role = role,
                     FileSystem = fsType,
                     SourceSize = FormatSizeHuman(size),
                     BackupSize = backupVol > 0 ? FormatSizeHuman(backupVol) : "-",
@@ -1017,6 +1031,16 @@ public partial class MainWindow
         _recoverImgPackOrder.Margin = new Thickness(0, 12, 0, 0);
         advStack.Children.Add(_recoverImgPackOrder);
 
+        _recoverImgRebootAfter.Content = new TextBlock
+        {
+            Text = "Reboot after successful restore",
+            Foreground = new SolidColorBrush(textColor),
+            TextWrapping = TextWrapping.Wrap
+        };
+        _recoverImgRebootAfter.Margin = new Thickness(0, 14, 0, 0);
+        _recoverImgRebootAfter.IsChecked = false;
+        advStack.Children.Add(_recoverImgRebootAfter);
+
         var advBorder = new Border
         {
             BorderBrush = new SolidColorBrush(System.Windows.Media.Color.FromArgb(50, 70, 82, 150)),
@@ -1203,6 +1227,16 @@ public partial class MainWindow
         };
         _recoverBmPackOrder.Margin = new Thickness(0, 8, 0, 0);
         advStack.Children.Add(_recoverBmPackOrder);
+
+        _recoverBmRebootAfter.Content = new TextBlock
+        {
+            Text = "Reboot after successful restore",
+            Foreground = new SolidColorBrush(System.Windows.Media.Color.FromArgb(255, 200, 210, 230)),
+            TextWrapping = TextWrapping.Wrap
+        };
+        _recoverBmRebootAfter.Margin = new Thickness(0, 12, 0, 0);
+        _recoverBmRebootAfter.IsChecked = false;
+        advStack.Children.Add(_recoverBmRebootAfter);
 
         var advBorder = new Border
         {
@@ -1396,6 +1430,43 @@ public partial class MainWindow
         }
     }
 
+    /// <summary>WinPE: <c>wpeutil reboot</c>. Full Windows: <c>shutdown /r</c> after a short delay.</summary>
+    private void TryRequestRebootAfterRestore()
+    {
+        try
+        {
+            var sys = Environment.GetFolderPath(Environment.SpecialFolder.System);
+            var wpe = Path.Combine(sys, "wpeutil.exe");
+            if (File.Exists(wpe))
+            {
+                StartConsoleSubsystemNoWindow(wpe, "reboot");
+                return;
+            }
+
+            var shutdown = Path.Combine(sys, "shutdown.exe");
+            if (File.Exists(shutdown))
+            {
+                StartConsoleSubsystemNoWindow(shutdown, "/r /t 30 /f /c \"BSAFE: restarting after restore (30 seconds).\"");
+            }
+            else
+            {
+                System.Windows.MessageBox.Show(this,
+                    "Reboot was requested but shutdown.exe was not found. Restart manually when you are ready.",
+                    "Restart",
+                    MessageBoxButton.OK,
+                    MessageBoxImage.Information);
+            }
+        }
+        catch (Exception ex)
+        {
+            System.Windows.MessageBox.Show(this,
+                "Could not start a restart: " + ex.Message,
+                "Restart",
+                MessageBoxButton.OK,
+                MessageBoxImage.Warning);
+        }
+    }
+
     private async Task BareMetalRestoreAsync()
     {
         if (!RequireLicense("Bare metal restore")) return;
@@ -1491,6 +1562,7 @@ public partial class MainWindow
         UpdateGlobalActivityBar("restore", "Starting bare metal restore...", 1, indeterminate: false, showCancel: true);
 #endif
         var ok = false;
+        string? failureDetail = null;
         try
         {
             string output;
@@ -1509,28 +1581,47 @@ public partial class MainWindow
 #endif
             if (!string.IsNullOrWhiteSpace(output))
                 AppendOutput(output);
-            if (ok)
-                ShowFeedbackOnDispatcher($"Bare metal restore completed to Disk {_recoverBmSelectedDisk}.", false);
-            else
+            if (!ok)
             {
 #if BSAFE_RECOVERY_MEDIA
-                var firstErr = ExtractFirstError(output) ?? "restore failed";
+                failureDetail = ExtractFirstError(output) ?? "The restore operation reported an error.";
 #else
-                var firstErr = ExtractFirstError(output) ?? GetField(resp, "message");
+                failureDetail = ExtractFirstError(output) ?? GetField(resp, "message") ?? "The restore operation reported an error.";
 #endif
-                ShowFeedbackOnDispatcher("Bare metal restore failed: " + firstErr, true);
             }
         }
         catch (Exception ex)
         {
             AppendOutput($"[{DateTime.Now:T}] [bare_metal] ERROR " + ex.Message);
-            ShowFeedbackOnDispatcher("Bare metal restore failed: " + ex.Message, true);
+            ok = false;
+            failureDetail = ex.Message;
         }
         finally
         {
             _busyRing.IsIndeterminate = false;
             _statusText.Text = ok ? "Done: bare metal restore" : "Error: bare metal restore";
             HideGlobalActivityBar();
+        }
+
+        var rebootAfter = _recoverBmRebootAfter.IsChecked == true;
+        if (ok)
+        {
+            System.Windows.MessageBox.Show(this,
+                $"Bare metal restore finished successfully.\n\nTarget: physical disk {_recoverBmSelectedDisk}",
+                "Restore complete",
+                MessageBoxButton.OK,
+                MessageBoxImage.Information);
+            if (rebootAfter)
+                TryRequestRebootAfterRestore();
+        }
+        else
+        {
+            var msg = string.IsNullOrWhiteSpace(failureDetail) ? "See the Logs tab for details." : failureDetail;
+            System.Windows.MessageBox.Show(this,
+                "Bare metal restore did not complete successfully.\n\n" + msg,
+                "Restore failed",
+                MessageBoxButton.OK,
+                MessageBoxImage.Error);
         }
     }
 
@@ -2638,6 +2729,7 @@ public partial class MainWindow
         UpdateGlobalActivityBar("restore", "Starting restore...", 1, indeterminate: false, showCancel: true);
 #endif
         var ok = false;
+        string? failureDetail = null;
         try
         {
             string output;
@@ -2656,28 +2748,47 @@ public partial class MainWindow
 #endif
             if (!string.IsNullOrWhiteSpace(output))
                 AppendOutput(output);
-            if (ok)
-                ShowFeedbackOnDispatcher("Restore completed: " + outPath, false);
-            else
+            if (!ok)
             {
 #if BSAFE_RECOVERY_MEDIA
-                var firstErr = ExtractFirstError(output) ?? "restore failed";
+                failureDetail = ExtractFirstError(output) ?? "The restore operation reported an error.";
 #else
-                var firstErr = ExtractFirstError(output) ?? GetField(resp, "message");
+                failureDetail = ExtractFirstError(output) ?? GetField(resp, "message") ?? "The restore operation reported an error.";
 #endif
-                ShowFeedbackOnDispatcher("Restore failed: " + firstErr, true);
             }
         }
         catch (Exception ex)
         {
             AppendOutput($"[{DateTime.Now:T}] [recover] ERROR " + ex.Message);
-            ShowFeedbackOnDispatcher("Restore failed: " + ex.Message, true);
+            ok = false;
+            failureDetail = ex.Message;
         }
         finally
         {
             _busyRing.IsIndeterminate = false;
             _statusText.Text = ok ? "Done: restore" : "Error: restore";
             HideGlobalActivityBar();
+        }
+
+        var rebootAfter = _recoverImgRebootAfter.IsChecked == true;
+        if (ok)
+        {
+            System.Windows.MessageBox.Show(this,
+                "Restore finished successfully.\n\nOutput:\n" + outPath,
+                "Restore complete",
+                MessageBoxButton.OK,
+                MessageBoxImage.Information);
+            if (rebootAfter)
+                TryRequestRebootAfterRestore();
+        }
+        else
+        {
+            var msg = string.IsNullOrWhiteSpace(failureDetail) ? "See the Logs tab for details." : failureDetail;
+            System.Windows.MessageBox.Show(this,
+                "Restore did not complete successfully.\n\n" + msg,
+                "Restore failed",
+                MessageBoxButton.OK,
+                MessageBoxImage.Error);
         }
     }
 
@@ -2713,6 +2824,37 @@ public partial class MainWindow
         }
         else
         {
+#if BSAFE_RECOVERY_MEDIA
+            // WinPE: avoid folder browser (SHBrowseForFolder); use classic SaveFileDialog like WIM path.
+            var ext = formatTag switch
+            {
+                "img" or "raw" => ".img",
+                "vhd" or "vhd-dynamic" => ".vhd",
+                _ => ".vhdx"
+            };
+            var filter = formatTag switch
+            {
+                "img" or "raw" => "Raw / IMG (*.img)|*.img|All files|*.*",
+                "vhd" or "vhd-dynamic" => "VHD (*.vhd)|*.vhd|All files|*.*",
+                "vhdx" or "vhdx-dynamic" => "VHDX (*.vhdx)|*.vhdx|All files|*.*",
+                _ => "VHDX (*.vhdx)|*.vhdx|All files|*.*"
+            };
+            using var sdlg = new WinForms.SaveFileDialog
+            {
+                Title = "Save restore image as",
+                Filter = filter,
+                DefaultExt = ext.TrimStart('.'),
+                FileName = "restore" + ext,
+                AutoUpgradeEnabled = false,
+                OverwritePrompt = true,
+                RestoreDirectory = true,
+                InitialDirectory = GetRecoverBrowseInitialDirectory()
+            };
+            var hh = new WindowInteropHelper(this);
+            Win32Window? sow = hh.Handle != IntPtr.Zero ? new Win32Window(hh.Handle) : null;
+            if ((sow != null ? sdlg.ShowDialog(sow) : sdlg.ShowDialog()) != WinForms.DialogResult.OK) return;
+            _recoverImgOutPath.Text = sdlg.FileName;
+#else
             var picked = await PickFolderAsync();
             if (string.IsNullOrEmpty(picked)) return;
             var ext = formatTag switch
@@ -2722,6 +2864,7 @@ public partial class MainWindow
                 _ => ".vhdx"
             };
             _recoverImgOutPath.Text = Path.Combine(picked, "restore" + ext);
+#endif
         }
     }
 

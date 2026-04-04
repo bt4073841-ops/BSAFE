@@ -13,7 +13,7 @@
   Do not use '.' or '..' (they resolve to the repo root and would be rejected).
 
 .PARAMETER StagingName
-  Subfolder under Program Files on WinPE (default: BSAFE)
+  Single folder name under Program Files on WinPE (default BSAFE). Trimmed; cannot be empty. Must not contain quotes, path separators, or the characters < > : * ? |
 
 .PARAMETER SkipIso
   Stop after publishing to dist\recovery-publish (no WinPE / media)
@@ -29,6 +29,24 @@
   File system label applied to the USB volume after MakeWinPEMedia (default: BSAFE Recovery).
   FAT32 allows at most 11 characters; the script truncates automatically and uses BSAFE Recov if needed.
 
+.PARAMETER SkipWinPePowerShell
+  Skip all DISM optional WinPE packages (no PowerShell in PE).
+
+.PARAMETER WinPeMinimalOptionalPackages
+  Add only the core PowerShell stack (WMI, NetFx, Scripting, PowerShell). Omit DISM cmdlets, StorageWMI, RNDIS, BitLocker-related packages, etc., for a smaller boot.wim.
+
+.PARAMETER SkipWinPeBitLockerPackages
+  Skip WinPE-SecureStartup and WinPE-PlatformID (smaller image). Keeps WinPE-EnhancedStorage and StorageWMI when not using -WinPeMinimalOptionalPackages.
+
+.PARAMETER WinPeLang
+  Language tag for optional language-specific WinPE cabs under WinPE_OCs\<tag> (default en-us). Applied after each neutral cab when a matching *_<tag>.cab exists.
+
+.PARAMETER DisableWinpeshlDirectLaunch
+  Keep the stock copype winpeshl.ini (cmd.exe runs startnet.cmd). By default, when optional packages are applied (wscript present), the script replaces winpeshl.ini so WinPE starts wscript.exe directly against System32\BsafePeBoot.vbs, avoiding a visible black console during wpeinit.
+
+.PARAMETER SkipPeBootSplash
+  Do not install BsafePeBootSplash.hta (no bottom status strip during wpeinit). The OEM logo before that is still firmware, not WinPE.
+
 .EXAMPLE
   Set-Location F:\BSAFE
   .\tools\Build-RecoveryIso.ps1
@@ -42,12 +60,26 @@ param(
     [switch] $SkipIso,
     [string] $UsbDrive = "",
     [switch] $ForceMedia,
-    [string] $UsbVolumeLabel = "BSAFE Recovery"
+    [string] $UsbVolumeLabel = "BSAFE Recovery",
+    [switch] $SkipWinPePowerShell,
+    [switch] $WinPeMinimalOptionalPackages,
+    [switch] $SkipWinPeBitLockerPackages,
+    [string] $WinPeLang = "en-us",
+    [switch] $DisableWinpeshlDirectLaunch,
+    [switch] $SkipPeBootSplash
 )
 
 $ErrorActionPreference = "Stop"
 $RepoRoot = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
 Set-Location -LiteralPath $RepoRoot
+
+$StagingName = $StagingName.Trim()
+if ([string]::IsNullOrWhiteSpace($StagingName)) {
+    throw "StagingName cannot be empty or whitespace."
+}
+if ($StagingName -match '["\r\n\\/<>:*?|]') {
+    throw "StagingName must be a single folder name under Program Files (no quotes, path separators, or wildcard characters). Got: '$StagingName'"
+}
 
 function Install-FileOverMountedImage {
     param(
@@ -127,14 +159,12 @@ function Install-FileOverMountedImage {
 function Write-BsafeWinPeWallpaper {
     param(
         [string] $HeroPath,
-        [string] $BannerPath,
         [string] $OutJpgPath
     )
     if (-not (Test-Path -LiteralPath $HeroPath)) { return $false }
     $tile = $null
     $bmp = $null
     $g = $null
-    $ban = $null
     $tempJpg = $null
     try {
         Add-Type -AssemblyName System.Drawing
@@ -147,12 +177,6 @@ function Write-BsafeWinPeWallpaper {
             for ($y = 0; $y -lt $h; $y += $tile.Height) {
                 $g.DrawImage($tile, $x, $y)
             }
-        }
-        if (Test-Path -LiteralPath $BannerPath) {
-            $ban = [System.Drawing.Image]::FromFile((Resolve-Path -LiteralPath $BannerPath).Path)
-            $bh = 72
-            $bw = [int][Math]::Round($ban.Width * ($bh / [double]$ban.Height))
-            $g.DrawImage($ban, 40, 28, $bw, $bh)
         }
         # GDI+ often fails saving JPEG directly onto a DISM-mounted path; write to %TEMP% then copy.
         $tempJpg = Join-Path ([System.IO.Path]::GetTempPath()) ("bsafe-winpe-" + [Guid]::NewGuid().ToString("N") + ".jpg")
@@ -169,12 +193,138 @@ function Write-BsafeWinPeWallpaper {
     finally {
         if ($null -ne $g) { $g.Dispose() }
         if ($null -ne $bmp) { $bmp.Dispose() }
-        if ($null -ne $ban) { $ban.Dispose() }
         if ($null -ne $tile) { $tile.Dispose() }
         if ($null -ne $tempJpg -and (Test-Path -LiteralPath $tempJpg)) {
             Remove-Item -LiteralPath $tempJpg -Force -ErrorAction SilentlyContinue
         }
     }
+}
+
+function Resolve-WinPeCabPath {
+    param([string] $OcRoot, [string] $PrimaryName, [string[]] $AltNames)
+    $candidates = @($PrimaryName) + $AltNames
+    foreach ($n in $candidates) {
+        if ([string]::IsNullOrWhiteSpace($n)) { continue }
+        $p = Join-Path $OcRoot $n
+        if (Test-Path -LiteralPath $p) { return $p }
+    }
+    return $null
+}
+
+function Add-DismWinPePackage {
+    param([string] $MountDir, [string] $CabPath)
+    if (-not $CabPath -or -not (Test-Path -LiteralPath $CabPath)) { return $false }
+    $leaf = Split-Path -Leaf $CabPath
+    Write-Host "  DISM /Add-Package: $leaf" -ForegroundColor DarkCyan
+    & dism.exe /Image:$MountDir /Add-Package /PackagePath:$CabPath
+    if ($LASTEXITCODE -ne 0) {
+        Write-Warning "DISM Add-Package failed ($LASTEXITCODE) for $leaf; retrying with /IgnoreCheck"
+        & dism.exe /Image:$MountDir /Add-Package /PackagePath:$CabPath /IgnoreCheck
+    }
+    return ($LASTEXITCODE -eq 0)
+}
+
+function Add-WinPeLangCabIfPresent {
+    param([string] $MountDir, [string] $OcRoot, [string] $LangTag, [string] $NeutralCabPath)
+    if ([string]::IsNullOrWhiteSpace($LangTag)) { return }
+    $stem = [System.IO.Path]::GetFileNameWithoutExtension($NeutralCabPath)
+    $langDir = Join-Path $OcRoot $LangTag
+    if (-not (Test-Path -LiteralPath $langDir)) { return }
+    $langCab = Join-Path $langDir ($stem + "_" + $LangTag + ".cab")
+    if (-not (Test-Path -LiteralPath $langCab)) { return }
+    Write-Host "  DISM /Add-Package (lang): $(Split-Path -Leaf $langCab)" -ForegroundColor DarkGray
+    & dism.exe /Image:$MountDir /Add-Package /PackagePath:$langCab
+    if ($LASTEXITCODE -ne 0) {
+        & dism.exe /Image:$MountDir /Add-Package /PackagePath:$langCab /IgnoreCheck | Out-Null
+    }
+}
+
+<#
+.SYNOPSIS
+  Adds WinPE optional components from the locally installed ADK (not redistributable via this repo).
+  Order follows Microsoft prerequisites: Scripting before PowerShell; PowerShell before DismCmdlets / StorageWMI / SecureBoot cmdlets.
+  See https://learn.microsoft.com/en-us/windows-hardware/manufacture/desktop/winpe-add-packages--optional-components-reference
+#>
+function Add-BsafeWinPeOptionalPackages {
+    param(
+        [Parameter(Mandatory = $true)] [string] $MountDir,
+        [switch] $Minimal,
+        [switch] $SkipBitLockerStack,
+        [string] $LangTag = "en-us"
+    )
+    $kitRoots = @(
+        (Join-Path ${env:ProgramFiles(x86)} "Windows Kits\10\Assessment and Deployment Kit\Windows Preinstallation Environment\amd64\WinPE_OCs"),
+        (Join-Path $env:ProgramFiles "Windows Kits\10\Assessment and Deployment Kit\Windows Preinstallation Environment\amd64\WinPE_OCs")
+    )
+    $ocRoot = $kitRoots | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
+    if (-not $ocRoot) {
+        Write-Warning "WinPE_OCs not found under Windows Kits\10. Install the Windows ADK with WinPE add-on (Deployment Tools). Nothing was added. Use -SkipWinPePowerShell to silence this when you customize images manually."
+        return $false
+    }
+
+    # Core: required order per Microsoft (Scripting before WinPE-PowerShell).
+    $core = @(
+        @{ P = "WinPE-WMI.cab"; A = @() },
+        @{ P = "WinPE-NetFx.cab"; A = @("WinPE-NetFX.cab") },
+        @{ P = "WinPE-Scripting.cab"; A = @() },
+        @{ P = "WinPE-PowerShell.cab"; A = @() }
+    )
+
+    # Extended: DISM + storage (SMAPI / disk-partition-volume) + network helpers + Secure Boot cmdlets.
+    $extended = @(
+        @{ P = "WinPE-DismCmdlets.cab"; A = @() },
+        @{ P = "WinPE-StorageWMI.cab"; A = @() },
+        @{ P = "WinPE-SecureBootCmdlets.cab"; A = @() },
+        @{ P = "WinPE-RNDIS.cab"; A = @() },
+        @{ P = "WinPE-Dot3Svc.cab"; A = @() },
+        @{ P = "WinPE-PPPoE.cab"; A = @() },
+        @{ P = "WinPE-EnhancedStorage.cab"; A = @() }
+    )
+
+    # BitLocker / TPM stack (larger). PlatformID requires SecureStartup per Microsoft docs.
+    $bitLocker = @(
+        @{ P = "WinPE-SecureStartup.cab"; A = @() },
+        @{ P = "WinPE-PlatformID.cab"; A = @() }
+    )
+
+    $toAdd = [System.Collections.Generic.List[object]]::new()
+    foreach ($e in $core) { $toAdd.Add($e) | Out-Null }
+    if (-not $Minimal) {
+        foreach ($e in $extended) { $toAdd.Add($e) | Out-Null }
+        if (-not $SkipBitLockerStack) {
+            foreach ($e in $bitLocker) { $toAdd.Add($e) | Out-Null }
+        }
+    }
+
+    $anyOk = $false
+    foreach ($entry in $toAdd) {
+        $cab = Resolve-WinPeCabPath -OcRoot $ocRoot -PrimaryName $entry.P -AltNames $entry.A
+        if (-not $cab) {
+            Write-Warning "WinPE OC missing (skipped): $($entry.P) under $ocRoot"
+            continue
+        }
+        if (Add-DismWinPePackage -MountDir $MountDir -CabPath $cab) {
+            $anyOk = $true
+            Add-WinPeLangCabIfPresent -MountDir $MountDir -OcRoot $ocRoot -LangTag $LangTag -NeutralCabPath $cab
+        }
+        else {
+            Write-Warning "DISM could not add $(Split-Path -Leaf $cab)."
+        }
+    }
+
+    if ($anyOk) {
+        Write-Host "WinPE optional packages applied from: $ocRoot" -ForegroundColor Green
+        if ($Minimal) {
+            Write-Host "  (minimal: core PowerShell stack only)" -ForegroundColor DarkGray
+        }
+        else {
+            Write-Host "  Includes StorageWMI, DismCmdlets, RNDIS, Dot3Svc, and related OCs when cabs exist." -ForegroundColor DarkGray
+            if ($SkipBitLockerStack) {
+                Write-Host "  BitLocker stack (SecureStartup / PlatformID) was skipped (-SkipWinPeBitLockerPackages)." -ForegroundColor DarkGray
+            }
+        }
+    }
+    return $anyOk
 }
 
 $PublishDir = Join-Path $RepoRoot "dist\recovery-publish"
@@ -265,26 +415,103 @@ try {
     New-Item -ItemType Directory -Path $Dest -Force | Out-Null
     Copy-Item -Recurse -Force (Join-Path $PublishDir "*") $Dest
 
-    # Branded WinPE desktop wallpaper (hero tile + banner) for the gap before WPF appears.
+    if (-not $SkipWinPePowerShell) {
+        Write-Host "== DISM Add-Package: WinPE optional components (ADK WinPE_OCs; not bundled in repo) ==" -ForegroundColor Cyan
+        Add-BsafeWinPeOptionalPackages -MountDir $MountDir `
+            -Minimal:$WinPeMinimalOptionalPackages `
+            -SkipBitLockerStack:$SkipWinPeBitLockerPackages `
+            -LangTag $WinPeLang | Out-Null
+    }
+    else {
+        Write-Host "SkipWinPePowerShell: leaving stock WinPE (no optional DISM packages)." -ForegroundColor DarkGray
+    }
+
+    # Branded WinPE desktop wallpaper (tiled hero only; splash uses banner in the GUI).
     $Sys32 = Join-Path $MountDir "Windows\System32"
     $WinpeJpg = Join-Path $Sys32 "winpe.jpg"
     $HeroSrc = Join-Path $PublishDir "Assets\hero-bg-tile.jpg"
-    $BannerSrc = Join-Path $PublishDir "Assets\banner-main.png"
-    if (Write-BsafeWinPeWallpaper -HeroPath $HeroSrc -BannerPath $BannerSrc -OutJpgPath $WinpeJpg) {
-        Write-Host "winpe.jpg: wrote composite hero + banner." -ForegroundColor DarkGray
+    $SplashSrc = Join-Path $RepoRoot "bsafe_ui\RecoveryMedia\BsafePeBootSplash.hta"
+    if (-not $SkipPeBootSplash -and (Test-Path -LiteralPath $SplashSrc)) {
+        Copy-Item -LiteralPath $SplashSrc (Join-Path $Sys32 "BsafePeBootSplash.hta") -Force
+        Write-Host "BsafePeBootSplash.hta: bottom status bar while wpeinit runs (OEM logo phase is still firmware)." -ForegroundColor DarkGray
+    }
+    elseif (-not $SkipPeBootSplash) {
+        Write-Warning "BsafePeBootSplash.hta not found at $SplashSrc (splash skipped)."
+    }
+
+    if (Write-BsafeWinPeWallpaper -HeroPath $HeroSrc -OutJpgPath $WinpeJpg) {
+        Write-Host "winpe.jpg: tiled hero backdrop (1920x1080)." -ForegroundColor DarkGray
     }
     elseif (Test-Path -LiteralPath $HeroSrc) {
         if (Install-FileOverMountedImage -SourcePath $HeroSrc -DestPath $WinpeJpg) {
-            Write-Host "winpe.jpg: copied hero only (composite failed or banner missing)." -ForegroundColor DarkGray
+            Write-Host "winpe.jpg: copied hero only (composite failed)." -ForegroundColor DarkGray
         }
         else {
             Write-Warning "winpe.jpg: left as stock image (could not take ownership or replace file; run Build-RecoveryIso from an elevated Administrator PowerShell)."
         }
     }
 
-    # Do not replace winpeshl.ini: LaunchApps syntax varies by ADK and is easy to break (black screen:
-    # "no commands were successfully launched"). Keep copype's default winpeshl.ini and replace startnet.cmd instead.
-    # Many copype WinPE images do not include wscript.exe; fall back to plain cmd + exe when it is missing.
+    # Optional: replace winpeshl.ini so WinPE never shows the stock cmd window for startnet (wpeinit still runs hidden via VBS).
+    # Requires wscript (WinPE-Scripting). If -SkipWinPePowerShell or -DisableWinpeshlDirectLaunch, keep copype winpeshl.ini.
+    $useWinpeshlDirect = (-not $SkipWinPePowerShell) -and (-not $DisableWinpeshlDirectLaunch)
+    if ($useWinpeshlDirect) {
+        $bootVbsPath = Join-Path $Sys32 "BsafePeBoot.vbs"
+        $stageSeg = '\' + $StagingName
+        $vbsLines = @(
+            'Option Explicit'
+            'Dim sh, fso, base, exe, drvBat, doneFlag, splashHta, tmpDir, df'
+            'Const Hidden = 0'
+            'Const ShowNormal = 1'
+            ''
+            'Set sh = CreateObject("Wscript.Shell")'
+            'Set fso = CreateObject("Scripting.FileSystemObject")'
+            ('base = sh.ExpandEnvironmentStrings("%ProgramFiles%") & "{0}"' -f $stageSeg)
+            ''
+            'doneFlag = sh.ExpandEnvironmentStrings("%SystemRoot%\Temp\BSAFE_wpeinit.done")'
+            'splashHta = sh.ExpandEnvironmentStrings("%SystemRoot%\System32\BsafePeBootSplash.hta")'
+            'If fso.FileExists(splashHta) And fso.FileExists(sh.ExpandEnvironmentStrings("%SystemRoot%\System32\mshta.exe")) Then'
+            '  If fso.FileExists(doneFlag) Then fso.DeleteFile doneFlag, True'
+            '  sh.Run "%SystemRoot%\System32\mshta.exe """ & splashHta & """", 1, False'
+            'End If'
+            ''
+            'sh.Run "%SystemRoot%\System32\wpeinit.exe", Hidden, True'
+            ''
+            'If fso.FileExists(splashHta) Then'
+            '  tmpDir = sh.ExpandEnvironmentStrings("%SystemRoot%\Temp")'
+            '  If Not fso.FolderExists(tmpDir) Then fso.CreateFolder tmpDir'
+            '  Set df = fso.CreateTextFile(doneFlag, True)'
+            '  df.Close'
+            '  Set df = Nothing'
+            'End If'
+            ''
+            'drvBat = base & "\LoadUsbDrivers.cmd"'
+            'If fso.FileExists(drvBat) Then'
+            '  sh.Run "%ComSpec% /c call """ & drvBat & """", Hidden, True'
+            'End If'
+            ''
+            'exe = base & "\bsafe_recovery_ui.exe"'
+            'If Not fso.FileExists(exe) Then WScript.Quit 2'
+            'sh.CurrentDirectory = base'
+            'sh.Run Chr(34) & exe & Chr(34), ShowNormal, True'
+        )
+        Set-Content -LiteralPath $bootVbsPath -Value ($vbsLines -join "`r`n") -Encoding ASCII
+        $winpeshlPath = Join-Path $Sys32 "winpeshl.ini"
+        $winpeshlLines = @(
+            '[LaunchApps]'
+            '%SystemRoot%\System32\wscript.exe,//Nologo //B %SystemRoot%\System32\BsafePeBoot.vbs'
+        )
+        Set-Content -LiteralPath $winpeshlPath -Value ($winpeshlLines -join "`r`n") -Encoding ASCII
+        Write-Host "winpeshl.ini: direct wscript -> BsafePeBoot.vbs (no visible cmd at boot)." -ForegroundColor DarkGray
+    }
+    else {
+        if ($SkipWinPePowerShell) {
+            Write-Host "winpeshl.ini: stock copype (optional WinPE packages skipped; startnet.cmd is the shell entry)." -ForegroundColor DarkGray
+        }
+        else {
+            Write-Host "winpeshl.ini: stock copype (startnet.cmd) because -DisableWinpeshlDirectLaunch was set." -ForegroundColor DarkGray
+        }
+    }
+
     $StartNetPath = Join-Path $Sys32 "startnet.cmd"
     $pfBsafe = '%ProgramFiles%\' + $StagingName
     $startNetLines = @(
@@ -294,7 +521,13 @@ try {
         'if exist "%SystemRoot%\System32\wscript.exe" ('
         '  start "" /wait "%SystemRoot%\System32\wscript.exe" //Nologo //B "%BSAFEPE%\BootHidden.vbs"'
         ') else ('
+        '  if exist "%SystemRoot%\System32\BsafePeBootSplash.hta" if exist "%SystemRoot%\System32\mshta.exe" ('
+        '    if exist "%SystemRoot%\Temp\BSAFE_wpeinit.done" del /f /q "%SystemRoot%\Temp\BSAFE_wpeinit.done" 2>nul'
+        '    start "" "%SystemRoot%\System32\mshta.exe" "%SystemRoot%\System32\BsafePeBootSplash.hta"'
+        '  )'
         '  wpeinit >nul 2>&1'
+        '  if not exist "%SystemRoot%\Temp" mkdir "%SystemRoot%\Temp" 2>nul'
+        '  if exist "%SystemRoot%\System32\BsafePeBootSplash.hta" type nul >"%SystemRoot%\Temp\BSAFE_wpeinit.done" 2>nul'
         '  if exist "%BSAFEPE%\LoadUsbDrivers.cmd" call "%BSAFEPE%\LoadUsbDrivers.cmd" >nul 2>&1'
         '  start "" /wait "%BSAFEPE%\bsafe_recovery_ui.exe"'
         ')'
