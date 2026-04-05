@@ -49,8 +49,4 @@ function downloads_safe_href(string $url): bool {
       </table>
     <?php endif; ?>
   </div>
-  <div class="card mt-1">
-    <h3 class="mb-1">Prerequisites</h3>
-    <p class="text-muted mb-1">Published Windows installers here are <strong>self-contained</strong>: the BSAFE Configurator (GUI) and its .NET runtime are bundled with the agent MSI, so you normally do not install .NET 8 Desktop Runtime separately. Manager and Rescue builds follow the same pattern when published as self-contained installers.</p>
-  </div>
 </div>
