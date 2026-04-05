@@ -283,14 +283,24 @@ public partial class MainWindow
         return grid;
     }
 
-    private void RegisterSection(string key, UIElement content,
-        ScrollBarVisibility horizontalScroll = ScrollBarVisibility.Auto)
+    private enum SectionOuterScrollMode
     {
+        /// <summary>Outer scroll viewer scrolls when content overflows.</summary>
+        Default,
+        /// <summary>No outer scroll; section lays out its own scrolling (recover wizard).</summary>
+        None
+    }
+
+    private void RegisterSection(string key, UIElement content,
+        SectionOuterScrollMode outerScroll = SectionOuterScrollMode.Default)
+    {
+        var vScroll = outerScroll == SectionOuterScrollMode.None ? ScrollBarVisibility.Disabled : ScrollBarVisibility.Auto;
+        var hScroll = outerScroll == SectionOuterScrollMode.None ? ScrollBarVisibility.Disabled : ScrollBarVisibility.Auto;
         var scroll = new ScrollViewer
         {
             Content = content,
-            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
-            HorizontalScrollBarVisibility = horizontalScroll
+            VerticalScrollBarVisibility = vScroll,
+            HorizontalScrollBarVisibility = hScroll
         };
         var host = new Border
         {

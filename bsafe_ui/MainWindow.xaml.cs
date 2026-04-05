@@ -605,7 +605,7 @@ public partial class MainWindow : Window
         RegisterSection("plans", BuildBackupSection());
         RegisterSection("reports", BuildReportsSection());
 #endif
-        RegisterSection("recover", BuildRecoverSection(), ScrollBarVisibility.Disabled);
+        RegisterSection("recover", BuildRecoverSection(), SectionOuterScrollMode.None);
         RegisterSection("output", BuildLogsSection());
         RegisterSection("about", BuildAboutSection(ver: Assembly.GetExecutingAssembly().GetName().Version?.ToString() ?? "0.1.0.0"));
 #if BSAFE_RECOVERY_MEDIA

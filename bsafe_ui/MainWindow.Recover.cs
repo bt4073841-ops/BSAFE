@@ -65,8 +65,9 @@ public partial class MainWindow
     private StackPanel? _recoverStep3;
     private StackPanel? _recoverStep3a;
     private TextBlock? _recoverBreadcrumb;
-    private Button? _recoverSnapshotPrimaryBtn;
     private Button? _recoverSnapshotSecondaryBtn;
+    private Button? _recoverWizardBackBtn;
+    private Button? _recoverWizardNextBtn;
     private int _recoverCurrentStep = 1;
 
     private const string RecoverActionBrowse = "browse";
@@ -149,7 +150,10 @@ public partial class MainWindow
 
     private UIElement BuildRecoverSection()
     {
-        var root = new StackPanel();
+        var grid = new Grid();
+        grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        grid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star), MinHeight = 0 });
+        grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
 
         _recoverBreadcrumb = new TextBlock
         {
@@ -160,14 +164,15 @@ public partial class MainWindow
         var breadcrumbBar = new Border
         {
             Padding = new Thickness(12, 10, 12, 10),
-            Margin = new Thickness(0, 0, 0, 12),
+            Margin = new Thickness(0, 0, 0, 8),
             Background = new SolidColorBrush(System.Windows.Media.Color.FromArgb(255, 22, 25, 48)),
             CornerRadius = new CornerRadius(8),
             BorderBrush = new SolidColorBrush(System.Windows.Media.Color.FromArgb(30, 70, 82, 150)),
             BorderThickness = new Thickness(1),
             Child = _recoverBreadcrumb
         };
-        root.Children.Add(breadcrumbBar);
+        Grid.SetRow(breadcrumbBar, 0);
+        grid.Children.Add(breadcrumbBar);
 
         _recoverStep3 = BuildRecoverStep3();
         _recoverStep1 = BuildRecoverStep1();
@@ -176,12 +181,49 @@ public partial class MainWindow
         _recoverStep3b = BuildRecoverStep3b();
         _recoverStep6 = BuildRecoverStep6();
 
-        root.Children.Add(_recoverStep3);
-        root.Children.Add(_recoverStep1);
-        root.Children.Add(_recoverStep2);
-        root.Children.Add(_recoverStep3a);
-        root.Children.Add(_recoverStep3b);
-        root.Children.Add(_recoverStep6);
+        var stepHost = new StackPanel();
+        stepHost.Children.Add(_recoverStep3);
+        stepHost.Children.Add(_recoverStep1);
+        stepHost.Children.Add(_recoverStep2);
+        stepHost.Children.Add(_recoverStep3a);
+        stepHost.Children.Add(_recoverStep3b);
+        stepHost.Children.Add(_recoverStep6);
+
+        var stepScroll = new ScrollViewer
+        {
+            Content = stepHost,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+            Padding = new Thickness(0, 0, 4, 0)
+        };
+        Grid.SetRow(stepScroll, 1);
+        grid.Children.Add(stepScroll);
+
+        _recoverWizardBackBtn = BtnSub("\u2039 Back", (_, _) => RecoverWizardBack());
+        _recoverWizardNextBtn = CreateBlueAccentButton("Next \u203A");
+        _recoverWizardNextBtn.Click += async (_, _) => await RecoverWizardNextAsync();
+        _recoverWizardBackBtn.Margin = new Thickness(0, 0, 8, 0);
+
+        var footerButtons = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            HorizontalAlignment = System.Windows.HorizontalAlignment.Right
+        };
+        footerButtons.Children.Add(_recoverWizardBackBtn);
+        footerButtons.Children.Add(_recoverWizardNextBtn);
+
+        var footerBar = new Border
+        {
+            Padding = new Thickness(12, 10, 12, 10),
+            Margin = new Thickness(0, 8, 0, 0),
+            Background = new SolidColorBrush(System.Windows.Media.Color.FromArgb(255, 22, 25, 48)),
+            CornerRadius = new CornerRadius(8),
+            BorderBrush = new SolidColorBrush(System.Windows.Media.Color.FromArgb(30, 70, 82, 150)),
+            BorderThickness = new Thickness(1),
+            Child = footerButtons
+        };
+        Grid.SetRow(footerBar, 2);
+        grid.Children.Add(footerBar);
 
         try
         {
@@ -208,7 +250,7 @@ public partial class MainWindow
         }
 
         ShowRecoverStep(1);
-        return root;
+        return grid;
     }
 
     private void ShowRecoverStep(int step)
@@ -244,6 +286,151 @@ public partial class MainWindow
             _ = LoadDiskVolumesAsync();
 
         UpdateRecoverBreadcrumb(step);
+        UpdateRecoverWizardFooter();
+    }
+
+    private void RecoverWizardBack()
+    {
+        switch (_recoverCurrentStep)
+        {
+            case 1:
+                return;
+            case 2:
+                ShowRecoverStep(1);
+                break;
+            case 3:
+                ShowRecoverStep(2);
+                break;
+            case 4:
+            case 5:
+                ShowRecoverStep(3);
+                break;
+            case 6:
+                _recoverSelectedSnapshot = _recoverOriginalDiskSnapshot;
+                ShowRecoverStep(3);
+                break;
+        }
+    }
+
+    private async Task RecoverWizardNextAsync()
+    {
+        switch (_recoverCurrentStep)
+        {
+            case 1:
+                return;
+            case 2:
+                if (string.IsNullOrWhiteSpace(_recoverSelectedRepo))
+                {
+                    ShowFeedbackOnDispatcher("Browse to bsafe.bst or a .bsm/.bdm file, or pick a saved location.", true);
+                    return;
+                }
+
+                await ListSnapshotsForRecoverAsync();
+                SelectRecoverSnapshotByPickedManifestHint();
+                if (_recoverSnapshots.Count > 0)
+                    ShowRecoverStep(3);
+                break;
+            case 3:
+                ContinueRecoverWithSelectedSnapshot();
+                break;
+            case 4:
+                await RestoreToImageFromRecoverAsync();
+                break;
+            case 5:
+                await BareMetalRestoreAsync();
+                break;
+            case 6:
+                RecoverWizardCompleteVolumePick();
+                break;
+        }
+    }
+
+    private void RecoverWizardCompleteVolumePick()
+    {
+        if (_recoverDiskVolList?.SelectedItem is not DiskVolumeDisplayItem item || item.Entry == null)
+        {
+            ShowFeedbackOnDispatcher("Select a volume to continue.", true);
+            return;
+        }
+
+        var vol = item.Entry;
+        _recoverSelectedSnapshot = new SnapshotEntry(
+            vol.BsmFilename,
+            _recoverOriginalDiskSnapshot?.Timestamp ?? DateTime.MinValue,
+            _recoverOriginalDiskSnapshot?.Machine ?? "",
+            vol.Volume, "", vol.FileSystem, vol.SizeBytes, vol.BackupSizeBytes, false);
+        ContinueRecoverAfterVolumeSelection();
+    }
+
+    private async Task RecoverAutoAdvanceAfterRepoPickAsync()
+    {
+        await Task.Yield();
+        if (_recoverCurrentStep != 2)
+            return;
+        if (string.IsNullOrWhiteSpace(_recoverSelectedRepo))
+            return;
+        await ListSnapshotsForRecoverAsync();
+        if (_recoverCurrentStep != 2)
+            return;
+        if (_recoverSnapshots.Count == 0)
+            return;
+        SelectRecoverSnapshotByPickedManifestHint();
+        ShowRecoverStep(3);
+    }
+
+    private void UpdateRecoverWizardFooter()
+    {
+        if (_recoverWizardBackBtn == null || _recoverWizardNextBtn == null)
+            return;
+
+        var s = _recoverCurrentStep;
+        _recoverWizardBackBtn.IsEnabled = s > 1;
+        _recoverWizardNextBtn.Visibility = Visibility.Visible;
+
+        switch (s)
+        {
+            case 1:
+                _recoverWizardNextBtn.IsEnabled = false;
+                _recoverWizardNextBtn.Content = "Next \u203A";
+                break;
+            case 2:
+                _recoverWizardNextBtn.Content = "Next \u203A";
+                _recoverWizardNextBtn.IsEnabled = !string.IsNullOrWhiteSpace(_recoverSelectedRepo);
+                break;
+            case 3:
+                _recoverWizardNextBtn.IsEnabled = _recoverSelectedSnapshot != null;
+                _recoverWizardNextBtn.Content = GetRecoverSnapshotPrimaryLabel();
+                break;
+            case 4:
+                _recoverWizardNextBtn.Content = "Restore";
+                _recoverWizardNextBtn.IsEnabled = !string.IsNullOrWhiteSpace(_recoverImgOutPath.Text?.Trim());
+                break;
+            case 5:
+                _recoverWizardNextBtn.Content = "Restore to Disk";
+                _recoverWizardNextBtn.IsEnabled = _recoverBmSelectedDisk >= 0;
+                break;
+            case 6:
+                _recoverWizardNextBtn.Content = "Continue \u203A";
+                _recoverWizardNextBtn.IsEnabled = _recoverDiskVolList?.SelectedItem != null;
+                break;
+            default:
+                _recoverWizardNextBtn.Visibility = Visibility.Collapsed;
+                break;
+        }
+    }
+
+    private string GetRecoverSnapshotPrimaryLabel()
+    {
+        if (_recoverSelectedSnapshot == null)
+            return "Next \u203A";
+        var isDisk = _recoverSelectedSnapshot.IsDisk;
+        return _recoverChosenAction switch
+        {
+            RecoverActionBrowse => isDisk ? "Select Volume to Open" : "Open Browser",
+            RecoverActionImage => isDisk ? "Continue to Full Disk Restore Options" : "Continue to Restore Options",
+            RecoverActionBareMetal => isDisk ? "Continue to Full Disk Restore Options" : "Continue to Restore Options",
+            _ => "Next \u203A"
+        };
     }
 
     private void UpdateRecoverBreadcrumb(int step)
@@ -501,26 +688,6 @@ public partial class MainWindow
         };
         sp.Children.Add(_recoverEncryptPanel);
 
-        var btnRow = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 16, 0, 0) };
-        var backBtn = BtnSub("\u2039 Back", (_, _) => ShowRecoverStep(1));
-        btnRow.Children.Add(backBtn);
-        var nextBtn = CreateBlueAccentButton("Next \u203A");
-        nextBtn.Margin = new Thickness(8, 0, 0, 0);
-        nextBtn.Click += async (_, _) =>
-        {
-            if (string.IsNullOrWhiteSpace(_recoverSelectedRepo))
-            {
-                ShowFeedbackOnDispatcher("Browse to bsafe.bst or a .bsm/.bdm file, or pick a saved location.", true);
-                return;
-            }
-            await ListSnapshotsForRecoverAsync();
-            SelectRecoverSnapshotByPickedManifestHint();
-            if (_recoverSnapshots.Count > 0)
-                ShowRecoverStep(3);
-        };
-        btnRow.Children.Add(nextBtn);
-        sp.Children.Add(btnRow);
-
         return sp;
     }
 
@@ -584,18 +751,11 @@ public partial class MainWindow
         };
         sp.Children.Add(GlassCard(_recoverSnapshotList, 10, 0));
 
-        var btnRow = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 12, 0, 0) };
-        var backBtn = BtnSub("\u2039 Back", (_, _) => ShowRecoverStep(2));
-        btnRow.Children.Add(backBtn);
         _recoverSnapshotSecondaryBtn = BtnSub("Select Volume Instead", (_, _) => ContinueRecoverWithSelectedVolume());
-        _recoverSnapshotSecondaryBtn.Margin = new Thickness(8, 0, 0, 0);
+        _recoverSnapshotSecondaryBtn.Margin = new Thickness(0, 12, 0, 0);
+        _recoverSnapshotSecondaryBtn.HorizontalAlignment = System.Windows.HorizontalAlignment.Left;
         _recoverSnapshotSecondaryBtn.Visibility = Visibility.Collapsed;
-        btnRow.Children.Add(_recoverSnapshotSecondaryBtn);
-        _recoverSnapshotPrimaryBtn = CreateBlueAccentButton("Start");
-        _recoverSnapshotPrimaryBtn.Margin = new Thickness(8, 0, 0, 0);
-        _recoverSnapshotPrimaryBtn.Click += (_, _) => ContinueRecoverWithSelectedSnapshot();
-        btnRow.Children.Add(_recoverSnapshotPrimaryBtn);
-        sp.Children.Add(btnRow);
+        sp.Children.Add(_recoverSnapshotSecondaryBtn);
 
         return sp;
     }
@@ -736,34 +896,8 @@ public partial class MainWindow
             BorderThickness = new Thickness(1)
         };
         ApplyDarkListViewColors(_recoverDiskVolList);
+        _recoverDiskVolList.SelectionChanged += (_, _) => UpdateRecoverWizardFooter();
         sp.Children.Add(GlassCard(_recoverDiskVolList, 10, 0));
-
-        var btnRow = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 12, 0, 0) };
-        var backBtn = BtnSub("\u2039 Back", (_, _) =>
-        {
-            _recoverSelectedSnapshot = _recoverOriginalDiskSnapshot;
-            ShowRecoverStep(3);
-        });
-        var nextBtn = CreateBlueAccentButton("Continue \u203A");
-        nextBtn.Margin = new Thickness(8, 0, 0, 0);
-        nextBtn.Click += (_, _) =>
-        {
-            if (_recoverDiskVolList?.SelectedItem is not DiskVolumeDisplayItem item || item.Entry == null)
-            {
-                ShowFeedbackOnDispatcher("Select a volume to continue.", true);
-                return;
-            }
-            var vol = item.Entry;
-            _recoverSelectedSnapshot = new SnapshotEntry(
-                vol.BsmFilename,
-                _recoverOriginalDiskSnapshot?.Timestamp ?? DateTime.MinValue,
-                _recoverOriginalDiskSnapshot?.Machine ?? "",
-                vol.Volume, "", vol.FileSystem, vol.SizeBytes, vol.BackupSizeBytes, false);
-            ContinueRecoverAfterVolumeSelection();
-        };
-        btnRow.Children.Add(backBtn);
-        btnRow.Children.Add(nextBtn);
-        sp.Children.Add(btnRow);
 
         return sp;
     }
@@ -849,6 +983,7 @@ public partial class MainWindow
                 _recoverDiskVolList.SelectedIndex = 0;
             else
                 ShowFeedbackOnDispatcher("No volumes found in disk snapshot.", true);
+            UpdateRecoverWizardFooter();
         }
         catch (Exception ex)
         {
@@ -871,20 +1006,14 @@ public partial class MainWindow
 
         var sp = new StackPanel { Visibility = Visibility.Collapsed };
 
-        var headerRow = new DockPanel { Margin = new Thickness(2, 0, 0, 4) };
-        var topBackBtn3a = BtnSub("\u2039 Back", (_, _) => ShowRecoverStep(3));
-        topBackBtn3a.Margin = new Thickness(0);
-        DockPanel.SetDock(topBackBtn3a, Dock.Right);
-        headerRow.Children.Add(topBackBtn3a);
-        headerRow.Children.Add(new TextBlock
+        sp.Children.Add(new TextBlock
         {
             Text = "Restore to Image",
             FontSize = 16,
             FontWeight = FontWeights.SemiBold,
             Foreground = new SolidColorBrush(System.Windows.Media.Color.FromArgb(255, 240, 244, 248)),
-            VerticalAlignment = VerticalAlignment.Center
+            Margin = new Thickness(2, 0, 0, 4)
         });
-        sp.Children.Add(headerRow);
 
         _recoverStep3aDesc = new TextBlock
         {
@@ -920,6 +1049,7 @@ public partial class MainWindow
         Grid.SetColumn(browseOutBtn, 1);
         outPathGrid.Children.Add(browseOutBtn);
         mainContent.Children.Add(outPathGrid);
+        _recoverImgOutPath.TextChanged += (_, _) => UpdateRecoverWizardFooter();
 
         var advStack = new StackPanel();
 
@@ -1054,15 +1184,6 @@ public partial class MainWindow
 
         sp.Children.Add(GlassCard(mainContent, 16, 14));
 
-        var btnRow = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 12, 0, 0) };
-        var backBtn = BtnSub("\u2039 Back", (_, _) => ShowRecoverStep(3));
-        btnRow.Children.Add(backBtn);
-        var restoreBtn = CreateBlueAccentButton("Restore");
-        restoreBtn.Margin = new Thickness(8, 0, 0, 0);
-        restoreBtn.Click += async (_, _) => await RestoreToImageFromRecoverAsync();
-        btnRow.Children.Add(restoreBtn);
-        sp.Children.Add(btnRow);
-
         return sp;
     }
 
@@ -1072,20 +1193,14 @@ public partial class MainWindow
     {
         var sp = new StackPanel { Visibility = Visibility.Collapsed };
 
-        var headerRow = new DockPanel { Margin = new Thickness(2, 0, 0, 4) };
-        var topBackBtn3b = BtnSub("\u2039 Back", (_, _) => ShowRecoverStep(3));
-        topBackBtn3b.Margin = new Thickness(0);
-        DockPanel.SetDock(topBackBtn3b, Dock.Right);
-        headerRow.Children.Add(topBackBtn3b);
-        headerRow.Children.Add(new TextBlock
+        sp.Children.Add(new TextBlock
         {
             Text = "Bare Metal Recovery",
             FontSize = 16,
             FontWeight = FontWeights.SemiBold,
             Foreground = new SolidColorBrush(System.Windows.Media.Color.FromArgb(255, 240, 244, 248)),
-            VerticalAlignment = VerticalAlignment.Center
+            Margin = new Thickness(2, 0, 0, 4)
         });
-        sp.Children.Add(headerRow);
 
         _recoverStep3bDesc = new TextBlock
         {
@@ -1147,6 +1262,9 @@ public partial class MainWindow
         {
             if (_recoverBmDiskList.SelectedItem is DiskDisplayItem item)
                 _recoverBmSelectedDisk = item.DiskIndex;
+            else
+                _recoverBmSelectedDisk = -1;
+            UpdateRecoverWizardFooter();
         };
         sp.Children.Add(GlassCard(_recoverBmDiskList, 10, 0));
 
@@ -1249,15 +1367,6 @@ public partial class MainWindow
         };
         sp.Children.Add(advBorder);
 
-        var btnRow = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 12, 0, 0) };
-        var backBtn = BtnSub("\u2039 Back", (_, _) => ShowRecoverStep(3));
-        btnRow.Children.Add(backBtn);
-        var restoreBtn = CreateBlueAccentButton("Restore to Disk");
-        restoreBtn.Margin = new Thickness(8, 0, 0, 0);
-        restoreBtn.Click += async (_, _) => await BareMetalRestoreAsync();
-        btnRow.Children.Add(restoreBtn);
-        sp.Children.Add(btnRow);
-
         return sp;
     }
 
@@ -1321,6 +1430,14 @@ public partial class MainWindow
                     AppendOutput($"[{DateTime.Now:T}] [bare_metal] WMI unavailable ({wmiError}); listed disks via physical scan.");
                 foreach (var item in items)
                     _recoverBmDiskList!.Items.Add(item);
+                if (_recoverBmDiskList.Items.Count > 0)
+                {
+                    _recoverBmDiskList.SelectedIndex = 0;
+                    if (_recoverBmDiskList.SelectedItem is DiskDisplayItem di)
+                        _recoverBmSelectedDisk = di.DiskIndex;
+                }
+
+                UpdateRecoverWizardFooter();
             });
         });
     }
@@ -1684,6 +1801,8 @@ public partial class MainWindow
         {
             _suppressRecoverSavedLocationCombo = false;
         }
+
+        UpdateRecoverWizardFooter();
     }
 
     private void RecoverSavedLocationCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
@@ -1704,7 +1823,12 @@ public partial class MainWindow
             _recoverRepoPathBox.Text = "";
         _recoverUncUser.Text = "";
         _recoverUncPassword.Password = "";
-        if (_recoverSavedLocationCombo == null) return;
+        if (_recoverSavedLocationCombo == null)
+        {
+            UpdateRecoverWizardFooter();
+            return;
+        }
+
         _suppressRecoverSavedLocationCombo = true;
         try
         {
@@ -1715,6 +1839,8 @@ public partial class MainWindow
         {
             _suppressRecoverSavedLocationCombo = false;
         }
+
+        UpdateRecoverWizardFooter();
     }
 
     private static bool RecoverRepoLayoutLooksLikeBsafe(string repoRoot)
@@ -1868,6 +1994,8 @@ public partial class MainWindow
         }
 
         _ = RefreshRecoverBackupSummaryAsync(repoRoot);
+        UpdateRecoverWizardFooter();
+        _ = RecoverAutoAdvanceAfterRepoPickAsync();
     }
 
     private void OnBrowseRecoverBackupFile()
@@ -2192,37 +2320,28 @@ public partial class MainWindow
 
     private void UpdateRecoverSnapshotActionButtons()
     {
-        if (_recoverSnapshotPrimaryBtn == null || _recoverSnapshotSecondaryBtn == null) return;
+        if (_recoverSnapshotSecondaryBtn == null)
+            return;
 
-        _recoverSnapshotPrimaryBtn.IsEnabled = _recoverSelectedSnapshot != null;
         _recoverSnapshotSecondaryBtn.Visibility = Visibility.Collapsed;
 
         if (_recoverSelectedSnapshot == null)
         {
-            _recoverSnapshotPrimaryBtn.Content = "Start";
+            UpdateRecoverWizardFooter();
             return;
         }
 
         var isDisk = _recoverSelectedSnapshot.IsDisk;
         switch (_recoverChosenAction)
         {
-            case RecoverActionBrowse:
-                _recoverSnapshotPrimaryBtn.Content = isDisk ? "Select Volume to Open" : "Open Browser";
-                break;
             case RecoverActionImage:
-                _recoverSnapshotPrimaryBtn.Content = isDisk ? "Continue to Full Disk Restore Options" : "Continue to Restore Options";
-                if (isDisk)
-                    _recoverSnapshotSecondaryBtn.Visibility = Visibility.Visible;
-                break;
             case RecoverActionBareMetal:
-                _recoverSnapshotPrimaryBtn.Content = isDisk ? "Continue to Full Disk Restore Options" : "Continue to Restore Options";
                 if (isDisk)
                     _recoverSnapshotSecondaryBtn.Visibility = Visibility.Visible;
-                break;
-            default:
-                _recoverSnapshotPrimaryBtn.Content = "Start";
                 break;
         }
+
+        UpdateRecoverWizardFooter();
     }
 
     private static string RecoverActionDisplayName(string? action)
@@ -2596,6 +2715,7 @@ public partial class MainWindow
         finally
         {
             _busyRing.IsIndeterminate = false;
+            UpdateRecoverWizardFooter();
         }
     }
 
