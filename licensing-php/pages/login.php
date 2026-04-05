@@ -26,8 +26,10 @@ $serverRedirect = function_exists('validation_redirect_path') ? (validation_redi
 $sessionExpiredReason = isset($_GET['reason']) && (string) $_GET['reason'] === 'session_expired';
 ?>
 <div class="wrap wrap-auth-narrow">
+  <header class="portal-page-header">
   <h1>Sign in</h1>
   <p class="subtitle">Access your BSAFE account</p>
+  </header>
   <div class="card" id="login-card">
     <?php
     $hasOAuth = ($oauthGoogleHref !== '' || $oauthMicrosoftHref !== '' || $oauthFacebookHref !== '');

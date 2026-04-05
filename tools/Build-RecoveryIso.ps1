@@ -156,30 +156,18 @@ function Install-FileOverMountedImage {
     }
 }
 
-function Write-BsafeWinPeWallpaper {
-    param(
-        [string] $HeroPath,
-        [string] $OutJpgPath
-    )
-    if (-not (Test-Path -LiteralPath $HeroPath)) { return $false }
-    $tile = $null
+function Write-BsafeWinPeSolidWallpaper {
+    param([string] $OutJpgPath)
     $bmp = $null
     $g = $null
     $tempJpg = $null
     try {
         Add-Type -AssemblyName System.Drawing
-        $tile = [System.Drawing.Image]::FromFile((Resolve-Path -LiteralPath $HeroPath).Path)
         $w, $h = 1920, 1080
         $bmp = New-Object System.Drawing.Bitmap $w, $h, ([System.Drawing.Imaging.PixelFormat]::Format24bppRgb)
         $g = [System.Drawing.Graphics]::FromImage($bmp)
         $g.Clear([System.Drawing.Color]::FromArgb(16, 18, 36))
-        for ($x = 0; $x -lt $w; $x += $tile.Width) {
-            for ($y = 0; $y -lt $h; $y += $tile.Height) {
-                $g.DrawImage($tile, $x, $y)
-            }
-        }
-        # GDI+ often fails saving JPEG directly onto a DISM-mounted path; write to %TEMP% then copy.
-        $tempJpg = Join-Path ([System.IO.Path]::GetTempPath()) ("bsafe-winpe-" + [Guid]::NewGuid().ToString("N") + ".jpg")
+        $tempJpg = Join-Path ([System.IO.Path]::GetTempPath()) ("bsafe-winpe-solid-" + [Guid]::NewGuid().ToString("N") + ".jpg")
         $bmp.Save($tempJpg, [System.Drawing.Imaging.ImageFormat]::Jpeg)
         if (-not (Install-FileOverMountedImage -SourcePath $tempJpg -DestPath $OutJpgPath)) {
             return $false
@@ -187,13 +175,12 @@ function Write-BsafeWinPeWallpaper {
         return $true
     }
     catch {
-        Write-Warning "Could not composite winpe.jpg (falling back to hero copy if possible): $_"
+        Write-Warning "Could not write solid winpe.jpg: $_"
         return $false
     }
     finally {
         if ($null -ne $g) { $g.Dispose() }
         if ($null -ne $bmp) { $bmp.Dispose() }
-        if ($null -ne $tile) { $tile.Dispose() }
         if ($null -ne $tempJpg -and (Test-Path -LiteralPath $tempJpg)) {
             Remove-Item -LiteralPath $tempJpg -Force -ErrorAction SilentlyContinue
         }
@@ -426,10 +413,9 @@ try {
         Write-Host "SkipWinPePowerShell: leaving stock WinPE (no optional DISM packages)." -ForegroundColor DarkGray
     }
 
-    # Branded WinPE desktop wallpaper (tiled hero only; splash uses banner in the GUI).
+    # WinPE desktop wallpaper: solid brand color (no hero image). Splash is BsafePeBootSplash.hta during wpeinit.
     $Sys32 = Join-Path $MountDir "Windows\System32"
     $WinpeJpg = Join-Path $Sys32 "winpe.jpg"
-    $HeroSrc = Join-Path $PublishDir "Assets\hero-bg-tile.jpg"
     $SplashSrc = Join-Path $RepoRoot "bsafe_ui\RecoveryMedia\BsafePeBootSplash.hta"
     if (-not $SkipPeBootSplash -and (Test-Path -LiteralPath $SplashSrc)) {
         Copy-Item -LiteralPath $SplashSrc (Join-Path $Sys32 "BsafePeBootSplash.hta") -Force
@@ -439,16 +425,11 @@ try {
         Write-Warning "BsafePeBootSplash.hta not found at $SplashSrc (splash skipped)."
     }
 
-    if (Write-BsafeWinPeWallpaper -HeroPath $HeroSrc -OutJpgPath $WinpeJpg) {
-        Write-Host "winpe.jpg: tiled hero backdrop (1920x1080)." -ForegroundColor DarkGray
+    if (Write-BsafeWinPeSolidWallpaper -OutJpgPath $WinpeJpg) {
+        Write-Host "winpe.jpg: solid brand backdrop (16,18,36)." -ForegroundColor DarkGray
     }
-    elseif (Test-Path -LiteralPath $HeroSrc) {
-        if (Install-FileOverMountedImage -SourcePath $HeroSrc -DestPath $WinpeJpg) {
-            Write-Host "winpe.jpg: copied hero only (composite failed)." -ForegroundColor DarkGray
-        }
-        else {
-            Write-Warning "winpe.jpg: left as stock image (could not take ownership or replace file; run Build-RecoveryIso from an elevated Administrator PowerShell)."
-        }
+    else {
+        Write-Warning "winpe.jpg: left as stock image (solid wallpaper failed; run Build-RecoveryIso from an elevated Administrator PowerShell if you need brand color)."
     }
 
     # Optional: replace winpeshl.ini so WinPE never shows the stock cmd window for startnet (wpeinit still runs hidden via VBS).
@@ -459,7 +440,7 @@ try {
         $stageSeg = '\' + $StagingName
         $vbsLines = @(
             'Option Explicit'
-            'Dim sh, fso, base, exe, drvBat, doneFlag, splashHta, tmpDir, df'
+            'Dim sh, fso, base, exe, drvBat, drvVbs, ws, doneFlag, splashHta, tmpDir, df'
             'Const Hidden = 0'
             'Const ShowNormal = 1'
             ''
@@ -476,6 +457,8 @@ try {
             ''
             'sh.Run "%SystemRoot%\System32\wpeinit.exe", Hidden, True'
             ''
+            'WScript.Sleep 2000'
+            ''
             'If fso.FileExists(splashHta) Then'
             '  tmpDir = sh.ExpandEnvironmentStrings("%SystemRoot%\Temp")'
             '  If Not fso.FolderExists(tmpDir) Then fso.CreateFolder tmpDir'
@@ -484,9 +467,15 @@ try {
             '  Set df = Nothing'
             'End If'
             ''
-            'drvBat = base & "\LoadUsbDrivers.cmd"'
-            'If fso.FileExists(drvBat) Then'
-            '  sh.Run "%ComSpec% /c call """ & drvBat & """", Hidden, True'
+            'drvVbs = base & "\LoadUsbDrivers.vbs"'
+            'ws = sh.ExpandEnvironmentStrings("%SystemRoot%\System32\wscript.exe")'
+            'If fso.FileExists(drvVbs) Then'
+            '  sh.Run Chr(34) & ws & Chr(34) & " //Nologo //B " & Chr(34) & drvVbs & Chr(34), Hidden, True'
+            'Else'
+            '  drvBat = base & "\LoadUsbDrivers.cmd"'
+            '  If fso.FileExists(drvBat) Then'
+            '    sh.Run "%ComSpec% /c call """ & drvBat & """", Hidden, True'
+            '  End If'
             'End If'
             ''
             'exe = base & "\bsafe_recovery_ui.exe"'
@@ -519,17 +508,19 @@ try {
         'REM BSAFE Recovery (Build-RecoveryIso.ps1). Use wscript+BootHidden.vbs if present; else wpeinit + LoadUsbDrivers + UI exe.'
         ('set "BSAFEPE={0}"' -f $pfBsafe)
         'if exist "%SystemRoot%\System32\wscript.exe" ('
-        '  start "" /wait "%SystemRoot%\System32\wscript.exe" //Nologo //B "%BSAFEPE%\BootHidden.vbs"'
+        '  "%SystemRoot%\System32\wscript.exe" //Nologo //B "%BSAFEPE%\BootHidden.vbs"'
         ') else ('
         '  if exist "%SystemRoot%\System32\BsafePeBootSplash.hta" if exist "%SystemRoot%\System32\mshta.exe" ('
         '    if exist "%SystemRoot%\Temp\BSAFE_wpeinit.done" del /f /q "%SystemRoot%\Temp\BSAFE_wpeinit.done" 2>nul'
         '    start "" "%SystemRoot%\System32\mshta.exe" "%SystemRoot%\System32\BsafePeBootSplash.hta"'
         '  )'
         '  wpeinit >nul 2>&1'
+        '  timeout /t 2 /nobreak >nul'
         '  if not exist "%SystemRoot%\Temp" mkdir "%SystemRoot%\Temp" 2>nul'
         '  if exist "%SystemRoot%\System32\BsafePeBootSplash.hta" type nul >"%SystemRoot%\Temp\BSAFE_wpeinit.done" 2>nul'
+        '  REM No wscript in this image: cannot run LoadUsbDrivers.vbs; use .cmd only.'
         '  if exist "%BSAFEPE%\LoadUsbDrivers.cmd" call "%BSAFEPE%\LoadUsbDrivers.cmd" >nul 2>&1'
-        '  start "" /wait "%BSAFEPE%\bsafe_recovery_ui.exe"'
+        '  "%BSAFEPE%\bsafe_recovery_ui.exe"'
         ')'
         'exit'
     )

@@ -53,6 +53,8 @@ static const GUID* const kPeDriverClassGuids[] = {
   &GUID_DEVCLASS_USB,
   &GUID_DEVCLASS_SYSTEM,
   &GUID_DEVCLASS_COMPUTER,
+  &GUID_DEVCLASS_DISPLAY,
+  &GUID_DEVCLASS_PROCESSOR,
 };
 
 static std::wstring published_inf_basename(const std::wstring& driverInfPath) {
@@ -71,6 +73,26 @@ static std::wstring published_inf_basename(const std::wstring& driverInfPath) {
   return base;
 }
 
+// DriverInfPath is often the FileRepository copy (e.g. nv_disp.inf); pnputil /export-driver needs the
+// published store name (e.g. oem12.inf). SetupGetInfPublishedName maps between them.
+static std::wstring trim_trailing_ws(std::wstring s) {
+  while (!s.empty() && (s.back() == L' ' || s.back() == L'\t'))
+    s.pop_back();
+  return s;
+}
+
+static std::wstring resolve_pnputil_export_inf_name(const std::wstring& driverInfPathRaw) {
+  std::wstring driverInfPath = trim_trailing_ws(driverInfPathRaw);
+  if (driverInfPath.empty())
+    return {};
+
+  WCHAR published[MAX_PATH]{};
+  if (SetupGetInfPublishedNameW(driverInfPath.c_str(), published, MAX_PATH, nullptr)) {
+    return published_inf_basename(published);
+  }
+  return published_inf_basename(driverInfPath);
+}
+
 static void collect_published_infs(std::set<std::wstring>& out) {
   for (const GUID* cls : kPeDriverClassGuids) {
     HDEVINFO devInfo = SetupDiGetClassDevsW(cls, nullptr, nullptr, DIGCF_PRESENT);
@@ -86,7 +108,7 @@ static void collect_published_infs(std::set<std::wstring>& out) {
         continue;
       if (propType != DEVPROP_TYPE_STRING)
         continue;
-      std::wstring published = published_inf_basename(buf);
+      std::wstring published = resolve_pnputil_export_inf_name(buf);
       if (!published.empty() && is_safe_published_inf_name(published))
         out.insert(std::move(published));
     }

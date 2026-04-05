@@ -30,7 +30,10 @@ $sb = [System.Text.StringBuilder]::new()
 # --- Text files (raw string literals) ---
 foreach ($entry in $textFiles) {
     $fullPath = Join-Path $staticDir $entry.path
-    if (-not (Test-Path $fullPath)) { Write-Error "Not found: $fullPath"; exit 1 }
+    if (-not (Test-Path $fullPath)) {
+        Write-Error "Not found: $fullPath. Restore bsafe_manager/static/ (e.g. git checkout -- bsafe_manager/static/images/) or copy banner-main.png and hero-bg-tile.jpg from bsafe_ui/Assets."
+        exit 1
+    }
     $raw = [System.IO.File]::ReadAllText($fullPath, [System.Text.Encoding]::UTF8)
     $raw = $raw -replace "`r`n", "`n"
 
@@ -74,7 +77,10 @@ foreach ($entry in $textFiles) {
 # --- Binary files (unsigned char arrays) ---
 foreach ($entry in $binaryFiles) {
     $fullPath = Join-Path $staticDir $entry.path
-    if (-not (Test-Path $fullPath)) { Write-Error "Not found: $fullPath"; exit 1 }
+    if (-not (Test-Path $fullPath)) {
+        Write-Error "Not found: $fullPath. Restore bsafe_manager/static/ (e.g. git checkout -- bsafe_manager/static/images/) or copy banner-main.png and hero-bg-tile.jpg from bsafe_ui/Assets."
+        exit 1
+    }
     $bytes = [System.IO.File]::ReadAllBytes($fullPath)
     $arrayVar = "$($entry.var)_data"
     [void]$sb.AppendLine("static const unsigned char ${arrayVar}[] = {")

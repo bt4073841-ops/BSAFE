@@ -3,8 +3,10 @@
 $base = $basePath ?? '';
 ?>
 <div class="wrap">
+  <header class="portal-page-header">
   <h1>Support</h1>
   <p class="subtitle">Contact us with questions or issues. Members only.</p>
+  </header>
   <div id="noauth" class="msg msg-error hidden">Not signed in. <a href="<?= $base ?>/login" style="color:#fca5a5">Sign in</a> first to send a message.</div>
   <div id="authed" class="hidden">
     <div class="card">

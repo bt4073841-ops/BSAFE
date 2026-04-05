@@ -3,9 +3,11 @@
 $base = $basePath ?? '';
 ?>
 <div class="wrap-wide">
-  <h1 style="text-align:center">Plans &amp; Pricing</h1>
-  <p class="subtitle" style="text-align:center">Choose the plan that fits your infrastructure</p>
-  <p class="text-muted" style="text-align:center;margin:0.5rem 0 1rem;font-size:0.9rem">All prices in USD. <a href="<?= $base ?>/refund-policy">Refund policy</a></p>
+  <header class="portal-page-header portal-page-header--center">
+  <h1>Plans &amp; Pricing</h1>
+  <p class="subtitle">Choose the plan that fits your infrastructure</p>
+  <p class="text-muted" style="margin:0.5rem 0 0;font-size:0.9rem">All prices in USD. <a href="<?= $base ?>/refund-policy">Refund policy</a></p>
+  </header>
   <div class="pricing-grid hydrate-pending" id="pricingGrid"><span class="bsafe-spinner"></span> Loading plans...</div>
   <div class="card mt-3" id="checkout-card" style="display:none">
     <h3>Checkout</h3>

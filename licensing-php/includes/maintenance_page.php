@@ -28,7 +28,7 @@ $heroBg = $baseUrl . 'images/hero-bg-tile.jpg';
   <style<?= $n ?>>
   body.maint-page{font-family:'Segoe UI',system-ui,sans-serif;background:#0b0f19;color:#d1d5db;min-height:100vh;margin:0;overflow-x:hidden;display:flex;flex-direction:column;align-items:center;justify-content:center}
   #bsafe-bg-layer{position:fixed;inset:0;z-index:-1;pointer-events:none;background:#0b0f19}
-  #bsafe-bg-layer{background:radial-gradient(1200px 600px at 20% -10%,rgba(37,99,235,.16),transparent 60%),radial-gradient(900px 500px at 90% 10%,rgba(22,163,74,.10),transparent 60%),linear-gradient(rgba(11,15,25,.75),rgba(11,15,25,.9)),url('<?= htmlspecialchars($heroBg) ?>');background-repeat:no-repeat,no-repeat,no-repeat,repeat;background-size:auto,auto,auto,512px auto;background-position:center,center,center,0 0}
+  #bsafe-bg-layer{background:radial-gradient(1200px 600px at 20% -10%,rgba(37,99,235,.16),transparent 60%),radial-gradient(900px 500px at 90% 10%,rgba(22,163,74,.10),transparent 60%),url('<?= htmlspecialchars($heroBg) ?>');background-repeat:no-repeat,no-repeat,repeat;background-size:auto,auto,2048px auto;background-position:center,center,0 0}
   .maint-wrap{width:100%;max-width:720px;margin:0 auto;padding:2rem 1.5rem 4rem;text-align:center}
   .maint-brand{margin-bottom:1.25rem}
   .maint-brand img{max-height:52px;width:auto;display:block;margin:0 auto}

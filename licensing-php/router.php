@@ -318,8 +318,13 @@ if ($page === 'oauth') {
             } else {
                 $userId = 'usr-' . auth_generate_license_key();
                 $oauthPw = auth_hash_password('oauth$' . oauth_social_random_hex(24));
-                $store->createUser($userId, $emailNorm, $oauthPw, $now, '', '', false);
-                oauth_social_log($oauthDataDir, "CREATED new user=$userId email=$emailNorm");
+                try {
+                    $store->createUser($userId, $emailNorm, $oauthPw, $now, '', '', false);
+                    oauth_social_log($oauthDataDir, "CREATED new user=$userId email=$emailNorm");
+                } catch (Throwable $createEx) {
+                    oauth_social_log($oauthDataDir, 'CREATE_USER_FAIL ' . $createEx->getMessage());
+                    $oauthFail('Could not create your account. If you already have an account, sign in with email first.');
+                }
             }
         }
         $user = $store->findUserById($userId);
@@ -330,6 +335,16 @@ if ($page === 'oauth') {
                 $userId = (string) $byEmail['id'];
                 $user = $store->findUserById($userId);
                 oauth_social_log($oauthDataDir, "HEAL oauth identity had stale user_id; relinked $provider sub=" . substr($providerSub, 0, 24) . "... to user=$userId");
+            } elseif (in_array($provider, ['microsoft', 'google', 'facebook'], true)) {
+                $userId = 'usr-' . auth_generate_license_key();
+                $oauthPw = auth_hash_password('oauth$' . oauth_social_random_hex(24));
+                try {
+                    $store->createUser($userId, $emailNorm, $oauthPw, $now, '', '', false);
+                    $user = $store->findUserById($userId);
+                    oauth_social_log($oauthDataDir, "HEAL orphaned OAuth row: created user=$userId email=$emailNorm provider=$provider");
+                } catch (Throwable $healEx) {
+                    oauth_social_log($oauthDataDir, 'HEAL createUser failed: ' . $healEx->getMessage());
+                }
             }
         }
         if (!$user) {

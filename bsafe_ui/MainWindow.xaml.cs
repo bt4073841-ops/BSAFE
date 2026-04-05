@@ -439,71 +439,14 @@ public partial class MainWindow : Window
         root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
 #if BSAFE_RECOVERY_MEDIA
-        var heroPath = Path.Combine(AppContext.BaseDirectory, "Assets", "hero-bg-tile.jpg");
         var bgBackdrop = new Grid
         {
             HorizontalAlignment = System.Windows.HorizontalAlignment.Stretch,
-            VerticalAlignment = VerticalAlignment.Stretch
+            VerticalAlignment = VerticalAlignment.Stretch,
+            Background = new SolidColorBrush(System.Windows.Media.Color.FromArgb(255, 16, 18, 36))
         };
         Grid.SetRow(bgBackdrop, 0);
         Grid.SetRowSpan(bgBackdrop, 4);
-        if (File.Exists(heroPath))
-        {
-            try
-            {
-                var heroFull = Path.GetFullPath(heroPath);
-                if (TryCreateFileUri(heroFull, out var heroUri))
-                {
-                    var heroBmp = new BitmapImage();
-                    heroBmp.BeginInit();
-                    heroBmp.CacheOption = BitmapCacheOption.OnLoad;
-                    heroBmp.UriSource = heroUri;
-                    heroBmp.EndInit();
-                    // DIP-sized relative viewport updated on layout. WinPE uses software rendering;
-                    // absolute-pixel viewports often paint a single tile instead of repeating.
-                    var dipW = heroBmp.Width;
-                    var dipH = heroBmp.Height;
-                    var tileBrush = new ImageBrush(heroBmp)
-                    {
-                        TileMode = TileMode.Tile,
-                        Stretch = Stretch.Fill,
-                        AlignmentX = AlignmentX.Left,
-                        AlignmentY = AlignmentY.Top
-                    };
-                    var heroBorder = new Border
-                    {
-                        Background = tileBrush,
-                        HorizontalAlignment = System.Windows.HorizontalAlignment.Stretch,
-                        VerticalAlignment = VerticalAlignment.Stretch,
-                        SnapsToDevicePixels = true
-                    };
-                    void SyncRecoveryHeroViewport()
-                    {
-                        var aw = heroBorder.ActualWidth;
-                        var ah = heroBorder.ActualHeight;
-                        if (aw <= 0 || ah <= 0 || dipW <= 0 || dipH <= 0)
-                            return;
-                        tileBrush.Viewport = new Rect(0, 0, dipW / aw, dipH / ah);
-                        tileBrush.ViewportUnits = BrushMappingMode.RelativeToBoundingBox;
-                    }
-
-                    heroBorder.SizeChanged += (_, _) => SyncRecoveryHeroViewport();
-                    heroBorder.Loaded += (_, _) => SyncRecoveryHeroViewport();
-                    bgBackdrop.Children.Add(heroBorder);
-                }
-            }
-            catch (Exception ex)
-            {
-                Debug.WriteLine($"[bsafe_ui] hero-bg-tile: {ex.Message}");
-            }
-        }
-
-        bgBackdrop.Children.Add(new Border
-        {
-            Background = new SolidColorBrush(System.Windows.Media.Color.FromArgb(215, 16, 18, 36)),
-            HorizontalAlignment = System.Windows.HorizontalAlignment.Stretch,
-            VerticalAlignment = System.Windows.VerticalAlignment.Stretch
-        });
         root.Children.Add(bgBackdrop);
 #else
         root.Background = new SolidColorBrush(System.Windows.Media.Color.FromArgb(255, 16, 18, 36));

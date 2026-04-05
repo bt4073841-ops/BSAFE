@@ -11,8 +11,10 @@ $homeHref = ($base !== '' ? rtrim($base, '/') . '/' : '/');
 $homeLabel = rtrim($BRANDING['siteUrl'] ?? ('https://www.' . $domain), '/') . ($base !== '' ? $base : '');
 ?>
 <div class="wrap legal-page">
+  <header class="portal-page-header">
   <h1>Privacy Policy</h1>
   <p class="subtitle text-muted">Last updated: March 29, 2026</p>
+  </header>
   <div class="card legal-card">
     <p>This policy describes how <strong><?= esc_title($company) ?></strong> (&ldquo;we&rdquo;, &ldquo;us&rdquo;) handles information when you use the BSAFE licensing and account website at <a href="<?= esc_attr($homeHref) ?>"><?= esc_title($homeLabel) ?></a> (the &ldquo;Portal&rdquo;).</p>
 

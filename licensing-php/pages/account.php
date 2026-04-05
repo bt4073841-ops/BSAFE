@@ -3,8 +3,10 @@
 $base = $basePath ?? '';
 ?>
 <div class="wrap">
+  <header class="portal-page-header">
   <h1>My Account</h1>
   <p class="subtitle">Manage your profile, licenses, activations, and security. Each area is grouped below in tabs, similar to the Admin console.</p>
+  </header>
   <div id="noauth" class="msg msg-error hidden">Not signed in. <a href="<?= $base ?>/login?redirect=<?= urlencode($base . '/account') ?>" style="color:#fca5a5">Sign in</a> first.</div>
   <div id="authed" class="hidden">
     <nav class="admin-tabs account-tabs" role="tablist" aria-label="Account sections">

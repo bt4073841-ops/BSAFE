@@ -31,52 +31,6 @@ $link = function ($href, $label, $key) use ($basePath, $nav) {
   <link rel="icon" type="image/png" sizes="32x32" href="<?= $basePathSafe ?>/images/favicon-32x32.png">
   <link rel="icon" type="image/png" sizes="16x16" href="<?= $basePathSafe ?>/images/favicon-16x16.png">
   <link rel="stylesheet" href="<?= $basePathSafe ?>/css/style.css">
-  <style<?= function_exists('bsafe_csp_nonce_attr') ? bsafe_csp_nonce_attr() : '' ?>>
-  /* Critical fallback so admin and portal render correctly if external CSS is slow or blocked */
-  body{font-family:'Segoe UI',system-ui,sans-serif;background:#0b0f19;color:#d1d5db;min-height:100vh;margin:0}
-  #bsafe-bg-layer{position:fixed;inset:0;z-index:-1;pointer-events:none;background:#0b0f19}
-  #bsafe-bg-layer:not(.bsafe-bg-admin){background:radial-gradient(1200px 600px at 20% -10%,rgba(37,99,235,.16),transparent 60%),radial-gradient(900px 500px at 90% 10%,rgba(22,163,74,.10),transparent 60%),linear-gradient(rgba(11,15,25,.75),rgba(11,15,25,.9)),url('<?= $basePathSafe ?>/images/hero-bg-tile.jpg');background-repeat:no-repeat,no-repeat,no-repeat,repeat;background-size:auto,auto,auto,512px auto;background-position:center,center,center,0 0}
-  nav{background:#111827;border-bottom:1px solid #1f2937;padding:.75rem 2rem;display:flex;align-items:center;gap:1.5rem;flex-wrap:wrap;min-height:52px}
-  nav .nav-links{display:flex;align-items:center;gap:1.5rem;flex-wrap:wrap}
-  .nav-toggle{display:none;background:transparent;border:0;cursor:pointer;padding:.5rem;flex-direction:column;gap:5px;align-items:center;justify-content:center;color:#9ca3af}
-  .nav-toggle-bar{display:block;width:22px;height:2px;background:currentColor;border-radius:1px}
-  @media(max-width:768px){.nav-toggle{display:flex;order:2;margin-left:auto}.nav-mobile-backdrop{display:none;position:fixed;inset:0;background:rgba(0,0,0,.6);z-index:10000}.nav-links{display:flex;position:fixed;top:0;left:0;bottom:0;width:min(280px,85vw);background:#111827;flex-direction:column;align-items:stretch;gap:0;padding:2rem 0;z-index:10001;overflow-y:auto;box-shadow:4px 0 24px rgba(0,0,0,.5);visibility:hidden;transform:translateX(-100%);pointer-events:none}nav.nav-open .nav-mobile-backdrop{display:block}nav.nav-open .nav-links{visibility:visible;transform:translateX(0);pointer-events:auto}.nav-links a,.nav-links .nav-user{padding:1rem 1.5rem;border-bottom:1px solid #1f2937;font-size:1.05rem;min-height:44px;display:flex;align-items:center}.nav-links > *:last-child{border-bottom:0}}
-  nav a{color:#9ca3af;text-decoration:none}
-  nav a:hover{color:#fff}
-  .wrap,.wrap-wide{max-width:960px;margin:0 auto;padding:2rem 1.5rem}
-  .card{background:#111827;border:1px solid #1f2937;border-radius:.75rem;padding:1.25rem;margin-bottom:1rem}
-  .card h3{font-size:1rem;color:#e5e7eb;margin-bottom:.75rem}
-  label{display:block;margin:.5rem 0 .2rem;color:#9ca3af}
-  input,select,textarea{display:block;width:100%;padding:.55rem;background:#1f2937;border:1px solid #374151;border-radius:.4rem;color:#e5e7eb;margin-bottom:.25rem;box-sizing:border-box}
-  .btn,button{padding:.6rem 1.25rem;background:#2563eb;color:#fff;border:0;border-radius:.4rem;cursor:pointer;font-size:.9rem}
-  .admin-tabs{display:flex;gap:.5rem;margin-bottom:1rem;flex-wrap:wrap}
-  .admin-tabs a{padding:.4rem .75rem;background:#1f2937;color:#9ca3af;text-decoration:none;border-radius:.4rem}
-  .admin-tabs a:hover,.admin-tab-active{background:#374151;color:#fff}
-  nav .nav-user{color:#9ca3af;font-size:.85rem;margin-right:.25rem}
-  .row{display:flex;gap:.75rem;flex-wrap:wrap}
-  .row>*{flex:1;min-width:0}
-  .text-muted{color:#6b7280;font-size:.85rem}
-  .mb-1{margin-bottom:.5rem}
-  .subtitle{color:#6b7280;margin-bottom:1.5rem;font-size:.9rem}
-  table{width:100%;border-collapse:collapse}
-  table th,table td{padding:.4rem .5rem;text-align:left;border-bottom:1px solid #1f2937}
-  .oops-wrap{min-height:60vh;display:flex;align-items:center;justify-content:center;padding:2rem}
-  .oops-card{max-width:420px;text-align:center}
-  .oops-title{font-size:1.75rem;color:#7aa2f7;margin-bottom:.5rem}
-  .oops-lead{color:#a9b1d6;margin-bottom:.75rem}
-  .oops-detail{color:#6b7280;font-size:.9rem;margin-bottom:1.5rem}
-  .oops-actions{display:flex;flex-wrap:wrap;gap:.5rem;justify-content:center}
-  #bsafe-renderer-overlay{position:fixed;inset:0;background:rgba(11,15,25,.92);z-index:9999;display:flex;align-items:center;justify-content:center;transition:opacity .25s}
-  #bsafe-renderer-overlay .bsafe-overlay-hero{position:absolute;width:0;height:0;opacity:0;pointer-events:none}
-  #bsafe-renderer-overlay .bsafe-overlay-shade{display:none}
-  #bsafe-renderer-overlay .bsafe-spinner{position:relative;z-index:2;width:24px;height:24px;border-width:2px}
-  #bsafe-renderer-overlay.bsafe-overlay-admin{background-image:none;background:#0b0f19}
-  #bsafe-renderer-overlay.bsafe-overlay-admin .bsafe-overlay-hero{display:none}
-  #bsafe-renderer-overlay.bsafe-hidden{opacity:0;pointer-events:none}
-  .bsafe-spinner{display:inline-block;width:32px;height:32px;border:3px solid #1f2937;border-top-color:#60a5fa;border-radius:50%;animation:bsafe-spin .7s linear infinite}
-  .hydrate-pending .bsafe-spinner{display:inline-block;width:20px;height:20px;border:2px solid #374151;border-top-color:#60a5fa;border-radius:50%;animation:bsafe-spin .7s linear infinite;vertical-align:middle;margin-right:.5rem}
-  @keyframes bsafe-spin{to{transform:rotate(360deg)}}
-  </style>
   <?= $extraHead ?? '' ?>
 </head>
 <body class="bsafe-loading<?= ($nav === 'admin') ? ' bsafe-admin-page' : '' ?>">

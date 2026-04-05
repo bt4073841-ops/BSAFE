@@ -389,12 +389,32 @@ function oauth_social_extract_profile(string $provider, array $tokenJson): array
         $sub = trim((string) ($userinfo['id'] ?? ''));
     }
     $emailRaw = (string) ($userinfo['email'] ?? '');
-    if ($emailRaw === '') $emailRaw = (string) ($claims['email'] ?? '');
-    if ($emailRaw === '' && $provider === 'microsoft') $emailRaw = (string) ($claims['preferred_username'] ?? '');
+    if ($emailRaw === '') {
+        $emailRaw = (string) ($claims['email'] ?? '');
+    }
+    if ($emailRaw === '' && $provider === 'microsoft') {
+        foreach (['preferred_username', 'upn', 'unique_name'] as $claimKey) {
+            $c = trim((string) ($claims[$claimKey] ?? ''));
+            if ($c !== '') {
+                $emailRaw = $c;
+                break;
+            }
+        }
+    }
     $email = validation_email($emailRaw);
+    if ($email === null && $provider === 'microsoft' && trim($emailRaw) !== '') {
+        $fv = filter_var(trim($emailRaw), FILTER_VALIDATE_EMAIL);
+        if (is_string($fv)) {
+            $email = strtolower($fv);
+        }
+    }
     $emailVerified = oauth_social_truthy($userinfo['email_verified'] ?? null) || oauth_social_truthy($claims['email_verified'] ?? null);
     // Facebook grants email only when the user approves the permission; treat it as verified.
     if (!$emailVerified && $provider === 'facebook' && $email !== null && $email !== '') {
+        $emailVerified = true;
+    }
+    // Microsoft tokens prove directory / consumer identity; IdP often omits email_verified. Treat as verified for linking.
+    if (!$emailVerified && $provider === 'microsoft' && $email !== null && $email !== '') {
         $emailVerified = true;
     }
     return [

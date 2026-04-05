@@ -45,9 +45,6 @@
     </Content>
   </ItemGroup>
   <ItemGroup Condition="'$(BSAFE_RECOVERY_MEDIA)' == 'true'">
-    <Content Include="Assets\hero-bg-tile.jpg">
-      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
-    </Content>
     <Content Include="RecoveryMedia\LoadUsbDrivers.cmd">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
       <TargetPath>LoadUsbDrivers.cmd</TargetPath>
@@ -59,6 +56,10 @@
     <Content Include="RecoveryMedia\BootHidden.vbs">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
       <TargetPath>BootHidden.vbs</TargetPath>
+    </Content>
+    <Content Include="RecoveryMedia\LoadUsbDrivers.vbs">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      <TargetPath>LoadUsbDrivers.vbs</TargetPath>
     </Content>
     <SplashScreen Include="Assets\banner-main.png" />
   </ItemGroup>

@@ -3,8 +3,10 @@
 $base = $basePath ?? '';
 ?>
 <div class="wrap wrap-wide">
+  <header class="portal-page-header">
   <h1>Reseller FAQ</h1>
   <p class="subtitle">Pricing, discounts, and how to qualify for better rates</p>
+  </header>
 
   <div class="card">
     <h3>Discount tiers</h3>

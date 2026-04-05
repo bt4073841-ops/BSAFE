@@ -34,8 +34,10 @@ if (!isset($basePath)) {
 $hideAdminTabs = false;
 ?>
 <div class="wrap wrap-wide">
+  <header class="portal-page-header">
   <h1>Admin</h1>
   <p class="subtitle">Licensing server configuration.</p>
+  </header>
   <div id="admin-msg" class="msg <?= $message !== '' ? 'msg-info' : 'hidden' ?>" role="status"><?= htmlspecialchars($message) ?></div>
   <?php if ($message !== ''): ?>
   <script<?= function_exists('bsafe_csp_nonce_attr') ? bsafe_csp_nonce_attr() : '' ?>>
@@ -677,6 +679,7 @@ $hideAdminTabs = false;
           <li>After creation, copy the <strong>Application (client) ID</strong> into <strong>Microsoft Client ID</strong> below.</li>
           <li>Go to <strong>Certificates &amp; secrets</strong> &rarr; <strong>New client secret</strong>. Copy the secret <strong>value</strong> immediately into <strong>Microsoft Client secret</strong> below (it is shown only once).</li>
           <li>Optional: under <strong>Authentication</strong>, enable <strong>ID tokens</strong> if the OAuth library requests OpenID scope (often required for sign-in).</li>
+          <li>Under <strong>API permissions</strong>, ensure delegated <strong>Microsoft Graph</strong> includes <strong>openid</strong>, <strong>email</strong>, <strong>profile</strong>, and <strong>User.Read</strong>. Without <strong>User.Read</strong>, some work or school accounts may not return an email from Microsoft Graph, and sign-in can fail. Grant admin consent for your organization if Entra requires it.</li>
           <li><strong>Tenant</strong> field: use <code>common</code> for multi-tenant + personal Microsoft accounts; or your <strong>Directory (tenant) ID</strong> for a single organization only.</li>
         </ol>
       </details>

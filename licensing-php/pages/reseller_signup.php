@@ -3,8 +3,10 @@
 $base = $basePath ?? '';
 ?>
 <div class="wrap">
+  <header class="portal-page-header">
   <h1>Reseller Program</h1>
   <p class="subtitle">Volume licensing for partners. Apply to become a BSAFE reseller and sell licenses through your web or mobile apps.</p>
+  </header>
   <div class="card">
     <h3>Apply for reseller status</h3>
     <p class="text-muted mb-2">We'll review your application and get back to you with pricing and API access.</p>

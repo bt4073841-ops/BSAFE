@@ -3,8 +3,10 @@
 $base = $basePath ?? '';
 ?>
 <div class="wrap wrap-auth-narrow">
+  <header class="portal-page-header">
   <h1>Verify your identity</h1>
   <p class="subtitle">Enter the code sent to your email</p>
+  </header>
   <div class="card">
     <h3>Email verification code</h3>
     <p class="text-muted mb-1" style="font-size:.9rem">Enter the 6-digit code we sent to your email. If you did not receive it, check spam or sign in again to request a new code.</p>

@@ -21,7 +21,8 @@ public partial class MainWindow
         {
             Text =
                 "Use bsafe_recovery.exe from this folder for scripting and advanced workflows. This build has no backup commands. Typical flow: list snapshots, then restore or get files. " +
-                "Use Command Prompt for diskpart, dism, and drvload. Windows PowerShell appears only if your WinPE image was built with the optional PowerShell packages (see Build-RecoveryIso.ps1).",
+                "Use Command Prompt for diskpart, dism, and drvload. Windows PowerShell appears only if your WinPE image was built with the optional PowerShell packages (see Build-RecoveryIso.ps1). " +
+                "WinPE usually has no working Windows Explorer; use Browse files & folders for a built-in disk and path browser.",
             FontSize = 13,
             TextWrapping = TextWrapping.Wrap,
             Foreground = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromArgb(210, 180, 190, 215)),
@@ -49,6 +50,7 @@ public partial class MainWindow
         var row = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 8, 0, 0) };
         row.Children.Add(BtnSub("Command Prompt", (_, _) => OpenRecoveryExternalShell(usePowerShell: false)));
         row.Children.Add(BtnSub("Windows PowerShell", (_, _) => OpenRecoveryExternalShell(usePowerShell: true)));
+        row.Children.Add(BtnSub("Browse files & folders", (_, _) => ShowRecoveryFolderBrowser()));
         row.Children.Add(BtnSub("Copy tool path", (_, _) =>
         {
             try
@@ -72,6 +74,20 @@ public partial class MainWindow
         var dir = Path.GetDirectoryName(RecoveryEnvironment.CliPath);
         if (string.IsNullOrEmpty(dir)) dir = AppContext.BaseDirectory;
         return dir;
+    }
+
+    private void ShowRecoveryFolderBrowser()
+    {
+        try
+        {
+            var w = new RecoverySimpleFileExplorerWindow(GetRecoveryToolsDirectory());
+            w.Owner = this;
+            w.Show();
+        }
+        catch (Exception ex)
+        {
+            ShowFeedbackOnDispatcher("Could not open folder browser: " + ex.Message, true);
+        }
     }
 
     private void OpenRecoveryExternalShell(bool usePowerShell)

@@ -13,8 +13,10 @@ $homeLabel = rtrim($BRANDING['siteUrl'] ?? ('https://www.' . $domain), '/') . ($
 $uaUrl = ($base !== '' ? $base : '') . '/user-agreement';
 ?>
 <div class="wrap legal-page">
+  <header class="portal-page-header">
   <h1>Terms of Service</h1>
   <p class="subtitle text-muted">Last updated: March 29, 2026</p>
+  </header>
   <div class="card legal-card">
     <p>These Terms of Service (&ldquo;Terms&rdquo;) govern your use of the BSAFE licensing and account website and related online services offered by <strong><?= esc_title($company) ?></strong> at <a href="<?= esc_attr($homeHref) ?>"><?= esc_title($homeLabel) ?></a> (the &ldquo;Portal&rdquo;). By creating an account, signing in, or using the Portal, you agree to these Terms.</p>
 

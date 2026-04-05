@@ -3,7 +3,7 @@
 $base = $basePath ?? '';
 ?>
 <div class="wrap-wide">
-  <header class="docs-page-header">
+  <header class="portal-page-header">
     <h1>Refund policy</h1>
     <p class="subtitle">How refunds work for purchases through this portal</p>
     <p class="text-muted" style="font-size:.9rem">Last updated: March 31, 2026. This policy is written for an Australia-based business and supplements your <a href="<?= htmlspecialchars($base, ENT_QUOTES, 'UTF-8') ?>/user-agreement">User Agreement</a>. Plain text version: <a href="<?= htmlspecialchars($base, ENT_QUOTES, 'UTF-8') ?>/refund-policy-text" target="_blank" rel="noopener">refund-policy-text</a>.</p>

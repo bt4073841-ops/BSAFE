@@ -33,7 +33,7 @@ $pageTitle = 'BSAFE Docs - ' . $current['title'];
 $activeNav = 'docs';
 ?>
 <div class="wrap-wide docs-page-wide">
-  <header class="docs-page-header">
+  <header class="portal-page-header">
     <h1>Documentation</h1>
     <p class="subtitle">BSAFE Agent, Manager, and this licensing portal</p>
     <p class="docs-lead">Step-by-step guidance with screenshots where available. Product UIs evolve; your installed version may differ slightly from the figures. Click any image to open a full-size preview.</p>

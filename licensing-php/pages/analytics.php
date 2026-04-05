@@ -3,8 +3,10 @@
 $base = $basePath ?? '';
 ?>
 <div class="wrap wrap-wide">
+  <header class="portal-page-header">
   <h1>Analytics</h1>
   <p class="subtitle">Traffic, errors, and site health. Admin only.</p>
+  </header>
   <div id="noauth" class="msg msg-error hidden">Admin access required. <a href="<?= $base ?>/login" style="color:#fca5a5">Sign in</a> first.</div>
   <div id="authed" class="hidden">
     <div class="analytics-grid">

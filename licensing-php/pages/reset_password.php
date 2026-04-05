@@ -8,8 +8,10 @@ $isVerify = ($sub === 'verify');
 ?>
 <?php if (!$isVerify): ?>
 <div class="wrap wrap-auth-narrow">
+  <header class="portal-page-header">
   <h1>Reset password</h1>
   <p class="subtitle">We'll send a verification code to your email</p>
+  </header>
   <div class="card">
     <label for="email">Email</label>
     <input id="email" type="email" placeholder="you@example.com">
@@ -74,8 +76,10 @@ SCRIPT;
 ?>
 <?php else: ?>
 <div class="wrap wrap-auth-narrow">
+  <header class="portal-page-header">
   <h1>Set new password</h1>
   <p class="subtitle">Enter the code from your email and your new password</p>
+  </header>
   <div class="card">
     <label for="code">6-digit code</label>
     <input id="code" maxlength="6" inputmode="numeric" autofocus>

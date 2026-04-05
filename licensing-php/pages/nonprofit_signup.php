@@ -3,8 +3,10 @@
 $base = $basePath ?? '';
 ?>
 <div class="wrap">
+  <header class="portal-page-header">
   <h1>Nonprofit Discount</h1>
   <p class="subtitle">Verified nonprofits pay half of Small Business per-seat rates on any paid plan (seat and repo limits still follow the plan you choose). Apply here first; after approval, sign in and purchase from the store.</p>
+  </header>
   <div class="card">
     <h3>Apply for nonprofit status</h3>
     <p class="text-muted mb-2">We will verify your nonprofit status and contact you with next steps. You may need to provide proof of 501(c)(3) or equivalent status.</p>

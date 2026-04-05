@@ -4,8 +4,10 @@ $base = $basePath ?? '';
 $agreementVersion = 'UA-2026-02-19';
 ?>
 <div class="wrap wrap-auth-narrow">
+  <header class="portal-page-header">
   <h1>Create account</h1>
   <p class="subtitle">Sign up with your email address</p>
+  </header>
   <div class="card" id="step1">
     <h3>Step 1: Your details</h3>
     <label for="email">Email</label>

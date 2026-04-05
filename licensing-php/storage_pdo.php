@@ -64,7 +64,10 @@ class PdoStore implements LicensingStorageInterface {
         $email = strtolower(trim($email));
         $st = $this->pdo->prepare('UPDATE external_identities SET user_id = ?, email = ?, last_login_at = ? WHERE provider = ? AND provider_sub = ?');
         $st->execute([$userId, $email, $now, $provider, $providerSub]);
-        if ($st->rowCount() === 0) {
+        // SQLite PDO often reports rowCount() === 0 even when UPDATE matched; avoid duplicate INSERT.
+        $chk = $this->pdo->prepare('SELECT 1 FROM external_identities WHERE provider = ? AND provider_sub = ? LIMIT 1');
+        $chk->execute([$provider, $providerSub]);
+        if (!$chk->fetchColumn()) {
             $this->pdo->prepare('INSERT INTO external_identities(id, user_id, provider, provider_sub, email, created_at, last_login_at) VALUES(?,?,?,?,?,?,?)')
                 ->execute([$id, $userId, $provider, $providerSub, $email, $now, $now]);
         }

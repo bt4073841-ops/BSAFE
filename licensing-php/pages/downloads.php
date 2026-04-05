@@ -12,8 +12,10 @@ function downloads_safe_href(string $url): bool {
 }
 ?>
 <div class="wrap-wide">
+  <header class="portal-page-header">
   <h1>Downloads</h1>
   <p class="subtitle">Manager (MSI/EXE) and Agent installers</p>
+  </header>
   <div class="card">
     <?php if (count($list) === 0): ?>
       <p class="text-muted">No releases are currently available for download. Check back later.</p>
