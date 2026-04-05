@@ -6,7 +6,8 @@
         xmlns:local="clr-namespace:bsafe_ui"
         mc:Ignorable="d"
         Title="BSAFE Agent" Height="620" Width="1040"
-        ResizeMode="NoResize">
+        ResizeMode="NoResize"
+        WindowStartupLocation="CenterScreen">
     <Grid>
 
     </Grid>
