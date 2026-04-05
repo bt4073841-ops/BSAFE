@@ -75,10 +75,8 @@ public partial class MainWindow
     private const string RecoverActionBareMetal = "bare_metal";
     private string _recoverChosenAction = "";
 
-    // Step 2: open backup (browse bsafe.bst / manifest, or saved location)
+    // Step 2: open backup (browse bsafe.bst / snapshot)
     private TextBox? _recoverRepoPathBox;
-    private ComboBox? _recoverSavedLocationCombo;
-    private bool _suppressRecoverSavedLocationCombo;
     /// <summary>When set, after listing snapshots we select the row with this manifest filename (.bsm/.bdm).</summary>
     private string? _recoverManifestToSelect;
 
@@ -262,9 +260,6 @@ public partial class MainWindow
         if (_recoverStep3a != null) _recoverStep3a.Visibility = step == 4 ? Visibility.Visible : Visibility.Collapsed;
         if (_recoverStep3b != null) _recoverStep3b.Visibility = step == 5 ? Visibility.Visible : Visibility.Collapsed;
         if (_recoverStep6 != null) _recoverStep6.Visibility = step == 6 ? Visibility.Visible : Visibility.Collapsed;
-
-        if (step == 2)
-            _ = RefreshRecoverSavedLocationsComboAsync();
 
         if (step == 3)
         {
@@ -547,7 +542,7 @@ public partial class MainWindow
         return sp;
     }
 
-    // ── Step 2: Open backup (bsafe.bst / manifest, or saved location) ─
+    // ── Step 2: Open backup (browse bsafe.bst / snapshot) ─
 
     private StackPanel BuildRecoverStep1()
     {
@@ -565,14 +560,14 @@ public partial class MainWindow
         {
 #if BSAFE_RECOVERY_MEDIA
             Text =
-                "Browse to bsafe.bst at the root of the backup (next to the repo folder). You can also pick a volume snapshot (.bsm) or disk snapshot (.bdm); the backup folder is derived from its path. Summary and restore run through bsafe_recovery.exe next to this app (no installed agent). On WinPE, if Browse fails, paste the full path to bsafe.bst (or a snapshot file) in the field below and click Apply typed path. For UNC paths, enter SMB user and password below.",
+                "Browse for bsafe.bst or a .bsm / .bdm snapshot. Paste a full path and use Apply typed path if Browse fails. For UNC, add SMB user and password below.",
 #else
             Text =
-                "Browse to bsafe.bst at the root of the backup (next to the repo folder). You can also pick a volume snapshot (.bsm) or disk snapshot (.bdm); the backup folder is derived from its path. The summary and restore steps use the BSAFE agent service. For UNC paths, enter SMB user and password below so each recover request can authenticate the service, or use a saved backup location whose credentials you already store under Backup > Locations.",
+                "Browse for bsafe.bst or a snapshot file; the repo path is filled in for you. For UNC shares, add SMB user and password below when the service needs explicit credentials.",
 #endif
             FontSize = 12,
             Foreground = new SolidColorBrush(System.Windows.Media.Color.FromArgb(170, 140, 150, 180)),
-            Margin = new Thickness(2, 0, 0, 12),
+            Margin = new Thickness(2, 0, 0, 10),
             TextWrapping = TextWrapping.Wrap
         });
 
@@ -588,19 +583,20 @@ public partial class MainWindow
         {
 #if BSAFE_RECOVERY_MEDIA
             IsReadOnly = false,
-            ToolTip = "Repo root after a successful pick. Or type/paste the full path to bsafe.bst or a .bsm/.bdm file, then Apply typed path (WinPE fallback).",
+            ToolTip = "Repo root after Browse, or paste bsafe.bst / snapshot path and Apply typed path.",
 #else
             IsReadOnly = true,
+            ToolTip = "Set by Browse; shows the backup repo root.",
 #endif
             MinHeight = 40,
             TextWrapping = TextWrapping.Wrap,
             VerticalContentAlignment = VerticalAlignment.Center
         };
-        sp.Children.Add(WithTopMargin(Labeled("Backup folder (repo root)", StyledInput(_recoverRepoPathBox)), 10));
+        sp.Children.Add(WithTopMargin(Labeled("Selected path", StyledInput(_recoverRepoPathBox)), 8));
 
         sp.Children.Add(WithTopMargin(new TextBlock
         {
-            Text = "UNC only: SMB sign-in for this recovery path (included with each agent request; optional if stored credentials already match this share).",
+            Text = "UNC (optional): SMB credentials included with each recover request.",
             FontSize = 11,
             Foreground = new SolidColorBrush(System.Windows.Media.Color.FromArgb(150, 130, 140, 170)),
             Margin = new Thickness(2, 2, 0, 0),
@@ -628,31 +624,6 @@ public partial class MainWindow
             Child = _recoverBackupSummaryText
         };
         sp.Children.Add(_recoverBackupSummaryPanel);
-
-        var workW = SystemParameters.WorkArea.Width;
-        if (workW <= 0) workW = SystemParameters.PrimaryScreenWidth;
-        _recoverSavedLocationCombo = new ComboBox
-        {
-            MinWidth = 280,
-            MaxWidth = Math.Max(320, workW - 120),
-            HorizontalAlignment = System.Windows.HorizontalAlignment.Stretch
-        };
-        _recoverSavedLocationCombo.SelectionChanged += RecoverSavedLocationCombo_SelectionChanged;
-        var savedLocRow = WithTopMargin(Labeled("Or saved location", StyledInput(_recoverSavedLocationCombo)), 8);
-        var savedLocHint = new TextBlock
-        {
-            Text = "Saved locations match stored SMB credentials to the same path for the service account.",
-            FontSize = 11,
-            Foreground = new SolidColorBrush(System.Windows.Media.Color.FromArgb(140, 130, 140, 170)),
-            Margin = new Thickness(2, 4, 0, 0),
-            TextWrapping = TextWrapping.Wrap
-        };
-#if BSAFE_RECOVERY_MEDIA
-        savedLocRow.Visibility = Visibility.Collapsed;
-        savedLocHint.Visibility = Visibility.Collapsed;
-#endif
-        sp.Children.Add(savedLocRow);
-        sp.Children.Add(savedLocHint);
 
         var encryptContent = new StackPanel();
         _recoverEncryptMessage = new TextBlock
@@ -1761,58 +1732,6 @@ public partial class MainWindow
         ClearRecoverPickedRepo();
     }
 
-    private async Task RefreshRecoverSavedLocationsComboAsync()
-    {
-        try
-        {
-            await LoadDestinationsAsync();
-        }
-        catch
-        {
-            /* ignore */
-        }
-
-        PopulateRecoverSavedLocationCombo();
-    }
-
-    private void PopulateRecoverSavedLocationCombo()
-    {
-        if (_recoverSavedLocationCombo == null) return;
-        _suppressRecoverSavedLocationCombo = true;
-        try
-        {
-            _recoverSavedLocationCombo.Items.Clear();
-            _recoverSavedLocationCombo.Items.Add(new ComboBoxItem { Content = "- Saved location (optional) -", Tag = null });
-            foreach (var (name, path) in _destinationsList)
-            {
-                var p = path.Trim();
-                if (string.IsNullOrEmpty(p)) continue;
-                var line = $"{name}  |  {p}";
-                _recoverSavedLocationCombo.Items.Add(new ComboBoxItem
-                {
-                    Content = line,
-                    Tag = Tuple.Create(name, p),
-                    ToolTip = line
-                });
-            }
-            _recoverSavedLocationCombo.SelectedIndex = 0;
-        }
-        finally
-        {
-            _suppressRecoverSavedLocationCombo = false;
-        }
-
-        UpdateRecoverWizardFooter();
-    }
-
-    private void RecoverSavedLocationCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
-    {
-        if (_suppressRecoverSavedLocationCombo || _recoverSavedLocationCombo == null) return;
-        if (_recoverSavedLocationCombo.SelectedItem is not ComboBoxItem c || c.Tag is not Tuple<string, string> t)
-            return;
-        ApplyRecoverPickedRepoRoot(NormalizeRepoPath(t.Item2), manifestBaseName: null, ipcDestinationName: t.Item1);
-    }
-
     private void ClearRecoverPickedRepo()
     {
         _recoverSelectedRepo = "";
@@ -1823,23 +1742,6 @@ public partial class MainWindow
             _recoverRepoPathBox.Text = "";
         _recoverUncUser.Text = "";
         _recoverUncPassword.Password = "";
-        if (_recoverSavedLocationCombo == null)
-        {
-            UpdateRecoverWizardFooter();
-            return;
-        }
-
-        _suppressRecoverSavedLocationCombo = true;
-        try
-        {
-            if (_recoverSavedLocationCombo.Items.Count > 0)
-                _recoverSavedLocationCombo.SelectedIndex = 0;
-        }
-        finally
-        {
-            _suppressRecoverSavedLocationCombo = false;
-        }
-
         UpdateRecoverWizardFooter();
     }
 
@@ -1968,30 +1870,6 @@ public partial class MainWindow
         _recoverSelectedDest = ipcDestinationName ?? FindRecoverDestinationNameForRepo(repoRoot);
         if (_recoverRepoPathBox != null)
             _recoverRepoPathBox.Text = repoRoot;
-        if (_recoverSavedLocationCombo != null && _recoverSavedLocationCombo.Items.Count > 0)
-        {
-            _suppressRecoverSavedLocationCombo = true;
-            try
-            {
-                var matched = false;
-                for (var i = 0; i < _recoverSavedLocationCombo.Items.Count; i++)
-                {
-                    if (_recoverSavedLocationCombo.Items[i] is ComboBoxItem c && c.Tag is Tuple<string, string> t &&
-                        string.Equals(NormalizeRepoPath(t.Item2), repoRoot, StringComparison.OrdinalIgnoreCase))
-                    {
-                        _recoverSavedLocationCombo.SelectedIndex = i;
-                        matched = true;
-                        break;
-                    }
-                }
-                if (!matched)
-                    _recoverSavedLocationCombo.SelectedIndex = 0;
-            }
-            finally
-            {
-                _suppressRecoverSavedLocationCombo = false;
-            }
-        }
 
         _ = RefreshRecoverBackupSummaryAsync(repoRoot);
         UpdateRecoverWizardFooter();
