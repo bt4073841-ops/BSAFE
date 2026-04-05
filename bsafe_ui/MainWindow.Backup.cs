@@ -1026,6 +1026,7 @@ public partial class MainWindow
             {
                 _planListData.Clear();
                 RenderPlanList();
+                UpdateBackupWizardFooter();
                 return;
             }
 

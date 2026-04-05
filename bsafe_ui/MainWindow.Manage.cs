@@ -695,6 +695,13 @@ public partial class MainWindow
             if (_addPlanDestinationCombo.SelectedIndex < 0) _addPlanDestinationCombo.SelectedIndex = 0;
             SyncPlanRepoFromDestinationCombo();
         }
+        else
+        {
+            // Clear stale repo path when the combo is empty (e.g. last location deleted).
+            SyncPlanRepoFromDestinationCombo();
+        }
+
+        UpdateBackupWizardFooter();
     }
 
     private void RenderDestinationsList()
