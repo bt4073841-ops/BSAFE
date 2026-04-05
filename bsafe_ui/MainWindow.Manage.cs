@@ -675,6 +675,12 @@ public partial class MainWindow
         }
     }
 
+    /// <summary>
+    /// Refills the plan form's location combo from <see cref="_destinationsList"/>.
+    /// Always call <see cref="SyncPlanRepoFromDestinationCombo"/> when the combo ends up empty as well as when it has items;
+    /// otherwise <see cref="MainWindow._planRepoBox"/> can keep a stale path (e.g. after the last saved location is deleted)
+    /// and the backup wizard footer will wrongly enable Save. Always end with <see cref="UpdateBackupWizardFooter"/>.
+    /// </summary>
     private void PopulateDestinationCombos()
     {
         string? selectedAddPath = GetSelectedDestinationPath(_addPlanDestinationCombo);
