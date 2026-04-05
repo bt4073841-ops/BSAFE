@@ -4,21 +4,29 @@
         "users": [
             "users_1.json"
         ],
-        "licenses": [],
-        "activations": [],
+        "licenses": [
+            "licenses_1.json"
+        ],
+        "activations": [
+            "activations_1.json"
+        ],
         "user_profiles": [
             "user_profiles_1.json"
         ],
         "admin_users": [
             "admin_users_1.json"
         ],
-        "releases": [],
+        "releases": [
+            "releases_1.json"
+        ],
         "signup_pending": [],
         "email_challenges": [],
         "external_identities": [
             "external_identities_1.json"
         ],
-        "machine_inventory": [],
+        "machine_inventory": [
+            "machine_inventory_1.json"
+        ],
         "site_settings": [
             "site_settings_1.json"
         ],

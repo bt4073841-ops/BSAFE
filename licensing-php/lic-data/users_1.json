@@ -8,5 +8,49 @@
         "terms_version": "",
         "account_status": "active",
         "user_type": "user"
+    },
+    {
+        "id": "usr-BSAFE-7d26feef-73ae8051-49ab2fad-dd29a66e",
+        "email": "bt4073841@gmail.com",
+        "password_hash": "pbkdf2$120000$D-LYbqLox9xI9688CvJm3w$3igZenzB1Lb2LHIo2iZ2BmjjRRumYy7mldE3pafpCEQ",
+        "created_at": "2026-04-04T04:33:52Z",
+        "terms_accepted_at": "",
+        "terms_version": "",
+        "account_status": "active",
+        "user_type": "user",
+        "local_password_auth": 0
+    },
+    {
+        "id": "usr-BSAFE-ff391d7c-05ab7b96-d2bfd52f-78e3aa8c",
+        "email": "bsafesoft@gmail.com",
+        "password_hash": "pbkdf2$120000$4RndocQGFLu0ft70Vshxeg$6589u_Yr09z0IB5E062Re_uI-qCAkm0vWDUdT-EfywY",
+        "created_at": "2026-04-04T07:23:22Z",
+        "terms_accepted_at": "",
+        "terms_version": "",
+        "account_status": "active",
+        "user_type": "user",
+        "local_password_auth": 0
+    },
+    {
+        "id": "usr-BSAFE-c0384e86-fed43ec5-b4b1db48-4a9004f1",
+        "email": "bmstaylor@hotmail.com",
+        "password_hash": "pbkdf2$120000$3AbiV-3PJ0krmkuxFpabQg$2_YDD1CSPLRJXsyVp23qA0aFh70g9T-G3nSh7g9aj0U",
+        "created_at": "2026-04-04T08:47:50Z",
+        "terms_accepted_at": "",
+        "terms_version": "",
+        "account_status": "active",
+        "user_type": "user",
+        "local_password_auth": 0
+    },
+    {
+        "id": "usr-BSAFE-daa2f570-86a1b319-b7fc6508-9ee99389",
+        "email": "bsafesoft@outlook.com",
+        "password_hash": "pbkdf2$120000$0bzfK25oK9YIMgsqJ7TXfg$rxvWZed0tSM63bEl8AL67D46QV8jONfPZPfOyaIJY54",
+        "created_at": "2026-04-04T10:52:00Z",
+        "terms_accepted_at": "",
+        "terms_version": "",
+        "account_status": "active",
+        "user_type": "user",
+        "local_password_auth": 0
     }
 ]

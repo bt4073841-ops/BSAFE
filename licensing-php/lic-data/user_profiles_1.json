@@ -9,5 +9,39 @@
         "must_change_password": 0,
         "timezone": "Australia/Darwin",
         "date_locale": "en-AU"
+    },
+    {
+        "user_id": "usr-BSAFE-7d26feef-73ae8051-49ab2fad-dd29a66e",
+        "full_name": "",
+        "company_name": "",
+        "mfa_email_enabled": 0,
+        "created_at": "2026-04-04T04:33:52Z",
+        "updated_at": "2026-04-04T04:33:52Z"
+    },
+    {
+        "user_id": "usr-BSAFE-ff391d7c-05ab7b96-d2bfd52f-78e3aa8c",
+        "full_name": "",
+        "company_name": "",
+        "mfa_email_enabled": 0,
+        "created_at": "2026-04-04T07:23:22Z",
+        "updated_at": "2026-04-04T07:23:22Z"
+    },
+    {
+        "user_id": "usr-BSAFE-c0384e86-fed43ec5-b4b1db48-4a9004f1",
+        "full_name": "",
+        "company_name": "",
+        "mfa_email_enabled": 0,
+        "created_at": "2026-04-04T08:47:50Z",
+        "updated_at": "2026-04-04T08:48:10Z",
+        "timezone": "Australia/Darwin",
+        "date_locale": "en-AU"
+    },
+    {
+        "user_id": "usr-BSAFE-daa2f570-86a1b319-b7fc6508-9ee99389",
+        "full_name": "",
+        "company_name": "",
+        "mfa_email_enabled": 0,
+        "created_at": "2026-04-04T10:52:00Z",
+        "updated_at": "2026-04-04T10:52:00Z"
     }
 ]
