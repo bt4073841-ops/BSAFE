@@ -735,7 +735,7 @@ if ($page === 'landing' || $page === '') {
         if (empty($r['published'])) continue;
         $pt = $r['productType'] ?? $r['product_type'] ?? 'agent';
         $releasesList[] = [
-            'name' => ($productTypeLabels[$pt] ?? $pt) . ' ' . ($r['version'] ?? ''),
+            'name' => ($productTypeLabels[$pt] ?? $pt),
             'version' => $r['version'] ?? '',
             'releaseId' => downloads_release_row_id($r),
             'sha256' => trim($r['sha256'] ?? ''),
