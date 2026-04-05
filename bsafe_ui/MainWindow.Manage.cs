@@ -728,6 +728,7 @@ public partial class MainWindow
                 _editingDestName = destName;
                 _destNameBox.Text = destName;
                 _destPathBox.Text = destPath;
+                UpdateBackupWizardFooter();
                 _ = LoadDestinationCredentialsUserAsync(destName);
             };
             row.Children.Add(editBtn);
@@ -785,6 +786,7 @@ public partial class MainWindow
         if (_destinationsView != null) _destinationsView.Visibility = Visibility.Visible;
         _backupCurrentView = "destination";
         UpdateBackupBreadcrumb();
+        UpdateBackupWizardFooter();
         ShowFeedback(null, false);
     }
 
@@ -914,6 +916,8 @@ public partial class MainWindow
             _editingDestIndex = -1;
             _editingDestName = null;
         }
+
+        UpdateBackupWizardFooter();
     }
 
     private async Task DeleteDestinationAsync()

@@ -602,7 +602,7 @@ public partial class MainWindow : Window
 #if !BSAFE_RECOVERY_MEDIA
         RegisterSection("licensing", BuildManageSection());
         RegisterSection("license", BuildLicenseSection());
-        RegisterSection("plans", BuildBackupSection());
+        RegisterSection("plans", BuildBackupSection(), SectionOuterScrollMode.None);
         RegisterSection("reports", BuildReportsSection());
 #endif
         RegisterSection("recover", BuildRecoverSection(), SectionOuterScrollMode.None);

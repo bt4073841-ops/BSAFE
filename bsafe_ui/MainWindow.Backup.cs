@@ -99,10 +99,16 @@ public partial class MainWindow
 
     private readonly Dictionary<string, Dictionary<string, string>> _repoStatusByPath = new(StringComparer.OrdinalIgnoreCase);
     private readonly SemaphoreSlim _planListLoadGate = new(1, 1);
+    private Button? _backupWizardBackBtn;
+    private Button? _backupWizardNextBtn;
 
-    private StackPanel BuildBackupSection()
+    private UIElement BuildBackupSection()
     {
-        var sp = new StackPanel();
+        var grid = new Grid();
+        grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        grid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star), MinHeight = 0 });
+        grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+
         _backupBreadcrumb = new TextBlock
         {
             FontSize = 13,
@@ -112,29 +118,23 @@ public partial class MainWindow
         var breadcrumbBar = new Border
         {
             Padding = new Thickness(12, 10, 12, 10),
-            Margin = new Thickness(0, 0, 0, 12),
+            Margin = new Thickness(0, 0, 0, 8),
             Background = new SolidColorBrush(System.Windows.Media.Color.FromArgb(255, 22, 25, 48)),
             CornerRadius = new CornerRadius(8),
             BorderBrush = new SolidColorBrush(System.Windows.Media.Color.FromArgb(30, 70, 82, 150)),
             BorderThickness = new Thickness(1),
             Child = _backupBreadcrumb
         };
-        sp.Children.Add(breadcrumbBar);
+        Grid.SetRow(breadcrumbBar, 0);
+        grid.Children.Add(breadcrumbBar);
 
         _backupLandingView = BuildBackupLandingView();
 
         var planListStack = new StackPanel();
         _planListView = planListStack;
-        var backToHomeListBtn = BtnSub("\u2039 Back", (_, _) => ShowBackupHomeView());
-        var refreshBtn = BtnSub("Refresh", (_, _) => { _ = ListPlansAsync(); });
-        var listActions = new StackPanel { Orientation = Orientation.Horizontal };
-        listActions.Children.Add(backToHomeListBtn);
-        refreshBtn.Margin = new Thickness(6, 0, 0, 0);
-        listActions.Children.Add(refreshBtn);
         planListStack.Children.Add(BuildBackupViewHeader(
             "Backup Plans",
-            "Review saved plans, check recent status, and start a backup from the list.",
-            listActions));
+            "Review saved plans, check recent status, and start a backup from the list. Use Refresh at the bottom to reload."));
         planListStack.Children.Add(CreateBackupContentSurface(new Border
         {
             BorderBrush = new SolidColorBrush(System.Windows.Media.Color.FromArgb(50, 70, 82, 150)),
@@ -153,8 +153,7 @@ public partial class MainWindow
             {
                 BuildBackupViewHeader(
                     "Create or Edit Plan",
-                    "Choose a location, set retention and schedule, then save or run the plan.",
-                    BtnSub("\u2039 Back", (_, _) => ShowBackupHomeView())),
+                    "Choose a location, set retention and schedule, then save or run the plan."),
                 WithTopMargin(Labeled("Location", StyledInput(_addPlanDestinationCombo)), 6),
                 WithTopMargin(Labeled("Plan Name", StyledInput(_planNameBox)), 6),
                 WithTopMargin(Labeled("Plan Type", StyledInput(_planTypeBox)), 6),
@@ -173,17 +172,30 @@ public partial class MainWindow
                         var runFields = new Dictionary<string, string> { ["repo"] = GetSelectedDestinationPath(_addPlanDestinationCombo) ?? _planRepoBox.Text.Trim(), ["name"] = string.IsNullOrWhiteSpace(_planNameBox.Text) ? "default" : _planNameBox.Text.Trim() };
                         if (!string.IsNullOrEmpty(_planEncryptPassword.Password)) runFields["password"] = _planEncryptPassword.Password;
                         await ExecuteIpcAsync("plan_run", runFields);
-                    }),
-                    BtnSub("Save", async (_, _) => await SavePlanAsync())
+                    })
                 ), 8)
             }
         };
         _planFormView = CreateBackupContentSurface(planFormStack);
         _planFormView.Visibility = Visibility.Collapsed;
-        _addPlanDestinationCombo.SelectionChanged += (_, _) => SyncPlanRepoFromDestinationCombo();
+        _addPlanDestinationCombo.SelectionChanged += (_, _) =>
+        {
+            SyncPlanRepoFromDestinationCombo();
+            UpdateBackupWizardFooter();
+        };
         _planEncryptPassword.PasswordChanged += (_, _) => UpdateEncryptPasswordValidationMessage();
         _planEncryptCheck.Checked += (_, _) => UpdateEncryptPasswordValidationMessage();
         _planEncryptCheck.Unchecked += (_, _) => UpdateEncryptPasswordValidationMessage();
+        _planNameBox.TextChanged += (_, _) => UpdateBackupWizardFooter();
+        _planDaysBox.TextChanged += (_, _) => UpdateBackupWizardFooter();
+        _planTypeBox.SelectionChanged += (_, _) => UpdateBackupWizardFooter();
+        _planIncludeTransientCheck.Checked += (_, _) => UpdateBackupWizardFooter();
+        _planIncludeTransientCheck.Unchecked += (_, _) => UpdateBackupWizardFooter();
+        _scheduleIntervalBox.SelectionChanged += (_, _) => UpdateBackupWizardFooter();
+        _scheduleStartHourBox.SelectionChanged += (_, _) => UpdateBackupWizardFooter();
+        _scheduleEndHourBox.SelectionChanged += (_, _) => UpdateBackupWizardFooter();
+        _scheduleStartMinBox.TextChanged += (_, _) => UpdateBackupWizardFooter();
+        _scheduleEndMinBox.TextChanged += (_, _) => UpdateBackupWizardFooter();
         PopulateVolumeCombo();
 
         var destListPanel = new StackPanel
@@ -192,8 +204,7 @@ public partial class MainWindow
             {
                 BuildBackupViewHeader(
                     "Manage Locations",
-                    "Add or edit local and UNC locations. For UNC paths, store credentials and test read/write access before saving plans.",
-                    BtnSub("\u2039 Back", (_, _) => ShowBackupHomeView())),
+                    "Add or edit local and UNC locations. For UNC paths, store credentials and test read/write access before saving plans."),
                 new Border
                 {
                     BorderBrush = new SolidColorBrush(System.Windows.Media.Color.FromArgb(50, 70, 82, 150)),
@@ -215,21 +226,58 @@ public partial class MainWindow
                 WithTopMargin(Labeled("Password", PasswordWithReveal(_destPasswordBox)), 4),
                 WithTopMargin(Row(
                     BtnSub("Test read/write", async (_, _) => await TestDestinationAsync()),
-                    BtnSub("Save", async (_, _) => await SaveDestinationAsync()),
                     BtnSub("Delete selected", async (_, _) => await DeleteDestinationAsync()),
-                    BtnSub("Add new", (_, _) => { _editingDestIndex = -1; _editingDestName = null; _destNameBox.Text = ""; _destPathBox.Text = ""; _destUserBox.Text = ""; _destPasswordBox.Password = ""; })
+                    BtnSub("Add new", (_, _) => { _editingDestIndex = -1; _editingDestName = null; _destNameBox.Text = ""; _destPathBox.Text = ""; _destUserBox.Text = ""; _destPasswordBox.Password = ""; UpdateBackupWizardFooter(); })
                 ), 8)
             }
         };
         _destinationsView = CreateBackupContentSurface(destListPanel);
         _destinationsView.Visibility = Visibility.Collapsed;
+        _destNameBox.TextChanged += (_, _) => UpdateBackupWizardFooter();
+        _destPathBox.TextChanged += (_, _) => UpdateBackupWizardFooter();
 
-        if (_backupLandingView != null) sp.Children.Add(_backupLandingView);
-        sp.Children.Add(_planListView);
-        sp.Children.Add(_planFormView);
-        sp.Children.Add(_destinationsView);
+        var backupContentHost = new StackPanel();
+        if (_backupLandingView != null) backupContentHost.Children.Add(_backupLandingView);
+        backupContentHost.Children.Add(_planListView);
+        backupContentHost.Children.Add(_planFormView);
+        backupContentHost.Children.Add(_destinationsView);
+
+        var backupScroll = new ScrollViewer
+        {
+            Content = backupContentHost,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+            Padding = new Thickness(0, 0, 4, 0)
+        };
+        Grid.SetRow(backupScroll, 1);
+        grid.Children.Add(backupScroll);
+
+        _backupWizardBackBtn = BtnSub("\u2039 Back", (_, _) => BackupWizardBack());
+        _backupWizardNextBtn = CreateBlueAccentButton("Next \u203A");
+        _backupWizardNextBtn.Click += async (_, _) => await BackupWizardNextAsync();
+        _backupWizardBackBtn.Margin = new Thickness(0, 0, 8, 0);
+        var backupFooterButtons = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            HorizontalAlignment = System.Windows.HorizontalAlignment.Right
+        };
+        backupFooterButtons.Children.Add(_backupWizardBackBtn);
+        backupFooterButtons.Children.Add(_backupWizardNextBtn);
+        var backupFooterBar = new Border
+        {
+            Padding = new Thickness(12, 10, 12, 10),
+            Margin = new Thickness(0, 8, 0, 0),
+            Background = new SolidColorBrush(System.Windows.Media.Color.FromArgb(255, 22, 25, 48)),
+            CornerRadius = new CornerRadius(8),
+            BorderBrush = new SolidColorBrush(System.Windows.Media.Color.FromArgb(30, 70, 82, 150)),
+            BorderThickness = new Thickness(1),
+            Child = backupFooterButtons
+        };
+        Grid.SetRow(backupFooterBar, 2);
+        grid.Children.Add(backupFooterBar);
+
         ShowBackupHomeView();
-        return sp;
+        return grid;
     }
 
     private StackPanel BuildBackupLandingView()
@@ -343,6 +391,7 @@ public partial class MainWindow
         if (_planFormView != null) _planFormView.Visibility = Visibility.Collapsed;
         if (_destinationsView != null) _destinationsView.Visibility = Visibility.Collapsed;
         UpdateBackupBreadcrumb();
+        UpdateBackupWizardFooter();
         ShowFeedback(null, false);
     }
 
@@ -402,6 +451,111 @@ public partial class MainWindow
         }
     }
 
+    private void BackupWizardBack()
+    {
+        if (_backupCurrentView == "home")
+            return;
+        ShowBackupHomeView();
+    }
+
+    private async Task BackupWizardNextAsync()
+    {
+        switch (_backupCurrentView)
+        {
+            case "home":
+                return;
+            case "list":
+                await ListPlansAsync();
+                break;
+            case "plan":
+                await SavePlanAsync();
+                break;
+            case "destination":
+                await SaveDestinationAsync();
+                break;
+        }
+    }
+
+    private void UpdateBackupWizardFooter()
+    {
+        if (_backupWizardBackBtn == null || _backupWizardNextBtn == null)
+            return;
+
+        var v = _backupCurrentView;
+        _backupWizardBackBtn.IsEnabled = v != "home";
+
+        switch (v)
+        {
+            case "home":
+                _backupWizardNextBtn.Content = "Next \u203A";
+                _backupWizardNextBtn.IsEnabled = false;
+                break;
+            case "list":
+                _backupWizardNextBtn.Content = "Refresh";
+                _backupWizardNextBtn.IsEnabled = true;
+                break;
+            case "plan":
+                _backupWizardNextBtn.Content = "Save";
+                _backupWizardNextBtn.IsEnabled = CanBackupPlanWizardProceed();
+                break;
+            case "destination":
+                _backupWizardNextBtn.Content = "Save";
+                _backupWizardNextBtn.IsEnabled = CanBackupDestinationWizardSave();
+                break;
+            default:
+                _backupWizardNextBtn.Content = "Next \u203A";
+                _backupWizardNextBtn.IsEnabled = false;
+                break;
+        }
+    }
+
+    private bool CanBackupDestinationWizardSave()
+    {
+        var name = _destNameBox.Text?.Trim() ?? "";
+        var path = _destPathBox.Text?.Trim() ?? "";
+        return !string.IsNullOrWhiteSpace(name) && !string.IsNullOrWhiteSpace(path) && !name.Contains('\\');
+    }
+
+    private bool CanBackupPlanWizardProceed()
+    {
+        var repo = _planRepoBox.Text?.Trim() ?? GetSelectedDestinationPath(_addPlanDestinationCombo);
+        if (string.IsNullOrWhiteSpace(repo))
+            return false;
+
+        if (_planEncryptCheck.IsChecked == true)
+        {
+            var pw = _planEncryptPassword.Password ?? "";
+            if (pw.Length > 0 && pw.Length < MinEncryptionPasswordLength)
+                return false;
+        }
+
+        var fields = BuildPlanFields();
+        if (string.Equals(fields.GetValueOrDefault("scheduleMode", ""), "custom", StringComparison.Ordinal))
+        {
+            var timeSpec = fields.GetValueOrDefault("scheduleTimeUtc", "");
+            var at = timeSpec.Split('@');
+            if (at.Length >= 3)
+            {
+                var range = at[2].Split('-');
+                if (range.Length >= 2
+                    && TryParseTimeToMinutes(range[0].Trim(), out var startMin)
+                    && TryParseTimeToMinutes(range[1].Trim(), out var endMin)
+                    && endMin <= startMin)
+                    return false;
+            }
+        }
+
+        var planType = fields.GetValueOrDefault("type", "incremental");
+        if (string.Equals(planType, "bare_metal", StringComparison.OrdinalIgnoreCase))
+        {
+            var vol = fields.GetValueOrDefault("volume", "");
+            if (string.IsNullOrWhiteSpace(vol) || !vol.StartsWith("disk:", StringComparison.OrdinalIgnoreCase))
+                return false;
+        }
+
+        return true;
+    }
+
     private void SyncPlanRepoFromDestinationCombo()
     {
         var path = GetSelectedDestinationPath(_addPlanDestinationCombo);
@@ -443,12 +597,14 @@ public partial class MainWindow
         {
             if (_suppressEveryDaySync) return;
             ApplyScheduleEveryDaySelectAllWeekdays();
+            UpdateBackupWizardFooter();
         };
         _scheduleDayEvery.Click += (_, _) =>
         {
             if (_suppressEveryDaySync) return;
             if (_scheduleDayEvery.IsChecked == true)
                 ApplyScheduleEveryDaySelectAllWeekdays();
+            UpdateBackupWizardFooter();
         };
         _scheduleDayEvery.Unchecked += (_, _) =>
         {
@@ -462,6 +618,7 @@ public partial class MainWindow
             finally
             {
                 _suppressEveryDaySync = false;
+                UpdateBackupWizardFooter();
             }
         };
 
@@ -480,6 +637,7 @@ public partial class MainWindow
             finally
             {
                 _suppressEveryDaySync = false;
+                UpdateBackupWizardFooter();
             }
         }
         foreach (var d in new[] { _scheduleDayMon, _scheduleDayTue, _scheduleDayWed, _scheduleDayThu, _scheduleDayFri, _scheduleDaySat, _scheduleDaySun })
@@ -643,6 +801,8 @@ public partial class MainWindow
             else
                 _planVolumeList.Items.Add(v);
         }
+
+        UpdateBackupWizardFooter();
     }
 
     private Dictionary<string, string> BuildPlanFields()
@@ -980,6 +1140,7 @@ public partial class MainWindow
             {
                 _busyRing.IsIndeterminate = false;
                 _operationRunning = false;
+                UpdateBackupWizardFooter();
             }
         }
         finally
@@ -1442,6 +1603,7 @@ public partial class MainWindow
         if (_destinationsView != null) _destinationsView.Visibility = Visibility.Collapsed;
         _backupCurrentView = "list";
         UpdateBackupBreadcrumb();
+        UpdateBackupWizardFooter();
         ShowFeedback(null, false);
     }
 
@@ -1453,6 +1615,7 @@ public partial class MainWindow
         if (_destinationsView != null) _destinationsView.Visibility = Visibility.Collapsed;
         _backupCurrentView = "plan";
         UpdateBackupBreadcrumb();
+        UpdateBackupWizardFooter();
         ShowFeedback(null, false);
     }
 
@@ -1463,6 +1626,7 @@ public partial class MainWindow
         {
             _planEncryptValidationMessage.Text = "";
             _planEncryptValidationMessage.Visibility = Visibility.Collapsed;
+            UpdateBackupWizardFooter();
             return;
         }
         _planEncryptValidationMessage.Visibility = Visibility.Visible;
@@ -1473,6 +1637,7 @@ public partial class MainWindow
             _planEncryptValidationMessage.Text = "Encryption password must be at least 8 characters. Save will not store the password until this is met.";
         else
             _planEncryptValidationMessage.Text = "Password meets requirements and can be saved.";
+        UpdateBackupWizardFooter();
     }
 
     private void ClearPlanForm()
@@ -1488,6 +1653,7 @@ public partial class MainWindow
         UpdateEncryptPasswordValidationMessage();
         ClearVolumeSelection();
         ParseScheduleIntoForm("");
+        UpdateBackupWizardFooter();
     }
 
     private void ClearVolumeSelection()
@@ -1614,6 +1780,7 @@ public partial class MainWindow
         finally
         {
             _suppressEveryDaySync = false;
+            UpdateBackupWizardFooter();
         }
     }
 
