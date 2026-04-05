@@ -71,6 +71,33 @@ function downloads_list(string $dir): array {
 }
 
 /**
+ * Normalize pasted or stored SHA256 for downloads UI and /downloads/sha256.
+ * Strips optional "sha256:" prefix (case-insensitive), uses first line only, removes
+ * internal whitespace, then requires 64 hex chars (or extracts first 64-hex run).
+ *
+ * @return lowercase 64-char hex, or empty if not parseable
+ */
+function downloads_normalize_sha256(string $input): string {
+    $s = str_replace(["\r\n", "\r"], "\n", $input);
+    $s = trim($s);
+    if ($s === '') {
+        return '';
+    }
+    $line = trim(explode("\n", $s, 2)[0]);
+    if (preg_match('/^sha256:\s*/i', $line)) {
+        $line = trim((string) preg_replace('/^sha256:\s*/i', '', $line));
+    }
+    $compact = strtolower((string) preg_replace('/\s+/', '', $line));
+    if (preg_match('/^[a-f0-9]{64}$/', $compact)) {
+        return $compact;
+    }
+    if (preg_match('/([a-f0-9]{64})/', $compact, $m)) {
+        return $m[1];
+    }
+    return '';
+}
+
+/**
  * Stable release row id (same pattern as admin add-release); used for checksum URLs.
  */
 function downloads_release_row_id(array $r): string {

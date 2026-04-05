@@ -389,6 +389,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $action === 'add-release') {
             }
         }
         if ($uploadError === null) {
+        require_once __DIR__ . '/downloads_helper.php';
+        if ($sha256 !== '') {
+            $shaNorm = downloads_normalize_sha256($sha256);
+            if ($shaNorm !== '') {
+                $sha256 = $shaNorm;
+            }
+        }
         $now = iso_utc();
         $id = 'rel-' . preg_replace('/[^a-z0-9.]/i', '-', $version) . '-' . preg_replace('/[^a-z0-9]/i', '-', $channel) . '-' . $productType;
         try {

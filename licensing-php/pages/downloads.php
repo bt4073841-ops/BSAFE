@@ -30,13 +30,14 @@ function downloads_safe_href(string $url): bool {
               <td><?= htmlspecialchars($r['name']) ?></td>
               <td class="mono"><?= htmlspecialchars($r['version']) ?></td>
               <td><?php
-                $sha = trim($r['sha256'] ?? '');
+                $shaRaw = trim($r['sha256'] ?? '');
+                $sha = downloads_normalize_sha256($shaRaw);
                 $rid = trim($r['releaseId'] ?? '');
-                if ($sha !== '' && $rid !== '' && preg_match('/^[a-fA-F0-9]{64}$/', $sha)) {
+                if ($sha !== '' && $rid !== '') {
                   $shaUrl = ($base !== '' ? $base : '') . '/downloads/sha256?id=' . rawurlencode($rid);
-                  echo '<a href="' . htmlspecialchars($shaUrl) . '">SHA256.txt</a> <span class="text-muted" style="font-size:0.85em">(plain text, one line)</span>';
-                } elseif ($sha !== '') {
-                  echo '<code class="mono" style="font-size:0.85em;word-break:break-all">' . htmlspecialchars($sha) . '</code>';
+                  echo '<a href="' . htmlspecialchars($shaUrl) . '">SHA256.txt</a>';
+                } elseif ($shaRaw !== '') {
+                  echo '<code class="mono" style="font-size:0.85em;word-break:break-all">' . htmlspecialchars($shaRaw) . '</code>';
                 } else {
                   echo '<span class="text-muted">-</span>';
                 }

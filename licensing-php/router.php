@@ -713,8 +713,8 @@ if ($page === 'landing' || $page === '') {
             bsafe_render_not_found();
             return;
         }
-        $sha256 = strtolower(trim((string) ($match['sha256'] ?? '')));
-        if ($sha256 === '' || !preg_match('/^[a-f0-9]{64}$/', $sha256)) {
+        $sha256 = downloads_normalize_sha256((string) ($match['sha256'] ?? ''));
+        if ($sha256 === '') {
             bsafe_render_not_found();
             return;
         }
