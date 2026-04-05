@@ -793,11 +793,13 @@ public partial class MainWindow
 
     private void ShowDestinationsView()
     {
+        _planWizardSubStep = 0;
         if (_backupLandingView != null) _backupLandingView.Visibility = Visibility.Collapsed;
         if (_planListView != null) _planListView.Visibility = Visibility.Collapsed;
         if (_planFormView != null) _planFormView.Visibility = Visibility.Collapsed;
         if (_destinationsView != null) _destinationsView.Visibility = Visibility.Visible;
         _backupCurrentView = "destination";
+        UpdatePlanFormPagesVisibility();
         UpdateBackupBreadcrumb();
         UpdateBackupWizardFooter();
         ShowFeedback(null, false);

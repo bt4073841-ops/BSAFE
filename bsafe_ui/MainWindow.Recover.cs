@@ -61,7 +61,7 @@ public partial class MainWindow
     // ── Recover fields ────────────────────────────────────────────────
 
     private StackPanel? _recoverStep1;
-    private StackPanel? _recoverStep2;
+    private Grid? _recoverStep2;
     private StackPanel? _recoverStep3;
     private StackPanel? _recoverStep3a;
     private TextBlock? _recoverBreadcrumb;
@@ -118,7 +118,7 @@ public partial class MainWindow
     private TextBlock? _recoverStep3aDesc;
 
     // Step 3b - Bare metal recovery
-    private StackPanel? _recoverStep3b;
+    private Grid? _recoverStep3b;
     private ListView? _recoverBmDiskList;
     private TextBlock? _recoverStep3bDesc;
     private CheckBox _recoverBmDhr = new();
@@ -138,7 +138,7 @@ public partial class MainWindow
     private DateTime _winPeRestoreLastProgressUiUtc;
 
     // Step 6 - Disk volume picker (individual volume from disk snapshot)
-    private StackPanel? _recoverStep6;
+    private Grid? _recoverStep6;
     private ListView? _recoverDiskVolList;
     private SnapshotEntry? _recoverOriginalDiskSnapshot;
 
@@ -179,23 +179,25 @@ public partial class MainWindow
         _recoverStep3b = BuildRecoverStep3b();
         _recoverStep6 = BuildRecoverStep6();
 
-        var stepHost = new StackPanel();
-        stepHost.Children.Add(_recoverStep3);
-        stepHost.Children.Add(_recoverStep1);
-        stepHost.Children.Add(_recoverStep2);
-        stepHost.Children.Add(_recoverStep3a);
-        stepHost.Children.Add(_recoverStep3b);
-        stepHost.Children.Add(_recoverStep6);
-
-        var stepScroll = new ScrollViewer
+        var stepHost = new Grid { MinHeight = 0 };
+        void AddRecoverStep(UIElement step)
         {
-            Content = stepHost,
-            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
-            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
-            Padding = new Thickness(0, 0, 4, 0)
-        };
-        Grid.SetRow(stepScroll, 1);
-        grid.Children.Add(stepScroll);
+            Grid.SetRow(step, 0);
+            Grid.SetColumn(step, 0);
+            if (step is FrameworkElement fe)
+                fe.VerticalAlignment = VerticalAlignment.Stretch;
+            stepHost.Children.Add(step);
+        }
+
+        AddRecoverStep(_recoverStep3);
+        AddRecoverStep(_recoverStep1);
+        AddRecoverStep(_recoverStep2);
+        AddRecoverStep(_recoverStep3a);
+        AddRecoverStep(_recoverStep3b);
+        AddRecoverStep(_recoverStep6);
+
+        Grid.SetRow(stepHost, 1);
+        grid.Children.Add(stepHost);
 
         _recoverWizardBackBtn = BtnSub("\u2039 Back", (_, _) => RecoverWizardBack());
         _recoverWizardNextBtn = CreateBlueAccentButton("Next \u203A");
@@ -316,7 +318,7 @@ public partial class MainWindow
             case 2:
                 if (string.IsNullOrWhiteSpace(_recoverSelectedRepo))
                 {
-                    ShowFeedbackOnDispatcher("Browse to bsafe.bst or a .bsm/.bdm file, or pick a saved location.", true);
+                    ShowFeedbackOnDispatcher("Browse to bsafe.bst or a .bsm/.bdm snapshot file.", true);
                     return;
                 }
 
@@ -650,25 +652,43 @@ public partial class MainWindow
         {
             Visibility = Visibility.Visible,
             Padding = new Thickness(12),
-            Margin = new Thickness(0, 10, 0, 0),
+            Margin = new Thickness(0, 0, 0, 0),
             CornerRadius = new CornerRadius(8),
             BorderBrush = new SolidColorBrush(System.Windows.Media.Color.FromArgb(60, 70, 82, 150)),
             BorderThickness = new Thickness(1),
             Background = new SolidColorBrush(System.Windows.Media.Color.FromArgb(255, 22, 25, 48)),
             Child = encryptContent
         };
-        sp.Children.Add(_recoverEncryptPanel);
+        var encExpander = new Expander
+        {
+            IsExpanded = false,
+            Margin = new Thickness(0, 8, 0, 0),
+            Foreground = new SolidColorBrush(System.Windows.Media.Color.FromArgb(255, 200, 210, 230)),
+            Header = new TextBlock
+            {
+                Text = "Decryption password (encrypted backups only)",
+                FontSize = 12,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = new SolidColorBrush(System.Windows.Media.Color.FromArgb(255, 200, 210, 230))
+            },
+            Content = _recoverEncryptPanel
+        };
+        sp.Children.Add(encExpander);
 
         return sp;
     }
 
     // ── Step 3: Snapshot Selection ────────────────────────────────────
 
-    private StackPanel BuildRecoverStep2()
+    private Grid BuildRecoverStep2()
     {
-        var sp = new StackPanel { Visibility = Visibility.Collapsed };
+        var root = new Grid { Visibility = Visibility.Collapsed, MinHeight = 0 };
+        root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star), MinHeight = 96 });
+        root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
 
-        sp.Children.Add(new TextBlock
+        var header = new StackPanel();
+        header.Children.Add(new TextBlock
         {
             Text = "Select Snapshot",
             FontSize = 16,
@@ -684,7 +704,9 @@ public partial class MainWindow
             Foreground = new SolidColorBrush(System.Windows.Media.Color.FromArgb(170, 140, 150, 180)),
             Margin = new Thickness(2, 0, 0, 8)
         };
-        sp.Children.Add(_recoverStep2Desc);
+        header.Children.Add(_recoverStep2Desc);
+        Grid.SetRow(header, 0);
+        root.Children.Add(header);
 
         var gridView = new GridView();
         gridView.Columns.Add(new GridViewColumn { Header = "Date/Time", Width = 180, DisplayMemberBinding = new Binding("DateTimeText") });
@@ -706,7 +728,8 @@ public partial class MainWindow
         _recoverSnapshotList = new ListView
         {
             View = gridView,
-            Height = 300,
+            MinHeight = 120,
+            VerticalAlignment = VerticalAlignment.Stretch,
             Margin = new Thickness(0),
             Background = new SolidColorBrush(System.Windows.Media.Color.FromArgb(255, 18, 20, 40)),
             Foreground = new SolidColorBrush(System.Windows.Media.Color.FromArgb(220, 200, 210, 230)),
@@ -720,15 +743,20 @@ public partial class MainWindow
                 _recoverSelectedSnapshot = item.Entry;
             UpdateRecoverSnapshotActionButtons();
         };
-        sp.Children.Add(GlassCard(_recoverSnapshotList, 10, 0));
+        var listCard = GlassCard(_recoverSnapshotList, 10, 0);
+        listCard.VerticalAlignment = VerticalAlignment.Stretch;
+        listCard.Margin = new Thickness(0, 0, 0, 0);
+        Grid.SetRow(listCard, 1);
+        root.Children.Add(listCard);
 
         _recoverSnapshotSecondaryBtn = BtnSub("Select Volume Instead", (_, _) => ContinueRecoverWithSelectedVolume());
         _recoverSnapshotSecondaryBtn.Margin = new Thickness(0, 12, 0, 0);
         _recoverSnapshotSecondaryBtn.HorizontalAlignment = System.Windows.HorizontalAlignment.Left;
         _recoverSnapshotSecondaryBtn.Visibility = Visibility.Collapsed;
-        sp.Children.Add(_recoverSnapshotSecondaryBtn);
+        Grid.SetRow(_recoverSnapshotSecondaryBtn, 2);
+        root.Children.Add(_recoverSnapshotSecondaryBtn);
 
-        return sp;
+        return root;
     }
 
     private Border CreateRecoverActionCard(string iconGlyph, string title, string description, bool enabled, Action? onClick)
@@ -822,11 +850,13 @@ public partial class MainWindow
         public DiskVolumeEntry? Entry { get; init; }
     }
 
-    private StackPanel BuildRecoverStep6()
+    private Grid BuildRecoverStep6()
     {
-        var sp = new StackPanel { Visibility = Visibility.Collapsed };
-
-        sp.Children.Add(new TextBlock
+        var root = new Grid { Visibility = Visibility.Collapsed, MinHeight = 0 };
+        root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star), MinHeight = 96 });
+        var header6 = new StackPanel();
+        header6.Children.Add(new TextBlock
         {
             Text = "Select Volume to Restore",
             FontSize = 16,
@@ -834,13 +864,15 @@ public partial class MainWindow
             Foreground = new SolidColorBrush(System.Windows.Media.Color.FromArgb(255, 240, 244, 248)),
             Margin = new Thickness(2, 0, 0, 4)
         });
-        sp.Children.Add(new TextBlock
+        header6.Children.Add(new TextBlock
         {
             Text = "Choose an individual volume from the disk snapshot.",
             FontSize = 12,
             Foreground = new SolidColorBrush(System.Windows.Media.Color.FromArgb(170, 140, 150, 180)),
             Margin = new Thickness(2, 0, 0, 12)
         });
+        Grid.SetRow(header6, 0);
+        root.Children.Add(header6);
 
         var gridView = new GridView();
         gridView.Columns.Add(new GridViewColumn { Header = "Volume", DisplayMemberBinding = new System.Windows.Data.Binding("Volume"), Width = 200 });
@@ -860,7 +892,8 @@ public partial class MainWindow
         _recoverDiskVolList = new ListView
         {
             View = gridView,
-            Height = 250,
+            MinHeight = 120,
+            VerticalAlignment = VerticalAlignment.Stretch,
             Background = new SolidColorBrush(System.Windows.Media.Color.FromArgb(255, 18, 21, 42)),
             Foreground = new SolidColorBrush(System.Windows.Media.Color.FromArgb(255, 200, 210, 230)),
             BorderBrush = new SolidColorBrush(System.Windows.Media.Color.FromArgb(50, 70, 82, 150)),
@@ -868,9 +901,13 @@ public partial class MainWindow
         };
         ApplyDarkListViewColors(_recoverDiskVolList);
         _recoverDiskVolList.SelectionChanged += (_, _) => UpdateRecoverWizardFooter();
-        sp.Children.Add(GlassCard(_recoverDiskVolList, 10, 0));
+        var volListCard = GlassCard(_recoverDiskVolList, 10, 0);
+        volListCard.VerticalAlignment = VerticalAlignment.Stretch;
+        volListCard.Margin = new Thickness(0, 0, 0, 0);
+        Grid.SetRow(volListCard, 1);
+        root.Children.Add(volListCard);
 
-        return sp;
+        return root;
     }
 
     private async Task LoadDiskVolumesAsync()
@@ -996,12 +1033,12 @@ public partial class MainWindow
         };
         sp.Children.Add(_recoverStep3aDesc);
 
-        var mainContent = new StackPanel();
+        var basics = new StackPanel();
 
         _recoverImgFormat.Width = double.NaN;
         _recoverImgFormat.MaxWidth = 300;
         _recoverImgFormat.HorizontalAlignment = System.Windows.HorizontalAlignment.Left;
-        mainContent.Children.Add(Labeled("Format", StyledInput(_recoverImgFormat)));
+        basics.Children.Add(Labeled("Format", StyledInput(_recoverImgFormat)));
 
         _recoverImgOutPath.Width = double.NaN;
         var outPathGrid = new Grid { Margin = new Thickness(0, 8, 0, 0) };
@@ -1019,19 +1056,10 @@ public partial class MainWindow
         browseOutBtn.Margin = new Thickness(8, 0, 0, 0);
         Grid.SetColumn(browseOutBtn, 1);
         outPathGrid.Children.Add(browseOutBtn);
-        mainContent.Children.Add(outPathGrid);
+        basics.Children.Add(outPathGrid);
         _recoverImgOutPath.TextChanged += (_, _) => UpdateRecoverWizardFooter();
 
         var advStack = new StackPanel();
-
-        advStack.Children.Add(new TextBlock
-        {
-            Text = "Advanced Options",
-            FontSize = 13,
-            FontWeight = FontWeights.SemiBold,
-            Foreground = new SolidColorBrush(textColor),
-            Margin = new Thickness(0, 0, 0, 10)
-        });
 
         _recoverImgBootable.Content = new TextBlock { Text = "Create bootable GPT disk with EFI System Partition (volume snapshots only)", Foreground = new SolidColorBrush(textColor), TextWrapping = TextWrapping.Wrap };
         advStack.Children.Add(_recoverImgBootable);
@@ -1148,23 +1176,45 @@ public partial class MainWindow
             BorderThickness = new Thickness(1),
             CornerRadius = new CornerRadius(8),
             Padding = new Thickness(14),
-            Margin = new Thickness(0, 14, 0, 0),
+            Margin = new Thickness(0, 0, 0, 0),
             Child = advStack
         };
-        mainContent.Children.Add(advBorder);
+        var imgAdvExpander = new Expander
+        {
+            IsExpanded = false,
+            Margin = new Thickness(0, 10, 0, 0),
+            Foreground = new SolidColorBrush(textColor),
+            Header = new TextBlock
+            {
+                Text = "Advanced image options",
+                FontSize = 12,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = new SolidColorBrush(textColor)
+            },
+            Content = advBorder
+        };
+        var mainColumn = new StackPanel();
+        mainColumn.Children.Add(basics);
+        mainColumn.Children.Add(imgAdvExpander);
 
-        sp.Children.Add(GlassCard(mainContent, 16, 14));
+        sp.Children.Add(GlassCard(mainColumn, 16, 14));
 
         return sp;
     }
 
     // ── Step 3b: Bare Metal Recovery ─────────────────────────────────
 
-    private StackPanel BuildRecoverStep3b()
+    private Grid BuildRecoverStep3b()
     {
-        var sp = new StackPanel { Visibility = Visibility.Collapsed };
+        var textColor = System.Windows.Media.Color.FromArgb(255, 200, 210, 230);
+        var root = new Grid { Visibility = Visibility.Collapsed, MinHeight = 0 };
+        root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star), MinHeight = 96 });
+        root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
 
-        sp.Children.Add(new TextBlock
+        var topBm = new StackPanel();
+        topBm.Children.Add(new TextBlock
         {
             Text = "Bare Metal Recovery",
             FontSize = 16,
@@ -1181,7 +1231,7 @@ public partial class MainWindow
             Foreground = new SolidColorBrush(System.Windows.Media.Color.FromArgb(170, 140, 150, 180)),
             Margin = new Thickness(2, 0, 0, 12)
         };
-        sp.Children.Add(_recoverStep3bDesc);
+        topBm.Children.Add(_recoverStep3bDesc);
 
         var warningBorder = new Border
         {
@@ -1200,7 +1250,9 @@ public partial class MainWindow
                 TextWrapping = TextWrapping.Wrap
             }
         };
-        sp.Children.Add(warningBorder);
+        topBm.Children.Add(warningBorder);
+        Grid.SetRow(topBm, 0);
+        root.Children.Add(topBm);
 
         var gridView = new GridView();
         gridView.Columns.Add(new GridViewColumn { Header = "Disk", Width = 60, DisplayMemberBinding = new Binding("DiskId") });
@@ -1221,7 +1273,8 @@ public partial class MainWindow
         _recoverBmDiskList = new ListView
         {
             View = gridView,
-            Height = 180,
+            MinHeight = 100,
+            VerticalAlignment = VerticalAlignment.Stretch,
             Margin = new Thickness(0),
             Background = new SolidColorBrush(System.Windows.Media.Color.FromArgb(255, 18, 20, 40)),
             Foreground = new SolidColorBrush(System.Windows.Media.Color.FromArgb(220, 200, 210, 230)),
@@ -1237,22 +1290,18 @@ public partial class MainWindow
                 _recoverBmSelectedDisk = -1;
             UpdateRecoverWizardFooter();
         };
-        sp.Children.Add(GlassCard(_recoverBmDiskList, 10, 0));
+        var bmDiskCard = GlassCard(_recoverBmDiskList, 10, 0);
+        bmDiskCard.VerticalAlignment = VerticalAlignment.Stretch;
+        bmDiskCard.Margin = new Thickness(0, 0, 0, 0);
+        Grid.SetRow(bmDiskCard, 1);
+        root.Children.Add(bmDiskCard);
 
         var refreshBtn = BtnSub("Refresh Disks", async (_, _) => await RefreshBareMetalDiskListAsync());
-        refreshBtn.Margin = new Thickness(0, 4, 0, 12);
-        sp.Children.Add(refreshBtn);
+        refreshBtn.Margin = new Thickness(0, 4, 0, 8);
+        Grid.SetRow(refreshBtn, 2);
+        root.Children.Add(refreshBtn);
 
         var advStack = new StackPanel();
-
-        advStack.Children.Add(new TextBlock
-        {
-            Text = "Options",
-            FontSize = 13,
-            FontWeight = FontWeights.SemiBold,
-            Foreground = new SolidColorBrush(System.Windows.Media.Color.FromArgb(220, 200, 210, 230)),
-            Margin = new Thickness(0, 0, 0, 10)
-        });
 
         _recoverBmBoot.Content = new TextBlock
         {
@@ -1336,9 +1385,24 @@ public partial class MainWindow
             Margin = new Thickness(0, 0, 0, 0),
             Child = advStack
         };
-        sp.Children.Add(advBorder);
+        var bmAdvExpander = new Expander
+        {
+            IsExpanded = false,
+            Margin = new Thickness(0, 0, 0, 0),
+            Foreground = new SolidColorBrush(textColor),
+            Header = new TextBlock
+            {
+                Text = "Advanced bare metal options",
+                FontSize = 12,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = new SolidColorBrush(textColor)
+            },
+            Content = advBorder
+        };
+        Grid.SetRow(bmAdvExpander, 3);
+        root.Children.Add(bmAdvExpander);
 
-        return sp;
+        return root;
     }
 
     private async Task RefreshBareMetalDiskListAsync()
