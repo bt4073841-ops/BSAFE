@@ -465,6 +465,7 @@ public partial class MainWindow : Window
 #if BSAFE_RECOVERY_MEDIA
         navRow.Children.Add(NavBtn("recover", "Recover"));
         navRow.Children.Add(NavBtn("cli", "Command line"));
+        navRow.Children.Add(NavBtn("drivers", "Drivers"));
         navRow.Children.Add(NavBtn("network", "Network"));
         navRow.Children.Add(NavBtn("output", "Logs"));
         navRow.Children.Add(NavBtn("about", "About"));
@@ -603,7 +604,8 @@ public partial class MainWindow : Window
         RegisterSection("about", BuildAboutSection(ver: Assembly.GetExecutingAssembly().GetName().Version?.ToString() ?? "0.1.0.0"));
 #if BSAFE_RECOVERY_MEDIA
         RegisterSection("cli", BuildRecoveryCliSection());
-        RegisterSection("network", BuildRecoveryNetworkSection());
+        RegisterSection("drivers", BuildRecoveryDriversSection(), SectionOuterScrollMode.None);
+        RegisterSection("network", BuildRecoveryNetworkSection(), SectionOuterScrollMode.None);
 #endif
 
         var licBannerText = new TextBlock

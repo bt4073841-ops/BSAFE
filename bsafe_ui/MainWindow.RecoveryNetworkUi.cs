@@ -1,5 +1,4 @@
 #if BSAFE_RECOVERY_MEDIA
-using System.Diagnostics;
 using System.IO;
 using System.Text;
 using System.Text.RegularExpressions;
@@ -9,7 +8,9 @@ using System.Windows.Interop;
 using System.Windows.Media;
 using WinForms = System.Windows.Forms;
 using Button = System.Windows.Controls.Button;
+using CheckBox = System.Windows.Controls.CheckBox;
 using ComboBox = System.Windows.Controls.ComboBox;
+using ListBox = System.Windows.Controls.ListBox;
 using Orientation = System.Windows.Controls.Orientation;
 using TextBox = System.Windows.Controls.TextBox;
 
@@ -17,27 +18,198 @@ namespace bsafe_ui;
 
 public partial class MainWindow
 {
+    private const string RecoveryNetKindWifi = "wifi";
+    private const string RecoveryNetKindEthernet = "ethernet";
+
+    private int _recoveryNetWizardStep = 1;
+    private string _recoveryNetConnKind = "";
+
+    private TextBlock? _recoveryNetBreadcrumb;
+    private Grid? _recoveryNetStepHost;
+    private Button? _recoveryNetWizardBackBtn;
+    private Button? _recoveryNetWizardNextBtn;
+
+    private UIElement? _recoveryNetStepPick;
+    private UIElement? _recoveryNetStepWifi;
+    private UIElement? _recoveryNetStepEth;
+    private UIElement? _recoveryNetStepTcp;
+
+    private TextBox? _recoveryNetSsidManual;
+    private ListBox? _recoveryNetSsidList;
+    private CheckBox? _recoveryNetEnterpriseUseImportedProfileOnly;
+
     private ComboBox? _recoveryNetInterfaceCombo;
     private TextBox? _recoveryNetOutput;
     private TextBox? _recoveryNetIp;
     private TextBox? _recoveryNetMask;
     private TextBox? _recoveryNetGateway;
     private TextBox? _recoveryNetDns;
-    private ComboBox? _recoveryNetWifiSsid;
     private PasswordBox? _recoveryNetWifiPassword;
 
     private UIElement BuildRecoveryNetworkSection()
     {
+        var grid = new Grid();
+        grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        grid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star), MinHeight = 0 });
+        grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+
+        _recoveryNetBreadcrumb = new TextBlock
+        {
+            FontSize = 13,
+            Margin = new Thickness(4, 0, 0, 0),
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        var breadcrumbBar = new Border
+        {
+            Padding = new Thickness(12, 10, 12, 10),
+            Margin = new Thickness(0, 0, 0, 8),
+            Background = new SolidColorBrush(System.Windows.Media.Color.FromArgb(255, 22, 25, 48)),
+            CornerRadius = new CornerRadius(8),
+            BorderBrush = new SolidColorBrush(System.Windows.Media.Color.FromArgb(30, 70, 82, 150)),
+            BorderThickness = new Thickness(1),
+            Child = _recoveryNetBreadcrumb
+        };
+        Grid.SetRow(breadcrumbBar, 0);
+        grid.Children.Add(breadcrumbBar);
+
+        _recoveryNetStepPick = BuildRecoveryNetStepPick();
+        _recoveryNetStepWifi = BuildRecoveryNetStepWifi();
+        _recoveryNetStepEth = BuildRecoveryNetStepEth();
+        _recoveryNetStepTcp = BuildRecoveryNetStepTcp();
+
+        _recoveryNetStepHost = new Grid { MinHeight = 0 };
+        foreach (var p in new[] { _recoveryNetStepPick, _recoveryNetStepWifi, _recoveryNetStepEth, _recoveryNetStepTcp })
+        {
+            if (p == null) continue;
+            p.Visibility = Visibility.Collapsed;
+            Grid.SetRow(p, 0);
+            _recoveryNetStepHost.Children.Add(p);
+        }
+
+        Grid.SetRow(_recoveryNetStepHost, 1);
+        grid.Children.Add(_recoveryNetStepHost);
+
+        _recoveryNetWizardBackBtn = BtnSub("\u2039 Back", (_, _) => RecoveryNetWizardBack());
+        _recoveryNetWizardNextBtn = CreateBlueAccentButton("Next \u203A");
+        _recoveryNetWizardNextBtn.Click += async (_, _) => await RecoveryNetWizardNextAsync();
+        _recoveryNetWizardBackBtn.Margin = new Thickness(0, 0, 8, 0);
+        var footerButtons = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            HorizontalAlignment = System.Windows.HorizontalAlignment.Right
+        };
+        footerButtons.Children.Add(_recoveryNetWizardBackBtn);
+        footerButtons.Children.Add(_recoveryNetWizardNextBtn);
+        var footerBar = new Border
+        {
+            Padding = new Thickness(12, 10, 12, 10),
+            Margin = new Thickness(0, 8, 0, 0),
+            Background = new SolidColorBrush(System.Windows.Media.Color.FromArgb(255, 22, 25, 48)),
+            CornerRadius = new CornerRadius(8),
+            BorderBrush = new SolidColorBrush(System.Windows.Media.Color.FromArgb(30, 70, 82, 150)),
+            BorderThickness = new Thickness(1),
+            Child = footerButtons
+        };
+        Grid.SetRow(footerBar, 2);
+        grid.Children.Add(footerBar);
+
+        RecoveryNetWizardShowStep(1);
+        return grid;
+    }
+
+    private UIElement BuildRecoveryNetStepPick()
+    {
         var sp = new StackPanel();
-        sp.Children.Add(SectionTitle("Network"));
+        sp.Children.Add(new TextBlock
+        {
+            Text = "Choose connection type",
+            FontSize = 16,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = new SolidColorBrush(System.Windows.Media.Color.FromArgb(255, 240, 244, 248)),
+            Margin = new Thickness(2, 0, 0, 4)
+        });
+        sp.Children.Add(new TextBlock
+        {
+            Text = "Use Wi-Fi for wireless, or Ethernet if you are on a cable. Install NIC or wireless drivers on the Drivers tab if nothing appears later.",
+            FontSize = 12,
+            Foreground = new SolidColorBrush(System.Windows.Media.Color.FromArgb(170, 140, 150, 180)),
+            Margin = new Thickness(2, 0, 0, 16),
+            TextWrapping = TextWrapping.Wrap
+        });
+        var row = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 8) };
+        row.Children.Add(CreateRecoverActionCard(
+            "\uE701", "Wi-Fi",
+            "Scan for SSIDs, WPA2 personal passphrase, or import an enterprise WLAN profile (802.1X).",
+            true, () =>
+            {
+                _recoveryNetConnKind = RecoveryNetKindWifi;
+                RecoveryNetWizardShowStep(2);
+                _ = RecoveryNetWifiScanAsync();
+            }));
+        row.Children.Add(CreateRecoverActionCard(
+            "\uE839", "Ethernet",
+            "Select a LAN adapter, then use DHCP or static IPv4.",
+            true, () =>
+            {
+                _recoveryNetConnKind = RecoveryNetKindEthernet;
+                RecoveryNetWizardShowStep(2);
+                _ = RecoveryNetRefreshAsync();
+            }));
+        sp.Children.Add(row);
+        return GlassCard(sp, 16, 14);
+    }
+
+    private UIElement BuildRecoveryNetStepWifi()
+    {
+        var sp = new StackPanel();
+        sp.Children.Add(new TextBlock
+        {
+            Text = "Wi-Fi",
+            FontSize = 16,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = new SolidColorBrush(System.Windows.Media.Color.FromArgb(255, 240, 244, 248)),
+            Margin = new Thickness(2, 0, 0, 8)
+        });
+
+        var scanRow = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 8) };
+        scanRow.Children.Add(BtnSub("Scan for networks", async (_, _) => await RecoveryNetWifiScanAsync()));
+        scanRow.Children.Add(BtnSub("ipconfig /all", async (_, _) => await RecoveryNetRunIpConfigAsync()));
+        scanRow.Children.Add(BtnSub("Import WLAN profile (XML)", async (_, _) => await RecoveryNetImportWlanProfileAsync()));
+        scanRow.Children.Add(BtnSub("Import CA certificate (.cer)", async (_, _) => await RecoveryNetImportCaCertAsync()));
+        sp.Children.Add(scanRow);
+
+        _recoveryNetSsidList = new ListBox { MinHeight = 100, MaxHeight = 140, Margin = new Thickness(0, 0, 0, 8) };
+        StyledInput(_recoveryNetSsidList);
+        sp.Children.Add(Labeled("SSID (select from scan or type below)", _recoveryNetSsidList));
+
+        _recoveryNetSsidManual = new TextBox { MinWidth = 260, ToolTip = "Optional: SSID if not in the list" };
+        StyledInput(_recoveryNetSsidManual);
+        sp.Children.Add(WithTopMargin(Labeled("SSID (manual)", _recoveryNetSsidManual), 6));
+
+        _recoveryNetWifiPassword = new PasswordBox();
+        StyledInput(_recoveryNetWifiPassword);
+        sp.Children.Add(WithTopMargin(Labeled("Passphrase (WPA2 personal; leave empty for open or 802.1X profile)", _recoveryNetWifiPassword), 6));
+
+        _recoveryNetEnterpriseUseImportedProfileOnly = new CheckBox
+        {
+            Content = new TextBlock
+            {
+                Text = "I am using an imported enterprise profile for 802.1X (PEAP, TLS, etc.); do not generate WPA2-Personal XML",
+                Foreground = new SolidColorBrush(System.Windows.Media.Color.FromArgb(220, 200, 210, 230)),
+                TextWrapping = TextWrapping.Wrap
+            },
+            Margin = new Thickness(0, 8, 0, 0)
+        };
+        sp.Children.Add(_recoveryNetEnterpriseUseImportedProfileOnly);
+
         sp.Children.Add(new TextBlock
         {
             Text =
-                "Configure TCP/IP and Wi-Fi where the WinPE image exposes netsh wlan (often Ethernet-only on stock copype). Load NIC and wireless drivers from USB folder BSAFE-PE-Drivers if hardware is missing. Personal Wi-Fi: Scan for networks, pick or type SSID, passphrase, Connect. Enterprise (802.1X): use Import Wi-Fi profile (XML) from IT or a reference PC, then Refresh adapters and connect.",
-            FontSize = 13,
+                "Enterprise: import the WLAN profile XML from IT, then import the issuing CA to Trusted Root if Windows cannot validate the RADIUS server. Many WinPE images need wireless packages and drivers loaded first.",
+            FontSize = 11,
+            Foreground = new SolidColorBrush(System.Windows.Media.Color.FromArgb(150, 130, 140, 170)),
             TextWrapping = TextWrapping.Wrap,
-            Foreground = new SolidColorBrush(System.Windows.Media.Color.FromArgb(210, 180, 190, 215)),
-            Margin = new Thickness(2, 0, 0, 12)
+            Margin = new Thickness(2, 10, 0, 0)
         });
 
         _recoveryNetOutput = new TextBox
@@ -45,23 +217,101 @@ public partial class MainWindow
             IsReadOnly = true,
             TextWrapping = TextWrapping.Wrap,
             VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
-            MinHeight = 140,
+            MaxHeight = 72,
             FontFamily = new System.Windows.Media.FontFamily("Consolas"),
-            FontSize = 11
+            FontSize = 10,
+            Margin = new Thickness(0, 10, 0, 0)
         };
         StyledInput(_recoveryNetOutput);
-
-        var refreshBtn = BtnSub("Refresh adapters", async (_, _) => await RecoveryNetRefreshAsync());
-        var ipCfgBtn = BtnSub("Run ipconfig /all", async (_, _) => await RecoveryNetRunIpConfigAsync());
-        var topRow = new StackPanel
+        sp.Children.Add(new TextBlock
         {
-            Orientation = Orientation.Horizontal,
-            Margin = new Thickness(0, 0, 0, 8),
-            Children = { refreshBtn, ipCfgBtn }
-        };
+            Text = "Recent commands",
+            FontSize = 11,
+            Foreground = new SolidColorBrush(System.Windows.Media.Color.FromArgb(160, 140, 150, 175)),
+            Margin = new Thickness(0, 8, 0, 2)
+        });
+        sp.Children.Add(_recoveryNetOutput);
+
+        return GlassCard(sp, 16, 14);
+    }
+
+    private UIElement BuildRecoveryNetStepEth()
+    {
+        var sp = new StackPanel();
+        sp.Children.Add(new TextBlock
+        {
+            Text = "Ethernet",
+            FontSize = 16,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = new SolidColorBrush(System.Windows.Media.Color.FromArgb(255, 240, 244, 248)),
+            Margin = new Thickness(2, 0, 0, 8)
+        });
+        sp.Children.Add(new TextBlock
+        {
+            Text = "Pick the active interface from Refresh. Load a driver on the Drivers tab if the NIC is missing.",
+            FontSize = 12,
+            Foreground = new SolidColorBrush(System.Windows.Media.Color.FromArgb(170, 140, 150, 180)),
+            Margin = new Thickness(2, 0, 0, 8),
+            TextWrapping = TextWrapping.Wrap
+        });
+        var refreshRow = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 8) };
+        refreshRow.Children.Add(BtnSub("Refresh adapters", async (_, _) => await RecoveryNetRefreshAsync()));
+        refreshRow.Children.Add(BtnSub("ipconfig /all", async (_, _) => await RecoveryNetRunIpConfigAsync()));
+        sp.Children.Add(refreshRow);
+
+        if (_recoveryNetOutput == null)
+        {
+            _recoveryNetOutput = new TextBox
+            {
+                IsReadOnly = true,
+                TextWrapping = TextWrapping.Wrap,
+                VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+                MaxHeight = 72,
+                FontFamily = new System.Windows.Media.FontFamily("Consolas"),
+                FontSize = 10,
+                Margin = new Thickness(0, 10, 0, 0)
+            };
+            StyledInput(_recoveryNetOutput);
+        }
+
+        sp.Children.Add(new TextBlock
+        {
+            Text = "Recent commands",
+            FontSize = 11,
+            Foreground = new SolidColorBrush(System.Windows.Media.Color.FromArgb(160, 140, 150, 175)),
+            Margin = new Thickness(0, 12, 0, 2)
+        });
+        sp.Children.Add(_recoveryNetOutput);
+        return GlassCard(sp, 16, 14);
+    }
+
+    private UIElement BuildRecoveryNetStepTcp()
+    {
+        var sp = new StackPanel();
+        sp.Children.Add(new TextBlock
+        {
+            Text = "TCP/IPv4",
+            FontSize = 16,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = new SolidColorBrush(System.Windows.Media.Color.FromArgb(255, 240, 244, 248)),
+            Margin = new Thickness(2, 0, 0, 8)
+        });
+        sp.Children.Add(new TextBlock
+        {
+            Text = "After Wi-Fi or Ethernet is up, choose DHCP or enter a static address.",
+            FontSize = 12,
+            Foreground = new SolidColorBrush(System.Windows.Media.Color.FromArgb(170, 140, 150, 180)),
+            Margin = new Thickness(2, 0, 0, 12),
+            TextWrapping = TextWrapping.Wrap
+        });
+
+        var tcpRefRow = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 8) };
+        tcpRefRow.Children.Add(BtnSub("Refresh adapters", async (_, _) => await RecoveryNetRefreshAsync()));
+        sp.Children.Add(tcpRefRow);
 
         _recoveryNetInterfaceCombo = new ComboBox { MinWidth = 280, IsEditable = false };
         StyledInput(_recoveryNetInterfaceCombo);
+        sp.Children.Add(Labeled("Interface to configure", _recoveryNetInterfaceCombo));
 
         _recoveryNetIp = new TextBox { ToolTip = "Example: 192.168.1.50" };
         _recoveryNetMask = new TextBox { ToolTip = "Example: 255.255.255.0" };
@@ -72,85 +322,123 @@ public partial class MainWindow
         StyledInput(_recoveryNetGateway);
         StyledInput(_recoveryNetDns);
 
-        var applyStaticBtn = BtnSub("Apply static IPv4", async (_, _) => await RecoveryNetApplyStaticAsync());
-        var dhcpBtn = BtnSub("Use DHCP", async (_, _) => await RecoveryNetApplyDhcpAsync());
+        sp.Children.Add(Labeled("IPv4 address", _recoveryNetIp));
+        sp.Children.Add(WithTopMargin(Labeled("Subnet mask", _recoveryNetMask), 4));
+        sp.Children.Add(WithTopMargin(Labeled("Default gateway (optional)", _recoveryNetGateway), 4));
+        sp.Children.Add(WithTopMargin(Labeled("DNS server (optional)", _recoveryNetDns), 4));
 
-        var staticRow = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 6, 0, 0), Children = { applyStaticBtn, dhcpBtn } };
+        var row = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 12, 0, 0) };
+        row.Children.Add(BtnSub("Use DHCP", async (_, _) => await RecoveryNetApplyDhcpAsync()));
+        row.Children.Add(BtnSub("Apply static IPv4", async (_, _) => await RecoveryNetApplyStaticAsync()));
+        sp.Children.Add(row);
 
-        _recoveryNetWifiSsid = new ComboBox { MinWidth = 260, IsEditable = true };
-        StyledInput(_recoveryNetWifiSsid);
-        _recoveryNetWifiPassword = new PasswordBox();
-        StyledInput(_recoveryNetWifiPassword);
-        var wifiScanBtn = BtnSub("Scan for Wi-Fi networks", async (_, _) => await RecoveryNetWifiScanAsync());
-        var wifiImportBtn = BtnSub("Import Wi-Fi profile (XML)", async (_, _) => await RecoveryNetImportWlanProfileAsync());
-        var wifiConnectBtn = BtnSub("Connect Wi-Fi", async (_, _) => await RecoveryNetWifiConnectAsync());
-        var wifiTopRow = new StackPanel
+        return GlassCard(sp, 16, 14);
+    }
+
+    private void RecoveryNetWizardShowStep(int step)
+    {
+        _recoveryNetWizardStep = step;
+        if (_recoveryNetStepPick != null) _recoveryNetStepPick.Visibility = Visibility.Collapsed;
+        if (_recoveryNetStepWifi != null) _recoveryNetStepWifi.Visibility = Visibility.Collapsed;
+        if (_recoveryNetStepEth != null) _recoveryNetStepEth.Visibility = Visibility.Collapsed;
+        if (_recoveryNetStepTcp != null) _recoveryNetStepTcp.Visibility = Visibility.Collapsed;
+
+        if (step == 1)
         {
-            Orientation = Orientation.Horizontal,
-            Margin = new Thickness(0, 0, 0, 8),
-            Children = { wifiScanBtn, wifiImportBtn }
+            _recoveryNetConnKind = "";
+            if (_recoveryNetStepPick != null) _recoveryNetStepPick.Visibility = Visibility.Visible;
+        }
+        else if (step == 2)
+        {
+            if (_recoveryNetConnKind == RecoveryNetKindWifi && _recoveryNetStepWifi != null)
+                _recoveryNetStepWifi.Visibility = Visibility.Visible;
+            else if (_recoveryNetConnKind == RecoveryNetKindEthernet && _recoveryNetStepEth != null)
+                _recoveryNetStepEth.Visibility = Visibility.Visible;
+            else if (_recoveryNetStepPick != null)
+                _recoveryNetStepPick.Visibility = Visibility.Visible;
+        }
+        else if (step == 3 && _recoveryNetStepTcp != null)
+            _recoveryNetStepTcp.Visibility = Visibility.Visible;
+
+        RecoveryNetUpdateBreadcrumb();
+        RecoveryNetUpdateFooter();
+    }
+
+    private void RecoveryNetUpdateBreadcrumb()
+    {
+        if (_recoveryNetBreadcrumb == null) return;
+        var s = _recoveryNetWizardStep;
+        var tail = _recoveryNetConnKind == RecoveryNetKindWifi ? "Wi-Fi" : _recoveryNetConnKind == RecoveryNetKindEthernet ? "Ethernet" : "\u2026";
+        _recoveryNetBreadcrumb.Text = s switch
+        {
+            1 => "Connect  \u203A  Type",
+            2 => $"Connect  \u203A  {tail}",
+            3 => $"Connect  \u203A  {tail}  \u203A  TCP/IPv4",
+            _ => "Network"
         };
+    }
 
-        var inner = new StackPanel();
-        inner.Children.Add(topRow);
-        inner.Children.Add(_recoveryNetOutput);
-        inner.Children.Add(WithTopMargin(Labeled("Interface name (from Refresh)", _recoveryNetInterfaceCombo), 10));
-        inner.Children.Add(WithTopMargin(Labeled("IPv4 address", _recoveryNetIp), 6));
-        inner.Children.Add(WithTopMargin(Labeled("Subnet mask", _recoveryNetMask), 4));
-        inner.Children.Add(WithTopMargin(Labeled("Default gateway (optional)", _recoveryNetGateway), 4));
-        inner.Children.Add(WithTopMargin(Labeled("DNS server (optional)", _recoveryNetDns), 4));
-        inner.Children.Add(staticRow);
-        inner.Children.Add(new TextBlock
+    private void RecoveryNetUpdateFooter()
+    {
+        if (_recoveryNetWizardBackBtn == null || _recoveryNetWizardNextBtn == null) return;
+        var s = _recoveryNetWizardStep;
+        _recoveryNetWizardBackBtn.IsEnabled = s > 1;
+        if (s == 1)
         {
-            Text = "Wi-Fi (optional)",
-            FontSize = 13,
-            FontWeight = FontWeights.SemiBold,
-            Foreground = new SolidColorBrush(System.Windows.Media.Color.FromArgb(230, 220, 225, 240)),
-            Margin = new Thickness(2, 16, 0, 6)
-        });
-        inner.Children.Add(wifiTopRow);
-        inner.Children.Add(Labeled("SSID (type or choose after scan)", _recoveryNetWifiSsid));
-        inner.Children.Add(WithTopMargin(Labeled("Passphrase", _recoveryNetWifiPassword), 4));
-        inner.Children.Add(WithTopMargin(wifiConnectBtn, 8));
+            _recoveryNetWizardNextBtn.Visibility = Visibility.Collapsed;
+            _recoveryNetWizardNextBtn.IsEnabled = false;
+        }
+        else if (s == 3)
+        {
+            _recoveryNetWizardNextBtn.Visibility = Visibility.Visible;
+            _recoveryNetWizardNextBtn.Content = "Start over";
+            _recoveryNetWizardNextBtn.IsEnabled = true;
+        }
+        else
+        {
+            _recoveryNetWizardNextBtn.Visibility = Visibility.Visible;
+            _recoveryNetWizardNextBtn.Content = "Next \u203A";
+            _recoveryNetWizardNextBtn.IsEnabled = true;
+        }
+    }
 
-        sp.Children.Add(GlassCard(inner, 16, 14));
-        return sp;
+    private void RecoveryNetWizardBack()
+    {
+        if (_recoveryNetWizardStep <= 1)
+            return;
+        if (_recoveryNetWizardStep == 3)
+            RecoveryNetWizardShowStep(2);
+        else if (_recoveryNetWizardStep == 2)
+            RecoveryNetWizardShowStep(1);
+    }
+
+    private async Task RecoveryNetWizardNextAsync()
+    {
+        if (_recoveryNetWizardStep == 3)
+        {
+            RecoveryNetWizardShowStep(1);
+            return;
+        }
+
+        if (_recoveryNetWizardStep == 2)
+        {
+            if (_recoveryNetConnKind == RecoveryNetKindWifi)
+                await RecoveryNetWifiConnectAsync();
+
+            await RecoveryNetRefreshAsync();
+            RecoveryNetWizardShowStep(3);
+            return;
+        }
+    }
+
+    private void OnRecoveryNetworkSectionShown()
+    {
+        RecoveryNetWizardShowStep(1);
     }
 
     private static string RecoveryNetXmlEscape(string s)
     {
         return s.Replace("&", "&amp;").Replace("<", "&lt;").Replace(">", "&gt;").Replace("\"", "&quot;");
-    }
-
-    private static async Task<(int exitCode, string combined)> RecoveryNetRunProcessAsync(string fileName, string arguments)
-    {
-        var psi = new ProcessStartInfo
-        {
-            FileName = fileName,
-            Arguments = arguments,
-            UseShellExecute = false,
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-            StandardOutputEncoding = Encoding.UTF8,
-            StandardErrorEncoding = Encoding.UTF8,
-            CreateNoWindow = true
-        };
-        using var p = new Process { StartInfo = psi };
-        try
-        {
-            p.Start();
-        }
-        catch (Exception ex)
-        {
-            return (-1, ex.Message);
-        }
-
-        var stdout = await p.StandardOutput.ReadToEndAsync();
-        var stderr = await p.StandardError.ReadToEndAsync();
-        await p.WaitForExitAsync();
-        var combined = (stdout + "\n" + stderr).Trim();
-        if (string.IsNullOrWhiteSpace(combined)) combined = "(no output)";
-        return (p.ExitCode, combined);
     }
 
     private void RecoveryNetAppend(string text, bool append = false)
@@ -196,21 +484,52 @@ public partial class MainWindow
         return dr == WinForms.DialogResult.OK ? dlg.FileName : null;
     }
 
+    private string? RecoveryNetPickCertPath()
+    {
+        using var dlg = new WinForms.OpenFileDialog
+        {
+            Title = "CA certificate",
+            Filter = "Certificate (*.cer;*.crt)|*.cer;*.crt|All files|*.*",
+            CheckFileExists = true,
+            AutoUpgradeEnabled = false,
+            RestoreDirectory = true
+        };
+        dlg.InitialDirectory = GetRecoverBrowseInitialDirectory();
+        var helper = new WindowInteropHelper(this);
+        Win32Window? owner = helper.Handle != IntPtr.Zero ? new Win32Window(helper.Handle) : null;
+        var dr = owner != null ? dlg.ShowDialog(owner) : dlg.ShowDialog();
+        return dr == WinForms.DialogResult.OK ? dlg.FileName : null;
+    }
+
+    private async Task RecoveryNetImportCaCertAsync()
+    {
+        var path = RecoveryNetPickCertPath();
+        if (string.IsNullOrWhiteSpace(path) || !File.Exists(path))
+            return;
+
+        var q = path.Replace("\"", "\\\"", StringComparison.Ordinal);
+        var (code, o) = await RecoveryEnvironment.RunSystemProcessAsync("certutil", $"-addstore Root \"{q}\"");
+        await Dispatcher.InvokeAsync(() => RecoveryNetAppend($"certutil -addstore Root\r\nexit {code}\r\n{o}", append: true));
+        ShowFeedbackOnDispatcher(
+            code == 0 ? "Certificate added to Trusted Root. Retry Wi-Fi connect or import your WLAN profile again if needed." : "certutil failed; see output.",
+            code != 0);
+    }
+
     private async Task RecoveryNetWifiScanAsync()
     {
         try
         {
-            var (_, o) = await RecoveryNetRunProcessAsync("netsh", "wlan show networks mode=bssid");
+            var (_, o) = await RecoveryEnvironment.RunSystemProcessAsync("netsh", "wlan show networks mode=bssid");
             var ssids = RecoveryNetParseSsidsFromWlanShow(o);
             await Dispatcher.InvokeAsync(() =>
             {
                 RecoveryNetAppend(o, append: true);
-                if (_recoveryNetWifiSsid == null) return;
-                _recoveryNetWifiSsid.Items.Clear();
+                if (_recoveryNetSsidList == null) return;
+                _recoveryNetSsidList.Items.Clear();
                 foreach (var s in ssids)
-                    _recoveryNetWifiSsid.Items.Add(s);
-                if (_recoveryNetWifiSsid.Items.Count > 0)
-                    _recoveryNetWifiSsid.SelectedIndex = 0;
+                    _recoveryNetSsidList.Items.Add(s);
+                if (_recoveryNetSsidList.Items.Count > 0)
+                    _recoveryNetSsidList.SelectedIndex = 0;
             });
         }
         catch (Exception ex)
@@ -226,10 +545,10 @@ public partial class MainWindow
             return;
 
         var q = path.Replace("\"", "\\\"", StringComparison.Ordinal);
-        var (code, o) = await RecoveryNetRunProcessAsync("netsh", $"wlan add profile filename=\"{q}\" user=all");
+        var (code, o) = await RecoveryEnvironment.RunSystemProcessAsync("netsh", $"wlan add profile filename=\"{q}\" user=all");
         await Dispatcher.InvokeAsync(() => RecoveryNetAppend($"wlan add profile (import)\r\nexit {code}\r\n{o}", append: true));
         ShowFeedbackOnDispatcher(
-            code == 0 ? "Profile imported. Click Refresh adapters, then connect to the SSID if needed." : "Profile import failed; see Network output.",
+            code == 0 ? "Profile imported. Scan or connect; for 802.1X import a CA cert if validation fails." : "Profile import failed; see output.",
             code != 0);
     }
 
@@ -237,7 +556,7 @@ public partial class MainWindow
     {
         try
         {
-            var (_, netshOut) = await RecoveryNetRunProcessAsync("netsh", "interface show interface");
+            var (_, netshOut) = await RecoveryEnvironment.RunSystemProcessAsync("netsh", "interface show interface");
             await Dispatcher.InvokeAsync(() =>
             {
                 RecoveryNetAppend(netshOut);
@@ -259,8 +578,8 @@ public partial class MainWindow
     {
         try
         {
-            var (_, o) = await RecoveryNetRunProcessAsync("ipconfig", "/all");
-            await Dispatcher.InvokeAsync(() => RecoveryNetAppend(o));
+            var (_, o) = await RecoveryEnvironment.RunSystemProcessAsync("ipconfig", "/all");
+            await Dispatcher.InvokeAsync(() => RecoveryNetAppend(o, append: true));
         }
         catch (Exception ex)
         {
@@ -302,12 +621,21 @@ public partial class MainWindow
         return null;
     }
 
+    private string? RecoveryNetSelectedOrManualSsid()
+    {
+        if (_recoveryNetSsidList?.SelectedItem is string sel && !string.IsNullOrWhiteSpace(sel))
+            return sel.Trim();
+        if (!string.IsNullOrWhiteSpace(_recoveryNetSsidManual?.Text))
+            return _recoveryNetSsidManual.Text.Trim();
+        return null;
+    }
+
     private async Task RecoveryNetApplyStaticAsync()
     {
         var iface = RecoveryNetSelectedInterface();
         if (string.IsNullOrWhiteSpace(iface))
         {
-            ShowFeedbackOnDispatcher("Select an interface (click Refresh adapters first).", true);
+            ShowFeedbackOnDispatcher("Select an interface (Ethernet step: Refresh adapters).", true);
             return;
         }
 
@@ -323,18 +651,18 @@ public partial class MainWindow
         var args = string.IsNullOrWhiteSpace(gw)
             ? $"interface ip set address name=\"{EscapeNetshArg(iface)}\" static \"{EscapeNetshArg(ip)}\" \"{EscapeNetshArg(mask)}\""
             : $"interface ip set address name=\"{EscapeNetshArg(iface)}\" static \"{EscapeNetshArg(ip)}\" \"{EscapeNetshArg(mask)}\" \"{EscapeNetshArg(gw)}\"";
-        var (code, out1) = await RecoveryNetRunProcessAsync("netsh", args);
-        await Dispatcher.InvokeAsync(() => RecoveryNetAppend($"netsh {args}\r\nexit {code}\r\n{out1}"));
+        var (code, out1) = await RecoveryEnvironment.RunSystemProcessAsync("netsh", args);
+        await Dispatcher.InvokeAsync(() => RecoveryNetAppend($"netsh {args}\r\nexit {code}\r\n{out1}", append: true));
 
         var dns = _recoveryNetDns?.Text?.Trim();
         if (!string.IsNullOrWhiteSpace(dns))
         {
-            var (c2, o2) = await RecoveryNetRunProcessAsync("netsh",
+            var (c2, o2) = await RecoveryEnvironment.RunSystemProcessAsync("netsh",
                 $"interface ip set dns name=\"{EscapeNetshArg(iface)}\" static \"{EscapeNetshArg(dns)}\"");
-            await Dispatcher.InvokeAsync(() => RecoveryNetAppend($"netsh dns\r\nexit {c2}\r\n{o2}"));
+            await Dispatcher.InvokeAsync(() => RecoveryNetAppend($"netsh dns\r\nexit {c2}\r\n{o2}", append: true));
         }
 
-        ShowFeedbackOnDispatcher(code == 0 ? "Static IPv4 applied." : "netsh reported an error; see Network output.", code != 0);
+        ShowFeedbackOnDispatcher(code == 0 ? "Static IPv4 applied." : "netsh reported an error; see output.", code != 0);
     }
 
     private async Task RecoveryNetApplyDhcpAsync()
@@ -342,40 +670,49 @@ public partial class MainWindow
         var iface = RecoveryNetSelectedInterface();
         if (string.IsNullOrWhiteSpace(iface))
         {
-            ShowFeedbackOnDispatcher("Select an interface (click Refresh adapters first).", true);
+            ShowFeedbackOnDispatcher("Select an interface (Ethernet step: Refresh adapters).", true);
             return;
         }
 
-        var (c1, o1) = await RecoveryNetRunProcessAsync("netsh",
+        var (c1, o1) = await RecoveryEnvironment.RunSystemProcessAsync("netsh",
             $"interface ip set address name=\"{EscapeNetshArg(iface)}\" dhcp");
-        var (c2, o2) = await RecoveryNetRunProcessAsync("netsh",
+        var (c2, o2) = await RecoveryEnvironment.RunSystemProcessAsync("netsh",
             $"interface ip set dnsservers name=\"{EscapeNetshArg(iface)}\" dhcp");
-        await Dispatcher.InvokeAsync(() => RecoveryNetAppend($"DHCP:\r\n{o1}\r\n{o2}"));
-        ShowFeedbackOnDispatcher(c1 == 0 && c2 == 0 ? "DHCP requested for interface." : "netsh reported an error; see Network output.", c1 != 0 || c2 != 0);
+        await Dispatcher.InvokeAsync(() => RecoveryNetAppend($"DHCP:\r\n{o1}\r\n{o2}", append: true));
+        ShowFeedbackOnDispatcher(c1 == 0 && c2 == 0 ? "DHCP requested for interface." : "netsh reported an error; see output.", c1 != 0 || c2 != 0);
     }
 
     private static string EscapeNetshArg(string s) => s.Replace("\"", "\\\"");
 
     private async Task RecoveryNetWifiConnectAsync()
     {
-        var ssid = _recoveryNetWifiSsid?.Text?.Trim();
-        if (string.IsNullOrWhiteSpace(ssid) && _recoveryNetWifiSsid?.SelectedItem is string sel)
-            ssid = sel.Trim();
+        var ssid = RecoveryNetSelectedOrManualSsid();
         if (string.IsNullOrWhiteSpace(ssid))
         {
-            ShowFeedbackOnDispatcher("Enter Wi-Fi SSID.", true);
+            ShowFeedbackOnDispatcher("Select or type a Wi-Fi SSID.", true);
+            return;
+        }
+
+        if (_recoveryNetEnterpriseUseImportedProfileOnly?.IsChecked == true)
+        {
+            var (c0, o0) = await RecoveryEnvironment.RunSystemProcessAsync("netsh",
+                $"wlan connect name=\"{EscapeNetshArg(ssid)}\" ssid=\"{EscapeNetshArg(ssid)}\"");
+            await Dispatcher.InvokeAsync(() => RecoveryNetAppend($"wlan connect (enterprise profile)\r\n{o0}", append: true));
+            ShowFeedbackOnDispatcher(
+                c0 == 0 ? "Connect requested using imported profile." : "Connect failed; import CA or check profile.",
+                c0 != 0);
             return;
         }
 
         var pass = _recoveryNetWifiPassword?.Password ?? "";
         if (string.IsNullOrEmpty(pass))
         {
-            var (c0, o0) = await RecoveryNetRunProcessAsync("netsh",
+            var (c0, o0) = await RecoveryEnvironment.RunSystemProcessAsync("netsh",
                 $"wlan connect name=\"{EscapeNetshArg(ssid)}\" ssid=\"{EscapeNetshArg(ssid)}\"");
-            await Dispatcher.InvokeAsync(() => RecoveryNetAppend($"wlan connect (no passphrase)\r\n{o0}"));
+            await Dispatcher.InvokeAsync(() => RecoveryNetAppend($"wlan connect (no passphrase)\r\n{o0}", append: true));
             if (c0 == 0)
             {
-                ShowFeedbackOnDispatcher("Wi-Fi connect requested. Refresh adapters or run ipconfig if needed.", false);
+                ShowFeedbackOnDispatcher("Wi-Fi connect requested. Continue to TCP/IPv4 if needed.", false);
                 return;
             }
 
@@ -400,15 +737,15 @@ public partial class MainWindow
                 return;
             }
 
-            var (cOpenAdd, oOpenAdd) = await RecoveryNetRunProcessAsync("netsh", $"wlan add profile filename=\"{openPath.Replace("\"", "\\\"", StringComparison.Ordinal)}\" user=all");
+            var (cOpenAdd, oOpenAdd) = await RecoveryEnvironment.RunSystemProcessAsync("netsh", $"wlan add profile filename=\"{openPath.Replace("\"", "\\\"", StringComparison.Ordinal)}\" user=all");
             await Dispatcher.InvokeAsync(() => RecoveryNetAppend($"wlan add profile (open fallback)\r\n{oOpenAdd}", append: true));
-            var (cOpenConn, oOpenConn) = await RecoveryNetRunProcessAsync("netsh",
+            var (cOpenConn, oOpenConn) = await RecoveryEnvironment.RunSystemProcessAsync("netsh",
                 $"wlan connect name=\"{EscapeNetshArg(ssid)}\" ssid=\"{EscapeNetshArg(ssid)}\"");
             await Dispatcher.InvokeAsync(() => RecoveryNetAppend($"wlan connect\r\n{oOpenConn}", append: true));
             ShowFeedbackOnDispatcher(
                 cOpenConn == 0
-                    ? "Wi-Fi connect requested (open network). Refresh adapters or run ipconfig if needed."
-                    : "Connect failed. For enterprise Wi-Fi import an XML profile; for WPA2 personal enter a passphrase.",
+                    ? "Wi-Fi connect requested (open network)."
+                    : "Connect failed. For enterprise Wi-Fi import an XML profile and CA; for WPA2 enter a passphrase.",
                 cOpenConn != 0);
             return;
         }
@@ -447,13 +784,13 @@ public partial class MainWindow
             return;
         }
 
-        var (a1, o1) = await RecoveryNetRunProcessAsync("netsh", $"wlan add profile filename=\"{profilePath}\" user=all");
-        await Dispatcher.InvokeAsync(() => RecoveryNetAppend($"wlan add profile\r\n{o1}"));
-        var (a2, o2) = await RecoveryNetRunProcessAsync("netsh",
+        var (a1, o1) = await RecoveryEnvironment.RunSystemProcessAsync("netsh", $"wlan add profile filename=\"{profilePath}\" user=all");
+        await Dispatcher.InvokeAsync(() => RecoveryNetAppend($"wlan add profile\r\n{o1}", append: true));
+        var (a2, o2) = await RecoveryEnvironment.RunSystemProcessAsync("netsh",
             $"wlan connect name=\"{EscapeNetshArg(ssid)}\" ssid=\"{EscapeNetshArg(ssid)}\"");
-        await Dispatcher.InvokeAsync(() => RecoveryNetAppend($"wlan connect\r\n{o2}"));
+        await Dispatcher.InvokeAsync(() => RecoveryNetAppend($"wlan connect\r\n{o2}", append: true));
         ShowFeedbackOnDispatcher(
-            a2 == 0 ? "Wi-Fi connect requested. Refresh adapters or run ipconfig if needed." : "Wi-Fi command failed (many WinPE images have no wireless stack). See output.",
+            a2 == 0 ? "Wi-Fi connect requested. Continue to TCP/IPv4." : "Wi-Fi command failed; many WinPE images need wireless drivers. See output.",
             a2 != 0);
     }
 }

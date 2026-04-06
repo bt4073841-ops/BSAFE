@@ -118,6 +118,38 @@ internal static class RecoveryEnvironment
         return (proc.ExitCode, stdout.ToString(), stderr.ToString());
     }
 
+    /// <summary>Runs a system executable (netsh, drvload, certutil, pnputil, etc.) and returns combined stdout and stderr.</summary>
+    public static async Task<(int exitCode, string combined)> RunSystemProcessAsync(string fileName, string arguments)
+    {
+        var psi = new ProcessStartInfo
+        {
+            FileName = fileName,
+            Arguments = arguments,
+            UseShellExecute = false,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            StandardOutputEncoding = Encoding.UTF8,
+            StandardErrorEncoding = Encoding.UTF8,
+            CreateNoWindow = true
+        };
+        using var p = new Process { StartInfo = psi };
+        try
+        {
+            p.Start();
+        }
+        catch (Exception ex)
+        {
+            return (-1, ex.Message);
+        }
+
+        var stdout = await p.StandardOutput.ReadToEndAsync();
+        var stderr = await p.StandardError.ReadToEndAsync();
+        await p.WaitForExitAsync();
+        var combined = (stdout + "\n" + stderr).Trim();
+        if (string.IsNullOrWhiteSpace(combined)) combined = "(no output)";
+        return (p.ExitCode, combined);
+    }
+
     [DllImport("shell32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
     private static extern IntPtr CommandLineToArgvW(string lpCmdLine, out int pNumArgs);
 

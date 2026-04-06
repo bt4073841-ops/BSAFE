@@ -335,8 +335,10 @@ public partial class MainWindow
             if (string.Equals(key, "recover", StringComparison.OrdinalIgnoreCase))
                 OnRecoverSectionShown();
 #if BSAFE_RECOVERY_MEDIA
+            if (string.Equals(key, "drivers", StringComparison.OrdinalIgnoreCase))
+                OnRecoveryDriversSectionShown();
             if (string.Equals(key, "network", StringComparison.OrdinalIgnoreCase))
-                _ = RecoveryNetRefreshAsync();
+                OnRecoveryNetworkSectionShown();
 #endif
             if (string.Equals(key, "plans", StringComparison.OrdinalIgnoreCase))
             {
