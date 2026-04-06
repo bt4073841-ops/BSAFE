@@ -604,8 +604,8 @@ public partial class MainWindow
             {
                 tail =
                     "\r\nError 1068 (dependency service or group failed) usually means a wlansvc dependency is not running or not registered. " +
-                    "Recovery media should start RpcSs, nsi, and wlansvc at boot; rebuild with the latest scripts. " +
-                    "If it persists, WinRE merge must include DependOnGroup members (NDIS, etc.) from the same Windows generation as your ADK WinPE.\r\n\r\n";
+                    "Rebuild with the latest Build-RecoveryIso.ps1: WinRE merge writes BSAFE_StartWlanStack.cmd (net start in full dependency order) next to the recovery UI. " +
+                    "If it persists, WinRE must be the same Windows generation as your ADK WinPE and DependOnGroup members (NDIS, etc.) must be merged.\r\n\r\n";
             }
             else
             {
@@ -615,7 +615,7 @@ public partial class MainWindow
             }
         }
 
-        return $"WLAN stack: net start RpcSs; nsi; wlansvc\r\n{log}\r\nexit {code} (wlansvc)\r\n{combined}\r\n{tail}";
+        return $"WLAN stack:\r\n{log}\r\nexit {code} (wlansvc)\r\n{combined}\r\n{tail}";
     }
 
     private static List<string> RecoveryNetParseSsidsFromWlanShow(string netshOutput)

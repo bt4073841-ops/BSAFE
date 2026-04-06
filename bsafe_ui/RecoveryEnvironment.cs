@@ -268,19 +268,62 @@ internal static class RecoveryEnvironment
 
     /// <summary>
     /// WinPE often leaves WLAN AutoConfig stopped; <c>netsh wlan</c> commands fail until <c>wlansvc</c> is running.
-    /// Starts <c>RpcSs</c> and <c>nsi</c> first (wlansvc often depends on them or on load-order groups that need RPC/NSI).
-    /// Exit code is from <c>net start wlansvc</c>; earlier steps may be non-zero if already running.
+    /// If <c>BSAFE_StartWlanStack.cmd</c> exists next to the UI (written by WinRE wlansvc merge), runs it so every merged dependency starts in order.
+    /// Otherwise starts <c>RpcSs</c>, <c>nsi</c>, then <c>wlansvc</c>.
     /// </summary>
     public static async Task<(int exitCode, string combined, string commandLineForLog)> TryStartWlansvcAsync()
     {
+        var baseDir = AppContext.BaseDirectory.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        var stackCmd = Path.Combine(baseDir, "BSAFE_StartWlanStack.cmd");
+        if (File.Exists(stackCmd))
+        {
+            var sys32 = GetSystem32Directory();
+            var cmdExe = string.IsNullOrEmpty(sys32) ? null : Path.Combine(sys32, "cmd.exe");
+            if (!string.IsNullOrEmpty(cmdExe) && File.Exists(cmdExe))
+            {
+                var commandLineForLog = "cmd /d /c call \"" + stackCmd + "\"";
+                var psi = new ProcessStartInfo
+                {
+                    FileName = cmdExe,
+                    UseShellExecute = false,
+                    CreateNoWindow = true,
+                    RedirectStandardOutput = true,
+                    RedirectStandardError = true,
+                    StandardOutputEncoding = Encoding.UTF8,
+                    StandardErrorEncoding = Encoding.UTF8
+                };
+                psi.ArgumentList.Add("/d");
+                psi.ArgumentList.Add("/c");
+                psi.ArgumentList.Add("call");
+                psi.ArgumentList.Add(stackCmd);
+
+                using var p = new Process { StartInfo = psi };
+                try
+                {
+                    p.Start();
+                }
+                catch (Exception ex)
+                {
+                    return (-1, $"Failed to start WLAN stack script: {ex.Message}", commandLineForLog);
+                }
+
+                var stdout = await p.StandardOutput.ReadToEndAsync();
+                var stderr = await p.StandardError.ReadToEndAsync();
+                await p.WaitForExitAsync();
+                var combined = (stdout + "\n" + stderr).Trim();
+                if (string.IsNullOrWhiteSpace(combined)) combined = "(no output)";
+                return (p.ExitCode, combined, commandLineForLog);
+            }
+        }
+
         var (c1, o1, l1) = await RunSystemProcessArgvAsync("net", new[] { "start", "RpcSs" });
         var (c2, o2, l2) = await RunSystemProcessArgvAsync("net", new[] { "start", "nsi" });
         var (c3, o3, l3) = await RunSystemProcessArgvAsync("net", new[] { "start", "wlansvc" });
-        var combined = string.Join(Environment.NewLine, new[] { o1, o2, o3 }.Where(s => !string.IsNullOrWhiteSpace(s)));
-        if (string.IsNullOrWhiteSpace(combined)) combined = "(no output)";
+        var combinedFb = string.Join(Environment.NewLine, new[] { o1, o2, o3 }.Where(s => !string.IsNullOrWhiteSpace(s)));
+        if (string.IsNullOrWhiteSpace(combinedFb)) combinedFb = "(no output)";
         var log = string.Join(Environment.NewLine, new[] { l1, l2, l3 }.Where(s => !string.IsNullOrWhiteSpace(s)));
         if (string.IsNullOrWhiteSpace(log)) log = "net start RpcSs; net start nsi; net start wlansvc";
-        return (c3, combined, log);
+        return (c3, combinedFb, log);
     }
 
     /// <summary>Runs <paramref name="executableFullPath"/> with argv via <c>cmd /d /c</c> (CREATE_NO_WINDOW). Used for netsh on WinPE.</summary>

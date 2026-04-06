@@ -26,12 +26,17 @@ ElseIf fso.FileExists(drvBat) Then
   sh.Run comspec & " /c call """ & drvBat & """ >nul 2>&1", Hidden, True
 End If
 
-' WLAN AutoConfig stays stopped by default; start RPC + NSI + wlansvc after PnP (wlansvc often depends on groups/services SCM does not auto-chain in PE).
+' WLAN: after WinRE wlansvc merge the build drops BSAFE_StartWlanStack.cmd (full dependency order). Else RpcSs + nsi + wlansvc.
 netExe = sh.ExpandEnvironmentStrings("%SystemRoot%\System32\net.exe")
+stackCmd = base & "\BSAFE_StartWlanStack.cmd"
 If fso.FileExists(netExe) Then
-  sh.Run Chr(34) & netExe & Chr(34) & " start RpcSs", Hidden, True
-  sh.Run Chr(34) & netExe & Chr(34) & " start nsi", Hidden, True
-  sh.Run Chr(34) & netExe & Chr(34) & " start wlansvc", Hidden, True
+  If fso.FileExists(stackCmd) Then
+    sh.Run comspec & " /c call """ & stackCmd & """", Hidden, True
+  Else
+    sh.Run Chr(34) & netExe & Chr(34) & " start RpcSs", Hidden, True
+    sh.Run Chr(34) & netExe & Chr(34) & " start nsi", Hidden, True
+    sh.Run Chr(34) & netExe & Chr(34) & " start wlansvc", Hidden, True
+  End If
 End If
 
 exe = base & "\bsafe_recovery_ui.exe"
