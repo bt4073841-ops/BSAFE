@@ -288,18 +288,14 @@ public partial class MainWindow
 
     private async Task RecoveryDrvRunProbeAsync()
     {
-        string cmd;
-        string args;
         switch (_recoveryDrvCategory)
         {
             case RecoveryDrvCatNet:
-                await RecoveryDrvRunAndLog("netsh", "interface show interface");
-                await RecoveryDrvRunAndLog("netsh", "wlan show drivers");
+                await RecoveryDrvRunAndLog("netsh", "interface", "show", "interface");
+                await RecoveryDrvRunAndLog("netsh", "wlan", "show", "drivers");
                 return;
             case RecoveryDrvCatStorage:
-                cmd = "diskpart";
-                args = "/s";
-                var script = Path.Combine(Path.GetTempPath(), "bsafe_recovery_listdisk.txt");
+                var script = Path.Combine(Path.GetTempPath(), "bsafe_dp_" + Path.GetRandomFileName() + ".txt");
                 try
                 {
                     await File.WriteAllTextAsync(script, "list disk\nexit\n");
@@ -310,15 +306,36 @@ public partial class MainWindow
                     return;
                 }
 
-                await RecoveryDrvRunAndLog(cmd, $"{args} \"{script.Replace("\"", "\\\"", StringComparison.Ordinal)}\"");
+                try
+                {
+                    if (!RecoveryPeTryGetValidatedExistingFilePath(script, out var scriptFull))
+                    {
+                        RecoveryDrvAppend("diskpart script path is invalid.");
+                        return;
+                    }
+
+                    await RecoveryDrvRunAndLog("diskpart", "/s", scriptFull);
+                }
+                finally
+                {
+                    try
+                    {
+                        if (File.Exists(script)) File.Delete(script);
+                    }
+                    catch
+                    {
+                        /* ignore */
+                    }
+                }
+
                 return;
             case RecoveryDrvCatChipset:
-                await RecoveryDrvRunAndLog("wmic", "baseboard get manufacturer,product,version");
+                await RecoveryDrvRunAndLog("wmic", "baseboard", "get", "manufacturer,product,version");
                 return;
             case RecoveryDrvCatInput:
                 RecoveryDrvAppend(
                     "Input devices: if mouse, keyboard, or touchpad do not respond, load the OEM HID or precision touchpad driver .inf from USB. " +
-                    "There is no single WinPE command to list HID classes reliably without PowerShell.");
+                    "Listing HID classes needs PowerShell (Get-PnpDevice) when your WinPE image includes it.");
                 return;
             default:
                 RecoveryDrvAppend("Pick a category first.");
@@ -326,10 +343,11 @@ public partial class MainWindow
         }
     }
 
-    private async Task RecoveryDrvRunAndLog(string file, string arguments)
+    private async Task RecoveryDrvRunAndLog(string exeBase, params string[] argv)
     {
-        var (code, o) = await RecoveryEnvironment.RunSystemProcessAsync(file, arguments);
-        await Dispatcher.InvokeAsync(() => RecoveryDrvAppend($"{file} {arguments}\r\nexit {code}\r\n{o}", append: true));
+        var (code, o) = await RecoveryEnvironment.RunSystemProcessArgvAsync(exeBase, argv);
+        var log = RecoveryEnvironment.FormatArgvForLog(exeBase, argv);
+        await Dispatcher.InvokeAsync(() => RecoveryDrvAppend($"{log}\r\nexit {code}\r\n{o}", append: true));
     }
 
     private async Task RecoveryDrvInstallPickedAsync()
@@ -349,10 +367,13 @@ public partial class MainWindow
         if (dr != WinForms.DialogResult.OK) return;
 
         var path = dlg.FileName;
-        var ext = Path.GetExtension(path).ToLowerInvariant();
+        if (!RecoveryPeTryGetValidatedExistingFilePath(path, out var fullPick))
+            return;
+
+        var ext = Path.GetExtension(fullPick).ToLowerInvariant();
         if (ext == ".inf")
         {
-            await RecoveryDrvDrvloadInfAsync(path);
+            await RecoveryDrvDrvloadInfAsync(fullPick);
             return;
         }
 
@@ -377,22 +398,26 @@ public partial class MainWindow
 
     private async Task RecoveryDrvDrvloadInfAsync(string infPath)
     {
-        var sys = Environment.GetFolderPath(Environment.SpecialFolder.System);
-        var drvload = Path.Combine(sys, "drvload.exe");
-        if (!File.Exists(drvload))
-            drvload = "drvload";
+        if (!RecoveryPeTryGetValidatedExistingFilePath(infPath, out var full)
+            || !string.Equals(Path.GetExtension(full), ".inf", StringComparison.OrdinalIgnoreCase))
+        {
+            ShowFeedbackOnDispatcher("Select a valid .inf file.", true);
+            return;
+        }
 
-        var q = infPath.Replace("\"", "\\\"", StringComparison.Ordinal);
-        var (code, o) = await RecoveryEnvironment.RunSystemProcessAsync(drvload, $"\"{q}\"");
-        await Dispatcher.InvokeAsync(() => RecoveryDrvAppend($"drvload \"{infPath}\"\r\nexit {code}\r\n{o}", append: true));
+        var drvArgv = new[] { full };
+        var (code, o) = await RecoveryEnvironment.RunSystemProcessArgvAsync("drvload", drvArgv);
+        var drvLog = RecoveryEnvironment.FormatArgvForLog("drvload", drvArgv);
+        await Dispatcher.InvokeAsync(() => RecoveryDrvAppend($"{drvLog}\r\nexit {code}\r\n{o}", append: true));
 
         if (code != 0)
         {
-            var pnputil = Path.Combine(sys, "pnputil.exe");
-            if (File.Exists(pnputil))
+            if (RecoveryEnvironment.TryGetSystemExecutablePath("pnputil", out var _))
             {
-                var (c2, o2) = await RecoveryEnvironment.RunSystemProcessAsync(pnputil, $"/add-driver \"{q}\" /install");
-                await Dispatcher.InvokeAsync(() => RecoveryDrvAppend($"pnputil fallback\r\nexit {c2}\r\n{o2}", append: true));
+                var pnpArgv = new[] { "/add-driver", full, "/install" };
+                var (c2, o2) = await RecoveryEnvironment.RunSystemProcessArgvAsync("pnputil", pnpArgv);
+                var pnpLog = RecoveryEnvironment.FormatArgvForLog("pnputil", pnpArgv);
+                await Dispatcher.InvokeAsync(() => RecoveryDrvAppend($"{pnpLog}\r\nexit {c2}\r\n{o2}", append: true));
                 ShowFeedbackOnDispatcher(c2 == 0 ? "pnputil reported success." : "Driver load failed; see output.", c2 != 0);
                 return;
             }

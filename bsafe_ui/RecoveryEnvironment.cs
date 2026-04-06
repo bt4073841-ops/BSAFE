@@ -1,7 +1,9 @@
 #if BSAFE_RECOVERY_MEDIA
+using System.Collections.Generic;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
+using System.Linq;
 using System.Runtime.InteropServices;
 using System.Text;
 
@@ -118,13 +120,50 @@ internal static class RecoveryEnvironment
         return (proc.ExitCode, stdout.ToString(), stderr.ToString());
     }
 
-    /// <summary>Runs a system executable (netsh, drvload, certutil, pnputil, etc.) and returns combined stdout and stderr.</summary>
-    public static async Task<(int exitCode, string combined)> RunSystemProcessAsync(string fileName, string arguments)
+    private static readonly HashSet<string> AllowedSystemExecutables = new(StringComparer.OrdinalIgnoreCase)
     {
+        "netsh", "ipconfig", "certutil", "drvload", "pnputil", "diskpart", "wmic"
+    };
+
+    /// <summary>Resolve an allowlisted System32 executable (basename only; rejects path separators).</summary>
+    public static bool TryGetSystemExecutablePath(string baseName, out string fullPath)
+    {
+        fullPath = "";
+        var n = (baseName ?? "").Trim();
+        if (n.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
+            n = n[..^4];
+        if (n.Length == 0
+            || n.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0
+            || n.Contains('\\', StringComparison.Ordinal)
+            || n.Contains('/', StringComparison.Ordinal)
+            || n.Contains(':', StringComparison.Ordinal))
+            return false;
+        if (!AllowedSystemExecutables.Contains(n))
+            return false;
+        var sys = Environment.GetFolderPath(Environment.SpecialFolder.System);
+        if (string.Equals(n, "wmic", StringComparison.OrdinalIgnoreCase))
+        {
+            var wbem = Path.Combine(sys, "wbem", "wmic.exe");
+            if (File.Exists(wbem))
+            {
+                fullPath = wbem;
+                return true;
+            }
+        }
+
+        fullPath = Path.Combine(sys, n + ".exe");
+        return File.Exists(fullPath);
+    }
+
+    /// <summary>Runs an allowlisted System32 program with argv-style arguments (no shell, safe for user-supplied tokens).</summary>
+    public static async Task<(int exitCode, string combined)> RunSystemProcessArgvAsync(string executableBaseName, IEnumerable<string> arguments)
+    {
+        if (!TryGetSystemExecutablePath(executableBaseName, out var exe))
+            return (-1, "Executable not allowed or not found: " + executableBaseName);
+
         var psi = new ProcessStartInfo
         {
-            FileName = fileName,
-            Arguments = arguments,
+            FileName = exe,
             UseShellExecute = false,
             RedirectStandardOutput = true,
             RedirectStandardError = true,
@@ -132,6 +171,9 @@ internal static class RecoveryEnvironment
             StandardErrorEncoding = Encoding.UTF8,
             CreateNoWindow = true
         };
+        foreach (var a in arguments)
+            psi.ArgumentList.Add(a ?? "");
+
         using var p = new Process { StartInfo = psi };
         try
         {
@@ -148,6 +190,18 @@ internal static class RecoveryEnvironment
         var combined = (stdout + "\n" + stderr).Trim();
         if (string.IsNullOrWhiteSpace(combined)) combined = "(no output)";
         return (p.ExitCode, combined);
+    }
+
+    /// <summary>Formatted command line for logs (argv joined; not used for execution).</summary>
+    public static string FormatArgvForLog(string executableBaseName, IEnumerable<string> arguments) =>
+        executableBaseName + " " + string.Join(" ", arguments.Select(FormatLogArg));
+
+    private static string FormatLogArg(string a)
+    {
+        if (string.IsNullOrEmpty(a)) return "\"\"";
+        if (a.Contains(' ', StringComparison.Ordinal) || a.Contains('"', StringComparison.Ordinal))
+            return "\"" + a.Replace("\"", "\\\"", StringComparison.Ordinal) + "\"";
+        return a;
     }
 
     [DllImport("shell32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
