@@ -69,7 +69,6 @@ public partial class MainWindow
     private Button? _recoverSnapshotSecondaryBtn;
     private Button? _recoverWizardBackBtn;
     private Button? _recoverWizardNextBtn;
-    private int _recoverCurrentStep = 1;
 
     private const string RecoverActionBrowse = "browse";
     private const string RecoverActionImage = "image";
@@ -255,110 +254,18 @@ public partial class MainWindow
             combo.SelectedIndex = 0;
         }
 
-        ShowRecoverStep(1);
+        _recoverFlow = new RecoverWizardCoordinator(this);
+        _recoverFlow.ShowStep(1);
         return grid;
     }
 
-    private void ShowRecoverStep(int step)
-    {
-        _recoverCurrentStep = step;
-        if (_recoverStep3 != null) _recoverStep3.Visibility = step == 1 ? Visibility.Visible : Visibility.Collapsed;
-        if (_recoverStep1 != null) _recoverStep1.Visibility = step == 2 ? Visibility.Visible : Visibility.Collapsed;
-        if (_recoverStep1b != null) _recoverStep1b.Visibility = step == 3 ? Visibility.Visible : Visibility.Collapsed;
-        if (_recoverStep2 != null) _recoverStep2.Visibility = step == 4 ? Visibility.Visible : Visibility.Collapsed;
-        if (_recoverStep3a != null) _recoverStep3a.Visibility = step == 5 ? Visibility.Visible : Visibility.Collapsed;
-        if (_recoverStep3b != null) _recoverStep3b.Visibility = step == 6 ? Visibility.Visible : Visibility.Collapsed;
-        if (_recoverStep6 != null) _recoverStep6.Visibility = step == 7 ? Visibility.Visible : Visibility.Collapsed;
+    private void ShowRecoverStep(int step) => _recoverFlow.ShowStep(step);
 
-        // Summary is refreshed when the repo is picked (and when UNC fields lose focus on step 2).
-        // Do not re-fetch here; that caused a visible "Loading..." flicker when leaving step 2.
+    private void RecoverWizardBack() => _recoverFlow.GoBack();
 
-        if (step == 4)
-        {
-            UpdateRecoverStep2Description();
-            UpdateRecoverSnapshotActionButtons();
-        }
+    private async Task RecoverWizardNextAsync() => await _recoverFlow.GoPrimaryAsync();
 
-        if (step == 5 && _recoverStep3aDesc != null && _recoverSelectedSnapshot != null)
-            _recoverStep3aDesc.Text = FormatSnapshotDescLine(_recoverSelectedSnapshot);
-
-        if (step == 6)
-        {
-            if (_recoverStep3bDesc != null && _recoverSelectedSnapshot != null)
-                _recoverStep3bDesc.Text = FormatSnapshotDescLine(_recoverSelectedSnapshot);
-            _ = RefreshBareMetalDiskListAsync();
-        }
-
-        if (step == 7)
-            _ = LoadDiskVolumesAsync();
-
-        UpdateRecoverBreadcrumb(step);
-        UpdateRecoverWizardFooter();
-    }
-
-    private void RecoverWizardBack()
-    {
-        switch (_recoverCurrentStep)
-        {
-            case 1:
-                return;
-            case 2:
-                ShowRecoverStep(1);
-                break;
-            case 3:
-                ShowRecoverStep(2);
-                break;
-            case 4:
-                ShowRecoverStep(3);
-                break;
-            case 5:
-            case 6:
-                ShowRecoverStep(4);
-                break;
-            case 7:
-                _recoverSelectedSnapshot = _recoverOriginalDiskSnapshot;
-                ShowRecoverStep(4);
-                break;
-        }
-    }
-
-    private async Task RecoverWizardNextAsync()
-    {
-        switch (_recoverCurrentStep)
-        {
-            case 1:
-                return;
-            case 2:
-                if (string.IsNullOrWhiteSpace(_recoverSelectedRepo))
-                {
-                    ShowFeedbackOnDispatcher("Browse to bsafe.bst or a .bsm/.bdm snapshot file.", true);
-                    return;
-                }
-
-                ShowRecoverStep(3);
-                break;
-            case 3:
-                await ListSnapshotsForRecoverAsync();
-                SelectRecoverSnapshotByPickedManifestHint();
-                if (_recoverSnapshots.Count > 0)
-                    ShowRecoverStep(4);
-                else
-                    ShowFeedbackOnDispatcher("No restore points found in this backup.", true);
-                break;
-            case 4:
-                ContinueRecoverWithSelectedSnapshot();
-                break;
-            case 5:
-                await RestoreToImageFromRecoverAsync();
-                break;
-            case 6:
-                await BareMetalRestoreAsync();
-                break;
-            case 7:
-                RecoverWizardCompleteVolumePick();
-                break;
-        }
-    }
+    private void UpdateRecoverWizardFooter() => _recoverFlow.RefreshChrome();
 
     private void RecoverWizardCompleteVolumePick()
     {
@@ -375,128 +282,6 @@ public partial class MainWindow
             _recoverOriginalDiskSnapshot?.Machine ?? "",
             vol.Volume, "", vol.FileSystem, vol.SizeBytes, vol.BackupSizeBytes, false);
         ContinueRecoverAfterVolumeSelection();
-    }
-
-    private void UpdateRecoverWizardFooter()
-    {
-        if (_recoverWizardBackBtn == null || _recoverWizardNextBtn == null)
-            return;
-
-        var s = _recoverCurrentStep;
-        _recoverWizardBackBtn.IsEnabled = s > 1;
-        _recoverWizardNextBtn.Visibility = Visibility.Visible;
-
-        switch (s)
-        {
-            case 1:
-                _recoverWizardNextBtn.IsEnabled = false;
-                _recoverWizardNextBtn.Content = "Next \u203A";
-                break;
-            case 2:
-                _recoverWizardNextBtn.Content = "Next \u203A";
-                _recoverWizardNextBtn.IsEnabled = !string.IsNullOrWhiteSpace(_recoverSelectedRepo);
-                break;
-            case 3:
-                _recoverWizardNextBtn.Content = "Next \u203A";
-                _recoverWizardNextBtn.IsEnabled = !string.IsNullOrWhiteSpace(_recoverSelectedRepo);
-                break;
-            case 4:
-                _recoverWizardNextBtn.IsEnabled = _recoverSelectedSnapshot != null;
-                _recoverWizardNextBtn.Content = GetRecoverSnapshotPrimaryLabel();
-                break;
-            case 5:
-                _recoverWizardNextBtn.Content = "Restore";
-                _recoverWizardNextBtn.IsEnabled = !string.IsNullOrWhiteSpace(_recoverImgOutPath.Text?.Trim());
-                break;
-            case 6:
-                _recoverWizardNextBtn.Content = "Restore to Disk";
-                _recoverWizardNextBtn.IsEnabled = _recoverBmSelectedDisk >= 0;
-                break;
-            case 7:
-                _recoverWizardNextBtn.Content = "Continue \u203A";
-                _recoverWizardNextBtn.IsEnabled = _recoverDiskVolList?.SelectedItem != null;
-                break;
-            default:
-                _recoverWizardNextBtn.Visibility = Visibility.Collapsed;
-                break;
-        }
-    }
-
-    private string GetRecoverSnapshotPrimaryLabel()
-    {
-        if (_recoverSelectedSnapshot == null)
-            return "Next \u203A";
-        var isDisk = _recoverSelectedSnapshot.IsDisk;
-        return _recoverChosenAction switch
-        {
-            RecoverActionBrowse => isDisk ? "Select Volume to Open" : "Open Browser",
-            RecoverActionImage => isDisk ? "Continue to Full Disk Restore Options" : "Continue to Restore Options",
-            RecoverActionBareMetal => isDisk ? "Continue to Full Disk Restore Options" : "Continue to Restore Options",
-            _ => "Next \u203A"
-        };
-    }
-
-    private void UpdateRecoverBreadcrumb(int step)
-    {
-        if (_recoverBreadcrumb == null) return;
-        _recoverBreadcrumb.Inlines.Clear();
-
-        var activeColor = System.Windows.Media.Color.FromArgb(255, 240, 244, 248);
-        var currentColor = System.Windows.Media.Color.FromArgb(255, 59, 130, 246);
-        var dimColor = System.Windows.Media.Color.FromArgb(100, 130, 140, 170);
-        var sepColor = System.Windows.Media.Color.FromArgb(80, 130, 140, 170);
-        var hoverColor = System.Windows.Media.Color.FromArgb(255, 100, 170, 255);
-
-        void AddPart(string text, bool visited, bool current, int targetStep)
-        {
-            var fg = current ? currentColor : (visited ? activeColor : dimColor);
-            var run = new Run
-            {
-                Text = text,
-                Foreground = new SolidColorBrush(fg),
-                FontWeight = current ? FontWeights.SemiBold : FontWeights.Normal
-            };
-
-            if (visited && !current)
-            {
-                run.Cursor = System.Windows.Input.Cursors.Hand;
-                run.TextDecorations = null;
-                var normalBrush = new SolidColorBrush(fg);
-                var hoverBrush = new SolidColorBrush(hoverColor);
-                run.MouseEnter += (_, _) => run.Foreground = hoverBrush;
-                run.MouseLeave += (_, _) => run.Foreground = normalBrush;
-                run.MouseLeftButtonDown += (_, _) => ShowRecoverStep(targetStep);
-            }
-
-            _recoverBreadcrumb.Inlines.Add(run);
-        }
-
-        void Sep() => _recoverBreadcrumb.Inlines.Add(new Run
-        {
-            Text = "  \u203A  ",
-            Foreground = new SolidColorBrush(sepColor)
-        });
-
-        AddPart("Action", step >= 1, step == 1, 1);
-        Sep();
-        AddPart("Open backup", step >= 2, step == 2, 2);
-        Sep();
-        AddPart("Review", step >= 3, step == 3, 3);
-        Sep();
-        AddPart("Snapshot", step >= 4, step == 4, 4);
-        if (step == 7)
-        {
-            Sep();
-            AddPart("Select Volume", true, true, 7);
-        }
-        else if (step >= 5)
-        {
-            Sep();
-            if (step == 6)
-                AddPart("Bare Metal", true, true, 6);
-            else
-                AddPart("Image Restore", true, step == 5, 5);
-        }
     }
 
     // ── Step 1: Action Selection ──────────────────────────────────────
@@ -622,7 +407,7 @@ public partial class MainWindow
 
     private void RecoverUncFields_LostFocus(object? sender, RoutedEventArgs e)
     {
-        if (_recoverCurrentStep != 2 || string.IsNullOrWhiteSpace(_recoverSelectedRepo))
+        if (_recoverFlow.CurrentStep != 2 || string.IsNullOrWhiteSpace(_recoverSelectedRepo))
             return;
         _ = RefreshRecoverBackupSummaryAsync(_recoverSelectedRepo);
     }

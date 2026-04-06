@@ -77,11 +77,9 @@ public partial class MainWindow
     private int _selectedPlanIndex = -1;
     private StackPanel? _backupLandingView;
     private TextBlock? _backupBreadcrumb;
-    private string _backupCurrentView = "home";
     private UIElement? _planListView;
     private StackPanel? _planFormPage0;
     private StackPanel? _planFormPage1;
-    private int _planWizardSubStep;
     private bool _planRunInProgress;
     private string _lastActivityState = "";
     /// <summary>Last licenseStateEpoch from the service; null until first activity_status in this session.</summary>
@@ -308,6 +306,7 @@ public partial class MainWindow
         Grid.SetRow(backupFooterBar, 2);
         grid.Children.Add(backupFooterBar);
 
+        _backupFlow = new BackupWizardCoordinator(this);
         ShowBackupHomeView();
         return grid;
     }
@@ -415,167 +414,19 @@ public partial class MainWindow
         return headerRow;
     }
 
-    private void ShowBackupHomeView()
-    {
-        _backupCurrentView = "home";
-        _planWizardSubStep = 0;
-        if (_backupLandingView != null) _backupLandingView.Visibility = Visibility.Visible;
-        if (_planListView != null) _planListView.Visibility = Visibility.Collapsed;
-        if (_planFormView != null) _planFormView.Visibility = Visibility.Collapsed;
-        if (_destinationsView != null) _destinationsView.Visibility = Visibility.Collapsed;
-        UpdatePlanFormPagesVisibility();
-        UpdateBackupBreadcrumb();
-        UpdateBackupWizardFooter();
-        ShowFeedback(null, false);
-    }
+    private void ShowBackupHomeView() => _backupFlow.EnterHome();
 
-    private void UpdatePlanFormPagesVisibility()
-    {
-        if (_planFormPage0 == null || _planFormPage1 == null) return;
-        var onPlan = string.Equals(_backupCurrentView, "plan", StringComparison.OrdinalIgnoreCase);
-        _planFormPage0.Visibility = onPlan && _planWizardSubStep == 0 ? Visibility.Visible : Visibility.Collapsed;
-        _planFormPage1.Visibility = onPlan && _planWizardSubStep == 1 ? Visibility.Visible : Visibility.Collapsed;
-    }
+    private void UpdatePlanFormPagesVisibility() => _backupFlow.UpdatePlanPagesVisibility();
 
-    private void UpdateBackupBreadcrumb()
-    {
-        if (_backupBreadcrumb == null) return;
-        _backupBreadcrumb.Inlines.Clear();
+    private void BackupWizardBack() => _backupFlow.GoBack();
 
-        var activeColor = System.Windows.Media.Color.FromArgb(255, 240, 244, 248);
-        var currentColor = System.Windows.Media.Color.FromArgb(255, 59, 130, 246);
-        var dimColor = System.Windows.Media.Color.FromArgb(100, 130, 140, 170);
-        var sepColor = System.Windows.Media.Color.FromArgb(80, 130, 140, 170);
-        var hoverColor = System.Windows.Media.Color.FromArgb(255, 100, 170, 255);
+    private async Task BackupWizardNextAsync() => await _backupFlow.GoPrimaryAsync();
 
-        void AddPart(string text, bool visited, bool current, Action? onClick = null)
-        {
-            var fg = current ? currentColor : (visited ? activeColor : dimColor);
-            var run = new Run
-            {
-                Text = text,
-                Foreground = new SolidColorBrush(fg),
-                FontWeight = current ? FontWeights.SemiBold : FontWeights.Normal
-            };
+    private void UpdateBackupWizardFooter() => _backupFlow.RefreshChrome();
 
-            if (visited && !current && onClick != null)
-            {
-                run.Cursor = System.Windows.Input.Cursors.Hand;
-                var normalBrush = new SolidColorBrush(fg);
-                var hoverBrush = new SolidColorBrush(hoverColor);
-                run.MouseEnter += (_, _) => run.Foreground = hoverBrush;
-                run.MouseLeave += (_, _) => run.Foreground = normalBrush;
-                run.MouseLeftButtonDown += (_, _) => onClick();
-            }
+    private void ShowPlanListView() => _backupFlow.EnterListView();
 
-            _backupBreadcrumb.Inlines.Add(run);
-        }
-
-        void Sep() => _backupBreadcrumb.Inlines.Add(new Run
-        {
-            Text = "  \u203A  ",
-            Foreground = new SolidColorBrush(sepColor)
-        });
-
-        var isHome = _backupCurrentView == "home";
-        AddPart("Action", true, isHome, isHome ? null : ShowBackupHomeView);
-
-        if (!isHome)
-        {
-            Sep();
-            AddPart(_backupCurrentView switch
-            {
-                "destination" => "Locations",
-                "plan" => "Plan",
-                "list" => "List",
-                _ => "Backup"
-            }, true, true);
-        }
-    }
-
-    private void BackupWizardBack()
-    {
-        if (_backupCurrentView == "home")
-            return;
-        if (string.Equals(_backupCurrentView, "plan", StringComparison.OrdinalIgnoreCase) && _planWizardSubStep > 0)
-        {
-            _planWizardSubStep--;
-            UpdatePlanFormPagesVisibility();
-            UpdateBackupWizardFooter();
-            return;
-        }
-
-        ShowBackupHomeView();
-    }
-
-    private async Task BackupWizardNextAsync()
-    {
-        switch (_backupCurrentView)
-        {
-            case "home":
-                return;
-            case "list":
-                await ListPlansAsync();
-                break;
-            case "plan":
-                if (_planWizardSubStep == 0)
-                {
-                    if (!CanBackupPlanWizardPage0())
-                        return;
-                    _planWizardSubStep = 1;
-                    UpdatePlanFormPagesVisibility();
-                    UpdateBackupWizardFooter();
-                }
-                else
-                    await SavePlanAsync();
-                break;
-            case "destination":
-                await SaveDestinationAsync();
-                break;
-        }
-    }
-
-    private void UpdateBackupWizardFooter()
-    {
-        if (_backupWizardBackBtn == null || _backupWizardNextBtn == null)
-            return;
-
-        var v = _backupCurrentView;
-        _backupWizardBackBtn.IsEnabled = v != "home";
-
-        switch (v)
-        {
-            case "home":
-                _backupWizardNextBtn.Content = "Next \u203A";
-                _backupWizardNextBtn.IsEnabled = false;
-                break;
-            case "list":
-                _backupWizardNextBtn.Content = "Refresh";
-                _backupWizardNextBtn.IsEnabled = true;
-                break;
-            case "plan":
-                if (_planWizardSubStep == 0)
-                {
-                    _backupWizardNextBtn.Content = "Continue ›";
-                    _backupWizardNextBtn.IsEnabled = CanBackupPlanWizardPage0();
-                }
-                else
-                {
-                    _backupWizardNextBtn.Content = "Save";
-                    _backupWizardNextBtn.IsEnabled = CanBackupPlanWizardProceed();
-                }
-
-                break;
-            case "destination":
-                _backupWizardNextBtn.Content = "Save";
-                _backupWizardNextBtn.IsEnabled = CanBackupDestinationWizardSave();
-                break;
-            default:
-                _backupWizardNextBtn.Content = "Next \u203A";
-                _backupWizardNextBtn.IsEnabled = false;
-                break;
-        }
-    }
+    private void ShowPlanFormView() => _backupFlow.EnterPlanForm();
 
     private bool CanBackupDestinationWizardSave()
     {
@@ -1669,35 +1520,6 @@ public partial class MainWindow
         return grid;
     }
 
-    private void ShowPlanListView()
-    {
-        RenderPlanList();
-        _planWizardSubStep = 0;
-        if (_backupLandingView != null) _backupLandingView.Visibility = Visibility.Collapsed;
-        if (_planListView != null) _planListView.Visibility = Visibility.Visible;
-        if (_planFormView != null) _planFormView.Visibility = Visibility.Collapsed;
-        if (_destinationsView != null) _destinationsView.Visibility = Visibility.Collapsed;
-        _backupCurrentView = "list";
-        UpdatePlanFormPagesVisibility();
-        UpdateBackupBreadcrumb();
-        UpdateBackupWizardFooter();
-        ShowFeedback(null, false);
-    }
-
-    private void ShowPlanFormView()
-    {
-        _planWizardSubStep = 0;
-        if (_backupLandingView != null) _backupLandingView.Visibility = Visibility.Collapsed;
-        if (_planListView != null) _planListView.Visibility = Visibility.Collapsed;
-        if (_planFormView != null) _planFormView.Visibility = Visibility.Visible;
-        if (_destinationsView != null) _destinationsView.Visibility = Visibility.Collapsed;
-        _backupCurrentView = "plan";
-        UpdatePlanFormPagesVisibility();
-        UpdateBackupBreadcrumb();
-        UpdateBackupWizardFooter();
-        ShowFeedback(null, false);
-    }
-
     private void UpdateEncryptPasswordValidationMessage()
     {
         if (_planEncryptValidationMessage == null) return;
@@ -1721,7 +1543,7 @@ public partial class MainWindow
 
     private void ClearPlanForm()
     {
-        _planWizardSubStep = 0;
+        _backupFlow.SetPlanWizardSubStep(0);
         _planNameBox.Text = "";
         _planNameBox.IsReadOnly = false;
         _editingPlanOriginalName = null;
