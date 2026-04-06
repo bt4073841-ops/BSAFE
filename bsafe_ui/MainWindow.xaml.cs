@@ -624,8 +624,9 @@ public partial class MainWindow : Window
             Margin = new Thickness(12, 0, 0, 0),
             VerticalAlignment = VerticalAlignment.Center,
             Background = new SolidColorBrush(System.Windows.Media.Color.FromArgb(255, 59, 130, 246)),
-            Foreground = new SolidColorBrush(System.Windows.Media.Colors.White),
-            BorderThickness = new Thickness(0),
+            Foreground = new SolidColorBrush(System.Windows.Media.Color.FromArgb(255, 240, 244, 252)),
+            BorderBrush = new SolidColorBrush(System.Windows.Media.Color.FromArgb(0, 255, 255, 255)),
+            BorderThickness = new Thickness(1),
             Cursor = System.Windows.Input.Cursors.Hand
         };
         licBannerLink.Click += (_, _) => ShowSection("license");

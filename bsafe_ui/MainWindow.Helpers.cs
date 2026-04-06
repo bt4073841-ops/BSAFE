@@ -102,6 +102,7 @@ public partial class MainWindow
             FontSize = 12,
             Foreground = new SolidColorBrush(System.Windows.Media.Color.FromArgb(180, 130, 140, 170))
         });
+        AutomationProperties.SetName(control, title);
         box.Children.Add(control);
         return box;
     }
@@ -126,6 +127,12 @@ public partial class MainWindow
             cb.Foreground = new SolidColorBrush(System.Windows.Media.Color.FromArgb(255, 240, 244, 248));
             cb.Background = new SolidColorBrush(System.Windows.Media.Color.FromArgb(255, 18, 20, 40));
             cb.BorderBrush = new SolidColorBrush(System.Windows.Media.Color.FromArgb(50, 70, 82, 150));
+            cb.VerticalContentAlignment = VerticalAlignment.Center;
+            cb.MaxDropDownHeight = 280;
+            if (cb.MinWidth <= 0)
+                cb.MinWidth = 200;
+            if (double.IsInfinity(cb.MaxWidth) || double.IsNaN(cb.MaxWidth))
+                cb.MaxWidth = cb.MinWidth >= 120 ? 560 : Math.Max(cb.MinWidth + 32, 88);
         }
         else if (control is CheckBox chk)
         {
@@ -150,7 +157,7 @@ public partial class MainWindow
             lb.Background = new SolidColorBrush(System.Windows.Media.Color.FromArgb(255, 18, 20, 40));
         }
 
-        if (control is FrameworkElement fe && double.IsNaN(fe.Width))
+        if (control is FrameworkElement fe && double.IsNaN(fe.Width) && control is not ComboBox)
         {
             fe.MinWidth = 230;
         }
@@ -190,7 +197,7 @@ public partial class MainWindow
             Content = stack,
             Padding = new Thickness(10, 6, 10, 4),
             Margin = new Thickness(0, 0, 1, 0),
-            BorderThickness = new Thickness(0)
+            BorderThickness = new Thickness(1)
         };
         b.Background = new SolidColorBrush(System.Windows.Media.Colors.Transparent);
         b.BorderBrush = new SolidColorBrush(System.Windows.Media.Colors.Transparent);
@@ -231,6 +238,7 @@ public partial class MainWindow
         };
         copyBtn.Background = new SolidColorBrush(System.Windows.Media.Colors.Transparent);
         copyBtn.BorderBrush = new SolidColorBrush(System.Windows.Media.Colors.Transparent);
+        copyBtn.BorderThickness = new Thickness(1);
         copyBtn.Click += (_, _) =>
         {
             if (!IsSafeWebUrl(url))
@@ -263,14 +271,14 @@ public partial class MainWindow
             Padding = new Thickness(0, 2, 0, 2),
             MinWidth = 0,
             Background = new SolidColorBrush(System.Windows.Media.Colors.Transparent),
-            BorderThickness = new Thickness(0)
+            BorderThickness = new Thickness(1)
         };
         linkBtn.Background = new SolidColorBrush(System.Windows.Media.Colors.Transparent);
         linkBtn.BorderBrush = new SolidColorBrush(System.Windows.Media.Colors.Transparent);
         linkBtn.MouseEnter += (_, _) =>
         {
-            linkText.Foreground = new SolidColorBrush(System.Windows.Media.Colors.White);
-            linkText.FontWeight = FontWeights.Bold;
+            linkText.Foreground = new SolidColorBrush(System.Windows.Media.Color.FromArgb(255, 200, 210, 235));
+            linkText.FontWeight = FontWeights.SemiBold;
         };
         linkBtn.MouseLeave += (_, _) =>
         {
@@ -365,7 +373,9 @@ public partial class MainWindow
             {
                 if (sp.Children[0] is TextBlock tb)
                 {
-                    tb.Foreground = new SolidColorBrush(active ? System.Windows.Media.Colors.White : System.Windows.Media.Color.FromArgb(255, 110, 120, 150));
+                    tb.Foreground = new SolidColorBrush(active
+                        ? System.Windows.Media.Color.FromArgb(255, 230, 234, 248)
+                        : System.Windows.Media.Color.FromArgb(255, 110, 120, 150));
                     tb.FontWeight = active ? FontWeights.SemiBold : FontWeights.Normal;
                 }
                 if (sp.Children[1] is Border bar)

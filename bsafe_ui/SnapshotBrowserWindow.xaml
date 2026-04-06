@@ -19,7 +19,8 @@
                 <ColumnDefinition Width="*"/>
             </Grid.ColumnDefinitions>
             <Button x:Name="_backBtn" Content="← Up" Padding="12,6" Margin="0,0,8,0"
-                    Click="_backBtn_Click" IsEnabled="False"/>
+                    Click="_backBtn_Click" IsEnabled="False"
+                    Background="#21262d" Foreground="#c9d1d9" BorderBrush="#30363d"/>
             <TextBox x:Name="_pathBox" Grid.Column="1" IsReadOnly="True" Padding="8,6"
                      Background="#161b22" Foreground="#c9d1d9" BorderBrush="#30363d"/>
         </Grid>
@@ -35,7 +36,8 @@
         </Grid>
         <StackPanel Grid.Row="2" Orientation="Horizontal" Margin="0,0,0,6">
             <Button x:Name="_saveToFolderBtn" Content="Save selected to folder..." Padding="12,6" Margin="0,0,8,0"
-                    Click="_saveToFolderBtn_Click" ToolTip="Save selected files directly, or selected folders recursively, to a folder on your computer"/>
+                    Click="_saveToFolderBtn_Click" ToolTip="Save selected files directly, or selected folders recursively, to a folder on your computer"
+                    Background="#21262d" Foreground="#c9d1d9" BorderBrush="#30363d"/>
         </StackPanel>
         <ListView x:Name="_listView" Grid.Row="3" SelectionMode="Extended"
                   Background="#161b22" Foreground="#c9d1d9" BorderBrush="#30363d"

@@ -2275,7 +2275,7 @@ public partial class MainWindow
         };
         btn.Background = new SolidColorBrush(System.Windows.Media.Color.FromArgb(255, 59, 130, 246));
         btn.BorderBrush = new SolidColorBrush(System.Windows.Media.Color.FromArgb(200, 59, 130, 246));
-        btn.Foreground = new SolidColorBrush(System.Windows.Media.Colors.White);
+        btn.Foreground = new SolidColorBrush(System.Windows.Media.Color.FromArgb(255, 245, 248, 255));
         return btn;
     }
 

@@ -1,0 +1,28 @@
+name: Build integrity
+
+on:
+  push:
+    paths:
+      - 'bsafe_ui/RecoveryMedia/**'
+      - 'tools/Verify-PeBootScriptParity.ps1'
+      - 'tools/Build-RecoveryIso.ps1'
+      - 'tests/BSAFE.BuildIntegrity.Tests/**'
+      - '.github/workflows/build-integrity.yml'
+  pull_request:
+    paths:
+      - 'bsafe_ui/RecoveryMedia/**'
+      - 'tools/Verify-PeBootScriptParity.ps1'
+      - 'tools/Build-RecoveryIso.ps1'
+      - 'tests/BSAFE.BuildIntegrity.Tests/**'
+      - '.github/workflows/build-integrity.yml'
+
+jobs:
+  pe-boot-script-parity:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - name: dotnet test (Verify-PeBootScriptParity.ps1)
+        run: dotnet test "tests/BSAFE.BuildIntegrity.Tests/BSAFE.BuildIntegrity.Tests.csproj" -c Release --verbosity normal

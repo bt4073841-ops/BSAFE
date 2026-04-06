@@ -4,6 +4,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
+using System.Windows.Threading;
 
 namespace bsafe_ui;
 
@@ -36,6 +37,9 @@ public partial class App : System.Windows.Application
 
     private const int SW_RESTORE = 9;
 
+    /// <summary>Minimum time the banner splash stays visible after first paint (seconds).</summary>
+    private const double MinSplashVisibleSeconds = 2.6;
+
     protected override void OnStartup(StartupEventArgs e)
     {
         if (!SingleInstanceMutex.WaitOne(0, false))
@@ -66,10 +70,15 @@ public partial class App : System.Windows.Application
         base.OnStartup(e);
 
         Window? splash = null;
+        long splashFirstPaintMs = 0;
         try
         {
             splash = CreateBannerSplashWindow();
             splash.Show();
+            splash.Activate();
+            // Drain the queue through Render so the splash paints before MainWindow construction (BuildUi is heavy).
+            Dispatcher.CurrentDispatcher.Invoke(() => { }, DispatcherPriority.Render);
+            splashFirstPaintMs = Environment.TickCount64;
         }
         catch
         {
@@ -81,31 +90,66 @@ public partial class App : System.Windows.Application
         MainWindow = main;
         if (splash != null)
         {
+            // Hide the main chrome until the first frame is ready, then hold the splash at least MinSplashVisibleSeconds.
+            main.Opacity = 0;
             var splashRef = splash;
-            var closed = false;
+            var revealed = false;
+            DispatcherTimer? splashHoldTimer = null;
             main.ContentRendered += OnMainContentRendered;
             main.Closed += (_, _) =>
             {
+                splashHoldTimer?.Stop();
                 try { splashRef.Close(); } catch { /* already closed or disposed */ }
             };
 
+            void RevealMainAndCloseSplash()
+            {
+                if (revealed) return;
+                revealed = true;
+                splashHoldTimer?.Stop();
+                try { main.Opacity = 1; } catch { /* ignore */ }
+                try { splashRef.Close(); } catch { /* ignore */ }
+                try
+                {
+                    main.Activate();
+                    _ = main.Focus();
+                }
+                catch
+                {
+                    /* ignore */
+                }
+            }
+
             void OnMainContentRendered(object? _, EventArgs __)
             {
-                if (closed) return;
-                closed = true;
                 main.ContentRendered -= OnMainContentRendered;
-                try { splashRef.Close(); } catch { /* ignore */ }
+                var minMs = (long)(MinSplashVisibleSeconds * 1000.0);
+                var elapsed = Environment.TickCount64 - splashFirstPaintMs;
+                var waitMs = minMs - elapsed;
+                if (waitMs <= 0)
+                {
+                    RevealMainAndCloseSplash();
+                    return;
+                }
+
+                splashHoldTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(waitMs) };
+                splashHoldTimer.Tick += (_, _) =>
+                {
+                    splashHoldTimer!.Stop();
+                    RevealMainAndCloseSplash();
+                };
+                splashHoldTimer.Start();
             }
         }
 
         main.Show();
     }
 
-    /// <summary>Brand splash (banner) until the main window has rendered; uses <c>Assets\banner-main.png</c> next to the exe.</summary>
+    /// <summary>Brand splash (banner) for at least <see cref="MinSplashVisibleSeconds"/> after first paint; uses <c>Assets\banner-main.png</c> next to the exe.</summary>
     private static Window CreateBannerSplashWindow()
     {
         var brandBg = new SolidColorBrush(System.Windows.Media.Color.FromRgb(16, 18, 36));
-        UIElement root;
+        UIElement centered;
         try
         {
             var path = Path.Combine(AppContext.BaseDirectory, "Assets", "banner-main.png");
@@ -124,41 +168,47 @@ public partial class App : System.Windows.Application
                     MaxWidth = 520,
                     MaxHeight = 280
                 };
-                root = new Border
+                centered = new Border
                 {
                     Background = brandBg,
                     Padding = new Thickness(28, 32, 28, 32),
+                    HorizontalAlignment = System.Windows.HorizontalAlignment.Center,
+                    VerticalAlignment = System.Windows.VerticalAlignment.Center,
                     Child = img
                 };
             }
             else
-                root = CreateSplashFallback(brandBg);
+                centered = CreateSplashFallbackCentered(brandBg);
         }
         catch
         {
-            root = CreateSplashFallback(brandBg);
+            centered = CreateSplashFallbackCentered(brandBg);
         }
+
+        var grid = new Grid { Background = brandBg };
+        grid.Children.Add(centered);
 
         return new Window
         {
             Title = "BSAFE",
             WindowStyle = WindowStyle.None,
+            WindowState = WindowState.Maximized,
             ResizeMode = ResizeMode.NoResize,
-            WindowStartupLocation = WindowStartupLocation.CenterScreen,
             ShowInTaskbar = false,
             Topmost = true,
             Background = brandBg,
-            SizeToContent = SizeToContent.WidthAndHeight,
-            Content = root
+            Content = grid
         };
     }
 
-    private static UIElement CreateSplashFallback(System.Windows.Media.Brush brandBg)
+    private static UIElement CreateSplashFallbackCentered(SolidColorBrush brandBg)
     {
         return new Border
         {
             Background = brandBg,
             Padding = new Thickness(40, 36, 40, 36),
+            HorizontalAlignment = System.Windows.HorizontalAlignment.Center,
+            VerticalAlignment = System.Windows.VerticalAlignment.Center,
             Child = new TextBlock
             {
                 Text = "BSAFE",

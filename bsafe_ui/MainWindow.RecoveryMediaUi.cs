@@ -5,7 +5,9 @@ using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Documents;
+using System.Windows.Interop;
 using System.Windows.Media;
+using WinForms = System.Windows.Forms;
 using FontFamily = System.Windows.Media.FontFamily;
 using Orientation = System.Windows.Controls.Orientation;
 
@@ -22,7 +24,7 @@ public partial class MainWindow
             Text =
                 "Use bsafe_recovery.exe from this folder for scripting and advanced workflows. This build has no backup commands. Typical flow: list snapshots, then restore or get files. " +
                 "Use Command Prompt for diskpart, dism, and drvload. Windows PowerShell appears only if your WinPE image was built with the optional PowerShell packages (see Build-RecoveryIso.ps1). " +
-                "WinPE usually has no working Windows Explorer; use Browse files & folders for a built-in disk and path browser.",
+                "WinPE usually has no working Windows Explorer; use Browse Files for the same classic file dialog as the Drivers tab (all file types). After you pick a file, its full path is copied to the clipboard for use in Command Prompt or PowerShell.",
             FontSize = 13,
             TextWrapping = TextWrapping.Wrap,
             Foreground = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromArgb(210, 180, 190, 215)),
@@ -50,7 +52,7 @@ public partial class MainWindow
         var row = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 8, 0, 0) };
         row.Children.Add(BtnSub("Command Prompt", (_, _) => OpenRecoveryExternalShell(usePowerShell: false)));
         row.Children.Add(BtnSub("Windows PowerShell", (_, _) => OpenRecoveryExternalShell(usePowerShell: true)));
-        row.Children.Add(BtnSub("Browse files & folders", (_, _) => ShowRecoveryFolderBrowser()));
+        row.Children.Add(BtnSub("Browse Files", (_, _) => ShowRecoveryBrowseFilesDialog()));
         row.Children.Add(BtnSub("Copy tool path", (_, _) =>
         {
             try
@@ -76,17 +78,42 @@ public partial class MainWindow
         return dir;
     }
 
-    private void ShowRecoveryFolderBrowser()
+    /// <summary>
+    /// Same WinPE-safe pattern as driver browse: WinForms <see cref="WinForms.OpenFileDialog"/> with
+    /// <see cref="WinForms.FileDialog.AutoUpgradeEnabled"/> false (classic dialog), all files (*.*).
+    /// </summary>
+    private void ShowRecoveryBrowseFilesDialog()
     {
         try
         {
-            var w = new RecoverySimpleFileExplorerWindow(GetRecoveryToolsDirectory());
-            w.Owner = this;
-            w.Show();
+            using var dlg = new WinForms.OpenFileDialog
+            {
+                Title = "Browse Files",
+                Filter = "All files (*.*)|*.*",
+                CheckFileExists = true,
+                AutoUpgradeEnabled = false,
+                RestoreDirectory = true,
+                DereferenceLinks = true
+            };
+            dlg.InitialDirectory = GetRecoverBrowseInitialDirectory();
+            var helper = new WindowInteropHelper(this);
+            Win32Window? owner = helper.Handle != IntPtr.Zero ? new Win32Window(helper.Handle) : null;
+            var dr = owner != null ? dlg.ShowDialog(owner) : dlg.ShowDialog();
+            if (dr != WinForms.DialogResult.OK) return;
+
+            try
+            {
+                System.Windows.Clipboard.SetText(dlg.FileName);
+                ShowFeedbackOnDispatcher("File path copied to clipboard.", false);
+            }
+            catch (Exception ex)
+            {
+                ShowFeedbackOnDispatcher("Could not copy path: " + ex.Message, true);
+            }
         }
         catch (Exception ex)
         {
-            ShowFeedbackOnDispatcher("Could not open folder browser: " + ex.Message, true);
+            ShowFeedbackOnDispatcher("Could not open file browser: " + ex.Message, true);
         }
     }
 

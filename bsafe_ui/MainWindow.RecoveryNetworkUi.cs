@@ -6,6 +6,7 @@ using System.Net.Sockets;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Windows;
+using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Interop;
 using System.Windows.Media;
@@ -47,6 +48,7 @@ public partial class MainWindow
     private TextBox? _recoveryNetMask;
     private TextBox? _recoveryNetGateway;
     private TextBox? _recoveryNetDns;
+    private TextBox? _recoveryNetDns2;
     private PasswordBox? _recoveryNetWifiPassword;
 
     private UIElement BuildRecoveryNetworkSection()
@@ -60,7 +62,8 @@ public partial class MainWindow
         {
             FontSize = 13,
             Margin = new Thickness(4, 0, 0, 0),
-            VerticalAlignment = VerticalAlignment.Center
+            VerticalAlignment = VerticalAlignment.Center,
+            Foreground = new SolidColorBrush(System.Windows.Media.Color.FromArgb(255, 230, 234, 242))
         };
         var breadcrumbBar = new Border
         {
@@ -146,8 +149,39 @@ public partial class MainWindow
         Grid.SetRow(footerBar, 2);
         grid.Children.Add(footerBar);
 
+        RecoveryNetApplySectionAutomation(grid);
+
         RecoveryNetWizardShowStep(1);
         return grid;
+    }
+
+    private void RecoveryNetApplySectionAutomation(Grid root)
+    {
+        AutomationProperties.SetAutomationId(root, "recovery_network_wizard");
+        AutomationProperties.SetName(root, "Network connection wizard");
+        if (_recoveryNetBreadcrumb != null)
+        {
+            AutomationProperties.SetAutomationId(_recoveryNetBreadcrumb, "recovery_net_breadcrumb");
+            AutomationProperties.SetName(_recoveryNetBreadcrumb, "Wizard step");
+        }
+
+        if (_recoveryNetOutput != null)
+        {
+            AutomationProperties.SetAutomationId(_recoveryNetOutput, "recovery_net_command_output");
+            AutomationProperties.SetName(_recoveryNetOutput, "Command output");
+        }
+
+        if (_recoveryNetWizardBackBtn != null)
+        {
+            AutomationProperties.SetAutomationId(_recoveryNetWizardBackBtn, "recovery_net_back");
+            AutomationProperties.SetName(_recoveryNetWizardBackBtn, "Previous step");
+        }
+
+        if (_recoveryNetWizardNextBtn != null)
+        {
+            AutomationProperties.SetAutomationId(_recoveryNetWizardNextBtn, "recovery_net_next");
+            AutomationProperties.SetName(_recoveryNetWizardNextBtn, "Next step");
+        }
     }
 
     private UIElement BuildRecoveryNetStepPick()
@@ -244,6 +278,15 @@ public partial class MainWindow
             TextWrapping = TextWrapping.Wrap,
             Margin = new Thickness(2, 10, 0, 0)
         });
+        sp.Children.Add(new TextBlock
+        {
+            Text =
+                "WinPE: netsh wlan needs WLAN binaries and NetSh registry (Build-RecoveryIso merges winre.wim and/or tools\\PeWifiResources from Export-PeWifiResourcesFromWinRe.ps1; many ADKs omit the Wi‑Fi .cab) plus the correct Wi‑Fi driver on the Drivers tab. Passphrases are never written to this log.",
+            FontSize = 11,
+            Foreground = new SolidColorBrush(System.Windows.Media.Color.FromArgb(150, 130, 140, 170)),
+            TextWrapping = TextWrapping.Wrap,
+            Margin = new Thickness(2, 8, 0, 0)
+        });
 
         return GlassCard(sp, 16, 14);
     }
@@ -294,6 +337,14 @@ public partial class MainWindow
             Margin = new Thickness(2, 0, 0, 12),
             TextWrapping = TextWrapping.Wrap
         });
+        sp.Children.Add(new TextBlock
+        {
+            Text = "This step configures IPv4 only. IPv6 and DHCPv6 are not changed here.",
+            FontSize = 11,
+            Foreground = new SolidColorBrush(System.Windows.Media.Color.FromArgb(150, 130, 140, 170)),
+            TextWrapping = TextWrapping.Wrap,
+            Margin = new Thickness(2, 0, 0, 8)
+        });
 
         var tcpRefRow = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 8) };
         tcpRefRow.Children.Add(BtnSub("Refresh adapters", async (_, _) => await RecoveryNetRefreshAsync()));
@@ -306,16 +357,19 @@ public partial class MainWindow
         _recoveryNetIp = new TextBox { ToolTip = "Example: 192.168.1.50" };
         _recoveryNetMask = new TextBox { ToolTip = "Example: 255.255.255.0" };
         _recoveryNetGateway = new TextBox { ToolTip = "Example: 192.168.1.1 (optional)" };
-        _recoveryNetDns = new TextBox { ToolTip = "Example: 8.8.8.8 (optional)" };
+        _recoveryNetDns = new TextBox { ToolTip = "Primary DNS, example: 8.8.8.8 (optional)" };
+        _recoveryNetDns2 = new TextBox { ToolTip = "Secondary DNS, example: 8.8.4.4 (optional; requires primary if set)" };
         StyledInput(_recoveryNetIp);
         StyledInput(_recoveryNetMask);
         StyledInput(_recoveryNetGateway);
         StyledInput(_recoveryNetDns);
+        StyledInput(_recoveryNetDns2);
 
         sp.Children.Add(Labeled("IPv4 address", _recoveryNetIp));
         sp.Children.Add(WithTopMargin(Labeled("Subnet mask", _recoveryNetMask), 4));
         sp.Children.Add(WithTopMargin(Labeled("Default gateway (optional)", _recoveryNetGateway), 4));
         sp.Children.Add(WithTopMargin(Labeled("DNS server (optional)", _recoveryNetDns), 4));
+        sp.Children.Add(WithTopMargin(Labeled("Alternate DNS (optional)", _recoveryNetDns2), 4));
 
         var row = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 12, 0, 0) };
         row.Children.Add(BtnSub("Use DHCP", async (_, _) => await RecoveryNetApplyDhcpAsync()));
@@ -533,6 +587,12 @@ public partial class MainWindow
         _recoveryNetOutput.ScrollToEnd();
     }
 
+    private static async Task<string> RecoveryNetWlansvcStartLogAsync()
+    {
+        var (code, combined, log) = await RecoveryEnvironment.TryStartWlansvcAsync();
+        return $"net start wlansvc (WLAN AutoConfig)\r\n{log}\r\nexit {code}\r\n{combined}\r\n\r\n";
+    }
+
     private static List<string> RecoveryNetParseSsidsFromWlanShow(string netshOutput)
     {
         var list = new List<string>();
@@ -590,8 +650,7 @@ public partial class MainWindow
             return;
 
         var argv = new[] { "-addstore", "Root", full };
-        var (code, o) = await RecoveryEnvironment.RunSystemProcessArgvAsync("certutil", argv);
-        var logLine = RecoveryEnvironment.FormatArgvForLog("certutil", argv);
+        var (code, o, logLine) = await RecoveryEnvironment.RunSystemProcessArgvAsync("certutil", argv);
         await Dispatcher.InvokeAsync(() => RecoveryNetAppend($"{logLine}\r\nexit {code}\r\n{o}", append: true));
         ShowFeedbackOnDispatcher(
             code == 0 ? "Certificate added to Trusted Root. Retry Wi-Fi connect or import your WLAN profile again if needed. Remove untrusted roots after recovery if your policy requires." : "certutil failed; see output.",
@@ -602,13 +661,13 @@ public partial class MainWindow
     {
         try
         {
+            var wlansvcLog = await RecoveryNetWlansvcStartLogAsync();
             var argv = new[] { "wlan", "show", "networks", "mode=bssid" };
-            var (_, o) = await RecoveryEnvironment.RunSystemProcessArgvAsync("netsh", argv);
-            var scanLog = RecoveryEnvironment.FormatArgvForLog("netsh", argv);
+            var (_, o, scanLog) = await RecoveryEnvironment.RunSystemProcessArgvAsync("netsh", argv);
             var ssids = RecoveryNetParseSsidsFromWlanShow(o);
             await Dispatcher.InvokeAsync(() =>
             {
-                RecoveryNetAppend($"{scanLog}\r\n{o}", append: true);
+                RecoveryNetAppend($"{wlansvcLog}{scanLog}\r\n{o}", append: true);
                 if (_recoveryNetSsidList == null) return;
                 _recoveryNetSsidList.Items.Clear();
                 foreach (var s in ssids)
@@ -629,10 +688,10 @@ public partial class MainWindow
         if (!RecoveryPeTryGetValidatedExistingFilePath(path, out var full))
             return;
 
+        var wlansvcLog = await RecoveryNetWlansvcStartLogAsync();
         var argv = new[] { "wlan", "add", "profile", "filename=" + full, "user=all" };
-        var (code, o) = await RecoveryEnvironment.RunSystemProcessArgvAsync("netsh", argv);
-        var logLine = RecoveryEnvironment.FormatArgvForLog("netsh", argv);
-        await Dispatcher.InvokeAsync(() => RecoveryNetAppend($"{logLine}\r\nexit {code}\r\n{o}", append: true));
+        var (code, o, logLine) = await RecoveryEnvironment.RunSystemProcessArgvAsync("netsh", argv);
+        await Dispatcher.InvokeAsync(() => RecoveryNetAppend($"{wlansvcLog}{logLine}\r\nexit {code}\r\n{o}", append: true));
         ShowFeedbackOnDispatcher(
             code == 0 ? "Profile imported. Scan or connect; for 802.1X import a CA cert if validation fails." : "Profile import failed; see output.",
             code != 0);
@@ -643,14 +702,19 @@ public partial class MainWindow
         try
         {
             var argv = new[] { "interface", "show", "interface" };
-            var (_, netshOut) = await RecoveryEnvironment.RunSystemProcessArgvAsync("netsh", argv);
-            var logLine = RecoveryEnvironment.FormatArgvForLog("netsh", argv);
+            var (_, netshOut, logLine) = await RecoveryEnvironment.RunSystemProcessArgvAsync("netsh", argv);
+            var ifNames = RecoveryNetParseInterfaceNames(netshOut);
             await Dispatcher.InvokeAsync(() =>
             {
-                RecoveryNetAppend($"{logLine}\r\n{netshOut}");
+                var hint = ifNames.Count == 0
+                    ? "\r\n\r\nNo adapters listed: WinPE only shows interfaces when drivers are loaded. " +
+                      "Use Drivers \u203A Network, install the vendor .inf for your Ethernet or Wi-Fi chip, then refresh again."
+                    : "";
+
+                RecoveryNetAppend($"{logLine}\r\n{netshOut}{hint}");
                 if (_recoveryNetInterfaceCombo == null) return;
                 _recoveryNetInterfaceCombo.Items.Clear();
-                foreach (var name in RecoveryNetParseInterfaceNames(netshOut))
+                foreach (var name in ifNames)
                     _recoveryNetInterfaceCombo.Items.Add(name);
                 if (_recoveryNetInterfaceCombo.Items.Count > 0)
                     _recoveryNetInterfaceCombo.SelectedIndex = 0;
@@ -667,8 +731,7 @@ public partial class MainWindow
         try
         {
             var ipArgv = new[] { "/all" };
-            var (_, o) = await RecoveryEnvironment.RunSystemProcessArgvAsync("ipconfig", ipArgv);
-            var logLine = RecoveryEnvironment.FormatArgvForLog("ipconfig", ipArgv);
+            var (_, o, logLine) = await RecoveryEnvironment.RunSystemProcessArgvAsync("ipconfig", ipArgv);
             await Dispatcher.InvokeAsync(() => RecoveryNetAppend($"{logLine}\r\n{o}", append: true));
         }
         catch (Exception ex)
@@ -751,11 +814,18 @@ public partial class MainWindow
             addrArgv.Add(gw);
         }
 
-        var (code, out1) = await RecoveryEnvironment.RunSystemProcessArgvAsync("netsh", addrArgv);
-        var logAddr = RecoveryEnvironment.FormatArgvForLog("netsh", addrArgv);
+        var (code, out1, logAddr) = await RecoveryEnvironment.RunSystemProcessArgvAsync("netsh", addrArgv);
         await Dispatcher.InvokeAsync(() => RecoveryNetAppend($"{logAddr}\r\nexit {code}\r\n{out1}", append: true));
 
         var dnsRaw = _recoveryNetDns?.Text?.Trim();
+        var dns2Raw = _recoveryNetDns2?.Text?.Trim();
+        if (string.IsNullOrWhiteSpace(dnsRaw) && !string.IsNullOrWhiteSpace(dns2Raw))
+        {
+            ShowFeedbackOnDispatcher("Enter a primary DNS server before adding an alternate DNS.", true);
+            return;
+        }
+
+        var netOk = code == 0;
         if (!string.IsNullOrWhiteSpace(dnsRaw))
         {
             if (!RecoveryNetTryParseIpv4(dnsRaw, out var dns))
@@ -764,13 +834,27 @@ public partial class MainWindow
                 return;
             }
 
-            var dnsArgv = new[] { "interface", "ip", "set", "dns", nameArg, "static", dns };
-            var (c2, o2) = await RecoveryEnvironment.RunSystemProcessArgvAsync("netsh", dnsArgv);
-            var logDns = RecoveryEnvironment.FormatArgvForLog("netsh", dnsArgv);
+            var dnsArgv = new[] { "interface", "ip", "set", "dnsservers", nameArg, "source=static", "address=" + dns, "validate=no" };
+            var (c2, o2, logDns) = await RecoveryEnvironment.RunSystemProcessArgvAsync("netsh", dnsArgv);
             await Dispatcher.InvokeAsync(() => RecoveryNetAppend($"{logDns}\r\nexit {c2}\r\n{o2}", append: true));
+            netOk = netOk && c2 == 0;
+
+            if (!string.IsNullOrWhiteSpace(dns2Raw))
+            {
+                if (!RecoveryNetTryParseIpv4(dns2Raw, out var dns2))
+                {
+                    ShowFeedbackOnDispatcher("Alternate DNS is not a valid IPv4 address.", true);
+                    return;
+                }
+
+                var addDns2 = new[] { "interface", "ip", "add", "dns", nameArg, dns2, "index=2" };
+                var (c3, o3, logDns2) = await RecoveryEnvironment.RunSystemProcessArgvAsync("netsh", addDns2);
+                await Dispatcher.InvokeAsync(() => RecoveryNetAppend($"{logDns2}\r\nexit {c3}\r\n{o3}", append: true));
+                netOk = netOk && c3 == 0;
+            }
         }
 
-        ShowFeedbackOnDispatcher(code == 0 ? "Static IPv4 applied." : "netsh reported an error; see output.", code != 0);
+        ShowFeedbackOnDispatcher(netOk ? "Static IPv4 applied (and DNS if configured)." : "netsh reported an error; see output.", !netOk);
     }
 
     private async Task RecoveryNetApplyDhcpAsync()
@@ -784,11 +868,9 @@ public partial class MainWindow
 
         var nameArg = "name=" + iface!.Trim();
         var argv1 = new[] { "interface", "ip", "set", "address", nameArg, "dhcp" };
-        var argv2 = new[] { "interface", "ip", "set", "dnsservers", nameArg, "dhcp" };
-        var (c1, o1) = await RecoveryEnvironment.RunSystemProcessArgvAsync("netsh", argv1);
-        var (c2, o2) = await RecoveryEnvironment.RunSystemProcessArgvAsync("netsh", argv2);
-        var log1 = RecoveryEnvironment.FormatArgvForLog("netsh", argv1);
-        var log2 = RecoveryEnvironment.FormatArgvForLog("netsh", argv2);
+        var argv2 = new[] { "interface", "ip", "set", "dnsservers", nameArg, "source=dhcp" };
+        var (c1, o1, log1) = await RecoveryEnvironment.RunSystemProcessArgvAsync("netsh", argv1);
+        var (c2, o2, log2) = await RecoveryEnvironment.RunSystemProcessArgvAsync("netsh", argv2);
         await Dispatcher.InvokeAsync(() => RecoveryNetAppend($"{log1}\r\nexit {c1}\r\n{o1}\r\n\r\n{log2}\r\nexit {c2}\r\n{o2}", append: true));
         ShowFeedbackOnDispatcher(c1 == 0 && c2 == 0 ? "DHCP requested for interface." : "netsh reported an error; see output.", c1 != 0 || c2 != 0);
     }
@@ -806,12 +888,12 @@ public partial class MainWindow
         var nameArg = "name=" + ssidTrim;
         var ssidArg = "ssid=" + ssidTrim;
         var connectArgv = new[] { "wlan", "connect", nameArg, ssidArg };
-        var connectLog = RecoveryEnvironment.FormatArgvForLog("netsh", connectArgv);
+        var wlansvcLog = await RecoveryNetWlansvcStartLogAsync();
 
         if (_recoveryNetEnterpriseUseImportedProfileOnly?.IsChecked == true)
         {
-            var (c0, o0) = await RecoveryEnvironment.RunSystemProcessArgvAsync("netsh", connectArgv);
-            await Dispatcher.InvokeAsync(() => RecoveryNetAppend($"{connectLog}\r\nexit {c0}\r\n{o0}", append: true));
+            var (c0, o0, connectLog) = await RecoveryEnvironment.RunSystemProcessArgvAsync("netsh", connectArgv);
+            await Dispatcher.InvokeAsync(() => RecoveryNetAppend($"{wlansvcLog}{connectLog}\r\nexit {c0}\r\n{o0}", append: true));
             ShowFeedbackOnDispatcher(
                 c0 == 0 ? "Connect requested using imported profile." : "Connect failed; import CA or check profile.",
                 c0 != 0);
@@ -821,8 +903,8 @@ public partial class MainWindow
         var pass = _recoveryNetWifiPassword?.Password ?? "";
         if (string.IsNullOrEmpty(pass))
         {
-            var (c0, o0) = await RecoveryEnvironment.RunSystemProcessArgvAsync("netsh", connectArgv);
-            await Dispatcher.InvokeAsync(() => RecoveryNetAppend($"{connectLog}\r\nexit {c0}\r\n{o0}", append: true));
+            var (c0, o0, connectLog) = await RecoveryEnvironment.RunSystemProcessArgvAsync("netsh", connectArgv);
+            await Dispatcher.InvokeAsync(() => RecoveryNetAppend($"{wlansvcLog}{connectLog}\r\nexit {c0}\r\n{o0}", append: true));
             if (c0 == 0)
             {
                 ShowFeedbackOnDispatcher("Wi-Fi connect requested. Continue to TCP/IPv4 if needed.", false);
@@ -853,11 +935,10 @@ public partial class MainWindow
             try
             {
                 var addArgv = new[] { "wlan", "add", "profile", "filename=" + openPath, "user=all" };
-                var (cOpenAdd, oOpenAdd) = await RecoveryEnvironment.RunSystemProcessArgvAsync("netsh", addArgv);
-                var addLog = RecoveryEnvironment.FormatArgvForLog("netsh", addArgv);
+                var (cOpenAdd, oOpenAdd, addLog) = await RecoveryEnvironment.RunSystemProcessArgvAsync("netsh", addArgv);
                 await Dispatcher.InvokeAsync(() => RecoveryNetAppend($"{addLog}\r\nexit {cOpenAdd}\r\n{oOpenAdd}", append: true));
-                var (cOpenConn, oOpenConn) = await RecoveryEnvironment.RunSystemProcessArgvAsync("netsh", connectArgv);
-                await Dispatcher.InvokeAsync(() => RecoveryNetAppend($"{connectLog}\r\nexit {cOpenConn}\r\n{oOpenConn}", append: true));
+                var (cOpenConn, oOpenConn, connectLog2) = await RecoveryEnvironment.RunSystemProcessArgvAsync("netsh", connectArgv);
+                await Dispatcher.InvokeAsync(() => RecoveryNetAppend($"{connectLog2}\r\nexit {cOpenConn}\r\n{oOpenConn}", append: true));
                 ShowFeedbackOnDispatcher(
                     cOpenConn == 0
                         ? "Wi-Fi connect requested (open network)."
@@ -916,11 +997,10 @@ public partial class MainWindow
         try
         {
             var addArgv = new[] { "wlan", "add", "profile", "filename=" + profilePath, "user=all" };
-            var (a1, o1) = await RecoveryEnvironment.RunSystemProcessArgvAsync("netsh", addArgv);
-            var addLog = RecoveryEnvironment.FormatArgvForLog("netsh", addArgv);
-            await Dispatcher.InvokeAsync(() => RecoveryNetAppend($"{addLog}\r\nexit {a1}\r\n{o1}", append: true));
-            var (a2, o2) = await RecoveryEnvironment.RunSystemProcessArgvAsync("netsh", connectArgv);
-            await Dispatcher.InvokeAsync(() => RecoveryNetAppend($"{connectLog}\r\nexit {a2}\r\n{o2}", append: true));
+            var (a1, o1, addLog) = await RecoveryEnvironment.RunSystemProcessArgvAsync("netsh", addArgv);
+            await Dispatcher.InvokeAsync(() => RecoveryNetAppend($"{wlansvcLog}{addLog}\r\nexit {a1}\r\n{o1}", append: true));
+            var (a2, o2, connectLog3) = await RecoveryEnvironment.RunSystemProcessArgvAsync("netsh", connectArgv);
+            await Dispatcher.InvokeAsync(() => RecoveryNetAppend($"{connectLog3}\r\nexit {a2}\r\n{o2}", append: true));
             ShowFeedbackOnDispatcher(
                 a2 == 0 ? "Wi-Fi connect requested. Continue to TCP/IPv4." : "Wi-Fi command failed; many WinPE images need wireless drivers. See output.",
                 a2 != 0);

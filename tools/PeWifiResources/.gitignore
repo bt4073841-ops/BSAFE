@@ -1,0 +1,6 @@
+# Filled by Export-PeWifiResourcesFromWinRe.ps1. Microsoft-owned binaries; do not commit.
+Microsoft-NetSh.reg
+System32/*.dll
+System32/*.DLL
+System32/**/*.mui
+System32/**/*.MUI

@@ -188,8 +188,8 @@ public partial class MainWindow
 
             var activeColor = System.Windows.Media.Color.FromArgb(255, 240, 244, 248);
             var currentColor = System.Windows.Media.Color.FromArgb(255, 59, 130, 246);
-            var dimColor = System.Windows.Media.Color.FromArgb(100, 130, 140, 170);
-            var sepColor = System.Windows.Media.Color.FromArgb(80, 130, 140, 170);
+            var dimColor = System.Windows.Media.Color.FromArgb(150, 145, 155, 185);
+            var sepColor = System.Windows.Media.Color.FromArgb(115, 130, 140, 170);
             var hoverColor = System.Windows.Media.Color.FromArgb(255, 100, 170, 255);
 
             void AddPart(string text, bool visited, bool current, int targetStep)
@@ -384,8 +384,8 @@ public partial class MainWindow
 
             var activeColor = System.Windows.Media.Color.FromArgb(255, 240, 244, 248);
             var currentColor = System.Windows.Media.Color.FromArgb(255, 59, 130, 246);
-            var dimColor = System.Windows.Media.Color.FromArgb(100, 130, 140, 170);
-            var sepColor = System.Windows.Media.Color.FromArgb(80, 130, 140, 170);
+            var dimColor = System.Windows.Media.Color.FromArgb(150, 145, 155, 185);
+            var sepColor = System.Windows.Media.Color.FromArgb(115, 130, 140, 170);
             var hoverColor = System.Windows.Media.Color.FromArgb(255, 100, 170, 255);
 
             void AddPart(string text, bool visited, bool current, Action? onClick = null)

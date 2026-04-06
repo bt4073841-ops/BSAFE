@@ -42,7 +42,8 @@ public partial class MainWindow
         {
             FontSize = 13,
             Margin = new Thickness(4, 0, 0, 0),
-            VerticalAlignment = VerticalAlignment.Center
+            VerticalAlignment = VerticalAlignment.Center,
+            Foreground = new SolidColorBrush(System.Windows.Media.Color.FromArgb(255, 230, 234, 242))
         };
         var breadcrumbBar = new Border
         {
@@ -292,6 +293,12 @@ public partial class MainWindow
         {
             case RecoveryDrvCatNet:
                 await RecoveryDrvRunAndLog("netsh", "interface", "show", "interface");
+                {
+                    var (wc, wo, wl) = await RecoveryEnvironment.TryStartWlansvcAsync();
+                    await Dispatcher.InvokeAsync(() => RecoveryDrvAppend(
+                        $"net start wlansvc (WLAN AutoConfig)\r\n{wl}\r\nexit {wc}\r\n{wo}", append: true));
+                }
+
                 await RecoveryDrvRunAndLog("netsh", "wlan", "show", "drivers");
                 return;
             case RecoveryDrvCatStorage:
@@ -345,8 +352,7 @@ public partial class MainWindow
 
     private async Task RecoveryDrvRunAndLog(string exeBase, params string[] argv)
     {
-        var (code, o) = await RecoveryEnvironment.RunSystemProcessArgvAsync(exeBase, argv);
-        var log = RecoveryEnvironment.FormatArgvForLog(exeBase, argv);
+        var (code, o, log) = await RecoveryEnvironment.RunSystemProcessArgvAsync(exeBase, argv);
         await Dispatcher.InvokeAsync(() => RecoveryDrvAppend($"{log}\r\nexit {code}\r\n{o}", append: true));
     }
 
@@ -406,8 +412,7 @@ public partial class MainWindow
         }
 
         var drvArgv = new[] { full };
-        var (code, o) = await RecoveryEnvironment.RunSystemProcessArgvAsync("drvload", drvArgv);
-        var drvLog = RecoveryEnvironment.FormatArgvForLog("drvload", drvArgv);
+        var (code, o, drvLog) = await RecoveryEnvironment.RunSystemProcessArgvAsync("drvload", drvArgv);
         await Dispatcher.InvokeAsync(() => RecoveryDrvAppend($"{drvLog}\r\nexit {code}\r\n{o}", append: true));
 
         if (code != 0)
@@ -415,8 +420,7 @@ public partial class MainWindow
             if (RecoveryEnvironment.TryGetSystemExecutablePath("pnputil", out var _))
             {
                 var pnpArgv = new[] { "/add-driver", full, "/install" };
-                var (c2, o2) = await RecoveryEnvironment.RunSystemProcessArgvAsync("pnputil", pnpArgv);
-                var pnpLog = RecoveryEnvironment.FormatArgvForLog("pnputil", pnpArgv);
+                var (c2, o2, pnpLog) = await RecoveryEnvironment.RunSystemProcessArgvAsync("pnputil", pnpArgv);
                 await Dispatcher.InvokeAsync(() => RecoveryDrvAppend($"{pnpLog}\r\nexit {c2}\r\n{o2}", append: true));
                 ShowFeedbackOnDispatcher(c2 == 0 ? "pnputil reported success." : "Driver load failed; see output.", c2 != 0);
                 return;
