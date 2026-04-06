@@ -1,6 +1,7 @@
 using System;
 using System.Diagnostics;
 using System.Globalization;
+using System.Threading;
 using System.IO;
 using System.Text;
 using System.Text.Json;
@@ -94,6 +95,9 @@ public partial class MainWindow
     private TextBlock? _recoverStoredKeyNote;
     private string _recoverSelectedRepo = "";
     private string? _recoverSelectedDest;
+
+    /// <summary>Incremented on each new preview request and on summary clear; stale async completions must not touch the UI.</summary>
+    private long _recoverSummarySeq;
 
     // Step 3: snapshots
     private ListView? _recoverSnapshotList;
@@ -2110,10 +2114,23 @@ public partial class MainWindow
 
     private void ClearRecoverBackupSummary()
     {
+        Interlocked.Increment(ref _recoverSummarySeq);
         if (_recoverBackupSummaryPanel != null)
             _recoverBackupSummaryPanel.Visibility = Visibility.Collapsed;
         if (_recoverBackupSummaryText != null)
             _recoverBackupSummaryText.Text = "";
+    }
+
+    private static bool RecoverSummaryTextIsBusyPlaceholder(string? t)
+    {
+        if (string.IsNullOrWhiteSpace(t)) return true;
+        return t.Contains("Refreshing backup summary", StringComparison.OrdinalIgnoreCase)
+               || t.Contains("Loading backup details", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private bool RecoverSummaryApplyIfCurrent(long seq)
+    {
+        return seq == Volatile.Read(ref _recoverSummarySeq);
     }
 
     private async Task RefreshRecoverBackupSummaryAsync(string repoRoot)
@@ -2122,9 +2139,14 @@ public partial class MainWindow
         var norm = NormalizeRepoPath(repoRoot);
         if (string.IsNullOrEmpty(norm)) return;
 
+        var seq = Interlocked.Increment(ref _recoverSummarySeq);
+
         await Dispatcher.InvokeAsync(() =>
         {
-            _recoverBackupSummaryText.Text = "Loading backup details...";
+            if (!RecoverSummaryApplyIfCurrent(seq)) return;
+            var t = _recoverBackupSummaryText.Text ?? "";
+            if (RecoverSummaryTextIsBusyPlaceholder(t))
+                _recoverBackupSummaryText.Text = "Refreshing backup summary...";
             _recoverBackupSummaryPanel.Visibility = Visibility.Visible;
         });
 
@@ -2247,6 +2269,7 @@ public partial class MainWindow
 
             await Dispatcher.InvokeAsync(() =>
             {
+                if (!RecoverSummaryApplyIfCurrent(seq)) return;
                 if (lines.Count == 0)
                 {
                     _recoverBackupSummaryText.Text =
@@ -2267,6 +2290,7 @@ public partial class MainWindow
         {
             await Dispatcher.InvokeAsync(() =>
             {
+                if (!RecoverSummaryApplyIfCurrent(seq)) return;
                 _recoverBackupSummaryText.Text =
                     "Could not load backup summary from the agent. You can still try Next if the service can access the folder.";
                 _recoverBackupSummaryPanel.Visibility = Visibility.Visible;
