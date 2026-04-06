@@ -18,10 +18,8 @@ using TextBox = System.Windows.Controls.TextBox;
 using ComboBox = System.Windows.Controls.ComboBox;
 using CheckBox = System.Windows.Controls.CheckBox;
 using ProgressBar = System.Windows.Controls.ProgressBar;
-using ListBox = System.Windows.Controls.ListBox;
 using Image = System.Windows.Controls.Image;
 using Orientation = System.Windows.Controls.Orientation;
-using SelectionMode = System.Windows.Controls.SelectionMode;
 using FontFamily = System.Windows.Media.FontFamily;
 using Run = System.Windows.Documents.Run;
 
@@ -117,7 +115,6 @@ public partial class MainWindow : Window
         var whiteOutlineCheckStyle = (Style)FindResource("EncryptCheckBoxStyle");
         foreach (var chk in new CheckBox[] { _dontVerifyCheck, _managerIgnoreCertCheck, _scheduleDayMon, _scheduleDayTue, _scheduleDayWed, _scheduleDayThu, _scheduleDayFri, _scheduleDaySat, _scheduleDaySun, _scheduleDayEvery })
             chk.Style = whiteOutlineCheckStyle;
-        Activated += OnActivated;
         BuildUi();
 
         _statusRefreshTimer = new DispatcherTimer { Interval = TimeSpan.FromMinutes(5) };
@@ -156,11 +153,6 @@ public partial class MainWindow : Window
             _ipcNotifyCts = null;
             System.Windows.Application.Current.Shutdown();
         };
-    }
-
-    private void OnActivated(object? sender, EventArgs e)
-    {
-        // WPF: no title bar customization like WinUI
     }
 
     [DllImport("dwmapi.dll")]

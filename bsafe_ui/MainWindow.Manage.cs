@@ -19,10 +19,8 @@ using TextBox = System.Windows.Controls.TextBox;
 using ComboBox = System.Windows.Controls.ComboBox;
 using CheckBox = System.Windows.Controls.CheckBox;
 using ProgressBar = System.Windows.Controls.ProgressBar;
-using ListBox = System.Windows.Controls.ListBox;
 using Image = System.Windows.Controls.Image;
 using Orientation = System.Windows.Controls.Orientation;
-using SelectionMode = System.Windows.Controls.SelectionMode;
 using FontFamily = System.Windows.Media.FontFamily;
 using Run = System.Windows.Documents.Run;
 

@@ -23,7 +23,6 @@ using ListViewItem = System.Windows.Controls.ListViewItem;
 using Binding = System.Windows.Data.Binding;
 using Control = System.Windows.Controls.Control;
 using Cursors = System.Windows.Input.Cursors;
-using SystemColors = System.Windows.SystemColors;
 using Orientation = System.Windows.Controls.Orientation;
 using FontFamily = System.Windows.Media.FontFamily;
 using Run = System.Windows.Documents.Run;

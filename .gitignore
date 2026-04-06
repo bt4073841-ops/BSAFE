@@ -54,6 +54,9 @@ licensing-php/lic-data/
 # Licensing PHP generated / packaged artifacts (not compile-time but regeneratable)
 licensing-php/jwt.zip
 licensing-php/public.zip
+# Ad-hoc DB / legal exports (do not commit)
+licensing-php/migrations.zip
+licensing-php/legal.zip
 
 # Visual Studio 2015/2017 cache/options directory
 .vs/
