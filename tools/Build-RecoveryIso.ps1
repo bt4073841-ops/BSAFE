@@ -2003,7 +2003,7 @@ $tail
         $vbsHead = @(
             'Option Explicit'
             ''' Auto-generated: head matches BootHidden.vbs; tail from BootPeCoreFragment.vbs (see tools/Verify-PeBootScriptParity.ps1).'
-            'Dim sh, fso, base, exe, drvBat, drvVbs, ws, doneFlag, splashHta, tmpDir, df, netcfgExe, comspec, wpeExe, netExe'
+            'Dim sh, fso, base, exe, drvBat, drvVbs, ws, doneFlag, splashHta, tmpDir, df, netcfgExe, comspec, wpeExe, netExe, stackCmd'
             'Const Hidden = 0'
             'Const ShowNormal = 1'
             ''
