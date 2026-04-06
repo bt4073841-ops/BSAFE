@@ -52,6 +52,13 @@
   .hint { font-size: 11px; margin-top: 6px; color: #7a849e; }
 </style>
 <script language="JScript">
+/* Resize before first paint where possible so the desktop is covered immediately. */
+try {
+  window.resizeTo(screen.availWidth, screen.availHeight);
+  window.moveTo(0, 0);
+} catch (e0) {}
+</script>
+<script language="JScript">
 var shell = new ActiveXObject("WScript.Shell");
 var fso = new ActiveXObject("Scripting.FileSystemObject");
 var donePath = shell.ExpandEnvironmentStrings("%SystemRoot%\\Temp\\BSAFE_wpeinit.done");

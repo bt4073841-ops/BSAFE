@@ -296,7 +296,7 @@ public partial class MainWindow
                 {
                     var (wc, wo, wl) = await RecoveryEnvironment.TryStartWlansvcAsync();
                     await Dispatcher.InvokeAsync(() => RecoveryDrvAppend(
-                        $"net start wlansvc (WLAN AutoConfig)\r\n{wl}\r\nexit {wc}\r\n{wo}", append: true));
+                        $"WLAN stack: RpcSs; nsi; wlansvc\r\n{wl}\r\nexit {wc} (wlansvc)\r\n{wo}", append: true));
                 }
 
                 await RecoveryDrvRunAndLog("netsh", "wlan", "show", "drivers");

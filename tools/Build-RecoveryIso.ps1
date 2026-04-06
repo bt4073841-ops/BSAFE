@@ -11,6 +11,7 @@
   Alternatively, run tools\Export-PeWifiResourcesFromWinRe.ps1 once to fill tools\PeWifiResources (gitignored DLLs + Microsoft-NetSh.reg); Build-RecoveryIso overlays that folder after packages and WinRE merge when tools\PeWifiResources\System32\wlancfg.dll exists.
 
   On each run, tools/Verify-PeBootScriptParity.ps1 checks that BootHidden.vbs and BootPeCoreFragment.vbs stay aligned; System32\BsafePeBoot.vbs is built from the same fragment when winpeshl direct launch is enabled.
+  When install.wim|install.esd is resolved, the build injects a filtered driver set by default: Ethernet and Wi-Fi (Net), chipset and platform (System), USB, and mass storage (HDC, SCSIAdapter, DiskDrive, MTD). Use -InjectAllDriversFromInstallWim for the entire exportable store (much larger boot.wim). Use -SkipDriverInjectFromInstallMedia to inject nothing from setup media.
 
 .PARAMETER WorkDir
   WinPE working directory (default: repo\dist\winpe-work). Removed before copype if present.
@@ -79,10 +80,16 @@
   Do not merge netsh wlan from WinRE (skips host, env, install-image extraction, and download resolution for this step). tools\PeWifiResources is still applied when System32\wlancfg.dll is present there.
 
 .PARAMETER InjectNetStorageDriversFromInstallWim
-  After WLAN merge / PeWifiResources, export third-party drivers from a Windows install image (install.wim or install.esd) at -DriverInjectInstallWimIndex, keep only device-setup classes Net, SCSIAdapter, HDC, and USB, and DISM Add-Driver them into the mounted WinPE image. Increases boot.wim size. Path resolution: -DriverInjectInstallWim, else BSAFE_INSTALL_WIM, else any ready drive\sources\install.wim|install.esd.
+  No longer changes behavior: the default install-image inject already uses the core hardware class filter. Kept for backward compatibility with older scripts.
+
+.PARAMETER InjectAllDriversFromInstallWim
+  After WLAN merge / PeWifiResources, DISM Export-Driver (entire third-party store) then Add-Driver /Recurse into WinPE. Much larger than the default filtered inject. Omit this switch for Ethernet, Wi-Fi, chipset, USB, and mass-storage classes only.
+
+.PARAMETER SkipDriverInjectFromInstallMedia
+  Do not inject drivers from install.wim|install.esd even when that image is found. Does not affect USB folder BSAFE-PE-Drivers or other driver sources.
 
 .PARAMETER DriverInjectInstallWim
-  Path to install.wim or install.esd used only when -InjectNetStorageDriversFromInstallWim is set (optional if env or disc detection finds media).
+  Path to install.wim or install.esd for driver inject (optional if BSAFE_INSTALL_WIM or disc detection finds media).
 
 .PARAMETER DriverInjectInstallWimIndex
   1-based WIM/ESD index to mount for driver export (default 1). Use the same index as the Windows edition you are targeting (e.g. Pro). List indices with: dism /Get-WimInfo /WimFile:path\to\install.wim
@@ -95,7 +102,13 @@
   .\tools\Build-RecoveryIso.ps1 -UsbDrive I
 
 .EXAMPLE
-  .\tools\Build-RecoveryIso.ps1 -InjectNetStorageDriversFromInstallWim -DriverInjectInstallWim "E:\sources\install.wim" -DriverInjectInstallWimIndex 6
+  .\tools\Build-RecoveryIso.ps1 -UsbDrive I -DriverInjectInstallWim "E:\sources\install.wim" -DriverInjectInstallWimIndex 6
+
+.EXAMPLE
+  .\tools\Build-RecoveryIso.ps1 -SkipDriverInjectFromInstallMedia
+
+.EXAMPLE
+  .\tools\Build-RecoveryIso.ps1 -UsbDrive I -InjectAllDriversFromInstallWim -DriverInjectInstallWim "E:\sources\install.wim" -DriverInjectInstallWimIndex 6
 #>
 param(
     [string] $WorkDir = "",
@@ -120,6 +133,8 @@ param(
     [switch] $AllowRecoveryMediaWithoutWifi,
     [switch] $SkipAutoPeWifiResourcesExport,
     [switch] $InjectNetStorageDriversFromInstallWim,
+    [switch] $InjectAllDriversFromInstallWim,
+    [switch] $SkipDriverInjectFromInstallMedia,
     [string] $DriverInjectInstallWim = "",
     [int] $DriverInjectInstallWimIndex = 1
 )
@@ -451,6 +466,236 @@ function Get-BsafeWinPeWlanMuiHostBaseNames {
     return @((Get-BsafeWinPeWlanDllFileNames) + @('netsh.exe'))
 }
 
+# Offline SYSTEM hive loaded as HKLM\<HiveName> (e.g. BSAFE_WR_SYS). Returns ControlSet001-style name.
+function Get-BsafeOfflineSystemControlSetName {
+    param([Parameter(Mandatory = $true)] [string] $HiveMountName)
+    $tmp = Join-Path $env:TEMP ("bsafe-cs-" + [Guid]::NewGuid().ToString("N") + ".txt")
+    try {
+        $p = Start-Process -FilePath "reg.exe" -ArgumentList @("query", "HKLM\$HiveMountName\Select", "/v", "Current") `
+            -Wait -PassThru -NoNewWindow -RedirectStandardOutput $tmp
+        if ($p.ExitCode -ne 0 -or -not (Test-Path -LiteralPath $tmp)) {
+            return "ControlSet001"
+        }
+        $t = [System.IO.File]::ReadAllText($tmp)
+        $m = [regex]::Match($t, 'REG_DWORD\s+0x([0-9a-fA-F]+)')
+        if (-not $m.Success) {
+            return "ControlSet001"
+        }
+        $n = [Convert]::ToInt32($m.Groups[1].Value, 16)
+        if ($n -lt 1) { return "ControlSet001" }
+        return ('ControlSet{0:d3}' -f $n)
+    }
+    catch {
+        return "ControlSet001"
+    }
+    finally {
+        Remove-Item -LiteralPath $tmp -ErrorAction SilentlyContinue
+    }
+}
+
+# DependOnService (REG_MULTI_SZ) from an offline SYSTEM hive loaded at HKLM\<HiveMountName>.
+function Get-BsafeOfflineServiceDependOnNames {
+    param(
+        [Parameter(Mandatory = $true)] [string] $HiveMountName,
+        [Parameter(Mandatory = $true)] [string] $ControlSet,
+        [Parameter(Mandatory = $true)] [string] $ServiceName
+    )
+    $regPath = "Registry::HKLM\$HiveMountName\$ControlSet\Services\$ServiceName"
+    if (-not (Test-Path -LiteralPath $regPath)) {
+        return @()
+    }
+    try {
+        $prop = Get-ItemProperty -LiteralPath $regPath -ErrorAction Stop
+    }
+    catch {
+        return @()
+    }
+    if ($null -eq $prop.DependOnService) {
+        return @()
+    }
+    $v = $prop.DependOnService
+    if ($v -is [System.Array]) {
+        return @(
+            $v |
+                ForEach-Object { if ($null -ne $_) { [string]$_ } } |
+                Where-Object { -not [string]::IsNullOrWhiteSpace($_) }
+        )
+    }
+    $s = [string]$v
+    if ([string]::IsNullOrWhiteSpace($s)) {
+        return @()
+    }
+    return @($s.Trim())
+}
+
+# DependOnGroup (REG_MULTI_SZ): load-order groups that must be satisfied before SCM starts the service (wlansvc often lists e.g. NDIS).
+function Get-BsafeOfflineServiceDependOnGroupNames {
+    param(
+        [Parameter(Mandatory = $true)] [string] $HiveMountName,
+        [Parameter(Mandatory = $true)] [string] $ControlSet,
+        [Parameter(Mandatory = $true)] [string] $ServiceName
+    )
+    $regPath = "Registry::HKLM\$HiveMountName\$ControlSet\Services\$ServiceName"
+    if (-not (Test-Path -LiteralPath $regPath)) {
+        return @()
+    }
+    try {
+        $prop = Get-ItemProperty -LiteralPath $regPath -ErrorAction Stop
+    }
+    catch {
+        return @()
+    }
+    if ($null -eq $prop.DependOnGroup) {
+        return @()
+    }
+    $v = $prop.DependOnGroup
+    if ($v -is [System.Array]) {
+        return @(
+            $v |
+                ForEach-Object { if ($null -ne $_) { [string]$_ } } |
+                Where-Object { -not [string]::IsNullOrWhiteSpace($_) }
+        )
+    }
+    $s = [string]$v
+    if ([string]::IsNullOrWhiteSpace($s)) {
+        return @()
+    }
+    return @($s.Trim())
+}
+
+# Service keys whose Group (REG_SZ) equals the load-order group name on the source hive.
+function Get-BsafeOfflineServiceNamesInLoadOrderGroup {
+    param(
+        [Parameter(Mandatory = $true)] [string] $HiveMountName,
+        [Parameter(Mandatory = $true)] [string] $ControlSet,
+        [Parameter(Mandatory = $true)] [string] $GroupName
+    )
+    if ([string]::IsNullOrWhiteSpace($GroupName)) {
+        return @()
+    }
+    $gWant = $GroupName.Trim()
+    $servicesRoot = "Registry::HKLM\$HiveMountName\$ControlSet\Services"
+    if (-not (Test-Path -LiteralPath $servicesRoot)) {
+        return @()
+    }
+    $out = New-Object System.Collections.Generic.List[string]
+    foreach ($sk in Get-ChildItem -LiteralPath $servicesRoot -ErrorAction SilentlyContinue) {
+        try {
+            $gp = Get-ItemProperty -LiteralPath $sk.PSPath -Name Group -ErrorAction SilentlyContinue
+            if ($null -eq $gp) { continue }
+            $g = [string]$gp.Group
+            if ([string]::IsNullOrWhiteSpace($g)) { continue }
+            if ($g.Equals($gWant, [StringComparison]::OrdinalIgnoreCase)) {
+                $out.Add($sk.PSChildName)
+            }
+        }
+        catch {
+        }
+    }
+    return @($out)
+}
+
+# Copies Services\wlansvc and any of its dependency services that are missing under PE offline SYSTEM (fixes net start wlansvc error 1075).
+function Invoke-BsafeMergeWlansvcServiceOffline {
+    param(
+        [Parameter(Mandatory = $true)] [string] $WinReSystemHivePath,
+        [Parameter(Mandatory = $true)] [string] $PeSystemHivePath
+    )
+    if (-not (Test-Path -LiteralPath $WinReSystemHivePath) -or -not (Test-Path -LiteralPath $PeSystemHivePath)) {
+        return $false
+    }
+    $hnWr = "BSAFE_WSYS_" + [Guid]::NewGuid().ToString("N").Substring(0, 10)
+    $hnPe = "BSAFE_PSYS_" + [Guid]::NewGuid().ToString("N").Substring(0, 10)
+    $pw1 = Start-Process -FilePath "reg.exe" -ArgumentList @("load", "HKLM\$hnWr", $WinReSystemHivePath) -Wait -PassThru -NoNewWindow
+    if ($pw1.ExitCode -ne 0) {
+        Write-Warning "wlansvc merge: reg load WinRE SYSTEM failed (exit $($pw1.ExitCode))."
+        return $false
+    }
+    $pw2 = Start-Process -FilePath "reg.exe" -ArgumentList @("load", "HKLM\$hnPe", $PeSystemHivePath) -Wait -PassThru -NoNewWindow
+    if ($pw2.ExitCode -ne 0) {
+        Start-Process -FilePath "reg.exe" -ArgumentList @("unload", "HKLM\$hnWr") -Wait -NoNewWindow | Out-Null
+        Write-Warning "wlansvc merge: reg load PE SYSTEM failed (exit $($pw2.ExitCode))."
+        return $false
+    }
+    try {
+        $csWr = Get-BsafeOfflineSystemControlSetName -HiveMountName $hnWr
+        $csPe = Get-BsafeOfflineSystemControlSetName -HiveMountName $hnPe
+
+        function Test-BsafeOfflineRegKeyExists {
+            param([string] $RegPath)
+            $p = Start-Process -FilePath "reg.exe" -ArgumentList @("query", $RegPath) -Wait -PassThru -NoNewWindow
+            return ($p.ExitCode -eq 0)
+        }
+
+        function Copy-BsafeWinReServiceToPeIfNeeded {
+            param([string] $Svc)
+            $src = "HKLM\$hnWr\$csWr\Services\$Svc"
+            $dst = "HKLM\$hnPe\$csPe\Services\$Svc"
+            if (-not (Test-BsafeOfflineRegKeyExists -RegPath $src)) {
+                Write-Warning "wlansvc merge: WinRE SYSTEM has no Services\$Svc (skipped)."
+                return $false
+            }
+            $overwrite = ($Svc -eq 'wlansvc')
+            if (-not $overwrite -and (Test-BsafeOfflineRegKeyExists -RegPath $dst)) {
+                return $true
+            }
+            $pc = Start-Process -FilePath "reg.exe" -ArgumentList @("copy", $src, $dst, "/s", "/f") -Wait -PassThru -NoNewWindow
+            if ($pc.ExitCode -ne 0) {
+                Write-Warning "wlansvc merge: reg copy Services\$Svc failed (exit $($pc.ExitCode))."
+                return $false
+            }
+            if ($Svc -ne 'wlansvc') {
+                Write-Host "    Merged missing dependency service '$Svc' from WinRE SYSTEM into PE." -ForegroundColor DarkGray
+            }
+            return $true
+        }
+
+        $visited = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+        $wlansvcOk = $false
+
+        function Merge-BsafeWlansvcDependencyWalk {
+            param([string] $Svc)
+            if ($visited.Contains($Svc)) {
+                return
+            }
+            [void]$visited.Add($Svc)
+            foreach ($dep in (Get-BsafeOfflineServiceDependOnNames -HiveMountName $hnWr -ControlSet $csWr -ServiceName $Svc)) {
+                Merge-BsafeWlansvcDependencyWalk -Svc $dep
+            }
+            foreach ($grp in (Get-BsafeOfflineServiceDependOnGroupNames -HiveMountName $hnWr -ControlSet $csWr -ServiceName $Svc)) {
+                foreach ($mem in (Get-BsafeOfflineServiceNamesInLoadOrderGroup -HiveMountName $hnWr -ControlSet $csWr -GroupName $grp)) {
+                    Merge-BsafeWlansvcDependencyWalk -Svc $mem
+                }
+            }
+            if ($Svc -eq 'wlansvc') {
+                if (Copy-BsafeWinReServiceToPeIfNeeded -Svc $Svc) {
+                    $script:wlansvcOk = $true
+                }
+            }
+            else {
+                $null = Copy-BsafeWinReServiceToPeIfNeeded -Svc $Svc
+            }
+        }
+
+        $script:wlansvcOk = $false
+        Merge-BsafeWlansvcDependencyWalk -Svc 'wlansvc'
+        $dgWl = @(Get-BsafeOfflineServiceDependOnGroupNames -HiveMountName $hnWr -ControlSet $csWr -ServiceName 'wlansvc')
+        if ($dgWl.Count -gt 0) {
+            Write-Host "  wlansvc merge: WinRE DependOnGroup: $($dgWl -join ', '); walked WinRE services in those load-order groups (registry merged where missing on PE)." -ForegroundColor DarkGray
+        }
+
+        if (-not $script:wlansvcOk) {
+            Write-Warning "wlansvc merge: Services\wlansvc was not copied from WinRE (see messages above)."
+            return $false
+        }
+        return $true
+    }
+    finally {
+        Start-Process -FilePath "reg.exe" -ArgumentList @("unload", "HKLM\$hnWr") -Wait -NoNewWindow | Out-Null
+        Start-Process -FilePath "reg.exe" -ArgumentList @("unload", "HKLM\$hnPe") -Wait -NoNewWindow | Out-Null
+    }
+}
+
 <#
 .SYNOPSIS
   Merges WLAN netsh support from a mounted WinRE image into an offline WinPE mount (boot.wim).
@@ -468,9 +713,10 @@ function Merge-BsafeWinPeWlanFromWinRe {
         [Parameter(Mandatory = $true)] [string] $ScratchMountDir
     )
 
+    $mergeFail = [PSCustomObject]@{ WlanDllPresent = $false; WlansvcRegistryMerged = $false }
     if (-not (Test-Path -LiteralPath $WinReWimPath)) {
         Write-Warning "Merge-BsafeWinPeWlanFromWinRe: file not found: $WinReWimPath"
-        return $false
+        return $mergeFail
     }
 
     if (Test-Path -LiteralPath $ScratchMountDir) {
@@ -487,7 +733,7 @@ function Merge-BsafeWinPeWlanFromWinRe {
             & dism.exe /Mount-Image /ImageFile:$WinReWimPath /Index:$Index /MountDir:$ScratchMountDir
             if ($LASTEXITCODE -ne 0) {
                 Write-Warning "DISM could not mount WinRE WIM (exit $LASTEXITCODE). Wi-Fi merge skipped."
-                return $false
+                return $mergeFail
             }
         }
         $mounted = $true
@@ -496,7 +742,7 @@ function Merge-BsafeWinPeWlanFromWinRe {
         $peSys = Join-Path $PeMount "Windows\System32"
         if (-not (Test-Path -LiteralPath $wrSys) -or -not (Test-Path -LiteralPath $peSys)) {
             Write-Warning "System32 missing under WinRE or PE mount."
-            return $false
+            return $mergeFail
         }
 
         $dlls = Get-BsafeWinPeWlanDllFileNames
@@ -531,7 +777,7 @@ function Merge-BsafeWinPeWlanFromWinRe {
         $peSoft = Join-Path $PeMount "Windows\System32\config\SOFTWARE"
         if (-not (Test-Path -LiteralPath $wrSoft) -or -not (Test-Path -LiteralPath $peSoft)) {
             Write-Warning "SOFTWARE hive path missing; wlan netsh context may be incomplete."
-            return (Test-Path -LiteralPath (Join-Path $peSys "wlancfg.dll"))
+            return [PSCustomObject]@{ WlanDllPresent = (Test-Path -LiteralPath (Join-Path $peSys "wlancfg.dll")); WlansvcRegistryMerged = $false }
         }
 
         $hnWre = "BSAFE_WRE_" + [Guid]::NewGuid().ToString("N").Substring(0, 12)
@@ -539,13 +785,13 @@ function Merge-BsafeWinPeWlanFromWinRe {
         $pw = Start-Process -FilePath "reg.exe" -ArgumentList @("load", "HKLM\$hnWre", $wrSoft) -Wait -PassThru -NoNewWindow
         if ($pw.ExitCode -ne 0) {
             Write-Warning "reg load WinRE SOFTWARE failed (exit $($pw.ExitCode))."
-            return (Test-Path -LiteralPath (Join-Path $peSys "wlancfg.dll"))
+            return [PSCustomObject]@{ WlanDllPresent = (Test-Path -LiteralPath (Join-Path $peSys "wlancfg.dll")); WlansvcRegistryMerged = $false }
         }
         $pw2 = Start-Process -FilePath "reg.exe" -ArgumentList @("load", "HKLM\$hnPe", $peSoft) -Wait -PassThru -NoNewWindow
         if ($pw2.ExitCode -ne 0) {
             Start-Process -FilePath "reg.exe" -ArgumentList @("unload", "HKLM\$hnWre") -Wait -NoNewWindow | Out-Null
             Write-Warning "reg load PE SOFTWARE failed (exit $($pw2.ExitCode))."
-            return (Test-Path -LiteralPath (Join-Path $peSys "wlancfg.dll"))
+            return [PSCustomObject]@{ WlanDllPresent = (Test-Path -LiteralPath (Join-Path $peSys "wlancfg.dll")); WlansvcRegistryMerged = $false }
         }
 
         try {
@@ -570,11 +816,24 @@ function Merge-BsafeWinPeWlanFromWinRe {
             Start-Process -FilePath "reg.exe" -ArgumentList @("unload", "HKLM\$hnPe") -Wait -NoNewWindow | Out-Null
         }
 
+        $wrSysHive = Join-Path $ScratchMountDir "Windows\System32\config\SYSTEM"
+        $peSysHive = Join-Path $PeMount "Windows\System32\config\SYSTEM"
+        $wlRegMerged = $false
+        if ((Test-Path -LiteralPath $wrSysHive) -and (Test-Path -LiteralPath $peSysHive)) {
+            if (Invoke-BsafeMergeWlansvcServiceOffline -WinReSystemHivePath $wrSysHive -PeSystemHivePath $peSysHive) {
+                Write-Host "  Merged Services\wlansvc and missing DependOnService keys from WinRE SYSTEM into PE (fixes net start error 1075)." -ForegroundColor DarkGray
+                $wlRegMerged = $true
+            }
+        }
+        else {
+            Write-Warning "WinRE/PE SYSTEM hive path missing; wlansvc service was not merged from WinRE."
+        }
+
         $ok = Test-Path -LiteralPath (Join-Path $peSys "wlancfg.dll")
         if ($ok) {
             Write-Host "WinRE Wi-Fi merge: wlancfg.dll is present under PE. Add Wi-Fi drivers (USB folder or DISM) for your hardware." -ForegroundColor Green
         }
-        return $ok
+        return [PSCustomObject]@{ WlanDllPresent = $ok; WlansvcRegistryMerged = $wlRegMerged }
     }
     finally {
         if ($mounted) {
@@ -589,17 +848,40 @@ function Merge-BsafeWinPeWlanFromWinRe {
     }
 }
 
+# Remap only [HKEY\...] lines so value data (hex, paths) is never touched by ControlSet substitution.
+function Rewrite-BsafeRegFileControlSetInKeyPathsOnly {
+    param(
+        [Parameter(Mandatory = $true)] [string] $RegText,
+        [Parameter(Mandatory = $true)] [string] $TargetControlSet
+    )
+    $lines = $RegText -split "`r`n|`r|`n"
+    $out = New-Object System.Collections.Generic.List[string]
+    foreach ($line in $lines) {
+        if ($line -match '^\[(.+)\]\s*$') {
+            $p = $matches[1]
+            $p2 = [regex]::Replace($p, '\\ControlSet\d{3}\\', '\' + $TargetControlSet + '\', [System.Text.RegularExpressions.RegexOptions]::IgnoreCase)
+            $out.Add('[' + $p2 + ']')
+        }
+        else {
+            $out.Add($line)
+        }
+    }
+    return ($out -join "`r`n")
+}
+
 <#
 .SYNOPSIS
   Overlays WLAN DLLs and Microsoft\NetSh registry from tools\PeWifiResources into an offline WinPE mount.
 
 .NOTES
-  Populate the folder with tools\Export-PeWifiResourcesFromWinRe.ps1 (gitignored). Registry file must use hive name BSAFE_PE_WIFI_RES (the export script produces that).
+  Populate the folder with tools\Export-PeWifiResourcesFromWinRe.ps1 (gitignored). Registry files use hive names BSAFE_PE_WIFI_RES (NetSh) and BSAFE_PE_WIFI_SYS (wlansvc plus DependOnService closure) as produced by the export script.
+  When -SkipWlansvcServiceRegistryImport is set (WinRE merge already copied wlansvc + dependencies via reg copy), skip Wlansvc-Service.reg: re-importing the merged export often fails with "Error accessing the registry" (Security descriptors / VirtualizationManager vs existing keys).
 #>
 function Apply-BsafeWinPeWlanFromResourceFolder {
     param(
         [Parameter(Mandatory = $true)] [string] $PeMount,
-        [Parameter(Mandatory = $true)] [string] $ResourceRoot
+        [Parameter(Mandatory = $true)] [string] $ResourceRoot,
+        [switch] $SkipWlansvcServiceRegistryImport
     )
 
     $sysSrc = Join-Path $ResourceRoot "System32"
@@ -677,6 +959,67 @@ function Apply-BsafeWinPeWlanFromResourceFolder {
         Start-Process -FilePath "reg.exe" -ArgumentList @("unload", "HKLM\$hn") -Wait -NoNewWindow | Out-Null
     }
 
+    $peSysHive = Join-Path $PeMount "Windows\System32\config\SYSTEM"
+    $wlansvcReg = Join-Path $ResourceRoot "Wlansvc-Service.reg"
+    if ($SkipWlansvcServiceRegistryImport -and (Test-Path -LiteralPath $wlansvcReg)) {
+        Write-Host "  PeWifiResources: skipped Wlansvc-Service.reg import (WinRE merge already applied wlansvc + dependency keys to PE SYSTEM; re-import often fails with 'Error accessing the registry')." -ForegroundColor DarkGray
+    }
+    elseif ((Test-Path -LiteralPath $peSysHive) -and (Test-Path -LiteralPath $wlansvcReg)) {
+        $hnSys = "BSAFE_PE_WIFI_SYS"
+        $pws = Start-Process -FilePath "reg.exe" -ArgumentList @("load", "HKLM\$hnSys", $peSysHive) -Wait -PassThru -NoNewWindow
+        if ($pws.ExitCode -ne 0) {
+            Write-Warning "PeWifiResources: reg load PE SYSTEM for wlansvc failed (exit $($pws.ExitCode))."
+        }
+        else {
+            try {
+                # Exported .reg uses WinRE's ControlSet00N; PE offline SYSTEM may use a different current control set.
+                $csPe = Get-BsafeOfflineSystemControlSetName -HiveMountName $hnSys
+                $bytes = [System.IO.File]::ReadAllBytes($wlansvcReg)
+                $regText = if ($bytes.Length -ge 2 -and $bytes[0] -eq 0xFF -and $bytes[1] -eq 0xFE) {
+                    [System.Text.Encoding]::Unicode.GetString($bytes, 2, $bytes.Length - 2)
+                }
+                elseif ($bytes.Length -ge 3 -and $bytes[0] -eq 0xEF -and $bytes[1] -eq 0xBB -and $bytes[2] -eq 0xBF) {
+                    [System.Text.Encoding]::UTF8.GetString($bytes, 3, $bytes.Length - 3)
+                }
+                else {
+                    [System.Text.Encoding]::UTF8.GetString($bytes)
+                }
+                $rewritten = Rewrite-BsafeRegFileControlSetInKeyPathsOnly -RegText $regText -TargetControlSet $csPe
+                if (-not [string]::Equals($regText, $rewritten, [StringComparison]::Ordinal)) {
+                    Write-Host "  PeWifiResources: remapped Wlansvc-Service.reg key paths to PE current $csPe." -ForegroundColor DarkGray
+                }
+                $tmpWl = Join-Path $env:TEMP ("bsafe-wlansvcreg-" + [Guid]::NewGuid().ToString("N") + ".reg")
+                $utf16Out = New-Object System.Text.UnicodeEncoding $false, $true
+                [System.IO.File]::WriteAllText($tmpWl, $rewritten, $utf16Out)
+                try {
+                    $ir2 = Start-Process -FilePath "reg.exe" -ArgumentList @("import", $tmpWl) -Wait -PassThru -NoNewWindow
+                    if ($ir2.ExitCode -eq 0) {
+                        Write-Host "  PeWifiResources: imported Wlansvc-Service.reg into offline PE SYSTEM." -ForegroundColor DarkGray
+                    }
+                    else {
+                        Write-Warning "PeWifiResources: Wlansvc-Service.reg import failed (exit $($ir2.ExitCode)); retrying original file without ControlSet remap."
+                        $ir3 = Start-Process -FilePath "reg.exe" -ArgumentList @("import", $wlansvcReg) -Wait -PassThru -NoNewWindow
+                        if ($ir3.ExitCode -eq 0) {
+                            Write-Host "  PeWifiResources: imported original Wlansvc-Service.reg (remap may have been unnecessary)." -ForegroundColor DarkGray
+                        }
+                        else {
+                            Write-Warning "PeWifiResources: Wlansvc-Service.reg import failed again (exit $($ir3.ExitCode)). If WinRE merge ran, you can ignore this; otherwise re-export PeWifiResources."
+                        }
+                    }
+                }
+                finally {
+                    Remove-Item -LiteralPath $tmpWl -Force -ErrorAction SilentlyContinue
+                }
+            }
+            finally {
+                Start-Process -FilePath "reg.exe" -ArgumentList @("unload", "HKLM\$hnSys") -Wait -NoNewWindow | Out-Null
+            }
+        }
+    }
+    elseif (-not (Test-Path -LiteralPath $wlansvcReg)) {
+        Write-Warning "PeWifiResources: Wlansvc-Service.reg missing; net start wlansvc may fail until you re-run Export-PeWifiResourcesFromWinRe.ps1."
+    }
+
     $ok = Test-Path -LiteralPath (Join-Path $peSys "wlancfg.dll")
     if ($ok) {
         Write-Host "PeWifiResources: overlay complete. Add Wi-Fi drivers for your hardware." -ForegroundColor Green
@@ -694,6 +1037,26 @@ function Find-BsafeSourcesInstallImage {
         }
     }
     return $null
+}
+
+function Resolve-BsafeDriverInjectInstallWimPath {
+    param([string] $DriverInjectInstallWimParam)
+    $dip = if ($null -eq $DriverInjectInstallWimParam) { "" } else { $DriverInjectInstallWimParam.Trim() }
+    if ([string]::IsNullOrWhiteSpace($dip)) {
+        $dip = if (-not [string]::IsNullOrWhiteSpace($env:BSAFE_INSTALL_WIM)) { $env:BSAFE_INSTALL_WIM.Trim() } else { "" }
+    }
+    if ([string]::IsNullOrWhiteSpace($dip)) {
+        $dip = Find-BsafeSourcesInstallImage
+    }
+    if ([string]::IsNullOrWhiteSpace($dip) -or -not (Test-Path -LiteralPath $dip)) {
+        return $null
+    }
+    try {
+        return [System.IO.Path]::GetFullPath($dip)
+    }
+    catch {
+        return $null
+    }
 }
 
 function Export-BsafeWinReWimFromInstallImage {
@@ -747,8 +1110,21 @@ function Export-BsafeWinReWimFromInstallImage {
     return $null
 }
 
-function Get-BsafeNetStorageDriverSetupClassNames {
-    return @('Net', 'SCSIAdapter', 'HDC', 'USB')
+# Setup classes aligned with recovery PE goals: wired and wireless Ethernet (Net), chipset/platform (System), USB, mass storage (HDC, SCSI, disk, MTD).
+function Get-BsafePeCoreHardwareDriverSetupClassMap {
+    return @{
+        'Net'           = '4d36e972-e325-11ce-bfc1-08002be10318'
+        'System'        = '4d36e97d-e325-11ce-bfc1-08002be10318'
+        'USB'           = '36fc9e60-c465-11cf-8056-444553540000'
+        'SCSIAdapter'   = '4d36e97b-e325-11ce-bfc1-08002be10318'
+        'HDC'           = '4d36e96a-e325-11ce-bfc1-08002be10318'
+        'DiskDrive'     = '4d36e967-e325-11ce-bfc1-08002be10318'
+        'MTD'           = '4d36e980-e325-11ce-bfc1-08002be10318'
+    }
+}
+
+function Get-BsafePeCoreHardwareDriverSetupClassNames {
+    return @((Get-BsafePeCoreHardwareDriverSetupClassMap).Keys)
 }
 
 function Normalize-BsafeDriverClassGuidToken {
@@ -759,7 +1135,7 @@ function Normalize-BsafeDriverClassGuidToken {
     return $t.ToLowerInvariant()
 }
 
-function Test-BsafeInfMatchesNetStorageDriverFilter {
+function Test-BsafeInfMatchesPeCoreHardwareDriverFilter {
     param([Parameter(Mandatory = $true)] [string] $InfPath)
     if (-not (Test-Path -LiteralPath $InfPath)) { return $false }
     try {
@@ -768,13 +1144,9 @@ function Test-BsafeInfMatchesNetStorageDriverFilter {
     catch {
         return $false
     }
-    $wantNames = @(Get-BsafeNetStorageDriverSetupClassNames)
-    $wantGuids = @(
-        '4d36e972-e325-11ce-bfc1-08002be10318',
-        '4d36e97b-e325-11ce-bfc1-08002be10318',
-        '4d36e96a-e325-11ce-bfc1-08002be10318',
-        '36fc9e60-c465-11cf-8056-444553540000'
-    )
+    $map = Get-BsafePeCoreHardwareDriverSetupClassMap
+    $wantNames = @($map.Keys)
+    $wantGuids = @($map.Values | ForEach-Object { Normalize-BsafeDriverClassGuidToken $_ })
     $mClass = [regex]::Match($text, '(?im)^\s*Class\s*=\s*(.+)$')
     if ($mClass.Success) {
         $cn = $mClass.Groups[1].Value.Trim().Trim([char]0x22, [char]0x27)
@@ -786,13 +1158,14 @@ function Test-BsafeInfMatchesNetStorageDriverFilter {
     if ($mG.Success) {
         $g = Normalize-BsafeDriverClassGuidToken $mG.Groups[1].Value
         foreach ($w in $wantGuids) {
-            if ($g.Equals((Normalize-BsafeDriverClassGuidToken $w), [StringComparison]::OrdinalIgnoreCase)) { return $true }
+            if ($g.Equals($w, [StringComparison]::OrdinalIgnoreCase)) { return $true }
         }
     }
     return $false
 }
 
-function Invoke-BsafeInjectNetStorageDriversFromInstallWim {
+# Exports every package DISM can export from the install image driver store (third-party / staged), then merges into WinPE.
+function Invoke-BsafeInjectAllDriversFromInstallWim {
     param(
         [Parameter(Mandatory = $true)] [string] $PeMount,
         [Parameter(Mandatory = $true)] [string] $InstallImagePath,
@@ -802,16 +1175,99 @@ function Invoke-BsafeInjectNetStorageDriversFromInstallWim {
 
     $validIdx = @(Get-BsafeDismWimIndices -WimPath $InstallImagePath)
     if ($validIdx.Count -eq 0) {
-        Write-Warning "Driver inject: could not list indices for: $InstallImagePath"
+        Write-Warning "Full driver inject: could not list indices for: $InstallImagePath"
         return $false
     }
     if ($validIdx -notcontains $Index) {
-        Write-Warning "Driver inject: index $Index is not in that image (available: $($validIdx -join ', '))."
+        Write-Warning "Full driver inject: index $Index is not in that image (available: $($validIdx -join ', '))."
+        return $false
+    }
+
+    $scratch = Join-Path $WorkDir "bsafe-driver-inject-fullstore-mount"
+    $exportFull = Join-Path $WorkDir "bsafe-driver-export-install-fullstore"
+    foreach ($p in @($scratch, $exportFull)) {
+        if (Test-Path -LiteralPath $p) {
+            Remove-Item -LiteralPath $p -Recurse -Force -ErrorAction SilentlyContinue
+        }
+    }
+    New-Item -ItemType Directory -Path $scratch -Force | Out-Null
+    New-Item -ItemType Directory -Path $exportFull -Force | Out-Null
+
+    $mounted = $false
+    try {
+        Write-Host "  DISM Mount-Image (full driver export): $(Split-Path -Leaf $InstallImagePath) index $Index" -ForegroundColor DarkGray
+        & dism.exe /Mount-Image /ImageFile:$InstallImagePath /Index:$Index /MountDir:$scratch /ReadOnly 2>&1 | Out-Null
+        if ($LASTEXITCODE -ne 0) {
+            & dism.exe /Mount-Image /ImageFile:$InstallImagePath /Index:$Index /MountDir:$scratch 2>&1 | Out-Null
+        }
+        if ($LASTEXITCODE -ne 0) {
+            Write-Warning "Full driver inject: could not mount install image (exit $LASTEXITCODE)."
+            return $false
+        }
+        $mounted = $true
+
+        Write-Host "  DISM Export-Driver (entire exportable store; may take several minutes)..." -ForegroundColor DarkGray
+        & dism.exe /Image:$scratch /Export-Driver /Destination:$exportFull
+        if ($LASTEXITCODE -ne 0) {
+            Write-Warning "Full driver inject: DISM Export-Driver failed (exit $LASTEXITCODE)."
+            return $false
+        }
+        $pkgs = @(Get-ChildItem -LiteralPath $exportFull -Directory -ErrorAction SilentlyContinue)
+        Write-Host "  Full driver inject: exported $($pkgs.Count) package folder(s) from install image." -ForegroundColor DarkGray
+        if ($pkgs.Count -eq 0) {
+            Write-Warning "Full driver inject: Export-Driver produced no packages (unusual for a full Windows edition index)."
+            return $true
+        }
+
+        Write-Host "  DISM Add-Driver /Recurse into WinPE (large merge; may take several minutes)..." -ForegroundColor DarkGray
+        & dism.exe /Image:$PeMount /Add-Driver /Driver:$exportFull /Recurse
+        if ($LASTEXITCODE -ne 0) {
+            Write-Warning "Full driver inject: Add-Driver exited $LASTEXITCODE; retrying with /ForceUnsigned for remaining packages."
+            & dism.exe /Image:$PeMount /Add-Driver /Driver:$exportFull /Recurse /ForceUnsigned
+            if ($LASTEXITCODE -ne 0) {
+                Write-Warning "Full driver inject: Add-Driver still failed (exit $LASTEXITCODE). Some packages may be incompatible with WinPE."
+                return $false
+            }
+        }
+        Write-Host "Full driver inject: merged install image index $Index driver store into boot.wim mount." -ForegroundColor Green
+        return $true
+    }
+    finally {
+        if ($mounted) {
+            & dism.exe /Unmount-Image /MountDir:$scratch /Discard 2>&1 | Out-Null
+            if ($LASTEXITCODE -ne 0) {
+                Write-Warning "Full driver inject: Unmount-Image failed ($LASTEXITCODE): $scratch"
+            }
+        }
+        if (Test-Path -LiteralPath $scratch) {
+            Remove-Item -LiteralPath $scratch -Recurse -Force -ErrorAction SilentlyContinue
+        }
+        if (Test-Path -LiteralPath $exportFull) {
+            Remove-Item -LiteralPath $exportFull -Recurse -Force -ErrorAction SilentlyContinue
+        }
+    }
+}
+
+function Invoke-BsafeInjectPeCoreHardwareDriversFromInstallWim {
+    param(
+        [Parameter(Mandatory = $true)] [string] $PeMount,
+        [Parameter(Mandatory = $true)] [string] $InstallImagePath,
+        [Parameter(Mandatory = $true)] [int] $Index,
+        [Parameter(Mandatory = $true)] [string] $WorkDir
+    )
+
+    $validIdx = @(Get-BsafeDismWimIndices -WimPath $InstallImagePath)
+    if ($validIdx.Count -eq 0) {
+        Write-Warning "Core hardware driver inject: could not list indices for: $InstallImagePath"
+        return $false
+    }
+    if ($validIdx -notcontains $Index) {
+        Write-Warning "Core hardware driver inject: index $Index is not in that image (available: $($validIdx -join ', '))."
         return $false
     }
 
     $scratch = Join-Path $WorkDir "bsafe-driver-inject-install-mount"
-    $exportFilt = Join-Path $WorkDir "bsafe-driver-export-netstorage"
+    $exportFilt = Join-Path $WorkDir "bsafe-driver-export-pecore-hw"
     foreach ($p in @($scratch, $exportFilt)) {
         if (Test-Path -LiteralPath $p) {
             Remove-Item -LiteralPath $p -Recurse -Force -ErrorAction SilentlyContinue
@@ -830,12 +1286,12 @@ function Invoke-BsafeInjectNetStorageDriversFromInstallWim {
             & dism.exe /Mount-Image /ImageFile:$InstallImagePath /Index:$Index /MountDir:$scratch 2>&1 | Out-Null
         }
         if ($LASTEXITCODE -ne 0) {
-            Write-Warning "Driver inject: could not mount install image (exit $LASTEXITCODE)."
+            Write-Warning "Core hardware driver inject: could not mount install image (exit $LASTEXITCODE)."
             return $false
         }
         $mounted = $true
 
-        $wantClasses = @(Get-BsafeNetStorageDriverSetupClassNames)
+        $wantClasses = @(Get-BsafePeCoreHardwareDriverSetupClassNames)
         $exportedInfs = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
 
         $gw = Get-Command Get-WindowsDriver -ErrorAction SilentlyContinue
@@ -858,7 +1314,7 @@ function Invoke-BsafeInjectNetStorageDriversFromInstallWim {
                         if ($hit) { $dr }
                     }
                 )
-                Write-Host "  Driver inject: $($pick.Count) of $($all.Count) driver packages match Net/SCSIAdapter/HDC/USB (by ClassName)." -ForegroundColor DarkGray
+                Write-Host "  Core hardware driver inject: $($pick.Count) of $($all.Count) packages match Net/System/USB/HDC/SCSI/DiskDrive/MTD (by ClassName)." -ForegroundColor DarkGray
                 $n = 0
                 foreach ($d in $pick) {
                     $inf = [string]$d.Driver
@@ -873,13 +1329,13 @@ function Invoke-BsafeInjectNetStorageDriversFromInstallWim {
                         $exported++
                     }
                     catch {
-                        Write-Warning "Driver inject: Export-WindowsDriver failed for $inf : $_"
+                        Write-Warning "Core hardware driver inject: Export-WindowsDriver failed for $inf : $_"
                     }
                 }
                 if ($exported -gt 0) { $usedCmdletPath = $true }
             }
             catch {
-                Write-Warning "Driver inject: Get-WindowsDriver / Export-WindowsDriver failed ($($_.Exception.Message)); falling back to DISM Export-Driver + INF filter."
+                Write-Warning "Core hardware driver inject: Get-WindowsDriver / Export-WindowsDriver failed ($($_.Exception.Message)); falling back to DISM Export-Driver + INF filter."
             }
         }
 
@@ -892,7 +1348,7 @@ function Invoke-BsafeInjectNetStorageDriversFromInstallWim {
             Write-Host "  DISM Export-Driver (full store, then INF class filter)..." -ForegroundColor DarkGray
             & dism.exe /Image:$scratch /Export-Driver /Destination:$exportAll
             if ($LASTEXITCODE -ne 0) {
-                Write-Warning "Driver inject: DISM Export-Driver failed (exit $LASTEXITCODE)."
+                Write-Warning "Core hardware driver inject: DISM Export-Driver failed (exit $LASTEXITCODE)."
                 return $false
             }
             $subdirs = @(Get-ChildItem -LiteralPath $exportAll -Directory -ErrorAction SilentlyContinue)
@@ -902,7 +1358,7 @@ function Invoke-BsafeInjectNetStorageDriversFromInstallWim {
                 if ($infs.Count -eq 0) { continue }
                 $match = $false
                 foreach ($inf in $infs) {
-                    if (Test-BsafeInfMatchesNetStorageDriverFilter -InfPath $inf.FullName) {
+                    if (Test-BsafeInfMatchesPeCoreHardwareDriverFilter -InfPath $inf.FullName) {
                         $match = $true
                         break
                     }
@@ -913,29 +1369,33 @@ function Invoke-BsafeInjectNetStorageDriversFromInstallWim {
                 Copy-Item -LiteralPath $dir.FullName -Destination $dest -Recurse -Force
                 $exported++
             }
-            Write-Host "  Driver inject: kept $exported package folder(s) after INF filter." -ForegroundColor DarkGray
+            Write-Host "  Core hardware driver inject: kept $exported package folder(s) after INF filter." -ForegroundColor DarkGray
             Remove-Item -LiteralPath $exportAll -Recurse -Force -ErrorAction SilentlyContinue
         }
 
         if ($exported -eq 0) {
-            Write-Warning "Driver inject: no Net/SCSIAdapter/HDC/USB packages found for install index $Index (edition may differ or store is inbox-only)."
+            Write-Warning "Core hardware driver inject: no matching packages for install index $Index (edition may differ or store is inbox-only)."
             return $true
         }
 
         Write-Host "  DISM Add-Driver /Driver (Recurse) into WinPE: $exportFilt" -ForegroundColor DarkGray
         & dism.exe /Image:$PeMount /Add-Driver /Driver:$exportFilt /Recurse
         if ($LASTEXITCODE -ne 0) {
-            Write-Warning "Driver inject: DISM Add-Driver exited $LASTEXITCODE (some packages may be incompatible with WinPE)."
-            return $false
+            Write-Warning "Core hardware driver inject: Add-Driver exited $LASTEXITCODE; retrying with /ForceUnsigned."
+            & dism.exe /Image:$PeMount /Add-Driver /Driver:$exportFilt /Recurse /ForceUnsigned
+            if ($LASTEXITCODE -ne 0) {
+                Write-Warning "Core hardware driver inject: Add-Driver still failed (exit $LASTEXITCODE); some packages may be incompatible with WinPE."
+                return $false
+            }
         }
-        Write-Host "Driver inject: merged drivers from install image index $Index into boot.wim mount." -ForegroundColor Green
+        Write-Host "Core hardware driver inject: merged drivers from install image index $Index into boot.wim mount." -ForegroundColor Green
         return $true
     }
     finally {
         if ($mounted) {
             & dism.exe /Unmount-Image /MountDir:$scratch /Discard 2>&1 | Out-Null
             if ($LASTEXITCODE -ne 0) {
-                Write-Warning "Driver inject: Unmount-Image failed ($LASTEXITCODE): $scratch"
+                Write-Warning "Core hardware driver inject: Unmount-Image failed ($LASTEXITCODE): $scratch"
             }
         }
         if (Test-Path -LiteralPath $scratch) {
@@ -1379,13 +1839,16 @@ try {
     }
 
     $wifiMergedOk = $false
+    $winReWlansvcRegistryMerged = $false
     if ($winReWifiPath) {
         if (-not (Test-Path -LiteralPath $winReWifiPath)) {
             throw "Wi-Fi WinRE merge: file not found: $winReWifiPath"
         }
         $winReScratch = Join-Path $WorkDir "winre-wifi-merge-mount"
         Write-Host "== Merge netsh wlan from WinRE ==" -ForegroundColor Cyan
-        $wifiMergedOk = Merge-BsafeWinPeWlanFromWinRe -PeMount $MountDir -WinReWimPath $winReWifiPath -Index $WifiSourceWinReIndex -ScratchMountDir $winReScratch
+        $wifiMergeOutcome = Merge-BsafeWinPeWlanFromWinRe -PeMount $MountDir -WinReWimPath $winReWifiPath -Index $WifiSourceWinReIndex -ScratchMountDir $winReScratch
+        $wifiMergedOk = [bool]$wifiMergeOutcome.WlanDllPresent
+        $winReWlansvcRegistryMerged = [bool]$wifiMergeOutcome.WlansvcRegistryMerged
         if (-not $wifiMergedOk) {
             Write-Warning "WinRE Wi-Fi merge did not complete successfully (check messages above)."
         }
@@ -1393,34 +1856,38 @@ try {
 
     if (-not $SkipWinPePowerShell -and $wifiResHasBundle) {
         Write-Host "== PeWifiResources overlay (repo\tools\PeWifiResources) ==" -ForegroundColor Cyan
-        $null = Apply-BsafeWinPeWlanFromResourceFolder -PeMount $MountDir -ResourceRoot $wifiResRoot
+        $null = Apply-BsafeWinPeWlanFromResourceFolder -PeMount $MountDir -ResourceRoot $wifiResRoot -SkipWlansvcServiceRegistryImport:$winReWlansvcRegistryMerged
     }
 
+    $dipDriver = Resolve-BsafeDriverInjectInstallWimPath -DriverInjectInstallWimParam $DriverInjectInstallWim
+    $doFullDriverInject = $InjectAllDriversFromInstallWim.IsPresent -and [bool]$InjectAllDriversFromInstallWim
+    $doFilteredDriverInject = (-not $SkipDriverInjectFromInstallMedia) -and (-not [string]::IsNullOrWhiteSpace($dipDriver)) -and (-not $doFullDriverInject)
+
     if ($InjectNetStorageDriversFromInstallWim) {
-        $dip = $DriverInjectInstallWim.Trim()
-        if ([string]::IsNullOrWhiteSpace($dip)) {
-            $dip = if (-not [string]::IsNullOrWhiteSpace($env:BSAFE_INSTALL_WIM)) { $env:BSAFE_INSTALL_WIM.Trim() } else { "" }
-        }
-        if ([string]::IsNullOrWhiteSpace($dip)) {
-            $dip = Find-BsafeSourcesInstallImage
-        }
-        if ([string]::IsNullOrWhiteSpace($dip) -or -not (Test-Path -LiteralPath $dip)) {
+        Write-Host "InjectNetStorageDriversFromInstallWim: ignored (default inject already uses the core hardware class filter)." -ForegroundColor DarkGray
+    }
+
+    if ($doFullDriverInject) {
+        if ([string]::IsNullOrWhiteSpace($dipDriver)) {
             throw @"
-InjectNetStorageDriversFromInstallWim: could not find install.wim or install.esd.
+Full driver inject from install image: could not find install.wim or install.esd.
   Pass -DriverInjectInstallWim `"E:\sources\install.wim`", set BSAFE_INSTALL_WIM, or mount Windows setup media so a drive has \sources\install.wim|install.esd.
 "@
         }
-        try {
-            $dip = [System.IO.Path]::GetFullPath($dip)
+        Write-Host "== Inject ALL exportable drivers from Windows install image (large boot.wim) ==" -ForegroundColor Cyan
+        Write-Host "  Source: $dipDriver  Index: $DriverInjectInstallWimIndex" -ForegroundColor DarkGray
+        $injAll = Invoke-BsafeInjectAllDriversFromInstallWim -PeMount $MountDir -InstallImagePath $dipDriver -Index $DriverInjectInstallWimIndex -WorkDir $WorkDir
+        if (-not $injAll) {
+            Write-Warning "Full install-image driver inject did not complete successfully (see messages above)."
         }
-        catch {
-            throw "DriverInjectInstallWim path is invalid: $dip"
-        }
-        Write-Host "== Inject Net+Storage+USB-class drivers from install image ==" -ForegroundColor Cyan
-        Write-Host "  Source: $dip  Index: $DriverInjectInstallWimIndex" -ForegroundColor DarkGray
-        $inj = Invoke-BsafeInjectNetStorageDriversFromInstallWim -PeMount $MountDir -InstallImagePath $dip -Index $DriverInjectInstallWimIndex -WorkDir $WorkDir
+    }
+    elseif ($doFilteredDriverInject) {
+        Write-Host "Install image resolved: $dipDriver (index $DriverInjectInstallWimIndex). Injecting core hardware drivers (Ethernet, Wi-Fi, chipset, USB, mass storage classes)." -ForegroundColor DarkCyan
+        Write-Host "== Inject core hardware drivers from Windows install image ==" -ForegroundColor Cyan
+        Write-Host "  Classes: Net, System, USB, HDC, SCSIAdapter, DiskDrive, MTD. For entire store: -InjectAllDriversFromInstallWim. For none: -SkipDriverInjectFromInstallMedia." -ForegroundColor DarkGray
+        $inj = Invoke-BsafeInjectPeCoreHardwareDriversFromInstallWim -PeMount $MountDir -InstallImagePath $dipDriver -Index $DriverInjectInstallWimIndex -WorkDir $WorkDir
         if (-not $inj) {
-            Write-Warning "Install-image driver inject did not complete successfully (see messages above)."
+            Write-Warning "Core hardware driver inject did not complete successfully (see messages above)."
         }
     }
 
@@ -1490,7 +1957,7 @@ $tail
         $vbsHead = @(
             'Option Explicit'
             ''' Auto-generated: head matches BootHidden.vbs; tail from BootPeCoreFragment.vbs (see tools/Verify-PeBootScriptParity.ps1).'
-            'Dim sh, fso, base, exe, drvBat, drvVbs, ws, doneFlag, splashHta, tmpDir, df, netcfgExe, comspec, wpeExe, chain'
+            'Dim sh, fso, base, exe, drvBat, drvVbs, ws, doneFlag, splashHta, tmpDir, df, netcfgExe, comspec, wpeExe, netExe'
             'Const Hidden = 0'
             'Const ShowNormal = 1'
             ''
@@ -1528,12 +1995,15 @@ $tail
         ') else ('
         '  if exist "%SystemRoot%\System32\BsafePeBootSplash.hta" if exist "%SystemRoot%\System32\mshta.exe" ('
         '    if exist "%SystemRoot%\Temp\BSAFE_wpeinit.done" del /f /q "%SystemRoot%\Temp\BSAFE_wpeinit.done" 2>nul'
-        '    start "" "%SystemRoot%\System32\mshta.exe" "%SystemRoot%\System32\BsafePeBootSplash.hta"'
+        '    start /b "" "%SystemRoot%\System32\mshta.exe" "%SystemRoot%\System32\BsafePeBootSplash.hta"'
         '  )'
         '  wpeinit >nul 2>&1'
         '  if not exist "%SystemRoot%\Temp" mkdir "%SystemRoot%\Temp" 2>nul'
         '  REM No wscript in this image: cannot run LoadUsbDrivers.vbs; use .cmd only.'
         '  if exist "%BSAFEPE%\LoadUsbDrivers.cmd" call "%BSAFEPE%\LoadUsbDrivers.cmd" >nul 2>&1'
+        '  if exist "%SystemRoot%\System32\net.exe" ("%SystemRoot%\System32\net.exe" start RpcSs >nul 2>&1)'
+        '  if exist "%SystemRoot%\System32\net.exe" ("%SystemRoot%\System32\net.exe" start nsi >nul 2>&1)'
+        '  if exist "%SystemRoot%\System32\net.exe" ("%SystemRoot%\System32\net.exe" start wlansvc >nul 2>&1)'
         '  if exist "%SystemRoot%\System32\BsafePeBootSplash.hta" type nul >"%SystemRoot%\Temp\BSAFE_wpeinit.done" 2>nul'
         '  "%BSAFEPE%\bsafe_recovery_ui.exe"'
         ')'

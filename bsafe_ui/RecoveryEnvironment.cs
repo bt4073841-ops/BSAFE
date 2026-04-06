@@ -268,11 +268,19 @@ internal static class RecoveryEnvironment
 
     /// <summary>
     /// WinPE often leaves WLAN AutoConfig stopped; <c>netsh wlan</c> commands fail until <c>wlansvc</c> is running.
-    /// Exit code may be non-zero if the service was already started.
+    /// Starts <c>RpcSs</c> and <c>nsi</c> first (wlansvc often depends on them or on load-order groups that need RPC/NSI).
+    /// Exit code is from <c>net start wlansvc</c>; earlier steps may be non-zero if already running.
     /// </summary>
-    public static Task<(int exitCode, string combined, string commandLineForLog)> TryStartWlansvcAsync()
+    public static async Task<(int exitCode, string combined, string commandLineForLog)> TryStartWlansvcAsync()
     {
-        return RunSystemProcessArgvAsync("net", new[] { "start", "wlansvc" });
+        var (c1, o1, l1) = await RunSystemProcessArgvAsync("net", new[] { "start", "RpcSs" });
+        var (c2, o2, l2) = await RunSystemProcessArgvAsync("net", new[] { "start", "nsi" });
+        var (c3, o3, l3) = await RunSystemProcessArgvAsync("net", new[] { "start", "wlansvc" });
+        var combined = string.Join(Environment.NewLine, new[] { o1, o2, o3 }.Where(s => !string.IsNullOrWhiteSpace(s)));
+        if (string.IsNullOrWhiteSpace(combined)) combined = "(no output)";
+        var log = string.Join(Environment.NewLine, new[] { l1, l2, l3 }.Where(s => !string.IsNullOrWhiteSpace(s)));
+        if (string.IsNullOrWhiteSpace(log)) log = "net start RpcSs; net start nsi; net start wlansvc";
+        return (c3, combined, log);
     }
 
     /// <summary>Runs <paramref name="executableFullPath"/> with argv via <c>cmd /d /c</c> (CREATE_NO_WINDOW). Used for netsh on WinPE.</summary>

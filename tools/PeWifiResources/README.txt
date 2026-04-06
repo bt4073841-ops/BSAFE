@@ -20,8 +20,13 @@ Setup (winre.wim must match your ADK WinPE generation, amd64):
 
   Then rebuild. The build copies all *.dll from System32\ here into PE, copies
   System32\en-US\*.mui satellites for those DLLs plus netsh.exe.mui (avoids netsh wlan
-  "Error 235 in FormatMessages()" when string resources are missing), and imports
-  Microsoft-NetSh.reg into the offline SOFTWARE hive.
+  "Error 235 in FormatMessages()" when string resources are missing), imports
+  Microsoft-NetSh.reg into the offline SOFTWARE hive, and imports Wlansvc-Service.reg
+  into the offline SYSTEM hive (wlansvc plus DependOnService closure from WinRE) when
+  WinRE merge did not run. If WinRE merge already copied wlansvc into PE SYSTEM,
+  Build-RecoveryIso skips this import (re-import often fails with "Error accessing the
+  registry"). Otherwise key paths are remapped to PE's active control set. The boot
+  script also runs "net start nsi" and "net start wlansvc" after USB drivers load.
 
 If Microsoft-NetSh.reg is missing, wlancfg.dll may copy but netsh may still lack "wlan";
 re-run the export script.

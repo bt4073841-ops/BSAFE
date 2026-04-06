@@ -590,7 +590,32 @@ public partial class MainWindow
     private static async Task<string> RecoveryNetWlansvcStartLogAsync()
     {
         var (code, combined, log) = await RecoveryEnvironment.TryStartWlansvcAsync();
-        return $"net start wlansvc (WLAN AutoConfig)\r\n{log}\r\nexit {code}\r\n{combined}\r\n\r\n";
+        var tail = "";
+        if (code != 0 && (code == 2 || combined.Contains("invalid", StringComparison.OrdinalIgnoreCase)))
+        {
+            if (combined.Contains("1075", StringComparison.Ordinal))
+            {
+                tail =
+                    "\r\nSystem error 1075 means a wlansvc dependency service is missing under HKLM\\SYSTEM\\...\\Services in WinPE. " +
+                    "Rebuild with a current Build-RecoveryIso.ps1: WinRE merge walks DependOnService and DependOnGroup (load-order groups such as NDIS) and copies missing service keys from WinRE. " +
+                    "Re-run Export-PeWifiResourcesFromWinRe.ps1 if you rely on PeWifiResources only.\r\n\r\n";
+            }
+            else if (combined.Contains("1068", StringComparison.Ordinal) || combined.Contains("dependency service or group", StringComparison.OrdinalIgnoreCase))
+            {
+                tail =
+                    "\r\nError 1068 (dependency service or group failed) usually means a wlansvc dependency is not running or not registered. " +
+                    "Recovery media should start RpcSs, nsi, and wlansvc at boot; rebuild with the latest scripts. " +
+                    "If it persists, WinRE merge must include DependOnGroup members (NDIS, etc.) from the same Windows generation as your ADK WinPE.\r\n\r\n";
+            }
+            else
+            {
+                tail =
+                    "\r\nThe wlansvc service is not registered in this WinPE image (common if only WLAN DLLs were copied). " +
+                    "Rebuild recovery media with WinRE WLAN merge, or run Export-PeWifiResourcesFromWinRe.ps1 and rebuild so Wlansvc-Service.reg applies when WinRE merge is unavailable.\r\n\r\n";
+            }
+        }
+
+        return $"WLAN stack: net start RpcSs; nsi; wlansvc\r\n{log}\r\nexit {code} (wlansvc)\r\n{combined}\r\n{tail}";
     }
 
     private static List<string> RecoveryNetParseSsidsFromWlanShow(string netshOutput)
