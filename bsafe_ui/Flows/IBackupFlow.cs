@@ -2,7 +2,6 @@ using System.Threading.Tasks;
 
 namespace bsafe_ui.Flows;
 
-/// <summary>Backup section views (home, list, plan wizard, destinations) and wizard chrome.</summary>
 public interface IBackupFlow
 {
     string CurrentView { get; }

@@ -306,7 +306,7 @@ public partial class MainWindow
         Grid.SetRow(backupFooterBar, 2);
         grid.Children.Add(backupFooterBar);
 
-        _backupFlow = new BackupWizardCoordinator(this);
+        _backupFlow = new BackupWizardCoordinator(this, new BackupWizardOperations(this));
         ShowBackupHomeView();
         return grid;
     }

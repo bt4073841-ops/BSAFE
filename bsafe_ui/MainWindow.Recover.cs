@@ -254,7 +254,7 @@ public partial class MainWindow
             combo.SelectedIndex = 0;
         }
 
-        _recoverFlow = new RecoverWizardCoordinator(this);
+        _recoverFlow = new RecoverWizardCoordinator(this, new RecoverWizardOperations(this));
         _recoverFlow.ShowStep(1);
         return grid;
     }

@@ -1,4 +1,3 @@
-using System;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
@@ -17,9 +16,14 @@ public partial class MainWindow
     private sealed class RecoverWizardCoordinator : IRecoverFlow
     {
         private readonly MainWindow w;
+        private readonly IRecoverWizardOperations _ops;
         private int _step = 1;
 
-        public RecoverWizardCoordinator(MainWindow host) => w = host;
+        public RecoverWizardCoordinator(MainWindow host, IRecoverWizardOperations ops)
+        {
+            w = host;
+            _ops = ops;
+        }
 
         public int CurrentStep => _step;
 
@@ -35,23 +39,16 @@ public partial class MainWindow
             if (w._recoverStep6 != null) w._recoverStep6.Visibility = step == 7 ? Visibility.Visible : Visibility.Collapsed;
 
             if (step == 4)
-            {
-                w.UpdateRecoverStep2Description();
-                w.UpdateRecoverSnapshotActionButtons();
-            }
+                _ops.RefreshSnapshotListStep();
 
-            if (step == 5 && w._recoverStep3aDesc != null && w._recoverSelectedSnapshot != null)
-                w._recoverStep3aDesc.Text = MainWindow.FormatSnapshotDescLine(w._recoverSelectedSnapshot);
+            if (step == 5)
+                _ops.SyncImageRestoreStepDescription();
 
             if (step == 6)
-            {
-                if (w._recoverStep3bDesc != null && w._recoverSelectedSnapshot != null)
-                    w._recoverStep3bDesc.Text = MainWindow.FormatSnapshotDescLine(w._recoverSelectedSnapshot);
-                _ = w.RefreshBareMetalDiskListAsync();
-            }
+                _ops.SyncBareMetalStepDescriptionAndStartDiskList();
 
             if (step == 7)
-                _ = w.LoadDiskVolumesAsync();
+                _ops.StartDiskVolumePickerLoad();
 
             UpdateBreadcrumb(step);
             UpdateFooter();
@@ -77,7 +74,7 @@ public partial class MainWindow
                     ShowStep(4);
                     break;
                 case 7:
-                    w._recoverSelectedSnapshot = w._recoverOriginalDiskSnapshot;
+                    _ops.RestoreSnapshotAfterVolumePickerBack();
                     ShowStep(4);
                     break;
             }
@@ -90,33 +87,31 @@ public partial class MainWindow
                 case 1:
                     return;
                 case 2:
-                    if (string.IsNullOrWhiteSpace(w._recoverSelectedRepo))
+                    if (!_ops.HasSelectedRepo())
                     {
-                        w.ShowFeedbackOnDispatcher("Browse to bsafe.bst or a .bsm/.bdm snapshot file.", true);
+                        _ops.NotifySelectRecoverRepo();
                         return;
                     }
 
                     ShowStep(3);
                     break;
                 case 3:
-                    await w.ListSnapshotsForRecoverAsync();
-                    w.SelectRecoverSnapshotByPickedManifestHint();
-                    if (w._recoverSnapshots.Count > 0)
+                    if (await _ops.LoadSnapshotsAndSelectPickedManifestAsync() > 0)
                         ShowStep(4);
                     else
-                        w.ShowFeedbackOnDispatcher("No restore points found in this backup.", true);
+                        _ops.NotifyNoRestorePoints();
                     break;
                 case 4:
-                    w.ContinueRecoverWithSelectedSnapshot();
+                    _ops.ContinueFromSnapshotPrimary();
                     break;
                 case 5:
-                    await w.RestoreToImageFromRecoverAsync();
+                    await _ops.RestoreToImageAsync();
                     break;
                 case 6:
-                    await w.BareMetalRestoreAsync();
+                    await _ops.BareMetalRestoreAsync();
                     break;
                 case 7:
-                    w.RecoverWizardCompleteVolumePick();
+                    _ops.CompleteVolumePick();
                     break;
             }
         }
@@ -253,10 +248,15 @@ public partial class MainWindow
     private sealed class BackupWizardCoordinator : IBackupFlow
     {
         private readonly MainWindow w;
+        private readonly IBackupWizardOperations _ops;
         private string _view = "home";
         private int _planSubStep;
 
-        public BackupWizardCoordinator(MainWindow host) => w = host;
+        public BackupWizardCoordinator(MainWindow host, IBackupWizardOperations ops)
+        {
+            w = host;
+            _ops = ops;
+        }
 
         public string CurrentView => _view;
 
@@ -280,7 +280,7 @@ public partial class MainWindow
 
         public void EnterListView()
         {
-            w.RenderPlanList();
+            _ops.RenderPlanListForWizard();
             _planSubStep = 0;
             if (w._backupLandingView != null) w._backupLandingView.Visibility = Visibility.Collapsed;
             if (w._planListView != null) w._planListView.Visibility = Visibility.Visible;
@@ -351,22 +351,22 @@ public partial class MainWindow
                 case "home":
                     return;
                 case "list":
-                    await w.ListPlansAsync();
+                    await _ops.RefreshPlansAsync();
                     break;
                 case "plan":
                     if (_planSubStep == 0)
                     {
-                        if (!w.CanBackupPlanWizardPage0())
+                        if (!_ops.CanAdvanceFromPlanBasics())
                             return;
                         _planSubStep = 1;
                         UpdatePlanPagesVisibility();
                         UpdateFooter();
                     }
                     else
-                        await w.SavePlanAsync();
+                        await _ops.SavePlanAsync();
                     break;
                 case "destination":
-                    await w.SaveDestinationAsync();
+                    await _ops.SaveDestinationAsync();
                     break;
             }
         }
@@ -455,18 +455,18 @@ public partial class MainWindow
                     if (_planSubStep == 0)
                     {
                         w._backupWizardNextBtn.Content = "Continue ›";
-                        w._backupWizardNextBtn.IsEnabled = w.CanBackupPlanWizardPage0();
+                        w._backupWizardNextBtn.IsEnabled = _ops.CanAdvanceFromPlanBasics();
                     }
                     else
                     {
                         w._backupWizardNextBtn.Content = "Save";
-                        w._backupWizardNextBtn.IsEnabled = w.CanBackupPlanWizardProceed();
+                        w._backupWizardNextBtn.IsEnabled = _ops.CanSavePlanForm();
                     }
 
                     break;
                 case "destination":
                     w._backupWizardNextBtn.Content = "Save";
-                    w._backupWizardNextBtn.IsEnabled = w.CanBackupDestinationWizardSave();
+                    w._backupWizardNextBtn.IsEnabled = _ops.CanSaveDestinationForm();
                     break;
                 default:
                     w._backupWizardNextBtn.Content = "Next \u203A";
