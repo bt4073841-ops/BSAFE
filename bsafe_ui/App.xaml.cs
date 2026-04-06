@@ -1,5 +1,9 @@
+using System.IO;
 using System.Runtime.InteropServices;
 using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
 
 namespace bsafe_ui;
 
@@ -58,7 +62,93 @@ public partial class App : System.Windows.Application
             Shutdown(1);
             return;
         }
+
         base.OnStartup(e);
+
+        Window? splash = null;
+        try
+        {
+            splash = CreateBannerSplashWindow();
+            splash.Show();
+        }
+        catch
+        {
+            try { splash?.Close(); } catch { /* ignore */ }
+            splash = null;
+        }
+
+        var main = new MainWindow();
+        MainWindow = main;
+        if (splash != null)
+        {
+            main.ContentRendered += (_, _) =>
+            {
+                try { splash.Close(); } catch { /* ignore */ }
+            };
+        }
+
+        main.Show();
+    }
+
+    /// <summary>Brand splash (banner) until the main window has rendered; uses <c>Assets\banner-main.png</c> next to the exe.</summary>
+    private static Window CreateBannerSplashWindow()
+    {
+        var brandBg = new SolidColorBrush(System.Windows.Media.Color.FromRgb(16, 18, 36));
+        UIElement root;
+        try
+        {
+            var path = Path.Combine(AppContext.BaseDirectory, "Assets", "banner-main.png");
+            if (File.Exists(path))
+            {
+                var img = new System.Windows.Controls.Image
+                {
+                    Source = new BitmapImage(new Uri(path, UriKind.Absolute)),
+                    Stretch = Stretch.Uniform,
+                    MaxWidth = 520,
+                    MaxHeight = 280
+                };
+                root = new Border
+                {
+                    Background = brandBg,
+                    Padding = new Thickness(28, 32, 28, 32),
+                    Child = img
+                };
+            }
+            else
+                root = CreateSplashFallback(brandBg);
+        }
+        catch
+        {
+            root = CreateSplashFallback(brandBg);
+        }
+
+        return new Window
+        {
+            Title = "BSAFE",
+            WindowStyle = WindowStyle.None,
+            ResizeMode = ResizeMode.NoResize,
+            WindowStartupLocation = WindowStartupLocation.CenterScreen,
+            ShowInTaskbar = false,
+            Topmost = true,
+            Background = brandBg,
+            SizeToContent = SizeToContent.WidthAndHeight,
+            Content = root
+        };
+    }
+
+    private static UIElement CreateSplashFallback(System.Windows.Media.Brush brandBg)
+    {
+        return new Border
+        {
+            Background = brandBg,
+            Padding = new Thickness(40, 36, 40, 36),
+            Child = new TextBlock
+            {
+                Text = "BSAFE",
+                Foreground = System.Windows.Media.Brushes.White,
+                FontSize = 28,
+                FontWeight = FontWeights.SemiBold
+            }
+        };
     }
 }
-

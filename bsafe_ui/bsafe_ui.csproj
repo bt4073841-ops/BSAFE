@@ -43,8 +43,6 @@
     <Content Include="Assets\banner-main.png">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </Content>
-    <!-- WPF startup splash while the runtime loads (agent and recovery UI). -->
-    <SplashScreen Include="Assets\banner-main.png" />
   </ItemGroup>
   <ItemGroup Condition="'$(BSAFE_RECOVERY_MEDIA)' == 'true'">
     <Content Include="RecoveryMedia\LoadUsbDrivers.cmd">

@@ -61,6 +61,7 @@ public partial class MainWindow
     // ── Recover fields ────────────────────────────────────────────────
 
     private StackPanel? _recoverStep1;
+    private StackPanel? _recoverStep1b;
     private Grid? _recoverStep2;
     private StackPanel? _recoverStep3;
     private StackPanel? _recoverStep3a;
@@ -174,6 +175,7 @@ public partial class MainWindow
 
         _recoverStep3 = BuildRecoverStep3();
         _recoverStep1 = BuildRecoverStep1();
+        _recoverStep1b = BuildRecoverReviewBackupStep();
         _recoverStep2 = BuildRecoverStep2();
         _recoverStep3a = BuildRecoverStep3a();
         _recoverStep3b = BuildRecoverStep3b();
@@ -191,6 +193,7 @@ public partial class MainWindow
 
         AddRecoverStep(_recoverStep3);
         AddRecoverStep(_recoverStep1);
+        AddRecoverStep(_recoverStep1b);
         AddRecoverStep(_recoverStep2);
         AddRecoverStep(_recoverStep3a);
         AddRecoverStep(_recoverStep3b);
@@ -258,28 +261,32 @@ public partial class MainWindow
         _recoverCurrentStep = step;
         if (_recoverStep3 != null) _recoverStep3.Visibility = step == 1 ? Visibility.Visible : Visibility.Collapsed;
         if (_recoverStep1 != null) _recoverStep1.Visibility = step == 2 ? Visibility.Visible : Visibility.Collapsed;
-        if (_recoverStep2 != null) _recoverStep2.Visibility = step == 3 ? Visibility.Visible : Visibility.Collapsed;
-        if (_recoverStep3a != null) _recoverStep3a.Visibility = step == 4 ? Visibility.Visible : Visibility.Collapsed;
-        if (_recoverStep3b != null) _recoverStep3b.Visibility = step == 5 ? Visibility.Visible : Visibility.Collapsed;
-        if (_recoverStep6 != null) _recoverStep6.Visibility = step == 6 ? Visibility.Visible : Visibility.Collapsed;
+        if (_recoverStep1b != null) _recoverStep1b.Visibility = step == 3 ? Visibility.Visible : Visibility.Collapsed;
+        if (_recoverStep2 != null) _recoverStep2.Visibility = step == 4 ? Visibility.Visible : Visibility.Collapsed;
+        if (_recoverStep3a != null) _recoverStep3a.Visibility = step == 5 ? Visibility.Visible : Visibility.Collapsed;
+        if (_recoverStep3b != null) _recoverStep3b.Visibility = step == 6 ? Visibility.Visible : Visibility.Collapsed;
+        if (_recoverStep6 != null) _recoverStep6.Visibility = step == 7 ? Visibility.Visible : Visibility.Collapsed;
 
-        if (step == 3)
+        if (step == 3 && !string.IsNullOrWhiteSpace(_recoverSelectedRepo))
+            _ = RefreshRecoverBackupSummaryAsync(_recoverSelectedRepo);
+
+        if (step == 4)
         {
             UpdateRecoverStep2Description();
             UpdateRecoverSnapshotActionButtons();
         }
 
-        if (step == 4 && _recoverStep3aDesc != null && _recoverSelectedSnapshot != null)
+        if (step == 5 && _recoverStep3aDesc != null && _recoverSelectedSnapshot != null)
             _recoverStep3aDesc.Text = FormatSnapshotDescLine(_recoverSelectedSnapshot);
 
-        if (step == 5)
+        if (step == 6)
         {
             if (_recoverStep3bDesc != null && _recoverSelectedSnapshot != null)
                 _recoverStep3bDesc.Text = FormatSnapshotDescLine(_recoverSelectedSnapshot);
             _ = RefreshBareMetalDiskListAsync();
         }
 
-        if (step == 6)
+        if (step == 7)
             _ = LoadDiskVolumesAsync();
 
         UpdateRecoverBreadcrumb(step);
@@ -299,12 +306,15 @@ public partial class MainWindow
                 ShowRecoverStep(2);
                 break;
             case 4:
-            case 5:
                 ShowRecoverStep(3);
                 break;
+            case 5:
             case 6:
+                ShowRecoverStep(4);
+                break;
+            case 7:
                 _recoverSelectedSnapshot = _recoverOriginalDiskSnapshot;
-                ShowRecoverStep(3);
+                ShowRecoverStep(4);
                 break;
         }
     }
@@ -322,21 +332,26 @@ public partial class MainWindow
                     return;
                 }
 
+                ShowRecoverStep(3);
+                break;
+            case 3:
                 await ListSnapshotsForRecoverAsync();
                 SelectRecoverSnapshotByPickedManifestHint();
                 if (_recoverSnapshots.Count > 0)
-                    ShowRecoverStep(3);
-                break;
-            case 3:
-                ContinueRecoverWithSelectedSnapshot();
+                    ShowRecoverStep(4);
+                else
+                    ShowFeedbackOnDispatcher("No restore points found in this backup.", true);
                 break;
             case 4:
-                await RestoreToImageFromRecoverAsync();
+                ContinueRecoverWithSelectedSnapshot();
                 break;
             case 5:
-                await BareMetalRestoreAsync();
+                await RestoreToImageFromRecoverAsync();
                 break;
             case 6:
+                await BareMetalRestoreAsync();
+                break;
+            case 7:
                 RecoverWizardCompleteVolumePick();
                 break;
         }
@@ -359,22 +374,6 @@ public partial class MainWindow
         ContinueRecoverAfterVolumeSelection();
     }
 
-    private async Task RecoverAutoAdvanceAfterRepoPickAsync()
-    {
-        await Task.Yield();
-        if (_recoverCurrentStep != 2)
-            return;
-        if (string.IsNullOrWhiteSpace(_recoverSelectedRepo))
-            return;
-        await ListSnapshotsForRecoverAsync();
-        if (_recoverCurrentStep != 2)
-            return;
-        if (_recoverSnapshots.Count == 0)
-            return;
-        SelectRecoverSnapshotByPickedManifestHint();
-        ShowRecoverStep(3);
-    }
-
     private void UpdateRecoverWizardFooter()
     {
         if (_recoverWizardBackBtn == null || _recoverWizardNextBtn == null)
@@ -395,18 +394,22 @@ public partial class MainWindow
                 _recoverWizardNextBtn.IsEnabled = !string.IsNullOrWhiteSpace(_recoverSelectedRepo);
                 break;
             case 3:
+                _recoverWizardNextBtn.Content = "Next \u203A";
+                _recoverWizardNextBtn.IsEnabled = !string.IsNullOrWhiteSpace(_recoverSelectedRepo);
+                break;
+            case 4:
                 _recoverWizardNextBtn.IsEnabled = _recoverSelectedSnapshot != null;
                 _recoverWizardNextBtn.Content = GetRecoverSnapshotPrimaryLabel();
                 break;
-            case 4:
+            case 5:
                 _recoverWizardNextBtn.Content = "Restore";
                 _recoverWizardNextBtn.IsEnabled = !string.IsNullOrWhiteSpace(_recoverImgOutPath.Text?.Trim());
                 break;
-            case 5:
+            case 6:
                 _recoverWizardNextBtn.Content = "Restore to Disk";
                 _recoverWizardNextBtn.IsEnabled = _recoverBmSelectedDisk >= 0;
                 break;
-            case 6:
+            case 7:
                 _recoverWizardNextBtn.Content = "Continue \u203A";
                 _recoverWizardNextBtn.IsEnabled = _recoverDiskVolList?.SelectedItem != null;
                 break;
@@ -475,19 +478,21 @@ public partial class MainWindow
         Sep();
         AddPart("Open backup", step >= 2, step == 2, 2);
         Sep();
-        AddPart("Snapshot", step >= 3, step == 3, 3);
-        if (step == 6)
+        AddPart("Review", step >= 3, step == 3, 3);
+        Sep();
+        AddPart("Snapshot", step >= 4, step == 4, 4);
+        if (step == 7)
         {
             Sep();
-            AddPart("Select Volume", true, true, 6);
+            AddPart("Select Volume", true, true, 7);
         }
-        else if (step >= 4)
+        else if (step >= 5)
         {
             Sep();
-            if (step == 5)
-                AddPart("Bare Metal", true, true, 5);
+            if (step == 6)
+                AddPart("Bare Metal", true, true, 6);
             else
-                AddPart("Image Restore", true, step == 4, 4);
+                AddPart("Image Restore", true, step == 5, 5);
         }
     }
 
@@ -607,6 +612,33 @@ public partial class MainWindow
         sp.Children.Add(WithTopMargin(Labeled("SMB user (optional)", StyledInput(_recoverUncUser)), 4));
         sp.Children.Add(WithTopMargin(Labeled("SMB password (optional)", PasswordWithReveal(_recoverUncPassword)), 4));
 
+        return sp;
+    }
+
+    // ── Step 3: Review backup summary (then Next loads snapshots) ───
+
+    private StackPanel BuildRecoverReviewBackupStep()
+    {
+        var sp = new StackPanel { Visibility = Visibility.Collapsed };
+
+        sp.Children.Add(new TextBlock
+        {
+            Text = "Review backup",
+            FontSize = 16,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = new SolidColorBrush(System.Windows.Media.Color.FromArgb(255, 240, 244, 248)),
+            Margin = new Thickness(2, 0, 0, 4)
+        });
+        sp.Children.Add(new TextBlock
+        {
+            Text =
+                "Confirm the path and summary below. Use Back to change the backup file or UNC credentials. When you are ready, click Next to load restore points.",
+            FontSize = 12,
+            Foreground = new SolidColorBrush(System.Windows.Media.Color.FromArgb(170, 140, 150, 180)),
+            Margin = new Thickness(2, 0, 0, 10),
+            TextWrapping = TextWrapping.Wrap
+        });
+
         _recoverBackupSummaryText = new TextBlock
         {
             Text = "",
@@ -618,7 +650,7 @@ public partial class MainWindow
         {
             Visibility = Visibility.Collapsed,
             Padding = new Thickness(12),
-            Margin = new Thickness(0, 10, 0, 0),
+            Margin = new Thickness(0, 6, 0, 0),
             CornerRadius = new CornerRadius(8),
             BorderBrush = new SolidColorBrush(System.Windows.Media.Color.FromArgb(60, 70, 82, 150)),
             BorderThickness = new Thickness(1),
@@ -662,7 +694,7 @@ public partial class MainWindow
         var encExpander = new Expander
         {
             IsExpanded = false,
-            Margin = new Thickness(0, 8, 0, 0),
+            Margin = new Thickness(0, 10, 0, 0),
             Foreground = new SolidColorBrush(System.Windows.Media.Color.FromArgb(255, 200, 210, 230)),
             Header = new TextBlock
             {
@@ -677,8 +709,6 @@ public partial class MainWindow
 
         return sp;
     }
-
-    // ── Step 3: Snapshot Selection ────────────────────────────────────
 
     private Grid BuildRecoverStep2()
     {
@@ -1937,7 +1967,6 @@ public partial class MainWindow
 
         _ = RefreshRecoverBackupSummaryAsync(repoRoot);
         UpdateRecoverWizardFooter();
-        _ = RecoverAutoAdvanceAfterRepoPickAsync();
     }
 
     private void OnBrowseRecoverBackupFile()
@@ -2329,7 +2358,7 @@ public partial class MainWindow
         }
 
         _recoverOriginalDiskSnapshot = _recoverSelectedSnapshot;
-        ShowRecoverStep(6);
+        ShowRecoverStep(7);
     }
 
     private void ContinueRecoverAfterVolumeSelection()
@@ -2346,10 +2375,10 @@ public partial class MainWindow
                 OpenSnapshotBrowserFromRecover();
                 break;
             case RecoverActionImage:
-                ShowRecoverStep(4);
+                ShowRecoverStep(5);
                 break;
             case RecoverActionBareMetal:
-                ShowRecoverStep(5);
+                ShowRecoverStep(6);
                 break;
             default:
                 ShowFeedbackOnDispatcher("Choose a recovery action to continue.", true);

@@ -1,8 +1,7 @@
 <Application x:Class="bsafe_ui.App"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-             xmlns:local="clr-namespace:bsafe_ui"
-             StartupUri="MainWindow.xaml">
+             xmlns:local="clr-namespace:bsafe_ui">
     <Application.Resources>
         <SolidColorBrush x:Key="DarkInputBg" Color="#121428"/>
         <SolidColorBrush x:Key="DarkInputFg" Color="#F0F4F8"/>
