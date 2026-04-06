@@ -81,10 +81,21 @@ public partial class App : System.Windows.Application
         MainWindow = main;
         if (splash != null)
         {
-            main.ContentRendered += (_, _) =>
+            var splashRef = splash;
+            var closed = false;
+            main.ContentRendered += OnMainContentRendered;
+            main.Closed += (_, _) =>
             {
-                try { splash.Close(); } catch { /* ignore */ }
+                try { splashRef.Close(); } catch { /* already closed or disposed */ }
             };
+
+            void OnMainContentRendered(object? _, EventArgs __)
+            {
+                if (closed) return;
+                closed = true;
+                main.ContentRendered -= OnMainContentRendered;
+                try { splashRef.Close(); } catch { /* ignore */ }
+            }
         }
 
         main.Show();
@@ -100,9 +111,15 @@ public partial class App : System.Windows.Application
             var path = Path.Combine(AppContext.BaseDirectory, "Assets", "banner-main.png");
             if (File.Exists(path))
             {
+                var bmp = new BitmapImage();
+                bmp.BeginInit();
+                bmp.CacheOption = BitmapCacheOption.OnLoad;
+                bmp.UriSource = new Uri(path, UriKind.Absolute);
+                bmp.EndInit();
+                bmp.Freeze();
                 var img = new System.Windows.Controls.Image
                 {
-                    Source = new BitmapImage(new Uri(path, UriKind.Absolute)),
+                    Source = bmp,
                     Stretch = Stretch.Uniform,
                     MaxWidth = 520,
                     MaxHeight = 280

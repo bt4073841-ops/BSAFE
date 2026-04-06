@@ -191,8 +191,9 @@ public partial class MainWindow : Window
         {
             var wa = SystemParameters.WorkArea;
             var winW = ActualWidth > 0 ? ActualWidth : (Width > 0 ? Width : 1040);
+            var winH = ActualHeight > 0 ? ActualHeight : (Height > 0 ? Height : 620);
             Left = wa.Left + Math.Max(0, (wa.Width - winW) / 2);
-            Top = wa.Top + 16;
+            Top = wa.Top + Math.Max(0, (wa.Height - winH) / 2);
         }
         catch
         {

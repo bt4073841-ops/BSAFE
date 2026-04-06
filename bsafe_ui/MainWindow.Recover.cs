@@ -267,8 +267,8 @@ public partial class MainWindow
         if (_recoverStep3b != null) _recoverStep3b.Visibility = step == 6 ? Visibility.Visible : Visibility.Collapsed;
         if (_recoverStep6 != null) _recoverStep6.Visibility = step == 7 ? Visibility.Visible : Visibility.Collapsed;
 
-        if (step == 3 && !string.IsNullOrWhiteSpace(_recoverSelectedRepo))
-            _ = RefreshRecoverBackupSummaryAsync(_recoverSelectedRepo);
+        // Summary is refreshed when the repo is picked (and when UNC fields lose focus on step 2).
+        // Do not re-fetch here; that caused a visible "Loading..." flicker when leaving step 2.
 
         if (step == 4)
         {
@@ -611,8 +611,17 @@ public partial class MainWindow
         }, 6));
         sp.Children.Add(WithTopMargin(Labeled("SMB user (optional)", StyledInput(_recoverUncUser)), 4));
         sp.Children.Add(WithTopMargin(Labeled("SMB password (optional)", PasswordWithReveal(_recoverUncPassword)), 4));
+        _recoverUncUser.LostFocus += RecoverUncFields_LostFocus;
+        _recoverUncPassword.LostFocus += RecoverUncFields_LostFocus;
 
         return sp;
+    }
+
+    private void RecoverUncFields_LostFocus(object? sender, RoutedEventArgs e)
+    {
+        if (_recoverCurrentStep != 2 || string.IsNullOrWhiteSpace(_recoverSelectedRepo))
+            return;
+        _ = RefreshRecoverBackupSummaryAsync(_recoverSelectedRepo);
     }
 
     // ── Step 3: Review backup summary (then Next loads snapshots) ───
