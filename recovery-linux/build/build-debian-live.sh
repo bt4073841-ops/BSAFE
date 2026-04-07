@@ -103,7 +103,10 @@ lb build
 
 ISO=$(find . -maxdepth 2 -name "*.iso" -type f | head -n1 || true)
 if [ -n "$ISO" ]; then
-  echo "Done. ISO: $WORK/$ISO"
+  ABS_ISO=$(readlink -f "$ISO")
+  echo "Done. ISO: $ABS_ISO"
+  echo "Write to USB (Linux, replace /dev/sdX after lsblk): sudo \"$SCRIPT_DIR/write-usb.sh\" \"$ABS_ISO\" /dev/sdX"
+  echo "From Windows: open Rufus, pick this .iso (via \\\\wsl\$\\... if built in WSL), write in DD or ISO mode per Rufus hints."
 else
   echo "Build finished but no .iso found under $WORK; check lb output above."
 fi

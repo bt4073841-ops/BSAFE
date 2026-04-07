@@ -21,6 +21,7 @@ Linux live images ship **broad Wi‑Fi firmware** and **kernel drivers** without
 | Path | Purpose |
 |------|---------|
 | `build/build-debian-live.sh` | Creates a `live-build` workspace under `work/` and builds a hybrid ISO (run on **Debian or Ubuntu** with `live-build` installed). |
+| `build/write-usb.sh` | Writes that hybrid **`.iso`** to a **USB whole-disk** device with `dd` (Linux; confirmation required). |
 | `build/includes/` | Files merged into the live **chroot** (systemd units, helper scripts). |
 | `assets/` | Place `banner-main.png` here (or let the script copy from `bsafe_ui/Assets/`). |
 
@@ -46,14 +47,49 @@ If `lb build` fails in WSL (uncommon on recent WSL2, but possible around loop de
 
 Good Wi‑Fi often needs **non-free firmware** blobs. The script enables Debian **`non-free-firmware`** (and contrib) so metapackages like **`firmware-linux`** can pull **linux-firmware**. Review your redistribution policy before shipping ISOs to customers.
 
-## Quick build
+## Full pipeline: build the ISO, then put it on USB
+
+There is no separate “compile” step beyond **`lb build`** inside `build-debian-live.sh` (it debootstraps a chroot, installs packages, builds the squashfs, and runs `xorriso`). You end up with one **`.iso`**.
+
+### 1) Build the ISO (Linux or WSL2)
+
+```bash
+sudo apt update
+sudo apt install -y live-build debootstrap squashfs-tools xorriso isolinux syslinux
+
+cd recovery-linux/build
+sudo ./build-debian-live.sh
+```
+
+The script prints the **absolute path** to the `.iso` under `recovery-linux/work/live-build/`. On **WSL2**, keep the repo under **`~/...`** in the Linux filesystem (see above), not `/mnt/d/...`.
+
+### 2a) Write USB from **Linux** (native or dual-boot)
+
+1. Plug in the USB stick.
+2. Run **`lsblk`** and identify the **whole disk** (e.g. `/dev/sdb`), not a partition (`/dev/sdb1`).
+3. Run (example paths; use your real ISO and device):
+
+```bash
+cd recovery-linux/build
+sudo ./write-usb.sh /path/to/live-image-*.hybrid.iso /dev/sdX
+```
+
+You must type the device path again to confirm. **Wrong device wipes the wrong disk.**
+
+**WSL2:** attaching a physical USB to WSL is non-trivial; for a Windows-first workflow, use **2b** after copying the ISO out.
+
+### 2b) Write USB from **Windows**
+
+1. Copy the `.iso` to a Windows folder if it was built in WSL, e.g. from WSL:
+   `cp ~/src/BSAFE/recovery-linux/work/live-build/*.iso /mnt/d/BSAFE/dist/`
+2. Use **[Rufus](https://rufus.ie/)** (or similar): select the ISO, select the USB drive, write. Hybrid Debian live ISOs usually work with Rufus’s default or **DD** mode if it asks.
+
+## Quick build (reference)
 
 ```bash
 cd recovery-linux/build
 sudo ./build-debian-live.sh
 ```
-
-ISO appears under `recovery-linux/work/live-build/` (exact name printed at end).
 
 ## Splash
 
