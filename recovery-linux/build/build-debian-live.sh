@@ -22,17 +22,34 @@ rm -rf "$WORK"
 mkdir -p "$WORK"
 cd "$WORK"
 
-lb config \
-  --distribution bookworm \
-  --binary-images iso-hybrid \
-  --bootloaders grub-efi,grub-pc \
-  --linux-packages "linux-image-amd64" \
-  --memtest none \
-  --security false \
-  --updates true \
-  --archive-areas "main contrib non-free non-free-firmware" \
-  --debootstrap-options "--variant=minbase --include=ca-certificates,openssl" \
+# Ubuntu 24.04+ ships live-build whose lb config dropped --bootloaders, --updates, and
+# --debootstrap-options; it uses --bootloader and --bootstrap-flavour instead. Debian
+# bookworm/sid may still expose the older flags. Probe --help and build a compatible argv.
+LB_HELP="$(lb config --help 2>&1 || true)"
+LB_ARGS=(
+  --distribution bookworm
+  --binary-images iso-hybrid
+  --linux-packages "linux-image-amd64"
+  --memtest none
+  --security false
+  --archive-areas "main contrib non-free non-free-firmware"
   --bootappend-live "boot=live components quiet username=user hostname=bsafe-live"
+)
+if printf '%s\n' "$LB_HELP" | grep -qF -- '--bootloaders'; then
+  LB_ARGS+=(--bootloaders grub-efi,grub-pc)
+elif printf '%s\n' "$LB_HELP" | grep -qE -- '--bootloader[[:space:]]'; then
+  LB_ARGS+=(--bootloader grub)
+fi
+if printf '%s\n' "$LB_HELP" | grep -qF -- '--updates'; then
+  LB_ARGS+=(--updates true)
+fi
+if printf '%s\n' "$LB_HELP" | grep -qF -- '--debootstrap-options'; then
+  LB_ARGS+=(--debootstrap-options "--variant=minbase --include=ca-certificates,openssl")
+elif printf '%s\n' "$LB_HELP" | grep -qF -- '--bootstrap-flavour'; then
+  LB_ARGS+=(--bootstrap-flavour minimal)
+fi
+
+lb config "${LB_ARGS[@]}"
 
 mkdir -p config/package-lists
 cat > config/package-lists/bsafe.list.chroot << 'PKGS'
@@ -43,6 +60,9 @@ live-config
 systemd-sysv
 sudo
 user-setup
+# When lb has no --debootstrap-options, minimal bootstrap still needs HTTPS for mirrors
+ca-certificates
+openssl
 
 # Firmware (Wi-Fi / GPU / NIC blobs; large but effective)
 firmware-linux-free

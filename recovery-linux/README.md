@@ -42,6 +42,8 @@ Default output: **`dist\*.iso`** at the repo root (folder is gitignored). Overri
 
 **Sudo:** `live-build` must run as root. From an IDE or automation there is **no TTY** for a password. Either open an **Ubuntu terminal** and run `bash recovery-linux/build/run-wsl-or-native-build.sh`, or configure **passwordless sudo** in WSL for your user. Otherwise the wrapper exits with an error instead of hanging.
 
+**Ubuntu 24.04 `lb config`:** that release uses an older-compatible `lb config` surface (no `--bootloaders` / `--debootstrap-options`). `build-debian-live.sh` probes `lb config --help` and passes the right flags for both Ubuntu and Debian hosts.
+
 **Linux (repo already on ext4, or you are fine building in place):**
 
 ```bash
