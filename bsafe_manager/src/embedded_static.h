@@ -219,6 +219,7 @@ static const std::string kEmbeddedDashboardHtml =
         <input type="text" id="remoteFsPathInput" class="recover-path-input" style="flex:1;min-width:140px" autocomplete="off" placeholder="This PC - pick a drive below, or type a path" title="Empty = all drives on the agent; open C:, D:, UNC, etc.">
         <button type="button" class="btn btn-ghost btn-sm" onclick="remoteFsGoOpen()">Go</button>
         <button type="button" class="btn btn-ghost btn-sm" onclick="remoteFsRefresh()">Refresh</button>
+        <button type="button" class="btn btn-ghost btn-sm" onclick="remoteFsCreateFolderHere()" title="Create a new folder in the current directory on the agent">New folder…</button>
         <button type="button" class="btn btn-ghost btn-sm" onclick="remoteFsFindBst()" title="Recursive search below this folder for bsafe.bst">Find bsafe.bst</button>
       </div>
       <div id="remoteFsTableWrap" class="recover-table-wrap" style="max-height:min(42dvh,340px);margin-top:.5rem"></div>
@@ -400,11 +401,11 @@ static const std::string kEmbeddedDashboardHtml =
   <div class="section-header"><h2>Manager Settings</h2></div>
   <div class="panel-card">
     <h3>Agent Enrollment</h3>
-    <div class="detail">Agents connect using the Connection Key and server URL shown below.</div>
+)_BE0_") +
+  R"_BE1_(    <div class="detail">Agents connect using the Connection Key and server URL shown below.</div>
     <div class="form-grid">
       <div class="form-row"><label>Connection Key</label><input id="settingsApiKey" type="text" readonly></div>
-)_BE0_") +
-  R"_BE1_(      <div class="form-row"><label>Join Command</label><input id="settingsJoinCmd" type="text" readonly></div>
+      <div class="form-row"><label>Join Command</label><input id="settingsJoinCmd" type="text" readonly></div>
     </div>
   </div>
   <div class="panel-card">
@@ -604,12 +605,12 @@ static const std::string kEmbeddedDashboardHtml =
           <div class="form-row"><label>Username (UNC)</label><input id="destAddUser" type="text" placeholder="DOMAIN\\user"></div>
           <div class="form-row"><label>Password (UNC)</label><div class="pw-wrap"><input id="destAddPass" type="password"></div></div>
         </div>
-        <div style="display:flex;gap:.5rem;flex-wrap:wrap;margin-top:.75rem">
+)_BE1_" +
+  R"_BE2_(        <div style="display:flex;gap:.5rem;flex-wrap:wrap;margin-top:.75rem">
           <button class="btn btn-primary btn-sm" onclick="saveDestination()">Save</button>
           <button class="btn btn-ghost btn-sm" onclick="clearDestForm()">Clear / New</button>
         </div>
-)_BE1_" +
-  R"_BE2_(        <div id="destMsg" style="margin-top:.4rem"></div>
+        <div id="destMsg" style="margin-top:.4rem"></div>
       </div>
     </div>
 
@@ -779,13 +780,13 @@ static const std::string kEmbeddedDashboardHtml =
     <div class="panel-card recover-browser-card" id="diskVolumesPanel" style="display:none">
       <h3>Disk snapshot volumes</h3>
       <p class="detail">This disk snapshot contains multiple volume backups. Select a volume to open its file browser, or use the disk manifest directly for a full-disk restore.</p>
-      <div id="diskVolumesContent"></div>
+)_BE2_" +
+  R"_BE3_(      <div id="diskVolumesContent"></div>
     </div>
 
     <div class="panel-card recover-browser-card">
       <h3>Snapshot file browser</h3>
-)_BE2_" +
-  R"_BE3_(      <p class="detail">Navigate folders, filter by name, double-click a folder to open. Select a file and use <strong>Extract on agent</strong> to run <code>get</code> on the machine.</p>
+      <p class="detail">Navigate folders, filter by name, double-click a folder to open. Select a file and use <strong>Extract on agent</strong> to run <code>get</code> on the machine.</p>
       <div class="recover-browser-toolbar">
         <button type="button" class="btn btn-ghost btn-sm" id="manifestUpBtn" onclick="manifestBrowseUp()" disabled>Up</button>
         <input type="text" id="manifestPathDisplay" class="recover-path-input" readonly value="" placeholder="Select a volume snapshot above">
@@ -967,10 +968,10 @@ static const std::string kEmbeddedDashboardHtml =
           <label style="display:flex;align-items:center;gap:.4rem;text-transform:none;letter-spacing:0;color:var(--text)"><input id="licDontVerify" type="checkbox"> Don't verify cert (dev only)</label>
         </div>
       </div>
-      <div class="qa-actions" style="margin-top:.75rem">
-        <button class="btn btn-primary btn-sm" onclick="queueLicenseActivate()">Activate</button>
 )_BE3_" +
-  R"_BE4_(        <button class="btn btn-ghost btn-sm" onclick="queueLicenseRefresh()">Refresh License</button>
+  R"_BE4_(      <div class="qa-actions" style="margin-top:.75rem">
+        <button class="btn btn-primary btn-sm" onclick="queueLicenseActivate()">Activate</button>
+        <button class="btn btn-ghost btn-sm" onclick="queueLicenseRefresh()">Refresh License</button>
         <button class="btn btn-outline-danger btn-sm" onclick="queueLicenseClearCache()">Clear Cache</button>
       </div>
       <div id="licMsg"></div>
@@ -2479,6 +2480,8 @@ function dashWsOnHeartbeat(msg) {
       if (payload.os) agents[i].os = payload.os;
       agents[i].last_seen = new Date().toISOString();
       if (payload.licensed !== undefined) agents[i].licensed = payload.licensed;
+      else if (payload.license_state && /^(active|inactive|expired|revoked)$/i.test(String(payload.license_state)))
+        agents[i].licensed = String(payload.license_state).toLowerCase() === 'active';
       if ('license_state' in payload) agents[i].license_state = payload.license_state || '';
       if ('license_plan' in payload) agents[i].license_plan = payload.license_plan || '';
       if ('license_plan_id' in payload) agents[i].license_plan_id = payload.license_plan_id || '';
@@ -2753,14 +2756,14 @@ function runForM(m, p) {
   var pn = normalizePlanName(p);
   return activities.find(function (a) { return a.machine === m && (!p || normalizePlanName(a.plan_name) === pn) && a.status === 'running'; });
 }
-function cardBorder(m, p) {
+)_BE1_" +
+  R"_BE2_(function cardBorder(m, p) {
   p = p || '';
   var run = runForM(m, p);
   if (run) return 'mc-running';
   var acts = actForM(m, p).filter(function (x) { return x.status !== 'running'; });
   if (acts.length) {
-)_BE1_" +
-  R"_BE2_(    var s = acts[0].status;
+    var s = acts[0].status;
     if (s === 'failure') return 'mc-failure';
     if (s === 'cancelled') return 'mc-cancelled';
   }
@@ -2863,6 +2866,7 @@ function licensedFalsy(v) {
 }
 function agentLicenseState(a) {
   var raw = String(a.license_state || '').toLowerCase();
+  if (raw === 'unknown') raw = '';
   if (raw === 'active' || raw === 'inactive' || raw === 'expired' || raw === 'revoked') return raw;
   if (licensedTruthy(a.licensed)) return 'active';
   if (licensedFalsy(a.licensed)) return 'inactive';
@@ -3053,11 +3057,11 @@ function renderAgents() {
     var agKey = a.machine + '||' + plan;
     var chk = '';
     if (showCheck) {
-      var isChecked = selectedAgents.has(agKey) ? ' checked' : '';
+)_BE2_" +
+  R"_BE3_(      var isChecked = selectedAgents.has(agKey) ? ' checked' : '';
       chk = '<input type="checkbox"' + isChecked + ' onclick="event.stopPropagation();toggleAgentSelect(\'' + machineSafe + '\',\'' + planSafe + '\')">';
     }
-)_BE2_" +
-  R"_BE3_(    return '<div class="agent-card ' + bc + '" onclick="openMachine(\'' + machineSafe + '\',\'' + planSafe + '\')">'
+    return '<div class="agent-card ' + bc + '" onclick="openMachine(\'' + machineSafe + '\',\'' + planSafe + '\')">'
       + chk
       + '<div class="dot ' + dc + '"></div><div class="info">'
       + '<div class="name">' + escHtml(a.machine) + ' <span class="badge badge-neutral" style="font-size:.7rem">' + escHtml(plan) + '</span> ' + agentOnlineBadge(a) + ' ' + agentRemoteChannelBadge(a) + ' ' + agentLicenseBadge(a) + '</div>'
@@ -3303,11 +3307,11 @@ function renderManagerSetup() {
   el.style.display = '';
   el.innerHTML =
     '<h3>Agent Setup</h3>'
-    + '<div class="detail">Use this Connection Key when enrolling agents.</div>'
+)_BE3_" +
+  R"_BE4_(    + '<div class="detail">Use this Connection Key when enrolling agents.</div>'
     + '<div class="setup-row setup-row-key">'
     + '<label for="setupApiKeyField">Connection Key</label>'
-)_BE3_" +
-  R"_BE4_(    + '<input id="setupApiKeyField" class="input-api-key" type="text" readonly value="' + escHtml(managerCfg.apiKey) + '">'
+    + '<input id="setupApiKeyField" class="input-api-key" type="text" readonly value="' + escHtml(managerCfg.apiKey) + '">'
     + '<button type="button" class="btn btn-ghost btn-sm setup-copy-btn" onclick="copySetupApiKey()" title="Copy Connection Key">Copy</button>'
     + '</div>';
 }
@@ -3633,12 +3637,12 @@ async function saveDestination() {
   var pass = (document.getElementById('destAddPass') || {}).value || '';
   var msgEl = document.getElementById('destMsg');
   if (!name || !repo) { if (msgEl) msgEl.innerHTML = '<div class="msg-err">Name and path are required.</div>'; return; }
-  if (msgEl) msgEl.innerHTML = '';
+)_BE4_" +
+  R"_BE5_(  if (msgEl) msgEl.innerHTML = '';
   var pr = await persistAgentLocation(name, repo, user, pass);
   if (!pr.ok) {
     if (!pr.credsOk && msgEl) {
-)_BE4_" +
-  R"_BE5_(      msgEl.innerHTML = '<div class="msg-err">Location saved but credentials failed: ' + escHtml((pr.credsResult && (pr.credsResult.error || pr.credsResult.message)) || '') + '</div>';
+      msgEl.innerHTML = '<div class="msg-err">Location saved but credentials failed: ' + escHtml((pr.credsResult && (pr.credsResult.error || pr.credsResult.message)) || '') + '</div>';
       loadRemoteDestinations();
       return;
     }
@@ -3970,12 +3974,12 @@ function prefetchAgentDiskVolumes(machine) {
 
 async function populateVolumeSelectFromAgent(target, options) {
   options = options || {};
-  var sel = typeof target === 'string' ? document.getElementById(target) : target;
+)_BE5_" +
+  R"_BE6_(  var sel = typeof target === 'string' ? document.getElementById(target) : target;
   if (!sel) return;
   var includeBlank = !!options.includeBlank;
   var blankLabel = options.blankLabel || '(optional)';
-)_BE5_" +
-  R"_BE6_(  var showToastOnError = options.showToastOnError !== false;
+  var showToastOnError = options.showToastOnError !== false;
   var showToastIfEmpty = options.showToastIfEmpty === true;
   var forceRefresh = !!options.forceRefresh;
 
@@ -4066,7 +4070,8 @@ function getScheduleString() {
   var interval = document.getElementById('schedInterval').value || 'daily';
   var start = document.getElementById('schedStart').value || '02:00';
   var end = document.getElementById('schedEnd').value || '06:00';
-  if (interval === 'daily') return days.join(',') + '@daily@' + start;
+  // Match Agent and scheduler: custom mode with 24h = once per day on selected days; window must be HH:MM-HH:MM.
+  if (interval === 'daily') return days.join(',') + '@24h@' + start + '-' + end;
   return days.join(',') + '@' + interval + '@' + start + '-' + end;
 }
 
@@ -4301,15 +4306,15 @@ function closeRemoteFsModal() {
 function remoteFsUpdateApplyButtons() {
   var bf = document.getElementById('remoteFsApplyFileBtn');
   var folderBtn = document.getElementById('remoteFsApplyFolderBtn');
-  if (folderBtn) folderBtn.style.display = remoteFsPickMode === 'file' ? 'none' : '';
+)_BE6_" +
+  R"_BE7_(  if (folderBtn) folderBtn.style.display = remoteFsPickMode === 'file' ? 'none' : '';
   if (!bf) return;
   var show = remoteFsPickMode !== 'folder' && remoteFsSelected && remoteFsSelected.type === 'file' && (remoteFsPickMode === 'any' || remoteFsPickMode === 'file');
   bf.style.display = show ? '' : 'none';
 }
 
 function remoteFsGoUp() {
-)_BE6_" +
-  R"_BE7_(  remoteFsCurrentPath = parentAgentFsPath(remoteFsCurrentPath);
+  remoteFsCurrentPath = parentAgentFsPath(remoteFsCurrentPath);
   var pi = document.getElementById('remoteFsPathInput');
   if (pi) pi.value = remoteFsCurrentPath;
   remoteFsSelected = null;
@@ -4323,6 +4328,47 @@ function remoteFsGoOpen() {
   if (/^[A-Za-z]:$/i.test(remoteFsCurrentPath)) remoteFsCurrentPath += '\\';
   remoteFsSelected = null;
   remoteFsUpdateApplyButtons();
+  remoteFsRefresh();
+}
+
+async function remoteFsCreateFolderHere() {
+  if (remoteFsLoading) return;
+  var pi = document.getElementById('remoteFsPathInput');
+  remoteFsCurrentPath = (pi && String(pi.value || '').trim()) || '';
+  if (/^[A-Za-z]:$/i.test(remoteFsCurrentPath)) remoteFsCurrentPath += '\\';
+  if (pi) pi.value = remoteFsCurrentPath;
+  if (!String(remoteFsCurrentPath || '').replace(/\\/g, '').trim()) {
+    showToast('Open a folder first (not This PC).', 'info');
+    return;
+  }
+  var name = window.prompt('New folder name (created on the agent in the current path):', '');
+  if (name == null) return;
+  name = String(name).trim();
+  if (!name) {
+    showToast('Folder name is empty.', 'info');
+    return;
+  }
+  if (name.length > 200) {
+    showToast('Folder name is too long (max 200 characters).', 'error');
+    return;
+  }
+  if (/[\\\/:\*\?"<>\|]/.test(name) || name === '.' || name === '..') {
+    showToast('Invalid folder name.', 'error');
+    return;
+  }
+  var msgEl = document.getElementById('remoteFsMsg');
+  remoteFsLoading = true;
+  if (msgEl) msgEl.innerHTML = '<span class="detail" style="color:var(--muted)">Creating folder…</span>';
+  var f = remoteFsIpcBrowseFields();
+  f.name = name;
+  var r = await agentIpc('create_directory', f);
+  remoteFsLoading = false;
+  if (msgEl) msgEl.innerHTML = '';
+  if (!ipcOk(r)) {
+    if (msgEl) msgEl.innerHTML = '<div class="msg-err">' + escHtml(ipcErrMsg(r)) + '</div>';
+    return;
+  }
+  showToast('Folder created.', 'success');
   remoteFsRefresh();
 }
 
@@ -4613,7 +4659,8 @@ async function loadRecoverBdmDiskVolumes(bdmFilename) {
   recoverApplyDestCreds(fields);
   var r = await agentIpc('list_disk_volumes', fields);
   if (!ipcOk(r)) { el.innerHTML = '<div class="msg-err">' + escHtml(ipcErrMsg(r)) + '</div>'; return; }
-  var vols = [];
+)_BE7_" +
+  R"_BE8_(  var vols = [];
   var lines = String(r.output || '').split(/\r?\n/);
   for (var i = 0; i < lines.length; i++) {
     var p = lines[i].split('\t');
@@ -4659,8 +4706,7 @@ function renderDiskVolumesPicker(vols) {
     h += '<td>' + escHtml(v.fs || '') + '</td>';
     h += '<td>' + escHtml(sizeStr) + '</td>';
     h += '<td>' + escHtml(backupStr) + '</td>';
-)_BE7_" +
-  R"_BE8_(    h += '<td class="detail">' + escHtml(v.bsm) + '</td>';
+    h += '<td class="detail">' + escHtml(v.bsm) + '</td>';
     h += '</tr>';
   }
   h += '</tbody></table>';
@@ -4921,7 +4967,8 @@ async function loadRemoteSnapshots() {
     var row = rows[j];
     var isVol = row.kind === 'volume';
     var volLabel = isVol ? (row.volume || '\u2014') : ((row.volCount || '0') + ' vols');
-    var modeLabel = isVol ? (row.mode || 'incremental') : 'disk';
+)_BE8_" +
+  R"_BE9_(    var modeLabel = isVol ? (row.mode || 'incremental') : 'disk';
     var typeBadge = isVol
       ? '<span class="badge badge-neutral" style="font-size:.7rem">VOL</span>'
       : '<span class="badge badge-warning" style="font-size:.7rem">DISK</span>';
@@ -4953,8 +5000,7 @@ async function runRemoteRestore() {
   await queueRemoteCommand('restore', args, 'restoreMsg');
 }
 
-)_BE8_" +
-  R"_BE9_(async function runRemoteVerify() {
+async function runRemoteVerify() {
   var repo = recoverEffectiveRepo();
   var msgEl = document.getElementById('verifyMsg');
   if (!repo) {
@@ -5148,7 +5194,8 @@ function renderMachinePanel() {
       + '<div class="detail">Started: ' + fmtTs(run.timestamp) + '</div>';
     if (run.progress_pct >= 0) {
       var rp = safeProgressWidthPct(run.progress_pct);
-      live += '<div class="progress-bar" style="margin-top:6px"><div class="progress-fill" style="width:' + rp + '%;background:var(--green)"></div></div>'
+)_BE9_" +
+  R"_BE10_(      live += '<div class="progress-bar" style="margin-top:6px"><div class="progress-fill" style="width:' + rp + '%;background:var(--green)"></div></div>'
         + '<div class="detail" style="margin-top:2px">' + rp + '%</div>';
     }
     live += '</div>';
@@ -5175,8 +5222,7 @@ function renderMachinePanel() {
   // Agent actions (disconnect)
   var actionsEl = document.getElementById('machAgentActions');
   if (canOperateAgents() && ag) {
-)_BE9_" +
-  R"_BE10_(    actionsEl.className = 'panel-card';
+    actionsEl.className = 'panel-card';
     var b = '<div class="actions-row"><button class="btn btn-outline-danger" onclick="disconnectMachine(\'machine\',false)">Disconnect Machine</button>';
     if (pRaw) b += '<button class="btn btn-outline-danger" onclick="disconnectMachine(\'plan\',false)">Disconnect Plan</button>';
     b += '<button class="btn btn-outline-danger" onclick="disconnectMachine(\'' + (pRaw ? 'plan' : 'machine') + '\',true)">Disconnect + Purge Reports</button>';
@@ -5471,7 +5517,8 @@ async function queueRemoteCommand(op, args, msgElId, scheduleUtc) {
   var msgEl = document.getElementById(msgElId || 'cmdMsg');
   ensureMachineContext();
   if (!selMachine) { if (msgEl) msgEl.innerHTML = '<div class="msg-err">No machine selected.</div>'; return false; }
-  if (queueCommandInFlight) { if (msgEl) msgEl.innerHTML = '<div class="msg-err">Another command request is already in flight.</div>'; return false; }
+)_BE10_" +
+  R"_BE11_(  if (queueCommandInFlight) { if (msgEl) msgEl.innerHTML = '<div class="msg-err">Another command request is already in flight.</div>'; return false; }
   queueCommandInFlight = true;
   var reqId = mkReqId();
   try {
@@ -5517,8 +5564,7 @@ async function sendCmd() {
   }
 }
 
-)_BE10_" +
-  R"_BE11_(// ---------------------------------------------------------------------------
+// ---------------------------------------------------------------------------
 // License commands
 // ---------------------------------------------------------------------------
 function applyLicenseDontVerifyVisibilityFromSettings() {
@@ -5750,7 +5796,8 @@ function renderScheduledJobs() {
         + '<button class="btn btn-ghost btn-sm" onclick="schedSkipOnceByEnc(\'' + id + '\')">Skip once</button> '
         + '<button class="btn btn-primary btn-sm" onclick="schedOpenEditModalByEnc(\'' + id + '\',\'' + sch + '\')">Edit schedule</button>';
     }
-    h += '<tr><td>' + fmtTs(c.schedule_utc) + '</td><td>' + escHtml(c.machine || '') + '</td><td>' + escHtml(c.plan_name || 'default') + '</td><td style="font-weight:600">' + escHtml(c.command || '') + '</td>'
+)_BE11_" +
+  R"_BE12_(    h += '<tr><td>' + fmtTs(c.schedule_utc) + '</td><td>' + escHtml(c.machine || '') + '</td><td>' + escHtml(c.plan_name || 'default') + '</td><td style="font-weight:600">' + escHtml(c.command || '') + '</td>'
       + '<td style="max-width:320px">' + detailCell(domSafeId(c.id) + '-sched-args', c.args || '') + '</td>'
       + '<td>' + badge(c.status === 'completed' ? 'success' : c.status === 'pending' ? 'warning' : c.status === 'running' ? 'warning' : c.status || 'pending') + '</td>'
       + '<td>' + fmtTs(c.created) + '</td><td>' + escHtml(c.createdBy || '-') + '</td>'
@@ -5787,8 +5834,7 @@ function utcIsoToLocalInputValue(iso) {
   var d = new Date(iso);
   if (isNaN(d)) return '';
   var pad = function (n) { return String(n).padStart(2, '0'); };
-)_BE11_" +
-  R"_BE12_(  return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()) + 'T' + pad(d.getHours()) + ':' + pad(d.getMinutes());
+  return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()) + 'T' + pad(d.getHours()) + ':' + pad(d.getMinutes());
 }
 
 function toUtcIsoFromLocalInput(v) {
@@ -6021,7 +6067,8 @@ async function loadGroups() {
       var mHtml = '-';
       if (machines.length) {
         mHtml = machines.map(function (m) {
-          var mEnc = encodeURIComponent(m), gEnc = encodeURIComponent(g.name);
+)_BE12_" +
+  R"_BE13_(          var mEnc = encodeURIComponent(m), gEnc = encodeURIComponent(g.name);
           var rm = !canEdit || isDefaultSiteName(g.name)
             ? ''
             : (' <button class="btn btn-danger btn-sm" onclick="delGroupMemberByEnc(\'' + gEnc + '\',\'' + mEnc + '\')">x</button>');
@@ -6057,8 +6104,7 @@ async function addGroup() {
 async function addGroupMember() {
   var group = document.getElementById('newGroupMemberGroup').value.trim();
   var machine = document.getElementById('newGroupMemberMachine').value.trim();
-)_BE12_" +
-  R"_BE13_(  if (!group || !machine) { umsg('Site and machine name are required.', 'err'); return; }
+  if (!group || !machine) { umsg('Site and machine name are required.', 'err'); return; }
   var res = await api('POST', API + '/groups/memberships', { group: group, machine: machine });
   if (!res.ok) { umsg(res.error || 'Could not move server to that site.', 'err'); return; }
   umsg(isDefaultSiteName(group) ? 'Server moved back to Default.' : 'Server moved to site.', 'ok');
@@ -6337,7 +6383,8 @@ async function savePortalSettings() {
   await loadSettings();
 }
 
-async function disconnectPortal() {
+)_BE13_" +
+  R"_BE14_(async function disconnectPortal() {
   var res = await api('POST', API + '/settings', { clearPortalJwt: true });
   if (!res.ok) { showToast(res.error || 'Disconnect failed', 'error'); return; }
   showToast('Licensing connection removed from server', 'success');
@@ -6388,8 +6435,7 @@ function updateLicServerUrlDisplay() {
   if (el) el.textContent = effectiveLicenseServerUrl || LIC_SERVER_URL;
 }
 
-)_BE13_" +
-  R"_BE14_(function rebuildLicKeyPortalSelect() {
+function rebuildLicKeyPortalSelect() {
   var row = document.getElementById('licKeyPortalRow');
   var sel = document.getElementById('licKeyPortalSelect');
   if (!sel) return;
@@ -6685,7 +6731,8 @@ function setupGlobalSearch() {
 
 // ---------------------------------------------------------------------------
 // Init
-// ---------------------------------------------------------------------------
+)_BE14_" +
+  R"_BE15_(// ---------------------------------------------------------------------------
 (async function init() {
   var agentSearchEl = document.getElementById('agentSearch');
   if (agentSearchEl) agentSearchEl.addEventListener('input', function () { agentSearchTerm = agentSearchEl.value || ''; renderAgents(); });
@@ -6714,7 +6761,7 @@ function setupGlobalSearch() {
 
   dashWsConnect();
 })();
-)_BE14_";
+)_BE15_";
 
 static const unsigned char kEmbeddedBannerPng_data[] = {
   0x89,0x50,0x4e,0x47,0x0d,0x0a,0x1a,0x0a,0x00,0x00,0x00,0x0d,0x49,0x48,0x44,0x52,0x00,0x00,0x05,0x90,

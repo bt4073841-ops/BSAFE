@@ -9,6 +9,7 @@
 #include "../../bsafe/src/bsafe_recovery.h"
 #include "../../bsafe/src/bsafe_report.h"
 #include "../../bsafe/src/bsafe_repo.h"
+#include "../../bsafe/src/schedule_plan_spec.h"
 
 #include <algorithm>
 #include <filesystem>
@@ -529,9 +530,39 @@ ExecResult PlanAdd(const std::wstring& repo, const std::wstring& name, const std
   } else {
     p.volume = volume;
   }
-  p.scheduleMode = narrow_utf8(scheduleMode);
-  p.scheduleTimeUtc = narrow_utf8(scheduleTimeUtc);
-  if (p.scheduleMode.empty()) p.scheduleMode = "none";
+  const bool modeProvided = !scheduleMode.empty();
+  std::string schedMode = modeProvided ? bsafe_schedule_spec::lower_ascii(narrow_utf8(scheduleMode)) : std::string("none");
+  if (schedMode.empty()) schedMode = "none";
+  std::string schedTime = narrow_utf8(scheduleTimeUtc);
+  if (!schedTime.empty()) bsafe_schedule_spec::normalize_manager_schedule_spec(schedTime);
+  if (!schedTime.empty() && !modeProvided) bsafe_schedule_spec::infer_mode_if_none(schedMode, schedTime);
+  if (schedMode == "none") {
+    schedTime.clear();
+  } else {
+    if (schedMode == "daily" && !bsafe_schedule_spec::is_hhmm_utc(schedTime)) {
+      r.exitCode = 2;
+      r.error = "Daily schedule requires a single HH:MM time (UTC).";
+      return r;
+    }
+    if (schedMode == "weekly" && !bsafe_schedule_spec::is_weekly_spec_utc(schedTime)) {
+      r.exitCode = 2;
+      r.error = "Weekly schedule requires day@HH:MM (UTC), for example mon@02:30.";
+      return r;
+    }
+    if (schedMode == "custom" && !bsafe_schedule_spec::is_custom_spec_utc(schedTime)) {
+      r.exitCode = 2;
+      r.error =
+          "Custom schedule requires days@interval@HH:MM-HH:MM (for example mon,tue@2h@06:00-18:00). Use 24h for once per day on selected days.";
+      return r;
+    }
+    if (schedMode != "daily" && schedMode != "weekly" && schedMode != "custom") {
+      r.exitCode = 2;
+      r.error = "Unknown schedule mode.";
+      return r;
+    }
+  }
+  p.scheduleMode = schedMode;
+  p.scheduleTimeUtc = schedTime;
   if (!EnsureRepoConnected(repo)) {
     r.exitCode = 2;
     r.error = "Cannot reach the repo path. For a network share (UNC), set destination credentials first, then try again.";

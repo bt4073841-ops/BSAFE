@@ -3122,7 +3122,7 @@ static BsafeIpc::Message handle_request(const BsafeIpc::Message& req) {
     auto r = BsafeCore::PlanAdd(repo, widen_utf8(BsafeIpc::get(req, "name")),
                                 widen_utf8(BsafeIpc::get(req, "type", "incremental")), keepDays,
                                 widen_utf8(BsafeIpc::get(req, "volume")),
-                                widen_utf8(BsafeIpc::get(req, "scheduleMode", "none")),
+                                widen_utf8(BsafeIpc::get(req, "scheduleMode")),
                                 widen_utf8(BsafeIpc::get(req, "scheduleTimeUtc")), encrypt, noVss, includeTransient);
     if (r.exitCode == 0) remember_schedule_repo(repo);
     const std::string failMsg = r.error.empty() ? "plan add failed" : r.error;
@@ -3595,6 +3595,67 @@ static BsafeIpc::Message handle_request(const BsafeIpc::Message& req) {
     resp.fields["data"] = out.str();
     resp.fields["resolvedPath"] = resolvedPathUtf8;
     resp.fields["count"] = std::to_string(count);
+    return resp;
+  }
+  if (req.verb == "create_directory") {
+    std::string pathStr = BsafeIpc::get(req, "path");
+    std::string nameStr = BsafeIpc::get(req, "name");
+    while (!pathStr.empty() && std::isspace(static_cast<unsigned char>(pathStr.back()))) pathStr.pop_back();
+    size_t cdPStart = 0;
+    while (cdPStart < pathStr.size() && std::isspace(static_cast<unsigned char>(pathStr[cdPStart]))) ++cdPStart;
+    pathStr.erase(0, cdPStart);
+    while (!nameStr.empty() && std::isspace(static_cast<unsigned char>(nameStr.back()))) nameStr.pop_back();
+    size_t cdNStart = 0;
+    while (cdNStart < nameStr.size() && std::isspace(static_cast<unsigned char>(nameStr[cdNStart]))) ++cdNStart;
+    nameStr.erase(0, cdNStart);
+    if (pathStr.empty())
+      return make_result(false, "parent path is required (open a folder, not This PC)", "", 2, "error.path.required");
+    if (nameStr.empty()) return make_result(false, "folder name is required", "", 2, "error.name.required");
+    if (nameStr.size() > 200)
+      return make_result(false, "folder name is too long (max 200 characters)", "", 2, "error.name.too_long");
+    for (unsigned char c : nameStr) {
+      if (c < 32 || c == 127)
+        return make_result(false, "folder name contains invalid characters", "", 2, "error.name.invalid");
+    }
+    static const char* kBadNameChars = "\\/:*?\"<>|";
+    if (nameStr.find_first_of(kBadNameChars) != std::string::npos)
+      return make_result(false, "folder name cannot contain \\ / : * ? \" < > |", "", 2, "error.name.invalid");
+    if (nameStr == "." || nameStr == "..")
+      return make_result(false, "invalid folder name", "", 2, "error.name.invalid");
+
+    std::wstring pathWide = widen_utf8(pathStr);
+    std::wstring uncU, uncP;
+    ipc_read_unc_creds(req, uncU, uncP);
+    if (ipc_path_is_unc(pathWide)) {
+      if (!BsafeCore::EnsureRepoConnected(pathWide, uncU, uncP))
+        return make_result(false, "cannot connect to UNC path (credentials required or unreachable)", "", 2,
+                           "error.path.unc_unreachable");
+    }
+    fs::path parent = fs::path(pathWide);
+    std::error_code ec;
+    if (!fs::exists(parent, ec) || ec) return make_result(false, "path not found", "", 2, "error.path.not_found");
+    if (!fs::is_directory(parent, ec)) return make_result(false, "not a directory", "", 2, "error.path.not_directory");
+    parent = fs::canonical(parent, ec);
+    if (ec) return make_result(false, "cannot resolve path", "", 2, "error.path.resolve_failed");
+
+    const fs::path child = parent / fs::path(widen_utf8(nameStr));
+    if (fs::exists(child, ec)) {
+      ec.clear();
+      return make_result(false, "a file or folder with that name already exists", "", 2, "error.path.exists");
+    }
+    ec.clear();
+    if (!fs::create_directory(child, ec) || ec)
+      return make_result(false, "could not create folder (permissions or path)", "", 2, "error.fs.mkdir_failed");
+
+    fs::path resolved = child;
+    {
+      std::error_code ec2;
+      resolved = fs::canonical(child, ec2);
+      if (ec2) resolved = child;
+    }
+    const std::string resolvedUtf8 = narrow_utf8(resolved.wstring());
+    auto resp = make_result(true, "ok");
+    resp.fields["resolvedPath"] = resolvedUtf8;
     return resp;
   }
   if (req.verb == "shutdown_service") {

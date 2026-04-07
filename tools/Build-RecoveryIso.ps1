@@ -79,9 +79,6 @@
 .PARAMETER SkipWifiMergeFromHostWinRe
   Do not merge netsh wlan from WinRE (skips host, env, install-image extraction, and download resolution for this step). tools\PeWifiResources is still applied when System32\wlancfg.dll is present there.
 
-.PARAMETER InjectNetStorageDriversFromInstallWim
-  No longer changes behavior: the default install-image inject already uses the core hardware class filter. Kept for backward compatibility with older scripts.
-
 .PARAMETER InjectAllDriversFromInstallWim
   After WLAN merge / PeWifiResources, DISM Export-Driver (entire third-party store) then Add-Driver /Recurse into WinPE. Much larger than the default filtered inject. Omit this switch for Ethernet, Wi-Fi, chipset, USB, and mass-storage classes only.
 
@@ -132,7 +129,6 @@ param(
     [string] $WifiWinReDownloadUrl = "",
     [switch] $AllowRecoveryMediaWithoutWifi,
     [switch] $SkipAutoPeWifiResourcesExport,
-    [switch] $InjectNetStorageDriversFromInstallWim,
     [switch] $InjectAllDriversFromInstallWim,
     [switch] $SkipDriverInjectFromInstallMedia,
     [string] $DriverInjectInstallWim = "",
@@ -470,9 +466,11 @@ function Get-BsafeWinPeWlanMuiHostBaseNames {
 function Get-BsafeOfflineSystemControlSetName {
     param([Parameter(Mandatory = $true)] [string] $HiveMountName)
     $tmp = Join-Path $env:TEMP ("bsafe-cs-" + [Guid]::NewGuid().ToString("N") + ".txt")
+    $tmpErr = Join-Path $env:TEMP ("bsafe-cserr-" + [Guid]::NewGuid().ToString("N") + ".txt")
     try {
+        [void][System.IO.File]::WriteAllText($tmpErr, "")
         $p = Start-Process -FilePath "reg.exe" -ArgumentList @("query", "HKLM\$HiveMountName\Select", "/v", "Current") `
-            -Wait -PassThru -NoNewWindow -RedirectStandardOutput $tmp
+            -Wait -PassThru -NoNewWindow -RedirectStandardOutput $tmp -RedirectStandardError $tmpErr
         if ($p.ExitCode -ne 0 -or -not (Test-Path -LiteralPath $tmp)) {
             return "ControlSet001"
         }
@@ -490,6 +488,29 @@ function Get-BsafeOfflineSystemControlSetName {
     }
     finally {
         Remove-Item -LiteralPath $tmp -ErrorAction SilentlyContinue
+        Remove-Item -LiteralPath $tmpErr -ErrorAction SilentlyContinue
+    }
+}
+
+# Runs reg.exe with stdout/stderr redirected. reg.exe often prints "ERROR: ... not found" to the console
+# even when a copy succeeds; this keeps the build log readable. Returns ExitCode and captured StdErr (trimmed).
+function Invoke-BsafeRegExeQuiet {
+    param(
+        [Parameter(Mandatory = $true)] [string[]] $Arguments
+    )
+    $so = Join-Path $env:TEMP ("bsafe-regout-" + [Guid]::NewGuid().ToString("N") + ".txt")
+    $se = Join-Path $env:TEMP ("bsafe-regerr-" + [Guid]::NewGuid().ToString("N") + ".txt")
+    try {
+        [void][System.IO.File]::WriteAllText($so, "")
+        [void][System.IO.File]::WriteAllText($se, "")
+        $p = Start-Process -FilePath "reg.exe" -ArgumentList $Arguments -Wait -PassThru -NoNewWindow `
+            -RedirectStandardOutput $so -RedirectStandardError $se
+        $errText = [System.IO.File]::ReadAllText($se).Trim()
+        return [PSCustomObject]@{ ExitCode = $p.ExitCode; StdErr = $errText }
+    }
+    finally {
+        Remove-Item -LiteralPath $so -ErrorAction SilentlyContinue
+        Remove-Item -LiteralPath $se -ErrorAction SilentlyContinue
     }
 }
 
@@ -596,11 +617,17 @@ function Get-BsafeOfflineServiceNamesInLoadOrderGroup {
 }
 
 # net start in post-order dependency walk (same order as Merge-BsafeWlansvcDependencyWalk adds services).
-function Write-BsafeWlanNetStartStackCmd {
+# Plain function (no [CmdletBinding]/[Parameter]): advanced-function metadata in the same run as Import-Module Dism
+# has triggered AmbiguousParameterSet for Verb-Noun helpers; this name also cannot collide with built-in cmdlets.
+function Bsafe_WriteStartWlanStackCmd {
     param(
-        [Parameter(Mandatory = $true)] [string] $ProgramsBsafeDir,
-        [Parameter(Mandatory = $true)] [string[]] $ServiceNamesInStartOrder
+        [string] $ProgramsBsafeDir,
+        [string[]] $ServiceNamesInStartOrder
     )
+    if ([string]::IsNullOrWhiteSpace($ProgramsBsafeDir)) {
+        Write-Warning "Bsafe_WriteStartWlanStackCmd: ProgramsBsafeDir is empty (skipped)."
+        return
+    }
     if ($null -eq $ServiceNamesInStartOrder -or $ServiceNamesInStartOrder.Count -eq 0) {
         return
     }
@@ -613,13 +640,33 @@ function Write-BsafeWlanNetStartStackCmd {
         if (-not [string]::IsNullOrWhiteSpace($sn)) { [void]$filtered.Add($sn) }
     }
     if ($filtered.Count -eq 0) { return }
+    # WinPE often omits these from wlansvc's explicit DependOnService in WinRE; without them SCM returns 1068.
+    $prologue = @('RpcSs', 'nsi', 'Dhcp', 'NlaSvc')
+    $prologueSet = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    foreach ($p in $prologue) { [void]$prologueSet.Add($p) }
+
+    $rest = New-Object System.Collections.Generic.List[string]
+    $seenRest = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    foreach ($sn in $filtered) {
+        $t = [string]$sn.Trim()
+        if ([string]::IsNullOrWhiteSpace($t)) { continue }
+        if ($prologueSet.Contains($t)) { continue }
+        if ($seenRest.Contains($t)) { continue }
+        [void]$seenRest.Add($t)
+        [void]$rest.Add($t)
+    }
+
     $lines = New-Object System.Collections.Generic.List[string]
     $lines.Add('@echo off')
     $lines.Add('REM Auto-generated by Build-RecoveryIso.ps1: net start wlansvc closure (DependOnService + DependOnGroup).')
-    $lines.Add('REM Exit code is from the last net start (wlansvc). 2182 from earlier lines means already started.')
-    $n = $filtered.Count
+    $lines.Add('REM Prologue: RpcSs/nsi/Dhcp/NlaSvc (WinPE; avoids 1068 when WinRE deps omit them). 2182 = already started.')
+    $lines.Add('REM Exit code is from the last net start (wlansvc).')
+    foreach ($p in $prologue) {
+        $lines.Add(('net start "{0}" >nul 2>&1' -f ($p -replace '"', '""')))
+    }
+    $n = $rest.Count
     for ($i = 0; $i -lt $n; $i++) {
-        $sn = $filtered[$i]
+        $sn = $rest[$i]
         if ($i -lt $n - 1) {
             $lines.Add(('net start "{0}" >nul 2>&1' -f ($sn -replace '"', '""')))
         }
@@ -628,8 +675,10 @@ function Write-BsafeWlanNetStartStackCmd {
         }
     }
     Set-Content -LiteralPath $cmdPath -Value ($lines -join "`r`n") -Encoding ASCII
-    $rel = Split-Path -Leaf (Split-Path -LiteralPath $ProgramsBsafeDir -Parent)
-    Write-Host "  Wrote BSAFE_StartWlanStack.cmd ($n service(s), post-order) under Program Files\$rel." -ForegroundColor DarkGray
+    # Use [System.IO.Path] instead of Split-Path -Parent/-LiteralPath: some hosts resolve an ambiguous parameter set.
+    $programsParent = [System.IO.Path]::GetDirectoryName($ProgramsBsafeDir.TrimEnd('\', '/'))
+    $rel = if ($programsParent) { [System.IO.Path]::GetFileName($programsParent) } else { '' }
+    Write-Host "  Wrote BSAFE_StartWlanStack.cmd (prologue + $($rest.Count) service(s), post-order) under Program Files\$rel." -ForegroundColor DarkGray
 }
 
 # Copies Services\wlansvc and dependency/group closure from WinRE SYSTEM into PE offline SYSTEM. Returns Success and NetStartServiceOrder for BSAFE_StartWlanStack.cmd.
@@ -661,8 +710,8 @@ function Invoke-BsafeMergeWlansvcServiceOffline {
 
         function Test-BsafeOfflineRegKeyExists {
             param([string] $RegPath)
-            $p = Start-Process -FilePath "reg.exe" -ArgumentList @("query", $RegPath) -Wait -PassThru -NoNewWindow
-            return ($p.ExitCode -eq 0)
+            $r = Invoke-BsafeRegExeQuiet -Arguments @("query", $RegPath)
+            return ($r.ExitCode -eq 0)
         }
 
         function Copy-BsafeWinReServiceToPeIfNeeded {
@@ -677,9 +726,10 @@ function Invoke-BsafeMergeWlansvcServiceOffline {
             if (-not $overwrite -and (Test-BsafeOfflineRegKeyExists -RegPath $dst)) {
                 return $true
             }
-            $pc = Start-Process -FilePath "reg.exe" -ArgumentList @("copy", $src, $dst, "/s", "/f") -Wait -PassThru -NoNewWindow
-            if ($pc.ExitCode -ne 0) {
-                Write-Warning "wlansvc merge: reg copy Services\$Svc failed (exit $($pc.ExitCode))."
+            $rc = Invoke-BsafeRegExeQuiet -Arguments @("copy", $src, $dst, "/s", "/f")
+            if ($rc.ExitCode -ne 0) {
+                $detail = if ($rc.StdErr) { " $($rc.StdErr)" } else { "" }
+                Write-Warning "wlansvc merge: reg copy Services\$Svc failed (exit $($rc.ExitCode)).$detail"
                 return $false
             }
             if ($Svc -ne 'wlansvc') {
@@ -747,14 +797,20 @@ function Invoke-BsafeMergeWlansvcServiceOffline {
 #>
 function Merge-BsafeWinPeWlanFromWinRe {
     param(
-        [Parameter(Mandatory = $true)] [string] $PeMount,
-        [Parameter(Mandatory = $true)] [string] $WinReWimPath,
+        [string] $PeMount,
+        [string] $WinReWimPath,
         [int] $Index = 1,
-        [Parameter(Mandatory = $true)] [string] $ScratchMountDir,
+        [string] $ScratchMountDir,
         [string] $StagingName = "BSAFE"
     )
 
     $mergeFail = [PSCustomObject]@{ WlanDllPresent = $false; WlansvcRegistryMerged = $false }
+    # Do not mix [Parameter(Mandatory)] on some params and omit [Parameter] on others (e.g. $Index): that splits
+    # implicit parameter sets and triggers AmbiguousParameterSet after Import-Module Dism in the same session.
+    if ([string]::IsNullOrWhiteSpace($PeMount) -or [string]::IsNullOrWhiteSpace($ScratchMountDir) -or [string]::IsNullOrWhiteSpace($WinReWimPath)) {
+        Write-Warning "Merge-BsafeWinPeWlanFromWinRe: PeMount, WinReWimPath, and ScratchMountDir are required."
+        return $mergeFail
+    }
     if (-not (Test-Path -LiteralPath $WinReWimPath)) {
         Write-Warning "Merge-BsafeWinPeWlanFromWinRe: file not found: $WinReWimPath"
         return $mergeFail
@@ -867,7 +923,14 @@ function Merge-BsafeWinPeWlanFromWinRe {
                 Write-Host "  Merged Services\wlansvc, DependOnService, and DependOnGroup closure from WinRE SYSTEM into PE." -ForegroundColor DarkGray
                 $wlRegMerged = $true
                 if ($wlMr.NetStartServiceOrder -and $wlMr.NetStartServiceOrder.Count -gt 0) {
-                    Write-BsafeWlanNetStartStackCmd -ProgramsBsafeDir $peProgramsBsafe -ServiceNamesInStartOrder $wlMr.NetStartServiceOrder
+                    $svcOrder = @(
+                        foreach ($s in [string[]]@($wlMr.NetStartServiceOrder)) {
+                            if (-not [string]::IsNullOrWhiteSpace($s)) { [string]$s.Trim() }
+                        }
+                    )
+                    if ($svcOrder.Count -gt 0) {
+                        Bsafe_WriteStartWlanStackCmd -ProgramsBsafeDir $peProgramsBsafe -ServiceNamesInStartOrder $svcOrder
+                    }
                 }
             }
         }
@@ -925,10 +988,14 @@ function Rewrite-BsafeRegFileControlSetInKeyPathsOnly {
 #>
 function Apply-BsafeWinPeWlanFromResourceFolder {
     param(
-        [Parameter(Mandatory = $true)] [string] $PeMount,
-        [Parameter(Mandatory = $true)] [string] $ResourceRoot,
+        [string] $PeMount,
+        [string] $ResourceRoot,
         [switch] $SkipWlansvcServiceRegistryImport
     )
+    if ([string]::IsNullOrWhiteSpace($PeMount) -or [string]::IsNullOrWhiteSpace($ResourceRoot)) {
+        Write-Warning "Apply-BsafeWinPeWlanFromResourceFolder: PeMount and ResourceRoot are required."
+        return $false
+    }
 
     $sysSrc = Join-Path $ResourceRoot "System32"
     $wlSrc = Join-Path $sysSrc "wlancfg.dll"
@@ -1503,12 +1570,16 @@ function Invoke-BsafeWinReWifiDownload {
 #>
 function Add-BsafeWinPeOptionalPackages {
     param(
-        [Parameter(Mandatory = $true)] [string] $MountDir,
+        [string] $MountDir,
         [switch] $Minimal,
         [switch] $SkipBitLockerStack,
         [string] $LangTag = "en-us",
         [switch] $WifiMergePlanned
     )
+    if ([string]::IsNullOrWhiteSpace($MountDir)) {
+        Write-Warning "Add-BsafeWinPeOptionalPackages: MountDir is required."
+        return @{ AnyOk = $false; WifiCabInstalled = $false }
+    }
     $kitRoots = @(
         (Join-Path ${env:ProgramFiles(x86)} "Windows Kits\10\Assessment and Deployment Kit\Windows Preinstallation Environment\amd64\WinPE_OCs"),
         (Join-Path $env:ProgramFiles "Windows Kits\10\Assessment and Deployment Kit\Windows Preinstallation Environment\amd64\WinPE_OCs")
@@ -1909,9 +1980,6 @@ try {
     $doFullDriverInject = $InjectAllDriversFromInstallWim.IsPresent -and [bool]$InjectAllDriversFromInstallWim
     $doFilteredDriverInject = (-not $SkipDriverInjectFromInstallMedia) -and (-not [string]::IsNullOrWhiteSpace($dipDriver)) -and (-not $doFullDriverInject)
 
-    if ($InjectNetStorageDriversFromInstallWim) {
-        Write-Host "InjectNetStorageDriversFromInstallWim: ignored (default inject already uses the core hardware class filter)." -ForegroundColor DarkGray
-    }
 
     if ($doFullDriverInject) {
         if ([string]::IsNullOrWhiteSpace($dipDriver)) {

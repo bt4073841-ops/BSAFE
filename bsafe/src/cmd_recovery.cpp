@@ -8,6 +8,7 @@
 #include "bsafe_repo.h"
 #include "bsafe_settings.h"
 #include "cmd_backup.h"
+#include "schedule_plan_spec.h"
 
 #include <iostream>
 #include <vector>
@@ -618,95 +619,34 @@ static bool validate_plan_type(const std::string& t) {
   return t == "incremental" || t == "bare_metal";
 }
 
-static std::string lower_ascii(std::string v) {
-  for (char& c : v) if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
-  return v;
-}
-
-static std::string trim_copy(const std::string& s) {
-  size_t b = 0;
-  while (b < s.size() && (s[b] == ' ' || s[b] == '\t' || s[b] == '\r' || s[b] == '\n')) b++;
-  size_t e = s.size();
-  while (e > b && (s[e - 1] == ' ' || s[e - 1] == '\t' || s[e - 1] == '\r' || s[e - 1] == '\n')) e--;
-  return s.substr(b, e - b);
-}
-
-static bool is_hhmm_utc(const std::string& s) {
-  if (s.size() != 5 || s[2] != ':') return false;
-  if (s[0] < '0' || s[0] > '2' || s[1] < '0' || s[1] > '9' ||
-      s[3] < '0' || s[3] > '5' || s[4] < '0' || s[4] > '9') return false;
-  const int hh = (s[0] - '0') * 10 + (s[1] - '0');
-  return hh >= 0 && hh <= 23;
-}
-
-static bool is_weekly_spec_utc(const std::string& s) {
-  const size_t at = s.find('@');
-  if (at == std::string::npos) return false;
-  const std::string day = lower_ascii(s.substr(0, at));
-  const std::string timePart = s.substr(at + 1);
-  if (!(day == "mon" || day == "tue" || day == "wed" || day == "thu" ||
-        day == "fri" || day == "sat" || day == "sun")) {
-    return false;
-  }
-  return is_hhmm_utc(timePart);
-}
-
-static bool is_custom_spec_utc(const std::string& s) {
-  const size_t at1 = s.find('@');
-  if (at1 == std::string::npos) return false;
-  const size_t at2 = s.find('@', at1 + 1);
-  if (at2 == std::string::npos) return false;
-  const std::string daysStr = lower_ascii(s.substr(0, at1));
-  const std::string interval = lower_ascii(s.substr(at1 + 1, at2 - (at1 + 1)));
-  const std::string window = s.substr(at2 + 1);
-  if (daysStr.empty()) return false;
-  static const char* const weekdays[] = { "mon", "tue", "wed", "thu", "fri", "sat", "sun" };
-  std::string d = daysStr;
-  size_t pos = 0;
-  bool any = false;
-  while (pos < d.size()) {
-    size_t comma = d.find(',', pos);
-    std::string part = (comma == std::string::npos) ? d.substr(pos) : d.substr(pos, comma - pos);
-    while (!part.empty() && part.back() == ' ') part.pop_back();
-    while (!part.empty() && part.front() == ' ') part.erase(0, 1);
-    bool ok = false;
-    for (const char* w : weekdays) if (part == w) { ok = true; any = true; break; }
-    if (!ok && !part.empty()) return false;
-    pos = (comma == std::string::npos) ? d.size() : comma + 1;
-  }
-  if (!any) return false;
-  if (interval != "1h" && interval != "2h" && interval != "4h" && interval != "6h" &&
-      interval != "12h" && interval != "24h") return false;
-  const size_t dash = window.find('-');
-  if (dash == std::string::npos || dash == 0 || dash + 1 >= window.size()) return false;
-  return is_hhmm_utc(trim_copy(window.substr(0, dash))) && is_hhmm_utc(trim_copy(window.substr(dash + 1)));
-}
-
 static bool apply_schedule_args_to_plan(const Args& args, Recovery::BackupPlan& p, bool isUpdate) {
   const bool hasMode = !args.scheduleMode.empty();
   const bool hasTime = !args.scheduleTimeUtc.empty();
   if (!hasMode && !hasTime) return true;
 
-  std::string mode = hasMode ? lower_ascii(args.scheduleMode) : lower_ascii(p.scheduleMode);
+  std::string mode = hasMode ? bsafe_schedule_spec::lower_ascii(args.scheduleMode) : bsafe_schedule_spec::lower_ascii(p.scheduleMode);
   std::string timeSpec = hasTime ? args.scheduleTimeUtc : p.scheduleTimeUtc;
   if (mode.empty()) mode = "none";
+
+  if (hasTime) bsafe_schedule_spec::normalize_manager_schedule_spec(timeSpec);
+  if (hasTime && !hasMode) bsafe_schedule_spec::infer_mode_if_none(mode, timeSpec);
 
   if (mode == "none") {
     timeSpec.clear();
   } else if (mode == "daily") {
-    if (!is_hhmm_utc(timeSpec)) {
+    if (!bsafe_schedule_spec::is_hhmm_utc(timeSpec)) {
       std::cerr << (isUpdate ? "plan-update" : "plan-add")
                 << " daily schedule requires --schedule-time HH:MM (UTC).\n";
       return false;
     }
   } else if (mode == "weekly") {
-    if (!is_weekly_spec_utc(timeSpec)) {
+    if (!bsafe_schedule_spec::is_weekly_spec_utc(timeSpec)) {
       std::cerr << (isUpdate ? "plan-update" : "plan-add")
                 << " weekly schedule requires --schedule-time day@HH:MM (UTC), e.g. mon@02:30.\n";
       return false;
     }
   } else if (mode == "custom") {
-    if (!is_custom_spec_utc(timeSpec)) {
+    if (!bsafe_schedule_spec::is_custom_spec_utc(timeSpec)) {
       std::cerr << (isUpdate ? "plan-update" : "plan-add")
                 << " custom schedule requires --schedule-time days@interval@HH:MM-HH:MM (e.g. mon,tue@2h@06:00-18:00).\n";
       return false;

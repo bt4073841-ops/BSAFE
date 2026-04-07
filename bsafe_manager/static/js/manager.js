@@ -442,6 +442,8 @@ function dashWsOnHeartbeat(msg) {
       if (payload.os) agents[i].os = payload.os;
       agents[i].last_seen = new Date().toISOString();
       if (payload.licensed !== undefined) agents[i].licensed = payload.licensed;
+      else if (payload.license_state && /^(active|inactive|expired|revoked)$/i.test(String(payload.license_state)))
+        agents[i].licensed = String(payload.license_state).toLowerCase() === 'active';
       if ('license_state' in payload) agents[i].license_state = payload.license_state || '';
       if ('license_plan' in payload) agents[i].license_plan = payload.license_plan || '';
       if ('license_plan_id' in payload) agents[i].license_plan_id = payload.license_plan_id || '';
@@ -825,6 +827,7 @@ function licensedFalsy(v) {
 }
 function agentLicenseState(a) {
   var raw = String(a.license_state || '').toLowerCase();
+  if (raw === 'unknown') raw = '';
   if (raw === 'active' || raw === 'inactive' || raw === 'expired' || raw === 'revoked') return raw;
   if (licensedTruthy(a.licensed)) return 'active';
   if (licensedFalsy(a.licensed)) return 'inactive';
@@ -2024,7 +2027,8 @@ function getScheduleString() {
   var interval = document.getElementById('schedInterval').value || 'daily';
   var start = document.getElementById('schedStart').value || '02:00';
   var end = document.getElementById('schedEnd').value || '06:00';
-  if (interval === 'daily') return days.join(',') + '@daily@' + start;
+  // Match Agent and scheduler: custom mode with 24h = once per day on selected days; window must be HH:MM-HH:MM.
+  if (interval === 'daily') return days.join(',') + '@24h@' + start + '-' + end;
   return days.join(',') + '@' + interval + '@' + start + '-' + end;
 }
 
@@ -2280,6 +2284,47 @@ function remoteFsGoOpen() {
   if (/^[A-Za-z]:$/i.test(remoteFsCurrentPath)) remoteFsCurrentPath += '\\';
   remoteFsSelected = null;
   remoteFsUpdateApplyButtons();
+  remoteFsRefresh();
+}
+
+async function remoteFsCreateFolderHere() {
+  if (remoteFsLoading) return;
+  var pi = document.getElementById('remoteFsPathInput');
+  remoteFsCurrentPath = (pi && String(pi.value || '').trim()) || '';
+  if (/^[A-Za-z]:$/i.test(remoteFsCurrentPath)) remoteFsCurrentPath += '\\';
+  if (pi) pi.value = remoteFsCurrentPath;
+  if (!String(remoteFsCurrentPath || '').replace(/\\/g, '').trim()) {
+    showToast('Open a folder first (not This PC).', 'info');
+    return;
+  }
+  var name = window.prompt('New folder name (created on the agent in the current path):', '');
+  if (name == null) return;
+  name = String(name).trim();
+  if (!name) {
+    showToast('Folder name is empty.', 'info');
+    return;
+  }
+  if (name.length > 200) {
+    showToast('Folder name is too long (max 200 characters).', 'error');
+    return;
+  }
+  if (/[\\\/:\*\?"<>\|]/.test(name) || name === '.' || name === '..') {
+    showToast('Invalid folder name.', 'error');
+    return;
+  }
+  var msgEl = document.getElementById('remoteFsMsg');
+  remoteFsLoading = true;
+  if (msgEl) msgEl.innerHTML = '<span class="detail" style="color:var(--muted)">Creating folder…</span>';
+  var f = remoteFsIpcBrowseFields();
+  f.name = name;
+  var r = await agentIpc('create_directory', f);
+  remoteFsLoading = false;
+  if (msgEl) msgEl.innerHTML = '';
+  if (!ipcOk(r)) {
+    if (msgEl) msgEl.innerHTML = '<div class="msg-err">' + escHtml(ipcErrMsg(r)) + '</div>';
+    return;
+  }
+  showToast('Folder created.', 'success');
   remoteFsRefresh();
 }
 

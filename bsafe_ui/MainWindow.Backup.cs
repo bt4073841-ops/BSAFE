@@ -192,9 +192,15 @@ public partial class MainWindow
         planFormRoot.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         planFormRoot.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star), MinHeight = 0 });
         Grid.SetRow(planFormHeader, 0);
-        Grid.SetRow(planPagesGrid, 1);
+        var planPagesScroll = new ScrollViewer
+        {
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+            Content = planPagesGrid
+        };
+        Grid.SetRow(planPagesScroll, 1);
         planFormRoot.Children.Add(planFormHeader);
-        planFormRoot.Children.Add(planPagesGrid);
+        planFormRoot.Children.Add(planPagesScroll);
         _planFormView = CreateBackupContentSurface(planFormRoot);
         _planFormView.Visibility = Visibility.Collapsed;
         _addPlanDestinationCombo.SelectionChanged += (_, _) =>
@@ -509,13 +515,11 @@ public partial class MainWindow
 
     private StackPanel BuildScheduleForm()
     {
-        var daysRow1 = new StackPanel { Orientation = Orientation.Horizontal };
-        foreach (var chk in new[] { _scheduleDayMon, _scheduleDayTue, _scheduleDayWed, _scheduleDayThu })
-            daysRow1.Children.Add(StyledInput(chk));
-        var daysRow2 = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 4, 0, 0) };
-        foreach (var chk in new[] { _scheduleDayFri, _scheduleDaySat, _scheduleDaySun })
-            daysRow2.Children.Add(StyledInput(chk));
-        daysRow2.Children.Add(StyledInput(_scheduleDayEvery));
+        var daysWrap = new WrapPanel { Orientation = Orientation.Horizontal };
+        foreach (var chk in new[] { _scheduleDayMon, _scheduleDayTue, _scheduleDayWed, _scheduleDayThu, _scheduleDayFri, _scheduleDaySat, _scheduleDaySun })
+            daysWrap.Children.Add(StyledInput(chk));
+        var everyDayRow = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 6, 0, 0) };
+        everyDayRow.Children.Add(StyledInput(_scheduleDayEvery));
 
         // "Every day" selects all seven weekdays. Checked and Click both run so we still sync if one path is skipped (custom template).
         _scheduleDayEvery.Checked += (_, _) =>
@@ -572,8 +576,8 @@ public partial class MainWindow
         }
 
         var inner = new StackPanel();
-        inner.Children.Add(daysRow1);
-        inner.Children.Add(daysRow2);
+        inner.Children.Add(daysWrap);
+        inner.Children.Add(everyDayRow);
         inner.Children.Add(new TextBlock
         {
             Text = "Pick the days and interval, then define the allowed backup window.",

@@ -318,12 +318,14 @@ internal static class RecoveryEnvironment
 
         var (c1, o1, l1) = await RunSystemProcessArgvAsync("net", new[] { "start", "RpcSs" });
         var (c2, o2, l2) = await RunSystemProcessArgvAsync("net", new[] { "start", "nsi" });
-        var (c3, o3, l3) = await RunSystemProcessArgvAsync("net", new[] { "start", "wlansvc" });
-        var combinedFb = string.Join(Environment.NewLine, new[] { o1, o2, o3 }.Where(s => !string.IsNullOrWhiteSpace(s)));
+        var (c3, o3, l3) = await RunSystemProcessArgvAsync("net", new[] { "start", "Dhcp" });
+        var (c4, o4, l4) = await RunSystemProcessArgvAsync("net", new[] { "start", "NlaSvc" });
+        var (c5, o5, l5) = await RunSystemProcessArgvAsync("net", new[] { "start", "wlansvc" });
+        var combinedFb = string.Join(Environment.NewLine, new[] { o1, o2, o3, o4, o5 }.Where(s => !string.IsNullOrWhiteSpace(s)));
         if (string.IsNullOrWhiteSpace(combinedFb)) combinedFb = "(no output)";
-        var log = string.Join(Environment.NewLine, new[] { l1, l2, l3 }.Where(s => !string.IsNullOrWhiteSpace(s)));
-        if (string.IsNullOrWhiteSpace(log)) log = "net start RpcSs; net start nsi; net start wlansvc";
-        return (c3, combinedFb, log);
+        var log = string.Join(Environment.NewLine, new[] { l1, l2, l3, l4, l5 }.Where(s => !string.IsNullOrWhiteSpace(s)));
+        if (string.IsNullOrWhiteSpace(log)) log = "net start RpcSs; net start nsi; net start Dhcp; net start NlaSvc; net start wlansvc";
+        return (c5, combinedFb, log);
     }
 
     /// <summary>Runs <paramref name="executableFullPath"/> with argv via <c>cmd /d /c</c> (CREATE_NO_WINDOW). Used for netsh on WinPE.</summary>
