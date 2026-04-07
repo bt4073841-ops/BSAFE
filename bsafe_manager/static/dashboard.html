@@ -29,6 +29,7 @@
         <input type="text" id="remoteFsPathInput" class="recover-path-input" style="flex:1;min-width:140px" autocomplete="off" placeholder="This PC - pick a drive below, or type a path" title="Empty = all drives on the agent; open C:, D:, UNC, etc.">
         <button type="button" class="btn btn-ghost btn-sm" onclick="remoteFsGoOpen()">Go</button>
         <button type="button" class="btn btn-ghost btn-sm" onclick="remoteFsRefresh()">Refresh</button>
+        <button type="button" class="btn btn-ghost btn-sm" onclick="remoteFsCreateFolderHere()" title="Create a new folder in the current directory on the agent">New folder…</button>
         <button type="button" class="btn btn-ghost btn-sm" onclick="remoteFsFindBst()" title="Recursive search below this folder for bsafe.bst">Find bsafe.bst</button>
       </div>
       <div id="remoteFsTableWrap" class="recover-table-wrap" style="max-height:min(42dvh,340px);margin-top:.5rem"></div>

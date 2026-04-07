@@ -155,6 +155,32 @@ public partial class MainWindow : Window
         };
     }
 
+#if !BSAFE_RECOVERY_MEDIA
+    private UIElement? _agentStartupSplash;
+
+    /// <summary>Covers the agent window client area with the brand splash until <see cref="RemoveAgentStartupSplash"/>.</summary>
+    internal long AttachAgentStartupSplashPanel(Grid panel)
+    {
+        if (Content is not Grid root)
+            throw new InvalidOperationException("MainWindow content must be a Grid.");
+        _agentStartupSplash = panel;
+        System.Windows.Controls.Panel.SetZIndex(panel, 100000);
+        Grid.SetRow(panel, 0);
+        Grid.SetRowSpan(panel, 4);
+        root.Children.Add(panel);
+        Dispatcher.Invoke(() => { }, DispatcherPriority.Render);
+        return Environment.TickCount64;
+    }
+
+    internal void RemoveAgentStartupSplash()
+    {
+        if (_agentStartupSplash is null || Content is not Grid root)
+            return;
+        root.Children.Remove(_agentStartupSplash);
+        _agentStartupSplash = null;
+    }
+#endif
+
     [DllImport("dwmapi.dll")]
     private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int value, int size);
 

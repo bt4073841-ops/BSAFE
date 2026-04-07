@@ -33,7 +33,7 @@
         <li>BSAFE installer package provided by your admin.</li>
         <li>No separate .NET install is required for <strong>BSAFE Agent</strong> when you use the official Windows installer; the GUI brings its own runtime files under the BSAFE program folder.</li>
         <li>On <strong>Windows Server Core</strong>, the installer skips the desktop Agent app by default (service and <code>bsafe.exe</code> still install). Use the CLI, Manager, or automation. To force the GUI on Core: <code>msiexec /i bsafe_agent.msi BSAFE_INSTALL_AGENT_GUI=1</code> (you may need Windows optional components for WPF).</li>
-        <li>Manager server URL and API key (if your team uses Manager).</li>
+        <li>Manager server URL and <strong>Connection Key</strong> (if your team uses Manager; the server also calls this the API key).</li>
         <li>License key (if your org uses direct licensing activation).</li>
       </ul>
 
@@ -68,7 +68,7 @@
       <h2>Step 4 - Configure licensing and Manager (if used)</h2>
       <ol>
         <li><strong>License</strong> tab: set <strong>License server URL</strong> and your <strong>License Key</strong> (<code>BSAFE-...</code>). Use <strong>Activate</strong> when you are ready. Optional <strong>Do not verify cert</strong> (dev/test) appears only after an admin sets registry <code>ShowLicenseDontVerifyCert</code> under <code>HKLM\SOFTWARE\bsafe\Config</code> and restarts the app.</li>
-        <li>If your org uses <strong>BSAFE Manager</strong>, open <strong>Manage</strong> and set <strong>Manager URL</strong> and <strong>API Key</strong>, then <strong>Save</strong> or <strong>Test Connection</strong>. Manager credentials are not entered on the License screen.</li>
+        <li>If your org uses <strong>BSAFE Manager</strong>, open <strong>Manage</strong> and set <strong>Manager URL</strong> and <strong>Connection Key</strong>, then <strong>Save</strong> or <strong>Test Connection</strong>. (From the command line the same secret is passed as <code>set-server --api-key</code>.) Manager credentials are not entered on the License screen.</li>
       </ol>
       <p>For dev/test only with self-signed certs, an administrator can enable the optional <code>Do not verify cert</code> control via registry (see <a href="USER_CONFIGURATOR_REFERENCE.html">Agent UI map</a>).</p>
       <div class="callout callout-dev">
@@ -99,7 +99,7 @@
       <h2>If you get stuck</h2>
       <ol>
         <li>On <strong>Logs</strong>, run <strong>Status</strong> again and confirm the service is up.</li>
-        <li>On <strong>License</strong>, confirm URL and key, then <strong>Activate</strong> / <strong>Status</strong>. On <strong>Manage</strong>, confirm Manager URL and API key if you use Manager.</li>
+        <li>On <strong>License</strong>, confirm URL and key, then <strong>Activate</strong> / <strong>Status</strong>. On <strong>Manage</strong>, confirm Manager URL and Connection Key if you use Manager.</li>
         <li>Use the troubleshooting page linked below and attach <strong>Logs</strong> content.</li>
       </ol>
       <div class="callout callout-tip">

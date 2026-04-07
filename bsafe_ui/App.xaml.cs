@@ -69,6 +69,7 @@ public partial class App : System.Windows.Application
 
         base.OnStartup(e);
 
+#if BSAFE_RECOVERY_MEDIA
         Window? splash = null;
         long splashFirstPaintMs = 0;
         try
@@ -85,9 +86,15 @@ public partial class App : System.Windows.Application
             try { splash?.Close(); } catch { /* ignore */ }
             splash = null;
         }
+#else
+        Grid? agentSplashPanel = null;
+        long agentSplashFirstPaintMs = 0;
+#endif
 
         var main = new MainWindow();
         MainWindow = main;
+
+#if BSAFE_RECOVERY_MEDIA
         if (splash != null)
         {
             // Hide the main chrome until the first frame is ready, then hold the splash at least MinSplashVisibleSeconds.
@@ -141,12 +148,73 @@ public partial class App : System.Windows.Application
                 splashHoldTimer.Start();
             }
         }
+#else
+        try
+        {
+            agentSplashPanel = CreateBannerSplashPanel();
+            agentSplashFirstPaintMs = main.AttachAgentStartupSplashPanel(agentSplashPanel);
+        }
+        catch
+        {
+            agentSplashPanel = null;
+        }
+
+        if (agentSplashPanel != null)
+        {
+            var agentRevealed = false;
+            DispatcherTimer? agentSplashHoldTimer = null;
+            main.ContentRendered += OnAgentMainContentRendered;
+            main.Closed += (_, _) =>
+            {
+                agentSplashHoldTimer?.Stop();
+                try { main.RemoveAgentStartupSplash(); } catch { /* ignore */ }
+            };
+
+            void RevealAgentMainAndRemoveSplash()
+            {
+                if (agentRevealed) return;
+                agentRevealed = true;
+                agentSplashHoldTimer?.Stop();
+                try { main.RemoveAgentStartupSplash(); } catch { /* ignore */ }
+                try
+                {
+                    main.Activate();
+                    _ = main.Focus();
+                }
+                catch
+                {
+                    /* ignore */
+                }
+            }
+
+            void OnAgentMainContentRendered(object? _, EventArgs __)
+            {
+                main.ContentRendered -= OnAgentMainContentRendered;
+                var minMs = (long)(MinSplashVisibleSeconds * 1000.0);
+                var elapsed = Environment.TickCount64 - agentSplashFirstPaintMs;
+                var waitMs = minMs - elapsed;
+                if (waitMs <= 0)
+                {
+                    RevealAgentMainAndRemoveSplash();
+                    return;
+                }
+
+                agentSplashHoldTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(waitMs) };
+                agentSplashHoldTimer.Tick += (_, _) =>
+                {
+                    agentSplashHoldTimer!.Stop();
+                    RevealAgentMainAndRemoveSplash();
+                };
+                agentSplashHoldTimer.Start();
+            }
+        }
+#endif
 
         main.Show();
     }
 
-    /// <summary>Brand splash (banner) for at least <see cref="MinSplashVisibleSeconds"/> after first paint; uses <c>Assets\banner-main.png</c> next to the exe.</summary>
-    private static Window CreateBannerSplashWindow()
+    /// <summary>Brand splash panel (banner) shared by recovery full-screen window and agent in-window overlay.</summary>
+    internal static Grid CreateBannerSplashPanel()
     {
         var brandBg = new SolidColorBrush(System.Windows.Media.Color.FromRgb(16, 18, 36));
         UIElement centered;
@@ -187,7 +255,13 @@ public partial class App : System.Windows.Application
 
         var grid = new Grid { Background = brandBg };
         grid.Children.Add(centered);
+        return grid;
+    }
 
+    /// <summary>Recovery: full-screen banner splash until main is ready.</summary>
+    private static Window CreateBannerSplashWindow()
+    {
+        var brandBg = new SolidColorBrush(System.Windows.Media.Color.FromRgb(16, 18, 36));
         return new Window
         {
             Title = "BSAFE",
@@ -197,7 +271,7 @@ public partial class App : System.Windows.Application
             ShowInTaskbar = false,
             Topmost = true,
             Background = brandBg,
-            Content = grid
+            Content = CreateBannerSplashPanel()
         };
     }
 

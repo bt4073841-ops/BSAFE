@@ -12,6 +12,8 @@
 #include <set>
 #include <string>
 
+#include <system_error>
+
 #pragma comment(lib, "setupapi.lib")
 
 namespace {
@@ -85,6 +87,20 @@ static std::wstring resolve_pnputil_export_inf_name(const std::wstring& driverIn
   std::wstring driverInfPath = trim_trailing_ws(driverInfPathRaw);
   if (driverInfPath.empty())
     return {};
+
+  // DEVPKEY_Device_DriverInfPath is often just "oem12.inf". SetupGetInfPublishedNameW expects a full path.
+  if (driverInfPath.find_first_of(L"\\/") == std::wstring::npos) {
+    WCHAR winDir[MAX_PATH]{};
+    if (GetWindowsDirectoryW(winDir, MAX_PATH) != 0) {
+      fs::path infInSystem = fs::path(winDir) / L"INF" / driverInfPath;
+      WCHAR published[MAX_PATH]{};
+      std::error_code ec;
+      if (fs::is_regular_file(infInSystem, ec) &&
+          SetupGetInfPublishedNameW(infInSystem.c_str(), published, MAX_PATH, nullptr)) {
+        return published_inf_basename(published);
+      }
+    }
+  }
 
   WCHAR published[MAX_PATH]{};
   if (SetupGetInfPublishedNameW(driverInfPath.c_str(), published, MAX_PATH, nullptr)) {
@@ -205,6 +221,24 @@ void CapturePeDriversToRepo(const fs::path& repoRoot) {
     ensure_dir(root);
     ensure_dir(pkgs);
 
+    // pnputil often cannot export directly to a UNC path; stage under %TEMP% then copy into the repo.
+    bool stageLocally = IsUncPath(pkgs.wstring());
+    fs::path stagingBase;
+    if (stageLocally) {
+      wchar_t tp[MAX_PATH]{};
+      DWORD tn = GetTempPathW(MAX_PATH, tp);
+      if (tn == 0 || tn >= MAX_PATH) {
+        Log::Warn("backup", "pe-drivers: GetTempPathW failed; trying direct export to repo");
+        stageLocally = false;
+      } else {
+        stagingBase = fs::path(std::wstring(tp)) / (L"bsafe-pe-drivers-" + std::to_wstring(GetCurrentProcessId()) + L"-" +
+                                                      std::to_wstring(GetTickCount64()));
+        fs::remove_all(stagingBase, ec);
+        ensure_dir(stagingBase);
+        Log::Info("backup", "pe-drivers: staging exports under " + narrow(stagingBase.wstring()) + " (UNC repo)");
+      }
+    }
+
     int okCount = 0;
     int failCount = 0;
     for (const std::wstring& infName : published) {
@@ -215,10 +249,25 @@ void CapturePeDriversToRepo(const fs::path& repoRoot) {
         Log::Warn("backup", "pe-drivers: invalid export path for " + narrow(infName));
         continue;
       }
-      std::wstring cmd = L"\"" + pnputilExe + L"\" /export-driver " + infName + L" \"" + destDir.wstring() + L"\"";
+      const fs::path workDir = stageLocally ? (stagingBase / SanitizeFilenameComponent(stem)) : destDir;
+      if (stageLocally) fs::remove_all(workDir, ec);
+      std::wstring cmd = L"\"" + pnputilExe + L"\" /export-driver " + infName + L" \"" + workDir.wstring() + L"\"";
       std::string out;
       int rc = run_process_capture(cmd, out);
       if (rc == 0) {
+        if (stageLocally) {
+          std::error_code copyEc;
+          fs::remove_all(destDir, copyEc);
+          ensure_parent_dir(destDir);
+          fs::copy(workDir, destDir, fs::copy_options::recursive | fs::copy_options::overwrite_existing, copyEc);
+          fs::remove_all(workDir, ec);
+          if (copyEc) {
+            ++failCount;
+            Log::Warn("backup", "pe-drivers: copy to repo failed for " + narrow(infName) + ": " + copyEc.message());
+            fs::remove_all(destDir, ec);
+            continue;
+          }
+        }
         ++okCount;
         Log::Info("backup", "pe-drivers: exported " + narrow(infName));
       } else {
@@ -226,8 +275,11 @@ void CapturePeDriversToRepo(const fs::path& repoRoot) {
         Log::Warn("backup", "pe-drivers: pnputil exit " + std::to_string(rc) + " " + narrow(infName));
         if (!out.empty()) Log::Debug("backup", out);
         fs::remove_all(destDir, ec);
+        if (stageLocally) fs::remove_all(workDir, ec);
       }
     }
+
+    if (stageLocally && !stagingBase.empty()) fs::remove_all(stagingBase, ec);
 
     write_readme(root);
     Log::Info("backup", "pe-drivers: " + std::to_string(okCount) + " ok, " + std::to_string(failCount) + " failed -> " +

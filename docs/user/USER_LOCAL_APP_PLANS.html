@@ -119,7 +119,7 @@
       </ul>
 
       <h2>Scheduled backup automation</h2>
-      <p>Scheduled backups run automatically when the <strong>BSAFE Windows service</strong> is running. The service checks plans every 15 seconds and starts a backup when the current <strong>local system time</strong> matches the plan schedule.</p>
+      <p>Scheduled backups run automatically when the <strong>BSAFE Windows service</strong> is running. The service re-evaluates schedules about every <strong>five seconds</strong> and starts a backup when the current <strong>local system time</strong> matches the plan schedule.</p>
       <ul>
         <li><strong>Schedule times are local time.</strong> The start/end window you set in the GUI (e.g. 6:00 to 18:00) is stored as-is and compared to the machine's local time. So "2 PM to 6 PM" runs at 2 PM to 6 PM on that PC.</li>
         <li>Ensure the <strong>BSAFEService</strong> Windows service is running (use <strong>Logs</strong> &gt; <strong>Status</strong>, <strong>Start service</strong> on the feedback strip if shown, or <code>services.msc</code>). If the service is stopped, no scheduled backups will run.</li>

@@ -31,7 +31,7 @@
         <li><strong>Backup</strong> (internal key <code>plans</code>)</li>
         <li><strong>Recover</strong></li>
         <li><strong>Reports</strong> (email reporting and scheduler catch-up settings)</li>
-        <li><strong>Manage</strong> (internal key <code>licensing</code>): BSAFE Manager URL and API key</li>
+        <li><strong>Manage</strong> (internal key <code>licensing</code>): BSAFE Manager URL and <strong>Connection Key</strong> (stored as <code>ManagerApiKey</code> in the registry; same secret as <code>set-server --api-key</code>)</li>
         <li><strong>License</strong> (internal key <code>license</code>): licensing server and license key</li>
         <li><strong>Logs</strong> (internal key <code>output</code>)</li>
         <li><strong>About</strong></li>
@@ -90,12 +90,12 @@
       <p>The Agent MSI setup wizard shows the same Manager URL, connection key, and TLS skip option on the management step for both new installs and upgrades (when you choose Upgrade).</p>
       <figure class="doc-screenshot">
         <img src="images/agent-manage-tab.png" alt="BSAFE Agent Manage section" loading="lazy">
-        <figcaption><strong>Manage</strong>: Manager URL and API key.</figcaption>
+        <figcaption><strong>Manage</strong>: Manager URL and Connection Key.</figcaption>
       </figure>
 
       <h2>License (licensing server)</h2>
       <p>Section title: <strong>License</strong>. Fields: <strong>License server URL</strong>, <strong>License Key</strong> (format <code>BSAFE-...</code>), <strong>Do not verify cert</strong> (shown only when <code>HKLM\SOFTWARE\bsafe\Config</code> <code>ShowLicenseDontVerifyCert</code> is non-zero; restart the app after changing). Buttons: <strong>Activate</strong>, <strong>Refresh</strong>, <strong>Status</strong>, <strong>Clear Cache</strong>.</p>
-      <p>Manager API keys are <strong>not</strong> entered on this screen; use <strong>Manage</strong>.</p>
+      <p>Manager Connection Keys are <strong>not</strong> entered on this screen; use <strong>Manage</strong>.</p>
       <figure class="doc-screenshot">
         <img src="images/agent-license-tab.png" alt="BSAFE Agent License section" loading="lazy">
         <figcaption><strong>License</strong>: server URL and key.</figcaption>

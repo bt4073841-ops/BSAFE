@@ -51,6 +51,7 @@
       <h2>Connect a local machine to Manager</h2>
       <p>From the local machine, run:</p>
       <pre>bsafe.exe set-server --server-url https://dashboard-host:8443 --api-key YOUR_KEY</pre>
+      <p><code>YOUR_KEY</code> is the Manager enrollment secret (the same value as <strong>Connection Key</strong> in BSAFE Agent <strong>Manage</strong>).</p>
       <p>For dev/test self-signed certs only:</p>
       <pre>bsafe.exe set-server --server-url https://dashboard-host:8443 --api-key YOUR_KEY --dont-verify-cert</pre>
       <div class="callout callout-dev">
@@ -99,7 +100,7 @@
 
       <h2>Troubleshooting Manager connectivity</h2>
       <ul>
-        <li><strong>Machine not appearing:</strong> rerun <code>set-server</code> on client and verify URL/API key.</li>
+        <li><strong>Machine not appearing:</strong> rerun <code>set-server</code> on the client and verify URL and <code>--api-key</code> (same value as the <strong>Connection Key</strong> on the agent <strong>Manage</strong> tab).</li>
         <li><strong>TLS/cert issues:</strong> install trusted cert or use no-verify for dev/test only.</li>
         <li><strong>No new reports:</strong> confirm service is running on client and that outbound path to manager is open.</li>
       </ul>

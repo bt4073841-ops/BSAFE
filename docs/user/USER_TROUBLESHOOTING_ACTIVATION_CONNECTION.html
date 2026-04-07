@@ -30,7 +30,7 @@
       <ol>
         <li>Confirm <strong>BSAFEService</strong> is running (<strong>Logs</strong> &gt; <strong>Status</strong>, or <strong>Start service</strong> on the feedback strip, or Services).</li>
         <li>Confirm license server URL is correct and reachable (<strong>License</strong> tab).</li>
-        <li>Confirm license key (and Manager URL/API key on <strong>Manage</strong> if you use Manager).</li>
+        <li>Confirm license key (and Manager URL and <strong>Connection Key</strong> on <strong>Manage</strong> if you use Manager; same value as <code>set-server --api-key</code>).</li>
         <li>On <strong>Logs</strong>, run <strong>Status</strong> again and capture the new lines.</li>
       </ol>
       <div class="section-card">
@@ -96,7 +96,7 @@
         <li><strong>Agent:</strong> If the Manager uses HTTPS with a self-signed certificate, the agent must be configured with "don't verify cert" (e.g. set-server with <code>--dont-verify-cert</code>). That setting is used for both WebSocket and HTTP calls to the Manager.</li>
         <li><strong>Logs:</strong> On the agent machine, open <code>%ProgramData%\BSAFE\Updater\service_audit.log</code>. Look for <code>ws_agent: WebSocket connected</code>, <code>ws_agent: WebSocket disconnected</code>, <code>ws_agent: WebSocket connection failed, falling back to HTTP polling</code>, and <code>agent_comm heartbeat failed</code>. These show whether the problem is WebSocket, HTTP, or both.</li>
       </ol>
-      <p>If WebSocket never connects, the agent should still send HTTP heartbeats every 30 seconds; if the Manager still shows offline, HTTP heartbeats are likely failing (TLS, wrong API key, or unreachable URL).</p>
+      <p>If WebSocket never connects, the agent falls back to HTTP polling: it posts <code>/api/heartbeat</code> about every <strong>15 seconds</strong> when the server is reachable (backoff grows after failures). Over an active WebSocket, heartbeats are sent about every <strong>30 seconds</strong>. If the Manager still shows offline, both paths are likely failing (TLS, wrong Connection Key, or unreachable URL).</p>
 
       <h2>What to send support</h2>
       <ul>
@@ -115,7 +115,7 @@
       </div>
 
       <h2>Problem: signup or email verification fails (portal admins)</h2>
-      <p>If users cannot sign up or receive verification codes, see <a href="../RUNTIME_NOTES.html">Licensing runtime notes</a> for log locations (Admin &gt; Logs, <code>app-errors.log</code>), SMTP config, and debugging steps.</p>
+      <p>If users cannot sign up or receive verification codes, see <a href="../developer/RUNTIME_NOTES.html">Licensing runtime notes</a> for log locations (Admin &gt; Logs, <code>app-errors.log</code>), SMTP config, and debugging steps.</p>
 
       <h2>Next steps</h2>
       <ul>

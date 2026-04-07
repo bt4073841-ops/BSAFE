@@ -10,7 +10,7 @@ A plan to modernize the BSAFE Manager dashboard so it matches the BSAFE design l
 
 | Area | Status | Notes |
 |------|--------|-------|
-| **Backend** | Single `main.cpp` (~5700 lines) | C++ HTTPS server, Schannel TLS, WinHTTP-like HTTP handling, RFC 6455 WebSocket |
+| **Backend** | Single `main.cpp` (~6400+ lines) | C++ HTTPS server, Schannel TLS, WinHTTP-like HTTP handling, RFC 6455 WebSocket |
 | **API endpoints** | Implemented | `/api/heartbeat`, `/api/commands/*`, `/api/agents`, `/api/reports`, `/api/groups`, `/api/updates/check|download`, `/api/activity`, `/api/machines/*`, `/auth/*` |
 | **WebSocket** | `/ws/agent` | Agent connect with X-Machine, X-Api-Key; heartbeat, command, ack, result, ping/pong |
 | **Auth** | Basic | Session cookie, password hash (PBKDF2), roles (readonly, auditor, operator, user, admin, superadmin), scope (machines/groups) |
@@ -25,7 +25,7 @@ A plan to modernize the BSAFE Manager dashboard so it matches the BSAFE design l
 3. **Formatting/layout**: Cramped, inconsistent spacing, no responsive grid improvements, no sidebar nav like licensing admin.
 4. **WebSocket robustness**: No reconnect logic on client (agent) side documented; server has ping/pong but no explicit close handling; no backpressure or message queue limits.
 5. **Error handling**: Inconsistent. Some API routes return generic JSON errors; others leak details. No global error boundary or toast system like licensing site's `bsafe-toast-container`. JavaScript `reportUiError` only updates `refreshInfo`.
-6. **No Settings/Config UI**: Manager config (port, API key, data dir, cert) is CLI-only. No web UI for join-key, licensing server URL override, or update policy.
+6. **Settings vs server config**: The dashboard has a **Settings** panel (licensing portal link, read-only overview, join guidance). **Server** options (bind address, port, API key, data directory, TLS certificate) remain **CLI-only** when starting `bsafe_manager.exe`.
 
 ---
 

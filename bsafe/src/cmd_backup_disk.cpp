@@ -10,7 +10,6 @@
 #include "bsafe_machine_inventory.h"
 #include "bsafe_machine_output.h"
 #include "bsafe_net.h"
-#include "bsafe_pe_drivers_capture.h"
 #include "bsafe_recovery.h"
 #include "bsafe_repo.h"
 #include "bsafe_rescue.h"
@@ -743,15 +742,6 @@ int cmd_backup_disk(const Args& args) {
   }
 
   std::wcout << L"Disk manifest: " << diskManifest.wstring() << L"\n";
-
-  if (args.capturePeDrivers) {
-    try {
-      Log::Info("backup", "pe-drivers: exporting (disk backup)");
-      CapturePeDriversToRepo(repoRoot);
-    } catch (const std::exception& ex) {
-      Log::Warn("backup", std::string("pe-drivers export failed: ") + ex.what());
-    }
-  }
 
   return 0;
 }

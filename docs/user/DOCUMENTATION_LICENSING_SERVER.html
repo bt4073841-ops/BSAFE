@@ -60,7 +60,7 @@
     <div class="quickstart" style="margin-top:1.25rem;">
       <h2 id="quickstart">Quick start</h2>
       <p>Copy <code>config.sample.php</code> to <code>config.php</code>, set <code>admin_password</code> and SMTP (or configure in Admin after first login). Ensure <code>lic-data/</code> is writable. Point your web server at <code>licensing-php</code> (e.g. document root or a subdirectory). <code>auth_secret</code> is optional (auto-generated on first use).</p>
-      <p><strong>Setup:</strong> <a href="../../licensing-php/README.md">licensing-php/README.md</a>. Full API and features: <a href="../developer/licensing-php/API_AND_FEATURES.md">docs/developer/licensing-php/API_AND_FEATURES.md</a>. See also <a href="../RUNTIME_NOTES.html">Licensing runtime notes</a> for logs and fault detection.</p>
+      <p><strong>Setup:</strong> <a href="../../licensing-php/README.md">licensing-php/README.md</a>. Full API and features: <a href="../developer/licensing-php/API_AND_FEATURES.md">docs/developer/licensing-php/API_AND_FEATURES.md</a>. See also <a href="../developer/RUNTIME_NOTES.html">Licensing runtime notes</a> for logs and fault detection.</p>
     </div>
   </header>
 
@@ -322,8 +322,8 @@ php admin.php list-activations</code></pre>
     <p><strong>Activation works, refresh fails:</strong> Machine not activated or activation was revoked.</p>
     <p><strong>Seat limit reached:</strong> Revoke old activations via admin panel or CLI.</p>
     <p><strong>Email codes only in console:</strong> Configure SMTP in Admin panel.</p>
-    <p><strong>Signup or email verification fails:</strong> See <a href="../RUNTIME_NOTES.html">Licensing runtime notes</a> for log locations (Admin &gt; Logs, <code>lic-data/app-errors.log</code>), SMTP config, and debugging steps.</p>
-    <p><strong>PHP 500 on shared hosting:</strong> Use <code>bsafebugs.php</code> (localhost or <code>BSAFE_DEBUG=1</code>) to diagnose document root, config, and store load. See <a href="../RUNTIME_NOTES.html">Licensing runtime notes</a>. Unblock rate-limited users via Admin &gt; Intrusion.</p>
+    <p><strong>Signup or email verification fails:</strong> See <a href="../developer/RUNTIME_NOTES.html">Licensing runtime notes</a> for log locations (Admin &gt; Logs, <code>lic-data/app-errors.log</code>), SMTP config, and debugging steps.</p>
+    <p><strong>PHP 500 on shared hosting:</strong> Use <code>bsafebugs.php</code> (localhost or <code>BSAFE_DEBUG=1</code>) to diagnose document root, config, and store load. See <a href="../developer/RUNTIME_NOTES.html">Licensing runtime notes</a>. Unblock rate-limited users via Admin &gt; Intrusion.</p>
     <p><strong>License missing after Stripe payment:</strong> Check Admin &gt; Alerts for <code>stripe_webhook_failed</code>. Configure the webhook in Stripe Dashboard and set the signing secret in <strong>Admin → Products → Billing</strong>. The success-page fallback can create the license when the user returns; if that fails, the webhook is required.</p>
     <p><strong>User rate-limited (login, password reset, support):</strong> Admin panel (Security tab) has an "Unblock user or IP" card. Enter the user's email or IP address, choose type, and click Unblock. Use when a verified user contacts support after being blocked.</p>
   </section>

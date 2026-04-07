@@ -25,14 +25,9 @@
         <li><strong>api.php</strong> - JSON API (signup, login, licenses, store, etc.). Loaded directly for <code>/api/*</code> requests.</li>
         <li><strong>admin.php</strong> - Admin panel. Loaded via router when path is <code>/admin</code>.</li>
       </ul>
-      <h3>Early execution (signup)</h3>
-      <p>The signup block in api.php runs <strong>before</strong> the main bootstrap. It needs these available:</p>
-      <ul>
-        <li><code>cleanText</code>, <code>isoUtc</code> - defined early in api.php</li>
-        <li><code>rate_limit</code> - from <code>includes/rate_limit.php</code></li>
-        <li><code>rate_limit_by_id</code> - defined early in api.php</li>
-        <li><code>get_email_cfg</code> - from <code>includes/email_config.php</code></li>
-      </ul>
+      <h3>Signup handlers (api.php)</h3>
+      <p><code>POST /api/auth/signup/request-code</code> and <code>POST /api/auth/signup/verify-code</code> run <strong>after</strong> normal API bootstrap (config, store, sessions, JWT, <code>cleanText</code>, <code>isoUtc</code>, <code>rate_limit</code>, <code>get_email_cfg</code>) but <strong>before</strong> the default-admin bootstrap block. That order prevents a brand-new signup using the reserved admin email from being auto-granted admin.</p>
+      <p>Signup uses <code>api_require_csrf()</code> for both steps. Email sending uses <code>get_email_cfg($store, $cfg)</code> from <code>includes/email_config.php</code>.</p>
       <h3>Logs and fault detection</h3>
       <table>
         <thead><tr><th>Location</th><th>Contents</th></tr></thead>

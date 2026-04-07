@@ -1,6 +1,6 @@
 # BSAFE Agent and Service – Config Reference
 
-Single reference for registry keys and environment variables used by the Windows agent (`bsafe.exe`), service (`bsafe_service.exe`), and local GUI (`bsafe_ui.exe`). For the PHP licensing server and Manager server, see `licensing-php/ENV_VARS.md` and server docs. Primary machine config lives under `HKLM\SOFTWARE\bsafe\`.
+Single reference for registry keys and environment variables used by the Windows agent (`bsafe.exe`), service (`bsafe_service.exe`), and local GUI (`bsafe_ui.exe`). For the PHP licensing server, see `licensing-php/ENV_VARS.md`. **Manager** (`bsafe_manager.exe`) has no registry profile here; run `bsafe_manager.exe --help` for `--port`, `--bind`, `--api-key`, `--data-dir`, `--cert` / `--cert-key` / `--cert-password`, `--no-tls`, and `--self-test-json-keys`. Primary machine config lives under `HKLM\SOFTWARE\bsafe\`.
 
 ---
 
@@ -37,6 +37,7 @@ The Agent MSI **always** shows Manager URL, Connection Key, and **Do not verify 
 
 - **Silent install** defaults `MANAGER_JOIN` to `2` (standalone). To enroll silently, pass `MANAGER_JOIN=1` and set `MANAGER_SERVER_URL` and `MANAGER_JOIN_KEY` (see `Product.wxs` properties).
 - If URL or Connection Key is missing or wrong, the service will not send heartbeats and the Manager dashboard will show **no registered agents**. The Agent GUI uses `manager_status`: `hasManager` is `1` only when **both** URL and Connection Key are non-empty; `managerOnline` is `1` when a successful heartbeat occurred within the last two minutes.
+- When enrolled, the Manager merges each heartbeat’s license fields (`licensed`, `license_state`, plan identifiers) into the persisted agent row so **`GET /api/agents` and the dashboard stay consistent** after a Manager restart, not only while heartbeats are held in memory.
 
 ---
 

@@ -57,13 +57,16 @@ No change is strictly required; adding `Log::Warn` in these places improves supp
 
 ### 3.1 Structure
 
-**MainWindow** is split into partial classes:
+**MainWindow** is split into partial classes (non-exhaustive):
 
 - `MainWindow.xaml.cs` – startup, layout, shared helpers, output pane, timers.
 - `MainWindow.Backup.cs` – backup plans, destinations, scheduler, backup progress.
 - `MainWindow.Manage.cs` – destinations, licensing, Manager server, email reports, scheduler catch-up settings.
 - `MainWindow.Recover.cs` – recovery wizard, restore progress with cancel, bare metal restore.
 - `MainWindow.Helpers.cs` – UI helpers, section navigation, formatting utilities.
+- `MainWindow.WizardFlows.cs`, `MainWindow.WizardOperations.cs` – guided flows.
+- `MainWindow.RecoveryMediaUi.cs`, `MainWindow.RecoveryDriversUi.cs`, `MainWindow.RecoveryNetworkUi.cs` – recovery media and PE-related UI.
+- `MainWindow.LocalGuiNotify.cs` – local GUI notification wiring.
 
 Backup and restore progress bars are isolated: each only tracks its own operation type. Restore has a dedicated cancel button (`cli_cancel` IPC verb). On startup, the GUI auto-navigates to the tab of any in-progress operation.
 
@@ -99,7 +102,7 @@ See [ERROR_HANDLING.md](ERROR_HANDLING.md) for the full per-flow error reporting
 
 ### 5.2 Documentation
 
-- All current behaviour documented. Key reference docs: CONFIG_REFERENCE.md, IPC_LOCAL_PROTOCOL.html, ERROR_HANDLING.md, USER_LOCAL_APP_PLANS.html.
+- Primary references: CONFIG_REFERENCE.md, IPC_LOCAL_PROTOCOL.html, ERROR_HANDLING.md, USER_LOCAL_APP_PLANS.html, HTTP_REMOTE_PROTOCOL.html. Validate links and CLI flags when changing behaviour; some planning docs (for example MANAGER_REFRESH_PLAN.md) can lag the shipped UI.
 
 ### 5.3 Tests and automation
 

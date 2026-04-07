@@ -1802,6 +1802,7 @@ static const char* kAllowedIpcVerbs[] = {
   "update_status", "update_plan",
   "browse_filesystem",
   "find_bsafe_bst",
+  "create_directory",
   nullptr
 };
 
@@ -4162,17 +4163,109 @@ static void Record(ServerState& st, const std::string& action, const std::string
 }
 } // namespace AuditService
 
+// Remove one top-level "key": <string|bool|null|uint> entry from flat agent JSON (agent rows only).
+static bool json_strip_scalar_field(std::string& j, const char* key) {
+  const std::string patComma = std::string(",\"") + key + "\":";
+  const std::string patBrace = std::string("{\"") + key + "\":";
+  size_t eraseStart = std::string::npos;
+  size_t scan = 0;
+  size_t pos = j.find(patComma);
+  if (pos != std::string::npos) {
+    eraseStart = pos;
+    scan = pos + patComma.size();
+  } else {
+    pos = j.find(patBrace);
+    if (pos != std::string::npos) {
+      eraseStart = pos + 1;
+      scan = pos + patBrace.size();
+    }
+  }
+  if (eraseStart == std::string::npos) return false;
+  while (scan < j.size() && (j[scan] == ' ' || j[scan] == '\t')) ++scan;
+  if (scan >= j.size()) return false;
+  size_t valEnd = scan;
+  if (j[scan] == '"') {
+    size_t v = scan + 1;
+    while (v < j.size()) {
+      if (j[v] == '\\') {
+        v += 2;
+        continue;
+      }
+      if (j[v] == '"') {
+        valEnd = v + 1;
+        break;
+      }
+      ++v;
+    }
+    if (valEnd == scan) return false;
+  } else if (scan + 4 <= j.size() && j.compare(scan, 4, "true") == 0) {
+    valEnd = scan + 4;
+  } else if (scan + 5 <= j.size() && j.compare(scan, 5, "false") == 0) {
+    valEnd = scan + 5;
+  } else if (scan + 4 <= j.size() && j.compare(scan, 4, "null") == 0) {
+    valEnd = scan + 4;
+  } else {
+    while (valEnd < j.size() && j[valEnd] >= '0' && j[valEnd] <= '9') ++valEnd;
+    if (valEnd == scan) return false;
+  }
+  size_t eraseEnd = valEnd;
+  if (!(eraseStart > 0 && j[eraseStart] == ',') && eraseEnd < j.size() && j[eraseEnd] == ',') ++eraseEnd;
+  j.erase(eraseStart, eraseEnd - eraseStart);
+  return true;
+}
+
+// Keep persisted agent rows in sync with heartbeat license fields so /api/agents stays correct across manager restarts.
+static void persist_agent_license_from_heartbeat(ServerState& st, const std::string& machine, const std::string& hbJson) {
+  if (machine.empty()) return;
+  const bool lic = jget_bool(hbJson, "licensed", false);
+  const std::string ls = trim_copy(jget_str(hbJson, "license_state"));
+  const std::string lp = trim_copy(jget_str(hbJson, "license_plan"));
+  const std::string lpi = trim_copy(jget_str(hbJson, "license_plan_id"));
+
+  std::lock_guard<std::mutex> lock(st.mtx);
+  auto lines = read_state_kind_lines(st, "agent");
+  bool changed = false;
+  for (auto& line : lines) {
+    if (!iequals_ascii(trim_copy(jget_str(line, "machine")), machine)) continue;
+    if (jget_bool(line, "licensed", false) == lic && trim_copy(jget_str(line, "license_state")) == ls &&
+        trim_copy(jget_str(line, "license_plan")) == lp && trim_copy(jget_str(line, "license_plan_id")) == lpi)
+      continue;
+    std::string cur = line;
+    while (json_strip_scalar_field(cur, "license_plan_id")) {
+    }
+    while (json_strip_scalar_field(cur, "license_plan")) {
+    }
+    while (json_strip_scalar_field(cur, "license_state")) {
+    }
+    while (json_strip_scalar_field(cur, "licensed")) {
+    }
+    size_t end = cur.rfind('}');
+    if (end == std::string::npos) continue;
+    std::string frag;
+    frag += ",\"licensed\":" + std::string(lic ? "true" : "false");
+    if (!ls.empty()) frag += ",\"license_state\":\"" + json_escape(ls) + "\"";
+    if (!lp.empty()) frag += ",\"license_plan\":\"" + json_escape(lp) + "\"";
+    if (!lpi.empty()) frag += ",\"license_plan_id\":\"" + json_escape(lpi) + "\"";
+    cur.insert(end, frag);
+    if (cur != line) {
+      line = std::move(cur);
+      changed = true;
+    }
+  }
+  if (changed) write_state_kind_lines(st, "agent", lines);
+}
+
 static std::string inject_heartbeat(const std::string& json, ServerState& st) {
   std::string machine = trim_copy(jget_str(json, "machine"));
   const bool wsConnected = machine_has_agent_websocket(machine);
+  bool licensed = jget_bool(json, "licensed", false);
+  std::string licenseState = trim_copy(jget_str(json, "license_state"));
+  std::string licensePlan = trim_copy(jget_str(json, "license_plan"));
+  std::string licensePlanId = trim_copy(jget_str(json, "license_plan_id"));
   std::string lastSeen;
   std::string hbVersion;
   std::string hbOs;
   uint64_t uptimeSec = 0;
-  bool licensed = false;
-  std::string licenseState;
-  std::string licensePlan;
-  std::string licensePlanId;
   {
     std::lock_guard<std::mutex> lock(st.heartbeatMtx);
     auto it = st.heartbeats.find(machine);
@@ -4190,37 +4283,34 @@ static std::string inject_heartbeat(const std::string& json, ServerState& st) {
       hbOs = it->second.os;
       uptimeSec = it->second.uptimeSec;
       licensed = it->second.licensed;
-      licenseState = it->second.licenseState;
-      licensePlan = it->second.licensePlan;
-      licensePlanId = it->second.licensePlanId;
+      if (!it->second.licenseState.empty()) licenseState = it->second.licenseState;
+      if (!it->second.licensePlan.empty()) licensePlan = it->second.licensePlan;
+      if (!it->second.licensePlanId.empty()) licensePlanId = it->second.licensePlanId;
     }
   }
   size_t end = json.rfind('}');
   if (end == std::string::npos) return json;
   const std::string wsField = ",\"ws_connected\":" + std::string(wsConnected ? "true" : "false");
+  std::string licExtra;
+  licExtra += ",\"licensed\":" + std::string(licensed ? "true" : "false");
+  if (!licenseState.empty()) licExtra += ",\"license_state\":\"" + json_escape(licenseState) + "\"";
+  if (!licensePlan.empty()) licExtra += ",\"license_plan\":\"" + json_escape(licensePlan) + "\"";
+  if (!licensePlanId.empty()) licExtra += ",\"license_plan_id\":\"" + json_escape(licensePlanId) + "\"";
+  licExtra += wsField;
+  if (machine.empty()) return json;
+  std::string out = json;
   if (lastSeen.empty()) {
-    if (machine.empty()) return json;
-    std::string out = json;
-    out.insert(end, wsField);
+    out.insert(end, licExtra);
     return out;
   }
-  std::string extra;
-  extra += ",\"last_seen\":\"" + json_escape(lastSeen) + "\"";
-  extra += ",\"uptime_sec\":" + std::to_string(uptimeSec);
+  std::string timeExtra;
+  timeExtra += ",\"last_seen\":\"" + json_escape(lastSeen) + "\"";
+  timeExtra += ",\"uptime_sec\":" + std::to_string(uptimeSec);
   if (!hbVersion.empty() && jget_str(json, "version").empty())
-    extra += ",\"version\":\"" + json_escape(hbVersion) + "\"";
+    timeExtra += ",\"version\":\"" + json_escape(hbVersion) + "\"";
   if (!hbOs.empty() && jget_str(json, "os").empty())
-    extra += ",\"os\":\"" + json_escape(hbOs) + "\"";
-  extra += ",\"licensed\":" + std::string(licensed ? "true" : "false");
-  if (!licenseState.empty() && jget_str(json, "license_state").empty())
-    extra += ",\"license_state\":\"" + json_escape(licenseState) + "\"";
-  if (!licensePlan.empty() && jget_str(json, "license_plan").empty())
-    extra += ",\"license_plan\":\"" + json_escape(licensePlan) + "\"";
-  if (!licensePlanId.empty() && jget_str(json, "license_plan_id").empty())
-    extra += ",\"license_plan_id\":\"" + json_escape(licensePlanId) + "\"";
-  extra += wsField;
-  std::string out = json;
-  out.insert(end, extra);
+    timeExtra += ",\"os\":\"" + json_escape(hbOs) + "\"";
+  out.insert(end, timeExtra + licExtra);
   return out;
 }
 
@@ -4570,6 +4660,7 @@ static void ws_process_heartbeat(ServerState& st, const std::string& json, const
       shouldQueueClear = true;
     }
   }
+  persist_agent_license_from_heartbeat(st, machine, json);
   if (shouldQueueClear) {
     CommandService::Queue(st, machine, "", "license-clear-cache", "", "", "system", "");
     runtime_log(st.dataDir, "Queued license-clear-cache for " + machine + " (agent reported license server unreachable)");
@@ -5013,6 +5104,7 @@ static bool handle_dashboard_websocket(ServerState& st, Connection& conn, const 
               int rlLimit = 0;
               if (verb == "browse_filesystem") rlLimit = 10;
               else if (verb == "find_bsafe_bst") rlLimit = 2;
+              else if (verb == "create_directory") rlLimit = 5;
               if (rlLimit > 0) {
                 static std::mutex rlMtx;
                 static std::unordered_map<std::string, std::pair<std::chrono::steady_clock::time_point, int>> rlCounters;
@@ -5040,6 +5132,7 @@ static bool handle_dashboard_websocket(ServerState& st, Connection& conn, const 
                 "scheduler_catchup_set", "set_repo_encrypt_password", "delete_repo_encrypt_password",
                 "backup_pause", "backup_resume", "backup_cancel", "cli_cancel",
                 "license_activate", "license_refresh", "license_clear",
+                "create_directory",
                 nullptr
               };
               bool isMutating = false;
@@ -5427,6 +5520,7 @@ static HttpResponse handle_request(ServerState& st, const HttpRequest& req) {
         shouldQueueClear = true;
       }
     }
+    persist_agent_license_from_heartbeat(st, machine, req.body);
     if (shouldQueueClear) {
       CommandService::Queue(st, machine, "", "license-clear-cache", "", "", "system", "");
       runtime_log(st.dataDir, "Queued license-clear-cache for " + machine + " (agent reported license server unreachable)");
