@@ -94,12 +94,12 @@ Order is **dependency order**: ship early phases on the ISO before later ones.
 
 ## Build and CI
 
-- **CMake** for `bsafe_recovery_linux/` (stub exists); eventually **`ubuntu-latest`** and **`debian-12`** jobs: configure, build, **unit tests** on core, **integration test** with tiny fixture repo in `tests/data/`.
+- **CMake** for `bsafe_recovery_linux/` (`.github/workflows/linux-recovery-cli.yml` on **`ubuntu-latest`**); eventually **`debian-12`** and **unit tests** on linked **`bsafe_engine`**, plus fixture repos under `tests/data/` as needed.
 - **ISO integration:** `recovery-linux/build/includes/` adds **`/usr/bin/bsafe-recovery`** and desktop/autostart for the GUI when built.
 
 ## Milestones (suggested)
 
-1. **M1:** Repo layout + **P0 `list`** against local path; CMake CI green.
+1. **M1:** Repo layout + **P0 `list`** and **`repo-preview`** against local path (standalone Linux sources in `bsafe_recovery_linux/` until `bsafe_engine` links); CMake CI green.
 2. **M2:** SMB mount path + **`get`** single file; **`browse --list-dir`** for GUI prototype.
 3. **M3:** **`restore`** raw to file; golden test vs known manifest.
 4. **M4:** Avalonia **skeleton** wired to CLI telemetry or JSON side-channel.
@@ -109,7 +109,7 @@ Order is **dependency order**: ship early phases on the ISO before later ones.
 
 - Windows recovery build: `tools/Build-RecoveryIso.ps1`, `docs/developer/bsafe/PE_RECOVERY.html`
 - Linux live scaffolding: `recovery-linux/README.md`
-- Skeleton tree: `bsafe_recovery_linux/` (stub binary and CMake)
+- Linux CLI tree: `bsafe_recovery_linux/` (CMake, `list`, `repo-preview`, tests under `testdata/`)
 
 ## Open decisions (record answers as you go)
 

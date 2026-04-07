@@ -165,6 +165,6 @@ A **framebuffer splash** (`fbi`) shows **`banner-main.png`** for a few seconds e
 
 ## Next steps (product)
 
-- **Full BSAFE recovery on Linux:** see **[`docs/developer/bsafe/RECOVERY_LINUX_PORT.md`](../docs/developer/bsafe/RECOVERY_LINUX_PORT.md)** and CMake stub **`bsafe_recovery_linux/`** (future `bsafe-recovery` binary + GUI plan).
+- **Full BSAFE recovery on Linux:** see **[`docs/developer/bsafe/RECOVERY_LINUX_PORT.md`](../docs/developer/bsafe/RECOVERY_LINUX_PORT.md)** and **`bsafe_recovery_linux/`** (CMake builds **`bsafe-recovery`** with `list` and `repo-preview`; ISO packaging still to wire in).
 - Until then: **dialog menu**, **`iwd`**, and shell scripts on the live image.
 - Sign **Secure Boot** if required (separate effort; Debian live + SB is non-trivial).

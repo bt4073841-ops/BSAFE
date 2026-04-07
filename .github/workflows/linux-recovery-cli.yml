@@ -1,0 +1,34 @@
+name: Linux recovery CLI
+
+on:
+  push:
+    paths:
+      - 'bsafe_recovery_linux/**'
+      - '.github/workflows/linux-recovery-cli.yml'
+  pull_request:
+    paths:
+      - 'bsafe_recovery_linux/**'
+      - '.github/workflows/linux-recovery-cli.yml'
+
+jobs:
+  build-and-test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configure and build
+        run: |
+          cmake -S bsafe_recovery_linux -B build-linux-recovery -DCMAKE_BUILD_TYPE=Release
+          cmake --build build-linux-recovery --parallel
+
+      - name: CTest (list smoke)
+        working-directory: build-linux-recovery
+        run: ctest --output-on-failure -C Release
+
+      - name: Human-readable list output
+        run: |
+          build-linux-recovery/bsafe-recovery list --repo bsafe_recovery_linux/testdata/minimal_repo | grep -q demo-2026
+
+      - name: repo-preview JSON
+        run: |
+          build-linux-recovery/bsafe-recovery repo-preview --repo bsafe_recovery_linux/testdata/minimal_repo | grep -q '"ok":true'
