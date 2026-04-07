@@ -1,4 +1,4 @@
-# BSAFE Linux recovery — convenience targets (run from recovery-linux/)
+# BSAFE Linux recovery - convenience targets (run from recovery-linux/)
 .PHONY: iso usb help
 
 help:

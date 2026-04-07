@@ -1,5 +1,6 @@
 #!/bin/sh
 set -e
 chmod 0755 /usr/local/sbin/bsafe-show-splash /usr/local/sbin/bsafe-recovery-menu 2>/dev/null || true
+chmod 0755 /usr/bin/bsafe-recovery 2>/dev/null || true
 systemctl enable bsafe-splash.service
 systemctl enable iwd.service

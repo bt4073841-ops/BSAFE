@@ -15,4 +15,6 @@ cmake --build build
 ctest --test-dir build
 ```
 
+The **Linux recovery ISO** (`recovery-linux/`) runs the same CMake build during `build-debian-live.sh` and installs **`bsafe-recovery`** to **`/usr/bin`** on the live image.
+
 Later milestones will link **`bsafe_engine`** / **`bsafe_core`** and add `src/platform_posix/` as in the port doc.

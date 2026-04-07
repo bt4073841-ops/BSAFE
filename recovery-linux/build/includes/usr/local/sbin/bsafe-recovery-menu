@@ -1,19 +1,22 @@
 #!/bin/bash
-# Minimal text UI until a native Linux recovery app exists.
+# Text UI for BSAFE Linux recovery (main ISO path). Includes bsafe-recovery CLI when shipped in the image.
 set -euo pipefail
 export DIALOGRC=/etc/dialogrc 2>/dev/null || true
 
 while true; do
-  choice=$(dialog --stdout --clear --title "BSAFE Linux Recovery" --menu "Choose an action" 18 60 10 \
+  choice=$(dialog --stdout --clear --title "BSAFE Linux Recovery" --menu "Choose an action" 22 62 12 \
     1 "Wi-Fi: iwctl instructions" \
     2 "Show IP addresses (ip a)" \
-    3 "Interactive root shell" \
-    4 "Power off" \
-    5 "Reboot" ) || { clear; exit 0; }
+    3 "List BSAFE backups (pick repo path)" \
+    4 "BSAFE repo preview (JSON, pick repo path)" \
+    5 "bsafe-recovery version / help" \
+    6 "Interactive shell (user)" \
+    7 "Power off" \
+    8 "Reboot" ) || { clear; exit 0; }
 
   case "$choice" in
     1)
-      dialog --msgbox "Open a second terminal (Alt+F2) or exit this menu, then run:\n\n  iwctl\n  device list\n  station wlan0 scan\n  station wlan0 connect YOUR_SSID\n\nEnsure iwd is running: sudo systemctl start iwd" 16 60
+      dialog --msgbox "Open a second terminal (Alt+F2) or exit this menu, then run:\n\n  iwctl\n  device list\n  station wlan0 scan\n  station wlan0 connect YOUR_SSID\n\nEnsure iwd is running: sudo systemctl start iwd\n\nFor SMB shares: sudo mkdir -p /mnt/smb && sudo mount -t cifs //server/share /mnt/smb -o username=USER" 18 60
       ;;
     2)
       clear
@@ -21,13 +24,52 @@ while true; do
       read -r -p "Press Enter..." _
       ;;
     3)
+      repo=$(dialog --stdout --inputbox "Repository root (folder that contains repo/manifests/):" 10 70 "/mnt/" ) || continue
+      clear
+      if [ -z "$repo" ]; then
+        dialog --msgbox "Empty path." 7 40
+        continue
+      fi
+      if command -v bsafe-recovery >/dev/null 2>&1; then
+        bsafe-recovery list --repo "$repo" || true
+      else
+        echo "bsafe-recovery is not installed in this image."
+      fi
+      read -r -p "Press Enter..." _
+      ;;
+    4)
+      repo=$(dialog --stdout --inputbox "Repository root for JSON preview:" 10 70 "/mnt/" ) || continue
+      clear
+      if [ -z "$repo" ]; then
+        dialog --msgbox "Empty path." 7 40
+        continue
+      fi
+      if command -v bsafe-recovery >/dev/null 2>&1; then
+        bsafe-recovery repo-preview --repo "$repo" || true
+      else
+        echo "bsafe-recovery is not installed in this image."
+      fi
+      read -r -p "Press Enter..." _
+      ;;
+    5)
+      clear
+      if command -v bsafe-recovery >/dev/null 2>&1; then
+        bsafe-recovery version || true
+        echo ""
+        bsafe-recovery help || true
+      else
+        echo "bsafe-recovery is not installed in this image."
+      fi
+      read -r -p "Press Enter..." _
+      ;;
+    6)
       clear
       exec bash -l
       ;;
-    4)
+    7)
       poweroff
       ;;
-    5)
+    8)
       reboot
       ;;
   esac

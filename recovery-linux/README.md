@@ -44,7 +44,8 @@ Linux live images ship **broad Wi‑Fi firmware** and **kernel drivers** without
 | `install-build-deps.sh` | **`sudo bash` once** on Ubuntu/Debian/WSL: installs `live-build`, `xorriso`, etc. |
 | `build/build-debian-live.sh` | Creates a `live-build` workspace under `work/` and builds a hybrid ISO (run on **Debian or Ubuntu** with `live-build` installed). |
 | `build/write-usb.sh` | Writes that hybrid **`.iso`** to a **USB whole-disk** device with `dd` (Linux; confirmation required). |
-| `build/includes/` | Files merged into the live **chroot** (systemd units, helper scripts). |
+| `build/includes/` | Files merged into the live **chroot** (systemd units, helper scripts, **dialog** menu). |
+| **`bsafe-recovery`** | Built from **`bsafe_recovery_linux/`** during **`build-debian-live.sh`** and installed to **`/usr/bin`** on the ISO (same repo checkout required). |
 | `assets/` | Place `banner-main.png` here (or let the script copy from `bsafe_ui/Assets/`). |
 | `Build-FromWindows.ps1` | **Windows:** runs the build inside **WSL**, **rsyncs off `/mnt/...`** to `/tmp`, copies the finished **`.iso`** to **`dist/`** (repo root). |
 | `build/run-wsl-or-native-build.sh` | **WSL/Linux:** same rsync trick when the repo is on drvfs; optional **`BSAFE_COPY_ISO_TO_WINDOWS`** (e.g. `/mnt/d/BSAFE/dist`). |
@@ -117,7 +118,9 @@ Good Wi‑Fi often needs **non-free firmware** blobs. The script enables Debian 
 
 ## Full pipeline: build the ISO, then put it on USB
 
-There is no separate “compile” step beyond **`lb build`** inside `build-debian-live.sh` (it debootstraps a chroot, installs packages, builds the squashfs, and runs `xorriso`). You end up with one **`.iso`**.
+`build-debian-live.sh` runs **CMake** on the **build host** to produce **`bsafe-recovery`**, copies that binary into the live chroot includes, then runs **`lb build`** (debootstrap, packages, squashfs, `xorriso`). You end up with one **`.iso`**. The build host should match the live target family (Ubuntu host for Ubuntu live, Debian for Debian) so **glibc** stays compatible.
+
+On the live system, **`bsafe-recovery`** is on **`PATH`**; the login **dialog** menu can list backups and run **repo-preview**. **`cifs-utils`** is included so you can **`mount.cifs`** SMB backup locations before pointing **`--repo`** at the mounted path.
 
 ### 1) Build the ISO (Linux or WSL2)
 

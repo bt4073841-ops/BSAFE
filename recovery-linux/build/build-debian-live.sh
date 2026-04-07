@@ -9,6 +9,7 @@ SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
 RECOVERY_LINUX=$(cd "$SCRIPT_DIR/.." && pwd)
 REPO_ROOT=$(cd "$RECOVERY_LINUX/.." && pwd)
 WORK="$RECOVERY_LINUX/work/live-build"
+BSAFE_CLI_SRC="$REPO_ROOT/bsafe_recovery_linux"
 
 if [ "$(id -u)" -ne 0 ]; then
   echo "Run as root (live-build needs chroot): sudo $0" >&2
@@ -17,6 +18,17 @@ fi
 
 if ! command -v lb >/dev/null 2>&1; then
   echo "Install live-build first, e.g.: apt install live-build xorriso isolinux" >&2
+  exit 1
+fi
+
+if [ ! -f "$BSAFE_CLI_SRC/CMakeLists.txt" ]; then
+  echo "ERROR: Linux recovery CLI not found at $BSAFE_CLI_SRC (need full BSAFE repo with bsafe_recovery_linux/)." >&2
+  exit 1
+fi
+
+if ! command -v cmake >/dev/null 2>&1 || ! command -v g++ >/dev/null 2>&1; then
+  echo "ERROR: This ISO embeds bsafe-recovery; install a C++17 toolchain on the build host:" >&2
+  echo "  apt install -y build-essential cmake" >&2
   exit 1
 fi
 
@@ -141,6 +153,7 @@ curl
 wget
 iproute2
 isc-dhcp-client
+cifs-utils
 
 # Storage / disks
 parted
@@ -184,6 +197,7 @@ curl
 wget
 iproute2
 isc-dhcp-client
+cifs-utils
 
 # Storage / disks
 parted
@@ -208,6 +222,15 @@ fi
 
 mkdir -p config/includes.chroot_after_packages
 rsync -a "$SCRIPT_DIR/includes/" config/includes.chroot_after_packages/
+
+echo "== Building bsafe-recovery (Release) for live image =="
+BSAFE_CMAKE_BUILD="$WORK/bsafe-recovery-cmake-build"
+rm -rf "$BSAFE_CMAKE_BUILD"
+cmake -S "$BSAFE_CLI_SRC" -B "$BSAFE_CMAKE_BUILD" -DCMAKE_BUILD_TYPE=Release
+cmake --build "$BSAFE_CMAKE_BUILD" --parallel "$(nproc 2>/dev/null || getconf _NPROCESSORS_ONLN 2>/dev/null || echo 4)"
+mkdir -p config/includes.chroot_after_packages/usr/bin
+install -m0755 "$BSAFE_CMAKE_BUILD/bsafe-recovery" config/includes.chroot_after_packages/usr/bin/bsafe-recovery
+strip config/includes.chroot_after_packages/usr/bin/bsafe-recovery 2>/dev/null || true
 
 mkdir -p config/hooks/normal
 install -m0755 "$SCRIPT_DIR/hooks/normal/9999-bsafe.chroot" config/hooks/normal/9999-bsafe.chroot

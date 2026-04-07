@@ -95,7 +95,7 @@ Order is **dependency order**: ship early phases on the ISO before later ones.
 ## Build and CI
 
 - **CMake** for `bsafe_recovery_linux/` (`.github/workflows/linux-recovery-cli.yml` on **`ubuntu-latest`**); eventually **`debian-12`** and **unit tests** on linked **`bsafe_engine`**, plus fixture repos under `tests/data/` as needed.
-- **ISO integration:** `recovery-linux/build/includes/` adds **`/usr/bin/bsafe-recovery`** and desktop/autostart for the GUI when built.
+- **ISO integration:** `recovery-linux/build/build-debian-live.sh` builds **`bsafe-recovery`** from **`bsafe_recovery_linux/`** and merges it into the live chroot as **`/usr/bin/bsafe-recovery`**. The text menu (`bsafe-recovery-menu`) exposes **list** / **repo-preview**. **`run-wsl-or-native-build.sh`** rsyncs **`bsafe_recovery_linux`** next to **`recovery-linux`** under `/tmp` when building from drvfs so **`REPO_ROOT`** resolves correctly. **`cifs-utils`** is on the ISO for SMB mounts. A future GUI can autostart separately.
 
 ## Milestones (suggested)
 

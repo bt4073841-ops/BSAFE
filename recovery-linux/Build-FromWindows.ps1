@@ -2,6 +2,7 @@
 <#
 .SYNOPSIS
   Builds the BSAFE Linux recovery ISO inside WSL and copies the .iso to a Windows folder (default: repo\dist).
+  Requires a full repo checkout (includes bsafe_recovery_linux/ for the embedded bsafe-recovery binary).
 
 .EXAMPLE
   pwsh -File recovery-linux\Build-FromWindows.ps1
