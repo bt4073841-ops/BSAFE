@@ -23,6 +23,14 @@ if [[ "$BUILD_ROOT" != "$SOURCE_RECOVERY" ]]; then
   rsync -a --delete --exclude work "$SOURCE_RECOVERY/" "$BUILD_ROOT/"
 fi
 
+if [ "$(id -u)" -ne 0 ] && ! sudo -n true 2>/dev/null; then
+  echo "ERROR: sudo needs a password; non-interactive sessions (IDE, CI) cannot type it." >&2
+  echo "Fix one of:" >&2
+  echo "  1) Open an Ubuntu WSL terminal and run:  bash $SOURCE_RECOVERY/build/run-wsl-or-native-build.sh" >&2
+  echo "  2) Or allow passwordless sudo for your user in WSL (e.g. sudo visudo, NOPASSWD for apt/live-build)." >&2
+  exit 1
+fi
+
 cd "$BUILD_ROOT/build"
 if [ "$(id -u)" -eq 0 ]; then
   ./build-debian-live.sh

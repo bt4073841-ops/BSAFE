@@ -13,7 +13,8 @@ param(
     [string] $WslDistribution = ""
 )
 
-$ErrorActionPreference = "Stop"
+# Continue: native tools (wsl, lb) write to stderr; Stop would abort long builds.
+$ErrorActionPreference = "Continue"
 $recoveryDir = $PSScriptRoot
 $repoRoot = Split-Path -Parent $recoveryDir
 
@@ -24,6 +25,50 @@ $null = New-Item -ItemType Directory -Force -Path $OutputDirectory
 
 $winOut = (Resolve-Path $OutputDirectory).Path
 $winScript = Join-Path $recoveryDir "build\run-wsl-or-native-build.sh"
+
+function Test-WslBash {
+    param([string] $Distro = "")
+    # WSL prints to stderr even for benign cases; Stop would abort before we try other distros.
+    $oldEa = $ErrorActionPreference
+    $ErrorActionPreference = 'SilentlyContinue'
+    try {
+        if ([string]::IsNullOrWhiteSpace($Distro)) {
+            $null = & wsl.exe -e /bin/bash -lc "exit 0" 2>&1
+        }
+        else {
+            $null = & wsl.exe -d $Distro -e /bin/bash -lc "exit 0" 2>&1
+        }
+        return ($LASTEXITCODE -eq 0)
+    }
+    finally {
+        $ErrorActionPreference = $oldEa
+    }
+}
+
+# docker-desktop (often the default *) has no userland bash; pick Ubuntu/Debian if needed.
+if ([string]::IsNullOrWhiteSpace($WslDistribution)) {
+    if (-not (Test-WslBash)) {
+        $picked = $false
+        foreach ($c in @('Ubuntu-24.04', 'Ubuntu-22.04', 'Ubuntu', 'Debian')) {
+            if (Test-WslBash $c) {
+                $WslDistribution = $c
+                $picked = $true
+                Write-Host "Using WSL distro: $c (default distro has no /bin/bash, e.g. docker-desktop)." -ForegroundColor Yellow
+                break
+            }
+        }
+        if (-not $picked) {
+            throw @"
+No WSL distro with /bin/bash found. Your default is often docker-desktop.
+Install Ubuntu (Store) or run:  wsl --set-default Ubuntu-24.04
+Then re-run, or pass:  -WslDistribution Ubuntu-24.04
+"@
+        }
+    }
+}
+elseif (-not (Test-WslBash $WslDistribution)) {
+    throw "WSL distro '$WslDistribution' does not run /bin/bash. Try: wsl -d $WslDistribution -e /bin/bash -lc 'echo ok'"
+}
 
 function Invoke-WslPath {
     param(
@@ -65,11 +110,17 @@ Write-Host "You may be prompted for sudo inside WSL." -ForegroundColor DarkYello
 # Single-quoted inside bash; paths from wslpath are usually safe
 $bashLine = "export BSAFE_COPY_ISO_TO_WINDOWS=" + (
     "'" + ($wslOut -replace "'", "'\''") + "'"
-) + "; exec bash " + (
+) + "; exec /bin/bash " + (
     "'" + ($wslScript -replace "'", "'\''") + "'"
 )
 
-& wsl.exe @wslPrefix -e bash -lc $bashLine
+# Use /bin/bash: default distro PATH may omit bash (execvpe(bash) failed).
+if ($wslPrefix.Count -gt 0) {
+    & wsl.exe @wslPrefix -e /bin/bash -lc $bashLine
+}
+else {
+    & wsl.exe -e /bin/bash -lc $bashLine
+}
 if ($LASTEXITCODE -ne 0) {
     exit $LASTEXITCODE
 }
