@@ -24,6 +24,41 @@ Linux live images ship **broad Wi‑Fi firmware** and **kernel drivers** without
 | `build/write-usb.sh` | Writes that hybrid **`.iso`** to a **USB whole-disk** device with `dd` (Linux; confirmation required). |
 | `build/includes/` | Files merged into the live **chroot** (systemd units, helper scripts). |
 | `assets/` | Place `banner-main.png` here (or let the script copy from `bsafe_ui/Assets/`). |
+| `Build-FromWindows.ps1` | **Windows:** runs the build inside **WSL**, **rsyncs off `/mnt/...`** to `/tmp`, copies the finished **`.iso`** to **`dist/`** (repo root). |
+| `build/run-wsl-or-native-build.sh` | **WSL/Linux:** same rsync trick when the repo is on drvfs; optional **`BSAFE_COPY_ISO_TO_WINDOWS`** (e.g. `/mnt/d/BSAFE/dist`). |
+| `Makefile` | **`make iso`** / **`make usb DEV=/dev/sdX`** when you are already on native Linux. |
+
+## One-command flows (“make it so”)
+
+**Windows (WSL2 + Debian/Ubuntu distro, `live-build` installed in that distro):**
+
+```powershell
+pwsh -File recovery-linux\Build-FromWindows.ps1
+```
+
+Default output: **`dist\*.iso`** at the repo root (folder is gitignored). Override: `-OutputDirectory D:\ISO`. Optional: `-WslDistribution Ubuntu`.
+
+**Linux (repo already on ext4, or you are fine building in place):**
+
+```bash
+cd recovery-linux
+sudo make iso
+sudo make usb DEV=/dev/sdX   # after lsblk; whole disk, not partition
+```
+
+**WSL but repo only exists under `/mnt/d/...`:** run the same script from a WSL shell (no PowerShell required):
+
+```bash
+bash /mnt/d/BSAFE/recovery-linux/build/run-wsl-or-native-build.sh
+```
+
+It syncs to **`/tmp/bsafe-recovery-linux-build`**, runs **`sudo ./build-debian-live.sh`**, and leaves the ISO there unless you set:
+
+```bash
+export BSAFE_COPY_ISO_TO_WINDOWS=/mnt/d/BSAFE/dist
+mkdir -p "$BSAFE_COPY_ISO_TO_WINDOWS"
+bash /mnt/d/BSAFE/recovery-linux/build/run-wsl-or-native-build.sh
+```
 
 ## Requirements (build host)
 
