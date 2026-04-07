@@ -63,7 +63,8 @@ if [ "$LIVE_FAMILY" = "ubuntu" ]; then
   LB_ARGS=(
     --distribution "$LIVE_DIST"
     --binary-images iso-hybrid
-    --linux-packages "linux-generic"
+    # Ubuntu live-build appends -generic; "linux-generic" becomes linux-generic-generic.
+    --linux-packages "linux"
     --memtest none
     --security false
     --archive-areas "main restricted universe multiverse"
