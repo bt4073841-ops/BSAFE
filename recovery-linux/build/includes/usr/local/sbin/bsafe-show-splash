@@ -1,0 +1,10 @@
+#!/bin/sh
+# Best-effort framebuffer splash (requires fbi, optional banner image).
+set -e
+IMG=/usr/share/bsafe-recovery/banner-main.png
+[ -f "$IMG" ] || exit 0
+command -v fbi >/dev/null 2>&1 || exit 0
+# Virtual terminal 9 avoids fighting getty on tty1; Alt+Fn to switch if needed.
+command -v openvt >/dev/null 2>&1 || exit 0
+openvt -c 9 -f -- fbi -a -noverbose -t 5 "$IMG" 2>/dev/null || true
+exit 0
