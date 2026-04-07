@@ -165,6 +165,6 @@ A **framebuffer splash** (`fbi`) shows **`banner-main.png`** for a few seconds e
 
 ## Next steps (product)
 
-- Decide the **default shell experience** (menu script, `iwd` + `iwctl`, `nmcli`, or a future small GUI).
-- Map **BSAFE recovery operations** to shell or a new Linux UI.
+- **Full BSAFE recovery on Linux:** see **[`docs/developer/bsafe/RECOVERY_LINUX_PORT.md`](../docs/developer/bsafe/RECOVERY_LINUX_PORT.md)** and CMake stub **`bsafe_recovery_linux/`** (future `bsafe-recovery` binary + GUI plan).
+- Until then: **dialog menu**, **`iwd`**, and shell scripts on the live image.
 - Sign **Secure Boot** if required (separate effort; Debian live + SB is non-trivial).

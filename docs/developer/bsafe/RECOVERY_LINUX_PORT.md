@@ -1,0 +1,119 @@
+# BSAFE recovery on Linux: full port (boot disk and professional CLI/UI)
+
+This note tracks a **complete** effort to make BSAFE recovery **first-class on Linux live media** (the `recovery-linux/` ISO path and similar), not a one-off script. It complements **WinPE + `bsafe_recovery.exe` + `bsafe_recovery_ui`**, which remain the Windows story.
+
+## Goals
+
+- **Parity** for recovery operators: open the same backup **repos** (paths and SMB), **list** restore points, **browse** / **get** files, **restore** to usable images or devices, with the same safety and telemetry concepts where applicable.
+- **Professional** product: documented commands, tests, error messages, and a **GUI** suitable for field use (not only `ssh` + `iwctl`).
+- **Shippable** on the **Linux rescue ISO** built from `recovery-linux/`, side by side with `iwd` and disk tools.
+
+## Non-goals (initial phases)
+
+- **Windows backup from Linux** (VSS, USN, full Windows agent): out of scope unless explicitly added later.
+- **100% feature equality** with every `bsafe.exe` management command: focus on **recovery allowlist** behavior first.
+- **Native VHDX as first-class write path on Linux**: prefer **raw** and **QCOW2** (via `qemu-img` or libs) for VMs; document Windows re-import paths.
+
+## Current state (reference)
+
+| Component | Location | Linux today |
+|-----------|----------|-------------|
+| **CLI** | `bsafe/bsafe.vcxproj` → `bsafe_recovery.exe`; `bsafe_recovery.cpp`, `cmd_recovery.cpp`, … | **No.** Heavy **Win32** (disks, pipes, UNC, Winsock, `MoveFileExW`, …). |
+| **UI** | `bsafe_ui/` with `BSAFE_RECOVERY_MEDIA` → `bsafe_recovery_ui.exe`, **WPF + WinForms**, `net8.0-windows`, WMI | **No.** WPF does not run on Linux. |
+| **Core** | `bsafe_core/` (crypto, packs, manifests, repo logic much is portable C++) | **Candidate** for shared static/shared library if boundaries are cleaned up. |
+
+## Recommended direction
+
+### CLI: **C++ on Linux** (not a second .NET rewrite of crypto/repo)
+
+- **Why:** Repo format, chunk crypto, manifest parsing, and pack I/O already live in **C++** (`bsafe_core`, `bsafe_recovery`). A Linux CLI should **reuse** that logic, not reimplement it in C#.
+- **How:** Introduce explicit **platform ports**:
+  - `disk_enum_win32.cpp` (existing) vs **`disk_enum_linux.cpp`** (`/dev/sdX`, `blkid`, `ioctl`, NVMe, loop for image targets).
+  - **`process_posix.cpp`** instead of `CreateProcessW`.
+  - **`path_io_posix.cpp`** for atomic rename, `fs::path` as UTF-8 on Linux.
+  - **`share_mount_linux.cpp`**: map `\\server\share` workflows to **mount.cifs** / **gvfs** / explicit `smbclient` with documented constraints; env vars for credentials (PE-safe patterns mirrored for Linux).
+- **Binary name:** ship as **`bsafe-recovery`** (or `bsafe_recovery` with same argv shape) on PATH in the live image.
+
+### GUI: **new cross-platform shell** (do not port WPF line-by-line)
+
+Pick **one** primary stack (second can follow):
+
+1. **Avalonia UI** (C#, **Linux + Windows**): one codebase for a **recovery-focused** window (browse tree, restore wizard, progress). Shell out or FFI to **`bsafe-recovery`** for heavy work, or link C++ via **C API** exported from the shared core (harder but cleaner than parsing stdout).
+2. **Web UI + local backend:** small **ASP.NET Core** or **C++ HTTP** loopback on `127.0.0.1`, static SPA. Good for rapid iteration; more moving parts for “offline USB” hardening.
+
+**Professional** bar: installer/package on ISO, **single click** or autostart after live login, **branding** (`banner-main.png`), consistent with BSAFE typography where possible.
+
+## Command parity (phased)
+
+Order is **dependency order**: ship early phases on the ISO before later ones.
+
+| Phase | Command / capability | Notes |
+|-------|----------------------|--------|
+| **P0** | **`list`** | Repo open (local + SMB), `--no-reg`, `--list-disks`, machine-readable output for UI. |
+| **P0** | **`repo-preview`** (if exposed in recovery build) | Repo health / identity for support. |
+| **P1** | **`browse`** / **`get`** | Catalog walk; **BitLocker** sources may need **dislocker** / **FUSE** on Linux for encrypted NTFS reads from *images*; document limits. |
+| **P1** | **`list-disk-volumes`** | `.bdm` handling; parity with Windows for disk manifests. |
+| **P2** | **`restore`** | **Raw** to file or block device; **QCOW2** optional; **best-effort**, workers, pack order. **VHD/VHDX** optional via tools or deferred. |
+| **P2** | **`verify`** (quick / pack-hash as applicable) | Same trust story as Windows. |
+| **P3** | **`export-wim`** | Only if there is a supported pipeline on Linux (e.g. **wimlib**); otherwise document “restore raw → capture on Windows”. |
+| **P3** | **Driver injection / DISM** | Windows-specific; **omit** on Linux or replace with “restore then attach in Hyper-V” docs. |
+
+**Telemetry:** mirror **`--telemetry`** line protocol where the UI expects it, so a future Avalonia app can reuse parsing logic (possibly shared C# snippets from recovery UI today).
+
+## Architecture sketch
+
+```
+┌─────────────────────────────────────────────────────────────┐
+│  bsafe-recovery-ui  (Avalonia or Web)                        │
+└──────────────────────────┬──────────────────────────────────┘
+                           │ spawn / IPC / REST
+┌──────────────────────────▼──────────────────────────────────┐
+│  bsafe-recovery  (Linux CLI)                                 │
+│  args.cpp (shared or fork)  →  cmd_recovery_*               │
+└──────────────────────────┬──────────────────────────────────┘
+                           │
+┌──────────────────────────▼──────────────────────────────────┐
+│  bsafe_core + recovery logic (portable C++)                 │
+└──────────────────────────┬──────────────────────────────────┘
+         ┌─────────────────┴─────────────────┐
+         ▼                                   ▼
+  platform_win32.*                    platform_posix.*
+  (existing)                          disk_enum_linux.cpp, …
+```
+
+## Repo and network on Linux
+
+- **Paths:** `B:\` style args must be rejected or mapped; document **`/mnt/backup/repo`** and **`//server/share/repo`**.
+- **SMB:** Prefer **CIFS mount** for long-running UI sessions; one-shot ops may use **`smbclient`** with clear password handling (no world-readable `/tmp` files by default).
+- **Encryption:** Same **`.bse` / password** model; use **getpass** / **libsecret** (optional) later for interactive GUI.
+
+## Disk restore safety
+
+- **Explicit target:** require **`--out`** to be a regular file **or** a block device path with **`--i-know-this-will-erase-the-disk`** (exact flag TBD) to match professional tools.
+- **Sizes:** enforce **minimum output size** vs manifest metadata; same rules as Windows where possible.
+
+## Build and CI
+
+- **CMake** for `bsafe_recovery_linux/` (stub exists); eventually **`ubuntu-latest`** and **`debian-12`** jobs: configure, build, **unit tests** on core, **integration test** with tiny fixture repo in `tests/data/`.
+- **ISO integration:** `recovery-linux/build/includes/` adds **`/usr/bin/bsafe-recovery`** and desktop/autostart for the GUI when built.
+
+## Milestones (suggested)
+
+1. **M1:** Repo layout + **P0 `list`** against local path; CMake CI green.
+2. **M2:** SMB mount path + **`get`** single file; **`browse --list-dir`** for GUI prototype.
+3. **M3:** **`restore`** raw to file; golden test vs known manifest.
+4. **M4:** Avalonia **skeleton** wired to CLI telemetry or JSON side-channel.
+5. **M5:** ISO pipeline packages binaries; **user acceptance** on real hardware.
+
+## Related files
+
+- Windows recovery build: `tools/Build-RecoveryIso.ps1`, `docs/developer/bsafe/PE_RECOVERY.html`
+- Linux live scaffolding: `recovery-linux/README.md`
+- Skeleton tree: `bsafe_recovery_linux/` (stub binary and CMake)
+
+## Open decisions (record answers as you go)
+
+- [ ] Avalonia vs web UI for v1 Linux GUI  
+- [ ] Whether **`bsafe_core`** becomes a **real** shared CMake target or stays MSVC-first with periodic sync  
+- [ ] QCOW2 vs raw-only for P2  
+- [ ] BitLocker scope on Linux (dislocker vs “restore to Windows first”)
