@@ -25,17 +25,34 @@ $null = New-Item -ItemType Directory -Force -Path $OutputDirectory
 $winOut = (Resolve-Path $OutputDirectory).Path
 $winScript = Join-Path $recoveryDir "build\run-wsl-or-native-build.sh"
 
-function Invoke-WslPath([string] $WindowsPath) {
+function Invoke-WslPath {
+    param(
+        [Parameter(Mandatory = $true)] [string] $WindowsPath,
+        [string] $Distribution = ""
+    )
     $p = (Resolve-Path -LiteralPath $WindowsPath).Path
-    $o = & wsl.exe wslpath -a $p 2>$null
-    if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($o)) {
-        throw "wslpath failed for: $WindowsPath (is WSL installed and a distro registered?)"
+    # wsl.exe + wslpath eat backslashes if passed raw (D:\foo becomes D:foo...). Use forward slashes.
+    $pArg = $p -replace '\\', '/'
+    if (-not [string]::IsNullOrWhiteSpace($Distribution)) {
+        $o = & wsl.exe -d $Distribution wslpath -a $pArg 2>$null
     }
-    return $o.Trim()
+    else {
+        $o = & wsl.exe wslpath -a $pArg 2>$null
+    }
+    if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($o)) {
+        if (-not [string]::IsNullOrWhiteSpace($Distribution)) {
+            $detail = & wsl.exe -d $Distribution wslpath -a $pArg 2>&1 | Out-String
+        }
+        else {
+            $detail = & wsl.exe wslpath -a $pArg 2>&1 | Out-String
+        }
+        throw "wslpath failed for: $WindowsPath -> $pArg (exit $LASTEXITCODE). $detail`nIs WSL installed and a distro registered?"
+    }
+    return ([string]$o).Trim()
 }
 
-$wslOut = Invoke-WslPath $winOut
-$wslScript = Invoke-WslPath $winScript
+$wslOut = Invoke-WslPath -WindowsPath $winOut -Distribution $WslDistribution
+$wslScript = Invoke-WslPath -WindowsPath $winScript -Distribution $WslDistribution
 
 $wslPrefix = @()
 if (-not [string]::IsNullOrWhiteSpace($WslDistribution)) {
