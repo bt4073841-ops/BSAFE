@@ -2,6 +2,15 @@
 
 Minimal **live ISO** (on **Ubuntu/WSL** you get **Ubuntu** matching the host, e.g. noble; on **Debian** you get **bookworm**) with **Wi‑Fi** (**iwd** + **linux-firmware** / **firmware-linux**), **Ethernet**, **storage tools**, and optional **BSAFE** splash. Use this alongside **WinPE** when you want Linux’s driver stack for wireless.
 
+## This ISO is not WinPE (recovery “UI” here)
+
+| | **WinPE** (`tools/Build-RecoveryIso.ps1`) | **This Linux ISO** |
+|---|-------------------------------------------|---------------------|
+| **Graphical app** | **`bsafe_recovery_ui.exe`** (WPF) | **No WPF.** A **text dialog** menu at login (`bsafe-recovery-menu`) plus **`bsafe-recovery`** on the command line |
+| **Bootable USB on Windows** | ADK + `Build-RecoveryIso.ps1 -UsbDrive X` | Build **`.iso`** in WSL, then **[Rufus](https://rufus.ie/)** (or `dd` on Linux) to the USB stick |
+
+If you want the **same** WPF recovery window as on Windows, stay on the **WinPE** pipeline. Use **this repo** when you want a **Linux live** system (better Wi‑Fi firmware, `mount.cifs`, `bsafe-recovery` for repo list/preview, etc.).
+
 ## Finish line: bootable USB from WSL
 
 1. **Install build tools** (once), in Ubuntu WSL:
@@ -17,21 +26,21 @@ Minimal **live ISO** (on **Ubuntu/WSL** you get **Ubuntu** matching the host, e.
    bash /mnt/d/BSAFE/recovery-linux/build/run-wsl-or-native-build.sh
    ```
 
-3. **Flash the stick on Windows** with [Rufus](https://rufus.ie/): pick `D:\BSAFE\dist\*.iso` and your USB drive.
+3. **Flash the stick on Windows** with [Rufus](https://rufus.ie/):
+   - **Device:** your USB stick (for example **`F:`** when it is the empty target drive; Rufus lists the whole device, not only the letter).
+   - **Boot selection:** the **`.iso`** from **`dist\`** (same file `Build-FromWindows.ps1` copies out of WSL).
+   - Click **START**. For Debian/Ubuntu hybrid ISOs, Rufus usually recommends **ISO image** mode; accept unless you know you need **DD** for a quirky PC.
+   - **Warning:** this **erases** that USB stick.
 
-4. **Boot** the PC from USB. Login user is **`user`** (live image). **Wi‑Fi:** open a terminal and run **`iwctl`**, or use the **dialog menu** shown at login (`station wlan0 scan`, `station wlan0 connect SSID`). **Ethernet** usually comes up with DHCP.
+4. **Boot** the PC from USB (UEFI or legacy per firmware; try UEFI first). Login user is **`user`** (live image). You should see the **BSAFE Linux Recovery** **dialog** menu (Wi‑Fi help, **list backups**, **repo-preview**, shell, etc.). **Wi‑Fi:** follow the menu or run **`iwctl`**. **Ethernet** usually comes up with DHCP. For a shell: **`bsafe-recovery list --repo /path/to/repo`**.
 
 If the build fails, clear a bad live-build cache then retry: `sudo rm -rf /var/cache/live`
 
 ## Important limitation
 
-The existing **BSAFE recovery UI** (`bsafe_recovery_ui.exe`) is **.NET / WPF on Windows**. It does **not** run natively on this Linux image.
+The **WPF** recovery app (**`bsafe_recovery_ui.exe`**) ships only on **WinPE**, not on this Linux live image.
 
-This project gives you a **separate boot path** with strong hardware support. Ways to align with BSAFE later:
-
-- Run **recovery workflows from shell scripts** (mount disks, imaging, rsync) that mirror what the Windows tool does.
-- Add a **small cross-platform UI** (e.g. Tauri, Avalonia for Linux) in the future.
-- Use **Wine** for the Windows exe (fragile for WPF; not recommended as primary plan).
+This project is a **separate boot path** with strong hardware support. The Linux side already ships **`bsafe-recovery`** (CLI) and the **dialog** menu. A future **cross-platform UI** (e.g. Avalonia) is described in **`docs/developer/bsafe/RECOVERY_LINUX_PORT.md`**. **Wine** for the Windows exe is fragile and not recommended as the primary plan.
 
 ## Why Linux here
 

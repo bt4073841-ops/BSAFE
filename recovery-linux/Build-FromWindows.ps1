@@ -4,6 +4,11 @@
   Builds the BSAFE Linux recovery ISO inside WSL and copies the .iso to a Windows folder (default: repo\dist).
   Requires a full repo checkout (includes bsafe_recovery_linux/ for the embedded bsafe-recovery binary).
 
+.DESCRIPTION
+  This produces a Debian/Ubuntu *live* hybrid ISO (Linux), not WinPE. There is no WPF recovery UI on the stick:
+  at boot you get a text dialog menu plus bsafe-recovery on PATH. To make a bootable USB on Windows, flash
+  the resulting .iso with Rufus (see recovery-linux/README.md).
+
 .EXAMPLE
   pwsh -File recovery-linux\Build-FromWindows.ps1
   pwsh -File recovery-linux\Build-FromWindows.ps1 -OutputDirectory D:\ISO
@@ -127,3 +132,5 @@ if ($LASTEXITCODE -ne 0) {
 }
 
 Write-Host "Done. ISO should be in: $winOut" -ForegroundColor Green
+Write-Host "Bootable USB (Windows): open Rufus, select your USB device, pick the .iso above, START (erases the stick)." -ForegroundColor DarkGray
+Write-Host "This is Linux live + dialog menu + bsafe-recovery, not WinPE / bsafe_recovery_ui.exe (WPF)." -ForegroundColor DarkGray
