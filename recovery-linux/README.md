@@ -33,10 +33,14 @@ Linux live images ship **broad Wi‑Fi firmware** and **kernel drivers** without
 **Windows (WSL2 + Debian/Ubuntu distro, `live-build` installed in that distro):**
 
 ```powershell
-pwsh -File recovery-linux\Build-FromWindows.ps1
+powershell -File recovery-linux\Build-FromWindows.ps1
 ```
 
-Default output: **`dist\*.iso`** at the repo root (folder is gitignored). Override: `-OutputDirectory D:\ISO`. Optional: `-WslDistribution Ubuntu`.
+Default output: **`dist\*.iso`** at the repo root (folder is gitignored). Override: `-OutputDirectory D:\ISO`. Optional: `-WslDistribution Ubuntu-24.04`.
+
+**WSL default distro:** if `*` is **docker-desktop**, the script uses **Ubuntu-24.04** (or another distro with `/bin/bash`) automatically.
+
+**Sudo:** `live-build` must run as root. From an IDE or automation there is **no TTY** for a password. Either open an **Ubuntu terminal** and run `bash recovery-linux/build/run-wsl-or-native-build.sh`, or configure **passwordless sudo** in WSL for your user. Otherwise the wrapper exits with an error instead of hanging.
 
 **Linux (repo already on ext4, or you are fine building in place):**
 
