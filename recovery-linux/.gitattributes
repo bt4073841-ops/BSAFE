@@ -1,4 +1,5 @@
 build/build-debian-live.sh text eol=lf
+install-build-deps.sh text eol=lf
 build/write-usb.sh text eol=lf
 build/run-wsl-or-native-build.sh text eol=lf
 build/hooks/normal/9999-bsafe.chroot text eol=lf

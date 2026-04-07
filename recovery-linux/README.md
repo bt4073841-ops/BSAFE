@@ -1,6 +1,27 @@
 # BSAFE Linux recovery (experimental)
 
-Minimal **Debian-based live ISO** focused on **Wi‑Fi, Ethernet, storage, USB, and chipset** support via the mainline Linux kernel and **linux-firmware**, with optional **BSAFE branding** on boot.
+Minimal **live ISO** (on **Ubuntu/WSL** you get **Ubuntu** matching the host, e.g. noble; on **Debian** you get **bookworm**) with **Wi‑Fi** (**iwd** + **linux-firmware** / **firmware-linux**), **Ethernet**, **storage tools**, and optional **BSAFE** splash. Use this alongside **WinPE** when you want Linux’s driver stack for wireless.
+
+## Finish line: bootable USB from WSL
+
+1. **Install build tools** (once), in Ubuntu WSL:
+   ```bash
+   sudo bash /mnt/d/BSAFE/recovery-linux/install-build-deps.sh
+   ```
+   (Adjust the path if your repo is not on `D:`.)
+
+2. **Build the ISO** (takes a while; run as root or let the wrapper use `sudo`):
+   ```bash
+   export BSAFE_COPY_ISO_TO_WINDOWS=/mnt/d/BSAFE/dist
+   mkdir -p "$BSAFE_COPY_ISO_TO_WINDOWS"
+   bash /mnt/d/BSAFE/recovery-linux/build/run-wsl-or-native-build.sh
+   ```
+
+3. **Flash the stick on Windows** with [Rufus](https://rufus.ie/): pick `D:\BSAFE\dist\*.iso` and your USB drive.
+
+4. **Boot** the PC from USB. Login user is **`user`** (live image). **Wi‑Fi:** open a terminal and run **`iwctl`**, or use the **dialog menu** shown at login (`station wlan0 scan`, `station wlan0 connect SSID`). **Ethernet** usually comes up with DHCP.
+
+If the build fails, clear a bad live-build cache then retry: `sudo rm -rf /var/cache/live`
 
 ## Important limitation
 
@@ -20,6 +41,7 @@ Linux live images ship **broad Wi‑Fi firmware** and **kernel drivers** without
 
 | Path | Purpose |
 |------|---------|
+| `install-build-deps.sh` | **`sudo bash` once** on Ubuntu/Debian/WSL: installs `live-build`, `xorriso`, etc. |
 | `build/build-debian-live.sh` | Creates a `live-build` workspace under `work/` and builds a hybrid ISO (run on **Debian or Ubuntu** with `live-build` installed). |
 | `build/write-usb.sh` | Writes that hybrid **`.iso`** to a **USB whole-disk** device with `dd` (Linux; confirmation required). |
 | `build/includes/` | Files merged into the live **chroot** (systemd units, helper scripts). |
@@ -74,7 +96,7 @@ bash /mnt/d/BSAFE/recovery-linux/build/run-wsl-or-native-build.sh
 
 - **Debian 12+** or **Ubuntu 22.04+** (native or VM).
 - Packages: `live-build`, `debootstrap`, `squashfs-tools`, `xorriso`, `isolinux` (as needed by your distro’s live-build docs).
-- On **Ubuntu/WSL**: also `apt install debian-archive-keyring` so debootstrap can verify **Debian** `bookworm` (without it you get a keyring warning and may hit mirror errors).
+- On **Ubuntu/WSL**: `install-build-deps.sh` pulls **`debian-archive-keyring`** too (needed if you ever build **Debian** live; harmless for Ubuntu-only ISOs).
 - **Root or sudo** for `lb build` (chroot).
 
 ### Building from WSL2 (Windows)
