@@ -18,6 +18,13 @@ if ! command -v lb >/dev/null 2>&1; then
   exit 1
 fi
 
+# debootstrap verifies bookworm against Debian keys; Ubuntu images often lack this file.
+if [ ! -f /usr/share/keyrings/debian-archive-keyring.gpg ]; then
+  echo "Missing /usr/share/keyrings/debian-archive-keyring.gpg (debootstrap cannot verify Debian)." >&2
+  echo "On Ubuntu/WSL run:  apt install debian-archive-keyring" >&2
+  exit 1
+fi
+
 rm -rf "$WORK"
 mkdir -p "$WORK"
 cd "$WORK"
@@ -47,6 +54,21 @@ if printf '%s\n' "$LB_HELP" | grep -qF -- '--debootstrap-options'; then
   LB_ARGS+=(--debootstrap-options "--variant=minbase --include=ca-certificates,openssl")
 elif printf '%s\n' "$LB_HELP" | grep -qF -- '--bootstrap-flavour'; then
   LB_ARGS+=(--bootstrap-flavour minimal)
+fi
+
+# On Ubuntu hosts, live-build defaults to ubuntu/ mirrors; bookworm exists only on Debian.
+# Force Debian project mode and mirrors so debootstrap hits deb.debian.org, not archive.ubuntu.com.
+if printf '%s\n' "$LB_HELP" | grep -qF -- '--mode'; then
+  LB_ARGS+=(--mode debian)
+fi
+if printf '%s\n' "$LB_HELP" | grep -qF -- '--parent-mirror-bootstrap'; then
+  LB_ARGS+=(
+    --parent-mirror-bootstrap http://deb.debian.org/debian/
+    --parent-mirror-chroot http://deb.debian.org/debian/
+    --parent-mirror-chroot-security http://security.debian.org/debian-security/
+    --parent-mirror-binary http://deb.debian.org/debian/
+    --parent-mirror-binary-security http://security.debian.org/debian-security/
+  )
 fi
 
 lb config "${LB_ARGS[@]}"

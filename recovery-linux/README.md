@@ -44,6 +44,8 @@ Default output: **`dist\*.iso`** at the repo root (folder is gitignored). Overri
 
 **Ubuntu 24.04 `lb config`:** that release uses an older-compatible `lb config` surface (no `--bootloaders` / `--debootstrap-options`). `build-debian-live.sh` probes `lb config --help` and passes the right flags for both Ubuntu and Debian hosts.
 
+**Wrong mirror (`archive.ubuntu.com/.../bookworm`):** Ubuntu’s live-build defaults to **Ubuntu** mirrors; this image is **Debian bookworm**, so the script sets `--mode debian` and `deb.debian.org` / `security.debian.org` mirrors. If debootstrap still fails after an old attempt, clear the live-build cache (e.g. `sudo rm -rf /var/cache/live`) and rebuild.
+
 **Linux (repo already on ext4, or you are fine building in place):**
 
 ```bash
@@ -70,6 +72,7 @@ bash /mnt/d/BSAFE/recovery-linux/build/run-wsl-or-native-build.sh
 
 - **Debian 12+** or **Ubuntu 22.04+** (native or VM).
 - Packages: `live-build`, `debootstrap`, `squashfs-tools`, `xorriso`, `isolinux` (as needed by your distro’s live-build docs).
+- On **Ubuntu/WSL**: also `apt install debian-archive-keyring` so debootstrap can verify **Debian** `bookworm` (without it you get a keyring warning and may hit mirror errors).
 - **Root or sudo** for `lb build` (chroot).
 
 ### Building from WSL2 (Windows)
