@@ -44,7 +44,9 @@ Default output: **`dist\*.iso`** at the repo root (folder is gitignored). Overri
 
 **Ubuntu 24.04 `lb config`:** that release uses an older-compatible `lb config` surface (no `--bootloaders` / `--debootstrap-options`). `build-debian-live.sh` probes `lb config --help` and passes the right flags for both Ubuntu and Debian hosts.
 
-**Wrong mirror (`archive.ubuntu.com/.../bookworm`):** Ubuntu’s live-build defaults to **Ubuntu** mirrors; this image is **Debian bookworm**, so the script sets `--mode debian` and `deb.debian.org` / `security.debian.org` mirrors. If debootstrap still fails after an old attempt, clear the live-build cache (e.g. `sudo rm -rf /var/cache/live`) and rebuild.
+**Wrong mirror (`archive.ubuntu.com/.../bookworm`):** when building **Debian** live on Ubuntu, the script sets `--mode debian` and `deb.debian.org` mirrors.
+
+**`Contents-amd64.gz` 404 during `lb_chroot_linux-image`:** Ubuntu’s packaged live-build is often too old to build **Debian bookworm** (Debian [#1041261](https://bugs.debian.org/1041261)). On **Ubuntu/WSL** hosts the build script defaults to an **Ubuntu live** matching your release (e.g. **noble**) instead, which avoids that bug. On **Debian** hosts it still defaults to **bookworm**. Override with `BSAFE_LIVE_DISTRIBUTION=bookworm` only if you have a new enough `live-build`. Clear stale cache if needed: `sudo rm -rf /var/cache/live`.
 
 **Linux (repo already on ext4, or you are fine building in place):**
 
