@@ -30,6 +30,18 @@ Linux live images ship **broad Wi‑Fi firmware** and **kernel drivers** without
 - Packages: `live-build`, `debootstrap`, `squashfs-tools`, `xorriso`, `isolinux` (as needed by your distro’s live-build docs).
 - **Root or sudo** for `lb build` (chroot).
 
+### Building from WSL2 (Windows)
+
+Yes. Use **WSL2** with an **Ubuntu** or **Debian** distro (not WSL1 if you can avoid it).
+
+1. **Install packages inside WSL**, same as on native Linux, for example:
+   `sudo apt update && sudo apt install -y live-build debootstrap squashfs-tools xorriso isolinux syslinux`
+2. **Work on the Linux filesystem**, not `/mnt/d/...`. `live-build` uses chroots, many small files, and root-owned artifacts; builds on **drvfs** (`/mnt/c`, `/mnt/d`) are often **slow** and can hit permission or metadata quirks. Copy or clone the repo to something like `~/src/BSAFE`, then:
+   `cd ~/src/BSAFE/recovery-linux/build && sudo ./build-debian-live.sh`
+3. **Read the ISO from Windows** via `\\wsl$\Ubuntu\home\you\src\BSAFE\recovery-linux\work\live-build\` (distro name may differ), or `cp` the `.iso` to `/mnt/d/BSAFE/dist/`.
+
+If `lb build` fails in WSL (uncommon on recent WSL2, but possible around loop devices or `isohybrid`), run the same script on a **native Linux** machine or VM; the script does not require Windows.
+
 ## Firmware and non-free
 
 Good Wi‑Fi often needs **non-free firmware** blobs. The script enables Debian **`non-free-firmware`** (and contrib) so metapackages like **`firmware-linux`** can pull **linux-firmware**. Review your redistribution policy before shipping ISOs to customers.
