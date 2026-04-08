@@ -55,6 +55,7 @@ $base = $basePath ?? '';
     <div id="account-panel-licensing" class="account-tab-panel hidden" role="tabpanel" aria-labelledby="tab-label-licensing" aria-hidden="true">
     <div class="card">
       <h3>Licenses</h3>
+      <p class="text-muted mb-1" style="font-size:.88rem">Each row is one license (by plan). Click to open it and reveal the key, then use Copy to paste into BSAFE Manager.</p>
       <div id="licList" class="text-muted hydrate-pending"><span class="bsafe-spinner"></span> Loading...</div>
     </div>
     <div id="billingPortalCard" class="card hidden">
@@ -224,6 +225,7 @@ $GLOBALS['account_script'] = <<<SCRIPT
   async function load(){
     populateTimezones();
     var j = await window.api('/api/account/overview');
+    if (j.redirecting) return;
     if (j.error) {
       var signInUrl = base + '/login?redirect=' + encodeURIComponent(base + '/account') + '&reason=session_expired';
       if (j.unauthorized) {
@@ -293,7 +295,7 @@ $GLOBALS['account_script'] = <<<SCRIPT
     }
     var lh = '';
     if (j.licenses && j.licenses.length) {
-      lh = '<table><tr><th>Key</th><th>Plan</th><th>Type</th><th>Status</th><th>Seats (used / total)</th><th>Created</th><th>Expiry</th><th></th></tr>';
+      lh = '<ul class="lic-acc-list">';
       for (var i = 0; i < j.licenses.length; i++) {
         var l = j.licenses[i];
         var used = usedByLicense[l.id] || 0;
@@ -309,9 +311,19 @@ $GLOBALS['account_script'] = <<<SCRIPT
         }
         var isPerpetual = (l.licenseType || '').toLowerCase() === 'perpetual';
         var upgradeBtn = '<button type="button" class="btn-outline btn-sm upgrade-license-btn" data-lic-id="' + window.escHtml(l.id) + '" data-plan="' + window.escHtml(l.planId) + '" data-perpetual="' + (isPerpetual ? '1' : '0') + '" data-seats="' + total + '">Upgrade</button>';
-        lh += '<tr><td><code>' + window.escHtml(l.licenseKey) + '</code> <button type="button" class="btn-outline btn-sm license-copy-btn" data-key="' + window.escHtml(l.licenseKey) + '" title="Copy license">Copy</button></td><td>' + window.escHtml(l.planName || l.planId) + '</td><td>' + window.escHtml(typeLabel) + '</td><td>' + window.escHtml(l.status) + '</td><td>' + seatText + '</td><td>' + window.escHtml(createdFmt) + '</td><td>' + window.escHtml(expiryFmt) + '</td><td>' + upgradeBtn + '</td></tr>';
+        var planTitle = window.escHtml(l.planName || l.planId);
+        var metaLine = window.escHtml(typeLabel) + ' · ' + window.escHtml(l.status) + ' · Seats ' + seatText + ' · Expires ' + window.escHtml(expiryFmt);
+        lh += '<li><details class="lic-acc-item">';
+        lh += '<summary><span class="lic-acc-title">' + planTitle + '</span><span class="lic-acc-meta">' + metaLine + '</span></summary>';
+        lh += '<div class="lic-acc-body">';
+        lh += '<p class="text-muted lic-acc-key-label">License key</p>';
+        lh += '<div class="lic-acc-key-row"><code class="lic-acc-key-code">' + window.escHtml(l.licenseKey) + '</code>';
+        lh += '<button type="button" class="btn-outline btn-sm license-copy-btn" data-key="' + window.escHtml(l.licenseKey) + '" title="Copy license key">Copy</button></div>';
+        lh += '<div class="lic-acc-actions">' + upgradeBtn + '</div>';
+        lh += '<p class="text-muted lic-acc-created">Created ' + window.escHtml(createdFmt) + '</p>';
+        lh += '</div></details></li>';
       }
-      lh += '</table>';
+      lh += '</ul>';
     } else lh = 'No licenses yet. <a href="' + base + '/store">Get one</a>';
     window.bsafeHydrate && window.bsafeHydrate('licList', lh);
     var bpCard = document.getElementById('billingPortalCard');

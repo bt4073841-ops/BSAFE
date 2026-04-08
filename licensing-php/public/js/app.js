@@ -14,8 +14,18 @@
     /* no-op: cookie cleared by /api/auth/logout */
   };
 
-  window.api = async function api(path, method, body) {
+  function bsafeDefaultRedirectOn401(apiPath) {
+    if (!apiPath || typeof apiPath !== 'string') return false;
+    if (/^\/api\/account\//.test(apiPath)) return true;
+    if (apiPath === '/api/licenses/revoke') return true;
+    if (apiPath === '/api/reseller/me') return true;
+    if (/^\/api\/store\/(billing|create-checkout|create-upgrade-checkout)/.test(apiPath)) return true;
+    return false;
+  }
+
+  window.api = async function api(path, method, body, opts) {
     method = method || 'GET';
+    opts = opts || {};
     const base = window.BSAFE_BASE_PATH || '';
     const url = (base + path).replace(/([^:])\/\/+/, '$1/');
     const headers = {};
@@ -38,11 +48,17 @@
         data = { error: res.ok ? 'Parse error' : 'HTTP ' + res.status };
       }
       if (res.status === 401) {
-        return Object.assign({}, data, {
+        data = Object.assign({}, data, {
           error: (data && data.error) || 'Session expired. Please sign in again.',
           unauthorized: true,
           httpStatus: 401
         });
+      }
+      var ro = opts.redirectOn401;
+      if (data.unauthorized === true && (ro === true || (ro !== false && bsafeDefaultRedirectOn401(path)))) {
+        var next = window.location.pathname + (window.location.search || '');
+        window.location.href = base + '/login?redirect=' + encodeURIComponent(next) + '&reason=session_expired';
+        return Object.assign({}, data, { redirecting: true });
       }
       return Object.assign({}, data, { httpStatus: res.status });
     } catch (e) {

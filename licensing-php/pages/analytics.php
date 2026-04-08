@@ -1,19 +1,19 @@
 <?php
-/** Analytics page. Traffic, errors, site health. Admin only. */
+/** Portal analytics page (redirects to Admin > Activity in normal routing). */
 $base = $basePath ?? '';
 ?>
 <div class="wrap wrap-wide">
   <header class="portal-page-header">
-  <h1>Analytics</h1>
-  <p class="subtitle">Traffic, errors, and site health. Admin only.</p>
+  <h1>Activity</h1>
+  <p class="subtitle">Portal rollups and security events. Admin only.</p>
   </header>
   <div id="noauth" class="msg msg-error hidden">Admin access required. <a href="<?= $base ?>/login" style="color:#fca5a5">Sign in</a> first.</div>
   <div id="authed" class="hidden">
     <div class="analytics-grid">
       <div class="analytics-section">
         <div class="card">
-          <h3>Traffic over time</h3>
-          <p class="text-muted mb-1">Requests, attacks, downloads, and errors by hour.</p>
+          <h3>Activity over time</h3>
+          <p class="text-muted mb-1">Page views, attacks, downloads, and errors by hour (UTC).</p>
           <div class="analytics-range">
             <button class="btn-outline btn-sm analytics-range-btn active" data-hours="24">24h</button>
             <button class="btn-outline btn-sm analytics-range-btn" data-hours="72">3 days</button>
@@ -27,9 +27,17 @@ $base = $basePath ?? '';
           <h3>Summary</h3>
           <div id="analyticsSummary" class="text-muted hydrate-pending"><span class="bsafe-spinner"></span> Loading...</div>
         </div>
+        <div class="card analytics-error-section">
+          <h3>Recent errors</h3>
+          <div id="analyticsRecentErrors" class="analytics-error-list hydrate-pending" aria-live="polite"><span class="bsafe-spinner"></span> Loading...</div>
+        </div>
+        <div class="card analytics-error-section">
+          <h3>Recent blocked attempts</h3>
+          <div id="analyticsRecentAttacks" class="analytics-error-list hydrate-pending" aria-live="polite"><span class="bsafe-spinner"></span> Loading...</div>
+        </div>
         <div class="card">
           <h3>Site health</h3>
-          <p class="text-muted mb-1">Event logs (errors, attacks, traffic) are in Admin &gt; Logs.</p>
+          <p class="text-muted mb-1">Full event log is in Admin &gt; Logs.</p>
           <a href="<?= htmlspecialchars(($adminBaseUrl ?? '/') . '/logs', ENT_QUOTES, 'UTF-8') ?>" class="btn-outline btn-sm mt-1">Open Admin &gt; Logs</a>
         </div>
       </div>

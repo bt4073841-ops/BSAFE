@@ -38,6 +38,7 @@
     document.body.classList.remove('bsafe-loading');
     document.body.classList.add('bsafe-ready');
     document.dispatchEvent(new CustomEvent('bsafe-page-ready'));
+    /* Do not focus #app-main here: moving focus draws the browser default focus ring (often a full-width light line under the nav on Windows). Skip-to-main still works via tabindex="-1" on <main> when the user activates the skip link. */
   }
 
   function init() {

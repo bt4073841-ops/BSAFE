@@ -1,5 +1,9 @@
 #!/usr/bin/env bash
 # Build BSAFE Linux recovery ISO. If the repo lives on drvfs (/mnt/c|d/...), rsync to /tmp first (faster, fewer live-build issues).
+#
+# Faster rebuilds: export BSAFE_LB_KEEP_WORK=1 before running so build-debian-live.sh does not
+# rm -rf work/live-build (reuses live-build stages + CMake build when possible). Do a full clean
+# build (unset) after changing the live distribution or if live-build misbehaves.
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"

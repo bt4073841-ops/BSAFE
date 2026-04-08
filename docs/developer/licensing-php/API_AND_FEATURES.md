@@ -97,7 +97,7 @@ Session JWT and long-lived **manager connection keys** (My account → BSAFE Man
 | GET | `/api/store/billing` | Whether Stripe/PayPal configured; optional `siteUrl` |
 | POST | `/api/store/create-checkout` | Create Stripe or PayPal checkout (CSRF, auth). Body: `planId`, `seats`, `paymentMethod` (`card` \| `paypal`), `purchaseType` (`subscription` \| `perpetual`). Subscriptions: Stripe only (PayPal rejected). |
 | POST | `/api/store/create-upgrade-checkout` | Upgrade or plan change (CSRF, auth). Body: `licenseId`, `newPlanId`, `newType` (`subscription` \| `perpetual`), `seats`, `paymentMethod`. PayPal not allowed for `subscription`. |
-| GET | `/api/store/complete-session` | Success-page fallback: create license from Stripe session (`session_id` query) |
+| GET | `/api/store/complete-session` | Success-page fallback: create license from Stripe session (`session_id` query). **Requires signed-in portal user matching Checkout `metadata.userId`.** Response: `created` (and `upgrade` if applicable) only; never `licenseKey`. |
 | GET | `/api/store/paypal/return` | PayPal return handler (completes capture, creates license) |
 | POST | `/api/store/webhook` | Stripe webhook: `checkout.session.completed`, `invoice.paid`, `customer.subscription.updated`, `customer.subscription.deleted`, `invoice.payment_failed` |
 
@@ -120,7 +120,7 @@ Session JWT and long-lived **manager connection keys** (My account → BSAFE Man
 
 | Method | Path | Description |
 |--------|------|-------------|
-| POST | `/api/updates/check` | Update check (contract updates.check.v1) |
+| POST | `/api/updates/check` | Update check (contract updates.check.v1). Release fields (`version`, `downloadUrl`, `sha256`, `notes`, `updateAvailable`) only when `licenseKey` + `machineId` match an active, non-expired activation. |
 | GET | `/api/updates/download/:version` | Serves uploaded release file from `<data-dir>/releases/` (default agent: `BSAFE_Installer_<version>.msi`; see `api.php`). Shipped build artifact is `bsafe_agent.msi`; portal upload stores under the PHP naming convention. Optional `?productType=` / `&ext=` for other artifacts. |
 | POST | `/api/updates/report` | Update report (contract updates.report.v1) |
 

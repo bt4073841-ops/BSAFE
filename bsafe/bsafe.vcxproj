@@ -307,6 +307,9 @@
     <ClInclude Include="src\bsafe_license.h" />
   </ItemGroup>
   <ItemGroup>
+    <ClCompile Include="src\cmd_build_recovery_media.cpp">
+      <ExcludedFromBuild Condition="'$(Configuration)|$(Platform)'=='Recovery|x64'">true</ExcludedFromBuild>
+    </ClCompile>
     <ClCompile Include="src\cmd_license.cpp">
       <ExcludedFromBuild Condition="'$(Configuration)|$(Platform)'=='Recovery|x64'">true</ExcludedFromBuild>
     </ClCompile>

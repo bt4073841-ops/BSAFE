@@ -74,6 +74,7 @@ public partial class MainWindow
     private const string RecoverActionBrowse = "browse";
     private const string RecoverActionImage = "image";
     private const string RecoverActionBareMetal = "bare_metal";
+    private const string RecoverActionBuildMedia = "build_media";
     private string _recoverChosenAction = "";
 
     // Step 2: open backup (browse bsafe.bst / snapshot)
@@ -143,6 +144,7 @@ public partial class MainWindow
 
     // Step 6 - Disk volume picker (individual volume from disk snapshot)
     private Grid? _recoverStep6;
+    private StackPanel? _recoverStepBuildMedia;
     private ListView? _recoverDiskVolList;
     private SnapshotEntry? _recoverOriginalDiskSnapshot;
 
@@ -183,6 +185,11 @@ public partial class MainWindow
         _recoverStep3a = BuildRecoverStep3a();
         _recoverStep3b = BuildRecoverStep3b();
         _recoverStep6 = BuildRecoverStep6();
+#if !BSAFE_RECOVERY_MEDIA
+        _recoverStepBuildMedia = BuildRecoverStepBuildMedia();
+#else
+        _recoverStepBuildMedia = null;
+#endif
 
         var stepHost = new Grid { MinHeight = 0 };
         void AddRecoverStep(UIElement step)
@@ -201,6 +208,10 @@ public partial class MainWindow
         AddRecoverStep(_recoverStep3a);
         AddRecoverStep(_recoverStep3b);
         AddRecoverStep(_recoverStep6);
+#if !BSAFE_RECOVERY_MEDIA
+        if (_recoverStepBuildMedia != null)
+            AddRecoverStep(_recoverStepBuildMedia);
+#endif
 
         Grid.SetRow(stepHost, 1);
         grid.Children.Add(stepHost);
@@ -301,7 +312,8 @@ public partial class MainWindow
         });
         sp.Children.Add(new TextBlock
         {
-            Text = "Start by choosing what you want to do. Then select the backup location and snapshot to open or restore.",
+            Text =
+                "Start by choosing what you want to do. For browse, image restore, or bare metal, you will pick a backup location and snapshot. You can also create bootable WinPE recovery media (USB or ISO) without opening a backup.",
             FontSize = 12,
             Foreground = new SolidColorBrush(System.Windows.Media.Color.FromArgb(170, 140, 150, 180)),
             Margin = new Thickness(2, 0, 0, 16),
@@ -333,6 +345,16 @@ public partial class MainWindow
                 _recoverChosenAction = RecoverActionBareMetal;
                 ShowRecoverStep(2);
             }));
+#if !BSAFE_RECOVERY_MEDIA
+        cardRow.Children.Add(CreateRecoverActionCard(
+            "\uE8B8", "Build Recovery Media",
+            "Create bootable WinPE recovery media using the Windows ADK on this PC. Choose USB or an ISO when you continue.",
+            true, () =>
+            {
+                _recoverChosenAction = RecoverActionBuildMedia;
+                ShowRecoverStep(8);
+            }));
+#endif
         sp.Children.Add(cardRow);
 
         return sp;
@@ -2387,6 +2409,7 @@ public partial class MainWindow
             RecoverActionBrowse => "Browse Files",
             RecoverActionImage => "Restore to Image",
             RecoverActionBareMetal => "Bare Metal Recovery",
+            RecoverActionBuildMedia => "Build Recovery Media",
             _ => "Action"
         };
     }

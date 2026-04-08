@@ -19,7 +19,7 @@ This note tracks a **complete** effort to make BSAFE recovery **first-class on L
 | Component | Location | Linux today |
 |-----------|----------|-------------|
 | **CLI** | `bsafe/bsafe.vcxproj` → `bsafe_recovery.exe`; `bsafe_recovery.cpp`, `cmd_recovery.cpp`, … | **No.** Heavy **Win32** (disks, pipes, UNC, Winsock, `MoveFileExW`, …). |
-| **UI** | `bsafe_ui/` with `BSAFE_RECOVERY_MEDIA` → `bsafe_recovery_ui.exe`, **WPF + WinForms**, `net8.0-windows`, WMI | **No.** WPF does not run on Linux. |
+| **UI** | `bsafe_ui/` with `BSAFE_RECOVERY_MEDIA` → `bsafe_recovery_ui.exe`, **WPF + WinForms**, `net8.0-windows`, WMI | **Partial.** **`recovery-linux/recovery-webui/`**: localhost **Python** server + static web app calling **`bsafe-recovery`** (see `recovery-linux/README.md`). Not the WPF binary. |
 | **Core** | `bsafe_core/` (crypto, packs, manifests, repo logic much is portable C++) | **Candidate** for shared static/shared library if boundaries are cleaned up. |
 
 ## Recommended direction
@@ -39,7 +39,7 @@ This note tracks a **complete** effort to make BSAFE recovery **first-class on L
 Pick **one** primary stack (second can follow):
 
 1. **Avalonia UI** (C#, **Linux + Windows**): one codebase for a **recovery-focused** window (browse tree, restore wizard, progress). Shell out or FFI to **`bsafe-recovery`** for heavy work, or link C++ via **C API** exported from the shared core (harder but cleaner than parsing stdout).
-2. **Web UI + local backend:** small **ASP.NET Core** or **C++ HTTP** loopback on `127.0.0.1`, static SPA. Good for rapid iteration; more moving parts for “offline USB” hardening.
+2. **Web UI + local backend:** implemented first pass as **`recovery-linux/recovery-webui/`** (**stdlib Python** on `127.0.0.1`, static HTML/CSS/JS). Alternatives: **ASP.NET Core** or **C++ HTTP** if you want a single binary server later.
 
 **Professional** bar: installer/package on ISO, **single click** or autostart after live login, **branding** (`banner-main.png`), consistent with BSAFE typography where possible.
 

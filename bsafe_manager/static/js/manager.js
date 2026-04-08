@@ -3509,6 +3509,13 @@ async function sendCmd() {
       return;
     }
   }
+  if (op === 'build-recovery-usb') {
+    if (args.indexOf('--usb-drive') < 0) {
+      document.getElementById('cmdMsg').innerHTML =
+        '<div class="msg-err">build-recovery-usb requires --usb-drive &lt;letter&gt; (USB will be formatted). Install Windows ADK + WinPE on the agent first.</div>';
+      return;
+    }
+  }
   var ok = await queueRemoteCommand(op, args.trim(), 'cmdMsg', scheduleUtc);
   if (ok) {
     document.getElementById('cmdArgs').value = '';
@@ -3876,6 +3883,15 @@ function updateCmdArgsHint() {
   } else if (op === 'store-bitlocker') {
     args.placeholder = 'e.g. --repo D:\\BSAFERepo';
     hint.textContent = 'Collect BitLocker recovery keys from local drives and store in repo database.';
+  } else if (op === 'build-recovery-usb') {
+    args.placeholder = 'e.g. --usb-drive I   or   --bsafe-root D:\\BSAFE --usb-drive I';
+    hint.textContent =
+      'Install Windows ADK + WinPE on the agent first. Required: --usb-drive <letter> (USB will be formatted). Optional: --bsafe-root, --force-media.';
+  } else if (op === 'build-recovery-media') {
+    args.placeholder = 'e.g. --bsafe-root D:\\BSAFE --usb-drive I';
+    hint.textContent =
+      'Builds WinPE + BSAFE recovery (long run; needs ADK, source tree or BSAFE_REPO_ROOT, often elevation). '
+      + 'Default: ISO under dist\\. Optional: --usb-drive, --publish-only, --force-media.';
   } else if (op === 'plan-add') {
     args.placeholder = 'e.g. --repo D:\\BSAFERepo --name nightly --plan-type incremental --schedule-mode daily --schedule-time 02:00';
     hint.textContent = 'Create scheduled plan on agent (UTC schedule).';

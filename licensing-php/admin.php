@@ -119,6 +119,48 @@ function require_admin_secret(string $adminSecret, bool $isCli): void {
     exit;
 }
 
+function bsafe_admin_web_base_path(): string {
+    $webBasePath = rtrim(dirname($_SERVER['SCRIPT_NAME'] ?? ''), '/\\');
+    if ($webBasePath === '' || $webBasePath === '.') {
+        $webBasePath = '';
+    }
+    return $GLOBALS['basePath'] ?? $webBasePath;
+}
+
+function bsafe_admin_redirect_portal_login(string $basePath): void {
+    $adminTarget = ($basePath !== '' ? $basePath : '') . '/admin';
+    $loginUrl = ($basePath !== '' ? $basePath : '') . '/login?redirect=' . rawurlencode($adminTarget) . '&reason=session_expired';
+    header('Location: ' . $loginUrl, true, 302);
+    exit;
+}
+
+function bsafe_admin_emit_session_reconnect_page(string $basePath): void {
+    require_once __DIR__ . '/includes/csrf.php';
+    csrf_ensure_token();
+    $csrf = htmlspecialchars(csrf_token(), ENT_QUOTES, 'UTF-8');
+    $baseJson = json_encode($basePath, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT);
+    $nonce = function_exists('bsafe_csp_nonce_attr') ? bsafe_csp_nonce_attr() : '';
+    while (ob_get_level()) {
+        ob_end_clean();
+    }
+    header('Content-Type: text/html; charset=utf-8');
+    http_response_code(200);
+    $loginFallback = htmlspecialchars(
+        ($basePath !== '' ? $basePath : '') . '/login?redirect=' . rawurlencode(($basePath !== '' ? $basePath : '') . '/admin') . '&reason=session_expired',
+        ENT_QUOTES,
+        'UTF-8'
+    );
+    echo '<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Restoring admin session</title>';
+    echo '<meta name="csrf-token" content="' . $csrf . '">';
+    echo '</head><body style="font-family:system-ui,sans-serif;padding:2rem;background:#0b0f19;color:#e2e8f0">';
+    echo '<p>Restoring your admin session&hellip;</p>';
+    echo '<noscript><p>JavaScript is required. <a href="' . $loginFallback . '">Sign in</a></p></noscript>';
+    echo '<script' . $nonce . '>';
+    echo '(function(){var base=' . $baseJson . ';var tok=document.querySelector(\'meta[name="csrf-token"]\');var h={"Content-Type":"application/json"};if(tok&&tok.content)h["X-CSRF-Token"]=tok.content;fetch((base||"")+"/api/admin/launch",{method:"POST",credentials:"same-origin",headers:h,body:"{}"}).then(function(r){return r.json().then(function(d){return{r:r,d:d};});}).then(function(x){if(x.r.ok&&x.d&&x.d.launchPath){window.location.reload();return;}window.location.href=(base||"")+"/login?redirect="+encodeURIComponent((base||"")+"/admin")+"&reason=session_expired";}).catch(function(){window.location.href=(base||"")+"/login?redirect="+encodeURIComponent((base||"")+"/admin")+"&reason=session_expired";});})();';
+    echo '</script></body></html>';
+    exit;
+}
+
 function require_admin_auth_web(object $store): void {
     if (session_status() === PHP_SESSION_NONE) {
         session_set_cookie_params([
@@ -134,17 +176,47 @@ function require_admin_auth_web(object $store): void {
     if (bsafe_admin_has_active_session($store)) {
         return;
     }
+    $basePath = bsafe_admin_web_base_path();
+    $authSecret = bsafe_resolve_auth_secret($store);
+    $portalUserId = bsafe_portal_user_id_from_request($store, $authSecret);
+
     $isXhr = !empty($_SERVER['HTTP_X_REQUESTED_WITH']) && strtolower($_SERVER['HTTP_X_REQUESTED_WITH']) === 'xmlhttprequest';
     $isAjax = $isXhr || ($_SERVER['REQUEST_METHOD'] === 'POST' && (
         stripos($_SERVER['HTTP_ACCEPT'] ?? '', 'application/json') !== false
         || stripos($_SERVER['CONTENT_TYPE'] ?? '', 'multipart/form-data') !== false
     ));
+
+    if ($portalUserId !== null && $portalUserId !== '' && $store->isAdmin($portalUserId)) {
+        if ($isAjax) {
+            header('Content-Type: application/json; charset=utf-8');
+            http_response_code(401);
+            echo json_encode([
+                'ok' => false,
+                'error' => 'Admin session expired. Refresh the page or open Admin again from the menu.',
+                'unauthorized' => true,
+                'adminSessionExpired' => true,
+            ]);
+            exit;
+        }
+        bsafe_admin_emit_session_reconnect_page($basePath);
+    }
+
     if ($isAjax) {
         header('Content-Type: application/json; charset=utf-8');
-        http_response_code(404);
-        echo json_encode(['ok' => false, 'error' => 'not_found']);
+        if ($portalUserId === null || $portalUserId === '') {
+            http_response_code(401);
+            echo json_encode(['ok' => false, 'error' => 'Authentication required.', 'unauthorized' => true]);
+        } else {
+            http_response_code(404);
+            echo json_encode(['ok' => false, 'error' => 'not_found']);
+        }
         exit;
     }
+
+    if ($portalUserId === null || $portalUserId === '') {
+        bsafe_admin_redirect_portal_login($basePath);
+    }
+
     if (function_exists('bsafe_render_not_found')) {
         bsafe_render_not_found();
     }
@@ -184,6 +256,8 @@ if (isset($_GET['action']) && $_GET['action'] === 'admin-logout') {
 }
 
 require_admin_auth_web($store);
+$GLOBALS['bsafe_store'] = $store;
+$GLOBALS['bsafe_data_dir'] = realpath($dataDir) ?: $dataDir;
 
 if (isset($_GET['action']) && $_GET['action'] === 'download-oops-dump') {
     $oopsFile = $dataDir . DIRECTORY_SEPARATOR . 'oops-dump.log';
@@ -325,7 +399,7 @@ if ($adminSection === 'intrusion') {
     $intrusionManualBlocks = blocklist_list_active($dataDir);
     $intrusionWarnedList = blocklist_warning_list_active($dataDir);
     try {
-        $raw = $store->listAuditEvents('auth.', 200);
+        $raw = $store->listSecurityAuditEvents(300);
         foreach ($raw as $r) {
             $detail = [];
             if (!empty($r['detail'])) {
@@ -342,10 +416,21 @@ if ($adminSection === 'intrusion') {
                 'ua' => $detail['ua'] ?? '',
                 'reason' => $detail['reason'] ?? '',
                 'method' => $detail['method'] ?? '',
+                'path' => $detail['path'] ?? '',
+                'sample' => isset($detail['sample']) ? substr((string) $detail['sample'], 0, 300) : '',
+                'rate_limited' => $detail['rate_limited'] ?? '',
+                'authenticated' => $detail['authenticated'] ?? '',
             ];
         }
     } catch (Throwable $e) {
         $authLog = [];
+    }
+}
+
+$adminCronStatus = [];
+if ($adminSection === 'logs') {
+    foreach (['last_cron_activity_alerts', 'last_cron_license_expiry', 'last_cron_refresh_rates'] as $ck) {
+        $adminCronStatus[$ck] = (string) ($store->getSiteSetting($ck) ?: '');
     }
 }
 
@@ -355,10 +440,10 @@ $adminSubTabsMap = [
     'site' => ['admin-secret' => 'Admin secret', 'auth-secret' => 'Auth secret', 'site-settings' => 'Site settings', 'social-login' => 'Social login (Google / Microsoft)', 'secrets-backup' => 'Offline secrets backup', 'site-archive' => 'Full site backup (ZIP)', 'site-access' => 'Site access', 'maintenance-alert' => 'Post alert'],
     'email' => ['smtp' => 'SMTP', 'templates' => 'Templates', 'alerts' => 'Alerts'],
     'logs' => ['summary' => 'Activity summary', 'event-log' => 'Event log', 'oops-dump' => 'Oops dump', 'app-errors' => 'Application errors'],
-    'intrusion' => ['auth-log' => 'Auth log', 'blocked-list' => 'Blocked list', 'clear-rate-limit' => 'Clear rate limit', 'rate-limits' => 'Rate limit timeouts'],
+    'intrusion' => ['auth-log' => 'Security audit', 'blocked-list' => 'Blocked list', 'clear-rate-limit' => 'Clear rate limit', 'rate-limits' => 'Rate limit timeouts'],
     'resellers' => ['calculator' => 'Price calculator', 'applications' => 'Reseller applications', 'nonprofit-apps' => 'Nonprofit applications', 'accounts' => 'Reseller accounts'],
     'products' => ['releases' => 'Releases', 'billing' => 'Billing', 'sales' => 'Sales', 'pricing' => 'Products and pricing'],
-    'analytics' => ['overview' => 'Overview'],
+    'analytics' => ['overview' => 'Activity overview'],
 ];
 $adminSubTabs = $adminSubTabsMap[$adminSection] ?? [];
 $adminSubRaw = isset($_GET['sub']) ? trim((string) $_GET['sub']) : '';
@@ -388,7 +473,8 @@ $activeNav = 'admin';
 ob_start();
 require __DIR__ . '/includes/admin_views.php';
 $bodyHtml = ob_get_clean();
-$scriptHtml = ($adminSection === 'analytics') ? '<script src="' . htmlspecialchars(($basePath ?? '') . '/js/analytics.js', ENT_QUOTES, 'UTF-8') . '"></script>' : '';
+$analyticsJsVer = (string) (@filemtime(__DIR__ . DIRECTORY_SEPARATOR . 'public' . DIRECTORY_SEPARATOR . 'js' . DIRECTORY_SEPARATOR . 'analytics.js') ?: time());
+$scriptHtml = ($adminSection === 'analytics') ? '<script src="' . htmlspecialchars(($basePath ?? '') . '/js/analytics.js?v=' . rawurlencode($analyticsJsVer), ENT_QUOTES, 'UTF-8') . '"></script>' : '';
 $robotsMeta = 'noindex, nofollow';
 header('Content-Type: text/html; charset=utf-8');
 header('X-Content-Type-Options: nosniff');

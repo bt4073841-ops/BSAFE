@@ -1,6 +1,10 @@
 build/build-debian-live.sh text eol=lf
+fix-iso-build-environment.sh text eol=lf
+patch_lb_binary_syslinux_noble.py text eol=lf
 install-build-deps.sh text eol=lf
 build/write-usb.sh text eol=lf
 build/run-wsl-or-native-build.sh text eol=lf
 build/hooks/normal/9999-bsafe.chroot text eol=lf
+build/hooks/binary/*.binary text eol=lf
 build/includes/usr/local/sbin/* text eol=lf
+build/includes/usr/bin/rsvg text eol=lf

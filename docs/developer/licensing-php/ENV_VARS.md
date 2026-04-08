@@ -28,7 +28,7 @@ All `BSAFE_*` environment variables used by the licensing server. See also [GO_L
 | `BSAFE_SMTP_PORT` | SMTP port. | 587 |
 | `BSAFE_SMTP_ENCRYPTION` | `starttls`, `ssl`, or `none`. | `starttls` |
 | `BSAFE_DISABLE_LIVE_RATES` | If set, disables Frankfurter live fetches in the locale/rates helper used by `/api/cron/refresh-rates` (not used by the USD-only public store locale). | unset |
-| `BSAFE_DEBUG` | Allow `bsafebugs.php` from non-localhost when set to `1`. | unset |
+| `BSAFE_DEBUG` | Allow `bsafebugs.php` from non-localhost when set to `1`. Does **not** enable `?debug` HTML error output in `index.php` (that is **localhost only**). | unset |
 | `BSAFE_OAUTH_GOOGLE_ENABLED` | Fallback enable flag for Google sign-in (Admin site settings override this). | unset / `0` |
 | `BSAFE_OAUTH_GOOGLE_CLIENT_ID` | Google OAuth client ID fallback. | unset |
 | `BSAFE_OAUTH_GOOGLE_CLIENT_SECRET` | Google OAuth client secret fallback. | unset |

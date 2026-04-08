@@ -1007,6 +1007,8 @@ static const std::string kEmbeddedDashboardHtml =
                 <option value="put-details">Put details</option>
                 <option value="get-details">Get details</option>
                 <option value="store-bitlocker">Store BitLocker keys</option>
+                <option value="build-recovery-usb">Build recovery USB (WinPE; needs ADK)</option>
+                <option value="build-recovery-media">Build recovery media (WinPE ISO or USB)</option>
               </optgroup>
               <optgroup label="Plans (agent repo)">
                 <option value="plan-add">Plan add</option>
@@ -5557,6 +5559,13 @@ async function sendCmd() {
       return;
     }
   }
+  if (op === 'build-recovery-usb') {
+    if (args.indexOf('--usb-drive') < 0) {
+      document.getElementById('cmdMsg').innerHTML =
+        '<div class="msg-err">build-recovery-usb requires --usb-drive &lt;letter&gt; (USB will be formatted). Install Windows ADK + WinPE on the agent first.</div>';
+      return;
+    }
+  }
   var ok = await queueRemoteCommand(op, args.trim(), 'cmdMsg', scheduleUtc);
   if (ok) {
     document.getElementById('cmdArgs').value = '';
@@ -5793,11 +5802,11 @@ function renderScheduledJobs() {
       var id = encodeURIComponent(c.id || '');
       var sch = encodeURIComponent(c.schedule_utc || '');
       act = '<button class="btn btn-ghost btn-sm" onclick="schedRunNowByEnc(\'' + id + '\')">Run now</button> '
-        + '<button class="btn btn-ghost btn-sm" onclick="schedSkipOnceByEnc(\'' + id + '\')">Skip once</button> '
+)_BE11_" +
+  R"_BE12_(        + '<button class="btn btn-ghost btn-sm" onclick="schedSkipOnceByEnc(\'' + id + '\')">Skip once</button> '
         + '<button class="btn btn-primary btn-sm" onclick="schedOpenEditModalByEnc(\'' + id + '\',\'' + sch + '\')">Edit schedule</button>';
     }
-)_BE11_" +
-  R"_BE12_(    h += '<tr><td>' + fmtTs(c.schedule_utc) + '</td><td>' + escHtml(c.machine || '') + '</td><td>' + escHtml(c.plan_name || 'default') + '</td><td style="font-weight:600">' + escHtml(c.command || '') + '</td>'
+    h += '<tr><td>' + fmtTs(c.schedule_utc) + '</td><td>' + escHtml(c.machine || '') + '</td><td>' + escHtml(c.plan_name || 'default') + '</td><td style="font-weight:600">' + escHtml(c.command || '') + '</td>'
       + '<td style="max-width:320px">' + detailCell(domSafeId(c.id) + '-sched-args', c.args || '') + '</td>'
       + '<td>' + badge(c.status === 'completed' ? 'success' : c.status === 'pending' ? 'warning' : c.status === 'running' ? 'warning' : c.status || 'pending') + '</td>'
       + '<td>' + fmtTs(c.created) + '</td><td>' + escHtml(c.createdBy || '-') + '</td>'
@@ -5925,6 +5934,15 @@ function updateCmdArgsHint() {
   } else if (op === 'store-bitlocker') {
     args.placeholder = 'e.g. --repo D:\\BSAFERepo';
     hint.textContent = 'Collect BitLocker recovery keys from local drives and store in repo database.';
+  } else if (op === 'build-recovery-usb') {
+    args.placeholder = 'e.g. --usb-drive I   or   --bsafe-root D:\\BSAFE --usb-drive I';
+    hint.textContent =
+      'Install Windows ADK + WinPE on the agent first. Required: --usb-drive <letter> (USB will be formatted). Optional: --bsafe-root, --force-media.';
+  } else if (op === 'build-recovery-media') {
+    args.placeholder = 'e.g. --bsafe-root D:\\BSAFE --usb-drive I';
+    hint.textContent =
+      'Builds WinPE + BSAFE recovery (long run; needs ADK, source tree or BSAFE_REPO_ROOT, often elevation). '
+      + 'Default: ISO under dist\\. Optional: --usb-drive, --publish-only, --force-media.';
   } else if (op === 'plan-add') {
     args.placeholder = 'e.g. --repo D:\\BSAFERepo --name nightly --plan-type incremental --schedule-mode daily --schedule-time 02:00';
     hint.textContent = 'Create scheduled plan on agent (UTC schedule).';
@@ -6043,7 +6061,8 @@ function siteDisplayName(name) {
 }
 
 function isDefaultSiteName(name) {
-  return String(name || '').toLowerCase() === 'default';
+)_BE12_" +
+  R"_BE13_(  return String(name || '').toLowerCase() === 'default';
 }
 
 async function loadGroups() {
@@ -6067,8 +6086,7 @@ async function loadGroups() {
       var mHtml = '-';
       if (machines.length) {
         mHtml = machines.map(function (m) {
-)_BE12_" +
-  R"_BE13_(          var mEnc = encodeURIComponent(m), gEnc = encodeURIComponent(g.name);
+          var mEnc = encodeURIComponent(m), gEnc = encodeURIComponent(g.name);
           var rm = !canEdit || isDefaultSiteName(g.name)
             ? ''
             : (' <button class="btn btn-danger btn-sm" onclick="delGroupMemberByEnc(\'' + gEnc + '\',\'' + mEnc + '\')">x</button>');
@@ -6360,7 +6378,8 @@ async function savePortalSettings() {
   var pApp = document.getElementById('settingsManagerAppId');
   var pKey = document.getElementById('settingsManagerKey');
   var base = (pBase && pBase.value) ? pBase.value.trim() : '';
-  var appId = (pApp && pApp.value) ? pApp.value.trim() : '';
+)_BE13_" +
+  R"_BE14_(  var appId = (pApp && pApp.value) ? pApp.value.trim() : '';
   var key = (pKey && pKey.value) ? pKey.value.trim() : '';
   if (!base) { showToast('Licensing site URL is required', 'error'); return; }
   if (key.indexOf('bsm_') === 0 && !appId) {
@@ -6383,8 +6402,7 @@ async function savePortalSettings() {
   await loadSettings();
 }
 
-)_BE13_" +
-  R"_BE14_(async function disconnectPortal() {
+async function disconnectPortal() {
   var res = await api('POST', API + '/settings', { clearPortalJwt: true });
   if (!res.ok) { showToast(res.error || 'Disconnect failed', 'error'); return; }
   showToast('Licensing connection removed from server', 'success');
@@ -6701,7 +6719,8 @@ function setupMachineOverviewCardNav() {
     var c = e.target && e.target.closest && e.target.closest('.card-metric-link');
     if (!c || !mic.contains(c)) return;
     var t = c.getAttribute('data-mtab-goto');
-    if (t) showMachineTabFromOverview(t);
+)_BE14_" +
+  R"_BE15_(    if (t) showMachineTabFromOverview(t);
   });
   mic.addEventListener('keydown', function (e) {
     if (e.key !== 'Enter' && e.key !== ' ') return;
@@ -6731,8 +6750,7 @@ function setupGlobalSearch() {
 
 // ---------------------------------------------------------------------------
 // Init
-)_BE14_" +
-  R"_BE15_(// ---------------------------------------------------------------------------
+// ---------------------------------------------------------------------------
 (async function init() {
   var agentSearchEl = document.getElementById('agentSearch');
   if (agentSearchEl) agentSearchEl.addEventListener('input', function () { agentSearchTerm = agentSearchEl.value || ''; renderAgents(); });

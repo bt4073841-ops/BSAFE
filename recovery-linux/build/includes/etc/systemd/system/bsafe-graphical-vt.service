@@ -1,0 +1,12 @@
+[Unit]
+Description=Switch to graphical recovery console (tty7)
+After=nodm.service
+Wants=nodm.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/chvt 7
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target

@@ -2237,6 +2237,7 @@ static void run_plan_run_worker(std::wstring repo, std::string planName, std::st
 static uint32_t operation_timeout_ms(const std::string& op, uint32_t fallbackMs) {
   const std::string l = lower_ascii_copy(op);
   if (l == "backup" || l == "restore") return 6u * 60u * 60u * 1000u;
+  if (l == "build-recovery-media" || l == "build-recovery-usb") return 6u * 60u * 60u * 1000u;
   if (l == "verify" || l == "gc" || l == "repack") return 2u * 60u * 60u * 1000u;
   if (l == "get-details" || l == "store-bitlocker") return 10u * 60u * 1000u;
   return fallbackMs;
@@ -2250,7 +2251,8 @@ static bool is_cli_allowed(const std::vector<std::wstring>& args, std::string& r
       L"get-details", L"put-details", L"store-bitlocker",
       L"license-status", L"license-refresh", L"license-clear-cache", L"license-activate",
       L"set-server", L"unset-server", L"gc", L"repack", L"verify", L"get", L"browse",
-      L"report-email-get", L"report-email-set", L"report-email-clear", L"report-email-test"};
+      L"report-email-get", L"report-email-set", L"report-email-clear", L"report-email-test",
+      L"build-recovery-media", L"build-recovery-usb"};
   if (args.empty()) {
     reason = "empty command";
     return false;

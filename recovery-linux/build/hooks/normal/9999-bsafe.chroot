@@ -1,6 +1,29 @@
 #!/bin/sh
 set -e
-chmod 0755 /usr/local/sbin/bsafe-show-splash /usr/local/sbin/bsafe-recovery-menu 2>/dev/null || true
+chmod 0755 /usr/local/sbin/bsafe-recovery-menu 2>/dev/null || true
+# Convenience name (operators often look for "bsafe"); main binary stays bsafe-recovery.
+if [ -x /usr/bin/bsafe-recovery ]; then
+  ln -sf bsafe-recovery /usr/bin/bsafe 2>/dev/null || true
+fi
+chmod 0755 /usr/local/sbin/bsafe-wifi-status 2>/dev/null || true
 chmod 0755 /usr/bin/bsafe-recovery 2>/dev/null || true
-systemctl enable bsafe-splash.service
+chmod 0755 /opt/bsafe-recovery-web/server.py 2>/dev/null || true
+chmod 0755 /etc/skel/.xsession 2>/dev/null || true
+chmod 0755 /etc/xdg/openbox/autostart 2>/dev/null || true
+chmod 0440 /etc/sudoers.d/bsafe-recovery-web 2>/dev/null || true
+if [ -f /etc/sudoers.d/bsafe-recovery-web ]; then
+  if ! command -v visudo >/dev/null 2>&1; then
+    echo "9999-bsafe.chroot: visudo not found; cannot validate sudoers" >&2
+    exit 1
+  fi
+  visudo -cf /etc/sudoers.d/bsafe-recovery-web
+fi
+if [ -d /home/user ]; then
+  install -m0755 -o user -g user /etc/skel/.xsession /home/user/.xsession 2>/dev/null || true
+fi
+usermod -aG adm,video,audio user 2>/dev/null || true
+# Order: iwd before user-facing UI; graphical vt last.
 systemctl enable iwd.service
+systemctl enable bsafe-recovery-web.service
+systemctl enable nodm.service
+systemctl enable bsafe-graphical-vt.service

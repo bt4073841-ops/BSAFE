@@ -1,0 +1,16 @@
+#!/bin/sh
+# Maximize the kiosk browser window once it appears (Chromium / Epiphany / Web).
+(
+  sleep 1.5
+  i=0
+  while [ "$i" -lt 30 ]; do
+    for pat in Chromium chromium Epiphany epiphany; do
+      wid=$(wmctrl -l 2>/dev/null | grep -i "$pat" | head -1 | awk '{print $1}')
+      if [ -n "$wid" ]; then
+        wmctrl -i -r "$wid" -b add,fullscreen 2>/dev/null && exit 0
+      fi
+    done
+    i=$((i + 1))
+    sleep 0.35
+  done
+) &

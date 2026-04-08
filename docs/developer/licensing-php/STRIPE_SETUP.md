@@ -53,7 +53,7 @@ Checkout uses **`price_data`** from server pricing (still USD). No Dashboard pro
 
 4. Copy the endpoint **Signing secret** (`whsec_...`) into **Admin → Products → Billing** (webhook secret Update button).
 
-Until the webhook is configured, **`GET /api/store/complete-session`** (success page) can still create the license as a fallback; production should rely on the webhook.
+Until the webhook is configured, **`GET /api/store/complete-session`** (success page) can still create the license as a fallback **only when the purchaser is signed in** (same portal account as `metadata.userId` on the session). Users who land logged out should sign in and refresh the success page. Production should still rely on the webhook. See **`PAYMENT_AND_CHECKOUT_SECURITY.md`**.
 
 ## 5. Map Price IDs (optional)
 

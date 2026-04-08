@@ -1,0 +1,18 @@
+[Unit]
+Description=BSAFE recovery web UI (localhost only)
+After=network.target
+Before=nodm.service
+
+[Service]
+Type=simple
+User=user
+Group=user
+WorkingDirectory=/opt/bsafe-recovery-web
+Environment=PYTHONUNBUFFERED=1
+Environment=LC_ALL=C.UTF-8
+ExecStart=/usr/bin/python3 /opt/bsafe-recovery-web/server.py
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target

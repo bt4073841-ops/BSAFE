@@ -250,31 +250,8 @@ function api_require_csrf(): void {
  */
 function api_get_user_id(string $authSecret): ?string {
     global $store;
-    $token = null;
-    $h = $_SERVER['HTTP_AUTHORIZATION'] ?? '';
-    if (preg_match('/^\s*Bearer\s+(.+)$/', $h, $m)) {
-        $token = trim($m[1]);
-    }
-    if ($token === null && $authSecret !== '' && isset($_SERVER['HTTP_COOKIE'])) {
-        foreach (explode(';', $_SERVER['HTTP_COOKIE']) as $c) {
-            $c = trim($c);
-            if (strpos($c, 'bsafe_auth=') === 0) {
-                $token = trim(rawurldecode(substr($c, strlen('bsafe_auth='))));
-                break;
-            }
-        }
-    }
-    $userId = $token !== null && $token !== '' ? bsafe_session_jwt_verify($authSecret, $token) : null;
-    if (($userId === null || $userId === '') && $token !== null && $token !== '' && strpos($token, 'bsm_') === 0) {
-        $mgrApp = trim((string) ($_SERVER['HTTP_X_BSAFE_MANAGER_APP_ID'] ?? ''));
-        $userId = $store->resolveManagerBearerToken($token, $authSecret, $mgrApp !== '' ? $mgrApp : null);
-    }
-    if ($userId === null || $userId === '') return null;
-    $user = $store->findUserById($userId);
-    if (!$user || strtolower((string) ($user['account_status'] ?? 'active')) === 'hold') {
-        return null;
-    }
-    return $userId;
+
+    return bsafe_portal_user_id_from_request($store, $authSecret);
 }
 
 // Handle signup BEFORE bootstrap so users who sign up with admin email are created first.
@@ -442,6 +419,7 @@ function rate_limit_checkout(string $dataDir): bool {
 
 /** Check for unsanitized/dangerous URLs in GET/POST; reject and rate limit if found. */
 function check_unsafe_urls(string $dataDir, object $store): void {
+    require_once __DIR__ . '/includes/activity.php';
     $strings = [];
     $collect = function ($x) use (&$strings) {
         if (is_string($x)) $strings[] = $x;
@@ -454,8 +432,26 @@ function check_unsafe_urls(string $dataDir, object $store): void {
     foreach ($strings as $s) {
         $t = trim((string) $s);
         if (strlen($t) >= 10 && (preg_match($unsafe, $t) || preg_match('/^\s*javascript\s*:/i', $t))) {
+            $reqPath = (string) (parse_url($_SERVER['REQUEST_URI'] ?? '/', PHP_URL_PATH) ?: '/');
+            $ip = $_SERVER['REMOTE_ADDR'] ?? '?';
             [$window, $max] = rate_limit_config($store, 'unsafe_url');
-            if (!rate_limit('unsafe_url', $dataDir, $window, $max)) {
+            $allowed = rate_limit('unsafe_url', $dataDir, $window, $max);
+            activity_record($store, 'attack', $ip, $reqPath, [
+                'status' => $allowed ? 400 : 429,
+                'reason' => 'unsafe_url',
+                'sample' => substr($t, 0, 200),
+            ]);
+            try {
+                $now = function_exists('isoUtc') ? isoUtc() : gmdate('Y-m-d\TH:i:s\Z');
+                $store->addAuditEvent('attack.unsafe_url', json_encode([
+                    'ip' => $ip,
+                    'path' => $reqPath,
+                    'sample' => substr($t, 0, 200),
+                    'rate_limited' => !$allowed,
+                ]), $now);
+            } catch (Throwable $e) {
+            }
+            if (!$allowed) {
                 http_response_code(429);
                 echo json_encode(['error' => 'Too many requests. Try again later.']);
                 exit;
@@ -692,7 +688,7 @@ if ($method === 'POST' && $path === '/api/auth/login') {
     api_require_csrf();
     if ($authSecret === '' || $authSecret === null) {
         http_response_code(503);
-        echo json_encode(['error' => 'Auth not configured.']);
+        echo json_encode(['error' => 'Auth not configured.', 'code' => 'auth_not_configured']);
         exit;
     }
     require_once __DIR__ . '/includes/validation.php';
@@ -701,13 +697,24 @@ if ($method === 'POST' && $path === '/api/auth/login') {
     $password = (string) ($body['password'] ?? '');
     $requestedRedirect = validation_redirect_path(isset($body['redirect']) ? trim((string) $body['redirect']) : null);
     if ($email === null || $password === '' || strlen($password) > 256) {
+        if ($email !== null) {
+            $auth_audit('auth.login.rejected', ['email' => $email, 'reason' => 'invalid_password_empty_or_too_long']);
+        } else {
+            $auth_audit('auth.login.rejected', ['reason' => 'invalid_email_format']);
+        }
         http_response_code(401);
-        echo json_encode(['error' => 'Invalid credentials.']);
+        echo json_encode(['error' => 'Invalid credentials.', 'code' => 'invalid_credentials']);
         exit;
     }
     if (blocklist_is_email_blocked($dataDir, $email) !== null) {
+        activity_record($store, 'attack', $_SERVER['REMOTE_ADDR'] ?? '?', $path, [
+            'status' => 403,
+            'reason' => 'blocklist_email',
+            'email' => $email,
+        ]);
+        $auth_audit('auth.login.failed', ['email' => $email, 'reason' => 'blocklist_email']);
         http_response_code(403);
-        echo json_encode(['error' => 'Access denied.', 'unauthorized' => true]);
+        echo json_encode(['error' => 'Access denied.', 'unauthorized' => true, 'code' => 'access_denied_blocklist']);
         exit;
     }
     $user = $store->findUserByEmail($email);
@@ -719,7 +726,7 @@ if ($method === 'POST' && $path === '/api/auth/login') {
             activity_record($store, 'attack', $_SERVER['REMOTE_ADDR'] ?? '?', $path, ['status' => 429, 'reason' => 'rate_limit_ip']);
             $auth_audit('auth.login.failed', ['email' => $email, 'reason' => 'rate_limit_ip']);
             http_response_code(429);
-            echo json_encode(['error' => 'Too many failed attempts from your IP. Try again later.']);
+            echo json_encode(['error' => 'Too many failed attempts from your IP. Try again later.', 'code' => 'rate_limit_ip']);
             exit;
         }
         [$loginEmailWindow, $loginEmailMax] = rate_limit_config($store, 'login_email');
@@ -727,13 +734,13 @@ if ($method === 'POST' && $path === '/api/auth/login') {
             activity_record($store, 'attack', $_SERVER['REMOTE_ADDR'] ?? '?', $path, ['status' => 429, 'reason' => 'rate_limit_email']);
             $auth_audit('auth.login.failed', ['email' => $email, 'reason' => 'rate_limit_email']);
             http_response_code(429);
-            echo json_encode(['error' => 'Too many login attempts for this account. Try again tomorrow.']);
+            echo json_encode(['error' => 'Too many login attempts for this account. Try again tomorrow.', 'code' => 'rate_limit_email']);
             exit;
         }
         activity_record($store, 'error', $_SERVER['REMOTE_ADDR'] ?? '?', $path, ['reason' => 'invalid_credentials', 'status' => 401, 'email' => $email]);
         $auth_audit('auth.login.failed', ['email' => $email, 'reason' => 'invalid_credentials']);
         http_response_code(401);
-        echo json_encode(['error' => 'Invalid credentials.']);
+        echo json_encode(['error' => 'Invalid credentials.', 'code' => 'invalid_credentials']);
         exit;
     }
     // account_status check; auth_verify_password is constant-time (hash_equals)
@@ -741,7 +748,7 @@ if ($method === 'POST' && $path === '/api/auth/login') {
         activity_record($store, 'attack', $_SERVER['REMOTE_ADDR'] ?? '?', $path, ['status' => 403, 'reason' => 'account_on_hold']);
         $auth_audit('auth.login.failed', ['email' => $email, 'userId' => (string)($user['id'] ?? ''), 'reason' => 'account_on_hold']);
         http_response_code(403);
-        echo json_encode(['error' => 'Account is on hold. Contact support.']);
+        echo json_encode(['error' => 'Account is on hold. Contact support.', 'code' => 'account_on_hold']);
         exit;
     }
     $userId = (string) ($user['id'] ?? '');
@@ -1325,13 +1332,10 @@ if ($method === 'POST' && $path === '/api/account/billing-portal') {
         echo json_encode(['error' => 'Card billing is not configured on this site.']);
         exit;
     }
-    $host = $_SERVER['HTTP_HOST'] ?? '';
-    $scheme = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off') ? 'https' : 'http';
     $scriptDir = dirname($_SERVER['SCRIPT_NAME'] ?? '');
     $basePath = ($scriptDir !== '/' && $scriptDir !== '\\' && $scriptDir !== '.') ? rtrim($scriptDir, '/\\') : '';
     $pathPrefix = ($basePath !== '') ? '/' . trim($basePath, '/') : '';
-    $requestOrigin = ($host !== '' && preg_match('/^[a-zA-Z0-9._-]+(\.[a-zA-Z0-9._-]+)*(:[0-9]+)?$/', $host)) ? rtrim($scheme . '://' . $host, '/') : '';
-    $baseUrl = ($requestOrigin !== '') ? $requestOrigin : billing_site_url($billingCfg);
+    $baseUrl = billing_checkout_origin_for_redirects($billingCfg, $cfg);
     if ($baseUrl === '') {
         http_response_code(500);
         echo json_encode(['error' => 'Site URL not configured.']);
@@ -1820,6 +1824,7 @@ if ($method === 'POST' && $path === '/api/reseller/purchase') {
         'newId' => $licenseId,
         'newLicenseKey' => $licenseKey,
         'newPaymentId' => 'pay-' . auth_generate_license_key(),
+        'returnExistingLicenseKey' => true,
     ]);
     try {
         $store->addAuditEvent('reseller.purchase', json_encode([
@@ -1868,7 +1873,7 @@ if ($method === 'POST' && $path === '/api/store/create-upgrade-checkout') {
     api_require_csrf();
     if (!rate_limit_checkout($dataDir)) {
         http_response_code(429);
-        echo json_encode(['error' => 'Too many checkout attempts. Try again in a minute.']);
+        echo json_encode(['error' => 'Too many checkout attempts. Try again in a minute.', 'code' => 'rate_limit_checkout']);
         exit;
     }
     $body = json_decode(file_get_contents('php://input') ?: '{}', true) ?? [];
@@ -1880,7 +1885,7 @@ if ($method === 'POST' && $path === '/api/store/create-upgrade-checkout') {
     $userId = $authSecret ? api_get_user_id($authSecret) : null;
     if (!$userId) {
         http_response_code(401);
-        echo json_encode(['error' => 'Sign in to upgrade.']);
+        echo json_encode(['error' => 'Sign in to upgrade.', 'code' => 'sign_in_required', 'unauthorized' => true]);
         exit;
     }
     $lic = $licenseId !== '' ? $store->getLicenseById($licenseId) : null;
@@ -1946,10 +1951,7 @@ if ($method === 'POST' && $path === '/api/store/create-upgrade-checkout') {
     $scriptDir = dirname($_SERVER['SCRIPT_NAME'] ?? '');
     $basePath = ($scriptDir !== '/' && $scriptDir !== '\\' && $scriptDir !== '.') ? rtrim($scriptDir, '/\\') : '';
     $pathPrefix = ($basePath !== '') ? trim($basePath, '/') . '/' : '';
-    $host = $_SERVER['HTTP_HOST'] ?? '';
-    $scheme = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off') ? 'https' : 'http';
-    $requestOrigin = ($host !== '' && preg_match('/^[a-zA-Z0-9._-]+(\.[a-zA-Z0-9._-]+)*(:[0-9]+)?$/', $host)) ? rtrim($scheme . '://' . $host, '/') : '';
-    $baseUrl = ($requestOrigin !== '') ? $requestOrigin : billing_site_url($billingCfg);
+    $baseUrl = billing_checkout_origin_for_redirects($billingCfg, $cfg);
     if ($baseUrl === '') {
         http_response_code(500);
         echo json_encode(['error' => 'Site URL not configured.']);
@@ -2001,7 +2003,7 @@ if ($method === 'POST' && $path === '/api/store/create-checkout') {
     api_require_csrf();
     if (!rate_limit_checkout($dataDir)) {
         http_response_code(429);
-        echo json_encode(['error' => 'Too many checkout attempts. Try again in a minute.']);
+        echo json_encode(['error' => 'Too many checkout attempts. Try again in a minute.', 'code' => 'rate_limit_checkout']);
         exit;
     }
     $body = json_decode(file_get_contents('php://input') ?: '{}', true) ?? [];
@@ -2013,13 +2015,13 @@ if ($method === 'POST' && $path === '/api/store/create-checkout') {
     $plan = findPlan($plans, $planId);
     if (!$plan) {
         http_response_code(400);
-        echo json_encode(['error' => 'Invalid plan.']);
+        echo json_encode(['error' => 'Invalid plan.', 'code' => 'invalid_plan']);
         exit;
     }
     $userId = $authSecret ? api_get_user_id($authSecret) : null;
     if (!$userId) {
         http_response_code(401);
-        echo json_encode(['error' => 'Sign in to purchase.']);
+        echo json_encode(['error' => 'Sign in to purchase.', 'code' => 'sign_in_required', 'unauthorized' => true]);
         exit;
     }
     $priceCents = isset($plan['priceCents']) && $plan['priceCents'] !== null ? (int) $plan['priceCents'] : null;
@@ -2029,7 +2031,7 @@ if ($method === 'POST' && $path === '/api/store/create-checkout') {
     $userType = $store->getUserType($userId);
     if ($planId === 'not_for_profit' && $userType !== 'nonprofit') {
         http_response_code(403);
-        echo json_encode(['error' => 'Apply for nonprofit status first, then purchase this plan.']);
+        echo json_encode(['error' => 'Apply for nonprofit status first, then purchase this plan.', 'code' => 'nonprofit_required']);
         exit;
     }
     apply_nonprofit_pricing_from_small_business($priceCents, $priceCentsPerpetual, $planId, $plans, $userType);
@@ -2052,14 +2054,10 @@ if ($method === 'POST' && $path === '/api/store/create-checkout') {
         $scriptDir = dirname($_SERVER['SCRIPT_NAME'] ?? '');
         $basePath = ($scriptDir !== '/' && $scriptDir !== '\\' && $scriptDir !== '.') ? rtrim($scriptDir, '/\\') : '';
         $pathPrefix = ($basePath !== '') ? trim($basePath, '/') . '/' : '';
-        // Prefer request origin so Stripe redirects to same host (preserves auth cookie)
-        $host = $_SERVER['HTTP_HOST'] ?? '';
-        $scheme = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off') ? 'https' : 'http';
-        $requestOrigin = ($host !== '' && preg_match('/^[a-zA-Z0-9._-]+(\.[a-zA-Z0-9._-]+)*(:[0-9]+)?$/', $host)) ? rtrim($scheme . '://' . $host, '/') : '';
-        $baseUrl = ($requestOrigin !== '') ? $requestOrigin : billing_site_url($billingCfg);
+        $baseUrl = billing_checkout_origin_for_redirects($billingCfg, $cfg);
         if ($baseUrl === '') {
             http_response_code(500);
-            echo json_encode(['error' => 'Site URL not configured. Set it in Admin > Billing.']);
+            echo json_encode(['error' => 'Site URL not configured. Set it in Admin > Billing.', 'code' => 'billing_site_url_missing']);
             exit;
         }
         $planName = $plan['name'] ?? $planId;
@@ -2084,21 +2082,21 @@ if ($method === 'POST' && $path === '/api/store/create-checkout') {
                 ]);
                 http_response_code(500);
                 $msg = 'Payment setup failed. Please try again or use another payment method.';
-                if (!empty($cfg['show_payment_errors'])) {
+                if (billing_expose_payment_errors_to_client($cfg)) {
                     $msg = 'Payment setup failed: ' . $e->getMessage();
                 } elseif (stripos($e->getMessage(), 'curl') !== false || stripos($e->getMessage(), 'allow_url_fopen') !== false || stripos($e->getMessage(), 'HTTP request failed') !== false) {
                     $msg = 'Payment setup failed. Your server needs the PHP curl extension (or allow_url_fopen) to reach Stripe. Ask your host to enable the curl extension in PHP.';
                 } elseif (stripos($e->getMessage(), 'issuer') !== false || stripos($e->getMessage(), 'certificate') !== false || stripos($e->getMessage(), 'SSL') !== false || stripos($e->getMessage(), 'errno 77') !== false) {
                     $msg = 'Payment setup failed. SSL certificate verification failed. Set billing_cafile in config.php to the path of a CA bundle (download from https://curl.se/ca/cacert.pem), or set billing_ssl_verify to false for dev only.';
                 }
-                echo json_encode(['error' => $msg]);
+                echo json_encode(['error' => $msg, 'code' => 'payment_stripe_failed']);
             }
             exit;
         }
         if ($paymentMethod === 'paypal' && !empty($billingCfg['paypal_client_id']) && !empty($billingCfg['paypal_client_secret'])) {
             if ($purchaseType === 'subscription') {
                 http_response_code(400);
-                echo json_encode(['error' => 'Recurring subscriptions use Stripe (card). PayPal checkout is for one-time perpetual purchases only. Choose Card or buy a perpetual license.']);
+                echo json_encode(['error' => 'Recurring subscriptions use Stripe (card). PayPal checkout is for one-time perpetual purchases only. Choose Card or buy a perpetual license.', 'code' => 'paypal_subscription_not_supported']);
                 exit;
             }
             try {
@@ -2115,29 +2113,29 @@ if ($method === 'POST' && $path === '/api/store/create-checkout') {
                 ]);
                 http_response_code(500);
                 $msg = 'PayPal failed. Please try again or use another payment method.';
-                if (!empty($cfg['show_payment_errors'])) {
+                if (billing_expose_payment_errors_to_client($cfg)) {
                     $msg = 'PayPal failed: ' . $e->getMessage();
                 } elseif (stripos($e->getMessage(), 'curl') !== false || stripos($e->getMessage(), 'allow_url_fopen') !== false || stripos($e->getMessage(), 'HTTP request failed') !== false) {
                     $msg = 'PayPal failed. Your server needs the PHP curl extension (or allow_url_fopen) to reach PayPal. Ask your host to enable the curl extension in PHP.';
                 } elseif (stripos($e->getMessage(), 'issuer') !== false || stripos($e->getMessage(), 'certificate') !== false || stripos($e->getMessage(), 'SSL') !== false || stripos($e->getMessage(), 'errno 77') !== false) {
                     $msg = 'PayPal failed. SSL certificate verification failed. Set billing_cafile in config.php to the path of a CA bundle (download from https://curl.se/ca/cacert.pem), or set billing_ssl_verify to false for dev only.';
                 }
-                echo json_encode(['error' => $msg]);
+                echo json_encode(['error' => $msg, 'code' => 'payment_paypal_failed']);
             }
             exit;
         }
         if ($paymentMethod === 'card') {
             http_response_code(400);
-            echo json_encode(['error' => 'Card payments not configured. Set Stripe secret key in Admin > Billing.']);
+            echo json_encode(['error' => 'Card payments not configured. Set Stripe secret key in Admin > Billing.', 'code' => 'billing_stripe_not_configured']);
             exit;
         }
         if ($paymentMethod === 'paypal') {
             http_response_code(400);
-            echo json_encode(['error' => 'PayPal not configured. Set PayPal credentials in Admin > Billing.']);
+            echo json_encode(['error' => 'PayPal not configured. Set PayPal credentials in Admin > Billing.', 'code' => 'billing_paypal_not_configured']);
             exit;
         }
         http_response_code(400);
-        echo json_encode(['error' => 'Choose card or PayPal.']);
+        echo json_encode(['error' => 'Choose card or PayPal.', 'code' => 'invalid_payment_method']);
         exit;
     }
     $hasListPrice = (isset($plan['priceCents']) && $plan['priceCents'] !== null && (int) $plan['priceCents'] > 0)
@@ -2198,11 +2196,24 @@ if ($method === 'POST' && $path === '/api/store/create-checkout') {
     exit;
 }
 
-// Complete Stripe session: create license when user lands on success page with session_id (fallback when webhook not configured)
+// Complete Stripe session: create license when signed-in purchaser lands on success page (fallback when webhook not configured).
+// SECURITY: Must match portal user to Checkout Session metadata.userId; never return license keys in this HTTP response.
 if ($method === 'GET' && $path === '/api/store/complete-session') {
+    header('Content-Type: application/json; charset=utf-8');
     $sessionId = trim((string) ($_GET['session_id'] ?? ''));
     if ($sessionId === '') {
         echo json_encode(['created' => false, 'error' => 'Missing session_id']);
+        exit;
+    }
+    if ($authSecret === '' || $authSecret === null) {
+        http_response_code(503);
+        echo json_encode(['created' => false, 'error' => 'Auth not configured.']);
+        exit;
+    }
+    $portalUserId = api_get_user_id($authSecret);
+    if ($portalUserId === null || $portalUserId === '') {
+        http_response_code(401);
+        echo json_encode(['created' => false, 'error' => 'Sign in with the account you used for checkout, then reload this page.', 'unauthorized' => true, 'code' => 'sign_in_required']);
         exit;
     }
     require_once __DIR__ . '/includes/billing.php';
@@ -2227,7 +2238,7 @@ if ($method === 'GET' && $path === '/api/store/complete-session') {
             exit;
         }
     }
-    $userId = $session['metadata']['userId'] ?? '';
+    $userId = (string) ($session['metadata']['userId'] ?? '');
     $planId = $session['metadata']['planId'] ?? '';
     $seatsRaw = $session['metadata']['seats'] ?? '1';
     $purchaseType = ($session['metadata']['purchaseType'] ?? '') === 'perpetual' ? 'perpetual' : 'subscription';
@@ -2237,6 +2248,18 @@ if ($method === 'GET' && $path === '/api/store/complete-session') {
     $plan = findPlan($plans, $planId);
     if ($userId === '' || !$plan) {
         echo json_encode(['created' => false, 'error' => 'Invalid session metadata']);
+        exit;
+    }
+    if ($userId !== $portalUserId) {
+        $ip = $_SERVER['REMOTE_ADDR'] ?? '?';
+        activity_record($store, 'attack', $ip, $path, [
+            'status' => 403,
+            'reason' => 'complete_session_user_mismatch',
+            'portalUserId' => substr($portalUserId, 0, 12) . '...',
+            'sessionUserId' => substr($userId, 0, 12) . '...',
+        ]);
+        http_response_code(403);
+        echo json_encode(['created' => false, 'error' => 'This checkout belongs to another account. Sign in with the purchaser account.', 'code' => 'checkout_user_mismatch']);
         exit;
     }
     $amountCents = (int) ($session['amount_total'] ?? 0);
@@ -2293,8 +2316,10 @@ if ($method === 'GET' && $path === '/api/store/complete-session') {
             reseller_add_sale($dataDir, $resellerAccount['id'] ?? '', $amountCents);
         }
     }
-    $resp = ['created' => $out['created'], 'licenseKey' => $out['licenseKey'] ?? null];
-    if ($isUpgrade) $resp['upgrade'] = true;
+    $resp = ['created' => (bool) ($out['created'] ?? false)];
+    if ($isUpgrade) {
+        $resp['upgrade'] = true;
+    }
     echo json_encode($resp);
     exit;
 }
@@ -2502,7 +2527,7 @@ if ($method === 'GET' && $path === '/api/store/paypal/return') {
         error_log('[BSAFE PayPal capture] ' . $e->getMessage());
         header('Content-Type: text/html; charset=utf-8');
         $msg = 'PayPal checkout failed. Please try again or use another payment method.';
-        if (!empty($cfg['show_payment_errors'])) {
+        if (billing_expose_payment_errors_to_client($cfg)) {
             $msg = 'PayPal checkout failed: ' . $e->getMessage();
         } elseif (stripos($e->getMessage(), 'curl') !== false || stripos($e->getMessage(), 'allow_url_fopen') !== false || stripos($e->getMessage(), 'HTTP request failed') !== false) {
             $msg = 'PayPal failed. Your server needs the PHP curl extension (or allow_url_fopen) to reach PayPal. Ask your host to enable the curl extension in PHP.';
@@ -2802,7 +2827,9 @@ if ($method === 'POST' && $path === '/api/updates/check') {
         if ($lic && isLicenseExpired($lic)) $lic = null;
         if ($lic && !$store->hasActivation((string)($lic['id'] ?? ''), $machineId)) $lic = null;
     }
-    $release = $store->getPublishedRelease($channel, $productType);
+    $licensed = $lic !== null;
+    // Do not expose published release URLs, version, or checksums without a valid activated license (same machine).
+    $release = $licensed ? $store->getPublishedRelease($channel, $productType) : null;
     $mode = $store->getSiteSetting('update_mode') ?: 'standalone';
     $policy = [
         'mode' => $managed ? 'managed' : $mode,
@@ -2812,22 +2839,27 @@ if ($method === 'POST' && $path === '/api/updates/check') {
         'managedJoinKeyRequired' => (bool)$store->getSiteSetting('managed_join_key'),
     ];
     $updateAvailable = false;
-    if ($release) {
+    $version = '';
+    $downloadUrl = '';
+    $sha256 = '';
+    $notes = '';
+    $releaseData = null;
+    if ($licensed && $release) {
         $minOk = empty($release['minVersion']) || cmpSemver($currentVersion, $release['minVersion']) >= 0;
         $updateAvailable = $minOk && cmpSemver($currentVersion, $release['version']) < 0;
+        $version = $release['version'] ?? '';
+        $downloadUrl = $release['downloadUrl'] ?? '';
+        $sha256 = $release['sha256'] ?? '';
+        $notes = $release['notes'] ?? '';
+        $releaseData = [
+            'version' => $release['version'],
+            'downloadUrl' => $release['downloadUrl'],
+            'sha256' => $release['sha256'],
+            'notes' => $release['notes'],
+            'minVersion' => $release['minVersion'] ?? '',
+            'rolloutPercent' => (int)($release['rolloutPercent'] ?? 100),
+        ];
     }
-    $version = $release['version'] ?? '';
-    $downloadUrl = $release['downloadUrl'] ?? '';
-    $sha256 = $release['sha256'] ?? '';
-    $notes = $release['notes'] ?? '';
-    $releaseData = $release ? [
-        'version' => $release['version'],
-        'downloadUrl' => $release['downloadUrl'],
-        'sha256' => $release['sha256'],
-        'notes' => $release['notes'],
-        'minVersion' => $release['minVersion'] ?? '',
-        'rolloutPercent' => (int)($release['rolloutPercent'] ?? 100),
-    ] : null;
     echo json_encode([
         'apiVersion' => UPDATE_API_VERSION,
         'contract' => CHECK_CONTRACT,
@@ -2960,9 +2992,18 @@ if ($method === 'POST' && $path === '/api/updates/report') {
 
 if (preg_match('#^/api/admin/#', $path) && $path !== '/api/admin/launch') {
     $adminUserId = $authSecret ? api_get_user_id($authSecret) : null;
-    if (!$adminUserId || !$store->isAdmin($adminUserId) || !bsafe_admin_has_active_session($store, $adminUserId)) {
+    if (!$adminUserId || !$store->isAdmin($adminUserId)) {
         http_response_code(404);
         echo json_encode(['error' => 'Not found.']);
+        exit;
+    }
+    if (!bsafe_admin_has_active_session($store, $adminUserId)) {
+        http_response_code(401);
+        echo json_encode([
+            'error' => 'Admin session expired. Refresh the page or open Admin again from the menu.',
+            'unauthorized' => true,
+            'adminSessionExpired' => true,
+        ]);
         exit;
     }
 }
@@ -3482,10 +3523,11 @@ if ($method === 'GET' && preg_match('#^/api/cron/activity-alerts$#', $path)) {
         $store->upsertSiteSetting('last_cron_activity_alerts', $nowIso, $nowIso);
         echo json_encode(['status' => 'ok', 'alerts_sent' => $sent]);
     } catch (Throwable $e) {
-        app_log_error('cron/activity-alerts: ' . $e->getMessage(), ['file' => $e->getFile(), 'line' => $e->getLine()]);
+        error_log('[BSAFE cron/activity-alerts] ' . $e->getMessage() . ' in ' . $e->getFile() . ':' . $e->getLine());
+        app_log_error('cron/activity-alerts', $e->getMessage(), ['file' => $e->getFile(), 'line' => $e->getLine()]);
         $store->upsertSiteSetting('last_cron_activity_alerts', $nowIso . ' (error)', $nowIso);
         http_response_code(500);
-        echo json_encode(['error' => 'Cron failed.', 'detail' => $e->getMessage()]);
+        echo json_encode(['error' => 'Cron failed. Check server logs.']);
     }
     exit;
 }
@@ -3545,10 +3587,11 @@ if ($method === 'GET' && preg_match('#^/api/cron/license-expiry$#', $path)) {
         $store->upsertSiteSetting('last_cron_license_expiry', $nowIso, $nowIso);
         echo json_encode(['status' => 'ok', 'emails_sent' => $sent]);
     } catch (Throwable $e) {
-        app_log_error('cron/license-expiry: ' . $e->getMessage(), ['file' => $e->getFile(), 'line' => $e->getLine()]);
+        error_log('[BSAFE cron/license-expiry] ' . $e->getMessage() . ' in ' . $e->getFile() . ':' . $e->getLine());
+        app_log_error('cron/license-expiry', $e->getMessage(), ['file' => $e->getFile(), 'line' => $e->getLine()]);
         $store->upsertSiteSetting('last_cron_license_expiry', $nowIso . ' (error)', $nowIso);
         http_response_code(500);
-        echo json_encode(['error' => 'Cron failed.', 'detail' => $e->getMessage()]);
+        echo json_encode(['error' => 'Cron failed. Check server logs.']);
     }
     exit;
 }

@@ -60,7 +60,11 @@ interface LicensingStorageInterface {
     public function recordTrialUsed(string $email, string $now): void;
     /** Check if a payment was already recorded for this provider + id (idempotent checkout). */
     public function hasPaymentByProviderId(string $provider, string $providerPaymentId): bool;
-    /** Create license and payment record if this payment id not already seen. Returns ['created' => bool, 'licenseKey' => ?string]. Params may include metadata (array) for country, region, etc. */
+    /**
+     * Create license and payment record if this payment id not already seen.
+     * Returns ['created' => bool, 'licenseKey' => ?string]. On duplicate payment, licenseKey is null unless params include
+     * returnExistingLicenseKey => true (server-to-server only, e.g. reseller idempotent API). Browser-facing flows must never rely on duplicate licenseKey.
+     */
     public function createLicenseAndPaymentIfNew(array $params): array;
 
     /** Stripe Customer id (cus_...) for Customer Billing Portal; empty if none. */
@@ -130,11 +134,20 @@ interface LicensingStorageInterface {
     /** Delete all activity log entries. Returns count deleted. */
     public function clearAllActivityLog(): int;
 
+    /** Delete activity_log rows with created_at strictly before $createdBeforeIso (UTC). Returns rows removed. */
+    public function deleteActivityLogOlderThan(string $createdBeforeIso): int;
+
+    /** Delete audit_log rows where type is auth.* or attack.* and created_at strictly before cutoff. Returns rows removed. */
+    public function deleteSecurityAuditOlderThan(string $createdBeforeIso): int;
+
     /** Add audit event for admin/reseller actions. */
     public function addAuditEvent(string $eventType, string $detail, string $now): void;
 
     /** List audit events with optional event type prefix (e.g. auth.). Returns [{ id, createdAt, eventType, detail }, ...]. */
     public function listAuditEvents(string $eventTypePrefix = '', int $limit = 200): array;
+
+    /** Newest-first audit rows for portal auth and security (event types auth.* and attack.*). */
+    public function listSecurityAuditEvents(int $limit = 200): array;
 
     // Alerts
     public function createAlert(string $id, ?string $userId, string $scope, string $type, string $severity, string $title, string $message, string $detailJson, string $now, ?string $expiresAt): void;

@@ -1,0 +1,89 @@
+<Window x:Class="Bsafe.PeBuilder.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="BSAFE PE Builder"
+        Height="680" Width="760"
+        MinHeight="560" MinWidth="640"
+        Background="{StaticResource PeBg}"
+        Foreground="#E8ECF8"
+        WindowStartupLocation="CenterScreen">
+    <DockPanel Margin="16">
+        <StackPanel DockPanel.Dock="Top" Margin="0,0,0,16">
+            <TextBlock Text="BSAFE PE Builder" FontSize="22" FontWeight="SemiBold"/>
+            <TextBlock Text="Create bootable WinPE recovery media (USB or ISO). Requires the Windows ADK with Deployment Tools and WinPE, plus this BSAFE source tree."
+                       FontSize="13" Foreground="{StaticResource PeMuted}" TextWrapping="Wrap" Margin="0,6,0,0"/>
+        </StackPanel>
+
+        <Border DockPanel.Dock="Bottom" Background="{StaticResource PeCard}" CornerRadius="8" Padding="12" Margin="0,12,0,0">
+            <TextBlock x:Name="StatusText" TextWrapping="Wrap" FontSize="12" Foreground="{StaticResource PeMuted}"/>
+        </Border>
+
+        <ScrollViewer VerticalScrollBarVisibility="Auto">
+            <StackPanel>
+                <Border Background="{StaticResource PeCard}" CornerRadius="8" Padding="16" Margin="0,0,0,12">
+                    <StackPanel>
+                        <TextBlock Text="ADK status" FontWeight="SemiBold" FontSize="14"/>
+                        <TextBlock x:Name="AdkStatusText" TextWrapping="Wrap" Margin="0,8,0,0" LineHeight="20"/>
+                        <StackPanel Orientation="Horizontal" Margin="0,12,0,0">
+                            <Button Content="Setup instructions" Click="OnSetupDocsClick"/>
+                            <Button Content="Microsoft ADK" Click="OnMicrosoftAdkClick"/>
+                            <Button Content="Check again" Click="OnRefreshAdkClick"/>
+                            <Button Content="Refresh drives" Click="OnRefreshUsbClick"/>
+                        </StackPanel>
+                    </StackPanel>
+                </Border>
+
+                <Border Background="{StaticResource PeCard}" CornerRadius="8" Padding="16" Margin="0,0,0,12">
+                    <StackPanel>
+                        <TextBlock Text="Output" FontWeight="SemiBold" FontSize="14"/>
+                        <RadioButton x:Name="RbUsb" GroupName="Out" Content="Bootable USB drive" Margin="0,10,0,0" IsChecked="True"
+                                     Foreground="#E8ECF8" Checked="OnOutputModeChanged"/>
+                        <RadioButton x:Name="RbIso" GroupName="Out" Content="ISO file (dist\BSAFE-Recovery.iso)"
+                                     Margin="0,6,0,0" Foreground="#E8ECF8" Checked="OnOutputModeChanged"/>
+
+                        <StackPanel x:Name="UsbPanel" Margin="0,12,0,0">
+                            <TextBlock Text="USB drive" FontSize="12" Foreground="{StaticResource PeMuted}"/>
+                            <ComboBox x:Name="UsbCombo" MinWidth="360" Margin="0,6,0,0" HorizontalAlignment="Left"
+                                      Foreground="#101224"/>
+                            <CheckBox x:Name="ChkForceUsb" Margin="0,10,0,0" Foreground="#E8ECF8" IsChecked="True"
+                                      Content="Skip extra overwrite prompts during USB creation (recommended)"/>
+                        </StackPanel>
+
+                        <StackPanel x:Name="IsoPanel" Margin="0,12,0,0" Visibility="Collapsed">
+                            <TextBlock TextWrapping="Wrap" Foreground="{StaticResource PeMuted}" FontSize="12"
+                                       Text="The build runs in an elevated console for several minutes. Output is written under dist\ in your BSAFE folder."/>
+                            <CheckBox x:Name="ChkForceIso" Margin="0,10,0,0" Foreground="#E8ECF8"
+                                      Content="Overwrite existing ISO if present (-ForceMedia)"/>
+                        </StackPanel>
+                    </StackPanel>
+                </Border>
+
+                <Border Background="{StaticResource PeCard}" CornerRadius="8" Padding="16" Margin="0,0,0,12">
+                    <StackPanel>
+                        <TextBlock Text="BSAFE source folder" FontWeight="SemiBold" FontSize="14"/>
+                        <TextBlock Text="Folder that contains tools\Build-RecoveryIso.ps1 (auto-detected when you run from the repo)."
+                                   FontSize="12" Foreground="{StaticResource PeMuted}" TextWrapping="Wrap" Margin="0,6,0,0"/>
+                        <TextBox x:Name="RepoPathBox" Margin="0,8,0,0" MinHeight="28" Padding="6,4"
+                                 ToolTip="Optional override if auto-detect is wrong."/>
+                    </StackPanel>
+                </Border>
+
+                <Expander Header="Advanced" Foreground="#E8ECF8" Margin="0,0,0,12">
+                    <StackPanel Margin="0,8,0,0">
+                        <TextBlock Text="Manual USB drive letter (if the stick is fixed-disk and not listed above)" FontSize="12" Foreground="{StaticResource PeMuted}"/>
+                        <TextBox x:Name="ManualUsbLetter" Width="48" MaxLength="1" Margin="0,6,0,0" HorizontalAlignment="Left"/>
+                        <CheckBox x:Name="ChkPublishOnly" Margin="0,12,0,0" Foreground="#E8ECF8"
+                                  Content="Publish only (-SkipIso): MSBuild and dotnet publish, no WinPE media"/>
+                        <StackPanel Orientation="Horizontal" Margin="0,12,0,0">
+                            <Button Content="Copy PowerShell command" Click="OnCopyCliClick"/>
+                        </StackPanel>
+                    </StackPanel>
+                </Expander>
+
+                <Button x:Name="StartButton" Content="Start build (UAC)" Click="OnStartBuildClick" HorizontalAlignment="Left"
+                        Padding="20,12" FontSize="14" FontWeight="SemiBold"
+                        Background="{StaticResource PeAccent}" BorderBrush="#2563EB" Foreground="White"/>
+            </StackPanel>
+        </ScrollViewer>
+    </DockPanel>
+</Window>

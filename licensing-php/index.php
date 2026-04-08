@@ -7,8 +7,10 @@ declare(strict_types=1);
 
 error_reporting(E_ALL);
 ini_set('log_errors', '1');
-$allowDebug = in_array($_SERVER['REMOTE_ADDR'] ?? '', ['127.0.0.1', '::1'], true) || !empty(getenv('BSAFE_DEBUG'));
-if ($allowDebug && !empty($_GET['debug'])) {
+// Browser-visible PHP errors (?debug=1): loopback only. BSAFE_DEBUG does not enable this (avoids leaking paths in production if mis-set).
+$isLocalRequest = in_array($_SERVER['REMOTE_ADDR'] ?? '', ['127.0.0.1', '::1'], true);
+$allowDebug = $isLocalRequest || !empty(getenv('BSAFE_DEBUG'));
+if ($isLocalRequest && !empty($_GET['debug'])) {
     ini_set('display_errors', '1');
     ini_set('display_startup_errors', '1');
     register_shutdown_function(function () {
@@ -381,7 +383,7 @@ if (!$skipGate && !$isStoreSuccess && !$isOopsPage && is_file($configFile) && st
         }
     }
     } catch (Throwable $e) {
-        if ($allowDebug && !empty($_GET['debug'])) {
+        if ($isLocalRequest && !empty($_GET['debug'])) {
             throw $e;
         }
         $xhrStartup = !empty($_SERVER['HTTP_X_REQUESTED_WITH']) && strtolower($_SERVER['HTTP_X_REQUESTED_WITH']) === 'xmlhttprequest';

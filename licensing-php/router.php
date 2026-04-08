@@ -442,6 +442,19 @@ if ($page === 'landing' || $page === '') {
                 $oauthFacebookHref = ($basePath !== '' ? $basePath : '') . '/oauth/facebook/start' . $reqSuffix;
             }
         }
+        if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'GET') {
+            $storePortal = $GLOBALS['bsafe_store'] ?? null;
+            if ($storePortal) {
+                require_once __DIR__ . '/includes/session_jwt.php';
+                $portalSecret = bsafe_resolve_auth_secret($storePortal);
+                $portalUid = bsafe_portal_user_id_from_request($storePortal, $portalSecret);
+                if ($portalUid !== null && $portalUid !== '') {
+                    $targetPath = $reqRedirect ?? '/account';
+                    header('Location: ' . ($basePath !== '' ? $basePath : '') . $targetPath, true, 302);
+                    exit;
+                }
+            }
+        }
     }
     if ($sub !== 'mfa' && isset($_GET['reason']) && $_GET['reason'] === 'session_expired') {
         $store = $GLOBALS['bsafe_store'] ?? null;
@@ -591,10 +604,11 @@ if ($page === 'landing' || $page === '') {
         $webhookHint = '<details><summary>License not showing? Webhook setup</summary><div class="webhook-hint">Add <code>' . htmlspecialchars($webhookPath) . '</code> (with your full site URL) in Stripe Dashboard &gt; Developers &gt; Webhooks, select event <code>checkout.session.completed</code>, and set the signing secret in Admin &gt; Billing.</div></details>';
         $baseLink = ($base !== '') ? $base . '/' : '/';
         $apiBase = ($base !== '') ? $base : '';
+        $successCssVer = (string) (@filemtime(__DIR__ . DIRECTORY_SEPARATOR . 'public' . DIRECTORY_SEPARATOR . 'css' . DIRECTORY_SEPARATOR . 'style.css') ?: time());
         $n = function_exists('bsafe_csp_nonce_attr') ? bsafe_csp_nonce_attr() : '';
-        $completeScript = '<script' . $n . '>(function(){var m=document.location.search.match(/[?&]session_id=([^&]+)/);if(m){var u="' . htmlspecialchars($apiBase) . '/api/store/complete-session?session_id="+encodeURIComponent(m[1]);fetch(u).then(function(r){return r.json();}).then(function(d){if(d.created){var el=document.getElementById("lic-msg");if(el)el.textContent=(d.upgrade?"Your license has been updated. ":"Your license has been created. ");}});}})();</script>';
+        $completeScript = '<script' . $n . '>(function(){var m=document.location.search.match(/[?&]session_id=([^&]+)/);if(!m)return;var u="' . htmlspecialchars($apiBase, ENT_QUOTES, 'UTF-8') . '/api/store/complete-session?session_id="+encodeURIComponent(m[1]);fetch(u,{credentials:"same-origin"}).then(function(r){return r.json().then(function(d){return{r:r,d:d};}).catch(function(){return{r:r,d:{}};});}).then(function(x){var el=document.getElementById("lic-msg");if(!el)return;if(x.r.status===401||x.r.status===403){el.textContent="Sign in with the same account you used for checkout, then refresh this page. Your license appears in Account when ready.";return;}if(x.d&&x.d.created){el.textContent=x.d.upgrade?"Your license has been updated. ":"Your license has been created. ";}}).catch(function(){});})();</script>';
         $imgSrc = htmlspecialchars($baseLink . 'images/banner-main.png');
-        echo '<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Payment successful</title><link rel="stylesheet" href="' . htmlspecialchars($baseLink) . 'css/style.css"></head><body class="success-page"><div class="success-brand"><a href="' . htmlspecialchars($baseLink) . '"><img src="' . $imgSrc . '" alt="BSAFE"></a></div><div class="success-card"><div class="success-icon" aria-hidden="true">&#10003;</div><h3>Payment successful</h3><p id="lic-msg" class="success-lead">Your payment was received.</p><p class="success-lead">Your license will appear in your account shortly.</p><div class="success-actions"><a href="' . htmlspecialchars($baseLink) . 'account" class="btn btn-green">View your account</a><a href="' . htmlspecialchars($baseLink) . 'store" class="btn btn-outline">Back to store</a></div><p class="success-note">If you were logged out, <a href="' . htmlspecialchars($baseLink) . 'login">sign in</a> with the same email you used for checkout.</p>' . $webhookHint . '</div>' . $completeScript . '</body></html>';
+        echo '<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Payment successful</title><link rel="stylesheet" href="' . htmlspecialchars($baseLink) . 'css/style.css?v=' . htmlspecialchars($successCssVer, ENT_QUOTES, 'UTF-8') . '"></head><body class="success-page"><div class="success-brand"><a href="' . htmlspecialchars($baseLink) . '"><img src="' . $imgSrc . '" alt="BSAFE"></a></div><div class="success-card"><div class="success-icon" aria-hidden="true">&#10003;</div><h3>Payment successful</h3><p id="lic-msg" class="success-lead">Your payment was received.</p><p class="success-lead">Your license will appear in your account shortly.</p><div class="success-actions"><a href="' . htmlspecialchars($baseLink) . 'account" class="btn btn-green">View your account</a><a href="' . htmlspecialchars($baseLink) . 'store" class="btn btn-outline">Back to store</a></div><p class="success-note">If you were logged out, <a href="' . htmlspecialchars($baseLink) . 'login">sign in</a> with the same email you used for checkout.</p>' . $webhookHint . '</div>' . $completeScript . '</body></html>';
         return;
     }
     $pageTitle = 'BSAFE - Store';

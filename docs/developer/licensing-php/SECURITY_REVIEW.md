@@ -23,12 +23,15 @@ Quick reference for security-relevant behavior and recent hardening.
 
 ## Other
 
+- **Checkout and license issuance**: See **`PAYMENT_AND_CHECKOUT_SECURITY.md`** (complete-session auth, no license keys in browser JSON, webhook-first).
 - **Unsafe URL check**: `check_unsafe_urls()` scans GET/POST for `javascript:`, `data:`, etc. and returns 400 + rate limits the IP.
 - **Blocklist**: IP and email blocklist checked before rate limit. Admin area unauthenticated access uses `admin_access_ip` (default 0 = instant block).
 - **Secrets**: `auth_secret` and `admin_secret` resolved from store/config; no gate or admin password in config anymore.
 
 ## Changelog (recent)
 
+- **Payments**: `GET /api/store/complete-session` requires portal auth and matches Stripe session `metadata.userId`; response must not include `licenseKey`. Duplicate `createLicenseAndPaymentIfNew` rows do not return existing keys unless `returnExistingLicenseKey` (server-only, reseller API). See `PAYMENT_AND_CHECKOUT_SECURITY.md`.
+- **Updates**: `POST /api/updates/check` returns release metadata (`version`, `downloadUrl`, `sha256`, `notes`, `updateAvailable`) only when `licenseKey` + `machineId` match an active, non-expired activation. Cron JSON errors omit exception text (details in logs only). `index.php` `?debug` is localhost-only.
 - Gate: added email validation and rate limiting on failed attempt; password length cap 256.
 - Admin: `$_GET['msg']` length cap 500; activity log filter allowlist and `activity_q` cap 200.
 - Alerts page: alert id escaped for CSS attribute selector in `markRead` (prevents selector injection); null checks for DOM elements in load().

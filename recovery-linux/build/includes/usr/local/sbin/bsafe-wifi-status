@@ -1,0 +1,34 @@
+#!/bin/sh
+# Read-only Wi-Fi snapshot for Linux recovery (iwd + kernel firmware). Not available on WinPE.
+# Safe to run as the live user; some lines may suggest sudo if the kernel hides data.
+set -f
+echo "=== iwd (Linux Wi-Fi daemon — PE uses Windows wlansvc instead) ==="
+if command -v systemctl >/dev/null 2>&1; then
+  systemctl is-active iwd 2>/dev/null || echo "inactive or unknown"
+else
+  echo "(no systemctl)"
+fi
+echo ""
+echo "=== rfkill (hardware / soft block) ==="
+if command -v rfkill >/dev/null 2>&1; then
+  rfkill list 2>/dev/null || echo "(rfkill list failed)"
+else
+  echo "(rfkill not installed)"
+fi
+echo ""
+echo "=== Wireless interfaces (ip, no root) ==="
+ip -br link show type wlan 2>/dev/null || ip link show 2>/dev/null | grep -E ': wl' || echo "(none listed)"
+echo ""
+echo "=== iwctl device list (connect with: station <iface> connect SSID) ==="
+if command -v iwctl >/dev/null 2>&1; then
+  iwctl device list 2>/dev/null || echo "(iwctl failed)"
+else
+  echo "(iwctl not installed)"
+fi
+echo ""
+echo "=== iw dev (may need: sudo iw dev) ==="
+if command -v iw >/dev/null 2>&1; then
+  iw dev 2>/dev/null || echo "(no permission or no wireless — try sudo iw dev)"
+else
+  echo "(iw not installed)"
+fi

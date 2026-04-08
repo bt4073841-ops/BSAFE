@@ -1,0 +1,2 @@
+# Allow live user to power off / reboot from the recovery web UI (NOPASSWD, fixed paths only).
+user ALL=(root) NOPASSWD: /usr/sbin/poweroff, /usr/sbin/reboot, /sbin/poweroff, /sbin/reboot

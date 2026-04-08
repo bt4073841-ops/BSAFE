@@ -4,9 +4,9 @@
   Builds bsafe_recovery.exe, publishes self-contained bsafe_recovery_ui, WinPE ISO and/or USB.
 
 .DESCRIPTION
-  Steps: MSBuild Recovery|x64, dotnet publish with BSAFE_RECOVERY_MEDIA, copy CLI next to GUI,
+  Steps: unless -SkipSourceBuild, MSBuild Recovery|x64, dotnet publish with BSAFE_RECOVERY_MEDIA, copy CLI next to GUI;
   then copype + DISM mount boot.wim + file copy + commit + MakeWinPEMedia (/iso and/or /ufd).
-  Run from an elevated PowerShell. Install Windows ADK (Deployment Tools) so copype, DISM, and MakeWinPEMedia are available.
+  Run from an elevated PowerShell. Install Windows ADK (Deployment Tools + WinPE add-on). If copype is not on PATH, this script prepends the ADK Oscdimg folder discovered from the Windows Kits registry (KitsRoot10) and standard Program Files locations, matching the BSAFE agent ADK check.
 
   On each run, tools/Verify-PeBootScriptParity.ps1 checks that BootHidden.vbs and BootPeCoreFragment.vbs stay aligned; System32\BsafePeBoot.vbs is built from the same fragment when winpeshl direct launch is enabled.
   The build does not extract drivers from Windows setup media (install.wim/install.esd). Use the BSAFE-PE-Drivers folder on the USB volume (when building to USB) and the recovery app Drivers tab to load .inf packages at boot or on demand.
@@ -56,6 +56,9 @@
 .PARAMETER CleanupDismMountpoints
   Before copype, run dism /Cleanup-Mountpoints to clear stale WIM mount registrations (use after a failed or interrupted build when DISM cannot mount boot.wim).
 
+.PARAMETER SkipSourceBuild
+  Do not run MSBuild (bsafe Recovery) or dotnet publish. Use the pre-staged folder dist\recovery-publish (must contain bsafe_recovery.exe and bsafe_recovery_ui.exe). Used by the shipped BSAFE PE Builder bundle next to tools\.
+
 .EXAMPLE
   Set-Location F:\BSAFE
   .\tools\Build-RecoveryIso.ps1
@@ -77,7 +80,8 @@ param(
     [switch] $DisableWinpeshlDirectLaunch,
     [switch] $SkipPeBootSplash,
     [switch] $SkipPeNetcfgNdisuio,
-    [switch] $CleanupDismMountpoints
+    [switch] $CleanupDismMountpoints,
+    [switch] $SkipSourceBuild
 )
 
 $ErrorActionPreference = "Stop"
@@ -204,6 +208,114 @@ function Test-BsafeRunningElevated {
     $id = [Security.Principal.WindowsIdentity]::GetCurrent()
     $p = New-Object Security.Principal.WindowsPrincipal($id)
     return $p.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+}
+
+function Get-BsafeAdkAssessmentKitRoots {
+    $seen = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    $out = [System.Collections.Generic.List[string]]::new()
+
+    function Add-BsafeKitRoot([string] $candidate) {
+        if ([string]::IsNullOrWhiteSpace($candidate)) { return }
+        try {
+            $full = [System.IO.Path]::GetFullPath($candidate.Trim())
+            if (-not $seen.Add($full)) { return }
+            if (Test-Path -LiteralPath $full -PathType Container) {
+                [void]$out.Add($full)
+            }
+        }
+        catch {
+            # ignore invalid paths
+        }
+    }
+
+    foreach ($rk in @(
+            'HKLM:\SOFTWARE\Microsoft\Windows Kits\Installed Roots',
+            'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows Kits\Installed Roots'
+        )) {
+        if (-not (Test-Path -LiteralPath $rk)) { continue }
+        try {
+            $row = Get-ItemProperty -LiteralPath $rk -ErrorAction SilentlyContinue
+            if ($null -eq $row) { continue }
+            foreach ($vn in @('KitsRoot10', 'KitsRoot81', 'KitsRoot')) {
+                $root = [string]$row.$vn
+                if ([string]::IsNullOrWhiteSpace($root)) { continue }
+                $root = $root.Trim().TrimEnd('\', '/')
+                Add-BsafeKitRoot (Join-Path $root 'Assessment and Deployment Kit')
+            }
+        }
+        catch {
+            # ignore
+        }
+    }
+
+    foreach ($special in @(
+            [Environment]::GetFolderPath([Environment+SpecialFolder]::ProgramFilesX86),
+            [Environment]::GetFolderPath([Environment+SpecialFolder]::ProgramFiles)
+        )) {
+        if ([string]::IsNullOrWhiteSpace($special)) { continue }
+        $kits = Join-Path $special 'Windows Kits'
+        if (-not (Test-Path -LiteralPath $kits -PathType Container)) { continue }
+        try {
+            Get-ChildItem -LiteralPath $kits -Directory -ErrorAction SilentlyContinue | ForEach-Object {
+                $leaf = $_.Name
+                if ($leaf.Length -eq 0) { return }
+                if ($leaf[0] -notmatch '^[0-9]') { return }
+                Add-BsafeKitRoot (Join-Path $_.FullName 'Assessment and Deployment Kit')
+            }
+        }
+        catch {
+            # ignore
+        }
+    }
+
+    return [string[]]$out.ToArray()
+}
+
+function Add-BsafeAdkDeploymentToolsToSessionPath {
+    if ((Get-Command copype -ErrorAction SilentlyContinue) -and (Get-Command MakeWinPEMedia -ErrorAction SilentlyContinue)) {
+        return
+    }
+    $roots = @(Get-BsafeAdkAssessmentKitRoots)
+    $arches = @('amd64', 'arm64', 'x86')
+    foreach ($base in $roots) {
+        foreach ($arch in $arches) {
+            $oscd = Join-Path $base "Deployment Tools\$arch\Oscdimg"
+            $c = Join-Path $oscd 'copype.cmd'
+            $m = Join-Path $oscd 'MakeWinPEMedia.cmd'
+            if (-not ((Test-Path -LiteralPath $c) -and (Test-Path -LiteralPath $m))) { continue }
+            $env:PATH = $oscd + [IO.Path]::PathSeparator + $env:PATH
+            Write-Host "ADK Deployment Tools: added to PATH for this session: $oscd" -ForegroundColor DarkGray
+            return
+        }
+    }
+    foreach ($base in $roots) {
+        foreach ($arch in $arches) {
+            $wpeCopype = Join-Path $base "Windows Preinstallation Environment\$arch\Copype.cmd"
+            $oscd = Join-Path $base "Deployment Tools\$arch\Oscdimg"
+            $mk = Join-Path $oscd 'MakeWinPEMedia.cmd'
+            if (-not ((Test-Path -LiteralPath $wpeCopype) -and (Test-Path -LiteralPath $mk))) { continue }
+            $wpeDir = Split-Path -Parent $wpeCopype
+            $env:PATH = $wpeDir + [IO.Path]::PathSeparator + $oscd + [IO.Path]::PathSeparator + $env:PATH
+            Write-Host "ADK tools: added to PATH (WinPE + Oscdimg): $wpeDir ; $oscd" -ForegroundColor DarkGray
+            return
+        }
+    }
+    foreach ($base in $roots) {
+        try {
+            foreach ($co in [System.IO.Directory]::EnumerateFiles($base, 'copype.cmd', [System.IO.SearchOption]::AllDirectories)) {
+                $dir = [System.IO.Path]::GetDirectoryName($co)
+                if ([string]::IsNullOrWhiteSpace($dir)) { continue }
+                $mkPath = Join-Path $dir 'MakeWinPEMedia.cmd'
+                if (-not (Test-Path -LiteralPath $mkPath)) { continue }
+                $env:PATH = $dir + [IO.Path]::PathSeparator + $env:PATH
+                Write-Host "ADK Deployment Tools (tree search): $dir" -ForegroundColor DarkGray
+                return
+            }
+        }
+        catch {
+            # ignore
+        }
+    }
 }
 
 function Get-BsafeDismRegisteredMountDirs {
@@ -468,27 +580,37 @@ if ($WorkDir.TrimEnd('\', '/') -eq $repoFull) {
 }
 Write-Host "WinPE work dir: $WorkDir" -ForegroundColor DarkGray
 
-$MsBuild = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -requires Microsoft.Component.MSBuild -find "MSBuild\**\Bin\MSBuild.exe" 2>$null | Select-Object -First 1
-if (-not $MsBuild -or -not (Test-Path $MsBuild)) {
-    throw "MSBuild not found. Install Visual Studio Build Tools or use a Developer PowerShell."
+if (-not $SkipSourceBuild) {
+    $MsBuild = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -requires Microsoft.Component.MSBuild -find "MSBuild\**\Bin\MSBuild.exe" 2>$null | Select-Object -First 1
+    if (-not $MsBuild -or -not (Test-Path $MsBuild)) {
+        throw "MSBuild not found. Install Visual Studio Build Tools or use a Developer PowerShell."
+    }
+
+    Write-Host "== MSBuild: bsafe (Recovery|x64) ==" -ForegroundColor Cyan
+    & $MsBuild "$RepoRoot\BSAFE.sln" /t:bsafe /p:Configuration=Recovery /p:Platform=x64 /v:m
+    if ($LASTEXITCODE -ne 0) { throw "Native recovery build failed." }
+
+    $RecoveryExe = Join-Path $RepoRoot "x64\Recovery\bsafe_recovery.exe"
+    if (-not (Test-Path $RecoveryExe)) { throw "Missing $RecoveryExe" }
+
+    Write-Host "== dotnet publish bsafe_recovery_ui ==" -ForegroundColor Cyan
+    dotnet publish "$RepoRoot\bsafe_ui\bsafe_ui.csproj" -c Release -r win-x64 --self-contained true `
+        -p:BSAFE_RECOVERY_MEDIA=true -o $PublishDir -v minimal
+    if ($LASTEXITCODE -ne 0) { throw "dotnet publish failed." }
+
+    Copy-Item -Force $RecoveryExe $PublishDir
+}
+else {
+    Write-Host "== SkipSourceBuild: using pre-staged $PublishDir ==" -ForegroundColor Cyan
+    $needUi = Join-Path $PublishDir "bsafe_recovery_ui.exe"
+    $needExe = Join-Path $PublishDir "bsafe_recovery.exe"
+    if (-not (Test-Path -LiteralPath $needUi)) { throw "SkipSourceBuild: missing $needUi" }
+    if (-not (Test-Path -LiteralPath $needExe)) { throw "SkipSourceBuild: missing $needExe" }
 }
 
-Write-Host "== MSBuild: bsafe (Recovery|x64) ==" -ForegroundColor Cyan
-& $MsBuild "$RepoRoot\BSAFE.sln" /t:bsafe /p:Configuration=Recovery /p:Platform=x64 /v:m
-if ($LASTEXITCODE -ne 0) { throw "Native recovery build failed." }
-
-$RecoveryExe = Join-Path $RepoRoot "x64\Recovery\bsafe_recovery.exe"
-if (-not (Test-Path $RecoveryExe)) { throw "Missing $RecoveryExe" }
-
-Write-Host "== dotnet publish bsafe_recovery_ui ==" -ForegroundColor Cyan
-dotnet publish "$RepoRoot\bsafe_ui\bsafe_ui.csproj" -c Release -r win-x64 --self-contained true `
-    -p:BSAFE_RECOVERY_MEDIA=true -o $PublishDir -v minimal
-if ($LASTEXITCODE -ne 0) { throw "dotnet publish failed." }
-
-Copy-Item -Force $RecoveryExe $PublishDir
-
 $ShellLauncher = Join-Path $PublishDir "BSAFE_Recovery_Shell.cmd"
-@'
+if (-not (Test-Path -LiteralPath $ShellLauncher)) {
+    @'
 @echo off
 set PATH=%~dp0;%PATH%
 title BSAFE Recovery
@@ -496,6 +618,7 @@ echo BSAFE Recovery   GUI: bsafe_recovery_ui.exe   CLI: bsafe_recovery.exe
 echo.
 cmd /k
 '@ | Set-Content -LiteralPath $ShellLauncher -Encoding ASCII
+}
 
 Write-Host "Published: $PublishDir" -ForegroundColor Green
 
@@ -504,9 +627,15 @@ if ($SkipIso) {
     exit 0
 }
 
+Add-BsafeAdkDeploymentToolsToSessionPath
+
 foreach ($tool in @("copype", "MakeWinPEMedia")) {
     if (-not (Get-Command $tool -ErrorAction SilentlyContinue)) {
-        throw "ADK tool '$tool' not on PATH. Open 'Deployment and Imaging Tools Environment' or add ADK Deployment Tools to PATH."
+        throw @"
+ADK tool '$tool' not found. Install Windows ADK with Deployment Tools and the WinPE add-on.
+
+This script already tried to add the Oscdimg folder from the Windows Kits registry (KitsRoot10) and from Program Files\Windows Kits. If ADK is in a custom location, open ""Deployment and Imaging Tools Environment"" from the Start menu, or add the folder that contains copype.cmd and MakeWinPEMedia.cmd to PATH (usually ...\Assessment and Deployment Kit\Deployment Tools\amd64\Oscdimg).
+"@
     }
 }
 

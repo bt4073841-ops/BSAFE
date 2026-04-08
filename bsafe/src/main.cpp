@@ -23,6 +23,9 @@
 #include "cmd_mount.h"
 #include "cmd_report.h"
 #include "cmd_license.h"
+#ifndef BSAFE_RECOVERY_PE
+#include "cmd_build_recovery_media.h"
+#endif
 #include "bsafe_license.h"
 #ifdef BSAFE_RECOVERY_PE
 #include "cmd_pe_recovery_gui.h"
@@ -167,6 +170,8 @@ static const CmdEntry g_dispatch[] = {
   { "license-refresh", cmd_license_refresh, true },
   { "license-status", cmd_license_status, true },
   { "license-clear-cache", cmd_license_clear_cache, true },
+  { "build-recovery-media", cmd_build_recovery_media, true },
+  { "build-recovery-usb", cmd_build_recovery_media, true },
   { "help", nullptr, true },
 };
 #endif
@@ -253,6 +258,7 @@ int main(int argc, char** argv) {
       // destination folder on plan-list or on the periodic license-status refresh from the GUI).
       static const char* const kNoCreateRepo[] = {
         "plan-list", "license-status", "license-refresh", "license-clear-cache", "license-activate",
+        "build-recovery-media", "build-recovery-usb",
       };
       bool skipCreate = is_recovery_readonly_command(a.cmd);
       if (!skipCreate) {
@@ -296,7 +302,8 @@ int main(int argc, char** argv) {
     if (a.recoveryMode) {
       // Recovery mode: no license re-check. Restore (and related) use a repo that was already backed up under a license.
       if (!is_recovery_readonly_command(a.cmd) && a.cmd != "help" && a.cmd != "version" &&
-          a.cmd != "uninstall-cleanup" && a.cmd != "backup") {
+          a.cmd != "uninstall-cleanup" && a.cmd != "backup" && a.cmd != "build-recovery-media" &&
+          a.cmd != "build-recovery-usb") {
         throw std::runtime_error(
             "Command not allowed in recovery mode. Allowed: restore, list, verify, get, browse, export-wim, "
             "repo-preview, list-disk-volumes, backup, uninstall-cleanup, help, version.");
@@ -309,7 +316,7 @@ int main(int argc, char** argv) {
                a.cmd != "scheduler-catchup-get" && a.cmd != "scheduler-catchup-set" &&
                a.cmd != "set-server" && a.cmd != "unset-server" &&
                a.cmd != "get-details" && a.cmd != "put-details" &&
-               a.cmd != "uninstall-cleanup" &&
+               a.cmd != "uninstall-cleanup" && a.cmd != "build-recovery-media" && a.cmd != "build-recovery-usb" &&
                !is_recovery_readonly_command(a.cmd)) {
       std::string licErr;
       if (!License::EnforceCommandPolicy(a, licErr, nullptr)) {

@@ -1,7 +1,19 @@
-# Run the recovery menu once per interactive login for the live user (Debian live default: "user").
+# Text recovery menu on serial/console. When nodm is enabled, graphical kiosk is on Alt+F7; skip auto-menu on tty1 to avoid hiding the browser.
 if [ -n "${PS1:-}" ] && [ -z "${BSAFE_NO_MENU:-}" ] && [ "$(id -un)" = "user" ] && [ -t 0 ]; then
-  if [ -x /usr/local/sbin/bsafe-recovery-menu ]; then
+  if systemctl is-enabled nodm.service >/dev/null 2>&1; then
+    case $(tty 2>/dev/null) in
+      /dev/tty[1-6])
+        echo "BSAFE: Alt+F7 = web UI. CLI: bsafe-recovery (or bsafe). Menu: bsafe-recovery-menu"
+        ;;
+      *)
+        if command -v bsafe-recovery-menu >/dev/null 2>&1; then
+          export BSAFE_NO_MENU=1
+          bsafe-recovery-menu || true
+        fi
+        ;;
+    esac
+  elif command -v bsafe-recovery-menu >/dev/null 2>&1; then
     export BSAFE_NO_MENU=1
-    /usr/local/sbin/bsafe-recovery-menu || true
+    bsafe-recovery-menu || true
   fi
 fi

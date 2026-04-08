@@ -819,6 +819,113 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $action === 'send-test-email') {
     exit;
 }
 
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && $action === 'send-analytics-report') {
+    require_once __DIR__ . '/validation.php';
+    require_once __DIR__ . '/email_config.php';
+    require_once __DIR__ . '/../includes/email.php';
+    $reportTo = validation_email($_POST['report_email'] ?? null);
+    if ($reportTo === null) {
+        $_SESSION['admin_message'] = 'Enter a valid email address for the report.';
+        header('Location: ' . $adminBaseUrl . '/analytics');
+        exit;
+    }
+    $daysRaw = (string) ($_POST['report_range_days'] ?? '30');
+    $days = in_array($daysRaw, ['7', '30', '90'], true) ? (int) $daysRaw : 30;
+    $hoursBack = min(2160, max(24, $days * 24));
+    $summary = $store->getActivitySummary($hoursBack);
+    $errRes = $store->listActivityLog(['eventType' => 'error', 'limit' => 25, 'offset' => 0]);
+    $atkRes = $store->listActivityLog(['eventType' => 'attack', 'limit' => 20, 'offset' => 0]);
+    $errRows = $errRes['rows'] ?? [];
+    $atkRows = $atkRes['rows'] ?? [];
+    $emailCfg = get_email_cfg($store, $cfg ?? []);
+    $smtpHost = trim((string) ($emailCfg['smtp_host'] ?? ''));
+    $smtpPort = (int) ($emailCfg['smtp_port'] ?? 587);
+    $smtpUser = trim((string) ($emailCfg['smtp_user'] ?? ''));
+    $smtpPass = (string) ($emailCfg['smtp_pass'] ?? '');
+    $smtpFrom = trim((string) ($emailCfg['smtp_from'] ?? ''));
+    if ($smtpHost === '' || $smtpUser === '' || $smtpFrom === '' || $smtpPass === '') {
+        $_SESSION['admin_message'] = 'Configure SMTP in Admin > Email before sending activity reports.';
+        header('Location: ' . $adminBaseUrl . '/analytics');
+        exit;
+    }
+    $siteName = (string) ($emailCfg['site_name'] ?? 'BSAFE');
+    $req = (int) ($summary['requests'] ?? 0);
+    $atk = (int) ($summary['attacks'] ?? 0);
+    $dwn = (int) ($summary['downloads'] ?? 0);
+    $err = (int) ($summary['errors'] ?? 0);
+    $subject = $siteName . ' - Activity summary (last ' . $days . ' days)';
+    $lines = [
+        'BSAFE licensing portal activity (hourly rollups).',
+        '',
+        'Period: last ' . $days . ' days (UTC window).',
+        'Page views (GET HTML portal pages): ' . $req,
+        'Blocked attempts / attacks: ' . $atk,
+        'Downloads: ' . $dwn,
+        'Logged errors: ' . $err,
+        '',
+        'Recent errors (up to 25, newest first):',
+    ];
+    if ($errRows === []) {
+        $lines[] = '  (none)';
+    } else {
+        foreach ($errRows as $row) {
+            $lines[] = '  ' . ($row['createdAt'] ?? '') . '  ' . ($row['ip'] ?? '') . '  ' . ($row['path'] ?? '');
+        }
+    }
+    $lines[] = '';
+    $lines[] = 'Recent blocked attempts (up to 20, newest first):';
+    if ($atkRows === []) {
+        $lines[] = '  (none)';
+    } else {
+        foreach ($atkRows as $row) {
+            $lines[] = '  ' . ($row['createdAt'] ?? '') . '  ' . ($row['ip'] ?? '') . '  ' . ($row['path'] ?? '');
+        }
+    }
+    $lines[] = '';
+    $lines[] = 'For the full event log, open Admin > Logs in the licensing portal.';
+    $text = implode("\n", $lines);
+    $esc = static function (string $s): string {
+        return htmlspecialchars($s, ENT_QUOTES, 'UTF-8');
+    };
+    $htmlTable = static function (array $rows) use ($esc): string {
+        if ($rows === []) {
+            return '<p style="color:#6b7280">(none)</p>';
+        }
+        $h = '<table style="border-collapse:collapse;width:100%;font-size:.85rem">';
+        foreach ($rows as $row) {
+            $h .= '<tr><td style="padding:.2rem .5rem 0 0;vertical-align:top;color:#9ca3af;white-space:nowrap">' . $esc((string) ($row['createdAt'] ?? '')) . '</td>'
+                . '<td style="padding:.2rem .5rem 0 0;vertical-align:top">' . $esc((string) ($row['ip'] ?? '')) . '</td>'
+                . '<td style="padding:.2rem 0 0;vertical-align:top;word-break:break-all"><code>' . $esc((string) ($row['path'] ?? '')) . '</code></td></tr>';
+        }
+        $h .= '</table>';
+        return $h;
+    };
+    $html = '<div style="font-family:sans-serif;max-width:640px;margin:0 auto;padding:2rem">'
+        . '<h2 style="margin-top:0">' . $esc($siteName) . ' activity</h2>'
+        . '<p style="color:#4b5563">Hourly rollups for the last ' . $days . ' days (UTC). Page views count GET requests that render the portal HTML layout.</p>'
+        . '<table style="border-collapse:collapse;font-size:.95rem;margin:1rem 0">'
+        . '<tr><td style="padding:.25rem 1rem .25rem 0"><strong>Page views</strong></td><td>' . $req . '</td></tr>'
+        . '<tr><td style="padding:.25rem 1rem .25rem 0"><strong>Blocked attempts</strong></td><td>' . $atk . '</td></tr>'
+        . '<tr><td style="padding:.25rem 1rem .25rem 0"><strong>Downloads</strong></td><td>' . $dwn . '</td></tr>'
+        . '<tr><td style="padding:.25rem 1rem .25rem 0"><strong>Logged errors</strong></td><td>' . $err . '</td></tr>'
+        . '</table>'
+        . '<h3 style="font-size:1rem;margin:1.25rem 0 .5rem">Recent errors</h3>' . $htmlTable($errRows)
+        . '<h3 style="font-size:1rem;margin:1.25rem 0 .5rem">Recent blocked attempts</h3>' . $htmlTable($atkRows)
+        . '<p style="color:#6b7280;font-size:.9rem;margin-top:1.5rem">Open Admin &gt; Logs for the full event log.</p>'
+        . '</div>';
+    try {
+        $sent = bsafe_smtp_send($smtpHost, $smtpPort, $smtpUser, $smtpPass, $smtpFrom, $reportTo, $subject, $text, $html, $emailCfg);
+    } catch (Throwable $e) {
+        error_log('[BSAFE] send-analytics-report failed: ' . $e->getMessage());
+        $sent = false;
+    }
+    $_SESSION['admin_message'] = $sent
+        ? ('Activity report sent to ' . $reportTo . '.')
+        : 'Failed to send report. Check SMTP settings and server logs.';
+    header('Location: ' . $adminBaseUrl . '/analytics');
+    exit;
+}
+
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && $action === 'save-smtp') {
     $now = iso_utc();
     $host = substr(trim((string) ($_POST['smtp_host'] ?? '')), 0, 255);
@@ -874,6 +981,78 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $action === 'save-log-settings') {
     $store->upsertSiteSetting('log_notify_errors_per_hour', (string) $errors, $now);
     $_SESSION['admin_message'] = 'Alert settings saved.';
     header('Location: ' . $adminBaseUrl . '/email');
+    exit;
+}
+
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && $action === 'export-activity-csv') {
+    $result = $store->listActivityLog(['limit' => 10000, 'offset' => 0]);
+    $rows = $result['rows'] ?? [];
+    while (ob_get_level()) {
+        ob_end_clean();
+    }
+    header('Content-Type: text/csv; charset=utf-8');
+    header('Content-Disposition: attachment; filename="bsafe-activity-log.csv"');
+    echo "\xEF\xBB\xBF";
+    $out = fopen('php://output', 'w');
+    fputcsv($out, ['id', 'createdAt', 'eventType', 'ip', 'path', 'detail']);
+    foreach ($rows as $row) {
+        fputcsv($out, [
+            (string) ($row['id'] ?? ''),
+            (string) ($row['createdAt'] ?? ''),
+            (string) ($row['eventType'] ?? ''),
+            (string) ($row['ip'] ?? ''),
+            (string) ($row['path'] ?? ''),
+            (string) ($row['detail'] ?? ''),
+        ]);
+    }
+    fclose($out);
+    exit;
+}
+
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && $action === 'export-security-audit-csv') {
+    $raw = $store->listSecurityAuditEvents(10000);
+    while (ob_get_level()) {
+        ob_end_clean();
+    }
+    header('Content-Type: text/csv; charset=utf-8');
+    header('Content-Disposition: attachment; filename="bsafe-security-audit.csv"');
+    echo "\xEF\xBB\xBF";
+    $out = fopen('php://output', 'w');
+    fputcsv($out, ['id', 'createdAt', 'eventType', 'detail']);
+    foreach ($raw as $r) {
+        fputcsv($out, [
+            (string) ($r['id'] ?? ''),
+            (string) ($r['createdAt'] ?? ''),
+            (string) ($r['eventType'] ?? ''),
+            (string) ($r['detail'] ?? ''),
+        ]);
+    }
+    fclose($out);
+    exit;
+}
+
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && $action === 'purge-old-logs') {
+    $days = max(1, min(3650, (int) ($_POST['purge_days'] ?? 90)));
+    if (($_POST['purge_confirm'] ?? '') !== '1') {
+        $_SESSION['admin_message'] = 'Check the confirmation box to purge old log rows.';
+        header('Location: ' . $adminBaseUrl . '/logs');
+        exit;
+    }
+    $cut = gmdate('Y-m-d\TH:i:s\Z', time() - $days * 86400);
+    $nAct = $store->deleteActivityLogOlderThan($cut);
+    $nAud = $store->deleteSecurityAuditOlderThan($cut);
+    try {
+        $store->addAuditEvent('admin.logs_purge', json_encode([
+            'days' => $days,
+            'cutoff' => $cut,
+            'activityRemoved' => $nAct,
+            'securityAuditRemoved' => $nAud,
+            'ip' => $_SERVER['REMOTE_ADDR'] ?? '?',
+        ]), iso_utc());
+    } catch (Throwable $e) {
+    }
+    $_SESSION['admin_message'] = 'Purged ' . $nAct . ' activity log row(s) and ' . $nAud . ' security audit row(s) older than ' . $days . ' days (cutoff ' . $cut . ').';
+    header('Location: ' . $adminBaseUrl . '/logs');
     exit;
 }
 

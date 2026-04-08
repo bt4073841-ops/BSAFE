@@ -42,7 +42,11 @@ return [
     'paypal_client_id'     => getenv('BSAFE_PAYPAL_CLIENT_ID') ?: '',
     'paypal_client_secret' => getenv('BSAFE_PAYPAL_CLIENT_SECRET') ?: '',
     'paypal_mode'          => (getenv('BSAFE_PAYPAL_MODE') ?: 'sandbox') === 'live' ? 'live' : 'sandbox',
+    // Verbose payment errors to the browser: only when Host is localhost/127.0.0.1, or set billing_allow_public_payment_errors (not for production).
     'show_payment_errors'  => false,
+    'billing_allow_public_payment_errors' => false,
+    // If true, Stripe/PayPal success/cancel URLs use HTTP_HOST even when it does not match site_url (host-header risk; avoid in production).
+    'billing_trust_request_host' => false,
     'billing_ssl_verify'   => true,
     'billing_cafile'       => null,
     'smtp_ssl_verify'      => true,

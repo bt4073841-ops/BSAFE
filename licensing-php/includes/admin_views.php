@@ -3,6 +3,7 @@
  * Admin panel view partials. Included by admin.php inside ob_start().
  * Expects: $store, $cfg, $dataDir, $adminBaseUrl, $adminSection, $adminAction, $basePath, $message,
  *          $licenses, $users, $allReleases, $plans.
+ * Optional: $adminCronStatus (array of last-run timestamps for cron-related site settings) when $adminSection === 'logs'.
  */
 require_once __DIR__ . '/csrf.php';
 require_once __DIR__ . '/secret_store.php';
@@ -55,7 +56,7 @@ $hideAdminTabs = false;
     <a href="<?= $adminBaseUrl ?>/resellers"<?= $adminSection === 'resellers' ? ' class="admin-tab-active"' : '' ?>>Resellers</a>
     <a href="<?= $adminBaseUrl ?>/intrusion"<?= $adminSection === 'intrusion' ? ' class="admin-tab-active"' : '' ?>>Intrusion</a>
     <a href="<?= $adminBaseUrl ?>/products"<?= $adminSection === 'products' ? ' class="admin-tab-active"' : '' ?>>Products</a>
-    <a href="<?= $adminBaseUrl ?>/analytics"<?= $adminSection === 'analytics' ? ' class="admin-tab-active"' : '' ?>>Analytics</a>
+    <a href="<?= $adminBaseUrl ?>/analytics"<?= $adminSection === 'analytics' ? ' class="admin-tab-active"' : '' ?>>Activity</a>
   </nav>
   <?php if (!empty($adminSubTabs)): ?>
   <nav class="admin-sub-tabs" aria-label="Section sub-navigation">
@@ -982,7 +983,7 @@ $hideAdminTabs = false;
   <?php if (empty($adminSubTabs) || ($adminSub ?? '') === 'alerts'): ?>
   <div class="card">
     <h3>Email alerts</h3>
-    <p class="text-muted mb-1">Get notified when attacks or errors exceed thresholds. Set up a cron job to call <code>/api/cron/activity-alerts?token=YOUR_ADMIN_SECRET</code> every hour. Use <code>admin_secret</code> from config or <code>BSAFE_CRON_TOKEN</code> env as the token. Comma-separated email addresses.</p>
+    <p class="text-muted mb-1">Get notified when attacks or errors exceed thresholds (counts use hourly rollups from the activity log; run cron at least hourly). Set up a cron job to call <code>/api/cron/activity-alerts?token=YOUR_ADMIN_SECRET</code> every hour. Use <code>admin_secret</code> from Admin &gt; Site or <code>BSAFE_CRON_TOKEN</code> env as the token. Comma-separated email addresses.</p>
     <p class="text-muted mb-1" style="margin-top:.5rem">License expiry emails: call <code>/api/cron/license-expiry?token=YOUR_ADMIN_SECRET</code> daily. Sends reminders 7 days, 3 days, and 1 day before expiry, then an expired notice. Requires SMTP configured.</p>
     <form method="post" action="<?= htmlspecialchars($adminAction) ?>">
       <?= $adminCsrfField ?>
@@ -1036,9 +1037,55 @@ $hideAdminTabs = false;
   $activityChart = $store->getActivitySummaryByPeriod($activityHours);
   ?>
   <?php if (empty($adminSubTabs) || ($adminSub ?? '') === 'summary'): ?>
+  <?php
+  $cronS = $adminCronStatus ?? [];
+  $cronLabels = [
+      'last_cron_activity_alerts' => 'Activity alert cron (/api/cron/activity-alerts)',
+      'last_cron_license_expiry' => 'License expiry cron (/api/cron/license-expiry)',
+      'last_cron_refresh_rates' => 'Locale rates cron (/api/cron/refresh-rates)',
+  ];
+  ?>
+  <div class="card admin-card-cron">
+    <h3>Scheduled jobs (last run)</h3>
+    <p class="text-muted mb-1">Values come from site settings updated when each endpoint succeeds. If empty, the job has not run yet or failed before writing.</p>
+    <table class="admin-data-table admin-table-zebra">
+      <tbody>
+      <?php foreach ($cronLabels as $ck => $label):
+          $v = trim((string) ($cronS[$ck] ?? ''));
+      ?>
+      <tr><th scope="row" style="text-align:left;width:40%"><?= htmlspecialchars($label) ?></th><td><?php if ($v !== ''): ?><code style="word-break:break-all"><?= htmlspecialchars($v) ?></code><?php else: ?><span class="text-muted">Never recorded</span><?php endif; ?></td></tr>
+      <?php endforeach; ?>
+      </tbody>
+    </table>
+  </div>
+  <div class="card">
+    <h3>Export and retention</h3>
+    <p class="text-muted mb-1">Download CSV snapshots (up to 10,000 rows). Purge removes <strong>activity log</strong> rows and <strong>auth/attack audit</strong> rows older than the cutoff; other audit types (e.g. license changes) are kept.</p>
+    <div class="row" style="flex-wrap:wrap;gap:1rem;align-items:flex-end">
+      <form method="post" action="<?= htmlspecialchars($adminAction) ?>" style="display:inline">
+        <?= $adminCsrfField ?>
+        <input type="hidden" name="action" value="export-activity-csv">
+        <button type="submit" class="btn btn-outline">Export activity log (CSV)</button>
+      </form>
+      <form method="post" action="<?= htmlspecialchars($adminAction) ?>" style="display:inline">
+        <?= $adminCsrfField ?>
+        <input type="hidden" name="action" value="export-security-audit-csv">
+        <button type="submit" class="btn btn-outline">Export security audit (CSV)</button>
+      </form>
+    </div>
+    <form method="post" action="<?= htmlspecialchars($adminAction) ?>" class="mt-2" style="max-width:28rem" onsubmit="var c=document.getElementById('purge-confirm'); if(!c||!c.checked){ window.alert('Check the box to confirm permanent deletion.'); return false;} return true;">
+      <?= $adminCsrfField ?>
+      <input type="hidden" name="action" value="purge-old-logs">
+      <div class="row" style="flex-wrap:wrap;gap:.75rem;align-items:center">
+        <div><label>Purge older than (days)</label><input type="number" name="purge_days" value="90" min="1" max="3650" style="max-width:6rem"></div>
+        <div><label class="agreement-label" style="display:flex;align-items:center;gap:.35rem;margin:0"><input type="checkbox" name="purge_confirm" id="purge-confirm" value="1"> I understand this permanently deletes old rows</label></div>
+        <div><button type="submit" class="btn btn-outline" style="border-color:#dc2626;color:#fca5a5">Purge old logs</button></div>
+      </div>
+    </form>
+  </div>
   <div class="card">
     <h3>Activity summary</h3>
-    <p class="text-muted mb-1">Click a count to filter the event list. Traffic, attacks, downloads, and errors in the last <?= (int)$activityHours ?> hours.</p>
+    <p class="text-muted mb-1">Click a count to filter the event log. Totals are <strong>attacks</strong>, <strong>downloads</strong>, and <strong>errors</strong> recorded in the activity log for the last <?= (int)$activityHours ?> hours. <strong>All</strong> is the sum of those three. Auth rejections and some probes are listed under Intrusion &gt; Security audit instead.</p>
     <div class="activity-summary-cards" style="display:flex;flex-wrap:wrap;gap:.75rem;margin-bottom:.75rem">
       <?php
       $reqCount = (int)($activitySummary['requests'] ?? 0);
@@ -1238,8 +1285,8 @@ $hideAdminTabs = false;
   <?php if ($adminSection === 'intrusion'): ?>
   <?php if (empty($adminSubTabs) || ($adminSub ?? '') === 'auth-log'): ?>
   <div class="card">
-    <h3>Auth login log</h3>
-    <p class="text-muted mb-1">Recent login attempts (success and failed). Click a row to view full details or save as .md.</p>
+    <h3>Security audit log</h3>
+    <p class="text-muted mb-1">Recent <code>auth.*</code> and <code>attack.*</code> audit events (logins, rejects, admin route probes, unsafe URLs, etc.). The <strong>Activity</strong> event log under Logs shows attacks, downloads, and errors with IP and path. Click a row for full JSON or save as .md.</p>
     <?php $authLog = $authLog ?? []; ?>
     <?php if (empty($authLog)): ?>
     <p class="text-muted">No auth log entries yet.</p>
@@ -1266,7 +1313,7 @@ $hideAdminTabs = false;
       <div class="auth-log-modal-backdrop"></div>
       <div class="auth-log-modal-content">
         <div class="auth-log-modal-header">
-          <h4 id="auth-log-detail-title">Auth log entry</h4>
+          <h4 id="auth-log-detail-title">Security audit entry</h4>
           <button type="button" class="auth-log-modal-close" aria-label="Close">&times;</button>
         </div>
         <pre id="auth-log-detail-body" class="auth-log-detail-body"></pre>
@@ -1304,7 +1351,7 @@ $hideAdminTabs = false;
           currentEvent = JSON.parse(json);
         } catch (err) { return; }
         var lines = [];
-        ['id','createdAt','eventType','email','userId','ip','ua','reason','method'].forEach(function(k){
+        ['id','createdAt','eventType','email','userId','ip','ua','reason','method','path','sample','rate_limited','authenticated'].forEach(function(k){
           var v = currentEvent[k];
           if (v !== undefined && v !== null && v !== '') lines.push(k + ': ' + String(v));
         });
@@ -1318,8 +1365,8 @@ $hideAdminTabs = false;
       }
       function saveAsMd() {
         if (!currentEvent) return;
-        var md = '# Auth log entry\n\n';
-        ['id','createdAt','eventType','email','userId','ip','ua','reason','method'].forEach(function(k){
+        var md = '# Security audit entry\n\n';
+        ['id','createdAt','eventType','email','userId','ip','ua','reason','method','path','sample','rate_limited','authenticated'].forEach(function(k){
           var v = currentEvent[k];
           if (v !== undefined && v !== null && v !== '') md += '- **' + k + '**: ' + String(v).replace(/[\r\n]+/g, ' ') + '\n';
         });
@@ -2137,12 +2184,12 @@ $hideAdminTabs = false;
 
   <?php if ($adminSection === 'analytics'): ?>
   <?php if (empty($adminSubTabs) || ($adminSub ?? '') === 'overview'): ?>
-  <p class="text-muted mb-1">Traffic, errors, and site health.</p>
+  <p class="text-muted mb-1">Hourly rollups from the licensing portal: page views (GET HTML), blocked attempts, downloads, and logged errors. Not full HTTP or API traffic.</p>
   <div class="analytics-grid">
     <div class="analytics-section">
       <div class="card">
-        <h3>Traffic over time</h3>
-        <p class="text-muted mb-1">Requests, attacks, downloads, and errors by hour.</p>
+        <h3>Activity over time</h3>
+        <p class="text-muted mb-1">Page views, attacks, downloads, and errors by hour (UTC).</p>
         <div class="analytics-range">
           <button type="button" class="btn-outline btn-sm analytics-range-btn active" data-hours="24">24h</button>
           <button type="button" class="btn-outline btn-sm analytics-range-btn" data-hours="72">3 days</button>
@@ -2156,14 +2203,24 @@ $hideAdminTabs = false;
         <h3>Summary</h3>
         <div id="analyticsSummary" class="text-muted hydrate-pending"><span class="bsafe-spinner"></span> Loading...</div>
       </div>
+      <div class="card analytics-error-section">
+        <h3>Recent errors</h3>
+        <p class="text-muted mb-1">Latest logged application or handler errors.</p>
+        <div id="analyticsRecentErrors" class="analytics-error-list hydrate-pending" aria-live="polite"><span class="bsafe-spinner"></span> Loading...</div>
+      </div>
+      <div class="card analytics-error-section">
+        <h3>Recent blocked attempts</h3>
+        <p class="text-muted mb-1">Latest recorded attack or blocked access events.</p>
+        <div id="analyticsRecentAttacks" class="analytics-error-list hydrate-pending" aria-live="polite"><span class="bsafe-spinner"></span> Loading...</div>
+      </div>
       <div class="card">
         <h3>Site health</h3>
-        <p class="text-muted mb-1">Event logs (errors, attacks, traffic) are in Logs.</p>
+        <p class="text-muted mb-1">Full searchable event log and filters are under Logs.</p>
         <a href="<?= htmlspecialchars($adminBaseUrl) ?>/logs" class="btn-outline btn-sm mt-1">Open Logs</a>
       </div>
       <div class="card">
         <h3>Email report</h3>
-        <p class="text-muted mb-1">Send a summary report to an email address.</p>
+        <p class="text-muted mb-1">Email an activity summary for the selected period.</p>
         <form method="post" action="<?= htmlspecialchars($adminAction) ?>" class="mt-1">
           <?= $adminCsrfField ?>
           <input type="hidden" name="action" value="send-analytics-report">

@@ -1010,15 +1010,18 @@ class JsonStore implements LicensingStorageInterface {
         $newId = $params['newId'] ?? 'lic-' . bin2hex(random_bytes(16));
         $newLicenseKey = $params['newLicenseKey'] ?? bin2hex(random_bytes(16));
         $newPaymentId = $params['newPaymentId'] ?? 'pay-' . bin2hex(random_bytes(16));
+        $returnExistingLicenseKey = !empty($params['returnExistingLicenseKey']);
 
         $result = null;
-        $this->mutate(function (array $d) use ($provider, $providerId, $userId, $planId, $seatLimit, $amountCents, $currency, $now, $upgradeLicId, $metadataJson, $expiresAt, $newId, $newLicenseKey, $newPaymentId, $stripeCustomerId, $stripeSubscriptionId, $subscriptionStatus, $subscriptionCancelAtPeriodEnd, &$result) {
+        $this->mutate(function (array $d) use ($provider, $providerId, $userId, $planId, $seatLimit, $amountCents, $currency, $now, $upgradeLicId, $metadataJson, $expiresAt, $newId, $newLicenseKey, $newPaymentId, $stripeCustomerId, $stripeSubscriptionId, $subscriptionStatus, $subscriptionCancelAtPeriodEnd, $returnExistingLicenseKey, &$result) {
             foreach ($d['payments'] ?? [] as $p) {
                 if (($p['provider'] ?? '') === $provider && ($p['provider_payment_id'] ?? '') === $providerId) {
-                    $licenseId = $p['license_id'] ?? '';
                     $existingKey = null;
-                    foreach ($d['licenses'] ?? [] as $l) {
-                        if (($l['id'] ?? '') === $licenseId) { $existingKey = $l['license_key'] ?? null; break; }
+                    if ($returnExistingLicenseKey) {
+                        $licenseId = $p['license_id'] ?? '';
+                        foreach ($d['licenses'] ?? [] as $l) {
+                            if (($l['id'] ?? '') === $licenseId) { $existingKey = $l['license_key'] ?? null; break; }
+                        }
                     }
                     $result = ['created' => false, 'licenseKey' => $existingKey];
                     return $d;
@@ -1415,6 +1418,12 @@ class JsonStore implements LicensingStorageInterface {
                 'path' => substr($path, 0, 512),
                 'detail' => substr($detail, 0, 4096),
             ];
+            $log = &$data['activity_log'];
+            if (count($log) > 10000) {
+                usort($log, static fn ($a, $b) => strcmp($a['created_at'] ?? '', $b['created_at'] ?? ''));
+                $log = array_slice($log, -8000);
+                $log = array_values($log);
+            }
             return $data;
         });
     }
@@ -1537,6 +1546,39 @@ class JsonStore implements LicensingStorageInterface {
         return $count;
     }
 
+    public function deleteActivityLogOlderThan(string $createdBeforeIso): int {
+        $cut = substr($createdBeforeIso, 0, 32);
+        $removed = 0;
+        $this->mutate(function (array $data) use ($cut, &$removed) {
+            $before = count($data['activity_log'] ?? []);
+            $data['activity_log'] = array_values(array_filter($data['activity_log'] ?? [], static function ($r) use ($cut) {
+                return (string) ($r['created_at'] ?? '') >= $cut;
+            }));
+            $removed = $before - count($data['activity_log'] ?? []);
+            return $data;
+        });
+        return $removed;
+    }
+
+    public function deleteSecurityAuditOlderThan(string $createdBeforeIso): int {
+        $cut = substr($createdBeforeIso, 0, 32);
+        $removed = 0;
+        $this->mutate(function (array $data) use ($cut, &$removed) {
+            $before = count($data['audit_log'] ?? []);
+            $data['audit_log'] = array_values(array_filter($data['audit_log'] ?? [], static function ($r) use ($cut) {
+                $t = (string) ($r['event_type'] ?? '');
+                $sec = strncmp($t, 'auth.', 5) === 0 || strncmp($t, 'attack.', 7) === 0;
+                if (!$sec) {
+                    return true;
+                }
+                return (string) ($r['created_at'] ?? '') >= $cut;
+            }));
+            $removed = $before - count($data['audit_log'] ?? []);
+            return $data;
+        });
+        return $removed;
+    }
+
     public function addAuditEvent(string $eventType, string $detail, string $now): void {
         $this->mutate(function (array $data) use ($eventType, $detail, $now) {
             $data['audit_log'] = $data['audit_log'] ?? [];
@@ -1560,6 +1602,28 @@ class JsonStore implements LicensingStorageInterface {
         $rows = array_slice($rows, 0, max(1, min(1000, $limit)));
         $out = [];
         foreach ($rows as $i => $r) {
+            $out[] = [
+                'id' => $i + 1,
+                'createdAt' => $r['created_at'] ?? '',
+                'eventType' => $r['event_type'] ?? '',
+                'detail' => $r['detail'] ?? '',
+            ];
+        }
+        return $out;
+    }
+
+    public function listSecurityAuditEvents(int $limit = 200): array {
+        $data = $this->load();
+        $rows = $data['audit_log'] ?? [];
+        $lim = max(1, min(15000, $limit));
+        $filtered = array_values(array_filter($rows, static function ($r) {
+            $t = (string) ($r['event_type'] ?? '');
+            return strncmp($t, 'auth.', 5) === 0 || strncmp($t, 'attack.', 7) === 0;
+        }));
+        usort($filtered, static fn ($a, $b) => strcmp($b['created_at'] ?? '', $a['created_at'] ?? ''));
+        $filtered = array_slice($filtered, 0, $lim);
+        $out = [];
+        foreach ($filtered as $i => $r) {
             $out[] = [
                 'id' => $i + 1,
                 'createdAt' => $r['created_at'] ?? '',

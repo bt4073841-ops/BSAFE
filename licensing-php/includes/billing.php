@@ -139,6 +139,81 @@ function billing_site_url(array $cfg): string {
     return rtrim($url, '/');
 }
 
+/**
+ * Whether HTTP Host matches the host in configured site_url (www / apex variants).
+ */
+function billing_request_host_matches_site_url(string $requestHostHeader, string $configuredSiteUrl): bool {
+    $requestHostHeader = trim($requestHostHeader);
+    if ($requestHostHeader === '' || $configuredSiteUrl === '') {
+        return false;
+    }
+    $parsed = parse_url($configuredSiteUrl);
+    if (!is_array($parsed) || empty($parsed['host'])) {
+        return false;
+    }
+    $req = strtolower(preg_replace('/:\d+$/', '', $requestHostHeader));
+    $cfgHost = strtolower((string) $parsed['host']);
+    if ($req === '' || $cfgHost === '') {
+        return false;
+    }
+    return $req === $cfgHost
+        || $req === 'www.' . $cfgHost
+        || $cfgHost === 'www.' . $req;
+}
+
+/**
+ * Origin (scheme://host[:port]) for Stripe/PayPal return URLs. Does not trust HTTP_HOST unless it matches
+ * site_url or billing_trust_request_host is true (avoids host-header open redirects).
+ *
+ * @param array<string, mixed> $cfg Root config (billing_trust_request_host)
+ */
+function billing_checkout_origin_for_redirects(array $billingCfg, array $cfg, ?array $server = null): string {
+    $server = $server ?? $_SERVER;
+    $full = billing_site_url($billingCfg);
+    if ($full === '') {
+        return '';
+    }
+    $parsed = parse_url($full);
+    if (!is_array($parsed) || empty($parsed['scheme']) || empty($parsed['host'])) {
+        return $full;
+    }
+    $cfgOrigin = $parsed['scheme'] . '://' . $parsed['host'] . (isset($parsed['port']) ? ':' . $parsed['port'] : '');
+    $hostHeader = (string) ($server['HTTP_HOST'] ?? '');
+    $hostOkRegex = $hostHeader !== '' && (bool) preg_match('/^[a-zA-Z0-9._-]+(\.[a-zA-Z0-9._-]+)*(:[0-9]+)?$/', $hostHeader);
+    if (!empty($cfg['billing_trust_request_host']) && $hostOkRegex) {
+        $scheme = (!empty($server['HTTPS']) && $server['HTTPS'] !== 'off') ? 'https' : 'http';
+        return rtrim($scheme . '://' . $hostHeader, '/');
+    }
+    if (billing_request_host_matches_site_url($hostHeader, $full) && $hostOkRegex) {
+        $scheme = (!empty($server['HTTPS']) && $server['HTTPS'] !== 'off') ? 'https' : 'http';
+        if (($parsed['scheme'] ?? '') === 'https') {
+            $xf = strtolower((string) ($server['HTTP_X_FORWARDED_PROTO'] ?? ''));
+            if ($xf === 'https') {
+                $scheme = 'https';
+            }
+        }
+        return rtrim($scheme . '://' . $hostHeader, '/');
+    }
+    return rtrim($cfgOrigin, '/');
+}
+
+/**
+ * When show_payment_errors is true, still avoid leaking Stripe/PayPal messages to browsers except on localhost
+ * or when billing_allow_public_payment_errors is explicitly set.
+ *
+ * @param array<string, mixed> $cfg
+ */
+function billing_expose_payment_errors_to_client(array $cfg): bool {
+    if (empty($cfg['show_payment_errors'])) {
+        return false;
+    }
+    if (!empty($cfg['billing_allow_public_payment_errors'])) {
+        return true;
+    }
+    $h = strtolower((string) ($_SERVER['HTTP_HOST'] ?? ''));
+    return (bool) preg_match('/^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/', $h);
+}
+
 if (!function_exists('get_billing_cfg')) {
     /**
      * Billing keys: admin UI can override config; store settings take precedence.
@@ -445,21 +520,34 @@ const STRIPE_WEBHOOK_MAX_AGE_SEC = 300;
 
 function stripe_verify_webhook(string $rawBody, string $signatureHeader, string $webhookSecret): array {
     if ($webhookSecret === '') throw new RuntimeException('Stripe webhook secret not set.');
-    $parts = [];
+    $t = '';
+    $v1s = [];
     foreach (explode(',', $signatureHeader) as $part) {
         $kv = explode('=', trim($part), 2);
-        if (count($kv) === 2) $parts[$kv[0]] = $kv[1];
+        if (count($kv) !== 2) {
+            continue;
+        }
+        if ($kv[0] === 't') {
+            $t = $kv[1];
+        } elseif ($kv[0] === 'v1' && $kv[1] !== '') {
+            $v1s[] = $kv[1];
+        }
     }
-    $t = $parts['t'] ?? '';
-    $v1 = $parts['v1'] ?? '';
-    if ($t === '' || $v1 === '') throw new RuntimeException('Invalid Stripe signature.');
+    if ($t === '' || $v1s === []) throw new RuntimeException('Invalid Stripe signature.');
     $timestamp = (int) $t;
     if ($timestamp < time() - STRIPE_WEBHOOK_MAX_AGE_SEC || $timestamp > time() + 60) {
         throw new RuntimeException('Stripe webhook timestamp out of range (replay?).');
     }
     $signed = $t . '.' . $rawBody;
     $expected = hash_hmac('sha256', $signed, $webhookSecret);
-    if (!hash_equals($expected, $v1)) throw new RuntimeException('Stripe signature verification failed.');
+    $ok = false;
+    foreach ($v1s as $v1) {
+        if (hash_equals($expected, $v1)) {
+            $ok = true;
+            break;
+        }
+    }
+    if (!$ok) throw new RuntimeException('Stripe signature verification failed.');
     $event = json_decode($rawBody, true);
     if (!is_array($event)) throw new RuntimeException('Invalid Stripe event JSON.');
     return $event;

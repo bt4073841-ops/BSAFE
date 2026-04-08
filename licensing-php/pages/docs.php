@@ -19,6 +19,7 @@ $userSections = [
     'manager'    => ['title' => 'Manager', 'html' => docs_manager()],
     'portal'     => ['title' => 'Portal', 'html' => docs_portal()],
     'licensing'  => ['title' => 'Licensing', 'html' => docs_licensing()],
+    'recovery'   => ['title' => 'Recovery USB', 'html' => docs_recovery_winpe()],
     'faq'        => ['title' => 'FAQ', 'html' => docs_faq()],
 ];
 
@@ -146,7 +147,8 @@ function docs_overview() {
   <li><strong>Agent</strong> – The backup engine. A desktop app (<strong>BSAFE Agent</strong>) and CLI for backup, restore, and licensing on each machine.</li>
   <li><strong>Manager</strong> – A secure web dashboard you host, for join keys, monitoring, and optional remote commands.</li>
   <li><strong>Portal</strong> – This website: Store, Account, Downloads, and the licensing server.</li>
-</ul>' . $strip . '
+</ul>
+<p class="mt-1">Need a bootable recovery USB? See <a href="' . $b . '/docs/recovery">Recovery USB (WinPE)</a>.</p>' . $strip . '
 <h4 class="mt-2">Quick start</h4>
 <ol class="docs-list">
   <li>Create an account and get a license from the <a href="' . $b . '/store">Store</a>.</li>
@@ -206,7 +208,9 @@ function docs_agent() {
 <h4 class="mt-2">Reports, Logs, About</h4>
 <p><strong>Reports</strong> configures email reporting and the scheduler catch-up grace window. <strong>Logs</strong> shows service output; use <strong>Status</strong> for a quick health check. <strong>About</strong> shows version and update options.</p>' .
     docs_figure($b, 'agent-reports-tab.png', 'BSAFE Agent Reports', 'Configure Reporting and scheduler catch-up.') .
-    '<div class="docs-figure-grid">' . docs_figure($b, 'agent-logs-tab.png', 'BSAFE Agent Logs', 'Logs and Status.') . docs_figure($b, 'agent-about-tab.png', 'BSAFE Agent About', 'Version and updates.') . '</div>';
+    '<div class="docs-figure-grid">' . docs_figure($b, 'agent-logs-tab.png', 'BSAFE Agent Logs', 'Logs and Status.') . docs_figure($b, 'agent-about-tab.png', 'BSAFE Agent About', 'Version and updates.') . '</div>
+<h4 class="mt-2">Recovery USB (WinPE)</h4>
+<p class="mt-1">To create a bootable BSAFE recovery stick on a Windows PC, install the <strong>Windows ADK</strong> and <strong>WinPE</strong> add-on, then use <strong>Manage</strong> → <strong>Recovery USB (WinPE)</strong> in the Agent. Step-by-step instructions (Microsoft downloads, which features to select, and the Create recovery USB flow) are in <a href="' . $b . '/docs/recovery">Recovery USB (WinPE)</a>.</p>';
 }
 
 function docs_manager() {
@@ -255,6 +259,7 @@ function docs_portal() {
 }
 
 function docs_licensing() {
+    $b = $GLOBALS['basePath'] ?? '';
     return '<p class="docs-intro">Licenses are activated against this server; each machine caches a signed entitlement for offline grace.</p>
 <h4>How it works</h4>
 <ol class="docs-list">
@@ -264,6 +269,7 @@ function docs_licensing() {
   <li>BSAFE caches the token. You can run backups offline for a grace period (typically up to about 7 days) while the cached token is still valid; when it expires, refresh requires reaching the licensing server again.</li>
   <li>You do not need a separate token file to restore. Point the agent or recovery tools at an existing backup repo: <strong>restore, verify, browse, list,</strong> and related read-only commands run <strong>without</strong> a machine license, because value is in creating backups under a licensed install.</li>
   <li>On <strong>Windows PE</strong> or recovery media, use the <strong>BSAFE Recovery</strong> build (recovery mode). Typical PE use is restore-only. To run <code>backup</code> into an existing repo from a recovery environment, use <code>--recovery-mode</code> as in the product docs.</li>
+  <li>To <strong>build</strong> recovery USB/WinPE media on a full Windows install, follow <a href="' . $b . '/docs/recovery">Recovery USB (WinPE)</a> (ADK, WinPE optional components, and the Agent wizard).</li>
 </ol>
 <h4 class="mt-2">Plans</h4>
 <table class="docs-table mt-1">
@@ -289,6 +295,56 @@ function docs_faq() {
 <p class="mt-1">Yes. Deactivate the old machine first (Account page or revoke), then activate on the new machine.</p>
 <h4 class="mt-2">Is my data encrypted?</h4>
 <p class="mt-1">License API traffic uses HTTPS. When you enable encryption on a backup plan, data is protected <strong>at rest</strong> in the repository (AES-256-GCM) using the password you set in BSAFE Agent.</p>';
+}
+
+/**
+ * WinPE / recovery USB: ADK install, WinPE add-on, BSAFE Agent wizard.
+ */
+function docs_recovery_winpe(): string {
+    $b = $GLOBALS['basePath'] ?? '';
+    $msAdk = 'https://learn.microsoft.com/en-us/windows-hardware/get-started/adk-install';
+    return '<p class="docs-intro">Install Microsoft&apos;s <strong>Windows Assessment and Deployment Kit (ADK)</strong> and <strong>WinPE</strong> optional components on a Windows PC, then use <strong>BSAFE Agent</strong> to create a <strong>bootable BSAFE recovery USB</strong>. BSAFE does not redistribute WinPE; your PC supplies it through the ADK.</p>'
+        . docs_callout('important', 'The USB volume will be erased', 'Recovery media creation formats the USB you select. Confirm the drive letter. Remove other removable drives if you are unsure which disk is correct.')
+        . '<h4 class="mt-2">What BSAFE adds vs what Microsoft adds</h4>
+<ul class="docs-list">
+  <li><strong>BSAFE</strong> builds <code>bsafe_recovery.exe</code>, the recovery GUI, boot scripts (for example <code>BsafePeBoot.vbs</code>), optional splash HTA, and WinPE desktop branding, and merges them into the image using <code>tools\\Build-RecoveryIso.ps1</code> from the product source.</li>
+  <li><strong>Microsoft</strong> supplies the WinPE base image, optional component <code>.cab</code> files under <code>WinPE_OCs</code>, and ADK tools: <code>copype</code>, DISM, and <code>MakeWinPEMedia</code>.</li>
+</ul>
+<h4 class="mt-2">Requirements</h4>
+<ul class="docs-list">
+  <li>64-bit Windows 10 or Windows 11 <strong>build PC</strong> (not the computer you are recovering).</li>
+  <li>Administrator rights when the build runs (User Account Control).</li>
+  <li>Internet access to download ADK installers from Microsoft.</li>
+  <li>USB flash drive (8&nbsp;GB or larger recommended).</li>
+  <li>BSAFE Agent (or <code>bsafe.exe</code>) on the build PC, and a folder that contains <code>tools\\Build-RecoveryIso.ps1</code> (usually a BSAFE source checkout, or set <code>BSAFE_REPO_ROOT</code>, or <strong>Advanced → BSAFE source root</strong> in the Agent). A normal Program Files install alone does not ship that script.</li>
+  <li><strong>MSBuild</strong> (Visual Studio or Build Tools) and the <strong>.NET SDK</strong> for <code>dotnet publish</code> of the recovery UI.</li>
+</ul>
+<h4 class="mt-2">Step 1: Download the Windows ADK</h4>
+<ol class="docs-list">
+  <li>Open Microsoft&apos;s installer page: <a href="' . htmlspecialchars($msAdk, ENT_QUOTES, 'UTF-8') . '" rel="noopener noreferrer" target="_blank">Windows Assessment and Deployment Kit (ADK)</a>.</li>
+  <li>Download the ADK for your Windows version. If Microsoft offers a separate <strong>Windows PE add-on</strong> for that ADK release, download it too and install in the order the installer describes.</li>
+</ol>
+<h4 class="mt-2">Step 2: Select features during setup</h4>
+<p class="mt-1">Include at least:</p>
+<ul class="docs-list">
+  <li><strong>Deployment Tools</strong> (provides <code>copype</code>, DISM usage for images, and <code>MakeWinPEMedia</code> for USB or ISO).</li>
+  <li><strong>Windows Preinstallation Environment (WinPE)</strong> so optional WinPE packages install under your Windows Kits folder.</li>
+</ul>
+' . docs_callout('tip', 'Verify after install', 'In the Agent, use <strong>Check again</strong> under Recovery USB so BSAFE re-tests for the ADK and WinPE files.') . '
+<h4 class="mt-2">Step 3: Create the USB in BSAFE Agent</h4>
+<ol class="docs-list">
+  <li>Open <strong>BSAFE Agent</strong> → <strong>Manage</strong>.</li>
+  <li>In <strong>Recovery USB (WinPE)</strong>, confirm status shows the ADK is detected.</li>
+  <li>Select your USB drive (use <strong>Refresh drives</strong> if needed).</li>
+  <li>Click <strong>Create recovery USB</strong>, confirm the warning, then approve the UAC prompt.</li>
+  <li>Wait for the console window to finish; do not unplug the USB early.</li>
+</ol>
+<p class="mt-1">If the ADK is not detected, the Agent can open this page (<strong>Setup instructions</strong>) or Microsoft&apos;s download page. Set environment variable <code>BSAFE_DOCS_RECOVERY_WINPE</code> on the PC to override the instructions URL.</p>
+<h4 class="mt-2">Optional: command line</h4>
+<p class="mt-1">Elevated prompt: <code>bsafe.exe build-recovery-usb --usb-drive &lt;letter&gt;</code>. For ISO output or extra flags, see <code>bsafe.exe build-recovery-media --help</code>. Repository reference: <code>docs/developer/bsafe/PE_RECOVERY.html</code>.</p>
+<h4 class="mt-2">Linux recovery media</h4>
+<p class="mt-1">A separate <strong>Linux live ISO</strong> with BSAFE recovery tools is built from <code>recovery-linux/</code> in the product tree (not WinPE).</p>
+<p class="mt-1"><a href="' . htmlspecialchars($b . '/docs/agent', ENT_QUOTES, 'UTF-8') . '">← Back to Agent docs</a></p>';
 }
 
 function docs_api_reference() {
@@ -322,7 +378,7 @@ function docs_api_reference() {
 <p><code>POST /api/store/create-upgrade-checkout</code> – Upgrade plan or convert subscription to perpetual for a license you own. Body: <code>licenseId</code>, <code>newPlanId</code>, optional <code>newType</code> (<code>subscription</code> or <code>perpetual</code>), optional <code>seats</code>, <code>paymentMethod</code> (<code>card</code> or <code>paypal</code>). Cannot move a perpetual license to subscription. CSRF.</p>
 <p class="text-muted mt-1"><code>GET /api/store/locale</code> is USD-only for the public store. <code>POST /api/store/webhook</code> (Stripe): configure <code>checkout.session.completed</code>, <code>invoice.paid</code>, <code>customer.subscription.updated</code>, <code>customer.subscription.deleted</code>, and <code>invoice.payment_failed</code>. In the Stripe Dashboard, enable the Customer Portal. Catalog <code>stripe_price_map</code> subscription entries must be <strong>recurring</strong> monthly Price IDs, not one-time prices.</p>
 <h4 class="mt-2">Updates</h4>
-<p><code>POST /api/updates/check</code> – Agent/Manager check for new releases.</p>';
+<p><code>POST /api/updates/check</code> – Agent/Manager check for new releases. Release metadata and download URLs are returned only when the license key and machine id match an active activation.</p>';
 }
 
 function docs_admin_cli() {

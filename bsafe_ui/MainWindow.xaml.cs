@@ -98,6 +98,12 @@ public partial class MainWindow : Window
     private static readonly string PortalWebsite = BuildPortalUrl();
     private static readonly string SalesUrl = "https://www.bsafesoft.com/store";
     private static readonly string SupportDocsUrl = "https://www." + BrandDomain + "/docs";
+
+    /// <summary>ADK + WinPE setup article URL. Set environment variable BSAFE_DOCS_RECOVERY_WINPE to the portal docs path (for example .../docs/recovery) when deploying.</summary>
+    private static readonly string RecoveryWinPeSetupDocsUrl =
+        string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("BSAFE_DOCS_RECOVERY_WINPE"))
+            ? SupportDocsUrl.TrimEnd('/') + "/user/USER_RECOVERY_USB_WINPE_SETUP.html"
+            : Environment.GetEnvironmentVariable("BSAFE_DOCS_RECOVERY_WINPE")!.Trim();
 #endif
     private static readonly string ManagedApiServerUrl = BuildManagedServerUrl();
     private bool _serviceUnreachableShown;

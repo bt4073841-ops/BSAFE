@@ -8,11 +8,15 @@ fi
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -qq
 apt-get install -y \
+  dosfstools \
+  python3 \
   live-build \
   debootstrap \
   xorriso \
   isolinux \
   syslinux \
+  syslinux-common \
+  syslinux-utils \
   squashfs-tools \
   rsync \
   debian-archive-keyring \

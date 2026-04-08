@@ -53,3 +53,37 @@ function bsafe_session_jwt_verify_full(string $authSecret, string $token): ?arra
     if (!hash_equals($expectedSig, $parts[2])) return null;
     return $payload;
 }
+
+/**
+ * Portal user id from Authorization Bearer, bsafe_auth cookie, or manager bearer token.
+ * Matches api_get_user_id rules (active user, not on hold).
+ */
+function bsafe_portal_user_id_from_request(object $store, string $authSecret): ?string {
+    $token = null;
+    $h = $_SERVER['HTTP_AUTHORIZATION'] ?? '';
+    if (preg_match('/^\s*Bearer\s+(.+)$/', $h, $m)) {
+        $token = trim($m[1]);
+    }
+    if ($token === null && $authSecret !== '' && isset($_SERVER['HTTP_COOKIE'])) {
+        foreach (explode(';', $_SERVER['HTTP_COOKIE']) as $c) {
+            $c = trim($c);
+            if (strpos($c, 'bsafe_auth=') === 0) {
+                $token = trim(rawurldecode(substr($c, strlen('bsafe_auth='))));
+                break;
+            }
+        }
+    }
+    $userId = $token !== null && $token !== '' ? bsafe_session_jwt_verify($authSecret, $token) : null;
+    if (($userId === null || $userId === '') && $token !== null && $token !== '' && strpos($token, 'bsm_') === 0) {
+        $mgrApp = trim((string) ($_SERVER['HTTP_X_BSAFE_MANAGER_APP_ID'] ?? ''));
+        $userId = $store->resolveManagerBearerToken($token, $authSecret, $mgrApp !== '' ? $mgrApp : null);
+    }
+    if ($userId === null || $userId === '') {
+        return null;
+    }
+    $user = $store->findUserById($userId);
+    if (!$user || strtolower((string) ($user['account_status'] ?? 'active')) === 'hold') {
+        return null;
+    }
+    return $userId;
+}

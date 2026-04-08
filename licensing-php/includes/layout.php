@@ -8,6 +8,16 @@ if (!isset($basePath)) $basePath = '';
 $basePathSafe = htmlspecialchars($basePath, ENT_QUOTES, 'UTF-8');
 $nav = $activeNav ?? '';
 $showAdminNav = !empty($_SESSION['bsafe_admin_ok']);
+$bsafePhpRoot = defined('BSAFE_PHP_ROOT') ? BSAFE_PHP_ROOT : dirname(__DIR__);
+$bsafeStoreForLayout = $GLOBALS['bsafe_store'] ?? null;
+if (is_object($bsafeStoreForLayout)) {
+    require_once $bsafePhpRoot . DIRECTORY_SEPARATOR . 'includes' . DIRECTORY_SEPARATOR . 'activity.php';
+    if ($bsafeStoreForLayout instanceof LicensingStorageInterface) {
+        activity_record_portal_page_view($bsafeStoreForLayout);
+    }
+}
+$bsafeAssetVer = (string) (@filemtime($bsafePhpRoot . DIRECTORY_SEPARATOR . 'public' . DIRECTORY_SEPARATOR . 'css' . DIRECTORY_SEPARATOR . 'style.css') ?: time());
+$ogImageUrl = esc_attr(rtrim((string) ($BRANDING['siteUrl'] ?? ''), '/') . ($basePath !== '' ? $basePath : '') . '/images/banner-main.png');
 $link = function ($href, $label, $key) use ($basePath, $nav) {
     $cls = ($key === $nav) ? ' class="nav-active"' : '';
     return '<a href="' . $basePath . $href . '"' . $cls . '>' . esc_title($label) . '</a>';
@@ -28,15 +38,16 @@ $link = function ($href, $label, $key) use ($basePath, $nav) {
   <meta property="og:description" content="Enterprise backup and recovery, account, and admin portal.">
   <meta property="og:type" content="website">
   <meta property="og:url" content="<?= esc_attr($BRANDING['siteUrl']) ?>">
-  <link rel="icon" type="image/png" sizes="32x32" href="<?= $basePathSafe ?>/images/favicon-32x32.png">
-  <link rel="icon" type="image/png" sizes="16x16" href="<?= $basePathSafe ?>/images/favicon-16x16.png">
-  <link rel="stylesheet" href="<?= $basePathSafe ?>/css/style.css">
+  <meta property="og:image" content="<?= $ogImageUrl ?>">
+  <link rel="icon" type="image/png" sizes="32x32" href="<?= $basePathSafe ?>/images/favicon-32x32.png?v=<?= htmlspecialchars($bsafeAssetVer, ENT_QUOTES, 'UTF-8') ?>">
+  <link rel="icon" type="image/png" sizes="16x16" href="<?= $basePathSafe ?>/images/favicon-16x16.png?v=<?= htmlspecialchars($bsafeAssetVer, ENT_QUOTES, 'UTF-8') ?>">
+  <link rel="stylesheet" href="<?= $basePathSafe ?>/css/style.css?v=<?= htmlspecialchars($bsafeAssetVer, ENT_QUOTES, 'UTF-8') ?>">
   <?= $extraHead ?? '' ?>
 </head>
-<body class="bsafe-loading<?= ($nav === 'admin') ? ' bsafe-admin-page' : '' ?>">
+<body class="bsafe-loading bsafe-nav-pending<?= ($nav === 'admin') ? ' bsafe-admin-page' : '' ?>">
+<a class="skip-link" href="#app-main">Skip to main content</a>
 <div id="bsafe-bg-layer" class="<?= ($nav === 'admin') ? 'bsafe-bg-admin' : '' ?>" aria-hidden="true"></div>
 <div id="bsafe-renderer-overlay" class="<?= ($nav === 'admin') ? 'bsafe-overlay-admin' : '' ?>" role="status" aria-live="polite" aria-label="Loading">
-  <img src="<?= $basePathSafe ?>/images/hero-bg-tile.jpg" alt="" class="bsafe-overlay-hero" fetchpriority="high">
   <div class="bsafe-spinner"></div>
 </div>
 <nav class="nav-bar" role="navigation">
@@ -58,7 +69,7 @@ $link = function ($href, $label, $key) use ($basePath, $nav) {
     <a href="<?= $basePathSafe ?>/account" id="nav-account"<?= $nav === 'account' ? ' class="nav-active"' : '' ?> style="display:none">Account</a>
     <a href="#" id="nav-admin"<?= $nav === 'admin' ? ' class="nav-active"' : '' ?> style="display:none;min-width:4.2em;">Admin</a>
     <span id="nav-user-email" class="nav-user" style="display:none" aria-label="Signed in as"></span>
-    <a href="<?= $basePathSafe ?>/alerts" id="nav-alerts" title="Alerts"<?= $nav === 'alerts' ? ' class="nav-active"' : '' ?> style="display:none;position:relative"><span class="nav-alerts-icon" aria-hidden="true">&#x1F514;</span><span id="nav-alerts-badge" class="nav-alerts-badge hidden">0</span></a>
+    <a href="<?= $basePathSafe ?>/alerts" id="nav-alerts" title="Alerts" style="display:none;position:relative" class="nav-alerts-link<?= $nav === 'alerts' ? ' nav-active' : '' ?>"><svg class="nav-alerts-icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg><span id="nav-alerts-badge" class="nav-alerts-badge hidden">0</span></a>
     <a href="#" id="nav-logout" style="display:none">Sign out</a>
   </div>
 </nav>
@@ -174,9 +185,11 @@ window.BSAFE_BASE_PATH = <?= json_encode($basePath) ?>;
         var logoutEl = document.getElementById('nav-logout');
         if (logoutEl) logoutEl.style.display = loggedIn ? '' : 'none';
       })
-      .catch(function() { updateAlertsBadge(0); setUserDisplay(''); });
+      .catch(function() { updateAlertsBadge(0); setUserDisplay(''); })
+      .finally(function() { document.body.classList.remove('bsafe-nav-pending'); });
   } else if (alertsBadge) {
     updateAlertsBadge(0);
+    document.body.classList.remove('bsafe-nav-pending');
   }
   var logoutEl = document.getElementById('nav-logout');
   if (adminEl) {
@@ -209,7 +222,7 @@ window.BSAFE_BASE_PATH = <?= json_encode($basePath) ?>;
   if (logo) logo.addEventListener('error', function() { logo.style.display = 'none'; });
 })();
 </script>
-<main id="app-main" role="main">
+<main id="app-main" role="main" tabindex="-1">
 <?php
 $bh = $bodyHtml ?? '';
 if ($bh !== '' && function_exists('bsafe_csp_nonce_attr')) {
@@ -257,8 +270,8 @@ echo $bh;
   } catch(e) {}
 })();
 </script>
-<script<?= function_exists('bsafe_csp_nonce_attr') ? bsafe_csp_nonce_attr() : '' ?> src="<?= $basePathSafe ?>/js/renderer.js"></script>
-<script<?= function_exists('bsafe_csp_nonce_attr') ? bsafe_csp_nonce_attr() : '' ?> src="<?= $basePathSafe ?>/js/app.js"></script>
+<script<?= function_exists('bsafe_csp_nonce_attr') ? bsafe_csp_nonce_attr() : '' ?> src="<?= $basePathSafe ?>/js/renderer.js?v=<?= htmlspecialchars($bsafeAssetVer, ENT_QUOTES, 'UTF-8') ?>"></script>
+<script<?= function_exists('bsafe_csp_nonce_attr') ? bsafe_csp_nonce_attr() : '' ?> src="<?= $basePathSafe ?>/js/app.js?v=<?= htmlspecialchars($bsafeAssetVer, ENT_QUOTES, 'UTF-8') ?>"></script>
 <?php
 $sh = $scriptHtml ?? '';
 if ($sh !== '' && function_exists('bsafe_csp_nonce_attr')) {

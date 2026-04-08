@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>BSAFE - Recovery USB (WinPE and ADK setup)</title>
+  <link rel="stylesheet" href="../style.css">
+</head>
+<body>
+  <header class="doc-header">
+    <a href="../README.html" class="brand doc-logo-wrap" aria-label="BSAFE home"><img src="../assets/images/banner-main.svg" alt="BSAFE" class="brand-logo-img" width="180" height="36" decoding="async"></a>
+    <span class="doc-title">Documentation</span>
+    <nav class="doc-nav"><a href="index.html">User docs</a> &nbsp; <a href="../README.html">Docs home</a></nav>
+  </header>
+  <div class="container">
+    <div class="card">
+      <div class="crumbs"><a href="../README.html">Docs home</a> / <a href="index.html">User docs</a> / Recovery USB setup</div>
+      <h1>Recovery USB (Windows ADK and WinPE)</h1>
+      <p class="lead">Use this guide to install Microsoft’s <strong>Windows Assessment and Deployment Kit (ADK)</strong> and the <strong>WinPE</strong> add-on on a Windows PC. Then use <strong>BSAFE Agent</strong> to create a bootable BSAFE recovery USB. BSAFE supplies the recovery application and branding; Microsoft supplies WinPE through the ADK. If you use the <strong>BSAFE licensing portal</strong>, the same steps are published under <strong>Documentation → Recovery USB</strong> (<code>/docs/recovery</code> on your portal site).</p>
+
+      <h2>What BSAFE includes vs what Microsoft includes</h2>
+      <ul>
+        <li><strong>From BSAFE</strong> (during the build): <code>bsafe_recovery.exe</code>, the recovery UI, boot scripts (<code>BsafePeBoot.vbs</code>, splash HTA when present), solid-color WinPE wallpaper, and related files from your product tree. These are merged into the image by the build script.</li>
+        <li><strong>From Microsoft</strong> (on your PC): WinPE base image, optional component packages (<code>.cab</code> files under the ADK), and tools such as <code>copype</code>, DISM, and <code>MakeWinPEMedia</code>. We cannot redistribute those files; you install them with the ADK.</li>
+      </ul>
+
+      <h2>Requirements</h2>
+      <ul>
+        <li>64-bit Windows 10 or Windows 11 PC where you will run the build (not the machine you are recovering).</li>
+        <li>Administrator rights when the build runs (User Account Control).</li>
+        <li>Internet access to download the ADK installer from Microsoft.</li>
+        <li>USB flash drive (8&nbsp;GB or larger recommended); <strong>everything on that volume will be erased</strong> when you create recovery media.</li>
+        <li>A copy of the BSAFE source tree (or <code>BSAFE_REPO_ROOT</code>) so <code>tools\Build-RecoveryIso.ps1</code> exists. The Agent UI can fill <strong>Advanced → BSAFE source root</strong> when <code>bsafe.exe</code> sits inside a checkout; a Program Files install by itself usually does not include the script.</li>
+        <li>Visual Studio Build Tools or Visual Studio with MSBuild, and the .NET SDK, because the build compiles the recovery binaries. If the build reports missing MSBuild or <code>dotnet</code>, install Build Tools from Microsoft.</li>
+      </ul>
+
+      <h2>Step 1 - Download the Windows ADK</h2>
+      <ol>
+        <li>Open Microsoft’s ADK download page: <a href="https://learn.microsoft.com/en-us/windows-hardware/get-started/adk-install">Windows Assessment and Deployment Kit (ADK) for Windows</a>.</li>
+        <li>Download the <strong>ADK installer</strong> for your Windows version (Microsoft updates the page as new ADK releases ship).</li>
+        <li>Download the matching <strong>Windows PE add-on</strong> when Microsoft offers it as a separate download for your ADK version. Install the ADK first, then the WinPE add-on, if the installer instructs you to do so.</li>
+      </ol>
+
+      <h2>Step 2 - Install ADK features you need</h2>
+      <p>During setup, include at least:</p>
+      <ul>
+        <li><strong>Deployment Tools</strong> (provides <code>copype</code>, DISM integration, and <code>MakeWinPEMedia</code> for USB/ISO).</li>
+        <li><strong>Windows Preinstallation Environment (WinPE)</strong> / WinPE-related optional components, so the <code>WinPE_OCs</code> folder is installed under <code>Windows Kits\10\Assessment and Deployment Kit\</code>.</li>
+      </ul>
+      <p>If you omit WinPE, BSAFE cannot add optional packages or complete the standard recovery image path.</p>
+
+      <h2>Step 3 - Create the USB in BSAFE Agent</h2>
+      <ol>
+        <li>Close other apps that might lock the USB volume.</li>
+        <li>Open <strong>BSAFE Agent</strong> and go to <strong>Manage</strong>.</li>
+        <li>Find <strong>Recovery USB (WinPE)</strong>.</li>
+        <li>Click <strong>Check again</strong> so BSAFE re-tests for the ADK and WinPE files.</li>
+        <li>When status shows they are found, choose your USB in the list and click <strong>Create recovery USB</strong>.</li>
+        <li>Confirm the warning; approve the UAC prompt; wait for the console build to finish (it can take several minutes).</li>
+      </ol>
+
+      <h2>If BSAFE says the ADK was not found</h2>
+      <ul>
+        <li>Confirm Deployment Tools and WinPE are installed (repair or reinstall from the ADK setup if needed).</li>
+        <li>Some enterprises use custom images; ensure <code>Windows Kits\10</code> exists under Program Files or Program Files (x86).</li>
+        <li>Run <strong>Check again</strong> after install completes.</li>
+        <li>You can still run <code>bsafe.exe build-recovery-usb --usb-drive &lt;letter&gt;</code> from an elevated command prompt if the UI is unavailable; see the developer doc <a href="../developer/bsafe/PE_RECOVERY.html">PE_RECOVERY.html</a> in the repository.</li>
+      </ul>
+
+      <h2>Related</h2>
+      <ul>
+        <li><a href="USER_CONFIGURATOR_REFERENCE.html">BSAFE Agent UI map</a> (Manage section)</li>
+        <li><a href="DOCUMENTATION.html">Command reference</a> for <code>build-recovery-usb</code> and <code>build-recovery-media</code></li>
+      </ul>
+    </div>
+  </div>
+  <footer class="doc-footer"><a href="https://www.bsafesoft.com">BSAFE Software</a> &nbsp;&ndash;&nbsp; &copy; 2026 bsafesoft.com.</footer>
+</body>
+</html>

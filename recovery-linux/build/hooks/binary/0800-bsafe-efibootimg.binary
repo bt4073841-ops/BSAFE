@@ -1,0 +1,84 @@
+#!/bin/sh
+# BSAFE: after lb_binary_syslinux, add a FAT EFI boot image so genisoimage can use
+# -eltorito-alt-boot and isohybrid -u (UEFI USB / Rufus) while keeping isolinux for BIOS.
+set -eu
+
+LABEL=0800-bsafe-efibootimg
+EFIMG=binary/boot/efiboot.img
+MP=
+
+cleanup() {
+	if [ -n "${MP:-}" ] && [ -d "${MP:-}" ]; then
+		umount "$MP" 2>/dev/null || true
+		rmdir "$MP" 2>/dev/null || true
+	fi
+}
+trap cleanup EXIT INT HUP TERM
+
+if [ ! -f binary/live/vmlinuz ] || [ ! -f binary/live/initrd.img ]; then
+	echo "$LABEL: expected binary/live/vmlinuz and initrd.img after syslinux stage" >&2
+	exit 1
+fi
+
+# Match lb config order (later files win in live-build); keep in sync with build-debian-live.sh default.
+APPEND='boot=live components quiet loglevel=3 systemd.show_status=no username=user hostname=bsafe-live'
+for f in config/source config/binary config/chroot config/common; do
+	[ -f "$f" ] || continue
+	line=$(grep -m1 '^LB_BOOTAPPEND_LIVE=' "$f" 2>/dev/null || true)
+	[ -n "$line" ] || continue
+	val=$(printf '%s\n' "$line" | sed -e 's/^LB_BOOTAPPEND_LIVE=//' -e 's/^"\(.*\)"$/\1/' -e "s/^'\(.*\)'$/\1/")
+	if [ -n "$val" ]; then
+		APPEND=$val
+		break
+	fi
+done
+
+if [ ! -d chroot ]; then
+	echo "$LABEL: chroot missing" >&2
+	exit 1
+fi
+if ! chroot chroot sh -c 'command -v grub-mkstandalone >/dev/null 2>&1'; then
+	echo "$LABEL: grub-mkstandalone missing in chroot (need grub-common + grub-efi-amd64-bin)" >&2
+	exit 1
+fi
+
+mkdir -p binary/boot
+rm -f "$EFIMG"
+# FAT image for El Torito EFI boot catalog
+truncate -s 32M "$EFIMG"
+mkfs.vfat -F 16 -n BSAFEEFI "$EFIMG"
+
+MP=$(mktemp -d)
+mount -o loop "$EFIMG" "$MP"
+mkdir -p "$MP/EFI/BOOT"
+
+CFG=chroot/tmp/bsafe-grub-embed.cfg
+OUT=chroot/tmp/bsafe-bootx64.efi
+rm -f "$CFG" "$OUT"
+
+{
+	printf '%s\n' 'set timeout=3' 'set default=0'
+	printf '%s\n' "menuentry 'BSAFE Recovery' {"
+	# Rufus ISO mode and some UEFI paths leave $root on the FAT efiboot image; find the ISO/live tree.
+	printf '%s\n' '  search --no-floppy --set=root --file /live/vmlinuz'
+	printf '%s\n' "  linux /live/vmlinuz ${APPEND}"
+	printf '%s\n' '  initrd /live/initrd.img'
+	printf '%s\n' '}'
+} >"$CFG"
+
+chroot chroot grub-mkstandalone \
+	-O x86_64-efi \
+	--modules='part_gpt part_msdos fat iso9660 normal linux echo reboot all_video search search_fs_file' \
+	--locales= \
+	-o /tmp/bsafe-bootx64.efi \
+	'boot/grub/grub.cfg=/tmp/bsafe-grub-embed.cfg'
+
+cp -f "$OUT" "$MP/EFI/BOOT/BOOTX64.EFI"
+rm -f "$CFG" "$OUT"
+
+umount "$MP"
+rmdir "$MP"
+MP=
+trap - EXIT INT HUP TERM
+
+echo "$LABEL: wrote $EFIMG (UEFI) + existing isolinux (BIOS)"

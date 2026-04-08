@@ -1,15 +1,15 @@
 # BSAFE Linux recovery (experimental)
 
-Minimal **live ISO** (on **Ubuntu/WSL** you get **Ubuntu** matching the host, e.g. noble; on **Debian** you get **bookworm**) with **Wi‑Fi** (**iwd** + **linux-firmware** / **firmware-linux**), **Ethernet**, **storage tools**, and optional **BSAFE** splash. Use this alongside **WinPE** when you want Linux’s driver stack for wireless.
+Minimal **live ISO** (on **Ubuntu/WSL** you get **Ubuntu** matching the host, e.g. noble; on **Debian** you get **bookworm**) with **Wi‑Fi** (**iwd** + **linux-firmware** / **firmware-linux**), **Ethernet**, **storage tools**, a **localhost web recovery UI** (browser kiosk, same flows as WinPE), plus a **text dialog** fallback. Use this alongside **WinPE** when you want Linux’s driver stack for wireless.
 
 ## This ISO is not WinPE (recovery “UI” here)
 
 | | **WinPE** (`tools/Build-RecoveryIso.ps1`) | **This Linux ISO** |
 |---|-------------------------------------------|---------------------|
-| **Graphical app** | **`bsafe_recovery_ui.exe`** (WPF) | **No WPF.** A **text dialog** menu at login (`bsafe-recovery-menu`) plus **`bsafe-recovery`** on the command line |
+| **Graphical app** | **`bsafe_recovery_ui.exe`** (WPF) | **No WPF.** **Web UI** at **`http://127.0.0.1:8765/`** (kiosk browser) driven by **`bsafe-recovery`**, plus **dialog** on the text console and CLI |
 | **Bootable USB on Windows** | ADK + `Build-RecoveryIso.ps1 -UsbDrive X` | Build **`.iso`** in WSL, then **[Rufus](https://rufus.ie/)** (or `dd` on Linux) to the USB stick |
 
-If you want the **same** WPF recovery window as on Windows, stay on the **WinPE** pipeline. Use **this repo** when you want a **Linux live** system (better Wi‑Fi firmware, `mount.cifs`, `bsafe-recovery` for list, repo-preview, browse, get, verify, restore, etc.).
+If you want the **identical** WPF binary as on Windows, stay on the **WinPE** pipeline. This Linux path adds a **second implementation**: HTML/CSS/JS plus a tiny **Python** server that only spawns **`bsafe-recovery`** with validated arguments (no shell). It is the closest practical match without shipping a separate desktop runtime (for example .NET GUI on Linux).
 
 ## Finish line: bootable USB from WSL
 
@@ -29,22 +29,44 @@ If you want the **same** WPF recovery window as on Windows, stay on the **WinPE*
 3. **Flash the stick on Windows** with [Rufus](https://rufus.ie/):
    - **Device:** your USB stick (for example **`F:`** when it is the empty target drive; Rufus lists the whole device, not only the letter).
    - **Boot selection:** the **`.iso`** from **`dist\`** (same file `Build-FromWindows.ps1` copies out of WSL).
-   - Click **START**. For Debian/Ubuntu hybrid ISOs, Rufus usually recommends **ISO image** mode; accept unless you know you need **DD** for a quirky PC.
+   - **UEFI PCs:** Ubuntu-target ISOs from this tree add a small **FAT EFI boot image** inside the hybrid ISO and run **`isohybrid -u`**, so the stick should enumerate as **UEFI bootable**, not only BIOS/isolinux. If the firmware is **UEFI-only** (no CSM), an older ISO without that path would not offer a boot entry; rebuild with a current **`build-debian-live.sh`**.
+   - **Partition scheme:** for pure UEFI, **GPT** is typical; Rufus usually picks this when you select the ISO.
+   - Click **START**. Try **ISO image** mode first. If you see **GRUB** but **vmlinuz not found**, use **DD image** mode or rebuild with the current EFI hook (embedded GRUB **search**es for `/live/vmlinuz`). If the firmware does not show the stick, try **DD** mode (verbatim write).
+   - **Secure Boot:** the embedded loader is **not** Microsoft-signed; you may need **Secure Boot off** or your own signing flow.
    - **Warning:** this **erases** that USB stick.
 
-4. **Boot** the PC from USB (UEFI or legacy per firmware; try UEFI first). Login user is **`user`** (live image). You should see the **BSAFE Linux Recovery** **dialog** menu (Wi‑Fi help, **list backups**, **repo-preview**, **browse list-dir**, **verify** quick or full, **restore** to a raw file, shell, etc.). **Wi‑Fi:** follow the menu or run **`iwctl`**. **Ethernet** usually comes up with DHCP. For a shell: **`bsafe-recovery list --repo /path/to/repo`**.
+4. **Boot** the PC from USB (UEFI or legacy per firmware; try UEFI first). User is **`user`**. **Graphical recovery** comes up on **tty7** (often **Alt+F7**); the kiosk browser opens **`http://127.0.0.1:8765/`**. **Alt+F1** shows the text console with a short hint; run **`bsafe-recovery-menu`** for the **dialog** UI. **Wi‑Fi:** web **Network** tab or **`iwctl`**. **Ethernet** usually gets DHCP. **CLI:** **`bsafe-recovery list --repo /path/to/repo`**.
 
 If the build fails, clear a bad live-build cache then retry: `sudo rm -rf /var/cache/live`
 
+### Why every run downloads “everything”
+
+By default **`build-debian-live.sh` deletes `recovery-linux/work/live-build/`** each time, so **debootstrap, chroot package installs, and binary stages** start from a clean tree. That is correct for release builds but slow for iteration.
+
+**Two caches matter:**
+
+| Cache | Where | What it does |
+|-------|--------|----------------|
+| **live-build package pool** | **`/var/cache/live/`** on the **WSL/Linux host** | Reuses downloaded `.deb` files between runs. You *do* have this unless you removed it. It does **not** skip re-installing them into a fresh chroot. |
+| **Workspace reuse** | **`recovery-linux/work/live-build/`** | Holds bootstrap/chroot/binary work. Only preserved if you do **not** wipe it. |
+
+**Faster iteration:** before `run-wsl-or-native-build.sh` or `build-debian-live.sh`, run:
+
+```bash
+export BSAFE_LB_KEEP_WORK=1
+```
+
+Then the script **keeps** `work/live-build/` and **`lb build`** can skip finished stages when inputs are unchanged. Also skips wiping the **CMake** build under that tree. Use a **full** clean build (unset `BSAFE_LB_KEEP_WORK` or `BSAFE_LB_KEEP_WORK=0`) after you change the live **distribution**, package set in a breaking way, or if **live-build** behaves oddly.
+
 ## Important limitation
 
-The **WPF** recovery app (**`bsafe_recovery_ui.exe`**) ships only on **WinPE**, not on this Linux live image.
+**`bsafe_recovery_ui.exe`** (WPF) does not run on Linux. This ISO ships a **separate web-based recovery console** that calls the same **`bsafe-recovery`** operations behind a small API (**`recovery-linux/recovery-webui/`**).
 
-This project is a **separate boot path** with strong hardware support. The Linux side already ships **`bsafe-recovery`** (CLI) and the **dialog** menu. A future **cross-platform UI** (e.g. Avalonia) is described in **`docs/developer/bsafe/RECOVERY_LINUX_PORT.md`**. **Wine** for the Windows exe is fragile and not recommended as the primary plan.
+For a **single native** binary GUI across OSes, something like **Avalonia** is still an option; see **`docs/developer/bsafe/RECOVERY_LINUX_PORT.md`**. **Wine** for the Windows exe is fragile and not recommended as the primary plan.
 
 ## Why Linux here
 
-Linux live images ship **broad Wi‑Fi firmware** and **kernel drivers** without fighting Windows **wlansvc** / NDIS / WinPE service merges. Many rescue distributions lean on that same stack.
+Linux live images ship **broad Wi‑Fi firmware** (**linux-firmware** / **firmware-linux**) and **kernel drivers** without fighting Windows **wlansvc** / NDIS / WinPE service merges. This ISO adds **iwd**, **iw**, and **rfkill**, plus **`bsafe-wifi-status`** and web **Network** / **Diagnostics** actions so operators can see block state and interfaces quickly (something the WinPE stack does not give you in the same way).
 
 ## Contents
 
@@ -53,7 +75,8 @@ Linux live images ship **broad Wi‑Fi firmware** and **kernel drivers** without
 | `install-build-deps.sh` | **`sudo bash` once** on Ubuntu/Debian/WSL: installs `live-build`, `xorriso`, etc. |
 | `build/build-debian-live.sh` | Creates a `live-build` workspace under `work/` and builds a hybrid ISO (run on **Debian or Ubuntu** with `live-build` installed). |
 | `build/write-usb.sh` | Writes that hybrid **`.iso`** to a **USB whole-disk** device with `dd` (Linux; confirmation required). |
-| `build/includes/` | Files merged into the live **chroot** (systemd units, helper scripts, **dialog** menu). |
+| `build/includes/` | Files merged into the live **chroot** (systemd, **sudoers**, **dialog** menu, **nodm** / Openbox kiosk, **`bsafe-wifi-status`**, etc.). |
+| `recovery-webui/` | **Python** **stdlib** server + static web app; copied to **`/opt/bsafe-recovery-web`** on the ISO. |
 | **`bsafe-recovery`** | Built from **`bsafe_recovery_linux/`** during **`build-debian-live.sh`** and installed to **`/usr/bin`** on the ISO (same repo checkout required). |
 | `assets/` | Place `banner-main.png` here (or let the script copy from `bsafe_ui/Assets/`). |
 | `Build-FromWindows.ps1` | **Windows:** runs the build inside **WSL**, **rsyncs off `/mnt/...`** to `/tmp`, copies the finished **`.iso`** to **`dist/`** (repo root). |
@@ -75,6 +98,8 @@ Default output: **`dist\*.iso`** at the repo root (folder is gitignored). Overri
 **Sudo:** `live-build` must run as root. From an IDE or automation there is **no TTY** for a password. Either open an **Ubuntu terminal** and run `bash recovery-linux/build/run-wsl-or-native-build.sh`, or configure **passwordless sudo** in WSL for your user. Otherwise the wrapper exits with an error instead of hanging.
 
 **Ubuntu 24.04 `lb config`:** that release uses an older-compatible `lb config` surface (no `--bootloaders` / `--debootstrap-options`). `build-debian-live.sh` probes `lb config --help` and passes the right flags for both Ubuntu and Debian hosts.
+
+**`lb_binary_syslinux` on Ubuntu 24.04+ (noble):** several upstream mismatches are addressed: (1) Default **`LB_SYSLINUX_THEME=ubuntu-oneiric`** pulls removed packages; the script strips **`LB_SYSLINUX_THEME=`** from top-level **`config/*`** files and sets **`LB_SYSLINUX_THEME="live-build"`** in **`config/source`**. (2) Ubuntu mode defaults **`LB_INITRAMFS=casper`** (kernel under **`binary/casper/`**), but stock isolinux only renames **`binary/live/vmlinuz-*`**; the script sets **`LB_INITRAMFS="live-boot"`** in **`config/source`** and drops **`binary_linux-image` / `binary_syslinux`** stage files so **`lb`** recopies the kernel into **`binary/live/`** after that change. **`ubuntu` + `live-boot`** otherwise defaults **`LB_INITSYSTEM=upstart`**, which installs **`live-config-upstart`** (gone on noble); the script sets **`LB_INITSYSTEM="systemd"`** and clears **`.build/chroot_live-packages`** when applying these overrides. (3) Stock **`/usr/share/live/build/bootloaders/isolinux`** symlinks point at **`/usr/lib/syslinux/isolinux.bin`** and **`vesamenu.c32`**, but noble ships **`/usr/lib/ISOLINUX/isolinux.bin`** and **`.c32`** modules under **`/usr/lib/syslinux/modules/bios/`**; the script seeds **`config/bootloaders/isolinux`** with real files from the **build host**. (4) **`lb_binary_syslinux`** still runs Ubuntu **gfxboot** steps and an unconditional **bootlogo** **cpio** pass that fail without **gfxboot-theme-ubuntu**; for Ubuntu live targets the script applies **`patch_lb_binary_syslinux_noble.py`** to **`/usr/lib/live/build/lb_binary_syslinux`** for the duration of **`lb build`** (restored on exit from **`lb_binary_syslinux.bsafe-noble-orig`**). The same patch switches splash rendering from **`rsvg`** to **`rsvg-convert`** (noble’s **`librsvg2-bin`** does not ship **`/usr/bin/rsvg`**; **`chroot … /usr/bin/env -i … rsvg`** would fail even with an includes shim if that shim never landed in the tree). Chroot packages include **`librsvg2-bin`**, **`syslinux-utils`**, and **`bsafe.list.binary`** as before. Delete **`.bsafe-noble-orig`** after **`apt upgrade live-build`**. If an old BSAFE stub replaced **`lb_binary_syslinux`**, restore from **`lb_binary_syslinux.bsafe-orig`** or reinstall **`live-build`**.
 
 **Wrong mirror (`archive.ubuntu.com/.../bookworm`):** when building **Debian** live on Ubuntu, the script sets `--mode debian` and `deb.debian.org` mirrors.
 
@@ -114,12 +139,16 @@ bash /mnt/d/BSAFE/recovery-linux/build/run-wsl-or-native-build.sh
 Yes. Use **WSL2** with an **Ubuntu** or **Debian** distro (not WSL1 if you can avoid it).
 
 1. **Install packages inside WSL**, same as on native Linux, for example:
-   `sudo apt update && sudo apt install -y live-build debootstrap squashfs-tools xorriso isolinux syslinux`
+   `sudo apt update && sudo apt install -y live-build debootstrap squashfs-tools xorriso isolinux syslinux syslinux-common`
 2. **Work on the Linux filesystem**, not `/mnt/d/...`. `live-build` uses chroots, many small files, and root-owned artifacts; builds on **drvfs** (`/mnt/c`, `/mnt/d`) are often **slow** and can hit permission or metadata quirks. Copy or clone the repo to something like `~/src/BSAFE`, then:
    `cd ~/src/BSAFE/recovery-linux/build && sudo ./build-debian-live.sh`
 3. **Read the ISO from Windows** via `\\wsl$\Ubuntu\home\you\src\BSAFE\recovery-linux\work\live-build\` (distro name may differ), or `cp` the `.iso` to `/mnt/d/BSAFE/dist/`.
 
 If `lb build` fails in WSL (uncommon on recent WSL2, but possible around loop devices or `isohybrid`), run the same script on a **native Linux** machine or VM; the script does not require Windows.
+
+### Troubleshooting: `cp: cannot stat '/root/isolinux/isolinux.bin'` (or `vesamenu.c32`)
+
+That path appears inside **`lb_binary_syslinux`** when it runs **`cp -aL /root/isolinux/...`** after copying the **live-build** isolinux theme into the chroot. On **Ubuntu 24.04+**, the theme’s **symlinks** point at paths that no longer exist; the script **pre-materializes** **`config/bootloaders/isolinux`** on the **build host** and patches **`lb_binary_syslinux`** as described above. Use a current **`build-debian-live.sh`**, **`python3`** on the host, and a **clean** **`work/live-build`** when testing (unset **`BSAFE_LB_KEEP_WORK`** once).
 
 ## Firmware and non-free
 
@@ -135,7 +164,7 @@ On the live system, **`bsafe-recovery`** is on **`PATH`**; the login **dialog** 
 
 ```bash
 sudo apt update
-sudo apt install -y live-build debootstrap squashfs-tools xorriso isolinux syslinux
+sudo apt install -y live-build debootstrap squashfs-tools xorriso isolinux syslinux syslinux-common
 
 cd recovery-linux/build
 sudo ./build-debian-live.sh
@@ -171,11 +200,13 @@ cd recovery-linux/build
 sudo ./build-debian-live.sh
 ```
 
-## Splash
+## Look and feel
 
-A **framebuffer splash** (`fbi`) shows **`banner-main.png`** for a few seconds early in `multi-user.target`, then normal getty remains. Replace the image under `assets/` or keep the Windows tree copy in `bsafe_ui/Assets/banner-main.png` for the script to pick up.
+Boot uses **quiet** kernel output where possible. **nodm** starts **Xorg** + **Openbox** + **Chromium** (Debian live) or **Epiphany** (Ubuntu live, avoids snap Chromium) in a kiosk window toward **`http://127.0.0.1:8765/`**. **`bsafe-recovery-web.service`** runs **`python3 /opt/bsafe-recovery-web/server.py`** as **`user`**, binding **127.0.0.1** only. On **tty1** you get a short hint instead of the auto **dialog** menu when **nodm** is enabled; run **`bsafe-recovery-menu`** if you want the text UI. Optional **`banner-main.png`** remains available for **`fbi`** from a shell; **dialog** still uses **`/etc/dialogrc`**.
+
+To hack the UI, edit **`recovery-linux/recovery-webui/static/`** and rebuild the ISO. Optional env: **`BSAFE_RECOVERY_WEB_BIND`**, **`BSAFE_RECOVERY_WEB_PORT`**, **`BSAFE_RECOVERY_BIN`**.
 
 ## Next steps (product)
 
-- **Full BSAFE recovery on Linux:** see **[`docs/developer/bsafe/RECOVERY_LINUX_PORT.md`](../docs/developer/bsafe/RECOVERY_LINUX_PORT.md)** and **`bsafe_recovery_linux/`** (CMake builds **`bsafe-recovery`** with **`list`**, **`repo-preview`**, **`browse`**, **`get`**, **`verify`** (quick and full with OpenSSL), and **`restore`** raw to a file or block device). The live **dialog** menu exposes the common flows; **`iwd`** and shell access remain for advanced use.
+- **Full BSAFE recovery on Linux:** see **[`docs/developer/bsafe/RECOVERY_LINUX_PORT.md`](../docs/developer/bsafe/RECOVERY_LINUX_PORT.md)** and **`bsafe_recovery_linux/`** (CMake builds **`bsafe-recovery`** with **`list`**, **`repo-preview`**, **`browse`**, **`get`**, **`verify`** (quick and full with OpenSSL), and **`restore`** raw to a file or block device). The **web UI** and **dialog** menu expose the common flows; **`iwd`** and shell access remain for advanced use.
 - Sign **Secure Boot** if required (separate effort; Debian live + SB is non-trivial).

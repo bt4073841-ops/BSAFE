@@ -1,0 +1,30 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <UseWPF>true</UseWPF>
+    <RootNamespace>Bsafe.PeBuilder</RootNamespace>
+    <AssemblyName>BSAFE.PeBuilder</AssemblyName>
+    <ApplicationIcon>..\bsafe_ui\Assets\bsafe_gui.ico</ApplicationIcon>
+    <Product>BSAFE PE Builder</Product>
+    <Description>Build BSAFE WinPE recovery USB or ISO using the Windows ADK and tools\Build-RecoveryIso.ps1.</Description>
+    <Company>BSAFE Software</Company>
+    <Copyright>Copyright (C) BSAFE Software</Copyright>
+    <RuntimeIdentifiers>win-x64</RuntimeIdentifiers>
+  </PropertyGroup>
+
+  <!-- After publish: optional bundle (tools + RecoveryMedia + dist\recovery-publish). Example:
+       dotnet publish -c Release -r win-x64 -p:PublishSingleFile=true -p:SelfContained=true -p:StagePeBuilderBundle=true
+       Or use Properties\PublishProfiles\Win64-SelfContained.pubxml -->
+  <Target Name="StagePeBuilderBundleAfterPublish" AfterTargets="Publish" Condition="'$(StagePeBuilderBundle)'=='true'">
+    <!-- Trim PublishDir so the path does not end with \ before the closing quote (cmd.exe treats \" as an escaped quote and breaks -BundleRoot). -->
+    <PropertyGroup>
+      <_PeBuilderPublishTrimmed>$([System.Text.RegularExpressions.Regex]::Replace('$(PublishDir)', '[\\/]+$$', ''))</_PeBuilderPublishTrimmed>
+      <_PeBuilderBundleRoot>$([System.IO.Path]::GetFullPath('$(_PeBuilderPublishTrimmed)'))</_PeBuilderBundleRoot>
+      <_PeBuilderRepoRoot>$([System.IO.Path]::GetFullPath('$(MSBuildProjectDirectory)\..'))</_PeBuilderRepoRoot>
+    </PropertyGroup>
+    <Exec Command="powershell.exe -NoProfile -ExecutionPolicy Bypass -File &quot;$(MSBuildProjectDirectory)\..\tools\Stage-PeBuilderBundle.ps1&quot; -RepoRoot &quot;$(_PeBuilderRepoRoot)&quot; -BundleRoot &quot;$(_PeBuilderBundleRoot)&quot;" />
+  </Target>
+</Project>

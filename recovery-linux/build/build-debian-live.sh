@@ -11,6 +11,17 @@ REPO_ROOT=$(cd "$RECOVERY_LINUX/.." && pwd)
 WORK="$RECOVERY_LINUX/work/live-build"
 BSAFE_CLI_SRC="$REPO_ROOT/bsafe_recovery_linux"
 
+# WSL drvfs (/mnt/c, /mnt/d, …) often breaks debootstrap (tar extract fails) and leaves a broken chroot;
+# follow-up errors can look like env/apt-get noise. Build from ext4 via run-wsl-or-native-build.sh instead.
+RECOVERY_LINUX_REAL=$(readlink -f "$RECOVERY_LINUX")
+if [[ "$RECOVERY_LINUX_REAL" == /mnt/* ]]; then
+  echo "ERROR: recovery-linux is on drvfs ($RECOVERY_LINUX_REAL). Do not run this script here." >&2
+  echo "From the BSAFE repo root (any path), run:" >&2
+  echo "  bash recovery-linux/build/run-wsl-or-native-build.sh" >&2
+  echo "That copies recovery-linux + bsafe_recovery_linux under /tmp and runs the ISO build there." >&2
+  exit 1
+fi
+
 if [ "$(id -u)" -ne 0 ]; then
   echo "Run as root (live-build needs chroot): sudo $0" >&2
   exit 1
@@ -64,8 +75,18 @@ if [ "$LIVE_FAMILY" = "debian" ]; then
   fi
 fi
 
-rm -rf "$WORK"
-mkdir -p "$WORK"
+# Default: wipe the workspace every run (predictable, slow). For day-to-day iteration set
+#   BSAFE_LB_KEEP_WORK=1
+# to reuse bootstrap/chroot/binary artifacts under work/live-build/ when live-build allows it.
+# Host package pool still lives under /var/cache/live/ (see README); do not delete that between builds
+# unless you are fixing a corrupted cache.
+if [ "${BSAFE_LB_KEEP_WORK:-0}" = "1" ]; then
+  echo "== BSAFE: BSAFE_LB_KEEP_WORK=1 — reusing workspace $WORK (incremental lb build) =="
+  mkdir -p "$WORK"
+else
+  rm -rf "$WORK"
+  mkdir -p "$WORK"
+fi
 cd "$WORK"
 
 LB_HELP="$(lb config --help 2>&1 || true)"
@@ -80,7 +101,7 @@ if [ "$LIVE_FAMILY" = "ubuntu" ]; then
     --memtest none
     --security false
     --archive-areas "main restricted universe multiverse"
-    --bootappend-live "boot=live components quiet username=user hostname=bsafe-live"
+    --bootappend-live "boot=live components quiet loglevel=3 systemd.show_status=no username=user hostname=bsafe-live"
   )
 else
   echo "== BSAFE live target: Debian $LIVE_DIST =="
@@ -91,17 +112,25 @@ else
     --memtest none
     --security false
     --archive-areas "main contrib non-free non-free-firmware"
-    --bootappend-live "boot=live components quiet username=user hostname=bsafe-live"
+    --bootappend-live "boot=live components quiet loglevel=3 systemd.show_status=no username=user hostname=bsafe-live"
   )
 fi
 
+# Never use --bootloader grub alone: it pulls grub-legacy (removed on Ubuntu 24.04+).
+# Ubuntu noble+: default LB_SYSLINUX_THEME ubuntu-oneiric pulls gfxboot-theme-ubuntu and
+# syslinux-themes-ubuntu-oneiric (removed from the archive). We override theme to live-build
+# (see bsafe_fix_ubuntu_syslinux_theme) and keep syslinux in the image so isolinux/ exists.
 if printf '%s\n' "$LB_HELP" | grep -qF -- '--bootloaders'; then
-  LB_ARGS+=(--bootloaders grub-efi,grub-pc)
-elif printf '%s\n' "$LB_HELP" | grep -qE -- '--bootloader[[:space:]]'; then
-  LB_ARGS+=(--bootloader grub)
+  LB_ARGS+=(--bootloaders syslinux,grub-efi,grub-pc)
 fi
 if printf '%s\n' "$LB_HELP" | grep -qF -- '--updates'; then
   LB_ARGS+=(--updates true)
+fi
+if printf '%s\n' "$LB_HELP" | grep -qF -- '--cache-packages'; then
+  LB_ARGS+=(--cache-packages true)
+fi
+if printf '%s\n' "$LB_HELP" | grep -qF -- '--cache'; then
+  LB_ARGS+=(--cache true)
 fi
 if printf '%s\n' "$LB_HELP" | grep -qF -- '--debootstrap-options'; then
   LB_ARGS+=(--debootstrap-options "--variant=minbase --include=ca-certificates,openssl")
@@ -128,7 +157,153 @@ else
   fi
 fi
 
-lb config "${LB_ARGS[@]}"
+# Ubuntu live-build ships /etc/live/build.conf defaults that still pull syslinux + gfxboot-theme-ubuntu
+# (removed from noble). --ignore-system-defaults stops that when generating config.
+LB_CONFIG_PREFIX=()
+if [ "$LIVE_FAMILY" = "ubuntu" ] && printf '%s\n' "$LB_HELP" | grep -qF -- '--ignore-system-defaults'; then
+  LB_CONFIG_PREFIX=(--ignore-system-defaults)
+fi
+
+lb config "${LB_CONFIG_PREFIX[@]}" "${LB_ARGS[@]}"
+
+# Hard override: Ubuntu's lb often omits --bootloaders from --help, so lb config never sets ours.
+# Host defaults can also list syslinux twice. Strip every LB_BOOTLOADERS= line, then set once.
+bsafe_fix_bootloaders_no_legacy() {
+  local c="$WORK/config/common"
+  mkdir -p "$WORK/config"
+  [[ -f "$c" ]] || touch "$c"
+  local bl note tmp
+  if [ "$LIVE_FAMILY" = "ubuntu" ]; then
+    bl="syslinux grub-efi grub-pc"
+    note="# BSAFE: Ubuntu — syslinux + GRUB; theme overridden to live-build (no gfxboot / oneiric metapackages)."
+  else
+    bl="syslinux grub-efi grub-pc"
+    note="# BSAFE: Debian — syslinux + GRUB2; grub-legacy not used."
+  fi
+  tmp=$(mktemp)
+  grep -v '^LB_BOOTLOADERS=' "$c" >"$tmp" || true
+  mv -f "$tmp" "$c"
+  printf '%s\nLB_BOOTLOADERS="%s"\n' "$note" "$bl" >>"$c"
+}
+bsafe_fix_bootloaders_no_legacy
+
+# Ubuntu mode defaults LB_INITRAMFS to casper, so lb_binary_linux-image puts vmlinuz under
+# binary/casper/. Stock isolinux live.cfg.in handling in lb_binary_syslinux only moves
+# binary/live/vmlinuz-*, so we force live-boot layout to match our live-boot packages and theme.
+# With ubuntu + live-boot, live-build defaults LB_INITSYSTEM to upstart, which pulls the removed
+# live-config-upstart package on noble; force systemd to match live-config-systemd in the image.
+# Strip LB_* lines from config/* and set all three in config/source (sourced last).
+bsafe_fix_ubuntu_syslinux_theme() {
+  if [ "$LIVE_FAMILY" != "ubuntu" ]; then
+    return 0
+  fi
+  mkdir -p "$WORK/config"
+  local f tmp
+  while IFS= read -r f; do
+    grep -qE '^(LB_SYSLINUX_THEME|LB_INITRAMFS|LB_INITSYSTEM|GENISOIMAGE_OPTIONS_EXTRA|ISOHYBRID_OPTIONS)=' "$f" || continue
+    tmp=$(mktemp)
+    grep -vE '^(LB_SYSLINUX_THEME|LB_INITRAMFS|LB_INITSYSTEM|GENISOIMAGE_OPTIONS_EXTRA|ISOHYBRID_OPTIONS)=' "$f" >"$tmp"
+    mv -f "$tmp" "$f"
+  done < <(find "$WORK/config" -maxdepth 1 -type f 2>/dev/null)
+  touch "$WORK/config/source"
+  tmp=$(mktemp)
+  grep -vE '^(LB_SYSLINUX_THEME|LB_INITRAMFS|LB_INITSYSTEM|GENISOIMAGE_OPTIONS_EXTRA|ISOHYBRID_OPTIONS)=' "$WORK/config/source" >"$tmp" || true
+  mv -f "$tmp" "$WORK/config/source"
+  printf '\n# BSAFE: noble: live-boot + systemd + binary/live kernels (not casper/upstart).\nLB_SYSLINUX_THEME="live-build"\nLB_INITRAMFS="live-boot"\nLB_INITSYSTEM="systemd"\n' >>"$WORK/config/source"
+  # UEFI: second El Torito entry + FAT efiboot.img (0800-bsafe-efibootimg.binary); isohybrid -u for GPT USB.
+  printf '\n# BSAFE: UEFI hybrid (Rufus / bare UEFI) alongside isolinux.\nGENISOIMAGE_OPTIONS_EXTRA="-eltorito-alt-boot -e boot/efiboot.img -no-emul-boot -boot-load-size 4"\nISOHYBRID_OPTIONS="-u"\n' >>"$WORK/config/source"
+  # If a prior run used casper, wrong init stack, or stale ISO/hook stages, force rebuild.
+  rm -f "$WORK/.build/binary_linux-image" "$WORK/.build/binary_syslinux" "$WORK/.build/chroot_live-packages" \
+    "$WORK/.build/binary_hooks" "$WORK/.build/binary_iso" 2>/dev/null || true
+}
+bsafe_fix_ubuntu_syslinux_theme
+
+# Ubuntu 24.04+: stock /usr/share/live/build/bootloaders/isolinux symlinks point at
+# /usr/lib/syslinux/{isolinux.bin,vesamenu.c32}, but Noble uses /usr/lib/ISOLINUX/isolinux.bin and
+# modules under /usr/lib/syslinux/modules/bios/. cp -aL inside the chroot then fails. Seeding
+# config/bootloaders/isolinux with real files makes lb_binary_syslinux use that tree first.
+bsafe_seed_ubuntu_isolinux_bootloader() {
+  if [ "$LIVE_FAMILY" != "ubuntu" ]; then
+    return 0
+  fi
+  local src="/usr/share/live/build/bootloaders/isolinux"
+  local iso vesadir f
+  if [ -f /usr/lib/ISOLINUX/isolinux.bin ]; then
+    iso="/usr/lib/ISOLINUX/isolinux.bin"
+  elif [ -f /usr/lib/syslinux/isolinux.bin ]; then
+    iso="/usr/lib/syslinux/isolinux.bin"
+  else
+    echo "ERROR: isolinux.bin not found on build host (install isolinux / syslinux-common)." >&2
+    exit 1
+  fi
+  if [ -d /usr/lib/syslinux/modules/bios ] && compgen -G "/usr/lib/syslinux/modules/bios/*.c32" >/dev/null; then
+    vesadir="/usr/lib/syslinux/modules/bios"
+  elif [ -f /usr/lib/syslinux/vesamenu.c32 ]; then
+    vesadir="/usr/lib/syslinux"
+  else
+    echo "ERROR: vesamenu.c32 / bios modules not found on build host (install syslinux-common)." >&2
+    exit 1
+  fi
+  mkdir -p "$WORK/config/bootloaders/isolinux"
+  for f in install.cfg isolinux.cfg live.cfg.in menu.cfg splash.svg.in stdmenu.cfg; do
+    [ -f "$src/$f" ] && cp -a "$src/$f" "$WORK/config/bootloaders/isolinux/"
+  done
+  cp -f "$iso" "$WORK/config/bootloaders/isolinux/isolinux.bin"
+  cp -a "$vesadir"/*.c32 "$WORK/config/bootloaders/isolinux/"
+  echo "== BSAFE: seeded config/bootloaders/isolinux from host ($iso + $vesadir/*.c32) =="
+}
+bsafe_seed_ubuntu_isolinux_bootloader
+
+# If a previous BSAFE run replaced lb_binary_syslinux with a stub, restore the original once.
+bsafe_restore_stale_lb_binary_syslinux_host() {
+  local f="/usr/lib/live/build/lb_binary_syslinux"
+  [ -f "${f}.bsafe-orig" ] || return 0
+  [ -f "$f" ] || return 0
+  if grep -q 'BSAFE: skipping lb_binary_syslinux' "$f" 2>/dev/null; then
+    echo "== BSAFE: restoring $f from ${f}.bsafe-orig (removing old skip stub) ==" >&2
+    mv -f "${f}.bsafe-orig" "$f"
+  fi
+}
+
+# Ubuntu live + live-build theme: skip gfxboot tar and bootlogo cpio when files are absent (noble).
+# Restore host script on script exit so apt's live-build is not left modified.
+bsafe_restore_lb_binary_syslinux_noble() {
+  local x=/usr/lib/live/build/lb_binary_syslinux
+  trap - EXIT INT HUP TERM 2>/dev/null || true
+  if [ -f "${x}.bsafe-noble-orig" ]; then
+    cp -a "${x}.bsafe-noble-orig" "$x" 2>/dev/null || true
+  fi
+}
+
+bsafe_apply_lb_binary_syslinux_noble_patch() {
+  if [ "$LIVE_FAMILY" != "ubuntu" ]; then
+    return 0
+  fi
+  if ! command -v python3 >/dev/null 2>&1; then
+    echo "ERROR: python3 required for Ubuntu ISO build (apt install python3)." >&2
+    exit 1
+  fi
+  local LBBS=/usr/lib/live/build/lb_binary_syslinux
+  local PATCH="$SCRIPT_DIR/patch_lb_binary_syslinux_noble.py"
+  if [ ! -f "$PATCH" ]; then
+    echo "ERROR: missing $PATCH" >&2
+    exit 1
+  fi
+  if [ ! -f "$LBBS" ]; then
+    echo "ERROR: $LBBS not found (install live-build)" >&2
+    exit 1
+  fi
+  if [ ! -f "${LBBS}.bsafe-noble-orig" ]; then
+    cp -a "$LBBS" "${LBBS}.bsafe-noble-orig"
+    echo "== BSAFE: saved ${LBBS}.bsafe-noble-orig (delete after: apt upgrade live-build) =="
+  fi
+  cp -a "${LBBS}.bsafe-noble-orig" "$LBBS"
+  python3 "$PATCH" "$LBBS" || {
+    echo "ERROR: patch_lb_binary_syslinux_noble.py failed (live-build version mismatch?)" >&2
+    exit 1
+  }
+  trap 'bsafe_restore_lb_binary_syslinux_noble' EXIT INT HUP TERM
+}
 
 mkdir -p config/package-lists
 if [ "$LIVE_FAMILY" = "ubuntu" ]; then
@@ -146,8 +321,13 @@ openssl
 # Firmware (Ubuntu metapackage)
 linux-firmware
 
+# Session bus for Epiphany (GNOME Web) under nodm
+dbus-user-session
+
 # Network
 iwd
+iw
+rfkill
 openssh-client
 curl
 wget
@@ -165,11 +345,35 @@ cryptsetup-bin
 nvme-cli
 smartmontools
 rsync
+usbutils
+pciutils
 
-# UI / splash
+# live-build syslinux theme "live-build" uses rsvg in the chroot
+librsvg2-bin
+
+# isohybrid for iso-hybrid lives in syslinux-utils on Ubuntu (not in syslinux alone)
+syslinux-utils
+
+# grub-mkstandalone for UEFI efiboot.img (0800-bsafe-efibootimg.binary)
+grub-common
+grub-efi-amd64-bin
+
+# UI (text recovery shell; fbi optional for local use)
 dialog
 fbi
 kbd
+
+# Graphical recovery web UI (Python server on 127.0.0.1:8765 + kiosk browser via nodm)
+python3
+xserver-xorg-core
+xserver-xorg-input-libinput
+xserver-xorg-video-vesa
+xserver-xorg-video-fbdev
+openbox
+nodm
+wmctrl
+x11-utils
+epiphany-browser
 
 less
 nano
@@ -190,8 +394,13 @@ openssl
 firmware-linux-free
 firmware-linux
 
+# Session bus for Epiphany (GNOME Web) under nodm
+dbus-user-session
+
 # Network
 iwd
+iw
+rfkill
 openssh-client
 curl
 wget
@@ -209,23 +418,62 @@ cryptsetup-bin
 nvme-cli
 smartmontools
 rsync
+usbutils
+pciutils
 
-# UI / splash
+# isohybrid for iso-hybrid (package split safety on newer distros)
+syslinux-utils
+
+# UI (text recovery shell; fbi optional for local use)
 dialog
 fbi
 kbd
+
+# Graphical recovery web UI (Python server on 127.0.0.1:8765 + kiosk browser via nodm)
+python3
+xserver-xorg-core
+xserver-xorg-input-libinput
+xserver-xorg-video-vesa
+xserver-xorg-video-fbdev
+openbox
+nodm
+wmctrl
+x11-utils
+chromium
 
 less
 nano
 PKGS
 fi
 
+# Binary-stage packages: genisoimage/syslinux/isohybrid in the chroot for lb_binary_iso / lb_binary_syslinux.
+cat > config/package-lists/bsafe.list.binary << 'BINPKGS'
+isolinux
+syslinux-common
+syslinux
+syslinux-utils
+BINPKGS
+
 mkdir -p config/includes.chroot_after_packages
 rsync -a "$SCRIPT_DIR/includes/" config/includes.chroot_after_packages/
+# live-build invokes `rsvg`; noble only provides rsvg-convert (see includes/usr/bin/rsvg shim).
+chmod 0755 config/includes.chroot_after_packages/usr/bin/rsvg 2>/dev/null || true
+
+WEBUI_SRC="$RECOVERY_LINUX/recovery-webui"
+if [ ! -f "$WEBUI_SRC/server.py" ] || [ ! -d "$WEBUI_SRC/static" ]; then
+  echo "ERROR: recovery web UI missing at $WEBUI_SRC (need server.py and static/)." >&2
+  exit 1
+fi
+mkdir -p config/includes.chroot_after_packages/opt/bsafe-recovery-web
+cp -a "$WEBUI_SRC/server.py" config/includes.chroot_after_packages/opt/bsafe-recovery-web/
+cp -a "$WEBUI_SRC/static" config/includes.chroot_after_packages/opt/bsafe-recovery-web/
+chmod 0755 config/includes.chroot_after_packages/opt/bsafe-recovery-web/server.py
 
 echo "== Building bsafe-recovery (Release) for live image =="
 BSAFE_CMAKE_BUILD="$WORK/bsafe-recovery-cmake-build"
-rm -rf "$BSAFE_CMAKE_BUILD"
+if [ "${BSAFE_LB_KEEP_WORK:-0}" != "1" ]; then
+  rm -rf "$BSAFE_CMAKE_BUILD"
+fi
 cmake -S "$BSAFE_CLI_SRC" -B "$BSAFE_CMAKE_BUILD" -DCMAKE_BUILD_TYPE=Release
 cmake --build "$BSAFE_CMAKE_BUILD" --parallel "$(nproc 2>/dev/null || getconf _NPROCESSORS_ONLN 2>/dev/null || echo 4)"
 mkdir -p config/includes.chroot_after_packages/usr/bin
@@ -234,6 +482,16 @@ strip config/includes.chroot_after_packages/usr/bin/bsafe-recovery 2>/dev/null |
 
 mkdir -p config/hooks/normal
 install -m0755 "$SCRIPT_DIR/hooks/normal/9999-bsafe.chroot" config/hooks/normal/9999-bsafe.chroot
+# CRLF in hook shebangs makes Linux report "not found" (interpreter /bin/sh\r). Strip after copy from Windows trees.
+sed -i 's/\r$//' config/hooks/normal/9999-bsafe.chroot
+
+if [ "$LIVE_FAMILY" = "ubuntu" ]; then
+  mkdir -p config/hooks
+  install -m0755 "$SCRIPT_DIR/hooks/binary/0800-bsafe-efibootimg.binary" config/hooks/0800-bsafe-efibootimg.binary
+  sed -i 's/\r$//' config/hooks/0800-bsafe-efibootimg.binary
+else
+  rm -f config/hooks/0800-bsafe-efibootimg.binary
+fi
 
 BANNER_SRC=""
 for candidate in "$RECOVERY_LINUX/assets/banner-main.png" "$REPO_ROOT/bsafe_ui/Assets/banner-main.png"; do
@@ -251,6 +509,18 @@ else
 fi
 
 echo "Starting lb build (this takes a while)..."
+# Re-apply in case any step touched config.
+bsafe_fix_bootloaders_no_legacy
+bsafe_fix_ubuntu_syslinux_theme
+bsafe_seed_ubuntu_isolinux_bootloader
+bsafe_restore_stale_lb_binary_syslinux_host
+bsafe_apply_lb_binary_syslinux_noble_patch
+if [ "$LIVE_FAMILY" = "ubuntu" ]; then
+  echo "== BSAFE: Ubuntu bootloaders (common) + live-build overrides (config/source):"
+  grep -E '^LB_BOOTLOADERS=' "$WORK/config/common" 2>/dev/null || true
+  grep -E '^(LB_SYSLINUX_THEME|LB_INITRAMFS|LB_INITSYSTEM|GENISOIMAGE_OPTIONS_EXTRA|ISOHYBRID_OPTIONS)=' "$WORK/config/source" 2>/dev/null || true
+fi
+
 lb build
 
 ISO=$(find . -maxdepth 2 -name "*.iso" -type f | head -n1 || true)

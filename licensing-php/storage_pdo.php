@@ -454,6 +454,9 @@ class PdoStore implements LicensingStorageInterface {
             return ['created' => false, 'licenseKey' => null];
         }
         if ($this->hasPaymentByProviderId($provider, $providerId)) {
+            if (empty($params['returnExistingLicenseKey'])) {
+                return ['created' => false, 'licenseKey' => null];
+            }
             $st = $this->pdo->prepare('SELECT l.license_key FROM payments p JOIN licenses l ON l.id = p.license_id WHERE p.provider = ? AND p.provider_payment_id = ?');
             $st->execute([$provider, $providerId]);
             $row = $st->fetch(PDO::FETCH_ASSOC);
@@ -783,6 +786,22 @@ class PdoStore implements LicensingStorageInterface {
         return $st->rowCount();
     }
 
+    public function deleteActivityLogOlderThan(string $createdBeforeIso): int {
+        $cut = substr($createdBeforeIso, 0, 32);
+        $st = $this->pdo->prepare('DELETE FROM activity_log WHERE created_at < ?');
+        $st->execute([$cut]);
+        return $st->rowCount();
+    }
+
+    public function deleteSecurityAuditOlderThan(string $createdBeforeIso): int {
+        $cut = substr($createdBeforeIso, 0, 32);
+        $st = $this->pdo->prepare(
+            "DELETE FROM audit_log WHERE created_at < ? AND (event_type LIKE 'auth.%' OR event_type LIKE 'attack.%')"
+        );
+        $st->execute([$cut]);
+        return $st->rowCount();
+    }
+
     public function addAuditEvent(string $eventType, string $detail, string $now): void {
         $st = $this->pdo->prepare('INSERT INTO audit_log(created_at,event_type,detail) VALUES(?,?,?)');
         $st->execute([$now, substr($eventType, 0, 64), substr($detail, 0, 4096)]);
@@ -797,6 +816,17 @@ class PdoStore implements LicensingStorageInterface {
             $st = $this->pdo->prepare('SELECT id, created_at AS createdAt, event_type AS eventType, detail FROM audit_log ORDER BY id DESC LIMIT ?');
             $st->execute([$lim]);
         }
+        return $st->fetchAll(PDO::FETCH_ASSOC);
+    }
+
+    public function listSecurityAuditEvents(int $limit = 200): array {
+        $lim = max(1, min(15000, $limit));
+        $st = $this->pdo->prepare(
+            "SELECT id, created_at AS createdAt, event_type AS eventType, detail FROM audit_log
+             WHERE event_type LIKE 'auth.%' OR event_type LIKE 'attack.%'
+             ORDER BY id DESC LIMIT ?"
+        );
+        $st->execute([$lim]);
         return $st->fetchAll(PDO::FETCH_ASSOC);
     }
 

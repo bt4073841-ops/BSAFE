@@ -4,16 +4,20 @@
   --bsafe-panel-border-inner-hover:#f9fafb;
 }
 *{margin:0;padding:0;box-sizing:border-box}
+html{background:#0b0f19}
 body{
 font-family:'Segoe UI',system-ui,-apple-system,sans-serif;
 color:#d1d5db;
 min-height:100vh;
 display:flex;
-flex-direction:column
+flex-direction:column;
+/* Stacking context so the background layer (z-index:0) sits above html but below chrome (z-index:1). */
+isolation:isolate
 }
-body:not(.bsafe-admin-page){background:#0b0f19}
+/* Solid body paint was covering #bsafe-bg-layer when it used z-index:-1; keep portal body transparent so the tile shows. */
+body:not(.bsafe-admin-page){background:transparent}
 body.bsafe-admin-page{background:#0b0f19}
-#bsafe-bg-layer{position:fixed;inset:0;z-index:-1;pointer-events:none;background:#0b0f19}
+#bsafe-bg-layer{position:fixed;inset:0;z-index:0;pointer-events:none;background:#0b0f19}
 #bsafe-bg-layer:not(.bsafe-bg-admin){
   background:
     radial-gradient(1200px 600px at 20% -10%,rgba(37,99,235,.16),transparent 60%),
@@ -25,7 +29,7 @@ body.bsafe-admin-page{background:#0b0f19}
   background-repeat:no-repeat,no-repeat,repeat
 }
 
-nav{background:#111827;border-bottom:1px solid #1f2937;padding:.75rem 2rem;display:flex;align-items:center;gap:1.5rem;flex-wrap:wrap;min-height:52px}
+nav{background:#111827;border-bottom:none;padding:.75rem 2rem;display:flex;align-items:center;gap:1.5rem;flex-wrap:wrap;min-height:52px;position:relative;z-index:1}
 nav .nav-links{display:flex;align-items:center;gap:1.5rem;flex-wrap:wrap}
 nav a{color:#9ca3af;text-decoration:none;font-size:.9rem;transition:color .15s;white-space:nowrap}
 nav a:hover{color:#fff}
@@ -36,6 +40,19 @@ nav .nav-user{max-width:180px;overflow:hidden;text-overflow:ellipsis;white-space
 .nav-toggle{display:none;background:transparent;border:0;cursor:pointer;padding:.5rem;flex-direction:column;gap:5px;align-items:center;justify-content:center;color:#9ca3af}
 .nav-toggle-bar{display:block;width:22px;height:2px;background:currentColor;border-radius:1px}
 .nav-mobile-backdrop{display:none}
+
+/* Staging gate (gate_page.php): in-flow sections must stack above #bsafe-bg-layer (z-index:0). */
+body.gate-page{display:block;min-height:100vh}
+body.gate-page > nav,
+body.gate-page > .hero,
+body.gate-page > #gate-form{position:relative;z-index:1}
+body.gate-page #gate-form .card h3{color:#e5e7eb}
+body.gate-page #gate-form label{color:#9ca3af}
+body.gate-page #gate-form input:not([type="checkbox"]){background:#1f2937;color:#e5e7eb;border:1px solid #374151}
+body.gate-page #gate-form .card:focus-within,
+body.gate-page #gate-form .card:has(label:hover){border-color:var(--bsafe-panel-border)}
+
+body.maint-page > main{position:relative;z-index:1}
 
 .wrap{max-width:720px;margin:0 auto;padding:2rem 1.5rem}
 .wrap-wide{max-width:960px;margin:0 auto;padding:2rem 1.5rem}
@@ -508,15 +525,18 @@ code{font-family:'Cascadia Code',Consolas,monospace;font-size:.85em;background:#
 .required{color:#ef4444}
 .hidden{display:none}
 /* Main content hidden until JS runs to avoid flash of wrong state (e.g. error bar on login) */
-#app-main{opacity:0;transition:opacity .12s ease-out}
+#app-main{opacity:0;transition:opacity .12s ease-out;position:relative;z-index:1}
 #app-main.app-ready{opacity:1}
+/* Kill default focus paint on <main> (Windows often shows a light horizontal line). Only show our ring for real keyboard focus (e.g. skip link). */
+#app-main:focus{outline:none;box-shadow:none}
+#app-main:focus-visible{outline:2px solid #60a5fa;outline-offset:2px;box-shadow:none}
 .text-muted{color:#6b7280;font-size:.85rem}
 .mt-1{margin-top:.5rem}.mt-2{margin-top:1rem}.mt-3{margin-top:1.5rem}
 .mb-1{margin-bottom:.5rem}.mb-2{margin-bottom:1rem}
 .mono{font-family:Consolas,monospace;font-size:.9rem;word-break:break-all}
 
 #app-main{flex:1;padding-bottom:4.5rem}
-footer{position:fixed;bottom:0;left:0;right:0;border-top:1px solid #1f2937;padding:1.5rem 2rem;text-align:center;color:#4b5563;font-size:.8rem;background:#0b0f19;z-index:100}
+footer{position:fixed;bottom:0;left:0;right:0;border-top:1px solid #1f2937;padding:1.5rem 2rem;text-align:center;color:#4b5563;font-size:.8rem;background:#0b0f19;z-index:101}
 footer a{color:#6b7280}
 
 /* Admin page section navigation */
@@ -577,6 +597,7 @@ footer a{color:#6b7280}
 }
 .portal-page-header--center{text-align:center}
 .portal-page-header--center .subtitle{margin-left:auto;margin-right:auto}
+.portal-page-header h1{font-size:clamp(1.35rem,3.2vw,1.85rem);font-weight:600;letter-spacing:-.02em;margin-bottom:.35rem}
 .portal-page-header .subtitle{margin-bottom:.35rem;color:#9ca3af}
 .portal-page-header .docs-lead{margin-bottom:0;margin-top:.55rem;max-width:48rem}
 .portal-page-header .subtitle + p{margin-top:.55rem}
@@ -755,3 +776,65 @@ body.bsafe-ready #bsafe-renderer-overlay{pointer-events:none!important}
 .success-page .success-card details summary{cursor:pointer;color:#6b7280;font-size:.8rem}
 .success-page .success-card details[open] summary{margin-bottom:.5rem}
 .success-page .success-card details .webhook-hint{font-size:.8rem;color:#6b7280;line-height:1.5;padding:.5rem 0}
+
+/* Skip link and keyboard focus */
+.skip-link{position:absolute;left:-9999px;top:auto;width:1px;height:1px;overflow:hidden;z-index:10000;padding:.5rem 1rem;background:#1e3a5f;color:#f9fafb;border-radius:.25rem;font-size:.9rem;text-decoration:none}
+.skip-link:focus{position:fixed;left:.75rem;top:.75rem;width:auto;height:auto;overflow:visible;outline:2px solid #60a5fa;outline-offset:2px}
+a:focus-visible,button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible,.nav-toggle:focus-visible{outline:2px solid #60a5fa;outline-offset:2px}
+
+/* Nav layout while /api/account/me is in flight (reduces cluster jump) */
+body.bsafe-nav-pending .nav-links{display:flex;align-items:center;gap:1.5rem;flex-wrap:wrap;min-height:2.25rem}
+
+/* Alerts icon in nav */
+a.nav-alerts-link{display:inline-flex;align-items:center;gap:.25rem;vertical-align:middle;color:inherit}
+a.nav-alerts-link .nav-alerts-icon{display:block;flex-shrink:0}
+.nav-alerts-badge{display:inline-flex;align-items:center;justify-content:center;min-width:1.1rem;padding:0 .2rem;font-size:.65rem;font-weight:600;line-height:1.2;border-radius:999px;background:#dc2626;color:#fff}
+
+/* Admin: sticky tab rows and zebra tables */
+.admin-tabs,.admin-sub-tabs{position:sticky;top:0;z-index:50;background:#0b0f19;padding-top:.25rem;padding-bottom:.25rem;margin-top:-.25rem}
+body.bsafe-admin-page .admin-tabs,body.bsafe-admin-page .admin-sub-tabs{background:#0b0f19}
+.admin-table-zebra tbody tr:nth-child(even){background:rgba(31,41,55,.45)}
+
+/* Cookie notice: card-like alignment on wide screens */
+@media(min-width:640px){
+  .cookie-notice{left:50%;right:auto;transform:translateX(-50%);max-width:42rem;border-radius:.5rem .5rem 0 0;border-left:1px solid #1f2937;border-right:1px solid #1f2937}
+}
+
+/* Account: licenses as expandable rows (plan summary; key inside) */
+.lic-acc-list{list-style:none;margin:.75rem 0 0;padding:0;display:flex;flex-direction:column;gap:.75rem}
+.lic-acc-item{border:1px solid #374151;border-radius:.75rem;background:#111827;overflow:hidden}
+.lic-acc-item > summary{
+  list-style:none;
+  cursor:pointer;
+  padding:1rem 1.25rem;
+  display:flex;
+  flex-direction:column;
+  align-items:flex-start;
+  gap:.35rem;
+  color:#e5e7eb;
+  outline-offset:-2px
+}
+.lic-acc-item > summary::-webkit-details-marker{display:none}
+.lic-acc-title{font-weight:600;font-size:1rem;line-height:1.3}
+.lic-acc-meta{font-weight:400;font-size:.85rem;color:#9ca3af;line-height:1.4;width:100%}
+.lic-acc-item > summary::after{
+  content:'Show key';
+  align-self:flex-start;
+  margin-top:.25rem;
+  font-size:.78rem;
+  font-weight:500;
+  color:#60a5fa
+}
+.lic-acc-item[open] > summary::after{content:'Hide key'}
+.lic-acc-body{padding:0 1.25rem 1.25rem;border-top:1px solid #1f2937}
+.lic-acc-key-label{font-size:.8rem;margin:1rem 0 .35rem}
+.lic-acc-key-row{display:flex;flex-wrap:wrap;align-items:flex-start;gap:.5rem}
+.lic-acc-key-code{flex:1;min-width:min(100%,12rem);word-break:break-all;background:#0f172a;padding:.5rem .65rem;border-radius:.35rem;border:1px solid #374151;font-size:.85rem;line-height:1.4}
+.lic-acc-actions{display:flex;flex-wrap:wrap;gap:.5rem;margin-top:.75rem;align-items:center}
+.lic-acc-created{font-size:.78rem;margin:.75rem 0 0}
+
+/* Reduced motion: spinners and indeterminate rings */
+@media(prefers-reduced-motion:reduce){
+  .bsafe-spinner,.hydrate-pending .bsafe-spinner,.release-upload-progress-ring.indeterminate .release-upload-ring-fill{animation:none;border-top-color:#60a5fa;opacity:.85}
+  .bsafe-toast-container .bsafe-toast,.bsafe-toast-container .bsafe-toast-out{animation:none}
+}

@@ -291,6 +291,7 @@ $GLOBALS['store_script'] = <<<SCRIPT
   }
   async function loadPlans(){
     var authRes = await window.api('/api/account/me');
+    if (authRes.redirecting) return;
     isAuthenticated = authRes && !authRes.error && (authRes.userId || authRes.email);
     var r = await window.api('/api/plans');
     if (r.error) {
@@ -319,8 +320,17 @@ $GLOBALS['store_script'] = <<<SCRIPT
       var purchaseType = (document.getElementById('purchaseType') && document.getElementById('purchaseType').value) || 'subscription';
       try {
         var r = await window.api('/api/store/create-checkout', 'POST', { planId: selectedPlan.id, seats: s, paymentMethod: method, purchaseType: purchaseType });
+        if (r.redirecting) return;
         if (r.checkoutUrl) { window.location.href = r.checkoutUrl; return; }
-        setMsg(r.detail || r.error || 'Checkout failed.', 'error');
+        var paidMsg = r.detail || r.error || 'Checkout failed.';
+        if (r.code === 'sign_in_required' || r.unauthorized) {
+          paidMsg = 'Your session expired. Sign in again, then return to checkout.';
+        } else if (r.code === 'nonprofit_required') {
+          paidMsg = 'Apply for nonprofit verification first, then you can purchase this plan.';
+        } else if (r.code === 'rate_limit_checkout') {
+          paidMsg = 'Too many checkout attempts. Wait a minute and try again.';
+        }
+        setMsg(paidMsg, 'error');
       } catch(e) { setMsg('Connection error.', 'error'); }
       return;
     }
@@ -333,9 +343,20 @@ $GLOBALS['store_script'] = <<<SCRIPT
     var s = parseInt(seatsEl && seatsEl.value, 10) || 1;
     try {
       var r = await window.api('/api/store/create-checkout', 'POST', { planId: selectedPlan.id, seats: s });
+      if (r.redirecting) return;
       if (r.licenseKey) {
         setMsg('License created: ' + r.licenseKey + '. Go to Account to see it.', 'success');
-      } else { setMsg(r.error || 'Failed.', 'error'); }
+      } else {
+        var freeMsg = r.error || 'Failed.';
+        if (r.code === 'sign_in_required' || r.unauthorized) {
+          freeMsg = 'Your session expired. Sign in again, then complete checkout.';
+        } else if (r.code === 'nonprofit_required') {
+          freeMsg = 'Apply for nonprofit verification first, then you can get this plan.';
+        } else if (r.code === 'rate_limit_checkout') {
+          freeMsg = 'Too many checkout attempts. Wait a minute and try again.';
+        }
+        setMsg(freeMsg, 'error');
+      }
     } catch(e) { setMsg('Connection error.', 'error'); }
   }
   loadPlans();

@@ -29,6 +29,7 @@ $GLOBALS['support_script'] = <<<'SCRIPT'
 var setMsg = window.setMsg || function(t,c){};
 async function load(){
   var j = await window.api('/api/account/me');
+  if (j.redirecting) return;
   var noauth = document.getElementById('noauth');
   var authed = document.getElementById('authed');
   if(j.error || j.unauthorized){
