@@ -19,10 +19,8 @@ Place unpacked Windows driver packages here (before booting from this USB).
 Use drivers that match WinPE architecture (amd64) and your hardware.
 Wrong drivers are skipped silently; check the recovery GUI Logs tab if needed.
 
-Network: use the Network tab in BSAFE Recovery for IP settings, Wi-Fi scan,
-and optional XML profile import (enterprise Wi-Fi). Microsoft documents that
-WinPE is not a full consumer Wi-Fi environment; many copype images are
-Ethernet-first. Add NIC/wireless drivers here if Wi-Fi hardware is not seen.
+Network: use the Network tab in BSAFE Recovery for Ethernet IP settings (DHCP
+or static IPv4). Add NIC drivers here if the adapter is not seen.
 
 By default the Windows agent runs driver export after backup. Use --no-capture-pe-drivers on bsafe.exe backup to skip it.
   BSAFE writes driver packages under <backup>\repo\pe-drivers\packages\ (one
@@ -33,7 +31,7 @@ coverage, combine:
   - OEM driver packs for your fleet (same models as production)
   - pnputil /export-drivers from a working Windows install on a reference PC,
     then copy only needed net and storage packages
-  - Intel / Realtek / vendor Ethernet packs where Wi-Fi is not required
+  - Intel / Realtek / vendor Ethernet packs for wired connectivity
   - Extra storage (NVMe/RAID) inf folders if disks do not appear in diskpart
 
 Always use amd64 packages that match your WinPE version. See docs:

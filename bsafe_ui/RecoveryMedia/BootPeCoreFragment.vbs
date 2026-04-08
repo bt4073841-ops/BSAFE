@@ -26,21 +26,6 @@ ElseIf fso.FileExists(drvBat) Then
   sh.Run comspec & " /c call """ & drvBat & """ >nul 2>&1", Hidden, True
 End If
 
-' WLAN: WinRE merge drops BSAFE_StartWlanStack.cmd (deps + prologue). Else RpcSs, nsi, Dhcp, NlaSvc, then wlansvc (reduces 1068).
-netExe = sh.ExpandEnvironmentStrings("%SystemRoot%\System32\net.exe")
-stackCmd = base & "\BSAFE_StartWlanStack.cmd"
-If fso.FileExists(netExe) Then
-  If fso.FileExists(stackCmd) Then
-    sh.Run comspec & " /c call """ & stackCmd & """", Hidden, True
-  Else
-    sh.Run Chr(34) & netExe & Chr(34) & " start RpcSs", Hidden, True
-    sh.Run Chr(34) & netExe & Chr(34) & " start nsi", Hidden, True
-    sh.Run Chr(34) & netExe & Chr(34) & " start Dhcp", Hidden, True
-    sh.Run Chr(34) & netExe & Chr(34) & " start NlaSvc", Hidden, True
-    sh.Run Chr(34) & netExe & Chr(34) & " start wlansvc", Hidden, True
-  End If
-End If
-
 exe = base & "\bsafe_recovery_ui.exe"
 If Not fso.FileExists(exe) Then WScript.Quit 2
 sh.CurrentDirectory = base

@@ -123,8 +123,8 @@ public partial class MainWindow
 
         var row1 = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 8) };
         row1.Children.Add(CreateRecoverActionCard(
-            "\uE701", "Network",
-            "NIC and Wi-Fi. Test adapters, then install from vendor .inf.",
+            "\uE839", "Network",
+            "Ethernet NIC. Test adapters, then install from vendor .inf.",
             true, () =>
             {
                 _recoveryDrvCategory = RecoveryDrvCatNet;
@@ -293,13 +293,6 @@ public partial class MainWindow
         {
             case RecoveryDrvCatNet:
                 await RecoveryDrvRunAndLog("netsh", "interface", "show", "interface");
-                {
-                    var (wc, wo, wl) = await RecoveryEnvironment.TryStartWlansvcAsync();
-                    await Dispatcher.InvokeAsync(() => RecoveryDrvAppend(
-                        $"WLAN stack:\r\n{wl}\r\nexit {wc} (wlansvc)\r\n{wo}", append: true));
-                }
-
-                await RecoveryDrvRunAndLog("netsh", "wlan", "show", "drivers");
                 return;
             case RecoveryDrvCatStorage:
                 var script = Path.Combine(Path.GetTempPath(), "bsafe_dp_" + Path.GetRandomFileName() + ".txt");

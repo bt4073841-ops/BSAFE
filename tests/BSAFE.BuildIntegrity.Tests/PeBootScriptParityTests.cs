@@ -11,7 +11,7 @@ public sealed class PeBootScriptParityTests
     [Fact]
     public void Verify_PeBootScriptParity_ps1_exits_zero()
     {
-        var repoRoot = FindRepoRoot();
+        var repoRoot = RepoTestPaths.FindRepoRoot();
         var script = Path.Combine(repoRoot, "tools", "Verify-PeBootScriptParity.ps1");
         Assert.True(File.Exists(script), $"Expected script at: {script}");
 
@@ -45,21 +45,6 @@ public sealed class PeBootScriptParityTests
         Assert.True(
             p.ExitCode == 0,
             $"Verify-PeBootScriptParity.ps1 exited {p.ExitCode}. stdout:{Environment.NewLine}{stdout}{Environment.NewLine}stderr:{Environment.NewLine}{stderr}");
-    }
-
-    private static string FindRepoRoot()
-    {
-        var dir = new DirectoryInfo(AppContext.BaseDirectory);
-        while (dir != null)
-        {
-            var sln = Path.Combine(dir.FullName, "BSAFE.sln");
-            if (File.Exists(sln))
-                return dir.FullName;
-            dir = dir.Parent;
-        }
-
-        throw new InvalidOperationException(
-            "Could not find BSAFE.sln above the test output directory. Run tests from the repo (e.g. dotnet test tests/BSAFE.BuildIntegrity.Tests).");
     }
 
     private static string? ResolvePowerShellExecutable()

@@ -3,7 +3,7 @@ Option Explicit
 ' Manual launch from Program Files\BSAFE, or fallback when winpeshl uses startnet.cmd. Image builds may use System32\BsafePeBoot.vbs for silent boot.
 ' Full-screen curtain: System32\BsafePeBootSplash.hta via mshta while wpeinit runs (if present).
 ' Core boot sequence must match BootPeCoreFragment.vbs (see tools/Verify-PeBootScriptParity.ps1).
-Dim sh, fso, base, exe, drvBat, drvVbs, ws, doneFlag, splashHta, tmpDir, df, netcfgExe, comspec, wpeExe, netExe, stackCmd
+Dim sh, fso, base, exe, drvBat, drvVbs, ws, doneFlag, splashHta, tmpDir, df, netcfgExe, comspec, wpeExe
 Const Hidden = 0
 Const ShowNormal = 1
 
@@ -37,21 +37,6 @@ If fso.FileExists(drvVbs) Then
   sh.Run Chr(34) & ws & Chr(34) & " //Nologo //B " & Chr(34) & drvVbs & Chr(34), Hidden, True
 ElseIf fso.FileExists(drvBat) Then
   sh.Run comspec & " /c call """ & drvBat & """ >nul 2>&1", Hidden, True
-End If
-
-' WLAN: WinRE merge drops BSAFE_StartWlanStack.cmd (deps + prologue). Else RpcSs, nsi, Dhcp, NlaSvc, then wlansvc (reduces 1068).
-netExe = sh.ExpandEnvironmentStrings("%SystemRoot%\System32\net.exe")
-stackCmd = base & "\BSAFE_StartWlanStack.cmd"
-If fso.FileExists(netExe) Then
-  If fso.FileExists(stackCmd) Then
-    sh.Run comspec & " /c call """ & stackCmd & """", Hidden, True
-  Else
-    sh.Run Chr(34) & netExe & Chr(34) & " start RpcSs", Hidden, True
-    sh.Run Chr(34) & netExe & Chr(34) & " start nsi", Hidden, True
-    sh.Run Chr(34) & netExe & Chr(34) & " start Dhcp", Hidden, True
-    sh.Run Chr(34) & netExe & Chr(34) & " start NlaSvc", Hidden, True
-    sh.Run Chr(34) & netExe & Chr(34) & " start wlansvc", Hidden, True
-  End If
 End If
 
 exe = base & "\bsafe_recovery_ui.exe"

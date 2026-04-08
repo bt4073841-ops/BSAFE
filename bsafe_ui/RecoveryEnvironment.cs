@@ -122,7 +122,7 @@ internal static class RecoveryEnvironment
 
     private static readonly HashSet<string> AllowedSystemExecutables = new(StringComparer.OrdinalIgnoreCase)
     {
-        "netsh", "net", "ipconfig", "certutil", "drvload", "pnputil", "diskpart", "wmic",
+        "netsh", "net", "ipconfig", "drvload", "pnputil", "diskpart", "wmic",
         "ping", "route", "nslookup", "tracert", "arp"
     };
 
@@ -229,10 +229,7 @@ internal static class RecoveryEnvironment
 
         var commandLineForLog = FormatArgvForLog(exe, argList);
 
-        // netsh parses the legacy command line the same way cmd.exe builds it from a string.
-        // Starting netsh.exe directly from .NET (Arguments or ArgumentList) still produced
-        // "The following command was not found: wlan show networks mode=bssid" on WinPE.
-        // Routing through "cmd /d /c netsh.exe ..." matches a manual shell and fixes wlan.
+        // netsh on WinPE parses argv like cmd.exe; routing through cmd avoids missing-context errors.
         if (string.Equals(executableBaseName, "netsh", StringComparison.OrdinalIgnoreCase))
             return await RunViaCmdNoWindowAsync(exe, argList, commandLineForLog);
 
@@ -264,68 +261,6 @@ internal static class RecoveryEnvironment
         var combined = (stdout + "\n" + stderr).Trim();
         if (string.IsNullOrWhiteSpace(combined)) combined = "(no output)";
         return (p.ExitCode, combined, commandLineForLog);
-    }
-
-    /// <summary>
-    /// WinPE often leaves WLAN AutoConfig stopped; <c>netsh wlan</c> commands fail until <c>wlansvc</c> is running.
-    /// If <c>BSAFE_StartWlanStack.cmd</c> exists next to the UI (written by WinRE wlansvc merge), runs it so every merged dependency starts in order.
-    /// Otherwise starts <c>RpcSs</c>, <c>nsi</c>, then <c>wlansvc</c>.
-    /// </summary>
-    public static async Task<(int exitCode, string combined, string commandLineForLog)> TryStartWlansvcAsync()
-    {
-        var baseDir = AppContext.BaseDirectory.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
-        var stackCmd = Path.Combine(baseDir, "BSAFE_StartWlanStack.cmd");
-        if (File.Exists(stackCmd))
-        {
-            var sys32 = GetSystem32Directory();
-            var cmdExe = string.IsNullOrEmpty(sys32) ? null : Path.Combine(sys32, "cmd.exe");
-            if (!string.IsNullOrEmpty(cmdExe) && File.Exists(cmdExe))
-            {
-                var commandLineForLog = "cmd /d /c call \"" + stackCmd + "\"";
-                var psi = new ProcessStartInfo
-                {
-                    FileName = cmdExe,
-                    UseShellExecute = false,
-                    CreateNoWindow = true,
-                    RedirectStandardOutput = true,
-                    RedirectStandardError = true,
-                    StandardOutputEncoding = Encoding.UTF8,
-                    StandardErrorEncoding = Encoding.UTF8
-                };
-                psi.ArgumentList.Add("/d");
-                psi.ArgumentList.Add("/c");
-                psi.ArgumentList.Add("call");
-                psi.ArgumentList.Add(stackCmd);
-
-                using var p = new Process { StartInfo = psi };
-                try
-                {
-                    p.Start();
-                }
-                catch (Exception ex)
-                {
-                    return (-1, $"Failed to start WLAN stack script: {ex.Message}", commandLineForLog);
-                }
-
-                var stdout = await p.StandardOutput.ReadToEndAsync();
-                var stderr = await p.StandardError.ReadToEndAsync();
-                await p.WaitForExitAsync();
-                var combined = (stdout + "\n" + stderr).Trim();
-                if (string.IsNullOrWhiteSpace(combined)) combined = "(no output)";
-                return (p.ExitCode, combined, commandLineForLog);
-            }
-        }
-
-        var (c1, o1, l1) = await RunSystemProcessArgvAsync("net", new[] { "start", "RpcSs" });
-        var (c2, o2, l2) = await RunSystemProcessArgvAsync("net", new[] { "start", "nsi" });
-        var (c3, o3, l3) = await RunSystemProcessArgvAsync("net", new[] { "start", "Dhcp" });
-        var (c4, o4, l4) = await RunSystemProcessArgvAsync("net", new[] { "start", "NlaSvc" });
-        var (c5, o5, l5) = await RunSystemProcessArgvAsync("net", new[] { "start", "wlansvc" });
-        var combinedFb = string.Join(Environment.NewLine, new[] { o1, o2, o3, o4, o5 }.Where(s => !string.IsNullOrWhiteSpace(s)));
-        if (string.IsNullOrWhiteSpace(combinedFb)) combinedFb = "(no output)";
-        var log = string.Join(Environment.NewLine, new[] { l1, l2, l3, l4, l5 }.Where(s => !string.IsNullOrWhiteSpace(s)));
-        if (string.IsNullOrWhiteSpace(log)) log = "net start RpcSs; net start nsi; net start Dhcp; net start NlaSvc; net start wlansvc";
-        return (c5, combinedFb, log);
     }
 
     /// <summary>Runs <paramref name="executableFullPath"/> with argv via <c>cmd /d /c</c> (CREATE_NO_WINDOW). Used for netsh on WinPE.</summary>

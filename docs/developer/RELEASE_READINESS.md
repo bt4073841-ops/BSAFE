@@ -2,6 +2,8 @@
 
 Use this to harden BSAFE before selling. Tackle **Section 1** first (embarrassment risks), then work through **Section 2** by area.
 
+**Single launch list:** For one merged checklist (portal go-live plus product gates plus commercial items), use [Customer launch checklist](../../operations/CUSTOMER_LAUNCH_CHECKLIST.md).
+
 ---
 
 ## 1. Top embarrassment-risk scenarios (fix these first)

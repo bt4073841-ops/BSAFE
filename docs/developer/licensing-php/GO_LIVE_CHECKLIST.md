@@ -2,6 +2,8 @@
 
 Use this before making the licensing server public.
 
+**Merged view:** [Customer launch checklist](../../operations/CUSTOMER_LAUNCH_CHECKLIST.md) combines this file with agent release readiness and commercial gates.
+
 - [ ] **Env and config**: Set `BSAFE_SITE_URL` to your public HTTPS URL. `BSAFE_AUTH_SECRET` (or `auth_secret` in config) is optional; if unset, the app auto-generates and saves it to the store on first use.
 - [ ] **SMTP**: Configure SMTP in Admin > Email and click **Save SMTP**. Signup and "Send test email" use the same saved values. If signup fails with "cannot send email", ensure the password is saved and check Admin > Logs > Application errors.
 - [ ] **Cron**: Set `BSAFE_CRON_TOKEN` or Admin > Site > Admin secret. Schedule `/api/cron/activity-alerts` (hourly) and `/api/cron/license-expiry` (daily). Optional: `/api/cron/refresh-rates` every 5 min (legacy Frankfurter cache; the public store uses USD-only locale, so this is not required for checkout display).

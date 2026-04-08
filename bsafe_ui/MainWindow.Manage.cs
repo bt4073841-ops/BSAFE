@@ -500,7 +500,7 @@ public partial class MainWindow
                 },
                 new TextBlock
                 {
-                    Text = "This environment has no agent service, no in-app update checks, and no portal links. Use Ethernet or the Network tab for IP and Wi‑Fi; add drivers under BSAFE-PE-Drivers on USB if hardware is not detected.",
+                    Text = "This environment has no agent service, no in-app update checks, and no portal links. Use Ethernet and the Network tab for IPv4 (DHCP or static); add drivers under BSAFE-PE-Drivers on USB if hardware is not detected.",
                     FontSize = 12,
                     Foreground = mutedBrush,
                     TextWrapping = TextWrapping.Wrap,

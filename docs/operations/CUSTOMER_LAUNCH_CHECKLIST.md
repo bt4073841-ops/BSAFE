@@ -1,0 +1,127 @@
+# Customer launch checklist
+
+Use this **single** list before you sell BSAFE or run a major public release. It merges the agent/product release gates from [RELEASE_READINESS.md](../developer/RELEASE_READINESS.md) with the licensing server go-live steps from [GO_LIVE_CHECKLIST.md](../developer/licensing-php/GO_LIVE_CHECKLIST.md).
+
+**How to use:** Work top to bottom. Check boxes as you complete verification. Deep detail stays in the linked docs; this file is the control tower.
+
+---
+
+## A. Trust and commercial readiness (do not skip)
+
+These items block credible sales even when the software works.
+
+- [ ] **Code signing:** Authenticode-sign shipped binaries and the Agent MSI so SmartScreen and IT policies do not block installs. Document renewal and who holds the certificate.
+- [ ] **Legal pages live:** Terms of sale, privacy policy, and plain-language data handling (what you store, what is in customer backup repos, activation traffic) linked from the portal and referenced from the installer or first-run flow where appropriate.
+- [ ] **Support bundle:** Publish where logs live (for example under `%ProgramData%\BSAFE`), how to collect them, and what to send with a ticket (version, license status, last error). Align with [ERROR_HANDLING.md](../developer/ERROR_HANDLING.md) if you cite behavior.
+- [ ] **SKU clarity:** Seats, renewal, trial limits, and what happens at seat limit match what the portal and in-app copy say.
+
+---
+
+## B. Licensing portal (production)
+
+Complete before the store and activation endpoint are public. Full detail: [GO_LIVE_CHECKLIST.md](../developer/licensing-php/GO_LIVE_CHECKLIST.md).
+
+- [ ] **Env and config:** `BSAFE_SITE_URL` is the public HTTPS URL. `BSAFE_AUTH_SECRET` (or `auth_secret` in config) is set or you accept auto-generated persistence on first use.
+- [ ] **SMTP:** Admin → Email → Save SMTP; signup and test email work.
+- [ ] **Cron:** `BSAFE_CRON_TOKEN` or Admin → Site → admin secret set. Schedule `/api/cron/activity-alerts` (hourly) and `/api/cron/license-expiry` (daily). Optional: `/api/cron/refresh-rates` every 5 minutes (not required for USD-only checkout display).
+- [ ] **Stripe (paid plans):** Customer portal enabled (test and live). Webhook `https://your-public-origin/api/store/webhook` with events: `checkout.session.completed`, `invoice.paid`, `customer.subscription.updated`, `customer.subscription.deleted`, `invoice.payment_failed`. Secrets in Admin → Products → Billing. See [STRIPE_SETUP.md](../developer/licensing-php/STRIPE_SETUP.md).
+- [ ] **Portal backup:** Back up `lic-data/` and `config.php` (if it holds secrets). Test one restore.
+- [ ] **Staging gate:** For a public site, turn off "Require sign-in" in Admin → Site so signup and store are reachable.
+- [ ] **Maintenance mode:** Know how `lic-data/maintenance.on` works for emergency read-only messaging.
+- [ ] **HTTPS:** Production uses HTTPS; `site_url` matches the public URL.
+- [ ] **Secrets:** `config.php` not in git; backup of secrets is secure.
+
+**After go-live:** Confirm signup and test email; confirm cron in Admin → Email; monitor Application errors log.
+
+---
+
+## C. Money path: trial → pay → activate → use
+
+Run end-to-end on a clean VM or machine.
+
+- [ ] Trial signup (if offered) completes and email arrives.
+- [ ] Paid checkout (Stripe test or live as appropriate) creates or updates license as expected.
+- [ ] `bsafe.exe license-activate` (or installer flow) with production server URL and key succeeds; `license-status` shows active policy.
+- [ ] `license-refresh` works when the token is refreshable.
+- [ ] Expired or invalid key: behavior matches your policy (clear block or message, not silent unlimited use if you enforce licensing).
+- [ ] No license key material or tokens in logs or screenshots you would send to customers.
+
+---
+
+## D. Top embarrassment-risk scenarios (agent and backup product)
+
+These are the situations that hurt you most in front of a paying customer. Verify each before launch. Expanded notes: [RELEASE_READINESS.md §1](../developer/RELEASE_READINESS.md).
+
+| # | Scenario | Verified |
+|---|----------|----------|
+| 1 | Backup exit 0 but data wrong or missing; `verify` and sample restore prove integrity; encrypted path decrypts. | [ ] |
+| 2 | Restore to VHDX (and raw where you support it) completes; VM or target boots; DHR/driver path when hardware differs. | [ ] |
+| 3 | Fresh install, upgrade, and remove paths work; no stuck "another installation"; Remove triggers normal `msiexec /x` for the installed product. | [ ] |
+| 4 | Licensing: paid customer can activate and run; failures are clear. | [ ] |
+| 5 | Repo browser and `get --path` / `--out` extract the correct file (paths, no silent wrong file). | [ ] |
+| 6 | Scheduled backup (service) writes manifest and catalog; destination full or unreachable fails loudly, not silently. | [ ] |
+| 7 | Uninstall leaves no broken service or blocked reinstall; repo data retention matches your policy. | [ ] |
+| 8 | GUI single instance: second launch message, no hang. | [ ] |
+| 9 | Wrong encryption password: clear failure, no false success. | [ ] |
+| 10 | Restore to different storage hardware: DHR and `--driver-path` documented and tested where you claim support. | [ ] |
+
+---
+
+## E. Extended product checklist (tick when ready)
+
+Condensed from [RELEASE_READINESS.md §2](../developer/RELEASE_READINESS.md). Use the original file for full bullet text and file references.
+
+### Backup and scheduler
+
+- [ ] Full backup to local path; manifest + catalog; `list` / browse.
+- [ ] UNC backup with stored credentials when you support it.
+- [ ] Failure modes: bad path, full disk, clear errors.
+- [ ] Service schedule and catch-up behavior match docs and registry keys.
+
+### Restore and GUI
+
+- [ ] VHDX/VHD/raw restore scenarios you ship; cancel restore; progress UI; reopen GUI during long jobs.
+- [ ] Encrypted repo: good password works; bad password fails clearly.
+
+### Install, GUI, browse
+
+- [ ] Fresh install wizard path; upgrade preserves intended config; extract and "save selected" in browser.
+- [ ] Help and user docs match shipped commands (no removed features).
+
+### Errors, logging, docs
+
+- [ ] Critical paths surface errors to stderr or GUI.
+- [ ] Logs do not contain passwords or bearer tokens.
+- [ ] User-facing documentation covers backup, restore, get, browse, DHR as shipped.
+
+---
+
+## F. Security verification each release
+
+- [ ] **licensing-php:** `php licensing-php/tests/run_all.php` exits `0`.
+- [ ] **Smoke:** [RUNTIME_SMOKE_CHECKLIST.html](../developer/ops/RUNTIME_SMOKE_CHECKLIST.html) for surfaces you changed.
+- [ ] **Production gates:** [SECURITY_CHECKLIST.html](../developer/ops/SECURITY_CHECKLIST.html).
+- [ ] **Playbook:** [PENTEST_REPORT.md](../developer/ops/PENTEST_REPORT.md) (internal); schedule external review when risk warrants.
+
+---
+
+## G. Automation in CI
+
+The repository runs **build integrity** tests on push/PR when relevant paths change, including:
+
+- [Pe boot script parity](../../tests/BSAFE.BuildIntegrity.Tests/PeBootScriptParityTests.cs) via `tools/Verify-PeBootScriptParity.ps1`.
+- Presence and structure of this checklist ([CustomerLaunchDocsTests](../../tests/BSAFE.BuildIntegrity.Tests/CustomerLaunchDocsTests.cs)).
+
+Full **backup/verify/restore** smoke still requires a Windows build of `bsafe.exe` (local or release pipeline). This checklist is the manual gate until you wire a release job that builds the C++ agent and runs a scripted backup + verify.
+
+---
+
+## Quick reference links
+
+| Topic | Document |
+|------|----------|
+| Full release scenarios and audit table | [RELEASE_READINESS.md](../developer/RELEASE_READINESS.md) |
+| Licensing server go-live only | [GO_LIVE_CHECKLIST.md](../developer/licensing-php/GO_LIVE_CHECKLIST.md) |
+| Installer behavior | [INSTALLER_NOTES.html](../developer/ops/INSTALLER_NOTES.html) |
+| Codebase health | [CODEBASE_AUDIT.md](../developer/CODEBASE_AUDIT.md) |
+| User docs index | [User docs](../user/index.html) |
