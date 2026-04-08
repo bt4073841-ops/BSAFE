@@ -42,6 +42,9 @@ bld/
 /licensing-server-laravel/
 /BSAFE_CLASH/
 
+# Experimental WinPE Wi-Fi merge artifacts (not supported; do not commit)
+tools/PeWifiResources/
+
 # bsafe_manager runtime data (API key, TLS cert, user DB); local testing only
 bsafe_manager/bsafe-server-data/
 
@@ -390,3 +393,9 @@ MigrationBackup/
 
 # Fody - auto-generated XML schema
 FodyWeavers.xsd
+
+# Linux recovery CLI local CMake/Ninja outputs (do not commit)
+bsafe_recovery_linux/build-ci/
+bsafe_recovery_linux/build-no-ssl/
+build-linux-recovery-test/
+build-linux-recovery-nossl/

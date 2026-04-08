@@ -17,6 +17,7 @@ apt-get install -y \
   rsync \
   debian-archive-keyring \
   build-essential \
-  cmake
+  cmake \
+  libssl-dev
 echo "OK. Next: export BSAFE_COPY_ISO_TO_WINDOWS=/mnt/d/BSAFE/dist && mkdir -p \"\$BSAFE_COPY_ISO_TO_WINDOWS\""
 echo "Then:  bash /path/to/BSAFE/recovery-linux/build/run-wsl-or-native-build.sh"

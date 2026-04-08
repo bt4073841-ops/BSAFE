@@ -7,15 +7,18 @@ If fso.FileExists(splashHta) And fso.FileExists(sh.ExpandEnvironmentStrings("%Sy
   sh.Run "%SystemRoot%\System32\mshta.exe """ & splashHta & """", 3, False
 End If
 
+' Optional: create empty PeBootSkipNetcfg.flag next to this script for slightly faster boot when NDISUIO is not needed.
+skipNetcfg = fso.FileExists(base & "\PeBootSkipNetcfg.flag")
+
 ' Run netcfg and wpeinit directly (hidden). Do not wrap in cmd.exe /c: WinPE often flashes a conhost window even when "hidden".
 wpeExe = sh.ExpandEnvironmentStrings("%SystemRoot%\System32\wpeinit.exe")
 netcfgExe = sh.ExpandEnvironmentStrings("%SystemRoot%\System32\netcfg.exe")
-If fso.FileExists(netcfgExe) Then
+If (Not skipNetcfg) And fso.FileExists(netcfgExe) Then
   sh.Run Chr(34) & netcfgExe & Chr(34) & " -e -c p -i MS_NDISUIO", Hidden, True
 End If
 sh.Run Chr(34) & wpeExe & Chr(34), Hidden, True
 
-' Prefer LoadUsbDrivers.vbs (no cmd). Fall back to hidden cmd + LoadUsbDrivers.cmd only if .vbs is absent.
+' Prefer LoadUsbDrivers.vbs (batched drvload, no per-inf console). Fall back to hidden cmd + LoadUsbDrivers.cmd only if .vbs is absent.
 drvBat = base & "\LoadUsbDrivers.cmd"
 drvVbs = base & "\LoadUsbDrivers.vbs"
 ws = sh.ExpandEnvironmentStrings("%SystemRoot%\System32\wscript.exe")

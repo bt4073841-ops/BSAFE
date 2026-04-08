@@ -2,6 +2,7 @@
 
 #include "disk_bsm_filter.h"
 #include "manifest_meta.h"
+#include "manifest_resolve.h"
 #include "parse_args.h"
 #include "repo_paths.hpp"
 #include "telemetry_min.hpp"
@@ -114,6 +115,19 @@ int CmdListLocal(const LinuxRecoveryArgs& args) {
         if (bsafe::repo::PathExtensionEqualsIcase(p, ".bsm")) manifests.push_back(p);
       }
       std::sort(manifests.begin(), manifests.end());
+    }
+
+    if (auto single = bsafe::manifest::ResolveManifestSelection(repoRoot, args.manifestArg, args.atPrefix, args.useLatest)) {
+      manifests.erase(std::remove_if(manifests.begin(), manifests.end(),
+                                     [&](const fs::path& p) {
+                                       if (p == *single) return false;
+                                       std::error_code ec;
+                                       if (fs::equivalent(p, *single, ec)) return false;
+                                       fs::path n1 = fs::weakly_canonical(p, ec);
+                                       fs::path n2 = fs::weakly_canonical(*single, ec);
+                                       return n1 != n2;
+                                     }),
+                      manifests.end());
     }
 
     std::vector<Row> rows;

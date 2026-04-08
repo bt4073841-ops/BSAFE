@@ -856,6 +856,8 @@ public partial class MainWindow
             ulong etaSec = ulong.TryParse(GetField(resp, "etaSec"), out var es) ? es : 0;
             ulong elapsedSec = ulong.TryParse(GetField(resp, "elapsedSec"), out var els) ? els : 0;
             var lastError = GetField(resp, "lastError");
+            var repoPathActivity = GetField(resp, "repoPath");
+            var outputExcerpt = GetField(resp, "outputExcerpt");
             int diskVolCount = int.TryParse(GetField(resp, "diskVolCount"), out var dvc) ? dvc : 0;
             int diskVolIndex = int.TryParse(GetField(resp, "diskVolIndex"), out var dvi) ? dvi : 0;
             var diskVolLabel = GetField(resp, "diskVolLabel") ?? "";
@@ -929,8 +931,10 @@ public partial class MainWindow
                     var cancelled = string.Equals(state, "cancelled", StringComparison.OrdinalIgnoreCase);
                     if (!success && !cancelled && !string.IsNullOrWhiteSpace(lastError))
                         AppendOutput($"[{DateTime.Now:T}] [backup] Error: {lastError}");
-                    var actEvt = EventTranslator.TranslateActivityEnd(op ?? "backup", state ?? "", lastError);
-                    if (actEvt != null) AppendEvent(actEvt);
+                    var actEvt = EventTranslator.TranslateActivityEnd(op ?? "backup", state ?? "", lastError,
+                        repoPathActivity, planName, outputExcerpt);
+                    // Service already appends the same terminal event to ProgramData when backup finishes.
+                    if (actEvt != null) AppendEvent(actEvt, persistToDisk: false);
                     _statusText.Text = success ? "Backup completed." : (cancelled ? "Backup cancelled." : "Backup failed. Check Logs.");
                     ShowFeedbackOnDispatcher(success ? "Backup completed." : (cancelled ? "Backup cancelled." : "Backup failed. Check the Logs tab for details."), !success && !cancelled);
                     _ = ListPlansAsync();

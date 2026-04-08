@@ -36,7 +36,7 @@
   Skip all DISM optional WinPE packages (no PowerShell in PE).
 
 .PARAMETER WinPeMinimalOptionalPackages
-  Add only the core PowerShell stack (WMI, NetFx, Scripting, PowerShell). Omits DISM cmdlets, StorageWMI, RNDIS, BitLocker-related packages, etc., for a smaller boot.wim.
+  Add only the core PowerShell stack (WMI, NetFx, Scripting, PowerShell). Omits DISM cmdlets, StorageWMI, BitLocker-related packages, etc., for a smaller boot.wim.
 
 .PARAMETER SkipWinPeBitLockerPackages
   Skip WinPE-SecureStartup and WinPE-PlatformID (smaller image). Keeps WinPE-EnhancedStorage and StorageWMI when not using -WinPeMinimalOptionalPackages.
@@ -49,6 +49,9 @@
 
 .PARAMETER SkipPeBootSplash
   Do not install BsafePeBootSplash.hta (no bottom status strip during wpeinit). The OEM logo before that is still firmware, not WinPE.
+
+.PARAMETER SkipPeNetcfgNdisuio
+  Drops an empty PeBootSkipNetcfg.flag next to the recovery payload so boot skips "netcfg -e -c p -i MS_NDISUIO" (saves a second or two). Use only if you do not need that component for your networking scenario; wired SMB recovery often works without it.
 
 .PARAMETER CleanupDismMountpoints
   Before copype, run dism /Cleanup-Mountpoints to clear stale WIM mount registrations (use after a failed or interrupted build when DISM cannot mount boot.wim).
@@ -73,6 +76,7 @@ param(
     [string] $WinPeLang = "en-us",
     [switch] $DisableWinpeshlDirectLaunch,
     [switch] $SkipPeBootSplash,
+    [switch] $SkipPeNetcfgNdisuio,
     [switch] $CleanupDismMountpoints
 )
 
@@ -395,7 +399,6 @@ function Add-BsafeWinPeOptionalPackages {
         @{ P = "WinPE-DismCmdlets.cab"; A = @() },
         @{ P = "WinPE-StorageWMI.cab"; A = @() },
         @{ P = "WinPE-SecureBootCmdlets.cab"; A = @() },
-        @{ P = "WinPE-RNDIS.cab"; A = @() },
         @{ P = "WinPE-Dot3Svc.cab"; A = @() },
         @{ P = "WinPE-PPPoE.cab"; A = @() },
         @{ P = "WinPE-EnhancedStorage.cab"; A = @() }
@@ -438,7 +441,7 @@ function Add-BsafeWinPeOptionalPackages {
             Write-Host "  (minimal: core stack only; extended OCs omitted)" -ForegroundColor DarkGray
         }
         else {
-            Write-Host "  Includes StorageWMI, DismCmdlets, RNDIS, Dot3Svc, and related OCs when cabs exist." -ForegroundColor DarkGray
+            Write-Host "  Includes StorageWMI, DismCmdlets, Dot3Svc, and related OCs when cabs exist (no RNDIS; wired recovery only)." -ForegroundColor DarkGray
             if ($SkipBitLockerStack) {
                 Write-Host "  BitLocker stack (SecureStartup / PlatformID) was skipped (-SkipWinPeBitLockerPackages)." -ForegroundColor DarkGray
             }
@@ -590,6 +593,12 @@ try {
     New-Item -ItemType Directory -Path $Dest -Force | Out-Null
     Copy-Item -Recurse -Force (Join-Path $PublishDir "*") $Dest
 
+    if ($SkipPeNetcfgNdisuio) {
+        $flag = Join-Path $Dest "PeBootSkipNetcfg.flag"
+        New-Item -ItemType File -Path $flag -Force | Out-Null
+        Write-Host "PeBootSkipNetcfg.flag: netcfg MS_NDISUIO step will be skipped at boot (faster; verify networking still works)." -ForegroundColor DarkYellow
+    }
+
     if (-not $SkipWinPePowerShell) {
         Write-Host "== DISM Add-Package: WinPE optional components (ADK WinPE_OCs; not bundled in repo) ==" -ForegroundColor Cyan
         $null = Add-BsafeWinPeOptionalPackages -MountDir $MountDir `
@@ -599,6 +608,7 @@ try {
     }
     else {
         Write-Host "SkipWinPePowerShell: leaving stock WinPE (no optional DISM packages)." -ForegroundColor DarkGray
+        Write-Warning "Without WinPE-Scripting there is no wscript.exe: winpeshl keeps the stock cmd shell, so a black console at boot is expected. Omit -SkipWinPePowerShell for silent boot (wscript -> BsafePeBoot.vbs)."
     }
 
     # WinPE desktop wallpaper: solid brand color (no hero image). Splash HTA is full-screen (covers netcfg/cmd flashes) through wpeinit + driver load until the UI exe launches.
@@ -636,7 +646,7 @@ try {
         $vbsHead = @(
             'Option Explicit'
             ''' Auto-generated: head matches BootHidden.vbs; tail from BootPeCoreFragment.vbs (see tools/Verify-PeBootScriptParity.ps1).'
-            'Dim sh, fso, base, exe, drvBat, drvVbs, ws, doneFlag, splashHta, tmpDir, df, netcfgExe, comspec, wpeExe'
+            'Dim sh, fso, base, exe, drvBat, drvVbs, ws, doneFlag, splashHta, tmpDir, df, netcfgExe, comspec, wpeExe, skipNetcfg'
             'Const Hidden = 0'
             'Const ShowNormal = 1'
             ''

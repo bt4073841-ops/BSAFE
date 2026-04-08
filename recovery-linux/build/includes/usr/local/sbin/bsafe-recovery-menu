@@ -4,15 +4,19 @@ set -euo pipefail
 export DIALOGRC=/etc/dialogrc 2>/dev/null || true
 
 while true; do
-  choice=$(dialog --stdout --clear --title "BSAFE Linux Recovery" --menu "Choose an action" 22 62 12 \
+  choice=$(dialog --stdout --clear --title "BSAFE Linux Recovery" --menu "Choose an action" 26 64 14 \
     1 "Wi-Fi: iwctl instructions" \
     2 "Show IP addresses (ip a)" \
     3 "List BSAFE backups (pick repo path)" \
     4 "BSAFE repo preview (JSON, pick repo path)" \
-    5 "bsafe-recovery version / help" \
-    6 "Interactive shell (user)" \
-    7 "Power off" \
-    8 "Reboot" ) || { clear; exit 0; }
+    5 "Browse backup: list-dir (repo + manifest)" \
+    6 "Verify backup: quick (index + packs)" \
+    7 "Verify backup: full (SHA-256 chunks)" \
+    8 "Restore volume to raw file (repo + manifest)" \
+    9 "bsafe-recovery version / help" \
+    10 "Interactive shell (user)" \
+    11 "Power off" \
+    12 "Reboot" ) || { clear; exit 0; }
 
   case "$choice" in
     1)
@@ -52,6 +56,73 @@ while true; do
       read -r -p "Press Enter..." _
       ;;
     5)
+      repo=$(dialog --stdout --inputbox "Repository root (folder that contains repo/manifests/):" 10 70 "/mnt/" ) || continue
+      man=$(dialog --stdout --inputbox "Manifest file name (e.g. host-2026-01-01T12-00-00Z.bsm):" 10 70 "" ) || continue
+      path=$(dialog --stdout --inputbox "Path inside volume (use backslashes, e.g. \\ or \\Users; empty = root):" 10 70 "" ) || continue
+      clear
+      if [ -z "$repo" ] || [ -z "$man" ]; then
+        dialog --msgbox "Repo and manifest name are required." 7 50
+        continue
+      fi
+      if command -v bsafe-recovery >/dev/null 2>&1; then
+        if [ -n "$path" ]; then
+          bsafe-recovery browse --repo "$repo" --manifest "$man" --list-dir --path "$path" || true
+        else
+          bsafe-recovery browse --repo "$repo" --manifest "$man" --list-dir || true
+        fi
+      else
+        echo "bsafe-recovery is not installed in this image."
+      fi
+      read -r -p "Press Enter..." _
+      ;;
+    6)
+      repo=$(dialog --stdout --inputbox "Repository root (folder that contains repo/manifests/):" 10 70 "/mnt/" ) || continue
+      man=$(dialog --stdout --inputbox "Manifest file name (e.g. host-2026-01-01T12-00-00Z.bsm):" 10 70 "" ) || continue
+      clear
+      if [ -z "$repo" ] || [ -z "$man" ]; then
+        dialog --msgbox "Repo and manifest name are required." 7 50
+        continue
+      fi
+      if command -v bsafe-recovery >/dev/null 2>&1; then
+        bsafe-recovery verify --quick --repo "$repo" --manifest "$man" || true
+      else
+        echo "bsafe-recovery is not installed in this image."
+      fi
+      read -r -p "Press Enter..." _
+      ;;
+    7)
+      repo=$(dialog --stdout --inputbox "Repository root (folder that contains repo/manifests/):" 10 70 "/mnt/" ) || continue
+      man=$(dialog --stdout --inputbox "Manifest file name (e.g. host-2026-01-01T12-00-00Z.bsm):" 10 70 "" ) || continue
+      clear
+      if [ -z "$repo" ] || [ -z "$man" ]; then
+        dialog --msgbox "Repo and manifest name are required." 7 50
+        continue
+      fi
+      if command -v bsafe-recovery >/dev/null 2>&1; then
+        bsafe-recovery verify --repo "$repo" --manifest "$man" || true
+      else
+        echo "bsafe-recovery is not installed in this image."
+      fi
+      read -r -p "Press Enter..." _
+      ;;
+    8)
+      dialog --msgbox "This writes a raw disk image to the path you choose. Any existing file is overwritten.\n\nEncrypted repos: run restore from a shell with --password.\n\nWriting to a whole disk (e.g. /dev/sda) is not offered here; use a shell and the --i-know-this-will-erase-the-disk flag." 14 60 || continue
+      repo=$(dialog --stdout --inputbox "Repository root (folder that contains repo/manifests/):" 10 70 "/mnt/" ) || continue
+      man=$(dialog --stdout --inputbox "Manifest file name (e.g. host-2026-01-01T12-00-00Z.bsm):" 10 70 "" ) || continue
+      out=$(dialog --stdout --inputbox "Output raw image file (will be created or overwritten):" 10 70 "/tmp/bsafe-restore.raw" ) || continue
+      clear
+      if [ -z "$repo" ] || [ -z "$man" ] || [ -z "$out" ]; then
+        dialog --msgbox "Repo, manifest, and output path are required." 7 50
+        continue
+      fi
+      if command -v bsafe-recovery >/dev/null 2>&1; then
+        bsafe-recovery restore --repo "$repo" --manifest "$man" --out "$out" || true
+      else
+        echo "bsafe-recovery is not installed in this image."
+      fi
+      read -r -p "Press Enter..." _
+      ;;
+    9)
       clear
       if command -v bsafe-recovery >/dev/null 2>&1; then
         bsafe-recovery version || true
@@ -62,14 +133,14 @@ while true; do
       fi
       read -r -p "Press Enter..." _
       ;;
-    6)
+    10)
       clear
       exec bash -l
       ;;
-    7)
+    11)
       poweroff
       ;;
-    8)
+    12)
       reboot
       ;;
   esac

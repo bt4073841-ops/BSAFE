@@ -4,7 +4,7 @@ CMake target for the Linux recovery CLI described in:
 
 **[docs/developer/bsafe/RECOVERY_LINUX_PORT.md](../docs/developer/bsafe/RECOVERY_LINUX_PORT.md)**
 
-**M1 status:** **`list --repo`** and **`repo-preview --repo`** work against a local repo layout (`repo/manifests/*.bsm`, optional `bsafe.bst` at repo root). Manifest parsing matches the Windows `ReadManifestMeta` logic; **index-backed "in repo" byte counts are 0** until `bsafe_engine` is linked with POSIX I/O. Disk manifest (`.bdm`) listing works; stored-byte totals for disks are also placeholders. **`repo-preview`** emits one JSON line on stdout (same shape as Windows PE recovery) for GUI and scripting.
+**Status:** **`list`**, **`repo-preview`**, **`browse --list-dir`**, and **`get`** work against a local repo (`repo/manifests/*.bsm`, `index.bsi`, `repo/packs/*.bspack`, `repo/manifests/catalogs/<stem>.bscat`, optional `bsafe.bst`). **`get`** resolves **`--path`** to a file via the catalog, then reads volume extents through the manifest chain, index, and packs (XPRESS chunk decompress; AES-GCM when encrypted). Encrypted repos need **`--password`** (`env:`, `file:`, `stdin`, or literal) and a build linked with **OpenSSL** (`libssl-dev` on Debian/Ubuntu, CMake **`BSAFE_LINUX_OPENSSL`**). **`--best-effort`** zero-fills missing chunks (same idea as Windows). Resident-only files without catalog extents are not supported yet. Manifest parsing matches Windows `ReadManifestMeta`; **`list`** still reports **0** for index-backed “in repo” sizes until `bsafe_engine` links on POSIX.
 
 Build (from this directory):
 

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstdint>
 #include <string>
 
 // True if argv contains --telemetry (for catch blocks when ParseLinuxArgs throws before assignment).
@@ -14,9 +15,32 @@ struct LinuxRecoveryArgs {
   std::string repo; // native path, UTF-8 on Linux
   std::string filterVolume; // e.g. C: (optional)
   bool listDisks = false;
+  // Optional single-manifest filter (parity with Windows list/browse manifest selection)
+  std::string manifestArg;
+  std::string atPrefix;
+  bool useLatest = false;
+
+  // browse --list-dir / get --path (volume-root path uses Windows-style backslashes in catalog)
+  bool listDir = false;
+  std::string pathArg;
+
+  // get
+  std::string outPath;
+  std::string passwordSource;
+  bool bestEffort = false;
+
+  // restore
+  uint64_t outSizeBytes = 0;
+  uint64_t extraFreeBytes = 0;
+  uint32_t restoreWorkers = 0;
+  bool restorePackOrder = false;
+  bool iKnowThisWillEraseTheDisk = false;
+
+  // verify
+  bool verifyQuick = false;
+  bool verifyCheckSeal = false;
 };
 
-// Minimal argv parse for bsafe-recovery on Linux (expand as commands grow).
 LinuxRecoveryArgs ParseLinuxArgs(int argc, char** argv);
 
 void PrintLinuxRecoveryHelp();

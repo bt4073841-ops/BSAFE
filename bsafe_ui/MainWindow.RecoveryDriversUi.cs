@@ -114,7 +114,7 @@ public partial class MainWindow
         });
         sp.Children.Add(new TextBlock
         {
-            Text = "Load drivers before the Network tab if hardware is missing. WinPE loads packages with drvload against an .inf. Self-extracting .exe or .msi installers often need to be expanded on another PC first.",
+            Text = "Load drivers before the Network tab if hardware is missing. WinPE loads packages with drvload against an .inf. Self-extracting .exe or .msi installers often need to be expanded on another PC first. Recovery PE is wired Ethernet only.",
             FontSize = 12,
             Foreground = new SolidColorBrush(System.Windows.Media.Color.FromArgb(170, 140, 150, 180)),
             Margin = new Thickness(2, 0, 0, 16),
@@ -123,8 +123,8 @@ public partial class MainWindow
 
         var row1 = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 8) };
         row1.Children.Add(CreateRecoverActionCard(
-            "\uE839", "Network",
-            "Ethernet NIC. Test adapters, then install from vendor .inf.",
+            "\uF384", "Ethernet",
+            "Wired NIC. Test adapters, then install from vendor .inf.",
             true, () =>
             {
                 _recoveryDrvCategory = RecoveryDrvCatNet;
@@ -245,7 +245,7 @@ public partial class MainWindow
         if (_recoveryDrvBreadcrumb == null) return;
         var cat = _recoveryDrvCategory switch
         {
-            RecoveryDrvCatNet => "Network",
+            RecoveryDrvCatNet => "Ethernet",
             RecoveryDrvCatStorage => "Storage",
             RecoveryDrvCatChipset => "Chipset",
             RecoveryDrvCatInput => "Input",
@@ -420,7 +420,7 @@ public partial class MainWindow
             }
         }
 
-        ShowFeedbackOnDispatcher(code == 0 ? "drvload completed. Retry the hardware check or Network tab." : "drvload failed; see output.", code != 0);
+        ShowFeedbackOnDispatcher(code == 0 ? "drvload completed. Retry the hardware check or Ethernet settings on the Network tab." : "drvload failed; see output.", code != 0);
     }
 }
 #endif

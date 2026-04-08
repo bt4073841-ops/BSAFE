@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.Globalization;
 using System.Threading;
@@ -355,7 +356,7 @@ public partial class MainWindow
         {
 #if BSAFE_RECOVERY_MEDIA
             Text =
-                "Browse for bsafe.bst or a .bsm / .bdm snapshot. Paste a full path and use Apply typed path if Browse fails. For UNC, add SMB user and password below.",
+                "WinPE does not include Windows Explorer. Type a UNC path (for example \\\\NAS\\Backups\\pc\\bsafe.bst, or \\\\192.168.1.10\\Backups\\... if the name does not resolve). Click Connect to SMB share: enter SMB user and password below, or leave both blank to try Windows' sign-in dialog (often missing in minimal PE; if nothing pops up, type credentials here). Then use Browse (classic picker) or Apply typed path. Mapped shares are reused by list and restore commands.",
 #else
             Text =
                 "Browse for bsafe.bst or a snapshot file; the repo path is filled in for you. For UNC shares, add SMB user and password below when the service needs explicit credentials.",
@@ -366,23 +367,38 @@ public partial class MainWindow
             TextWrapping = TextWrapping.Wrap
         });
 
+#if BSAFE_RECOVERY_MEDIA
+        sp.Children.Add(WithTopMargin(Labeled("SMB user (optional; leave blank to use Windows sign-in prompt)", StyledInput(_recoverUncUser)), 2));
+        sp.Children.Add(WithTopMargin(Labeled("SMB password (optional)", PasswordWithReveal(_recoverUncPassword)), 4));
+        _recoverUncUser.LostFocus += RecoverUncFields_LostFocus;
+        _recoverUncPassword.LostFocus += RecoverUncFields_LostFocus;
+
+        _recoverRepoPathBox = new TextBox
+        {
+            IsReadOnly = false,
+            ToolTip = "Examples: \\\\SERVER\\Share\\bsafe.bst, or \\\\SERVER\\Share\\repo\\manifests\\snap.bsm on the share.",
+            MinHeight = 40,
+            TextWrapping = TextWrapping.Wrap,
+            VerticalContentAlignment = VerticalAlignment.Center
+        };
+        sp.Children.Add(WithTopMargin(Labeled("Backup path (UNC or local)", StyledInput(_recoverRepoPathBox)), 10));
+
+        var peBrowseRow = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 0) };
+        peBrowseRow.Children.Add(BtnSub("Connect to SMB share", (_, _) => OnRecoverPeConnectShareClick()));
+        peBrowseRow.Children.Add(BtnSub("Browse for bsafe.bst...", (_, _) => OnBrowseRecoverBackupFile()));
+        peBrowseRow.Children.Add(BtnSub("Apply typed path", (_, _) => OnApplyRecoverTypedPath()));
+        peBrowseRow.Children.Add(BtnSub("Clear", (_, _) => ClearRecoverPickedRepo()));
+        sp.Children.Add(WithTopMargin(peBrowseRow, 8));
+#else
         var browseRow = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 0) };
         browseRow.Children.Add(BtnSub("Browse for bsafe.bst...", (_, _) => OnBrowseRecoverBackupFile()));
         browseRow.Children.Add(BtnSub("Clear", (_, _) => ClearRecoverPickedRepo()));
-#if BSAFE_RECOVERY_MEDIA
-        browseRow.Children.Add(BtnSub("Apply typed path", (_, _) => OnApplyRecoverTypedPath()));
-#endif
         sp.Children.Add(browseRow);
 
         _recoverRepoPathBox = new TextBox
         {
-#if BSAFE_RECOVERY_MEDIA
-            IsReadOnly = false,
-            ToolTip = "Repo root after Browse, or paste bsafe.bst / snapshot path and Apply typed path.",
-#else
             IsReadOnly = true,
             ToolTip = "Set by Browse; shows the backup repo root.",
-#endif
             MinHeight = 40,
             TextWrapping = TextWrapping.Wrap,
             VerticalContentAlignment = VerticalAlignment.Center
@@ -401,6 +417,7 @@ public partial class MainWindow
         sp.Children.Add(WithTopMargin(Labeled("SMB password (optional)", PasswordWithReveal(_recoverUncPassword)), 4));
         _recoverUncUser.LostFocus += RecoverUncFields_LostFocus;
         _recoverUncPassword.LostFocus += RecoverUncFields_LostFocus;
+#endif
 
         return sp;
     }
@@ -755,10 +772,9 @@ public partial class MainWindow
             bool ok;
             string output;
 #if BSAFE_RECOVERY_MEDIA
-            var lvArgs =
-                $"list-disk-volumes --repo \"{EscapeCliArg(repo)}\" --disk-manifest \"{EscapeCliArg(snap.Filename)}\"";
-            lvArgs += BuildRecoverUncCliSuffix(repo);
-            var (lvCode, lvOut, _) = await RecoveryEnvironment.RunAsync(lvArgs, TimeSpan.FromMinutes(2));
+            var lvArgv = new List<string> { "list-disk-volumes", "--repo", repo, "--disk-manifest", snap.Filename };
+            AppendRecoverUncArgv(lvArgv, repo);
+            var (lvCode, lvOut, _) = await RecoveryEnvironment.RunArgvAsync(lvArgv, TimeSpan.FromMinutes(2));
             ok = lvCode == 0;
             output = lvOut ?? "";
 #else
@@ -1485,6 +1501,65 @@ public partial class MainWindow
         var isDisk = _recoverSelectedSnapshot.IsDisk;
         var outPath = $@"\\.\PhysicalDrive{_recoverBmSelectedDisk}";
 
+#if BSAFE_RECOVERY_MEDIA
+        var bmArgv = new List<string> { "restore", "--repo", repo };
+        if (!string.IsNullOrEmpty(_recoverSelectedDest))
+        {
+            bmArgv.Add("--destination");
+            bmArgv.Add(_recoverSelectedDest);
+        }
+        AppendRecoverUncArgv(bmArgv, repo);
+        if (isDisk)
+        {
+            bmArgv.Add("--disk-manifest");
+            bmArgv.Add(manifest);
+        }
+        else
+        {
+            bmArgv.Add("--manifest");
+            bmArgv.Add(manifest);
+        }
+        bmArgv.Add("--out");
+        bmArgv.Add(outPath);
+        bmArgv.Add("--format");
+        bmArgv.Add("raw");
+        if (_recoverBmBoot.IsChecked == true)
+            bmArgv.Add("--boot");
+        var extraFree = _recoverBmExtraFree.Text?.Trim();
+        if (!string.IsNullOrWhiteSpace(extraFree))
+        {
+            var unit = (_recoverBmFreeUnit.SelectedItem as ComboBoxItem)?.Content?.ToString() ?? "GB";
+            bmArgv.Add("--extra-free");
+            bmArgv.Add(extraFree + unit);
+        }
+        if (_recoverBmDhr.IsChecked == true)
+        {
+            bmArgv.Add("--dhr");
+            var driverPath = _recoverBmDriverPath.Text?.Trim();
+            if (!string.IsNullOrWhiteSpace(driverPath))
+            {
+                bmArgv.Add("--driver-path");
+                bmArgv.Add(driverPath);
+            }
+        }
+        if (_recoverBmBestEffort.IsChecked == true)
+            bmArgv.Add("--best-effort");
+        var workers = _recoverBmWorkers.Text?.Trim();
+        if (!string.IsNullOrWhiteSpace(workers) && workers != "0")
+        {
+            bmArgv.Add("--restore-workers");
+            bmArgv.Add(workers);
+        }
+        if (_recoverBmPackOrder.IsChecked == true)
+            bmArgv.Add("--restore-pack-order");
+        bmArgv.Add("--telemetry");
+        var pwd = _recoverEncryptPassword.Password;
+        if (!string.IsNullOrEmpty(pwd))
+        {
+            bmArgv.Add("--password");
+            bmArgv.Add(pwd);
+        }
+#else
         var args = $"restore --repo \"{EscapeCliArg(repo)}\"";
         if (!string.IsNullOrEmpty(_recoverSelectedDest))
             args += $" --destination \"{EscapeCliArg(_recoverSelectedDest)}\"";
@@ -1501,11 +1576,11 @@ public partial class MainWindow
         if (_recoverBmBoot.IsChecked == true)
             args += " --boot";
 
-        var extraFree = _recoverBmExtraFree.Text?.Trim();
-        if (!string.IsNullOrWhiteSpace(extraFree))
+        var extraFreeLegacy = _recoverBmExtraFree.Text?.Trim();
+        if (!string.IsNullOrWhiteSpace(extraFreeLegacy))
         {
             var unit = (_recoverBmFreeUnit.SelectedItem as ComboBoxItem)?.Content?.ToString() ?? "GB";
-            args += $" --extra-free {extraFree}{unit}";
+            args += $" --extra-free {extraFreeLegacy}{unit}";
         }
 
         if (_recoverBmDhr.IsChecked == true)
@@ -1519,18 +1594,19 @@ public partial class MainWindow
         if (_recoverBmBestEffort.IsChecked == true)
             args += " --best-effort";
 
-        var workers = _recoverBmWorkers.Text?.Trim();
-        if (!string.IsNullOrWhiteSpace(workers) && workers != "0")
-            args += $" --restore-workers {workers}";
+        var workersLegacy = _recoverBmWorkers.Text?.Trim();
+        if (!string.IsNullOrWhiteSpace(workersLegacy) && workersLegacy != "0")
+            args += $" --restore-workers {workersLegacy}";
 
         if (_recoverBmPackOrder.IsChecked == true)
             args += " --restore-pack-order";
 
         args += " --telemetry";
 
-        var pwd = _recoverEncryptPassword.Password;
-        if (!string.IsNullOrEmpty(pwd))
-            args += $" --password \"{EscapeCliArg(pwd)}\"";
+        var pwdLegacy = _recoverEncryptPassword.Password;
+        if (!string.IsNullOrEmpty(pwdLegacy))
+            args += $" --password \"{EscapeCliArg(pwdLegacy)}\"";
+#endif
 
         _busyRing.IsIndeterminate = true;
         _statusText.Text = "Restoring to disk...";
@@ -1546,7 +1622,7 @@ public partial class MainWindow
         {
             string output;
 #if BSAFE_RECOVERY_MEDIA
-            var (code, stdout, stderr) = await RecoveryEnvironment.RunAsync(args, TimeSpan.FromHours(8), onStdoutLine: line => QueueWinPeRestoreTelemetryLine(line, "Bare metal restore"));
+            var (code, stdout, stderr) = await RecoveryEnvironment.RunArgvAsync(bmArgv, TimeSpan.FromHours(8), onStdoutLine: line => QueueWinPeRestoreTelemetryLine(line, "Bare metal restore"));
             ok = code == 0;
             output = string.IsNullOrWhiteSpace(stdout) ? stderr : stdout;
             AppendOutput($"[{DateTime.Now:T}] [bare_metal] {(ok ? "OK" : "ERROR")} exit {code}");
@@ -1648,6 +1724,19 @@ public partial class MainWindow
         }
     }
 
+    /// <summary>Split stderr/out into trimmed lines and drop exact duplicates (avoids doubled Log + ERROR lines).</summary>
+    private static IEnumerable<string> DistinctNonEmptyLines(string? text)
+    {
+        if (string.IsNullOrWhiteSpace(text)) yield break;
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var line in text.Replace("\r\n", "\n", StringComparison.Ordinal).Split('\n'))
+        {
+            var t = line.Trim();
+            if (t.Length == 0 || !seen.Add(t)) continue;
+            yield return t;
+        }
+    }
+
     private static bool TryResolveRepoRootFromPickedBackupFile(string fullPath, out string repoRoot, out string? manifestBaseName)
     {
         repoRoot = "";
@@ -1725,15 +1814,41 @@ public partial class MainWindow
         req.Fields["unc_password"] = _recoverUncPassword.Password ?? "";
     }
 
-    /// <summary>Appends <c>--connect</c> / <c>--user</c> / <c>--pass</c> for IPC <c>run_cli</c> when Recover UNC fields are set.</summary>
+    /// <summary>WinPE: append <c>--connect</c> and optional <c>--user</c>/<c>--pass</c> as argv tokens (never double-escape UNC for CommandLineToArgvW).</summary>
+    private void AppendRecoverUncArgv(List<string> argv, string repo)
+    {
+        if (string.IsNullOrWhiteSpace(repo) || !IsUncPath(repo)) return;
+        if (!TryGetUncShareRoot(repo, out var share)) return;
+        argv.Add("--connect");
+        argv.Add(share);
+        var u = _recoverUncUser.Text?.Trim() ?? "";
+        var p = _recoverUncPassword.Password ?? "";
+        if (u.Length > 0)
+        {
+            argv.Add("--user");
+            argv.Add(u);
+        }
+        if (p.Length > 0)
+        {
+            argv.Add("--pass");
+            argv.Add(p);
+        }
+    }
+
+    /// <summary>Agent <c>run_cli</c> string only; service parser expects quoted UNC escaping (see <see cref="EscapeCliArg"/>).</summary>
     private string BuildRecoverUncCliSuffix(string repo)
     {
         if (string.IsNullOrWhiteSpace(repo) || !IsUncPath(repo)) return "";
-        var u = _recoverUncUser.Text?.Trim();
-        if (string.IsNullOrEmpty(u)) return "";
         if (!TryGetUncShareRoot(repo, out var share)) return "";
+        var u = _recoverUncUser.Text?.Trim() ?? "";
         var p = _recoverUncPassword.Password ?? "";
-        return $" --connect \"{EscapeCliArg(share)}\" --user \"{EscapeCliArg(u)}\" --pass \"{EscapeCliArg(p)}\"";
+        var sb = new StringBuilder();
+        sb.Append($" --connect \"{EscapeCliArg(share)}\"");
+        if (u.Length > 0)
+            sb.Append($" --user \"{EscapeCliArg(u)}\"");
+        if (p.Length > 0)
+            sb.Append($" --pass \"{EscapeCliArg(p)}\"");
+        return sb.ToString();
     }
 
     private static bool TryGetUncShareRoot(string repo, out string shareRoot)
@@ -1807,6 +1922,13 @@ public partial class MainWindow
         }
 
         var norm = NormalizeRepoPath(root);
+#if BSAFE_RECOVERY_MEDIA
+        if (!RecoverPeEnsureUncConnectedForRepo(norm, out var uncErr))
+        {
+            ShowFeedbackOnDispatcher(uncErr, true);
+            return;
+        }
+#endif
         if (!RecoverRepoLayoutLooksLikeBsafe(norm))
         {
             ShowFeedbackOnDispatcher("That path does not look like a BSAFE backup (expected a repo folder next to bsafe.bst).", true);
@@ -1823,6 +1945,7 @@ public partial class MainWindow
     /// </summary>
     private string? ShowRecoverBackupOpenDialogWinPe()
     {
+        RecoverPePrepareUncForBrowse();
         using var dlg = new WinForms.OpenFileDialog
         {
             Title = "Open backup database or restore point",
@@ -1832,11 +1955,131 @@ public partial class MainWindow
             RestoreDirectory = true,
             DereferenceLinks = true
         };
-        dlg.InitialDirectory = GetRecoverBrowseInitialDirectory();
+        dlg.InitialDirectory = GetRecoverPeBrowseInitialDirectory();
         var helper = new WindowInteropHelper(this);
         Win32Window? owner = helper.Handle != IntPtr.Zero ? new Win32Window(helper.Handle) : null;
         var dr = owner != null ? dlg.ShowDialog(owner) : dlg.ShowDialog();
         return dr == WinForms.DialogResult.OK ? dlg.FileName : null;
+    }
+
+    private void OnRecoverPeConnectShareClick()
+    {
+        if (!RecoverPeTryConnectShareForCurrentFields(out var err))
+        {
+            ShowFeedbackOnDispatcher(err, true);
+            return;
+        }
+
+        ShowFeedbackOnDispatcher("Share is reachable. Use Browse for bsafe.bst or Apply typed path.", false);
+    }
+
+    /// <summary>Uses <see cref="PeUncConnection"/> (no console) so Browse and <see cref="Directory"/> checks can see the share.</summary>
+    private bool RecoverPeTryConnectShareForCurrentFields(out string error)
+    {
+        error = "";
+        var pathText = _recoverRepoPathBox?.Text?.Trim() ?? "";
+        if (string.IsNullOrEmpty(pathText) || !IsUncPath(pathText))
+        {
+            error = "Enter a UNC path in Backup path (for example \\\\NAS\\Backups\\bsafe.bst).";
+            return false;
+        }
+
+        if (!TryGetUncShareRoot(pathText, out var share))
+        {
+            error = "Could not parse \\\\server\\share from that path.";
+            return false;
+        }
+
+        var u = _recoverUncUser.Text?.Trim();
+        var p = _recoverUncPassword.Password ?? "";
+        var allowWindowsCredUi = string.IsNullOrEmpty(u) && p.Length == 0;
+        if (string.IsNullOrEmpty(u))
+            return PeUncConnection.TryConnectDiskShare(share, null, p.Length > 0 ? p : null, out error, allowWindowsCredUi);
+
+        return PeUncConnection.TryConnectDiskShare(share, u, p, out error);
+    }
+
+    private void RecoverPePrepareUncForBrowse()
+    {
+        var t = _recoverRepoPathBox?.Text?.Trim() ?? "";
+        if (string.IsNullOrEmpty(t) || !IsUncPath(t) || !TryGetUncShareRoot(t, out var share))
+            return;
+
+        var u = _recoverUncUser.Text?.Trim();
+        var p = _recoverUncPassword.Password ?? "";
+        if (string.IsNullOrEmpty(u))
+            _ = PeUncConnection.TryConnectDiskShare(share, null, p.Length > 0 ? p : null, out _, false);
+        else
+            _ = PeUncConnection.TryConnectDiskShare(share, u, p, out _, false);
+    }
+
+    private bool RecoverPeEnsureUncConnectedForRepo(string repoRoot, out string error)
+    {
+        error = "";
+        if (string.IsNullOrWhiteSpace(repoRoot) || !IsUncPath(repoRoot))
+            return true;
+
+        try
+        {
+            if (Directory.Exists(Path.Combine(repoRoot, "repo")))
+                return true;
+        }
+        catch
+        {
+            /* continue to WNet */
+        }
+
+        if (!TryGetUncShareRoot(repoRoot, out var share))
+        {
+            error = "Invalid UNC backup path.";
+            return false;
+        }
+
+        var u = _recoverUncUser.Text?.Trim();
+        var p = _recoverUncPassword.Password ?? "";
+        if (string.IsNullOrEmpty(u))
+        {
+            if (PeUncConnection.TryConnectDiskShare(share, null, p.Length > 0 ? p : null, out _, false))
+                return true;
+            if (p.Length == 0 &&
+                PeUncConnection.TryConnectDiskShare(share, null, null, out _, allowSystemCredentialPrompt: true))
+                return true;
+            error =
+                "Could not open this UNC backup. Click Connect to SMB share, or enter SMB user and password (or leave both blank for a Windows sign-in prompt when supported).";
+            return false;
+        }
+
+        return PeUncConnection.TryConnectDiskShare(share, u, p, out error);
+    }
+
+    private string GetRecoverPeBrowseInitialDirectory()
+    {
+        var t = _recoverRepoPathBox?.Text?.Trim() ?? "";
+        if (string.IsNullOrEmpty(t) || !IsUncPath(t))
+            return GetRecoverBrowseInitialDirectory();
+
+        try
+        {
+            if (Directory.Exists(t))
+                return t.TrimEnd('\\');
+
+            var dir = Path.GetDirectoryName(t.TrimEnd('\\', '/'));
+            if (!string.IsNullOrEmpty(dir))
+            {
+                var d = dir.TrimEnd('\\');
+                if (Directory.Exists(d))
+                    return d;
+            }
+
+            if (TryGetUncShareRoot(t, out var sh) && Directory.Exists(sh))
+                return sh;
+        }
+        catch
+        {
+            /* ignore */
+        }
+
+        return GetRecoverBrowseInitialDirectory();
     }
 
     private static string GetRecoverBrowseInitialDirectory()
@@ -1954,14 +2197,17 @@ public partial class MainWindow
         {
             string? previewData = null;
 #if BSAFE_RECOVERY_MEDIA
-            var rpArgs = $"repo-preview --repo \"{EscapeCliArg(norm)}\"{BuildRecoverUncCliSuffix(norm)}";
-            var (rpCode, rpOut, rpErr) = await RecoveryEnvironment.RunAsync(rpArgs, TimeSpan.FromMinutes(2));
+            var rpArgv = new List<string> { "repo-preview", "--repo", norm };
+            AppendRecoverUncArgv(rpArgv, norm);
+            var (rpCode, rpOut, rpErr) = await RecoveryEnvironment.RunArgvAsync(rpArgv, TimeSpan.FromMinutes(2));
             if (rpCode != 0)
             {
                 var err = string.IsNullOrWhiteSpace(rpErr) ? rpOut : rpErr;
-                if (!string.IsNullOrWhiteSpace(err))
-                    lines.Add(err.Trim());
-                lines.Add("For UNC paths, enter SMB user and password above.");
+                foreach (var ln in DistinctNonEmptyLines(err))
+                    lines.Add(ln);
+                const string uncHintPe = "For UNC paths, enter SMB user and password above.";
+                if (!lines.Exists(l => l.Contains("For UNC paths", StringComparison.OrdinalIgnoreCase)))
+                    lines.Add(uncHintPe);
             }
             else
             {
@@ -1993,12 +2239,14 @@ public partial class MainWindow
                     {
                         var err = PreviewJsonString(root, "error")?.Trim();
                         lines.Add(string.IsNullOrWhiteSpace(err) ? "recover_repo_preview failed." : err);
-                        lines.Add(
 #if BSAFE_RECOVERY_MEDIA
-                            "For UNC paths, enter SMB user and password above.");
+                        const string uncHintJson = "For UNC paths, enter SMB user and password above.";
 #else
-                            "For UNC paths, enter SMB user and password above, or add matching credentials under Backup > Locations.");
+                        const string uncHintJson =
+                            "For UNC paths, enter SMB user and password above, or add matching credentials under Backup > Locations.";
 #endif
+                        if (!lines.Exists(l => l.Contains("For UNC paths", StringComparison.OrdinalIgnoreCase)))
+                            lines.Add(uncHintJson);
                     }
                     else
                     {
@@ -2303,13 +2551,16 @@ public partial class MainWindow
             string msg = "ok";
 
 #if BSAFE_RECOVERY_MEDIA
-            var listArgs = $"list --repo \"{EscapeCliArg(repo)}\" --list-disks";
-            listArgs += BuildRecoverUncCliSuffix(repo);
+            var listArgv = new List<string> { "list", "--repo", repo, "--list-disks" };
+            AppendRecoverUncArgv(listArgv, repo);
             var listPwd = _recoverEncryptPassword.Password;
             if (!string.IsNullOrEmpty(listPwd))
-                listArgs += $" --password \"{EscapeCliArg(listPwd)}\"";
-            listArgs += " --telemetry";
-            var (listEx, listStdout, listStderr) = await RecoveryEnvironment.RunAsync(listArgs, TimeSpan.FromHours(1));
+            {
+                listArgv.Add("--password");
+                listArgv.Add(listPwd);
+            }
+            listArgv.Add("--telemetry");
+            var (listEx, listStdout, listStderr) = await RecoveryEnvironment.RunArgvAsync(listArgv, TimeSpan.FromHours(1));
             ok = listEx == 0;
             output = listStdout ?? "";
             if (string.IsNullOrWhiteSpace(output))
@@ -2558,6 +2809,93 @@ public partial class MainWindow
         var isDisk = _recoverSelectedSnapshot.IsDisk;
         var formatTag = (_recoverImgFormat.SelectedItem as ComboBoxItem)?.Tag as string ?? "vhdx-dynamic";
 
+#if BSAFE_RECOVERY_MEDIA
+        List<string> imgArgv;
+        if (formatTag == "wim" && !isDisk)
+        {
+            imgArgv = new List<string> { "export-wim", "--repo", repo };
+            if (!string.IsNullOrEmpty(_recoverSelectedDest))
+            {
+                imgArgv.Add("--destination");
+                imgArgv.Add(_recoverSelectedDest);
+            }
+            AppendRecoverUncArgv(imgArgv, repo);
+            imgArgv.Add("--manifest");
+            imgArgv.Add(manifest);
+            imgArgv.Add("--out");
+            imgArgv.Add(outPath);
+            imgArgv.Add("--telemetry");
+        }
+        else
+        {
+            imgArgv = new List<string> { "restore", "--repo", repo };
+            if (!string.IsNullOrEmpty(_recoverSelectedDest))
+            {
+                imgArgv.Add("--destination");
+                imgArgv.Add(_recoverSelectedDest);
+            }
+            AppendRecoverUncArgv(imgArgv, repo);
+            if (isDisk)
+            {
+                imgArgv.Add("--disk-manifest");
+                imgArgv.Add(manifest);
+            }
+            else
+            {
+                imgArgv.Add("--manifest");
+                imgArgv.Add(manifest);
+            }
+            imgArgv.Add("--out");
+            imgArgv.Add(outPath);
+            imgArgv.Add("--format");
+            imgArgv.Add(formatTag);
+            if (_recoverImgBootable.IsChecked == true)
+                imgArgv.Add("--boot");
+            if (_recoverImgWrapDisk.IsChecked == true)
+                imgArgv.Add("--wrap-volume-disk");
+            var outSizePe = _recoverImgOutSize.Text?.Trim();
+            if (!string.IsNullOrWhiteSpace(outSizePe))
+            {
+                var unit = (_recoverImgSizeUnit.SelectedItem as ComboBoxItem)?.Content?.ToString() ?? "GB";
+                imgArgv.Add("--out-size");
+                imgArgv.Add(outSizePe + unit);
+            }
+            var extraFreePe = _recoverImgExtraFree.Text?.Trim();
+            if (!string.IsNullOrWhiteSpace(extraFreePe))
+            {
+                var unit = (_recoverImgFreeUnit.SelectedItem as ComboBoxItem)?.Content?.ToString() ?? "GB";
+                imgArgv.Add("--extra-free");
+                imgArgv.Add(extraFreePe + unit);
+            }
+            if (_recoverImgDhr.IsChecked == true)
+            {
+                imgArgv.Add("--dhr");
+                var driverPath = _recoverImgDriverPath.Text?.Trim();
+                if (!string.IsNullOrWhiteSpace(driverPath))
+                {
+                    imgArgv.Add("--driver-path");
+                    imgArgv.Add(driverPath);
+                }
+            }
+            if (_recoverImgBestEffort.IsChecked == true)
+                imgArgv.Add("--best-effort");
+            var workersPe = _recoverImgWorkers.Text?.Trim();
+            if (!string.IsNullOrWhiteSpace(workersPe) && workersPe != "0")
+            {
+                imgArgv.Add("--restore-workers");
+                imgArgv.Add(workersPe);
+            }
+            if (_recoverImgPackOrder.IsChecked == true)
+                imgArgv.Add("--restore-pack-order");
+            imgArgv.Add("--telemetry");
+        }
+        var pwd = _recoverEncryptPassword.Password;
+        if (!string.IsNullOrEmpty(pwd))
+        {
+            imgArgv.Add("--password");
+            imgArgv.Add(pwd);
+        }
+#else
         string args;
         if (formatTag == "wim" && !isDisk)
         {
@@ -2624,9 +2962,10 @@ public partial class MainWindow
             args += " --telemetry";
         }
 
-        var pwd = _recoverEncryptPassword.Password;
-        if (!string.IsNullOrEmpty(pwd))
-            args += $" --password \"{EscapeCliArg(pwd)}\"";
+        var pwdAgent = _recoverEncryptPassword.Password;
+        if (!string.IsNullOrEmpty(pwdAgent))
+            args += $" --password \"{EscapeCliArg(pwdAgent)}\"";
+#endif
 
         _busyRing.IsIndeterminate = true;
         _statusText.Text = "Restoring to image...";
@@ -2642,7 +2981,7 @@ public partial class MainWindow
         {
             string output;
 #if BSAFE_RECOVERY_MEDIA
-            var (imgCode, imgOut, imgErr) = await RecoveryEnvironment.RunAsync(args, TimeSpan.FromHours(8), onStdoutLine: line => QueueWinPeRestoreTelemetryLine(line, "Restore"));
+            var (imgCode, imgOut, imgErr) = await RecoveryEnvironment.RunArgvAsync(imgArgv, TimeSpan.FromHours(8), onStdoutLine: line => QueueWinPeRestoreTelemetryLine(line, "Restore"));
             ok = imgCode == 0;
             output = string.IsNullOrWhiteSpace(imgOut) ? imgErr : imgOut;
             AppendOutput($"[{DateTime.Now:T}] [recover] {(ok ? "OK" : "ERROR")} exit {imgCode}");

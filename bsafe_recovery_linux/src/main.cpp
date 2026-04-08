@@ -1,4 +1,8 @@
+#include "cmd_browse_local.h"
+#include "cmd_get_local.h"
 #include "cmd_list_local.h"
+#include "cmd_restore_local.h"
+#include "cmd_verify_local.h"
 #include "parse_args.h"
 #include "repo_preview_local.h"
 #include "telemetry_min.hpp"
@@ -43,15 +47,17 @@ int main(int argc, char** argv) {
 
     if (a.cmd == "version") return cmd_version(a);
 
-    if (a.cmd == "list") {
-      if (a.repo.empty()) throw std::runtime_error("list requires --repo <path>");
-      return CmdListLocal(a);
-    }
+    if (a.cmd == "list") return CmdListLocal(a);
 
-    if (a.cmd == "repo-preview") {
-      if (a.repo.empty()) throw std::runtime_error("repo-preview requires --repo <path>");
-      return CmdRepoPreviewLocal(a);
-    }
+    if (a.cmd == "repo-preview") return CmdRepoPreviewLocal(a);
+
+    if (a.cmd == "browse") return CmdBrowseLocal(a);
+
+    if (a.cmd == "get") return CmdGetLocal(a);
+
+    if (a.cmd == "restore") return CmdRestoreLocal(a);
+
+    if (a.cmd == "verify") return CmdVerifyLocal(a);
 
     PrintLinuxRecoveryHelp();
     return 1;

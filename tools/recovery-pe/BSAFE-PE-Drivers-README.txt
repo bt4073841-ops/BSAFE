@@ -19,7 +19,7 @@ Place unpacked Windows driver packages here (before booting from this USB).
 Use drivers that match WinPE architecture (amd64) and your hardware.
 Wrong drivers are skipped silently; check the recovery GUI Logs tab if needed.
 
-Network: use the Network tab in BSAFE Recovery for Ethernet IP settings (DHCP
+Ethernet: use the Network tab in BSAFE Recovery for wired IP settings (DHCP
 or static IPv4). Add NIC drivers here if the adapter is not seen.
 
 By default the Windows agent runs driver export after backup. Use --no-capture-pe-drivers on bsafe.exe backup to skip it.

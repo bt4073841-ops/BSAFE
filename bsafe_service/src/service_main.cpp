@@ -154,6 +154,7 @@ struct ActivityState {
   std::string status;
   std::string phase;
   std::string planName;
+  std::string repoPath;
   std::string source;
   int progressPct = -1;
   uint64_t bytesProcessed = 0;
@@ -1362,6 +1363,115 @@ static std::string json_escape(const std::string& s) {
   return out;
 }
 
+// Agent UI reads JSON lines from ProgramData\BSAFE\Agent\agent_events.jsonl (shared schema with bsafe_ui AgentEventLog):
+// time, level, kind, title, detail, suggestion, repoPath, planName, outputExcerpt.
+static std::mutex g_agentUiEventLogMtx;
+
+static fs::path agent_event_log_dir() {
+  wchar_t p[MAX_PATH] = {};
+  DWORD n = GetEnvironmentVariableW(L"ProgramData", p, MAX_PATH);
+  fs::path base = (n > 0) ? fs::path(p) : fs::path(L"C:\\ProgramData");
+  base /= L"BSAFE";
+  base /= L"Agent";
+  std::error_code ec;
+  fs::create_directories(base, ec);
+  return base;
+}
+
+static std::string now_iso_local_time() {
+  SYSTEMTIME st{};
+  GetLocalTime(&st);
+  char buf[64];
+  snprintf(buf, sizeof(buf), "%04u-%02u-%02uT%02u:%02u:%02u",
+           (unsigned)st.wYear, (unsigned)st.wMonth, (unsigned)st.wDay,
+           (unsigned)st.wHour, (unsigned)st.wMinute, (unsigned)st.wSecond);
+  return std::string(buf);
+}
+
+static std::string agent_activity_kind_for_op(const std::string& op) {
+  if (op == "backup") return "Backup";
+  if (op == "restore") return "Restore";
+  if (op == "gc" || op == "repack") return "Cleanup";
+  return "General";
+}
+
+static std::string agent_activity_label(const std::string& op) {
+  if (op == "backup") return "Backup";
+  if (op == "restore") return "Restore";
+  if (op == "gc" || op == "repack") return "Cleanup";
+  if (op.empty()) return "Operation";
+  return std::string(1, (char)std::toupper((unsigned char)op[0])) + op.substr(1);
+}
+
+static std::string agent_activity_title(const std::string& op, const std::string& status) {
+  const std::string label = agent_activity_label(op);
+  if (status == "success") return label + " completed successfully.";
+  if (status == "cancelled") return label + " was cancelled.";
+  return label + " failed.";
+}
+
+static std::string agent_log_tail_excerpt(const std::string& combined, size_t maxLen) {
+  if (combined.empty() || maxLen < 8) return {};
+  std::string s = trim_copy(combined);
+  if (s.size() <= maxLen) return s;
+  const char* ell = "...";
+  const size_t elln = 3;
+  return std::string(ell) + s.substr(s.size() - (maxLen - elln));
+}
+
+static void append_agent_ui_activity_jsonl(const std::string& op, const std::string& status, const std::string& lastError,
+                                           const std::string& repoPathUtf8, const std::string& planNameUtf8,
+                                           const std::string& combinedOutput) {
+  std::string level = "Info";
+  if (status == "success")
+    level = "Success";
+  else if (status == "cancelled")
+    level = "Warning";
+  else if (status == "failure" || status == "failed")
+    level = "Error";
+  const std::string kind = agent_activity_kind_for_op(op);
+  const std::string title = agent_activity_title(op, status);
+  std::string detail;
+  if ((status == "failure" || status == "failed") && !lastError.empty()) {
+    detail = trim_copy(lastError);
+    if (detail.size() > 220) detail = detail.substr(0, 217) + "...";
+  }
+  const std::string excerpt =
+      (status == "success" || status == "cancelled") ? agent_log_tail_excerpt(combinedOutput, 320)
+                                                     : agent_log_tail_excerpt(combinedOutput, 520);
+  std::ostringstream json;
+  json << "{\"time\":\"" << now_iso_local_time() << "\",\"level\":\"" << level << "\",\"kind\":\"" << kind << "\",\"title\":\""
+       << json_escape(title) << "\"";
+  if (detail.empty())
+    json << ",\"detail\":null,\"suggestion\":null";
+  else
+    json << ",\"detail\":\"" << json_escape(detail) << "\",\"suggestion\":null";
+  if (repoPathUtf8.empty())
+    json << ",\"repoPath\":null";
+  else
+    json << ",\"repoPath\":\"" << json_escape(repoPathUtf8) << "\"";
+  if (planNameUtf8.empty())
+    json << ",\"planName\":null";
+  else
+    json << ",\"planName\":\"" << json_escape(planNameUtf8) << "\"";
+  if (excerpt.empty())
+    json << ",\"outputExcerpt\":null";
+  else {
+    std::string ex = excerpt;
+    if (ex.size() > 600) ex = ex.substr(0, 597) + "...";
+    json << ",\"outputExcerpt\":\"" << json_escape(ex) << "\"";
+  }
+  json << "}\n";
+  const std::string payload = json.str();
+  std::lock_guard<std::mutex> lock(g_agentUiEventLogMtx);
+  std::error_code ec;
+  const fs::path dir = agent_event_log_dir();
+  fs::create_directories(dir, ec);
+  std::ofstream f(dir / L"agent_events.jsonl", std::ios::app | std::ios::binary);
+  if (!f.good()) return;
+  f.write(payload.data(), (std::streamsize)payload.size());
+}
+
 // Build JSON array of destinations from Core output (name\tpath per line). For structured IPC response.
 static std::string build_destinations_json(const std::string& output) {
   std::string out = "[";
@@ -1810,6 +1920,22 @@ static void update_activity_from_telemetry(const MachineTelemetryState& mt) {
   }
 }
 
+// bsafe stderr is often empty when the process is terminated mid-flight or stuck in SMB
+// FlushFileBuffers (no user-mode timeout). The JSON log may end at "SMB pack flush starting".
+static std::string backup_final_error_message(const BsafeCore::ExecResult& r, const std::string& stderrText,
+                                              const std::string& telemetryError) {
+  std::string e = trim_copy(stderrText);
+  if (!e.empty()) return e;
+  e = trim_copy(telemetryError);
+  if (!e.empty()) return e;
+  if (r.exitCode == 0 || r.exitCode == 130) return {};
+  if (r.timedOut || r.exitCode == 124)
+    return "Backup wait limit was reached or the process was stopped (exit 124). If the Raw log ends at "
+           "\"SMB pack flush\" or \"index flush\", the agent was waiting on the UNC/SMB destination.";
+  return std::string("Backup exited with code ") + std::to_string(r.exitCode) +
+         " and no error text was captured. Check the Logs Raw tab for the last JSON line.";
+}
+
 static void run_scheduled_plan_worker(ScheduledPlan p) {
   bool expected = false;
   if (!g_backupRunning.compare_exchange_strong(expected, true)) {
@@ -1842,6 +1968,7 @@ static void run_scheduled_plan_worker(ScheduledPlan p) {
     g_activity.status = "running";
     g_activity.phase = "starting";
     g_activity.planName = planName;
+    g_activity.repoPath = narrow_utf8(p.repo);
     g_activity.source = "scheduler";
   }
   post_activity_event("backup", "running", "starting", planName, volume, 0, 0);
@@ -1925,29 +2052,35 @@ static void run_scheduled_plan_worker(ScheduledPlan p) {
   }
   g_backupCancelRequested.store(false);
   const bool cancelled = (r.exitCode == 130);
+  const std::string finalErr = backup_final_error_message(r, r.error, mt.lastError);
   {
     std::lock_guard<std::mutex> lock(g_schedulerMtx);
     auto& rs = g_lastScheduleRun[planKey];
     rs.lastRunUtc = now_iso_utc();
     rs.lastResult = (r.exitCode == 0) ? "success" : (cancelled ? "cancelled" : "failure");
     rs.lastExitCode = r.exitCode;
-    rs.lastError = trim_copy(r.error);
+    rs.lastError = (r.exitCode == 0) ? trim_copy(r.error) : finalErr;
   }
   {
     std::lock_guard<std::mutex> lock(g_activityMtx);
     g_activity.status = (r.exitCode == 0) ? "success" : (cancelled ? "cancelled" : "failure");
     g_activity.phase = (r.exitCode == 0) ? "completed" : (cancelled ? "cancelled" : "failed");
     if (r.exitCode == 0) g_activity.progressPct = 100;
+    if (r.exitCode != 0) g_activity.lastError = finalErr;
   }
   std::string st = (r.exitCode == 0) ? "success" : (cancelled ? "cancelled" : "failure");
   std::string endPhase = (r.exitCode == 0) ? "completed" : (cancelled ? "cancelled" : "failed");
-  std::string errMsg = trim_copy(r.error);
   int pct = (r.exitCode == 0) ? 100 : (mt.totalBytes > 0 ? (int)((mt.currentBytes * 100ULL) / mt.totalBytes) : -1);
-  post_activity_event("backup", st, endPhase, planName, volume, pct, mt.currentBytes,
-                      errMsg.empty() ? mt.lastError : errMsg, mt.avgBps, mt.winBps, mt.etaSec, mt.elapsedSec);
+  post_activity_event("backup", st, endPhase, planName, volume, pct, mt.currentBytes, finalErr, mt.avgBps, mt.winBps,
+                      mt.etaSec, mt.elapsedSec);
   append_audit_log(std::string("scheduler plan finished plan=") + p.name +
                    " exit=" + std::to_string(r.exitCode) + (cancelled ? " (cancelled)" : ""),
                    r.exitCode == 0 ? BsafeStructuredLog::Level::Info : BsafeStructuredLog::Level::Error);
+  {
+    const std::string combined = r.output + (r.error.empty() ? "" : ("\n" + r.error));
+    append_agent_ui_activity_jsonl("backup", st, (st == "success" || st == "cancelled") ? std::string() : finalErr,
+                                   narrow_utf8(p.repo), planName, combined);
+  }
 
 }
 
@@ -1977,6 +2110,7 @@ static void run_plan_run_worker(std::wstring repo, std::string planName, std::st
     g_activity.status = "running";
     g_activity.phase = "starting";
     g_activity.planName = planNameCopy;
+    g_activity.repoPath = narrow_utf8(repo);
     g_activity.source = "manual";
   }
   post_activity_event("backup", "running", "starting", planNameCopy, volume, 0, 0);
@@ -2069,14 +2203,13 @@ static void run_plan_run_worker(std::wstring repo, std::string planName, std::st
   }
   g_backupCancelRequested.store(false);
   const bool cancelled = (r.exitCode == 130);
-  std::string errMsg = trim_copy(r.error);
+  const std::string finalErr = backup_final_error_message(r, r.error, mt.lastError);
   {
     std::lock_guard<std::mutex> lock(g_activityMtx);
     g_activity.status = (r.exitCode == 0) ? "success" : (cancelled ? "cancelled" : "failure");
     g_activity.phase = (r.exitCode == 0) ? "completed" : (cancelled ? "cancelled" : "failed");
     if (r.exitCode == 0) g_activity.progressPct = 100;
-    if (r.exitCode != 0 && !errMsg.empty()) g_activity.lastError = errMsg;
-    else if (r.exitCode != 0 && !mt.lastError.empty()) g_activity.lastError = mt.lastError;
+    if (r.exitCode != 0) g_activity.lastError = finalErr;
   }
   const std::string planKey = schedule_plan_key(repo, planNameCopy);
   {
@@ -2085,15 +2218,20 @@ static void run_plan_run_worker(std::wstring repo, std::string planName, std::st
     rs.lastRunUtc = now_iso_utc();
     rs.lastResult = (r.exitCode == 0) ? "success" : (cancelled ? "cancelled" : "failure");
     rs.lastExitCode = r.exitCode;
-    rs.lastError = errMsg;
+    rs.lastError = (r.exitCode == 0) ? trim_copy(r.error) : finalErr;
   }
   std::string st = (r.exitCode == 0) ? "success" : (cancelled ? "cancelled" : "failure");
   std::string endPhase = (r.exitCode == 0) ? "completed" : (cancelled ? "cancelled" : "failed");
   int pct = (r.exitCode == 0) ? 100 : (mt.totalBytes > 0 ? (int)((mt.currentBytes * 100ULL) / mt.totalBytes) : -1);
-  post_activity_event("backup", st, endPhase, planNameCopy, volume, pct, mt.currentBytes,
-                      errMsg.empty() ? mt.lastError : errMsg, mt.avgBps, mt.winBps, mt.etaSec, mt.elapsedSec);
+  post_activity_event("backup", st, endPhase, planNameCopy, volume, pct, mt.currentBytes, finalErr, mt.avgBps, mt.winBps,
+                      mt.etaSec, mt.elapsedSec);
   append_audit_log(std::string("manual plan_run finished plan=") + planNameCopy + " exit=" + std::to_string(r.exitCode),
                    r.exitCode == 0 ? BsafeStructuredLog::Level::Info : BsafeStructuredLog::Level::Error);
+  {
+    const std::string combined = r.output + (r.error.empty() ? "" : ("\n" + r.error));
+    append_agent_ui_activity_jsonl("backup", st, (st == "success" || st == "cancelled") ? std::string() : finalErr,
+                                   narrow_utf8(repo), planNameCopy, combined);
+  }
 }
 
 static uint32_t operation_timeout_ms(const std::string& op, uint32_t fallbackMs) {
@@ -2330,24 +2468,36 @@ static BsafeIpc::Message handle_request(const BsafeIpc::Message& req) {
     return resp;
   }
   if (req.verb == "activity_status") {
-    std::lock_guard<std::mutex> lock(g_activityMtx);
+    ActivityState snap;
+    {
+      std::lock_guard<std::mutex> lock(g_activityMtx);
+      snap = g_activity;
+    }
+    std::string outputExcerpt;
+    if (snap.status == "success" || snap.status == "cancelled" || snap.status == "failure" || snap.status == "failed") {
+      std::lock_guard<std::mutex> lock(g_stateMtx);
+      outputExcerpt = agent_log_tail_excerpt(
+          g_lastOutput, (snap.status == "success" || snap.status == "cancelled") ? 320u : 520u);
+    }
     auto resp = make_result(true, "ok");
-    resp.fields["operation"] = g_activity.operation;
-    resp.fields["activityState"] = g_activity.status;
-    resp.fields["phase"] = g_activity.phase;
-    resp.fields["planName"] = g_activity.planName;
-    resp.fields["source"] = g_activity.source;
-    resp.fields["progressPct"] = std::to_string(g_activity.progressPct);
-    resp.fields["bytesProcessed"] = std::to_string(g_activity.bytesProcessed);
-    resp.fields["bytesTotal"] = std::to_string(g_activity.bytesTotal);
-    resp.fields["avgBps"] = std::to_string(g_activity.avgBps);
-    resp.fields["winBps"] = std::to_string(g_activity.winBps);
-    resp.fields["etaSec"] = std::to_string(g_activity.etaSec);
-    resp.fields["elapsedSec"] = std::to_string(g_activity.elapsedSec);
-    resp.fields["lastError"] = g_activity.lastError;
-    resp.fields["diskVolCount"] = std::to_string(g_activity.diskVolCount);
-    resp.fields["diskVolIndex"] = std::to_string(g_activity.diskVolIndex);
-    resp.fields["diskVolLabel"] = g_activity.diskVolLabel;
+    resp.fields["operation"] = snap.operation;
+    resp.fields["activityState"] = snap.status;
+    resp.fields["phase"] = snap.phase;
+    resp.fields["planName"] = snap.planName;
+    resp.fields["repoPath"] = snap.repoPath;
+    resp.fields["source"] = snap.source;
+    resp.fields["progressPct"] = std::to_string(snap.progressPct);
+    resp.fields["bytesProcessed"] = std::to_string(snap.bytesProcessed);
+    resp.fields["bytesTotal"] = std::to_string(snap.bytesTotal);
+    resp.fields["avgBps"] = std::to_string(snap.avgBps);
+    resp.fields["winBps"] = std::to_string(snap.winBps);
+    resp.fields["etaSec"] = std::to_string(snap.etaSec);
+    resp.fields["elapsedSec"] = std::to_string(snap.elapsedSec);
+    resp.fields["lastError"] = snap.lastError;
+    resp.fields["diskVolCount"] = std::to_string(snap.diskVolCount);
+    resp.fields["diskVolIndex"] = std::to_string(snap.diskVolIndex);
+    resp.fields["diskVolLabel"] = snap.diskVolLabel;
+    resp.fields["outputExcerpt"] = outputExcerpt;
     resp.fields["licenseStateEpoch"] = std::to_string(g_licenseStateEpoch.load(std::memory_order_relaxed));
     return resp;
   }
@@ -2418,6 +2568,7 @@ static BsafeIpc::Message handle_request(const BsafeIpc::Message& req) {
         g_activity.status = "running";
         g_activity.phase = "starting";
         g_activity.planName = planName;
+        g_activity.repoPath = narrow_utf8(get_arg_value(wargs, L"--repo"));
         g_activity.source = "run_cli";
       }
       post_activity_event(op, "running", "starting", planName, volume, 0, 0);
@@ -2464,6 +2615,9 @@ static BsafeIpc::Message handle_request(const BsafeIpc::Message& req) {
       std::string endPhase = st == "success" ? "completed" : "failed";
       if (!mt.phase.empty() && st != "success") endPhase = mt.phase;
       post_activity_event(op, st, endPhase, planName, volume, pct, mt.currentBytes, mt.lastError.empty() ? r.error : mt.lastError);
+      std::string errForLog = mt.lastError.empty() ? r.error : mt.lastError;
+      append_agent_ui_activity_jsonl(op, st, (st == "success" || st == "cancelled") ? std::string() : errForLog,
+                                     narrow_utf8(get_arg_value(wargs, L"--repo")), planName, capturedOutput);
     }
     append_audit_log(
         "run_cli completed requestId=" + requestId +
@@ -4221,6 +4375,7 @@ static void execute_remote_command_worker(std::string cmdId, std::string command
       g_activity.status = "running";
       g_activity.phase = "starting";
       g_activity.planName = usePlan;
+      g_activity.repoPath = narrow_utf8(get_arg_value(wargs, L"--repo"));
       g_activity.source = "remote";
     }
     post_activity_event(op, "running", "starting", usePlan, volume, 0, 0);
@@ -4248,9 +4403,11 @@ static void execute_remote_command_worker(std::string cmdId, std::string command
       timeoutMs,
       []() { return g_stopping.load(); });
 
+  std::string remoteCombinedOut;
   {
     std::lock_guard<std::mutex> lock(g_stateMtx);
     g_lastOutput = r.output + (r.error.empty() ? "" : ("\n" + r.error));
+    remoteCombinedOut = g_lastOutput;
   }
   if (trackActivity) {
     std::lock_guard<std::mutex> lock(g_activityMtx);
@@ -4265,6 +4422,9 @@ static void execute_remote_command_worker(std::string cmdId, std::string command
     int pct = (st == "success") ? 100 : (mt.totalBytes > 0 ? (int)((mt.currentBytes * 100ULL) / mt.totalBytes) : -1);
     std::string endPhase = st == "success" ? "completed" : "failed";
     post_activity_event(op, st, endPhase, usePlan, volume, pct, mt.currentBytes, mt.lastError.empty() ? r.error : mt.lastError);
+    std::string errForLog = mt.lastError.empty() ? r.error : mt.lastError;
+    append_agent_ui_activity_jsonl(op, st, (st == "success" || st == "cancelled") ? std::string() : errForLog,
+                                   narrow_utf8(get_arg_value(wargs, L"--repo")), usePlan, remoteCombinedOut);
   }
 
   if (r.exitCode == 0 && (op == "license-activate" || op == "license-refresh" || op == "license-clear-cache"))

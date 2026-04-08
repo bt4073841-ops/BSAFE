@@ -9,7 +9,7 @@ Minimal **live ISO** (on **Ubuntu/WSL** you get **Ubuntu** matching the host, e.
 | **Graphical app** | **`bsafe_recovery_ui.exe`** (WPF) | **No WPF.** A **text dialog** menu at login (`bsafe-recovery-menu`) plus **`bsafe-recovery`** on the command line |
 | **Bootable USB on Windows** | ADK + `Build-RecoveryIso.ps1 -UsbDrive X` | Build **`.iso`** in WSL, then **[Rufus](https://rufus.ie/)** (or `dd` on Linux) to the USB stick |
 
-If you want the **same** WPF recovery window as on Windows, stay on the **WinPE** pipeline. Use **this repo** when you want a **Linux live** system (better Wi‑Fi firmware, `mount.cifs`, `bsafe-recovery` for repo list/preview, etc.).
+If you want the **same** WPF recovery window as on Windows, stay on the **WinPE** pipeline. Use **this repo** when you want a **Linux live** system (better Wi‑Fi firmware, `mount.cifs`, `bsafe-recovery` for list, repo-preview, browse, get, verify, restore, etc.).
 
 ## Finish line: bootable USB from WSL
 
@@ -32,7 +32,7 @@ If you want the **same** WPF recovery window as on Windows, stay on the **WinPE*
    - Click **START**. For Debian/Ubuntu hybrid ISOs, Rufus usually recommends **ISO image** mode; accept unless you know you need **DD** for a quirky PC.
    - **Warning:** this **erases** that USB stick.
 
-4. **Boot** the PC from USB (UEFI or legacy per firmware; try UEFI first). Login user is **`user`** (live image). You should see the **BSAFE Linux Recovery** **dialog** menu (Wi‑Fi help, **list backups**, **repo-preview**, shell, etc.). **Wi‑Fi:** follow the menu or run **`iwctl`**. **Ethernet** usually comes up with DHCP. For a shell: **`bsafe-recovery list --repo /path/to/repo`**.
+4. **Boot** the PC from USB (UEFI or legacy per firmware; try UEFI first). Login user is **`user`** (live image). You should see the **BSAFE Linux Recovery** **dialog** menu (Wi‑Fi help, **list backups**, **repo-preview**, **browse list-dir**, **verify** quick or full, **restore** to a raw file, shell, etc.). **Wi‑Fi:** follow the menu or run **`iwctl`**. **Ethernet** usually comes up with DHCP. For a shell: **`bsafe-recovery list --repo /path/to/repo`**.
 
 If the build fails, clear a bad live-build cache then retry: `sudo rm -rf /var/cache/live`
 
@@ -129,7 +129,7 @@ Good Wi‑Fi often needs **non-free firmware** blobs. The script enables Debian 
 
 `build-debian-live.sh` runs **CMake** on the **build host** to produce **`bsafe-recovery`**, copies that binary into the live chroot includes, then runs **`lb build`** (debootstrap, packages, squashfs, `xorriso`). You end up with one **`.iso`**. The build host should match the live target family (Ubuntu host for Ubuntu live, Debian for Debian) so **glibc** stays compatible.
 
-On the live system, **`bsafe-recovery`** is on **`PATH`**; the login **dialog** menu can list backups and run **repo-preview**. **`cifs-utils`** is included so you can **`mount.cifs`** SMB backup locations before pointing **`--repo`** at the mounted path.
+On the live system, **`bsafe-recovery`** is on **`PATH`**; the login **dialog** menu can list backups, run **repo-preview**, **browse --list-dir**, **verify** (quick or full chunk SHA-256 when the binary is built with OpenSSL), and **restore** to a raw image file (encrypted repos and block-device targets: use a shell with **`--password`** or **`--i-know-this-will-erase-the-disk`** as documented in **`bsafe-recovery help`**). For **file extraction**, run **`get`** from a shell (example: **`bsafe-recovery get --repo /mnt/r --manifest host-....bsm --path '\\Users\\you\\file.txt' --out /tmp/out.bin`**). **`cifs-utils`** is included so you can **`mount.cifs`** SMB backup locations before pointing **`--repo`** at the mounted path.
 
 ### 1) Build the ISO (Linux or WSL2)
 
@@ -177,6 +177,5 @@ A **framebuffer splash** (`fbi`) shows **`banner-main.png`** for a few seconds e
 
 ## Next steps (product)
 
-- **Full BSAFE recovery on Linux:** see **[`docs/developer/bsafe/RECOVERY_LINUX_PORT.md`](../docs/developer/bsafe/RECOVERY_LINUX_PORT.md)** and **`bsafe_recovery_linux/`** (CMake builds **`bsafe-recovery`** with `list` and `repo-preview`; ISO packaging still to wire in).
-- Until then: **dialog menu**, **`iwd`**, and shell scripts on the live image.
+- **Full BSAFE recovery on Linux:** see **[`docs/developer/bsafe/RECOVERY_LINUX_PORT.md`](../docs/developer/bsafe/RECOVERY_LINUX_PORT.md)** and **`bsafe_recovery_linux/`** (CMake builds **`bsafe-recovery`** with **`list`**, **`repo-preview`**, **`browse`**, **`get`**, **`verify`** (quick and full with OpenSSL), and **`restore`** raw to a file or block device). The live **dialog** menu exposes the common flows; **`iwd`** and shell access remain for advanced use.
 - Sign **Secure Boot** if required (separate effort; Debian live + SB is non-trivial).

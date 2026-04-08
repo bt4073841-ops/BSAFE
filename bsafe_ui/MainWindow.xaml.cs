@@ -108,6 +108,7 @@ public partial class MainWindow : Window
 #if BSAFE_RECOVERY_MEDIA
         Title = "BSAFE Recovery";
         WindowStartupLocation = WindowStartupLocation.Manual;
+        Background = new SolidColorBrush(System.Windows.Media.Color.FromRgb(16, 18, 36));
 #else
         Title = "BSAFE Agent";
 #endif
@@ -141,6 +142,10 @@ public partial class MainWindow : Window
         };
 
         _ = StartupSequenceAsync();
+
+#if !BSAFE_RECOVERY_MEDIA
+        Loaded += (_, _) => LoadPersistedEventsFromDisk();
+#endif
 
         Closed += (_, _) =>
         {
@@ -185,7 +190,11 @@ public partial class MainWindow : Window
     private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int value, int size);
 
     private const int DWMWA_USE_IMMERSIVE_DARK_MODE = 20;
+    private const int DWMWA_BORDER_COLOR = 34;
     private const int DWMWA_CAPTION_COLOR = 35;
+
+    /// <summary>COLORREF 0x00bbggrr for brand chrome #101224 (RGB 16,18,36).</summary>
+    private const int DwmBrandChromeColorRef = unchecked((int)0xFF241210);
 
     protected override void OnSourceInitialized(EventArgs e)
     {
@@ -199,8 +208,10 @@ public partial class MainWindow : Window
                 var hwnd = new WindowInteropHelper(this).EnsureHandle();
                 var useDark = 1;
                 _ = DwmSetWindowAttribute(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, ref useDark, sizeof(int));
-                var captionColor = unchecked((int)0xFF241210);
-                _ = DwmSetWindowAttribute(hwnd, DWMWA_CAPTION_COLOR, ref captionColor, sizeof(int));
+                var chrome = DwmBrandChromeColorRef;
+                _ = DwmSetWindowAttribute(hwnd, DWMWA_CAPTION_COLOR, ref chrome, sizeof(int));
+                if (build >= 22000)
+                    _ = DwmSetWindowAttribute(hwnd, DWMWA_BORDER_COLOR, ref chrome, sizeof(int));
             }
         }
         catch { /* ignore if OS does not support */ }
@@ -706,7 +717,11 @@ public partial class MainWindow : Window
         // Ensure a friendly empty-state message inside the events panel.
         _eventsStack.Children.Add(new TextBlock
         {
+#if BSAFE_RECOVERY_MEDIA
             Text = "Events will appear here as actions are performed.",
+#else
+            Text = "Events will appear here as actions are performed. A longer history is kept on disk under ProgramData\\BSAFE\\Agent (open Log folder).",
+#endif
             FontSize = 12,
             TextWrapping = TextWrapping.Wrap,
             Foreground = new SolidColorBrush(System.Windows.Media.Color.FromArgb(100, 140, 150, 180)),
@@ -768,9 +783,17 @@ public partial class MainWindow : Window
             {
                 Row(
                     evtBtn, rawBtn,
-                    BtnSub("Status", async (_, _) => await ExecuteIpcAsync("status")),
-                    BtnSub("Clear", (_, _) => { ClearEvents(); _outputBox.Text = string.Empty; _statusText.Text = "Logs cleared"; })
-                ),
+                    BtnSub("Status", async (_, _) => await ExecuteIpcAsync("status"))),
+                Row(
+                    BtnSub("Backup successes", (_, _) => ShowBackupSuccessHistory()),
+                    BtnSub("Errors", (_, _) => ShowErrorHistory()),
+                    BtnSub("Log folder", (_, _) => AgentEventLog.OpenLogFolder()),
+                    BtnSub("Clear view", (_, _) =>
+                    {
+                        ClearEvents();
+                        _outputBox.Text = string.Empty;
+                        _statusText.Text = "On-screen log cleared. Saved file at " + AgentEventLog.EventsFilePath + " is unchanged.";
+                    })),
                 _eventsView,
                 _rawView
             }
@@ -779,12 +802,48 @@ public partial class MainWindow : Window
         return sp;
     }
 
+#if !BSAFE_RECOVERY_MEDIA
+    private void LoadPersistedEventsFromDisk()
+    {
+        try
+        {
+            var events = AgentEventLog.ReadRecent(1200);
+            if (events.Count == 0) return;
+            var recent = events.OrderByDescending(e => e.Time).Take(150).ToList();
+            foreach (var evt in recent.OrderBy(e => e.Time))
+                AppendEvent(evt, persistToDisk: false);
+        }
+        catch (Exception ex)
+        {
+            Debug.WriteLine($"[bsafe_ui] LoadPersistedEvents: {ex.Message}");
+        }
+    }
+
+    private void ShowBackupSuccessHistory()
+    {
+        var all = AgentEventLog.ReadRecent(8000);
+        var filtered = all.Where(e => e.Kind == BsafeEventKind.Backup && e.Level == BsafeEventLevel.Success).ToList();
+        EventHistoryDialog.Show(this, "Successful backups (saved log)", filtered);
+    }
+
+    private void ShowErrorHistory()
+    {
+        var all = AgentEventLog.ReadRecent(8000);
+        var filtered = all.Where(e => e.Level == BsafeEventLevel.Error).ToList();
+        EventHistoryDialog.Show(this, "Errors (saved log)", filtered);
+    }
+#endif
+
     private void ClearEvents()
     {
         _eventsStack.Children.Clear();
         _eventsStack.Children.Add(new TextBlock
         {
+#if BSAFE_RECOVERY_MEDIA
             Text = "Events will appear here as actions are performed.",
+#else
+            Text = "Events will appear here as actions are performed. A longer history is kept on disk under ProgramData\\BSAFE\\Agent (open Log folder).",
+#endif
             FontSize = 12,
             TextWrapping = TextWrapping.Wrap,
             Foreground = new SolidColorBrush(System.Windows.Media.Color.FromArgb(100, 140, 150, 180)),

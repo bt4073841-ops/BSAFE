@@ -796,9 +796,16 @@ public partial class MainWindow
     /// Add a translated, human-readable event card to the Events panel.
     /// Must be called on the UI thread.
     /// </summary>
-    private void AppendEvent(BsafeEvent evt)
+    private void AppendEvent(BsafeEvent evt, bool persistToDisk = true)
     {
-        var card = BuildEventCard(evt);
+#if !BSAFE_RECOVERY_MEDIA
+        var e = AgentEventLog.EnrichFromDisk(evt);
+        if (persistToDisk)
+            AgentEventLog.Append(e);
+#else
+        var e = evt;
+#endif
+        var card = BuildEventCard(e);
         // Remove the empty-state placeholder on first real event (identified by Tag).
         if (_eventsStack.Children.Count == 1 &&
             _eventsStack.Children[0] is TextBlock placeholder &&
@@ -812,12 +819,12 @@ public partial class MainWindow
             _eventsStack.Children.RemoveAt(_eventsStack.Children.Count - 1);
     }
 
-    private void AppendEventOnDispatcher(BsafeEvent evt)
+    private void AppendEventOnDispatcher(BsafeEvent evt, bool persistToDisk = true)
     {
         if (!Dispatcher.CheckAccess())
-            Dispatcher.BeginInvoke(() => AppendEvent(evt));
+            Dispatcher.BeginInvoke(() => AppendEvent(evt, persistToDisk));
         else
-            AppendEvent(evt);
+            AppendEvent(evt, persistToDisk);
     }
 
     private static Border BuildEventCard(BsafeEvent evt)
@@ -887,6 +894,23 @@ public partial class MainWindow
                 TextWrapping = TextWrapping.Wrap,
                 Margin = new Thickness(21, 3, 0, 0)
             });
+
+        void AddMutedLine(string label, string value)
+        {
+            if (string.IsNullOrWhiteSpace(value)) return;
+            sp.Children.Add(new TextBlock
+            {
+                Text = label + value,
+                Foreground = new SolidColorBrush(dimFg),
+                FontSize = 11,
+                TextWrapping = TextWrapping.Wrap,
+                Margin = new Thickness(21, 2, 0, 0)
+            });
+        }
+
+        AddMutedLine("Repo: ", evt.RepoPath ?? "");
+        AddMutedLine("Plan: ", evt.PlanName ?? "");
+        AddMutedLine("Log (tail): ", evt.OutputExcerpt ?? "");
 
         if (!string.IsNullOrWhiteSpace(evt.Suggestion))
             sp.Children.Add(new TextBlock

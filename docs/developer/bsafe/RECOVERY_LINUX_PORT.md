@@ -85,6 +85,9 @@ Order is **dependency order**: ship early phases on the ISO before later ones.
 
 - **Paths:** `B:\` style args must be rejected or mapped; document **`/mnt/backup/repo`** and **`//server/share/repo`**.
 - **SMB:** Prefer **CIFS mount** for long-running UI sessions; one-shot ops may use **`smbclient`** with clear password handling (no world-readable `/tmp` files by default).
+- **SMB (operator recipe):** Create a mount point (for example **`sudo mkdir -p /mnt/bsafe-repo`**), then mount with explicit credentials and POSIX-friendly options, for example  
+  **`sudo mount -t cifs //SERVER/ShareName /mnt/bsafe-repo -o username=USER,password=PASS,uid=$(id -u),gid=$(id -g),file_mode=0600,dir_mode=0700`**  
+  Prefer a **credentials file** (`credentials=/root/.smbcred`, mode **0600**) instead of a password on the command line when possible. After mount, pass **`--repo /mnt/bsafe-repo`** to **`bsafe-recovery`**. The Linux recovery ISO includes **`cifs-utils`** for **`mount.cifs`**.
 - **Encryption:** Same **`.bse` / password** model; use **getpass** / **libsecret** (optional) later for interactive GUI.
 
 ## Disk restore safety
@@ -95,12 +98,12 @@ Order is **dependency order**: ship early phases on the ISO before later ones.
 ## Build and CI
 
 - **CMake** for `bsafe_recovery_linux/` (`.github/workflows/linux-recovery-cli.yml` on **`ubuntu-latest`**); eventually **`debian-12`** and **unit tests** on linked **`bsafe_engine`**, plus fixture repos under `tests/data/` as needed.
-- **ISO integration:** `recovery-linux/build/build-debian-live.sh` builds **`bsafe-recovery`** from **`bsafe_recovery_linux/`** and merges it into the live chroot as **`/usr/bin/bsafe-recovery`**. The text menu (`bsafe-recovery-menu`) exposes **list** / **repo-preview**. **`run-wsl-or-native-build.sh`** rsyncs **`bsafe_recovery_linux`** next to **`recovery-linux`** under `/tmp` when building from drvfs so **`REPO_ROOT`** resolves correctly. **`cifs-utils`** is on the ISO for SMB mounts. A future GUI can autostart separately.
+- **ISO integration:** `recovery-linux/build/build-debian-live.sh` builds **`bsafe-recovery`** from **`bsafe_recovery_linux/`** and merges it into the live chroot as **`/usr/bin/bsafe-recovery`**. The text menu (`bsafe-recovery-menu`) exposes **list** / **repo-preview** / **browse --list-dir**. **`run-wsl-or-native-build.sh`** rsyncs **`bsafe_recovery_linux`** next to **`recovery-linux`** under `/tmp` when building from drvfs so **`REPO_ROOT`** resolves correctly. **`cifs-utils`** is on the ISO for SMB mounts. A future GUI can autostart separately.
 
 ## Milestones (suggested)
 
 1. **M1:** Repo layout + **P0 `list`** and **`repo-preview`** against local path (standalone Linux sources in `bsafe_recovery_linux/` until `bsafe_engine` links); CMake CI green.
-2. **M2:** SMB mount path + **`get`** single file; **`browse --list-dir`** for GUI prototype.
+2. **M2:** SMB mount path (documented above) + **`browse --list-dir`** + **`get`** single file (implemented in `bsafe_recovery_linux`: catalog, manifest chain, **`index.bsi`**, packs, **XPRESS**; **OpenSSL** optional for encrypted repos). Further work: resident/small-file paths without extents, stricter repo consistency checks, performance (chunk cache).
 3. **M3:** **`restore`** raw to file; golden test vs known manifest.
 4. **M4:** Avalonia **skeleton** wired to CLI telemetry or JSON side-channel.
 5. **M5:** ISO pipeline packages binaries; **user acceptance** on real hardware.
@@ -109,7 +112,7 @@ Order is **dependency order**: ship early phases on the ISO before later ones.
 
 - Windows recovery build: `tools/Build-RecoveryIso.ps1`, `docs/developer/bsafe/PE_RECOVERY.html`
 - Linux live scaffolding: `recovery-linux/README.md`
-- Linux CLI tree: `bsafe_recovery_linux/` (CMake, `list`, `repo-preview`, tests under `testdata/`)
+- Linux CLI tree: `bsafe_recovery_linux/` (CMake, `list`, `repo-preview`, `browse --list-dir`, `get`, tests under `testdata/`)
 
 ## Open decisions (record answers as you go)
 

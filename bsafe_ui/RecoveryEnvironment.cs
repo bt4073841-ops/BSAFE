@@ -120,6 +120,79 @@ internal static class RecoveryEnvironment
         return (proc.ExitCode, stdout.ToString(), stderr.ToString());
     }
 
+    /// <summary>
+    /// Runs the recovery CLI with argv-style arguments (no shell quoting). Use this for UNC paths:
+    /// <see cref="RunAsync"/> builds one string and re-parses it with <c>CommandLineToArgvW</c>, which does not match
+    /// <see cref="MainWindow.EscapeCliArg"/> doubling; that mismatch can corrupt <c>\\server\share</c> and cause WNet 67.
+    /// </summary>
+    public static async Task<(int exitCode, string stdout, string stderr)> RunArgvAsync(
+        IReadOnlyList<string> arguments,
+        TimeSpan timeout,
+        CancellationToken ct = default,
+        Action<string>? onStdoutLine = null,
+        Action<string>? onStderrLine = null)
+    {
+        if (arguments == null || arguments.Count == 0)
+            throw new ArgumentException("At least the command name is required.", nameof(arguments));
+
+        var psi = new ProcessStartInfo
+        {
+            FileName = CliPath,
+            UseShellExecute = false,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            StandardOutputEncoding = Encoding.UTF8,
+            StandardErrorEncoding = Encoding.UTF8,
+            CreateNoWindow = true
+        };
+
+        foreach (var a in arguments)
+            psi.ArgumentList.Add(a);
+
+        if (!arguments.Any(x => string.Equals(x, "--no-reg", StringComparison.OrdinalIgnoreCase)))
+            psi.ArgumentList.Add("--no-reg");
+
+        using var proc = new Process { StartInfo = psi, EnableRaisingEvents = true };
+        var stdout = new StringBuilder();
+        var stderr = new StringBuilder();
+        proc.OutputDataReceived += (_, e) =>
+        {
+            if (e.Data == null) return;
+            stdout.AppendLine(e.Data);
+            onStdoutLine?.Invoke(e.Data);
+        };
+        proc.ErrorDataReceived += (_, e) =>
+        {
+            if (e.Data == null) return;
+            stderr.AppendLine(e.Data);
+            onStderrLine?.Invoke(e.Data);
+        };
+        proc.Start();
+        proc.BeginOutputReadLine();
+        proc.BeginErrorReadLine();
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        linked.CancelAfter(timeout);
+        try
+        {
+            await proc.WaitForExitAsync(linked.Token);
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        {
+            try
+            {
+                proc.Kill(entireProcessTree: true);
+            }
+            catch
+            {
+                /* ignore */
+            }
+
+            throw;
+        }
+
+        return (proc.ExitCode, stdout.ToString(), stderr.ToString());
+    }
+
     private static readonly HashSet<string> AllowedSystemExecutables = new(StringComparer.OrdinalIgnoreCase)
     {
         "netsh", "net", "ipconfig", "drvload", "pnputil", "diskpart", "wmic",

@@ -111,8 +111,9 @@ static const CmdEntry g_dispatch[] = {
   { "list", cmd_list, false },
   { "browse", cmd_browse, false },
   { "export-wim", cmd_export_wim, false },
-  { "repo-preview", cmd_repo_preview, false },
-  { "list-disk-volumes", cmd_list_disk_volumes, false },
+  // Handlers call ConnectIfRequested; skip ResolveRepoAndConnect to avoid double WNet and duplicate failures.
+  { "repo-preview", cmd_repo_preview, true },
+  { "list-disk-volumes", cmd_list_disk_volumes, true },
   { "version", cmd_version, true },
   { "help", nullptr, true },
 };
@@ -333,7 +334,7 @@ int main(int argc, char** argv) {
   } catch (const std::exception& ex) {
     Log::Error("app", ex.what());
     if (a.telemetryOutput) Machine::result_fail(true, ex.what());
-    std::cerr << "ERROR: " << ex.what() << "\n";
+    // Log::Error already writes to stderr with timestamp; avoid duplicating the same message for GUI parsers.
     return 2;
   }
 }

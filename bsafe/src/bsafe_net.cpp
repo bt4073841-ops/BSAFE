@@ -7,6 +7,28 @@
 
 #pragma comment(lib, "Mpr.lib")
 
+namespace {
+
+std::string wnet_error_hint(DWORD rc) {
+  switch (rc) {
+    case 67:  // ERROR_BAD_NET_NAME
+      return " The network name was not found. In WinPE, try \\\\IPv4\\share if the server name does not resolve "
+             "(configure DNS on the Network tab or use the NAS IP). Use --connect with only \\\\server\\share, not a file path.";
+    case 53:  // ERROR_BAD_NETPATH
+      return " The network path was not found. Verify the share name and that the host is reachable.";
+    case 1326:  // ERROR_LOGON_FAILURE
+      return " Logon failure: wrong user name or password.";
+    case 5:  // ERROR_ACCESS_DENIED
+      return " Access denied: check share permissions and account.";
+    case 1219:  // ERROR_SESSION_CREDENTIAL_CONFLICT
+      return " Credentials conflict with an existing connection; disconnect the share or use the same account.";
+    default:
+      return "";
+  }
+}
+
+}  // namespace
+
 void ConnectIfRequested(const Args& args) {
   if (args.connectPath.empty()) return;
   if (!IsUncPath(args.connectPath)) throw std::runtime_error("--connect must be a UNC path like \\\\server\\share");
@@ -43,7 +65,8 @@ void ConnectIfRequested(const Args& args) {
     rc = WNetAddConnection2W(&nr, pass, user, 0);
     if (rc == NO_ERROR || rc == ERROR_ALREADY_ASSIGNED || rc == ERROR_DEVICE_ALREADY_REMEMBERED) return;
   }
-  throw std::runtime_error("WNetAddConnection2 failed: " + std::to_string(rc));
+  std::string msg = "WNetAddConnection2 failed: " + std::to_string(rc) + wnet_error_hint(rc);
+  throw std::runtime_error(msg);
 }
 
 void ResolveRepoAndConnect(Args& args) {

@@ -2,12 +2,18 @@ namespace bsafe_ui;
 
 internal enum BsafeEventLevel { Info, Success, Warning, Error }
 
+internal enum BsafeEventKind { General, Backup, Restore, Cleanup, Ipc }
+
 internal sealed record BsafeEvent(
     DateTime Time,
     BsafeEventLevel Level,
+    BsafeEventKind Kind,
     string Title,
     string? Detail = null,
-    string? Suggestion = null
+    string? Suggestion = null,
+    string? RepoPath = null,
+    string? PlanName = null,
+    string? OutputExcerpt = null
 );
 
 /// <summary>
@@ -30,27 +36,55 @@ internal static class EventTranslator
         var errorText = CombineError(message, output);
         var detail = !ok && !string.IsNullOrWhiteSpace(errorText) ? TrimTechnicalPrefix(errorText) : null;
         var suggestion = ok ? null : SuggestFix(errorText);
-        return new BsafeEvent(DateTime.Now, level, title, detail, suggestion);
+        return new BsafeEvent(DateTime.Now, level, BsafeEventKind.Ipc, title, detail, suggestion);
     }
 
     /// <summary>
     /// Translate a backup/restore activity reaching a terminal state.
     /// </summary>
-    public static BsafeEvent? TranslateActivityEnd(string operation, string status, string lastError)
+    public static BsafeEvent? TranslateActivityEnd(string operation, string status, string lastError,
+        string? repoPath = null, string? planName = null, string? outputExcerpt = null)
     {
         var opLabel = OperationLabel(operation);
+        var kind = KindForOperation(operation);
+        var excerpt = string.IsNullOrWhiteSpace(outputExcerpt) ? null : outputExcerpt.Trim();
+        if (excerpt is { Length: > 480 })
+            excerpt = excerpt[..477] + "\u2026";
         return status switch
         {
-            "success" => new BsafeEvent(DateTime.Now, BsafeEventLevel.Success, $"{opLabel} completed successfully."),
-            "cancelled" => new BsafeEvent(DateTime.Now, BsafeEventLevel.Warning, $"{opLabel} was cancelled."),
+            "success" => new BsafeEvent(DateTime.Now, BsafeEventLevel.Success, kind, $"{opLabel} completed successfully.",
+                null, null, NormalizeCtx(repoPath), NormalizeCtx(planName), excerpt),
+            "cancelled" => new BsafeEvent(DateTime.Now, BsafeEventLevel.Warning, kind, $"{opLabel} was cancelled.",
+                null, null, NormalizeCtx(repoPath), NormalizeCtx(planName), excerpt),
             "failure" or "failed" => new BsafeEvent(
                 DateTime.Now,
                 BsafeEventLevel.Error,
+                kind,
                 $"{opLabel} failed.",
                 string.IsNullOrWhiteSpace(lastError) ? null : TrimTechnicalPrefix(lastError),
-                SuggestFix(lastError ?? "")),
+                SuggestFix(lastError ?? ""),
+                NormalizeCtx(repoPath),
+                NormalizeCtx(planName),
+                excerpt),
             _ => null
         };
+    }
+
+    private static string? NormalizeCtx(string? s)
+    {
+        var t = s?.Trim();
+        return string.IsNullOrEmpty(t) ? null : t;
+    }
+
+    private static BsafeEventKind KindForOperation(string? operation)
+    {
+        if (string.IsNullOrWhiteSpace(operation)) return BsafeEventKind.General;
+        if (operation.Contains("backup", StringComparison.OrdinalIgnoreCase)) return BsafeEventKind.Backup;
+        if (operation.Contains("restore", StringComparison.OrdinalIgnoreCase)) return BsafeEventKind.Restore;
+        if (operation.Contains("gc", StringComparison.OrdinalIgnoreCase) ||
+            operation.Contains("repack", StringComparison.OrdinalIgnoreCase))
+            return BsafeEventKind.Cleanup;
+        return BsafeEventKind.General;
     }
 
     /// <summary>
