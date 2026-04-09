@@ -2,6 +2,19 @@
 
 Minimal **live ISO** (on **Ubuntu/WSL** you get **Ubuntu** matching the host, e.g. noble; on **Debian** you get **bookworm**) with **Wi‑Fi** (**iwd** + **linux-firmware** / **firmware-linux**), **Ethernet**, **storage tools**, a **localhost web recovery UI** (browser kiosk, same flows as WinPE), plus a **text dialog** fallback. Use this alongside **WinPE** when you want Linux’s driver stack for wireless.
 
+## Where everything lives (one `recovery-linux/` tree)
+
+There is **one** live-ISO directory in the repo: **`recovery-linux/`**. Subfolders are not separate projects:
+
+| Path | Role |
+|------|------|
+| **`recovery-linux/build/`** | `build-debian-live.sh`, hooks, chroot **includes**; this is what runs **live-build**. |
+| **`recovery-linux/recovery-webui/`** | Python server + static web UI, staged into the ISO as **`/opt/bsafe-recovery-web`**. |
+| **`recovery-linux/assets/`** | Optional **`banner-main.png`** (otherwise the build copies from **`bsafe_ui/Assets/banner-main.png`**). |
+| **`bsafe_recovery_linux/`** at **repo root** | **C++** **`bsafe-recovery`**; **CMake** compiles it during **`build-debian-live.sh`** and installs **`/usr/bin/bsafe-recovery`** on the ISO. |
+
+If you build from **`/mnt/d/...`** in WSL, **`run-wsl-or-native-build.sh`** rsyncs a copy under **`/tmp/bsafe-recovery-linux-build/`**. That is a **build cache**, not a second source tree you maintain.
+
 ## This ISO is not WinPE (recovery “UI” here)
 
 | | **WinPE** (`tools/Build-RecoveryIso.ps1`) | **This Linux ISO** |
@@ -78,10 +91,9 @@ Linux live images ship **broad Wi‑Fi firmware** (**linux-firmware** / **firmwa
 | `build/includes/` | Files merged into the live **chroot** (systemd, **sudoers**, **dialog** menu, **nodm** / Openbox kiosk, **`bsafe-wifi-status`**, etc.). |
 | `recovery-webui/` | **Python** **stdlib** server + static web app; copied to **`/opt/bsafe-recovery-web`** on the ISO. |
 | **`bsafe-recovery`** | Built from **`bsafe_recovery_linux/`** during **`build-debian-live.sh`** and installed to **`/usr/bin`** on the ISO (same repo checkout required). |
-| `assets/` | Place `banner-main.png` here (or let the script copy from `bsafe_ui/Assets/`). |
+| `assets/` | Optional **`banner-main.png`** (or rely on **`bsafe_ui/Assets/banner-main.png`**). |
 | `Build-FromWindows.ps1` | **Windows:** runs the build inside **WSL**, **rsyncs off `/mnt/...`** to `/tmp`, copies the finished **`.iso`** to **`dist/`** (repo root). |
 | `build/run-wsl-or-native-build.sh` | **WSL/Linux:** same rsync trick when the repo is on drvfs; optional **`BSAFE_COPY_ISO_TO_WINDOWS`** (e.g. `/mnt/d/BSAFE/dist`). |
-| `Makefile` | **`make iso`** / **`make usb DEV=/dev/sdX`** when you are already on native Linux. |
 
 ## One-command flows (“make it so”)
 
@@ -108,9 +120,9 @@ Default output: **`dist\*.iso`** at the repo root (folder is gitignored). Overri
 **Linux (repo already on ext4, or you are fine building in place):**
 
 ```bash
-cd recovery-linux
-sudo make iso
-sudo make usb DEV=/dev/sdX   # after lsblk; whole disk, not partition
+cd recovery-linux/build
+sudo ./build-debian-live.sh
+sudo ./write-usb.sh "$(ls -t ../work/live-build/*.iso 2>/dev/null | head -1)" /dev/sdX   # after lsblk; whole disk, not a partition
 ```
 
 **WSL but repo only exists under `/mnt/d/...`:** run the same script from a WSL shell (no PowerShell required):

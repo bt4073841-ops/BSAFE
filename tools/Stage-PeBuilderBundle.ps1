@@ -5,7 +5,7 @@
 
 .DESCRIPTION
   Run from a developer machine with Visual Studio (MSBuild) and the .NET SDK. Use after:
-    dotnet publish bsafe_pe_builder\BSAFE.PeBuilder.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:StagePeBuilderBundle=true
+    dotnet publish bsafe_pe_builder\BSAFE.PeBuilder.csproj -c Release -p:PublishProfile=Win64-SelfContained -p:StagePeBuilderBundle=true
 
   Or invoke this script with -BundleRoot pointing at your publish output directory.
 
@@ -79,6 +79,36 @@ cmd /k
     Copy-Item -LiteralPath (Join-Path $StagePublish "*") -Destination $rpDst -Recurse
 
     New-Item -ItemType File -Path (Join-Path $rpDst ".pe-builder-bundled") -Force | Out-Null
+
+    $readme = Join-Path $BundleRoot "README-PE-Builder-Customer.txt"
+    $docsUrl = "https://www.bsafesoft.com/docs/user/USER_RECOVERY_USB_WINPE_SETUP.html"
+    $envDocs = $env:BSAFE_DOCS_PE_BUILDER
+    if ($envDocs -and $envDocs.Trim().Length -gt 0) { $docsUrl = $envDocs.Trim() }
+    @"
+BSAFE PE Builder (customer package)
+===================================
+
+What you have
+  This folder includes BSAFE PE Builder with the .NET runtime built in. You do not need
+  to install a separate .NET Desktop runtime.
+
+  It also includes the recovery tools and media files the builder uses (tools, dist,
+  bsafe_ui). Do not delete or move only BSAFE.PeBuilder.exe; keep this whole folder together.
+
+Before you build a USB or ISO
+  Install the Windows Assessment and Deployment Kit (ADK) and the WinPE add-on that
+  matches your Windows version. In BSAFE PE Builder, open "Setup guide" or "Microsoft ADK"
+  for download links and steps.
+
+Build
+  1. Connect the USB stick you want to use (for USB mode).
+  2. Run BSAFE.PeBuilder.exe.
+  3. Follow the app. You may be asked for administrator permission (UAC) during the build.
+
+More help
+  $docsUrl
+"@ | Set-Content -LiteralPath $readme -Encoding UTF8
+
     Write-Host "PE Builder bundle staged: $BundleRoot" -ForegroundColor Green
 }
 finally {

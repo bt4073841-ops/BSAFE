@@ -8,6 +8,7 @@ fi
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -qq
 apt-get install -y \
+  file \
   dosfstools \
   python3 \
   live-build \

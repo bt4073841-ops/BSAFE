@@ -13,6 +13,7 @@ using System.Windows.Data;
 using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media;
+using System.Windows.Media.Animation;
 using System.Windows.Threading;
 using WinForms = System.Windows.Forms;
 using Button = System.Windows.Controls.Button;
@@ -62,7 +63,7 @@ public partial class MainWindow
     // ── Recover fields ────────────────────────────────────────────────
 
     private StackPanel? _recoverStep1;
-    private StackPanel? _recoverStep1b;
+    private Grid? _recoverStep1b;
     private Grid? _recoverStep2;
     private StackPanel? _recoverStep3;
     private StackPanel? _recoverStep3a;
@@ -98,12 +99,15 @@ public partial class MainWindow
 
     /// <summary>Incremented on each new preview request and on summary clear; stale async completions must not touch the UI.</summary>
     private long _recoverSummarySeq;
+    private long _recoverListSnapshotsSeq;
 
     // Step 3: snapshots
     private ListView? _recoverSnapshotList;
     private readonly List<SnapshotEntry> _recoverSnapshots = new();
     private SnapshotEntry? _recoverSelectedSnapshot;
     private TextBlock? _recoverStep2Desc;
+    private Border? _recoverReviewSnapshotLoadingOverlay;
+    private RotateTransform? _recoverReviewSpinnerRotate;
 
     // Step 3a - Image restore
     private ComboBox _recoverImgFormat = new() { Width = 200 };
@@ -453,9 +457,10 @@ public partial class MainWindow
 
     // ── Step 3: Review backup summary (then Next loads snapshots) ───
 
-    private StackPanel BuildRecoverReviewBackupStep()
+    private Grid BuildRecoverReviewBackupStep()
     {
-        var sp = new StackPanel { Visibility = Visibility.Collapsed };
+        var root = new Grid { Visibility = Visibility.Collapsed };
+        var sp = new StackPanel();
 
         sp.Children.Add(new TextBlock
         {
@@ -543,7 +548,64 @@ public partial class MainWindow
         };
         sp.Children.Add(encExpander);
 
-        return sp;
+        root.Children.Add(sp);
+
+        var loadingRow = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            HorizontalAlignment = System.Windows.HorizontalAlignment.Center,
+            VerticalAlignment = System.Windows.VerticalAlignment.Center
+        };
+        var spinnerIcon = new TextBlock
+        {
+            FontFamily = new FontFamily("Segoe MDL2 Assets"),
+            FontSize = 22,
+            Text = "\uE72C",
+            Foreground = new SolidColorBrush(System.Windows.Media.Color.FromArgb(255, 96, 165, 250)),
+            VerticalAlignment = System.Windows.VerticalAlignment.Center,
+            RenderTransformOrigin = new System.Windows.Point(0.5, 0.5)
+        };
+        _recoverReviewSpinnerRotate = new RotateTransform();
+        spinnerIcon.RenderTransform = _recoverReviewSpinnerRotate;
+        loadingRow.Children.Add(spinnerIcon);
+        loadingRow.Children.Add(new TextBlock
+        {
+            Text = "Collecting snapshot list from the repository...",
+            FontSize = 13,
+            Foreground = new SolidColorBrush(System.Windows.Media.Color.FromArgb(230, 200, 210, 230)),
+            TextWrapping = TextWrapping.Wrap,
+            VerticalAlignment = System.Windows.VerticalAlignment.Center,
+            Margin = new Thickness(14, 0, 16, 0)
+        });
+        var loadingCenter = new Grid();
+        loadingCenter.Children.Add(loadingRow);
+        _recoverReviewSnapshotLoadingOverlay = new Border
+        {
+            Visibility = Visibility.Collapsed,
+            Background = new SolidColorBrush(System.Windows.Media.Color.FromArgb(250, 14, 16, 28)),
+            Padding = new Thickness(24, 28, 24, 28),
+            Child = loadingCenter
+        };
+        root.Children.Add(_recoverReviewSnapshotLoadingOverlay);
+
+        return root;
+    }
+
+    private void SetRecoverReviewSnapshotLoading(bool loading)
+    {
+        if (_recoverReviewSnapshotLoadingOverlay == null)
+            return;
+        _recoverReviewSnapshotLoadingOverlay.Visibility = loading ? Visibility.Visible : Visibility.Collapsed;
+        if (_recoverReviewSpinnerRotate != null)
+        {
+            if (loading)
+            {
+                var anim = new DoubleAnimation(0, 360, TimeSpan.FromSeconds(0.85)) { RepeatBehavior = RepeatBehavior.Forever };
+                _recoverReviewSpinnerRotate.BeginAnimation(RotateTransform.AngleProperty, anim);
+            }
+            else
+                _recoverReviewSpinnerRotate.BeginAnimation(RotateTransform.AngleProperty, null);
+        }
     }
 
     private Grid BuildRecoverStep2()
@@ -2563,8 +2625,10 @@ public partial class MainWindow
             return;
         }
 
+        var listSnapSeq = Interlocked.Increment(ref _recoverListSnapshotsSeq);
         _busyRing.IsIndeterminate = true;
-        _statusText.Text = "Listing snapshots...";
+        _statusText.Text = "Collecting snapshot list from the repository...";
+        SetRecoverReviewSnapshotLoading(true);
         _recoverSnapshots.Clear();
 
         try
@@ -2584,6 +2648,8 @@ public partial class MainWindow
             }
             listArgv.Add("--telemetry");
             var (listEx, listStdout, listStderr) = await RecoveryEnvironment.RunArgvAsync(listArgv, TimeSpan.FromHours(1));
+            if (listSnapSeq != Volatile.Read(ref _recoverListSnapshotsSeq))
+                return;
             ok = listEx == 0;
             output = listStdout ?? "";
             if (string.IsNullOrWhiteSpace(output))
@@ -2608,6 +2674,9 @@ public partial class MainWindow
                 output = string.Empty;
             }
 
+            if (listSnapSeq != Volatile.Read(ref _recoverListSnapshotsSeq))
+                return;
+
             if (!ok)
             {
                 var args = $"list --repo \"{EscapeCliArg(repo)}\" --list-disks";
@@ -2626,7 +2695,13 @@ public partial class MainWindow
                 output = GetField(resp, "output") ?? string.Empty;
                 msg = GetField(resp, "message") ?? msg;
             }
+
+            if (listSnapSeq != Volatile.Read(ref _recoverListSnapshotsSeq))
+                return;
 #endif
+
+            if (listSnapSeq != Volatile.Read(ref _recoverListSnapshotsSeq))
+                return;
 
             AppendOutput($"[{DateTime.Now:T}] [list] {(ok ? "OK" : "ERROR")} {msg}");
 
@@ -2770,14 +2845,20 @@ public partial class MainWindow
         }
         catch (Exception ex)
         {
+            if (listSnapSeq != Volatile.Read(ref _recoverListSnapshotsSeq))
+                return;
             AppendOutput($"[{DateTime.Now:T}] [list] ERROR {ex.Message}");
             _statusText.Text = "Error: list snapshots";
             ShowFeedbackOnDispatcher("Could not list snapshots: " + ex.Message, true);
         }
         finally
         {
-            _busyRing.IsIndeterminate = false;
-            UpdateRecoverWizardFooter();
+            if (listSnapSeq == Volatile.Read(ref _recoverListSnapshotsSeq))
+            {
+                SetRecoverReviewSnapshotLoading(false);
+                _busyRing.IsIndeterminate = false;
+                UpdateRecoverWizardFooter();
+            }
         }
     }
 

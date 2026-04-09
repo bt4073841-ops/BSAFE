@@ -4,6 +4,9 @@ if [ -n "${PS1:-}" ] && [ -z "${BSAFE_NO_MENU:-}" ] && [ "$(id -un)" = "user" ] 
     case $(tty 2>/dev/null) in
       /dev/tty[1-6])
         echo "BSAFE: Alt+F7 = web UI. CLI: bsafe-recovery (or bsafe). Menu: bsafe-recovery-menu"
+        if ! command -v bsafe-recovery >/dev/null 2>&1; then
+          echo "BSAFE: WARNING: bsafe-recovery not found. This shell may not be the BSAFE live system (wrong USB/ISO or failed live boot). Try: cat /etc/bsafe-recovery-live"
+        fi
         ;;
       *)
         if command -v bsafe-recovery-menu >/dev/null 2>&1; then

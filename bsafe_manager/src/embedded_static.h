@@ -2034,6 +2034,26 @@ tbody tr[onclick], tbody td[style*="cursor:pointer"] { cursor:pointer; }
 .recover-preview-item { display:flex; flex-direction:column; gap:.1rem; }
 .recover-preview-label { font-size:.7rem; text-transform:uppercase; letter-spacing:.04em; color:var(--dim); font-weight:600; }
 .recover-preview-value { font-size:.85rem; color:var(--text-bright); word-break:break-word; }
+
+/* Recover: loading state while agent lists snapshots from the repo */
+.recover-loading {
+  display:flex;
+  align-items:center;
+  gap:.65rem;
+  padding:1rem .25rem;
+  color:var(--muted);
+  font-size:.9rem;
+}
+.recover-spinner {
+  width:1.25rem;
+  height:1.25rem;
+  border:2px solid var(--border);
+  border-top-color:var(--accent);
+  border-radius:50%;
+  animation:recover-spin .75s linear infinite;
+  flex-shrink:0;
+}
+@keyframes recover-spin { to { transform:rotate(360deg); } }
 )_BE2_";
 
 static const std::string kEmbeddedManagerJs =
@@ -2170,6 +2190,8 @@ var recoverUiView = 'home';
 var recoverOverrideRepo = '';
 /** Cached disk volume rows for the currently selected .bdm. */
 var recoverDiskVolumes = [];
+/** Bumped on each loadRemoteSnapshots() so stale IPC completions do not overwrite the table. */
+var recoverSnapshotsLoadGen = 0;
 
 function normalizeRecoverRepoPath(raw) {
   var t = String(raw || '').trim();
@@ -2204,6 +2226,7 @@ function recoverSetRepo(path) {
   var inp = document.getElementById('recoverRepoInput');
   if (inp) inp.value = norm || '';
   loadRepoPreview();
+  loadRemoteSnapshots();
 }
 
 function recoverResetRepo() {
@@ -2213,6 +2236,7 @@ function recoverResetRepo() {
   var inp = document.getElementById('recoverRepoInput');
   if (inp) inp.value = def;
   loadRepoPreview();
+  loadRemoteSnapshots();
 }
 
 function recoverApplyRepoInput() {
@@ -2223,6 +2247,7 @@ function recoverApplyRepoInput() {
   recoverOverrideRepo = normalizeRecoverRepoPath(v);
   inp.value = recoverOverrideRepo;
   loadRepoPreview();
+  loadRemoteSnapshots();
 }
 
 async function loadRepoPreview() {
@@ -2368,15 +2393,15 @@ function dashWsConnect() {
 
 function activityMergeKey(a) {
   if (!a) return '';
-  return String(a.machine || '') + '|' + normalizePlanName(a.plan_name) + '|' + String(a.operation || '') + '|' + String(a.volume || '');
+)_BE0_") +
+  R"_BE1_(  return String(a.machine || '') + '|' + normalizePlanName(a.plan_name) + '|' + String(a.operation || '') + '|' + String(a.volume || '');
 }
 
 function upsertActivityLocal(act) {
   if (!act || !act.machine) return;
   var k = activityMergeKey(act);
   var idx = -1;
-)_BE0_") +
-  R"_BE1_(  for (var i = 0; i < activities.length; i++) {
+  for (var i = 0; i < activities.length; i++) {
     if (activityMergeKey(activities[i]) === k) { idx = i; break; }
   }
   if (idx >= 0) activities[idx] = act;
@@ -2751,15 +2776,15 @@ function opBadgeClass(status) {
 function actForM(m, p) {
   p = p || '';
   var pn = normalizePlanName(p);
-  return activities.filter(function (a) { return a.machine === m && (!p || normalizePlanName(a.plan_name) === pn); });
+)_BE1_" +
+  R"_BE2_(  return activities.filter(function (a) { return a.machine === m && (!p || normalizePlanName(a.plan_name) === pn); });
 }
 function runForM(m, p) {
   p = p || '';
   var pn = normalizePlanName(p);
   return activities.find(function (a) { return a.machine === m && (!p || normalizePlanName(a.plan_name) === pn) && a.status === 'running'; });
 }
-)_BE1_" +
-  R"_BE2_(function cardBorder(m, p) {
+function cardBorder(m, p) {
   p = p || '';
   var run = runForM(m, p);
   if (run) return 'mc-running';
@@ -3054,13 +3079,13 @@ function renderAgents() {
     var machineSafe = jsAttrString(a.machine);
     var planSafe = jsAttrString(plan);
     var dc = run ? 'dot-pulse' : hb === 'online' ? 'dot-green' : hb === 'stale' ? 'dot-yellow' : lr ? dot(lr.result) : 'dot-gray';
-    var bc = run ? 'mc-running' : on && !lr ? 'mc-idle' : cardBorder(a.machine, plan);
+)_BE2_" +
+  R"_BE3_(    var bc = run ? 'mc-running' : on && !lr ? 'mc-idle' : cardBorder(a.machine, plan);
     var lo = lr ? ('Last: ' + escHtml(lr.operation) + ' ' + escHtml(lr.result) + ' - ' + fmtTs(lr.finished)) : 'No reports yet';
     var agKey = a.machine + '||' + plan;
     var chk = '';
     if (showCheck) {
-)_BE2_" +
-  R"_BE3_(      var isChecked = selectedAgents.has(agKey) ? ' checked' : '';
+      var isChecked = selectedAgents.has(agKey) ? ' checked' : '';
       chk = '<input type="checkbox"' + isChecked + ' onclick="event.stopPropagation();toggleAgentSelect(\'' + machineSafe + '\',\'' + planSafe + '\')">';
     }
     return '<div class="agent-card ' + bc + '" onclick="openMachine(\'' + machineSafe + '\',\'' + planSafe + '\')">'
@@ -3299,7 +3324,8 @@ async function copySetupApiKey() {
       }
     }
   } catch (_) { /* ignore */ }
-  showToast('Could not copy (clipboard blocked)', 'error');
+)_BE3_" +
+  R"_BE4_(  showToast('Could not copy (clipboard blocked)', 'error');
 }
 
 function renderManagerSetup() {
@@ -3309,8 +3335,7 @@ function renderManagerSetup() {
   el.style.display = '';
   el.innerHTML =
     '<h3>Agent Setup</h3>'
-)_BE3_" +
-  R"_BE4_(    + '<div class="detail">Use this Connection Key when enrolling agents.</div>'
+    + '<div class="detail">Use this Connection Key when enrolling agents.</div>'
     + '<div class="setup-row setup-row-key">'
     + '<label for="setupApiKeyField">Connection Key</label>'
     + '<input id="setupApiKeyField" class="input-api-key" type="text" readonly value="' + escHtml(managerCfg.apiKey) + '">'
@@ -3634,13 +3659,13 @@ async function persistAgentLocation(name, repo, user, pass) {
 
 async function saveDestination() {
   var name = (document.getElementById('destAddName').value || '').trim();
-  var repo = (document.getElementById('destAddRepo').value || '').trim();
+)_BE4_" +
+  R"_BE5_(  var repo = (document.getElementById('destAddRepo').value || '').trim();
   var user = (document.getElementById('destAddUser') || {}).value || '';
   var pass = (document.getElementById('destAddPass') || {}).value || '';
   var msgEl = document.getElementById('destMsg');
   if (!name || !repo) { if (msgEl) msgEl.innerHTML = '<div class="msg-err">Name and path are required.</div>'; return; }
-)_BE4_" +
-  R"_BE5_(  if (msgEl) msgEl.innerHTML = '';
+  if (msgEl) msgEl.innerHTML = '';
   var pr = await persistAgentLocation(name, repo, user, pass);
   if (!pr.ok) {
     if (!pr.credsOk && msgEl) {
@@ -3964,7 +3989,8 @@ function getDiskVolumesForMachine(machine, forceRefresh) {
     return entry;
   })();
   agentDiskVolInflight[m] = p;
-  p.finally(function () { delete agentDiskVolInflight[m]; });
+)_BE5_" +
+  R"_BE6_(  p.finally(function () { delete agentDiskVolInflight[m]; });
   return p;
 }
 
@@ -3976,8 +4002,7 @@ function prefetchAgentDiskVolumes(machine) {
 
 async function populateVolumeSelectFromAgent(target, options) {
   options = options || {};
-)_BE5_" +
-  R"_BE6_(  var sel = typeof target === 'string' ? document.getElementById(target) : target;
+  var sel = typeof target === 'string' ? document.getElementById(target) : target;
   if (!sel) return;
   var includeBlank = !!options.includeBlank;
   var blankLabel = options.blankLabel || '(optional)';
@@ -4298,7 +4323,8 @@ function closeRemoteFsModal() {
     modal.style.display = 'none';
     modal.setAttribute('aria-hidden', 'true');
   }
-  remoteFsTargetInputId = '';
+)_BE6_" +
+  R"_BE7_(  remoteFsTargetInputId = '';
   remoteFsSelected = null;
   remoteFsApplyHook = null;
   remoteFsUncUserId = '';
@@ -4308,8 +4334,7 @@ function closeRemoteFsModal() {
 function remoteFsUpdateApplyButtons() {
   var bf = document.getElementById('remoteFsApplyFileBtn');
   var folderBtn = document.getElementById('remoteFsApplyFolderBtn');
-)_BE6_" +
-  R"_BE7_(  if (folderBtn) folderBtn.style.display = remoteFsPickMode === 'file' ? 'none' : '';
+  if (folderBtn) folderBtn.style.display = remoteFsPickMode === 'file' ? 'none' : '';
   if (!bf) return;
   var show = remoteFsPickMode !== 'folder' && remoteFsSelected && remoteFsSelected.type === 'file' && (remoteFsPickMode === 'any' || remoteFsPickMode === 'file');
   bf.style.display = show ? '' : 'none';
@@ -4656,13 +4681,13 @@ async function loadRecoverBdmDiskVolumes(bdmFilename) {
   if (!el) return;
   el.innerHTML = '<span class="detail" style="color:var(--muted)">Loading disk volumes...</span>';
   var repo = recoverEffectiveRepo();
-  if (!repo) { el.innerHTML = '<div class="msg-err">No repository path.</div>'; return; }
+)_BE7_" +
+  R"_BE8_(  if (!repo) { el.innerHTML = '<div class="msg-err">No repository path.</div>'; return; }
   var fields = { repo: repo, bdm: bdmFilename };
   recoverApplyDestCreds(fields);
   var r = await agentIpc('list_disk_volumes', fields);
   if (!ipcOk(r)) { el.innerHTML = '<div class="msg-err">' + escHtml(ipcErrMsg(r)) + '</div>'; return; }
-)_BE7_" +
-  R"_BE8_(  var vols = [];
+  var vols = [];
   var lines = String(r.output || '').split(/\r?\n/);
   for (var i = 0; i < lines.length; i++) {
     var p = lines[i].split('\t');
@@ -4945,22 +4970,31 @@ function repoBrowseUp() {
   browseRepo();
 }
 
+function recoverSnapshotsLoadingHtml() {
+  return '<div class="recover-loading" role="status" aria-live="polite"><span class="recover-spinner" aria-hidden="true"></span><span>Collecting snapshot list from the repository...</span></div>';
+}
+
 async function loadRemoteSnapshots() {
   var el = document.getElementById('remoteSnapshotsContent');
   if (!el) return;
-  el.innerHTML = '<span class="detail" style="color:var(--muted)">Loading snapshots...</span>';
+  var gen = ++recoverSnapshotsLoadGen;
+  el.innerHTML = recoverSnapshotsLoadingHtml();
   var repo = recoverEffectiveRepo();
   if (!repo) {
+    if (gen !== recoverSnapshotsLoadGen) return;
     el.innerHTML = '<div class="msg-err">No <strong>default backup repository</strong> for this agent. Register a backup location or wait for a heartbeat that includes the repo path.</div>';
     return;
   }
   var snapFields = { repo: repo };
   recoverApplyDestCreds(snapFields);
   var r = await agentIpc('list_snapshots', snapFields);
-  if (!ipcOk(r)) { el.innerHTML = '<div class="msg-err">' + escHtml(ipcErrMsg(r)) + '</div>'; return; }
+  if (gen !== recoverSnapshotsLoadGen) return;
+)_BE8_" +
+  R"_BE9_(  if (!ipcOk(r)) { el.innerHTML = '<div class="msg-err">' + escHtml(ipcErrMsg(r)) + '</div>'; return; }
   var out = r.output || '';
   var rows = parseSnapshotList(out);
   if (!rows.length) {
+    if (gen !== recoverSnapshotsLoadGen) return;
     el.innerHTML = '<span class="detail" style="color:var(--muted)">No snapshots in this repository.</span>';
     return;
   }
@@ -4969,8 +5003,7 @@ async function loadRemoteSnapshots() {
     var row = rows[j];
     var isVol = row.kind === 'volume';
     var volLabel = isVol ? (row.volume || '\u2014') : ((row.volCount || '0') + ' vols');
-)_BE8_" +
-  R"_BE9_(    var modeLabel = isVol ? (row.mode || 'incremental') : 'disk';
+    var modeLabel = isVol ? (row.mode || 'incremental') : 'disk';
     var typeBadge = isVol
       ? '<span class="badge badge-neutral" style="font-size:.7rem">VOL</span>'
       : '<span class="badge badge-warning" style="font-size:.7rem">DISK</span>';
@@ -4987,6 +5020,7 @@ async function loadRemoteSnapshots() {
     h += '</tr>';
   }
   h += '</tbody></table>';
+  if (gen !== recoverSnapshotsLoadGen) return;
   el.innerHTML = h;
 }
 
@@ -5187,7 +5221,8 @@ function renderMachinePanel() {
     live = '<div style="padding:12px;background:rgba(34,197,94,.06);border:1px solid var(--green);border-radius:8px">'
       + '<div style="font-weight:600;color:var(--green);font-size:.9rem">' + escHtml(String(run.operation || '').toUpperCase()) + ' in progress</div>'
       + (run.volume ? '<div class="detail">Volume: ' + escHtml(run.volume) + '</div>' : '')
-      + (run.phase ? '<div class="detail">Phase: ' + escHtml(run.phase) + '</div>' : '')
+)_BE9_" +
+  R"_BE10_(      + (run.phase ? '<div class="detail">Phase: ' + escHtml(run.phase) + '</div>' : '')
       + (run.bytes_processed ? '<div class="detail">Processed: ' + fmtSize(run.bytes_processed) + '</div>' : '')
       + (run.avg_bps ? '<div class="detail">Avg speed: ' + fmtSize(run.avg_bps) + '/s</div>' : '')
       + (run.win_bps ? '<div class="detail">Current speed: ' + fmtSize(run.win_bps) + '/s</div>' : '')
@@ -5196,8 +5231,7 @@ function renderMachinePanel() {
       + '<div class="detail">Started: ' + fmtTs(run.timestamp) + '</div>';
     if (run.progress_pct >= 0) {
       var rp = safeProgressWidthPct(run.progress_pct);
-)_BE9_" +
-  R"_BE10_(      live += '<div class="progress-bar" style="margin-top:6px"><div class="progress-fill" style="width:' + rp + '%;background:var(--green)"></div></div>'
+      live += '<div class="progress-bar" style="margin-top:6px"><div class="progress-fill" style="width:' + rp + '%;background:var(--green)"></div></div>'
         + '<div class="detail" style="margin-top:2px">' + rp + '%</div>';
     }
     live += '</div>';
@@ -5502,7 +5536,8 @@ async function pollForCommandResult(cmdId, msgElId, op) {
     } else if (st === 'failed') {
       msgEl.innerHTML = '<div class="msg-err">Command failed. ' + (res ? ' ' + escHtml(res.substring(0, 200)) : '') + '</div>';
     } else {
-      msgEl.innerHTML = '<div class="msg-ok">Command ' + st + '. ' + (res ? ' ' + escHtml(res.substring(0, 200)) : '') + '</div>';
+)_BE10_" +
+  R"_BE11_(      msgEl.innerHTML = '<div class="msg-ok">Command ' + st + '. ' + (res ? ' ' + escHtml(res.substring(0, 200)) : '') + '</div>';
     }
   }
   var elapsed = 0;
@@ -5519,8 +5554,7 @@ async function queueRemoteCommand(op, args, msgElId, scheduleUtc) {
   var msgEl = document.getElementById(msgElId || 'cmdMsg');
   ensureMachineContext();
   if (!selMachine) { if (msgEl) msgEl.innerHTML = '<div class="msg-err">No machine selected.</div>'; return false; }
-)_BE10_" +
-  R"_BE11_(  if (queueCommandInFlight) { if (msgEl) msgEl.innerHTML = '<div class="msg-err">Another command request is already in flight.</div>'; return false; }
+  if (queueCommandInFlight) { if (msgEl) msgEl.innerHTML = '<div class="msg-err">Another command request is already in flight.</div>'; return false; }
   queueCommandInFlight = true;
   var reqId = mkReqId();
   try {
@@ -5790,7 +5824,8 @@ function renderScheduledJobs() {
   rows = rows.filter(function (c) { return !!c.schedule_utc; });
   if (machineFilter) rows = rows.filter(function (c) { return String(c.machine || '').toLowerCase().indexOf(machineFilter) >= 0; });
   if (statusFilter) rows = rows.filter(function (c) { return String(c.status || '').toLowerCase() === statusFilter; });
-  rows.sort(function (a, b) { return String(a.schedule_utc || '').localeCompare(String(b.schedule_utc || '')); });
+)_BE11_" +
+  R"_BE12_(  rows.sort(function (a, b) { return String(a.schedule_utc || '').localeCompare(String(b.schedule_utc || '')); });
   var el = document.getElementById('scheduledJobsTable');
   if (!el) return;
   if (!rows.length) { el.innerHTML = '<div class="empty">No scheduled jobs found.</div>'; return; }
@@ -5802,8 +5837,7 @@ function renderScheduledJobs() {
       var id = encodeURIComponent(c.id || '');
       var sch = encodeURIComponent(c.schedule_utc || '');
       act = '<button class="btn btn-ghost btn-sm" onclick="schedRunNowByEnc(\'' + id + '\')">Run now</button> '
-)_BE11_" +
-  R"_BE12_(        + '<button class="btn btn-ghost btn-sm" onclick="schedSkipOnceByEnc(\'' + id + '\')">Skip once</button> '
+        + '<button class="btn btn-ghost btn-sm" onclick="schedSkipOnceByEnc(\'' + id + '\')">Skip once</button> '
         + '<button class="btn btn-primary btn-sm" onclick="schedOpenEditModalByEnc(\'' + id + '\',\'' + sch + '\')">Edit schedule</button>';
     }
     h += '<tr><td>' + fmtTs(c.schedule_utc) + '</td><td>' + escHtml(c.machine || '') + '</td><td>' + escHtml(c.plan_name || 'default') + '</td><td style="font-weight:600">' + escHtml(c.command || '') + '</td>'
@@ -6044,7 +6078,8 @@ async function changeMyPw() {
   if (!cur || !np) { document.getElementById('cpMsg').innerHTML = '<div class="msg-err">Fill all fields.</div>'; return; }
   if (np !== nc) { document.getElementById('cpMsg').innerHTML = '<div class="msg-err">Passwords do not match.</div>'; return; }
   if (np.length < 8) { document.getElementById('cpMsg').innerHTML = '<div class="msg-err">Min 8 characters.</div>'; return; }
-  var res = await api('POST', '/auth/change-password', { currentPassword: cur, newPassword: np });
+)_BE12_" +
+  R"_BE13_(  var res = await api('POST', '/auth/change-password', { currentPassword: cur, newPassword: np });
   if (!res.ok) { document.getElementById('cpMsg').innerHTML = '<div class="msg-err">' + (res.error || 'Failed.') + '</div>'; return; }
   document.getElementById('cpMsg').innerHTML = '<div class="msg-ok">Password changed.</div>';
   document.getElementById('cpCur').value = '';
@@ -6061,8 +6096,7 @@ function siteDisplayName(name) {
 }
 
 function isDefaultSiteName(name) {
-)_BE12_" +
-  R"_BE13_(  return String(name || '').toLowerCase() === 'default';
+  return String(name || '').toLowerCase() === 'default';
 }
 
 async function loadGroups() {
@@ -6361,7 +6395,8 @@ function portalOverviewHtml(data) {
       h += '<td><code style="font-size:.78rem">' + escHtml(M.machineId || '') + '</code></td>';
       h += '<td>' + escHtml(planForMachine) + '</td><td>' + escHtml(seen) + '</td><td>';
       if (lk) {
-        h += '<button type="button" class="btn btn-outline-danger btn-sm" onclick="portalRevokeMachine(this)" data-lk="' + escHtml(lk) + '" data-mid="' + escHtml(M.machineId || '') + '">Revoke</button>';
+)_BE13_" +
+  R"_BE14_(        h += '<button type="button" class="btn btn-outline-danger btn-sm" onclick="portalRevokeMachine(this)" data-lk="' + escHtml(lk) + '" data-mid="' + escHtml(M.machineId || '') + '">Revoke</button>';
       } else {
         h += '<span class="detail"> - </span>';
       }
@@ -6378,8 +6413,7 @@ async function savePortalSettings() {
   var pApp = document.getElementById('settingsManagerAppId');
   var pKey = document.getElementById('settingsManagerKey');
   var base = (pBase && pBase.value) ? pBase.value.trim() : '';
-)_BE13_" +
-  R"_BE14_(  var appId = (pApp && pApp.value) ? pApp.value.trim() : '';
+  var appId = (pApp && pApp.value) ? pApp.value.trim() : '';
   var key = (pKey && pKey.value) ? pKey.value.trim() : '';
   if (!base) { showToast('Licensing site URL is required', 'error'); return; }
   if (key.indexOf('bsm_') === 0 && !appId) {
@@ -6697,7 +6731,8 @@ function initPwToggles() {
     b.setAttribute('aria-label', 'Show password');
     b.setAttribute('title', 'Show password');
     b.innerHTML = eyeOn + eyeOff;
-    b.onclick = function () {
+)_BE14_" +
+  R"_BE15_(    b.onclick = function () {
       var vis = inp.type === 'text';
       inp.type = vis ? 'password' : 'text';
       w.classList.toggle('pw-visible', !vis);
@@ -6719,8 +6754,7 @@ function setupMachineOverviewCardNav() {
     var c = e.target && e.target.closest && e.target.closest('.card-metric-link');
     if (!c || !mic.contains(c)) return;
     var t = c.getAttribute('data-mtab-goto');
-)_BE14_" +
-  R"_BE15_(    if (t) showMachineTabFromOverview(t);
+    if (t) showMachineTabFromOverview(t);
   });
   mic.addEventListener('keydown', function (e) {
     if (e.key !== 'Enter' && e.key !== ' ') return;

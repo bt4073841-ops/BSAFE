@@ -147,18 +147,9 @@ internal static class AdkWinPeProbe
             catch (IOException) { }
         }
 
-        foreach (var verRoot in WindowsKitVersionRootPaths())
-        {
-            var adk = Path.Combine(verRoot, "Assessment and Deployment Kit");
-            if (Directory.Exists(adk)) continue;
-            try
-            {
-                foreach (var path in Directory.EnumerateFiles(verRoot, cmdFileName, SearchOption.AllDirectories))
-                    return path;
-            }
-            catch (UnauthorizedAccessException) { }
-            catch (IOException) { }
-        }
+        // Do not recursively scan entire Windows Kits version roots (e.g. Kits\10). That can take
+        // many minutes and blocks the PE Builder UI on startup. Standard layouts are covered by
+        // AdkAssessmentRoots() above; non-standard installs can use the PowerShell script directly.
 
         return null;
     }

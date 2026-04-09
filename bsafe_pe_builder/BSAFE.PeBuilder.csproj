@@ -9,15 +9,35 @@
     <AssemblyName>BSAFE.PeBuilder</AssemblyName>
     <ApplicationIcon>..\bsafe_ui\Assets\bsafe_gui.ico</ApplicationIcon>
     <Product>BSAFE PE Builder</Product>
-    <Description>Build BSAFE WinPE recovery USB or ISO using the Windows ADK and tools\Build-RecoveryIso.ps1.</Description>
+    <Description>Build BSAFE WinPE recovery USB or ISO using the Windows ADK and tools/Build-RecoveryIso.ps1.</Description>
     <Company>BSAFE Software</Company>
     <Copyright>Copyright (C) BSAFE Software</Copyright>
     <RuntimeIdentifiers>win-x64</RuntimeIdentifiers>
   </PropertyGroup>
 
-  <!-- After publish: optional bundle (tools + RecoveryMedia + dist\recovery-publish). Example:
-       dotnet publish -c Release -r win-x64 -p:PublishSingleFile=true -p:SelfContained=true -p:StagePeBuilderBundle=true
-       Or use Properties\PublishProfiles\Win64-SelfContained.pubxml -->
+  <!-- Running BSAFE.PeBuilder.exe locks bin\...\BSAFE.PeBuilder.exe and breaks CopyFilesToOutputDirectory (MSB3027).
+       Do not use taskkill when idle: it prints to stderr and MSBuild reports EXEC : error (exit 128). -->
+  <Target Name="StopRunningPeBuilderBeforeCompile" BeforeTargets="CoreCompile" Condition="'$(DesignTimeBuild)' != 'true'">
+    <Exec Command="powershell.exe -NoProfile -NonInteractive -Command &quot;Get-Process -Name 'BSAFE.PeBuilder' -ErrorAction SilentlyContinue | Stop-Process -Force&quot;" IgnoreExitCode="true" StandardOutputImportance="low" StandardErrorImportance="low" />
+  </Target>
+
+  <!-- Shipping build: bundles .NET 8 Desktop (no separate runtime install). Triggered by publish profile or -p:BsafePeBuilderSelfContained=true -->
+  <PropertyGroup Condition="'$(BsafePeBuilderSelfContained)'=='true'">
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <SelfContained>true</SelfContained>
+    <PublishSingleFile>true</PublishSingleFile>
+    <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
+    <EnableCompressionInSingleFile>true</EnableCompressionInSingleFile>
+    <PublishReadyToRun>false</PublishReadyToRun>
+    <!-- Single-language payload; avoids extra satellite assemblies in the bundle -->
+    <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
+  </PropertyGroup>
+
+  <!-- Self-contained publish (no separate .NET install):
+       dotnet publish -c Release -p:PublishProfile=Win64-SelfContained
+       Or: dotnet publish -c Release -r win-x64 -p:BsafePeBuilderSelfContained=true
+       Optional full bundle (tools + RecoveryMedia + dist/recovery-publish, dev machine):
+       dotnet publish -c Release -p:PublishProfile=Win64-SelfContained -p:StagePeBuilderBundle=true -->
   <Target Name="StagePeBuilderBundleAfterPublish" AfterTargets="Publish" Condition="'$(StagePeBuilderBundle)'=='true'">
     <!-- Trim PublishDir so the path does not end with \ before the closing quote (cmd.exe treats \" as an escaped quote and breaks -BundleRoot). -->
     <PropertyGroup>

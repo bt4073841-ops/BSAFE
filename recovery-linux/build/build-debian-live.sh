@@ -362,6 +362,7 @@ grub-efi-amd64-bin
 dialog
 fbi
 kbd
+fonts-dejavu-core
 
 # Graphical recovery web UI (Python server on 127.0.0.1:8765 + kiosk browser via nodm)
 python3
@@ -373,7 +374,12 @@ openbox
 nodm
 wmctrl
 x11-utils
+xterm
+x11-apps
+feh
 epiphany-browser
+# Gecko often works when Epiphany/WebKit shows a blank window on live GPUs.
+firefox
 
 less
 nano
@@ -424,10 +430,14 @@ pciutils
 # isohybrid for iso-hybrid (package split safety on newer distros)
 syslinux-utils
 
+# Splash SVG -> PNG in chroot hook (matches Ubuntu theme rsvg use)
+librsvg2-bin
+
 # UI (text recovery shell; fbi optional for local use)
 dialog
 fbi
 kbd
+fonts-dejavu-core
 
 # Graphical recovery web UI (Python server on 127.0.0.1:8765 + kiosk browser via nodm)
 python3
@@ -439,6 +449,9 @@ openbox
 nodm
 wmctrl
 x11-utils
+xterm
+x11-apps
+feh
 chromium
 
 less
@@ -477,8 +490,24 @@ fi
 cmake -S "$BSAFE_CLI_SRC" -B "$BSAFE_CMAKE_BUILD" -DCMAKE_BUILD_TYPE=Release
 cmake --build "$BSAFE_CMAKE_BUILD" --parallel "$(nproc 2>/dev/null || getconf _NPROCESSORS_ONLN 2>/dev/null || echo 4)"
 mkdir -p config/includes.chroot_after_packages/usr/bin
+if [ ! -x "$BSAFE_CMAKE_BUILD/bsafe-recovery" ]; then
+  echo "ERROR: CMake did not produce $BSAFE_CMAKE_BUILD/bsafe-recovery (build failed or wrong generator output path)." >&2
+  exit 1
+fi
 install -m0755 "$BSAFE_CMAKE_BUILD/bsafe-recovery" config/includes.chroot_after_packages/usr/bin/bsafe-recovery
 strip config/includes.chroot_after_packages/usr/bin/bsafe-recovery 2>/dev/null || true
+STAGED_BIN="config/includes.chroot_after_packages/usr/bin/bsafe-recovery"
+if [ ! -x "$STAGED_BIN" ]; then
+  echo "ERROR: Staged $PWD/$STAGED_BIN is missing or not executable." >&2
+  exit 1
+fi
+if command -v file >/dev/null 2>&1; then
+  if ! file "$STAGED_BIN" | grep -qi ELF; then
+    echo "ERROR: $STAGED_BIN is not an ELF binary: $(file "$STAGED_BIN")" >&2
+    exit 1
+  fi
+fi
+echo "== BSAFE: staged $(readlink -f "$STAGED_BIN") ($(wc -c < "$STAGED_BIN") bytes) =="
 
 mkdir -p config/hooks/normal
 install -m0755 "$SCRIPT_DIR/hooks/normal/9999-bsafe.chroot" config/hooks/normal/9999-bsafe.chroot
@@ -523,8 +552,10 @@ fi
 
 lb build
 
-ISO=$(find . -maxdepth 2 -name "*.iso" -type f | head -n1 || true)
-if [ -n "$ISO" ]; then
+# Newest .iso only: find | head is arbitrary order; stale *.iso in work/ could be picked first.
+ISO=$(find . -maxdepth 4 \( -name '*.iso' -o -name '*.ISO' \) -type f -printf '%T@\t%p\n' 2>/dev/null | sort -n | tail -1 | cut -f2- || true)
+ABS_ISO=""
+if [ -n "$ISO" ] && [ -f "$ISO" ]; then
   ABS_ISO=$(readlink -f "$ISO")
   echo "Done. ISO: $ABS_ISO"
   echo "Write to USB (Linux, replace /dev/sdX after lsblk): sudo \"$SCRIPT_DIR/write-usb.sh\" \"$ABS_ISO\" /dev/sdX"
@@ -532,3 +563,64 @@ if [ -n "$ISO" ]; then
 else
   echo "Build finished but no .iso found under $WORK; check lb output above."
 fi
+
+# Prove the live rootfs still contains BSAFE after pack (catches odd lb layouts if binary/ is left behind).
+BSAFE_SQFS_VERIFY_RESULT=unknown
+bsafe_verify_squashfs_listing() {
+  local sqfs f
+  sqfs=""
+  for f in binary/live/filesystem.squashfs binary/live/filesystem.squashfs.lz4; do
+    if [ -f "$f" ]; then
+      sqfs=$f
+      break
+    fi
+  done
+  if [ -z "$sqfs" ]; then
+    sqfs=$(find binary -maxdepth 6 \( -name 'filesystem*.squashfs' -o -name 'filesystem*.squashfs.lz4' \) -type f -print 2>/dev/null | head -1 || true)
+  fi
+  if [ -z "$sqfs" ] || [ ! -f "$sqfs" ]; then
+    echo "WARNING: BSAFE post-build check skipped (no filesystem*.squashfs under $PWD/binary; lb may have removed it after ISO)." >&2
+    BSAFE_SQFS_VERIFY_RESULT=skipped_no_squashfs
+    return 0
+  fi
+  if ! command -v unsquashfs >/dev/null 2>&1; then
+    echo "WARNING: install squashfs-tools to enable BSAFE squashfs listing check." >&2
+    BSAFE_SQFS_VERIFY_RESULT=skipped_no_unsquashfs
+    return 0
+  fi
+  local listing
+  listing=$(unsquashfs -l "$sqfs" 2>/dev/null || true)
+  if ! printf '%s\n' "$listing" | grep -qF 'usr/bin/bsafe-recovery'; then
+    echo "ERROR: BSAFE verify: usr/bin/bsafe-recovery not listed in $sqfs (USB would boot without BSAFE)." >&2
+    exit 1
+  fi
+  if ! printf '%s\n' "$listing" | grep -qF 'opt/bsafe-recovery-web/server.py'; then
+    echo "ERROR: BSAFE verify: opt/bsafe-recovery-web/server.py not listed in $sqfs." >&2
+    exit 1
+  fi
+  for _need in \
+    'usr/local/sbin/bsafe-openbox-autostart' \
+    'usr/local/sbin/bsafe-recovery-menu' \
+    'etc/bsafe-recovery-manifest.txt'; do
+    if ! printf '%s\n' "$listing" | grep -qF "$_need"; then
+      echo "ERROR: BSAFE verify: $_need not listed in $sqfs." >&2
+      exit 1
+    fi
+  done
+  BSAFE_SQFS_VERIFY_RESULT=ok
+  echo "== BSAFE: squashfs listing contains bsafe-recovery + recovery-web UI ($sqfs) =="
+}
+bsafe_verify_squashfs_listing
+
+# Machine-readable summary for run-wsl-or-native-build.sh / Windows wrapper.
+{
+  echo "BSAFE_META_VERSION=1"
+  echo "BSAFE_SQUASHFS_VERIFY=${BSAFE_SQFS_VERIFY_RESULT:-unknown}"
+  if [ -n "$ABS_ISO" ]; then
+    echo "BSAFE_ISO_PATH=$ABS_ISO"
+    if command -v stat >/dev/null 2>&1; then
+      echo "BSAFE_ISO_BYTES=$(stat -c '%s' "$ABS_ISO" 2>/dev/null || echo 0)"
+    fi
+  fi
+} >"$WORK/.bsafe-build-report.meta"
+echo "== BSAFE: wrote $WORK/.bsafe-build-report.meta (squashfs verify: ${BSAFE_SQFS_VERIFY_RESULT:-unknown}) =="

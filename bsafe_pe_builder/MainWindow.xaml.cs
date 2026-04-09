@@ -3,6 +3,7 @@ using System.IO;
 using System.Text;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Threading;
 
 namespace Bsafe.PeBuilder;
 
@@ -24,9 +25,32 @@ public partial class MainWindow
         var fromExe = RepoPathHelper.FindRepoRootFrom(RepoPathHelper.AppInstallDirectory);
         var fromCwd = RepoPathHelper.FindRepoRootFrom(Environment.CurrentDirectory);
         RepoPathBox.Text = fromExe ?? fromCwd ?? "";
-        RefreshAdkUi();
-        RefreshUsbCombo();
         SyncOutputPanels();
+        AdkStatusText.Text = "Checking Windows ADK and WinPE…";
+        AdkStatusText.Foreground = new System.Windows.Media.SolidColorBrush(
+            System.Windows.Media.Color.FromRgb(170, 180, 200));
+        SetStatus("Checking removable drives and ADK (first open may take a few seconds)…");
+
+        Dispatcher.BeginInvoke(
+            () =>
+            {
+                try
+                {
+                    RefreshAdkUi();
+                    RefreshUsbCombo();
+                    SetStatus("Ready.");
+                }
+                catch (Exception ex)
+                {
+                    SetStatus("Could not refresh ADK or drives. Use Check again or see error dialog.");
+                    MessageBox.Show(this,
+                        "BSAFE PE Builder could not finish startup checks:\n\n" + ex.Message,
+                        "BSAFE PE Builder",
+                        MessageBoxButton.OK,
+                        MessageBoxImage.Warning);
+                }
+            },
+            DispatcherPriority.Background);
     }
 
     private void RefreshAdkUi()
@@ -55,6 +79,11 @@ public partial class MainWindow
 
     private void SyncOutputPanels()
     {
+        // During InitializeComponent(), RadioButton.Checked can run before later siblings (UsbPanel / IsoPanel)
+        // get field assignments, which would otherwise throw NullReferenceException.
+        if (RbUsb == null || UsbPanel == null || IsoPanel == null)
+            return;
+
         var usb = RbUsb.IsChecked == true;
         UsbPanel.Visibility = usb ? Visibility.Visible : Visibility.Collapsed;
         IsoPanel.Visibility = usb ? Visibility.Collapsed : Visibility.Visible;
@@ -108,7 +137,15 @@ public partial class MainWindow
         if (!string.IsNullOrEmpty(typed))
         {
             var script = Path.Combine(typed, "tools", "Build-RecoveryIso.ps1");
-            return File.Exists(script) ? typed : null;
+            if (!File.Exists(script)) return null;
+            try
+            {
+                return Path.GetFullPath(typed);
+            }
+            catch
+            {
+                return typed;
+            }
         }
 
         return RepoPathHelper.FindRepoRootFrom(RepoPathHelper.AppInstallDirectory)
@@ -120,8 +157,20 @@ public partial class MainWindow
         var repo = ResolveRepoRoot();
         if (string.IsNullOrEmpty(repo) || !File.Exists(Path.Combine(repo, "tools", "Build-RecoveryIso.ps1")))
         {
-            MessageBox.Show(this, "Set a valid BSAFE folder that contains tools\\Build-RecoveryIso.ps1.", "BSAFE PE Builder",
-                MessageBoxButton.OK, MessageBoxImage.Warning);
+            MessageBox.Show(this,
+                "Set a valid folder that contains tools\\Build-RecoveryIso.ps1 (full customer package or repo checkout).",
+                "BSAFE PE Builder", MessageBoxButton.OK, MessageBoxImage.Warning);
+            return;
+        }
+
+        if (ChkPublishOnly.IsChecked != true && RbUsb.IsChecked == true &&
+            !TryGetSelectedUsbLetter(out _))
+        {
+            MessageBox.Show(this,
+                "USB mode needs a drive: pick a removable drive, or type one drive letter under Advanced.",
+                "BSAFE PE Builder",
+                MessageBoxButton.OK,
+                MessageBoxImage.Warning);
             return;
         }
 
@@ -163,17 +212,10 @@ public partial class MainWindow
         if (RbUsb.IsChecked == true)
         {
             usbMode = true;
-            var manual = (ManualUsbLetter.Text ?? "").Trim();
-            if (manual.Length == 1 && char.IsLetter(manual[0]))
+            if (TryGetSelectedUsbLetter(out var ul))
             {
-                usbLetter = char.ToUpperInvariant(manual[0]);
-                sb.Append(" -UsbDrive ").Append(usbLetter.Value);
-            }
-            else if (UsbCombo.SelectedItem is ComboBoxItem sel && sel.Tag is string tag && tag.Length == 1 &&
-                     char.IsLetter(tag[0]))
-            {
-                usbLetter = char.ToUpperInvariant(tag[0]);
-                sb.Append(" -UsbDrive ").Append(usbLetter.Value);
+                usbLetter = ul;
+                sb.Append(" -UsbDrive ").Append(ul);
             }
 
             if (ChkForceUsb.IsChecked == true) sb.Append(" -ForceMedia");
@@ -200,7 +242,9 @@ public partial class MainWindow
         if (string.IsNullOrEmpty(repo))
         {
             MessageBox.Show(this,
-                "Could not find tools\\Build-RecoveryIso.ps1. Open this app from your BSAFE checkout, or type the folder path above.",
+                "Could not find tools\\Build-RecoveryIso.ps1.\n\n" +
+                "If you use the customer zip package, extract the entire folder and run BSAFE.PeBuilder.exe from there " +
+                "(keep tools, dist, and bsafe_ui next to the exe). Or type the folder path above.",
                 "BSAFE PE Builder", MessageBoxButton.OK, MessageBoxImage.Warning);
             return;
         }
@@ -215,15 +259,7 @@ public partial class MainWindow
 
         if (ChkPublishOnly.IsChecked != true && RbUsb.IsChecked == true)
         {
-            var manual = (ManualUsbLetter.Text ?? "").Trim();
-            char? letter = null;
-            if (manual.Length == 1 && char.IsLetter(manual[0]))
-                letter = char.ToUpperInvariant(manual[0]);
-            else if (UsbCombo.SelectedItem is ComboBoxItem sel && sel.Tag is string tag && tag.Length == 1 &&
-                     char.IsLetter(tag[0]))
-                letter = char.ToUpperInvariant(tag[0]);
-
-            if (letter == null)
+            if (!TryGetSelectedUsbLetter(out var letter))
             {
                 MessageBox.Show(this, "Select a USB drive, or type a drive letter under Advanced.", "BSAFE PE Builder",
                     MessageBoxButton.OK, MessageBoxImage.Warning);
@@ -231,7 +267,11 @@ public partial class MainWindow
             }
 
             var friendly = letter + ":";
-            if (UsbCombo.SelectedItem is ComboBoxItem cbi && cbi.Content != null)
+            var manual = (ManualUsbLetter.Text ?? "").Trim();
+            if (manual.Length == 1 && char.IsLetter(manual[0]))
+                friendly = char.ToUpperInvariant(manual[0]) + ":";
+            else if (UsbCombo.SelectedItem is ComboBoxItem cbi && cbi.Tag is string t && t.Length == 1 &&
+                     char.IsLetter(t[0]) && cbi.Content != null)
                 friendly = cbi.Content.ToString() ?? friendly;
             var r = MessageBox.Show(this,
                 "This will erase the selected volume and write a BSAFE WinPE recovery USB.\n\nSelected: " + friendly +
@@ -281,5 +321,26 @@ public partial class MainWindow
             "powershell.exe");
         if (File.Exists(ps5)) return ps5;
         return "powershell.exe";
+    }
+
+    /// <summary>Manual letter wins; else combo item with a drive-letter Tag.</summary>
+    private bool TryGetSelectedUsbLetter(out char letter)
+    {
+        letter = default;
+        var manual = (ManualUsbLetter.Text ?? "").Trim();
+        if (manual.Length == 1 && char.IsLetter(manual[0]))
+        {
+            letter = char.ToUpperInvariant(manual[0]);
+            return true;
+        }
+
+        if (UsbCombo.SelectedItem is ComboBoxItem sel && sel.Tag is string tag && tag.Length == 1 &&
+            char.IsLetter(tag[0]))
+        {
+            letter = char.ToUpperInvariant(tag[0]);
+            return true;
+        }
+
+        return false;
     }
 }

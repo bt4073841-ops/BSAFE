@@ -38,7 +38,7 @@
                         <TextBlock Text="Output" FontWeight="SemiBold" FontSize="14"/>
                         <RadioButton x:Name="RbUsb" GroupName="Out" Content="Bootable USB drive" Margin="0,10,0,0" IsChecked="True"
                                      Foreground="#E8ECF8" Checked="OnOutputModeChanged"/>
-                        <RadioButton x:Name="RbIso" GroupName="Out" Content="ISO file (dist\BSAFE-Recovery.iso)"
+                        <RadioButton x:Name="RbIso" GroupName="Out" Content="ISO file (dist/BSAFE-Recovery.iso)"
                                      Margin="0,6,0,0" Foreground="#E8ECF8" Checked="OnOutputModeChanged"/>
 
                         <StackPanel x:Name="UsbPanel" Margin="0,12,0,0">
@@ -51,7 +51,7 @@
 
                         <StackPanel x:Name="IsoPanel" Margin="0,12,0,0" Visibility="Collapsed">
                             <TextBlock TextWrapping="Wrap" Foreground="{StaticResource PeMuted}" FontSize="12"
-                                       Text="The build runs in an elevated console for several minutes. Output is written under dist\ in your BSAFE folder."/>
+                                       Text="The build runs in an elevated console for several minutes. Output is written under dist/ in your BSAFE folder."/>
                             <CheckBox x:Name="ChkForceIso" Margin="0,10,0,0" Foreground="#E8ECF8"
                                       Content="Overwrite existing ISO if present (-ForceMedia)"/>
                         </StackPanel>
@@ -61,7 +61,7 @@
                 <Border Background="{StaticResource PeCard}" CornerRadius="8" Padding="16" Margin="0,0,0,12">
                     <StackPanel>
                         <TextBlock Text="BSAFE source folder" FontWeight="SemiBold" FontSize="14"/>
-                        <TextBlock Text="Folder that contains tools\Build-RecoveryIso.ps1 (auto-detected when you run from the repo)."
+                        <TextBlock Text="Folder that contains tools/Build-RecoveryIso.ps1 (auto-detected when you run from the repo)."
                                    FontSize="12" Foreground="{StaticResource PeMuted}" TextWrapping="Wrap" Margin="0,6,0,0"/>
                         <TextBox x:Name="RepoPathBox" Margin="0,8,0,0" MinHeight="28" Padding="6,4"
                                  ToolTip="Optional override if auto-detect is wrong."/>

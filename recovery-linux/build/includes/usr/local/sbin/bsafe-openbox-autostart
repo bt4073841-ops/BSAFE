@@ -1,0 +1,107 @@
+#!/bin/sh
+# Started from /etc/xdg/openbox/autostart so recovery UI runs even when ~/.xsession is only "exec openbox-session".
+set +e
+export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+export GDK_BACKEND=x11
+export WEBKIT_DISABLE_DMABUF_RENDERER=1
+export GSK_RENDERER=cairo
+export LIBGL_ALWAYS_SOFTWARE=1
+
+URL="http://127.0.0.1:8765/"
+
+# If xterm or the browser exits immediately, plain "wait" returns and dbus-run-session ends; keep this process up.
+sleep infinity &
+BSAFE_KEEPALIVE=$!
+
+xsetroot -solid '#2b2b40' 2>/dev/null || true
+
+if command -v xterm >/dev/null 2>&1; then
+  xterm +sb -geometry 132x6+0+0 -bg '#141428' -fg '#c8d0ff' -T 'BSAFE Recovery' \
+    -e 'sh -c "printf \"\\n  BSAFE Recovery - loading web UI - Alt+F1: text shell - run: bsafe-recovery-menu\\n\\n\"; exec tail -f /dev/null"' &
+fi
+
+if command -v feh >/dev/null 2>&1; then
+  for _img in /usr/share/bsafe-recovery/banner-main.png /usr/share/bsafe-recovery/splash.png; do
+    if [ -f "$_img" ]; then
+      feh --bg-fill "$_img" 2>/dev/null && break
+    fi
+  done
+elif command -v xlogo >/dev/null 2>&1; then
+  xlogo -geometry 120x120+48+96 &
+fi
+
+i=0
+while [ "$i" -lt 120 ]; do
+  if wget -qO- http://127.0.0.1:8765/api/health >/dev/null 2>&1; then
+    break
+  fi
+  i=$((i + 1))
+  sleep 0.25
+done
+
+_ubuntu=0
+if [ -f /etc/os-release ]; then
+  # shellcheck source=/dev/null
+  . /etc/os-release
+  [ "${ID:-}" = "ubuntu" ] && _ubuntu=1
+fi
+
+_launched=0
+if [ "$_ubuntu" = 1 ] && command -v firefox >/dev/null 2>&1; then
+  firefox -new-instance "$URL" &
+  _launched=1
+fi
+if [ "$_launched" = 0 ] && command -v chromium >/dev/null 2>&1; then
+  chromium \
+    --app="$URL" \
+    --no-first-run \
+    --no-default-browser-check \
+    --disable-infobars \
+    --disable-session-crashed-bubble \
+    --disable-pinch \
+    --disable-features=TranslateUI \
+    --disable-dev-shm-usage \
+    --password-store=basic \
+    --disable-gpu \
+    --disable-accelerated-video-decode &
+  _launched=1
+fi
+if [ "$_launched" = 0 ] && command -v chromium-browser >/dev/null 2>&1; then
+  chromium-browser \
+    --app="$URL" \
+    --no-first-run \
+    --no-default-browser-check \
+    --disable-infobars \
+    --disable-session-crashed-bubble \
+    --disable-pinch \
+    --disable-features=TranslateUI \
+    --disable-dev-shm-usage \
+    --password-store=basic \
+    --disable-gpu \
+    --disable-accelerated-video-decode &
+  _launched=1
+fi
+if [ "$_launched" = 0 ] && command -v google-chrome >/dev/null 2>&1; then
+  google-chrome --app="$URL" --no-first-run --disable-infobars --disable-dev-shm-usage --disable-gpu &
+  _launched=1
+fi
+if [ "$_launched" = 0 ]; then
+  for _epy in epiphany epiphany-browser; do
+    if command -v "$_epy" >/dev/null 2>&1; then
+      "$_epy" "$URL" &
+      _launched=1
+      break
+    fi
+  done
+fi
+
+if [ "$_launched" = 0 ]; then
+  xsetroot -solid '#4a2020' 2>/dev/null || true
+  if command -v xterm >/dev/null 2>&1 && command -v bsafe-recovery-menu >/dev/null 2>&1; then
+    xterm -fullscreen -bg '#2b2b40' -fg white -T 'BSAFE Recovery' -e bsafe-recovery-menu 2>/dev/null &
+  fi
+  xmessage -center "BSAFE: no web browser found. Alt+F1: shell. Run: bsafe-recovery-menu" 2>/dev/null &
+fi
+
+# Block forever (see BSAFE_KEEPALIVE above).
+wait "$BSAFE_KEEPALIVE"

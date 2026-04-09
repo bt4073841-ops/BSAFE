@@ -1,5 +1,15 @@
 #!/bin/sh
 set -e
+# Fail fast if includes.chroot_after_packages did not land (otherwise you get a generic live ISO with no BSAFE).
+if [ ! -x /usr/bin/bsafe-recovery ]; then
+  echo "9999-bsafe.chroot: ERROR: /usr/bin/bsafe-recovery missing after live-build merge (wrong REPO_ROOT, rsync to /tmp missing bsafe_recovery_linux, or includes path broken)." >&2
+  exit 1
+fi
+if [ ! -f /opt/bsafe-recovery-web/server.py ]; then
+  echo "9999-bsafe.chroot: ERROR: /opt/bsafe-recovery-web/server.py missing." >&2
+  exit 1
+fi
+chmod 0755 /usr/local/sbin/bsafe-openbox-autostart 2>/dev/null || true
 chmod 0755 /usr/local/sbin/bsafe-recovery-menu 2>/dev/null || true
 # Convenience name (operators often look for "bsafe"); main binary stays bsafe-recovery.
 if [ -x /usr/bin/bsafe-recovery ]; then
@@ -10,6 +20,12 @@ chmod 0755 /usr/bin/bsafe-recovery 2>/dev/null || true
 chmod 0755 /opt/bsafe-recovery-web/server.py 2>/dev/null || true
 chmod 0755 /etc/skel/.xsession 2>/dev/null || true
 chmod 0755 /etc/xdg/openbox/autostart 2>/dev/null || true
+chmod 0755 /etc/skel/.config/openbox/autostart 2>/dev/null || true
+# Raster splash for feh (always present even when banner-main.png is absent).
+if command -v rsvg-convert >/dev/null 2>&1 && [ -f /usr/share/bsafe-recovery/splash.svg ]; then
+  rsvg-convert -w 960 -h 220 -o /usr/share/bsafe-recovery/splash.png /usr/share/bsafe-recovery/splash.svg 2>/dev/null || true
+  chmod 0644 /usr/share/bsafe-recovery/splash.png 2>/dev/null || true
+fi
 chmod 0440 /etc/sudoers.d/bsafe-recovery-web 2>/dev/null || true
 if [ -f /etc/sudoers.d/bsafe-recovery-web ]; then
   if ! command -v visudo >/dev/null 2>&1; then
@@ -20,6 +36,36 @@ if [ -f /etc/sudoers.d/bsafe-recovery-web ]; then
 fi
 if [ -d /home/user ]; then
   install -m0755 -o user -g user /etc/skel/.xsession /home/user/.xsession 2>/dev/null || true
+  if [ -f /etc/skel/.config/openbox/autostart ]; then
+    install -d -m0755 -o user -g user /home/user/.config /home/user/.config/openbox
+    install -m0755 -o user -g user /etc/skel/.config/openbox/autostart /home/user/.config/openbox/autostart
+  fi
+fi
+# Obvious on-disk marker (operators often run: find / | grep -i bsafe). Wrong USB = no hits.
+printf '%s\n' "BSAFE recovery Linux live image. Expect: /usr/bin/bsafe-recovery and /opt/bsafe-recovery-web/" > /etc/bsafe-recovery-live
+# Operator checklist: everything that should exist on a real BSAFE ISO (use: cat /etc/bsafe-recovery-manifest.txt).
+{
+  echo "# BSAFE paths embedded in this live image (not from apt packages except dependencies)"
+  echo "/usr/bin/bsafe-recovery"
+  echo "/usr/bin/bsafe"
+  echo "/usr/local/sbin/bsafe-recovery-menu"
+  echo "/usr/local/sbin/bsafe-openbox-autostart"
+  echo "/usr/local/sbin/bsafe-wifi-status"
+  echo "/opt/bsafe-recovery-web/server.py"
+  echo "/etc/bsafe-recovery-live"
+  echo "/etc/bsafe-recovery-manifest.txt"
+  echo "/etc/systemd/system/bsafe-recovery-web.service"
+  echo "/etc/systemd/system/bsafe-graphical-vt.service"
+  echo "/etc/systemd/system/nodm.service.d/bsafe-after-web.conf"
+  echo "/etc/xdg/openbox/autostart"
+  echo "/etc/skel/.config/openbox/autostart"
+  find /opt/bsafe-recovery-web -type f 2>/dev/null | LC_ALL=C sort
+} > /etc/bsafe-recovery-manifest.txt
+chmod 0644 /etc/bsafe-recovery-manifest.txt
+if [ -f /etc/issue ] && grep -qF 'BSAFE recovery live' /etc/issue 2>/dev/null; then
+  :
+else
+  printf '\n%s\n' 'BSAFE recovery live. user=user  Web=http://127.0.0.1:8765/  Alt+F7  cat /etc/bsafe-recovery-live' >> /etc/issue
 fi
 usermod -aG adm,video,audio user 2>/dev/null || true
 # Order: iwd before user-facing UI; graphical vt last.

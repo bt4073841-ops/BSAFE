@@ -131,6 +131,8 @@ var recoverUiView = 'home';
 var recoverOverrideRepo = '';
 /** Cached disk volume rows for the currently selected .bdm. */
 var recoverDiskVolumes = [];
+/** Bumped on each loadRemoteSnapshots() so stale IPC completions do not overwrite the table. */
+var recoverSnapshotsLoadGen = 0;
 
 function normalizeRecoverRepoPath(raw) {
   var t = String(raw || '').trim();
@@ -165,6 +167,7 @@ function recoverSetRepo(path) {
   var inp = document.getElementById('recoverRepoInput');
   if (inp) inp.value = norm || '';
   loadRepoPreview();
+  loadRemoteSnapshots();
 }
 
 function recoverResetRepo() {
@@ -174,6 +177,7 @@ function recoverResetRepo() {
   var inp = document.getElementById('recoverRepoInput');
   if (inp) inp.value = def;
   loadRepoPreview();
+  loadRemoteSnapshots();
 }
 
 function recoverApplyRepoInput() {
@@ -184,6 +188,7 @@ function recoverApplyRepoInput() {
   recoverOverrideRepo = normalizeRecoverRepoPath(v);
   inp.value = recoverOverrideRepo;
   loadRepoPreview();
+  loadRemoteSnapshots();
 }
 
 async function loadRepoPreview() {
@@ -2898,22 +2903,30 @@ function repoBrowseUp() {
   browseRepo();
 }
 
+function recoverSnapshotsLoadingHtml() {
+  return '<div class="recover-loading" role="status" aria-live="polite"><span class="recover-spinner" aria-hidden="true"></span><span>Collecting snapshot list from the repository...</span></div>';
+}
+
 async function loadRemoteSnapshots() {
   var el = document.getElementById('remoteSnapshotsContent');
   if (!el) return;
-  el.innerHTML = '<span class="detail" style="color:var(--muted)">Loading snapshots...</span>';
+  var gen = ++recoverSnapshotsLoadGen;
+  el.innerHTML = recoverSnapshotsLoadingHtml();
   var repo = recoverEffectiveRepo();
   if (!repo) {
+    if (gen !== recoverSnapshotsLoadGen) return;
     el.innerHTML = '<div class="msg-err">No <strong>default backup repository</strong> for this agent. Register a backup location or wait for a heartbeat that includes the repo path.</div>';
     return;
   }
   var snapFields = { repo: repo };
   recoverApplyDestCreds(snapFields);
   var r = await agentIpc('list_snapshots', snapFields);
+  if (gen !== recoverSnapshotsLoadGen) return;
   if (!ipcOk(r)) { el.innerHTML = '<div class="msg-err">' + escHtml(ipcErrMsg(r)) + '</div>'; return; }
   var out = r.output || '';
   var rows = parseSnapshotList(out);
   if (!rows.length) {
+    if (gen !== recoverSnapshotsLoadGen) return;
     el.innerHTML = '<span class="detail" style="color:var(--muted)">No snapshots in this repository.</span>';
     return;
   }
@@ -2939,6 +2952,7 @@ async function loadRemoteSnapshots() {
     h += '</tr>';
   }
   h += '</tbody></table>';
+  if (gen !== recoverSnapshotsLoadGen) return;
   el.innerHTML = h;
 }
 

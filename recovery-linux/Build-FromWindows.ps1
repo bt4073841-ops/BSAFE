@@ -131,6 +131,37 @@ if ($LASTEXITCODE -ne 0) {
     exit $LASTEXITCODE
 }
 
-Write-Host "Done. ISO should be in: $winOut" -ForegroundColor Green
-Write-Host "Bootable USB (Windows): open Rufus, select your USB device, pick the .iso above, START (erases the stick)." -ForegroundColor DarkGray
-Write-Host "This is Linux live + dialog menu + bsafe-recovery, not WinPE / bsafe_recovery_ui.exe (WPF)." -ForegroundColor DarkGray
+Write-Host ""
+Write-Host "================================================================" -ForegroundColor Green
+Write-Host "  BSAFE recovery ISO — Windows summary" -ForegroundColor Green
+Write-Host "================================================================" -ForegroundColor Green
+Write-Host "Folder: $winOut" -ForegroundColor Cyan
+
+$metaFile = Join-Path $winOut "bsafe-build-report.meta"
+if (Test-Path -LiteralPath $metaFile) {
+    Write-Host ""
+    Write-Host "Build metadata (from WSL):" -ForegroundColor Cyan
+    Get-Content -LiteralPath $metaFile | ForEach-Object { Write-Host "  $_" }
+}
+else {
+    Write-Host ""
+    Write-Host "Note: bsafe-build-report.meta not found in dist (see full report in the WSL output above)." -ForegroundColor DarkYellow
+}
+
+$isoFiles = Get-ChildItem -LiteralPath $winOut -Filter "*.iso" -File -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending
+if ($isoFiles.Count -gt 0) {
+    $latest = $isoFiles[0]
+    Write-Host ""
+    Write-Host "Newest ISO in dist: $($latest.Name)  ($([math]::Round($latest.Length / 1MB, 2)) MB)" -ForegroundColor Cyan
+    Write-Host "SHA256 (compare to BSAFE_ISO_SHA256 in meta if present):" -ForegroundColor DarkGray
+    $hashOut = & certutil.exe -hashfile $latest.FullName SHA256 2>&1
+    $hashOut | ForEach-Object { Write-Host "  $_" }
+}
+
+Write-Host ""
+Write-Host "Do you need to do anything?" -ForegroundColor Yellow
+Write-Host "  YES: Flash that .iso with Rufus to your USB, then boot it." -ForegroundColor White
+Write-Host "  On the live system run:  cat /etc/bsafe-recovery-manifest.txt" -ForegroundColor White
+Write-Host "  NO:  Only if the WSL build printed ERROR above (fix build) or USB still wrong after a good flash (boot menu / device)." -ForegroundColor White
+Write-Host ""
+Write-Host "This is Linux live + bsafe-recovery + web UI, not WinPE / bsafe_recovery_ui.exe (WPF)." -ForegroundColor DarkGray
