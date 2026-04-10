@@ -10,12 +10,15 @@
     <DockPanel Margin="16">
         <StackPanel DockPanel.Dock="Top" Margin="0,0,0,16">
             <TextBlock Text="BSAFE PE Builder" FontSize="22" FontWeight="SemiBold"/>
-            <TextBlock Text="Create bootable WinPE recovery media (USB or ISO). Requires the Windows ADK with Deployment Tools and WinPE, plus this BSAFE source tree."
+            <TextBlock Text="Create bootable WinPE recovery media (USB or ISO). Requires the Windows ADK with Deployment Tools and WinPE add-on. Recovery build files ship with this app."
                        FontSize="13" Foreground="{StaticResource PeMuted}" TextWrapping="Wrap" Margin="0,6,0,0"/>
         </StackPanel>
 
         <Border DockPanel.Dock="Bottom" Background="{StaticResource PeCard}" CornerRadius="8" Padding="12" Margin="0,12,0,0">
-            <TextBlock x:Name="StatusText" TextWrapping="Wrap" FontSize="12" Foreground="{StaticResource PeMuted}"/>
+            <StackPanel>
+                <ProgressBar x:Name="BuildProgressBar" Height="4" IsIndeterminate="True" Visibility="Collapsed" Margin="0,0,0,8"/>
+                <TextBlock x:Name="StatusText" TextWrapping="Wrap" FontSize="12" Foreground="{StaticResource PeMuted}"/>
+            </StackPanel>
         </Border>
 
         <ScrollViewer VerticalScrollBarVisibility="Auto">
@@ -51,26 +54,26 @@
 
                         <StackPanel x:Name="IsoPanel" Margin="0,12,0,0" Visibility="Collapsed">
                             <TextBlock TextWrapping="Wrap" Foreground="{StaticResource PeMuted}" FontSize="12"
-                                       Text="The build runs in an elevated console for several minutes. Output is written under dist/ in your BSAFE folder."/>
+                                       Text="The build runs elevated for several minutes. The app shows a message when it finishes; the ISO is written under dist/ next to this application."/>
                             <CheckBox x:Name="ChkForceIso" Margin="0,10,0,0" Foreground="#E8ECF8"
                                       Content="Overwrite existing ISO if present (-ForceMedia)"/>
                         </StackPanel>
                     </StackPanel>
                 </Border>
 
-                <Border Background="{StaticResource PeCard}" CornerRadius="8" Padding="16" Margin="0,0,0,12">
-                    <StackPanel>
-                        <TextBlock Text="BSAFE source folder" FontWeight="SemiBold" FontSize="14"/>
-                        <TextBlock Text="Folder that contains tools/Build-RecoveryIso.ps1 (auto-detected when you run from the repo)."
-                                   FontSize="12" Foreground="{StaticResource PeMuted}" TextWrapping="Wrap" Margin="0,6,0,0"/>
-                        <TextBox x:Name="RepoPathBox" Margin="0,8,0,0" MinHeight="28" Padding="6,4"
-                                 ToolTip="Optional override if auto-detect is wrong."/>
-                    </StackPanel>
+                <Border x:Name="BundledNotePanel" Background="{StaticResource PeCard}" CornerRadius="8" Padding="16" Margin="0,0,0,12" Visibility="Collapsed">
+                    <TextBlock TextWrapping="Wrap" FontSize="13" Foreground="{StaticResource PeMuted}"
+                               Text="This install includes recovery build files (tools, media, and pre-built recovery binaries). You do not need a separate BSAFE source folder."/>
                 </Border>
 
                 <Expander Header="Advanced" Foreground="#E8ECF8" Margin="0,0,0,12">
                     <StackPanel Margin="0,8,0,0">
-                        <TextBlock Text="Manual USB drive letter (if the stick is fixed-disk and not listed above)" FontSize="12" Foreground="{StaticResource PeMuted}"/>
+                        <TextBlock Text="Optional: BSAFE folder override" FontWeight="SemiBold" FontSize="13"/>
+                        <TextBlock Text="Leave blank to use files next to this app (normal installs) or auto-detect when running from a full source checkout. Only set this if you need a different folder that contains tools/Build-RecoveryIso.ps1."
+                                   FontSize="12" Foreground="{StaticResource PeMuted}" TextWrapping="Wrap" Margin="0,6,0,0"/>
+                        <TextBox x:Name="RepoPathBox" Margin="0,8,0,0" MinHeight="28" Padding="6,4"
+                                 ToolTip="Optional. Empty = install folder or auto-detected repo."/>
+                        <TextBlock Text="Manual USB drive letter (if the stick is fixed-disk and not listed above)" FontSize="12" Foreground="{StaticResource PeMuted}" Margin="0,16,0,0"/>
                         <TextBox x:Name="ManualUsbLetter" Width="48" MaxLength="1" Margin="0,6,0,0" HorizontalAlignment="Left"/>
                         <CheckBox x:Name="ChkPublishOnly" Margin="0,12,0,0" Foreground="#E8ECF8"
                                   Content="Publish only (-SkipIso): MSBuild and dotnet publish, no WinPE media"/>

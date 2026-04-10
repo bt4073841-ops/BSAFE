@@ -5,6 +5,20 @@ namespace Bsafe.PeBuilder;
 
 internal static class RepoPathHelper
 {
+    /// <summary>True when <paramref name="directory"/> contains <c>tools\Build-RecoveryIso.ps1</c> (shipped MSI / staged bundle).</summary>
+    internal static bool HasBundledBuildScript(string directory)
+    {
+        if (string.IsNullOrWhiteSpace(directory)) return false;
+        try
+        {
+            return File.Exists(Path.Combine(directory, "tools", "Build-RecoveryIso.ps1"));
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
     internal static string? FindRepoRootFrom(string startDir)
     {
         try

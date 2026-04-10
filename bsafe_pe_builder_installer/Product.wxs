@@ -1,0 +1,119 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs"
+     xmlns:ui="http://wixtoolset.org/schemas/v4/wxs/ui"
+     xmlns:util="http://wixtoolset.org/schemas/v4/wxs/util">
+  <!-- Per-machine MSI: self-contained PE Builder + tools, RecoveryMedia, and recovery-publish bundle (StagePeBuilderBundle).
+       Silent: msiexec /i bsafe_pe_builder.msi /qn -->
+  <Package
+      Name="BSAFE PE Builder"
+      Language="1033"
+      Version="$(var.BSAFE_VERSION)"
+      Manufacturer="BSAFE"
+      UpgradeCode="F1E2D3C4-B5A6-9780-ABCD-EF1234567890"
+      Scope="perMachine"
+      InstallerVersion="500">
+    <Property Id="MSIFASTINSTALL" Value="3" />
+    <Property Id="BPB_INSTALL_EXISTS">
+      <RegistrySearch Id="SearchPebInstalled" Root="HKLM" Key="Software\bsafe\PeBuilder" Name="Installed" Type="raw" Bitness="always64" />
+    </Property>
+    <Property Id="BPB_INSTALLED_PRODUCT_CODE">
+      <RegistrySearch Id="SearchPebProductCode" Root="HKLM" Key="Software\bsafe\PeBuilder\Installer" Name="ProductCode" Type="raw" Bitness="always64" />
+    </Property>
+    <Property Id="BPB_CHOICE" Value="1" />
+    <Property Id="BPB_DO_REMOVE" Value="0" />
+
+    <MajorUpgrade DowngradeErrorMessage="A newer version is already installed."
+                  AllowSameVersionUpgrades="yes"
+                  Schedule="afterInstallInitialize" />
+    <MediaTemplate EmbedCab="yes" />
+    <Icon Id="IcoPebArp" SourceFile="..\bsafe_ui\Assets\bsafe_gui.ico" />
+    <Property Id="ARPPRODUCTICON" Value="IcoPebArp" />
+    <Property Id="ARPURLINFOABOUT" Value="$(var.BSAFE_WEBSITE)" />
+
+    <Launch
+        Condition="Privileged"
+        Message="Administrator privileges are required. Run this installer as administrator." />
+
+    <WixVariable Id="WixUILicenseRtf" Value="..\bsafe_installer\resources\license.rtf" />
+    <WixVariable Id="WixUIBannerBmp" Value="..\bsafe_installer\resources\bannrbmp.bmp" />
+    <WixVariable Id="WixUIDialogBmp" Value="..\bsafe_installer\resources\background.bmp" />
+    <ui:WixUI Id="WixUI_InstallDir" InstallDirectory="INSTALLFOLDER" />
+
+    <Property Id="NOSTART" Secure="yes" />
+    <Property Id="WIXUI_EXITDIALOGOPTIONALCHECKBOX" Value="1" />
+    <Property Id="WixShellExecTarget" Value="[#filPeBuilderExe]" />
+
+    <UI>
+      <TextStyle Id="BsafeTitleFont" FaceName="Tahoma" Size="12" Bold="yes" Red="135" Green="206" Blue="250" />
+      <ProgressText Action="CA_KillPeBuilder" Message="Closing BSAFE PE Builder" />
+      <UIRef Id="PeBuilderInstallUI" />
+    </UI>
+
+    <SetProperty Id="BPB_CMD_EXE" Value="[SystemFolder]cmd.exe" After="AppSearch" Sequence="ui" />
+    <CustomAction Id="CA_PeBuilderUninstallUpgrade" Property="BPB_CMD_EXE" ExeCommand="/c start &quot;&quot; &quot;[SystemFolder]msiexec.exe&quot; /x[WIX_UPGRADE_DETECTED]" Return="ignore" />
+    <CustomAction Id="CA_PeBuilderUninstallThisProduct" Property="BPB_CMD_EXE" ExeCommand="/c start &quot;&quot; &quot;[SystemFolder]msiexec.exe&quot; /x[ProductCode]" Return="ignore" />
+    <CustomAction Id="CA_PeBuilderStartUninstallExisting" Property="BPB_CMD_EXE" ExeCommand="/c start &quot;&quot; &quot;[SystemFolder]msiexec.exe&quot; /x[BPB_INSTALLED_PRODUCT_CODE]" Return="ignore" />
+    <CustomAction Id="CA_LaunchPeBuilderExit" BinaryRef="Wix4UtilCA_$(sys.BUILDARCHSHORT)" DllEntry="WixShellExec" Execute="immediate" Impersonate="yes" Return="ignore" />
+
+    <Feature Id="PeBuilderFeature" Title="BSAFE PE Builder" Level="1">
+      <ComponentRef Id="cmpPeBuilderExe" />
+      <ComponentRef Id="cmpPeBuilderInstallRegistry" />
+      <ComponentGroupRef Id="cgPeBuilderBundle" />
+      <ComponentRef Id="cmpPeBuilderThirdPartyNotices" />
+      <ComponentRef Id="cmpPeBuilderStartMenuShortcut" />
+    </Feature>
+
+    <StandardDirectory Id="ProgramFiles64Folder">
+      <Directory Id="INSTALLFOLDER" Name="BSAFE PE Builder">
+        <Component Id="cmpPeBuilderExe" Guid="A9B8C7D6-E5F4-4321-ABCD-EF9876543210" Bitness="always64">
+          <File Id="filPeBuilderExe" Source="$(var.BSAFE_PEBUILDER_STAGING_DIR)BSAFE.PeBuilder.exe" Name="BSAFE.PeBuilder.exe" KeyPath="yes" />
+        </Component>
+        <Component Id="cmpPeBuilderInstallRegistry" Guid="B8C7D6E5-F4A3-4210-BCDE-F98765432109" Bitness="always64">
+          <RegistryValue Root="HKLM" Key="Software\bsafe\PeBuilder" Name="Installed" Type="integer" Value="1" KeyPath="yes" />
+          <RegistryValue Root="HKLM" Key="Software\bsafe\PeBuilder" Name="InstalledVersion" Type="string" Value="$(var.BSAFE_VERSION)" />
+          <RegistryValue Root="HKLM" Key="Software\bsafe\PeBuilder\Installer" Name="ProductCode" Type="string" Value="[ProductCode]" />
+        </Component>
+        <Component Id="cmpPeBuilderThirdPartyNotices" Guid="C7D6E5F4-A3B2-4109-CDEF-987654321098" Bitness="always64">
+          <File Id="filPeBuilderThirdPartyNotices" Source="..\THIRD_PARTY_NOTICES.txt" Name="THIRD_PARTY_NOTICES.txt" KeyPath="yes" />
+        </Component>
+      </Directory>
+    </StandardDirectory>
+
+    <StandardDirectory Id="ProgramMenuFolder">
+      <Directory Id="PeBuilderProgramMenuDir" Name="BSAFE">
+        <Component Id="cmpPeBuilderStartMenuShortcut" Guid="D6E5F4A3-B2C1-4098-DEF0-876543210987" Bitness="always64">
+          <Shortcut
+              Id="scPeBuilder"
+              Name="BSAFE PE Builder"
+              Target="[INSTALLFOLDER]BSAFE.PeBuilder.exe"
+              WorkingDirectory="INSTALLFOLDER" />
+          <RemoveFolder Id="PeBuilderProgramMenuDir" On="uninstall" />
+          <RegistryValue Root="HKCU" Key="Software\bsafe\PeBuilderInstaller" Name="Shortcut" Type="integer" Value="1" KeyPath="yes" />
+        </Component>
+      </Directory>
+    </StandardDirectory>
+
+    <SetProperty Id="TASKKILL" Value="[SystemFolder]taskkill.exe" Before="CA_KillPeBuilder" Sequence="execute" />
+    <CustomAction Id="CA_KillPeBuilder" Property="TASKKILL" ExeCommand="/F /IM BSAFE.PeBuilder.exe" Return="ignore" />
+    <util:CloseApplication Id="ClosePeBuilder"
+        Target="BSAFE.PeBuilder.exe"
+        Description="BSAFE PE Builder must be closed before updating."
+        TerminateProcess="1"
+        RebootPrompt="no" />
+
+    <InstallUISequence>
+      <FindRelatedProducts After="AppSearch" />
+    </InstallUISequence>
+    <InstallExecuteSequence>
+      <Custom Action="CA_KillPeBuilder" Before="InstallValidate" />
+    </InstallExecuteSequence>
+  </Package>
+
+  <Fragment>
+    <ComponentGroup Id="cgPeBuilderBundle" Directory="INSTALLFOLDER">
+      <Files Include="$(var.BSAFE_PEBUILDER_STAGING_DIR)**">
+        <Exclude Files="$(var.BSAFE_PEBUILDER_STAGING_DIR)BSAFE.PeBuilder.exe" />
+      </Files>
+    </ComponentGroup>
+  </Fragment>
+</Wix>

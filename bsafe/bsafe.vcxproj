@@ -28,9 +28,6 @@
     <PlatformToolset>v143</PlatformToolset>
     <CharacterSet>Unicode</CharacterSet>
     <TargetName>bsafe</TargetName>
-    <IntDir>$(Platform)\$(Configuration)\$(ProjectName)\</IntDir>
-    <OutDir Condition="'$(SolutionDir)' != ''">$(SolutionDir)$(Platform)\$(Configuration)\</OutDir>
-    <OutDir Condition="'$(SolutionDir)' == ''">$(MSBuildProjectDirectory)\..\$(Platform)\$(Configuration)\</OutDir>
   </PropertyGroup>
   <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Release|x64'" Label="Configuration">
     <ConfigurationType>Application</ConfigurationType>
@@ -39,9 +36,6 @@
     <WholeProgramOptimization>true</WholeProgramOptimization>
     <CharacterSet>Unicode</CharacterSet>
     <TargetName>bsafe</TargetName>
-    <IntDir>$(Platform)\$(Configuration)\$(ProjectName)\</IntDir>
-    <OutDir Condition="'$(SolutionDir)' != ''">$(SolutionDir)$(Platform)\$(Configuration)\</OutDir>
-    <OutDir Condition="'$(SolutionDir)' == ''">$(MSBuildProjectDirectory)\..\$(Platform)\$(Configuration)\</OutDir>
   </PropertyGroup>
   <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Recovery|x64'" Label="Configuration">
     <ConfigurationType>Application</ConfigurationType>
@@ -50,9 +44,6 @@
     <WholeProgramOptimization>true</WholeProgramOptimization>
     <CharacterSet>Unicode</CharacterSet>
     <TargetName>bsafe_recovery</TargetName>
-    <IntDir>$(Platform)\$(Configuration)\$(ProjectName)\</IntDir>
-    <OutDir Condition="'$(SolutionDir)' != ''">$(SolutionDir)$(Platform)\$(Configuration)\</OutDir>
-    <OutDir Condition="'$(SolutionDir)' == ''">$(MSBuildProjectDirectory)\..\$(Platform)\$(Configuration)\</OutDir>
   </PropertyGroup>
   <!-- Dead-code auditing needs normal COFF symbols (disable /GL + /LTCG) -->
   <PropertyGroup Condition="'$(BSAFE_DEADCODE_AUDIT)'=='true'">
@@ -307,9 +298,6 @@
     <ClInclude Include="src\bsafe_license.h" />
   </ItemGroup>
   <ItemGroup>
-    <ClCompile Include="src\cmd_build_recovery_media.cpp">
-      <ExcludedFromBuild Condition="'$(Configuration)|$(Platform)'=='Recovery|x64'">true</ExcludedFromBuild>
-    </ClCompile>
     <ClCompile Include="src\cmd_license.cpp">
       <ExcludedFromBuild Condition="'$(Configuration)|$(Platform)'=='Recovery|x64'">true</ExcludedFromBuild>
     </ClCompile>
@@ -317,4 +305,8 @@
   <ItemGroup>
     <ClInclude Include="src\cmd_license.h" />
   </ItemGroup>
+  <!-- Running bsafe.exe locks artifacts\native\...\bsafe.exe and breaks the linker (LNK1104). Recovery build outputs bsafe_recovery.exe instead. -->
+  <Target Name="StopRunningBsafeBeforeLink" BeforeTargets="Link" Condition="'$(DesignTimeBuild)' != 'true' AND '$(Configuration)' != 'Recovery'">
+    <Exec Command="powershell.exe -NoProfile -NonInteractive -Command &quot;Get-Process -Name 'bsafe' -ErrorAction SilentlyContinue | Stop-Process -Force&quot;" IgnoreExitCode="true" StandardOutputImportance="low" StandardErrorImportance="low" />
+  </Target>
 </Project>

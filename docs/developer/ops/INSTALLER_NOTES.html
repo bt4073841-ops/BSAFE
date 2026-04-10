@@ -89,9 +89,9 @@
 
       <h2>7. Build notes</h2>
       <ul>
-        <li>WiX project packages binaries from <code>x64\&lt;Configuration&gt;\</code>.</li>
+        <li>WiX project packages binaries from <code>artifacts\native\x64\&lt;Configuration&gt;\</code>.</li>
         <li>Ensure <code>bsafe.exe</code> and <code>bsafe_service.exe</code> exist before MSI build.</li>
-        <li>Ensure <code>bsafe_ui</code> publish output exists at: <code>bsafe_ui\bin\x64\Release\net8.0-windows\win-x64\</code> (including <code>bsafe_ui.exe</code>).</li>
+        <li>Ensure <code>bsafe_ui</code> build output exists at: <code>artifacts\bin\bsafe_ui\x64\Release\net8.0-windows\win-x64\</code> (including <code>bsafe_ui.exe</code>).</li>
       </ul>
 
       <h3>MSI install arguments</h3>
@@ -120,10 +120,13 @@
 
       <h3>MSI build command</h3>
       <pre>dotnet build "bsafe_installer/bsafe_installer.wixproj" -c Release -p:Platform=x64</pre>
+      <p>PE Builder (self-contained app plus <code>tools</code>, <code>bsafe_ui\RecoveryMedia</code>, and <code>dist\recovery-publish</code> from <code>StagePeBuilderBundle</code>):</p>
+      <pre>dotnet build "bsafe_pe_builder_installer/bsafe_pe_builder_installer.wixproj" -c Release -p:Platform=x64</pre>
+      <p>Output: <code>artifacts\installers\bsafe_pe_builder\Release\bsafe_pe_builder.msi</code>. Installs under <code>Program Files\BSAFE PE Builder\</code> (same WixUI banners as the Agent/Manager installers).</p>
 
       <h3>Recovery/PE build</h3>
-      <pre>msbuild BSAFE.sln /t:bsafe /p:Configuration=Recovery /p:Platform=x64</pre>
-      <p>Native project name in <code>BSAFE.sln</code> is <code>bsafe</code> (not the old all-caps target). Produces <code>x64\Recovery\bsafe_recovery.exe</code> for WinPE rescue disks.</p>
+      <pre>msbuild bsafe\bsafe.vcxproj /p:Configuration=Recovery /p:Platform=x64 /p:SolutionDir=&lt;repo&gt;\ /t:Build</pre>
+      <p>Produces <code>artifacts\native\x64\Recovery\bsafe_recovery.exe</code> for WinPE rescue disks.</p>
 
       <h2>8. Agent GUI and .NET (MSI)</h2>
       <p><strong>Separate .NET Desktop Runtime install:</strong> Not required. Release <code>bsafe_agent.msi</code> packages <code>bsafe_ui.exe</code> as a <strong>self-contained</strong> .NET 8 WPF app: the Windows Desktop runtime files live under <code>Program Files\BSAFE\</code> next to the executable (and sibling DLLs). Nothing is registered into the shared <code>Program Files\dotnet\</code> store for the GUI to run.</p>

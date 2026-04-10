@@ -1,0 +1,140 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>BSAFE solution repository (Windows)</title>
+  <link rel="stylesheet" href="../style.css">
+</head>
+<body>
+  <header class="doc-header">
+    <a href="../README.html" class="brand doc-logo-wrap" aria-label="BSAFE home"><img src="../assets/images/banner-main.svg" alt="BSAFE" class="brand-logo-img" width="180" height="36" decoding="async"></a>
+    <span class="doc-title">Developer documentation</span>
+    <nav class="doc-nav"><a href="../README.html">Docs home</a> &nbsp;|&nbsp; <a href="index.html">Developer index</a></nav>
+  </header>
+  <div class="container">
+    <div class="card">
+      <div class="crumbs"><a href="../README.html">Docs index</a> / <a href="index.html">Developer</a> / Solution repository</div>
+      <h1>BSAFE solution repository (Windows)</h1>
+      <p class="lead">What to open in this repo, how to build, where outputs land, and how that differs from a .NET-only tree. <a href="SOLUTION_REPOSITORY.md">Markdown source</a> (same content; useful in editors and GitHub).</p>
+
+      <h2>What you open</h2>
+      <ul>
+        <li><strong><code>BSAFE.sln</code></strong> at the repo root is the main entry point for Visual Studio.</li>
+        <li>Solution Explorer uses virtual folders (they do not move files on disk):
+          <ul>
+            <li><strong>src-native</strong> – C++ projects (<code>bsafe</code>, <code>bsafe_engine</code>, <code>bsafe_core</code>, <code>bsafe_service</code>, <code>bsafe_manager</code>)</li>
+            <li><strong>src-dotnet</strong> – <code>bsafe_ui</code>, <strong>BSAFE PE Builder</strong></li>
+            <li><strong>installers</strong> – WiX: <code>bsafe_installer</code>, <code>bsafe_manager_installer</code>, <code>bsafe_pe_builder_installer</code></li>
+            <li><strong>tests</strong> – <code>BSAFE.BuildIntegrity.Tests</code></li>
+          </ul>
+        </li>
+      </ul>
+
+      <h2>Prerequisites</h2>
+      <ul>
+        <li><strong>Visual Studio 2022</strong> (or Build Tools) with:
+          <ul>
+            <li>Desktop development with <strong>C++</strong></li>
+            <li><strong>.NET desktop</strong> workload (WPF)</li>
+          </ul>
+        </li>
+        <li><strong>.NET 8 SDK</strong> (for <code>dotnet</code> where used)</li>
+        <li><strong>WiX</strong> is pulled via <strong>NuGet</strong> (<code>WixToolset.Sdk</code> on installer projects); a separate WiX install is not required for command-line builds if restore works.</li>
+      </ul>
+
+      <h2>How to build (important)</h2>
+      <table>
+        <thead><tr><th>Goal</th><th>What to use</th></tr></thead>
+        <tbody>
+          <tr><td>Full solution (C++, C#, WiX)</td><td><strong>Visual Studio: Build Solution</strong>, or <strong><code>MSBuild.exe</code></strong> on <strong><code>BSAFE.sln</code></strong> with <strong>Configuration</strong> and <strong><code>Platform=x64</code></strong>.</td></tr>
+          <tr><td>Managed / WiX only</td><td><strong><code>dotnet build</code></strong> on a specific <code>.csproj</code> / <code>.wixproj</code> can work, but <strong><code>dotnet build BSAFE.sln</code></strong> does <strong>not</strong> build <code>.vcxproj</code> C++ projects (errors or skipped native projects).</td></tr>
+        </tbody>
+      </table>
+      <p>Example <strong>Release</strong> build from a Developer Command Prompt or PowerShell (resolve <code>MSBuild.exe</code> with <strong>vswhere</strong> if needed):</p>
+      <pre>msbuild BSAFE.sln /m /p:Configuration=Release /p:Platform=x64</pre>
+      <p>Helper script (same idea):</p>
+      <pre>.\tools\Build-Bsafe.ps1 -Configuration Release</pre>
+      <p>Optional: copy common binaries and MSIs into <code>dist\&lt;Configuration&gt;\x64\</code>:</p>
+      <pre>.\tools\Build-Bsafe.ps1 -Configuration Release -StageDist</pre>
+
+      <h2>Product version</h2>
+      <ul>
+        <li><strong><code>Directory.Build.props</code></strong> at the repo root defines <strong><code>&lt;BsafeVersion&gt;</code></strong> (four parts). It flows to C++ version resources, .NET assemblies, and WiX <strong><code>BSAFE_VERSION</code></strong>.</li>
+        <li>Release/CI override: <code>msbuild /p:BsafeVersion=1.2.3.4</code></li>
+      </ul>
+
+      <h2>Where build outputs go (<code>artifacts/</code>)</h2>
+      <p>Shipping binaries are centralized under <strong><code>artifacts/</code></strong> (in <strong><code>.gitignore</code></strong>, not committed), not under each project <code>bin</code> for native/WiX staging.</p>
+      <table>
+        <thead><tr><th>Output</th><th>Typical path (x64)</th></tr></thead>
+        <tbody>
+          <tr><td>Native EXEs/DLLs</td><td><code>artifacts/native/x64/&lt;Debug|Release|Recovery&gt;/</code></td></tr>
+          <tr><td>WPF agent GUI</td><td><code>artifacts/bin/bsafe_ui/x64/&lt;Config&gt;/net8.0-windows/win-x64/</code></td></tr>
+          <tr><td>PE Builder (dev build)</td><td><code>artifacts/bin/BSAFE.PeBuilder/...</code></td></tr>
+          <tr><td>Agent MSI</td><td><code>artifacts/installers/bsafe_agent/&lt;Debug|Release&gt;/en-us/bsafe_agent.msi</code></td></tr>
+          <tr><td>Manager MSI</td><td><code>artifacts/installers/bsafe_manager/&lt;Debug|Release&gt;/bsafe_manager.msi</code></td></tr>
+          <tr><td>PE Builder MSI</td><td><code>artifacts/installers/bsafe_pe_builder/&lt;Debug|Release&gt;/bsafe_pe_builder.msi</code></td></tr>
+        </tbody>
+      </table>
+      <p><strong>Note:</strong> The agent MSI is under <code>en-us\</code> because the WiX project builds a localized package (<code>Package.en-us.wxl</code>). The file name is still <code>bsafe_agent.msi</code>.</p>
+      <p><strong>Intermediate</strong> files for SDK-style projects (especially WPF codegen) still live under each project <code>obj\</code>. Only <strong>final</strong> managed outputs are redirected to <code>artifacts/bin/</code> via <code>Directory.Build.props</code>.</p>
+      <p><strong>Implementation:</strong> <code>build/Bsafe.Artifacts.props</code> defines <code>BsafeArtifactRoot</code>; <code>Directory.Build.props</code> sets native <code>OutDir</code>/<code>IntDir</code> and SDK <code>BaseOutputPath</code>.</p>
+
+      <h2>Solution configurations (Debug / Release / Recovery)</h2>
+      <ul>
+        <li><strong>Debug</strong> / <strong>Release</strong>: normal development and shipping native bits under <code>artifacts/native/x64/&lt;Config&gt;/</code>.</li>
+        <li><strong>Recovery</strong>: builds <code>bsafe_recovery.exe</code> under <code>artifacts/native/x64/Recovery/</code> for WinPE. Some projects map Recovery to Release for managed or installer pieces; see <code>bsafe_installer.wixproj</code> and <code>bsafe_manager_installer.wixproj</code> for details.</li>
+      </ul>
+
+      <h2>Installers (WiX)</h2>
+      <table>
+        <thead><tr><th>Project</th><th>MSI</th><th>Installs (summary)</th></tr></thead>
+        <tbody>
+          <tr><td><code>bsafe_installer</code></td><td><code>bsafe_agent.msi</code></td><td>Agent CLI, service, self-contained WPF UI, drivers path, etc.</td></tr>
+          <tr><td><code>bsafe_manager_installer</code></td><td><code>bsafe_manager.msi</code></td><td>Manager exe + service</td></tr>
+          <tr><td><code>bsafe_pe_builder_installer</code></td><td><code>bsafe_pe_builder.msi</code></td><td>Self-contained <strong>BSAFE.PeBuilder.exe</strong> plus <code>StagePeBuilderBundle</code> payload (<code>tools/</code>, <code>bsafe_ui/RecoveryMedia/</code>, <code>dist/recovery-publish/</code>, etc.)</td></tr>
+        </tbody>
+      </table>
+      <p>Building <code>bsafe_pe_builder_installer</code> runs <code>dotnet publish</code> with <code>StagePeBuilderBundle</code> and can take longer (Recovery native + recovery UI publish).</p>
+      <p>The <strong>agent MSI</strong> can also be produced after <code>bsafe_service</code> builds in <strong>Release|x64</strong> (<code>AutoBuildInstallerMsi</code> in <code>bsafe_service.vcxproj</code>). A full solution Release build still builds installer projects enabled for that configuration.</p>
+      <p>More detail: <a href="ops/INSTALLER_NOTES.html">Installer and build notes</a>.</p>
+
+      <h2>Clean</h2>
+      <ul>
+        <li><strong>Clean Solution</strong> in Visual Studio runs each project Clean target and clears outputs MSBuild tracks (including under <code>artifacts/</code> for those projects).</li>
+        <li><code>tools/Clean-LegacyBuildOutputs.ps1</code> removes leftover folders from the old layout (repo-root <code>x64\</code>, per-project <code>x64\</code>, stale installer <code>bin/obj</code> under project dirs). Use after machine migration or stray duplicates. Optional <code>-IncludeGitignoredLinuxBuildRoots</code> removes local <code>build-linux-recovery-*</code> roots at the repo top.</li>
+      </ul>
+
+      <h2>Tests</h2>
+      <pre>dotnet test tests/BSAFE.BuildIntegrity.Tests/BSAFE.BuildIntegrity.Tests.csproj -c Release</pre>
+      <p>No C++ test runner in this repo; integrity tests are lightweight .NET checks.</p>
+
+      <h2>Git: what usually stays out of commits</h2>
+      <ul>
+        <li><code>artifacts/</code>, <code>dist/</code> (local staging), <code>bin/</code>, <code>obj/</code> (per <code>.gitignore</code>)</li>
+        <li>Secrets and runtime data under <code>licensing-php/</code> (see <code>.gitignore</code>)</li>
+        <li>IDE folders such as <code>.vs/</code></li>
+      </ul>
+      <p>Commit source, projects, <code>Directory.Build.props</code>, <code>build/</code>, <code>tools/</code>, <code>docs/</code>, and related files.</p>
+
+      <h2>Linux / recovery ISO (outside the Windows solution)</h2>
+      <ul>
+        <li><code>bsafe_recovery_linux/</code> – CMake CLI for Linux recovery.</li>
+        <li><code>recovery-linux/</code> – Debian live ISO build scripts and web UI scaffolding.</li>
+      </ul>
+      <p>See <a href="bsafe/RECOVERY_LINUX_PORT.md">RECOVERY_LINUX_PORT.md</a> and <a href="../../recovery-linux/README.md">recovery-linux/README.md</a> (repo root).</p>
+
+      <h2>Related documentation</h2>
+      <ul>
+        <li>Root <a href="../../README.md"><code>README.md</code></a> – short build summary and links into <code>docs/</code></li>
+        <li><a href="protocol/ARCHITECTURE_BASELINE.html">Architecture baseline</a> – solution components</li>
+        <li><a href="ops/INSTALLER_NOTES.html">Installer and build notes</a> – MSI arguments and build commands</li>
+        <li><a href="bsafe/PE_RECOVERY.html">PE recovery</a> – WinPE / recovery media</li>
+        <li><a href="CONFIG_REFERENCE.md">Config reference</a> – registry and environment</li>
+      </ul>
+    </div>
+  </div>
+  <footer class="doc-footer"><a href="https://www.bsafesoft.com">BSAFE Software</a> &nbsp;&ndash;&nbsp; &copy; 2026 bsafesoft.com.</footer>
+</body>
+</html>

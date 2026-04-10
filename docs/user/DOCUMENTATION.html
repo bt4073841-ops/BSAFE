@@ -308,7 +308,7 @@ bsafe.exe set-server --repo E:\backups --server-url https://dashboard-host:8443 
       <p>After installation, open a new terminal and run <code>bsafe.exe help</code> to verify. See <a href="../protocol/ARCHITECTURE_BASELINE.html">Architecture</a> for the full component diagram and how CLI, service, and GUI interact.</p>
 
       <h3>Manual / development build</h3>
-      <p>Build the solution in Release|x64. The agent executable is produced at <code>x64\Release\bsafe.exe</code>. You can run it directly without the installer, but the service, PATH registration, and registry defaults will not be set up.</p>
+      <p>Build the solution in Release|x64. The agent executable is produced at <code>artifacts\native\x64\Release\bsafe.exe</code>. You can run it directly without the installer, but the service, PATH registration, and registry defaults will not be set up.</p>
       <p>The solution also builds <code>bsafe_manager.exe</code> (management dashboard server, separate executable, optional). See <a href="DOCUMENTATION_SERVER.html">server documentation</a>.</p>
 
       <h3>MSI build command</h3>
@@ -1058,7 +1058,7 @@ bsafe.exe get-details --repo E:\backups</code></pre>
 msbuild BSAFE.sln /t:bsafe /p:Configuration=Recovery /p:Platform=x64
 
 # Output
-x64\Recovery\bsafe_recovery.exe</code></pre>
+artifacts\native\x64\Recovery\bsafe_recovery.exe</code></pre>
       <p>For a WinPE rescue <strong>ISO</strong> or <strong>USB</strong> with the recovery GUI, use the automated script and ADK steps in <a href="../developer/bsafe/PE_RECOVERY.html">PE Recovery Guide</a>.</p>
 
       <h3>Recovery mode policy</h3>

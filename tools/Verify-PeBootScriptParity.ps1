@@ -7,7 +7,8 @@
   .\tools\Verify-PeBootScriptParity.ps1
 #>
 param(
-    [string] $RepoRoot = ""
+    [string] $RepoRoot = "",
+    [string] $RecoveryMediaDir = ""
 )
 $ErrorActionPreference = "Stop"
 if ([string]::IsNullOrWhiteSpace($RepoRoot)) {
@@ -18,8 +19,34 @@ function Normalize-Crlf([string] $t) {
     return ($t -replace "`r`n", "`n").TrimEnd()
 }
 
-$bootPath = Join-Path $RepoRoot "bsafe_ui\RecoveryMedia\BootHidden.vbs"
-$fragPath = Join-Path $RepoRoot "bsafe_ui\RecoveryMedia\BootPeCoreFragment.vbs"
+function Resolve-BsafeRecoveryMediaDir {
+    param([Parameter(Mandatory = $true)] [string] $Root)
+    foreach ($rel in @('bsafe_ui\RecoveryMedia', 'RecoveryMedia')) {
+        $c = Join-Path $Root $rel
+        $boot = Join-Path $c 'BootHidden.vbs'
+        $frag = Join-Path $c 'BootPeCoreFragment.vbs'
+        if ((Test-Path -LiteralPath $boot) -and (Test-Path -LiteralPath $frag)) {
+            return (Resolve-Path -LiteralPath $c).Path
+        }
+    }
+    return $null
+}
+
+if ([string]::IsNullOrWhiteSpace($RecoveryMediaDir)) {
+    $RecoveryMediaDir = Resolve-BsafeRecoveryMediaDir $RepoRoot
+}
+else {
+    $RecoveryMediaDir = (Resolve-Path -LiteralPath $RecoveryMediaDir).Path
+}
+
+if ([string]::IsNullOrWhiteSpace($RecoveryMediaDir)) {
+    $a = Join-Path $RepoRoot 'bsafe_ui\RecoveryMedia'
+    $b = Join-Path $RepoRoot 'RecoveryMedia'
+    throw "Recovery media not found (need BootHidden.vbs and BootPeCoreFragment.vbs). Looked under: $a and $b. Reinstall BSAFE PE Builder or restore bsafe_ui\RecoveryMedia from a full bundle."
+}
+
+$bootPath = Join-Path $RecoveryMediaDir "BootHidden.vbs"
+$fragPath = Join-Path $RecoveryMediaDir "BootPeCoreFragment.vbs"
 foreach ($p in @($bootPath, $fragPath)) {
     if (-not (Test-Path -LiteralPath $p)) { throw "Missing: $p" }
 }

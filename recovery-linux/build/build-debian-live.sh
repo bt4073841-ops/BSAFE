@@ -78,8 +78,11 @@ fi
 # Default: wipe the workspace every run (predictable, slow). For day-to-day iteration set
 #   BSAFE_LB_KEEP_WORK=1
 # to reuse bootstrap/chroot/binary artifacts under work/live-build/ when live-build allows it.
-# Host package pool still lives under /var/cache/live/ (see README); do not delete that between builds
-# unless you are fixing a corrupted cache.
+#
+# Downloaded .deb files live under work/live-build/cache/ (e.g. cache/packages.chroot). Wiping work
+# deletes that pool unless you keep it elsewhere:
+#   BSAFE_LB_APT_CACHE_DIR (default: /var/cache/bsafe-live-build) — symlink work/live-build/cache here
+#   so apt reuses packages across full cleans. Disable with:  BSAFE_LB_APT_CACHE_DIR=none
 if [ "${BSAFE_LB_KEEP_WORK:-0}" = "1" ]; then
   echo "== BSAFE: BSAFE_LB_KEEP_WORK=1 — reusing workspace $WORK (incremental lb build) =="
   mkdir -p "$WORK"
@@ -91,6 +94,26 @@ cd "$WORK"
 
 LB_HELP="$(lb config --help 2>&1 || true)"
 
+# Kernel cmdline for the live session. Default is quiet; for a stuck boot with only a blinking cursor,
+# rebuild with:  BSAFE_LIVE_BOOT_VERBOSE=1 BSAFE_BOOTAPPEND_EXTRA='nomodeset'  (see README).
+bsafe_bootappend_live() {
+  local mid v
+  if [ "${BSAFE_LIVE_BOOT_VERBOSE:-0}" = "1" ]; then
+    mid="loglevel=7 systemd.show_status=yes"
+  else
+    mid="quiet loglevel=3 systemd.show_status=no"
+  fi
+  v="boot=live components ${mid} username=user hostname=bsafe-live"
+  if [ -n "${BSAFE_BOOTAPPEND_EXTRA:-}" ]; then
+    v="${v} ${BSAFE_BOOTAPPEND_EXTRA}"
+  fi
+  printf '%s\n' "$v"
+}
+BSAFE_BOOTAPPEND_LIVE=$(bsafe_bootappend_live)
+if [ -n "${BSAFE_BOOTAPPEND_EXTRA:-}" ] || [ "${BSAFE_LIVE_BOOT_VERBOSE:-0}" = "1" ]; then
+  echo "== BSAFE: live kernel cmdline: $BSAFE_BOOTAPPEND_LIVE =="
+fi
+
 if [ "$LIVE_FAMILY" = "ubuntu" ]; then
   echo "== BSAFE live target: Ubuntu $LIVE_DIST (matches host live-build; avoids bookworm Contents 404) =="
   LB_ARGS=(
@@ -101,7 +124,7 @@ if [ "$LIVE_FAMILY" = "ubuntu" ]; then
     --memtest none
     --security false
     --archive-areas "main restricted universe multiverse"
-    --bootappend-live "boot=live components quiet loglevel=3 systemd.show_status=no username=user hostname=bsafe-live"
+    --bootappend-live "$BSAFE_BOOTAPPEND_LIVE"
   )
 else
   echo "== BSAFE live target: Debian $LIVE_DIST =="
@@ -112,7 +135,7 @@ else
     --memtest none
     --security false
     --archive-areas "main contrib non-free non-free-firmware"
-    --bootappend-live "boot=live components quiet loglevel=3 systemd.show_status=no username=user hostname=bsafe-live"
+    --bootappend-live "$BSAFE_BOOTAPPEND_LIVE"
   )
 fi
 
@@ -131,6 +154,12 @@ if printf '%s\n' "$LB_HELP" | grep -qF -- '--cache-packages'; then
 fi
 if printf '%s\n' "$LB_HELP" | grep -qF -- '--cache'; then
   LB_ARGS+=(--cache true)
+fi
+# Cache the chroot tree too (optional; large on disk) so incremental rebuilds skip less work.
+if printf '%s\n' "$LB_HELP" | grep -qF -- '--cache-stages'; then
+  if [ "${BSAFE_LB_CACHE_STAGES:-}" != "" ]; then
+    LB_ARGS+=(--cache-stages "$BSAFE_LB_CACHE_STAGES")
+  fi
 fi
 if printf '%s\n' "$LB_HELP" | grep -qF -- '--debootstrap-options'; then
   LB_ARGS+=(--debootstrap-options "--variant=minbase --include=ca-certificates,openssl")
@@ -366,8 +395,10 @@ fonts-dejavu-core
 
 # Graphical recovery web UI (Python server on 127.0.0.1:8765 + kiosk browser via nodm)
 python3
+polkitd
 xserver-xorg-core
 xserver-xorg-input-libinput
+xserver-xorg-input-evdev
 xserver-xorg-video-vesa
 xserver-xorg-video-fbdev
 openbox
@@ -441,8 +472,10 @@ fonts-dejavu-core
 
 # Graphical recovery web UI (Python server on 127.0.0.1:8765 + kiosk browser via nodm)
 python3
+polkitd
 xserver-xorg-core
 xserver-xorg-input-libinput
+xserver-xorg-input-evdev
 xserver-xorg-video-vesa
 xserver-xorg-video-fbdev
 openbox
@@ -509,10 +542,11 @@ if command -v file >/dev/null 2>&1; then
 fi
 echo "== BSAFE: staged $(readlink -f "$STAGED_BIN") ($(wc -c < "$STAGED_BIN") bytes) =="
 
-mkdir -p config/hooks/normal
-install -m0755 "$SCRIPT_DIR/hooks/normal/9999-bsafe.chroot" config/hooks/normal/9999-bsafe.chroot
+# live-build only runs config/hooks/*.chroot (flat; see lb_chroot_hooks). Subdirs like hooks/normal/ are ignored.
+mkdir -p config/hooks
+install -m0755 "$SCRIPT_DIR/hooks/normal/9999-bsafe.chroot" config/hooks/9999-bsafe.chroot
 # CRLF in hook shebangs makes Linux report "not found" (interpreter /bin/sh\r). Strip after copy from Windows trees.
-sed -i 's/\r$//' config/hooks/normal/9999-bsafe.chroot
+sed -i 's/\r$//' config/hooks/9999-bsafe.chroot
 
 if [ "$LIVE_FAMILY" = "ubuntu" ]; then
   mkdir -p config/hooks
@@ -537,7 +571,43 @@ else
   echo "No banner-main.png found (optional). Add recovery-linux/assets/banner-main.png or bsafe_ui/Assets/banner-main.png"
 fi
 
+# live-build copies only config/includes.chroot/ into the image (lb_chroot_includes). We stage under
+# includes.chroot_after_packages so ordering vs lb config is explicit; merge here or the ISO has no BSAFE files.
+mkdir -p config/includes.chroot
+rsync -a config/includes.chroot_after_packages/ config/includes.chroot/
+
+# live-build stores apt .deb pools under $PWD/cache (packages.bootstrap, packages.chroot, …).
+# Replacing that directory with a symlink keeps downloads across rm -rf of work/live-build.
+bsafe_wire_persistent_lb_cache() {
+  local target
+  target="${BSAFE_LB_APT_CACHE_DIR-/var/cache/bsafe-live-build}"
+  if [ "$target" = "none" ] || [ "$target" = "0" ]; then
+    return 0
+  fi
+  if [ -z "$target" ]; then
+    return 0
+  fi
+  mkdir -p "$target"
+  if [ -L cache ]; then
+    if [ "$(readlink -f cache 2>/dev/null)" = "$(readlink -f "$target" 2>/dev/null)" ]; then
+      echo "== BSAFE: live-build cache already linked → $target =="
+      return 0
+    fi
+    rm -f cache
+  elif [ -d cache ]; then
+    rsync -a cache/ "$target/"
+    rm -rf cache
+  fi
+  ln -sfn "$target" cache
+  echo "== BSAFE: live-build cache → $target (override with BSAFE_LB_APT_CACHE_DIR, or none to disable) =="
+}
+bsafe_wire_persistent_lb_cache
+
 echo "Starting lb build (this takes a while)..."
+# Chroot package postinst can run systemd-tmpfiles before systemd-sysusers/passwd entries exist.
+# That prints "Failed to resolve user systemd-network" / group systemd-journal; usually harmless.
+# SYSTEMD_OFFLINE=1 tells systemd tooling it is an image build (may reduce noise when inherited by chroot steps).
+export SYSTEMD_OFFLINE=1
 # Re-apply in case any step touched config.
 bsafe_fix_bootloaders_no_legacy
 bsafe_fix_ubuntu_syslinux_theme
@@ -567,48 +637,81 @@ fi
 # Prove the live rootfs still contains BSAFE after pack (catches odd lb layouts if binary/ is left behind).
 BSAFE_SQFS_VERIFY_RESULT=unknown
 bsafe_verify_squashfs_listing() {
-  local sqfs f
+  local sqfs f miss listing brf rootbase pfx T
   sqfs=""
-  for f in binary/live/filesystem.squashfs binary/live/filesystem.squashfs.lz4; do
-    if [ -f "$f" ]; then
-      sqfs=$f
-      break
-    fi
-  done
-  if [ -z "$sqfs" ]; then
-    sqfs=$(find binary -maxdepth 6 \( -name 'filesystem*.squashfs' -o -name 'filesystem*.squashfs.lz4' \) -type f -print 2>/dev/null | head -1 || true)
-  fi
-  if [ -z "$sqfs" ] || [ ! -f "$sqfs" ]; then
-    echo "WARNING: BSAFE post-build check skipped (no filesystem*.squashfs under $PWD/binary; lb may have removed it after ISO)." >&2
-    BSAFE_SQFS_VERIFY_RESULT=skipped_no_squashfs
-    return 0
-  fi
   if ! command -v unsquashfs >/dev/null 2>&1; then
     echo "WARNING: install squashfs-tools to enable BSAFE squashfs listing check." >&2
     BSAFE_SQFS_VERIFY_RESULT=skipped_no_unsquashfs
     return 0
   fi
-  local listing
-  listing=$(unsquashfs -l "$sqfs" 2>/dev/null || true)
-  if ! printf '%s\n' "$listing" | grep -qF 'usr/bin/bsafe-recovery'; then
-    echo "ERROR: BSAFE verify: usr/bin/bsafe-recovery not listed in $sqfs (USB would boot without BSAFE)." >&2
-    exit 1
+  # Prefer the largest squashfs that contains a normal rootfs (avoid tiny helper images; order is not reliable).
+  best=""
+  bestsz=0
+  while IFS= read -r f; do
+    [ -f "$f" ] || continue
+    listing=$(unsquashfs -l "$f" 2>&1 || true)
+    printf '%s\n' "$listing" | grep -qF 'usr/bin/bash' || continue
+    sz=$(stat -c '%s' "$f" 2>/dev/null || echo 0)
+    if [ "$sz" -gt "$bestsz" ]; then
+      bestsz=$sz
+      best=$f
+    fi
+  done < <(find binary -type f \( -name '*.squashfs' -o -name '*.squashfs.lz4' \) 2>/dev/null | LC_ALL=C sort)
+  sqfs=$best
+  if [ -z "$sqfs" ]; then
+    for f in binary/live/filesystem.squashfs binary/live/filesystem.squashfs.lz4; do
+      if [ -f "$f" ]; then
+        sqfs=$f
+        break
+      fi
+    done
   fi
-  if ! printf '%s\n' "$listing" | grep -qF 'opt/bsafe-recovery-web/server.py'; then
-    echo "ERROR: BSAFE verify: opt/bsafe-recovery-web/server.py not listed in $sqfs." >&2
-    exit 1
+  if [ -z "$sqfs" ] || [ ! -f "$sqfs" ]; then
+    echo "WARNING: BSAFE post-build check skipped (no usable *.squashfs under $PWD/binary; lb may have removed it after ISO)." >&2
+    BSAFE_SQFS_VERIFY_RESULT=skipped_no_squashfs
+    return 0
   fi
-  for _need in \
-    'usr/local/sbin/bsafe-openbox-autostart' \
-    'usr/local/sbin/bsafe-recovery-menu' \
-    'etc/bsafe-recovery-manifest.txt'; do
-    if ! printf '%s\n' "$listing" | grep -qF "$_need"; then
-      echo "ERROR: BSAFE verify: $_need not listed in $sqfs." >&2
-      exit 1
+  brf=""
+  rootbase=""
+  # Paths inside the archive may be usr/bin/... or squashfs-root/usr/bin/... depending on mksquashfs/unsquashfs.
+  for pfx in '' 'squashfs-root/'; do
+    T=$(mktemp -d)
+    unsquashfs -q -d "$T" "$sqfs" \
+      "${pfx}usr/bin/bsafe-recovery" \
+      "${pfx}opt/bsafe-recovery-web/server.py" \
+      "${pfx}usr/local/sbin/bsafe-openbox-autostart" \
+      "${pfx}usr/local/sbin/bsafe-recovery-menu" \
+      "${pfx}etc/bsafe-recovery-manifest.txt" 2>/dev/null || true
+    brf=$(find "$T" -type f -name bsafe-recovery 2>/dev/null | head -1 || true)
+    if [ -n "$brf" ]; then
+      rootbase=${brf%/usr/bin/bsafe-recovery}
+      miss=""
+      [ -f "$rootbase/usr/bin/bsafe-recovery" ] || miss="$miss usr/bin/bsafe-recovery"
+      [ -f "$rootbase/opt/bsafe-recovery-web/server.py" ] || miss="$miss opt/bsafe-recovery-web/server.py"
+      [ -f "$rootbase/usr/local/sbin/bsafe-openbox-autostart" ] || miss="$miss usr/local/sbin/bsafe-openbox-autostart"
+      [ -f "$rootbase/usr/local/sbin/bsafe-recovery-menu" ] || miss="$miss usr/local/sbin/bsafe-recovery-menu"
+      [ -f "$rootbase/etc/bsafe-recovery-manifest.txt" ] || miss="$miss etc/bsafe-recovery-manifest.txt"
+      rm -rf "$T"
+      if [ -z "$miss" ]; then
+        break
+      fi
+      brf=""
+      rootbase=""
+    else
+      rm -rf "$T"
     fi
   done
+  if [ -z "$brf" ] || [ -z "$rootbase" ]; then
+    echo "ERROR: BSAFE verify: usr/bin/bsafe-recovery not found in $sqfs after extract (prefix tried '' and squashfs-root/)." >&2
+    echo "Listing line count (stdout+stderr): $(unsquashfs -l "$sqfs" 2>&1 | wc -l)" >&2
+    echo "Sample paths (grep usr/bin):" >&2
+    unsquashfs -l "$sqfs" 2>&1 | grep -F 'usr/bin/' | head -8 >&2 || true
+    echo "BSAFE-related (if any):" >&2
+    unsquashfs -l "$sqfs" 2>&1 | grep -iE 'bsafe|recovery-web' | head -15 >&2 || true
+    exit 1
+  fi
   BSAFE_SQFS_VERIFY_RESULT=ok
-  echo "== BSAFE: squashfs listing contains bsafe-recovery + recovery-web UI ($sqfs) =="
+  echo "== BSAFE: squashfs extract-verify ok ($sqfs, root=$rootbase) =="
 }
 bsafe_verify_squashfs_listing
 

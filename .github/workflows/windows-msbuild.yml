@@ -1,0 +1,52 @@
+# Full Windows product build (native + managed + WiX) and integrity tests.
+# Complements path-filtered jobs (build-integrity, licensing-php, linux-recovery-cli).
+name: Windows MSBuild
+
+on:
+  push:
+  pull_request:
+
+concurrency:
+  group: windows-msbuild-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-and-test:
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup .NET 8
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+
+      - name: Setup MSBuild
+        uses: microsoft/setup-msbuild@v2
+        with:
+          msbuild-architecture: x64
+
+      - name: Restore (solution)
+        run: msbuild BSAFE.sln /t:Restore /p:Configuration=Release /p:Platform=x64 /v:minimal
+
+      - name: MSBuild (Release x64)
+        run: msbuild BSAFE.sln /m /p:Configuration=Release /p:Platform=x64 /v:minimal
+
+      - name: MSBuild (Recovery x64, WinPE bsafe_recovery.exe)
+        shell: cmd
+        run: msbuild bsafe\bsafe.vcxproj /m /p:Configuration=Recovery /p:Platform=x64 /p:SolutionDir=%GITHUB_WORKSPACE%\ /v:minimal
+
+      - name: Publish recovery UI (PE Builder MSI / copy-only bundle input)
+        run: dotnet publish bsafe_ui\bsafe_ui.csproj -c Release -r win-x64 --self-contained true -p:BSAFE_RECOVERY_MEDIA=true -o artifacts\staging\pe-builder-recovery-publish -v minimal
+
+      - name: dotnet test (BuildIntegrity + CLI golden + script checks)
+        run: dotnet test tests\BSAFE.BuildIntegrity.Tests\BSAFE.BuildIntegrity.Tests.csproj -c Release --verbosity normal --results-directory "${{ github.workspace }}/artifacts/ci-test-results" --logger "trx;LogFileName=windows-msbuild.trx"
+
+      - name: Upload test results
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: windows-test-results
+          path: artifacts/ci-test-results/**/*.trx
+          if-no-files-found: ignore

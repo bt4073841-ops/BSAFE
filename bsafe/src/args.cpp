@@ -181,10 +181,6 @@ Args ParseArgs(int argc, char** argv) {
     else if (k == "--driver-path") a.driverPaths.push_back(widen(need("--driver-path")));
     else if (k == "--dhr-force-unsigned") a.dhrForceUnsigned = true;
     else if (k == "--recovery-mode") a.recoveryMode = true;
-    else if (k == "--bsafe-root") a.bsafeRootOverride = need("--bsafe-root");
-    else if (k == "--usb-drive") a.recoveryUsbDrive = need("--usb-drive");
-    else if (k == "--publish-only") a.recoveryPublishOnly = true;
-    else if (k == "--force-media") a.recoveryForceMedia = true;
     else if (k == "--pe-backup-token") a.peBackupTokenSource = need("--pe-backup-token");
     else if (k == "--plan") a.planName = need("--plan");
     else if (k == "--plan-type") a.planType = need("--plan-type");
@@ -285,8 +281,6 @@ COMMANDS:
   license-refresh  Refresh cached machine entitlement token from licensing server [--license-server <url>] [--dont-verify-cert]
   license-status   Show cached machine license policy
   license-clear-cache  Remove cached machine license from registry
-  build-recovery-usb    Build WinPE recovery to USB (install ADK + WinPE; --usb-drive <letter>; script adds ADK tools to PATH when needed; see --help)
-  build-recovery-media  Build WinPE recovery ISO or USB (same script; ADK tools from registry/Program Files when not on PATH; see --help)
   --recovery-mode  Recovery allowlist (restore, backup, …); no license check for those commands
   --pe-backup-token <jwt|file:path|env:VAR>  Legacy; accepted but ignored (use --recovery-mode for unlicensed backup to an existing repo)
   help             Show this help
@@ -313,8 +307,6 @@ EXAMPLES:
   bsafe.exe restore --repo D:\BACKUP\ServerA --latest --out D:\restore\disk.img
   bsafe.exe status  --repo D:\BACKUP\ServerA
   bsafe.exe cleanup --repo D:\BACKUP\ServerA --dry-run
-  bsafe.exe build-recovery-usb --usb-drive I
-    (after installing Windows ADK + WinPE; builds BSAFE recovery to USB I:)
 )";
 }
 
@@ -1031,67 +1023,6 @@ OPTIONS:
 RESULT:
   Writes HKLM\SOFTWARE\bsafe\Config\SchedulerCatchupMinutes.
   Restart service not required; scheduler reads it continuously.
-
-)";
-    return;
-  }
-
-  if (cmd == "build-recovery-usb") {
-    std::cerr <<
-R"(BUILD-RECOVERY-USB
-
-PREREQUISITE:
-  Install the Windows Assessment and Deployment Kit (ADK), including Deployment Tools and the WinPE add-on,
-  on the PC that will build the stick. BSAFE cannot ship WinPE; it runs tools\Build-RecoveryIso.ps1 and uses
-  your ADK (copype, DISM, MakeWinPEMedia).
-
-USAGE:
-  bsafe.exe build-recovery-usb --usb-drive <letter> [--bsafe-root <path>] [--force-media]
-
-  Example:  bsafe.exe build-recovery-usb --usb-drive I
-
-This builds bsafe_recovery + recovery UI, merges them into WinPE, and writes a bootable USB with
-MakeWinPEMedia /ufd. The target volume is formatted; confirm the drive letter.
-
-OPTIONS:
-  --usb-drive <letter>  Required. Single letter of the empty USB device (example: I).
-  --bsafe-root <path>   BSAFE checkout containing tools\Build-RecoveryIso.ps1 (else BSAFE_REPO_ROOT or auto-detect).
-  --force-media         Passes -ForceMedia (skip overwrite confirmation where the script supports it).
-
-NOTES:
-  - Run elevated (UAC) if DISM or media creation fails without admin.
-  - Build-RecoveryIso.ps1 prepends the ADK Oscdimg folder to PATH when copype is missing (KitsRoot10 registry + standard Windows Kits paths).
-
-)";
-    return;
-  }
-
-  if (cmd == "build-recovery-media") {
-    std::cerr <<
-R"(BUILD-RECOVERY-MEDIA
-
-PREREQUISITE:
-  Install the Windows ADK (Deployment Tools + WinPE add-on) on the build PC. WinPE optional .cab files come
-  only from that install.
-
-USAGE:
-  bsafe.exe build-recovery-media [--bsafe-root <path>] [--publish-only] [--usb-drive <letter>] [--force-media]
-
-  For USB only, you can use:  bsafe.exe build-recovery-usb --usb-drive <letter>
-
-Builds bsafe_recovery.exe, publishes the recovery UI, merges into WinPE, then either writes
-dist\BSAFE-Recovery.iso (default) or a USB stick when --usb-drive is set.
-
-OPTIONS:
-  --bsafe-root <path>   Root of the BSAFE source tree (must contain tools\Build-RecoveryIso.ps1).
-                        If omitted, uses the BSAFE_REPO_ROOT environment variable, or searches upward from bsafe.exe.
-  --publish-only        Passes -SkipIso to the script (MSBuild + dotnet publish only; no copype/DISM/media).
-  --usb-drive <letter>  Example: I  (writes bootable USB via MakeWinPEMedia /ufd; formats the drive).
-  --force-media         Passes -ForceMedia (skip overwrite confirmation where the script supports it).
-
-NOTES:
-  - Run elevated (UAC) when DISM needs admin (typical for boot.wim servicing).
-  - You do not need the ""Deployment and Imaging Tools Environment"" shortcut if ADK is installed normally; the script adds Oscdimg to PATH automatically.
 
 )";
     return;

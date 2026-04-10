@@ -61,7 +61,7 @@ No change is strictly required; adding `Log::Warn` in these places improves supp
 
 - `MainWindow.xaml.cs` – startup, layout, shared helpers, output pane, timers.
 - `MainWindow.Backup.cs` – backup plans, destinations, scheduler, backup progress.
-- `MainWindow.Manage.cs` – destinations, licensing, Manager server, email reports, scheduler catch-up settings.
+- `MainWindow.Manage.cs` – Manager join (URL, connection key, TLS), licensing, email reports, scheduler catch-up settings.
 - `MainWindow.Recover.cs` – recovery wizard, restore progress with cancel, bare metal restore.
 - `MainWindow.Helpers.cs` – UI helpers, section navigation, formatting utilities.
 - `MainWindow.WizardFlows.cs`, `MainWindow.WizardOperations.cs` – guided flows.

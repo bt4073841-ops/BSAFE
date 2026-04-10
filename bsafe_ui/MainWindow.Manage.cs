@@ -179,9 +179,6 @@ public partial class MainWindow
                 _managerStatusText
             }
         }, 16, 14));
-#if !BSAFE_RECOVERY_MEDIA
-        sp.Children.Add(BuildWinPeRecoveryUsbSection());
-#endif
         return sp;
     }
 

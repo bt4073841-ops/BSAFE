@@ -9,13 +9,13 @@
     <AssemblyName>BSAFE.PeBuilder</AssemblyName>
     <ApplicationIcon>..\bsafe_ui\Assets\bsafe_gui.ico</ApplicationIcon>
     <Product>BSAFE PE Builder</Product>
-    <Description>Build BSAFE WinPE recovery USB or ISO using the Windows ADK and tools/Build-RecoveryIso.ps1.</Description>
+    <Description>Build BSAFE WinPE recovery USB or ISO using the Windows ADK; recovery scripts and binaries ship next to the app.</Description>
     <Company>BSAFE Software</Company>
     <Copyright>Copyright (C) BSAFE Software</Copyright>
     <RuntimeIdentifiers>win-x64</RuntimeIdentifiers>
   </PropertyGroup>
 
-  <!-- Running BSAFE.PeBuilder.exe locks bin\...\BSAFE.PeBuilder.exe and breaks CopyFilesToOutputDirectory (MSB3027).
+  <!-- Running BSAFE.PeBuilder.exe locks artifacts\bin\BSAFE.PeBuilder\...\BSAFE.PeBuilder.exe and breaks CopyFilesToOutputDirectory (MSB3027).
        Do not use taskkill when idle: it prints to stderr and MSBuild reports EXEC : error (exit 128). -->
   <Target Name="StopRunningPeBuilderBeforeCompile" BeforeTargets="CoreCompile" Condition="'$(DesignTimeBuild)' != 'true'">
     <Exec Command="powershell.exe -NoProfile -NonInteractive -Command &quot;Get-Process -Name 'BSAFE.PeBuilder' -ErrorAction SilentlyContinue | Stop-Process -Force&quot;" IgnoreExitCode="true" StandardOutputImportance="low" StandardErrorImportance="low" />
@@ -37,14 +37,17 @@
        dotnet publish -c Release -p:PublishProfile=Win64-SelfContained
        Or: dotnet publish -c Release -r win-x64 -p:BsafePeBuilderSelfContained=true
        Optional full bundle (tools + RecoveryMedia + dist/recovery-publish, dev machine):
-       dotnet publish -c Release -p:PublishProfile=Win64-SelfContained -p:StagePeBuilderBundle=true -->
+       dotnet publish -c Release -p:PublishProfile=Win64-SelfContained -p:StagePeBuilderBundle=true
+       Copy-only (MSI / release): -p:StagePeBuilderBundleCopyOnly=true uses artifacts\staging\pe-builder-recovery-publish + artifacts\native\x64\Recovery\bsafe_recovery.exe (no compile in stage script). -->
   <Target Name="StagePeBuilderBundleAfterPublish" AfterTargets="Publish" Condition="'$(StagePeBuilderBundle)'=='true'">
     <!-- Trim PublishDir so the path does not end with \ before the closing quote (cmd.exe treats \" as an escaped quote and breaks -BundleRoot). -->
     <PropertyGroup>
       <_PeBuilderPublishTrimmed>$([System.Text.RegularExpressions.Regex]::Replace('$(PublishDir)', '[\\/]+$$', ''))</_PeBuilderPublishTrimmed>
       <_PeBuilderBundleRoot>$([System.IO.Path]::GetFullPath('$(_PeBuilderPublishTrimmed)'))</_PeBuilderBundleRoot>
       <_PeBuilderRepoRoot>$([System.IO.Path]::GetFullPath('$(MSBuildProjectDirectory)\..'))</_PeBuilderRepoRoot>
+      <_PeStageBundleExtraArgs></_PeStageBundleExtraArgs>
+      <_PeStageBundleExtraArgs Condition="'$(StagePeBuilderBundleCopyOnly)'=='true'"> -CopyPrebuiltRecoveryOnly</_PeStageBundleExtraArgs>
     </PropertyGroup>
-    <Exec Command="powershell.exe -NoProfile -ExecutionPolicy Bypass -File &quot;$(MSBuildProjectDirectory)\..\tools\Stage-PeBuilderBundle.ps1&quot; -RepoRoot &quot;$(_PeBuilderRepoRoot)&quot; -BundleRoot &quot;$(_PeBuilderBundleRoot)&quot;" />
+    <Exec Command="powershell.exe -NoProfile -ExecutionPolicy Bypass -File &quot;$(MSBuildProjectDirectory)\..\tools\Stage-PeBuilderBundle.ps1&quot; -RepoRoot &quot;$(_PeBuilderRepoRoot)&quot; -BundleRoot &quot;$(_PeBuilderBundleRoot)&quot;$(_PeStageBundleExtraArgs)" />
   </Target>
 </Project>

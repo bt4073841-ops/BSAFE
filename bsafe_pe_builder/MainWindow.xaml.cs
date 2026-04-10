@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.IO;
+using System.Linq;
 using System.Text;
 using System.Windows;
 using System.Windows.Controls;
@@ -9,6 +10,11 @@ namespace Bsafe.PeBuilder;
 
 public partial class MainWindow
 {
+    private DispatcherTimer? _peBuildPollTimer;
+    private string? _peBuildLogPath;
+    private string? _peBuildResultPath;
+    private DateTime _peBuildPollDeadline;
+
     private static string SetupDocsUrl =>
         string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("BSAFE_DOCS_PE_BUILDER"))
             ? "https://www.bsafesoft.com/docs/user/USER_RECOVERY_USB_WINPE_SETUP.html"
@@ -22,9 +28,19 @@ public partial class MainWindow
 
     private void OnLoaded(object sender, RoutedEventArgs e)
     {
-        var fromExe = RepoPathHelper.FindRepoRootFrom(RepoPathHelper.AppInstallDirectory);
-        var fromCwd = RepoPathHelper.FindRepoRootFrom(Environment.CurrentDirectory);
-        RepoPathBox.Text = fromExe ?? fromCwd ?? "";
+        var installDir = RepoPathHelper.AppInstallDirectory;
+        if (RepoPathHelper.HasBundledBuildScript(installDir))
+        {
+            RepoPathBox.Text = "";
+            BundledNotePanel.Visibility = Visibility.Visible;
+        }
+        else
+        {
+            var fromExe = RepoPathHelper.FindRepoRootFrom(installDir);
+            var fromCwd = RepoPathHelper.FindRepoRootFrom(Environment.CurrentDirectory);
+            RepoPathBox.Text = fromExe ?? fromCwd ?? "";
+        }
+
         SyncOutputPanels();
         AdkStatusText.Text = "Checking Windows ADK and WinPE…";
         AdkStatusText.Foreground = new System.Windows.Media.SolidColorBrush(
@@ -131,6 +147,14 @@ public partial class MainWindow
 
     private void SetStatus(string text) => StatusText.Text = text;
 
+    /// <summary>Prefer the UI wrapper: hidden elevated run from the app, or full console when launched manually / via Copy command.</summary>
+    private static string ResolveBuildScriptPath(string repo)
+    {
+        var ui = Path.Combine(repo, "tools", "Run-BuildRecoveryIso-Ui.ps1");
+        if (File.Exists(ui)) return ui;
+        return Path.Combine(repo, "tools", "Build-RecoveryIso.ps1");
+    }
+
     private string? ResolveRepoRoot()
     {
         var typed = RepoPathHelper.NormalizeRepoPath(RepoPathBox.Text);
@@ -158,7 +182,7 @@ public partial class MainWindow
         if (string.IsNullOrEmpty(repo) || !File.Exists(Path.Combine(repo, "tools", "Build-RecoveryIso.ps1")))
         {
             MessageBox.Show(this,
-                "Set a valid folder that contains tools\\Build-RecoveryIso.ps1 (full customer package or repo checkout).",
+                "Could not find tools\\Build-RecoveryIso.ps1. Use Advanced and set an optional folder override, or reinstall BSAFE PE Builder so tools and dist sit next to BSAFE.PeBuilder.exe.",
                 "BSAFE PE Builder", MessageBoxButton.OK, MessageBoxImage.Warning);
             return;
         }
@@ -174,7 +198,7 @@ public partial class MainWindow
             return;
         }
 
-        var script = Path.Combine(repo, "tools", "Build-RecoveryIso.ps1");
+        var script = ResolveBuildScriptPath(repo);
         var ps = FindPowerShellExe();
         var sb = new StringBuilder();
         sb.Append('"').Append(ps).Append("\" -NoProfile -ExecutionPolicy Bypass -File \"");
@@ -183,7 +207,7 @@ public partial class MainWindow
         try
         {
             Clipboard.SetText(sb.ToString());
-            SetStatus("Command copied to clipboard. Run it from an elevated PowerShell if needed.");
+            SetStatus("Command copied. Run in an elevated PowerShell (Admin). Or use Start → Deployment and Imaging Tools Environment, then paste there.");
         }
         catch (Exception ex)
         {
@@ -242,17 +266,25 @@ public partial class MainWindow
         if (string.IsNullOrEmpty(repo))
         {
             MessageBox.Show(this,
-                "Could not find tools\\Build-RecoveryIso.ps1.\n\n" +
-                "If you use the customer zip package, extract the entire folder and run BSAFE.PeBuilder.exe from there " +
-                "(keep tools, dist, and bsafe_ui next to the exe). Or type the folder path above.",
+                "Could not find tools\\Build-RecoveryIso.ps1 next to this app or via Advanced override.\n\n" +
+                "Repair or reinstall BSAFE PE Builder (the installer should place tools, dist, and bsafe_ui next to BSAFE.PeBuilder.exe). " +
+                "Developers can set Optional BSAFE folder override in Advanced if the script lives elsewhere.",
                 "BSAFE PE Builder", MessageBoxButton.OK, MessageBoxImage.Warning);
             return;
         }
 
-        var script = Path.Combine(repo, "tools", "Build-RecoveryIso.ps1");
-        if (!File.Exists(script))
+        var coreBuild = Path.Combine(repo, "tools", "Build-RecoveryIso.ps1");
+        if (!File.Exists(coreBuild))
         {
             MessageBox.Show(this, "That folder does not contain tools\\Build-RecoveryIso.ps1.", "BSAFE PE Builder",
+                MessageBoxButton.OK, MessageBoxImage.Warning);
+            return;
+        }
+
+        var script = ResolveBuildScriptPath(repo);
+        if (!File.Exists(script))
+        {
+            MessageBox.Show(this, "Missing build launcher script under tools\\.", "BSAFE PE Builder",
                 MessageBoxButton.OK, MessageBoxImage.Warning);
             return;
         }
@@ -282,7 +314,7 @@ public partial class MainWindow
         else if (ChkPublishOnly.IsChecked != true && RbIso.IsChecked == true)
         {
             var r = MessageBox.Show(this,
-                "This starts an elevated build (several minutes). Output: dist\\BSAFE-Recovery.iso under your BSAFE folder.\n\nContinue?",
+                "This starts an elevated build (several minutes). Output: dist\\BSAFE-Recovery.iso next to this application.\n\nContinue?",
                 "Build recovery ISO", MessageBoxButton.YesNo, MessageBoxImage.Information, MessageBoxResult.Yes);
             if (r != MessageBoxResult.Yes) return;
         }
@@ -290,9 +322,16 @@ public partial class MainWindow
         try
         {
             var ps = FindPowerShellExe();
+            var session = Guid.NewGuid().ToString("N");
+            _peBuildLogPath = Path.Combine(Path.GetTempPath(), $"BSAFE-PeBuilder-{session}.log");
+            _peBuildResultPath = Path.Combine(Path.GetTempPath(), $"BSAFE-PeBuilder-{session}.exit");
+
             var args = new StringBuilder();
-            args.Append("-NoProfile -ExecutionPolicy Bypass -File \"");
+            args.Append("-WindowStyle Hidden -NoProfile -ExecutionPolicy Bypass -File \"");
             args.Append(script.Replace("\"", "\\\"")).Append('"');
+            args.Append(" -PeBuilderUiMode -PeBuilderLogPath \"");
+            args.Append(_peBuildLogPath.Replace("\"", "\\\"")).Append("\" -PeBuilderResultPath \"");
+            args.Append(_peBuildResultPath.Replace("\"", "\\\"")).Append('"');
             AppendScriptParams(args, out _, out _, repo);
 
             Process.Start(new ProcessStartInfo
@@ -301,14 +340,123 @@ public partial class MainWindow
                 Arguments = args.ToString(),
                 WorkingDirectory = repo,
                 Verb = "runas",
-                UseShellExecute = true
+                UseShellExecute = true,
+                WindowStyle = ProcessWindowStyle.Hidden
             });
-            SetStatus("Accept the UAC prompt. A console window will show build progress.");
+
+            StartButton.IsEnabled = false;
+            BuildProgressBar.Visibility = Visibility.Visible;
+            SetStatus(
+                "Accept the UAC prompt. The build runs in the background; this window shows the result when it finishes (often several minutes). " +
+                "If something fails early, check that bsafe_ui\\RecoveryMedia is present next to this app.");
+
+            _peBuildPollDeadline = DateTime.UtcNow.AddHours(6);
+            _peBuildPollTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(500) };
+            _peBuildPollTimer.Tick += OnPeBuildPollTick;
+            _peBuildPollTimer.Start();
         }
         catch (Exception ex)
         {
             MessageBox.Show(this, "Could not start build: " + ex.Message, "BSAFE PE Builder", MessageBoxButton.OK,
                 MessageBoxImage.Error);
+        }
+    }
+
+    private void OnPeBuildPollTick(object? sender, EventArgs e)
+    {
+        if (DateTime.UtcNow > _peBuildPollDeadline)
+        {
+            _peBuildPollTimer?.Stop();
+            _peBuildPollTimer = null;
+            BuildProgressBar.Visibility = Visibility.Collapsed;
+            StartButton.IsEnabled = true;
+            var logHint = string.IsNullOrEmpty(_peBuildLogPath) ? "" : _peBuildLogPath;
+            TryDeleteQuiet(_peBuildResultPath);
+            TryDeleteQuiet(_peBuildLogPath);
+            _peBuildResultPath = null;
+            _peBuildLogPath = null;
+            SetStatus("Build wait timed out. If the build is still running, check Task Manager for PowerShell.");
+            MessageBox.Show(this,
+                "No result file appeared within six hours. If PowerShell is still running, wait for it to finish; otherwise check ADK installation and try again.\n\n" +
+                (string.IsNullOrEmpty(logHint) ? "" : "Log (if created): " + logHint),
+                "BSAFE PE Builder",
+                MessageBoxButton.OK,
+                MessageBoxImage.Warning);
+            return;
+        }
+
+        if (_peBuildResultPath == null || !File.Exists(_peBuildResultPath))
+            return;
+
+        _peBuildPollTimer?.Stop();
+        _peBuildPollTimer = null;
+        BuildProgressBar.Visibility = Visibility.Collapsed;
+        StartButton.IsEnabled = true;
+
+        var code = 1;
+        try
+        {
+            var text = File.ReadAllText(_peBuildResultPath).Trim();
+            int.TryParse(text, out code);
+        }
+        catch
+        {
+            /* keep 1 */
+        }
+
+        var logPath = _peBuildLogPath;
+        var tail = "";
+        if (!string.IsNullOrEmpty(logPath) && File.Exists(logPath))
+        {
+            try
+            {
+                var lines = File.ReadAllLines(logPath);
+                const int take = 80;
+                var start = Math.Max(0, lines.Length - take);
+                tail = string.Join(Environment.NewLine, lines.Skip(start));
+            }
+            catch
+            {
+                /* ignore */
+            }
+        }
+
+        TryDeleteQuiet(_peBuildResultPath);
+        TryDeleteQuiet(logPath);
+        _peBuildResultPath = null;
+        _peBuildLogPath = null;
+
+        if (code == 0)
+        {
+            SetStatus("Build finished successfully.");
+            MessageBox.Show(this,
+                "Recovery media build completed successfully.\n\nOutput is under dist next to this application (USB or ISO, depending on what you chose).",
+                "BSAFE PE Builder",
+                MessageBoxButton.OK,
+                MessageBoxImage.Information);
+        }
+        else
+        {
+            SetStatus("Build failed. See the message for details.");
+            var detail = string.IsNullOrWhiteSpace(tail) ? "(No log excerpt.)" : tail;
+            MessageBox.Show(this,
+                $"Build stopped with exit code {code}.\n\nLast log lines:\n\n{detail}",
+                "BSAFE PE Builder",
+                MessageBoxButton.OK,
+                MessageBoxImage.Warning);
+        }
+    }
+
+    private static void TryDeleteQuiet(string? path)
+    {
+        if (string.IsNullOrEmpty(path)) return;
+        try
+        {
+            File.Delete(path);
+        }
+        catch
+        {
+            /* ignore */
         }
     }
 

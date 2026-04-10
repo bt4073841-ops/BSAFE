@@ -105,13 +105,20 @@ window.BSAFE_BASE_PATH = <?= json_encode($basePath) ?>;
   if(toggle&&nav){
     var backdrop=document.getElementById('nav-mobile-backdrop');
     var links=document.getElementById('nav-links');
-    function closeMenu(){ nav.classList.remove('nav-open'); toggle.setAttribute('aria-expanded','false'); }
+    function syncMenuUi(){
+      var open=nav.classList.contains('nav-open');
+      toggle.setAttribute('aria-expanded',open?'true':'false');
+      if(backdrop) backdrop.setAttribute('aria-hidden',open?'false':'true');
+      document.body.style.overflow=open?'hidden':'';
+    }
+    function closeMenu(){ nav.classList.remove('nav-open'); syncMenuUi(); }
     toggle.addEventListener('click',function(){
       nav.classList.toggle('nav-open');
-      toggle.setAttribute('aria-expanded',nav.classList.contains('nav-open'));
+      syncMenuUi();
     });
     if(backdrop) backdrop.addEventListener('click',closeMenu);
     if(links) links.addEventListener('click',function(e){ if(e.target.closest('a')) closeMenu(); });
+    document.addEventListener('keydown',function(e){ if(e.key==='Escape'&&nav.classList.contains('nav-open')) closeMenu(); });
   }
 })();
 </script>

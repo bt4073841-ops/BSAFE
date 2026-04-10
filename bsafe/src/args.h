@@ -183,12 +183,6 @@ struct Args {
   std::vector<std::wstring> driverPaths; // --driver-path folders (searched recursively); repeatable
   bool dhrForceUnsigned = false;
 
-  // build-recovery-media (WinPE ISO/USB; tools/Build-RecoveryIso.ps1 + local ADK)
-  std::string bsafeRootOverride;  // --bsafe-root
-  std::string recoveryUsbDrive;   // --usb-drive (single letter)
-  bool recoveryPublishOnly = false;
-  bool recoveryForceMedia = false;
-
   bool help = false;
 };
 

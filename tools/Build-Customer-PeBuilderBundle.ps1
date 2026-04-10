@@ -20,12 +20,11 @@ if (-not (Test-Path -LiteralPath (Join-Path $RepoRoot "BSAFE.sln"))) {
 }
 
 $proj = Join-Path $RepoRoot "bsafe_pe_builder\BSAFE.PeBuilder.csproj"
+$out = Join-Path $RepoRoot "dist\customer-pe-builder-bundle"
 Write-Host "Publishing self-contained PE Builder + recovery bundle (requires MSBuild for native bsafe_recovery.exe)..." -ForegroundColor Cyan
 
-dotnet publish $proj -c Release -p:PublishProfile=Win64-SelfContained -p:StagePeBuilderBundle=true -v minimal
+dotnet publish $proj -c Release -r win-x64 -p:BsafePeBuilderSelfContained=true -p:StagePeBuilderBundle=true -o $out -v minimal
 if ($LASTEXITCODE -ne 0) { throw "dotnet publish failed." }
-
-$out = Join-Path $RepoRoot "bsafe_pe_builder\bin\Release\net8.0-windows\publish\win-x64"
 Write-Host ""
 Write-Host "Customer package folder:" -ForegroundColor Green
 Write-Host "  $out"

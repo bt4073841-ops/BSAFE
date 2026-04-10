@@ -233,7 +233,7 @@ https://localhost:8443/
     <hr>
     <section id="installation">
       <h2>3. Installation</h2>
-      <p>Build the solution in Release|x64. The server executable is produced at <code>x64\Release\bsafe_manager.exe</code>.</p>
+      <p>Build the solution in Release|x64. The server executable is produced at <code>artifacts\native\x64\Release\bsafe_manager.exe</code>.</p>
       <p>When you build <code>bsafe_manager</code> through Visual Studio or MSBuild, <code>bsafe_manager\generate_embedded.ps1</code> runs automatically and refreshes <code>bsafe_manager\src\embedded_static.h</code> from files under <code>bsafe_manager\static\</code>. If you compile <code>main.cpp</code> outside that flow, run the script yourself so the binary embeds the current login page, <code>js/login.js</code>, dashboard, CSS, JS, and images.</p>
       <p>Copy <code>bsafe_manager.exe</code> to the monitoring host. No installer required. No config files needed; all options are command-line arguments. State is stored in the data directory (default: <code>.\bsafe-server-data</code>).</p>
       <p>Optional: you can override the web UI by placing files under <code>&lt;data-dir&gt;\static\</code> (same layout as the repo’s <code>bsafe_manager\static\</code>, for example <code>static\login.html</code>, <code>static\js\login.js</code>). If a file is missing on disk, the server uses the copy embedded in the executable.</p>

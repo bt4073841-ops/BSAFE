@@ -37,8 +37,6 @@ public partial class MainWindow
             if (w._recoverStep3a != null) w._recoverStep3a.Visibility = step == 5 ? Visibility.Visible : Visibility.Collapsed;
             if (w._recoverStep3b != null) w._recoverStep3b.Visibility = step == 6 ? Visibility.Visible : Visibility.Collapsed;
             if (w._recoverStep6 != null) w._recoverStep6.Visibility = step == 7 ? Visibility.Visible : Visibility.Collapsed;
-            if (w._recoverStepBuildMedia != null)
-                w._recoverStepBuildMedia.Visibility = step == 8 ? Visibility.Visible : Visibility.Collapsed;
 
             if (step == 4)
                 _ops.RefreshSnapshotListStep();
@@ -51,11 +49,6 @@ public partial class MainWindow
 
             if (step == 7)
                 _ops.StartDiskVolumePickerLoad();
-
-#if !BSAFE_RECOVERY_MEDIA
-            if (step == 8)
-                w.RecoverRefreshBuildMediaStep();
-#endif
 
             UpdateBreadcrumb(step);
             UpdateFooter();
@@ -83,12 +76,6 @@ public partial class MainWindow
                 case 7:
                     _ops.RestoreSnapshotAfterVolumePickerBack();
                     ShowStep(4);
-                    break;
-                case 8:
-#if !BSAFE_RECOVERY_MEDIA
-                    w._recoverChosenAction = "";
-#endif
-                    ShowStep(1);
                     break;
             }
         }
@@ -126,8 +113,6 @@ public partial class MainWindow
                 case 7:
                     _ops.CompleteVolumePick();
                     break;
-                case 8:
-                    return;
             }
         }
 
@@ -176,10 +161,6 @@ public partial class MainWindow
                 case 7:
                     w._recoverWizardNextBtn.Content = "Continue \u203A";
                     w._recoverWizardNextBtn.IsEnabled = w._recoverDiskVolList?.SelectedItem != null;
-                    break;
-                case 8:
-                    w._recoverWizardNextBtn.Visibility = Visibility.Collapsed;
-                    w._recoverWizardBackBtn.IsEnabled = true;
                     break;
                 default:
                     w._recoverWizardNextBtn.Visibility = Visibility.Collapsed;
@@ -241,16 +222,6 @@ public partial class MainWindow
                 Text = "  \u203A  ",
                 Foreground = new SolidColorBrush(sepColor)
             });
-
-#if !BSAFE_RECOVERY_MEDIA
-            if (step == 8)
-            {
-                AddPart("Action", true, false, 1);
-                Sep();
-                AddPart("Build recovery media", true, true, 8);
-                return;
-            }
-#endif
 
             AddPart("Action", step >= 1, step == 1, 1);
             Sep();

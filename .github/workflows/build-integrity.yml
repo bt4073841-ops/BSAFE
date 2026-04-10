@@ -4,16 +4,24 @@ on:
   push:
     paths:
       - 'bsafe_ui/RecoveryMedia/**'
+      - 'build/**'
+      - 'Directory.Build.props'
       - 'tools/Verify-PeBootScriptParity.ps1'
       - 'tools/Build-RecoveryIso.ps1'
+      - 'tools/Stage-PeBuilderBundle.ps1'
+      - 'tools/Build-Bsafe.ps1'
       - 'docs/operations/**'
       - 'tests/BSAFE.BuildIntegrity.Tests/**'
       - '.github/workflows/build-integrity.yml'
   pull_request:
     paths:
       - 'bsafe_ui/RecoveryMedia/**'
+      - 'build/**'
+      - 'Directory.Build.props'
       - 'tools/Verify-PeBootScriptParity.ps1'
       - 'tools/Build-RecoveryIso.ps1'
+      - 'tools/Stage-PeBuilderBundle.ps1'
+      - 'tools/Build-Bsafe.ps1'
       - 'docs/operations/**'
       - 'tests/BSAFE.BuildIntegrity.Tests/**'
       - '.github/workflows/build-integrity.yml'

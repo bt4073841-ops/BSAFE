@@ -6107,7 +6107,6 @@ static HttpResponse handle_request(ServerState& st, const HttpRequest& req) {
       "put-details","get-details","store-bitlocker",
       "plan-add","plan-update","plan-delete","plan-list","plan-run",
       "license-status","license-refresh","license-clear-cache","license-activate",
-      "build-recovery-media", "build-recovery-usb",
       nullptr
     };
     bool valid = false;
@@ -6116,8 +6115,7 @@ static HttpResponse handle_request(ServerState& st, const HttpRequest& req) {
       return json_error(400, "Bad Request",
                          "Unknown command. Allowed: backup, restore, verify, gc, repack, status, diag, put-details, "
                          "get-details, store-bitlocker, plan-add, plan-update, plan-delete, plan-list, plan-run, "
-                         "license-status, license-refresh, license-clear-cache, license-activate, build-recovery-media, "
-                         "build-recovery-usb.");
+                         "license-status, license-refresh, license-clear-cache, license-activate.");
     if (command == "license-activate" && args.find("--license-key") == std::string::npos) {
       return json_error(400, "Bad Request", "license-activate requires --license-key in args.");
     }

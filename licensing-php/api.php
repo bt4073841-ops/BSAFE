@@ -2514,10 +2514,13 @@ if ($method === 'GET' && $path === '/api/store/paypal/return') {
     $basePath = ($scriptDir = dirname($_SERVER['SCRIPT_NAME'] ?? '')) !== '/' && $scriptDir !== '.' ? rtrim($scriptDir, '/\\') : '';
     $storeLink = $basePath . '/store';
     $accountLink = $basePath . '/account';
+    $baseLink = ($basePath !== '') ? $basePath . '/' : '/';
+    $paypalCssVer = (string) (@filemtime(__DIR__ . DIRECTORY_SEPARATOR . 'public' . DIRECTORY_SEPARATOR . 'css' . DIRECTORY_SEPARATOR . 'style.css') ?: time());
+    $paypalCssHref = htmlspecialchars($baseLink . 'css/style.css?v=' . $paypalCssVer, ENT_QUOTES, 'UTF-8');
     $billingCfg = get_billing_cfg($store, $cfg);
     if ($orderId === '' || empty($billingCfg['paypal_client_id']) || empty($billingCfg['paypal_client_secret'])) {
         header('Content-Type: text/html; charset=utf-8');
-        echo '<!DOCTYPE html><html><head><meta charset="utf-8"><title>Checkout</title><link rel="stylesheet" href="' . htmlspecialchars($basePath) . '/public/css/style.css"></head><body><div class="wrap"><div class="card"><h3>Checkout</h3><p>Missing order or PayPal not configured.</p><p><a href="' . htmlspecialchars($storeLink) . '">Return to store</a></p></div></div></body></html>';
+        echo '<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Checkout</title><link rel="stylesheet" href="' . $paypalCssHref . '"></head><body><div class="wrap"><div class="card"><h3>Checkout</h3><p>Missing order or PayPal not configured.</p><p><a href="' . htmlspecialchars($storeLink) . '">Return to store</a></p></div></div></body></html>';
         exit;
     }
     require_once __DIR__ . '/includes/billing.php';
@@ -2534,13 +2537,13 @@ if ($method === 'GET' && $path === '/api/store/paypal/return') {
         } elseif (stripos($e->getMessage(), 'issuer') !== false || stripos($e->getMessage(), 'certificate') !== false || stripos($e->getMessage(), 'SSL') !== false || stripos($e->getMessage(), 'errno 77') !== false) {
             $msg = 'PayPal failed. SSL certificate verification failed. Set billing_cafile in config.php to the path of a CA bundle (download from https://curl.se/ca/cacert.pem), or set billing_ssl_verify to false for dev only.';
         }
-        echo '<!DOCTYPE html><html><head><meta charset="utf-8"><title>PayPal failed</title><link rel="stylesheet" href="' . htmlspecialchars($basePath) . '/public/css/style.css"></head><body><div class="wrap"><div class="card"><h3>PayPal checkout failed</h3><p>' . htmlspecialchars($msg) . '</p><p><a href="' . htmlspecialchars($storeLink) . '">Return to store</a></p></div></div></body></html>';
+        echo '<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>PayPal failed</title><link rel="stylesheet" href="' . $paypalCssHref . '"></head><body><div class="wrap"><div class="card"><h3>PayPal checkout failed</h3><p>' . htmlspecialchars($msg) . '</p><p><a href="' . htmlspecialchars($storeLink) . '">Return to store</a></p></div></div></body></html>';
         exit;
     }
     $status = strtoupper($capture['status'] ?? '');
     if ($status !== 'COMPLETED') {
         header('Content-Type: text/html; charset=utf-8');
-        echo '<!DOCTYPE html><html><head><meta charset="utf-8"><title>PayPal</title><link rel="stylesheet" href="' . htmlspecialchars($basePath) . '/public/css/style.css"></head><body><div class="wrap"><div class="card"><h3>Payment not completed</h3><p><a href="' . htmlspecialchars($storeLink) . '">Return to store</a></p></div></div></body></html>';
+        echo '<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>PayPal</title><link rel="stylesheet" href="' . $paypalCssHref . '"></head><body><div class="wrap"><div class="card"><h3>Payment not completed</h3><p><a href="' . htmlspecialchars($storeLink) . '">Return to store</a></p></div></div></body></html>';
         exit;
     }
     $unit = $capture['purchase_units'][0] ?? [];
@@ -2548,7 +2551,7 @@ if ($method === 'GET' && $path === '/api/store/paypal/return') {
     $parts = explode('|', $customId);
     if (count($parts) < 3) {
         header('Content-Type: text/html; charset=utf-8');
-        echo '<!DOCTYPE html><html><head><meta charset="utf-8"><title>Checkout</title><link rel="stylesheet" href="' . htmlspecialchars($basePath) . '/public/css/style.css"></head><body><div class="wrap"><div class="card"><h3>Invalid checkout data</h3><p><a href="' . htmlspecialchars($storeLink) . '">Return to store</a></p></div></div></body></html>';
+        echo '<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Checkout</title><link rel="stylesheet" href="' . $paypalCssHref . '"></head><body><div class="wrap"><div class="card"><h3>Invalid checkout data</h3><p><a href="' . htmlspecialchars($storeLink) . '">Return to store</a></p></div></div></body></html>';
         exit;
     }
     $userId = $parts[0] ?? '';
@@ -2561,7 +2564,7 @@ if ($method === 'GET' && $path === '/api/store/paypal/return') {
     $seats = max(1, min(5000, (int) $seatsRaw));
     if (!$plan) {
         header('Content-Type: text/html; charset=utf-8');
-        echo '<!DOCTYPE html><html><head><meta charset="utf-8"><title>Checkout</title><link rel="stylesheet" href="' . htmlspecialchars($basePath) . '/public/css/style.css"></head><body><div class="wrap"><div class="card"><h3>Plan not found</h3><p><a href="' . htmlspecialchars($storeLink) . '">Return to store</a></p></div></div></body></html>';
+        echo '<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Checkout</title><link rel="stylesheet" href="' . $paypalCssHref . '"></head><body><div class="wrap"><div class="card"><h3>Plan not found</h3><p><a href="' . htmlspecialchars($storeLink) . '">Return to store</a></p></div></div></body></html>';
         exit;
     }
     $captures = $unit['payments']['captures'] ?? [];
@@ -2570,7 +2573,7 @@ if ($method === 'GET' && $path === '/api/store/paypal/return') {
     $currency = strtolower($firstCapture['amount']['currency_code'] ?? $unit['amount']['currency_code'] ?? 'usd');
     if ($currency !== 'usd') {
         header('Content-Type: text/html; charset=utf-8');
-        echo '<!DOCTYPE html><html><head><meta charset="utf-8"><title>PayPal</title><link rel="stylesheet" href="' . htmlspecialchars($basePath) . '/public/css/style.css"></head><body><div class="wrap"><div class="card"><h3>Unsupported currency</h3><p>Checkout is USD only.</p><p><a href="' . htmlspecialchars($storeLink) . '">Return to store</a></p></div></div></body></html>';
+        echo '<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>PayPal</title><link rel="stylesheet" href="' . $paypalCssHref . '"></head><body><div class="wrap"><div class="card"><h3>Unsupported currency</h3><p>Checkout is USD only.</p><p><a href="' . htmlspecialchars($storeLink) . '">Return to store</a></p></div></div></body></html>';
         exit;
     }
     $priceCents = isset($plan['priceCents']) && $plan['priceCents'] !== null ? (int) $plan['priceCents'] : null;
@@ -2590,13 +2593,13 @@ if ($method === 'GET' && $path === '/api/store/paypal/return') {
     $effectivePriceCents = ($purchaseType === 'perpetual' && $priceCentsPerpetual !== null && $priceCentsPerpetual > 0) ? $priceCentsPerpetual : $priceCents;
     if ($effectivePriceCents === null || $effectivePriceCents <= 0) {
         header('Content-Type: text/html; charset=utf-8');
-        echo '<!DOCTYPE html><html><head><meta charset="utf-8"><title>PayPal</title><link rel="stylesheet" href="' . htmlspecialchars($basePath) . '/public/css/style.css"></head><body><div class="wrap"><div class="card"><h3>Invalid order</h3><p>Could not verify pricing for this order.</p><p><a href="' . htmlspecialchars($storeLink) . '">Return to store</a></p></div></div></body></html>';
+        echo '<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>PayPal</title><link rel="stylesheet" href="' . $paypalCssHref . '"></head><body><div class="wrap"><div class="card"><h3>Invalid order</h3><p>Could not verify pricing for this order.</p><p><a href="' . htmlspecialchars($storeLink) . '">Return to store</a></p></div></div></body></html>';
         exit;
     }
     $expectedCents = $effectivePriceCents * $seats;
     if ($amountCents !== $expectedCents) {
         header('Content-Type: text/html; charset=utf-8');
-        echo '<!DOCTYPE html><html><head><meta charset="utf-8"><title>PayPal</title><link rel="stylesheet" href="' . htmlspecialchars($basePath) . '/public/css/style.css"></head><body><div class="wrap"><div class="card"><h3>Payment amount mismatch</h3><p>The payment amount does not match the expected price. Please contact support.</p><p><a href="' . htmlspecialchars($storeLink) . '">Return to store</a></p></div></div></body></html>';
+        echo '<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>PayPal</title><link rel="stylesheet" href="' . $paypalCssHref . '"></head><body><div class="wrap"><div class="card"><h3>Payment amount mismatch</h3><p>The payment amount does not match the expected price. Please contact support.</p><p><a href="' . htmlspecialchars($storeLink) . '">Return to store</a></p></div></div></body></html>';
         exit;
     }
     $captureId = $firstCapture['id'] ?? $orderId;
@@ -2635,9 +2638,8 @@ if ($method === 'GET' && $path === '/api/store/paypal/return') {
         }
     }
     header('Content-Type: text/html; charset=utf-8');
-    $baseLink = ($basePath !== '') ? $basePath . '/' : '/';
     $imgSrc = htmlspecialchars($baseLink . 'images/banner-main.png');
-    echo '<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Payment successful</title><link rel="stylesheet" href="' . htmlspecialchars($baseLink) . 'css/style.css"></head><body class="success-page"><div class="success-brand"><a href="' . htmlspecialchars($baseLink) . '"><img src="' . $imgSrc . '" alt="BSAFE"></a></div><div class="success-card"><div class="success-icon" aria-hidden="true">&#10003;</div><h3>Payment successful</h3><p class="success-lead">' . ($created ? 'Your license has been created.' : 'Payment already processed.') . '</p><div class="success-actions"><a href="' . htmlspecialchars($accountLink) . '" class="btn btn-green">View your account</a><a href="' . htmlspecialchars($storeLink) . '" class="btn btn-outline">Back to store</a></div></div></body></html>';
+    echo '<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Payment successful</title><link rel="stylesheet" href="' . $paypalCssHref . '"></head><body class="success-page"><div class="success-brand"><a href="' . htmlspecialchars($baseLink) . '"><img src="' . $imgSrc . '" alt="BSAFE"></a></div><div class="success-card"><div class="success-icon" aria-hidden="true">&#10003;</div><h3>Payment successful</h3><p class="success-lead">' . ($created ? 'Your license has been created.' : 'Payment already processed.') . '</p><div class="success-actions"><a href="' . htmlspecialchars($accountLink) . '" class="btn btn-green">View your account</a><a href="' . htmlspecialchars($storeLink) . '" class="btn btn-outline">Back to store</a></div></div></body></html>';
     exit;
 }
 

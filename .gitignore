@@ -33,6 +33,9 @@ bld/
 [Ll]og/
 [Ll]ogs/
 
+# MSBuild / dotnet unified outputs (see build/Bsafe.Artifacts.props, Directory.Build.props)
+/artifacts/
+
 # Local-only top-level folders (do not commit)
 /dist/
 /_runrepo/
@@ -47,6 +50,9 @@ tools/PeWifiResources/
 
 # bsafe_manager runtime data (API key, TLS cert, user DB); local testing only
 bsafe_manager/bsafe-server-data/
+
+# Ad-hoc image archives (do not commit)
+licensing-php/public/images.zip
 
 # Licensing PHP config (contains secrets)
 licensing-php/config.php

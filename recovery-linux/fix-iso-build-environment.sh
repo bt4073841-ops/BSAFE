@@ -41,11 +41,12 @@ rm -rf /tmp/bsafe-recovery-linux-build/recovery-linux/work/live-build
 echo "Removed: /tmp/bsafe-recovery-linux-build/recovery-linux/work/live-build (if it existed)"
 
 if [ "${BSAFE_PURGE_LIVE_CACHE:-0}" = "1" ]; then
-  echo "== [5/5] BSAFE_PURGE_LIVE_CACHE=1 — clearing /var/cache/live/bootstrap =="
-  rm -rf /var/cache/live/bootstrap/*
-  echo "Bootstrap cache cleared."
+  echo "== [5/5] BSAFE_PURGE_LIVE_CACHE=1 — clearing persistent BSAFE apt cache =="
+  rm -rf /var/cache/bsafe-live-build/*
+  rm -rf /var/cache/live/bootstrap/* 2>/dev/null || true
+  echo "Cleared /var/cache/bsafe-live-build (and legacy /var/cache/live/bootstrap if present)."
 else
-  echo "== [5/5] Bootstrap cache left intact (set BSAFE_PURGE_LIVE_CACHE=1 to wipe /var/cache/live/bootstrap) =="
+  echo "== [5/5] Persistent apt cache left intact (set BSAFE_PURGE_LIVE_CACHE=1 to wipe /var/cache/bsafe-live-build) =="
 fi
 
 REAL=$(readlink -f "$RECOVERY_LINUX")

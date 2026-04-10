@@ -1,9 +1,22 @@
 <?xml version="1.0" encoding="utf-8"?>
 <Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <Import Project="$(MSBuildThisFileDirectory)build\Bsafe.Artifacts.props" Condition="Exists('$(MSBuildThisFileDirectory)build\Bsafe.Artifacts.props')" />
+
   <!-- Version: four-part x.y.z.build for Windows VERSIONINFO. Bump for each shipped build.
        CI/release: msbuild /p:BsafeVersion=1.2.3.4  -->
   <PropertyGroup>
     <BsafeVersion>0.1.0.0</BsafeVersion>
+  </PropertyGroup>
+
+  <!-- Native C++: one flat output dir per platform+configuration under artifacts\native\ -->
+  <PropertyGroup Condition="'$(MSBuildProjectExtension)' == '.vcxproj'">
+    <OutDir>$(BsafeArtifactRoot)\native\$(Platform)\$(Configuration)\</OutDir>
+    <IntDir>$(BsafeArtifactRoot)\obj\native\$(MSBuildProjectName)\$(Platform)\$(Configuration)\</IntDir>
+  </PropertyGroup>
+
+  <!-- .NET SDK projects: final outputs under artifacts\bin\<ProjectName>\ (intermediates stay under each project's obj\ so WPF codegen is not duplicated). -->
+  <PropertyGroup Condition="'$(MSBuildProjectExtension)' == '.csproj' And '$(UsingMicrosoftNETSdk)' == 'true'">
+    <BaseOutputPath>$(BsafeArtifactRoot)\bin\$(MSBuildProjectName)\</BaseOutputPath>
   </PropertyGroup>
 
   <!-- Writes bsafe\bsafe_version.h before ClCompile (.vcxproj only). -->

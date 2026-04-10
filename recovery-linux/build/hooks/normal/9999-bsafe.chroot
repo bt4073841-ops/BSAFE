@@ -1,8 +1,8 @@
 #!/bin/sh
 set -e
-# Fail fast if includes.chroot_after_packages did not land (otherwise you get a generic live ISO with no BSAFE).
+# Fail fast if config/includes.chroot merge (from includes.chroot_after_packages) did not land.
 if [ ! -x /usr/bin/bsafe-recovery ]; then
-  echo "9999-bsafe.chroot: ERROR: /usr/bin/bsafe-recovery missing after live-build merge (wrong REPO_ROOT, rsync to /tmp missing bsafe_recovery_linux, or includes path broken)." >&2
+  echo "9999-bsafe.chroot: ERROR: /usr/bin/bsafe-recovery missing (build script must rsync includes.chroot_after_packages to config/includes.chroot before lb build; check REPO_ROOT / CMake output)." >&2
   exit 1
 fi
 if [ ! -f /opt/bsafe-recovery-web/server.py ]; then
@@ -26,14 +26,8 @@ if command -v rsvg-convert >/dev/null 2>&1 && [ -f /usr/share/bsafe-recovery/spl
   rsvg-convert -w 960 -h 220 -o /usr/share/bsafe-recovery/splash.png /usr/share/bsafe-recovery/splash.svg 2>/dev/null || true
   chmod 0644 /usr/share/bsafe-recovery/splash.png 2>/dev/null || true
 fi
-chmod 0440 /etc/sudoers.d/bsafe-recovery-web 2>/dev/null || true
-if [ -f /etc/sudoers.d/bsafe-recovery-web ]; then
-  if ! command -v visudo >/dev/null 2>&1; then
-    echo "9999-bsafe.chroot: visudo not found; cannot validate sudoers" >&2
-    exit 1
-  fi
-  visudo -cf /etc/sudoers.d/bsafe-recovery-web
-fi
+# Power off / reboot for the web UI is granted via polkit (99-bsafe-recovery.rules), not sudoers.
+chmod 0644 /etc/polkit-1/rules.d/99-bsafe-recovery.rules 2>/dev/null || true
 if [ -d /home/user ]; then
   install -m0755 -o user -g user /etc/skel/.xsession /home/user/.xsession 2>/dev/null || true
   if [ -f /etc/skel/.config/openbox/autostart ]; then
@@ -57,6 +51,7 @@ printf '%s\n' "BSAFE recovery Linux live image. Expect: /usr/bin/bsafe-recovery 
   echo "/etc/systemd/system/bsafe-recovery-web.service"
   echo "/etc/systemd/system/bsafe-graphical-vt.service"
   echo "/etc/systemd/system/nodm.service.d/bsafe-after-web.conf"
+  echo "/etc/polkit-1/rules.d/99-bsafe-recovery.rules"
   echo "/etc/xdg/openbox/autostart"
   echo "/etc/skel/.config/openbox/autostart"
   find /opt/bsafe-recovery-web -type f 2>/dev/null | LC_ALL=C sort
@@ -67,7 +62,8 @@ if [ -f /etc/issue ] && grep -qF 'BSAFE recovery live' /etc/issue 2>/dev/null; t
 else
   printf '\n%s\n' 'BSAFE recovery live. user=user  Web=http://127.0.0.1:8765/  Alt+F7  cat /etc/bsafe-recovery-live' >> /etc/issue
 fi
-usermod -aG adm,video,audio user 2>/dev/null || true
+# input + plugdev: helps session tools and matches desktop live images; X often runs as root but clients/portal stack may need these.
+usermod -aG adm,video,audio,input,plugdev user 2>/dev/null || true
 # Order: iwd before user-facing UI; graphical vt last.
 systemctl enable iwd.service
 systemctl enable bsafe-recovery-web.service

@@ -298,12 +298,12 @@ function docs_faq() {
 }
 
 /**
- * WinPE / recovery USB: ADK install, WinPE add-on, BSAFE Agent wizard.
+ * WinPE / recovery USB: ADK install, WinPE add-on, BSAFE PE Builder.
  */
 function docs_recovery_winpe(): string {
     $b = $GLOBALS['basePath'] ?? '';
     $msAdk = 'https://learn.microsoft.com/en-us/windows-hardware/get-started/adk-install';
-    return '<p class="docs-intro">Install Microsoft&apos;s <strong>Windows Assessment and Deployment Kit (ADK)</strong> and <strong>WinPE</strong> optional components on a Windows PC, then use <strong>BSAFE Agent</strong> to create a <strong>bootable BSAFE recovery USB</strong>. BSAFE does not redistribute WinPE; your PC supplies it through the ADK.</p>'
+    return '<p class="docs-intro">Install Microsoft&apos;s <strong>Windows Assessment and Deployment Kit (ADK)</strong> and <strong>WinPE</strong> optional components on a Windows PC, then use <strong>BSAFE PE Builder</strong> (separate MSI) to create a <strong>bootable BSAFE recovery USB</strong> or ISO. BSAFE does not redistribute WinPE; your PC supplies it through the ADK.</p>'
         . docs_callout('important', 'The USB volume will be erased', 'Recovery media creation formats the USB you select. Confirm the drive letter. Remove other removable drives if you are unsure which disk is correct.')
         . '<h4 class="mt-2">What BSAFE adds vs what Microsoft adds</h4>
 <ul class="docs-list">
@@ -316,8 +316,9 @@ function docs_recovery_winpe(): string {
   <li>Administrator rights when the build runs (User Account Control).</li>
   <li>Internet access to download ADK installers from Microsoft.</li>
   <li>USB flash drive (8&nbsp;GB or larger recommended).</li>
-  <li>BSAFE Agent (or <code>bsafe.exe</code>) on the build PC, and a folder that contains <code>tools\\Build-RecoveryIso.ps1</code> (usually a BSAFE source checkout, or set <code>BSAFE_REPO_ROOT</code>, or <strong>Advanced → BSAFE source root</strong> in the Agent). A normal Program Files install alone does not ship that script.</li>
-  <li><strong>MSBuild</strong> (Visual Studio or Build Tools) and the <strong>.NET SDK</strong> for <code>dotnet publish</code> of the recovery UI.</li>
+  <li><strong>BSAFE PE Builder (MSI)</strong> installs <code>BSAFE.PeBuilder.exe</code>, <code>tools\\Build-RecoveryIso.ps1</code>, <code>tools\\Run-BuildRecoveryIso-Ui.ps1</code>, and pre-built recovery binaries next to the app. Use this on a technician or build PC; a normal <strong>BSAFE Agent</strong> install does not include the PE build bundle.</li>
+  <li>Developers building from a full source tree can still run <code>tools\\Build-RecoveryIso.ps1</code> manually; that path needs MSBuild and the .NET SDK when not using the PE Builder MSI staging.</li>
+  <li><strong>MSBuild</strong> and the <strong>.NET SDK</strong> are required only when building from a <strong>source tree</strong> without the PE Builder bundle (the MSI path uses pre-staged binaries).</li>
 </ul>
 <h4 class="mt-2">Step 1: Download the Windows ADK</h4>
 <ol class="docs-list">
@@ -330,18 +331,18 @@ function docs_recovery_winpe(): string {
   <li><strong>Deployment Tools</strong> (provides <code>copype</code>, DISM usage for images, and <code>MakeWinPEMedia</code> for USB or ISO).</li>
   <li><strong>Windows Preinstallation Environment (WinPE)</strong> so optional WinPE packages install under your Windows Kits folder.</li>
 </ul>
-' . docs_callout('tip', 'Verify after install', 'In the Agent, use <strong>Check again</strong> under Recovery USB so BSAFE re-tests for the ADK and WinPE files.') . '
-<h4 class="mt-2">Step 3: Create the USB in BSAFE Agent</h4>
+' . docs_callout('tip', 'Verify after install', 'In <strong>BSAFE PE Builder</strong>, use <strong>Check again</strong> or the setup guide link so the app re-tests for the ADK and WinPE files before you start a build.') . '
+<h4 class="mt-2">Step 3: Create the USB or ISO in BSAFE PE Builder</h4>
 <ol class="docs-list">
-  <li>Open <strong>BSAFE Agent</strong> → <strong>Manage</strong>.</li>
-  <li>In <strong>Recovery USB (WinPE)</strong>, confirm status shows the ADK is detected.</li>
-  <li>Select your USB drive (use <strong>Refresh drives</strong> if needed).</li>
-  <li>Click <strong>Create recovery USB</strong>, confirm the warning, then approve the UAC prompt.</li>
-  <li>Wait for the console window to finish; do not unplug the USB early.</li>
+  <li>Install <strong>BSAFE PE Builder</strong> from its MSI on the same PC where the ADK and WinPE are installed.</li>
+  <li>Open <strong>BSAFE PE Builder</strong> from the Start menu.</li>
+  <li>Confirm the app detects the ADK and WinPE (use in-app setup links if something is missing).</li>
+  <li>Choose USB or ISO, select the target drive when using USB, then click <strong>Start build</strong> and approve the UAC prompt.</li>
+  <li>Wait for the elevated PowerShell window to finish; do not unplug the USB early.</li>
 </ol>
-<p class="mt-1">If the ADK is not detected, the Agent can open this page (<strong>Setup instructions</strong>) or Microsoft&apos;s download page. Set environment variable <code>BSAFE_DOCS_RECOVERY_WINPE</code> on the PC to override the instructions URL.</p>
-<h4 class="mt-2">Optional: command line</h4>
-<p class="mt-1">Elevated prompt: <code>bsafe.exe build-recovery-usb --usb-drive &lt;letter&gt;</code>. For ISO output or extra flags, see <code>bsafe.exe build-recovery-media --help</code>. Repository reference: <code>docs/developer/bsafe/PE_RECOVERY.html</code>.</p>
+<p class="mt-1">You can copy the PowerShell command from <strong>Advanced</strong> in PE Builder if you prefer to run the script from <strong>Deployment and Imaging Tools Environment</strong>. Product reference: <code>docs/developer/bsafe/PE_RECOVERY.html</code> in the source tree.</p>
+<h4 class="mt-2">Not available from BSAFE Agent or Manager</h4>
+<p class="mt-1">WinPE media creation is not queued through the Agent or Manager; it requires the PE Builder app (or a developer checkout) on a machine with the ADK.</p>
 <h4 class="mt-2">Linux recovery media</h4>
 <p class="mt-1">A separate <strong>Linux live ISO</strong> with BSAFE recovery tools is built from <code>recovery-linux/</code> in the product tree (not WinPE).</p>
 <p class="mt-1"><a href="' . htmlspecialchars($b . '/docs/agent', ENT_QUOTES, 'UTF-8') . '">← Back to Agent docs</a></p>';

@@ -50,26 +50,34 @@ If you want the **identical** WPF binary as on Windows, stay on the **WinPE** pi
 
 4. **Boot** the PC from USB (UEFI or legacy per firmware; try UEFI first). User is **`user`**. **Graphical recovery** comes up on **tty7** (often **Alt+F7**); the kiosk browser opens **`http://127.0.0.1:8765/`**. **Alt+F1** shows the text console with a short hint; run **`bsafe-recovery-menu`** for the **dialog** UI. **Wi‑Fi:** web **Network** tab or **`iwctl`**. **Ethernet** usually gets DHCP. **CLI:** **`bsafe-recovery list --repo /path/to/repo`**.
 
-If the build fails, clear a bad live-build cache then retry: `sudo rm -rf /var/cache/live`
-
-### Why every run downloads “everything”
-
-By default **`build-debian-live.sh` deletes `recovery-linux/work/live-build/`** each time, so **debootstrap, chroot package installs, and binary stages** start from a clean tree. That is correct for release builds but slow for iteration.
-
-**Two caches matter:**
-
-| Cache | Where | What it does |
-|-------|--------|----------------|
-| **live-build package pool** | **`/var/cache/live/`** on the **WSL/Linux host** | Reuses downloaded `.deb` files between runs. You *do* have this unless you removed it. It does **not** skip re-installing them into a fresh chroot. |
-| **Workspace reuse** | **`recovery-linux/work/live-build/`** | Holds bootstrap/chroot/binary work. Only preserved if you do **not** wipe it. |
-
-**Faster iteration:** before `run-wsl-or-native-build.sh` or `build-debian-live.sh`, run:
+**Stuck after ACPI lines with only a blinking cursor, keyboard dead:** the default cmdline uses **`quiet`**, so you may see almost nothing after firmware messages. Often the machine is hung in **graphics init** or early boot. Rebuild the ISO with a verbose cmdline and safe graphics, then try again:
 
 ```bash
-export BSAFE_LB_KEEP_WORK=1
+export BSAFE_LIVE_BOOT_VERBOSE=1
+export BSAFE_BOOTAPPEND_EXTRA='nomodeset'
+sudo ./build-debian-live.sh
+# or:  BSAFE_LIVE_BOOT_VERBOSE=1 BSAFE_BOOTAPPEND_EXTRA='nomodeset' bash run-wsl-or-native-build.sh
 ```
 
-Then the script **keeps** `work/live-build/` and **`lb build`** can skip finished stages when inputs are unchanged. Also skips wiping the **CMake** build under that tree. Use a **full** clean build (unset `BSAFE_LB_KEEP_WORK` or `BSAFE_LB_KEEP_WORK=0`) after you change the live **distribution**, package set in a breaking way, or if **live-build** behaves oddly.
+**`BSAFE_LIVE_BOOT_VERBOSE=1`** drops **`quiet`** and turns on **`systemd.show_status`** so the last kernel/systemd line before a hang is visible. **`nomodeset`** forces a simpler display path (try a **wired** USB keyboard on a **USB2** port if input still does nothing). You can add other space-separated tokens in **`BSAFE_BOOTAPPEND_EXTRA`** (e.g. **`acpi_osi=Linux`**) for one-off experiments.
+
+If the build fails after a bad cache, wipe the workspace and (if needed) the persistent apt pool: `sudo rm -rf recovery-linux/work/live-build` and `sudo rm -rf /var/cache/bsafe-live-build`.
+
+### Why every run used to download “everything”
+
+By default **`build-debian-live.sh` deletes `recovery-linux/work/live-build/`** each time, which used to throw away live-build’s **`cache/`** directory inside that tree. That **`cache/`** holds the downloaded **`.deb`** pools (**`packages.bootstrap`**, **`packages.chroot`**, etc.), so a full wipe forced **apt** to fetch hundreds of packages again.
+
+**What the script does now:** unless you opt out, **`work/live-build/cache`** is a **symlink** to **`/var/cache/bsafe-live-build`** on the build host (WSL ext4, not drvfs). The **`.deb`** files stay there across clean workspace deletes. Opt out with **`BSAFE_LB_APT_CACHE_DIR=none`**.
+
+**Three knobs:**
+
+| Knob | What it does |
+|------|----------------|
+| **`BSAFE_LB_APT_CACHE_DIR`** | Persistent directory for **`cache/`** (default **`/var/cache/bsafe-live-build`**). Set to **`none`** to keep the pool only inside **`work/live-build`** (lost when work is deleted). |
+| **`BSAFE_LB_KEEP_WORK=1`** | Keeps **`work/live-build/`** itself so **`lb build`** can skip finished stages when inputs are unchanged; also keeps the **CMake** build under that tree. |
+| **`BSAFE_LB_CACHE_STAGES`** | Optional; if set, passed to **`lb config --cache-stages`** (e.g. **`bootstrap chroot`**) to snapshot whole stages. **Large on disk**; only if you know you want it. |
+
+**Faster iteration:** export **`BSAFE_LB_KEEP_WORK=1`** before **`run-wsl-or-native-build.sh`** or **`build-debian-live.sh`**. Use a **full** clean (unset **`BSAFE_LB_KEEP_WORK`**) after you change the live **distribution**, change the package set in a breaking way, or if **live-build** misbehaves. If apt acts strange after a distro bump, clear **`/var/cache/bsafe-live-build`** once.
 
 ## Important limitation
 
@@ -88,7 +96,7 @@ Linux live images ship **broad Wi‑Fi firmware** (**linux-firmware** / **firmwa
 | `install-build-deps.sh` | **`sudo bash` once** on Ubuntu/Debian/WSL: installs `live-build`, `xorriso`, etc. |
 | `build/build-debian-live.sh` | Creates a `live-build` workspace under `work/` and builds a hybrid ISO (run on **Debian or Ubuntu** with `live-build` installed). |
 | `build/write-usb.sh` | Writes that hybrid **`.iso`** to a **USB whole-disk** device with `dd` (Linux; confirmation required). |
-| `build/includes/` | Files merged into the live **chroot** (systemd, **sudoers**, **dialog** menu, **nodm** / Openbox kiosk, **`bsafe-wifi-status`**, etc.). |
+| `build/includes/` | Files merged into the live **chroot** (systemd, **polkit** (power off / reboot for the web UI), **dialog** menu, **nodm** / Openbox kiosk, **`bsafe-wifi-status`**, etc.). |
 | `recovery-webui/` | **Python** **stdlib** server + static web app; copied to **`/opt/bsafe-recovery-web`** on the ISO. |
 | **`bsafe-recovery`** | Built from **`bsafe_recovery_linux/`** during **`build-debian-live.sh`** and installed to **`/usr/bin`** on the ISO (same repo checkout required). |
 | `assets/` | Optional **`banner-main.png`** (or rely on **`bsafe_ui/Assets/banner-main.png`**). |
@@ -115,7 +123,7 @@ Default output: **`dist\*.iso`** at the repo root (folder is gitignored). Overri
 
 **Wrong mirror (`archive.ubuntu.com/.../bookworm`):** when building **Debian** live on Ubuntu, the script sets `--mode debian` and `deb.debian.org` mirrors.
 
-**`Contents-amd64.gz` 404 during `lb_chroot_linux-image`:** Ubuntu’s packaged live-build is often too old to build **Debian bookworm** (Debian [#1041261](https://bugs.debian.org/1041261)). On **Ubuntu/WSL** hosts the build script defaults to an **Ubuntu live** matching your release (e.g. **noble**) instead, which avoids that bug. On **Debian** hosts it still defaults to **bookworm**. Override with `BSAFE_LIVE_DISTRIBUTION=bookworm` only if you have a new enough `live-build`. Clear stale cache if needed: `sudo rm -rf /var/cache/live`.
+**`Contents-amd64.gz` 404 during `lb_chroot_linux-image`:** Ubuntu’s packaged live-build is often too old to build **Debian bookworm** (Debian [#1041261](https://bugs.debian.org/1041261)). On **Ubuntu/WSL** hosts the build script defaults to an **Ubuntu live** matching your release (e.g. **noble**) instead, which avoids that bug. On **Debian** hosts it still defaults to **bookworm**. Override with `BSAFE_LIVE_DISTRIBUTION=bookworm` only if you have a new enough `live-build`. Clear stale apt pool if needed: `sudo rm -rf /var/cache/bsafe-live-build`.
 
 **Linux (repo already on ext4, or you are fine building in place):**
 

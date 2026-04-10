@@ -333,11 +333,36 @@ class Handler(BaseHTTPRequestHandler):
             self._json(400, {"ok": False, "error": "missing op"})
             return
         if op == "poweroff":
-            subprocess.Popen(["sudo", "-n", "/usr/sbin/poweroff"])
+            # logind + polkit (see /etc/polkit-1/rules.d/99-bsafe-recovery.rules); avoids sudo/sudoers in the image.
+            subprocess.Popen(
+                [
+                    "busctl",
+                    "--system",
+                    "call",
+                    "org.freedesktop.login1",
+                    "/org/freedesktop/login1",
+                    "org.freedesktop.login1.Manager",
+                    "PowerOff",
+                    "b",
+                    "false",
+                ]
+            )
             self._json(200, {"ok": True, "stdout": "poweroff requested", "stderr": "", "code": 0})
             return
         if op == "reboot":
-            subprocess.Popen(["sudo", "-n", "/usr/sbin/reboot"])
+            subprocess.Popen(
+                [
+                    "busctl",
+                    "--system",
+                    "call",
+                    "org.freedesktop.login1",
+                    "/org/freedesktop/login1",
+                    "org.freedesktop.login1.Manager",
+                    "Reboot",
+                    "b",
+                    "false",
+                ]
+            )
             self._json(200, {"ok": True, "stdout": "reboot requested", "stderr": "", "code": 0})
             return
 

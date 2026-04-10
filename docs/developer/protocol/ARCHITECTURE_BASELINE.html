@@ -212,7 +212,8 @@ report-email-get, report-email-set, report-email-clear, report-email-test</pre>
           <tr><td><code>bsafe_core</code></td><td>C++ static library</td><td>Linked by service (spawn/orchestrate CLI)</td></tr>
           <tr><td><code>bsafe_ui</code></td><td>C# WPF (.NET 8)</td><td><code>bsafe_ui.exe</code> (local configurator); MSI ships self-contained runtime alongside the exe</td></tr>
           <tr><td><code>bsafe_manager</code></td><td>C++ HTTPS server</td><td><code>bsafe_manager.exe</code> (management dashboard)</td></tr>
-          <tr><td><code>bsafe_installer</code></td><td>WiX v4</td><td><code>bsafe_agent.msi</code> (agent install package)</td></tr>
+          <tr><td><code>bsafe_installer</code></td><td>WiX v4</td><td><code>bsafe_agent.msi</code> under <code>artifacts\installers\bsafe_agent\&lt;Debug|Release&gt;\en-us\</code> (localized package output)</td></tr>
+          <tr><td><code>bsafe_pe_builder_installer</code></td><td>WiX v4</td><td><code>bsafe_pe_builder.msi</code> under <code>artifacts\installers\bsafe_pe_builder\&lt;Debug|Release&gt;\</code> (stages publish + <code>StagePeBuilderBundle</code>)</td></tr>
           <tr><td><code>licensing-php</code></td><td>PHP</td><td>Licensing API and web portal. Full portal and API (Stripe, PayPal, SMTP, SQLite or JSON storage).</td></tr>
         </tbody>
       </table>

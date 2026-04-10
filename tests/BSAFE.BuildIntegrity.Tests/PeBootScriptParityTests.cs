@@ -15,7 +15,7 @@ public sealed class PeBootScriptParityTests
         var script = Path.Combine(repoRoot, "tools", "Verify-PeBootScriptParity.ps1");
         Assert.True(File.Exists(script), $"Expected script at: {script}");
 
-        var shell = ResolvePowerShellExecutable();
+        var shell = PowerShellLocator.ResolveExecutable();
         Assert.True(
             shell != null,
             "PowerShell not found (tried PATH for pwsh, then Windows powershell.exe). Install PowerShell or run this test on Windows.");
@@ -45,50 +45,5 @@ public sealed class PeBootScriptParityTests
         Assert.True(
             p.ExitCode == 0,
             $"Verify-PeBootScriptParity.ps1 exited {p.ExitCode}. stdout:{Environment.NewLine}{stdout}{Environment.NewLine}stderr:{Environment.NewLine}{stderr}");
-    }
-
-    private static string? ResolvePowerShellExecutable()
-    {
-        if (TryPathExecutable("pwsh", out var pwsh))
-            return pwsh;
-        if (OperatingSystem.IsWindows())
-        {
-            var winPs = Path.Combine(
-                Environment.GetFolderPath(Environment.SpecialFolder.System),
-                "WindowsPowerShell",
-                "v1.0",
-                "powershell.exe");
-            if (File.Exists(winPs))
-                return winPs;
-        }
-
-        if (TryPathExecutable("powershell", out var ps))
-            return ps;
-
-        return null;
-    }
-
-    private static bool TryPathExecutable(string name, out string fullPath)
-    {
-        fullPath = "";
-        var pathVar = Environment.GetEnvironmentVariable("PATH");
-        if (string.IsNullOrEmpty(pathVar))
-            return false;
-
-        var ext = OperatingSystem.IsWindows() ? ".exe" : "";
-        foreach (var raw in pathVar.Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries))
-        {
-            var dir = raw.Trim('"');
-            if (string.IsNullOrEmpty(dir))
-                continue;
-            var candidate = Path.Combine(dir, name + ext);
-            if (File.Exists(candidate))
-            {
-                fullPath = candidate;
-                return true;
-            }
-        }
-
-        return false;
     }
 }
