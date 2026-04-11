@@ -107,8 +107,8 @@ sudo ./build-debian-live.sh</pre>
         <li><strong>Account:</strong> <code>user</code> (passwordless sudo is not required for normal recovery UI; power actions use polkit + logind).</li>
         <li><strong>Graphics:</strong> Often <strong>tty7</strong> (<kbd>Alt</kbd>+<kbd>F7</kbd>). Text consoles <kbd>Alt</kbd>+<kbd>F1</kbd>…<kbd>F6</kbd>.</li>
         <li><strong>Early boot splash:</strong> Kernel cmdline includes <code>splash</code>. <code>/etc/plymouth/plymouthd.conf</code> sets <code>Theme=bsafe</code>. The chroot hook runs <code>plymouth-set-default-theme</code>, <code>update-alternatives</code> for <code>default.plymouth</code>, and <code>update-initramfs</code> so you see BSAFE artwork instead of Ubuntu&rsquo;s purple &ldquo;ubuntu&rdquo; + dots (if the theme still shows Ubuntu, the hook did not run or <code>plymouth-bg.png</code> was missing).</li>
-        <li><strong>Stack:</strong> <strong>nodm</strong> starts X. <code>~/.xsession</code> runs <code>exec dbus-run-session -- openbox-session</code> (GTK needs a session bus). <code>/etc/xdg/openbox/autostart</code> runs <code>bsafe-openbox-autostart</code>, which shows a full-screen <strong>feh</strong> image (<code>splash.png</code>) until <code>wget</code> can reach <code>/api/health</code>, then starts the browser. Browser order: Chromium when installed as a real .deb, else Epiphany in <strong>application-mode</strong>, else Firefox kiosk, else Chrome, else xterm + <code>bsafe-recovery-menu</code>.</li>
-        <li><strong>Branding:</strong> Solid desktop <code>#101224</code>, Openbox theme <strong>Bsafe</strong>, Plymouth theme <strong>bsafe</strong>, Chromium <code>--app</code> or Epiphany application-mode for an app-like window.</li>
+        <li><strong>Stack:</strong> <strong>LightDM</strong> autologins <code>user</code> into <strong>Openbox</strong> (<code>openbox-session</code>). <code>/etc/xdg/openbox/autostart</code> runs <code>bsafe-openbox-autostart</code>, which shows a full-screen <strong>feh</strong> image (<code>splash.png</code>) until <code>wget</code> can reach <code>/api/health</code>, then starts the browser. <code>~/.xsession</code> still runs <code>bsafe-nodm-xsession</code> for <code>startx</code>-style use only. Browser order: Chromium when installed as a real .deb, else Epiphany in <strong>application-mode</strong>, else Firefox kiosk, else Chrome, else xterm + <code>bsafe-recovery-menu</code>.</li>
+        <li><strong>Branding:</strong> Solid desktop <code>#000000</code> (splash-aligned), Openbox theme <strong>Bsafe</strong>, Plymouth theme <strong>bsafe</strong>, Chromium <code>--app</code> or Epiphany application-mode for an app-like window.</li>
         <li><strong>GRUB:</strong> UEFI menu may include <strong>BSAFE Recovery (safe graphics, verbose)</strong> with <code>nomodeset</code> for difficult panels/GPUs.</li>
       </ul>
 
@@ -141,11 +141,11 @@ sudo ./build-debian-live.sh</pre>
       <table>
         <thead><tr><th>Unit</th><th>Role</th></tr></thead>
         <tbody>
-          <tr><td><code>bsafe-recovery-web.service</code></td><td>Runs <code>python3 /opt/bsafe-recovery-web/server.py</code> as <code>user</code>; starts before nodm (drop-in ordering).</td></tr>
-          <tr><td><code>nodm.service</code></td><td>Display manager launching X session for <code>user</code>.</td></tr>
+          <tr><td><code>bsafe-recovery-web.service</code></td><td>Runs <code>python3 /opt/bsafe-recovery-web/server.py</code> as <code>user</code>; starts before <code>lightdm.service</code> (drop-in ordering).</td></tr>
+          <tr><td><code>lightdm.service</code></td><td>Display manager: autologin <code>user</code> into Openbox (<code>/etc/lightdm/lightdm.conf.d/70-bsafe-autologin.conf</code>).</td></tr>
           <tr><td><code>bsafe-graphical-vt.service</code></td><td>Hints graphical session on appropriate VT.</td></tr>
           <tr><td><code>iwd.service</code></td><td>Wi‑Fi daemon.</td></tr>
-          <tr><td><code>bsafe-gui-teardown.service</code></td><td><strong>Oneshot</strong> ordered <strong>before</strong> <code>systemd-poweroff.service</code> / halt / reboot: stops <code>nodm</code>, kills Chromium/Epiphany/Firefox/WebKit children so blank &ldquo;restore session&rdquo; windows do not appear during power-off. Stdout/stderr discarded (no extra terminal).</td></tr>
+          <tr><td><code>bsafe-gui-teardown.service</code></td><td><strong>Oneshot</strong> ordered <strong>before</strong> <code>systemd-poweroff.service</code> / halt / reboot: stops <code>lightdm</code>, kills Chromium/Epiphany/Firefox/WebKit children so blank &ldquo;restore session&rdquo; windows do not appear during power-off. Stdout/stderr discarded (no extra terminal).</td></tr>
         </tbody>
       </table>
 
@@ -200,7 +200,7 @@ sudo ./build-debian-live.sh</pre>
         <tbody>
           <tr><td>glibc</td><td>Build host distro family matches live target.</td></tr>
           <tr><td>OpenSSL</td><td>Linux binary linked with libcrypto for full verify when desired; build script warns if missing.</td></tr>
-          <tr><td>Hook <code>9999-bsafe.chroot</code></td><td>Enables iwd, bsafe-recovery-web, <strong>bsafe-gui-teardown</strong>, nodm, bsafe-graphical-vt; chmods scripts; dconf for Epiphany.</td></tr>
+          <tr><td>Hook <code>9999-bsafe.chroot</code></td><td>Enables iwd, bsafe-recovery-web, <strong>bsafe-gui-teardown</strong>, lightdm, bsafe-graphical-vt; removes/disables nodm if present; chmods scripts; dconf for Epiphany.</td></tr>
           <tr><td>Web parity</td><td><code>app.js</code> ops match <code>server.py</code> <code>build_argv</code> (including <code>.bdm</code> manifests).</td></tr>
           <tr><td>UEFI</td><td>Binary hook <code>0800-bsafe-efibootimg.binary</code> and hybrid <code>-u</code> options present in config.</td></tr>
           <tr><td>Line endings</td><td>Hooks/includes use LF; build strips CR if copied from Windows.</td></tr>
