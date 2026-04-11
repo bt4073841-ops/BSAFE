@@ -5,7 +5,8 @@ Wants=nodm.service
 
 [Service]
 Type=oneshot
-ExecStart=/usr/bin/chvt 7
+# nodm.service is "started" before Xorg is ready; wait for the socket so operators are not left on a blank vt7.
+ExecStart=/bin/sh -c 'i=0; while [ "$i" -lt 240 ] && [ ! -S /tmp/.X11-unix/X0 ]; do i=$((i+1)); sleep 0.25; done; exec /usr/bin/chvt 7'
 RemainAfterExit=yes
 
 [Install]

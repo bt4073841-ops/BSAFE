@@ -3,14 +3,21 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="referrer" content="no-referrer" />
+  <meta name="application-name" content="BSAFE Recovery" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="color-scheme" content="dark" />
   <title>BSAFE Recovery</title>
   <link rel="stylesheet" href="/static/style.css" />
 </head>
 <body>
   <header class="top">
     <div class="brand">
-      <span class="logo">BSAFE</span>
-      <span class="sub">Linux recovery</span>
+      <img class="brand-shield" src="/static/branding/bsafe-shield.png" width="44" height="44" alt="" decoding="async" />
+      <div class="brand-text">
+        <span class="logo">BSAFE</span>
+        <span class="sub">Recovery</span>
+      </div>
     </div>
     <nav class="tabs" id="tabs"></nav>
     <div class="power">
@@ -22,36 +29,37 @@
   <main class="main">
     <section id="panel-recover" class="panel hidden" aria-label="Recover">
       <h2>Recover</h2>
-      <p class="hint">Same operations as WinPE recovery, using the local <code>bsafe-recovery</code> binary. Paths are on this Linux system (mounted disks under <code>/mnt</code>).</p>
+      <p class="hint">Same backup operations as the Windows PE recovery environment. Use drive letters like on Windows: <strong>C:</strong> is this session’s system volume; USB and other disks are <strong>D:</strong>, <strong>E:</strong>, … (see Diagnostics). Paths inside a backup snapshot are shown as <strong>C:\Users\…</strong> style.</p>
+      <p class="hint" id="drive-map-hint"></p>
       <div class="cards">
         <div class="card">
           <h3>List backups</h3>
-          <label>Repository root <input type="text" id="list-repo" placeholder="/mnt/backup" /></label>
+          <label>Backup repository (folder) <input type="text" id="list-repo" placeholder="D:\  (or E:\…)" /></label>
           <label>Filter volume (optional) <input type="text" id="list-vol" placeholder="C:" maxlength="3" /></label>
           <button type="button" class="btn primary" data-run="list">Run list</button>
         </div>
         <div class="card">
           <h3>Repository preview (JSON)</h3>
-          <label>Repository root <input type="text" id="preview-repo" placeholder="/mnt/backup" /></label>
+          <label>Backup repository (folder) <input type="text" id="preview-repo" placeholder="D:\" /></label>
           <button type="button" class="btn primary" data-run="repo_preview">Run repo-preview</button>
         </div>
         <div class="card">
           <h3>Browse (list directory)</h3>
-          <label>Repository root <input type="text" id="browse-repo" placeholder="/mnt/backup" /></label>
+          <label>Backup repository (folder) <input type="text" id="browse-repo" placeholder="D:\" /></label>
           <fieldset class="manifest-pick">
             <legend>Snapshot</legend>
             <label><input type="radio" name="browse-manifest-mode" value="manifest" checked /> Manifest file</label>
             <label><input type="radio" name="browse-manifest-mode" value="latest" /> Latest</label>
             <label><input type="radio" name="browse-manifest-mode" value="at" /> Prefix (--at)</label>
-            <input type="text" id="browse-manifest" placeholder="host-2026-01-01T12-00-00Z.bsm" />
+            <input type="text" id="browse-manifest" placeholder="host-2026-01-01T12-00-00Z.bsm or .bdm" />
             <input type="text" id="browse-at" class="hidden" placeholder="prefix" />
           </fieldset>
-          <label>Path inside volume (optional) <input type="text" id="browse-path" placeholder="Users or \\Users" /></label>
+          <label>Path inside volume (optional) <input type="text" id="browse-path" placeholder="Users  or  C:\Users  or  \\Users" /></label>
           <button type="button" class="btn primary" data-run="browse_list_dir">List directory</button>
         </div>
         <div class="card">
           <h3>Extract file (get)</h3>
-          <label>Repository root <input type="text" id="get-repo" placeholder="/mnt/backup" /></label>
+          <label>Backup repository (folder) <input type="text" id="get-repo" placeholder="D:\" /></label>
           <fieldset class="manifest-pick">
             <legend>Snapshot</legend>
             <label><input type="radio" name="get-manifest-mode" value="manifest" checked /> Manifest</label>
@@ -60,15 +68,15 @@
             <input type="text" id="get-manifest" placeholder="host-....bsm" />
             <input type="text" id="get-at" class="hidden" placeholder="prefix" />
           </fieldset>
-          <label>File path in snapshot <input type="text" id="get-path" placeholder="\\Windows\\System32\\drivers\\etc\\hosts" /></label>
-          <label>Save to (local path) <input type="text" id="get-out" placeholder="/tmp/hosts" /></label>
+          <label>File path in snapshot <input type="text" id="get-path" placeholder="C:\Windows\System32\drivers\etc\hosts" /></label>
+          <label>Save to (this PC) <input type="text" id="get-out" placeholder="D:\Users\Public\hosts" /></label>
           <label>Password (optional, encrypted repo) <input type="password" id="get-pw" autocomplete="off" /></label>
           <label class="inline"><input type="checkbox" id="get-best" /> Best-effort (zero-fill missing chunks)</label>
           <button type="button" class="btn primary" data-run="get">Run get</button>
         </div>
         <div class="card">
           <h3>Restore to raw file</h3>
-          <label>Repository root <input type="text" id="restore-repo" placeholder="/mnt/backup" /></label>
+          <label>Backup repository (folder) <input type="text" id="restore-repo" placeholder="D:\" /></label>
           <fieldset class="manifest-pick">
             <legend>Snapshot</legend>
             <label><input type="radio" name="restore-manifest-mode" value="manifest" checked /> Manifest</label>
@@ -77,7 +85,7 @@
             <input type="text" id="restore-manifest" placeholder="host-....bsm" />
             <input type="text" id="restore-at" class="hidden" placeholder="prefix" />
           </fieldset>
-          <label>Output raw image <input type="text" id="restore-out" placeholder="/tmp/restored.raw" /></label>
+          <label>Output raw image <input type="text" id="restore-out" placeholder="D:\restored.img" /></label>
           <label>Password (optional) <input type="password" id="restore-pw" autocomplete="off" /></label>
           <label class="inline"><input type="checkbox" id="restore-best" /> Best-effort</label>
           <label>Optional out size (e.g. 64G) <input type="text" id="restore-out-size" placeholder="" /></label>
@@ -85,14 +93,14 @@
           <label>Workers <input type="number" id="restore-workers" min="0" placeholder="0 = default" /></label>
           <label class="inline"><input type="checkbox" id="restore-pack-order" /> Restore pack order</label>
           <div class="danger-zone">
-            <label class="inline"><input type="checkbox" id="restore-erase" /> Target is a whole disk (e.g. /dev/sda)</label>
+            <label class="inline"><input type="checkbox" id="restore-erase" /> Target is a whole disk (Linux device, e.g. /dev/sda)</label>
             <label class="inline"><input type="checkbox" id="restore-erase-confirm" /> I understand this erases the disk</label>
           </div>
           <button type="button" class="btn warn" data-run="restore">Run restore</button>
         </div>
         <div class="card">
           <h3>Verify</h3>
-          <label>Repository root <input type="text" id="verify-repo" placeholder="/mnt/backup" /></label>
+          <label>Backup repository (folder) <input type="text" id="verify-repo" placeholder="D:\" /></label>
           <fieldset class="manifest-pick">
             <legend>Snapshot</legend>
             <label><input type="radio" name="verify-manifest-mode" value="manifest" checked /> Manifest</label>
@@ -111,30 +119,42 @@
 
     <section id="panel-diagnostics" class="panel hidden" aria-label="Diagnostics">
       <h2>Diagnostics</h2>
-      <p class="hint">Hardware and network context (read-only).</p>
+      <p class="hint">Disks and volumes use <strong>Windows-style</strong> labels (<strong>Disk 0</strong>, <strong>Partition 1</strong>, <strong>NTFS</strong> / <strong>FAT</strong> / <strong>exFAT</strong>, GPT or MBR where available). Drive letters match what you can type in Recover.</p>
       <div class="row-btns">
-        <button type="button" class="btn" id="diag-lsblk">lsblk (JSON)</button>
-        <button type="button" class="btn" id="diag-ip">IP addresses</button>
-        <button type="button" class="btn" id="diag-wifi">Wi-Fi / iwd (Linux)</button>
-        <button type="button" class="btn" id="diag-journal">Journal (this boot)</button>
+        <button type="button" class="btn primary" id="diag-refresh">Refresh tables</button>
+        <button type="button" class="btn" id="diag-ip">Refresh IP only</button>
+        <button type="button" class="btn" id="diag-wifi">Wi-Fi status</button>
+        <button type="button" class="btn" id="diag-lsblk">Raw disk JSON</button>
+        <button type="button" class="btn" id="diag-journal">System log (advanced)</button>
       </div>
+      <h3 class="diag-sub">IP addresses</h3>
+      <div id="diag-ip-panel" class="diag-table-wrap"></div>
+      <h3 class="diag-sub">Disks and volumes</h3>
+      <div id="diag-drives-panel" class="diag-table-wrap"></div>
     </section>
 
     <section id="panel-network" class="panel hidden" aria-label="Network">
       <h2>Network</h2>
       <div class="prose">
-        <p class="callout"><strong>Linux vs WinPE:</strong> this live image ships the kernel <strong>linux-firmware</strong> tree plus <strong>iwd</strong>, <strong>iw</strong>, and <strong>rfkill</strong>. Many Wi-Fi chips that are painful in WinPE work here because Linux loads the same vendor firmware blobs without NDIS service merges.</p>
-        <p><button type="button" class="btn primary" id="net-wifi-status">Show Wi-Fi / iwd status</button> <span class="hint-inline">Output appears in the panel below.</span></p>
-        <p><strong>Ethernet</strong> usually obtains an address automatically (DHCP).</p>
-        <p><strong>Wi-Fi</strong> uses <code>iwd</code>. From a text console (<kbd>Alt</kbd>+<kbd>F1</kbd>) run <code>iwctl</code>, then at its prompt:</p>
-        <pre>device list
+        <p class="callout"><strong>Wi-Fi:</strong> this recovery build includes broad wireless firmware (like the PE image goal, but with Linux drivers). Use <strong>Diagnostics → IP addresses</strong> after connecting to confirm your address.</p>
+        <p><button type="button" class="btn primary" id="net-wifi-status">Show Wi-Fi status</button> <span class="hint-inline">Summary appears in the bar at the bottom.</span></p>
+        <p><strong>Ethernet</strong> usually receives an address automatically (DHCP). Check the IP table on the Diagnostics tab.</p>
+        <details class="advanced-details">
+          <summary>Advanced: connect Wi-Fi from a text screen</summary>
+          <p class="hint">Only if you cannot use the graphical environment. On a text console use <kbd>Alt</kbd>+<kbd>F1</kbd>, log in as <strong>user</strong>, then:</p>
+          <pre>iwctl
+device list
 station wlan0 scan
 station wlan0 connect <em>YOUR_SSID</em></pre>
-        <p>Non-interactive example (replace <code>wlan0</code> and SSID):</p>
-        <pre>iwctl --passphrase '<em>YOUR_KEY</em>' station wlan0 connect <em>YOUR_SSID</em></pre>
-        <p><strong>SMB</strong> example:</p>
-        <pre>sudo mkdir -p /mnt/smb
+          <p>Or one line (replace device, SSID, and key):</p>
+          <pre>iwctl --passphrase '<em>YOUR_KEY</em>' station wlan0 connect <em>YOUR_SSID</em></pre>
+        </details>
+        <details class="advanced-details">
+          <summary>Advanced: attach a Windows share (SMB)</summary>
+          <p class="hint">After mounting, the share appears under a Linux folder; assign it a drive letter in your head from the Diagnostics disk table, or use the path directly (e.g. <strong>D:\</strong> if mounted there).</p>
+          <pre>sudo mkdir -p /mnt/smb
 sudo mount -t cifs //server/share /mnt/smb -o username=USER,vers=3.0</pre>
+        </details>
       </div>
     </section>
 

@@ -1,12 +1,13 @@
+/* Align with Plymouth/feh splash: black field + blue banner (splash.svg). */
 :root {
-  --bg: #0c0e18;
-  --bg2: #12152a;
-  --card: #181c34;
-  --border: rgba(120, 140, 220, 0.35);
-  --text: #e8eaf4;
-  --muted: #9aa3c4;
+  --bg: #000000;
+  --bg2: #153a5c;
+  --card: #0f2038;
+  --border: rgba(74, 86, 136, 0.55);
+  --text: #e4e9f4;
+  --muted: #a8b0c8;
   --accent: #6b8cff;
-  --accent2: #4a5fc9;
+  --accent2: #4a5688;
   --danger: #e85d5d;
   --warn: #e8a24a;
   --font: "Segoe UI", system-ui, -apple-system, sans-serif;
@@ -45,8 +46,21 @@ body {
 
 .brand {
   display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 0.65rem;
+}
+
+.brand-shield {
+  flex-shrink: 0;
+  object-fit: contain;
+}
+
+.brand-text {
+  display: flex;
   flex-direction: column;
   gap: 0.1rem;
+  line-height: 1.15;
 }
 
 .logo {
@@ -308,4 +322,92 @@ code {
   background: rgba(107, 140, 255, 0.1);
   padding: 0.1rem 0.3rem;
   border-radius: 4px;
+}
+
+.diag-sub {
+  margin: 1rem 0 0.4rem;
+  font-size: 1rem;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.diag-table-wrap {
+  overflow-x: auto;
+  margin-bottom: 0.75rem;
+}
+
+.path-muted {
+  color: var(--muted);
+  font-size: 0.9em;
+}
+
+.mono-inline {
+  font-family: var(--mono);
+  font-size: 0.85em;
+}
+
+.volume-drive-cell {
+  max-width: 22rem;
+  line-height: 1.35;
+}
+
+.data-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.88rem;
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  overflow: hidden;
+}
+
+.data-table th,
+.data-table td {
+  text-align: left;
+  padding: 0.45rem 0.65rem;
+  border-bottom: 1px solid var(--border);
+}
+
+.data-table th {
+  background: rgba(74, 86, 136, 0.25);
+  color: var(--text);
+  font-weight: 600;
+}
+
+.data-table tr:last-child td {
+  border-bottom: none;
+}
+
+.data-table tbody tr:hover {
+  background: rgba(107, 140, 255, 0.06);
+}
+
+.mono-block {
+  margin: 0;
+  padding: 0.75rem 1rem;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  font-family: var(--mono);
+  font-size: 0.82rem;
+  overflow: auto;
+  white-space: pre-wrap;
+}
+
+.advanced-details {
+  margin-top: 0.75rem;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 0.5rem 0.75rem;
+  background: rgba(0, 0, 0, 0.15);
+}
+
+.advanced-details summary {
+  cursor: pointer;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.advanced-details[open] summary {
+  margin-bottom: 0.5rem;
 }

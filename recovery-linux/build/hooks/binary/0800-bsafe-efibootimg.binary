@@ -1,6 +1,7 @@
 #!/bin/sh
 # BSAFE: after lb_binary_syslinux, add a FAT EFI boot image so genisoimage can use
 # -eltorito-alt-boot and isohybrid -u (UEFI USB / Rufus) while keeping isolinux for BIOS.
+# GRUB: no visible menu (timeout 0); optional fullscreen PNG on the FAT volume; Plymouth carries splash after handoff.
 set -eu
 
 LABEL=0800-bsafe-efibootimg
@@ -21,7 +22,7 @@ if [ ! -f binary/live/vmlinuz ] || [ ! -f binary/live/initrd.img ]; then
 fi
 
 # Match lb config order (later files win in live-build); keep in sync with build-debian-live.sh default.
-APPEND='boot=live components quiet loglevel=3 systemd.show_status=no username=user hostname=bsafe-live'
+APPEND='boot=live components quiet splash loglevel=3 systemd.show_status=no username=user hostname=bsafe-live'
 for f in config/source config/binary config/chroot config/common; do
 	[ -f "$f" ] || continue
 	line=$(grep -m1 '^LB_BOOTAPPEND_LIVE=' "$f" 2>/dev/null || true)
@@ -52,23 +53,33 @@ MP=$(mktemp -d)
 mount -o loop "$EFIMG" "$MP"
 mkdir -p "$MP/EFI/BOOT"
 
+if [ -f config/bsafe-efiboot-splash.png ]; then
+	cp -f config/bsafe-efiboot-splash.png "$MP/EFI/BOOT/splash.png"
+	HAS_SPLASH=1
+else
+	rm -f "$MP/EFI/BOOT/splash.png"
+	HAS_SPLASH=0
+fi
+
 CFG=chroot/tmp/bsafe-grub-embed.cfg
 OUT=chroot/tmp/bsafe-bootx64.efi
 rm -f "$CFG" "$OUT"
 
 {
-	printf '%s\n' 'set timeout=3' 'set default=0'
-	printf '%s\n' "menuentry 'BSAFE Recovery' {"
-	# Rufus ISO mode and some UEFI paths leave $root on the FAT efiboot image; find the ISO/live tree.
+	printf '%s\n' 'set default=0' 'set timeout=0' 'set timeout_style=hidden'
+	if [ "$HAS_SPLASH" = 1 ]; then
+		printf '%s\n' 'insmod png' 'insmod gfxterm' 'terminal_output gfxterm' 'background_image -m stretch /EFI/BOOT/splash.png'
+	fi
+	printf '%s\n' "menuentry 'BSAFE Recovery' --unrestricted {"
 	printf '%s\n' '  search --no-floppy --set=root --file /live/vmlinuz'
-	printf '%s\n' "  linux /live/vmlinuz ${APPEND}"
+	printf '%s\n' "  linux /live/vmlinuz ${APPEND} gfxpayload=keep"
 	printf '%s\n' '  initrd /live/initrd.img'
 	printf '%s\n' '}'
 } >"$CFG"
 
 chroot chroot grub-mkstandalone \
 	-O x86_64-efi \
-	--modules='part_gpt part_msdos fat iso9660 normal linux echo reboot all_video search search_fs_file' \
+	--modules='part_gpt part_msdos fat iso9660 normal linux echo reboot all_video search search_fs_file png gfxterm' \
 	--locales= \
 	-o /tmp/bsafe-bootx64.efi \
 	'boot/grub/grub.cfg=/tmp/bsafe-grub-embed.cfg'
@@ -81,4 +92,4 @@ rmdir "$MP"
 MP=
 trap - EXIT INT HUP TERM
 
-echo "$LABEL: wrote $EFIMG (UEFI) + existing isolinux (BIOS)"
+echo "$LABEL: wrote $EFIMG (UEFI, no GRUB menu) + existing isolinux (BIOS)"

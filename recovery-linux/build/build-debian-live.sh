@@ -101,7 +101,8 @@ bsafe_bootappend_live() {
   if [ "${BSAFE_LIVE_BOOT_VERBOSE:-0}" = "1" ]; then
     mid="loglevel=7 systemd.show_status=yes"
   else
-    mid="quiet loglevel=3 systemd.show_status=no"
+    # splash: activates Plymouth (branded full-screen image until X/nodm); quiet keeps kernel text minimal.
+    mid="quiet splash loglevel=3 systemd.show_status=no"
   fi
   v="boot=live components ${mid} username=user hostname=bsafe-live"
   if [ -n "${BSAFE_BOOTAPPEND_EXTRA:-}" ]; then
@@ -137,6 +138,10 @@ else
     --archive-areas "main contrib non-free non-free-firmware"
     --bootappend-live "$BSAFE_BOOTAPPEND_LIVE"
   )
+fi
+
+if printf '%s\n' "$LB_HELP" | grep -qF -- '--iso-volume'; then
+  LB_ARGS+=(--iso-volume "BSAFE Recovery")
 fi
 
 # Never use --bootloader grub alone: it pulls grub-legacy (removed on Ubuntu 24.04+).
@@ -350,8 +355,9 @@ openssl
 # Firmware (Ubuntu metapackage)
 linux-firmware
 
-# Session bus for Epiphany (GNOME Web) under nodm
+# Session bus for Epiphany (GNOME Web) under nodm (dbus-run-session lives in dbus-x11)
 dbus-user-session
+dbus-x11
 
 # Network
 iwd
@@ -369,7 +375,11 @@ parted
 gdisk
 dosfstools
 exfatprogs
+# NTFS: ntfs-3g (ntfsfix, mount.ntfs-3g, solid read/write via FUSE). linux-image-amd64 also ships the
+# ntfs3 kernel driver; use mount -t ntfs3 for the in-kernel path when you want it. fuse3 is explicit
+# so FUSE stacks are clearly present on the live system.
 ntfs-3g
+fuse3
 cryptsetup-bin
 nvme-cli
 smartmontools
@@ -387,6 +397,12 @@ syslinux-utils
 grub-common
 grub-efi-amd64-bin
 
+# Branded boot splash (kernel init until graphical session)
+plymouth
+
+# dconf update in chroot hook (Epiphany default-browser prompt off)
+dconf-cli
+
 # UI (text recovery shell; fbi optional for local use)
 dialog
 fbi
@@ -399,6 +415,8 @@ polkitd
 xserver-xorg-core
 xserver-xorg-input-libinput
 xserver-xorg-input-evdev
+# modesetting: KMS path for most Intel/AMD laptops (vesa/fbdev alone often yield a dead X session)
+xserver-xorg-video-modesetting
 xserver-xorg-video-vesa
 xserver-xorg-video-fbdev
 openbox
@@ -408,9 +426,12 @@ x11-utils
 xterm
 x11-apps
 feh
+# Prefer Chromium on Ubuntu too: Epiphany WebKit often shows a blank window under nodm; same as Debian path.
+chromium
 epiphany-browser
-# Gecko often works when Epiphany/WebKit shows a blank window on live GPUs.
-firefox
+# Do not install "firefox" on Ubuntu live: noble+ default is a snap/transitional package that
+# often breaks under nodm (snapd/session requirements). Epiphany is the supported kiosk browser.
+# For Gecko, add Mozilla's deb repo in a forked package list or test with CHROMIUM_EXTRA_FLAGS.
 
 less
 nano
@@ -431,8 +452,9 @@ openssl
 firmware-linux-free
 firmware-linux
 
-# Session bus for Epiphany (GNOME Web) under nodm
+# Session bus for Epiphany / Chromium under nodm (dbus-run-session lives in dbus-x11)
 dbus-user-session
+dbus-x11
 
 # Network
 iwd
@@ -450,7 +472,11 @@ parted
 gdisk
 dosfstools
 exfatprogs
+# NTFS: ntfs-3g (ntfsfix, mount.ntfs-3g, solid read/write via FUSE). linux-image-amd64 also ships the
+# ntfs3 kernel driver; use mount -t ntfs3 for the in-kernel path when you want it. fuse3 is explicit
+# so FUSE stacks are clearly present on the live system.
 ntfs-3g
+fuse3
 cryptsetup-bin
 nvme-cli
 smartmontools
@@ -464,6 +490,12 @@ syslinux-utils
 # Splash SVG -> PNG in chroot hook (matches Ubuntu theme rsvg use)
 librsvg2-bin
 
+# Branded boot splash (kernel init until graphical session)
+plymouth
+
+# dconf update in chroot hook (Epiphany default-browser prompt off)
+dconf-cli
+
 # UI (text recovery shell; fbi optional for local use)
 dialog
 fbi
@@ -476,6 +508,7 @@ polkitd
 xserver-xorg-core
 xserver-xorg-input-libinput
 xserver-xorg-input-evdev
+xserver-xorg-video-modesetting
 xserver-xorg-video-vesa
 xserver-xorg-video-fbdev
 openbox
@@ -515,6 +548,20 @@ cp -a "$WEBUI_SRC/server.py" config/includes.chroot_after_packages/opt/bsafe-rec
 cp -a "$WEBUI_SRC/static" config/includes.chroot_after_packages/opt/bsafe-recovery-web/
 chmod 0755 config/includes.chroot_after_packages/opt/bsafe-recovery-web/server.py
 
+# Brand PNGs: splash.svg (rsvg-convert) reads from /usr/share/bsafe-recovery/; web UI uses /static/branding/.
+# Must run after copying recovery-webui/static so this directory is not wiped. Source: recovery-linux/assets/branding/.
+BRANDING_ASSETS="$RECOVERY_LINUX/assets/branding"
+if [ -d "$BRANDING_ASSETS" ]; then
+  mkdir -p config/includes.chroot_after_packages/usr/share/bsafe-recovery
+  mkdir -p config/includes.chroot_after_packages/opt/bsafe-recovery-web/static/branding
+  for f in "$BRANDING_ASSETS"/*.png; do
+    [ -f "$f" ] || continue
+    cp -f "$f" config/includes.chroot_after_packages/usr/share/bsafe-recovery/
+    cp -f "$f" config/includes.chroot_after_packages/opt/bsafe-recovery-web/static/branding/
+  done
+  echo "== BSAFE: staged branding from $BRANDING_ASSETS =="
+fi
+
 echo "== Building bsafe-recovery (Release) for live image =="
 BSAFE_CMAKE_BUILD="$WORK/bsafe-recovery-cmake-build"
 if [ "${BSAFE_LB_KEEP_WORK:-0}" != "1" ]; then
@@ -542,6 +589,17 @@ if command -v file >/dev/null 2>&1; then
 fi
 echo "== BSAFE: staged $(readlink -f "$STAGED_BIN") ($(wc -c < "$STAGED_BIN") bytes) =="
 
+# Encrypted repos need OpenSSL-linked bsafe-recovery (CMake find_package OpenSSL on the build host).
+if [ "${BSAFE_ISO_REQUIRE_OPENSSL:-1}" != "0" ]; then
+  if command -v ldd >/dev/null 2>&1 && ldd "$STAGED_BIN" 2>/dev/null | grep -q 'not a dynamic executable'; then
+    :
+  elif command -v ldd >/dev/null 2>&1 && ! ldd "$STAGED_BIN" 2>/dev/null | grep -qE 'libcrypto\.so|libssl\.so'; then
+    echo "ERROR: bsafe-recovery is not dynamically linked to OpenSSL (no libcrypto in ldd output)." >&2
+    echo "  Install libssl-dev (Debian/Ubuntu) on this build host and rebuild, or set BSAFE_ISO_REQUIRE_OPENSSL=0 to override (not recommended for shipping ISOs)." >&2
+    exit 1
+  fi
+fi
+
 # live-build only runs config/hooks/*.chroot (flat; see lb_chroot_hooks). Subdirs like hooks/normal/ are ignored.
 mkdir -p config/hooks
 install -m0755 "$SCRIPT_DIR/hooks/normal/9999-bsafe.chroot" config/hooks/9999-bsafe.chroot
@@ -566,15 +624,28 @@ done
 if [ -n "$BANNER_SRC" ]; then
   mkdir -p config/includes.chroot_after_packages/usr/share/bsafe-recovery
   cp -f "$BANNER_SRC" config/includes.chroot_after_packages/usr/share/bsafe-recovery/banner-main.png
+  # UEFI GRUB on the FAT efiboot.img (0800 hook); PNG required for GRUB background_image.
+  cp -f "$BANNER_SRC" config/bsafe-efiboot-splash.png
   echo "Using banner: $BANNER_SRC"
 else
   echo "No banner-main.png found (optional). Add recovery-linux/assets/banner-main.png or bsafe_ui/Assets/banner-main.png"
+  rm -f config/bsafe-efiboot-splash.png
 fi
 
 # live-build copies only config/includes.chroot/ into the image (lb_chroot_includes). We stage under
 # includes.chroot_after_packages so ordering vs lb config is explicit; merge here or the ISO has no BSAFE files.
 mkdir -p config/includes.chroot
 rsync -a config/includes.chroot_after_packages/ config/includes.chroot/
+
+# Windows checkouts often use CRLF; bash and systemd treat \r as part of tokens ("in\r" breaks case … in).
+find config/includes.chroot -type f ! -path '*/usr/bin/bsafe-recovery' ! -name '*.png' ! -name '*.jpg' \
+  \( -name '*.sh' -o -name '*.py' -o -name '*.html' -o -name '*.css' -o -name '*.js' -o -name '*.json' \
+  -o -name '*.service' -o -name '*.conf' -o -name '*.rules' -o -name '*.svg' -o -name '*.plymouth' \
+  -o -name '.xsession' -o -name 'autostart' -o -name 'dialogrc' \
+  -o -path '*/etc/default/*' -o -path '*/usr/local/sbin/*' -o -path '*/usr/bin/rsvg' \
+  -o -path '*/opt/bsafe-recovery-web/*' -o -path '*/gtk-3.0/settings.ini' \
+  -o -path '*/dconf/db/local.d/*' \) -print0 2>/dev/null \
+  | while IFS= read -r -d '' f; do sed -i 's/\r$//' "$f"; done
 
 # live-build stores apt .deb pools under $PWD/cache (packages.bootstrap, packages.chroot, …).
 # Replacing that directory with a symlink keeps downloads across rm -rf of work/live-build.

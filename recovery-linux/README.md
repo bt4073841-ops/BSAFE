@@ -1,5 +1,7 @@
 # BSAFE Linux recovery (experimental)
 
+**HTML documentation (full guide):** [`docs/developer/bsafe/BSAFE_LINUX_RECOVERY.html`](../docs/developer/bsafe/BSAFE_LINUX_RECOVERY.html) in the repo (browse on GitHub or open locally in a browser).
+
 Minimal **live ISO** (on **Ubuntu/WSL** you get **Ubuntu** matching the host, e.g. noble; on **Debian** you get **bookworm**) with **Wi‑Fi** (**iwd** + **linux-firmware** / **firmware-linux**), **Ethernet**, **storage tools**, a **localhost web recovery UI** (browser kiosk, same flows as WinPE), plus a **text dialog** fallback. Use this alongside **WinPE** when you want Linux’s driver stack for wireless.
 
 ## Where everything lives (one `recovery-linux/` tree)
@@ -10,7 +12,7 @@ There is **one** live-ISO directory in the repo: **`recovery-linux/`**. Subfolde
 |------|------|
 | **`recovery-linux/build/`** | `build-debian-live.sh`, hooks, chroot **includes**; this is what runs **live-build**. |
 | **`recovery-linux/recovery-webui/`** | Python server + static web UI, staged into the ISO as **`/opt/bsafe-recovery-web`**. |
-| **`recovery-linux/assets/`** | Optional **`banner-main.png`** (otherwise the build copies from **`bsafe_ui/Assets/banner-main.png`**). |
+| **`recovery-linux/assets/`** | **`assets/branding/`** PNGs (shield + banner) for Plymouth/feh splash and the web header; optional **`banner-main.png`** for GRUB fallback (else **`bsafe_ui/Assets/banner-main.png`**). |
 | **`bsafe_recovery_linux/`** at **repo root** | **C++** **`bsafe-recovery`**; **CMake** compiles it during **`build-debian-live.sh`** and installs **`/usr/bin/bsafe-recovery`** on the ISO. |
 
 If you build from **`/mnt/d/...`** in WSL, **`run-wsl-or-native-build.sh`** rsyncs a copy under **`/tmp/bsafe-recovery-linux-build/`**. That is a **build cache**, not a second source tree you maintain.
@@ -49,6 +51,10 @@ If you want the **identical** WPF binary as on Windows, stay on the **WinPE** pi
    - **Warning:** this **erases** that USB stick.
 
 4. **Boot** the PC from USB (UEFI or legacy per firmware; try UEFI first). User is **`user`**. **Graphical recovery** comes up on **tty7** (often **Alt+F7**); the kiosk browser opens **`http://127.0.0.1:8765/`**. **Alt+F1** shows the text console with a short hint; run **`bsafe-recovery-menu`** for the **dialog** UI. **Wi‑Fi:** web **Network** tab or **`iwctl`**. **Ethernet** usually gets DHCP. **CLI:** **`bsafe-recovery list --repo /path/to/repo`**.
+
+**Black screen right after you pick BSAFE in GRUB, with no text and no mouse cursor:** that usually means the **Linux console never came up** (common on some laptops when the kernel’s framebuffer or GPU path hangs). It is **not** the X11 kiosk yet; **nodm** and the web UI start much later. On **UEFI** boots, the embedded GRUB in **`efiboot.img`** offers a second entry: **`BSAFE Recovery (safe graphics, verbose)`** (8 second menu). Choose it to add **`nomodeset`**, drop **`quiet`**, and show **systemd** status so you can see how far boot gets. If you only have the **BIOS/isolinux** menu, rebuild once with the environment variables below so the default kernel line is verbose, or try **`DD`** mode in Rufus if the stick layout is wrong.
+
+**Dell laptop, black screen, but an LED lights up on a function key (often around F5):** on many Latitudes and similar models that key is **keyboard backlight** (or another **Dell WMI** LED). If it flips on while the panel stays black, the **kernel and ACPI are often already running**; the problem is usually **where pixels go**, not a dead stick. Try, in order: the **safe graphics, verbose** GRUB entry above; an **external HDMI or USB‑C display** (internal panel may stay black while the external works); **BIOS** display settings (**hybrid vs discrete vs integrated only**); and a rebuild with **`BSAFE_BOOTAPPEND_EXTRA='nomodeset acpi_osi=Linux'`** (one line of experiments at a time). **Nvidia‑Optimus** Dells sometimes need **`nomodeset modprobe.blacklist=nouveau`** in that same variable for a first boot test only.
 
 **Stuck after ACPI lines with only a blinking cursor, keyboard dead:** the default cmdline uses **`quiet`**, so you may see almost nothing after firmware messages. Often the machine is hung in **graphics init** or early boot. Rebuild the ISO with a verbose cmdline and safe graphics, then try again:
 
@@ -99,7 +105,8 @@ Linux live images ship **broad Wi‑Fi firmware** (**linux-firmware** / **firmwa
 | `build/includes/` | Files merged into the live **chroot** (systemd, **polkit** (power off / reboot for the web UI), **dialog** menu, **nodm** / Openbox kiosk, **`bsafe-wifi-status`**, etc.). |
 | `recovery-webui/` | **Python** **stdlib** server + static web app; copied to **`/opt/bsafe-recovery-web`** on the ISO. |
 | **`bsafe-recovery`** | Built from **`bsafe_recovery_linux/`** during **`build-debian-live.sh`** and installed to **`/usr/bin`** on the ISO (same repo checkout required). |
-| `assets/` | Optional **`banner-main.png`** (or rely on **`bsafe_ui/Assets/banner-main.png`**). |
+| `assets/branding/` | **`bsafe-shield.png`**, **`bsafe-banner-dark.png`** (from **`bsafe_assets/resources/`**); copied into the ISO by **`build-debian-live.sh`**. |
+| `assets/` | Optional **`banner-main.png`** for GRUB (or rely on **`bsafe_ui/Assets/banner-main.png`**). |
 | `Build-FromWindows.ps1` | **Windows:** runs the build inside **WSL**, **rsyncs off `/mnt/...`** to `/tmp`, copies the finished **`.iso`** to **`dist/`** (repo root). |
 | `build/run-wsl-or-native-build.sh` | **WSL/Linux:** same rsync trick when the repo is on drvfs; optional **`BSAFE_COPY_ISO_TO_WINDOWS`** (e.g. `/mnt/d/BSAFE/dist`). |
 
@@ -180,6 +187,8 @@ Good Wi‑Fi often needs **non-free firmware** blobs. The script enables Debian 
 
 On the live system, **`bsafe-recovery`** is on **`PATH`**; the login **dialog** menu can list backups, run **repo-preview**, **browse --list-dir**, **verify** (quick or full chunk SHA-256 when the binary is built with OpenSSL), and **restore** to a raw image file (encrypted repos and block-device targets: use a shell with **`--password`** or **`--i-know-this-will-erase-the-disk`** as documented in **`bsafe-recovery help`**). For **file extraction**, run **`get`** from a shell (example: **`bsafe-recovery get --repo /mnt/r --manifest host-....bsm --path '\\Users\\you\\file.txt' --out /tmp/out.bin`**). **`cifs-utils`** is included so you can **`mount.cifs`** SMB backup locations before pointing **`--repo`** at the mounted path.
 
+**NTFS volumes:** the live image installs **ntfs-3g** (and **fuse3**) for **`ntfsfix`**, **`mount.ntfs-3g`**, and dependable read/write access via FUSE. The same kernel also ships the **ntfs3** module; use **`mount -t ntfs3`** when you want the in-kernel driver instead. The recovery **Diagnostics** disk table uses Windows-style labels (**Disk 0**, **Partition 1**, **NTFS**, GPT/MBR) to match operator expectations.
+
 ### 1) Build the ISO (Linux or WSL2)
 
 ```bash
@@ -222,9 +231,34 @@ sudo ./build-debian-live.sh
 
 ## Look and feel
 
-Boot uses **quiet** kernel output where possible. **nodm** starts **Xorg** + **Openbox** + **Chromium** (Debian live) or **Epiphany** (Ubuntu live, avoids snap Chromium) in a kiosk window toward **`http://127.0.0.1:8765/`**. **`bsafe-recovery-web.service`** runs **`python3 /opt/bsafe-recovery-web/server.py`** as **`user`**, binding **127.0.0.1** only. On **tty1** you get a short hint instead of the auto **dialog** menu when **nodm** is enabled; run **`bsafe-recovery-menu`** if you want the text UI. Optional **`banner-main.png`** remains available for **`fbi`** from a shell; **dialog** still uses **`/etc/dialogrc`**.
+Boot uses **quiet** kernel output where possible. **Plymouth** should show the **bsafe** theme (BSAFE Recovery artwork) after **`splash`** on the kernel cmdline, not the stock Ubuntu purple “ubuntu” + dots screen: **`/etc/plymouth/plymouthd.conf`** forces **`Theme=bsafe`**, the chroot hook runs **`plymouth-set-default-theme`**, **`update-alternatives`** for **`default.plymouth`**, and **`update-initramfs`** so the initramfs matches. If you still see Ubuntu’s text splash, rebuild so **`9999-bsafe.chroot`** runs with **`plymouth-bg.png`** present (from **`splash.svg`** via **`rsvg-convert`**).
 
-To hack the UI, edit **`recovery-linux/recovery-webui/static/`** and rebuild the ISO. Optional env: **`BSAFE_RECOVERY_WEB_BIND`**, **`BSAFE_RECOVERY_WEB_PORT`**, **`BSAFE_RECOVERY_BIN`**.
+**nodm** starts **Xorg** + **Openbox** + a browser toward **`http://127.0.0.1:8765/`**. **`~/.xsession`** uses a single **`exec dbus-run-session -- openbox-session`** (GTK/Epiphany need a session D-Bus). **`bsafe-openbox-autostart`** shows a full-screen **`feh`** splash (**`splash.png`**) until **`wget`** can reach **`/api/health`**, then starts the browser and dismisses **`feh`**. Browser order: **Chromium** when packaged as a real **.deb**, else **Epiphany** in **application-mode** (not kiosk; some Epiphany versions showed a blank window under **nodm**). **`Firefox`** is not installed on Ubuntu ISOs by default (noble+ **`firefox`** is often a snap). **`bsafe-recovery-web.service`** runs **`python3 /opt/bsafe-recovery-web/server.py`** as **`user`** on **127.0.0.1** only. On **tty1** you get a short hint instead of the auto **dialog** menu when **nodm** is enabled; run **`bsafe-recovery-menu`** for the text UI. Optional **`banner-main.png`** remains available for **`fbi`** from a shell; **dialog** still uses **`/etc/dialogrc`**.
+
+To hack the UI, edit **`recovery-linux/recovery-webui/static/`** and rebuild the ISO. Optional env: **`BSAFE_RECOVERY_WEB_BIND`**, **`BSAFE_RECOVERY_WEB_PORT`**, **`BSAFE_RECOVERY_BIN`**. Optional **`CHROMIUM_EXTRA_FLAGS`** (e.g. **`--no-sandbox`**) is appended when launching Chromium if you customize the live image.
+
+### Troubleshooting: “it crashes” or blank graphical session
+
+1. **Separate boot hang vs session hang:** A **blinking cursor** after firmware with almost no text is often **kernel/graphics** (see **`BSAFE_LIVE_BOOT_VERBOSE=1`** and **`nomodeset`** earlier in this README). A **visible X background** with a small terminal but **no browser** is often **browser packaging** (addressed above for Ubuntu/Firefox) or **Epiphany/WebKit** GPU issues; the script already sets **`LIBGL_ALWAYS_SOFTWARE=1`**, **`WEBKIT_DISABLE_DMABUF_RENDERER=1`**, and **`GSK_RENDERER=cairo`**.
+2. **Check the web server:** On **tty1** (or **Alt+F1**): `curl -sS http://127.0.0.1:8765/api/health` should return JSON **`"ok": true`**. If it fails, `systemctl status bsafe-recovery-web.service` and `journalctl -u bsafe-recovery-web.service -b --no-pager`.
+3. **Try the text UI:** `bsafe-recovery-menu` does not depend on X or a browser.
+4. **CLI:** `bsafe-recovery version` confirms the embedded binary runs; a segfault here points at **glibc/OpenSSL/build**, not the browser.
+
+## Release integration checklist (maintainers)
+
+Use this before calling a Linux ISO “good to ship”:
+
+| Area | Check |
+|------|--------|
+| **Build host** | Same distro family as the live target (Ubuntu host for Ubuntu ISO, Debian for Debian) so **glibc** matches the embedded **`bsafe-recovery`**. |
+| **OpenSSL** | Build host has **`libssl-dev`**; staged binary **`ldd`** shows **`libcrypto`**. The script fails the build if not (override with **`BSAFE_ISO_REQUIRE_OPENSSL=0`** only for experiments). |
+| **Chroot hook** | **`9999-bsafe.chroot`** runs: **`/usr/bin/bsafe-recovery`**, **`/opt/bsafe-recovery-web/server.py`**, **`systemctl enable`** for **iwd**, **bsafe-recovery-web**, **nodm**, **bsafe-graphical-vt**. |
+| **Web UI vs CLI** | **`recovery-webui/static/app.js`** ops match **`server.py`** **`build_argv`** (including **`.bdm`** manifest names). |
+| **`--at` resolution** | **`manifest_resolve.cpp`** considers both **`.bsm`** and **`.bdm`** when picking a prefix match. |
+| **Graphical stack** | **`NODM_XSESSION=/etc/X11/Xsession`**, **`dbus-x11`**, **`xserver-xorg-video-modesetting`**. **`~/.config/openbox/autostart`** ends with **`wait`** so kiosk jobs are not dropped. Ubuntu ISO: **Epiphany** with **`WEBKIT_FORCE_SANDBOX=0`**. **`bsafe-openbox-autostart`** waits on **`/api/health`** then launches browser. |
+| **Power / reboot** | Polkit rule **`99-bsafe-recovery.rules`**; **`busctl`** calls **logind** (works for user **`user`**). |
+| **UEFI** | Ubuntu: **`0800-bsafe-efibootimg.binary`** present; **`LB_BOOTAPPEND_LIVE`** synced into embedded GRUB cfg. |
+| **Line endings** | Hooks copied from Windows use **`sed -i 's/\r$//'`** so **`/bin/sh`** shebangs are not broken. |
 
 ## Next steps (product)
 

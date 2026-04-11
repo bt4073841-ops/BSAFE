@@ -1,0 +1,16 @@
+[Unit]
+Description=BSAFE: stop kiosk GUI before halt/poweroff/reboot
+Documentation=file:/usr/local/sbin/bsafe-gui-teardown.sh
+DefaultDependencies=no
+Before=systemd-poweroff.service systemd-halt.service systemd-reboot.service
+After=basic.target dbus.socket
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/bsafe-gui-teardown.sh
+TimeoutStartSec=25
+StandardOutput=null
+StandardError=null
+
+[Install]
+WantedBy=poweroff.target halt.target reboot.target

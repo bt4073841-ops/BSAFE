@@ -10,6 +10,8 @@ if [ ! -f /opt/bsafe-recovery-web/server.py ]; then
   exit 1
 fi
 chmod 0755 /usr/local/sbin/bsafe-openbox-autostart 2>/dev/null || true
+chmod 0755 /usr/local/sbin/bsafe-nodm-xsession 2>/dev/null || true
+chmod 0755 /usr/local/sbin/bsafe-gui-teardown.sh 2>/dev/null || true
 chmod 0755 /usr/local/sbin/bsafe-recovery-menu 2>/dev/null || true
 # Convenience name (operators often look for "bsafe"); main binary stays bsafe-recovery.
 if [ -x /usr/bin/bsafe-recovery ]; then
@@ -21,10 +23,51 @@ chmod 0755 /opt/bsafe-recovery-web/server.py 2>/dev/null || true
 chmod 0755 /etc/skel/.xsession 2>/dev/null || true
 chmod 0755 /etc/xdg/openbox/autostart 2>/dev/null || true
 chmod 0755 /etc/skel/.config/openbox/autostart 2>/dev/null || true
-# Raster splash for feh (always present even when banner-main.png is absent).
+# Match WinPE-style Openbox chrome (usr/share/themes/Bsafe).
+if [ -f /etc/xdg/openbox/rc.xml ] && [ -d /usr/share/themes/Bsafe/openbox-3 ]; then
+  sed -i 's/<name>Clearlooks<\/name>/<name>Bsafe<\/name>/' /etc/xdg/openbox/rc.xml
+  # Drop the leading "N" (app icon); Epiphany/GTK often show a generic or wrong pixmap there.
+  sed -i 's/<titleLayout>NLIMC<\/titleLayout>/<titleLayout>LIMC<\/titleLayout>/' /etc/xdg/openbox/rc.xml
+fi
+# Epiphany system defaults: do not prompt to set default browser on first launch.
+if [ -f /etc/dconf/db/local.d/50-bsafe-epiphany ] && command -v dconf >/dev/null 2>&1; then
+  dconf update 2>/dev/null || true
+fi
+# Raster full-viewport splash for feh + Plymouth (1920x1080: black field + centered banner; avoids stretched banner-only PNG).
 if command -v rsvg-convert >/dev/null 2>&1 && [ -f /usr/share/bsafe-recovery/splash.svg ]; then
-  rsvg-convert -w 960 -h 220 -o /usr/share/bsafe-recovery/splash.png /usr/share/bsafe-recovery/splash.svg 2>/dev/null || true
+  rsvg-convert -w 1920 -h 1080 -o /usr/share/bsafe-recovery/splash.png /usr/share/bsafe-recovery/splash.svg 2>/dev/null || true
   chmod 0644 /usr/share/bsafe-recovery/splash.png 2>/dev/null || true
+  cp -f /usr/share/bsafe-recovery/splash.png /usr/share/bsafe-recovery/plymouth-bg.png 2>/dev/null || true
+  chmod 0644 /usr/share/bsafe-recovery/plymouth-bg.png 2>/dev/null || true
+fi
+if [ ! -f /usr/share/bsafe-recovery/plymouth-bg.png ] && [ -f /usr/share/bsafe-recovery/banner-main.png ]; then
+  cp -f /usr/share/bsafe-recovery/banner-main.png /usr/share/bsafe-recovery/plymouth-bg.png 2>/dev/null || true
+  chmod 0644 /usr/share/bsafe-recovery/plymouth-bg.png 2>/dev/null || true
+fi
+# Stock Ubuntu Plymouth themes often stay installed and win over bsafe in initramfs alternatives.
+if command -v apt-get >/dev/null 2>&1; then
+  DEBIAN_FRONTEND=noninteractive apt-get remove -y \
+    plymouth-theme-ubuntu-text \
+    plymouth-theme-ubuntu-logo \
+    plymouth-theme-spinner \
+    2>/dev/null || true
+fi
+if [ -f /usr/share/bsafe-recovery/plymouth-bg.png ] && [ -f /usr/share/plymouth/themes/bsafe/bsafe.plymouth ]; then
+  # plymouthd.conf (includes) sets Theme=bsafe; still register alternatives and rebuild initrd
+  # so Ubuntu does not keep ubuntu-text (purple screen + word "ubuntu" + dots) in the initramfs.
+  if command -v plymouth-set-default-theme >/dev/null 2>&1; then
+    if ! plymouth-set-default-theme -R bsafe; then
+      echo "9999-bsafe.chroot: WARNING: plymouth-set-default-theme -R bsafe failed (see above)." >&2
+    fi
+  fi
+  if command -v update-alternatives >/dev/null 2>&1; then
+    update-alternatives --install /usr/share/plymouth/themes/default.plymouth default.plymouth \
+      /usr/share/plymouth/themes/bsafe/bsafe.plymouth 200 2>/dev/null || true
+    update-alternatives --set default.plymouth /usr/share/plymouth/themes/bsafe/bsafe.plymouth 2>/dev/null || true
+  fi
+  if command -v update-initramfs >/dev/null 2>&1; then
+    update-initramfs -u -k all 2>/dev/null || true
+  fi
 fi
 # Power off / reboot for the web UI is granted via polkit (99-bsafe-recovery.rules), not sudoers.
 chmod 0644 /etc/polkit-1/rules.d/99-bsafe-recovery.rules 2>/dev/null || true
@@ -33,6 +76,10 @@ if [ -d /home/user ]; then
   if [ -f /etc/skel/.config/openbox/autostart ]; then
     install -d -m0755 -o user -g user /home/user/.config /home/user/.config/openbox
     install -m0755 -o user -g user /etc/skel/.config/openbox/autostart /home/user/.config/openbox/autostart
+  fi
+  if [ -f /etc/skel/.config/gtk-3.0/settings.ini ]; then
+    install -d -m0755 -o user -g user /home/user/.config/gtk-3.0
+    install -m0644 -o user -g user /etc/skel/.config/gtk-3.0/settings.ini /home/user/.config/gtk-3.0/settings.ini
   fi
 fi
 # Obvious on-disk marker (operators often run: find / | grep -i bsafe). Wrong USB = no hits.
@@ -44,6 +91,10 @@ printf '%s\n' "BSAFE recovery Linux live image. Expect: /usr/bin/bsafe-recovery 
   echo "/usr/bin/bsafe"
   echo "/usr/local/sbin/bsafe-recovery-menu"
   echo "/usr/local/sbin/bsafe-openbox-autostart"
+  echo "/usr/local/sbin/bsafe-nodm-xsession"
+  echo "/usr/local/sbin/bsafe-gui-teardown.sh"
+  echo "/etc/systemd/system/bsafe-gui-teardown.service"
+  echo "/etc/systemd/logind.conf.d/bsafe.conf"
   echo "/usr/local/sbin/bsafe-wifi-status"
   echo "/opt/bsafe-recovery-web/server.py"
   echo "/etc/bsafe-recovery-live"
@@ -54,6 +105,16 @@ printf '%s\n' "BSAFE recovery Linux live image. Expect: /usr/bin/bsafe-recovery 
   echo "/etc/polkit-1/rules.d/99-bsafe-recovery.rules"
   echo "/etc/xdg/openbox/autostart"
   echo "/etc/skel/.config/openbox/autostart"
+  echo "/etc/skel/.config/gtk-3.0/settings.ini"
+  echo "/usr/share/themes/Bsafe/openbox-3/themerc"
+  echo "/etc/dconf/db/local.d/50-bsafe-epiphany"
+  echo "/etc/plymouth/plymouthd.conf"
+  echo "/usr/share/plymouth/themes/bsafe/bsafe.plymouth"
+  echo "/usr/share/bsafe-recovery/splash.svg"
+  echo "/usr/share/bsafe-recovery/splash.png"
+  echo "/usr/share/bsafe-recovery/plymouth-bg.png"
+  echo "/usr/share/bsafe-recovery/bsafe-shield.png"
+  echo "/usr/share/bsafe-recovery/bsafe-banner-dark.png"
   find /opt/bsafe-recovery-web -type f 2>/dev/null | LC_ALL=C sort
 } > /etc/bsafe-recovery-manifest.txt
 chmod 0644 /etc/bsafe-recovery-manifest.txt
@@ -67,5 +128,6 @@ usermod -aG adm,video,audio,input,plugdev user 2>/dev/null || true
 # Order: iwd before user-facing UI; graphical vt last.
 systemctl enable iwd.service
 systemctl enable bsafe-recovery-web.service
+systemctl enable bsafe-gui-teardown.service
 systemctl enable nodm.service
 systemctl enable bsafe-graphical-vt.service

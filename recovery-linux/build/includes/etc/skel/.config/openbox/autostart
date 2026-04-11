@@ -5,3 +5,6 @@ if [ -r /etc/xdg/openbox/autostart ]; then
   # shellcheck source=/dev/null
   . /etc/xdg/openbox/autostart
 fi
+# Keep this shell alive until kiosk jobs finish. If we exit immediately, some shells tear down
+# background jobs (bsafe-openbox-autostart, wmctrl loop) and you get X with nothing running.
+wait

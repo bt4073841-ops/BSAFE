@@ -1,0 +1,12 @@
+[Plymouth Theme]
+Name=bsafe
+Description=BSAFE Recovery
+ModuleName=two-step
+
+[two-step]
+# Black gradient behind the centered image (Ubuntu default is purple without these).
+BackgroundStartColor=0x000000
+BackgroundEndColor=0x000000
+Image=/usr/share/bsafe-recovery/plymouth-bg.png
+HorizontalAlignment=0.5
+VerticalAlignment=0.5

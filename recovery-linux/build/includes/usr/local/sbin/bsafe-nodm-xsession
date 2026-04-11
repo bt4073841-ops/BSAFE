@@ -1,0 +1,29 @@
+#!/bin/sh
+# Direct session for nodm (see /etc/default/nodm NODM_XSESSION).
+# Do not use /etc/X11/Xsession here: on Ubuntu it can fall through without starting a WM, leaving X with only the root cursor.
+# Epiphany/Chromium need a writable XDG_RUNTIME_DIR; nodm+PAM may not set one like gdm/lightdm.
+set +e
+export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+export GDK_BACKEND=x11
+export WEBKIT_DISABLE_DMABUF_RENDERER=1
+export GSK_RENDERER=cairo
+export LIBGL_ALWAYS_SOFTWARE=1
+
+_uid="$(id -u)"
+if [ -z "${XDG_RUNTIME_DIR:-}" ] || [ ! -w "${XDG_RUNTIME_DIR:-}" ] 2>/dev/null; then
+  export XDG_RUNTIME_DIR="/tmp/bsafe-runtime-${_uid:-0}"
+fi
+mkdir -p "$XDG_RUNTIME_DIR" 2>/dev/null
+chmod 700 "$XDG_RUNTIME_DIR" 2>/dev/null || true
+
+{
+  date -Is 2>/dev/null || date
+  echo "bsafe-nodm-xsession: DISPLAY=${DISPLAY:-} USER=${USER:-} HOME=${HOME:-} XDG_RUNTIME_DIR=$XDG_RUNTIME_DIR"
+} >>/tmp/bsafe-session.log 2>/dev/null || true
+
+xsetroot -solid '#000000' 2>/dev/null || true
+
+if [ -z "${DBUS_SESSION_BUS_ADDRESS:-}" ] && command -v dbus-run-session >/dev/null 2>&1; then
+  exec dbus-run-session -- openbox-session
+fi
+exec openbox-session

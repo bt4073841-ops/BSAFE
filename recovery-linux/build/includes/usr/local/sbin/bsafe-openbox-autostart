@@ -1,33 +1,49 @@
 #!/bin/sh
 # Started from /etc/xdg/openbox/autostart so recovery UI runs even when ~/.xsession is only "exec openbox-session".
+# Goal: same look as Plymouth/feh (black root + blue banner art), then the BSAFE web app maximized.
 set +e
 export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+export DISPLAY="${DISPLAY:-:0}"
+# Chromium/WebKit expect a writable runtime dir; nodm often does not set this.
+_uid="$(id -u)"
+if [ -z "${XDG_RUNTIME_DIR:-}" ] || [ ! -w "${XDG_RUNTIME_DIR:-}" ] 2>/dev/null; then
+  export XDG_RUNTIME_DIR="/tmp/bsafe-runtime-${_uid:-0}"
+fi
+mkdir -p "$XDG_RUNTIME_DIR" 2>/dev/null
+chmod 700 "$XDG_RUNTIME_DIR" 2>/dev/null || true
 export GDK_BACKEND=x11
 export WEBKIT_DISABLE_DMABUF_RENDERER=1
 export GSK_RENDERER=cairo
 export LIBGL_ALWAYS_SOFTWARE=1
+export GTK_THEME=Adwaita:dark
 
+{
+  date -Is 2>/dev/null || date
+  echo "bsafe-openbox-autostart: DISPLAY=$DISPLAY XDG_RUNTIME_DIR=$XDG_RUNTIME_DIR"
+} >>/tmp/bsafe-openbox.log 2>/dev/null || true
+
+# Local recovery UI (not shown to the user as a "website"; browser runs in app/kiosk style).
 URL="http://127.0.0.1:8765/"
 
-# If xterm or the browser exits immediately, plain "wait" returns and dbus-run-session ends; keep this process up.
+# If the browser exits immediately, plain "wait" returns and dbus-run-session ends; keep this process up.
 sleep infinity &
 BSAFE_KEEPALIVE=$!
 
-xsetroot -solid '#2b2b40' 2>/dev/null || true
+# Match splash.svg: black desktop behind the browser chrome gaps.
+xsetroot -solid '#000000' 2>/dev/null || true
 
-if command -v xterm >/dev/null 2>&1; then
-  xterm +sb -geometry 132x6+0+0 -bg '#141428' -fg '#c8d0ff' -T 'BSAFE Recovery' \
-    -e 'sh -c "printf \"\\n  BSAFE Recovery - loading web UI - Alt+F1: text shell - run: bsafe-recovery-menu\\n\\n\"; exec tail -f /dev/null"' &
+# Full-screen splash until the web server responds (1920x1080 asset; avoids stretched banner-only PNG).
+FEH_PID=""
+if command -v feh >/dev/null 2>&1 && [ -f /usr/share/bsafe-recovery/splash.png ]; then
+  feh --fullscreen --borderless --no-menus /usr/share/bsafe-recovery/splash.png &
+  FEH_PID=$!
 fi
 
-if command -v feh >/dev/null 2>&1; then
-  for _img in /usr/share/bsafe-recovery/banner-main.png /usr/share/bsafe-recovery/splash.png; do
-    if [ -f "$_img" ]; then
-      feh --bg-fill "$_img" 2>/dev/null && break
-    fi
+# Epiphany: suppress "Set as Default Browser?" (schema name varies slightly by distro).
+if command -v gsettings >/dev/null 2>&1; then
+  for _s in org.gnome.Epiphany org.gnome.epiphany; do
+    gsettings set "${_s}" ask-for-default false 2>/dev/null && break
   done
-elif command -v xlogo >/dev/null 2>&1; then
-  xlogo -geometry 120x120+48+96 &
 fi
 
 i=0
@@ -39,31 +55,28 @@ while [ "$i" -lt 120 ]; do
   sleep 0.25
 done
 
-_ubuntu=0
-if [ -f /etc/os-release ]; then
-  # shellcheck source=/dev/null
-  . /etc/os-release
-  [ "${ID:-}" = "ubuntu" ] && _ubuntu=1
-fi
-
+# Browser order: prefer Chromium (.deb) first on both Debian and Ubuntu live; avoid Firefox snap on Ubuntu.
+# Epiphany remains as fallback when Chromium is absent.
 _launched=0
-if [ "$_ubuntu" = 1 ] && command -v firefox >/dev/null 2>&1; then
-  firefox -new-instance "$URL" &
-  _launched=1
-fi
-if [ "$_launched" = 0 ] && command -v chromium >/dev/null 2>&1; then
+if command -v chromium >/dev/null 2>&1; then
   chromium \
     --app="$URL" \
     --no-first-run \
     --no-default-browser-check \
     --disable-infobars \
     --disable-session-crashed-bubble \
+    --hide-crash-restore-bubble \
     --disable-pinch \
+    --disable-extensions \
+    --disable-sync \
+    --disable-default-apps \
+    --disable-background-networking \
     --disable-features=TranslateUI \
     --disable-dev-shm-usage \
     --password-store=basic \
     --disable-gpu \
-    --disable-accelerated-video-decode &
+    --disable-accelerated-video-decode \
+    ${CHROMIUM_EXTRA_FLAGS:-} &
   _launched=1
 fi
 if [ "$_launched" = 0 ] && command -v chromium-browser >/dev/null 2>&1; then
@@ -73,35 +86,66 @@ if [ "$_launched" = 0 ] && command -v chromium-browser >/dev/null 2>&1; then
     --no-default-browser-check \
     --disable-infobars \
     --disable-session-crashed-bubble \
+    --hide-crash-restore-bubble \
     --disable-pinch \
+    --disable-extensions \
+    --disable-sync \
+    --disable-default-apps \
+    --disable-background-networking \
     --disable-features=TranslateUI \
     --disable-dev-shm-usage \
     --password-store=basic \
     --disable-gpu \
-    --disable-accelerated-video-decode &
-  _launched=1
-fi
-if [ "$_launched" = 0 ] && command -v google-chrome >/dev/null 2>&1; then
-  google-chrome --app="$URL" --no-first-run --disable-infobars --disable-dev-shm-usage --disable-gpu &
+    --disable-accelerated-video-decode \
+    ${CHROMIUM_EXTRA_FLAGS:-} &
   _launched=1
 fi
 if [ "$_launched" = 0 ]; then
   for _epy in epiphany epiphany-browser; do
     if command -v "$_epy" >/dev/null 2>&1; then
-      "$_epy" "$URL" &
+      # WebKit sandbox + DMABUF often yields a blank window under minimal nodm/X11.
+      _EPH_PROFILE="${HOME}/.config/bsafe-epiphany"
+      mkdir -p "$_EPH_PROFILE"
+      # Use application-mode + profile (kiosk-mode has regressed to a blank view on some Ubuntu/Epiphany builds).
+      WEBKIT_FORCE_SANDBOX=0 "$_epy" --application-mode --profile="$_EPH_PROFILE" "$URL" &
       _launched=1
       break
     fi
   done
 fi
+if [ "$_launched" = 0 ] && command -v firefox >/dev/null 2>&1; then
+  firefox -kiosk "$URL" &
+  _launched=1
+fi
+if [ "$_launched" = 0 ] && command -v google-chrome >/dev/null 2>&1; then
+  google-chrome \
+    --app="$URL" \
+    --no-first-run \
+    --disable-infobars \
+    --disable-extensions \
+    --disable-sync \
+    --disable-default-apps \
+    --disable-background-networking \
+    --disable-features=TranslateUI \
+    --disable-dev-shm-usage \
+    --disable-gpu \
+    ${CHROMIUM_EXTRA_FLAGS:-} &
+  _launched=1
+fi
+
+if [ -n "${FEH_PID:-}" ]; then
+  # Give Chromium/Epiphany time to paint; killing feh too soon leaves an empty black desktop + cursor.
+  sleep 3
+  kill "$FEH_PID" 2>/dev/null || true
+  wait "$FEH_PID" 2>/dev/null || true
+fi
 
 if [ "$_launched" = 0 ]; then
   xsetroot -solid '#4a2020' 2>/dev/null || true
   if command -v xterm >/dev/null 2>&1 && command -v bsafe-recovery-menu >/dev/null 2>&1; then
-    xterm -fullscreen -bg '#2b2b40' -fg white -T 'BSAFE Recovery' -e bsafe-recovery-menu 2>/dev/null &
+    xterm -fullscreen -bg '#000000' -fg white -T 'BSAFE Recovery' -e bsafe-recovery-menu 2>/dev/null &
   fi
   xmessage -center "BSAFE: no web browser found. Alt+F1: shell. Run: bsafe-recovery-menu" 2>/dev/null &
 fi
 
-# Block forever (see BSAFE_KEEPALIVE above).
 wait "$BSAFE_KEEPALIVE"

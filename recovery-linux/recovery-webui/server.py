@@ -10,6 +10,7 @@ import os
 import re
 import subprocess
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import unquote, urlparse
@@ -36,8 +37,216 @@ STATIC_DIR = Path(__file__).resolve().parent / "static"
 OUT_ROOTS = ("/tmp", "/home", "/mnt", "/media", "/var/tmp")
 
 _recovery_lock = threading.Lock()
-_manifest_re = re.compile(r"^[A-Za-z0-9._\-]+\.bsm$")
+# Volume snapshots use .bsm; whole-disk backups use .bdm (CLI accepts both via --manifest).
+_manifest_re = re.compile(r"^[A-Za-z0-9._\-]+\.(?:bsm|bdm)$")
 _at_re = re.compile(r"^[A-Za-z0-9._\-]+$")
+
+# Mountpoints we do not assign a Windows-style drive letter (noise on Ubuntu live).
+_SKIP_DRIVE_PREFIXES = (
+    "/proc",
+    "/sys",
+    "/dev",
+    "/run/snapd",
+    "/var/snap",
+    "/snap",
+    "/var/lib/snapd",
+)
+
+
+def _skip_mountpoint(mp: str) -> bool:
+    if not mp or mp == "[SWAP]":
+        return True
+    for p in _SKIP_DRIVE_PREFIXES:
+        if mp == p or mp.startswith(p + "/"):
+            return True
+    return False
+
+
+def _collect_lsblk_mounts(nodes: list | None, out: set[str]) -> None:
+    if not nodes:
+        return
+    for n in nodes:
+        mps = n.get("mountpoints")
+        if isinstance(mps, list):
+            for m in mps:
+                if m and not _skip_mountpoint(m):
+                    out.add(m)
+        mp = n.get("mountpoint")
+        if mp and not _skip_mountpoint(mp):
+            out.add(mp)
+        _collect_lsblk_mounts(n.get("children"), out)
+
+
+def augment_lsblk_windows_familiar(tree: dict | None) -> None:
+    """
+    Add win_* labels so the web UI can show Disk 0 / Partition 1 style rows (Disk Management-like).
+    """
+    bd = tree.get("blockdevices") if tree else None
+    if not isinstance(bd, list):
+        return
+
+    disk_no = [0]
+
+    def walk(nodes: list | None, part_ctx: dict[str, int] | None) -> None:
+        if not nodes:
+            return
+        for n in nodes:
+            t = (n.get("type") or "").lower()
+            if t == "disk":
+                d = disk_no[0]
+                disk_no[0] += 1
+                n["win_disk_number"] = d
+                model = str(n.get("model") or "").strip() or "—"
+                sz = str(n.get("size") or "")
+                n["win_label_primary"] = f"Disk {d}"
+                if model != "—" and sz:
+                    n["win_label_secondary"] = f"{model} · {sz}"
+                elif sz:
+                    n["win_label_secondary"] = sz
+                else:
+                    n["win_label_secondary"] = model
+                walk(n.get("children"), {"next": 1})
+            elif t == "part" and part_ctx is not None:
+                p = part_ctx["next"]
+                part_ctx["next"] = p + 1
+                n["win_partition_number"] = p
+                n["win_label_primary"] = f"Partition {p}"
+                n["win_label_secondary"] = str(n.get("name") or "")
+                walk(n.get("children"), None)
+            elif part_ctx is not None:
+                # e.g. crypt / LVM directly under a disk: keep part_ctx for sibling partitions
+                nm = str(n.get("name") or "")
+                n["win_label_primary"] = nm or t.upper() or "Volume"
+                n["win_label_secondary"] = (t or "").upper()
+                walk(n.get("children"), part_ctx)
+            else:
+                nm = str(n.get("name") or "")
+                n["win_label_primary"] = nm if nm else "—"
+                n["win_label_secondary"] = (t or "volume").upper()
+                walk(n.get("children"), None)
+
+    walk(bd, None)
+
+
+_drive_maps_cache: tuple[float, dict[str, str], dict[str, str]] | None = None
+_DRIVE_MAP_TTL_SEC = 5.0
+
+
+def host_drive_maps() -> tuple[dict[str, str], dict[str, str]]:
+    """
+    Build Windows-style drive letters for mounted volumes (Linux live → familiar letters).
+    Returns (letter_without_colon -> mountpoint, mountpoint -> "C:" string with colon).
+    """
+    global _drive_maps_cache
+    now = time.monotonic()
+    if _drive_maps_cache is not None and (now - _drive_maps_cache[0]) < _DRIVE_MAP_TTL_SEC:
+        return _drive_maps_cache[1], _drive_maps_cache[2]
+
+    letter_to_mount: dict[str, str] = {}
+    code, out, _err = run_system_argv(["lsblk", "-J", "-o", "MOUNTPOINTS"], 30)
+    mounts: set[str] = set()
+    if code == 0 and out.strip():
+        try:
+            data = json.loads(out)
+            _collect_lsblk_mounts(data.get("blockdevices"), mounts)
+        except json.JSONDecodeError:
+            pass
+    if "/" not in mounts:
+        mounts.add("/")
+    ordered = ["/"] if "/" in mounts else []
+    ordered.extend(sorted(m for m in mounts if m != "/"))
+    letter_to_mount["C"] = "/"
+    n = ord("D")
+    for m in ordered:
+        if m == "/":
+            continue
+        if n > ord("Z"):
+            break
+        letter_to_mount[chr(n)] = m
+        n += 1
+    mount_to_letter = {v: f"{k}:" for k, v in letter_to_mount.items()}
+    _drive_maps_cache = (now, letter_to_mount, mount_to_letter)
+    return letter_to_mount, mount_to_letter
+
+
+def _linux_path_from_drive_letter_path(user: str, letter_to_mount: dict[str, str]) -> str | None:
+    """
+    If user entered e.g. D:\\backup or E:/data, return Linux path. Else None.
+    """
+    s = user.strip()
+    if len(s) < 2 or not s[0].isalpha() or s[1] != ":":
+        return None
+    letter = s[0].upper()
+    if letter not in letter_to_mount:
+        return None
+    root = letter_to_mount[letter]
+    tail = s[2:].replace("\\", "/").strip("/")
+    if not tail:
+        return root
+    return os.path.normpath(os.path.join(root, *tail.split("/")))
+
+
+def resolve_user_host_path(user: str) -> str:
+    """Accept Linux paths or Windows-style D:\\path using current drive map."""
+    s = (user or "").strip()
+    if not s:
+        return s
+    ltom, _mtl = host_drive_maps()
+    conv = _linux_path_from_drive_letter_path(s, ltom)
+    if conv is not None:
+        return conv
+    return s
+
+
+def normalize_snapshot_volume_path(p: str) -> str:
+    """
+    Catalog paths use backslashes from volume root. Users may type C:\\Windows\\… or /Windows/….
+    Strip a leading drive letter; normalize to leading backslash. UNC: //host/share → \\\\host\\share.
+    """
+    s = (p or "").strip().replace("/", "\\")
+    if not s:
+        return "\\"
+    if s.startswith("\\\\"):
+        return s
+    if s.startswith("//"):
+        return "\\\\" + s[2:].replace("/", "\\")
+    if len(s) >= 2 and s[0].isalpha() and s[1] == ":":
+        s = s[2:].lstrip("\\")
+        return "\\" + s if s else "\\"
+    if not s.startswith("\\"):
+        s = "\\" + s.lstrip("\\")
+    return s
+
+
+def parse_ip_json_interfaces(out: str) -> list[dict]:
+    rows: list[dict] = []
+    try:
+        data = json.loads(out)
+    except json.JSONDecodeError:
+        return rows
+    if not isinstance(data, list):
+        return rows
+    for iface in data:
+        if not isinstance(iface, dict):
+            continue
+        name = str(iface.get("ifname", "") or "")
+        for a in iface.get("addr_info") or []:
+            if not isinstance(a, dict):
+                continue
+            fam = a.get("family")
+            loc = a.get("local")
+            if not loc:
+                continue
+            plen = a.get("prefixlen", "")
+            rows.append(
+                {
+                    "interface": name,
+                    "address": str(loc),
+                    "prefixlen": plen,
+                    "family": str(fam or ""),
+                }
+            )
+    return rows
 
 
 def _real(p: str) -> str:
@@ -50,7 +259,8 @@ def _real(p: str) -> str:
 def _validate_repo(repo: str) -> str:
     if not repo or not isinstance(repo, str):
         raise ValueError("repo is required")
-    r = _real(os.path.abspath(repo.strip()))
+    raw = resolve_user_host_path(repo.strip())
+    r = _real(os.path.abspath(raw))
     if not r or not os.path.isdir(r):
         raise ValueError("repository path must be an existing directory")
     return r
@@ -61,7 +271,7 @@ def _validate_manifest_name(name: str) -> str:
         raise ValueError("manifest name is required")
     base = os.path.basename(name.strip())
     if base != name.strip() or not _manifest_re.match(base):
-        raise ValueError("invalid manifest file name")
+        raise ValueError("invalid manifest file name (use a .bsm or .bdm basename)")
     return base
 
 
@@ -77,7 +287,7 @@ def _validate_at(prefix: str) -> str:
 def _validate_out(path: str, *, block_device: bool = False) -> str:
     if not path or not isinstance(path, str):
         raise ValueError("output path is required")
-    raw = path.strip()
+    raw = resolve_user_host_path(path.strip()) if not block_device else path.strip()
     if block_device:
         if ".." in raw or not raw.startswith("/dev/"):
             raise ValueError("invalid block device path")
@@ -155,7 +365,7 @@ def build_argv(op: str, params: dict) -> list[str]:
         argv = cmd + ["browse", "--repo", repo] + extra + ["--list-dir"]
         bp = _validate_browse_path(params.get("path"))
         if bp is not None:
-            argv += ["--path", bp]
+            argv += ["--path", normalize_snapshot_volume_path(bp)]
         return argv
     if op == "get":
         repo = _validate_repo(params["repo"])
@@ -164,7 +374,7 @@ def build_argv(op: str, params: dict) -> list[str]:
         if not path or not isinstance(path, str):
             raise ValueError("path is required for get")
         out = _validate_out(params["out"])
-        argv = cmd + ["get", "--repo", repo] + extra + ["--path", path.strip(), "--out", out]
+        argv = cmd + ["get", "--repo", repo] + extra + ["--path", normalize_snapshot_volume_path(path.strip()), "--out", out]
         argv += _password_arg(params.get("password"))
         if params.get("best_effort"):
             argv.append("--best-effort")
@@ -261,6 +471,61 @@ class Handler(BaseHTTPRequestHandler):
             self._json(200, {"ok": code == 0, "code": code, "stdout": out, "stderr": err})
             return
 
+        if path == "/api/v1/system/drives":
+            ltom, mtl = host_drive_maps()
+            lsblk_full = [
+                "lsblk",
+                "-J",
+                "-o",
+                "NAME,SIZE,FSTYPE,MOUNTPOINTS,MODEL,TYPE,RM,HOTPLUG,PTTYPE,RO",
+            ]
+            lsblk_min = [
+                "lsblk",
+                "-J",
+                "-o",
+                "NAME,SIZE,FSTYPE,MOUNTPOINTS,MODEL,TYPE,RM",
+            ]
+            code, out, err = run_system_argv(lsblk_full, 60)
+            if code != 0:
+                code, out, err = run_system_argv(lsblk_min, 60)
+            tree = None
+            if code == 0 and out.strip():
+                try:
+                    tree = json.loads(out)
+                    augment_lsblk_windows_familiar(tree)
+                except json.JSONDecodeError:
+                    tree = None
+            self._json(
+                200,
+                {
+                    "ok": code == 0,
+                    "code": code,
+                    "stderr": err,
+                    "lsblk": tree,
+                    "letters": {f"{k}:": v for k, v in ltom.items()},
+                    "mountToLetter": mtl,
+                },
+            )
+            return
+
+        if path == "/api/v1/system/ip-addrs":
+            code, out, err = run_system_argv(["ip", "-json", "addr"], 30)
+            if code == 0 and out.strip().startswith("["):
+                rows = parse_ip_json_interfaces(out)
+                self._json(200, {"ok": True, "format": "json", "interfaces": rows, "stderr": err})
+                return
+            code2, out2, err2 = run_system_argv(["ip", "-br", "a"], 30)
+            self._json(
+                200,
+                {
+                    "ok": code2 == 0,
+                    "format": "text",
+                    "stdout": out2 or err2,
+                    "stderr": err2,
+                },
+            )
+            return
+
         if path == "/api/v1/system/ip":
             code, out, err = run_system_argv(["ip", "-br", "a"], 30)
             self._json(200, {"ok": code == 0, "code": code, "stdout": out, "stderr": err})
@@ -301,7 +566,16 @@ class Handler(BaseHTTPRequestHandler):
             if not f.is_file():
                 self._send(404, b"not found", "text/plain; charset=utf-8")
                 return
-            ctype = "text/css" if f.suffix == ".css" else "application/javascript" if f.suffix == ".js" else "application/octet-stream"
+            if f.suffix == ".css":
+                ctype = "text/css; charset=utf-8"
+            elif f.suffix == ".js":
+                ctype = "application/javascript; charset=utf-8"
+            elif f.suffix == ".png":
+                ctype = "image/png"
+            elif f.suffix in (".svg",):
+                ctype = "image/svg+xml"
+            else:
+                ctype = "application/octet-stream"
             self._send(200, f.read_bytes(), ctype)
             return
 
@@ -396,7 +670,7 @@ def main() -> None:
         raise SystemExit(f"missing static dir: {STATIC_DIR}")
     httpd = ThreadingHTTPServer((LISTEN, PORT), Handler)
     httpd.daemon_threads = True
-    print(f"bsafe-recovery-web listening on http://{LISTEN}:{PORT}/", flush=True)
+    print("bsafe-recovery-web ready (local recovery console only)", flush=True)
     httpd.serve_forever()
 
 
