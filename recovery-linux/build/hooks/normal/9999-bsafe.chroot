@@ -105,7 +105,8 @@ printf '%s\n' "BSAFE recovery Linux live image. Expect: /usr/bin/bsafe-recovery 
   echo "/etc/bsafe-recovery-manifest.txt"
   echo "/etc/systemd/system/bsafe-recovery-web.service"
   echo "/etc/systemd/system/bsafe-graphical-vt.service"
-  echo "/etc/systemd/system/nodm.service.d/bsafe-after-web.conf"
+  echo "/etc/systemd/system/lightdm.service.d/bsafe-after-web.conf"
+  echo "/etc/lightdm/lightdm.conf.d/70-bsafe-autologin.conf"
   echo "/etc/polkit-1/rules.d/99-bsafe-recovery.rules"
   echo "/etc/xdg/openbox/autostart"
   echo "/etc/skel/.profile"
@@ -130,17 +131,16 @@ else
 fi
 # input + plugdev: helps session tools and matches desktop live images; X often runs as root but clients/portal stack may need these.
 usermod -aG adm,video,audio,input,plugdev user 2>/dev/null || true
-# Ensure nodm still points at our session after any package maintainer scripts.
-if [ -f /etc/default/nodm ]; then
-  sed -i 's|^#\?NODM_XSESSION=.*|NODM_XSESSION=/usr/local/sbin/bsafe-nodm-xsession|' /etc/default/nodm
-  sed -i 's|^#\?NODM_ENABLED=.*|NODM_ENABLED=true|' /etc/default/nodm
-  sed -i 's|^#\?NODM_USER=.*|NODM_USER=user|' /etc/default/nodm
-  sed -i 's|^#\?NODM_FIRST_VT=.*|NODM_FIRST_VT=7|' /etc/default/nodm
+# Graphical session: LightDM autologin (replaces nodm; nodm's sh -l -c path often yields a blank X root on Ubuntu live).
+if command -v apt-get >/dev/null 2>&1; then
+  DEBIAN_FRONTEND=noninteractive apt-get remove -y nodm 2>/dev/null || true
 fi
+systemctl disable nodm.service 2>/dev/null || true
+printf '%s\n' '/usr/sbin/lightdm' > /etc/X11/default-display-manager 2>/dev/null || true
 
 # Order: iwd before user-facing UI; graphical vt last.
 systemctl enable iwd.service
 systemctl enable bsafe-recovery-web.service
 systemctl enable bsafe-gui-teardown.service
-systemctl enable nodm.service
+systemctl enable lightdm.service
 systemctl enable bsafe-graphical-vt.service

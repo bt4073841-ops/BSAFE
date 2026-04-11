@@ -4,7 +4,7 @@
 set +e
 export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 export DISPLAY="${DISPLAY:-:0}"
-# Chromium/WebKit expect a writable runtime dir; nodm often does not set this.
+# Chromium/WebKit expect a writable runtime dir; keep a fallback when logind has not set one yet.
 _uid="$(id -u)"
 if [ -z "${XDG_RUNTIME_DIR:-}" ] || [ ! -w "${XDG_RUNTIME_DIR:-}" ] 2>/dev/null; then
   export XDG_RUNTIME_DIR="/tmp/bsafe-runtime-${_uid:-0}"
@@ -103,7 +103,7 @@ fi
 if [ "$_launched" = 0 ]; then
   for _epy in epiphany epiphany-browser; do
     if command -v "$_epy" >/dev/null 2>&1; then
-      # WebKit sandbox + DMABUF often yields a blank window under minimal nodm/X11.
+      # WebKit sandbox + DMABUF often yields a blank window under minimal X11.
       _EPH_PROFILE="${HOME}/.config/bsafe-epiphany"
       mkdir -p "$_EPH_PROFILE"
       # Use application-mode + profile (kiosk-mode has regressed to a blank view on some Ubuntu/Epiphany builds).

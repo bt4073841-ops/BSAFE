@@ -101,7 +101,7 @@ bsafe_bootappend_live() {
   if [ "${BSAFE_LIVE_BOOT_VERBOSE:-0}" = "1" ]; then
     mid="loglevel=7 systemd.show_status=yes"
   else
-    # splash: activates Plymouth (branded full-screen image until X/nodm); quiet keeps kernel text minimal.
+    # splash: activates Plymouth (branded full-screen image until X/LightDM); quiet keeps kernel text minimal.
     mid="quiet splash loglevel=3 systemd.show_status=no"
   fi
   v="boot=live components ${mid} username=user hostname=bsafe-live"
@@ -355,7 +355,7 @@ openssl
 # Firmware (Ubuntu metapackage)
 linux-firmware
 
-# Session bus for Epiphany (GNOME Web) under nodm (dbus-run-session lives in dbus-x11)
+# Session bus for Epiphany / Chromium (dbus-user-session + logind under LightDM)
 dbus-user-session
 dbus-x11
 
@@ -409,7 +409,7 @@ fbi
 kbd
 fonts-dejavu-core
 
-# Graphical recovery web UI (Python server on 127.0.0.1:8765 + kiosk browser via nodm)
+# Graphical recovery web UI (Python server on 127.0.0.1:8765 + kiosk browser via LightDM autologin)
 python3
 polkitd
 xserver-xorg-core
@@ -420,17 +420,18 @@ xserver-xorg-video-modesetting
 xserver-xorg-video-vesa
 xserver-xorg-video-fbdev
 openbox
-nodm
+lightdm
+lightdm-gtk-greeter
 wmctrl
 x11-utils
 xterm
 x11-apps
 feh
-# Prefer Chromium on Ubuntu too: Epiphany WebKit often shows a blank window under nodm; same as Debian path.
+# Prefer Chromium on Ubuntu too: Epiphany WebKit often shows a blank window on minimal X; same as Debian path.
 chromium
 epiphany-browser
 # Do not install "firefox" on Ubuntu live: noble+ default is a snap/transitional package that
-# often breaks under nodm (snapd/session requirements). Epiphany is the supported kiosk browser.
+# often breaks under autologin X (snapd/session requirements). Epiphany is the supported kiosk browser.
 # For Gecko, add Mozilla's deb repo in a forked package list or test with CHROMIUM_EXTRA_FLAGS.
 
 less
@@ -452,7 +453,7 @@ openssl
 firmware-linux-free
 firmware-linux
 
-# Session bus for Epiphany / Chromium under nodm (dbus-run-session lives in dbus-x11)
+# Session bus for Epiphany / Chromium (dbus-user-session + logind under LightDM)
 dbus-user-session
 dbus-x11
 
@@ -502,7 +503,7 @@ fbi
 kbd
 fonts-dejavu-core
 
-# Graphical recovery web UI (Python server on 127.0.0.1:8765 + kiosk browser via nodm)
+# Graphical recovery web UI (Python server on 127.0.0.1:8765 + kiosk browser via LightDM autologin)
 python3
 polkitd
 xserver-xorg-core
@@ -512,7 +513,8 @@ xserver-xorg-video-modesetting
 xserver-xorg-video-vesa
 xserver-xorg-video-fbdev
 openbox
-nodm
+lightdm
+lightdm-gtk-greeter
 wmctrl
 x11-utils
 xterm
@@ -642,7 +644,7 @@ find config/includes.chroot -type f ! -path '*/usr/bin/bsafe-recovery' ! -name '
   \( -name '*.sh' -o -name '*.py' -o -name '*.html' -o -name '*.css' -o -name '*.js' -o -name '*.json' \
   -o -name '*.service' -o -name '*.conf' -o -name '*.rules' -o -name '*.svg' -o -name '*.plymouth' \
   -o -name '.xsession' -o -name '.profile' -o -name 'autostart' -o -name 'dialogrc' \
-  -o -path '*/etc/default/*' -o -path '*/usr/local/sbin/*' -o -path '*/usr/bin/rsvg' \
+  -o -path '*/etc/default/*' -o -path '*/etc/lightdm/*' -o -path '*/usr/local/sbin/*' -o -path '*/usr/bin/rsvg' \
   -o -path '*/opt/bsafe-recovery-web/*' -o -path '*/gtk-3.0/settings.ini' \
   -o -path '*/dconf/db/local.d/*' \) -print0 2>/dev/null \
   | while IFS= read -r -d '' f; do sed -i 's/\r$//' "$f"; done

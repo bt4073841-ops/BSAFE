@@ -1,6 +1,6 @@
-# Text recovery menu on serial/console. When nodm is enabled, graphical kiosk is on Alt+F7; skip auto-menu on tty1 to avoid hiding the browser.
+# Text recovery menu on serial/console. When LightDM is enabled, graphical kiosk is on Alt+F7; skip auto-menu on tty1 to avoid hiding the browser.
 if [ -n "${PS1:-}" ] && [ -z "${BSAFE_NO_MENU:-}" ] && [ "$(id -un)" = "user" ] && [ -t 0 ]; then
-  if systemctl is-enabled nodm.service >/dev/null 2>&1; then
+  if systemctl is-enabled lightdm.service >/dev/null 2>&1; then
     case $(tty 2>/dev/null) in
       /dev/tty[1-6])
         echo "BSAFE: Alt+F7 = web UI. CLI: bsafe-recovery (or bsafe). Menu: bsafe-recovery-menu"

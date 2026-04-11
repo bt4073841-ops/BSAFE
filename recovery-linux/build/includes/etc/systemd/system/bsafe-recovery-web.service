@@ -1,7 +1,7 @@
 [Unit]
 Description=BSAFE recovery web UI (localhost only)
 After=network.target
-Before=nodm.service
+Before=lightdm.service
 
 [Service]
 Type=simple

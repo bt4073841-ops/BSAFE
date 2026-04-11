@@ -1,3 +1,3 @@
 #!/bin/sh
-# Same session as nodm (portable if someone runs startx / this file directly).
+# startx / manual X: same stack as before LightDM (dbus + Openbox).
 exec /usr/local/sbin/bsafe-nodm-xsession

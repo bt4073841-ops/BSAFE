@@ -1,11 +1,11 @@
 #!/bin/sh
 # Runs as root during system halt/reboot/poweroff (see bsafe-gui-teardown.service).
-# Stops nodm and kills the kiosk browsers first so WebKit/Chromium cannot spawn crash-restore
+# Stops LightDM and kills the kiosk browsers first so WebKit/Chromium cannot spawn crash-restore
 # or blank helper windows while systemd is tearing the system down.
 set +e
 
 if command -v systemctl >/dev/null 2>&1; then
-  systemctl stop nodm.service 2>/dev/null || true
+  systemctl stop lightdm.service 2>/dev/null || true
 fi
 
 _kill_round() {
