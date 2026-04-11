@@ -1,9 +1,12 @@
 #!/bin/sh
 # Direct session for nodm (see /etc/default/nodm NODM_XSESSION).
-# Do not use /etc/X11/Xsession here: on Ubuntu it can fall through without starting a WM, leaving X with only the root cursor.
+# nodm runs: /bin/sh -l -c "$NODM_XSESSION" — a login shell reads ~/.profile before -c; keep ~/.profile free of "exec X".
 # Epiphany/Chromium need a writable XDG_RUNTIME_DIR; nodm+PAM may not set one like gdm/lightdm.
 set +e
 export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+# nodm sets DISPLAY from the X server name in the child; keep a fallback for stripped env.
+export DISPLAY="${DISPLAY:-:0}"
+export XAUTHORITY="${XAUTHORITY:-$HOME/.Xauthority}"
 export GDK_BACKEND=x11
 export WEBKIT_DISABLE_DMABUF_RENDERER=1
 export GSK_RENDERER=cairo
@@ -18,8 +21,15 @@ chmod 700 "$XDG_RUNTIME_DIR" 2>/dev/null || true
 
 {
   date -Is 2>/dev/null || date
-  echo "bsafe-nodm-xsession: DISPLAY=${DISPLAY:-} USER=${USER:-} HOME=${HOME:-} XDG_RUNTIME_DIR=$XDG_RUNTIME_DIR"
+  echo "bsafe-nodm-xsession: DISPLAY=$DISPLAY XAUTHORITY=$XAUTHORITY USER=${USER:-} HOME=${HOME:-}"
+  echo "PATH=$PATH"
+  command -v dbus-run-session >/dev/null 2>&1 && echo "dbus-run-session=$(command -v dbus-run-session)" || echo "dbus-run-session=MISSING"
+  command -v openbox-session >/dev/null 2>&1 && echo "openbox-session=$(command -v openbox-session)" || echo "openbox-session=MISSING"
 } >>/tmp/bsafe-session.log 2>/dev/null || true
+
+if command -v xdpyinfo >/dev/null 2>&1; then
+  xdpyinfo -display "$DISPLAY" >/tmp/bsafe-xdpyinfo.txt 2>>/tmp/bsafe-session.log || true
+fi
 
 xsetroot -solid '#000000' 2>/dev/null || true
 

@@ -20,6 +20,7 @@ fi
 chmod 0755 /usr/local/sbin/bsafe-wifi-status 2>/dev/null || true
 chmod 0755 /usr/bin/bsafe-recovery 2>/dev/null || true
 chmod 0755 /opt/bsafe-recovery-web/server.py 2>/dev/null || true
+chmod 0644 /etc/skel/.profile 2>/dev/null || true
 chmod 0755 /etc/skel/.xsession 2>/dev/null || true
 chmod 0755 /etc/xdg/openbox/autostart 2>/dev/null || true
 chmod 0755 /etc/skel/.config/openbox/autostart 2>/dev/null || true
@@ -72,6 +73,9 @@ fi
 # Power off / reboot for the web UI is granted via polkit (99-bsafe-recovery.rules), not sudoers.
 chmod 0644 /etc/polkit-1/rules.d/99-bsafe-recovery.rules 2>/dev/null || true
 if [ -d /home/user ]; then
+  if [ -f /etc/skel/.profile ]; then
+    install -m0644 -o user -g user /etc/skel/.profile /home/user/.profile 2>/dev/null || true
+  fi
   install -m0755 -o user -g user /etc/skel/.xsession /home/user/.xsession 2>/dev/null || true
   if [ -f /etc/skel/.config/openbox/autostart ]; then
     install -d -m0755 -o user -g user /home/user/.config /home/user/.config/openbox
@@ -104,6 +108,7 @@ printf '%s\n' "BSAFE recovery Linux live image. Expect: /usr/bin/bsafe-recovery 
   echo "/etc/systemd/system/nodm.service.d/bsafe-after-web.conf"
   echo "/etc/polkit-1/rules.d/99-bsafe-recovery.rules"
   echo "/etc/xdg/openbox/autostart"
+  echo "/etc/skel/.profile"
   echo "/etc/skel/.config/openbox/autostart"
   echo "/etc/skel/.config/gtk-3.0/settings.ini"
   echo "/usr/share/themes/Bsafe/openbox-3/themerc"
@@ -125,6 +130,14 @@ else
 fi
 # input + plugdev: helps session tools and matches desktop live images; X often runs as root but clients/portal stack may need these.
 usermod -aG adm,video,audio,input,plugdev user 2>/dev/null || true
+# Ensure nodm still points at our session after any package maintainer scripts.
+if [ -f /etc/default/nodm ]; then
+  sed -i 's|^#\?NODM_XSESSION=.*|NODM_XSESSION=/usr/local/sbin/bsafe-nodm-xsession|' /etc/default/nodm
+  sed -i 's|^#\?NODM_ENABLED=.*|NODM_ENABLED=true|' /etc/default/nodm
+  sed -i 's|^#\?NODM_USER=.*|NODM_USER=user|' /etc/default/nodm
+  sed -i 's|^#\?NODM_FIRST_VT=.*|NODM_FIRST_VT=7|' /etc/default/nodm
+fi
+
 # Order: iwd before user-facing UI; graphical vt last.
 systemctl enable iwd.service
 systemctl enable bsafe-recovery-web.service

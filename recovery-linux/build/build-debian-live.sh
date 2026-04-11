@@ -641,7 +641,7 @@ rsync -a config/includes.chroot_after_packages/ config/includes.chroot/
 find config/includes.chroot -type f ! -path '*/usr/bin/bsafe-recovery' ! -name '*.png' ! -name '*.jpg' \
   \( -name '*.sh' -o -name '*.py' -o -name '*.html' -o -name '*.css' -o -name '*.js' -o -name '*.json' \
   -o -name '*.service' -o -name '*.conf' -o -name '*.rules' -o -name '*.svg' -o -name '*.plymouth' \
-  -o -name '.xsession' -o -name 'autostart' -o -name 'dialogrc' \
+  -o -name '.xsession' -o -name '.profile' -o -name 'autostart' -o -name 'dialogrc' \
   -o -path '*/etc/default/*' -o -path '*/usr/local/sbin/*' -o -path '*/usr/bin/rsvg' \
   -o -path '*/opt/bsafe-recovery-web/*' -o -path '*/gtk-3.0/settings.ini' \
   -o -path '*/dconf/db/local.d/*' \) -print0 2>/dev/null \
