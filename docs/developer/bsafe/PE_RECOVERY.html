@@ -192,6 +192,9 @@ bsafe_recovery.exe list --repo \\NAS\backup --connect \\NAS\backup --user DOMAIN
       <p><strong>Black screen: winpeshl.ini / no commands launched.</strong> Rebuild with a current <code>Build-RecoveryIso.ps1</code> that does <strong>not</strong> overwrite <code>winpeshl.ini</code>. Older builds that replaced it with a malformed <code>[LaunchApps]</code> line cause this error on some ADK versions.</p>
       <p><strong>Other causes</strong> (if it still reboots): a bugcheck during PnP or display (disable automatic restart in firmware or boot options to read the stop code), bad or wrong-architecture drivers under <code>BSAFE-PE-Drivers</code>, faulty USB/RAM, or Secure Boot blocking an unsigned boot component. Check <code>X:\Windows\System32\wpeinit.log</code> on WinPE when you can break into a command prompt.</p>
 
+      <h2>Linux live recovery alternative</h2>
+      <p>For a second recovery path with a strong Wi‑Fi stack and a localhost web console (no WPF), see <a href="BSAFE_LINUX_RECOVERY.html">BSAFE Linux recovery (live ISO)</a>.</p>
+
       <h2>Tips</h2>
       <ul>
         <li>Always verify a backup before relying on it for bare-metal restore.</li>

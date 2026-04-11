@@ -542,6 +542,7 @@ if ($method === 'GET' && $path === '/api/plans') {
         }
     }
     $out = [
+        'offerSubscriptions' => $store->getSiteSetting('store_offer_subscriptions') === '1',
         'plans' => array_map(function ($p) {
             return [
                 'id' => $p['id'],
@@ -1864,6 +1865,7 @@ if ($method === 'GET' && $path === '/api/store/billing') {
         'hasCard' => !empty($billingCfg['stripe_secret_key']),
         'hasPaypal' => !empty($billingCfg['paypal_client_id']) && !empty($billingCfg['paypal_client_secret']),
         'siteUrl' => rtrim($billingCfg['site_url'], '/'),
+        'offerSubscriptions' => $store->getSiteSetting('store_offer_subscriptions') === '1',
     ]);
     exit;
 }
@@ -2010,8 +2012,15 @@ if ($method === 'POST' && $path === '/api/store/create-checkout') {
     $planId = cleanText($body['planId'] ?? null, 32);
     $seats = max(1, min(5000, (int) ($body['seats'] ?? 1)));
     $paymentMethod = strtolower(trim((string) ($body['paymentMethod'] ?? 'card')));
-    $purchaseType = strtolower(trim((string) ($body['purchaseType'] ?? 'subscription')));
-    if ($purchaseType !== 'perpetual') $purchaseType = 'subscription';
+    $storeOffersSubscriptions = $store->getSiteSetting('store_offer_subscriptions') === '1';
+    if (!$storeOffersSubscriptions) {
+        $purchaseType = 'perpetual';
+    } else {
+        $purchaseType = strtolower(trim((string) ($body['purchaseType'] ?? 'subscription')));
+        if ($purchaseType !== 'perpetual') {
+            $purchaseType = 'subscription';
+        }
+    }
     $plan = findPlan($plans, $planId);
     if (!$plan) {
         http_response_code(400);
@@ -2043,6 +2052,18 @@ if ($method === 'POST' && $path === '/api/store/create-checkout') {
         if ($resellerAccount) {
             $priceCents = reseller_get_price_for_plan($resellerAccount, $planId, $priceCents) ?? $priceCents;
             $priceCentsPerpetual = reseller_get_price_for_plan($resellerAccount, $planId, $priceCentsPerpetual) ?? $priceCentsPerpetual;
+        }
+    }
+    if (!$storeOffersSubscriptions) {
+        $hasPerm = $priceCentsPerpetual !== null && $priceCentsPerpetual > 0;
+        $hasSubOnly = ($priceCents !== null && $priceCents > 0) && !$hasPerm;
+        if ($hasSubOnly) {
+            http_response_code(400);
+            echo json_encode([
+                'error' => 'The store is set to one-time purchase only, but this plan has no outright price. Set an outright (perpetual) price in Admin > Products, or enable subscriptions on the public store.',
+                'code' => 'perpetual_price_required',
+            ]);
+            exit;
         }
     }
     $effectivePriceCents = ($purchaseType === 'perpetual' && $priceCentsPerpetual !== null && $priceCentsPerpetual > 0) ? $priceCentsPerpetual : $priceCents;

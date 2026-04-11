@@ -1565,6 +1565,17 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $action === 'stripe-push-plans-to-s
     exit;
 }
 
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && $action === 'save-store-offer-subscriptions') {
+    $offer = !empty($_POST['store_offer_subscriptions']);
+    $now = iso_utc();
+    $store->upsertSiteSetting('store_offer_subscriptions', $offer ? '1' : '0', $now);
+    $_SESSION['admin_message'] = $offer
+        ? 'Public store will show monthly subscription and one-time purchase options.'
+        : 'Public store shows one-time (perpetual) purchase only. Subscription prices remain in Admin for later use.';
+    header('Location: ' . $adminBaseUrl . '/products?sub=pricing');
+    exit;
+}
+
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && $action === 'save-product-pricing') {
     $planIds = ['home', 'small_business', 'enterprise'];
     $productPricing = [];

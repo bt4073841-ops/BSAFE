@@ -330,6 +330,7 @@ if (!$skipGate && !$isStoreSuccess && !$isOopsPage && is_file($configFile) && st
         || $pathNorm === '/signup'
         || $pathNorm === '/reset-password'
         || $pathNorm === '/oops'
+        || $pathNorm === '/store'
         || strpos($pathNorm, '/login/') === 0
         || strpos($pathNorm, '/oauth/') === 0;
     if ($gateEnabled && !$gateBypass && empty($authState['authenticated'])) {

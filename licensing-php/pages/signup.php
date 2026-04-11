@@ -2,6 +2,13 @@
 /** Signup page. */
 $base = $basePath ?? '';
 $agreementVersion = 'UA-2026-02-19';
+$afterSignupPath = $GLOBALS['signup_redirect_after'] ?? null;
+$afterSignupPath = ($afterSignupPath !== null && $afterSignupPath !== '') ? $afterSignupPath : '/account';
+$signupLoginHref = $base . '/login';
+if ($afterSignupPath !== '/account') {
+    $signupLoginHref .= '?redirect=' . rawurlencode(($base !== '' ? $base : '') . $afterSignupPath);
+}
+$afterSignupPathJson = json_encode($afterSignupPath, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT);
 ?>
 <div class="wrap wrap-auth-narrow">
   <header class="portal-page-header">
@@ -30,13 +37,14 @@ $agreementVersion = 'UA-2026-02-19';
     <button class="btn-green" id="signupVerifyBtn">Complete sign up</button>
   </div>
   <div id="msg" class="msg hidden"></div>
-  <p class="mt-2 text-muted">Already have an account? <a href="<?= $base ?>/login">Sign in</a></p>
+  <p class="mt-2 text-muted">Already have an account? <a href="<?= htmlspecialchars($signupLoginHref, ENT_QUOTES, 'UTF-8') ?>">Sign in</a></p>
 </div>
 <?php
 $GLOBALS['signup_script'] = <<<SCRIPT
 <script>
 (function(){
   var base = window.BSAFE_BASE_PATH || '';
+  var afterSignupPath = {$afterSignupPathJson};
   var currentAgreementVersion = '{$agreementVersion}';
   var signupTicket = '';
   function startSendCooldown(sec) {
@@ -103,7 +111,7 @@ $GLOBALS['signup_script'] = <<<SCRIPT
       if (r.token || r.status === 'ok') {
         if (r.token) window.setToken(r.token);
         window.setMsg('Account created. Redirecting...', 'success');
-        window.redirect(base + '/account');
+        window.redirect(base + afterSignupPath);
       } else { window.setMsg(r.error || 'Verification failed.', 'error'); }
     } catch(e) { window.setMsg('Connection error.', 'error'); }
   }

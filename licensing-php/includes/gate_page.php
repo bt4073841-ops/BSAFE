@@ -27,30 +27,31 @@ $domain = $BRANDING['domain'] ?? 'bsafesoft.com';
   body.gate-page{font-family:'Segoe UI',system-ui,sans-serif;background:transparent;color:#d1d5db;min-height:100vh;margin:0;isolation:isolate}
   #bsafe-bg-layer{position:fixed;inset:0;z-index:0;pointer-events:none;background:#0b0f19}
   #bsafe-bg-layer{background:radial-gradient(1200px 600px at 20% -10%,rgba(37,99,235,.16),transparent 60%),radial-gradient(900px 500px at 90% 10%,rgba(22,163,74,.10),transparent 60%),url('<?= htmlspecialchars(($base ? $base . '/' : '/') . 'images/hero-bg-tile.jpg') ?>');background-repeat:no-repeat,no-repeat,repeat;background-size:auto,auto,2048px auto;background-position:center,center,0 0}
-  .gate-hero{min-height:60vh;display:flex;flex-direction:column;justify-content:center;align-items:center;padding:3rem 1.5rem 4rem;text-align:center}
-  .gate-hero .hero-banner{margin-bottom:2rem}
-  .gate-cs-headline{font-size:clamp(1.75rem,5vw,2.75rem);font-weight:700;color:#f9fafb;letter-spacing:.02em;margin-bottom:.75rem;line-height:1.2;text-shadow:0 0 40px rgba(96,165,250,.2)}
-  .gate-cs-tagline{color:#9ca3af;font-size:1.1rem;max-width:420px;margin:0 auto 2rem;line-height:1.5}
-  .gate-cs-badge{display:inline-block;padding:.4rem .9rem;background:rgba(37,99,235,.2);border:1px solid rgba(59,130,246,.4);border-radius:9999px;color:#93c5fd;font-size:.85rem;font-weight:600;letter-spacing:.05em;text-transform:uppercase;margin-top:1rem;animation:gate-cs-glow 2.5s ease-in-out infinite}
-  @keyframes gate-cs-glow{0%,100%{box-shadow:0 0 12px rgba(59,130,246,.15)}50%{box-shadow:0 0 24px rgba(59,130,246,.25)}}
-  .gate-form-card{max-width:360px;margin:2rem auto 3rem;padding:1.5rem}
   body.gate-page{padding-bottom:5rem}
   </style>
 </head>
 <body class="gate-page">
 <div id="bsafe-bg-layer" aria-hidden="true"></div>
-<nav>
+<nav class="nav-bar" role="navigation">
   <a href="<?= htmlspecialchars($base ? $base . '/' : '/') ?>" class="brand" aria-label="BSAFE home">
     <img src="<?= htmlspecialchars(($base ? $base . '/' : '/') . 'images/banner-main.png') ?>" alt="BSAFE" class="brand-logo-img">
   </a>
-  <a href="<?= htmlspecialchars($base ? $base . '/store' : '/store') ?>">Store</a>
-  <a href="<?= htmlspecialchars($base ? $base . '/docs' : '/docs') ?>">Docs</a>
-  <a href="<?= htmlspecialchars($base ? $base . '/downloads' : '/downloads') ?>">Downloads</a>
-  <a href="#gate-form" class="nav-active">Sign in</a>
+  <button type="button" class="nav-toggle" id="nav-toggle" aria-label="Toggle menu" aria-expanded="false" aria-controls="nav-links">
+    <span class="nav-toggle-bar"></span>
+    <span class="nav-toggle-bar"></span>
+    <span class="nav-toggle-bar"></span>
+  </button>
+  <div class="nav-mobile-backdrop" id="nav-mobile-backdrop" aria-hidden="true"></div>
+  <div class="nav-links" id="nav-links">
+    <a href="<?= htmlspecialchars($base ? $base . '/store' : '/store') ?>">Store</a>
+    <a href="<?= htmlspecialchars($base ? $base . '/docs' : '/docs') ?>">Docs</a>
+    <a href="<?= htmlspecialchars($base ? $base . '/downloads' : '/downloads') ?>">Downloads</a>
+    <a href="#gate-form" class="nav-active">Sign in</a>
+  </div>
 </nav>
 <div class="hero gate-hero">
   <img src="<?= htmlspecialchars(($base ? $base . '/' : '/') . 'images/banner-main.png') ?>" alt="BSAFE" class="hero-banner">
-  <div class="hero-inner" style="background:transparent;border:none;box-shadow:none">
+  <div class="hero-inner gate-hero-copy">
     <h1 class="gate-cs-headline">Coming Soon</h1>
     <p class="gate-cs-tagline">We're building enterprise-grade backup and recovery solutions for Microsoft Platforms with friendly licensing, incremental retention schemes, encrypted storage, disk images or bare-metal recovery.</p>
     <span class="gate-cs-badge">In development</span>
@@ -78,6 +79,28 @@ $domain = $BRANDING['domain'] ?? 'bsafesoft.com';
   <button type="button" class="cookie-notice-ok" id="cookie-notice-ok" aria-label="Accept and dismiss">OK</button>
 </div>
 <script<?= $n ?>>
+(function(){
+  var toggle=document.getElementById('nav-toggle');
+  var nav=document.querySelector('.nav-bar');
+  if(toggle&&nav){
+    var backdrop=document.getElementById('nav-mobile-backdrop');
+    var links=document.getElementById('nav-links');
+    function syncMenuUi(){
+      var open=nav.classList.contains('nav-open');
+      toggle.setAttribute('aria-expanded',open?'true':'false');
+      if(backdrop) backdrop.setAttribute('aria-hidden',open?'false':'true');
+      document.body.style.overflow=open?'hidden':'';
+    }
+    function closeMenu(){ nav.classList.remove('nav-open'); syncMenuUi(); }
+    toggle.addEventListener('click',function(){
+      nav.classList.toggle('nav-open');
+      syncMenuUi();
+    });
+    if(backdrop) backdrop.addEventListener('click',closeMenu);
+    if(links) links.addEventListener('click',function(e){ if(e.target.closest('a')) closeMenu(); });
+    document.addEventListener('keydown',function(e){ if(e.key==='Escape'&&nav.classList.contains('nav-open')) closeMenu(); });
+  }
+})();
 (function(){
   var eyeOn='<svg class="pw-icon-on" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>';
   var eyeOff='<svg class="pw-icon-off" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M17.94 17.94A10.07 10.07 0 0112 20c-7 0-11-8-11-8a18.45 18.45 0 015.06-5.94M9.9 4.24A9.12 9.12 0 0112 4c7 0 11 8 11 8a18.5 18.5 0 01-2.16 3.19m-6.72-1.07a3 3 0 11-4.24-4.24"/><line x1="1" y1="1" x2="23" y2="23"/></svg>';

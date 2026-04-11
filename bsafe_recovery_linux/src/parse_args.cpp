@@ -106,7 +106,7 @@ void PrintLinuxRecoveryHelp() {
       << "bsafe-recovery (Linux) - recovery subset; see docs/developer/bsafe/RECOVERY_LINUX_PORT.md\n"
          "\n"
          "Usage:\n"
-         "  bsafe-recovery list --repo <path> [--manifest <file.bsm>|--at <prefix>|--latest]\n"
+         "  bsafe-recovery list --repo <path> [--manifest <file.bsm|.bdm>|--at <prefix>|--latest]\n"
          "                      [--volume C:] [--list-disks] [--telemetry]\n"
          "  bsafe-recovery repo-preview --repo <path>\n"
          "  bsafe-recovery browse --repo <path> (--manifest|--at|--latest) --list-dir [--path \\\\dir] [--telemetry]\n"

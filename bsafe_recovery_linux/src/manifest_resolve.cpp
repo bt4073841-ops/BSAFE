@@ -46,7 +46,8 @@ std::optional<fs::path> ResolveManifestSelection(const fs::path& repoRoot, const
       if (ec) break;
       if (!de.is_regular_file(ec)) continue;
       fs::path p = de.path();
-      if (!bsafe::repo::PathExtensionEqualsIcase(p, ".bsm")) continue;
+      if (!bsafe::repo::PathExtensionEqualsIcase(p, ".bsm") && !bsafe::repo::PathExtensionEqualsIcase(p, ".bdm"))
+        continue;
       ManifestMeta m = ReadManifestMeta(p);
       bool match = (!m.ts.empty() && m.ts.rfind(prefix, 0) == 0);
       if (!match) {

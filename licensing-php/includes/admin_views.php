@@ -2152,6 +2152,19 @@ $hideAdminTabs = false;
   }
   ?>
   <div class="card">
+    <h3>Public store checkout</h3>
+    <p class="text-muted mb-1">By default, customers only see <strong>one-time (perpetual)</strong> purchase on the public store. Subscription prices below still save for when you want them; Stripe mapping in Billing is unchanged.</p>
+    <form method="post" action="<?= htmlspecialchars($adminAction) ?>">
+      <?= $adminCsrfField ?>
+      <input type="hidden" name="action" value="save-store-offer-subscriptions">
+      <label style="display:flex;align-items:flex-start;gap:.5rem;cursor:pointer;max-width:42rem;margin-top:.75rem">
+        <input type="checkbox" name="store_offer_subscriptions" value="1" <?= ($store->getSiteSetting('store_offer_subscriptions') === '1') ? 'checked' : '' ?> style="width:auto;margin:.15rem 0 0 0;flex-shrink:0">
+        <span>Show <strong>monthly subscription</strong> as an option on the public store (customers can choose subscription or one-time)</span>
+      </label>
+      <button type="submit" class="btn mt-1">Save store checkout mode</button>
+    </form>
+  </div>
+  <div class="card">
     <h3>Products and pricing</h3>
     <p class="text-muted mb-1">Set description and prices for Home, Small Business, and Enterprise. Subscription is the recurring price (cents, e.g. 799 = $7.99). Outright is the one-time perpetual price (cents, e.g. 48000 = $480.00). These values are used on the store and at checkout.</p>
     <form method="post" action="<?= htmlspecialchars($adminAction) ?>">

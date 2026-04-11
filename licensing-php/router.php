@@ -397,7 +397,7 @@ $bodyHtml = '';
 $scriptHtml = '';
 
 if ($page === 'landing' || $page === '') {
-    $pageTitle = 'BSAFE - Enterprise Backup';
+    $pageTitle = 'BSAFE - Affordable enterprise backup';
     $activeNav = 'home';
     ob_start();
     include __DIR__ . '/pages/landing.php';
@@ -590,6 +590,14 @@ if ($page === 'landing' || $page === '') {
     $bodyHtml = ob_get_clean();
     $scriptHtml = $GLOBALS['login_script'] ?? $GLOBALS['login_mfa_script'] ?? '';
 } elseif ($page === 'signup') {
+    $reqRedirectRaw = isset($_GET['redirect']) ? trim((string) $_GET['redirect']) : '';
+    if ($reqRedirectRaw !== '' && $basePath !== '' && strpos($reqRedirectRaw, $basePath) === 0) {
+        $reqRedirectRaw = substr($reqRedirectRaw, strlen($basePath));
+        if ($reqRedirectRaw === '') {
+            $reqRedirectRaw = '/';
+        }
+    }
+    $GLOBALS['signup_redirect_after'] = validation_redirect_path($reqRedirectRaw !== '' ? $reqRedirectRaw : null);
     $pageTitle = 'BSAFE - Sign Up';
     $activeNav = '';
     ob_start();
@@ -814,6 +822,30 @@ if ($page === 'landing' || $page === '') {
     return;
 } else {
     bsafe_render_not_found();
+}
+
+// Per-page descriptions and canonical URLs for search and social previews (when you share links).
+if (!isset($layoutMetaDescription)) {
+    if ($page === 'landing' || $page === '') {
+        $layoutMetaDescription = 'BSAFE: affordable enterprise-style backup for Windows. Encrypted incremental backups, bare-metal recovery, and fleet management. Compare plans and pricing on the site.';
+    } elseif ($page === 'store') {
+        $layoutMetaDescription = 'BSAFE plans and one-time per-seat pricing on the public store. Browse without an account; sign in at checkout. Monthly subscription optional if enabled by the site admin.';
+    } elseif ($page === 'downloads') {
+        $layoutMetaDescription = 'Download BSAFE Manager and Windows agents. SHA256 checksums included.';
+    } elseif ($page === 'docs' && isset($section) && $section !== '') {
+        $layoutMetaDescription = 'BSAFE documentation (' . $section . '): install, backup, restore, licensing, and operations.';
+    }
+}
+if (!isset($layoutCanonicalPath)) {
+    if ($page === 'landing' || $page === '') {
+        $layoutCanonicalPath = '/';
+    } elseif ($page === 'store') {
+        $layoutCanonicalPath = '/store';
+    } elseif ($page === 'downloads') {
+        $layoutCanonicalPath = '/downloads';
+    } elseif ($page === 'docs' && isset($section) && $section !== '') {
+        $layoutCanonicalPath = '/docs/' . $section;
+    }
 }
 
 include __DIR__ . '/includes/layout.php';

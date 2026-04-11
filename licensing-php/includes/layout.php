@@ -17,7 +17,15 @@ if (is_object($bsafeStoreForLayout)) {
     }
 }
 $bsafeAssetVer = (string) (@filemtime($bsafePhpRoot . DIRECTORY_SEPARATOR . 'public' . DIRECTORY_SEPARATOR . 'css' . DIRECTORY_SEPARATOR . 'style.css') ?: time());
-$ogImageUrl = esc_attr(rtrim((string) ($BRANDING['siteUrl'] ?? ''), '/') . ($basePath !== '' ? $basePath : '') . '/images/banner-main.png');
+$siteRoot = rtrim((string) ($BRANDING['siteUrl'] ?? ''), '/');
+$baseSuffix = $basePath !== '' ? $basePath : '';
+$ogImageUrl = esc_attr($siteRoot . $baseSuffix . '/images/banner-main.png');
+$layoutMetaDesc = $layoutMetaDescription ?? '';
+$defaultPortalDesc = 'BSAFE backup and recovery for Windows: encrypted incremental backups, bare-metal restore, and licensing. Public store defaults to one-time per-seat pricing.';
+$metaDescriptionFinal = $layoutMetaDesc !== '' ? $layoutMetaDesc : $defaultPortalDesc;
+$ogTitleFinal = isset($layoutOgTitle) && $layoutOgTitle !== '' ? $layoutOgTitle : ($pageTitle ?? 'BSAFE');
+$layoutCanon = isset($layoutCanonicalPath) ? (string) $layoutCanonicalPath : '';
+$ogUrlFinal = $siteRoot . $baseSuffix . ($layoutCanon !== '' ? ($layoutCanon === '/' ? '/' : $layoutCanon) : '/');
 $link = function ($href, $label, $key) use ($basePath, $nav) {
     $cls = ($key === $nav) ? ' class="nav-active"' : '';
     return '<a href="' . $basePath . $href . '"' . $cls . '>' . esc_title($label) . '</a>';
@@ -30,15 +38,22 @@ $link = function ($href, $label, $key) use ($basePath, $nav) {
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <link rel="preload" as="image" href="<?= $basePathSafe ?>/images/hero-bg-tile.jpg" fetchpriority="high">
   <title><?= esc_title($pageTitle ?? 'BSAFE') ?></title>
-  <meta name="description" content="BSAFE enterprise backup and recovery portal. Manage licenses, machines, and plans.">
+  <meta name="description" content="<?= esc_attr($metaDescriptionFinal) ?>">
   <meta name="robots" content="<?= esc_attr($robotsMeta ?? 'index, follow') ?>">
   <meta name="theme-color" content="#0b0f19">
   <?php require_once __DIR__ . '/session_config.php'; require_once __DIR__ . '/csrf.php'; csrf_ensure_token(); ?><meta name="csrf-token" content="<?= htmlspecialchars(csrf_token()) ?>">
-  <meta property="og:title" content="<?= esc_attr($BRANDING['portalTitle']) ?>">
-  <meta property="og:description" content="Enterprise backup and recovery, account, and admin portal.">
+  <meta property="og:title" content="<?= esc_attr($ogTitleFinal) ?>">
+  <meta property="og:description" content="<?= esc_attr($metaDescriptionFinal) ?>">
   <meta property="og:type" content="website">
-  <meta property="og:url" content="<?= esc_attr($BRANDING['siteUrl']) ?>">
+  <meta property="og:url" content="<?= esc_attr($ogUrlFinal) ?>">
   <meta property="og:image" content="<?= $ogImageUrl ?>">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="<?= esc_attr($ogTitleFinal) ?>">
+  <meta name="twitter:description" content="<?= esc_attr($metaDescriptionFinal) ?>">
+  <meta name="twitter:image" content="<?= $ogImageUrl ?>">
+  <?php if ($layoutCanon !== '') { ?>
+  <link rel="canonical" href="<?= esc_attr($ogUrlFinal) ?>">
+  <?php } ?>
   <link rel="icon" type="image/png" sizes="32x32" href="<?= $basePathSafe ?>/images/favicon-32x32.png?v=<?= htmlspecialchars($bsafeAssetVer, ENT_QUOTES, 'UTF-8') ?>">
   <link rel="icon" type="image/png" sizes="16x16" href="<?= $basePathSafe ?>/images/favicon-16x16.png?v=<?= htmlspecialchars($bsafeAssetVer, ENT_QUOTES, 'UTF-8') ?>">
   <link rel="stylesheet" href="<?= $basePathSafe ?>/css/style.css?v=<?= htmlspecialchars($bsafeAssetVer, ENT_QUOTES, 'UTF-8') ?>">
