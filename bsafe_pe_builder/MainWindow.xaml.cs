@@ -21,12 +21,20 @@ public partial class MainWindow
         brush.Freeze();
         return brush;
     }
+    private static readonly TimeSpan BuildStallStatusHintDelay = TimeSpan.FromSeconds(45);
+    private static readonly TimeSpan BuildStallUacDialogDelay = TimeSpan.FromSeconds(120);
+
+    private readonly PeBuildExclusiveGate _mediaBuildExclusive = new();
     private DispatcherTimer? _peBuildPollTimer;
     private DispatcherTimer? _usbAutoRefreshTimer;
     private bool _usbAutoRefreshHooked;
     private string? _peBuildLogPath;
     private string? _peBuildResultPath;
     private DateTime _peBuildPollDeadline;
+    private DateTime _peBuildStartedUtc;
+    private bool _buildStallStatusHintShown;
+    private bool _buildStallUacDialogShown;
+    private PeBuildDiagnosticsSnapshot? _buildDiagnosticsForArchive;
 
     private static string SetupDocsUrl =>
         string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("BSAFE_DOCS_PE_BUILDER"))
@@ -39,13 +47,16 @@ public partial class MainWindow
         Loaded += OnLoaded;
         Activated += (_, _) =>
         {
-            if (RbUsb?.IsChecked == true)
+            // Avoid resetting the USB combo while a build is running (would clear context mid-poll).
+            if (StartButton is { IsEnabled: true } && RbUsb?.IsChecked == true)
                 RefreshUsbCombo();
         };
         Closing += (_, _) =>
         {
             _usbAutoRefreshTimer?.Stop();
             StopPeBuildPollTimer();
+            _buildDiagnosticsForArchive = null;
+            _mediaBuildExclusive.Release();
         };
     }
 
@@ -77,6 +88,7 @@ public partial class MainWindow
                 {
                     RefreshAdkUi();
                     RefreshUsbCombo();
+                    UpdateBundledIntegrityBanner(installDir);
                     SetStatus("Ready.");
                     UpdateUsbAutoRefreshTimerRunning();
                 }
@@ -96,8 +108,23 @@ public partial class MainWindow
     private void RefreshAdkUi()
     {
         AdkWinPeProbe.DetectAdkWinPe(out var ok, out var msg);
+        if (ChkPublishOnly.IsChecked == true)
+        {
+            AdkStatusText.Text = ok
+                ? msg + "\n\nPublish only is selected: WinPE media is not used for this run."
+                : msg +
+                  "\n\nPublish only is selected: you can still run MSBuild and dotnet publish without the WinPE add-on. Choose USB or ISO after installing the ADK and WinPE when you want recovery media.";
+            AdkStatusText.Foreground = ok ? AdkStatusOkBrush : AdkStatusWarnBrush;
+            return;
+        }
+
         AdkStatusText.Text = msg;
         AdkStatusText.Foreground = ok ? AdkStatusOkBrush : AdkStatusWarnBrush;
+    }
+
+    private void OnPublishOnlyChanged(object sender, RoutedEventArgs e)
+    {
+        RefreshAdkUi();
     }
 
     private void RefreshUsbCombo()
@@ -202,6 +229,81 @@ public partial class MainWindow
     }
 
     private void SetStatus(string text) => StatusText.Text = text;
+
+    private void UpdateBundledIntegrityBanner(string installDir)
+    {
+        if (BundledNotePanel.Visibility != Visibility.Visible || BundledIntegrityWarning == null)
+            return;
+
+        var issues = PeBundleLayoutGuard.CollectMissingLayoutIssues(installDir);
+        if (issues.Count == 0)
+        {
+            BundledIntegrityWarning.Visibility = Visibility.Collapsed;
+            return;
+        }
+
+        BundledIntegrityWarning.Text =
+            "Some install files look missing or incomplete: " + string.Join("; ", issues) +
+            ". Repair or reinstall BSAFE PE Builder.";
+        BundledIntegrityWarning.Visibility = Visibility.Visible;
+    }
+
+    private static bool IsUsbVolumeRootPresent(char letter)
+    {
+        try
+        {
+            var root = char.ToUpperInvariant(letter) + ":\\";
+            return Directory.Exists(root);
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    private bool TryConfirmDiskSpaceIfNeeded(string repo)
+    {
+        if (ChkPublishOnly.IsChecked == true) return true;
+
+        var free = PeDiskSpace.TryGetAvailableFreeBytesForPath(repo);
+        if (free is not long bytes) return true;
+        if (bytes >= PeDiskSpace.WinPeBuildRecommendedFreeBytes) return true;
+
+        var gb = bytes / (1024d * 1024 * 1024);
+        var answer = MessageBox.Show(this,
+            "The drive that holds this BSAFE folder reports about " + gb.ToString("F1") +
+            " GB free. WinPE builds usually need at least about 10 GB free on that drive for staging and ISO output.\n\nContinue anyway?",
+            "Low disk space",
+            MessageBoxButton.YesNo,
+            MessageBoxImage.Warning,
+            MessageBoxResult.No);
+        return answer == MessageBoxResult.Yes;
+    }
+
+    private void OnCopyDiagnosticsClick(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            Clipboard.SetText(BuildClipboardDiagnosticsReport());
+            SetStatus("Diagnostics copied to the clipboard.");
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(this, "Copy failed: " + ex.Message, "BSAFE PE Builder", MessageBoxButton.OK,
+                MessageBoxImage.Warning);
+        }
+    }
+
+    private string BuildClipboardDiagnosticsReport()
+    {
+        var ps = FindPowerShellExe();
+        if (_buildDiagnosticsForArchive != null)
+            return _buildDiagnosticsForArchive.ToSupportClipboardText();
+
+        var repo = ResolveRepoRoot() ?? "";
+        AdkWinPeProbe.TryGetAdkToolPaths(out var cp, out var mk);
+        return PeBuildDiagnosticsSnapshot.CaptureIdle(repo, ps, cp, mk).ToSupportClipboardText();
+    }
 
     /// <summary>Prefer the UI wrapper: hidden elevated run from the app, or full console when launched manually / via Copy command.</summary>
     private static string ResolveBuildScriptPath(string repo)
@@ -352,14 +454,30 @@ public partial class MainWindow
 
     private void OnStartBuildClick(object sender, RoutedEventArgs e)
     {
-        AdkWinPeProbe.DetectAdkWinPe(out var adkOk, out _);
-        if (!adkOk)
+        // SkipIso returns before the script touches copype; do not require WinPE on the machine for that path.
+        if (ChkPublishOnly.IsChecked != true)
         {
-            var open = MessageBox.Show(this,
-                "BSAFE PE Builder could not find the Windows ADK with WinPE on this PC.\n\nOpen the setup guide?",
-                "Install ADK and WinPE", MessageBoxButton.YesNo, MessageBoxImage.Information, MessageBoxResult.Yes);
-            if (open == MessageBoxResult.Yes) OpenUrl(SetupDocsUrl);
-            return;
+            AdkWinPeProbe.DetectAdkWinPe(out var adkOk, out _);
+            if (!adkOk)
+            {
+                var open = MessageBox.Show(this,
+                    "BSAFE PE Builder could not find the Windows ADK with WinPE on this PC.\n\nOpen the setup guide?",
+                    "Install ADK and WinPE", MessageBoxButton.YesNo, MessageBoxImage.Information, MessageBoxResult.Yes);
+                if (open == MessageBoxResult.Yes) OpenUrl(SetupDocsUrl);
+                return;
+            }
+
+            if (!AdkWinPeProbe.TryGetAdkToolPaths(out _, out _))
+            {
+                MessageBox.Show(this,
+                    "BSAFE PE Builder could not resolve Oscdimg copype.cmd together with MakeWinPEMedia.cmd " +
+                    "(same Oscdimg folder, or Oscdimg copype plus MakeWinPEMedia under Windows Preinstallation Environment). " +
+                    "Repair the Windows ADK (Deployment Tools) and WinPE add-on, then click Check ADK again.",
+                    "ADK tooling incomplete",
+                    MessageBoxButton.OK,
+                    MessageBoxImage.Warning);
+                return;
+            }
         }
 
         var repo = ResolveRepoRoot();
@@ -389,12 +507,37 @@ public partial class MainWindow
             return;
         }
 
-        if (ChkPublishOnly.IsChecked != true && RbUsb.IsChecked == true)
+        if (!TryConfirmDiskSpaceIfNeeded(repo))
+            return;
+
+        if (ChkPublishOnly.IsChecked == true)
+        {
+            var publishConfirm = MessageBox.Show(this,
+                "Publish only runs MSBuild and dotnet publish into dist\\recovery-publish (no WinPE ISO or USB). This still runs in an elevated PowerShell.\n\nContinue?",
+                "Publish only",
+                MessageBoxButton.YesNo,
+                MessageBoxImage.Information,
+                MessageBoxResult.Yes);
+            if (publishConfirm != MessageBoxResult.Yes)
+                return;
+        }
+        else if (RbUsb.IsChecked == true)
         {
             if (!TryGetSelectedUsbLetter(out var letter))
             {
                 MessageBox.Show(this, "Select a USB drive from the list, or type its drive letter next to the list.", "BSAFE PE Builder",
                     MessageBoxButton.OK, MessageBoxImage.Warning);
+                return;
+            }
+
+            if (!IsUsbVolumeRootPresent(letter))
+            {
+                MessageBox.Show(this,
+                    "That drive letter is not available (no volume at " + letter +
+                    ":). Plug in the USB device, click Refresh USB list, and pick the drive again.",
+                    "BSAFE PE Builder",
+                    MessageBoxButton.OK,
+                    MessageBoxImage.Warning);
                 return;
             }
 
@@ -405,7 +548,7 @@ public partial class MainWindow
                 MessageBoxResult.No);
             if (r != MessageBoxResult.Yes) return;
         }
-        else if (ChkPublishOnly.IsChecked != true && RbIso.IsChecked == true)
+        else if (RbIso.IsChecked == true)
         {
             var r = MessageBox.Show(this,
                 "This starts an elevated build (several minutes). Output: dist\\BSAFE-Recovery.iso next to this application.\n\nContinue?",
@@ -421,6 +564,42 @@ public partial class MainWindow
             var session = Guid.NewGuid().ToString("N");
             _peBuildLogPath = Path.Combine(Path.GetTempPath(), $"BSAFE-PeBuilder-{session}.log");
             _peBuildResultPath = Path.Combine(Path.GetTempPath(), $"BSAFE-PeBuilder-{session}.exit");
+
+            string? forwardedCopype = null;
+            string? forwardedMk = null;
+            if (ChkPublishOnly.IsChecked != true)
+                AdkWinPeProbe.TryGetAdkToolPaths(out forwardedCopype, out forwardedMk);
+
+            var outputMode = ChkPublishOnly.IsChecked == true
+                ? "PublishOnly"
+                : (RbUsb.IsChecked == true ? "Usb" : "Iso");
+            string? usbLetterForMeta = null;
+            if (RbUsb.IsChecked == true && TryGetSelectedUsbLetter(out var ulMeta))
+                usbLetterForMeta = ulMeta.ToString();
+
+            var pendingDiag = PeBuildDiagnosticsSnapshot.CaptureForBuildStart(
+                repo,
+                ps,
+                outputMode,
+                usbLetterForMeta,
+                forwardedCopype,
+                forwardedMk,
+                PeDiskSpace.TryGetAvailableFreeBytesForPath(repo));
+
+            if (!_mediaBuildExclusive.TryAcquire())
+            {
+                MessageBox.Show(this,
+                    "Another elevated BSAFE media build appears to be running (this session or a second PE Builder window). Wait for it to finish, then try again.",
+                    "BSAFE PE Builder",
+                    MessageBoxButton.OK,
+                    MessageBoxImage.Warning);
+                return;
+            }
+
+            _buildDiagnosticsForArchive = pendingDiag;
+            _peBuildStartedUtc = DateTime.UtcNow;
+            _buildStallStatusHintShown = false;
+            _buildStallUacDialogShown = false;
 
             var args = new StringBuilder();
             args.Append("-WindowStyle Hidden -NoProfile -ExecutionPolicy Bypass -File \"");
@@ -455,8 +634,33 @@ public partial class MainWindow
         }
         catch (Exception ex)
         {
+            _buildDiagnosticsForArchive = null;
+            _mediaBuildExclusive.Release();
             MessageBox.Show(this, "Could not start build: " + ex.Message, "BSAFE PE Builder", MessageBoxButton.OK,
                 MessageBoxImage.Error);
+        }
+    }
+
+    private void NotifyBuildStallHintsIfNeeded()
+    {
+        var elapsed = DateTime.UtcNow - _peBuildStartedUtc;
+        if (!_buildStallStatusHintShown && elapsed >= BuildStallStatusHintDelay)
+        {
+            _buildStallStatusHintShown = true;
+            SetStatus(
+                "Waiting for the elevated build… If you do not see User Account Control, check the taskbar for a shield or flashing icon. Long builds are normal after you approve UAC.");
+        }
+
+        if (!_buildStallUacDialogShown && elapsed >= BuildStallUacDialogDelay)
+        {
+            _buildStallUacDialogShown = true;
+            MessageBox.Show(this,
+                "No completion file from the build yet (long builds are normal).\n\n" +
+                "If you never approved the User Account Control prompt, the build is not running. Check Task Manager for powershell.exe, or click Start build again after accepting UAC.\n\n" +
+                PeBuilderSupportPaths.SupportDataDirectoryHint(),
+                "Waiting for elevated build",
+                MessageBoxButton.OK,
+                MessageBoxImage.Information);
         }
     }
 
@@ -469,7 +673,10 @@ public partial class MainWindow
             StartButton.IsEnabled = true;
             UpdateUsbAutoRefreshTimerRunning();
             var logHint = string.IsNullOrEmpty(_peBuildLogPath) ? "" : _peBuildLogPath;
-            PeBuilderSupportPaths.TryArchiveBuildLog(_peBuildLogPath, -1, "timeout");
+            var diag = _buildDiagnosticsForArchive;
+            PeBuilderSupportPaths.TryArchiveBuildLog(_peBuildLogPath, -1, "timeout", diag);
+            _buildDiagnosticsForArchive = null;
+            _mediaBuildExclusive.Release();
             TryDeleteQuiet(_peBuildResultPath);
             TryDeleteQuiet(_peBuildLogPath);
             _peBuildResultPath = null;
@@ -485,8 +692,14 @@ public partial class MainWindow
             return;
         }
 
-        if (_peBuildResultPath == null || !File.Exists(_peBuildResultPath))
+        if (string.IsNullOrEmpty(_peBuildResultPath))
             return;
+
+        if (!File.Exists(_peBuildResultPath))
+        {
+            NotifyBuildStallHintsIfNeeded();
+            return;
+        }
 
         StopPeBuildPollTimer();
         BuildProgressBar.Visibility = Visibility.Collapsed;
@@ -515,13 +728,17 @@ public partial class MainWindow
                 var start = Math.Max(0, lines.Length - take);
                 tail = string.Join(Environment.NewLine, lines.Skip(start));
             }
-        catch
-        {
-            /* ignore */
+            catch
+            {
+                /* ignore */
             }
         }
 
-        var archivedPath = PeBuilderSupportPaths.TryArchiveBuildLog(logPath, code, code == 0 ? "success" : "failed");
+        var diagSnapshot = _buildDiagnosticsForArchive;
+        var archivedPath = PeBuilderSupportPaths.TryArchiveBuildLog(logPath, code, code == 0 ? "success" : "failed",
+            diagSnapshot);
+        _buildDiagnosticsForArchive = null;
+        _mediaBuildExclusive.Release();
 
         TryDeleteQuiet(_peBuildResultPath);
         TryDeleteQuiet(logPath);

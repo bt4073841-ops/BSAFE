@@ -102,4 +102,15 @@ public sealed class BuildRecoveryIsoScriptTests
         Assert.Contains("SkipSourceBuild", text, StringComparison.Ordinal);
         Assert.Contains("param(", text, StringComparison.OrdinalIgnoreCase);
     }
+
+    [Fact]
+    public void Build_RecoveryIso_pe_builder_Adk_forwarding_parameters_stay_in_sync()
+    {
+        var script = File.ReadAllText(Path.Combine(RepoRoot, "tools", "Build-RecoveryIso.ps1"));
+        var main = File.ReadAllText(Path.Combine(RepoRoot, "bsafe_pe_builder", "MainWindow.xaml.cs"));
+        Assert.Contains("$BsafeAdkCopypeCmd", script, StringComparison.Ordinal);
+        Assert.Contains("$BsafeAdkMakeWinPeMediaCmd", script, StringComparison.Ordinal);
+        Assert.Contains("-BsafeAdkCopypeCmd", main, StringComparison.Ordinal);
+        Assert.Contains("-BsafeAdkMakeWinPeMediaCmd", main, StringComparison.Ordinal);
+    }
 }

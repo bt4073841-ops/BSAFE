@@ -436,7 +436,13 @@ function Search-BsafeAdkSplitToolDirs {
         if (-not (Test-Path -LiteralPath $anchor -PathType Container)) { continue }
         try {
             foreach ($mk in [System.IO.Directory]::EnumerateFiles($anchor, 'MakeWinPEMedia.cmd', [System.IO.SearchOption]::AllDirectories)) {
-                $mkDir = [System.IO.Path]::GetDirectoryName($mk)
+                $dir = [System.IO.Path]::GetDirectoryName($mk)
+                if ([string]::IsNullOrWhiteSpace($dir)) { continue }
+                $dn = $dir.TrimEnd('\', '/')
+                if (-not $dn.EndsWith('Oscdimg', [StringComparison]::OrdinalIgnoreCase)) { continue }
+                $coPath = Join-Path $dir 'copype.cmd'
+                if (-not (Test-Path -LiteralPath $coPath)) { continue }
+                $mkDir = $dir
                 break
             }
         }
@@ -469,6 +475,62 @@ function Get-BsafeAssessmentKitRootFromPath {
     return $null
 }
 
+function Set-BsafeAdkDandIEnvironmentFromAssessmentKitRoot {
+    param([Parameter(Mandatory = $true)] [string] $AssessmentKitRoot)
+    try {
+        $adk = [System.IO.Path]::GetFullPath($AssessmentKitRoot.TrimEnd('\', '/'))
+        if ($script:BsafeDandIEnvLastAdkRoot -eq $adk) {
+            return
+        }
+
+        $kitsParent = [System.IO.Path]::GetDirectoryName($adk)
+        if ([string]::IsNullOrWhiteSpace($kitsParent)) { return }
+        $kitsRoot = $kitsParent.TrimEnd('\', '/') + '\'
+        $env:KitsRoot = $kitsRoot
+
+        $wpeRoot = Join-Path $adk 'Windows Preinstallation Environment'
+        $env:WinPERoot = $wpeRoot
+        $env:WinPERootNoArch = $wpeRoot
+
+        $dandI = Join-Path $adk 'Deployment Tools'
+        $env:DandIRoot = $dandI
+
+        $pa = if ($null -ne $env:PROCESSOR_ARCHITECTURE) { $env:PROCESSOR_ARCHITECTURE } else { 'AMD64' }
+        $hostToolArch = switch -Regex ($pa.ToLowerInvariant()) {
+            '^amd64$' { 'amd64'; break }
+            '^arm64$' { 'arm64'; break }
+            '^x86$' { 'x86'; break }
+            default { 'amd64' }
+        }
+
+        $env:OSCDImgRoot = Join-Path $dandI (Join-Path $hostToolArch 'Oscdimg')
+        $env:DISMRoot = Join-Path $dandI (Join-Path $hostToolArch 'DISM')
+        $env:ImagingRoot = Join-Path $dandI (Join-Path $hostToolArch 'Imaging')
+        $env:BCDBootRoot = Join-Path $dandI (Join-Path $hostToolArch 'BCDBoot')
+        $env:WdsmcastRoot = Join-Path $dandI (Join-Path $hostToolArch 'Wdsmcast')
+
+        $env:WindowsSetupRootNoArch = Join-Path $adk 'Windows Setup'
+        $env:USMTRootNoArch = Join-Path $adk 'User State Migration Tool'
+        $env:HelpIndexerRoot = Join-Path $dandI 'HelpIndexer'
+        $env:WSIMRoot = Join-Path $dandI 'WSIM'
+
+        $icd = Join-Path $adk (Join-Path 'Imaging and Configuration Designer' 'x86')
+        if (Test-Path -LiteralPath $icd -PathType Container) {
+            $env:ICDRoot = $icd
+        }
+
+        Write-Host 'ADK: session env aligned with Deployment and Imaging Tools (KitsRoot, WinPERoot, OSCDImgRoot).' -ForegroundColor DarkGray
+        Write-Host "ADK:  KitsRoot=$($env:KitsRoot)" -ForegroundColor DarkGray
+        Write-Host "ADK:  WinPERoot=$($env:WinPERoot)" -ForegroundColor DarkGray
+        Write-Host "ADK:  OSCDImgRoot=$($env:OSCDImgRoot)" -ForegroundColor DarkGray
+
+        $script:BsafeDandIEnvLastAdkRoot = $adk
+    }
+    catch {
+        # non-fatal: copype may still work from a fully configured shell
+    }
+}
+
 function Get-BsafeWinPeArchFromOscdimgDir {
     param([Parameter(Mandatory = $true)] [string] $OscdimgDir)
     try {
@@ -487,6 +549,10 @@ function Test-BsafeAdkWinPeArchSourcePresent {
         [Parameter(Mandatory = $true)] [string] $Arch
     )
     $wpe = Join-Path $AssessmentKitRoot "Windows Preinstallation Environment\$Arch"
+    # copype uses architecture name amd64; some kit trees use a folder named x64 instead.
+    if (-not (Test-Path -LiteralPath $wpe -PathType Container) -and ($Arch -eq 'amd64')) {
+        $wpe = Join-Path $AssessmentKitRoot 'Windows Preinstallation Environment\x64'
+    }
     if (-not (Test-Path -LiteralPath $wpe -PathType Container)) { return $false }
 
     $quick = @(
@@ -505,18 +571,30 @@ function Test-BsafeAdkWinPeArchSourcePresent {
     }
     catch { /* ignore */ }
 
-    # Match BSAFE PE Builder (AdkWinPeProbe): WinPE add-on is present when WinPE_OCs has .cab payloads.
-    $ocs = Join-Path $wpe 'WinPE_OCs'
-    if (Test-Path -LiteralPath $ocs -PathType Container) {
-        try {
-            foreach ($_cab in [System.IO.Directory]::EnumerateFiles($ocs, '*.cab', [System.IO.SearchOption]::AllDirectories)) {
-                if (-not [string]::IsNullOrWhiteSpace($_cab)) { return $true }
-            }
-        }
-        catch { /* ignore */ }
-    }
-
+    # WinPE_OCs with .cab files alone is not sufficient for copype: it still fails with "processor architecture was not found"
+    # when the base winpe.wim payload is missing. Require winpe.wim above; optional cabs are discovered later by DISM.
     return $false
+}
+
+function Get-BsafeFirstWinPeArchWithSources {
+    param([Parameter(Mandatory = $true)] [string] $AssessmentKitRoot)
+    foreach ($a in @(Get-BsafePreferredWinPeCopypeArches)) {
+        if (Test-BsafeAdkWinPeArchSourcePresent -AssessmentKitRoot $AssessmentKitRoot -Arch $a) { return $a }
+    }
+    $wpe = Join-Path $AssessmentKitRoot 'Windows Preinstallation Environment'
+    if (-not (Test-Path -LiteralPath $wpe -PathType Container)) { return $null }
+    try {
+        $skipSubdirs = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+        foreach ($s in @('en-us', 'en-gb', 'neutral', 'common', 'xml', 'skus', 'langpacks', 'fwfiles')) { [void]$skipSubdirs.Add($s) }
+        foreach ($sub in [System.IO.Directory]::EnumerateDirectories($wpe)) {
+            $name = [System.IO.Path]::GetFileName($sub.TrimEnd('\', '/'))
+            if ([string]::IsNullOrWhiteSpace($name)) { continue }
+            if ($skipSubdirs.Contains($name)) { continue }
+            if (Test-BsafeAdkWinPeArchSourcePresent -AssessmentKitRoot $AssessmentKitRoot -Arch $name) { return $name }
+        }
+    }
+    catch { /* ignore */ }
+    return $null
 }
 
 function Get-BsafePreferredWinPeCopypeArches {
@@ -532,8 +610,18 @@ function Set-BsafeChosenWinPeArchFromCopypePath {
     if ([string]::IsNullOrWhiteSpace($CopypeCmdPath)) { return }
     try {
         $dir = [System.IO.Path]::GetDirectoryName($CopypeCmdPath)
-        $a = Get-BsafeWinPeArchFromOscdimgDir -OscdimgDir $dir
-        if ($a) { $script:BsafeChosenWinPeArch = $a }
+        if ([string]::IsNullOrWhiteSpace($dir)) { return }
+        $leaf = [System.IO.Path]::GetFileName($dir.TrimEnd('\', '/'))
+        if ([string]::Equals($leaf, 'Oscdimg', [StringComparison]::OrdinalIgnoreCase)) {
+            $a = Get-BsafeWinPeArchFromOscdimgDir -OscdimgDir $dir
+            if ($a) { $script:BsafeChosenWinPeArch = $a }
+            return
+        }
+        $kitRoot = Get-BsafeAssessmentKitRootFromPath -Path $CopypeCmdPath
+        if (-not [string]::IsNullOrWhiteSpace($kitRoot)) {
+            $picked = Get-BsafeFirstWinPeArchWithSources -AssessmentKitRoot $kitRoot
+            if (-not [string]::IsNullOrWhiteSpace($picked)) { $script:BsafeChosenWinPeArch = $picked }
+        }
     }
     catch { /* ignore */ }
 }
@@ -725,20 +813,64 @@ function Initialize-BsafeAdkForMediaBuild {
     $mkIn = ([string]$BsafeAdkMakeWinPeMediaCmd).Trim().Trim('"')
     if (-not [string]::IsNullOrWhiteSpace($cpIn) -and -not [string]::IsNullOrWhiteSpace($mkIn) -and
         (Test-Path -LiteralPath $cpIn) -and (Test-Path -LiteralPath $mkIn)) {
+        $pathTail = $env:PATH
         $script:BsafeResolvedCopypePath = $cpIn
         $script:BsafeResolvedMakeWinPePath = $mkIn
-        $copypeParent = [System.IO.Path]::GetDirectoryName($cpIn)
         $mkParent = [System.IO.Path]::GetDirectoryName($mkIn)
         $sep = [IO.Path]::PathSeparator
-        $env:PATH = $copypeParent + $sep + $mkParent + $sep + $env:PATH
-        $archHint = Get-BsafeWinPeArchFromOscdimgDir -OscdimgDir $mkParent
-        if ($archHint) { $script:BsafeChosenWinPeArch = $archHint }
+        $kitRoot = Get-BsafeAssessmentKitRootFromPath -Path $cpIn
+        if ([string]::IsNullOrWhiteSpace($kitRoot)) { $kitRoot = Get-BsafeAssessmentKitRootFromPath -Path $mkIn }
+        $picked = $null
+        if (-not [string]::IsNullOrWhiteSpace($kitRoot)) {
+            $picked = Get-BsafeFirstWinPeArchWithSources -AssessmentKitRoot $kitRoot
+            if (-not [string]::IsNullOrWhiteSpace($picked)) {
+                $script:BsafeChosenWinPeArch = $picked
+                Write-Host "ADK: WinPE architecture for copype (from kit sources): $picked" -ForegroundColor DarkGray
+                $oscdCo = Join-Path $kitRoot "Deployment Tools\$picked\Oscdimg\copype.cmd"
+                if ((Test-Path -LiteralPath $oscdCo) -and ($cpIn -like '*\Windows Preinstallation Environment*')) {
+                    $script:BsafeResolvedCopypePath = $oscdCo
+                    Write-Host "ADK: using Deployment Tools Oscdimg copype.cmd for staging (PE had pointed at WPE copype)." -ForegroundColor DarkGray
+                }
+            }
+        }
+        else {
+            $copypeParentHint = [System.IO.Path]::GetDirectoryName($cpIn)
+            $archHint = Get-BsafeWinPeArchFromOscdimgDir -OscdimgDir $copypeParentHint
+            if (-not $archHint) { $archHint = Get-BsafeWinPeArchFromOscdimgDir -OscdimgDir $mkParent }
+            if ($archHint) { $script:BsafeChosenWinPeArch = $archHint }
+        }
+        $copypeParent = [System.IO.Path]::GetDirectoryName($script:BsafeResolvedCopypePath)
+        if ([string]::IsNullOrWhiteSpace($copypeParent)) {
+            $copypeParent = [System.IO.Path]::GetDirectoryName($cpIn)
+        }
+        $env:PATH = $copypeParent + $sep + $mkParent + $sep + $pathTail
+        if (-not [string]::IsNullOrWhiteSpace($kitRoot) -and -not [string]::IsNullOrWhiteSpace($picked)) {
+            $oscdTry = Join-Path $kitRoot "Deployment Tools\$picked\Oscdimg"
+            if ((Test-Path -LiteralPath (Join-Path $oscdTry 'copype.cmd')) -and
+                -not [string]::Equals($copypeParent, $oscdTry, [StringComparison]::OrdinalIgnoreCase)) {
+                $env:PATH = $oscdTry + $sep + $env:PATH
+                Write-Host "ADK: prepended Oscdimg for helper tools (copype runs from WPE folder): $oscdTry" -ForegroundColor DarkGray
+            }
+        }
         Write-Host "ADK tools (explicit paths from PE Builder): copype=$cpIn" -ForegroundColor DarkGray
         Write-Host "ADK tools (explicit paths from PE Builder): MakeWinPEMedia=$mkIn" -ForegroundColor DarkGray
+        $krForEnv = $kitRoot
+        if ([string]::IsNullOrWhiteSpace($krForEnv)) { $krForEnv = Get-BsafeAssessmentKitRootFromPath -Path $script:BsafeResolvedCopypePath }
+        if ([string]::IsNullOrWhiteSpace($krForEnv)) { $krForEnv = Get-BsafeAssessmentKitRootFromPath -Path $script:BsafeResolvedMakeWinPePath }
+        if (-not [string]::IsNullOrWhiteSpace($krForEnv)) {
+            Set-BsafeAdkDandIEnvironmentFromAssessmentKitRoot -AssessmentKitRoot $krForEnv
+        }
         return
     }
 
     Add-BsafeAdkDeploymentToolsToSessionPath
+    $krForEnv2 = Get-BsafeAssessmentKitRootFromPath -Path (Get-BsafeCopypeCmdPathForProbe)
+    if ([string]::IsNullOrWhiteSpace($krForEnv2) -and -not [string]::IsNullOrWhiteSpace($script:BsafeResolvedMakeWinPePath)) {
+        $krForEnv2 = Get-BsafeAssessmentKitRootFromPath -Path $script:BsafeResolvedMakeWinPePath
+    }
+    if (-not [string]::IsNullOrWhiteSpace($krForEnv2)) {
+        Set-BsafeAdkDandIEnvironmentFromAssessmentKitRoot -AssessmentKitRoot $krForEnv2
+    }
 }
 
 function Test-BsafeAdkReadyForCopype {
@@ -770,6 +902,13 @@ function Assert-BsafeWinPeSourcesOrThrow {
     )
     $cp = Get-BsafeCopypeCmdPathForProbe
     if ([string]::IsNullOrWhiteSpace($cp)) { return }
+    try {
+        if (Test-Path -LiteralPath $cp) {
+            $cp = [string](Resolve-Path -LiteralPath $cp).Path
+        }
+    }
+    catch { /* keep original */ }
+
     $kitRoot = Get-BsafeAssessmentKitRootFromPath -Path $cp
     if ([string]::IsNullOrWhiteSpace($kitRoot)) { return }
     if (Test-BsafeAdkWinPeArchSourcePresent -AssessmentKitRoot $kitRoot -Arch $Arch) { return }
@@ -781,11 +920,7 @@ BSAFE: Windows PE staging files for architecture '$Arch' were not found under yo
 Expected WinPE content (for example winpe.wim) under:
   $wpe
 
-This usually means the Windows PE add-on for the Windows ADK is not installed, or its version does not match your ADK.
-
-Fix:
-  - Install the Windows ADK and the Windows PE add-on for the same release from Microsoft.
-  - Verify ...\Windows Preinstallation Environment\$Arch\ exists and contains winpe.wim (often under en-us) or WinPE_OCs with cab payloads.
+If the file exists elsewhere on disk, your Oscdimg tools may point at a different Windows Kits layout than the WinPE payload (junctions, multiple kit versions, or split Program Files paths). Re-run from Deployment and Imaging Tools Environment, or set BSAFE_ADK_OSCDIMG to the Oscdimg folder that sits next to the matching ...\Windows Preinstallation Environment\$Arch\ tree.
 
 See: https://learn.microsoft.com/en-us/windows-hardware/get-started/adk-install
 "@
@@ -796,22 +931,101 @@ function Invoke-BsafeCopype {
         [Parameter(Mandatory = $true)] [string] $Arch,
         [Parameter(Mandatory = $true)] [string] $WorkDirPath
     )
+    $kre = Get-BsafeAssessmentKitRootFromPath -Path (Get-BsafeCopypeCmdPathForProbe)
+    if (-not [string]::IsNullOrWhiteSpace($kre)) {
+        Set-BsafeAdkDandIEnvironmentFromAssessmentKitRoot -AssessmentKitRoot $kre
+    }
     Assert-BsafeWinPeSourcesOrThrow -Arch $Arch
     if (-not [string]::IsNullOrWhiteSpace($script:BsafeResolvedCopypePath)) {
-        & $script:BsafeResolvedCopypePath $Arch $WorkDirPath
+        $oscDir = [System.IO.Path]::GetDirectoryName($script:BsafeResolvedCopypePath)
+        if ([string]::IsNullOrWhiteSpace($oscDir)) {
+            & $script:BsafeResolvedCopypePath $Arch $WorkDirPath
+            return
+        }
+        Push-Location -LiteralPath $oscDir
+        try {
+            # copype.cmd expects to resolve payloads relative to Oscdimg; running from repo root breaks some layouts.
+            & $script:BsafeResolvedCopypePath $Arch $WorkDirPath
+        }
+        finally {
+            Pop-Location
+        }
     }
     else {
-        & copype $Arch $WorkDirPath
+        $cpProbe = Get-BsafeCopypeCmdPathForProbe
+        $oscFromPath = if (-not [string]::IsNullOrWhiteSpace($cpProbe)) { [System.IO.Path]::GetDirectoryName($cpProbe) } else { $null }
+        if (-not [string]::IsNullOrWhiteSpace($oscFromPath) -and (Test-Path -LiteralPath $oscFromPath -PathType Container)) {
+            Push-Location -LiteralPath $oscFromPath
+            try {
+                & copype $Arch $WorkDirPath
+            }
+            finally {
+                Pop-Location
+            }
+        }
+        else {
+            & copype $Arch $WorkDirPath
+        }
     }
 }
 
 function Invoke-BsafeMakeWinPeMedia {
     param([Parameter(Mandatory = $true)] [string[]] $ArgList)
+    $mkProbeForKit = $script:BsafeResolvedMakeWinPePath
+    if ([string]::IsNullOrWhiteSpace($mkProbeForKit)) {
+        try {
+            $cmdMk = Get-Command MakeWinPEMedia.cmd -ErrorAction SilentlyContinue
+            if ($null -ne $cmdMk -and $cmdMk.Source) { $mkProbeForKit = $cmdMk.Source }
+            if ([string]::IsNullOrWhiteSpace($mkProbeForKit)) {
+                $cmdMk2 = Get-Command MakeWinPEMedia -ErrorAction SilentlyContinue
+                if ($null -ne $cmdMk2 -and $cmdMk2.Source) { $mkProbeForKit = $cmdMk2.Source }
+            }
+        }
+        catch { /* ignore */ }
+    }
+    $kreMk = Get-BsafeAssessmentKitRootFromPath -Path $mkProbeForKit
+    if ([string]::IsNullOrWhiteSpace($kreMk)) { $kreMk = Get-BsafeAssessmentKitRootFromPath -Path (Get-BsafeCopypeCmdPathForProbe) }
+    if (-not [string]::IsNullOrWhiteSpace($kreMk)) {
+        Set-BsafeAdkDandIEnvironmentFromAssessmentKitRoot -AssessmentKitRoot $kreMk
+    }
     if (-not [string]::IsNullOrWhiteSpace($script:BsafeResolvedMakeWinPePath)) {
-        & $script:BsafeResolvedMakeWinPePath @ArgList
+        $mkDir = [System.IO.Path]::GetDirectoryName($script:BsafeResolvedMakeWinPePath)
+        if ([string]::IsNullOrWhiteSpace($mkDir)) {
+            & $script:BsafeResolvedMakeWinPePath @ArgList
+            return
+        }
+        Push-Location -LiteralPath $mkDir
+        try {
+            & $script:BsafeResolvedMakeWinPePath @ArgList
+        }
+        finally {
+            Pop-Location
+        }
     }
     else {
-        & MakeWinPEMedia @ArgList
+        $mkProbe = $null
+        try {
+            $cmd = Get-Command MakeWinPEMedia.cmd -ErrorAction SilentlyContinue
+            if ($null -ne $cmd -and $cmd.Source) { $mkProbe = $cmd.Source }
+            if ([string]::IsNullOrWhiteSpace($mkProbe)) {
+                $cmd2 = Get-Command MakeWinPEMedia -ErrorAction SilentlyContinue
+                if ($null -ne $cmd2 -and $cmd2.Source) { $mkProbe = $cmd2.Source }
+            }
+        }
+        catch { /* ignore */ }
+        $mkDir = if (-not [string]::IsNullOrWhiteSpace($mkProbe)) { [System.IO.Path]::GetDirectoryName($mkProbe) } else { $null }
+        if (-not [string]::IsNullOrWhiteSpace($mkDir) -and (Test-Path -LiteralPath $mkDir -PathType Container)) {
+            Push-Location -LiteralPath $mkDir
+            try {
+                & MakeWinPEMedia @ArgList
+            }
+            finally {
+                Pop-Location
+            }
+        }
+        else {
+            & MakeWinPEMedia @ArgList
+        }
     }
 }
 

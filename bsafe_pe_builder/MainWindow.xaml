@@ -84,8 +84,12 @@
                 </Border>
 
                 <Border x:Name="BundledNotePanel" Background="{StaticResource PeCard}" CornerRadius="8" Padding="16" Margin="0,0,0,12" Visibility="Collapsed">
-                    <TextBlock TextWrapping="Wrap" FontSize="13" Foreground="{StaticResource PeMuted}"
-                               Text="This install includes recovery build files (tools, media, and pre-built recovery binaries). You do not need a separate BSAFE source folder."/>
+                    <StackPanel>
+                        <TextBlock TextWrapping="Wrap" FontSize="13" Foreground="{StaticResource PeMuted}"
+                                   Text="This install includes recovery build files (tools, media, and pre-built recovery binaries). You do not need a separate BSAFE source folder."/>
+                        <TextBlock x:Name="BundledIntegrityWarning" Visibility="Collapsed" TextWrapping="Wrap" Margin="0,10,0,0"
+                                   FontSize="12" Foreground="#F87171"/>
+                    </StackPanel>
                 </Border>
 
                 <Expander Header="Advanced" Foreground="#E8ECF8" Margin="0,0,0,12">
@@ -96,10 +100,13 @@
                         <TextBox x:Name="RepoPathBox" Margin="0,8,0,0" MinHeight="28" Padding="6,4"
                                  ToolTip="Optional. Empty = install folder or auto-detected repo."/>
                         <CheckBox x:Name="ChkPublishOnly" Margin="0,12,0,0" Foreground="#E8ECF8"
-                                  Content="Publish only (-SkipIso): MSBuild and dotnet publish, no WinPE media"/>
+                                  Content="Publish only (-SkipIso): MSBuild and dotnet publish, no WinPE media"
+                                  Checked="OnPublishOnlyChanged" Unchecked="OnPublishOnlyChanged"/>
                         <StackPanel Orientation="Horizontal" Margin="0,12,0,0">
                             <Button Content="Copy PowerShell command" Click="OnCopyCliClick"/>
                             <Button Content="Copy last build log path" Click="OnCopyLastBuildLogPathClick"/>
+                            <Button Content="Copy diagnostics" Margin="8,0,0,0" Click="OnCopyDiagnosticsClick"
+                                    ToolTip="Repo, PowerShell, ADK tool paths, OS, and support paths for troubleshooting."/>
                         </StackPanel>
                     </StackPanel>
                 </Expander>

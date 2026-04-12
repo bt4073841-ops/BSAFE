@@ -25,7 +25,11 @@ internal static class PeBuilderSupportPaths
     /// <see cref="LastBuildMetaPath"/> with exit code and outcome for support.
     /// </summary>
     /// <returns>The path to last-build.log if the file was written; otherwise null.</returns>
-    internal static string? TryArchiveBuildLog(string? sessionLogPath, int exitCode, string outcome)
+    internal static string? TryArchiveBuildLog(
+        string? sessionLogPath,
+        int exitCode,
+        string outcome,
+        PeBuildDiagnosticsSnapshot? diagnostics = null)
     {
         try
         {
@@ -56,6 +60,8 @@ internal static class PeBuilderSupportPaths
             meta.AppendLine("UtcIso=" + DateTime.UtcNow.ToString("O"));
             meta.AppendLine("ExitCode=" + exitCode);
             meta.AppendLine("Outcome=" + outcome);
+            if (diagnostics != null)
+                diagnostics.AppendMetaLines(meta);
             meta.AppendLine("SessionLog=" + (sessionLogPath ?? ""));
             meta.AppendLine("ArchivedLastBuildLog=" + (archived ? LastBuildLogPath : "(not written)"));
             File.WriteAllText(LastBuildMetaPath, meta.ToString());
