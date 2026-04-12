@@ -1,25 +1,27 @@
 #!/bin/sh
-# Recovery UI: must run here so a plain "exec openbox-session" session still gets the browser.
+# Recovery UI: openbox-autostart runs this script with "sh" and waits for it to finish before Openbox
+# starts. Do not block on "wait" here (that leaves a blank X + root cursor). Spawn with nohup so
+# background jobs survive when this shell exits (avoids SIGHUP when the autostart sh ends).
 if [ -x /usr/local/sbin/bsafe-openbox-autostart ]; then
   if [ -z "${DBUS_SESSION_BUS_ADDRESS:-}" ] && command -v dbus-run-session >/dev/null 2>&1; then
-    dbus-run-session -- /usr/local/sbin/bsafe-openbox-autostart &
+    nohup dbus-run-session -- /usr/local/sbin/bsafe-openbox-autostart >>/tmp/bsafe-openbox.log 2>&1 &
   else
-    /usr/local/sbin/bsafe-openbox-autostart &
+    nohup /usr/local/sbin/bsafe-openbox-autostart >>/tmp/bsafe-openbox.log 2>&1 &
   fi
 fi
 # Maximize (not fullscreen) so the Openbox title bar stays visible and matches the web UI frame.
-(
-  sleep 1.5
-  i=0
-  while [ "$i" -lt 40 ]; do
-    for pat in Chromium chromium "Google Chrome" Firefox firefox Epiphany epiphany Web "GNOME Web" org.gnome.Epiphany; do
-      wid=$(wmctrl -l 2>/dev/null | grep -i "$pat" | head -n 1 | awk '{print $1}')
-      if [ -n "$wid" ]; then
-        wmctrl -i -r "$wid" -b remove,fullscreen 2>/dev/null || true
-        wmctrl -i -r "$wid" -b add,maximized_vert,maximized_horz 2>/dev/null && exit 0
-      fi
-    done
-    i=$((i + 1))
-    sleep 0.35
+nohup sh >>/tmp/bsafe-wmctrl.log 2>&1 <<'WMCTRL' &
+sleep 1.5
+i=0
+while [ "$i" -lt 40 ]; do
+  for pat in Chromium chromium "Google Chrome" Firefox firefox Epiphany epiphany Web "GNOME Web" org.gnome.Epiphany; do
+    wid=$(wmctrl -l 2>/dev/null | grep -i "$pat" | head -n 1 | awk '{print $1}')
+    if [ -n "$wid" ]; then
+      wmctrl -i -r "$wid" -b remove,fullscreen 2>/dev/null || true
+      wmctrl -i -r "$wid" -b add,maximized_vert,maximized_horz 2>/dev/null && exit 0
+    fi
   done
-) &
+  i=$((i + 1))
+  sleep 0.35
+done
+WMCTRL

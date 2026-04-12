@@ -4,13 +4,26 @@ using System.Linq;
 using System.Text;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Media;
 using System.Windows.Threading;
 
 namespace Bsafe.PeBuilder;
 
 public partial class MainWindow
 {
+    private static readonly SolidColorBrush AdkStatusCheckingBrush = CreateFrozenBrush(170, 180, 200);
+    private static readonly SolidColorBrush AdkStatusOkBrush = CreateFrozenBrush(130, 200, 150);
+    private static readonly SolidColorBrush AdkStatusWarnBrush = CreateFrozenBrush(251, 191, 36);
+
+    private static SolidColorBrush CreateFrozenBrush(byte r, byte g, byte b)
+    {
+        var brush = new SolidColorBrush(Color.FromRgb(r, g, b));
+        brush.Freeze();
+        return brush;
+    }
     private DispatcherTimer? _peBuildPollTimer;
+    private DispatcherTimer? _usbAutoRefreshTimer;
+    private bool _usbAutoRefreshHooked;
     private string? _peBuildLogPath;
     private string? _peBuildResultPath;
     private DateTime _peBuildPollDeadline;
@@ -24,6 +37,16 @@ public partial class MainWindow
     {
         InitializeComponent();
         Loaded += OnLoaded;
+        Activated += (_, _) =>
+        {
+            if (RbUsb?.IsChecked == true)
+                RefreshUsbCombo();
+        };
+        Closing += (_, _) =>
+        {
+            _usbAutoRefreshTimer?.Stop();
+            StopPeBuildPollTimer();
+        };
     }
 
     private void OnLoaded(object sender, RoutedEventArgs e)
@@ -43,9 +66,9 @@ public partial class MainWindow
 
         SyncOutputPanels();
         AdkStatusText.Text = "Checking Windows ADK and WinPE…";
-        AdkStatusText.Foreground = new System.Windows.Media.SolidColorBrush(
-            System.Windows.Media.Color.FromRgb(170, 180, 200));
-        SetStatus("Checking removable drives and ADK (first open may take a few seconds)…");
+        AdkStatusText.Foreground = AdkStatusCheckingBrush;
+        SetStatus("Checking USB drives and ADK (first open may take a few seconds)…");
+        EnsureUsbAutoRefreshHook();
 
         Dispatcher.BeginInvoke(
             () =>
@@ -55,6 +78,7 @@ public partial class MainWindow
                     RefreshAdkUi();
                     RefreshUsbCombo();
                     SetStatus("Ready.");
+                    UpdateUsbAutoRefreshTimerRunning();
                 }
                 catch (Exception ex)
                 {
@@ -73,24 +97,50 @@ public partial class MainWindow
     {
         AdkWinPeProbe.DetectAdkWinPe(out var ok, out var msg);
         AdkStatusText.Text = msg;
-        AdkStatusText.Foreground = ok
-            ? new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(130, 200, 150))
-            : new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(251, 191, 36));
+        AdkStatusText.Foreground = ok ? AdkStatusOkBrush : AdkStatusWarnBrush;
     }
 
     private void RefreshUsbCombo()
     {
         UsbCombo.Items.Clear();
-        foreach (var (letter, label) in AdkWinPeProbe.ListRemovableUsbDrives())
+        foreach (var (letter, label) in UsbDriveProbe.ListUsbBuildTargets(FindPowerShellExe()))
             UsbCombo.Items.Add(new ComboBoxItem { Content = label, Tag = letter.ToString() });
         if (UsbCombo.Items.Count == 0)
             UsbCombo.Items.Add(new ComboBoxItem
             {
-                Content = "(No removable drive detected — connect USB, then Refresh drives)",
+                Content = "(No USB target found — plug in your stick, then Refresh USB list)",
                 IsEnabled = false
             });
         else
             UsbCombo.SelectedIndex = 0;
+    }
+
+    private void EnsureUsbAutoRefreshHook()
+    {
+        if (_usbAutoRefreshHooked) return;
+        _usbAutoRefreshHooked = true;
+        _usbAutoRefreshTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(3.5) };
+        _usbAutoRefreshTimer.Tick += (_, _) =>
+        {
+            if (RbUsb.IsChecked != true) return;
+            if (ChkAutoRefreshUsb.IsChecked != true) return;
+            if (!StartButton.IsEnabled) return;
+            RefreshUsbCombo();
+        };
+
+        ChkAutoRefreshUsb.Checked += (_, _) => UpdateUsbAutoRefreshTimerRunning();
+        ChkAutoRefreshUsb.Unchecked += (_, _) => UpdateUsbAutoRefreshTimerRunning();
+        RbUsb.Checked += (_, _) => UpdateUsbAutoRefreshTimerRunning();
+        RbIso.Checked += (_, _) => UpdateUsbAutoRefreshTimerRunning();
+    }
+
+    private void UpdateUsbAutoRefreshTimerRunning()
+    {
+        if (_usbAutoRefreshTimer is null) return;
+        if (RbUsb.IsChecked == true && ChkAutoRefreshUsb.IsChecked == true)
+            _usbAutoRefreshTimer.Start();
+        else
+            _usbAutoRefreshTimer.Stop();
     }
 
     private void SyncOutputPanels()
@@ -105,7 +155,11 @@ public partial class MainWindow
         IsoPanel.Visibility = usb ? Visibility.Collapsed : Visibility.Visible;
     }
 
-    private void OnOutputModeChanged(object sender, RoutedEventArgs e) => SyncOutputPanels();
+    private void OnOutputModeChanged(object sender, RoutedEventArgs e)
+    {
+        SyncOutputPanels();
+        UpdateUsbAutoRefreshTimerRunning();
+    }
 
     private void OnSetupDocsClick(object sender, RoutedEventArgs e)
     {
@@ -116,7 +170,7 @@ public partial class MainWindow
     private void OnMicrosoftAdkClick(object sender, RoutedEventArgs e)
     {
         OpenUrl(AdkWinPeProbe.MicrosoftAdkUrl);
-        SetStatus("Microsoft hosts the ADK downloads.");
+        SetStatus("On the Microsoft page: download the ADK for your Windows version, run it, and select Deployment Tools plus Windows PE.");
     }
 
     private void OnRefreshAdkClick(object sender, RoutedEventArgs e)
@@ -124,12 +178,14 @@ public partial class MainWindow
         RefreshAdkUi();
         RefreshUsbCombo();
         SetStatus("Refreshed ADK status and USB list.");
+        UpdateUsbAutoRefreshTimerRunning();
     }
 
     private void OnRefreshUsbClick(object sender, RoutedEventArgs e)
     {
         RefreshUsbCombo();
         SetStatus("USB list refreshed.");
+        UpdateUsbAutoRefreshTimerRunning();
     }
 
     private void OpenUrl(string url)
@@ -176,6 +232,32 @@ public partial class MainWindow
                ?? RepoPathHelper.FindRepoRootFrom(Environment.CurrentDirectory);
     }
 
+    private void OnCopyLastBuildLogPathClick(object sender, RoutedEventArgs e)
+    {
+        var path = PeBuilderSupportPaths.LastBuildLogPath;
+        if (!File.Exists(path))
+        {
+            MessageBox.Show(this,
+                "No archived log file yet. After you run a build, the full transcript is copied to last-build.log under:\n\n" +
+                PeBuilderSupportPaths.DataDirectory,
+                "BSAFE PE Builder",
+                MessageBoxButton.OK,
+                MessageBoxImage.Information);
+            return;
+        }
+
+        try
+        {
+            Clipboard.SetText(path);
+            SetStatus("Copied last build log path to the clipboard.");
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(this, "Copy failed: " + ex.Message, "BSAFE PE Builder", MessageBoxButton.OK,
+                MessageBoxImage.Warning);
+        }
+    }
+
     private void OnCopyCliClick(object sender, RoutedEventArgs e)
     {
         var repo = ResolveRepoRoot();
@@ -191,7 +273,7 @@ public partial class MainWindow
             !TryGetSelectedUsbLetter(out _))
         {
             MessageBox.Show(this,
-                "USB mode needs a drive: pick a removable drive, or type one drive letter under Advanced.",
+                "USB mode needs a drive: pick one from the list, or type its drive letter next to the list.",
                 "BSAFE PE Builder",
                 MessageBoxButton.OK,
                 MessageBoxImage.Warning);
@@ -216,6 +298,22 @@ public partial class MainWindow
         }
     }
 
+    private static void AppendQuotedPsArg(StringBuilder sb, string switchName, string value)
+    {
+        sb.Append(' ').Append(switchName).Append(" \"");
+        sb.Append(value.Replace("\"", "\\\""));
+        sb.Append('"');
+    }
+
+    /// <summary>Forwards resolved ADK tool paths from the same probe as the green status line (no PATH guessing in the elevated script).</summary>
+    private static void AppendAdkToolForwardArgs(StringBuilder sb)
+    {
+        if (!AdkWinPeProbe.TryGetAdkToolPaths(out var copype, out var mk))
+            return;
+        AppendQuotedPsArg(sb, "-BsafeAdkCopypeCmd", copype);
+        AppendQuotedPsArg(sb, "-BsafeAdkMakeWinPeMediaCmd", mk);
+    }
+
     /// <summary>Appends space-prefixed script parameters (PowerShell switch style).</summary>
     private void AppendScriptParams(StringBuilder sb, out bool usbMode, out char? usbLetter, string? repoForBundledCheck = null)
     {
@@ -232,6 +330,8 @@ public partial class MainWindow
             sb.Append(" -SkipIso");
             return;
         }
+
+        AppendAdkToolForwardArgs(sb);
 
         if (RbUsb.IsChecked == true)
         {
@@ -293,18 +393,12 @@ public partial class MainWindow
         {
             if (!TryGetSelectedUsbLetter(out var letter))
             {
-                MessageBox.Show(this, "Select a USB drive, or type a drive letter under Advanced.", "BSAFE PE Builder",
+                MessageBox.Show(this, "Select a USB drive from the list, or type its drive letter next to the list.", "BSAFE PE Builder",
                     MessageBoxButton.OK, MessageBoxImage.Warning);
                 return;
             }
 
             var friendly = letter + ":";
-            var manual = (ManualUsbLetter.Text ?? "").Trim();
-            if (manual.Length == 1 && char.IsLetter(manual[0]))
-                friendly = char.ToUpperInvariant(manual[0]) + ":";
-            else if (UsbCombo.SelectedItem is ComboBoxItem cbi && cbi.Tag is string t && t.Length == 1 &&
-                     char.IsLetter(t[0]) && cbi.Content != null)
-                friendly = cbi.Content.ToString() ?? friendly;
             var r = MessageBox.Show(this,
                 "This will erase the selected volume and write a BSAFE WinPE recovery USB.\n\nSelected: " + friendly +
                 "\n\nContinue?", "Confirm USB target", MessageBoxButton.YesNo, MessageBoxImage.Warning,
@@ -321,6 +415,8 @@ public partial class MainWindow
 
         try
         {
+            StopPeBuildPollTimer();
+
             var ps = FindPowerShellExe();
             var session = Guid.NewGuid().ToString("N");
             _peBuildLogPath = Path.Combine(Path.GetTempPath(), $"BSAFE-PeBuilder-{session}.log");
@@ -346,14 +442,16 @@ public partial class MainWindow
 
             StartButton.IsEnabled = false;
             BuildProgressBar.Visibility = Visibility.Visible;
+            _usbAutoRefreshTimer?.Stop();
             SetStatus(
                 "Accept the UAC prompt. The build runs in the background; this window shows the result when it finishes (often several minutes). " +
                 "If something fails early, check that bsafe_ui\\RecoveryMedia is present next to this app.");
 
             _peBuildPollDeadline = DateTime.UtcNow.AddHours(6);
-            _peBuildPollTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(500) };
-            _peBuildPollTimer.Tick += OnPeBuildPollTick;
-            _peBuildPollTimer.Start();
+            var poll = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(500) };
+            poll.Tick += OnPeBuildPollTick;
+            _peBuildPollTimer = poll;
+            poll.Start();
         }
         catch (Exception ex)
         {
@@ -366,11 +464,12 @@ public partial class MainWindow
     {
         if (DateTime.UtcNow > _peBuildPollDeadline)
         {
-            _peBuildPollTimer?.Stop();
-            _peBuildPollTimer = null;
+            StopPeBuildPollTimer();
             BuildProgressBar.Visibility = Visibility.Collapsed;
             StartButton.IsEnabled = true;
+            UpdateUsbAutoRefreshTimerRunning();
             var logHint = string.IsNullOrEmpty(_peBuildLogPath) ? "" : _peBuildLogPath;
+            PeBuilderSupportPaths.TryArchiveBuildLog(_peBuildLogPath, -1, "timeout");
             TryDeleteQuiet(_peBuildResultPath);
             TryDeleteQuiet(_peBuildLogPath);
             _peBuildResultPath = null;
@@ -378,7 +477,8 @@ public partial class MainWindow
             SetStatus("Build wait timed out. If the build is still running, check Task Manager for PowerShell.");
             MessageBox.Show(this,
                 "No result file appeared within six hours. If PowerShell is still running, wait for it to finish; otherwise check ADK installation and try again.\n\n" +
-                (string.IsNullOrEmpty(logHint) ? "" : "Log (if created): " + logHint),
+                (string.IsNullOrEmpty(logHint) ? "" : "Temporary log (if created): " + logHint + "\n\n") +
+                PeBuilderSupportPaths.SupportDataDirectoryHint(),
                 "BSAFE PE Builder",
                 MessageBoxButton.OK,
                 MessageBoxImage.Warning);
@@ -388,10 +488,10 @@ public partial class MainWindow
         if (_peBuildResultPath == null || !File.Exists(_peBuildResultPath))
             return;
 
-        _peBuildPollTimer?.Stop();
-        _peBuildPollTimer = null;
+        StopPeBuildPollTimer();
         BuildProgressBar.Visibility = Visibility.Collapsed;
         StartButton.IsEnabled = true;
+        UpdateUsbAutoRefreshTimerRunning();
 
         var code = 1;
         try
@@ -415,22 +515,29 @@ public partial class MainWindow
                 var start = Math.Max(0, lines.Length - take);
                 tail = string.Join(Environment.NewLine, lines.Skip(start));
             }
-            catch
-            {
-                /* ignore */
+        catch
+        {
+            /* ignore */
             }
         }
+
+        var archivedPath = PeBuilderSupportPaths.TryArchiveBuildLog(logPath, code, code == 0 ? "success" : "failed");
 
         TryDeleteQuiet(_peBuildResultPath);
         TryDeleteQuiet(logPath);
         _peBuildResultPath = null;
         _peBuildLogPath = null;
 
+        var supportNote = string.IsNullOrEmpty(archivedPath)
+            ? PeBuilderSupportPaths.SupportDataDirectoryHint()
+            : "Full build transcript (last run): " + archivedPath;
+
         if (code == 0)
         {
             SetStatus("Build finished successfully.");
             MessageBox.Show(this,
-                "Recovery media build completed successfully.\n\nOutput is under dist next to this application (USB or ISO, depending on what you chose).",
+                "Recovery media build completed successfully.\n\nOutput is under dist next to this application (USB or ISO, depending on what you chose).\n\n" +
+                supportNote,
                 "BSAFE PE Builder",
                 MessageBoxButton.OK,
                 MessageBoxImage.Information);
@@ -440,7 +547,7 @@ public partial class MainWindow
             SetStatus("Build failed. See the message for details.");
             var detail = string.IsNullOrWhiteSpace(tail) ? "(No log excerpt.)" : tail;
             MessageBox.Show(this,
-                $"Build stopped with exit code {code}.\n\nLast log lines:\n\n{detail}",
+                $"Build stopped with exit code {code}.\n\nLast log lines:\n\n{detail}\n\n{supportNote}",
                 "BSAFE PE Builder",
                 MessageBoxButton.OK,
                 MessageBoxImage.Warning);
@@ -490,5 +597,13 @@ public partial class MainWindow
         }
 
         return false;
+    }
+
+    private void StopPeBuildPollTimer()
+    {
+        if (_peBuildPollTimer is null) return;
+        _peBuildPollTimer.Stop();
+        _peBuildPollTimer.Tick -= OnPeBuildPollTick;
+        _peBuildPollTimer = null;
     }
 }

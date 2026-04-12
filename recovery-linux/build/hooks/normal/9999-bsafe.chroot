@@ -11,6 +11,7 @@ if [ ! -f /opt/bsafe-recovery-web/server.py ]; then
 fi
 chmod 0755 /usr/local/sbin/bsafe-openbox-autostart 2>/dev/null || true
 chmod 0755 /usr/local/sbin/bsafe-nodm-xsession 2>/dev/null || true
+chmod 0755 /usr/local/sbin/bsafe-lightdm-session 2>/dev/null || true
 chmod 0755 /usr/local/sbin/bsafe-gui-teardown.sh 2>/dev/null || true
 chmod 0755 /usr/local/sbin/bsafe-recovery-menu 2>/dev/null || true
 # Convenience name (operators often look for "bsafe"); main binary stays bsafe-recovery.
@@ -24,6 +25,16 @@ chmod 0644 /etc/skel/.profile 2>/dev/null || true
 chmod 0755 /etc/skel/.xsession 2>/dev/null || true
 chmod 0755 /etc/xdg/openbox/autostart 2>/dev/null || true
 chmod 0755 /etc/skel/.config/openbox/autostart 2>/dev/null || true
+# systemd warns if unit files are executable or world-writable (common when includes were on drvfs).
+for f in \
+  /etc/systemd/system/bsafe-recovery-web.service \
+  /etc/systemd/system/bsafe-gui-teardown.service \
+  /etc/systemd/system/bsafe-graphical-vt.service \
+  /etc/systemd/system/lightdm.service.d/bsafe-after-web.conf; do
+  [ -f "$f" ] && chmod 0644 "$f"
+done
+[ -f /etc/lightdm/lightdm.conf.d/70-bsafe-autologin.conf ] && chmod 0644 /etc/lightdm/lightdm.conf.d/70-bsafe-autologin.conf
+[ -f /etc/lightdm/lightdm-gtk-greeter.conf.d/99-bsafe-splash.conf ] && chmod 0644 /etc/lightdm/lightdm-gtk-greeter.conf.d/99-bsafe-splash.conf
 # Match WinPE-style Openbox chrome (usr/share/themes/Bsafe).
 if [ -f /etc/xdg/openbox/rc.xml ] && [ -d /usr/share/themes/Bsafe/openbox-3 ]; then
   sed -i 's/<name>Clearlooks<\/name>/<name>Bsafe<\/name>/' /etc/xdg/openbox/rc.xml
@@ -34,40 +45,40 @@ fi
 if [ -f /etc/dconf/db/local.d/50-bsafe-epiphany ] && command -v dconf >/dev/null 2>&1; then
   dconf update 2>/dev/null || true
 fi
-# Raster full-viewport splash for feh + Plymouth (1920x1080: black field + centered banner; avoids stretched banner-only PNG).
+# Full-viewport splash.png for feh (graphical session). Plymouth is not used on this ISO (noplymouth on cmdline).
+# rsvg-convert must run with cwd = SVG dir so xlink:href PNGs resolve.
 if command -v rsvg-convert >/dev/null 2>&1 && [ -f /usr/share/bsafe-recovery/splash.svg ]; then
-  rsvg-convert -w 1920 -h 1080 -o /usr/share/bsafe-recovery/splash.png /usr/share/bsafe-recovery/splash.svg 2>/dev/null || true
+  if ( cd /usr/share/bsafe-recovery && rsvg-convert -w 1920 -h 1080 -o splash.png splash.svg ); then
+    chmod 0644 /usr/share/bsafe-recovery/splash.png 2>/dev/null || true
+  else
+    echo "9999-bsafe.chroot: WARNING: rsvg-convert splash.svg failed (check bsafe-banner-dark.png beside splash.svg)." >&2
+  fi
+fi
+if [ ! -f /usr/share/bsafe-recovery/splash.png ] && [ -f /usr/share/bsafe-recovery/banner-main.png ]; then
+  cp -f /usr/share/bsafe-recovery/banner-main.png /usr/share/bsafe-recovery/splash.png 2>/dev/null || true
   chmod 0644 /usr/share/bsafe-recovery/splash.png 2>/dev/null || true
-  cp -f /usr/share/bsafe-recovery/splash.png /usr/share/bsafe-recovery/plymouth-bg.png 2>/dev/null || true
-  chmod 0644 /usr/share/bsafe-recovery/plymouth-bg.png 2>/dev/null || true
 fi
-if [ ! -f /usr/share/bsafe-recovery/plymouth-bg.png ] && [ -f /usr/share/bsafe-recovery/banner-main.png ]; then
-  cp -f /usr/share/bsafe-recovery/banner-main.png /usr/share/bsafe-recovery/plymouth-bg.png 2>/dev/null || true
-  chmod 0644 /usr/share/bsafe-recovery/plymouth-bg.png 2>/dev/null || true
-fi
-# Stock Ubuntu Plymouth themes often stay installed and win over bsafe in initramfs alternatives.
+# Remove Plymouth entirely (no plymouthd, no plymouth-quit-wait, no text splash). Rebuild initrd without it.
+# Ubuntu live pulls plymouth via recommends; purge can fail if something still Depends. Always mask the
+# blocking units so boot cannot hang at "plymouth-quit-wait.service/start ... no limit" (see README).
 if command -v apt-get >/dev/null 2>&1; then
-  DEBIAN_FRONTEND=noninteractive apt-get remove -y \
-    plymouth-theme-ubuntu-text \
-    plymouth-theme-ubuntu-logo \
-    plymouth-theme-spinner \
-    2>/dev/null || true
-fi
-if [ -f /usr/share/bsafe-recovery/plymouth-bg.png ] && [ -f /usr/share/plymouth/themes/bsafe/bsafe.plymouth ]; then
-  # plymouthd.conf (includes) sets Theme=bsafe; still register alternatives and rebuild initrd
-  # so Ubuntu does not keep ubuntu-text (purple screen + word "ubuntu" + dots) in the initramfs.
-  if command -v plymouth-set-default-theme >/dev/null 2>&1; then
-    if ! plymouth-set-default-theme -R bsafe; then
-      echo "9999-bsafe.chroot: WARNING: plymouth-set-default-theme -R bsafe failed (see above)." >&2
+  pkgs=$(dpkg-query -W -f '${Package}\n' 2>/dev/null | grep -E '^plymouth' || true)
+  if [ -n "$pkgs" ]; then
+    echo "9999-bsafe.chroot: purging Plymouth packages" >&2
+    # shellcheck disable=SC2086
+    if ! env DEBIAN_FRONTEND=noninteractive apt-get purge -y $pkgs; then
+      echo "9999-bsafe.chroot: WARNING: apt-get purge Plymouth failed (masking units anyway)." >&2
     fi
+    env DEBIAN_FRONTEND=noninteractive apt-get autoremove -y 2>/dev/null || true
   fi
-  if command -v update-alternatives >/dev/null 2>&1; then
-    update-alternatives --install /usr/share/plymouth/themes/default.plymouth default.plymouth \
-      /usr/share/plymouth/themes/bsafe/bsafe.plymouth 200 2>/dev/null || true
-    update-alternatives --set default.plymouth /usr/share/plymouth/themes/bsafe/bsafe.plymouth 2>/dev/null || true
-  fi
-  if command -v update-initramfs >/dev/null 2>&1; then
-    update-initramfs -u -k all 2>/dev/null || true
+fi
+mkdir -p /etc/systemd/system
+for u in plymouth-quit-wait plymouth-start plymouth-read-write; do
+  ln -sf /dev/null "/etc/systemd/system/${u}.service"
+done
+if command -v update-initramfs >/dev/null 2>&1; then
+  if ! update-initramfs -u -k all; then
+    echo "9999-bsafe.chroot: WARNING: update-initramfs failed after Plymouth removal." >&2
   fi
 fi
 # Power off / reboot for the web UI is granted via polkit (99-bsafe-recovery.rules), not sudoers.
@@ -96,6 +107,8 @@ printf '%s\n' "BSAFE recovery Linux live image. Expect: /usr/bin/bsafe-recovery 
   echo "/usr/local/sbin/bsafe-recovery-menu"
   echo "/usr/local/sbin/bsafe-openbox-autostart"
   echo "/usr/local/sbin/bsafe-nodm-xsession"
+  echo "/usr/local/sbin/bsafe-lightdm-session"
+  echo "/usr/share/xsessions/bsafe-recovery.desktop"
   echo "/usr/local/sbin/bsafe-gui-teardown.sh"
   echo "/etc/systemd/system/bsafe-gui-teardown.service"
   echo "/etc/systemd/logind.conf.d/bsafe.conf"
@@ -107,6 +120,8 @@ printf '%s\n' "BSAFE recovery Linux live image. Expect: /usr/bin/bsafe-recovery 
   echo "/etc/systemd/system/bsafe-graphical-vt.service"
   echo "/etc/systemd/system/lightdm.service.d/bsafe-after-web.conf"
   echo "/etc/lightdm/lightdm.conf.d/70-bsafe-autologin.conf"
+  echo "/etc/lightdm/lightdm-gtk-greeter.conf.d/99-bsafe-splash.conf"
+  echo "/var/lib/AccountsService/users/user"
   echo "/etc/polkit-1/rules.d/99-bsafe-recovery.rules"
   echo "/etc/xdg/openbox/autostart"
   echo "/etc/skel/.profile"
@@ -114,11 +129,8 @@ printf '%s\n' "BSAFE recovery Linux live image. Expect: /usr/bin/bsafe-recovery 
   echo "/etc/skel/.config/gtk-3.0/settings.ini"
   echo "/usr/share/themes/Bsafe/openbox-3/themerc"
   echo "/etc/dconf/db/local.d/50-bsafe-epiphany"
-  echo "/etc/plymouth/plymouthd.conf"
-  echo "/usr/share/plymouth/themes/bsafe/bsafe.plymouth"
   echo "/usr/share/bsafe-recovery/splash.svg"
   echo "/usr/share/bsafe-recovery/splash.png"
-  echo "/usr/share/bsafe-recovery/plymouth-bg.png"
   echo "/usr/share/bsafe-recovery/bsafe-shield.png"
   echo "/usr/share/bsafe-recovery/bsafe-banner-dark.png"
   find /opt/bsafe-recovery-web -type f 2>/dev/null | LC_ALL=C sort
@@ -138,9 +150,40 @@ fi
 systemctl disable nodm.service 2>/dev/null || true
 printf '%s\n' '/usr/sbin/lightdm' > /etc/X11/default-display-manager 2>/dev/null || true
 
+# LightDM often prefers AccountsService's per-user XSession over lightdm.conf autologin-session.
+# Without this, autologin may stay on stock "openbox" (Ubuntu Xsession chain) and miss bsafe-nodm-xsession.
+mkdir -p /var/lib/AccountsService/users
+printf '%s\n' '[User]' 'SystemAccount=false' 'XSession=bsafe-recovery' > /var/lib/AccountsService/users/user
+chmod 0644 /var/lib/AccountsService/users/user
+
 # Order: iwd before user-facing UI; graphical vt last.
 systemctl enable iwd.service
 systemctl enable bsafe-recovery-web.service
 systemctl enable bsafe-gui-teardown.service
+
+# lightdm.service ships with the lightdm package. If the unit is missing, apt in the chroot did not
+# install it (broken stage, mirror glitch, or list drift). Install then enable, or fail clearly.
+lightdm_ok=
+for p in /usr/lib/systemd/system/lightdm.service /lib/systemd/system/lightdm.service; do
+  if [ -f "$p" ]; then
+    lightdm_ok=1
+    break
+  fi
+done
+if [ -z "$lightdm_ok" ] && command -v apt-get >/dev/null 2>&1; then
+  echo "9999-bsafe.chroot: no lightdm.service on disk; installing lightdm" >&2
+  env DEBIAN_FRONTEND=noninteractive apt-get install -y lightdm lightdm-gtk-greeter || true
+  for p in /usr/lib/systemd/system/lightdm.service /lib/systemd/system/lightdm.service; do
+    if [ -f "$p" ]; then
+      lightdm_ok=1
+      break
+    fi
+  done
+fi
+if [ -z "$lightdm_ok" ]; then
+  echo "9999-bsafe.chroot: ERROR: lightdm is required but lightdm.service is missing under /usr/lib or /lib." >&2
+  exit 1
+fi
 systemctl enable lightdm.service
+
 systemctl enable bsafe-graphical-vt.service

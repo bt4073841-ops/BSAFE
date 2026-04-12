@@ -1,18 +1,13 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<!-- Full-viewport 16:9. Raster deps: bsafe-shield.png + bsafe-banner-dark.png (from recovery-linux/assets/branding/). -->
+<!-- Full-viewport 16:9: solid blue field + centered BSAFE wordmark only. Raster dep: bsafe-banner-dark.png -->
 <svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="1920" height="1080" viewBox="0 0 1920 1080">
   <defs>
-    <linearGradient id="bannerBg" x1="0%" y1="0%" x2="0%" y2="100%">
-      <stop offset="0%" style="stop-color:#2d6ea8"/>
-      <stop offset="100%" style="stop-color:#1a4a78"/>
+    <linearGradient id="screenBlue" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" style="stop-color:#2d6ea8"/>
+      <stop offset="1" style="stop-color:#1a4a78"/>
     </linearGradient>
   </defs>
-  <rect width="1920" height="1080" fill="#000000"/>
-  <g transform="translate(480 410)">
-    <rect x="0" y="0" width="960" height="280" rx="10" ry="10" fill="url(#bannerBg)"/>
-    <image x="40" y="68" width="144" height="144" xlink:href="bsafe-shield.png" preserveAspectRatio="xMidYMid meet"/>
-    <text x="540" y="118" text-anchor="middle" fill="#f8faff" font-family="DejaVu Sans, Liberation Sans, sans-serif" font-size="44" font-weight="600">BSAFE Recovery</text>
-    <text x="540" y="158" text-anchor="middle" fill="#c8d8f0" font-family="DejaVu Sans, Liberation Sans, sans-serif" font-size="18">Web console loading - Alt+F1 text shell - bsafe-recovery-menu</text>
-    <image x="90" y="172" width="780" height="88" xlink:href="bsafe-banner-dark.png" preserveAspectRatio="xMidYMid meet"/>
-  </g>
+  <rect width="1920" height="1080" fill="url(#screenBlue)"/>
+  <!-- Centered banner PNG (shield + BSAFE); bounding box scales proportionally -->
+  <image x="210" y="440" width="1500" height="200" xlink:href="bsafe-banner-dark.png" preserveAspectRatio="xMidYMid meet"/>
 </svg>

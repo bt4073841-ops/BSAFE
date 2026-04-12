@@ -12,10 +12,10 @@ There is **one** live-ISO directory in the repo: **`recovery-linux/`**. Subfolde
 |------|------|
 | **`recovery-linux/build/`** | `build-debian-live.sh`, hooks, chroot **includes**; this is what runs **live-build**. |
 | **`recovery-linux/recovery-webui/`** | Python server + static web UI, staged into the ISO as **`/opt/bsafe-recovery-web`**. |
-| **`recovery-linux/assets/`** | **`assets/branding/`** PNGs (shield + banner) for Plymouth/feh splash and the web header; optional **`banner-main.png`** for GRUB fallback (else **`bsafe_ui/Assets/banner-main.png`**). |
+| **`recovery-linux/assets/`** | **`assets/branding/`** PNGs (shield + banner) for **feh** / web header; optional **`banner-main.png`** as **`splash.png`** fallback (else **`bsafe_ui/Assets/banner-main.png`**). |
 | **`bsafe_recovery_linux/`** at **repo root** | **C++** **`bsafe-recovery`**; **CMake** compiles it during **`build-debian-live.sh`** and installs **`/usr/bin/bsafe-recovery`** on the ISO. |
 
-If you build from **`/mnt/d/...`** in WSL, **`run-wsl-or-native-build.sh`** rsyncs a copy under **`/tmp/bsafe-recovery-linux-build/`**. That is a **build cache**, not a second source tree you maintain.
+If you build from **`/mnt/d/...`** in WSL, **`build-live-iso.sh`** rsyncs **`recovery-linux/`** and **`bsafe_recovery_linux/`** under **`/tmp/bsafe-recovery-linux-build/`** before running **live-build**. That is a **build cache**, not a second source tree you maintain.
 
 ## This ISO is not WinPE (recovery “UI” here)
 
@@ -32,14 +32,17 @@ If you want the **identical** WPF binary as on Windows, stay on the **WinPE** pi
    ```bash
    sudo bash /mnt/d/BSAFE/recovery-linux/install-build-deps.sh
    ```
-   (Adjust the path if your repo is not on `D:`.)
+   (Adjust the path if your repo is not on `D:`. Installs **live-build**, **CMake**, **QEMU**, **OVMF**, etc.)
 
-2. **Build the ISO** (takes a while; run as root or let the wrapper use `sudo`):
+2. **Build the ISO** (single script; preflight + drvfs rsync + **live-build**). From repo root in WSL:
+
    ```bash
    export BSAFE_COPY_ISO_TO_WINDOWS=/mnt/d/BSAFE/dist
    mkdir -p "$BSAFE_COPY_ISO_TO_WINDOWS"
-   bash /mnt/d/BSAFE/recovery-linux/build/run-wsl-or-native-build.sh
+   bash recovery-linux/build-live-iso.sh
    ```
+
+   **Try the ISO in QEMU:** `bash recovery-linux/tools/boot-iso-qemu.sh /path/to/the.iso` (opens a normal QEMU window; pass extra **QEMU** flags at the end if you need them).
 
 3. **Flash the stick on Windows** with [Rufus](https://rufus.ie/):
    - **Device:** your USB stick (for example **`F:`** when it is the empty target drive; Rufus lists the whole device, not only the letter).
@@ -62,7 +65,7 @@ If you want the **identical** WPF binary as on Windows, stay on the **WinPE** pi
 export BSAFE_LIVE_BOOT_VERBOSE=1
 export BSAFE_BOOTAPPEND_EXTRA='nomodeset'
 sudo ./build-debian-live.sh
-# or:  BSAFE_LIVE_BOOT_VERBOSE=1 BSAFE_BOOTAPPEND_EXTRA='nomodeset' bash run-wsl-or-native-build.sh
+# or:  BSAFE_LIVE_BOOT_VERBOSE=1 BSAFE_BOOTAPPEND_EXTRA='nomodeset' bash recovery-linux/build-live-iso.sh
 ```
 
 **`BSAFE_LIVE_BOOT_VERBOSE=1`** drops **`quiet`** and turns on **`systemd.show_status`** so the last kernel/systemd line before a hang is visible. **`nomodeset`** forces a simpler display path (try a **wired** USB keyboard on a **USB2** port if input still does nothing). You can add other space-separated tokens in **`BSAFE_BOOTAPPEND_EXTRA`** (e.g. **`acpi_osi=Linux`**) for one-off experiments.
@@ -83,7 +86,7 @@ By default **`build-debian-live.sh` deletes `recovery-linux/work/live-build/`** 
 | **`BSAFE_LB_KEEP_WORK=1`** | Keeps **`work/live-build/`** itself so **`lb build`** can skip finished stages when inputs are unchanged; also keeps the **CMake** build under that tree. |
 | **`BSAFE_LB_CACHE_STAGES`** | Optional; if set, passed to **`lb config --cache-stages`** (e.g. **`bootstrap chroot`**) to snapshot whole stages. **Large on disk**; only if you know you want it. |
 
-**Faster iteration:** export **`BSAFE_LB_KEEP_WORK=1`** before **`run-wsl-or-native-build.sh`** or **`build-debian-live.sh`**. Use a **full** clean (unset **`BSAFE_LB_KEEP_WORK`**) after you change the live **distribution**, change the package set in a breaking way, or if **live-build** misbehaves. If apt acts strange after a distro bump, clear **`/var/cache/bsafe-live-build`** once.
+**Faster iteration:** export **`BSAFE_LB_KEEP_WORK=1`** before **`recovery-linux/build-live-iso.sh`** or **`build/build-debian-live.sh`**. Use a **full** clean (unset **`BSAFE_LB_KEEP_WORK`**) after you change the live **distribution**, change the package set in a breaking way, or if **live-build** misbehaves. If apt acts strange after a distro bump, clear **`/var/cache/bsafe-live-build`** once.
 
 ## Important limitation
 
@@ -106,9 +109,10 @@ Linux live images ship **broad Wi‑Fi firmware** (**linux-firmware** / **firmwa
 | `recovery-webui/` | **Python** **stdlib** server + static web app; copied to **`/opt/bsafe-recovery-web`** on the ISO. |
 | **`bsafe-recovery`** | Built from **`bsafe_recovery_linux/`** during **`build-debian-live.sh`** and installed to **`/usr/bin`** on the ISO (same repo checkout required). |
 | `assets/branding/` | **`bsafe-shield.png`**, **`bsafe-banner-dark.png`** (from **`bsafe_assets/resources/`**); copied into the ISO by **`build-debian-live.sh`**. |
-| `assets/` | Optional **`banner-main.png`** for GRUB (or rely on **`bsafe_ui/Assets/banner-main.png`**). |
-| `Build-FromWindows.ps1` | **Windows:** runs the build inside **WSL**, **rsyncs off `/mnt/...`** to `/tmp`, copies the finished **`.iso`** to **`dist/`** (repo root). |
-| `build/run-wsl-or-native-build.sh` | **WSL/Linux:** same rsync trick when the repo is on drvfs; optional **`BSAFE_COPY_ISO_TO_WINDOWS`** (e.g. `/mnt/d/BSAFE/dist`). |
+| `assets/` | Optional **`banner-main.png`** (fallback **`splash.png`** if **`rsvg-convert`** fails). **BIOS isolinux** and **UEFI `efiboot.img`** use a full-viewport PNG from **`includes/usr/share/bsafe-recovery/splash.svg`** via **`rsvg-convert`** (see **`build/bootloaders/isolinux/stdmenu.cfg`** for menu colors). |
+| `build-live-iso.sh` | **Only build entry you need:** preflight, drvfs → **`/tmp`** rsync when required, **`sudo ./build/build-debian-live.sh`**, optional **`BSAFE_COPY_ISO_TO_WINDOWS`**. |
+| `tools/boot-iso-qemu.sh` | Boot an **`.iso`** in **QEMU** with a simple **`qemu-system-x86_64`** line (install **`qemu-system-x86`**). |
+| `Build-FromWindows.ps1` | **Windows:** runs **`build-live-iso.sh`** in **WSL**, copies the **`.iso`** to **`dist/`**. |
 
 ## One-command flows (“make it so”)
 
@@ -122,7 +126,7 @@ Default output: **`dist\*.iso`** at the repo root (folder is gitignored). Overri
 
 **WSL default distro:** if `*` is **docker-desktop**, the script uses **Ubuntu-24.04** (or another distro with `/bin/bash`) automatically.
 
-**Sudo:** `live-build` must run as root. From an IDE or automation there is **no TTY** for a password. Either open an **Ubuntu terminal** and run `bash recovery-linux/build/run-wsl-or-native-build.sh`, or configure **passwordless sudo** in WSL for your user. Otherwise the wrapper exits with an error instead of hanging.
+**Sudo:** `live-build` must run as root. From an IDE or automation there is **no TTY** for a password. Open an **Ubuntu terminal** and run **`bash recovery-linux/build-live-iso.sh`**, or configure **passwordless sudo** in WSL.
 
 **Ubuntu 24.04 `lb config`:** that release uses an older-compatible `lb config` surface (no `--bootloaders` / `--debootstrap-options`). `build-debian-live.sh` probes `lb config --help` and passes the right flags for both Ubuntu and Debian hosts.
 
@@ -143,16 +147,10 @@ sudo ./write-usb.sh "$(ls -t ../work/live-build/*.iso 2>/dev/null | head -1)" /d
 **WSL but repo only exists under `/mnt/d/...`:** run the same script from a WSL shell (no PowerShell required):
 
 ```bash
-bash /mnt/d/BSAFE/recovery-linux/build/run-wsl-or-native-build.sh
+bash /mnt/d/BSAFE/recovery-linux/build-live-iso.sh
 ```
 
-It syncs to **`/tmp/bsafe-recovery-linux-build`**, runs **`sudo ./build-debian-live.sh`**, and leaves the ISO there unless you set:
-
-```bash
-export BSAFE_COPY_ISO_TO_WINDOWS=/mnt/d/BSAFE/dist
-mkdir -p "$BSAFE_COPY_ISO_TO_WINDOWS"
-bash /mnt/d/BSAFE/recovery-linux/build/run-wsl-or-native-build.sh
-```
+Same with **`BSAFE_COPY_ISO_TO_WINDOWS`** set if you want the **`.iso`** copied to **`dist/`** on the Windows drive.
 
 ## Requirements (build host)
 
@@ -231,18 +229,20 @@ sudo ./build-debian-live.sh
 
 ## Look and feel
 
-Boot uses **quiet** kernel output where possible. **Plymouth** should show the **bsafe** theme (BSAFE Recovery artwork) after **`splash`** on the kernel cmdline, not the stock Ubuntu purple “ubuntu” + dots screen: **`/etc/plymouth/plymouthd.conf`** forces **`Theme=bsafe`**, the chroot hook runs **`plymouth-set-default-theme`**, **`update-alternatives`** for **`default.plymouth`**, and **`update-initramfs`** so the initramfs matches. If you still see Ubuntu’s text splash, rebuild so **`9999-bsafe.chroot`** runs with **`plymouth-bg.png`** present (from **`splash.svg`** via **`rsvg-convert`**).
+Boot uses **`quiet noplymouth`** on the live kernel cmdline (no **`splash`**, no **Plymouth**), plus **`console=ttyS0`** if you want serial boot logs (for example **`qemu … -display none -serial stdio`**): faster path to **LightDM**, no **plymouth-quit-wait**, no animated “Plymouth running” text mode, and no KMS handoff from **plymouthd** to **X**. Branding is the same **`splash.png`** (from **`splash.svg`**) end to end: **UEFI GRUB** shows the PNG for **2 seconds** before the default entry boots; **BIOS isolinux** keeps **`MENU BACKGROUND`** visible for **~3 seconds** (**`TIMEOUT 30`** in 0.1s units). **LightDM** autologins immediately (**`autologin-user-timeout=0`**); **Openbox** **`feh`** shows **`splash.png`** until **`/api/health`** responds, then **`feh`** is closed **before** the browser starts so it cannot cover the kiosk window. There is **no Plymouth** on this path. The chroot hook **purges every installed package whose name starts with `plymouth`**, **masks** **`plymouth-quit-wait`**, **`plymouth-start`**, and **`plymouth-read-write`** under **`/etc/systemd/system/`** (so boot cannot stall on quit-wait even if a package slips back in), and runs **`update-initramfs`** so the initramfs matches.
 
-**LightDM** autologins **`user`** into **Openbox** (`openbox-session`), then **`/etc/xdg/openbox/autostart`** runs **`bsafe-openbox-autostart`**, which opens a browser toward **`http://127.0.0.1:8765/`**. **`~/.xsession`** still runs **`bsafe-nodm-xsession`** for **`startx`**-style use only. **`bsafe-openbox-autostart`** shows a full-screen **`feh`** splash (**`splash.png`**) until **`wget`** can reach **`/api/health`**, then starts the browser and dismisses **`feh`**. Browser order: **Chromium** when packaged as a real **.deb**, else **Epiphany** in **application-mode** (not kiosk; some WebKit builds showed a blank window on minimal X). **`Firefox`** is not installed on Ubuntu ISOs by default (noble+ **`firefox`** is often a snap). **`bsafe-recovery-web.service`** runs **`python3 /opt/bsafe-recovery-web/server.py`** as **`user`** on **127.0.0.1** only, ordered **before** **`lightdm.service`**. On **tty1** you get a short hint instead of the auto **dialog** menu when **LightDM** is enabled; run **`bsafe-recovery-menu`** for the text UI. Optional **`banner-main.png`** remains available for **`fbi`** from a shell; **dialog** still uses **`/etc/dialogrc`**.
+**LightDM** autologins **`user`** into the **`bsafe-recovery`** X session (`/usr/share/xsessions/bsafe-recovery.desktop` → **`bsafe-lightdm-session`** → **`openbox-session`**), avoiding Ubuntu’s stock **`/etc/X11/Xsession`** path for the default **`openbox`** session. **`/var/lib/AccountsService/users/user`** sets **`XSession=bsafe-recovery`** so LightDM does not prefer AccountsService over **`autologin-session`** and keep a stock session. **`/etc/xdg/openbox/autostart`** starts **`bsafe-openbox-autostart`** and the **wmctrl** loop with **`nohup … &`** (never a blocking **`wait`**) because **`openbox-autostart`** runs that script to completion **before** Openbox starts; blocking there leaves a blank **X** with only the root cursor. **`~/.xsession`** still runs **`bsafe-nodm-xsession`** for **`startx`**-style use only. **`bsafe-openbox-autostart`** waits for **`/api/health`**, dismisses fullscreen **`feh`**, then starts the browser toward **`http://127.0.0.1:8765/`**. Browser order: **Chromium** when packaged as a real **.deb**, else **Epiphany** in **application-mode** (not kiosk; some WebKit builds showed a blank window on minimal X). **`Firefox`** is not installed on Ubuntu ISOs by default (noble+ **`firefox`** is often a snap). **`bsafe-recovery-web.service`** runs **`python3 /opt/bsafe-recovery-web/server.py`** as **`user`** on **127.0.0.1** only, ordered **before** **`lightdm.service`**. On **tty1** you get a short hint instead of the auto **dialog** menu when **LightDM** is enabled; run **`bsafe-recovery-menu`** for the text UI. Optional **`banner-main.png`** remains available for **`fbi`** from a shell; **dialog** still uses **`/etc/dialogrc`**.
 
 To hack the UI, edit **`recovery-linux/recovery-webui/static/`** and rebuild the ISO. Optional env: **`BSAFE_RECOVERY_WEB_BIND`**, **`BSAFE_RECOVERY_WEB_PORT`**, **`BSAFE_RECOVERY_BIN`**. Optional **`CHROMIUM_EXTRA_FLAGS`** (e.g. **`--no-sandbox`**) is appended when launching Chromium if you customize the live image.
 
 ### Troubleshooting: “it crashes” or blank graphical session
 
-1. **Separate boot hang vs session hang:** A **blinking cursor** after firmware with almost no text is often **kernel/graphics** (see **`BSAFE_LIVE_BOOT_VERBOSE=1`** and **`nomodeset`** earlier in this README). A **visible X background** with a small terminal but **no browser** is often **browser packaging** (addressed above for Ubuntu/Firefox) or **Epiphany/WebKit** GPU issues; the script already sets **`LIBGL_ALWAYS_SOFTWARE=1`**, **`WEBKIT_DISABLE_DMABUF_RENDERER=1`**, and **`GSK_RENDERER=cairo`**.
-2. **Check the web server:** On **tty1** (or **Alt+F1**): `curl -sS http://127.0.0.1:8765/api/health` should return JSON **`"ok": true`**. If it fails, `systemctl status bsafe-recovery-web.service` and `journalctl -u bsafe-recovery-web.service -b --no-pager`.
-3. **Try the text UI:** `bsafe-recovery-menu` does not depend on X or a browser.
-4. **CLI:** `bsafe-recovery version` confirms the embedded binary runs; a segfault here points at **glibc/OpenSSL/build**, not the browser.
+1. **Stuck on `plymouth-quit-wait.service` (systemd status “running … / no limit”):** That unit waits for Plymouth to finish. **Rebuild** with a current **`9999-bsafe.chroot`** (purge + **systemd masks**). Older ISOs without masks can hang here if Plymouth never signals completion. There is no practical reason to keep Plymouth on this recovery image.
+2. **Separate boot hang vs session hang:** A **blinking cursor** after firmware with almost no text is often **kernel/graphics** (see **`BSAFE_LIVE_BOOT_VERBOSE=1`** and **`nomodeset`** earlier in this README). A **visible X background** with a small terminal but **no browser** is often **browser packaging** (addressed above for Ubuntu/Firefox) or **Epiphany/WebKit** GPU issues; the script already sets **`LIBGL_ALWAYS_SOFTWARE=1`**, **`WEBKIT_DISABLE_DMABUF_RENDERER=1`**, and **`GSK_RENDERER=cairo`**.
+3. **Check the web server:** On **tty1** (or **Alt+F1**): `curl -sS http://127.0.0.1:8765/api/health` should return JSON **`"ok": true`**. If it fails, `systemctl status bsafe-recovery-web.service` and `journalctl -u bsafe-recovery-web.service -b --no-pager`.
+4. **Try the text UI:** `bsafe-recovery-menu` does not depend on X or a browser.
+5. **CLI:** `bsafe-recovery version` confirms the embedded binary runs; a segfault here points at **glibc/OpenSSL/build**, not the browser.
+6. **Black X with only a cursor:** On **tty1**, `cat /var/lib/AccountsService/users/user` should list **`XSession=bsafe-recovery`**. **`tail -80 /tmp/bsafe-session.log`** shows whether **`bsafe-nodm-xsession`** waited for **X** and started **`openbox-session`**; **`tail -80 /tmp/bsafe-openbox.log`** covers the browser launcher. If **`XSession`** is **`openbox`** or **`ubuntu`**, LightDM never ran **`bsafe-lightdm-session`**. If **Openbox** never appears, try the ISO’s **safe graphics** entry (**`nomodeset`**). After ~18s without **Openbox**, **`xmessage`** may pop a hint on **X** (no WM required).
 
 ## Release integration checklist (maintainers)
 
@@ -255,7 +255,7 @@ Use this before calling a Linux ISO “good to ship”:
 | **Chroot hook** | **`9999-bsafe.chroot`** runs: **`/usr/bin/bsafe-recovery`**, **`/opt/bsafe-recovery-web/server.py`**, **`systemctl enable`** for **iwd**, **bsafe-recovery-web**, **lightdm**, **bsafe-graphical-vt**. |
 | **Web UI vs CLI** | **`recovery-webui/static/app.js`** ops match **`server.py`** **`build_argv`** (including **`.bdm`** manifest names). |
 | **`--at` resolution** | **`manifest_resolve.cpp`** considers both **`.bsm`** and **`.bdm`** when picking a prefix match. |
-| **Graphical stack** | **`NODM_XSESSION=/etc/X11/Xsession`**, **`dbus-x11`**, **`xserver-xorg-video-modesetting`**. **`~/.config/openbox/autostart`** ends with **`wait`** so kiosk jobs are not dropped. Ubuntu ISO: **Epiphany** with **`WEBKIT_FORCE_SANDBOX=0`**. **`bsafe-openbox-autostart`** waits on **`/api/health`** then launches browser. |
+| **Graphical stack** | **`NODM_XSESSION=/etc/X11/Xsession`**, **`dbus-x11`**, **`xserver-xorg-video-modesetting`**. Openbox autostart uses **`nohup`** for long-running kiosk jobs so they survive autostart shell exit without blocking **`openbox --startup`**. Ubuntu ISO: **Epiphany** with **`WEBKIT_FORCE_SANDBOX=0`**. **`bsafe-openbox-autostart`** waits on **`/api/health`** then launches browser. |
 | **Power / reboot** | Polkit rule **`99-bsafe-recovery.rules`**; **`busctl`** calls **logind** (works for user **`user`**). |
 | **UEFI** | Ubuntu: **`0800-bsafe-efibootimg.binary`** present; **`LB_BOOTAPPEND_LIVE`** synced into embedded GRUB cfg. |
 | **Line endings** | Hooks copied from Windows use **`sed -i 's/\r$//'`** so **`/bin/sh`** shebangs are not broken. |

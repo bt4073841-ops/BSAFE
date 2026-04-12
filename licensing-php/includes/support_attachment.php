@@ -49,6 +49,23 @@ function bsafe_support_process_upload(?array $file): array
         'image/webp' => true,
         'text/plain' => true,
     ];
+
+    /** @var array{0:int,1:int,2:int}|false $imgProbe */
+    $imgProbe = @getimagesizefromstring($raw);
+    $typeMap = [
+        IMAGETYPE_JPEG => 'image/jpeg',
+        IMAGETYPE_PNG => 'image/png',
+        IMAGETYPE_GIF => 'image/gif',
+        IMAGETYPE_WEBP => 'image/webp',
+    ];
+    // Browsers and mobile often send application/octet-stream; finfo can be wrong for pasted / "blob" uploads.
+    if (empty($allowedMime[$mime]) && $imgProbe !== false) {
+        $itProbe = (int) ($imgProbe[2] ?? 0);
+        if (!empty($typeMap[$itProbe])) {
+            $mime = $typeMap[$itProbe];
+        }
+    }
+
     if (empty($allowedMime[$mime])) {
         return ['ok' => false, 'error' => 'Only images (JPEG, PNG, GIF, WebP) or plain text (.txt) are allowed.'];
     }
@@ -61,32 +78,35 @@ function bsafe_support_process_upload(?array $file): array
     }
 
     if (strpos($mime, 'image/') === 0) {
-        $info = @getimagesizefromstring($raw);
+        $info = $imgProbe !== false ? $imgProbe : @getimagesizefromstring($raw);
         if ($info === false) {
             return ['ok' => false, 'error' => 'File is not a valid image.'];
         }
-        $typeMap = [
-            IMAGETYPE_JPEG => 'image/jpeg',
-            IMAGETYPE_PNG => 'image/png',
-            IMAGETYPE_GIF => 'image/gif',
-            IMAGETYPE_WEBP => 'image/webp',
-        ];
         $it = (int) ($info[2] ?? 0);
-        if (empty($typeMap[$it]) || $typeMap[$it] !== $mime) {
-            return ['ok' => false, 'error' => 'Image type does not match file contents.'];
+        if (empty($typeMap[$it])) {
+            return ['ok' => false, 'error' => 'Unsupported image format (use JPEG, PNG, GIF, or WebP).'];
         }
+        $mimeFromBytes = $typeMap[$it];
+        // Trust decoded pixels over finfo when they disagree (common for octet-stream uploads).
+        $mime = $mimeFromBytes;
         $okExt = [
             'image/jpeg' => ['jpg', 'jpeg'],
             'image/png' => ['png'],
             'image/gif' => ['gif'],
             'image/webp' => ['webp'],
         ];
+        if ($ext === '') {
+            $ext = $mime === 'image/jpeg' ? 'jpg' : ($mime === 'image/png' ? 'png' : ($mime === 'image/gif' ? 'gif' : 'webp'));
+        }
         if (!in_array($ext, $okExt[$mime], true)) {
-            return ['ok' => false, 'error' => 'Image file extension must match the format (e.g. .png for PNG).'];
+            return ['ok' => false, 'error' => 'Image file extension must match the format (e.g. .png for PNG), or leave the name without an extension.'];
         }
     } else {
+        if ($ext === '') {
+            $ext = 'txt';
+        }
         if ($ext !== 'txt') {
-            return ['ok' => false, 'error' => 'Text attachments must use a .txt file.'];
+            return ['ok' => false, 'error' => 'Text attachments must use a .txt file (or no extension for plain text).'];
         }
         if (strpos($raw, "\0") !== false) {
             return ['ok' => false, 'error' => 'Text file appears to contain binary data.'];

@@ -64,7 +64,7 @@
           <tr><td><code>bsafe_recovery_linux/</code> (repo root)</td><td>CMake builds <code>bsafe-recovery</code>; invoked during <code>build-debian-live.sh</code></td></tr>
           <tr><td><code>recovery-linux/install-build-deps.sh</code></td><td>One-shot apt install for build hosts (WSL/Ubuntu/Debian)</td></tr>
           <tr><td><code>recovery-linux/Build-FromWindows.ps1</code></td><td>Runs build inside WSL, copies <code>.iso</code> to <code>dist/</code></td></tr>
-          <tr><td><code>recovery-linux/build/run-wsl-or-native-build.sh</code></td><td>Rsync from drvfs to <code>/tmp</code> when needed, then <code>sudo ./build-debian-live.sh</code></td></tr>
+          <tr><td><code>recovery-linux/build-live-iso.sh</code></td><td>Preflight, rsync from drvfs to <code>/tmp</code> when needed, then <code>sudo ./build/build-debian-live.sh</code></td></tr>
           <tr><td><code>recovery-linux/build/write-usb.sh</code></td><td><code>dd</code> hybrid ISO to whole disk (Linux)</td></tr>
         </tbody>
       </table>
@@ -80,7 +80,7 @@
       <h3>Commands (reference)</h3>
       <pre>cd recovery-linux/build
 sudo ./build-debian-live.sh</pre>
-      <p>Windows (WSL): <code>powershell -File recovery-linux\Build-FromWindows.ps1</code> or <code>bash recovery-linux/build/run-wsl-or-native-build.sh</code>. Optional <code>export BSAFE_COPY_ISO_TO_WINDOWS=/mnt/d/BSAFE/dist</code> before the bash wrapper.</p>
+      <p>Windows (WSL): <code>powershell -File recovery-linux\Build-FromWindows.ps1</code> or <code>bash recovery-linux/build-live-iso.sh</code>. Optional <code>export BSAFE_COPY_ISO_TO_WINDOWS=/mnt/d/BSAFE/dist</code>.</p>
       <h3>Cache and iteration knobs</h3>
       <table>
         <thead><tr><th>Variable</th><th>Effect</th></tr></thead>
@@ -106,9 +106,9 @@ sudo ./build-debian-live.sh</pre>
       <ul>
         <li><strong>Account:</strong> <code>user</code> (passwordless sudo is not required for normal recovery UI; power actions use polkit + logind).</li>
         <li><strong>Graphics:</strong> Often <strong>tty7</strong> (<kbd>Alt</kbd>+<kbd>F7</kbd>). Text consoles <kbd>Alt</kbd>+<kbd>F1</kbd>…<kbd>F6</kbd>.</li>
-        <li><strong>Early boot splash:</strong> Kernel cmdline includes <code>splash</code>. <code>/etc/plymouth/plymouthd.conf</code> sets <code>Theme=bsafe</code>. The chroot hook runs <code>plymouth-set-default-theme</code>, <code>update-alternatives</code> for <code>default.plymouth</code>, and <code>update-initramfs</code> so you see BSAFE artwork instead of Ubuntu&rsquo;s purple &ldquo;ubuntu&rdquo; + dots (if the theme still shows Ubuntu, the hook did not run or <code>plymouth-bg.png</code> was missing).</li>
-        <li><strong>Stack:</strong> <strong>LightDM</strong> autologins <code>user</code> into <strong>Openbox</strong> (<code>openbox-session</code>). <code>/etc/xdg/openbox/autostart</code> runs <code>bsafe-openbox-autostart</code>, which shows a full-screen <strong>feh</strong> image (<code>splash.png</code>) until <code>wget</code> can reach <code>/api/health</code>, then starts the browser. <code>~/.xsession</code> still runs <code>bsafe-nodm-xsession</code> for <code>startx</code>-style use only. Browser order: Chromium when installed as a real .deb, else Epiphany in <strong>application-mode</strong>, else Firefox kiosk, else Chrome, else xterm + <code>bsafe-recovery-menu</code>.</li>
-        <li><strong>Branding:</strong> Solid desktop <code>#000000</code> (splash-aligned), Openbox theme <strong>Bsafe</strong>, Plymouth theme <strong>bsafe</strong>, Chromium <code>--app</code> or Epiphany application-mode for an app-like window.</li>
+        <li><strong>Early boot:</strong> Live kernel cmdline uses <code>quiet noplymouth</code> (no Plymouth, no <code>splash</code>), so there is no <code>plymouthd</code>, no <code>plymouth-quit-wait</code> delay, and no text-mode Plymouth banner. The chroot hook purges <code>plymouth*</code> packages and rebuilds initramfs. Branding is the BIOS/UEFI menu background plus <code>feh</code> after login. The ISO build replaces stock isolinux <code>stdmenu.cfg</code> / menu title with BSAFE colors and rasterises <code>splash.svg</code> for isolinux <code>MENU BACKGROUND</code> and UEFI <code>efiboot.img</code>.</li>
+        <li><strong>Stack:</strong> <strong>LightDM</strong> autologins <code>user</code> into the <strong>bsafe-recovery</strong> X session (<code>bsafe-recovery.desktop</code> → <code>bsafe-lightdm-session</code> → <code>openbox-session</code>), not the stock <code>openbox</code> session (avoids Ubuntu&rsquo;s <code>/etc/X11/Xsession</code> glue). <code>/var/lib/AccountsService/users/user</code> pins <code>XSession=bsafe-recovery</code> so LightDM does not ignore <code>autologin-session</code> in favour of AccountsService. <code>/etc/xdg/openbox/autostart</code> runs <code>bsafe-openbox-autostart</code> and the wmctrl loop under <code>nohup … &amp;</code> (not a blocking <code>wait</code>), because <code>openbox-autostart</code> must finish before Openbox starts. <code>~/.xsession</code> still runs <code>bsafe-nodm-xsession</code> for <code>startx</code>-style use only. Browser order: Chromium when installed as a real .deb, else Epiphany in <strong>application-mode</strong>, else Firefox kiosk, else Chrome, else xterm + <code>bsafe-recovery-menu</code>.</li>
+        <li><strong>Branding:</strong> Solid desktop <code>#000000</code> (splash-aligned), Openbox theme <strong>Bsafe</strong>, Chromium <code>--app</code> or Epiphany application-mode for an app-like window.</li>
         <li><strong>GRUB:</strong> UEFI menu may include <strong>BSAFE Recovery (safe graphics, verbose)</strong> with <code>nomodeset</code> for difficult panels/GPUs.</li>
       </ul>
 

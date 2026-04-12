@@ -23,6 +23,10 @@ apt-get install -y \
   debian-archive-keyring \
   build-essential \
   cmake \
-  libssl-dev
-echo "OK. Next: export BSAFE_COPY_ISO_TO_WINDOWS=/mnt/d/BSAFE/dist && mkdir -p \"\$BSAFE_COPY_ISO_TO_WINDOWS\""
-echo "Then:  bash /path/to/BSAFE/recovery-linux/build/run-wsl-or-native-build.sh"
+  libssl-dev \
+  qemu-system-x86 \
+  ovmf
+echo "OK. Installed live-build stack, bsafe-recovery build tools, QEMU + OVMF."
+echo "Build ISO:  bash /path/to/BSAFE/recovery-linux/build-live-iso.sh"
+echo "Optional:    export BSAFE_COPY_ISO_TO_WINDOWS=/mnt/d/BSAFE/dist && mkdir -p \"\$BSAFE_COPY_ISO_TO_WINDOWS\""
+echo "Boot ISO in QEMU:  bash /path/to/BSAFE/recovery-linux/tools/boot-iso-qemu.sh /path/to/file.iso"

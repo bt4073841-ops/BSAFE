@@ -12,12 +12,12 @@ WORK="$RECOVERY_LINUX/work/live-build"
 BSAFE_CLI_SRC="$REPO_ROOT/bsafe_recovery_linux"
 
 # WSL drvfs (/mnt/c, /mnt/d, …) often breaks debootstrap (tar extract fails) and leaves a broken chroot;
-# follow-up errors can look like env/apt-get noise. Build from ext4 via run-wsl-or-native-build.sh instead.
+# follow-up errors can look like env/apt-get noise. Build from ext4 via recovery-linux/build-live-iso.sh instead.
 RECOVERY_LINUX_REAL=$(readlink -f "$RECOVERY_LINUX")
 if [[ "$RECOVERY_LINUX_REAL" == /mnt/* ]]; then
   echo "ERROR: recovery-linux is on drvfs ($RECOVERY_LINUX_REAL). Do not run this script here." >&2
   echo "From the BSAFE repo root (any path), run:" >&2
-  echo "  bash recovery-linux/build/run-wsl-or-native-build.sh" >&2
+  echo "  bash recovery-linux/build-live-iso.sh" >&2
   echo "That copies recovery-linux + bsafe_recovery_linux under /tmp and runs the ISO build there." >&2
   exit 1
 fi
@@ -99,12 +99,14 @@ LB_HELP="$(lb config --help 2>&1 || true)"
 bsafe_bootappend_live() {
   local mid v
   if [ "${BSAFE_LIVE_BOOT_VERBOSE:-0}" = "1" ]; then
-    mid="loglevel=7 systemd.show_status=yes"
+    # Verbose: no Plymouth (same rationale as default; avoids text splash + quit-wait stalls).
+    mid="noplymouth loglevel=7 systemd.show_status=yes"
   else
-    # splash: activates Plymouth (branded full-screen image until X/LightDM); quiet keeps kernel text minimal.
-    mid="quiet splash loglevel=3 systemd.show_status=no"
+    # Recovery ISO: no Plymouth (no splash=, no plymouthd). GRUB/isolinux + feh carry branding; faster boot to LightDM.
+    mid="quiet noplymouth loglevel=3 systemd.show_status=no"
   fi
-  v="boot=live components ${mid} username=user hostname=bsafe-live"
+  # console=ttyS0: optional serial console (e.g. qemu -serial stdio -display none).
+  v="boot=live components ${mid} console=ttyS0 username=user hostname=bsafe-live"
   if [ -n "${BSAFE_BOOTAPPEND_EXTRA:-}" ]; then
     v="${v} ${BSAFE_BOOTAPPEND_EXTRA}"
   fi
@@ -288,6 +290,57 @@ bsafe_seed_ubuntu_isolinux_bootloader() {
 }
 bsafe_seed_ubuntu_isolinux_bootloader
 
+# BSAFE isolinux/vesamenu + UEFI GRUB splash: full raster from splash.svg (not Ubuntu menu colors / banner-only).
+bsafe_finish_bootloader_graphics() {
+  local id svg tmp
+  id="$WORK/config/bootloaders/isolinux"
+  svg="$SCRIPT_DIR/includes/usr/share/bsafe-recovery/splash.svg"
+  mkdir -p "$id"
+  rm -f "$WORK/config/bsafe-efiboot-splash.png" "$id/splash.png"
+  if [ -f "$SCRIPT_DIR/bootloaders/isolinux/stdmenu.cfg" ]; then
+    cp -f "$SCRIPT_DIR/bootloaders/isolinux/stdmenu.cfg" "$id/stdmenu.cfg"
+  fi
+  if command -v rsvg-convert >/dev/null 2>&1 && [ -f "$svg" ]; then
+    if ( cd "$(dirname "$svg")" && rsvg-convert -w 1920 -h 1080 -o "$id/splash.png" "$(basename "$svg")" ); then
+      cp -f "$id/splash.png" "$WORK/config/bsafe-efiboot-splash.png"
+      echo "== BSAFE: bootloader splash from splash.svg (isolinux + efiboot.img) =="
+    else
+      echo "WARNING: rsvg-convert splash.svg failed for bootloader (install librsvg2-bin)." >&2
+    fi
+  fi
+  if [ ! -f "$id/splash.png" ] && [ -n "${BANNER_SRC:-}" ] && [ -f "$BANNER_SRC" ]; then
+    cp -f "$BANNER_SRC" "$id/splash.png"
+    cp -f "$BANNER_SRC" "$WORK/config/bsafe-efiboot-splash.png"
+    echo "== BSAFE: bootloader splash from banner-main.png (fallback) =="
+  fi
+  if [ -f "$id/splash.png" ] && [ -f "$id/menu.cfg" ]; then
+    if ! grep -qiE '^[[:space:]]*menu[[:space:]]+background' "$id/menu.cfg"; then
+      tmp=$(mktemp)
+      if awk 'BEGIN{ins=0} tolower($0) ~ /^include[[:space:]]+stdmenu\.cfg/ && !ins {print; print "MENU BACKGROUND splash.png"; ins=1; next} {print}' "$id/menu.cfg" >"$tmp" 2>/dev/null && [ -s "$tmp" ]; then
+        mv -f "$tmp" "$id/menu.cfg"
+      else
+        rm -f "$tmp"
+        tmp=$(mktemp)
+        { printf '%s\n' 'MENU BACKGROUND splash.png'; cat "$id/menu.cfg"; } >"$tmp" && mv -f "$tmp" "$id/menu.cfg"
+      fi
+    fi
+  fi
+  if [ -f "$id/menu.cfg" ]; then
+    sed -i -E 's/^[Mm][Ee][Nn][Uu][[:space:]]+[Tt][Ii][Tt][Ll][Ee].*/MENU TITLE BSAFE Recovery/' "$id/menu.cfg" || true
+  fi
+  if [ -f "$id/live.cfg.in" ]; then
+    sed -i 's/Debian GNU\/Linux/BSAFE Recovery/g; s/Ubuntu/BSAFE Recovery/g' "$id/live.cfg.in" || true
+  fi
+  # BIOS isolinux: TIMEOUT is in 0.1s units; show the menu background ~3s before the default entry boots.
+  if [ -f "$id/isolinux.cfg" ]; then
+    if grep -qE '^[[:space:]]*TIMEOUT[[:space:]]' "$id/isolinux.cfg"; then
+      sed -i -E 's/^([[:space:]]*)TIMEOUT[[:space:]]+[0-9]+/\1TIMEOUT 30/' "$id/isolinux.cfg" || true
+    else
+      printf '\n# BSAFE: show splash ~3s before default entry\nTIMEOUT 30\n' >>"$id/isolinux.cfg"
+    fi
+  fi
+}
+
 # If a previous BSAFE run replaced lb_binary_syslinux with a stub, restore the original once.
 bsafe_restore_stale_lb_binary_syslinux_host() {
   local f="/usr/lib/live/build/lb_binary_syslinux"
@@ -397,9 +450,6 @@ syslinux-utils
 grub-common
 grub-efi-amd64-bin
 
-# Branded boot splash (kernel init until graphical session)
-plymouth
-
 # dconf update in chroot hook (Epiphany default-browser prompt off)
 dconf-cli
 
@@ -422,6 +472,7 @@ xserver-xorg-video-fbdev
 openbox
 lightdm
 lightdm-gtk-greeter
+accountsservice
 wmctrl
 x11-utils
 xterm
@@ -491,9 +542,6 @@ syslinux-utils
 # Splash SVG -> PNG in chroot hook (matches Ubuntu theme rsvg use)
 librsvg2-bin
 
-# Branded boot splash (kernel init until graphical session)
-plymouth
-
 # dconf update in chroot hook (Epiphany default-browser prompt off)
 dconf-cli
 
@@ -515,6 +563,7 @@ xserver-xorg-video-fbdev
 openbox
 lightdm
 lightdm-gtk-greeter
+accountsservice
 wmctrl
 x11-utils
 xterm
@@ -626,12 +675,9 @@ done
 if [ -n "$BANNER_SRC" ]; then
   mkdir -p config/includes.chroot_after_packages/usr/share/bsafe-recovery
   cp -f "$BANNER_SRC" config/includes.chroot_after_packages/usr/share/bsafe-recovery/banner-main.png
-  # UEFI GRUB on the FAT efiboot.img (0800 hook); PNG required for GRUB background_image.
-  cp -f "$BANNER_SRC" config/bsafe-efiboot-splash.png
   echo "Using banner: $BANNER_SRC"
 else
   echo "No banner-main.png found (optional). Add recovery-linux/assets/banner-main.png or bsafe_ui/Assets/banner-main.png"
-  rm -f config/bsafe-efiboot-splash.png
 fi
 
 # live-build copies only config/includes.chroot/ into the image (lb_chroot_includes). We stage under
@@ -644,7 +690,7 @@ find config/includes.chroot -type f ! -path '*/usr/bin/bsafe-recovery' ! -name '
   \( -name '*.sh' -o -name '*.py' -o -name '*.html' -o -name '*.css' -o -name '*.js' -o -name '*.json' \
   -o -name '*.service' -o -name '*.conf' -o -name '*.rules' -o -name '*.svg' -o -name '*.plymouth' \
   -o -name '.xsession' -o -name '.profile' -o -name 'autostart' -o -name 'dialogrc' \
-  -o -path '*/etc/default/*' -o -path '*/etc/lightdm/*' -o -path '*/usr/local/sbin/*' -o -path '*/usr/bin/rsvg' \
+  -o -path '*/etc/default/*' -o -path '*/etc/lightdm/*' -o -path '*/etc/systemd/system/lightdm.service.d/*' -o -path '*/usr/share/xsessions/*' -o -path '*/var/lib/AccountsService/users/*' -o -path '*/usr/local/sbin/*' -o -path '*/usr/bin/rsvg' \
   -o -path '*/opt/bsafe-recovery-web/*' -o -path '*/gtk-3.0/settings.ini' \
   -o -path '*/dconf/db/local.d/*' \) -print0 2>/dev/null \
   | while IFS= read -r -d '' f; do sed -i 's/\r$//' "$f"; done
@@ -685,6 +731,8 @@ export SYSTEMD_OFFLINE=1
 bsafe_fix_bootloaders_no_legacy
 bsafe_fix_ubuntu_syslinux_theme
 bsafe_seed_ubuntu_isolinux_bootloader
+# Re-apply after seed (stock menu.cfg / stdmenu.cfg are Ubuntu-colored).
+bsafe_finish_bootloader_graphics
 bsafe_restore_stale_lb_binary_syslinux_host
 bsafe_apply_lb_binary_syslinux_noble_patch
 if [ "$LIVE_FAMILY" = "ubuntu" ]; then
@@ -788,7 +836,7 @@ bsafe_verify_squashfs_listing() {
 }
 bsafe_verify_squashfs_listing
 
-# Machine-readable summary for run-wsl-or-native-build.sh / Windows wrapper.
+# Machine-readable summary for build-live-iso.sh / Build-FromWindows.ps1.
 {
   echo "BSAFE_META_VERSION=1"
   echo "BSAFE_SQUASHFS_VERIFY=${BSAFE_SQFS_VERIFY_RESULT:-unknown}"

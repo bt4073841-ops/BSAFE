@@ -1,0 +1,3 @@
+#!/bin/sh
+# LightDM xsessions entry (see /usr/share/xsessions/bsafe-recovery.desktop). Delegates to shared logic.
+exec /usr/local/sbin/bsafe-nodm-xsession "$@"

@@ -1,4 +1,4 @@
-/* Align with Plymouth/feh splash: black field + blue banner (splash.svg). */
+/* Align with feh splash: blue field + centered BSAFE banner (splash.svg). */
 :root {
   --bg: #000000;
   --bg2: #153a5c;

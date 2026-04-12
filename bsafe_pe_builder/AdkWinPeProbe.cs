@@ -6,11 +6,30 @@ namespace Bsafe.PeBuilder;
 /// <summary>Locates Windows ADK WinPE tooling (same heuristics as the BSAFE agent).</summary>
 internal static class AdkWinPeProbe
 {
-    private const string MicrosoftAdkLearnUrl = "https://learn.microsoft.com/en-us/windows-hardware/get-started/adk-install";
+    /// <summary>Official ADK install page (download links and WinPE add-on are on the same page).</summary>
+    private const string MicrosoftAdkLearnUrl =
+        "https://learn.microsoft.com/en-us/windows-hardware/get-started/adk-install";
 
     internal static string MicrosoftAdkUrl => MicrosoftAdkLearnUrl;
 
     private static readonly string[] AdkPeArchFolders = { "amd64", "arm64", "x86" };
+
+    /// <summary>
+    /// Full paths to ADK batch tools (same discovery as <see cref="DetectAdkWinPe"/>). Used by PE Builder to pass
+    /// into Build-RecoveryIso.ps1 so the elevated build does not depend on PATH heuristics.
+    /// </summary>
+    internal static bool TryGetAdkToolPaths(out string copypeCmd, out string makeWinPeMediaCmd)
+    {
+        copypeCmd = "";
+        makeWinPeMediaCmd = "";
+        var mk = FindMakeWinPeMediaCmdPath();
+        var cp = FindCopypeCmdPath();
+        if (string.IsNullOrEmpty(mk) || string.IsNullOrEmpty(cp))
+            return false;
+        makeWinPeMediaCmd = mk;
+        copypeCmd = cp;
+        return true;
+    }
 
     internal static void DetectAdkWinPe(out bool ok, out string userMessage)
     {
@@ -37,42 +56,6 @@ internal static class AdkWinPeProbe
         if (mk == null) parts.Add("MakeWinPEMedia.cmd was not found (Deployment Tools feature)");
         userMessage = string.Join(". ", parts) +
                       ". In ADK setup choose Deployment Tools and the WinPE add-on, then click Check again.";
-    }
-
-    internal static List<(char Letter, string Label)> ListRemovableUsbDrives()
-    {
-        var list = new List<(char Letter, string Label)>();
-        foreach (var di in DriveInfo.GetDrives())
-        {
-            try
-            {
-                if (di.DriveType != DriveType.Removable) continue;
-                if (!di.IsReady) continue;
-                var name = di.Name.TrimEnd('\\');
-                if (name.Length < 2 || name[1] != ':') continue;
-                var letter = char.ToUpperInvariant(name[0]);
-                if (!char.IsLetter(letter)) continue;
-                var vol = string.IsNullOrWhiteSpace(di.VolumeLabel) ? "Removable" : di.VolumeLabel.Trim();
-                var label = $"{letter}:  {vol}  ({FormatFreeSpace(di.AvailableFreeSpace)})";
-                list.Add((letter, label));
-            }
-            catch
-            {
-                // skip
-            }
-        }
-
-        list.Sort((a, b) => a.Letter.CompareTo(b.Letter));
-        return list;
-    }
-
-    private static string FormatFreeSpace(long bytes)
-    {
-        if (bytes < 0) return "?";
-        var gb = bytes / (1024.0 * 1024.0 * 1024.0);
-        if (gb >= 1.0) return $"{gb:0.#} GB free";
-        var mb = bytes / (1024.0 * 1024.0);
-        return $"{mb:0} MB free";
     }
 
     private static string? FindCopypeCmdPath()

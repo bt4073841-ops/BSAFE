@@ -8,7 +8,6 @@
 
 #include <algorithm>
 #include <cctype>
-#include <cstdio>
 #include <ctime>
 #include <iostream>
 #include <stdexcept>
@@ -51,9 +50,8 @@ std::string format_filetime(uint64_t ft) {
 #else
   if (gmtime_r(&sec, &t) == nullptr) return "-";
 #endif
-  char buf[32];
-  std::snprintf(buf, sizeof buf, "%04d-%02d-%02d %02d:%02d:%02d", t.tm_year + 1900, t.tm_mon + 1, t.tm_mday,
-                t.tm_hour, t.tm_min, t.tm_sec);
+  char buf[64];
+  if (std::strftime(buf, sizeof buf, "%Y-%m-%d %H:%M:%S", &t) == 0) return "-";
   return buf;
 }
 

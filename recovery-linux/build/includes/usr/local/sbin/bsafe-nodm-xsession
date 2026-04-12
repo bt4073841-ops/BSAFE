@@ -1,10 +1,9 @@
 #!/bin/sh
-# Direct session for nodm (see /etc/default/nodm NODM_XSESSION).
-# nodm runs: /bin/sh -l -c "$NODM_XSESSION" — a login shell reads ~/.profile before -c; keep ~/.profile free of "exec X".
-# Epiphany/Chromium need a writable XDG_RUNTIME_DIR; nodm+PAM may not set one like gdm/lightdm.
+# Minimal graphical session: dbus user bus + Openbox (LightDM xsessions, startx ~/.xsession, or legacy nodm).
+# Epiphany/Chromium need a writable XDG_RUNTIME_DIR when logind has not set one yet.
 set +e
 export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
-# nodm sets DISPLAY from the X server name in the child; keep a fallback for stripped env.
+# LightDM / X normally set DISPLAY; keep a fallback.
 export DISPLAY="${DISPLAY:-:0}"
 export XAUTHORITY="${XAUTHORITY:-$HOME/.Xauthority}"
 export GDK_BACKEND=x11
@@ -19,9 +18,27 @@ fi
 mkdir -p "$XDG_RUNTIME_DIR" 2>/dev/null
 chmod 700 "$XDG_RUNTIME_DIR" 2>/dev/null || true
 
+# LightDM can start this script before Xorg accepts clients; xsetroot/openbox then no-op or misbehave.
+_i=0
+while [ "$_i" -lt 120 ]; do
+  xset q >/dev/null 2>&1 && break
+  _i=$((_i + 1))
+  sleep 0.05
+done
+
+# If Openbox never appears, show a primitive dialog (works without a WM) for operators stuck on black+X.
+(
+  sleep 18
+  if pgrep -u "$(id -u)" -x openbox >/dev/null 2>&1; then
+    exit 0
+  fi
+  DISPLAY="${DISPLAY:-:0}" XAUTHORITY="${XAUTHORITY:-$HOME/.Xauthority}" \
+    xmessage -buttons OK:0 -default OK "BSAFE: Openbox did not start. See /tmp/bsafe-session.log (tty1: shell)." 2>/dev/null || true
+) &
+
 {
   date -Is 2>/dev/null || date
-  echo "bsafe-nodm-xsession: DISPLAY=$DISPLAY XAUTHORITY=$XAUTHORITY USER=${USER:-} HOME=${HOME:-}"
+  echo "bsafe-graphical-session: DISPLAY=$DISPLAY XAUTHORITY=$XAUTHORITY USER=${USER:-} HOME=${HOME:-}"
   echo "PATH=$PATH"
   command -v dbus-run-session >/dev/null 2>&1 && echo "dbus-run-session=$(command -v dbus-run-session)" || echo "dbus-run-session=MISSING"
   command -v openbox-session >/dev/null 2>&1 && echo "openbox-session=$(command -v openbox-session)" || echo "openbox-session=MISSING"
@@ -31,7 +48,7 @@ if command -v xdpyinfo >/dev/null 2>&1; then
   xdpyinfo -display "$DISPLAY" >/tmp/bsafe-xdpyinfo.txt 2>>/tmp/bsafe-session.log || true
 fi
 
-xsetroot -solid '#000000' 2>/dev/null || true
+xsetroot -solid '#1a4a78' 2>/dev/null || true
 
 if [ -z "${DBUS_SESSION_BUS_ADDRESS:-}" ] && command -v dbus-run-session >/dev/null 2>&1; then
   exec dbus-run-session -- openbox-session

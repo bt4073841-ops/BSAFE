@@ -1,6 +1,6 @@
 #!/bin/sh
 # Started from /etc/xdg/openbox/autostart so recovery UI runs even when ~/.xsession is only "exec openbox-session".
-# Goal: same look as Plymouth/feh (black root + blue banner art), then the BSAFE web app maximized.
+# Goal: blue root + feh splash until the web UI is up, then kiosk browser (feh must exit before browser or it stacks on top).
 set +e
 export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 export DISPLAY="${DISPLAY:-:0}"
@@ -29,8 +29,8 @@ URL="http://127.0.0.1:8765/"
 sleep infinity &
 BSAFE_KEEPALIVE=$!
 
-# Match splash.svg: black desktop behind the browser chrome gaps.
-xsetroot -solid '#000000' 2>/dev/null || true
+# Match splash.svg: same blue as full-screen splash behind browser chrome gaps.
+xsetroot -solid '#1a4a78' 2>/dev/null || true
 
 # Full-screen splash until the web server responds (1920x1080 asset; avoids stretched banner-only PNG).
 FEH_PID=""
@@ -47,13 +47,27 @@ if command -v gsettings >/dev/null 2>&1; then
 fi
 
 i=0
-while [ "$i" -lt 120 ]; do
+_health_ok=0
+while [ "$i" -lt 240 ]; do
   if wget -qO- http://127.0.0.1:8765/api/health >/dev/null 2>&1; then
+    _health_ok=1
     break
   fi
   i=$((i + 1))
   sleep 0.25
 done
+if [ "$_health_ok" != 1 ]; then
+  echo "bsafe-openbox-autostart: WARNING: /api/health did not respond in time (web UI may be down)." >>/tmp/bsafe-openbox.log 2>/dev/null || true
+fi
+
+# Fullscreen feh is override-redirect and often stays ABOVE the browser window, so the app looks "stuck"
+# on the splash. Dismiss feh before launching Chromium/Epiphany, then give Openbox a moment to restack.
+if [ -n "${FEH_PID:-}" ]; then
+  kill "$FEH_PID" 2>/dev/null || true
+  wait "$FEH_PID" 2>/dev/null || true
+  FEH_PID=""
+fi
+sleep 0.4
 
 # Browser order: prefer Chromium (.deb) first on both Debian and Ubuntu live; avoid Firefox snap on Ubuntu.
 # Epiphany remains as fallback when Chromium is absent.
@@ -131,13 +145,6 @@ if [ "$_launched" = 0 ] && command -v google-chrome >/dev/null 2>&1; then
     --disable-gpu \
     ${CHROMIUM_EXTRA_FLAGS:-} &
   _launched=1
-fi
-
-if [ -n "${FEH_PID:-}" ]; then
-  # Give Chromium/Epiphany time to paint; killing feh too soon leaves an empty black desktop + cursor.
-  sleep 3
-  kill "$FEH_PID" 2>/dev/null || true
-  wait "$FEH_PID" 2>/dev/null || true
 fi
 
 if [ "$_launched" = 0 ]; then

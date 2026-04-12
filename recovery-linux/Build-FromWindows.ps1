@@ -30,7 +30,7 @@ if (-not $OutputDirectory) {
 $null = New-Item -ItemType Directory -Force -Path $OutputDirectory
 
 $winOut = (Resolve-Path $OutputDirectory).Path
-$winScript = Join-Path $recoveryDir "build\run-wsl-or-native-build.sh"
+$winScript = Join-Path $recoveryDir "build-live-iso.sh"
 
 function Test-WslBash {
     param([string] $Distro = "")

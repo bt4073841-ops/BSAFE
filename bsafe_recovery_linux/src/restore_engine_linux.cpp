@@ -93,6 +93,14 @@ void seek_pack(std::ifstream& pack, uint64_t off) {
   if (!pack) throw std::runtime_error("Seek pack failed");
 }
 
+// assign(0, 0) can make libstdc++ call memset(nullptr, 0, 0); GCC 13 -Wnonnull warns. Use clear for empty.
+inline void vector_zero_assign(std::vector<uint8_t>& v, size_t n) {
+  if (n == 0)
+    v.clear();
+  else
+    v.assign(n, 0);
+}
+
 void read_chunk_from_open_pack(std::ifstream& pack, uint64_t& curPos, const packfmt::ChunkLoc& loc, uint32_t expectedLen,
                                uint8_t* out, const uint8_t* decryptionKey) {
   const uint32_t stored = loc.storedLength ? loc.storedLength : loc.length;
@@ -335,12 +343,12 @@ RestoreResult RestoreManifestToRaw(const RestoreManifestOptions& opt, raw_writer
             pool.read_chunk(loc, item.data.data());
           } catch (...) {
             if (!opt.bestEffort) throw;
-            item.data.assign(e.len, 0);
+            vector_zero_assign(item.data, e.len);
             gapChunksPackMissing.fetch_add(1);
             gapBytesZeroFilled.fetch_add(e.len);
           }
         } else {
-          item.data.assign(e.len, 0);
+          vector_zero_assign(item.data, e.len);
         }
 
         {
@@ -461,7 +469,7 @@ RestoreResult RestoreManifestToRaw(const RestoreManifestOptions& opt, raw_writer
               WriteItem item;
               item.idx = idx;
               item.offset = entries[idx].off;
-              item.data.assign(entries[idx].len, 0);
+              vector_zero_assign(item.data, entries[idx].len);
               std::unique_lock<std::mutex> lock(writeMutex);
               while (writeQueue.size() >= kRestoreWriteQueueMax && !workerEx) {
                 writeCv.wait_for(lock, std::chrono::milliseconds(250));
@@ -480,7 +488,7 @@ RestoreResult RestoreManifestToRaw(const RestoreManifestOptions& opt, raw_writer
           WriteItem item;
           item.idx = idx;
           item.offset = e.off;
-          item.data.assign(e.len, 0);
+          vector_zero_assign(item.data, e.len);
 
           if (pid == 0) {
             if (!opt.bestEffort) {
@@ -501,7 +509,7 @@ RestoreResult RestoreManifestToRaw(const RestoreManifestOptions& opt, raw_writer
                 if (!opt.bestEffort) throw;
                 gapChunksPackMissing.fetch_add(1);
                 gapBytesZeroFilled.fetch_add(e.len);
-                item.data.assign(e.len, 0);
+                vector_zero_assign(item.data, e.len);
               }
             }
           }

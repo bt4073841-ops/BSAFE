@@ -1,4 +1,4 @@
-!! BSAFE recovery — matches splash.svg (black root + blue banner #1a4a78 / #2d6ea8).
+!! BSAFE recovery — matches splash.svg (blue field #1a4a78 / #2d6ea8).
 
 window.handle.width: 0
 window.client.padding.width: 0

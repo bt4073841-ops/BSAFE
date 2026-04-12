@@ -55,10 +55,10 @@ echo "Done."
 if [[ "$REAL" == /mnt/* ]]; then
   echo "This tree is on drvfs ($REAL). Do not run build-debian-live.sh here."
   echo "From BSAFE repo root run:"
-  echo "  bash recovery-linux/build/run-wsl-or-native-build.sh"
+  echo "  bash recovery-linux/build-live-iso.sh"
 else
   echo "This tree is on a Linux filesystem. You can build with:"
   echo "  sudo $RECOVERY_LINUX/build/build-debian-live.sh"
   echo "Or from BSAFE repo root (also works):"
-  echo "  bash recovery-linux/build/run-wsl-or-native-build.sh"
+  echo "  bash recovery-linux/build-live-iso.sh"
 fi

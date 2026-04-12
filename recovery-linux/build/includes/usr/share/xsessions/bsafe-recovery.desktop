@@ -1,0 +1,8 @@
+[Desktop Entry]
+Name=BSAFE Recovery
+Comment=BSAFE recovery (direct Openbox; avoids Ubuntu Xsession chain under LightDM)
+Exec=/usr/local/sbin/bsafe-lightdm-session
+TryExec=/usr/local/sbin/bsafe-lightdm-session
+# Match stock openbox.desktop (Application). Type=XSession can confuse some LightDM paths.
+Type=Application
+DesktopNames=BSAFE
