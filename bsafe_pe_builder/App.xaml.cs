@@ -10,14 +10,55 @@ public partial class App : Application
     /// <summary>Minimum time the banner splash stays visible after first paint (seconds), matching Agent UI.</summary>
     private const double MinSplashVisibleSeconds = 2.6;
 
+    private SplashScreen? _bootSplashScreen;
+
     protected override void OnStartup(StartupEventArgs e)
     {
         DispatcherUnhandledException += OnDispatcherUnhandledException;
         AppDomain.CurrentDomain.UnhandledException += OnUnhandledException;
+
+        // Native splash: appears on a separate thread as soon as the process starts, before WPF spins the main window.
+        // Covers the default light shell flash while JIT and BAML load.
+        try
+        {
+            _bootSplashScreen = new SplashScreen("Assets/banner-main.png");
+            _bootSplashScreen.Show(false);
+        }
+        catch
+        {
+            _bootSplashScreen = null;
+        }
+
         base.OnStartup(e);
 
         var main = new MainWindow();
         MainWindow = main;
+        main.DismissNativeBootSplash = () =>
+        {
+            try
+            {
+                _bootSplashScreen?.Close(TimeSpan.Zero);
+            }
+            catch
+            {
+                /* ignore */
+            }
+
+            _bootSplashScreen = null;
+        };
+        main.Closed += (_, _) =>
+        {
+            try
+            {
+                _bootSplashScreen?.Close(TimeSpan.Zero);
+            }
+            catch
+            {
+                /* ignore */
+            }
+
+            _bootSplashScreen = null;
+        };
 
         Grid? splashPanel = null;
         long splashFirstPaintMs = 0;

@@ -32,6 +32,9 @@ LISTEN = os.environ.get("BSAFE_RECOVERY_WEB_BIND", "127.0.0.1")
 PORT = int(os.environ.get("BSAFE_RECOVERY_WEB_PORT", "8765"))
 BSAFE_BIN = os.environ.get("BSAFE_RECOVERY_BIN", "/usr/bin/bsafe-recovery")
 STATIC_DIR = Path(__file__).resolve().parent / "static"
+# Human-readable boot lines for boot-splash.html (written by bsafe-boot-milestones.service).
+BOOT_LOG_PATH = Path("/run/bsafe-boot.log")
+BOOT_STARTED_PATH = Path("/run/bsafe-boot.started")
 
 # Writable output roots (realpath must start with one of these, or equal).
 OUT_ROOTS = ("/tmp", "/home", "/mnt", "/media", "/var/tmp")
@@ -466,6 +469,25 @@ class Handler(BaseHTTPRequestHandler):
             self._json(200, {"ok": True})
             return
 
+        if path == "/api/boot-status":
+            lines: list[str] = []
+            if BOOT_LOG_PATH.is_file():
+                try:
+                    raw = BOOT_LOG_PATH.read_text(encoding="utf-8", errors="replace")
+                    lines = [ln.strip() for ln in raw.splitlines() if ln.strip()]
+                except OSError:
+                    lines = []
+            boot_seconds = 0.0
+            if BOOT_STARTED_PATH.is_file():
+                try:
+                    t0 = int(BOOT_STARTED_PATH.read_text(encoding="utf-8").strip() or "0")
+                    if t0 > 0:
+                        boot_seconds = max(0.0, time.time() - float(t0))
+                except (OSError, ValueError):
+                    boot_seconds = 0.0
+            self._json(200, {"ok": True, "lines": lines[-32:], "boot_seconds": round(boot_seconds, 2)})
+            return
+
         if path == "/api/v1/system/lsblk":
             code, out, err = run_system_argv(["lsblk", "-o", "NAME,SIZE,FSTYPE,MOUNTPOINTS,MODEL", "-J"], 60)
             self._json(200, {"ok": code == 0, "code": code, "stdout": out, "stderr": err})
@@ -550,6 +572,14 @@ class Handler(BaseHTTPRequestHandler):
                 self._send(500, b"missing static", "text/plain; charset=utf-8")
                 return
             self._send(200, index.read_bytes(), "text/html; charset=utf-8")
+            return
+
+        if path == "/boot-splash" or path == "/boot-splash.html":
+            splash = STATIC_DIR / "boot-splash.html"
+            if not splash.is_file():
+                self._send(500, b"missing boot splash", "text/plain; charset=utf-8")
+                return
+            self._send(200, splash.read_bytes(), "text/html; charset=utf-8")
             return
 
         if path.startswith("/static/"):

@@ -13,11 +13,16 @@ public partial class PeMessageBox
     {
         InitializeComponent();
         Title = caption;
-        TitleText.Text = caption;
         BodyText.Text = message;
         ApplyAccent(image);
         ApplyButtons(button, defaultResult);
         PreviewKeyDown += OnPreviewKeyDown;
+    }
+
+    protected override void OnSourceInitialized(EventArgs e)
+    {
+        base.OnSourceInitialized(e);
+        PeWindowChrome.TryApplyDarkFrame(this);
     }
 
     private void ApplyAccent(MessageBoxImage image)
@@ -33,8 +38,8 @@ public partial class PeMessageBox
                 AccentBar.Visibility = Visibility.Visible;
                 break;
             case MessageBoxImage.Warning:
-                AccentBar.Background = new SolidColorBrush(Color.FromRgb(251, 191, 36));
-                AccentBar.Visibility = Visibility.Visible;
+                // No accent strip: amber reads as a loud “stripe” on short confirmations; body text carries severity.
+                AccentBar.Visibility = Visibility.Collapsed;
                 break;
             case MessageBoxImage.Error:
                 AccentBar.Background = new SolidColorBrush(Color.FromRgb(248, 113, 113));

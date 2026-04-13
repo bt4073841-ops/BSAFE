@@ -28,6 +28,8 @@ mkdir -p /etc/network/interfaces.d 2>/dev/null || true
 echo "9999-bsafe.chroot: ensured /etc/network (stub if needed)" >&2
 
 chmod 0755 /usr/local/sbin/bsafe-openbox-autostart 2>/dev/null || true
+chmod 0755 /usr/local/sbin/bsafe-boot-milestones.sh 2>/dev/null || true
+chmod 0755 /usr/local/sbin/bsafe-wait-recovery-web.sh 2>/dev/null || true
 chmod 0755 /usr/local/sbin/bsafe-nodm-xsession 2>/dev/null || true
 chmod 0755 /usr/local/sbin/bsafe-lightdm-session 2>/dev/null || true
 chmod 0755 /usr/local/sbin/bsafe-gui-teardown.sh 2>/dev/null || true
@@ -46,10 +48,26 @@ chmod 0755 /etc/skel/.config/openbox/autostart 2>/dev/null || true
 # systemd warns if unit files are executable or world-writable (common when includes were on drvfs).
 for f in \
   /etc/systemd/system/bsafe-recovery-web.service \
+  /etc/systemd/system/bsafe-boot-milestones.service \
   /etc/systemd/system/bsafe-gui-teardown.service \
   /etc/systemd/system/bsafe-graphical-vt.service \
   /etc/systemd/system/lightdm.service.d/bsafe-after-web.conf; do
   [ -f "$f" ] && chmod 0644 "$f"
+done
+# systemd and POSIX sh reject carriage returns; strip CRLF if includes were edited on Windows.
+for f in \
+  /etc/systemd/system/bsafe-recovery-web.service \
+  /etc/systemd/system/bsafe-boot-milestones.service \
+  /etc/systemd/system/bsafe-gui-teardown.service \
+  /etc/systemd/system/bsafe-graphical-vt.service \
+  /etc/systemd/system/lightdm.service.d/bsafe-after-web.conf \
+  /etc/systemd/logind.conf.d/bsafe.conf \
+  /usr/local/sbin/bsafe-wait-recovery-web.sh \
+  /usr/local/sbin/bsafe-boot-milestones.sh \
+  /usr/local/sbin/bsafe-openbox-autostart \
+  /usr/local/sbin/bsafe-nodm-xsession \
+  /usr/local/sbin/bsafe-lightdm-session; do
+  [ -f "$f" ] && sed -i 's/\r$//' "$f" 2>/dev/null || true
 done
 [ -f /etc/lightdm/lightdm.conf.d/70-bsafe-autologin.conf ] && chmod 0644 /etc/lightdm/lightdm.conf.d/70-bsafe-autologin.conf
 [ -f /etc/lightdm/lightdm-gtk-greeter.conf.d/99-bsafe-splash.conf ] && chmod 0644 /etc/lightdm/lightdm-gtk-greeter.conf.d/99-bsafe-splash.conf
@@ -63,7 +81,8 @@ fi
 if [ -f /etc/dconf/db/local.d/50-bsafe-epiphany ] && command -v dconf >/dev/null 2>&1; then
   dconf update 2>/dev/null || true
 fi
-# Full-viewport splash.png for feh (graphical session). Plymouth is not used on this ISO (noplymouth on cmdline).
+# Full-viewport splash.png for LightDM greeter and branding assets. Graphical session uses Chromium on /boot-splash first.
+# Plymouth is not used on this ISO (noplymouth on cmdline).
 # rsvg-convert must run with cwd = SVG dir so xlink:href PNGs resolve.
 if command -v rsvg-convert >/dev/null 2>&1 && [ -f /usr/share/bsafe-recovery/splash.svg ]; then
   if ( cd /usr/share/bsafe-recovery && rsvg-convert -w 1920 -h 1080 -o splash.png splash.svg ); then
@@ -94,6 +113,13 @@ mkdir -p /etc/systemd/system
 for u in plymouth-quit-wait plymouth-start plymouth-read-write; do
   ln -sf /dev/null "/etc/systemd/system/${u}.service"
 done
+if [ -f /etc/systemd/system/bsafe-boot-milestones.service ]; then
+  systemctl enable bsafe-boot-milestones.service 2>/dev/null || {
+    mkdir -p /etc/systemd/system/multi-user.target.wants
+    ln -sf /etc/systemd/system/bsafe-boot-milestones.service \
+      /etc/systemd/system/multi-user.target.wants/bsafe-boot-milestones.service
+  }
+fi
 if command -v update-initramfs >/dev/null 2>&1; then
   if ! update-initramfs -u -k all; then
     echo "9999-bsafe.chroot: WARNING: update-initramfs failed after Plymouth removal." >&2
@@ -124,6 +150,9 @@ printf '%s\n' "BSAFE recovery Linux live image. Expect: /usr/bin/bsafe-recovery 
   echo "/usr/bin/bsafe"
   echo "/usr/local/sbin/bsafe-recovery-menu"
   echo "/usr/local/sbin/bsafe-openbox-autostart"
+  echo "/usr/local/sbin/bsafe-boot-milestones.sh"
+  echo "/usr/local/sbin/bsafe-wait-recovery-web.sh"
+  echo "/etc/systemd/system/bsafe-boot-milestones.service"
   echo "/usr/local/sbin/bsafe-nodm-xsession"
   echo "/usr/local/sbin/bsafe-lightdm-session"
   echo "/usr/share/xsessions/bsafe-recovery.desktop"

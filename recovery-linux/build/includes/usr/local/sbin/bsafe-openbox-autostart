@@ -1,6 +1,7 @@
 #!/bin/sh
 # Started from /etc/xdg/openbox/autostart so recovery UI runs even when ~/.xsession is only "exec openbox-session".
-# Goal: blue root + feh splash until the web UI is up, then kiosk browser (feh must exit before browser or it stacks on top).
+# Goal: blue root, then Chromium on /boot-splash (animated shield + boot lines) until ready, then the recovery UI.
+# (No feh: fullscreen feh stayed above the browser and caused a stuck splash.)
 set +e
 export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 export DISPLAY="${DISPLAY:-:0}"
@@ -22,7 +23,8 @@ export GTK_THEME=Adwaita:dark
   echo "bsafe-openbox-autostart: DISPLAY=$DISPLAY XDG_RUNTIME_DIR=$XDG_RUNTIME_DIR"
 } >>/tmp/bsafe-openbox.log 2>/dev/null || true
 
-# Local recovery UI (not shown to the user as a "website"; browser runs in app/kiosk style).
+# Boot splash (same origin as API), then main recovery UI.
+BOOT_URL="http://127.0.0.1:8765/boot-splash"
 URL="http://127.0.0.1:8765/"
 
 # Chromium often needs an explicit sandbox opt-out on minimal live X11 (QEMU, odd namespaces); set
@@ -36,14 +38,11 @@ fi
 sleep infinity &
 BSAFE_KEEPALIVE=$!
 
-# Match splash.svg: same blue as full-screen splash behind browser chrome gaps.
-xsetroot -solid '#1a4a78' 2>/dev/null || true
-
-# Full-screen splash until the web server responds (1920x1080 asset; avoids stretched banner-only PNG).
-FEH_PID=""
+# Paint a branded root background immediately, even if browser launch fails.
 if command -v feh >/dev/null 2>&1 && [ -f /usr/share/bsafe-recovery/splash.png ]; then
-  feh --fullscreen --borderless --no-menus /usr/share/bsafe-recovery/splash.png &
-  FEH_PID=$!
+  feh --bg-fill /usr/share/bsafe-recovery/splash.png >/dev/null 2>&1 || xsetroot -solid '#1a4a78' 2>/dev/null || true
+else
+  xsetroot -solid '#1a4a78' 2>/dev/null || true
 fi
 
 # Epiphany: suppress "Set as Default Browser?" (schema name varies slightly by distro).
@@ -53,9 +52,11 @@ if command -v gsettings >/dev/null 2>&1; then
   done
 fi
 
+# lightdm.service waits for /api/health (bsafe-wait-recovery-web.sh); keep a short safety poll only
+# (resume from suspend, web restart) so we do not block the browser on a duplicate long wait.
 i=0
 _health_ok=0
-while [ "$i" -lt 240 ]; do
+while [ "$i" -lt 40 ]; do
   if wget -qO- http://127.0.0.1:8765/api/health >/dev/null 2>&1; then
     _health_ok=1
     break
@@ -64,35 +65,47 @@ while [ "$i" -lt 240 ]; do
   sleep 0.25
 done
 if [ "$_health_ok" != 1 ]; then
-  echo "bsafe-openbox-autostart: WARNING: /api/health did not respond in time (web UI may be down)." >>/tmp/bsafe-openbox.log 2>/dev/null || true
+  echo "bsafe-openbox-autostart: WARNING: /api/health not ready after short wait (skipping browser; showing diagnostics)." >>/tmp/bsafe-openbox.log 2>/dev/null || true
 fi
 
-# If /api/health returned immediately, feh can flash off too fast; keep splash at least ~1.25s from first poll.
-if [ "$_health_ok" = 1 ] && [ "$i" -lt 6 ]; then
-  while [ "$i" -lt 6 ]; do
-    sleep 0.25
-    i=$((i + 1))
-  done
-fi
-
-# Fullscreen feh is override-redirect and often stays ABOVE the browser window, so the app looks "stuck"
-# on the splash. Dismiss feh before launching Chromium/Epiphany, then give Openbox a moment to restack.
-if [ -n "${FEH_PID:-}" ]; then
-  kill "$FEH_PID" 2>/dev/null || true
-  wait "$FEH_PID" 2>/dev/null || true
-  FEH_PID=""
-fi
-sleep 0.4
-
-# Openbox may repaint the root as black when feh dies; restore brand colour before the browser paints.
 xsetroot -solid '#1a4a78' 2>/dev/null || true
 
 # Browser order: prefer Chromium (.deb) first on both Debian and Ubuntu live; avoid Firefox snap on Ubuntu.
 # Epiphany remains as fallback when Chromium is absent.
+# Start on BOOT_URL so the user sees the animated boot splash; the page navigates to / when ready.
+browser_running() {
+  pgrep -u "$_uid" -f 'chromium|chromium-browser|epiphany|firefox|google-chrome|WebKitWebProcess' >/dev/null 2>&1
+}
+browser_window_visible() {
+  if ! command -v wmctrl >/dev/null 2>&1; then
+    return 0
+  fi
+  wmctrl -l 2>/dev/null | grep -qiE 'Chromium|Google Chrome|Epiphany|GNOME Web|Firefox|BSAFE Recovery'
+}
+kill_browser_family() {
+  pkill -u "$_uid" -f 'chromium|chromium-browser|epiphany|firefox|google-chrome|WebKitWebProcess' >/dev/null 2>&1 || true
+}
+mark_launch_or_reset() {
+  _name="$1"
+  sleep 1.2
+  if browser_running; then
+    # Under TCG emulation, first paint can be very slow. If process is alive, keep it.
+    return 0
+  fi
+  _launched=0
+  kill_browser_family
+  echo "bsafe-openbox-autostart: ${_name} did not present a window; trying next browser fallback." >>/tmp/bsafe-openbox.log 2>/dev/null || true
+  return 1
+}
 _launched=0
-if command -v chromium >/dev/null 2>&1; then
+if [ "$_health_ok" = 1 ] && command -v chromium >/dev/null 2>&1; then
+  _cp="$(command -v chromium 2>/dev/null || true)"
+  # Ubuntu often provides /usr/bin/chromium as a snap wrapper; this live ISO does not run snapd.
+  if [ -n "$_cp" ] && [ -f "$_cp" ] && grep -q '/snap/bin/chromium' "$_cp" 2>/dev/null; then
+    echo "bsafe-openbox-autostart: skipping chromium snap wrapper ($_cp)." >>/tmp/bsafe-openbox.log 2>/dev/null || true
+  else
   chromium \
-    --app="$URL" \
+    --app="$BOOT_URL" \
     $CHROMIUM_SANDBOX_FLAGS \
     --no-first-run \
     --no-default-browser-check \
@@ -111,49 +124,60 @@ if command -v chromium >/dev/null 2>&1; then
     --disable-accelerated-video-decode \
     ${CHROMIUM_EXTRA_FLAGS:-} >>/tmp/bsafe-chromium.log 2>&1 &
   _launched=1
+    mark_launch_or_reset "chromium"
+  fi
 fi
-if [ "$_launched" = 0 ] && command -v chromium-browser >/dev/null 2>&1; then
-  chromium-browser \
-    --app="$URL" \
-    $CHROMIUM_SANDBOX_FLAGS \
-    --no-first-run \
-    --no-default-browser-check \
-    --disable-infobars \
-    --disable-session-crashed-bubble \
-    --hide-crash-restore-bubble \
-    --disable-pinch \
-    --disable-extensions \
-    --disable-sync \
-    --disable-default-apps \
-    --disable-background-networking \
-    --disable-features=TranslateUI \
-    --disable-dev-shm-usage \
-    --password-store=basic \
-    --disable-gpu \
-    --disable-accelerated-video-decode \
-    ${CHROMIUM_EXTRA_FLAGS:-} >>/tmp/bsafe-chromium.log 2>&1 &
-  _launched=1
+if [ "$_launched" = 0 ] && [ "$_health_ok" = 1 ] && command -v chromium-browser >/dev/null 2>&1; then
+  _cpb="$(command -v chromium-browser 2>/dev/null || true)"
+  if [ -n "$_cpb" ] && [ -f "$_cpb" ] && grep -q '/snap/bin/chromium' "$_cpb" 2>/dev/null; then
+    echo "bsafe-openbox-autostart: skipping chromium-browser snap wrapper ($_cpb)." >>/tmp/bsafe-openbox.log 2>/dev/null || true
+  else
+    chromium-browser \
+      --app="$BOOT_URL" \
+      $CHROMIUM_SANDBOX_FLAGS \
+      --no-first-run \
+      --no-default-browser-check \
+      --disable-infobars \
+      --disable-session-crashed-bubble \
+      --hide-crash-restore-bubble \
+      --disable-pinch \
+      --disable-extensions \
+      --disable-sync \
+      --disable-default-apps \
+      --disable-background-networking \
+      --disable-features=TranslateUI \
+      --disable-dev-shm-usage \
+      --password-store=basic \
+      --disable-gpu \
+      --disable-accelerated-video-decode \
+      ${CHROMIUM_EXTRA_FLAGS:-} >>/tmp/bsafe-chromium.log 2>&1 &
+    _launched=1
+    mark_launch_or_reset "chromium-browser"
+  fi
 fi
-if [ "$_launched" = 0 ]; then
+if [ "$_launched" = 0 ] && [ "$_health_ok" = 1 ]; then
   for _epy in epiphany epiphany-browser; do
     if command -v "$_epy" >/dev/null 2>&1; then
       # WebKit sandbox + DMABUF often yields a blank window under minimal X11.
       _EPH_PROFILE="${HOME}/.config/bsafe-epiphany"
       mkdir -p "$_EPH_PROFILE"
       # Use application-mode + profile (kiosk-mode has regressed to a blank view on some Ubuntu/Epiphany builds).
-      WEBKIT_FORCE_SANDBOX=0 "$_epy" --application-mode --profile="$_EPH_PROFILE" "$URL" &
+      WEBKIT_FORCE_SANDBOX=0 "$_epy" --application-mode --profile="$_EPH_PROFILE" "$BOOT_URL" &
       _launched=1
+      mark_launch_or_reset "$_epy" || true
+      [ "$_launched" = 1 ] || continue
       break
     fi
   done
 fi
-if [ "$_launched" = 0 ] && command -v firefox >/dev/null 2>&1; then
-  firefox -kiosk "$URL" &
+if [ "$_launched" = 0 ] && [ "$_health_ok" = 1 ] && command -v firefox >/dev/null 2>&1; then
+  firefox -kiosk "$BOOT_URL" &
   _launched=1
+  mark_launch_or_reset "firefox"
 fi
-if [ "$_launched" = 0 ] && command -v google-chrome >/dev/null 2>&1; then
+if [ "$_launched" = 0 ] && [ "$_health_ok" = 1 ] && command -v google-chrome >/dev/null 2>&1; then
   google-chrome \
-    --app="$URL" \
+    --app="$BOOT_URL" \
     $CHROMIUM_SANDBOX_FLAGS \
     --no-first-run \
     --disable-infobars \
@@ -166,14 +190,34 @@ if [ "$_launched" = 0 ] && command -v google-chrome >/dev/null 2>&1; then
     --disable-gpu \
     ${CHROMIUM_EXTRA_FLAGS:-} >>/tmp/bsafe-chromium.log 2>&1 &
   _launched=1
+  mark_launch_or_reset "google-chrome"
+fi
+if [ "$_launched" = 0 ] && [ "$_health_ok" = 1 ] && command -v x-www-browser >/dev/null 2>&1; then
+  x-www-browser "$BOOT_URL" >>/tmp/bsafe-chromium.log 2>&1 &
+  _launched=1
+  mark_launch_or_reset "x-www-browser"
+fi
+if [ "$_launched" = 0 ] && [ "$_health_ok" = 1 ] && command -v sensible-browser >/dev/null 2>&1; then
+  sensible-browser "$BOOT_URL" >>/tmp/bsafe-chromium.log 2>&1 &
+  _launched=1
+  mark_launch_or_reset "sensible-browser"
 fi
 
 if [ "$_launched" = 0 ]; then
   xsetroot -solid '#4a2020' 2>/dev/null || true
   if command -v xterm >/dev/null 2>&1 && command -v bsafe-recovery-menu >/dev/null 2>&1; then
-    xterm -fullscreen -bg '#000000' -fg white -T 'BSAFE Recovery' -e bsafe-recovery-menu 2>/dev/null &
+    if [ "$_health_ok" = 1 ]; then
+      xterm -fullscreen -bg '#000000' -fg white -T 'BSAFE Recovery' -e bsafe-recovery-menu 2>/dev/null &
+    else
+      xterm -fullscreen -bg '#000000' -fg white -T 'BSAFE Recovery diagnostics' \
+        -e sh -lc 'echo "BSAFE: web service did not come up."; echo; echo "Check:"; echo "  systemctl status bsafe-recovery-web.service"; echo "  journalctl -u bsafe-recovery-web.service -b --no-pager | tail -80"; echo "  cat /tmp/bsafe-openbox.log"; echo; echo "Press Enter for shell."; read _; exec sh' 2>/dev/null &
+    fi
   fi
-  xmessage -center "BSAFE: no web browser found. Alt+F1: shell. Run: bsafe-recovery-menu" 2>/dev/null &
+  if [ "$_health_ok" = 1 ]; then
+    xmessage -center "BSAFE: no web browser found. Alt+F1: shell. Run: bsafe-recovery-menu" 2>/dev/null &
+  else
+    xmessage -center "BSAFE: web service is not responding. Alt+F1: shell. Check bsafe-recovery-web.service logs." 2>/dev/null &
+  fi
 fi
 
 wait "$BSAFE_KEEPALIVE"

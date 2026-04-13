@@ -1,12 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
-  <!--
-    Merged via UIRef. Sets ActionText Description (Message) and a blank ActionText Template (Template=" ")
-    so Windows does not append per-row ActionData such as "File: [1], Directory: [9]" on install, upgrade, or remove.
-    Also overrides GenerateScript, Rollback, and RollbackCleanup (stock Template is [1], which often shows as literal [1]).
-    MigrateFeatureStates runs early in the wizard (Prepare / welcome flow) and defaults to "Application: [1]" without a friendly Template.
-    Product-specific ProgressText should appear after UIRef in Product.wxs so it can override the same action if needed.
-  -->
+  <!-- Friendly progress messages; Template=" " avoids raw ActionData like File: [1] in the status line. -->
   <Fragment>
     <UI Id="BsafeFriendlyProgressText">
       <ProgressText Action="MigrateFeatureStates" Message="Checking related applications. Please wait." Template=" " />

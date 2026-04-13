@@ -1,0 +1,12 @@
+[Unit]
+Description=BSAFE boot status lines for recovery splash
+After=local-fs.target sysinit.target bsafe-recovery-web.service
+Before=lightdm.service
+
+[Service]
+Type=simple
+ExecStart=/usr/local/sbin/bsafe-boot-milestones.sh
+Restart=no
+
+[Install]
+WantedBy=multi-user.target

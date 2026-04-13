@@ -3,8 +3,11 @@ using System.IO;
 using System.Linq;
 using System.Text;
 using System.Text.RegularExpressions;
+using System.Threading;
+using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Threading;
 
@@ -42,6 +45,11 @@ public partial class MainWindow
     private bool _usbComboProgrammatic;
     /// <summary>Last drive letter chosen in the USB list (ignored while <see cref="_usbComboProgrammatic"/>).</summary>
     private char? _usbUserPreferredLetter;
+    private int _usbRefreshRequestId;
+    private bool _nativeBootSplashDismissed;
+
+    /// <summary>Set by <see cref="App"/> to close the system splash once this window has loaded (in-app splash covers chrome).</summary>
+    internal Action? DismissNativeBootSplash;
 
     private static string SetupDocsUrl =>
         string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("BSAFE_DOCS_PE_BUILDER"))
@@ -51,6 +59,9 @@ public partial class MainWindow
     public MainWindow()
     {
         InitializeComponent();
+        // Solid brush before first frame so the Win32 default light client flash is less likely if resources lag.
+        Background = new SolidColorBrush(Color.FromRgb(16, 18, 36));
+        Background.Freeze();
         TrySetHeaderBannerImage();
         UsbCombo.SelectionChanged += OnUsbComboSelectionChanged;
         ManualUsbLetter.TextChanged += (_, _) =>
@@ -59,11 +70,13 @@ public partial class MainWindow
             UpdateCreateMediaSummary();
         };
         Loaded += OnLoaded;
+        ApplyElevationChrome();
+        ShowPeHub();
         Activated += (_, _) =>
         {
             // Avoid resetting the USB combo while a build is running (would clear context mid-poll).
             if (StartButton is { IsEnabled: true } && RbUsb?.IsChecked == true)
-                RefreshUsbCombo();
+                RequestUsbDriveListRefresh(showLoadingOverlay: false);
         };
         Closing += (_, _) =>
         {
@@ -73,6 +86,10 @@ public partial class MainWindow
             _buildDiagnosticsForArchive = null;
             _mediaBuildExclusive.Release();
         };
+
+        // HWND + dark non-client chrome before Show() so the shell does not paint default light frames first.
+        _ = new WindowInteropHelper(this).EnsureHandle();
+        PeWindowChrome.TryApplyDarkFrame(this);
     }
 
     /// <summary>Covers the window client area with the brand splash until <see cref="RemoveStartupSplash"/>.</summary>
@@ -82,6 +99,14 @@ public partial class MainWindow
             throw new InvalidOperationException("MainWindow content must be a Grid.");
         _startupSplash = panel;
         Panel.SetZIndex(panel, 100000);
+        Grid.SetRow(panel, 0);
+        Grid.SetColumn(panel, 0);
+        if (root.RowDefinitions.Count > 0)
+            Grid.SetRowSpan(panel, root.RowDefinitions.Count);
+        if (root.ColumnDefinitions.Count > 0)
+            Grid.SetColumnSpan(panel, root.ColumnDefinitions.Count);
+        panel.HorizontalAlignment = HorizontalAlignment.Stretch;
+        panel.VerticalAlignment = VerticalAlignment.Stretch;
         root.Children.Add(panel);
         Dispatcher.Invoke(() => { }, DispatcherPriority.Render);
         return Environment.TickCount64;
@@ -121,6 +146,19 @@ public partial class MainWindow
 
     private void OnLoaded(object sender, RoutedEventArgs e)
     {
+        if (!_nativeBootSplashDismissed)
+        {
+            _nativeBootSplashDismissed = true;
+            try
+            {
+                DismissNativeBootSplash?.Invoke();
+            }
+            finally
+            {
+                DismissNativeBootSplash = null;
+            }
+        }
+
         var installDir = RepoPathHelper.AppInstallDirectory;
         if (RepoPathHelper.HasBundledBuildScript(installDir))
         {
@@ -146,7 +184,7 @@ public partial class MainWindow
                 try
                 {
                     RefreshAdkUi();
-                    RefreshUsbCombo();
+                    RequestUsbDriveListRefresh(showLoadingOverlay: false);
                     UpdateBundledIntegrityBanner(installDir);
                     SetStatus("Ready.");
                     UpdateUsbAutoRefreshTimerRunning();
@@ -204,12 +242,58 @@ public partial class MainWindow
             _usbUserPreferredLetter = null;
     }
 
-    /// <summary>
-    /// Refreshes the USB list. Honors a typed manual letter or the user's last combo pick; otherwise picks the drive
-    /// with the most reported free space so empty-looking volumes are not left as the default.
-    /// </summary>
-    private void RefreshUsbCombo()
+    private void SetUsbDriveListLoadingUi(bool busy)
     {
+        if (UsbDriveListLoadingOverlay != null)
+            UsbDriveListLoadingOverlay.Visibility = busy ? Visibility.Visible : Visibility.Collapsed;
+        if (UsbCombo != null)
+            UsbCombo.IsEnabled = !busy;
+        if (RefreshUsbListButton != null)
+            RefreshUsbListButton.IsEnabled = !busy;
+    }
+
+    /// <summary>Runs USB enumeration off the UI thread (PowerShell can take many seconds). Optionally shows a loading overlay.</summary>
+    private void RequestUsbDriveListRefresh(bool showLoadingOverlay, Action? onAppliedOnUiThread = null)
+    {
+        var id = Interlocked.Increment(ref _usbRefreshRequestId);
+        if (showLoadingOverlay)
+            SetUsbDriveListLoadingUi(true);
+
+        var ps = FindPowerShellExe();
+        _ = Task.Run(() =>
+        {
+            List<(char Letter, string Label, long FreeBytes)> rows;
+            try
+            {
+                rows = UsbDriveProbe.ListUsbBuildTargets(ps);
+            }
+            catch
+            {
+                rows = [];
+            }
+
+            var capturedId = id;
+            Dispatcher.BeginInvoke(() =>
+            {
+                if (capturedId != _usbRefreshRequestId)
+                    return;
+                if (!IsLoaded)
+                    return;
+                ApplyUsbRowsToCombo(rows);
+                SetUsbDriveListLoadingUi(false);
+                onAppliedOnUiThread?.Invoke();
+            }, DispatcherPriority.Background);
+        });
+    }
+
+    /// <summary>
+    /// Applies a USB drive list fetched on a worker thread. Honors a typed manual letter or the user's last combo pick;
+    /// otherwise picks the drive with the most reported free space so empty-looking volumes are not left as the default.
+    /// </summary>
+    private void ApplyUsbRowsToCombo(IReadOnlyList<(char Letter, string Label, long FreeBytes)> rows)
+    {
+        if (UsbCombo is null)
+            return;
         var manual = (ManualUsbLetter.Text ?? "").Trim();
         char? keepLetter = null;
         if (manual.Length == 1 && char.IsLetter(manual[0]))
@@ -217,7 +301,6 @@ public partial class MainWindow
         else if (_usbUserPreferredLetter is { } pref)
             keepLetter = pref;
 
-        var rows = UsbDriveProbe.ListUsbBuildTargets(FindPowerShellExe());
         UsbCombo.Items.Clear();
         foreach (var (letter, label, _) in rows)
             UsbCombo.Items.Add(new ComboBoxItem { Content = label, Tag = letter.ToString() });
@@ -289,13 +372,13 @@ public partial class MainWindow
             "ISO: dist\\BSAFE-Recovery.iso next to this application. The build runs elevated for several minutes.";
     }
 
-    private static int PickUsbListIndex(List<(char Letter, string Label, long FreeBytes)> rows, char? keepLetter)
+    private static int PickUsbListIndex(IReadOnlyList<(char Letter, string Label, long FreeBytes)> rows, char? keepLetter)
     {
         if (rows.Count == 0) return 0;
 
         static long Norm(long f) => f < 0 ? 0 : f;
 
-        static int IndexOfLetter(List<(char Letter, string Label, long FreeBytes)> r, char letter)
+        static int IndexOfLetter(IReadOnlyList<(char Letter, string Label, long FreeBytes)> r, char letter)
         {
             var u = char.ToUpperInvariant(letter);
             for (var i = 0; i < r.Count; i++)
@@ -339,7 +422,7 @@ public partial class MainWindow
             if (RbUsb.IsChecked != true) return;
             if (ChkAutoRefreshUsb.IsChecked != true) return;
             if (!StartButton.IsEnabled) return;
-            RefreshUsbCombo();
+            RequestUsbDriveListRefresh(showLoadingOverlay: false);
         };
 
         ChkAutoRefreshUsb.Checked += (_, _) => UpdateUsbAutoRefreshTimerRunning();
@@ -383,6 +466,64 @@ public partial class MainWindow
         SetStatus("Open the setup guide, install the ADK and WinPE add-on, then click Check again.");
     }
 
+    private void ApplyElevationChrome()
+    {
+        if (HeaderHintText == null || StartButton == null)
+            return;
+        if (PeBuildProcessLauncher.IsProcessElevated())
+        {
+            HeaderHintText.Text =
+                "Open a card below, then use All steps to return here. This window is already elevated, so builds run in the background without a second UAC prompt or a visible PowerShell window.";
+            StartButton.Content = "Start build";
+        }
+        else
+        {
+            HeaderHintText.Text =
+                "Open a card below, then use All steps to return here. When you start a build, approve User Account Control once; PowerShell stays hidden.";
+            StartButton.Content = "Start build (UAC)";
+        }
+    }
+
+    private void ShowPeHub()
+    {
+        if (PeHubPanel == null || PeDetailPanel == null)
+            return;
+        Interlocked.Increment(ref _usbRefreshRequestId);
+        SetUsbDriveListLoadingUi(false);
+        PeHubPanel.Visibility = Visibility.Visible;
+        PeDetailPanel.Visibility = Visibility.Collapsed;
+    }
+
+    private void ShowPeDetail(string key)
+    {
+        if (PeHubPanel == null || PeDetailPanel == null || PanelSetup == null || PanelOutput == null || PanelCreate == null)
+            return;
+        var setup = string.Equals(key, "setup", StringComparison.OrdinalIgnoreCase);
+        var output = string.Equals(key, "output", StringComparison.OrdinalIgnoreCase);
+        var create = string.Equals(key, "create", StringComparison.OrdinalIgnoreCase);
+        if (!output)
+        {
+            Interlocked.Increment(ref _usbRefreshRequestId);
+            SetUsbDriveListLoadingUi(false);
+        }
+
+        PeHubPanel.Visibility = Visibility.Collapsed;
+        PeDetailPanel.Visibility = Visibility.Visible;
+        PanelSetup.Visibility = setup ? Visibility.Visible : Visibility.Collapsed;
+        PanelOutput.Visibility = output ? Visibility.Visible : Visibility.Collapsed;
+        PanelCreate.Visibility = create ? Visibility.Visible : Visibility.Collapsed;
+        if (output)
+            RequestUsbDriveListRefresh(showLoadingOverlay: true);
+    }
+
+    private void OnPeHubSetupClick(object sender, RoutedEventArgs e) => ShowPeDetail("setup");
+
+    private void OnPeHubOutputClick(object sender, RoutedEventArgs e) => ShowPeDetail("output");
+
+    private void OnPeHubCreateClick(object sender, RoutedEventArgs e) => ShowPeDetail("create");
+
+    private void OnPeHubBackClick(object sender, RoutedEventArgs e) => ShowPeHub();
+
     private void OnMicrosoftAdkClick(object sender, RoutedEventArgs e)
     {
         OpenUrl(AdkWinPeProbe.MicrosoftAdkUrl);
@@ -392,16 +533,23 @@ public partial class MainWindow
     private void OnRefreshAdkClick(object sender, RoutedEventArgs e)
     {
         RefreshAdkUi();
-        RefreshUsbCombo();
-        SetStatus("Refreshed ADK status and USB list.");
-        UpdateUsbAutoRefreshTimerRunning();
+        SetStatus("Refreshed ADK status. Updating USB drives…");
+        RequestUsbDriveListRefresh(showLoadingOverlay: false,
+            () =>
+            {
+                SetStatus("Ready.");
+                UpdateUsbAutoRefreshTimerRunning();
+            });
     }
 
     private void OnRefreshUsbClick(object sender, RoutedEventArgs e)
     {
-        RefreshUsbCombo();
-        SetStatus("USB list refreshed.");
-        UpdateUsbAutoRefreshTimerRunning();
+        RequestUsbDriveListRefresh(showLoadingOverlay: true,
+            () =>
+            {
+                SetStatus("USB list refreshed.");
+                UpdateUsbAutoRefreshTimerRunning();
+            });
     }
 
     private void OpenUrl(string url)
@@ -702,7 +850,10 @@ public partial class MainWindow
         if (ChkPublishOnly.IsChecked == true)
         {
             var publishConfirm = PeMessageBox.Show(this,
-                "Publish only runs MSBuild and dotnet publish into dist\\recovery-publish (no WinPE ISO or USB). This still runs in an elevated PowerShell.\n\nContinue?",
+                "Publish only runs MSBuild and dotnet publish into dist\\recovery-publish (no WinPE ISO or USB). " +
+                (PeBuildProcessLauncher.IsProcessElevated()
+                    ? "This still runs the build script in the background.\n\nContinue?"
+                    : "This still runs in an elevated session (one UAC consent).\n\nContinue?"),
                 "Publish only",
                 MessageBoxButton.YesNo,
                 MessageBoxImage.Information,
@@ -730,10 +881,11 @@ public partial class MainWindow
                 return;
             }
 
-            var friendly = letter + ":";
+            var letterUp = char.ToUpperInvariant(letter);
             var r = PeMessageBox.Show(this,
-                "This will erase the selected volume and write a BSAFE WinPE recovery USB.\n\nSelected: " + friendly +
-                "\n\nContinue?", "Confirm USB target", MessageBoxButton.YesNo, MessageBoxImage.Warning,
+                "You chose drive " + letterUp + ". Continue?",
+                "Erase drive " + letterUp + ":?",
+                MessageBoxButton.YesNo, MessageBoxImage.None,
                 MessageBoxResult.No);
             if (r != MessageBoxResult.Yes) return;
         }
@@ -791,30 +943,24 @@ public partial class MainWindow
             _buildStallUacDialogShown = false;
 
             var args = new StringBuilder();
-            args.Append("-WindowStyle Hidden -NoProfile -ExecutionPolicy Bypass -File \"");
+            args.Append("-WindowStyle Hidden -NoProfile -NonInteractive -ExecutionPolicy Bypass -File \"");
             args.Append(script.Replace("\"", "\\\"")).Append('"');
             args.Append(" -PeBuilderUiMode -PeBuilderLogPath \"");
             args.Append(_peBuildLogPath.Replace("\"", "\\\"")).Append("\" -PeBuilderResultPath \"");
             args.Append(_peBuildResultPath.Replace("\"", "\\\"")).Append('"');
             AppendScriptParams(args, out _, out _, repo);
 
-            Process.Start(new ProcessStartInfo
-            {
-                FileName = ps,
-                Arguments = args.ToString(),
-                WorkingDirectory = repo,
-                Verb = "runas",
-                UseShellExecute = true,
-                WindowStyle = ProcessWindowStyle.Hidden
-            });
+            PeBuildProcessLauncher.Start(ps, args.ToString(), repo);
 
             StartButton.IsEnabled = false;
             BuildProgressBar.Visibility = Visibility.Visible;
             _usbAutoRefreshTimer?.Stop();
             ShowLiveBuildOutputShell();
             SetStatus(
-                "Approve User Account Control first. The live log fills in once the elevated script starts. " +
-                "The thin bar is activity only (not percent complete). WinPE can take many minutes.");
+                PeBuildProcessLauncher.IsProcessElevated()
+                    ? "Build is starting in the background. The thin bar is activity only (not percent complete). WinPE can take many minutes."
+                    : "Approve User Account Control first. The live log fills in once the elevated script starts. " +
+                      "The thin bar is activity only (not percent complete). WinPE can take many minutes.");
 
             _peBuildPollDeadline = DateTime.UtcNow.AddHours(6);
             var poll = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(500) };
@@ -1029,8 +1175,9 @@ public partial class MainWindow
         _buildSpinFrame = 0;
         _buildLiveLogPhasePromoted = false;
         BuildLogTextBox.Clear();
-        BuildLivePhaseText.Text =
-            "Approve User Account Control when Windows asks. The transcript appears here as soon as the elevated script starts.";
+        BuildLivePhaseText.Text = PeBuildProcessLauncher.IsProcessElevated()
+            ? "Starting the build script. Latest output will appear below as soon as the transcript begins."
+            : "Approve User Account Control when Windows asks. The transcript appears here as soon as the elevated script starts.";
         BuildSpinnerText.Visibility = Visibility.Visible;
         BuildSpinnerText.Text = "|";
         BuildOutputHost.Visibility = Visibility.Visible;

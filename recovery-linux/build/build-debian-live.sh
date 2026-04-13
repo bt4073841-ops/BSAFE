@@ -94,20 +94,30 @@ cd "$WORK"
 
 LB_HELP="$(lb config --help 2>&1 || true)"
 
-# Kernel cmdline for the live session. Default is quiet; for a stuck boot with only a blinking cursor,
-# rebuild with:  BSAFE_LIVE_BOOT_VERBOSE=1 BSAFE_BOOTAPPEND_EXTRA='nomodeset'  (see README).
+# Kernel cmdline for the live session:
+#   - default: status-visible (no "quiet") to avoid long black gaps on slow framebuffer handoff
+#   - BSAFE_BOOT_THEME=1: quieter themed boot (less status text)
+#   - BSAFE_LIVE_BOOT_VERBOSE=1: maximum diagnostics (overrides theme/default)
+# Optional: BSAFE_BOOTAPPEND_EXTRA='nomodeset'
 bsafe_bootappend_live() {
   local mid v
   if [ "${BSAFE_LIVE_BOOT_VERBOSE:-0}" = "1" ]; then
-    # Verbose: no Plymouth (same rationale as default; avoids text splash + quit-wait stalls).
+    # Max verbose: no Plymouth (same rationale as default; avoids text splash + quit-wait stalls).
     mid="noplymouth loglevel=7 systemd.show_status=yes"
+  elif [ "${BSAFE_BOOT_THEME:-0}" = "1" ]; then
+    # Phase-2 themed path: quieter boot output while still avoiding Plymouth.
+    mid="noplymouth loglevel=3 systemd.show_status=no"
   else
-    # Recovery ISO: no Plymouth (no splash=, no plymouthd). GRUB/isolinux + feh carry branding; faster boot to LightDM.
-    mid="quiet noplymouth loglevel=3 systemd.show_status=no"
+    # Recovery ISO default: no Plymouth and visible systemd status for boot diagnostics.
+    mid="noplymouth loglevel=5 systemd.show_status=auto"
   fi
   # Default: no console=ttyS0 (that makes the VGA console idle in QEMU until X; use
   # BSAFE_LIVE_SERIAL_CONSOLE=1 for serial-only debugging).
   v="boot=live components ${mid} username=user hostname=bsafe-live"
+  # Optional: make the default entry QEMU-friendly (simple KMS path).
+  if [ "${BSAFE_SAFE_GRAPHICS_DEFAULT:-0}" = "1" ]; then
+    v="${v} nomodeset"
+  fi
   if [ "${BSAFE_LIVE_SERIAL_CONSOLE:-0}" = "1" ]; then
     v="${v} console=ttyS0"
   fi
@@ -349,6 +359,8 @@ bsafe_finish_bootloader_graphics() {
   fi
   if [ -f "$id/live.cfg.in" ]; then
     sed -i 's/Debian GNU\/Linux/BSAFE Recovery/g; s/Ubuntu/BSAFE Recovery/g' "$id/live.cfg.in" || true
+    # LB_BOOTAPPEND_FAILSAFE="none" can leak as a literal trailing token in syslinux failsafe lines.
+    sed -i -E 's/(^[[:space:]]*append[[:space:]].*)[[:space:]]+none([[:space:]]*)$/\1\2/' "$id/live.cfg.in" || true
   fi
   # BIOS isolinux: TIMEOUT is in 0.1s units; brief background flash then auto-boot (no lingering menu).
   if [ -f "$id/isolinux.cfg" ]; then

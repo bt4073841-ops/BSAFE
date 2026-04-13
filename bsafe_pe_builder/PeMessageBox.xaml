@@ -6,28 +6,58 @@
         ResizeMode="NoResize"
         WindowStartupLocation="CenterOwner"
         ShowInTaskbar="False"
-        MinWidth="400"
-        MaxWidth="540"
+        MinWidth="420"
+        MaxWidth="520"
         Background="{StaticResource PeBg}">
-    <Grid Margin="20">
-        <Border Background="{StaticResource PeCard}" BorderBrush="#334155" BorderThickness="1" CornerRadius="10" Padding="20">
+    <Window.Resources>
+        <SolidColorBrush x:Key="PeDlgGlassBorder" Color="#268050A5"/>
+        <Style x:Key="PeDlgButton" TargetType="Button">
+            <Setter Property="Padding" Value="16,9"/>
+            <Setter Property="MinWidth" Value="96"/>
+            <Setter Property="Margin" Value="8,0,0,0"/>
+            <Setter Property="FontSize" Value="13"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="Background" Value="#1E293B"/>
+            <Setter Property="BorderBrush" Value="#475569"/>
+            <Setter Property="Foreground" Value="#E8ECF8"/>
+            <Setter Property="FontWeight" Value="Normal"/>
+            <Style.Triggers>
+                <Trigger Property="IsDefault" Value="True">
+                    <Setter Property="Background" Value="{StaticResource PeAccent}"/>
+                    <Setter Property="BorderBrush" Value="#2563EB"/>
+                    <Setter Property="Foreground" Value="White"/>
+                    <Setter Property="FontWeight" Value="SemiBold"/>
+                </Trigger>
+            </Style.Triggers>
+        </Style>
+    </Window.Resources>
+    <Grid Margin="16" SnapsToDevicePixels="True">
+        <Border Background="{StaticResource PeCard}"
+                BorderBrush="{StaticResource PeDlgGlassBorder}"
+                BorderThickness="1"
+                CornerRadius="16"
+                Padding="22,20,22,20">
             <Grid>
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="Auto"/>
                     <ColumnDefinition Width="*"/>
                 </Grid.ColumnDefinitions>
-                <Border x:Name="AccentBar" Grid.Column="0" Width="4" CornerRadius="2" Margin="0,0,16,0" VerticalAlignment="Stretch"
+                <Border x:Name="AccentBar" Grid.Column="0" Width="3" CornerRadius="2" Margin="0,2,18,2" VerticalAlignment="Stretch"
                         Background="{StaticResource PeAccent}" Visibility="Collapsed"/>
                 <StackPanel Grid.Column="1">
-                    <TextBlock x:Name="TitleText" FontSize="16" FontWeight="SemiBold" Foreground="#E8ECF8" TextWrapping="Wrap" Margin="0,0,0,12"/>
-                    <ScrollViewer MaxHeight="400" VerticalScrollBarVisibility="Auto">
-                        <TextBlock x:Name="BodyText" TextWrapping="Wrap" Foreground="#c5cee0" LineHeight="22"/>
+                    <ScrollViewer MaxHeight="360" VerticalScrollBarVisibility="Auto" Padding="0,0,4,0">
+                        <TextBlock x:Name="BodyText"
+                                   TextWrapping="Wrap"
+                                   Foreground="#E8ECF8"
+                                   FontSize="14"
+                                   LineHeight="24"/>
                     </ScrollViewer>
-                    <StackPanel x:Name="ButtonPanel" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,20,0,0">
-                        <Button x:Name="BtnOk" Content="OK" MinWidth="92" Click="OnOkClick" Visibility="Collapsed"/>
-                        <Button x:Name="BtnYes" Content="Yes" MinWidth="92" Click="OnYesClick" Visibility="Collapsed"/>
-                        <Button x:Name="BtnNo" Content="No" MinWidth="92" Click="OnNoClick" Visibility="Collapsed"/>
-                        <Button x:Name="BtnCancel" Content="Cancel" MinWidth="92" Click="OnCancelClick" Visibility="Collapsed"/>
+                    <StackPanel x:Name="ButtonPanel" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,22,0,0">
+                        <Button x:Name="BtnOk" Content="OK" Style="{StaticResource PeDlgButton}" Click="OnOkClick" Visibility="Collapsed"/>
+                        <Button x:Name="BtnYes" Content="Yes" Style="{StaticResource PeDlgButton}" Click="OnYesClick" Visibility="Collapsed"/>
+                        <Button x:Name="BtnNo" Content="No" Style="{StaticResource PeDlgButton}" Click="OnNoClick" Visibility="Collapsed"/>
+                        <Button x:Name="BtnCancel" Content="Cancel" Style="{StaticResource PeDlgButton}" Click="OnCancelClick" Visibility="Collapsed"/>
                     </StackPanel>
                 </StackPanel>
             </Grid>

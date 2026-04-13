@@ -1,0 +1,214 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="color-scheme" content="dark" />
+  <title>BSAFE Recovery</title>
+  <style>
+    :root {
+      --blue-top: #2d6ea8;
+      --blue-bottom: #1a4a78;
+      --text: #e8f0fa;
+      --muted: rgba(232, 240, 250, 0.75);
+      --ring: rgba(120, 200, 255, 0.95);
+      --ring-bg: rgba(0, 0, 0, 0.25);
+    }
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      min-height: 100%;
+      height: 100%;
+      background: linear-gradient(180deg, var(--blue-top), var(--blue-bottom));
+      color: var(--text);
+      font-family: system-ui, "Segoe UI", sans-serif;
+    }
+    .wrap {
+      min-height: 100%;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      padding: 2rem 1.5rem 3rem;
+      gap: 2rem;
+    }
+    .shield-block {
+      position: relative;
+      width: 140px;
+      height: 140px;
+      flex-shrink: 0;
+    }
+    .shield-block img {
+      position: absolute;
+      inset: 10px;
+      width: calc(100% - 20px);
+      height: calc(100% - 20px);
+      object-fit: contain;
+      z-index: 1;
+      filter: drop-shadow(0 4px 12px rgba(0, 0, 0, 0.35));
+    }
+    .ring-svg {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      transform: rotate(-90deg);
+    }
+    .ring-bg {
+      fill: none;
+      stroke: var(--ring-bg);
+      stroke-width: 8;
+    }
+    .ring-progress {
+      fill: none;
+      stroke: var(--ring);
+      stroke-width: 8;
+      stroke-linecap: round;
+      stroke-dasharray: 339.292;
+      stroke-dashoffset: 339.292;
+      animation: ringfill 48s linear forwards;
+    }
+    @keyframes ringfill {
+      to { stroke-dashoffset: 0; }
+    }
+    .wordmark {
+      font-size: clamp(1.5rem, 4vw, 2.25rem);
+      font-weight: 700;
+      letter-spacing: 0.12em;
+      text-align: center;
+      color: var(--text);
+      text-shadow: 0 2px 16px rgba(0, 0, 0, 0.35);
+    }
+    .log-panel {
+      width: min(640px, 92vw);
+      min-height: 12rem;
+      max-height: 38vh;
+      overflow: hidden;
+      background: rgba(0, 0, 0, 0.22);
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      border-radius: 10px;
+      padding: 1rem 1.1rem;
+      font-family: "Consolas", "Menlo", "Monaco", ui-monospace, monospace;
+      font-size: 0.9rem;
+      line-height: 1.55;
+      color: var(--muted);
+    }
+    .log-panel .line {
+      opacity: 0;
+      animation: fadein 0.35s ease forwards;
+    }
+    @keyframes fadein {
+      to { opacity: 1; }
+    }
+    .hint {
+      font-size: 0.8rem;
+      color: rgba(232, 240, 250, 0.55);
+      text-align: center;
+      max-width: 36rem;
+    }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="shield-block" aria-hidden="true">
+      <svg class="ring-svg" viewBox="0 0 120 120" aria-hidden="true">
+        <circle class="ring-bg" cx="60" cy="60" r="54" />
+        <circle class="ring-progress" cx="60" cy="60" r="54" id="ring-progress" />
+      </svg>
+      <img src="/static/branding/bsafe-shield.png" width="100" height="100" alt="" decoding="async" />
+    </div>
+    <div class="wordmark">BSAFE RECOVERY</div>
+    <pre class="log-panel" id="log-panel" aria-live="polite"></pre>
+    <p class="hint">Starting the recovery console. This can take a minute on first boot.</p>
+  </div>
+  <script>
+(function () {
+  const logPanel = document.getElementById("log-panel");
+  const ring = document.getElementById("ring-progress");
+  const shown = [];
+  let drip = null;
+  let ringComplete = false;
+  let healthOkAt = null;
+  const t0 = Date.now();
+  const MIN_AFTER_HEALTH_MS = 8000;
+  const MAX_WAIT_MS = 120000;
+
+  if (ring) {
+    ring.addEventListener("animationend", function () { ringComplete = true; }, { once: true });
+  }
+  setTimeout(function () { ringComplete = true; }, 50000);
+
+  function appendLine(text) {
+    const div = document.createElement("div");
+    div.className = "line";
+    div.textContent = text;
+    logPanel.appendChild(div);
+    while (logPanel.childElementCount > 18) {
+      logPanel.removeChild(logPanel.firstChild);
+    }
+    logPanel.scrollTop = logPanel.scrollHeight;
+  }
+
+  function queueLines(newLines) {
+    for (const ln of newLines) {
+      if (!ln || shown.includes(ln)) continue;
+      shown.push(ln);
+    }
+    if (drip !== null) return;
+    drip = setInterval(function () {
+      const domCount = logPanel.querySelectorAll(".line").length;
+      if (domCount >= shown.length) return;
+      appendLine(shown[domCount]);
+    }, 420);
+  }
+
+  async function poll() {
+    let health = false;
+    try {
+      const r = await fetch("/api/health", { cache: "no-store" });
+      health = r.ok;
+    } catch (e) { health = false; }
+
+    if (health && !healthOkAt) healthOkAt = Date.now();
+
+    try {
+      const r = await fetch("/api/boot-status", { cache: "no-store" });
+      if (r.ok) {
+        const j = await r.json();
+        if (j && Array.isArray(j.lines)) queueLines(j.lines);
+      }
+    } catch (e) { /* ignore */ }
+
+    const elapsed = Date.now() - t0;
+    const stableHealth = healthOkAt && (Date.now() - healthOkAt >= 2000);
+    const pastMinAfterHealth = healthOkAt && (Date.now() - healthOkAt >= MIN_AFTER_HEALTH_MS);
+    const go =
+      health &&
+      stableHealth &&
+      pastMinAfterHealth &&
+      ringComplete &&
+      elapsed >= 10000;
+
+    if (go) {
+      location.replace("/");
+      return;
+    }
+    if (elapsed >= MAX_WAIT_MS) {
+      location.replace("/");
+      return;
+    }
+    setTimeout(poll, 500);
+  }
+
+  setTimeout(function () {
+    if (shown.length === 0 && logPanel.querySelectorAll(".line").length === 0) {
+      shown.push("Waiting for boot status…");
+      appendLine(shown[0]);
+    }
+  }, 2000);
+
+  poll();
+})();
+  </script>
+</body>
+</html>

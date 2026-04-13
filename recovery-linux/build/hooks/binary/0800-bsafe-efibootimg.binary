@@ -22,7 +22,7 @@ if [ ! -f binary/live/vmlinuz ] || [ ! -f binary/live/initrd.img ]; then
 fi
 
 # Match lb config order (later files win in live-build); keep in sync with build-debian-live.sh default.
-APPEND='boot=live components quiet noplymouth loglevel=3 systemd.show_status=no username=user hostname=bsafe-live'
+APPEND='boot=live components noplymouth loglevel=5 systemd.show_status=auto username=user hostname=bsafe-live'
 for f in config/source config/binary config/chroot config/common; do
 	[ -f "$f" ] || continue
 	line=$(grep -m1 '^LB_BOOTAPPEND_LIVE=' "$f" 2>/dev/null || true)
@@ -101,6 +101,10 @@ if [ -f binary/isolinux/isolinux.cfg ]; then
 	else
 		printf '\n# BSAFE: show splash ~1s before default entry\nTIMEOUT 10\n' >>binary/isolinux/isolinux.cfg
 	fi
+fi
+if [ -f binary/isolinux/live.cfg ]; then
+	# Some live-build/syslinux paths can append LB_BOOTAPPEND_FAILSAFE="none" as a literal token.
+	sed -i -E 's/(^[[:space:]]*append[[:space:]].*)[[:space:]]+none([[:space:]]*)$/\1\2/' binary/isolinux/live.cfg || true
 fi
 
 echo "$LABEL: wrote $EFIMG (UEFI GRUB + splash) + isolinux TIMEOUT for BIOS splash"

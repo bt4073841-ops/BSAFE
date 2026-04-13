@@ -5,18 +5,17 @@
     <Binary Id="MgrJoinBannerBmp" SourceFile="resources\bannrbmp.bmp" />
     <Property Id="ManagerJoinBannerBitmap" Value="MgrJoinBannerBmp" />
     <UI Id="ManagerJoinUI">
-      <!-- WelcomeDlg is first (WixUI default). WelcomeDlg Next goes to BsafeChoiceDlg (override below). -->
+      <!-- Welcome first; Next routing overridden below. -->
       <Dialog Id="BsafeChoiceDlg" Width="370" Height="270" Title="[ProductName] Setup">
         <Control Id="BannerBitmap" Type="Bitmap" X="0" Y="0" Width="370" Height="44" TabSkip="no" Text="[ManagerJoinBannerBitmap]" />
         <Control Id="BannerLine" Type="Line" X="0" Y="44" Width="370" Height="0" />
         <Control Id="Title" Type="Text" X="15" Y="6" Width="340" Height="15" Transparent="yes" NoPrefix="yes" Text="{\BsafeTitleFont}[ProductName] Setup" />
         <Control Id="ChoiceDesc" Type="Text" X="25" Y="54" Width="320" Height="30" NoPrefix="yes" Text="Select an option and click Next to continue." />
-        <!-- This dialog only appears when BSAFE is already installed. Upgrade and Remove only. -->
-        <Control Id="BtnUpgrade" Type="PushButton" X="25" Y="85" Width="320" Height="17" Default="yes" Text="Upgrade (install newer version)" DisableCondition="BSAFE_UPGRADE_DISABLED">
+        <Control Id="BtnUpgrade" Type="PushButton" X="25" Y="85" Width="320" Height="17" Default="yes" Text="Upgrade" DisableCondition="BSAFE_UPGRADE_DISABLED">
           <Publish Property="BSAFE_CHOICE" Value="2" />
           <Publish Event="NewDialog" Value="ManagerJoinDlg" />
         </Control>
-        <Control Id="BtnRemove" Type="PushButton" X="25" Y="103" Width="320" Height="17" Text="Remove (uninstall)">
+        <Control Id="BtnRemove" Type="PushButton" X="25" Y="103" Width="320" Height="17" Text="Uninstall">
           <Publish Property="BSAFE_DO_REMOVE" Value="1" />
           <Publish Property="BSAFE_CHOICE" Value="3" />
           <Publish Event="NewDialog" Value="ConfirmRemoveDlg" />
@@ -25,7 +24,7 @@
         <Control Id="BackBtn" Type="PushButton" X="180" Y="243" Width="56" Height="17" Text="&amp;Back">
           <Publish Event="NewDialog" Value="WelcomeDlg" />
         </Control>
-        <!-- Visible but permanently disabled: navigation is only via Upgrade / Remove (no dead Publish rows). -->
+        <!-- Next is disabled; use Upgrade or Uninstall. -->
         <Control Id="NextBtn" Type="PushButton" X="236" Y="243" Width="56" Height="17" Text="&amp;Next" DisableCondition="1=1" />
         <Control Id="CancelBtn" Type="PushButton" X="304" Y="243" Width="56" Height="17" Cancel="yes" Text="Cancel">
           <Publish Event="SpawnDialog" Value="CancelDlg" />
@@ -85,16 +84,15 @@
         </Control>
       </Dialog>
 
-      <!-- WelcomeDlg Next: when not installed go to ManagerJoinDlg; when installed go to BsafeChoiceDlg (Upgrade/Remove only). -->
+      <!-- Welcome Next: join dialog if new install, else upgrade/remove choice. -->
       <Publish Dialog="WelcomeDlg" Control="Next" Event="NewDialog" Value="ManagerJoinDlg" Order="1" Condition="NOT BSAFE_CURRENT_INSTALL_EXISTS" />
       <Publish Dialog="WelcomeDlg" Control="Next" Event="NewDialog" Value="BsafeChoiceDlg" Order="2" Condition="BSAFE_CURRENT_INSTALL_EXISTS" />
-      <!-- License Next -> InstallDirDlg comes from WixUI_InstallDir (do not duplicate; WIX0130). Previous custom flow skipped InstallDir and jumped to VerifyReady. -->
-      <!-- LicenseAgreementDlg Back: override WixUI default (Welcome); Order 999 so we win over bundled WixUI_InstallDir publishes. -->
+      <!-- License Back: Order 999 overrides stock WixUI (WIX0130 if duplicated). -->
       <Publish Dialog="LicenseAgreementDlg" Control="Back" Event="NewDialog" Value="ManagerJoinDlg" Order="999" />
-      <!-- Install/upgrade only: Back should return to folder page. Do NOT override when REMOVE=ALL (ARP or msiexec /x): stock WixUI handles uninstall Back; routing to ConfirmRemoveDlg was wrong (that dialog is only for re-run installer remove path). -->
+      <!-- Verify Back to folder page when not full remove (stock handles uninstall). -->
       <Publish Dialog="VerifyReadyDlg" Control="Back" Event="NewDialog" Value="InstallDirDlg" Order="999" Condition="REMOVE &lt;&gt; &quot;ALL&quot;" />
 
-      <!-- Launch BSAFE Agent when user clicks Finish on success (optional checkbox; not uninstall/silent/NOSTART; not Server Core without GUI unless BSAFE_INSTALL_AGENT_GUI=1). -->
+      <!-- Optional launch on Finish (checkbox, not silent/uninstall/Server Core without GUI override). -->
       <Publish Dialog="ExitDialog" Control="Finish" Event="DoAction" Value="CA_LaunchAgentUiExit" Order="999"
         Condition="WIXUI_EXITDIALOGOPTIONALCHECKBOX = &quot;1&quot; AND REMOVE &lt;&gt; &quot;ALL&quot; AND NOSTART &lt;&gt; &quot;1&quot; AND UILevel &lt;&gt; 2 AND (BSAFE_WINDOWS_INSTALLATION_TYPE &lt;&gt; &quot;Server Core&quot; OR BSAFE_INSTALL_AGENT_GUI = &quot;1&quot;)" />
 

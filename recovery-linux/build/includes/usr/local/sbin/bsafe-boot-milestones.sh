@@ -1,0 +1,103 @@
+#!/bin/sh
+# Append human-readable boot lines to /run/bsafe-boot.log for the recovery boot splash (read via /api/boot-status).
+# Runs until lightdm is active or a safety timeout. Idempotent: skips duplicate consecutive lines.
+# Log must be world-readable: bsafe-recovery-web runs as user "user".
+set +e
+umask 022
+LOG=/run/bsafe-boot.log
+STAMP=/run/bsafe-boot.started
+MAX_SEC=180
+
+mkdir -p /run 2>/dev/null || true
+: >"$LOG" 2>/dev/null || true
+if ! date +%s >"$STAMP" 2>/dev/null; then
+  echo "0" >"$STAMP" 2>/dev/null || true
+fi
+chmod 0644 "$LOG" "$STAMP" 2>/dev/null || true
+
+_append() {
+  line="$1"
+  last=""
+  if [ -f "$LOG" ]; then
+    last=$(tail -n 1 "$LOG" 2>/dev/null)
+  fi
+  if [ "$last" = "$line" ]; then
+    return 0
+  fi
+  echo "$line" >>"$LOG" 2>/dev/null || true
+  chmod 0644 "$LOG" 2>/dev/null || true
+}
+
+_web_health_ok() {
+  if command -v wget >/dev/null 2>&1; then
+    wget -qO- --timeout=1 "http://127.0.0.1:8765/api/health" >/dev/null 2>&1
+    return $?
+  fi
+  if command -v curl >/dev/null 2>&1; then
+    curl -fsS --max-time 1 "http://127.0.0.1:8765/api/health" >/dev/null 2>&1
+    return $?
+  fi
+  return 1
+}
+
+_started=$(date +%s 2>/dev/null || echo 0)
+
+_append "Starting BSAFE recovery"
+sleep 1
+_append "Booting kernel and live system"
+sleep 2
+_append "Loading drivers and core services"
+sleep 2
+
+if [ -d /sys/module/overlay ] || grep -q overlay /proc/mounts 2>/dev/null; then
+  _append "Live overlay file system is ready"
+else
+  _append "Preparing storage layers"
+fi
+sleep 1
+
+if command -v lsblk >/dev/null 2>&1; then
+  _append "Detecting disks and volumes"
+fi
+sleep 1
+
+if systemctl is-active --quiet NetworkManager 2>/dev/null; then
+  _append "Network is up (NetworkManager)"
+elif systemctl is-active --quiet systemd-networkd 2>/dev/null; then
+  _append "Network is up (systemd-networkd)"
+else
+  _append "Initializing network"
+fi
+sleep 1
+
+i=0
+while [ "$i" -lt 90 ]; do
+  if _web_health_ok; then
+    _append "Recovery console is responding"
+    break
+  fi
+  i=$((i + 1))
+  sleep 1
+done
+if [ "$i" -ge 90 ]; then
+  _append "Recovery console is still starting"
+fi
+
+_append "Preparing graphical session"
+sleep 1
+
+while true; do
+  now=$(date +%s 2>/dev/null || echo "$_started")
+  elapsed=$((now - _started))
+  if [ "$elapsed" -ge "$MAX_SEC" ]; then
+    _append "Continuing to graphical session"
+    break
+  fi
+  if systemctl is-active --quiet lightdm.service 2>/dev/null; then
+    _append "Starting GUI (display manager)"
+    break
+  fi
+  sleep 1
+done
+
+exit 0

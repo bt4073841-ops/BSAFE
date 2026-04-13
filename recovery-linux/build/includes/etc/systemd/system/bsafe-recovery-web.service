@@ -1,9 +1,12 @@
 [Unit]
 Description=BSAFE recovery web UI (localhost only)
-After=network.target
+# Listen on loopback only; do not wait on network.target (live images can block there).
+After=local-fs.target sysinit.target
 Before=lightdm.service
 
 [Service]
+# Type=simple: unit is "active" when the process exists, not necessarily after bind(2).
+# lightdm.service.d/bsafe-after-web.sh waits for /api/health before starting the DM.
 Type=simple
 User=user
 Group=user

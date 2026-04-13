@@ -39,7 +39,7 @@ This note tracks a **complete** effort to make BSAFE recovery **first-class on L
 Pick **one** primary stack (second can follow):
 
 1. **Avalonia UI** (C#, **Linux + Windows**): one codebase for a **recovery-focused** window (browse tree, restore wizard, progress). Shell out or FFI to **`bsafe-recovery`** for heavy work, or link C++ via **C API** exported from the shared core (harder but cleaner than parsing stdout).
-2. **Web UI + local backend:** implemented first pass as **`recovery-linux/recovery-webui/`** (**stdlib Python** on `127.0.0.1`, static HTML/CSS/JS). Alternatives: **ASP.NET Core** or **C++ HTTP** if you want a single binary server later.
+2. **Web UI + local backend:** implemented first pass as **`recovery-linux/recovery-webui/`** (**stdlib Python** on `127.0.0.1`, static HTML/CSS/JS). Alternatives: **ASP.NET Core** or **C++ HTTP** if you want a single binary server later. The live image opens **`/boot-splash`** first (ring progress, lines from **`/api/boot-status`**, **`bsafe-boot-milestones.service`**); see **`recovery-linux/README.md`**.
 
 **Professional** bar: installer/package on ISO, **single click** or autostart after live login, **branding** (`banner-main.png`), consistent with BSAFE typography where possible.
 

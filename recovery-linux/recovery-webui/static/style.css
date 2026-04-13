@@ -1,4 +1,4 @@
-/* Align with feh splash: blue field + centered BSAFE banner (splash.svg). */
+/* Align with boot splash / splash.svg: blue field + BSAFE branding. */
 :root {
   --bg: #000000;
   --bg2: #153a5c;
