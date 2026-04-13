@@ -76,6 +76,10 @@ if [ -f /etc/xdg/openbox/rc.xml ] && [ -d /usr/share/themes/Bsafe/openbox-3 ]; t
   sed -i 's/<name>Clearlooks<\/name>/<name>Bsafe<\/name>/' /etc/xdg/openbox/rc.xml
   # Drop the leading "N" (app icon); Epiphany/GTK often show a generic or wrong pixmap there.
   sed -i 's/<titleLayout>NLIMC<\/titleLayout>/<titleLayout>LIMC<\/titleLayout>/' /etc/xdg/openbox/rc.xml
+  # Kiosk lock-down: one desktop only (no workspace switching).
+  sed -i -E 's|(<desktops>[[:space:]]*<number>)[0-9]+(</number>)|\11\2|' /etc/xdg/openbox/rc.xml 2>/dev/null || true
+  # Disable root-menu on right click (button="Right" action ShowMenu in <context name="Root">).
+  perl -0777 -i -pe 's|(<context name="Root">.*?<mousebind button="Right" action="Press">).*?(</mousebind>)||s' /etc/xdg/openbox/rc.xml 2>/dev/null || true
 fi
 # Epiphany system defaults: do not prompt to set default browser on first launch.
 if [ -f /etc/dconf/db/local.d/50-bsafe-epiphany ] && command -v dconf >/dev/null 2>&1; then

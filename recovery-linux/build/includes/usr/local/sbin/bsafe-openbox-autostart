@@ -70,6 +70,12 @@ fi
 
 xsetroot -solid '#1a4a78' 2>/dev/null || true
 
+# Force kiosk to desktop 1 only in case Openbox rc.xml was not applied yet.
+if command -v wmctrl >/dev/null 2>&1; then
+  wmctrl -n 1 2>/dev/null || true
+  wmctrl -s 0 2>/dev/null || true
+fi
+
 # Browser order: prefer Chromium (.deb) first on both Debian and Ubuntu live; avoid Firefox snap on Ubuntu.
 # Epiphany remains as fallback when Chromium is absent.
 # Start on BOOT_URL so the user sees the animated boot splash; the page navigates to / when ready.
