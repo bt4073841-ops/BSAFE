@@ -787,13 +787,7 @@ public partial class MainWindow : Window
                 Row(
                     BtnSub("Backup successes", (_, _) => ShowBackupSuccessHistory()),
                     BtnSub("Errors", (_, _) => ShowErrorHistory()),
-                    BtnSub("Log folder", (_, _) => AgentEventLog.OpenLogFolder()),
-                    BtnSub("Clear view", (_, _) =>
-                    {
-                        ClearEvents();
-                        _outputBox.Text = string.Empty;
-                        _statusText.Text = "On-screen log cleared. Saved file at " + AgentEventLog.EventsFilePath + " is unchanged.";
-                    })),
+                    BtnSub("Log folder", (_, _) => AgentEventLog.OpenLogFolder())),
                 _eventsView,
                 _rawView
             }

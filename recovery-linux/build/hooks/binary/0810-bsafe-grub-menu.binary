@@ -1,0 +1,110 @@
+#!/bin/sh
+# BSAFE: stock Debian/Ubuntu live-build writes a multi-entry grub.cfg (Live + failsafe / safe
+# graphics). Some firmware loads that file instead of only the slim standalone EFI image from
+# 0800-bsafe-efibootimg.binary. Prune rescue entries, force immediate default boot, optional splash.
+set -eu
+
+LABEL=0810-bsafe-grub-menu
+
+if [ ! -d binary ]; then
+	echo "$LABEL: no binary/ (skip)" >&2
+	exit 0
+fi
+
+if [ -f config/bsafe-efiboot-splash.png ]; then
+	mkdir -p binary/boot/grub
+	cp -f config/bsafe-efiboot-splash.png binary/boot/grub/splash.png
+	echo "$LABEL: copied splash → binary/boot/grub/splash.png"
+fi
+
+if [ -f binary/boot/grub/splash.png ]; then
+	export BSAFE_GRUB_HAVE_SPLASH=1
+else
+	export BSAFE_GRUB_HAVE_SPLASH=0
+fi
+
+find binary -name grub.cfg -type f ! -path '*/chroot/*' 2>/dev/null | while IFS= read -r f; do
+	[ -f "$f" ] || continue
+	BSAFE_GRUB_CFG="$f" python3 <<'PY'
+import os, re
+
+path = os.environ["BSAFE_GRUB_CFG"]
+with open(path, "r", encoding="utf-8", errors="replace") as fh:
+    s = fh.read()
+
+def drop_unwanted_menuentries(text: str) -> str:
+    """Remove menuentry { ... } blocks whose header line mentions failsafe or safe graphics."""
+    key = re.compile(r"failsafe|fail-safe|fail\s*safe|safe\s+graphics", re.I)
+    out = []
+    pos = 0
+    while pos < len(text):
+        m = re.search(r"(?m)^[ \t]*menuentry[ \t]+", text[pos:])
+        if not m:
+            out.append(text[pos:])
+            break
+        start = pos + m.start()
+        out.append(text[pos:start])
+        brace = text.find("{", start)
+        if brace < 0:
+            out.append(text[start:])
+            break
+        depth = 0
+        i = brace
+        while i < len(text):
+            ch = text[i]
+            if ch == "{":
+                depth += 1
+            elif ch == "}":
+                depth -= 1
+                if depth == 0:
+                    block = text[start : i + 1]
+                    header = text[start:brace]
+                    if not key.search(header):
+                        out.append(block)
+                    pos = i + 1
+                    break
+            i += 1
+        else:
+            out.append(text[start:])
+            break
+    return "".join(out)
+
+
+s = drop_unwanted_menuentries(s)
+
+# Immediate boot to default entry; do not show the selection menu.
+s = re.sub(r"(?m)^([ \t]*)set[ \t]+timeout=-?[0-9]+", r"\1set timeout=0", s)
+if not re.search(r"(?m)^[ \t]*set[ \t]+timeout_style=", s):
+    s = re.sub(
+        r"(?m)^([ \t]*)(set[ \t]+default=[^\n]+\n)",
+        r"\1\2\1set timeout_style=hidden\n",
+        s,
+        count=1,
+    )
+else:
+    s = re.sub(
+        r"(?m)^([ \t]*)set[ \t]+timeout_style=[^\n]+",
+        r"\1set timeout_style=hidden",
+        s,
+    )
+
+if not re.search(r"(?m)^[ \t]*set[ \t]+timeout_style=", s):
+    s = "set timeout_style=hidden\n" + s
+
+if os.environ.get("BSAFE_GRUB_HAVE_SPLASH") == "1" and "BSAFE_GRUB_SPLASH" not in s:
+    mm = re.search(r"(?m)^[ \t]*menuentry[ \t]+", s)
+    if mm:
+        ins = (
+            "### BSAFE_GRUB_SPLASH ###\n"
+            "insmod png\n"
+            "background_image -m stretch /boot/grub/splash.png\n"
+        )
+        s = s[: mm.start()] + ins + s[mm.start() :]
+
+with open(path, "w", encoding="utf-8", newline="\n") as fh:
+    fh.write(s)
+PY
+	echo "$LABEL: patched $f"
+done
+
+exit 0

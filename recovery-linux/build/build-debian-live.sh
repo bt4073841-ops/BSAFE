@@ -105,8 +105,12 @@ bsafe_bootappend_live() {
     # Recovery ISO: no Plymouth (no splash=, no plymouthd). GRUB/isolinux + feh carry branding; faster boot to LightDM.
     mid="quiet noplymouth loglevel=3 systemd.show_status=no"
   fi
-  # console=ttyS0: optional serial console (e.g. qemu -serial stdio -display none).
-  v="boot=live components ${mid} console=ttyS0 username=user hostname=bsafe-live"
+  # Default: no console=ttyS0 (that makes the VGA console idle in QEMU until X; use
+  # BSAFE_LIVE_SERIAL_CONSOLE=1 for serial-only debugging).
+  v="boot=live components ${mid} username=user hostname=bsafe-live"
+  if [ "${BSAFE_LIVE_SERIAL_CONSOLE:-0}" = "1" ]; then
+    v="${v} console=ttyS0"
+  fi
   if [ -n "${BSAFE_BOOTAPPEND_EXTRA:-}" ]; then
     v="${v} ${BSAFE_BOOTAPPEND_EXTRA}"
   fi
@@ -223,6 +227,21 @@ bsafe_fix_bootloaders_no_legacy() {
 }
 bsafe_fix_bootloaders_no_legacy
 
+# Stock lb_binary_grub2 always adds per-kernel "(fail-safe mode)" menu entries unless patched;
+# LB_BOOTAPPEND_FAILSAFE=none only suppressed the first fail-safe block. See patch_lb_binary_grub2_nofailsafe.py.
+bsafe_set_lb_bootappend_failsafe_none() {
+  local f="$WORK/config/source"
+  mkdir -p "$WORK/config"
+  touch "$f"
+  local tmp
+  tmp=$(mktemp)
+  grep -vE '^LB_BOOTAPPEND_FAILSAFE=' "$f" >"$tmp" || true
+  mv -f "$tmp" "$f"
+  printf '\n# BSAFE: no fail-safe GRUB entries (paired with host lb_binary_grub2 patch).\nLB_BOOTAPPEND_FAILSAFE="none"\n' >>"$f"
+  sed -i 's/\r$//' "$f" || true
+}
+bsafe_set_lb_bootappend_failsafe_none
+
 # Ubuntu mode defaults LB_INITRAMFS to casper, so lb_binary_linux-image puts vmlinuz under
 # binary/casper/. Stock isolinux live.cfg.in handling in lb_binary_syslinux only moves
 # binary/live/vmlinuz-*, so we force live-boot layout to match our live-boot packages and theme.
@@ -331,12 +350,12 @@ bsafe_finish_bootloader_graphics() {
   if [ -f "$id/live.cfg.in" ]; then
     sed -i 's/Debian GNU\/Linux/BSAFE Recovery/g; s/Ubuntu/BSAFE Recovery/g' "$id/live.cfg.in" || true
   fi
-  # BIOS isolinux: TIMEOUT is in 0.1s units; show the menu background ~3s before the default entry boots.
+  # BIOS isolinux: TIMEOUT is in 0.1s units; brief background flash then auto-boot (no lingering menu).
   if [ -f "$id/isolinux.cfg" ]; then
     if grep -qE '^[[:space:]]*TIMEOUT[[:space:]]' "$id/isolinux.cfg"; then
-      sed -i -E 's/^([[:space:]]*)TIMEOUT[[:space:]]+[0-9]+/\1TIMEOUT 30/' "$id/isolinux.cfg" || true
+      sed -i -E 's/^([[:space:]]*)TIMEOUT[[:space:]]+[0-9]+/\1TIMEOUT 10/' "$id/isolinux.cfg" || true
     else
-      printf '\n# BSAFE: show splash ~3s before default entry\nTIMEOUT 30\n' >>"$id/isolinux.cfg"
+      printf '\n# BSAFE: show splash ~1s before default entry\nTIMEOUT 10\n' >>"$id/isolinux.cfg"
     fi
   fi
 }
@@ -360,6 +379,47 @@ bsafe_restore_lb_binary_syslinux_noble() {
   if [ -f "${x}.bsafe-noble-orig" ]; then
     cp -a "${x}.bsafe-noble-orig" "$x" 2>/dev/null || true
   fi
+}
+
+# Restore all /usr/lib/live/build host tweaks (called once from EXIT trap).
+bsafe_restore_all_lb_host_patches() {
+  trap - EXIT INT HUP TERM 2>/dev/null || true
+  local x
+  x=/usr/lib/live/build/lb_binary_syslinux
+  if [ -f "${x}.bsafe-noble-orig" ]; then
+    cp -a "${x}.bsafe-noble-orig" "$x" 2>/dev/null || true
+  fi
+  x=/usr/lib/live/build/lb_binary_grub2
+  if [ -f "${x}.bsafe-grub2-orig" ]; then
+    cp -a "${x}.bsafe-grub2-orig" "$x" 2>/dev/null || true
+  fi
+}
+
+bsafe_apply_lb_binary_grub2_nofailsafe_patch() {
+  if ! command -v python3 >/dev/null 2>&1; then
+    echo "ERROR: python3 required for ISO build (apt install python3)." >&2
+    exit 1
+  fi
+  local LBG2=/usr/lib/live/build/lb_binary_grub2
+  local PATCH="$SCRIPT_DIR/patch_lb_binary_grub2_nofailsafe.py"
+  if [ ! -f "$PATCH" ]; then
+    echo "ERROR: missing $PATCH" >&2
+    exit 1
+  fi
+  if [ ! -f "$LBG2" ]; then
+    echo "ERROR: $LBG2 not found (install live-build)" >&2
+    exit 1
+  fi
+  if [ ! -f "${LBG2}.bsafe-grub2-orig" ]; then
+    cp -a "$LBG2" "${LBG2}.bsafe-grub2-orig"
+    echo "== BSAFE: saved ${LBG2}.bsafe-grub2-orig (delete after: apt upgrade live-build) =="
+  fi
+  cp -a "${LBG2}.bsafe-grub2-orig" "$LBG2"
+  python3 "$PATCH" "$LBG2" || {
+    echo "ERROR: patch_lb_binary_grub2_nofailsafe.py failed (live-build version mismatch?)" >&2
+    exit 1
+  }
+  trap 'bsafe_restore_all_lb_host_patches' EXIT INT HUP TERM
 }
 
 bsafe_apply_lb_binary_syslinux_noble_patch() {
@@ -389,7 +449,7 @@ bsafe_apply_lb_binary_syslinux_noble_patch() {
     echo "ERROR: patch_lb_binary_syslinux_noble.py failed (live-build version mismatch?)" >&2
     exit 1
   }
-  trap 'bsafe_restore_lb_binary_syslinux_noble' EXIT INT HUP TERM
+  trap 'bsafe_restore_all_lb_host_patches' EXIT INT HUP TERM
 }
 
 mkdir -p config/package-lists
@@ -421,6 +481,8 @@ curl
 wget
 iproute2
 isc-dhcp-client
+# live-boot init writes /etc/network/interfaces; without ifupdown, /etc/network may be missing and /init aborts.
+ifupdown
 cifs-utils
 
 # Storage / disks
@@ -517,6 +579,8 @@ curl
 wget
 iproute2
 isc-dhcp-client
+# live-boot init writes /etc/network/interfaces; without ifupdown, /etc/network may be missing and /init aborts.
+ifupdown
 cifs-utils
 
 # Storage / disks
@@ -665,6 +729,11 @@ else
   rm -f config/hooks/0800-bsafe-efibootimg.binary
 fi
 
+# GRUB on the ISO filesystem (not only the slim efiboot.img from 0800): drop failsafe / safe graphics, instant boot.
+mkdir -p config/hooks
+install -m0755 "$SCRIPT_DIR/hooks/binary/0810-bsafe-grub-menu.binary" config/hooks/0810-bsafe-grub-menu.binary
+sed -i 's/\r$//' config/hooks/0810-bsafe-grub-menu.binary
+
 BANNER_SRC=""
 for candidate in "$RECOVERY_LINUX/assets/banner-main.png" "$REPO_ROOT/bsafe_ui/Assets/banner-main.png"; do
   if [ -f "$candidate" ]; then
@@ -690,7 +759,7 @@ find config/includes.chroot -type f ! -path '*/usr/bin/bsafe-recovery' ! -name '
   \( -name '*.sh' -o -name '*.py' -o -name '*.html' -o -name '*.css' -o -name '*.js' -o -name '*.json' \
   -o -name '*.service' -o -name '*.conf' -o -name '*.rules' -o -name '*.svg' -o -name '*.plymouth' \
   -o -name '.xsession' -o -name '.profile' -o -name 'autostart' -o -name 'dialogrc' \
-  -o -path '*/etc/default/*' -o -path '*/etc/lightdm/*' -o -path '*/etc/systemd/system/lightdm.service.d/*' -o -path '*/usr/share/xsessions/*' -o -path '*/var/lib/AccountsService/users/*' -o -path '*/usr/local/sbin/*' -o -path '*/usr/bin/rsvg' \
+  -o -path '*/etc/default/*' -o -path '*/etc/lightdm/*' -o -path '*/etc/network/interfaces' -o -path '*/etc/systemd/system/lightdm.service.d/*' -o -path '*/usr/share/xsessions/*' -o -path '*/var/lib/AccountsService/users/*' -o -path '*/usr/local/sbin/*' -o -path '*/usr/bin/rsvg' \
   -o -path '*/opt/bsafe-recovery-web/*' -o -path '*/gtk-3.0/settings.ini' \
   -o -path '*/dconf/db/local.d/*' \) -print0 2>/dev/null \
   | while IFS= read -r -d '' f; do sed -i 's/\r$//' "$f"; done
@@ -734,12 +803,18 @@ bsafe_seed_ubuntu_isolinux_bootloader
 # Re-apply after seed (stock menu.cfg / stdmenu.cfg are Ubuntu-colored).
 bsafe_finish_bootloader_graphics
 bsafe_restore_stale_lb_binary_syslinux_host
+bsafe_set_lb_bootappend_failsafe_none
 bsafe_apply_lb_binary_syslinux_noble_patch
+bsafe_apply_lb_binary_grub2_nofailsafe_patch
 if [ "$LIVE_FAMILY" = "ubuntu" ]; then
   echo "== BSAFE: Ubuntu bootloaders (common) + live-build overrides (config/source):"
   grep -E '^LB_BOOTLOADERS=' "$WORK/config/common" 2>/dev/null || true
   grep -E '^(LB_SYSLINUX_THEME|LB_INITRAMFS|LB_INITSYSTEM|GENISOIMAGE_OPTIONS_EXTRA|ISOHYBRID_OPTIONS)=' "$WORK/config/source" 2>/dev/null || true
 fi
+
+# lb_binary_hooks skips all *.binary hooks when this stamp exists; incremental builds could
+# regenerate grub.cfg without re-running 0810-bsafe-grub-menu.binary.
+rm -f "$WORK/.build/binary_hooks"
 
 lb build
 

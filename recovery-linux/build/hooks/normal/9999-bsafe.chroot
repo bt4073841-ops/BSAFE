@@ -9,6 +9,24 @@ if [ ! -f /opt/bsafe-recovery-web/server.py ]; then
   echo "9999-bsafe.chroot: ERROR: /opt/bsafe-recovery-web/server.py missing." >&2
   exit 1
 fi
+
+# live-boot /init copies networking config onto /root early; parent /etc/network must exist on the
+# live root (squashfs). Includes ship a stub; this block repairs partial chroots / incremental lb.
+if [ ! -d /etc/network ]; then
+  mkdir -p /etc/network
+fi
+if [ ! -f /etc/network/interfaces ] || [ ! -s /etc/network/interfaces ]; then
+  umask 022
+  cat <<'INTERFACES' >/etc/network/interfaces
+# BSAFE recovery live: stub for live-boot initramfs staging (see build/includes/etc/network/interfaces).
+auto lo
+iface lo inet loopback
+INTERFACES
+  chmod 0644 /etc/network/interfaces
+fi
+mkdir -p /etc/network/interfaces.d 2>/dev/null || true
+echo "9999-bsafe.chroot: ensured /etc/network (stub if needed)" >&2
+
 chmod 0755 /usr/local/sbin/bsafe-openbox-autostart 2>/dev/null || true
 chmod 0755 /usr/local/sbin/bsafe-nodm-xsession 2>/dev/null || true
 chmod 0755 /usr/local/sbin/bsafe-lightdm-session 2>/dev/null || true

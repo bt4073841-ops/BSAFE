@@ -720,6 +720,57 @@ static std::string jget_object(const std::string& j, const char* key) {
   return "{}";
 }
 
+// Split top-level JSON objects inside a slice (used for "events":[...] payloads).
+static std::vector<std::string> split_json_objects_brace_scan(const std::string& json) {
+  std::vector<std::string> items;
+  int depth = 0;
+  size_t start = 0;
+  bool inStr = false, esc = false;
+  for (size_t i = 0; i < json.size(); ++i) {
+    char c = json[i];
+    if (esc) {
+      esc = false;
+      continue;
+    }
+    if (c == '\\' && inStr) {
+      esc = true;
+      continue;
+    }
+    if (c == '"') {
+      inStr = !inStr;
+      continue;
+    }
+    if (inStr) continue;
+    if (c == '{') {
+      if (depth == 0) start = i;
+      ++depth;
+    } else if (c == '}') {
+      --depth;
+      if (depth == 0 && start < json.size()) items.push_back(json.substr(start, i - start + 1));
+    }
+  }
+  return items;
+}
+
+// Body is either one object or {"events":[ {...}, ... ]}. Returns object JSON strings (max maxEvents).
+static std::vector<std::string> agent_log_parse_post_payload(const std::string& body, size_t maxEvents) {
+  std::vector<std::string> out;
+  std::string b = trim_copy(body);
+  if (b.empty() || maxEvents == 0) return out;
+  if (b.find("\"events\"") != std::string::npos) {
+    size_t ev = b.find("\"events\"");
+    size_t lb = b.find('[', ev);
+    if (lb == std::string::npos) return out;
+    size_t rb = b.rfind(']');
+    if (rb == std::string::npos || rb <= lb) return out;
+    auto objs = split_json_objects_brace_scan(b.substr(lb + 1, rb - lb - 1));
+    for (size_t i = 0; i < objs.size() && out.size() < maxEvents; ++i) out.push_back(std::move(objs[i]));
+    return out;
+  }
+  if (b.size() >= 2 && b.front() == '{') out.push_back(b);
+  return out;
+}
+
 /** Find internal manager token id for a given app public id in GET /api/account/manager-tokens JSON body. */
 static bool portal_json_tokens_find_id_by_app_public_id(const std::string& body, const std::string& appPublicId,
                                                         std::string& idOut) {
@@ -3957,6 +4008,143 @@ static void save_report(ServerState& st, const std::string& json) {
   write_state_kind_lines(st, "report", lines);
 }
 
+static constexpr size_t kMaxAgentLogLinesPersist = 15000;
+static constexpr size_t kMaxAgentLogLinesReturn = 1200;
+
+// Normalize and append one agent log row (without "kind"; json_with_kind adds it). Returns empty on reject.
+static std::string normalize_agent_log_row(const std::string& rawJson) {
+  std::string machine = trim_copy(jget_str(rawJson, "machine"));
+  std::string level = ascii_lower_copy(trim_copy(jget_str(rawJson, "level")));
+  std::string message = trim_copy(jget_str(rawJson, "message"));
+  if (!valid_name_field(machine, 128)) return {};
+  if (level != "info" && level != "warning" && level != "error") return {};
+  if (!valid_text_field(message, 2048)) return {};
+
+  std::string planName = trim_copy(jget_str(rawJson, "plan_name"));
+  if (planName.empty()) planName = "default";
+  if (!valid_name_field(planName, 64, true)) return {};
+
+  std::string eventType = trim_copy(jget_str(rawJson, "event_type"));
+  if (eventType.empty()) eventType = "agent";
+  if (!valid_name_field(eventType, 64, true)) return {};
+
+  std::string operation = trim_copy(jget_str(rawJson, "operation"));
+  if (!operation.empty() && !valid_name_field(operation, 48, true)) return {};
+
+  std::string source = trim_copy(jget_str(rawJson, "source"));
+  if (!source.empty() && !valid_name_field(source, 32, true)) return {};
+
+  std::string ts = trim_copy(jget_str(rawJson, "timestamp"));
+  if (ts.empty() || !valid_text_field(ts, 48, true)) ts = iso_utc_now();
+
+  std::string repo = trim_copy(jget_str(rawJson, "repo"));
+  if (!valid_text_field(repo, 1024, true)) return {};
+
+  std::string scheduleMode = trim_copy(jget_str(rawJson, "schedule_mode"));
+  if (!valid_text_field(scheduleMode, 64, true)) return {};
+
+  std::string scheduleTimeSpec = trim_copy(jget_str(rawJson, "schedule_time_spec"));
+  if (!valid_text_field(scheduleTimeSpec, 128, true)) return {};
+
+  std::string errSnip = trim_copy(jget_str(rawJson, "error_snippet"));
+  if (!valid_text_field(errSnip, 2048, true)) return {};
+
+  int64_t exitCode = (int64_t)jget_u64(rawJson, "exit_code");
+  if (exitCode > 0x7fffffffLL) exitCode = 0x7fffffffLL;
+
+  std::string id = trim_copy(jget_str(rawJson, "id"));
+  if (id.empty() || !valid_name_field(id, 96, true)) id = std::string("log-") + random_hex(12);
+
+  std::ostringstream o;
+  o << "{\"id\":\"" << json_escape(id) << "\""
+    << ",\"machine\":\"" << json_escape(machine) << "\""
+    << ",\"plan_name\":\"" << json_escape(planName) << "\""
+    << ",\"event_type\":\"" << json_escape(eventType) << "\""
+    << ",\"level\":\"" << json_escape(level) << "\""
+    << ",\"operation\":\"" << json_escape(operation) << "\""
+    << ",\"source\":\"" << json_escape(source) << "\""
+    << ",\"message\":\"" << json_escape(message) << "\""
+    << ",\"timestamp\":\"" << json_escape(ts) << "\""
+    << ",\"received_at\":" << (uint64_t)time(nullptr)
+    << ",\"exit_code\":" << exitCode;
+  if (!repo.empty()) o << ",\"repo\":\"" << json_escape(repo) << "\"";
+  if (!scheduleMode.empty()) o << ",\"schedule_mode\":\"" << json_escape(scheduleMode) << "\"";
+  if (!scheduleTimeSpec.empty()) o << ",\"schedule_time_spec\":\"" << json_escape(scheduleTimeSpec) << "\"";
+  if (!errSnip.empty()) o << ",\"error_snippet\":\"" << json_escape(errSnip) << "\"";
+  o << "}";
+  return o.str();
+}
+
+static void save_agent_logs_batch(ServerState& st, const std::vector<std::string>& normalizedRows) {
+  if (normalizedRows.empty()) return;
+  std::lock_guard<std::mutex> lock(st.mtx);
+  auto lines = read_state_kind_lines(st, "agent_log");
+  for (const auto& row : normalizedRows) lines.push_back(json_with_kind(row, "agent_log"));
+  if (lines.size() > kMaxAgentLogLinesPersist)
+    lines.erase(lines.begin(), lines.begin() + (lines.size() - kMaxAgentLogLinesPersist));
+  write_state_kind_lines(st, "agent_log", lines);
+}
+
+static std::string load_agent_logs_json(ServerState& st) {
+  std::lock_guard<std::mutex> lock(st.mtx);
+  auto lines = read_state_kind_lines(st, "agent_log");
+  if (lines.size() > kMaxAgentLogLinesReturn) lines.erase(lines.begin(), lines.end() - kMaxAgentLogLinesReturn);
+  std::ostringstream o;
+  o << "[\n";
+  bool first = true;
+  for (size_t i = 0; i < lines.size(); ++i) {
+    std::string json = lines[i];
+    while (!json.empty() && (json.back() == '\n' || json.back() == '\r')) json.pop_back();
+    if (!first) o << ",\n";
+    o << json;
+    first = false;
+  }
+  o << "\n]";
+  return o.str();
+}
+
+static std::string load_agent_logs_json_scoped(ServerState& st, const Session& session) {
+  std::string role = normalize_role(session.role);
+  if (role == "superadmin" || role == "admin") return load_agent_logs_json(st);
+  std::lock_guard<std::mutex> lock(st.mtx);
+  auto lines = read_state_kind_lines(st, "agent_log");
+  if (lines.size() > kMaxAgentLogLinesReturn) lines.erase(lines.begin(), lines.end() - kMaxAgentLogLinesReturn);
+  std::ostringstream o;
+  o << "[";
+  bool first = true;
+  for (const auto& line : lines) {
+    std::string machine = trim_copy(jget_str(line, "machine"));
+    if (!user_can_access_machine(st, session, machine)) continue;
+    std::string json = line;
+    while (!json.empty() && (json.back() == '\n' || json.back() == '\r')) json.pop_back();
+    if (!first) o << ",";
+    o << json;
+    first = false;
+  }
+  o << "]";
+  return o.str();
+}
+
+static size_t remove_agent_logs_for_agent(ServerState& st, const std::string& machine, const std::string& planName) {
+  std::lock_guard<std::mutex> lock(st.mtx);
+  auto lines = read_state_kind_lines(st, "agent_log");
+  std::vector<std::string> kept;
+  kept.reserve(lines.size());
+  size_t removed = 0;
+  for (const auto& json : lines) {
+    std::string m = trim_copy(jget_str(json, "machine"));
+    std::string p = trim_copy(jget_str(json, "plan_name"));
+    if (p.empty()) p = "default";
+    const bool match = iequals_ascii(m, machine) && (planName.empty() || iequals_ascii(p, planName));
+    if (match)
+      ++removed;
+    else
+      kept.push_back(json);
+  }
+  if (removed > 0) write_state_kind_lines(st, "agent_log", kept);
+  return removed;
+}
+
 static std::string load_reports_json(ServerState& st) {
   std::lock_guard<std::mutex> lock(st.mtx);
   auto lines = read_state_kind_lines(st, "report");
@@ -4102,6 +4290,7 @@ static bool remove_agent(ServerState& st, const std::string& machine, const std:
   size_t removedReports = 0;
   if (purgeReports) {
     removedReports = remove_reports_for_agent(st, machine, planName);
+    (void)remove_agent_logs_for_agent(st, machine, planName);
   }
 
   if (outReportsRemoved) *outReportsRemoved = removedReports;
@@ -5493,6 +5682,30 @@ static HttpResponse handle_request(ServerState& st, const HttpRequest& req) {
     return json_ok();
   }
 
+  // Agent-pushed durable log lines (backup schedule, retention/GC, etc.). Stored in manager_state JSONL.
+  if (req.method == "POST" && req.path == "/api/agent_log") {
+    if (!check_api_key(st, req)) return json_error(403, "Forbidden", "Access denied.");
+    constexpr size_t kMaxBatch = 32;
+    auto objs = agent_log_parse_post_payload(req.body, kMaxBatch);
+    if (objs.empty()) return json_error(400, "Bad Request", "Invalid agent_log payload.");
+    std::vector<std::string> norm;
+    norm.reserve(objs.size());
+    for (const auto& raw : objs) {
+      std::string row = normalize_agent_log_row(raw);
+      if (!row.empty()) norm.push_back(std::move(row));
+    }
+    if (norm.empty()) return json_error(400, "Bad Request", "No valid agent log events.");
+    save_agent_logs_batch(st, norm);
+    for (const auto& row : norm) {
+      std::string m = trim_copy(jget_str(row, "machine"));
+      dash_broadcast_for_machine(st, m, "{\"type\":\"agent_log_update\",\"machine\":\"" + json_escape(m) +
+                                          "\",\"agent_log\":" + mask_secret_fields(row) + "}");
+    }
+    std::ostringstream ok;
+    ok << "{\"status\":\"ok\",\"stored\":" << norm.size() << "}\n";
+    return json_ok(ok.str());
+  }
+
   // Agent heartbeat (updates last-seen time and machine info)
   if (req.method == "POST" && req.path == "/api/heartbeat") {
     if (!check_api_key(st, req)) return json_error(403, "Forbidden", "Access denied.");
@@ -5771,6 +5984,12 @@ static HttpResponse handle_request(ServerState& st, const HttpRequest& req) {
   if (req.method == "GET" && req.path == "/api/reports") {
     resp.contentType = "application/json";
     resp.body = load_reports_json_scoped(st, session);
+    return resp;
+  }
+
+  if (req.method == "GET" && req.path == "/api/agent_logs") {
+    resp.contentType = "application/json";
+    resp.body = load_agent_logs_json_scoped(st, session);
     return resp;
   }
 

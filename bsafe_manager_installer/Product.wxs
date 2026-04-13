@@ -47,11 +47,12 @@
 
     <UI>
       <TextStyle Id="BsafeTitleFont" FaceName="Tahoma" Size="12" Bold="yes" Red="135" Green="206" Blue="250" />
-      <ProgressText Action="CA_KillManager" Message="Closing BSAFE Manager before update" />
-      <ProgressText Action="StopServices" Message="Stopping service" Template="[1]" />
-      <ProgressText Action="StartServices" Message="Starting service" Template="[1]" />
-      <ProgressText Action="DeleteServices" Message="Removing service" Template="[1]" />
-      <ProgressText Action="InstallServices" Message="Registering BSAFE Manager service" />
+      <UIRef Id="BsafeFriendlyProgressText" />
+      <ProgressText Action="CA_KillManager" Message="Closing BSAFE Manager before update" Template=" " />
+      <ProgressText Action="StopServices" Message="Stopping BSAFE Manager services. Please wait." Template=" " />
+      <ProgressText Action="StartServices" Message="Starting BSAFE Manager services. Please wait." Template=" " />
+      <ProgressText Action="DeleteServices" Message="Removing BSAFE Manager services. Please wait." Template=" " />
+      <ProgressText Action="InstallServices" Message="Registering BSAFE Manager service" Template=" " />
       <UIRef Id="ManagerInstallUI" />
     </UI>
 

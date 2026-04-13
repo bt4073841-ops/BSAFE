@@ -31,6 +31,7 @@
     <CoreCompileDependsOn>BuildManagerPrereq;$(CoreCompileDependsOn)</CoreCompileDependsOn>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="..\bsafe_installer\BsafeFriendlyProgressText.wxs" />
     <PackageReference Include="WixToolset.UI.wixext" Version="5.0.1" />
     <PackageReference Include="WixToolset.Util.wixext" Version="5.0.2" />
   </ItemGroup>

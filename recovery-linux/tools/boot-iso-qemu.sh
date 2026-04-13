@@ -22,9 +22,12 @@ if [[ $(uname -s) == Linux && -r /dev/kvm && -w /dev/kvm ]]; then
 fi
 
 echo "== QEMU: $ISO (accel=$acc) =="
+# std VGA is more forgiving than virtio for firmware and early KMS in minimal guests; override with e.g. BSAFE_QEMU_VGA=virtio
+VGA="${BSAFE_QEMU_VGA:-std}"
+echo "== VGA: $VGA (set BSAFE_QEMU_VGA=virtio to force virtio) =="
 exec "$Q" \
   -machine "q35,accel=$acc" -cpu "$cpu" -m 4096 -smp 2 \
   -cdrom "$ISO" -boot order=d,menu=on \
   -netdev user,id=n0 -device virtio-net-pci,netdev=n0 \
-  -vga virtio \
+  -vga "$VGA" \
   "$@"

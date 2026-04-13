@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Text;
+using System.Text.RegularExpressions;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
@@ -35,6 +36,12 @@ public partial class MainWindow
     private bool _buildStallStatusHintShown;
     private bool _buildStallUacDialogShown;
     private PeBuildDiagnosticsSnapshot? _buildDiagnosticsForArchive;
+    private int _buildSpinFrame;
+    private bool _buildLiveLogPhasePromoted;
+    private UIElement? _startupSplash;
+    private bool _usbComboProgrammatic;
+    /// <summary>Last drive letter chosen in the USB list (ignored while <see cref="_usbComboProgrammatic"/>).</summary>
+    private char? _usbUserPreferredLetter;
 
     private static string SetupDocsUrl =>
         string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("BSAFE_DOCS_PE_BUILDER"))
@@ -44,6 +51,13 @@ public partial class MainWindow
     public MainWindow()
     {
         InitializeComponent();
+        TrySetHeaderBannerImage();
+        UsbCombo.SelectionChanged += OnUsbComboSelectionChanged;
+        ManualUsbLetter.TextChanged += (_, _) =>
+        {
+            SyncUsbPreferredLetterFromManual();
+            UpdateCreateMediaSummary();
+        };
         Loaded += OnLoaded;
         Activated += (_, _) =>
         {
@@ -55,9 +69,54 @@ public partial class MainWindow
         {
             _usbAutoRefreshTimer?.Stop();
             StopPeBuildPollTimer();
+            CollapseLiveBuildOutputUi();
             _buildDiagnosticsForArchive = null;
             _mediaBuildExclusive.Release();
         };
+    }
+
+    /// <summary>Covers the window client area with the brand splash until <see cref="RemoveStartupSplash"/>.</summary>
+    internal long AttachStartupSplashPanel(Grid panel)
+    {
+        if (Content is not Grid root)
+            throw new InvalidOperationException("MainWindow content must be a Grid.");
+        _startupSplash = panel;
+        Panel.SetZIndex(panel, 100000);
+        root.Children.Add(panel);
+        Dispatcher.Invoke(() => { }, DispatcherPriority.Render);
+        return Environment.TickCount64;
+    }
+
+    internal void RemoveStartupSplash()
+    {
+        if (_startupSplash is null || Content is not Grid root)
+            return;
+        root.Children.Remove(_startupSplash);
+        _startupSplash = null;
+    }
+
+    /// <summary>BSAFE banner (embedded resource, same art as Agent splash).</summary>
+    private void TrySetHeaderBannerImage()
+    {
+        try
+        {
+            var bmp = PeStartupSplash.TryLoadBannerMainBitmap();
+            if (bmp == null)
+            {
+                HeaderBannerImage.Visibility = Visibility.Collapsed;
+                HeaderTitleFallback.Visibility = Visibility.Visible;
+                return;
+            }
+
+            HeaderBannerImage.Source = bmp;
+            HeaderBannerImage.Visibility = Visibility.Visible;
+            HeaderTitleFallback.Visibility = Visibility.Collapsed;
+        }
+        catch
+        {
+            HeaderBannerImage.Visibility = Visibility.Collapsed;
+            HeaderTitleFallback.Visibility = Visibility.Visible;
+        }
     }
 
     private void OnLoaded(object sender, RoutedEventArgs e)
@@ -95,7 +154,7 @@ public partial class MainWindow
                 catch (Exception ex)
                 {
                     SetStatus("Could not refresh ADK or drives. Use Check again or see error dialog.");
-                    MessageBox.Show(this,
+                    PeMessageBox.Show(this,
                         "BSAFE PE Builder could not finish startup checks:\n\n" + ex.Message,
                         "BSAFE PE Builder",
                         MessageBoxButton.OK,
@@ -125,21 +184,149 @@ public partial class MainWindow
     private void OnPublishOnlyChanged(object sender, RoutedEventArgs e)
     {
         RefreshAdkUi();
+        UpdateCreateMediaSummary();
     }
 
+    private void OnUsbComboSelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_usbComboProgrammatic) return;
+        if (UsbCombo.SelectedItem is ComboBoxItem cbi && cbi.Tag is string t && t.Length == 1 && char.IsLetter(t[0]))
+            _usbUserPreferredLetter = char.ToUpperInvariant(t[0]);
+        UpdateCreateMediaSummary();
+    }
+
+    private void SyncUsbPreferredLetterFromManual()
+    {
+        var m = (ManualUsbLetter.Text ?? "").Trim();
+        if (m.Length == 1 && char.IsLetter(m[0]))
+            _usbUserPreferredLetter = char.ToUpperInvariant(m[0]);
+        else if (m.Length == 0)
+            _usbUserPreferredLetter = null;
+    }
+
+    /// <summary>
+    /// Refreshes the USB list. Honors a typed manual letter or the user's last combo pick; otherwise picks the drive
+    /// with the most reported free space so empty-looking volumes are not left as the default.
+    /// </summary>
     private void RefreshUsbCombo()
     {
+        var manual = (ManualUsbLetter.Text ?? "").Trim();
+        char? keepLetter = null;
+        if (manual.Length == 1 && char.IsLetter(manual[0]))
+            keepLetter = char.ToUpperInvariant(manual[0]);
+        else if (_usbUserPreferredLetter is { } pref)
+            keepLetter = pref;
+
+        var rows = UsbDriveProbe.ListUsbBuildTargets(FindPowerShellExe());
         UsbCombo.Items.Clear();
-        foreach (var (letter, label) in UsbDriveProbe.ListUsbBuildTargets(FindPowerShellExe()))
+        foreach (var (letter, label, _) in rows)
             UsbCombo.Items.Add(new ComboBoxItem { Content = label, Tag = letter.ToString() });
         if (UsbCombo.Items.Count == 0)
+        {
             UsbCombo.Items.Add(new ComboBoxItem
             {
                 Content = "(No USB target found — plug in your stick, then Refresh USB list)",
                 IsEnabled = false
             });
-        else
-            UsbCombo.SelectedIndex = 0;
+            _usbComboProgrammatic = true;
+            try
+            {
+                UsbCombo.SelectedIndex = 0;
+            }
+            finally
+            {
+                _usbComboProgrammatic = false;
+            }
+
+            UpdateCreateMediaSummary();
+            return;
+        }
+
+        var pick = PickUsbListIndex(rows, keepLetter);
+        _usbComboProgrammatic = true;
+        try
+        {
+            UsbCombo.SelectedIndex = pick;
+        }
+        finally
+        {
+            _usbComboProgrammatic = false;
+        }
+
+        UpdateCreateMediaSummary();
+    }
+
+    private void UpdateCreateMediaSummary()
+    {
+        if (CreateMediaSummaryText == null) return;
+
+        if (ChkPublishOnly.IsChecked == true)
+        {
+            CreateMediaSummaryText.Text =
+                "Publish only: runs MSBuild and dotnet publish for the recovery layout. No WinPE USB or ISO for this run.";
+            return;
+        }
+
+        if (RbUsb.IsChecked == true)
+        {
+            if (TryGetSelectedUsbLetter(out var letter))
+            {
+                var detail = "";
+                if (UsbCombo.SelectedItem is ComboBoxItem cbi)
+                    detail = (cbi.Content as string ?? cbi.Content?.ToString() ?? "").Trim();
+                if (string.IsNullOrEmpty(detail))
+                    detail = $"Drive {char.ToUpperInvariant(letter)}:";
+                CreateMediaSummaryText.Text =
+                    $"Bootable USB on drive {char.ToUpperInvariant(letter)}. List entry: {detail}. The elevated build will erase that volume.";
+            }
+            else
+                CreateMediaSummaryText.Text =
+                    "Bootable USB: pick a drive from the list (or type its letter) in step 2, then start the build here.";
+            return;
+        }
+
+        CreateMediaSummaryText.Text =
+            "ISO: dist\\BSAFE-Recovery.iso next to this application. The build runs elevated for several minutes.";
+    }
+
+    private static int PickUsbListIndex(List<(char Letter, string Label, long FreeBytes)> rows, char? keepLetter)
+    {
+        if (rows.Count == 0) return 0;
+
+        static long Norm(long f) => f < 0 ? 0 : f;
+
+        static int IndexOfLetter(List<(char Letter, string Label, long FreeBytes)> r, char letter)
+        {
+            var u = char.ToUpperInvariant(letter);
+            for (var i = 0; i < r.Count; i++)
+            {
+                if (char.ToUpperInvariant(r[i].Letter) == u)
+                    return i;
+            }
+
+            return -1;
+        }
+
+        var maxFree = rows.Max(x => Norm(x.FreeBytes));
+        var bestIdx = 0;
+        var bestVal = long.MinValue;
+        for (var i = 0; i < rows.Count; i++)
+        {
+            var f = Norm(rows[i].FreeBytes);
+            if (f > bestVal)
+            {
+                bestVal = f;
+                bestIdx = i;
+            }
+        }
+
+        if (keepLetter is { } k)
+        {
+            var ix = IndexOfLetter(rows, k);
+            if (ix >= 0) return ix;
+        }
+
+        return maxFree > 0 ? bestIdx : 0;
     }
 
     private void EnsureUsbAutoRefreshHook()
@@ -180,12 +367,14 @@ public partial class MainWindow
         var usb = RbUsb.IsChecked == true;
         UsbPanel.Visibility = usb ? Visibility.Visible : Visibility.Collapsed;
         IsoPanel.Visibility = usb ? Visibility.Collapsed : Visibility.Visible;
+        UpdateCreateMediaSummary();
     }
 
     private void OnOutputModeChanged(object sender, RoutedEventArgs e)
     {
         SyncOutputPanels();
         UpdateUsbAutoRefreshTimerRunning();
+        UpdateCreateMediaSummary();
     }
 
     private void OnSetupDocsClick(object sender, RoutedEventArgs e)
@@ -223,7 +412,7 @@ public partial class MainWindow
         }
         catch (Exception ex)
         {
-            MessageBox.Show(this, "Could not open browser: " + ex.Message, "BSAFE PE Builder", MessageBoxButton.OK,
+            PeMessageBox.Show(this, "Could not open browser: " + ex.Message, "BSAFE PE Builder", MessageBoxButton.OK,
                 MessageBoxImage.Warning);
         }
     }
@@ -270,7 +459,7 @@ public partial class MainWindow
         if (bytes >= PeDiskSpace.WinPeBuildRecommendedFreeBytes) return true;
 
         var gb = bytes / (1024d * 1024 * 1024);
-        var answer = MessageBox.Show(this,
+        var answer = PeMessageBox.Show(this,
             "The drive that holds this BSAFE folder reports about " + gb.ToString("F1") +
             " GB free. WinPE builds usually need at least about 10 GB free on that drive for staging and ISO output.\n\nContinue anyway?",
             "Low disk space",
@@ -289,7 +478,7 @@ public partial class MainWindow
         }
         catch (Exception ex)
         {
-            MessageBox.Show(this, "Copy failed: " + ex.Message, "BSAFE PE Builder", MessageBoxButton.OK,
+            PeMessageBox.Show(this, "Copy failed: " + ex.Message, "BSAFE PE Builder", MessageBoxButton.OK,
                 MessageBoxImage.Warning);
         }
     }
@@ -339,7 +528,7 @@ public partial class MainWindow
         var path = PeBuilderSupportPaths.LastBuildLogPath;
         if (!File.Exists(path))
         {
-            MessageBox.Show(this,
+            PeMessageBox.Show(this,
                 "No archived log file yet. After you run a build, the full transcript is copied to last-build.log under:\n\n" +
                 PeBuilderSupportPaths.DataDirectory,
                 "BSAFE PE Builder",
@@ -355,7 +544,7 @@ public partial class MainWindow
         }
         catch (Exception ex)
         {
-            MessageBox.Show(this, "Copy failed: " + ex.Message, "BSAFE PE Builder", MessageBoxButton.OK,
+            PeMessageBox.Show(this, "Copy failed: " + ex.Message, "BSAFE PE Builder", MessageBoxButton.OK,
                 MessageBoxImage.Warning);
         }
     }
@@ -365,7 +554,7 @@ public partial class MainWindow
         var repo = ResolveRepoRoot();
         if (string.IsNullOrEmpty(repo) || !File.Exists(Path.Combine(repo, "tools", "Build-RecoveryIso.ps1")))
         {
-            MessageBox.Show(this,
+            PeMessageBox.Show(this,
                 "Could not find tools\\Build-RecoveryIso.ps1. Use Advanced and set an optional folder override, or reinstall BSAFE PE Builder so tools and dist sit next to BSAFE.PeBuilder.exe.",
                 "BSAFE PE Builder", MessageBoxButton.OK, MessageBoxImage.Warning);
             return;
@@ -374,7 +563,7 @@ public partial class MainWindow
         if (ChkPublishOnly.IsChecked != true && RbUsb.IsChecked == true &&
             !TryGetSelectedUsbLetter(out _))
         {
-            MessageBox.Show(this,
+            PeMessageBox.Show(this,
                 "USB mode needs a drive: pick one from the list, or type its drive letter next to the list.",
                 "BSAFE PE Builder",
                 MessageBoxButton.OK,
@@ -395,7 +584,7 @@ public partial class MainWindow
         }
         catch (Exception ex)
         {
-            MessageBox.Show(this, "Copy failed: " + ex.Message, "BSAFE PE Builder", MessageBoxButton.OK,
+            PeMessageBox.Show(this, "Copy failed: " + ex.Message, "BSAFE PE Builder", MessageBoxButton.OK,
                 MessageBoxImage.Warning);
         }
     }
@@ -460,7 +649,7 @@ public partial class MainWindow
             AdkWinPeProbe.DetectAdkWinPe(out var adkOk, out _);
             if (!adkOk)
             {
-                var open = MessageBox.Show(this,
+                var open = PeMessageBox.Show(this,
                     "BSAFE PE Builder could not find the Windows ADK with WinPE on this PC.\n\nOpen the setup guide?",
                     "Install ADK and WinPE", MessageBoxButton.YesNo, MessageBoxImage.Information, MessageBoxResult.Yes);
                 if (open == MessageBoxResult.Yes) OpenUrl(SetupDocsUrl);
@@ -469,7 +658,7 @@ public partial class MainWindow
 
             if (!AdkWinPeProbe.TryGetAdkToolPaths(out _, out _))
             {
-                MessageBox.Show(this,
+                PeMessageBox.Show(this,
                     "BSAFE PE Builder could not resolve Oscdimg copype.cmd together with MakeWinPEMedia.cmd " +
                     "(same Oscdimg folder, or Oscdimg copype plus MakeWinPEMedia under Windows Preinstallation Environment). " +
                     "Repair the Windows ADK (Deployment Tools) and WinPE add-on, then click Check ADK again.",
@@ -483,7 +672,7 @@ public partial class MainWindow
         var repo = ResolveRepoRoot();
         if (string.IsNullOrEmpty(repo))
         {
-            MessageBox.Show(this,
+            PeMessageBox.Show(this,
                 "Could not find tools\\Build-RecoveryIso.ps1 next to this app or via Advanced override.\n\n" +
                 "Repair or reinstall BSAFE PE Builder (the installer should place tools, dist, and bsafe_ui next to BSAFE.PeBuilder.exe). " +
                 "Developers can set Optional BSAFE folder override in Advanced if the script lives elsewhere.",
@@ -494,7 +683,7 @@ public partial class MainWindow
         var coreBuild = Path.Combine(repo, "tools", "Build-RecoveryIso.ps1");
         if (!File.Exists(coreBuild))
         {
-            MessageBox.Show(this, "That folder does not contain tools\\Build-RecoveryIso.ps1.", "BSAFE PE Builder",
+            PeMessageBox.Show(this, "That folder does not contain tools\\Build-RecoveryIso.ps1.", "BSAFE PE Builder",
                 MessageBoxButton.OK, MessageBoxImage.Warning);
             return;
         }
@@ -502,7 +691,7 @@ public partial class MainWindow
         var script = ResolveBuildScriptPath(repo);
         if (!File.Exists(script))
         {
-            MessageBox.Show(this, "Missing build launcher script under tools\\.", "BSAFE PE Builder",
+            PeMessageBox.Show(this, "Missing build launcher script under tools\\.", "BSAFE PE Builder",
                 MessageBoxButton.OK, MessageBoxImage.Warning);
             return;
         }
@@ -512,7 +701,7 @@ public partial class MainWindow
 
         if (ChkPublishOnly.IsChecked == true)
         {
-            var publishConfirm = MessageBox.Show(this,
+            var publishConfirm = PeMessageBox.Show(this,
                 "Publish only runs MSBuild and dotnet publish into dist\\recovery-publish (no WinPE ISO or USB). This still runs in an elevated PowerShell.\n\nContinue?",
                 "Publish only",
                 MessageBoxButton.YesNo,
@@ -525,14 +714,14 @@ public partial class MainWindow
         {
             if (!TryGetSelectedUsbLetter(out var letter))
             {
-                MessageBox.Show(this, "Select a USB drive from the list, or type its drive letter next to the list.", "BSAFE PE Builder",
+                PeMessageBox.Show(this, "Select a USB drive from the list, or type its drive letter next to the list.", "BSAFE PE Builder",
                     MessageBoxButton.OK, MessageBoxImage.Warning);
                 return;
             }
 
             if (!IsUsbVolumeRootPresent(letter))
             {
-                MessageBox.Show(this,
+                PeMessageBox.Show(this,
                     "That drive letter is not available (no volume at " + letter +
                     ":). Plug in the USB device, click Refresh USB list, and pick the drive again.",
                     "BSAFE PE Builder",
@@ -542,7 +731,7 @@ public partial class MainWindow
             }
 
             var friendly = letter + ":";
-            var r = MessageBox.Show(this,
+            var r = PeMessageBox.Show(this,
                 "This will erase the selected volume and write a BSAFE WinPE recovery USB.\n\nSelected: " + friendly +
                 "\n\nContinue?", "Confirm USB target", MessageBoxButton.YesNo, MessageBoxImage.Warning,
                 MessageBoxResult.No);
@@ -550,7 +739,7 @@ public partial class MainWindow
         }
         else if (RbIso.IsChecked == true)
         {
-            var r = MessageBox.Show(this,
+            var r = PeMessageBox.Show(this,
                 "This starts an elevated build (several minutes). Output: dist\\BSAFE-Recovery.iso next to this application.\n\nContinue?",
                 "Build recovery ISO", MessageBoxButton.YesNo, MessageBoxImage.Information, MessageBoxResult.Yes);
             if (r != MessageBoxResult.Yes) return;
@@ -588,7 +777,7 @@ public partial class MainWindow
 
             if (!_mediaBuildExclusive.TryAcquire())
             {
-                MessageBox.Show(this,
+                PeMessageBox.Show(this,
                     "Another elevated BSAFE media build appears to be running (this session or a second PE Builder window). Wait for it to finish, then try again.",
                     "BSAFE PE Builder",
                     MessageBoxButton.OK,
@@ -622,9 +811,10 @@ public partial class MainWindow
             StartButton.IsEnabled = false;
             BuildProgressBar.Visibility = Visibility.Visible;
             _usbAutoRefreshTimer?.Stop();
+            ShowLiveBuildOutputShell();
             SetStatus(
-                "Accept the UAC prompt. The build runs in the background; this window shows the result when it finishes (often several minutes). " +
-                "If something fails early, check that bsafe_ui\\RecoveryMedia is present next to this app.");
+                "Approve User Account Control first. The live log fills in once the elevated script starts. " +
+                "The thin bar is activity only (not percent complete). WinPE can take many minutes.");
 
             _peBuildPollDeadline = DateTime.UtcNow.AddHours(6);
             var poll = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(500) };
@@ -636,7 +826,7 @@ public partial class MainWindow
         {
             _buildDiagnosticsForArchive = null;
             _mediaBuildExclusive.Release();
-            MessageBox.Show(this, "Could not start build: " + ex.Message, "BSAFE PE Builder", MessageBoxButton.OK,
+            PeMessageBox.Show(this, "Could not start build: " + ex.Message, "BSAFE PE Builder", MessageBoxButton.OK,
                 MessageBoxImage.Error);
         }
     }
@@ -647,25 +837,45 @@ public partial class MainWindow
         if (!_buildStallStatusHintShown && elapsed >= BuildStallStatusHintDelay)
         {
             _buildStallStatusHintShown = true;
-            SetStatus(
-                "Waiting for the elevated build… If you do not see User Account Control, check the taskbar for a shield or flashing icon. Long builds are normal after you approve UAC.");
+            if (_buildLiveLogPhasePromoted)
+            {
+                SetStatus(
+                    "Build is still running. DISM, WinPE optional packages, or USB or ISO creation can take a long time. The live log above shows what it is doing.");
+            }
+            else
+            {
+                SetStatus(
+                    "Still waiting for the elevated process. If you do not see User Account Control, check the taskbar for a shield or flashing icon. " +
+                    "The live log stays empty until you approve UAC.");
+            }
         }
 
         if (!_buildStallUacDialogShown && elapsed >= BuildStallUacDialogDelay)
         {
             _buildStallUacDialogShown = true;
-            MessageBox.Show(this,
-                "No completion file from the build yet (long builds are normal).\n\n" +
-                "If you never approved the User Account Control prompt, the build is not running. Check Task Manager for powershell.exe, or click Start build again after accepting UAC.\n\n" +
-                PeBuilderSupportPaths.SupportDataDirectoryHint(),
-                "Waiting for elevated build",
-                MessageBoxButton.OK,
-                MessageBoxImage.Information);
+            if (_buildLiveLogPhasePromoted)
+            {
+                // Do not pop a modal dialog in the middle of DISM or MakeWinPEMedia; the live log and footer are enough.
+                SetStatus(
+                    "Still no finished signal from the script. That can be normal for a long WinPE step. Watch the live log above; use Copy diagnostics under Advanced if you need to contact support.");
+            }
+            else
+            {
+                PeMessageBox.Show(this,
+                    "No completion file from the build yet.\n\n" +
+                    "If you never approved the User Account Control prompt, the build is not running. Check Task Manager for powershell.exe, or click Start build again after accepting UAC.\n\n" +
+                    PeBuilderSupportPaths.SupportDataDirectoryHint(),
+                    "Waiting for elevated build",
+                    MessageBoxButton.OK,
+                    MessageBoxImage.Information);
+            }
         }
     }
 
     private void OnPeBuildPollTick(object? sender, EventArgs e)
     {
+        RefreshLiveBuildLogDisplay();
+
         if (DateTime.UtcNow > _peBuildPollDeadline)
         {
             StopPeBuildPollTimer();
@@ -681,8 +891,9 @@ public partial class MainWindow
             TryDeleteQuiet(_peBuildLogPath);
             _peBuildResultPath = null;
             _peBuildLogPath = null;
+            FinishLiveBuildOutputUi("Timed out waiting for the build to finish.", keepSpinner: false);
             SetStatus("Build wait timed out. If the build is still running, check Task Manager for PowerShell.");
-            MessageBox.Show(this,
+            PeMessageBox.Show(this,
                 "No result file appeared within six hours. If PowerShell is still running, wait for it to finish; otherwise check ADK installation and try again.\n\n" +
                 (string.IsNullOrEmpty(logHint) ? "" : "Temporary log (if created): " + logHint + "\n\n") +
                 PeBuilderSupportPaths.SupportDataDirectoryHint(),
@@ -705,6 +916,7 @@ public partial class MainWindow
         BuildProgressBar.Visibility = Visibility.Collapsed;
         StartButton.IsEnabled = true;
         UpdateUsbAutoRefreshTimerRunning();
+        RefreshLiveBuildLogDisplay();
 
         var code = 1;
         try
@@ -718,21 +930,6 @@ public partial class MainWindow
         }
 
         var logPath = _peBuildLogPath;
-        var tail = "";
-        if (!string.IsNullOrEmpty(logPath) && File.Exists(logPath))
-        {
-            try
-            {
-                var lines = File.ReadAllLines(logPath);
-                const int take = 80;
-                var start = Math.Max(0, lines.Length - take);
-                tail = string.Join(Environment.NewLine, lines.Skip(start));
-            }
-            catch
-            {
-                /* ignore */
-            }
-        }
 
         var diagSnapshot = _buildDiagnosticsForArchive;
         var archivedPath = PeBuilderSupportPaths.TryArchiveBuildLog(logPath, code, code == 0 ? "success" : "failed",
@@ -751,8 +948,11 @@ public partial class MainWindow
 
         if (code == 0)
         {
+            FinishLiveBuildOutputUi(
+                "Build finished successfully. Full transcript was saved under AppData (see dialog).",
+                keepSpinner: false);
             SetStatus("Build finished successfully.");
-            MessageBox.Show(this,
+            PeMessageBox.Show(this,
                 "Recovery media build completed successfully.\n\nOutput is under dist next to this application (USB or ISO, depending on what you chose).\n\n" +
                 supportNote,
                 "BSAFE PE Builder",
@@ -761,13 +961,10 @@ public partial class MainWindow
         }
         else
         {
-            SetStatus("Build failed. See the message for details.");
-            var detail = string.IsNullOrWhiteSpace(tail) ? "(No log excerpt.)" : tail;
-            MessageBox.Show(this,
-                $"Build stopped with exit code {code}.\n\nLast log lines:\n\n{detail}\n\n{supportNote}",
-                "BSAFE PE Builder",
-                MessageBoxButton.OK,
-                MessageBoxImage.Warning);
+            FinishLiveBuildOutputUi(
+                $"Build stopped with exit code {code}. Details are in the live log above.\n\n{supportNote}",
+                keepSpinner: false);
+            SetStatus($"Build failed (exit code {code}). Review the live log above; use Copy last build log path if you need the file.");
         }
     }
 
@@ -822,5 +1019,117 @@ public partial class MainWindow
         _peBuildPollTimer.Stop();
         _peBuildPollTimer.Tick -= OnPeBuildPollTick;
         _peBuildPollTimer = null;
+    }
+
+    private void ShowLiveBuildOutputShell()
+    {
+        if (BuildOutputHost == null || BuildLogTextBox == null || BuildLivePhaseText == null || BuildSpinnerText == null)
+            return;
+
+        _buildSpinFrame = 0;
+        _buildLiveLogPhasePromoted = false;
+        BuildLogTextBox.Clear();
+        BuildLivePhaseText.Text =
+            "Approve User Account Control when Windows asks. The transcript appears here as soon as the elevated script starts.";
+        BuildSpinnerText.Visibility = Visibility.Visible;
+        BuildSpinnerText.Text = "|";
+        BuildOutputHost.Visibility = Visibility.Visible;
+    }
+
+    private void FinishLiveBuildOutputUi(string phaseLine, bool keepSpinner)
+    {
+        if (BuildLivePhaseText != null)
+            BuildLivePhaseText.Text = phaseLine;
+        if (BuildSpinnerText != null)
+            BuildSpinnerText.Visibility = keepSpinner ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private void CollapseLiveBuildOutputUi()
+    {
+        if (BuildOutputHost != null)
+            BuildOutputHost.Visibility = Visibility.Collapsed;
+        if (BuildSpinnerText != null)
+            BuildSpinnerText.Visibility = Visibility.Collapsed;
+    }
+
+    private void RefreshLiveBuildLogDisplay()
+    {
+        if (BuildLogTextBox == null || BuildLivePhaseText == null || BuildSpinnerText == null)
+            return;
+        if (string.IsNullOrEmpty(_peBuildLogPath))
+            return;
+        if (BuildOutputHost is not { Visibility: Visibility.Visible })
+            return;
+
+        if (BuildSpinnerText.Visibility == Visibility.Visible)
+        {
+            _buildSpinFrame = (_buildSpinFrame + 1) % 4;
+            BuildSpinnerText.Text = _buildSpinFrame switch
+            {
+                0 => "|",
+                1 => "/",
+                2 => "\u2014",
+                _ => "\\"
+            };
+        }
+
+        if (!File.Exists(_peBuildLogPath))
+            return;
+
+        if (!_buildLiveLogPhasePromoted && new FileInfo(_peBuildLogPath).Length > 0)
+        {
+            _buildLiveLogPhasePromoted = true;
+            BuildLivePhaseText.Text =
+                "Script is running. Latest output below (WinPE / DISM can take a long time). Scroll inside the box for earlier lines.";
+            SetStatus(
+                "WinPE build in progress. Follow the live log above. DISM, optional packages, and MakeWinPEMedia often take many minutes; this is not stuck waiting for UAC.");
+        }
+
+        try
+        {
+            const int maxBytes = 96 * 1024;
+            string text;
+            var len = new FileInfo(_peBuildLogPath).Length;
+            if (len <= maxBytes)
+            {
+                using var fs = new FileStream(_peBuildLogPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+                using var sr = new StreamReader(fs, Encoding.UTF8, detectEncodingFromByteOrderMarks: true);
+                text = sr.ReadToEnd();
+            }
+            else
+            {
+                using var fs = new FileStream(_peBuildLogPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+                fs.Seek(-maxBytes, SeekOrigin.End);
+                using var sr = new StreamReader(fs, Encoding.UTF8, detectEncodingFromByteOrderMarks: true);
+                _ = sr.ReadLine();
+                text = "… (earlier log omitted; showing last ~96 KB)\r\n\r\n" + sr.ReadToEnd();
+            }
+
+            text = StripTranscriptBannerForDisplay(text);
+            if (text == BuildLogTextBox.Text)
+                return;
+
+            BuildLogTextBox.Text = text;
+            BuildLogTextBox.CaretIndex = BuildLogTextBox.Text.Length;
+            BuildLogTextBox.ScrollToEnd();
+        }
+        catch
+        {
+            /* transcript may be briefly locked */
+        }
+    }
+
+    /// <summary>Start-Transcript adds a header/footer; trim for a cleaner live view.</summary>
+    private static string StripTranscriptBannerForDisplay(string raw)
+    {
+        if (string.IsNullOrEmpty(raw)) return raw;
+        var t = raw;
+        t = Regex.Replace(t,
+            @"^\*{10,}\s*\r?\nWindows PowerShell transcript start\s*\r?\n.*?\r?\n\*{10,}\s*\r?\n",
+            "", RegexOptions.IgnoreCase | RegexOptions.Singleline);
+        t = Regex.Replace(t,
+            @"\r?\n\*{10,}\s*\r?\nWindows PowerShell transcript end\s*\r?\n.*$",
+            "", RegexOptions.IgnoreCase | RegexOptions.Singleline);
+        return t.Trim();
     }
 }

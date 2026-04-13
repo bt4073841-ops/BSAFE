@@ -79,14 +79,14 @@
     <ui:WixUI Id="WixUI_InstallDir" InstallDirectory="INSTALLFOLDER" />
     <UI>
       <TextStyle Id="BsafeTitleFont" FaceName="Tahoma" Size="12" Bold="yes" Red="135" Green="206" Blue="250" />
-      <ProgressText Action="CA_KillUI" Message="Closing BSAFE Agent" />
-      <ProgressText Action="CA_KillCLI" Message="Closing BSAFE CLI" />
-      <!-- Service actions publish ActionData [1]=display name. Template [1] replaces the stock placeholder so the UI does not show a literal [1]. Message is the main status; detail shows the same display name (MSI combines them). -->
-      <ProgressText Action="StopServices" Message="Stopping service" Template="[1]" />
-      <ProgressText Action="StartServices" Message="Starting service" Template="[1]" />
-      <ProgressText Action="DeleteServices" Message="Removing service" Template="[1]" />
-      <ProgressText Action="InstallServices" Message="Registering BSAFE Service" />
-      <ProgressText Action="CA_UninstallCleanup" Message="Cleaning up BSAFE credentials" />
+      <UIRef Id="BsafeFriendlyProgressText" />
+      <ProgressText Action="CA_KillUI" Message="Closing BSAFE Agent" Template=" " />
+      <ProgressText Action="CA_KillCLI" Message="Closing BSAFE CLI" Template=" " />
+      <ProgressText Action="StopServices" Message="Stopping BSAFE services. Please wait." Template=" " />
+      <ProgressText Action="StartServices" Message="Starting BSAFE services. Please wait." Template=" " />
+      <ProgressText Action="DeleteServices" Message="Removing BSAFE services. Please wait." Template=" " />
+      <ProgressText Action="InstallServices" Message="Registering BSAFE Service" Template=" " />
+      <ProgressText Action="CA_UninstallCleanup" Message="Cleaning up BSAFE credentials" Template=" " />
       <UIRef Id="ManagerJoinUI" />
     </UI>
     <Launch

@@ -107,6 +107,8 @@ async function api(method, path, body = null) {
 // State
 // ---------------------------------------------------------------------------
 let reports = [], agents = [], activities = [], machineCommands = [], scheduledCommands = [], groups = [];
+/** Persisted agent log events (backup schedule, retention, etc.) from POST /api/agent_log; survives agent offline. */
+let agentLogs = [];
 let managerCfg = null, currentUser = '', currentRole = '', selMachine = '', selPlan = '';
 let agentSearchTerm = '', machineSearchTerm = '';
 /** When set, Recent Reports table shows only rows with this result (success | warning | failure). Cleared when opening Reports from the sidebar. */
@@ -354,6 +356,22 @@ function upsertReportLocal(rep) {
   if (reports.length > 600) reports.length = 600;
 }
 
+function upsertAgentLogLocal(log) {
+  if (!log || !log.machine) return;
+  var id = log.id || '';
+  var ix = -1;
+  if (id) {
+    for (var i = 0; i < agentLogs.length; i++) {
+      if (agentLogs[i].id === id) { ix = i; break; }
+    }
+  }
+  if (ix >= 0) agentLogs[ix] = log;
+  else {
+    agentLogs.push(log);
+    if (agentLogs.length > 1400) agentLogs.splice(0, agentLogs.length - 1400);
+  }
+}
+
 function touchLiveIndicator() {
   var info = document.getElementById('refreshInfo');
   if (info && dashWsReady) info.textContent = 'Live - last event ' + fmtNowTime();
@@ -399,6 +417,16 @@ function dashWsDispatch(msg) {
   }
   if (type === 'report_update' && msg.report) {
     upsertReportLocal(msg.report);
+    touchLiveIndicator();
+    renderSummary();
+    renderAgents();
+    renderMachines();
+    renderTable();
+    if (selMachine) renderMachinePanel();
+    return;
+  }
+  if (type === 'agent_log_update' && msg.agent_log) {
+    upsertAgentLogLocal(msg.agent_log);
     touchLiveIndicator();
     renderSummary();
     renderAgents();
@@ -852,7 +880,7 @@ function agentLicenseBadge(a) {
 // ---------------------------------------------------------------------------
 var DASHBOARD_METRIC_PANELS = { dashboard: true, agents: true, reports: true, commands: true, groups: true, settings: true, portal: true, audit: true, users: true, machine: true };
 var DASHBOARD_METRIC_REPORT_FILTERS = { success: true, warning: true, failure: true };
-var DASHBOARD_METRIC_SCROLL_IDS = { activitySection: true, sectionMachines: true };
+var DASHBOARD_METRIC_SCROLL_IDS = { activitySection: true, sectionMachines: true, fleetAlertsSection: true };
 
 /**
  * One dashboard stat tile. Pass panel (+ optional reportFilter, scrollTo) for a shortcut; omit panel for a static card.
@@ -965,6 +993,15 @@ function renderSummary() {
       valueHtml: '<span style="color:var(--green)">' + run + '</span>', subHtml: 'Currently running'
     }));
   }
+  var logAlerts = agentLogs.filter(function (l) { return l.level === 'warning' || l.level === 'error'; }).length;
+  if (logAlerts > 0) {
+    parts.push(dashMetricCard({
+      panel: 'dashboard', scrollTo: 'fleetAlertsSection', title: 'Agent backup / retention alerts', cardStyle: 'border-color:var(--red)',
+      ariaLabel: 'Agent log warnings and errors, scroll to list',
+      valueHtml: '<span class="status-fail">' + logAlerts + '</span>',
+      subHtml: 'Stored on Manager (schedule, GC, repack, verify, remote runs)'
+    }));
+  }
   parts.push(dashMetricCard({
     panel: 'reports', title: 'Total Reports', ariaLabel: 'Total reports, open Reports',
     valueHtml: String(t)
@@ -986,6 +1023,36 @@ function renderSummary() {
     valueHtml: String(mc)
   }));
   el.innerHTML = parts.join('');
+  renderFleetAlerts();
+}
+
+function renderFleetAlerts() {
+  var el = document.getElementById('fleetAlertsSection');
+  if (!el) return;
+  var rows = agentLogs.filter(function (l) { return l.level === 'warning' || l.level === 'error'; })
+    .sort(function (a, b) { return String(b.timestamp || '').localeCompare(String(a.timestamp || '')); })
+    .slice(0, 16);
+  if (!rows.length) {
+    el.style.display = 'none';
+    el.innerHTML = '';
+    return;
+  }
+  el.style.display = '';
+  var h = '<div class="panel-card fleet-alerts-card"><h3 style="margin:0 0 .5rem 0">Agent backup and retention alerts</h3>';
+  h += '<p class="detail" style="margin:0 0 .75rem 0">Warnings and errors pushed from agents and stored on the Manager. Open a machine and use the <strong>Logs</strong> tab for the full timeline, including successful scheduled runs.</p>';
+  h += '<ul class="fleet-alerts-list">';
+  for (var i = 0; i < rows.length; i++) {
+    var lg = rows[i];
+    var mSafe = jsAttrString(lg.machine);
+    var pSafe = jsAttrString(lg.plan_name || 'default');
+    h += '<li><span class="fleet-alerts-ts">' + escHtml(fmtTs(lg.timestamp)) + '</span> ';
+    h += badge(lg.level) + ' <button type="button" class="btn btn-ghost btn-sm" onclick="openMachine(\'' + mSafe + '\',\'' + pSafe + '\')">' + escHtml(lg.machine) + '</button>';
+    h += '<div class="detail" style="margin:.2rem 0 0 0">' + escHtml(lg.message || '') + '</div>';
+    if (lg.error_snippet) h += '<div class="detail" style="margin:.15rem 0 0 0;color:var(--red)">' + escHtml(lg.error_snippet) + '</div>';
+    h += '</li>';
+  }
+  h += '</ul></div>';
+  el.innerHTML = h;
 }
 
 // ---------------------------------------------------------------------------
@@ -1175,6 +1242,14 @@ function summarizeLogItem(item) {
     if (status === 'success' || status === 'completed') summary = 'Command completed.';
     else if (status === 'failed' || status === 'failure') summary = 'Command failed.';
     else summary = 'Command ' + escHtml(status) + '.';
+  } else if (item.source === 'agent_log') {
+    var et = item._eventType || '';
+    var src = item._logSource || '';
+    var bits = [];
+    if (et) bits.push(escHtml(et.replace(/_/g, ' ')));
+    if (op) bits.push(opLabel);
+    if (src) bits.push('via ' + escHtml(src));
+    summary = bits.length ? bits.join(' · ') + '.' : escHtml(item.msg || '');
   } else {
     summary = escHtml(item.msg || '');
   }
@@ -1211,11 +1286,37 @@ function buildMachineLogItems() {
   }
   for (var i = 0; i < machineCommands.length; i++) {
     var c = machineCommands[i];
+    if (c.machine !== m) continue;
+    if (pRaw && normalizePlanName(c.plan_name) !== p) continue;
     var msg = (c.command || 'command') + ' ' + (c.status || '');
     if (c.args) msg += ' args=' + c.args;
     if (c.result) msg += ' result=' + c.result;
     items.push({ ts: c.finished || c.created || '', source: 'command', level: (c.status || 'info'), msg: msg,
                  _op: c.command || '', _status: c.status || '', _error: '' });
+  }
+  for (var i = 0; i < agentLogs.length; i++) {
+    var lg = agentLogs[i];
+    if (lg.machine !== m) continue;
+    if (pRaw && normalizePlanName(lg.plan_name || 'default') !== p) continue;
+    var msg = (lg.event_type || 'agent').replace(/_/g, ' ') + ': ' + (lg.message || '');
+    if (lg.operation) msg += ' | op=' + lg.operation;
+    if (lg.source) msg += ' | source=' + lg.source;
+    if (lg.exit_code !== undefined && lg.exit_code !== null && String(lg.exit_code) !== '') msg += ' | exit=' + lg.exit_code;
+    if (lg.schedule_mode) msg += ' | schedule=' + lg.schedule_mode;
+    if (lg.schedule_time_spec) msg += ' @' + lg.schedule_time_spec;
+    if (lg.repo) msg += ' | repo=' + lg.repo;
+    if (lg.error_snippet) msg += ' | err=' + lg.error_snippet;
+    items.push({
+      ts: lg.timestamp || '',
+      source: 'agent_log',
+      level: lg.level || 'info',
+      msg: msg,
+      _op: lg.operation || '',
+      _status: lg.level || '',
+      _error: lg.error_snippet || '',
+      _eventType: lg.event_type || '',
+      _logSource: lg.source || ''
+    });
   }
   items.sort(function (a, b) { return String(b.ts || '').localeCompare(String(a.ts || '')); });
   return items;
@@ -4594,11 +4695,13 @@ async function refresh() {
     var results = await Promise.all([
       api('GET', API + '/reports'),
       api('GET', API + '/agents'),
-      api('GET', API + '/activity')
+      api('GET', API + '/activity'),
+      api('GET', API + '/agent_logs')
     ]);
     if (results[0].ok) reports = results[0].data || [];
     if (results[1].ok) agents = results[1].data || [];
     if (results[2].ok) activities = results[2].data || [];
+    if (results[3].ok) agentLogs = Array.isArray(results[3].data) ? results[3].data : [];
     if (results[1].ok && canOperateAgents() && agents.length) {
       var prefetchCap = 32;
       for (var agi = 0; agi < agents.length && agi < prefetchCap; agi++) {

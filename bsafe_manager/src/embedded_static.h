@@ -313,6 +313,7 @@ static const std::string kEmbeddedDashboardHtml =
 <!-- Dashboard Panel -->
 <div class="panel active" id="panelDashboard">
   <div id="managerSetupBox" class="setup-box" style="display:none"></div>
+  <div id="fleetAlertsSection" style="display:none;margin-bottom:1rem"></div>
   <div class="cards" id="summaryCards"></div>
   <div id="activitySection" style="display:none">
     <div class="section-header" style="margin-bottom:.75rem"><h2>Live Activity</h2></div>
@@ -1057,7 +1058,7 @@ static const std::string kEmbeddedDashboardHtml =
   <!-- Logs sub-tab (activity, reports, and command outcomes for this machine) -->
   <div class="mtab-panel" id="mtabLogs">
     <h3 class="agent-landing-title">Logs</h3>
-    <p class="agent-landing-sub">Timeline of live activity, finished reports, and remote command results for this machine. Use <strong>Refresh</strong> in the top bar to pull the latest from the manager.</p>
+    <p class="agent-landing-sub">Timeline of live activity, finished reports, remote command results, and <strong>stored agent logs</strong> (scheduled backups, cleanup/GC, verify, and other events the agent pushed to the Manager). Use <strong>Refresh</strong> in the top bar to pull the latest.</p>
     <div class="section-header" style="margin-bottom:.75rem">
       <h3 style="margin:0">Event timeline</h3>
       <button type="button" class="btn btn-ghost btn-sm" onclick="refresh()">Refresh</button>
@@ -2052,6 +2053,32 @@ tbody tr[onclick], tbody td[style*="cursor:pointer"] { cursor:pointer; }
   flex-shrink:0;
 }
 @keyframes recover-spin { to { transform:rotate(360deg); } }
+
+/* Dashboard: stored agent log alerts (backup schedule, GC, etc.) */
+.fleet-alerts-card {
+  border:1px solid var(--border);
+  border-left:3px solid var(--red);
+  padding:1rem 1.1rem;
+}
+.fleet-alerts-list {
+  list-style:none;
+  margin:0;
+  padding:0;
+  display:flex;
+  flex-direction:column;
+  gap:.65rem;
+}
+.fleet-alerts-list li {
+  padding:.5rem .65rem;
+  background:var(--surface2);
+  border-radius:6px;
+  border:1px solid var(--border);
+}
+.fleet-alerts-ts {
+  font-size:.72rem;
+  color:var(--muted);
+  margin-right:.35rem;
+}
 )_BE2_";
 
 static const std::string kEmbeddedManagerJs =
@@ -2164,6 +2191,8 @@ async function api(method, path, body = null) {
 // State
 // ---------------------------------------------------------------------------
 let reports = [], agents = [], activities = [], machineCommands = [], scheduledCommands = [], groups = [];
+/** Persisted agent log events (backup schedule, retention, etc.) from POST /api/agent_log; survives agent offline. */
+let agentLogs = [];
 let managerCfg = null, currentUser = '', currentRole = '', selMachine = '', selPlan = '';
 let agentSearchTerm = '', machineSearchTerm = '';
 /** When set, Recent Reports table shows only rows with this result (success | warning | failure). Cleared when opening Reports from the sidebar. */
@@ -2389,10 +2418,10 @@ function dashWsConnect() {
   };
 }
 
-function activityMergeKey(a) {
-  if (!a) return '';
 )_BE0_") +
-  R"_BE1_(  return String(a.machine || '') + '|' + normalizePlanName(a.plan_name) + '|' + String(a.operation || '') + '|' + String(a.volume || '');
+  R"_BE1_(function activityMergeKey(a) {
+  if (!a) return '';
+  return String(a.machine || '') + '|' + normalizePlanName(a.plan_name) + '|' + String(a.operation || '') + '|' + String(a.volume || '');
 }
 
 function upsertActivityLocal(act) {
@@ -2410,6 +2439,22 @@ function upsertReportLocal(rep) {
   if (!rep || !rep.machine) return;
   reports.unshift(rep);
   if (reports.length > 600) reports.length = 600;
+}
+
+function upsertAgentLogLocal(log) {
+  if (!log || !log.machine) return;
+  var id = log.id || '';
+  var ix = -1;
+  if (id) {
+    for (var i = 0; i < agentLogs.length; i++) {
+      if (agentLogs[i].id === id) { ix = i; break; }
+    }
+  }
+  if (ix >= 0) agentLogs[ix] = log;
+  else {
+    agentLogs.push(log);
+    if (agentLogs.length > 1400) agentLogs.splice(0, agentLogs.length - 1400);
+  }
 }
 
 function touchLiveIndicator() {
@@ -2457,6 +2502,16 @@ function dashWsDispatch(msg) {
   }
   if (type === 'report_update' && msg.report) {
     upsertReportLocal(msg.report);
+    touchLiveIndicator();
+    renderSummary();
+    renderAgents();
+    renderMachines();
+    renderTable();
+    if (selMachine) renderMachinePanel();
+    return;
+  }
+  if (type === 'agent_log_update' && msg.agent_log) {
+    upsertAgentLogLocal(msg.agent_log);
     touchLiveIndicator();
     renderSummary();
     renderAgents();
@@ -2756,7 +2811,8 @@ function dot(r) {
   var t = String(r == null ? '' : r).toLowerCase();
   if (t === 'success' || t === 'ok') return 'dot-green';
   if (t === 'warning' || t === 'warn') return 'dot-yellow';
-  if (t === 'failure' || t === 'fail' || t === 'failed' || t === 'error') return 'dot-red';
+)_BE1_" +
+  R"_BE2_(  if (t === 'failure' || t === 'fail' || t === 'failed' || t === 'error') return 'dot-red';
   if (t === 'cancelled') return 'dot-yellow';
   return 'dot-gray';
 }
@@ -2774,8 +2830,7 @@ function opBadgeClass(status) {
 function actForM(m, p) {
   p = p || '';
   var pn = normalizePlanName(p);
-)_BE1_" +
-  R"_BE2_(  return activities.filter(function (a) { return a.machine === m && (!p || normalizePlanName(a.plan_name) === pn); });
+  return activities.filter(function (a) { return a.machine === m && (!p || normalizePlanName(a.plan_name) === pn); });
 }
 function runForM(m, p) {
   p = p || '';
@@ -2911,7 +2966,7 @@ function agentLicenseBadge(a) {
 // ---------------------------------------------------------------------------
 var DASHBOARD_METRIC_PANELS = { dashboard: true, agents: true, reports: true, commands: true, groups: true, settings: true, portal: true, audit: true, users: true, machine: true };
 var DASHBOARD_METRIC_REPORT_FILTERS = { success: true, warning: true, failure: true };
-var DASHBOARD_METRIC_SCROLL_IDS = { activitySection: true, sectionMachines: true };
+var DASHBOARD_METRIC_SCROLL_IDS = { activitySection: true, sectionMachines: true, fleetAlertsSection: true };
 
 /**
  * One dashboard stat tile. Pass panel (+ optional reportFilter, scrollTo) for a shortcut; omit panel for a static card.
@@ -3024,6 +3079,15 @@ function renderSummary() {
       valueHtml: '<span style="color:var(--green)">' + run + '</span>', subHtml: 'Currently running'
     }));
   }
+  var logAlerts = agentLogs.filter(function (l) { return l.level === 'warning' || l.level === 'error'; }).length;
+  if (logAlerts > 0) {
+    parts.push(dashMetricCard({
+      panel: 'dashboard', scrollTo: 'fleetAlertsSection', title: 'Agent backup / retention alerts', cardStyle: 'border-color:var(--red)',
+      ariaLabel: 'Agent log warnings and errors, scroll to list',
+      valueHtml: '<span class="status-fail">' + logAlerts + '</span>',
+      subHtml: 'Stored on Manager (schedule, GC, repack, verify, remote runs)'
+    }));
+  }
   parts.push(dashMetricCard({
     panel: 'reports', title: 'Total Reports', ariaLabel: 'Total reports, open Reports',
     valueHtml: String(t)
@@ -3045,6 +3109,37 @@ function renderSummary() {
     valueHtml: String(mc)
   }));
   el.innerHTML = parts.join('');
+  renderFleetAlerts();
+}
+
+function renderFleetAlerts() {
+  var el = document.getElementById('fleetAlertsSection');
+  if (!el) return;
+  var rows = agentLogs.filter(function (l) { return l.level === 'warning' || l.level === 'error'; })
+    .sort(function (a, b) { return String(b.timestamp || '').localeCompare(String(a.timestamp || '')); })
+    .slice(0, 16);
+  if (!rows.length) {
+    el.style.display = 'none';
+    el.innerHTML = '';
+    return;
+)_BE2_" +
+  R"_BE3_(  }
+  el.style.display = '';
+  var h = '<div class="panel-card fleet-alerts-card"><h3 style="margin:0 0 .5rem 0">Agent backup and retention alerts</h3>';
+  h += '<p class="detail" style="margin:0 0 .75rem 0">Warnings and errors pushed from agents and stored on the Manager. Open a machine and use the <strong>Logs</strong> tab for the full timeline, including successful scheduled runs.</p>';
+  h += '<ul class="fleet-alerts-list">';
+  for (var i = 0; i < rows.length; i++) {
+    var lg = rows[i];
+    var mSafe = jsAttrString(lg.machine);
+    var pSafe = jsAttrString(lg.plan_name || 'default');
+    h += '<li><span class="fleet-alerts-ts">' + escHtml(fmtTs(lg.timestamp)) + '</span> ';
+    h += badge(lg.level) + ' <button type="button" class="btn btn-ghost btn-sm" onclick="openMachine(\'' + mSafe + '\',\'' + pSafe + '\')">' + escHtml(lg.machine) + '</button>';
+    h += '<div class="detail" style="margin:.2rem 0 0 0">' + escHtml(lg.message || '') + '</div>';
+    if (lg.error_snippet) h += '<div class="detail" style="margin:.15rem 0 0 0;color:var(--red)">' + escHtml(lg.error_snippet) + '</div>';
+    h += '</li>';
+  }
+  h += '</ul></div>';
+  el.innerHTML = h;
 }
 
 // ---------------------------------------------------------------------------
@@ -3077,8 +3172,7 @@ function renderAgents() {
     var machineSafe = jsAttrString(a.machine);
     var planSafe = jsAttrString(plan);
     var dc = run ? 'dot-pulse' : hb === 'online' ? 'dot-green' : hb === 'stale' ? 'dot-yellow' : lr ? dot(lr.result) : 'dot-gray';
-)_BE2_" +
-  R"_BE3_(    var bc = run ? 'mc-running' : on && !lr ? 'mc-idle' : cardBorder(a.machine, plan);
+    var bc = run ? 'mc-running' : on && !lr ? 'mc-idle' : cardBorder(a.machine, plan);
     var lo = lr ? ('Last: ' + escHtml(lr.operation) + ' ' + escHtml(lr.result) + ' - ' + fmtTs(lr.finished)) : 'No reports yet';
     var agKey = a.machine + '||' + plan;
     var chk = '';
@@ -3235,6 +3329,14 @@ function summarizeLogItem(item) {
     if (status === 'success' || status === 'completed') summary = 'Command completed.';
     else if (status === 'failed' || status === 'failure') summary = 'Command failed.';
     else summary = 'Command ' + escHtml(status) + '.';
+  } else if (item.source === 'agent_log') {
+    var et = item._eventType || '';
+    var src = item._logSource || '';
+    var bits = [];
+    if (et) bits.push(escHtml(et.replace(/_/g, ' ')));
+    if (op) bits.push(opLabel);
+    if (src) bits.push('via ' + escHtml(src));
+    summary = bits.length ? bits.join(' · ') + '.' : escHtml(item.msg || '');
   } else {
     summary = escHtml(item.msg || '');
   }
@@ -3255,7 +3357,8 @@ function buildMachineLogItems() {
     if (a.phase) msg += ' phase=' + a.phase;
     if (a.error) msg += ' error=' + a.error;
     if (a.bytes_processed) msg += ' processed=' + fmtSize(a.bytes_processed);
-    items.push({ ts: a.timestamp || '', source: 'activity', level: (a.status || 'info'), msg: msg,
+)_BE3_" +
+  R"_BE4_(    items.push({ ts: a.timestamp || '', source: 'activity', level: (a.status || 'info'), msg: msg,
                  _op: a.operation || '', _status: a.status || '', _error: a.error || '' });
   }
   for (var i = 0; i < reports.length; i++) {
@@ -3271,11 +3374,37 @@ function buildMachineLogItems() {
   }
   for (var i = 0; i < machineCommands.length; i++) {
     var c = machineCommands[i];
+    if (c.machine !== m) continue;
+    if (pRaw && normalizePlanName(c.plan_name) !== p) continue;
     var msg = (c.command || 'command') + ' ' + (c.status || '');
     if (c.args) msg += ' args=' + c.args;
     if (c.result) msg += ' result=' + c.result;
     items.push({ ts: c.finished || c.created || '', source: 'command', level: (c.status || 'info'), msg: msg,
                  _op: c.command || '', _status: c.status || '', _error: '' });
+  }
+  for (var i = 0; i < agentLogs.length; i++) {
+    var lg = agentLogs[i];
+    if (lg.machine !== m) continue;
+    if (pRaw && normalizePlanName(lg.plan_name || 'default') !== p) continue;
+    var msg = (lg.event_type || 'agent').replace(/_/g, ' ') + ': ' + (lg.message || '');
+    if (lg.operation) msg += ' | op=' + lg.operation;
+    if (lg.source) msg += ' | source=' + lg.source;
+    if (lg.exit_code !== undefined && lg.exit_code !== null && String(lg.exit_code) !== '') msg += ' | exit=' + lg.exit_code;
+    if (lg.schedule_mode) msg += ' | schedule=' + lg.schedule_mode;
+    if (lg.schedule_time_spec) msg += ' @' + lg.schedule_time_spec;
+    if (lg.repo) msg += ' | repo=' + lg.repo;
+    if (lg.error_snippet) msg += ' | err=' + lg.error_snippet;
+    items.push({
+      ts: lg.timestamp || '',
+      source: 'agent_log',
+      level: lg.level || 'info',
+      msg: msg,
+      _op: lg.operation || '',
+      _status: lg.level || '',
+      _error: lg.error_snippet || '',
+      _eventType: lg.event_type || '',
+      _logSource: lg.source || ''
+    });
   }
   items.sort(function (a, b) { return String(b.ts || '').localeCompare(String(a.ts || '')); });
   return items;
@@ -3322,8 +3451,7 @@ async function copySetupApiKey() {
       }
     }
   } catch (_) { /* ignore */ }
-)_BE3_" +
-  R"_BE4_(  showToast('Could not copy (clipboard blocked)', 'error');
+  showToast('Could not copy (clipboard blocked)', 'error');
 }
 
 function renderManagerSetup() {
@@ -3555,7 +3683,8 @@ function bkShowView(view) {
       loadPlanDiskVolumes();
     });
     document.getElementById('planEncrypt').onchange = function () {
-      document.getElementById('planEncryptPwRow').style.display = this.checked ? '' : 'none';
+)_BE4_" +
+  R"_BE5_(      document.getElementById('planEncryptPwRow').style.display = this.checked ? '' : 'none';
     };
   }
 }
@@ -3657,8 +3786,7 @@ async function persistAgentLocation(name, repo, user, pass) {
 
 async function saveDestination() {
   var name = (document.getElementById('destAddName').value || '').trim();
-)_BE4_" +
-  R"_BE5_(  var repo = (document.getElementById('destAddRepo').value || '').trim();
+  var repo = (document.getElementById('destAddRepo').value || '').trim();
   var user = (document.getElementById('destAddUser') || {}).value || '';
   var pass = (document.getElementById('destAddPass') || {}).value || '';
   var msgEl = document.getElementById('destMsg');
@@ -3869,7 +3997,8 @@ async function loadRemotePlans() {
   }
 }
 
-async function runPlanByName(name, repoOpt) {
+)_BE5_" +
+  R"_BE6_(async function runPlanByName(name, repoOpt) {
   var repo = String(repoOpt || '').trim();
   if (!repo) {
     var eff = await getEffectiveBackupRepo();
@@ -3987,8 +4116,7 @@ function getDiskVolumesForMachine(machine, forceRefresh) {
     return entry;
   })();
   agentDiskVolInflight[m] = p;
-)_BE5_" +
-  R"_BE6_(  p.finally(function () { delete agentDiskVolInflight[m]; });
+  p.finally(function () { delete agentDiskVolInflight[m]; });
   return p;
 }
 
@@ -4211,7 +4339,8 @@ function parentAgentFsPath(p) {
   var s = String(p || '').replace(/\//g, '\\').replace(/\\+$/, '');
   if (!s) return '';
   if (/^[A-Za-z]:$/i.test(s)) return '';
-  if (s.startsWith('\\\\')) {
+)_BE6_" +
+  R"_BE7_(  if (s.startsWith('\\\\')) {
     var tail = s.slice(2);
     var parts = tail.split('\\').filter(Boolean);
     if (parts.length <= 2) return s;
@@ -4321,8 +4450,7 @@ function closeRemoteFsModal() {
     modal.style.display = 'none';
     modal.setAttribute('aria-hidden', 'true');
   }
-)_BE6_" +
-  R"_BE7_(  remoteFsTargetInputId = '';
+  remoteFsTargetInputId = '';
   remoteFsSelected = null;
   remoteFsApplyHook = null;
   remoteFsUncUserId = '';
@@ -4549,7 +4677,8 @@ function remoteFsEnsureTableDelegate() {
   wrap.addEventListener('dblclick', function (ev) {
     var tr = ev.target.closest('tr.remote-fs-row');
     if (!tr) return;
-    if ((tr.getAttribute('data-type') || '') !== 'dir') return;
+)_BE7_" +
+  R"_BE8_(    if ((tr.getAttribute('data-type') || '') !== 'dir') return;
     var full = safeDecodeUri(tr.getAttribute('data-full') || '');
     remoteFsCurrentPath = full;
     var pi = document.getElementById('remoteFsPathInput');
@@ -4679,8 +4808,7 @@ async function loadRecoverBdmDiskVolumes(bdmFilename) {
   if (!el) return;
   el.innerHTML = '<span class="detail" style="color:var(--muted)">Loading disk volumes...</span>';
   var repo = recoverEffectiveRepo();
-)_BE7_" +
-  R"_BE8_(  if (!repo) { el.innerHTML = '<div class="msg-err">No repository path.</div>'; return; }
+  if (!repo) { el.innerHTML = '<div class="msg-err">No repository path.</div>'; return; }
   var fields = { repo: repo, bdm: bdmFilename };
   recoverApplyDestCreds(fields);
   var r = await agentIpc('list_disk_volumes', fields);
@@ -4894,7 +5022,8 @@ async function extractSelectedOnAgent() {
   var pwEl = document.getElementById('recoverBrowseEncryptPw');
   var password = pwEl ? (pwEl.value || '').trim() : '';
   var destSel = document.getElementById('recoverBrowseDestSelect');
-  var dest = destSel ? (destSel.value || '').trim() : '';
+)_BE8_" +
+  R"_BE9_(  var dest = destSel ? (destSel.value || '').trim() : '';
   var args = '--repo "' + repo.replace(/"/g, '\\"') + '" --manifest "' + String(recoverSelectedManifest).replace(/"/g, '\\"') + '" --path "' + String(recoverBrowseSelected.path).replace(/"/g, '\\"') + '" --out "' + String(outPath).replace(/"/g, '\\"') + '"';
   if (dest) args += ' --destination "' + dest.replace(/"/g, '\\"') + '"';
   if (password) args += ' --password "' + password.replace(/"/g, '\\"') + '"';
@@ -4987,8 +5116,7 @@ async function loadRemoteSnapshots() {
   recoverApplyDestCreds(snapFields);
   var r = await agentIpc('list_snapshots', snapFields);
   if (gen !== recoverSnapshotsLoadGen) return;
-)_BE8_" +
-  R"_BE9_(  if (!ipcOk(r)) { el.innerHTML = '<div class="msg-err">' + escHtml(ipcErrMsg(r)) + '</div>'; return; }
+  if (!ipcOk(r)) { el.innerHTML = '<div class="msg-err">' + escHtml(ipcErrMsg(r)) + '</div>'; return; }
   var out = r.output || '';
   var rows = parseSnapshotList(out);
   if (!rows.length) {
@@ -5156,7 +5284,8 @@ async function saveRemoteCatchup() {
 
 // ---------------------------------------------------------------------------
 // Remote operations: License tab
-// ---------------------------------------------------------------------------
+)_BE9_" +
+  R"_BE10_(// ---------------------------------------------------------------------------
 async function loadRemoteLicenseStatus() {
   var el = document.getElementById('remoteLicenseContent');
   if (!el) return;
@@ -5219,8 +5348,7 @@ function renderMachinePanel() {
     live = '<div style="padding:12px;background:rgba(34,197,94,.06);border:1px solid var(--green);border-radius:8px">'
       + '<div style="font-weight:600;color:var(--green);font-size:.9rem">' + escHtml(String(run.operation || '').toUpperCase()) + ' in progress</div>'
       + (run.volume ? '<div class="detail">Volume: ' + escHtml(run.volume) + '</div>' : '')
-)_BE9_" +
-  R"_BE10_(      + (run.phase ? '<div class="detail">Phase: ' + escHtml(run.phase) + '</div>' : '')
+      + (run.phase ? '<div class="detail">Phase: ' + escHtml(run.phase) + '</div>' : '')
       + (run.bytes_processed ? '<div class="detail">Processed: ' + fmtSize(run.bytes_processed) + '</div>' : '')
       + (run.avg_bps ? '<div class="detail">Avg speed: ' + fmtSize(run.avg_bps) + '/s</div>' : '')
       + (run.win_bps ? '<div class="detail">Current speed: ' + fmtSize(run.win_bps) + '/s</div>' : '')
@@ -5421,7 +5549,8 @@ function resetCmdForm() {
   updateCmdArgsHint();
 }
 
-// ---------------------------------------------------------------------------
+)_BE10_" +
+  R"_BE11_(// ---------------------------------------------------------------------------
 // Tab / navigation (sidebar)
 // ---------------------------------------------------------------------------
 /** Restore selMachine/selPlan when re-opening the machine panel from the sidebar after Dashboard (showTab clears them). */
@@ -5534,8 +5663,7 @@ async function pollForCommandResult(cmdId, msgElId, op) {
     } else if (st === 'failed') {
       msgEl.innerHTML = '<div class="msg-err">Command failed. ' + (res ? ' ' + escHtml(res.substring(0, 200)) : '') + '</div>';
     } else {
-)_BE10_" +
-  R"_BE11_(      msgEl.innerHTML = '<div class="msg-ok">Command ' + st + '. ' + (res ? ' ' + escHtml(res.substring(0, 200)) : '') + '</div>';
+      msgEl.innerHTML = '<div class="msg-ok">Command ' + st + '. ' + (res ? ' ' + escHtml(res.substring(0, 200)) : '') + '</div>';
     }
   }
   var elapsed = 0;
@@ -5740,7 +5868,8 @@ async function clearAllCommands() {
 // ---------------------------------------------------------------------------
 // Disconnect machine
 // ---------------------------------------------------------------------------
-async function disconnectMachine(scope, purgeReports) {
+)_BE11_" +
+  R"_BE12_(async function disconnectMachine(scope, purgeReports) {
   if (!selMachine) return;
   if (disconnectInFlight) {
     var busyEl = document.getElementById('machAgentMsg');
@@ -5819,8 +5948,7 @@ function renderScheduledJobs() {
   var el = document.getElementById('scheduledJobsTable');
   if (!el) return;
   if (!rows.length) { el.innerHTML = '<div class="empty">No scheduled jobs found.</div>'; return; }
-)_BE11_" +
-  R"_BE12_(  var h = '<table><thead><tr><th>Schedule</th><th>Machine</th><th>Plan</th><th>Command</th><th>Args</th><th>Status</th><th>Created</th><th>By</th><th>Delivery</th><th>Correlation</th><th>Actions</th></tr></thead><tbody>';
+  var h = '<table><thead><tr><th>Schedule</th><th>Machine</th><th>Plan</th><th>Command</th><th>Args</th><th>Status</th><th>Created</th><th>By</th><th>Delivery</th><th>Correlation</th><th>Actions</th></tr></thead><tbody>';
   for (var i = 0; i < rows.length; i++) {
     var c = rows[i];
     var act = '-';
@@ -6001,7 +6129,8 @@ async function loadUsers() {
   var users = res.data || [];
   var h = '<table><thead><tr><th>Username</th><th>Role</th><th>Machine Scope</th><th>Group Scope</th><th>Created</th><th>Last Login</th><th>Actions</th></tr></thead><tbody>';
   for (var i = 0; i < users.length; i++) {
-    var u = users[i];
+)_BE12_" +
+  R"_BE13_(    var u = users[i];
     var unameSafe = jsAttrString(u.username);
     h += '<tr><td>' + escHtml(u.username) + '</td><td>' + escHtml(u.role) + '</td><td>' + escHtml(u.scopeMachines || '-') + '</td><td>' + escHtml(u.scopeGroups || '-') + '</td><td>' + fmtTs(u.created) + '</td><td>' + fmtTs(u.lastLogin) + '</td><td>';
     if (u.username !== 'admin' || users.filter(function (x) { return x.role === 'admin'; }).length > 1)
@@ -6081,8 +6210,7 @@ function isDefaultSiteName(name) {
 }
 
 async function loadGroups() {
-)_BE12_" +
-  R"_BE13_(  var res = await api('GET', API + '/groups');
+  var res = await api('GET', API + '/groups');
   if (!res.ok) {
     groups = [];
     var wrap = document.getElementById('groupTableWrap');
@@ -6312,7 +6440,8 @@ async function loadSettings() {
     if (pKey) pKey.value = '';
     if (linkAcct) {
       var b = (s.portalBaseUrl || '').trim() || LIC_SERVER_URL;
-      linkAcct.href = b.replace(/\/+$/, '') + '/account';
+)_BE13_" +
+  R"_BE14_(      linkAcct.href = b.replace(/\/+$/, '') + '/account';
     }
     effectiveLicenseServerUrl = ((s.portalBaseUrl || '').trim().replace(/\/+$/, '') || LIC_SERVER_URL);
     portalJwtConfigured = !!s.portalJwtConfigured;
@@ -6395,8 +6524,7 @@ async function savePortalSettings() {
   var pKey = document.getElementById('settingsManagerKey');
   var base = (pBase && pBase.value) ? pBase.value.trim() : '';
   var appId = (pApp && pApp.value) ? pApp.value.trim() : '';
-)_BE13_" +
-  R"_BE14_(  var key = (pKey && pKey.value) ? pKey.value.trim() : '';
+  var key = (pKey && pKey.value) ? pKey.value.trim() : '';
   if (!base) { showToast('Licensing site URL is required', 'error'); return; }
   if (key.indexOf('bsm_') === 0 && !appId) {
     showToast('Paste the manager app ID (bsapp_...) as well as the manager key.', 'error');
@@ -6638,7 +6766,8 @@ async function checkSession() {
     var navPortal = document.querySelector('.sidebar-nav a[data-panel="portal"]');
     if (navPortal) navPortal.style.display = canOperateAgents() ? '' : 'none';
     var portalChip = document.getElementById('topbarPortalChip');
-    if (portalChip) portalChip.style.display = canOperateAgents() ? '' : 'none';
+)_BE14_" +
+  R"_BE15_(    if (portalChip) portalChip.style.display = canOperateAgents() ? '' : 'none';
     if (canOperateAgents()) loadManagerConfig();
   } catch (e) {
     window.location.href = '/login';
@@ -6665,11 +6794,13 @@ async function refresh() {
     var results = await Promise.all([
       api('GET', API + '/reports'),
       api('GET', API + '/agents'),
-      api('GET', API + '/activity')
+      api('GET', API + '/activity'),
+      api('GET', API + '/agent_logs')
     ]);
     if (results[0].ok) reports = results[0].data || [];
     if (results[1].ok) agents = results[1].data || [];
     if (results[2].ok) activities = results[2].data || [];
+    if (results[3].ok) agentLogs = Array.isArray(results[3].data) ? results[3].data : [];
     if (results[1].ok && canOperateAgents() && agents.length) {
       var prefetchCap = 32;
       for (var agi = 0; agi < agents.length && agi < prefetchCap; agi++) {
@@ -6738,8 +6869,7 @@ function setupMachineOverviewCardNav() {
     if (t) showMachineTabFromOverview(t);
   });
   mic.addEventListener('keydown', function (e) {
-)_BE14_" +
-  R"_BE15_(    if (e.key !== 'Enter' && e.key !== ' ') return;
+    if (e.key !== 'Enter' && e.key !== ' ') return;
     var c = e.target && e.target.closest && e.target.closest('.card-metric-link');
     if (!c || !mic.contains(c)) return;
     e.preventDefault();

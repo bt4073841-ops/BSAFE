@@ -1821,6 +1821,53 @@ static void post_activity_event(const std::string& operation,
   (void)post_json(server + "/api/activity", b.str(), resp, err, hdr);
 }
 
+static std::string first_line_clamp_utf8(const std::string& s, size_t maxChars) {
+  std::string t = trim_copy(s);
+  auto nl = t.find('\n');
+  if (nl != std::string::npos) t = t.substr(0, nl);
+  if (t.size() > maxChars) t = t.substr(0, maxChars);
+  return t;
+}
+
+// Durable log line on the Manager (survives agent offline). Fire-and-forget.
+static void post_manager_agent_log(const std::string& eventType,
+                                   const std::string& level,
+                                   const std::string& operation,
+                                   const std::string& planName,
+                                   const std::string& source,
+                                   const std::string& message,
+                                   const std::string& repo,
+                                   int exitCode,
+                                   const std::string& scheduleMode,
+                                   const std::string& scheduleTimeSpec,
+                                   const std::string& errSnippet) {
+  std::string server = get_registry_string(HKEY_LOCAL_MACHINE, L"SOFTWARE\\bsafe\\Config", L"ManagerServerUrl", "");
+  std::string apiKey = get_registry_string(HKEY_LOCAL_MACHINE, L"SOFTWARE\\bsafe\\Config", L"ManagerApiKey", "");
+  if (server.empty() || apiKey.empty()) return;
+  if (!server.empty() && server.back() == '/') server.pop_back();
+  server = ensure_manager_https(server);
+
+  std::ostringstream b;
+  b << "{\"machine\":\"" << json_escape(get_machine_id()) << "\""
+    << ",\"plan_name\":\"" << json_escape(planName.empty() ? std::string("default") : planName) << "\""
+    << ",\"event_type\":\"" << json_escape(eventType) << "\""
+    << ",\"level\":\"" << json_escape(level) << "\""
+    << ",\"operation\":\"" << json_escape(operation) << "\""
+    << ",\"source\":\"" << json_escape(source) << "\""
+    << ",\"message\":\"" << json_escape(message) << "\""
+    << ",\"timestamp\":\"" << json_escape(now_iso_utc()) << "\""
+    << ",\"exit_code\":" << exitCode;
+  if (!repo.empty()) b << ",\"repo\":\"" << json_escape(repo) << "\"";
+  if (!scheduleMode.empty()) b << ",\"schedule_mode\":\"" << json_escape(scheduleMode) << "\"";
+  if (!scheduleTimeSpec.empty()) b << ",\"schedule_time_spec\":\"" << json_escape(scheduleTimeSpec) << "\"";
+  if (!errSnippet.empty()) b << ",\"error_snippet\":\"" << json_escape(errSnippet) << "\"";
+  b << "}";
+
+  std::string resp, err;
+  const std::string hdr = "x-api-key: " + apiKey + "\r\n";
+  (void)post_json(server + "/api/agent_log", b.str(), resp, err, hdr);
+}
+
 struct MachineTelemetryState {
   uint64_t currentBytes = 0;
   uint64_t totalBytes = 0;
@@ -2081,6 +2128,19 @@ static void run_scheduled_plan_worker(ScheduledPlan p) {
     append_agent_ui_activity_jsonl("backup", st, (st == "success" || st == "cancelled") ? std::string() : finalErr,
                                    narrow_utf8(p.repo), planName, combined);
   }
+  {
+    const std::string level = (st == "success") ? "info" : (st == "cancelled" ? "warning" : "error");
+    const std::string msg =
+        (st == "success")
+            ? (std::string("Scheduled backup completed for plan ") + p.name + ".")
+            : (st == "cancelled")
+                  ? (std::string("Scheduled backup cancelled for plan ") + p.name + ".")
+                  : (std::string("Scheduled backup failed for plan ") + p.name + ".");
+    const std::string errS =
+        (st == "success" || st == "cancelled") ? std::string() : first_line_clamp_utf8(finalErr, 900);
+    post_manager_agent_log("backup_schedule", level, "backup", planName, "scheduler", msg, narrow_utf8(p.repo),
+                           r.exitCode, p.mode, p.timeSpec, errS);
+  }
 
 }
 
@@ -2231,6 +2291,19 @@ static void run_plan_run_worker(std::wstring repo, std::string planName, std::st
     const std::string combined = r.output + (r.error.empty() ? "" : ("\n" + r.error));
     append_agent_ui_activity_jsonl("backup", st, (st == "success" || st == "cancelled") ? std::string() : finalErr,
                                    narrow_utf8(repo), planNameCopy, combined);
+  }
+  {
+    const std::string level = (st == "success") ? "info" : (st == "cancelled" ? "warning" : "error");
+    const std::string msg =
+        (st == "success")
+            ? (std::string("Manual backup completed for plan ") + planNameCopy + ".")
+            : (st == "cancelled")
+                  ? (std::string("Manual backup cancelled for plan ") + planNameCopy + ".")
+                  : (std::string("Manual backup failed for plan ") + planNameCopy + ".");
+    const std::string errS =
+        (st == "success" || st == "cancelled") ? std::string() : first_line_clamp_utf8(finalErr, 900);
+    post_manager_agent_log("backup_manual", level, "backup", planNameCopy, "manual", msg, narrow_utf8(repo), r.exitCode,
+                           "", "", errS);
   }
 }
 
@@ -2618,6 +2691,25 @@ static BsafeIpc::Message handle_request(const BsafeIpc::Message& req) {
       std::string errForLog = mt.lastError.empty() ? r.error : mt.lastError;
       append_agent_ui_activity_jsonl(op, st, (st == "success" || st == "cancelled") ? std::string() : errForLog,
                                      narrow_utf8(get_arg_value(wargs, L"--repo")), planName, capturedOutput);
+      std::string evType = "agent_cli";
+      if (op == "backup") evType = "backup_cli";
+      else if (op == "gc" || op == "repack" || op == "verify") evType = "retention_cli";
+      const std::string level = (st == "success") ? "info" : (st == "cancelled" ? "warning" : "error");
+      std::string msg;
+      if (op == "backup")
+        msg = (st == "success") ? "Backup finished successfully." : (st == "cancelled") ? "Backup was cancelled." : "Backup failed.";
+      else if (op == "gc")
+        msg = (st == "success") ? "Repository cleanup (gc) finished successfully." : (st == "cancelled") ? "Gc was cancelled." : "Gc failed.";
+      else if (op == "repack")
+        msg = (st == "success") ? "Repack finished successfully." : (st == "cancelled") ? "Repack was cancelled." : "Repack failed.";
+      else if (op == "verify")
+        msg = (st == "success") ? "Verify finished successfully." : (st == "cancelled") ? "Verify was cancelled." : "Verify failed.";
+      else
+        msg = op + std::string((st == "success") ? " completed." : (st == "cancelled") ? " cancelled." : " failed.");
+      const std::string errS =
+          (st == "success" || st == "cancelled") ? std::string() : first_line_clamp_utf8(errForLog, 900);
+      post_manager_agent_log(evType, level, op, planName, "run_cli", msg, narrow_utf8(get_arg_value(wargs, L"--repo")),
+                             r.exitCode, "", "", errS);
     }
     append_audit_log(
         "run_cli completed requestId=" + requestId +
@@ -4425,6 +4517,15 @@ static void execute_remote_command_worker(std::string cmdId, std::string command
     std::string errForLog = mt.lastError.empty() ? r.error : mt.lastError;
     append_agent_ui_activity_jsonl(op, st, (st == "success" || st == "cancelled") ? std::string() : errForLog,
                                    narrow_utf8(get_arg_value(wargs, L"--repo")), usePlan, remoteCombinedOut);
+    std::string evType = "agent_remote";
+    if (op == "backup") evType = "backup_remote";
+    else if (op == "gc" || op == "repack" || op == "verify") evType = "retention_remote";
+    const std::string level = (st == "success") ? "info" : (st == "cancelled" ? "warning" : "error");
+    std::string msg = std::string("Remote ") + op + ((st == "success") ? " completed." : (st == "cancelled") ? " cancelled." : " failed.");
+    const std::string errS =
+        (st == "success" || st == "cancelled") ? std::string() : first_line_clamp_utf8(errForLog, 900);
+    post_manager_agent_log(evType, level, op, usePlan, "remote", msg, narrow_utf8(get_arg_value(wargs, L"--repo")),
+                           r.exitCode, "", "", errS);
   }
 
   if (r.exitCode == 0 && (op == "license-activate" || op == "license-refresh" || op == "license-clear-cache"))

@@ -123,6 +123,7 @@
 <!-- Dashboard Panel -->
 <div class="panel active" id="panelDashboard">
   <div id="managerSetupBox" class="setup-box" style="display:none"></div>
+  <div id="fleetAlertsSection" style="display:none;margin-bottom:1rem"></div>
   <div class="cards" id="summaryCards"></div>
   <div id="activitySection" style="display:none">
     <div class="section-header" style="margin-bottom:.75rem"><h2>Live Activity</h2></div>
@@ -863,7 +864,7 @@
   <!-- Logs sub-tab (activity, reports, and command outcomes for this machine) -->
   <div class="mtab-panel" id="mtabLogs">
     <h3 class="agent-landing-title">Logs</h3>
-    <p class="agent-landing-sub">Timeline of live activity, finished reports, and remote command results for this machine. Use <strong>Refresh</strong> in the top bar to pull the latest from the manager.</p>
+    <p class="agent-landing-sub">Timeline of live activity, finished reports, remote command results, and <strong>stored agent logs</strong> (scheduled backups, cleanup/GC, verify, and other events the agent pushed to the Manager). Use <strong>Refresh</strong> in the top bar to pull the latest.</p>
     <div class="section-header" style="margin-bottom:.75rem">
       <h3 style="margin:0">Event timeline</h3>
       <button type="button" class="btn btn-ghost btn-sm" onclick="refresh()">Refresh</button>

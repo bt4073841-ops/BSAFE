@@ -1,7 +1,7 @@
 <Application x:Class="Bsafe.PeBuilder.App"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-             StartupUri="MainWindow.xaml">
+             >
     <Application.Resources>
         <SolidColorBrush x:Key="PeBg" Color="#101224"/>
         <SolidColorBrush x:Key="PeCard" Color="#16192E"/>

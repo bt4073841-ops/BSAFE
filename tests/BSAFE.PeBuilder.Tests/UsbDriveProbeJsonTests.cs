@@ -18,6 +18,7 @@ public class UsbDriveProbeJsonTests
         Assert.Equal('E', list[0].Letter);
         Assert.Contains("MyStick", list[0].Label);
         Assert.Contains("GB free", list[0].Label);
+        Assert.Equal(1073741824L, list[0].FreeBytes);
     }
 
     [Fact]
@@ -28,6 +29,8 @@ public class UsbDriveProbeJsonTests
         Assert.Equal(2, list.Count);
         Assert.Equal('D', list[0].Letter);
         Assert.Equal('F', list[1].Letter);
+        Assert.Equal(0L, list[0].FreeBytes);
+        Assert.Equal(0L, list[1].FreeBytes);
     }
 
     [Fact]

@@ -958,3 +958,29 @@ tbody tr[onclick], tbody td[style*="cursor:pointer"] { cursor:pointer; }
   flex-shrink:0;
 }
 @keyframes recover-spin { to { transform:rotate(360deg); } }
+
+/* Dashboard: stored agent log alerts (backup schedule, GC, etc.) */
+.fleet-alerts-card {
+  border:1px solid var(--border);
+  border-left:3px solid var(--red);
+  padding:1rem 1.1rem;
+}
+.fleet-alerts-list {
+  list-style:none;
+  margin:0;
+  padding:0;
+  display:flex;
+  flex-direction:column;
+  gap:.65rem;
+}
+.fleet-alerts-list li {
+  padding:.5rem .65rem;
+  background:var(--surface2);
+  border-radius:6px;
+  border:1px solid var(--border);
+}
+.fleet-alerts-ts {
+  font-size:.72rem;
+  color:var(--muted);
+  margin-right:.35rem;
+}

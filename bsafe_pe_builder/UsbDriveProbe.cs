@@ -23,8 +23,9 @@ internal static class UsbDriveProbe
 
     /// <summary>
     /// Enumerates candidate USB build targets. Falls back to <see cref="DriveType.Removable"/> only if PowerShell fails.
+    /// Tuple <c>FreeBytes</c> is volume free space from the OS, or -1 if unknown.
     /// </summary>
-    internal static List<(char Letter, string Label)> ListUsbBuildTargets(string powershellExe)
+    internal static List<(char Letter, string Label, long FreeBytes)> ListUsbBuildTargets(string powershellExe)
     {
         var fromPs = TryListViaPowerShell(powershellExe);
         if (fromPs.Count > 0)
@@ -34,11 +35,11 @@ internal static class UsbDriveProbe
     }
 
     /// <summary>Parses JSON from the embedded PowerShell probe (array, single object, or empty array).</summary>
-    internal static List<(char Letter, string Label)> ParsePowerShellUsbJson(string stdout)
+    internal static List<(char Letter, string Label, long FreeBytes)> ParsePowerShellUsbJson(string stdout)
     {
         if (string.IsNullOrWhiteSpace(stdout)) return [];
 
-        var list = new List<(char Letter, string Label)>();
+        var list = new List<(char Letter, string Label, long FreeBytes)>();
         var trimmed = stdout.Trim();
         if (trimmed.StartsWith('['))
         {
@@ -48,8 +49,9 @@ internal static class UsbDriveProbe
             {
                 if (string.IsNullOrEmpty(row.L) || row.L.Length != 1 || !char.IsLetter(row.L[0])) continue;
                 var letter = char.ToUpperInvariant(row.L[0]);
-                var label = FormatLabel(letter, row.N ?? "USB volume", row.F ?? -1);
-                list.Add((letter, label));
+                var free = row.F ?? -1;
+                var label = FormatLabel(letter, row.N ?? "USB volume", free);
+                list.Add((letter, label, free));
             }
         }
         else
@@ -58,7 +60,8 @@ internal static class UsbDriveProbe
             if (row is not null && !string.IsNullOrEmpty(row.L) && row.L.Length == 1 && char.IsLetter(row.L[0]))
             {
                 var letter = char.ToUpperInvariant(row.L[0]);
-                list.Add((letter, FormatLabel(letter, row.N ?? "USB volume", row.F ?? -1)));
+                var free = row.F ?? -1;
+                list.Add((letter, FormatLabel(letter, row.N ?? "USB volume", free), free));
             }
         }
 
@@ -66,7 +69,7 @@ internal static class UsbDriveProbe
         return list;
     }
 
-    private static List<(char Letter, string Label)> TryListViaPowerShell(string powershellExe)
+    private static List<(char Letter, string Label, long FreeBytes)> TryListViaPowerShell(string powershellExe)
     {
         // Get-Disk BusType=Usb covers fixed "USB hard disk" sticks; Get-Volume Removable covers classic thumb drives.
         const string script = """
@@ -165,9 +168,9 @@ if ($uniq.Count -eq 0) { '[]' } else { ($uniq.Values | Sort-Object L | ForEach-O
         return $"{mb:0} MB free";
     }
 
-    private static List<(char Letter, string Label)> ListRemovableOnlyFallback()
+    private static List<(char Letter, string Label, long FreeBytes)> ListRemovableOnlyFallback()
     {
-        var list = new List<(char Letter, string Label)>();
+        var list = new List<(char Letter, string Label, long FreeBytes)>();
         foreach (var di in DriveInfo.GetDrives())
         {
             try
@@ -179,7 +182,8 @@ if ($uniq.Count -eq 0) { '[]' } else { ($uniq.Values | Sort-Object L | ForEach-O
                 var letter = char.ToUpperInvariant(name[0]);
                 if (!char.IsLetter(letter)) continue;
                 var vol = string.IsNullOrWhiteSpace(di.VolumeLabel) ? "Removable" : di.VolumeLabel.Trim();
-                list.Add((letter, $"{letter}:  {vol}  ({FormatFreeSpace(di.AvailableFreeSpace)})"));
+                var free = di.AvailableFreeSpace;
+                list.Add((letter, $"{letter}:  {vol}  ({FormatFreeSpace(free)})", free));
             }
             catch
             {

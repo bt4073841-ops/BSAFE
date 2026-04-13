@@ -45,7 +45,8 @@
 
     <UI>
       <TextStyle Id="BsafeTitleFont" FaceName="Tahoma" Size="12" Bold="yes" Red="135" Green="206" Blue="250" />
-      <ProgressText Action="CA_KillPeBuilder" Message="Closing BSAFE PE Builder" />
+      <UIRef Id="BsafeFriendlyProgressText" />
+      <ProgressText Action="CA_KillPeBuilder" Message="Closing BSAFE PE Builder" Template=" " />
       <UIRef Id="PeBuilderInstallUI" />
     </UI>
 

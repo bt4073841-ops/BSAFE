@@ -1,0 +1,4 @@
+# BSAFE recovery live: live-boot initramfs stages /etc/network/interfaces onto /root; this file
+# guarantees /etc/network exists on the squashfs even if package ordering or incremental lb skips ifupdown.
+auto lo
+iface lo inet loopback

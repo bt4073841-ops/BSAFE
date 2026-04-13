@@ -25,6 +25,13 @@ export GTK_THEME=Adwaita:dark
 # Local recovery UI (not shown to the user as a "website"; browser runs in app/kiosk style).
 URL="http://127.0.0.1:8765/"
 
+# Chromium often needs an explicit sandbox opt-out on minimal live X11 (QEMU, odd namespaces); set
+# BSAFE_CHROMIUM_ALLOW_SANDBOX=1 in the live environment to keep the stock sandbox instead.
+CHROMIUM_SANDBOX_FLAGS=""
+if [ "${BSAFE_CHROMIUM_ALLOW_SANDBOX:-0}" != "1" ]; then
+  CHROMIUM_SANDBOX_FLAGS="--no-sandbox --disable-setuid-sandbox"
+fi
+
 # If the browser exits immediately, plain "wait" returns and dbus-run-session ends; keep this process up.
 sleep infinity &
 BSAFE_KEEPALIVE=$!
@@ -60,6 +67,14 @@ if [ "$_health_ok" != 1 ]; then
   echo "bsafe-openbox-autostart: WARNING: /api/health did not respond in time (web UI may be down)." >>/tmp/bsafe-openbox.log 2>/dev/null || true
 fi
 
+# If /api/health returned immediately, feh can flash off too fast; keep splash at least ~1.25s from first poll.
+if [ "$_health_ok" = 1 ] && [ "$i" -lt 6 ]; then
+  while [ "$i" -lt 6 ]; do
+    sleep 0.25
+    i=$((i + 1))
+  done
+fi
+
 # Fullscreen feh is override-redirect and often stays ABOVE the browser window, so the app looks "stuck"
 # on the splash. Dismiss feh before launching Chromium/Epiphany, then give Openbox a moment to restack.
 if [ -n "${FEH_PID:-}" ]; then
@@ -69,12 +84,16 @@ if [ -n "${FEH_PID:-}" ]; then
 fi
 sleep 0.4
 
+# Openbox may repaint the root as black when feh dies; restore brand colour before the browser paints.
+xsetroot -solid '#1a4a78' 2>/dev/null || true
+
 # Browser order: prefer Chromium (.deb) first on both Debian and Ubuntu live; avoid Firefox snap on Ubuntu.
 # Epiphany remains as fallback when Chromium is absent.
 _launched=0
 if command -v chromium >/dev/null 2>&1; then
   chromium \
     --app="$URL" \
+    $CHROMIUM_SANDBOX_FLAGS \
     --no-first-run \
     --no-default-browser-check \
     --disable-infobars \
@@ -90,12 +109,13 @@ if command -v chromium >/dev/null 2>&1; then
     --password-store=basic \
     --disable-gpu \
     --disable-accelerated-video-decode \
-    ${CHROMIUM_EXTRA_FLAGS:-} &
+    ${CHROMIUM_EXTRA_FLAGS:-} >>/tmp/bsafe-chromium.log 2>&1 &
   _launched=1
 fi
 if [ "$_launched" = 0 ] && command -v chromium-browser >/dev/null 2>&1; then
   chromium-browser \
     --app="$URL" \
+    $CHROMIUM_SANDBOX_FLAGS \
     --no-first-run \
     --no-default-browser-check \
     --disable-infobars \
@@ -111,7 +131,7 @@ if [ "$_launched" = 0 ] && command -v chromium-browser >/dev/null 2>&1; then
     --password-store=basic \
     --disable-gpu \
     --disable-accelerated-video-decode \
-    ${CHROMIUM_EXTRA_FLAGS:-} &
+    ${CHROMIUM_EXTRA_FLAGS:-} >>/tmp/bsafe-chromium.log 2>&1 &
   _launched=1
 fi
 if [ "$_launched" = 0 ]; then
@@ -134,6 +154,7 @@ fi
 if [ "$_launched" = 0 ] && command -v google-chrome >/dev/null 2>&1; then
   google-chrome \
     --app="$URL" \
+    $CHROMIUM_SANDBOX_FLAGS \
     --no-first-run \
     --disable-infobars \
     --disable-extensions \
@@ -143,7 +164,7 @@ if [ "$_launched" = 0 ] && command -v google-chrome >/dev/null 2>&1; then
     --disable-features=TranslateUI \
     --disable-dev-shm-usage \
     --disable-gpu \
-    ${CHROMIUM_EXTRA_FLAGS:-} &
+    ${CHROMIUM_EXTRA_FLAGS:-} >>/tmp/bsafe-chromium.log 2>&1 &
   _launched=1
 fi
 
