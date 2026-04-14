@@ -552,9 +552,11 @@ x11-utils
 xterm
 x11-apps
 feh
-# Prefer Chromium on Ubuntu too: Epiphany WebKit often shows a blank window on minimal X; same as Debian path.
+# Ubuntu noble+: "chromium" / "chromium-browser" are often snap-only stubs (no snapd on this live image).
+# Epiphany from .deb is the supported kiosk browser; 9999-bsafe.chroot purges snap stub packages on Ubuntu.
 chromium
 epiphany-browser
+gnome-keyring
 # Do not install "firefox" on Ubuntu live: noble+ default is a snap/transitional package that
 # often breaks under autologin X (snapd/session requirements). Epiphany is the supported kiosk browser.
 # For Gecko, add Mozilla's deb repo in a forked package list or test with CHROMIUM_EXTRA_FLAGS.
@@ -645,7 +647,10 @@ x11-utils
 xterm
 x11-apps
 feh
+# Real .deb Chromium on Debian; Epiphany is the reliable fallback when Chromium is absent or misbehaves.
 chromium
+epiphany-browser
+gnome-keyring
 
 less
 nano

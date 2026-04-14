@@ -47,12 +47,14 @@
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsMouseOver" Value="True">
                                 <Setter TargetName="CardRoot" Property="Background" Value="#222642"/>
+                                <Setter TargetName="CardRoot" Property="BorderBrush" Value="{StaticResource PeButtonOutlineHover}"/>
                             </Trigger>
                             <Trigger Property="IsPressed" Value="True">
                                 <Setter TargetName="CardRoot" Property="Background" Value="#2A3058"/>
+                                <Setter TargetName="CardRoot" Property="BorderBrush" Value="{StaticResource PeButtonOutlineHover}"/>
                             </Trigger>
                             <Trigger Property="IsKeyboardFocused" Value="True">
-                                <Setter TargetName="CardRoot" Property="BorderBrush" Value="{StaticResource PeAccent}"/>
+                                <Setter TargetName="CardRoot" Property="BorderBrush" Value="{StaticResource PeButtonOutlineHover}"/>
                             </Trigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>

@@ -348,7 +348,7 @@ int cmd_gc(const Args& args) {
     if (!args.keepDaysExplicit) {
       keepDays = 90;
       keepLatest = true;
-      Recovery::ReadRetentionFromBst(repoRoot, keepDays, keepLatest);
+      Recovery::ReadEffectiveRepoRetention(repoRoot, keepDays, keepLatest);
     }
     if (keepDays == 0) keepDays = 1;
 

@@ -8,13 +8,19 @@ public partial class PeMessageBox
 {
     public MessageBoxResult Result { get; private set; } = MessageBoxResult.None;
 
+    /// <summary>Parameterless constructor used only by <see cref="ShowSuccess"/> after <see cref="InitializeComponent"/>.</summary>
+    public PeMessageBox()
+    {
+    }
+
     public PeMessageBox(string message, string caption, MessageBoxButton button, MessageBoxImage image,
         MessageBoxResult defaultResult)
     {
         InitializeComponent();
         Title = caption;
+        HeaderText.Visibility = Visibility.Collapsed;
         BodyText.Text = message;
-        ApplyAccent(image);
+        ApplyChrome(image, successCelebration: false);
         ApplyButtons(button, defaultResult);
         PreviewKeyDown += OnPreviewKeyDown;
     }
@@ -25,8 +31,18 @@ public partial class PeMessageBox
         PeWindowChrome.TryApplyDarkFrame(this);
     }
 
-    private void ApplyAccent(MessageBoxImage image)
+    private void ApplyChrome(MessageBoxImage image, bool successCelebration)
     {
+        GlyphHost.Visibility = Visibility.Collapsed;
+        if (successCelebration)
+        {
+            GlyphHost.Visibility = Visibility.Visible;
+            GlyphText.Text = "\uE73E";
+            AccentBar.Background = new SolidColorBrush(Color.FromRgb(34, 197, 94));
+            AccentBar.Visibility = Visibility.Visible;
+            return;
+        }
+
         switch (image)
         {
             case MessageBoxImage.None:
@@ -38,7 +54,6 @@ public partial class PeMessageBox
                 AccentBar.Visibility = Visibility.Visible;
                 break;
             case MessageBoxImage.Warning:
-                // No accent strip: amber reads as a loud “stripe” on short confirmations; body text carries severity.
                 AccentBar.Visibility = Visibility.Collapsed;
                 break;
             case MessageBoxImage.Error:
@@ -164,6 +179,31 @@ public partial class PeMessageBox
     {
         Result = MessageBoxResult.Cancel;
         DialogResult = true;
+    }
+
+    /// <summary>Headline + body + green check treatment for completed builds (clearer than a generic information box).</summary>
+    public static MessageBoxResult ShowSuccess(Window? owner, string headline, string detail,
+        string caption = "BSAFE PE Builder")
+    {
+        var w = new PeMessageBox();
+        w.InitializeComponent();
+        w.Title = caption;
+        w.HeaderText.Text = headline;
+        w.HeaderText.Visibility = Visibility.Visible;
+        w.BodyText.Text = detail;
+        w.ApplyChrome(MessageBoxImage.None, successCelebration: true);
+        w.ApplyButtons(MessageBoxButton.OK, MessageBoxResult.OK);
+        w.PreviewKeyDown += w.OnPreviewKeyDown;
+        if (owner != null)
+        {
+            w.Owner = owner;
+            w.WindowStartupLocation = WindowStartupLocation.CenterOwner;
+        }
+        else
+            w.WindowStartupLocation = WindowStartupLocation.CenterScreen;
+
+        w.ShowDialog();
+        return w.Result;
     }
 
     /// <summary>Themed dialog matching BSAFE PE Builder colors (replaces system MessageBox).</summary>

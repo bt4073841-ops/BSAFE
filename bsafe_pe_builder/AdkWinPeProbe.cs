@@ -9,6 +9,12 @@ namespace Bsafe.PeBuilder;
 internal static class AdkWinPeProbe
 {
     /// <summary>
+    /// Breadth-first cap so kit trees with junction cycles or extreme depth cannot blow the stack (unbounded
+    /// <see cref="SearchOption.AllDirectories"/> can).
+    /// </summary>
+    private const int AdkTreeScanMaxDepth = 48;
+
+    /// <summary>
     /// When non-null, <see cref="EnumerateAssessmentKitRootsOrdered"/> (and thus <see cref="AdkAssessmentRoots"/>) returns
     /// only these directories (each should be an "Assessment and Deployment Kit" root), even when the list is empty.
     /// Used by unit tests; set back to null after.
@@ -22,6 +28,198 @@ internal static class AdkWinPeProbe
     internal static string MicrosoftAdkUrl => MicrosoftAdkLearnUrl;
 
     private static readonly string[] AdkPeArchFolders = { "amd64", "arm64", "x86" };
+
+    /// <summary>Subfolders named Oscdimg under an Assessment kit, breadth-first, excluding Windows PE subtrees.</summary>
+    private static IEnumerable<string> EnumerateOscdimgFolderPathsUnderKit(string assessmentKitRoot)
+    {
+        if (string.IsNullOrWhiteSpace(assessmentKitRoot) || !Directory.Exists(assessmentKitRoot))
+            yield break;
+
+        string rootFull;
+        try
+        {
+            rootFull = Path.GetFullPath(assessmentKitRoot.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
+        }
+        catch
+        {
+            yield break;
+        }
+
+        var visited = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var queue = new Queue<(string Dir, int Depth)>();
+        queue.Enqueue((rootFull, 0));
+
+        while (queue.Count > 0)
+        {
+            var (current, depth) = queue.Dequeue();
+            string cf;
+            try
+            {
+                cf = Path.GetFullPath(current);
+            }
+            catch
+            {
+                continue;
+            }
+
+            if (!visited.Add(cf))
+                continue;
+
+            string[] children;
+            try
+            {
+                children = Directory.GetDirectories(cf);
+            }
+            catch
+            {
+                continue;
+            }
+
+            foreach (var child in children)
+            {
+                if (child.IndexOf("Windows Preinstallation Environment", StringComparison.OrdinalIgnoreCase) >= 0)
+                    continue;
+
+                var leaf = Path.GetFileName(child.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
+                if (leaf.Equals("Oscdimg", StringComparison.OrdinalIgnoreCase))
+                    yield return child;
+
+                if (depth < AdkTreeScanMaxDepth)
+                    queue.Enqueue((child, depth + 1));
+            }
+        }
+    }
+
+    /// <summary>Breadth-first search for a file name under <paramref name="rootDir"/> (immediate children only per folder).</summary>
+    private static bool DirectoryTreeContainsFileName(string rootDir, string fileName, int maxDepthFromRoot)
+    {
+        if (string.IsNullOrWhiteSpace(rootDir) || !Directory.Exists(rootDir))
+            return false;
+
+        string rootFull;
+        try
+        {
+            rootFull = Path.GetFullPath(rootDir.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
+        }
+        catch
+        {
+            return false;
+        }
+
+        var visited = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var queue = new Queue<(string Dir, int Depth)>();
+        queue.Enqueue((rootFull, 0));
+
+        while (queue.Count > 0)
+        {
+            var (dir, depth) = queue.Dequeue();
+            string df;
+            try
+            {
+                df = Path.GetFullPath(dir);
+            }
+            catch
+            {
+                continue;
+            }
+
+            if (!visited.Add(df))
+                continue;
+
+            try
+            {
+                if (Directory.EnumerateFiles(df, fileName, SearchOption.TopDirectoryOnly).Any())
+                    return true;
+            }
+            catch
+            {
+                /* ignore */
+            }
+
+            if (depth >= maxDepthFromRoot)
+                continue;
+
+            string[] subs;
+            try
+            {
+                subs = Directory.GetDirectories(df);
+            }
+            catch
+            {
+                continue;
+            }
+
+            foreach (var sub in subs)
+                queue.Enqueue((sub, depth + 1));
+        }
+
+        return false;
+    }
+
+    private static bool DirectoryTreeContainsCabFile(string rootDir, int maxDepthFromRoot)
+    {
+        if (string.IsNullOrWhiteSpace(rootDir) || !Directory.Exists(rootDir))
+            return false;
+
+        string rootFull;
+        try
+        {
+            rootFull = Path.GetFullPath(rootDir.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
+        }
+        catch
+        {
+            return false;
+        }
+
+        var visited = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var queue = new Queue<(string Dir, int Depth)>();
+        queue.Enqueue((rootFull, 0));
+
+        while (queue.Count > 0)
+        {
+            var (dir, depth) = queue.Dequeue();
+            string df;
+            try
+            {
+                df = Path.GetFullPath(dir);
+            }
+            catch
+            {
+                continue;
+            }
+
+            if (!visited.Add(df))
+                continue;
+
+            try
+            {
+                if (Directory.EnumerateFiles(df, "*.cab", SearchOption.TopDirectoryOnly).Any())
+                    return true;
+            }
+            catch
+            {
+                /* ignore */
+            }
+
+            if (depth >= maxDepthFromRoot)
+                continue;
+
+            string[] subs;
+            try
+            {
+                subs = Directory.GetDirectories(df);
+            }
+            catch
+            {
+                continue;
+            }
+
+            foreach (var sub in subs)
+                queue.Enqueue((sub, depth + 1));
+        }
+
+        return false;
+    }
 
     /// <summary>
     /// Full paths to ADK batch tools for <c>Build-RecoveryIso.ps1</c>. Prefers <c>Deployment Tools\…\Oscdimg</c> (any CPU
@@ -116,13 +314,8 @@ internal static class AdkWinPeProbe
             // under WPE is never used as Oscdimg copype.
             try
             {
-                foreach (var oscDir in Directory.EnumerateDirectories(root, "Oscdimg", SearchOption.AllDirectories))
+                foreach (var oscDir in EnumerateOscdimgFolderPathsUnderKit(root))
                 {
-                    if (oscDir.IndexOf("Windows Preinstallation Environment", StringComparison.OrdinalIgnoreCase) >= 0)
-                        continue;
-                    if (!Path.GetFileName(oscDir.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar))
-                            .Equals("Oscdimg", StringComparison.OrdinalIgnoreCase))
-                        continue;
                     var c = FindCopypeCmdPathInDirectory(oscDir);
                     if (string.IsNullOrEmpty(c)) continue;
                     var mkPath = FindMakeWinPeMediaCmdPathInDirectory(oscDir);
@@ -332,7 +525,7 @@ internal static class AdkWinPeProbe
 
         var detail = string.Join(". ", parts.Where(s => !string.IsNullOrWhiteSpace(s)));
         userMessage = (detail.Length > 0 ? detail + ". " : "") +
-                      "In ADK setup enable Deployment Tools (includes Oscdimg) and the Windows PE add-on, then click Check again.";
+                      "In ADK setup enable Deployment Tools (includes Oscdimg) and the Windows PE add-on, then click Check ADK again.";
     }
 
     /// <summary>True if a MakeWinPEMedia.cmd exists under WPE without a usable paired copype resolution.</summary>
@@ -344,7 +537,7 @@ internal static class AdkWinPeProbe
             if (!Directory.Exists(wpeRoot)) continue;
             try
             {
-                if (Directory.EnumerateFiles(wpeRoot, "MakeWinPEMedia.cmd", SearchOption.AllDirectories).Any())
+                if (DirectoryTreeContainsFileName(wpeRoot, "MakeWinPEMedia.cmd", AdkTreeScanMaxDepth))
                     return true;
             }
             catch (UnauthorizedAccessException) { }
@@ -439,7 +632,7 @@ internal static class AdkWinPeProbe
 
         try
         {
-            return Directory.EnumerateFiles(wpe, "winpe.wim", SearchOption.AllDirectories).Any();
+            return DirectoryTreeContainsFileName(wpe, "winpe.wim", AdkTreeScanMaxDepth);
         }
         catch
         {
@@ -487,13 +680,8 @@ internal static class AdkWinPeProbe
         {
             try
             {
-                foreach (var oscDir in Directory.EnumerateDirectories(root, "Oscdimg", SearchOption.AllDirectories))
+                foreach (var oscDir in EnumerateOscdimgFolderPathsUnderKit(root))
                 {
-                    if (oscDir.IndexOf("Windows Preinstallation Environment", StringComparison.OrdinalIgnoreCase) >= 0)
-                        continue;
-                    if (!Path.GetFileName(oscDir.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar))
-                            .Equals("Oscdimg", StringComparison.OrdinalIgnoreCase))
-                        continue;
                     if (FindCopypeCmdPathInDirectory(oscDir) != null) return true;
                 }
             }
@@ -574,7 +762,7 @@ internal static class AdkWinPeProbe
     {
         try
         {
-            foreach (var _ in Directory.EnumerateFiles(ocsDir, "*.cab", SearchOption.AllDirectories))
+            if (DirectoryTreeContainsCabFile(ocsDir, AdkTreeScanMaxDepth))
                 return true;
         }
         catch

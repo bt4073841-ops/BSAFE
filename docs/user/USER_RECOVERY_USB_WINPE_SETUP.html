@@ -50,18 +50,20 @@
       <p>If you omit WinPE, BSAFE cannot add optional packages or complete the standard recovery image path.</p>
 
       <h2>BSAFE PE Builder (MSI) and the ADK shell</h2>
-      <p>After you install <strong>BSAFE PE Builder</strong> from its MSI, the app lives under Program Files with <code>tools</code> and <code>dist</code> next to <code>BSAFE.PeBuilder.exe</code>. When you click <strong>Start build (UAC)</strong>, Windows opens an <strong>elevated PowerShell</strong> window that runs <code>Run-BuildRecoveryIso-Ui.ps1</code>. That script prints ADK hints, runs the build, then <strong>waits for Enter</strong> so the window does not disappear if something fails.</p>
+      <p>After you install <strong>BSAFE PE Builder</strong> from its MSI, the app lives under Program Files with <code>tools</code> and <code>dist</code> next to <code>BSAFE.PeBuilder.exe</code>. The window is laid out like the BSAFE Agent in <strong>three steps</strong>: <strong>Setup</strong> (ADK and WinPE instructions plus status), <strong>Choose output</strong> (USB or ISO, drive list, refresh), and <strong>Create media</strong> (a short summary of what will run, the <strong>Start build (UAC)</strong> button, and <strong>live build output</strong> while the job runs). A <strong>banner splash</strong> appears briefly on startup, same branding as other BSAFE desktop apps.</p>
+      <p>When you click <strong>Start build (UAC)</strong>, Windows still runs an <strong>elevated</strong> PowerShell process, but the PE Builder passes <strong><code>-PeBuilderUiMode</code></strong> to <code>tools\Run-BuildRecoveryIso-Ui.ps1</code> with a hidden window: output is written to a transcript file that the app tails into the <strong>live log</strong>, and you stay in the PE Builder UI instead of watching a separate console. If you run <code>Run-BuildRecoveryIso-Ui.ps1</code> yourself <strong>without</strong> that switch, PowerShell stays visible and waits for <strong>Enter</strong> at the end (useful for troubleshooting).</p>
       <ul>
         <li>You still install the <strong>Windows ADK</strong> with <strong>Deployment Tools</strong> and the <strong>WinPE</strong> add-on on that PC (Microsoft does not allow redistributing those files inside BSAFE).</li>
         <li><code>Build-RecoveryIso.ps1</code> aligns the elevated PowerShell session with Microsoft&apos;s <strong>Deployment and Imaging Tools Environment</strong>: it sets <code>KitsRoot</code>, <code>WinPERoot</code>, <code>OSCDImgRoot</code>, and related tool roots from your installed <code>Assessment and Deployment Kit</code> before calling <code>copype</code> and <code>MakeWinPEMedia</code>. That matches what <code>DandISetEnv.bat</code> does under <code>Deployment Tools</code>, so you normally do <strong>not</strong> need to open the separate Start-menu shortcut for a standard PE Builder build.</li>
-        <li>If the build says <code>copype</code> or <code>MakeWinPEMedia</code> was not found, open the Start menu and run <strong>Deployment and Imaging Tools Environment</strong> as Administrator. That shortcut sets <code>PATH</code> for ADK tools. From that window you can start PowerShell and run the same command the app shows under <strong>Advanced → Copy PowerShell command</strong>, or prepend Oscdimg to <code>PATH</code> as printed in the elevated window.</li>
+        <li>If the build says <code>copype</code> or <code>MakeWinPEMedia</code> was not found, open the Start menu and run <strong>Deployment and Imaging Tools Environment</strong> as Administrator. That shortcut sets <code>PATH</code> for ADK tools. From that window you can start PowerShell and run the same command the app shows under <strong>Advanced → Copy PowerShell command</strong>, or prepend Oscdimg to <code>PATH</code> as the script suggests.</li>
         <li>Typical Oscdimg folder (64-bit): under <code>Program Files (x86)\Windows Kits\10\Assessment and Deployment Kit\Deployment Tools\amd64\Oscdimg</code> (exact path follows your ADK version). On some installs, <code>copype.cmd</code> also appears under <code>Windows Preinstallation Environment</code>; PE Builder can pass explicit paths, and the script still prefers Oscdimg when both exist.</li>
+        <li>For <strong>USB</strong>, the drive list includes many sticks Windows lists as <strong>fixed</strong> disks. Unless you pick a letter manually, the app tends to select a volume with <strong>reported free space</strong> so an empty-looking default is less likely. Always confirm the letter before starting; the build <strong>formats</strong> the chosen volume.</li>
       </ul>
 
       <h2>If copype reports a processor architecture was not found (for example amd64)</h2>
       <ul>
         <li>The <strong>Windows PE add-on</strong> for your ADK version must be installed and complete. Without it, folders such as <code>...\Assessment and Deployment Kit\Windows Preinstallation Environment\amd64\</code> and the base <code>winpe.wim</code> are missing, and staging cannot succeed.</li>
-        <li>Repair or reinstall the ADK and WinPE add-on from Microsoft&apos;s ADK page, then use <strong>Check again</strong> in BSAFE PE Builder.</li>
+        <li>Repair or reinstall the ADK and WinPE add-on from Microsoft&apos;s ADK page, then use <strong>Check ADK again</strong> in BSAFE PE Builder.</li>
         <li>If you build from a <strong>source checkout</strong> but the MSI-installed app is older, copy the latest <code>tools\Build-RecoveryIso.ps1</code> from your repo into <code>Program Files\BSAFE PE Builder\tools\</code> (next to <code>BSAFE.PeBuilder.exe</code>) so the elevated run picks up script fixes, or reinstall a newer PE Builder bundle.</li>
       </ul>
 
@@ -69,9 +71,10 @@
       <ol>
         <li>Close other apps that might lock the USB volume.</li>
         <li>Install and open <strong>BSAFE PE Builder</strong> from its MSI on the same PC where the ADK and WinPE are installed.</li>
-        <li>Use <strong>Check again</strong> or the in-app setup guide if ADK or WinPE detection fails.</li>
-        <li>Choose USB or ISO, pick the drive letter for USB when prompted, then click <strong>Start build</strong> and approve the UAC prompt.</li>
-        <li>Wait for the elevated PowerShell window to finish (it can take several minutes).</li>
+        <li>In <strong>Setup</strong>, use <strong>Check ADK again</strong> or the ADK / walkthrough buttons if detection fails.</li>
+        <li>In <strong>Choose output</strong>, select <strong>Bootable USB drive</strong> or <strong>ISO</strong>. For USB, plug in the stick, use <strong>Refresh USB list</strong> if needed, and confirm the correct drive (or type its letter).</li>
+        <li>In <strong>Create media</strong>, read the summary, then click <strong>Start build (UAC)</strong> and approve the UAC prompt.</li>
+        <li>Watch the <strong>live build output</strong> in the same window (WinPE steps can take many minutes). When finished, the app updates status; a full transcript is kept under your user <code>AppData</code> BSAFE folder (see <strong>Advanced → Copy last build log path</strong>).</li>
       </ol>
       <p>WinPE media creation is <strong>not</strong> started from BSAFE Agent or BSAFE Manager. Use PE Builder (or run <code>tools\Build-RecoveryIso.ps1</code> from a developer checkout on a machine that has the script and tools).</p>
 
@@ -79,7 +82,7 @@
       <ul>
         <li>Confirm Deployment Tools and WinPE are installed (repair or reinstall from the ADK setup if needed).</li>
         <li>Some enterprises use custom images; ensure <code>Windows Kits\10</code> exists under Program Files or Program Files (x86).</li>
-        <li>In <strong>BSAFE PE Builder</strong>, run <strong>Check again</strong> after you repair or reinstall the ADK.</li>
+        <li>In <strong>BSAFE PE Builder</strong>, run <strong>Check ADK again</strong> after you repair or reinstall the ADK.</li>
         <li>From a full source checkout, developers can run <code>tools\Build-RecoveryIso.ps1</code> directly; see <a href="../developer/bsafe/PE_RECOVERY.html">PE_RECOVERY.html</a>.</li>
       </ul>
 

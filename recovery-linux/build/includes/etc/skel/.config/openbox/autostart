@@ -1,7 +1,0 @@
-#!/bin/sh
-# openbox-session uses ~/.config/openbox/autostart when it exists and does NOT run /etc/xdg/openbox/autostart.
-# Delegate to the BSAFE system autostart (nohup there keeps kiosk jobs alive after this shell exits).
-if [ -r /etc/xdg/openbox/autostart ]; then
-  # shellcheck source=/dev/null
-  . /etc/xdg/openbox/autostart
-fi

@@ -39,12 +39,24 @@ if [ -x /usr/bin/bsafe-recovery ]; then
   ln -sf bsafe-recovery /usr/bin/bsafe 2>/dev/null || true
 fi
 chmod 0755 /usr/local/sbin/bsafe-wifi-status 2>/dev/null || true
+chmod 0755 /usr/bin/bsafe-diag 2>/dev/null || true
 chmod 0755 /usr/bin/bsafe-recovery 2>/dev/null || true
 chmod 0755 /opt/bsafe-recovery-web/server.py 2>/dev/null || true
 chmod 0644 /etc/skel/.profile 2>/dev/null || true
 chmod 0755 /etc/skel/.xsession 2>/dev/null || true
 chmod 0755 /etc/xdg/openbox/autostart 2>/dev/null || true
-chmod 0755 /etc/skel/.config/openbox/autostart 2>/dev/null || true
+# WebKitGTK / Epiphany launch dbus-proxy via bubblewrap. If unprivileged user namespaces are blocked
+# (nested QEMU, locked-down sysctl), bwrap errors "Creating new namespace failed: Permission denied".
+# Setuid root bwrap uses a supported fallback path when user namespaces are unavailable (see bubblewrap(1)).
+if [ -f /usr/bin/bwrap ]; then
+  if [ -u /usr/bin/bwrap ] 2>/dev/null; then
+    :
+  elif chmod 4755 /usr/bin/bwrap 2>/dev/null; then
+    echo "9999-bsafe.chroot: set setuid on /usr/bin/bwrap for Epiphany/WebKit" >&2
+  else
+    echo "9999-bsafe.chroot: WARNING: could not chmod 4755 /usr/bin/bwrap" >&2
+  fi
+fi
 # systemd warns if unit files are executable or world-writable (common when includes were on drvfs).
 for f in \
   /etc/systemd/system/bsafe-recovery-web.service \
@@ -54,6 +66,7 @@ for f in \
   /etc/systemd/system/lightdm.service.d/bsafe-after-web.conf; do
   [ -f "$f" ] && chmod 0644 "$f"
 done
+[ -f /etc/sysctl.d/99-bsafe-userns.conf ] && chmod 0644 /etc/sysctl.d/99-bsafe-userns.conf
 # systemd and POSIX sh reject carriage returns; strip CRLF if includes were edited on Windows.
 for f in \
   /etc/systemd/system/bsafe-recovery-web.service \
@@ -62,15 +75,19 @@ for f in \
   /etc/systemd/system/bsafe-graphical-vt.service \
   /etc/systemd/system/lightdm.service.d/bsafe-after-web.conf \
   /etc/systemd/logind.conf.d/bsafe.conf \
+  /etc/sysctl.d/99-bsafe-userns.conf \
+  /etc/sudoers.d/bsafe-live \
   /usr/local/sbin/bsafe-wait-recovery-web.sh \
   /usr/local/sbin/bsafe-boot-milestones.sh \
   /usr/local/sbin/bsafe-openbox-autostart \
   /usr/local/sbin/bsafe-nodm-xsession \
-  /usr/local/sbin/bsafe-lightdm-session; do
+  /usr/local/sbin/bsafe-lightdm-session \
+  /usr/bin/bsafe-diag; do
   [ -f "$f" ] && sed -i 's/\r$//' "$f" 2>/dev/null || true
 done
 [ -f /etc/lightdm/lightdm.conf.d/70-bsafe-autologin.conf ] && chmod 0644 /etc/lightdm/lightdm.conf.d/70-bsafe-autologin.conf
 [ -f /etc/lightdm/lightdm-gtk-greeter.conf.d/99-bsafe-splash.conf ] && chmod 0644 /etc/lightdm/lightdm-gtk-greeter.conf.d/99-bsafe-splash.conf
+[ -f /etc/sudoers.d/bsafe-live ] && chmod 0440 /etc/sudoers.d/bsafe-live
 # Match WinPE-style Openbox chrome (usr/share/themes/Bsafe).
 if [ -f /etc/xdg/openbox/rc.xml ] && [ -d /usr/share/themes/Bsafe/openbox-3 ]; then
   sed -i 's/<name>Clearlooks<\/name>/<name>Bsafe<\/name>/' /etc/xdg/openbox/rc.xml
@@ -142,10 +159,9 @@ if [ -d /home/user ]; then
     install -m0644 -o user -g user /etc/skel/.profile /home/user/.profile 2>/dev/null || true
   fi
   install -m0755 -o user -g user /etc/skel/.xsession /home/user/.xsession 2>/dev/null || true
-  if [ -f /etc/skel/.config/openbox/autostart ]; then
-    install -d -m0755 -o user -g user /home/user/.config /home/user/.config/openbox
-    install -m0755 -o user -g user /etc/skel/.config/openbox/autostart /home/user/.config/openbox/autostart
-  fi
+  # Do not ship ~/.config/openbox/autostart: some distros run both it and /etc/xdg/openbox/autostart,
+  # and our old skel script sourced the system file twice (two browsers). Kiosk lives in /etc only.
+  rm -f /home/user/.config/openbox/autostart 2>/dev/null || true
   if [ -f /etc/skel/.config/gtk-3.0/settings.ini ]; then
     install -d -m0755 -o user -g user /home/user/.config/gtk-3.0
     install -m0644 -o user -g user /etc/skel/.config/gtk-3.0/settings.ini /home/user/.config/gtk-3.0/settings.ini
@@ -169,7 +185,9 @@ printf '%s\n' "BSAFE recovery Linux live image. Expect: /usr/bin/bsafe-recovery 
   echo "/usr/local/sbin/bsafe-gui-teardown.sh"
   echo "/etc/systemd/system/bsafe-gui-teardown.service"
   echo "/etc/systemd/logind.conf.d/bsafe.conf"
+  echo "/etc/sysctl.d/99-bsafe-userns.conf"
   echo "/usr/local/sbin/bsafe-wifi-status"
+  echo "/usr/bin/bsafe-diag"
   echo "/opt/bsafe-recovery-web/server.py"
   echo "/etc/bsafe-recovery-live"
   echo "/etc/bsafe-recovery-manifest.txt"
@@ -180,9 +198,9 @@ printf '%s\n' "BSAFE recovery Linux live image. Expect: /usr/bin/bsafe-recovery 
   echo "/etc/lightdm/lightdm-gtk-greeter.conf.d/99-bsafe-splash.conf"
   echo "/var/lib/AccountsService/users/user"
   echo "/etc/polkit-1/rules.d/99-bsafe-recovery.rules"
+  echo "/etc/sudoers.d/bsafe-live"
   echo "/etc/xdg/openbox/autostart"
   echo "/etc/skel/.profile"
-  echo "/etc/skel/.config/openbox/autostart"
   echo "/etc/skel/.config/gtk-3.0/settings.ini"
   echo "/usr/share/themes/Bsafe/openbox-3/themerc"
   echo "/etc/dconf/db/local.d/50-bsafe-epiphany"
@@ -196,13 +214,40 @@ chmod 0644 /etc/bsafe-recovery-manifest.txt
 if [ -f /etc/issue ] && grep -qF 'BSAFE recovery live' /etc/issue 2>/dev/null; then
   :
 else
-  printf '\n%s\n' 'BSAFE recovery live. user=user  Web=http://127.0.0.1:8765/  Alt+F7  cat /etc/bsafe-recovery-live' >> /etc/issue
+  printf '\n%s\n%s\n' 'BSAFE recovery live. user=user  password=bsafe  Web=http://127.0.0.1:8765/  Alt+F7=GUI  cat /etc/bsafe-recovery-live' '  One-line logs: bsafe-diag  then: less /tmp/bsafe-diag.txt  sudo: NOPASSWD' >> /etc/issue
 fi
 # input + plugdev: helps session tools and matches desktop live images; X often runs as root but clients/portal stack may need these.
-usermod -aG adm,video,audio,input,plugdev user 2>/dev/null || true
+# Console / greeter login: fixed password for VT / greeter (sudo remains NOPASSWD via /etc/sudoers.d/bsafe-live).
+if id user >/dev/null 2>&1; then
+  printf '%s\n' 'user:bsafe' | chpasswd 2>/dev/null || true
+fi
+usermod -aG adm,systemd-journal,video,audio,input,plugdev,netdev user 2>/dev/null || true
 # Graphical session: LightDM autologin (replaces nodm; nodm's sh -l -c path often yields a blank X root on Ubuntu live).
 if command -v apt-get >/dev/null 2>&1; then
   DEBIAN_FRONTEND=noninteractive apt-get remove -y nodm 2>/dev/null || true
+fi
+# Ubuntu: transitional chromium / chromium-browser packages install snap stubs; this live image does not
+# ship snapd, so those binaries exit immediately and the recovery UI never appears. Purge them so
+# bsafe-openbox-autostart falls through to epiphany-browser (already in the package list).
+if command -v apt-get >/dev/null 2>&1 && [ -f /etc/os-release ] && grep -q '^ID=ubuntu$' /etc/os-release; then
+  if dpkg-query -W -f='${Status}' chromium-browser 2>/dev/null | grep -q 'ok installed'; then
+    echo "9999-bsafe.chroot: Ubuntu detected; purging snap stub chromium-browser (use epiphany-browser)." >&2
+    DEBIAN_FRONTEND=noninteractive apt-get purge -y chromium-browser 2>/dev/null || true
+  fi
+  if dpkg-query -W -f='${Status}' chromium 2>/dev/null | grep -q 'ok installed'; then
+    _chsnap=
+    for _cf in /usr/bin/chromium /usr/bin/chromium-browser; do
+      if [ -f "$_cf" ] && grep -qiE '/snap/bin/chromium|snap install chromium|the chromium snap|chromium snap' "$_cf" 2>/dev/null; then
+        _chsnap=1
+        break
+      fi
+    done
+    if [ -n "$_chsnap" ]; then
+      echo "9999-bsafe.chroot: Ubuntu chromium package looks like a snap stub; purging chromium." >&2
+      DEBIAN_FRONTEND=noninteractive apt-get purge -y chromium 2>/dev/null || true
+    fi
+  fi
+  DEBIAN_FRONTEND=noninteractive apt-get autoremove -y 2>/dev/null || true
 fi
 systemctl disable nodm.service 2>/dev/null || true
 printf '%s\n' '/usr/sbin/lightdm' > /etc/X11/default-display-manager 2>/dev/null || true

@@ -7,58 +7,18 @@ namespace Bsafe.PeBuilder;
 
 public partial class App : Application
 {
-    /// <summary>Minimum time the banner splash stays visible after first paint (seconds), matching Agent UI.</summary>
+    /// <summary>Minimum time the in-window splash overlay stays visible after first paint (seconds).</summary>
     private const double MinSplashVisibleSeconds = 2.6;
-
-    private SplashScreen? _bootSplashScreen;
 
     protected override void OnStartup(StartupEventArgs e)
     {
         DispatcherUnhandledException += OnDispatcherUnhandledException;
         AppDomain.CurrentDomain.UnhandledException += OnUnhandledException;
 
-        // Native splash: appears on a separate thread as soon as the process starts, before WPF spins the main window.
-        // Covers the default light shell flash while JIT and BAML load.
-        try
-        {
-            _bootSplashScreen = new SplashScreen("Assets/banner-main.png");
-            _bootSplashScreen.Show(false);
-        }
-        catch
-        {
-            _bootSplashScreen = null;
-        }
-
         base.OnStartup(e);
 
         var main = new MainWindow();
         MainWindow = main;
-        main.DismissNativeBootSplash = () =>
-        {
-            try
-            {
-                _bootSplashScreen?.Close(TimeSpan.Zero);
-            }
-            catch
-            {
-                /* ignore */
-            }
-
-            _bootSplashScreen = null;
-        };
-        main.Closed += (_, _) =>
-        {
-            try
-            {
-                _bootSplashScreen?.Close(TimeSpan.Zero);
-            }
-            catch
-            {
-                /* ignore */
-            }
-
-            _bootSplashScreen = null;
-        };
 
         Grid? splashPanel = null;
         long splashFirstPaintMs = 0;
@@ -76,10 +36,14 @@ public partial class App : Application
         {
             var revealed = false;
             DispatcherTimer? splashHoldTimer = null;
+            DispatcherTimer? splashFailSafeTimer = null;
+            var holdScheduled = false;
             main.ContentRendered += OnMainContentRendered;
+            main.Loaded += OnMainLoaded;
             main.Closed += (_, _) =>
             {
                 splashHoldTimer?.Stop();
+                splashFailSafeTimer?.Stop();
                 try { main.RemoveStartupSplash(); } catch { /* ignore */ }
             };
 
@@ -88,6 +52,9 @@ public partial class App : Application
                 if (revealed) return;
                 revealed = true;
                 splashHoldTimer?.Stop();
+                splashFailSafeTimer?.Stop();
+                main.ContentRendered -= OnMainContentRendered;
+                main.Loaded -= OnMainLoaded;
                 try { main.RemoveStartupSplash(); } catch { /* ignore */ }
                 try
                 {
@@ -100,9 +67,10 @@ public partial class App : Application
                 }
             }
 
-            void OnMainContentRendered(object? _, EventArgs __)
+            void ScheduleSplashHoldFromNow()
             {
-                main.ContentRendered -= OnMainContentRendered;
+                if (revealed || holdScheduled) return;
+                holdScheduled = true;
                 var minMs = (long)(MinSplashVisibleSeconds * 1000.0);
                 var elapsed = Environment.TickCount64 - splashFirstPaintMs;
                 var waitMs = minMs - elapsed;
@@ -120,6 +88,29 @@ public partial class App : Application
                 };
                 splashHoldTimer.Start();
             }
+
+            void OnMainLoaded(object? _, RoutedEventArgs __)
+            {
+                // Some systems can delay ContentRendered under shell or GPU startup churn.
+                // Loaded still indicates the visual tree is ready; schedule the normal hold.
+                ScheduleSplashHoldFromNow();
+            }
+
+            void OnMainContentRendered(object? _, EventArgs __)
+            {
+                ScheduleSplashHoldFromNow();
+            }
+
+            splashFailSafeTimer = new DispatcherTimer
+            {
+                Interval = TimeSpan.FromSeconds(Math.Max(MinSplashVisibleSeconds + 3.0, 6.0))
+            };
+            splashFailSafeTimer.Tick += (_, _) =>
+            {
+                splashFailSafeTimer!.Stop();
+                RevealMainAndRemoveSplash();
+            };
+            splashFailSafeTimer.Start();
         }
 
         main.Show();

@@ -380,12 +380,13 @@ int cmd_set_retention(const Args& args) {
     return 1;
   }
   ensure_dir(fs::path(args.repo));
-  if (!Recovery::UpdateRetentionInBst(fs::path(args.repo), args.keepDays, true)) {
+  if (!Recovery::UpdateRetentionInBst(fs::path(args.repo), args.keepDays, args.keepLatest)) {
     Log::Error("set-retention", "Failed to save retention to repo database");
     std::cerr << "Failed to write retention to repo database file.\n";
     return 2;
   }
-  std::cout << "Retention set to " << args.keepDays << " days in repo database file.\n";
+  std::cout << "Retention set to " << args.keepDays << " days, keep-latest="
+            << (args.keepLatest ? "yes" : "no") << " in repo database file.\n";
   std::cout << "gc and backup --gc-after will use this value when --keep-days is not passed. Use get-details --repo to see it.\n";
   return 0;
 }

@@ -662,7 +662,7 @@ R"(GC (RETENTION + CLEANUP)
 USAGE:
   bsafe.exe gc --repo <path> [--keep-days N] [--no-keep-latest]
 
-Retention: Omit --keep-days to use repo database (bsafe.bst at repo root). Use set-retention --repo <path> --keep-days N to set it. Use --keep-days N to override for this run.
+Retention: Omit --keep-days to use <retention> in the repo database when present; otherwise the same plan pick as plan saves (single plan, else plan named default, else first enabled plan, else first listed plan), otherwise 90 days. Saving or deleting a plan refreshes <retention> from that pick. Use set-retention to override explicitly. Use --keep-days for this run only.
 
 OPTIONAL:
   --keep-days N     Keep restore points newer than N days (overrides repo database)
@@ -753,14 +753,17 @@ RESULT:
 R"(SET-RETENTION
 
 USAGE:
-  bsafe.exe set-retention --repo <path> --keep-days <N>
+  bsafe.exe set-retention --repo <path> --keep-days <N> [--no-keep-latest]
 
 REQUIRED:
   --repo       Repo path (e.g. C:\backup or \\server\share\backup)
   --keep-days  Keep restore points newer than N days
 
+OPTIONAL:
+  --no-keep-latest  Do not always retain the latest restore point regardless of age (default is to keep latest)
+
 RESULT:
-  Saves retention (keep-days) to the repo database (bsafe.bst at repo root). gc and backup --gc-after use it when --keep-days is not passed. Use get-details --repo to view.
+  Saves retention to the repo database (bsafe.bst or bsafe.bse). gc and backup --gc-after use it when --keep-days is not passed. Use get-details --repo to view.
 )";
     return;
   }

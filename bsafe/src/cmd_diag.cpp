@@ -22,6 +22,7 @@
 #include <fstream>
 #include <cstring>
 #include <set>
+#include <vector>
 
 static int diag_vss(const Args& args) {
   // Default to C: if not provided
@@ -808,11 +809,23 @@ static int diag_config(const Args& args) {
     // Effective retention as used by gc/repack when args.keepDaysExplicit is false.
     uint32_t effKeepDays = args.keepDays;
     bool effKeepLatest = args.keepLatest;
-    std::string srcDays = args.keepDaysExplicit ? "args" : (haveRetention ? "bst" : "default");
-    std::string srcLatest = (haveRetention ? "bst" : "default");
-    if (!args.keepDaysExplicit && haveRetention) {
-      effKeepDays = bstKeepDays;
-      effKeepLatest = bstKeepLatest;
+    std::string srcDays = "default";
+    std::string srcLatest = "default";
+    if (args.keepDaysExplicit) {
+      srcDays = "args";
+      srcLatest = "args";
+    } else {
+      Recovery::ReadEffectiveRepoRetention(repoRoot, effKeepDays, effKeepLatest);
+      if (haveRetention) {
+        srcDays = "bst";
+        srcLatest = "bst";
+      } else {
+        std::vector<Recovery::BackupPlan> plans;
+        if (Recovery::ListPlansFromRepo(repoRoot, plans) && !plans.empty()) {
+          srcDays = "plan";
+          srcLatest = "plan";
+        }
+      }
     }
 
     if (!mo) {

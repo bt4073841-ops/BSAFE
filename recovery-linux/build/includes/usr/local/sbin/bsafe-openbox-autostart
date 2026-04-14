@@ -12,11 +12,27 @@ if [ -z "${XDG_RUNTIME_DIR:-}" ] || [ ! -w "${XDG_RUNTIME_DIR:-}" ] 2>/dev/null;
 fi
 mkdir -p "$XDG_RUNTIME_DIR" 2>/dev/null
 chmod 700 "$XDG_RUNTIME_DIR" 2>/dev/null || true
+# Second Openbox autostart invocation (some hosts) must not spawn a second browser / wmctrl loop.
+if command -v flock >/dev/null 2>&1; then
+  exec 9>"$XDG_RUNTIME_DIR/bsafe-openbox-autostart.lock"
+  if ! flock -n 9; then
+    {
+      date -Is 2>/dev/null || date
+      echo "bsafe-openbox-autostart: duplicate autostart skipped (lock held)."
+    } >>/tmp/bsafe-openbox.log 2>/dev/null || true
+    exit 0
+  fi
+fi
 export GDK_BACKEND=x11
 export WEBKIT_DISABLE_DMABUF_RENDERER=1
 export GSK_RENDERER=cairo
 export LIBGL_ALWAYS_SOFTWARE=1
 export GTK_THEME=Adwaita:dark
+# WebKitGTK / Epiphany: bubblewrap + dbus-proxy need user namespaces or sandbox disabled (QEMU, hardening).
+export WEBKIT_FORCE_SANDBOX=0
+export WEBKIT_DISABLE_SANDBOX=1
+# Avoid xdg-desktop-portal path that can spawn extra bwrap-wrapped helpers on minimal live X11.
+export GTK_USE_PORTAL=0
 
 {
   date -Is 2>/dev/null || date
@@ -52,8 +68,15 @@ if command -v gsettings >/dev/null 2>&1; then
   done
 fi
 
-# lightdm.service waits for /api/health (bsafe-wait-recovery-web.sh); keep a short safety poll only
-# (resume from suspend, web restart) so we do not block the browser on a duplicate long wait.
+# Epiphany migrator queries org.freedesktop.secrets; gnome-keyring (if installed) keeps that off the logs.
+if command -v gnome-keyring-daemon >/dev/null 2>&1 && [ -z "${GNOME_KEYRING_CONTROL:-}" ]; then
+  eval "$(gnome-keyring-daemon --start --components=secrets 2>/dev/null)" || true
+  export GNOME_KEYRING_CONTROL SSH_AUTH_SOCK 2>/dev/null || true
+fi
+
+# lightdm.service runs bsafe-wait-recovery-web.sh first, but that script exits 0 even on timeout, so
+# the web server can still be late under slow TCG. Poll briefly for _health_ok (diagnostics / xmessage
+# text only); we always open BOOT_URL next (boot-splash polls until the API is up).
 i=0
 _health_ok=0
 while [ "$i" -lt 40 ]; do
@@ -65,7 +88,7 @@ while [ "$i" -lt 40 ]; do
   sleep 0.25
 done
 if [ "$_health_ok" != 1 ]; then
-  echo "bsafe-openbox-autostart: WARNING: /api/health not ready after short wait (skipping browser; showing diagnostics)." >>/tmp/bsafe-openbox.log 2>/dev/null || true
+  echo "bsafe-openbox-autostart: NOTE: /api/health not up within ~10s; opening browser anyway (BOOT_URL will wait)." >>/tmp/bsafe-openbox.log 2>/dev/null || true
 fi
 
 xsetroot -solid '#1a4a78' 2>/dev/null || true
@@ -93,7 +116,7 @@ kill_browser_family() {
 }
 mark_launch_or_reset() {
   _name="$1"
-  sleep 1.2
+  sleep 8
   if browser_running; then
     # Under TCG emulation, first paint can be very slow. If process is alive, keep it.
     return 0
@@ -103,11 +126,15 @@ mark_launch_or_reset() {
   echo "bsafe-openbox-autostart: ${_name} did not present a window; trying next browser fallback." >>/tmp/bsafe-openbox.log 2>/dev/null || true
   return 1
 }
+# Ubuntu transitional packages: shell stubs that require snapd (not on this live image).
+is_snap_chromium_stub() {
+  _p="$1"
+  [ -n "$_p" ] && [ -f "$_p" ] && grep -qiE '/snap/bin/chromium|snap install chromium|the chromium snap|chromium snap' "$_p" 2>/dev/null
+}
 _launched=0
-if [ "$_health_ok" = 1 ] && command -v chromium >/dev/null 2>&1; then
+if command -v chromium >/dev/null 2>&1; then
   _cp="$(command -v chromium 2>/dev/null || true)"
-  # Ubuntu often provides /usr/bin/chromium as a snap wrapper; this live ISO does not run snapd.
-  if [ -n "$_cp" ] && [ -f "$_cp" ] && grep -q '/snap/bin/chromium' "$_cp" 2>/dev/null; then
+  if is_snap_chromium_stub "$_cp"; then
     echo "bsafe-openbox-autostart: skipping chromium snap wrapper ($_cp)." >>/tmp/bsafe-openbox.log 2>/dev/null || true
   else
   chromium \
@@ -133,9 +160,9 @@ if [ "$_health_ok" = 1 ] && command -v chromium >/dev/null 2>&1; then
     mark_launch_or_reset "chromium"
   fi
 fi
-if [ "$_launched" = 0 ] && [ "$_health_ok" = 1 ] && command -v chromium-browser >/dev/null 2>&1; then
+if [ "$_launched" = 0 ] && command -v chromium-browser >/dev/null 2>&1; then
   _cpb="$(command -v chromium-browser 2>/dev/null || true)"
-  if [ -n "$_cpb" ] && [ -f "$_cpb" ] && grep -q '/snap/bin/chromium' "$_cpb" 2>/dev/null; then
+  if is_snap_chromium_stub "$_cpb"; then
     echo "bsafe-openbox-autostart: skipping chromium-browser snap wrapper ($_cpb)." >>/tmp/bsafe-openbox.log 2>/dev/null || true
   else
     chromium-browser \
@@ -161,14 +188,16 @@ if [ "$_launched" = 0 ] && [ "$_health_ok" = 1 ] && command -v chromium-browser 
     mark_launch_or_reset "chromium-browser"
   fi
 fi
-if [ "$_launched" = 0 ] && [ "$_health_ok" = 1 ]; then
+if [ "$_launched" = 0 ]; then
   for _epy in epiphany epiphany-browser; do
     if command -v "$_epy" >/dev/null 2>&1; then
       # WebKit sandbox + DMABUF often yields a blank window under minimal X11.
-      _EPH_PROFILE="${HOME}/.config/bsafe-epiphany"
+      # Avoid --application-mode + org.gnome.Epiphany.WebApp_* profiles on live images: Epiphany then
+      # expects a portal-registered .desktop under ~/.local/share/xdg-desktop-portal/applications/
+      # and aborts with "Required desktop file ... not available" / Epiphany#713-style errors.
+      _EPH_PROFILE="${HOME}/.config/epiphany-bsafe-recovery"
       mkdir -p "$_EPH_PROFILE"
-      # Use application-mode + profile (kiosk-mode has regressed to a blank view on some Ubuntu/Epiphany builds).
-      WEBKIT_FORCE_SANDBOX=0 "$_epy" --application-mode --profile="$_EPH_PROFILE" "$BOOT_URL" &
+      "$_epy" --profile="$_EPH_PROFILE" "$BOOT_URL" &
       _launched=1
       mark_launch_or_reset "$_epy" || true
       [ "$_launched" = 1 ] || continue
@@ -176,12 +205,12 @@ if [ "$_launched" = 0 ] && [ "$_health_ok" = 1 ]; then
     fi
   done
 fi
-if [ "$_launched" = 0 ] && [ "$_health_ok" = 1 ] && command -v firefox >/dev/null 2>&1; then
+if [ "$_launched" = 0 ] && command -v firefox >/dev/null 2>&1; then
   firefox -kiosk "$BOOT_URL" &
   _launched=1
   mark_launch_or_reset "firefox"
 fi
-if [ "$_launched" = 0 ] && [ "$_health_ok" = 1 ] && command -v google-chrome >/dev/null 2>&1; then
+if [ "$_launched" = 0 ] && command -v google-chrome >/dev/null 2>&1; then
   google-chrome \
     --app="$BOOT_URL" \
     $CHROMIUM_SANDBOX_FLAGS \
@@ -198,12 +227,12 @@ if [ "$_launched" = 0 ] && [ "$_health_ok" = 1 ] && command -v google-chrome >/d
   _launched=1
   mark_launch_or_reset "google-chrome"
 fi
-if [ "$_launched" = 0 ] && [ "$_health_ok" = 1 ] && command -v x-www-browser >/dev/null 2>&1; then
+if [ "$_launched" = 0 ] && command -v x-www-browser >/dev/null 2>&1; then
   x-www-browser "$BOOT_URL" >>/tmp/bsafe-chromium.log 2>&1 &
   _launched=1
   mark_launch_or_reset "x-www-browser"
 fi
-if [ "$_launched" = 0 ] && [ "$_health_ok" = 1 ] && command -v sensible-browser >/dev/null 2>&1; then
+if [ "$_launched" = 0 ] && command -v sensible-browser >/dev/null 2>&1; then
   sensible-browser "$BOOT_URL" >>/tmp/bsafe-chromium.log 2>&1 &
   _launched=1
   mark_launch_or_reset "sensible-browser"

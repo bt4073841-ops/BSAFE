@@ -178,7 +178,7 @@ int cmd_repack(const Args& args) {
     if (!args.keepDaysExplicit) {
       keepDays = 90;
       keepLatest = true;
-      Recovery::ReadRetentionFromBst(repoRoot, keepDays, keepLatest);
+      Recovery::ReadEffectiveRepoRetention(repoRoot, keepDays, keepLatest);
     }
 
     const bool markerEncrypted = IsRepoEncrypted(repoRoot);

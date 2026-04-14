@@ -471,7 +471,12 @@ static void run_gc_after_backup_if_requested(const Args& args) {
 
   uint32_t keepDays = 90;
   bool keepLatest = true;
-  Recovery::ReadRetentionFromBst(repoRoot, keepDays, keepLatest);
+  if (args.keepDaysExplicit) {
+    keepDays = args.keepDays;
+    keepLatest = args.keepLatest;
+  } else {
+    Recovery::ReadEffectiveRepoRetention(repoRoot, keepDays, keepLatest);
+  }
   try {
     RunGc(repoRoot, keepDays, keepLatest, args.telemetryOutput);
   } catch (const std::exception& e) {
@@ -1664,7 +1669,7 @@ int backup_one_volume_internal(const Args& args,
         if (!havePrevState) {
           Log::Info("backup", "USN: no prior state. This run will do full used-block enumeration but will record a baseline for next time.");
         } else if (usnPrev.journalId != jId) {
-          Log::Warn("backup", "USN: journal id changed (journal reset). prev=" + std::to_string((unsigned long long)usnPrev.journalId) +
+          Log::Info("backup", "USN: journal id changed (journal reset). prev=" + std::to_string((unsigned long long)usnPrev.journalId) +
                              " cur=" + std::to_string((unsigned long long)jId) + ". Falling back to full used-block enumeration this run.");
         } else if (usnPrev.nextUsn == nextUsn) {
           if (wantUsnDelta) {
@@ -1678,7 +1683,7 @@ int backup_one_volume_internal(const Args& args,
             Log::Info("backup", "USN: no changes since last baseline. All chunks will be reused from previous backup (fast incremental).");
           }
         } else if (usnPrev.nextUsn > nextUsn) {
-          Log::Warn("backup", "USN: next_usn moved backwards (journal likely reset or wrapped). prev=" + std::to_string((unsigned long long)usnPrev.nextUsn) +
+          Log::Info("backup", "USN: next_usn moved backwards (journal likely reset or wrapped). prev=" + std::to_string((unsigned long long)usnPrev.nextUsn) +
                              " cur=" + std::to_string((unsigned long long)nextUsn) + ". Falling back to full used-block enumeration this run.");
         } else {
           std::vector<uint64_t> changedIds;
@@ -1686,7 +1691,7 @@ int backup_one_volume_internal(const Args& args,
             usnChangedFileIds = (uint64_t)changedIds.size();
             const size_t kMaxChangedIds = 500000;
             if (changedIds.size() > kMaxChangedIds) {
-              Log::Warn("backup", "USN: too many changed file ids (" + std::to_string(changedIds.size()) + "). Falling back to full used-block enumeration.");
+              Log::Info("backup", "USN: too many changed file ids (" + std::to_string(changedIds.size()) + "). Falling back to full used-block enumeration.");
             } else {
               Log::Info("backup", "USN: " + std::to_string(changedIds.size()) + " changed file ids since last backup. Collecting extents on snapshot...");
               std::vector<std::pair<uint64_t,uint64_t>> collectedExtents;
@@ -1703,7 +1708,7 @@ int backup_one_volume_internal(const Args& args,
                 usnExtentBytes = totalBytes;
 
                 if (collectedExtents.size() > kMaxUsnExtents || totalBytes > kMaxUsnBytesToScan) {
-                  Log::Warn("backup", "USN: extents too large after merge (extents=" + std::to_string(collectedExtents.size()) +
+                  Log::Info("backup", "USN: extents too large after merge (extents=" + std::to_string(collectedExtents.size()) +
                                      " bytes=" + std::to_string((unsigned long long)totalBytes) +
                                      "). Falling back to full used-block enumeration.");
                 } else if (wantUsnDelta) {
@@ -1720,11 +1725,11 @@ int backup_one_volume_internal(const Args& args,
                                      std::to_string((unsigned long long)totalBytes) + " bytes). Unchanged chunks will be reused from packs.");
                 }
               } else {
-                Log::Warn("backup", "USN: failed to collect snapshot extents for changed files. Falling back to full used-block enumeration.");
+                Log::Info("backup", "USN: failed to collect snapshot extents for changed files. Falling back to full used-block enumeration.");
               }
             }
           } else {
-            Log::Warn("backup", "USN: failed to read journal records. Falling back to full used-block enumeration.");
+            Log::Info("backup", "USN: failed to read journal records. Falling back to full used-block enumeration.");
           }
         }
       } else {

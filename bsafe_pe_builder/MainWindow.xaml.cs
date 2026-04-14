@@ -46,10 +46,6 @@ public partial class MainWindow
     /// <summary>Last drive letter chosen in the USB list (ignored while <see cref="_usbComboProgrammatic"/>).</summary>
     private char? _usbUserPreferredLetter;
     private int _usbRefreshRequestId;
-    private bool _nativeBootSplashDismissed;
-
-    /// <summary>Set by <see cref="App"/> to close the system splash once this window has loaded (in-app splash covers chrome).</summary>
-    internal Action? DismissNativeBootSplash;
 
     private static string SetupDocsUrl =>
         string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("BSAFE_DOCS_PE_BUILDER"))
@@ -146,19 +142,6 @@ public partial class MainWindow
 
     private void OnLoaded(object sender, RoutedEventArgs e)
     {
-        if (!_nativeBootSplashDismissed)
-        {
-            _nativeBootSplashDismissed = true;
-            try
-            {
-                DismissNativeBootSplash?.Invoke();
-            }
-            finally
-            {
-                DismissNativeBootSplash = null;
-            }
-        }
-
         var installDir = RepoPathHelper.AppInstallDirectory;
         if (RepoPathHelper.HasBundledBuildScript(installDir))
         {
@@ -191,7 +174,7 @@ public partial class MainWindow
                 }
                 catch (Exception ex)
                 {
-                    SetStatus("Could not refresh ADK or drives. Use Check again or see error dialog.");
+                    SetStatus("Could not refresh ADK or drives. Use Check ADK again or see error dialog.");
                     PeMessageBox.Show(this,
                         "BSAFE PE Builder could not finish startup checks:\n\n" + ex.Message,
                         "BSAFE PE Builder",
@@ -204,19 +187,29 @@ public partial class MainWindow
 
     private void RefreshAdkUi()
     {
-        AdkWinPeProbe.DetectAdkWinPe(out var ok, out var msg);
-        if (ChkPublishOnly.IsChecked == true)
+        try
         {
-            AdkStatusText.Text = ok
-                ? msg + "\n\nPublish only is selected: WinPE media is not used for this run."
-                : msg +
-                  "\n\nPublish only is selected: you can still run MSBuild and dotnet publish without the WinPE add-on. Choose USB or ISO after installing the ADK and WinPE when you want recovery media.";
-            AdkStatusText.Foreground = ok ? AdkStatusOkBrush : AdkStatusWarnBrush;
-            return;
-        }
+            AdkWinPeProbe.DetectAdkWinPe(out var ok, out var msg);
+            msg ??= "(No status message was returned.)";
+            if (ChkPublishOnly.IsChecked == true)
+            {
+                AdkStatusText.Text = ok
+                    ? msg + "\n\nPublish only is selected: WinPE media is not used for this run."
+                    : msg +
+                      "\n\nPublish only is selected: you can still run MSBuild and dotnet publish without the WinPE add-on. Choose USB or ISO after installing the ADK and WinPE when you want recovery media.";
+                AdkStatusText.Foreground = ok ? AdkStatusOkBrush : AdkStatusWarnBrush;
+                return;
+            }
 
-        AdkStatusText.Text = msg;
-        AdkStatusText.Foreground = ok ? AdkStatusOkBrush : AdkStatusWarnBrush;
+            AdkStatusText.Text = msg;
+            AdkStatusText.Foreground = ok ? AdkStatusOkBrush : AdkStatusWarnBrush;
+        }
+        catch (Exception ex)
+        {
+            AdkStatusText.Text =
+                "ADK check failed unexpectedly (this has been reported so the app can stay open). Details: " + ex.Message;
+            AdkStatusText.Foreground = AdkStatusWarnBrush;
+        }
     }
 
     private void OnPublishOnlyChanged(object sender, RoutedEventArgs e)
@@ -463,7 +456,7 @@ public partial class MainWindow
     private void OnSetupDocsClick(object sender, RoutedEventArgs e)
     {
         OpenUrl(SetupDocsUrl);
-        SetStatus("Open the setup guide, install the ADK and WinPE add-on, then click Check again.");
+        SetStatus("Open the setup guide, install the ADK and WinPE add-on, then click Check ADK again.");
     }
 
     private void ApplyElevationChrome()
@@ -1098,12 +1091,9 @@ public partial class MainWindow
                 "Build finished successfully. Full transcript was saved under AppData (see dialog).",
                 keepSpinner: false);
             SetStatus("Build finished successfully.");
-            PeMessageBox.Show(this,
-                "Recovery media build completed successfully.\n\nOutput is under dist next to this application (USB or ISO, depending on what you chose).\n\n" +
-                supportNote,
-                "BSAFE PE Builder",
-                MessageBoxButton.OK,
-                MessageBoxImage.Information);
+            PeMessageBox.ShowSuccess(this,
+                "Recovery media build completed successfully.",
+                "Output is under dist next to this application (USB or ISO, depending on what you chose).\n\n" + supportNote);
         }
         else
         {

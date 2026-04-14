@@ -6,11 +6,12 @@
         ResizeMode="NoResize"
         WindowStartupLocation="CenterOwner"
         ShowInTaskbar="False"
-        MinWidth="420"
-        MaxWidth="520"
+        MinWidth="440"
+        MaxWidth="560"
         Background="{StaticResource PeBg}">
     <Window.Resources>
         <SolidColorBrush x:Key="PeDlgGlassBorder" Color="#268050A5"/>
+        <SolidColorBrush x:Key="PeDlgButtonOutlineHover" Color="#E8ECF8"/>
         <Style x:Key="PeDlgButton" TargetType="Button">
             <Setter Property="Padding" Value="16,9"/>
             <Setter Property="MinWidth" Value="96"/>
@@ -22,6 +23,37 @@
             <Setter Property="BorderBrush" Value="#475569"/>
             <Setter Property="Foreground" Value="#E8ECF8"/>
             <Setter Property="FontWeight" Value="Normal"/>
+            <Setter Property="SnapsToDevicePixels" Value="True"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="Root"
+                                Background="{TemplateBinding Background}"
+                                BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="{TemplateBinding BorderThickness}"
+                                CornerRadius="6"
+                                Padding="{TemplateBinding Padding}">
+                            <ContentPresenter HorizontalAlignment="Center"
+                                              VerticalAlignment="Center"
+                                              RecognizesAccessKey="True"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Root" Property="BorderBrush" Value="{StaticResource PeDlgButtonOutlineHover}"/>
+                            </Trigger>
+                            <Trigger Property="IsKeyboardFocused" Value="True">
+                                <Setter TargetName="Root" Property="BorderBrush" Value="{StaticResource PeDlgButtonOutlineHover}"/>
+                            </Trigger>
+                            <Trigger Property="IsPressed" Value="True">
+                                <Setter TargetName="Root" Property="Opacity" Value="0.88"/>
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter TargetName="Root" Property="Opacity" Value="0.45"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
             <Style.Triggers>
                 <Trigger Property="IsDefault" Value="True">
                     <Setter Property="Background" Value="{StaticResource PeAccent}"/>
@@ -41,11 +73,40 @@
             <Grid>
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="Auto"/>
                     <ColumnDefinition Width="*"/>
                 </Grid.ColumnDefinitions>
-                <Border x:Name="AccentBar" Grid.Column="0" Width="3" CornerRadius="2" Margin="0,2,18,2" VerticalAlignment="Stretch"
+                <!-- Success / emphasis glyph (Segoe MDL2 Assets); code sets glyph + visibility -->
+                <Border x:Name="GlyphHost"
+                        Grid.Column="0"
+                        Width="44"
+                        Height="44"
+                        CornerRadius="22"
+                        Margin="0,2,14,0"
+                        VerticalAlignment="Top"
+                        Background="#14532D"
+                        BorderBrush="#4ADE80"
+                        BorderThickness="1.5"
+                        Visibility="Collapsed">
+                    <TextBlock x:Name="GlyphText"
+                               FontFamily="Segoe MDL2 Assets"
+                               Text="&#xE73E;"
+                               FontSize="22"
+                               Foreground="#BBF7D0"
+                               HorizontalAlignment="Center"
+                               VerticalAlignment="Center"/>
+                </Border>
+                <Border x:Name="AccentBar" Grid.Column="1" Width="3" CornerRadius="2" Margin="0,2,18,2" VerticalAlignment="Stretch"
                         Background="{StaticResource PeAccent}" Visibility="Collapsed"/>
-                <StackPanel Grid.Column="1">
+                <StackPanel Grid.Column="2">
+                    <TextBlock x:Name="HeaderText"
+                               Visibility="Collapsed"
+                               TextWrapping="Wrap"
+                               FontSize="15"
+                               FontWeight="SemiBold"
+                               Foreground="#ECFDF5"
+                               LineHeight="22"
+                               Margin="0,0,0,10"/>
                     <ScrollViewer MaxHeight="360" VerticalScrollBarVisibility="Auto" Padding="0,0,4,0">
                         <TextBlock x:Name="BodyText"
                                    TextWrapping="Wrap"

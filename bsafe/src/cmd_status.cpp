@@ -275,17 +275,16 @@ int cmd_status(const Args& args) {
       }
     }
 
-    // Retention from bsafe.bst (for dashboard)
+    // Effective retention (bst <retention> or plan keepDays; for dashboard)
     {
-      uint32_t keepDays = 0;
-      bool keepLatest = false;
-      if (Recovery::ReadRetentionFromBst(repoRoot, keepDays, keepLatest)) {
-        if (!mo) {
-          std::cout << "retention\tkeep-days=" << keepDays << " keep-latest=" << (keepLatest ? "yes" : "no") << "\n";
-        } else {
-          Machine::key(true, "RETENTION_DAYS", (uint64_t)keepDays);
-          Machine::key(true, "RETENTION_KEEP_LATEST", keepLatest ? "1" : "0");
-        }
+      uint32_t keepDays = 90;
+      bool keepLatest = true;
+      Recovery::ReadEffectiveRepoRetention(repoRoot, keepDays, keepLatest);
+      if (!mo) {
+        std::cout << "retention\tkeep-days=" << keepDays << " keep-latest=" << (keepLatest ? "yes" : "no") << "\n";
+      } else {
+        Machine::key(true, "RETENTION_DAYS", (uint64_t)keepDays);
+        Machine::key(true, "RETENTION_KEEP_LATEST", keepLatest ? "1" : "0");
       }
     }
 

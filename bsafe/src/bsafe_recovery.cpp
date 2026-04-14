@@ -997,9 +997,10 @@ bool UpdateLatestInBst(const fs::path& repoRoot, const fs::path& manifestFileNam
 bool ReadRetentionFromBst(const fs::path& repoRoot, uint32_t& keepDaysOut, bool& keepLatestOut) {
   std::string xml;
   if (!ReadRepoDatabaseXml(repoRoot, xml)) return false;
-  if (xml.find("<retention>") == std::string::npos) return false;
-  std::string keepDaysStr = extract_xml_content(xml, "keepDays");
-  std::string keepLatestStr = extract_xml_content(xml, "keepLatest");
+  const std::string block = extract_xml_content(xml, "retention");
+  if (block.empty()) return false;
+  std::string keepDaysStr = extract_xml_content(block, "keepDays");
+  std::string keepLatestStr = extract_xml_content(block, "keepLatest");
   trim(keepDaysStr);
   trim(keepLatestStr);
   if (keepDaysStr.empty()) return false;
@@ -1227,9 +1228,56 @@ bool GetPlanFromRepo(const fs::path& repoRoot, const std::string& planName, Back
   return false;
 }
 
+// Single plan: that plan. Multiple: plan named "default" if present, else first enabled plan, else first listed plan.
+static bool pick_plan_values_for_repo_retention(const std::vector<BackupPlan>& plans, uint32_t& keepDaysOut,
+                                                bool& keepLatestOut) {
+  if (plans.empty()) return false;
+  if (plans.size() == 1) {
+    keepDaysOut = plans[0].keepDays;
+    keepLatestOut = plans[0].keepLatest;
+    return true;
+  }
+  for (const auto& p : plans) {
+    if (p.name == "default") {
+      keepDaysOut = p.keepDays;
+      keepLatestOut = p.keepLatest;
+      return true;
+    }
+  }
+  for (const auto& p : plans) {
+    if (p.enabled) {
+      keepDaysOut = p.keepDays;
+      keepLatestOut = p.keepLatest;
+      return true;
+    }
+  }
+  keepDaysOut = plans[0].keepDays;
+  keepLatestOut = plans[0].keepLatest;
+  return true;
+}
+
+bool ReadEffectiveRepoRetention(const fs::path& repoRoot, uint32_t& keepDaysOut, bool& keepLatestOut) {
+  if (ReadRetentionFromBst(repoRoot, keepDaysOut, keepLatestOut)) return true;
+  keepDaysOut = 90;
+  keepLatestOut = true;
+  std::vector<BackupPlan> plans;
+  if (!ListPlansFromRepo(repoRoot, plans)) return false;
+  return pick_plan_values_for_repo_retention(plans, keepDaysOut, keepLatestOut);
+}
+
+// Keeps <retention> aligned with the same plan ordering gc uses when <retention> is absent (see pick_plan_values...).
+static void sync_repo_retention_with_plans_best_effort(const fs::path& repoRoot) {
+  std::vector<BackupPlan> plans;
+  if (!ListPlansFromRepo(repoRoot, plans)) return;
+  uint32_t kd = 90;
+  bool kl = true;
+  if (!pick_plan_values_for_repo_retention(plans, kd, kl)) return;
+  (void)UpdateRetentionInBst(repoRoot, kd, kl);
+}
+
 bool UpsertPlanInRepo(const fs::path& repoRoot, const BackupPlan& plan) {
   if (plan.name.empty()) return false;
-  return MutateRepoDatabaseXmlLocked(repoRoot, true, [&](std::string& xml) {
+  if (!MutateRepoDatabaseXmlLocked(repoRoot, true, [&](std::string& xml) {
     if (xml.find("<bsafe>") == std::string::npos) {
       ensure_dir(repoRoot);
       xml = repo_database_seed_xml();
@@ -1264,7 +1312,9 @@ bool UpsertPlanInRepo(const fs::path& repoRoot, const BackupPlan& plan) {
     if (end == std::string::npos) return false;
     xml = xml.substr(0, end) + plansXml + xml.substr(end);
     return true;
-  });
+  })) return false;
+  sync_repo_retention_with_plans_best_effort(repoRoot);
+  return true;
 }
 
 bool PlanExistsInRepo(const fs::path& repoRoot, const std::string& planName) {
@@ -1292,7 +1342,7 @@ std::string GenerateUniquePlanName(const fs::path& repoRoot, const std::string& 
 
 bool DeletePlanFromRepo(const fs::path& repoRoot, const std::string& planName) {
   if (planName.empty()) return false;
-  return MutateRepoDatabaseXmlLocked(repoRoot, false, [&](std::string& xml) {
+  if (!MutateRepoDatabaseXmlLocked(repoRoot, false, [&](std::string& xml) {
     std::vector<BackupPlan> plans;
     parse_plans_xml(xml, plans);
     size_t oldSize = plans.size();
@@ -1310,7 +1360,9 @@ bool DeletePlanFromRepo(const fs::path& repoRoot, const std::string& planName) {
     if (after < xml.size() && xml[after] == '\n') ++after;
     xml = xml.substr(0, before) + plansXml + xml.substr(after);
     return true;
-  });
+  })) return false;
+  sync_repo_retention_with_plans_best_effort(repoRoot);
+  return true;
 }
 
 bool EnsureDefaultPlanInRepo(const fs::path& repoRoot, BackupPlan* outDefaultPlan) {
@@ -1351,18 +1403,27 @@ bool SaveDetailsToRepo(const fs::path& repoRoot, const MachineDetails& d, const 
 
     uint32_t keepDays = 90;
     bool keepLatest = true;
-    if (xml.find("<retention>") != std::string::npos) {
-      std::string keepDaysStr = extract_xml_content(xml, "keepDays");
-      std::string keepLatestStr = extract_xml_content(xml, "keepLatest");
-      trim(keepDaysStr);
-      trim(keepLatestStr);
-      if (!keepDaysStr.empty()) {
-        try {
-          unsigned long val = std::stoul(keepDaysStr);
-          if (val <= 0xFFFFFFFFu) keepDays = static_cast<uint32_t>(val);
-        } catch (...) {}
+    {
+      const std::string retBlock = extract_xml_content(xml, "retention");
+      if (!retBlock.empty()) {
+        std::string keepDaysStr = extract_xml_content(retBlock, "keepDays");
+        std::string keepLatestStr = extract_xml_content(retBlock, "keepLatest");
+        trim(keepDaysStr);
+        trim(keepLatestStr);
+        if (!keepDaysStr.empty()) {
+          try {
+            unsigned long val = std::stoul(keepDaysStr);
+            if (val <= 0xFFFFFFFFu) keepDays = static_cast<uint32_t>(val);
+          } catch (...) {}
+        }
+        keepLatest = (keepLatestStr == "1" || keepLatestStr == "true" || keepLatestStr == "yes");
+      } else {
+        // Plans often store keepDays only under <plans>; mirror that into <retention> on details save.
+        std::vector<BackupPlan> plans;
+        if (parse_plans_xml(xml, plans)) {
+          (void)pick_plan_values_for_repo_retention(plans, keepDays, keepLatest);
+        }
       }
-      keepLatest = (keepLatestStr == "1" || keepLatestStr == "true" || keepLatestStr == "yes");
     }
 
     auto extractSection = [&](const char* open, const char* close) -> std::string {

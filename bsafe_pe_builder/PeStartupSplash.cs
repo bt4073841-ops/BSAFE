@@ -6,7 +6,7 @@ using System.Windows.Media.Imaging;
 
 namespace Bsafe.PeBuilder;
 
-/// <summary>Brand banner splash panel (same assets and colors as BSAFE Agent startup).</summary>
+/// <summary>In-window startup overlay (brand background + banner art); no separate system splash screen.</summary>
 internal static class PeStartupSplash
 {
     /// <summary>

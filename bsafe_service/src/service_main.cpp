@@ -1967,14 +1967,72 @@ static void update_activity_from_telemetry(const MachineTelemetryState& mt) {
   }
 }
 
+// USN acceleration often logs recoverable fallbacks to stderr (human WARN lines). Those must not
+// mask the real failure line when summarizing for the Manager (first line of error_snippet).
+static bool stderr_line_is_recoverable_usn_noise(const std::string& lineIn) {
+  const std::string line = trim_copy(lineIn);
+  if (line.empty()) return true;
+  if (line.find("WARN [backup] USN:") == std::string::npos) return false;
+  return line.find("Falling back") != std::string::npos;
+}
+
+static std::string pick_backup_failure_stderr_summary(const std::string& stderrText) {
+  const std::string t = trim_copy(stderrText);
+  if (t.empty()) return {};
+  std::vector<std::string> lines;
+  {
+    std::istringstream in(t);
+    std::string line;
+    while (std::getline(in, line)) {
+      line = trim_copy(line);
+      if (!line.empty()) lines.push_back(std::move(line));
+    }
+  }
+  if (lines.empty()) return {};
+  if (lines.size() == 1) {
+    if (stderr_line_is_recoverable_usn_noise(lines[0])) return {};
+    return lines[0];
+  }
+
+  auto ascii_upper = [](std::string s) {
+    for (char& c : s) {
+      if (c >= 'a' && c <= 'z') c = (char)(c - 'a' + 'A');
+    }
+    return s;
+  };
+  for (int i = (int)lines.size() - 1; i >= 0; --i) {
+    const std::string u = ascii_upper(lines[i]);
+    if (u.find("ERROR") != std::string::npos) return lines[i];
+    if (u.find("BACKUP FAILED") != std::string::npos) return lines[i];
+    if (u.find("RUNTIME_ERROR") != std::string::npos || u.find("STD::EXCEPTION") != std::string::npos) return lines[i];
+  }
+  for (int i = (int)lines.size() - 1; i >= 0; --i) {
+    if (!stderr_line_is_recoverable_usn_noise(lines[i])) return lines[i];
+  }
+  bool all_usn_noise = true;
+  for (const auto& ln : lines) {
+    if (!stderr_line_is_recoverable_usn_noise(ln)) {
+      all_usn_noise = false;
+      break;
+    }
+  }
+  if (all_usn_noise) return {};
+  return lines.back();
+}
+
 // bsafe stderr is often empty when the process is terminated mid-flight or stuck in SMB
 // FlushFileBuffers (no user-mode timeout). The JSON log may end at "SMB pack flush starting".
 static std::string backup_final_error_message(const BsafeCore::ExecResult& r, const std::string& stderrText,
                                               const std::string& telemetryError) {
-  std::string e = trim_copy(stderrText);
-  if (!e.empty()) return e;
-  e = trim_copy(telemetryError);
-  if (!e.empty()) return e;
+  const std::string tel = trim_copy(telemetryError);
+  const std::string stderrTrim = trim_copy(stderrText);
+  if (!stderrTrim.empty()) {
+    const std::string summary = pick_backup_failure_stderr_summary(stderrText);
+    if (!summary.empty()) return summary;
+    if (!tel.empty()) return tel;
+    // Stderr was only recoverable USN fallback lines (or unparsed); do not treat as root cause.
+  }
+  if (!tel.empty()) return tel;
   if (r.exitCode == 0 || r.exitCode == 130) return {};
   if (r.timedOut || r.exitCode == 124)
     return "Backup wait limit was reached or the process was stopped (exit 124). If the Raw log ends at "

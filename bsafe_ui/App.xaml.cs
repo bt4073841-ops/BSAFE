@@ -102,10 +102,14 @@ public partial class App : System.Windows.Application
             var splashRef = splash;
             var revealed = false;
             DispatcherTimer? splashHoldTimer = null;
+            DispatcherTimer? splashFailSafeTimer = null;
+            var holdScheduled = false;
             main.ContentRendered += OnMainContentRendered;
+            main.Loaded += OnMainLoaded;
             main.Closed += (_, _) =>
             {
                 splashHoldTimer?.Stop();
+                splashFailSafeTimer?.Stop();
                 try { splashRef.Close(); } catch { /* already closed or disposed */ }
             };
 
@@ -114,6 +118,9 @@ public partial class App : System.Windows.Application
                 if (revealed) return;
                 revealed = true;
                 splashHoldTimer?.Stop();
+                splashFailSafeTimer?.Stop();
+                main.ContentRendered -= OnMainContentRendered;
+                main.Loaded -= OnMainLoaded;
                 try { main.Opacity = 1; } catch { /* ignore */ }
                 try { splashRef.Close(); } catch { /* ignore */ }
                 try
@@ -127,9 +134,10 @@ public partial class App : System.Windows.Application
                 }
             }
 
-            void OnMainContentRendered(object? _, EventArgs __)
+            void ScheduleSplashHoldFromNow()
             {
-                main.ContentRendered -= OnMainContentRendered;
+                if (revealed || holdScheduled) return;
+                holdScheduled = true;
                 var minMs = (long)(MinSplashVisibleSeconds * 1000.0);
                 var elapsed = Environment.TickCount64 - splashFirstPaintMs;
                 var waitMs = minMs - elapsed;
@@ -147,6 +155,28 @@ public partial class App : System.Windows.Application
                 };
                 splashHoldTimer.Start();
             }
+
+            void OnMainLoaded(object? _, RoutedEventArgs __)
+            {
+                // Some WinPE environments can delay ContentRendered; Loaded is enough to schedule reveal.
+                ScheduleSplashHoldFromNow();
+            }
+
+            void OnMainContentRendered(object? _, EventArgs __)
+            {
+                ScheduleSplashHoldFromNow();
+            }
+
+            splashFailSafeTimer = new DispatcherTimer
+            {
+                Interval = TimeSpan.FromSeconds(Math.Max(MinSplashVisibleSeconds + 3.0, 6.0))
+            };
+            splashFailSafeTimer.Tick += (_, _) =>
+            {
+                splashFailSafeTimer!.Stop();
+                RevealMainAndCloseSplash();
+            };
+            splashFailSafeTimer.Start();
         }
 #else
         try
@@ -163,10 +193,14 @@ public partial class App : System.Windows.Application
         {
             var agentRevealed = false;
             DispatcherTimer? agentSplashHoldTimer = null;
+            DispatcherTimer? agentSplashFailSafeTimer = null;
+            var agentHoldScheduled = false;
             main.ContentRendered += OnAgentMainContentRendered;
+            main.Loaded += OnAgentMainLoaded;
             main.Closed += (_, _) =>
             {
                 agentSplashHoldTimer?.Stop();
+                agentSplashFailSafeTimer?.Stop();
                 try { main.RemoveAgentStartupSplash(); } catch { /* ignore */ }
             };
 
@@ -175,6 +209,9 @@ public partial class App : System.Windows.Application
                 if (agentRevealed) return;
                 agentRevealed = true;
                 agentSplashHoldTimer?.Stop();
+                agentSplashFailSafeTimer?.Stop();
+                main.ContentRendered -= OnAgentMainContentRendered;
+                main.Loaded -= OnAgentMainLoaded;
                 try { main.RemoveAgentStartupSplash(); } catch { /* ignore */ }
                 try
                 {
@@ -187,9 +224,10 @@ public partial class App : System.Windows.Application
                 }
             }
 
-            void OnAgentMainContentRendered(object? _, EventArgs __)
+            void ScheduleAgentSplashHoldFromNow()
             {
-                main.ContentRendered -= OnAgentMainContentRendered;
+                if (agentRevealed || agentHoldScheduled) return;
+                agentHoldScheduled = true;
                 var minMs = (long)(MinSplashVisibleSeconds * 1000.0);
                 var elapsed = Environment.TickCount64 - agentSplashFirstPaintMs;
                 var waitMs = minMs - elapsed;
@@ -207,6 +245,28 @@ public partial class App : System.Windows.Application
                 };
                 agentSplashHoldTimer.Start();
             }
+
+            void OnAgentMainLoaded(object? _, RoutedEventArgs __)
+            {
+                // Loaded fallback for environments where ContentRendered may be delayed.
+                ScheduleAgentSplashHoldFromNow();
+            }
+
+            void OnAgentMainContentRendered(object? _, EventArgs __)
+            {
+                ScheduleAgentSplashHoldFromNow();
+            }
+
+            agentSplashFailSafeTimer = new DispatcherTimer
+            {
+                Interval = TimeSpan.FromSeconds(Math.Max(MinSplashVisibleSeconds + 3.0, 6.0))
+            };
+            agentSplashFailSafeTimer.Tick += (_, _) =>
+            {
+                agentSplashFailSafeTimer!.Stop();
+                RevealAgentMainAndRemoveSplash();
+            };
+            agentSplashFailSafeTimer.Start();
         }
 #endif
 
