@@ -163,11 +163,15 @@ function bsafe_admin_emit_session_reconnect_page(string $basePath): void {
 
 function require_admin_auth_web(object $store): void {
     if (session_status() === PHP_SESSION_NONE) {
+        // bsafe_request_is_https() handles forwarded proxy headers (X-Forwarded-Proto)
+        // when the operator has opted in, so HTTPS-terminating reverse proxies still
+        // get the Secure flag set on the admin session cookie.
+        require_once __DIR__ . '/includes/request_https.php';
         session_set_cookie_params([
             'lifetime' => 0,
             'path' => '/',
             'domain' => '',
-            'secure' => !empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off',
+            'secure' => bsafe_request_is_https(),
             'httponly' => true,
             'samesite' => 'Lax',
         ]);

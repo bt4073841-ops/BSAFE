@@ -9,10 +9,28 @@
 #include <sstream>
 #include <stdexcept>
 
-static void warn_if_tls_verify_disabled(const char* component, bool disabled) {
-  if (!disabled) return;
-  Log::Warn(component, "TLS certificate verification disabled via --dont-verify-cert (dev/test only).");
-  std::cerr << "WARNING: TLS certificate verification is disabled (--dont-verify-cert). Dev/test only.\n";
+// Resolve --dont-verify-cert across builds. Release builds (no
+// BSAFE_DEV_TLS_BYPASS) ignore the flag and always verify TLS; only dev/CI
+// builds compiled with -DBSAFE_DEV_TLS_BYPASS may actually disable
+// verification, and they print a loud per-call warning. This means a
+// production binary cannot be tricked into accepting a bogus licensing
+// server cert by passing the flag, even via an admin script or installer.
+static bool resolve_skip_cert_verify(const char* component, bool requested) {
+#ifdef BSAFE_DEV_TLS_BYPASS
+  if (requested) {
+    Log::Warn(component, "TLS certificate verification disabled via --dont-verify-cert (dev/test build only).");
+    std::cerr << "WARNING: TLS certificate verification is disabled (--dont-verify-cert). Dev/test build only.\n";
+    return true;
+  }
+  return false;
+#else
+  if (requested) {
+    Log::Warn(component, "--dont-verify-cert ignored: this build enforces TLS verification.");
+    std::cerr << "[security] --dont-verify-cert ignored: this build enforces TLS verification (rebuild with -DBSAFE_DEV_TLS_BYPASS for lab use).\n";
+  }
+  (void) component;
+  return false;
+#endif
 }
 
 int cmd_license_activate(const Args& args) {
@@ -20,7 +38,7 @@ int cmd_license_activate(const Args& args) {
     fs::path repoRoot(args.repo);
     if (args.licenseServerUrl.empty()) throw std::runtime_error("--license-server is required");
     if (args.licenseKey.empty()) throw std::runtime_error("--license-key is required");
-    warn_if_tls_verify_disabled("license-activate", args.dontVerifyCert);
+    const bool skipVerify = resolve_skip_cert_verify("license-activate", args.dontVerifyCert);
 
     std::string machineName = narrow(get_machine_name());
     std::string machineId = args.licenseMachineId.empty() ? machineName : args.licenseMachineId;
@@ -28,7 +46,7 @@ int cmd_license_activate(const Args& args) {
     License::Policy p;
     std::string err;
     if (!License::ActivateAndCache(repoRoot, args.licenseServerUrl, args.licenseKey, machineId, machineName,
-                                   args.dontVerifyCert, err, &p)) {
+                                   skipVerify, err, &p)) {
       throw std::runtime_error(err);
     }
 
@@ -51,10 +69,10 @@ int cmd_license_activate(const Args& args) {
 int cmd_license_refresh(const Args& args) {
   try {
     fs::path repoRoot(args.repo);
-    warn_if_tls_verify_disabled("license-refresh", args.dontVerifyCert);
+    const bool skipVerify = resolve_skip_cert_verify("license-refresh", args.dontVerifyCert);
     License::Policy p;
     std::string err;
-    if (!License::RefreshAndCache(repoRoot, args.licenseServerUrl, args.dontVerifyCert, err, &p)) {
+    if (!License::RefreshAndCache(repoRoot, args.licenseServerUrl, skipVerify, err, &p)) {
       throw std::runtime_error(err);
     }
     std::cout << "License refreshed.\n"

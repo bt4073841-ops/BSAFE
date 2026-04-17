@@ -12,6 +12,23 @@
  */
 declare(strict_types=1);
 
+/**
+ * Sanitize a value that will appear in an SMTP header (From:, To:, Subject:,
+ * etc.) by stripping CR/LF and other control characters. SMTP headers are
+ * line-delimited, so an unsanitized "\r\nBcc: attacker@evil" turns the
+ * licensing server into a relay or silently CCs every password reset email
+ * to an attacker. Callers that build raw "From: $from\r\n..." payloads MUST
+ * wrap user-controlled values with this.
+ */
+function bsafe_email_header_sanitize(?string $v, int $maxLen = 255): string {
+    if ($v === null) {
+        return '';
+    }
+    $v = preg_replace('/[\x00-\x1f\x7f]/u', '', $v);
+    $v = preg_replace('/[\x{2028}\x{2029}]/u', '', (string) $v);
+    return substr(trim((string) $v), 0, $maxLen);
+}
+
 function bsafe_curl_smtp_available(): bool {
     return function_exists('curl_init')
         && function_exists('curl_setopt')
@@ -266,6 +283,13 @@ function bsafe_send_activity_alert(string $to, array $payload, array $cfg): bool
  * @param list<array{filename:string, content:string, content_type:string}> $fileAttachments
  */
 function bsafe_smtp_send(string $host, int $port, string $user, string $pass, string $from, string $to, string $subject, string $text, string $html, array $cfg = [], array $inlineAttachments = [], array $fileAttachments = []): bool {
+    // Defense in depth: every entry into the SMTP layer rescrubs From / To /
+    // Subject so a bad caller (or a stale row in site_settings written before
+    // the header sanitizer landed) still cannot inject CR/LF and forge an
+    // extra header. Body/text/html intentionally allow newlines.
+    $from = bsafe_email_header_sanitize($from, 320);
+    $to = bsafe_email_header_sanitize($to, 320);
+    $subject = bsafe_email_header_sanitize($subject, 200);
     if (bsafe_curl_smtp_available()) {
         $ok = bsafe_smtp_send_curl($host, $port, $user, $pass, $from, $to, $subject, $text, $html, $cfg, $inlineAttachments, $fileAttachments);
         if ($ok) {
@@ -277,6 +301,9 @@ function bsafe_smtp_send(string $host, int $port, string $user, string $pass, st
 }
 
 function bsafe_smtp_send_socket(string $host, int $port, string $user, string $pass, string $from, string $to, string $subject, string $text, string $html, array $cfg = [], array $inlineAttachments = [], array $fileAttachments = []): bool {
+    $from = bsafe_email_header_sanitize($from, 320);
+    $to = bsafe_email_header_sanitize($to, 320);
+    $subject = bsafe_email_header_sanitize($subject, 200);
     $encryption = $cfg['smtp_encryption'] ?? 'starttls';
     if (!in_array($encryption, ['starttls', 'ssl', 'none'], true)) $encryption = 'starttls';
     $useSslFromStart = ($encryption === 'ssl');
@@ -395,6 +422,9 @@ function bsafe_smtp_send_curl(string $host, int $port, string $user, string $pas
     if (!bsafe_curl_smtp_available()) {
         return false;
     }
+    $from = bsafe_email_header_sanitize($from, 320);
+    $to = bsafe_email_header_sanitize($to, 320);
+    $subject = bsafe_email_header_sanitize($subject, 200);
     $encryption = $cfg['smtp_encryption'] ?? 'starttls';
     if (!in_array($encryption, ['starttls', 'ssl', 'none'], true)) $encryption = 'starttls';
     $verify = ($cfg['smtp_ssl_verify'] ?? true) !== false;

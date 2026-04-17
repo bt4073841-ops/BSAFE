@@ -25,10 +25,27 @@ function bsafe_auth_cookie_attrs(): string {
     return bsafe_request_is_https() ? '; Secure; SameSite=None' : '; SameSite=Lax';
 }
 
+/**
+ * Issuer/audience for portal session JWTs. They are private to this server
+ * (the agent and manager use a separate RSA-signed entitlement JWT), so the
+ * exact strings only matter for cross-cutting validation of the cookie.
+ */
+const BSAFE_PORTAL_JWT_ISS = 'BSAFE_Portal';
+const BSAFE_PORTAL_JWT_AUD = 'BSAFE_Portal_Browser';
+
 function bsafe_session_jwt_sign(string $authSecret, string $userId, string $email): string {
-    $exp = time() + 12 * 3600;
+    $now = time();
+    $exp = $now + 12 * 3600;
     $header = ['alg' => 'HS256', 'typ' => 'JWT'];
-    $payload = ['sub' => $userId, 'email' => $email, 'exp' => $exp];
+    $payload = [
+        'sub' => $userId,
+        'email' => $email,
+        'iat' => $now,
+        'exp' => $exp,
+        'iss' => BSAFE_PORTAL_JWT_ISS,
+        'aud' => BSAFE_PORTAL_JWT_AUD,
+        'jti' => bin2hex(random_bytes(12)),
+    ];
     $h = bsafe_base64url_encode(json_encode($header));
     $p = bsafe_base64url_encode(json_encode($payload));
     $signInput = $h . '.' . $p;
@@ -51,7 +68,39 @@ function bsafe_session_jwt_verify_full(string $authSecret, string $token): ?arra
     $signInput = $parts[0] . '.' . $parts[1];
     $expectedSig = bsafe_base64url_encode(hash_hmac('sha256', $signInput, $authSecret, true));
     if (!hash_equals($expectedSig, $parts[2])) return null;
+    // iss/aud are optional for backwards compatibility with cookies issued before
+    // the claims were added. New tokens always carry them; if present they MUST
+    // match this server. Old tokens without iss/aud are still accepted until
+    // their exp expires (max 12h) so we do not log everyone out at upgrade.
+    if (isset($payload['iss']) && $payload['iss'] !== BSAFE_PORTAL_JWT_ISS) return null;
+    if (isset($payload['aud']) && $payload['aud'] !== BSAFE_PORTAL_JWT_AUD) return null;
+    // Per-user revocation: when an admin revokes a user (or the user changes
+    // password), we record a server-side cutoff timestamp. Tokens issued before
+    // that time are rejected even if they have not naturally expired.
+    $sub = (string) ($payload['sub'] ?? '');
+    $iat = (int) ($payload['iat'] ?? 0);
+    if ($sub !== '' && $iat > 0 && isset($GLOBALS['bsafe_store']) && is_object($GLOBALS['bsafe_store'])) {
+        $store = $GLOBALS['bsafe_store'];
+        if (method_exists($store, 'getSiteSetting')) {
+            try {
+                $cutoff = (int) ($store->getSiteSetting('user_token_cutoff_' . $sub) ?: 0);
+                if ($cutoff > 0 && $iat <= $cutoff) {
+                    return null;
+                }
+                $globalCutoff = (int) ($store->getSiteSetting('all_tokens_cutoff') ?: 0);
+                if ($globalCutoff > 0 && $iat <= $globalCutoff) {
+                    return null;
+                }
+            } catch (Throwable $e) { /* fail-open on store error to avoid mass-lockout */ }
+        }
+    }
     return $payload;
+}
+
+/** Revoke all currently-issued portal JWTs for one user (record an iat cutoff). */
+function bsafe_session_jwt_revoke_user(object $store, string $userId): void {
+    if ($userId === '' || !method_exists($store, 'upsertSiteSetting')) return;
+    $store->upsertSiteSetting('user_token_cutoff_' . $userId, (string) time(), gmdate('Y-m-d\TH:i:s\Z'));
 }
 
 /**

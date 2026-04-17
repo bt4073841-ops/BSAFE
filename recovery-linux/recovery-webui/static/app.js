@@ -4,10 +4,143 @@ const API = "/api/v1/run";
 
 const tabs = [
   { id: "recover", label: "Recover" },
+  { id: "commandline", label: "Command line" },
   { id: "diagnostics", label: "Diagnostics" },
   { id: "network", label: "Network" },
+  { id: "logs", label: "Logs" },
   { id: "about", label: "About" },
 ];
+
+/** @type {"browse"|"image"|"baremetal"|null} */
+let recoverFlowKind = null;
+
+/** @type {ReturnType<typeof setInterval> | null} */
+let networkWifiPoll = null;
+
+let netWifiPendingSsid = "";
+
+/** WinPE-style browse wizard: 1 = Open backup, 2 = snapshot tools */
+let recoverBrowseWizardStep = 1;
+
+const RECOVER_WORK_COPY = {
+  browse: {
+    title: "Browse files",
+    sub: "List snapshots, preview the repository, browse directories inside a snapshot, or extract a single file. Paths and output locations use the same drive letters as in WinPE.",
+  },
+  image: {
+    title: "Restore to image",
+    sub: "Write a snapshot to a raw image file on this machine (for example .img or a sparse file you later attach as a virtual disk). Run verify when you need a quick integrity check.",
+  },
+  baremetal: {
+    title: "Bare metal recovery",
+    sub: "Restore to a physical disk from a snapshot. Confirm the target in Diagnostics before you enable erase options in the restore form.",
+  },
+};
+
+function applyRecoverCardFilter(kind) {
+  document.querySelectorAll("#recover-view-work [data-recover-flows]").forEach((c) => {
+    const flows = (c.dataset.recoverFlows || "").trim().split(/\s+/).filter(Boolean);
+    const show = flows.length === 0 || flows.includes(kind);
+    c.classList.toggle("hidden", !show);
+  });
+}
+
+function recoveryShowHome() {
+  recoverFlowKind = null;
+  recoverBrowseWizardStep = 1;
+  const home = el("recover-view-home");
+  const work = el("recover-view-work");
+  const crumb = el("recoverCrumb");
+  const chrome = el("recover-work-chrome");
+  const browseShell = el("recover-browse-shell");
+  const wizardFoot = el("recover-wizard-footer");
+  const cards = document.querySelector("#recover-view-work .cards");
+  if (chrome) chrome.classList.remove("hidden");
+  if (browseShell) browseShell.classList.add("hidden");
+  if (wizardFoot) wizardFoot.classList.add("hidden");
+  if (cards) cards.classList.remove("hidden");
+  el("recover-browse-step1")?.classList.remove("hidden");
+  el("recover-browse-step2")?.classList.add("hidden");
+  if (home) home.classList.remove("hidden");
+  if (work) work.classList.add("hidden");
+  if (crumb) crumb.innerHTML = '<span class="bc-current">Recover</span>';
+}
+
+/**
+ * @param {"browse"|"image"|"baremetal"} kind
+ */
+function recoverBrowseSetStep(step) {
+  recoverBrowseWizardStep = step;
+  const s1 = el("recover-browse-step1");
+  const s2 = el("recover-browse-step2");
+  const cards = document.querySelector("#recover-view-work .cards");
+  const nextBtn = el("recover-wiz-next");
+  const crumb = el("recoverCrumb");
+  if (step === 1) {
+    if (s1) s1.classList.remove("hidden");
+    if (s2) s2.classList.add("hidden");
+    if (cards) cards.classList.add("hidden");
+    if (nextBtn) nextBtn.classList.remove("hidden");
+    if (crumb) {
+      crumb.innerHTML = `<button type="button" class="bc-link" id="recover-crumb-home">Action</button><span class="bc-sep">&gt;</span><button type="button" class="bc-link" id="recover-crumb-browse">Browse files</button><span class="bc-sep">&gt;</span><span class="bc-current">Open backup</span>`;
+    }
+  } else {
+    if (s1) s1.classList.add("hidden");
+    if (s2) s2.classList.remove("hidden");
+    if (cards) cards.classList.remove("hidden");
+    if (nextBtn) nextBtn.classList.add("hidden");
+    if (crumb) {
+      crumb.innerHTML = `<button type="button" class="bc-link" id="recover-crumb-home">Action</button><span class="bc-sep">&gt;</span><button type="button" class="bc-link" id="recover-crumb-browse">Browse files</button><span class="bc-sep">&gt;</span><button type="button" class="bc-link" id="recover-crumb-open">Open backup</button><span class="bc-sep">&gt;</span><span class="bc-current">Snapshot</span>`;
+    }
+    applyRecoverCardFilter("browse");
+  }
+}
+
+function recoveryShowWork(kind) {
+  if (kind !== "browse" && kind !== "image" && kind !== "baremetal") return;
+  recoverFlowKind = kind;
+  const home = el("recover-view-home");
+  const work = el("recover-view-work");
+  const chrome = el("recover-work-chrome");
+  const browseShell = el("recover-browse-shell");
+  const wizardFoot = el("recover-wizard-footer");
+  const cards = document.querySelector("#recover-view-work .cards");
+  const titleEl = el("recover-work-title");
+  const subEl = el("recover-work-sub");
+  const bareNote = el("recover-baremetal-callout");
+  if (home) home.classList.add("hidden");
+  if (work) work.classList.remove("hidden");
+
+  if (kind === "browse") {
+    if (chrome) chrome.classList.add("hidden");
+    if (browseShell) browseShell.classList.remove("hidden");
+    if (wizardFoot) wizardFoot.classList.remove("hidden");
+    if (cards) cards.classList.add("hidden");
+    if (bareNote) bareNote.classList.add("hidden");
+    recoverBrowseWizardStep = 1;
+    recoverBrowseSetStep(1);
+    return;
+  }
+
+  if (chrome) chrome.classList.remove("hidden");
+  if (browseShell) browseShell.classList.add("hidden");
+  if (wizardFoot) wizardFoot.classList.add("hidden");
+  if (cards) cards.classList.remove("hidden");
+  el("recover-browse-step1")?.classList.remove("hidden");
+  el("recover-browse-step2")?.classList.add("hidden");
+
+  const meta = RECOVER_WORK_COPY[kind];
+  if (titleEl) titleEl.textContent = meta.title;
+  if (subEl) subEl.textContent = meta.sub;
+  if (bareNote) bareNote.classList.toggle("hidden", kind !== "baremetal");
+  const crumb = el("recoverCrumb");
+  const stepLabel =
+    kind === "baremetal" ? "Bare metal recovery" : kind === "image" ? "Restore to image" : "Browse files";
+  if (crumb) {
+    crumb.innerHTML = `<button type="button" class="bc-link" id="recover-crumb-home">Recover</button><span class="bc-sep">&gt;</span><span class="bc-current">${escapeHtml(stepLabel)}</span>`;
+  }
+  applyRecoverCardFilter(kind);
+}
 
 /** @type {{ mountToLetter: Record<string,string>, letters: Record<string,string>, loaded: boolean }} */
 const drives = {
@@ -318,6 +451,13 @@ document.getElementById("tabs").innerHTML = tabs
 let diagLoaded = false;
 
 function showTab(id) {
+  if (id !== "recover") {
+    recoveryShowHome();
+  }
+  if (networkWifiPoll != null) {
+    clearInterval(networkWifiPoll);
+    networkWifiPoll = null;
+  }
   document.querySelectorAll(".tab").forEach((b) => {
     b.setAttribute("aria-selected", b.dataset.tab === id);
   });
@@ -327,6 +467,12 @@ function showTab(id) {
   if (id === "diagnostics" && !diagLoaded) {
     diagLoaded = true;
     loadDiagnosticsPanels();
+  }
+  if (id === "network") {
+    void loadWifiNetworks(true);
+    networkWifiPoll = setInterval(() => {
+      void loadWifiNetworks(false);
+    }, 45000);
   }
 }
 
@@ -493,11 +639,260 @@ function escapeHtml(s) {
     .replace(/"/g, "&quot;");
 }
 
+function wifiOpenLike(sec) {
+  const s = String(sec || "").toLowerCase();
+  return s === "open" || s === "none" || s === "owe";
+}
+
+function wifiSignalBars(sig) {
+  const n = String(sig || "").replace(/[^*]/g, "").length;
+  if (n <= 1) return "▂";
+  if (n === 2) return "▂▃";
+  if (n === 3) return "▂▃▅";
+  return "▂▃▅▇";
+}
+
+function renderWifiNetworkList(networks) {
+  const list = el("net-wifi-list");
+  if (!list) return;
+  list.innerHTML = "";
+  if (!networks.length) {
+    const p = document.createElement("p");
+    p.className = "hint";
+    p.style.margin = "0.5rem 0";
+    p.textContent = "No SSIDs returned. Check the wireless switch, wait a few seconds, then Scan.";
+    list.appendChild(p);
+    return;
+  }
+  const sorted = [...networks].sort((a, b) => {
+    if (a.connected && !b.connected) return -1;
+    if (!a.connected && b.connected) return 1;
+    return String(a.ssid).localeCompare(String(b.ssid), undefined, { sensitivity: "base" });
+  });
+  for (const n of sorted) {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "net-ssid-btn" + (n.connected ? " net-ssid-btn--connected" : "");
+    btn.setAttribute("role", "listitem");
+    btn.dataset.wifiSsid = n.ssid;
+    btn.dataset.wifiSec = String(n.security || "");
+    btn.dataset.wifiOpen = wifiOpenLike(n.security) ? "1" : "0";
+
+    const g = document.createElement("span");
+    g.className = "net-ssid-btn__glyph";
+    g.setAttribute("aria-hidden", "true");
+    g.textContent = wifiOpenLike(n.security) ? "◎" : "◆";
+
+    const main = document.createElement("span");
+    main.className = "net-ssid-btn__main";
+    const name = document.createElement("span");
+    name.className = "net-ssid-btn__name";
+    name.textContent = n.ssid;
+    const sub = document.createElement("span");
+    sub.className = "net-ssid-btn__sub";
+    sub.textContent = (n.security || "unknown") + (n.connected ? " · Current" : "");
+    main.appendChild(name);
+    main.appendChild(sub);
+
+    const sig = document.createElement("span");
+    sig.className = "net-ssid-btn__sig";
+    sig.setAttribute("aria-hidden", "true");
+    sig.textContent = wifiSignalBars(n.signal);
+
+    btn.appendChild(g);
+    btn.appendChild(main);
+    btn.appendChild(sig);
+    list.appendChild(btn);
+  }
+}
+
+async function loadWifiNetworks(isManual) {
+  const meta = el("net-wifi-meta");
+  const foot = el("net-wifi-foot");
+  const list = el("net-wifi-list");
+  if (!meta || !list) return;
+  if (isManual) {
+    meta.textContent = "Scanning…";
+    if (foot) foot.textContent = "";
+  }
+  try {
+    const r = await fetch("/api/v1/system/wifi/networks", { cache: "no-store" });
+    const j = await r.json().catch(() => ({}));
+    if (j.ok === false && j.error) {
+      meta.textContent = j.error;
+      list.innerHTML = "";
+      if (foot) foot.textContent = "";
+      return;
+    }
+    const sta = j.station || "—";
+    const iwd = j.iwd_active ? "iwd running" : "iwd not active";
+    const conn = j.connected_ssid ? `Connected: ${j.connected_ssid}` : "Not associated";
+    meta.textContent = `Interface ${sta} · ${iwd} · ${conn}`;
+    if (foot) foot.textContent = j.hint || "";
+    renderWifiNetworkList(Array.isArray(j.networks) ? j.networks : []);
+  } catch (e) {
+    meta.textContent = "Could not load Wi-Fi list";
+    if (foot) foot.textContent = String(e);
+  }
+}
+
+function openWifiPassDialog(ssid) {
+  const d = el("net-wifi-dialog");
+  const lab = el("net-wifi-dialog-ssid");
+  const pw = el("net-wifi-dialog-pw");
+  if (!d || !lab || !pw) return;
+  lab.textContent = ssid;
+  pw.value = "";
+  if (typeof d.showModal === "function") {
+    d.showModal();
+    pw.focus();
+  }
+}
+
+async function connectWifiNetwork(ssid, passphrase) {
+  try {
+    setOut("Connecting…", "Wi-Fi");
+    const r = await fetch("/api/v1/system/wifi/connect", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ssid, passphrase: passphrase || undefined }),
+    });
+    const j = await r.json().catch(() => ({}));
+    const parts = [];
+    if (j.stdout) parts.push(String(j.stdout));
+    if (j.stderr) parts.push("stderr:\n" + String(j.stderr));
+    if (j.error) parts.push(String(j.error));
+    if (j.ok === false && j.code != null) parts.push(`exit ${j.code}`);
+    setOut(parts.filter(Boolean).join("\n\n") || JSON.stringify(j), j.ok ? "Wi-Fi" : "Wi-Fi (errors)");
+    await loadWifiNetworks(false);
+  } catch (e) {
+    setOut(String(e), "Wi-Fi connect failed");
+  }
+}
+
+async function submitWifiPassDialog() {
+  const d = el("net-wifi-dialog");
+  const pw = el("net-wifi-dialog-pw");
+  const ssid = netWifiPendingSsid;
+  if (!ssid || !pw) return;
+  const pass = pw.value;
+  if (typeof d?.close === "function") d.close();
+  netWifiPendingSsid = "";
+  await connectWifiNetwork(ssid, pass);
+}
+
 document.getElementById("tabs").addEventListener("click", (e) => {
   const b = e.target.closest(".tab");
   if (!b) return;
   showTab(b.dataset.tab);
 });
+
+const panelRecover = el("panel-recover");
+if (panelRecover) {
+  panelRecover.addEventListener("click", (e) => {
+    const t = /** @type {HTMLElement} */ (e.target);
+    if (t.id === "recover-crumb-home") {
+      e.preventDefault();
+      recoveryShowHome();
+      return;
+    }
+    if (t.id === "recover-crumb-browse") {
+      e.preventDefault();
+      if (recoverFlowKind === "browse") recoverBrowseSetStep(1);
+      return;
+    }
+    if (t.id === "recover-crumb-open") {
+      e.preventDefault();
+      if (recoverFlowKind === "browse") recoverBrowseSetStep(1);
+      return;
+    }
+    const enter = t.closest("[data-recover-enter]");
+    if (enter) {
+      recoveryShowWork(/** @type {HTMLElement} */ (enter).dataset.recoverEnter);
+    }
+  });
+  panelRecover.addEventListener("keydown", (e) => {
+    const enter = /** @type {HTMLElement | null} */ (e.target)?.closest("[data-recover-enter]");
+    if (!enter) return;
+    if (e.key !== "Enter" && e.key !== " ") return;
+    e.preventDefault();
+    recoveryShowWork(enter.dataset.recoverEnter);
+  });
+}
+
+onClick("recover-back-home", () => recoveryShowHome());
+onClick("recover-wiz-next", () => {
+  if (recoverFlowKind === "browse" && recoverBrowseWizardStep === 1) {
+    recoverBrowseSetStep(2);
+  }
+});
+onClick("recover-wiz-back", () => {
+  if (recoverFlowKind === "browse" && recoverBrowseWizardStep === 2) {
+    recoverBrowseSetStep(1);
+    return;
+  }
+  if (recoverFlowKind === "browse" && recoverBrowseWizardStep === 1) {
+    recoveryShowHome();
+    return;
+  }
+});
+onClick("recover-btn-smb", () => {
+  const lines = [
+    "SMB on this Linux recovery image (same idea as WinPE Connect to SMB share):",
+    "",
+    "1) Mount the share from a shell (Alt+F1), then use the mount path in Backup path, for example /mnt/smb:",
+    "   sudo mkdir -p /mnt/smb",
+    "   sudo mount -t cifs //SERVER/Share /mnt/smb -o username=USER,vers=3.0",
+    "",
+    "2) Or use the Network tab for Wi-Fi and the hints there.",
+    "",
+    "Optional SMB user/password fields above are for your notes until a future build wires one-click mount from the web UI.",
+  ];
+  setOut(lines.join("\n"), "SMB");
+});
+onClick("recover-btn-browse-bst", () => {
+  el("recover-bst-file")?.click();
+});
+onClick("recover-btn-apply-path", () => {
+  const p = el("recover-backup-path")?.value.trim() || "";
+  if (!p) {
+    setOut("Enter a backup path first (folder containing bsafe.bst, or path to .bst).", "Recover");
+    return;
+  }
+  for (const id of ["list-repo", "browse-repo", "preview-repo", "get-repo"]) {
+    const n = el(id);
+    if (n) n.value = p;
+  }
+  setOut(`Applied repository path to all tools:\n${p}`, "Recover");
+});
+onClick("recover-btn-clear-path", () => {
+  const p = el("recover-backup-path");
+  if (p) p.value = "";
+  const u = el("recover-smb-user");
+  if (u) u.value = "";
+  const w = el("recover-smb-pass");
+  if (w) w.value = "";
+  for (const id of ["list-repo", "browse-repo", "preview-repo", "get-repo"]) {
+    const n = el(id);
+    if (n) n.value = "";
+  }
+  setOut("Cleared backup path and SMB note fields.", "Recover");
+});
+
+const recoverBstFile = el("recover-bst-file");
+if (recoverBstFile) {
+  recoverBstFile.addEventListener("change", () => {
+    const f = recoverBstFile.files?.[0];
+    recoverBstFile.value = "";
+    if (!f) return;
+    setOut(
+      `Selected file name: ${f.name}\n\nBrowsers do not expose the full folder path. Type the folder that contains this file into "Backup path" (for example D:\\Backups or /mnt/smb/pc), then Apply typed path.`,
+      "Recover",
+    );
+  });
+}
+
+onClick("logs-journal", () => getDiagText("/api/v1/system/journal", "Journal"));
 
 document.querySelectorAll("[data-run]").forEach((btn) => {
   btn.addEventListener("click", async () => {
@@ -586,7 +981,46 @@ onClick("diag-lsblk", () => getDiagText("/api/v1/system/lsblk", "lsblk (raw JSON
 onClick("diag-ip", () => loadIpPanel());
 onClick("diag-wifi", () => getDiagText("/api/v1/system/wifi", "Wi-Fi / iwd"));
 onClick("diag-journal", () => getDiagText("/api/v1/system/journal", "Journal"));
-onClick("net-wifi-status", () => getDiagText("/api/v1/system/wifi", "Wi-Fi / iwd"));
+onClick("net-wifi-scan", () => void loadWifiNetworks(true));
+onClick("net-open-diagnostics-ip", () => {
+  showTab("diagnostics");
+  diagLoaded = true;
+  void loadIpPanel();
+});
+onClick("net-wifi-dialog-cancel", () => {
+  const d = el("net-wifi-dialog");
+  if (d && typeof d.close === "function") d.close();
+  netWifiPendingSsid = "";
+});
+onClick("net-wifi-dialog-go", () => void submitWifiPassDialog());
+
+const netWifiList = el("net-wifi-list");
+if (netWifiList) {
+  netWifiList.addEventListener("click", (e) => {
+    const btn = e.target.closest("button[data-wifi-ssid]");
+    if (!btn) return;
+    const ssid = btn.dataset.wifiSsid || "";
+    if (!ssid) return;
+    const open = btn.dataset.wifiOpen === "1";
+    if (open) {
+      if (!confirm(`Connect to open network "${ssid}"?`)) return;
+      void connectWifiNetwork(ssid, "");
+      return;
+    }
+    netWifiPendingSsid = ssid;
+    openWifiPassDialog(ssid);
+  });
+}
+
+const netWifiPw = el("net-wifi-dialog-pw");
+if (netWifiPw) {
+  netWifiPw.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") {
+      e.preventDefault();
+      void submitWifiPassDialog();
+    }
+  });
+}
 
 const diagRefresh = el("diag-refresh");
 if (diagRefresh) {
@@ -616,8 +1050,8 @@ function showShutdownOverlay(message) {
     position: "fixed",
     inset: "0",
     zIndex: "2147483647",
-    background: "#000000",
-    color: "#e4e9f4",
+    background: "#101224",
+    color: "#e8edf5",
     display: "flex",
     alignItems: "center",
     justifyContent: "center",
@@ -649,5 +1083,43 @@ el("btn-reboot").addEventListener("click", async () => {
   }
 });
 
+/** Remove first-run overlay once the API answers (Linux boot text carries driver milestones). */
+async function dismissStartupOverlay() {
+  const ov = document.getElementById("bsafe-startup-overlay");
+  if (!ov) return;
+  const deadline = Date.now() + 15000;
+  let ok = false;
+  while (Date.now() < deadline) {
+    try {
+      const r = await fetch("/api/health", { cache: "no-store" });
+      if (r.ok) {
+        ok = true;
+        break;
+      }
+    } catch {
+      /* retry */
+    }
+    await new Promise((res) => setTimeout(res, 280));
+  }
+  try {
+    await loadDriveMap();
+  } catch {
+    /* ignore */
+  }
+  if (!ok) {
+    const hint = ov.querySelector(".startup-overlay__hint");
+    if (hint) hint.textContent = "Recovery API is slow; you can still use the tabs below.";
+  }
+  ov.classList.add("startup-overlay--hide");
+  setTimeout(() => {
+    try {
+      ov.remove();
+    } catch {
+      /* ignore */
+    }
+  }, 400);
+}
+
 showTab("recover");
+void dismissStartupOverlay();
 loadDriveMap();

@@ -204,6 +204,8 @@ RestoreResult RestoreManifestIntoWriter(const RestoreManifestOptions& opt,
   std::atomic<uint64_t> gapChunksMissing{0};
   std::atomic<uint64_t> gapChunksPackMissing{0};
   std::atomic<uint64_t> gapBytesZeroFilled{0};
+  std::atomic<uint64_t> gapChunksShaMismatch{0};
+  const bool verifyChunks = opt.verifyChunks;
 
   if (reporter) reporter->Phase("restore", 0, totalBytes);
   RateEstimator rate;
@@ -381,6 +383,22 @@ RestoreResult RestoreManifestIntoWriter(const RestoreManifestOptions& opt,
             chunkAvailable = false;
             gapChunksPackMissing.fetch_add(1);
             gapBytesZeroFilled.fetch_add(e.len);
+          }
+          // SAFETY (C2): hash the decrypted+decompressed payload and confirm it
+          // matches the manifest. Detects pack corruption / encryption tampering.
+          if (chunkAvailable && verifyChunks) {
+            auto got = sha256_bytes(item.data.data(), (size_t)e.len);
+            if (got != e.sha) {
+              if (!bestEffort) {
+                throw std::runtime_error("Restore: SHA mismatch at offset " + std::to_string(e.off) +
+                                         " (chunk corrupt or tampered). Use --no-verify-chunks to bypass at your own risk.");
+              }
+              // best-effort: zero-fill the bad chunk and account for it.
+              item.data.assign(e.len, 0);
+              chunkAvailable = false;
+              gapChunksShaMismatch.fetch_add(1);
+              gapBytesZeroFilled.fetch_add(e.len);
+            }
           }
         } else {
           // Index miss: zero-fill
@@ -601,9 +619,13 @@ RestoreResult RestoreManifestIntoWriter(const RestoreManifestOptions& opt,
 
   if (workerEx) std::rethrow_exception(workerEx);
 
-  result.chunksOk = entries.size() - gapChunksMissing.load() - gapChunksPackMissing.load();
-  result.chunksMissing = gapChunksMissing.load();
-  result.chunksPackMissing = gapChunksPackMissing.load();
+  const uint64_t miss = gapChunksMissing.load();
+  const uint64_t packMiss = gapChunksPackMissing.load();
+  const uint64_t shaMiss = gapChunksShaMismatch.load();
+  result.chunksOk = entries.size() - miss - packMiss - shaMiss;
+  result.chunksMissing = miss;
+  result.chunksPackMissing = packMiss;
+  result.chunksShaMismatch = shaMiss;
   result.bytesWritten = totalBytes - gapBytesZeroFilled.load();
   result.bytesZeroFilled = gapBytesZeroFilled.load();
   return result;

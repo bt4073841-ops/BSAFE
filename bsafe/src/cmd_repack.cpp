@@ -102,13 +102,19 @@ static void collect_disk_manifest_refs(const fs::path& diskManifestPath,
 static void collect_keep_manifests(const fs::path& repoRoot, uint32_t keepDays, bool keepLatest,
                                   std::unordered_set<std::wstring>& keepSet)
 {
+  // SAFETY (B2): clamp inside the collector to defend against config / API callers
+  // that hand us 0; otherwise cutoff == now and every manifest is dropped.
+  if (keepDays == 0) keepDays = 1;
   fs::path manDir = RepoManifestsDir(repoRoot);
   std::time_t now = std::time(nullptr);
   std::time_t cutoff = now - (std::time_t)keepDays * 24 * 60 * 60;
 
+  // SAFETY (B1): keepSet keys must be FILENAMES (matching p.filename().wstring()
+  // used everywhere else). The previous code inserted the full path returned by
+  // ReadLatestPointer, which silently broke keepLatest.
   if (keepLatest) {
     fs::path latest;
-    if (ReadLatestPointer(repoRoot, latest)) keepSet.insert(latest.wstring());
+    if (ReadLatestPointer(repoRoot, latest)) keepSet.insert(latest.filename().wstring());
   }
 
   for (const auto& de : fs::directory_iterator(manDir)) {
@@ -138,8 +144,8 @@ static void collect_keep_manifests(const fs::path& repoRoot, uint32_t keepDays, 
     std::vector<fs::path> refs;
     fs::path diskMeta;
     collect_disk_manifest_refs(p, refs, diskMeta);
-    if (!diskMeta.empty()) keepSet.insert(diskMeta.wstring());
-    for (const auto& r : refs) keepSet.insert(r.wstring());
+    if (!diskMeta.empty()) keepSet.insert(fs::path(diskMeta).filename().wstring());
+    for (const auto& r : refs) keepSet.insert(fs::path(r).filename().wstring());
   }
 }
 
@@ -180,6 +186,7 @@ int cmd_repack(const Args& args) {
       keepLatest = true;
       Recovery::ReadEffectiveRepoRetention(repoRoot, keepDays, keepLatest);
     }
+    if (keepDays == 0) keepDays = 1;
 
     const bool markerEncrypted = IsRepoEncrypted(repoRoot);
     const bool encryptedChunks = RepoHasEncryptedChunksBestEffort(repoRoot);

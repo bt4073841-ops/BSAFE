@@ -109,6 +109,21 @@ static std::wstring resolve_pnputil_export_inf_name(const std::wstring& driverIn
   return published_inf_basename(driverInfPath);
 }
 
+// Inbox/built-in drivers (acpi.inf, disk.inf, hal.inf, ...) cannot be exported by
+// pnputil /export-driver (exit 87 = ERROR_INVALID_PARAMETER).  Only third-party
+// drivers published as oemNN.inf are exportable and relevant for recovery PE.
+static bool is_oem_inf(const std::wstring& name) {
+  if (name.size() < 8) return false; // "oem0.inf"
+  if (name[0] != L'o' || name[1] != L'e' || name[2] != L'm') return false;
+  size_t dotPos = name.size() - 4;
+  if (name.compare(dotPos, 4, L".inf") != 0) return false;
+  if (dotPos <= 3) return false;
+  for (size_t i = 3; i < dotPos; ++i) {
+    if (name[i] < L'0' || name[i] > L'9') return false;
+  }
+  return true;
+}
+
 static void collect_published_infs(std::set<std::wstring>& out) {
   for (const GUID* cls : kPeDriverClassGuids) {
     HDEVINFO devInfo = SetupDiGetClassDevsW(cls, nullptr, nullptr, DIGCF_PRESENT);
@@ -125,7 +140,7 @@ static void collect_published_infs(std::set<std::wstring>& out) {
       if (propType != DEVPROP_TYPE_STRING)
         continue;
       std::wstring published = resolve_pnputil_export_inf_name(buf);
-      if (!published.empty() && is_safe_published_inf_name(published))
+      if (!published.empty() && is_safe_published_inf_name(published) && is_oem_inf(published))
         out.insert(std::move(published));
     }
     SetupDiDestroyDeviceInfoList(devInfo);

@@ -356,7 +356,15 @@ if (!$skipGate && !$isStoreSuccess && !$isOopsPage && is_file($configFile) && st
             require_once $appRoot . '/includes/validation.php';
             $emailValid = validation_email($email !== '' ? $email : null);
             $user = $emailValid !== null ? $store->findUserByEmail($emailValid) : null;
-            if ($user && auth_verify_password($password, (string)($user['password_hash'] ?? ''))) {
+            $hashCol = '';
+            if (is_array($user)) {
+                if (!empty($user['password_hash'])) {
+                    $hashCol = (string) $user['password_hash'];
+                } elseif (!empty($user['passwordHash'])) {
+                    $hashCol = (string) $user['passwordHash'];
+                }
+            }
+            if ($user && $hashCol !== '' && auth_verify_password($password, $hashCol)) {
                 $_SESSION['staging_ok'] = true;
                 $safePath = validation_gate_redirect_path($path);
                 header('Location: ' . $basePath . $safePath . (isset($_SERVER['QUERY_STRING']) && $_SERVER['QUERY_STRING'] !== '' ? '?' . $_SERVER['QUERY_STRING'] : ''), true, 302);

@@ -99,6 +99,7 @@ Args ParseArgs(int argc, char** argv) {
     else if (k == "--chunk-kib") a.chunkKiB = (uint32_t)parse_u64(widen(need("--chunk-kib")));
     else if (k == "--pack-mib") a.packMiB = (uint32_t)parse_u64(widen(need("--pack-mib")));
     else if (k == "--no-compress") a.noCompress = true;
+    else if (k == "--verify-on-reuse") a.verifyOnReuse = true;
     else if (k == "--resume") a.resumeBackup = true;
     else if (k == "--rescue") a.rescueBackup = true;
     else if (k == "--full") a.fullBackup = true;
@@ -129,7 +130,11 @@ Args ParseArgs(int argc, char** argv) {
     else if (k == "--user") a.connectUser = widen(need("--user"));
     else if (k == "--pass") a.connectPass = widen(need("--pass"));
     else if (k == "--boot") a.bootableFromC = true;
-    else if (k == "--best-effort") a.bestEffort = true;
+    else if (k == "--best-effort") { a.bestEffort = true; a.allowPartial = true; }
+    else if (k == "--allow-partial") { a.allowPartial = true; a.bestEffort = true; }
+    else if (k == "--no-verify-chunks") a.noVerifyChunks = true;
+    else if (k == "--no-repo-side-effects") a.noRepoSideEffects = true;
+    else if (k == "--force") a.forceOverwrite = true;
     else if (k == "--restore-workers") a.restoreWorkers = (uint32_t)parse_u64(widen(need("--restore-workers")));
     else if (k == "--restore-pack-order") a.restorePackOrder = true;
     else if (k == "--wrap-volume-disk") a.restoreWrapVolumeDisk = true;
@@ -147,7 +152,8 @@ Args ParseArgs(int argc, char** argv) {
     else if (k == "--no-vss") { a.noVss = true; a.noVssSpecified = true; }
     else if (k == "--cleanup-stale") a.cleanupStale = true;
     else if (k == "--plan-cleanup") a.planCleanup = true;
-    else if (k == "--dry-run") a.dryRun = true;
+    else if (k == "--dry-run") { a.dryRun = true; a.gcDryRun = true; }
+    else if (k == "--allow-empty-repo") a.allowEmptyRepo = true;
     else if (k == "--gc-after") a.gcAfter = true;
     else if (k == "--capture-pe-drivers") a.capturePeDrivers = true;
     else if (k == "--no-capture-pe-drivers") a.capturePeDrivers = false;
@@ -413,6 +419,9 @@ OPTIONAL:
   --chunk-kib  Chunk size in KiB (default 4096)
   --pack-mib   Pack file size in MiB (default 4096)
   --no-compress  Store chunks uncompressed (default: compress with XPRESS)
+  --verify-on-reuse  Re-read every dedup-reused chunk from packs and confirm SHA before
+                     including it in the new manifest. Defense-in-depth against silent pack
+                     corruption; adds a read per dedup hit.
   --encrypt      Store chunk payloads encrypted at rest (AES-256-GCM). Requires --password.
   --password S   Password: env:VARNAME, file:path, stdin, or literal (e.g. --password mysecret)
   --delta      Write delta-chain manifests (smaller incrementals). Restore will replay chain (or a synthetic full if present).
@@ -495,7 +504,11 @@ OPTIONAL:
   --out-size      Output size (e.g. 100G). Smaller only if data fits; larger adds free space. Omit = backup size.
   --extra-free    Add free space to volume size (e.g. 50G). Not allowed with --out-size. Volume/boot only.
   --boot          Build bootable GPT disk from C: manifest using esp.img/msr.img in boot folder (when only C: backed up).
-  --best-effort   Zero-fill missing or corrupt chunks; report gap counts. Use when repo is damaged.
+  --allow-partial   Zero-fill missing or corrupt chunks instead of failing; reports gap counts and exits non-zero so callers know.
+                    Replaces the older --best-effort flag (which is still accepted as an alias). Default OFF: any gap is a hard failure.
+  --no-verify-chunks   DANGER. Skip per-chunk SHA verification on read. Default ON. Disable only when speed truly outweighs corruption detection.
+  --no-repo-side-effects   Suppress run reports and bsafe.bst mutations against the repo during restore. Auto-enabled on Windows PE.
+  --force         Allow overwriting an existing output image file. Default OFF (refuses to overwrite).
   --restore-workers N   Worker threads (default auto). Higher can help on fast local repos.
   --restore-pack-order  Restore in pack order (fewer seeks; often faster on UNC).
   --wrap-volume-disk    Single volume (e.g. C:): write GPT disk with one partition so Windows can mount it.
@@ -509,8 +522,10 @@ DIFFERENT HARDWARE RESTORE (DHR):
 
 RESULT:
   - Rebuilds a full raw disk image from stored chunks.
-  - By default: fails on first missing or corrupt chunk (strict integrity).
-  - With --best-effort: zero-fills missing or corrupt chunks and continues; reports chunks missing from index, chunks in missing packs, and bytes zero-filled. Use when the repo is damaged and partial recovery is better than none.
+  - By default: fails on first missing or corrupt chunk (strict integrity); refuses to overwrite an existing output file (use --force).
+  - Per-chunk SHA verification is on by default; --no-verify-chunks disables it (NOT recommended).
+  - With --allow-partial (formerly --best-effort): zero-fills missing or corrupt chunks and continues; reports chunks missing from index, chunks in missing packs, sha mismatches, and bytes zero-filled. Process exits non-zero so partial restores are not mistaken for success.
+  - --no-repo-side-effects (auto on WinPE) keeps the restore from writing reports or mutating bsafe.bst inside the source repo.
 )";
     return;
   }
@@ -666,6 +681,9 @@ Retention: Omit --keep-days to use <retention> in the repo database when present
 
 OPTIONAL:
   --keep-days N     Keep restore points newer than N days (overrides repo database)
+  --no-keep-latest  Allow GC to prune the latest manifest if it is older than --keep-days
+  --dry-run         Report what GC would delete without making any changes
+  --allow-empty-repo Bypass the per-volume "never delete the last surviving snapshot" guard
   --no-keep-latest  Do not force-keep the manifest referenced as latest in bsafe.bst
 
 RESULT:
@@ -974,8 +992,9 @@ REQUIRED:
 
 OPTIONAL:
   --machine-id        Override machine id sent to server (default: local computer name)
-  --dont-verify-cert  DEV/TEST ONLY. Skip TLS certificate verification for licensing HTTPS calls.
-                      Use only when testing with self-signed or unavailable certificates.
+  --dont-verify-cert  DEV/TEST BUILDS ONLY. Skip TLS certificate verification for licensing HTTPS calls.
+                      Honored only in builds compiled with -DBSAFE_DEV_TLS_BYPASS; release/production
+                      binaries ignore this flag and always verify the licensing server certificate.
 
 )";
     return;
@@ -990,8 +1009,9 @@ USAGE:
 
 OPTIONAL:
   --license-server    Override cached licensing server URL for this refresh and cache update
-  --dont-verify-cert  DEV/TEST ONLY. Skip TLS certificate verification for licensing HTTPS calls.
-                      Use only when testing with self-signed or unavailable certificates.
+  --dont-verify-cert  DEV/TEST BUILDS ONLY. Skip TLS certificate verification for licensing HTTPS calls.
+                      Honored only in builds compiled with -DBSAFE_DEV_TLS_BYPASS; release/production
+                      binaries ignore this flag and always verify the licensing server certificate.
 
 )";
     return;

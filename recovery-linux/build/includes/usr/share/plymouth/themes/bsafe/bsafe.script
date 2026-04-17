@@ -1,0 +1,86 @@
+# BSAFE recovery splash:
+#   * blue gradient background (matches splash.svg #2d6ea8 -> #1a4a78 so even the
+#     pre-image-paint frame is the right colour and there is no flash of black)
+#   * centered logo (splash.png; 1920x1080 with the BSAFE banner in the middle band,
+#     rendered from splash.svg in 9999-bsafe.chroot)
+#   * rotating spinner just below the logo
+#   * single status line along the bottom edge, fed by:
+#       plymouth display-message --text="..."
+#     from /usr/local/sbin/bsafe-boot-milestones.sh
+#
+# Notes:
+#   - We deliberately do NOT register Plymouth.SetUpdateStatusFunction so the
+#     splash is not polluted with raw systemd unit names ("Starting NetworkManager...").
+#     Only our own friendly milestone strings appear at the bottom.
+#   - Refresh callback runs ~30 fps. spinner_step ~ one revolution per ~1.0s.
+#   - All images load from /usr/share/plymouth/themes/bsafe/ (ImageDir).
+
+Window.SetBackgroundTopColor(0.176, 0.431, 0.659);
+Window.SetBackgroundBottomColor(0.102, 0.290, 0.471);
+
+splash_image = Image("splash.png");
+splash_sprite = Sprite();
+splash_sprite.SetImage(splash_image);
+splash_sprite.SetZ(5);
+
+spinner_image = Image("spinner.png");
+spinner_sprite = Sprite();
+spinner_sprite.SetImage(spinner_image);
+spinner_sprite.SetZ(20);
+spinner_angle = 0.0;
+spinner_step = 0.20;
+spinner_two_pi = 6.2831853;
+
+status_text = "";
+status_w = 0;
+status_h = 0;
+status_sprite = Sprite();
+status_sprite.SetZ(30);
+status_sprite.SetOpacity(0);
+
+fun update_status_image() {
+  if (status_text == "") {
+    status_sprite.SetOpacity(0);
+    status_w = 0;
+    status_h = 0;
+    return;
+  }
+  txt = Image.Text(status_text, 0.94, 0.97, 1.0, 1.0);
+  status_sprite.SetImage(txt);
+  status_w = txt.GetWidth();
+  status_h = txt.GetHeight();
+  status_sprite.SetOpacity(1);
+}
+
+fun refresh_callback() {
+  sw = Window.GetWidth();
+  sh = Window.GetHeight();
+
+  splash_sprite.SetX((sw / 2) - (splash_image.GetWidth() / 2));
+  splash_sprite.SetY((sh / 2) - (splash_image.GetHeight() / 2));
+
+  spinner_angle = spinner_angle + spinner_step;
+  if (spinner_angle > spinner_two_pi) {
+    spinner_angle = spinner_angle - spinner_two_pi;
+  }
+  rotated = spinner_image.Rotate(spinner_angle);
+  spinner_sprite.SetImage(rotated);
+  spinner_sprite.SetX((sw / 2) - (rotated.GetWidth() / 2));
+  spinner_sprite.SetY((sh / 2) + 130);
+
+  if (status_w > 0) {
+    status_sprite.SetX((sw / 2) - (status_w / 2));
+    status_sprite.SetY(sh - 70);
+  }
+}
+
+Plymouth.SetRefreshFunction(refresh_callback);
+
+fun on_message(text) {
+  if (text != status_text) {
+    status_text = text;
+    update_status_image();
+  }
+}
+
+Plymouth.SetMessageFunction(on_message);

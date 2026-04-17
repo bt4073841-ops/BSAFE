@@ -103,7 +103,30 @@ std::vector<packfmt::ManifestEntry> ResolveManifestChain(const std::filesystem::
     bsafe::manifest::ManifestMeta meta = bsafe::manifest::ReadManifestMeta(cur);
     if (meta.parent.empty()) break;
 
-    fs::path parentPath = bsafe::repo::RepoManifestsDir(repoRoot) / meta.parent;
+    // SECURITY (C1): meta.parent is untrusted (it lives inside the manifest body).
+    // Reject anything that is not a plain filename inside manifests/ before joining.
+    {
+      const std::string& s = meta.parent;
+      bool bad = s.empty() || s.size() > 4096 || s == "." || s == "..";
+      for (char c : s) {
+        if (c == '/' || c == '\\' || c == ':') { bad = true; break; }
+      }
+      if (bad) throw std::runtime_error("ManifestChain: invalid parent reference: " + s);
+    }
+    fs::path manifestsDir = bsafe::repo::RepoManifestsDir(repoRoot);
+    fs::path parentPath = manifestsDir / meta.parent;
+    {
+      std::error_code wec;
+      fs::path canonParent = fs::weakly_canonical(parentPath, wec);
+      fs::path canonDir    = fs::weakly_canonical(manifestsDir, wec);
+      if (!wec) {
+        const std::string p = canonParent.generic_string();
+        const std::string d = canonDir.generic_string();
+        if (p.size() < d.size() || p.compare(0, d.size(), d) != 0) {
+          throw std::runtime_error("ManifestChain: parent reference escapes manifests directory: " + parentPath.string());
+        }
+      }
+    }
     std::error_code ec;
     if (!fs::exists(parentPath, ec)) {
       throw std::runtime_error("ManifestChain: missing parent manifest: " + parentPath.filename().string());

@@ -1,0 +1,16 @@
+bsafe-recovery-c1-traversal-guard 2 0.0134164
+bsafe-recovery-list-smoke 1 0.009935
+bsafe-recovery-repo-preview-smoke 1 0.0068203
+bsafe-recovery-list-telemetry-smoke 1 0.0072429
+bsafe-recovery-list-manifest-filter 1 0.0069769
+bsafe-recovery-list-latest-filter 1 0.0076313
+bsafe-recovery-list-at-filter 1 0.0073987
+bsafe-recovery-list-manifest-missing 1 0.0067748
+bsafe-recovery-browse-list-root 1 0.0066958
+bsafe-recovery-browse-list-subdir 1 0.0073602
+bsafe-recovery-get-missing-file 1 0.0066412
+bsafe-recovery-get-golden 1 0.0425116
+bsafe-recovery-verify-quick-get-fixture 1 0.0067882
+bsafe-recovery-verify-full-get-fixture 1 0.0258393
+bsafe-recovery-restore-golden 1 0.0438958
+---

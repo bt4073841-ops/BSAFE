@@ -27,7 +27,36 @@ Chain Resolve(const fs::path& repoRoot, const fs::path& leafManifestPath, const 
     ManifestMeta meta = ReadManifestMeta(cur);
     if (meta.parent.empty()) break;
 
-    fs::path parentPath = RepoManifestsDir(repoRoot) / widen(meta.parent);
+    // SECURITY (C1): meta.parent comes from the manifest body and could contain
+    // path-traversal segments. Reject anything that does not resolve to a plain
+    // filename inside manifests/. We forbid separators, drive letters, and ".."
+    // components even before joining so we never touch a file outside the repo.
+    {
+      const std::string& s = meta.parent;
+      bool bad = s.empty() || s.size() > 4096;
+      for (char c : s) {
+        if (c == '/' || c == '\\' || c == ':') { bad = true; break; }
+      }
+      if (s == "." || s == "..") bad = true;
+      if (bad) {
+        throw std::runtime_error("ManifestChain: refusing parent reference with invalid characters: " + s);
+      }
+    }
+    fs::path manifestsDir = RepoManifestsDir(repoRoot);
+    fs::path parentPath = manifestsDir / widen(meta.parent);
+    {
+      // Defense in depth: ensure the joined path resolves under manifestsDir.
+      std::error_code wec;
+      fs::path canonParent = fs::weakly_canonical(parentPath, wec);
+      fs::path canonDir    = fs::weakly_canonical(manifestsDir, wec);
+      if (!wec) {
+        const std::wstring p = canonParent.wstring();
+        const std::wstring d = canonDir.wstring();
+        if (p.size() < d.size() || p.compare(0, d.size(), d) != 0) {
+          throw std::runtime_error("ManifestChain: parent reference escapes manifests directory: " + narrow(parentPath.wstring()));
+        }
+      }
+    }
     if (!file_exists(parentPath)) {
       if (opt.allowMissingParent) {
         out.complete = false;

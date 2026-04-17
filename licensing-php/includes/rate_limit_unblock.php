@@ -30,6 +30,10 @@ const RATE_LIMIT_FILES = [
     'nonprofit_apply' => [5, 3600, 'Nonprofit applications per IP (5/hour)', 'ip'],
     'account_pw_change' => [5, 60, 'Account password change attempts per user (5/min)', 'user'],
     'manager_token_create' => [10, 3600, 'Manager connection key creation per user (10/hour)', 'user'],
+    'lic_activate_ip' => [60, 600, 'License activations per IP (60/10min)', 'ip'],
+    'lic_activate_key' => [30, 600, 'Activations per license key (30/10min)', 'license'],
+    'lic_refresh_ip' => [240, 600, 'License refreshes per IP (240/10min)', 'ip'],
+    'lic_refresh_key' => [120, 600, 'Refreshes per license key (120/10min)', 'license'],
 ];
 
 /** Convert seconds to human-friendly (value, unit). Forever = 999999999. */

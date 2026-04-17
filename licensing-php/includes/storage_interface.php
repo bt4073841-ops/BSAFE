@@ -60,6 +60,12 @@ interface LicensingStorageInterface {
     public function recordTrialUsed(string $email, string $now): void;
     /** Check if a payment was already recorded for this provider + id (idempotent checkout). */
     public function hasPaymentByProviderId(string $provider, string $providerPaymentId): bool;
+    /** Idempotent record of a Stripe webhook event id. Returns true on first sight, false on replay. */
+    public function markStripeEventProcessedIfNew(string $eventId, string $eventType, string $now): bool;
+    /** Find license created by a Stripe checkout session, payment_intent, charge, or invoice id. */
+    public function findLicenseByStripePaymentId(string $stripeId): ?array;
+    /** Mark a license as refunded/disputed (status='refunded', expires_at=now). */
+    public function markLicenseRefunded(string $licenseId, string $reason, string $now): void;
     /**
      * Create license and payment record if this payment id not already seen.
      * Returns ['created' => bool, 'licenseKey' => ?string]. On duplicate payment, licenseKey is null unless params include

@@ -8,6 +8,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import shutil
 import subprocess
 import threading
 import time
@@ -430,6 +431,206 @@ def run_system_argv(argv: list[str], timeout: int = 120) -> tuple[int, str, str]
     return p.returncode, p.stdout or "", p.stderr or ""
 
 
+_wifi_op_lock = threading.Lock()
+_WIFI_SSID_MAX = 200
+_WIFI_PASS_MAX = 256
+
+
+def _wifi_station_iface() -> tuple[str | None, str]:
+    code, out, err = run_system_argv(["ip", "-json", "link"], 20)
+    if code == 0 and out.strip().startswith("["):
+        try:
+            links = json.loads(out)
+            names: list[str] = []
+            for it in links:
+                if not isinstance(it, dict):
+                    continue
+                name = str(it.get("ifname") or "")
+                if name.startswith(("wlan", "wlp", "wlx")):
+                    names.append(name)
+            if names:
+                names.sort()
+                return names[0], ""
+        except json.JSONDecodeError:
+            pass
+    code2, out2, _ = run_system_argv(["ip", "-br", "link", "show"], 20)
+    for line in (out2 or "").splitlines():
+        parts = line.split()
+        if len(parts) >= 2 and parts[0].startswith("wl"):
+            return parts[0], ""
+    return None, (err or "no wlan interface (ip link)")
+
+
+def _wifi_connected_ssid(iface: str) -> str | None:
+    code, out, _ = run_system_argv(["iwctl", "station", iface, "show"], 20)
+    if code != 0 or not (out or "").strip():
+        return None
+    for raw in out.splitlines():
+        line = raw.strip()
+        low = line.lower()
+        if "connected network" in low:
+            idx = low.index("connected network") + len("connected network")
+            rest = line[idx:].strip()
+            if rest:
+                return rest
+    return None
+
+
+def _wifi_networks_from_json(data: object) -> list[dict]:
+    out: list[dict] = []
+    items: list | None = None
+    if isinstance(data, list):
+        items = data
+    elif isinstance(data, dict):
+        for k in ("networks", "results", "stations"):
+            v = data.get(k)
+            if isinstance(v, list):
+                items = v
+                break
+    if not items:
+        return []
+    for it in items:
+        if not isinstance(it, dict):
+            continue
+        ssid = it.get("name") or it.get("ssid") or it.get("network") or it.get("ssid_name")
+        if ssid is None:
+            continue
+        ssid_s = str(ssid)
+        if not ssid_s.strip():
+            continue
+        sec = str(it.get("type") or it.get("security") or it.get("network_type") or "unknown")
+        sig_raw = it.get("signal_strength", it.get("signal", it.get("rssi")))
+        if isinstance(sig_raw, (int, float)):
+            bars = max(1, min(4, int((int(sig_raw) + 95) / 22)))
+            sig_str = "*" * bars
+        else:
+            sig_str = str(sig_raw or "**")
+        conn = bool(it.get("connected") or it.get("is_connected"))
+        out.append({"ssid": ssid_s, "security": sec, "signal": sig_str, "connected": conn})
+    return out
+
+
+def _wifi_networks_from_text(blob: str) -> list[dict]:
+    nets: list[dict] = []
+    for raw in blob.splitlines():
+        line = raw.rstrip()
+        if not line.strip():
+            continue
+        if "Network name" in line or (line.strip().startswith("Networks") and "name" not in line.lower()):
+            continue
+        if all(c in "-_= " for c in line.strip()):
+            continue
+        low = line.strip().lower()
+        if low in {"on", "off"}:
+            continue
+        connected = line.lstrip().startswith(">")
+        s = line.strip()
+        if s.startswith(">"):
+            s = s[1:].strip()
+        s = re.sub(r"^\d+\s+", "", s).strip()
+        sig_m = re.search(r"(\*+)\s*$", s)
+        if not sig_m:
+            continue
+        sig = sig_m.group(1)
+        left = s[: sig_m.start()].rstrip()
+        parts = left.rsplit(None, 1)
+        if len(parts) < 2:
+            continue
+        ssid, sec = parts[0], parts[1]
+        if sec.startswith("*"):
+            continue
+        nets.append({"ssid": ssid, "security": sec, "signal": sig, "connected": connected})
+    return nets
+
+
+def wifi_list_networks_api() -> dict:
+    if not shutil.which("iwctl"):
+        return {"ok": False, "error": "iwctl not found (iwd tools missing on this image).", "networks": [], "station": None}
+    iface, hint = _wifi_station_iface()
+    if not iface:
+        return {"ok": False, "error": hint or "no wireless interface", "networks": [], "station": None}
+    iwd_line, _, _ = run_system_argv(["systemctl", "is-active", "iwd"], 5)
+    iwd_active = (iwd_line or "").strip() == "active"
+    with _wifi_op_lock:
+        _c_scan, _o_scan, err_scan = run_system_argv(["iwctl", "station", iface, "scan"], 75)
+        connected_known = _wifi_connected_ssid(iface)
+        networks: list[dict] = []
+        err_bits: list[str] = []
+        if (err_scan or "").strip():
+            err_bits.append((err_scan or "").strip())
+        code_j, out_j, err_j = run_system_argv(["iwctl", "-j", "station", iface, "get-networks"], 45)
+        if (err_j or "").strip() and "Unknown" not in (err_j or "") and "unknown" not in (err_j or ""):
+            err_bits.append((err_j or "").strip())
+        if code_j == 0 and out_j.strip():
+            try:
+                data = json.loads(out_j)
+                networks = _wifi_networks_from_json(data)
+            except json.JSONDecodeError:
+                networks = []
+        if not networks:
+            code_t, out_t, err_t = run_system_argv(["iwctl", "station", iface, "get-networks"], 45)
+            if (err_t or "").strip():
+                err_bits.append((err_t or "").strip())
+            if code_t == 0 and out_t.strip():
+                networks = _wifi_networks_from_text(out_t)
+        for n in networks:
+            if connected_known and n.get("ssid") == connected_known:
+                n["connected"] = True
+    hint_msg = None
+    if not networks:
+        hint_msg = " ".join(err_bits).strip() or "No networks listed yet (try Scan again, check rfkill, or use a text console)."
+    return {
+        "ok": True,
+        "station": iface,
+        "iwd_active": iwd_active,
+        "connected_ssid": connected_known,
+        "networks": networks,
+        "hint": hint_msg,
+    }
+
+
+def _wifi_validate_ssid(s: object) -> str:
+    t = str(s or "").strip()
+    if not t or len(t) > _WIFI_SSID_MAX:
+        raise ValueError("invalid ssid")
+    if "\x00" in t or "\r" in t or "\n" in t:
+        raise ValueError("invalid ssid")
+    return t
+
+
+def _wifi_validate_passphrase(s: object | None) -> str | None:
+    if s is None:
+        return None
+    t = str(s)
+    if t == "":
+        return None
+    if len(t) > _WIFI_PASS_MAX:
+        raise ValueError("passphrase too long")
+    if "\x00" in t:
+        raise ValueError("invalid passphrase")
+    return t
+
+
+def wifi_connect_api(body: dict) -> dict:
+    if not shutil.which("iwctl"):
+        return {"ok": False, "error": "iwctl not found (iwd tools missing on this image).", "station": None}
+    iface, hint = _wifi_station_iface()
+    if not iface:
+        return {"ok": False, "error": hint or "no wireless interface", "station": None}
+    try:
+        ssid = _wifi_validate_ssid(body.get("ssid"))
+        pw = _wifi_validate_passphrase(body.get("passphrase"))
+    except ValueError as e:
+        return {"ok": False, "error": str(e), "station": iface}
+    with _wifi_op_lock:
+        if pw:
+            argv = ["iwctl", "--passphrase", pw, "station", iface, "connect", ssid]
+        else:
+            argv = ["iwctl", "station", iface, "connect", ssid]
+        code, out, err = run_system_argv(argv, 120)
+    return {"ok": code == 0, "code": code, "stdout": out, "stderr": err, "station": iface}
+
+
 def run_recovery_argv(argv: list[str]) -> tuple[int, str, str]:
     # Restore / full verify can run for hours.
     p = subprocess.run(
@@ -558,6 +759,10 @@ class Handler(BaseHTTPRequestHandler):
             self._json(200, {"ok": code == 0, "code": code, "stdout": out or err, "stderr": err})
             return
 
+        if path == "/api/v1/system/wifi/networks":
+            self._json(200, wifi_list_networks_api())
+            return
+
         if path == "/api/v1/system/wifi":
             code, out, err = run_system_argv(["/bin/sh", "/usr/local/sbin/bsafe-wifi-status"], 45)
             self._json(
@@ -613,9 +818,6 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self) -> None:
         u = urlparse(self.path)
-        if u.path != "/api/v1/run":
-            self._send(404, b"not found", "text/plain; charset=utf-8")
-            return
         try:
             ln = int(self.headers.get("Content-Length", "0"))
         except ValueError:
@@ -627,9 +829,17 @@ class Handler(BaseHTTPRequestHandler):
             return
         raw = self.rfile.read(ln)
         try:
-            body = json.loads(raw.decode("utf-8"))
+            body = json.loads(raw.decode("utf-8")) if raw else {}
         except json.JSONDecodeError:
             self._json(400, {"ok": False, "error": "invalid JSON"})
+            return
+
+        if u.path == "/api/v1/system/wifi/connect":
+            self._json(200, wifi_connect_api(body if isinstance(body, dict) else {}))
+            return
+
+        if u.path != "/api/v1/run":
+            self._send(404, b"not found", "text/plain; charset=utf-8")
             return
 
         op = body.get("op")

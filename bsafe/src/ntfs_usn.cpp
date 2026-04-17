@@ -86,18 +86,31 @@ bool ReadChangedFileIds(const std::wstring& volumeDevice,
   std::unordered_set<uint64_t> uniq;
   uniq.reserve(65536);
 
+  // Track the highest "next" cursor returned by the kernel. If we exit the loop
+  // before reaching endUsn we report failure so the caller falls back to a full
+  // enumeration (rather than producing a silently incomplete change set).
+  uint64_t lastNextCursor = startUsn;
+  bool reachedEnd = false;
+
   while (true) {
     br = 0;
     if (!DeviceIoControl(h.get(), FSCTL_READ_USN_JOURNAL, &in, sizeof(in), outBuf.data(), outSize, &br, nullptr)) {
       DWORD e = GetLastError();
-      if (e == ERROR_HANDLE_EOF) break;
+      if (e == ERROR_HANDLE_EOF) {
+        // Ambiguous on some Windows builds: treat as authoritative end only when
+        // the cursor we have already advanced to has reached/passed endUsn.
+        if (lastNextCursor >= endUsn) reachedEnd = true;
+        break;
+      }
       return false;
     }
     if (br < sizeof(USN)) break;
 
     USN* pNext = reinterpret_cast<USN*>(outBuf.data());
     USN nextStart = *pNext;
+    if ((uint64_t)nextStart > lastNextCursor) lastNextCursor = (uint64_t)nextStart;
     uint32_t off = sizeof(USN);
+    bool hitEndBoundary = false;
     while (off + sizeof(USN_RECORD_V2) <= br) {
       USN_RECORD_V2* rec = reinterpret_cast<USN_RECORD_V2*>(outBuf.data() + off);
       if (rec->RecordLength == 0) break;
@@ -106,6 +119,7 @@ bool ReadChangedFileIds(const std::wstring& volumeDevice,
       const uint64_t recUsn = (uint64_t)rec->Usn;
       if (recUsn >= endUsn) {
         // Stop once we reach the endUSN boundary.
+        hitEndBoundary = true;
         off = br;
         break;
       }
@@ -113,8 +127,18 @@ bool ReadChangedFileIds(const std::wstring& volumeDevice,
       off += rec->RecordLength;
     }
 
+    if (hitEndBoundary || lastNextCursor >= endUsn) {
+      reachedEnd = true;
+      break;
+    }
     if (nextStart <= in.StartUsn) break;
     in.StartUsn = nextStart;
+  }
+
+  if (!reachedEnd) {
+    // The cursor never advanced to endUsn; we cannot prove we saw every record
+    // in [startUsn, endUsn). Refuse so the caller does a full snapshot read.
+    return false;
   }
 
   outFileIds.reserve(uniq.size());
@@ -122,15 +146,17 @@ bool ReadChangedFileIds(const std::wstring& volumeDevice,
   return true;
 }
 
-static bool get_file_extents_by_id(HANDLE hVolume,
-                                   uint64_t fileId,
-                                   uint32_t bytesPerCluster,
-                                   std::vector<std::pair<uint64_t, uint64_t>>& outExtents,
-                                   size_t maxExtents,
-                                   uint64_t maxBytes,
-                                   uint64_t& totalBytes)
+enum class ExtentResult { kOk, kSkip, kLimitExceeded };
+
+static ExtentResult get_file_extents_by_id(HANDLE hVolume,
+                                           uint64_t fileId,
+                                           uint32_t bytesPerCluster,
+                                           std::vector<std::pair<uint64_t, uint64_t>>& outExtents,
+                                           size_t maxExtents,
+                                           uint64_t maxBytes,
+                                           uint64_t& totalBytes)
 {
-  if (!hVolume) return false;
+  if (!hVolume) return ExtentResult::kSkip;
 
   FILE_ID_DESCRIPTOR id{};
   id.dwSize = sizeof(id);
@@ -142,7 +168,7 @@ static bool get_file_extents_by_id(HANDLE hVolume,
     FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
     nullptr,
     FILE_FLAG_BACKUP_SEMANTICS));
-  if (!hf) return false;
+  if (!hf) return ExtentResult::kSkip;
 
   STARTING_VCN_INPUT_BUFFER in{};
   in.StartingVcn.QuadPart = 0;
@@ -157,7 +183,7 @@ static bool get_file_extents_by_id(HANDLE hVolume,
     DWORD e = ok ? ERROR_SUCCESS : GetLastError();
     if (!ok && e != ERROR_MORE_DATA) {
       if (e == ERROR_HANDLE_EOF) break;
-      return false;
+      return ExtentResult::kSkip;
     }
     if (br < sizeof(RETRIEVAL_POINTERS_BUFFER)) break;
 
@@ -173,10 +199,10 @@ static bool get_file_extents_by_id(HANDLE hVolume,
       if (vcnLen > 0 && lcn.QuadPart != -1) {
         const uint64_t off = (uint64_t)lcn.QuadPart * (uint64_t)bytesPerCluster;
         const uint64_t len = (uint64_t)vcnLen * (uint64_t)bytesPerCluster;
-        if (outExtents.size() >= maxExtents) return false;
-        if (len > UINT64_MAX - totalBytes) return false;
+        if (outExtents.size() >= maxExtents) return ExtentResult::kLimitExceeded;
+        if (len > UINT64_MAX - totalBytes) return ExtentResult::kLimitExceeded;
         totalBytes += len;
-        if (totalBytes > maxBytes) return false;
+        if (totalBytes > maxBytes) return ExtentResult::kLimitExceeded;
         outExtents.push_back({off, len});
       }
       prevVcn = nextVcn;
@@ -187,15 +213,17 @@ static bool get_file_extents_by_id(HANDLE hVolume,
     break;
   }
 
-  return true;
+  return ExtentResult::kOk;
 }
 
 bool CollectFileExtentsOnSnapshot(const std::wstring& snapshotVolumeDevice,
                                   uint32_t bytesPerCluster,
                                   const std::vector<uint64_t>& fileIds,
-                                  std::vector<std::pair<uint64_t, uint64_t>>& outExtents)
+                                  std::vector<std::pair<uint64_t, uint64_t>>& outExtents,
+                                  uint64_t& outSkipped)
 {
   outExtents.clear();
+  outSkipped = 0;
   if (bytesPerCluster == 0) return false;
   if (fileIds.empty()) return true;
 
@@ -208,9 +236,11 @@ bool CollectFileExtentsOnSnapshot(const std::wstring& snapshotVolumeDevice,
 
   outExtents.reserve(fileIds.size() * 2);
   for (uint64_t id : fileIds) {
-    if (!get_file_extents_by_id(hVol.get(), id, bytesPerCluster, outExtents, kMaxRawExtents, kMaxRawExtentBytes, totalBytes)) {
+    ExtentResult r = get_file_extents_by_id(hVol.get(), id, bytesPerCluster, outExtents, kMaxRawExtents, kMaxRawExtentBytes, totalBytes);
+    if (r == ExtentResult::kLimitExceeded)
       return false;
-    }
+    if (r == ExtentResult::kSkip)
+      ++outSkipped;
   }
   return true;
 }

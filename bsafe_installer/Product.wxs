@@ -79,6 +79,7 @@
     <ui:WixUI Id="WixUI_InstallDir" InstallDirectory="INSTALLFOLDER" />
     <UI>
       <TextStyle Id="BsafeTitleFont" FaceName="Tahoma" Size="12" Bold="yes" Red="135" Green="206" Blue="250" />
+      <TextStyle Id="BsafeWarnFont" FaceName="Tahoma" Size="8" Bold="yes" Red="220" Green="38" Blue="38" />
       <UIRef Id="BsafeFriendlyProgressText" />
       <ProgressText Action="CA_KillUI" Message="Closing BSAFE Agent" Template=" " />
       <ProgressText Action="CA_KillCLI" Message="Closing BSAFE CLI" Template=" " />

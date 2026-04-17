@@ -36,6 +36,13 @@ struct RunReport {
 
 namespace Report {
 
+// SECURITY (D5): wire protocol version that this agent build speaks to the
+// manager. Bump on any breaking change to register/heartbeat/command JSON or
+// WS frame semantics. The manager rejects requests outside its own supported
+// [min, current] range with HTTP 426 Upgrade Required, so an out-of-date
+// agent fails loudly instead of silently sending mis-shaped payloads.
+constexpr int kAgentProtocolVersion = 1;
+
 // Serialize a report to JSON.
 std::string ToJson(const RunReport& r);
 
@@ -60,7 +67,17 @@ struct ServerConfig {
   std::string url;     // e.g. https://dashboard:8443
   std::string apiKey;
   bool skipCertVerify = false; // --dont-verify-cert: skip TLS certificate validation
+  // SECURITY (D1): per-agent token issued by the manager on first heartbeat.
+  // Stored in bsafe.bst alongside url/apikey and sent as X-Agent-Token on
+  // every subsequent /api/* request so the manager can authenticate that the
+  // request really came from the previously-enrolled agent for this machine.
+  std::string agentToken;
 };
+
+// Persist the agent_token issued by the manager (typically via /api/heartbeat
+// reply or the WS hello frame) so that future REST calls present it. No-op
+// when token is empty or repoRoot has no server config yet.
+bool SaveAgentToken(const fs::path& repoRoot, const std::string& token);
 
 bool ReadServerConfig(const fs::path& repoRoot, ServerConfig& out);
 bool WriteServerConfig(const fs::path& repoRoot, const ServerConfig& cfg);
@@ -123,11 +140,15 @@ struct RemoteCmd {
 std::vector<RemoteCmd> PollCommands(const ServerConfig& cfg, const std::string& machine,
                                     const std::string& planName = "");
 
-// Acknowledge a command (marks it as running on the server).
-void AckCommand(const ServerConfig& cfg, const std::string& cmdId);
+// Acknowledge a command (marks it as running on the server). The machine name
+// must be provided so the manager can confirm the call comes from the agent
+// the command was queued for (D1).
+void AckCommand(const ServerConfig& cfg, const std::string& machine, const std::string& cmdId);
 
-// Report command result back to the server.
-void ReportCommandResult(const ServerConfig& cfg, const std::string& cmdId,
+// Report command result back to the server. The machine name must be
+// provided so the manager can authenticate the call (D1).
+void ReportCommandResult(const ServerConfig& cfg, const std::string& machine,
+                         const std::string& cmdId,
                          const std::string& status, const std::string& message);
 
 } // namespace Report

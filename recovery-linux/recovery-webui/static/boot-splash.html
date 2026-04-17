@@ -7,24 +7,25 @@
   <title>BSAFE Recovery</title>
   <style>
     :root {
-      --blue-top: #2d6ea8;
-      --blue-bottom: #153a5c;
-      --text: #f0f6fc;
-      --muted: rgba(240, 246, 252, 0.72);
-      --ring: rgba(120, 200, 255, 0.9);
-      --ring-bg: rgba(0, 0, 0, 0.2);
-      --card: rgba(0, 0, 0, 0.18);
-      --card-border: rgba(255, 255, 255, 0.1);
+      --bg: #101224;
+      --card: #1a1e37;
+      --text: #e8edf5;
+      --muted: #8b96b8;
+      --ring: #3b82f6;
+      --ring-bg: rgba(255, 255, 255, 0.08);
+      --card-border: rgba(70, 82, 150, 0.28);
     }
     * { box-sizing: border-box; }
     html, body {
       margin: 0;
       min-height: 100%;
       height: 100%;
-      background: radial-gradient(ellipse 120% 80% at 50% -20%, rgba(100, 180, 255, 0.18), transparent 55%),
-        linear-gradient(165deg, var(--blue-top) 0%, var(--blue-bottom) 100%);
+      background:
+        radial-gradient(900px 480px at 18% 0%, rgba(37, 99, 235, 0.12), transparent 55%),
+        radial-gradient(700px 400px at 92% 12%, rgba(22, 163, 74, 0.06), transparent 50%),
+        linear-gradient(180deg, #121428 0%, var(--bg) 100%);
       color: var(--text);
-      font-family: system-ui, "Segoe UI", Roboto, sans-serif;
+      font-family: "Segoe UI", system-ui, sans-serif;
     }
     .wrap {
       min-height: 100%;
@@ -43,7 +44,7 @@
       gap: clamp(1rem, 3vw, 1.75rem);
       max-width: min(42rem, 94vw);
       padding: clamp(0.75rem, 2vw, 1.25rem) clamp(1rem, 3vw, 1.75rem);
-      background: var(--card);
+      background: rgba(26, 30, 55, 0.96);
       border: 1px solid var(--card-border);
       border-radius: 14px;
       box-shadow: 0 12px 40px rgba(0, 0, 0, 0.25);
@@ -97,6 +98,7 @@
       font-weight: 800;
       letter-spacing: 0.04em;
       line-height: 1.05;
+      color: #7dd3fc;
       text-shadow: 0 2px 12px rgba(0, 0, 0, 0.35);
     }
     .brand-tag {
@@ -112,8 +114,8 @@
       min-height: 11rem;
       max-height: 36vh;
       overflow: hidden;
-      background: rgba(0, 0, 0, 0.28);
-      border: 1px solid rgba(255, 255, 255, 0.1);
+      background: var(--card);
+      border: 1px solid var(--card-border);
       border-radius: 10px;
       padding: 0.95rem 1.1rem;
       font-family: ui-monospace, "Cascadia Code", "Consolas", monospace;

@@ -69,7 +69,13 @@
         <Control Id="KeyLabel" Type="Text" X="25" Y="161" Width="320" Height="12" Text="Connection Key:" />
         <Control Id="KeyEdit" Type="Edit" X="25" Y="174" Width="320" Height="18" Property="MANAGER_JOIN_KEY" />
 
-        <Control Id="SkipCertCheck" Type="CheckBox" X="25" Y="198" Width="320" Height="22" Property="MANAGER_SKIP_CERT_VERIFY" CheckBoxValue="1" Text="Do not verify Manager TLS certificate (self-signed, private CA, or internal HTTPS)" />
+        <!-- Default: OFF. We deliberately do not preselect this. Skipping
+             cert verification disables the only protection the agent has
+             against a network attacker impersonating the Manager. The
+             property is set to "0" in Product.wxs when the user does not
+             tick the box, so the registry value is always written. -->
+        <Control Id="SkipCertCheck" Type="CheckBox" X="25" Y="198" Width="320" Height="14" Property="MANAGER_SKIP_CERT_VERIFY" CheckBoxValue="1" Text="Do not verify Manager TLS certificate (advanced)" />
+        <Control Id="SkipCertWarn" Type="Text" X="40" Y="214" Width="305" Height="20" NoPrefix="yes" Text="{\BsafeWarnFont}Warning: Disables protection against impersonation. Only enable for self-signed or private-CA Managers on a trusted network." />
 
         <Control Id="BottomLine" Type="Line" X="0" Y="234" Width="370" Height="0" />
         <Control Id="BakBtn" Type="PushButton" X="180" Y="243" Width="56" Height="17" Text="&amp;Back">

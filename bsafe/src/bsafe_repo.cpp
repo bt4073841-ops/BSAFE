@@ -212,22 +212,56 @@ static std::string read_text_file_best_effort(const fs::path& p) {
   return out;
 }
 
-static bool try_parse_lock_pid(const std::string& s, DWORD& pidOut) {
+static bool try_parse_lock_field(const std::string& s, const char* key, std::string& out) {
   std::istringstream iss(s);
   std::string line;
+  const size_t klen = strlen(key);
   while (std::getline(iss, line)) {
-    const char* k = "pid=";
-    if (line.rfind(k, 0) == 0) {
-      try {
-        unsigned long pid = std::stoul(line.substr(strlen(k)));
-        pidOut = (DWORD)pid;
-        return true;
-      } catch (...) {
-        return false;
-      }
+    if (line.size() >= klen && line.compare(0, klen, key) == 0 &&
+        (line.size() == klen || line[klen] == '=')) {
+      if (line.size() > klen + 1) out = line.substr(klen + 1);
+      else out.clear();
+      // Strip trailing CR.
+      while (!out.empty() && (out.back() == '\r' || out.back() == '\n')) out.pop_back();
+      return true;
     }
   }
   return false;
+}
+
+static bool try_parse_lock_pid(const std::string& s, DWORD& pidOut) {
+  std::string v;
+  if (!try_parse_lock_field(s, "pid", v)) return false;
+  try {
+    unsigned long pid = std::stoul(v);
+    pidOut = (DWORD)pid;
+    return true;
+  } catch (...) {
+    return false;
+  }
+}
+
+// Returns 0 when start time cannot be determined.
+static uint64_t process_start_time_100ns(DWORD pid) {
+  UniqueHandle ph(OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid));
+  if (!ph) return 0;
+  FILETIME ftCreate{}, ftExit{}, ftKernel{}, ftUser{};
+  if (!GetProcessTimes(ph.get(), &ftCreate, &ftExit, &ftKernel, &ftUser)) return 0;
+  ULARGE_INTEGER u{};
+  u.LowPart = ftCreate.dwLowDateTime;
+  u.HighPart = ftCreate.dwHighDateTime;
+  return (uint64_t)u.QuadPart;
+}
+
+static bool try_parse_lock_start(const std::string& s, uint64_t& startOut) {
+  std::string v;
+  if (!try_parse_lock_field(s, "start", v)) return false;
+  try {
+    startOut = (uint64_t)std::stoull(v);
+    return true;
+  } catch (...) {
+    return false;
+  }
 }
 
 static bool is_pid_running(DWORD pid) {
@@ -236,6 +270,41 @@ static bool is_pid_running(DWORD pid) {
   DWORD code = 0;
   if (!GetExitCodeProcess(ph.get(), &code)) return false;
   return code == STILL_ACTIVE;
+}
+
+// Lock is considered live if the recorded PID is running AND has the same
+// start time we recorded (defends against PID reuse). Either condition
+// failing on its own is not enough to call the lock stale, except when the
+// PID is not running at all.
+static bool lock_is_live(const std::string& lockText) {
+  DWORD pid = 0;
+  if (!try_parse_lock_pid(lockText, pid)) return false;
+  if (!is_pid_running(pid)) return false;
+  uint64_t recordedStart = 0;
+  if (!try_parse_lock_start(lockText, recordedStart)) {
+    // Older lock files only have pid; trust pid-running result.
+    return true;
+  }
+  uint64_t actualStart = process_start_time_100ns(pid);
+  if (actualStart == 0) {
+    // Could not query start time (permissions); assume live to be safe.
+    return true;
+  }
+  return actualStart == recordedStart;
+}
+
+// A long-running job is expected to bump the lock's mtime every kLockHeartbeatSecs.
+// If both the PID is gone AND the lock is older than kLockStaleSecs we consider it stale.
+static const int kLockHeartbeatSecs = 30;
+static const int kLockStaleSecs = 5 * 60;
+
+static bool lock_mtime_is_stale(const fs::path& lockPath) {
+  std::error_code ec;
+  auto t = fs::last_write_time(lockPath, ec);
+  if (ec) return false;  // be conservative: if we cannot stat it, do not reap
+  auto now = decltype(t)::clock::now();
+  auto age = std::chrono::duration_cast<std::chrono::seconds>(now - t).count();
+  return age > kLockStaleSecs;
 }
 
 RepoLock::RepoLock(const fs::path& repoRoot) : lockPath_(RepoLockPath(repoRoot)) {
@@ -257,9 +326,12 @@ RepoLock::RepoLock(const fs::path& repoRoot) : lockPath_(RepoLockPath(repoRoot))
     std::string info = read_text_file_best_effort(lockPath_);
     DWORD pid = 0;
     bool havePid = try_parse_lock_pid(info, pid);
-    bool running = havePid ? is_pid_running(pid) : false;
+    const bool live = lock_is_live(info);
+    const bool mtimeStale = lock_mtime_is_stale(lockPath_);
 
-    if (havePid && !running) {
+    // Treat as stale only if the PID/start signature is dead AND the heartbeat is past stale.
+    // A live process with a stale mtime should never have its lock reaped (it may be paused).
+    if (havePid && !live && mtimeStale) {
       std::error_code ec;
       const bool removed = fs::remove(lockPath_, ec);
       if (removed || ec == std::errc::no_such_file_or_directory) {
@@ -279,7 +351,7 @@ RepoLock::RepoLock(const fs::path& repoRoot) : lockPath_(RepoLockPath(repoRoot))
       oss << " lock info: " << info;
     }
     if (havePid) {
-      oss << " pid " << pid << (running ? " is running." : " is not running (lock may be stale).");
+      oss << " pid " << pid << (live ? " is running." : " is not running (lock may be stale).");
     }
     oss << " If no other BSAFE is running, delete " << narrow(lockPath_.wstring()) << " and retry.";
     throw std::runtime_error(oss.str());
@@ -289,15 +361,36 @@ RepoLock::RepoLock(const fs::path& repoRoot) : lockPath_(RepoLockPath(repoRoot))
 created:
   DWORD pid = GetCurrentProcessId();
   std::wstring ts = iso_utc_now();
+  uint64_t startTime = process_start_time_100ns(pid);
   std::ostringstream oss;
   oss << "pid=" << pid << "\n";
+  oss << "start=" << startTime << "\n";
   oss << "ts=" << narrow(ts) << "\n";
   const std::string s = oss.str();
   write_all(h_.get(), s.data(), s.size());
   flush_handle(h_.get());
+
+  // Spawn a heartbeat thread that bumps the lock-file mtime every kLockHeartbeatSecs
+  // so other processes can distinguish a live but quiet job from a dead one.
+  hbStop_ = std::make_shared<std::atomic<bool>>(false);
+  hbThread_ = std::make_shared<std::thread>([path = lockPath_, stop = hbStop_]() {
+    while (!stop->load()) {
+      for (int i = 0; i < kLockHeartbeatSecs * 10 && !stop->load(); ++i) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(100));
+      }
+      if (stop->load()) break;
+      std::error_code ec;
+      auto now = fs::file_time_type::clock::now();
+      fs::last_write_time(path, now, ec);
+    }
+  });
 }
 
 RepoLock::~RepoLock() {
+  if (hbStop_) hbStop_->store(true);
+  if (hbThread_ && hbThread_->joinable()) {
+    try { hbThread_->join(); } catch (...) {}
+  }
   h_.reset();
   std::error_code ec;
   fs::remove(lockPath_, ec);
@@ -877,6 +970,30 @@ ChunkLoc PackStore::Put(const std::array<uint8_t,32>& sha, const uint8_t* data, 
   auto it = map_.find(key);
   if (it != map_.end()) {
     // Chunk content already in repo (same SHA). Return existing location; no duplicate write.
+    if (verifyOnReuse_) {
+      // Defense in depth: re-read the existing chunk and confirm its SHA still matches.
+      // Detects silent pack corruption before we promote a possibly-bad chunk into a new manifest.
+      const ChunkLoc& loc = it->second;
+      try {
+        const fs::path packPath = PackPath(repoRoot_, loc.packId);
+        UniqueHandle hp(CreateFileW(packPath.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr,
+                                     OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr));
+        if (!hp) {
+          throw std::runtime_error("verify_on_reuse: cannot open pack " + std::to_string(loc.packId));
+        }
+        std::vector<uint8_t> buf(loc.length);
+        ReadChunkPayload(hp.get(), loc, buf.data(), encryptionKey_ ? encryptionKey_->data() : nullptr);
+        std::array<uint8_t, 32> got = sha256_bytes(buf.data(), loc.length);
+        if (got != sha) {
+          throw std::runtime_error("verify_on_reuse: SHA mismatch for chunk in pack " +
+                                   std::to_string(loc.packId) +
+                                   " (repo corruption detected; refusing to reuse)");
+        }
+      } catch (const std::exception& e) {
+        Log::Error("repo", std::string("verify_on_reuse failed: ") + e.what());
+        throw;
+      }
+    }
     if (storedNew) *storedNew = false;
     return it->second;
   }

@@ -32,10 +32,14 @@ bool ReadChangedFileIds(const std::wstring& volumeDevice,
 // Given a snapshot volume device (for example \\?\GLOBALROOT\Device\HarddiskVolumeShadowCopyN),
 // open files by id and collect their physical extents (LCN runs) in byte offsets on the volume.
 // Sparse runs (LCN = -1) are ignored.
+// Files that cannot be opened (deleted, locked) are silently skipped; their count is
+// returned in outSkipped so the caller can log it.  Returns false only on hard failures
+// (volume handle, aggregate limit breach).
 bool CollectFileExtentsOnSnapshot(const std::wstring& snapshotVolumeDevice,
                                   uint32_t bytesPerCluster,
                                   const std::vector<uint64_t>& fileIds,
-                                  std::vector<std::pair<uint64_t, uint64_t>>& outExtents);
+                                  std::vector<std::pair<uint64_t, uint64_t>>& outExtents,
+                                  uint64_t& outSkipped);
 
 } // namespace NtfsUsn
 

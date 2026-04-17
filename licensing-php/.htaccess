@@ -37,9 +37,42 @@ DirectoryIndex index.php index.html
     RewriteRule ^ index.php [L,QSA]
 </IfModule>
 
-# Block direct access to sensitive and debug files
-<FilesMatch "^(config\.php|config\.sample\.php|config\.php\.bak|config\.php\.old|schema\.sql|jwt\.php|auth\.php|bsafebugs\.php|test\.php|\.htpasswd|\.env|\.env\.local|\.env\.bak|\.env\.backup)$">
+# Block direct access to sensitive and debug files. Only the public entry
+# points (index.php, admin.php, api.php) and explicitly served assets in
+# public/ should be reachable. Every PHP module that is meant to be
+# included from index.php (router.php, dev_server.php, storage_*.php, the
+# entire includes/ tree, etc.) is denied here so attackers cannot front-run
+# the front controller and bypass session/CSRF/auth setup.
+<FilesMatch "^(config\.php|config\.sample\.php|config\.php\.bak|config\.php\.old|schema\.sql|jwt\.php|auth\.php|bsafebugs\.php|test\.php|router\.php|dev_server\.php|storage_pdo\.php|storage_json\.php|update_checker\.php|sample-cron\.php|setup\.php|\.htpasswd|\.env|\.env\.local|\.env\.bak|\.env\.backup|composer\.json|composer\.lock|package\.json|package-lock\.json)$">
     <IfModule mod_authz_core.c>
         Require all denied
     </IfModule>
+    <IfModule !mod_authz_core.c>
+        Order allow,deny
+        Deny from all
+    </IfModule>
 </FilesMatch>
+
+# Deny the entire includes/ tree and migrations/. These are PHP modules that
+# only make sense when included from index.php / admin.php / api.php.
+<FilesMatch "\.(sql|md|sample|bak|old|orig|swp|swo|tmp|inc|log)$">
+    <IfModule mod_authz_core.c>
+        Require all denied
+    </IfModule>
+    <IfModule !mod_authz_core.c>
+        Order allow,deny
+        Deny from all
+    </IfModule>
+</FilesMatch>
+
+<IfModule mod_alias.c>
+    RedirectMatch 404 ^/(includes|migrations|lic-data)(/.*)?$
+</IfModule>
+
+# Belt and braces: also block via mod_rewrite for hosts that ignore the alias
+# block above. RewriteRule runs before FilesMatch / Require for many setups.
+<IfModule mod_rewrite.c>
+    RewriteEngine On
+    RewriteRule ^/?(includes|migrations|lic-data)(/.*)?$ - [F,L]
+    RewriteRule ^/?(router|dev_server|storage_pdo|storage_json|update_checker|sample-cron|setup)\.php$ - [F,L]
+</IfModule>

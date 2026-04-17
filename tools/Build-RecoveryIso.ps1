@@ -25,6 +25,9 @@
   Optional drive letter for a bootable USB stick (e.g. I or I:). Uses MakeWinPEMedia /ufd instead of /iso.
   The tool formats that drive (you will get a confirmation unless -ForceMedia).
 
+.PARAMETER RecoveryIsoPath
+  When building an ISO (no -UsbDrive), full path or path relative to the repo root for the output .iso file (default: dist\BSAFE-Recovery.iso).
+
 .PARAMETER ForceMedia
   Passes /f to MakeWinPEMedia: skip format/overwrite confirmation (USB or ISO).
 
@@ -71,6 +74,7 @@ param(
     [string] $StagingName = "BSAFE",
     [switch] $SkipIso,
     [string] $UsbDrive = "",
+    [string] $RecoveryIsoPath = "",
     [switch] $ForceMedia,
     [string] $UsbVolumeLabel = "BSAFE Recovery",
     [switch] $SkipWinPePowerShell,
@@ -926,6 +930,26 @@ See: https://learn.microsoft.com/en-us/windows-hardware/get-started/adk-install
 "@
 }
 
+function Add-BsafeOscdimgFolderToSessionPath {
+    param([string] $OscdimgCandidate)
+    if ([string]::IsNullOrWhiteSpace($OscdimgCandidate)) { return }
+    try {
+        $dir = [System.IO.Path]::GetFullPath($OscdimgCandidate.Trim().TrimEnd('\', '/'))
+    }
+    catch {
+        return
+    }
+    if (-not (Test-Path -LiteralPath $dir -PathType Container)) { return }
+    $oscExe = Join-Path $dir 'oscdimg.exe'
+    if (-not (Test-Path -LiteralPath $oscExe)) { return }
+    $sep = [IO.Path]::PathSeparator
+    $tail = [string]$env:PATH
+    if ($tail.StartsWith($dir + $sep, [StringComparison]::OrdinalIgnoreCase)) { return }
+    if ([string]::Equals($tail, $dir, [StringComparison]::OrdinalIgnoreCase)) { return }
+    $env:PATH = $dir + $sep + $tail
+    Write-Host "ADK: prepended Oscdimg to PATH for MakeWinPEMedia (oscdimg): $dir" -ForegroundColor DarkGray
+}
+
 function Invoke-BsafeCopype {
     param(
         [Parameter(Mandatory = $true)] [string] $Arch,
@@ -988,6 +1012,50 @@ function Invoke-BsafeMakeWinPeMedia {
     if (-not [string]::IsNullOrWhiteSpace($kreMk)) {
         Set-BsafeAdkDandIEnvironmentFromAssessmentKitRoot -AssessmentKitRoot $kreMk
     }
+
+    # MakeWinPEMedia /iso invokes oscdimg.exe; PATH must include Deployment Tools\...\Oscdimg even when
+    # MakeWinPEMedia.cmd lives under Windows Preinstallation Environment (split ADK layout).
+    try {
+        if (-not [string]::IsNullOrWhiteSpace($env:OSCDImgRoot)) {
+            Add-BsafeOscdimgFolderToSessionPath -OscdimgCandidate $env:OSCDImgRoot
+        }
+    }
+    catch { /* ignore */ }
+    if (-not [string]::IsNullOrWhiteSpace($script:BsafeResolvedCopypePath)) {
+        try {
+            $coDir = [System.IO.Path]::GetDirectoryName($script:BsafeResolvedCopypePath)
+            Add-BsafeOscdimgFolderToSessionPath -OscdimgCandidate $coDir
+        }
+        catch { /* ignore */ }
+    }
+    try {
+        $probeMk = if (-not [string]::IsNullOrWhiteSpace($script:BsafeResolvedMakeWinPePath)) {
+            $script:BsafeResolvedMakeWinPePath
+        }
+        else {
+            $mkProbeForKit
+        }
+        $kitFromMk = if (-not [string]::IsNullOrWhiteSpace($probeMk)) {
+            Get-BsafeAssessmentKitRootFromPath -Path $probeMk
+        }
+        else {
+            $null
+        }
+        if (-not [string]::IsNullOrWhiteSpace($kitFromMk)) {
+            $archOsc = if (-not [string]::IsNullOrWhiteSpace($script:BsafeChosenWinPeArch)) {
+                $script:BsafeChosenWinPeArch
+            }
+            else {
+                'amd64'
+            }
+            Add-BsafeOscdimgFolderToSessionPath -OscdimgCandidate (Join-Path $kitFromMk (Join-Path 'Deployment Tools' (Join-Path $archOsc 'Oscdimg')))
+            if ($archOsc -eq 'amd64') {
+                Add-BsafeOscdimgFolderToSessionPath -OscdimgCandidate (Join-Path $kitFromMk 'Deployment Tools\x64\Oscdimg')
+            }
+        }
+    }
+    catch { /* ignore */ }
+
     if (-not [string]::IsNullOrWhiteSpace($script:BsafeResolvedMakeWinPePath)) {
         $mkDir = [System.IO.Path]::GetDirectoryName($script:BsafeResolvedMakeWinPePath)
         if ([string]::IsNullOrWhiteSpace($mkDir)) {
@@ -1655,7 +1723,16 @@ if ($UsbDest) {
     Write-Host "Drop driver packages under: $UsbDriversDir" -ForegroundColor Green
     Write-Host "Bootable USB: $UsbDest" -ForegroundColor Green
 } else {
-    $IsoOut = Join-Path $RepoRoot "dist\BSAFE-Recovery.iso"
+    $rip = ([string]$RecoveryIsoPath).Trim().Trim('"')
+    if ([string]::IsNullOrWhiteSpace($rip)) {
+        $IsoOut = Join-Path $RepoRoot "dist\BSAFE-Recovery.iso"
+    }
+    elseif ([System.IO.Path]::IsPathRooted($rip)) {
+        $IsoOut = [System.IO.Path]::GetFullPath($rip)
+    }
+    else {
+        $IsoOut = [System.IO.Path]::GetFullPath((Join-Path $RepoRoot $rip))
+    }
     $IsoParent = Split-Path $IsoOut -Parent
     if (-not (Test-Path $IsoParent)) { New-Item -ItemType Directory -Path $IsoParent -Force | Out-Null }
 

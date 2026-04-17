@@ -182,3 +182,14 @@ add_test(
           -DOUT=${CMAKE_CURRENT_BINARY_DIR}/restore-golden-out.bin
           -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/RestoreGoldenTest.cmake
 )
+
+# C1 regression: refuse manifests whose parent reference escapes the
+# repo's manifests/ directory. See ManifestTraversalGuardTest.cmake.
+add_test(
+  NAME bsafe-recovery-c1-traversal-guard
+  COMMAND ${CMAKE_COMMAND}
+          -DEXE=$<TARGET_FILE:bsafe-recovery>
+          -DSOURCE_REPO=${CMAKE_CURRENT_SOURCE_DIR}/testdata/get_fixture_repo
+          -DOUT_DIR=${CMAKE_CURRENT_BINARY_DIR}
+          -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/ManifestTraversalGuardTest.cmake
+)

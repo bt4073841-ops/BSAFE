@@ -121,30 +121,66 @@ function locale_from_accept_language(string $header): array {
 }
 
 /**
- * Get country from IP using ip-api.com (free, no key).
- * Returns country code or null on failure.
+ * Get country from IP. Defaults to https://ipapi.co/{ip}/country/ which is
+ * free, no key, and HTTPS-only. Previously this used http://ip-api.com which
+ * leaked the visitor IP to a third party in cleartext and allowed a network
+ * attacker to tamper with the country code (and thus the displayed currency).
+ *
+ * Operators can override the URL via BSAFE_GEOIP_URL (must be https://) if
+ * they have a paid key for a different provider. The {IP} placeholder gets
+ * replaced with the urlencoded IP. The response is parsed as either a JSON
+ * object containing a country/countryCode field, or as a single line of text.
+ *
+ * Returns country code or null on failure / private IP.
  */
 function locale_country_from_ip(string $ip): ?string {
     $ip = trim($ip);
     if ($ip === '' || $ip === '127.0.0.1' || $ip === '::1' || strpos($ip, '192.168.') === 0 || strpos($ip, '10.') === 0) {
         return null;
     }
-    $url = 'http://ip-api.com/json/' . urlencode($ip) . '?fields=countryCode';
+    if (filter_var($ip, FILTER_VALIDATE_IP) === false) {
+        return null;
+    }
+    $tmpl = (string) (getenv('BSAFE_GEOIP_URL') ?: 'https://ipapi.co/{IP}/country/');
+    if (strncmp($tmpl, 'https://', 8) !== 0) {
+        // Refuse to fall back to plaintext geolocation; better no answer than
+        // leaking the visitor IP and accepting an attacker-controlled answer.
+        error_log('locale_detect: BSAFE_GEOIP_URL must be https://; got ' . $tmpl);
+        return null;
+    }
+    $url = str_replace('{IP}', urlencode($ip), $tmpl);
     $ctx = stream_context_create([
         'http' => [
             'timeout' => 2,
             'ignore_errors' => true,
+            'header' => "User-Agent: BSAFE-Licensing\r\n",
+        ],
+        'ssl' => [
+            'verify_peer' => true,
+            'verify_peer_name' => true,
+            'allow_self_signed' => false,
         ],
     ]);
     $raw = @file_get_contents($url, false, $ctx);
-    if ($raw === false) {
+    if ($raw === false || $raw === '') {
         return null;
     }
+    $code = '';
     $data = json_decode($raw, true);
-    if (!is_array($data) || !isset($data['countryCode'])) {
+    if (is_array($data)) {
+        $code = (string) ($data['country'] ?? $data['countryCode'] ?? $data['country_code'] ?? '');
+    }
+    if ($code === '') {
+        // Some endpoints (e.g. ipapi.co/{ip}/country/) return plain text.
+        $line = trim((string) strtok($raw, "\n"));
+        if (preg_match('/^[A-Za-z]{2}$/', $line)) {
+            $code = $line;
+        }
+    }
+    if ($code === '' || !preg_match('/^[A-Za-z]{2}$/', $code)) {
         return null;
     }
-    return strtoupper((string) $data['countryCode']);
+    return strtoupper($code);
 }
 
 /** USD to other currency rates (1 USD = X). Fallback when live API unavailable. */
@@ -270,10 +306,7 @@ function locale_get_live_usd_rates(?string $cachePath = null): ?array {
                 'last_fetch_attempt' => $now,
             ];
             if ($path !== '') {
-                $dir = dirname($path);
-                if ($dir !== '' && (is_dir($dir) || @mkdir($dir, 0755, true))) {
-                    @file_put_contents($path, json_encode($payload));
-                }
+                _locale_write_cache_locked($path, $payload);
             }
             return $rates;
         }
@@ -290,12 +323,42 @@ function locale_get_live_usd_rates(?string $cachePath = null): ?array {
                 }
                 $payload = is_array($data) ? $data : [];
                 $payload['last_fetch_attempt'] = $now;
-                @file_put_contents($path, json_encode($payload));
+                _locale_write_cache_locked($path, $payload);
                 return $rates;
             }
         }
     }
     return null;
+}
+
+/**
+ * Write the locale rate cache atomically under an exclusive flock so two
+ * concurrent requests don't interleave a partial write that the next request
+ * then fails to json_decode (and therefore re-fetches Frankfurter for, busting
+ * the throttle and leaking our outbound traffic pattern). Best-effort: on any
+ * failure we silently bail rather than throw, since the cache is a hint.
+ */
+function _locale_write_cache_locked(string $path, array $payload): void {
+    $dir = dirname($path);
+    if ($dir === '' || (!is_dir($dir) && !@mkdir($dir, 0755, true))) {
+        return;
+    }
+    $encoded = json_encode($payload);
+    if ($encoded === false) {
+        return;
+    }
+    $fp = @fopen($path, 'cb');
+    if ($fp === false) {
+        return;
+    }
+    if (@flock($fp, LOCK_EX)) {
+        @ftruncate($fp, 0);
+        @rewind($fp);
+        @fwrite($fp, $encoded);
+        @fflush($fp);
+        @flock($fp, LOCK_UN);
+    }
+    @fclose($fp);
 }
 
 /**

@@ -1,0 +1,53 @@
+#!/bin/sh
+# Lightdm session-setup-script. Runs as root, in the X session's environment,
+# AFTER the X server is accepting clients and BEFORE the user xsession script.
+#
+# Goal: from the moment X owns the framebuffer the only visible artifact is
+# the same BSAFE splash that Plymouth was holding. No xsetroot dark color, no
+# default X cursor jitter, no exposed root window. Together with
+# `plymouth quit --retain-splash` and `vt.handoff=7` this makes the
+# spinner -> Linux X -> kiosk transition look like one app.
+set +e
+
+export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+DISPLAY="${DISPLAY:-:0}"
+export DISPLAY
+
+LOG=/tmp/bsafe-x-setup.log
+{
+  date -Is 2>/dev/null || date
+  echo "bsafe-x-session-setup: DISPLAY=$DISPLAY USER=${USER:-} XAUTHORITY=${XAUTHORITY:-}"
+} >>"$LOG" 2>/dev/null || true
+
+# Wait briefly for the X socket. session-setup-script normally runs with X
+# ready, but on slow TCG it can race with /tmp/.X11-unix/X0 creation.
+i=0
+while [ "$i" -lt 80 ]; do
+  if [ -S /tmp/.X11-unix/X0 ] && xset -display "$DISPLAY" q >/dev/null 2>&1; then
+    break
+  fi
+  i=$((i + 1))
+  sleep 0.05
+done
+
+SPLASH=/usr/share/bsafe-recovery/splash.png
+
+# Paint the BSAFE splash on the X root immediately. feh first (correct
+# scaling), then a solid colour fallback that matches the splash background
+# blue so the transition is still seamless if feh / splash.png are missing.
+if command -v feh >/dev/null 2>&1 && [ -f "$SPLASH" ]; then
+  feh --bg-fill "$SPLASH" >>"$LOG" 2>&1 || \
+    xsetroot -solid '#1f5c8f' >>"$LOG" 2>&1 || true
+else
+  xsetroot -solid '#1f5c8f' >>"$LOG" 2>&1 || true
+fi
+
+# Hide the pointer until the kiosk is ready. xsetroot sets the root cursor;
+# the lightdm cursor theme normally clobbers this back to "watch" or the
+# default arrow, so we explicitly use a transparent cursor when xsetroot
+# can replace the bitmap. Falls back to a static arrow on minimal builds.
+if command -v xsetroot >/dev/null 2>&1; then
+  xsetroot -cursor_name left_ptr >>"$LOG" 2>&1 || true
+fi
+
+exit 0

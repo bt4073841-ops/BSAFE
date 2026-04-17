@@ -212,8 +212,33 @@ public partial class MainWindow
     }
 
     /// <summary>WinPE: <c>wpeutil</c>. Full Windows: <c>shutdown.exe</c>.</summary>
+    /// <remarks>
+    /// E4: a single click on the toolbar shut down/restart icons used to power
+    /// the machine off immediately, which is dangerous mid-restore (a
+    /// half-written volume is unbootable, and re-running the restore loses
+    /// the in-progress state). We now require explicit confirmation in a
+    /// modal dialog before invoking wpeutil/shutdown.exe. The dialog spells
+    /// out the action and warns about in-flight restores; the user must click
+    /// "Yes" to proceed.
+    /// </remarks>
     private void RunRecoveryShutdownOrReboot(bool isReboot)
     {
+        var verb = isReboot ? "Restart" : "Shut down";
+        var lower = isReboot ? "restart" : "shut down";
+        var prompt =
+            $"{verb} this recovery environment now?\n\n" +
+            $"Any restore, verification, or download in progress will be interrupted and may " +
+            $"leave the target volume unbootable until you re-run the operation. Save your " +
+            $"work and let active jobs finish before you {lower}.";
+        var result = System.Windows.MessageBox.Show(
+            this,
+            prompt,
+            $"Confirm {lower}",
+            System.Windows.MessageBoxButton.YesNo,
+            System.Windows.MessageBoxImage.Warning,
+            System.Windows.MessageBoxResult.No);
+        if (result != System.Windows.MessageBoxResult.Yes) return;
+
         var sys = Environment.GetFolderPath(Environment.SpecialFolder.System);
         var wpe = Path.Combine(sys, "wpeutil.exe");
         if (File.Exists(wpe))

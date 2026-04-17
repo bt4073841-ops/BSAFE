@@ -290,6 +290,14 @@ let dashWsReady = false;
 let dashWsReconnectTimer = null;
 const dashWsPending = {};  // reqId -> { resolve, reject, timer }
 
+// E3: track the highest event sequence we've successfully processed so we
+// can ask the manager for a delta on reconnect instead of either (a)
+// silently missing events that fired during the gap or (b) doing a full
+// /api/* refresh on every disconnect blip. dashWsLastSeq is null until we
+// see our first sequenced frame from the server.
+let dashWsLastSeq = null;
+let dashWsResuming = false;
+
 function dashWsConnect() {
   if (dashWs && (dashWs.readyState === WebSocket.CONNECTING || dashWs.readyState === WebSocket.OPEN)) return;
   const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
@@ -300,7 +308,18 @@ function dashWsConnect() {
     if (dashWsReconnectTimer) { clearTimeout(dashWsReconnectTimer); dashWsReconnectTimer = null; }
     // Subscribe to all agent events for the dashboard overview
     dashWs.send(JSON.stringify({ type: 'subscribe', machine: '*' }));
-    refresh();
+    if (dashWsLastSeq != null) {
+      // E3: ask the manager to replay any events that were broadcast while
+      // we were disconnected. dashWsResuming gates the initial /api/* full
+      // refresh: if the server can satisfy the resume, we skip the heavy
+      // refresh; if not (resume_failed or no seq buffered), we fall back.
+      dashWsResuming = true;
+      try { dashWs.send(JSON.stringify({ type: 'resume', last_seq: dashWsLastSeq })); } catch (_) { dashWsResuming = false; }
+      var info = document.getElementById('refreshInfo');
+      if (info) info.textContent = 'Reconnecting - catching up';
+    } else {
+      refresh();
+    }
     touchLiveIndicator();
   };
 
@@ -380,6 +399,14 @@ function touchLiveIndicator() {
 function dashWsDispatch(msg) {
   var type = msg.type || '';
 
+  // E3: every server-originated broadcast carries a monotonic "seq" field.
+  // Record the latest one we've seen so a future reconnect can ask for the
+  // delta. Non-broadcast frames (ipc_result, hello, ping, resync, resume_*)
+  // don't carry seq, which is fine; we just don't update.
+  if (typeof msg.seq === 'number' && (dashWsLastSeq == null || msg.seq > dashWsLastSeq)) {
+    dashWsLastSeq = msg.seq;
+  }
+
   if (type === 'ipc_result') {
     var reqId = msg.reqId || '';
     var pending = dashWsPending[reqId];
@@ -454,11 +481,51 @@ function dashWsDispatch(msg) {
     return;
   }
   if (type === 'hello') {
-    // Connection confirmed
+    // E3: prime our seq cursor on first connect so we don't try to resume
+    // from 0 (which would either replay every buffered event or, more
+    // commonly, be older than the ring window and force a full refresh).
+    if (dashWsLastSeq == null && typeof msg.current_seq === 'number') {
+      dashWsLastSeq = msg.current_seq;
+    }
+    return;
+  }
+  if (type === 'resume_complete') {
+    // E3: server replayed everything we missed. Re-render from the merged
+    // state and skip the full refresh that would otherwise fire on
+    // reconnect.
+    dashWsResuming = false;
+    try { console.log('Manager resume complete: replayed=' + (msg.replayed || 0)); } catch (_) {}
+    touchLiveIndicator();
+    renderSummary(); renderActivity(); renderAgents(); renderMachines(); renderTable();
+    if (selMachine) renderMachinePanel();
+    return;
+  }
+  if (type === 'resume_failed') {
+    // E3: requested seq is older than the manager's ring buffer (we were
+    // offline too long, or the server restarted). Fall back to a full
+    // /api/* refresh and re-anchor to the server's current seq.
+    dashWsResuming = false;
+    if (typeof msg.current === 'number') dashWsLastSeq = msg.current;
+    try { console.warn('Manager resume failed (' + (msg.reason || '') + '), doing full refresh'); } catch (_) {}
+    if (typeof debouncedRefresh === 'function') debouncedRefresh();
+    var infoR = document.getElementById('refreshInfo');
+    if (infoR) infoR.textContent = 'Reconnected - refreshing';
     return;
   }
   if (type === 'ping') {
     if (dashWs && dashWsReady) dashWs.send(JSON.stringify({ type: 'pong' }));
+    return;
+  }
+  if (type === 'resync') {
+    // E2: the manager's per-client outbox overflowed (we couldn't keep up
+    // with the live event stream), so it dropped the queue and is asking
+    // us to re-fetch. Schedule a full refresh so the dashboard ends up
+    // consistent with server state instead of rendering stale data.
+    try { console.warn('Manager requested resync:', msg.reason || ''); } catch (_) {}
+    if (typeof msg.current_seq === 'number') dashWsLastSeq = msg.current_seq;  // E3: re-anchor
+    if (typeof debouncedRefresh === 'function') debouncedRefresh();
+    var info = document.getElementById('refreshInfo');
+    if (info) info.textContent = 'Resyncing (server backlog overflow)';
     return;
   }
 }

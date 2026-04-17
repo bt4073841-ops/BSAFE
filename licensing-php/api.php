@@ -157,6 +157,21 @@ $privateKeyPem = '';
 if (extension_loaded('openssl')) {
     $privateKeyPath = $cfg['private_key'] ?? ($dataDir . '/license_private_key.pem');
     if (!is_file($privateKeyPath)) {
+        // Auto-generating the license signing key is fine for dev, but in
+        // production it is dangerous: a fresh key invalidates every entitlement
+        // JWT and silently divorces the server from any agent that has cached
+        // the previous public key. Refuse to auto-generate unless the operator
+        // has explicitly opted in, OR the site is in dev mode (no canonical
+        // https site_url, or BSAFE_DEV=1).
+        $allowAutoGen = (getenv('BSAFE_ALLOW_KEY_AUTOGEN') === '1')
+            || (getenv('BSAFE_DEV') === '1')
+            || stripos((string) ($cfg['site_url'] ?? ''), 'https://') !== 0;
+        if (!$allowAutoGen) {
+            error_log('[BSAFE] Refusing to auto-generate license private key in production. Configure private_key= in config.php (existing key) or set BSAFE_ALLOW_KEY_AUTOGEN=1 to allow first-run generation. path=' . $privateKeyPath);
+            http_response_code(500);
+            echo json_encode(['error' => 'License signing key missing. Server is not provisioned. Contact administrator.']);
+            exit;
+        }
         $key = openssl_pkey_new([
             'private_key_bits' => 2048,
             'private_key_type' => OPENSSL_KEYTYPE_RSA,
@@ -170,6 +185,8 @@ if (extension_loaded('openssl')) {
         if (is_resource($key)) {
             openssl_free_key($key);
         }
+        @chmod($privateKeyPath, 0600);
+        error_log('[BSAFE] Generated new license private key at ' . $privateKeyPath . ' (BSAFE_ALLOW_KEY_AUTOGEN/BSAFE_DEV/non-https set). Distribute the new public key to all agents.');
     }
     $privateKeyPem = file_get_contents($privateKeyPath);
     if ($privateKeyPem === false) {
@@ -384,6 +401,9 @@ if ($method === 'POST' && $path === '/api/auth/signup/verify-code') {
         ['email' => $pendingEmail, 'userId' => $uid, 'method' => 'signup'],
         ['ip' => $ip, 'ua' => $_SERVER['HTTP_USER_AGENT'] ?? '']
     )), $now);
+    if (session_status() === PHP_SESSION_ACTIVE) {
+        @session_regenerate_id(true);
+    }
     $token = bsafe_session_jwt_sign($authSecret, $uid, $pendingEmail);
     header('Set-Cookie: bsafe_auth=' . rawurlencode($token) . '; Path=/; HttpOnly' . bsafe_auth_cookie_attrs());
     echo json_encode(['status' => 'ok', 'token' => $token]);
@@ -476,7 +496,7 @@ $plans = [
     ['id' => 'home', 'name' => 'Home', 'description' => 'Small setup. Full features.', 'minMachines' => 1, 'maxMachines' => 10, 'maxRepoBytes' => 5 * 1024**4, 'canRemoteCommand' => true, 'canBareMetal' => true, 'canDelta' => true, 'canEncryption' => true, 'priceCents' => 799, 'priceCentsPerpetual' => 48000],
     ['id' => 'small_business', 'name' => 'Small Business', 'description' => 'Higher seat limits for growing teams.', 'minMachines' => 11, 'maxMachines' => 100, 'maxRepoBytes' => 100 * 1024**4, 'canRemoteCommand' => true, 'canBareMetal' => true, 'canDelta' => true, 'canEncryption' => true, 'priceCents' => 699, 'priceCentsPerpetual' => 42000],
     ['id' => 'enterprise', 'name' => 'Enterprise', 'description' => 'High volume. Full features.', 'minMachines' => 101, 'maxMachines' => $UNLIMITED_MACHINES_PHP, 'maxRepoBytes' => 500 * 1024**4, 'canRemoteCommand' => true, 'canBareMetal' => true, 'canDelta' => true, 'canEncryption' => true, 'priceCents' => 599, 'priceCentsPerpetual' => 36000],
-    ['id' => 'trial', 'name' => 'Trial', 'description' => '1 week full operation, one per email.', 'minMachines' => 1, 'maxMachines' => 1, 'maxRepoBytes' => 250 * 1024**3, 'canRemoteCommand' => true, 'canBareMetal' => true, 'canDelta' => true, 'canEncryption' => true, 'priceCents' => 0],
+    ['id' => 'trial', 'name' => 'Trial', 'description' => '7 day full evaluation, 100 GB cap, one per email.', 'minMachines' => 1, 'maxMachines' => 1, 'maxRepoBytes' => 100 * 1024**3, 'canRemoteCommand' => true, 'canBareMetal' => true, 'canDelta' => true, 'canEncryption' => true, 'priceCents' => 0],
     ['id' => 'not_for_profit', 'name' => 'Nonprofit', 'description' => 'Verified nonprofits: 50% off Small Business per-seat rates. Apply on the Nonprofit signup page.', 'minMachines' => 1, 'maxMachines' => 20, 'maxRepoBytes' => 150 * 1024**4, 'canRemoteCommand' => true, 'canBareMetal' => true, 'canDelta' => true, 'canEncryption' => true, 'priceCents' => null, 'priceCentsPerpetual' => null],
     ['id' => 'reseller', 'name' => 'Reseller', 'description' => 'Volume licensing for partners. Apply for reseller pricing.', 'minMachines' => 1, 'maxMachines' => $UNLIMITED_MACHINES_PHP, 'maxRepoBytes' => 500 * 1024**4, 'canRemoteCommand' => true, 'canBareMetal' => true, 'canDelta' => true, 'canEncryption' => true, 'priceCents' => null, 'priceCentsPerpetual' => null],
 ];
@@ -649,9 +669,25 @@ function cmpSemver(?string $a, ?string $b): int {
     return 0;
 }
 
-function createEntitlementToken(string $privateKeyPem, string $issuer, string $audience, string $licenseId, string $licenseKey, array $plan, string $machineId): string {
+function createEntitlementToken(string $privateKeyPem, string $issuer, string $audience, string $licenseId, string $licenseKey, array $plan, string $machineId, string $licenseExpiresAt = ''): string {
     $iat = time();
     $exp = $iat + 24 * 3600;
+    // Cap the entitlement token at the license expiry. Without this cap, a
+    // trial refreshed at hour 167 of a 168 hour window would issue a token
+    // good for another 24 hours past trial expiry. By clamping exp to
+    // licenseExpiresAt (when present) the trial actually stops at the
+    // advertised time, even if the agent never calls refresh again.
+    if ($licenseExpiresAt !== '') {
+        $licExpTs = strtotime($licenseExpiresAt);
+        if ($licExpTs !== false && $licExpTs > $iat && $licExpTs < $exp) {
+            $exp = $licExpTs;
+        }
+    }
+    // jti is a server-generated unique id for this entitlement token. Agents
+    // accept and ignore unknown claims, so this is backwards compatible with
+    // existing deployed agents. Adding jti now lets a future server-side
+    // revocation list reject specific issued tokens (e.g. on machine takedown)
+    // without rotating the RSA signing key.
     $payload = [
         'sub' => $licenseId,
         'machineId' => $machineId,
@@ -670,7 +706,14 @@ function createEntitlementToken(string $privateKeyPem, string $issuer, string $a
         'aud' => $audience,
         'iat' => $iat,
         'exp' => $exp,
+        'jti' => bin2hex(random_bytes(16)),
     ];
+    // Carry the original license expiry so the agent can display
+    // "Trial expires in N days" even after the JWT exp has been clamped to
+    // a much shorter window. Empty string when license has no expiry.
+    if ($licenseExpiresAt !== '') {
+        $payload['licenseExpiresAt'] = $licenseExpiresAt;
+    }
     return bsafe_jwt_rs256_sign($payload, $privateKeyPem);
 }
 
@@ -785,6 +828,13 @@ if ($method === 'POST' && $path === '/api/auth/login') {
         exit;
     }
     $auth_audit('auth.login.success', ['email' => $userEmail, 'userId' => $userId, 'method' => 'password']);
+    if (session_status() === PHP_SESSION_ACTIVE) {
+        // Defense against session fixation: any PHP session id that existed
+        // before authentication (CSRF bootstrap, admin launch token, etc.) is
+        // rotated to a fresh id so a pre-set sessid attack cannot inherit the
+        // newly elevated session.
+        @session_regenerate_id(true);
+    }
     $token = bsafe_session_jwt_sign($authSecret, $userId, $userEmail);
     header('Set-Cookie: bsafe_auth=' . rawurlencode($token) . '; Path=/; HttpOnly' . bsafe_auth_cookie_attrs());
     $loginPayload = ['token' => $token];
@@ -849,6 +899,9 @@ if ($method === 'POST' && $path === '/api/auth/mfa/verify') {
     }
     $store->consumeEmailChallenge($mfaTicket, 'login_mfa');
     $auth_audit('auth.login.success', ['email' => $resultEmail, 'userId' => $resultUserId, 'method' => 'mfa']);
+    if (session_status() === PHP_SESSION_ACTIVE) {
+        @session_regenerate_id(true);
+    }
     $token = bsafe_session_jwt_sign($authSecret, $resultUserId, $resultEmail);
     header('Set-Cookie: bsafe_auth=' . rawurlencode($token) . '; Path=/; HttpOnly' . bsafe_auth_cookie_attrs());
     $mfaPayload = ['status' => 'ok', 'token' => $token];
@@ -921,17 +974,19 @@ if ($method === 'POST' && $path === '/api/auth/reset-password/request') {
         echo json_encode(['error' => 'Too many password reset requests. Try again tomorrow.']);
         exit;
     }
+    // Account-enumeration defense: always issue a reset ticket and always do the
+    // password-hash work so the response shape and timing are independent of
+    // whether the email exists. The challenge is only persisted (and the email
+    // only sent) for real users; verify will fail for synthetic tickets.
     $user = $store->findUserByEmail($email);
-    if (!$user) {
-        echo json_encode(['status' => 'ok']);
-        exit;
-    }
     $ticket = bin2hex(random_bytes(24));
     $code = str_pad((string) (random_int(0, 999999)), 6, '0', STR_PAD_LEFT);
     $codeHash = auth_hash_password($code);
-    $ecId = 'ec-' . auth_generate_license_key();
-    $store->insertEmailChallenge($ecId, $ticket, 'password_reset', $email, (string) ($user['id'] ?? ''), $codeHash, time() + 900, isoUtc());
-    bsafe_send_email($email, 'password_reset', $code, get_email_cfg($store, $cfg));
+    if ($user) {
+        $ecId = 'ec-' . auth_generate_license_key();
+        $store->insertEmailChallenge($ecId, $ticket, 'password_reset', $email, (string) ($user['id'] ?? ''), $codeHash, time() + 900, isoUtc());
+        bsafe_send_email($email, 'password_reset', $code, get_email_cfg($store, $cfg));
+    }
     echo json_encode(['status' => 'ok', 'reset_ticket' => $ticket]);
     exit;
 }
@@ -983,6 +1038,9 @@ if ($method === 'POST' && $path === '/api/auth/reset-password/verify') {
     if (method_exists($store, 'setUserMustChangePassword')) {
         $store->setUserMustChangePassword($resultUserId, false, isoUtc());
     }
+    // Invalidate every previously-issued portal session token for this user so
+    // a stolen cookie cannot survive a password reset.
+    bsafe_session_jwt_revoke_user($store, $resultUserId);
     echo json_encode(['status' => 'ok']);
     exit;
 }
@@ -1396,6 +1454,15 @@ if ($method === 'POST' && $path === '/api/account/password') {
         exit;
     }
     $store->updateUserPassword($userId, auth_hash_password($newPassword));
+    bsafe_session_jwt_revoke_user($store, $userId);
+    // Issue a fresh cookie so the current browser session does not get
+    // immediately logged out by its own change.
+    $userRow = $store->findUserById($userId);
+    $emailFresh = (string) ($userRow['email'] ?? '');
+    if ($emailFresh !== '') {
+        $newToken = bsafe_session_jwt_sign($authSecret, $userId, $emailFresh);
+        header('Set-Cookie: bsafe_auth=' . rawurlencode($newToken) . '; Path=/; HttpOnly' . bsafe_auth_cookie_attrs());
+    }
     echo json_encode(['status' => 'ok']);
     exit;
 }
@@ -1841,10 +1908,11 @@ if ($method === 'POST' && $path === '/api/reseller/purchase') {
         error_log('BSAFE audit: ' . $e->getMessage());
     }
     if ($out['created']) {
-        $volCents = 599 * $seats;
-        if ($volCents > 0) {
-            reseller_add_sale($dataDir, $resellerAccount['id'] ?? '', $volCents);
-        }
+        // Reseller volume is credited only when an actual settled payment is observed
+        // (Stripe checkout.session.completed / PayPal capture). The API purchase path
+        // creates licenses with amountCents = 0, so it does NOT count toward
+        // RESELLER_TIER_TARGETS. Comping or wholesale activity must go through
+        // a real payment or a separately audited admin action.
         echo json_encode(['status' => 'ok', 'licenseKey' => $out['licenseKey'], 'planId' => $plan['id'], 'seatLimit' => $seats]);
     } else {
         echo json_encode([
@@ -2383,6 +2451,20 @@ if ($method === 'POST' && $path === '/api/store/webhook') {
         echo json_encode(['error' => 'Webhook verification failed.']);
         exit;
     }
+    // Idempotency on event.id: Stripe will retry webhooks until they get a 2xx.
+    // If the same event arrives twice, we acknowledge but skip side effects.
+    $eventId = (string) ($event['id'] ?? '');
+    $eventType = (string) ($event['type'] ?? '');
+    if ($eventId !== '' && method_exists($store, 'markStripeEventProcessedIfNew')) {
+        try {
+            if (!$store->markStripeEventProcessedIfNew($eventId, $eventType, isoUtc())) {
+                echo json_encode(['received' => true, 'duplicate' => true]);
+                exit;
+            }
+        } catch (Throwable $e) {
+            error_log('[BSAFE Stripe webhook] event idempotency check failed: ' . $e->getMessage());
+        }
+    }
     if (($event['type'] ?? '') === 'checkout.session.completed') {
         $session = $event['data']['object'] ?? [];
         $userId = $session['metadata']['userId'] ?? '';
@@ -2508,6 +2590,65 @@ if ($method === 'POST' && $path === '/api/store/webhook') {
             }
         }
     }
+    if (($event['type'] ?? '') === 'charge.refunded' || ($event['type'] ?? '') === 'charge.dispute.created') {
+        $obj = $event['data']['object'] ?? [];
+        // Stripe charge object carries payment_intent + (for hosted checkout) the
+        // checkout session is reachable via metadata.checkout_session. Either id
+        // can land in our payments.provider_payment_id depending on flow; try both.
+        $candidates = [];
+        if (!empty($obj['payment_intent'])) $candidates[] = (string) $obj['payment_intent'];
+        if (!empty($obj['id'])) $candidates[] = (string) $obj['id'];
+        if (!empty($obj['charge'])) $candidates[] = (string) $obj['charge'];
+        if (!empty($obj['metadata']['checkout_session'])) $candidates[] = (string) $obj['metadata']['checkout_session'];
+        $foundLic = null;
+        foreach ($candidates as $cand) {
+            try {
+                $foundLic = $store->findLicenseByStripePaymentId($cand);
+            } catch (Throwable $e) {
+                $foundLic = null;
+            }
+            if ($foundLic) break;
+        }
+        $isDispute = ($event['type'] ?? '') === 'charge.dispute.created';
+        $reason = $isDispute ? 'dispute' : 'refund';
+        $alertSeverity = $isDispute ? 'critical' : 'warning';
+        if ($foundLic && !empty($foundLic['id'])) {
+            try {
+                $store->markLicenseRefunded((string) $foundLic['id'], $reason, isoUtc());
+                $store->addAuditEvent('billing.license_revoked', json_encode([
+                    'reason' => $reason,
+                    'licenseId' => $foundLic['id'],
+                    'userId' => $foundLic['userId'] ?? '',
+                    'stripeEventId' => $eventId,
+                    'amountRefunded' => (int) ($obj['amount_refunded'] ?? 0),
+                ]), isoUtc());
+            } catch (Throwable $e) {
+                error_log('[BSAFE Stripe webhook] revoke license: ' . $e->getMessage());
+            }
+            try {
+                $store->createAlert('alt-' . bin2hex(random_bytes(16)),
+                    isset($foundLic['userId']) ? (string) $foundLic['userId'] : null,
+                    'site', 'billing_revoke', $alertSeverity,
+                    'License revoked: ' . $reason,
+                    'A ' . $reason . ' was processed for license ' . substr((string) ($foundLic['licenseKey'] ?? ''), 0, 8) . '...; status set to refunded.',
+                    json_encode(['licenseId' => $foundLic['id'], 'eventType' => $event['type']]),
+                    isoUtc(), null);
+            } catch (Throwable $e) {
+                error_log('[BSAFE Stripe webhook] alert: ' . $e->getMessage());
+            }
+        } else {
+            try {
+                $store->createAlert('alt-' . bin2hex(random_bytes(16)), null, 'site',
+                    'billing_revoke_unmatched', $alertSeverity,
+                    ucfirst($reason) . ' received but license not matched',
+                    'Stripe ' . $event['type'] . ' arrived for ids ' . implode(',', $candidates) . ' but no payment row matched. Investigate manually.',
+                    json_encode(['candidates' => $candidates, 'eventId' => $eventId]),
+                    isoUtc(), null);
+            } catch (Throwable $e) {
+                error_log('[BSAFE Stripe webhook] alert: ' . $e->getMessage());
+            }
+        }
+    }
     if (($event['type'] ?? '') === 'invoice.payment_failed') {
         $invoice = $event['data']['object'] ?? [];
         $customerDetails = $invoice['customer_details'] ?? [];
@@ -2590,7 +2731,23 @@ if ($method === 'GET' && $path === '/api/store/paypal/return') {
     }
     $captures = $unit['payments']['captures'] ?? [];
     $firstCapture = $captures[0] ?? [];
-    $amountCents = (int) round((float) (($firstCapture['amount']['value'] ?? $unit['amount']['value'] ?? 0)) * 100);
+    // PayPal returns money as a JSON string ("12.34"). Avoid float math entirely;
+    // floats round badly at certain inputs ($179.95 etc) and a 1c discrepancy
+    // could let an attacker pay slightly less than the listed price. Parse the
+    // dotted-decimal string by hand into an integer cent count.
+    $amountStr = (string) ($firstCapture['amount']['value'] ?? $unit['amount']['value'] ?? '0');
+    $amountStr = trim($amountStr);
+    $amountCents = 0;
+    if (preg_match('/^(-?)(\d+)(?:\.(\d{1,2}))?$/', $amountStr, $am)) {
+        $whole = (int) $am[2];
+        $frac = isset($am[3]) ? str_pad($am[3], 2, '0') : '00';
+        $amountCents = $whole * 100 + (int) $frac;
+        if ($am[1] === '-') $amountCents = -$amountCents;
+    } elseif (function_exists('bcmul') && is_numeric($amountStr)) {
+        $amountCents = (int) bcmul($amountStr, '100', 0);
+    } else {
+        $amountCents = (int) round(((float) $amountStr) * 100);
+    }
     $currency = strtolower($firstCapture['amount']['currency_code'] ?? $unit['amount']['currency_code'] ?? 'usd');
     if ($currency !== 'usd') {
         header('Content-Type: text/html; charset=utf-8');
@@ -2713,6 +2870,18 @@ if ($method === 'POST' && $path === '/api/licenses/activate') {
         echo json_encode(['error' => 'Invalid activation payload.']);
         exit;
     }
+    [$actIpWin, $actIpMax] = rate_limit_config($store, 'lic_activate_ip');
+    if (!rate_limit('lic_activate_ip', $dataDir, $actIpWin, $actIpMax)) {
+        http_response_code(429);
+        echo json_encode(['error' => 'Too many activation attempts from this IP. Try again later.']);
+        exit;
+    }
+    [$actKeyWin, $actKeyMax] = rate_limit_config($store, 'lic_activate_key');
+    if (!rate_limit_by_id('lic_activate_key', $licenseKey, $dataDir, $actKeyWin, $actKeyMax)) {
+        http_response_code(429);
+        echo json_encode(['error' => 'Too many activation attempts for this license. Try again later.']);
+        exit;
+    }
     $lic = $store->getLicenseByKey($licenseKey);
     if (!$lic) {
         http_response_code(404);
@@ -2721,12 +2890,12 @@ if ($method === 'POST' && $path === '/api/licenses/activate') {
     }
     if (($lic['status'] ?? '') !== 'active') {
         http_response_code(403);
-        echo json_encode(['error' => 'License is not active.']);
+        echo json_encode(['error' => 'License is not active.', 'code' => 'license_inactive']);
         exit;
     }
     if (isLicenseExpired($lic)) {
         http_response_code(403);
-        echo json_encode(['error' => 'License has expired.']);
+        echo json_encode(['error' => 'License has expired.', 'code' => 'license_expired', 'expiresAt' => (string)($lic['expiresAt'] ?? '')]);
         exit;
     }
     $licId = (string) ($lic['id'] ?? '');
@@ -2754,7 +2923,7 @@ if ($method === 'POST' && $path === '/api/licenses/activate') {
         echo json_encode(['error' => 'OpenSSL is required for license operations. Enable the openssl extension in php.ini.']);
         exit;
     }
-    $token = createEntitlementToken($privateKeyPem, $issuer, $audience, $licId, $licenseKey, $plan, $machineId);
+    $token = createEntitlementToken($privateKeyPem, $issuer, $audience, $licId, $licenseKey, $plan, $machineId, (string)($lic['expiresAt'] ?? ''));
     $messages = getLicenseMessages($lic);
     $payload = ['status' => 'ok', 'entitlementToken' => $token, 'messages' => $messages];
     if (!empty($lic['expiresAt'])) $payload['renewalDate'] = $lic['expiresAt'];
@@ -2775,6 +2944,18 @@ if ($method === 'POST' && $path === '/api/licenses/refresh') {
         echo json_encode(['error' => 'Invalid refresh payload.']);
         exit;
     }
+    [$rfIpWin, $rfIpMax] = rate_limit_config($store, 'lic_refresh_ip');
+    if (!rate_limit('lic_refresh_ip', $dataDir, $rfIpWin, $rfIpMax)) {
+        http_response_code(429);
+        echo json_encode(['error' => 'Too many refresh attempts from this IP. Try again later.']);
+        exit;
+    }
+    [$rfKeyWin, $rfKeyMax] = rate_limit_config($store, 'lic_refresh_key');
+    if (!rate_limit_by_id('lic_refresh_key', $licenseKey, $dataDir, $rfKeyWin, $rfKeyMax)) {
+        http_response_code(429);
+        echo json_encode(['error' => 'Too many refresh attempts for this license. Try again later.']);
+        exit;
+    }
     $lic = $store->getLicenseByKey($licenseKey);
     if (!$lic) {
         http_response_code(404);
@@ -2783,18 +2964,18 @@ if ($method === 'POST' && $path === '/api/licenses/refresh') {
     }
     if (($lic['status'] ?? '') !== 'active') {
         http_response_code(403);
-        echo json_encode(['error' => 'License is not active.']);
+        echo json_encode(['error' => 'License is not active.', 'code' => 'license_inactive']);
         exit;
     }
     if (isLicenseExpired($lic)) {
         http_response_code(403);
-        echo json_encode(['error' => 'License has expired.']);
+        echo json_encode(['error' => 'License has expired.', 'code' => 'license_expired', 'expiresAt' => (string)($lic['expiresAt'] ?? '')]);
         exit;
     }
     $licId = (string) ($lic['id'] ?? '');
     if (!$store->hasActivation($licId, $machineId)) {
         http_response_code(404);
-        echo json_encode(['error' => 'Activation not found for machine.']);
+        echo json_encode(['error' => 'Activation not found for machine.', 'code' => 'activation_revoked']);
         exit;
     }
     $existing = $store->getActivation($licId, $machineId);
@@ -2812,7 +2993,7 @@ if ($method === 'POST' && $path === '/api/licenses/refresh') {
         echo json_encode(['error' => 'OpenSSL is required for license operations. Enable the openssl extension in php.ini.']);
         exit;
     }
-    $token = createEntitlementToken($privateKeyPem, $issuer, $audience, $licId, $licenseKey, $plan, $machineId);
+    $token = createEntitlementToken($privateKeyPem, $issuer, $audience, $licId, $licenseKey, $plan, $machineId, (string)($lic['expiresAt'] ?? ''));
     $messages = getLicenseMessages($lic);
     $payload = ['status' => 'ok', 'entitlementToken' => $token, 'messages' => $messages];
     if (!empty($lic['expiresAt'])) $payload['renewalDate'] = $lic['expiresAt'];
@@ -2822,6 +3003,41 @@ if ($method === 'POST' && $path === '/api/licenses/refresh') {
     $payload['nextCheckAt'] = gmdate('Y-m-d\TH:i:s\Z', time() + $checkH * 3600);
     echo json_encode($payload);
     exit;
+}
+
+/**
+ * Mint a short-lived HMAC-signed download token bound to (licenseKey, machineId,
+ * version, productType, ext). The token is embedded into the downloadUrl returned
+ * by /api/updates/check; /api/updates/download verifies it. This prevents
+ * unauthenticated harvesting of release binaries.
+ */
+function bsafe_mint_download_token(string $authSecret, string $licenseKey, string $machineId, string $version, string $productType, string $ext, int $ttlSec = 900): string {
+    $payload = [
+        'lk' => substr(hash('sha256', $licenseKey), 0, 32),
+        'm' => substr(hash('sha256', $machineId), 0, 32),
+        'v' => $version,
+        'pt' => $productType,
+        'ext' => $ext,
+        'exp' => time() + max(60, min(86400, $ttlSec)),
+    ];
+    $body = bsafe_base64url_encode(json_encode($payload, JSON_UNESCAPED_SLASHES));
+    $sig = bsafe_base64url_encode(hash_hmac('sha256', $body, $authSecret, true));
+    return $body . '.' . $sig;
+}
+
+function bsafe_verify_download_token(string $authSecret, string $token, string $version, string $productType, string $ext): ?array {
+    if ($token === '' || strpos($token, '.') === false) return null;
+    [$body, $sig] = explode('.', $token, 2);
+    $expected = bsafe_base64url_encode(hash_hmac('sha256', $body, $authSecret, true));
+    if (!hash_equals($expected, $sig)) return null;
+    $json = bsafe_base64url_decode($body);
+    $data = json_decode($json, true);
+    if (!is_array($data)) return null;
+    if (!isset($data['exp']) || (int) $data['exp'] < time()) return null;
+    if (($data['v'] ?? '') !== $version) return null;
+    if (($data['pt'] ?? '') !== $productType) return null;
+    if (($data['ext'] ?? '') !== $ext) return null;
+    return $data;
 }
 
 if ($method === 'POST' && $path === '/api/updates/check') {
@@ -2874,9 +3090,20 @@ if ($method === 'POST' && $path === '/api/updates/check') {
         $downloadUrl = $release['downloadUrl'] ?? '';
         $sha256 = $release['sha256'] ?? '';
         $notes = $release['notes'] ?? '';
+        // If the published downloadUrl points back at our own /api/updates/download
+        // endpoint, append a short-lived token bound to this license/machine/version
+        // so the install binary is not retrievable by anyone with just a version
+        // string. External CDN URLs are returned verbatim.
+        if ($updateAvailable && $version !== '' && $downloadUrl !== '' && strpos($downloadUrl, '/api/updates/download/') !== false) {
+            $extGuess = pathinfo(parse_url($downloadUrl, PHP_URL_PATH) ?? '', PATHINFO_EXTENSION) ?: 'exe';
+            $extGuess = strtolower($extGuess);
+            $tok = bsafe_mint_download_token($authSecret, $licenseKey, $machineId, $version, $productType, $extGuess);
+            $sep = strpos($downloadUrl, '?') === false ? '?' : '&';
+            $downloadUrl .= $sep . 'token=' . rawurlencode($tok);
+        }
         $releaseData = [
             'version' => $release['version'],
-            'downloadUrl' => $release['downloadUrl'],
+            'downloadUrl' => $downloadUrl,
             'sha256' => $release['sha256'],
             'notes' => $release['notes'],
             'minVersion' => $release['minVersion'] ?? '',
@@ -2919,6 +3146,20 @@ if ($method === 'GET' && preg_match('#^/api/updates/download/([^/]+)$#', $path, 
     }
     $productType = validation_product_type($_GET['productType'] ?? null);
     $ext = validation_ext($_GET['ext'] ?? null);
+    // Require a short-lived signed download token issued by /api/updates/check
+    // for the same license + machine + version + productType + ext. Anonymous
+    // downloads are still allowed for clients that explicitly opted in by
+    // setting site_setting `updates_anonymous_download = 1` (escape hatch for
+    // mirror / CDN reseed scenarios), but the default is closed.
+    $allowAnon = ($store->getSiteSetting('updates_anonymous_download') ?: '0') === '1';
+    $token = trim((string) ($_GET['token'] ?? ''));
+    if (!$allowAnon) {
+        if ($token === '' || $authSecret === '' || bsafe_verify_download_token($authSecret, $token, $version, $productType, $ext) === null) {
+            http_response_code(403);
+            echo json_encode(['error' => 'Download token required. Call /api/updates/check first.']);
+            exit;
+        }
+    }
     $prefix = ['agent' => 'BSAFE_Installer', 'manager' => 'BSAFE_Manager', 'rescue' => 'BSAFE_Rescue', 'other' => 'BSAFE_Other'][$productType] ?? 'BSAFE_Installer';
     $releasesDir = $dataDir . DIRECTORY_SEPARATOR . 'releases';
     $filePath = $releasesDir . DIRECTORY_SEPARATOR . $version . DIRECTORY_SEPARATOR . $prefix . '_' . $version . '.' . $ext;
@@ -2959,33 +3200,64 @@ if ($method === 'POST' && $path === '/api/updates/report') {
         ]);
         exit;
     }
-    $licenseId = '';
-    if (preg_match(LICENSE_KEY_RE, $licenseKey)) {
-        $lic = $store->getLicenseByKey($licenseKey);
-        if (!$lic) {
-            http_response_code(404);
-            echo json_encode([
-                'apiVersion' => UPDATE_API_VERSION,
-                'contract' => REPORT_CONTRACT,
-                'status' => 'error',
-                'errorCode' => 'error.license.not_found',
-                'message' => 'License not found.',
-            ]);
-            exit;
-        }
-        if (!$store->hasActivation((string)($lic['id'] ?? ''), $machineId)) {
-            http_response_code(404);
-            echo json_encode([
-                'apiVersion' => UPDATE_API_VERSION,
-                'contract' => REPORT_CONTRACT,
-                'status' => 'error',
-                'errorCode' => 'error.license.activation_not_found',
-                'message' => 'Activation not found for machine.',
-            ]);
-            exit;
-        }
-        $licenseId = (string) ($lic['id'] ?? '');
+    if (!preg_match(LICENSE_KEY_RE, $licenseKey)) {
+        http_response_code(401);
+        echo json_encode([
+            'apiVersion' => UPDATE_API_VERSION,
+            'contract' => REPORT_CONTRACT,
+            'status' => 'error',
+            'errorCode' => 'error.license.required',
+            'message' => 'licenseKey is required.',
+        ]);
+        exit;
     }
+    $lic = $store->getLicenseByKey($licenseKey);
+    if (!$lic) {
+        http_response_code(404);
+        echo json_encode([
+            'apiVersion' => UPDATE_API_VERSION,
+            'contract' => REPORT_CONTRACT,
+            'status' => 'error',
+            'errorCode' => 'error.license.not_found',
+            'message' => 'License not found.',
+        ]);
+        exit;
+    }
+    if (($lic['status'] ?? '') !== 'active' || isLicenseExpired($lic)) {
+        http_response_code(403);
+        echo json_encode([
+            'apiVersion' => UPDATE_API_VERSION,
+            'contract' => REPORT_CONTRACT,
+            'status' => 'error',
+            'errorCode' => 'error.license.inactive',
+            'message' => 'License is not active.',
+        ]);
+        exit;
+    }
+    if (!$store->hasActivation((string)($lic['id'] ?? ''), $machineId)) {
+        http_response_code(404);
+        echo json_encode([
+            'apiVersion' => UPDATE_API_VERSION,
+            'contract' => REPORT_CONTRACT,
+            'status' => 'error',
+            'errorCode' => 'error.license.activation_not_found',
+            'message' => 'Activation not found for machine.',
+        ]);
+        exit;
+    }
+    // Light per-machine ingest cap so a single noisy agent cannot fill the table.
+    if (!rate_limit_by_id('upd_report_machine', (string) ($lic['id'] ?? '') . '|' . $machineId, $dataDir, 60, 60)) {
+        http_response_code(429);
+        echo json_encode([
+            'apiVersion' => UPDATE_API_VERSION,
+            'contract' => REPORT_CONTRACT,
+            'status' => 'error',
+            'errorCode' => 'error.rate_limited',
+            'message' => 'Too many update reports.',
+        ]);
+        exit;
+    }
+    $licenseId = (string) ($lic['id'] ?? '');
     $now = isoUtc();
     $eventId = 'upd-' . bin2hex(random_bytes(16));
     $store->addUpdateEvent([

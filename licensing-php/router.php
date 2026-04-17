@@ -310,10 +310,32 @@ if ($page === 'oauth') {
             $existing = $store->findUserByEmail($emailNorm);
             if ($existing && !empty($existing['id'])) {
                 if ($emailVerified) {
+                    // Auto-link is gated on the IdP having published a verified
+                    // email. Microsoft consumer accounts and Azure tenants where
+                    // email_verified is absent fall through to the manual-link
+                    // path below. Audit the auto-link so we can review later.
                     $userId = (string) $existing['id'];
                     oauth_social_log($oauthDataDir, "LINKED existing user=$userId");
+                    try {
+                        $store->addAuditEvent('auth.oauth.auto_link', json_encode([
+                            'userId' => $userId,
+                            'email' => $emailNorm,
+                            'provider' => $provider,
+                            'providerSub' => substr($providerSub, 0, 64),
+                            'ip' => $_SERVER['REMOTE_ADDR'] ?? '?',
+                        ]), $now);
+                    } catch (Throwable $e) { /* no-op */ }
                 } else {
-                    $oauthFail('An account with this email already exists. Sign in with password first, then link this provider.');
+                    try {
+                        $store->addAuditEvent('auth.oauth.auto_link.refused', json_encode([
+                            'email' => $emailNorm,
+                            'provider' => $provider,
+                            'providerSub' => substr($providerSub, 0, 64),
+                            'reason' => 'email_not_verified_by_idp',
+                            'ip' => $_SERVER['REMOTE_ADDR'] ?? '?',
+                        ]), $now);
+                    } catch (Throwable $e) { /* no-op */ }
+                    $oauthFail('An account with this email already exists. Sign in with your password first, then link ' . ucfirst($provider) . ' from your account page.');
                 }
             } else {
                 $userId = 'usr-' . auth_generate_license_key();
@@ -379,6 +401,9 @@ if ($page === 'oauth') {
                 'ua' => substr((string) ($_SERVER['HTTP_USER_AGENT'] ?? ''), 0, 300),
             ]), $now);
         } catch (Throwable $e) { /* no-op */ }
+        if (session_status() === PHP_SESSION_ACTIVE) {
+            @session_regenerate_id(true);
+        }
         $token = bsafe_session_jwt_sign($oauthAuthSecret, $userId, $emailNorm);
         header('Set-Cookie: bsafe_auth=' . rawurlencode($token) . '; Path=/; HttpOnly' . bsafe_auth_cookie_attrs());
         $finalRedirect = validation_redirect_path((string) ($pending['r'] ?? '/account')) ?: '/account';

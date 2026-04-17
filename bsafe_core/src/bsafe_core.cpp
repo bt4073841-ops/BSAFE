@@ -424,7 +424,11 @@ LicensePolicySnapshot GetLicensePolicy(const std::wstring& repo) {
   s.canDelta = p.canDelta;
   s.canEncryption = p.canEncryption;
   s.maxRepoBytes = p.maxRepoBytes;
-  s.renewalDate = p.tokenExpiryUtc;
+  // renewalDate historically points at the JWT expiry (short-lived). Prefer
+  // the real license expiry (e.g. trial deadline) when present, so users
+  // see when their license actually ends, not when the next refresh fires.
+  s.renewalDate = !p.licenseExpiryUtc.empty() ? p.licenseExpiryUtc : p.tokenExpiryUtc;
+  s.licenseExpiresAt = p.licenseExpiryUtc;
   return s;
 }
 

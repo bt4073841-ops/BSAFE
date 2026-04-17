@@ -87,6 +87,19 @@ public partial class MainWindow
     private bool _canRemoteCommand;
     private bool _canBareMetal;
 
+    // ── Trial banner (shown only when active license is the Trial plan) ─
+    private readonly TextBlock _trialBannerText = new()
+    {
+        Text = "",
+        FontSize = 12,
+        FontWeight = FontWeights.SemiBold,
+        Foreground = new SolidColorBrush(System.Windows.Media.Color.FromArgb(255, 245, 245, 250)),
+        TextWrapping = TextWrapping.Wrap,
+        VerticalAlignment = VerticalAlignment.Center
+    };
+    private Button? _trialUpgradeButton;
+    private Border? _trialBanner;
+
     // ── Manager fields ──────────────────────────────────────────────────
     private readonly TextBox _managerUrlBox = new() { Text = "https://localhost:8443" };
     private readonly TextBox _managerApiKeyBox = new();
@@ -239,6 +252,7 @@ public partial class MainWindow
         });
         var sp = new StackPanel();
         sp.Children.Add(SectionTitle("License"));
+        sp.Children.Add(BuildTrialBanner());
         sp.Children.Add(GlassCard(new StackPanel
         {
             Children =
@@ -1019,6 +1033,7 @@ public partial class MainWindow
             _canRemoteCommand = false;
             _canBareMetal = false;
             _managerPlanNoteText.Visibility = Visibility.Collapsed;
+            UpdateTrialBanner(null, null, false);
             return;
         }
         var planName = GetField(resp, "license_plan");
@@ -1029,11 +1044,13 @@ public partial class MainWindow
         var canDelta = GetField(resp, "can_delta") == "1";
         var canEncryption = GetField(resp, "can_encryption") == "1";
         var renewalDate = GetField(resp, "renewal_date");
+        var licenseExpiresAt = GetField(resp, "license_expires_at");
 
         if (!activated || string.IsNullOrWhiteSpace(planName))
         {
             _licensePlanText.Text = "Activate a license to see your plan. See portal or manager for details.";
             _managerPlanNoteText.Visibility = Visibility.Collapsed;
+            UpdateTrialBanner(planId, licenseExpiresAt, false);
             return;
         }
         var parts = new List<string> { $"{planName.Trim()} ({planId.Trim()})" };
@@ -1043,7 +1060,8 @@ public partial class MainWindow
         if (canDelta) features.Add("delta");
         if (canEncryption) features.Add("encryption");
         if (features.Count > 0) parts.Add("Features: " + string.Join(", ", features));
-        if (!string.IsNullOrWhiteSpace(renewalDate)) parts.Add($"Renewal: {renewalDate.Trim()}");
+        var displayExpiry = !string.IsNullOrWhiteSpace(licenseExpiresAt) ? licenseExpiresAt : renewalDate;
+        if (!string.IsNullOrWhiteSpace(displayExpiry)) parts.Add($"Renewal: {displayExpiry.Trim()}");
         _licensePlanText.Text = string.Join(". ", parts);
 
         if (!_canRemoteCommand)
@@ -1054,6 +1072,142 @@ public partial class MainWindow
         else
         {
             _managerPlanNoteText.Visibility = Visibility.Collapsed;
+        }
+
+        UpdateTrialBanner(planId, licenseExpiresAt, activated);
+    }
+
+    /// <summary>The trial banner sits above the License card and is the only place
+    /// the user sees an explicit countdown + Upgrade CTA. Hidden for non-trial plans
+    /// and when no license is active. Critically, this reads license_expires_at
+    /// (the real trial deadline carried in the entitlement token) rather than
+    /// renewal_date, which used to point at the 24h JWT expiry.</summary>
+    private void UpdateTrialBanner(string? planId, string? licenseExpiresAt, bool activated)
+    {
+        if (_trialBanner == null) return;
+        var isTrial = activated && string.Equals((planId ?? string.Empty).Trim(), "trial", StringComparison.OrdinalIgnoreCase);
+        if (!isTrial)
+        {
+            _trialBanner.Visibility = Visibility.Collapsed;
+            return;
+        }
+
+        DateTime? expiryUtc = null;
+        if (!string.IsNullOrWhiteSpace(licenseExpiresAt) &&
+            DateTime.TryParse(licenseExpiresAt.Trim(), System.Globalization.CultureInfo.InvariantCulture,
+                System.Globalization.DateTimeStyles.AssumeUniversal | System.Globalization.DateTimeStyles.AdjustToUniversal,
+                out var parsed))
+        {
+            expiryUtc = parsed;
+        }
+
+        string text;
+        System.Windows.Media.Color bg, border, fg;
+        if (expiryUtc == null)
+        {
+            text = "Trial active. Upgrade to a paid plan to keep your backups running after the evaluation ends.";
+            bg = System.Windows.Media.Color.FromArgb(220, 30, 50, 90);
+            border = System.Windows.Media.Color.FromArgb(160, 80, 130, 220);
+            fg = System.Windows.Media.Color.FromArgb(255, 220, 230, 250);
+        }
+        else
+        {
+            var remaining = expiryUtc.Value - DateTime.UtcNow;
+            if (remaining.TotalSeconds <= 0)
+            {
+                text = "Trial has expired. Activate a paid license to resume backups.";
+                bg = System.Windows.Media.Color.FromArgb(230, 90, 25, 25);
+                border = System.Windows.Media.Color.FromArgb(220, 248, 113, 113);
+                fg = System.Windows.Media.Color.FromArgb(255, 255, 235, 235);
+            }
+            else if (remaining.TotalDays < 2)
+            {
+                var hours = (int)Math.Ceiling(remaining.TotalHours);
+                text = $"Trial expires in {hours} hour{(hours == 1 ? "" : "s")}. Upgrade to keep your backups protected.";
+                bg = System.Windows.Media.Color.FromArgb(230, 90, 60, 20);
+                border = System.Windows.Media.Color.FromArgb(220, 251, 191, 36);
+                fg = System.Windows.Media.Color.FromArgb(255, 255, 240, 220);
+            }
+            else
+            {
+                var days = (int)Math.Ceiling(remaining.TotalDays);
+                text = $"Trial: {days} days remaining. Upgrade any time to a paid plan; your activation will roll over.";
+                bg = System.Windows.Media.Color.FromArgb(220, 30, 50, 90);
+                border = System.Windows.Media.Color.FromArgb(160, 80, 130, 220);
+                fg = System.Windows.Media.Color.FromArgb(255, 220, 230, 250);
+            }
+        }
+
+        _trialBannerText.Text = text;
+        _trialBannerText.Foreground = new SolidColorBrush(fg);
+        _trialBanner.Background = new SolidColorBrush(bg);
+        _trialBanner.BorderBrush = new SolidColorBrush(border);
+        _trialBanner.Visibility = Visibility.Visible;
+    }
+
+    /// <summary>Build the trial banner row once. Stored in <see cref="_trialBanner"/>
+    /// so <see cref="UpdateTrialBanner"/> can flip its visibility and recolor it
+    /// without rebuilding the visual tree.</summary>
+    private Border BuildTrialBanner()
+    {
+        _trialUpgradeButton = new Button
+        {
+            Content = "Upgrade now",
+            Padding = new Thickness(12, 5, 12, 5),
+            MinWidth = 110,
+            Margin = new Thickness(12, 0, 0, 0),
+            FontSize = 12,
+            FontWeight = FontWeights.SemiBold,
+            BorderThickness = new Thickness(1),
+            Background = new SolidColorBrush(System.Windows.Media.Color.FromArgb(255, 60, 130, 246)),
+            BorderBrush = new SolidColorBrush(System.Windows.Media.Color.FromArgb(255, 120, 170, 255)),
+            Foreground = new SolidColorBrush(System.Windows.Media.Color.FromArgb(255, 255, 255, 255)),
+            VerticalAlignment = VerticalAlignment.Center,
+            Cursor = System.Windows.Input.Cursors.Hand
+        };
+        _trialUpgradeButton.Click += (_, _) => OpenLicenseStoreInBrowser();
+
+        var row = new DockPanel { LastChildFill = true };
+        DockPanel.SetDock(_trialUpgradeButton, Dock.Right);
+        row.Children.Add(_trialUpgradeButton);
+        row.Children.Add(_trialBannerText);
+
+        _trialBanner = new Border
+        {
+            CornerRadius = new CornerRadius(12),
+            Padding = new Thickness(14, 10, 14, 10),
+            Margin = new Thickness(0, 0, 0, 8),
+            BorderThickness = new Thickness(1),
+            Background = new SolidColorBrush(System.Windows.Media.Color.FromArgb(220, 30, 50, 90)),
+            BorderBrush = new SolidColorBrush(System.Windows.Media.Color.FromArgb(160, 80, 130, 220)),
+            Visibility = Visibility.Collapsed,
+            Child = row
+        };
+        return _trialBanner;
+    }
+
+    /// <summary>Open the configured license server's store page in the user's browser.
+    /// Falls back to the managed API URL when the user has not customized the
+    /// license server box. Silent on failure: clicking the upgrade CTA must
+    /// never crash the agent.</summary>
+    private void OpenLicenseStoreInBrowser()
+    {
+        try
+        {
+            var url = _licenseServerUrlBox.Text?.Trim();
+            if (string.IsNullOrWhiteSpace(url)) url = ManagedApiServerUrl;
+            if (string.IsNullOrWhiteSpace(url)) return;
+            var storeUrl = url.TrimEnd('/', '\\') + "/store";
+            var psi = new System.Diagnostics.ProcessStartInfo
+            {
+                FileName = storeUrl,
+                UseShellExecute = true
+            };
+            System.Diagnostics.Process.Start(psi);
+        }
+        catch (Exception ex)
+        {
+            Debug.WriteLine($"[bsafe_ui] OpenLicenseStoreInBrowser: {ex.Message}");
         }
     }
 

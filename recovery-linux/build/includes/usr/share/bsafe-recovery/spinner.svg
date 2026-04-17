@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  BSAFE Plymouth spinner. Rendered to spinner.png by 9999-bsafe.chroot
+  (rsvg-convert -w 96 -h 96) and rotated frame-by-frame in bsafe.script.
+  Transparent background; subtle ring + bright leading arc on the splash blue.
+-->
+<svg xmlns="http://www.w3.org/2000/svg" width="96" height="96" viewBox="0 0 96 96">
+  <circle cx="48" cy="48" r="36" fill="none" stroke="#ffffff" stroke-opacity="0.18" stroke-width="6"/>
+  <path d="M 48 12 A 36 36 0 0 1 82.4 38.0"
+        fill="none" stroke="#ffffff" stroke-opacity="0.95"
+        stroke-width="6" stroke-linecap="round"/>
+</svg>

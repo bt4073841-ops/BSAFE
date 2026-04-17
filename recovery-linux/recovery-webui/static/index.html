@@ -7,22 +7,36 @@
   <meta name="application-name" content="BSAFE Recovery" />
   <meta name="mobile-web-app-capable" content="yes" />
   <meta name="color-scheme" content="dark" />
-  <meta name="theme-color" content="#000000" />
+  <meta name="theme-color" content="#101224" />
   <title>BSAFE Recovery</title>
-  <!-- First paint before style.css: avoid default white page + black text flash in the kiosk browser. -->
+  <!-- First paint before style.css: match WinPE / Manager navy (bsafe_ui #101224). -->
   <style>
-    html { height: 100%; background: #000000; }
+    html { height: 100%; background: #101224; }
     body {
       margin: 0;
       min-height: 100%;
-      background: #000000;
-      color: #e4e9f4;
-      font-family: system-ui, "Segoe UI", sans-serif;
+      background: #101224;
+      color: #e8edf5;
+      font-family: "Segoe UI", system-ui, sans-serif;
     }
   </style>
   <link rel="stylesheet" href="/static/style.css" />
 </head>
 <body>
+  <div id="bsafe-startup-overlay" class="startup-overlay" aria-busy="true" aria-label="Starting recovery">
+    <div class="startup-overlay__panel">
+      <div class="startup-overlay__brand">
+        <img src="/static/branding/bsafe-shield.png" width="48" height="48" alt="" decoding="async" />
+        <div>
+          <div class="startup-overlay__title">BSAFE</div>
+          <div class="startup-overlay__sub">Recovery</div>
+        </div>
+      </div>
+      <p class="startup-overlay__lead">Hardware and drivers finish on the <strong>Linux boot text</strong> above this window. Here we only connect the same recovery console as on WinPE.</p>
+      <div class="startup-overlay__spinner" aria-hidden="true"></div>
+      <p class="startup-overlay__hint">Connecting…</p>
+    </div>
+  </div>
   <header class="top">
     <div class="brand">
       <img class="brand-shield" src="/static/branding/bsafe-shield.png" width="44" height="44" alt="" decoding="async" />
@@ -40,22 +54,137 @@
 
   <main class="main">
     <section id="panel-recover" class="panel hidden" aria-label="Recover">
-      <h2>Recover</h2>
-      <p class="hint">Same backup operations as the Windows PE recovery environment. Use drive letters like on Windows: <strong>C:</strong> is this session’s system volume; USB and other disks are <strong>D:</strong>, <strong>E:</strong>, … (see Diagnostics). Paths inside a backup snapshot are shown as <strong>C:\Users\…</strong> style.</p>
-      <p class="hint" id="drive-map-hint"></p>
-      <div class="cards">
-        <div class="card">
+      <h2 class="visually-hidden">Recover</h2>
+      <div class="agent-breadcrumb-bar" aria-label="Recovery navigation">
+        <span id="recoverCrumb"><span class="bc-current">Recover</span></span>
+      </div>
+      <p class="hint recover-drive-map" id="drive-map-hint"></p>
+
+      <div id="recover-view-home">
+        <h3 class="agent-landing-title">Choose Recovery Action</h3>
+        <p class="agent-landing-sub">
+          Start by choosing what you want to do. For browse, image restore, or bare metal, you will pick a backup location and snapshot. To create bootable WinPE recovery media, install BSAFE PE Builder on a PC with the Windows ADK (see product documentation). Operations below call the same <strong>bsafe-recovery</strong> CLI as on WinPE.
+        </p>
+        <div class="agent-action-card-grid">
+          <div
+            class="agent-action-card"
+            role="button"
+            tabindex="0"
+            data-recover-enter="browse"
+            aria-label="Browse files"
+          >
+            <div class="agent-action-card-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24">
+                <path d="M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8z" />
+                <path d="M14 2v6h6M16 13H8M16 17H8M10 9H8" />
+              </svg>
+            </div>
+            <div class="agent-action-card-title">Browse Files</div>
+            <div class="agent-action-card-desc">
+              Open a snapshot in the Repo Browser so you can explore folders and extract files.
+            </div>
+          </div>
+          <div
+            class="agent-action-card"
+            role="button"
+            tabindex="0"
+            data-recover-enter="image"
+            aria-label="Restore to image"
+          >
+            <div class="agent-action-card-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24">
+                <rect x="2" y="6" width="20" height="12" rx="2" />
+                <path d="M6 10h4M6 14h8" />
+                <path d="M18 6V4a2 2 0 00-2-2h-4" />
+              </svg>
+            </div>
+            <div class="agent-action-card-title">Restore to Image</div>
+            <div class="agent-action-card-desc">
+              Recover a snapshot into a virtual disk image such as VHDX, VHD, IMG, or WIM.
+            </div>
+          </div>
+          <div
+            class="agent-action-card"
+            role="button"
+            tabindex="0"
+            data-recover-enter="baremetal"
+            aria-label="Bare metal recovery"
+          >
+            <div class="agent-action-card-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24">
+                <rect x="2" y="3" width="20" height="14" rx="2" />
+                <path d="M8 21h8M12 17v4" />
+              </svg>
+            </div>
+            <div class="agent-action-card-title">Bare Metal Recovery</div>
+            <div class="agent-action-card-desc">
+              Restore a snapshot directly to a physical disk after you choose a target drive.
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div id="recover-view-work" class="hidden">
+        <div id="recover-work-chrome">
+          <div class="recover-work-head">
+            <h3 class="agent-landing-title" id="recover-work-title">Recovery</h3>
+            <button type="button" class="btn ghost small" id="recover-back-home">Back</button>
+          </div>
+          <p class="agent-landing-sub" id="recover-work-sub"></p>
+          <p class="callout hidden" id="recover-baremetal-callout" role="note">
+            <strong>Bare metal:</strong> confirm the target disk in <strong>Diagnostics</strong> before you run restore. Enable <strong>Target is a whole disk</strong> and <strong>I understand this erases the disk</strong> in the form below; output path must be a Linux block device (for example <code>/dev/sda</code>), not a file.
+          </p>
+          <p class="hint" id="recover-work-hint">
+            Same backup operations as the Windows PE recovery environment. Use drive letters like on Windows: <strong>C:</strong> is this session’s system volume; USB and other disks are <strong>D:</strong>, <strong>E:</strong>, … Paths inside a snapshot are shown as <strong>C:\Users\…</strong> style.
+          </p>
+        </div>
+
+        <div id="recover-browse-shell" class="hidden recover-browse-shell">
+          <div id="recover-browse-step1" class="recover-glass-panel">
+            <h3 class="agent-landing-title recover-open-title">Open backup</h3>
+            <p class="agent-landing-sub recover-open-lead">
+              This Linux session does not include a graphical file manager like Windows Explorer. Type a path using drive letters (for example <strong>D:\Backups\bsafe.bst</strong>) or a Linux path (for example <strong>/mnt/smb/pc/bsafe.bst</strong> after you mount a share). Use <strong>Connect to SMB share</strong> for mount hints. Then use <strong>Browse for bsafe.bst…</strong> (file name only in the browser) or <strong>Apply typed path</strong> to copy the path into all repository fields on the next step. Mapped shares are reused by list, browse, and restore commands.
+            </p>
+            <label class="recover-field-label" for="recover-smb-user">SMB user (optional; leave blank if the share is already mounted or is guest-accessible)</label>
+            <input type="text" id="recover-smb-user" class="recover-field-input" placeholder="DOMAIN\user" autocomplete="username" />
+            <label class="recover-field-label" for="recover-smb-pass">SMB password (optional)</label>
+            <input type="password" id="recover-smb-pass" class="recover-field-input" placeholder="" autocomplete="current-password" />
+            <label class="recover-field-label" for="recover-backup-path">Backup path (UNC, drive letter, or Linux path)</label>
+            <input type="text" id="recover-backup-path" class="recover-field-input" placeholder="//server/share/bsafe.bst  or  D:\Backups  or  /mnt/smb/pc" autocomplete="off" />
+            <div class="recover-action-row">
+              <button type="button" class="btn" id="recover-btn-smb">Connect to SMB share</button>
+              <button type="button" class="btn" id="recover-btn-browse-bst">Browse for bsafe.bst…</button>
+              <button type="button" class="btn primary" id="recover-btn-apply-path">Apply typed path</button>
+              <button type="button" class="btn" id="recover-btn-clear-path">Clear</button>
+            </div>
+            <input type="file" id="recover-bst-file" class="hidden" accept=".bst,.bsm,.bdm,.BST,.BSM,.BDM" tabindex="-1" aria-hidden="true" />
+          </div>
+          <div id="recover-browse-step2" class="recover-browse-step2 hidden">
+            <h3 class="agent-landing-title">Browse and extract</h3>
+            <p class="agent-landing-sub" id="recover-browse-step2-sub">
+              List snapshots, preview the repository, open folders inside a snapshot, or extract a file. The same path is filled into each tool when you click Apply on the previous step.
+            </p>
+          </div>
+        </div>
+
+        <div id="recover-wizard-footer" class="recover-wizard-footer hidden" aria-label="Recovery steps">
+          <button type="button" class="btn ghost" id="recover-wiz-back">‹ Back</button>
+          <button type="button" class="btn primary" id="recover-wiz-next">Next ›</button>
+        </div>
+
+        <div class="cards">
+        <div class="card" data-recover-flows="browse image baremetal">
           <h3>List backups</h3>
           <label>Backup repository (folder) <input type="text" id="list-repo" placeholder="D:\  (or E:\…)" /></label>
           <label>Filter volume (optional) <input type="text" id="list-vol" placeholder="C:" maxlength="3" /></label>
           <button type="button" class="btn primary" data-run="list">Run list</button>
         </div>
-        <div class="card">
+        <div class="card" data-recover-flows="browse image baremetal">
           <h3>Repository preview (JSON)</h3>
           <label>Backup repository (folder) <input type="text" id="preview-repo" placeholder="D:\" /></label>
           <button type="button" class="btn primary" data-run="repo_preview">Run repo-preview</button>
         </div>
-        <div class="card">
+        <div class="card" data-recover-flows="browse">
           <h3>Browse (list directory)</h3>
           <label>Backup repository (folder) <input type="text" id="browse-repo" placeholder="D:\" /></label>
           <fieldset class="manifest-pick">
@@ -69,7 +198,7 @@
           <label>Path inside volume (optional) <input type="text" id="browse-path" placeholder="Users  or  C:\Users  or  \\Users" /></label>
           <button type="button" class="btn primary" data-run="browse_list_dir">List directory</button>
         </div>
-        <div class="card">
+        <div class="card" data-recover-flows="browse">
           <h3>Extract file (get)</h3>
           <label>Backup repository (folder) <input type="text" id="get-repo" placeholder="D:\" /></label>
           <fieldset class="manifest-pick">
@@ -86,7 +215,7 @@
           <label class="inline"><input type="checkbox" id="get-best" /> Best-effort (zero-fill missing chunks)</label>
           <button type="button" class="btn primary" data-run="get">Run get</button>
         </div>
-        <div class="card">
+        <div class="card" data-recover-flows="image baremetal">
           <h3>Restore to raw file</h3>
           <label>Backup repository (folder) <input type="text" id="restore-repo" placeholder="D:\" /></label>
           <fieldset class="manifest-pick">
@@ -110,7 +239,7 @@
           </div>
           <button type="button" class="btn warn" data-run="restore">Run restore</button>
         </div>
-        <div class="card">
+        <div class="card" data-recover-flows="image baremetal">
           <h3>Verify</h3>
           <label>Backup repository (folder) <input type="text" id="verify-repo" placeholder="D:\" /></label>
           <fieldset class="manifest-pick">
@@ -125,6 +254,7 @@
           <label class="inline"><input type="checkbox" id="verify-seal" /> Check seal</label>
           <label>Password (optional) <input type="password" id="verify-pw" autocomplete="off" /></label>
           <button type="button" class="btn primary" data-run="verify">Run verify</button>
+        </div>
         </div>
       </div>
     </section>
@@ -147,26 +277,123 @@
 
     <section id="panel-network" class="panel hidden" aria-label="Network">
       <h2>Network</h2>
-      <div class="prose">
-        <p class="callout"><strong>Wi-Fi:</strong> this recovery build includes broad wireless firmware (like the PE image goal, but with Linux drivers). Use <strong>Diagnostics → IP addresses</strong> after connecting to confirm your address.</p>
-        <p><button type="button" class="btn primary" id="net-wifi-status">Show Wi-Fi status</button> <span class="hint-inline">Summary appears in the bar at the bottom.</span></p>
-        <p><strong>Ethernet</strong> usually receives an address automatically (DHCP). Check the IP table on the Diagnostics tab.</p>
-        <details class="advanced-details">
-          <summary>Advanced: connect Wi-Fi from a text screen</summary>
-          <p class="hint">Only if you cannot use the graphical environment. On a text console use <kbd>Alt</kbd>+<kbd>F1</kbd>, log in as <strong>user</strong>, then:</p>
-          <pre>iwctl
-device list
-station wlan0 scan
-station wlan0 connect <em>YOUR_SSID</em></pre>
-          <p>Or one line (replace device, SSID, and key):</p>
-          <pre>iwctl --passphrase '<em>YOUR_KEY</em>' station wlan0 connect <em>YOUR_SSID</em></pre>
-        </details>
-        <details class="advanced-details">
-          <summary>Advanced: attach a Windows share (SMB)</summary>
-          <p class="hint">After mounting, the share appears under a Linux folder; assign it a drive letter in your head from the Diagnostics disk table, or use the path directly (e.g. <strong>D:\</strong> if mounted there).</p>
-          <pre>sudo mkdir -p /mnt/smb
+      <p class="hint">
+        Wi-Fi uses <strong>iwd</strong> on this image (Linux drivers and firmware). Ethernet usually receives an address from DHCP. After you join Wi-Fi, open
+        <strong>IP addresses</strong> below or on the Diagnostics tab to confirm your address.
+      </p>
+
+      <div class="net-grid">
+        <article class="net-card">
+          <div class="net-card__head">
+            <span class="net-card__glyph" aria-hidden="true">
+              <svg viewBox="0 0 24 24" class="net-card__svg" focusable="false">
+                <path
+                  d="M8.5 16a3.5 3.5 0 017 0M5 12.5a8 8 0 0114 0M1.5 9a12 12 0 0121 0M12 20.5h.01"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.6"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                />
+              </svg>
+            </span>
+            <div>
+              <h3 class="net-card__title">Wi-Fi</h3>
+              <p class="net-card__status" id="net-wifi-meta">Loading…</p>
+            </div>
+          </div>
+          <div class="net-card__actions">
+            <button type="button" class="btn primary btn-block" id="net-wifi-scan">Scan for networks</button>
+          </div>
+          <div id="net-wifi-list" class="net-ssid-list" role="list" aria-label="Available Wi-Fi networks"></div>
+          <p class="hint net-card__foot" id="net-wifi-foot"></p>
+        </article>
+
+        <article class="net-card">
+          <div class="net-card__head">
+            <span class="net-card__glyph" aria-hidden="true">
+              <svg viewBox="0 0 24 24" class="net-card__svg" focusable="false">
+                <rect x="3" y="6" width="18" height="12" rx="2" fill="none" stroke="currentColor" stroke-width="1.6" />
+                <path d="M7 10h2M11 10h6M7 14h10" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" />
+              </svg>
+            </span>
+            <div>
+              <h3 class="net-card__title">Ethernet</h3>
+              <p class="net-card__status">Most wired NICs get an address automatically. Use the table for details.</p>
+            </div>
+          </div>
+          <button type="button" class="btn primary btn-block" id="net-open-diagnostics-ip">View IP addresses</button>
+        </article>
+
+        <article class="net-card net-card--wide">
+          <div class="net-card__head">
+            <span class="net-card__glyph" aria-hidden="true">
+              <svg viewBox="0 0 24 24" class="net-card__svg" focusable="false">
+                <path
+                  d="M4 6h16v12H4zM4 10h16M8 14h4"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.6"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                />
+              </svg>
+            </span>
+            <div>
+              <h3 class="net-card__title">Windows share (SMB)</h3>
+              <p class="net-card__status">Mount a backup share on this machine, then use its path as a repository in Recover.</p>
+            </div>
+          </div>
+          <details class="advanced-details net-details">
+            <summary>Commands: mount.cifs</summary>
+            <p class="hint">After mounting, the share appears under a Linux folder; use the Diagnostics drive table to relate it to a drive letter, or type the path in Recover.</p>
+            <pre>sudo mkdir -p /mnt/smb
 sudo mount -t cifs //server/share /mnt/smb -o username=USER,vers=3.0</pre>
-        </details>
+          </details>
+          <details class="advanced-details net-details">
+            <summary>Fallback: iwctl on a text console</summary>
+            <p class="hint">Use <kbd>Alt</kbd>+<kbd>F1</kbd>, log in as <strong>user</strong>, then:</p>
+            <pre>iwctl
+station wlan0 scan
+station wlan0 connect <em>SSID</em></pre>
+            <pre>iwctl --passphrase '<em>KEY</em>' station wlan0 connect <em>SSID</em></pre>
+          </details>
+        </article>
+      </div>
+    </section>
+
+    <dialog id="net-wifi-dialog" class="net-dialog">
+      <div class="net-dialog__panel">
+        <h3 class="net-dialog__title">Connect to network</h3>
+        <p class="net-dialog__ssid mono-inline" id="net-wifi-dialog-ssid"></p>
+        <label class="net-dialog__label">Password <input type="password" id="net-wifi-dialog-pw" autocomplete="off" /></label>
+        <div class="net-dialog__actions">
+          <button type="button" class="btn primary" id="net-wifi-dialog-go">Connect</button>
+          <button type="button" class="btn ghost" id="net-wifi-dialog-cancel">Cancel</button>
+        </div>
+      </div>
+    </dialog>
+
+    <section id="panel-commandline" class="panel hidden" aria-label="Command line">
+      <h2>Command line</h2>
+      <div class="prose">
+        <p>
+          Every action in <strong>Recover</strong> runs <code>bsafe-recovery</code> with validated arguments. You can run the same binary from a shell when you need flags the web UI does not expose yet.
+        </p>
+        <p>
+          Use <kbd>Alt</kbd>+<kbd>F1</kbd> for a text console (login <strong>user</strong>, password <strong>bsafe</strong>) or open an <strong>xterm</strong> from the window manager menu if it is available. Use <kbd>Alt</kbd>+<kbd>F7</kbd> to return to this browser.
+        </p>
+        <pre>bsafe-recovery help
+bsafe-recovery list --repo /run/live/medium/Backup</pre>
+        <p class="hint-inline">Convenience alias on the ISO: <code>bsafe</code> points to <code>bsafe-recovery</code>. Text menu: <code>bsafe-recovery-menu</code>.</p>
+      </div>
+    </section>
+
+    <section id="panel-logs" class="panel hidden" aria-label="Logs">
+      <h2>Logs</h2>
+      <p class="hint">Boot and service messages from this session (same payload as <strong>Diagnostics → System log (advanced)</strong>).</p>
+      <div class="row-btns">
+        <button type="button" class="btn primary" id="logs-journal">Load system log</button>
       </div>
     </section>
 

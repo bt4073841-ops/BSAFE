@@ -112,5 +112,7 @@ public sealed class BuildRecoveryIsoScriptTests
         Assert.Contains("$BsafeAdkMakeWinPeMediaCmd", script, StringComparison.Ordinal);
         Assert.Contains("-BsafeAdkCopypeCmd", main, StringComparison.Ordinal);
         Assert.Contains("-BsafeAdkMakeWinPeMediaCmd", main, StringComparison.Ordinal);
+        Assert.Contains("$RecoveryIsoPath", script, StringComparison.Ordinal);
+        Assert.Contains("-RecoveryIsoPath", main, StringComparison.Ordinal);
     }
 }

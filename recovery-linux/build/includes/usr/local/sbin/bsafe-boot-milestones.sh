@@ -15,6 +15,16 @@ if ! date +%s >"$STAMP" 2>/dev/null; then
 fi
 chmod 0644 "$LOG" "$STAMP" 2>/dev/null || true
 
+_plymouth_say() {
+  # Push the same friendly milestone onto the Plymouth splash bottom status line.
+  # bsafe.script handles SetMessageFunction; safe no-op once Plymouth has quit
+  # (X / lightdm tear-down, see bsafe-openbox-autostart "plymouth quit").
+  if command -v plymouth >/dev/null 2>&1; then
+    plymouth --ping >/dev/null 2>&1 || return 0
+    plymouth display-message --text="$1" >/dev/null 2>&1 || true
+  fi
+}
+
 _append() {
   line="$1"
   last=""
@@ -26,6 +36,7 @@ _append() {
   fi
   echo "$line" >>"$LOG" 2>/dev/null || true
   chmod 0644 "$LOG" 2>/dev/null || true
+  _plymouth_say "$line"
 }
 
 _web_health_ok() {

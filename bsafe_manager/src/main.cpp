@@ -42,6 +42,7 @@
 #include <cstdio>
 #include <cstring>
 #include <ctime>
+#include <deque>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -1811,28 +1812,285 @@ static const char* kSecretFieldNames[] = {
   nullptr
 };
 
+// SECURITY (D8): JSON-aware secret redaction.
+//
+// The previous implementation walked the raw payload looking for a literal
+// `"key":"` substring. That had several escape hatches an attacker could
+// abuse to leak credentials past the dashboard or audit log:
+//   * any non-string value (number/null/object/array) was never masked, so
+//     `"password": 1234` survived intact;
+//   * a benign value containing the magic substring (e.g.
+//     `"summary":"saw \"password\":\"shh\" in input"`) was double-masked or
+//     mangled;
+//   * keys that legitimately ended with the secret name as a suffix
+//     (e.g. `not_a_password`) were not actually matched, but tooling that
+//     adds whitespace between key and `:` defeated the matcher entirely;
+//   * a payload that wrapped its body inside an extra string layer (the
+//     manager forwards agent payloads verbatim into a `"payload":...`
+//     broadcast) hid the inner secrets from the substring scan.
+//
+// This rewrite walks the JSON token stream, so it understands nesting,
+// escaped quotes, and any value type. Keys that match kSecretFieldNames
+// (case-insensitively) have their entire value replaced with the literal
+// string "********", regardless of whether that value is a string, number,
+// boolean, null, object or array.
+namespace {
+bool secret_field_match(const std::string& key) {
+  for (int i = 0; kSecretFieldNames[i]; ++i) {
+    const char* a = kSecretFieldNames[i];
+    if (key.size() != strlen(a)) continue;
+    bool eq = true;
+    for (size_t j = 0; j < key.size(); ++j) {
+      char c1 = (char)tolower((unsigned char)key[j]);
+      char c2 = (char)tolower((unsigned char)a[j]);
+      if (c1 != c2) { eq = false; break; }
+    }
+    if (eq) return true;
+  }
+  return false;
+}
+
+void skip_ws(const std::string& s, size_t& i) {
+  while (i < s.size() && (s[i] == ' ' || s[i] == '\t' || s[i] == '\n' || s[i] == '\r')) ++i;
+}
+
+// Reads a JSON string starting at s[i] (s[i] must be '"'). Advances i to one
+// past the closing quote. Returns the unescaped string (only used for keys).
+bool read_json_string(const std::string& s, size_t& i, std::string& out) {
+  if (i >= s.size() || s[i] != '"') return false;
+  ++i;
+  out.clear();
+  while (i < s.size()) {
+    char c = s[i];
+    if (c == '"') { ++i; return true; }
+    if (c == '\\' && i + 1 < s.size()) {
+      char n = s[i + 1];
+      switch (n) {
+        case '"':  out.push_back('"');  i += 2; continue;
+        case '\\': out.push_back('\\'); i += 2; continue;
+        case '/':  out.push_back('/');  i += 2; continue;
+        case 'b':  out.push_back('\b'); i += 2; continue;
+        case 'f':  out.push_back('\f'); i += 2; continue;
+        case 'n':  out.push_back('\n'); i += 2; continue;
+        case 'r':  out.push_back('\r'); i += 2; continue;
+        case 't':  out.push_back('\t'); i += 2; continue;
+        case 'u':
+          // pass through verbatim, key matching only looks at ASCII-ish names
+          out.push_back(c); out.push_back(n);
+          if (i + 5 < s.size()) { out.append(s, i + 2, 4); i += 6; }
+          else i = s.size();
+          continue;
+        default: out.push_back(n); i += 2; continue;
+      }
+    }
+    out.push_back(c);
+    ++i;
+  }
+  return false;  // unterminated
+}
+
+// Skip a JSON value (any type) starting at s[i]; advance i past it. Returns
+// false on malformed input (caller falls back to raw output).
+bool skip_json_value(const std::string& s, size_t& i) {
+  skip_ws(s, i);
+  if (i >= s.size()) return false;
+  char c = s[i];
+  if (c == '"') {
+    std::string tmp;
+    return read_json_string(s, i, tmp);
+  }
+  if (c == '{' || c == '[') {
+    char open = c, close = (c == '{') ? '}' : ']';
+    int depth = 0;
+    while (i < s.size()) {
+      char ch = s[i];
+      if (ch == '"') {
+        std::string tmp;
+        if (!read_json_string(s, i, tmp)) return false;
+        continue;
+      }
+      if (ch == open) ++depth;
+      else if (ch == close) { --depth; ++i; if (depth == 0) return true; continue; }
+      ++i;
+    }
+    return false;
+  }
+  // number / true / false / null
+  while (i < s.size()) {
+    char ch = s[i];
+    if (ch == ',' || ch == '}' || ch == ']' || ch == ' ' || ch == '\t' || ch == '\n' || ch == '\r') return true;
+    ++i;
+  }
+  return true;
+}
+
+bool mask_walk(const std::string& s, size_t& i, std::string& out);
+
+bool mask_value(const std::string& s, size_t& i, std::string& out, bool redact) {
+  skip_ws(s, i);
+  if (i >= s.size()) return false;
+  char c = s[i];
+  if (redact) {
+    size_t before = i;
+    if (!skip_json_value(s, i)) return false;
+    (void)before;
+    out.append("\"********\"");
+    return true;
+  }
+  if (c == '{' || c == '[') return mask_walk(s, i, out);
+  if (c == '"') {
+    size_t start = i;
+    std::string tmp;
+    if (!read_json_string(s, i, tmp)) return false;
+    out.append(s, start, i - start);
+    return true;
+  }
+  size_t start = i;
+  if (!skip_json_value(s, i)) return false;
+  out.append(s, start, i - start);
+  return true;
+}
+
+bool mask_walk(const std::string& s, size_t& i, std::string& out) {
+  skip_ws(s, i);
+  if (i >= s.size()) return false;
+  char c = s[i];
+  if (c == '{') {
+    out.push_back('{');
+    ++i;
+    skip_ws(s, i);
+    if (i < s.size() && s[i] == '}') { out.push_back('}'); ++i; return true; }
+    bool first = true;
+    while (i < s.size()) {
+      skip_ws(s, i);
+      if (i >= s.size() || s[i] != '"') return false;
+      size_t keyStart = i;
+      std::string key;
+      if (!read_json_string(s, i, key)) return false;
+      out.append(s, keyStart, i - keyStart);  // verbatim quoted key
+      skip_ws(s, i);
+      if (i >= s.size() || s[i] != ':') return false;
+      out.push_back(':');
+      ++i;
+      bool redact = secret_field_match(key);
+      if (!mask_value(s, i, out, redact)) return false;
+      skip_ws(s, i);
+      if (i < s.size() && s[i] == ',') { out.push_back(','); ++i; first = false; continue; }
+      break;
+    }
+    skip_ws(s, i);
+    if (i < s.size() && s[i] == '}') { out.push_back('}'); ++i; return true; }
+    (void)first;
+    return false;
+  }
+  if (c == '[') {
+    out.push_back('[');
+    ++i;
+    skip_ws(s, i);
+    if (i < s.size() && s[i] == ']') { out.push_back(']'); ++i; return true; }
+    while (i < s.size()) {
+      if (!mask_value(s, i, out, /*redact=*/false)) return false;
+      skip_ws(s, i);
+      if (i < s.size() && s[i] == ',') { out.push_back(','); ++i; continue; }
+      break;
+    }
+    skip_ws(s, i);
+    if (i < s.size() && s[i] == ']') { out.push_back(']'); ++i; return true; }
+    return false;
+  }
+  return mask_value(s, i, out, /*redact=*/false);
+}
+}  // namespace
+
 static std::string mask_secret_fields(const std::string& json) {
-  std::string masked = json;
+  if (json.empty()) return json;
+  std::string out;
+  out.reserve(json.size() + 16);
+  size_t i = 0;
+  if (mask_walk(json, i, out)) return out;
+  // Malformed JSON: fall back to a paranoid blanket redaction of any
+  // recognised secret field name so we never leak in the failure path.
+  std::string fallback = json;
   for (int si = 0; kSecretFieldNames[si]; ++si) {
-    std::string needle = std::string("\"") + kSecretFieldNames[si] + "\":\"";
-    size_t pos = masked.find(needle);
-    while (pos != std::string::npos) {
-      size_t valStart = pos + needle.size();
-      size_t valEnd = valStart;
-      while (valEnd < masked.size() && masked[valEnd] != '"') {
-        if (masked[valEnd] == '\\') { valEnd += 2; continue; }
-        ++valEnd;
+    std::string needle = std::string("\"") + kSecretFieldNames[si] + "\"";
+    size_t pos = 0;
+    while ((pos = fallback.find(needle, pos)) != std::string::npos) {
+      size_t after = pos + needle.size();
+      // Consume optional whitespace and a colon.
+      while (after < fallback.size() && (fallback[after] == ' ' || fallback[after] == '\t')) ++after;
+      if (after >= fallback.size() || fallback[after] != ':') { pos = after; continue; }
+      ++after;
+      while (after < fallback.size() && (fallback[after] == ' ' || fallback[after] == '\t')) ++after;
+      // Bound the redaction to the next comma / closing brace at the same depth.
+      size_t end = after;
+      int depth = 0;
+      bool inStr = false;
+      bool esc = false;
+      while (end < fallback.size()) {
+        char c = fallback[end];
+        if (inStr) {
+          if (esc) { esc = false; }
+          else if (c == '\\') esc = true;
+          else if (c == '"') inStr = false;
+          ++end; continue;
+        }
+        if (c == '"') { inStr = true; ++end; continue; }
+        if (c == '{' || c == '[') { ++depth; ++end; continue; }
+        if (c == '}' || c == ']') {
+          if (depth == 0) break;
+          --depth; ++end; continue;
+        }
+        if (c == ',' && depth == 0) break;
+        ++end;
       }
-      if (valEnd > valStart) {
-        masked.replace(valStart, valEnd - valStart, "********");
-      }
-      pos = masked.find(needle, valStart + 8);
+      fallback.replace(after, end - after, "\"********\"");
+      pos = after + 10;
     }
   }
-  return masked;
+  return fallback;
 }
 
 static constexpr size_t kWsOutboxLimit = 256;
+
+// UX (E3): dashboard reconnect resync ring buffer.
+// The manager assigns a monotonically increasing sequence number to every
+// broadcast it sends out via dash_broadcast_for_machine and keeps the most
+// recent kDashRingCapacity events in memory. When a dashboard WebSocket
+// reconnects after a hiccup, the JS client sends {type:"resume",last_seq:N}
+// and we replay every event with seq > N (filtered by the user's machine
+// scope, exactly like the live broadcast). If N is older than the oldest
+// event we still have, we tell the client to do a full /api/* refresh
+// instead. This eliminates the "missed event between disconnect and
+// reconnect" gap that previously left dashboards rendering stale state.
+static constexpr size_t kDashRingCapacity = 2048;
+struct DashRingEntry {
+  uint64_t seq = 0;
+  std::string machine;   // machine the event pertains to (for scope filter)
+  std::string body;      // ready-to-send JSON (already wrapped with "seq":N)
+};
+static std::mutex g_dashRingMtx;
+static std::deque<DashRingEntry> g_dashRing;
+static std::atomic<uint64_t> g_dashSeq{0};
+
+static uint64_t dash_next_seq() { return g_dashSeq.fetch_add(1) + 1; }
+
+// Returns body with a "seq":N field injected immediately after the leading '{'.
+static std::string dash_wrap_seq(uint64_t seq, const std::string& body) {
+  if (body.empty() || body.front() != '{') return body;  // not an object; pass through
+  std::string out;
+  out.reserve(body.size() + 32);
+  out.push_back('{');
+  out.append("\"seq\":").append(std::to_string((unsigned long long)seq));
+  if (body.size() > 1 && body[1] != '}') out.push_back(',');
+  out.append(body, 1, body.size() - 1);
+  return out;
+}
+
+static void dash_ring_record(uint64_t seq, const std::string& machine, const std::string& bodyWithSeq) {
+  std::lock_guard<std::mutex> lock(g_dashRingMtx);
+  if (g_dashRing.size() >= kDashRingCapacity) g_dashRing.pop_front();
+  g_dashRing.push_back({ seq, machine, bodyWithSeq });
+}
 
 // Allowlisted IPC verbs the manager will forward to agents.  Any verb not in
 // this list is rejected before reaching the agent.  Keep in sync with the
@@ -1931,7 +2189,22 @@ static void dash_unregister_client(const std::string& id, const std::shared_ptr<
 static void dash_push(const std::shared_ptr<DashClient>& client, const std::string& json) {
   std::lock_guard<std::mutex> lock(client->outboxMtx);
   if (client->outbox.size() >= kWsOutboxLimit) {
-    client->alive.store(false);
+    // UX (E2): instead of silently dropping the connection (which left the
+    // dashboard rendering stale data until the next page refresh), drop the
+    // backlog and inject a single "resync" frame. The dashboard JS treats
+    // this as a hint to call its full /api/* refresh endpoints, so the user
+    // sees a brief "Reconnecting..." flash but ends up consistent with the
+    // server. We keep the connection alive so subsequent live events are
+    // delivered immediately after the resync.
+    std::queue<std::string> empty;
+    std::swap(client->outbox, empty);
+    // E3: carry the current sequence number so the client can re-anchor its
+    // resume cursor to "now" instead of replaying the (already-discarded)
+    // backlog from its old cursor on the next reconnect.
+    client->outbox.push(
+      "{\"type\":\"resync\",\"reason\":\"outbox_overflow\",\"limit\":" +
+      std::to_string((unsigned long long)kWsOutboxLimit) +
+      ",\"current_seq\":" + std::to_string((unsigned long long)g_dashSeq.load()) + "}");
     return;
   }
   client->outbox.push(json);
@@ -2453,6 +2726,13 @@ struct RemoteCommand {
   std::string createdBy;  // dashboard user
   std::string resultMsg;  // filled by agent
   std::string finishedUtc;
+  // SECURITY/UX (E1): when the agent transitions a command to "running" we
+  // stamp ackedUtc; the background sweeper expires entries that stay running
+  // longer than the watchdog (default 30 min) without a corresponding
+  // heartbeat or activity update from the agent. Without this a crashed /
+  // killed agent leaves commands forever stuck and the dashboard never lets
+  // an operator retry them.
+  std::string ackedUtc;
   uint32_t ackCount = 0;
   uint32_t resultCount = 0;
   uint32_t duplicateAckCount = 0;
@@ -3617,6 +3897,12 @@ static std::string groups_json(ServerState& st) {
   return o.str();
 }
 
+// SECURITY (D2): non-admin users start with NO access. Empty scopes mean
+// "this user has not been granted any machines yet" rather than the historic
+// "this user implicitly sees everything", which silently elevated brand-new
+// non-admin users to full visibility. To grant cross-fleet access an admin
+// must now explicitly assign the literal '*' wildcard in scopeMachines (or
+// '*' in scopeGroups for all groups).
 static bool user_can_access_machine(ServerState& st, const Session& session, const std::string& machine) {
   std::string role = normalize_role(session.role);
   if (role == "superadmin" || role == "admin") return true;
@@ -3626,13 +3912,23 @@ static bool user_can_access_machine(ServerState& st, const Session& session, con
   if (it == users.end()) return false;
   auto machineScopes = split_csv_tokens(it->scopeMachines);
   auto groupScopes = split_csv_tokens(it->scopeGroups);
-  if (machineScopes.empty() && groupScopes.empty()) return true;
+  // Explicit "all machines" wildcard (must be set deliberately by an admin).
+  for (const auto& m : machineScopes) if (m == "*") return true;
+  for (const auto& g : groupScopes)   if (g == "*") return true;
+  // Empty scopes = no access (was previously "see everything").
+  if (machineScopes.empty() && groupScopes.empty()) return false;
   for (const auto& m : machineScopes) if (iequals_ascii(m, machine)) return true;
   for (const auto& g : groupScopes) if (machine_in_group(st, machine, g)) return true;
   return false;
 }
 
 static void dash_broadcast_for_machine(ServerState& st, const std::string& machine, const std::string& json) {
+  // E3: stamp every broadcast with a monotonic seq and remember it in the
+  // ring buffer so reconnecting dashboards can ask for the delta.
+  uint64_t seq = dash_next_seq();
+  std::string framed = dash_wrap_seq(seq, json);
+  dash_ring_record(seq, machine, framed);
+
   std::string machineLower = ascii_lower_copy(machine);
   std::vector<std::shared_ptr<DashClient>> targets;
   {
@@ -3648,7 +3944,7 @@ static void dash_broadcast_for_machine(ServerState& st, const std::string& machi
       targets.push_back(dc);
     }
   }
-  for (auto& dc : targets) dash_push(dc, json);
+  for (auto& dc : targets) dash_push(dc, framed);
 }
 
 // Dashboard read: same shape as groups_json but only machines the session may access (admins use groups_json).
@@ -3914,6 +4210,7 @@ static void save_commands_to_disk(ServerState& st) {
       << "\",\"status\":\"" << json_escape(c.status) << "\",\"created\":\"" << json_escape(c.createdUtc)
       << "\",\"createdBy\":\"" << json_escape(c.createdBy) << "\",\"result\":\"" << json_escape(c.resultMsg)
       << "\",\"finished\":\"" << json_escape(c.finishedUtc)
+      << "\",\"acked\":\"" << json_escape(c.ackedUtc)
       << "\",\"ack_count\":" << c.ackCount
       << ",\"result_count\":" << c.resultCount
       << ",\"dup_ack_count\":" << c.duplicateAckCount
@@ -3940,6 +4237,7 @@ static void load_commands_from_disk(ServerState& st) {
     c.createdBy   = jget_str(json, "createdBy");
     c.resultMsg   = jget_str(json, "result");
     c.finishedUtc = jget_str(json, "finished");
+    c.ackedUtc    = jget_str(json, "acked");
     c.ackCount = (uint32_t)jget_u64(json, "ack_count");
     c.resultCount = (uint32_t)jget_u64(json, "result_count");
     c.duplicateAckCount = (uint32_t)jget_u64(json, "dup_ack_count");
@@ -4627,6 +4925,41 @@ static std::string commands_json_scoped(ServerState& st, const Session& session,
 static const char* kUpdateApiVersion = "2026-02-20";
 static const char* kUpdateCheckContract = "updates.check.v1";
 
+// SECURITY (D5): explicit agent<->manager wire protocol version.
+// Bump kProtocolVersionCurrent on any breaking change to JSON schema or WS
+// frame semantics; bump kProtocolVersionMin only when older agents/managers
+// must be force-upgraded. The agent advertises its version in /api/register,
+// /api/heartbeat, and the WS hello it sends; the manager rejects any value
+// outside [min, current]. This replaces the previous "anything goes" handshake
+// where a stale agent could silently send incompatible payloads to a new
+// manager (or vice versa) and produce unpredictable behavior.
+static constexpr int kProtocolVersionCurrent = 1;
+static constexpr int kProtocolVersionMin = 1;
+
+static int extract_protocol_version(const std::string& json) {
+  std::string raw = trim_copy(jget_str(json, "protocol_version"));
+  if (raw.empty()) return 0;
+  try { return std::stoi(raw); } catch (...) { return -1; }
+}
+
+static bool protocol_version_supported(int v) {
+  return v >= kProtocolVersionMin && v <= kProtocolVersionCurrent;
+}
+
+static HttpResponse protocol_version_error(int requested) {
+  std::ostringstream o;
+  o << "{\"status\":\"error\",\"errorCode\":\"protocol_version_unsupported\""
+    << ",\"message\":\"Agent protocol_version " << requested
+    << " not in supported range [" << kProtocolVersionMin << "," << kProtocolVersionCurrent << "]. Upgrade required.\""
+    << ",\"protocol_version_min\":" << kProtocolVersionMin
+    << ",\"protocol_version_current\":" << kProtocolVersionCurrent << "}\n";
+  HttpResponse r;
+  r.status = 426; r.statusText = "Upgrade Required";
+  r.contentType = "application/json";
+  r.body = o.str();
+  return r;
+}
+
 // Returns true if releaseVer > currentVer (semver-style comparison).
 static bool version_greater(const std::string& releaseVer, const std::string& currentVer) {
   auto parse = [](const std::string& s, std::vector<int>& out) {
@@ -4726,6 +5059,85 @@ static bool check_api_key(const ServerState& st, const HttpRequest& req) {
   if (st.apiKey.empty()) return true;
   auto it = req.headers.find("x-api-key");
   return (it != req.headers.end() && constant_time_eq(it->second, st.apiKey));
+}
+
+// SECURITY (D1, D4): every REST agent call (anything under /api/* that is
+// reached by an agent rather than a browser session) must:
+//   1. carry a valid X-API-Key
+//   2. carry an X-Machine header naming the agent
+//   3. if a per-agent token has already been issued for that machine, also
+//      carry a matching X-Agent-Token. Mismatches are REJECTED (no silent
+//      rotation, see D4); recovery requires an admin-driven rotate.
+//   4. allow `bootstrap` callers (register/heartbeat) to proceed without a
+//      token only if no token is yet on file for the machine. This lets a
+//      fresh agent enroll, but once it has been issued a token any request
+//      missing/wrong token is rejected.
+//
+// Returns true on success; on failure populates `out` with the error response
+// the caller should return.
+struct AgentAuthOutcome {
+  bool ok = false;
+  HttpResponse error;
+  std::string machine;     // canonicalized (trimmed) machine name on success
+};
+
+// Forward declarations for token helpers used below.
+static bool verify_agent_token(ServerState& st, const std::string& machine, const std::string& token);
+
+static AgentAuthOutcome require_agent_auth(ServerState& st, const HttpRequest& req, bool allowBootstrap) {
+  AgentAuthOutcome r;
+  if (!check_api_key(st, req)) {
+    r.error = json_error(403, "Forbidden", "Access denied.");
+    return r;
+  }
+  std::string machine;
+  auto mIt = req.headers.find("x-machine");
+  if (mIt != req.headers.end()) machine = trim_copy(mIt->second);
+  if (!valid_name_field(machine, 128)) {
+    r.error = json_error(400, "Bad Request", "X-Machine header required.");
+    return r;
+  }
+
+  std::string machineLower = ascii_lower_copy(machine);
+  bool hasStoredToken = false;
+  {
+    std::lock_guard<std::mutex> lock(st.agentTokenMtx);
+    hasStoredToken = st.agentTokens.count(machineLower) > 0;
+  }
+
+  auto tIt = req.headers.find("x-agent-token");
+  std::string presented = (tIt != req.headers.end()) ? trim_copy(tIt->second) : std::string();
+
+  if (hasStoredToken) {
+    if (presented.empty() || !verify_agent_token(st, machine, presented)) {
+      runtime_log(st.dataDir, "REST: agent token mismatch for " + machine + " (rejecting; admin must rotate to recover)");
+      r.error = json_error(401, "Unauthorized",
+                           "Agent token missing or invalid. An administrator must rotate the agent token to recover.");
+      return r;
+    }
+  } else {
+    // No token on file. Only bootstrap endpoints (register/heartbeat) are
+    // allowed to enter without a token; every other endpoint requires the
+    // agent to enroll first.
+    if (!allowBootstrap) {
+      r.error = json_error(401, "Unauthorized",
+                           "Agent has not enrolled (no agent token on file). Call /api/register first.");
+      return r;
+    }
+    if (!presented.empty()) {
+      // Treat as a re-enrollment: client thinks it has a token, but the
+      // server has lost it (e.g. state file rebuilt). Reject so the agent
+      // logs the issue rather than silently re-keying.
+      runtime_log(st.dataDir, "REST: bootstrap call from " + machine +
+                              " presented an X-Agent-Token but no record exists (rejecting)");
+      r.error = json_error(401, "Unauthorized",
+                           "Agent token presented but server has no record. An administrator must re-enroll this machine.");
+      return r;
+    }
+  }
+  r.ok = true;
+  r.machine = machine;
+  return r;
 }
 
 // ---------------------------------------------------------------------------
@@ -4918,7 +5330,7 @@ static void ws_process_ack(ServerState& st, const std::string& json, const std::
           break;
         }
         c.ackCount++;
-        if (c.status == "pending") c.status = "running";
+        if (c.status == "pending") { c.status = "running"; c.ackedUtc = iso_utc_now(); }
         else c.duplicateAckCount++;
         machine = c.machine;
         save_commands_to_disk(st);
@@ -5003,10 +5415,32 @@ static bool handle_websocket(ServerState& st, Connection& conn, const HttpReques
     return true;
   }
 
-  // Per-agent token authentication: if agent already has a token, validate it.
-  // On mismatch the server rotates the token and allows re-enrollment (the
-  // API key already authenticated the caller). The new token is delivered in
-  // the "hello" frame so the agent can save it for future connections.
+  // SECURITY (D5): negotiate wire protocol version up-front. Agents that
+  // don't advertise X-Protocol-Version are tolerated for backward
+  // compatibility (they will be assumed to be the legacy v1 dialect), but
+  // agents that explicitly advertise an out-of-range version are rejected
+  // with a clear "upgrade required" payload before we hand them a hello.
+  {
+    auto pit = req.headers.find("x-protocol-version");
+    if (pit != req.headers.end() && !pit->second.empty()) {
+      int agentProto = -1;
+      try { agentProto = std::stoi(trim_copy(pit->second)); } catch (...) {}
+      if (!protocol_version_supported(agentProto)) {
+        runtime_log(st.dataDir, "WS: rejecting " + machine + " unsupported protocol_version=" + std::to_string(agentProto));
+        HttpResponse err = protocol_version_error(agentProto);
+        send_response(conn, err);
+        return true;
+      }
+    }
+  }
+
+  // SECURITY (D4): per-agent token authentication. If the agent already has a
+  // token on file, the connection MUST present a matching X-Agent-Token. We do
+  // NOT silently rotate on mismatch (that historical behaviour let an attacker
+  // who reached the API key trivially hijack any agent's identity). On
+  // mismatch the connection is rejected; recovery requires an admin to call
+  // POST /api/agents/<machine>/rotate-token, which intentionally invalidates
+  // the prior credential.
   {
     std::string machineLower = ascii_lower_copy(machine);
     bool hasStoredToken = false;
@@ -5017,8 +5451,12 @@ static bool handle_websocket(ServerState& st, Connection& conn, const HttpReques
     if (hasStoredToken) {
       auto tokenIt = req.headers.find("x-agent-token");
       if (tokenIt == req.headers.end() || !verify_agent_token(st, machine, tokenIt->second)) {
-        runtime_log(st.dataDir, "WS: agent token mismatch for " + machine + " - rotating token (re-enroll)");
-        rotate_agent_token(st, machine);
+        runtime_log(st.dataDir, "WS: agent token mismatch for " + machine + " - rejecting (admin must rotate to recover)");
+        HttpResponse err;
+        err.status = 401; err.statusText = "Unauthorized";
+        err.body = "Agent token missing or invalid. Administrator must rotate the agent token to recover.";
+        send_response(conn, err);
+        return true;
       }
     }
   }
@@ -5048,12 +5486,18 @@ static bool handle_websocket(ServerState& st, Connection& conn, const HttpReques
   ws_register_client(machine, client);
   runtime_log(st.dataDir, "WS: agent connected: " + machine);
 
-  // Issue or confirm per-agent token and send it in a hello message
+  // Issue or confirm per-agent token and send it in a hello message.
+  // Hello also advertises the manager's supported protocol_version range so
+  // the agent can self-disable / log-and-upgrade if it is too old or too new.
   std::string agentToken = get_or_create_agent_token(st, machine);
   {
-    std::string hello = "{\"type\":\"hello\",\"machine\":\"" + json_escape(machine) + "\",\"agent_token\":\"" + json_escape(agentToken) + "\"}";
+    std::ostringstream helloO;
+    helloO << "{\"type\":\"hello\",\"machine\":\"" << json_escape(machine)
+           << "\",\"agent_token\":\"" << json_escape(agentToken) << "\""
+           << ",\"protocol_version_min\":" << kProtocolVersionMin
+           << ",\"protocol_version_current\":" << kProtocolVersionCurrent << "}";
     std::lock_guard<std::mutex> slock(client->sendMtx);
-    ws_send_frame(conn, WS_TEXT, hello);
+    ws_send_frame(conn, WS_TEXT, helloO.str());
   }
 
   // Notify subscribed browsers that this agent reconnected
@@ -5189,9 +5633,19 @@ static bool handle_dashboard_websocket(ServerState& st, Connection& conn, const 
   dash_register_client(dc->id, dc);
   runtime_log(st.dataDir, "WS/dash: browser connected: user=" + session.username + " id=" + dc->id);
 
-  // Send welcome message
+  // Send welcome message. E3: include the manager's current event sequence
+  // and the oldest event still in the resume ring buffer so the client knows
+  // whether a {type:"resume",last_seq:N} would succeed.
+  uint64_t curSeq = g_dashSeq.load();
+  uint64_t oldestSeq = 0;
+  {
+    std::lock_guard<std::mutex> rlock(g_dashRingMtx);
+    if (!g_dashRing.empty()) oldestSeq = g_dashRing.front().seq;
+  }
   dash_push(dc, "{\"type\":\"hello\",\"user\":\"" + json_escape(session.username) +
-            "\",\"role\":\"" + json_escape(session.role) + "\"}");
+            "\",\"role\":\"" + json_escape(session.role) +
+            "\",\"current_seq\":" + std::to_string((unsigned long long)curSeq) +
+            ",\"oldest_seq\":" + std::to_string((unsigned long long)oldestSeq) + "}");
 
   DWORD timeout = 2000;
   setsockopt(conn.sock, SOL_SOCKET, SO_RCVTIMEO, (const char*)&timeout, sizeof(timeout));
@@ -5383,6 +5837,42 @@ static bool handle_dashboard_websocket(ServerState& st, Connection& conn, const 
             }
           } else if (type == "pong") {
             // Browser pong -- already handled lastPong above
+          } else if (type == "resume") {
+            // E3: dashboard reconnect catch-up. Browser asks for every event
+            // newer than the last seq it processed. We replay from the ring
+            // buffer in order, filtered by the user's machine scope. If the
+            // requested seq is older than what we still have buffered, we
+            // tell the client to do a full /api/* refresh instead of risking
+            // an inconsistent partial replay.
+            uint64_t lastSeq = (uint64_t)jget_u64(f.payload, "last_seq");
+            uint64_t serverSeq = g_dashSeq.load();
+            std::vector<DashRingEntry> snapshot;
+            uint64_t oldestAvail = 0;
+            {
+              std::lock_guard<std::mutex> rlock(g_dashRingMtx);
+              if (!g_dashRing.empty()) oldestAvail = g_dashRing.front().seq;
+              snapshot.assign(g_dashRing.begin(), g_dashRing.end());
+            }
+            if (lastSeq < oldestAvail && lastSeq != 0) {
+              dash_push(dc,
+                "{\"type\":\"resume_failed\",\"reason\":\"out_of_window\",\"oldest\":" +
+                std::to_string((unsigned long long)oldestAvail) +
+                ",\"current\":" + std::to_string((unsigned long long)serverSeq) + "}");
+            } else {
+              size_t replayed = 0;
+              for (const auto& ent : snapshot) {
+                if (ent.seq <= lastSeq) continue;
+                Session scopeSession;
+                scopeSession.username = dc->username;
+                scopeSession.role = dc->role;
+                if (!user_can_access_machine(st, scopeSession, ent.machine)) continue;
+                dash_push(dc, ent.body);
+                ++replayed;
+              }
+              dash_push(dc,
+                "{\"type\":\"resume_complete\",\"replayed\":" + std::to_string((unsigned long long)replayed) +
+                ",\"current\":" + std::to_string((unsigned long long)serverSeq) + "}");
+            }
           }
         }
       }
@@ -5558,13 +6048,15 @@ static HttpResponse handle_request(ServerState& st, const HttpRequest& req) {
   // -----------------------------------------------------------------------
 
   if (req.method == "POST" && req.path == "/api/report") {
-    if (!check_api_key(st, req)) return json_error(403, "Forbidden", "Access denied.");
+    auto auth = require_agent_auth(st, req, /*allowBootstrap=*/false);
+    if (!auth.ok) return auth.error;
     std::string machine = trim_copy(jget_str(req.body, "machine"));
     std::string op = trim_copy(jget_str(req.body, "operation"));
     std::string result = trim_copy(jget_str(req.body, "result"));
     if (!valid_name_field(machine, 128) || !valid_name_field(op, 48) || !valid_name_field(result, 32)) {
       return json_error(400, "Bad Request", "Invalid report payload.");
     }
+    if (!iequals_ascii(machine, auth.machine)) return json_error(400, "Bad Request", "machine does not match X-Machine.");
     save_report(st, req.body);
     dash_broadcast_for_machine(st, machine, "{\"type\":\"report_update\",\"machine\":\"" + json_escape(machine) +
                                         "\",\"report\":" + mask_secret_fields(req.body) + "}");
@@ -5572,24 +6064,38 @@ static HttpResponse handle_request(ServerState& st, const HttpRequest& req) {
   }
 
   if (req.method == "POST" && req.path == "/api/register") {
-    if (!check_api_key(st, req)) return json_error(403, "Forbidden", "Access denied.");
+    auto auth = require_agent_auth(st, req, /*allowBootstrap=*/true);
+    if (!auth.ok) return auth.error;
     std::string machine = trim_copy(jget_str(req.body, "machine"));
     std::string planName = trim_copy(jget_str(req.body, "plan_name"));
     if (!valid_name_field(machine, 128)) return json_error(400, "Bad Request", "machine is required.");
     if (!planName.empty() && !valid_name_field(planName, 64, true)) return json_error(400, "Bad Request", "Invalid plan_name.");
+    if (!iequals_ascii(machine, auth.machine)) return json_error(400, "Bad Request", "machine does not match X-Machine.");
+    int agentProto = extract_protocol_version(req.body);
+    if (agentProto != 0 && !protocol_version_supported(agentProto)) {
+      runtime_log(st.dataDir, "Register rejected: " + machine + " unsupported protocol_version=" + std::to_string(agentProto));
+      return protocol_version_error(agentProto);
+    }
     save_agent(st, req.body);
     if (planName.empty()) planName = "default";
-    runtime_log(st.dataDir, "Agent registered: " + machine + " plan=" + planName);
+    runtime_log(st.dataDir, "Agent registered: " + machine + " plan=" + planName +
+                            (agentProto > 0 ? (" proto=" + std::to_string(agentProto)) : ""));
     std::string v = kVersion;
-    return json_ok("{\"status\":\"ok\",\"server\":\"bsafe_manager\",\"version\":\"" + v + "\"}\n");
+    std::ostringstream o;
+    o << "{\"status\":\"ok\",\"server\":\"bsafe_manager\",\"version\":\"" << v << "\""
+      << ",\"protocol_version_min\":" << kProtocolVersionMin
+      << ",\"protocol_version_current\":" << kProtocolVersionCurrent << "}\n";
+    return json_ok(o.str());
   }
 
   if (req.method == "POST" && req.path == "/api/unregister") {
-    if (!check_api_key(st, req)) return json_error(403, "Forbidden", "Access denied.");
+    auto auth = require_agent_auth(st, req, /*allowBootstrap=*/false);
+    if (!auth.ok) return auth.error;
     std::string machine = trim_copy(jget_str(req.body, "machine"));
     std::string planName = trim_copy(jget_str(req.body, "plan_name"));
     if (!valid_name_field(machine, 128)) return json_error(400, "Bad Request", "machine is required.");
     if (!planName.empty() && !valid_name_field(planName, 64, true)) return json_error(400, "Bad Request", "Invalid plan_name.");
+    if (!iequals_ascii(machine, auth.machine)) return json_error(400, "Bad Request", "machine does not match X-Machine.");
     size_t removedActs = 0, removedCmds = 0;
     bool removed = remove_agent(st, machine, planName, false, nullptr, &removedActs, &removedCmds);
     runtime_log(st.dataDir, "Agent unregistered: " + machine + (planName.empty() ? "" : (" plan=" + planName)) +
@@ -5601,6 +6107,9 @@ static HttpResponse handle_request(ServerState& st, const HttpRequest& req) {
   }
 
   if (req.method == "GET" && req.path == "/api/status") {
+    // /api/status is a readiness probe used by both agents (post-enrollment)
+    // and admin tooling. Require the API key but do not require a per-agent
+    // token, so this can also serve as a deployment smoke test.
     if (!check_api_key(st, req))
       return json_error(401, "Unauthorized", "API key required.");
     std::string v = kVersion;
@@ -5609,7 +6118,8 @@ static HttpResponse handle_request(ServerState& st, const HttpRequest& req) {
 
   // Agent update check (managed distribution): same contract as licensing server.
   if (req.method == "POST" && req.path == "/api/updates/check") {
-    if (!check_api_key(st, req)) return json_error(403, "Forbidden", "Access denied.");
+    auto auth = require_agent_auth(st, req, /*allowBootstrap=*/true);
+    if (!auth.ok) return auth.error;
     std::string currentVersion = trim_copy(jget_str(req.body, "currentVersion"));
     if (currentVersion.empty()) currentVersion = "0.0.0.0";
     std::string channel = trim_copy(jget_str(req.body, "channel"));
@@ -5643,7 +6153,8 @@ static HttpResponse handle_request(ServerState& st, const HttpRequest& req) {
 
   // Serve MSI for managed distribution. File: <data-dir>/updates/releases/bsafe_agent.msi
   if (req.method == "GET" && req.path.rfind("/api/updates/download/", 0) == 0) {
-    if (!check_api_key(st, req)) return json_error(403, "Forbidden", "Access denied.");
+    auto auth = require_agent_auth(st, req, /*allowBootstrap=*/true);
+    if (!auth.ok) return auth.error;
     std::string version = req.path.substr(22); // after "/api/updates/download/"
     if (!is_safe_version_string(version)) return json_error(400, "Bad Request", "Invalid version.");
     fs::path msiPath = st.dataDir / "updates" / "releases" / ("bsafe_agent.msi");
@@ -5665,13 +6176,15 @@ static HttpResponse handle_request(ServerState& st, const HttpRequest& req) {
   }
 
   if (req.method == "POST" && req.path == "/api/activity") {
-    if (!check_api_key(st, req)) return json_error(403, "Forbidden", "Access denied.");
+    auto auth = require_agent_auth(st, req, /*allowBootstrap=*/false);
+    if (!auth.ok) return auth.error;
     std::string machine = trim_copy(jget_str(req.body, "machine"));
     std::string op      = trim_copy(jget_str(req.body, "operation"));
     std::string status  = trim_copy(jget_str(req.body, "status"));
     if (!valid_name_field(machine, 128) || !valid_name_field(op, 48) || !valid_name_field(status, 16)) {
       return json_error(400, "Bad Request", "Invalid activity payload.");
     }
+    if (!iequals_ascii(machine, auth.machine)) return json_error(400, "Bad Request", "machine does not match X-Machine.");
     if (status != "running" && status != "success" && status != "failure" && status != "cancelled") {
       return json_error(400, "Bad Request", "Invalid activity status.");
     }
@@ -5684,7 +6197,8 @@ static HttpResponse handle_request(ServerState& st, const HttpRequest& req) {
 
   // Agent-pushed durable log lines (backup schedule, retention/GC, etc.). Stored in manager_state JSONL.
   if (req.method == "POST" && req.path == "/api/agent_log") {
-    if (!check_api_key(st, req)) return json_error(403, "Forbidden", "Access denied.");
+    auto auth = require_agent_auth(st, req, /*allowBootstrap=*/false);
+    if (!auth.ok) return auth.error;
     constexpr size_t kMaxBatch = 32;
     auto objs = agent_log_parse_post_payload(req.body, kMaxBatch);
     if (objs.empty()) return json_error(400, "Bad Request", "Invalid agent_log payload.");
@@ -5708,9 +6222,16 @@ static HttpResponse handle_request(ServerState& st, const HttpRequest& req) {
 
   // Agent heartbeat (updates last-seen time and machine info)
   if (req.method == "POST" && req.path == "/api/heartbeat") {
-    if (!check_api_key(st, req)) return json_error(403, "Forbidden", "Access denied.");
+    auto auth = require_agent_auth(st, req, /*allowBootstrap=*/true);
+    if (!auth.ok) return auth.error;
     std::string machine = trim_copy(jget_str(req.body, "machine"));
     if (!valid_name_field(machine, 128)) return json_error(400, "Bad Request", "machine is required.");
+    if (!iequals_ascii(machine, auth.machine)) return json_error(400, "Bad Request", "machine does not match X-Machine.");
+    int agentProto = extract_protocol_version(req.body);
+    if (agentProto != 0 && !protocol_version_supported(agentProto)) {
+      runtime_log(st.dataDir, "Heartbeat rejected: " + machine + " unsupported protocol_version=" + std::to_string(agentProto));
+      return protocol_version_error(agentProto);
+    }
     ensure_agent_registered(st, machine, req.body);
     bool licenseServerUnreachable = jget_bool(req.body, "license_server_unreachable", false);
     bool shouldQueueClear = false;
@@ -5749,12 +6270,17 @@ static HttpResponse handle_request(ServerState& st, const HttpRequest& req) {
                                         "\",\"ws_connected\":" + std::string(wsConn ? "true" : "false") +
                                         ",\"payload\":" + mask_secret_fields(req.body) + "}");
     std::string tok = get_or_create_agent_token(st, machine);
-    return json_ok("{\"status\":\"ok\",\"agent_token\":\"" + json_escape(tok) + "\"}\n");
+    std::ostringstream o;
+    o << "{\"status\":\"ok\",\"agent_token\":\"" << json_escape(tok) << "\""
+      << ",\"protocol_version_min\":" << kProtocolVersionMin
+      << ",\"protocol_version_current\":" << kProtocolVersionCurrent << "}\n";
+    return json_ok(o.str());
   }
 
   // Agent polls for pending remote commands
   if (req.method == "GET" && req.path.rfind("/api/commands/pending", 0) == 0) {
-    if (!check_api_key(st, req)) return json_error(403, "Forbidden", "Access denied.");
+    auto auth = require_agent_auth(st, req, /*allowBootstrap=*/false);
+    if (!auth.ok) return auth.error;
     std::string machine = jget_str(req.body, "machine");
     std::string planName = jget_str(req.body, "plan_name");
     std::string qm = query_param(req.rawTarget, "machine");
@@ -5771,13 +6297,15 @@ static HttpResponse handle_request(ServerState& st, const HttpRequest& req) {
       if (it != req.headers.end() && !it->second.empty()) planName = it->second;
     }
     if (!valid_name_field(machine, 128)) return json_error(400, "Bad Request", "machine is required.");
+    if (!iequals_ascii(machine, auth.machine)) return json_error(403, "Forbidden", "machine does not match X-Machine.");
     if (!planName.empty() && !valid_name_field(planName, 64, true)) return json_error(400, "Bad Request", "Invalid plan.");
     return json_ok(pending_commands_json(st, machine, planName));
   }
 
   // Agent acknowledges command (marks as running)
   if (req.method == "POST" && req.path.rfind("/api/commands/", 0) == 0 && req.path.find("/ack") != std::string::npos) {
-    if (!check_api_key(st, req)) return json_error(403, "Forbidden", "Access denied.");
+    auto auth = require_agent_auth(st, req, /*allowBootstrap=*/false);
+    if (!auth.ok) return auth.error;
     size_t s = 14, e = req.path.find("/ack");
     std::string cmdId = req.path.substr(s, e - s);
     if (!valid_name_field(cmdId, 96, true)) return json_error(400, "Bad Request", "Invalid command id.");
@@ -5787,6 +6315,7 @@ static HttpResponse handle_request(ServerState& st, const HttpRequest& req) {
         if (c.status == "pending") {
           c.ackCount++;
           c.status = "running";
+          c.ackedUtc = iso_utc_now();
           save_commands_to_disk(st);
           runtime_log(st.dataDir, "Command " + cmdId + " ack by agent");
           std::ostringstream j;
@@ -5812,7 +6341,9 @@ static HttpResponse handle_request(ServerState& st, const HttpRequest& req) {
 
   // Agent reports command result
   if (req.method == "POST" && req.path.rfind("/api/commands/", 0) == 0 && req.path.find("/result") != std::string::npos) {
-    if (!check_api_key(st, req)) return json_error(403, "Forbidden", "Access denied.");
+    auto auth = require_agent_auth(st, req, /*allowBootstrap=*/false);
+    if (!auth.ok) return auth.error;
+    (void)auth.machine;
     size_t s = 14, e = req.path.find("/result");
     std::string cmdId = req.path.substr(s, e - s);
     std::string status = jget_str(req.body, "status");
@@ -6964,6 +7495,51 @@ static int run_manager_server(const ManagerRunOptions& opt) {
       ++tick;
       check_admin_reset_file(st.dataDir);
       if (tick % 12 == 0) { st.sessions.clearExpired(); g_restRateLimiter.prune(); } // every 60s
+      // SECURITY/UX (E1): expire commands stuck in "running" with no agent
+      // contact for 30+ minutes. We sweep every minute (tick % 12 == 0)
+      // separately from the hourly pending/prune sweep so operators don't
+      // wait an hour to see a crashed agent's command flip to "failed".
+      if (tick % 12 == 0) {
+        time_t nowT = time(nullptr);
+        auto fmt_iso = [](time_t t) {
+          struct tm tmv{};
+#if defined(_WIN32)
+          gmtime_s(&tmv, &t);
+#else
+          gmtime_r(&t, &tmv);
+#endif
+          char buf[64] = {};
+          strftime(buf, sizeof(buf), "%Y-%m-%dT%H:%M:%SZ", &tmv);
+          return std::string(buf);
+        };
+        const std::string runningCutoff = fmt_iso(nowT - 30 * 60);
+        const std::string heartbeatCutoff = fmt_iso(nowT - 90);
+
+        std::vector<std::pair<std::string,std::string>> expired;
+        {
+          std::lock_guard<std::mutex> hlock(st.heartbeatMtx);
+          std::lock_guard<std::mutex> lock(st.cmdMtx);
+          for (auto& c : st.commands) {
+            if (c.status != "running") continue;
+            if (c.ackedUtc.empty() || c.ackedUtc >= runningCutoff) continue;
+            auto hbIt = st.heartbeats.find(c.machine);
+            std::string lastHb;
+            if (hbIt != st.heartbeats.end()) lastHb = hbIt->second.lastSeenUtc;
+            if (!lastHb.empty() && lastHb > heartbeatCutoff) continue;  // agent still alive
+            c.status = "failed";
+            c.resultMsg = "Command timed out (no agent heartbeat / activity for 30 min while running)";
+            c.finishedUtc = iso_utc_now();
+            expired.emplace_back(c.machine, c.id);
+          }
+          if (!expired.empty()) save_commands_to_disk(st);
+        }
+        for (const auto& mc : expired) {
+          runtime_log(st.dataDir, "Command timeout: " + mc.second + " on " + mc.first + " (E1)");
+          dash_broadcast_for_machine(st, mc.first,
+            "{\"type\":\"command_timeout\",\"machine\":\"" + json_escape(mc.first) +
+            "\",\"commandId\":\"" + json_escape(mc.second) + "\"}");
+        }
+      }
       if (tick % 720 == 0) { // every hour: expire stale pending commands (>24h old), prune old finished commands (>7d)
         std::string cutoff, pruneCutoff;
         if (add_hours_to_iso_utc(iso_utc_now(), -24, cutoff)) {

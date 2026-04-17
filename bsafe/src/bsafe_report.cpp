@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <cctype>
 #include <fstream>
+#include <iostream>
 #include <sstream>
 #include <thread>
 
@@ -415,8 +416,10 @@ Report::RegisterResult Report::TestAndRegister(const ServerConfig& cfg, const st
   Log::Info("set-server", std::string("Register test start: url=") + cfg.url
                           + ", cert_verify=" + (cfg.skipCertVerify ? "disabled" : "enabled"));
 
-  // Build JSON payload with agent info
-  std::string machine = narrow(get_machine_name());
+  // SECURITY (D6): the wire identifier is the stable DPAPI-protected GUID;
+  // the NetBIOS name is sent only as a human-friendly label.
+  std::string machine = get_stable_machine_id();
+  std::string label = narrow(get_machine_name());
 
   // Get OS version with friendly name for Windows 10/11 and Windows Server 2016+ (NT 10.0); otherwise numeric version.
   std::string osInfo = "Windows";
@@ -464,6 +467,7 @@ Report::RegisterResult Report::TestAndRegister(const ServerConfig& cfg, const st
   std::ostringstream json;
   json << "{"
        << "\"machine\":\"" << machine << "\""
+       << ",\"label\":\"" << jesc(label) << "\""
        << ",\"repo\":\"";
   for (char c : repoPath) { if (c == '\\') json << "\\\\"; else if (c == '"') json << "\\\""; else json << c; }
   json << "\""
@@ -472,6 +476,7 @@ Report::RegisterResult Report::TestAndRegister(const ServerConfig& cfg, const st
        << ",\"plan_name\":\"" << jesc(planName.empty() ? "default" : planName) << "\""
        << ",\"plan_type\":\"" << jesc(planType.empty() ? "incremental" : planType) << "\""
        << ",\"registered\":\"" << nowUtc << "\""
+       << ",\"protocol_version\":" << Report::kAgentProtocolVersion
        << "}";
   std::string body = json.str();
 
@@ -561,6 +566,11 @@ Report::RegisterResult Report::TestAndRegister(const ServerConfig& cfg, const st
 
   std::wstring headers = L"Content-Type: application/json\r\n";
   if (!cfg.apiKey.empty()) headers += L"X-Api-Key: " + widen(cfg.apiKey) + L"\r\n";
+  // SECURITY (D1): identify the agent on every REST call so the manager can
+  // enforce X-Machine + X-Agent-Token. Register is a bootstrap call so the
+  // token may be empty on the very first registration.
+  if (!machine.empty()) headers += L"X-Machine: " + widen(machine) + L"\r\n";
+  if (!cfg.agentToken.empty()) headers += L"X-Agent-Token: " + widen(cfg.agentToken) + L"\r\n";
 
   BOOL sent = WinHttpSendRequest(hRequest, headers.c_str(), (DWORD)headers.size(),
                                  (LPVOID)body.data(), (DWORD)body.size(), (DWORD)body.size(), 0);
@@ -908,8 +918,20 @@ bool Report::ReadServerConfig(const fs::path& repoRoot, ServerConfig& out) {
   };
   out.url    = ex("url");
   out.apiKey = ex("apikey");
+  out.agentToken = ex("agent_token");
   std::string scv = ex("skip_cert_verify");
+#ifdef BSAFE_DEV_TLS_BYPASS
   out.skipCertVerify = (scv == "1" || scv == "true");
+#else
+  // SECURITY (D3): release builds ignore the bsafe.bst escape hatch.
+  // Anyone who can write the repo metadata could otherwise downgrade every
+  // agent->manager call to "trust anything". Rebuild with BSAFE_DEV_TLS_BYPASS
+  // for lab use against self-signed managers.
+  if (scv == "1" || scv == "true") {
+    std::cerr << "[security] <skip_cert_verify> in bsafe.bst ignored: this build enforces TLS verification" << std::endl;
+  }
+  out.skipCertVerify = false;
+#endif
   return !out.url.empty();
 }
 
@@ -917,9 +939,19 @@ bool Report::WriteServerConfig(const fs::path& repoRoot, const ServerConfig& cfg
   std::string sec = "<server>\n";
   sec += "<url>" + xesc(cfg.url) + "</url>\n";
   sec += "<apikey>" + xesc(cfg.apiKey) + "</apikey>\n";
+  if (!cfg.agentToken.empty()) sec += "<agent_token>" + xesc(cfg.agentToken) + "</agent_token>\n";
   if (cfg.skipCertVerify) sec += "<skip_cert_verify>1</skip_cert_verify>\n";
   sec += "</server>\n";
   return UpdateSectionInBst(repoRoot, "<server>", "</server>", sec);
+}
+
+bool Report::SaveAgentToken(const fs::path& repoRoot, const std::string& token) {
+  if (repoRoot.empty() || token.empty()) return false;
+  ServerConfig cfg;
+  if (!ReadServerConfig(repoRoot, cfg)) return false;
+  if (cfg.agentToken == token) return true;
+  cfg.agentToken = token;
+  return WriteServerConfig(repoRoot, cfg);
 }
 
 bool Report::ClearServerConfig(const fs::path& repoRoot) {
@@ -1046,7 +1078,8 @@ static SyncHttpResult sync_http(const std::string& serverUrl, const std::string&
                                 const std::string& method, const std::string& endpoint,
                                 const std::string& body, bool skipCertVerify,
                                 const std::string& machineName = "",
-                                const std::string& planName = "") {
+                                const std::string& planName = "",
+                                const std::string& agentToken = "") {
   SyncHttpResult r;
   std::wstring wUrl = widen(serverUrl + endpoint);
 
@@ -1095,6 +1128,9 @@ static SyncHttpResult sync_http(const std::string& serverUrl, const std::string&
   if (!apiKey.empty()) headers += L"X-Api-Key: " + widen(apiKey) + L"\r\n";
   if (!machineName.empty()) headers += L"X-Machine: " + widen(machineName) + L"\r\n";
   if (!planName.empty()) headers += L"X-Plan: " + widen(planName) + L"\r\n";
+  if (!agentToken.empty()) headers += L"X-Agent-Token: " + widen(agentToken) + L"\r\n";
+  // SECURITY (D5): always advertise the wire protocol version this build speaks.
+  headers += L"X-Protocol-Version: " + std::to_wstring((long long)Report::kAgentProtocolVersion) + L"\r\n";
 
   BOOL sent = WinHttpSendRequest(hReq, headers.c_str(), (DWORD)headers.size(),
     body.empty() ? WINHTTP_NO_REQUEST_DATA : (LPVOID)body.data(),
@@ -1160,21 +1196,22 @@ static std::vector<Report::RemoteCmd> parse_commands(const std::string& json) {
 std::vector<Report::RemoteCmd> Report::PollCommands(const ServerConfig& cfg, const std::string& machine,
                                                     const std::string& planName) {
   SyncHttpResult r = sync_http(cfg.url, cfg.apiKey, "GET", "/api/commands/pending",
-                               "", cfg.skipCertVerify, machine, planName);
+                               "", cfg.skipCertVerify, machine, planName, cfg.agentToken);
   if (!r.ok) return {};
   return parse_commands(r.body);
 }
 
-void Report::AckCommand(const ServerConfig& cfg, const std::string& cmdId) {
+void Report::AckCommand(const ServerConfig& cfg, const std::string& machine, const std::string& cmdId) {
   sync_http(cfg.url, cfg.apiKey, "POST", "/api/commands/" + cmdId + "/ack",
-            "{}", cfg.skipCertVerify);
+            "{}", cfg.skipCertVerify, machine, "", cfg.agentToken);
 }
 
-void Report::ReportCommandResult(const ServerConfig& cfg, const std::string& cmdId,
+void Report::ReportCommandResult(const ServerConfig& cfg, const std::string& machine,
+                                 const std::string& cmdId,
                                  const std::string& status, const std::string& message) {
   std::string body = "{\"status\":\"" + status + "\",\"message\":\"" + jesc(message) + "\"}";
   sync_http(cfg.url, cfg.apiKey, "POST", "/api/commands/" + cmdId + "/result",
-            body, cfg.skipCertVerify);
+            body, cfg.skipCertVerify, machine, "", cfg.agentToken);
 }
 
 bool Report::UnregisterAgent(const ServerConfig& cfg, const std::string& repoPath,
@@ -1192,7 +1229,7 @@ bool Report::UnregisterAgent(const ServerConfig& cfg, const std::string& repoPat
   std::string body = "{\"machine\":\"" + jesc(machine) + "\",\"repo\":\"" + jesc(repoPath) +
                      "\",\"plan_name\":\"" + jesc(planName.empty() ? "default" : planName) + "\"}";
   SyncHttpResult r = sync_http(cfg.url, cfg.apiKey, "POST", "/api/unregister",
-                               body, cfg.skipCertVerify, machine);
+                               body, cfg.skipCertVerify, machine, "", cfg.agentToken);
   if (!r.ok) {
     errorMsg = "Server unregister request failed";
     if (r.statusCode != 0) errorMsg += " (HTTP " + std::to_string(r.statusCode) + ")";

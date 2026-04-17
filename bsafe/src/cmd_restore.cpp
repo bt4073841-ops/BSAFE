@@ -34,21 +34,104 @@
 
 static const char kBootSectorPatchSkippedPrefix[] = "Boot sector patch skipped: ";
 
+// SAFETY (C4): when running from recovery media (WinPE) we must not write run
+// reports or mutate bsafe.bst inside the customer's repo. The repo may be
+// read-only, on a network share that the user is restoring _from_, or shared
+// with another machine running its own backups. WinPE creates the registry
+// key HKLM\SYSTEM\CurrentControlSet\Control\MiniNT, which is the canonical
+// detection signal.
+static bool running_on_winpe() {
+  HKEY h = nullptr;
+  if (RegOpenKeyExW(HKEY_LOCAL_MACHINE,
+                    L"SYSTEM\\CurrentControlSet\\Control\\MiniNT",
+                    0, KEY_READ, &h) == ERROR_SUCCESS) {
+    RegCloseKey(h);
+    return true;
+  }
+  return false;
+}
+
+static bool restore_skip_repo_side_effects(const Args& args) {
+  return args.noRepoSideEffects || running_on_winpe();
+}
+
+// SAFETY (C5): never silently truncate an existing output image. The user has
+// to opt-in via --force. This applies only to file-style outputs: physical disk
+// paths (\\.\PhysicalDriveN, \\?\GLOBALROOT, etc.) and other devices are
+// passed through unchanged because they are not "files" in the FS sense.
+static void enforce_output_no_overwrite_or_force(const fs::path& outPath, const Args& args) {
+  if (outPath.empty()) return;
+  const std::wstring s = outPath.wstring();
+  if (s.compare(0, 4, L"\\\\.\\") == 0) return;        // \\.\PhysicalDriveN, \\.\X:
+  if (s.compare(0, 4, L"\\\\?\\") == 0) return;        // raw NT namespace, mostly device handles
+  std::error_code ec;
+  if (!fs::exists(outPath, ec)) return;
+  if (args.forceOverwrite) {
+    Log::Warn("restore", "Overwriting existing output file (--force): " + narrow(s));
+    return;
+  }
+  throw std::runtime_error(
+      "restore: output file already exists. Refusing to overwrite to avoid clobbering "
+      "an in-use VHDX/VMDK/raw image. Re-run with --force to allow overwrite. Path: " +
+      narrow(s));
+}
+
+// SECURITY (C1): manifest filenames embedded in .bdm/.bsm bodies are untrusted.
+// Reject anything that is not a plain filename inside manifests/. Throws on bad input.
+static fs::path safe_repo_manifest_path(const fs::path& repoRoot, const std::wstring& untrustedFilename) {
+  const std::wstring& s = untrustedFilename;
+  bool bad = s.empty() || s.size() > 4096 || s == L"." || s == L"..";
+  for (wchar_t c : s) {
+    if (c == L'/' || c == L'\\' || c == L':') { bad = true; break; }
+  }
+  if (bad) throw std::runtime_error("restore: refusing manifest reference with invalid characters: " + narrow(s));
+
+  fs::path manifestsDir = RepoManifestsDir(repoRoot);
+  fs::path joined = manifestsDir / fs::path(s);
+  std::error_code wec;
+  fs::path canonJoined = fs::weakly_canonical(joined, wec);
+  fs::path canonDir    = fs::weakly_canonical(manifestsDir, wec);
+  if (!wec) {
+    const std::wstring jp = canonJoined.wstring();
+    const std::wstring dp = canonDir.wstring();
+    if (jp.size() < dp.size() || jp.compare(0, dp.size(), dp) != 0) {
+      throw std::runtime_error("restore: manifest reference escapes manifests directory: " + narrow(joined.wstring()));
+    }
+  }
+  return joined;
+}
+
 // Report best-effort gap summary if any chunks were missing
 static void report_best_effort_gaps(const Engine::RestoreResult& r, bool machine) {
-  if (r.chunksMissing == 0 && r.chunksPackMissing == 0) return;
-  uint64_t totalGaps = r.chunksMissing + r.chunksPackMissing;
+  const uint64_t totalGaps = r.chunksMissing + r.chunksPackMissing + r.chunksShaMismatch;
+  if (totalGaps == 0) return;
   std::string msg = "Best-effort: " + std::to_string(totalGaps) + " chunks zero-filled ("
     + std::to_string(r.chunksMissing) + " missing from index, "
-    + std::to_string(r.chunksPackMissing) + " unreadable pack), "
+    + std::to_string(r.chunksPackMissing) + " unreadable pack, "
+    + std::to_string(r.chunksShaMismatch) + " sha mismatch), "
     + std::to_string(r.bytesZeroFilled) + " bytes zeroed";
   Log::Warn("restore", msg);
   if (machine) {
     Machine::key(true, "BEST_EFFORT_GAPS", std::to_string(totalGaps));
     Machine::key(true, "BEST_EFFORT_ZERO_BYTES", std::to_string(r.bytesZeroFilled));
+    Machine::key(true, "BEST_EFFORT_SHA_MISMATCH", std::to_string(r.chunksShaMismatch));
   } else {
     std::cout << "WARNING: " << msg << "\n";
   }
+}
+
+// SAFETY (C3): if best-effort/allow-partial filled gaps with zeros, we must
+// still surface this with a non-zero exit so callers do not silently treat a
+// hole-filled image as success. Callers map the returned value into the process
+// exit code after the restore completes.
+static int restore_partial_exit_code(const Engine::RestoreResult& r, const Args& args) {
+  const uint64_t totalGaps = r.chunksMissing + r.chunksPackMissing + r.chunksShaMismatch;
+  if (totalGaps == 0) return 0;
+  if (!args.allowPartial && !args.bestEffort) {
+    // Defensive: should have already thrown above; keep as a hard failure.
+    return 4;
+  }
+  return 5;
 }
 
 static void log_dhr_result(bool telemetry, const DhrResult& dr) {
@@ -576,6 +659,7 @@ static int do_restore_bootable_from_c(const Args& args, const fs::path& repoRoot
   cfg.outPath = fs::path(outPathToUse);
   cfg.sizeBytes = totalBytes;
 
+  enforce_output_no_overwrite_or_force(cfg.outPath, args);
   std::unique_ptr<IImageWriter> writer = CreateImageWriter(fmt);
   writer->Create(cfg);
 
@@ -625,6 +709,8 @@ static int do_restore_bootable_from_c(const Args& args, const fs::path& repoRoot
   ro.maxVolumeBytes = windowsBytes;
   ro.progressEveryBytes = args.telemetryOutput ? 0 : (512ull * 1024ull * 1024ull);
   ro.bestEffort = args.bestEffort;
+  ro.allowPartial = args.allowPartial;
+  ro.verifyChunks = !args.noVerifyChunks;
   ro.workers = args.restoreWorkers;
   ro.packOrder = args.restorePackOrder;
   ro.decryptionKey = decryptionKey;
@@ -662,7 +748,7 @@ static int do_restore_bootable_from_c(const Args& args, const fs::path& repoRoot
   } else {
     std::cout << "Bootable restore complete: " << narrow(cfg.outPath.wstring()) << "\n";
   }
-  return 0;
+  return restore_partial_exit_code(rr, args);
 }
 
 struct DiskVolEntry {
@@ -737,7 +823,7 @@ static DiskManifestV2 ReadDiskManifestV2(const fs::path& repoRoot, const fs::pat
   }
 
   // Determine disk size from diskmeta manifest meta.size
-  fs::path diskmetaPath = RepoManifestsDir(repoRoot) / dm.diskMetaManifest;
+  fs::path diskmetaPath = safe_repo_manifest_path(repoRoot, dm.diskMetaManifest.wstring());
   ManifestMeta meta = ReadManifestMeta(diskmetaPath);
   dm.diskBytes = meta.size;
   if (dm.diskBytes == 0) throw std::runtime_error("diskmeta manifest size was 0");
@@ -788,6 +874,7 @@ static int do_restore_volume(const Args& args, const fs::path& repoRoot, const f
   cfg.outPath = fs::path(outPathToUse);
   cfg.sizeBytes = diskBytes;
 
+  enforce_output_no_overwrite_or_force(cfg.outPath, args);
   std::unique_ptr<IImageWriter> writer = CreateImageWriter(fmt);
   writer->Create(cfg);
 
@@ -815,6 +902,8 @@ static int do_restore_volume(const Args& args, const fs::path& repoRoot, const f
   ro.baseOffset = baseOffset;
   ro.progressEveryBytes = args.telemetryOutput ? 0 : (512ull * 1024ull * 1024ull);
   ro.bestEffort = args.bestEffort;
+  ro.allowPartial = args.allowPartial;
+  ro.verifyChunks = !args.noVerifyChunks;
   ro.workers = args.restoreWorkers;
   ro.packOrder = args.restorePackOrder;
   ro.decryptionKey = decryptionKey;
@@ -866,7 +955,7 @@ static int do_restore_volume(const Args& args, const fs::path& repoRoot, const f
     if (args.outSizeBytes != 0) std::cout << " (size " << volumeBytes << " bytes)";
     std::cout << "\n";
   }
-  return 0;
+  return restore_partial_exit_code(rr, args);
 }
 
 static int do_restore_disk(const Args& args, const fs::path& repoRoot, const fs::path& diskManifestPath, const uint8_t* decryptionKey) {
@@ -900,12 +989,15 @@ static int do_restore_disk(const Args& args, const fs::path& repoRoot, const fs:
   cfg.outPath = fs::path(outPathToUse);
   cfg.sizeBytes = sizeBytes;
 
+  enforce_output_no_overwrite_or_force(cfg.outPath, args);
   std::unique_ptr<IImageWriter> writer = CreateImageWriter(fmt);
   writer->Create(cfg);
 
+  int partialExit = 0;
+
   // Restore disk metadata first (MBR/GPT headers)
   {
-    fs::path diskMetaPath = RepoManifestsDir(repoRoot) / dm.diskMetaManifest;
+    fs::path diskMetaPath = safe_repo_manifest_path(repoRoot, dm.diskMetaManifest.wstring());
     Log::Info("restore", "Restoring disk metadata");
     if (!args.telemetryOutput) std::cout << "Restoring disk metadata...\n";
     RestoreReporter rep;
@@ -916,11 +1008,14 @@ static int do_restore_disk(const Args& args, const fs::path& repoRoot, const fs:
     ro.baseOffset = 0;
     ro.progressEveryBytes = args.telemetryOutput ? 0 : (512ull * 1024ull * 1024ull);
     ro.bestEffort = args.bestEffort;
+    ro.allowPartial = args.allowPartial;
+    ro.verifyChunks = !args.noVerifyChunks;
     ro.workers = args.restoreWorkers;
     ro.packOrder = args.restorePackOrder;
     ro.decryptionKey = decryptionKey;
     auto rr = Engine::RestoreManifestIntoWriter(ro, *writer, &rep);
     report_best_effort_gaps(rr, args.telemetryOutput);
+    if (int rc = restore_partial_exit_code(rr, args)) partialExit = rc;
 
     if (sizeBytes != dm.diskBytes) {
       if (dm.isGpt) {
@@ -936,7 +1031,7 @@ static int do_restore_disk(const Args& args, const fs::path& repoRoot, const fs:
 
   // Restore each volume into its disk offset
   for (const auto& v : dm.vols) {
-    fs::path mp = RepoManifestsDir(repoRoot) / v.manifestFileName;
+    fs::path mp = safe_repo_manifest_path(repoRoot, v.manifestFileName.wstring());
     Log::Info("restore", "Restoring volume at offset " + std::to_string(v.start) + " : " + narrow(v.volume));
     if (!args.telemetryOutput) std::cout << "Restoring volume at offset " << v.start << " : " << narrow(v.volume) << "\n";
     RestoreReporter rep;
@@ -947,11 +1042,14 @@ static int do_restore_disk(const Args& args, const fs::path& repoRoot, const fs:
     ro.baseOffset = v.start;
     ro.progressEveryBytes = args.telemetryOutput ? 0 : (512ull * 1024ull * 1024ull);
     ro.bestEffort = args.bestEffort;
+    ro.allowPartial = args.allowPartial;
+    ro.verifyChunks = !args.noVerifyChunks;
     ro.workers = args.restoreWorkers;
     ro.packOrder = args.restorePackOrder;
     ro.decryptionKey = decryptionKey;
     auto rr = Engine::RestoreManifestIntoWriter(ro, *writer, &rep);
     report_best_effort_gaps(rr, args.telemetryOutput);
+    if (int rc = restore_partial_exit_code(rr, args)) partialExit = rc;
   }
 
   writer->Finalize();
@@ -969,7 +1067,7 @@ static int do_restore_disk(const Args& args, const fs::path& repoRoot, const fs:
   } else {
     std::cout << "Disk restore complete: " << narrow(cfg.outPath.wstring()) << "\n";
   }
-  return 0;
+  return partialExit;
 }
 
 int cmd_restore(const Args& args) {
@@ -983,8 +1081,14 @@ int cmd_restore(const Args& args) {
   report.startedUtc = narrow(iso_utc_now());
   auto t0 = std::chrono::steady_clock::now();
 
+  const bool skipRepoSideEffects = restore_skip_repo_side_effects(args);
+  if (skipRepoSideEffects) {
+    Log::Info("restore", "Repo side effects suppressed (WinPE or --no-repo-side-effects). "
+                          "Will not write run report or mutate bsafe.bst inside repo.");
+  }
+
   // Notify dashboard: restore starting
-  {
+  if (!skipRepoSideEffects) {
     Report::ActivityEvent ae;
     ae.operation = "restore";
     ae.status = "running";
@@ -1051,11 +1155,12 @@ int cmd_restore(const Args& args) {
     report.finishedUtc = narrow(iso_utc_now());
     report.durationSeconds = (uint64_t)std::chrono::duration_cast<std::chrono::seconds>(t1 - t0).count();
     report.result = (rc == 0) ? "success" : "failure";
-    Report::Submit(fs::path(args.repo), report);
-
-    { Report::ActivityEvent ae; ae.operation="restore"; ae.status=report.result;
+    if (!skipRepoSideEffects) {
+      Report::Submit(fs::path(args.repo), report);
+      Report::ActivityEvent ae; ae.operation="restore"; ae.status=report.result;
       ae.machine=report.machine; ae.volume=report.volume; ae.timestampUtc=report.finishedUtc;
-      Report::PushActivity(fs::path(args.repo), ae); }
+      Report::PushActivity(fs::path(args.repo), ae);
+    }
     return rc;
 
   } catch (const std::exception& ex) {
@@ -1068,12 +1173,13 @@ int cmd_restore(const Args& args) {
     report.durationSeconds = (uint64_t)std::chrono::duration_cast<std::chrono::seconds>(t1 - t0).count();
     report.result = "failure";
     report.errorMessage = ex.what();
-    Report::Submit(fs::path(args.repo), report);
-
-    { Report::ActivityEvent ae; ae.operation="restore"; ae.status="failure";
+    if (!skipRepoSideEffects) {
+      Report::Submit(fs::path(args.repo), report);
+      Report::ActivityEvent ae; ae.operation="restore"; ae.status="failure";
       ae.machine=report.machine; ae.volume=report.volume; ae.errorMessage=ex.what();
       ae.timestampUtc=report.finishedUtc;
-      Report::PushActivity(fs::path(args.repo), ae); }
+      Report::PushActivity(fs::path(args.repo), ae);
+    }
     return 2;
   }
 }

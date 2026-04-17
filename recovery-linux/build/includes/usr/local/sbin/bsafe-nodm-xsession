@@ -51,7 +51,18 @@ if command -v xdpyinfo >/dev/null 2>&1; then
   xdpyinfo -display "$DISPLAY" >/tmp/bsafe-xdpyinfo.txt 2>>/tmp/bsafe-session.log || true
 fi
 
-xsetroot -solid '#1a4a78' 2>/dev/null || true
+# Defence in depth. lightdm's session-setup-script (bsafe-x-session-setup)
+# already painted the BSAFE splash on the root window. If for any reason that
+# did not run, paint the splash here too so the user never sees the X default
+# black/grey root. Use the splash blue as a final fallback colour, NOT the
+# old near-black '#101224' which produced the visible flash between Plymouth
+# and the kiosk browser window.
+if command -v feh >/dev/null 2>&1 && [ -f /usr/share/bsafe-recovery/splash.png ]; then
+  feh --bg-fill /usr/share/bsafe-recovery/splash.png 2>/dev/null \
+    || xsetroot -solid '#1f5c8f' 2>/dev/null || true
+else
+  xsetroot -solid '#1f5c8f' 2>/dev/null || true
+fi
 
 if [ -z "${DBUS_SESSION_BUS_ADDRESS:-}" ] && command -v dbus-run-session >/dev/null 2>&1; then
   exec dbus-run-session -- openbox-session

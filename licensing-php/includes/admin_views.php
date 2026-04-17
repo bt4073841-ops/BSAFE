@@ -333,15 +333,42 @@ $hideAdminTabs = false;
   </div>
   <?php endif; ?>
   <?php if (empty($adminSubTabs) || ($adminSub ?? '') === 'create-admin'): ?>
+  <?php
+  $oneShotToken = isset($_GET['oneshot']) ? trim((string) $_GET['oneshot']) : '';
+  $oneShotData = $_SESSION['admin_create_admin_oneshot'] ?? null;
+  $showOneShot = false;
+  $oneShotEmail = '';
+  $oneShotPw = '';
+  if ($oneShotToken !== '' && is_array($oneShotData)
+      && hash_equals((string) ($oneShotData['token'] ?? ''), $oneShotToken)
+      && (int) ($oneShotData['expires_at'] ?? 0) > time()) {
+      $showOneShot = true;
+      $oneShotEmail = (string) ($oneShotData['email'] ?? '');
+      $oneShotPw = (string) ($oneShotData['password'] ?? '');
+      unset($_SESSION['admin_create_admin_oneshot']);
+  } elseif (is_array($oneShotData) && (int) ($oneShotData['expires_at'] ?? 0) <= time()) {
+      unset($_SESSION['admin_create_admin_oneshot']);
+  }
+  ?>
+  <?php if ($showOneShot): ?>
+  <div class="card" style="border:1px solid #f59e0b;background:#451a03;color:#fef3c7">
+    <h3>Generated admin password (shown once)</h3>
+    <p>This password will not be shown again. Copy it now and deliver it to the admin out-of-band (e.g. password manager, signal). Reload this page and it will be gone.</p>
+    <p><strong>Email:</strong> <?= htmlspecialchars($oneShotEmail) ?></p>
+    <p><strong>Password:</strong> <code style="background:#0b0f19;padding:.25rem .5rem;border-radius:.25rem;font-size:1.1em;user-select:all"><?= htmlspecialchars($oneShotPw) ?></code></p>
+    <p class="text-muted" style="font-size:0.9em">The admin should sign in and change this password immediately. The grant has been recorded in the audit log; the password itself is NOT logged.</p>
+  </div>
+  <?php endif; ?>
   <div class="card">
     <h3>Create admin</h3>
+    <p class="text-muted">Set a password yourself, OR leave it blank to have a strong one generated. Generated passwords are shown only once on the next page; they are never written to flash messages, logs, or stored anywhere except hashed in the database.</p>
     <form method="post" action="<?= htmlspecialchars($adminAction) ?>">
       <?= $adminCsrfField ?>
       <input type="hidden" name="action" value="create-admin">
       <label>Email (optional; default admin@localhost)</label>
       <input type="text" name="email" placeholder="admin@example.com">
       <label>Password (optional; random if empty)</label>
-      <div class="pw-wrap"><input type="password" name="password" placeholder="leave empty to generate"></div>
+      <div class="pw-wrap"><input type="password" name="password" placeholder="leave empty to generate" autocomplete="new-password"></div>
       <button type="submit" class="btn">Create or update admin</button>
     </form>
   </div>
@@ -525,7 +552,9 @@ $hideAdminTabs = false;
     <form method="post" action="<?= htmlspecialchars($adminAction) ?>" onsubmit="return confirm('Regenerate admin secret? Update any cron jobs or scripts that use it.');">
       <?= $adminCsrfField ?>
       <input type="hidden" name="action" value="regenerate-admin-secret">
-      <button type="submit" class="btn btn-outline"><?= $store->getSiteSetting('admin_secret') ? 'Regenerate' : 'Generate' ?> admin secret</button>
+      <label class="text-muted" style="font-size:.85rem;display:block;margin-top:.5rem">Confirm with your admin password</label>
+      <input type="password" name="_admin_reauth_password" autocomplete="current-password" required style="max-width:18rem">
+      <button type="submit" class="btn btn-outline mt-1"><?= $store->getSiteSetting('admin_secret') ? 'Regenerate' : 'Generate' ?> admin secret</button>
     </form>
     <?php if ($store->getSiteSetting('admin_secret')): ?><span class="text-muted" style="font-size:.85rem">Configured</span><?php endif; ?>
   </div>
@@ -537,7 +566,9 @@ $hideAdminTabs = false;
     <form method="post" action="<?= htmlspecialchars($adminAction) ?>" onsubmit="return confirm('Regenerate auth secret? All users will be logged out.');">
       <?= $adminCsrfField ?>
       <input type="hidden" name="action" value="regenerate-auth-secret">
-      <button type="submit" class="btn btn-outline">Regenerate auth secret</button>
+      <label class="text-muted" style="font-size:.85rem;display:block;margin-top:.5rem">Confirm with your admin password</label>
+      <input type="password" name="_admin_reauth_password" autocomplete="current-password" required style="max-width:18rem">
+      <button type="submit" class="btn btn-outline mt-1">Regenerate auth secret</button>
     </form>
   </div>
   <?php endif; ?>
@@ -761,6 +792,8 @@ $hideAdminTabs = false;
         <input type="checkbox" name="confirm_secrets_backup" value="1" required style="width:auto;margin:.15rem 0 0 0;flex-shrink:0">
         <span>I understand this download contains live secrets and I will store it offline only.</span>
       </label>
+      <label class="text-muted" style="font-size:.85rem;display:block;margin-top:.75rem">Confirm with your admin password</label>
+      <input type="password" name="_admin_reauth_password" autocomplete="current-password" required style="max-width:18rem">
       <button type="submit" class="btn btn-outline mt-1">Download secrets backup (.txt)</button>
     </form>
   </div>
@@ -785,6 +818,8 @@ $hideAdminTabs = false;
         <input type="checkbox" name="include_config_php" value="1" style="width:auto;margin:.15rem 0 0 0;flex-shrink:0">
         <span>Also include <code>config.php</code> from the server (optional; makes restore easier but duplicates secrets if you already use Offline secrets backup).</span>
       </label>
+      <label class="text-muted" style="font-size:.85rem;display:block;margin-top:.75rem">Confirm with your admin password</label>
+      <input type="password" name="_admin_reauth_password" autocomplete="current-password" required style="max-width:18rem">
       <button type="submit" class="btn btn-outline mt-1">Download full backup (.zip)</button>
     </form>
     <?php endif; ?>

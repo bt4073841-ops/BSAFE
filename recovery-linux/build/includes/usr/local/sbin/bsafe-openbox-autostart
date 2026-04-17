@@ -1,6 +1,6 @@
 #!/bin/sh
 # Started from /etc/xdg/openbox/autostart so recovery UI runs even when ~/.xsession is only "exec openbox-session".
-# Goal: blue root, then Chromium on /boot-splash (animated shield + boot lines) until ready, then the recovery UI.
+# Goal: blue root (feh), then kiosk browser on the main recovery UI (same shell as WinPE web styling).
 # (No feh: fullscreen feh stayed above the browser and caused a stuck splash.)
 set +e
 export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
@@ -24,6 +24,8 @@ if command -v flock >/dev/null 2>&1; then
   fi
 fi
 export GDK_BACKEND=x11
+# Firefox otherwise draws its own grey GTK title bar (CSD); Openbox Bsafe theme then never applies.
+export MOZ_GTK_TITLEBAR_DECORATION=system
 export WEBKIT_DISABLE_DMABUF_RENDERER=1
 export GSK_RENDERER=cairo
 export LIBGL_ALWAYS_SOFTWARE=1
@@ -39,9 +41,52 @@ export GTK_USE_PORTAL=0
   echo "bsafe-openbox-autostart: DISPLAY=$DISPLAY XDG_RUNTIME_DIR=$XDG_RUNTIME_DIR"
 } >>/tmp/bsafe-openbox.log 2>/dev/null || true
 
-# Boot splash (same origin as API), then main recovery UI.
-BOOT_URL="http://127.0.0.1:8765/boot-splash"
+# Open the main recovery UI (WinPE-style web shell). Boot lines run on the Linux console during
+# systemd startup; LightDM waits for /api/health so a separate /boot-splash browser page is redundant.
+BOOT_URL="http://127.0.0.1:8765/"
 URL="http://127.0.0.1:8765/"
+# Chromium: --kiosk hides address bar and nav chrome (looks like an app, not a browser tab).
+# Set BSAFE_CHROMIUM_APP_MODE=1 to use legacy --app= (minimal chrome) for debugging only.
+if [ "${BSAFE_CHROMIUM_APP_MODE:-0}" = "1" ]; then
+  CHROMIUM_OPEN_1="--app=${BOOT_URL}"
+  CHROMIUM_OPEN_2=""
+else
+  CHROMIUM_OPEN_1="--kiosk"
+  CHROMIUM_OPEN_2="${BOOT_URL}"
+fi
+
+# Firefox fallback: dedicated profile + userChrome hides toolbars (plain -kiosk still shows UI on some builds).
+bsafe_prepare_firefox_kiosk_profile() {
+  FF_PROFILE="${HOME}/.bsafe-firefox-kiosk"
+  mkdir -p "$FF_PROFILE/chrome" 2>/dev/null || true
+  umask 077
+  cat >"$FF_PROFILE/user.js" <<'FFUSER'
+user_pref("toolkit.legacyUserProfileCustomizations.stylesheets", true);
+user_pref("browser.sessionstore.resume_session_once", false);
+user_pref("browser.startup.page", 0);
+user_pref("browser.shell.checkDefaultBrowser", false);
+user_pref("browser.sessionstore.resume_from_crash", false);
+user_pref("browser.tabs.warnOnClose", false);
+user_pref("browser.warnOnQuit", false);
+user_pref("datareporting.policy.dataSubmissionEnabled", false);
+user_pref("browser.aboutwelcome.enabled", false);
+FFUSER
+  cat >"$FF_PROFILE/chrome/userChrome.css" <<'FFCSS'
+/* BSAFE recovery kiosk: hide everything except content area. */
+#navigator-toolbox,
+#titlebar,
+#TabsToolbar,
+#PersonalToolbar,
+#nav-bar,
+menubar {
+  visibility: collapse !important;
+  max-height: 0 !important;
+  height: 0 !important;
+  overflow: hidden !important;
+}
+FFCSS
+  umask 022
+}
 
 # Chromium often needs an explicit sandbox opt-out on minimal live X11 (QEMU, odd namespaces); set
 # BSAFE_CHROMIUM_ALLOW_SANDBOX=1 in the live environment to keep the stock sandbox instead.
@@ -55,10 +100,20 @@ sleep infinity &
 BSAFE_KEEPALIVE=$!
 
 # Paint a branded root background immediately, even if browser launch fails.
+# bsafe-x-session-setup already painted the splash before openbox started, so
+# this is belt-and-braces in case that script was skipped.
 if command -v feh >/dev/null 2>&1 && [ -f /usr/share/bsafe-recovery/splash.png ]; then
-  feh --bg-fill /usr/share/bsafe-recovery/splash.png >/dev/null 2>&1 || xsetroot -solid '#1a4a78' 2>/dev/null || true
+  feh --bg-fill /usr/share/bsafe-recovery/splash.png >/dev/null 2>&1 || xsetroot -solid '#1f5c8f' 2>/dev/null || true
 else
-  xsetroot -solid '#1a4a78' 2>/dev/null || true
+  xsetroot -solid '#1f5c8f' 2>/dev/null || true
+fi
+# Plymouth was already quit (with --retain-splash) by lightdm's
+# display-setup-script. Calling `plymouth quit` again here is harmless on
+# most builds but on some Ubuntu live-build images it briefly reattaches to
+# the framebuffer and causes a black flash. Only re-quit if it is somehow
+# still running (e.g. lightdm's setup script failed silently).
+if command -v plymouth >/dev/null 2>&1 && plymouth --ping >/dev/null 2>&1; then
+  plymouth quit --retain-splash 2>/dev/null || plymouth quit 2>/dev/null || true
 fi
 
 # Epiphany: suppress "Set as Default Browser?" (schema name varies slightly by distro).
@@ -76,7 +131,7 @@ fi
 
 # lightdm.service runs bsafe-wait-recovery-web.sh first, but that script exits 0 even on timeout, so
 # the web server can still be late under slow TCG. Poll briefly for _health_ok (diagnostics / xmessage
-# text only); we always open BOOT_URL next (boot-splash polls until the API is up).
+# text only); we always open BOOT_URL next (main page shows a short overlay until /api/health).
 i=0
 _health_ok=0
 while [ "$i" -lt 40 ]; do
@@ -91,17 +146,16 @@ if [ "$_health_ok" != 1 ]; then
   echo "bsafe-openbox-autostart: NOTE: /api/health not up within ~10s; opening browser anyway (BOOT_URL will wait)." >>/tmp/bsafe-openbox.log 2>/dev/null || true
 fi
 
-xsetroot -solid '#1a4a78' 2>/dev/null || true
-
 # Force kiosk to desktop 1 only in case Openbox rc.xml was not applied yet.
 if command -v wmctrl >/dev/null 2>&1; then
   wmctrl -n 1 2>/dev/null || true
   wmctrl -s 0 2>/dev/null || true
 fi
 
-# Browser order: prefer Chromium (.deb) first on both Debian and Ubuntu live; avoid Firefox snap on Ubuntu.
-# Epiphany remains as fallback when Chromium is absent.
-# Start on BOOT_URL so the user sees the animated boot splash; the page navigates to / when ready.
+# Browser order: Chromium (.deb) first; then real .deb Firefox (kiosk + hidden toolbars) before Epiphany,
+# because GNOME Web always shows URL/tabs. Avoid Firefox snap stubs on Ubuntu (same idea as Chromium).
+# Epiphany remains last resort when Chromium and Firefox are absent.
+# Start on BOOT_URL (/) so the first paint matches the WinPE recovery console.
 browser_running() {
   pgrep -u "$_uid" -f 'chromium|chromium-browser|epiphany|firefox|google-chrome|WebKitWebProcess' >/dev/null 2>&1
 }
@@ -131,6 +185,10 @@ is_snap_chromium_stub() {
   _p="$1"
   [ -n "$_p" ] && [ -f "$_p" ] && grep -qiE '/snap/bin/chromium|snap install chromium|the chromium snap|chromium snap' "$_p" 2>/dev/null
 }
+is_snap_firefox_stub() {
+  _p="$1"
+  [ -n "$_p" ] && [ -f "$_p" ] && grep -qiE '/snap/bin/firefox|snap install firefox|firefox snap|mozilla firefox.*snap' "$_p" 2>/dev/null
+}
 _launched=0
 if command -v chromium >/dev/null 2>&1; then
   _cp="$(command -v chromium 2>/dev/null || true)"
@@ -138,8 +196,10 @@ if command -v chromium >/dev/null 2>&1; then
     echo "bsafe-openbox-autostart: skipping chromium snap wrapper ($_cp)." >>/tmp/bsafe-openbox.log 2>/dev/null || true
   else
   chromium \
-    --app="$BOOT_URL" \
+    $CHROMIUM_OPEN_1 \
+    $CHROMIUM_OPEN_2 \
     $CHROMIUM_SANDBOX_FLAGS \
+    --start-fullscreen \
     --no-first-run \
     --no-default-browser-check \
     --disable-infobars \
@@ -150,7 +210,7 @@ if command -v chromium >/dev/null 2>&1; then
     --disable-sync \
     --disable-default-apps \
     --disable-background-networking \
-    --disable-features=TranslateUI \
+    --disable-features=TranslateUI,InfiniteSessionRestore \
     --disable-dev-shm-usage \
     --password-store=basic \
     --disable-gpu \
@@ -166,8 +226,10 @@ if [ "$_launched" = 0 ] && command -v chromium-browser >/dev/null 2>&1; then
     echo "bsafe-openbox-autostart: skipping chromium-browser snap wrapper ($_cpb)." >>/tmp/bsafe-openbox.log 2>/dev/null || true
   else
     chromium-browser \
-      --app="$BOOT_URL" \
-      $CHROMIUM_SANDBOX_FLAGS \
+    $CHROMIUM_OPEN_1 \
+    $CHROMIUM_OPEN_2 \
+    $CHROMIUM_SANDBOX_FLAGS \
+      --start-fullscreen \
       --no-first-run \
       --no-default-browser-check \
       --disable-infobars \
@@ -178,7 +240,7 @@ if [ "$_launched" = 0 ] && command -v chromium-browser >/dev/null 2>&1; then
       --disable-sync \
       --disable-default-apps \
       --disable-background-networking \
-      --disable-features=TranslateUI \
+      --disable-features=TranslateUI,InfiniteSessionRestore \
       --disable-dev-shm-usage \
       --password-store=basic \
       --disable-gpu \
@@ -186,6 +248,18 @@ if [ "$_launched" = 0 ] && command -v chromium-browser >/dev/null 2>&1; then
       ${CHROMIUM_EXTRA_FLAGS:-} >>/tmp/bsafe-chromium.log 2>&1 &
     _launched=1
     mark_launch_or_reset "chromium-browser"
+  fi
+fi
+# Prefer real .deb Firefox (kiosk + userChrome) over Epiphany: GNOME Web always shows URL/tabs like a browser.
+if [ "$_launched" = 0 ] && command -v firefox >/dev/null 2>&1; then
+  _ff="$(command -v firefox 2>/dev/null || true)"
+  if is_snap_firefox_stub "$_ff"; then
+    echo "bsafe-openbox-autostart: skipping firefox snap wrapper ($_ff)." >>/tmp/bsafe-openbox.log 2>/dev/null || true
+  else
+    bsafe_prepare_firefox_kiosk_profile
+    firefox --new-instance --profile "${HOME}/.bsafe-firefox-kiosk" --kiosk "$BOOT_URL" &
+    _launched=1
+    mark_launch_or_reset "firefox"
   fi
 fi
 if [ "$_launched" = 0 ]; then
@@ -205,22 +279,19 @@ if [ "$_launched" = 0 ]; then
     fi
   done
 fi
-if [ "$_launched" = 0 ] && command -v firefox >/dev/null 2>&1; then
-  firefox -kiosk "$BOOT_URL" &
-  _launched=1
-  mark_launch_or_reset "firefox"
-fi
 if [ "$_launched" = 0 ] && command -v google-chrome >/dev/null 2>&1; then
   google-chrome \
-    --app="$BOOT_URL" \
+    $CHROMIUM_OPEN_1 \
+    $CHROMIUM_OPEN_2 \
     $CHROMIUM_SANDBOX_FLAGS \
+    --start-fullscreen \
     --no-first-run \
     --disable-infobars \
     --disable-extensions \
     --disable-sync \
     --disable-default-apps \
     --disable-background-networking \
-    --disable-features=TranslateUI \
+    --disable-features=TranslateUI,InfiniteSessionRestore \
     --disable-dev-shm-usage \
     --disable-gpu \
     ${CHROMIUM_EXTRA_FLAGS:-} >>/tmp/bsafe-chromium.log 2>&1 &
@@ -236,6 +307,24 @@ if [ "$_launched" = 0 ] && command -v sensible-browser >/dev/null 2>&1; then
   sensible-browser "$BOOT_URL" >>/tmp/bsafe-chromium.log 2>&1 &
   _launched=1
   mark_launch_or_reset "sensible-browser"
+fi
+
+# Force the browser window to fullscreen (undecorate + maximize + _NET_WM_STATE_FULLSCREEN).
+# Belt-and-suspenders: even if --kiosk worked, this catches edge cases like crash-restore dialogs.
+if [ "$_launched" = 1 ] && command -v wmctrl >/dev/null 2>&1; then
+  (
+    _tries=0
+    _wid=""
+    while [ "$_tries" -lt 60 ]; do
+      _wid=$(wmctrl -l 2>/dev/null | grep -iE 'Chromium|Google Chrome|Epiphany|GNOME Web|Firefox|BSAFE|127\.0\.0\.1' | head -1 | awk '{print $1}' || true)
+      if [ -n "$_wid" ]; then
+        wmctrl -i -r "$_wid" -b add,fullscreen 2>/dev/null || true
+        break
+      fi
+      _tries=$((_tries + 1))
+      sleep 0.5
+    done
+  ) &
 fi
 
 if [ "$_launched" = 0 ]; then

@@ -10,6 +10,99 @@ require_once __DIR__ . '/admin_resolve.php';
 require_once __DIR__ . '/csrf.php';
 require_once __DIR__ . '/secret_store.php';
 
+if (!function_exists('bsafe_admin_require_reauth')) {
+    /**
+     * Sensitive admin actions (download secrets, full site backup, regenerate
+     * keys) require a fresh password re-entry on top of the existing admin
+     * session, even though the admin is already signed in. This blocks two
+     * realistic attack paths:
+     *   1. CSRF + session-fixation chain that survives the CSRF token check.
+     *   2. A logged-in admin who walks away from their desk; an opportunist
+     *      cannot exfiltrate secrets without knowing the password.
+     *
+     * Returns true on success. On failure, sets a session message, redirects
+     * to $redirectTo, and exits. Callers should also bsafe_audit_admin_action
+     * on success so we have a permanent record of who pulled what when.
+     */
+    function bsafe_admin_require_reauth(LicensingStorageInterface $store, string $redirectTo): bool {
+        $reauth = (string) ($_POST['_admin_reauth_password'] ?? '');
+        $userId = (string) ($_SESSION[BSAFE_ADMIN_USER_KEY] ?? '');
+        if ($userId === '' || $reauth === '') {
+            $_SESSION['admin_message'] = 'Re-enter your admin password to confirm this sensitive action.';
+            header('Location: ' . $redirectTo);
+            exit;
+        }
+        $user = method_exists($store, 'getUserById') ? $store->getUserById($userId) : null;
+        $hash = '';
+        if (is_array($user)) {
+            $hash = (string) ($user['password_hash'] ?? $user['passwordHash'] ?? '');
+        }
+        $ok = ($hash !== '' && function_exists('auth_verify_password') && auth_verify_password($reauth, $hash));
+        if (!$ok) {
+            // Audit the failed attempt; an attacker probing a stolen session
+            // will leave a trail.
+            if (method_exists($store, 'addAuditEvent')) {
+                try {
+                    $store->addAuditEvent('admin.reauth_fail', json_encode([
+                        'actorId' => $userId,
+                        'ip' => $_SERVER['REMOTE_ADDR'] ?? '?',
+                        'path' => $_SERVER['REQUEST_URI'] ?? '?',
+                    ]), iso_utc());
+                } catch (Throwable $e) { /* swallow */ }
+            }
+            $_SESSION['admin_message'] = 'Re-authentication failed. Sensitive action cancelled.';
+            header('Location: ' . $redirectTo);
+            exit;
+        }
+        return true;
+    }
+}
+
+if (!function_exists('bsafe_audit_admin_action')) {
+    /**
+     * Append an audit-log entry for sensitive admin actions. Best-effort: a
+     * storage failure must never block the action itself (we'd rather keep
+     * the action functional than fail closed and lock out an admin).
+     */
+    function bsafe_audit_admin_action(LicensingStorageInterface $store, string $kind, array $extra = []): void {
+        if (!method_exists($store, 'addAuditEvent')) {
+            return;
+        }
+        try {
+            $payload = array_merge([
+                'actorId' => $_SESSION[BSAFE_ADMIN_USER_KEY] ?? null,
+                'ip' => $_SERVER['REMOTE_ADDR'] ?? '?',
+                'ua' => substr((string) ($_SERVER['HTTP_USER_AGENT'] ?? ''), 0, 200),
+                'path' => $_SERVER['REQUEST_URI'] ?? '?',
+            ], $extra);
+            $store->addAuditEvent($kind, json_encode($payload), iso_utc());
+        } catch (Throwable $e) {
+            error_log('BSAFE audit (' . $kind . '): ' . $e->getMessage());
+        }
+    }
+}
+
+if (!function_exists('bsafe_clean_header_text')) {
+    /**
+     * Strip control chars (incl. CR/LF) from text that will end up in mail
+     * headers (smtp_from, sender display name, template subjects, etc.). This
+     * blocks classic header-injection where an attacker pastes "Foo\r\nBcc:
+     * x@evil" into a setting and turns the licensing host into a relay or
+     * leaks bcc copies of password-reset emails. Also caps length so a giant
+     * paste cannot break a Subject: line.
+     */
+    function bsafe_clean_header_text(mixed $v, int $maxLen = 200): string {
+        if ($v === null || !is_string($v)) {
+            return '';
+        }
+        // Drop ASCII C0 (incl. \r \n \t) and DEL.
+        $v = preg_replace('/[\x00-\x1f\x7f]/u', '', $v);
+        // Drop unicode line separators which can also break header folding.
+        $v = preg_replace('/[\x{2028}\x{2029}]/u', '', (string) $v);
+        return substr(trim((string) $v), 0, $maxLen);
+    }
+}
+
 $_bsafe_ajax_actions = ['test-smtp', 'send-test-email'];
 $_bsafe_is_xhr = !empty($_SERVER['HTTP_X_REQUESTED_WITH']) && strtolower($_SERVER['HTTP_X_REQUESTED_WITH']) === 'xmlhttprequest';
 
@@ -203,9 +296,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $action === 'create-admin') {
     require_once __DIR__ . '/validation.php';
     $email = validation_email($_POST['email'] ?? null) ?? 'admin@localhost';
     $password = (string) ($_POST['password'] ?? '');
+    $generated = false;
     $pwCheck = validation_password($password, $cfg['password_rules'] ?? null);
     if (!$pwCheck['ok']) {
         $password = bin2hex(random_bytes(12));
+        $generated = true;
     }
     $hash = auth_hash_password($password);
     $now = iso_utc();
@@ -213,16 +308,48 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $action === 'create-admin') {
     if (!$user) {
         $uid = 'usr-' . auth_generate_license_key();
         $store->createUser($uid, $email, $hash, $now, 'Admin', 'BSAFE');
+        $created = true;
     } else {
         $uid = (string) ($user['id'] ?? '');
         if ($uid !== '') {
             $store->updateUserPassword($uid, $hash);
         }
+        $created = false;
     }
     $store->grantAdmin($uid, $now);
-    $message = 'Admin created/updated: ' . htmlspecialchars($email) . '. Password: ' . htmlspecialchars($password) . ' (save it).';
-    $_SESSION['admin_message'] = $message;
-    header('Location: ' . $adminBaseUrl . '/users?sub=create-admin');
+    // Audit-log the grant (do NOT log the password). Admin should distribute the
+    // credential out-of-band (or the operator pasted it themselves and already knows).
+    if (method_exists($store, 'addAuditEvent')) {
+        try {
+            $actorId = $_SESSION['bsafe_admin_user_id'] ?? null;
+            $store->addAuditEvent('admin.create_admin', json_encode([
+                'targetUserId' => $uid,
+                'targetEmail' => $email,
+                'actorId' => $actorId,
+                'created' => $created,
+                'passwordGenerated' => $generated,
+            ]), $now);
+        } catch (Throwable $e) {
+            error_log('BSAFE audit: ' . $e->getMessage());
+        }
+    }
+    if ($generated) {
+        // Surface the generated password ONCE, on a dedicated success view, never
+        // echoed back into a flash on a normal admin page. Stash it into a short-lived
+        // one-shot session slot keyed by a token so the view URL itself does not leak it.
+        $oneShot = bin2hex(random_bytes(16));
+        $_SESSION['admin_create_admin_oneshot'] = [
+            'token' => $oneShot,
+            'email' => $email,
+            'password' => $password,
+            'expires_at' => time() + 120,
+        ];
+        $_SESSION['admin_message'] = 'Admin created/updated: ' . htmlspecialchars($email) . '. A temporary password was generated. Open the one-time view to copy it.';
+        header('Location: ' . $adminBaseUrl . '/users?sub=create-admin&oneshot=' . urlencode($oneShot));
+    } else {
+        $_SESSION['admin_message'] = 'Admin created/updated: ' . htmlspecialchars($email) . '.';
+        header('Location: ' . $adminBaseUrl . '/users?sub=create-admin');
+    }
     exit;
 }
 
@@ -494,18 +621,22 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $action === 'delete-release') {
 }
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && $action === 'regenerate-admin-secret') {
+    bsafe_admin_require_reauth($store, $adminBaseUrl . '/site?sub=admin-secret');
     $newSecret = base64_encode(random_bytes(32));
     $now = iso_utc();
     $store->upsertSiteSetting('admin_secret', $newSecret, $now);
+    bsafe_audit_admin_action($store, 'admin.secret_rotate', ['target' => 'admin_secret']);
     $_SESSION['admin_message'] = 'Admin secret generated/regenerated. Update cron jobs or scripts that use it.';
     header('Location: ' . $adminBaseUrl . '/site');
     exit;
 }
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && $action === 'regenerate-auth-secret') {
+    bsafe_admin_require_reauth($store, $adminBaseUrl . '/site?sub=auth-secret');
     $newSecret = base64_encode(random_bytes(32));
     $now = iso_utc();
     $store->upsertSiteSetting('auth_secret', $newSecret, $now);
+    bsafe_audit_admin_action($store, 'admin.secret_rotate', ['target' => 'auth_secret']);
     $_SESSION['admin_message'] = 'Auth secret regenerated. All users have been logged out.';
     header('Location: ' . $adminBaseUrl . '/site');
     exit;
@@ -542,6 +673,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $action === 'download-site-secrets-
         header('Location: ' . $adminBaseUrl . '/site?sub=secrets-backup');
         exit;
     }
+    bsafe_admin_require_reauth($store, $adminBaseUrl . '/site?sub=secrets-backup');
+    bsafe_audit_admin_action($store, 'admin.secrets_backup_download');
     $body = bsafe_format_site_secrets_backup($store, $cfg ?? []);
     $fn = 'bsafe-site-secrets-' . gmdate('Ymd-His') . 'Z.txt';
     header('Content-Type: text/plain; charset=utf-8');
@@ -561,6 +694,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $action === 'download-site-full-bac
         header('Location: ' . $adminBaseUrl . '/site?sub=site-archive');
         exit;
     }
+    bsafe_admin_require_reauth($store, $adminBaseUrl . '/site?sub=site-archive');
+    bsafe_audit_admin_action($store, 'admin.full_backup_download', ['includeConfig' => !empty($_POST['include_config_php'])]);
     if (!class_exists(ZipArchive::class)) {
         $_SESSION['admin_message'] = 'PHP zip extension (ZipArchive) is not enabled. Ask your host to enable it.';
         header('Location: ' . $adminBaseUrl . '/site?sub=site-archive');
@@ -772,13 +907,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $action === 'send-test-email') {
         exit;
     }
     $emailCfg = get_email_cfg($store, $cfg ?? []);
-    $host = substr(trim((string) ($_POST['smtp_host'] ?? '')), 0, 255);
+    $host = bsafe_clean_header_text($_POST['smtp_host'] ?? '', 255);
     $port = max(1, min(65535, (int) ($_POST['smtp_port'] ?? 587)));
     $encryption = (string) ($_POST['smtp_encryption'] ?? 'starttls');
     if (!in_array($encryption, ['starttls', 'ssl', 'none'], true)) $encryption = 'starttls';
-    $user = substr(trim((string) ($_POST['smtp_user'] ?? '')), 0, 255);
+    $user = bsafe_clean_header_text($_POST['smtp_user'] ?? '', 255);
     $passFromForm = (string) ($_POST['smtp_pass'] ?? '');
-    $from = substr(trim((string) ($_POST['smtp_from'] ?? '')), 0, 255);
+    $from = bsafe_clean_header_text($_POST['smtp_from'] ?? '', 255);
     if ($host !== '') $emailCfg['smtp_host'] = $host;
     if ($port > 0) $emailCfg['smtp_port'] = $port;
     $emailCfg['smtp_encryption'] = $encryption;
@@ -928,13 +1063,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $action === 'send-analytics-report'
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && $action === 'save-smtp') {
     $now = iso_utc();
-    $host = substr(trim((string) ($_POST['smtp_host'] ?? '')), 0, 255);
+    $host = bsafe_clean_header_text($_POST['smtp_host'] ?? '', 255);
     $port = max(1, min(65535, (int) ($_POST['smtp_port'] ?? 587)));
     $encryption = (string) ($_POST['smtp_encryption'] ?? 'starttls');
     if (!in_array($encryption, ['starttls', 'ssl', 'none'], true)) $encryption = 'starttls';
-    $user = substr(trim((string) ($_POST['smtp_user'] ?? '')), 0, 255);
+    $user = bsafe_clean_header_text($_POST['smtp_user'] ?? '', 255);
     $pass = (string) ($_POST['smtp_pass'] ?? '');
-    $from = substr(trim((string) ($_POST['smtp_from'] ?? '')), 0, 255);
+    $from = bsafe_clean_header_text($_POST['smtp_from'] ?? '', 255);
     $store->upsertSiteSetting('smtp_host', $host, $now);
     $store->upsertSiteSetting('smtp_port', (string) $port, $now);
     $store->upsertSiteSetting('smtp_encryption', $encryption, $now);
@@ -957,8 +1092,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $action === 'save-email-templates')
     foreach ($pairs as $purpose => $keys) {
         $subjKey = $keys[0];
         $bodyKey = $keys[1];
-        $subj = substr(trim((string) ($_POST[$subjKey] ?? '')), 0, 200);
-        $body = substr(trim((string) ($_POST[$bodyKey] ?? '')), 0, 4000);
+        // Subject must NEVER contain CR/LF or it can be used to inject extra
+        // headers (Bcc:, From: spoofing). Body intentionally allows newlines
+        // because templates are multi-line, but strip other control chars
+        // (NUL, etc.) to keep the rendered email well-formed.
+        $subj = bsafe_clean_header_text($_POST[$subjKey] ?? '', 200);
+        $rawBody = (string) ($_POST[$bodyKey] ?? '');
+        $rawBody = preg_replace('/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/u', '', $rawBody);
+        $body = substr(trim((string) $rawBody), 0, 4000);
         if ($subj !== '' || $body !== '') {
             $templates[$purpose] = [];
             if ($subj !== '') $templates[$purpose]['subject'] = $subj;
@@ -1649,6 +1790,28 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $action === 'create-license') {
             $key = auth_generate_license_key();
             $now = iso_utc();
             $store->insertLicense($licenseId, $key, $uid, $planId, $seats, $now, $expiresAt);
+            // Admin-issued (comp) licenses don't go through the billing webhook
+            // and bypass the payments table, so they need an explicit audit so
+            // we can later reconcile/inventory them. The actor is the admin user
+            // currently signed in.
+            if (method_exists($store, 'addAuditEvent')) {
+                try {
+                    $store->addAuditEvent('admin.license_grant', json_encode([
+                        'actorId' => $_SESSION['bsafe_admin_user_id'] ?? null,
+                        'targetUserId' => $uid,
+                        'targetEmail' => $email,
+                        'licenseId' => $licenseId,
+                        'licenseKey' => $key,
+                        'planId' => $planId,
+                        'seats' => $seats,
+                        'expiresAt' => $expiresAt,
+                        'userCreated' => $userCreated,
+                        'ip' => $_SERVER['REMOTE_ADDR'] ?? '?',
+                    ]), $now);
+                } catch (Throwable $e) {
+                    error_log('BSAFE audit: ' . $e->getMessage());
+                }
+            }
             $typeLabel = $expiresAt === '' ? 'perpetual' : 'subscription';
             $message = 'License created: ' . htmlspecialchars($key) . ' (plan=' . htmlspecialchars($planId) . ', seats=' . $seats . ', ' . $typeLabel . ($expiresAt !== '' ? ', expires ' . substr($expiresAt, 0, 10) : '') . ').';
             if ($userCreated) {

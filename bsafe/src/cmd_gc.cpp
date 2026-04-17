@@ -72,8 +72,14 @@ static void write_gc_log(const fs::path& repoRoot, const std::wstring& ts, const
   f.flush();
 }
 
-int RunGc(const fs::path& repoRoot, uint32_t keepDays, bool keepLatest, bool telemetryOutput) {
+int RunGc(const fs::path& repoRoot, uint32_t keepDays, bool keepLatest, bool telemetryOutput,
+          const GcOptions& opts) {
   RepoLock lock(repoRoot);
+
+  // SAFETY (B2): clamp at every entry point. A 0 here would make cutoff == now, which
+  // age-prunes nearly everything. CLI clamps but config XML / plans do not, and the
+  // run_gc_after_backup_if_requested path calls us directly.
+  if (keepDays == 0) keepDays = 1;
 
   fs::path manDir = RepoManifestsDir(repoRoot);
   if (!fs::exists(manDir)) throw std::runtime_error("manifests directory not found");
@@ -81,13 +87,35 @@ int RunGc(const fs::path& repoRoot, uint32_t keepDays, bool keepLatest, bool tel
   std::time_t now = std::time(nullptr);
   std::time_t cutoff = now - (std::time_t)keepDays * 24 * 60 * 60;
 
+  // keepMan keys are FILENAMES relative to manifests/. The deletion loop later
+  // matches on p.filename().wstring(); inserting full paths (as the previous
+  // implementation did via ReadLatestPointer) silently broke keepLatest.
   std::unordered_set<std::wstring> keepMan;
   std::unordered_set<std::wstring> keepDisk;
 
+  // SAFETY (B1): pin the latest manifest by FILENAME, not full path.
+  std::wstring currentLatestFilename;
   if (keepLatest) {
-      fs::path latest;
-      if (ReadLatestPointer(repoRoot, latest)) keepMan.insert(latest.wstring());
+    fs::path latest;
+    if (ReadLatestPointer(repoRoot, latest)) {
+      currentLatestFilename = latest.filename().wstring();
+      keepMan.insert(currentLatestFilename);
     }
+  } else {
+    fs::path latest;
+    if (ReadLatestPointer(repoRoot, latest)) currentLatestFilename = latest.filename().wstring();
+  }
+
+    // Group manifests by volume so we can enforce the "never delete the last surviving
+    // snapshot for a volume" guard regardless of age.
+    struct ManifestEntry {
+      fs::path path;
+      std::wstring filename;
+      std::wstring volume;
+      std::time_t when = 0;
+      bool keep = false;
+    };
+    std::vector<ManifestEntry> allManifests;
 
     for (const auto& de : fs::directory_iterator(manDir)) {
       if (!de.is_regular_file()) continue;
@@ -96,13 +124,20 @@ int RunGc(const fs::path& repoRoot, uint32_t keepDays, bool keepLatest, bool tel
 
       ManifestMeta m = ReadManifestMeta(p);
       std::tm tm{};
-      bool keep = false;
-      if (ParseIsoTimestamp(m.ts, tm)) keep = (TimeUtcFromTm(tm) >= cutoff);
-      else {
-        auto ftime = fs::last_write_time(p);
-        keep = (TimeTFromFileTime(ftime) >= cutoff);
-      }
+      std::time_t when = 0;
+      if (ParseIsoTimestamp(m.ts, tm)) when = TimeUtcFromTm(tm);
+      else when = TimeTFromFileTime(fs::last_write_time(p));
+
+      bool keep = (when >= cutoff);
       if (keep) keepMan.insert(p.filename().wstring());
+
+      ManifestEntry me;
+      me.path = p;
+      me.filename = p.filename().wstring();
+      me.volume = widen(m.volume);
+      me.when = when;
+      me.keep = keep;
+      allManifests.push_back(std::move(me));
     }
 
     fs::path disksDir = RepoDisksDir(repoRoot);
@@ -120,8 +155,9 @@ int RunGc(const fs::path& repoRoot, uint32_t keepDays, bool keepLatest, bool tel
         std::vector<fs::path> refs;
         fs::path diskMeta;
         collect_disk_manifest_refs(p, refs, diskMeta);
-        if (!diskMeta.empty()) keepMan.insert(diskMeta.wstring());
-        for (const auto& r : refs) keepMan.insert(r.wstring());
+        // Disk manifest refs are stored as bare filenames; normalize defensively.
+        if (!diskMeta.empty()) keepMan.insert(fs::path(diskMeta).filename().wstring());
+        for (const auto& r : refs) keepMan.insert(fs::path(r).filename().wstring());
       }
     }
 
@@ -135,7 +171,7 @@ int RunGc(const fs::path& repoRoot, uint32_t keepDays, bool keepLatest, bool tel
         if (!fs::exists(p)) continue;
         ManifestMeta m = ReadManifestMeta(p);
         if (!m.parent.empty()) {
-          std::wstring pw = widen(m.parent);
+          std::wstring pw = fs::path(widen(m.parent)).filename().wstring();
           if (keepMan.insert(pw).second) {
             toWalk.push_back(pw); // newly added, walk its parent too
           }
@@ -143,15 +179,40 @@ int RunGc(const fs::path& repoRoot, uint32_t keepDays, bool keepLatest, bool tel
       }
     }
 
-    uint64_t deletedMan = 0;
+    // SAFETY (B3): never let a volume end up with zero snapshots in the repo.
+    // For every volume that has at least one manifest on disk, ensure at least
+    // one is in keepMan. If GC would otherwise empty a volume, pin its newest
+    // manifest. Bypass with --allow-empty-repo for explicit "wipe me" runs.
+    if (!opts.allowEmptyRepo && !allManifests.empty()) {
+      std::unordered_map<std::wstring, const ManifestEntry*> newestPerVolume;
+      std::unordered_map<std::wstring, bool> volumeHasKept;
+      for (const auto& m : allManifests) {
+        const std::wstring& vol = m.volume;
+        if (keepMan.find(m.filename) != keepMan.end()) volumeHasKept[vol] = true;
+        else (void)volumeHasKept[vol];  // ensure the key exists with a default of false
+        auto it = newestPerVolume.find(vol);
+        if (it == newestPerVolume.end() || m.when > it->second->when) newestPerVolume[vol] = &m;
+      }
+      for (const auto& kv : volumeHasKept) {
+        if (kv.second) continue;
+        auto it = newestPerVolume.find(kv.first);
+        if (it == newestPerVolume.end() || !it->second) continue;
+        const std::wstring& f = it->second->filename;
+        if (keepMan.insert(f).second) {
+          Log::Warn("gc", "Last-snapshot guard: pinning newest manifest " + narrow(f) +
+                          " for volume '" + narrow(kv.first) + "' (would have been pruned by retention).");
+        }
+      }
+    }
+
+    // Plan deletions before doing anything destructive (B5: build live set first).
+    std::vector<fs::path> manifestsToDelete;
     for (const auto& de : fs::directory_iterator(manDir)) {
       if (!de.is_regular_file()) continue;
       fs::path p = de.path();
       if (p.extension() != ".bsm") continue;
       if (keepMan.find(p.filename().wstring()) != keepMan.end()) continue;
-      std::error_code ec;
-      fs::remove(p, ec);
-      if (!ec) deletedMan++;
+      manifestsToDelete.push_back(p);
     }
 
     std::unordered_set<ShaKey, ShaKeyHash> live;
@@ -167,14 +228,28 @@ int RunGc(const fs::path& repoRoot, uint32_t keepDays, bool keepLatest, bool tel
       }
     }
 
+    // SAFETY (B5): index swap and pack/manifest deletion happen in this order so a
+    // crash never leaves a manifest pointing at a deleted pack.
+    //   1. rewrite index (temp + rename) so survivors are reachable
+    //   2. delete pruned manifests
+    //   3. delete unreferenced packs
+    //   4. delete pruned disk manifests
+    //   5. repoint <latest> if the current latest got pruned (B4)
+
     fs::path idxPath = RepoIndexPath(repoRoot);
     if (!fs::exists(idxPath)) throw std::runtime_error("index.bsi not found");
 
+    // In dry-run we still need livePacks (to predict pack deletions) but we must not
+    // touch the on-disk index. Stream the same scan into a temp counter; for live
+    // (non dry-run) we write the rewritten index to a temp file before swapping.
     fs::path idxTmp = idxPath; idxTmp += L".tmp";
     UniqueHandle hIn(CreateFileW(idxPath.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr));
     if (!hIn) { DWORD e = GetLastError(); throw std::runtime_error("Open index failed: " + narrow(winerr(e))); }
-    UniqueHandle hOut(CreateFileW(idxTmp.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr));
-    if (!hOut) { DWORD e = GetLastError(); throw std::runtime_error("Create temp index failed: " + narrow(winerr(e))); }
+    UniqueHandle hOut;
+    if (!opts.dryRun) {
+      hOut.reset(CreateFileW(idxTmp.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr));
+      if (!hOut) { DWORD e = GetLastError(); throw std::runtime_error("Create temp index failed: " + narrow(winerr(e))); }
+    }
 
     std::unordered_map<uint32_t,uint64_t> livePacks;
     uint64_t keptRecs = 0;
@@ -190,9 +265,11 @@ int RunGc(const fs::path& repoRoot, uint32_t keepDays, bool keepLatest, bool tel
       if (!ReadFile(hIn.get(), &version, sizeof(version), &got, nullptr) || got != sizeof(version))
         throw std::runtime_error("Index v2 header truncated");
       const uint32_t header[2] = { kIndexFileMagicV2, version };
-      DWORD bw = 0;
-      if (!WriteFile(hOut.get(), header, sizeof(header), &bw, nullptr) || bw != sizeof(header))
-        throw std::runtime_error("Write temp index header failed");
+      if (!opts.dryRun) {
+        DWORD bw = 0;
+        if (!WriteFile(hOut.get(), header, sizeof(header), &bw, nullptr) || bw != sizeof(header))
+          throw std::runtime_error("Write temp index header failed");
+      }
       while (true) {
         IndexRecordV2 rec{};
         if (!ReadFile(hIn.get(), &rec, sizeof(rec), &got, nullptr)) break;
@@ -203,9 +280,11 @@ int RunGc(const fs::path& repoRoot, uint32_t keepDays, bool keepLatest, bool tel
         ShaKey k{};
         memcpy(k.b.data(), rec.sha, 32);
         if (live.find(k) == live.end()) continue;
-        bw = 0;
-        if (!WriteFile(hOut.get(), &rec, sizeof(rec), &bw, nullptr) || bw != sizeof(rec))
-          throw std::runtime_error("Write temp index failed");
+        if (!opts.dryRun) {
+          DWORD bw = 0;
+          if (!WriteFile(hOut.get(), &rec, sizeof(rec), &bw, nullptr) || bw != sizeof(rec))
+            throw std::runtime_error("Write temp index failed");
+        }
         keptRecs++;
         livePacks[rec.packId] += 1;
       }
@@ -219,9 +298,11 @@ int RunGc(const fs::path& repoRoot, uint32_t keepDays, bool keepLatest, bool tel
           ShaKey k{};
           memcpy(k.b.data(), rec.sha, 32);
           if (live.find(k) != live.end()) {
-            DWORD bw = 0;
-            if (!WriteFile(hOut.get(), &rec, sizeof(rec), &bw, nullptr) || bw != sizeof(rec))
-              throw std::runtime_error("Write temp index failed");
+            if (!opts.dryRun) {
+              DWORD bw = 0;
+              if (!WriteFile(hOut.get(), &rec, sizeof(rec), &bw, nullptr) || bw != sizeof(rec))
+                throw std::runtime_error("Write temp index failed");
+            }
             keptRecs++;
             livePacks[rec.packId] += 1;
           }
@@ -236,9 +317,11 @@ int RunGc(const fs::path& repoRoot, uint32_t keepDays, bool keepLatest, bool tel
         ShaKey k{};
         memcpy(k.b.data(), rec.sha, 32);
         if (live.find(k) == live.end()) continue;
-        DWORD bw = 0;
-        if (!WriteFile(hOut.get(), &rec, sizeof(rec), &bw, nullptr) || bw != sizeof(rec))
-          throw std::runtime_error("Write temp index failed");
+        if (!opts.dryRun) {
+          DWORD bw = 0;
+          if (!WriteFile(hOut.get(), &rec, sizeof(rec), &bw, nullptr) || bw != sizeof(rec))
+            throw std::runtime_error("Write temp index failed");
+        }
         keptRecs++;
         livePacks[rec.packId] += 1;
       }
@@ -247,6 +330,72 @@ int RunGc(const fs::path& repoRoot, uint32_t keepDays, bool keepLatest, bool tel
     hIn.reset();
     hOut.reset();
 
+    fs::path packsDir = RepoPacksDir(repoRoot);
+    uint64_t deletedMan = 0;
+    uint64_t deletedPacks = 0;
+    uint64_t deletedDisk = 0;
+
+    if (opts.dryRun) {
+      // Predict pack deletions without scanning the directory destructively.
+      uint64_t plannedPacks = 0;
+      if (fs::exists(packsDir)) {
+        for (const auto& de : fs::directory_iterator(packsDir)) {
+          if (!de.is_regular_file()) continue;
+          fs::path p = de.path();
+          if (p.extension() != ".bspack") continue;
+          std::wstring fname = p.filename().wstring();
+          uint32_t id = 0xFFFFFFFFu;
+          if (fname.size() >= 6) {
+            try { id = (uint32_t)std::stoul(std::wstring(fname.begin(), fname.begin()+6)); } catch (...) { id = 0xFFFFFFFFu; }
+          }
+          if (id == 0xFFFFFFFFu) continue;
+          if (livePacks.find(id) != livePacks.end()) continue;
+          plannedPacks++;
+        }
+      }
+      uint64_t plannedDisk = 0;
+      if (fs::exists(disksDir)) {
+        for (const auto& de : fs::directory_iterator(disksDir)) {
+          if (!de.is_regular_file()) continue;
+          fs::path p = de.path();
+          if (p.extension() != ".bdm") continue;
+          if (keepDisk.find(p.filename().wstring()) != keepDisk.end()) continue;
+          auto ftime = fs::last_write_time(p);
+          if (TimeTFromFileTime(ftime) >= cutoff) continue;
+          plannedDisk++;
+        }
+      }
+
+      std::ostringstream rep;
+      rep << "GC DRY-RUN REPORT (no changes made)\n";
+      rep << "keepDays=" << keepDays << "\n";
+      rep << "keepLatest=" << (keepLatest ? "true" : "false") << "\n";
+      rep << "keptManifests=" << keptManCount << "\n";
+      rep << "wouldDeleteManifests=" << manifestsToDelete.size() << "\n";
+      rep << "indexTotalRecords=" << totalRecs << "\n";
+      rep << "indexWouldKeepRecords=" << keptRecs << "\n";
+      rep << "wouldDeletePacks=" << plannedPacks << "\n";
+      rep << "wouldDeleteDiskManifests=" << plannedDisk << "\n";
+      for (const auto& p : manifestsToDelete) {
+        rep << "DEL_MAN " << narrow(p.filename().wstring()) << "\n";
+      }
+      Log::Info("gc", "GC dry-run complete. " + rep.str());
+      if (telemetryOutput) {
+        Machine::result_ok(true);
+        Machine::key(true, "wouldDeleteManifests", manifestsToDelete.size());
+        Machine::key(true, "wouldDeletePacks", plannedPacks);
+        Machine::key(true, "dryRun", "true");
+      } else {
+        std::cout << rep.str();
+      }
+      // Cleanup the temp index that would otherwise hang around.
+      std::error_code ec;
+      fs::remove(idxTmp, ec);
+      return 0;
+    }
+
+    // Step 1: swap the rewritten index into place. After this point the index
+    // matches the surviving keepMan set; deletes below are safe to crash through.
     fs::path idxBak = idxPath; idxBak += L".bak";
     std::error_code ec;
     fs::remove(idxBak, ec);
@@ -259,8 +408,15 @@ int RunGc(const fs::path& repoRoot, uint32_t keepDays, bool keepLatest, bool tel
       throw std::runtime_error("MoveFileEx index swap failed: " + narrow(winerr(e)));
     }
 
-    fs::path packsDir = RepoPacksDir(repoRoot);
-    uint64_t deletedPacks = 0;
+    // Step 2: delete pruned manifest files (after index swap so the index never
+    // describes a chunk reachable only through a deleted manifest).
+    for (const auto& p : manifestsToDelete) {
+      std::error_code ec2;
+      fs::remove(p, ec2);
+      if (!ec2) deletedMan++;
+    }
+
+    // Step 3: delete unreferenced pack files.
     if (fs::exists(packsDir)) {
       for (const auto& de : fs::directory_iterator(packsDir)) {
         if (!de.is_regular_file()) continue;
@@ -281,7 +437,7 @@ int RunGc(const fs::path& repoRoot, uint32_t keepDays, bool keepLatest, bool tel
       }
     }
 
-    uint64_t deletedDisk = 0;
+    // Step 4: delete pruned disk manifests.
     if (fs::exists(disksDir)) {
       for (const auto& de : fs::directory_iterator(disksDir)) {
         if (!de.is_regular_file()) continue;
@@ -298,6 +454,38 @@ int RunGc(const fs::path& repoRoot, uint32_t keepDays, bool keepLatest, bool tel
       }
     }
 
+    // Step 5 (B4): if the current <latest> got pruned, repoint to the newest
+    // surviving manifest. Without this, "restore latest" would fail even though
+    // other manifests exist.
+    bool latestRepointed = false;
+    std::wstring repointedTo;
+    if (!currentLatestFilename.empty() &&
+        keepMan.find(currentLatestFilename) == keepMan.end()) {
+      // Find newest surviving manifest.
+      fs::path newest;
+      std::time_t newestT = 0;
+      for (const auto& wname : keepMan) {
+        fs::path p = manDir / fs::path(wname);
+        if (!fs::exists(p)) continue;
+        ManifestMeta m = ReadManifestMeta(p);
+        std::tm tm{};
+        std::time_t t = ParseIsoTimestamp(m.ts, tm) ? TimeUtcFromTm(tm)
+                                                    : TimeTFromFileTime(fs::last_write_time(p));
+        if (newest.empty() || t > newestT) { newest = p; newestT = t; }
+      }
+      if (!newest.empty()) {
+        if (Recovery::UpdateLatestInBst(repoRoot, newest.filename())) {
+          latestRepointed = true;
+          repointedTo = newest.filename().wstring();
+          Log::Warn("gc", "Latest pointer was pointing at pruned manifest; repointed to " +
+                          narrow(repointedTo));
+        } else {
+          Log::Error("gc", "Failed to repoint <latest> after pruning the previous latest manifest. "
+                            "Restore --latest may fail until the next backup updates it.");
+        }
+      }
+    }
+
     std::ostringstream rep;
     rep << "GC REPORT\n";
     rep << "keepDays=" << keepDays << "\n";
@@ -308,6 +496,7 @@ int RunGc(const fs::path& repoRoot, uint32_t keepDays, bool keepLatest, bool tel
     rep << "indexKeptRecords=" << keptRecs << "\n";
     rep << "deletedPacks=" << deletedPacks << "\n";
     rep << "deletedDiskManifests=" << deletedDisk << "\n";
+    if (latestRepointed) rep << "latestRepointedTo=" << narrow(repointedTo) << "\n";
 
     std::wstring ts = iso_utc_now();
     write_gc_log(repoRoot, ts, rep.str());
@@ -352,7 +541,10 @@ int cmd_gc(const Args& args) {
     }
     if (keepDays == 0) keepDays = 1;
 
-    int rc = RunGc(repoRoot, keepDays, keepLatest, args.telemetryOutput);
+    GcOptions opts;
+    opts.dryRun = args.gcDryRun;
+    opts.allowEmptyRepo = args.allowEmptyRepo;
+    int rc = RunGc(repoRoot, keepDays, keepLatest, args.telemetryOutput, opts);
 
     auto t1 = std::chrono::steady_clock::now();
     report.finishedUtc = narrow(iso_utc_now());

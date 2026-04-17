@@ -59,6 +59,46 @@ static constexpr const char kVssDelResumedAfterBackup[] = "vss: post-backup resu
 static constexpr const char kMachineDetailsCaptureFail[] = "machine details: capture failed";
 static constexpr const char kMachineDetailsSaveFail[] = "machine details: save to repo failed";
 
+// Atomically updates the repository's <latest> pointer with one retry.
+// Throws std::runtime_error on persistent failure so callers cannot accidentally
+// commit a snapshot while leaving <latest> stale (a class of corruption that
+// would silently send restores to a previous snapshot).
+//
+// E5 (interaction with A1): callers must only invoke this AFTER a fully sealed
+// manifest.commit() and ensure_manifest_index_consistency(). The function
+// also refuses to publish if cancellation has been signalled in the small
+// window between manifest.commit() and the latest-pointer write. Even though
+// such a manifest is technically complete (sealed and indexed), refusing to
+// publish it on cancel preserves the user-visible invariant "an interrupted
+// backup never changes which snapshot a restore would pick by default". A1
+// already promotes a failed pointer write into an exception instead of a
+// silent success+stale-pointer; this guard adds the symmetric protection
+// against deliberate cancellation racing the publish step.
+static void commit_latest_pointer_or_throw(const fs::path& repoRoot, const fs::path& manifestFileName) {
+  if (g_cancel.load()) {
+    Log::Warn("backup", "Skipping <latest> publish for " + narrow(manifestFileName.wstring()) +
+                         " because cancellation was requested before the pointer was updated.");
+    throw std::runtime_error("Cancelled");
+  }
+  if (WriteLatestPointerAtomic(repoRoot, manifestFileName)) return;
+  // Brief retry to ride out a transient AV / network share lock.
+  ::Sleep(250);
+  if (g_cancel.load()) {
+    Log::Warn("backup", "Skipping <latest> publish retry for " + narrow(manifestFileName.wstring()) +
+                         " because cancellation was requested.");
+    throw std::runtime_error("Cancelled");
+  }
+  if (WriteLatestPointerAtomic(repoRoot, manifestFileName)) {
+    Log::Warn("backup", "Latest-pointer write succeeded on retry for " + narrow(manifestFileName.wstring()));
+    return;
+  }
+  Log::Error("backup", "Failed to update <latest> pointer to " + narrow(manifestFileName.wstring()) +
+                       " after retry; snapshot is committed but not yet the default for restore.");
+  throw std::runtime_error("Failed to update repository <latest> pointer to " +
+                           narrow(manifestFileName.wstring()) +
+                           " (snapshot file is committed; rerun backup or run 'bsafe repair' to refresh the pointer)");
+}
+
 struct BackupChunkTask {
   uint64_t offset = 0;
   uint32_t length = 0;
@@ -478,7 +518,12 @@ static void run_gc_after_backup_if_requested(const Args& args) {
     Recovery::ReadEffectiveRepoRetention(repoRoot, keepDays, keepLatest);
   }
   try {
-    RunGc(repoRoot, keepDays, keepLatest, args.telemetryOutput);
+    GcOptions opts;
+    // After a successful backup we never want to leave any volume empty.
+    // Even if config says keepDays=1 and the new snapshot is older than 1 day
+    // (clock skew), the last-snapshot guard inside RunGc will pin it.
+    opts.allowEmptyRepo = false;
+    RunGc(repoRoot, keepDays, keepLatest, args.telemetryOutput, opts);
   } catch (const std::exception& e) {
     Log::Warn("gc", std::string("GC after backup failed: ") + e.what());
   }
@@ -1602,6 +1647,7 @@ int backup_one_volume_internal(const Args& args,
   }
   Log::Info("backup", "Opening pack store (index and pack)...");
   PackStore store(repoRoot, packMaxBytes, !args.noCompress, encryptionKeyPtr);
+  store.SetVerifyOnReuse(args.verifyOnReuse);
   if (reporter) reporter->Phase("pack_store", 0, 0);
   else if (args.telemetryOutput) Machine::phase(true, "pack_store", 0, 0);
 
@@ -1695,7 +1741,27 @@ int backup_one_volume_internal(const Args& args,
             } else {
               Log::Info("backup", "USN: " + std::to_string(changedIds.size()) + " changed file ids since last backup. Collecting extents on snapshot...");
               std::vector<std::pair<uint64_t,uint64_t>> collectedExtents;
-              if (NtfsUsn::CollectFileExtentsOnSnapshot(devicePath, info.bytesPerCluster, changedIds, collectedExtents)) {
+              uint64_t usnSkipped = 0;
+              if (NtfsUsn::CollectFileExtentsOnSnapshot(devicePath, info.bytesPerCluster, changedIds, collectedExtents, usnSkipped)) {
+                // SAFETY: when any FRN cannot be opened on the snapshot, we do NOT know which
+                // clusters those files occupy. With USN acceleration this would let the writer
+                // reuse stale pack bytes for those clusters and silently produce an incomplete
+                // incremental backup. Fall back to full used-block enumeration so every used
+                // cluster is read fresh from the snapshot. (Delta path keeps existing behaviour
+                // of expanding the scan set conservatively.)
+                const bool skipUsnAccelDueToInaccessible = (usnSkipped > 0 && !wantUsnDelta);
+                if (skipUsnAccelDueToInaccessible) {
+                  Log::Warn("backup", "USN: " + std::to_string((unsigned long long)usnSkipped) +
+                                      " changed file ids could not be opened on the snapshot. "
+                                      "Disabling USN acceleration for this run and falling back to full "
+                                      "used-block enumeration to avoid stale incremental data.");
+                  usnAccelActive = false;
+                  usnAccelExtents.clear();
+                  // Leave usedUsn=false so the full-enumeration block below runs.
+                } else {
+                if (usnSkipped > 0)
+                  Log::Info("backup", "USN: skipped " + std::to_string((unsigned long long)usnSkipped) +
+                                     " inaccessible/deleted file ids (extents collected for the rest)");
                 merge_extents_inplace(collectedExtents);
 
                 const size_t kMaxUsnExtents = 200000;
@@ -1712,20 +1778,18 @@ int backup_one_volume_internal(const Args& args,
                                      " bytes=" + std::to_string((unsigned long long)totalBytes) +
                                      "). Falling back to full used-block enumeration.");
                 } else if (wantUsnDelta) {
-                  // Delta mode: replace the full used-block extents with USN-derived ones.
                   usedUsn = true;
                   extents = std::move(collectedExtents);
                   Log::Info("backup", "USN: collected " + std::to_string(extents.size()) + " merged extents to scan (" + std::to_string((unsigned long long)totalBytes) + " bytes)");
                 } else {
-                  // Full-manifest incremental: keep all used-block extents but enable
-                  // read-skipping for chunks outside the changed ranges.
                   usnAccelActive = true;
                   usnAccelExtents = std::move(collectedExtents);
                   Log::Info("backup", "USN accel: " + std::to_string(usnAccelExtents.size()) + " changed extents (" +
                                      std::to_string((unsigned long long)totalBytes) + " bytes). Unchanged chunks will be reused from packs.");
                 }
+                } // end !skipUsnAccelDueToInaccessible
               } else {
-                Log::Info("backup", "USN: failed to collect snapshot extents for changed files. Falling back to full used-block enumeration.");
+                Log::Info("backup", "USN: extent collection hit aggregate limits. Falling back to full used-block enumeration.");
               }
             }
           } else {
@@ -2040,7 +2104,7 @@ int backup_one_volume_internal(const Args& args,
     ensure_manifest_index_consistency(repoRoot, manifest.tmp_path());
     manifest.commit();
     if (!reporter && args.telemetryOutput) Machine::phase(true, "finalize", 0, 0);
-    if (updateLatest) WriteLatestPointerAtomic(repoRoot, finalManifestPath.filename());
+    if (updateLatest) commit_latest_pointer_or_throw(repoRoot, finalManifestPath.filename());
 
     // Optional: synthetic full generation to cap delta chain length.
     if (deltaManifest && args.syntheticFullEvery != 0 && (chainDepth % args.syntheticFullEvery) == 0) {
@@ -2092,7 +2156,7 @@ int backup_one_volume_internal(const Args& args,
         synth.commit();
 
         Log::Info("backup", "Synthetic full written: " + narrow(synthPath.wstring()));
-        if (updateLatest) WriteLatestPointerAtomic(repoRoot, synthPath.filename());
+        if (updateLatest) commit_latest_pointer_or_throw(repoRoot, synthPath.filename());
         if (outManifest) *outManifest = synthPath.filename();
       }
     }
@@ -2345,7 +2409,7 @@ int backup_one_volume_internal(const Args& args,
   // Safety guard: ensure every manifest SHA resolves in index before publishing manifest.
   ensure_manifest_index_consistency(repoRoot, manifest.tmp_path());
   manifest.commit();
-  if (updateLatest) WriteLatestPointerAtomic(repoRoot, finalManifestPath.filename());
+  if (updateLatest) commit_latest_pointer_or_throw(repoRoot, finalManifestPath.filename());
 
   {
     std::error_code ec;

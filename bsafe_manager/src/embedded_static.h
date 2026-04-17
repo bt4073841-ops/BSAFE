@@ -2374,6 +2374,14 @@ let dashWsReady = false;
 let dashWsReconnectTimer = null;
 const dashWsPending = {};  // reqId -> { resolve, reject, timer }
 
+// E3: track the highest event sequence we've successfully processed so we
+// can ask the manager for a delta on reconnect instead of either (a)
+// silently missing events that fired during the gap or (b) doing a full
+// /api/* refresh on every disconnect blip. dashWsLastSeq is null until we
+// see our first sequenced frame from the server.
+let dashWsLastSeq = null;
+let dashWsResuming = false;
+
 function dashWsConnect() {
   if (dashWs && (dashWs.readyState === WebSocket.CONNECTING || dashWs.readyState === WebSocket.OPEN)) return;
   const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
@@ -2384,7 +2392,19 @@ function dashWsConnect() {
     if (dashWsReconnectTimer) { clearTimeout(dashWsReconnectTimer); dashWsReconnectTimer = null; }
     // Subscribe to all agent events for the dashboard overview
     dashWs.send(JSON.stringify({ type: 'subscribe', machine: '*' }));
-    refresh();
+    if (dashWsLastSeq != null) {
+      // E3: ask the manager to replay any events that were broadcast while
+      // we were disconnected. dashWsResuming gates the initial /api/* full
+      // refresh: if the server can satisfy the resume, we skip the heavy
+      // refresh; if not (resume_failed or no seq buffered), we fall back.
+      dashWsResuming = true;
+)_BE0_") +
+  R"_BE1_(      try { dashWs.send(JSON.stringify({ type: 'resume', last_seq: dashWsLastSeq })); } catch (_) { dashWsResuming = false; }
+      var info = document.getElementById('refreshInfo');
+      if (info) info.textContent = 'Reconnecting - catching up';
+    } else {
+      refresh();
+    }
     touchLiveIndicator();
   };
 
@@ -2418,8 +2438,7 @@ function dashWsConnect() {
   };
 }
 
-)_BE0_") +
-  R"_BE1_(function activityMergeKey(a) {
+function activityMergeKey(a) {
   if (!a) return '';
   return String(a.machine || '') + '|' + normalizePlanName(a.plan_name) + '|' + String(a.operation || '') + '|' + String(a.volume || '');
 }
@@ -2464,6 +2483,14 @@ function touchLiveIndicator() {
 
 function dashWsDispatch(msg) {
   var type = msg.type || '';
+
+  // E3: every server-originated broadcast carries a monotonic "seq" field.
+  // Record the latest one we've seen so a future reconnect can ask for the
+  // delta. Non-broadcast frames (ipc_result, hello, ping, resync, resume_*)
+  // don't carry seq, which is fine; we just don't update.
+  if (typeof msg.seq === 'number' && (dashWsLastSeq == null || msg.seq > dashWsLastSeq)) {
+    dashWsLastSeq = msg.seq;
+  }
 
   if (type === 'ipc_result') {
     var reqId = msg.reqId || '';
@@ -2539,11 +2566,51 @@ function dashWsDispatch(msg) {
     return;
   }
   if (type === 'hello') {
-    // Connection confirmed
+    // E3: prime our seq cursor on first connect so we don't try to resume
+    // from 0 (which would either replay every buffered event or, more
+    // commonly, be older than the ring window and force a full refresh).
+    if (dashWsLastSeq == null && typeof msg.current_seq === 'number') {
+      dashWsLastSeq = msg.current_seq;
+    }
+    return;
+  }
+  if (type === 'resume_complete') {
+    // E3: server replayed everything we missed. Re-render from the merged
+    // state and skip the full refresh that would otherwise fire on
+    // reconnect.
+    dashWsResuming = false;
+    try { console.log('Manager resume complete: replayed=' + (msg.replayed || 0)); } catch (_) {}
+    touchLiveIndicator();
+    renderSummary(); renderActivity(); renderAgents(); renderMachines(); renderTable();
+    if (selMachine) renderMachinePanel();
+    return;
+  }
+  if (type === 'resume_failed') {
+    // E3: requested seq is older than the manager's ring buffer (we were
+    // offline too long, or the server restarted). Fall back to a full
+    // /api/* refresh and re-anchor to the server's current seq.
+    dashWsResuming = false;
+    if (typeof msg.current === 'number') dashWsLastSeq = msg.current;
+    try { console.warn('Manager resume failed (' + (msg.reason || '') + '), doing full refresh'); } catch (_) {}
+    if (typeof debouncedRefresh === 'function') debouncedRefresh();
+    var infoR = document.getElementById('refreshInfo');
+    if (infoR) infoR.textContent = 'Reconnected - refreshing';
     return;
   }
   if (type === 'ping') {
     if (dashWs && dashWsReady) dashWs.send(JSON.stringify({ type: 'pong' }));
+    return;
+  }
+  if (type === 'resync') {
+    // E2: the manager's per-client outbox overflowed (we couldn't keep up
+    // with the live event stream), so it dropped the queue and is asking
+    // us to re-fetch. Schedule a full refresh so the dashboard ends up
+    // consistent with server state instead of rendering stale data.
+    try { console.warn('Manager requested resync:', msg.reason || ''); } catch (_) {}
+    if (typeof msg.current_seq === 'number') dashWsLastSeq = msg.current_seq;  // E3: re-anchor
+    if (typeof debouncedRefresh === 'function') debouncedRefresh();
+    var info = document.getElementById('refreshInfo');
+    if (info) info.textContent = 'Resyncing (server backlog overflow)';
     return;
   }
 }
@@ -2739,7 +2806,8 @@ function jsAttrString(s) {
     .replace(/\r/g, '\\r')
     .replace(/\n/g, '\\n');
 }
-function normalizePlanName(p) { var v = String(p == null ? '' : p).trim(); return v ? v : 'default'; }
+)_BE1_" +
+  R"_BE2_(function normalizePlanName(p) { var v = String(p == null ? '' : p).trim(); return v ? v : 'default'; }
 function domSafeId(s) { return String(s == null ? '' : s).replace(/[^a-zA-Z0-9_-]/g, '_'); }
 
 function toggleBlock(id) {
@@ -2811,8 +2879,7 @@ function dot(r) {
   var t = String(r == null ? '' : r).toLowerCase();
   if (t === 'success' || t === 'ok') return 'dot-green';
   if (t === 'warning' || t === 'warn') return 'dot-yellow';
-)_BE1_" +
-  R"_BE2_(  if (t === 'failure' || t === 'fail' || t === 'failed' || t === 'error') return 'dot-red';
+  if (t === 'failure' || t === 'fail' || t === 'failed' || t === 'error') return 'dot-red';
   if (t === 'cancelled') return 'dot-yellow';
   return 'dot-gray';
 }
@@ -3047,7 +3114,8 @@ function reportsMatchingTableFilter() {
   return reports.filter(function (r) { return r.result === reportResultFilter; });
 }
 
-// ---------------------------------------------------------------------------
+)_BE2_" +
+  R"_BE3_(// ---------------------------------------------------------------------------
 // Render: summary cards
 // ---------------------------------------------------------------------------
 function renderSummary() {
@@ -3122,8 +3190,7 @@ function renderFleetAlerts() {
     el.style.display = 'none';
     el.innerHTML = '';
     return;
-)_BE2_" +
-  R"_BE3_(  }
+  }
   el.style.display = '';
   var h = '<div class="panel-card fleet-alerts-card"><h3 style="margin:0 0 .5rem 0">Agent backup and retention alerts</h3>';
   h += '<p class="detail" style="margin:0 0 .75rem 0">Warnings and errors pushed from agents and stored on the Manager. Open a machine and use the <strong>Logs</strong> tab for the full timeline, including successful scheduled runs.</p>';
@@ -3291,7 +3358,8 @@ function translateLogError(err) {
   var t = err.toLowerCase();
   if (t.indexOf('insufficient free space') >= 0 || t.indexOf('disk full') >= 0 || t.indexOf('not enough space') >= 0)
     return 'Destination is out of space. Free up space or choose a different destination.';
-  if (t.indexOf('cannot access') >= 0 || t.indexOf('cannot reach') >= 0 || t.indexOf('network share') >= 0)
+)_BE3_" +
+  R"_BE4_(  if (t.indexOf('cannot access') >= 0 || t.indexOf('cannot reach') >= 0 || t.indexOf('network share') >= 0)
     return 'Network share unavailable. Check credentials and connectivity.';
   if (t.indexOf('vss') >= 0 || t.indexOf('shadow copy') >= 0 || t.indexOf('snapshot') >= 0)
     return 'VSS snapshot failed. Check the Windows Volume Shadow Copy service.';
@@ -3357,8 +3425,7 @@ function buildMachineLogItems() {
     if (a.phase) msg += ' phase=' + a.phase;
     if (a.error) msg += ' error=' + a.error;
     if (a.bytes_processed) msg += ' processed=' + fmtSize(a.bytes_processed);
-)_BE3_" +
-  R"_BE4_(    items.push({ ts: a.timestamp || '', source: 'activity', level: (a.status || 'info'), msg: msg,
+    items.push({ ts: a.timestamp || '', source: 'activity', level: (a.status || 'info'), msg: msg,
                  _op: a.operation || '', _status: a.status || '', _error: a.error || '' });
   }
   for (var i = 0; i < reports.length; i++) {
@@ -3598,7 +3665,8 @@ function ipcKvHtml(obj) {
   return h;
 }
 
-// ---------------------------------------------------------------------------
+)_BE4_" +
+  R"_BE5_(// ---------------------------------------------------------------------------
 // Backup sub-navigation
 // ---------------------------------------------------------------------------
 var bkCurrentView = 'home';
@@ -3683,8 +3751,7 @@ function bkShowView(view) {
       loadPlanDiskVolumes();
     });
     document.getElementById('planEncrypt').onchange = function () {
-)_BE4_" +
-  R"_BE5_(      document.getElementById('planEncryptPwRow').style.display = this.checked ? '' : 'none';
+      document.getElementById('planEncryptPwRow').style.display = this.checked ? '' : 'none';
     };
   }
 }
@@ -3914,7 +3981,8 @@ async function loadRemotePlans() {
     el.innerHTML = '<div class="msg-err">' + escHtml(coll.listError) + '</div>';
     return;
   }
-  if (!coll.repos.length) {
+)_BE5_" +
+  R"_BE6_(  if (!coll.repos.length) {
     el.innerHTML = '<div class="msg-err">' + escHtml('No backup repository path for this agent. Add a location under Backup, or set the default repo when registering the agent.') + '</div>';
     return;
   }
@@ -3997,8 +4065,7 @@ async function loadRemotePlans() {
   }
 }
 
-)_BE5_" +
-  R"_BE6_(async function runPlanByName(name, repoOpt) {
+async function runPlanByName(name, repoOpt) {
   var repo = String(repoOpt || '').trim();
   if (!repo) {
     var eff = await getEffectiveBackupRepo();
@@ -4256,7 +4323,8 @@ async function savePlan() {
 
 async function runPlanFromForm() {
   var repo = (document.getElementById('planDest').value || '').trim();
-  var name = (document.getElementById('planName').value || 'default').trim();
+)_BE6_" +
+  R"_BE7_(  var name = (document.getElementById('planName').value || 'default').trim();
   var msgEl = document.getElementById('planFormMsg');
   if (!repo) { if (msgEl) msgEl.innerHTML = '<div class="msg-err">Select a location.</div>'; return; }
   var encPw = (document.getElementById('planEncryptPw').value || '').trim();
@@ -4339,8 +4407,7 @@ function parentAgentFsPath(p) {
   var s = String(p || '').replace(/\//g, '\\').replace(/\\+$/, '');
   if (!s) return '';
   if (/^[A-Za-z]:$/i.test(s)) return '';
-)_BE6_" +
-  R"_BE7_(  if (s.startsWith('\\\\')) {
+  if (s.startsWith('\\\\')) {
     var tail = s.slice(2);
     var parts = tail.split('\\').filter(Boolean);
     if (parts.length <= 2) return s;
@@ -4597,7 +4664,8 @@ async function remoteFsFindBst() {
   if (pi) pi.value = remoteFsCurrentPath;
   remoteFsSelected = null;
   remoteFsUpdateApplyButtons();
-  remoteFsLoading = true;
+)_BE7_" +
+  R"_BE8_(  remoteFsLoading = true;
   if (wrap) wrap.innerHTML = '<span class="detail" style="color:var(--muted)">Searching for bsafe.bst...</span>';
   if (msgEl) msgEl.innerHTML = '';
   var fb = remoteFsIpcBrowseFields();
@@ -4677,8 +4745,7 @@ function remoteFsEnsureTableDelegate() {
   wrap.addEventListener('dblclick', function (ev) {
     var tr = ev.target.closest('tr.remote-fs-row');
     if (!tr) return;
-)_BE7_" +
-  R"_BE8_(    if ((tr.getAttribute('data-type') || '') !== 'dir') return;
+    if ((tr.getAttribute('data-type') || '') !== 'dir') return;
     var full = safeDecodeUri(tr.getAttribute('data-full') || '');
     remoteFsCurrentPath = full;
     var pi = document.getElementById('remoteFsPathInput');
@@ -4947,7 +5014,8 @@ async function refreshManifestBrowse() {
   el.innerHTML = '<span class="detail" style="color:var(--muted)">Loading catalog...</span>';
   var repo = recoverEffectiveRepo();
   if (!repo) {
-    el.innerHTML = '<div class="msg-err">No <strong>default backup repository</strong> for this agent. Register a backup location or wait for a heartbeat that includes the repo path.</div>';
+)_BE8_" +
+  R"_BE9_(    el.innerHTML = '<div class="msg-err">No <strong>default backup repository</strong> for this agent. Register a backup location or wait for a heartbeat that includes the repo path.</div>';
     return;
   }
   var destSel = document.getElementById('recoverBrowseDestSelect');
@@ -5022,8 +5090,7 @@ async function extractSelectedOnAgent() {
   var pwEl = document.getElementById('recoverBrowseEncryptPw');
   var password = pwEl ? (pwEl.value || '').trim() : '';
   var destSel = document.getElementById('recoverBrowseDestSelect');
-)_BE8_" +
-  R"_BE9_(  var dest = destSel ? (destSel.value || '').trim() : '';
+  var dest = destSel ? (destSel.value || '').trim() : '';
   var args = '--repo "' + repo.replace(/"/g, '\\"') + '" --manifest "' + String(recoverSelectedManifest).replace(/"/g, '\\"') + '" --path "' + String(recoverBrowseSelected.path).replace(/"/g, '\\"') + '" --out "' + String(outPath).replace(/"/g, '\\"') + '"';
   if (dest) args += ' --destination "' + dest.replace(/"/g, '\\"') + '"';
   if (password) args += ' --password "' + password.replace(/"/g, '\\"') + '"';
@@ -5223,7 +5290,8 @@ async function saveRemoteEmailConfig() {
     smtpPort: (document.getElementById('reportSmtpPort').value || '587').trim(),
     useTls: document.getElementById('reportSmtpUseTls') && document.getElementById('reportSmtpUseTls').checked ? '1' : '0',
     smtpUser: (document.getElementById('reportSmtpUser').value || '').trim(),
-    from: (document.getElementById('reportEmailFrom').value || '').trim(),
+)_BE9_" +
+  R"_BE10_(    from: (document.getElementById('reportEmailFrom').value || '').trim(),
     smtpAuth: authMethod
   };
   if (authMethod === 'oauth2') {
@@ -5284,8 +5352,7 @@ async function saveRemoteCatchup() {
 
 // ---------------------------------------------------------------------------
 // Remote operations: License tab
-)_BE9_" +
-  R"_BE10_(// ---------------------------------------------------------------------------
+// ---------------------------------------------------------------------------
 async function loadRemoteLicenseStatus() {
   var el = document.getElementById('remoteLicenseContent');
   if (!el) return;
@@ -5453,7 +5520,8 @@ function cmdQueueRowHtml(c) {
   var idSafe = jsAttrString(id);
   var whenHtml = '<div class="cmd-when-block">';
   if (c.schedule_utc) {
-    whenHtml += '<div><span class="cmd-k">Scheduled</span> ' + escHtml(fmtTs(c.schedule_utc)) + '</div>';
+)_BE10_" +
+  R"_BE11_(    whenHtml += '<div><span class="cmd-k">Scheduled</span> ' + escHtml(fmtTs(c.schedule_utc)) + '</div>';
   }
   whenHtml += '<div><span class="cmd-k">Queued</span> ' + escHtml(fmtTs(c.created)) + '</div></div>';
   var args = (c.args || '').trim();
@@ -5549,8 +5617,7 @@ function resetCmdForm() {
   updateCmdArgsHint();
 }
 
-)_BE10_" +
-  R"_BE11_(// ---------------------------------------------------------------------------
+// ---------------------------------------------------------------------------
 // Tab / navigation (sidebar)
 // ---------------------------------------------------------------------------
 /** Restore selMachine/selPlan when re-opening the machine panel from the sidebar after Dashboard (showTab clears them). */
@@ -5795,7 +5862,8 @@ function queueReportEmailSave() {
   var authMethod = authEl ? authEl.value : 'password';
   var args = [
     '--report-email-to "' + esc(to) + '"',
-    '--report-smtp-host "' + esc(host) + '"'
+)_BE11_" +
+  R"_BE12_(    '--report-smtp-host "' + esc(host) + '"'
   ];
   if (from) args.push('--report-email-from "' + esc(from) + '"');
   args.push('--report-smtp-port ' + port);
@@ -5868,8 +5936,7 @@ async function clearAllCommands() {
 // ---------------------------------------------------------------------------
 // Disconnect machine
 // ---------------------------------------------------------------------------
-)_BE11_" +
-  R"_BE12_(async function disconnectMachine(scope, purgeReports) {
+async function disconnectMachine(scope, purgeReports) {
   if (!selMachine) return;
   if (disconnectInFlight) {
     var busyEl = document.getElementById('machAgentMsg');
@@ -6067,7 +6134,8 @@ function updateCmdArgsHint() {
       + (showLicenseDontVerifyUi ? ' Or use the License tab checkbox for --dont-verify-cert (dev).' : '');
   } else if (op === 'license-refresh') {
     args.placeholder = showLicenseDontVerifyUi ? 'e.g. --dont-verify-cert' : '(optional args)';
-    hint.textContent = 'Server auto-set to ' + (effectiveLicenseServerUrl || LIC_SERVER_URL) + '. No --repo required.'
+)_BE12_" +
+  R"_BE13_(    hint.textContent = 'Server auto-set to ' + (effectiveLicenseServerUrl || LIC_SERVER_URL) + '. No --repo required.'
       + (showLicenseDontVerifyUi ? ' Optional --dont-verify-cert for dev TLS.' : '');
   } else if (op === 'license-status') {
     args.placeholder = 'No extra args required';
@@ -6129,8 +6197,7 @@ async function loadUsers() {
   var users = res.data || [];
   var h = '<table><thead><tr><th>Username</th><th>Role</th><th>Machine Scope</th><th>Group Scope</th><th>Created</th><th>Last Login</th><th>Actions</th></tr></thead><tbody>';
   for (var i = 0; i < users.length; i++) {
-)_BE12_" +
-  R"_BE13_(    var u = users[i];
+    var u = users[i];
     var unameSafe = jsAttrString(u.username);
     h += '<tr><td>' + escHtml(u.username) + '</td><td>' + escHtml(u.role) + '</td><td>' + escHtml(u.scopeMachines || '-') + '</td><td>' + escHtml(u.scopeGroups || '-') + '</td><td>' + fmtTs(u.created) + '</td><td>' + fmtTs(u.lastLogin) + '</td><td>';
     if (u.username !== 'admin' || users.filter(function (x) { return x.role === 'admin'; }).length > 1)
@@ -6348,7 +6415,8 @@ async function bulkCommand(op) {
   refresh();
 }
 
-// ---------------------------------------------------------------------------
+)_BE13_" +
+  R"_BE14_(// ---------------------------------------------------------------------------
 // Settings / licensing portal panel
 // ---------------------------------------------------------------------------
 async function loadPortalPanel() {
@@ -6440,8 +6508,7 @@ async function loadSettings() {
     if (pKey) pKey.value = '';
     if (linkAcct) {
       var b = (s.portalBaseUrl || '').trim() || LIC_SERVER_URL;
-)_BE13_" +
-  R"_BE14_(      linkAcct.href = b.replace(/\/+$/, '') + '/account';
+      linkAcct.href = b.replace(/\/+$/, '') + '/account';
     }
     effectiveLicenseServerUrl = ((s.portalBaseUrl || '').trim().replace(/\/+$/, '') || LIC_SERVER_URL);
     portalJwtConfigured = !!s.portalJwtConfigured;
@@ -6676,7 +6743,8 @@ async function loadAuditLog() {
   var h = '<table><thead><tr><th>Time</th><th>User</th><th>Action</th><th>Target</th><th>Outcome</th><th>Request</th><th>Details</th></tr></thead><tbody>';
   for (var i = 0; i < entries.length; i++) {
     var e = entries[i];
-    h += '<tr><td>' + fmtTs(e.ts || '') + '</td><td>' + escHtml(e.actor || '') + '</td><td>' + escHtml(e.action || '') + '</td><td>' + escHtml(e.target || '') + '</td><td>' + auditOutcomeBadge(e.outcome || 'info') + '</td><td style="font-size:.76rem">' + escHtml(e.request_id || '') + '</td><td style="font-size:.78rem;max-width:320px">' + detailCell('audit-' + i, e.detail || '') + '</td></tr>';
+)_BE14_" +
+  R"_BE15_(    h += '<tr><td>' + fmtTs(e.ts || '') + '</td><td>' + escHtml(e.actor || '') + '</td><td>' + escHtml(e.action || '') + '</td><td>' + escHtml(e.target || '') + '</td><td>' + auditOutcomeBadge(e.outcome || 'info') + '</td><td style="font-size:.76rem">' + escHtml(e.request_id || '') + '</td><td style="font-size:.78rem;max-width:320px">' + detailCell('audit-' + i, e.detail || '') + '</td></tr>';
   }
   h += '</tbody></table>';
   el.innerHTML = h;
@@ -6766,8 +6834,7 @@ async function checkSession() {
     var navPortal = document.querySelector('.sidebar-nav a[data-panel="portal"]');
     if (navPortal) navPortal.style.display = canOperateAgents() ? '' : 'none';
     var portalChip = document.getElementById('topbarPortalChip');
-)_BE14_" +
-  R"_BE15_(    if (portalChip) portalChip.style.display = canOperateAgents() ? '' : 'none';
+    if (portalChip) portalChip.style.display = canOperateAgents() ? '' : 'none';
     if (canOperateAgents()) loadManagerConfig();
   } catch (e) {
     window.location.href = '/login';

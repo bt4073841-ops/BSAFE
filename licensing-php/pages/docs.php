@@ -136,127 +136,379 @@ function docs_callout(string $kind, string $title, string $body): string {
 function docs_overview() {
     global $BRANDING;
     $b = $GLOBALS['basePath'] ?? '';
-    $agentShot = docs_figure($b, 'agent-backup-landing.png', 'BSAFE Agent Choose Backup Action screen', 'BSAFE Agent opens on Backup: Choose Backup Action (Destination, Plan, List).');
-    $mgrShot = docs_figure($b, 'manager-dashboard-overview.png', 'BSAFE Manager dashboard', 'BSAFE Manager web dashboard: status summary and registered agents.');
+    $agentShot = docs_figure($b, 'agent-backup-landing.png', 'BSAFE Agent Choose Backup Action screen', 'BSAFE Agent opens on Backup with three action cards: Locations, Plan, and List.');
+    $mgrShot = docs_figure($b, 'manager-dashboard-overview.png', 'BSAFE Manager dashboard', 'BSAFE Manager web dashboard: summary cards, fleet alerts, and registered agents.');
     $strip = '';
     if ($agentShot !== '' || $mgrShot !== '') {
         $strip = '<p class="docs-section-label">Product snapshots</p><div class="docs-hero-strip">' . $agentShot . $mgrShot . '</div>';
     }
-    return '<p class="docs-intro">BSAFE is a block-level backup and recovery platform for Windows. Three components work together:</p>
+    return '<p class="docs-intro">BSAFE is a block-level backup and recovery platform for Windows. Three components work together to protect your machines:</p>
 <ul class="docs-list">
-  <li><strong>Agent</strong> – The backup engine. A desktop app (<strong>BSAFE Agent</strong>) and CLI for backup, restore, and licensing on each machine.</li>
-  <li><strong>Manager</strong> – A secure web dashboard you host, for join keys, monitoring, and optional remote commands.</li>
-  <li><strong>Portal</strong> – This website: Store, Account, Downloads, and the licensing server.</li>
+  <li><strong>Agent</strong> - The backup engine installed on each Windows machine. Includes a desktop app (<strong>BSAFE Agent</strong>), a background Windows service for scheduled backups, and a command-line tool for scripting.</li>
+  <li><strong>Manager</strong> - A secure web dashboard you host on your network. Operators use it to monitor agents, manage join keys, trigger remote backups, browse agent filesystems, and handle licensing across the fleet.</li>
+  <li><strong>Portal</strong> - This website. Purchase licenses in the Store, manage your account and machines, download installers, and access documentation.</li>
 </ul>
 <p class="mt-1">Need a bootable recovery USB? See <a href="' . $b . '/docs/recovery">Recovery USB (WinPE)</a>.</p>' . $strip . '
 <h4 class="mt-2">Quick start</h4>
 <ol class="docs-list">
-  <li>Create an account and get a license from the <a href="' . $b . '/store">Store</a>.</li>
-  <li>Download the Agent from <a href="' . $b . '/downloads">Downloads</a>.</li>
-  <li>Install BSAFE Agent and open the desktop app.</li>
-  <li>In <strong>License</strong>, enter your licensing server URL and license key, then activate. In <strong>Backup</strong>, choose <strong>Destination</strong> or <strong>Plan</strong> to create your first backup.</li>
-</ol>';
+  <li><strong>Create an account</strong> on this portal and choose a plan from the <a href="' . $b . '/store">Store</a>. Free trials are available.</li>
+  <li><strong>Download</strong> the Agent installer from <a href="' . $b . '/downloads">Downloads</a>.</li>
+  <li><strong>Install</strong> the BSAFE Agent MSI. The installer registers the background service and adds the app to your Start menu.</li>
+  <li>Open <strong>BSAFE Agent</strong>. Go to <strong>License</strong> and enter your licensing server URL and license key, then click <strong>Activate</strong>.</li>
+  <li>In <strong>Backup</strong>, click <strong>Locations</strong> to add a backup destination (local drive or network share), then click <strong>Plan</strong> to create your first backup plan.</li>
+  <li>Optionally install <strong>BSAFE Manager</strong> on a central machine to monitor and manage all your agents from a web browser.</li>
+</ol>
+<h4 class="mt-2">Where to go next</h4>
+<ul class="docs-list">
+  <li><a href="' . $b . '/docs/agent">Agent</a> - Detailed guide for the BSAFE Agent desktop app and all its screens.</li>
+  <li><a href="' . $b . '/docs/manager">Manager</a> - Setting up and using the Manager web dashboard.</li>
+  <li><a href="' . $b . '/docs/portal">Portal</a> - Navigating your account, store, downloads, and billing.</li>
+  <li><a href="' . $b . '/docs/licensing">Licensing</a> - How licensing, activation, and plans work.</li>
+  <li><a href="' . $b . '/docs/recovery">Recovery USB</a> - Building a bootable WinPE recovery drive.</li>
+  <li><a href="' . $b . '/docs/faq">FAQ</a> - Common questions answered.</li>
+</ul>';
 }
 
 function docs_agent() {
     global $BRANDING;
     $b = $GLOBALS['basePath'] ?? '';
-    $figBackup = docs_figure($b, 'agent-backup-landing.png', 'BSAFE Agent backup landing', 'After install, the app opens on Backup: Destination, Plan, and List. There is no separate home screen.');
-    $figLic = docs_figure($b, 'agent-license-tab.png', 'BSAFE Agent License section', 'License: licensing server URL, license key, Activate / Status.');
-    $figManage = docs_figure($b, 'agent-manage-tab.png', 'BSAFE Agent Manage section', 'Manage: BSAFE Manager URL and API key (not on the License screen).');
-    $pair = '';
+    $figBackup = docs_figure($b, 'agent-backup-landing.png', 'BSAFE Agent backup landing', 'BSAFE Agent opens on Backup with three action cards: Locations, Plan, and List.');
+    $figLocations = docs_figure($b, 'agent-backup-locations.png', 'BSAFE Agent Manage Locations', 'Manage Locations: add, edit, and test backup destinations.');
+    $figPlanEditor = docs_figure($b, 'agent-backup-plan-editor.png', 'BSAFE Agent Plan editor', 'Create or Edit Plan: choose a location, plan name, type, and retention days.');
+    $figPlanAdvanced = docs_figure($b, 'agent-backup-plan-advanced.png', 'BSAFE Agent Plan advanced options', 'Plan page 2: encryption, volumes and disks, transient files, and schedule.');
+    $figPlansList = docs_figure($b, 'agent-backup-plans-list.png', 'BSAFE Agent Backup Plans list', 'Backup Plans list: view status, run, edit, or delete plans.');
+    $figLic = docs_figure($b, 'agent-license-tab.png', 'BSAFE Agent License section', 'License: licensing server URL, license key, Activate, Refresh, Status, and Clear Cache.');
+    $figManage = docs_figure($b, 'agent-manage-tab.png', 'BSAFE Agent Manage section', 'Manage: BSAFE Manager URL, connection key, TLS options, Save, and Test Connection.');
+    $figRecover = docs_figure($b, 'agent-recover-landing.png', 'BSAFE Agent Recover', 'Recover: choose Browse Files, Restore to Image, or Bare Metal Recovery.');
+    $figRepoBrowser = docs_figure($b, 'agent-recover-repo-browser.png', 'BSAFE Agent Repo browser window', 'Repo browser: navigate folders, filter files, and Save selected to folder.');
+    $figReportsLanding = docs_figure($b, 'agent-reports-tab.png', 'BSAFE Agent Reports landing', 'Reports landing: Connection Settings and Report Selections cards.');
+    $figReportsConn = docs_figure($b, 'agent-reports-connection.png', 'BSAFE Agent Reports Connection Settings', 'Connection Settings: SMTP server, TLS, authentication, and scheduler catch-up window.');
+    $figReportsSel = docs_figure($b, 'agent-reports-selections.png', 'BSAFE Agent Report Selections', 'Report Selections: choose which events trigger email notifications.');
+    $figLogsEvents = docs_figure($b, 'agent-logs-events.png', 'BSAFE Agent Logs Events view', 'Logs Events view: timeline of backup events, errors, and status checks.');
+    $figLogsRaw = docs_figure($b, 'agent-logs-raw.png', 'BSAFE Agent Logs Raw view', 'Logs Raw view: detailed service output for troubleshooting.');
+    $figAbout = docs_figure($b, 'agent-about-tab.png', 'BSAFE Agent About', 'About: version info, update checks, and support links.');
+
+    $licManagePair = '';
     if ($figLic !== '' && $figManage !== '') {
-        $pair = '<div class="docs-figure-grid">' . $figLic . $figManage . '</div>';
+        $licManagePair = '<div class="docs-figure-grid">' . $figLic . $figManage . '</div>';
     } else {
-        $pair = $figLic . $figManage;
+        $licManagePair = $figLic . $figManage;
     }
-    $figRepoBrowser = docs_figure($b, 'agent-recover-repo-browser.png', 'BSAFE Agent Repo browser window', 'Repo browser: paths, filter, and Save selected to folder.');
-    return '<p class="docs-intro">The <strong>BSAFE Agent</strong> is the backup engine on each Windows machine. Day-to-day work is done in the desktop app (<code>bsafe_ui.exe</code>); the window title is <strong>BSAFE Agent</strong>.</p>' . $figBackup . '
+
+    return '<p class="docs-intro">The <strong>BSAFE Agent</strong> is the backup engine installed on each Windows machine. The desktop app (<strong>BSAFE Agent</strong>) provides a visual interface for all backup, recovery, licensing, and reporting tasks. A background Windows service handles scheduled backups, and a command-line tool (<code>bsafe.exe</code>) is available for scripting and Server Core environments.</p>
+
 <h4 class="mt-2">Requirements and install</h4>
 <ul class="docs-list">
   <li>Windows 10 / Windows Server 2016 or later (x64)</li>
-  <li>No separate .NET install for the GUI when using the official MSI (self-contained Agent app)</li>
-  <li>Administrator privileges where the engine uses VSS or bare-metal workflows</li>
-  <li>Installer from <a href="' . $b . '/downloads">Downloads</a></li>
+  <li>No separate .NET install needed when using the official MSI (the Agent app is self-contained)</li>
+  <li>Administrator privileges for VSS snapshots and bare-metal workflows</li>
+  <li>Download the installer from <a href="' . $b . '/downloads">Downloads</a></li>
 </ul>
-<p>Silent install and optional properties:</p>
+<p>The MSI installer registers the <strong>BSAFEService</strong> Windows service (auto-start), adds <code>bsafe.exe</code> to the system PATH, creates a Start menu shortcut, and opens the desktop app.</p>
+<p>For automated deployments, use silent install:</p>
 <pre>msiexec /i bsafe_agent.msi /qn LICENSE_SERVER_URL="https://api.example.com" MANAGER_JOIN_KEY="your-join-key"</pre>
-<p>Use <code>/qn</code> for a quiet install. <code>NOSTART=1</code> skips opening the app when setup finishes.</p>
-<h4 class="mt-2">License and Manager</h4>
-<p>Use <strong>License</strong> for this portal&apos;s URL and your <code>BSAFE-...</code> key. Use <strong>Manage</strong> only if your org uses BSAFE Manager (dashboard URL and API key).</p>' . $pair . '
-<h4 class="mt-2">Backup destinations (where data is stored)</h4>
-<p>Under <strong>Backup</strong> → <strong>Destination</strong>, <strong>Manage Locations</strong> lists your repositories: each has a short <strong>Name</strong>, a folder <strong>Path</strong> (local drive or UNC such as <code>\\server\share\BSAFE</code>), optional <strong>Username</strong> / <strong>Password</strong> for SMB, and <strong>Test read/write</strong> before you rely on the path. Saved credentials let the Windows service reach network shares for scheduled backups.</p>
-<h4 class="mt-2">Plans (what is backed up)</h4>
-<p><strong>Plan</strong> opens <strong>Create or Edit Plan</strong>: pick a destination, plan name, <strong>Plan Type</strong> (<code>incremental</code> for normal volumes, or <code>bare_metal</code> for whole-disk imaging), retention (<strong>Keep Days</strong>), and <strong>Volumes and Disks</strong> (add drive letters or a physical disk from the dropdown). Optional: <strong>Include transient OS files</strong> (pagefile, hibernation file, temp, Recycle Bin).</p>
-<p>Folder-level or cloud-sync paths (for example OneDrive under your profile) can be included from the <code>bsafe.exe</code> CLI with <code>--include-path</code> or <code>--include-cloud-folders</code>; the GUI selects whole volumes or disks.</p>
-' . docs_callout('note', 'Roadmap: cloud storage (ideas, not a release commitment)', 'Engineering is planning richer backup locations: native object-storage targets (S3-compatible, Azure Blob, and similar), typed destinations in the UI instead of a single path field, OAuth and key-based credentials where appropriate, and clear rules for which providers work on WinPE recovery media. Until that ships, repositories stay folder-based (local or SMB); you can still reach many hosted file shares today if Windows sees them as a normal path. Timelines and technical breakdowns live in the product source documentation (for example storage and location design notes); this portal only summarizes direction.') . '
-<h4 class="mt-2">Encryption at rest</h4>
-<p>Enable <strong>Encrypt backup (AES-256-GCM at rest)</strong> and set an <strong>encryption password</strong> (at least 8 characters). On <strong>Save</strong>, the password is stored in <strong>Windows Credential Manager</strong> so scheduled backups can run without a prompt. The same password is required in <strong>Recover</strong> when you open an encrypted repository.</p>' .
-    docs_callout('important', 'Protect your encryption password', 'If you lose the encryption password, encrypted backup data cannot be recovered. After any password change, open the plan, enter the new password, and Save again.') . '
-<h4 class="mt-2">Running backups and automation</h4>
-<ol class="docs-list">
-  <li><strong>Destination</strong> first if you need a new repo path.</li>
-  <li><strong>Plan</strong> to define the job, then <strong>Save</strong>.</li>
-  <li><strong>List</strong> → <strong>Backup Plans</strong> → <strong>Refresh</strong>, then run from the row or open <strong>Edit plan</strong> and <strong>Run Plan</strong>.</li>
-  <li><strong>Logs</strong> and the <strong>BSAFEService</strong> Windows service show whether scheduled jobs are healthy.</li>
-</ol>
-<p>The command line remains available for Server Core, scripting, and advanced use.</p>
-<h4 class="mt-2">Recover and Repo browser</h4>
-<p><strong>Recover</strong> walks through choosing an action (including <strong>Browse Files</strong>), pointing at <code>bsafe.bst</code> or a manifest (<code>.bsm</code> / <code>.bdm</code>), optional SMB credentials, then a snapshot. The snapshot list shows <strong>Source size</strong> (protected disk or volume capacity from backup metadata) and <strong>Backup size</strong> (approximate pack bytes for that restore point; can be much smaller than the source thanks to compression and skipping unused blocks). For a disk backup, the volume picker shows the same pair for each volume inside the disk image.</p>
-<p>For file-level restore, the separate <strong>Repo browser</strong> window lists folders and files, supports a path bar and filter, and <strong>Save selected to folder…</strong> copies data to this PC. Catalog browsing is <strong>read-only</strong> toward the repository (listing and preview use safe recovery commands; they do not change backup data). What you can open on disk still follows <strong>normal Windows and SMB permissions</strong> for the account that performs the work (the BSAFE service and any credentials you configured). On WinPE, the recovery app title is <strong>BSAFE Recovery</strong>; the same Repo browser behavior applies. <strong>Double-click</strong> a folder to open it; <strong>double-click</strong> a file to extract a temporary copy and open it, or select items and use <strong>Save selected to folder…</strong>. Full line formats for automation live in the product tree: <code>docs/developer/bsafe/REPO_SNAPSHOT_AND_SIZE_REPORTING.html</code>.</p>' .
-    docs_figure($b, 'agent-recover-landing.png', 'BSAFE Agent Recover', 'Recover: choose action, repository, and snapshot.') .
-    $figRepoBrowser . '
-<h4 class="mt-2">Reports, Logs, About</h4>
-<p><strong>Reports</strong> configures email reporting and the scheduler catch-up grace window. <strong>Logs</strong> shows service output; use <strong>Status</strong> for a quick health check. <strong>About</strong> shows version and update options.</p>' .
-    docs_figure($b, 'agent-reports-tab.png', 'BSAFE Agent Reports', 'Configure Reporting and scheduler catch-up.') .
-    '<div class="docs-figure-grid">' . docs_figure($b, 'agent-logs-tab.png', 'BSAFE Agent Logs', 'Logs and Status.') . docs_figure($b, 'agent-about-tab.png', 'BSAFE Agent About', 'Version and updates.') . '</div>
+<p>Add <code>NOSTART=1</code> to skip opening the app after install.</p>
+
+<h4 class="mt-2">App layout</h4>
+<p>The BSAFE Agent window has a navigation bar across the top with seven sections: <strong>Backup</strong>, <strong>Recover</strong>, <strong>Reports</strong>, <strong>Manage</strong>, <strong>License</strong>, <strong>Logs</strong>, and <strong>About</strong>. When a backup or restore is running, a progress bar appears at the bottom of the window with pause and stop controls.</p>
+
+<h4 class="mt-2">License (activating your license)</h4>
+<p>Before you can run backups, activate your license. Open the <strong>License</strong> section and enter:</p>
+<ul class="docs-list">
+  <li><strong>License server URL</strong> - The address of this portal (shown on your account page).</li>
+  <li><strong>License Key</strong> - Your <code>BSAFE-...</code> key from your account or purchase confirmation email.</li>
+</ul>
+<p>Click <strong>Activate</strong>. A green status badge confirms activation. Use <strong>Refresh</strong> to renew the cached token, <strong>Status</strong> to check the current state, and <strong>Clear Cache</strong> if you need to re-enter credentials.</p>' . $figLic . '
+
+<h4 class="mt-2">Manage (connecting to BSAFE Manager)</h4>
+<p>If your organisation uses <strong>BSAFE Manager</strong>, open the <strong>Manage</strong> section to connect this agent to the dashboard:</p>
+<ul class="docs-list">
+  <li><strong>Manager URL</strong> - The HTTPS address of your Manager server (e.g. <code>https://manager.internal:8443</code>).</li>
+  <li><strong>Connection Key</strong> - The join key created in the Manager dashboard.</li>
+</ul>
+<p>Click <strong>Save</strong>, then <strong>Test Connection</strong> to verify. If the Manager uses a self-signed certificate, tick <strong>Manager HTTPS / TLS</strong> (ignore cert errors). Once connected, this machine appears in the Manager dashboard.</p>' . $figManage . '
+
+<h4 class="mt-2">Backup</h4>
+<p>The <strong>Backup</strong> section is where you set up and run backups. It opens on a landing screen with three action cards:</p>
+<ul class="docs-list">
+  <li><strong>Locations</strong> - Add and manage backup destinations (where data is stored).</li>
+  <li><strong>Plan</strong> - Create or edit a backup plan (what to back up, how often, encryption).</li>
+  <li><strong>List</strong> - View all saved plans, check their status, and trigger a backup.</li>
+</ul>' . $figBackup . '
+
+<h4 class="mt-2">Backup > Locations (managing backup destinations)</h4>
+<p>Click <strong>Locations</strong> to open <strong>Manage Locations</strong>. Here you add the storage paths where BSAFE keeps your backup repositories.</p>
+<ul class="docs-list">
+  <li><strong>Name</strong> - A short label for this destination (e.g. "NAS Backups", "USB Drive").</li>
+  <li><strong>Path</strong> - A local folder (e.g. <code>E:\Backups</code>) or UNC network share (e.g. <code>\\\\server\\share\\BSAFE</code>). Use the browse button to pick a folder.</li>
+  <li><strong>Username / Password</strong> - Optional credentials for UNC/SMB shares. These are stored in Windows Credential Manager so scheduled backups can access the share without prompting.</li>
+</ul>
+<p>Click <strong>Test read/write</strong> to verify BSAFE can access the path before you save. The list shows all your locations with <strong>Edit</strong> and <strong>Delete</strong> buttons for each.</p>' . $figLocations . '
+
+<h4 class="mt-2">Backup > Plan (creating a backup plan)</h4>
+<p>Click <strong>Plan</strong> to open the plan editor. The editor has two pages:</p>
+<p><strong>Page 1 - Basics:</strong></p>
+<ul class="docs-list">
+  <li><strong>Location</strong> - Select one of your saved destinations from the dropdown.</li>
+  <li><strong>Plan Name</strong> - A descriptive name (e.g. "Daily C Drive", "Full Disk Backup").</li>
+  <li><strong>Plan Type</strong> - <code>incremental</code> for volume-level backups (the most common choice) or <code>bare_metal</code> for whole-disk imaging.</li>
+  <li><strong>Keep Days</strong> - How many days of restore points to retain. Older backups are cleaned up automatically.</li>
+</ul>' . $figPlanEditor . '
+<p><strong>Page 2 - Advanced options</strong> (click <strong>Continue</strong>):</p>
+<ul class="docs-list">
+  <li><strong>Encrypt backup (AES-256-GCM at rest)</strong> - Tick to encrypt all backup data. Enter an encryption password (at least 8 characters). The password is stored in Windows Credential Manager for scheduled runs.</li>
+  <li><strong>Volumes and Disks</strong> - Use the dropdown and <strong>Add</strong> button to select which drives or disks to back up. Remove volumes you do not need.</li>
+  <li><strong>Include transient OS files</strong> - Whether to include pagefile, hibernation file, temp folders, and Recycle Bin. Excluding these saves space without affecting recoverability.</li>
+  <li><strong>Schedule</strong> - Set which days to run (weekday checkboxes or <strong>Every day</strong>), the time interval, and start/end hours. The BSAFEService runs these automatically in the background.</li>
+</ul>
+<p>Click <strong>Save</strong> to store the plan, or <strong>Run Plan</strong> to trigger an immediate backup.</p>' . $figPlanAdvanced .
+    docs_callout('important', 'Protect your encryption password', 'If you lose the encryption password, encrypted backup data cannot be recovered. Keep a copy somewhere safe. After changing your password, open the plan, enter the new password, and Save again.') . '
+
+<h4 class="mt-2">Backup > List (viewing and running plans)</h4>
+<p>Click <strong>List</strong> to see all your saved backup plans in a table. Each row shows:</p>
+<ul class="docs-list">
+  <li><strong>Name</strong> and <strong>Type</strong> (incremental or bare_metal)</li>
+  <li><strong>Last Status</strong> - Whether the most recent backup succeeded, failed, or is pending</li>
+  <li><strong>Snapshots</strong> - How many restore points exist</li>
+  <li><strong>Retention</strong> - The configured keep-days</li>
+  <li><strong>Schedule</strong> - When the plan runs automatically</li>
+</ul>
+<p>Each row has action buttons to <strong>Run backup</strong> (start now), <strong>Edit plan</strong> (open the editor), or <strong>Delete plan</strong>. Use <strong>Refresh</strong> to reload the list after changes.</p>' . $figPlansList . '
+
+<h4 class="mt-2">Recover</h4>
+<p>The <strong>Recover</strong> section walks you through restoring data from a backup. It opens with three action cards:</p>
+<ul class="docs-list">
+  <li><strong>Browse Files</strong> - Open a snapshot in the Repo browser to explore folders and extract individual files without restoring an entire volume.</li>
+  <li><strong>Restore to Image</strong> - Recover a snapshot into a virtual disk image (VHDX, VHD, IMG, or WIM format) that you can mount or boot from.</li>
+  <li><strong>Bare Metal Recovery</strong> - Restore a snapshot directly to a physical disk. Used for disaster recovery to rebuild a machine from scratch.</li>
+</ul>' . $figRecover . '
+<p>All three paths follow a wizard: <strong>Choose action</strong> > <strong>Open backup</strong> (point to the <code>bsafe.bst</code> file in your repository) > <strong>Review backup</strong> (summary and optional decryption password) > <strong>Select snapshot</strong> (choose a restore point by date). The snapshot list shows <strong>Source size</strong> (the original volume/disk capacity) and <strong>Backup size</strong> (how much space the backup data uses in the repository).</p>
+
+<h4 class="mt-2">Recover > Repo browser</h4>
+<p>When you choose <strong>Browse Files</strong> and select a snapshot, the <strong>Repo browser</strong> window opens. It works like a simple file explorer:</p>
+<ul class="docs-list">
+  <li>Navigate with the <strong>path bar</strong> and <strong>Up</strong> button</li>
+  <li>Use the <strong>Filter</strong> box to search for files by name</li>
+  <li><strong>Double-click</strong> a folder to open it; <strong>double-click</strong> a file to extract and preview it</li>
+  <li>Select files and click <strong>Save selected to folder...</strong> to extract them to your local machine</li>
+</ul>
+<p>Browsing is read-only toward the repository: it does not modify your backup data.</p>' . $figRepoBrowser . '
+
+<h4 class="mt-2">Reports</h4>
+<p>The <strong>Reports</strong> section configures email notifications so you are alerted when backups succeed, fail, or when other events occur. It has two sub-sections:</p>' . $figReportsLanding . '
+
+<h4 class="mt-2">Reports > Connection Settings</h4>
+<p>Click <strong>Connection Settings</strong> to configure how emails are sent:</p>
+<ul class="docs-list">
+  <li><strong>Email To / From</strong> - The recipient and sender addresses for notifications.</li>
+  <li><strong>SMTP Host, Port, Use TLS</strong> - Your mail server details.</li>
+  <li><strong>Authentication</strong> - Choose between <strong>Password</strong> (standard SMTP login) or <strong>OAuth2 (M365 / Google)</strong> for modern authentication.</li>
+  <li>For OAuth2: enter the <strong>Provider</strong>, <strong>Client ID</strong>, <strong>Client Secret</strong>, and <strong>Tenant ID</strong> (M365 only).</li>
+</ul>
+<p>Use <strong>Test</strong> to send a test email and verify your settings. At the bottom, the <strong>Scheduler catch-up grace window</strong> sets how many minutes late a scheduled backup can start before it is skipped.</p>' . $figReportsConn . '
+
+<h4 class="mt-2">Reports > Report Selections</h4>
+<p>Click <strong>Report Selections</strong> to choose which events send an email:</p>
+<ul class="docs-list">
+  <li><strong>Backup Successful</strong> - Notification when a backup completes normally.</li>
+  <li><strong>Backup Failed</strong> - Alert when a backup encounters an error.</li>
+  <li><strong>Configuration Changes Made</strong> - When plan or settings are modified.</li>
+  <li><strong>Updates Available</strong> - When a new BSAFE version is published.</li>
+</ul>' . $figReportsSel . '
+
+<h4 class="mt-2">Logs</h4>
+<p>The <strong>Logs</strong> section shows activity from the BSAFE service. It has two views you can toggle between:</p>
+<ul class="docs-list">
+  <li><strong>Events</strong> (default) - A timeline of backup events, errors, and status updates shown as cards. Quick action buttons at the top: <strong>Status</strong> (health check), <strong>Backup successes</strong> (history), <strong>Errors</strong> (history), and <strong>Log folder</strong> (open in Explorer).</li>
+  <li><strong>Raw</strong> - Detailed text output from the service, useful for troubleshooting or checking exact command output.</li>
+</ul>
+<p>Use <strong>Clear</strong> to reset both views.</p>' .
+    (($figLogsEvents !== '' && $figLogsRaw !== '')
+        ? '<div class="docs-figure-grid">' . $figLogsEvents . $figLogsRaw . '</div>'
+        : $figLogsEvents . $figLogsRaw) . '
+
+<h4 class="mt-2">About</h4>
+<p>The <strong>About</strong> section shows the installed BSAFE Agent version, provides a <strong>Check for updates</strong> button, and links to the website, sales, and support contacts. When an update is available, click <strong>Update now</strong> to download it. <strong>Open Portal</strong> opens this website in your browser.</p>' . $figAbout . '
+
 <h4 class="mt-2">Recovery USB (WinPE)</h4>
-<p class="mt-1">To create a bootable BSAFE recovery stick on a Windows PC, install the <strong>Windows ADK</strong> and <strong>WinPE</strong> add-on, then use <strong>Manage</strong> → <strong>Recovery USB (WinPE)</strong> in the Agent. Step-by-step instructions (Microsoft downloads, which features to select, and the Create recovery USB flow) are in <a href="' . $b . '/docs/recovery">Recovery USB (WinPE)</a>.</p>';
+<p>For bare-metal disaster recovery, you can create a bootable USB drive that runs BSAFE in a minimal Windows environment. This requires the <strong>Windows ADK</strong>, the <strong>WinPE add-on</strong>, and the <strong>BSAFE PE Builder</strong> MSI (separate from the Agent installer). Full step-by-step instructions are in <a href="' . $b . '/docs/recovery">Recovery USB (WinPE)</a>.</p>';
 }
 
 function docs_manager() {
     $b = $GLOBALS['basePath'] ?? '';
     $login = docs_figure($b, 'manager-login.png', 'BSAFE Manager sign-in', 'Open your Manager URL and sign in.');
-    $dash = docs_figure($b, 'manager-dashboard-overview.png', 'Manager dashboard overview', 'Summary cards and the list of registered agents.');
-    $settings = docs_figure($b, 'manager-settings-portal-link.png', 'Manager settings and portal link', 'Optional: link this Manager to your portal account (manager app ID and key from My account).');
-    $machine = docs_figure($b, 'manager-machine-licensing-card.png', 'Machine detail and licensing', 'Drill into a machine for licensing actions and remote commands.');
-    $audit = docs_figure($b, 'manager-audit-log.png', 'Manager audit log', 'Review sign-ins and administrative actions.');
-    return '<p class="docs-intro">BSAFE Manager is a secure <strong>web dashboard</strong> you host on your network. Operators use it to register agents, watch health, and run approved remote actions.</p>
-<ul class="docs-list">
-  <li>Create and manage join keys so machines can register automatically</li>
-  <li>View machines, licenses, and backup status</li>
-  <li>Trigger remote commands (e.g. backup) on managed machines</li>
-</ul>
+    $dash = docs_figure($b, 'manager-dashboard-overview.png', 'Manager dashboard overview', 'Dashboard: summary cards, fleet alerts, live activity, and registered agents.');
+    $agents = docs_figure($b, 'manager-agents-list.png', 'Manager Agents panel', 'Agents panel: all registered agents with bulk action controls.');
+    $reports = docs_figure($b, 'manager-reports-tab.png', 'Manager Reports panel', 'Reports: recent backup and operation reports across all agents.');
+    $settings = docs_figure($b, 'manager-settings-portal-link.png', 'Manager settings', 'Settings: connection key for agent enrollment, display options, and server info.');
+    $portal = docs_figure($b, 'manager-licensing-portal.png', 'Manager Licensing portal link', 'Licensing portal: link your Manager to your portal account for remote license management.');
+    $commands = docs_figure($b, 'manager-commands-tab.png', 'Manager Commands panel', 'Commands: scheduled and queued commands across all managed machines.');
+    $sites = docs_figure($b, 'manager-sites-tab.png', 'Manager Sites panel', 'Sites: group machines into logical sites for organisation.');
+    $audit = docs_figure($b, 'manager-audit-log.png', 'Manager audit log', 'Audit Log: review sign-ins and administrative actions.');
+    $users = docs_figure($b, 'manager-users-tab.png', 'Manager Users panel', 'Users: manage operator accounts and roles.');
+    $machOverview = docs_figure($b, 'manager-machine-overview.png', 'Manager machine overview', 'Machine Overview: OS, plan, license, version, repo, and recent reports for a single agent.');
+    $machBackup = docs_figure($b, 'manager-machine-backup-home.png', 'Manager machine Backup tab', 'Machine Backup: manage locations, plans, and scheduler status remotely.');
+    $machRecover = docs_figure($b, 'manager-machine-recover-tab.png', 'Manager machine Recover tab', 'Machine Recover: open a repository, browse snapshots, restore to image, or bare metal.');
+    $machLicense = docs_figure($b, 'manager-machine-licensing-card.png', 'Manager machine License tab', 'Machine License: view status, activate, refresh, or clear cache remotely.');
+    $machCommands = docs_figure($b, 'manager-machine-commands-tab.png', 'Manager machine Commands tab', 'Machine Commands: queue and monitor operations on this agent.');
+    $machLogs = docs_figure($b, 'manager-machine-logs-tab.png', 'Manager machine Logs tab', 'Machine Logs: event timeline for this agent.');
+    $remoteFsModal = docs_figure($b, 'manager-remote-fs-modal.png', 'Manager remote filesystem modal', 'Browse agent computer: navigate drives and folders on the agent remotely.');
+    $machReports = docs_figure($b, 'manager-machine-reports-tab.png', 'Manager machine Reports tab', 'Machine Reports: email notification settings for this agent.');
+
+    return '<p class="docs-intro">BSAFE Manager is a secure <strong>web dashboard</strong> you host on your network. Operators use it to enrol agents, monitor backup health across the fleet, trigger remote commands, browse agent filesystems, and manage licensing centrally.</p>
+
 <h4 class="mt-2">Installation</h4>
-<p class="mt-1">Download the Manager from the <a href="' . $b . '/downloads">Downloads</a> page. Install on a central machine (e.g. your workstation or a server).</p>
-<p class="docs-section-label">Screens</p>' . $login . '
-<h4 class="mt-2">Dashboard</h4>' . $dash . '
+<p>Download the Manager installer from the <a href="' . $b . '/downloads">Downloads</a> page. Install it on a central machine (your workstation, a server, or a VM). The Manager runs as a local HTTPS web server that agents connect to.</p>
+
+<h4 class="mt-2">Sign in</h4>
+<p>Open your Manager URL in a web browser (e.g. <code>https://manager.internal:8443</code>) and sign in with your operator credentials. On first use you may be prompted to change the default password.</p>' . $login . '
+
+<h4 class="mt-2">Dashboard</h4>
+<p>The <strong>Dashboard</strong> is the first screen after sign-in. It provides a high-level overview of your fleet:</p>
+<ul class="docs-list">
+  <li><strong>Summary cards</strong> - Registered agents, active operations, alerts, total reports, and success/failure counts. Click any card to jump to the relevant section.</li>
+  <li><strong>Fleet alerts</strong> - Warnings from agents that need attention (backup failures, stale heartbeats, retention issues).</li>
+  <li><strong>Live activity</strong> - Real-time view of backups and operations in progress. Click an activity card to open that machine.</li>
+</ul>' . $dash . '
+
+<h4 class="mt-2">Agents</h4>
+<p>The <strong>Agents</strong> panel shows all registered agents as cards. Click an agent card to open its machine detail view. Features include:</p>
+<ul class="docs-list">
+  <li><strong>Filter agents</strong> - Search by machine name.</li>
+  <li><strong>Bulk actions</strong> (operators) - Select multiple agents and trigger Backup All, Status All, or Refresh License All in one action.</li>
+  <li><strong>Machines from reports</strong> - Machines that have sent reports but may not be directly registered.</li>
+</ul>' . $agents . '
+
 <h4 class="mt-2">Joining machines</h4>
-<p class="mt-1">Create a join key in the Manager. On each Agent machine, most teams use the GUI <strong>Manage</strong> section to enter the Manager URL and API key. The command line (<code>bsafe.exe set-server</code>) is available for headless or scripted deployment. Once saved successfully, the machine appears in the dashboard.</p>
-<h4 class="mt-2">Updates</h4>
-<p class="mt-1">The Manager checks the portal for Agent updates. When a new release is published, managed Agents are notified.</p>
-<h4 class="mt-2">Licensing overview (optional)</h4>
-<p class="mt-1">In <strong>Settings</strong>, you can connect the Manager to your account on this website using a <strong>manager app ID</strong> and one-time <strong>manager key</strong> from <strong>My account → BSAFE Manager connection</strong>.</p>' . $settings . '
-<h4 class="mt-2">Machine actions</h4>' . $machine . '
-<h4 class="mt-2">Recover and remote browsing</h4>
-<p class="mt-1">On a machine&apos;s <strong>Recover</strong> tab you can open the agent&apos;s repository, browse packs, load snapshot catalogs, and queue file extract to a path on the agent. Snapshot and disk-volume tables include <strong>Source size</strong> and <strong>Backup size</strong> so operators can compare protected capacity to repository footprint. Catalog and repo-tree browsing from Manager is <strong>read-only</strong> with respect to backup content (operators do not mutate the repository through these views). The agent only returns paths and listings that <strong>Windows and SMB allow</strong> for the BSAFE service account and any UNC credentials you enter, same idea as on the agent&apos;s own <strong>BSAFE Recovery</strong> / Repo browser flows. <strong>Browse agent computer</strong> lists drives and folders remotely (click rows to select; <strong>double-click</strong> a folder in the snapshot catalog to drill in). See the offline guide <code>USER_MANAGER_RECOVER_REMOTE.html</code> in the product documentation package, and <code>docs/developer/bsafe/REPO_SNAPSHOT_AND_SIZE_REPORTING.html</code> for integrators.</p>' .
-    docs_figure($b, 'manager-machine-recover-tab.png', 'Manager Recover tab', 'Recover tab on a selected machine.') .
-    docs_figure($b, 'manager-remote-fs-modal.png', 'Manager remote filesystem modal', 'Browse agent computer.') .
-    docs_figure($b, 'manager-commands-tab.png', 'Manager Commands', 'Commands panel.') . '
-<h4 class="mt-2">Audit log</h4>' . $audit;
+<p>To register agents with the Manager:</p>
+<ol class="docs-list">
+  <li>In <strong>Settings</strong>, copy the <strong>Connection Key</strong>.</li>
+  <li>On each Agent machine, open <strong>Manage</strong> in the BSAFE Agent app, paste the Manager URL and Connection Key, then click <strong>Save</strong>.</li>
+  <li>The machine appears in the Agents panel within seconds.</li>
+</ol>
+<p>For headless or scripted deployment, use: <code>bsafe.exe set-server --server-url https://manager:8443 --api-key YOUR_KEY</code></p>
+
+<h4 class="mt-2">Reports</h4>
+<p>The <strong>Reports</strong> panel shows recent operation reports (backups, restores, verifications) from all managed agents in a table. Use <strong>Export CSV</strong> to download the data. When opened from a dashboard metric, a filter bar appears showing only the selected result type.</p>' . $reports . '
+
+<h4 class="mt-2">Commands (global)</h4>
+<p>The <strong>Commands</strong> panel shows all scheduled and queued commands across your fleet. Filter by machine name or status (pending, running, completed, failed). For pending commands you can <strong>Run now</strong>, <strong>Skip once</strong>, or <strong>Edit schedule</strong>.</p>' . $commands . '
+
+<h4 class="mt-2">Sites</h4>
+<p><strong>Sites</strong> lets you group machines into logical locations or departments. Create a site, then assign machines to it. This helps organise large fleets.</p>' . $sites . '
+
+<h4 class="mt-2">Settings</h4>
+<p>The <strong>Settings</strong> panel contains:</p>
+<ul class="docs-list">
+  <li><strong>Agent Enrollment</strong> - The Connection Key and a ready-to-use join command for agents.</li>
+  <li><strong>Display</strong> - Date/time locale preferences.</li>
+  <li><strong>Server Info</strong> - Manager version, data directory, TLS status, and connected agent count.</li>
+</ul>' . $settings . '
+
+<h4 class="mt-2">Licensing portal (optional)</h4>
+<p>Connect your Manager to this website to manage licenses centrally. In the <strong>Licensing portal</strong> section, enter the <strong>Site URL</strong>, <strong>Manager app ID</strong>, and <strong>Manager key</strong> from <strong>My account > BSAFE Manager connection</strong> on this website. Once connected, you can view an overview of your portal account, see all licenses and activations, and revoke machines directly from the Manager.</p>' . $portal . '
+
+<h4 class="mt-2">Audit Log</h4>
+<p>The <strong>Audit Log</strong> records all sign-ins, administrative actions, command executions, and configuration changes. Use it to track who did what and when.</p>' . $audit . '
+
+<h4 class="mt-2">Users</h4>
+<p>The <strong>Users</strong> panel lets administrators create operator accounts, assign roles (which control what each operator can see and do), set machine and group scopes, and reset passwords.</p>' . $users . '
+
+<h4 class="mt-2">Machine detail</h4>
+<p>Click any agent or machine card to open its <strong>machine detail view</strong>. This view has seven sub-tabs:</p>
+
+<h4 class="mt-2">Machine > Overview</h4>
+<p>Summary cards showing the machine&apos;s OS, plan, license status, agent version, repository path, registration date, last heartbeat, live channel status, and report count. Click a card to jump to the relevant sub-tab. Recent reports for this machine are shown below.</p>' . $machOverview . '
+
+<h4 class="mt-2">Machine > Backup</h4>
+<p>Remotely manage this agent&apos;s backup configuration. The sub-tab mirrors the Agent&apos;s Backup section with <strong>Locations</strong>, <strong>Plan</strong>, and <strong>List</strong> cards. You can add or edit destinations, create plans, and trigger backups, all from the Manager. The <strong>Scheduler Status</strong> shows whether the agent&apos;s backup schedule is running, paused, or idle.</p>' . $machBackup . '
+
+<h4 class="mt-2">Machine > Recover</h4>
+<p>Browse and recover from this agent&apos;s backup repository remotely:</p>
+<ul class="docs-list">
+  <li>Enter or <strong>Browse</strong> for the repository path on the agent. <strong>Find bsafe.bst</strong> searches common locations.</li>
+  <li>Three action cards: <strong>Browse Files</strong> (snapshot catalog and file browser), <strong>Restore to Image</strong>, and <strong>Bare Metal Recovery</strong>.</li>
+  <li>The snapshot file browser lets you navigate folders, filter files, and queue file extraction to a path on the agent.</li>
+</ul>
+<p>Snapshot tables show <strong>Source size</strong> and <strong>Backup size</strong> for each restore point. Browsing is read-only; it does not modify backup data.</p>' . $machRecover . '
+
+<h4 class="mt-2">Machine > Browse agent computer</h4>
+<p>When browsing for a repository path or an extract destination, the <strong>Browse agent computer</strong> modal opens. It lists drives and folders on the remote machine. Navigate by clicking folders, use <strong>Go</strong> to jump to a typed path, <strong>New folder</strong> to create a directory, and <strong>Use folder</strong> to select the current path.</p>' . $remoteFsModal . '
+
+<h4 class="mt-2">Machine > Reports</h4>
+<p>Configure email notifications for this specific agent: SMTP settings, authentication (password or OAuth2), and which events trigger emails. Also set the scheduler catch-up grace window.</p>' . $machReports . '
+
+<h4 class="mt-2">Machine > License</h4>
+<p>View the agent&apos;s license status and perform license actions remotely: <strong>Activate</strong> with a key (optionally from the portal license dropdown if the Manager is connected to the portal), <strong>Refresh License</strong>, or <strong>Clear Cache</strong>.</p>' . $machLicense . '
+
+<h4 class="mt-2">Machine > Commands</h4>
+<p>Queue individual commands on this agent (backup, restore, verify, gc, repack, status, diagnostics, license operations, and more). Set an optional schedule or run immediately. The command queue table shows pending, running, and completed jobs with <strong>Remove</strong> and <strong>Clear all</strong> controls.</p>' . $machCommands . '
+
+<h4 class="mt-2">Machine > Logs</h4>
+<p>An event timeline for this specific agent showing backup results, errors, and administrative actions.</p>' . $machLogs;
 }
 
 function docs_portal() {
     $b = $GLOBALS['basePath'] ?? '';
-    return '<p class="docs-intro">This website is your <strong>licensing portal</strong>: accounts, store checkout, downloads, and self-service license management.</p>
-<h4 class="mt-2">Sign in / Sign out</h4>
-<p class="mt-1">Use <strong>Sign in</strong> in the nav to access your Account, Store checkout, and Downloads. When signed in, <strong>Sign out</strong> clears your session.</p>
+    $figStore = docs_figure($b, 'portal-store.png', 'Portal Store page', 'Store: choose a plan and purchase or start a free trial.');
+    $figLogin = docs_figure($b, 'portal-login.png', 'Portal Sign in page', 'Sign in to access your account, store, and downloads.');
+    $figSignup = docs_figure($b, 'portal-signup.png', 'Portal Sign up page', 'Create a new account.');
+    $figReset = docs_figure($b, 'portal-reset-password.png', 'Portal Reset password page', 'Reset your password if you have forgotten it.');
+    $figAccount = docs_figure($b, 'portal-account-overview.png', 'Portal Account overview', 'Account: your licenses, machines, profile, and Manager connections.');
+    $figManagerConn = docs_figure($b, 'portal-manager-connection.png', 'Portal BSAFE Manager connection', 'BSAFE Manager connection: generate app ID and key pairs for your Manager.');
+    $figDownloads = docs_figure($b, 'portal-downloads.png', 'Portal Downloads page', 'Downloads: Agent, Manager, and PE Builder installers.');
+    $figAlerts = docs_figure($b, 'portal-alerts.png', 'Portal Alerts page', 'Alerts: notifications about your licenses and account.');
+    $figSupport = docs_figure($b, 'portal-support.png', 'Portal Support page', 'Support: submit a request or question.');
+
+    return '<p class="docs-intro">This website is your <strong>licensing portal</strong>: create an account, purchase licenses, download installers, manage your machines, and connect your BSAFE Manager.</p>
+
+<h4 class="mt-2">Sign in / Sign up</h4>
+<p>Use <strong>Sign in</strong> in the navigation bar to access your account. If you do not have an account yet, click <strong>Sign up</strong> to create one with your email address. You can also sign in with Google or Microsoft if those options are available.</p>
+<p>Forgot your password? Use <strong>Reset password</strong> to receive a password reset link by email.</p>' .
+    (($figLogin !== '' && $figSignup !== '')
+        ? '<div class="docs-figure-grid">' . $figLogin . $figSignup . '</div>'
+        : $figLogin . $figSignup) .
+    $figReset . '
+
 <h4 class="mt-2">Store</h4>
-<p class="mt-1">Choose a plan and get a license. Free plans (Trial, Nonprofit) create a license immediately. <strong>Subscriptions</strong> (monthly) are billed automatically via Stripe after checkout. <strong>Perpetual</strong> is a one-time payment. PayPal is only offered for perpetual purchases; subscriptions use card through Stripe. See the <a href="' . $b . '/refund-policy">refund policy</a> for returns and billing questions.</p>
+<p>The <strong>Store</strong> page lists all available plans. Choose a plan and purchase a license:</p>
+<ul class="docs-list">
+  <li><strong>Free plans</strong> (Trial, Nonprofit) create a license immediately after sign-up, no payment needed.</li>
+  <li><strong>Subscriptions</strong> (monthly) are billed automatically via Stripe. You can cancel any time and keep access until the paid period ends.</li>
+  <li><strong>Perpetual</strong> licenses are a one-time payment. PayPal is available for perpetual purchases; subscriptions require a card through Stripe.</li>
+</ul>
+<p>See the <a href="' . $b . '/refund-policy">refund policy</a> for returns and billing questions.</p>' . $figStore . '
+
 <h4 class="mt-2">Account</h4>
-<p class="mt-1">View your licenses, machines, and profile. Revoke machines, update your details, and generate Manager connection pairs (<code>bsapp_...</code> + <code>bsm_...</code>) under <strong>BSAFE Manager connection</strong>. If you have a Stripe customer on file, <strong>Subscription &amp; billing</strong> opens Stripe&apos;s customer portal so you can update payment methods, download invoices, or cancel (you keep access until the period you already paid for ends).</p>
+<p>Your <strong>Account</strong> page shows everything about your BSAFE setup:</p>
+<ul class="docs-list">
+  <li><strong>Licenses</strong> - All your license keys, their plans, seat counts, and expiry dates.</li>
+  <li><strong>Machines</strong> - Every machine activated against your licenses. Click <strong>Revoke</strong> to deactivate a machine and free up a seat.</li>
+  <li><strong>Profile</strong> - Update your name, email, and password.</li>
+  <li><strong>Subscription and billing</strong> - If you have an active Stripe subscription, this opens Stripe&apos;s customer portal where you can update payment methods, download invoices, or cancel.</li>
+</ul>' . $figAccount . '
+
+<h4 class="mt-2">BSAFE Manager connection</h4>
+<p>Under <strong>BSAFE Manager connection</strong> on your account page, you can generate <strong>app ID</strong> (<code>bsapp_...</code>) and <strong>key</strong> (<code>bsm_...</code>) pairs. Enter these into your BSAFE Manager&apos;s <strong>Licensing portal</strong> settings to link the Manager to your portal account. This enables remote license management, fleet-wide license status views, and the ability to activate or revoke licenses from the Manager dashboard.</p>
+<p>You can create multiple connections (e.g. one per Manager instance) and revoke or rename them at any time.</p>' . $figManagerConn . '
+
 <h4 class="mt-2">Downloads</h4>
-<p class="mt-1">Get the Agent MSI and Manager installer. New releases appear here when published by an admin.</p>';
+<p>The <strong>Downloads</strong> page provides the latest installers:</p>
+<ul class="docs-list">
+  <li><strong>BSAFE Agent MSI</strong> - The backup engine for each Windows machine.</li>
+  <li><strong>BSAFE Manager MSI</strong> - The web dashboard for fleet management.</li>
+  <li><strong>BSAFE PE Builder MSI</strong> - Tool for creating WinPE recovery USB drives.</li>
+</ul>
+<p>New releases appear here when published. Check <strong>About > Check for updates</strong> in the Agent app, or the Manager dashboard, to see if you are on the latest version.</p>' . $figDownloads . '
+
+<h4 class="mt-2">Alerts</h4>
+<p>The <strong>Alerts</strong> page shows notifications about your licenses and account, such as upcoming expirations or payment issues.</p>' . $figAlerts . '
+
+<h4 class="mt-2">Support</h4>
+<p>Use the <strong>Support</strong> page to submit questions or report issues. Include your license key and a description of the problem for faster help.</p>' . $figSupport . '
+
+<h4 class="mt-2">Documentation</h4>
+<p>The <strong>Docs</strong> section (this page) provides user guides for all three products. Use the tabs at the top to navigate between sections. Each doc page includes screenshots where available; click any image to open a full-size preview.</p>';
 }
 
 function docs_licensing() {
@@ -287,15 +539,42 @@ function docs_licensing() {
 }
 
 function docs_faq() {
+    $b = $GLOBALS['basePath'] ?? '';
     return '<h4>Do I need internet for backups?</h4>
-<p class="mt-1">No. After activation the token is cached for up to 7 days. Backups work offline during that window.</p>
+<p class="mt-1">No. After activation the license token is cached locally for up to 7 days. Backups run offline during that window. When the token expires, the agent needs to reach the licensing server once to refresh it.</p>
+
 <h4 class="mt-2">What if the licensing server is down?</h4>
-<p class="mt-1">The Agent keeps a cached entitlement token. While it is still valid, backups can run offline. When it is too old, normal backup on a full install needs a successful refresh to the licensing server. You do not need a separate token file to restore: point the agent at an existing repo; <strong>restore, verify, browse, list,</strong> and related read-only commands run <strong>without</strong> a machine license on a standard install, because value is in creating backups under a licensed install.</p>
-<p class="mt-1">On <strong>Windows PE</strong> or recovery media, use the <strong>BSAFE Recovery</strong> build (recovery mode). Typical PE use is restore-only. To run <code>backup</code> into an existing repo from a recovery environment, use <code>--recovery-mode</code> as in the product docs.</p>
+<p class="mt-1">Backups keep running as long as the cached token is valid. When it expires and the server is unreachable, new backups will pause until the server comes back online. Restoring data does not require a license at all: point the agent or recovery tools at an existing repository and restore, verify, browse, or list snapshots freely.</p>
+
 <h4 class="mt-2">Can I move a license to another machine?</h4>
-<p class="mt-1">Yes. Deactivate the old machine first (Account page or revoke), then activate on the new machine.</p>
+<p class="mt-1">Yes. Deactivate the old machine first (from your <a href="' . $b . '/account">Account</a> page or using the <strong>Revoke</strong> button), then activate the license on the new machine. The freed seat is available immediately.</p>
+
 <h4 class="mt-2">Is my data encrypted?</h4>
-<p class="mt-1">License API traffic uses HTTPS. When you enable encryption on a backup plan, data is protected <strong>at rest</strong> in the repository (AES-256-GCM) using the password you set in BSAFE Agent.</p>';
+<p class="mt-1">All communication between agents and the licensing server uses HTTPS. Backup data can optionally be encrypted <strong>at rest</strong> in the repository using AES-256-GCM. Enable encryption when creating a backup plan in the Agent and set a strong password. Without the password, encrypted data cannot be read.</p>
+
+<h4 class="mt-2">What operating systems are supported?</h4>
+<p class="mt-1">BSAFE Agent runs on Windows 10, Windows 11, and Windows Server 2016 or later (x64). The WinPE recovery environment supports the same hardware. The Manager dashboard runs on any machine with a modern web browser.</p>
+
+<h4 class="mt-2">Can I back up to a network share?</h4>
+<p class="mt-1">Yes. In <strong>Backup > Locations</strong>, enter a UNC path (e.g. <code>\\\\server\\share\\BSAFE</code>) and provide credentials if needed. Use <strong>Test read/write</strong> to verify access. The credentials are stored in Windows Credential Manager so scheduled backups can reach the share automatically.</p>
+
+<h4 class="mt-2">How do I restore individual files?</h4>
+<p class="mt-1">In the Agent, go to <strong>Recover</strong>, choose <strong>Browse Files</strong>, select a snapshot, and the Repo browser opens. Navigate to the files you need, select them, and click <strong>Save selected to folder...</strong> to extract them. You do not need to restore the entire volume.</p>
+
+<h4 class="mt-2">How much storage do backups use?</h4>
+<p class="mt-1">BSAFE uses deduplication and compression, so only changed data is stored after the first backup. A typical incremental backup is much smaller than the source volume. The <strong>Backup size</strong> column in snapshot lists shows the actual repository footprint for each restore point.</p>
+
+<h4 class="mt-2">Can I schedule backups?</h4>
+<p class="mt-1">Yes. When creating or editing a plan, use the <strong>Schedule</strong> section to set which days, the time interval, and start/end hours. The BSAFEService Windows service runs backups automatically in the background.</p>
+
+<h4 class="mt-2">What is the Manager and do I need it?</h4>
+<p class="mt-1">BSAFE Manager is an optional web dashboard for managing multiple agents from one place. If you only have one or two machines, you can use the Agent app directly. For larger deployments, the Manager provides fleet monitoring, remote commands, and centralised license management.</p>
+
+<h4 class="mt-2">How do I create a recovery USB?</h4>
+<p class="mt-1">Install the Windows ADK and WinPE add-on on a build PC, then install the BSAFE PE Builder MSI. Open PE Builder, confirm it detects the ADK, choose USB or ISO, and start the build. See <a href="' . $b . '/docs/recovery">Recovery USB (WinPE)</a> for step-by-step instructions.</p>
+
+<h4 class="mt-2">Can I use BSAFE from the command line?</h4>
+<p class="mt-1">Yes. The <code>bsafe.exe</code> command-line tool supports all backup, restore, verify, browse, and administrative operations. It is installed to the system PATH by the Agent MSI. Run <code>bsafe.exe --help</code> for a list of commands.</p>';
 }
 
 /**

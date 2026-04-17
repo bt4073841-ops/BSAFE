@@ -17,7 +17,9 @@ All paths under `HKLM\SOFTWARE\bsafe` (64-bit). Set by the installer or at runti
 | `SOFTWARE\bsafe\Config` | `ManagerServerUrl` | Manager dashboard URL. |
 | `SOFTWARE\bsafe\Config` | `ManagerApiKey` | Connection Key for Manager enrollment (sent as HTTP `x-api-key`). |
 | `SOFTWARE\bsafe\Config` | `AgentToken` | Per-agent token for Manager WebSocket auth (written by manager hello when used). |
-| `SOFTWARE\bsafe\Config` | `ManagerSkipCertVerify` | 0 or 1. When 1, HTTPS calls to the Manager skip TLS certificate validation (WinHTTP flags). Use for self-signed or private-CA Manager certificates on internal networks. The Agent MSI management dialog and **Manage** tab in `bsafe_ui.exe` expose this as a checkbox; the GUI reloads the checkbox from this registry value whenever it refreshes Manager status. |
+| `SOFTWARE\bsafe\Config` | `ManagerSkipCertVerify` | 0 or 1. **Release builds ignore this value (TLS verification is always enforced) and log a warning if it is set.** Lab/dev builds compiled with `-DBSAFE_DEV_TLS_BYPASS=1` honor it as before. See `docs/developer/SAFETY_HARDENING.md` (D3). |
+| `SOFTWARE\bsafe\Config` | `MachineIdProtected` | DPAPI-encrypted GUID used as the canonical machine identity in all manager traffic (`X-Machine`, `register`, `heartbeat`, command poll). Generated on first agent run; persists across hostname changes and VM clones. The NetBIOS name is sent separately as `label` for display. Delete this value AND `MachineIdPlain` to force a fresh identity (e.g. during VM template provisioning). See `docs/developer/SAFETY_HARDENING.md` (D6). |
+| `SOFTWARE\bsafe\Config` | `MachineIdPlain` | Plain-text fallback for `MachineIdProtected` when DPAPI is unavailable. |
 | `SOFTWARE\bsafe\Config` | `UpdateChannel` | e.g. `stable`. |
 | `SOFTWARE\bsafe\Config` | `SigningPolicy` | e.g. `sha256-required`. |
 | `SOFTWARE\bsafe\Config` | `ServiceFailureActionsEnabled` | 0 or 1. |

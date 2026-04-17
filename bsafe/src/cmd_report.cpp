@@ -79,7 +79,18 @@ bool read_machine_server_config(Report::ServerConfig& out) {
   DWORD dw = 0;
   DWORD dwsz = sizeof(dw);
   if (RegGetValueW(hRoot, nullptr, L"ManagerSkipCertVerify", RRF_RT_REG_DWORD, &type, &dw, &dwsz) == ERROR_SUCCESS) {
+#ifdef BSAFE_DEV_TLS_BYPASS
     out.skipCertVerify = (dw != 0);
+#else
+    // SECURITY (D3): release builds ignore the registry escape hatch so a
+    // single registry write cannot silently disable TLS verification on
+    // every agent->manager call. Rebuild with -DBSAFE_DEV_TLS_BYPASS for
+    // lab use against self-signed managers.
+    if (dw != 0) {
+      std::cerr << "[security] ManagerSkipCertVerify=1 ignored: this build enforces TLS verification" << std::endl;
+    }
+    out.skipCertVerify = false;
+#endif
   }
   close();
   return !out.url.empty();
@@ -526,7 +537,14 @@ int cmd_set_server(const Args& args) {
     cfg.url = normalize_server_url(args.serverUrl);
     if (cfg.url.empty()) throw std::runtime_error("--server-url is invalid");
     cfg.apiKey = args.serverApiKey;
+#ifdef BSAFE_DEV_TLS_BYPASS
     cfg.skipCertVerify = args.dontVerifyCert;
+#else
+    if (args.dontVerifyCert) {
+      std::cerr << "[security] --dont-verify-cert ignored: this build enforces TLS verification (rebuild with -DBSAFE_DEV_TLS_BYPASS for lab use)\n";
+    }
+    cfg.skipCertVerify = false;
+#endif
 
     if (!args.telemetryOutput) {
       std::cout << "Testing connection to " << cfg.url << " ...";
@@ -595,7 +613,9 @@ int cmd_unset_server(const Args& args) {
       return 0;
     }
 
-    std::string machine = narrow(get_machine_name());
+    // SECURITY (D6): use the stable DPAPI-protected GUID, not the renameable
+    // NetBIOS hostname, so unregister always targets the correct enrollment.
+    std::string machine = get_stable_machine_id();
     std::string planName = args.planName.empty() ? "default" : args.planName;
     std::string unregErr;
     bool unregistered = Report::UnregisterAgent(cfg, repoRoot.empty() ? std::string{} : narrow(repoRoot.wstring()), machine, planName, unregErr);
@@ -641,7 +661,10 @@ int cmd_poll_server(const Args& args) {
     if (!hasCfg)
       throw std::runtime_error("No server configured. Run: bsafe set-server --server-url <url> --api-key <key>");
 
-    std::string machine = narrow(get_machine_name());
+    // SECURITY (D6): canonical wire identity is the stable GUID; the
+    // hostname can change/clone underneath us but the manager keys commands
+    // off the GUID we sent at registration.
+    std::string machine = get_stable_machine_id();
     std::string planName = args.planName.empty() ? "default" : args.planName;
 
     if (!args.telemetryOutput) {
@@ -663,15 +686,15 @@ int cmd_poll_server(const Args& args) {
       if (!is_allowed_remote_command(cmd.command)) {
         const std::string msg = "Rejected unsupported remote command: " + cmd.command;
         if (!args.telemetryOutput) std::cerr << "  ERROR: " << msg << "\n";
-        Report::AckCommand(cfg, cmd.id);
-        Report::ReportCommandResult(cfg, cmd.id, "failed", msg);
+        Report::AckCommand(cfg, machine, cmd.id);
+        Report::ReportCommandResult(cfg, machine, cmd.id, "failed", msg);
         continue;
       }
       if (has_unsafe_remote_args(cmd.args)) {
         const std::string msg = "Rejected remote command args: invalid control chars or oversized args.";
         if (!args.telemetryOutput) std::cerr << "  ERROR: " << msg << "\n";
-        Report::AckCommand(cfg, cmd.id);
-        Report::ReportCommandResult(cfg, cmd.id, "failed", msg);
+        Report::AckCommand(cfg, machine, cmd.id);
+        Report::ReportCommandResult(cfg, machine, cmd.id, "failed", msg);
         continue;
       }
       if (!args.telemetryOutput) {
@@ -680,7 +703,7 @@ int cmd_poll_server(const Args& args) {
         std::cout << " (id=" << cmd.id << ")\n";
       }
 
-      Report::AckCommand(cfg, cmd.id);
+      Report::AckCommand(cfg, machine, cmd.id);
 
       // Build command line: bsafe <command> --repo <repoRoot> [extra args]
       wchar_t exePath[MAX_PATH] = {};
@@ -693,7 +716,7 @@ int cmd_poll_server(const Args& args) {
         std::string msg = "Command requires --repo, but poll-server is running without a repo. "
                           "Use license commands only, or run poll-server with --repo.";
         if (!args.telemetryOutput) std::cerr << "  ERROR: " << msg << "\n";
-        Report::ReportCommandResult(cfg, cmd.id, "failed", msg);
+        Report::ReportCommandResult(cfg, machine, cmd.id, "failed", msg);
         continue;
       }
       if (!cmd.planName.empty()) cmdLine += L" --plan \"" + widen(cmd.planName) + L"\"";
@@ -713,7 +736,7 @@ int cmd_poll_server(const Args& args) {
       if (!created) {
         std::string msg = "Failed to launch process (error " + std::to_string(GetLastError()) + ")";
         if (!args.telemetryOutput) std::cerr << "  ERROR: " << msg << "\n";
-        Report::ReportCommandResult(cfg, cmd.id, "failed", msg);
+        Report::ReportCommandResult(cfg, machine, cmd.id, "failed", msg);
         continue;
       }
 
@@ -727,14 +750,14 @@ int cmd_poll_server(const Args& args) {
       if (waitResult == WAIT_TIMEOUT) {
         std::string msg = "Command timed out after 4 hours";
         if (!args.telemetryOutput) std::cerr << "  TIMEOUT: " << msg << "\n";
-        Report::ReportCommandResult(cfg, cmd.id, "failed", msg);
+        Report::ReportCommandResult(cfg, machine, cmd.id, "failed", msg);
       } else if (exitCode == 0) {
         if (!args.telemetryOutput) std::cout << "  Completed successfully.\n";
-        Report::ReportCommandResult(cfg, cmd.id, "completed", "exit code 0");
+        Report::ReportCommandResult(cfg, machine, cmd.id, "completed", "exit code 0");
       } else {
         std::string msg = "exit code " + std::to_string(exitCode);
         if (!args.telemetryOutput) std::cerr << "  Failed: " << msg << "\n";
-        Report::ReportCommandResult(cfg, cmd.id, "failed", msg);
+        Report::ReportCommandResult(cfg, machine, cmd.id, "failed", msg);
       }
     }
 

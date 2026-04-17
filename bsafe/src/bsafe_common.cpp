@@ -3,10 +3,12 @@
 
 #include <chrono>
 #include <cwchar>
+#include <mutex>
 #include <regex>
 #include <sstream>
 #include <stdexcept>
 #include <thread>
+#include <vector>
 
 const char kRepoRequiredMsg[] = "--repo is required";
 const char kPasswordCliWarn[] =
@@ -78,6 +80,87 @@ std::wstring get_machine_name() {
   DWORD sz = (DWORD)std::size(buf);
   if (!GetComputerNameW(buf, &sz)) return L"unknown";
   return std::wstring(buf, sz);
+}
+
+// ---------------------------------------------------------------------------
+// SECURITY (D6): stable machine identity (DPAPI-protected GUID).
+// The service generates and writes MachineIdProtected on first start; here we
+// only need to read and decrypt so the bsafe.exe CLI uses the same identifier
+// for any /api/* call it makes. Plaintext fallback (MachineIdPlain) supports
+// installs where DPAPI is unavailable.
+// ---------------------------------------------------------------------------
+#include <wincrypt.h>
+#pragma comment(lib, "crypt32.lib")
+
+namespace {
+std::vector<uint8_t> b64_decode(const std::string& s) {
+  static int8_t inv[256];
+  static bool initd = false;
+  if (!initd) {
+    for (int i = 0; i < 256; ++i) inv[i] = -1;
+    const char* tbl = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    for (int i = 0; i < 64; ++i) inv[(unsigned char)tbl[i]] = (int8_t)i;
+    initd = true;
+  }
+  std::vector<uint8_t> out;
+  uint32_t buf = 0; int bits = 0;
+  for (char c : s) {
+    if (c == '=' || c == '\r' || c == '\n' || c == ' ') continue;
+    int v = inv[(unsigned char)c];
+    if (v < 0) return {};
+    buf = (buf << 6) | (uint32_t)v;
+    bits += 6;
+    if (bits >= 8) { bits -= 8; out.push_back((uint8_t)((buf >> bits) & 0xFF)); }
+  }
+  return out;
+}
+std::string read_reg_sz(const wchar_t* name) {
+  HKEY h = nullptr;
+  if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, L"SOFTWARE\\bsafe\\Config", 0, KEY_READ, &h) != ERROR_SUCCESS) return {};
+  wchar_t buf[2048] = {}; DWORD type = 0, cb = sizeof(buf);
+  std::string out;
+  if (RegQueryValueExW(h, name, nullptr, &type, (BYTE*)buf, &cb) == ERROR_SUCCESS &&
+      (type == REG_SZ || type == REG_EXPAND_SZ)) {
+    out = narrow(std::wstring(buf));
+  }
+  RegCloseKey(h);
+  return out;
+}
+bool looks_uuid(const std::string& s) {
+  if (s.size() != 36) return false;
+  for (size_t i = 0; i < s.size(); ++i) {
+    char c = s[i];
+    if (i == 8 || i == 13 || i == 18 || i == 23) { if (c != '-') return false; }
+    else if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'))) return false;
+  }
+  return true;
+}
+}  // namespace
+
+std::string get_stable_machine_id() {
+  static std::mutex mtx;
+  static std::string cached;
+  std::lock_guard<std::mutex> lock(mtx);
+  if (!cached.empty()) return cached;
+
+  std::string protectedB64 = read_reg_sz(L"MachineIdProtected");
+  if (!protectedB64.empty()) {
+    std::vector<uint8_t> raw = b64_decode(protectedB64);
+    if (!raw.empty()) {
+      DATA_BLOB in{}; in.pbData = raw.data(); in.cbData = (DWORD)raw.size();
+      DATA_BLOB out{};
+      if (CryptUnprotectData(&in, nullptr, nullptr, nullptr, nullptr,
+                             CRYPTPROTECT_LOCAL_MACHINE, &out)) {
+        std::string p((char*)out.pbData, out.cbData);
+        LocalFree(out.pbData);
+        if (looks_uuid(p)) { cached = p; return cached; }
+      }
+    }
+  }
+  std::string plain = read_reg_sz(L"MachineIdPlain");
+  if (looks_uuid(plain)) { cached = plain; return cached; }
+  cached = narrow(get_machine_name());
+  return cached;
 }
 
 void ensure_dir(const fs::path& p) {

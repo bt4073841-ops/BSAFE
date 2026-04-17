@@ -173,7 +173,12 @@ $GLOBALS['store_script'] = <<<SCRIPT
       var seatsText = seatsDisplay(policy);
       var features = [];
       if (policy.canBareMetal) features.push('<li>Bare-metal restore</li>'); else features.push('<li class="disabled">Bare-metal restore</li>');
-      if (p.id === 'trial') { features.push('<li>100Gb limit</li>'); features.push('<li>1 day retention</li>'); }
+      if (p.id === 'trial') {
+        features.push('<li>100 GB repository cap</li>');
+        features.push('<li>7 day evaluation</li>');
+        features.push('<li>1 machine</li>');
+        if (policy.canEncryption) features.push('<li>AES-256 encryption</li>');
+      }
       else if (policy.canEncryption) features.push('<li>AES-256 encryption</li>'); else features.push('<li class="disabled">AES-256 encryption</li>');
       if (policy.canDelta) features.push('<li>Delta / dedup backup</li>'); else features.push('<li class="disabled">Delta / dedup backup</li>');
       var fl = features.join('');

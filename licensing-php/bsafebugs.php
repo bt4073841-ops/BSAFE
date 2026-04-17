@@ -1,17 +1,33 @@
 <?php
 /**
- * Minimal diagnostic script for localhost only.
- * Use to verify document root, config load, data dir, storage mode, PHP version.
- * Returns 403 when not from localhost (or when BSAFE_DEBUG is not set in dev).
+ * Minimal diagnostic script. Loopback-only by design: serves over HTTP only
+ * when the request originates from 127.0.0.1 / ::1 on the same machine. The
+ * old BSAFE_DEBUG=1 remote bypass has been removed because it shipped enabled
+ * to staging and exposed config/storage internals to anyone who could send a
+ * request. If you really must inspect a remote install, run this file from
+ * the CLI (`php bsafebugs.php`) where it is unauthenticated but local-only.
+ *
+ * To temporarily allow non-loopback access for an in-band diagnosis, set
+ * BSAFE_BUGS_ALLOW_REMOTE=1 in the server environment AND restart php-fpm /
+ * the webserver. There is no per-request override.
  */
 declare(strict_types=1);
 
-$allow = (isset($_SERVER['REMOTE_ADDR']) && in_array($_SERVER['REMOTE_ADDR'], ['127.0.0.1', '::1'], true))
-    || (getenv('BSAFE_DEBUG') === '1' && php_sapi_name() !== 'cli');
+$remote = $_SERVER['REMOTE_ADDR'] ?? '';
+$isLoopback = in_array($remote, ['127.0.0.1', '::1'], true);
+$isCli = php_sapi_name() === 'cli';
+$envAllowRemote = getenv('BSAFE_BUGS_ALLOW_REMOTE') === '1';
+
+$allow = $isCli || $isLoopback || $envAllowRemote;
 
 if (!$allow) {
-    http_response_code(403);
-    exit('Forbidden.');
+    // Generic 404 (not 403) so probes cannot fingerprint that the file exists.
+    http_response_code(404);
+    exit('Not Found');
+}
+
+if ($envAllowRemote && !$isLoopback && !$isCli) {
+    error_log('bsafebugs: serving non-loopback request because BSAFE_BUGS_ALLOW_REMOTE=1; remote=' . $remote);
 }
 
 header('Content-Type: application/json; charset=utf-8');

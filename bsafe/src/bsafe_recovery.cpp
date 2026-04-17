@@ -44,6 +44,51 @@ static fs::path encrypted_bse_path(const fs::path& repoRoot) {
   return repoRoot / "bsafe.bse";
 }
 
+static fs::path bst_lock_path(const fs::path& repoRoot) {
+  return repoRoot / "bsafe.bst.lock";
+}
+
+// RAII cross-process lock guarding bsafe.bst / bsafe.bse mutations.
+// The in-process g_repoDbMtx coordinates only this process; without this
+// lock, another BSAFE entrypoint (or admin tool) could race the mutator.
+class BstFileLock {
+ public:
+  explicit BstFileLock(const fs::path& repoRoot) {
+    ensure_dir(repoRoot);
+    const fs::path lp = bst_lock_path(repoRoot);
+    // Open or create the lock file; allow shared access for the handle so
+    // other processes can also open it and contend on LockFileEx.
+    h_.reset(CreateFileW(lp.c_str(), GENERIC_READ | GENERIC_WRITE,
+                          FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                          nullptr, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL | FILE_ATTRIBUTE_HIDDEN, nullptr));
+    if (!h_) return;
+    OVERLAPPED ov{};
+    // Lock a single byte at offset 0; 60s timeout total via 600 retries x 100ms.
+    for (int i = 0; i < 600; ++i) {
+      if (LockFileEx(h_.get(), LOCKFILE_EXCLUSIVE_LOCK, 0, 1, 0, &ov)) {
+        held_ = true;
+        return;
+      }
+      DWORD err = GetLastError();
+      if (err != ERROR_LOCK_VIOLATION && err != ERROR_IO_PENDING) break;
+      ::Sleep(100);
+    }
+  }
+  ~BstFileLock() {
+    if (held_ && h_) {
+      OVERLAPPED ov{};
+      UnlockFileEx(h_.get(), 0, 1, 0, &ov);
+    }
+  }
+  bool ok() const { return held_; }
+  BstFileLock(const BstFileLock&) = delete;
+  BstFileLock& operator=(const BstFileLock&) = delete;
+
+ private:
+  UniqueHandle h_;
+  bool held_ = false;
+};
+
 static bool read_file_all(const fs::path& p, std::string& out) {
   out.clear();
   std::ifstream f(p, std::ios::binary);
@@ -813,6 +858,8 @@ fs::path RepoDatabasePath(const fs::path& repoRoot) {
 
 bool ReadRepoDatabaseXml(const fs::path& repoRoot, std::string& xmlOut) {
   std::lock_guard<std::mutex> lock(g_repoDbMtx);
+  BstFileLock fl(repoRoot);
+  (void)fl;  // best-effort: even if cross-process lock fails (read-only volume), continue with in-process serialization.
   if (IsRepoEncrypted(repoRoot)) {
     std::string bin;
     const fs::path bse = encrypted_bse_path(repoRoot);
@@ -848,6 +895,8 @@ static bool ReadRepoDatabaseXmlUnlocked(const fs::path& repoRoot, std::string& x
 
 bool WriteRepoDatabaseXml(const fs::path& repoRoot, const std::string& xml) {
   std::lock_guard<std::mutex> lock(g_repoDbMtx);
+  BstFileLock fl(repoRoot);
+  (void)fl;
   if (IsRepoEncrypted(repoRoot)) {
     std::string bin;
     if (!encrypt_bse_payload(repoRoot, xml, bin)) return false;
@@ -882,6 +931,8 @@ static bool MutateRepoDatabaseXmlLocked(
     bool seedIfMissing,
     const std::function<bool(std::string&)>& mutator) {
   std::lock_guard<std::mutex> lock(g_repoDbMtx);
+  BstFileLock fl(repoRoot);
+  (void)fl;
   std::string xml;
   if (!ReadRepoDatabaseXmlUnlocked(repoRoot, xml)) {
     if (!seedIfMissing) return false;
@@ -1013,6 +1064,9 @@ bool ReadRetentionFromBst(const fs::path& repoRoot, uint32_t& keepDaysOut, bool&
 }
 
 bool UpdateRetentionInBst(const fs::path& repoRoot, uint32_t keepDays, bool keepLatest) {
+  // SAFETY (B2): never persist a 0-day retention. A 0 here would silently prune
+  // every snapshot the next time GC runs.
+  if (keepDays == 0) keepDays = 1;
   const std::string newRetention = "<retention>\n<keepDays>" + std::to_string(keepDays) + "</keepDays>\n<keepLatest>" + (keepLatest ? "1" : "0") + "</keepLatest>\n</retention>\n";
   return MutateRepoDatabaseXmlLocked(repoRoot, true, [&](std::string& xml) {
     const std::string openTag = "<retention>";

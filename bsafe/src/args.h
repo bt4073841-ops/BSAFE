@@ -18,6 +18,9 @@ struct Args {
 
   // backup
   bool noCompress = false;  // default: use compression
+  // Defense in depth: re-read every dedup-reused chunk and confirm SHA before letting
+  // a new manifest reference it. Off by default; enable with --verify-on-reuse.
+  bool verifyOnReuse = false;
   bool resumeBackup = false; // resume newest incomplete attempt for this volume/disk
   bool rescueBackup = false; // continue on read errors by zero-filling unreadable blocks
   bool fullBackup = false;   // --full: do not use previous manifest for incremental (write all chunks again)
@@ -57,7 +60,11 @@ struct Args {
   bool bootableFromC = false;  // create GPT+ESP+MSR+Windows from single C: manifest using boot images
   uint64_t outSizeBytes = 0;   // if set, restore to this size (smaller = must fit data; larger = use full disk)
   uint64_t extraFreeBytes = 0; // restore --extra-free: add extra free space to target volume/partition
-  bool bestEffort = false;     // restore --best-effort: zero-fill missing chunks instead of failing
+  bool bestEffort = false;     // restore --best-effort: deprecated alias for --allow-partial (kept for backwards compatibility)
+  bool allowPartial = false;   // restore --allow-partial: zero-fill missing/corrupt chunks but exit non-zero with explicit acknowledgement
+  bool noVerifyChunks = false; // restore --no-verify-chunks: skip per-chunk SHA verification (NOT recommended)
+  bool noRepoSideEffects = false; // restore --no-repo-side-effects: do not write reports / mutate bsafe.bst during restore
+  bool forceOverwrite = false; // restore --force: allow overwriting existing image output files
   uint32_t restoreWorkers = 0; // restore --restore-workers: 0=auto (use hardware concurrency)
   bool restorePackOrder = false; // restore --restore-pack-order: group tasks by pack to reduce seeks
   bool restoreWrapVolumeDisk = false; // restore --wrap-volume-disk: write GPT + single partition so Windows can mount
@@ -74,6 +81,9 @@ struct Args {
   bool keepLatest = true;
   bool keepDaysExplicit = false;  // true if user passed --keep-days (gc/repack then do not use config)
   bool gcAfter = false;           // backup: run gc after success using config retention
+  // gc options
+  bool gcDryRun = false;          // gc --dry-run: report only; do not delete anything
+  bool allowEmptyRepo = false;    // gc --allow-empty-repo: bypass last-snapshot guard
   bool capturePeDrivers = true; // backup: export NIC/storage/USB/system driver packages for WinPE USB folder (disable with --no-capture-pe-drivers)
   bool noDetails = false;         // backup: do not save machine details to bsafe.bst (default: save)
   bool noTransientBackup = true;  // backup: exclude built-in transient OS files/paths (default: on)

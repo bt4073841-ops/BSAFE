@@ -22,6 +22,11 @@ struct Policy {
   uint64_t tokenExpiryEpoch = 0;
   std::string tokenExpiryUtc;
   uint64_t nextCheckAtEpoch = 0;  // Server-driven: when to check again; 0 = use tokenExpiryEpoch - 12h
+  // Real license expiry (e.g. trial deadline). Independent from tokenExpiry,
+  // which is the short-lived JWT lifetime. Empty/0 means license has no
+  // expiry (perpetual/subscription with active billing).
+  uint64_t licenseExpiryEpoch = 0;
+  std::string licenseExpiryUtc;
 };
 
 bool ReadCachedPolicy(const fs::path& repoRoot, Policy& out, bool allowExpired = false);
@@ -30,7 +35,8 @@ bool ActivateAndCache(const fs::path& repoRoot, const std::string& serverUrl,
                       const std::string& machineName, bool skipCertVerify,
                       std::string& errorOut, Policy* outPolicy = nullptr);
 bool RefreshAndCache(const fs::path& repoRoot, const std::string& serverUrlOverride,
-                     bool skipCertVerify, std::string& errorOut, Policy* outPolicy = nullptr);
+                     bool skipCertVerify, std::string& errorOut, Policy* outPolicy = nullptr,
+                     bool* outServerSaidExpired = nullptr);
 bool ClearCachedPolicy(std::string& errorOut);
 bool EnforceCommandPolicy(const Args& args, std::string& errorOut, Policy* outPolicy = nullptr);
 

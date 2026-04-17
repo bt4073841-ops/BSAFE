@@ -95,21 +95,25 @@ cd "$WORK"
 LB_HELP="$(lb config --help 2>&1 || true)"
 
 # Kernel cmdline for the live session:
-#   - default: status-visible (no "quiet") to avoid long black gaps on slow framebuffer handoff
-#   - BSAFE_BOOT_THEME=1: quieter themed boot (less status text)
-#   - BSAFE_LIVE_BOOT_VERBOSE=1: maximum diagnostics (overrides theme/default)
+#   - default: quiet + splash + Plymouth (same artwork as greeter / feh); minimal console text
+#   - BSAFE_LIVE_BOOT_VERBOSE=1: noplymouth + noisy status (debug hangs)
+#   - BSAFE_BOOT_THEME=1: legacy no-op (same default cmdline as before this knob was folded in)
 # Optional: BSAFE_BOOTAPPEND_EXTRA='nomodeset'
 bsafe_bootappend_live() {
   local mid v
   if [ "${BSAFE_LIVE_BOOT_VERBOSE:-0}" = "1" ]; then
-    # Max verbose: no Plymouth (same rationale as default; avoids text splash + quit-wait stalls).
+    # Diagnostics: no Plymouth; full kernel + systemd status on the console.
     mid="noplymouth loglevel=7 systemd.show_status=yes"
-  elif [ "${BSAFE_BOOT_THEME:-0}" = "1" ]; then
-    # Phase-2 themed path: quieter boot output while still avoiding Plymouth.
-    mid="noplymouth loglevel=3 systemd.show_status=no"
   else
-    # Recovery ISO default: no Plymouth and visible systemd status for boot diagnostics.
-    mid="noplymouth loglevel=5 systemd.show_status=auto"
+    # Single-purpose recovery UI: Plymouth + quiet console (BSAFE_BOOT_THEME=1 is a legacy no-op alias).
+    # vt.handoff=7 tells the kernel to silently allocate VT7 for Plymouth and
+    # then hand it off to the display server without clearing the framebuffer.
+    # Without it the splash bitmap is wiped during the VT1 -> VT7 switch and
+    # the user sees a black gap between the spinner and the recovery UI even
+    # when Plymouth quits with --retain-splash.
+    # console=tty1 forces all kernel/systemd text to VT1; X owns VT7 alone so
+    # no service log can clobber the splash plane during early userspace.
+    mid="quiet splash loglevel=1 rd.systemd.show_status=false systemd.show_status=no vt.handoff=7 console=tty1"
   fi
   # Default: no console=ttyS0 (that makes the VGA console idle in QEMU until X; use
   # BSAFE_LIVE_SERIAL_CONSOLE=1 for serial-only debugging).
@@ -321,11 +325,24 @@ bsafe_seed_ubuntu_isolinux_bootloader
 
 # BSAFE isolinux/vesamenu + UEFI GRUB splash: full raster from splash.svg (not Ubuntu menu colors / banner-only).
 bsafe_finish_bootloader_graphics() {
-  local id svg tmp
+  local id svg tmp svgdir
   id="$WORK/config/bootloaders/isolinux"
   svg="$SCRIPT_DIR/includes/usr/share/bsafe-recovery/splash.svg"
+  svgdir="$(dirname "$svg")"
   mkdir -p "$id"
   rm -f "$WORK/config/bsafe-efiboot-splash.png" "$id/splash.png"
+  # splash.svg uses xlink:href="bsafe-banner-dark.png"; stage branding PNG beside it so rsvg-convert resolves it.
+  if [ ! -f "$svgdir/bsafe-banner-dark.png" ]; then
+    for _src in \
+      "$REPO_ROOT/licensing-php/public/images/banner-main.png" \
+      "$RECOVERY_LINUX/assets/branding/bsafe-banner-dark.png" \
+      "$RECOVERY_LINUX/assets/branding/banner-main.png"; do
+      if [ -f "$_src" ]; then
+        cp -f "$_src" "$svgdir/bsafe-banner-dark.png"
+        break
+      fi
+    done
+  fi
   if [ -f "$SCRIPT_DIR/bootloaders/isolinux/stdmenu.cfg" ]; then
     cp -f "$SCRIPT_DIR/bootloaders/isolinux/stdmenu.cfg" "$id/stdmenu.cfg"
   fi
@@ -362,14 +379,25 @@ bsafe_finish_bootloader_graphics() {
     # LB_BOOTAPPEND_FAILSAFE="none" can leak as a literal trailing token in syslinux failsafe lines.
     sed -i -E 's/(^[[:space:]]*append[[:space:]].*)[[:space:]]+none([[:space:]]*)$/\1\2/' "$id/live.cfg.in" || true
   fi
-  # BIOS isolinux: TIMEOUT is in 0.1s units; brief background flash then auto-boot (no lingering menu).
+  # BIOS isolinux: TIMEOUT in 0.1s units. TIMEOUT 1 + PROMPT 0 + MENU HIDDEN = no menu paint, instant boot.
   if [ -f "$id/isolinux.cfg" ]; then
     if grep -qE '^[[:space:]]*TIMEOUT[[:space:]]' "$id/isolinux.cfg"; then
-      sed -i -E 's/^([[:space:]]*)TIMEOUT[[:space:]]+[0-9]+/\1TIMEOUT 10/' "$id/isolinux.cfg" || true
+      sed -i -E 's/^([[:space:]]*)TIMEOUT[[:space:]]+[0-9]+/\1TIMEOUT 1/' "$id/isolinux.cfg" || true
     else
-      printf '\n# BSAFE: show splash ~1s before default entry\nTIMEOUT 10\n' >>"$id/isolinux.cfg"
+      printf '\nTIMEOUT 1\n' >>"$id/isolinux.cfg"
+    fi
+    if grep -qE '^[[:space:]]*PROMPT[[:space:]]' "$id/isolinux.cfg"; then
+      sed -i -E 's/^([[:space:]]*)PROMPT[[:space:]]+[0-9]+/\1PROMPT 0/' "$id/isolinux.cfg" || true
+    else
+      printf 'PROMPT 0\n' >>"$id/isolinux.cfg"
     fi
   fi
+  for _menucfg in "$id/menu.cfg" "$id/stdmenu.cfg"; do
+    [ -f "$_menucfg" ] || continue
+    if ! grep -qiE '^[[:space:]]*MENU[[:space:]]+HIDDEN' "$_menucfg"; then
+      printf '\n# BSAFE: suppress the syslinux menu entirely; TIMEOUT 1 auto-boots default.\nMENU HIDDEN\n' >>"$_menucfg"
+    fi
+  done
 }
 
 # If a previous BSAFE run replaced lb_binary_syslinux with a stub, restore the original once.
@@ -552,6 +580,9 @@ x11-utils
 xterm
 x11-apps
 feh
+plymouth
+# Compositor: rounded window corners so kiosk windows match polished WinPE-style chrome.
+picom
 # Ubuntu noble+: "chromium" / "chromium-browser" are often snap-only stubs (no snapd on this live image).
 # Epiphany from .deb is the supported kiosk browser; 9999-bsafe.chroot purges snap stub packages on Ubuntu.
 chromium
@@ -647,8 +678,11 @@ x11-utils
 xterm
 x11-apps
 feh
+plymouth
+picom
 # Real .deb Chromium on Debian; Epiphany is the reliable fallback when Chromium is absent or misbehaves.
 chromium
+firefox-esr
 epiphany-browser
 gnome-keyring
 
@@ -681,18 +715,38 @@ cp -a "$WEBUI_SRC/static" config/includes.chroot_after_packages/opt/bsafe-recove
 chmod 0755 config/includes.chroot_after_packages/opt/bsafe-recovery-web/server.py
 
 # Brand PNGs: splash.svg (rsvg-convert) reads from /usr/share/bsafe-recovery/; web UI uses /static/branding/.
-# Must run after copying recovery-webui/static so this directory is not wiped. Source: recovery-linux/assets/branding/.
-BRANDING_ASSETS="$RECOVERY_LINUX/assets/branding"
-if [ -d "$BRANDING_ASSETS" ]; then
-  mkdir -p config/includes.chroot_after_packages/usr/share/bsafe-recovery
-  mkdir -p config/includes.chroot_after_packages/opt/bsafe-recovery-web/static/branding
-  for f in "$BRANDING_ASSETS"/*.png; do
-    [ -f "$f" ] || continue
-    cp -f "$f" config/includes.chroot_after_packages/usr/share/bsafe-recovery/
-    cp -f "$f" config/includes.chroot_after_packages/opt/bsafe-recovery-web/static/branding/
-  done
-  echo "== BSAFE: staged branding from $BRANDING_ASSETS =="
-fi
+# Must run after copying recovery-webui/static so this directory is not wiped.
+# Preferred source: licensing-php/public/images/ (canonical, high-quality RGBA PNGs).
+# Fallback: recovery-linux/assets/branding/ (checked-in copies synced from licensing-php).
+_bsafe_dest=config/includes.chroot_after_packages/usr/share/bsafe-recovery
+_webui_dest=config/includes.chroot_after_packages/opt/bsafe-recovery-web/static/branding
+mkdir -p "$_bsafe_dest" "$_webui_dest"
+bsafe_stage_branding_png() {
+  local src="$1" name="$2"
+  cp -f "$src" "$_bsafe_dest/$name"
+  cp -f "$src" "$_webui_dest/$name"
+}
+# licensing-php/public/images/ is the canonical source (RGBA PNGs with alpha).
+# recovery-linux/assets/branding/ holds checked-in copies synced from there.
+_lp="$REPO_ROOT/licensing-php/public/images"
+_ab="$RECOVERY_LINUX/assets/branding"
+# banner (shield + wordmark + slogan)
+for _src in "$_lp/banner-main.png" "$_ab/bsafe-banner-dark.png" "$_ab/banner-main.png"; do
+  if [ -f "$_src" ]; then
+    bsafe_stage_branding_png "$_src" bsafe-banner-dark.png
+    bsafe_stage_branding_png "$_src" banner-main.png
+    echo "== BSAFE: branding banner from $_src =="
+    break
+  fi
+done
+# shield icon (512x512 preferred)
+for _src in "$_lp/og-banner.png" "$_lp/android-chrome-512x512.png" "$_ab/bsafe-shield.png"; do
+  if [ -f "$_src" ]; then
+    bsafe_stage_branding_png "$_src" bsafe-shield.png
+    echo "== BSAFE: branding shield from $_src =="
+    break
+  fi
+done
 
 echo "== Building bsafe-recovery (Release) for live image =="
 BSAFE_CMAKE_BUILD="$WORK/bsafe-recovery-cmake-build"
@@ -752,7 +806,11 @@ install -m0755 "$SCRIPT_DIR/hooks/binary/0810-bsafe-grub-menu.binary" config/hoo
 sed -i 's/\r$//' config/hooks/0810-bsafe-grub-menu.binary
 
 BANNER_SRC=""
-for candidate in "$RECOVERY_LINUX/assets/banner-main.png" "$REPO_ROOT/bsafe_ui/Assets/banner-main.png"; do
+for candidate in \
+  "$REPO_ROOT/licensing-php/public/images/banner-main.png" \
+  "$RECOVERY_LINUX/assets/branding/banner-main.png" \
+  "$RECOVERY_LINUX/assets/banner-main.png" \
+  "$REPO_ROOT/bsafe_ui/Assets/banner-main.png"; do
   if [ -f "$candidate" ]; then
     BANNER_SRC=$candidate
     break
@@ -763,7 +821,7 @@ if [ -n "$BANNER_SRC" ]; then
   cp -f "$BANNER_SRC" config/includes.chroot_after_packages/usr/share/bsafe-recovery/banner-main.png
   echo "Using banner: $BANNER_SRC"
 else
-  echo "No banner-main.png found (optional). Add recovery-linux/assets/banner-main.png or bsafe_ui/Assets/banner-main.png"
+  echo "No banner-main.png found (optional)."
 fi
 
 # live-build copies only config/includes.chroot/ into the image (lb_chroot_includes). We stage under
@@ -775,6 +833,7 @@ rsync -a config/includes.chroot_after_packages/ config/includes.chroot/
 find config/includes.chroot -type f ! -path '*/usr/bin/bsafe-recovery' ! -name '*.png' ! -name '*.jpg' \
   \( -name '*.sh' -o -name '*.py' -o -name '*.html' -o -name '*.css' -o -name '*.js' -o -name '*.json' \
   -o -name '*.service' -o -name '*.conf' -o -name '*.rules' -o -name '*.svg' -o -name '*.plymouth' \
+  -o -path '*/usr/share/plymouth/themes/bsafe/*' \
   -o -name '.xsession' -o -name '.profile' -o -name 'autostart' -o -name 'dialogrc' \
   -o -path '*/etc/default/*' -o -path '*/etc/lightdm/*' -o -path '*/etc/network/interfaces' -o -path '*/etc/systemd/system/lightdm.service.d/*' -o -path '*/usr/share/xsessions/*' -o -path '*/var/lib/AccountsService/users/*' -o -path '*/usr/local/sbin/*' -o -path '*/usr/bin/rsvg' \
   -o -path '*/opt/bsafe-recovery-web/*' -o -path '*/gtk-3.0/settings.ini' \
@@ -830,8 +889,16 @@ if [ "$LIVE_FAMILY" = "ubuntu" ]; then
 fi
 
 # lb_binary_hooks skips all *.binary hooks when this stamp exists; incremental builds could
-# regenerate grub.cfg without re-running 0810-bsafe-grub-menu.binary.
-rm -f "$WORK/.build/binary_hooks"
+# regenerate grub.cfg without re-running 0810-bsafe-grub-menu.binary. Also nuke the grub2 / syslinux
+# / iso stamps so live-build re-emits grub.cfg + isolinux.cfg fresh and our hooks then patch them
+# (otherwise BSAFE_LB_KEEP_WORK=1 keeps the previous unpatched grub.cfg under binary/boot/grub/).
+rm -f \
+  "$WORK/.build/binary_hooks" \
+  "$WORK/.build/binary_grub2" \
+  "$WORK/.build/binary_grub-pc" \
+  "$WORK/.build/binary_grub-efi" \
+  "$WORK/.build/binary_syslinux" \
+  "$WORK/.build/binary_iso" 2>/dev/null || true
 
 lb build
 

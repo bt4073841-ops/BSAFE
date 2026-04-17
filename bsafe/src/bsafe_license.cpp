@@ -30,6 +30,8 @@ static constexpr uint64_t kGracePeriodSeconds = 7 * 24 * 3600;  // 7 days grace 
 static constexpr const wchar_t* kLicenseRootKey = L"SOFTWARE\\bsafe\\LicenseCache";
 static constexpr const wchar_t* kLicenseMachineNode = L"Machine";
 
+static uint64_t iso_utc_to_epoch(const std::string& s);
+
 // Replace with your production licensing public key.
 static const char* kLicensingPublicKeyPem = R"PEM(
 -----BEGIN PUBLIC KEY-----
@@ -451,6 +453,16 @@ static bool parse_entitlement_token(const std::string& token, Policy& out, std::
   out.licenseKey = jget_str(parts.payloadJson, "licenseKey");
   out.tokenExpiryEpoch = exp;
   out.tokenExpiryUtc = epoch_to_iso_utc(exp);
+  // Optional: real license expiry (e.g. trial). Server clamps token exp to
+  // this when sooner, so trials cannot run past it even with a valid JWT.
+  std::string licExpStr = jget_str(parts.payloadJson, "licenseExpiresAt");
+  if (!licExpStr.empty()) {
+    uint64_t le = iso_utc_to_epoch(licExpStr);
+    if (le > 0) {
+      out.licenseExpiryEpoch = le;
+      out.licenseExpiryUtc = licExpStr;
+    }
+  }
   if (out.planId.empty()) out.planId = "free_home";
   if (out.planName.empty()) out.planName = "Free Home";
   if (!parse_policy_block(parts.payloadJson, out)) {
@@ -770,7 +782,9 @@ bool ActivateAndCache(const fs::path& repoRoot, const std::string& serverUrl,
 }
 
 bool RefreshAndCache(const fs::path& repoRoot, const std::string& serverUrlOverride,
-                     bool skipCertVerify, std::string& errorOut, Policy* outPolicy) {
+                     bool skipCertVerify, std::string& errorOut, Policy* outPolicy,
+                     bool* outServerSaidExpired) {
+  if (outServerSaidExpired) *outServerSaidExpired = false;
   Policy cached;
   if (!ReadCachedPolicy(repoRoot, cached)) {
     errorOut = "No valid cached license found. Run license-activate first.";
@@ -797,6 +811,16 @@ bool RefreshAndCache(const fs::path& repoRoot, const std::string& serverUrlOverr
   std::string resp;
   if (!http_post_json(refreshServer + "/api/licenses/refresh", body, skipCertVerify, status, resp, errorOut)) return false;
   if (status != 200) {
+    // Distinguish "server reachable but license definitively rejected" from
+    // "transient/network failure". Only the latter should grant grace period.
+    // Server returns code=license_expired / license_inactive / activation_revoked
+    // on hard rejections (HTTP 403/404 with structured body).
+    if (outServerSaidExpired && (status == 403 || status == 404)) {
+      std::string code = jget_str(resp, "code");
+      if (code == "license_expired" || code == "license_inactive" || code == "activation_revoked") {
+        *outServerSaidExpired = true;
+      }
+    }
     errorOut = "Refresh failed (HTTP " + std::to_string(status) + ")";
     if (!resp.empty()) errorOut += ": " + resp;
     return false;
@@ -833,9 +857,21 @@ bool EnforceCommandPolicy(const Args& args, std::string& errorOut, Policy* outPo
   if (!ReadCachedPolicy(repoRoot, p, false)) {
     if (has_cached_license()) {
       std::string refErr;
-      if (RefreshAndCache(repoRoot, "", args.dontVerifyCert, refErr, &p)) {
+      bool serverSaidExpired = false;
+      if (RefreshAndCache(repoRoot, "", args.dontVerifyCert, refErr, &p, &serverSaidExpired)) {
         if (outPolicy) *outPolicy = p;
         return true;
+      }
+      // Server was reachable and said the license is no longer valid (expired,
+      // inactive, or activation revoked). Do NOT grant the offline grace
+      // period; that is reserved for transient network failures only. A
+      // trial that just expired must stop, not get another 7 days of usage.
+      if (serverSaidExpired) {
+        Policy expiredPolicy;
+        if (ReadCachedPolicy(repoRoot, expiredPolicy, true) && outPolicy) *outPolicy = expiredPolicy;
+        errorOut = "License is no longer valid (server returned expired/revoked). "
+                   "Activate a new license, or upgrade your trial.";
+        return false;
       }
       uint64_t lastRefresh = read_last_successful_refresh_epoch();
       Policy gracePolicy;
@@ -843,6 +879,16 @@ bool EnforceCommandPolicy(const Args& args, std::string& errorOut, Policy* outPo
         lastRefresh = (gracePolicy.tokenExpiryEpoch > 24 * 3600) ? (gracePolicy.tokenExpiryEpoch - 24 * 3600) : 0;
       }
       const uint64_t now = static_cast<uint64_t>(now_epoch());
+      // Even when offline, never allow a trial (or any time-bounded license)
+      // to keep working past its server-stated expiry. Grace is for "server
+      // unreachable", not "license definitively expired".
+      Policy gracePeek;
+      if (ReadCachedPolicy(repoRoot, gracePeek, true) &&
+          gracePeek.licenseExpiryEpoch > 0 && gracePeek.licenseExpiryEpoch <= now) {
+        if (outPolicy) *outPolicy = gracePeek;
+        errorOut = "License has expired. Activate a new license, or upgrade your trial.";
+        return false;
+      }
       if (lastRefresh > 0 && (now - lastRefresh) < kGracePeriodSeconds && ReadCachedPolicy(repoRoot, p, true)) {
         std::string currentMachineName = narrow(get_machine_name());
         std::string cachedLocalMachineName;

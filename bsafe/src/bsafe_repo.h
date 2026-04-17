@@ -3,6 +3,9 @@
 #include "bsafe_crypto.h"
 
 #include <array>
+#include <atomic>
+#include <memory>
+#include <thread>
 #include <unordered_map>
 
 // Encryption at rest: repo.encrypted holds version + 16-byte salt. Key is derived via PBKDF2 from password + salt.
@@ -72,6 +75,11 @@ public:
 private:
   fs::path lockPath_;
   UniqueHandle h_;
+  // Long-job heartbeat: the lock thread bumps the lock-file mtime so other
+  // processes can distinguish a live but quiet job from a dead one when
+  // deciding whether to reap a stale lock.
+  std::shared_ptr<std::atomic<bool>> hbStop_;
+  std::shared_ptr<std::thread> hbThread_;
 };
 
 class AtomicManifest {
@@ -148,6 +156,11 @@ public:
   // the cost. Per-record CRC still validates the index on next load.
   void SetLightweight(bool v) { lightweight_ = v; }
 
+  // Opt-in defense in depth: when true, Put() re-reads any chunk it would
+  // otherwise reuse from the pack and confirms its SHA matches before
+  // returning. Costs an extra read per dedup hit; off by default.
+  void SetVerifyOnReuse(bool v) { verifyOnReuse_ = v; }
+
   ChunkLoc Put(const std::array<uint8_t,32>& sha, const uint8_t* data, uint32_t len, bool* storedNew);
 
 private:
@@ -175,6 +188,7 @@ private:
   uint64_t flushIntervalBytes_;
   uint64_t bytesSinceFlush_ = 0;
   bool lightweight_ = false;
+  bool verifyOnReuse_ = false;
 
   struct ShaKey {
     std::array<uint8_t, 32> b{};

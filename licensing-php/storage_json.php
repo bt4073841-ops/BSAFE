@@ -43,6 +43,89 @@ class TableStorage {
         }
     }
 
+    /**
+     * Validate a shard filename. Defends against a tampered or malicious
+     * _index.json that could otherwise cause us to read or write into
+     * ../includes/foo.php, /etc/passwd, etc. Legit shape:
+     * <known_table>_<positiveInt>.json with no slashes / dots / nulls.
+     */
+    private function isValidShardName(string $name): bool {
+        if ($name === '' || strlen($name) > 128) {
+            return false;
+        }
+        if (strpbrk($name, "/\\\0:") !== false) {
+            return false;
+        }
+        if (!preg_match('/^([a-z0-9_]+)_(\d+)\.json$/', $name, $m)) {
+            return false;
+        }
+        $num = (int) $m[2];
+        if ($num < 1 || $num > 100000) {
+            return false;
+        }
+        return in_array($m[1], _json_store_table_names(), true);
+    }
+
+    /**
+     * Build a validated absolute path to a shard. Throws if the shard name is
+     * unsafe or the resolved path escapes $this->dir. The shard file may not
+     * exist yet, so we validate via the (existing) parent directory.
+     */
+    private function shardPath(string $name): string {
+        if ($name !== '_index.json' && !$this->isValidShardName($name)) {
+            throw new RuntimeException('storage_json: refusing unsafe shard name: ' . $name);
+        }
+        $this->ensureDir();
+        $dirReal = realpath($this->dir);
+        if ($dirReal === false) {
+            $dirReal = $this->dir;
+        }
+        $candidate = $dirReal . DIRECTORY_SEPARATOR . $name;
+        $prefix = rtrim($dirReal, DIRECTORY_SEPARATOR) . DIRECTORY_SEPARATOR;
+        if (strncmp($candidate, $prefix, strlen($prefix)) !== 0) {
+            throw new RuntimeException('storage_json: shard path escapes data dir: ' . $name);
+        }
+        return $candidate;
+    }
+
+    /**
+     * Atomic writer: write to a sibling temp file then rename over the
+     * destination. Prevents readers from observing partial writes after a
+     * crash mid-write. Windows rename() cannot replace existing files, so we
+     * unlink first there; the surrounding flock on .lock keeps it safe.
+     */
+    private function atomicWrite(string $path, string $contents): void {
+        $dir = dirname($path);
+        if (!is_dir($dir)) {
+            @mkdir($dir, 0755, true);
+        }
+        $tmp = @tempnam($dir, '.bsj_');
+        if ($tmp === false) {
+            $written = @file_put_contents($path, $contents, LOCK_EX);
+            if ($written === false) {
+                throw new RuntimeException('storage_json: failed to write ' . $path);
+            }
+            @chmod($path, 0640);
+            return;
+        }
+        $bytes = @file_put_contents($tmp, $contents);
+        if ($bytes === false || $bytes !== strlen($contents)) {
+            @unlink($tmp);
+            throw new RuntimeException('storage_json: failed to write temp shard ' . $tmp);
+        }
+        if (PHP_OS_FAMILY === 'Windows' && is_file($path)) {
+            @unlink($path);
+        }
+        if (!@rename($tmp, $path)) {
+            if (!@copy($tmp, $path)) {
+                @unlink($tmp);
+                throw new RuntimeException('storage_json: failed to rename ' . $tmp . ' -> ' . $path);
+            }
+            @unlink($tmp);
+        }
+        @chmod($path, 0640);
+    }
+
     private function readIndex(): array {
         if (!is_file($this->indexPath)) {
             return ['maxRecordsPerShard' => $this->maxRecordsPerShard, 'tables' => []];
@@ -54,10 +137,9 @@ class TableStorage {
 
     private function writeIndex(array $index): void {
         $this->ensureDir();
-        file_put_contents(
+        $this->atomicWrite(
             $this->indexPath,
-            json_encode($index, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES),
-            LOCK_EX
+            (string) json_encode($index, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES)
         );
     }
 
@@ -71,9 +153,9 @@ class TableStorage {
                 continue;
             }
             $tables[$table] = [$table . '_1.json'];
-            $shardPath = $this->dir . DIRECTORY_SEPARATOR . $table . '_1.json';
+            $shardPath = $this->shardPath($table . '_1.json');
             if (!is_file($shardPath)) {
-                file_put_contents($shardPath, "[]", LOCK_EX);
+                $this->atomicWrite($shardPath, "[]");
             }
         }
         $index['tables'] = $tables;
@@ -97,8 +179,8 @@ class TableStorage {
             $rows = isset($data[$table]) && is_array($data[$table]) ? $data[$table] : [];
             if ($rows === []) {
                 $tables[$table] = [$table . '_1.json'];
-                $shardPath = $this->dir . DIRECTORY_SEPARATOR . $table . '_1.json';
-                file_put_contents($shardPath, "[]", LOCK_EX);
+                $shardPath = $this->shardPath($table . '_1.json');
+                $this->atomicWrite($shardPath, "[]");
                 continue;
             }
             $chunks = array_chunk($rows, $maxPerShard);
@@ -107,8 +189,8 @@ class TableStorage {
                 $num = $i + 1;
                 $name = $table . '_' . $num . '.json';
                 $shards[] = $name;
-                $path = $this->dir . DIRECTORY_SEPARATOR . $name;
-                file_put_contents($path, json_encode($chunk, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES), LOCK_EX);
+                $path = $this->shardPath($name);
+                $this->atomicWrite($path, (string) json_encode($chunk, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
             }
             $tables[$table] = $shards;
         }
@@ -170,7 +252,16 @@ class TableStorage {
         }
         $rows = [];
         foreach ($shards as $name) {
-            $path = $this->dir . DIRECTORY_SEPARATOR . $name;
+            if (!is_string($name) || !$this->isValidShardName($name)) {
+                error_log('storage_json: ignoring invalid shard name in index: ' . var_export($name, true));
+                continue;
+            }
+            try {
+                $path = $this->shardPath($name);
+            } catch (Throwable $e) {
+                error_log('storage_json: ' . $e->getMessage());
+                continue;
+            }
             if (!is_file($path)) {
                 continue;
             }
@@ -194,12 +285,19 @@ class TableStorage {
             $num = $i + 1;
             $name = $table . '_' . $num . '.json';
             $shards[] = $name;
-            $path = $this->dir . DIRECTORY_SEPARATOR . $name;
-            file_put_contents($path, json_encode($chunk, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES), LOCK_EX);
+            $path = $this->shardPath($name);
+            $this->atomicWrite($path, (string) json_encode($chunk, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
         }
         $oldShards = $index['tables'][$table] ?? [];
         foreach (array_slice($oldShards, count($shards)) as $oldName) {
-            $oldPath = $this->dir . DIRECTORY_SEPARATOR . $oldName;
+            if (!is_string($oldName) || !$this->isValidShardName($oldName)) {
+                continue;
+            }
+            try {
+                $oldPath = $this->shardPath($oldName);
+            } catch (Throwable $e) {
+                continue;
+            }
             if (is_file($oldPath)) {
                 @unlink($oldPath);
             }
@@ -979,6 +1077,77 @@ class JsonStore implements LicensingStorageInterface {
             }
         }
         return false;
+    }
+
+    public function markStripeEventProcessedIfNew(string $eventId, string $eventType, string $now): bool {
+        $eventId = trim($eventId);
+        if ($eventId === '') return false;
+        $file = $this->dataDir . DIRECTORY_SEPARATOR . 'stripe_processed_events.json';
+        $fp = @fopen($file, 'c+');
+        if (!$fp) return false;
+        if (!flock($fp, LOCK_EX)) { fclose($fp); return false; }
+        $raw = stream_get_contents($fp);
+        $arr = $raw ? json_decode($raw, true) : [];
+        if (!is_array($arr)) $arr = [];
+        if (isset($arr[$eventId])) {
+            flock($fp, LOCK_UN); fclose($fp);
+            return false;
+        }
+        $arr[$eventId] = ['type' => $eventType, 'at' => $now];
+        // Cap to last 5000 entries to bound disk use.
+        if (count($arr) > 5000) {
+            $arr = array_slice($arr, -5000, null, true);
+        }
+        ftruncate($fp, 0);
+        rewind($fp);
+        fwrite($fp, json_encode($arr));
+        flock($fp, LOCK_UN);
+        fclose($fp);
+        return true;
+    }
+
+    public function findLicenseByStripePaymentId(string $stripeId): ?array {
+        $stripeId = trim($stripeId);
+        if ($stripeId === '') return null;
+        $data = $this->load();
+        $payments = $data['payments'] ?? [];
+        $licenses = $data['licenses'] ?? [];
+        foreach ($payments as $p) {
+            $prov = $p['provider'] ?? '';
+            if (($prov === 'stripe' || $prov === 'stripe_invoice') && ($p['provider_payment_id'] ?? '') === $stripeId) {
+                $licId = (string) ($p['license_id'] ?? '');
+                if ($licId === '') continue;
+                foreach ($licenses as $l) {
+                    if (($l['id'] ?? '') === $licId) {
+                        return [
+                            'id' => $l['id'] ?? '',
+                            'licenseKey' => $l['license_key'] ?? $l['licenseKey'] ?? '',
+                            'userId' => $l['user_id'] ?? $l['userId'] ?? '',
+                            'status' => $l['status'] ?? '',
+                            'paymentId' => $p['id'] ?? '',
+                            'provider' => $prov,
+                            'amountCents' => (int) ($p['amount_cents'] ?? 0),
+                        ];
+                    }
+                }
+            }
+        }
+        return null;
+    }
+
+    public function markLicenseRefunded(string $licenseId, string $reason, string $now): void {
+        $data = $this->load();
+        $licenses = &$data['licenses'];
+        if (!is_array($licenses)) return;
+        foreach ($licenses as &$l) {
+            if (($l['id'] ?? '') === $licenseId) {
+                $l['status'] = 'refunded';
+                $l['expires_at'] = $now;
+                break;
+            }
+        }
+        unset($l);
+        $this->save($data);
     }
 
     public function createLicenseAndPaymentIfNew(array $params): array {

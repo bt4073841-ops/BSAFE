@@ -34,10 +34,38 @@ if (!function_exists('app_log_error')) {
     }
 }
 
+if (!function_exists('bsafe_oops_debug_enabled')) {
+    /**
+     * Verbose oops dumps (full stack traces, query strings, referers) only run
+     * when explicitly enabled. In production we don't want detailed crash
+     * dumps on disk: even though lic-data/ is denied via .htaccess, a single
+     * misconfigured host or backup leak then exposes stack traces with file
+     * paths, line numbers, and source context. Operators that need a deep
+     * trace can flip the switch temporarily.
+     */
+    function bsafe_oops_debug_enabled(): bool {
+        if (getenv('BSAFE_DEBUG') === '1') {
+            return true;
+        }
+        $store = $GLOBALS['bsafe_store'] ?? null;
+        if ($store instanceof LicensingStorageInterface && method_exists($store, 'getSiteSetting')) {
+            try {
+                $v = (string) ($store->getSiteSetting('oops_verbose_dump') ?? '');
+                if ($v === '1' || strtolower($v) === 'true' || strtolower($v) === 'on') {
+                    return true;
+                }
+            } catch (Throwable $e) { /* ignore */ }
+        }
+        return false;
+    }
+}
+
 if (!function_exists('bsafe_oops_dump')) {
     /**
-     * Write full error context to oops-dump.log for debugging.
-     * Call this whenever an oops occurs.
+     * Write a single error line to oops-dump.log. By default the line is
+     * minimal (timestamp, kind, IP, sanitized URL path, message); the full
+     * trace / referer / query string only get written when verbose dumping
+     * is enabled (BSAFE_DEBUG=1 or oops_verbose_dump site setting).
      */
     function bsafe_oops_dump(string $kind, string $message, array $extra = []): void {
         $dataDir = $GLOBALS['bsafe_data_dir'] ?? (defined('BSAFE_PHP_ROOT') ? BSAFE_PHP_ROOT : __DIR__) . DIRECTORY_SEPARATOR . 'lic-data';
@@ -46,18 +74,34 @@ if (!function_exists('bsafe_oops_dump')) {
         }
         $file = $dataDir . DIRECTORY_SEPARATOR . 'oops-dump.log';
         $now = gmdate('Y-m-d\TH:i:s\Z');
+        // Strip query string from URI for the minimal record so we don't log
+        // ?ticket=... / ?token=... / ?email=... by accident.
+        $rawPath = $_SERVER['REQUEST_URI'] ?? $_SERVER['PHP_SELF'] ?? '?';
+        $pathOnly = ($q = strpos($rawPath, '?')) !== false ? substr($rawPath, 0, $q) : $rawPath;
+        $verbose = bsafe_oops_debug_enabled();
         $dump = [
             'ts' => $now,
             'kind' => $kind,
-            'message' => $message,
-            'path' => $_SERVER['REQUEST_URI'] ?? $_SERVER['PHP_SELF'] ?? '?',
+            'message' => $verbose ? $message : substr($message, 0, 200),
+            'path' => $pathOnly,
             'method' => $_SERVER['REQUEST_METHOD'] ?? '?',
             'ip' => $_SERVER['REMOTE_ADDR'] ?? '?',
-            'user_agent' => $_SERVER['HTTP_USER_AGENT'] ?? '',
-            'query' => $_SERVER['QUERY_STRING'] ?? '',
-            'referer' => $_SERVER['HTTP_REFERER'] ?? '',
         ];
-        $dump = array_merge($dump, $extra);
+        if ($verbose) {
+            $dump['user_agent'] = $_SERVER['HTTP_USER_AGENT'] ?? '';
+            $dump['query'] = $_SERVER['QUERY_STRING'] ?? '';
+            $dump['referer'] = $_SERVER['HTTP_REFERER'] ?? '';
+            $dump = array_merge($dump, $extra);
+        } else {
+            // Keep file/line for grepping later but drop trace, class, and any
+            // caller-supplied opaque blob that may contain sensitive data.
+            if (isset($extra['file'])) {
+                $dump['file'] = basename((string) $extra['file']);
+            }
+            if (isset($extra['line'])) {
+                $dump['line'] = (int) $extra['line'];
+            }
+        }
         $line = $now . ' [' . $kind . '] ' . json_encode($dump, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) . "\n";
         @file_put_contents($file, $line, FILE_APPEND | LOCK_EX);
     }
@@ -167,7 +211,14 @@ function bsafe_oops_install(string $path, string $basePath): void {
         $file = $e->getFile();
         $line = $e->getLine();
         $trace = $e->getTraceAsString();
-        error_log('BSAFE uncaught exception: ' . $msg . ' in ' . $file . ':' . $line . "\n" . $trace);
+        // Trace is large and reveals source paths / call shapes. Only emit it
+        // through error_log() when verbose dumping is enabled; otherwise keep
+        // the stderr / php-error.log line tight so we don't fan out internals.
+        if (bsafe_oops_debug_enabled()) {
+            error_log('BSAFE uncaught exception: ' . $msg . ' in ' . $file . ':' . $line . "\n" . $trace);
+        } else {
+            error_log('BSAFE uncaught exception: ' . get_class($e) . ' in ' . basename($file) . ':' . $line);
+        }
         bsafe_oops_dump('exception', $msg, [
             'file' => $file,
             'line' => $line,

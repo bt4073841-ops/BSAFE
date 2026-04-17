@@ -124,4 +124,21 @@ function bsafe_sqlite_apply_pending_migrations(PDO $pdo, string $appRoot): void 
             $pdo->exec("INSERT OR IGNORE INTO schema_version(version, applied_at) VALUES(17, datetime('now'))");
         }
     }
+
+    $mig22Path = $m . 'migration_22_payments_unique_provider_id.sql';
+    if (is_file($mig22Path)) {
+        try {
+            $idx = $pdo->query("SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'idx_payments_provider_paymentid_unique' LIMIT 1")->fetch();
+            if (!$idx) {
+                // De-dupe any pre-existing duplicate rows so the unique index
+                // creation does not fail on legacy installs. Keep the oldest row
+                // (smallest rowid) per (provider, provider_payment_id).
+                $pdo->exec("DELETE FROM payments WHERE rowid NOT IN (SELECT MIN(rowid) FROM payments GROUP BY provider, provider_payment_id)");
+                $pdo->exec(file_get_contents($mig22Path) ?: '');
+                $pdo->exec("INSERT OR IGNORE INTO schema_version(version, applied_at) VALUES(22, datetime('now'))");
+            }
+        } catch (Throwable $e) {
+            error_log('[BSAFE migration 22 payments unique index] ' . $e->getMessage());
+        }
+    }
 }

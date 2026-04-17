@@ -36,6 +36,10 @@ struct LicensePolicySnapshot {
   bool canEncryption = false;
   uint64_t maxRepoBytes = 0;
   std::string renewalDate;
+  // Real license expiry distinct from the short-lived token expiry. Empty
+  // when license has no expiry (perpetual / active subscription). Used by
+  // the agent UI to render "Trial expires in N days" banners.
+  std::string licenseExpiresAt;
 };
 LicensePolicySnapshot GetLicensePolicy(const std::wstring& repo);
 ExecResult LicenseClearCache();

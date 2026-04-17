@@ -1,15 +1,19 @@
-/* Align with boot splash / splash.svg: blue field + BSAFE branding. */
+/* Same tokens as bsafe_manager (WinPE / bsafe_ui): root #101224, bar #161930, cards #1a1e37 */
 :root {
-  --bg: #000000;
-  --bg2: #153a5c;
-  --card: #0f2038;
-  --border: rgba(74, 86, 136, 0.55);
-  --text: #e4e9f4;
-  --muted: #a8b0c8;
-  --accent: #6b8cff;
-  --accent2: #4a5688;
-  --danger: #e85d5d;
-  --warn: #e8a24a;
+  --bg: #101224;
+  --bg2: #121428;
+  --surface: #161930;
+  --card: #1a1e37;
+  --border: rgba(70, 82, 150, 0.28);
+  --border-hover: rgba(90, 120, 200, 0.45);
+  --text: #e8edf5;
+  --text-bright: #f0f4f8;
+  --muted: #8b96b8;
+  --accent: #3b82f6;
+  --accent-soft: rgba(59, 130, 246, 0.14);
+  --accent2: #2563eb;
+  --danger: #dc2626;
+  --warn: #f59e0b;
   --font: "Segoe UI", system-ui, -apple-system, sans-serif;
   --mono: ui-monospace, "Cascadia Mono", "Consolas", monospace;
 }
@@ -40,8 +44,9 @@ body {
   gap: 1rem;
   flex-wrap: wrap;
   padding: 0.65rem 1.25rem;
-  background: linear-gradient(180deg, var(--bg2), var(--bg));
+  background: var(--surface);
   border-bottom: 1px solid var(--border);
+  box-shadow: 0 1px 0 rgba(0, 0, 0, 0.2);
 }
 
 .brand {
@@ -67,11 +72,13 @@ body {
   font-weight: 700;
   letter-spacing: 0.06em;
   font-size: 1.1rem;
+  color: #7dd3fc;
 }
 
 .sub {
   font-size: 0.75rem;
   color: var(--muted);
+  letter-spacing: 0.04em;
 }
 
 .tabs {
@@ -83,24 +90,29 @@ body {
 }
 
 .tab {
-  background: transparent;
-  border: 1px solid transparent;
+  background: none;
+  border: none;
+  border-bottom: 2px solid transparent;
+  padding: 0.5rem 0.85rem 0.55rem;
+  margin-right: 2px;
+  border-radius: 0;
   color: var(--muted);
-  padding: 0.45rem 0.85rem;
-  border-radius: 6px;
   cursor: pointer;
   font: inherit;
+  font-size: 0.8125rem;
+  font-weight: 400;
+  transition: color 0.15s, background 0.15s, border-color 0.15s;
 }
 
 .tab:hover {
-  color: var(--text);
-  border-color: var(--border);
+  color: var(--text-bright);
+  background: rgba(255, 255, 255, 0.04);
 }
 
 .tab[aria-selected="true"] {
-  color: var(--text);
-  background: rgba(107, 140, 255, 0.15);
-  border-color: var(--accent);
+  color: var(--text-bright);
+  font-weight: 600;
+  border-bottom-color: var(--accent);
 }
 
 .power {
@@ -130,7 +142,7 @@ body {
 }
 
 .callout {
-  background: rgba(107, 140, 255, 0.1);
+  background: var(--accent-soft);
   border: 1px solid var(--border);
   border-radius: 8px;
   padding: 0.75rem 1rem;
@@ -144,6 +156,163 @@ body {
 
 .hidden {
   display: none !important;
+}
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+/* WinPE / Manager-style recover hub (see bsafe_manager/static/css/manager.css) */
+.agent-breadcrumb-bar {
+  padding: 10px 12px;
+  margin-bottom: 12px;
+  background: var(--surface);
+  border: 1px solid rgba(70, 82, 150, 0.2);
+  border-radius: 8px;
+  font-size: 13px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.agent-breadcrumb-bar .bc-current {
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.agent-breadcrumb-bar .bc-link {
+  background: none;
+  border: none;
+  padding: 0;
+  margin: 0;
+  font: inherit;
+  font-size: inherit;
+  color: var(--text-bright);
+  cursor: pointer;
+  text-decoration: none;
+  font-weight: 400;
+}
+
+.agent-breadcrumb-bar .bc-link:hover {
+  color: #93c5fd;
+}
+
+.agent-breadcrumb-bar .bc-sep {
+  color: rgba(130, 140, 170, 0.45);
+  margin: 0 0.35rem;
+}
+
+.agent-action-card-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0;
+  margin: 0 0 1rem 0;
+}
+
+.agent-action-card {
+  width: 220px;
+  flex: 0 0 auto;
+  box-sizing: border-box;
+  padding: 18px;
+  margin: 0 12px 12px 0;
+  border-radius: 12px;
+  background: #1a1e37;
+  border: 1px solid rgba(70, 82, 150, 0.2);
+  cursor: pointer;
+  transition: background 0.15s, border-color 0.15s;
+}
+
+.agent-action-card:hover {
+  background: #222846;
+  border-color: rgba(90, 120, 200, 0.35);
+}
+
+.agent-action-card:focus {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.agent-action-card-icon {
+  margin-bottom: 10px;
+  line-height: 0;
+  color: var(--accent);
+}
+
+.agent-action-card-icon svg {
+  width: 28px;
+  height: 28px;
+  display: block;
+  stroke: var(--accent);
+  fill: none;
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+
+.agent-action-card-title {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text-bright);
+  margin-bottom: 6px;
+}
+
+.agent-action-card-desc {
+  font-size: 12px;
+  line-height: 1.45;
+  color: rgba(140, 150, 180, 0.88);
+}
+
+.agent-landing-title {
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--text-bright);
+  margin: 0 0 4px 2px;
+}
+
+.agent-landing-sub {
+  font-size: 12px;
+  color: rgba(140, 150, 180, 0.88);
+  margin: 0 0 16px 2px;
+  line-height: 1.45;
+  max-width: 52rem;
+}
+
+.recover-drive-map {
+  margin-top: 0;
+}
+
+.recover-work-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-bottom: 0.25rem;
+}
+
+.recover-work-head .agent-landing-title {
+  margin-bottom: 0;
+}
+
+@media (max-width: 720px) {
+  .agent-action-card-grid {
+    gap: 0.75rem 0;
+  }
+
+  .agent-action-card {
+    width: 100%;
+    max-width: 100%;
+    margin-right: 0;
+  }
 }
 
 .cards {
@@ -166,7 +335,7 @@ body {
   margin: 0;
   font-size: 1rem;
   font-weight: 600;
-  color: #f0f2fa;
+  color: #f0f4f8;
 }
 
 .card label {
@@ -225,22 +394,22 @@ label.inline {
 }
 
 .btn {
-  background: rgba(107, 140, 255, 0.12);
+  background: var(--accent-soft);
   border: 1px solid var(--border);
   color: var(--text);
   padding: 0.5rem 0.9rem;
-  border-radius: 6px;
+  border-radius: 8px;
   cursor: pointer;
   font: inherit;
   align-self: flex-start;
 }
 
 .btn:hover {
-  border-color: var(--accent);
+  border-color: var(--border-hover);
 }
 
 .btn.primary {
-  background: linear-gradient(180deg, var(--accent2), #3d4fa8);
+  background: linear-gradient(180deg, #2563eb, var(--accent2));
   border-color: var(--accent);
 }
 
@@ -284,7 +453,7 @@ kbd {
 
 .out {
   border-top: 1px solid var(--border);
-  background: #07080f;
+  background: var(--bg2);
   padding: 0.5rem 1rem 0.75rem;
   min-height: 8rem;
   max-height: 38vh;
@@ -313,13 +482,13 @@ kbd {
   line-height: 1.35;
   white-space: pre-wrap;
   word-break: break-word;
-  color: #c8d0e8;
+  color: #b4bdd8;
 }
 
 code {
   font-family: var(--mono);
   font-size: 0.88em;
-  background: rgba(107, 140, 255, 0.1);
+  background: var(--accent-soft);
   padding: 0.1rem 0.3rem;
   border-radius: 4px;
 }
@@ -369,7 +538,7 @@ code {
 }
 
 .data-table th {
-  background: rgba(74, 86, 136, 0.25);
+  background: rgba(59, 130, 246, 0.1);
   color: var(--text);
   font-weight: 600;
 }
@@ -379,7 +548,7 @@ code {
 }
 
 .data-table tbody tr:hover {
-  background: rgba(107, 140, 255, 0.06);
+  background: rgba(255, 255, 255, 0.04);
 }
 
 .mono-block {
@@ -399,7 +568,7 @@ code {
   border: 1px solid var(--border);
   border-radius: 8px;
   padding: 0.5rem 0.75rem;
-  background: rgba(0, 0, 0, 0.15);
+  background: rgba(0, 0, 0, 0.2);
 }
 
 .advanced-details summary {
@@ -410,4 +579,367 @@ code {
 
 .advanced-details[open] summary {
   margin-bottom: 0.5rem;
+}
+
+/* First paint: WinPE-style full-screen overlay until API is ready (browser is not the Linux boot log). */
+.startup-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 99999;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1.5rem;
+  background:
+    radial-gradient(900px 480px at 18% 0%, rgba(37, 99, 235, 0.14), transparent 55%),
+    radial-gradient(700px 400px at 92% 12%, rgba(22, 163, 74, 0.08), transparent 50%),
+    linear-gradient(180deg, #121428 0%, #101224 100%);
+  color: var(--text);
+  transition: opacity 0.35s ease, visibility 0.35s ease;
+}
+
+.startup-overlay.startup-overlay--hide {
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+}
+
+.startup-overlay__panel {
+  max-width: 28rem;
+  width: 100%;
+  padding: 1.5rem 1.35rem;
+  border-radius: 16px;
+  border: 1px solid var(--border);
+  background: var(--card);
+  box-shadow: 0 20px 50px rgba(0, 0, 0, 0.45);
+  text-align: center;
+}
+
+.startup-overlay__brand {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.75rem;
+  margin-bottom: 1rem;
+}
+
+.startup-overlay__title {
+  font-size: 1.35rem;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  line-height: 1.1;
+}
+
+.startup-overlay__sub {
+  font-size: 0.72rem;
+  font-weight: 600;
+  letter-spacing: 0.2em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.startup-overlay__lead {
+  margin: 0 0 1.1rem;
+  font-size: 0.88rem;
+  line-height: 1.5;
+  color: var(--muted);
+  text-align: left;
+}
+
+.startup-overlay__spinner {
+  width: 2.25rem;
+  height: 2.25rem;
+  margin: 0 auto 0.65rem;
+  border-radius: 50%;
+  border: 3px solid rgba(255, 255, 255, 0.12);
+  border-top-color: var(--accent);
+  animation: startup-spin 0.85s linear infinite;
+}
+
+@keyframes startup-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.startup-overlay__hint {
+  margin: 0;
+  font-size: 0.8rem;
+  color: var(--muted);
+}
+
+/* Network tab: WinPE-style panels */
+.net-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+  gap: 1rem;
+  margin-top: 0.75rem;
+}
+
+.net-card {
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 1rem 1.1rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+}
+
+.net-card--wide {
+  grid-column: 1 / -1;
+}
+
+.net-card__head {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.75rem;
+}
+
+.net-card__glyph {
+  flex-shrink: 0;
+  width: 2.5rem;
+  height: 2.5rem;
+  border-radius: 10px;
+  background: var(--accent-soft);
+  border: 1px solid var(--border);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--accent);
+}
+
+.net-card__svg {
+  width: 1.35rem;
+  height: 1.35rem;
+}
+
+.net-card__title {
+  margin: 0;
+  font-size: 1.05rem;
+  font-weight: 600;
+  color: var(--text-bright);
+}
+
+.net-card__status {
+  margin: 0.15rem 0 0;
+  font-size: 0.82rem;
+  color: var(--muted);
+  line-height: 1.4;
+}
+
+.net-card__actions {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.net-card__foot {
+  margin: 0;
+  font-size: 0.82rem;
+}
+
+.btn-block {
+  width: 100%;
+  justify-content: center;
+  text-align: center;
+  min-height: 2.75rem;
+  font-size: 0.95rem;
+}
+
+.net-ssid-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+  max-height: min(52vh, 28rem);
+  overflow-y: auto;
+  padding-right: 2px;
+}
+
+.net-ssid-btn {
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+  width: 100%;
+  min-height: 3.1rem;
+  padding: 0.55rem 0.75rem;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 0.15s, background 0.15s;
+}
+
+.net-ssid-btn:hover {
+  border-color: var(--border-hover);
+  background: #1c213d;
+}
+
+.net-ssid-btn--connected {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px rgba(59, 130, 246, 0.25);
+}
+
+.net-ssid-btn__glyph {
+  flex-shrink: 0;
+  width: 2rem;
+  text-align: center;
+  font-size: 1rem;
+  color: var(--accent);
+}
+
+.net-ssid-btn__main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.1rem;
+}
+
+.net-ssid-btn__name {
+  font-weight: 600;
+  font-size: 0.95rem;
+  color: var(--text-bright);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.net-ssid-btn__sub {
+  font-size: 0.78rem;
+  color: var(--muted);
+}
+
+.net-ssid-btn__sig {
+  flex-shrink: 0;
+  font-size: 0.75rem;
+  letter-spacing: 0.02em;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.net-details {
+  margin-top: 0.25rem;
+}
+
+.net-dialog {
+  padding: 0;
+  border: none;
+  background: transparent;
+  max-width: min(96vw, 26rem);
+}
+
+.net-dialog::backdrop {
+  background: rgba(0, 0, 0, 0.55);
+}
+
+.net-dialog__panel {
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 1.1rem 1.2rem;
+  color: var(--text);
+}
+
+.net-dialog__title {
+  margin: 0 0 0.35rem;
+  font-size: 1.05rem;
+  font-weight: 600;
+  color: var(--text-bright);
+}
+
+.net-dialog__ssid {
+  margin: 0 0 0.75rem;
+  word-break: break-word;
+}
+
+.net-dialog__label {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  font-size: 0.82rem;
+  color: var(--muted);
+}
+
+.net-dialog__label input {
+  background: var(--bg);
+  border: 1px solid var(--border);
+  color: var(--text);
+  padding: 0.5rem 0.55rem;
+  border-radius: 8px;
+  font: inherit;
+}
+
+.net-dialog__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-top: 1rem;
+  justify-content: flex-end;
+}
+
+/* Recover: WinPE-style “Open backup” glass panel + wizard footer */
+.recover-browse-shell {
+  margin-bottom: 0.75rem;
+}
+
+.recover-glass-panel {
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 1.1rem 1.2rem 1.25rem;
+  max-width: 56rem;
+}
+
+.recover-open-title {
+  margin-top: 0;
+}
+
+.recover-field-label {
+  display: block;
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: #93c5fd;
+  margin: 0.85rem 0 0.25rem;
+}
+
+.recover-field-input {
+  width: 100%;
+  max-width: 40rem;
+  box-sizing: border-box;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  color: var(--text);
+  padding: 0.55rem 0.65rem;
+  border-radius: 8px;
+  font: inherit;
+  font-size: 0.92rem;
+  min-height: 2.5rem;
+}
+
+.recover-action-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-top: 1rem;
+  align-items: center;
+}
+
+.recover-browse-step2 {
+  margin-bottom: 0.65rem;
+}
+
+.recover-wizard-footer {
+  display: flex;
+  justify-content: flex-end;
+  gap: 0.5rem;
+  padding: 0.65rem 1rem;
+  margin: 0 0 1rem;
+  background: var(--surface);
+  border: 1px solid rgba(70, 82, 150, 0.2);
+  border-radius: 8px;
+  max-width: 56rem;
 }

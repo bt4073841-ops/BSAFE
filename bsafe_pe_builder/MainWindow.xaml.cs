@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using Microsoft.Win32;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading;
@@ -156,6 +157,7 @@ public partial class MainWindow
         }
 
         SyncOutputPanels();
+        ApplyDefaultIsoOutputPathIfNeeded();
         AdkStatusText.Text = "Checking Windows ADK and WinPE…";
         AdkStatusText.Foreground = AdkStatusCheckingBrush;
         SetStatus("Checking USB drives and ADK (first open may take a few seconds)…");
@@ -361,8 +363,135 @@ public partial class MainWindow
             return;
         }
 
+        var isoLine = string.IsNullOrWhiteSpace(IsoOutputPathBox?.Text)
+            ? "(default path)"
+            : IsoOutputPathBox.Text.Trim();
         CreateMediaSummaryText.Text =
-            "ISO: dist\\BSAFE-Recovery.iso next to this application. The build runs elevated for several minutes.";
+            "ISO: " + isoLine + ". The build runs elevated for several minutes.";
+    }
+
+    private void ApplyDefaultIsoOutputPathIfNeeded()
+    {
+        if (IsoOutputPathBox == null || !string.IsNullOrWhiteSpace(IsoOutputPathBox.Text))
+            return;
+        var baseDir = ResolveRepoRoot();
+        if (string.IsNullOrEmpty(baseDir))
+        {
+            var installDir = RepoPathHelper.AppInstallDirectory;
+            baseDir = RepoPathHelper.HasBundledBuildScript(installDir)
+                ? installDir
+                : RepoPathHelper.FindRepoRootFrom(installDir) ?? installDir;
+        }
+
+        try
+        {
+            IsoOutputPathBox.Text = Path.GetFullPath(Path.Combine(baseDir, "dist", "BSAFE-Recovery.iso"));
+        }
+        catch
+        {
+            IsoOutputPathBox.Text = Path.Combine(baseDir, "dist", "BSAFE-Recovery.iso");
+        }
+    }
+
+    private void OnIsoOutputPathTextChanged(object sender, TextChangedEventArgs e) => UpdateCreateMediaSummary();
+
+    private void OnBrowseIsoOutputClick(object sender, RoutedEventArgs e)
+    {
+        var repo = ResolveRepoRoot();
+        if (string.IsNullOrEmpty(repo))
+        {
+            PeMessageBox.Show(this,
+                "Set or detect the BSAFE folder first (Advanced override, or bundled install next to this app) before choosing an ISO path.",
+                "BSAFE PE Builder", MessageBoxButton.OK, MessageBoxImage.Warning);
+            return;
+        }
+
+        var dlg = new SaveFileDialog
+        {
+            Title = "Save recovery ISO as",
+            Filter = "ISO image (*.iso)|*.iso|All files (*.*)|*.*",
+            DefaultExt = ".iso",
+            FileName = string.IsNullOrWhiteSpace(IsoOutputPathBox?.Text)
+                ? "BSAFE-Recovery.iso"
+                : Path.GetFileName(IsoOutputPathBox.Text.Trim()),
+            InitialDirectory = TryGetIsoBrowseInitialDirectory(repo)
+        };
+        if (dlg.ShowDialog(this) != true)
+            return;
+        IsoOutputPathBox!.Text = dlg.FileName;
+        UpdateCreateMediaSummary();
+    }
+
+    private static string TryGetIsoBrowseInitialDirectory(string repoRoot)
+    {
+        try
+        {
+            var dist = Path.Combine(repoRoot, "dist");
+            if (Directory.Exists(dist))
+                return dist;
+            if (Directory.Exists(repoRoot))
+                return repoRoot;
+        }
+        catch
+        {
+            /* ignore */
+        }
+
+        return Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments);
+    }
+
+    private static string ResolveRecoveryIsoPathForScript(string repoRoot, string? isoUiText)
+    {
+        var raw = (isoUiText ?? "").Trim();
+        try
+        {
+            if (string.IsNullOrEmpty(raw))
+                return Path.GetFullPath(Path.Combine(repoRoot, "dist", "BSAFE-Recovery.iso"));
+            if (Path.IsPathFullyQualified(raw))
+                return Path.GetFullPath(raw);
+            return Path.GetFullPath(Path.Combine(repoRoot, raw));
+        }
+        catch
+        {
+            return Path.GetFullPath(Path.Combine(repoRoot, "dist", "BSAFE-Recovery.iso"));
+        }
+    }
+
+    private static bool TryValidateRecoveryIsoOutputPath(string fullPath, out string error)
+    {
+        error = "";
+        var name = Path.GetFileName(fullPath);
+        if (string.IsNullOrWhiteSpace(name))
+        {
+            error = "Enter a file name for the ISO (for example BSAFE-Recovery.iso).";
+            return false;
+        }
+
+        if (name.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0)
+        {
+            error = "The ISO file name contains characters that are not allowed in file names.";
+            return false;
+        }
+
+        try
+        {
+            var parent = Path.GetDirectoryName(fullPath);
+            if (string.IsNullOrEmpty(parent))
+            {
+                error = "Could not determine the folder for that ISO path.";
+                return false;
+            }
+
+            if (!Directory.Exists(parent))
+                Directory.CreateDirectory(parent);
+        }
+        catch (Exception ex)
+        {
+            error = "Could not use that ISO path: " + ex.Message;
+            return false;
+        }
+
+        return true;
     }
 
     private static int PickUsbListIndex(IReadOnlyList<(char Letter, string Label, long FreeBytes)> rows, char? keepLetter)
@@ -449,6 +578,8 @@ public partial class MainWindow
     private void OnOutputModeChanged(object sender, RoutedEventArgs e)
     {
         SyncOutputPanels();
+        if (RbIso.IsChecked == true)
+            ApplyDefaultIsoOutputPathIfNeeded();
         UpdateUsbAutoRefreshTimerRunning();
         UpdateCreateMediaSummary();
     }
@@ -712,6 +843,16 @@ public partial class MainWindow
             return;
         }
 
+        if (ChkPublishOnly.IsChecked != true && RbIso.IsChecked == true)
+        {
+            var isoCopy = ResolveRecoveryIsoPathForScript(repo, IsoOutputPathBox?.Text);
+            if (!TryValidateRecoveryIsoOutputPath(isoCopy, out var isoCopyErr))
+            {
+                PeMessageBox.Show(this, isoCopyErr, "BSAFE PE Builder", MessageBoxButton.OK, MessageBoxImage.Warning);
+                return;
+            }
+        }
+
         var script = ResolveBuildScriptPath(repo);
         var ps = FindPowerShellExe();
         var sb = new StringBuilder();
@@ -778,6 +919,12 @@ public partial class MainWindow
         }
         else
         {
+            if (!string.IsNullOrEmpty(repoForBundledCheck))
+            {
+                var isoDest = ResolveRecoveryIsoPathForScript(repoForBundledCheck, IsoOutputPathBox?.Text);
+                AppendQuotedPsArg(sb, "-RecoveryIsoPath", isoDest);
+            }
+
             if (ChkForceIso.IsChecked == true) sb.Append(" -ForceMedia");
         }
     }
@@ -819,6 +966,16 @@ public partial class MainWindow
                 "Developers can set Optional BSAFE folder override in Advanced if the script lives elsewhere.",
                 "BSAFE PE Builder", MessageBoxButton.OK, MessageBoxImage.Warning);
             return;
+        }
+
+        if (ChkPublishOnly.IsChecked != true && RbIso.IsChecked == true)
+        {
+            var isoCheck = ResolveRecoveryIsoPathForScript(repo, IsoOutputPathBox?.Text);
+            if (!TryValidateRecoveryIsoOutputPath(isoCheck, out var isoErr))
+            {
+                PeMessageBox.Show(this, isoErr, "BSAFE PE Builder", MessageBoxButton.OK, MessageBoxImage.Warning);
+                return;
+            }
         }
 
         var coreBuild = Path.Combine(repo, "tools", "Build-RecoveryIso.ps1");
@@ -884,8 +1041,9 @@ public partial class MainWindow
         }
         else if (RbIso.IsChecked == true)
         {
+            var isoPath = ResolveRecoveryIsoPathForScript(repo, IsoOutputPathBox?.Text);
             var r = PeMessageBox.Show(this,
-                "This starts an elevated build (several minutes). Output: dist\\BSAFE-Recovery.iso next to this application.\n\nContinue?",
+                "This starts an elevated build (several minutes).\n\nISO file:\n" + isoPath + "\n\nContinue?",
                 "Build recovery ISO", MessageBoxButton.YesNo, MessageBoxImage.Information, MessageBoxResult.Yes);
             if (r != MessageBoxResult.Yes) return;
         }
@@ -1093,7 +1251,7 @@ public partial class MainWindow
             SetStatus("Build finished successfully.");
             PeMessageBox.ShowSuccess(this,
                 "Recovery media build completed successfully.",
-                "Output is under dist next to this application (USB or ISO, depending on what you chose).\n\n" + supportNote);
+                "USB targets were written to the drive you selected. ISO targets were written to the path you set in Choose output.\n\n" + supportNote);
         }
         else
         {

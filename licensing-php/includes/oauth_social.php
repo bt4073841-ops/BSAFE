@@ -336,10 +336,40 @@ function oauth_social_pending_decode(string $secret, string $signed, int $maxAge
     return $data;
 }
 
+/**
+ * Append to the OAuth debug log. Disabled by default so production sites do not
+ * silently retain user emails / OAuth subjects on disk. Operators opt in by
+ * setting the BSAFE_OAUTH_DEBUG environment variable to 1, OR by setting the
+ * site_setting `oauth_debug_log = 1`. When enabled, email addresses and OAuth
+ * subjects are partially redacted.
+ */
 function oauth_social_log(string $dataDir, string $message): void {
+    static $enabled = null;
     if ($dataDir === '') return;
+    if ($enabled === null) {
+        $enabled = false;
+        if (getenv('BSAFE_OAUTH_DEBUG') === '1') {
+            $enabled = true;
+        } elseif (isset($GLOBALS['bsafe_store']) && is_object($GLOBALS['bsafe_store'])
+                  && method_exists($GLOBALS['bsafe_store'], 'getSiteSetting')) {
+            try {
+                $enabled = ($GLOBALS['bsafe_store']->getSiteSetting('oauth_debug_log') === '1');
+            } catch (Throwable $e) {
+                $enabled = false;
+            }
+        }
+    }
+    if (!$enabled) return;
+    // Redact email-looking patterns so the log cannot be used as a user list.
+    $redacted = preg_replace_callback('/([A-Za-z0-9._+\-]+)@([A-Za-z0-9.\-]+)/', static function ($m) {
+        $local = $m[1];
+        $domain = $m[2];
+        $localR = strlen($local) <= 2 ? str_repeat('*', strlen($local)) : substr($local, 0, 1) . str_repeat('*', max(1, strlen($local) - 2)) . substr($local, -1);
+        return $localR . '@' . $domain;
+    }, $message);
+    if (!is_string($redacted)) $redacted = $message;
     $file = rtrim($dataDir, '/\\') . DIRECTORY_SEPARATOR . 'oauth_debug.log';
-    $line = '[' . gmdate('Y-m-d H:i:s') . ' UTC] ' . $message . "\n";
+    $line = '[' . gmdate('Y-m-d H:i:s') . ' UTC] ' . $redacted . "\n";
     @file_put_contents($file, $line, FILE_APPEND | LOCK_EX);
 }
 
@@ -409,14 +439,21 @@ function oauth_social_extract_profile(string $provider, array $tokenJson): array
         }
     }
     $emailVerified = oauth_social_truthy($userinfo['email_verified'] ?? null) || oauth_social_truthy($claims['email_verified'] ?? null);
-    // Facebook grants email only when the user approves the permission; treat it as verified.
+    // Facebook only releases the email scope when the user explicitly approves it,
+    // and Facebook itself enforces verification before exposing the address; this
+    // is the only IdP we trust to imply verification.
     if (!$emailVerified && $provider === 'facebook' && $email !== null && $email !== '') {
         $emailVerified = true;
     }
-    // Microsoft tokens prove directory / consumer identity; IdP often omits email_verified. Treat as verified for linking.
-    if (!$emailVerified && $provider === 'microsoft' && $email !== null && $email !== '') {
-        $emailVerified = true;
-    }
+    // Microsoft consumer accounts (live.com / outlook.com) historically allow
+    // adding aliases without proof, and the OIDC userinfo for Azure tenants does
+    // NOT always include email_verified. We must NOT silently treat the Microsoft
+    // address as verified - that would let an attacker who controls a fresh MS
+    // account with a victim's email take over the local account at first login.
+    // Microsoft accounts are still usable: when email_verified is absent the
+    // login flow MUST require the user to either complete a one-time email
+    // challenge OR sign in to the existing local account first and link the
+    // identity manually. See router.php OAuth callback.
     return [
         'sub' => $sub,
         'email' => $email,

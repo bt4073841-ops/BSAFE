@@ -34,6 +34,10 @@ chmod 0755 /usr/local/sbin/bsafe-nodm-xsession 2>/dev/null || true
 chmod 0755 /usr/local/sbin/bsafe-lightdm-session 2>/dev/null || true
 chmod 0755 /usr/local/sbin/bsafe-gui-teardown.sh 2>/dev/null || true
 chmod 0755 /usr/local/sbin/bsafe-recovery-menu 2>/dev/null || true
+# bsafe-x-session-setup is invoked as lightdm session-setup-script. Lightdm
+# rejects any non-executable / world-writable script and silently falls back
+# to the default X startup, which would re-introduce the dark-blue flash.
+chmod 0755 /usr/local/sbin/bsafe-x-session-setup 2>/dev/null || true
 # Convenience name (operators often look for "bsafe"); main binary stays bsafe-recovery.
 if [ -x /usr/bin/bsafe-recovery ]; then
   ln -sf bsafe-recovery /usr/bin/bsafe 2>/dev/null || true
@@ -82,6 +86,7 @@ for f in \
   /usr/local/sbin/bsafe-openbox-autostart \
   /usr/local/sbin/bsafe-nodm-xsession \
   /usr/local/sbin/bsafe-lightdm-session \
+  /usr/local/sbin/bsafe-x-session-setup \
   /usr/bin/bsafe-diag; do
   [ -f "$f" ] && sed -i 's/\r$//' "$f" 2>/dev/null || true
 done
@@ -98,7 +103,15 @@ if [ -f /etc/xdg/openbox/rc.xml ] && [ -d /usr/share/themes/Bsafe/openbox-3 ]; t
   # Disable root-menu on right click. Do NOT delete from <context name="Root">: that corrupts XML
   # ("Extra content at the end of the document") and breaks Openbox. Replace only the mousebind block.
   if command -v perl >/dev/null 2>&1; then
+    # Kiosk: no desktop context menu on right or middle click (recovery UI is the only surface).
     perl -0777 -i -pe 's@<mousebind\s+button="Right"\s+action="Press">\s*<action\s+name="ShowMenu">\s*<menu>root-menu</menu>\s*</action>\s*</mousebind>@<mousebind button="Right" action="Press"><action name="Execute"><execute>/bin/true</execute></action></mousebind>@gs' /etc/xdg/openbox/rc.xml 2>/dev/null || true
+    perl -0777 -i -pe 's@<mousebind\s+button="Middle"\s+action="Press">\s*<action\s+name="ShowMenu">\s*<menu>root-menu</menu>\s*</action>\s*</mousebind>@<mousebind button="Middle" action="Press"><action name="Execute"><execute>/bin/true</execute></action></mousebind>@gs' /etc/xdg/openbox/rc.xml 2>/dev/null || true
+    # Some themes bind Middle on the root window to cycle windows or drag-resize; neutralize common Root-only Middle presses.
+    perl -0777 -i -pe 's@<mousebind\s+button="Middle"\s+action="Press">\s*<action\s+name="Lower">\s*<below>another</below>\s*</action>\s*</mousebind>@<mousebind button="Middle" action="Press"><action name="Execute"><execute>/bin/true</execute></action></mousebind>@gs' /etc/xdg/openbox/rc.xml 2>/dev/null || true
+  fi
+  # Kiosk: all windows open fullscreen, undecorated. Catches every browser variant.
+  if command -v perl >/dev/null 2>&1; then
+    perl -0777 -i -pe 's@(</applications>)@<application class="*">\n    <decor>no</decor>\n    <fullscreen>yes</fullscreen>\n    <maximized>yes</maximized>\n  </application>\n$1@s' /etc/xdg/openbox/rc.xml 2>/dev/null || true
   fi
   if command -v xmllint >/dev/null 2>&1; then
     xmllint --noout /etc/xdg/openbox/rc.xml 2>/dev/null || echo "9999-bsafe.chroot: WARNING: rc.xml failed xmllint (check Openbox edits)." >&2
@@ -108,8 +121,7 @@ fi
 if [ -f /etc/dconf/db/local.d/50-bsafe-epiphany ] && command -v dconf >/dev/null 2>&1; then
   dconf update 2>/dev/null || true
 fi
-# Full-viewport splash.png for LightDM greeter and branding assets. Graphical session uses Chromium on /boot-splash first.
-# Plymouth is not used on this ISO (noplymouth on cmdline).
+# Full-viewport splash.png for LightDM greeter, Openbox feh root window, and Plymouth (kernel uses quiet splash).
 # rsvg-convert must run with cwd = SVG dir so xlink:href PNGs resolve.
 if command -v rsvg-convert >/dev/null 2>&1 && [ -f /usr/share/bsafe-recovery/splash.svg ]; then
   if ( cd /usr/share/bsafe-recovery && rsvg-convert -w 1920 -h 1080 -o splash.png splash.svg ); then
@@ -122,24 +134,111 @@ if [ ! -f /usr/share/bsafe-recovery/splash.png ] && [ -f /usr/share/bsafe-recove
   cp -f /usr/share/bsafe-recovery/banner-main.png /usr/share/bsafe-recovery/splash.png 2>/dev/null || true
   chmod 0644 /usr/share/bsafe-recovery/splash.png 2>/dev/null || true
 fi
-# Remove Plymouth entirely (no plymouthd, no plymouth-quit-wait, no text splash). Rebuild initrd without it.
-# Ubuntu live pulls plymouth via recommends; purge can fail if something still Depends. Always mask the
-# blocking units so boot cannot hang at "plymouth-quit-wait.service/start ... no limit" (see README).
-if command -v apt-get >/dev/null 2>&1; then
-  pkgs=$(dpkg-query -W -f '${Package}\n' 2>/dev/null | grep -E '^plymouth' || true)
-  if [ -n "$pkgs" ]; then
-    echo "9999-bsafe.chroot: purging Plymouth packages" >&2
-    # shellcheck disable=SC2086
-    if ! env DEBIAN_FRONTEND=noninteractive apt-get purge -y $pkgs; then
-      echo "9999-bsafe.chroot: WARNING: apt-get purge Plymouth failed (masking units anyway)." >&2
-    fi
-    env DEBIAN_FRONTEND=noninteractive apt-get autoremove -y 2>/dev/null || true
+# Plymouth spinner: small RGBA PNG rotated frame-by-frame in bsafe.script.
+if command -v rsvg-convert >/dev/null 2>&1 && [ -f /usr/share/bsafe-recovery/spinner.svg ]; then
+  if ( cd /usr/share/bsafe-recovery && rsvg-convert -w 96 -h 96 -o spinner.png spinner.svg ); then
+    chmod 0644 /usr/share/bsafe-recovery/spinner.png 2>/dev/null || true
+  else
+    echo "9999-bsafe.chroot: WARNING: rsvg-convert spinner.svg failed (Plymouth will skip spinner)" >&2
   fi
 fi
-mkdir -p /etc/systemd/system
-for u in plymouth-quit-wait plymouth-start plymouth-read-write; do
-  ln -sf /dev/null "/etc/systemd/system/${u}.service"
-done
+# Plymouth bsafe theme: same PNG as X so early boot and graphical handoff look like one surface.
+# Ubuntu still selects ubuntu-core via update-alternatives unless we override (plymouth-set-default-theme alone is not enough).
+THEME_DIR=/usr/share/plymouth/themes/bsafe
+BSPLY=/usr/share/plymouth/themes/bsafe/bsafe.plymouth
+if [ -d "$THEME_DIR" ] && [ -f "$THEME_DIR/bsafe.plymouth" ] && [ -f "$THEME_DIR/bsafe.script" ]; then
+  if [ -f /usr/share/bsafe-recovery/splash.png ]; then
+    cp -f /usr/share/bsafe-recovery/splash.png "$THEME_DIR/splash.png" 2>/dev/null || true
+    chmod 0644 "$THEME_DIR/splash.png" 2>/dev/null || true
+  elif command -v rsvg-convert >/dev/null 2>&1; then
+    umask 022
+    printf '%s\n' '<svg xmlns="http://www.w3.org/2000/svg" width="1920" height="1080"><rect width="100%" height="100%" fill="#1f5c8f"/></svg>' \
+      >"$THEME_DIR/splash-fallback.svg"
+    if rsvg-convert -w 1920 -h 1080 -o "$THEME_DIR/splash.png" "$THEME_DIR/splash-fallback.svg" 2>/dev/null; then
+      chmod 0644 "$THEME_DIR/splash.png" 2>/dev/null || true
+    fi
+    rm -f "$THEME_DIR/splash-fallback.svg" 2>/dev/null || true
+  fi
+  if [ ! -f "$THEME_DIR/splash.png" ]; then
+    echo "9999-bsafe.chroot: WARNING: no splash.png in $THEME_DIR (Plymouth script may fail to load image)" >&2
+  fi
+  # Spinner is loaded by bsafe.script via Image("spinner.png"); a missing file aborts the whole script.
+  # Always provide one: use the rendered spinner, else write a 1x1 transparent fallback.
+  if [ -f /usr/share/bsafe-recovery/spinner.png ]; then
+    cp -f /usr/share/bsafe-recovery/spinner.png "$THEME_DIR/spinner.png" 2>/dev/null || true
+    chmod 0644 "$THEME_DIR/spinner.png" 2>/dev/null || true
+  fi
+  if [ ! -f "$THEME_DIR/spinner.png" ] && command -v rsvg-convert >/dev/null 2>&1; then
+    umask 022
+    printf '%s\n' '<svg xmlns="http://www.w3.org/2000/svg" width="96" height="96"></svg>' \
+      >"$THEME_DIR/spinner-fallback.svg"
+    if rsvg-convert -w 96 -h 96 -o "$THEME_DIR/spinner.png" "$THEME_DIR/spinner-fallback.svg" 2>/dev/null; then
+      chmod 0644 "$THEME_DIR/spinner.png" 2>/dev/null || true
+    fi
+    rm -f "$THEME_DIR/spinner-fallback.svg" 2>/dev/null || true
+  fi
+  if [ ! -f "$THEME_DIR/spinner.png" ]; then
+    echo "9999-bsafe.chroot: WARNING: no spinner.png in $THEME_DIR (Plymouth bsafe.script will not load)" >&2
+  fi
+  mkdir -p /etc/plymouth
+  umask 022
+  cat <<'PLYMOUTHDCF' >/etc/plymouth/plymouthd.conf
+[Daemon]
+Theme=bsafe
+PLYMOUTHDCF
+  chmod 0644 /etc/plymouth/plymouthd.conf 2>/dev/null || true
+  # Register bsafe and win over ubuntu-core (typically priority 150-200 on Ubuntu live).
+  if [ -f "$BSPLY" ] && command -v update-alternatives >/dev/null 2>&1; then
+    update-alternatives --install /usr/share/plymouth/themes/default.plymouth default.plymouth "$BSPLY" 950 2>/dev/null || true
+    if update-alternatives --set default.plymouth "$BSPLY" 2>/dev/null; then
+      echo "9999-bsafe.chroot: update-alternatives default.plymouth -> bsafe" >&2
+    else
+      echo "9999-bsafe.chroot: WARNING: update-alternatives --set default.plymouth bsafe failed" >&2
+    fi
+  fi
+  if command -v apt-get >/dev/null 2>&1; then
+    # Drop Ubuntu vendor Plymouth themes so alternatives and initramfs do not keep ubuntu-core.
+    for p in plymouth-theme-ubuntu-core plymouth-theme-ubuntu-text plymouth-theme-ubuntu-logo; do
+      if dpkg-query -W -f '${Status}\n' "$p" 2>/dev/null | grep -q 'install ok installed'; then
+        env DEBIAN_FRONTEND=noninteractive apt-get purge -y "$p" 2>/dev/null || true
+      fi
+    done
+    env DEBIAN_FRONTEND=noninteractive apt-get autoremove -y 2>/dev/null || true
+  fi
+  # Re-assert after purges in case a postrm touched alternatives.
+  if [ -f "$BSPLY" ] && command -v update-alternatives >/dev/null 2>&1; then
+    update-alternatives --install /usr/share/plymouth/themes/default.plymouth default.plymouth "$BSPLY" 950 2>/dev/null || true
+    update-alternatives --set default.plymouth "$BSPLY" 2>/dev/null || true
+  fi
+  if command -v plymouth-set-default-theme >/dev/null 2>&1; then
+    if plymouth-set-default-theme bsafe -R; then
+      echo "9999-bsafe.chroot: plymouth-set-default-theme bsafe -R ok" >&2
+    else
+      echo "9999-bsafe.chroot: WARNING: plymouth-set-default-theme bsafe -R failed (initrd may still be ok if alternatives ran)" >&2
+    fi
+  else
+    echo "9999-bsafe.chroot: WARNING: plymouth-set-default-theme missing" >&2
+  fi
+  # plymouth-set-default-theme may rewrite plymouthd.conf; keep Theme=bsafe as the last word.
+  if [ -f "$BSPLY" ]; then
+    cat <<'PLYMOUTHDCF' >/etc/plymouth/plymouthd.conf
+[Daemon]
+Theme=bsafe
+PLYMOUTHDCF
+    chmod 0644 /etc/plymouth/plymouthd.conf 2>/dev/null || true
+    if command -v update-alternatives >/dev/null 2>&1; then
+      update-alternatives --set default.plymouth "$BSPLY" 2>/dev/null || true
+    fi
+  fi
+  # Prevent systemd from auto-quitting Plymouth before our kiosk autostart paints feh.
+  # bsafe-openbox-autostart calls "plymouth quit" after feh so there is no black gap.
+  mkdir -p /etc/systemd/system
+  for u in plymouth-quit plymouth-quit-wait; do
+    ln -sf /dev/null "/etc/systemd/system/${u}.service"
+  done
+else
+  echo "9999-bsafe.chroot: NOTE: $THEME_DIR incomplete; Plymouth theme not configured" >&2
+fi
 if [ -f /etc/systemd/system/bsafe-boot-milestones.service ]; then
   systemctl enable bsafe-boot-milestones.service 2>/dev/null || {
     mkdir -p /etc/systemd/system/multi-user.target.wants
@@ -149,7 +248,7 @@ if [ -f /etc/systemd/system/bsafe-boot-milestones.service ]; then
 fi
 if command -v update-initramfs >/dev/null 2>&1; then
   if ! update-initramfs -u -k all; then
-    echo "9999-bsafe.chroot: WARNING: update-initramfs failed after Plymouth removal." >&2
+    echo "9999-bsafe.chroot: WARNING: update-initramfs -u -k all failed" >&2
   fi
 fi
 # Power off / reboot for the web UI is granted via polkit (99-bsafe-recovery.rules), not sudoers.
@@ -162,9 +261,21 @@ if [ -d /home/user ]; then
   # Do not ship ~/.config/openbox/autostart: some distros run both it and /etc/xdg/openbox/autostart,
   # and our old skel script sourced the system file twice (two browsers). Kiosk lives in /etc only.
   rm -f /home/user/.config/openbox/autostart 2>/dev/null || true
+  if [ -f /etc/skel/.config/openbox/environment ]; then
+    install -d -m0755 -o user -g user /home/user/.config/openbox
+    install -m0644 -o user -g user /etc/skel/.config/openbox/environment /home/user/.config/openbox/environment
+  fi
   if [ -f /etc/skel/.config/gtk-3.0/settings.ini ]; then
     install -d -m0755 -o user -g user /home/user/.config/gtk-3.0
     install -m0644 -o user -g user /etc/skel/.config/gtk-3.0/settings.ini /home/user/.config/gtk-3.0/settings.ini
+  fi
+  if [ -f /etc/skel/.config/gtk-3.0/gtk.css ]; then
+    install -d -m0755 -o user -g user /home/user/.config/gtk-3.0
+    install -m0644 -o user -g user /etc/skel/.config/gtk-3.0/gtk.css /home/user/.config/gtk-3.0/gtk.css
+  fi
+  if [ -f /etc/skel/.config/gtk-4.0/gtk.css ]; then
+    install -d -m0755 -o user -g user /home/user/.config/gtk-4.0
+    install -m0644 -o user -g user /etc/skel/.config/gtk-4.0/gtk.css /home/user/.config/gtk-4.0/gtk.css
   fi
 fi
 # Obvious on-disk marker (operators often run: find / | grep -i bsafe). Wrong USB = no hits.
@@ -181,6 +292,7 @@ printf '%s\n' "BSAFE recovery Linux live image. Expect: /usr/bin/bsafe-recovery 
   echo "/etc/systemd/system/bsafe-boot-milestones.service"
   echo "/usr/local/sbin/bsafe-nodm-xsession"
   echo "/usr/local/sbin/bsafe-lightdm-session"
+  echo "/usr/local/sbin/bsafe-x-session-setup"
   echo "/usr/share/xsessions/bsafe-recovery.desktop"
   echo "/usr/local/sbin/bsafe-gui-teardown.sh"
   echo "/etc/systemd/system/bsafe-gui-teardown.service"
@@ -200,14 +312,25 @@ printf '%s\n' "BSAFE recovery Linux live image. Expect: /usr/bin/bsafe-recovery 
   echo "/etc/polkit-1/rules.d/99-bsafe-recovery.rules"
   echo "/etc/sudoers.d/bsafe-live"
   echo "/etc/xdg/openbox/autostart"
+  echo "/etc/xdg/openbox/rc.xml"
   echo "/etc/skel/.profile"
+  echo "/etc/skel/.config/openbox/environment"
   echo "/etc/skel/.config/gtk-3.0/settings.ini"
+  echo "/etc/skel/.config/gtk-3.0/gtk.css"
+  echo "/etc/skel/.config/gtk-4.0/gtk.css"
+  echo "/usr/share/bsafe-recovery/picom.conf"
   echo "/usr/share/themes/Bsafe/openbox-3/themerc"
   echo "/etc/dconf/db/local.d/50-bsafe-epiphany"
   echo "/usr/share/bsafe-recovery/splash.svg"
   echo "/usr/share/bsafe-recovery/splash.png"
+  echo "/usr/share/bsafe-recovery/spinner.svg"
+  echo "/usr/share/bsafe-recovery/spinner.png"
   echo "/usr/share/bsafe-recovery/bsafe-shield.png"
   echo "/usr/share/bsafe-recovery/bsafe-banner-dark.png"
+  echo "/usr/share/plymouth/themes/bsafe/bsafe.plymouth"
+  echo "/usr/share/plymouth/themes/bsafe/bsafe.script"
+  echo "/usr/share/plymouth/themes/bsafe/splash.png"
+  echo "/usr/share/plymouth/themes/bsafe/spinner.png"
   find /opt/bsafe-recovery-web -type f 2>/dev/null | LC_ALL=C sort
 } > /etc/bsafe-recovery-manifest.txt
 chmod 0644 /etc/bsafe-recovery-manifest.txt

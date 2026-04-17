@@ -1,0 +1,143 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  BSAFE recovery live: Openbox rc.xml.
+
+  Stock Openbox lets new windows briefly appear with their default size and
+  decorations before the kiosk script can wmctrl them to fullscreen. That is
+  the visible "URL bar / title bar" flash on the recovery boot.
+
+  This file forces every browser window we use as the recovery shell to be
+  undecorated and fullscreen BEFORE the window first paints. Combined with
+  the chromium kiosk flag and the BSAFE splash on the X root, the transition
+  from Plymouth to X to the recovery UI shows no chrome at any point.
+-->
+<openbox_config xmlns="http://openbox.org/3.4/rc">
+
+  <theme>
+    <name>Clearlooks</name>
+    <titleLayout>NLIMC</titleLayout>
+    <keepBorder>no</keepBorder>
+    <animateIconify>no</animateIconify>
+  </theme>
+
+  <focus>
+    <focusNew>yes</focusNew>
+    <followMouse>no</followMouse>
+    <focusLast>yes</focusLast>
+    <underMouse>no</underMouse>
+    <focusDelay>0</focusDelay>
+    <raiseOnFocus>no</raiseOnFocus>
+  </focus>
+
+  <placement>
+    <policy>UnderMouse</policy>
+    <center>yes</center>
+    <monitor>Active</monitor>
+    <primaryMonitor>1</primaryMonitor>
+  </placement>
+
+  <desktops>
+    <number>1</number>
+    <firstdesk>1</firstdesk>
+    <names>
+      <name>BSAFE</name>
+    </names>
+    <popupTime>0</popupTime>
+  </desktops>
+
+  <resize>
+    <drawContents>no</drawContents>
+    <popupShow>Never</popupShow>
+  </resize>
+
+  <margins>
+    <top>0</top>
+    <bottom>0</bottom>
+    <left>0</left>
+    <right>0</right>
+  </margins>
+
+  <!--
+    Per-application rules. <application> blocks are matched as the window
+    maps and the <decor>/<fullscreen>/<position> hints are applied BEFORE
+    the first frame is presented, so users never see the browser's own
+    title bar or URL bar between launch and kiosk mode taking over.
+  -->
+  <applications>
+
+    <!-- Chromium / Chrome / Google Chrome variants. class is "Chromium" or
+         "chromium-browser" or "Google-chrome" depending on packaging. -->
+    <application class="Chromium*">
+      <decor>no</decor>
+      <fullscreen>yes</fullscreen>
+      <maximized>true</maximized>
+      <skip_pager>yes</skip_pager>
+      <skip_taskbar>yes</skip_taskbar>
+      <position force="yes"><x>0</x><y>0</y></position>
+      <focus>yes</focus>
+      <layer>normal</layer>
+    </application>
+    <application class="chromium-browser">
+      <decor>no</decor>
+      <fullscreen>yes</fullscreen>
+      <maximized>true</maximized>
+      <skip_pager>yes</skip_pager>
+      <skip_taskbar>yes</skip_taskbar>
+      <position force="yes"><x>0</x><y>0</y></position>
+      <focus>yes</focus>
+    </application>
+    <application class="Google-chrome*">
+      <decor>no</decor>
+      <fullscreen>yes</fullscreen>
+      <maximized>true</maximized>
+      <skip_pager>yes</skip_pager>
+      <skip_taskbar>yes</skip_taskbar>
+      <position force="yes"><x>0</x><y>0</y></position>
+      <focus>yes</focus>
+    </application>
+
+    <!-- Firefox kiosk fallback. -->
+    <application class="Firefox*">
+      <decor>no</decor>
+      <fullscreen>yes</fullscreen>
+      <maximized>true</maximized>
+      <skip_pager>yes</skip_pager>
+      <skip_taskbar>yes</skip_taskbar>
+      <position force="yes"><x>0</x><y>0</y></position>
+      <focus>yes</focus>
+    </application>
+
+    <!-- Epiphany / GNOME Web fallback. -->
+    <application class="Epiphany*">
+      <decor>no</decor>
+      <fullscreen>yes</fullscreen>
+      <maximized>true</maximized>
+      <skip_pager>yes</skip_pager>
+      <skip_taskbar>yes</skip_taskbar>
+      <position force="yes"><x>0</x><y>0</y></position>
+      <focus>yes</focus>
+    </application>
+    <application class="org.gnome.Epiphany*">
+      <decor>no</decor>
+      <fullscreen>yes</fullscreen>
+      <maximized>true</maximized>
+      <skip_pager>yes</skip_pager>
+      <skip_taskbar>yes</skip_taskbar>
+      <position force="yes"><x>0</x><y>0</y></position>
+      <focus>yes</focus>
+    </application>
+
+  </applications>
+
+  <keyboard>
+    <chainQuitKey>C-g</chainQuitKey>
+  </keyboard>
+
+  <mouse>
+    <dragThreshold>1</dragThreshold>
+    <doubleClickTime>200</doubleClickTime>
+    <screenEdgeWarpTime>0</screenEdgeWarpTime>
+    <screenEdgeWarpMouse>false</screenEdgeWarpMouse>
+  </mouse>
+
+</openbox_config>

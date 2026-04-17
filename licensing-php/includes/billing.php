@@ -180,7 +180,19 @@ function billing_checkout_origin_for_redirects(array $billingCfg, array $cfg, ?a
     $cfgOrigin = $parsed['scheme'] . '://' . $parsed['host'] . (isset($parsed['port']) ? ':' . $parsed['port'] : '');
     $hostHeader = (string) ($server['HTTP_HOST'] ?? '');
     $hostOkRegex = $hostHeader !== '' && (bool) preg_match('/^[a-zA-Z0-9._-]+(\.[a-zA-Z0-9._-]+)*(:[0-9]+)?$/', $hostHeader);
-    if (!empty($cfg['billing_trust_request_host']) && $hostOkRegex) {
+    // billing_trust_request_host=true is dangerous: an attacker who can craft
+    // HTTP_HOST (most reverse proxies pass it through verbatim) gets to choose
+    // the origin Stripe/PayPal redirects back to. Refuse it for HTTPS production
+    // sites unless the operator has explicitly set BSAFE_ALLOW_HOST_HEADER_ORIGIN=1.
+    $trustHostHeader = !empty($cfg['billing_trust_request_host']);
+    if ($trustHostHeader) {
+        $isProdHttps = stripos((string) ($cfg['site_url'] ?? ''), 'https://') === 0;
+        if ($isProdHttps && getenv('BSAFE_ALLOW_HOST_HEADER_ORIGIN') !== '1') {
+            error_log('[BSAFE] Ignoring billing_trust_request_host=true in production (set BSAFE_ALLOW_HOST_HEADER_ORIGIN=1 to override). Falling back to site_url-derived origin.');
+            $trustHostHeader = false;
+        }
+    }
+    if ($trustHostHeader && $hostOkRegex) {
         $scheme = (!empty($server['HTTPS']) && $server['HTTPS'] !== 'off') ? 'https' : 'http';
         return rtrim($scheme . '://' . $hostHeader, '/');
     }

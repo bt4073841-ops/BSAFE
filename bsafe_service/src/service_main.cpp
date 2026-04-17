@@ -17,6 +17,7 @@
 #include <chrono>
 #include <cstring>
 #include <cwctype>
+#include <deque>
 #include <filesystem>
 #include <fstream>
 #include <iomanip>
@@ -28,6 +29,7 @@
 #include <sstream>
 #include <string>
 #include <thread>
+#include <unordered_set>
 #include <vector>
 
 #include "../../bsafe_core/include/bsafe_core.h"
@@ -310,11 +312,207 @@ static void append_audit_log(const std::string& line,
       line);
 }
 
-static std::string get_machine_id() {
+// Forward decl: defined further below alongside other registry helpers.
+static std::string get_registry_string(HKEY root, const wchar_t* path, const wchar_t* name, const std::string& fallback);
+static bool set_registry_string(HKEY root, const wchar_t* path, const wchar_t* name, const std::string& value);
+
+// Hostname (NetBIOS) is human-friendly but it can be renamed at any time and
+// it collides between joined/unjoined clones. We keep it for display only via
+// get_machine_label(); the canonical identity is get_machine_id() below.
+static std::string get_machine_label() {
   wchar_t name[256] = {};
   DWORD n = (DWORD)std::size(name);
   if (!GetComputerNameW(name, &n)) return "unknown-machine";
   return narrow_utf8(name);
+}
+
+// SECURITY (D6): stable per-machine identity.
+//
+// History: every agent->manager call used the NetBIOS computer name as
+// `machine`. Two failure modes followed:
+//   1. Renaming the host (sysprep, AD join, hand-edit) silently created a new
+//      "machine" on the manager and orphaned the prior history.
+//   2. A cloned VM presented the same name as its parent and could overwrite
+//      activity / inherit the parent's agent_token.
+//
+// New behaviour: the service generates a v4 GUID on first start, encrypts it
+// with DPAPI (CRYPTPROTECT_LOCAL_MACHINE) so it is tied to this Windows
+// install (a registry-only clone to another box won't decrypt), and stores
+// the ciphertext in HKLM\SOFTWARE\bsafe\Config\MachineIdProtected. The
+// plaintext GUID becomes the canonical `machine` value sent on every
+// X-Machine header / register / heartbeat. The NetBIOS name is still sent in
+// payloads as `label` so dashboards can show a friendly name.
+static std::string base64_encode_bytes(const std::vector<uint8_t>& in) {
+  static const char* tbl = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+  std::string out;
+  out.reserve(((in.size() + 2) / 3) * 4);
+  size_t i = 0;
+  while (i + 3 <= in.size()) {
+    uint32_t v = (uint32_t)in[i] << 16 | (uint32_t)in[i+1] << 8 | (uint32_t)in[i+2];
+    out += tbl[(v >> 18) & 0x3F];
+    out += tbl[(v >> 12) & 0x3F];
+    out += tbl[(v >> 6) & 0x3F];
+    out += tbl[v & 0x3F];
+    i += 3;
+  }
+  if (i < in.size()) {
+    uint32_t v = (uint32_t)in[i] << 16;
+    if (i + 1 < in.size()) v |= (uint32_t)in[i+1] << 8;
+    out += tbl[(v >> 18) & 0x3F];
+    out += tbl[(v >> 12) & 0x3F];
+    out += (i + 1 < in.size()) ? tbl[(v >> 6) & 0x3F] : '=';
+    out += '=';
+  }
+  return out;
+}
+static std::vector<uint8_t> base64_decode_bytes(const std::string& s) {
+  static int8_t inv[256];
+  static bool initd = false;
+  if (!initd) {
+    for (int i = 0; i < 256; ++i) inv[i] = -1;
+    const char* tbl = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    for (int i = 0; i < 64; ++i) inv[(unsigned char)tbl[i]] = (int8_t)i;
+    initd = true;
+  }
+  std::vector<uint8_t> out;
+  out.reserve(s.size() * 3 / 4);
+  uint32_t buf = 0;
+  int bits = 0;
+  for (char c : s) {
+    if (c == '=' || c == '\r' || c == '\n' || c == ' ') continue;
+    int v = inv[(unsigned char)c];
+    if (v < 0) return {};
+    buf = (buf << 6) | (uint32_t)v;
+    bits += 6;
+    if (bits >= 8) { bits -= 8; out.push_back((uint8_t)((buf >> bits) & 0xFF)); }
+  }
+  return out;
+}
+
+#include <dpapi.h>
+#pragma comment(lib, "crypt32.lib")
+
+static bool dpapi_protect(const std::string& plaintext, std::string& cipherB64) {
+  DATA_BLOB in{};
+  in.pbData = (BYTE*)plaintext.data();
+  in.cbData = (DWORD)plaintext.size();
+  DATA_BLOB out{};
+  if (!CryptProtectData(&in, L"bsafe-machine-id", nullptr, nullptr, nullptr,
+                        CRYPTPROTECT_LOCAL_MACHINE, &out)) return false;
+  std::vector<uint8_t> v(out.pbData, out.pbData + out.cbData);
+  LocalFree(out.pbData);
+  cipherB64 = base64_encode_bytes(v);
+  return true;
+}
+static bool dpapi_unprotect(const std::string& cipherB64, std::string& plaintext) {
+  std::vector<uint8_t> raw = base64_decode_bytes(cipherB64);
+  if (raw.empty()) return false;
+  DATA_BLOB in{};
+  in.pbData = raw.data();
+  in.cbData = (DWORD)raw.size();
+  DATA_BLOB out{};
+  if (!CryptUnprotectData(&in, nullptr, nullptr, nullptr, nullptr,
+                          CRYPTPROTECT_LOCAL_MACHINE, &out)) return false;
+  plaintext.assign((char*)out.pbData, out.cbData);
+  LocalFree(out.pbData);
+  return true;
+}
+
+static std::string format_guid(const GUID& g) {
+  wchar_t buf[64] = {};
+  StringFromGUID2(g, buf, (int)std::size(buf));
+  std::wstring w(buf);
+  if (w.size() >= 2 && w.front() == L'{' && w.back() == L'}')
+    w = w.substr(1, w.size() - 2);
+  std::string s;
+  s.reserve(w.size());
+  for (wchar_t wc : w) {
+    char c = (char)towlower(wc);
+    s.push_back(c);
+  }
+  return s;
+}
+
+static std::string generate_machine_guid_locked() {
+  GUID g{};
+  if (CoCreateGuid(&g) != S_OK) return std::string();
+  return format_guid(g);
+}
+
+static bool looks_like_uuid(const std::string& s) {
+  // accept lowercase 8-4-4-4-12
+  if (s.size() != 36) return false;
+  for (size_t i = 0; i < s.size(); ++i) {
+    char c = s[i];
+    if (i == 8 || i == 13 || i == 18 || i == 23) {
+      if (c != '-') return false;
+    } else {
+      if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'))) return false;
+    }
+  }
+  return true;
+}
+
+static std::string get_machine_id() {
+  static std::mutex mtx;
+  static std::string cached;
+  std::lock_guard<std::mutex> lock(mtx);
+  if (!cached.empty()) return cached;
+
+  // 1. Try DPAPI-protected GUID first.
+  std::string protectedB64 = get_registry_string(
+      HKEY_LOCAL_MACHINE, L"SOFTWARE\\bsafe\\Config", L"MachineIdProtected", "");
+  if (!protectedB64.empty()) {
+    std::string plaintext;
+    if (dpapi_unprotect(protectedB64, plaintext) && looks_like_uuid(plaintext)) {
+      cached = plaintext;
+      return cached;
+    }
+    append_audit_log("[security] MachineIdProtected failed to decrypt; regenerating",
+                     BsafeStructuredLog::Level::Warn);
+  }
+
+  // 2. Generate a new GUID and persist it (DPAPI-protected). Fall back to a
+  //    plain registry value only if DPAPI is genuinely unavailable so the
+  //    service can still function on first boot before crypt32 is up.
+  std::string fresh = generate_machine_guid_locked();
+  if (fresh.empty()) {
+    // Last-resort identity so we don't crash; will retry next start.
+    cached = get_machine_label();
+    return cached;
+  }
+  std::string cipherB64;
+  if (dpapi_protect(fresh, cipherB64) && !cipherB64.empty()) {
+    set_registry_string(HKEY_LOCAL_MACHINE, L"SOFTWARE\\bsafe\\Config", L"MachineIdProtected", cipherB64);
+    append_audit_log("[security] generated stable machine id");
+  } else {
+    set_registry_string(HKEY_LOCAL_MACHINE, L"SOFTWARE\\bsafe\\Config", L"MachineIdPlain", fresh);
+    append_audit_log("[security] DPAPI unavailable; stored MachineIdPlain (less safe against host clones)",
+                     BsafeStructuredLog::Level::Warn);
+  }
+  cached = fresh;
+  return cached;
+}
+
+// SECURITY (D5): wire-protocol version that this service speaks to the
+// manager. Mirrors Report::kAgentProtocolVersion in bsafe_report.h. Bump on
+// any breaking JSON / WS frame change. The manager rejects out-of-range
+// versions with HTTP 426 instead of letting an old service silently drift.
+static constexpr int kAgentProtocolVersion = 1;
+
+// SECURITY (D1): every /api/* call from the agent must include the X-Machine
+// and (when known) X-Agent-Token headers so the manager can authenticate the
+// caller as a previously enrolled agent. Centralised here so we never drift.
+// SECURITY (D5): also stamp the protocol version into every outbound request
+// so the manager can reject mismatched dialects up-front.
+static std::string build_agent_header_bundle(const std::string& apiKey) {
+  std::string h = "x-api-key: " + apiKey + "\r\n";
+  std::string mach = get_machine_id();
+  if (!mach.empty()) h += "x-machine: " + mach + "\r\n";
+  std::string tok = get_registry_string(HKEY_LOCAL_MACHINE, L"SOFTWARE\\bsafe\\Config", L"AgentToken", "");
+  if (!tok.empty()) h += "x-agent-token: " + tok + "\r\n";
+  h += "x-protocol-version: " + std::to_string(kAgentProtocolVersion) + "\r\n";
+  return h;
 }
 
 static bool read_update_state(UpdateState& s) {
@@ -1570,8 +1768,28 @@ static void winhttp_apply_cert_bypass(HINTERNET hReq) {
   WinHttpSetOption(hReq, WINHTTP_OPTION_SECURITY_FLAGS, &flags, sizeof(flags));
 }
 
+// SECURITY (D3): the ManagerSkipCertVerify registry escape hatch was originally
+// added so QA could point an agent at a self-signed lab manager. Leaving it
+// honored in release builds means a single registry write (which Group Policy,
+// MDM, malware, or a careless admin can perform) silently downgrades every
+// agent->manager request to "trust anything", enabling a TLS MITM. We now
+// require the BSAFE_DEV_TLS_BYPASS compile-time macro to even consider the
+// flag. Production binaries hard-code "verify".
 static bool get_manager_skip_cert_verify() {
+#ifdef BSAFE_DEV_TLS_BYPASS
   return get_registry_dword(HKEY_LOCAL_MACHINE, L"SOFTWARE\\bsafe\\Config", L"ManagerSkipCertVerify", 0) != 0;
+#else
+  // Detect and warn (once) if a stale registry value is still present so
+  // operators see why their lab self-signed cert is suddenly being rejected.
+  static std::once_flag warned;
+  std::call_once(warned, []{
+    if (get_registry_dword(HKEY_LOCAL_MACHINE, L"SOFTWARE\\bsafe\\Config", L"ManagerSkipCertVerify", 0) != 0) {
+      append_audit_log("[security] ManagerSkipCertVerify=1 ignored: this build enforces TLS verification (rebuild with -DBSAFE_DEV_TLS_BYPASS for lab use)",
+                       BsafeStructuredLog::Level::Warn);
+    }
+  });
+  return false;
+#endif
 }
 
 // Manager communication is HTTPS-only; rewrite http:// to https:// (option to skip cert verification remains).
@@ -1817,7 +2035,7 @@ static void post_activity_event(const std::string& operation,
   b << "}";
 
   std::string resp, err;
-  const std::string hdr = "x-api-key: " + apiKey + "\r\n";
+  const std::string hdr = build_agent_header_bundle(apiKey);
   (void)post_json(server + "/api/activity", b.str(), resp, err, hdr);
 }
 
@@ -1864,7 +2082,7 @@ static void post_manager_agent_log(const std::string& eventType,
   b << "}";
 
   std::string resp, err;
-  const std::string hdr = "x-api-key: " + apiKey + "\r\n";
+  const std::string hdr = build_agent_header_bundle(apiKey);
   (void)post_json(server + "/api/agent_log", b.str(), resp, err, hdr);
 }
 
@@ -3238,6 +3456,7 @@ static BsafeIpc::Message handle_request(const BsafeIpc::Message& req) {
       resp.fields["can_delta"] = pol.canDelta ? "1" : "0";
       resp.fields["can_encryption"] = pol.canEncryption ? "1" : "0";
       if (!pol.renewalDate.empty()) resp.fields["renewal_date"] = pol.renewalDate;
+      if (!pol.licenseExpiresAt.empty()) resp.fields["license_expires_at"] = pol.licenseExpiresAt;
     }
     return resp;
   }
@@ -3268,6 +3487,7 @@ static BsafeIpc::Message handle_request(const BsafeIpc::Message& req) {
       resp.fields["can_delta"] = pol.canDelta ? "1" : "0";
       resp.fields["can_encryption"] = pol.canEncryption ? "1" : "0";
       if (!pol.renewalDate.empty()) resp.fields["renewal_date"] = pol.renewalDate;
+      if (!pol.licenseExpiresAt.empty()) resp.fields["license_expires_at"] = pol.licenseExpiresAt;
     }
     return resp;
   }
@@ -3285,6 +3505,7 @@ static BsafeIpc::Message handle_request(const BsafeIpc::Message& req) {
     resp.fields["can_delta"] = pol.canDelta ? "1" : "0";
     resp.fields["can_encryption"] = pol.canEncryption ? "1" : "0";
     if (!pol.renewalDate.empty()) resp.fields["renewal_date"] = pol.renewalDate;
+    if (!pol.licenseExpiresAt.empty()) resp.fields["license_expires_at"] = pol.licenseExpiresAt;
     return resp;
   }
   if (req.verb == "license_clear") {
@@ -4266,6 +4487,7 @@ static std::string build_heartbeat_json() {
 
   o << "{"
     << "\"machine\":\"" << json_escape(get_machine_id()) << "\","
+    << "\"label\":\"" << json_escape(get_machine_label()) << "\","
     << "\"version\":\"" << json_escape(ver) << "\","
     << "\"os\":\"" << json_escape(osInfo) << "\","
     << "\"uptime_sec\":" << (upMs / 1000) << ","
@@ -4273,7 +4495,8 @@ static std::string build_heartbeat_json() {
     << "\"license_state\":\"" << json_escape(lic.state) << "\","
     << "\"license_plan\":\"" << json_escape(lic.planName) << "\","
     << "\"license_plan_id\":\"" << json_escape(lic.planId) << "\","
-    << "\"timestamp\":\"" << json_escape(now_iso_utc()) << "\"";
+    << "\"timestamp\":\"" << json_escape(now_iso_utc()) << "\","
+    << "\"protocol_version\":" << kAgentProtocolVersion;
   if (g_license_server_unreachable.load())
     o << ",\"license_server_unreachable\":true";
 
@@ -4305,7 +4528,7 @@ static void try_push_manager_heartbeat_async() {
     if (server.empty() || apiKey.empty()) return;
     if (!server.empty() && server.back() == '/') server.pop_back();
     server = ensure_manager_https(server);
-    std::string hdr = "x-api-key: " + apiKey + "\r\n";
+    std::string hdr = build_agent_header_bundle(apiKey);
     std::string body = build_heartbeat_json();
     std::string resp, err;
     if (post_json(server + "/api/heartbeat", body, resp, err, hdr)) {
@@ -4372,7 +4595,7 @@ static bool is_allowed_ipc_query_verb(const std::string& verb) {
 
 static void execute_ipc_query_command(const std::string& cmdId, const std::string& args,
                                       const std::string& server, const std::string& apiKey) {
-  std::string hdr = "x-api-key: " + apiKey + "\r\n";
+  std::string hdr = build_agent_header_bundle(apiKey);
   std::string verb = json_field(args, "verb");
   std::string fieldsRaw = json_field_object(args, "fields");
   if (verb.empty() || !is_allowed_ipc_query_verb(verb)) {
@@ -4454,11 +4677,82 @@ static void execute_ipc_query_command(const std::string& cmdId, const std::strin
                            ipcOk ? BsafeLocalGuiNotify::kStatusCompleted : BsafeLocalGuiNotify::kStatusFailed);
 }
 
+// SECURITY (D7): persistent in-flight / completed cmdId set so that if the
+// manager re-delivers a command after a network blip or service restart we do
+// not execute it twice (dangerous for backup, restore, gc, repack, license-*,
+// shutdown, etc.). Stored in ProgramData\BSAFE\Updater\cmd_dedup.txt as one
+// line per cmdId. We bound the file by retaining only the most recent
+// kCmdDedupKeep entries on every flush.
+static std::mutex g_cmdDedupMtx;
+static std::unordered_set<std::string> g_cmdDedupCache;
+static std::deque<std::string> g_cmdDedupOrder;
+static bool g_cmdDedupLoaded = false;
+static constexpr size_t kCmdDedupKeep = 1024;
+
+static fs::path cmd_dedup_path() { return updater_dir() / L"cmd_dedup.txt"; }
+
+static void cmd_dedup_load_locked() {
+  if (g_cmdDedupLoaded) return;
+  g_cmdDedupLoaded = true;
+  std::ifstream f(cmd_dedup_path(), std::ios::binary);
+  if (!f.good()) return;
+  std::string line;
+  while (std::getline(f, line)) {
+    while (!line.empty() && (line.back() == '\r' || line.back() == '\n')) line.pop_back();
+    if (line.empty()) continue;
+    if (g_cmdDedupCache.insert(line).second) g_cmdDedupOrder.push_back(line);
+    while (g_cmdDedupOrder.size() > kCmdDedupKeep) {
+      g_cmdDedupCache.erase(g_cmdDedupOrder.front());
+      g_cmdDedupOrder.pop_front();
+    }
+  }
+}
+
+static void cmd_dedup_flush_locked() {
+  std::ofstream f(cmd_dedup_path(), std::ios::binary | std::ios::trunc);
+  if (!f.good()) return;
+  for (const auto& id : g_cmdDedupOrder) f << id << '\n';
+}
+
+// Returns true if the cmdId is new (and reserves it). Returns false if we have
+// already seen this cmdId, in which case the caller must skip execution.
+static bool cmd_dedup_reserve(const std::string& cmdId) {
+  if (cmdId.empty()) return true;  // missing id: cannot dedup, let it run
+  std::lock_guard<std::mutex> lock(g_cmdDedupMtx);
+  cmd_dedup_load_locked();
+  if (g_cmdDedupCache.count(cmdId)) return false;
+  g_cmdDedupCache.insert(cmdId);
+  g_cmdDedupOrder.push_back(cmdId);
+  while (g_cmdDedupOrder.size() > kCmdDedupKeep) {
+    g_cmdDedupCache.erase(g_cmdDedupOrder.front());
+    g_cmdDedupOrder.pop_front();
+  }
+  cmd_dedup_flush_locked();
+  return true;
+}
+
 static void execute_remote_command_worker(std::string cmdId, std::string command,
                                          std::string args, std::string planName,
                                          std::string correlationId,
                                          std::string server, std::string apiKey) {
-  std::string hdr = "x-api-key: " + apiKey + "\r\n";
+  std::string hdr = build_agent_header_bundle(apiKey);
+
+  // SECURITY (D7): refuse duplicate execution. The manager will still see an
+  // "ack" + "completed" pair so the command moves out of the pending state
+  // and operators get a clear note in the result message.
+  if (!cmd_dedup_reserve(cmdId)) {
+    append_audit_log("ws_agent: refusing duplicate cmd id=" + cmdId + " cmd=" + command, BsafeStructuredLog::Level::Warn);
+    {
+      std::string resp, err;
+      (void)post_json(server + "/api/commands/" + cmdId + "/ack", "{}", resp, err, hdr);
+    }
+    std::string body = "{\"status\":\"completed\",\"message\":\"" +
+                       json_escape("duplicate cmdId; previous execution suppressed by agent dedup cache") +
+                       "\",\"correlation_id\":\"" + json_escape(correlationId) + "\"}";
+    std::string resp, err;
+    (void)post_json(server + "/api/commands/" + cmdId + "/result", body, resp, err, hdr);
+    return;
+  }
 
   {
     std::string resp, err;
@@ -4674,6 +4968,9 @@ static bool ws_agent_loop(const std::string& server, const std::string& apiKey) 
   std::string agentToken = get_registry_string(HKEY_LOCAL_MACHINE, L"SOFTWARE\\bsafe\\Config", L"AgentToken", "");
   std::wstring hdr = L"X-Api-Key: " + widen_utf8(apiKey) + L"\r\nX-Machine: " + widen_utf8(machine);
   if (!agentToken.empty()) hdr += L"\r\nX-Agent-Token: " + widen_utf8(agentToken);
+  // SECURITY (D5): include protocol_version on the WS upgrade so the manager
+  // can refuse stale agents before any frames are exchanged.
+  hdr += L"\r\nX-Protocol-Version: " + widen_utf8(std::to_string(kAgentProtocolVersion));
   hdr += L"\r\n";
   BOOL ok = WinHttpSendRequest(hRequest, hdr.c_str(), (DWORD)-1L, WINHTTP_NO_REQUEST_DATA, 0, 0, 0);
   if (!ok) {
@@ -4859,6 +5156,20 @@ static bool ws_agent_loop(const std::string& server, const std::string& apiKey) 
             set_registry_string(HKEY_LOCAL_MACHINE, L"SOFTWARE\\bsafe\\Config", L"AgentToken", receivedToken);
             append_audit_log("ws_agent: stored agent token from manager hello");
           }
+          // SECURITY (D5): warn if the manager's protocol range no longer covers
+          // this agent's version. Surfaces upgrade pressure in the audit log
+          // long before the manager starts returning HTTP 426.
+          std::string mgrMin = json_field(msg, "protocol_version_min");
+          std::string mgrCur = json_field(msg, "protocol_version_current");
+          if (!mgrMin.empty() && !mgrCur.empty()) {
+            int mn = -1, mx = -1;
+            try { mn = std::stoi(mgrMin); mx = std::stoi(mgrCur); } catch (...) {}
+            if (mn > 0 && mx > 0 && (kAgentProtocolVersion < mn || kAgentProtocolVersion > mx)) {
+              append_audit_log("ws_agent: protocol version mismatch agent=" + std::to_string(kAgentProtocolVersion) +
+                               " manager=[" + mgrMin + "," + mgrCur + "] - upgrade required",
+                               BsafeStructuredLog::Level::Warn);
+            }
+          }
         } else if (type == "ping") {
           std::lock_guard<std::mutex> lock(wsSendMtx);
           ws_send_text(hWs, "{\"type\":\"pong\"}");
@@ -4914,7 +5225,7 @@ static void agent_comm_loop() {
     // promptly when the Manager restarts.
     try {
       if (ws_agent_loop(server, apiKey)) {
-        std::string hdr = "x-api-key: " + apiKey + "\r\n";
+        std::string hdr = build_agent_header_bundle(apiKey);
         std::string resp, err;
         if (post_json(server + "/api/heartbeat", build_heartbeat_json(), resp, err, hdr))
           touch_manager_heartbeat_ok_tick();
@@ -4943,7 +5254,7 @@ static void agent_comm_loop() {
     }
 
     // Fallback: HTTP polling
-    std::string hdr = "x-api-key: " + apiKey + "\r\n";
+    std::string hdr = build_agent_header_bundle(apiKey);
     bool reachable = false;
     try {
       try_license_refresh_if_due();
@@ -5002,6 +5313,24 @@ static void agent_comm_loop() {
 
 static DWORD WINAPI service_ctrl_handler_ex(DWORD control, DWORD, LPVOID, LPVOID) {
   if (control == SERVICE_CONTROL_STOP || control == SERVICE_CONTROL_SHUTDOWN) {
+    // E5: setting g_stopping causes the cancel callback passed to
+    // RunBsafeStream() to return true. RunBsafeStream then TerminateProcess()
+    // the bsafe.exe child, which is safe with respect to the snapshot
+    // <latest> pointer because:
+    //   * The manifest is written to a .tmp file and only renamed into place
+    //     by AtomicManifest::commit() after every chunk has been written and
+    //     ensure_manifest_index_consistency() succeeded.
+    //   * commit_latest_pointer_or_throw() (cmd_backup.cpp) only runs AFTER
+    //     manifest.commit() AND it now (E5) bails with "Cancelled" if
+    //     g_cancel was set, so a cooperatively cancelled in-process backup
+    //     never publishes a fresh <latest>.
+    //   * WriteLatestPointerAtomic() writes to bsafe.bst.tmp.PID and uses
+    //     MoveFileExW(MOVEFILE_REPLACE_EXISTING|MOVEFILE_WRITE_THROUGH) for
+    //     the atomic swap, so a kill mid-write either leaves the old <latest>
+    //     intact or installs the new one fully (paired with A1's mandatory
+    //     retry+throw on failure).
+    // Together these guarantee that "service stop while a backup is running"
+    // never installs a partial snapshot as the default for restore.
     set_service_state(SERVICE_STOP_PENDING, NO_ERROR, 30000);
     g_stopping.store(true);
     wake_pipe_server_for_shutdown();

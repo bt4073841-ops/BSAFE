@@ -446,6 +446,54 @@ class PdoStore implements LicensingStorageInterface {
         return (bool) $st->fetch();
     }
 
+    private function ensureStripeProcessedEventsTable(): void {
+        $this->pdo->exec('CREATE TABLE IF NOT EXISTS stripe_processed_events (event_id TEXT PRIMARY KEY, event_type TEXT NOT NULL, processed_at TEXT NOT NULL)');
+    }
+
+    /**
+     * Idempotently mark a Stripe webhook event as processed. Returns true if this
+     * was the first time we have seen the event id (caller should perform side
+     * effects), false if the event was already recorded (skip).
+     */
+    public function markStripeEventProcessedIfNew(string $eventId, string $eventType, string $now): bool {
+        $this->ensureStripeProcessedEventsTable();
+        $eventId = trim($eventId);
+        if ($eventId === '') return false;
+        try {
+            $this->pdo->prepare('INSERT INTO stripe_processed_events(event_id, event_type, processed_at) VALUES(?,?,?)')
+                ->execute([$eventId, $eventType, $now]);
+            return true;
+        } catch (Throwable $e) {
+            // PDO throws on UNIQUE conflict. Either way, we've already processed it.
+            return false;
+        }
+    }
+
+    /**
+     * Find a license that was created/extended by a given Stripe payment id.
+     * Searches by checkout session id, payment_intent id, charge id, or invoice id
+     * across both 'stripe' and 'stripe_invoice' provider rows.
+     */
+    public function findLicenseByStripePaymentId(string $stripeId): ?array {
+        $stripeId = trim($stripeId);
+        if ($stripeId === '') return null;
+        $st = $this->pdo->prepare('SELECT l.id AS id, l.license_key AS licenseKey, l.user_id AS userId, l.status AS status, p.id AS paymentId, p.provider AS provider, p.amount_cents AS amountCents FROM payments p JOIN licenses l ON l.id = p.license_id WHERE p.provider IN (\'stripe\', \'stripe_invoice\') AND p.provider_payment_id = ? LIMIT 1');
+        $st->execute([$stripeId]);
+        $row = $st->fetch(PDO::FETCH_ASSOC);
+        return $row ?: null;
+    }
+
+    /**
+     * Mark a license as refunded/disputed: set status='refunded', clear future
+     * expiry, and stamp updated_at. Existing activations are left in place so
+     * the agent will get an explicit refusal on the next refresh rather than
+     * silently appearing to "still be activated".
+     */
+    public function markLicenseRefunded(string $licenseId, string $reason, string $now): void {
+        $this->pdo->prepare('UPDATE licenses SET status = ?, expires_at = ? WHERE id = ?')
+            ->execute(['refunded', $now, $licenseId]);
+    }
+
     public function createLicenseAndPaymentIfNew(array $params): array {
         $this->ensureStripeBillingSchema();
         $provider = $params['paymentProvider'] ?? '';
@@ -516,6 +564,21 @@ class PdoStore implements LicensingStorageInterface {
             }
         } catch (Throwable $e) {
             $this->pdo->rollBack();
+            // B3: race-safe duplicate. The unique index on (provider, provider_payment_id)
+            // can fire if two concurrent webhooks (or webhook + success-page fallback)
+            // race past the hasPaymentByProviderId() check. Treat as a duplicate, not a
+            // crash; let the caller render the existing license to the user.
+            $msg = $e->getMessage();
+            if (stripos($msg, 'UNIQUE') !== false && stripos($msg, 'provider') !== false) {
+                $existing = null;
+                try {
+                    $st = $this->pdo->prepare('SELECT l.license_key FROM payments p JOIN licenses l ON l.id = p.license_id WHERE p.provider = ? AND p.provider_payment_id = ? LIMIT 1');
+                    $st->execute([$provider, $providerId]);
+                    $row = $st->fetch(PDO::FETCH_ASSOC);
+                    $existing = $row ? (string) $row['license_key'] : null;
+                } catch (Throwable $ee) { /* ignore */ }
+                return ['created' => false, 'licenseKey' => $existing, 'duplicate' => true];
+            }
             throw $e;
         }
         if ($out && !empty($out['created']) && $stripeCustomerId !== '') {

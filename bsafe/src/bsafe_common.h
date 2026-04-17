@@ -36,7 +36,16 @@ std::string  narrow(const std::wstring& w);
 std::wstring widen(const std::string& s);
 
 std::wstring iso_utc_now();
+// NetBIOS computer name. Used for human-friendly labels and report display.
 std::wstring get_machine_name();
+// SECURITY (D6): canonical agent identity sent on the wire to the manager
+// (X-Machine header, "machine" JSON field). On Windows this is the stable
+// DPAPI-protected GUID written to HKLM\SOFTWARE\bsafe\Config\MachineIdProtected
+// by the service. Falls back to the NetBIOS name only if the protected value
+// cannot be read or decrypted (e.g. fresh install before the service has run
+// once). Keeping this distinct from get_machine_name() means renaming the
+// host or cloning the registry no longer silently re-binds activity history.
+std::string get_stable_machine_id();
 
 void ensure_dir(const fs::path& p);
 void ensure_parent_dir(const fs::path& p);
