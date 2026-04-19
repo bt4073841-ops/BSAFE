@@ -21,7 +21,7 @@ All paths under `HKLM\SOFTWARE\bsafe` (64-bit). Set by the installer or at runti
 | `SOFTWARE\bsafe\Config` | `MachineIdProtected` | DPAPI-encrypted GUID used as the canonical machine identity in all manager traffic (`X-Machine`, `register`, `heartbeat`, command poll). Generated on first agent run; persists across hostname changes and VM clones. The NetBIOS name is sent separately as `label` for display. Delete this value AND `MachineIdPlain` to force a fresh identity (e.g. during VM template provisioning). See `docs/developer/SAFETY_HARDENING.md` (D6). |
 | `SOFTWARE\bsafe\Config` | `MachineIdPlain` | Plain-text fallback for `MachineIdProtected` when DPAPI is unavailable. |
 | `SOFTWARE\bsafe\Config` | `UpdateChannel` | e.g. `stable`. |
-| `SOFTWARE\bsafe\Config` | `SigningPolicy` | e.g. `sha256-required`. |
+| `SOFTWARE\bsafe\Config` | `SigningPolicy` | One of `authenticode+sha256` (default, recommended), `authenticode`, `sha256-required`, or `none`. `none` is refused at runtime unless the service environment has `BSAFE_ALLOW_UNSIGNED_UPDATES=1` (lab/dev only). |
 | `SOFTWARE\bsafe\Config` | `ServiceFailureActionsEnabled` | 0 or 1. |
 | `SOFTWARE\bsafe\Config` | `ServiceFailureRestartDelaySec` | e.g. 60. |
 | `SOFTWARE\bsafe\Config` | `SchedulerCatchupMinutes` | Integer 0–30. Grace window (in minutes) after a scheduled backup slot is missed. If the service was not polling at the exact scheduled minute (e.g. due to a brief UNC/network hiccup), the scheduler will still start the plan within this many minutes of the slot. Default 5. 0 disables catch-up. Configurable via GUI (Reports tab) or CLI (`scheduler-catchup-get` / `scheduler-catchup-set`). |

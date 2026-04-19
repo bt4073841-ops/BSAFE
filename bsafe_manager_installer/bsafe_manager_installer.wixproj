@@ -6,7 +6,9 @@
     <OutputType>Package</OutputType>
     <InstallerPlatform>x64</InstallerPlatform>
     <SuppressIces>ICE61;ICE03</SuppressIces>
-    <SuppressValidation Condition=" '$(SuppressValidation)' == '' ">true</SuppressValidation>
+    <!-- ICE validation policy: see bsafe_installer.wixproj (audit W3.13). -->
+    <SuppressValidation Condition=" '$(SuppressValidation)' == '' and '$(Configuration)' != 'Release' ">true</SuppressValidation>
+    <SuppressValidation Condition=" '$(SuppressValidation)' == '' ">false</SuppressValidation>
     <BsafeWebsite Condition="'$(BsafeWebsite)' == ''">https://www.bsafesoft.com</BsafeWebsite>
     <BsafeBinDir>$(BsafeArtifactRoot)\native\x64\$(Configuration)\</BsafeBinDir>
     <BsafeManagerExe>$(BsafeBinDir)bsafe_manager.exe</BsafeManagerExe>

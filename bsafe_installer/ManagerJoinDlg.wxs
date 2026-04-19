@@ -24,8 +24,13 @@
         <Control Id="BackBtn" Type="PushButton" X="180" Y="243" Width="56" Height="17" Text="&amp;Back">
           <Publish Event="NewDialog" Value="WelcomeDlg" />
         </Control>
-        <!-- Next is disabled; use Upgrade or Uninstall. -->
-        <Control Id="NextBtn" Type="PushButton" X="236" Y="243" Width="56" Height="17" Text="&amp;Next" DisableCondition="1=1" />
+        <!-- Next is permanently disabled (use Upgrade or Uninstall). The
+             never-firing Publish below exists only so ICE17 sees a row in
+             the ControlEvent table for this PushButton. Without it, ICE17
+             rejects "Do Nothing" buttons and Release validation fails. -->
+        <Control Id="NextBtn" Type="PushButton" X="236" Y="243" Width="56" Height="17" Text="&amp;Next" DisableCondition="1=1">
+          <Publish Property="BSAFE_NEXT_BTN_NOOP" Value="0" Condition="0=1" />
+        </Control>
         <Control Id="CancelBtn" Type="PushButton" X="304" Y="243" Width="56" Height="17" Cancel="yes" Text="Cancel">
           <Publish Event="SpawnDialog" Value="CancelDlg" />
         </Control>

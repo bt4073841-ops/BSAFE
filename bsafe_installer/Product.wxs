@@ -53,7 +53,15 @@
     <Property Id="BSAFE_UPDATE_CHANNEL" Value="stable">
       <RegistrySearch Id="SearchExistingUpdateChannel" Root="HKLM" Key="Software\bsafe\Config" Name="UpdateChannel" Type="raw" Bitness="always64" />
     </Property>
-    <Property Id="BSAFE_SIGNING_POLICY" Value="sha256-required">
+    <!-- W3.15: default to authenticode+sha256 (publisher trust + content
+         integrity), not sha256-only. sha256-only proves "matches the
+         manifest the manager sent", but says nothing about who built
+         the binary, so a compromised manager could push any MSI of its
+         choosing. Operators who need to override (e.g. internal CA-only
+         deployments) can downgrade via:
+           reg add HKLM\Software\bsafe\Config /v SigningPolicy /t REG_SZ /d sha256-required
+         The "none" value is rejected at runtime in release builds. -->
+    <Property Id="BSAFE_SIGNING_POLICY" Value="authenticode+sha256">
       <RegistrySearch Id="SearchExistingSigningPolicy" Root="HKLM" Key="Software\bsafe\Config" Name="SigningPolicy" Type="raw" Bitness="always64" />
     </Property>
     <Property Id="BSAFE_SERVICE_FAILURE_ENABLED" Value="1">

@@ -6,8 +6,17 @@
     <OutputType>Package</OutputType>
     <InstallerPlatform>x64</InstallerPlatform>
     <SuppressIces>ICE61;ICE03</SuppressIces>
-    <!-- Suppress ICE validation to avoid 1631 when build context cannot access Windows Installer API (e.g. IDE, some CI). Set to false to re-enable. -->
-    <SuppressValidation Condition=" '$(SuppressValidation)' == '' ">true</SuppressValidation>
+    <!--
+      ICE validation policy:
+        - Debug / IDE / dev builds default to suppressed (avoids 1631 when
+          the build host cannot talk to the Windows Installer API, e.g.
+          containerised CI without msiexec, or local design-time builds).
+        - Release builds default to validated (audit W3.13). Override with
+          /p:SuppressValidation=true if you genuinely cannot run the ICEs
+          in your CI image.
+    -->
+    <SuppressValidation Condition=" '$(SuppressValidation)' == '' and '$(Configuration)' != 'Release' ">true</SuppressValidation>
+    <SuppressValidation Condition=" '$(SuppressValidation)' == '' ">false</SuppressValidation>
     <BsafeWebsite Condition="'$(BsafeWebsite)' == '' and '$(BSAFE_PORTAL_URL)' != ''">$(BSAFE_PORTAL_URL)</BsafeWebsite>
     <BsafeWebsite Condition="'$(BsafeWebsite)' == ''">https://www.bsafesoft.com</BsafeWebsite>
     <BsafeBinDir>$(BsafeArtifactRoot)\native\x64\$(Configuration)\</BsafeBinDir>

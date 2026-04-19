@@ -62,7 +62,7 @@
           <tr><td><code>InstalledVersion</code></td><td>Set from build (<code>Directory.Build.props</code> / WiX <code>BSAFE_VERSION</code>), not a fixed literal</td></tr>
           <tr><td><code>UpdateChannel</code></td><td><code>stable</code></td></tr>
           <tr><td><code>ConfigSchemaVersion</code></td><td><code>1</code></td></tr>
-          <tr><td><code>SigningPolicy</code></td><td><code>sha256-required</code></td></tr>
+          <tr><td><code>SigningPolicy</code></td><td><code>authenticode+sha256</code> (audit W3.15: default raised from <code>sha256-required</code>; <code>none</code> is refused at runtime unless <code>BSAFE_ALLOW_UNSIGNED_UPDATES=1</code> is in the service environment)</td></tr>
           <tr><td><code>LocalIpcTrustMode</code></td><td><code>enforced</code> (upgrade-safe: not overwritten if already set)</td></tr>
           <tr><td><code>ServiceFailureActionsEnabled</code></td><td><code>1</code></td></tr>
           <tr><td><code>ServiceFailureRestartDelaySec</code></td><td><code>60</code></td></tr>

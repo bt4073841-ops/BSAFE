@@ -3355,16 +3355,37 @@ static BsafeIpc::Message handle_request(const BsafeIpc::Message& req) {
       return make_result(false, "download failed: " + err, "", 2, "error.update.download_failed");
     }
     // SigningPolicy values:
-    //   "sha256-required"       - server must supply sha256, hash is verified (default)
+    //   "authenticode+sha256"   - both Authenticode and sha256 are required (default, audit W3.15)
     //   "authenticode"          - MSI must have a valid Authenticode signature
-    //   "authenticode+sha256"   - both Authenticode and sha256 are required
-    //   "none"                  - no verification (dev/testing only)
-    std::string sigPolicy = get_registry_string(HKEY_LOCAL_MACHINE, L"SOFTWARE\\bsafe\\Config", L"SigningPolicy", "sha256-required");
+    //   "sha256-required"       - server must supply sha256, hash is verified
+    //                             (weaker than authenticode: proves "matches
+    //                              manifest", does NOT prove publisher trust)
+    //   "none"                  - no verification. Refused at runtime unless
+    //                             BSAFE_ALLOW_UNSIGNED_UPDATES=1 is set in the
+    //                             service environment. Lab/dev only.
+    std::string sigPolicy = get_registry_string(HKEY_LOCAL_MACHINE, L"SOFTWARE\\bsafe\\Config", L"SigningPolicy", "authenticode+sha256");
+    if (sigPolicy == "none") {
+      char allow[16] = {0};
+      DWORD allowLen = GetEnvironmentVariableA("BSAFE_ALLOW_UNSIGNED_UPDATES", allow, sizeof(allow));
+      bool dev_override = (allowLen > 0 && allowLen < sizeof(allow) && std::string(allow) == "1");
+      if (!dev_override) {
+        append_audit_log(
+            "update: SigningPolicy=none rejected (set BSAFE_ALLOW_UNSIGNED_UPDATES=1 in the service environment for dev/lab use only)",
+            BsafeStructuredLog::Level::Error);
+        st.lastError = "SigningPolicy=none is not allowed without BSAFE_ALLOW_UNSIGNED_UPDATES=1";
+        write_update_state(st);
+        set_update_status("verify_failed");
+        return make_result(false,
+                           "SigningPolicy=none is not allowed in release builds; set BSAFE_ALLOW_UNSIGNED_UPDATES=1 service env for lab use",
+                           "", 2, "error.update.signing_policy_none_rejected");
+      }
+      append_audit_log(
+          "update: SigningPolicy=none honoured because BSAFE_ALLOW_UNSIGNED_UPDATES=1 (MSI not verified)",
+          BsafeStructuredLog::Level::Warn);
+    }
     bool needSha256 = (sigPolicy == "sha256-required" || sigPolicy == "authenticode+sha256");
     bool needAuthenticode = (sigPolicy == "authenticode" || sigPolicy == "authenticode+sha256");
     std::string authSubject = get_registry_string(HKEY_LOCAL_MACHINE, L"SOFTWARE\\bsafe\\Config", L"SigningSubject", "");
-    if (sigPolicy == "none")
-      append_audit_log("update: SigningPolicy=none (MSI not verified)", BsafeStructuredLog::Level::Warn);
 
     if (st.pendingSha256.empty() && needSha256) {
       st.lastError = "server did not provide sha256 and SigningPolicy requires it";

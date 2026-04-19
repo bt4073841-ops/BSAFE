@@ -1,12 +1,17 @@
 name: Licensing PHP Tests
 
+# Audit W3.14: previously this workflow only ran when files under
+# licensing-php/** changed. That meant cross-cutting refactors (e.g. JWT
+# verifier shared with the agent, or schema migrations renamed in
+# tests/) silently bypassed the licensing test suite. Run on every PR
+# to main and every push.
 on:
   push:
-    paths:
-      - 'licensing-php/**'
   pull_request:
-    paths:
-      - 'licensing-php/**'
+
+concurrency:
+  group: licensing-php-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   test:
@@ -17,6 +22,14 @@ jobs:
         uses: shivammathur/setup-php@v2
         with:
           php-version: '8.2'
+          extensions: pdo_sqlite, sqlite3, mbstring, openssl
+      - name: PHP syntax sweep (licensing-php/**)
+        run: |
+          fail=0
+          while IFS= read -r f; do
+            php -l "$f" >/dev/null || fail=1
+          done < <(find licensing-php -type f -name '*.php')
+          exit "$fail"
       - name: Run all unit tests
         run: php licensing-php/tests/run_all.php
         working-directory: .

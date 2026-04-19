@@ -405,3 +405,16 @@ bsafe_recovery_linux/build-ci/
 bsafe_recovery_linux/build-no-ssl/
 build-linux-recovery-test/
 build-linux-recovery-nossl/
+
+# vcpkg manifest-mode install tree (audit W3.12). The committed binaries
+# under third_party/curl/lib are the authoritative copy for default builds;
+# vcpkg_installed/ is a regeneratable cache produced by `vcpkg install`.
+vcpkg_installed/
+
+# Bootstrap secret printed on first manager start (audit W1.1).
+# Operators are expected to copy and delete it.
+initial_admin_credentials.txt
+bsafe_manager/initial_admin_credentials.txt
+
+# Scratch file used to pass long commit messages through PowerShell.
+.tmp_commit_msg.txt

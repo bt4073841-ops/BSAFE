@@ -27,6 +27,42 @@ jobs:
         with:
           msbuild-architecture: x64
 
+      # Audit W3.12: vcpkg manifest-mode install with binary caching.
+      # The committed third_party/curl/lib/*.lib is the authoritative copy
+      # for the default Windows build (so contributors without vcpkg can
+      # still build), but CI verifies that the manifest baseline still
+      # produces a buildable tree and that we have not silently drifted.
+      # Cache key follows GitHub Actions vcpkg recipe.
+      - name: Setup vcpkg
+        if: hashFiles('vcpkg.json') != ''
+        shell: pwsh
+        run: |
+          if (-not (Test-Path "$env:USERPROFILE\vcpkg")) {
+            git clone --depth 1 https://github.com/microsoft/vcpkg.git "$env:USERPROFILE\vcpkg"
+          }
+          & "$env:USERPROFILE\vcpkg\bootstrap-vcpkg.bat" -disableMetrics
+          "VCPKG_ROOT=$env:USERPROFILE\vcpkg" | Out-File -FilePath $env:GITHUB_ENV -Append
+          "VCPKG_BINARY_SOURCES=clear;files,${{ github.workspace }}\vcpkg-cache,readwrite" | Out-File -FilePath $env:GITHUB_ENV -Append
+
+      - name: Cache vcpkg packages
+        if: hashFiles('vcpkg.json') != ''
+        uses: actions/cache@v4
+        with:
+          path: ${{ github.workspace }}\vcpkg-cache
+          key: vcpkg-x64-windows-static-${{ hashFiles('vcpkg.json') }}
+          restore-keys: |
+            vcpkg-x64-windows-static-
+
+      - name: Verify vcpkg manifest builds (curl + zlib, x64-windows-static)
+        if: hashFiles('vcpkg.json') != ''
+        shell: pwsh
+        run: |
+          & "$env:VCPKG_ROOT\vcpkg.exe" install --triplet x64-windows-static --x-manifest-root="${{ github.workspace }}" --x-install-root="${{ github.workspace }}\vcpkg_installed"
+          if ($LASTEXITCODE -ne 0) {
+            Write-Error "vcpkg install failed: the pinned baseline in vcpkg.json no longer produces a buildable tree."
+            exit 1
+          }
+
       - name: Restore (solution)
         run: msbuild BSAFE.sln /t:Restore /p:Configuration=Release /p:Platform=x64 /v:minimal
 
@@ -42,6 +78,13 @@ jobs:
 
       - name: dotnet test (BuildIntegrity + CLI golden + script checks)
         run: dotnet test tests\BSAFE.BuildIntegrity.Tests\BSAFE.BuildIntegrity.Tests.csproj -c Release --verbosity normal --results-directory "${{ github.workspace }}/artifacts/ci-test-results" --logger "trx;LogFileName=windows-msbuild.trx"
+
+      # Audit W3.14: PeBuilder tests must run on every PR. They were previously
+      # only built (as a side effect of the solution build) but never executed,
+      # so regressions in WinPE bundle layout / ADK probe / USB enumeration could
+      # ship undetected.
+      - name: dotnet test (PeBuilder)
+        run: dotnet test tests\BSAFE.PeBuilder.Tests\BSAFE.PeBuilder.Tests.csproj -c Release --verbosity normal --results-directory "${{ github.workspace }}/artifacts/ci-test-results" --logger "trx;LogFileName=pebuilder.trx"
 
       - name: Upload test results
         uses: actions/upload-artifact@v4
