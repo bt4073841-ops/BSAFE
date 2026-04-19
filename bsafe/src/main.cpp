@@ -273,18 +273,46 @@ int main(int argc, char** argv) {
     if (!a.noReg)
       Recovery::EnsureRecoveryRegistryKeys();
 
-    // Global help: "bsafe.exe help"
-    if (a.cmd == "help" && !a.help) {
+    // Explicit help is documentation, not an error, so route it to stdout.
+    // PrintHelp/PrintCommandHelp historically write to std::cerr (used for
+    // both intentional --help and the "fall through on bad args" path); the
+    // rdbuf swap below keeps that behavior for error paths but lets
+    // `bsafe.exe help` and `bsafe.exe <cmd> --help` pipe to stdout, which is
+    // what build-integrity tests and ordinary `bsafe help foo | less` expect.
+    auto print_help_stdout = [](){
+      auto* old_cerr_buf = std::cerr.rdbuf(std::cout.rdbuf());
       PrintHelp();
+      std::cerr.rdbuf(old_cerr_buf);
+    };
+    auto print_command_help_stdout = [](const std::string& cmd){
+      auto* old_cerr_buf = std::cerr.rdbuf(std::cout.rdbuf());
+      PrintCommandHelp(cmd);
+      std::cerr.rdbuf(old_cerr_buf);
+    };
+
+    // Global help: "bsafe.exe help"
+    // "bsafe.exe help <topic>" - args parser captures the topic in a.subcmd.
+    if (a.cmd == "help" && !a.help) {
+      if (!a.subcmd.empty()) {
+        if (command_has_help(a.subcmd) ||
+            a.subcmd == "restore-vhdx" || a.subcmd == "restore-vhd" ||
+            a.subcmd == "restore-iso"  || a.subcmd == "restore-img" ||
+            a.subcmd == "restore-raw")
+          print_command_help_stdout(a.subcmd);
+        else
+          print_help_stdout();
+        return 0;
+      }
+      print_help_stdout();
       return 0;
     }
 
     // Command-specific help
     if (a.help) {
       if (command_has_help(a.cmd))
-        PrintCommandHelp(a.cmd);
+        print_command_help_stdout(a.cmd);
       else
-        PrintHelp();
+        print_help_stdout();
       return 0;
     }
 

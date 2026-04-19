@@ -43,6 +43,28 @@
     <Property Id="EXISTING_MANAGER_SKIP_CERT">
       <RegistrySearch Id="SearchExistingMgrSkipCert" Root="HKLM" Key="Software\bsafe\Config" Name="ManagerSkipCertVerify" Type="raw" Bitness="always64" />
     </Property>
+    <!-- Service-config defaults that survive upgrades.
+         Each Property declares the install-time fallback (the value used on
+         a fresh install). The nested RegistrySearch overrides the Property
+         value with the existing registry value if one is already present.
+         The cmpServiceConfigDefaults / cmpLocalIpcTrustModeDefault components
+         then write [Property] back to the registry, which is a no-op rewrite
+         on upgrade and a default-seed on first install. -->
+    <Property Id="BSAFE_UPDATE_CHANNEL" Value="stable">
+      <RegistrySearch Id="SearchExistingUpdateChannel" Root="HKLM" Key="Software\bsafe\Config" Name="UpdateChannel" Type="raw" Bitness="always64" />
+    </Property>
+    <Property Id="BSAFE_SIGNING_POLICY" Value="sha256-required">
+      <RegistrySearch Id="SearchExistingSigningPolicy" Root="HKLM" Key="Software\bsafe\Config" Name="SigningPolicy" Type="raw" Bitness="always64" />
+    </Property>
+    <Property Id="BSAFE_SERVICE_FAILURE_ENABLED" Value="1">
+      <RegistrySearch Id="SearchExistingSvcFailureEnabled" Root="HKLM" Key="Software\bsafe\Config" Name="ServiceFailureActionsEnabled" Type="raw" Bitness="always64" />
+    </Property>
+    <Property Id="BSAFE_SERVICE_FAILURE_DELAY" Value="60">
+      <RegistrySearch Id="SearchExistingSvcFailureDelay" Root="HKLM" Key="Software\bsafe\Config" Name="ServiceFailureRestartDelaySec" Type="raw" Bitness="always64" />
+    </Property>
+    <Property Id="BSAFE_LOCAL_IPC_TRUST_MODE" Value="enforced">
+      <RegistrySearch Id="SearchExistingLocalIpcTrustMode" Root="HKLM" Key="Software\bsafe\Config" Name="LocalIpcTrustMode" Type="raw" Bitness="always64" />
+    </Property>
     <!-- BSAFE_UPGRADE_DISABLED is set only when there is no prior install (meaning "not an upgrade scenario" for choice UI). Name is historical; it does not mean "upgrade is forbidden" when a product is already installed. -->
     <SetProperty Id="BSAFE_UPGRADE_DISABLED" Value="1" After="AppSearch" Sequence="both"
       Condition="NOT BSAFE_CURRENT_INSTALL_EXISTS" />
@@ -147,15 +169,22 @@
           <RegistryValue Root="HKLM" Key="Software\bsafe\Config" Name="InstalledVersion" Type="string" Value="$(var.BSAFE_VERSION)" />
           <RegistryValue Root="HKLM" Key="Software\bsafe\Config" Name="ConfigSchemaVersion" Type="string" Value="1" />
         </Component>
-        <!-- No condition: always write defaults. Conditions caused values to be lost on upgrade
-             (AppSearch sees existing values -> condition false -> new product skips component ->
-             RemoveExistingProducts removes old component -> values gone). These are stable defaults
-             that the service reads; user customization can be re-applied after upgrade if needed. -->
+        <!-- Service configuration defaults.
+             These values seed sensible behaviour on a fresh install (e.g.
+             stable update channel, signed-update enforcement, service
+             failure recovery). Pure unconditional writes were incorrect:
+             they overwrote operator changes on every upgrade, which made
+             this a P0 in the audit. We now use AppSearch + RegistrySearch
+             to load any existing value into a Property, and the component
+             writes the Property. On a fresh install the search misses and
+             the property keeps its declared default; on an upgrade the
+             search finds the customer's value and the write becomes a
+             no-op rewrite of the same data. -->
         <Component Id="cmpServiceConfigDefaults" Guid="F1AC3B28-7F9B-4D72-8E15-DA3E3CCF6A01" Bitness="always64">
-          <RegistryValue Root="HKLM" Key="Software\bsafe\Config" Name="UpdateChannel" Type="string" Value="stable" KeyPath="yes" />
-          <RegistryValue Root="HKLM" Key="Software\bsafe\Config" Name="SigningPolicy" Type="string" Value="sha256-required" />
-          <RegistryValue Root="HKLM" Key="Software\bsafe\Config" Name="ServiceFailureActionsEnabled" Type="string" Value="1" />
-          <RegistryValue Root="HKLM" Key="Software\bsafe\Config" Name="ServiceFailureRestartDelaySec" Type="string" Value="60" />
+          <RegistryValue Root="HKLM" Key="Software\bsafe\Config" Name="UpdateChannel" Type="string" Value="[BSAFE_UPDATE_CHANNEL]" KeyPath="yes" />
+          <RegistryValue Root="HKLM" Key="Software\bsafe\Config" Name="SigningPolicy" Type="string" Value="[BSAFE_SIGNING_POLICY]" />
+          <RegistryValue Root="HKLM" Key="Software\bsafe\Config" Name="ServiceFailureActionsEnabled" Type="string" Value="[BSAFE_SERVICE_FAILURE_ENABLED]" />
+          <RegistryValue Root="HKLM" Key="Software\bsafe\Config" Name="ServiceFailureRestartDelaySec" Type="string" Value="[BSAFE_SERVICE_FAILURE_DELAY]" />
         </Component>
         <Component Id="cmpBsafeLocalLauncher" Guid="30E75BEA-B37B-445E-B7F6-90EAF8854D89" Bitness="always64">
           <File Id="filBsafeLocalLauncher" Source="$(var.BSAFE_LOCAL_DIR)bsafe_ui.exe" Name="bsafe_ui.exe" KeyPath="yes" />
@@ -184,8 +213,13 @@
           <RegistryValue Root="HKLM" Key="Software\bsafe\Config" Name="ManagerApiKey" Type="string" Value="[MANAGER_JOIN_KEY]" />
           <RegistryValue Root="HKLM" Key="Software\bsafe\Config" Name="ManagerSkipCertVerify" Type="integer" Value="[MANAGER_SKIP_CERT_VERIFY]" />
         </Component>
+        <!-- LocalIpcTrustMode default is "enforced" (named-pipe caller must be
+             LocalSystem or elevated Administrator). Same upgrade-preservation
+             pattern as cmpServiceConfigDefaults: AppSearch loads any existing
+             customer value into BSAFE_LOCAL_IPC_TRUST_MODE; we write that
+             property. This keeps operator changes intact on upgrade. -->
         <Component Id="cmpLocalIpcTrustModeDefault" Guid="A4C92391-03D4-4B48-BB1C-4A20296F7725" Bitness="always64">
-          <RegistryValue Root="HKLM" Key="Software\bsafe\Config" Name="LocalIpcTrustMode" Type="string" Value="enforced" KeyPath="yes" />
+          <RegistryValue Root="HKLM" Key="Software\bsafe\Config" Name="LocalIpcTrustMode" Type="string" Value="[BSAFE_LOCAL_IPC_TRUST_MODE]" KeyPath="yes" />
         </Component>
         <Component Id="cmpThirdPartyNotices" Guid="B7E3A210-5F8C-4D19-A2B4-6C9E0F1D3A5B" Bitness="always64">
           <File Id="filThirdPartyNotices" Source="..\THIRD_PARTY_NOTICES.txt" Name="THIRD_PARTY_NOTICES.txt" KeyPath="yes" />

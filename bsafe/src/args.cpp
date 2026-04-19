@@ -81,6 +81,16 @@ Args ParseArgs(int argc, char** argv) {
       i++;
     }
   }
+  // "bsafe.exe help <topic>" - capture the topic so main.cpp can dispatch
+  // PrintCommandHelp(topic). Without this, the loop below would throw
+  // "Unknown arg: <topic>" and operators would never see per-command help.
+  if (a.cmd == "help" && i < argc) {
+    std::string s = argv[i];
+    if (!s.empty() && s[0] != '-') {
+      a.subcmd = s;
+      i++;
+    }
+  }
 
   for (; i < argc; ++i) {
     std::string k = argv[i];
@@ -165,6 +175,7 @@ Args ParseArgs(int argc, char** argv) {
     else if (k == "--count") a.reportCount = (uint32_t)parse_u64(widen(need("--count")));
     else if (k == "--api-key") a.serverApiKey = need("--api-key");
     else if (k == "--server-url") a.serverUrl = need("--server-url");
+    else if (k == "--pairing-secret") a.serverPairingSecret = need("--pairing-secret");
     else if (k == "--dont-verify-cert") a.dontVerifyCert = true;
     else if (k == "--report-email-to") a.reportEmailTo = need("--report-email-to");
     else if (k == "--report-email-from") a.reportEmailFrom = need("--report-email-from");
@@ -274,7 +285,7 @@ COMMANDS:
   set-repo-encrypt-password   Store repo encryption password in Credential Manager (--repo [--pass <password>]; omit --pass to read from stdin)
   delete-repo-encrypt-password Remove stored repo encryption password (--repo)
   report           Show recent operation reports (--repo, --count N)
-  set-server       Configure dashboard server URL + API key (machine-level; optional --repo override)
+  set-server       Configure dashboard server URL + API key (machine-level; optional --repo override; first connect needs --pairing-secret from manager admin)
   unset-server     Disconnect dashboard server (repo-level or machine-level) and unregister this agent
   plan-add         Add backup plan (--repo --name --plan-type [--schedule-mode --schedule-time])
   plan-update      Update backup plan (--repo --name ... [--schedule-mode --schedule-time])
@@ -316,7 +327,16 @@ EXAMPLES:
 )";
 }
 
-void PrintCommandHelp(const std::string& cmd) {
+void PrintCommandHelp(const std::string& cmd_in) {
+  // restore-vhdx isn't a separate command (you call `restore --format vhdx`),
+  // but operators frequently look up help by output format. Route them to the
+  // restore help, which already documents --format vhdx and --force.
+  std::string cmd = cmd_in;
+  if (cmd == "restore-vhdx" || cmd == "restore-vhd" ||
+      cmd == "restore-iso"  || cmd == "restore-img" ||
+      cmd == "restore-raw") {
+    cmd = "restore";
+  }
 #ifdef BSAFE_RECOVERY_PE
   if (cmd == "restore" || cmd == "list" || cmd == "verify" || cmd == "get" || cmd == "export-wim" || cmd == "browse" ||
       cmd == "repo-preview" || cmd == "list-disk-volumes") {

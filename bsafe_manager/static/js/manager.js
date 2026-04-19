@@ -1408,9 +1408,30 @@ function renderMachineLogs() {
 // ---------------------------------------------------------------------------
 // Render: manager setup box (Connection Key)
 // ---------------------------------------------------------------------------
+// Fetch the raw API key from the server. Requires admin role and is audited
+// server-side. Caches in managerCfg.apiKey for subsequent UI flows.
+async function revealApiKey() {
+  var res = await api('GET', API + '/manager/config?reveal=1');
+  if (!res.ok) {
+    var msg = (res.data && res.data.error && res.data.error.message)
+      ? res.data.error.message
+      : ('HTTP ' + (res.status || 0));
+    showToast('Could not reveal API key: ' + msg, 'error');
+    return null;
+  }
+  if (!managerCfg) managerCfg = {};
+  managerCfg.apiKey = res.data.apiKey || '';
+  managerCfg.apiKeyMasked = res.data.apiKeyMasked || managerCfg.apiKeyMasked || '';
+  return managerCfg.apiKey;
+}
+
 async function copySetupApiKey() {
   var t = (managerCfg && managerCfg.apiKey) ? managerCfg.apiKey : '';
-  if (!t) { showToast('Nothing to copy', 'warning'); return; }
+  if (!t) {
+    t = await revealApiKey();
+    if (!t) return;
+    renderManagerSetup();
+  }
   try {
     if (navigator.clipboard && navigator.clipboard.writeText) {
       await navigator.clipboard.writeText(t);
@@ -1433,17 +1454,45 @@ async function copySetupApiKey() {
   showToast('Could not copy (clipboard blocked)', 'error');
 }
 
+async function revealSetupApiKey() {
+  var k = await revealApiKey();
+  if (k) {
+    renderManagerSetup();
+    showToast('Connection Key revealed (audited).', 'info');
+  }
+}
+
+async function revealSettingsApiKey() {
+  var k = await revealApiKey();
+  if (!k) return;
+  showToast('Connection Key revealed (audited).', 'info');
+  // Re-run the settings load to repaint with the now-cached raw key.
+  loadSettings();
+  var btn = document.getElementById('settingsApiKeyRevealBtn');
+  if (btn) btn.style.display = 'none';
+}
+
 function renderManagerSetup() {
   var el = document.getElementById('managerSetupBox');
   if (!el) return;
-  if (!canOperateAgents() || !managerCfg || !managerCfg.apiKey) { el.style.display = 'none'; return; }
+  var hasKeyInfo = managerCfg && (managerCfg.apiKey || managerCfg.apiKeyMasked);
+  if (!canOperateAgents() || !hasKeyInfo) { el.style.display = 'none'; return; }
   el.style.display = '';
+  var displayValue = (managerCfg && managerCfg.apiKey)
+    ? managerCfg.apiKey
+    : ((managerCfg && managerCfg.apiKeyMasked) ? managerCfg.apiKeyMasked : '');
+  var revealed = !!(managerCfg && managerCfg.apiKey);
   el.innerHTML =
     '<h3>Agent Setup</h3>'
-    + '<div class="detail">Use this Connection Key when enrolling agents.</div>'
+    + '<div class="detail">Use this Connection Key when enrolling agents.'
+    + (revealed ? ' <strong>Visible.</strong>' : ' Click <em>Reveal</em> to show the full key (admin only, audited).')
+    + '</div>'
     + '<div class="setup-row setup-row-key">'
     + '<label for="setupApiKeyField">Connection Key</label>'
-    + '<input id="setupApiKeyField" class="input-api-key" type="text" readonly value="' + escHtml(managerCfg.apiKey) + '">'
+    + '<input id="setupApiKeyField" class="input-api-key" type="text" readonly value="' + escHtml(displayValue) + '">'
+    + (revealed
+        ? ''
+        : '<button type="button" class="btn btn-ghost btn-sm setup-copy-btn" onclick="revealSetupApiKey()" title="Reveal full key (admin)">Reveal</button>')
     + '<button type="button" class="btn btn-ghost btn-sm setup-copy-btn" onclick="copySetupApiKey()" title="Copy Connection Key">Copy</button>'
     + '</div>';
 }
@@ -4382,9 +4431,15 @@ async function loadSettings() {
     var dataDirEl = document.getElementById('settingsDataDir');
     var tlsEl = document.getElementById('settingsTls');
     var agentCountEl = document.getElementById('settingsAgentCount');
-    if (apiKeyEl) apiKeyEl.value = s.apiKey || '';
+    var displayedKey = (managerCfg && managerCfg.apiKey)
+      ? managerCfg.apiKey
+      : (s.apiKeyMasked || s.apiKey || '');
+    if (apiKeyEl) apiKeyEl.value = displayedKey;
     var proto = s.tls ? 'https' : 'http';
-    if (joinCmdEl) joinCmdEl.value = 'bsafe set-server --server-url ' + proto + '://<host>:' + (s.port || '') + ' --api-key ' + (s.apiKey || '');
+    var joinKey = (managerCfg && managerCfg.apiKey)
+      ? managerCfg.apiKey
+      : '<api-key>';
+    if (joinCmdEl) joinCmdEl.value = 'bsafe set-server --server-url ' + proto + '://<host>:' + (s.port || '') + ' --api-key ' + joinKey;
     if (versionEl) versionEl.value = s.version || '-';
     if (dataDirEl) dataDirEl.value = s.dataDir || '-';
     if (tlsEl) tlsEl.value = s.tls ? 'Enabled' : 'Disabled';
@@ -4397,7 +4452,12 @@ async function loadSettings() {
         localeEl.value = '';
       }
     }
-    if (!managerCfg) managerCfg = { apiKey: s.apiKey };
+    if (!managerCfg) {
+      managerCfg = { apiKeyMasked: s.apiKeyMasked || '', apiKeyLength: s.apiKeyLength || 0 };
+    } else if (!managerCfg.apiKeyMasked && s.apiKeyMasked) {
+      managerCfg.apiKeyMasked = s.apiKeyMasked;
+      managerCfg.apiKeyLength = s.apiKeyLength || managerCfg.apiKeyLength || 0;
+    }
     var sidebarVer = document.getElementById('sidebarVer');
     if (sidebarVer && s.version) sidebarVer.textContent = 'v' + s.version;
 

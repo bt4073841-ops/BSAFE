@@ -578,6 +578,23 @@ int cmd_set_server(const Args& args) {
       if (!Report::WriteServerConfig(repoRoot, cfg))
         throw std::runtime_error("Failed to write server config to repo database file.");
     }
+    // SECURITY (W2.2): a one-shot enrollment ticket issued by the manager
+    // (POST /api/agents/enroll) is stored in HKLM\SOFTWARE\bsafe\Config
+    // \PairingSecret and presented on the first /ws/agent connect. The
+    // service wipes the value as soon as the manager hello returns an
+    // agent_token, so this only needs to survive long enough to phone home.
+    if (!args.serverPairingSecret.empty()) {
+      HKEY hRoot = nullptr;
+      if (RegCreateKeyExW(HKEY_LOCAL_MACHINE, L"SOFTWARE\\bsafe\\Config", 0, nullptr,
+                          REG_OPTION_NON_VOLATILE, KEY_READ | KEY_WRITE, nullptr, &hRoot, nullptr) == ERROR_SUCCESS && hRoot) {
+        std::wstring wSec = widen(args.serverPairingSecret);
+        RegSetValueExW(hRoot, L"PairingSecret", 0, REG_SZ,
+                       (const BYTE*)wSec.c_str(), (DWORD)((wSec.size() + 1) * sizeof(wchar_t)));
+        RegCloseKey(hRoot);
+      } else {
+        std::cerr << "[security] Failed to persist pairing secret to HKLM\\SOFTWARE\\bsafe\\Config\\PairingSecret\n";
+      }
+    }
 
     if (args.telemetryOutput) {
       Machine::result_ok(true);

@@ -606,6 +606,159 @@ static bool parse_registry_bool(const std::string& v, bool fallback) {
   return !(x == "0" || x == "false" || x == "no" || x == "off");
 }
 
+// -----------------------------------------------------------------------------
+// Filesystem browse policy
+//
+// browse_filesystem and find_bsafe_bst are reachable from the manager (over
+// HTTPS) via the IPC relay and therefore from any operator who can authenticate
+// to the manager. Without restriction the service (running as LocalSystem)
+// will happily list any path it can read, which is an enterprise-grade data
+// exposure surface. We default to "fixed local drives only", with explicit
+// denylist for system-protected directories. Operators can opt back into the
+// previous "anywhere" behaviour with a registry flag.
+//
+// Registry: HKLM\SOFTWARE\bsafe\Service
+//   BrowseFilesystemPolicy   REG_SZ    "restricted" (default) | "permissive" | "disabled"
+//   BrowseExtraAllowedRoots  REG_SZ    semicolon-separated extra paths to allow
+//                                       (e.g. "\\\\nas01\\backups;E:\\Repos")
+// -----------------------------------------------------------------------------
+
+enum class BrowsePolicy { Restricted, Permissive, Disabled };
+
+static BrowsePolicy load_browse_policy() {
+  std::string s = get_registry_string(HKEY_LOCAL_MACHINE, L"SOFTWARE\\bsafe\\Service",
+                                      L"BrowseFilesystemPolicy", "restricted");
+  std::transform(s.begin(), s.end(), s.begin(), [](unsigned char c) { return (char)std::tolower(c); });
+  if (s == "permissive" || s == "off" || s == "legacy") return BrowsePolicy::Permissive;
+  if (s == "disabled" || s == "deny") return BrowsePolicy::Disabled;
+  return BrowsePolicy::Restricted;
+}
+
+static std::vector<std::wstring> load_browse_extra_roots() {
+  std::vector<std::wstring> out;
+  std::string raw = get_registry_string(HKEY_LOCAL_MACHINE, L"SOFTWARE\\bsafe\\Service",
+                                        L"BrowseExtraAllowedRoots", "");
+  if (raw.empty()) return out;
+  std::wstring w = widen_utf8(raw);
+  size_t start = 0;
+  while (start <= w.size()) {
+    size_t end = w.find(L';', start);
+    if (end == std::wstring::npos) end = w.size();
+    std::wstring tok = w.substr(start, end - start);
+    while (!tok.empty() && (tok.front() == L' ' || tok.front() == L'\t')) tok.erase(0, 1);
+    while (!tok.empty() && (tok.back() == L' ' || tok.back() == L'\t')) tok.pop_back();
+    if (!tok.empty()) {
+      std::error_code ec;
+      auto canon = std::filesystem::weakly_canonical(std::filesystem::path(tok), ec);
+      if (!ec) out.push_back(canon.wstring());
+      else out.push_back(tok);
+    }
+    if (end == w.size()) break;
+    start = end + 1;
+  }
+  return out;
+}
+
+static bool wstr_iequal(const std::wstring& a, const std::wstring& b) {
+  if (a.size() != b.size()) return false;
+  for (size_t i = 0; i < a.size(); ++i) {
+    if (towlower(a[i]) != towlower(b[i])) return false;
+  }
+  return true;
+}
+
+static bool wstr_istarts_with(const std::wstring& a, const std::wstring& prefix) {
+  if (a.size() < prefix.size()) return false;
+  for (size_t i = 0; i < prefix.size(); ++i) {
+    if (towlower(a[i]) != towlower(prefix[i])) return false;
+  }
+  return true;
+}
+
+// Collect roots that are safe to browse. Used both for "What is allowed?" and
+// for the empty-path "This PC" listing in restricted mode.
+static std::vector<std::wstring> enumerate_safe_browse_roots() {
+  std::vector<std::wstring> out;
+  DWORD need = GetLogicalDriveStringsW(0, nullptr);
+  if (need > 0 && need < 65536) {
+    std::vector<wchar_t> dbuf(need + 1);
+    if (GetLogicalDriveStringsW((DWORD)dbuf.size(), dbuf.data()) != 0) {
+      for (const wchar_t* p = dbuf.data(); *p;) {
+        std::wstring drive(p);
+        UINT t = GetDriveTypeW(drive.c_str());
+        // Allow fixed disks. Removable + remote + CDROM are intentionally excluded
+        // in restricted mode. Operators can re-add specific paths via
+        // BrowseExtraAllowedRoots.
+        if (t == DRIVE_FIXED) out.push_back(drive);
+        p += drive.size() + 1;
+      }
+    }
+  }
+  for (auto& extra : load_browse_extra_roots()) out.push_back(extra);
+  return out;
+}
+
+// System paths that contain credential material, registry hives, EFS keys,
+// etc. Even on local fixed drives we refuse to browse these. This is a
+// pragmatic blocklist rather than a complete one; the goal is "do not make
+// it trivial for a remote operator to walk every user's profile".
+static const wchar_t* kSensitiveSystemPathSubstrings[] = {
+  L"\\Windows\\System32\\config",
+  L"\\Windows\\System32\\Microsoft\\Protect",
+  L"\\Windows\\Repair",
+  L"\\System Volume Information",
+  L"\\$Recycle.Bin",
+  L"\\AppData\\Local\\Microsoft\\Credentials",
+  L"\\AppData\\Roaming\\Microsoft\\Credentials",
+  L"\\AppData\\Roaming\\Microsoft\\Crypto",
+  L"\\AppData\\Roaming\\Microsoft\\Protect",
+  nullptr
+};
+
+static bool path_is_sensitive_system(const std::wstring& path) {
+  for (int i = 0; kSensitiveSystemPathSubstrings[i]; ++i) {
+    std::wstring needle = kSensitiveSystemPathSubstrings[i];
+    auto it = std::search(path.begin(), path.end(), needle.begin(), needle.end(),
+                          [](wchar_t a, wchar_t b) { return towlower(a) == towlower(b); });
+    if (it != path.end()) return true;
+  }
+  return false;
+}
+
+// Returns true if `resolved` is allowed under the current policy. On deny,
+// emits an audit log entry so we can spot scanning behaviour.
+static bool browse_path_is_allowed(const std::wstring& resolved, BrowsePolicy pol,
+                                   std::string* outReasonCode) {
+  if (pol == BrowsePolicy::Disabled) {
+    if (outReasonCode) *outReasonCode = "error.browse.disabled";
+    return false;
+  }
+  if (pol == BrowsePolicy::Permissive) return true;
+
+  if (path_is_sensitive_system(resolved)) {
+    if (outReasonCode) *outReasonCode = "error.browse.sensitive_path";
+    return false;
+  }
+
+  auto roots = enumerate_safe_browse_roots();
+  for (const auto& r : roots) {
+    // wstr_istarts_with handles "C:\\" as a prefix correctly. Also accept the
+    // root itself (e.g. user passed "C:" -> canonical "C:\\").
+    if (wstr_iequal(resolved, r)) return true;
+    if (wstr_istarts_with(resolved + L"\\", r)) return true; // resolved is below r
+    if (wstr_istarts_with(resolved, r)) return true;
+  }
+  if (outReasonCode) *outReasonCode = "error.browse.not_allowed";
+  return false;
+}
+
+static void browse_audit_deny(const std::string& verb, const std::string& path,
+                              const std::string& reason) {
+  std::ostringstream os;
+  os << "deny " << verb << " path=\"" << path << "\" reason=" << reason;
+  append_audit_log(os.str(), BsafeStructuredLog::Level::Warn);
+}
+
 static bool load_report_email_runtime_config(std::string& toOut, Smtp::Config& cfgOut,
                                              bool& notifyOnBackupSuccessOut, bool& notifyOnBackupFailureOut,
                                              bool& notifyOnConfigChangeOut, bool& notifyOnUpdatesOut) {
@@ -2704,6 +2857,64 @@ static bool requires_trusted_local_client(const std::string& verb) {
   return !(verb == "status" || verb == "update_status" || verb == "update_plan" || verb == "manager_status");
 }
 
+// Token-based identity check on the impersonated pipe client. Returns true if
+// the caller is LocalSystem or a member of the local Administrators group.
+// On failure, populates `reason`. This is the cryptographic-grade identity
+// signal that the path-based exe allowlist cannot provide on its own (any
+// process injected into bsafe_ui.exe would pass the path check; it cannot
+// also forge a SYSTEM token).
+static bool client_token_is_privileged(HANDLE pipe, std::string& reason) {
+  if (!ImpersonateNamedPipeClient(pipe)) {
+    DWORD err = GetLastError();
+    reason = "ImpersonateNamedPipeClient failed (" + std::to_string(err) + ")";
+    return false;
+  }
+  bool isPrivileged = false;
+  HANDLE hTok = nullptr;
+  if (OpenThreadToken(GetCurrentThread(), TOKEN_QUERY | TOKEN_DUPLICATE, TRUE, &hTok)) {
+    HANDLE hImp = nullptr;
+    if (DuplicateToken(hTok, SecurityImpersonation, &hImp)) {
+      // LocalSystem (S-1-5-18)
+      SID_IDENTIFIER_AUTHORITY ntAuth = SECURITY_NT_AUTHORITY;
+      PSID systemSid = nullptr;
+      if (AllocateAndInitializeSid(&ntAuth, 1, SECURITY_LOCAL_SYSTEM_RID,
+                                   0, 0, 0, 0, 0, 0, 0, &systemSid)) {
+        BOOL isMember = FALSE;
+        if (CheckTokenMembership(hImp, systemSid, &isMember) && isMember) {
+          isPrivileged = true;
+        }
+        FreeSid(systemSid);
+      }
+      // BUILTIN\Administrators (S-1-5-32-544)
+      if (!isPrivileged) {
+        PSID adminSid = nullptr;
+        if (AllocateAndInitializeSid(&ntAuth, 2, SECURITY_BUILTIN_DOMAIN_RID,
+                                     DOMAIN_ALIAS_RID_ADMINS, 0, 0, 0, 0, 0, 0, &adminSid)) {
+          BOOL isMember = FALSE;
+          // CheckTokenMembership honours UAC's filtered token; for admin
+          // processes that have not been elevated this returns FALSE, which
+          // is what we want: privileged IPC requires an elevated caller.
+          if (CheckTokenMembership(hImp, adminSid, &isMember) && isMember) {
+            isPrivileged = true;
+          }
+          FreeSid(adminSid);
+        }
+      }
+      CloseHandle(hImp);
+    } else {
+      reason = "DuplicateToken failed (" + std::to_string(GetLastError()) + ")";
+    }
+    CloseHandle(hTok);
+  } else {
+    reason = "OpenThreadToken failed (" + std::to_string(GetLastError()) + ")";
+  }
+  RevertToSelf();
+  if (!isPrivileged && reason.empty()) {
+    reason = "caller is not LocalSystem and not a member of Administrators";
+  }
+  return isPrivileged;
+}
+
 static bool is_trusted_pipe_client(HANDLE pipe, const std::string& verb, std::string& reason) {
   (void)verb;
   std::string trustMode = get_registry_string(HKEY_LOCAL_MACHINE, L"SOFTWARE\\bsafe\\Config", L"LocalIpcTrustMode", "");
@@ -2715,7 +2926,15 @@ static bool is_trusted_pipe_client(HANDLE pipe, const std::string& verb, std::st
   trustMode = lower_ascii_copy(trim_copy(trustMode));
   if (trustMode.empty()) trustMode = "enforced";
   if (trustMode == "off") return true;
-  if (trustMode != "enforced" && trustMode != "permissive") trustMode = "enforced";
+  // Trust modes:
+  //   off                 - no checks (dev only)
+  //   permissive          - exe path check, token check is best-effort
+  //   path-only           - exe path check only (legacy default, logs warning)
+  //   enforced (default)  - exe path check + caller must be LocalSystem or
+  //                         elevated Administrator
+  if (trustMode != "enforced" && trustMode != "permissive" && trustMode != "path-only") {
+    trustMode = "enforced";
+  }
 
   DWORD pid = 0;
   if (!GetNamedPipeClientProcessId(pipe, &pid) || pid == 0) {
@@ -2741,8 +2960,30 @@ static bool is_trusted_pipe_client(HANDLE pipe, const std::string& verb, std::st
     if (trustMode == "permissive") return true;
     return false;
   }
-  // Enforced mode trusts allowlisted binaries under Program Files without requiring elevation.
-  // This avoids UAC-only operation for routine local GUI workflows while keeping path/exe checks.
+
+  // Defense in depth: the path check is bypassable by code injection into an
+  // allowlisted exe. In enforced mode we additionally require the caller to
+  // hold a SYSTEM or elevated-Administrator token. permissive and path-only
+  // modes log a one-time warning so operators can see they are running with
+  // a weaker policy than default.
+  if (trustMode == "enforced") {
+    std::string tokenReason;
+    if (!client_token_is_privileged(pipe, tokenReason)) {
+      reason = "token check failed: " + tokenReason;
+      return false;
+    }
+    return true;
+  }
+  if (trustMode == "path-only" || trustMode == "permissive") {
+    static std::atomic<bool> warnedWeak{false};
+    if (!warnedWeak.exchange(true)) {
+      append_audit_log(
+          "WARNING: LocalIpcTrustMode=" + trustMode +
+              " - caller token is NOT being checked. Set to 'enforced' for production.",
+          BsafeStructuredLog::Level::Warn);
+    }
+    return true;
+  }
   return true;
 }
 
@@ -3965,23 +4206,41 @@ static BsafeIpc::Message handle_request(const BsafeIpc::Message& req) {
     size_t psStart = 0;
     while (psStart < pathStr.size() && std::isspace(static_cast<unsigned char>(pathStr[psStart]))) ++psStart;
     pathStr.erase(0, psStart);
-    // Empty path = "This PC": list logical drives so remotes can pick C:, D:, etc.
+    BrowsePolicy browsePol = load_browse_policy();
+    if (browsePol == BrowsePolicy::Disabled) {
+      browse_audit_deny("browse_filesystem", pathStr, "policy_disabled");
+      return make_result(false, "filesystem browse is disabled by policy", "", 2,
+                         "error.browse.disabled");
+    }
+    // Empty path = "This PC": in restricted mode return only safe roots
+    // (fixed local drives + operator-configured extras). Permissive mode keeps
+    // the legacy "list every logical drive" behaviour.
     if (pathStr.empty()) {
-      DWORD need = GetLogicalDriveStringsW(0, nullptr);
       std::ostringstream out;
       out << "[";
       int count = 0;
-      if (need > 0 && need < 65536) {
-        std::vector<wchar_t> dbuf(need + 1);
-        if (GetLogicalDriveStringsW((DWORD)dbuf.size(), dbuf.data()) != 0) {
-          for (const wchar_t* p = dbuf.data(); *p && count < 1000;) {
-            std::wstring drive(p);
-            if (count > 0) out << ",";
-            const std::string nameUtf8 = narrow_utf8(drive);
-            out << "{\"name\":\"" << json_escape(nameUtf8) << "\",\"type\":\"dir\",\"size\":0,\"lastModified\":\"\"}";
-            ++count;
-            p += drive.size() + 1;
+      auto emit = [&](const std::wstring& drive) {
+        if (count > 0) out << ",";
+        out << "{\"name\":\"" << json_escape(narrow_utf8(drive))
+            << "\",\"type\":\"dir\",\"size\":0,\"lastModified\":\"\"}";
+        ++count;
+      };
+      if (browsePol == BrowsePolicy::Permissive) {
+        DWORD need = GetLogicalDriveStringsW(0, nullptr);
+        if (need > 0 && need < 65536) {
+          std::vector<wchar_t> dbuf(need + 1);
+          if (GetLogicalDriveStringsW((DWORD)dbuf.size(), dbuf.data()) != 0) {
+            for (const wchar_t* p = dbuf.data(); *p && count < 1000;) {
+              std::wstring drive(p);
+              emit(drive);
+              p += drive.size() + 1;
+            }
           }
+        }
+      } else {
+        for (const auto& r : enumerate_safe_browse_roots()) {
+          if (count >= 1000) break;
+          emit(r);
         }
       }
       out << "]";
@@ -4002,9 +4261,19 @@ static BsafeIpc::Message handle_request(const BsafeIpc::Message& req) {
     std::error_code ec;
     if (!fs::exists(p, ec) || ec) return make_result(false, "path not found", "", 2, "error.path.not_found");
     if (!fs::is_directory(p, ec)) return make_result(false, "not a directory", "", 2, "error.path.not_directory");
-    // Resolve to canonical path to normalize the input (no base-path restriction by design)
+    // Resolve to canonical path before allowlist check so symlink/junction
+    // tricks (e.g. C:\Allowed -> C:\Windows) cannot bypass the policy.
     p = fs::canonical(p, ec);
     if (ec) return make_result(false, "cannot resolve path", "", 2, "error.path.resolve_failed");
+    {
+      std::string reason;
+      if (!browse_path_is_allowed(p.wstring(), browsePol, &reason)) {
+        browse_audit_deny("browse_filesystem", narrow_utf8(p.wstring()), reason);
+        return make_result(false,
+                           "path is not within an allowed browse root (see BrowseFilesystemPolicy)",
+                           "", 2, reason);
+      }
+    }
     const std::string resolvedPathUtf8 = narrow_utf8(p.wstring());
     std::ostringstream out;
     out << "[";
@@ -4075,6 +4344,21 @@ static BsafeIpc::Message handle_request(const BsafeIpc::Message& req) {
     if (!fs::is_directory(p, ec)) return make_result(false, "not a directory", "", 2, "error.path.not_directory");
     p = fs::canonical(p, ec);
     if (ec) return make_result(false, "cannot resolve path", "", 2, "error.path.resolve_failed");
+    {
+      BrowsePolicy fbPol = load_browse_policy();
+      if (fbPol == BrowsePolicy::Disabled) {
+        browse_audit_deny("find_bsafe_bst", narrow_utf8(p.wstring()), "policy_disabled");
+        return make_result(false, "filesystem browse is disabled by policy", "", 2,
+                           "error.browse.disabled");
+      }
+      std::string reason;
+      if (!browse_path_is_allowed(p.wstring(), fbPol, &reason)) {
+        browse_audit_deny("find_bsafe_bst", narrow_utf8(p.wstring()), reason);
+        return make_result(false,
+                           "search root is not within an allowed browse root (see BrowseFilesystemPolicy)",
+                           "", 2, reason);
+      }
+    }
     const std::string resolvedPathUtf8 = narrow_utf8(p.wstring());
 
     std::ostringstream out;
@@ -4321,8 +4605,14 @@ static void pipe_server_loop() {
     SECURITY_ATTRIBUTES sa{};
     sa.nLength = sizeof(sa);
     sa.bInheritHandle = FALSE;
-    // SDDL: SY=System, BA=Administrators, AU=Authenticated Users. AU allows the Manager GUI
-    // (running as logged-in user) to connect. Restricting to BA-only would require admin for GUI.
+    // SDDL: SY=System, BA=Administrators, AU=Authenticated Users.
+    // AU is allowed to connect because the BSAFE GUI (bsafe_ui.exe) normally
+    // runs as the logged-in interactive user, which may not be an admin. The
+    // GRGW grant lets it complete the request/response handshake. Privilege
+    // separation for mutating verbs is enforced inside is_trusted_pipe_client
+    // via ImpersonateNamedPipeClient + CheckTokenMembership(Administrators).
+    // Read-only verbs (status/manager_status/etc.) bypass the trust check by
+    // design so unprivileged users can monitor service health.
     if (ConvertStringSecurityDescriptorToSecurityDescriptorW(
             L"D:(A;;GA;;;SY)(A;;GA;;;BA)(A;;GRGW;;;AU)", SDDL_REVISION_1, &pipeSd, nullptr)) {
       sa.lpSecurityDescriptor = pipeSd;
@@ -4966,8 +5256,19 @@ static bool ws_agent_loop(const std::string& server, const std::string& apiKey) 
 
   std::string machine = get_machine_id();
   std::string agentToken = get_registry_string(HKEY_LOCAL_MACHINE, L"SOFTWARE\\bsafe\\Config", L"AgentToken", "");
+  // SECURITY (W2.2): on first connect for a previously-unknown machine the
+  // manager refuses to mint a token unless we present the operator-issued
+  // pairing secret. The secret is stored under HKLM\SOFTWARE\bsafe\Config
+  // \PairingSecret as a one-shot value populated by the installer or by a
+  // manual `bsafe set-server --pairing-secret ...`. Once the manager accepts
+  // it (we receive an agent_token in hello) the agent clears the value so
+  // it cannot be reused.
+  std::string pairingSecret = get_registry_string(HKEY_LOCAL_MACHINE, L"SOFTWARE\\bsafe\\Config", L"PairingSecret", "");
   std::wstring hdr = L"X-Api-Key: " + widen_utf8(apiKey) + L"\r\nX-Machine: " + widen_utf8(machine);
   if (!agentToken.empty()) hdr += L"\r\nX-Agent-Token: " + widen_utf8(agentToken);
+  if (agentToken.empty() && !pairingSecret.empty()) {
+    hdr += L"\r\nX-Pairing-Secret: " + widen_utf8(pairingSecret);
+  }
   // SECURITY (D5): include protocol_version on the WS upgrade so the manager
   // can refuse stale agents before any frames are exchanged.
   hdr += L"\r\nX-Protocol-Version: " + widen_utf8(std::to_string(kAgentProtocolVersion));
@@ -5154,6 +5455,11 @@ static bool ws_agent_loop(const std::string& server, const std::string& apiKey) 
           std::string receivedToken = json_field(msg, "agent_token");
           if (!receivedToken.empty()) {
             set_registry_string(HKEY_LOCAL_MACHINE, L"SOFTWARE\\bsafe\\Config", L"AgentToken", receivedToken);
+            // SECURITY (W2.2): pairing secret is single-use. Once the manager
+            // has accepted it (proof: we just received an agent_token in the
+            // hello), wipe the secret from the registry so a stolen image
+            // cannot be replayed to claim the same machine identity.
+            set_registry_string(HKEY_LOCAL_MACHINE, L"SOFTWARE\\bsafe\\Config", L"PairingSecret", "");
             append_audit_log("ws_agent: stored agent token from manager hello");
           }
           // SECURITY (D5): warn if the manager's protocol range no longer covers

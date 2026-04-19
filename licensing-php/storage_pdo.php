@@ -440,6 +440,55 @@ class PdoStore implements LicensingStorageInterface {
         $this->pdo->prepare('INSERT OR IGNORE INTO trial_used_emails(email, used_at) VALUES(?,?)')->execute([$email, $now]);
     }
 
+    public function claimTrialIfFirst(string $userId, string $email, string $licenseId, string $licenseKey, string $expiresAt, string $now): array {
+        $email = trim(strtolower($email));
+        $this->ensureTrialUsedTable();
+        // Schema-side unique partial index on licenses(user_id) WHERE plan_id='trial'
+        // is the authoritative race guard. We still check first inside the
+        // transaction so we can return a clean "already used" reason without
+        // relying on driver-specific exception messages.
+        $this->pdo->beginTransaction();
+        try {
+            if ($email !== '') {
+                $st = $this->pdo->prepare('SELECT 1 FROM trial_used_emails WHERE lower(email) = ? LIMIT 1');
+                $st->execute([$email]);
+                if ($st->fetch()) {
+                    $this->pdo->rollBack();
+                    return ['claimed' => false, 'reason' => 'trial_already_used'];
+                }
+            }
+            $st = $this->pdo->prepare("SELECT 1 FROM licenses WHERE user_id = ? AND plan_id = 'trial' LIMIT 1");
+            $st->execute([$userId]);
+            if ($st->fetch()) {
+                $this->pdo->rollBack();
+                return ['claimed' => false, 'reason' => 'user_already_has_trial'];
+            }
+            $this->pdo->prepare('INSERT INTO licenses(id, license_key, user_id, plan_id, status, seat_limit, created_at, expires_at) VALUES(?,?,?,?,?,?,?,?)')
+                ->execute([$licenseId, $licenseKey, $userId, 'trial', 'active', 1, $now, $expiresAt]);
+            if ($email !== '') {
+                $this->pdo->prepare('INSERT OR IGNORE INTO trial_used_emails(email, used_at) VALUES(?,?)')->execute([$email, $now]);
+            }
+            $this->pdo->commit();
+            return ['claimed' => true];
+        } catch (Throwable $e) {
+            if ($this->pdo->inTransaction()) {
+                $this->pdo->rollBack();
+            }
+            // The unique partial index on licenses(user_id) WHERE plan_id='trial'
+            // raises a UNIQUE constraint when a concurrent transaction has
+            // already inserted a trial for this user.
+            $msg = $e->getMessage();
+            if (stripos($msg, 'UNIQUE') !== false && stripos($msg, 'idx_licenses_user_trial_unique') !== false) {
+                return ['claimed' => false, 'reason' => 'user_already_has_trial'];
+            }
+            // Fall back to email key collision (also benign duplicate).
+            if (stripos($msg, 'UNIQUE') !== false && stripos($msg, 'trial_used_emails') !== false) {
+                return ['claimed' => false, 'reason' => 'trial_already_used'];
+            }
+            throw $e;
+        }
+    }
+
     public function hasPaymentByProviderId(string $provider, string $providerPaymentId): bool {
         $st = $this->pdo->prepare('SELECT 1 FROM payments WHERE provider = ? AND provider_payment_id = ? LIMIT 1');
         $st->execute([$provider, $providerPaymentId]);

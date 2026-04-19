@@ -21,6 +21,8 @@
 #include <wincrypt.h>
 #include <security.h>
 #include <schannel.h>
+#include <sddl.h>
+#include <aclapi.h>
 #include <objbase.h>
 #pragma comment(lib, "Ole32.lib")
 #pragma comment(lib, "Secur32.lib")
@@ -2465,6 +2467,84 @@ static void save_users(const fs::path& dbPath, const std::vector<UserRecord>& us
   }
 }
 
+// Generate a 24-character bootstrap password from a CSPRNG, restricted to an
+// alphabet that is unambiguous when read off a console / printout (no 0/O/1/l/I).
+// PBKDF2-SHA256 protects the on-disk hash; this just keeps the printed value
+// readable for the operator who will be typing it once.
+static std::string generate_bootstrap_password() {
+  static const char kAlphabet[] =
+      "ABCDEFGHJKLMNPQRSTUVWXYZ"  // no I, O
+      "abcdefghijkmnopqrstuvwxyz" // no l
+      "23456789";                 // no 0, 1
+  const size_t alphaLen = sizeof(kAlphabet) - 1;
+  const int len = 24;
+  std::vector<uint8_t> rnd(len);
+  if (BCryptGenRandom(nullptr, rnd.data(), (ULONG)len, BCRYPT_USE_SYSTEM_PREFERRED_RNG) < 0) {
+    throw std::runtime_error("BCryptGenRandom failed for bootstrap password");
+  }
+  std::string out;
+  out.resize(len);
+  for (int i = 0; i < len; ++i) {
+    out[i] = kAlphabet[rnd[i] % alphaLen];
+  }
+  return out;
+}
+
+// Lock down a file so only LocalSystem and the local Administrators group can
+// read it. Used for the one-time bootstrap admin password file. Failure is
+// non-fatal but loudly logged: we would rather the credential exist with
+// default ACLs than not exist at all.
+static void restrict_credentials_file_acl(const fs::path& path) {
+  PSECURITY_DESCRIPTOR sd = nullptr;
+  // SY = LocalSystem, BA = Builtin Administrators. GA = Generic All. No
+  // entries for Users / Authenticated Users: anyone else gets access denied.
+  if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(
+          L"D:P(A;;GA;;;SY)(A;;GA;;;BA)", SDDL_REVISION_1, &sd, nullptr)) {
+    std::cerr << "  WARNING: could not build SD for credentials file\n";
+    return;
+  }
+  BOOL daclPresent = FALSE, daclDefaulted = FALSE;
+  PACL dacl = nullptr;
+  if (GetSecurityDescriptorDacl(sd, &daclPresent, &dacl, &daclDefaulted) && daclPresent && dacl) {
+    DWORD r = SetNamedSecurityInfoW((LPWSTR)path.wstring().c_str(), SE_FILE_OBJECT,
+                                    DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION,
+                                    nullptr, nullptr, dacl, nullptr);
+    if (r != ERROR_SUCCESS) {
+      std::cerr << "  WARNING: SetNamedSecurityInfoW failed (" << r << ") on " << path.string() << "\n";
+    }
+  }
+  LocalFree(sd);
+}
+
+// Write the one-time bootstrap credentials file. Operator is expected to read
+// the password and delete the file. Logs a clear warning on first launch.
+static fs::path write_bootstrap_credentials_file(const fs::path& dataDir,
+                                                 const std::string& username,
+                                                 const std::string& password,
+                                                 const std::string& reason) {
+  fs::path credPath = dataDir / "initial_admin_credentials.txt";
+  std::ofstream f(credPath, std::ios::trunc | std::ios::binary);
+  if (!f) {
+    std::cerr << "  ERROR: could not write " << credPath.string() << "\n";
+    return credPath;
+  }
+  f << "BSAFE Manager - bootstrap administrator credentials\r\n";
+  f << "====================================================\r\n";
+  f << "\r\n";
+  f << "Reason:   " << reason << "\r\n";
+  f << "Created:  " << iso_utc_now() << "\r\n";
+  f << "\r\n";
+  f << "Username: " << username << "\r\n";
+  f << "Password: " << password << "\r\n";
+  f << "\r\n";
+  f << "First login REQUIRES a password change. After you have logged in and\r\n";
+  f << "set a new password, DELETE THIS FILE. The password above grants full\r\n";
+  f << "administrative control of the BSAFE manager.\r\n";
+  f.close();
+  restrict_credentials_file_acl(credPath);
+  return credPath;
+}
+
 static void ensure_default_admin(const fs::path& dataDir) {
   std::lock_guard<std::mutex> ulock(g_userDbMtx);
   fs::path dbPath = users_db_path(dataDir);
@@ -2473,17 +2553,29 @@ static void ensure_default_admin(const fs::path& dataDir) {
     std::string r = normalize_role(u.role);
     if (r == "admin" || r == "superadmin") return; // at least one privileged admin exists
   }
+  std::string password = generate_bootstrap_password();
   UserRecord admin;
   admin.username = "admin";
   std::string salt;
-  admin.passwordHash = hash_password("bsafe", salt);
+  admin.passwordHash = hash_password(password, salt);
   admin.salt = salt;
   admin.role = "admin";
   admin.mustChangePassword = true;
   admin.created = iso_utc_now();
   users.push_back(admin);
   save_users(dbPath, users);
-  std::cout << con_dim() << "  Created default admin user (password: bsafe)\n" << con_reset();
+  fs::path credPath = write_bootstrap_credentials_file(
+      dataDir, "admin", password,
+      "First-run bootstrap. No administrator existed in users.bst.");
+  audit_event(dataDir, "admin_bootstrap", "SYSTEM", "admin", "success", "",
+              "Bootstrap admin created. Credentials written to " + credPath.string() + ".");
+  std::cout << con_dim()
+            << "  ============================================================\n"
+            << "  Created bootstrap admin 'admin'.\n"
+            << "  Password written to: " << credPath.string() << "\n"
+            << "  Open the file, log in, change the password, then DELETE it.\n"
+            << "  ============================================================\n"
+            << con_reset();
 }
 
 // ---------------------------------------------------------------------------
@@ -2495,49 +2587,56 @@ static bool check_admin_reset_file(const fs::path& dataDir) {
   std::error_code ec;
   if (!fs::exists(resetFile, ec)) return false;
 
-  runtime_log(dataDir, "WARNING: RESET_ADMIN_PASSWORD file detected - resetting admin password to default.");
-  audit_event(dataDir, "admin_password_reset", "SYSTEM", "admin", "success", "",
-              "Password reset via RESET_ADMIN_PASSWORD file. Ensure this was authorized.");
-  std::cerr << "\n  *** SECURITY WARNING: Admin password is being reset via RESET_ADMIN_PASSWORD file. ***\n"
+  runtime_log(dataDir, "WARNING: RESET_ADMIN_PASSWORD file detected - regenerating admin password.");
+  std::cerr << "\n  *** SECURITY WARNING: Admin password is being regenerated via RESET_ADMIN_PASSWORD file. ***\n"
             << "  *** If you did not create this file, investigate immediately. ***\n\n";
 
-  std::lock_guard<std::mutex> ulock(g_userDbMtx);
-  fs::path dbPath = users_db_path(dataDir);
-  auto users = load_users(dbPath);
+  std::string newPassword = generate_bootstrap_password();
+  {
+    std::lock_guard<std::mutex> ulock(g_userDbMtx);
+    fs::path dbPath = users_db_path(dataDir);
+    auto users = load_users(dbPath);
 
-  bool found = false;
-  for (auto& u : users) {
-    if (u.username == "admin") {
-      std::string salt;
-      u.passwordHash = hash_password("bsafe", salt);
-      u.salt = salt;
-      u.mustChangePassword = true;
-      found = true;
-      break;
+    bool found = false;
+    for (auto& u : users) {
+      if (u.username == "admin") {
+        std::string salt;
+        u.passwordHash = hash_password(newPassword, salt);
+        u.salt = salt;
+        u.mustChangePassword = true;
+        found = true;
+        break;
+      }
     }
+
+    if (!found) {
+      UserRecord admin;
+      admin.username = "admin";
+      std::string salt;
+      admin.passwordHash = hash_password(newPassword, salt);
+      admin.salt = salt;
+      admin.role = "admin";
+      admin.mustChangePassword = true;
+      admin.created = iso_utc_now();
+      users.push_back(admin);
+    }
+
+    save_users(dbPath, users);
   }
 
-  if (!found) {
-    UserRecord admin;
-    admin.username = "admin";
-    std::string salt;
-    admin.passwordHash = hash_password("bsafe", salt);
-    admin.salt = salt;
-    admin.role = "admin";
-    admin.mustChangePassword = true;
-    admin.created = iso_utc_now();
-    users.push_back(admin);
-  }
+  fs::path credPath = write_bootstrap_credentials_file(
+      dataDir, "admin", newPassword,
+      "RESET_ADMIN_PASSWORD trigger. Operator-requested password regeneration.");
+  audit_event(dataDir, "admin_password_reset", "SYSTEM", "admin", "success", "",
+              "Password reset via RESET_ADMIN_PASSWORD file. New credentials written to " + credPath.string() + ".");
 
-  save_users(dbPath, users);
-
-  // Delete the reset file
   fs::remove(resetFile, ec);
   if (ec) {
     std::cerr << "  Warning: could not delete RESET_ADMIN_PASSWORD file: " << ec.message() << "\n";
   } else {
-    std::cout << "  Admin password reset to 'bsafe' (will be prompted to change on login).\n";
-    std::cout << "  Reset file deleted.\n" << std::flush;
+    std::cout << "  Admin password regenerated. New credentials written to:\n";
+    std::cout << "    " << credPath.string() << "\n";
+    std::cout << "  Log in, change the password, then DELETE that file.\n" << std::flush;
   }
   return true;
 }
@@ -2825,6 +2924,21 @@ struct ServerState {
   // Per-agent authentication tokens (machine_lowercase -> token)
   std::mutex agentTokenMtx;
   std::unordered_map<std::string, std::string> agentTokens;
+
+  // Pre-shared enrollment tickets (machine_lowercase -> ticket) consumed on
+  // first WS connect for a previously unknown machine. Without a ticket the
+  // manager refuses to auto-mint an agent token unless BSAFE_ENROLLMENT_POLICY
+  // is set to "tofu" (legacy). See W2.2 in docs/AUDIT_2026_04.md.
+  struct EnrollmentTicket {
+    std::string machine;     // canonical (as stored, lower-cased)
+    std::string secretHash;  // sha256 hex of the pairing secret
+    std::string createdUtc;
+    std::string expiresUtc;  // empty = no expiry
+    std::string createdBy;   // username
+    std::string note;        // free-text label, optional
+  };
+  std::mutex enrollmentMtx;
+  std::unordered_map<std::string, EnrollmentTicket> enrollments;
 
   std::mutex loginMtx;
   struct LoginAttempt { int failures = 0; time_t lockoutUntil = 0; };
@@ -5208,6 +5322,193 @@ static std::string rotate_agent_token(ServerState& st, const std::string& machin
   return newToken;
 }
 
+// ---------------------------------------------------------------------------
+// Agent enrollment (W2.2): pairing-secret pre-enrollment so the manager will
+// not auto-mint an agent token for an unknown machine ID. The legacy "trust
+// on first use" behaviour can be re-enabled by setting the environment
+// variable BSAFE_ENROLLMENT_POLICY=tofu, but a loud warning is logged.
+// ---------------------------------------------------------------------------
+
+static std::string sha256_hex(const std::string& input) {
+  BCRYPT_ALG_HANDLE hAlg = nullptr;
+  if (BCryptOpenAlgorithmProvider(&hAlg, BCRYPT_SHA256_ALGORITHM, nullptr, 0) < 0) {
+    return std::string();
+  }
+  BCRYPT_HASH_HANDLE hHash = nullptr;
+  if (BCryptCreateHash(hAlg, &hHash, nullptr, 0, nullptr, 0, 0) < 0) {
+    BCryptCloseAlgorithmProvider(hAlg, 0);
+    return std::string();
+  }
+  BCryptHashData(hHash, (PUCHAR)input.data(), (ULONG)input.size(), 0);
+  uint8_t digest[32]{};
+  BCryptFinishHash(hHash, digest, 32, 0);
+  BCryptDestroyHash(hHash);
+  BCryptCloseAlgorithmProvider(hAlg, 0);
+  return hex_encode(digest, 32);
+}
+
+enum class EnrollmentPolicy { PairingRequired, Tofu };
+
+static EnrollmentPolicy load_enrollment_policy_once() {
+  static std::once_flag once;
+  static EnrollmentPolicy policy = EnrollmentPolicy::PairingRequired;
+  static bool warned = false;
+  std::call_once(once, []() {
+    char buf[64] = {};
+    DWORD n = GetEnvironmentVariableA("BSAFE_ENROLLMENT_POLICY", buf, (DWORD)sizeof(buf));
+    if (n == 0 || n >= sizeof(buf)) return;
+    std::string v(buf, buf + n);
+    std::transform(v.begin(), v.end(), v.begin(),
+                   [](unsigned char c) { return (char)std::tolower(c); });
+    v.erase(0, v.find_first_not_of(" \t\r\n"));
+    v.erase(v.find_last_not_of(" \t\r\n") + 1);
+    if (v == "tofu" || v == "trust-on-first-use" || v == "legacy") {
+      policy = EnrollmentPolicy::Tofu;
+    } else if (v == "pairing-required" || v == "strict" || v == "" ) {
+      policy = EnrollmentPolicy::PairingRequired;
+    }
+  });
+  if (policy == EnrollmentPolicy::Tofu && !warned) {
+    warned = true;
+    std::cerr << "WARNING: BSAFE_ENROLLMENT_POLICY=tofu is set. The manager will\n"
+                 "         auto-mint agent tokens on first WS connect for ANY machine\n"
+                 "         ID that has the API key. This is the legacy behaviour and\n"
+                 "         is documented as a P1 finding (audit 2026-04 W2.2). Use\n"
+                 "         POST /api/agents/enroll for new agents instead.\n";
+  }
+  return policy;
+}
+
+static void load_agent_enrollments(ServerState& st) {
+  std::lock_guard<std::mutex> lock(st.enrollmentMtx);
+  auto lines = read_state_kind_lines(st, "agent_enrollment");
+  st.enrollments.clear();
+  for (const auto& line : lines) {
+    ServerState::EnrollmentTicket t;
+    t.machine = ascii_lower_copy(trim_copy(jget_str(line, "machine")));
+    t.secretHash = trim_copy(jget_str(line, "secret_hash"));
+    t.createdUtc = trim_copy(jget_str(line, "created_utc"));
+    t.expiresUtc = trim_copy(jget_str(line, "expires_utc"));
+    t.createdBy = trim_copy(jget_str(line, "created_by"));
+    t.note = trim_copy(jget_str(line, "note"));
+    if (!t.machine.empty() && !t.secretHash.empty()) {
+      st.enrollments[t.machine] = std::move(t);
+    }
+  }
+}
+
+static void persist_agent_enrollments_unlocked(ServerState& st) {
+  std::vector<std::string> lines;
+  lines.reserve(st.enrollments.size());
+  for (const auto& kv : st.enrollments) {
+    const auto& t = kv.second;
+    std::ostringstream o;
+    o << "{\"kind\":\"agent_enrollment\""
+      << ",\"machine\":\"" << json_escape(t.machine) << "\""
+      << ",\"secret_hash\":\"" << json_escape(t.secretHash) << "\""
+      << ",\"created_utc\":\"" << json_escape(t.createdUtc) << "\""
+      << ",\"expires_utc\":\"" << json_escape(t.expiresUtc) << "\""
+      << ",\"created_by\":\"" << json_escape(t.createdBy) << "\""
+      << ",\"note\":\"" << json_escape(t.note) << "\"}";
+    lines.push_back(o.str());
+  }
+  write_state_kind_lines(st, "agent_enrollment", lines);
+}
+
+// Issue a new pairing secret for `machine`. Overwrites any existing pending
+// ticket (admin can rotate a stuck enrollment). Returns the plaintext secret
+// once; only the SHA-256 is persisted.
+static std::string create_agent_enrollment(ServerState& st, const std::string& machine,
+                                           int ttlSeconds, const std::string& createdBy,
+                                           const std::string& note) {
+  std::string key = ascii_lower_copy(machine);
+  // 32 random bytes -> 64-char hex secret. Long enough to resist guessing
+  // even if the manager API is fronted by a slow rate-limiter.
+  std::string secret = random_hex(32);
+  ServerState::EnrollmentTicket t;
+  t.machine = key;
+  t.secretHash = sha256_hex(secret);
+  t.createdUtc = iso_utc_now();
+  if (ttlSeconds > 0) {
+    time_t exp = time(nullptr) + ttlSeconds;
+    char buf[32];
+    struct tm tmv;
+    gmtime_s(&tmv, &exp);
+    strftime(buf, sizeof(buf), "%Y-%m-%dT%H:%M:%SZ", &tmv);
+    t.expiresUtc = buf;
+  }
+  t.createdBy = createdBy;
+  t.note = note;
+  {
+    std::lock_guard<std::mutex> lock(st.enrollmentMtx);
+    st.enrollments[key] = t;
+    persist_agent_enrollments_unlocked(st);
+  }
+  runtime_log(st.dataDir, "Agent enrollment ticket created for: " + machine + " by " + createdBy);
+  return secret;
+}
+
+static bool revoke_agent_enrollment(ServerState& st, const std::string& machine) {
+  std::string key = ascii_lower_copy(machine);
+  bool removed = false;
+  {
+    std::lock_guard<std::mutex> lock(st.enrollmentMtx);
+    auto it = st.enrollments.find(key);
+    if (it != st.enrollments.end()) {
+      st.enrollments.erase(it);
+      persist_agent_enrollments_unlocked(st);
+      removed = true;
+    }
+  }
+  return removed;
+}
+
+// Check the X-Pairing-Secret presented on first WS connect. On success the
+// ticket is consumed (single-use) and the function returns true; on any
+// validation failure (no ticket, expired, hash mismatch) it returns false
+// and the caller MUST reject the connection.
+static bool consume_agent_enrollment(ServerState& st, const std::string& machine,
+                                     const std::string& presentedSecret) {
+  if (presentedSecret.empty()) return false;
+  std::string key = ascii_lower_copy(machine);
+  std::string presentedHash = sha256_hex(presentedSecret);
+  if (presentedHash.empty()) return false;
+  std::lock_guard<std::mutex> lock(st.enrollmentMtx);
+  auto it = st.enrollments.find(key);
+  if (it == st.enrollments.end()) return false;
+  if (!it->second.expiresUtc.empty()) {
+    // Best-effort expiry check; non-parseable timestamps are treated as
+    // expired so a corrupted state file fails closed.
+    struct tm tmv {};
+    int y, mo, d, h, mi, se;
+    if (sscanf_s(it->second.expiresUtc.c_str(), "%4d-%2d-%2dT%2d:%2d:%2dZ",
+                 &y, &mo, &d, &h, &mi, &se) == 6) {
+      tmv.tm_year = y - 1900;
+      tmv.tm_mon = mo - 1;
+      tmv.tm_mday = d;
+      tmv.tm_hour = h;
+      tmv.tm_min = mi;
+      tmv.tm_sec = se;
+      time_t exp = _mkgmtime(&tmv);
+      if (exp != (time_t)-1 && time(nullptr) > exp) {
+        st.enrollments.erase(it);
+        persist_agent_enrollments_unlocked(st);
+        return false;
+      }
+    } else {
+      st.enrollments.erase(it);
+      persist_agent_enrollments_unlocked(st);
+      return false;
+    }
+  }
+  if (!constant_time_eq(it->second.secretHash, presentedHash)) {
+    return false;
+  }
+  st.enrollments.erase(it);
+  persist_agent_enrollments_unlocked(st);
+  return true;
+}
+
 // Auto-register an agent on its first heartbeat if it isn't already in the
 // persisted agent list.  Tracked per manager session so the disk check only
 // happens once per machine.
@@ -5441,6 +5742,11 @@ static bool handle_websocket(ServerState& st, Connection& conn, const HttpReques
   // mismatch the connection is rejected; recovery requires an admin to call
   // POST /api/agents/<machine>/rotate-token, which intentionally invalidates
   // the prior credential.
+  //
+  // SECURITY (W2.2): for an unknown machine ID (no stored token) the manager
+  // must NOT mint a fresh agent token unless the caller presents a matching
+  // X-Pairing-Secret previously issued via POST /api/agents/enroll. The legacy
+  // "trust on first use" behaviour is opt-in via BSAFE_ENROLLMENT_POLICY=tofu.
   {
     std::string machineLower = ascii_lower_copy(machine);
     bool hasStoredToken = false;
@@ -5457,6 +5763,30 @@ static bool handle_websocket(ServerState& st, Connection& conn, const HttpReques
         err.body = "Agent token missing or invalid. Administrator must rotate the agent token to recover.";
         send_response(conn, err);
         return true;
+      }
+    } else {
+      EnrollmentPolicy policy = load_enrollment_policy_once();
+      if (policy == EnrollmentPolicy::PairingRequired) {
+        auto secIt = req.headers.find("x-pairing-secret");
+        std::string presented = secIt != req.headers.end() ? trim_copy(secIt->second) : std::string();
+        if (presented.empty() || !consume_agent_enrollment(st, machine, presented)) {
+          runtime_log(st.dataDir, "WS: refusing first-connect for unknown machine " + machine +
+                                     " (no valid X-Pairing-Secret; admin must POST /api/agents/enroll)");
+          HttpResponse err;
+          err.status = 401;
+          err.statusText = "Unauthorized";
+          err.body = "Unknown machine. Administrator must pre-enroll this machine via "
+                     "POST /api/agents/enroll and the agent must present the pairing secret "
+                     "in the X-Pairing-Secret header on first connect.";
+          send_response(conn, err);
+          return true;
+        }
+        runtime_log(st.dataDir, "WS: pairing secret accepted for new machine " + machine);
+      } else {
+        // tofu mode: legacy auto-mint, already warned at startup. Log every
+        // first-connect so the audit trail still shows what was added.
+        runtime_log(st.dataDir, "WS: TOFU enrollment for new machine " + machine +
+                                   " (BSAFE_ENROLLMENT_POLICY=tofu)");
       }
     }
   }
@@ -6504,11 +6834,51 @@ static HttpResponse handle_request(ServerState& st, const HttpRequest& req) {
     return resp;
   }
 
-  // Dashboard API
+  // Dashboard API.
+  //
+  // The API key is the agent-enrollment shared secret for the entire fleet.
+  // We never return it by default. Operators see a masked form (first 4 and
+  // last 4 characters) which is enough to identify which key is in use without
+  // letting a compromised browser session exfiltrate the raw value. Admin
+  // users can request the raw key with `?reveal=1`; every reveal is audited.
   if (req.method == "GET" && req.path == "/api/manager/config") {
     if (!role_can_operate_agents(session.role)) return json_error(403, "Forbidden", "Operator access required.");
+    bool wantReveal = false;
+    {
+      auto qpos = req.rawTarget.find('?');
+      if (qpos != std::string::npos) {
+        std::string qs = req.rawTarget.substr(qpos + 1);
+        // tiny query-string scan: looking for reveal=1
+        size_t i = 0;
+        while (i < qs.size()) {
+          size_t amp = qs.find('&', i);
+          std::string pair = qs.substr(i, (amp == std::string::npos ? qs.size() : amp) - i);
+          if (pair == "reveal=1" || pair == "reveal=true") { wantReveal = true; break; }
+          if (amp == std::string::npos) break;
+          i = amp + 1;
+        }
+      }
+    }
+    auto mask_key = [](const std::string& k) -> std::string {
+      if (k.size() <= 8) return std::string(k.size(), '*');
+      return k.substr(0, 4) + std::string("...") + k.substr(k.size() - 4);
+    };
     resp.contentType = "application/json";
-    resp.body = "{\"apiKey\":\"" + json_escape(st.apiKey) + "\"}\n";
+    if (wantReveal) {
+      if (!role_can_manage_users(session.role)) {
+        return json_error(403, "Forbidden",
+                          "Admin role required to reveal the raw API key.");
+      }
+      audit_event(st.dataDir, "api_key_reveal", session.username, "manager", "success",
+                  "", "Operator requested raw API key value.");
+      resp.body = std::string("{\"apiKey\":\"") + json_escape(st.apiKey) +
+                  "\",\"apiKeyMasked\":\"" + json_escape(mask_key(st.apiKey)) +
+                  "\",\"revealed\":true}\n";
+    } else {
+      resp.body = std::string("{\"apiKeyMasked\":\"") + json_escape(mask_key(st.apiKey)) +
+                  "\",\"apiKeyLength\":" + std::to_string(st.apiKey.size()) +
+                  ",\"revealed\":false}\n";
+    }
     return resp;
   }
 
@@ -6810,6 +7180,99 @@ static HttpResponse handle_request(ServerState& st, const HttpRequest& req) {
     return json_ok("{\"status\":\"ok\",\"message\":\"Token rotated. Agent must reconnect.\"}\n");
   }
 
+  // GET /api/agents/enroll - list pending enrollment tickets (admin only).
+  // Returns metadata only, never the secret - the secret is shown exactly
+  // once at creation time.
+  if (req.method == "GET" && req.path == "/api/agents/enroll") {
+    if (session.role != "admin" && session.role != "superadmin")
+      return json_error(403, "Forbidden", "Admin access required.");
+    std::ostringstream o;
+    o << "{\"enrollments\":[";
+    bool first = true;
+    {
+      std::lock_guard<std::mutex> lock(st.enrollmentMtx);
+      for (const auto& kv : st.enrollments) {
+        if (!first) o << ",";
+        first = false;
+        const auto& t = kv.second;
+        o << "{\"machine\":\"" << json_escape(t.machine)
+          << "\",\"createdUtc\":\"" << json_escape(t.createdUtc)
+          << "\",\"expiresUtc\":\"" << json_escape(t.expiresUtc)
+          << "\",\"createdBy\":\"" << json_escape(t.createdBy)
+          << "\",\"note\":\"" << json_escape(t.note) << "\"}";
+      }
+    }
+    EnrollmentPolicy policy = load_enrollment_policy_once();
+    o << "],\"policy\":\""
+      << (policy == EnrollmentPolicy::Tofu ? "tofu" : "pairing-required")
+      << "\"}\n";
+    return json_ok(o.str());
+  }
+
+  // POST /api/agents/enroll - create or rotate a pairing ticket for a machine.
+  // Body: {"machine":"hostname-or-id","ttlSec":3600,"note":"..."}.
+  // Returns the pairing secret exactly once; agents must present it in the
+  // X-Pairing-Secret header on their first WS connect.
+  if (req.method == "POST" && req.path == "/api/agents/enroll") {
+    if (session.role != "admin" && session.role != "superadmin")
+      return json_error(403, "Forbidden", "Admin access required.");
+    std::string machine = trim_copy(jget_str(req.body, "machine"));
+    if (machine.empty()) machine = trim_copy(jget_str(req.body, "machineId"));
+    if (!valid_name_field(machine, 128))
+      return json_error(400, "Bad Request", "machine is required and must be <=128 chars.");
+    int ttlSec = 0;
+    {
+      std::string ttlStr = trim_copy(jget_str(req.body, "ttlSec"));
+      if (ttlStr.empty()) ttlStr = trim_copy(jget_str(req.body, "ttl_sec"));
+      if (!ttlStr.empty()) {
+        try { ttlSec = std::stoi(ttlStr); } catch (...) { ttlSec = 0; }
+      }
+    }
+    if (ttlSec <= 0) ttlSec = 3600;       // default 1h, plenty for an installer to phone home
+    if (ttlSec > 7 * 24 * 3600) ttlSec = 7 * 24 * 3600; // cap at 7 days
+    std::string note = trim_copy(jget_str(req.body, "note"));
+    if (note.size() > 256) note.resize(256);
+    // Refuse to issue a ticket for a machine that already has a stored token;
+    // the admin must rotate that agent's token instead, so we never silently
+    // bypass the "no second identity for the same hostname" guarantee.
+    {
+      std::string key = ascii_lower_copy(machine);
+      std::lock_guard<std::mutex> lock(st.agentTokenMtx);
+      if (st.agentTokens.count(key) > 0) {
+        return json_error(409, "Conflict",
+                          "Machine already has an agent token. Use POST /api/agents/" +
+                          machine + "/rotate-token to issue a new one.");
+      }
+    }
+    std::string secret = create_agent_enrollment(st, machine, ttlSec, session.username, note);
+    audit_event(st.dataDir, "enroll_agent", session.username, machine, "ok", "",
+                "ttl=" + std::to_string(ttlSec));
+    std::ostringstream o;
+    o << "{\"status\":\"ok\",\"machine\":\"" << json_escape(machine)
+      << "\",\"pairingSecret\":\"" << json_escape(secret) << "\""
+      << ",\"ttlSec\":" << ttlSec
+      << ",\"note\":\"This secret is shown once. Set it on the agent via "
+      << "X-Pairing-Secret on first /ws/agent connect.\"}\n";
+    return json_ok(o.str());
+  }
+
+  // DELETE /api/agents/enroll/<machine> - revoke a pending pairing ticket.
+  if (req.method == "DELETE" && req.path.rfind("/api/agents/enroll/", 0) == 0) {
+    if (session.role != "admin" && session.role != "superadmin")
+      return json_error(403, "Forbidden", "Admin access required.");
+    std::string suffix = req.rawTarget.substr(strlen("/api/agents/enroll/"));
+    size_t qpos = suffix.find('?');
+    if (qpos != std::string::npos) suffix = suffix.substr(0, qpos);
+    std::string machine = url_decode_component(suffix);
+    if (machine.empty()) return json_error(400, "Bad Request", "machine required.");
+    bool removed = revoke_agent_enrollment(st, machine);
+    audit_event(st.dataDir, "revoke_agent_enrollment", session.username, machine,
+                removed ? "ok" : "not_found", "", "");
+    if (!removed)
+      return json_error(404, "Not Found", "No pending enrollment for that machine.");
+    return json_ok("{\"status\":\"ok\"}\n");
+  }
+
   if (req.method == "GET" && req.path == "/api/activity") {
     resp.contentType = "application/json";
     resp.body = load_activities_json_scoped(st, session);
@@ -7093,8 +7556,19 @@ static HttpResponse handle_request(ServerState& st, const HttpRequest& req) {
         portalHint = "****" + st.portalJwt.substr(st.portalJwt.size() - 4);
       else if (portalTok) portalHint = "****";
     }
+    // The settings payload is embedded in the dashboard for every operator.
+    // We never include the raw apiKey here: a compromised browser session
+    // would otherwise hand the entire fleet's enrollment secret to whatever
+    // exfiltration endpoint the attacker chose. The "Reveal" button on the
+    // settings page calls /api/manager/config?reveal=1, which requires the
+    // admin role and is audit-logged.
+    auto mask_key = [](const std::string& k) -> std::string {
+      if (k.size() <= 8) return std::string(k.size(), '*');
+      return k.substr(0, 4) + std::string("...") + k.substr(k.size() - 4);
+    };
     std::ostringstream o;
-    o << "{\"apiKey\":\"" << json_escape(st.apiKey) << "\""
+    o << "{\"apiKeyMasked\":\"" << json_escape(mask_key(st.apiKey)) << "\""
+      << ",\"apiKeyLength\":" << st.apiKey.size()
       << ",\"version\":\"" << json_escape(kVersion) << "\""
       << ",\"dataDir\":\"" << json_escape(st.dataDir.string()) << "\""
       << ",\"tls\":" << (st.tlsEnabled ? "true" : "false")
@@ -7320,7 +7794,9 @@ static void print_help() {
     "  --cert FILE           Certificate file: .pfx/.p12 (PKCS#12) or .pem/.crt (PEM)\n"
     "  --cert-key FILE       Private key file (PEM) - required when --cert is a PEM cert\n"
     "  --cert-password PASS  Password for PFX/P12 file (default: empty)\n"
-    "  --no-tls              Disable TLS, use plain HTTP (not recommended)\n"
+    "  --no-tls              Disable TLS, use plain HTTP. Only permitted when\n"
+    "                        --bind is 127.0.0.1 or ::1. Set environment\n"
+    "                        BSAFE_MANAGER_ALLOW_INSECURE=1 to override.\n"
     "  --self-test-json-keys Run regression tests for settings JSON key detection and exit\n"
     "\n"
     "  --help                Show this help\n"
@@ -7339,13 +7815,17 @@ static void print_help() {
     "\n"
     "Dashboard:\n"
     "  Open https://localhost:<port>/ in a web browser.\n"
-    "  Default login: admin / bsafe\n"
+    "  Bootstrap login: username 'admin'. Password is generated on first run\n"
+    "  and written to <data-dir>\\initial_admin_credentials.txt with an ACL\n"
+    "  restricted to LocalSystem and Administrators. You will be required to\n"
+    "  change it on first login. DELETE that file once you have logged in.\n"
     "\n"
     "Password reset:\n"
     "  If you lose the admin password, create an empty file named\n"
     "  RESET_ADMIN_PASSWORD in the data directory. The server detects it\n"
-    "  within 5 seconds, resets the admin password to 'bsafe', and deletes\n"
-    "  the file. The admin will be prompted to change the password on login.\n";
+    "  within 5 seconds, regenerates a fresh random admin password, writes\n"
+    "  it to initial_admin_credentials.txt, and deletes the trigger file.\n"
+    "  The admin will be prompted to change the password on next login.\n";
 }
 
 // ---------------------------------------------------------------------------
@@ -7393,10 +7873,43 @@ static int run_manager_server(const ManagerRunOptions& opt) {
   load_groups_state(st);
   backfill_agents_into_default_site(st);
   load_agent_tokens(st);
+  load_agent_enrollments(st);
+  // Initialise enrollment policy from the environment so any startup warning
+  // is printed before we accept the first WS connection.
+  (void)load_enrollment_policy_once();
   load_portal_account(st);
 
-  // Load TLS certificate
+  // Refuse to disable TLS unless we are bound to loopback. Plain-HTTP on a
+  // routable interface would broadcast session cookies and the API key. The
+  // banner already warns operators about self-signed certs; disabling TLS on
+  // a real interface is something we never want a customer to do by accident.
   bool useTls = !noTls;
+  if (!useTls) {
+    const bool isLoopbackBind = (bindAddr == "127.0.0.1" || bindAddr == "::1" || bindAddr == "localhost");
+    bool overrideAllowed = false;
+    char ovBuf[8] = {};
+    if (GetEnvironmentVariableA("BSAFE_MANAGER_ALLOW_INSECURE", ovBuf, (DWORD)sizeof(ovBuf)) > 0) {
+      std::string ov(ovBuf);
+      std::transform(ov.begin(), ov.end(), ov.begin(),
+                     [](unsigned char c) { return (char)std::tolower(c); });
+      overrideAllowed = (ov == "1" || ov == "true" || ov == "yes");
+    }
+    if (!isLoopbackBind && !overrideAllowed) {
+      std::cerr << "ERROR: --no-tls is only permitted when bound to a loopback\n"
+                   "       address (127.0.0.1 or ::1). Current bind: " << bindAddr << "\n"
+                   "       Plain HTTP on a routable interface leaks session cookies\n"
+                   "       and the API key. Enable TLS, bind to loopback, or set\n"
+                   "       BSAFE_MANAGER_ALLOW_INSECURE=1 to override (NOT recommended).\n";
+      return 2;
+    }
+    if (overrideAllowed) {
+      std::cerr << "WARNING: BSAFE_MANAGER_ALLOW_INSECURE=1 honored - serving plain HTTP\n"
+                   "         on " << bindAddr << ":" << port << ". Sessions and API key are\n"
+                   "         transmitted in clear. Do NOT use this in production.\n";
+      runtime_log(st.dataDir, "WARNING: --no-tls allowed via BSAFE_MANAGER_ALLOW_INSECURE on " +
+                                  bindAddr + ":" + std::to_string(port));
+    }
+  }
   st.tlsEnabled = useTls;
   st.port = port;
   TlsServer tlsServer;

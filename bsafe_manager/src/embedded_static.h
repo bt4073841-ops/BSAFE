@@ -403,9 +403,13 @@ static const std::string kEmbeddedDashboardHtml =
   <div class="panel-card">
     <h3>Agent Enrollment</h3>
 )_BE0_") +
-  R"_BE1_(    <div class="detail">Agents connect using the Connection Key and server URL shown below.</div>
+  R"_BE1_(    <div class="detail">Agents connect using the Connection Key and server URL shown below. The full key is hidden by default; click <em>Reveal</em> (admin only, audited) to display it.</div>
     <div class="form-grid">
-      <div class="form-row"><label>Connection Key</label><input id="settingsApiKey" type="text" readonly></div>
+      <div class="form-row">
+        <label>Connection Key</label>
+        <input id="settingsApiKey" type="text" readonly style="flex:1;min-width:0;">
+        <button type="button" class="btn btn-ghost btn-sm" id="settingsApiKeyRevealBtn" onclick="revealSettingsApiKey()" style="margin-left:.5rem;">Reveal</button>
+      </div>
       <div class="form-row"><label>Join Command</label><input id="settingsJoinCmd" type="text" readonly></div>
     </div>
   </div>
@@ -603,11 +607,11 @@ static const std::string kEmbeddedDashboardHtml =
               <input id="destAddRepo" type="text" placeholder="\\\\server\\share or D:\\Backup" autocomplete="off">
               <button type="button" class="btn btn-ghost btn-sm" onclick="openRemoteFsBrowser('destAddRepo',{pick:'any',uncUserInputId:'destAddUser',uncPassInputId:'destAddPass'})" title="Browse folders on the agent (WebSocket IPC)">Browse...</button>
             </div></div>
-          <div class="form-row"><label>Username (UNC)</label><input id="destAddUser" type="text" placeholder="DOMAIN\\user"></div>
+)_BE1_" +
+  R"_BE2_(          <div class="form-row"><label>Username (UNC)</label><input id="destAddUser" type="text" placeholder="DOMAIN\\user"></div>
           <div class="form-row"><label>Password (UNC)</label><div class="pw-wrap"><input id="destAddPass" type="password"></div></div>
         </div>
-)_BE1_" +
-  R"_BE2_(        <div style="display:flex;gap:.5rem;flex-wrap:wrap;margin-top:.75rem">
+        <div style="display:flex;gap:.5rem;flex-wrap:wrap;margin-top:.75rem">
           <button class="btn btn-primary btn-sm" onclick="saveDestination()">Save</button>
           <button class="btn btn-ghost btn-sm" onclick="clearDestForm()">Clear / New</button>
         </div>
@@ -778,11 +782,11 @@ static const std::string kEmbeddedDashboardHtml =
       <div id="remoteSnapshotsContent" class="recover-table-wrap detail">Open this tab or click Refresh list to load snapshots.</div>
     </div>
 
-    <div class="panel-card recover-browser-card" id="diskVolumesPanel" style="display:none">
+)_BE2_" +
+  R"_BE3_(    <div class="panel-card recover-browser-card" id="diskVolumesPanel" style="display:none">
       <h3>Disk snapshot volumes</h3>
       <p class="detail">This disk snapshot contains multiple volume backups. Select a volume to open its file browser, or use the disk manifest directly for a full-disk restore.</p>
-)_BE2_" +
-  R"_BE3_(      <div id="diskVolumesContent"></div>
+      <div id="diskVolumesContent"></div>
     </div>
 
     <div class="panel-card recover-browser-card">
@@ -965,12 +969,12 @@ static const std::string kEmbeddedDashboardHtml =
           <label for="licKey">License key (manual)</label>
           <input id="licKey" type="text" placeholder="BSAFE-XXXX-XXXX-XXXX-XXXX" spellcheck="false" autocomplete="off">
         </div>
-        <div class="form-row" id="licDontVerifyRow" style="display:none" title="Shown when the Manager server has registry DWORD HKLM SOFTWARE bsafe Manager ShowLicenseDontVerifyCert = 1">
+)_BE3_" +
+  R"_BE4_(        <div class="form-row" id="licDontVerifyRow" style="display:none" title="Shown when the Manager server has registry DWORD HKLM SOFTWARE bsafe Manager ShowLicenseDontVerifyCert = 1">
           <label style="display:flex;align-items:center;gap:.4rem;text-transform:none;letter-spacing:0;color:var(--text)"><input id="licDontVerify" type="checkbox"> Don't verify cert (dev only)</label>
         </div>
       </div>
-)_BE3_" +
-  R"_BE4_(      <div class="qa-actions" style="margin-top:.75rem">
+      <div class="qa-actions" style="margin-top:.75rem">
         <button class="btn btn-primary btn-sm" onclick="queueLicenseActivate()">Activate</button>
         <button class="btn btn-ghost btn-sm" onclick="queueLicenseRefresh()">Refresh License</button>
         <button class="btn btn-outline-danger btn-sm" onclick="queueLicenseClearCache()">Clear Cache</button>
@@ -3496,9 +3500,30 @@ function renderMachineLogs() {
 // ---------------------------------------------------------------------------
 // Render: manager setup box (Connection Key)
 // ---------------------------------------------------------------------------
+// Fetch the raw API key from the server. Requires admin role and is audited
+// server-side. Caches in managerCfg.apiKey for subsequent UI flows.
+async function revealApiKey() {
+  var res = await api('GET', API + '/manager/config?reveal=1');
+  if (!res.ok) {
+    var msg = (res.data && res.data.error && res.data.error.message)
+      ? res.data.error.message
+      : ('HTTP ' + (res.status || 0));
+    showToast('Could not reveal API key: ' + msg, 'error');
+    return null;
+  }
+  if (!managerCfg) managerCfg = {};
+  managerCfg.apiKey = res.data.apiKey || '';
+  managerCfg.apiKeyMasked = res.data.apiKeyMasked || managerCfg.apiKeyMasked || '';
+  return managerCfg.apiKey;
+}
+
 async function copySetupApiKey() {
   var t = (managerCfg && managerCfg.apiKey) ? managerCfg.apiKey : '';
-  if (!t) { showToast('Nothing to copy', 'warning'); return; }
+  if (!t) {
+    t = await revealApiKey();
+    if (!t) return;
+    renderManagerSetup();
+  }
   try {
     if (navigator.clipboard && navigator.clipboard.writeText) {
       await navigator.clipboard.writeText(t);
@@ -3521,17 +3546,45 @@ async function copySetupApiKey() {
   showToast('Could not copy (clipboard blocked)', 'error');
 }
 
+async function revealSetupApiKey() {
+  var k = await revealApiKey();
+  if (k) {
+    renderManagerSetup();
+    showToast('Connection Key revealed (audited).', 'info');
+  }
+}
+
+async function revealSettingsApiKey() {
+  var k = await revealApiKey();
+  if (!k) return;
+  showToast('Connection Key revealed (audited).', 'info');
+  // Re-run the settings load to repaint with the now-cached raw key.
+  loadSettings();
+  var btn = document.getElementById('settingsApiKeyRevealBtn');
+  if (btn) btn.style.display = 'none';
+}
+
 function renderManagerSetup() {
   var el = document.getElementById('managerSetupBox');
   if (!el) return;
-  if (!canOperateAgents() || !managerCfg || !managerCfg.apiKey) { el.style.display = 'none'; return; }
+  var hasKeyInfo = managerCfg && (managerCfg.apiKey || managerCfg.apiKeyMasked);
+  if (!canOperateAgents() || !hasKeyInfo) { el.style.display = 'none'; return; }
   el.style.display = '';
+  var displayValue = (managerCfg && managerCfg.apiKey)
+    ? managerCfg.apiKey
+    : ((managerCfg && managerCfg.apiKeyMasked) ? managerCfg.apiKeyMasked : '');
+  var revealed = !!(managerCfg && managerCfg.apiKey);
   el.innerHTML =
     '<h3>Agent Setup</h3>'
-    + '<div class="detail">Use this Connection Key when enrolling agents.</div>'
+    + '<div class="detail">Use this Connection Key when enrolling agents.'
+    + (revealed ? ' <strong>Visible.</strong>' : ' Click <em>Reveal</em> to show the full key (admin only, audited).')
+    + '</div>'
     + '<div class="setup-row setup-row-key">'
     + '<label for="setupApiKeyField">Connection Key</label>'
-    + '<input id="setupApiKeyField" class="input-api-key" type="text" readonly value="' + escHtml(managerCfg.apiKey) + '">'
+    + '<input id="setupApiKeyField" class="input-api-key" type="text" readonly value="' + escHtml(displayValue) + '">'
+    + (revealed
+        ? ''
+        : '<button type="button" class="btn btn-ghost btn-sm setup-copy-btn" onclick="revealSetupApiKey()" title="Reveal full key (admin)">Reveal</button>')
     + '<button type="button" class="btn btn-ghost btn-sm setup-copy-btn" onclick="copySetupApiKey()" title="Copy Connection Key">Copy</button>'
     + '</div>';
 }
@@ -3619,7 +3672,8 @@ async function agentIpc(verb, fields, machineForQuery) {
     : '';
   if (!targetMachine) {
     ensureMachineContext();
-    targetMachine = String(selMachine || '').trim();
+)_BE4_" +
+  R"_BE5_(    targetMachine = String(selMachine || '').trim();
   }
   if (!targetMachine) return { ok: false, error: 'No machine selected' };
 
@@ -3665,8 +3719,7 @@ function ipcKvHtml(obj) {
   return h;
 }
 
-)_BE4_" +
-  R"_BE5_(// ---------------------------------------------------------------------------
+// ---------------------------------------------------------------------------
 // Backup sub-navigation
 // ---------------------------------------------------------------------------
 var bkCurrentView = 'home';
@@ -3935,7 +3988,8 @@ async function deleteDest(name) {
 async function getEffectiveBackupRepo() {
   var ag = agents.find(function (a) { return a.machine === selMachine; });
   var repo = (ag && ag.repo) ? String(ag.repo).trim() : '';
-  if (repo) return { repo: repo };
+)_BE5_" +
+  R"_BE6_(  if (repo) return { repo: repo };
   var rr = await refreshDestinationsCacheQuiet();
   if (!rr.ok) return { repo: '', listError: rr.error };
   for (var i = 0; i < cachedDestinations.length; i++) {
@@ -3981,8 +4035,7 @@ async function loadRemotePlans() {
     el.innerHTML = '<div class="msg-err">' + escHtml(coll.listError) + '</div>';
     return;
   }
-)_BE5_" +
-  R"_BE6_(  if (!coll.repos.length) {
+  if (!coll.repos.length) {
     el.innerHTML = '<div class="msg-err">' + escHtml('No backup repository path for this agent. Add a location under Backup, or set the default repo when registering the agent.') + '</div>';
     return;
   }
@@ -4292,7 +4345,8 @@ function getScheduleString() {
   var end = document.getElementById('schedEnd').value || '06:00';
   // Match Agent and scheduler: custom mode with 24h = once per day on selected days; window must be HH:MM-HH:MM.
   if (interval === 'daily') return days.join(',') + '@24h@' + start + '-' + end;
-  return days.join(',') + '@' + interval + '@' + start + '-' + end;
+)_BE6_" +
+  R"_BE7_(  return days.join(',') + '@' + interval + '@' + start + '-' + end;
 }
 
 async function savePlan() {
@@ -4323,8 +4377,7 @@ async function savePlan() {
 
 async function runPlanFromForm() {
   var repo = (document.getElementById('planDest').value || '').trim();
-)_BE6_" +
-  R"_BE7_(  var name = (document.getElementById('planName').value || 'default').trim();
+  var name = (document.getElementById('planName').value || 'default').trim();
   var msgEl = document.getElementById('planFormMsg');
   if (!repo) { if (msgEl) msgEl.innerHTML = '<div class="msg-err">Select a location.</div>'; return; }
   var encPw = (document.getElementById('planEncryptPw').value || '').trim();
@@ -4627,7 +4680,8 @@ function remoteFsRenderBstSearchResults(items) {
     wrap.innerHTML = '<span class="detail" style="color:var(--muted)">No bsafe.bst found under this folder.</span>';
     return;
   }
-  items.sort(function (a, b) {
+)_BE7_" +
+  R"_BE8_(  items.sort(function (a, b) {
     return String(a.path || '').localeCompare(String(b.path || ''), undefined, { sensitivity: 'base' });
   });
   var h = '<table class="recover-file-table remote-fs-table"><thead><tr><th>File</th><th>Path</th><th>Size</th><th>Modified</th></tr></thead><tbody>';
@@ -4664,8 +4718,7 @@ async function remoteFsFindBst() {
   if (pi) pi.value = remoteFsCurrentPath;
   remoteFsSelected = null;
   remoteFsUpdateApplyButtons();
-)_BE7_" +
-  R"_BE8_(  remoteFsLoading = true;
+  remoteFsLoading = true;
   if (wrap) wrap.innerHTML = '<span class="detail" style="color:var(--muted)">Searching for bsafe.bst...</span>';
   if (msgEl) msgEl.innerHTML = '';
   var fb = remoteFsIpcBrowseFields();
@@ -4977,7 +5030,8 @@ function ensureManifestBrowseDelegate() {
     var type = tr.getAttribute('data-type') || 'file';
     var name = decodeURIComponent(tr.getAttribute('data-name') || '');
     recoverBrowseSelected = { path: path, type: type, name: name };
-    Array.prototype.forEach.call(wrap.querySelectorAll('tr.recover-manifest-row'), function (x) { x.classList.remove('recover-row-selected'); });
+)_BE8_" +
+  R"_BE9_(    Array.prototype.forEach.call(wrap.querySelectorAll('tr.recover-manifest-row'), function (x) { x.classList.remove('recover-row-selected'); });
     tr.classList.add('recover-row-selected');
   });
   wrap.addEventListener('dblclick', function (ev) {
@@ -5014,8 +5068,7 @@ async function refreshManifestBrowse() {
   el.innerHTML = '<span class="detail" style="color:var(--muted)">Loading catalog...</span>';
   var repo = recoverEffectiveRepo();
   if (!repo) {
-)_BE8_" +
-  R"_BE9_(    el.innerHTML = '<div class="msg-err">No <strong>default backup repository</strong> for this agent. Register a backup location or wait for a heartbeat that includes the repo path.</div>';
+    el.innerHTML = '<div class="msg-err">No <strong>default backup repository</strong> for this agent. Register a backup location or wait for a heartbeat that includes the repo path.</div>';
     return;
   }
   var destSel = document.getElementById('recoverBrowseDestSelect');
@@ -5259,7 +5312,8 @@ async function loadRemoteEmailConfig() {
   if (!r.ok) { if (msgEl) msgEl.innerHTML = '<div class="msg-err">' + escHtml(r.error || 'Failed') + '</div>'; return; }
   var f = r.fields || {};
   var setVal = function (id, val) { var el = document.getElementById(id); if (el) el.value = val || ''; };
-  setVal('reportEmailTo', f.to);
+)_BE9_" +
+  R"_BE10_(  setVal('reportEmailTo', f.to);
   setVal('reportEmailFrom', f.from);
   setVal('reportSmtpHost', f.smtpHost);
   setVal('reportSmtpPort', f.smtpPort || '587');
@@ -5290,8 +5344,7 @@ async function saveRemoteEmailConfig() {
     smtpPort: (document.getElementById('reportSmtpPort').value || '587').trim(),
     useTls: document.getElementById('reportSmtpUseTls') && document.getElementById('reportSmtpUseTls').checked ? '1' : '0',
     smtpUser: (document.getElementById('reportSmtpUser').value || '').trim(),
-)_BE9_" +
-  R"_BE10_(    from: (document.getElementById('reportEmailFrom').value || '').trim(),
+    from: (document.getElementById('reportEmailFrom').value || '').trim(),
     smtpAuth: authMethod
   };
   if (authMethod === 'oauth2') {
@@ -5483,7 +5536,8 @@ function renderMachinePanel() {
   if (!mr.length) {
     rh = '<div class="empty">No reports for this machine.</div>';
   } else {
-    rh = '<table><thead><tr><th>Time</th><th>Op</th><th>Result</th><th>Volume</th><th>Duration</th><th>Bytes</th></tr></thead><tbody>';
+)_BE10_" +
+  R"_BE11_(    rh = '<table><thead><tr><th>Time</th><th>Op</th><th>Result</th><th>Volume</th><th>Duration</th><th>Bytes</th></tr></thead><tbody>';
     for (var i = 0; i < Math.min(mr.length, 30); i++) {
       var r = mr[i];
       rh += '<tr><td>' + fmtTs(r.finished) + '</td><td>' + escHtml(r.operation) + '</td><td>' + badge(r.result) + '</td><td>' + escHtml(r.volume || '') + '</td><td>' + fmtDur(r.duration_seconds) + '</td><td>' + fmtSize(r.bytes_processed) + '</td></tr>';
@@ -5520,8 +5574,7 @@ function cmdQueueRowHtml(c) {
   var idSafe = jsAttrString(id);
   var whenHtml = '<div class="cmd-when-block">';
   if (c.schedule_utc) {
-)_BE10_" +
-  R"_BE11_(    whenHtml += '<div><span class="cmd-k">Scheduled</span> ' + escHtml(fmtTs(c.schedule_utc)) + '</div>';
+    whenHtml += '<div><span class="cmd-k">Scheduled</span> ' + escHtml(fmtTs(c.schedule_utc)) + '</div>';
   }
   whenHtml += '<div><span class="cmd-k">Queued</span> ' + escHtml(fmtTs(c.created)) + '</div></div>';
   var args = (c.args || '').trim();
@@ -5827,7 +5880,8 @@ async function queueLicenseRefresh() {
   await queueRemoteCommand('license-refresh', args.join(' '), 'licMsg');
 }
 
-async function queueLicenseStatus() {
+)_BE11_" +
+  R"_BE12_(async function queueLicenseStatus() {
   await queueRemoteCommand('license-status', '', 'licMsg');
 }
 
@@ -5862,8 +5916,7 @@ function queueReportEmailSave() {
   var authMethod = authEl ? authEl.value : 'password';
   var args = [
     '--report-email-to "' + esc(to) + '"',
-)_BE11_" +
-  R"_BE12_(    '--report-smtp-host "' + esc(host) + '"'
+    '--report-smtp-host "' + esc(host) + '"'
   ];
   if (from) args.push('--report-email-from "' + esc(from) + '"');
   args.push('--report-smtp-port ' + port);
@@ -6100,7 +6153,8 @@ async function saveSchedEditModal() {
   }
   var res = await api('POST', API + '/commands/' + encodeURIComponent(schedEditCommandId) + '/reschedule', { schedule_utc: utcVal });
   if (!res.ok) {
-    document.getElementById('schedEditMsg').innerHTML = '<div class="msg-err">' + (res.error || 'Edit schedule failed') + '</div>';
+)_BE12_" +
+  R"_BE13_(    document.getElementById('schedEditMsg').innerHTML = '<div class="msg-err">' + (res.error || 'Edit schedule failed') + '</div>';
     return;
   }
   closeSchedEditModal();
@@ -6134,8 +6188,7 @@ function updateCmdArgsHint() {
       + (showLicenseDontVerifyUi ? ' Or use the License tab checkbox for --dont-verify-cert (dev).' : '');
   } else if (op === 'license-refresh') {
     args.placeholder = showLicenseDontVerifyUi ? 'e.g. --dont-verify-cert' : '(optional args)';
-)_BE12_" +
-  R"_BE13_(    hint.textContent = 'Server auto-set to ' + (effectiveLicenseServerUrl || LIC_SERVER_URL) + '. No --repo required.'
+    hint.textContent = 'Server auto-set to ' + (effectiveLicenseServerUrl || LIC_SERVER_URL) + '. No --repo required.'
       + (showLicenseDontVerifyUi ? ' Optional --dont-verify-cert for dev TLS.' : '');
   } else if (op === 'license-status') {
     args.placeholder = 'No extra args required';
@@ -6358,7 +6411,8 @@ async function delGroupMember(group, machine) {
   }
   if (!confirm('Remove "' + machine + '" from site "' + siteDisplayName(group) + '"? It will return to Default.')) return;
   var res = await api('DELETE', API + '/groups/memberships?group=' + encodeURIComponent(group) + '&machine=' + encodeURIComponent(machine));
-  if (!res.ok) { umsg(res.error || 'Update failed.', 'err'); return; }
+)_BE13_" +
+  R"_BE14_(  if (!res.ok) { umsg(res.error || 'Update failed.', 'err'); return; }
   umsg('Server returned to Default.', 'ok');
   loadGroups();
 }
@@ -6415,8 +6469,7 @@ async function bulkCommand(op) {
   refresh();
 }
 
-)_BE13_" +
-  R"_BE14_(// ---------------------------------------------------------------------------
+// ---------------------------------------------------------------------------
 // Settings / licensing portal panel
 // ---------------------------------------------------------------------------
 async function loadPortalPanel() {
@@ -6480,9 +6533,15 @@ async function loadSettings() {
     var dataDirEl = document.getElementById('settingsDataDir');
     var tlsEl = document.getElementById('settingsTls');
     var agentCountEl = document.getElementById('settingsAgentCount');
-    if (apiKeyEl) apiKeyEl.value = s.apiKey || '';
+    var displayedKey = (managerCfg && managerCfg.apiKey)
+      ? managerCfg.apiKey
+      : (s.apiKeyMasked || s.apiKey || '');
+    if (apiKeyEl) apiKeyEl.value = displayedKey;
     var proto = s.tls ? 'https' : 'http';
-    if (joinCmdEl) joinCmdEl.value = 'bsafe set-server --server-url ' + proto + '://<host>:' + (s.port || '') + ' --api-key ' + (s.apiKey || '');
+    var joinKey = (managerCfg && managerCfg.apiKey)
+      ? managerCfg.apiKey
+      : '<api-key>';
+    if (joinCmdEl) joinCmdEl.value = 'bsafe set-server --server-url ' + proto + '://<host>:' + (s.port || '') + ' --api-key ' + joinKey;
     if (versionEl) versionEl.value = s.version || '-';
     if (dataDirEl) dataDirEl.value = s.dataDir || '-';
     if (tlsEl) tlsEl.value = s.tls ? 'Enabled' : 'Disabled';
@@ -6495,7 +6554,12 @@ async function loadSettings() {
         localeEl.value = '';
       }
     }
-    if (!managerCfg) managerCfg = { apiKey: s.apiKey };
+    if (!managerCfg) {
+      managerCfg = { apiKeyMasked: s.apiKeyMasked || '', apiKeyLength: s.apiKeyLength || 0 };
+    } else if (!managerCfg.apiKeyMasked && s.apiKeyMasked) {
+      managerCfg.apiKeyMasked = s.apiKeyMasked;
+      managerCfg.apiKeyLength = s.apiKeyLength || managerCfg.apiKeyLength || 0;
+    }
     var sidebarVer = document.getElementById('sidebarVer');
     if (sidebarVer && s.version) sidebarVer.textContent = 'v' + s.version;
 
@@ -6688,7 +6752,8 @@ function rebuildLicKeyPortalSelect() {
     var opt = document.createElement('option');
     opt.value = ak;
     opt.textContent = (L.planName || L.planId || 'License') + ' | ' + ak.slice(0, 14) + '...';
-    sel.appendChild(opt);
+)_BE14_" +
+  R"_BE15_(    sel.appendChild(opt);
   }
   if (sel.options.length === 1) {
     placeholder.textContent = 'No licenses loaded - open Settings and click Refresh overview (or type the key below)';
@@ -6743,8 +6808,7 @@ async function loadAuditLog() {
   var h = '<table><thead><tr><th>Time</th><th>User</th><th>Action</th><th>Target</th><th>Outcome</th><th>Request</th><th>Details</th></tr></thead><tbody>';
   for (var i = 0; i < entries.length; i++) {
     var e = entries[i];
-)_BE14_" +
-  R"_BE15_(    h += '<tr><td>' + fmtTs(e.ts || '') + '</td><td>' + escHtml(e.actor || '') + '</td><td>' + escHtml(e.action || '') + '</td><td>' + escHtml(e.target || '') + '</td><td>' + auditOutcomeBadge(e.outcome || 'info') + '</td><td style="font-size:.76rem">' + escHtml(e.request_id || '') + '</td><td style="font-size:.78rem;max-width:320px">' + detailCell('audit-' + i, e.detail || '') + '</td></tr>';
+    h += '<tr><td>' + fmtTs(e.ts || '') + '</td><td>' + escHtml(e.actor || '') + '</td><td>' + escHtml(e.action || '') + '</td><td>' + escHtml(e.target || '') + '</td><td>' + auditOutcomeBadge(e.outcome || 'info') + '</td><td style="font-size:.76rem">' + escHtml(e.request_id || '') + '</td><td style="font-size:.78rem;max-width:320px">' + detailCell('audit-' + i, e.detail || '') + '</td></tr>';
   }
   h += '</tbody></table>';
   el.innerHTML = h;

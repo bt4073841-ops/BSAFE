@@ -170,6 +170,10 @@ CREATE TABLE IF NOT EXISTS renewal_reminders(
 );
 CREATE INDEX IF NOT EXISTS idx_licenses_user_id ON licenses(user_id);
 CREATE INDEX IF NOT EXISTS idx_licenses_status ON licenses(status);
+-- One trial license per user, enforced at the DB layer so concurrent trial
+-- POSTs cannot both succeed (W2.1).
+CREATE UNIQUE INDEX IF NOT EXISTS idx_licenses_user_trial_unique
+  ON licenses(user_id) WHERE plan_id = 'trial';
 CREATE INDEX IF NOT EXISTS idx_activations_license_id ON activations(license_id);
 CREATE INDEX IF NOT EXISTS idx_releases_channel_product_published ON releases(channel, product_type, published, published_at);
 CREATE INDEX IF NOT EXISTS idx_update_events_created ON update_events(created_at);

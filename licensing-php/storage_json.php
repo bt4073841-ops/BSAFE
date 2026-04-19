@@ -1068,6 +1068,43 @@ class JsonStore implements LicensingStorageInterface {
         fclose($fp);
     }
 
+    public function claimTrialIfFirst(string $userId, string $email, string $licenseId, string $licenseKey, string $expiresAt, string $now): array {
+        $email = trim(strtolower($email));
+        // The JSON store has no SQL transactions, but mutate() takes an
+        // exclusive flock on the whole store so the read-then-insert is
+        // serialised across PHP workers. A second concurrent claim sees the
+        // license and trial_used_emails row already present and returns the
+        // appropriate "already used" reason.
+        $result = ['claimed' => false, 'reason' => 'unknown'];
+        $trialPath = $this->getTrialUsedPath();
+        $this->mutate(function (array $data) use ($userId, $email, $licenseId, $licenseKey, $expiresAt, $now, $trialPath, &$result) {
+            foreach ($data['licenses'] ?? [] as $lic) {
+                if (($lic['user_id'] ?? '') === $userId && ($lic['plan_id'] ?? '') === 'trial') {
+                    $result = ['claimed' => false, 'reason' => 'user_already_has_trial'];
+                    return $data;
+                }
+            }
+            if ($email !== '' && is_file($trialPath)) {
+                $raw = @file_get_contents($trialPath);
+                $usedMap = is_string($raw) ? json_decode($raw, true) : null;
+                if (is_array($usedMap) && isset($usedMap[$email])) {
+                    $result = ['claimed' => false, 'reason' => 'trial_already_used'];
+                    return $data;
+                }
+            }
+            $data['licenses'][] = [
+                'id' => $licenseId, 'license_key' => $licenseKey, 'user_id' => $userId, 'plan_id' => 'trial',
+                'status' => 'active', 'seat_limit' => 1, 'created_at' => $now, 'expires_at' => $expiresAt ?? '',
+            ];
+            $result = ['claimed' => true];
+            return $data;
+        });
+        if ($result['claimed'] && $email !== '') {
+            $this->recordTrialUsed($email, $now);
+        }
+        return $result;
+    }
+
     public function hasPaymentByProviderId(string $provider, string $providerPaymentId): bool {
         $data = $this->load();
         $payments = $data['payments'] ?? [];

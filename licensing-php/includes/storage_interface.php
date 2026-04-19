@@ -58,6 +58,20 @@ interface LicensingStorageInterface {
     /** One trial per email forever (even if account deleted). */
     public function hasTrialUsed(string $email): bool;
     public function recordTrialUsed(string $email, string $now): void;
+    /**
+     * Atomically claim the single trial license for a user. Wraps the
+     * "no existing trial license, no trial_used_emails row, then insert both"
+     * sequence in a transaction protected by a unique partial index on
+     * licenses(user_id) WHERE plan_id='trial'. Required so two concurrent
+     * /api/store/checkout calls cannot both grant a trial (W2.1).
+     *
+     * Returns one of:
+     *   ['claimed' => true]
+     *   ['claimed' => false, 'reason' => 'trial_already_used'] (email seen)
+     *   ['claimed' => false, 'reason' => 'user_already_has_trial'] (DB unique
+     *     index hit; another concurrent request just won)
+     */
+    public function claimTrialIfFirst(string $userId, string $email, string $licenseId, string $licenseKey, string $expiresAt, string $now): array;
     /** Check if a payment was already recorded for this provider + id (idempotent checkout). */
     public function hasPaymentByProviderId(string $provider, string $providerPaymentId): bool;
     /** Idempotent record of a Stripe webhook event id. Returns true on first sight, false on replay. */

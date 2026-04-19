@@ -212,9 +212,13 @@
   <div class="section-header"><h2>Manager Settings</h2></div>
   <div class="panel-card">
     <h3>Agent Enrollment</h3>
-    <div class="detail">Agents connect using the Connection Key and server URL shown below.</div>
+    <div class="detail">Agents connect using the Connection Key and server URL shown below. The full key is hidden by default; click <em>Reveal</em> (admin only, audited) to display it.</div>
     <div class="form-grid">
-      <div class="form-row"><label>Connection Key</label><input id="settingsApiKey" type="text" readonly></div>
+      <div class="form-row">
+        <label>Connection Key</label>
+        <input id="settingsApiKey" type="text" readonly style="flex:1;min-width:0;">
+        <button type="button" class="btn btn-ghost btn-sm" id="settingsApiKeyRevealBtn" onclick="revealSettingsApiKey()" style="margin-left:.5rem;">Reveal</button>
+      </div>
       <div class="form-row"><label>Join Command</label><input id="settingsJoinCmd" type="text" readonly></div>
     </div>
   </div>

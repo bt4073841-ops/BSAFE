@@ -141,4 +141,23 @@ function bsafe_sqlite_apply_pending_migrations(PDO $pdo, string $appRoot): void 
             error_log('[BSAFE migration 22 payments unique index] ' . $e->getMessage());
         }
     }
+
+    $mig23Path = $m . 'migration_23_unique_trial_per_user.sql';
+    if (is_file($mig23Path)) {
+        try {
+            $idx = $pdo->query("SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'idx_licenses_user_trial_unique' LIMIT 1")->fetch();
+            if (!$idx) {
+                // De-dupe any pre-existing duplicate trial rows for the same
+                // user_id (a side effect of the bug we are fixing). Keep the
+                // oldest row (smallest rowid) so the customer keeps their
+                // original expiry, drop the rest, then create the unique
+                // partial index.
+                $pdo->exec("DELETE FROM licenses WHERE plan_id = 'trial' AND rowid NOT IN (SELECT MIN(rowid) FROM licenses WHERE plan_id = 'trial' GROUP BY user_id)");
+                $pdo->exec(file_get_contents($mig23Path) ?: '');
+                $pdo->exec("INSERT OR IGNORE INTO schema_version(version, applied_at) VALUES(23, datetime('now'))");
+            }
+        } catch (Throwable $e) {
+            error_log('[BSAFE migration 23 unique trial per user] ' . $e->getMessage());
+        }
+    }
 }

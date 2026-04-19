@@ -152,6 +152,7 @@ struct Args {
   // set-server (configure agent to push reports to bsafe_manager)
   std::string serverApiKey;       // set-server --api-key
   std::string serverUrl;          // set-server --server-url
+  std::string serverPairingSecret;// set-server --pairing-secret (W2.2: one-shot enrollment)
   bool dontVerifyCert = false;    // optional HTTPS bypass for dev/testing: --dont-verify-cert
 
   // report-email-set (email/SMTP for report notifications)

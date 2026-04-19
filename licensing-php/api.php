@@ -630,6 +630,128 @@ function apply_nonprofit_pricing_from_small_business(?int &$priceCents, ?int &$p
     }
 }
 
+/**
+ * W2.3: Recompute the price BSAFE expects to receive for a given user, plan,
+ * seat count and purchase type, applying nonprofit and reseller overrides
+ * just like the create-checkout path. Used to reconcile actual amounts
+ * reported by Stripe / PayPal against the catalog so a tampered checkout
+ * (e.g. someone replacing the priceId in the redirect) cannot mint a
+ * license at the wrong price.
+ *
+ * Returns the expected total in cents, or null if the plan has no usable
+ * price for that purchase type.
+ */
+function bsafe_compute_expected_amount_cents(
+    LicensingStorageInterface $store,
+    array $plans,
+    array $plan,
+    string $userId,
+    int $seats,
+    string $purchaseType,
+    string $dataDir
+): ?int {
+    $planId = (string) ($plan['id'] ?? '');
+    $userType = $store->getUserType($userId);
+    $priceCents = isset($plan['priceCents']) && $plan['priceCents'] !== null ? (int) $plan['priceCents'] : null;
+    $priceCentsPerpetual = isset($plan['priceCentsPerpetual']) && $plan['priceCentsPerpetual'] !== null
+        ? (int) $plan['priceCentsPerpetual']
+        : null;
+    apply_nonprofit_pricing_from_small_business($priceCents, $priceCentsPerpetual, $planId, $plans, $userType);
+    if ($userType === 'reseller') {
+        require_once __DIR__ . '/includes/reseller.php';
+        $overview = $store->getAccountOverview($userId);
+        $email = trim(strtolower((string) ($overview['profile']['email'] ?? '')));
+        $resellerAccount = $email !== '' ? reseller_find_by_email($dataDir, $email) : null;
+        if ($resellerAccount) {
+            $priceCents = reseller_get_price_for_plan($resellerAccount, $planId, $priceCents) ?? $priceCents;
+            $priceCentsPerpetual = reseller_get_price_for_plan($resellerAccount, $planId, $priceCentsPerpetual) ?? $priceCentsPerpetual;
+        }
+    }
+    $unitCents = ($purchaseType === 'perpetual' && $priceCentsPerpetual !== null && $priceCentsPerpetual > 0)
+        ? $priceCentsPerpetual
+        : $priceCents;
+    if ($unitCents === null || $unitCents < 0) {
+        return null;
+    }
+    $seats = max(1, $seats);
+    return (int) $unitCents * $seats;
+}
+
+/**
+ * W2.3: Compare an externally-reported payment amount (Stripe amount_total,
+ * PayPal capture, etc.) to the catalog-computed expected amount. Returns
+ * true on match, false on mismatch. On mismatch the caller MUST refuse to
+ * create the license; this helper logs and raises an admin alert so the
+ * discrepancy is visible. A tolerance of 100 cents ($1) is allowed for
+ * provider-side rounding edge cases (Stripe never tacks on tax for our
+ * checkouts so anything larger means tampering or a catalog drift bug).
+ */
+function bsafe_reconcile_payment_amount(
+    LicensingStorageInterface $store,
+    string $provider,
+    string $providerPaymentId,
+    string $userId,
+    string $planId,
+    int $seats,
+    string $purchaseType,
+    int $actualAmountCents,
+    ?int $expectedAmountCents
+): bool {
+    if ($expectedAmountCents === null) {
+        // Catalog cannot compute an expected price (free plan, missing
+        // catalog entry). Refuse to charge an arbitrary amount.
+        $detail = json_encode([
+            'reason' => 'catalog_price_unavailable',
+            'provider' => $provider,
+            'providerPaymentId' => substr($providerPaymentId, 0, 64),
+            'userId' => substr($userId, 0, 12) . '...',
+            'planId' => $planId,
+            'seats' => $seats,
+            'purchaseType' => $purchaseType,
+            'actualCents' => $actualAmountCents,
+        ]);
+        error_log('[BSAFE payment reconcile] catalog price unavailable: ' . $detail);
+        try {
+            $store->createAlert('alt-' . bin2hex(random_bytes(16)), null, 'site',
+                'payment_amount_mismatch', 'error',
+                'Payment amount could not be reconciled',
+                'Catalog has no price for plan ' . $planId . ' / ' . $purchaseType . '. License NOT created.',
+                $detail, isoUtc(), null);
+        } catch (Throwable $e) {
+            error_log('[BSAFE payment reconcile alert] ' . $e->getMessage());
+        }
+        return false;
+    }
+    $tolerance = 100; // 1 dollar
+    $diff = abs($actualAmountCents - $expectedAmountCents);
+    if ($diff <= $tolerance) {
+        return true;
+    }
+    $detail = json_encode([
+        'reason' => 'amount_mismatch',
+        'provider' => $provider,
+        'providerPaymentId' => substr($providerPaymentId, 0, 64),
+        'userId' => substr($userId, 0, 12) . '...',
+        'planId' => $planId,
+        'seats' => $seats,
+        'purchaseType' => $purchaseType,
+        'actualCents' => $actualAmountCents,
+        'expectedCents' => $expectedAmountCents,
+        'diffCents' => $diff,
+    ]);
+    error_log('[BSAFE payment reconcile] mismatch: ' . $detail);
+    try {
+        $store->createAlert('alt-' . bin2hex(random_bytes(16)), null, 'site',
+            'payment_amount_mismatch', 'error',
+            'Payment amount mismatch',
+            'Provider charged ' . $actualAmountCents . ' cents but catalog expected ' . $expectedAmountCents . ' cents for plan ' . $planId . ' / ' . $purchaseType . ' x ' . $seats . ' seats. License NOT created. Investigate the checkout for tampering or refund the customer.',
+            $detail, isoUtc(), null);
+    } catch (Throwable $e) {
+        error_log('[BSAFE payment reconcile alert] ' . $e->getMessage());
+    }
+    return false;
+}
+
 function isLicenseExpired(array $lic): bool {
     $exp = $lic['expiresAt'] ?? '';
     if ($exp === '') return false;
@@ -2248,17 +2370,27 @@ if ($method === 'POST' && $path === '/api/store/create-checkout') {
             echo json_encode(['error' => 'Account email is required for trial.']);
             exit;
         }
-        if ($store->hasTrialUsed($email)) {
-            http_response_code(409);
-            echo json_encode(['error' => 'One trial per email address. You have already used a trial with this email.']);
-            exit;
-        }
         $licenseKey = auth_generate_license_key();
         $licId = 'lic-' . bin2hex(random_bytes(16));
         $now = isoUtc();
         $expiresAt = gmdate('Y-m-d\TH:i:s\Z', time() + 7 * 24 * 60 * 60);
-        $store->insertLicense($licId, $licenseKey, $userId, $planId, 1, $now, $expiresAt);
-        $store->recordTrialUsed($email, $now);
+        try {
+            $claim = $store->claimTrialIfFirst($userId, $email, $licId, $licenseKey, $expiresAt, $now);
+        } catch (Throwable $e) {
+            error_log('[BSAFE trial issuance] ' . $e->getMessage());
+            http_response_code(500);
+            echo json_encode(['error' => 'Trial issuance failed. Please try again.', 'code' => 'trial_issuance_failed']);
+            exit;
+        }
+        if (!($claim['claimed'] ?? false)) {
+            $reason = $claim['reason'] ?? 'trial_already_used';
+            http_response_code(409);
+            $msg = $reason === 'user_already_has_trial'
+                ? 'This account already has a trial license.'
+                : 'One trial per email address. You have already used a trial with this email.';
+            echo json_encode(['error' => $msg, 'code' => $reason]);
+            exit;
+        }
         echo json_encode(['status' => 'ok', 'licenseKey' => $licenseKey, 'expiresAt' => $expiresAt]);
         exit;
     }
@@ -2395,6 +2527,15 @@ if ($method === 'GET' && $path === '/api/store/complete-session') {
             error_log('[BSAFE complete-session] subscription enrich: ' . $e->getMessage());
         }
     }
+    // W2.3: reconcile the amount Stripe says it charged against the catalog
+    // BEFORE we mint a license. A tampered checkout (priceId swapped at the
+    // edge, manipulated metadata) would otherwise hand out a paid license at
+    // an attacker-chosen price.
+    $expectedCents = bsafe_compute_expected_amount_cents($store, $plans, $plan, $userId, $seats, $purchaseType, $dataDir);
+    if (!bsafe_reconcile_payment_amount($store, 'stripe', $sessionIdStored, $userId, $plan['id'], $seats, $purchaseType, $amountCents, $expectedCents)) {
+        echo json_encode(['created' => false, 'error' => 'Payment amount could not be reconciled with the catalog. Support has been notified.', 'code' => 'payment_amount_mismatch']);
+        exit;
+    }
     $out = $store->createLicenseAndPaymentIfNew($createParams);
     if ($out['created'] && $amountCents > 0 && $store->getUserType($userId) === 'reseller') {
         require_once __DIR__ . '/includes/reseller.php';
@@ -2453,6 +2594,12 @@ if ($method === 'POST' && $path === '/api/store/webhook') {
     }
     // Idempotency on event.id: Stripe will retry webhooks until they get a 2xx.
     // If the same event arrives twice, we acknowledge but skip side effects.
+    //
+    // W2.4: previously the catch-all on markStripeEventProcessedIfNew swallowed
+    // the exception and let processing continue, which could double-issue a
+    // license if the storage backend was momentarily unavailable. We now fail
+    // the webhook with HTTP 500 so Stripe retries the event later, and we
+    // raise an admin alert so the issue is visible.
     $eventId = (string) ($event['id'] ?? '');
     $eventType = (string) ($event['type'] ?? '');
     if ($eventId !== '' && method_exists($store, 'markStripeEventProcessedIfNew')) {
@@ -2462,7 +2609,21 @@ if ($method === 'POST' && $path === '/api/store/webhook') {
                 exit;
             }
         } catch (Throwable $e) {
-            error_log('[BSAFE Stripe webhook] event idempotency check failed: ' . $e->getMessage());
+            $errMsg = substr(preg_replace('/\s+/', ' ', $e->getMessage()), 0, 200);
+            error_log('[BSAFE Stripe webhook] event idempotency check failed (returning 500 for Stripe retry): ' . $errMsg);
+            try {
+                $store->createAlert('alt-' . bin2hex(random_bytes(16)), null, 'site',
+                    'stripe_webhook_failed', 'error',
+                    'Stripe webhook idempotency check failed',
+                    'Could not record processed event id ' . substr($eventId, 0, 32) . '. Returning 500 so Stripe retries; license NOT created in this attempt to avoid duplicates.',
+                    json_encode(['eventId' => $eventId, 'eventType' => $eventType, 'message' => $errMsg]),
+                    isoUtc(), null);
+            } catch (Throwable $a) {
+                error_log('[BSAFE Stripe webhook alert] ' . $a->getMessage());
+            }
+            http_response_code(500);
+            echo json_encode(['error' => 'Idempotency check failed; please retry.', 'code' => 'idempotency_check_failed']);
+            exit;
         }
     }
     if (($event['type'] ?? '') === 'checkout.session.completed') {
@@ -2518,6 +2679,15 @@ if ($method === 'POST' && $path === '/api/store/webhook') {
                     } catch (Throwable $e) {
                         error_log('[BSAFE Stripe webhook] subscription enrich: ' . $e->getMessage());
                     }
+                }
+                // W2.3: reconcile actual amount against catalog. If it
+                // doesn't match, do not create the license. Acknowledge the
+                // webhook with 200 (a retry won't fix a bad price) and rely
+                // on the admin alert for triage.
+                $expectedCents = bsafe_compute_expected_amount_cents($store, $plans, $plan, $userId, $seats, $purchaseType, $dataDir);
+                if (!bsafe_reconcile_payment_amount($store, 'stripe', $sessionId, $userId, $plan['id'], $seats, $purchaseType, $amountCents, $expectedCents)) {
+                    echo json_encode(['received' => true, 'created' => false, 'reason' => 'amount_mismatch']);
+                    exit;
                 }
                 try {
                     $out = $store->createLicenseAndPaymentIfNew($createParams);
