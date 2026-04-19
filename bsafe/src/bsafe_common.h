@@ -68,6 +68,21 @@ uint64_t parse_u64(const std::wstring& s);
 // Parse size with optional K/M/G/T suffix (e.g. "100G", "512M"). Throws on invalid.
 uint64_t parse_size_bytes(const std::wstring& s);
 
+// Audit W5.6: minimal JSON-aware string-field readers for our manifest/disk
+// manifest formats. These understand JSON escapes (\\", \\\\, \\/, \\n, \\r,
+// \\t, \\b, \\f, \\uXXXX) so escaped quotes inside values do not truncate the
+// returned string the way the previous regex-based scrapers did. They look
+// for `"key":"value"` pairs anywhere in the text (whitespace-insensitive
+// around `:` and around the key) and ignore matches that occur inside other
+// JSON string values. Use these instead of std::regex when you need to read
+// fields out of bsm/bdm files that may contain user-controlled paths or
+// labels with embedded quotes / backslashes.
+//
+// JsonStringFindFirst returns the first matching value (or "" if not found).
+// JsonStringFindAll returns every matching value in document order.
+std::string JsonStringFindFirst(const std::string& text, const std::string& key);
+std::vector<std::string> JsonStringFindAll(const std::string& text, const std::string& key);
+
 // RAII for HANDLE
 struct UniqueHandle {
   HANDLE h = INVALID_HANDLE_VALUE;

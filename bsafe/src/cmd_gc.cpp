@@ -17,7 +17,6 @@
 #include <unordered_set>
 #include <unordered_map>
 #include <vector>
-#include <regex>
 
 static uint32_t index_record_crc(const IndexRecord& rec) {
   return crc32(reinterpret_cast<const uint8_t*>(&rec), sizeof(IndexRecord) - sizeof(uint32_t));
@@ -47,20 +46,23 @@ static std::string slurp_text(const fs::path& p) {
   return ss.str();
 }
 
+// Audit W5.6: previously this used std::regex with a `[^"]*` pattern, which
+// silently truncated values that contained an escaped quote. A volume label
+// like `Backup of "C:"` would split the manifest list and could leak
+// referenced packs into GC's "garbage" set. We now use the project's
+// JSON-aware string finder which honours `\"` and `\\` correctly.
 static void collect_disk_manifest_refs(const fs::path& diskManifestPath,
                                       std::vector<fs::path>& outManifests,
                                       fs::path& outDiskMeta)
 {
   std::string txt = slurp_text(diskManifestPath);
 
-  std::regex diskmetaRg("\"diskmeta_manifest\"\\s*:\\s*\"([^\"]*)\"");
-  std::smatch dm;
-  if (std::regex_search(txt, dm, diskmetaRg)) outDiskMeta = fs::path(widen(dm[1].str()));
+  std::string dm = JsonStringFindFirst(txt, "diskmeta_manifest");
+  if (!dm.empty()) outDiskMeta = fs::path(widen(dm));
 
-  std::regex manRg("\"manifest\"\\s*:\\s*\"([^\"]*)\"");
-  auto it = std::sregex_iterator(txt.begin(), txt.end(), manRg);
-  auto end = std::sregex_iterator();
-  for (; it != end; ++it) outManifests.push_back(fs::path(widen((*it)[1].str())));
+  for (const auto& v : JsonStringFindAll(txt, "manifest")) {
+    if (!v.empty()) outManifests.push_back(fs::path(widen(v)));
+  }
 }
 
 static void write_gc_log(const fs::path& repoRoot, const std::wstring& ts, const std::string& body) {

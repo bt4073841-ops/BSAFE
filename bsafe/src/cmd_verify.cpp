@@ -94,6 +94,7 @@ int cmd_verify(const Args& args) {
     if (args.verifyPackHashAll) {
       if (args.checkSeal) throw std::runtime_error("--pack-hash-all cannot be used with --check-seal");
       if (args.verifyQuick) throw std::runtime_error("--pack-hash-all cannot be used with --quick");
+      if (args.verifyIndexOnly) throw std::runtime_error("--pack-hash-all cannot be used with --index-only");
 
       if (!args.telemetryOutput) {
         std::wcout << L"Verifying all packs in repo: " << repoRoot.wstring() << L"\n";
@@ -140,6 +141,7 @@ int cmd_verify(const Args& args) {
     if (args.verifyPackHash) {
       if (args.checkSeal) throw std::runtime_error("--pack-hash cannot be used with --check-seal");
       if (args.verifyQuick) throw std::runtime_error("--pack-hash cannot be used with --quick");
+      if (args.verifyIndexOnly) throw std::runtime_error("--pack-hash cannot be used with --index-only");
 
       // Build list of packs referenced by this manifest (via index lookup).
       ManifestMeta meta = ReadManifestMeta(manifestPath);
@@ -204,7 +206,13 @@ int cmd_verify(const Args& args) {
     opt.repoRoot = repoRoot;
     opt.manifestPath = manifestPath;
     opt.checkSeal = args.checkSeal;
+    // Audit W5.3: --quick now also payload-samples; --index-only is the legacy
+    // metadata-only mode. Treat them as mutually exclusive at the CLI level.
+    if (args.verifyQuick && args.verifyIndexOnly)
+      throw std::runtime_error("--quick and --index-only are mutually exclusive");
     opt.quick = args.verifyQuick;
+    opt.indexOnly = args.verifyIndexOnly;
+    opt.quickSamplePct = args.verifyQuickSamplePct;
     opt.progressEvery = 4096;
     opt.decryptionKey = decryptionKey;
 
@@ -229,9 +237,15 @@ int cmd_verify(const Args& args) {
       Machine::key(true, "OK", r.ok);
       if (r.bad != 0) Machine::key(true, "BAD", r.bad);
       if (r.sealChecked) Machine::key(true, "SEAL_OK", r.sealOk ? "yes" : "no");
+      if (r.sampled != 0 || r.sampledBad != 0) {
+        Machine::key(true, "SAMPLED", r.sampled);
+        Machine::key(true, "SAMPLED_BAD", r.sampledBad);
+      }
     } else {
       std::cout << "Verify complete. OK=" << r.ok << " bad=" << r.bad;
       if (r.sealChecked) std::cout << " seal=" << (r.sealOk ? "OK" : "MISMATCH");
+      if (r.sampled != 0 || r.sampledBad != 0)
+        std::cout << " sampled=" << r.sampled << " sample_bad=" << r.sampledBad;
       std::cout << "\n";
     }
     {

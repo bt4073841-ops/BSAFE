@@ -14,6 +14,7 @@
 #include "bsafe_repo.h"
 #include "bsafe_rescue.h"
 #include "disk_enum.h"
+#include "ntfs_usedblocks.h"
 
 #include <algorithm>
 #include <fstream>
@@ -164,6 +165,11 @@ static fs::path backup_diskmeta_manifest(const fs::path& repoRoot,
     backup_range(tailStart, metaSpan);
   }
 
+  // Audit W5.1: Flush pack/index BEFORE committing the manifest so the
+  // committed manifest can never reference pack bytes that are still buffered
+  // in the OS cache (lightweight PackStore otherwise only flushes in its
+  // destructor, which runs after manifest.commit()).
+  store.FlushPending();
   manifest.commit();
   return manifestFileName;
 }
@@ -254,6 +260,8 @@ static fs::path backup_partition_manifest(const fs::path& repoRoot,
     if (telemetryOutput && part.length > 0) Machine::progress(telemetryOutput, rel, part.length);
   }
 
+  // Audit W5.1: see backup_diskmeta_manifest for rationale.
+  store.FlushPending();
   manifest.commit();
   return manifestFileName;
 }
@@ -316,36 +324,70 @@ static fs::path backup_volume_raw_manifest(const fs::path& repoRoot,
   if (!machineInfo.empty()) manifest.write_line(machineInfo);
 
   std::vector<uint8_t> buf(chunkSize);
-  uint64_t rel = 0;
-  uint64_t remaining = length;
 
-  while (remaining > 0) {
-    if (g_cancel.load()) throw std::runtime_error("Cancelled");
-    uint32_t toRead = chunkSize;
-    if (remaining < toRead) toRead = (uint32_t)remaining;
-
-    uint32_t actualRead;
-    if (useRescue) {
-      read_with_rescue(h.get(), startOffset + rel, buf.data(), toRead, true, rescueStats);
-      actualRead = toRead;
-    } else {
-      actualRead = read_abs(h.get(), startOffset + rel, buf.data(), toRead);
+  // Audit W5.5: For sparse-aware sources (sparse VHDX-backed snapshots, etc.)
+  // try to query allocated ranges first so we can skip large holes instead of
+  // reading them as zeros. If the FSCTL is unsupported (typical for a
+  // \\.\PhysicalDriveN handle on a normal NTFS-formatted disk), we fall back
+  // to a single covering range. The dedup pipeline already collapses repeated
+  // all-zero chunks, so the fallback is correct, just less efficient.
+  std::vector<AllocatedRange> ranges;
+  bool sparseAware = QueryAllocatedRangesOnHandle(h.get(), startOffset, length, ranges);
+  if (!sparseAware || ranges.empty()) {
+    ranges.clear();
+    ranges.push_back({startOffset, length});
+    if (sparseAware) {
+      Log::Info("backup", "Raw volume backup: handle reports zero allocated ranges; backing up linear range as a safety fallback.");
     }
-
-    auto sha = sha256_bytes(buf.data(), actualRead);
-    bool storedNew = false;
-    store.Put(sha, buf.data(), actualRead, &storedNew);
-
-    std::string hex = hex_encode(sha.data(), sha.size());
-    std::ostringstream line;
-    line << "{\"off\":" << (unsigned long long)rel << ",\"len\":" << actualRead << ",\"sha\":\"" << hex << "\"}\n";
-    manifest.write_line(line.str());
-
-    rel += actualRead;
-    remaining -= actualRead;
-    if (telemetryOutput && length > 0) Machine::progress(telemetryOutput, rel, length);
+  } else {
+    uint64_t allocated = 0;
+    for (const auto& r : ranges) allocated += r.length;
+    Log::Info("backup", "Raw volume backup: FSCTL_QUERY_ALLOCATED_RANGES reports " +
+              std::to_string(ranges.size()) + " allocated ranges, " +
+              std::to_string(allocated) + "/" + std::to_string(length) + " bytes; sparse holes will be skipped.");
   }
 
+  uint64_t doneBytes = 0;
+  for (const auto& rng : ranges) {
+    if (rng.offset < startOffset || rng.offset + rng.length > startOffset + length) {
+      throw std::runtime_error("FSCTL_QUERY_ALLOCATED_RANGES returned out-of-bounds range");
+    }
+    uint64_t rngRel = rng.offset - startOffset;  // offset *within* the manifest stream
+    uint64_t rngRemain = rng.length;
+    uint64_t cur = rng.offset;
+
+    while (rngRemain > 0) {
+      if (g_cancel.load()) throw std::runtime_error("Cancelled");
+      uint32_t toRead = chunkSize;
+      if (rngRemain < toRead) toRead = (uint32_t)rngRemain;
+
+      uint32_t actualRead;
+      if (useRescue) {
+        read_with_rescue(h.get(), cur, buf.data(), toRead, true, rescueStats);
+        actualRead = toRead;
+      } else {
+        actualRead = read_abs(h.get(), cur, buf.data(), toRead);
+      }
+
+      auto sha = sha256_bytes(buf.data(), actualRead);
+      bool storedNew = false;
+      store.Put(sha, buf.data(), actualRead, &storedNew);
+
+      std::string hex = hex_encode(sha.data(), sha.size());
+      std::ostringstream line;
+      line << "{\"off\":" << (unsigned long long)rngRel << ",\"len\":" << actualRead << ",\"sha\":\"" << hex << "\"}\n";
+      manifest.write_line(line.str());
+
+      rngRel += actualRead;
+      cur += actualRead;
+      rngRemain -= actualRead;
+      doneBytes += actualRead;
+      if (telemetryOutput && length > 0) Machine::progress(telemetryOutput, doneBytes, length);
+    }
+  }
+
+  // Audit W5.1: see backup_diskmeta_manifest for rationale.
+  store.FlushPending();
   manifest.commit();
   return manifestFileName;
 }
@@ -514,6 +556,14 @@ int cmd_backup_disk(const Args& args) {
 
   // Disk backups must honor encryption at rest just like volume backups.
   // If the repo is already encrypted, require --password and encrypt all disk/partition manifests too.
+  // Audit W5.4: refuse to create a new plaintext disk-backup repo without explicit opt-in.
+  if (!args.encrypt && !IsRepoEncrypted(repoRoot) && !args.allowPlaintextRepo && IsNewRepo(repoRoot)) {
+    throw std::runtime_error(
+        "Refusing to create a new plaintext repo. From v1.1, BSAFE creates encrypted repos "
+        "by default so customer disk images are protected at rest on the destination. To "
+        "proceed, either: (a) pass --encrypt --password env:VAR (or file:path/stdin), or "
+        "(b) pass --allow-plaintext to acknowledge that you really do want plaintext storage.");
+  }
   DecryptionKeyGuard keyGuard;
   const std::array<uint8_t, 32>* encryptionKeyPtr = nullptr;
   if (args.encrypt || IsRepoEncrypted(repoRoot)) {

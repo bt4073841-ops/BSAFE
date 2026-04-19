@@ -167,7 +167,9 @@ VerifyPackHashResult VerifyPacksByTrailerSha256(const VerifyPackHashOptions& opt
 VerifyResult VerifyManifest(const VerifyOptions& opt, Reporter* reporter) {
   if (opt.repoRoot.empty()) throw std::runtime_error("VerifyManifest: repoRoot is required");
   if (opt.manifestPath.empty()) throw std::runtime_error("VerifyManifest: manifestPath is required");
-  if (opt.quick && opt.checkSeal) throw std::runtime_error("verify: --quick cannot be used with --check-seal");
+  if ((opt.quick || opt.indexOnly) && opt.checkSeal) throw std::runtime_error("verify: --quick/--index-only cannot be used with --check-seal");
+  if (opt.indexOnly && opt.quick) throw std::runtime_error("verify: --index-only and --quick are mutually exclusive");
+  if (opt.quickSamplePct > 100) throw std::runtime_error("verify: --quick-sample-pct must be in [0, 100]");
 
   ManifestMeta meta = ReadManifestMeta(opt.manifestPath);
   if (meta.chunk == 0) throw std::runtime_error("Manifest has invalid chunk size 0");
@@ -196,13 +198,35 @@ VerifyResult VerifyManifest(const VerifyOptions& opt, Reporter* reporter) {
   const uint64_t total = (uint64_t)entries.size();
   const uint32_t every = opt.progressEvery;
 
-  if (opt.quick) {
-    // Fast metadata-only verify:
-    // - all manifest entries exist in index
-    // - lengths match
-    // - referenced pack exists and has a valid trailer (CRC)
-    // - chunk location is within pack payload bounds
-    if (reporter) reporter->Phase("verify_quick", 0, totalBytes);
+  if (opt.quick || opt.indexOnly) {
+    // Audit W5.3: Combined metadata + (optional) payload sampling path.
+    //
+    //   --index-only      : pure metadata check (legacy --quick behaviour).
+    //   --quick           : metadata check PLUS payload-hash a deterministic
+    //                       random sample of chunks (default 1%).
+    //
+    // Metadata checks (always):
+    //   - manifest entry exists in the index
+    //   - index-recorded length matches manifest length
+    //   - the referenced pack exists and has a valid trailer (CRC + matching packId)
+    //   - the chunk's (offset, storedLength) range fits inside the pack payload
+    //
+    // Payload sampling (only when opt.quick && !opt.indexOnly && quickSamplePct > 0):
+    //   - we payload-hash a uniformly distributed sample of chunks. The sample
+    //     is selected by `(stableSampleHash(chunkSha) % 1_000_000) < threshold`,
+    //     which is deterministic per repo+manifest so re-running verify with
+    //     the same sample-pct hits the same chunks (good for triage) but the
+    //     selection has no pathological correlation with pack layout.
+    if (reporter) reporter->Phase(opt.indexOnly ? "verify_index_only" : "verify_quick", 0, totalBytes);
+    const bool doSample = (opt.quick && !opt.indexOnly && opt.quickSamplePct > 0);
+    const uint32_t sampleThreshold = doSample
+        ? (opt.quickSamplePct >= 100 ? 1000000u : opt.quickSamplePct * 10000u)
+        : 0u;
+    std::vector<uint8_t> sampleBuf;
+    if (doSample) sampleBuf.resize(meta.chunk);
+    UniqueHandle samplePack;
+    uint32_t samplePackId = 0;
+    bool samplePackOk = false;
     uint64_t processedBytes = 0;
     RateEstimator rate;
 
@@ -271,6 +295,48 @@ VerifyResult VerifyManifest(const VerifyOptions& opt, Reporter* reporter) {
         }
       }
 
+      // Audit W5.3: Payload sample. Only perform when:
+      //   - sampling is enabled,
+      //   - all metadata checks above passed (no point payload-hashing a
+      //     chunk we already know is missing/corrupt at the index level),
+      //   - this chunk is selected by the deterministic sampler.
+      if (ok && doSample) {
+        // Stable per-chunk hash from the SHA. We use the first 4 bytes (already
+        // a strong hash) as a uniform pseudo-random source. Modulo 1_000_000
+        // gives a 0.0001%-precision threshold.
+        uint32_t bucket = 0;
+        memcpy(&bucket, e.sha.data(), sizeof(bucket));
+        if ((bucket % 1000000u) < sampleThreshold) {
+          try {
+            if (loc.packId != samplePackId || !samplePack) {
+              samplePack = open_pack_ro(opt.repoRoot, loc.packId);
+              samplePackId = loc.packId;
+              samplePackOk = true;
+            }
+            if (samplePackOk) {
+              ReadChunkPayload(samplePack.get(), loc, sampleBuf.data(), opt.decryptionKey);
+              auto calc = sha256_bytes(sampleBuf.data(), e.len);
+              r.sampled++;
+              if (calc != e.sha) {
+                ok = false;
+                r.sampledBad++;
+                Log::Error("verify", "SAMPLE_CORRUPT sha=" + hex_encode(e.sha.data(), e.sha.size())
+                           + " pack=" + std::to_string(loc.packId)
+                           + " off=" + std::to_string((unsigned long long)loc.offset));
+              }
+            } else {
+              ok = false;
+              Log::Error("verify", "SAMPLE_PACK_OPEN_FAILED pack=" + std::to_string(loc.packId));
+            }
+          } catch (const std::exception& ex) {
+            ok = false;
+            samplePackOk = false;
+            Log::Error("verify", std::string("SAMPLE_READ_FAILED sha=") + hex_encode(e.sha.data(), e.sha.size())
+                       + " pack=" + std::to_string(loc.packId) + " err=" + ex.what());
+          }
+        }
+      }
+
       if (ok) r.ok++;
       else r.bad++;
 
@@ -282,6 +348,12 @@ VerifyResult VerifyManifest(const VerifyOptions& opt, Reporter* reporter) {
           reporter->Stats(avg, win, eta, elapsed);
         }
       }
+    }
+    if (doSample) {
+      Log::Info("verify",
+                "Quick verify sampled " + std::to_string(r.sampled) +
+                " chunk(s) at " + std::to_string(opt.quickSamplePct) + "% (bad=" +
+                std::to_string(r.sampledBad) + ").");
     }
     return r;
   }

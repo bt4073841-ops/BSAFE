@@ -68,12 +68,11 @@ static bool stdout_is_console() {
   return GetConsoleMode(h, &mode) != 0;
 }
 
+// Audit W5.6: replaced the old regex-based scraper with the JSON-aware finder
+// in bsafe_common, which correctly handles escaped quotes and backslashes in
+// values such as machine names, volume labels and timestamps.
 static std::string extract_json_str(const std::string& txt, const char* key) {
-  std::string pat = std::string("\"") + key + "\"\\s*:\\s*\"([^\"]*)\"";
-  std::regex rg(pat);
-  std::smatch m;
-  if (std::regex_search(txt, m, rg)) return m[1].str();
-  return "";
+  return JsonStringFindFirst(txt, key);
 }
 
 int cmd_list(const Args& args) {

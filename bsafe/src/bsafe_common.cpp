@@ -506,3 +506,144 @@ HANDLE UniqueHandle::release() {
   h = INVALID_HANDLE_VALUE;
   return out;
 }
+
+// =============================================================================
+// JSON-aware string field readers (Audit W5.6).
+// =============================================================================
+//
+// We deliberately implement a small, focused parser instead of pulling in a
+// full JSON library: BSAFE manifests are line-oriented and we only need to
+// look up named string fields safely. The parser:
+//   * walks the text and tracks whether it is inside a JSON string value;
+//   * inside a string, honours \\, \", \/, \b, \f, \n, \r, \t and \uXXXX so it
+//     never mistakes an escaped quote for a string terminator (which is the
+//     bug the regex-based scanner had);
+//   * outside a string, recognises `"key"` followed by a colon (with optional
+//     whitespace) as a candidate; the next token must be `"…"` to be a match.
+// It does NOT validate full JSON shape; it is a pragmatic key-finder hardened
+// against the failure modes the audit called out.
+
+namespace {
+
+// Decode one JSON string starting at text[pos], where text[pos] == '"'.
+// On success returns the decoded value and advances pos to the character
+// AFTER the closing quote. On failure (unterminated string, bad escape)
+// returns false and leaves pos unspecified.
+bool decode_json_string(const std::string& text, size_t& pos, std::string& out) {
+  if (pos >= text.size() || text[pos] != '"') return false;
+  ++pos;
+  out.clear();
+  while (pos < text.size()) {
+    char c = text[pos++];
+    if (c == '"') return true;
+    if (c != '\\') {
+      out.push_back(c);
+      continue;
+    }
+    if (pos >= text.size()) return false;
+    char esc = text[pos++];
+    switch (esc) {
+      case '"': out.push_back('"'); break;
+      case '\\': out.push_back('\\'); break;
+      case '/': out.push_back('/'); break;
+      case 'b': out.push_back('\b'); break;
+      case 'f': out.push_back('\f'); break;
+      case 'n': out.push_back('\n'); break;
+      case 'r': out.push_back('\r'); break;
+      case 't': out.push_back('\t'); break;
+      case 'u': {
+        if (pos + 4 > text.size()) return false;
+        unsigned cp = 0;
+        for (int i = 0; i < 4; ++i) {
+          char hx = text[pos++];
+          unsigned v;
+          if (hx >= '0' && hx <= '9') v = (unsigned)(hx - '0');
+          else if (hx >= 'a' && hx <= 'f') v = (unsigned)(10 + hx - 'a');
+          else if (hx >= 'A' && hx <= 'F') v = (unsigned)(10 + hx - 'A');
+          else return false;
+          cp = (cp << 4) | v;
+        }
+        // Encode codepoint as UTF-8. Surrogate pairs aren't decoded here; we
+        // emit the lone surrogate as 3-byte UTF-8 (lossy but consistent with
+        // how std::regex would have behaved).
+        if (cp < 0x80) {
+          out.push_back((char)cp);
+        } else if (cp < 0x800) {
+          out.push_back((char)(0xC0 | (cp >> 6)));
+          out.push_back((char)(0x80 | (cp & 0x3F)));
+        } else {
+          out.push_back((char)(0xE0 | (cp >> 12)));
+          out.push_back((char)(0x80 | ((cp >> 6) & 0x3F)));
+          out.push_back((char)(0x80 | (cp & 0x3F)));
+        }
+        break;
+      }
+      default:
+        // Unknown escape: keep both bytes verbatim so callers can spot it.
+        out.push_back('\\');
+        out.push_back(esc);
+        break;
+    }
+  }
+  return false;  // ran out of input before closing quote
+}
+
+// Scan past whitespace.
+inline void skip_ws(const std::string& text, size_t& pos) {
+  while (pos < text.size()) {
+    char c = text[pos];
+    if (c != ' ' && c != '\t' && c != '\r' && c != '\n') return;
+    ++pos;
+  }
+}
+
+// Visit every "key":"value" pair at the top level (i.e. NOT nested inside
+// another string). Stops when `cb` returns false.
+template <class Cb>
+void visit_string_fields(const std::string& text, const std::string& key, Cb cb) {
+  size_t pos = 0;
+  while (pos < text.size()) {
+    if (text[pos] != '"') { ++pos; continue; }
+    size_t keyStart = pos;
+    std::string parsedKey;
+    if (!decode_json_string(text, pos, parsedKey)) {
+      pos = keyStart + 1;
+      continue;
+    }
+    skip_ws(text, pos);
+    if (pos >= text.size() || text[pos] != ':') continue;
+    ++pos;
+    skip_ws(text, pos);
+    if (pos >= text.size()) return;
+    if (text[pos] != '"') continue;  // not a string-valued field; skip
+    std::string parsedVal;
+    size_t valStart = pos;
+    if (!decode_json_string(text, pos, parsedVal)) {
+      pos = valStart + 1;
+      continue;
+    }
+    if (parsedKey == key) {
+      if (!cb(parsedVal)) return;
+    }
+  }
+}
+
+}  // namespace
+
+std::string JsonStringFindFirst(const std::string& text, const std::string& key) {
+  std::string out;
+  visit_string_fields(text, key, [&](const std::string& v) {
+    out = v;
+    return false;
+  });
+  return out;
+}
+
+std::vector<std::string> JsonStringFindAll(const std::string& text, const std::string& key) {
+  std::vector<std::string> out;
+  visit_string_fields(text, key, [&](const std::string& v) {
+    out.push_back(v);
+    return true;
+  });
+  return out;
+}

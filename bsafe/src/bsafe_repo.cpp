@@ -504,6 +504,36 @@ bool WriteTextFileAtomic(const fs::path& finalPath, const std::string& text) {
   return true;
 }
 
+// Audit W5.4: A repo is considered "new" iff it has no committed payload
+// (no .bspack files, no .bsm/.bdm manifests, and no repo.encrypted marker).
+// Side-effect dirs created earlier in the backup pipeline (e.g. manifests/
+// incomplete/, packs/, repo.lock) are explicitly ignored, because they exist
+// even on the first run before any data is written. This is the gate that
+// the "encrypted by default" policy uses to decide whether to require
+// --allow-plaintext from the operator.
+bool IsNewRepo(const fs::path& repoRoot) {
+  std::error_code ec;
+  if (!fs::exists(repoRoot, ec) || ec) return true;
+  if (!fs::is_directory(repoRoot, ec) || ec) return false;
+  if (IsRepoEncrypted(repoRoot)) return false;
+  fs::path packsDir = RepoPacksDir(repoRoot);
+  if (fs::is_directory(packsDir, ec)) {
+    for (const auto& de : fs::directory_iterator(packsDir, ec)) {
+      if (de.is_regular_file() && de.path().extension() == L".bspack") return false;
+    }
+  }
+  fs::path manifestsDir = RepoManifestsDir(repoRoot);
+  if (fs::is_directory(manifestsDir, ec)) {
+    for (const auto& de : fs::directory_iterator(manifestsDir, ec)) {
+      if (de.is_regular_file()) {
+        auto ext = de.path().extension();
+        if (ext == L".bsm" || ext == L".bdm") return false;
+      }
+    }
+  }
+  return true;
+}
+
 bool WriteLatestPointerAtomic(const fs::path& repoRoot, const fs::path& manifestFileName) {
   // Updates bsafe.bst <latest> element.
   return Recovery::UpdateLatestInBst(repoRoot, manifestFileName);
@@ -811,6 +841,25 @@ void PackStore::open_or_create() {
   currentPackId_ = (maxId == 0) ? 1u : maxId;
 }
 
+// Audit W5.1: Helper. Returns the durable payload extent of a pack file:
+//   - If the pack has a valid trailer matching this packId, returns trailer.payloadBytes
+//     (data before the trailer is durable and intact).
+//   - Else returns the on-disk file size (the pack is mid-write; everything in
+//     the file has been at least journaled by NTFS, but no trailer yet).
+//   - If the pack file is missing or unreadable, returns 0.
+static uint64_t pack_durable_extent_bytes(const fs::path& repoRoot, uint32_t packId) {
+  fs::path p = PackPath(repoRoot, packId);
+  std::error_code ec;
+  if (!fs::exists(p, ec) || ec) return 0;
+  PackTrailer t{};
+  if (ReadPackTrailer(p, t) && t.packId == packId) {
+    return t.payloadBytes;
+  }
+  uint64_t sz = (uint64_t)fs::file_size(p, ec);
+  if (ec) return 0;
+  return sz;
+}
+
 void PackStore::load_index() {
   LARGE_INTEGER li{}; li.QuadPart = 0;
   if (!SetFilePointerEx(hIndex_.get(), li, nullptr, FILE_BEGIN)) {
@@ -829,8 +878,25 @@ void PackStore::load_index() {
     return;
   }
 
-  // Track the file position after the last valid record so we can truncate any partial trailing data.
-  uint64_t validEndPos = 0;
+  // Audit W5.1: Parse all CRC-valid records into a temporary list first,
+  // remembering the byte offset in the index file at which each record starts.
+  // We then validate each record against the durable extent of its pack file
+  // (see pack_durable_extent_bytes) and discard any record whose
+  // (offset + storedLength) exceeds that extent. This catches the "torn write"
+  // case where a crash mid-Put left the pack file shorter on disk than the
+  // index claims (or where a write reordered between pack and index handles
+  // made the index land first).
+  struct ParsedRec {
+    uint64_t filePos;       // byte offset of this record in the index file
+    size_t   recBytes;      // sizeof(IndexRecord) or sizeof(IndexRecordV2)
+    uint32_t packId;
+    uint64_t offset;
+    uint32_t length;
+    uint32_t storedLength;
+    std::array<uint8_t, 32> sha;
+  };
+  std::vector<ParsedRec> parsed;
+  uint64_t headerBytes = 0;
 
   if (fileMagic == kIndexFileMagicV2) {
     indexV2_ = true;  // Must be set so Put() writes V2 records to match the header
@@ -843,31 +909,43 @@ void PackStore::load_index() {
       }
       return;
     }
-    validEndPos = sizeof(uint32_t) * 2;  // past 8-byte header
+    headerBytes = sizeof(uint32_t) * 2;  // past 8-byte header
+    uint64_t curPos = headerBytes;
     while (true) {
       IndexRecordV2 rec{};
       if (!ReadFile(hIndex_.get(), &rec, sizeof(rec), &got, nullptr)) break;
       if (got != sizeof(rec)) break;
       if (rec.magic != kIndexMagic) break;
       if (record_v2_crc(rec) != rec.crc) break;
-      ShaKey key{};
-      memcpy(key.b.data(), rec.sha, 32);
-      indexRecordsWritten_++;
-      uint32_t stored = (rec.storedLength != 0) ? rec.storedLength : rec.length;
-      map_[key] = ChunkLoc{rec.packId, rec.offset, rec.length, stored};
-      validEndPos += sizeof(IndexRecordV2);
+      ParsedRec pr{};
+      pr.filePos = curPos;
+      pr.recBytes = sizeof(IndexRecordV2);
+      pr.packId = rec.packId;
+      pr.offset = rec.offset;
+      pr.length = rec.length;
+      pr.storedLength = (rec.storedLength != 0) ? rec.storedLength : rec.length;
+      memcpy(pr.sha.data(), rec.sha, 32);
+      parsed.push_back(pr);
+      curPos += sizeof(IndexRecordV2);
     }
   } else {
     // V1 index: first 4 bytes are first record's magic; read rest of first record
+    headerBytes = 0;
+    uint64_t curPos = 0;
     IndexRecord rec{};
     rec.magic = fileMagic;
     if (ReadFile(hIndex_.get(), &rec.sha, sizeof(IndexRecord) - sizeof(uint32_t), &got, nullptr) && got == sizeof(IndexRecord) - sizeof(uint32_t)) {
       if (rec.magic == kIndexMagic && record_crc(rec) == rec.crc) {
-        ShaKey key{};
-        memcpy(key.b.data(), rec.sha, 32);
-        indexRecordsWritten_++;
-        map_[key] = ChunkLoc{rec.packId, rec.offset, rec.length, rec.length};
-        validEndPos = sizeof(IndexRecord);
+        ParsedRec pr{};
+        pr.filePos = curPos;
+        pr.recBytes = sizeof(IndexRecord);
+        pr.packId = rec.packId;
+        pr.offset = rec.offset;
+        pr.length = rec.length;
+        pr.storedLength = rec.length;  // v1 has no compression/encryption
+        memcpy(pr.sha.data(), rec.sha, 32);
+        parsed.push_back(pr);
+        curPos = sizeof(IndexRecord);
       }
     }
     while (true) {
@@ -875,11 +953,98 @@ void PackStore::load_index() {
       if (got != sizeof(rec)) break;
       if (rec.magic != kIndexMagic) break;
       if (record_crc(rec) != rec.crc) break;
-      ShaKey key{};
-      memcpy(key.b.data(), rec.sha, 32);
-      indexRecordsWritten_++;
-      map_[key] = ChunkLoc{rec.packId, rec.offset, rec.length, rec.length};
-      validEndPos += sizeof(IndexRecord);
+      ParsedRec pr{};
+      pr.filePos = curPos;
+      pr.recBytes = sizeof(IndexRecord);
+      pr.packId = rec.packId;
+      pr.offset = rec.offset;
+      pr.length = rec.length;
+      pr.storedLength = rec.length;
+      memcpy(pr.sha.data(), rec.sha, 32);
+      parsed.push_back(pr);
+      curPos += sizeof(IndexRecord);
+    }
+  }
+
+  // Audit W5.1: Now validate each record against the durable extent of its
+  // pack file. Stop at the FIRST record that points past the durable extent;
+  // every record after it is suspect (the index is append-only, so torn
+  // writes always live at the tail). Truncating mid-stream would risk
+  // discarding a chain of subsequent valid records that just happen to
+  // dedup-target the same pack range.
+  std::unordered_map<uint32_t, uint64_t> packExtentCache;
+  auto get_extent = [&](uint32_t pid) -> uint64_t {
+    auto it = packExtentCache.find(pid);
+    if (it != packExtentCache.end()) return it->second;
+    uint64_t e = pack_durable_extent_bytes(repoRoot_, pid);
+    packExtentCache[pid] = e;
+    return e;
+  };
+
+  // Highest valid (offset + storedLength) per pack across surviving records.
+  std::unordered_map<uint32_t, uint64_t> packMaxValidExtent;
+  size_t kept = 0;
+  uint64_t validEndPos = headerBytes;
+  bool truncated = false;
+  uint32_t firstBadPack = 0;
+  uint64_t firstBadOffsetEnd = 0;
+  uint64_t firstBadDurable = 0;
+
+  for (const auto& pr : parsed) {
+    uint64_t durable = get_extent(pr.packId);
+    uint64_t end = pr.offset + pr.storedLength;
+    if (end > durable) {
+      truncated = true;
+      firstBadPack = pr.packId;
+      firstBadOffsetEnd = end;
+      firstBadDurable = durable;
+      break;
+    }
+    ShaKey key{};
+    memcpy(key.b.data(), pr.sha.data(), 32);
+    map_[key] = ChunkLoc{pr.packId, pr.offset, pr.length, pr.storedLength};
+    auto& m = packMaxValidExtent[pr.packId];
+    if (end > m) m = end;
+    ++kept;
+    validEndPos = pr.filePos + pr.recBytes;
+  }
+
+  indexRecordsWritten_ = kept;
+
+  if (truncated) {
+    Log::Warn("repo",
+              "Index recovery: discarded " + std::to_string(parsed.size() - kept) +
+              " trailing index record(s); first bad record references pack " +
+              std::to_string(firstBadPack) + " range end " +
+              std::to_string(firstBadOffsetEnd) + " > durable extent " +
+              std::to_string(firstBadDurable) +
+              ". This indicates a previous backup was interrupted; the surviving index is intact.");
+
+    // Defense in depth: any pack file that still has bytes past the highest
+    // surviving record (and has no trailer) is "dead" tail data from the same
+    // interrupted run. Truncate it so the next backup appends cleanly and we
+    // do not include garbage bytes in the eventual pack hash.
+    for (const auto& kv : packMaxValidExtent) {
+      uint32_t pid = kv.first;
+      uint64_t validEnd = kv.second;
+      fs::path pp = PackPath(repoRoot_, pid);
+      PackTrailer t{};
+      if (ReadPackTrailer(pp, t) && t.packId == pid) continue;  // sealed; leave alone
+      std::error_code ec;
+      uint64_t sz = (uint64_t)fs::file_size(pp, ec);
+      if (ec) continue;
+      if (sz <= validEnd) continue;
+      UniqueHandle h(CreateFileW(pp.c_str(), GENERIC_WRITE, FILE_SHARE_READ, nullptr,
+                                  OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr));
+      if (!h) continue;
+      LARGE_INTEGER liT{}; liT.QuadPart = (LONGLONG)validEnd;
+      if (!SetFilePointerEx(h.get(), liT, nullptr, FILE_BEGIN)) continue;
+      if (!SetEndOfFile(h.get())) continue;
+      try { flush_handle(h.get()); } catch (...) {}
+      Log::Warn("repo",
+                "Index recovery: truncated unsealed pack " + std::to_string(pid) +
+                " from " + std::to_string(sz) + " to " + std::to_string(validEnd) +
+                " bytes (dead tail past last valid index record).");
     }
   }
 
@@ -1198,6 +1363,18 @@ void PackStore::Finalize() {
     write_index_checksum_atomic(repoRoot_, bytes, indexRecordsWritten_, sha);
     CloseHandle(hIndex_.release());
   }
+}
+
+void PackStore::FlushPending() {
+  // Audit W5.1: Make sure every chunk that has been Put() so far is durably on
+  // disk before the caller commits a manifest that references those chunks.
+  // We deliberately flush pack BEFORE index so that, on crash, the index can
+  // never be ahead of the pack (we may legitimately lose trailing index
+  // records, but they will not point to non-existent pack bytes; load_index()
+  // also re-validates this on the next open).
+  if (hPack_) flush_handle(hPack_.get());
+  if (hIndex_) flush_handle(hIndex_.get());
+  bytesSinceFlush_ = 0;
 }
 
 PackStore::~PackStore() {

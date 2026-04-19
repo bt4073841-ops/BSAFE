@@ -1616,6 +1616,18 @@ int backup_one_volume_internal(const Args& args,
   else if (args.telemetryOutput) Machine::phase(true, "repo_lock", 0, 0);
   Log::Info("backup", "Acquiring repo lock...");
   RepoLock lock(repoRoot);
+  // Audit W5.4: New repos must be encrypted by default. Operators may opt out
+  // with --allow-plaintext (e.g. compliance/perf reasons), but they cannot
+  // accidentally ship plaintext customer data to an offsite NAS by forgetting
+  // a flag. Existing repos (encrypted or plaintext) are unaffected.
+  if (!args.encrypt && !IsRepoEncrypted(repoRoot) && !args.allowPlaintextRepo && IsNewRepo(repoRoot)) {
+    throw std::runtime_error(
+        "Refusing to create a new plaintext repo. From v1.1, BSAFE creates encrypted repos "
+        "by default so customer data is protected at rest on the destination. To proceed, "
+        "either: (a) pass --encrypt --password env:VAR (or file:path/stdin) to create an "
+        "encrypted repo (recommended), or (b) pass --allow-plaintext to acknowledge that "
+        "you really do want plaintext storage at this location.");
+  }
   DecryptionKeyGuard keyGuard;
   const std::array<uint8_t, 32>* encryptionKeyPtr = nullptr;
   if (args.encrypt || IsRepoEncrypted(repoRoot)) {
@@ -2280,14 +2292,40 @@ int backup_one_volume_internal(const Args& args,
                         args.packMiB, ts, fsName, "raw_full");
   }
 
+  // Audit W5.5: Try FSCTL_QUERY_ALLOCATED_RANGES first so sparse-aware sources
+  // (sparse VHDX-backed snapshots, sparse virtual volumes, etc.) can skip large
+  // holes instead of streaming gigabytes of zeros into the dedup pipeline. For
+  // ordinary FAT/exFAT/MSR partitions this FSCTL is unsupported and we fall
+  // back to a single covering range; the dedup path then collapses repeated
+  // all-zero chunks, so behavior is unchanged.
+  std::vector<AllocatedRange> rawRanges;
+  bool rawSparseAware = QueryAllocatedRangesOnHandle(hRaw.get(), 0, totalBytes, rawRanges);
+  if (!rawSparseAware || rawRanges.empty()) {
+    rawRanges.clear();
+    rawRanges.push_back({0, totalBytes});
+    if (rawSparseAware) {
+      Log::Info("backup", "raw_full: handle reports zero allocated ranges; backing up linear range as a safety fallback.");
+    }
+  } else {
+    uint64_t allocated = 0;
+    for (const auto& r : rawRanges) allocated += r.length;
+    Log::Info("backup", "raw_full: FSCTL_QUERY_ALLOCATED_RANGES reports " +
+              std::to_string(rawRanges.size()) + " allocated ranges, " +
+              std::to_string(allocated) + "/" + std::to_string(totalBytes) +
+              " bytes; sparse holes will be skipped.");
+  }
+
   std::vector<BackupChunkTask> tasks;
-  uint64_t offset = 0;
-  while (offset < totalBytes) {
-    DWORD toRead = chunkSize;
-    uint64_t remain = totalBytes - offset;
-    if (remain < toRead) toRead = (DWORD)remain;
-    tasks.push_back({ offset, toRead });
-    offset += toRead;
+  for (const auto& rng : rawRanges) {
+    uint64_t cur = rng.offset;
+    uint64_t remain = rng.length;
+    while (remain > 0) {
+      DWORD toRead = chunkSize;
+      if (remain < toRead) toRead = (DWORD)remain;
+      tasks.push_back({ cur, toRead });
+      cur += toRead;
+      remain -= toRead;
+    }
   }
 
   Sha256Stream stream;

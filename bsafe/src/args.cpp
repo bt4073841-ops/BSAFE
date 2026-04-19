@@ -118,6 +118,7 @@ Args ParseArgs(int argc, char** argv) {
     else if (k == "--synthetic-full-every") a.syntheticFullEvery = (uint32_t)parse_u64(widen(need("--synthetic-full-every")));
     else if (k == "--encrypt") { a.encrypt = true; a.encryptSpecified = true; }
     else if (k == "--no-encrypt") { a.encrypt = false; a.encryptSpecified = true; }
+    else if (k == "--allow-plaintext") a.allowPlaintextRepo = true;
     else if (k == "--password") a.passwordSource = need("--password");
     else if (k == "--latest") a.useLatest = true;
     else if (k == "--manifest") a.manifestPath = widen(need("--manifest"));
@@ -128,6 +129,13 @@ Args ParseArgs(int argc, char** argv) {
     else if (k == "--disk-manifest") a.diskManifestPath = widen(need("--disk-manifest"));
     else if (k == "--check-seal") a.checkSeal = true;
     else if (k == "--quick") a.verifyQuick = true;
+    else if (k == "--index-only") a.verifyIndexOnly = true;
+    else if (k == "--quick-sample-pct") {
+      uint64_t v = parse_u64(widen(need("--quick-sample-pct")));
+      if (v > 100) throw std::runtime_error("--quick-sample-pct must be in [0, 100]");
+      a.verifyQuickSamplePct = (uint32_t)v;
+      a.verifyQuickSamplePctSet = true;
+    }
     else if (k == "--pack-hash") a.verifyPackHash = true;
     else if (k == "--pack-hash-all") a.verifyPackHashAll = true;
     else if (k == "--at") a.at = need("--at");
@@ -197,6 +205,7 @@ Args ParseArgs(int argc, char** argv) {
     else if (k == "--dhr") a.dhr = true;
     else if (k == "--driver-path") a.driverPaths.push_back(widen(need("--driver-path")));
     else if (k == "--dhr-force-unsigned") a.dhrForceUnsigned = true;
+    else if (k == "--allow-no-drivers") a.dhrAllowNoDrivers = true;
     else if (k == "--recovery-mode") a.recoveryMode = true;
     else if (k == "--pe-backup-token") a.peBackupTokenSource = need("--pe-backup-token");
     else if (k == "--plan") a.planName = need("--plan");
@@ -443,6 +452,13 @@ OPTIONAL:
                      including it in the new manifest. Defense-in-depth against silent pack
                      corruption; adds a read per dedup hit.
   --encrypt      Store chunk payloads encrypted at rest (AES-256-GCM). Requires --password.
+                 Audit W5.4: From v1.1, NEW repos require either --encrypt or --allow-plaintext
+                 (encryption is the recommended default). Existing repos are unaffected.
+  --no-encrypt   Force a plaintext repo even if a higher-level wrapper passed --encrypt.
+                 Still requires --allow-plaintext when creating a new repo.
+  --allow-plaintext
+                 Acknowledge that you really do want a plaintext repo. Required only when
+                 creating a NEW repo without --encrypt. Existing plaintext repos keep working.
   --password S   Password: env:VARNAME, file:path, stdin, or literal (e.g. --password mysecret)
   --delta      Write delta-chain manifests (smaller incrementals). Restore will replay chain (or a synthetic full if present).
   --usn        Use NTFS USN journal to limit reads/hashes to changed files (NTFS only; falls back when unavailable)
@@ -539,6 +555,12 @@ DIFFERENT HARDWARE RESTORE (DHR):
                          Uses DISM to add drivers to the offline volume after restore completes.
   --driver-path <folder> Driver folder to search (recursive). Repeatable. If omitted, uses bundled drivers.
   --dhr-force-unsigned   Allow unsigned drivers (maps to DISM /ForceUnsigned).
+  --allow-no-drivers     Audit W5.2: do NOT fail when --dhr is requested but 0 drivers were
+                         injected. Default behaviour in v1.1+ is to fail in that case (a
+                         restored Windows volume that did not get any new storage drivers
+                         is very likely to BSOD with INACCESSIBLE_BOOT_DEVICE on first
+                         boot on different hardware). Use this when restoring to identical
+                         hardware where DHR is not actually needed.
 
 RESULT:
   - Rebuilds a full raw disk image from stored chunks.
@@ -661,7 +683,14 @@ CHOICE (one): --latest | --manifest <file> | --at <prefix>
 OPTIONAL:
   --password S   Required when repo is encrypted: env:VAR, file:path, or stdin
   --check-seal   Verify stream seal (if present in manifest). Delta manifests typically have no seal.
-  --quick        Metadata-only: no chunk hash; checks index and pack regions
+  --quick        Audit W5.3: metadata checks (index + pack trailer + range) PLUS payload-hash a
+                 random sample of chunks (default 1%, configurable with --quick-sample-pct).
+                 Catches corrupt pack bodies that --index-only would miss.
+  --index-only   Old --quick behaviour: metadata only, no chunk payload reads at all.
+                 Use only when you trust the storage and need the cheapest possible check.
+  --quick-sample-pct N
+                 Percent of chunks to payload-hash under --quick. 0 = no sampling
+                 (equivalent to --index-only). Default 1.
   --pack-hash    Hash packs referenced by manifest; compare to trailer SHA-256 (sequential I/O)
   --pack-hash-all  Hash all packs in repo; compare to trailers. Incompatible with --check-seal and --quick.
   --telemetry      Structured output (PROGRESS, STATS2, RESULT)

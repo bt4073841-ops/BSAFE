@@ -26,6 +26,11 @@ struct Args {
   bool fullBackup = false;   // --full: do not use previous manifest for incremental (write all chunks again)
   bool encrypt = false;      // store chunk payloads encrypted at rest (AES-256-GCM)
   bool encryptSpecified = false; // true when --encrypt or --no-encrypt was explicitly passed
+  // Audit W5.4: From v1.1, BSAFE refuses to create a NEW plaintext repo without
+  // an explicit acknowledgement. The flag exists so operators with very
+  // specific compliance/perf requirements can still opt in, but they have to
+  // do so deliberately. Existing plaintext repos keep working unchanged.
+  bool allowPlaintextRepo = false; // --allow-plaintext: I really do want a plaintext repo
   std::string passwordSource; // --password env:VAR | file:path | stdin (required when using --encrypt or opening encrypted repo)
   bool deltaBackup = false;   // --delta: write delta-chain manifests (small incrementals; restore replays chain or synthetic full)
   bool usnBackup = false;     // --usn: use NTFS USN journal to limit reads/hashes to changed files (requires NTFS)
@@ -38,7 +43,17 @@ struct Args {
 
   // restore/verify
   bool checkSeal = false;
-  bool verifyQuick = false; // verify --quick: metadata-only (no chunk payload hashing)
+  // Audit W5.3: Historically --quick was a metadata-only verify (index lookup
+  // + pack trailer CRC) and silently shipped customers a "verify OK" without
+  // reading any chunk bytes. v1.1+ keeps the cheap metadata check but ALSO
+  // payload-hashes a random sample of chunks so a corrupt pack body cannot
+  // pass verify --quick. Use --index-only for the old "do not read pack
+  // bytes at all" behaviour, and --quick-sample-pct N to dial the sample
+  // rate (0 disables sampling, 100 = full verify; default = 1).
+  bool verifyQuick = false; // verify --quick: metadata + sampled payload SHA
+  bool verifyIndexOnly = false; // verify --index-only: metadata only, no payload reads
+  bool verifyQuickSamplePctSet = false;
+  uint32_t verifyQuickSamplePct = 1; // percent of chunks to payload-hash under --quick
   bool verifyPackHash = false; // verify --pack-hash: hash pack payloads and compare trailer SHA-256
   bool verifyPackHashAll = false; // verify --pack-hash-all: hash all packs in repo
  // verify stream hash seal
@@ -193,6 +208,13 @@ struct Args {
   bool dhr = false;
   std::vector<std::wstring> driverPaths; // --driver-path folders (searched recursively); repeatable
   bool dhrForceUnsigned = false;
+  // Audit W5.2: When DHR is requested but injects 0 drivers, the restore is
+  // very likely to BSOD with INACCESSIBLE_BOOT_DEVICE on first boot. Default
+  // behaviour in v1.1+ is therefore to FAIL the restore in that case so the
+  // operator notices before they ship the image to a customer. Set
+  // --allow-no-drivers to keep the previous (silently-OK) behaviour, e.g. when
+  // restoring to identical hardware where no DHR is actually needed.
+  bool dhrAllowNoDrivers = false;
 
   bool help = false;
 };

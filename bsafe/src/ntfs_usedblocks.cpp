@@ -125,3 +125,77 @@ NtfsExtentInfo NtfsEnumerateAllocatedExtents(
   info.volumeBytes = volumeBytes;
   return info;
 }
+
+// Audit W5.5: see header for rationale.
+//
+// Implementation notes:
+// - Windows requires the input to be a valid sparse-aware FS object. Physical
+//   disk handles (\\.\PhysicalDriveN) and FAT/exFAT volumes typically return
+//   ERROR_INVALID_FUNCTION / ERROR_INVALID_PARAMETER. We treat any failure as
+//   "not supported" and signal that to the caller via the boolean return.
+// - The kernel buffers the answer in chunks; we loop and feed back the next
+//   start offset until it returns 0 ranges or covers [start, start+length).
+// - We deliberately allocate a generously sized output buffer (1 MiB ~= 32k
+//   ranges) so the common case (one or a handful of ranges on a reasonably
+//   defragmented sparse file) finishes in a single ioctl.
+bool QueryAllocatedRangesOnHandle(void* handle,
+                                  uint64_t start,
+                                  uint64_t length,
+                                  std::vector<AllocatedRange>& out)
+{
+  out.clear();
+  if (!handle || handle == INVALID_HANDLE_VALUE || length == 0) return false;
+
+  uint64_t cursor = start;
+  const uint64_t end = start + length;
+  if (end < start) return false;  // overflow
+
+  std::vector<FILE_ALLOCATED_RANGE_BUFFER> ranges(64 * 1024);  // ~1 MiB output
+  while (cursor < end) {
+    FILE_ALLOCATED_RANGE_BUFFER in{};
+    in.FileOffset.QuadPart = (LONGLONG)cursor;
+    in.Length.QuadPart = (LONGLONG)(end - cursor);
+
+    DWORD br = 0;
+    BOOL ok = DeviceIoControl(
+      handle,
+      FSCTL_QUERY_ALLOCATED_RANGES,
+      &in, sizeof(in),
+      ranges.data(), (DWORD)(ranges.size() * sizeof(FILE_ALLOCATED_RANGE_BUFFER)),
+      &br, nullptr);
+    if (!ok) {
+      DWORD e = GetLastError();
+      // ERROR_MORE_DATA means we got SOME ranges but the buffer was too small;
+      // we'll consume what we got and loop. Anything else means "not supported"
+      // for our purposes.
+      if (e != ERROR_MORE_DATA) {
+        out.clear();
+        return false;
+      }
+    }
+
+    if (br == 0) break;  // no more allocated ranges in [cursor, end)
+
+    size_t n = (size_t)br / sizeof(FILE_ALLOCATED_RANGE_BUFFER);
+    if (n == 0) break;
+    for (size_t i = 0; i < n; ++i) {
+      AllocatedRange r{};
+      r.offset = (uint64_t)ranges[i].FileOffset.QuadPart;
+      r.length = (uint64_t)ranges[i].Length.QuadPart;
+      if (r.length == 0) continue;
+      out.push_back(r);
+    }
+
+    // Advance the cursor past the last range we just received so we never spin
+    // on the same data, even if the kernel paginated the answer.
+    const auto& last = ranges[n - 1];
+    uint64_t nextCursor = (uint64_t)last.FileOffset.QuadPart + (uint64_t)last.Length.QuadPart;
+    if (nextCursor <= cursor) break;  // safety: defensive against bad answers
+    cursor = nextCursor;
+
+    if (!ok) continue;  // ERROR_MORE_DATA -> keep going
+    break;              // success and we consumed everything in one go
+  }
+
+  return true;
+}

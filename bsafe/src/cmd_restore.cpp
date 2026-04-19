@@ -144,6 +144,35 @@ static void log_dhr_result(bool telemetry, const DhrResult& dr) {
   }
 }
 
+// Audit W5.2: Decide whether a 0-driver DHR result should fail the restore.
+// Returns true if the restore should fail with a clear, actionable error.
+static bool dhr_zero_drivers_is_fatal(const Args& args, const DhrResult& dr) {
+  if (!args.dhr) return false;            // DHR was not requested
+  if (args.dhrAllowNoDrivers) return false; // operator explicitly opted out
+  if (dr.driversInjected > 0) return false; // at least one driver landed
+  return true;
+}
+
+// Audit W5.2: Emit the loud, actionable error that explains *why* the restore
+// is failing and how the operator can override it if they really know what
+// they are doing. Centralised so it stays consistent across the three restore
+// code paths that run DHR.
+static void emit_dhr_zero_drivers_failure(bool telemetry, const DhrResult& dr) {
+  const std::string msg =
+      "DHR injected 0 drivers; refusing to declare restore successful. "
+      "A Windows image restored to different hardware without storage drivers "
+      "almost always BSODs with INACCESSIBLE_BOOT_DEVICE on first boot. "
+      "DHR detail: " + (dr.message.empty() ? std::string("(no detail)") : dr.message) +
+      ". To override (e.g. when restoring to identical hardware where no new "
+      "drivers are needed), re-run with --allow-no-drivers.";
+  Log::Error("restore", msg);
+  if (telemetry) {
+    Machine::result_fail(true, msg);
+  } else {
+    std::cerr << "ERROR: " << msg << "\n";
+  }
+}
+
 #include <objbase.h>
 
 namespace {
@@ -739,6 +768,10 @@ static int do_restore_bootable_from_c(const Args& args, const fs::path& repoRoot
     Log::Info("restore", "DHR: starting");
     DhrResult dr = PerformDhr(cfg.outPath.wstring(), formatStr, args.driverPaths, args.dhrForceUnsigned);
     log_dhr_result(args.telemetryOutput, dr);
+    if (dhr_zero_drivers_is_fatal(args, dr)) {
+      emit_dhr_zero_drivers_failure(args.telemetryOutput, dr);
+      return 6;  // distinct exit code so scripts can detect "image restored but DHR failed"
+    }
   }
 
   Log::Info("restore", "Bootable restore complete: " + narrow(cfg.outPath.wstring()));
@@ -944,6 +977,10 @@ static int do_restore_volume(const Args& args, const fs::path& repoRoot, const f
     Log::Info("restore", "DHR: starting");
     DhrResult dr = PerformDhr(cfg.outPath.wstring(), formatStr, args.driverPaths, args.dhrForceUnsigned);
     log_dhr_result(args.telemetryOutput, dr);
+    if (dhr_zero_drivers_is_fatal(args, dr)) {
+      emit_dhr_zero_drivers_failure(args.telemetryOutput, dr);
+      return 6;
+    }
   }
 
   Log::Info("restore", "Restore complete: " + narrow(cfg.outPath.wstring()));
@@ -1058,6 +1095,10 @@ static int do_restore_disk(const Args& args, const fs::path& repoRoot, const fs:
     Log::Info("restore", "DHR: starting");
     DhrResult dr = PerformDhr(cfg.outPath.wstring(), formatStr, args.driverPaths, args.dhrForceUnsigned);
     log_dhr_result(args.telemetryOutput, dr);
+    if (dhr_zero_drivers_is_fatal(args, dr)) {
+      emit_dhr_zero_drivers_failure(args.telemetryOutput, dr);
+      return 6;
+    }
   }
 
   Log::Info("restore", "Disk restore complete: " + narrow(cfg.outPath.wstring()));

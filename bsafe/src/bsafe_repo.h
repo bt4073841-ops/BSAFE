@@ -107,6 +107,12 @@ private:
 bool WriteLatestPointerAtomic(const fs::path& repoRoot, const fs::path& manifestFileName);
 bool ReadLatestPointer(const fs::path& repoRoot, fs::path& outManifestPath);
 
+// Audit W5.4: Returns true when the repo has no committed data yet (no packs,
+// no manifests, no encrypted-marker). Used to decide whether the operator is
+// about to *create* a new plaintext repo (which now requires --allow-plaintext)
+// vs. *append* to an existing one (which we leave alone for compatibility).
+bool IsNewRepo(const fs::path& repoRoot);
+
 // Resolve manifest path from repo and one of: --manifest path, --at prefix, --latest. Throws if none specified or not found.
 fs::path ResolveManifestPath(const fs::path& repoRoot, const std::wstring& manifestPathArg, const std::string& atArg, bool useLatest);
 
@@ -150,6 +156,19 @@ public:
   // Flush pack/index, finalize current pack, write index checksum, and close handles.
   // Call before committing the manifest so readers see a consistent index when they see the new manifest.
   void Finalize();
+
+  // Audit W5.1: Flush in-flight pack and index writes so the bytes are durable on
+  // disk, but DO NOT write the pack trailer or the index checksum (so the pack
+  // can still be appended to by the next sub-operation that shares this repo).
+  //
+  // The disk-backup paths (cmd_backup_disk.cpp) write multiple intermediate
+  // manifests against a single PackStore configured with SetLightweight(true).
+  // Without this call the pack/index buffers stay in the OS cache until the
+  // PackStore destructor runs, which is *after* AtomicManifest::commit(). A
+  // power loss in that window leaves a durable manifest referencing chunks
+  // whose pack/index bytes never made it to disk. Call FlushPending() right
+  // before each intermediate manifest.commit() to close that window.
+  void FlushPending();
 
   // When true, the destructor skips the expensive finalization (pack trailer + full-index SHA-256
   // checksum). Use for intermediate sub-operations in disk backup so only the final operation pays
