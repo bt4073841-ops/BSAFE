@@ -50,7 +50,7 @@ If you want the **identical** WPF binary as on Windows, stay on the **WinPE** pi
    - **UEFI PCs:** Ubuntu-target ISOs from this tree add a small **FAT EFI boot image** inside the hybrid ISO and run **`isohybrid -u`**, so the stick should enumerate as **UEFI bootable**, not only BIOS/isolinux. If the firmware is **UEFI-only** (no CSM), an older ISO without that path would not offer a boot entry; rebuild with a current **`build-debian-live.sh`**.
    - **Partition scheme:** for pure UEFI, **GPT** is typical; Rufus usually picks this when you select the ISO.
    - Click **START**. Try **ISO image** mode first. If you see **GRUB** but **vmlinuz not found**, use **DD image** mode or rebuild with the current EFI hook (embedded GRUB **search**es for `/live/vmlinuz`). If the firmware does not show the stick, try **DD** mode (verbatim write).
-   - **Secure Boot:** the embedded loader is **not** Microsoft-signed; you may need **Secure Boot off** or your own signing flow.
+   - **Secure Boot:** the embedded loader is **not** Microsoft-signed; you **will** need **Secure Boot off** in the firmware setup screen, or your own signing flow. See the [Secure Boot](#secure-boot) section below for details and the BitLocker / LUKS recovery-key warning.
    - **Warning:** this **erases** that USB stick.
 
 4. **Boot** the PC from USB (UEFI or legacy per firmware; try UEFI first). Login **`user`** / **`bsafe`** for text consoles or any greeter; **`sudo`** is passwordless for **`user`**. **Graphical recovery** comes up on **tty7** (often **Alt+F7**); the kiosk browser opens **`http://127.0.0.1:8765/`**. **Alt+F1** shows the text console with a short hint; run **`bsafe-recovery-menu`** for the **dialog** UI. **Wi‑Fi:** web **Network** tab or **`iwctl`**. **Ethernet** usually gets DHCP. **CLI:** **`bsafe-recovery list --repo /path/to/repo`**.
@@ -90,11 +90,34 @@ By default **`build-debian-live.sh` deletes `recovery-linux/work/live-build/`** 
 
 **Faster iteration:** export **`BSAFE_LB_KEEP_WORK=1`** before **`recovery-linux/build-live-iso.sh`** or **`build/build-debian-live.sh`**. Use a **full** clean (unset **`BSAFE_LB_KEEP_WORK`**) after you change the live **distribution**, change the package set in a breaking way, or if **live-build** misbehaves. If apt acts strange after a distro bump, clear **`/var/cache/bsafe-live-build`** once.
 
-## Important limitation
+## Important limitations
+
+> **Whole-disk `.bdm` restore is Windows-only (W4.17).** The Linux ISO can **list** `.bdm` whole-disk backups (so you can see what is in a repo) but **cannot restore** them. `restore`, `verify`, `get`, and `browse` on a `.bdm` will refuse with an explicit error and a pointer to the per-volume `.bsm` you should use instead. Whole-disk restore (MBR/GPT replay, `diskmeta_manifest` playback, multi-volume sequencing) lives in the WinPE pipeline (`tools\Build-RecoveryIso.ps1`); use that ISO if you need to put a full disk image back. The Linux ISO is a per-volume restore tool plus a hardware-friendly Wi-Fi-capable shell.
+
+> **Secure Boot is not supported by default (W4.20).** The `live-build` GRUB / shim that ships in this ISO is **not** signed by the Microsoft UEFI CA. UEFI machines with Secure Boot **on** will refuse to boot it. See [Secure Boot](#secure-boot) below for what to do.
 
 **`bsafe_recovery_ui.exe`** (WPF) does not run on Linux. This ISO ships a **separate web-based recovery console** that calls the same **`bsafe-recovery`** operations behind a small API (**`recovery-linux/recovery-webui/`**).
 
 For a **single native** binary GUI across OSes, something like **Avalonia** is still an option; see **`docs/developer/bsafe/RECOVERY_LINUX_PORT.md`**. **Wine** for the Windows exe is fragile and not recommended as the primary plan.
+
+## Secure Boot
+
+The Debian/Ubuntu live ISO produced by `build-debian-live.sh` uses the unsigned upstream `live-build` boot path (GRUB / isolinux from `live-build` itself, plus the kernel and modules from the live distro). It is **not** signed by Microsoft and is **not** chained into a `shim` that the Microsoft UEFI CA trusts. On UEFI hardware with Secure Boot enforced (the default on essentially every retail PC since 2017, and required on every Windows 11 OEM machine), this means:
+
+- The firmware will **refuse** to boot the USB. Symptoms: the USB does not appear in the firmware boot menu, or it appears and shows "Security Violation" / "Verification Failed" / "Image is not authorized" right after selection.
+- This is **not** a bug in BSAFE recovery; it is the firmware doing exactly what Secure Boot is designed to do.
+
+There are two supported workarounds, in order of operator effort:
+
+1. **Disable Secure Boot in the firmware** for the recovery session, then re-enable it after the OS partition is restored. This is the BSAFE recovery flow we test against.
+   - Have the **BitLocker recovery key** (Windows targets) or the **LUKS passphrase** (Linux targets) in hand first. Toggling Secure Boot on a TPM-bound key protector triggers a one-time recovery prompt.
+   - Some OEMs (Lenovo, HP) hide the Secure Boot toggle until you set a UEFI Supervisor / Admin password. Set one, toggle Secure Boot off, save, boot the BSAFE USB, restore, re-enable Secure Boot, remove the Admin password if you do not want to keep it.
+2. **Sign the BSAFE Linux boot artifacts yourself** and enroll your CA into the firmware DB (or use Microsoft's `shim-signed` chain with a MOK enrolled at first boot). BSAFE does **not** ship this pipeline; it is a separate signing project that wraps the `.iso` produced by `build-debian-live.sh`. If you need it, you typically:
+   - Switch the live-build bootloader to `grub-efi-amd64-signed` (Debian) or `grub-efi-amd64-signed` + `shim-signed` (Ubuntu) so the EFI binaries Microsoft already signed (via Canonical / Debian) chain correctly.
+   - Re-sign your custom kernel modules with a MOK (`mokutil --import`) at first boot.
+   - Validate against the actual customer firmware before declaring it production-ready; some OEM firmwares ship a reduced DB that excludes Debian / Canonical CAs.
+
+The Windows pipeline (WinPE) has the same Secure Boot caveat with the same workaround; see [`docs/developer/bsafe/PE_RECOVERY.html`](../docs/developer/bsafe/PE_RECOVERY.html) for the WinPE-specific operator instructions.
 
 ## Why Linux here
 

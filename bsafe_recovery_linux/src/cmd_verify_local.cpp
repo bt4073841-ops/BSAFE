@@ -60,6 +60,7 @@ int CmdVerifyLocal(const LinuxRecoveryArgs& args) {
 
     fs::path manifestPath =
         *bsafe::manifest::ResolveManifestSelection(repoRoot, args.manifestArg, args.atPrefix, args.useLatest);
+    bsafe::manifest::EnsureVolumeManifestSupported(manifestPath, "verify");
 
     bsafe::verify_eng::VerifyOptions vo{};
     vo.repoRoot = repoRoot;

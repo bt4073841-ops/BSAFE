@@ -48,11 +48,21 @@ std::optional<fs::path> ResolveManifestSelection(const fs::path& repoRoot, const
       fs::path p = de.path();
       if (!bsafe::repo::PathExtensionEqualsIcase(p, ".bsm") && !bsafe::repo::PathExtensionEqualsIcase(p, ".bdm"))
         continue;
-      ManifestMeta m = ReadManifestMeta(p);
-      bool match = (!m.ts.empty() && m.ts.rfind(prefix, 0) == 0);
-      if (!match) {
+      // Audit W4.17: ReadManifestMeta is JSONL-first-line only and throws on
+      // multi-line .bdm files. We still want --at to consider .bdm names so
+      // CmdRestoreLocal/CmdGetLocal can throw the friendly EnsureVolumeManifestSupported
+      // error instead of an unfriendly parse error here.
+      bool match = false;
+      if (bsafe::repo::PathExtensionEqualsIcase(p, ".bdm")) {
         std::string fn = p.filename().string();
         if (fn.find(prefix) != std::string::npos) match = true;
+      } else {
+        ManifestMeta m = ReadManifestMeta(p);
+        match = (!m.ts.empty() && m.ts.rfind(prefix, 0) == 0);
+        if (!match) {
+          std::string fn = p.filename().string();
+          if (fn.find(prefix) != std::string::npos) match = true;
+        }
       }
       if (!match) continue;
       if (best.empty() || p.filename().string() > best.filename().string()) best = p;
@@ -77,6 +87,19 @@ std::optional<fs::path> ResolveManifestSelection(const fs::path& repoRoot, const
   fs::path manifestPath = manDir / latestFile;
   if (!fs::exists(manifestPath)) throw std::runtime_error("Manifest not found: " + latestFile);
   return manifestPath;
+}
+
+void EnsureVolumeManifestSupported(const fs::path& manifestPath, const char* op) {
+  if (bsafe::repo::PathExtensionEqualsIcase(manifestPath, ".bdm")) {
+    const std::string verb = op ? std::string(op) : std::string("this operation");
+    throw std::runtime_error(
+        "Whole-disk (.bdm) manifests are not supported by '" + verb + "' on Linux recovery yet. "
+        "The Linux ISO can list .bdm entries but only restores per-volume .bsm manifests "
+        "(no MBR/GPT replay, no diskmeta_manifest playback). "
+        "Pick a per-volume .bsm under data/manifests for this volume, or boot the WinPE "
+        "recovery image which restores .bdm whole-disk backups.\n"
+        "Manifest argument resolved to: " + manifestPath.string());
+  }
 }
 
 } // namespace bsafe::manifest

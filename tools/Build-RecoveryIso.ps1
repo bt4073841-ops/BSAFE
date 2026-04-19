@@ -87,7 +87,16 @@ param(
     [switch] $CleanupDismMountpoints,
     [switch] $SkipSourceBuild,
     [string] $BsafeAdkCopypeCmd = "",
-    [string] $BsafeAdkMakeWinPeMediaCmd = ""
+    [string] $BsafeAdkMakeWinPeMediaCmd = "",
+    # Audit W4.19: Pin the WinPE ADK build the recovery image is produced from
+    # so the same maintainer machine cannot silently start shipping a new ADK
+    # release that no one has tested. Pass a regex that the resolved
+    # oscdimg.exe ProductVersion must match (for example
+    # '^10\.0\.26100\.'), or 'any' / 'none' to disable the check entirely.
+    # Default value comes from $env:BSAFE_REQUIRED_ADK_VERSION or, if that
+    # is unset, from a built-in allowlist of recent Microsoft Windows 10/11
+    # ADK builds (see Test-BsafeAdkVersionAllowed).
+    [string] $RequiredAdkVersion = ""
 )
 
 $script:BsafeResolvedCopypePath = $null
@@ -885,6 +894,129 @@ function Test-BsafeAdkReadyForCopype {
     return Test-BsafeCopypeAndMakeWinPeMediaOnPath
 }
 
+# Audit W4.19: ADK version pinning. Returns the ProductVersion (or
+# FileVersion if ProductVersion is missing) stamped on the oscdimg.exe
+# binary that lives next to the resolved copype.cmd. That value is the most
+# accurate proxy for the ADK build because Microsoft increments it for
+# every ADK / WinPE add-on release.
+function Get-BsafeAdkOscdimgVersion {
+    $cp = $null
+    if (-not [string]::IsNullOrWhiteSpace($script:BsafeResolvedCopypePath) -and
+        (Test-Path -LiteralPath $script:BsafeResolvedCopypePath)) {
+        $cp = $script:BsafeResolvedCopypePath
+    }
+    if ([string]::IsNullOrWhiteSpace($cp)) {
+        try {
+            $cmd = Get-Command copype.cmd -ErrorAction SilentlyContinue
+            if ($null -ne $cmd -and $cmd.Source) { $cp = $cmd.Source }
+        }
+        catch { /* ignore */ }
+    }
+    if ([string]::IsNullOrWhiteSpace($cp)) { return $null }
+    $dir = [System.IO.Path]::GetDirectoryName($cp)
+    if ([string]::IsNullOrWhiteSpace($dir)) { return $null }
+    foreach ($leaf in @('oscdimg.exe', 'Oscdimg.exe', 'OSCDIMG.EXE')) {
+        $exe = Join-Path $dir $leaf
+        if (Test-Path -LiteralPath $exe -PathType Leaf) {
+            try {
+                $vi = (Get-Item -LiteralPath $exe).VersionInfo
+                if ($null -ne $vi) {
+                    $pv = [string]$vi.ProductVersion
+                    if (-not [string]::IsNullOrWhiteSpace($pv)) { return $pv.Trim() }
+                    $fv = [string]$vi.FileVersion
+                    if (-not [string]::IsNullOrWhiteSpace($fv)) { return $fv.Trim() }
+                }
+            }
+            catch { /* ignore */ }
+        }
+    }
+    return $null
+}
+
+# Default allowlist of well-tested ADK builds. Each entry is a .NET regex
+# matched (case-insensitively) against the oscdimg.exe ProductVersion.
+# Update when a new ADK release has passed BSAFE recovery smoke tests.
+$script:BsafeAdkVersionAllowlist = @(
+    '^10\.0\.26100\.',  # Windows 11 24H2 ADK (October 2024)
+    '^10\.0\.22621\.',  # Windows 11 22H2 ADK
+    '^10\.0\.22000\.',  # Windows 11 21H2 ADK
+    '^10\.0\.19041\.'   # Windows 10 22H2 ADK (last Win10 ADK)
+)
+
+function Test-BsafeAdkVersionAllowed {
+    param(
+        [Parameter(Mandatory = $true)] [string] $Version,
+        [Parameter(Mandatory = $false)] [string] $Pattern = ""
+    )
+    if ([string]::IsNullOrWhiteSpace($Version)) { return $false }
+    $patSource = "default-allowlist"
+    if (-not [string]::IsNullOrWhiteSpace($Pattern)) { $patSource = "explicit" }
+    if ($Pattern -in @('any', 'none', 'off', 'disable', '*')) { return $true }
+    if (-not [string]::IsNullOrWhiteSpace($Pattern)) {
+        try {
+            return [System.Text.RegularExpressions.Regex]::IsMatch($Version, $Pattern, [System.Text.RegularExpressions.RegexOptions]::IgnoreCase)
+        }
+        catch {
+            Write-Warning "ADK version pin: invalid -RequiredAdkVersion regex '$Pattern' ($($_.Exception.Message)); falling back to built-in allowlist."
+        }
+    }
+    foreach ($p in $script:BsafeAdkVersionAllowlist) {
+        try {
+            if ([System.Text.RegularExpressions.Regex]::IsMatch($Version, $p, [System.Text.RegularExpressions.RegexOptions]::IgnoreCase)) {
+                return $true
+            }
+        }
+        catch { /* ignore */ }
+    }
+    return $false
+}
+
+function Assert-BsafeAdkVersionPinned {
+    $ver = Get-BsafeAdkOscdimgVersion
+    if ([string]::IsNullOrWhiteSpace($ver)) {
+        Write-Warning "ADK version pin: could not read oscdimg.exe ProductVersion; skipping version check (build may use an untested ADK)."
+        return
+    }
+    $pin = $RequiredAdkVersion
+    if ([string]::IsNullOrWhiteSpace($pin)) { $pin = [string]$env:BSAFE_REQUIRED_ADK_VERSION }
+    if ($pin -in @('any', 'none', 'off', 'disable', '*')) {
+        Write-Host "ADK version pin: oscdimg=$ver (check disabled by '$pin')" -ForegroundColor DarkYellow
+        return
+    }
+    if (Test-BsafeAdkVersionAllowed -Version $ver -Pattern $pin) {
+        $how = if ([string]::IsNullOrWhiteSpace($pin)) { "default allowlist" } else { "regex '$pin'" }
+        Write-Host "ADK version pin: oscdimg=$ver (matches $how)" -ForegroundColor DarkGreen
+        return
+    }
+    $allowText = ($script:BsafeAdkVersionAllowlist -join ', ')
+    $msg = @"
+ADK version pin failed: this machine's WinPE Oscdimg reports version '$ver',
+which does not match the BSAFE-tested ADK allowlist:
+
+    $allowText
+
+BSAFE recovery images are only smoke-tested against the ADK builds in that
+list. Shipping with an untested ADK can produce a WinPE that boots on the
+maintainer's machine but fails on customer hardware (driver injection,
+ramdisk, secure boot signing, etc.).
+
+To proceed anyway, choose one of:
+
+  -RequiredAdkVersion any
+      (per-invocation override; logs the version but does not pin it)
+
+  setx BSAFE_REQUIRED_ADK_VERSION any
+      (global override on this build host)
+
+  -RequiredAdkVersion '^10\.0\.<your-build>\.'
+      (pin to a different specific ADK build you have tested)
+
+Or install a Microsoft ADK build that matches the allowlist:
+  https://learn.microsoft.com/en-us/windows-hardware/get-started/adk-install
+"@
+    throw $msg
+}
+
 function Get-BsafeCopypeCmdPathForProbe {
     if (-not [string]::IsNullOrWhiteSpace($script:BsafeResolvedCopypePath) -and
         (Test-Path -LiteralPath $script:BsafeResolvedCopypePath)) {
@@ -1436,6 +1568,8 @@ Typical Oscdimg location on a 64-bit PC:
 Advanced: set environment variable BSAFE_ADK_OSCDIMG to that Oscdimg folder (both copype.cmd and MakeWinPEMedia.cmd inside), then run the build again.
 '@
 }
+
+Assert-BsafeAdkVersionPinned
 
 if (-not (Test-BsafeRunningElevated)) {
     Show-BsafeDismTroubleshootHints

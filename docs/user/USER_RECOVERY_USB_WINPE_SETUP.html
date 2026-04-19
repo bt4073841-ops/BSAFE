@@ -18,6 +18,20 @@
       <h1>Recovery USB (Windows ADK and WinPE)</h1>
       <p class="lead">Use this guide to install Microsoft’s <strong>Windows Assessment and Deployment Kit (ADK)</strong> and the <strong>WinPE</strong> add-on on a Windows PC. Then use <strong>BSAFE PE Builder</strong> (separate MSI) to create a bootable BSAFE recovery USB or ISO. BSAFE supplies the recovery application and branding through that installer; Microsoft supplies WinPE through the ADK. If you use the <strong>BSAFE licensing portal</strong>, the same steps are published under <strong>Documentation → Recovery USB</strong> (<code>/docs/recovery</code> on your portal site).</p>
 
+      <div style="border:1px solid #c8a000; background:#fff7d8; padding:12px 14px; margin:14px 0; border-radius:4px;">
+        <strong style="color:#7a6000;">Before you boot the recovery USB on a customer machine: disable Secure Boot.</strong>
+        <p style="margin:6px 0 0;">The BSAFE recovery USB and ISO are produced from your locally installed Microsoft Windows ADK and WinPE add-on. The bootloader is whatever the ADK installs on your build machine. On many customer PCs, especially OEM laptops shipped with Windows 11, <strong>UEFI Secure Boot is enabled by default</strong> and will reject anything that is not signed with the exact set of certificates the firmware trusts.</p>
+        <p style="margin:6px 0 0;">In practice, when the recovery USB does not appear in the boot menu (or shows a "Security Violation" / "Boot device not found" message right after the OEM logo), the cause is almost always Secure Boot. Have the on-site technician:</p>
+        <ol style="margin:6px 0 0 18px;">
+          <li>Locate the <strong>BitLocker recovery key</strong> for the affected machine first (toggling Secure Boot will trigger a one-time BitLocker recovery prompt on TPM-protected systems).</li>
+          <li>Enter UEFI firmware setup (typically <strong>F2</strong>, <strong>F10</strong>, <strong>Del</strong>, or <strong>Esc</strong> at power-on; Dell uses F2/F12, HP uses Esc/F9, Lenovo uses F1/F12).</li>
+          <li>Set <strong>Secure Boot</strong> to <strong>Disabled</strong> (some OEMs hide this until you set a UEFI <strong>Supervisor / Admin password</strong>).</li>
+          <li>Save and exit, then boot from the BSAFE USB.</li>
+          <li>After recovery, re-enable Secure Boot if the customer requires it. The first reboot will prompt for the BitLocker recovery key.</li>
+        </ol>
+        <p style="margin:6px 0 0;">If your organization has its own UEFI signing process, you can sign the WinPE bootloader and enroll your CA into the firmware DB; BSAFE does not ship a signing pipeline for that, but the build artifacts under <code>tools\Build-RecoveryIso.ps1</code> are compatible with standard <code>signtool</code> / EV certificate workflows.</p>
+      </div>
+
       <h2>What BSAFE includes vs what Microsoft includes</h2>
       <ul>
         <li><strong>From BSAFE</strong> (during the build): <code>bsafe_recovery.exe</code>, the recovery UI, boot scripts (<code>BsafePeBoot.vbs</code>, splash HTA when present), solid-color WinPE wallpaper, and related files from your product tree. These are merged into the image by the build script.</li>

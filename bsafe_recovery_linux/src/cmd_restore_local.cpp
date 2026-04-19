@@ -82,6 +82,7 @@ int CmdRestoreLocal(const LinuxRecoveryArgs& args) {
 
     fs::path manifestPath =
         *bsafe::manifest::ResolveManifestSelection(repoRoot, args.manifestArg, args.atPrefix, args.useLatest);
+    bsafe::manifest::EnsureVolumeManifestSupported(manifestPath, "restore");
     bsafe::manifest::ManifestMeta meta = bsafe::manifest::ReadManifestMeta(manifestPath);
 
     const uint64_t usedBytes = bsafe::manifest_io::ManifestUsedBytes(repoRoot, manifestPath);

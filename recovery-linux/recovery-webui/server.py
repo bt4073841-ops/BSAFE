@@ -643,6 +643,28 @@ def run_recovery_argv(argv: list[str]) -> tuple[int, str, str]:
     return p.returncode, p.stdout or "", p.stderr or ""
 
 
+def spawn_recovery_streaming(argv: list[str]):
+    """
+    Audit W4.18: Restore and full-verify previously buffered all stdout/stderr
+    until the child exited (could be hours), so the operator saw a frozen
+    "Running..." until completion. This launcher uses Popen with line-buffered
+    text pipes and merges stderr into stdout so a single reader returns lines
+    in the order bsafe-recovery emitted them.
+
+    bsafe-recovery already prints "Restored N MiB / M MiB" progress every 512
+    MiB and per-pack progress when --restore-pack-order is used, so the caller
+    just needs to forward each line as a server-sent NDJSON record.
+    """
+    return subprocess.Popen(
+        argv,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        bufsize=1,
+        env={**os.environ, "LC_ALL": "C.UTF-8"},
+    )
+
+
 class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
 
@@ -661,6 +683,97 @@ class Handler(BaseHTTPRequestHandler):
     def _json(self, code: int, obj: dict) -> None:
         b = json.dumps(obj, ensure_ascii=False).encode("utf-8")
         self._send(code, b, "application/json; charset=utf-8")
+
+    def _start_chunked(self, ctype: str) -> None:
+        """Send a 200 with Transfer-Encoding: chunked. Caller must follow with
+        _send_chunk(...) calls and finish with _end_chunked()."""
+        self.send_response(200)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Transfer-Encoding", "chunked")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Accel-Buffering", "no")
+        self.end_headers()
+
+    def _send_chunk(self, payload: bytes) -> bool:
+        if not payload:
+            return True
+        try:
+            self.wfile.write(f"{len(payload):X}\r\n".encode("ascii"))
+            self.wfile.write(payload)
+            self.wfile.write(b"\r\n")
+            self.wfile.flush()
+            return True
+        except (BrokenPipeError, ConnectionResetError, OSError):
+            return False
+
+    def _end_chunked(self) -> None:
+        try:
+            self.wfile.write(b"0\r\n\r\n")
+            self.wfile.flush()
+        except (BrokenPipeError, ConnectionResetError, OSError):
+            pass
+
+    def _ndjson_chunk(self, obj: dict) -> bytes:
+        return (json.dumps(obj, ensure_ascii=False) + "\n").encode("utf-8")
+
+    def _handle_run_stream(self, body: dict) -> None:
+        """Audit W4.18: stream subprocess output as NDJSON over chunked HTTP.
+
+        Wire format (one JSON object per chunk, each separated by '\\n'):
+          {"event":"start","argv":[...redacted...]}
+          {"event":"line","stream":"stdout","text":"..."}
+          ... repeated ...
+          {"event":"done","ok":bool,"code":int}
+
+        Recovery actions are still mutually exclusive (_recovery_lock) so a
+        streaming restore cannot race a non-streaming verify.
+        """
+        op = body.get("op")
+        if not op:
+            self._json(400, {"ok": False, "error": "missing op"})
+            return
+        try:
+            argv = build_argv(str(op), body.get("params") or {})
+        except ValueError as e:
+            self._json(400, {"ok": False, "error": str(e)})
+            return
+        if not os.path.isfile(BSAFE_BIN) or not os.access(BSAFE_BIN, os.X_OK):
+            self._json(500, {"ok": False, "error": f"missing executable: {BSAFE_BIN}"})
+            return
+
+        if not _recovery_lock.acquire(blocking=False):
+            self._json(409, {"ok": False, "error": "another recovery action is already running"})
+            return
+
+        proc = None
+        try:
+            self._start_chunked("application/x-ndjson; charset=utf-8")
+            self._send_chunk(self._ndjson_chunk({"event": "start", "argv": redact_argv_for_ui(argv)}))
+            proc = spawn_recovery_streaming(argv)
+            assert proc.stdout is not None
+            client_alive = True
+            for line in proc.stdout:
+                stripped = line.rstrip("\r\n")
+                if not client_alive:
+                    continue
+                client_alive = self._send_chunk(self._ndjson_chunk({"event": "line", "stream": "stdout", "text": stripped}))
+            code = proc.wait()
+            if client_alive:
+                self._send_chunk(self._ndjson_chunk({"event": "done", "ok": code == 0, "code": code}))
+            self._end_chunked()
+        except (BrokenPipeError, ConnectionResetError, OSError):
+            if proc is not None and proc.poll() is None:
+                try:
+                    proc.terminate()
+                    try:
+                        proc.wait(timeout=5)
+                    except subprocess.TimeoutExpired:
+                        proc.kill()
+                except OSError:
+                    pass
+        finally:
+            _recovery_lock.release()
 
     def do_GET(self) -> None:
         u = urlparse(self.path)
@@ -836,6 +949,10 @@ class Handler(BaseHTTPRequestHandler):
 
         if u.path == "/api/v1/system/wifi/connect":
             self._json(200, wifi_connect_api(body if isinstance(body, dict) else {}))
+            return
+
+        if u.path == "/api/v1/run-stream":
+            self._handle_run_stream(body)
             return
 
         if u.path != "/api/v1/run":

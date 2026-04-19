@@ -18,6 +18,18 @@
       <h1>BSAFE PE / WinPE Recovery Guide</h1>
       <p>How to use BSAFE on a WinPE rescue disk for bare-metal restore and emergency recovery.</p>
 
+      <div style="border:1px solid #c8a000; background:#fff7d8; padding:12px 14px; margin:14px 0; border-radius:4px;">
+        <strong style="color:#7a6000;">Important: Secure Boot must be disabled (or BSAFE&apos;s boot artifacts must be enrolled by the operator).</strong>
+        <p style="margin:6px 0 0;">The BSAFE WinPE recovery ISO and USB are built from your locally installed Microsoft Windows ADK and Windows PE add-on. Microsoft signs the WinPE bootloader and kernel that ship inside the ADK, so a vanilla unmodified <code>boot.wim</code> normally boots under <strong>Secure Boot</strong> with the standard Microsoft UEFI CA. However, <em>any</em> BSAFE customization that replaces the bootloader (custom <code>bootmgfw.efi</code>, custom <code>bootx64.efi</code>, third-party network drivers loaded into PE memory, or a re-signed boot file) will <strong>not</strong> chain to the Microsoft signature and will be refused by Secure Boot on locked-down OEM firmware.</p>
+        <p style="margin:6px 0 0;">In practice, expect to ask the technician (or end customer) to either:</p>
+        <ul style="margin:6px 0 0 18px;">
+          <li><strong>Disable Secure Boot</strong> in the firmware setup screen for the duration of the recovery, then re-enable it after the OS is restored. This is the supported and tested BSAFE recovery flow.</li>
+          <li>OR, if your enterprise has its own UEFI signing flow, sign your BSAFE WinPE boot artifacts and enroll your signing certificate into the firmware DB. BSAFE does not ship a signing pipeline for this; you build it on top of <code>tools\Build-RecoveryIso.ps1</code> output.</li>
+        </ul>
+        <p style="margin:6px 0 0;">A locked-down BitLocker-protected machine (TPM-only key protector tied to the boot chain) will go into BitLocker recovery on the first boot after Secure Boot is toggled, even if you turn it back on afterwards. Have the BitLocker recovery key ready before disabling Secure Boot, or the operator will be locked out of the restored OS partition.</p>
+        <p style="margin:6px 0 0;">See also the user-facing <a href="../../user/USER_RECOVERY_USB_WINPE_SETUP.html">Recovery USB / WinPE setup</a> and the Audit W4.20 docs entry.</p>
+      </div>
+
       <h2>Overview</h2>
       <p>BSAFE provides two binaries: <code>bsafe.exe</code> (full CLI agent) and <code>bsafe_recovery.exe</code> (stripped recovery build). The recovery build is designed for WinPE environments where the Windows registry is unavailable and the service is not running.</p>
       <p>The distributed recovery build of <code>bsafe_recovery.exe</code> is restore-focused: <code>get</code>, <code>restore</code>, <code>verify</code>, <code>list</code>, <code>browse</code>, <code>export-wim</code>, <code>repo-preview</code>, <code>list-disk-volumes</code>, <code>version</code>, and <code>help</code>. There is <strong>no</strong> <code>backup</code> command in this SKU. For WinPE backup, ship full <code>bsafe.exe</code> and use <code>--recovery-mode</code>. Status, diagnostics, licensing, mount, repack, and other agent commands are excluded.</p>

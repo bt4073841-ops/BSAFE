@@ -31,10 +31,46 @@ if [ ! -b "$DEV" ]; then
   exit 1
 fi
 
-# Refuse common USB partition nodes (sdb1); hybrid ISO is written to the whole disk (sdb).
-if [[ "$DEV" =~ /dev/sd[a-z]+[0-9]+$ ]]; then
-  echo "Refusing SCSI partition device. Use whole disk e.g. /dev/sdb not /dev/sdb1." >&2
-  exit 1
+# Refuse partition nodes; hybrid ISO must be written to the whole disk.
+# Audit W4.16: previous regex only matched /dev/sd*, missing NVMe (nvme0n1p1),
+# eMMC/SD (mmcblk0p1), Xen virtio (xvda1), virtio-blk (vda1), loop (loop0p1)
+# and similar p<N> partition naming. A USB stick presented as
+# /dev/nvme0n1p1 (e.g. an external NVMe enclosure with auto-mount) would
+# previously slip through and dd would overwrite a partition rather than
+# the whole disk.
+#
+# Strategy: refuse anything ending in a partition number, and additionally
+# ask the kernel via lsblk whether $DEV is TYPE=disk. If lsblk says
+# anything other than "disk" (e.g. "part", "loop", "lvm", "rom", "crypt"),
+# we refuse with a pointer to the parent disk.
+case "$DEV" in
+  # /dev/sda1, /dev/vda1, /dev/xvda1, /dev/hda1, /dev/vd*p1
+  /dev/sd[a-z]*[0-9]|/dev/vd[a-z]*[0-9]|/dev/xvd[a-z]*[0-9]|/dev/hd[a-z]*[0-9])
+    echo "Refusing partition device '$DEV'. Use the whole disk (e.g. ${DEV%[0-9]*})." >&2
+    exit 1
+    ;;
+  # /dev/nvme0n1p1, /dev/mmcblk0p1, /dev/loop0p1 - the "p<N>" suffix
+  /dev/nvme[0-9]*n[0-9]*p[0-9]*|/dev/mmcblk[0-9]*p[0-9]*|/dev/loop[0-9]*p[0-9]*)
+    parent=${DEV%p[0-9]*}
+    echo "Refusing partition device '$DEV'. Use the whole disk (e.g. $parent)." >&2
+    exit 1
+    ;;
+esac
+
+# Cross-check with lsblk: TYPE must be "disk". This catches anything the
+# substring patterns above miss (custom udev rules, /dev/disk/by-id/... -p
+# symlinks, multipath mappings, etc.).
+if command -v lsblk >/dev/null 2>&1; then
+  dev_type=$(lsblk -dn -o TYPE "$DEV" 2>/dev/null | tr -d '[:space:]' || true)
+  if [ -n "$dev_type" ] && [ "$dev_type" != "disk" ]; then
+    pkname=$(lsblk -dn -o PKNAME "$DEV" 2>/dev/null | tr -d '[:space:]' || true)
+    if [ -n "$pkname" ]; then
+      echo "Refusing '$DEV' (lsblk TYPE=$dev_type). Use the whole disk /dev/$pkname." >&2
+    else
+      echo "Refusing '$DEV' (lsblk TYPE=$dev_type). Pass a whole disk (TYPE=disk)." >&2
+    fi
+    exit 1
+  fi
 fi
 
 echo "=== Target ==="

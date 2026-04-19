@@ -178,6 +178,82 @@ async function postRun(body) {
   return j;
 }
 
+/**
+ * Audit W4.18: stream NDJSON output from /api/v1/run-stream so the operator
+ * sees restore/verify progress lines in real time instead of a frozen
+ * "Running..." for hours. onLine receives one decoded JSON object per chunk
+ * (events: "start", "line", "done"). Resolves with the final {ok, code, argv}
+ * after the server emits "done" (or with {ok:false,error:"..."} on failure).
+ */
+async function postRunStream(body, onLine) {
+  let r;
+  try {
+    r = await fetch("/api/v1/run-stream", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+  } catch (e) {
+    return { ok: false, error: String(e) };
+  }
+  if (!r.ok) {
+    let err = `HTTP ${r.status}`;
+    try {
+      const j = await r.json();
+      if (j && j.error) err = String(j.error);
+    } catch (_e) {
+      /* ignore */
+    }
+    return { ok: false, error: err };
+  }
+  const ctype = (r.headers.get("Content-Type") || "").toLowerCase();
+  if (!ctype.startsWith("application/x-ndjson")) {
+    try {
+      const j = await r.json();
+      if (j && typeof j === "object") return j;
+    } catch (_e) {
+      /* ignore */
+    }
+    return { ok: false, error: `unexpected response type: ${ctype || "(none)"}` };
+  }
+  if (!r.body || !r.body.getReader) {
+    return { ok: false, error: "streaming not supported in this browser" };
+  }
+  const reader = r.body.getReader();
+  const dec = new TextDecoder("utf-8");
+  let buf = "";
+  let argv = null;
+  let done = null;
+  for (;;) {
+    const { value, done: streamDone } = await reader.read();
+    if (value) buf += dec.decode(value, { stream: true });
+    let nl = buf.indexOf("\n");
+    while (nl !== -1) {
+      const raw = buf.slice(0, nl);
+      buf = buf.slice(nl + 1);
+      nl = buf.indexOf("\n");
+      const trimmed = raw.replace(/\r$/, "");
+      if (trimmed === "") continue;
+      let obj;
+      try {
+        obj = JSON.parse(trimmed);
+      } catch (_e) {
+        continue;
+      }
+      if (obj && obj.event === "start" && Array.isArray(obj.argv)) argv = obj.argv;
+      if (obj && obj.event === "done") done = obj;
+      try {
+        onLine(obj);
+      } catch (_e) {
+        /* ignore handler errors */
+      }
+    }
+    if (streamDone) break;
+  }
+  if (done) return { ok: !!done.ok, code: done.code, argv };
+  return { ok: false, error: "stream ended without 'done' event", argv };
+}
+
 /** Map Linux mount path to Windows-style drive letter for display (live session volumes). */
 function linuxToWinDisplay(p) {
   if (p == null || p === "" || !drives.mountToLetter) return p;
@@ -428,7 +504,18 @@ function wireManifestRadios(modeName, manifestId, atId) {
   });
 }
 
+// Long-running ops route through /api/v1/run-stream so progress is visible
+// in real time instead of buffering until exit (Audit W4.18).
+function isStreamingOp(op, params) {
+  if (op === "restore") return true;
+  if (op === "verify" && !(params && params.quick)) return true;
+  return false;
+}
+
 async function runCli(op, params) {
+  if (isStreamingOp(op, params)) {
+    return runCliStreaming(op, params);
+  }
   setOut("Running…", `${op}`);
   const j = await postRun({ op, params });
   const { stdout, stderr } = formatCliText(op, j.stdout, j.stderr);
@@ -439,6 +526,52 @@ async function runCli(op, params) {
   if (stderr) parts.push("stderr:\n" + stderr);
   if (j.error) parts.push("error: " + applyWindowsPathVisual(String(j.error)));
   setOut(parts.filter(Boolean).join("\n\n"), j.ok ? "Done" : "Finished with errors");
+}
+
+async function runCliStreaming(op, params) {
+  setOut("Starting…", `${op}`);
+  const lines = [];
+  let header = "";
+  let lineCount = 0;
+  let lastFlush = 0;
+  const render = (status) => {
+    const body = lines.join("\n");
+    setOut([header, body].filter(Boolean).join("\n\n"), status);
+  };
+  const flushSoon = () => {
+    const now = Date.now();
+    if (now - lastFlush >= 250) {
+      lastFlush = now;
+      render(`${op} (${lineCount} lines)`);
+    }
+  };
+  const result = await postRunStream({ op, params }, (msg) => {
+    if (!msg || typeof msg !== "object") return;
+    if (msg.event === "start") {
+      const argvShow = formatArgvDisplay(msg.argv);
+      if (argvShow) header = "$ " + argvShow.join(" ");
+      render(`${op} (running)`);
+      return;
+    }
+    if (msg.event === "line") {
+      lines.push(applyWindowsPathVisual(String(msg.text == null ? "" : msg.text)));
+      lineCount += 1;
+      flushSoon();
+      return;
+    }
+    if (msg.event === "done") {
+      render(msg.ok ? "Done" : "Finished with errors");
+    }
+  });
+  if (result.error) {
+    lines.push("error: " + applyWindowsPathVisual(String(result.error)));
+    render("Finished with errors");
+    return;
+  }
+  if (Array.isArray(result.argv) && !header) {
+    header = "$ " + formatArgvDisplay(result.argv).join(" ");
+  }
+  render(result.ok ? "Done" : `Finished with errors (exit ${result.code})`);
 }
 
 document.getElementById("tabs").innerHTML = tabs

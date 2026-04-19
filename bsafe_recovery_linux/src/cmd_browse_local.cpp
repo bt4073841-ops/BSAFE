@@ -74,6 +74,7 @@ int CmdBrowseLocal(const LinuxRecoveryArgs& args) {
     bsafe::repo::ValidateExistingRepoDirectory(repoRoot);
 
     fs::path manifestPath = *bsafe::manifest::ResolveManifestSelection(repoRoot, args.manifestArg, args.atPrefix, args.useLatest);
+    bsafe::manifest::EnsureVolumeManifestSupported(manifestPath, "browse");
     std::string stem = manifestPath.stem().string();
 
     bsafe::catalog::FileCatalog cat;

@@ -92,6 +92,7 @@ int CmdGetLocal(const LinuxRecoveryArgs& args) {
 
     fs::path manifestPath =
         *bsafe::manifest::ResolveManifestSelection(repoRoot, args.manifestArg, args.atPrefix, args.useLatest);
+    bsafe::manifest::EnsureVolumeManifestSupported(manifestPath, "get");
     bsafe::manifest::ManifestMeta meta = bsafe::manifest::ReadManifestMeta(manifestPath);
     std::string fsLower = meta.fs;
     for (auto& c : fsLower) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));

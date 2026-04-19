@@ -132,8 +132,10 @@ public sealed class BsafeStrictDefaultsTests
         {
             FileName = exe,
             UseShellExecute = false,
+            RedirectStandardInput = true,
             RedirectStandardOutput = true,
             RedirectStandardError = true,
+            CreateNoWindow = true,
             WorkingDirectory = RepoRoot
         };
         foreach (var a in args)
@@ -141,9 +143,23 @@ public sealed class BsafeStrictDefaultsTests
 
         using var p = Process.Start(psi);
         Assert.NotNull(p);
-        var stdout = p.StandardOutput.ReadToEnd();
-        var stderr = p.StandardError.ReadToEnd();
-        p.WaitForExit();
-        return (p.ExitCode, stdout, stderr);
+        try { p.StandardInput.Close(); } catch { /* best-effort */ }
+
+        // See BsafeCliGoldenTests.Run for the rationale: bsafe.exe writes a multi-KB
+        // usage banner to stderr on several command paths (unknown command, --help that
+        // falls through to PrintHelp, etc.). Sequential ReadToEnd of stdout then stderr
+        // deadlocks against the Windows pipe buffer; drain both concurrently instead.
+        var stdoutTask = System.Threading.Tasks.Task.Run(() => p.StandardOutput.ReadToEnd());
+        var stderrTask = System.Threading.Tasks.Task.Run(() => p.StandardError.ReadToEnd());
+
+        if (!p.WaitForExit(120_000))
+        {
+            try { p.Kill(entireProcessTree: true); } catch { /* best-effort */ }
+            p.WaitForExit(5_000);
+            throw new Xunit.Sdk.XunitException(
+                $"bsafe.exe did not exit within 120s. args=[{string.Join(' ', args)}]");
+        }
+        System.Threading.Tasks.Task.WaitAll(new[] { stdoutTask, stderrTask }, 30_000);
+        return (p.ExitCode, stdoutTask.Result, stderrTask.Result);
     }
 }
