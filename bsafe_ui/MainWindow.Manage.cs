@@ -954,10 +954,6 @@ public partial class MainWindow
     {
         if (!LicenseVerbs.Contains(verb)) return;
 
-        var message = GetField(resp, "message");
-        var output = GetField(resp, "output");
-        var blob = $"{message} {output} {FormatFields(resp.Fields)}".ToLowerInvariant();
-
         if (verb == "license_clear")
         {
             _licenseRefreshTimer?.Stop();
@@ -966,18 +962,48 @@ public partial class MainWindow
             UpdateLicensePlanDisplay(null);
             return;
         }
-        if (ok && (blob.Contains("activated: yes") || blob.Contains("license activated") || blob.Contains("license refreshed")))
-            ApplyLicenseStatusVisual("active");
-        else if (blob.Contains("expired"))
-            ApplyLicenseStatusVisual("expired");
-        else if (blob.Contains("revoked"))
-            ApplyLicenseStatusVisual("revoked");
-        else if (blob.Contains("activated: no") || blob.Contains("no license") || blob.Contains("not found") || blob.Contains("not activated"))
-            ApplyLicenseStatusVisual("not active");
-        else if (!ok)
-            ApplyLicenseStatusVisual("not active");
-        else if (ok)
-            ApplyLicenseStatusVisual("active");
+
+        // Audit W9.3: prefer the structured license_state field that the
+        // service now emits on every license_* response. We used to substring-
+        // search a concatenation of message + output + every field's text,
+        // which broke whenever the CLI changed wording or whenever a totally
+        // unrelated field happened to contain the word "expired" / "revoked"
+        // (e.g. an audit log entry surfaced through the same channel). The
+        // structured field is set from BsafeCore::GetLicensePolicy and the
+        // CLI's stderr / stdout in the service, so the UI now matches what
+        // the agent actually believes. The substring fallback below is kept
+        // for the case where the user runs a new UI against an older service
+        // that does not yet emit license_state.
+        var structuredState = GetField(resp, "license_state");
+        if (!string.IsNullOrWhiteSpace(structuredState))
+        {
+            switch (structuredState.Trim().ToLowerInvariant())
+            {
+                case "active":   ApplyLicenseStatusVisual("active"); break;
+                case "expired":  ApplyLicenseStatusVisual("expired"); break;
+                case "revoked":  ApplyLicenseStatusVisual("revoked"); break;
+                case "inactive":
+                default:         ApplyLicenseStatusVisual("not active"); break;
+            }
+        }
+        else
+        {
+            var message = GetField(resp, "message");
+            var output = GetField(resp, "output");
+            var blob = $"{message} {output} {FormatFields(resp.Fields)}".ToLowerInvariant();
+            if (ok && (blob.Contains("activated: yes") || blob.Contains("license activated") || blob.Contains("license refreshed")))
+                ApplyLicenseStatusVisual("active");
+            else if (blob.Contains("expired"))
+                ApplyLicenseStatusVisual("expired");
+            else if (blob.Contains("revoked"))
+                ApplyLicenseStatusVisual("revoked");
+            else if (blob.Contains("activated: no") || blob.Contains("no license") || blob.Contains("not found") || blob.Contains("not activated"))
+                ApplyLicenseStatusVisual("not active");
+            else if (!ok)
+                ApplyLicenseStatusVisual("not active");
+            else
+                ApplyLicenseStatusVisual("active");
+        }
 
         UpdateLicensePlanDisplay(ok ? resp : null);
 

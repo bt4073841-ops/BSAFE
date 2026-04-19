@@ -760,6 +760,45 @@ public partial class MainWindow
         return msg.Fields.TryGetValue(key, out var value) ? value : string.Empty;
     }
 
+    // Audit W9.4: keys whose values must NEVER reach the in-memory Logs tab,
+    // crash dumps, or pasted bug reports. The set matches what bsafe_manager
+    // redacts in JSON forwarding (kSecretFieldNames in bsafe_manager/src/main.cpp)
+    // so behaviour is consistent across the agent UI and the manager dashboard.
+    // Matching is case-insensitive and substring-based ("password" catches
+    // "smtpPassword", "unc_password", "OldPassword" etc.) so a future field
+    // named "smtp_app_password" is redacted by default rather than by accident.
+    private static readonly string[] _sensitiveFieldHints = new[]
+    {
+        "password",      // password, smtpPassword, unc_password, OldPassword, app_password
+        "secret",        // secret, clientSecret, oauthClientSecret
+        "apikey",        // apiKey, api_key
+        "licensekey",    // licenseKey, license_key
+        "token",         // token, agent_token, authToken, refresh_token
+        "credential",    // credential, awsCredential
+        "managerkey",    // managerKey
+        "accesskey",     // accessKey, access_key
+        "portaljwt",     // portalJwt
+    };
+
+    private static bool IsSensitiveFieldName(string name)
+    {
+        if (string.IsNullOrEmpty(name)) return false;
+        var lower = name.ToLowerInvariant();
+        for (int i = 0; i < _sensitiveFieldHints.Length; i++)
+        {
+            if (lower.Contains(_sensitiveFieldHints[i])) return true;
+        }
+        return false;
+    }
+
+    private static string MaskFieldValue(string value)
+    {
+        if (string.IsNullOrEmpty(value)) return value;
+        // Keep length information so a "the password is empty" bug is still
+        // diagnosable from logs without revealing the actual characters.
+        return "********(len=" + value.Length.ToString(System.Globalization.CultureInfo.InvariantCulture) + ")";
+    }
+
     private static string FormatFields(Dictionary<string, string> fields)
     {
         var sb = new StringBuilder();
@@ -767,7 +806,11 @@ public partial class MainWindow
         foreach (var kv in fields)
         {
             if (!first) sb.Append(" | ");
-            sb.Append(kv.Key).Append('=').Append(kv.Value);
+            sb.Append(kv.Key).Append('=');
+            if (IsSensitiveFieldName(kv.Key))
+                sb.Append(MaskFieldValue(kv.Value));
+            else
+                sb.Append(kv.Value);
             first = false;
         }
         return sb.ToString();

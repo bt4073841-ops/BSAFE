@@ -3046,6 +3046,42 @@ static BsafeIpc::Message make_result(bool ok, const std::string& msg, const std:
   return resp;
 }
 
+// Audit W9.3: emit a single, structured "license_state" field on every
+// license_* IPC response so the UI never has to substring-search the free-
+// text message / output to figure out whether the license is active. Values:
+//   "active"   - policy says activated and no expired/revoked signal
+//   "expired"  - bsafe.exe printed an expiry message
+//   "revoked"  - bsafe.exe printed a revocation message
+//   "inactive" - everything else (no license, activation refused, cleared)
+// Also fills the existing flat fields (license_plan, license_activated, ...)
+// so older UI builds that read those continue to work.
+static void populate_license_state_fields(BsafeIpc::Message& resp,
+                                          const BsafeCore::LicensePolicySnapshot& pol,
+                                          const BsafeCore::ExecResult& cliResult) {
+  resp.fields["license_plan"] = pol.planName;
+  resp.fields["license_plan_id"] = pol.planId;
+  resp.fields["license_activated"] = pol.activated ? "1" : "0";
+  resp.fields["can_remote_command"] = pol.canRemoteCommand ? "1" : "0";
+  resp.fields["can_bare_metal"] = pol.canBareMetal ? "1" : "0";
+  resp.fields["can_delta"] = pol.canDelta ? "1" : "0";
+  resp.fields["can_encryption"] = pol.canEncryption ? "1" : "0";
+  if (!pol.renewalDate.empty()) resp.fields["renewal_date"] = pol.renewalDate;
+  if (!pol.licenseExpiresAt.empty()) resp.fields["license_expires_at"] = pol.licenseExpiresAt;
+
+  std::string state;
+  const std::string blob = lower_ascii_copy(cliResult.output + "\n" + cliResult.error);
+  if (blob.find("revoked") != std::string::npos) {
+    state = "revoked";
+  } else if (blob.find("expired") != std::string::npos) {
+    state = "expired";
+  } else if (pol.activated) {
+    state = "active";
+  } else {
+    state = "inactive";
+  }
+  resp.fields["license_state"] = state;
+}
+
 static BsafeIpc::Message handle_request(const BsafeIpc::Message& req) {
   try {
   const std::string requestId = BsafeIpc::get(req, "requestId", random_hex(8));
@@ -3711,15 +3747,12 @@ static BsafeIpc::Message handle_request(const BsafeIpc::Message& req) {
     if (r.exitCode == 0) {
       bump_license_state_epoch();
       const auto pol = BsafeCore::GetLicensePolicy(repo);
-      resp.fields["license_plan"] = pol.planName;
-      resp.fields["license_plan_id"] = pol.planId;
-      resp.fields["license_activated"] = pol.activated ? "1" : "0";
-      resp.fields["can_remote_command"] = pol.canRemoteCommand ? "1" : "0";
-      resp.fields["can_bare_metal"] = pol.canBareMetal ? "1" : "0";
-      resp.fields["can_delta"] = pol.canDelta ? "1" : "0";
-      resp.fields["can_encryption"] = pol.canEncryption ? "1" : "0";
-      if (!pol.renewalDate.empty()) resp.fields["renewal_date"] = pol.renewalDate;
-      if (!pol.licenseExpiresAt.empty()) resp.fields["license_expires_at"] = pol.licenseExpiresAt;
+      populate_license_state_fields(resp, pol, r);
+    } else {
+      // Activation failed: still publish a structured state so the UI can
+      // distinguish "expired key" from "invalid key" without scraping free text.
+      const auto pol = BsafeCore::GetLicensePolicy(repo);
+      populate_license_state_fields(resp, pol, r);
     }
     return resp;
   }
@@ -3741,17 +3774,9 @@ static BsafeIpc::Message handle_request(const BsafeIpc::Message& req) {
     auto resp = make_result(r.exitCode == 0, msg, out, r.exitCode);
     if (r.exitCode == 0) {
       bump_license_state_epoch();
-      const auto pol = BsafeCore::GetLicensePolicy(repo);
-      resp.fields["license_plan"] = pol.planName;
-      resp.fields["license_plan_id"] = pol.planId;
-      resp.fields["license_activated"] = pol.activated ? "1" : "0";
-      resp.fields["can_remote_command"] = pol.canRemoteCommand ? "1" : "0";
-      resp.fields["can_bare_metal"] = pol.canBareMetal ? "1" : "0";
-      resp.fields["can_delta"] = pol.canDelta ? "1" : "0";
-      resp.fields["can_encryption"] = pol.canEncryption ? "1" : "0";
-      if (!pol.renewalDate.empty()) resp.fields["renewal_date"] = pol.renewalDate;
-      if (!pol.licenseExpiresAt.empty()) resp.fields["license_expires_at"] = pol.licenseExpiresAt;
     }
+    const auto pol = BsafeCore::GetLicensePolicy(repo);
+    populate_license_state_fields(resp, pol, r);
     return resp;
   }
   if (req.verb == "license_status") {
@@ -3760,22 +3785,20 @@ static BsafeIpc::Message handle_request(const BsafeIpc::Message& req) {
     auto resp = make_result(r.exitCode == 0, r.exitCode == 0 ? "ok" : "license status failed",
                             r.output + (r.error.empty() ? "" : ("\n" + r.error)), r.exitCode);
     const auto pol = BsafeCore::GetLicensePolicy(repo);
-    resp.fields["license_plan"] = pol.planName;
-    resp.fields["license_plan_id"] = pol.planId;
-    resp.fields["license_activated"] = pol.activated ? "1" : "0";
-    resp.fields["can_remote_command"] = pol.canRemoteCommand ? "1" : "0";
-    resp.fields["can_bare_metal"] = pol.canBareMetal ? "1" : "0";
-    resp.fields["can_delta"] = pol.canDelta ? "1" : "0";
-    resp.fields["can_encryption"] = pol.canEncryption ? "1" : "0";
-    if (!pol.renewalDate.empty()) resp.fields["renewal_date"] = pol.renewalDate;
-    if (!pol.licenseExpiresAt.empty()) resp.fields["license_expires_at"] = pol.licenseExpiresAt;
+    populate_license_state_fields(resp, pol, r);
     return resp;
   }
   if (req.verb == "license_clear") {
     auto r = BsafeCore::LicenseClearCache();
     if (r.exitCode == 0) bump_license_state_epoch();
-    return make_result(r.exitCode == 0, r.exitCode == 0 ? "cache cleared" : "clear cache failed",
-                       r.output + (r.error.empty() ? "" : ("\n" + r.error)), r.exitCode);
+    auto resp = make_result(r.exitCode == 0, r.exitCode == 0 ? "cache cleared" : "clear cache failed",
+                            r.output + (r.error.empty() ? "" : ("\n" + r.error)), r.exitCode);
+    // Audit W9.3: even after a clear, emit license_state="inactive" so the
+    // UI's license panel updates immediately without a follow-up status round-trip.
+    BsafeCore::LicensePolicySnapshot pol{};
+    populate_license_state_fields(resp, pol, r);
+    resp.fields["license_state"] = (r.exitCode == 0) ? "inactive" : resp.fields["license_state"];
+    return resp;
   }
   if (req.verb == "add_destination") {
     std::wstring repo = widen_utf8(BsafeIpc::get(req, "repo"));
