@@ -6,6 +6,7 @@
 #include <wincrypt.h>
 
 #include <algorithm>
+#include <cstdio>
 #include <cstring>
 #include <sstream>
 #include <stdexcept>
@@ -267,15 +268,35 @@ bool DeleteCredentials(const std::wstring& targetName) {
 }
 
 void DeleteAllBsafeCredentials() {
+  // Audit W8.3: uninstall cleanup used to silently swallow every error,
+  // so a credential-vault hiccup or a half-permissioned HKLM key would
+  // leave residue on the customer's box and the MSI log would just say
+  // "InstallFinalize succeeded". We now emit a one-line summary on
+  // stderr (which msiexec captures in /l*v logs) so operators can spot
+  // actual cleanup failures during an uninstall.
   DWORD count = 0;
   PCREDENTIALW* creds = nullptr;
+  unsigned credsDeleted = 0;
+  unsigned credsFailed = 0;
   if (CredEnumerateW(L"BSAFE*", 0, &count, &creds)) {
     for (DWORD i = 0; i < count; ++i) {
-      if (creds[i] && creds[i]->TargetName)
-        CredDeleteW(creds[i]->TargetName, creds[i]->Type, 0);
+      if (creds[i] && creds[i]->TargetName) {
+        if (CredDeleteW(creds[i]->TargetName, creds[i]->Type, 0)) {
+          ++credsDeleted;
+        } else {
+          ++credsFailed;
+        }
+      }
     }
     CredFree(creds);
+  } else {
+    DWORD le = GetLastError();
+    if (le != ERROR_NOT_FOUND) {
+      ++credsFailed;
+    }
   }
+  unsigned regKeysDeleted = 0;
+  unsigned regKeysFailed = 0;
   HKEY root = OpenRoot(false);
   if (root) {
     HKEY hCred = nullptr;
@@ -286,13 +307,22 @@ void DeleteAllBsafeCredentials() {
         subkeySize = static_cast<DWORD>(sizeof(subkey) / sizeof(wchar_t));
         if (RegEnumKeyExW(hCred, 0, subkey, &subkeySize, nullptr, nullptr, nullptr, nullptr) != ERROR_SUCCESS)
           break;
-        RegDeleteKeyW(hCred, subkey);
+        if (RegDeleteKeyW(hCred, subkey) == ERROR_SUCCESS) {
+          ++regKeysDeleted;
+        } else {
+          ++regKeysFailed;
+        }
       }
       RegCloseKey(hCred);
       RegDeleteKeyW(root, kCredStoreSubkey);
     }
     RegCloseKey(root);
   }
+  std::fprintf(stderr,
+               "bsafe.exe uninstall-cleanup: credentials deleted=%u, failed=%u; "
+               "registry credstore keys deleted=%u, failed=%u\n",
+               credsDeleted, credsFailed, regKeysDeleted, regKeysFailed);
+  std::fflush(stderr);
 }
 
 } // namespace Settings

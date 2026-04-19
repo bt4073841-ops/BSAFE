@@ -435,6 +435,192 @@ _wifi_op_lock = threading.Lock()
 _WIFI_SSID_MAX = 200
 _WIFI_PASS_MAX = 256
 
+# Audit W8.2: one-click SMB share mount from the recovery web UI so
+# Linux operators have parity with the WinPE "Connect to SMB share"
+# affordance. Previously the button only printed copy/paste shell
+# instructions, which is hostile in the middle of a recovery.
+#
+# Threat model:
+# * The recovery image grants the live `user` passwordless `sudo` (see
+#   includes/etc/sudoers.d/bsafe-live), so server.py can call
+#   `sudo mount.cifs` directly. No new privilege boundary is created;
+#   we are only exposing what was already possible from the bundled
+#   shell to the also-bundled web UI.
+# * The HTTP server listens on loopback only (see ThreadingHTTPServer
+#   bind below) so the surface is the operator who already has the
+#   keyboard at the live console.
+# * Credentials never appear on argv. We always write a temp
+#   `credentials=` file at mode 0600 in /run/user/<uid> when present
+#   (tmpfs, evicted on reboot) and pass it via -o credentials=.
+_smb_op_lock = threading.Lock()
+_SMB_HOST_RE = re.compile(r"^[A-Za-z0-9_.\-]{1,253}$")
+# A single share name segment. cifs uses backslash for namespaces, so
+# accept it but reject path separators.
+_SMB_SEGMENT_RE = re.compile(r"^[A-Za-z0-9 _.\-$]{1,80}$")
+_SMB_USER_MAX = 256
+_SMB_PASS_MAX = 256
+
+
+def _smb_split_share(raw: object) -> tuple[str, str]:
+    """Parse `//server/share`, `\\\\server\\share`, or `smb://server/share`.
+
+    Returns (server, share) or raises ValueError. We deliberately do
+    NOT support deeper subpaths in the mount call; you can browse
+    inside the mount once it is online.
+    """
+    if not isinstance(raw, str):
+        raise ValueError("share must be a string like //server/share")
+    s = raw.strip()
+    if not s:
+        raise ValueError("share is empty")
+    if s.lower().startswith("smb://"):
+        s = s[6:]
+    s = s.replace("\\", "/")
+    while s.startswith("/"):
+        s = s[1:]
+    parts = [p for p in s.split("/") if p != ""]
+    if len(parts) < 2:
+        raise ValueError("share must look like //server/share or \\\\server\\share")
+    server, share = parts[0], parts[1]
+    if not _SMB_HOST_RE.match(server):
+        raise ValueError("invalid SMB server name (letters, digits, dot, dash, underscore)")
+    if not _SMB_SEGMENT_RE.match(share):
+        raise ValueError("invalid SMB share name")
+    return server, share
+
+
+def _smb_validate_optional(s: object | None, max_len: int, label: str) -> str | None:
+    if s is None:
+        return None
+    if not isinstance(s, str):
+        raise ValueError(f"{label} must be a string")
+    t = s.strip()
+    if t == "":
+        return None
+    if len(t) > max_len:
+        raise ValueError(f"{label} too long")
+    if "\x00" in t or "\n" in t or "\r" in t:
+        raise ValueError(f"invalid {label}")
+    return t
+
+
+def _smb_mount_root() -> str:
+    return "/mnt/smb"
+
+
+def _smb_credentials_dir() -> str:
+    """Tmpfs under /run/user/<uid> if it exists; the live `user` has its
+    own runtime dir created by systemd-logind. Falls back to /tmp with a
+    hard-coded mode 0700 directory.
+    """
+    uid = os.getuid()
+    base = f"/run/user/{uid}"
+    if os.path.isdir(base) and os.access(base, os.W_OK):
+        d = os.path.join(base, "bsafe-smb")
+    else:
+        d = os.path.join("/tmp", f"bsafe-smb-{uid}")
+    os.makedirs(d, mode=0o700, exist_ok=True)
+    try:
+        os.chmod(d, 0o700)
+    except OSError:
+        pass
+    return d
+
+
+def smb_mount_api(body: dict) -> dict:
+    if not shutil.which("mount.cifs") and not shutil.which("mount"):
+        return {"ok": False, "error": "mount.cifs missing on this image (cifs-utils package not installed)."}
+    try:
+        server, share = _smb_split_share(body.get("share"))
+        user = _smb_validate_optional(body.get("user"), _SMB_USER_MAX, "user")
+        pw = _smb_validate_optional(body.get("password"), _SMB_PASS_MAX, "password")
+    except ValueError as e:
+        return {"ok": False, "error": str(e)}
+
+    # Per-share mount point so multiple shares can coexist.
+    mp_name = re.sub(r"[^A-Za-z0-9._-]+", "_", f"{server}__{share}")
+    mp = os.path.join(_smb_mount_root(), mp_name)
+
+    # If the share is already mounted at this path, treat as success.
+    try:
+        with open("/proc/self/mountinfo", "r", encoding="utf-8", errors="replace") as f:
+            mountinfo = f.read()
+    except OSError:
+        mountinfo = ""
+    if any(line.split(" ", 5)[4] == mp for line in mountinfo.splitlines() if line):
+        return {
+            "ok": True, "code": 0,
+            "stdout": f"Already mounted: {mp}\n",
+            "stderr": "",
+            "mountpoint": mp,
+            "share": f"//{server}/{share}",
+        }
+
+    cred_path: str | None = None
+    cleanup_cred = False
+    if user is not None:
+        cred_dir = _smb_credentials_dir()
+        # Random suffix; Python's mkstemp gives us O_EXCL+0600.
+        import tempfile
+        fd, cred_path = tempfile.mkstemp(prefix="cred-", dir=cred_dir, text=True)
+        cleanup_cred = True
+        try:
+            os.fchmod(fd, 0o600)
+        except OSError:
+            pass
+        with os.fdopen(fd, "w", encoding="utf-8") as fp:
+            fp.write(f"username={user}\n")
+            if pw is not None:
+                fp.write(f"password={pw}\n")
+            # Allow either DOMAIN\user or user@REALM in the user field;
+            # cifs.upcall handles both.
+
+    try:
+        with _smb_op_lock:
+            os.makedirs(mp, mode=0o755, exist_ok=True)
+            opts_parts = ["vers=3.0", "iocharset=utf8", "noperm"]
+            if cred_path:
+                opts_parts.insert(0, f"credentials={cred_path}")
+            else:
+                opts_parts.insert(0, "guest")
+            argv = [
+                "sudo", "-n",
+                "mount.cifs",
+                f"//{server}/{share}",
+                mp,
+                "-o", ",".join(opts_parts),
+            ]
+            code, out, err = run_system_argv(argv, 60)
+    finally:
+        # Wipe the credentials file even on failure; cifs has read it by now.
+        if cleanup_cred and cred_path:
+            try:
+                os.remove(cred_path)
+            except OSError:
+                pass
+
+    if code == 0:
+        return {
+            "ok": True, "code": 0,
+            "stdout": out or f"Mounted //{server}/{share} at {mp}\n",
+            "stderr": err,
+            "mountpoint": mp,
+            "share": f"//{server}/{share}",
+        }
+    # Tear down the empty mount point we just created so a retry with
+    # different credentials does not see a stale dir as "already mounted".
+    try:
+        os.rmdir(mp)
+    except OSError:
+        pass
+    hint = err or out or "mount.cifs failed (no stderr captured)."
+    return {
+        "ok": False, "code": code,
+        "stdout": out, "stderr": err,
+        "error": hint.strip().splitlines()[-1] if hint.strip() else "mount.cifs failed",
+        "share": f"//{server}/{share}",
+    }
+
 
 def _wifi_station_iface() -> tuple[str | None, str]:
     code, out, err = run_system_argv(["ip", "-json", "link"], 20)
@@ -949,6 +1135,10 @@ class Handler(BaseHTTPRequestHandler):
 
         if u.path == "/api/v1/system/wifi/connect":
             self._json(200, wifi_connect_api(body if isinstance(body, dict) else {}))
+            return
+
+        if u.path == "/api/v1/system/smb/mount":
+            self._json(200, smb_mount_api(body if isinstance(body, dict) else {}))
             return
 
         if u.path == "/api/v1/run-stream":

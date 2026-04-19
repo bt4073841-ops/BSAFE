@@ -21,18 +21,40 @@ if [ ! -f binary/live/vmlinuz ] || [ ! -f binary/live/initrd.img ]; then
 	exit 1
 fi
 
-# Match lb config order (later files win in live-build); keep in sync with build-debian-live.sh default.
-APPEND='boot=live components quiet splash loglevel=3 systemd.show_status=no username=user hostname=bsafe-live'
-for f in config/source config/binary config/chroot config/common; do
-	[ -f "$f" ] || continue
-	line=$(grep -m1 '^LB_BOOTAPPEND_LIVE=' "$f" 2>/dev/null || true)
-	[ -n "$line" ] || continue
-	val=$(printf '%s\n' "$line" | sed -e 's/^LB_BOOTAPPEND_LIVE=//' -e 's/^"\(.*\)"$/\1/' -e "s/^'\(.*\)'$/\1/")
-	if [ -n "$val" ]; then
-		APPEND=$val
-		break
-	fi
-done
+# Audit W8.1: single source of truth for the kernel cmdline. The wrapper
+# script build-debian-live.sh writes the canonical APPEND to
+# config/bsafe-bootappend-live.txt before calling `lb build`. Both this
+# UEFI hook and the ISOLINUX/BIOS path consume the same string from
+# that file, so a UEFI fallback never boots a different cmdline than
+# the BIOS path. We deliberately fail rather than fall back to a
+# hardcoded value that would drift away from build-debian-live.sh.
+APPEND_FILE='config/bsafe-bootappend-live.txt'
+if [ -f "$APPEND_FILE" ]; then
+	APPEND=$(head -n1 "$APPEND_FILE" | tr -d '\r' | sed 's/[[:space:]]*$//')
+fi
+if [ -z "${APPEND:-}" ]; then
+	# Fallback: scan live-build's config files for LB_BOOTAPPEND_LIVE so
+	# external integrators who hand-build with `lb config` (no wrapper)
+	# still get a coherent UEFI image. Order matches live-build's own
+	# precedence (last-wins, so we read in reverse and break on first).
+	for f in config/source config/binary config/chroot config/common; do
+		[ -f "$f" ] || continue
+		line=$(grep -m1 '^LB_BOOTAPPEND_LIVE=' "$f" 2>/dev/null || true)
+		[ -n "$line" ] || continue
+		val=$(printf '%s\n' "$line" | sed -e 's/^LB_BOOTAPPEND_LIVE=//' -e 's/^"\(.*\)"$/\1/' -e "s/^'\(.*\)'$/\1/")
+		if [ -n "$val" ]; then
+			APPEND=$val
+			break
+		fi
+	done
+fi
+if [ -z "${APPEND:-}" ]; then
+	echo "$LABEL: no kernel APPEND string available." >&2
+	echo "$LABEL: expected $APPEND_FILE (written by build-debian-live.sh)" >&2
+	echo "$LABEL: or LB_BOOTAPPEND_LIVE= in one of config/{source,binary,chroot,common}" >&2
+	echo "$LABEL: refusing to embed a stale hardcoded cmdline that would diverge from BIOS boot." >&2
+	exit 1
+fi
 
 if [ ! -d chroot ]; then
 	echo "$LABEL: chroot missing" >&2

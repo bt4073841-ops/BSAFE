@@ -135,6 +135,19 @@ if [ -n "${BSAFE_BOOTAPPEND_EXTRA:-}" ] || [ "${BSAFE_LIVE_BOOT_VERBOSE:-0}" = "
   echo "== BSAFE: live kernel cmdline: $BSAFE_BOOTAPPEND_LIVE =="
 fi
 
+# Audit W8.1: the EFI boot image hook (0800-bsafe-efibootimg.binary) needs
+# the SAME kernel cmdline as the BIOS / isolinux path so a UEFI fallback
+# does not silently boot a different kernel cmdline (different loglevel,
+# missing vt.handoff=7 / console=tty1, etc., causing the splash gap and
+# the audit's reported "boot diverges" symptom).
+#
+# Both producer (this script) and consumer (hooks/binary/0800-...) now
+# read the canonical APPEND from a single artefact: config/bsafe-bootappend-live.txt.
+# The hook treats absence of this file as a fatal build error rather than
+# silently substituting a hardcoded fallback that drifts over time.
+mkdir -p "$WORK/config"
+printf '%s\n' "$BSAFE_BOOTAPPEND_LIVE" >"$WORK/config/bsafe-bootappend-live.txt"
+
 if [ "$LIVE_FAMILY" = "ubuntu" ]; then
   echo "== BSAFE live target: Ubuntu $LIVE_DIST (matches host live-build; avoids bookworm Contents 404) =="
   LB_ARGS=(
@@ -541,6 +554,13 @@ smartmontools
 rsync
 usbutils
 pciutils
+# Audit W8.4: mdadm + lvm2 so the recovery image actually recognises
+# RAID arrays and LVM volume groups on a customer's disks. Without
+# them the kernel saw the underlying drives but the recovery UI
+# reported "no eligible volumes" for any Linux fileserver / NAS that
+# used md/LVM, even though the data was perfectly recoverable.
+mdadm
+lvm2
 
 # live-build syslinux theme "live-build" uses rsvg in the chroot
 librsvg2-bin
@@ -644,6 +664,13 @@ smartmontools
 rsync
 usbutils
 pciutils
+# Audit W8.4: mdadm + lvm2 so the recovery image actually recognises
+# RAID arrays and LVM volume groups on a customer's disks. Without
+# them the kernel saw the underlying drives but the recovery UI
+# reported "no eligible volumes" for any Linux fileserver / NAS that
+# used md/LVM, even though the data was perfectly recoverable.
+mdadm
+lvm2
 
 # isohybrid for iso-hybrid (package split safety on newer distros)
 syslinux-utils

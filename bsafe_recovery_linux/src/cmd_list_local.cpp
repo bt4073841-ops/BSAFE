@@ -140,7 +140,13 @@ int CmdListLocal(const LinuxRecoveryArgs& args) {
       bsafe::manifest::ManifestMeta m = bsafe::manifest::ReadManifestMeta(p);
       if (!match_volume_filter(args, m)) continue;
 
-      // Index-backed "in repo" bytes: not yet linked to bsafe_engine on Linux; report 0.
+      // Audit W8.5: index-backed "in repo" bytes are not yet linked to
+      // bsafe_engine on Linux (the engine still has Windows-only entry
+      // points for repo enumeration). Telemetry / machine TSV continue
+      // to report 0 here so existing scripts do not break, but the
+      // human-readable table no longer shows the misleading "0 B" cell.
+      // The column has been removed from pretty output below; revisit
+      // when the engine is portable enough to compute it on Linux.
       constexpr uint64_t backupStored = 0;
 
       if (args.telemetry) {
@@ -175,6 +181,12 @@ int CmdListLocal(const LinuxRecoveryArgs& args) {
                     << r.sizeRaw << "\t" << r.backupRaw << "\t" << r.file << "\n";
         }
       } else {
+        // Audit W8.5: human-readable table no longer renders "in repo"
+        // because the underlying figure is hard-coded to 0 on Linux
+        // (the engine entry points needed to compute pack bytes are
+        // not portable yet). Showing "0 B" alongside the real source
+        // size made operators think their backup was empty. Machine
+        // TSV above still emits the column for backward compatibility.
         auto w = [](size_t a, size_t b) { return (a > b) ? a : b; };
         size_t w_ts = std::string("date/time").size();
         size_t w_machine = std::string("machine").size();
@@ -182,7 +194,6 @@ int CmdListLocal(const LinuxRecoveryArgs& args) {
         size_t w_mode = std::string("mode").size();
         size_t w_fs = std::string("fs").size();
         size_t w_size = std::string("source").size();
-        size_t w_backup = std::string("in repo").size();
 
         for (const auto& r : rows) {
           w_ts = w(w_ts, r.ts.size());
@@ -191,7 +202,6 @@ int CmdListLocal(const LinuxRecoveryArgs& args) {
           w_mode = w(w_mode, r.mode.size());
           w_fs = w(w_fs, r.fs.size());
           w_size = w(w_size, r.sizeStr.size());
-          w_backup = w(w_backup, r.backupStr.size());
         }
 
         if (w_mode > 28) w_mode = 28;
@@ -206,7 +216,7 @@ int CmdListLocal(const LinuxRecoveryArgs& args) {
         std::cout << std::left << std::setw((int)w_ts) << "date/time" << "  " << std::setw((int)w_machine)
                   << "machine" << "  " << std::setw((int)w_volume) << "volume" << "  " << std::setw((int)w_mode)
                   << "mode" << "  " << std::setw((int)w_fs) << "fs" << "  " << std::right << std::setw((int)w_size)
-                  << "source" << "  " << std::setw((int)w_backup) << "in repo" << "  " << std::left << "file"
+                  << "source" << "  " << std::left << "file"
                   << "\n";
 
         for (const auto& r : rows) {
@@ -214,7 +224,7 @@ int CmdListLocal(const LinuxRecoveryArgs& args) {
                     << trunc(r.machine, w_machine) << "  " << std::setw((int)w_volume) << trunc(r.volume, w_volume)
                     << "  " << std::setw((int)w_mode) << trunc(r.mode, w_mode) << "  " << std::setw((int)w_fs)
                     << trunc(r.fs, w_fs) << "  " << std::right << std::setw((int)w_size) << r.sizeStr << "  "
-                    << std::setw((int)w_backup) << r.backupStr << "  " << std::left << r.file << "\n";
+                    << std::left << r.file << "\n";
         }
       }
     }

@@ -96,6 +96,12 @@ By default **`build-debian-live.sh` deletes `recovery-linux/work/live-build/`** 
 
 > **Secure Boot is not supported by default (W4.20).** The `live-build` GRUB / shim that ships in this ISO is **not** signed by the Microsoft UEFI CA. UEFI machines with Secure Boot **on** will refuse to boot it. See [Secure Boot](#secure-boot) below for what to do.
 
+> **No license check on the Linux ISO (W8.6, by design).** The Linux recovery image (`bsafe-recovery` and the web UI under `/opt/bsafe-recovery-web`) does **not** validate a BSAFE license at runtime. A booted recovery USB will list, browse, verify, and restore from any BSAFE backup repository it can read, regardless of whether the original Windows agent is still licensed. The reasoning, made explicit so it does not look like a bug:
+>
+> - The licensable surface is **creating new backups** (the Windows agent / service / manager). Restore is the customer reaching their own data and must not be gated on a still-working license server. A "your license expired so you cannot restore" prompt during a real disaster is the worst possible failure mode.
+> - The Windows recovery binary that ships inside WinPE follows the same policy (it carries `--recovery-mode` so it bypasses license checks too). The Linux ISO is the same restore-only product, just on a different OS.
+> - This is a deliberate policy, not "we forgot to wire it". If you need a different policy (e.g. you sell paid recovery support and want to gate the ISO behind a token), the place to add it is `bsafe_recovery_linux/parse_args.cpp` and the `recovery-linux/recovery-webui/server.py` startup, both of which currently accept any caller on loopback.
+
 **`bsafe_recovery_ui.exe`** (WPF) does not run on Linux. This ISO ships a **separate web-based recovery console** that calls the same **`bsafe-recovery`** operations behind a small API (**`recovery-linux/recovery-webui/`**).
 
 For a **single native** binary GUI across OSes, something like **Avalonia** is still an option; see **`docs/developer/bsafe/RECOVERY_LINUX_PORT.md`**. **Wine** for the Windows exe is fragile and not recommended as the primary plan.

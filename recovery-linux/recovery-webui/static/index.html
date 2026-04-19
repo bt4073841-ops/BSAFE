@@ -145,9 +145,11 @@
             <p class="agent-landing-sub recover-open-lead">
               This Linux session does not include a graphical file manager like Windows Explorer. Type a path using drive letters (for example <strong>D:\Backups\bsafe.bst</strong>) or a Linux path (for example <strong>/mnt/smb/pc/bsafe.bst</strong> after you mount a share). Use <strong>Connect to SMB share</strong> for mount hints. Then use <strong>Browse for bsafe.bst…</strong> (file name only in the browser) or <strong>Apply typed path</strong> to copy the path into all repository fields on the next step. Mapped shares are reused by list, browse, and restore commands.
             </p>
-            <label class="recover-field-label" for="recover-smb-user">SMB user (optional; leave blank if the share is already mounted or is guest-accessible)</label>
+            <label class="recover-field-label" for="recover-smb-share">SMB share (optional; mount a Windows / NAS share before you choose the backup path)</label>
+            <input type="text" id="recover-smb-share" class="recover-field-input" placeholder="//SERVER/Share  or  \\SERVER\Share" autocomplete="off" />
+            <label class="recover-field-label" for="recover-smb-user">SMB user (leave blank for guest)</label>
             <input type="text" id="recover-smb-user" class="recover-field-input" placeholder="DOMAIN\user" autocomplete="username" />
-            <label class="recover-field-label" for="recover-smb-pass">SMB password (optional)</label>
+            <label class="recover-field-label" for="recover-smb-pass">SMB password</label>
             <input type="password" id="recover-smb-pass" class="recover-field-input" placeholder="" autocomplete="current-password" />
             <label class="recover-field-label" for="recover-backup-path">Backup path (UNC, drive letter, or Linux path)</label>
             <input type="text" id="recover-backup-path" class="recover-field-input" placeholder="//server/share/bsafe.bst  or  D:\Backups  or  /mnt/smb/pc" autocomplete="off" />

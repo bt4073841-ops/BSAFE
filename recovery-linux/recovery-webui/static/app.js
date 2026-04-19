@@ -969,19 +969,67 @@ onClick("recover-wiz-back", () => {
     return;
   }
 });
-onClick("recover-btn-smb", () => {
-  const lines = [
-    "SMB on this Linux recovery image (same idea as WinPE Connect to SMB share):",
-    "",
-    "1) Mount the share from a shell (Alt+F1), then use the mount path in Backup path, for example /mnt/smb:",
-    "   sudo mkdir -p /mnt/smb",
-    "   sudo mount -t cifs //SERVER/Share /mnt/smb -o username=USER,vers=3.0",
-    "",
-    "2) Or use the Network tab for Wi-Fi and the hints there.",
-    "",
-    "Optional SMB user/password fields above are for your notes until a future build wires one-click mount from the web UI.",
-  ];
-  setOut(lines.join("\n"), "SMB");
+onClick("recover-btn-smb", async () => {
+  const shareEl = el("recover-smb-share");
+  const userEl = el("recover-smb-user");
+  const passEl = el("recover-smb-pass");
+  const share = (shareEl?.value || "").trim();
+  const user = (userEl?.value || "").trim();
+  const pass = passEl?.value || "";
+  if (!share) {
+    setOut(
+      "Enter a SMB share above first, for example //fileserver/Backups or \\\\fileserver\\Backups.\n\n"
+        + "Then click Connect to SMB share. The recovery system will mount it under /mnt/smb and "
+        + "fill the backup path field below with the mounted location.",
+      "SMB",
+    );
+    shareEl?.focus();
+    return;
+  }
+  setOut(`Connecting to ${share}…`, "SMB");
+  try {
+    const r = await fetch("/api/v1/system/smb/mount", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        share,
+        user: user || undefined,
+        password: pass || undefined,
+      }),
+    });
+    const j = await r.json().catch(() => ({}));
+    if (j.ok) {
+      // Drop the password from the form once it has been used; keep the
+      // share + user so the operator can see what is mounted.
+      if (passEl) passEl.value = "";
+      const mp = String(j.mountpoint || "").trim();
+      const pathEl = el("recover-backup-path");
+      if (pathEl && mp) pathEl.value = mp;
+      const lines = [
+        `Mounted ${j.share || share} at ${mp || "(unknown)"}.`,
+        "",
+        `Backup path has been set to ${mp || "the mount point"}. Click Apply typed path to use it for List, Browse, Restore, and Get.`,
+      ];
+      if (j.stdout) lines.push("", j.stdout.trim());
+      setOut(lines.join("\n"), "SMB");
+    } else {
+      const err = j.error || j.stderr || j.stdout || `mount failed (exit ${j.code ?? "?"})`;
+      const tips = [
+        `Could not mount ${share}.`,
+        "",
+        String(err).trim(),
+        "",
+        "Common fixes:",
+        "  - Check the share path uses //SERVER/Share or \\\\SERVER\\Share (not a drive letter).",
+        "  - For a domain account use DOMAIN\\user; leave both fields blank for guest access.",
+        "  - On the Network tab, confirm you can reach the server.",
+        "  - Some servers require SMB1; this UI mounts SMB3 only. Use a shell (Alt+F1) for legacy: sudo mount -t cifs //SERVER/Share /mnt/smb -o vers=1.0,...",
+      ];
+      setOut(tips.join("\n"), "SMB");
+    }
+  } catch (e) {
+    setOut(String(e), "SMB connect failed");
+  }
 });
 onClick("recover-btn-browse-bst", () => {
   el("recover-bst-file")?.click();
@@ -1001,6 +1049,8 @@ onClick("recover-btn-apply-path", () => {
 onClick("recover-btn-clear-path", () => {
   const p = el("recover-backup-path");
   if (p) p.value = "";
+  const s = el("recover-smb-share");
+  if (s) s.value = "";
   const u = el("recover-smb-user");
   if (u) u.value = "";
   const w = el("recover-smb-pass");
@@ -1009,7 +1059,7 @@ onClick("recover-btn-clear-path", () => {
     const n = el(id);
     if (n) n.value = "";
   }
-  setOut("Cleared backup path and SMB note fields.", "Recover");
+  setOut("Cleared backup path and SMB share fields.", "Recover");
 });
 
 const recoverBstFile = el("recover-bst-file");

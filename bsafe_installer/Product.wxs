@@ -276,8 +276,14 @@
         Description="A BSAFE operation is running."
         TerminateProcess="1"
         RebootPrompt="no" />
-    <!-- Credential cleanup during standard REMOVE=ALL flow (runs bsafe.exe uninstall-cleanup before files are removed). -->
-    <CustomAction Id="CA_UninstallCleanup" FileRef="filBsafeCli" ExeCommand="uninstall-cleanup" Execute="deferred" Return="ignore" Impersonate="no" />
+    <!-- Credential cleanup during standard REMOVE=ALL flow (runs bsafe.exe uninstall-cleanup before files are removed).
+         Audit W8.3: changed from Return="ignore" to "check" so a real
+         bsafe.exe crash or missing file (Defender quarantined etc.)
+         surfaces as an uninstall failure instead of completing silently
+         while leaving residue. The CA itself prints a per-item summary
+         (Settings::DeleteAllBsafeCredentials) so /l*v MSI logs show
+         exactly which credentials and registry keys were retired. -->
+    <CustomAction Id="CA_UninstallCleanup" FileRef="filBsafeCli" ExeCommand="uninstall-cleanup" Execute="deferred" Return="check" Impersonate="no" />
     <!-- Launch GUI from Exit dialog Finish (WixShellExec + [#fileId]). FileRef CA after InstallFinalize is unreliable in practice. -->
     <CustomAction Id="CA_LaunchAgentUiExit" BinaryRef="Wix4UtilCA_$(sys.BUILDARCHSHORT)" DllEntry="WixShellExec" Execute="immediate" Impersonate="yes" Return="ignore" />
     <InstallExecuteSequence>
