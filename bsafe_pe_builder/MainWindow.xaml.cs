@@ -40,6 +40,12 @@ public partial class MainWindow
     private bool _buildStallStatusHintShown;
     private bool _buildStallUacDialogShown;
     private PeBuildDiagnosticsSnapshot? _buildDiagnosticsForArchive;
+    // Audit W6.7: remember which target the user picked (Usb/Iso/PublishOnly +
+    // optional drive letter / iso path) so the success dialog tells the truth
+    // instead of always claiming both USB and ISO were written.
+    private string? _lastBuildOutputMode;
+    private string? _lastBuildUsbLetter;
+    private string? _lastBuildIsoPath;
     private int _buildSpinFrame;
     private bool _buildLiveLogPhasePromoted;
     private UIElement? _startupSplash;
@@ -258,13 +264,15 @@ public partial class MainWindow
         _ = Task.Run(() =>
         {
             List<(char Letter, string Label, long FreeBytes)> rows;
+            string? enumError = null;
             try
             {
                 rows = UsbDriveProbe.ListUsbBuildTargets(ps);
             }
-            catch
+            catch (Exception ex)
             {
                 rows = [];
+                enumError = ex.Message;
             }
 
             var capturedId = id;
@@ -276,6 +284,13 @@ public partial class MainWindow
                     return;
                 ApplyUsbRowsToCombo(rows);
                 SetUsbDriveListLoadingUi(false);
+                if (enumError != null)
+                {
+                    // Audit W6.7: previously the catch-all swallowed this and the
+                    // user just saw "no removable drives" with no clue why.
+                    SetStatus("Could not list USB drives: " + enumError
+                              + ". Plug in a stick and click Refresh, or run as Administrator if PowerShell is blocked.");
+                }
                 onAppliedOnUiThread?.Invoke();
             }, DispatcherPriority.Background);
         });
@@ -1068,6 +1083,11 @@ public partial class MainWindow
             string? usbLetterForMeta = null;
             if (RbUsb.IsChecked == true && TryGetSelectedUsbLetter(out var ulMeta))
                 usbLetterForMeta = ulMeta.ToString();
+            _lastBuildOutputMode = outputMode;
+            _lastBuildUsbLetter = usbLetterForMeta;
+            _lastBuildIsoPath = outputMode == "Iso"
+                ? ResolveRecoveryIsoPathForScript(repo, IsoOutputPathBox?.Text)
+                : null;
 
             var pendingDiag = PeBuildDiagnosticsSnapshot.CaptureForBuildStart(
                 repo,
@@ -1249,9 +1269,24 @@ public partial class MainWindow
                 "Build finished successfully. Full transcript was saved under AppData (see dialog).",
                 keepSpinner: false);
             SetStatus("Build finished successfully.");
+            // Audit W6.7: previously this dialog was a generic blurb that
+            // claimed BOTH USB and ISO were written every time, which lied
+            // when the user only built one of them. Tailor the body to the
+            // mode the user actually picked.
+            string body = (_lastBuildOutputMode ?? "") switch
+            {
+                "Usb" => string.IsNullOrEmpty(_lastBuildUsbLetter)
+                    ? "USB recovery media was written to the drive you selected."
+                    : $"USB recovery media was written to drive {_lastBuildUsbLetter}:.",
+                "Iso" => string.IsNullOrEmpty(_lastBuildIsoPath)
+                    ? "Recovery ISO was written to the path you set in Choose output."
+                    : $"Recovery ISO was written to:\n{_lastBuildIsoPath}",
+                "PublishOnly" => "BSAFE artifacts were published into the WinPE staging tree. No USB was written and no ISO was generated.",
+                _ => "Recovery media build completed successfully."
+            };
             PeMessageBox.ShowSuccess(this,
                 "Recovery media build completed successfully.",
-                "USB targets were written to the drive you selected. ISO targets were written to the path you set in Choose output.\n\n" + supportNote);
+                body + "\n\n" + supportNote);
         }
         else
         {
@@ -1259,6 +1294,15 @@ public partial class MainWindow
                 $"Build stopped with exit code {code}. Details are in the live log above.\n\n{supportNote}",
                 keepSpinner: false);
             SetStatus($"Build failed (exit code {code}). Review the live log above; use Copy last build log path if you need the file.");
+            // Audit W6.7: failure path used to update only the inline status
+            // line; if the user had clicked away from the live log they could
+            // miss it entirely. Mirror the success dialog so failures are at
+            // least as visible as successes.
+            string failBody = $"The recovery media build did not complete (exit code {code}).\n\n"
+                              + "Open the live log shown above for the failing step. "
+                              + "If you need to send it to support, use \"Copy last build log path\" to grab the file path.\n\n"
+                              + supportNote;
+            PeMessageBox.Show(this, failBody, "BSAFE PE Builder", MessageBoxButton.OK, MessageBoxImage.Error);
         }
     }
 

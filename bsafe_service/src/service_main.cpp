@@ -36,6 +36,7 @@
 #include "../../bsafe_service_common/ipc_protocol.h"
 #include "../../bsafe_service_common/local_gui_notify_protocol.h"
 #include "../../bsafe_service_common/structured_log.h"
+#include "../../bsafe_service_common/ipc_verbs.h"
 #include "bsafe_smtp.h"
 
 #ifndef BSAFE_VERSION_DEFAULT
@@ -4876,32 +4877,12 @@ static std::vector<std::string> parse_json_array_items(const std::string& json) 
   return items;
 }
 
-// Shared allowlist for IPC verbs the agent will process (WebSocket query and command-queue IPC).
-// Keep in sync with kAllowedIpcVerbs on the manager.
-static const char* kIpcQueryAllowedVerbs[] = {
-  "status", "activity_status", "manager_status", "scheduler_status",
-  "list_destinations", "add_destination", "delete_destination",
-  "set_destination_credentials", "get_destination_credentials_user",
-  "get_backup_path", "set_backup_path",
-  "set_backup_credentials", "get_backup_credentials_user",
-  "plan_list", "plan_add", "plan_update", "plan_delete", "plan_run",
-  "list_snapshots", "repo_status", "recover_repo_preview", "browse_repo", "browse_manifest", "list_disk_volumes",
-  "license_status", "license_refresh", "license_activate", "license_clear",
-  "report_email_get", "report_email_set", "report_email_clear", "report_email_test",
-  "scheduler_catchup_get", "scheduler_catchup_set",
-  "has_repo_encrypt_password", "set_repo_encrypt_password", "delete_repo_encrypt_password",
-  "backup_pause", "backup_resume", "backup_cancel", "cli_cancel",
-  "update_status", "update_plan",
-  "browse_filesystem",
-  "find_bsafe_bst",
-  nullptr
-};
-
+// Audit W6.4: the allowlist for verbs we accept on the WebSocket query path
+// now comes from the shared header `bsafe_service_common/ipc_verbs.h`, the
+// same one the manager compiles. This eliminates a real drift bug where
+// `create_directory` was allowed by the manager but rejected here.
 static bool is_allowed_ipc_query_verb(const std::string& verb) {
-  for (int i = 0; kIpcQueryAllowedVerbs[i]; ++i) {
-    if (verb == kIpcQueryAllowedVerbs[i]) return true;
-  }
-  return false;
+  return BsafeIpcVerbs::IsAllowed(std::string_view(verb));
 }
 
 static void execute_ipc_query_command(const std::string& cmdId, const std::string& args,

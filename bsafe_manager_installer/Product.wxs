@@ -82,7 +82,21 @@
               ErrorControl="normal"
               Vital="yes"
               Account="LocalSystem"
-              Interactive="no" />
+              Interactive="no">
+            <!-- Audit W6.6: align Manager recovery semantics with the Agent.
+                 The Agent reads ServiceFailureActionsEnabled / RestartDelaySec
+                 from the registry at startup and configures itself via
+                 ChangeServiceConfig2; the Manager has no such code path, so
+                 we declare the policy declaratively here. Three SCM restarts
+                 with a 60-second delay between attempts, reset window 1 day,
+                 matches the Agent's compiled-in defaults. -->
+            <util:ServiceConfig
+                FirstFailureActionType="restart"
+                SecondFailureActionType="restart"
+                ThirdFailureActionType="restart"
+                ResetPeriodInDays="1"
+                RestartServiceDelayInSeconds="60" />
+          </ServiceInstall>
           <ServiceControl Id="svcMgrControl" Name="BSAFEManagerService" Start="install" Stop="both" Remove="uninstall" Wait="yes" />
         </Component>
         <Component Id="cmpManagerInstallRegistry" Guid="A1B2C3D4-E5F6-7890-ABCD-EF1234567891" Bitness="always64">

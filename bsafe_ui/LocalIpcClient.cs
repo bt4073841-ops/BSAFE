@@ -117,15 +117,44 @@ public static class LocalIpcClient
 
     private static async Task<string> ReadUntilMessageEndAsync(Stream stream, CancellationToken ct)
     {
+        // Audit W6.8: previous version called sb.ToString().Contains("\n\n")
+        // after every read. ToString() copies the entire StringBuilder to a
+        // fresh string and Contains scans it from the start; for a 2 MB
+        // response that arrives in 4 KB chunks that is roughly O(n^2) and
+        // pinned a UI core whenever a snapshot list came back large.
+        // We now scan only the bytes that arrived in the latest read (with a
+        // 1-byte overlap to catch a "\n\n" that straddles a chunk boundary).
         var buffer = new byte[4096];
         var sb = new StringBuilder();
+        bool sawTerminator = false;
+        bool prevByteWasNewline = false;
         while (sb.Length < MaxResponseBytes)
         {
             var read = await stream.ReadAsync(buffer, ct);
             if (read <= 0)
                 break;
+
+            // Look for "\n\n" inside this freshly-read window before appending.
+            for (int i = 0; i < read; i++)
+            {
+                byte b = buffer[i];
+                if (b == (byte)'\n')
+                {
+                    if (prevByteWasNewline)
+                    {
+                        sawTerminator = true;
+                        break;
+                    }
+                    prevByteWasNewline = true;
+                }
+                else
+                {
+                    prevByteWasNewline = false;
+                }
+            }
+
             sb.Append(Encoding.UTF8.GetString(buffer, 0, read));
-            if (sb.ToString().Contains("\n\n", StringComparison.Ordinal))
+            if (sawTerminator)
                 break;
         }
         if (sb.Length >= MaxResponseBytes)

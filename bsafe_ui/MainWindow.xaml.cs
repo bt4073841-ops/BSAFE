@@ -934,7 +934,14 @@ public partial class MainWindow : Window
         _progressBackupStopBtn.IsEnabled = showBackupControls;
 
         _progressCancelBtn.Tag = operation ?? "";
+#if BSAFE_RECOVERY_MEDIA
+        // Audit W6.7: in the recovery-media build the Cancel handler is just
+        // a "close the window if it hangs" log line, so the button looks
+        // broken when clicked. Hide it entirely in that build flavour.
+        _progressCancelBtn.Visibility = Visibility.Collapsed;
+#else
         _progressCancelBtn.Visibility = showCancel ? Visibility.Visible : Visibility.Collapsed;
+#endif
         _progressCancelBtn.IsEnabled = true;
         _progressCancelBtn.Content = "Cancel";
         _progressCancelBtn.ToolTip = !string.IsNullOrEmpty(operation) && operation.Contains("backup", StringComparison.OrdinalIgnoreCase)

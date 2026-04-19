@@ -58,6 +58,7 @@
 #include <vector>
 
 #include "structured_log.h"
+#include "ipc_verbs.h"
 #include "embedded_static.h"
 
 namespace fs = std::filesystem;
@@ -693,32 +694,80 @@ static bool jget_bool(const std::string& j, const char* key, bool defaultValue =
   return defaultValue;
 }
 
+// Audit W6.3: previously this used a literal substring search for `"key"`,
+// which could match inside another JSON string value (e.g. an activity log
+// row whose `"description"` mentioned the word "fields"). The new version
+// walks the document with a real string-state machine so:
+//   * it only matches `"key"` occurrences that appear at structural-token
+//     positions (i.e. NOT inside another string value);
+//   * it correctly skips JSON escape sequences (\", \\, \uXXXX) inside
+//     strings;
+//   * the inner brace scan honours strings and escapes too, so `}` inside
+//     a string value never closes the object early.
+// Returns "{}" when no matching object-valued field exists at the top level.
 static std::string jget_object(const std::string& j, const char* key) {
-  std::string needle = std::string("\"") + key + "\"";
-  size_t pos = j.find(needle);
-  while (pos != std::string::npos) {
-    size_t colPos = pos + needle.size();
-    while (colPos < j.size() && (j[colPos] == ' ' || j[colPos] == '\t')) ++colPos;
-    if (colPos < j.size() && j[colPos] == ':') {
-      ++colPos;
-      while (colPos < j.size() && (j[colPos] == ' ' || j[colPos] == '\t')) ++colPos;
-      if (colPos < j.size() && j[colPos] == '{') {
-        int depth = 0;
-        size_t start = colPos;
-        bool inStr = false;
-        for (size_t i = colPos; i < j.size(); ++i) {
-          if (inStr) {
-            if (j[i] == '\\') { ++i; continue; }
-            if (j[i] == '"') inStr = false;
-          } else {
-            if (j[i] == '"') inStr = true;
-            else if (j[i] == '{') ++depth;
-            else if (j[i] == '}') { --depth; if (depth == 0) return j.substr(start, i - start + 1); }
-          }
-        }
+  const std::string keyStr(key);
+  size_t i = 0;
+  const size_t n = j.size();
+  while (i < n) {
+    char c = j[i];
+    if (c == '"') {
+      // Parse this string in place; it may be either a key (followed by ':')
+      // or a value. We extract its raw bytes so we can compare to `key` even
+      // if the key contains escape sequences.
+      size_t strStart = i + 1;
+      size_t k = strStart;
+      bool keyMatches = (n - k >= keyStr.size()) &&
+                        (memcmp(j.data() + k, keyStr.data(), keyStr.size()) == 0) &&
+                        (k + keyStr.size() < n) &&
+                        (j[k + keyStr.size()] == '"');
+      // Skip past the entire string regardless of match (so we don't re-scan
+      // its contents and risk matching a substring inside a value).
+      while (k < n) {
+        char x = j[k];
+        if (x == '\\' && k + 1 < n) { k += 2; continue; }
+        if (x == '"') { ++k; break; }
+        ++k;
       }
+      i = k;
+      if (!keyMatches) continue;
+
+      // Skip whitespace; expect ':'.
+      while (i < n && (j[i] == ' ' || j[i] == '\t' || j[i] == '\r' || j[i] == '\n')) ++i;
+      if (i >= n || j[i] != ':') continue;  // not a key:value pair
+      ++i;
+      while (i < n && (j[i] == ' ' || j[i] == '\t' || j[i] == '\r' || j[i] == '\n')) ++i;
+      if (i >= n || j[i] != '{') continue;  // value isn't an object
+
+      // String-aware brace scan to find the matching '}'.
+      size_t start = i;
+      int depth = 0;
+      bool inStr = false;
+      while (i < n) {
+        char x = j[i];
+        if (inStr) {
+          if (x == '\\' && i + 1 < n) { i += 2; continue; }
+          if (x == '"') inStr = false;
+          ++i;
+          continue;
+        }
+        if (x == '"') { inStr = true; ++i; continue; }
+        if (x == '{') { ++depth; ++i; continue; }
+        if (x == '}') {
+          --depth;
+          ++i;
+          if (depth == 0) return j.substr(start, i - start);
+          continue;
+        }
+        ++i;
+      }
+      return "{}";  // unterminated object
     }
-    pos = j.find(needle, pos + 1);
+
+    // Skip strings inside arrays/objects we don't care about, plus escape any
+    // string we encounter at the top level (other than the candidate key
+    // handled above).
+    ++i;
   }
   return "{}";
 }
@@ -2094,34 +2143,11 @@ static void dash_ring_record(uint64_t seq, const std::string& machine, const std
   g_dashRing.push_back({ seq, machine, bodyWithSeq });
 }
 
-// Allowlisted IPC verbs the manager will forward to agents.  Any verb not in
-// this list is rejected before reaching the agent.  Keep in sync with the
-// agent-side allowlist in bsafe_service/src/service_main.cpp.
-static const char* kAllowedIpcVerbs[] = {
-  "status", "activity_status", "manager_status", "scheduler_status",
-  "list_destinations", "add_destination", "delete_destination",
-  "set_destination_credentials", "get_destination_credentials_user",
-  "get_backup_path", "set_backup_path",
-  "set_backup_credentials", "get_backup_credentials_user",
-  "plan_list", "plan_add", "plan_update", "plan_delete", "plan_run",
-  "list_snapshots", "repo_status", "recover_repo_preview", "browse_repo", "browse_manifest", "list_disk_volumes",
-  "license_status", "license_refresh", "license_activate", "license_clear",
-  "report_email_get", "report_email_set", "report_email_clear", "report_email_test",
-  "scheduler_catchup_get", "scheduler_catchup_set",
-  "has_repo_encrypt_password", "set_repo_encrypt_password", "delete_repo_encrypt_password",
-  "backup_pause", "backup_resume", "backup_cancel", "cli_cancel",
-  "update_status", "update_plan",
-  "browse_filesystem",
-  "find_bsafe_bst",
-  "create_directory",
-  nullptr
-};
-
+// Audit W6.4: the allowlist now lives in `bsafe_service_common/ipc_verbs.h`
+// so the manager and the agent literally compile from the same array. Add or
+// remove a verb in one place and both sides pick it up the next build.
 static bool is_allowed_ipc_verb(const std::string& verb) {
-  for (int i = 0; kAllowedIpcVerbs[i]; ++i) {
-    if (verb == kAllowedIpcVerbs[i]) return true;
-  }
-  return false;
+  return BsafeIpcVerbs::IsAllowed(std::string_view(verb));
 }
 
 // Per-IP REST rate limiter: sliding window, max requests per second
@@ -5169,8 +5195,24 @@ static bool constant_time_eq(const std::string& a, const std::string& b) {
   return diff == 0;
 }
 
+// Audit W6.1: previously this function default-allowed when st.apiKey was
+// empty. That was only safe by accident because startup auto-generates a key,
+// but a future refactor that legitimately created a ServerState with an empty
+// apiKey (e.g. a test harness, an early-startup code path) would have silently
+// turned every API endpoint into an open relay. Fail closed instead: if no
+// server key is configured, every API request is rejected with a clear error
+// so the operator notices and re-bootstraps the manager.
 static bool check_api_key(const ServerState& st, const HttpRequest& req) {
-  if (st.apiKey.empty()) return true;
+  if (st.apiKey.empty()) {
+    static std::atomic<bool> warned{false};
+    if (!warned.exchange(true)) {
+      std::cerr << "[" << iso_utc_now()
+                << "] WARN  manager: rejecting API request because no apiKey is configured. "
+                   "Run the manager bootstrap to provision one.\n"
+                << std::flush;
+    }
+    return false;
+  }
   auto it = req.headers.find("x-api-key");
   return (it != req.headers.end() && constant_time_eq(it->second, st.apiKey));
 }

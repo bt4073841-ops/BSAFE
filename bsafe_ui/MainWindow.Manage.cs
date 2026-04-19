@@ -1188,16 +1188,27 @@ public partial class MainWindow
 
     /// <summary>Open the configured license server's store page in the user's browser.
     /// Falls back to the managed API URL when the user has not customized the
-    /// license server box. Silent on failure: clicking the upgrade CTA must
-    /// never crash the agent.</summary>
+    /// license server box. Surfaces failures (W6.7): previously this swallowed
+    /// the exception with a Debug.WriteLine, so a user clicking "Upgrade now"
+    /// on a kiosk with no default browser would see absolutely nothing happen.
+    /// Now we tell them what went wrong, what the URL was, and offer to copy
+    /// it to the clipboard so they can paste it into a browser elsewhere.</summary>
     private void OpenLicenseStoreInBrowser()
     {
+        string? storeUrl = null;
         try
         {
             var url = _licenseServerUrlBox.Text?.Trim();
             if (string.IsNullOrWhiteSpace(url)) url = ManagedApiServerUrl;
-            if (string.IsNullOrWhiteSpace(url)) return;
-            var storeUrl = url.TrimEnd('/', '\\') + "/store";
+            if (string.IsNullOrWhiteSpace(url))
+            {
+                ShowFeedbackOnDispatcher(
+                    "Cannot open the upgrade page: no license server URL configured. "
+                    + "Set one in the License section, then try again.",
+                    true);
+                return;
+            }
+            storeUrl = url.TrimEnd('/', '\\') + "/store";
             var psi = new System.Diagnostics.ProcessStartInfo
             {
                 FileName = storeUrl,
@@ -1208,6 +1219,29 @@ public partial class MainWindow
         catch (Exception ex)
         {
             Debug.WriteLine($"[bsafe_ui] OpenLicenseStoreInBrowser: {ex.Message}");
+            try
+            {
+                if (!string.IsNullOrEmpty(storeUrl))
+                {
+                    System.Windows.Clipboard.SetText(storeUrl);
+                    ShowFeedbackOnDispatcher(
+                        "Could not launch a browser (" + ex.Message
+                        + "). The upgrade URL has been copied to your clipboard: " + storeUrl,
+                        true);
+                }
+                else
+                {
+                    ShowFeedbackOnDispatcher(
+                        "Could not launch a browser to open the upgrade page: " + ex.Message,
+                        true);
+                }
+            }
+            catch
+            {
+                ShowFeedbackOnDispatcher(
+                    "Could not launch a browser to open the upgrade page: " + ex.Message,
+                    true);
+            }
         }
     }
 
