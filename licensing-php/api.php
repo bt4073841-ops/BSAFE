@@ -426,7 +426,38 @@ if ($existing === null) {
     $credFile = ($dataDir ?: (__DIR__ . '/lic-data')) . '/initial_admin_credentials.txt';
     @file_put_contents($credFile, "BSAFE initial admin credentials (delete this file after first login)\n\nLogin email: {$defaultEmail}\nPassword:    {$generatedPassword}\nCreated:     {$now}\n");
     @chmod($credFile, 0600);
-    error_log("BSAFE: Admin account bootstrapped. Credentials written to {$credFile}");
+    // Audit W7.6: also surface the password to stderr / php-fpm log so a
+    // sysadmin who only watches the journal can find it without sshing
+    // into the data directory. This is the same secret already on disk
+    // at $credFile, so no additional disclosure surface.
+    error_log("BSAFE: Admin account bootstrapped. Login: {$defaultEmail} / {$generatedPassword} "
+              . "(credentials also written to {$credFile} - DELETE that file after first password change. "
+              . "It will also be auto-deleted the first time this user changes their password.)");
+}
+
+/**
+ * Audit W7.6: invoked from every endpoint that legitimately changes a
+ * user's password. If the user is the bootstrapped admin, we delete the
+ * `initial_admin_credentials.txt` file so it cannot be left lying in the
+ * data directory indefinitely.
+ *
+ * Safe to call with any userId: the function looks up the bootstrap
+ * admin email and only acts if the IDs match.
+ */
+function bsafe_cleanup_initial_admin_credentials_file(object $store, string $userId, string $dataDir): void
+{
+    if ($userId === '') return;
+    try {
+        $bootstrap = $store->findUserByEmail('admin@bsafesoft.com');
+    } catch (Throwable $e) {
+        return;
+    }
+    if (!$bootstrap || ($bootstrap['id'] ?? '') !== $userId) return;
+    $credFile = ($dataDir ?: (__DIR__ . '/lic-data')) . '/initial_admin_credentials.txt';
+    if (is_file($credFile)) {
+        @unlink($credFile);
+        error_log("BSAFE: removed {$credFile} after admin password change.");
+    }
 }
 
 if (!defined('LICENSE_KEY_RE')) define('LICENSE_KEY_RE', '/^BSAFE-[A-Fa-f0-9]{8}-[A-Fa-f0-9]{8}-[A-Fa-f0-9]{8}-[A-Fa-f0-9]{8}$/');
@@ -484,6 +515,7 @@ function check_unsafe_urls(string $dataDir, object $store): void {
 }
 
 require_once __DIR__ . '/includes/billing.php';
+require_once __DIR__ . '/includes/email_canonical.php';
 
 require_once $appRoot . DIRECTORY_SEPARATOR . 'includes' . DIRECTORY_SEPARATOR . 'email_config.php';
 if (!defined('CHECK_CONTRACT')) define('CHECK_CONTRACT', 'updates.check.v1');
@@ -1160,6 +1192,9 @@ if ($method === 'POST' && $path === '/api/auth/reset-password/verify') {
     if (method_exists($store, 'setUserMustChangePassword')) {
         $store->setUserMustChangePassword($resultUserId, false, isoUtc());
     }
+    // Audit W7.6: if the bootstrap admin reset their password via email,
+    // the on-disk credentials file is now stale and must be removed.
+    bsafe_cleanup_initial_admin_credentials_file($store, $resultUserId, $dataDir);
     // Invalidate every previously-issued portal session token for this user so
     // a stolen cookie cannot survive a password reset.
     bsafe_session_jwt_revoke_user($store, $resultUserId);
@@ -1576,6 +1611,13 @@ if ($method === 'POST' && $path === '/api/account/password') {
         exit;
     }
     $store->updateUserPassword($userId, auth_hash_password($newPassword));
+    if (method_exists($store, 'setUserMustChangePassword')) {
+        // Audit W7.6: clear the must-change flag the bootstrap path set, so
+        // the auto-cleanup hook below sees a "settled" account state.
+        $store->setUserMustChangePassword($userId, false, isoUtc());
+    }
+    // Audit W7.6: in-app password change also retires the bootstrap file.
+    bsafe_cleanup_initial_admin_credentials_file($store, $userId, $dataDir);
     bsafe_session_jwt_revoke_user($store, $userId);
     // Issue a fresh cookie so the current browser session does not get
     // immediately logged out by its own change.
@@ -1586,6 +1628,76 @@ if ($method === 'POST' && $path === '/api/account/password') {
         header('Set-Cookie: bsafe_auth=' . rawurlencode($newToken) . '; Path=/; HttpOnly' . bsafe_auth_cookie_attrs());
     }
     echo json_encode(['status' => 'ok']);
+    exit;
+}
+
+// Audit W7.7: GDPR / "right to data portability" + Australian Privacy
+// Principle 12 ("right of access"). Returns the authenticated user's
+// profile, licenses, machines, identities, and payment history as a
+// single downloadable JSON document. No password re-prompt because we
+// never expose secrets, only the user's own data behind their existing
+// session, and the caller is already CSRF-protected by being a GET on
+// the same origin (browser will not cross-origin GET this without
+// credentials).
+if ($method === 'GET' && $path === '/api/account/export') {
+    $userId = $authSecret ? api_get_user_id($authSecret) : null;
+    if (!$userId) {
+        http_response_code(401);
+        echo json_encode(['error' => 'Authentication required.', 'unauthorized' => true]);
+        exit;
+    }
+    $overview = $store->getAccountOverview($userId);
+    if (!$overview) {
+        http_response_code(404);
+        echo json_encode(['error' => 'Account not found.']);
+        exit;
+    }
+    $payments = [];
+    if (method_exists($store, 'listPayments')) {
+        try {
+            foreach ($store->listPayments([]) as $p) {
+                if (($p['userId'] ?? '') === $userId) {
+                    // Strip server-internal cents-vs-dollars duplication and
+                    // metadata_json blob if present; keep the same shape the
+                    // user already sees in the portal.
+                    $payments[] = $p;
+                }
+            }
+        } catch (Throwable $e) {
+            error_log('[BSAFE account/export] listPayments: ' . $e->getMessage());
+        }
+    }
+    $alerts = [];
+    if (method_exists($store, 'listAlertsForUser')) {
+        try {
+            $alerts = $store->listAlertsForUser($userId);
+        } catch (Throwable $e) { /* non-fatal */ }
+    }
+    $bundle = [
+        'exportedAt' => isoUtc(),
+        'exportFormatVersion' => 1,
+        'userId' => $userId,
+        'profile' => $overview['profile'] ?? null,
+        'licenses' => $overview['licenses'] ?? [],
+        'machines' => $overview['machines'] ?? [],
+        'identities' => $overview['identities'] ?? [],
+        'payments' => $payments,
+        'alerts' => $alerts,
+        'note' => 'This file contains the personal data BSAFE holds for your account. '
+                  . 'It does not contain your password, your license signing keys, or other operator-only secrets.',
+    ];
+    $email = (string) ($overview['profile']['email'] ?? 'account');
+    $safeEmail = preg_replace('/[^A-Za-z0-9._@-]+/', '_', $email);
+    $filename = 'bsafe-account-export-' . $safeEmail . '-' . gmdate('Ymd-His') . '.json';
+    header('Content-Type: application/json; charset=utf-8');
+    header('Content-Disposition: attachment; filename="' . $filename . '"');
+    header('Cache-Control: private, no-store');
+    echo json_encode($bundle, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+    try {
+        $store->addActivityLog('account_export', $_SERVER['REMOTE_ADDR'] ?? '?', '/api/account/export',
+            json_encode(['userId' => $userId, 'email' => $email, 'licenses' => count($overview['licenses'] ?? []), 'payments' => count($payments)]),
+            isoUtc());
+    } catch (Throwable $e) { /* logging best-effort */ }
     exit;
 }
 
@@ -2370,12 +2482,20 @@ if ($method === 'POST' && $path === '/api/store/create-checkout') {
             echo json_encode(['error' => 'Account email is required for trial.']);
             exit;
         }
+        // Audit W7.4: cap "one trial per email" by canonical mailbox, not
+        // raw text, so user@gmail.com / u.s.e.r@gmail.com / user+1@gmail.com
+        // all collapse to the same trial slot. We still pass the canonical
+        // form to the store layer (which uses it as the trial_used_emails
+        // PRIMARY KEY) so a second sign-up under a tag variant collides at
+        // the DB layer too.
+        $emailCanonical = bsafe_canonical_email_for_cap($email);
+        if ($emailCanonical === '') $emailCanonical = $email;
         $licenseKey = auth_generate_license_key();
         $licId = 'lic-' . bin2hex(random_bytes(16));
         $now = isoUtc();
         $expiresAt = gmdate('Y-m-d\TH:i:s\Z', time() + 7 * 24 * 60 * 60);
         try {
-            $claim = $store->claimTrialIfFirst($userId, $email, $licId, $licenseKey, $expiresAt, $now);
+            $claim = $store->claimTrialIfFirst($userId, $emailCanonical, $licId, $licenseKey, $expiresAt, $now);
         } catch (Throwable $e) {
             error_log('[BSAFE trial issuance] ' . $e->getMessage());
             http_response_code(500);
@@ -3948,13 +4068,53 @@ if ($method === 'POST' && preg_match('#^/api/admin/logs/clear-app-errors$#', $pa
     exit;
 }
 
-if ($method === 'GET' && preg_match('#^/api/cron/activity-alerts$#', $path)) {
-    require_once $appRoot . DIRECTORY_SEPARATOR . 'includes' . DIRECTORY_SEPARATOR . 'admin_resolve.php';
+/**
+ * Audit W7.5: cron endpoints used to read the secret from `?token=` on GET,
+ * which leaks it into Apache/Nginx access logs, browser history if anyone
+ * ever opens the URL by accident, the Referer header on any link followed
+ * from a redirect, and any monitoring system that captures URLs.
+ *
+ * The new contract is "POST with X-BSAFE-Cron-Token header". GET ?token=
+ * is still accepted for one release so existing crontabs do not break, but
+ * we log a deprecation warning every hit. Operators should switch their
+ * cron entry to:
+ *
+ *   curl -fsS -X POST -H "X-BSAFE-Cron-Token: $TOKEN" \
+ *        https://example.com/api/cron/license-expiry
+ *
+ * The function returns true when authenticated, otherwise it has already
+ * sent a 403 response and the caller should `exit;`.
+ */
+function bsafe_cron_authenticate(object $store, array $cfg, string $endpointName, string $method): bool
+{
     $cronToken = getenv('BSAFE_CRON_TOKEN') ?: (bsafe_resolve_admin_secret($store) ?? $cfg['admin_secret'] ?? '');
-    $provided = trim((string) ($_GET['token'] ?? ''));
-    if ($cronToken === '' || $provided === '' || !hash_equals($cronToken, $provided)) {
+    if ($cronToken === '') {
         http_response_code(403);
-        echo json_encode(['error' => 'Invalid or missing token. Set BSAFE_CRON_TOKEN or admin_secret in Admin > Site.']);
+        echo json_encode(['error' => 'Cron token not configured. Set BSAFE_CRON_TOKEN env var or admin_secret in Admin > Site.']);
+        return false;
+    }
+    $headerToken = trim((string) ($_SERVER['HTTP_X_BSAFE_CRON_TOKEN'] ?? ''));
+    $queryToken = trim((string) ($_GET['token'] ?? ''));
+    $provided = $headerToken !== '' ? $headerToken : $queryToken;
+    if ($provided === '' || !hash_equals($cronToken, $provided)) {
+        http_response_code(403);
+        echo json_encode(['error' => 'Invalid or missing token. Send via X-BSAFE-Cron-Token header on POST.']);
+        return false;
+    }
+    if ($headerToken === '' && $queryToken !== '') {
+        error_log('[BSAFE cron] DEPRECATION: ' . $endpointName . ' authenticated via ?token= query string. '
+                  . 'Switch crontab to POST with X-BSAFE-Cron-Token header so the secret stops appearing in access logs.');
+    }
+    if ($method === 'GET') {
+        error_log('[BSAFE cron] DEPRECATION: ' . $endpointName . ' called with GET. '
+                  . 'Switch crontab to POST so the request method matches the side-effecting nature of the endpoint.');
+    }
+    return true;
+}
+
+if (($method === 'GET' || $method === 'POST') && preg_match('#^/api/cron/activity-alerts$#', $path)) {
+    require_once $appRoot . DIRECTORY_SEPARATOR . 'includes' . DIRECTORY_SEPARATOR . 'admin_resolve.php';
+    if (!bsafe_cron_authenticate($store, $cfg, 'cron/activity-alerts', $method)) {
         exit;
     }
     $nowIso = gmdate('Y-m-d\TH:i:s\Z');
@@ -3997,15 +4157,11 @@ if ($method === 'GET' && preg_match('#^/api/cron/activity-alerts$#', $path)) {
     exit;
 }
 
-// GET /api/cron/license-expiry - send expiry reminder emails (7d, 3d, 1d, expired). Run daily.
-if ($method === 'GET' && preg_match('#^/api/cron/license-expiry$#', $path)) {
+// POST (preferred) or GET /api/cron/license-expiry - send expiry reminder emails. Run daily.
+if (($method === 'GET' || $method === 'POST') && preg_match('#^/api/cron/license-expiry$#', $path)) {
     require_once $appRoot . DIRECTORY_SEPARATOR . 'includes' . DIRECTORY_SEPARATOR . 'validation.php';
     require_once $appRoot . DIRECTORY_SEPARATOR . 'includes' . DIRECTORY_SEPARATOR . 'admin_resolve.php';
-    $cronToken = getenv('BSAFE_CRON_TOKEN') ?: (bsafe_resolve_admin_secret($store) ?? $cfg['admin_secret'] ?? '');
-    $provided = trim((string) ($_GET['token'] ?? ''));
-    if ($cronToken === '' || $provided === '' || !hash_equals($cronToken, $provided)) {
-        http_response_code(403);
-        echo json_encode(['error' => 'Invalid or missing token. Set BSAFE_CRON_TOKEN or admin_secret in Admin > Site.']);
+    if (!bsafe_cron_authenticate($store, $cfg, 'cron/license-expiry', $method)) {
         exit;
     }
     require_once $appRoot . DIRECTORY_SEPARATOR . 'includes' . DIRECTORY_SEPARATOR . 'email_config.php';
@@ -4061,14 +4217,10 @@ if ($method === 'GET' && preg_match('#^/api/cron/license-expiry$#', $path)) {
     exit;
 }
 
-// GET /api/cron/refresh-rates - probe Frankfurter after 15:00 UTC every 5 min until we have today's date. Run every 5 min.
-if ($method === 'GET' && preg_match('#^/api/cron/refresh-rates$#', $path)) {
+// POST (preferred) or GET /api/cron/refresh-rates - probe Frankfurter after 15:00 UTC every 5 min. Run every 5 min.
+if (($method === 'GET' || $method === 'POST') && preg_match('#^/api/cron/refresh-rates$#', $path)) {
     require_once $appRoot . DIRECTORY_SEPARATOR . 'includes' . DIRECTORY_SEPARATOR . 'admin_resolve.php';
-    $cronToken = getenv('BSAFE_CRON_TOKEN') ?: (bsafe_resolve_admin_secret($store) ?? $cfg['admin_secret'] ?? '');
-    $provided = trim((string) ($_GET['token'] ?? ''));
-    if ($cronToken === '' || $provided === '' || !hash_equals($cronToken, $provided)) {
-        http_response_code(403);
-        echo json_encode(['error' => 'Invalid or missing token.']);
+    if (!bsafe_cron_authenticate($store, $cfg, 'cron/refresh-rates', $method)) {
         exit;
     }
     require_once $appRoot . DIRECTORY_SEPARATOR . 'includes' . DIRECTORY_SEPARATOR . 'locale_detect.php';

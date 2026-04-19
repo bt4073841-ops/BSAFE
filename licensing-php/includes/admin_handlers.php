@@ -405,6 +405,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $action === 'reset-password') {
             if (method_exists($store, 'setUserMustChangePassword')) {
                 $store->setUserMustChangePassword($userId, false, iso_utc());
             }
+            // Audit W7.6: if an admin used this panel to reset the
+            // bootstrap admin's password, the on-disk credentials file
+            // is now stale. Clean it up.
+            if (function_exists('bsafe_cleanup_initial_admin_credentials_file')) {
+                bsafe_cleanup_initial_admin_credentials_file($store, $userId, $dataDir);
+            }
             $_SESSION['admin_message'] = 'Password reset.';
         }
     } else {

@@ -91,7 +91,20 @@ function bsafe_session_jwt_verify_full(string $authSecret, string $token): ?arra
                 if ($globalCutoff > 0 && $iat <= $globalCutoff) {
                     return null;
                 }
-            } catch (Throwable $e) { /* fail-open on store error to avoid mass-lockout */ }
+            } catch (Throwable $e) {
+                // Audit W7.1: previously this caught and fell through, treating
+                // a database error as "no revocation on file" and accepting the
+                // token. That made a transient DB outage equivalent to an
+                // attacker successfully bypassing user-level revocation.
+                // Auth checks must fail closed: if we cannot determine whether
+                // the token has been revoked, we refuse it. The user gets a
+                // login prompt; an admin who explicitly revoked them stays
+                // revoked. The trade-off is brief mass-logout during a real
+                // DB outage, which is the correct failure mode.
+                error_log('[bsafe_session_jwt] revocation lookup failed for sub=' . $sub
+                          . ': ' . $e->getMessage() . ' - rejecting token (fail-closed)');
+                return null;
+            }
         }
     }
     return $payload;
