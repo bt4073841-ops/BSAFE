@@ -16,7 +16,7 @@ jobs:
     timeout-minutes: 90
     steps:
       # Audit W10.7 / 3.7 P2: pin actions to commit SHAs.
-      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5  # v4
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd  # v6.0.2
 
       # Audit W10.5 / 3.7 P2: stamp every CI build with a real four-part
       # version. Previously every artifact built in CI shipped with the
