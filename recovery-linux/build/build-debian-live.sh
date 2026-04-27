@@ -1022,6 +1022,34 @@ bsafe_verify_squashfs_listing() {
 }
 bsafe_verify_squashfs_listing
 
+# Audit W13.C: emit a CycloneDX 1.5 SBOM for the ISO so customers in regulated
+# industries can answer "what is on this ISO" without unpacking it themselves.
+# This is best-effort; if unsquashfs / python3 / sha256sum are missing we keep
+# the build green and just skip the SBOM.
+BSAFE_SBOM_PATH=""
+if [ -n "$ABS_ISO" ] && [ "$BSAFE_SQFS_VERIFY_RESULT" = "ok" ]; then
+  bsafe_sbom_sqfs=""
+  for f in binary/live/filesystem.squashfs binary/live/filesystem.squashfs.lz4; do
+    if [ -f "$f" ]; then bsafe_sbom_sqfs=$(readlink -f "$f"); break; fi
+  done
+  if [ -z "$bsafe_sbom_sqfs" ]; then
+    bsafe_sbom_sqfs=$(find binary -type f \( -name '*.squashfs' -o -name '*.squashfs.lz4' \) -printf '%s\t%p\n' 2>/dev/null \
+      | sort -rn | head -1 | cut -f2-)
+    [ -n "$bsafe_sbom_sqfs" ] && bsafe_sbom_sqfs=$(readlink -f "$bsafe_sbom_sqfs")
+  fi
+  if [ -n "$bsafe_sbom_sqfs" ] && [ -f "$bsafe_sbom_sqfs" ]; then
+    BSAFE_SBOM_PATH="${ABS_ISO%.iso}.cdx.json"
+    if bash "$SCRIPT_DIR/generate-sbom.sh" "$bsafe_sbom_sqfs" "$ABS_ISO" "$BSAFE_SBOM_PATH"; then
+      echo "== BSAFE: SBOM written to $BSAFE_SBOM_PATH =="
+    else
+      echo "WARNING: SBOM generation failed; continuing without one." >&2
+      BSAFE_SBOM_PATH=""
+    fi
+  else
+    echo "WARNING: SBOM skipped (no squashfs located under $PWD/binary)." >&2
+  fi
+fi
+
 # Machine-readable summary for build-live-iso.sh / Build-FromWindows.ps1.
 {
   echo "BSAFE_META_VERSION=1"
@@ -1031,6 +1059,9 @@ bsafe_verify_squashfs_listing
     if command -v stat >/dev/null 2>&1; then
       echo "BSAFE_ISO_BYTES=$(stat -c '%s' "$ABS_ISO" 2>/dev/null || echo 0)"
     fi
+  fi
+  if [ -n "$BSAFE_SBOM_PATH" ] && [ -f "$BSAFE_SBOM_PATH" ]; then
+    echo "BSAFE_SBOM_PATH=$BSAFE_SBOM_PATH"
   fi
 } >"$WORK/.bsafe-build-report.meta"
 echo "== BSAFE: wrote $WORK/.bsafe-build-report.meta (squashfs verify: ${BSAFE_SQFS_VERIFY_RESULT:-unknown}) =="

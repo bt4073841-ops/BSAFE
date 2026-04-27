@@ -529,6 +529,14 @@ $plans = [
     ['id' => 'small_business', 'name' => 'Small Business', 'description' => 'Higher seat limits for growing teams.', 'minMachines' => 11, 'maxMachines' => 100, 'maxRepoBytes' => 100 * 1024**4, 'canRemoteCommand' => true, 'canBareMetal' => true, 'canDelta' => true, 'canEncryption' => true, 'priceCents' => 699, 'priceCentsPerpetual' => 42000],
     ['id' => 'enterprise', 'name' => 'Enterprise', 'description' => 'High volume. Full features.', 'minMachines' => 101, 'maxMachines' => $UNLIMITED_MACHINES_PHP, 'maxRepoBytes' => 500 * 1024**4, 'canRemoteCommand' => true, 'canBareMetal' => true, 'canDelta' => true, 'canEncryption' => true, 'priceCents' => 599, 'priceCentsPerpetual' => 36000],
     ['id' => 'trial', 'name' => 'Trial', 'description' => '7 day full evaluation, 100 GB cap, one per email.', 'minMachines' => 1, 'maxMachines' => 1, 'maxRepoBytes' => 100 * 1024**3, 'canRemoteCommand' => true, 'canBareMetal' => true, 'canDelta' => true, 'canEncryption' => true, 'priceCents' => 0],
+    // Audit W13.D: 30-day enterprise evaluation SKU. Sales-issued only via
+    // POST /api/admin/issue-enterprise-eval; never available through the
+    // self-service /api/store/checkout-trial flow. No GB cap, single
+    // machine, full features, expires after 30 days. The store catalog
+    // hides this row (priceCents/priceCentsPerpetual = null) so it does
+    // not surface in the public pricing page; the agent enforces it the
+    // same way as any other licensed plan.
+    ['id' => 'enterprise_eval', 'name' => 'Enterprise Evaluation', 'description' => '30-day enterprise evaluation. Sales-issued only. No storage cap, single machine, full features.', 'minMachines' => 1, 'maxMachines' => 1, 'maxRepoBytes' => 1024 * 1024**4, 'canRemoteCommand' => true, 'canBareMetal' => true, 'canDelta' => true, 'canEncryption' => true, 'priceCents' => null, 'priceCentsPerpetual' => null, 'salesIssuedOnly' => true],
     ['id' => 'not_for_profit', 'name' => 'Nonprofit', 'description' => 'Verified nonprofits: 50% off Small Business per-seat rates. Apply on the Nonprofit signup page.', 'minMachines' => 1, 'maxMachines' => 20, 'maxRepoBytes' => 150 * 1024**4, 'canRemoteCommand' => true, 'canBareMetal' => true, 'canDelta' => true, 'canEncryption' => true, 'priceCents' => null, 'priceCentsPerpetual' => null],
     ['id' => 'reseller', 'name' => 'Reseller', 'description' => 'Volume licensing for partners. Apply for reseller pricing.', 'minMachines' => 1, 'maxMachines' => $UNLIMITED_MACHINES_PHP, 'maxRepoBytes' => 500 * 1024**4, 'canRemoteCommand' => true, 'canBareMetal' => true, 'canDelta' => true, 'canEncryption' => true, 'priceCents' => null, 'priceCentsPerpetual' => null],
 ];
@@ -593,6 +601,13 @@ if ($method === 'GET' && $path === '/api/plans') {
             }
         }
     }
+    // Audit W13.D: salesIssuedOnly plans (e.g. enterprise_eval) are
+    // excluded from the public catalog. They are issued via admin-only
+    // endpoints and are valid as agent licenses, but never offered to
+    // self-service buyers. They also don't appear in the store/page nav.
+    $plansToReturn = array_values(array_filter($plansToReturn, function ($p) {
+        return empty($p['salesIssuedOnly']);
+    }));
     $out = [
         'offerSubscriptions' => $store->getSiteSetting('store_offer_subscriptions') === '1',
         'plans' => array_map(function ($p) {
@@ -2520,6 +2535,17 @@ if ($method === 'POST' && $path === '/api/store/create-checkout') {
         echo json_encode(['error' => 'Contact us for pricing for this plan.']);
         exit;
     }
+    // Audit W13.D: enterprise_eval is sales-issued only. The /api/plans
+    // catalog already filters it out, but a hand-crafted POST should also
+    // be refused with a clear "contact sales" message instead of a generic 400.
+    if ($planId === 'enterprise_eval' || !empty($plan['salesIssuedOnly'])) {
+        http_response_code(400);
+        echo json_encode([
+            'error' => 'Enterprise evaluations are issued by sales. Contact sales@bsafesoft.com to request a 30-day evaluation key.',
+            'code' => 'sales_issued_only',
+        ]);
+        exit;
+    }
 
     $existing = array_filter($overview['licenses'] ?? [], function ($lic) use ($planId) {
         return ($lic['planId'] ?? '') === $planId;
@@ -3977,6 +4003,102 @@ if ($method === 'POST' && preg_match('#^/api/admin/unblock-rate-limit$#', $path)
         exit;
     }
     echo json_encode(['status' => 'ok', 'unblocked' => $count]);
+    exit;
+}
+
+// Audit W13.D: POST /api/admin/issue-enterprise-eval
+//
+// Sales-only path to mint a 30-day enterprise evaluation license bound to a
+// specific portal user (looked up by email). The trial-once-per-email cap
+// does NOT apply: this is a sales-issued evaluation and the constraint is
+// "one open enterprise_eval per user_id" instead. The endpoint is admin-only
+// (CSRF + session + isAdmin), audited, and the response contains the license
+// key once. Subsequent reads use the standard /api/account flow.
+//
+// Request:  POST /api/admin/issue-enterprise-eval
+//           { "email": "...", "days": 30, "notes": "..." (optional) }
+// Success:  201 { "status": "ok", "licenseKey": "...", "licenseId": "...",
+//                 "expiresAt": "...", "userId": "..." }
+// Errors:   400 invalid input, 403 not admin, 404 user not found,
+//           409 user already has an enterprise_eval license.
+if ($method === 'POST' && $path === '/api/admin/issue-enterprise-eval') {
+    api_require_csrf();
+    $adminUserId = $authSecret ? api_get_user_id($authSecret) : null;
+    if (!$adminUserId) {
+        http_response_code(401);
+        echo json_encode(['error' => 'Authentication required.', 'unauthorized' => true]);
+        exit;
+    }
+    if (!$store->isAdmin($adminUserId)) {
+        http_response_code(403);
+        echo json_encode(['error' => 'Admin access required.']);
+        exit;
+    }
+    $body = json_decode(file_get_contents('php://input') ?: '{}', true) ?? [];
+    $email = trim(strtolower((string) ($body['email'] ?? '')));
+    $days = (int) ($body['days'] ?? 30);
+    if ($days < 1 || $days > 90) {
+        http_response_code(400);
+        echo json_encode(['error' => 'days must be between 1 and 90.']);
+        exit;
+    }
+    if ($email === '' || !filter_var($email, FILTER_VALIDATE_EMAIL)) {
+        http_response_code(400);
+        echo json_encode(['error' => 'A valid email is required.']);
+        exit;
+    }
+    $targetUser = $store->findUserByEmail($email);
+    if (!$targetUser) {
+        http_response_code(404);
+        echo json_encode(['error' => 'No portal user has that email. The customer must register first.']);
+        exit;
+    }
+    $targetUserId = (string) ($targetUser['id'] ?? '');
+    if ($targetUserId === '') {
+        http_response_code(500);
+        echo json_encode(['error' => 'User record missing id; ask support.']);
+        exit;
+    }
+    $overview = $store->getAccountOverview($targetUserId);
+    foreach (($overview['licenses'] ?? []) as $lic) {
+        if (($lic['planId'] ?? '') === 'enterprise_eval') {
+            $expiresAt = (string) ($lic['expiresAt'] ?? '');
+            $stillOpen = $expiresAt === '' || strtotime($expiresAt) > time();
+            if ($stillOpen) {
+                http_response_code(409);
+                echo json_encode([
+                    'error' => 'User already has an active enterprise_eval license. Revoke it first or extend the existing one.',
+                    'code' => 'enterprise_eval_already_active',
+                    'licenseId' => $lic['id'] ?? null,
+                ]);
+                exit;
+            }
+        }
+    }
+    $licenseKey = auth_generate_license_key();
+    $licId = 'lic-' . bin2hex(random_bytes(16));
+    $now = isoUtc();
+    $expiresAt = gmdate('Y-m-d\TH:i:s\Z', time() + $days * 24 * 60 * 60);
+    $store->insertLicense($licId, $licenseKey, $targetUserId, 'enterprise_eval', 1, $now, $expiresAt);
+    $store->addAuditEvent('license.enterprise_eval_issued', json_encode([
+        'licenseId' => $licId,
+        'targetUserId' => $targetUserId,
+        'targetEmail' => $email,
+        'days' => $days,
+        'expiresAt' => $expiresAt,
+        'issuedByAdminId' => $adminUserId,
+        'notes' => substr((string) ($body['notes'] ?? ''), 0, 500),
+    ]), $now);
+    http_response_code(201);
+    echo json_encode([
+        'status' => 'ok',
+        'licenseKey' => $licenseKey,
+        'licenseId' => $licId,
+        'expiresAt' => $expiresAt,
+        'userId' => $targetUserId,
+        'planId' => 'enterprise_eval',
+        'days' => $days,
+    ]);
     exit;
 }
 

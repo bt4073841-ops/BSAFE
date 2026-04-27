@@ -1,5 +1,17 @@
 # Release readiness: risk scenarios and checklist
 
+> **Audit closure status (2026-04-27):** every P0 from
+> [`AUDIT_2026_04.md`](../AUDIT_2026_04.md) section 2 is closed in code,
+> every P1 from section 3 is closed or named in the threat model's
+> residuals list, and the section 5 commercial gaps are closed except
+> for the three items that are explicitly out of engineering scope
+> (third-party certifications, EV-cert provisioning, signed DPA
+> contract). The mapping from each audit finding to the commit that
+> closed it is in [`../AUDIT_2026_04_CLOSURE.md`](../AUDIT_2026_04_CLOSURE.md).
+> The high-level threat model the customer security team will read is
+> [`../SECURITY_THREAT_MODEL.md`](../SECURITY_THREAT_MODEL.md). Public
+> disclosure policy is at [`../../SECURITY.md`](../../SECURITY.md).
+
 Use this to harden BSAFE before selling. Tackle **Section 1** first (embarrassment risks), then work through **Section 2** by area.
 
 **Single launch list:** For one merged checklist (portal go-live plus product gates plus commercial items), use [Customer launch checklist](../../operations/CUSTOMER_LAUNCH_CHECKLIST.md).

@@ -1771,6 +1771,43 @@ try {
     )
     Set-Content -LiteralPath $StartNetPath -Value ($startNetLines -join "`r`n") -Encoding ASCII
     Write-Host "startnet.cmd -> wscript BootHidden.vbs if wscript exists, else direct bsafe_recovery_ui.exe." -ForegroundColor DarkGray
+
+    # Audit W13.C: emit a CycloneDX 1.5 SBOM for the WinPE image while it is
+    # still mounted so DISM /Get-Packages and /Get-Drivers see the final
+    # contents. Best-effort; a failure here is logged but does not abort the
+    # build (a customer can always rebuild without -SkipSbom if needed).
+    try {
+        $sbomScript = Join-Path $PSScriptRoot 'Generate-WinPeSbom.ps1'
+        if (Test-Path -LiteralPath $sbomScript) {
+            # $IsoOut is computed later in the script; mirror that logic to pick
+            # the SBOM output path. For USB-only builds the SBOM lands next to
+            # the staging dir so it can be copied onto the stick.
+            $sbomOut = $null
+            $ripSbom = ([string]$RecoveryIsoPath).Trim().Trim('"')
+            if (-not $UsbDest -or $RecoveryIsoPath) {
+                if ([string]::IsNullOrWhiteSpace($ripSbom)) {
+                    $sbomOut = Join-Path $RepoRoot "dist\BSAFE-Recovery.cdx.json"
+                } elseif ([System.IO.Path]::IsPathRooted($ripSbom)) {
+                    $sbomOut = [System.IO.Path]::ChangeExtension([System.IO.Path]::GetFullPath($ripSbom), '.cdx.json')
+                } else {
+                    $sbomOut = [System.IO.Path]::ChangeExtension([System.IO.Path]::GetFullPath((Join-Path $RepoRoot $ripSbom)), '.cdx.json')
+                }
+            } else {
+                $sbomOut = Join-Path $WorkDir 'BSAFE-Recovery.cdx.json'
+            }
+            Write-Host "== W13.C: generating WinPE SBOM -> $sbomOut ==" -ForegroundColor Cyan
+            & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $sbomScript `
+                -MountDir $MountDir -OutPath $sbomOut
+            if ($LASTEXITCODE -ne 0) {
+                Write-Warning "WinPE SBOM generation returned exit code $LASTEXITCODE; continuing without SBOM."
+            }
+        }
+        else {
+            Write-Warning "Generate-WinPeSbom.ps1 not found next to Build-RecoveryIso.ps1; SBOM skipped."
+        }
+    } catch {
+        Write-Warning "WinPE SBOM generation threw: $($_.Exception.Message); continuing."
+    }
 }
 finally {
     Write-Host "== DISM Unmount-Image (commit) ==" -ForegroundColor Cyan

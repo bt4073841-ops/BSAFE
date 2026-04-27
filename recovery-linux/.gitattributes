@@ -1,4 +1,5 @@
 build/build-debian-live.sh text eol=lf
+build/generate-sbom.sh text eol=lf
 build-live-iso.sh text eol=lf
 tools/boot-iso-qemu.sh text eol=lf
 fix-iso-build-environment.sh text eol=lf

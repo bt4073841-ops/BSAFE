@@ -18,6 +18,8 @@ $files = [
     'email_config_test.php',
     'rate_limit_test.php',
     'schema_migrations_test.php',
+    'email_canonical_test.php',
+    'enterprise_eval_test.php',
 ];
 
 $failed = 0;
