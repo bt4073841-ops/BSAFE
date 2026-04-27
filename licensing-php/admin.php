@@ -439,7 +439,7 @@ if ($adminSection === 'logs') {
 }
 
 $adminSubTabsMap = [
-    'licenses' => ['list' => 'Licenses list', 'check-interval' => 'Check interval', 'create-license' => 'Create license'],
+    'licenses' => ['list' => 'Licenses list', 'check-interval' => 'Check interval', 'create-license' => 'Create license', 'enterprise-eval' => 'Enterprise eval'],
     'users' => ['list' => 'Users list', 'create-user' => 'Create user', 'create-admin' => 'Create admin', 'create-reseller' => 'Create reseller', 'create-nonprofit' => 'Create nonprofit', 'user-detail' => 'User detail'],
     'site' => ['admin-secret' => 'Admin secret', 'auth-secret' => 'Auth secret', 'site-settings' => 'Site settings', 'social-login' => 'Social login (Google / Microsoft)', 'secrets-backup' => 'Offline secrets backup', 'site-archive' => 'Full site backup (ZIP)', 'site-access' => 'Site access', 'maintenance-alert' => 'Post alert'],
     'email' => ['smtp' => 'SMTP', 'templates' => 'Templates', 'alerts' => 'Alerts'],

@@ -4102,6 +4102,80 @@ if ($method === 'POST' && $path === '/api/admin/issue-enterprise-eval') {
     exit;
 }
 
+// Audit W14.B: POST /api/legal/request-dpa
+//
+// Authenticated, signed-in customers click "Request signed DPA" on
+// /legal/dpa. The request is rate-limited (1 per user per 24h) so a hostile
+// account cannot spam the legal inbox, persisted as an audit event so
+// admins see it in Admin -> Audit, and assigned a stable requestId we can
+// quote back at the customer.
+//
+// Why an audit event and not a separate table: the audit log is the one
+// thing operators are already trained to read daily, and we already export
+// it for SIEM ingest in W9. Adding a new table for ten requests a year
+// would be over-engineering. The 'legal.dpa_requested' event_type is the
+// stable filter key.
+//
+// Request:  POST /api/legal/request-dpa
+//           { "entity": "...", "contact": "...", "jurisdiction": "...",
+//             "notes": "..." }   (entity + contact required)
+// Success:  201 { "status": "ok", "requestId": "dpa-..." }
+// Errors:   400 missing entity/contact, 401 not signed in,
+//           429 already requested in last 24h.
+if ($method === 'POST' && $path === '/api/legal/request-dpa') {
+    api_require_csrf();
+    $userId = $authSecret ? api_get_user_id($authSecret) : null;
+    if (!$userId) {
+        http_response_code(401);
+        echo json_encode(['error' => 'Please sign in to request a countersigned DPA.', 'unauthorized' => true]);
+        exit;
+    }
+    $body = json_decode(file_get_contents('php://input') ?: '{}', true) ?? [];
+    $entity = trim((string) ($body['entity'] ?? ''));
+    $contact = trim((string) ($body['contact'] ?? ''));
+    $jurisdiction = trim((string) ($body['jurisdiction'] ?? ''));
+    $notes = trim((string) ($body['notes'] ?? ''));
+    if ($entity === '' || $contact === '') {
+        http_response_code(400);
+        echo json_encode(['error' => 'Registered entity name and authorised signatory are both required.']);
+        exit;
+    }
+    // 100/200/100/2000 are friendly-to-DB caps that match the form's maxlength.
+    if (strlen($entity) > 200 || strlen($contact) > 200 || strlen($jurisdiction) > 100 || strlen($notes) > 2000) {
+        http_response_code(400);
+        echo json_encode(['error' => 'One of the fields is too long.']);
+        exit;
+    }
+    if (!rate_limit_by_id('dpa_request', $userId, $dataDir, 24 * 3600, 1)) {
+        http_response_code(429);
+        echo json_encode([
+            'error' => 'A DPA request from your account is already pending. We will reply within 5 business days; if you need a different scope, email legal@bsafesoft.com.',
+            'code' => 'dpa_request_pending',
+        ]);
+        exit;
+    }
+    $overview = $store->getAccountOverview($userId);
+    $userEmail = (string) ($overview['user']['email'] ?? '');
+    $requestId = 'dpa-' . bin2hex(random_bytes(8));
+    $now = isoUtc();
+    $store->addAuditEvent('legal.dpa_requested', json_encode([
+        'requestId' => $requestId,
+        'userId' => $userId,
+        'userEmail' => $userEmail,
+        'entity' => $entity,
+        'contact' => $contact,
+        'jurisdiction' => $jurisdiction,
+        'notes' => $notes,
+        'requestedAt' => $now,
+    ]), $now);
+    http_response_code(201);
+    echo json_encode([
+        'status' => 'ok',
+        'requestId' => $requestId,
+    ]);
+    exit;
+}
+
 // PATCH /api/admin/licenses/:id/seats
 if ($method === 'PATCH' && preg_match('#^/api/admin/licenses/([^/]+)/seats$#', $path, $m)) {
     api_require_csrf();

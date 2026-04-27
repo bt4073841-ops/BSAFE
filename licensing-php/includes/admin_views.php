@@ -140,6 +140,87 @@ $hideAdminTabs = false;
     </script>
   </div>
   <?php endif; ?>
+  <?php // Audit W14.C: enterprise_eval issuance UI. Calls the W13.D admin API.
+  if (($adminSub ?? '') === 'enterprise-eval'): ?>
+  <div class="card">
+    <h3>Issue enterprise evaluation license</h3>
+    <p class="text-muted mb-1">
+      Sales-issued 30-day enterprise evaluation. Recipient must already have a portal account (they register first, then we attach the license to their email). Storage cap is uncapped, single machine, full features. Use this when a prospect asks for an evaluation longer than the public 7-day trial. The standard self-service trial path is at <code>/api/store/checkout-trial</code>; this admin path bypasses the trial-once-per-email cap and the storage cap.
+    </p>
+    <p class="text-muted mb-1">
+      Action is logged as <code>license.enterprise_eval_issued</code> in the audit log; a duplicate request for an account that already has an open enterprise_eval license will be refused (409). Maximum term is 90 days; leave the days field at 30 unless sales has agreed otherwise.
+    </p>
+    <div id="ent-eval-status" role="status" aria-live="polite" class="text-muted" style="margin-bottom:.6rem"></div>
+    <form id="ent-eval-form" autocomplete="off">
+      <label for="ent-eval-email">User email</label>
+      <input id="ent-eval-email" name="email" type="email" required placeholder="customer@example.com">
+      <label for="ent-eval-days">Days</label>
+      <input id="ent-eval-days" name="days" type="number" min="1" max="90" value="30" required>
+      <label for="ent-eval-notes">Notes (optional, audit only)</label>
+      <input id="ent-eval-notes" name="notes" type="text" maxlength="500" placeholder="e.g. opportunity #4421, evaluating for ACME GmbH">
+      <button type="submit" class="btn">Issue evaluation license</button>
+    </form>
+    <div id="ent-eval-result" style="margin-top:.75rem"></div>
+    <script>
+    (function(){
+      var form = document.getElementById('ent-eval-form');
+      var status = document.getElementById('ent-eval-status');
+      var result = document.getElementById('ent-eval-result');
+      if (!form) return;
+      function setStatus(text, ok){
+        status.textContent = text || '';
+        status.style.color = ok === false ? '#fca5a5' : (ok === true ? '#86efac' : '');
+      }
+      form.addEventListener('submit', function(ev){
+        ev.preventDefault();
+        var btn = form.querySelector('button[type="submit"]');
+        if (btn) btn.disabled = true;
+        setStatus('Issuing...', null);
+        result.innerHTML = '';
+        var body = {
+          email: form.email.value.trim().toLowerCase(),
+          days: parseInt(form.days.value, 10) || 30,
+          notes: form.notes.value.trim()
+        };
+        var headers = {'Content-Type':'application/json','Accept':'application/json'};
+        var meta = document.querySelector('meta[name="csrf-token"]');
+        if (meta) headers['X-CSRF-Token'] = meta.getAttribute('content') || '';
+        fetch('/api/admin/issue-enterprise-eval', {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: headers,
+          body: JSON.stringify(body)
+        }).then(function(r){
+          return r.json().then(function(j){ return {status:r.status, body:j}; });
+        }).then(function(res){
+          if (res.status === 201 && res.body && res.body.licenseKey) {
+            setStatus('Issued. License key shown once below; copy it now and email it to the customer.', true);
+            var keyEl = document.createElement('div');
+            keyEl.style.background = '#0b1220';
+            keyEl.style.border = '1px solid #374151';
+            keyEl.style.padding = '.6rem';
+            keyEl.style.borderRadius = '.35rem';
+            keyEl.innerHTML = '<strong>License key:</strong> <code style="user-select:all">' +
+              String(res.body.licenseKey).replace(/[<>&"]/g, function(c){ return ({'<':'&lt;','>':'&gt;','&':'&amp;','"':'&quot;'})[c]; }) +
+              '</code><br><span style="color:#9ca3af;font-size:.85rem">Expires ' +
+              String(res.body.expiresAt || '') + ' &middot; license id ' + String(res.body.licenseId || '') + '</span>';
+            result.appendChild(keyEl);
+            form.reset();
+            form.days.value = '30';
+          } else {
+            var msg = (res.body && res.body.error) ? res.body.error : ('Failed (' + res.status + ').');
+            setStatus(msg, false);
+          }
+        }).catch(function(){
+          setStatus('Network error. Try again.', false);
+        }).then(function(){
+          if (btn) btn.disabled = false;
+        });
+      });
+    })();
+    </script>
+  </div>
+  <?php endif; ?>
   <?php if (empty($adminSubTabs) || ($adminSub ?? '') === 'list'): ?>
   <?php
     $licByUser = [];

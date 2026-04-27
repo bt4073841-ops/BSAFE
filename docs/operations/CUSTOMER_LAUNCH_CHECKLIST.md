@@ -4,16 +4,22 @@ Use this **single** list before you sell BSAFE or run a major public release. It
 
 **How to use:** Work top to bottom. Check boxes as you complete verification. Deep detail stays in the linked docs; this file is the control tower.
 
+> **Audit closure status (2026-04-27):** Every P0 from [`AUDIT_2026_04.md`](../AUDIT_2026_04.md) section 2 is closed in code; every P1 from section 3 is closed or named in the threat model residuals. Engineering items from this checklist that were closed during the W1-W14 hardening passes are pre-ticked below; only operational items (cert provisioning, signing the DPA contract, populating prod secrets) remain. The full mapping is in [`../AUDIT_2026_04_CLOSURE.md`](../AUDIT_2026_04_CLOSURE.md).
+
 ---
 
 ## A. Trust and commercial readiness (do not skip)
 
 These items block credible sales even when the software works.
 
-- [ ] **Code signing:** Authenticode-sign shipped binaries and the Agent MSI so SmartScreen and IT policies do not block installs. Document renewal and who holds the certificate.
-- [ ] **Legal pages live:** Terms of sale, privacy policy, and plain-language data handling (what you store, what is in customer backup repos, activation traffic) linked from the portal and referenced from the installer or first-run flow where appropriate.
+- [ ] **Code signing:** Authenticode-sign shipped binaries and the Agent MSI so SmartScreen and IT policies do not block installs. Document renewal and who holds the certificate. _Pipeline ready (W3.11); waiting on EV cert procurement and `release-signing` Environment secret._
+- [x] **Legal pages live:** Terms of sale, privacy policy, plain-language data handling, and the GDPR Article 28 DPA published at [`/legal/dpa`](https://www.bsafesoft.com/legal/dpa), sub-processors at [`/legal/sub-processors`](https://www.bsafesoft.com/legal/sub-processors), and security policy at [`/legal/security`](https://www.bsafesoft.com/legal/security). DPA template canonical source: [`../legal/DPA_TEMPLATE.md`](../legal/DPA_TEMPLATE.md). Public security policy mirror: [`../../SECURITY.md`](../../SECURITY.md). Threat model: [`../SECURITY_THREAT_MODEL.md`](../SECURITY_THREAT_MODEL.md). _(W14.A)_
+- [x] **DPA request workflow:** Customers can request a countersigned DPA via the form on [`/legal/dpa`](https://www.bsafesoft.com/legal/dpa); request lands in Admin -> Audit as `legal.dpa_requested` with a stable request id. Legal must reply within 5 business days. _(W14.B)_
 - [ ] **Support bundle:** Publish where logs live (for example under `%ProgramData%\BSAFE`), how to collect them, and what to send with a ticket (version, license status, last error). Align with [ERROR_HANDLING.md](../developer/ERROR_HANDLING.md) if you cite behavior.
-- [ ] **SKU clarity:** Seats, renewal, trial limits, and what happens at seat limit match what the portal and in-app copy say.
+- [x] **SKU clarity:** Seats, renewal, trial limits, and what happens at seat limit match what the portal and in-app copy say. The 7-day trial cap (100 GB) and the sales-issued 30-day enterprise evaluation are both enforced server-side and named in the same place the customer reads (audit W7 + W13.D).
+- [x] **Enterprise evaluation path:** Sales can issue 30-day full-feature evaluations from Admin -> Licenses -> Enterprise eval (calls `POST /api/admin/issue-enterprise-eval`, audited as `license.enterprise_eval_issued`, refuses duplicates per user). _(W13.D + W14.C)_
+- [x] **Public security disclosure policy:** [`/.well-known/security.txt`](https://www.bsafesoft.com/.well-known/security.txt) plus [`/legal/security`](https://www.bsafesoft.com/legal/security) name the contact, scope, triage SLA, coordinated-disclosure window, and safe harbour. _(W12.D)_
+- [x] **Customer SBOMs:** CycloneDX 1.5 SBOMs are emitted alongside the Manager/Agent MSIs (W3.11), the recovery Linux ISO (`recovery-linux/build/generate-sbom.sh`, audit W13.C), and the WinPE recovery image (`tools/Generate-WinPeSbom.ps1`, audit W13.C). Operator runbook: [`SBOM_GENERATION.md`](SBOM_GENERATION.md).
 
 ---
 

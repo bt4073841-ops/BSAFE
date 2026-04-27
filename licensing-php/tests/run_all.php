@@ -20,6 +20,7 @@ $files = [
     'schema_migrations_test.php',
     'email_canonical_test.php',
     'enterprise_eval_test.php',
+    'legal_pages_test.php',
 ];
 
 $failed = 0;

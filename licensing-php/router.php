@@ -19,6 +19,8 @@ $allowedSubPaths = [
     'downloads'      => ['sha256'],
     'reset-password' => ['verify'],
     'oauth'          => ['google', 'microsoft', 'facebook'],
+    // Audit W14.A: /legal/dpa, /legal/sub-processors, /legal/security
+    'legal'          => ['dpa', 'sub-processors', 'security'],
 ];
 $segmentCount = count($segments);
 if ($segmentCount > 1) {
@@ -679,6 +681,32 @@ if ($page === 'landing' || $page === '') {
     ob_start();
     include __DIR__ . '/pages/terms.php';
     $bodyHtml = ob_get_clean();
+} elseif ($page === 'legal') {
+    // Audit W14.A: public legal pages mirroring /SECURITY.md, /DPA_TEMPLATE.md
+    // and the sub-processor list. The first sub-segment was already validated
+    // against ['dpa','sub-processors','security'] above.
+    $sub = $segments[1] ?? '';
+    $robotsMeta = 'index, follow';
+    $activeNav = '';
+    if ($sub === 'dpa') {
+        $pageTitle = 'Data Processing Agreement - ' . ($BRANDING['companyName'] ?? 'BSAFE');
+        ob_start();
+        include __DIR__ . '/pages/dpa.php';
+        $bodyHtml = ob_get_clean();
+        $scriptHtml = $GLOBALS['dpa_script'] ?? '';
+    } elseif ($sub === 'sub-processors') {
+        $pageTitle = 'Sub-processors - ' . ($BRANDING['companyName'] ?? 'BSAFE');
+        ob_start();
+        include __DIR__ . '/pages/sub_processors.php';
+        $bodyHtml = ob_get_clean();
+    } elseif ($sub === 'security') {
+        $pageTitle = 'Security & Disclosure Policy - ' . ($BRANDING['companyName'] ?? 'BSAFE');
+        ob_start();
+        include __DIR__ . '/pages/security.php';
+        $bodyHtml = ob_get_clean();
+    } else {
+        bsafe_render_not_found();
+    }
 } elseif ($page === 'alerts') {
     $pageTitle = 'BSAFE - Alerts';
     $activeNav = 'alerts';

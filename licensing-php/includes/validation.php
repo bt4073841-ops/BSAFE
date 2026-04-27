@@ -7,7 +7,7 @@ declare(strict_types=1);
 
 const VALID_DOC_SECTIONS = ['overview', 'agent', 'manager', 'portal', 'licensing', 'faq', 'recovery', 'api', 'admin-cli', 'getting-started'];
 const DOC_SECTION_ALIASES = ['licencing' => 'licensing'];
-const VALID_PAGES = ['landing', 'docs', 'login', 'signup', 'store', 'account', 'support', 'alerts', 'reset-password', 'coming-soon', 'downloads', 'user-agreement', 'refund-policy', 'refund-policy-text', 'privacy', 'terms', 'health', 'healthz', 'admin', 'analytics', 'reseller-faq', 'reseller-signup', 'nonprofit-signup', 'oops', 'oauth'];
+const VALID_PAGES = ['landing', 'docs', 'login', 'signup', 'store', 'account', 'support', 'alerts', 'reset-password', 'coming-soon', 'downloads', 'user-agreement', 'refund-policy', 'refund-policy-text', 'privacy', 'terms', 'health', 'healthz', 'admin', 'analytics', 'reseller-faq', 'reseller-signup', 'nonprofit-signup', 'oops', 'oauth', 'legal'];
 const VALID_PRODUCT_TYPES = ['agent', 'manager', 'rescue', 'other'];
 const VALID_EXTENSIONS = ['msi', 'exe', 'iso', 'img', 'zip'];
 
@@ -108,7 +108,7 @@ function validation_path_under(string $realFile, string $realDir): bool {
  * Allowed first path segment for redirects (login, MFA, gate).
  * Restricts post-login redirect to app pages only.
  */
-const ALLOWED_REDIRECT_FIRST_SEGMENTS = ['landing', 'docs', 'login', 'signup', 'store', 'account', 'support', 'alerts', 'reset-password', 'coming-soon', 'downloads', 'user-agreement', 'refund-policy', 'refund-policy-text', 'privacy', 'terms', 'health', 'healthz', 'admin', 'analytics', 'reseller-faq', 'reseller-signup', 'nonprofit-signup', 'oops', 'oauth'];
+const ALLOWED_REDIRECT_FIRST_SEGMENTS = ['landing', 'docs', 'login', 'signup', 'store', 'account', 'support', 'alerts', 'reset-password', 'coming-soon', 'downloads', 'user-agreement', 'refund-policy', 'refund-policy-text', 'privacy', 'terms', 'health', 'healthz', 'admin', 'analytics', 'reseller-faq', 'reseller-signup', 'nonprofit-signup', 'oops', 'oauth', 'legal'];
 
 /**
  * Validate redirect path for login/MFA API. Returns the path if allowed, null otherwise.

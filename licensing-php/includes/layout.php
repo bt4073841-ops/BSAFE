@@ -270,6 +270,11 @@ echo $bh;
   &#169; <?= date('Y') ?> <?= esc_title($BRANDING['domain']) ?>. &nbsp;&ndash;&nbsp; All rights reserved.
   &nbsp;&ndash;&nbsp; <a href="<?= $basePathSafe ?>/refund-policy">Refund policy</a>
   &nbsp;&ndash;&nbsp; <a href="<?= $basePathSafe ?>/user-agreement">User agreement</a>
+  &nbsp;&ndash;&nbsp; <a href="<?= $basePathSafe ?>/legal/dpa">DPA</a>
+  &middot;
+  <a href="<?= $basePathSafe ?>/legal/sub-processors">Sub-processors</a>
+  &middot;
+  <a href="<?= $basePathSafe ?>/legal/security">Security</a>
 </footer>
 <div id="cookie-notice" class="cookie-notice" role="status" aria-live="polite">
   <span>We use essential cookies only when you sign in. No tracking or advertising.</span>
