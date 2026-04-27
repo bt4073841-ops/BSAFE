@@ -55,15 +55,18 @@ jobs:
       contents: write
 
     steps:
-      - uses: actions/checkout@v4
+      # Audit W10.7 / 3.7 P2: pin actions to commit SHAs (SOC2 / supply
+      # chain). Tag comments are advisory only; Dependabot manages the
+      # bumps and rewrites both the SHA and the comment.
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5  # v4
 
       - name: Setup .NET 8
-        uses: actions/setup-dotnet@v4
+        uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9  # v4
         with:
           dotnet-version: '8.0.x'
 
       - name: Setup MSBuild
-        uses: microsoft/setup-msbuild@v2
+        uses: microsoft/setup-msbuild@6fb02220983dee41ce7ae257b6f4d8f9bf5ed4ce  # v2
         with:
           msbuild-architecture: x64
 
@@ -208,7 +211,7 @@ jobs:
           }
 
       - name: Upload release artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4
         with:
           name: bsafe-release-${{ steps.ver.outputs.version }}
           path: ${{ runner.temp }}\release-stage\**
@@ -216,7 +219,7 @@ jobs:
 
       - name: Attach to GitHub Release (only on tag push)
         if: startsWith(github.ref, 'refs/tags/v')
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65  # v2
         with:
           files: |
             ${{ runner.temp }}/release-stage/*.msi

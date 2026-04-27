@@ -34,9 +34,10 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="..\bsafe_installer\BsafeFriendlyProgressText.wxs" />
-    <!-- Audit W8.7: align with WixToolset.Sdk (5.0.2) and Util.wixext (5.0.2). 5.0.1 was a stale pin from before the SDK bump. -->
-    <PackageReference Include="WixToolset.UI.wixext" Version="5.0.2" />
-    <PackageReference Include="WixToolset.Util.wixext" Version="5.0.2" />
+    <!-- Audit W8.7: aligned with WixToolset.Sdk (5.0.2) and Util.wixext.
+         W10.6: versions now centralised in Directory.Packages.props. -->
+    <PackageReference Include="WixToolset.UI.wixext" />
+    <PackageReference Include="WixToolset.Util.wixext" />
   </ItemGroup>
   <!-- When building the wixproj alone, build bsafe_manager if the exe is missing. -->
   <Target Name="BuildManagerPrereq" Condition="'$(BuildingSolutionFile)' != 'true' and '$(SolutionDir)' == '' and !Exists('$(BsafeArtifactRoot)\native\x64\Release\bsafe_manager.exe') and '$(Configuration)' != 'Debug'">

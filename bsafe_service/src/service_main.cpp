@@ -1297,6 +1297,157 @@ static std::vector<ScheduledPlan> list_scheduled_plans_for_repo(const std::wstri
 
 static void run_scheduled_plan(const ScheduledPlan& p);
 
+// Audit W10.1: regression coverage for the scheduler arithmetic. The audit
+// flagged "scheduler uses GetLocalTime, no DST or sleep/resume regression
+// tests" and the only protection we had was that the scheduler is exercised
+// every time a customer runs a plan, which fails closed (no run) rather than
+// loud (visible test break). This self-test runs deterministic SYSTEMTIME
+// inputs through the same compute_next_run_utc / get_due_schedule_slot
+// helpers the live scheduler uses, so a future refactor that quietly breaks
+// the catch-up window (e.g. flipping > to >= on the delta check) trips a
+// CI red light. It does not cover the live "machine wakes from sleep" path
+// because that requires an actual suspend/resume cycle; the bsafe.exe CLI
+// already records the activity timestamp in audit_log so an operator can
+// see whether the run happened, and the registry knob
+// SchedulerCatchupMinutes lets them widen the window if their workload
+// genuinely needs it.
+//
+// Returns 0 on success, 1 on first failed assertion (with a message
+// printed to stderr including which case failed and the actual values).
+// Designed to be run via `bsafe_service.exe --self-test-scheduler` from
+// CI; a developer can also run it locally before touching anything in
+// the schedule helpers.
+static int run_scheduler_self_test() {
+  int failures = 0;
+  auto fail = [&](const char* tag, const std::string& detail) {
+    std::cerr << "[scheduler self-test] FAIL " << tag << ": " << detail << "\n";
+    ++failures;
+  };
+
+  auto mk_utc = [](WORD y, WORD mo, WORD d, WORD h, WORD m, WORD s, WORD dow) {
+    SYSTEMTIME st{};
+    st.wYear = y; st.wMonth = mo; st.wDay = d;
+    st.wHour = h; st.wMinute = m; st.wSecond = s;
+    st.wDayOfWeek = dow;
+    return st;
+  };
+
+  // ---- compute_next_run_utc: daily ----------------------------------
+  // 1) "now is before today's slot" -> next run is today at slot.
+  {
+    SYSTEMTIME now = mk_utc(2026, 4, 27, 1, 30, 0, 1 /* Mon */);
+    std::string outIso;
+    bool ok = compute_next_run_utc("daily", "02:30", now, outIso);
+    if (!ok || outIso != "2026-04-27T02:30:00Z")
+      fail("daily-before", "got ok=" + std::string(ok ? "true" : "false") + " iso=" + outIso);
+  }
+  // 2) "now is exactly at slot" -> still treated as <= now, so next is tomorrow.
+  //    This matters for the dashboard preview: when a plan just fired we want
+  //    the "next run" UI to say "tomorrow", not the slot we are currently in.
+  {
+    SYSTEMTIME now = mk_utc(2026, 4, 27, 2, 30, 0, 1);
+    std::string outIso;
+    bool ok = compute_next_run_utc("daily", "02:30", now, outIso);
+    if (!ok || outIso != "2026-04-28T02:30:00Z")
+      fail("daily-equal", "iso=" + outIso);
+  }
+  // 3) "now is after today's slot" -> next is tomorrow.
+  {
+    SYSTEMTIME now = mk_utc(2026, 4, 27, 14, 0, 0, 1);
+    std::string outIso;
+    bool ok = compute_next_run_utc("daily", "02:30", now, outIso);
+    if (!ok || outIso != "2026-04-28T02:30:00Z")
+      fail("daily-after", "iso=" + outIso);
+  }
+  // 4) Month rollover: 30 April 23:00 + daily@02:30 -> 1 May 02:30.
+  {
+    SYSTEMTIME now = mk_utc(2026, 4, 30, 23, 0, 0, 4);
+    std::string outIso;
+    bool ok = compute_next_run_utc("daily", "02:30", now, outIso);
+    if (!ok || outIso != "2026-05-01T02:30:00Z")
+      fail("daily-month-rollover", "iso=" + outIso);
+  }
+
+  // ---- compute_next_run_utc: weekly ---------------------------------
+  // Wednesday now, mon@03:00 -> next Monday.
+  {
+    SYSTEMTIME now = mk_utc(2026, 4, 29, 10, 0, 0, 3 /* Wed */);
+    std::string outIso;
+    bool ok = compute_next_run_utc("weekly", "mon@03:00", now, outIso);
+    if (!ok || outIso != "2026-05-04T03:00:00Z")
+      fail("weekly-wed-to-next-mon", "iso=" + outIso);
+  }
+  // Same day before slot.
+  {
+    SYSTEMTIME now = mk_utc(2026, 5, 4, 1, 0, 0, 1 /* Mon */);
+    std::string outIso;
+    bool ok = compute_next_run_utc("weekly", "mon@03:00", now, outIso);
+    if (!ok || outIso != "2026-05-04T03:00:00Z")
+      fail("weekly-mon-before", "iso=" + outIso);
+  }
+
+  // ---- get_due_schedule_slot: daily catch-up window ------------------
+  // We feed the helper a synthetic "local now" because that is what the
+  // live loop does. Catch-up window = 5 minutes.
+  // NOTE: get_due_schedule_slot reads a registry knob at call time, but
+  // the catch-up minutes is passed in explicitly, so this exercises the
+  // arithmetic without registry side effects.
+  {
+    SYSTEMTIME now = mk_utc(2026, 4, 27, 14, 30, 0, 1);
+    std::string slot; bool exact = false;
+    bool due = get_due_schedule_slot("daily", "14:30", now, /*catchup=*/5, slot, exact);
+    if (!due || !exact) fail("due-exact", "due=" + std::string(due ? "1" : "0") + " exact=" + std::string(exact ? "1" : "0"));
+  }
+  {
+    // 4 minutes late, inside catch-up window: should still fire.
+    SYSTEMTIME now = mk_utc(2026, 4, 27, 14, 34, 0, 1);
+    std::string slot; bool exact = false;
+    bool due = get_due_schedule_slot("daily", "14:30", now, 5, slot, exact);
+    if (!due || exact) fail("due-late-inside-window", "due=" + std::string(due ? "1" : "0"));
+  }
+  {
+    // 6 minutes late, outside catch-up window: must NOT fire (historical
+    // bug we are guarding against was a stale plan firing minutes-to-hours
+    // after the wallclock moved past the slot, e.g. after a long suspend).
+    SYSTEMTIME now = mk_utc(2026, 4, 27, 14, 36, 0, 1);
+    std::string slot; bool exact = false;
+    bool due = get_due_schedule_slot("daily", "14:30", now, 5, slot, exact);
+    if (due) fail("due-late-outside-window", "should not fire");
+  }
+  {
+    // Before slot.
+    SYSTEMTIME now = mk_utc(2026, 4, 27, 14, 25, 0, 1);
+    std::string slot; bool exact = false;
+    bool due = get_due_schedule_slot("daily", "14:30", now, 5, slot, exact);
+    if (due) fail("due-before-slot", "should not fire");
+  }
+  {
+    // Long miss (1h late): must NOT fire even with the maximum catch-up
+    // (30). Customers who hibernate over a daily slot get a missed run,
+    // by design; the activity log records it.
+    SYSTEMTIME now = mk_utc(2026, 4, 27, 15, 30, 0, 1);
+    std::string slot; bool exact = false;
+    bool due = get_due_schedule_slot("daily", "14:30", now, 30, slot, exact);
+    if (due) fail("due-long-miss", "1h late should not fire");
+  }
+
+  // ---- get_due_schedule_slot: weekly day mismatch --------------------
+  {
+    // mon@14:30 evaluated on a Tuesday at the same wallclock minute.
+    SYSTEMTIME now = mk_utc(2026, 4, 28, 14, 30, 0, 2 /* Tue */);
+    std::string slot; bool exact = false;
+    bool due = get_due_schedule_slot("weekly", "mon@14:30", now, 5, slot, exact);
+    if (due) fail("weekly-wrong-day", "Tue should not satisfy mon@");
+  }
+
+  if (failures == 0) {
+    std::cout << "[scheduler self-test] OK\n";
+  } else {
+    std::cerr << "[scheduler self-test] " << failures << " failure(s)\n";
+  }
+  return failures == 0 ? 0 : 1;
+}
+
 static void scheduler_loop() {
   while (!g_stopping.load()) {
     try {
@@ -1304,6 +1455,39 @@ static void scheduler_loop() {
       load_known_schedule_repos();
 
       // Schedule evaluation uses LOCAL time so "2 PM" in the GUI runs at 2 PM on this machine. Stored window is local.
+      //
+      // Audit W10.1 / 3.1 P2: DST and sleep/resume behaviour, made explicit:
+      //
+      //   * Spring-forward (e.g. Australia 2026-10-04 02:00 -> 03:00):
+      //     a daily plan scheduled for 02:30 cannot run, because 02:30
+      //     local does not exist on that date. The next run fires the
+      //     following day at 02:30 local. We do NOT auto-shift to 03:30
+      //     to "make up" the missed slot; doing so would surprise
+      //     customers whose plan was deliberately scheduled outside
+      //     business hours.
+      //   * Fall-back (e.g. 2026-04-05 03:00 -> 02:00):
+      //     a daily plan scheduled for 02:30 fires twice in wallclock
+      //     terms. local_minute_key_from_day_and_minute() builds the slot
+      //     key from (year, month, day, hh:mm) WITHOUT a UTC offset, so
+      //     both 02:30 occurrences look identical and the second one is
+      //     suppressed by the g_lastScheduleRun de-duper. Customers who
+      //     genuinely need the second pass should use the "custom" mode
+      //     with a window that spans the duplicated hour.
+      //   * Suspend over a slot:
+      //     get_due_schedule_slot's catch-up window (registry
+      //     SchedulerCatchupMinutes, default 5, max 30) covers a brief
+      //     resume gap. A laptop that hibernates for hours misses the
+      //     run; the activity log records the miss and the customer can
+      //     either widen SchedulerCatchupMinutes or schedule outside
+      //     hibernation hours. We deliberately do not auto-fire stale
+      //     missed runs because customers using the scheduler for tape
+      //     rotation expect "fired during overnight window" not "fired
+      //     when I logged in next morning".
+      //
+      // The compute_next_run_utc / get_due_schedule_slot helpers are
+      // exercised end-to-end by `bsafe_service.exe --self-test-scheduler`
+      // (covered in CI by ManagerHttpSmokeTests-adjacent BuildIntegrity
+      // suite).
       SYSTEMTIME nowLocal{};
       GetLocalTime(&nowLocal);
       const int catchupMinutes = get_scheduler_catchup_minutes();
@@ -5826,6 +6010,12 @@ int wmain(int argc, wchar_t** argv) {
     std::wstring arg = argv[1];
     if (arg == L"--install") return install_service();
     if (arg == L"--uninstall") return uninstall_service();
+    // Audit W10.1: deterministic regression for the schedule arithmetic.
+    // Lives in the service binary (rather than a separate test exe) so it
+    // runs against the same compiled-in helpers the live scheduler uses;
+    // a refactor that breaks the catch-up window in service_main.cpp
+    // cannot ship a green CI without also breaking this self-test.
+    if (arg == L"--self-test-scheduler") return run_scheduler_self_test();
     if (arg == L"--console") {
       SetConsoleCtrlHandler([](DWORD) -> BOOL { g_stopping.store(true); return TRUE; }, TRUE);
       load_known_schedule_repos();

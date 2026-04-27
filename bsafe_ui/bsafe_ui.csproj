@@ -34,7 +34,7 @@
     <Description>BSAFE Recovery environment (WinPE / offline)</Description>
   </PropertyGroup>
   <ItemGroup>
-    <PackageReference Include="System.Management" Version="8.0.0" />
+    <PackageReference Include="System.Management" />
   </ItemGroup>
   <ItemGroup>
     <None Include="Assets\bsafe_gui.ico" />

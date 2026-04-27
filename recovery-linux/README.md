@@ -2,6 +2,8 @@
 
 **HTML documentation (full guide):** [`docs/developer/bsafe/BSAFE_LINUX_RECOVERY.html`](../docs/developer/bsafe/BSAFE_LINUX_RECOVERY.html) in the repo (browse on GitHub or open locally in a browser).
 
+**Persistence overlay (saving Wi-Fi etc. across reboots):** the ISO is **stateless by design**. See [`docs/developer/bsafe/RECOVERY_LINUX_PERSISTENCE.md`](../docs/developer/bsafe/RECOVERY_LINUX_PERSISTENCE.md) for the rationale, the trade-offs, and the supported manual procedure for operators who explicitly want a persistence partition on a specific USB stick.
+
 Minimal **live ISO** (on **Ubuntu/WSL** you get **Ubuntu** matching the host, e.g. noble; on **Debian** you get **bookworm**) with **Wi‑Fi** (**iwd** + **linux-firmware** / **firmware-linux**), **Ethernet**, **storage tools**, a **localhost web recovery UI** (browser kiosk, same flows as WinPE), plus a **text dialog** fallback. Use this alongside **WinPE** when you want Linux’s driver stack for wireless.
 
 ## Where everything lives (one `recovery-linux/` tree)

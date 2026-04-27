@@ -52,9 +52,10 @@
     <NativePrereqProjects Include="$(MSBuildThisFileDirectory)..\bsafe_service\bsafe_service.vcxproj" />
   </ItemGroup>
   <ItemGroup>
-    <!-- Audit W8.7: align with WixToolset.Sdk (5.0.2) and Util.wixext (5.0.2). 5.0.1 was a stale pin from before the SDK bump. -->
-    <PackageReference Include="WixToolset.UI.wixext" Version="5.0.2" />
-    <PackageReference Include="WixToolset.Util.wixext" Version="5.0.2" />
+    <!-- Audit W8.7: aligned with WixToolset.Sdk (5.0.2) and Util.wixext.
+         W10.6: versions now centralised in Directory.Packages.props. -->
+    <PackageReference Include="WixToolset.UI.wixext" />
+    <PackageReference Include="WixToolset.Util.wixext" />
   </ItemGroup>
   <!-- When building from solution (e.g. Service post-build), SolutionDir is set and native projects are already built; skip. When building wixproj alone, build native prereqs with MSBuild (dotnet build cannot build C++). -->
   <Target Name="BuildNativePrereqs" Condition="'$(BuildingSolutionFile)' != 'true' and '$(SolutionDir)' == '' and (!Exists('$(BsafeArtifactRoot)\native\x64\Release\bsafe.exe') or !Exists('$(BsafeArtifactRoot)\native\x64\Release\bsafe_service.exe'))">

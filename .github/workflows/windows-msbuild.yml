@@ -15,15 +15,51 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 90
     steps:
-      - uses: actions/checkout@v4
+      # Audit W10.7 / 3.7 P2: pin actions to commit SHAs.
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5  # v4
+
+      # Audit W10.5 / 3.7 P2: stamp every CI build with a real four-part
+      # version. Previously every artifact built in CI shipped with the
+      # Directory.Build.props fallback "0.1.0.0", which made VERSIONINFO
+      # useless for support triage ("which build is this?") and broke any
+      # chance of doing minor-version upgrades through MSI MajorUpgrade.
+      #
+      # Resolution rules:
+      #   * Tag push of the form refs/tags/vX.Y.Z[.W] -> use that exact
+      #     four-part version. We pad with .0 if the tag only has three
+      #     parts so VERSIONINFO is happy.
+      #   * Anything else (PR, branch push) -> 0.0.<run_number>.<run_attempt>
+      #     which is unique per CI invocation and cleanly sorts before any
+      #     real release tag.
+      #
+      # The value is exported as BSAFE_VERSION_OVERRIDE; Directory.Build.props
+      # reads it in the BsafeVersion default chain.
+      - name: Compute BsafeVersion
+        id: version
+        shell: pwsh
+        run: |
+          $ref = "${{ github.ref }}"
+          $runNum = "${{ github.run_number }}"
+          $runAttempt = "${{ github.run_attempt }}"
+          $version = $null
+          if ($ref -match '^refs/tags/v(\d+)\.(\d+)\.(\d+)(?:\.(\d+))?$') {
+            $major = $Matches[1]; $minor = $Matches[2]; $patch = $Matches[3]
+            $build = if ($Matches[4]) { $Matches[4] } else { '0' }
+            $version = "$major.$minor.$patch.$build"
+          } else {
+            $version = "0.0.$runNum.$runAttempt"
+          }
+          Write-Host "BSAFE_VERSION_OVERRIDE=$version"
+          "BSAFE_VERSION_OVERRIDE=$version" | Out-File -FilePath $env:GITHUB_ENV -Append
+          "version=$version" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
 
       - name: Setup .NET 8
-        uses: actions/setup-dotnet@v4
+        uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9  # v4
         with:
           dotnet-version: '8.0.x'
 
       - name: Setup MSBuild
-        uses: microsoft/setup-msbuild@v2
+        uses: microsoft/setup-msbuild@6fb02220983dee41ce7ae257b6f4d8f9bf5ed4ce  # v2
         with:
           msbuild-architecture: x64
 
@@ -46,7 +82,7 @@ jobs:
 
       - name: Cache vcpkg packages
         if: hashFiles('vcpkg.json') != ''
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830  # v4
         with:
           path: ${{ github.workspace }}\vcpkg-cache
           key: vcpkg-x64-windows-static-${{ hashFiles('vcpkg.json') }}
@@ -87,7 +123,7 @@ jobs:
         run: dotnet test tests\BSAFE.PeBuilder.Tests\BSAFE.PeBuilder.Tests.csproj -c Release --verbosity normal --results-directory "${{ github.workspace }}/artifacts/ci-test-results" --logger "trx;LogFileName=pebuilder.trx"
 
       - name: Upload test results
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4
         if: always()
         with:
           name: windows-test-results
