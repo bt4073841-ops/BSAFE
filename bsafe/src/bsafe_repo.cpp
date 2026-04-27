@@ -484,6 +484,16 @@ void AtomicManifest::commit() {
   committed_ = true;
 }
 
+void AtomicManifest::commit(PackStore* dependentStore) {
+  // Audit W11.1: ensure pack/index bytes are durable BEFORE the manifest
+  // rename. Otherwise a power loss after the rename can leave a committed
+  // manifest referencing pack bytes that never made it past the OS cache.
+  if (dependentStore) {
+    dependentStore->FlushPending();
+  }
+  commit();
+}
+
 bool WriteTextFileAtomic(const fs::path& finalPath, const std::string& text) {
   ensure_parent_dir(finalPath);
   fs::path tmp = finalPath;

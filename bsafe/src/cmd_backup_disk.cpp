@@ -165,12 +165,12 @@ static fs::path backup_diskmeta_manifest(const fs::path& repoRoot,
     backup_range(tailStart, metaSpan);
   }
 
-  // Audit W5.1: Flush pack/index BEFORE committing the manifest so the
-  // committed manifest can never reference pack bytes that are still buffered
-  // in the OS cache (lightweight PackStore otherwise only flushes in its
-  // destructor, which runs after manifest.commit()).
-  store.FlushPending();
-  manifest.commit();
+  // Audit W5.1 / W11.1: Flush pack/index BEFORE committing the manifest so
+  // the committed manifest can never reference pack bytes that are still
+  // buffered in the OS cache (lightweight PackStore otherwise only flushes
+  // in its destructor, which runs after manifest.commit()). The
+  // commit(&store) overload bakes this ordering in by construction.
+  manifest.commit(&store);
   return manifestFileName;
 }
 
@@ -260,9 +260,8 @@ static fs::path backup_partition_manifest(const fs::path& repoRoot,
     if (telemetryOutput && part.length > 0) Machine::progress(telemetryOutput, rel, part.length);
   }
 
-  // Audit W5.1: see backup_diskmeta_manifest for rationale.
-  store.FlushPending();
-  manifest.commit();
+  // Audit W5.1 / W11.1: see backup_diskmeta_manifest for rationale.
+  manifest.commit(&store);
   return manifestFileName;
 }
 
@@ -386,9 +385,8 @@ static fs::path backup_volume_raw_manifest(const fs::path& repoRoot,
     }
   }
 
-  // Audit W5.1: see backup_diskmeta_manifest for rationale.
-  store.FlushPending();
-  manifest.commit();
+  // Audit W5.1 / W11.1: see backup_diskmeta_manifest for rationale.
+  manifest.commit(&store);
   return manifestFileName;
 }
 

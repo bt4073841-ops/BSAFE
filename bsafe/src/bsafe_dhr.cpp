@@ -506,13 +506,25 @@ DhrResult PerformDhr(const std::wstring& outPath,
 
   result.driversInjected = injected;
   if (injected > 0) {
+    result.status = DhrStatus::Ok;
     result.ok = true;
     result.message = std::to_string(injected) + " driver(s) injected successfully.";
+    Log::Info("dhr", result.message);
   } else {
-    result.message = "No drivers were injected. The target hardware may already have "
-                     "compatible drivers, or no matching INFs were found in the driver folders.";
-    result.ok = true; // Not a failure: the restore itself is fine.
+    // Audit W11.3: do NOT silently report this as ok. The caller (W5.2
+    // dhr_zero_drivers_is_fatal) decides whether to fail the restore based
+    // on operator opt-out (--allow-no-drivers), but the engine result must
+    // tell the truth: zero drivers landed, so this restore is *probably*
+    // unbootable on dissimilar hardware. Logging at WARN, not INFO.
+    result.status = DhrStatus::NoDriversInjected;
+    result.ok = false;
+    result.message = "DHR injected 0 drivers. Either the target hardware "
+                     "already has compatible in-box drivers, or none of the "
+                     "INFs in the driver folder(s) match the target. Boot "
+                     "on dissimilar hardware will likely fail with "
+                     "INACCESSIBLE_BOOT_DEVICE; pass --allow-no-drivers to "
+                     "explicitly accept this risk.";
+    Log::Warn("dhr", result.message);
   }
-  Log::Info("dhr", result.message);
   return result;
 }

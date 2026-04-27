@@ -82,6 +82,8 @@ private:
   std::shared_ptr<std::thread> hbThread_;
 };
 
+class PackStore; // fwd decl for AtomicManifest::commit(PackStore*)
+
 class AtomicManifest {
 public:
   AtomicManifest(const fs::path& finalPath, const fs::path& tempDir, bool resume, bool keepOnFailure);
@@ -93,6 +95,23 @@ public:
   void write_line(const std::string& line);
   void flush();
   void commit();
+
+  // Audit W11.1 P0: explicit durability dependency. When a manifest references
+  // chunks that were just written to a PackStore, the caller must guarantee
+  // the pack and index bytes are durably on disk *before* the manifest is
+  // renamed into place; otherwise a power loss after the rename can leave a
+  // committed manifest pointing at torn/zero-length pack bytes.
+  //
+  // This overload bakes the invariant into the call site: the PackStore is
+  // flushed (FlushPending or Finalize) and only then is the manifest
+  // committed. Use this whenever the manifest's chunk references depend on
+  // writes that have not been Finalize()'d yet (e.g. the lightweight disk
+  // backup intermediate manifests). For paths where the caller has already
+  // called Finalize() (whole-volume backup) the no-arg commit() is fine; for
+  // synthetic manifests that only reference pre-existing chunks, no flush is
+  // needed (pass nullptr or use the no-arg overload).
+  void commit(PackStore* dependentStore);
+
   fs::path tmp_path() const { return tmpPath_; }
 
 
