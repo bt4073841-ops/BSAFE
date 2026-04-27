@@ -1,3 +1,14 @@
+# BSAFE Software security disclosure policy.
+# https://www.rfc-editor.org/rfc/rfc9116
+#
+# Audit W12.D: published per the April 2026 security audit's commercial-gap
+# section. Researchers reporting through this address are eligible for the
+# triage SLA documented in /SECURITY.md in the BSAFE source repository.
+
 Contact: mailto:security@bsafesoft.com
 Expires: 2027-12-31T23:59:59Z
+Encryption: https://www.bsafesoft.com/.well-known/pgp-key.txt
 Preferred-Languages: en
+Canonical: https://www.bsafesoft.com/.well-known/security.txt
+Policy: https://www.bsafesoft.com/security
+Acknowledgments: https://www.bsafesoft.com/security/hall-of-fame
