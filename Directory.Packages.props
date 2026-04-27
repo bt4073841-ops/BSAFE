@@ -46,7 +46,7 @@
     <PackageVersion Include="Xunit.SkippableFact" Version="1.5.23" />
 
     <!-- Runtime libs used by the WPF agent UI. -->
-    <PackageVersion Include="System.Management" Version="8.0.0" />
+    <PackageVersion Include="System.Management" Version="10.0.7" />
 
     <!-- WiX extensions used by every installer. Audit 3.6 P2 noted that
          keeping these two in lockstep is the difference between a clean
