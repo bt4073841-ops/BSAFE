@@ -78,7 +78,7 @@ if ($cmd === 'show-site-url') {
 
 $mutating = in_array($cmd, ['create-user', 'create-admin', 'create-license', 'revoke-machine', 'update-license-seats', 'disable-mfa', 'set-site-url'], true);
 if ($mutating) {
-    require_admin_secret($adminSecret ?? '', true);
+    require_admin_secret((string)($adminSecret ?: ''), true);
 }
 
 if ($cmd === 'create-user') {

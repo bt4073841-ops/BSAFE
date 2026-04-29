@@ -28,6 +28,7 @@ mkdir -p /etc/network/interfaces.d 2>/dev/null || true
 echo "9999-bsafe.chroot: ensured /etc/network (stub if needed)" >&2
 
 chmod 0755 /usr/local/sbin/bsafe-openbox-autostart 2>/dev/null || true
+chmod 0755 /usr/local/sbin/bsafe-kiosk-shell 2>/dev/null || true
 chmod 0755 /usr/local/sbin/bsafe-boot-milestones.sh 2>/dev/null || true
 chmod 0755 /usr/local/sbin/bsafe-wait-recovery-web.sh 2>/dev/null || true
 chmod 0755 /usr/local/sbin/bsafe-nodm-xsession 2>/dev/null || true
@@ -42,6 +43,7 @@ chmod 0755 /usr/local/sbin/bsafe-x-session-setup 2>/dev/null || true
 if [ -x /usr/bin/bsafe-recovery ]; then
   ln -sf bsafe-recovery /usr/bin/bsafe 2>/dev/null || true
 fi
+chmod 0755 /usr/local/sbin/bsafe-usb-automount 2>/dev/null || true
 chmod 0755 /usr/local/sbin/bsafe-wifi-status 2>/dev/null || true
 chmod 0755 /usr/bin/bsafe-diag 2>/dev/null || true
 chmod 0755 /usr/bin/bsafe-recovery 2>/dev/null || true
@@ -67,9 +69,11 @@ for f in \
   /etc/systemd/system/bsafe-boot-milestones.service \
   /etc/systemd/system/bsafe-gui-teardown.service \
   /etc/systemd/system/bsafe-graphical-vt.service \
+  /etc/systemd/system/bsafe-usb-automount@.service \
   /etc/systemd/system/lightdm.service.d/bsafe-after-web.conf; do
   [ -f "$f" ] && chmod 0644 "$f"
 done
+[ -f /etc/udev/rules.d/99-bsafe-usb-automount.rules ] && chmod 0644 /etc/udev/rules.d/99-bsafe-usb-automount.rules
 [ -f /etc/sysctl.d/99-bsafe-userns.conf ] && chmod 0644 /etc/sysctl.d/99-bsafe-userns.conf
 # systemd and POSIX sh reject carriage returns; strip CRLF if includes were edited on Windows.
 for f in \
@@ -77,13 +81,17 @@ for f in \
   /etc/systemd/system/bsafe-boot-milestones.service \
   /etc/systemd/system/bsafe-gui-teardown.service \
   /etc/systemd/system/bsafe-graphical-vt.service \
+  /etc/systemd/system/bsafe-usb-automount@.service \
   /etc/systemd/system/lightdm.service.d/bsafe-after-web.conf \
   /etc/systemd/logind.conf.d/bsafe.conf \
   /etc/sysctl.d/99-bsafe-userns.conf \
   /etc/sudoers.d/bsafe-live \
+  /etc/udev/rules.d/99-bsafe-usb-automount.rules \
+  /usr/local/sbin/bsafe-usb-automount \
   /usr/local/sbin/bsafe-wait-recovery-web.sh \
   /usr/local/sbin/bsafe-boot-milestones.sh \
   /usr/local/sbin/bsafe-openbox-autostart \
+  /usr/local/sbin/bsafe-kiosk-shell \
   /usr/local/sbin/bsafe-nodm-xsession \
   /usr/local/sbin/bsafe-lightdm-session \
   /usr/local/sbin/bsafe-x-session-setup \
@@ -93,11 +101,21 @@ done
 [ -f /etc/lightdm/lightdm.conf.d/70-bsafe-autologin.conf ] && chmod 0644 /etc/lightdm/lightdm.conf.d/70-bsafe-autologin.conf
 [ -f /etc/lightdm/lightdm-gtk-greeter.conf.d/99-bsafe-splash.conf ] && chmod 0644 /etc/lightdm/lightdm-gtk-greeter.conf.d/99-bsafe-splash.conf
 [ -f /etc/sudoers.d/bsafe-live ] && chmod 0440 /etc/sudoers.d/bsafe-live
-# Match WinPE-style Openbox chrome (usr/share/themes/Bsafe).
+# iwd reads /etc/iwd/main.conf as a key=value INI file; CR carriage returns
+# from Windows-edited includes break the parser ("garbage at end of line"),
+# leaving Wi-Fi associated but with no DHCP / DNS.
+if [ -f /etc/iwd/main.conf ]; then
+  sed -i 's/\r$//' /etc/iwd/main.conf 2>/dev/null || true
+  chmod 0644 /etc/iwd/main.conf 2>/dev/null || true
+fi
+# Match WinPE-style Openbox chrome (usr/share/themes/Bsafe). The shipped rc.xml under
+# config/includes already declares <name>Bsafe</name>, the WinPE 1040x620 window rules,
+# and kiosk-escape keybindings. The block here only does post-build hardening that has
+# to happen inside the chroot (e.g. neutralising root-menu mousebinds) and validates
+# the result with xmllint.
 if [ -f /etc/xdg/openbox/rc.xml ] && [ -d /usr/share/themes/Bsafe/openbox-3 ]; then
+  # Belt-and-braces: if a forked rc.xml ever falls back to Clearlooks, force Bsafe.
   sed -i 's/<name>Clearlooks<\/name>/<name>Bsafe<\/name>/' /etc/xdg/openbox/rc.xml
-  # Drop the leading "N" (app icon); Epiphany/GTK often show a generic or wrong pixmap there.
-  sed -i 's/<titleLayout>NLIMC<\/titleLayout>/<titleLayout>LIMC<\/titleLayout>/' /etc/xdg/openbox/rc.xml
   # Kiosk lock-down: one desktop only (no workspace switching).
   sed -i -E 's|(<desktops>[[:space:]]*<number>)[0-9]+(</number>)|\11\2|' /etc/xdg/openbox/rc.xml 2>/dev/null || true
   # Disable root-menu on right click. Do NOT delete from <context name="Root">: that corrupts XML
@@ -109,9 +127,11 @@ if [ -f /etc/xdg/openbox/rc.xml ] && [ -d /usr/share/themes/Bsafe/openbox-3 ]; t
     # Some themes bind Middle on the root window to cycle windows or drag-resize; neutralize common Root-only Middle presses.
     perl -0777 -i -pe 's@<mousebind\s+button="Middle"\s+action="Press">\s*<action\s+name="Lower">\s*<below>another</below>\s*</action>\s*</mousebind>@<mousebind button="Middle" action="Press"><action name="Execute"><execute>/bin/true</execute></action></mousebind>@gs' /etc/xdg/openbox/rc.xml 2>/dev/null || true
   fi
-  # Kiosk: all windows open fullscreen, undecorated. Catches every browser variant.
+  # Kill any stale "<application class=\"*\">...fullscreen yes...</application>" wildcard
+  # block from older builds: it overrode the per-class WinPE geometry and forced every
+  # browser back to undecorated fullscreen.
   if command -v perl >/dev/null 2>&1; then
-    perl -0777 -i -pe 's@(</applications>)@<application class="*">\n    <decor>no</decor>\n    <fullscreen>yes</fullscreen>\n    <maximized>yes</maximized>\n  </application>\n$1@s' /etc/xdg/openbox/rc.xml 2>/dev/null || true
+    perl -0777 -i -pe 's@\s*<application\s+class="\*">.*?</application>\s*@@gs' /etc/xdg/openbox/rc.xml 2>/dev/null || true
   fi
   if command -v xmllint >/dev/null 2>&1; then
     xmllint --noout /etc/xdg/openbox/rc.xml 2>/dev/null || echo "9999-bsafe.chroot: WARNING: rc.xml failed xmllint (check Openbox edits)." >&2
@@ -230,8 +250,8 @@ PLYMOUTHDCF
       update-alternatives --set default.plymouth "$BSPLY" 2>/dev/null || true
     fi
   fi
-  # Prevent systemd from auto-quitting Plymouth before our kiosk autostart paints feh.
-  # bsafe-openbox-autostart calls "plymouth quit" after feh so there is no black gap.
+  # Prevent systemd from auto-quitting Plymouth before X paints the BSAFE root splash.
+  # bsafe-x-session-setup calls "plymouth quit" after feh so there is no OEM-logo gap.
   mkdir -p /etc/systemd/system
   for u in plymouth-quit plymouth-quit-wait; do
     ln -sf /dev/null "/etc/systemd/system/${u}.service"
@@ -273,6 +293,10 @@ if [ -d /home/user ]; then
     install -d -m0755 -o user -g user /home/user/.config/gtk-3.0
     install -m0644 -o user -g user /etc/skel/.config/gtk-3.0/gtk.css /home/user/.config/gtk-3.0/gtk.css
   fi
+  if [ -f /etc/skel/.config/gtk-3.0/bookmarks ]; then
+    install -d -m0755 -o user -g user /home/user/.config/gtk-3.0
+    install -m0644 -o user -g user /etc/skel/.config/gtk-3.0/bookmarks /home/user/.config/gtk-3.0/bookmarks
+  fi
   if [ -f /etc/skel/.config/gtk-4.0/gtk.css ]; then
     install -d -m0755 -o user -g user /home/user/.config/gtk-4.0
     install -m0644 -o user -g user /etc/skel/.config/gtk-4.0/gtk.css /home/user/.config/gtk-4.0/gtk.css
@@ -298,6 +322,9 @@ printf '%s\n' "BSAFE recovery Linux live image. Expect: /usr/bin/bsafe-recovery 
   echo "/etc/systemd/system/bsafe-gui-teardown.service"
   echo "/etc/systemd/logind.conf.d/bsafe.conf"
   echo "/etc/sysctl.d/99-bsafe-userns.conf"
+  echo "/etc/udev/rules.d/99-bsafe-usb-automount.rules"
+  echo "/etc/systemd/system/bsafe-usb-automount@.service"
+  echo "/usr/local/sbin/bsafe-usb-automount"
   echo "/usr/local/sbin/bsafe-wifi-status"
   echo "/usr/bin/bsafe-diag"
   echo "/opt/bsafe-recovery-web/server.py"
@@ -317,6 +344,7 @@ printf '%s\n' "BSAFE recovery Linux live image. Expect: /usr/bin/bsafe-recovery 
   echo "/etc/skel/.config/openbox/environment"
   echo "/etc/skel/.config/gtk-3.0/settings.ini"
   echo "/etc/skel/.config/gtk-3.0/gtk.css"
+  echo "/etc/skel/.config/gtk-3.0/bookmarks"
   echo "/etc/skel/.config/gtk-4.0/gtk.css"
   echo "/usr/share/bsafe-recovery/picom.conf"
   echo "/usr/share/themes/Bsafe/openbox-3/themerc"

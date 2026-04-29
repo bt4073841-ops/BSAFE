@@ -15,19 +15,7 @@ if [ -x /usr/local/sbin/bsafe-openbox-autostart ]; then
     nohup /usr/local/sbin/bsafe-openbox-autostart >>/tmp/bsafe-openbox.log 2>&1 &
   fi
 fi
-# Maximize (not fullscreen) so the Openbox title bar stays visible and matches the web UI frame.
-nohup sh >>/tmp/bsafe-wmctrl.log 2>&1 <<'WMCTRL' &
-sleep 1.5
-i=0
-while [ "$i" -lt 40 ]; do
-  for pat in Chromium chromium "Google Chrome" Firefox firefox Epiphany epiphany Web "GNOME Web" org.gnome.Epiphany; do
-    wid=$(wmctrl -l 2>/dev/null | grep -i "$pat" | head -n 1 | awk '{print $1}')
-    if [ -n "$wid" ]; then
-      wmctrl -i -r "$wid" -b remove,fullscreen 2>/dev/null || true
-      wmctrl -i -r "$wid" -b add,maximized_vert,maximized_horz 2>/dev/null && exit 0
-    fi
-  done
-  i=$((i + 1))
-  sleep 0.35
-done
-WMCTRL
+# bsafe-openbox-autostart now sizes the kiosk to match the WinPE BSAFE Recovery window
+# (1040x620 centered) and Openbox rc.xml pins the window class to that geometry. The old
+# wmctrl --add,maximized loop here would override that and stretch the browser back to
+# fullscreen, so it is intentionally gone.

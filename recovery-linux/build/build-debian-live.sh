@@ -113,7 +113,9 @@ bsafe_bootappend_live() {
     # when Plymouth quits with --retain-splash.
     # console=tty1 forces all kernel/systemd text to VT1; X owns VT7 alone so
     # no service log can clobber the splash plane during early userspace.
-    mid="quiet splash loglevel=1 rd.systemd.show_status=false systemd.show_status=no vt.handoff=7 console=tty1"
+    # bgrt_disable stops Linux/Plymouth handoff gaps from reusing the OEM UEFI
+    # boot logo (seen as a second Dell logo on some laptops).
+    mid="quiet splash loglevel=1 rd.systemd.show_status=false systemd.show_status=no vt.handoff=7 console=tty1 bgrt_disable"
   fi
   # Default: no console=ttyS0 (that makes the VGA console idle in QEMU until X; use
   # BSAFE_LIVE_SERIAL_CONSOLE=1 for serial-only debugging).
@@ -536,6 +538,10 @@ iproute2
 isc-dhcp-client
 # live-boot init writes /etc/network/interfaces; without ifupdown, /etc/network may be missing and /init aborts.
 ifupdown
+# resolvconf updates /etc/resolv.conf when iwd learns DHCP DNS (see /etc/iwd/main.conf:
+# NameResolvingService=resolvconf). Without it, Wi-Fi associates and gets an IP, but
+# nslookup / SMB hostname mounts fail because resolv.conf stays empty.
+resolvconf
 cifs-utils
 
 # Storage / disks
@@ -603,8 +609,17 @@ feh
 plymouth
 # Compositor: rounded window corners so kiosk windows match polished WinPE-style chrome.
 picom
+# Kiosk shell: bsafe-kiosk-shell (Python + GTK3 + WebKit2GTK) renders the recovery web
+# UI in a 1040x620 centered window with no URL bar / toolbar / dev-tools and no F11
+# escape, exactly like the WinPE BSAFE Recovery WPF window. WebKit2GTK is already on
+# the image (epiphany-browser pulls it in); python3-gi + gir1.2-webkit2-4.1 are the
+# only extras needed to drive it from Python. Chromium / Epiphany remain as fallbacks
+# for systems where the kiosk shell fails to start.
+python3-gi
+gir1.2-webkit2-4.1
+gir1.2-gtk-3.0
 # Ubuntu noble+: "chromium" / "chromium-browser" are often snap-only stubs (no snapd on this live image).
-# Epiphany from .deb is the supported kiosk browser; 9999-bsafe.chroot purges snap stub packages on Ubuntu.
+# Epiphany from .deb is the secondary fallback; 9999-bsafe.chroot purges snap stub packages on Ubuntu.
 chromium
 epiphany-browser
 gnome-keyring
@@ -646,6 +661,10 @@ iproute2
 isc-dhcp-client
 # live-boot init writes /etc/network/interfaces; without ifupdown, /etc/network may be missing and /init aborts.
 ifupdown
+# resolvconf updates /etc/resolv.conf when iwd learns DHCP DNS (see /etc/iwd/main.conf:
+# NameResolvingService=resolvconf). Without it, Wi-Fi associates and gets an IP, but
+# nslookup / SMB hostname mounts fail because resolv.conf stays empty.
+resolvconf
 cifs-utils
 
 # Storage / disks
@@ -707,6 +726,14 @@ x11-apps
 feh
 plymouth
 picom
+# Kiosk shell: bsafe-kiosk-shell (Python + GTK3 + WebKit2GTK) renders the recovery web
+# UI in a 1040x620 centered window with no URL bar / toolbar / dev-tools and no F11
+# escape, exactly like the WinPE BSAFE Recovery WPF window. WebKit2GTK is already on
+# the image (epiphany-browser pulls it in); python3-gi + gir1.2-webkit2-4.1 are the
+# only extras needed to drive it from Python.
+python3-gi
+gir1.2-webkit2-4.1
+gir1.2-gtk-3.0
 # Real .deb Chromium on Debian; Epiphany is the reliable fallback when Chromium is absent or misbehaves.
 chromium
 firefox-esr
@@ -780,7 +807,7 @@ BSAFE_CMAKE_BUILD="$WORK/bsafe-recovery-cmake-build"
 if [ "${BSAFE_LB_KEEP_WORK:-0}" != "1" ]; then
   rm -rf "$BSAFE_CMAKE_BUILD"
 fi
-cmake -S "$BSAFE_CLI_SRC" -B "$BSAFE_CMAKE_BUILD" -DCMAKE_BUILD_TYPE=Release
+cmake -S "$BSAFE_CLI_SRC" -B "$BSAFE_CMAKE_BUILD" -DCMAKE_BUILD_TYPE=Release -DBSAFE_VERSION_STR="${BSAFE_VERSION_OVERRIDE:-0.1.0.0}"
 cmake --build "$BSAFE_CMAKE_BUILD" --parallel "$(nproc 2>/dev/null || getconf _NPROCESSORS_ONLN 2>/dev/null || echo 4)"
 mkdir -p config/includes.chroot_after_packages/usr/bin
 if [ ! -x "$BSAFE_CMAKE_BUILD/bsafe-recovery" ]; then

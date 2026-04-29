@@ -92,7 +92,7 @@ require_once __DIR__ . '/includes/admin_session.php';
 require_once __DIR__ . '/includes/admin_resolve.php';
 require_once __DIR__ . '/includes/validation.php';
 
-$adminSecret = bsafe_resolve_admin_secret($store) ?? $cfg['admin_secret'] ?? getenv('BSAFE_ADMIN_SECRET');
+$adminSecret = bsafe_resolve_admin_secret($store) ?? $cfg['admin_secret'] ?? (getenv('BSAFE_ADMIN_SECRET') ?: null);
 $plans = [
     ['id' => 'trial', 'name' => 'Trial'],
     ['id' => 'home', 'name' => 'Home'],

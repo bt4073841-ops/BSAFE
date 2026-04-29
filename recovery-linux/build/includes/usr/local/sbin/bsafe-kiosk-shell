@@ -1,0 +1,248 @@
+#!/usr/bin/env python3
+"""bsafe-kiosk-shell: WinPE-style WebKitGTK kiosk for the BSAFE recovery web UI.
+
+Mirrors the BSAFE Recovery WPF window from the Windows side (bsafe_ui.MainWindow,
+dark "BSAFE Recovery" title bar, ResizeMode=NoResize) so the Linux recovery boot
+CD looks and behaves like its WinPE counterpart:
+
+  * Single GTK window, dark "BSAFE Recovery" title bar, centered on the primary
+    monitor.
+  * Window size scales with the screen so it is always large enough to read but
+    never bigger than it needs to be:
+        target = clamp(screen * 0.72, 1040..1600 wide and 620..1000 tall)
+    On displays smaller than the floor we shrink to (screen - 80px) margins so
+    the chrome never falls off-screen.
+  * NOT resizable; not fullscreen; no F11 toggle. Openbox rc.xml swallows F11
+    and other browser-escape shortcuts so users cannot get a URL bar.
+  * No URL bar, no toolbar, no menu bar, no right-click context menu, no dev
+    tools, no zoom shortcuts. WebKit2GTK by itself draws zero browser chrome.
+
+Configurable via environment (overrides the auto-sizing):
+
+  BSAFE_KIOSK_URL       URL to load (default http://127.0.0.1:8765/)
+  BSAFE_KIOSK_WIDTH     Window width  (auto = screen * 0.72 clamped to 1040..1600)
+  BSAFE_KIOSK_HEIGHT    Window height (auto = screen * 0.78 clamped to  620..1000)
+  BSAFE_KIOSK_DEV       1 = enable WebKit dev tools (debugging only)
+"""
+from __future__ import annotations
+
+import os
+import sys
+
+import gi  # type: ignore[import-not-found]
+
+gi.require_version("Gtk", "3.0")
+gi.require_version("WebKit2", "4.1")
+from gi.repository import GLib, Gdk, Gtk, WebKit2  # type: ignore[import-not-found]  # noqa: E402
+
+DEFAULT_URL = "http://127.0.0.1:8765/"
+APP_ID = "com.bsafesoft.recovery.Kiosk"
+
+# Window size envelope. Floor matches the WinPE BSAFE Recovery window so the
+# layout never has to cope with anything narrower than the Windows side. Ceiling
+# keeps things readable on 4K monitors without looking ugly (a giant single
+# window on a 27" 4K screen wastes screen real estate when the UI was designed
+# around a 1040x620 dialog).
+WIDTH_MIN = 1040
+WIDTH_MAX = 1600
+HEIGHT_MIN = 620
+HEIGHT_MAX = 1000
+
+# Fraction of the screen we aim to cover when auto-sizing. Slightly taller than
+# wide so the cards/tables inside the recovery UI get the vertical room they
+# really need.
+SCREEN_FRACTION_W = 0.72
+SCREEN_FRACTION_H = 0.78
+
+# Hard outer margins (pixels) we always leave around the window even when the
+# screen is smaller than the floor (e.g. 1024x768 PE/QEMU framebuffers).
+EDGE_MARGIN_W = 40
+EDGE_MARGIN_H = 80
+
+
+def _env_int(name: str, fallback: int | None = None) -> int | None:
+    raw = os.environ.get(name)
+    if not raw:
+        return fallback
+    try:
+        value = int(raw, 10)
+        return value if value > 0 else fallback
+    except (TypeError, ValueError):
+        return fallback
+
+
+def _detect_screen_size() -> tuple[int, int]:
+    """Return the primary monitor's logical size in pixels.
+
+    Falls back to (1280, 800) when Gdk has not finished initialising or no
+    monitor info is available, which keeps the auto-sizing math sane on the
+    very minimal X11 stacks shipped on the recovery ISO.
+    """
+    try:
+        display = Gdk.Display.get_default()
+        if display is None:
+            return (1280, 800)
+        # get_primary_monitor() returns the primary; otherwise the first.
+        monitor = display.get_primary_monitor() or display.get_monitor(0)
+        if monitor is None:
+            return (1280, 800)
+        rect = monitor.get_geometry()
+        w = int(rect.width) if rect.width else 1280
+        h = int(rect.height) if rect.height else 800
+        if w <= 0 or h <= 0:
+            return (1280, 800)
+        return (w, h)
+    except Exception:
+        return (1280, 800)
+
+
+def _clamp(value: int, lo: int, hi: int) -> int:
+    if value < lo:
+        return lo
+    if value > hi:
+        return hi
+    return value
+
+
+def _resolve_window_size(screen_w: int, screen_h: int) -> tuple[int, int]:
+    """Pick a kiosk window size that fits the screen well.
+
+    Algorithm (KISS):
+      target = round(screen * fraction)
+      target = clamp(target, [floor, ceiling])
+      if target > screen - margin: shrink to fit (small screens win)
+    """
+    target_w = int(round(screen_w * SCREEN_FRACTION_W))
+    target_h = int(round(screen_h * SCREEN_FRACTION_H))
+
+    target_w = _clamp(target_w, WIDTH_MIN, WIDTH_MAX)
+    target_h = _clamp(target_h, HEIGHT_MIN, HEIGHT_MAX)
+
+    # On a 1024x768 framebuffer, even WIDTH_MIN (1040) is too wide. Shrink the
+    # window so it stays inside the screen with a small margin.
+    if target_w > screen_w - EDGE_MARGIN_W:
+        target_w = max(640, screen_w - EDGE_MARGIN_W)
+    if target_h > screen_h - EDGE_MARGIN_H:
+        target_h = max(480, screen_h - EDGE_MARGIN_H)
+
+    return (target_w, target_h)
+
+
+def _final_size() -> tuple[int, int]:
+    """Resolve the final width/height honouring env overrides."""
+    screen_w, screen_h = _detect_screen_size()
+    auto_w, auto_h = _resolve_window_size(screen_w, screen_h)
+    width = _env_int("BSAFE_KIOSK_WIDTH", auto_w) or auto_w
+    height = _env_int("BSAFE_KIOSK_HEIGHT", auto_h) or auto_h
+    return (width, height)
+
+
+def main() -> int:
+    url = (os.environ.get("BSAFE_KIOSK_URL") or DEFAULT_URL).strip() or DEFAULT_URL
+    dev_mode = os.environ.get("BSAFE_KIOSK_DEV", "0") == "1"
+
+    width, height = _final_size()
+
+    # Setting program name / WM class makes Openbox's <application class="bsafe-kiosk">
+    # rule match this window so the WinPE-shaped layout (decor=yes, fullscreen=no,
+    # centered position) is applied before the first frame paints.
+    GLib.set_prgname("bsafe-kiosk")
+    GLib.set_application_name("BSAFE Recovery")
+
+    window = Gtk.Window(type=Gtk.WindowType.TOPLEVEL)
+    window.set_title("BSAFE Recovery")
+    window.set_wmclass("bsafe-kiosk", "BSAFEKiosk")
+    window.set_default_size(width, height)
+    window.set_size_request(width, height)
+    window.set_resizable(False)
+    window.set_position(Gtk.WindowPosition.CENTER)
+    window.set_skip_taskbar_hint(True)
+    window.set_skip_pager_hint(True)
+    window.set_role(APP_ID)
+
+    webview = WebKit2.WebView()
+    settings = webview.get_settings()
+    settings.set_enable_developer_extras(bool(dev_mode))
+    settings.set_enable_page_cache(False)
+    settings.set_enable_javascript(True)
+    settings.set_enable_smooth_scrolling(True)
+    # Recovery is a local intranet app; HTML5 storage / mediastream are unused.
+    settings.set_enable_html5_database(False)
+    settings.set_enable_html5_local_storage(True)
+    settings.set_javascript_can_access_clipboard(False)
+
+    # No right-click context menu (would expose Inspect / View Source).
+    webview.connect("context-menu", lambda *_args: True)
+
+    # Block any new-window / popup attempts (kiosk has no second window).
+    webview.connect("create", lambda *_args: None)
+
+    webview.load_uri(url)
+
+    window.add(webview)
+    window.connect("destroy", Gtk.main_quit)
+    window.connect(
+        "key-press-event",
+        lambda _w, event: _swallow_kiosk_keys(event),
+    )
+    window.show_all()
+
+    Gtk.main()
+    return 0
+
+
+def _swallow_kiosk_keys(event) -> bool:
+    """Belt-and-braces backup to Openbox: refuse F11 / Ctrl+L / Ctrl+T / etc."""
+    keyval = event.keyval
+    state = event.state & (
+        Gdk.ModifierType.CONTROL_MASK
+        | Gdk.ModifierType.SHIFT_MASK
+        | Gdk.ModifierType.MOD1_MASK
+    )
+    ctrl = bool(state & Gdk.ModifierType.CONTROL_MASK)
+    shift = bool(state & Gdk.ModifierType.SHIFT_MASK)
+    alt = bool(state & Gdk.ModifierType.MOD1_MASK)
+
+    if keyval in (Gdk.KEY_F11, Gdk.KEY_F12):
+        return True
+    if alt and keyval == Gdk.KEY_F4:
+        return True
+    if ctrl and keyval in (
+        Gdk.KEY_l,
+        Gdk.KEY_t,
+        Gdk.KEY_n,
+        Gdk.KEY_w,
+        Gdk.KEY_q,
+        Gdk.KEY_o,
+        Gdk.KEY_u,
+        Gdk.KEY_h,
+        Gdk.KEY_j,
+        Gdk.KEY_d,
+        Gdk.KEY_p,
+        Gdk.KEY_r,
+        Gdk.KEY_plus,
+        Gdk.KEY_minus,
+        Gdk.KEY_0,
+    ):
+        return True
+    if ctrl and shift and keyval in (
+        Gdk.KEY_I,
+        Gdk.KEY_J,
+        Gdk.KEY_R,
+        Gdk.KEY_N,
+        Gdk.KEY_T,
+        Gdk.KEY_W,
+        Gdk.KEY_O,
+    ):
+        return True
+    return False
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except Exception as exc:  # noqa: BLE001
+        sys.stderr.write(
+            "bsafe-kiosk-shell: fatal: {0}: {1}\n".format(type(exc).__name__, exc)
+        )
+        sys.exit(2)

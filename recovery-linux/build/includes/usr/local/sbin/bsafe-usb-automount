@@ -1,0 +1,75 @@
+#!/bin/sh
+# bsafe-usb-automount: mount a USB block device under /media/bsafe.
+# Called by systemd (via udev bsafe-usb-automount@%k.service) with /dev/KNAME.
+# Runs as root; no sudo needed.
+set -e
+
+DEVNAME="${1:-}"
+[ -n "$DEVNAME" ] || exit 0
+
+# The device node may not be fully initialised at the moment udev fires;
+# give the kernel a moment then bail if it still has not appeared.
+if [ ! -b "$DEVNAME" ]; then
+    sleep 1
+    [ -b "$DEVNAME" ] || exit 0
+fi
+
+# Detect filesystem type.
+FSTYPE="$(lsblk -n -o FSTYPE "$DEVNAME" 2>/dev/null | head -1 | tr -d '[:space:]')"
+[ -n "$FSTYPE" ] || exit 0
+
+# Only handle filesystems we know are safe to mount in a recovery context.
+case "$FSTYPE" in
+    vfat|fat|fat16|fat32|exfat|ntfs|ntfs3|fuseblk|ext2|ext3|ext4|xfs|btrfs) ;;
+    *) exit 0 ;;
+esac
+
+# Skip if already mounted anywhere.
+if grep -qF " $DEVNAME " /proc/mounts 2>/dev/null; then
+    exit 0
+fi
+
+LABEL="$(lsblk -n -o LABEL "$DEVNAME" 2>/dev/null | head -1 | tr -d '[:space:]')"
+UUID="$(lsblk  -n -o UUID  "$DEVNAME" 2>/dev/null | head -1 | tr -d '[:space:]')"
+
+MOUNT_ROOT="/media/bsafe"
+mkdir -p "$MOUNT_ROOT"
+
+# Build a safe directory name: label > UUID > device basename.
+NAME="${LABEL:-${UUID:-$(basename "$DEVNAME")}}"
+NAME="$(printf '%s' "$NAME" | sed 's/[^A-Za-z0-9._-]/_/g' | sed 's/^[._-]*//' | cut -c1-80)"
+[ -n "$NAME" ] || NAME="usb"
+
+MP="$MOUNT_ROOT/$NAME"
+mkdir -p "$MP"
+
+# Map fstype alias to the mount -t argument.
+case "$FSTYPE" in
+    fat|fat16|fat32) MTYPE="vfat"  ;;
+    *)               MTYPE="$FSTYPE" ;;
+esac
+
+# FAT-family: pass per-user ownership so the live user (uid/gid 1000) can read
+# files without root.  Kernel/native filesystems carry their own ownership.
+case "$FSTYPE" in
+    vfat|fat|fat16|fat32|exfat|ntfs|ntfs3|fuseblk)
+        UOPTS=",uid=1000,gid=1000,umask=022"
+        ;;
+    *)
+        UOPTS=""
+        ;;
+esac
+
+BASE="nosuid,nodev,noexec"
+
+# Try read-write first; fall back to read-only (e.g. write-protected media).
+if mount -t "$MTYPE" -o "rw,$BASE$UOPTS" "$DEVNAME" "$MP" 2>/dev/null; then
+    exit 0
+fi
+if mount -t "$MTYPE" -o "ro,$BASE" "$DEVNAME" "$MP" 2>/dev/null; then
+    exit 0
+fi
+
+# Mount failed: remove the empty mount point we created.
+rmdir "$MP" 2>/dev/null || true
+exit 1

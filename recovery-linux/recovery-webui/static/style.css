@@ -24,7 +24,7 @@
 
 html, body {
   margin: 0;
-  min-height: 100%;
+  height: 100%;
   background: var(--bg);
   color: var(--text);
   font-family: var(--font);
@@ -35,7 +35,8 @@ html, body {
 body {
   display: flex;
   flex-direction: column;
-  min-height: 100vh;
+  height: 100vh;
+  overflow: hidden;
 }
 
 .top {
@@ -121,11 +122,27 @@ body {
 }
 
 .main {
-  flex: 1;
-  padding: 1rem 1.25rem 0.5rem;
-  max-width: 1200px;
+  flex: 1 1 auto;
+  min-height: 0;
+  padding: 1rem 1.25rem 1rem;
+  max-width: none;
   width: 100%;
   margin: 0 auto;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+
+.panel {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding-right: 0.25rem;
+}
+
+.panel.hidden {
+  display: none !important;
 }
 
 .panel h2 {
@@ -168,6 +185,22 @@ body {
   clip: rect(0, 0, 0, 0);
   white-space: nowrap;
   border: 0;
+}
+
+/* Programmatic .click() on type=file is blocked when display:none (see .hidden).
+   Keep a minimal non-zero box in the viewport for WebKit/Chromium. */
+.recover-bst-file-pick {
+  position: fixed;
+  left: 0;
+  top: 0;
+  width: 1px;
+  height: 1px;
+  margin: 0;
+  padding: 0;
+  opacity: 0.01;
+  overflow: hidden;
+  border: 0;
+  z-index: -1;
 }
 
 /* WinPE / Manager-style recover hub (see bsafe_manager/static/css/manager.css) */
@@ -394,6 +427,9 @@ label.inline {
 }
 
 .btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   background: var(--accent-soft);
   border: 1px solid var(--border);
   color: var(--text);
@@ -402,6 +438,9 @@ label.inline {
   cursor: pointer;
   font: inherit;
   align-self: flex-start;
+  line-height: 1.2;
+  text-align: center;
+  white-space: normal;
 }
 
 .btn:hover {
@@ -420,6 +459,15 @@ label.inline {
 
 .btn.ghost {
   background: transparent;
+}
+
+.btn.danger {
+  background: rgba(220, 38, 38, 0.18);
+  border-color: #ef4444;
+  color: #fca5a5;
+}
+.btn.danger:hover {
+  background: rgba(220, 38, 38, 0.32);
 }
 
 .btn.small {
@@ -451,38 +499,647 @@ kbd {
   border-radius: 4px;
 }
 
-.out {
-  border-top: 1px solid var(--border);
-  background: var(--bg2);
-  padding: 0.5rem 1rem 0.75rem;
-  min-height: 8rem;
-  max-height: 38vh;
+/* Inline per-panel results (replaces the old fixed bottom terminal footer). */
+.results-region {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  margin: 1rem 0 0;
+}
+
+.results-region:empty {
+  margin-top: 0;
+}
+
+.result-card {
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 0.85rem 1rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  animation: result-card-in 0.18s ease-out;
+}
+
+@keyframes result-card-in {
+  from { opacity: 0; transform: translateY(4px); }
+  to   { opacity: 1; transform: none; }
+}
+
+.result-card__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 0.75rem;
+}
+
+.result-card__title {
+  margin: 0;
+  font-size: 0.95rem;
+  font-weight: 600;
+  color: var(--text-bright);
+  flex: 1 1 auto;
+  min-width: 8rem;
+}
+
+.result-card__meta {
+  font-size: 0.78rem;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.result-card__close {
+  font-size: 0.78rem;
+}
+
+.result-card__body {
+  font-size: 0.92rem;
+  color: var(--text);
+  word-break: break-word;
+  overflow-wrap: anywhere;
+}
+
+.result-card__body p {
+  margin: 0 0 0.4rem;
+}
+
+.result-card__body p:last-child {
+  margin-bottom: 0;
+}
+
+.result-card__details {
+  border: 1px dashed var(--border);
+  border-radius: 8px;
+  padding: 0.4rem 0.6rem;
+  background: rgba(0, 0, 0, 0.18);
+}
+
+.result-card__details summary {
+  cursor: pointer;
+  font-size: 0.78rem;
+  color: var(--muted);
+  font-weight: 600;
+  list-style: none;
+}
+
+.result-card__details summary::-webkit-details-marker { display: none; }
+
+.result-card__details summary::before {
+  content: "+";
+  display: inline-block;
+  margin-right: 0.4rem;
+  width: 0.7rem;
+  text-align: center;
+  color: var(--accent);
+}
+
+.result-card__details[open] summary::before { content: "−"; }
+
+.result-card__details pre {
+  margin: 0.5rem 0 0;
+  padding: 0.5rem 0.6rem;
+  background: var(--bg);
+  border-radius: 6px;
+  font-family: var(--mono);
+  font-size: 0.78rem;
+  line-height: 1.35;
+  color: #b4bdd8;
+  white-space: pre-wrap;
+  word-break: break-word;
+  /* Scale with the window: at least 8rem so the details are usable, prefer
+     ~30% of the viewport, never bigger than 28rem so a 4K display does not
+     produce one giant pre block per card. */
+  max-height: clamp(8rem, 30vh, 28rem);
+  overflow: auto;
+}
+
+.status-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.2rem 0.55rem;
+  border-radius: 999px;
+  font-size: 0.74rem;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  border: 1px solid transparent;
+  white-space: nowrap;
+}
+
+.status-badge--running {
+  background: rgba(59, 130, 246, 0.16);
+  color: #93c5fd;
+  border-color: rgba(59, 130, 246, 0.4);
+}
+
+.status-badge--ok {
+  background: rgba(34, 197, 94, 0.16);
+  color: #86efac;
+  border-color: rgba(34, 197, 94, 0.45);
+}
+
+.status-badge--warn {
+  background: rgba(245, 158, 11, 0.16);
+  color: #fcd34d;
+  border-color: rgba(245, 158, 11, 0.45);
+}
+
+.status-badge--error {
+  background: rgba(220, 38, 38, 0.16);
+  color: #fca5a5;
+  border-color: rgba(220, 38, 38, 0.45);
+}
+
+.status-badge--info {
+  background: rgba(99, 102, 241, 0.16);
+  color: #c7d2fe;
+  border-color: rgba(99, 102, 241, 0.4);
+}
+
+.status-badge__dot {
+  width: 0.42rem;
+  height: 0.42rem;
+  border-radius: 999px;
+  background: currentColor;
+}
+
+.status-badge--running .status-badge__dot {
+  animation: status-pulse 1.1s ease-in-out infinite;
+}
+
+@keyframes status-pulse {
+  0%, 100% { opacity: 0.35; transform: scale(0.8); }
+  50%      { opacity: 1;    transform: scale(1.05); }
+}
+
+/* Compact key/value list used by repo-preview / "About" */
+.kv-grid {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 0.3rem 0.85rem;
+  font-size: 0.88rem;
+}
+
+.kv-grid dt {
+  color: var(--muted);
+  font-weight: 600;
+}
+
+.kv-grid dd {
+  margin: 0;
+  color: var(--text-bright);
+  word-break: break-word;
+}
+
+/* File / folder list used by browse_list_dir */
+.fs-list {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  overflow: hidden;
+  /* Scale with the window: 12rem floor, ~50vh preferred, 38rem ceiling. */
+  max-height: clamp(12rem, 50vh, 38rem);
+  overflow-y: auto;
+}
+
+.fs-list__row {
+  display: grid;
+  grid-template-columns: 1.4rem 1fr max-content;
+  gap: 0.6rem;
+  align-items: center;
+  padding: 0.4rem 0.7rem;
+  border-bottom: 1px solid var(--border);
+  font-size: 0.88rem;
+}
+
+.fs-list__row:last-child { border-bottom: none; }
+.fs-list__row:nth-child(even) { background: rgba(255, 255, 255, 0.02); }
+
+.fs-list__icon {
+  text-align: center;
+  color: var(--muted);
+}
+
+.fs-list__row--dir .fs-list__icon { color: #fbbf24; }
+.fs-list__row--file .fs-list__icon { color: #93c5fd; }
+
+.fs-list__name {
+  font-family: var(--mono);
+  font-size: 0.85rem;
+  color: var(--text-bright);
+  word-break: break-all;
+}
+
+.fs-list__meta {
+  font-size: 0.78rem;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.fs-list__empty {
+  padding: 1rem;
+  text-align: center;
+  color: var(--muted);
+  font-size: 0.85rem;
+}
+
+/* Restore / verify progress card */
+.progress-card {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.progress-card__phase {
+  font-size: 0.85rem;
+  color: var(--text-bright);
+  font-weight: 600;
+}
+
+.progress-card__bar {
+  position: relative;
+  height: 0.7rem;
+  background: rgba(255, 255, 255, 0.06);
+  border-radius: 999px;
+  overflow: hidden;
+}
+
+.progress-card__fill {
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 0%;
+  background: linear-gradient(90deg, #3b82f6, #60a5fa);
+  border-radius: 999px;
+  transition: width 0.18s ease-out;
+}
+
+.progress-card__fill--indeterminate {
+  width: 35% !important;
+  animation: progress-indeterminate 1.4s ease-in-out infinite;
+}
+
+@keyframes progress-indeterminate {
+  0%   { transform: translateX(-100%); }
+  100% { transform: translateX(285%); }
+}
+
+.progress-card__stats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem 1rem;
+  font-size: 0.78rem;
+  color: var(--muted);
+}
+
+.progress-card__stats strong {
+  color: var(--text-bright);
+}
+
+/* Modal info dialog (version / help / SMB hints) */
+.info-dialog {
+  border: none;
+  padding: 0;
+  background: transparent;
+  max-width: min(680px, 92vw);
+  width: 100%;
+}
+
+.info-dialog::backdrop {
+  background: rgba(8, 10, 22, 0.66);
+  backdrop-filter: blur(2px);
+}
+
+.info-dialog__panel {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 1rem 1.1rem 1.1rem;
+  box-shadow: 0 16px 36px rgba(0, 0, 0, 0.45);
+  max-height: min(78vh, 38rem);
   display: flex;
   flex-direction: column;
 }
 
-.out-head {
+.info-dialog__head {
   display: flex;
-  justify-content: space-between;
   align-items: center;
-  margin-bottom: 0.35rem;
+  gap: 0.75rem;
+  margin-bottom: 0.5rem;
 }
 
-#out-status {
+.info-dialog__title {
+  flex: 1 1 auto;
+  margin: 0;
+  font-size: 1.05rem;
+  font-weight: 600;
+  color: var(--text-bright);
+}
+
+.info-dialog__body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+  font-size: 0.9rem;
+  color: var(--text);
+}
+
+.info-dialog__body pre {
+  margin: 0;
+  padding: 0.75rem 0.85rem;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  font-family: var(--mono);
   font-size: 0.82rem;
+  line-height: 1.45;
+  color: #d6def0;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+/* Unified user messages (app.js showMessage) */
+.message-dialog__panel {
+  border-left: 3px solid var(--border);
+}
+
+.message-dialog--error .message-dialog__panel {
+  border-left-color: #c44;
+}
+
+.message-dialog--warn .message-dialog__panel {
+  border-left-color: #c9a227;
+}
+
+.message-dialog--ok .message-dialog__panel {
+  border-left-color: #3d9a5b;
+}
+
+.message-dialog--info .message-dialog__panel {
+  border-left-color: var(--accent, #5b8def);
+}
+
+.message-dialog--pending .message-dialog__panel {
+  border-left-color: #6b8cce;
+}
+
+.message-dialog__head {
+  align-items: flex-start;
+}
+
+.message-dialog__badge-slot {
+  flex: 0 0 auto;
+  padding-top: 0.15rem;
+}
+
+.message-dialog__title {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.message-dialog__body.message-dialog__body {
+  padding-top: 0.25rem;
+}
+
+.message-dialog__body.message-dialog__body p {
+  margin: 0 0 0.65rem;
+}
+
+.message-dialog__body.message-dialog__body p:last-child {
+  margin-bottom: 0;
+}
+
+.message-dialog__tech {
+  margin: 0.65rem 0 0;
+  font-size: 0.82rem;
+  flex: 0 0 auto;
+  max-height: min(28vh, 14rem);
+  overflow: auto;
+  border-top: 1px solid var(--border);
+  padding-top: 0.5rem;
+}
+
+.message-dialog__tech summary {
+  cursor: pointer;
+  color: var(--muted);
+  font-weight: 500;
+  list-style: none;
+}
+
+.message-dialog__tech summary::-webkit-details-marker {
+  display: none;
+}
+
+.message-dialog__tech pre {
+  margin: 0.45rem 0 0;
+  padding: 0.55rem 0.65rem;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  font-family: var(--mono);
+  font-size: 0.76rem;
+  line-height: 1.4;
+  white-space: pre-wrap;
+  word-break: break-word;
+  color: #d6def0;
+}
+
+.message-dialog__foot {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 0.85rem;
+  padding-top: 0.65rem;
+  border-top: 1px solid var(--border);
+  flex: 0 0 auto;
+}
+
+.message-dialog__foot-host {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 0.5rem;
+  width: 100%;
+}
+
+/* Inline command-line console (Alt+F1 is blocked on this image).
+ *
+ * The panel itself becomes a flex column (overriding the generic .panel
+ * `overflow-y:auto`) so the scrollback can claim every unused pixel of
+ * vertical space. That means a 1920x1080 kiosk (842 px tall) gets a much
+ * larger terminal than a 1280x800 one (624 px tall), without any
+ * media queries or JS resizing logic. */
+#panel-commandline {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  padding-bottom: 0.5rem;
+}
+
+#panel-commandline > h2,
+#panel-commandline > p.hint {
+  flex: 0 0 auto;
+}
+
+#panel-commandline > .cli-shell {
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+.cli-shell {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  width: 100%;
+  min-height: 0;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 0.6rem 0.7rem 0.7rem;
+}
+
+.cli-toolbar,
+.cli-prompt,
+.cli-examples {
+  flex: 0 0 auto;
+}
+
+.cli-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+}
+
+.cli-toolbar__status {
+  flex: 1 1 auto;
+  font-size: 0.78rem;
   color: var(--muted);
 }
 
-.out-text {
-  margin: 0;
-  flex: 1;
-  overflow: auto;
+.cli-toolbar__status[data-cli-state="running"] { color: #93c5fd; }
+.cli-toolbar__status[data-cli-state="ok"]      { color: #86efac; }
+.cli-toolbar__status[data-cli-state="error"]   { color: #fca5a5; }
+
+.cli-scroll {
+  background: #08090f;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 0.6rem 0.7rem;
   font-family: var(--mono);
-  font-size: 0.8rem;
-  line-height: 1.35;
+  font-size: 0.82rem;
+  line-height: 1.4;
+  color: #cad3e8;
+  /* Fill the available height inside .cli-shell. Floor keeps it usable on
+     tiny screens; no upper cap so a tall window gets a tall terminal. */
+  flex: 1 1 auto;
+  min-height: 12rem;
+  overflow-y: auto;
+  overflow-x: auto;
+  white-space: pre;
+  scrollbar-color: rgba(255, 255, 255, 0.18) transparent;
+}
+
+.cli-scroll:empty::before {
+  content: "Type a command below and press Enter. Output appears here.";
+  color: rgba(140, 150, 180, 0.65);
+  font-style: italic;
+  white-space: pre-wrap;
+}
+
+.cli-block {
+  display: block;
+  padding: 0.25rem 0;
+  border-bottom: 1px dashed rgba(255, 255, 255, 0.06);
+}
+
+.cli-block:last-child { border-bottom: none; }
+
+.cli-block__cmd {
+  color: #93c5fd;
+  font-weight: 600;
+  white-space: pre-wrap;
+  word-break: break-all;
+}
+
+.cli-block__cmd::before {
+  content: "$ ";
+  color: rgba(255, 255, 255, 0.4);
+  margin-right: 0.1rem;
+}
+
+.cli-block__out {
+  color: #cad3e8;
   white-space: pre-wrap;
   word-break: break-word;
-  color: #b4bdd8;
+}
+
+.cli-block__foot {
+  margin-top: 0.25rem;
+  font-size: 0.75rem;
+  color: var(--muted);
+}
+
+.cli-block--ok    .cli-block__foot { color: #86efac; }
+.cli-block--error .cli-block__foot { color: #fca5a5; }
+.cli-block--cancel .cli-block__foot { color: #fcd34d; }
+
+.cli-prompt {
+  display: flex;
+  align-items: stretch;
+  gap: 0.5rem;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 0.45rem 0.55rem;
+}
+
+.cli-prompt__sigil {
+  font-family: var(--mono);
+  font-size: 0.85rem;
+  color: #93c5fd;
+  white-space: nowrap;
+  display: flex;
+  align-items: center;
+}
+
+.cli-prompt__input {
+  flex: 1 1 auto;
+  min-width: 0;
+  background: transparent;
+  border: none;
+  outline: none;
+  color: var(--text-bright);
+  font-family: var(--mono);
+  font-size: 0.88rem;
+  padding: 0.2rem 0.1rem;
+}
+
+.cli-prompt__input:focus {
+  outline: none;
+}
+
+.cli-prompt__input:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.cli-examples {
+  margin-top: 0;
+}
+
+.cli-examples summary {
+  font-size: 0.78rem;
+}
+
+.cli-examples__grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+  margin-top: 0.5rem;
+}
+
+.cli-examples__grid .btn {
+  font-family: var(--mono);
 }
 
 code {
@@ -561,6 +1218,13 @@ code {
   font-size: 0.82rem;
   overflow: auto;
   white-space: pre-wrap;
+}
+
+/* Scaled variant: inline result-card payloads (renderTextBlock /
+ * buildLargeTextBody). Cap grows with the window so a tall kiosk shows more
+ * lines without forcing the operator to scroll inside a tiny pre block. */
+.mono-block--scaled {
+  max-height: clamp(10rem, 36vh, 32rem);
 }
 
 .advanced-details {
@@ -696,6 +1360,10 @@ code {
   gap: 0.75rem;
 }
 
+.net-card__head > div {
+  min-width: 0;
+}
+
 .net-card__glyph {
   flex-shrink: 0;
   width: 2.5rem;
@@ -732,6 +1400,8 @@ code {
   display: flex;
   flex-direction: column;
   gap: 0.5rem;
+  /* Push card actions to the bottom so Wi-Fi and Ethernet controls align. */
+  margin-top: auto;
 }
 
 .net-card__foot {
@@ -825,6 +1495,109 @@ code {
   margin-top: 0.25rem;
 }
 
+/* Wi-Fi connect / disconnect progress card (replaces silent footer feedback). */
+.net-wifi-progress {
+  display: grid;
+  grid-template-columns: 2rem minmax(0, 1fr);
+  align-items: start;
+  gap: 0.85rem;
+  padding: 0.85rem 1rem;
+  margin: 0.6rem 0 0.4rem;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: #1a1f3a;
+}
+
+.net-wifi-progress--ok {
+  border-color: rgba(74, 222, 128, 0.55);
+  background: rgba(34, 197, 94, 0.08);
+}
+
+.net-wifi-progress--error {
+  border-color: rgba(248, 113, 113, 0.55);
+  background: rgba(127, 29, 29, 0.18);
+}
+
+.net-wifi-progress__icon {
+  width: 2rem;
+  height: 2rem;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 1.05rem;
+  color: var(--accent);
+}
+
+.net-wifi-progress--ok .net-wifi-progress__icon {
+  color: #4ade80;
+}
+
+.net-wifi-progress--error .net-wifi-progress__icon {
+  color: #f87171;
+}
+
+.net-wifi-progress__body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+}
+
+.net-wifi-progress__title {
+  font-weight: 600;
+  font-size: 0.95rem;
+  color: var(--text-bright);
+  overflow-wrap: anywhere;
+}
+
+.net-wifi-progress__sub {
+  font-size: 0.82rem;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+  word-break: normal;
+}
+
+.net-wifi-progress__actions {
+  display: flex;
+  grid-column: 1 / -1;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+}
+
+.net-wifi-progress__actions .btn {
+  flex: 1 1 8rem;
+}
+
+.net-wifi-spinner {
+  display: inline-block;
+  width: 1.05rem;
+  height: 1.05rem;
+  border: 2px solid rgba(232, 237, 245, 0.18);
+  border-top-color: var(--accent);
+  border-radius: 50%;
+  animation: net-wifi-spin 0.85s linear infinite;
+}
+
+@keyframes net-wifi-spin {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .net-wifi-spinner {
+    animation-duration: 2.4s;
+  }
+}
+
+.net-dialog__lead {
+  margin: 0 0 0.8rem;
+  font-size: 0.85rem;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+  word-break: normal;
+}
+
 .net-dialog {
   padding: 0;
   border: none;
@@ -853,7 +1626,8 @@ code {
 
 .net-dialog__ssid {
   margin: 0 0 0.75rem;
-  word-break: break-word;
+  overflow-wrap: anywhere;
+  word-break: normal;
 }
 
 .net-dialog__label {
@@ -881,23 +1655,58 @@ code {
   justify-content: flex-end;
 }
 
-/* Recover: WinPE-style “Open backup” glass panel + wizard footer */
-.recover-browse-shell {
-  margin-bottom: 0.75rem;
-}
+/* Recover: 2-step wizard layout */
 
+/* Glass panel used for each wizard sub-section */
 .recover-glass-panel {
   background: var(--card);
   border: 1px solid var(--border);
   border-radius: 12px;
   padding: 1.1rem 1.2rem 1.25rem;
   max-width: 56rem;
+  margin-bottom: 0.75rem;
 }
 
-.recover-open-title {
-  margin-top: 0;
+.recover-step-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  margin-bottom: 0.9rem;
+  max-width: 56rem;
 }
 
+.recover-step-title {
+  margin: 0;
+  font-size: 1.15rem;
+  font-weight: 700;
+  color: var(--text-bright, #e8edf5);
+}
+
+/* "Browse for backup file…" big primary button */
+.recover-browse-big {
+  width: 100%;
+  max-width: 28rem;
+  padding: 0.85rem 1.5rem;
+  font-size: 1rem;
+  margin-bottom: 0.35rem;
+}
+
+/* "— or type a path —" divider row */
+.recover-or-row {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  margin: 0.5rem 0 0;
+  max-width: 40rem;
+}
+.recover-or-divider {
+  font-size: 0.78rem;
+  color: var(--muted);
+  font-style: italic;
+}
+
+/* Field labels and inputs */
 .recover-field-label {
   display: block;
   font-size: 0.78rem;
@@ -928,18 +1737,249 @@ code {
   align-items: center;
 }
 
-.recover-browse-step2 {
-  margin-bottom: 0.65rem;
+/* SMB details block */
+.recover-smb-details {
+  max-width: 56rem;
+  margin-bottom: 0.75rem;
 }
 
-.recover-wizard-footer {
+/* Footer strip with confirmed path + "Find snapshots" button */
+.recover-step-foot {
   display: flex;
-  justify-content: flex-end;
-  gap: 0.5rem;
-  padding: 0.65rem 1rem;
-  margin: 0 0 1rem;
-  background: var(--surface);
-  border: 1px solid rgba(70, 82, 150, 0.2);
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+  padding: 0.7rem 1rem;
+  margin: 0.75rem 0;
+  background: rgba(37, 99, 235, 0.08);
+  border: 1px solid rgba(37, 99, 235, 0.25);
   border-radius: 8px;
   max-width: 56rem;
+}
+.recover-step-foot__path {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+}
+.recover-step-foot__label {
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: #93c5fd;
+  flex-shrink: 0;
+}
+.recover-step-foot__path .mono-inline {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Step-2 "Backup: <path>" bar */
+.recover-path-bar {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.45rem 0.75rem;
+  margin-bottom: 0.75rem;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  max-width: 56rem;
+  font-size: 0.85rem;
+  overflow: hidden;
+}
+.recover-path-bar__label {
+  font-weight: 600;
+  color: #93c5fd;
+  flex-shrink: 0;
+}
+.recover-path-bar__val {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Snapshot list output in step-2 */
+.recover-snap-title {
+  margin: 0 0 0.5rem;
+  font-size: 0.82rem;
+  font-weight: 700;
+  color: var(--muted);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+.recover-snap-output {
+  max-height: clamp(10rem, 32vh, 26rem);
+  overflow-y: auto;
+  margin-bottom: 0.75rem;
+}
+.recover-snap-pick {
+  margin-top: 0.5rem;
+  padding-top: 0.65rem;
+  border-top: 1px solid var(--border);
+}
+.recover-manifest-row {
+  margin-top: 0.6rem;
+}
+
+/* Snapshot row list */
+.snap-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+}
+
+.snap-row {
+  display: grid;
+  grid-template-columns: 10rem 8rem 4rem 4rem 1fr;
+  align-items: center;
+  gap: 0.6rem;
+  width: 100%;
+  text-align: left;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 0.55rem 0.75rem;
+  cursor: pointer;
+  font: inherit;
+  color: var(--text);
+  transition: background 0.1s, border-color 0.1s;
+}
+
+.snap-row:hover {
+  background: rgba(255, 255, 255, 0.05);
+  border-color: var(--accent, #3b82f6);
+}
+
+.snap-row--selected {
+  background: rgba(59, 130, 246, 0.12);
+  border-color: var(--accent, #3b82f6);
+}
+
+.snap-row__ts {
+  font-family: var(--mono);
+  font-size: 0.8rem;
+  color: var(--text-bright, #e8edf5);
+  white-space: nowrap;
+}
+
+.snap-row__machine {
+  font-family: var(--mono);
+  font-size: 0.8rem;
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.snap-row__fs {
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: var(--accent, #3b82f6);
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.snap-row__size {
+  font-size: 0.78rem;
+  color: var(--muted);
+  white-space: nowrap;
+  text-align: right;
+}
+
+.snap-row__file {
+  font-family: var(--mono);
+  font-size: 0.7rem;
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+
+/* Inline browse output area inside the Browse & Extract panel */
+.recover-browse-output {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 0.6rem 0.75rem;
+  margin-bottom: 0.75rem;
+  max-height: clamp(12rem, 35vh, 28rem);
+  overflow-y: auto;
+  background: var(--bg);
+}
+.recover-browse-output:empty {
+  display: none;
+}
+
+/* Bare metal disk picker */
+.disk-picker {
+  margin-bottom: 0.25rem;
+}
+.disk-picker__list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+}
+.disk-picker__row {
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+  padding: 0.6rem 0.8rem;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  cursor: pointer;
+  font: inherit;
+  color: var(--text);
+  text-align: left;
+  width: 100%;
+  transition: background 0.1s, border-color 0.1s;
+  flex-wrap: wrap;
+}
+.disk-picker__row:hover {
+  background: rgba(255, 255, 255, 0.05);
+  border-color: var(--accent, #3b82f6);
+}
+.disk-picker__row--selected {
+  background: rgba(59, 130, 246, 0.12);
+  border-color: var(--accent, #3b82f6);
+}
+.disk-picker__row--boot {
+  border-color: var(--warn, #f59e0b);
+}
+.disk-picker__icon {
+  font-size: 1.15rem;
+  flex-shrink: 0;
+}
+.disk-picker__info {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 0.1rem;
+  min-width: 0;
+}
+.disk-picker__dev {
+  font-family: var(--mono);
+  font-size: 0.9rem;
+  color: var(--text-bright, #e8edf5);
+  font-weight: 600;
+}
+.disk-picker__model {
+  font-size: 0.78rem;
+  color: var(--muted);
+}
+.disk-picker__size {
+  font-family: var(--mono);
+  font-size: 0.85rem;
+  color: var(--muted);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+.disk-picker__warn {
+  font-size: 0.72rem;
+  color: var(--warn, #f59e0b);
+  width: 100%;
 }

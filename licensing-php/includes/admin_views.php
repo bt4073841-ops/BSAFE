@@ -910,6 +910,7 @@ $hideAdminTabs = false;
   <div class="card">
     <h3>Site access</h3>
     <p class="text-muted mb-1">When &quot;Require sign-in to access site&quot; is on, visitors must sign in with an <strong>admin</strong> or <strong>portal user</strong> email and password before they can view any page or use the API. Use this to lock the site while testing on hosting before go-live.</p>
+    <p class="text-muted mb-1" style="font-size:.9rem">While this is on, the site is in <strong>private-beta lockdown</strong>: <code>/signup</code>, <code>/store</code>, the signup API endpoints, and OAuth first-time account creation are all blocked. Existing users can still sign in via password, OAuth, or password reset. Admins can still create users from the <strong>Users</strong> tab or the <code>admin_cli</code> tool. Refused signups are recorded in the <strong>Intrusion &gt; Security audit</strong> log as <code>auth.signup.refused_lockdown</code> and <code>auth.oauth.refused_lockdown</code>.</p>
     <form method="post" action="<?= htmlspecialchars($adminAction) ?>">
       <?= $adminCsrfField ?>
       <input type="hidden" name="action" value="save-site-access">

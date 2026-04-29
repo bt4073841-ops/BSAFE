@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Windows;
 using System.Windows.Controls;
@@ -9,6 +10,14 @@ public partial class App : Application
 {
     /// <summary>Minimum time the in-window splash overlay stays visible after first paint (seconds).</summary>
     private const double MinSplashVisibleSeconds = 2.6;
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern int MessageBoxW(IntPtr hWnd, string text, string caption, uint type);
+
+    private const uint MB_OK = 0x00000000;
+    private const uint MB_ICONERROR = 0x00000010;
+    private const uint MB_TASKMODAL = 0x00002000;
+    private const uint MB_TOPMOST = 0x00040000;
 
     protected override void OnStartup(StartupEventArgs e)
     {
@@ -128,40 +137,62 @@ public partial class App : Application
         return sb.ToString();
     }
 
-    private static void OnDispatcherUnhandledException(object sender, DispatcherUnhandledExceptionEventArgs e)
+    /// <summary>
+    /// Show a message even if no WPF window has been shown yet. Using PeMessageBox with an
+    /// owner that has never been shown throws InvalidOperationException ("Cannot set Owner
+    /// property to a Window that has not been shown previously"), which would silently kill
+    /// the app. Fall back to the Win32 MessageBox in that case so the user still sees the
+    /// error instead of an invisible, hung process.
+    /// </summary>
+    private static void ShowFatalMessage(string body)
     {
+        var owner = Current?.MainWindow as Window;
+        var ownerReady = owner is { IsLoaded: true } && new System.Windows.Interop.WindowInteropHelper(owner).Handle != IntPtr.Zero;
+        if (ownerReady)
+        {
+            try
+            {
+                PeMessageBox.Show(owner, body, "BSAFE PE Builder", MessageBoxButton.OK, MessageBoxImage.Error);
+                return;
+            }
+            catch
+            {
+                /* fall through to Win32 */
+            }
+        }
+
         try
         {
-            PeMessageBox.Show(
-                Current?.MainWindow as Window,
-                "BSAFE PE Builder hit an error:\n\n" + FormatExceptionChain(e.Exception),
-                "BSAFE PE Builder",
-                MessageBoxButton.OK,
-                MessageBoxImage.Error);
+            MessageBoxW(IntPtr.Zero, body, "BSAFE PE Builder", MB_OK | MB_ICONERROR | MB_TASKMODAL | MB_TOPMOST);
         }
         catch
         {
-            // ignore
+            /* nothing else we can do */
         }
+    }
 
+    private static void OnDispatcherUnhandledException(object sender, DispatcherUnhandledExceptionEventArgs e)
+    {
+        ShowFatalMessage("BSAFE PE Builder hit an error:\n\n" + FormatExceptionChain(e.Exception));
         e.Handled = true;
+        // If the main window never managed to show, the dispatcher will sit forever with no
+        // visible window. Tear the process down so the user can relaunch.
+        try
+        {
+            var owner = Current?.MainWindow as Window;
+            var ownerReady = owner is { IsLoaded: true } && new System.Windows.Interop.WindowInteropHelper(owner).Handle != IntPtr.Zero;
+            if (!ownerReady)
+                Current?.Shutdown(1);
+        }
+        catch
+        {
+            /* ignore */
+        }
     }
 
     private static void OnUnhandledException(object? sender, UnhandledExceptionEventArgs e)
     {
         if (e.ExceptionObject is not Exception ex) return;
-        try
-        {
-            PeMessageBox.Show(
-                null,
-                "BSAFE PE Builder hit a fatal error:\n\n" + FormatExceptionChain(ex),
-                "BSAFE PE Builder",
-                MessageBoxButton.OK,
-                MessageBoxImage.Error);
-        }
-        catch
-        {
-            // ignore
-        }
+        ShowFatalMessage("BSAFE PE Builder hit a fatal error:\n\n" + FormatExceptionChain(ex));
     }
 }

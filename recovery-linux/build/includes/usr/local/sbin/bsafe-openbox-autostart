@@ -1,17 +1,31 @@
 #!/bin/sh
-# Started from /etc/xdg/openbox/autostart so recovery UI runs even when ~/.xsession is only "exec openbox-session".
-# Goal: blue root (feh), then kiosk browser on the main recovery UI (same shell as WinPE web styling).
-# (No feh: fullscreen feh stayed above the browser and caused a stuck splash.)
+# Started from /etc/xdg/openbox/autostart so the recovery UI runs even when ~/.xsession
+# is only "exec openbox-session".
+#
+# Goal (audit follow-up): the Linux recovery shell must look and behave like the WinPE
+# BSAFE Recovery window: a 1040x620 centered window with a dark "BSAFE Recovery" title
+# bar, no browser URL bar, no toolbar, and no F11 / Ctrl+L escape. Kiosk preference
+# order:
+#
+#   1. bsafe-kiosk-shell - Python + GTK3 + WebKit2GTK, zero chrome, fixed 1040x620.
+#   2. chromium          - --app mode (windowed, no URL bar from first paint).
+#   3. firefox           - kiosk profile (real .deb only; Ubuntu snap stub is skipped).
+#   4. epiphany          - last resort; Openbox forces it to the same window geometry.
+#
+# Openbox rc.xml then matches the window class for any of these and applies the Bsafe
+# theme, fixed 1040x620 size, centered position, and decoration on top.
 set +e
 export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 export DISPLAY="${DISPLAY:-:0}"
-# Chromium/WebKit expect a writable runtime dir; keep a fallback when logind has not set one yet.
+
+# Chromium / WebKit expect a writable runtime dir; keep a fallback when logind has not set one yet.
 _uid="$(id -u)"
 if [ -z "${XDG_RUNTIME_DIR:-}" ] || [ ! -w "${XDG_RUNTIME_DIR:-}" ] 2>/dev/null; then
   export XDG_RUNTIME_DIR="/tmp/bsafe-runtime-${_uid:-0}"
 fi
 mkdir -p "$XDG_RUNTIME_DIR" 2>/dev/null
 chmod 700 "$XDG_RUNTIME_DIR" 2>/dev/null || true
+
 # Second Openbox autostart invocation (some hosts) must not spawn a second browser / wmctrl loop.
 if command -v flock >/dev/null 2>&1; then
   exec 9>"$XDG_RUNTIME_DIR/bsafe-openbox-autostart.lock"
@@ -23,6 +37,7 @@ if command -v flock >/dev/null 2>&1; then
     exit 0
   fi
 fi
+
 export GDK_BACKEND=x11
 # Firefox otherwise draws its own grey GTK title bar (CSD); Openbox Bsafe theme then never applies.
 export MOZ_GTK_TITLEBAR_DECORATION=system
@@ -30,30 +45,105 @@ export WEBKIT_DISABLE_DMABUF_RENDERER=1
 export GSK_RENDERER=cairo
 export LIBGL_ALWAYS_SOFTWARE=1
 export GTK_THEME=Adwaita:dark
-# WebKitGTK / Epiphany: bubblewrap + dbus-proxy need user namespaces or sandbox disabled (QEMU, hardening).
+# WebKitGTK / Epiphany / cog: bubblewrap + dbus-proxy need user namespaces or sandbox disabled
+# (QEMU, hardening). Keep this off for the live image so the kiosk always paints.
 export WEBKIT_FORCE_SANDBOX=0
 export WEBKIT_DISABLE_SANDBOX=1
 # Avoid xdg-desktop-portal path that can spawn extra bwrap-wrapped helpers on minimal live X11.
 export GTK_USE_PORTAL=0
 
+# Window geometry: WinPE BSAFE Recovery is 1040x620, but on bigger Linux
+# desktops that looks tiny. Scale the kiosk window to ~72% of the screen,
+# clamped between the WinPE floor (1040x620) and a ceiling (1600x1000) so a
+# 4K display does not produce a comically large window. On screens smaller
+# than the floor we just leave a small margin around the edges.
+BSAFE_KIOSK_WIDTH_FLOOR=1040
+BSAFE_KIOSK_HEIGHT_FLOOR=620
+BSAFE_KIOSK_WIDTH_CEIL=1600
+BSAFE_KIOSK_HEIGHT_CEIL=1000
+BSAFE_KIOSK_EDGE_MARGIN_W=40
+BSAFE_KIOSK_EDGE_MARGIN_H=80
+
+bsafe_kiosk_screen_geom() {
+  # Best-effort detection of the primary screen size. Default to 1280x800 when
+  # we cannot probe X yet (matches the kiosk shell fallback so geometry is
+  # consistent across all paths).
+  _w=1280
+  _h=800
+  if command -v xdpyinfo >/dev/null 2>&1; then
+    _line=$(xdpyinfo 2>/dev/null | awk '/dimensions:/ {print $2; exit}')
+    case "$_line" in
+      *x*)
+        _w=${_line%x*}
+        _h=${_line#*x}
+        ;;
+    esac
+  fi
+  echo "$_w $_h"
+}
+
+bsafe_kiosk_resolve_size() {
+  # Resolve final WIDTH/HEIGHT honouring caller-provided overrides. Echoed
+  # as "WIDTH HEIGHT" so callers can `set --` from it.
+  set -- $(bsafe_kiosk_screen_geom)
+  _sw=$1
+  _sh=$2
+
+  # Allow explicit env overrides (CI / dev), otherwise compute from screen.
+  if [ -n "${BSAFE_KIOSK_WIDTH:-}" ] && [ "${BSAFE_KIOSK_WIDTH}" -gt 0 ] 2>/dev/null; then
+    _w=$BSAFE_KIOSK_WIDTH
+  else
+    # 72% of screen width.
+    _w=$(( _sw * 72 / 100 ))
+    [ "$_w" -lt "$BSAFE_KIOSK_WIDTH_FLOOR" ] && _w=$BSAFE_KIOSK_WIDTH_FLOOR
+    [ "$_w" -gt "$BSAFE_KIOSK_WIDTH_CEIL" ] && _w=$BSAFE_KIOSK_WIDTH_CEIL
+    if [ "$_w" -gt $(( _sw - BSAFE_KIOSK_EDGE_MARGIN_W )) ]; then
+      _w=$(( _sw - BSAFE_KIOSK_EDGE_MARGIN_W ))
+      [ "$_w" -lt 640 ] && _w=640
+    fi
+  fi
+
+  if [ -n "${BSAFE_KIOSK_HEIGHT:-}" ] && [ "${BSAFE_KIOSK_HEIGHT}" -gt 0 ] 2>/dev/null; then
+    _h=$BSAFE_KIOSK_HEIGHT
+  else
+    # 78% of screen height.
+    _h=$(( _sh * 78 / 100 ))
+    [ "$_h" -lt "$BSAFE_KIOSK_HEIGHT_FLOOR" ] && _h=$BSAFE_KIOSK_HEIGHT_FLOOR
+    [ "$_h" -gt "$BSAFE_KIOSK_HEIGHT_CEIL" ] && _h=$BSAFE_KIOSK_HEIGHT_CEIL
+    if [ "$_h" -gt $(( _sh - BSAFE_KIOSK_EDGE_MARGIN_H )) ]; then
+      _h=$(( _sh - BSAFE_KIOSK_EDGE_MARGIN_H ))
+      [ "$_h" -lt 480 ] && _h=480
+    fi
+  fi
+
+  echo "$_w $_h"
+}
+
+set -- $(bsafe_kiosk_resolve_size)
+BSAFE_KIOSK_WIDTH=$1
+BSAFE_KIOSK_HEIGHT=$2
+export BSAFE_KIOSK_WIDTH BSAFE_KIOSK_HEIGHT
+
+bsafe_kiosk_origin() {
+  set -- $(bsafe_kiosk_screen_geom)
+  _sw=$1
+  _sh=$2
+  _x=$(( (_sw - BSAFE_KIOSK_WIDTH) / 2 ))
+  _y=$(( (_sh - BSAFE_KIOSK_HEIGHT) / 2 ))
+  [ "$_x" -lt 0 ] && _x=0
+  [ "$_y" -lt 0 ] && _y=0
+  echo "$_x $_y"
+}
+
 {
   date -Is 2>/dev/null || date
   echo "bsafe-openbox-autostart: DISPLAY=$DISPLAY XDG_RUNTIME_DIR=$XDG_RUNTIME_DIR"
+  echo "bsafe-openbox-autostart: kiosk geom=${BSAFE_KIOSK_WIDTH}x${BSAFE_KIOSK_HEIGHT} screen=$(bsafe_kiosk_screen_geom) origin=$(bsafe_kiosk_origin)"
 } >>/tmp/bsafe-openbox.log 2>/dev/null || true
 
-# Open the main recovery UI (WinPE-style web shell). Boot lines run on the Linux console during
-# systemd startup; LightDM waits for /api/health so a separate /boot-splash browser page is redundant.
+# Open the main recovery UI. Boot lines run on the Linux console during systemd startup;
+# LightDM waits for /api/health so a separate /boot-splash browser page is redundant.
 BOOT_URL="http://127.0.0.1:8765/"
-URL="http://127.0.0.1:8765/"
-# Chromium: --kiosk hides address bar and nav chrome (looks like an app, not a browser tab).
-# Set BSAFE_CHROMIUM_APP_MODE=1 to use legacy --app= (minimal chrome) for debugging only.
-if [ "${BSAFE_CHROMIUM_APP_MODE:-0}" = "1" ]; then
-  CHROMIUM_OPEN_1="--app=${BOOT_URL}"
-  CHROMIUM_OPEN_2=""
-else
-  CHROMIUM_OPEN_1="--kiosk"
-  CHROMIUM_OPEN_2="${BOOT_URL}"
-fi
 
 # Firefox fallback: dedicated profile + userChrome hides toolbars (plain -kiosk still shows UI on some builds).
 bsafe_prepare_firefox_kiosk_profile() {
@@ -107,11 +197,8 @@ if command -v feh >/dev/null 2>&1 && [ -f /usr/share/bsafe-recovery/splash.png ]
 else
   xsetroot -solid '#1f5c8f' 2>/dev/null || true
 fi
-# Plymouth was already quit (with --retain-splash) by lightdm's
-# display-setup-script. Calling `plymouth quit` again here is harmless on
-# most builds but on some Ubuntu live-build images it briefly reattaches to
-# the framebuffer and causes a black flash. Only re-quit if it is somehow
-# still running (e.g. lightdm's setup script failed silently).
+# Plymouth should already be quit by bsafe-x-session-setup after it paints the
+# X root splash. Only re-quit if that setup script was skipped or failed.
 if command -v plymouth >/dev/null 2>&1 && plymouth --ping >/dev/null 2>&1; then
   plymouth quit --retain-splash 2>/dev/null || plymouth quit 2>/dev/null || true
 fi
@@ -152,21 +239,11 @@ if command -v wmctrl >/dev/null 2>&1; then
   wmctrl -s 0 2>/dev/null || true
 fi
 
-# Browser order: Chromium (.deb) first; then real .deb Firefox (kiosk + hidden toolbars) before Epiphany,
-# because GNOME Web always shows URL/tabs. Avoid Firefox snap stubs on Ubuntu (same idea as Chromium).
-# Epiphany remains last resort when Chromium and Firefox are absent.
-# Start on BOOT_URL (/) so the first paint matches the WinPE recovery console.
 browser_running() {
-  pgrep -u "$_uid" -f 'chromium|chromium-browser|epiphany|firefox|google-chrome|WebKitWebProcess' >/dev/null 2>&1
-}
-browser_window_visible() {
-  if ! command -v wmctrl >/dev/null 2>&1; then
-    return 0
-  fi
-  wmctrl -l 2>/dev/null | grep -qiE 'Chromium|Google Chrome|Epiphany|GNOME Web|Firefox|BSAFE Recovery'
+  pgrep -u "$_uid" -f 'bsafe-kiosk-shell|chromium|chromium-browser|epiphany|firefox|google-chrome|WebKitWebProcess' >/dev/null 2>&1
 }
 kill_browser_family() {
-  pkill -u "$_uid" -f 'chromium|chromium-browser|epiphany|firefox|google-chrome|WebKitWebProcess' >/dev/null 2>&1 || true
+  pkill -u "$_uid" -f 'bsafe-kiosk-shell|chromium|chromium-browser|epiphany|firefox|google-chrome|WebKitWebProcess' >/dev/null 2>&1 || true
 }
 mark_launch_or_reset() {
   _name="$1"
@@ -189,34 +266,53 @@ is_snap_firefox_stub() {
   _p="$1"
   [ -n "$_p" ] && [ -f "$_p" ] && grep -qiE '/snap/bin/firefox|snap install firefox|firefox snap|mozilla firefox.*snap' "$_p" 2>/dev/null
 }
+
+set -- $(bsafe_kiosk_origin)
+_BSAFE_X=$1
+_BSAFE_Y=$2
+
 _launched=0
-if command -v chromium >/dev/null 2>&1; then
+
+# Primary kiosk: bsafe-kiosk-shell (Python + GTK3 + WebKit2GTK). Renders the
+# recovery web UI in a 1040x620 centered window with no URL bar, no toolbar,
+# no dev tools, and no F11 escape. WM_CLASS = "bsafe-kiosk" so Openbox's
+# WinPE-shaped window rule applies before the first frame paints.
+if [ "$_launched" = 0 ] && command -v bsafe-kiosk-shell >/dev/null 2>&1; then
+  BSAFE_KIOSK_URL="$BOOT_URL" \
+    BSAFE_KIOSK_WIDTH="$BSAFE_KIOSK_WIDTH" \
+    BSAFE_KIOSK_HEIGHT="$BSAFE_KIOSK_HEIGHT" \
+    bsafe-kiosk-shell >>/tmp/bsafe-kiosk.log 2>&1 &
+  _launched=1
+  mark_launch_or_reset "bsafe-kiosk-shell"
+fi
+
+if [ "$_launched" = 0 ] && command -v chromium >/dev/null 2>&1; then
   _cp="$(command -v chromium 2>/dev/null || true)"
   if is_snap_chromium_stub "$_cp"; then
     echo "bsafe-openbox-autostart: skipping chromium snap wrapper ($_cp)." >>/tmp/bsafe-openbox.log 2>/dev/null || true
   else
-  chromium \
-    $CHROMIUM_OPEN_1 \
-    $CHROMIUM_OPEN_2 \
-    $CHROMIUM_SANDBOX_FLAGS \
-    --start-fullscreen \
-    --no-first-run \
-    --no-default-browser-check \
-    --disable-infobars \
-    --disable-session-crashed-bubble \
-    --hide-crash-restore-bubble \
-    --disable-pinch \
-    --disable-extensions \
-    --disable-sync \
-    --disable-default-apps \
-    --disable-background-networking \
-    --disable-features=TranslateUI,InfiniteSessionRestore \
-    --disable-dev-shm-usage \
-    --password-store=basic \
-    --disable-gpu \
-    --disable-accelerated-video-decode \
-    ${CHROMIUM_EXTRA_FLAGS:-} >>/tmp/bsafe-chromium.log 2>&1 &
-  _launched=1
+    chromium \
+      --app="$BOOT_URL" \
+      --window-size="${BSAFE_KIOSK_WIDTH},${BSAFE_KIOSK_HEIGHT}" \
+      --window-position="${_BSAFE_X},${_BSAFE_Y}" \
+      $CHROMIUM_SANDBOX_FLAGS \
+      --no-first-run \
+      --no-default-browser-check \
+      --disable-infobars \
+      --disable-session-crashed-bubble \
+      --hide-crash-restore-bubble \
+      --disable-pinch \
+      --disable-extensions \
+      --disable-sync \
+      --disable-default-apps \
+      --disable-background-networking \
+      --disable-features=TranslateUI,InfiniteSessionRestore \
+      --disable-dev-shm-usage \
+      --password-store=basic \
+      --disable-gpu \
+      --disable-accelerated-video-decode \
+      ${CHROMIUM_EXTRA_FLAGS:-} >>/tmp/bsafe-chromium.log 2>&1 &
+    _launched=1
     mark_launch_or_reset "chromium"
   fi
 fi
@@ -226,10 +322,10 @@ if [ "$_launched" = 0 ] && command -v chromium-browser >/dev/null 2>&1; then
     echo "bsafe-openbox-autostart: skipping chromium-browser snap wrapper ($_cpb)." >>/tmp/bsafe-openbox.log 2>/dev/null || true
   else
     chromium-browser \
-    $CHROMIUM_OPEN_1 \
-    $CHROMIUM_OPEN_2 \
-    $CHROMIUM_SANDBOX_FLAGS \
-      --start-fullscreen \
+      --app="$BOOT_URL" \
+      --window-size="${BSAFE_KIOSK_WIDTH},${BSAFE_KIOSK_HEIGHT}" \
+      --window-position="${_BSAFE_X},${_BSAFE_Y}" \
+      $CHROMIUM_SANDBOX_FLAGS \
       --no-first-run \
       --no-default-browser-check \
       --disable-infobars \
@@ -250,14 +346,16 @@ if [ "$_launched" = 0 ] && command -v chromium-browser >/dev/null 2>&1; then
     mark_launch_or_reset "chromium-browser"
   fi
 fi
-# Prefer real .deb Firefox (kiosk + userChrome) over Epiphany: GNOME Web always shows URL/tabs like a browser.
+# Real .deb Firefox before Epiphany: GNOME Web always shows URL/tabs.
 if [ "$_launched" = 0 ] && command -v firefox >/dev/null 2>&1; then
   _ff="$(command -v firefox 2>/dev/null || true)"
   if is_snap_firefox_stub "$_ff"; then
     echo "bsafe-openbox-autostart: skipping firefox snap wrapper ($_ff)." >>/tmp/bsafe-openbox.log 2>/dev/null || true
   else
     bsafe_prepare_firefox_kiosk_profile
-    firefox --new-instance --profile "${HOME}/.bsafe-firefox-kiosk" --kiosk "$BOOT_URL" &
+    firefox --new-instance --profile "${HOME}/.bsafe-firefox-kiosk" \
+      --width="$BSAFE_KIOSK_WIDTH" --height="$BSAFE_KIOSK_HEIGHT" \
+      "$BOOT_URL" >>/tmp/bsafe-firefox.log 2>&1 &
     _launched=1
     mark_launch_or_reset "firefox"
   fi
@@ -271,7 +369,7 @@ if [ "$_launched" = 0 ]; then
       # and aborts with "Required desktop file ... not available" / Epiphany#713-style errors.
       _EPH_PROFILE="${HOME}/.config/epiphany-bsafe-recovery"
       mkdir -p "$_EPH_PROFILE"
-      "$_epy" --profile="$_EPH_PROFILE" "$BOOT_URL" &
+      "$_epy" --profile="$_EPH_PROFILE" "$BOOT_URL" >>/tmp/bsafe-epiphany.log 2>&1 &
       _launched=1
       mark_launch_or_reset "$_epy" || true
       [ "$_launched" = 1 ] || continue
@@ -281,10 +379,10 @@ if [ "$_launched" = 0 ]; then
 fi
 if [ "$_launched" = 0 ] && command -v google-chrome >/dev/null 2>&1; then
   google-chrome \
-    $CHROMIUM_OPEN_1 \
-    $CHROMIUM_OPEN_2 \
+    --app="$BOOT_URL" \
+    --window-size="${BSAFE_KIOSK_WIDTH},${BSAFE_KIOSK_HEIGHT}" \
+    --window-position="${_BSAFE_X},${_BSAFE_Y}" \
     $CHROMIUM_SANDBOX_FLAGS \
-    --start-fullscreen \
     --no-first-run \
     --disable-infobars \
     --disable-extensions \
@@ -309,16 +407,20 @@ if [ "$_launched" = 0 ] && command -v sensible-browser >/dev/null 2>&1; then
   mark_launch_or_reset "sensible-browser"
 fi
 
-# Force the browser window to fullscreen (undecorate + maximize + _NET_WM_STATE_FULLSCREEN).
-# Belt-and-suspenders: even if --kiosk worked, this catches edge cases like crash-restore dialogs.
+# Belt-and-suspenders: if the kiosk landed somewhere other than the centered geometry
+# (some browsers ignore --window-position on first launch), nudge it back. This does
+# NOT switch into fullscreen; the WinPE-style window stays a fixed-size centered window.
 if [ "$_launched" = 1 ] && command -v wmctrl >/dev/null 2>&1; then
   (
     _tries=0
     _wid=""
     while [ "$_tries" -lt 60 ]; do
-      _wid=$(wmctrl -l 2>/dev/null | grep -iE 'Chromium|Google Chrome|Epiphany|GNOME Web|Firefox|BSAFE|127\.0\.0\.1' | head -1 | awk '{print $1}' || true)
+      _wid=$(wmctrl -l 2>/dev/null | grep -iE 'BSAFE|bsafe-kiosk|Chromium|Google Chrome|Epiphany|GNOME Web|Firefox|127\.0\.0\.1' | head -1 | awk '{print $1}' || true)
       if [ -n "$_wid" ]; then
-        wmctrl -i -r "$_wid" -b add,fullscreen 2>/dev/null || true
+        # Strip any maximize/fullscreen state the browser may have requested.
+        wmctrl -i -r "$_wid" -b remove,fullscreen,maximized_vert,maximized_horz 2>/dev/null || true
+        # Pin to BSAFE geometry. -e syntax: gravity,x,y,w,h (gravity 0 = NorthWest).
+        wmctrl -i -r "$_wid" -e "0,${_BSAFE_X},${_BSAFE_Y},${BSAFE_KIOSK_WIDTH},${BSAFE_KIOSK_HEIGHT}" 2>/dev/null || true
         break
       fi
       _tries=$((_tries + 1))

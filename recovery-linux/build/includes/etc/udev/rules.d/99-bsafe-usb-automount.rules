@@ -1,0 +1,9 @@
+# BSAFE recovery live: automount USB storage under /media/bsafe when plugged in,
+# so the drives appear in the GTK file chooser when the operator clicks Browse.
+#
+# SUBSYSTEMS=="usb" (plural) walks the parent chain - matches any block device
+# (partition or whole-disk) whose ancestry includes a USB bus, covering flash
+# drives, USB HDDs, and USB card readers regardless of ID_BUS.
+SUBSYSTEM=="block", ACTION=="add", ENV{ID_FS_TYPE}!="", KERNEL!="loop[0-9]*", \
+  SUBSYSTEMS=="usb", TAG+="systemd", \
+  ENV{SYSTEMD_WANTS}="bsafe-usb-automount@%k.service"

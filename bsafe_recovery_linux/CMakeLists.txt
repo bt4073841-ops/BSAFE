@@ -41,7 +41,7 @@ add_executable(bsafe-recovery
 target_include_directories(bsafe-recovery PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
 
 if(NOT DEFINED BSAFE_VERSION_STR)
-  set(BSAFE_VERSION_STR "0.0.0-dev")
+  set(BSAFE_VERSION_STR "0.1.0.0")
 endif()
 target_compile_definitions(bsafe-recovery PRIVATE BSAFE_VERSION_STR="${BSAFE_VERSION_STR}")
 

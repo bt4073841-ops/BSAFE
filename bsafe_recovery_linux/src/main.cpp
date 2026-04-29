@@ -13,7 +13,7 @@
 #include <string>
 
 #ifndef BSAFE_VERSION_STR
-#define BSAFE_VERSION_STR "0.0.0-dev"
+#define BSAFE_VERSION_STR "0.1.0.0"
 #endif
 
 static int cmd_version(const LinuxRecoveryArgs& args) {

@@ -326,11 +326,16 @@ if (!$skipGate && !$isStoreSuccess && !$isOopsPage && is_file($configFile) && st
         bsafe_render_not_found();
     }
     $gateEnabled = $store->getSiteSetting('staging_gate_enabled') === '1';
+    // /signup and /store used to be on the bypass list, which made the
+    // "Require sign-in" toggle effectively useless: a public visitor could
+    // still reach the signup page (and its API endpoints, since /api/* is
+    // bypassed) and create an account on a private-beta install. We now
+    // require the gate password for those pages too. /oauth/* must remain on
+    // the bypass list so the OAuth callback can run; new-account creation
+    // inside the OAuth callback is gated separately (see router.php).
     $gateBypass = $pathNorm === '/login'
-        || $pathNorm === '/signup'
         || $pathNorm === '/reset-password'
         || $pathNorm === '/oops'
-        || $pathNorm === '/store'
         || strpos($pathNorm, '/login/') === 0
         || strpos($pathNorm, '/oauth/') === 0;
     if ($gateEnabled && !$gateBypass && empty($authState['authenticated'])) {

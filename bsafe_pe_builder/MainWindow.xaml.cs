@@ -62,7 +62,6 @@ public partial class MainWindow
     public MainWindow()
     {
         InitializeComponent();
-        // Solid brush before first frame so the Win32 default light client flash is less likely if resources lag.
         Background = new SolidColorBrush(Color.FromRgb(16, 18, 36));
         Background.Freeze();
         TrySetHeaderBannerImage();
@@ -90,7 +89,6 @@ public partial class MainWindow
             _mediaBuildExclusive.Release();
         };
 
-        // HWND + dark non-client chrome before Show() so the shell does not paint default light frames first.
         _ = new WindowInteropHelper(this).EnsureHandle();
         PeWindowChrome.TryApplyDarkFrame(this);
     }
@@ -351,7 +349,10 @@ public partial class MainWindow
 
     private void UpdateCreateMediaSummary()
     {
-        if (CreateMediaSummaryText == null) return;
+        // Defensive: any of these can be null while XAML is still being parsed (event
+        // handlers fire mid-init for elements with default IsChecked="True").
+        if (CreateMediaSummaryText == null || ChkPublishOnly == null || RbUsb == null || UsbCombo == null)
+            return;
 
         if (ChkPublishOnly.IsChecked == true)
         {
@@ -592,6 +593,16 @@ public partial class MainWindow
 
     private void OnOutputModeChanged(object sender, RoutedEventArgs e)
     {
+        // RbUsb has IsChecked="True" in XAML, so this handler fires DURING InitializeComponent
+        // before later x:Name fields (RbIso, UsbPanel, IsoPanel, IsoOutputPathBox, ...) get
+        // assigned by the generated Connect callback. Bail out until the visual tree is fully
+        // built. OnLoaded calls SyncOutputPanels / UpdateCreateMediaSummary again with everything
+        // wired up. Without this guard the NRE on RbIso bubbles to App, the dispatcher catches
+        // it, the fallback PeMessageBox cannot show because Owner has never been shown, and the
+        // app is left running with no window (BSAFE PE "doesn't even open").
+        if (!IsInitialized || RbUsb == null || RbIso == null || UsbPanel == null || IsoPanel == null)
+            return;
+
         SyncOutputPanels();
         if (RbIso.IsChecked == true)
             ApplyDefaultIsoOutputPathIfNeeded();

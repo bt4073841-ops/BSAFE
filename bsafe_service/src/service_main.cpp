@@ -144,6 +144,20 @@ static std::string get_update_correlation() {
 static std::mutex g_schedulerMtx;
 static std::set<std::wstring> g_knownScheduleRepos;
 static std::map<std::string, std::string> g_lastScheduleFireMinute;
+
+// Waitable timer used to wake the system from sleep/hibernate before a scheduled backup.
+// Created once at service start; updated each scheduler loop pass; closed at service stop.
+static HANDLE g_wakeTimer = NULL;
+
+// RAII: hold a power request that prevents the system from sleeping or
+// entering away mode for the lifetime of a backup.  Both scheduled and
+// manual plan runs own one of these; the destructor always clears.
+struct SleepGuard {
+  SleepGuard()  { SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED | ES_AWAYMODE_REQUIRED); }
+  ~SleepGuard() { SetThreadExecutionState(ES_CONTINUOUS); }
+  SleepGuard(const SleepGuard&) = delete;
+  SleepGuard& operator=(const SleepGuard&) = delete;
+};
 struct ScheduleRunState {
   std::string lastRunUtc;
   std::string lastResult;
@@ -1448,6 +1462,28 @@ static int run_scheduler_self_test() {
   return failures == 0 ? 0 : 1;
 }
 
+// Arm (or cancel) the global wake timer so the system resumes from sleep or
+// hibernate in time for the next scheduled backup.
+// nextRunFt is an absolute UTC FILETIME (100-ns intervals since Jan 1 1601).
+// Pass 0 to cancel any pending wake alarm.
+static void update_wake_timer(ULONGLONG nextRunFt) {
+  if (!g_wakeTimer) return;
+  if (nextRunFt == 0) {
+    CancelWaitableTimer(g_wakeTimer);
+    return;
+  }
+  // Wake 60 s before the scheduled slot so the system is fully resumed by start time.
+  constexpr ULONGLONG k60Sec = 60ULL * 10'000'000ULL;
+  const ULONGLONG wakeAt = (nextRunFt > k60Sec) ? (nextRunFt - k60Sec) : nextRunFt;
+  LARGE_INTEGER li;
+  li.QuadPart = static_cast<LONGLONG>(wakeAt); // positive = absolute FILETIME
+  // fResume=TRUE: this is a wake timer; the system resumes from sleep/hibernate when it fires.
+  if (!SetWaitableTimer(g_wakeTimer, &li, 0, nullptr, nullptr, TRUE)) {
+    append_audit_log("scheduler: SetWaitableTimer (wake) failed err=" + std::to_string(GetLastError()),
+                     BsafeStructuredLog::Level::Warn);
+  }
+}
+
 static void scheduler_loop() {
   while (!g_stopping.load()) {
     try {
@@ -1498,9 +1534,34 @@ static void scheduler_loop() {
       }
       for (const auto& r : collect_destination_repos()) repos.insert(r);
 
+      // Track the earliest future backup time so we can arm a wake timer.
+      ULONGLONG earliestNextFt = 0;
+
       for (const auto& repo : repos) {
         if (repo.empty()) continue;
         for (const auto& p : list_scheduled_plans_for_repo(repo)) {
+          // For every plan (due or not) compute its next run and keep the minimum
+          // across all plans; this is used to arm the wake timer below.
+          {
+            std::string nextIso;
+            if (compute_next_run_utc(p.mode, p.timeSpec, nowLocal, nextIso)) {
+              // compute_next_run_utc returns local time encoded as ISO; convert to UTC FILETIME.
+              SYSTEMTIME nextLocal{};
+              if (sscanf_s(nextIso.c_str(), "%4hu-%2hu-%2huT%2hu:%2hu:%2huZ",
+                           &nextLocal.wYear, &nextLocal.wMonth, &nextLocal.wDay,
+                           &nextLocal.wHour, &nextLocal.wMinute, &nextLocal.wSecond) == 6) {
+                SYSTEMTIME nextUtc{};
+                FILETIME ft{};
+                if (TzSpecificLocalTimeToSystemTime(nullptr, &nextLocal, &nextUtc) &&
+                    SystemTimeToFileTime(&nextUtc, &ft)) {
+                  const ULONGLONG val =
+                      (static_cast<ULONGLONG>(ft.dwHighDateTime) << 32) | ft.dwLowDateTime;
+                  if (earliestNextFt == 0 || val < earliestNextFt) earliestNextFt = val;
+                }
+              }
+            }
+          }
+
           std::string dueSlotKey;
           bool exactMinute = false;
           if (!get_due_schedule_slot(p.mode, p.timeSpec, nowLocal, catchupMinutes, dueSlotKey, exactMinute)) continue;
@@ -1523,6 +1584,11 @@ static void scheduler_loop() {
         }
         if (g_stopping.load()) break;
       }
+
+      // Arm (or refresh) the system wake timer so the PC resumes from sleep
+      // in time for the next scheduled backup.
+      update_wake_timer(earliestNextFt);
+
     } catch (const std::exception& ex) {
       append_audit_log(std::string("scheduler exception: ") + ex.what(), BsafeStructuredLog::Level::Error);
     } catch (...) {
@@ -2604,6 +2670,7 @@ static void run_scheduled_plan_worker(ScheduledPlan p) {
     return;
   }
   struct BackupGuard { ~BackupGuard() { g_backupRunning.store(false); } } backupGuard;
+  SleepGuard sleepGuard; // prevent system sleep/hibernate for the duration of this backup
   static constexpr DWORD kSnapshotPhaseStallMs = 8u * 60u * 1000u;
   const std::string planKey = schedule_plan_key(p);
   const std::string planName = p.name;
@@ -2774,6 +2841,7 @@ static void run_plan_run_worker(std::wstring repo, std::string planName, std::st
     return;
   }
   struct BackupGuard { ~BackupGuard() { g_backupRunning.store(false); } } backupGuard;
+  SleepGuard sleepGuard; // prevent system sleep/hibernate for the duration of this backup
   static constexpr DWORD kSnapshotPhaseStallMs = 8u * 60u * 1000u;
   const std::string planNameCopy = planName;
   const std::string volume;
@@ -5868,6 +5936,12 @@ static void WINAPI service_main(DWORD, LPWSTR*) {
 
   g_stopping.store(false);
   g_serviceStartTick = GetTickCount64();
+  // Create the wake timer (manual-reset, unnamed). fResume=TRUE in SetWaitableTimer
+  // will instruct the power manager to resume the system from sleep/hibernate when it fires.
+  g_wakeTimer = CreateWaitableTimerW(nullptr, TRUE, nullptr);
+  if (!g_wakeTimer)
+    append_audit_log("scheduler: CreateWaitableTimerW failed (err=" + std::to_string(GetLastError()) +
+                     "); wake-from-sleep unavailable", BsafeStructuredLog::Level::Warn);
   g_pipeThread = std::thread(pipe_server_loop);
   g_notifyPipeThread = std::thread(notify_pipe_accept_loop);
   g_schedulerThread = std::thread(scheduler_loop);
@@ -5914,6 +5988,8 @@ static void WINAPI service_main(DWORD, LPWSTR*) {
   joinThread(g_pipeThread);
   joinThread(g_schedulerThread);
   joinThread(g_agentCommThread);
+
+  if (g_wakeTimer) { CloseHandle(g_wakeTimer); g_wakeTimer = nullptr; }
 
   set_service_state(SERVICE_STOPPED);
 }
@@ -6021,6 +6097,7 @@ int wmain(int argc, wchar_t** argv) {
       load_known_schedule_repos();
       g_stopping.store(false);
       g_serviceStartTick = GetTickCount64();
+      g_wakeTimer = CreateWaitableTimerW(nullptr, TRUE, nullptr);
       g_pipeThread = std::thread(pipe_server_loop);
       g_notifyPipeThread = std::thread(notify_pipe_accept_loop);
       g_schedulerThread = std::thread(scheduler_loop);
@@ -6040,6 +6117,7 @@ int wmain(int argc, wchar_t** argv) {
       if (g_pipeThread.joinable()) g_pipeThread.join();
       if (g_schedulerThread.joinable()) g_schedulerThread.join();
       if (g_agentCommThread.joinable()) g_agentCommThread.join();
+      if (g_wakeTimer) { CloseHandle(g_wakeTimer); g_wakeTimer = nullptr; }
       return 0;
     }
   }

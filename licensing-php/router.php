@@ -340,6 +340,23 @@ if ($page === 'oauth') {
                     $oauthFail('An account with this email already exists. Sign in with your password first, then link ' . ucfirst($provider) . ' from your account page.');
                 }
             } else {
+                // Private-beta lockdown: refuse to mint a brand-new account
+                // from an OAuth login while the staging gate is on. Existing
+                // users with this email or with a previously-linked identity
+                // are handled in the branches above and can still sign in.
+                require_once __DIR__ . '/includes/site_lockdown.php';
+                if (bsafe_lockdown_enabled($store)) {
+                    try {
+                        $store->addAuditEvent('auth.oauth.refused_lockdown', json_encode([
+                            'email' => $emailNorm,
+                            'provider' => $provider,
+                            'providerSub' => substr($providerSub, 0, 64),
+                            'ip' => $_SERVER['REMOTE_ADDR'] ?? '?',
+                        ]), $now);
+                    } catch (Throwable $e) { /* ignore */ }
+                    oauth_social_log($oauthDataDir, "REFUSED new user creation under lockdown email=$emailNorm provider=$provider");
+                    $oauthFail('This site is not open to public signups. Contact the administrator for an invitation.');
+                }
                 $userId = 'usr-' . auth_generate_license_key();
                 $oauthPw = auth_hash_password('oauth$' . oauth_social_random_hex(24));
                 try {
@@ -360,6 +377,23 @@ if ($page === 'oauth') {
                 $user = $store->findUserById($userId);
                 oauth_social_log($oauthDataDir, "HEAL oauth identity had stale user_id; relinked $provider sub=" . substr($providerSub, 0, 24) . "... to user=$userId");
             } elseif (in_array($provider, ['microsoft', 'google', 'facebook'], true)) {
+                // Same lockdown rule as the regular new-user path. Healing an
+                // orphaned identity row by silently creating a fresh account
+                // would otherwise be a back-door around the gate.
+                require_once __DIR__ . '/includes/site_lockdown.php';
+                if (bsafe_lockdown_enabled($store)) {
+                    try {
+                        $store->addAuditEvent('auth.oauth.refused_lockdown', json_encode([
+                            'email' => $emailNorm,
+                            'provider' => $provider,
+                            'providerSub' => substr($providerSub, 0, 64),
+                            'reason' => 'heal_orphan_blocked',
+                            'ip' => $_SERVER['REMOTE_ADDR'] ?? '?',
+                        ]), $now);
+                    } catch (Throwable $e) { /* ignore */ }
+                    oauth_social_log($oauthDataDir, "REFUSED orphan heal under lockdown email=$emailNorm provider=$provider");
+                    $oauthFail('This site is not open to public signups. Contact the administrator for an invitation.');
+                }
                 $userId = 'usr-' . auth_generate_license_key();
                 $oauthPw = auth_hash_password('oauth$' . oauth_social_random_hex(24));
                 try {

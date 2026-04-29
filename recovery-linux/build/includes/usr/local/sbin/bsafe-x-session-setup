@@ -4,9 +4,8 @@
 #
 # Goal: from the moment X owns the framebuffer the only visible artifact is
 # the same BSAFE splash that Plymouth was holding. No xsetroot dark color, no
-# default X cursor jitter, no exposed root window. Together with
-# `plymouth quit --retain-splash` and `vt.handoff=7` this makes the
-# spinner -> Linux X -> kiosk transition look like one app.
+# default X cursor jitter, no exposed root window. Paint the X root first, then
+# quit Plymouth so firmware logos do not flash between the spinner and desktop.
 set +e
 
 export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
@@ -40,6 +39,13 @@ if command -v feh >/dev/null 2>&1 && [ -f "$SPLASH" ]; then
     xsetroot -solid '#1f5c8f' >>"$LOG" 2>&1 || true
 else
   xsetroot -solid '#1f5c8f' >>"$LOG" 2>&1 || true
+fi
+
+# Keep Plymouth alive until the X root splash is painted. On some Dell laptops,
+# quitting Plymouth in LightDM's display-setup hook exposes the firmware BGRT
+# logo during the modeset gap. At this point X already has the BSAFE background.
+if command -v plymouth >/dev/null 2>&1 && plymouth --ping >/dev/null 2>&1; then
+  plymouth quit --retain-splash >>"$LOG" 2>&1 || plymouth quit >>"$LOG" 2>&1 || true
 fi
 
 # Hide the pointer until the kiosk is ready. xsetroot sets the root cursor;

@@ -273,11 +273,34 @@ function api_get_user_id(string $authSecret): ?string {
 
 // Handle signup BEFORE bootstrap so users who sign up with admin email are created first.
 // Bootstrap then sees they exist and does NOT grant admin (avoids privilege escalation).
+require_once __DIR__ . '/includes/site_lockdown.php';
 if ($method === 'POST' && $path === '/api/auth/signup/request-code') {
     api_require_csrf();
     if ($authSecret === '') {
         http_response_code(503);
         echo json_encode(['error' => 'Auth not configured.']);
+        exit;
+    }
+    // Private-beta lockdown: when the admin has enabled "Require sign-in to
+    // access site", new self-service signups are refused entirely. Admins can
+    // still create users from the admin UI / CLI. We audit the attempt so the
+    // operator can see what addresses tried to register while the site was
+    // closed.
+    if (!bsafe_signups_allowed($store)) {
+        $emailRaw = '';
+        try {
+            $bodyPeek = json_decode(file_get_contents('php://input') ?: '{}', true) ?? [];
+            $emailRaw = substr((string) ($bodyPeek['email'] ?? ''), 0, 200);
+        } catch (Throwable $e) { /* ignore */ }
+        bsafe_lockdown_audit('auth.signup.refused_lockdown', [
+            'email' => $emailRaw,
+            'endpoint' => 'request-code',
+        ], $store);
+        http_response_code(403);
+        echo json_encode([
+            'error' => 'This site is not open to public signups. Contact the administrator for an invitation.',
+            'code' => 'signups_disabled',
+        ]);
         exit;
     }
     require_once __DIR__ . '/includes/validation.php';
@@ -362,6 +385,17 @@ if ($method === 'POST' && $path === '/api/auth/signup/verify-code') {
     if ($authSecret === '') {
         http_response_code(503);
         echo json_encode(['error' => 'Auth not configured.']);
+        exit;
+    }
+    if (!bsafe_signups_allowed($store)) {
+        bsafe_lockdown_audit('auth.signup.refused_lockdown', [
+            'endpoint' => 'verify-code',
+        ], $store);
+        http_response_code(403);
+        echo json_encode([
+            'error' => 'This site is not open to public signups. Contact the administrator for an invitation.',
+            'code' => 'signups_disabled',
+        ]);
         exit;
     }
     $body = json_decode(file_get_contents('php://input') ?: '{}', true) ?? [];

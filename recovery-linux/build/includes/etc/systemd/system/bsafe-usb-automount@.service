@@ -1,0 +1,11 @@
+[Unit]
+Description=BSAFE USB automount for /dev/%i
+After=local-fs.target
+# Stop this unit when the underlying device unit disappears (drive removed).
+BindsTo=dev-%i.device
+After=dev-%i.device
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/sbin/bsafe-usb-automount /dev/%i

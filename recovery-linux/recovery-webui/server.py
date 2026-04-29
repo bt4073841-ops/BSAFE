@@ -8,6 +8,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import threading
@@ -434,6 +435,8 @@ def run_system_argv(argv: list[str], timeout: int = 120) -> tuple[int, str, str]
 _wifi_op_lock = threading.Lock()
 _WIFI_SSID_MAX = 200
 _WIFI_PASS_MAX = 256
+_ANSI_RE = re.compile(r"\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07]*(?:\x07|\x1b\\)|[@-Z\\-_])")
+_C0_CONTROL_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
 
 # Audit W8.2: one-click SMB share mount from the recovery web UI so
 # Linux operators have parity with the WinPE "Connect to SMB share"
@@ -506,6 +509,183 @@ def _smb_validate_optional(s: object | None, max_len: int, label: str) -> str | 
 
 def _smb_mount_root() -> str:
     return "/mnt/smb"
+
+
+_usb_mount_lock = threading.Lock()
+_USB_MOUNT_ROOT = "/media/bsafe"
+_USB_FSTYPES_RW_USER = {"vfat", "fat", "fat16", "fat32", "exfat", "ntfs", "ntfs3", "fuseblk"}
+_USB_FSTYPES_SAFE = _USB_FSTYPES_RW_USER | {
+    "ext2", "ext3", "ext4", "xfs", "btrfs", "iso9660", "udf"
+}
+_BACKUP_FILE_EXTS = {".bst", ".bsm", ".bdm"}
+
+
+def _safe_mount_name(*parts: object) -> str:
+    raw = "_".join(str(p or "").strip() for p in parts if str(p or "").strip())
+    raw = re.sub(r"[^A-Za-z0-9._-]+", "_", raw).strip("._-")
+    return raw[:80] or "usb"
+
+
+def _mountpoint_list(n: dict) -> list[str]:
+    out: list[str] = []
+    mps = n.get("mountpoints")
+    if isinstance(mps, list):
+        out.extend(str(m) for m in mps if m and str(m) != "[SWAP]")
+    mp = n.get("mountpoint")
+    if mp and str(mp) != "[SWAP]":
+        out.append(str(mp))
+    seen: set[str] = set()
+    uniq: list[str] = []
+    for m in out:
+        if m not in seen:
+            seen.add(m)
+            uniq.append(m)
+    return uniq
+
+
+def _lsblk_removable_nodes() -> list[dict]:
+    cols = "NAME,PATH,KNAME,FSTYPE,LABEL,UUID,MOUNTPOINTS,TYPE,RM,HOTPLUG,RO,SIZE,MODEL,TRAN"
+    code, out, _err = run_system_argv(["lsblk", "-J", "-p", "-o", cols], 30)
+    if code != 0 or not out.strip():
+        return []
+    try:
+        data = json.loads(out)
+    except json.JSONDecodeError:
+        return []
+    nodes: list[dict] = []
+
+    def walk(items: list | None, removable_parent: bool) -> None:
+        if not items:
+            return
+        for n in items:
+            if not isinstance(n, dict):
+                continue
+            rm = str(n.get("rm") or "").lower() in {"1", "true"}
+            hp = str(n.get("hotplug") or "").lower() in {"1", "true"}
+            tran = str(n.get("tran") or "").lower()
+            removable = removable_parent or rm or hp or tran == "usb"
+            if removable:
+                nodes.append(n)
+            walk(n.get("children"), removable)
+
+    walk(data.get("blockdevices"), False)
+    return nodes
+
+
+def automount_usb_volumes() -> dict:
+    """Mount removable USB-ish filesystems so the kiosk can browse backup media.
+
+    This runs under the live `user`, which already has passwordless sudo. We
+    only consider removable/hotplug/USB lsblk nodes with known local filesystems
+    and mount them under /media/bsafe. Existing mounts are left alone.
+    """
+    global _drive_maps_cache
+    mounted: list[dict] = []
+    failed: list[dict] = []
+    seen_mounts: set[str] = set()
+    uid = os.getuid()
+    gid = os.getgid()
+    with _usb_mount_lock:
+        os.makedirs(_USB_MOUNT_ROOT, mode=0o755, exist_ok=True)
+        for n in _lsblk_removable_nodes():
+            fstype = str(n.get("fstype") or "").lower()
+            typ = str(n.get("type") or "").lower()
+            dev = str(n.get("path") or n.get("name") or "")
+            if typ not in {"part", "disk"} or not dev.startswith("/dev/") or not fstype:
+                continue
+            if fstype not in _USB_FSTYPES_SAFE:
+                continue
+            mps = _mountpoint_list(n)
+            if mps:
+                for mp in mps:
+                    seen_mounts.add(mp)
+                    mounted.append({"device": dev, "mountpoint": mp, "fstype": fstype, "already": True})
+                continue
+            label = n.get("label") or n.get("uuid") or os.path.basename(dev)
+            mp = os.path.join(_USB_MOUNT_ROOT, _safe_mount_name(label, os.path.basename(dev)))
+            os.makedirs(mp, mode=0o755, exist_ok=True)
+            opts = ["rw", "nosuid", "nodev", "noexec"]
+            if str(n.get("ro") or "").lower() in {"1", "true"}:
+                opts[0] = "ro"
+            if fstype in {"iso9660", "udf"}:
+                opts[0] = "ro"
+            if fstype in _USB_FSTYPES_RW_USER:
+                opts.extend([f"uid={uid}", f"gid={gid}", "umask=022", "iocharset=utf8"])
+            mount_type = "vfat" if fstype in {"fat", "fat16", "fat32"} else fstype
+            argv = ["sudo", "-n", "mount", "-t", mount_type, "-o", ",".join(opts), dev, mp]
+            code, out, err = run_system_argv(argv, 30)
+            if code != 0 and opts[0] == "rw":
+                ro_opts = ["ro"] + opts[1:]
+                code, out, err = run_system_argv(["sudo", "-n", "mount", "-t", mount_type, "-o", ",".join(ro_opts), dev, mp], 30)
+            if code == 0:
+                seen_mounts.add(mp)
+                mounted.append({"device": dev, "mountpoint": mp, "fstype": fstype, "already": False})
+            else:
+                try:
+                    os.rmdir(mp)
+                except OSError:
+                    pass
+                failed.append({
+                    "device": dev,
+                    "fstype": fstype,
+                    "error": (err or out or f"mount failed ({code})").strip().splitlines()[-1],
+                })
+        _drive_maps_cache = None
+    return {"ok": True, "mounted": mounted, "failed": failed}
+
+
+def _backup_repo_path_for_file(path: str) -> str:
+    p = Path(path)
+    if p.suffix.lower() in {".bsm", ".bdm"} and p.parent.name.lower() == "manifests":
+        return str(p.parent.parent)
+    return str(p.parent)
+
+
+def scan_backup_locations() -> dict:
+    mount_result = automount_usb_volumes()
+    roots: list[str] = []
+    for item in mount_result.get("mounted", []):
+        mp = item.get("mountpoint")
+        if isinstance(mp, str) and os.path.isdir(mp) and mp not in roots:
+            roots.append(mp)
+    backups: list[dict] = []
+    max_dirs = 2500
+    max_depth = 7
+    for root in roots:
+        root_depth = root.rstrip(os.sep).count(os.sep)
+        visited = 0
+        for dirpath, dirnames, filenames in os.walk(root):
+            visited += 1
+            if visited > max_dirs:
+                dirnames[:] = []
+                break
+            depth = dirpath.rstrip(os.sep).count(os.sep) - root_depth
+            if depth >= max_depth:
+                dirnames[:] = []
+            dirnames[:] = [d for d in dirnames if not d.startswith(".") and d not in {"$RECYCLE.BIN", "System Volume Information"}]
+            for fn in filenames:
+                ext = os.path.splitext(fn)[1].lower()
+                if ext not in _BACKUP_FILE_EXTS:
+                    continue
+                full = os.path.join(dirpath, fn)
+                backups.append({
+                    "file": full,
+                    "name": fn,
+                    "repo": _backup_repo_path_for_file(full),
+                    "root": root,
+                    "kind": ext[1:],
+                })
+                if len(backups) >= 200:
+                    break
+            if len(backups) >= 200:
+                break
+    backups.sort(key=lambda b: (str(b.get("root", "")), str(b.get("file", "")).lower()))
+    return {
+        "ok": True,
+        "mount": mount_result,
+        "roots": roots,
+        "backups": backups,
+    }
 
 
 def _smb_credentials_dir() -> str:
@@ -647,16 +827,32 @@ def _wifi_station_iface() -> tuple[str | None, str]:
     return None, (err or "no wlan interface (ip link)")
 
 
+def _clean_iwctl_text(s: object) -> str:
+    """Remove terminal colour/control sequences from iwctl output/SSIDs.
+
+    Some iwd/iwctl builds emit ANSI reset codes even when captured by the web
+    server. If those leak into the parsed SSID, the UI shows names such as
+    "[0m BT" and connect fails because iwd receives the wrong network name.
+    """
+    t = str(s or "")
+    t = _ANSI_RE.sub("", t)
+    t = _C0_CONTROL_RE.sub("", t)
+    # Defensive cleanup for logs/environments that have already rendered ESC as
+    # a visible placeholder before "[0m".
+    t = re.sub(r"^(?:\[\])?\[[0-9;?]*m\s*", "", t)
+    return t.strip()
+
+
 def _wifi_connected_ssid(iface: str) -> str | None:
     code, out, _ = run_system_argv(["iwctl", "station", iface, "show"], 20)
     if code != 0 or not (out or "").strip():
         return None
-    for raw in out.splitlines():
+    for raw in _clean_iwctl_text(out).splitlines():
         line = raw.strip()
         low = line.lower()
         if "connected network" in low:
             idx = low.index("connected network") + len("connected network")
-            rest = line[idx:].strip()
+            rest = _clean_iwctl_text(line[idx:])
             if rest:
                 return rest
     return None
@@ -681,16 +877,16 @@ def _wifi_networks_from_json(data: object) -> list[dict]:
         ssid = it.get("name") or it.get("ssid") or it.get("network") or it.get("ssid_name")
         if ssid is None:
             continue
-        ssid_s = str(ssid)
+        ssid_s = _clean_iwctl_text(ssid)
         if not ssid_s.strip():
             continue
-        sec = str(it.get("type") or it.get("security") or it.get("network_type") or "unknown")
+        sec = _clean_iwctl_text(it.get("type") or it.get("security") or it.get("network_type") or "unknown")
         sig_raw = it.get("signal_strength", it.get("signal", it.get("rssi")))
         if isinstance(sig_raw, (int, float)):
             bars = max(1, min(4, int((int(sig_raw) + 95) / 22)))
             sig_str = "*" * bars
         else:
-            sig_str = str(sig_raw or "**")
+            sig_str = _clean_iwctl_text(sig_raw or "**")
         conn = bool(it.get("connected") or it.get("is_connected"))
         out.append({"ssid": ssid_s, "security": sec, "signal": sig_str, "connected": conn})
     return out
@@ -698,6 +894,7 @@ def _wifi_networks_from_json(data: object) -> list[dict]:
 
 def _wifi_networks_from_text(blob: str) -> list[dict]:
     nets: list[dict] = []
+    blob = _clean_iwctl_text(blob)
     for raw in blob.splitlines():
         line = raw.rstrip()
         if not line.strip():
@@ -722,8 +919,10 @@ def _wifi_networks_from_text(blob: str) -> list[dict]:
         parts = left.rsplit(None, 1)
         if len(parts) < 2:
             continue
-        ssid, sec = parts[0], parts[1]
+        ssid, sec = _clean_iwctl_text(parts[0]), _clean_iwctl_text(parts[1])
         if sec.startswith("*"):
+            continue
+        if not ssid:
             continue
         nets.append({"ssid": ssid, "security": sec, "signal": sig, "connected": connected})
     return nets
@@ -735,7 +934,7 @@ def wifi_list_networks_api() -> dict:
     iface, hint = _wifi_station_iface()
     if not iface:
         return {"ok": False, "error": hint or "no wireless interface", "networks": [], "station": None}
-    iwd_line, _, _ = run_system_argv(["systemctl", "is-active", "iwd"], 5)
+    _iwd_code, iwd_line, _ = run_system_argv(["systemctl", "is-active", "iwd"], 5)
     iwd_active = (iwd_line or "").strip() == "active"
     with _wifi_op_lock:
         _c_scan, _o_scan, err_scan = run_system_argv(["iwctl", "station", iface, "scan"], 75)
@@ -776,7 +975,7 @@ def wifi_list_networks_api() -> dict:
 
 
 def _wifi_validate_ssid(s: object) -> str:
-    t = str(s or "").strip()
+    t = _clean_iwctl_text(s)
     if not t or len(t) > _WIFI_SSID_MAX:
         raise ValueError("invalid ssid")
     if "\x00" in t or "\r" in t or "\n" in t:
@@ -797,7 +996,120 @@ def _wifi_validate_passphrase(s: object | None) -> str | None:
     return t
 
 
+def _wifi_iface_ipv4(iface: str) -> list[str]:
+    """Return non-loopback IPv4 addresses on iface (empty list if none)."""
+    if not iface:
+        return []
+    code, out, _ = run_system_argv(["ip", "-j", "-4", "addr", "show", "dev", iface], 8)
+    if code != 0 or not (out or "").strip():
+        return []
+    try:
+        data = json.loads(out)
+    except json.JSONDecodeError:
+        return []
+    addrs: list[str] = []
+    if isinstance(data, list):
+        for it in data:
+            if not isinstance(it, dict):
+                continue
+            for ai in it.get("addr_info", []) or []:
+                if not isinstance(ai, dict):
+                    continue
+                family = str(ai.get("family") or "")
+                local = str(ai.get("local") or "").strip()
+                scope = str(ai.get("scope") or "")
+                if family != "inet" or not local or scope == "host":
+                    continue
+                addrs.append(local)
+    return addrs
+
+
+def _wifi_translate_iwctl_error(stdout: str, stderr: str) -> str | None:
+    """Map iwctl exit-1 messages to a human sentence for the kiosk panel."""
+    blob = ((stderr or "") + "\n" + (stdout or "")).lower()
+    if not blob.strip():
+        return None
+    if "operation aborted" in blob or "user aborted" in blob:
+        return "Connection cancelled."
+    if "invalid format" in blob and "passphrase" in blob:
+        return "Passphrase is the wrong length for this network."
+    if "not found" in blob and "network" in blob:
+        return "That network is no longer in range. Scan again and retry."
+    if "failed to connect" in blob and "invalid-key" in blob:
+        return "Wi-Fi rejected the password (invalid key)."
+    if "failed to connect" in blob and "timeout" in blob:
+        return "Authentication timed out. Check the password and signal."
+    if "failed to connect" in blob:
+        return "Wi-Fi could not associate. Check the password and try again."
+    if "rfkill" in blob and "soft" in blob:
+        return "Wi-Fi is soft-blocked (rfkill). Toggle it on, then retry."
+    if "no agent" in blob:
+        return "iwd agent unavailable. Try the Scan button again, then connect."
+    return None
+
+
+def _wifi_status_snapshot(iface: str | None) -> dict:
+    if not iface:
+        return {
+            "station": None,
+            "iwd_active": False,
+            "connected_ssid": None,
+            "ip_addresses": [],
+        }
+    _iwd_code, iwd_line, _ = run_system_argv(["systemctl", "is-active", "iwd"], 5)
+    return {
+        "station": iface,
+        "iwd_active": (iwd_line or "").strip() == "active",
+        "connected_ssid": _wifi_connected_ssid(iface),
+        "ip_addresses": _wifi_iface_ipv4(iface),
+    }
+
+
+def wifi_status_api() -> dict:
+    if not shutil.which("iwctl"):
+        return {
+            "ok": False,
+            "error": "iwctl not found (iwd tools missing on this image).",
+            "station": None,
+            "iwd_active": False,
+            "connected_ssid": None,
+            "ip_addresses": [],
+        }
+    iface, hint = _wifi_station_iface()
+    snap = _wifi_status_snapshot(iface)
+    snap["ok"] = True
+    if not iface and hint:
+        snap["error"] = hint
+    return snap
+
+
+def wifi_disconnect_api() -> dict:
+    if not shutil.which("iwctl"):
+        return {"ok": False, "error": "iwctl not found (iwd tools missing on this image).", "station": None}
+    iface, hint = _wifi_station_iface()
+    if not iface:
+        return {"ok": False, "error": hint or "no wireless interface", "station": None}
+    with _wifi_op_lock:
+        code, out, err = run_system_argv(["iwctl", "station", iface, "disconnect"], 25)
+    snap = _wifi_status_snapshot(iface)
+    snap.update({
+        "ok": code == 0,
+        "code": code,
+        "stdout": out,
+        "stderr": err,
+    })
+    return snap
+
+
 def wifi_connect_api(body: dict) -> dict:
+    """
+    Associate to SSID and wait until the wlan interface actually has an IPv4
+    address. iwctl's exit code only confirms link-layer association; without
+    iwd's built-in DHCP (EnableNetworkConfiguration in /etc/iwd/main.conf) the
+    interface would stay IP-less and the operator would think nothing
+    happened. Polling for an IP turns the API into a single "did Wi-Fi work?"
+    answer the UI can present without guessing.
+    """
     if not shutil.which("iwctl"):
         return {"ok": False, "error": "iwctl not found (iwd tools missing on this image).", "station": None}
     iface, hint = _wifi_station_iface()
@@ -813,8 +1125,50 @@ def wifi_connect_api(body: dict) -> dict:
             argv = ["iwctl", "--passphrase", pw, "station", iface, "connect", ssid]
         else:
             argv = ["iwctl", "station", iface, "connect", ssid]
-        code, out, err = run_system_argv(argv, 120)
-    return {"ok": code == 0, "code": code, "stdout": out, "stderr": err, "station": iface}
+        code, out, err = run_system_argv(argv, 60)
+
+    base = {
+        "station": iface,
+        "code": code,
+        "stdout": out,
+        "stderr": err,
+        "ssid": ssid,
+    }
+
+    if code != 0:
+        translated = _wifi_translate_iwctl_error(out, err)
+        snap = _wifi_status_snapshot(iface)
+        base.update(snap)
+        base["ok"] = False
+        base["stage"] = "associate"
+        base["error"] = translated or (
+            (err or out or "").strip().splitlines()[-1] if (err or out).strip()
+            else "Wi-Fi association failed (no detail from iwctl)."
+        )
+        return base
+
+    # iwctl returned 0 - associated. Poll up to ~25s for iwd's built-in DHCP.
+    deadline = time.monotonic() + 25.0
+    last_snap: dict = {}
+    while time.monotonic() < deadline:
+        last_snap = _wifi_status_snapshot(iface)
+        if last_snap.get("ip_addresses"):
+            base.update(last_snap)
+            base["ok"] = True
+            base["stage"] = "online"
+            return base
+        time.sleep(0.6)
+
+    if not last_snap:
+        last_snap = _wifi_status_snapshot(iface)
+    base.update(last_snap)
+    base["ok"] = False
+    base["stage"] = "dhcp"
+    base["error"] = (
+        "Associated to {0}, but DHCP did not return an IP within 25 s. "
+        "Check the AP's DHCP server, or try Disconnect and reconnect."
+    ).format(ssid)
+    return base
 
 
 def run_recovery_argv(argv: list[str]) -> tuple[int, str, str]:
@@ -827,6 +1181,69 @@ def run_recovery_argv(argv: list[str]) -> tuple[int, str, str]:
         env={**os.environ, "LC_ALL": "C.UTF-8"},
     )
     return p.returncode, p.stdout or "", p.stderr or ""
+
+
+CLI_ALLOWED_PROGRAMS = ("bsafe-recovery", "bsafe")
+CLI_MAX_COMMAND_LEN = 8192
+CLI_MAX_ARGS = 64
+CLI_MAX_ARG_LEN = 4096
+
+
+def parse_cli_command(raw: str) -> list[str]:
+    """Parse a typed `bsafe-recovery ...` command line into argv.
+
+    Uses ``shlex.split`` (POSIX mode) so quoted strings and backslash escapes
+    work the way the operator expects from a real shell, but no actual shell
+    runs and metacharacters like ``$()``, backticks, ``;``, ``&&``, ``|``, and
+    ``>`` carry no special meaning. The first token must be ``bsafe-recovery``
+    (or its alias ``bsafe``); we replace it with the validated absolute binary
+    path so an attacker cannot point us at a shadowed PATH.
+
+    Raises ``ValueError`` with a human-readable message on bad input. The
+    message is shown verbatim in the recovery UI.
+    """
+    if not isinstance(raw, str):
+        raise ValueError("command must be a string")
+    text = raw.strip()
+    if not text:
+        raise ValueError("empty command")
+    if len(text) > CLI_MAX_COMMAND_LEN:
+        raise ValueError(f"command too long (max {CLI_MAX_COMMAND_LEN} chars)")
+    if "\x00" in text:
+        raise ValueError("command contains a NUL byte")
+    if "\n" in text or "\r" in text:
+        raise ValueError("command must be a single line")
+    try:
+        # Use a tweaked shlex so backslashes are kept literal (Windows-style
+        # paths like ``D:\Backups`` and ``\\server\share`` are common in the
+        # recovery UI). Quotes are still honoured; whitespace splits tokens.
+        lex = shlex.shlex(text, posix=True)
+        lex.whitespace_split = True
+        lex.commenters = ""
+        lex.escape = ""
+        argv = list(lex)
+    except ValueError as e:
+        raise ValueError(f"could not parse command: {e}") from e
+    if not argv:
+        raise ValueError("empty command")
+    if len(argv) > CLI_MAX_ARGS:
+        raise ValueError(f"too many arguments (max {CLI_MAX_ARGS})")
+    program = argv[0]
+    if "/" in program or "\\" in program:
+        # We always exec the validated absolute BSAFE_BIN, so a path-prefixed
+        # name would be silently rewritten and confuse operators. Reject it.
+        raise ValueError("first word must be just 'bsafe-recovery' (no path)")
+    if program not in CLI_ALLOWED_PROGRAMS:
+        allowed = " or ".join(CLI_ALLOWED_PROGRAMS)
+        raise ValueError(f"only {allowed} is allowed as the first word")
+    for i, arg in enumerate(argv):
+        if not isinstance(arg, str):
+            raise ValueError(f"argument {i} is not a string")
+        if len(arg) > CLI_MAX_ARG_LEN:
+            raise ValueError(f"argument {i} too long (max {CLI_MAX_ARG_LEN} chars)")
+        if "\x00" in arg:
+            raise ValueError(f"argument {i} contains a NUL byte")
+    return [BSAFE_BIN] + argv[1:]
 
 
 def spawn_recovery_streaming(argv: list[str]):
@@ -961,6 +1378,66 @@ class Handler(BaseHTTPRequestHandler):
         finally:
             _recovery_lock.release()
 
+    def _handle_cli_stream(self, body: dict) -> None:
+        """Free-form ``bsafe-recovery`` console for the recovery web UI.
+
+        The Linux recovery image disables Alt+F1 (Openbox swallows the keybind
+        so users cannot escape the kiosk) so operators have no other way to run
+        ad-hoc CLI flags the structured Recover tab does not expose. This
+        endpoint accepts a typed command, validates it is a ``bsafe-recovery``
+        invocation, and streams stdout/stderr back as NDJSON so the operator
+        sees output as the child writes it. The same ``_recovery_lock`` as the
+        other run endpoints serialises this against structured ops.
+        """
+        try:
+            argv = parse_cli_command(str(body.get("command") or ""))
+        except ValueError as e:
+            self._json(400, {"ok": False, "error": str(e)})
+            return
+
+        if not os.path.isfile(BSAFE_BIN) or not os.access(BSAFE_BIN, os.X_OK):
+            self._json(500, {"ok": False, "error": f"missing executable: {BSAFE_BIN}"})
+            return
+
+        if not _recovery_lock.acquire(blocking=False):
+            self._json(409, {"ok": False, "error": "another recovery action is already running"})
+            return
+
+        proc = None
+        try:
+            self._start_chunked("application/x-ndjson; charset=utf-8")
+            # Display "bsafe-recovery ..." to the operator (with the validated
+            # binary path collapsed back to the program basename) so the
+            # echoed command line matches what they typed.
+            display_argv = ["bsafe-recovery"] + argv[1:]
+            self._send_chunk(self._ndjson_chunk({"event": "start", "argv": redact_argv_for_ui(display_argv)}))
+            proc = spawn_recovery_streaming(argv)
+            assert proc.stdout is not None
+            client_alive = True
+            for line in proc.stdout:
+                stripped = line.rstrip("\r\n")
+                if not client_alive:
+                    continue
+                client_alive = self._send_chunk(
+                    self._ndjson_chunk({"event": "line", "stream": "stdout", "text": stripped})
+                )
+            code = proc.wait()
+            if client_alive:
+                self._send_chunk(self._ndjson_chunk({"event": "done", "ok": code == 0, "code": code}))
+            self._end_chunked()
+        except (BrokenPipeError, ConnectionResetError, OSError):
+            if proc is not None and proc.poll() is None:
+                try:
+                    proc.terminate()
+                    try:
+                        proc.wait(timeout=5)
+                    except subprocess.TimeoutExpired:
+                        proc.kill()
+                except OSError:
+                    pass
+        finally:
+            _recovery_lock.release()
+
     def do_GET(self) -> None:
         u = urlparse(self.path)
         path = unquote(u.path)
@@ -994,6 +1471,7 @@ class Handler(BaseHTTPRequestHandler):
             return
 
         if path == "/api/v1/system/drives":
+            automount_usb_volumes()
             ltom, mtl = host_drive_maps()
             lsblk_full = [
                 "lsblk",
@@ -1030,6 +1508,14 @@ class Handler(BaseHTTPRequestHandler):
             )
             return
 
+        if path == "/api/v1/system/usb/automount":
+            self._json(200, automount_usb_volumes())
+            return
+
+        if path == "/api/v1/recovery/backups":
+            self._json(200, scan_backup_locations())
+            return
+
         if path == "/api/v1/system/ip-addrs":
             code, out, err = run_system_argv(["ip", "-json", "addr"], 30)
             if code == 0 and out.strip().startswith("["):
@@ -1060,6 +1546,10 @@ class Handler(BaseHTTPRequestHandler):
 
         if path == "/api/v1/system/wifi/networks":
             self._json(200, wifi_list_networks_api())
+            return
+
+        if path == "/api/v1/system/wifi/status":
+            self._json(200, wifi_status_api())
             return
 
         if path == "/api/v1/system/wifi":
@@ -1137,12 +1627,20 @@ class Handler(BaseHTTPRequestHandler):
             self._json(200, wifi_connect_api(body if isinstance(body, dict) else {}))
             return
 
+        if u.path == "/api/v1/system/wifi/disconnect":
+            self._json(200, wifi_disconnect_api())
+            return
+
         if u.path == "/api/v1/system/smb/mount":
             self._json(200, smb_mount_api(body if isinstance(body, dict) else {}))
             return
 
         if u.path == "/api/v1/run-stream":
             self._handle_run_stream(body)
+            return
+
+        if u.path == "/api/v1/cli-stream":
+            self._handle_cli_stream(body)
             return
 
         if u.path != "/api/v1/run":
