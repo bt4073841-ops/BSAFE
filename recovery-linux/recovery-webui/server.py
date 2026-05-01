@@ -46,6 +46,10 @@ _recovery_lock = threading.Lock()
 _manifest_re = re.compile(r"^[A-Za-z0-9._\-]+\.(?:bsm|bdm)$")
 _at_re = re.compile(r"^[A-Za-z0-9._\-]+$")
 
+# Container formats accepted by `bsafe-recovery restore --format`. Keep this
+# list in sync with bsafe::image_writer::ParseFormat in the CLI.
+_RESTORE_FORMATS = ("raw", "vhd", "vhd-dynamic", "vhdx", "vhdx-dynamic")
+
 # Mountpoints we do not assign a Windows-style drive letter (noise on Ubuntu live).
 _SKIP_DRIVE_PREFIXES = (
     "/proc",
@@ -300,6 +304,16 @@ def _validate_out(path: str, *, block_device: bool = False) -> str:
         if not rp.startswith("/dev/") or not os.path.exists(rp):
             raise ValueError("block device must exist under /dev")
         return rp
+    # If the user typed a /dev/... path but did not tick the whole-disk + confirm
+    # boxes, the validator would otherwise reject it with a generic "must be under
+    # /tmp, /home, ..." message that does not hint at the real cause. Detect that
+    # case explicitly so the UI can show a clear instruction.
+    if raw.startswith("/dev/"):
+        raise ValueError(
+            "Refusing to write to block device " + raw.split()[0] +
+            ": tick BOTH 'Target is a whole disk' AND 'I understand this erases the entire disk' "
+            "to restore directly to a physical disk."
+        )
     ap = os.path.abspath(raw)
     rp = _real(ap)
     if not rp:
@@ -345,6 +359,13 @@ def _pick_manifest_args(params: dict) -> list[str]:
     raise ValueError("provide manifest, at_prefix, or use_latest")
 
 
+def _pick_restore_manifest_args(params: dict) -> list[str]:
+    """restore accepts --disk-manifest (.bdm) XOR volume selection (WinPE parity)."""
+    if params.get("disk_manifest"):
+        return ["--disk-manifest", _validate_manifest_name(str(params["disk_manifest"]))]
+    return _pick_manifest_args(params)
+
+
 def build_argv(op: str, params: dict) -> list[str]:
     cmd = [BSAFE_BIN]
     if op == "version":
@@ -353,7 +374,9 @@ def build_argv(op: str, params: dict) -> list[str]:
         return cmd + ["help"]
     if op == "list":
         repo = _validate_repo(params["repo"])
-        out = cmd + ["list", "--repo", repo]
+        # Match WinPE recovery UI: machine-readable ENTRY/DISK lines plus disk
+        # manifests (same as `bsafe-recovery list --list-disks --telemetry`).
+        out = cmd + ["list", "--repo", repo, "--list-disks", "--telemetry"]
         if params.get("volume"):
             v = str(params["volume"]).strip()
             if len(v) >= 2 and v[1] == ":":
@@ -361,9 +384,24 @@ def build_argv(op: str, params: dict) -> list[str]:
             if len(v) != 2 or v[1] != ":" or not ("A" <= v[0] <= "Z"):
                 raise ValueError("volume must be like C:")
             out += ["--volume", v]
+        out += _password_arg(params.get("password"))
         return out
     if op == "repo_preview":
         return cmd + ["repo-preview", "--repo", _validate_repo(params["repo"])]
+    if op == "list_disk_volumes":
+        repo = _validate_repo(params["repo"])
+        dm = params.get("disk_manifest")
+        if not dm:
+            raise ValueError("disk_manifest is required")
+        out = cmd + [
+            "list-disk-volumes",
+            "--repo",
+            repo,
+            "--disk-manifest",
+            _validate_manifest_name(str(dm)),
+        ]
+        out += _password_arg(params.get("password"))
+        return out
     if op == "browse_list_dir":
         repo = _validate_repo(params["repo"])
         extra = _pick_manifest_args(params)
@@ -371,6 +409,14 @@ def build_argv(op: str, params: dict) -> list[str]:
         bp = _validate_browse_path(params.get("path"))
         if bp is not None:
             argv += ["--path", normalize_snapshot_volume_path(bp)]
+        # Browse needs the password (and may need --best-effort) when the
+        # backup is encrypted AND the .bscat catalog is missing: in that
+        # case the CLI walks the volume image to rebuild the catalog,
+        # which requires decryption. Always forward both, the CLI ignores
+        # them when the catalog is already present.
+        argv += _password_arg(params.get("password"))
+        if params.get("best_effort"):
+            argv.append("--best-effort")
         return argv
     if op == "get":
         repo = _validate_repo(params["repo"])
@@ -396,10 +442,45 @@ def build_argv(op: str, params: dict) -> list[str]:
         return argv
     if op == "restore":
         repo = _validate_repo(params["repo"])
-        extra = _pick_manifest_args(params)
+        extra = _pick_restore_manifest_args(params)
         erase = bool(params.get("erase_disk")) and bool(params.get("confirm_erase"))
         out = _validate_out(params["out"], block_device=erase)
+        # Container format is opt-in; the CLI defaults to raw or to the
+        # extension of --out when --format is omitted. Block devices must
+        # always be raw because VHD/VHDX wrap the payload in headers/footers
+        # that have no meaning for /dev/...; we surface a clear error here so
+        # the UI can point at the format dropdown instead of letting the CLI
+        # bail mid-write.
+        if params.get("disk_manifest") and params.get("extra_free"):
+            raise ValueError("--extra-free is not supported for whole-disk (.bdm) restore")
+        fmt_raw = params.get("format")
+        fmt = None
+        if fmt_raw is not None:
+            # Validate type before comparing to the empty string so that a
+            # malformed client sending `format: []` or `format: 1` produces a
+            # readable error rather than tripping the wrong branch.
+            if not isinstance(fmt_raw, str):
+                raise ValueError("format must be a string")
+            fmt_norm = fmt_raw.strip().lower()
+            if fmt_norm:
+                if fmt_norm not in _RESTORE_FORMATS:
+                    # Reflect a sanitized copy of the user input - the API is
+                    # local-only, but the error bubbles into the UI which uses
+                    # innerHTML in a few error paths.
+                    safe = "".join(c for c in fmt_norm if c.isalnum() or c in "-_")
+                    raise ValueError(
+                        "invalid format '" + safe + "'; use one of: "
+                        + ", ".join(_RESTORE_FORMATS)
+                    )
+                if erase and fmt_norm != "raw":
+                    raise ValueError(
+                        "Bare-metal restore must use --format raw (writing to a block "
+                        "device); pick a regular file path for VHD/VHDX output."
+                    )
+                fmt = fmt_norm
         argv = cmd + ["restore", "--repo", repo] + extra + ["--out", out]
+        if fmt:
+            argv += ["--format", fmt]
         argv += _password_arg(params.get("password"))
         if params.get("best_effort"):
             argv.append("--best-effort")
@@ -1268,6 +1349,495 @@ def spawn_recovery_streaming(argv: list[str]):
     )
 
 
+# ---------------------------------------------------------------------------
+# Disk editor API (Linux: sfdisk + parted + mkfs; WinPE can mirror the same
+# JSON from diskpart + PowerShell so one web bundle stays layout-identical).
+# GET /api/v1/disks/layout  POST /api/v1/disks/apply
+# ---------------------------------------------------------------------------
+
+_DISK_BASE_RE = re.compile(
+    r"^/dev/(?:sd[a-z]+|vd[a-z]+|nvme\d+n\d+|mmcblk\d+|dasd[a-z]+)$",
+)
+_PART_NODE_RE = re.compile(
+    r"^/dev/(?:sd[a-z]+\d+|vd[a-z]+\d+|nvme\d+n\d+p\d+|mmcblk\d+p\d+|dasd[a-z]+\d+)$",
+)
+
+
+def _disk_realpath_ok(path: str) -> str | None:
+    try:
+        rp = os.path.realpath(path)
+    except OSError:
+        return None
+    if _DISK_BASE_RE.match(rp):
+        return rp
+    return None
+
+
+def _part_realpath_ok(path: str) -> str | None:
+    try:
+        rp = os.path.realpath(path)
+    except OSError:
+        return None
+    if _PART_NODE_RE.match(rp):
+        return rp
+    return None
+
+
+def _live_sensitive_mount(mp: str) -> bool:
+    if not mp:
+        return False
+    if mp in ("/", "/boot", "/boot/efi"):
+        return True
+    if mp.startswith("/run/live/"):
+        return True
+    return False
+
+
+def _lsblk_node_dev_path(n: dict) -> str | None:
+    """Stable /dev/… path for lsblk rows (PATH is absent on some util-linux builds)."""
+    path = n.get("path")
+    if isinstance(path, str) and path.startswith("/dev/"):
+        cand = path
+    else:
+        name = n.get("name")
+        if not isinstance(name, str) or not name:
+            return None
+        cand = "/dev/" + name
+    try:
+        return os.path.realpath(cand)
+    except OSError:
+        return cand
+
+
+def _lsblk_mounts_and_fstypes() -> tuple[dict[str, list[str]], dict[str, str]]:
+    """Single lsblk pass: canonical path -> mountpoints, and partition -> FSTYPE."""
+    code, out, _ = run_system_argv(
+        ["lsblk", "-J", "-o", "PATH,NAME,MOUNTPOINTS,MOUNTPOINT,TYPE,FSTYPE"], 45
+    )
+    by_node: dict[str, list[str]] = {}
+    fstypes: dict[str, str] = {}
+    if code != 0 or not out.strip():
+        return by_node, fstypes
+    try:
+        data = json.loads(out)
+    except json.JSONDecodeError:
+        return by_node, fstypes
+
+    def walk(nodes: list | None) -> None:
+        for n in nodes or []:
+            dev_key = _lsblk_node_dev_path(n)
+            if not dev_key:
+                walk(n.get("children"))
+                continue
+            if (n.get("type") or "").lower() == "part":
+                fs = n.get("fstype")
+                if isinstance(fs, str) and fs.strip():
+                    fstypes[dev_key] = fs.strip()
+            mps: list[str] = []
+            if n.get("mountpoint"):
+                mps.append(str(n["mountpoint"]))
+            raw = n.get("mountpoints")
+            if isinstance(raw, list):
+                for m in raw:
+                    if m:
+                        mps.append(str(m))
+            if mps:
+                prev = by_node.setdefault(dev_key, [])
+                for m in mps:
+                    if m and m not in prev:
+                        prev.append(m)
+            walk(n.get("children"))
+
+    walk(data.get("blockdevices"))
+    for k in list(by_node.keys()):
+        by_node[k].sort()
+    return by_node, fstypes
+
+
+def _lsblk_collect_mounts_by_node() -> dict[str, list[str]]:
+    mounts, _fst = _lsblk_mounts_and_fstypes()
+    return mounts
+
+
+def _partition_number_for_node(part_path: str) -> int | None:
+    code, out, _ = run_system_argv(["lsblk", "-no", "PARTN", part_path], 15)
+    if code != 0:
+        return None
+    t = (out or "").strip()
+    if not t.isdigit():
+        return None
+    return int(t)
+
+
+def _base_disk_for_partition(part_path: str) -> str | None:
+    code, out, _ = run_system_argv(["lsblk", "-ndo", "PKNAME", part_path], 15)
+    base = (out or "").strip()
+    if not base:
+        return None
+    cand = "/dev/" + base if not base.startswith("/dev/") else base
+    return _disk_realpath_ok(cand)
+
+
+def _sfdisk_json(disk_path: str) -> dict | None:
+    code, out, _ = run_system_argv(["sfdisk", "--json", disk_path], 60)
+    if code != 0 or not out.strip():
+        return None
+    try:
+        return json.loads(out)
+    except json.JSONDecodeError:
+        return None
+
+
+def _pt_int(pt: dict, *keys: str, default: int = 0) -> int:
+    for k in keys:
+        if k not in pt:
+            continue
+        v = pt.get(k)
+        try:
+            return int(v)
+        except (TypeError, ValueError):
+            continue
+    return default
+
+
+def _free_gaps_sectors(pt: dict) -> list[dict]:
+    sector_size = max(512, _pt_int(pt, "sectorsize", "sector-size", "sector_size", default=512))
+    first_lba = _pt_int(pt, "first-lba", "firstlba", "sectors-first", default=2048)
+    last_lba = _pt_int(pt, "last-lba", "lastlba", "sectors-last", default=0)
+    if last_lba <= 0:
+        total = _pt_int(pt, "sectors-total", "sectors", default=0)
+        if total > first_lba:
+            last_lba = total - 1
+    parts_raw = pt.get("partitions")
+    if not isinstance(parts_raw, list) or last_lba <= 0:
+        return []
+    parts: list[tuple[int, int]] = []
+    for p in parts_raw:
+        if not isinstance(p, dict):
+            continue
+        st = _pt_int(p, "start", default=-1)
+        sz = _pt_int(p, "size", default=0)
+        if st < 0 or sz <= 0:
+            continue
+        parts.append((st, st + sz - 1))
+    parts.sort(key=lambda x: x[0])
+    gaps: list[dict] = []
+    cur = first_lba
+    for st, en in parts:
+        if st > cur:
+            gaps.append(
+                {
+                    "startSector": cur,
+                    "endSector": st - 1,
+                    "sectors": st - cur,
+                    "sizeBytes": (st - cur) * sector_size,
+                }
+            )
+        cur = max(cur, en + 1)
+    if cur <= last_lba:
+        gaps.append(
+            {
+                "startSector": cur,
+                "endSector": last_lba,
+                "sectors": last_lba - cur + 1,
+                "sizeBytes": (last_lba - cur + 1) * sector_size,
+            }
+        )
+    return gaps
+
+
+def _gpt_type_label(type_uuid: str | None) -> str:
+    if not type_uuid:
+        return ""
+    u = type_uuid.upper().replace(" ", "")
+    known = {
+        "C12A7328-F81F-11D2-BA4B-00A0C93EC93B": "EFI System",
+        "E3C9E316-0B5C-4DB8-8076-92D3330A7C17": "Microsoft reserved",
+        "EBD0A0A2-B9E5-4433-87C0-68B6B72699C7": "Microsoft basic data",
+        "21686148-6449-6E6F-744E-656564454649": "BIOS boot",
+        "0FC63DAF-8483-4772-8E79-3D69D8477DE4": "Linux data",
+        "0657FD6D-A4AB-43C4-84E5-0933C84B4F4F": "Linux swap",
+    }
+    return known.get(u, "")
+
+
+def disk_layout_linux() -> dict:
+    """
+    Canonical layout for the Disks tab. WinPE should return the same keys
+    (backend: \"winpe\") using diskpart/list volume output mapped here.
+    """
+    mounts_by_node, fstype_by_node = _lsblk_mounts_and_fstypes()
+    code, out, err = run_system_argv(
+        [
+            "lsblk",
+            "-J",
+            "-b",
+            "-o",
+            "NAME,PATH,SIZE,TYPE,MODEL,PTTYPE,FSTYPE,PARTN",
+        ],
+        60,
+    )
+    tree = None
+    if code == 0 and out.strip():
+        try:
+            tree = json.loads(out)
+        except json.JSONDecodeError:
+            tree = None
+    augment_lsblk_windows_familiar(tree)
+    disks: list[dict] = []
+    disk_index = 0
+    bd = (tree or {}).get("blockdevices") if isinstance(tree, dict) else None
+    if not isinstance(bd, list):
+        bd = []
+
+    for n in bd:
+        if (n.get("type") or "").lower() != "disk":
+            continue
+        path = n.get("path")
+        if not isinstance(path, str):
+            path = "/dev/" + str(n.get("name") or "")
+        disk_path = _disk_realpath_ok(path)
+        if not disk_path:
+            continue
+        size_b = n.get("size")
+        try:
+            size_bytes = int(size_b) if size_b is not None else 0
+        except (TypeError, ValueError):
+            size_bytes = 0
+        model = str(n.get("model") or "").strip() or "Disk"
+        pttype = str(n.get("pttype") or "").lower() or "unknown"
+
+        sj = _sfdisk_json(disk_path)
+        pt = (sj or {}).get("partitiontable") if isinstance(sj, dict) else None
+        pt = pt if isinstance(pt, dict) else {}
+        sector_size = max(512, _pt_int(pt, "sectorsize", "sector-size", "sector_size", default=512))
+        parts_out: list[dict] = []
+        disk_live_locked = False
+        if isinstance(pt.get("partitions"), list):
+            for p in pt["partitions"]:
+                if not isinstance(p, dict):
+                    continue
+                node = p.get("node")
+                if not isinstance(node, str):
+                    continue
+                ppath = _part_realpath_ok(node)
+                if not ppath:
+                    continue
+                st = _pt_int(p, "start", default=0)
+                sz = _pt_int(p, "size", default=0)
+                mps = mounts_by_node.get(ppath, [])
+                if any(_live_sensitive_mount(m) for m in mps):
+                    disk_live_locked = True
+                part_n = _partition_number_for_node(ppath)
+                type_u = p.get("type")
+                type_s = str(type_u) if type_u else ""
+                if part_n is None or part_n < 1:
+                    continue
+                vol_fs = fstype_by_node.get(ppath, "")
+                parts_out.append(
+                    {
+                        "number": part_n,
+                        "path": ppath,
+                        "startSector": st,
+                        "sizeSectors": sz,
+                        "sizeBytes": sz * sector_size,
+                        "gptType": type_s,
+                        "gptTypeLabel": _gpt_type_label(type_s),
+                        "name": str(p.get("name") or ""),
+                        "volumeFs": vol_fs,
+                        "mountpoints": mps,
+                        "mounted": len(mps) > 0,
+                        "liveLocked": any(_live_sensitive_mount(m) for m in mps),
+                    }
+                )
+        parts_out.sort(key=lambda x: int(x.get("number") or 0))
+
+        free_regions = _free_gaps_sectors(pt) if pt else []
+        disks.append(
+            {
+                "index": disk_index,
+                "path": disk_path,
+                "model": model,
+                "sizeBytes": size_bytes,
+                "partitionStyle": pttype.upper() if pttype else "UNKNOWN",
+                "sectorSize": sector_size,
+                "layoutOk": bool(sj),
+                "liveSystemDisk": disk_live_locked,
+                "partitions": parts_out,
+                "freeRegions": free_regions,
+            }
+        )
+        disk_index += 1
+
+    return {
+        "ok": code == 0 and tree is not None,
+        "backend": "linux",
+        "disks": disks,
+        "stderr": err if code != 0 else "",
+        "error": None if code == 0 and tree is not None else "lsblk failed",
+    }
+
+
+def _disk_hosts_live_recovery_session(disk: str) -> bool:
+    mounts = _lsblk_collect_mounts_by_node()
+    for node, mps in mounts.items():
+        if _base_disk_for_partition(node) != disk:
+            continue
+        if any(_live_sensitive_mount(m) for m in mps):
+            return True
+    return False
+
+
+def _body_int_nonbool(v: object, label: str) -> int:
+    """Reject bool and non-integral floats (JSON quirks)."""
+    if isinstance(v, bool):
+        raise ValueError(f"invalid {label}")
+    if isinstance(v, int):
+        return v
+    if isinstance(v, float) and v.is_integer():
+        return int(v)
+    raise ValueError(f"{label} must be an integer")
+
+
+def disk_apply_linux(body: dict) -> dict:
+    op = str(body.get("op") or "").strip().lower()
+    phrase = str(body.get("confirmPhrase") or "").strip()
+
+    if op == "delete_partition":
+        disk = _disk_realpath_ok(str(body.get("disk") or ""))
+        if not disk:
+            raise ValueError("invalid disk path")
+        num = _body_int_nonbool(body.get("number"), "number")
+        if num < 1:
+            raise ValueError("number must be a positive integer partition slot")
+        if phrase != f"DELETE {num} {disk}":
+            raise ValueError("confirmPhrase must match the exact text shown in the UI")
+        sj = _sfdisk_json(disk)
+        if not sj:
+            raise ValueError("could not read partition table (sfdisk)")
+        pt = sj.get("partitiontable")
+        if not isinstance(pt, dict):
+            raise ValueError("invalid partition table")
+        mounts = _lsblk_collect_mounts_by_node()
+        target_node: str | None = None
+        for p in pt.get("partitions") or []:
+            if not isinstance(p, dict):
+                continue
+            node = p.get("node")
+            if not isinstance(node, str):
+                continue
+            pn = _partition_number_for_node(node)
+            if pn == num:
+                target_node = node
+                break
+        if not target_node:
+            raise ValueError("partition number not found on this disk")
+        tpath = _part_realpath_ok(target_node)
+        if not tpath:
+            raise ValueError("invalid partition device")
+        mps = mounts.get(tpath, [])
+        if mps:
+            raise ValueError("cannot delete a mounted partition; unmount it first")
+        code, out, err = run_system_argv(["parted", "-s", disk, "rm", str(num)], 120)
+        return {"ok": code == 0, "code": code, "stdout": out, "stderr": err}
+
+    if op == "create_partition":
+        disk = _disk_realpath_ok(str(body.get("disk") or ""))
+        if not disk:
+            raise ValueError("invalid disk path")
+        st = _body_int_nonbool(body.get("startSector"), "startSector")
+        en = _body_int_nonbool(body.get("endSector"), "endSector")
+        if en <= st:
+            raise ValueError("startSector and endSector must satisfy end > start")
+        fst = str(body.get("fstype") or "").strip().lower()
+        if fst not in ("ext4", "fat32"):
+            raise ValueError("fstype must be ext4 or fat32")
+        if phrase != f"CREATE {disk}":
+            raise ValueError("confirmPhrase must match CREATE <disk>")
+        sj = _sfdisk_json(disk)
+        if not sj:
+            raise ValueError("could not read partition table")
+        pt = sj.get("partitiontable")
+        if not isinstance(pt, dict):
+            raise ValueError("invalid partition table")
+        if _disk_hosts_live_recovery_session(disk):
+            raise ValueError("cannot create partitions on a disk that hosts this recovery session")
+        gaps = _free_gaps_sectors(pt)
+        ok_gap = any(g["startSector"] <= st and en <= g["endSector"] for g in gaps)
+        if not ok_gap:
+            raise ValueError("requested range is not inside a single free region")
+        part_fs = "ext4" if fst == "ext4" else "fat32"
+        code, out, err = run_system_argv(
+            [
+                "parted",
+                "-s",
+                disk,
+                "mkpart",
+                "bsafe",
+                part_fs,
+                f"{st}s",
+                f"{en}s",
+            ],
+            300,
+        )
+        run_system_argv(["partprobe", disk], 60)
+        return {"ok": code == 0, "code": code, "stdout": out, "stderr": err}
+
+    if op == "format_partition":
+        part = _part_realpath_ok(str(body.get("partition") or ""))
+        if not part:
+            raise ValueError("invalid partition path")
+        fst = str(body.get("fstype") or "").strip().lower()
+        if fst not in ("ext4", "vfat"):
+            raise ValueError("fstype must be ext4 or vfat")
+        if phrase != part:
+            raise ValueError("confirmPhrase must exactly equal the partition device path")
+        mounts = _lsblk_collect_mounts_by_node()
+        mps = mounts.get(part, [])
+        if mps:
+            raise ValueError("cannot format a mounted partition")
+        if fst == "ext4":
+            code, out, err = run_system_argv(["mkfs.ext4", "-F", "-L", "RECOVERY", part], 600)
+        else:
+            code, out, err = run_system_argv(["mkfs.vfat", "-F", "32", "-n", "RECOVERY", part], 300)
+        return {"ok": code == 0, "code": code, "stdout": out, "stderr": err}
+
+    if op == "check_partition":
+        part = _part_realpath_ok(str(body.get("partition") or ""))
+        if not part:
+            raise ValueError("invalid partition path")
+        mounts = _lsblk_collect_mounts_by_node()
+        if mounts.get(part):
+            raise ValueError("run check on an unmounted partition")
+        code_id, id_out, id_err = run_system_argv(["blkid", "-o", "value", "-s", "TYPE", part], 30)
+        fs = (id_out or "").strip().lower()
+        lines: list[str] = []
+        if code_id == 0 and fs:
+            lines.append(f"blkid TYPE={fs}")
+        if fs.startswith("ext"):
+            code, out, err = run_system_argv(["e2fsck", "-n", "-f", part], 600)
+            lines.append(out or err)
+            # e2fsck: 0 clean; 1/2 problems reported under -n (see e2fsck(8) exit codes).
+            return {"ok": code in (0, 1, 2), "code": code, "stdout": "\n".join(lines), "stderr": err}
+        if fs in ("vfat", "msdos", "fat", "fat32"):
+            code, out, err = run_system_argv(["fsck.vfat", "-n", part], 600)
+            lines.append(out or err)
+            return {"ok": code in (0, 1), "code": code, "stdout": "\n".join(lines), "stderr": err}
+        if fs in ("ntfs", "fuseblk"):
+            code, out, err = run_system_argv(["ntfsfix", "-n", part], 120)
+            lines.append(out or err)
+            return {"ok": code == 0, "code": code, "stdout": "\n".join(lines), "stderr": err}
+        return {
+            "ok": False,
+            "code": 1,
+            "stdout": "\n".join(lines) if lines else "",
+            "stderr": (id_out or id_err or "").strip()
+            or "blkid did not report a supported filesystem type for this partition",
+        }
+
+    raise ValueError(f"unknown disk op: {op}")
+
+
 class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
 
@@ -1470,6 +2040,10 @@ class Handler(BaseHTTPRequestHandler):
             self._json(200, {"ok": code == 0, "code": code, "stdout": out, "stderr": err})
             return
 
+        if path == "/api/v1/disks/layout":
+            self._json(200, disk_layout_linux())
+            return
+
         if path == "/api/v1/system/drives":
             automount_usb_volumes()
             ltom, mtl = host_drive_maps()
@@ -1633,6 +2207,27 @@ class Handler(BaseHTTPRequestHandler):
 
         if u.path == "/api/v1/system/smb/mount":
             self._json(200, smb_mount_api(body if isinstance(body, dict) else {}))
+            return
+
+        if u.path == "/api/v1/disks/apply":
+            if not isinstance(body, dict):
+                self._json(400, {"ok": False, "error": "body must be a JSON object"})
+                return
+            try:
+                with _recovery_lock:
+                    result = disk_apply_linux(body)
+            except ValueError as e:
+                self._json(400, {"ok": False, "error": str(e)})
+                return
+            self._json(
+                200,
+                {
+                    "ok": bool(result.get("ok")),
+                    "code": result.get("code", -1),
+                    "stdout": result.get("stdout", ""),
+                    "stderr": result.get("stderr", ""),
+                },
+            )
             return
 
         if u.path == "/api/v1/run-stream":

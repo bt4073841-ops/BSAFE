@@ -93,11 +93,10 @@ void EnsureVolumeManifestSupported(const fs::path& manifestPath, const char* op)
   if (bsafe::repo::PathExtensionEqualsIcase(manifestPath, ".bdm")) {
     const std::string verb = op ? std::string(op) : std::string("this operation");
     throw std::runtime_error(
-        "Whole-disk (.bdm) manifests are not supported by '" + verb + "' on Linux recovery yet. "
-        "The Linux ISO can list .bdm entries but only restores per-volume .bsm manifests "
-        "(no MBR/GPT replay, no diskmeta_manifest playback). "
-        "Pick a per-volume .bsm under data/manifests for this volume, or boot the WinPE "
-        "recovery image which restores .bdm whole-disk backups.\n"
+        "Whole-disk (.bdm) manifests are not supported by '" + verb + "' on Linux recovery. "
+        "Use bsafe-recovery restore --disk-manifest <file.bdm> for whole-disk restore, or list inner volumes with "
+        "bsafe-recovery list-disk-volumes --repo <path> --disk-manifest <file.bdm> and pass one of the printed "
+        ".bsm basenames with --manifest for browse, get, and verify.\n"
         "Manifest argument resolved to: " + manifestPath.string());
   }
 }

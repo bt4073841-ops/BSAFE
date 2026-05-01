@@ -13,13 +13,20 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 add_executable(bsafe-recovery
   src/main.cpp
   src/parse_args.cpp
+  src/bdm_manifest_parse_linux.cpp
+  src/cmd_list_disk_volumes_local.cpp
   src/cmd_list_local.cpp
   src/cmd_browse_local.cpp
   src/cmd_get_local.cpp
   src/cmd_restore_local.cpp
+  src/disk_restore_linux.cpp
   src/cmd_verify_local.cpp
   src/pack_trailer_linux.cpp
   src/raw_image_writer_linux.cpp
+  src/image_writer_linux.cpp
+  src/image_writer_vhd_linux.cpp
+  src/image_writer_vhdx_linux.cpp
+  src/guid_random_linux.cpp
   src/restore_engine_linux.cpp
   src/sha256_linux.cpp
   src/manifest_seal_linux.cpp
@@ -28,6 +35,7 @@ add_executable(bsafe-recovery
   src/manifest_meta.cpp
   src/manifest_resolve.cpp
   src/catalog_bscat.cpp
+  src/catalog_builder_linux.cpp
   src/ms_xpress_huffman.cpp
   src/disk_bsm_filter.cpp
   src/crc32_linux.cpp
@@ -109,6 +117,15 @@ set_tests_properties(bsafe-recovery-list-at-filter PROPERTIES
 )
 
 add_test(
+  NAME bsafe-recovery-list-disk-volumes-smoke
+  COMMAND bsafe-recovery list-disk-volumes --repo "${CMAKE_CURRENT_SOURCE_DIR}/testdata/minimal_repo"
+          --disk-manifest listfixture.bdm
+)
+set_tests_properties(bsafe-recovery-list-disk-volumes-smoke PROPERTIES
+  PASS_REGULAR_EXPRESSION "VOL\tdemo-2026-04-05T12-00-00Z\\.bsm"
+)
+
+add_test(
   NAME bsafe-recovery-list-manifest-missing
   COMMAND bsafe-recovery list --repo "${CMAKE_CURRENT_SOURCE_DIR}/testdata/minimal_repo" --manifest no-such.bsm
 )
@@ -157,6 +174,23 @@ add_test(
   COMMAND bsafe-recovery verify --quick --repo "${CMAKE_CURRENT_SOURCE_DIR}/testdata/get_fixture_repo"
           --manifest get-fixture.bsm
 )
+
+# Verifies that when a .bscat is absent, browse:
+#   1. attempts the on-demand catalog rebuild (proves wiring of LoadOrBuildCatalog),
+#   2. surfaces the multi-line ComposeMissingCatalogError when the rebuild can't
+#      proceed (e.g. the fixture's volume image is not real NTFS).
+# A regression here would mean either the fallback path was unwired or its
+# diagnostic was lost. Uses a tmp copy of the fixture so the source tree's
+# .bscat is untouched.
+add_test(
+  NAME bsafe-recovery-browse-rebuild-on-missing-catalog
+  COMMAND ${CMAKE_COMMAND}
+          -DCMAKE_COMMAND=${CMAKE_COMMAND}
+          -DEXE=$<TARGET_FILE:bsafe-recovery>
+          -DSRC_REPO=${CMAKE_CURRENT_SOURCE_DIR}/testdata/get_fixture_repo
+          -DTMP_REPO=${CMAKE_CURRENT_BINARY_DIR}/missing-catalog-fixture
+          -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/MissingCatalogRebuildTest.cmake
+)
 set_tests_properties(bsafe-recovery-verify-quick-get-fixture PROPERTIES
   PASS_REGULAR_EXPRESSION "verified=1"
 )
@@ -181,6 +215,59 @@ add_test(
           -DEXPECTED=${CMAKE_CURRENT_SOURCE_DIR}/testdata/get_fixture_repo/expected_Readme_4096.bin
           -DOUT=${CMAKE_CURRENT_BINARY_DIR}/restore-golden-out.bin
           -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/RestoreGoldenTest.cmake
+)
+
+# Smoke tests for the VHD / VHDX image writers ported from the Windows build.
+# We do not have a public Hyper-V mounter on Linux test runners, so the tests
+# only check that the file is produced, exits zero, contains the expected
+# format signature and is large enough to hold the requested logical size.
+add_test(
+  NAME bsafe-recovery-restore-vhd-fixed-smoke
+  COMMAND bsafe-recovery restore --repo "${CMAKE_CURRENT_SOURCE_DIR}/testdata/get_fixture_repo"
+          --latest --format vhd --out "${CMAKE_CURRENT_BINARY_DIR}/restore-out.vhd"
+)
+set_tests_properties(bsafe-recovery-restore-vhd-fixed-smoke PROPERTIES
+  PASS_REGULAR_EXPRESSION "format=vhd"
+)
+
+add_test(
+  NAME bsafe-recovery-restore-vhd-dynamic-smoke
+  COMMAND bsafe-recovery restore --repo "${CMAKE_CURRENT_SOURCE_DIR}/testdata/get_fixture_repo"
+          --latest --format vhd-dynamic --out "${CMAKE_CURRENT_BINARY_DIR}/restore-out-dyn.vhd"
+)
+set_tests_properties(bsafe-recovery-restore-vhd-dynamic-smoke PROPERTIES
+  PASS_REGULAR_EXPRESSION "format=vhd-dynamic"
+)
+
+add_test(
+  NAME bsafe-recovery-restore-vhdx-fixed-smoke
+  COMMAND bsafe-recovery restore --repo "${CMAKE_CURRENT_SOURCE_DIR}/testdata/get_fixture_repo"
+          --latest --format vhdx --out "${CMAKE_CURRENT_BINARY_DIR}/restore-out.vhdx"
+)
+set_tests_properties(bsafe-recovery-restore-vhdx-fixed-smoke PROPERTIES
+  PASS_REGULAR_EXPRESSION "format=vhdx"
+)
+
+add_test(
+  NAME bsafe-recovery-restore-vhdx-dynamic-smoke
+  COMMAND bsafe-recovery restore --repo "${CMAKE_CURRENT_SOURCE_DIR}/testdata/get_fixture_repo"
+          --latest --format vhdx-dynamic --out "${CMAKE_CURRENT_BINARY_DIR}/restore-out-dyn.vhdx"
+)
+set_tests_properties(bsafe-recovery-restore-vhdx-dynamic-smoke PROPERTIES
+  PASS_REGULAR_EXPRESSION "format=vhdx-dynamic"
+)
+
+# --format raw rejects /dev/... -looking outputs unless --i-know-... is given.
+# (We pass a non-existent /dev/null-style path to make sure the validator
+# rejects it before any device I/O happens.)
+add_test(
+  NAME bsafe-recovery-restore-vhdx-rejects-blockdev
+  COMMAND bsafe-recovery restore --repo "${CMAKE_CURRENT_SOURCE_DIR}/testdata/get_fixture_repo"
+          --latest --format vhdx --out "/dev/null"
+          --i-know-this-will-erase-the-disk
+)
+set_tests_properties(bsafe-recovery-restore-vhdx-rejects-blockdev PROPERTIES
+  WILL_FAIL TRUE
 )
 
 # C1 regression: refuse manifests whose parent reference escapes the

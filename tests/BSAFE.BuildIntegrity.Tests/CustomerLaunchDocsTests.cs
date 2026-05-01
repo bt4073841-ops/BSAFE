@@ -16,7 +16,8 @@ public sealed class CustomerLaunchDocsTests
         "## D. Top embarrassment-risk scenarios",
         "## E. Extended product checklist",
         "## F. Security verification each release",
-        "## G. Automation in CI"
+        "## G. Automation in CI",
+        "## H. Recovery media (hardware)"
     ];
 
     [Fact]
@@ -45,6 +46,7 @@ public sealed class CustomerLaunchDocsTests
             Path.Combine(repoRoot, "docs", "developer", "licensing-php", "GO_LIVE_CHECKLIST.md"),
             Path.Combine(repoRoot, "docs", "developer", "ops", "RUNTIME_SMOKE_CHECKLIST.html"),
             Path.Combine(repoRoot, "docs", "developer", "ops", "SECURITY_CHECKLIST.html"),
+            Path.Combine(repoRoot, "docs", "operations", "RECOVERY_HARDWARE_VALIDATION.md"),
             Path.Combine(repoRoot, "tools", "Verify-PeBootScriptParity.ps1")
         };
 

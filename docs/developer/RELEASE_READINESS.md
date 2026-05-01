@@ -16,6 +16,8 @@ Use this to harden BSAFE before selling. Tackle **Section 1** first (embarrassme
 
 **Single launch list:** For one merged checklist (portal go-live plus product gates plus commercial items), use [Customer launch checklist](../../operations/CUSTOMER_LAUNCH_CHECKLIST.md).
 
+**Recovery media (drivers, DHR, Linux Secure Boot):** Field validation matrices and customer-facing Secure Boot policy wording are in [Recovery hardware validation](../../operations/RECOVERY_HARDWARE_VALIDATION.md) (checklist section **H**).
+
 ---
 
 ## 1. Top embarrassment-risk scenarios (fix these first)

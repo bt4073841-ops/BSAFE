@@ -77,6 +77,7 @@ LinuxRecoveryArgs ParseLinuxArgs(int argc, char** argv) {
     else if (k == "--manifest") a.manifestArg = need("--manifest");
     else if (k == "--at") a.atPrefix = need("--at");
     else if (k == "--latest") a.useLatest = true;
+    else if (k == "--disk-manifest") a.diskManifestArg = need("--disk-manifest");
     else if (k == "--list-dir") a.listDir = true;
     else if (k == "--path") a.pathArg = need("--path");
     else if (k == "--out") a.outPath = need("--out");
@@ -91,6 +92,8 @@ LinuxRecoveryArgs ParseLinuxArgs(int argc, char** argv) {
       a.restorePackOrder = true;
     else if (k == "--i-know-this-will-erase-the-disk")
       a.iKnowThisWillEraseTheDisk = true;
+    else if (k == "--format")
+      a.format = need("--format");
     else if (k == "--quick")
       a.verifyQuick = true;
     else if (k == "--check-seal")
@@ -108,10 +111,16 @@ void PrintLinuxRecoveryHelp() {
          "Usage:\n"
          "  bsafe-recovery list --repo <path> [--manifest <file.bsm|.bdm>|--at <prefix>|--latest]\n"
          "                      [--volume C:] [--list-disks] [--telemetry]\n"
+         "  bsafe-recovery list-disk-volumes --repo <path> --disk-manifest <file.bdm> [--telemetry]\n"
          "  bsafe-recovery repo-preview --repo <path>\n"
-         "  bsafe-recovery browse --repo <path> (--manifest|--at|--latest) --list-dir [--path \\\\dir] [--telemetry]\n"
+         "  bsafe-recovery browse --repo <path> (--manifest|--at|--latest) --list-dir [--path \\\\dir]\n"
+         "      [--password ...] [--best-effort] [--telemetry]\n"
+         "      (if the .bscat catalog is missing, walks the volume's NTFS MFT to build one\n"
+         "       on demand and persists it under repo/manifests/catalogs/ for next time;\n"
+         "       --password is required iff the repo is encrypted)\n"
          "  bsafe-recovery get --repo <path> (--manifest|--at|--latest) --path \\\\file --out <local> [--password ...] [--best-effort]\n"
-         "  bsafe-recovery restore --repo <path> (--manifest|--at|--latest) --out <raw image>\n"
+         "  bsafe-recovery restore --repo <path> (--manifest|--at|--latest|--disk-manifest <file.bdm>) --out <image|/dev/...>\n"
+         "      [--format raw|vhd|vhd-dynamic|vhdx|vhdx-dynamic] (default: from --out extension, else raw)\n"
          "      [--out-size <bytes|NK|NM|NG|NT>] [--extra-free <size>] [--restore-workers N] [--restore-pack-order]\n"
          "      [--password ...] [--best-effort] [--i-know-this-will-erase-the-disk] (required for block devices)\n"
          "  bsafe-recovery verify --repo <path> (--manifest|--at|--latest) [--quick] [--check-seal] [--password ...]\n"

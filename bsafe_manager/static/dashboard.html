@@ -895,6 +895,20 @@
   </div>
 </div>
 
+<!-- Save plan progress modal: shown while plan_add / plan_update is in flight on the agent. -->
+<div class="modal-overlay" id="savePlanModal" role="dialog" aria-modal="true" aria-labelledby="savePlanModalTitle" aria-busy="true">
+  <div class="modal-card save-plan-modal-card">
+    <div class="modal-title" id="savePlanModalTitle">Saving plan</div>
+    <div class="save-plan-modal-body">
+      <span class="recover-spinner" aria-hidden="true"></span>
+      <div class="save-plan-modal-text">
+        <div id="savePlanModalMsg">Saving plan to destination...</div>
+        <div class="detail save-plan-modal-dest" id="savePlanModalDest"></div>
+      </div>
+    </div>
+  </div>
+</div>
+
 <script src="/static/js/manager.js"></script>
 </body>
 </html>

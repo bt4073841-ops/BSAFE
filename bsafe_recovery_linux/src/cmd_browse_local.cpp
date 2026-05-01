@@ -1,6 +1,7 @@
 #include "cmd_browse_local.h"
 
 #include "catalog_bscat.h"
+#include "catalog_builder_linux.hpp"
 #include "manifest_resolve.h"
 #include "parse_args.h"
 #include "repo_paths.hpp"
@@ -8,6 +9,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cstring>
 #include <ctime>
 #include <iostream>
 #include <stdexcept>
@@ -75,14 +77,9 @@ int CmdBrowseLocal(const LinuxRecoveryArgs& args) {
 
     fs::path manifestPath = *bsafe::manifest::ResolveManifestSelection(repoRoot, args.manifestArg, args.atPrefix, args.useLatest);
     bsafe::manifest::EnsureVolumeManifestSupported(manifestPath, "browse");
-    std::string stem = manifestPath.stem().string();
 
     bsafe::catalog::FileCatalog cat;
-    if (!bsafe::catalog::LoadCatalogFromRepo(repoRoot, stem, cat)) {
-      throw std::runtime_error(
-          "No file catalog (.bscat) found for this backup under repo/manifests/catalogs/. "
-          "Backups need a generated catalog (NTFS file backup).");
-    }
+    bsafe::catalog::LoadOrBuildCatalog(repoRoot, manifestPath, args.passwordSource, args.bestEffort, cat);
 
     std::unordered_map<uint64_t, std::string> paths;
     bsafe::catalog::ResolveCatalogPaths(cat, paths);

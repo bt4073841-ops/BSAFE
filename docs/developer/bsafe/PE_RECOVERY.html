@@ -27,7 +27,7 @@
           <li>OR, if your enterprise has its own UEFI signing flow, sign your BSAFE WinPE boot artifacts and enroll your signing certificate into the firmware DB. BSAFE does not ship a signing pipeline for this; you build it on top of <code>tools\Build-RecoveryIso.ps1</code> output.</li>
         </ul>
         <p style="margin:6px 0 0;">A locked-down BitLocker-protected machine (TPM-only key protector tied to the boot chain) will go into BitLocker recovery on the first boot after Secure Boot is toggled, even if you turn it back on afterwards. Have the BitLocker recovery key ready before disabling Secure Boot, or the operator will be locked out of the restored OS partition.</p>
-        <p style="margin:6px 0 0;">See also the user-facing <a href="../../user/USER_RECOVERY_USB_WINPE_SETUP.html">Recovery USB / WinPE setup</a> and the Audit W4.20 docs entry.</p>
+        <p style="margin:6px 0 0;">See also the user-facing <a href="../../user/USER_RECOVERY_USB_WINPE_SETUP.html">Recovery USB / WinPE setup</a>, the Audit W4.20 docs entry, and the operator <a href="../../operations/RECOVERY_HARDWARE_VALIDATION.md">recovery hardware validation</a> page (Secure Boot policy, WinPE driver sign-off, DHR test matrix).</p>
       </div>
 
       <h2>Overview</h2>

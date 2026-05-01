@@ -3,10 +3,12 @@
 #include "ms_xpress_huffman.h"
 #include "repo_paths.hpp"
 
+#include <algorithm>
 #include <cstring>
 #include <fstream>
 #include <sstream>
 #include <stdexcept>
+#include <system_error>
 
 namespace bsafe::catalog {
 
@@ -163,6 +165,76 @@ std::vector<size_t> ListDirectoryChildren(const FileCatalog& cat, uint64_t paren
     if (cat.entries[i].parentRecord == parentMftRecord) results.push_back(i);
   }
   return results;
+}
+
+std::string ComposeMissingCatalogError(const fs::path& repoRoot, const std::string& manifestStemUtf8) {
+  fs::path catalogsDir = bsafe::repo::RepoCatalogsDir(repoRoot);
+  fs::path expected = catalogsDir / (manifestStemUtf8 + ".bscat");
+
+  std::ostringstream oss;
+  oss << "No file catalog (.bscat) for this backup.\n"
+      << "  Looked for: " << expected.string() << "\n";
+
+  std::error_code ec;
+  if (!fs::exists(catalogsDir, ec) || !fs::is_directory(catalogsDir, ec)) {
+    oss << "  The catalogs/ directory is missing entirely. This repo was either "
+           "created with a very old version of bsafe or copied without its "
+           "manifests/catalogs subfolder.";
+    return oss.str();
+  }
+
+  // Look for catalogs whose stem shares the same machine+volume prefix; an
+  // exact prefix match almost always means the catalog is under a synthetic-
+  // full or alternate-named manifest from the same backup chain.
+  std::vector<std::string> available;
+  std::vector<std::string> sameVolumePrefix;
+  std::string prefixGuess;
+  // Prefix = everything up to and including the second-from-last "-" segment
+  // (typical layout: <machine>-<safeVol>-<timestamp>.bsm; safeVol can itself
+  // contain dashes, so we approximate by taking up to the timestamp marker).
+  {
+    auto tsAt = manifestStemUtf8.rfind("-2");  // timestamps start with -2026-...
+    if (tsAt != std::string::npos) prefixGuess = manifestStemUtf8.substr(0, tsAt + 1);
+  }
+
+  for (const auto& entry : fs::directory_iterator(catalogsDir, ec)) {
+    if (!entry.is_regular_file(ec)) continue;
+    if (entry.path().extension() != ".bscat") continue;
+    std::string name = entry.path().filename().string();
+    available.push_back(name);
+    if (!prefixGuess.empty() && name.rfind(prefixGuess, 0) == 0) {
+      sameVolumePrefix.push_back(name);
+    }
+  }
+  std::sort(available.begin(), available.end());
+  std::sort(sameVolumePrefix.begin(), sameVolumePrefix.end());
+
+  if (available.empty()) {
+    oss << "  The catalogs/ directory exists but is empty. The backup most "
+           "likely failed catalog generation (NTFS BuildFileCatalog returned "
+           "no entries) or wrote the catalog to a different repo. Check the "
+           "agent's backup log for 'Could not build MFT catalog'.\n"
+           "  Workaround: use 'restore' to recover the entire volume image, "
+           "then mount it locally to extract files.";
+    return oss.str();
+  }
+
+  if (!sameVolumePrefix.empty()) {
+    oss << "  Catalogs that share the same machine+volume prefix (likely the "
+           "right backup point under a different name; pass via --manifest):";
+    for (const auto& n : sameVolumePrefix) oss << "\n    " << n;
+    return oss.str();
+  }
+
+  oss << "  Catalogs in this repo (" << available.size()
+      << " total; up to 10 shown):";
+  const size_t shown = std::min<size_t>(10, available.size());
+  for (size_t i = 0; i < shown; ++i) oss << "\n    " << available[i];
+  oss << "\n  None match this backup's prefix - the catalog was either not "
+         "generated or the .bsm/.bscat names diverged. Workaround: use "
+         "'restore' to recover the whole volume image, then mount it "
+         "locally to extract files.";
+  return oss.str();
 }
 
 } // namespace bsafe::catalog

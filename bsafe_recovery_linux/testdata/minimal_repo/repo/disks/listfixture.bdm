@@ -1,0 +1,1 @@
+{"ts":"2026-04-05T12-00-00Z","machine":"linux-ci","diskmeta_manifest":"demo-2026-04-05T12-00-00Z.bsm","is_gpt":true,"volumes":[{"volume":"C:","fs":"NTFS","start":0,"length":12345678,"manifest":"demo-2026-04-05T12-00-00Z.bsm"}]}

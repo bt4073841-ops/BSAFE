@@ -16,6 +16,10 @@
   --warn: #f59e0b;
   --font: "Segoe UI", system-ui, -apple-system, sans-serif;
   --mono: ui-monospace, "Cascadia Mono", "Consolas", monospace;
+  /* Tells Chromium/WebKit to use dark variants for native form-control
+     popups (open <select> menus, scrollbars, autofill highlight) so they
+     don't pop up as a bright-white panel on top of the dark recovery UI. */
+  color-scheme: dark;
 }
 
 * {
@@ -139,6 +143,13 @@ body {
   overflow-y: auto;
   overflow-x: hidden;
   padding-right: 0.25rem;
+}
+
+/* Recover wizard: keep the panel viewport-fixed; scroll inside step panes only */
+#panel-recover.panel {
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
 }
 
 .panel.hidden {
@@ -1727,6 +1738,69 @@ code {
   font: inherit;
   font-size: 0.92rem;
   min-height: 2.5rem;
+  /* Defensive against any later sibling (recover-browse-output, snapshot
+     listing, callouts, etc.) that ever gets a higher stacking context on
+     WebKit2GTK and visually sits where the input is - we still want the
+     input to receive clicks and accept keystrokes. */
+  position: relative;
+  z-index: 1;
+  pointer-events: auto;
+  /* Force a visible caret. Some WebKit2GTK themes (and certain dark
+     `color-scheme` combinations) collapse the default text caret to the
+     same colour as the field background, so the user clicks the input
+     and sees focus but no blinking caret. Pin it to the body text colour
+     and override `user-select` so click-to-focus and caret placement are
+     never suppressed by a higher-up rule. */
+  caret-color: var(--text);
+  user-select: text;
+  -webkit-user-select: text;
+  cursor: text;
+}
+.recover-field-input:focus,
+.recover-field-input:focus-visible {
+  /* Loud focus ring so the operator sees that the click landed even if
+     the OS-drawn caret is invisible for some reason. */
+  outline: 2px solid var(--accent, #3b82f6);
+  outline-offset: 1px;
+  border-color: var(--accent, #3b82f6);
+}
+/* Explicit override for password type so the value shows the masked dots
+   in the page text colour rather than whatever the browser's "password"
+   pseudo-element defaults to under dark `color-scheme`. */
+input.recover-field-input[type="password"] {
+  -webkit-text-security: disc;
+  letter-spacing: 0.08em;
+}
+
+/* BSAFE repo / override secrets: masked text fields (see index.html).
+   Same rationale as step 1 - avoid type=password so kiosk browsers and
+   password-manager overlays do not swallow clicks and keystrokes. */
+input.recover-secret-masked {
+  -webkit-text-security: disc;
+  letter-spacing: 0.06em;
+  font-family: var(--mono);
+  position: relative;
+  z-index: 4;
+}
+
+/* Explicit overrides for native <select> (e.g. the restore image-format
+   picker). Without these the field background is fine but the chevron is
+   the OS default and looks misaligned against the dark theme; here we draw
+   a custom muted chevron and reserve right padding for it. */
+select.recover-field-input {
+  appearance: none;
+  -webkit-appearance: none;
+  -moz-appearance: none;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'%3E%3Cpath fill='%238b96b8' d='M0 0l6 8 6-8z'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 0.85rem center;
+  background-size: 0.7rem 0.5rem;
+  padding-right: 2rem;
+  cursor: pointer;
+}
+select.recover-field-input:focus {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
 }
 
 .recover-action-row {
@@ -1816,6 +1890,180 @@ code {
   overflow-y: auto;
   margin-bottom: 0.75rem;
 }
+
+.recover-view-work {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.recover-step-1,
+.recover-step-2-root {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.recover-step2-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.recover-wiz-page {
+  flex: 1;
+  min-height: 0;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.recover-wiz-page:not(.hidden) {
+  display: flex;
+}
+
+.recover-wiz-page-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding-right: 4px;
+}
+
+.recover-wiz-page-scroll .recover-snap-output {
+  max-height: min(20rem, 34vh);
+}
+
+.recover-wiz-page-scroll .snap-pe-scroll {
+  max-height: min(22rem, 36vh);
+}
+
+.recover-glass-panel--snap,
+.recover-glass-panel--final {
+  margin-bottom: 0.5rem;
+}
+
+.recover-step-foot__inner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+  width: 100%;
+}
+
+.recover-wiz-nav {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+  padding: 0.55rem 0 0;
+  margin-top: auto;
+  flex-shrink: 0;
+  border-top: 1px solid var(--border);
+  max-width: 56rem;
+  width: 100%;
+}
+
+.recover-wiz-nav--inline {
+  margin: 0;
+  padding: 0;
+  border: none;
+  flex-shrink: 0;
+}
+
+.recover-wiz-nav--step2 {
+  margin-top: 0.35rem;
+  padding-top: 0.65rem;
+}
+
+.recover-wiz-nav-primary {
+  display: flex;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+  align-items: center;
+}
+
+.recover-restore-summary {
+  font-size: 0.88rem;
+  line-height: 1.45;
+}
+
+.recover-restore-summary dl {
+  margin: 0;
+}
+
+.recover-restore-summary dt {
+  color: #93c5fd;
+  font-weight: 600;
+  font-size: 0.78rem;
+  margin-top: 0.55rem;
+}
+
+.recover-restore-summary dt:first-child {
+  margin-top: 0;
+}
+
+.recover-restore-summary dd {
+  margin: 0.15rem 0 0 0;
+  word-break: break-word;
+}
+
+/* WinPE-style flat snapshot table (ENTRY / DISK telemetry) */
+.snap-pe-wrap {
+  margin-bottom: 0.25rem;
+}
+.snap-pe-scroll {
+  max-height: clamp(12rem, 38vh, 28rem);
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg);
+}
+.snap-pe-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.82rem;
+}
+.snap-pe-table th,
+.snap-pe-table td {
+  padding: 0.4rem 0.55rem;
+  text-align: left;
+  vertical-align: top;
+  border-bottom: 1px solid var(--border);
+}
+.snap-pe-table th {
+  font-size: 0.72rem;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+  background: rgba(0, 0, 0, 0.15);
+  position: sticky;
+  top: 0;
+  z-index: 1;
+}
+.snap-pe-row {
+  cursor: pointer;
+  transition: background 0.08s;
+}
+.snap-pe-row:hover {
+  background: rgba(255, 255, 255, 0.04);
+}
+.snap-pe-row:focus-visible {
+  outline: 2px solid var(--accent, #3b82f6);
+  outline-offset: -2px;
+}
+.snap-pe-row--selected {
+  background: rgba(59, 130, 246, 0.14);
+}
+.snap-pe-file {
+  word-break: break-all;
+  max-width: 12rem;
+}
 .recover-snap-pick {
   margin-top: 0.5rem;
   padding-top: 0.65rem;
@@ -1825,72 +2073,170 @@ code {
   margin-top: 0.6rem;
 }
 
-/* Snapshot row list */
-.snap-list {
+/* Snapshot picker: hierarchical "Disk N - HOSTNAME" cards.
+   Each card has a row of volume tabs (C:, D:, ...) and a panel under the
+   active tab listing one snapshot per date for that volume. Mirrors the
+   way Windows Disk Management shows disks above their child volumes so
+   operators don't have to scan a flat by-date list to find the volume
+   they actually care about. */
+.snap-disk-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.85rem;
+}
+
+.snap-disk-card {
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--bg);
+  padding: 0.85rem 0.9rem 0.95rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+}
+
+.snap-disk-card__head {
+  display: flex;
+  align-items: baseline;
+  gap: 0.55rem;
+  padding-bottom: 0.5rem;
+  border-bottom: 1px solid var(--border);
+}
+.snap-disk-card__num {
+  font-size: 0.95rem;
+  font-weight: 700;
+  color: var(--text-bright, #e8edf5);
+  letter-spacing: 0.02em;
+}
+.snap-disk-card__sep {
+  color: var(--muted);
+  font-size: 0.85rem;
+}
+.snap-disk-card__machine {
+  font-family: var(--mono);
+  font-size: 0.85rem;
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+
+/* Volume tabs (one per drive letter / labelled volume found in the snapshots) */
+.snap-vol-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.3rem;
+  border-bottom: 1px solid var(--border);
+  padding-bottom: 0.45rem;
+}
+.snap-vol-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: 6px 6px 0 0;
+  padding: 0.4rem 0.7rem;
+  cursor: pointer;
+  color: var(--muted);
+  font: inherit;
+  font-size: 0.85rem;
+  transition: background 0.1s, color 0.1s, border-color 0.1s;
+}
+.snap-vol-tab:hover {
+  background: rgba(255, 255, 255, 0.05);
+  color: var(--text-bright, #e8edf5);
+}
+.snap-vol-tab[aria-selected="true"] {
+  color: var(--text-bright, #e8edf5);
+  border-color: var(--accent, #3b82f6);
+  border-bottom-color: transparent;
+  background: rgba(59, 130, 246, 0.12);
+  font-weight: 600;
+}
+.snap-vol-tab__name {
+  font-family: var(--mono);
+}
+.snap-vol-tab__fs {
+  font-size: 0.7rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  color: var(--accent, #3b82f6);
+}
+.snap-vol-tab__count {
+  font-size: 0.72rem;
+  color: var(--muted);
+  background: rgba(255, 255, 255, 0.06);
+  border-radius: 999px;
+  padding: 0.05rem 0.45rem;
+  min-width: 1.4rem;
+  text-align: center;
+}
+
+.snap-vol-panels {
+  display: flex;
+  flex-direction: column;
+}
+
+/* Date list inside the active volume tab */
+.snap-date-panel[hidden] {
+  display: none;
+}
+.snap-date-lead {
+  margin: 0 0 0.45rem;
+  font-size: 0.8rem;
+  color: var(--muted);
+}
+.snap-date-list {
   display: flex;
   flex-direction: column;
   gap: 0.3rem;
 }
-
-.snap-row {
+.snap-date-row {
   display: grid;
-  grid-template-columns: 10rem 8rem 4rem 4rem 1fr;
+  grid-template-columns: 11rem auto auto 1fr;
   align-items: center;
   gap: 0.6rem;
   width: 100%;
   text-align: left;
-  background: var(--bg);
+  background: var(--card);
   border: 1px solid var(--border);
   border-radius: 8px;
-  padding: 0.55rem 0.75rem;
+  padding: 0.5rem 0.75rem;
   cursor: pointer;
   font: inherit;
   color: var(--text);
   transition: background 0.1s, border-color 0.1s;
 }
-
-.snap-row:hover {
+.snap-date-row:hover {
   background: rgba(255, 255, 255, 0.05);
   border-color: var(--accent, #3b82f6);
 }
-
-.snap-row--selected {
-  background: rgba(59, 130, 246, 0.12);
+.snap-date-row--selected {
+  background: rgba(59, 130, 246, 0.16);
   border-color: var(--accent, #3b82f6);
 }
-
-.snap-row__ts {
+.snap-date-row__ts {
   font-family: var(--mono);
-  font-size: 0.8rem;
+  font-size: 0.85rem;
   color: var(--text-bright, #e8edf5);
   white-space: nowrap;
 }
-
-.snap-row__machine {
-  font-family: var(--mono);
-  font-size: 0.8rem;
-  color: var(--muted);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.snap-row__fs {
+.snap-date-row__mode {
   font-size: 0.75rem;
-  font-weight: 600;
-  color: var(--accent, #3b82f6);
-  text-transform: uppercase;
+  color: var(--muted);
+  text-transform: lowercase;
+  letter-spacing: 0.02em;
   white-space: nowrap;
 }
-
-.snap-row__size {
+.snap-date-row__size {
   font-size: 0.78rem;
   color: var(--muted);
   white-space: nowrap;
   text-align: right;
 }
-
-.snap-row__file {
+.snap-date-row__file {
   font-family: var(--mono);
   font-size: 0.7rem;
   color: var(--muted);
@@ -1898,6 +2244,13 @@ code {
   text-overflow: ellipsis;
   white-space: nowrap;
   min-width: 0;
+}
+
+@media (max-width: 720px) {
+  .snap-date-row {
+    grid-template-columns: auto auto 1fr;
+  }
+  .snap-date-row__file { display: none; }
 }
 
 /* Inline browse output area inside the Browse & Extract panel */
@@ -1917,15 +2270,19 @@ code {
 /* Bare metal disk picker */
 .disk-picker {
   margin-bottom: 0.25rem;
+  position: relative;
+  z-index: 2;
 }
 .disk-picker__list {
   display: flex;
   flex-direction: column;
   gap: 0.35rem;
+  position: relative;
+  z-index: 2;
 }
 .disk-picker__row {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   gap: 0.65rem;
   padding: 0.6rem 0.8rem;
   background: var(--bg);
@@ -1938,6 +2295,10 @@ code {
   width: 100%;
   transition: background 0.1s, border-color 0.1s;
   flex-wrap: wrap;
+  position: relative;
+  z-index: 1;
+  pointer-events: auto;
+  touch-action: manipulation;
 }
 .disk-picker__row:hover {
   background: rgba(255, 255, 255, 0.05);
@@ -1961,10 +2322,22 @@ code {
   gap: 0.1rem;
   min-width: 0;
 }
+.disk-picker__title-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.4rem 0.65rem;
+}
+.disk-picker__win {
+  font-size: 0.88rem;
+  font-weight: 700;
+  color: var(--text-bright, #e8edf5);
+  letter-spacing: 0.02em;
+}
 .disk-picker__dev {
   font-family: var(--mono);
   font-size: 0.9rem;
-  color: var(--text-bright, #e8edf5);
+  color: #93c5fd;
   font-weight: 600;
 }
 .disk-picker__model {

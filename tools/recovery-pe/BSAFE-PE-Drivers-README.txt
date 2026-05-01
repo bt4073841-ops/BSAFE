@@ -36,3 +36,6 @@ coverage, combine:
 
 Always use amd64 packages that match your WinPE version. See docs:
   docs/developer/bsafe/PE_RECOVERY.html
+
+Customer validation matrix (driver sign-off + DHR + Linux Secure Boot policy):
+  docs/operations/RECOVERY_HARDWARE_VALIDATION.md

@@ -1,5 +1,6 @@
 #include "cmd_browse_local.h"
 #include "cmd_get_local.h"
+#include "cmd_list_disk_volumes_local.h"
 #include "cmd_list_local.h"
 #include "cmd_restore_local.h"
 #include "cmd_verify_local.h"
@@ -48,6 +49,8 @@ int main(int argc, char** argv) {
     if (a.cmd == "version") return cmd_version(a);
 
     if (a.cmd == "list") return CmdListLocal(a);
+
+    if (a.cmd == "list-disk-volumes") return CmdListDiskVolumesLocal(a);
 
     if (a.cmd == "repo-preview") return CmdRepoPreviewLocal(a);
 

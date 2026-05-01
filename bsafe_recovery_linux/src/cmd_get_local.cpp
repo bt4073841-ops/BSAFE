@@ -2,6 +2,7 @@
 
 #include "parse_args.h"
 #include "catalog_bscat.h"
+#include "catalog_builder_linux.hpp"
 #include "index_map_linux.hpp"
 #include "manifest_meta.h"
 #include "manifest_resolve.h"
@@ -98,10 +99,8 @@ int CmdGetLocal(const LinuxRecoveryArgs& args) {
     for (auto& c : fsLower) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
     if (fsLower != "ntfs") throw std::runtime_error("get on Linux supports NTFS manifests only (fs=" + meta.fs + ")");
 
-    std::string stem = manifestPath.stem().string();
     bsafe::catalog::FileCatalog cat;
-    if (!bsafe::catalog::LoadCatalogFromRepo(repoRoot, stem, cat))
-      throw std::runtime_error("No file catalog (.bscat) for this backup; get requires a catalog.");
+    bsafe::catalog::LoadOrBuildCatalog(repoRoot, manifestPath, args.passwordSource, args.bestEffort, cat);
 
     std::unordered_map<uint64_t, std::string> paths;
     bsafe::catalog::ResolveCatalogPaths(cat, paths);

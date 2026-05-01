@@ -122,10 +122,21 @@ Full **backup/verify/restore** smoke still requires a Windows build of `bsafe.ex
 
 ---
 
+## H. Recovery media (hardware)
+
+Complete before you promise **bare-metal**, **UNC restore from WinPE**, or **Linux USB** recovery to a customer. Full procedures, DHR matrix, and Secure Boot deliverable wording: **[RECOVERY_HARDWARE_VALIDATION.md](RECOVERY_HARDWARE_VALIDATION.md)**.
+
+- [ ] **Linux USB:** Customer-facing doc states **Secure Boot policy A or B** (disable vs customer signing); BitLocker/LUKS key procedure referenced if policy A.
+- [ ] **WinPE:** Driver bundle validated on at least one **NVMe** and one **SATA or VM** path per the driver sign-off table in [RECOVERY_HARDWARE_VALIDATION.md §2.3](RECOVERY_HARDWARE_VALIDATION.md#23-driver-bundle-sign-off-minimum-matrix).
+- [ ] **DHR:** Scenarios **D1–D5** (or your contracted subset) executed and logged per [RECOVERY_HARDWARE_VALIDATION.md §3.2](RECOVERY_HARDWARE_VALIDATION.md#32-test-scenarios); no silent “zero drivers” success when `--dhr` was required unless `--allow-no-drivers` was explicit policy.
+
+---
+
 ## Quick reference links
 
 | Topic | Document |
 |------|----------|
+| Recovery media: Secure Boot, WinPE drivers, DHR matrix | [RECOVERY_HARDWARE_VALIDATION.md](RECOVERY_HARDWARE_VALIDATION.md) |
 | Full release scenarios and audit table | [RELEASE_READINESS.md](../developer/RELEASE_READINESS.md) |
 | Licensing server go-live only | [GO_LIVE_CHECKLIST.md](../developer/licensing-php/GO_LIVE_CHECKLIST.md) |
 | Installer behavior | [INSTALLER_NOTES.html](../developer/ops/INSTALLER_NOTES.html) |

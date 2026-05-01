@@ -162,7 +162,8 @@ void PatchNtfsBootSector(uint8_t* sec512, uint32_t hiddenSectors, uint64_t total
   }
 }
 
-RestoreResult RestoreManifestToRaw(const RestoreManifestOptions& opt, raw_writer::RawImageWriter& out,
+RestoreResult RestoreManifestToRaw(const RestoreManifestOptions& opt,
+                                   bsafe::image_writer::IImageWriter& out,
                                    const std::function<void(uint64_t, uint64_t)>& onProgress) {
   namespace fs = std::filesystem;
   if (opt.repoRoot.empty()) throw std::runtime_error("RestoreManifestToRaw: repoRoot is required");

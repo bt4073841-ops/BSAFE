@@ -1,6 +1,6 @@
 #pragma once
 
-#include "raw_image_writer_linux.hpp"
+#include "image_writer_linux.hpp"
 
 #include <cstdint>
 #include <filesystem>
@@ -28,8 +28,12 @@ struct RestoreResult {
   uint64_t bytesZeroFilled = 0;
 };
 
-// Writes manifest chain into a raw image at baseOffset (like Windows Engine::RestoreManifestIntoWriter).
-RestoreResult RestoreManifestToRaw(const RestoreManifestOptions& opt, raw_writer::RawImageWriter& out,
+// Writes manifest chain into the supplied image writer at baseOffset (parity
+// with Windows Engine::RestoreManifestIntoWriter). The writer can be raw, VHD
+// (fixed/dynamic) or VHDX (fixed/dynamic) - the engine only sees the
+// IImageWriter interface and never cares about the on-disk container.
+RestoreResult RestoreManifestToRaw(const RestoreManifestOptions& opt,
+                                   bsafe::image_writer::IImageWriter& out,
                                    const std::function<void(uint64_t current, uint64_t total)>& onProgress);
 
 void PatchNtfsBootSector(uint8_t* sec512, uint32_t hiddenSectors, uint64_t totalSectors);

@@ -101,7 +101,8 @@
             </div>
             <div class="agent-action-card-title">Restore to Image</div>
             <div class="agent-action-card-desc">
-              Recover a snapshot into a virtual disk image such as VHDX, VHD, IMG, or WIM.
+              Recover a per-volume snapshot to a raw .img, VHD, or VHDX file (fixed or dynamic).
+              For Windows-style WIM packaging boot the Windows PE recovery image instead.
             </div>
           </div>
           <div
@@ -145,6 +146,38 @@
               <button type="button" class="btn" id="recover-btn-apply-path">Use this path</button>
               <button type="button" class="btn ghost small" id="recover-btn-clear-path">Clear</button>
             </div>
+            <!-- Repo password is a property of the REPO, not of any single
+                 operation, so we collect it here on step 1 and have browse,
+                 get, restore, and verify all consume it from the same
+                 #recover-repo-pw input. Operation-specific password fields
+                 (restore-pw, verify-pw, get-pw) still exist below for
+                 backwards-compatible CLI calls but mirror this value. -->
+            <label class="recover-field-label" for="recover-repo-pw" style="margin-top:1rem">
+              Encrypted backup password (optional)
+            </label>
+            <!-- type="text" + CSS masking (not type="password"): embedded browsers
+                 and password-manager extensions often attach an invisible capture
+                 layer on password fields, which looks like a normal input but
+                 never shows a caret and ignores keystrokes. This field is only
+                 for the BSAFE repo key on localhost, so masking via
+                 -webkit-text-security is enough for shoulder-surfing. -->
+            <input
+              type="text"
+              id="recover-repo-pw"
+              class="recover-field-input recover-secret-masked"
+              autocomplete="off"
+              autocapitalize="off"
+              autocorrect="off"
+              spellcheck="false"
+              inputmode="text"
+              data-lpignore="true"
+              data-1p-ignore=""
+              data-bwignore="true"
+              placeholder="Leave blank for unencrypted backups"
+            />
+            <p class="hint" style="margin:0.3rem 0 0;font-size:0.78rem">
+              Used by browse, restore, verify, and extract. Required for repos created with the encrypted-chunks option.
+            </p>
           </div>
           <details class="advanced-details recover-smb-details">
             <summary>Connect to a Windows or NAS share (SMB)</summary>
@@ -156,18 +189,31 @@
             <input type="text" id="recover-smb-user" class="recover-field-input"
               placeholder="DOMAIN\user" autocomplete="username" />
             <label class="recover-field-label" for="recover-smb-pass">Password</label>
-            <input type="password" id="recover-smb-pass" class="recover-field-input"
-              autocomplete="current-password" />
+            <input
+              type="text"
+              id="recover-smb-pass"
+              class="recover-field-input recover-secret-masked"
+              autocomplete="off"
+              inputmode="text"
+              data-lpignore="true"
+              data-1p-ignore=""
+              data-bwignore="true"
+            />
             <div class="recover-action-row">
               <button type="button" class="btn" id="recover-btn-smb">Connect to share</button>
             </div>
           </details>
           <div class="recover-step-foot hidden" id="recover-s1-foot">
-            <span class="recover-step-foot__path">
-              <span class="recover-step-foot__label">Backup:</span>
-              <span class="mono-inline" id="recover-s1-path-display"></span>
-            </span>
-            <button type="button" class="btn primary" id="recover-s1-next">Find snapshots &#8250;</button>
+            <div class="recover-step-foot__inner">
+              <span class="recover-step-foot__path">
+                <span class="recover-step-foot__label">Backup:</span>
+                <span class="mono-inline" id="recover-s1-path-display"></span>
+              </span>
+              <div class="recover-wiz-nav recover-wiz-nav--inline">
+                <button type="button" class="btn ghost" id="recover-s1-nav-back">Back</button>
+                <button type="button" class="btn primary" id="recover-s1-next" disabled>Next</button>
+              </div>
+            </div>
           </div>
           <input
             type="file"
@@ -179,8 +225,8 @@
           />
         </div>
 
-        <!-- STEP 2: Snapshot picker + action form -->
-        <div id="recover-step-2" class="hidden">
+        <!-- STEP 2: Linear wizard (Back / Next / Restore) with viewport-sized panes -->
+        <div id="recover-step-2" class="hidden recover-step-2-root">
           <div class="recover-step-head">
             <h3 class="recover-step-title" id="recover-s2-title">Snapshot</h3>
             <button type="button" class="btn ghost small" id="recover-s2-back">&#8249; Change backup</button>
@@ -190,9 +236,15 @@
             <span class="recover-path-bar__val mono-inline" id="recover-s2-path"></span>
           </div>
 
+          <div class="recover-step2-body">
+            <div id="recover-sub-snap" class="recover-wiz-page">
+              <div class="recover-wiz-page-scroll">
           <!-- Snapshot list (auto-loaded) + picker -->
-          <div class="recover-glass-panel">
+          <div class="recover-glass-panel recover-glass-panel--snap">
             <p class="recover-snap-title">Available snapshots</p>
+            <p class="hint" style="margin:0 0 0.65rem;font-size:0.82rem">
+              Same layout as <strong>WinPE recovery</strong>: one table, newest first, with <strong>Volume</strong> (.bsm) and <strong>Disk</strong> (.bdm) rows. Click a row to select that snapshot (or leave <em>Use the latest snapshot</em> checked). <strong>Restore</strong> supports both types. For <strong>Browse files</strong>, if you pick a <strong>Disk</strong> (.bdm) row, choose one of the volumes listed below (same as WinPE). Browse, extract, and verify always run against a single volume <span class="mono-inline">.bsm</span>.
+            </p>
             <div class="recover-snap-output" id="recover-snap-output">
               <p style="margin:0;color:var(--muted)">Loading&#8230;</p>
             </div>
@@ -206,48 +258,113 @@
                   Snapshot file (type the name from the list above)
                 </label>
                 <input type="text" id="recover-manifest-val" class="recover-field-input"
-                  placeholder="hostname-2026-01-15T12-00-00Z.bsm" />
+                  placeholder="hostname-2026-01-15T12-00-00Z.bsm  or  machine-disk0.bdm" />
               </div>
+            </div>
+            <div id="recover-bdm-vol-panel" class="hidden" style="margin-top:0.85rem;padding-top:0.85rem;border-top:1px solid rgba(120,140,200,0.25)">
+              <p class="recover-field-label" style="margin-bottom:0.35rem">Volume inside this disk snapshot</p>
+              <p class="hint" style="margin:0 0 0.5rem;font-size:0.82rem">
+                Pick a row to set the volume manifest for browse, extract, and verify (calls <span class="mono-inline">list-disk-volumes</span> on this machine).
+              </p>
+              <div style="display:flex;gap:0.5rem;align-items:center;margin-bottom:0.45rem;flex-wrap:wrap">
+                <button type="button" class="btn ghost small" id="recover-bdm-vol-refresh">Refresh</button>
+                <span id="recover-bdm-vol-status" class="hint" style="margin:0"></span>
+              </div>
+              <div id="recover-bdm-vol-list" class="disk-picker" aria-live="polite"></div>
             </div>
           </div>
 
+          <details class="advanced-details recover-glass-panel" id="recover-s2-verify" style="margin-top:0.6rem">
+            <summary>Verify snapshot integrity</summary>
+            <label class="inline" style="margin-top:0.5rem">
+              <input type="checkbox" id="verify-quick" checked /> Quick verify
+            </label>
+            <label class="inline" style="margin-top:0.3rem">
+              <input type="checkbox" id="verify-seal" /> Check seal
+            </label>
+            <label class="recover-field-label" for="verify-pw">
+              Override repo password (optional - blank = use the password from step 1)
+            </label>
+            <input
+              type="text"
+              id="verify-pw"
+              class="recover-field-input recover-secret-masked"
+              autocomplete="off"
+              autocapitalize="off"
+              autocorrect="off"
+              spellcheck="false"
+              inputmode="text"
+              data-lpignore="true"
+              data-1p-ignore=""
+              data-bwignore="true"
+              placeholder="Inherits from step 1"
+            />
+            <button type="button" class="btn primary" data-run="verify" style="margin-top:0.65rem">
+              Verify
+            </button>
+          </details>
+              </div>
+            </div>
+
+            <div id="recover-sub-browse-ui" class="recover-wiz-page hidden">
+              <div class="recover-wiz-page-scroll">
           <!-- Browse action form -->
-          <div class="recover-glass-panel hidden" id="recover-s2-browse-form">
+          <div class="recover-glass-panel" id="recover-s2-browse-form">
             <p class="recover-snap-title">Browse &amp; Extract</p>
+            <p class="hint" id="recover-browse-pw-reminder" style="margin:0 0 0.6rem;font-size:0.82rem">
+              For encrypted backups, the password you entered on the previous step is used automatically.
+              Use <strong>Back</strong> if you need to change the snapshot or backup path.
+            </p>
             <div class="recover-browse-output" id="recover-browse-output" aria-live="polite"></div>
             <label class="recover-field-label" for="browse-path">Path inside snapshot (optional)</label>
             <input type="text" id="browse-path" class="recover-field-input"
               placeholder="Users  or  C:\Users" />
+            <label class="inline" style="margin-top:0.4rem">
+              <input type="checkbox" id="get-best" />
+              Best-effort (zero-fill missing chunks if some are damaged)
+            </label>
+            <!-- Hidden mirror so legacy code that reads `el("get-pw").value`
+                 still works without changes; the wizard syncs this from
+                 #recover-repo-pw before any operation runs. -->
+            <input type="hidden" id="get-pw" />
             <button type="button" class="btn primary" data-run="browse_list_dir" style="margin-top:0.7rem">
               List directory
             </button>
             <details class="advanced-details" style="margin-top:0.9rem">
               <summary>Extract a specific file</summary>
+              <p style="margin:0.4rem 0;color:var(--muted);font-size:0.85rem">
+                Uses the password from the previous step and the best-effort setting above.
+              </p>
               <label class="recover-field-label" for="get-path">File path in snapshot</label>
               <input type="text" id="get-path" class="recover-field-input"
                 placeholder="C:\Windows\System32\drivers\etc\hosts" />
               <label class="recover-field-label" for="get-out">Save to (path on this PC)</label>
               <input type="text" id="get-out" class="recover-field-input"
                 placeholder="/media/bsafe/MY_USB/hosts" />
-              <label class="recover-field-label" for="get-pw">Password (if encrypted backup)</label>
-              <input type="password" id="get-pw" class="recover-field-input" autocomplete="off" />
-              <label class="inline" style="margin-top:0.4rem">
-                <input type="checkbox" id="get-best" />
-                Best-effort (zero-fill missing chunks)
-              </label>
               <button type="button" class="btn primary" data-run="get" style="margin-top:0.65rem">
                 Extract file
               </button>
             </details>
           </div>
+              </div>
+            </div>
 
-          <!-- Restore action form (image + baremetal) -->
-          <div class="recover-glass-panel hidden" id="recover-s2-restore-form">
+            <div id="recover-sub-restore-dest" class="recover-wiz-page hidden">
+              <div class="recover-wiz-page-scroll">
+          <!-- Restore action form (image + baremetal): destination and options -->
+          <div class="recover-glass-panel" id="recover-s2-restore-form">
             <p class="recover-snap-title" id="recover-restore-form-title">Restore</p>
             <p class="callout hidden" id="recover-baremetal-callout" role="note">
-              <strong>Bare metal:</strong> select the target disk below. All data on the selected
-              disk will be erased. Check <strong>Diagnostics &rsaquo; Disks</strong> if you are
-              unsure which device to use.
+              <strong>Bare metal:</strong> pick a <strong>Volume</strong> (.bsm) or <strong>Disk</strong> (.bdm) on the previous step, then choose a <strong>target disk</strong> row here (same <strong>Disk 0</strong> numbering as <strong>Diagnostics &rsaquo; Disks</strong>). Tick both erase confirmations before the final <strong>Restore</strong> step. Whole-disk restore replays disk metadata then each volume at its original byte offset, same as WinPE.
+            </p>
+            <p class="callout hidden" id="recover-image-callout" role="note">
+              <strong>Restore to image:</strong> writes the selected volume snapshot to a regular
+              file. Pick the container format below: <strong>raw</strong> (sector-for-sector
+              <code>.img</code>), <strong>VHD</strong> / <strong>VHD dynamic</strong>
+              (Hyper-V Generation 1, MBR), or <strong>VHDX</strong> / <strong>VHDX dynamic</strong>
+              (Hyper-V Generation 2, GPT-friendly). Dynamic variants only consume disk space for
+              touched 2 MiB / 32 MiB blocks. WIM packaging is WinPE-only. The output file is
+              overwritten without prompting, so double-check the path before the final <strong>Restore</strong> step.
             </p>
             <!-- Disk picker: shown only for bare metal flow -->
             <div id="restore-disk-picker-section" class="hidden" style="margin-bottom:0.85rem">
@@ -255,6 +372,9 @@
                 <span class="recover-field-label" style="margin:0">Select target disk</span>
                 <button type="button" class="btn ghost small" id="restore-disk-refresh">Refresh</button>
               </div>
+              <p class="hint" style="margin:0 0 0.5rem;font-size:0.78rem">
+                Rows use the same <strong>Disk 0</strong> / <strong>Disk 1</strong> names as <strong>Diagnostics &rsaquo; Disks and volumes</strong>, plus the Linux device (for example <span class="mono-inline">/dev/sda</span>). Click a row to fill the target device and enable whole-disk restore.
+              </p>
               <div id="restore-disk-picker" class="disk-picker" aria-live="polite">
                 <p style="margin:0;color:var(--muted)">Loading disks&#8230;</p>
               </div>
@@ -262,10 +382,34 @@
             <label class="recover-field-label" for="restore-out">Output file path</label>
             <input type="text" id="restore-out" class="recover-field-input"
               placeholder="/mnt/backup/restored.img" />
+            <div id="restore-format-row" class="hidden" style="margin-top:0.6rem">
+              <label class="recover-field-label" for="restore-format">Image format</label>
+              <select id="restore-format" class="recover-field-input">
+                <option value="">Auto (from file extension; .vhd/.vhdx detected, else raw)</option>
+                <option value="raw">Raw (.img sector-for-sector, smallest tooling footprint)</option>
+                <option value="vhd">VHD fixed (Hyper-V Generation 1, full size on disk)</option>
+                <option value="vhd-dynamic">VHD dynamic (Hyper-V Generation 1, sparse 2 MiB blocks)</option>
+                <option value="vhdx">VHDX fixed (Hyper-V Generation 2, full size on disk)</option>
+                <option value="vhdx-dynamic">VHDX dynamic (Hyper-V Generation 2, sparse 32 MiB blocks)</option>
+              </select>
+            </div>
             <label class="recover-field-label" for="restore-pw">
-              Password (leave blank for unencrypted backups)
+              Override repo password (optional - blank = use the password from step 1)
             </label>
-            <input type="password" id="restore-pw" class="recover-field-input" autocomplete="off" />
+            <input
+              type="text"
+              id="restore-pw"
+              class="recover-field-input recover-secret-masked"
+              autocomplete="off"
+              autocapitalize="off"
+              autocorrect="off"
+              spellcheck="false"
+              inputmode="text"
+              data-lpignore="true"
+              data-1p-ignore=""
+              data-bwignore="true"
+              placeholder="Inherits from step 1"
+            />
             <div class="danger-zone hidden" id="restore-danger-zone" style="margin-top:0.9rem">
               <label class="inline">
                 <input type="checkbox" id="restore-erase" />
@@ -276,9 +420,6 @@
                 I understand this erases the entire disk
               </label>
             </div>
-            <button type="button" class="btn warn" data-run="restore" style="margin-top:0.9rem">
-              Run restore
-            </button>
             <details class="advanced-details" style="margin-top:0.9rem">
               <summary>Advanced restore options</summary>
               <label class="recover-field-label" for="restore-out-size">Output size (e.g. 64G, blank = auto)</label>
@@ -295,22 +436,28 @@
               </label>
             </details>
           </div>
+              </div>
+            </div>
 
-          <!-- Verify (collapsed, available for all flows) -->
-          <details class="advanced-details recover-glass-panel" id="recover-s2-verify" style="margin-top:0.5rem">
-            <summary>Verify snapshot integrity</summary>
-            <label class="inline" style="margin-top:0.5rem">
-              <input type="checkbox" id="verify-quick" checked /> Quick verify
-            </label>
-            <label class="inline" style="margin-top:0.3rem">
-              <input type="checkbox" id="verify-seal" /> Check seal
-            </label>
-            <label class="recover-field-label" for="verify-pw">Password (if encrypted backup)</label>
-            <input type="password" id="verify-pw" class="recover-field-input" autocomplete="off" />
-            <button type="button" class="btn primary" data-run="verify" style="margin-top:0.65rem">
-              Verify
-            </button>
-          </details>
+            <div id="recover-sub-restore-final" class="recover-wiz-page hidden">
+              <div class="recover-wiz-page-scroll">
+                <div class="recover-glass-panel recover-glass-panel--final">
+                  <p class="recover-snap-title" id="recover-restore-confirm-title">Confirm restore</p>
+                  <p class="hint" style="margin:0 0 0.75rem;font-size:0.82rem">
+                    Review the lines below, then click <strong>Restore</strong>. You can use <strong>Back</strong> to change the destination or snapshot.
+                  </p>
+                  <div id="recover-restore-summary" class="recover-restore-summary" aria-live="polite"></div>
+                </div>
+              </div>
+            </div>
+          </div>
+          <footer class="recover-wiz-nav recover-wiz-nav--step2">
+            <button type="button" class="btn ghost" id="recover-s2-nav-back">Back</button>
+            <div class="recover-wiz-nav-primary">
+              <button type="button" class="btn primary" id="recover-s2-nav-next">Next</button>
+              <button type="button" class="btn warn hidden" id="recover-s2-nav-restore" data-run="restore">Restore</button>
+            </div>
+          </footer>
         </div>
 
         <!-- Hidden repo inputs: pre-filled by wizard, consumed by data-run handlers -->
@@ -322,6 +469,18 @@
         <input type="hidden" id="verify-repo" />
 
       </div>
+    </section>
+
+    <section id="panel-disks" class="panel hidden" aria-label="Disk tools">
+      <h2>Disk tools</h2>
+      <p class="hint">
+        View disks and partitions in the same layout as on other BSAFE recovery consoles. Creating, deleting, or formatting removes data on the target device. You must type the exact confirmation phrase for each destructive step. Disks that host this recovery session cannot be repartitioned here; unmount other volumes before formatting them.
+      </p>
+      <div class="row-btns">
+        <button type="button" class="btn primary" id="disks-refresh">Refresh layout</button>
+      </div>
+      <div id="disks-editor-host" class="diag-table-wrap" style="margin-top:0.75rem"></div>
+      <div class="results-region" id="disks-results" aria-live="polite"></div>
     </section>
 
     <section id="panel-diagnostics" class="panel hidden" aria-label="Diagnostics">
@@ -519,6 +678,23 @@ station wlan0 connect <em>SSID</em></pre>
         <div style="display:flex;justify-content:flex-end;gap:0.6rem;">
           <button type="button" class="btn ghost small" id="confirm-dialog-cancel">Cancel</button>
           <button type="button" class="btn danger small" id="confirm-dialog-ok">Confirm</button>
+        </div>
+      </div>
+    </div>
+  </dialog>
+
+  <dialog id="phrase-dialog" class="info-dialog confirm-dialog" aria-modal="true" aria-labelledby="phrase-dialog-title">
+    <div class="info-dialog__panel">
+      <header class="info-dialog__head">
+        <h3 class="info-dialog__title" id="phrase-dialog-title">Confirm phrase</h3>
+      </header>
+      <div class="info-dialog__body">
+        <p id="phrase-dialog-msg" style="margin:0 0 0.75rem"></p>
+        <label class="recover-field-label" for="phrase-dialog-input">Type the phrase exactly</label>
+        <input type="text" id="phrase-dialog-input" class="recover-field-input" autocomplete="off" spellcheck="false" style="margin-bottom:1rem" />
+        <div style="display:flex;justify-content:flex-end;gap:0.6rem;">
+          <button type="button" class="btn ghost small" id="phrase-dialog-cancel">Cancel</button>
+          <button type="button" class="btn danger small" id="phrase-dialog-ok">Continue</button>
         </div>
       </div>
     </div>

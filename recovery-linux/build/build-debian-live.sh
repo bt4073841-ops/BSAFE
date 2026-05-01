@@ -548,6 +548,7 @@ cifs-utils
 parted
 gdisk
 dosfstools
+e2fsprogs
 exfatprogs
 # NTFS: ntfs-3g (ntfsfix, mount.ntfs-3g, solid read/write via FUSE). linux-image-amd64 also ships the
 # ntfs3 kernel driver; use mount -t ntfs3 for the in-kernel path when you want it. fuse3 is explicit
@@ -671,6 +672,7 @@ cifs-utils
 parted
 gdisk
 dosfstools
+e2fsprogs
 exfatprogs
 # NTFS: ntfs-3g (ntfsfix, mount.ntfs-3g, solid read/write via FUSE). linux-image-amd64 also ships the
 # ntfs3 kernel driver; use mount -t ntfs3 for the in-kernel path when you want it. fuse3 is explicit

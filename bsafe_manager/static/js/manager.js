@@ -2254,6 +2254,26 @@ function getScheduleString() {
   return days.join(',') + '@' + interval + '@' + start + '-' + end;
 }
 
+function showSavePlanProgress(name, repo, isUpdate) {
+  var modal = document.getElementById('savePlanModal');
+  if (!modal) return;
+  var titleEl = document.getElementById('savePlanModalTitle');
+  var msgEl = document.getElementById('savePlanModalMsg');
+  var destEl = document.getElementById('savePlanModalDest');
+  if (titleEl) titleEl.textContent = isUpdate ? 'Updating plan' : 'Saving plan';
+  if (msgEl) msgEl.textContent = (isUpdate ? 'Updating plan "' : 'Saving plan "') + (name || 'default') + '" to destination...';
+  if (destEl) destEl.textContent = repo || '';
+  modal.classList.add('show');
+  modal.setAttribute('aria-hidden', 'false');
+}
+
+function hideSavePlanProgress() {
+  var modal = document.getElementById('savePlanModal');
+  if (!modal) return;
+  modal.classList.remove('show');
+  modal.setAttribute('aria-hidden', 'true');
+}
+
 async function savePlan() {
   var msgEl = document.getElementById('planFormMsg');
   var repo = (document.getElementById('planDest').value || '').trim();
@@ -2269,12 +2289,19 @@ async function savePlan() {
   if (!repo) { if (msgEl) msgEl.innerHTML = '<div class="msg-err">Select a location.</div>'; return; }
   if (encrypt === '1' && encPw.length < 8) { if (msgEl) msgEl.innerHTML = '<div class="msg-err">Encryption password must be at least 8 characters.</div>'; return; }
 
-  var verb = editingPlanName ? 'plan_update' : 'plan_add';
+  var isUpdate = !!editingPlanName;
+  var verb = isUpdate ? 'plan_update' : 'plan_add';
   var fields = { repo: repo, name: name, type: type, keepDays: keepDays, volume: volume, includeTransient: transient };
   if (schedule) fields.scheduleTimeUtc = schedule;
   if (encrypt === '1') { fields.encrypt = '1'; fields.password = encPw; }
 
-  var r = await agentIpc(verb, fields);
+  showSavePlanProgress(name, repo, isUpdate);
+  var r;
+  try {
+    r = await agentIpc(verb, fields);
+  } finally {
+    hideSavePlanProgress();
+  }
   if (!r.ok) { if (msgEl) msgEl.innerHTML = '<div class="msg-err">' + escHtml(r.error || r.message || 'Failed') + '</div>'; return; }
   if (msgEl) msgEl.innerHTML = '<div class="msg-ok">Plan saved.</div>';
   showToast('Plan "' + name + '" saved.', 'success');

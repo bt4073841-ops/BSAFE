@@ -4,6 +4,7 @@ const API = "/api/v1/run";
 
 const tabs = [
   { id: "recover", label: "Recover" },
+  { id: "disks", label: "Disk tools" },
   { id: "commandline", label: "Command line" },
   { id: "diagnostics", label: "Diagnostics" },
   { id: "network", label: "Network" },
@@ -33,10 +34,202 @@ let wizardManifestMode = "latest";
 /** Wizard manifest value (filename when mode is "manifest") */
 let wizardManifestValue = "";
 
+/** Step-2 sub-screen: 0 = snapshot, 1 = browse UI or restore destination, 2 = restore confirm */
+let recoverStep2Sub = 0;
+
+/** Guards double-submit while `recoverWizGoToStep2` is in flight */
+let recoverWizGoToStep2Busy = false;
+
+/** Invalidates in-flight `loadSnapshotList` results when a newer load starts */
+let recoverSnapshotLoadGen = 0;
+
+/** Invalidates in-flight `loadRecoverBdmVolumesForBrowse` when selection changes */
+let recoverBdmVolFetchGen = 0;
+
+function recoverGoBackupPathStep() {
+  recoverWizGoToStep2Busy = false;
+  el("recover-step-2")?.classList.add("hidden");
+  el("recover-step-1")?.classList.remove("hidden");
+  recoverStep2Sub = 0;
+  const flowLabel =
+    recoverFlowKind === "baremetal" ? "Bare metal recovery"
+    : recoverFlowKind === "image" ? "Restore to image"
+    : "Browse files";
+  const s1Title = el("recover-s1-title");
+  if (s1Title) s1Title.textContent = "Backup location";
+  const crumb = el("recoverCrumb");
+  if (crumb) {
+    crumb.innerHTML =
+      `<button type="button" class="bc-link" id="recover-crumb-home">Recover</button>` +
+      `<span class="bc-sep">&gt;</span><span class="bc-current">${escapeHtml(flowLabel)}</span>`;
+  }
+}
+
+function recoverFillRestoreSummary() {
+  const box = el("recover-restore-summary");
+  if (!box) return;
+  const repo = el("recover-s2-path")?.textContent?.trim() || "";
+  const snap = el("recover-use-latest")?.checked
+    ? "Latest snapshot"
+    : (wizardManifestValue || el("recover-manifest-val")?.value || "").trim() || "(not set)";
+  const out = (el("restore-out")?.value || "").trim() || "(not set)";
+  const fmt = (el("restore-format")?.value || "").trim();
+  const fmtLine = recoverFlowKind === "image" ? (fmt || "Auto from file extension") : "";
+  let html = "<dl>";
+  html += `<dt>Backup</dt><dd>${escapeHtml(repo)}</dd>`;
+  html += `<dt>Snapshot</dt><dd>${escapeHtml(snap)}</dd>`;
+  html += `<dt>Output</dt><dd>${escapeHtml(out)}</dd>`;
+  if (recoverFlowKind === "image" && fmtLine) html += `<dt>Format</dt><dd>${escapeHtml(fmtLine)}</dd>`;
+  if (recoverFlowKind === "baremetal") {
+    const er = el("restore-erase")?.checked;
+    const ok = el("restore-erase-confirm")?.checked;
+    const line = er && ok ? "Both confirmations ticked" : "Review checkboxes on the previous step";
+    html += `<dt>Whole disk mode</dt><dd>${escapeHtml(line)}</dd>`;
+  }
+  html += "</dl>";
+  box.innerHTML = html;
+}
+
+function recoverSyncStep2Nav() {
+  const back = el("recover-s2-nav-back");
+  const next = el("recover-s2-nav-next");
+  const rest = el("recover-s2-nav-restore");
+  if (!back || !next || !rest) return;
+  rest.classList.add("hidden");
+  next.classList.remove("hidden");
+  if (recoverFlowKind === "browse") {
+    back.textContent = recoverStep2Sub === 0 ? "« Backup location" : "« Snapshot";
+    next.textContent = "Next";
+    if (recoverStep2Sub !== 0) next.classList.add("hidden");
+  } else if (recoverFlowKind === "image" || recoverFlowKind === "baremetal") {
+    if (recoverStep2Sub === 0) {
+      back.textContent = "« Backup location";
+      next.textContent = "Next";
+    } else if (recoverStep2Sub === 1) {
+      back.textContent = "« Snapshot";
+      next.textContent = "Next";
+    } else {
+      back.textContent = "« Destination";
+      next.classList.add("hidden");
+      rest.classList.remove("hidden");
+    }
+  }
+}
+
+function recoverValidateSnapshotForNext() {
+  if (recoverIsWholeDiskManifestSelection()) {
+    recoverWarnPickVolumeFromDiskSnapshot();
+    return false;
+  }
+  const useLatest = el("recover-use-latest")?.checked;
+  if (!useLatest) {
+    const v = (wizardManifestValue || el("recover-manifest-val")?.value || "").trim();
+    if (!v) {
+      showMessage({
+        kind: "warn",
+        title: "Snapshot needed",
+        subtitle: "Pick a row or use latest",
+        body: '<p style="margin:0">Select a row in the table, turn on <strong>Use the latest snapshot</strong>, or type a manifest file name.</p>',
+      });
+      return false;
+    }
+  }
+  return true;
+}
+
+function recoverValidateRestoreDestForNext() {
+  const outVal = (el("restore-out")?.value || "").trim();
+  if (!outVal) {
+    showMessage({
+      kind: "warn",
+      title: "Destination needed",
+      body: '<p style="margin:0">Enter the output file path, or for bare metal pick a disk row first.</p>',
+    });
+    return false;
+  }
+  const looksLikeBlockDev = /^\/dev\//.test(outVal);
+  const erase = el("restore-erase")?.checked;
+  const confirmErase = el("restore-erase-confirm")?.checked;
+  if (recoverFlowKind === "baremetal" && looksLikeBlockDev && !(erase && confirmErase)) {
+    showMessage({
+      kind: "warn",
+      title: "Confirmation needed",
+      body: '<p style="margin:0">For a <span class="mono-inline">/dev/...</span> target, tick <strong>both</strong> whole-disk checkboxes before continuing.</p>',
+    });
+    return false;
+  }
+  return true;
+}
+
+function recoverSetStep2Sub(n) {
+  recoverStep2Sub = n;
+  const snap = el("recover-sub-snap");
+  const br = el("recover-sub-browse-ui");
+  const rDest = el("recover-sub-restore-dest");
+  const rFin = el("recover-sub-restore-final");
+  if (snap) snap.classList.toggle("hidden", n !== 0);
+  if (br) br.classList.toggle("hidden", recoverFlowKind !== "browse" || n !== 1);
+  if (rDest)
+    rDest.classList.toggle("hidden", (recoverFlowKind !== "image" && recoverFlowKind !== "baremetal") || n !== 1);
+  if (rFin)
+    rFin.classList.toggle("hidden", (recoverFlowKind !== "image" && recoverFlowKind !== "baremetal") || n !== 2);
+
+  const s2back = el("recover-s2-back");
+  if (s2back) s2back.classList.toggle("hidden", n !== 0);
+
+  if (recoverFlowKind === "baremetal" && n === 1) void loadRestoreDiskPicker();
+  if ((recoverFlowKind === "image" || recoverFlowKind === "baremetal") && n === 2) recoverFillRestoreSummary();
+
+  const t = el("recover-s2-title");
+  if (t && recoverFlowKind === "browse") {
+    t.textContent = n === 0 ? "Choose snapshot" : "Browse and extract";
+  } else if (t && (recoverFlowKind === "image" || recoverFlowKind === "baremetal")) {
+    if (n === 0) t.textContent = "Choose snapshot";
+    else if (n === 1) t.textContent = recoverFlowKind === "baremetal" ? "Destination" : "Destination file";
+    else t.textContent = "Confirm restore";
+  }
+
+  recoverSyncStep2Nav();
+}
+
+function recoverStep2TryAdvanceNext() {
+  if (recoverFlowKind === "browse") {
+    if (recoverStep2Sub === 0) {
+      if (!recoverValidateSnapshotForNext()) return;
+      recoverSetStep2Sub(1);
+      primeBrowseOutputForSelection();
+    }
+    return;
+  }
+  if (recoverFlowKind === "image" || recoverFlowKind === "baremetal") {
+    if (recoverStep2Sub === 0) {
+      if (!recoverValidateSnapshotForNext()) return;
+      recoverSetStep2Sub(1);
+    } else if (recoverStep2Sub === 1) {
+      if (!recoverValidateRestoreDestForNext()) return;
+      recoverSetStep2Sub(2);
+    }
+  }
+}
+
+function recoverStep2NavBack() {
+  if (recoverFlowKind === "browse") {
+    if (recoverStep2Sub <= 0) recoverGoBackupPathStep();
+    else recoverSetStep2Sub(0);
+    return;
+  }
+  if (recoverFlowKind === "image" || recoverFlowKind === "baremetal") {
+    if (recoverStep2Sub <= 0) recoverGoBackupPathStep();
+    else recoverSetStep2Sub(recoverStep2Sub - 1);
+  }
+}
+
 function recoveryShowHome() {
+  recoverWizGoToStep2Busy = false;
   recoverFlowKind = null;
   wizardManifestMode = "latest";
   wizardManifestValue = "";
+  recoverStep2Sub = 0;
   const home = el("recover-view-home");
   const work = el("recover-view-work");
   if (home) home.classList.remove("hidden");
@@ -44,6 +237,7 @@ function recoveryShowHome() {
   el("recover-step-1")?.classList.remove("hidden");
   el("recover-step-2")?.classList.add("hidden");
   el("recover-s1-foot")?.classList.add("hidden");
+  el("recover-bdm-vol-panel")?.classList.add("hidden");
   const crumb = el("recoverCrumb");
   if (crumb) crumb.innerHTML = '<span class="bc-current">Recover</span>';
 }
@@ -51,30 +245,37 @@ function recoveryShowHome() {
 /** @param {"browse"|"image"|"baremetal"} kind */
 function recoveryShowWork(kind) {
   if (kind !== "browse" && kind !== "image" && kind !== "baremetal") return;
+  recoverWizGoToStep2Busy = false;
   recoverFlowKind = kind;
   wizardManifestMode = "latest";
   wizardManifestValue = "";
+  recoverStep2Sub = 0;
   const home = el("recover-view-home");
   const work = el("recover-view-work");
   if (home) home.classList.add("hidden");
   if (work) work.classList.remove("hidden");
   el("recover-step-1")?.classList.remove("hidden");
   el("recover-step-2")?.classList.add("hidden");
+  // Fresh flow: require "Use this path" again before Find snapshots is enabled.
+  el("recover-s1-foot")?.classList.add("hidden");
+  const nextFresh = el("recover-s1-next");
+  if (nextFresh) nextFresh.disabled = true;
   const flowLabel =
     kind === "baremetal" ? "Bare metal recovery" : kind === "image" ? "Restore to image" : "Browse files";
   const s1Title = el("recover-s1-title");
-  if (s1Title) s1Title.textContent = flowLabel;
+  if (s1Title) s1Title.textContent = "Backup location";
   const crumb = el("recoverCrumb");
   if (crumb) {
     crumb.innerHTML =
       `<button type="button" class="bc-link" id="recover-crumb-home">Recover</button>` +
       `<span class="bc-sep">&gt;</span><span class="bc-current">${escapeHtml(flowLabel)}</span>`;
-    el("recover-crumb-home")?.addEventListener("click", recoveryShowHome);
   }
+  el("recover-bdm-vol-panel")?.classList.add("hidden");
 }
 
 /** Advance from step 1 to step 2: show the right action form and auto-load snapshots. */
 async function recoverWizGoToStep2() {
+  if (recoverWizGoToStep2Busy) return;
   const repo = el("recover-backup-path")?.value.trim() || "";
   if (!repo) {
     showMessage({
@@ -84,6 +285,7 @@ async function recoverWizGoToStep2() {
     });
     return;
   }
+  recoverWizGoToStep2Busy = true;
   el("recover-step-1")?.classList.add("hidden");
   el("recover-step-2")?.classList.remove("hidden");
 
@@ -91,18 +293,24 @@ async function recoverWizGoToStep2() {
   const pathDisplay = el("recover-s2-path");
   if (pathDisplay) pathDisplay.textContent = repo;
 
-  // Show the right action form and configure for the flow.
-  el("recover-s2-browse-form")?.classList.toggle("hidden", recoverFlowKind !== "browse");
-  el("recover-s2-restore-form")?.classList.toggle("hidden", recoverFlowKind === "browse");
   const restoreTitle = el("recover-restore-form-title");
   if (restoreTitle)
-    restoreTitle.textContent = recoverFlowKind === "baremetal" ? "Bare metal restore" : "Restore to image";
+    restoreTitle.textContent =
+      recoverFlowKind === "baremetal" ? "Target disk and output path" : "Output file and format";
   el("recover-baremetal-callout")?.classList.toggle("hidden", recoverFlowKind !== "baremetal");
+  el("recover-image-callout")?.classList.toggle("hidden", recoverFlowKind !== "image");
   el("restore-danger-zone")?.classList.toggle("hidden", recoverFlowKind !== "baremetal");
+  el("restore-format-row")?.classList.toggle("hidden", recoverFlowKind !== "image");
+  // Only clear the format dropdown when the user switches AWAY from image
+  // mode (so a leftover "vhdx" doesn't silently leak into a bare-metal
+  // restore - the server would reject /dev/... + vhdx anyway, but resetting
+  // here gives a clear default). Re-entering image mode after a Back/Next
+  // round trip preserves the user's previous format choice.
+  const fmtSel = el("restore-format");
+  if (fmtSel && recoverFlowKind !== "image") fmtSel.value = "";
   const diskPickerSection = el("restore-disk-picker-section");
   if (diskPickerSection) {
     diskPickerSection.classList.toggle("hidden", recoverFlowKind !== "baremetal");
-    if (recoverFlowKind === "baremetal") void loadRestoreDiskPicker();
   }
   // Update the output field label and placeholder to match the current flow.
   const outLabel = document.querySelector('label[for="restore-out"]');
@@ -111,17 +319,26 @@ async function recoverWizGoToStep2() {
   if (outInput) outInput.placeholder = recoverFlowKind === "baremetal" ? "/dev/sda" : "/mnt/backup/restored.img";
   // Clear stale values from any previous use of this form.
   if (outInput) outInput.value = "";
-  const pwInp = el("restore-pw");
-  if (pwInp) pwInp.value = "";
   const cbErase = el("restore-erase");
   if (cbErase) cbErase.checked = false;
   const cbConfirm = el("restore-erase-confirm");
   if (cbConfirm) cbConfirm.checked = false;
 
+  // The step-1 #recover-repo-pw input holds the canonical repo password.
+  // Every operation's params builder consults it via a fallback after its
+  // own (hidden or visible) per-operation field, so we don't need to copy
+  // the value anywhere. The visible per-operation overrides (restore-pw,
+  // verify-pw) deliberately stay empty so the operator can type a one-off
+  // value if they want to verify with a different key.
+
   // Sync wizard manifest checkbox.
   const useLatestCb = el("recover-use-latest");
   if (useLatestCb) useLatestCb.checked = wizardManifestMode === "latest";
   el("recover-manifest-row")?.classList.toggle("hidden", wizardManifestMode === "latest");
+  if (recoverFlowKind !== "browse") el("recover-bdm-vol-panel")?.classList.add("hidden");
+  else if (wizardManifestMode !== "latest" && /\.bdm$/i.test((wizardManifestValue || "").trim())) {
+    void loadRecoverBdmVolumesForBrowse(wizardManifestValue.trim());
+  }
 
   // Update breadcrumb.
   const flowLabel =
@@ -133,25 +350,26 @@ async function recoverWizGoToStep2() {
       `<span class="bc-sep">&gt;</span>` +
       `<button type="button" class="bc-link" id="recover-crumb-flow">${escapeHtml(flowLabel)}</button>` +
       `<span class="bc-sep">&gt;</span><span class="bc-current">Snapshot</span>`;
-    el("recover-crumb-home")?.addEventListener("click", recoveryShowHome);
-    el("recover-crumb-flow")?.addEventListener("click", () => {
-      el("recover-step-2")?.classList.add("hidden");
-      el("recover-step-1")?.classList.remove("hidden");
-      const s1Title = el("recover-s1-title");
-      if (s1Title) s1Title.textContent = flowLabel;
-    });
   }
 
-  await loadSnapshotList(repo);
+  try {
+    await loadSnapshotList(repo);
+    recoverSetStep2Sub(0);
+  } finally {
+    recoverWizGoToStep2Busy = false;
+  }
 }
 
 /** Auto-run `list --repo <repo>` and render the output as clickable snapshot rows. */
 async function loadSnapshotList(repo) {
   const outEl = el("recover-snap-output");
   if (!outEl) return;
+  const gen = ++recoverSnapshotLoadGen;
   outEl.innerHTML = '<p style="margin:0;color:var(--muted)">Loading snapshots&#8230;</p>';
   try {
-    const j = await postRun({ op: "list", params: { repo } });
+    const pwd = (el("recover-repo-pw")?.value || "").trim();
+    const j = await postRun({ op: "list", params: { repo, ...(pwd ? { password: pwd } : {}) } });
+    if (gen !== recoverSnapshotLoadGen) return;
     const text = ((j.stdout || "") + (j.stderr || "")).trim();
     if (!j.ok) {
       const errMsg = j.error || j.stderr || j.stdout || "List failed";
@@ -162,12 +380,15 @@ async function loadSnapshotList(repo) {
       outEl.innerHTML = '<p style="margin:0;color:var(--muted)">No snapshots found in this repository.</p>';
       return;
     }
-    const snaps = parseSnapshotListText(text);
+    const telemetryLooks = text.includes("ENTRY\t") || text.includes("DISK\t");
+    const snaps = telemetryLooks ? parseSnapshotListTelemetry(text) : parseSnapshotListText(text);
+    if (gen !== recoverSnapshotLoadGen) return;
     outEl.innerHTML = "";
     if (snaps.length > 0) {
-      outEl.appendChild(renderSnapshotRows(snaps));
+      outEl.appendChild(telemetryLooks ? renderPeSnapshotTable(snaps) : renderSnapshotRows(snaps));
+    } else if (telemetryLooks) {
+      outEl.innerHTML = '<p style="margin:0;color:var(--muted)">No snapshots found in this repository.</p>';
     } else {
-      // Fallback: show raw text if parsing found no structured rows.
       const pre = document.createElement("pre");
       pre.className = "mono-block mono-block--scaled";
       pre.style.fontSize = "0.82rem";
@@ -175,6 +396,7 @@ async function loadSnapshotList(repo) {
       outEl.appendChild(pre);
     }
   } catch (e) {
+    if (gen !== recoverSnapshotLoadGen) return;
     outEl.innerHTML = `<p style="margin:0;color:var(--error,#f87171)">${escapeHtml(String(e && e.message ? e.message : e))}</p>`;
   }
 }
@@ -209,6 +431,69 @@ function parseSnapshotListText(text) {
   return results;
 }
 
+/**
+ * Parse `bsafe-recovery list --list-disks --telemetry` (same machine format as WinPE recovery).
+ * ENTRY = per-volume .bsm; DISK = whole-disk .bdm under repo/disks/.
+ */
+function parseSnapshotListTelemetry(text) {
+  const results = [];
+  for (const line of text.split("\n")) {
+    const t = line.replace(/\r$/, "");
+    if (!t) continue;
+    if (t.startsWith("RESULT\t") || t.startsWith("ERROR\t") || t.startsWith("LIST_ERROR\t")) continue;
+    if (t.startsWith("ENTRY\t")) {
+      const parts = t.split("\t");
+      if (parts.length < 9) continue;
+      const file = (parts[1] || "").trim();
+      if (!/\.bsm$/i.test(file)) continue;
+      const ts = parts[2] || "";
+      const machine = parts[3] || "";
+      const volume = parts[4] || "";
+      const mode = parts[5] || "";
+      const fs = parts[6] || "";
+      const sourceSizeRaw = parseInt(parts[7] || "0", 10) || 0;
+      const backupSizeRaw = parseInt(parts[8] || "0", 10) || 0;
+      results.push({
+        ts,
+        machine,
+        volume,
+        mode,
+        fs,
+        sourceSizeRaw,
+        backupSizeRaw,
+        file,
+        isDisk: false,
+      });
+    } else if (t.startsWith("DISK\t")) {
+      const parts = t.split("\t");
+      if (parts.length < 8) continue;
+      const file = (parts[1] || "").trim();
+      if (!/\.bdm$/i.test(file)) continue;
+      const ts = parts[2] || "";
+      const machine = parts[3] || "";
+      const volumeCount = parseInt(parts[4] || "0", 10) || 0;
+      const sourceSizeRaw = parseInt(parts[5] || "0", 10) || 0;
+      const volumesCsv = parts[6] || "";
+      const backupSizeRaw = parseInt(parts[7] || "0", 10) || 0;
+      results.push({
+        ts,
+        machine,
+        volume: "",
+        volumesCsv,
+        volumeCount,
+        mode: "",
+        fs: "",
+        sourceSizeRaw,
+        backupSizeRaw,
+        file,
+        isDisk: true,
+      });
+    }
+  }
+  results.sort((a, b) => String(b.ts || "").localeCompare(String(a.ts || "")));
+  return results;
+}
+
 /** Format a raw byte count as a human-readable string. */
 function formatSnapshotBytes(n) {
   if (!n || n <= 0) return "";
@@ -236,81 +521,416 @@ function formatSnapshotTs(ts) {
   return ts;
 }
 
-/** Build the clickable snapshot row list. */
-function renderSnapshotRows(snaps) {
-  const list = document.createElement("div");
-  list.className = "snap-list";
-  for (const s of snaps) {
-    const row = document.createElement("button");
-    row.type = "button";
-    row.className = "snap-row";
-    // Shorten volume: strip leading underscores, replace _ with space for display.
-    const volDisplay = s.volume.replace(/^_+/, "").replace(/_/g, " ").slice(0, 30) || s.volume;
-    const size = formatSnapshotBytes(s.sourceSizeRaw);
-    const tsDisplay = formatSnapshotTs(s.ts);
-    row.innerHTML =
-      `<span class="snap-row__ts">${escapeHtml(tsDisplay)}</span>` +
-      `<span class="snap-row__machine">${escapeHtml(s.machine)}</span>` +
-      `<span class="snap-row__fs">${escapeHtml(s.fs)}</span>` +
-      (size ? `<span class="snap-row__size">${escapeHtml(size)}</span>` : "") +
-      `<span class="snap-row__file" title="${escapeHtml(s.file)}">${escapeHtml(s.file)}</span>`;
-    row.addEventListener("click", () => {
-      // Select: uncheck "Use latest", fill manifest input.
-      const cb = el("recover-use-latest");
-      const inp = el("recover-manifest-val");
-      const manifestRow = el("recover-manifest-row");
-      if (cb) { cb.checked = false; wizardManifestMode = "manifest"; }
-      if (inp) { inp.value = s.file; wizardManifestValue = s.file; }
-      if (manifestRow) manifestRow.classList.remove("hidden");
-      // Highlight selected row, clear others.
-      list.querySelectorAll(".snap-row").forEach((r) => r.classList.remove("snap-row--selected"));
-      row.classList.add("snap-row--selected");
-      // For browse flow: immediately open the snapshot root directory.
-      if (recoverFlowKind === "browse") {
-        void autoBrowseSnapshot(s.file);
-      }
-    });
-    list.appendChild(row);
-  }
-  return list;
+/** Display label for a raw volume identifier from a manifest. */
+function snapshotVolumeDisplay(volume) {
+  const v = String(volume || "").trim();
+  if (!v) return "(unknown)";
+  // Internal disk-backup volumes encode disk/partition numbers as
+  // "disk0-part2" or "disk0-meta" (already filtered out by cmd_list, but
+  // be defensive).
+  if (/^disk\d+-/i.test(v)) return v;
+  // Repo storage names volumes with leading underscores ("_C", "__System_Reserved")
+  // for filesystem safety. Restore them to a friendly display form.
+  return v.replace(/^_+/, "").replace(/_/g, " ");
+}
+
+/** Volume column for a row (volume .bsm or whole-disk .bdm), aligned with WinPE list text. */
+function diskSnapshotVolumeLabel(s) {
+  if (!s.isDisk) return snapshotVolumeDisplay(s.volume);
+  const csv = (s.volumesCsv || "").trim();
+  if (csv) return csv.replace(/,/g, ", ");
+  const n = s.volumeCount || 0;
+  return n ? `Whole disk (${n} volumes)` : "Whole disk";
 }
 
 /**
- * For the browse flow: immediately list the root directory of the selected
- * snapshot so the user sees the file tree straight away (same as WinPE).
- * Output goes into the inline #recover-browse-output area.
+ * Select a snapshot from the list: switch off "latest", fill manifest, track whole-disk (.bdm) picks.
+ * @param {{ file: string, isDisk?: boolean }} s
+ * @param {HTMLElement | null} rowEl
+ * @param {ParentNode | null} selectionRoot
  */
-async function autoBrowseSnapshot(manifestFile) {
-  const outEl = el("recover-browse-output");
-  if (!outEl) return;
-  outEl.innerHTML = '<p style="margin:0;color:var(--muted)">Opening snapshot&#8230;</p>';
-  // Ensure browse-path is empty (we want the root).
-  const pathInp = el("browse-path");
-  if (pathInp) pathInp.value = "";
-  const repo = el("browse-repo")?.value.trim() || "";
-  if (!repo) {
-    outEl.innerHTML = '<p style="margin:0;color:var(--muted)">Set a backup path first.</p>';
+function applyRecoverSnapshotSelection(s, rowEl, selectionRoot) {
+  const cb = el("recover-use-latest");
+  const inp = el("recover-manifest-val");
+  const manifestRow = el("recover-manifest-row");
+  if (cb) {
+    cb.checked = false;
+    wizardManifestMode = "manifest";
+  }
+  if (inp) {
+    inp.value = s.file;
+    wizardManifestValue = s.file;
+  }
+  if (manifestRow) manifestRow.classList.remove("hidden");
+  if (selectionRoot) {
+    selectionRoot.querySelectorAll(".snap-date-row--selected, .snap-pe-row--selected").forEach((r) => {
+      r.classList.remove("snap-date-row--selected", "snap-pe-row--selected");
+    });
+  }
+  if (rowEl) {
+    if (rowEl.classList.contains("snap-pe-row")) rowEl.classList.add("snap-pe-row--selected");
+    else rowEl.classList.add("snap-date-row--selected");
+  }
+  if (recoverFlowKind === "browse" && /\.bdm$/i.test(String(s.file || "").trim())) {
+    void loadRecoverBdmVolumesForBrowse(String(s.file).trim());
+  } else {
+    el("recover-bdm-vol-panel")?.classList.add("hidden");
+  }
+  if (recoverFlowKind === "browse") primeBrowseOutputForSelection();
+}
+
+/** Flat WinPE-style snapshot table (newest first). */
+function renderPeSnapshotTable(snaps) {
+  const wrap = document.createElement("div");
+  wrap.className = "snap-pe-wrap";
+  const scroll = document.createElement("div");
+  scroll.className = "snap-pe-scroll";
+  const table = document.createElement("table");
+  table.className = "snap-pe-table data-table";
+  const thead = document.createElement("thead");
+  thead.innerHTML =
+    "<tr><th>Date / time</th><th>Volume</th><th>Type</th><th>Source size</th><th>In repo</th><th>Machine</th><th>Manifest</th></tr>";
+  const tbody = document.createElement("tbody");
+  for (const s of snaps) {
+    const tr = document.createElement("tr");
+    tr.className = "snap-pe-row";
+    tr.tabIndex = 0;
+    tr.setAttribute("role", "button");
+    const typeLabel = s.isDisk ? "Disk" : "Volume";
+    const volLabel = diskSnapshotVolumeLabel(s);
+    const src = formatSnapshotBytes(s.sourceSizeRaw) || "—";
+    const bak = s.backupSizeRaw > 0 ? formatSnapshotBytes(s.backupSizeRaw) : "—";
+    tr.innerHTML =
+      `<td>${escapeHtml(formatSnapshotTs(s.ts))}</td>` +
+      `<td>${escapeHtml(volLabel)}</td>` +
+      `<td>${escapeHtml(typeLabel)}</td>` +
+      `<td>${escapeHtml(src)}</td>` +
+      `<td>${escapeHtml(bak)}</td>` +
+      `<td>${escapeHtml((s.machine || "").trim() || "—")}</td>` +
+      `<td class="snap-pe-file mono-inline" title="${escapeHtml(s.file)}">${escapeHtml(s.file)}</td>`;
+    tr.addEventListener("click", () => applyRecoverSnapshotSelection(s, tr, wrap));
+    tr.addEventListener("keydown", (ev) => {
+      if (ev.key === "Enter" || ev.key === " ") {
+        ev.preventDefault();
+        applyRecoverSnapshotSelection(s, tr, wrap);
+      }
+    });
+    tbody.appendChild(tr);
+  }
+  table.appendChild(thead);
+  table.appendChild(tbody);
+  scroll.appendChild(table);
+  wrap.appendChild(scroll);
+  return wrap;
+}
+
+/** Whole-disk (.bdm) selected as the active manifest (browse/get/verify need a .bsm). */
+function recoverIsWholeDiskManifestSelection() {
+  if (wizardManifestMode === "latest") return false;
+  return /\.bdm$/i.test((wizardManifestValue || "").trim());
+}
+
+function recoverWarnPickVolumeFromDiskSnapshot() {
+  showMessage({
+    kind: "warn",
+    title: "Whole disk snapshot",
+    subtitle: "Choose a volume first",
+    body: `<p style="margin:0">You selected a <strong>whole-disk</strong> snapshot (<span class="mono-inline">.bdm</span>). Pick one of the <strong>volume</strong> rows under <strong>Volume inside this disk snapshot</strong> (same flow as WinPE), or select a <span class="mono-inline">.bsm</span> row from the snapshot table instead.</p>`,
+  });
+}
+
+/** After selecting a .bdm in Browse flow, load <code>list-disk-volumes</code> and render pickable rows. */
+async function loadRecoverBdmVolumesForBrowse(bdmFile) {
+  const panel = el("recover-bdm-vol-panel");
+  const listEl = el("recover-bdm-vol-list");
+  const status = el("recover-bdm-vol-status");
+  if (!panel || !listEl) return;
+  const f = String(bdmFile || "").trim();
+  if (recoverFlowKind !== "browse" || !/\.bdm$/i.test(f)) {
+    panel.classList.add("hidden");
     return;
   }
-  const browseParams = { repo, manifest: manifestFile };
+  const gen = ++recoverBdmVolFetchGen;
+  panel.classList.remove("hidden");
+  status.textContent = "Loading…";
+  listEl.innerHTML = "";
+  const repo = (el("browse-repo")?.value || el("recover-backup-path")?.value || "").trim();
+  const pwd = (el("recover-repo-pw")?.value || "").trim();
   try {
-    const j = await postRun({ op: "browse_list_dir", params: browseParams });
-    outEl.innerHTML = "";
-    if (j.ok) {
-      outEl.appendChild(renderBrowseListDirResult(j.stdout, browseParams));
-    } else {
-      const msg = j.error || j.stderr || j.stdout || "Browse failed";
-      outEl.innerHTML = `<p style="margin:0;color:var(--error,#f87171)">${escapeHtml(msg)}</p>`;
+    const j = await postRun({
+      op: "list_disk_volumes",
+      params: { repo, disk_manifest: f, ...(pwd ? { password: pwd } : {}) },
+    });
+    if (gen !== recoverBdmVolFetchGen) return;
+    if (!j.ok) {
+      status.textContent = "";
+      listEl.innerHTML = `<p class="hint" style="margin:0;color:var(--error,#f87171)">${escapeHtml(String(j.error || j.stderr || j.stdout || "Failed"))}</p>`;
+      return;
     }
+    const lines = (j.stdout || "").split(/\r?\n/).filter((l) => l.startsWith("VOL\t"));
+    if (gen !== recoverBdmVolFetchGen) return;
+    if (!lines.length) {
+      status.textContent = "";
+      listEl.innerHTML = '<p class="hint" style="margin:0">No volume rows returned for this disk manifest.</p>';
+      return;
+    }
+    if (gen !== recoverBdmVolFetchGen) return;
+    status.textContent = "Click a row to use that volume backup.";
+    listEl.innerHTML = "";
+    const tbl = document.createElement("table");
+    tbl.className = "data-table snap-pe-table";
+    tbl.style.marginTop = "0.25rem";
+    tbl.innerHTML = "<thead><tr><th>Volume</th><th>FS</th><th>Manifest</th><th>Role</th></tr></thead>";
+    const tb = document.createElement("tbody");
+    for (const line of lines) {
+      const p = line.split("\t");
+      if (p.length < 8) continue;
+      const bsm = (p[1] || "").trim();
+      const vol = p[2] || "";
+      const fsTy = p[3] || "";
+      const role = (p[4] || "").trim() || "—";
+      const tr = document.createElement("tr");
+      tr.className = "snap-pe-row";
+      tr.tabIndex = 0;
+      tr.setAttribute("role", "button");
+      tr.innerHTML =
+        `<td>${escapeHtml(snapshotVolumeDisplay(vol))}</td>` +
+        `<td>${escapeHtml(fsTy)}</td>` +
+        `<td class="mono-inline">${escapeHtml(bsm)}</td>` +
+        `<td>${escapeHtml(role)}</td>`;
+      const pick = () => applyRecoverInnerVolumeFromDisk(bsm);
+      tr.addEventListener("click", pick);
+      tr.addEventListener("keydown", (ev) => {
+        if (ev.key === "Enter" || ev.key === " ") {
+          ev.preventDefault();
+          pick();
+        }
+      });
+      tb.appendChild(tr);
+    }
+    tbl.appendChild(tb);
+    listEl.appendChild(tbl);
   } catch (e) {
-    outEl.innerHTML = `<p style="margin:0;color:var(--error,#f87171)">${escapeHtml(String(e && e.message ? e.message : e))}</p>`;
+    if (gen !== recoverBdmVolFetchGen) return;
+    status.textContent = "";
+    listEl.innerHTML = `<p class="hint" style="margin:0;color:var(--error,#f87171)">${escapeHtml(String(e && e.message ? e.message : e))}</p>`;
   }
+}
+
+function applyRecoverInnerVolumeFromDisk(bsmFile) {
+  const name = String(bsmFile || "").trim();
+  if (!name) return;
+  const inp = el("recover-manifest-val");
+  if (inp) inp.value = name;
+  wizardManifestValue = name;
+  wizardManifestMode = "manifest";
+  const cb = el("recover-use-latest");
+  if (cb) cb.checked = false;
+  el("recover-manifest-row")?.classList.remove("hidden");
+  el("recover-bdm-vol-panel")?.classList.add("hidden");
+  if (recoverFlowKind === "browse") primeBrowseOutputForSelection();
+}
+
+/**
+ * Build the hierarchical snapshot picker:
+ *   Disk 0 - HOSTNAME
+ *     [ C: NTFS  3 ]  [ D: NTFS  3 ]  [ System NTFS  1 ]  ...
+ *     - 2026-04-30  12:14   incremental   12.4 GB
+ *     - 2026-04-29  03:00   incremental   12.3 GB
+ *     - ...
+ *
+ * Snapshots are first grouped by machine (each machine becomes a "Disk N"
+ * card to mirror Windows-style Disk Management), then by volume inside
+ * the machine (rendered as tabs), and the volume tab body shows one row
+ * per snapshot date sorted newest first. Picking a date selects the
+ * manifest the same way the older flat list did, so all downstream
+ * Browse / Restore / Verify wiring still works unchanged.
+ */
+function renderSnapshotRows(snaps) {
+  // Group: machine -> Map(volume -> [snap])
+  const byMachine = new Map();
+  for (const s of snaps) {
+    const machine = (s.machine || "").trim() || "(unknown machine)";
+    const volume = (s.volume || "").trim() || "(unknown volume)";
+    if (!byMachine.has(machine)) byMachine.set(machine, new Map());
+    const byVol = byMachine.get(machine);
+    if (!byVol.has(volume)) byVol.set(volume, []);
+    byVol.get(volume).push(s);
+  }
+
+  const wrap = document.createElement("div");
+  wrap.className = "snap-disk-list";
+
+  // Stable order: alphabetical machine, then alphabetical volume.
+  const machineEntries = [...byMachine.entries()].sort((a, b) => a[0].localeCompare(b[0]));
+  let diskIdx = 0;
+  for (const [machine, volMap] of machineEntries) {
+    const card = document.createElement("section");
+    card.className = "snap-disk-card";
+
+    const head = document.createElement("header");
+    head.className = "snap-disk-card__head";
+    head.innerHTML =
+      `<span class="snap-disk-card__num">Disk ${diskIdx}</span>` +
+      `<span class="snap-disk-card__sep" aria-hidden="true">·</span>` +
+      `<span class="snap-disk-card__machine">${escapeHtml(machine)}</span>`;
+    card.appendChild(head);
+
+    const tabsBar = document.createElement("div");
+    tabsBar.className = "snap-vol-tabs";
+    tabsBar.setAttribute("role", "tablist");
+    tabsBar.setAttribute("aria-label", `Volumes on ${machine}`);
+
+    const panelsHost = document.createElement("div");
+    panelsHost.className = "snap-vol-panels";
+
+    const volumeEntries = [...volMap.entries()].sort((a, b) => a[0].localeCompare(b[0]));
+    const tabButtons = [];
+    const tabPanels = [];
+
+    volumeEntries.forEach(([volume, volSnaps], idx) => {
+      // Newest snapshot first.
+      volSnaps.sort((a, b) => String(b.ts || "").localeCompare(String(a.ts || "")));
+      const fsLabel = (volSnaps[0]?.fs || "").toUpperCase().replace(/^-$/, "");
+      const volDisplay = snapshotVolumeDisplay(volume);
+
+      const tabId = `snap-tab-${diskIdx}-${idx}`;
+      const panelId = `snap-tabpanel-${diskIdx}-${idx}`;
+
+      const tab = document.createElement("button");
+      tab.type = "button";
+      tab.className = "snap-vol-tab";
+      tab.id = tabId;
+      tab.setAttribute("role", "tab");
+      tab.setAttribute("aria-selected", idx === 0 ? "true" : "false");
+      tab.setAttribute("aria-controls", panelId);
+      tab.tabIndex = idx === 0 ? 0 : -1;
+      tab.innerHTML =
+        `<span class="snap-vol-tab__name">${escapeHtml(volDisplay)}</span>` +
+        (fsLabel ? `<span class="snap-vol-tab__fs">${escapeHtml(fsLabel)}</span>` : "") +
+        `<span class="snap-vol-tab__count" aria-label="${volSnaps.length} snapshot${volSnaps.length === 1 ? "" : "s"}">${volSnaps.length}</span>`;
+      tabsBar.appendChild(tab);
+      tabButtons.push(tab);
+
+      const panel = document.createElement("div");
+      panel.className = "snap-date-panel";
+      panel.id = panelId;
+      panel.setAttribute("role", "tabpanel");
+      panel.setAttribute("aria-labelledby", tabId);
+      panel.hidden = idx !== 0;
+
+      const dateLead = document.createElement("p");
+      dateLead.className = "snap-date-lead";
+      dateLead.textContent = `Pick a date for ${volDisplay} (newest first):`;
+      panel.appendChild(dateLead);
+
+      const dateList = document.createElement("div");
+      dateList.className = "snap-date-list";
+      for (const s of volSnaps) {
+        const row = document.createElement("button");
+        row.type = "button";
+        row.className = "snap-date-row";
+        const tsDisplay = formatSnapshotTs(s.ts);
+        const size = formatSnapshotBytes(s.sourceSizeRaw);
+        const mode = (s.mode || "").replace(/^-$/, "");
+        row.innerHTML =
+          `<span class="snap-date-row__ts">${escapeHtml(tsDisplay)}</span>` +
+          (mode ? `<span class="snap-date-row__mode">${escapeHtml(mode)}</span>` : "") +
+          (size ? `<span class="snap-date-row__size">${escapeHtml(size)}</span>` : "") +
+          `<span class="snap-date-row__file" title="${escapeHtml(s.file)}">${escapeHtml(s.file)}</span>`;
+        row.addEventListener("click", () => {
+          applyRecoverSnapshotSelection({ ...s, isDisk: false }, row, wrap);
+        });
+        dateList.appendChild(row);
+      }
+      panel.appendChild(dateList);
+      panelsHost.appendChild(panel);
+      tabPanels.push(panel);
+
+      tab.addEventListener("click", () => activateVolumeTab(tabButtons, tabPanels, idx));
+    });
+
+    // Keyboard arrow-key support across volume tabs (matches WAI-ARIA pattern).
+    tabsBar.addEventListener("keydown", (ev) => {
+      if (ev.key !== "ArrowRight" && ev.key !== "ArrowLeft" && ev.key !== "Home" && ev.key !== "End") return;
+      const current = tabButtons.findIndex((b) => b.getAttribute("aria-selected") === "true");
+      if (current < 0) return;
+      let next = current;
+      if (ev.key === "ArrowRight") next = (current + 1) % tabButtons.length;
+      else if (ev.key === "ArrowLeft") next = (current - 1 + tabButtons.length) % tabButtons.length;
+      else if (ev.key === "Home") next = 0;
+      else if (ev.key === "End") next = tabButtons.length - 1;
+      ev.preventDefault();
+      activateVolumeTab(tabButtons, tabPanels, next);
+      tabButtons[next].focus();
+    });
+
+    card.appendChild(tabsBar);
+    card.appendChild(panelsHost);
+    wrap.appendChild(card);
+    diskIdx++;
+  }
+
+  return wrap;
+}
+
+/** Show the panel for the chosen volume tab and update aria/tabindex state. */
+function activateVolumeTab(tabButtons, tabPanels, targetIdx) {
+  tabButtons.forEach((b, j) => {
+    const active = j === targetIdx;
+    b.setAttribute("aria-selected", active ? "true" : "false");
+    b.tabIndex = active ? 0 : -1;
+  });
+  tabPanels.forEach((p, j) => { p.hidden = j !== targetIdx; });
+}
+
+/**
+ * Browse flow: prime the inline output area with a friendly "snapshot
+ * selected, type a password and click List directory" hint. Replaces the
+ * older auto-browse-on-click path which fired `browse_list_dir`
+ * immediately and, on encrypted backups, programmatically refocused the
+ * password field. That focus shuffle could race with the operator's own
+ * click on the password input under WebKit2GTK and leave the field
+ * visually present but unresponsive to new clicks.
+ *
+ * Kept synchronous and side-effect-free apart from writing a couple of
+ * DOM nodes the operator can ignore.
+ */
+function primeBrowseOutputForSelection() {
+  const outEl = el("recover-browse-output");
+  if (!outEl) return;
+  // Reset browse-path so the eventual List directory call hits the snapshot root.
+  const pathInp = el("browse-path");
+  if (pathInp) pathInp.value = "";
+  outEl.innerHTML =
+    '<div style="margin:0;color:var(--muted);font-size:0.88rem">' +
+    '<p style="margin:0 0 0.35rem 0"><strong>Snapshot selected.</strong></p>' +
+    '<p style="margin:0">If the backup is <strong>encrypted</strong>, type the repo password above. ' +
+    'Then click <strong>List directory</strong> to load the file tree. ' +
+    "(For unencrypted backups the password field can stay empty.)</p>" +
+    "</div>";
+}
+
+/**
+ * When lsblk omits TYPE or uses an unexpected value, still recognise common
+ * whole-disk device names at the tree root (same idea as Diagnostics).
+ * @param {Record<string, unknown>} n
+ */
+function recoverLooksLikePhysicalDiskRoot(n) {
+  const name = String(n.name || "");
+  if (!name || name.startsWith("loop")) return false;
+  const t = String(n.type || "").toLowerCase();
+  if (t === "disk") return true;
+  if (t && t !== "disk") return false;
+  return /^(sd[a-z]+|vd[a-z]+|nvme\d+n\d+|mmcblk\d+|hd[a-z]|xvd[a-z]+)$/.test(name);
 }
 
 /**
  * Load the list of physical disks from /api/v1/system/drives and render them
  * as clickable rows inside #restore-disk-picker (bare metal flow only).
  * Selecting a row populates restore-out and pre-ticks restore-erase.
+ * Rows show the same Windows-style Disk N label as Diagnostics so operators
+ * can match "Disk 0" in the layout table to the restore target.
  */
 async function loadRestoreDiskPicker() {
   const pickerEl = el("restore-disk-picker");
@@ -324,7 +944,10 @@ async function loadRestoreDiskPicker() {
       pickerEl.innerHTML = '<p style="margin:0;color:var(--muted)">Could not read disk list.</p>';
       return;
     }
-    const disks = tree.filter((n) => (n.type || "").toLowerCase() === "disk");
+    let disks = tree.filter((n) => (n.type || "").toLowerCase() === "disk");
+    if (disks.length === 0) {
+      disks = tree.filter(recoverLooksLikePhysicalDiskRoot);
+    }
     if (disks.length === 0) {
       pickerEl.innerHTML = '<p style="margin:0;color:var(--muted)">No physical disks found.</p>';
       return;
@@ -345,6 +968,7 @@ async function loadRestoreDiskPicker() {
     const list = document.createElement("div");
     list.className = "disk-picker__list";
 
+    let fallbackDiskNo = 0;
     for (const disk of disks) {
       // lsblk without -p gives short names like "sda"; ensure full /dev/ path.
       const rawName = disk.name || disk.path || "";
@@ -354,17 +978,37 @@ async function loadRestoreDiskPicker() {
       const isBoot = mountedParts.some((m) => m === "/" || m.startsWith("/boot"));
       const model = (disk.model || "").trim();
       const size = disk.size || "";
+      const winNum = typeof disk.win_disk_number === "number" ? disk.win_disk_number : null;
+      const winPrimary = String(disk.win_label_primary || "").trim();
+      const winSecondary = String(disk.win_label_secondary || "").trim();
+      let diskTitle;
+      if (winPrimary) diskTitle = winPrimary;
+      else if (winNum != null) diskTitle = `Disk ${winNum}`;
+      else {
+        diskTitle = `Disk ${fallbackDiskNo}`;
+        fallbackDiskNo += 1;
+      }
 
       const row = document.createElement("button");
       row.type = "button";
       row.className = "disk-picker__row";
       if (isBoot) row.classList.add("disk-picker__row--boot");
       row.dataset.dev = devPath;
+      row.setAttribute(
+        "aria-label",
+        `Select ${diskTitle} ${devPath} for whole-disk restore`,
+      );
+      const subLine =
+        (winSecondary && winSecondary !== "—" ? escapeHtml(winSecondary) : "") ||
+        (model ? escapeHtml(model) : "");
       row.innerHTML =
         `<span class="disk-picker__icon" aria-hidden="true">${isBoot ? "&#9888;&#65039;" : "&#128189;"}</span>` +
         `<span class="disk-picker__info">` +
-          `<span class="disk-picker__dev">${escapeHtml(devPath)}</span>` +
-          (model ? `<span class="disk-picker__model">${escapeHtml(model)}</span>` : "") +
+          `<span class="disk-picker__title-row">` +
+            `<span class="disk-picker__win">${escapeHtml(diskTitle)}</span>` +
+            `<span class="disk-picker__dev">${escapeHtml(devPath)}</span>` +
+          `</span>` +
+          (subLine ? `<span class="disk-picker__model">${subLine}</span>` : "") +
           (isBoot ? `<span class="disk-picker__warn">Boot disk &mdash; selecting this will erase the running system</span>` : "") +
         `</span>` +
         `<span class="disk-picker__size">${escapeHtml(size)}</span>`;
@@ -387,6 +1031,25 @@ async function loadRestoreDiskPicker() {
     pickerEl.appendChild(list);
   } catch (e) {
     pickerEl.innerHTML = `<p style="margin:0;color:var(--error,#f87171)">${escapeHtml(String(e && e.message ? e.message : e))}</p>`;
+  }
+}
+
+/**
+ * Some embedded browsers attach invisible layers to sensitive fields.
+ * Starting readonly and clearing it on first pointer or focus interaction
+ * avoids "dead" inputs that never accept keys (same pattern as many PW flows).
+ */
+function wireSecretFieldInteractionFix() {
+  const ids = ["recover-repo-pw", "restore-pw", "verify-pw", "recover-smb-pass"];
+  for (const id of ids) {
+    const node = el(id);
+    if (!node || !(node instanceof HTMLInputElement)) continue;
+    node.setAttribute("readonly", "readonly");
+    const unlock = () => {
+      node.removeAttribute("readonly");
+    };
+    node.addEventListener("pointerdown", unlock);
+    node.addEventListener("focus", unlock);
   }
 }
 
@@ -441,6 +1104,7 @@ function buildCliDetailsText(parts) {
 
 const RESULT_PANEL_BY_TAB = {
   recover: "recover-results",
+  disks: "disks-results",
   diagnostics: "diagnostics-results",
   network: "network-results",
   logs: "logs-results",
@@ -1103,6 +1767,23 @@ async function loadDriveMap() {
   }
 }
 
+/** restore only: map wizard .bdm selection to --disk-manifest (WinPE parity). */
+function restoreManifestParams() {
+  if (recoverFlowKind != null) {
+    if (wizardManifestMode === "latest") return { use_latest: true };
+    const v = wizardManifestValue.trim();
+    if (!v) return { use_latest: true };
+    if (/\.bdm$/i.test(v)) return { disk_manifest: v };
+    return { manifest: v };
+  }
+  // Recover wizard fields (no legacy restore-manifest / restore-at inputs in the DOM).
+  if (el("recover-use-latest")?.checked) return { use_latest: true };
+  const m = el("recover-manifest-val")?.value.trim() || "";
+  if (!m) return { use_latest: true };
+  if (/\.bdm$/i.test(m)) return { disk_manifest: m };
+  return { manifest: m };
+}
+
 function manifestParams(modeInput, manifestId, atId) {
   // When the wizard is active, use the global wizard manifest state instead of
   // the old per-card radio buttons (which no longer exist in the DOM).
@@ -1142,6 +1823,7 @@ function isStreamingOp(op, params) {
 
 const OP_TITLES = {
   list: "List backups",
+  list_disk_volumes: "List disk volumes",
   repo_preview: "Repository preview",
   browse_list_dir: "Directory listing",
   get: "Extract file",
@@ -1842,6 +2524,9 @@ function showTab(id) {
     diagLoaded = true;
     loadDiagnosticsPanels();
   }
+  if (id === "disks") {
+    void loadDiskEditor();
+  }
   if (id === "network") {
     void loadWifiNetworks(true);
     networkWifiPoll = setInterval(() => {
@@ -1963,6 +2648,237 @@ async function loadIpPanel() {
     ipEl.innerHTML = `<p class="hint">Could not load IP data: ${escapeHtml(String(e))}</p>`;
   }
 }
+
+/** Last successful GET /api/v1/disks/layout JSON (for create UI). */
+let diskLayoutCache = null;
+/** Prevents overlapping disk apply / confirmation flows from double clicks. */
+let diskPanelOpBusy = false;
+
+function formatDiskBytes(n) {
+  if (n == null || !Number.isFinite(Number(n)) || Number(n) < 0) return "—";
+  let v = Number(n);
+  const u = ["B", "KB", "MB", "GB", "TB"];
+  let i = 0;
+  while (v >= 1024 && i < u.length - 1) {
+    v /= 1024;
+    i += 1;
+  }
+  const dec = i > 0 && v < 100 ? 1 : 0;
+  return `${v.toFixed(dec)} ${u[i]}`;
+}
+
+async function postDiskApply(body) {
+  const r = await fetch("/api/v1/disks/apply", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) return { ok: false, error: j.error || `HTTP ${r.status}`, ...j };
+  return j;
+}
+
+async function loadDiskEditor() {
+  const host = el("disks-editor-host");
+  if (!host) return;
+  host.innerHTML = '<p class="hint">Loading disk layout…</p>';
+  try {
+    const r = await fetch("/api/v1/disks/layout");
+    const j = await r.json().catch(() => ({}));
+    diskLayoutCache = j.ok ? j : null;
+    if (!j.ok || !Array.isArray(j.disks)) {
+      host.innerHTML = `<p class="hint">Could not load disks: ${escapeHtml(j.error || j.stderr || "unknown error")}</p>`;
+      return;
+    }
+    const parts = [];
+    for (const d of j.disks) {
+      const live = d.liveSystemDisk ? '<span class="status-badge status-badge--warn">Hosts recovery session</span>' : "";
+      const layoutBad = !d.layoutOk ? '<span class="status-badge status-badge--error">Layout read failed</span>' : "";
+      const prows = (d.partitions || [])
+        .map((p) => {
+          const mps = (p.mountpoints || []).filter(Boolean).join(", ") || "—";
+          const ll = p.liveLocked ? " (live)" : "";
+          const del =
+            p.mounted || p.liveLocked
+              ? ""
+              : `<button type="button" class="btn ghost small" data-disk-act="del" data-dpath="${escapeHtml(d.path)}" data-pnum="${p.number}">Delete…</button>`;
+          const fmt =
+            p.mounted || p.liveLocked
+              ? ""
+              : `<button type="button" class="btn ghost small" data-disk-act="fmt" data-fst="ext4" data-ppath="${escapeHtml(p.path)}">Format ext4…</button>` +
+                `<button type="button" class="btn ghost small" data-disk-act="fmt" data-fst="vfat" data-ppath="${escapeHtml(p.path)}">Format FAT32…</button>`;
+          const chk = p.mounted
+            ? ""
+            : `<button type="button" class="btn ghost small" data-disk-act="chk" data-ppath="${escapeHtml(p.path)}">Check</button>`;
+          return `<tr>
+            <td><span class="mono-inline">${escapeHtml(String(p.number))}</span></td>
+            <td><span class="mono-inline">${escapeHtml(p.path)}</span></td>
+            <td>${escapeHtml(formatDiskBytes(p.sizeBytes))}</td>
+            <td>${escapeHtml(p.gptTypeLabel || p.name || "—")}${p.volumeFs ? ` <span class="path-muted">(${escapeHtml(p.volumeFs)})</span>` : ""}</td>
+            <td>${escapeHtml(mps)}${escapeHtml(ll)}</td>
+            <td style="white-space:nowrap">${del}${fmt}${chk}</td>
+          </tr>`;
+        })
+        .join("");
+      const freeOpts = (d.freeRegions || []).map((g, i) => {
+        const lab = `${formatDiskBytes(g.sizeBytes)} @ LBA ${g.startSector}–${g.endSector}`;
+        return `<option value="${i}">${escapeHtml(lab)}</option>`;
+      });
+      const createBlock =
+        d.liveSystemDisk || !d.layoutOk || !(d.freeRegions || []).length
+          ? ""
+          : `<div class="recover-action-row" style="margin-top:0.5rem;flex-wrap:wrap;gap:0.5rem;align-items:center">
+            <label class="hint-inline">New partition in</label>
+            <select class="recover-field-input" style="max-width:22rem" data-disk-free-idx="${d.index}" aria-label="Free region">
+              ${freeOpts.join("")}
+            </select>
+            <select class="recover-field-input" data-disk-newfs-idx="${d.index}" aria-label="File system type">
+              <option value="ext4">ext4</option>
+              <option value="fat32">FAT32</option>
+            </select>
+            <button type="button" class="btn small" data-disk-act="create" data-dk-idx="${d.index}">Create…</button>
+          </div>`;
+      parts.push(`<article class="recover-glass-panel" style="margin-bottom:1rem">
+        <h3 class="recover-snap-title" style="margin-top:0">
+          <span class="mono-inline">${escapeHtml(d.path)}</span>
+          <span class="hint-inline" style="margin-left:0.5rem">${escapeHtml(d.model)} · ${escapeHtml(formatDiskBytes(d.sizeBytes))} · ${escapeHtml(d.partitionStyle)}</span>
+        </h3>
+        ${live}${layoutBad}
+        <table class="data-table" style="margin-top:0.5rem">
+          <thead><tr><th>#</th><th>Device</th><th>Size</th><th>Role / name</th><th>Mount</th><th>Actions</th></tr></thead>
+          <tbody>${prows || '<tr><td colspan="6" class="hint">No partitions</td></tr>'}</tbody>
+        </table>
+        ${createBlock}
+      </article>`);
+    }
+    host.innerHTML = parts.join("") || '<p class="hint">No fixed disks detected.</p>';
+  } catch (e) {
+    diskLayoutCache = null;
+    host.innerHTML = `<p class="hint">Error: ${escapeHtml(String(e))}</p>`;
+  }
+}
+
+const panelDisks = el("panel-disks");
+if (panelDisks) {
+  panelDisks.addEventListener("click", async (e) => {
+    const t = /** @type {HTMLElement} */ (e.target);
+    const btn = t.closest("[data-disk-act]");
+    if (!btn) return;
+    if (diskPanelOpBusy) return;
+    diskPanelOpBusy = true;
+    try {
+    const act = btn.getAttribute("data-disk-act");
+    if (act === "del") {
+      const disk = btn.getAttribute("data-dpath");
+      const num = parseInt(btn.getAttribute("data-pnum") || "", 10);
+      if (!disk || !Number.isFinite(num)) return;
+      const phrase = `DELETE ${num} ${disk}`;
+      const ok = await showPhraseConfirm(
+        `Delete partition ${num} on ${disk}. All data on that partition will be lost.\n\nType exactly:\n${phrase}`,
+        phrase,
+      );
+      if (!ok) return;
+      const card = createResultCard("disks", `Delete partition ${num}`, { key: `del-${disk}-${num}` });
+      if (!card.root) return;
+      card.setStatus("running", "Running");
+      const j = await postDiskApply({ op: "delete_partition", disk, number: num, confirmPhrase: phrase });
+      card.setStatus(j.ok ? "ok" : "error", j.ok ? "Done" : "Failed");
+      card.setBody(j.ok ? "Partition removed. Refresh the layout." : (j.error || j.stderr || "Operation failed"));
+      card.setDetails({ stdout: j.stdout, stderr: j.stderr });
+      card.finish(0);
+      if (j.ok) void loadDiskEditor();
+      return;
+    }
+    if (act === "fmt") {
+      const part = btn.getAttribute("data-ppath");
+      const fst = (btn.getAttribute("data-fst") || "ext4").toLowerCase() === "vfat" ? "vfat" : "ext4";
+      if (!part) return;
+      const fsSel = await showConfirm(
+        fst === "vfat"
+          ? "Format as FAT32: all data on this partition will be erased. Continue?"
+          : "Format as ext4: all data on this partition will be erased. Continue?",
+      );
+      if (!fsSel) return;
+      const ok2 = await showPhraseConfirm(`Type the partition path to confirm formatting:\n\n${part}`, part);
+      if (!ok2) return;
+      const card = createResultCard("disks", "Format partition", { key: `fmt-${part}` });
+      if (!card.root) return;
+      card.setStatus("running", "Running");
+      const j = await postDiskApply({
+        op: "format_partition",
+        partition: part,
+        fstype: fst === "vfat" ? "vfat" : "ext4",
+        confirmPhrase: part,
+      });
+      card.setStatus(j.ok ? "ok" : "error", j.ok ? "Done" : "Failed");
+      card.setBody(j.ok ? "Format finished." : (j.error || j.stderr || "Format failed"));
+      card.setDetails({ stdout: j.stdout, stderr: j.stderr });
+      card.finish(0);
+      if (j.ok) void loadDiskEditor();
+      return;
+    }
+    if (act === "chk") {
+      const part = btn.getAttribute("data-ppath");
+      if (!part) return;
+      const card = createResultCard("disks", "Check partition", { key: `chk-${part}` });
+      if (!card.root) return;
+      card.setStatus("running", "Running");
+      const j = await postDiskApply({ op: "check_partition", partition: part });
+      card.setStatus(j.ok ? "ok" : "warn", j.ok ? "Done" : "Review output");
+      card.setBody(null);
+      card.setDetails({ stdout: j.stdout, stderr: j.stderr });
+      card.finish(0);
+      return;
+    }
+    if (act === "create") {
+      const idx = parseInt(btn.getAttribute("data-dk-idx") || "", 10);
+      if (!Number.isFinite(idx) || !diskLayoutCache || !Array.isArray(diskLayoutCache.disks)) return;
+      const dk = diskLayoutCache.disks[idx];
+      if (!dk || !dk.freeRegions || !dk.freeRegions.length) return;
+      const disk = dk.path;
+      const sel = panelDisks.querySelector(`select[data-disk-free-idx="${idx}"]`);
+      const fsEl = panelDisks.querySelector(`select[data-disk-newfs-idx="${idx}"]`);
+      const ri = sel ? parseInt(String(sel.value), 10) : 0;
+      const fst = fsEl && String(fsEl.value).toLowerCase() === "fat32" ? "fat32" : "ext4";
+      const gap = dk.freeRegions[ri];
+      if (!gap) return;
+      const margin = 2048;
+      const st = gap.startSector + Math.min(margin, Math.floor((gap.endSector - gap.startSector) / 4));
+      const en = gap.endSector - margin;
+      if (en <= st) {
+        void showMessage({ kind: "warn", title: "Region too small", body: "Pick a larger free region." });
+        return;
+      }
+      const phrase = `CREATE ${disk}`;
+      const ok = await showPhraseConfirm(
+        `Create a new ${fst} partition on ${disk} using free space (LBA ${st}–${en}).\n\nType exactly:\n${phrase}`,
+        phrase,
+      );
+      if (!ok) return;
+      const card = createResultCard("disks", "Create partition", { key: `mk-${disk}` });
+      if (!card.root) return;
+      card.setStatus("running", "Running");
+      const j = await postDiskApply({
+        op: "create_partition",
+        disk,
+        startSector: st,
+        endSector: en,
+        fstype: fst,
+        confirmPhrase: phrase,
+      });
+      card.setStatus(j.ok ? "ok" : "error", j.ok ? "Done" : "Failed");
+      card.setBody(j.ok ? "Partition created. Format it if needed, then refresh." : (j.error || j.stderr || "Failed"));
+      card.setDetails({ stdout: j.stdout, stderr: j.stderr });
+      card.finish(0);
+      if (j.ok) void loadDiskEditor();
+    }
+    } finally {
+      diskPanelOpBusy = false;
+    }
+  });
+}
+
+onClick("disks-refresh", () => void loadDiskEditor());
 
 async function loadDrivesPanel() {
   const diskEl = el("diag-drives-panel");
@@ -2432,16 +3348,28 @@ const panelRecover = el("panel-recover");
 if (panelRecover) {
   panelRecover.addEventListener("click", (e) => {
     const t = /** @type {HTMLElement} */ (e.target);
-    if (t.id === "recover-crumb-home") {
+    if (t.closest("#recover-crumb-home")) {
       e.preventDefault();
       recoveryShowHome();
       return;
     }
-    if (t.id === "recover-crumb-browse" || t.id === "recover-crumb-open") {
+    if (t.closest("#recover-crumb-flow")) {
       e.preventDefault();
-      // Go back to step 1 (backup picker) for the current flow.
+      recoverWizGoToStep2Busy = false;
       el("recover-step-2")?.classList.add("hidden");
       el("recover-step-1")?.classList.remove("hidden");
+      recoverStep2Sub = 0;
+      const s1Title = el("recover-s1-title");
+      if (s1Title) s1Title.textContent = "Backup location";
+      return;
+    }
+    if (t.closest("#recover-crumb-browse") || t.closest("#recover-crumb-open")) {
+      e.preventDefault();
+      // Go back to step 1 (backup picker) for the current flow.
+      recoverWizGoToStep2Busy = false;
+      el("recover-step-2")?.classList.add("hidden");
+      el("recover-step-1")?.classList.remove("hidden");
+      recoverStep2Sub = 0;
       return;
     }
     const enter = t.closest("[data-recover-enter]");
@@ -2459,27 +3387,26 @@ if (panelRecover) {
 }
 
 onClick("recover-back-home", () => recoveryShowHome());
+onClick("recover-s1-nav-back", () => recoveryShowHome());
 onClick("recover-s1-next", () => void recoverWizGoToStep2());
+onClick("recover-s2-nav-back", () => recoverStep2NavBack());
+onClick("recover-s2-nav-next", () => recoverStep2TryAdvanceNext());
 onClick("restore-disk-refresh", () => void loadRestoreDiskPicker());
 
-onClick("recover-s2-back", () => {
-  el("recover-step-2")?.classList.add("hidden");
-  el("recover-step-1")?.classList.remove("hidden");
-  // Restore s1 title for current flow.
-  const flowLabel =
-    recoverFlowKind === "baremetal" ? "Bare metal recovery"
-    : recoverFlowKind === "image" ? "Restore to image"
-    : "Browse files";
-  const s1Title = el("recover-s1-title");
-  if (s1Title) s1Title.textContent = flowLabel;
-  // Update breadcrumb.
-  const crumb = el("recoverCrumb");
-  if (crumb) {
-    crumb.innerHTML =
-      `<button type="button" class="bc-link" id="recover-crumb-home">Recover</button>` +
-      `<span class="bc-sep">&gt;</span><span class="bc-current">${escapeHtml(flowLabel)}</span>`;
-    el("recover-crumb-home")?.addEventListener("click", recoveryShowHome);
+// Pressing Enter in the step-1 repo password field advances to the
+// snapshot picker, mirroring the natural "type password and submit"
+// behaviour of every other login form on the web. The "Use this path"
+// flow is unaffected: the operator can still tab to it.
+el("recover-repo-pw")?.addEventListener("keydown", (ev) => {
+  if (ev.key === "Enter") {
+    ev.preventDefault();
+    el("recover-s1-next")?.click();
   }
+});
+
+onClick("recover-s2-back", () => {
+  if (recoverStep2Sub > 0) recoverStep2NavBack();
+  else recoverGoBackupPathStep();
 });
 
 // "Use latest" checkbox in step 2: show/hide the manifest filename input.
@@ -2488,6 +3415,7 @@ if (useLatestCb) {
   useLatestCb.addEventListener("change", () => {
     wizardManifestMode = useLatestCb.checked ? "latest" : "manifest";
     el("recover-manifest-row")?.classList.toggle("hidden", useLatestCb.checked);
+    if (useLatestCb.checked) el("recover-bdm-vol-panel")?.classList.add("hidden");
   });
 }
 // Manifest filename input: keep wizardManifestValue in sync.
@@ -2495,8 +3423,17 @@ const manifestValEl = el("recover-manifest-val");
 if (manifestValEl) {
   manifestValEl.addEventListener("input", () => {
     wizardManifestValue = manifestValEl.value;
+    if (recoverFlowKind === "browse" && /\.bdm$/i.test((wizardManifestValue || "").trim())) {
+      void loadRecoverBdmVolumesForBrowse(wizardManifestValue.trim());
+    } else if (recoverFlowKind === "browse") {
+      el("recover-bdm-vol-panel")?.classList.add("hidden");
+    }
   });
 }
+onClick("recover-bdm-vol-refresh", () => {
+  const v = (wizardManifestValue || el("recover-manifest-val")?.value || "").trim();
+  if (/\.bdm$/i.test(v)) void loadRecoverBdmVolumesForBrowse(v);
+});
 onClick("recover-btn-smb", async () => {
   const shareEl = el("recover-smb-share");
   const userEl = el("recover-smb-user");
@@ -2587,6 +3524,10 @@ function applyBackupPathToTools(path, opts) {
     });
     return;
   }
+  // If a previous modal failed to tear down, its inert backdrop can block all
+  // clicks on the wizard (inputs look focused but never accept keys). Always
+  // clear the message dialog before mutating the recover UI.
+  closeMessageDialog();
   // Pre-fill all hidden repo inputs consumed by data-run handlers.
   for (const id of ["list-repo", "browse-repo", "preview-repo", "get-repo", "restore-repo", "verify-repo"]) {
     const n = el(id);
@@ -2602,6 +3543,10 @@ function applyBackupPathToTools(path, opts) {
   if (pathDisplay) pathDisplay.textContent = p;
   if (foot) foot.classList.remove("hidden");
   if (nextBtn) nextBtn.disabled = false;
+  // Let the operator type the repo password next without hunting for focus.
+  queueMicrotask(() => {
+    el("recover-repo-pw")?.focus();
+  });
   // Show a brief confirmation popup (title can be overridden by caller).
   if (!opts || opts.silent !== true) {
     showMessage({
@@ -2676,12 +3621,14 @@ onClick("recover-btn-apply-path", () => {
   applyBackupPathToTools(el("recover-backup-path")?.value.trim() || "");
 });
 onClick("recover-btn-clear-path", () => {
-  for (const id of ["recover-backup-path", "recover-smb-share", "recover-smb-user", "recover-smb-pass",
+  for (const id of ["recover-backup-path", "recover-repo-pw", "recover-smb-share", "recover-smb-user", "recover-smb-pass",
                      "list-repo", "browse-repo", "preview-repo", "get-repo", "restore-repo", "verify-repo"]) {
     const n = el(id);
     if (n) n.value = "";
   }
   el("recover-s1-foot")?.classList.add("hidden");
+  const nextAfterClear = el("recover-s1-next");
+  if (nextAfterClear) nextAfterClear.disabled = true;
 });
 
 const recoverBstFile = el("recover-bst-file");
@@ -2727,15 +3674,37 @@ document.querySelectorAll("[data-run]").forEach((btn) => {
     const run = btn.dataset.run;
     try {
       if (run === "browse_list_dir") {
+        if (recoverIsWholeDiskManifestSelection()) {
+          recoverWarnPickVolumeFromDiskSnapshot();
+          return;
+        }
+        // Read the password from the canonical step-1 field with the
+        // legacy per-operation field as a fallback override. This keeps
+        // older code paths (and any external callers still poking the
+        // hidden #get-pw mirror) working while the new wizard flow is
+        // entirely driven by the step-1 input.
+        const repoPw = el("recover-repo-pw")?.value || "";
         const bdParams = {
           repo: el("browse-repo")?.value.trim() || "",
           ...manifestParams("browse-manifest-mode", "browse-manifest", "browse-at"),
           path: el("browse-path")?.value.trim() || undefined,
+          password: (el("get-pw")?.value || repoPw) || undefined,
+          best_effort: el("get-best")?.checked || undefined,
         };
         // Update inline browse output area so the user sees results in context.
         const bdOut = el("recover-browse-output");
         if (bdOut) {
-          bdOut.innerHTML = '<p style="margin:0;color:var(--muted)">Loading&#8230;</p>';
+          // The first browse against a backup whose .bscat is missing now
+          // triggers an in-place MFT walk inside bsafe-recovery. That can
+          // take ~10s on small volumes and well over a minute on a 250GiB
+          // NTFS volume with millions of MFT records, so the loading hint
+          // calls the rebuild out so users don't think the browser hung.
+          bdOut.innerHTML =
+            '<p style="margin:0;color:var(--muted)">Loading&#8230; ' +
+            '<span style="color:var(--muted);font-size:0.85em">' +
+            "(if this backup has no file catalog yet, the recovery tool " +
+            "will walk the volume's MFT to build one - that can take a " +
+            "minute or two on large volumes)</span></p>";
           try {
             const j = await postRun({ op: "browse_list_dir", params: bdParams });
             bdOut.innerHTML = "";
@@ -2743,32 +3712,61 @@ document.querySelectorAll("[data-run]").forEach((btn) => {
               bdOut.appendChild(renderBrowseListDirResult(j.stdout, bdParams));
             } else {
               const msg = j.error || j.stderr || j.stdout || "Browse failed";
-              bdOut.innerHTML = `<p style="margin:0;color:var(--error,#f87171)">${escapeHtml(msg)}</p>`;
+              // Use a <pre> with pre-wrap so multi-line diagnostics from the
+              // CLI (e.g. the "no catalog" message that lists candidate
+              // catalogs and a workaround on separate lines) keep their
+              // newlines instead of collapsing into one wall of text.
+              bdOut.innerHTML = `<pre style="margin:0;color:var(--error,#f87171);white-space:pre-wrap;word-break:break-word;font-family:inherit;font-size:inherit">${escapeHtml(msg)}</pre>`;
             }
           } catch (err2) {
-            bdOut.innerHTML = `<p style="margin:0;color:var(--error,#f87171)">${escapeHtml(String(err2 && err2.message ? err2.message : err2))}</p>`;
+            bdOut.innerHTML = `<pre style="margin:0;color:var(--error,#f87171);white-space:pre-wrap;word-break:break-word;font-family:inherit;font-size:inherit">${escapeHtml(String(err2 && err2.message ? err2.message : err2))}</pre>`;
           }
         } else {
           await runCli("browse_list_dir", bdParams);
         }
       } else if (run === "get") {
+        if (recoverIsWholeDiskManifestSelection()) {
+          recoverWarnPickVolumeFromDiskSnapshot();
+          return;
+        }
         await runCli("get", {
           repo: el("get-repo")?.value.trim() || "",
           ...manifestParams("get-manifest-mode", "get-manifest", "get-at"),
           path: el("get-path")?.value.trim() || "",
           out: el("get-out")?.value.trim() || "",
-          password: el("get-pw")?.value || undefined,
+          password: (el("get-pw")?.value || el("recover-repo-pw")?.value || "") || undefined,
           best_effort: el("get-best")?.checked,
         });
       } else if (run === "restore") {
         const erase = el("restore-erase")?.checked;
         const confirmErase = el("restore-erase-confirm")?.checked;
+        const outValue = el("restore-out")?.value.trim() || "";
+        const looksLikeBlockDev = /^\/dev\//.test(outValue);
+        if (looksLikeBlockDev && !(erase && confirmErase)) {
+          const cb = el("restore-erase-confirm");
+          if (cb) {
+            cb.scrollIntoView({ behavior: "smooth", block: "center" });
+            cb.focus();
+          }
+          showMessage({
+            kind: "warn",
+            title: "Restore",
+            subtitle: "Confirmation required",
+            body: `<p style="margin:0">You are about to write directly to the physical disk
+                   <strong>${escapeHtml(outValue)}</strong>. Tick <strong>both</strong>
+                   <em>Target is a whole disk</em> and
+                   <em>I understand this erases the entire disk</em> before clicking
+                   <strong>Restore</strong>. Use <strong>Back</strong> to return to the destination step.</p>`,
+          });
+          return;
+        }
         const workersRaw = el("restore-workers")?.value.trim() || "";
+        const formatValue = (el("restore-format")?.value || "").trim();
         const params = {
           repo: el("restore-repo")?.value.trim() || "",
-          ...manifestParams("restore-manifest-mode", "restore-manifest", "restore-at"),
-          out: el("restore-out")?.value.trim() || "",
-          password: el("restore-pw")?.value || undefined,
+          ...restoreManifestParams(),
+          out: outValue,
+          password: (el("restore-pw")?.value || el("recover-repo-pw")?.value || "") || undefined,
           best_effort: el("restore-best")?.checked,
           out_size: el("restore-out-size")?.value.trim() || undefined,
           extra_free: el("restore-extra-free")?.value.trim() || undefined,
@@ -2776,15 +3774,20 @@ document.querySelectorAll("[data-run]").forEach((btn) => {
           restore_pack_order: el("restore-pack-order")?.checked,
           erase_disk: erase,
           confirm_erase: confirmErase,
+          format: formatValue || undefined,
         };
         await runCli("restore", params);
       } else if (run === "verify") {
+        if (recoverIsWholeDiskManifestSelection()) {
+          recoverWarnPickVolumeFromDiskSnapshot();
+          return;
+        }
         await runCli("verify", {
           repo: el("verify-repo")?.value.trim() || "",
           ...manifestParams("verify-manifest-mode", "verify-manifest", "verify-at"),
           quick: el("verify-quick")?.checked,
           check_seal: el("verify-seal")?.checked,
-          password: el("verify-pw")?.value || undefined,
+          password: (el("verify-pw")?.value || el("recover-repo-pw")?.value || "") || undefined,
         });
       }
     } catch (err) {
@@ -2976,6 +3979,67 @@ function showConfirm(message) {
     okBtn.addEventListener("click", onOk);
     cancelBtn.addEventListener("click", onCancel);
     dlg.addEventListener("cancel", onNativeCancel);
+  });
+}
+
+/**
+ * Typed phrase confirmation for destructive disk operations (kiosk-safe).
+ * @param {string} message
+ * @param {string} expectedExact
+ * @returns {Promise<boolean>}
+ */
+function showPhraseConfirm(message, expectedExact) {
+  return new Promise((resolve) => {
+    const dlg = document.getElementById("phrase-dialog");
+    const msg = document.getElementById("phrase-dialog-msg");
+    const inp = document.getElementById("phrase-dialog-input");
+    const okBtn = document.getElementById("phrase-dialog-ok");
+    const cancelBtn = document.getElementById("phrase-dialog-cancel");
+    if (!dlg || !msg || !inp || !okBtn || !cancelBtn) {
+      resolve(false);
+      return;
+    }
+    msg.textContent = message;
+    inp.value = "";
+    dlg.showModal();
+    queueMicrotask(() => inp.focus());
+
+    function finish(result) {
+      dlg.close();
+      okBtn.removeEventListener("click", onOk);
+      cancelBtn.removeEventListener("click", onCancel);
+      dlg.removeEventListener("cancel", onNat);
+      inp.removeEventListener("keydown", onKey);
+      resolve(result);
+    }
+    function onOk() {
+      if (inp.value.trim() !== expectedExact) {
+        void showMessage({
+          kind: "warn",
+          title: "Phrase mismatch",
+          body: "The text did not match exactly (including spaces and capitals).",
+        });
+        return;
+      }
+      finish(true);
+    }
+    function onCancel() {
+      finish(false);
+    }
+    function onNat(ev) {
+      ev.preventDefault();
+      finish(false);
+    }
+    function onKey(ev) {
+      if (ev.key === "Enter") {
+        ev.preventDefault();
+        onOk();
+      }
+    }
+    okBtn.addEventListener("click", onOk);
+    cancelBtn.addEventListener("click", onCancel);
+    dlg.addEventListener("cancel", onNat);
+    inp.addEventListener("keydown", onKey);
   });
 }
 
@@ -3324,6 +4388,8 @@ function cliWire() {
 }
 
 cliWire();
+
+wireSecretFieldInteractionFix();
 
 showTab("recover");
 void dismissStartupOverlay();

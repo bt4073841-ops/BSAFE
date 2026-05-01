@@ -19,6 +19,8 @@ struct LinuxRecoveryArgs {
   std::string manifestArg;
   std::string atPrefix;
   bool useLatest = false;
+  // Whole-disk restore (WinPE parity): .bdm under repo/disks, exclusive with manifest/at/latest.
+  std::string diskManifestArg;
 
   // browse --list-dir / get --path (volume-root path uses Windows-style backslashes in catalog)
   bool listDir = false;
@@ -35,6 +37,9 @@ struct LinuxRecoveryArgs {
   uint32_t restoreWorkers = 0;
   bool restorePackOrder = false;
   bool iKnowThisWillEraseTheDisk = false;
+  // Output container format: raw | vhd | vhd-dynamic | vhdx | vhdx-dynamic.
+  // Empty = pick from the --out file extension (defaults to raw).
+  std::string format;
 
   // verify
   bool verifyQuick = false;
