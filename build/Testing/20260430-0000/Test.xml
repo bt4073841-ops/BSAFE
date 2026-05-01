@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Site BuildName="(empty)"
+	BuildStamp="20260430-0000-Experimental"
+	Name="(empty)"
+	Generator="ctest-3.29.2"
+	CompilerName=""
+	CompilerVersion=""
+	OSName="Windows"
+	Hostname="DESKTOP-RCOGRCC"
+	OSRelease=" Professional"
+	OSVersion=" (Build 9200)"
+	OSPlatform="AMD64"
+	Is64Bits="1"
+	VendorString=""
+	VendorID="Unknown Manufacturer"
+	FamilyID="0"
+	ModelID="0"
+	ProcessorCacheSize="0"
+	NumberOfLogicalCPU="24"
+	NumberOfPhysicalCPU="12"
+	TotalVirtualMemory="33907"
+	TotalPhysicalMemory="31859"
+	LogicalProcessorsPerPhysical="2"
+	ProcessorClockFrequency="4392"
+	>
+	<Testing>
+		<StartDateTime>Apr 30 17:08 AUS Central Standard Time</StartDateTime>
+		<StartTestTime>1777534739</StartTestTime>
+		<TestList/>
+		<EndDateTime>Apr 30 17:08 AUS Central Standard Time</EndDateTime>
+		<EndTestTime>1777534739</EndTestTime>
+		<ElapsedMinutes>0</ElapsedMinutes>
+	</Testing>
+</Site>

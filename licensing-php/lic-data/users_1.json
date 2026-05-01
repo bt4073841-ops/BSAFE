@@ -2,12 +2,13 @@
     {
         "id": "usr-BSAFE-3648cd27-aba70b8d-d5de6ab9-de31fff6",
         "email": "admin@bsafesoft.com",
-        "password_hash": "pbkdf2$120000$VghQgbumC9l3yb3XyXCw8g$3-gPGqtEyH7Xutttjl9XfHcssvfzk3ZeW5W9wBkKubo",
+        "password_hash": "pbkdf2$120000$t28donrbLsjiKebG8Uk0CQ$3BPGh_hUirJygO0o_wLVZynm1KgXGVpAqhTJUtg74sI",
         "created_at": "2026-03-30T23:23:00Z",
         "terms_accepted_at": "",
         "terms_version": "",
         "account_status": "active",
-        "user_type": "user"
+        "user_type": "user",
+        "local_password_auth": 1
     },
     {
         "id": "usr-BSAFE-7d26feef-73ae8051-49ab2fad-dd29a66e",

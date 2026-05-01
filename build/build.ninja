@@ -50,254 +50,268 @@ cmake_ninja_workdir = D$:/BSAFE/build/
 build cmake_object_order_depends_target_bsafe-recovery: phony || .
 
 build CMakeFiles/bsafe-recovery.dir/src/main.cpp.obj: CXX_COMPILER__bsafe-recovery_unscanned_Debug D$:/BSAFE/bsafe_recovery_linux/src/main.cpp || cmake_object_order_depends_target_bsafe-recovery
-  DEFINES = -DBSAFE_HAVE_OPENSSL=1 -DBSAFE_VERSION_STR=\"0.0.0-dev\"
+  DEFINES = -DBSAFE_HAVE_OPENSSL=1 -DBSAFE_VERSION_STR=\"0.1.0.0\"
   DEP_FILE = CMakeFiles\bsafe-recovery.dir\src\main.cpp.obj.d
   FLAGS = -g -std=gnu++17 -Wall -Wextra -Wpedantic
   INCLUDES = -ID:/BSAFE/bsafe_recovery_linux/src
   OBJECT_DIR = CMakeFiles\bsafe-recovery.dir
   OBJECT_FILE_DIR = CMakeFiles\bsafe-recovery.dir\src
-  TARGET_COMPILE_PDB = CMakeFiles\bsafe-recovery.dir\
-  TARGET_PDB = bsafe-recovery.pdb
 
 build CMakeFiles/bsafe-recovery.dir/src/parse_args.cpp.obj: CXX_COMPILER__bsafe-recovery_unscanned_Debug D$:/BSAFE/bsafe_recovery_linux/src/parse_args.cpp || cmake_object_order_depends_target_bsafe-recovery
-  DEFINES = -DBSAFE_HAVE_OPENSSL=1 -DBSAFE_VERSION_STR=\"0.0.0-dev\"
+  DEFINES = -DBSAFE_HAVE_OPENSSL=1 -DBSAFE_VERSION_STR=\"0.1.0.0\"
   DEP_FILE = CMakeFiles\bsafe-recovery.dir\src\parse_args.cpp.obj.d
   FLAGS = -g -std=gnu++17 -Wall -Wextra -Wpedantic
   INCLUDES = -ID:/BSAFE/bsafe_recovery_linux/src
   OBJECT_DIR = CMakeFiles\bsafe-recovery.dir
   OBJECT_FILE_DIR = CMakeFiles\bsafe-recovery.dir\src
-  TARGET_COMPILE_PDB = CMakeFiles\bsafe-recovery.dir\
-  TARGET_PDB = bsafe-recovery.pdb
+
+build CMakeFiles/bsafe-recovery.dir/src/bdm_manifest_parse_linux.cpp.obj: CXX_COMPILER__bsafe-recovery_unscanned_Debug D$:/BSAFE/bsafe_recovery_linux/src/bdm_manifest_parse_linux.cpp || cmake_object_order_depends_target_bsafe-recovery
+  DEFINES = -DBSAFE_HAVE_OPENSSL=1 -DBSAFE_VERSION_STR=\"0.1.0.0\"
+  DEP_FILE = CMakeFiles\bsafe-recovery.dir\src\bdm_manifest_parse_linux.cpp.obj.d
+  FLAGS = -g -std=gnu++17 -Wall -Wextra -Wpedantic
+  INCLUDES = -ID:/BSAFE/bsafe_recovery_linux/src
+  OBJECT_DIR = CMakeFiles\bsafe-recovery.dir
+  OBJECT_FILE_DIR = CMakeFiles\bsafe-recovery.dir\src
+
+build CMakeFiles/bsafe-recovery.dir/src/cmd_list_disk_volumes_local.cpp.obj: CXX_COMPILER__bsafe-recovery_unscanned_Debug D$:/BSAFE/bsafe_recovery_linux/src/cmd_list_disk_volumes_local.cpp || cmake_object_order_depends_target_bsafe-recovery
+  DEFINES = -DBSAFE_HAVE_OPENSSL=1 -DBSAFE_VERSION_STR=\"0.1.0.0\"
+  DEP_FILE = CMakeFiles\bsafe-recovery.dir\src\cmd_list_disk_volumes_local.cpp.obj.d
+  FLAGS = -g -std=gnu++17 -Wall -Wextra -Wpedantic
+  INCLUDES = -ID:/BSAFE/bsafe_recovery_linux/src
+  OBJECT_DIR = CMakeFiles\bsafe-recovery.dir
+  OBJECT_FILE_DIR = CMakeFiles\bsafe-recovery.dir\src
 
 build CMakeFiles/bsafe-recovery.dir/src/cmd_list_local.cpp.obj: CXX_COMPILER__bsafe-recovery_unscanned_Debug D$:/BSAFE/bsafe_recovery_linux/src/cmd_list_local.cpp || cmake_object_order_depends_target_bsafe-recovery
-  DEFINES = -DBSAFE_HAVE_OPENSSL=1 -DBSAFE_VERSION_STR=\"0.0.0-dev\"
+  DEFINES = -DBSAFE_HAVE_OPENSSL=1 -DBSAFE_VERSION_STR=\"0.1.0.0\"
   DEP_FILE = CMakeFiles\bsafe-recovery.dir\src\cmd_list_local.cpp.obj.d
   FLAGS = -g -std=gnu++17 -Wall -Wextra -Wpedantic
   INCLUDES = -ID:/BSAFE/bsafe_recovery_linux/src
   OBJECT_DIR = CMakeFiles\bsafe-recovery.dir
   OBJECT_FILE_DIR = CMakeFiles\bsafe-recovery.dir\src
-  TARGET_COMPILE_PDB = CMakeFiles\bsafe-recovery.dir\
-  TARGET_PDB = bsafe-recovery.pdb
 
 build CMakeFiles/bsafe-recovery.dir/src/cmd_browse_local.cpp.obj: CXX_COMPILER__bsafe-recovery_unscanned_Debug D$:/BSAFE/bsafe_recovery_linux/src/cmd_browse_local.cpp || cmake_object_order_depends_target_bsafe-recovery
-  DEFINES = -DBSAFE_HAVE_OPENSSL=1 -DBSAFE_VERSION_STR=\"0.0.0-dev\"
+  DEFINES = -DBSAFE_HAVE_OPENSSL=1 -DBSAFE_VERSION_STR=\"0.1.0.0\"
   DEP_FILE = CMakeFiles\bsafe-recovery.dir\src\cmd_browse_local.cpp.obj.d
   FLAGS = -g -std=gnu++17 -Wall -Wextra -Wpedantic
   INCLUDES = -ID:/BSAFE/bsafe_recovery_linux/src
   OBJECT_DIR = CMakeFiles\bsafe-recovery.dir
   OBJECT_FILE_DIR = CMakeFiles\bsafe-recovery.dir\src
-  TARGET_COMPILE_PDB = CMakeFiles\bsafe-recovery.dir\
-  TARGET_PDB = bsafe-recovery.pdb
 
 build CMakeFiles/bsafe-recovery.dir/src/cmd_get_local.cpp.obj: CXX_COMPILER__bsafe-recovery_unscanned_Debug D$:/BSAFE/bsafe_recovery_linux/src/cmd_get_local.cpp || cmake_object_order_depends_target_bsafe-recovery
-  DEFINES = -DBSAFE_HAVE_OPENSSL=1 -DBSAFE_VERSION_STR=\"0.0.0-dev\"
+  DEFINES = -DBSAFE_HAVE_OPENSSL=1 -DBSAFE_VERSION_STR=\"0.1.0.0\"
   DEP_FILE = CMakeFiles\bsafe-recovery.dir\src\cmd_get_local.cpp.obj.d
   FLAGS = -g -std=gnu++17 -Wall -Wextra -Wpedantic
   INCLUDES = -ID:/BSAFE/bsafe_recovery_linux/src
   OBJECT_DIR = CMakeFiles\bsafe-recovery.dir
   OBJECT_FILE_DIR = CMakeFiles\bsafe-recovery.dir\src
-  TARGET_COMPILE_PDB = CMakeFiles\bsafe-recovery.dir\
-  TARGET_PDB = bsafe-recovery.pdb
 
 build CMakeFiles/bsafe-recovery.dir/src/cmd_restore_local.cpp.obj: CXX_COMPILER__bsafe-recovery_unscanned_Debug D$:/BSAFE/bsafe_recovery_linux/src/cmd_restore_local.cpp || cmake_object_order_depends_target_bsafe-recovery
-  DEFINES = -DBSAFE_HAVE_OPENSSL=1 -DBSAFE_VERSION_STR=\"0.0.0-dev\"
+  DEFINES = -DBSAFE_HAVE_OPENSSL=1 -DBSAFE_VERSION_STR=\"0.1.0.0\"
   DEP_FILE = CMakeFiles\bsafe-recovery.dir\src\cmd_restore_local.cpp.obj.d
   FLAGS = -g -std=gnu++17 -Wall -Wextra -Wpedantic
   INCLUDES = -ID:/BSAFE/bsafe_recovery_linux/src
   OBJECT_DIR = CMakeFiles\bsafe-recovery.dir
   OBJECT_FILE_DIR = CMakeFiles\bsafe-recovery.dir\src
-  TARGET_COMPILE_PDB = CMakeFiles\bsafe-recovery.dir\
-  TARGET_PDB = bsafe-recovery.pdb
+
+build CMakeFiles/bsafe-recovery.dir/src/disk_restore_linux.cpp.obj: CXX_COMPILER__bsafe-recovery_unscanned_Debug D$:/BSAFE/bsafe_recovery_linux/src/disk_restore_linux.cpp || cmake_object_order_depends_target_bsafe-recovery
+  DEFINES = -DBSAFE_HAVE_OPENSSL=1 -DBSAFE_VERSION_STR=\"0.1.0.0\"
+  DEP_FILE = CMakeFiles\bsafe-recovery.dir\src\disk_restore_linux.cpp.obj.d
+  FLAGS = -g -std=gnu++17 -Wall -Wextra -Wpedantic
+  INCLUDES = -ID:/BSAFE/bsafe_recovery_linux/src
+  OBJECT_DIR = CMakeFiles\bsafe-recovery.dir
+  OBJECT_FILE_DIR = CMakeFiles\bsafe-recovery.dir\src
 
 build CMakeFiles/bsafe-recovery.dir/src/cmd_verify_local.cpp.obj: CXX_COMPILER__bsafe-recovery_unscanned_Debug D$:/BSAFE/bsafe_recovery_linux/src/cmd_verify_local.cpp || cmake_object_order_depends_target_bsafe-recovery
-  DEFINES = -DBSAFE_HAVE_OPENSSL=1 -DBSAFE_VERSION_STR=\"0.0.0-dev\"
+  DEFINES = -DBSAFE_HAVE_OPENSSL=1 -DBSAFE_VERSION_STR=\"0.1.0.0\"
   DEP_FILE = CMakeFiles\bsafe-recovery.dir\src\cmd_verify_local.cpp.obj.d
   FLAGS = -g -std=gnu++17 -Wall -Wextra -Wpedantic
   INCLUDES = -ID:/BSAFE/bsafe_recovery_linux/src
   OBJECT_DIR = CMakeFiles\bsafe-recovery.dir
   OBJECT_FILE_DIR = CMakeFiles\bsafe-recovery.dir\src
-  TARGET_COMPILE_PDB = CMakeFiles\bsafe-recovery.dir\
-  TARGET_PDB = bsafe-recovery.pdb
 
 build CMakeFiles/bsafe-recovery.dir/src/pack_trailer_linux.cpp.obj: CXX_COMPILER__bsafe-recovery_unscanned_Debug D$:/BSAFE/bsafe_recovery_linux/src/pack_trailer_linux.cpp || cmake_object_order_depends_target_bsafe-recovery
-  DEFINES = -DBSAFE_HAVE_OPENSSL=1 -DBSAFE_VERSION_STR=\"0.0.0-dev\"
+  DEFINES = -DBSAFE_HAVE_OPENSSL=1 -DBSAFE_VERSION_STR=\"0.1.0.0\"
   DEP_FILE = CMakeFiles\bsafe-recovery.dir\src\pack_trailer_linux.cpp.obj.d
   FLAGS = -g -std=gnu++17 -Wall -Wextra -Wpedantic
   INCLUDES = -ID:/BSAFE/bsafe_recovery_linux/src
   OBJECT_DIR = CMakeFiles\bsafe-recovery.dir
   OBJECT_FILE_DIR = CMakeFiles\bsafe-recovery.dir\src
-  TARGET_COMPILE_PDB = CMakeFiles\bsafe-recovery.dir\
-  TARGET_PDB = bsafe-recovery.pdb
 
 build CMakeFiles/bsafe-recovery.dir/src/raw_image_writer_linux.cpp.obj: CXX_COMPILER__bsafe-recovery_unscanned_Debug D$:/BSAFE/bsafe_recovery_linux/src/raw_image_writer_linux.cpp || cmake_object_order_depends_target_bsafe-recovery
-  DEFINES = -DBSAFE_HAVE_OPENSSL=1 -DBSAFE_VERSION_STR=\"0.0.0-dev\"
+  DEFINES = -DBSAFE_HAVE_OPENSSL=1 -DBSAFE_VERSION_STR=\"0.1.0.0\"
   DEP_FILE = CMakeFiles\bsafe-recovery.dir\src\raw_image_writer_linux.cpp.obj.d
   FLAGS = -g -std=gnu++17 -Wall -Wextra -Wpedantic
   INCLUDES = -ID:/BSAFE/bsafe_recovery_linux/src
   OBJECT_DIR = CMakeFiles\bsafe-recovery.dir
   OBJECT_FILE_DIR = CMakeFiles\bsafe-recovery.dir\src
-  TARGET_COMPILE_PDB = CMakeFiles\bsafe-recovery.dir\
-  TARGET_PDB = bsafe-recovery.pdb
+
+build CMakeFiles/bsafe-recovery.dir/src/image_writer_linux.cpp.obj: CXX_COMPILER__bsafe-recovery_unscanned_Debug D$:/BSAFE/bsafe_recovery_linux/src/image_writer_linux.cpp || cmake_object_order_depends_target_bsafe-recovery
+  DEFINES = -DBSAFE_HAVE_OPENSSL=1 -DBSAFE_VERSION_STR=\"0.1.0.0\"
+  DEP_FILE = CMakeFiles\bsafe-recovery.dir\src\image_writer_linux.cpp.obj.d
+  FLAGS = -g -std=gnu++17 -Wall -Wextra -Wpedantic
+  INCLUDES = -ID:/BSAFE/bsafe_recovery_linux/src
+  OBJECT_DIR = CMakeFiles\bsafe-recovery.dir
+  OBJECT_FILE_DIR = CMakeFiles\bsafe-recovery.dir\src
+
+build CMakeFiles/bsafe-recovery.dir/src/image_writer_vhd_linux.cpp.obj: CXX_COMPILER__bsafe-recovery_unscanned_Debug D$:/BSAFE/bsafe_recovery_linux/src/image_writer_vhd_linux.cpp || cmake_object_order_depends_target_bsafe-recovery
+  DEFINES = -DBSAFE_HAVE_OPENSSL=1 -DBSAFE_VERSION_STR=\"0.1.0.0\"
+  DEP_FILE = CMakeFiles\bsafe-recovery.dir\src\image_writer_vhd_linux.cpp.obj.d
+  FLAGS = -g -std=gnu++17 -Wall -Wextra -Wpedantic
+  INCLUDES = -ID:/BSAFE/bsafe_recovery_linux/src
+  OBJECT_DIR = CMakeFiles\bsafe-recovery.dir
+  OBJECT_FILE_DIR = CMakeFiles\bsafe-recovery.dir\src
+
+build CMakeFiles/bsafe-recovery.dir/src/image_writer_vhdx_linux.cpp.obj: CXX_COMPILER__bsafe-recovery_unscanned_Debug D$:/BSAFE/bsafe_recovery_linux/src/image_writer_vhdx_linux.cpp || cmake_object_order_depends_target_bsafe-recovery
+  DEFINES = -DBSAFE_HAVE_OPENSSL=1 -DBSAFE_VERSION_STR=\"0.1.0.0\"
+  DEP_FILE = CMakeFiles\bsafe-recovery.dir\src\image_writer_vhdx_linux.cpp.obj.d
+  FLAGS = -g -std=gnu++17 -Wall -Wextra -Wpedantic
+  INCLUDES = -ID:/BSAFE/bsafe_recovery_linux/src
+  OBJECT_DIR = CMakeFiles\bsafe-recovery.dir
+  OBJECT_FILE_DIR = CMakeFiles\bsafe-recovery.dir\src
+
+build CMakeFiles/bsafe-recovery.dir/src/guid_random_linux.cpp.obj: CXX_COMPILER__bsafe-recovery_unscanned_Debug D$:/BSAFE/bsafe_recovery_linux/src/guid_random_linux.cpp || cmake_object_order_depends_target_bsafe-recovery
+  DEFINES = -DBSAFE_HAVE_OPENSSL=1 -DBSAFE_VERSION_STR=\"0.1.0.0\"
+  DEP_FILE = CMakeFiles\bsafe-recovery.dir\src\guid_random_linux.cpp.obj.d
+  FLAGS = -g -std=gnu++17 -Wall -Wextra -Wpedantic
+  INCLUDES = -ID:/BSAFE/bsafe_recovery_linux/src
+  OBJECT_DIR = CMakeFiles\bsafe-recovery.dir
+  OBJECT_FILE_DIR = CMakeFiles\bsafe-recovery.dir\src
 
 build CMakeFiles/bsafe-recovery.dir/src/restore_engine_linux.cpp.obj: CXX_COMPILER__bsafe-recovery_unscanned_Debug D$:/BSAFE/bsafe_recovery_linux/src/restore_engine_linux.cpp || cmake_object_order_depends_target_bsafe-recovery
-  DEFINES = -DBSAFE_HAVE_OPENSSL=1 -DBSAFE_VERSION_STR=\"0.0.0-dev\"
+  DEFINES = -DBSAFE_HAVE_OPENSSL=1 -DBSAFE_VERSION_STR=\"0.1.0.0\"
   DEP_FILE = CMakeFiles\bsafe-recovery.dir\src\restore_engine_linux.cpp.obj.d
   FLAGS = -g -std=gnu++17 -Wall -Wextra -Wpedantic
   INCLUDES = -ID:/BSAFE/bsafe_recovery_linux/src
   OBJECT_DIR = CMakeFiles\bsafe-recovery.dir
   OBJECT_FILE_DIR = CMakeFiles\bsafe-recovery.dir\src
-  TARGET_COMPILE_PDB = CMakeFiles\bsafe-recovery.dir\
-  TARGET_PDB = bsafe-recovery.pdb
 
 build CMakeFiles/bsafe-recovery.dir/src/sha256_linux.cpp.obj: CXX_COMPILER__bsafe-recovery_unscanned_Debug D$:/BSAFE/bsafe_recovery_linux/src/sha256_linux.cpp || cmake_object_order_depends_target_bsafe-recovery
-  DEFINES = -DBSAFE_HAVE_OPENSSL=1 -DBSAFE_VERSION_STR=\"0.0.0-dev\"
+  DEFINES = -DBSAFE_HAVE_OPENSSL=1 -DBSAFE_VERSION_STR=\"0.1.0.0\"
   DEP_FILE = CMakeFiles\bsafe-recovery.dir\src\sha256_linux.cpp.obj.d
   FLAGS = -g -std=gnu++17 -Wall -Wextra -Wpedantic
   INCLUDES = -ID:/BSAFE/bsafe_recovery_linux/src
   OBJECT_DIR = CMakeFiles\bsafe-recovery.dir
   OBJECT_FILE_DIR = CMakeFiles\bsafe-recovery.dir\src
-  TARGET_COMPILE_PDB = CMakeFiles\bsafe-recovery.dir\
-  TARGET_PDB = bsafe-recovery.pdb
 
 build CMakeFiles/bsafe-recovery.dir/src/manifest_seal_linux.cpp.obj: CXX_COMPILER__bsafe-recovery_unscanned_Debug D$:/BSAFE/bsafe_recovery_linux/src/manifest_seal_linux.cpp || cmake_object_order_depends_target_bsafe-recovery
-  DEFINES = -DBSAFE_HAVE_OPENSSL=1 -DBSAFE_VERSION_STR=\"0.0.0-dev\"
+  DEFINES = -DBSAFE_HAVE_OPENSSL=1 -DBSAFE_VERSION_STR=\"0.1.0.0\"
   DEP_FILE = CMakeFiles\bsafe-recovery.dir\src\manifest_seal_linux.cpp.obj.d
   FLAGS = -g -std=gnu++17 -Wall -Wextra -Wpedantic
   INCLUDES = -ID:/BSAFE/bsafe_recovery_linux/src
   OBJECT_DIR = CMakeFiles\bsafe-recovery.dir
   OBJECT_FILE_DIR = CMakeFiles\bsafe-recovery.dir\src
-  TARGET_COMPILE_PDB = CMakeFiles\bsafe-recovery.dir\
-  TARGET_PDB = bsafe-recovery.pdb
 
 build CMakeFiles/bsafe-recovery.dir/src/verify_engine_linux.cpp.obj: CXX_COMPILER__bsafe-recovery_unscanned_Debug D$:/BSAFE/bsafe_recovery_linux/src/verify_engine_linux.cpp || cmake_object_order_depends_target_bsafe-recovery
-  DEFINES = -DBSAFE_HAVE_OPENSSL=1 -DBSAFE_VERSION_STR=\"0.0.0-dev\"
+  DEFINES = -DBSAFE_HAVE_OPENSSL=1 -DBSAFE_VERSION_STR=\"0.1.0.0\"
   DEP_FILE = CMakeFiles\bsafe-recovery.dir\src\verify_engine_linux.cpp.obj.d
   FLAGS = -g -std=gnu++17 -Wall -Wextra -Wpedantic
   INCLUDES = -ID:/BSAFE/bsafe_recovery_linux/src
   OBJECT_DIR = CMakeFiles\bsafe-recovery.dir
   OBJECT_FILE_DIR = CMakeFiles\bsafe-recovery.dir\src
-  TARGET_COMPILE_PDB = CMakeFiles\bsafe-recovery.dir\
-  TARGET_PDB = bsafe-recovery.pdb
 
 build CMakeFiles/bsafe-recovery.dir/src/repo_preview_local.cpp.obj: CXX_COMPILER__bsafe-recovery_unscanned_Debug D$:/BSAFE/bsafe_recovery_linux/src/repo_preview_local.cpp || cmake_object_order_depends_target_bsafe-recovery
-  DEFINES = -DBSAFE_HAVE_OPENSSL=1 -DBSAFE_VERSION_STR=\"0.0.0-dev\"
+  DEFINES = -DBSAFE_HAVE_OPENSSL=1 -DBSAFE_VERSION_STR=\"0.1.0.0\"
   DEP_FILE = CMakeFiles\bsafe-recovery.dir\src\repo_preview_local.cpp.obj.d
   FLAGS = -g -std=gnu++17 -Wall -Wextra -Wpedantic
   INCLUDES = -ID:/BSAFE/bsafe_recovery_linux/src
   OBJECT_DIR = CMakeFiles\bsafe-recovery.dir
   OBJECT_FILE_DIR = CMakeFiles\bsafe-recovery.dir\src
-  TARGET_COMPILE_PDB = CMakeFiles\bsafe-recovery.dir\
-  TARGET_PDB = bsafe-recovery.pdb
 
 build CMakeFiles/bsafe-recovery.dir/src/manifest_meta.cpp.obj: CXX_COMPILER__bsafe-recovery_unscanned_Debug D$:/BSAFE/bsafe_recovery_linux/src/manifest_meta.cpp || cmake_object_order_depends_target_bsafe-recovery
-  DEFINES = -DBSAFE_HAVE_OPENSSL=1 -DBSAFE_VERSION_STR=\"0.0.0-dev\"
+  DEFINES = -DBSAFE_HAVE_OPENSSL=1 -DBSAFE_VERSION_STR=\"0.1.0.0\"
   DEP_FILE = CMakeFiles\bsafe-recovery.dir\src\manifest_meta.cpp.obj.d
   FLAGS = -g -std=gnu++17 -Wall -Wextra -Wpedantic
   INCLUDES = -ID:/BSAFE/bsafe_recovery_linux/src
   OBJECT_DIR = CMakeFiles\bsafe-recovery.dir
   OBJECT_FILE_DIR = CMakeFiles\bsafe-recovery.dir\src
-  TARGET_COMPILE_PDB = CMakeFiles\bsafe-recovery.dir\
-  TARGET_PDB = bsafe-recovery.pdb
 
 build CMakeFiles/bsafe-recovery.dir/src/manifest_resolve.cpp.obj: CXX_COMPILER__bsafe-recovery_unscanned_Debug D$:/BSAFE/bsafe_recovery_linux/src/manifest_resolve.cpp || cmake_object_order_depends_target_bsafe-recovery
-  DEFINES = -DBSAFE_HAVE_OPENSSL=1 -DBSAFE_VERSION_STR=\"0.0.0-dev\"
+  DEFINES = -DBSAFE_HAVE_OPENSSL=1 -DBSAFE_VERSION_STR=\"0.1.0.0\"
   DEP_FILE = CMakeFiles\bsafe-recovery.dir\src\manifest_resolve.cpp.obj.d
   FLAGS = -g -std=gnu++17 -Wall -Wextra -Wpedantic
   INCLUDES = -ID:/BSAFE/bsafe_recovery_linux/src
   OBJECT_DIR = CMakeFiles\bsafe-recovery.dir
   OBJECT_FILE_DIR = CMakeFiles\bsafe-recovery.dir\src
-  TARGET_COMPILE_PDB = CMakeFiles\bsafe-recovery.dir\
-  TARGET_PDB = bsafe-recovery.pdb
 
 build CMakeFiles/bsafe-recovery.dir/src/catalog_bscat.cpp.obj: CXX_COMPILER__bsafe-recovery_unscanned_Debug D$:/BSAFE/bsafe_recovery_linux/src/catalog_bscat.cpp || cmake_object_order_depends_target_bsafe-recovery
-  DEFINES = -DBSAFE_HAVE_OPENSSL=1 -DBSAFE_VERSION_STR=\"0.0.0-dev\"
+  DEFINES = -DBSAFE_HAVE_OPENSSL=1 -DBSAFE_VERSION_STR=\"0.1.0.0\"
   DEP_FILE = CMakeFiles\bsafe-recovery.dir\src\catalog_bscat.cpp.obj.d
   FLAGS = -g -std=gnu++17 -Wall -Wextra -Wpedantic
   INCLUDES = -ID:/BSAFE/bsafe_recovery_linux/src
   OBJECT_DIR = CMakeFiles\bsafe-recovery.dir
   OBJECT_FILE_DIR = CMakeFiles\bsafe-recovery.dir\src
-  TARGET_COMPILE_PDB = CMakeFiles\bsafe-recovery.dir\
-  TARGET_PDB = bsafe-recovery.pdb
+
+build CMakeFiles/bsafe-recovery.dir/src/catalog_builder_linux.cpp.obj: CXX_COMPILER__bsafe-recovery_unscanned_Debug D$:/BSAFE/bsafe_recovery_linux/src/catalog_builder_linux.cpp || cmake_object_order_depends_target_bsafe-recovery
+  DEFINES = -DBSAFE_HAVE_OPENSSL=1 -DBSAFE_VERSION_STR=\"0.1.0.0\"
+  DEP_FILE = CMakeFiles\bsafe-recovery.dir\src\catalog_builder_linux.cpp.obj.d
+  FLAGS = -g -std=gnu++17 -Wall -Wextra -Wpedantic
+  INCLUDES = -ID:/BSAFE/bsafe_recovery_linux/src
+  OBJECT_DIR = CMakeFiles\bsafe-recovery.dir
+  OBJECT_FILE_DIR = CMakeFiles\bsafe-recovery.dir\src
 
 build CMakeFiles/bsafe-recovery.dir/src/ms_xpress_huffman.cpp.obj: CXX_COMPILER__bsafe-recovery_unscanned_Debug D$:/BSAFE/bsafe_recovery_linux/src/ms_xpress_huffman.cpp || cmake_object_order_depends_target_bsafe-recovery
-  DEFINES = -DBSAFE_HAVE_OPENSSL=1 -DBSAFE_VERSION_STR=\"0.0.0-dev\"
+  DEFINES = -DBSAFE_HAVE_OPENSSL=1 -DBSAFE_VERSION_STR=\"0.1.0.0\"
   DEP_FILE = CMakeFiles\bsafe-recovery.dir\src\ms_xpress_huffman.cpp.obj.d
   FLAGS = -g -std=gnu++17 -Wall -Wextra -Wpedantic
   INCLUDES = -ID:/BSAFE/bsafe_recovery_linux/src
   OBJECT_DIR = CMakeFiles\bsafe-recovery.dir
   OBJECT_FILE_DIR = CMakeFiles\bsafe-recovery.dir\src
-  TARGET_COMPILE_PDB = CMakeFiles\bsafe-recovery.dir\
-  TARGET_PDB = bsafe-recovery.pdb
 
 build CMakeFiles/bsafe-recovery.dir/src/disk_bsm_filter.cpp.obj: CXX_COMPILER__bsafe-recovery_unscanned_Debug D$:/BSAFE/bsafe_recovery_linux/src/disk_bsm_filter.cpp || cmake_object_order_depends_target_bsafe-recovery
-  DEFINES = -DBSAFE_HAVE_OPENSSL=1 -DBSAFE_VERSION_STR=\"0.0.0-dev\"
+  DEFINES = -DBSAFE_HAVE_OPENSSL=1 -DBSAFE_VERSION_STR=\"0.1.0.0\"
   DEP_FILE = CMakeFiles\bsafe-recovery.dir\src\disk_bsm_filter.cpp.obj.d
   FLAGS = -g -std=gnu++17 -Wall -Wextra -Wpedantic
   INCLUDES = -ID:/BSAFE/bsafe_recovery_linux/src
   OBJECT_DIR = CMakeFiles\bsafe-recovery.dir
   OBJECT_FILE_DIR = CMakeFiles\bsafe-recovery.dir\src
-  TARGET_COMPILE_PDB = CMakeFiles\bsafe-recovery.dir\
-  TARGET_PDB = bsafe-recovery.pdb
 
 build CMakeFiles/bsafe-recovery.dir/src/crc32_linux.cpp.obj: CXX_COMPILER__bsafe-recovery_unscanned_Debug D$:/BSAFE/bsafe_recovery_linux/src/crc32_linux.cpp || cmake_object_order_depends_target_bsafe-recovery
-  DEFINES = -DBSAFE_HAVE_OPENSSL=1 -DBSAFE_VERSION_STR=\"0.0.0-dev\"
+  DEFINES = -DBSAFE_HAVE_OPENSSL=1 -DBSAFE_VERSION_STR=\"0.1.0.0\"
   DEP_FILE = CMakeFiles\bsafe-recovery.dir\src\crc32_linux.cpp.obj.d
   FLAGS = -g -std=gnu++17 -Wall -Wextra -Wpedantic
   INCLUDES = -ID:/BSAFE/bsafe_recovery_linux/src
   OBJECT_DIR = CMakeFiles\bsafe-recovery.dir
   OBJECT_FILE_DIR = CMakeFiles\bsafe-recovery.dir\src
-  TARGET_COMPILE_PDB = CMakeFiles\bsafe-recovery.dir\
-  TARGET_PDB = bsafe-recovery.pdb
 
 build CMakeFiles/bsafe-recovery.dir/src/index_map_linux.cpp.obj: CXX_COMPILER__bsafe-recovery_unscanned_Debug D$:/BSAFE/bsafe_recovery_linux/src/index_map_linux.cpp || cmake_object_order_depends_target_bsafe-recovery
-  DEFINES = -DBSAFE_HAVE_OPENSSL=1 -DBSAFE_VERSION_STR=\"0.0.0-dev\"
+  DEFINES = -DBSAFE_HAVE_OPENSSL=1 -DBSAFE_VERSION_STR=\"0.1.0.0\"
   DEP_FILE = CMakeFiles\bsafe-recovery.dir\src\index_map_linux.cpp.obj.d
   FLAGS = -g -std=gnu++17 -Wall -Wextra -Wpedantic
   INCLUDES = -ID:/BSAFE/bsafe_recovery_linux/src
   OBJECT_DIR = CMakeFiles\bsafe-recovery.dir
   OBJECT_FILE_DIR = CMakeFiles\bsafe-recovery.dir\src
-  TARGET_COMPILE_PDB = CMakeFiles\bsafe-recovery.dir\
-  TARGET_PDB = bsafe-recovery.pdb
 
 build CMakeFiles/bsafe-recovery.dir/src/manifest_io_linux.cpp.obj: CXX_COMPILER__bsafe-recovery_unscanned_Debug D$:/BSAFE/bsafe_recovery_linux/src/manifest_io_linux.cpp || cmake_object_order_depends_target_bsafe-recovery
-  DEFINES = -DBSAFE_HAVE_OPENSSL=1 -DBSAFE_VERSION_STR=\"0.0.0-dev\"
+  DEFINES = -DBSAFE_HAVE_OPENSSL=1 -DBSAFE_VERSION_STR=\"0.1.0.0\"
   DEP_FILE = CMakeFiles\bsafe-recovery.dir\src\manifest_io_linux.cpp.obj.d
   FLAGS = -g -std=gnu++17 -Wall -Wextra -Wpedantic
   INCLUDES = -ID:/BSAFE/bsafe_recovery_linux/src
   OBJECT_DIR = CMakeFiles\bsafe-recovery.dir
   OBJECT_FILE_DIR = CMakeFiles\bsafe-recovery.dir\src
-  TARGET_COMPILE_PDB = CMakeFiles\bsafe-recovery.dir\
-  TARGET_PDB = bsafe-recovery.pdb
 
 build CMakeFiles/bsafe-recovery.dir/src/chunk_read_linux.cpp.obj: CXX_COMPILER__bsafe-recovery_unscanned_Debug D$:/BSAFE/bsafe_recovery_linux/src/chunk_read_linux.cpp || cmake_object_order_depends_target_bsafe-recovery
-  DEFINES = -DBSAFE_HAVE_OPENSSL=1 -DBSAFE_VERSION_STR=\"0.0.0-dev\"
+  DEFINES = -DBSAFE_HAVE_OPENSSL=1 -DBSAFE_VERSION_STR=\"0.1.0.0\"
   DEP_FILE = CMakeFiles\bsafe-recovery.dir\src\chunk_read_linux.cpp.obj.d
   FLAGS = -g -std=gnu++17 -Wall -Wextra -Wpedantic
   INCLUDES = -ID:/BSAFE/bsafe_recovery_linux/src
   OBJECT_DIR = CMakeFiles\bsafe-recovery.dir
   OBJECT_FILE_DIR = CMakeFiles\bsafe-recovery.dir\src
-  TARGET_COMPILE_PDB = CMakeFiles\bsafe-recovery.dir\
-  TARGET_PDB = bsafe-recovery.pdb
 
 build CMakeFiles/bsafe-recovery.dir/src/volume_reader_linux.cpp.obj: CXX_COMPILER__bsafe-recovery_unscanned_Debug D$:/BSAFE/bsafe_recovery_linux/src/volume_reader_linux.cpp || cmake_object_order_depends_target_bsafe-recovery
-  DEFINES = -DBSAFE_HAVE_OPENSSL=1 -DBSAFE_VERSION_STR=\"0.0.0-dev\"
+  DEFINES = -DBSAFE_HAVE_OPENSSL=1 -DBSAFE_VERSION_STR=\"0.1.0.0\"
   DEP_FILE = CMakeFiles\bsafe-recovery.dir\src\volume_reader_linux.cpp.obj.d
   FLAGS = -g -std=gnu++17 -Wall -Wextra -Wpedantic
   INCLUDES = -ID:/BSAFE/bsafe_recovery_linux/src
   OBJECT_DIR = CMakeFiles\bsafe-recovery.dir
   OBJECT_FILE_DIR = CMakeFiles\bsafe-recovery.dir\src
-  TARGET_COMPILE_PDB = CMakeFiles\bsafe-recovery.dir\
-  TARGET_PDB = bsafe-recovery.pdb
 
 build CMakeFiles/bsafe-recovery.dir/src/repo_crypto_linux.cpp.obj: CXX_COMPILER__bsafe-recovery_unscanned_Debug D$:/BSAFE/bsafe_recovery_linux/src/repo_crypto_linux.cpp || cmake_object_order_depends_target_bsafe-recovery
-  DEFINES = -DBSAFE_HAVE_OPENSSL=1 -DBSAFE_VERSION_STR=\"0.0.0-dev\"
+  DEFINES = -DBSAFE_HAVE_OPENSSL=1 -DBSAFE_VERSION_STR=\"0.1.0.0\"
   DEP_FILE = CMakeFiles\bsafe-recovery.dir\src\repo_crypto_linux.cpp.obj.d
   FLAGS = -g -std=gnu++17 -Wall -Wextra -Wpedantic
   INCLUDES = -ID:/BSAFE/bsafe_recovery_linux/src
   OBJECT_DIR = CMakeFiles\bsafe-recovery.dir
   OBJECT_FILE_DIR = CMakeFiles\bsafe-recovery.dir\src
-  TARGET_COMPILE_PDB = CMakeFiles\bsafe-recovery.dir\
-  TARGET_PDB = bsafe-recovery.pdb
 
 
 # =============================================================================
@@ -307,16 +321,15 @@ build CMakeFiles/bsafe-recovery.dir/src/repo_crypto_linux.cpp.obj: CXX_COMPILER_
 #############################################
 # Link the executable bsafe-recovery.exe
 
-build bsafe-recovery.exe: CXX_EXECUTABLE_LINKER__bsafe-recovery_Debug CMakeFiles/bsafe-recovery.dir/src/main.cpp.obj CMakeFiles/bsafe-recovery.dir/src/parse_args.cpp.obj CMakeFiles/bsafe-recovery.dir/src/cmd_list_local.cpp.obj CMakeFiles/bsafe-recovery.dir/src/cmd_browse_local.cpp.obj CMakeFiles/bsafe-recovery.dir/src/cmd_get_local.cpp.obj CMakeFiles/bsafe-recovery.dir/src/cmd_restore_local.cpp.obj CMakeFiles/bsafe-recovery.dir/src/cmd_verify_local.cpp.obj CMakeFiles/bsafe-recovery.dir/src/pack_trailer_linux.cpp.obj CMakeFiles/bsafe-recovery.dir/src/raw_image_writer_linux.cpp.obj CMakeFiles/bsafe-recovery.dir/src/restore_engine_linux.cpp.obj CMakeFiles/bsafe-recovery.dir/src/sha256_linux.cpp.obj CMakeFiles/bsafe-recovery.dir/src/manifest_seal_linux.cpp.obj CMakeFiles/bsafe-recovery.dir/src/verify_engine_linux.cpp.obj CMakeFiles/bsafe-recovery.dir/src/repo_preview_local.cpp.obj CMakeFiles/bsafe-recovery.dir/src/manifest_meta.cpp.obj CMakeFiles/bsafe-recovery.dir/src/manifest_resolve.cpp.obj CMakeFiles/bsafe-recovery.dir/src/catalog_bscat.cpp.obj CMakeFiles/bsafe-recovery.dir/src/ms_xpress_huffman.cpp.obj CMakeFiles/bsafe-recovery.dir/src/disk_bsm_filter.cpp.obj CMakeFiles/bsafe-recovery.dir/src/crc32_linux.cpp.obj CMakeFiles/bsafe-recovery.dir/src/index_map_linux.cpp.obj CMakeFiles/bsafe-recovery.dir/src/manifest_io_linux.cpp.obj CMakeFiles/bsafe-recovery.dir/src/chunk_read_linux.cpp.obj CMakeFiles/bsafe-recovery.dir/src/volume_reader_linux.cpp.obj CMakeFiles/bsafe-recovery.dir/src/repo_crypto_linux.cpp.obj | C$:/Strawberry/c/lib/libcrypto.a
+build bsafe-recovery.exe: CXX_EXECUTABLE_LINKER__bsafe-recovery_Debug CMakeFiles/bsafe-recovery.dir/src/main.cpp.obj CMakeFiles/bsafe-recovery.dir/src/parse_args.cpp.obj CMakeFiles/bsafe-recovery.dir/src/bdm_manifest_parse_linux.cpp.obj CMakeFiles/bsafe-recovery.dir/src/cmd_list_disk_volumes_local.cpp.obj CMakeFiles/bsafe-recovery.dir/src/cmd_list_local.cpp.obj CMakeFiles/bsafe-recovery.dir/src/cmd_browse_local.cpp.obj CMakeFiles/bsafe-recovery.dir/src/cmd_get_local.cpp.obj CMakeFiles/bsafe-recovery.dir/src/cmd_restore_local.cpp.obj CMakeFiles/bsafe-recovery.dir/src/disk_restore_linux.cpp.obj CMakeFiles/bsafe-recovery.dir/src/cmd_verify_local.cpp.obj CMakeFiles/bsafe-recovery.dir/src/pack_trailer_linux.cpp.obj CMakeFiles/bsafe-recovery.dir/src/raw_image_writer_linux.cpp.obj CMakeFiles/bsafe-recovery.dir/src/image_writer_linux.cpp.obj CMakeFiles/bsafe-recovery.dir/src/image_writer_vhd_linux.cpp.obj CMakeFiles/bsafe-recovery.dir/src/image_writer_vhdx_linux.cpp.obj CMakeFiles/bsafe-recovery.dir/src/guid_random_linux.cpp.obj CMakeFiles/bsafe-recovery.dir/src/restore_engine_linux.cpp.obj CMakeFiles/bsafe-recovery.dir/src/sha256_linux.cpp.obj CMakeFiles/bsafe-recovery.dir/src/manifest_seal_linux.cpp.obj CMakeFiles/bsafe-recovery.dir/src/verify_engine_linux.cpp.obj CMakeFiles/bsafe-recovery.dir/src/repo_preview_local.cpp.obj CMakeFiles/bsafe-recovery.dir/src/manifest_meta.cpp.obj CMakeFiles/bsafe-recovery.dir/src/manifest_resolve.cpp.obj CMakeFiles/bsafe-recovery.dir/src/catalog_bscat.cpp.obj CMakeFiles/bsafe-recovery.dir/src/catalog_builder_linux.cpp.obj CMakeFiles/bsafe-recovery.dir/src/ms_xpress_huffman.cpp.obj CMakeFiles/bsafe-recovery.dir/src/disk_bsm_filter.cpp.obj CMakeFiles/bsafe-recovery.dir/src/crc32_linux.cpp.obj CMakeFiles/bsafe-recovery.dir/src/index_map_linux.cpp.obj CMakeFiles/bsafe-recovery.dir/src/manifest_io_linux.cpp.obj CMakeFiles/bsafe-recovery.dir/src/chunk_read_linux.cpp.obj CMakeFiles/bsafe-recovery.dir/src/volume_reader_linux.cpp.obj CMakeFiles/bsafe-recovery.dir/src/repo_crypto_linux.cpp.obj | C$:/Strawberry/c/lib/libcrypto.a
   FLAGS = -g
   LINK_LIBRARIES = C:/Strawberry/c/lib/libcrypto.a  -lkernel32 -luser32 -lgdi32 -lwinspool -lshell32 -lole32 -loleaut32 -luuid -lcomdlg32 -ladvapi32
   OBJECT_DIR = CMakeFiles\bsafe-recovery.dir
   POST_BUILD = cd .
   PRE_LINK = cd .
-  TARGET_COMPILE_PDB = CMakeFiles\bsafe-recovery.dir\
   TARGET_FILE = bsafe-recovery.exe
   TARGET_IMPLIB = libbsafe-recovery.dll.a
-  TARGET_PDB = bsafe-recovery.pdb
+  TARGET_PDB = bsafe-recovery.exe.dbg
 
 
 #############################################
@@ -417,14 +430,14 @@ build all: phony bsafe-recovery.exe
 #############################################
 # Re-run CMake if any of its inputs changed.
 
-build build.ninja: RERUN_CMAKE | C$:/Strawberry/c/share/cmake-3.29/Modules/CMakeCXXCompiler.cmake.in C$:/Strawberry/c/share/cmake-3.29/Modules/CMakeCXXCompilerABI.cpp C$:/Strawberry/c/share/cmake-3.29/Modules/CMakeCXXInformation.cmake C$:/Strawberry/c/share/cmake-3.29/Modules/CMakeCommonLanguageInclude.cmake C$:/Strawberry/c/share/cmake-3.29/Modules/CMakeCompilerIdDetection.cmake C$:/Strawberry/c/share/cmake-3.29/Modules/CMakeDetermineCXXCompiler.cmake C$:/Strawberry/c/share/cmake-3.29/Modules/CMakeDetermineCompileFeatures.cmake C$:/Strawberry/c/share/cmake-3.29/Modules/CMakeDetermineCompiler.cmake C$:/Strawberry/c/share/cmake-3.29/Modules/CMakeDetermineCompilerABI.cmake C$:/Strawberry/c/share/cmake-3.29/Modules/CMakeDetermineCompilerId.cmake C$:/Strawberry/c/share/cmake-3.29/Modules/CMakeDetermineRCCompiler.cmake C$:/Strawberry/c/share/cmake-3.29/Modules/CMakeDetermineSystem.cmake C$:/Strawberry/c/share/cmake-3.29/Modules/CMakeFindBinUtils.cmake C$:/Strawberry/c/share/cmake-3.29/Modules/CMakeGenericSystem.cmake C$:/Strawberry/c/share/cmake-3.29/Modules/CMakeInitializeConfigs.cmake C$:/Strawberry/c/share/cmake-3.29/Modules/CMakeLanguageInformation.cmake C$:/Strawberry/c/share/cmake-3.29/Modules/CMakeNinjaFindMake.cmake C$:/Strawberry/c/share/cmake-3.29/Modules/CMakeParseImplicitIncludeInfo.cmake C$:/Strawberry/c/share/cmake-3.29/Modules/CMakeParseImplicitLinkInfo.cmake C$:/Strawberry/c/share/cmake-3.29/Modules/CMakeParseLibraryArchitecture.cmake C$:/Strawberry/c/share/cmake-3.29/Modules/CMakeRCCompiler.cmake.in C$:/Strawberry/c/share/cmake-3.29/Modules/CMakeRCInformation.cmake C$:/Strawberry/c/share/cmake-3.29/Modules/CMakeSystem.cmake.in C$:/Strawberry/c/share/cmake-3.29/Modules/CMakeSystemSpecificInformation.cmake C$:/Strawberry/c/share/cmake-3.29/Modules/CMakeSystemSpecificInitialize.cmake C$:/Strawberry/c/share/cmake-3.29/Modules/CMakeTestCXXCompiler.cmake C$:/Strawberry/c/share/cmake-3.29/Modules/CMakeTestCompilerCommon.cmake C$:/Strawberry/c/share/cmake-3.29/Modules/CMakeTestRCCompiler.cmake C$:/Strawberry/c/share/cmake-3.29/Modules/Compiler/ADSP-DetermineCompiler.cmake C$:/Strawberry/c/share/cmake-3.29/Modules/Compiler/ARMCC-DetermineCompiler.cmake C$:/Strawberry/c/share/cmake-3.29/Modules/Compiler/ARMClang-DetermineCompiler.cmake C$:/Strawberry/c/share/cmake-3.29/Modules/Compiler/AppleClang-DetermineCompiler.cmake C$:/Strawberry/c/share/cmake-3.29/Modules/Compiler/Borland-DetermineCompiler.cmake C$:/Strawberry/c/share/cmake-3.29/Modules/Compiler/CMakeCommonCompilerMacros.cmake C$:/Strawberry/c/share/cmake-3.29/Modules/Compiler/Clang-DetermineCompiler.cmake C$:/Strawberry/c/share/cmake-3.29/Modules/Compiler/Clang-DetermineCompilerInternal.cmake C$:/Strawberry/c/share/cmake-3.29/Modules/Compiler/Compaq-CXX-DetermineCompiler.cmake C$:/Strawberry/c/share/cmake-3.29/Modules/Compiler/Cray-DetermineCompiler.cmake C$:/Strawberry/c/share/cmake-3.29/Modules/Compiler/CrayClang-DetermineCompiler.cmake C$:/Strawberry/c/share/cmake-3.29/Modules/Compiler/Embarcadero-DetermineCompiler.cmake C$:/Strawberry/c/share/cmake-3.29/Modules/Compiler/Fujitsu-DetermineCompiler.cmake C$:/Strawberry/c/share/cmake-3.29/Modules/Compiler/FujitsuClang-DetermineCompiler.cmake C$:/Strawberry/c/share/cmake-3.29/Modules/Compiler/GHS-DetermineCompiler.cmake C$:/Strawberry/c/share/cmake-3.29/Modules/Compiler/GNU-CXX-DetermineCompiler.cmake C$:/Strawberry/c/share/cmake-3.29/Modules/Compiler/GNU-CXX.cmake C$:/Strawberry/c/share/cmake-3.29/Modules/Compiler/GNU-FindBinUtils.cmake C$:/Strawberry/c/share/cmake-3.29/Modules/Compiler/GNU.cmake C$:/Strawberry/c/share/cmake-3.29/Modules/Compiler/HP-CXX-DetermineCompiler.cmake C$:/Strawberry/c/share/cmake-3.29/Modules/Compiler/IAR-DetermineCompiler.cmake C$:/Strawberry/c/share/cmake-3.29/Modules/Compiler/IBMCPP-CXX-DetermineVersionInternal.cmake C$:/Strawberry/c/share/cmake-3.29/Modules/Compiler/IBMClang-CXX-DetermineCompiler.cmake C$:/Strawberry/c/share/cmake-3.29/Modules/Compiler/Intel-DetermineCompiler.cmake C$:/Strawberry/c/share/cmake-3.29/Modules/Compiler/IntelLLVM-DetermineCompiler.cmake C$:/Strawberry/c/share/cmake-3.29/Modules/Compiler/LCC-CXX-DetermineCompiler.cmake C$:/Strawberry/c/share/cmake-3.29/Modules/Compiler/MSVC-DetermineCompiler.cmake C$:/Strawberry/c/share/cmake-3.29/Modules/Compiler/NVHPC-DetermineCompiler.cmake C$:/Strawberry/c/share/cmake-3.29/Modules/Compiler/NVIDIA-DetermineCompiler.cmake C$:/Strawberry/c/share/cmake-3.29/Modules/Compiler/OpenWatcom-DetermineCompiler.cmake C$:/Strawberry/c/share/cmake-3.29/Modules/Compiler/OrangeC-DetermineCompiler.cmake C$:/Strawberry/c/share/cmake-3.29/Modules/Compiler/PGI-DetermineCompiler.cmake C$:/Strawberry/c/share/cmake-3.29/Modules/Compiler/PathScale-DetermineCompiler.cmake C$:/Strawberry/c/share/cmake-3.29/Modules/Compiler/SCO-DetermineCompiler.cmake C$:/Strawberry/c/share/cmake-3.29/Modules/Compiler/SunPro-CXX-DetermineCompiler.cmake C$:/Strawberry/c/share/cmake-3.29/Modules/Compiler/TI-DetermineCompiler.cmake C$:/Strawberry/c/share/cmake-3.29/Modules/Compiler/TIClang-DetermineCompiler.cmake C$:/Strawberry/c/share/cmake-3.29/Modules/Compiler/Tasking-DetermineCompiler.cmake C$:/Strawberry/c/share/cmake-3.29/Modules/Compiler/VisualAge-CXX-DetermineCompiler.cmake C$:/Strawberry/c/share/cmake-3.29/Modules/Compiler/Watcom-DetermineCompiler.cmake C$:/Strawberry/c/share/cmake-3.29/Modules/Compiler/XL-CXX-DetermineCompiler.cmake C$:/Strawberry/c/share/cmake-3.29/Modules/Compiler/XLClang-CXX-DetermineCompiler.cmake C$:/Strawberry/c/share/cmake-3.29/Modules/Compiler/zOS-CXX-DetermineCompiler.cmake C$:/Strawberry/c/share/cmake-3.29/Modules/FindOpenSSL.cmake C$:/Strawberry/c/share/cmake-3.29/Modules/FindPackageHandleStandardArgs.cmake C$:/Strawberry/c/share/cmake-3.29/Modules/FindPackageMessage.cmake C$:/Strawberry/c/share/cmake-3.29/Modules/Internal/CMakeDetermineLinkerId.cmake C$:/Strawberry/c/share/cmake-3.29/Modules/Internal/FeatureTesting.cmake C$:/Strawberry/c/share/cmake-3.29/Modules/Platform/Windows-Determine-CXX.cmake C$:/Strawberry/c/share/cmake-3.29/Modules/Platform/Windows-GNU-CXX-ABI.cmake C$:/Strawberry/c/share/cmake-3.29/Modules/Platform/Windows-GNU-CXX.cmake C$:/Strawberry/c/share/cmake-3.29/Modules/Platform/Windows-GNU.cmake C$:/Strawberry/c/share/cmake-3.29/Modules/Platform/Windows-Initialize.cmake C$:/Strawberry/c/share/cmake-3.29/Modules/Platform/Windows-windres.cmake C$:/Strawberry/c/share/cmake-3.29/Modules/Platform/Windows.cmake C$:/Strawberry/c/share/cmake-3.29/Modules/Platform/WindowsPaths.cmake CMakeCache.txt CMakeFiles/3.29.2/CMakeCXXCompiler.cmake CMakeFiles/3.29.2/CMakeRCCompiler.cmake CMakeFiles/3.29.2/CMakeSystem.cmake D$:/BSAFE/bsafe_recovery_linux/CMakeLists.txt
+build build.ninja: RERUN_CMAKE | C$:/Strawberry/c/share/cmake-3.29/Modules/CMakeCXXInformation.cmake C$:/Strawberry/c/share/cmake-3.29/Modules/CMakeCommonLanguageInclude.cmake C$:/Strawberry/c/share/cmake-3.29/Modules/CMakeGenericSystem.cmake C$:/Strawberry/c/share/cmake-3.29/Modules/CMakeInitializeConfigs.cmake C$:/Strawberry/c/share/cmake-3.29/Modules/CMakeLanguageInformation.cmake C$:/Strawberry/c/share/cmake-3.29/Modules/CMakeRCInformation.cmake C$:/Strawberry/c/share/cmake-3.29/Modules/CMakeSystemSpecificInformation.cmake C$:/Strawberry/c/share/cmake-3.29/Modules/CMakeSystemSpecificInitialize.cmake C$:/Strawberry/c/share/cmake-3.29/Modules/Compiler/CMakeCommonCompilerMacros.cmake C$:/Strawberry/c/share/cmake-3.29/Modules/Compiler/GNU-CXX.cmake C$:/Strawberry/c/share/cmake-3.29/Modules/Compiler/GNU.cmake C$:/Strawberry/c/share/cmake-3.29/Modules/FindOpenSSL.cmake C$:/Strawberry/c/share/cmake-3.29/Modules/FindPackageHandleStandardArgs.cmake C$:/Strawberry/c/share/cmake-3.29/Modules/FindPackageMessage.cmake C$:/Strawberry/c/share/cmake-3.29/Modules/Platform/Windows-GNU-CXX-ABI.cmake C$:/Strawberry/c/share/cmake-3.29/Modules/Platform/Windows-GNU-CXX.cmake C$:/Strawberry/c/share/cmake-3.29/Modules/Platform/Windows-GNU.cmake C$:/Strawberry/c/share/cmake-3.29/Modules/Platform/Windows-Initialize.cmake C$:/Strawberry/c/share/cmake-3.29/Modules/Platform/Windows-windres.cmake C$:/Strawberry/c/share/cmake-3.29/Modules/Platform/Windows.cmake C$:/Strawberry/c/share/cmake-3.29/Modules/Platform/WindowsPaths.cmake CMakeCache.txt CMakeFiles/3.29.2/CMakeCXXCompiler.cmake CMakeFiles/3.29.2/CMakeRCCompiler.cmake CMakeFiles/3.29.2/CMakeSystem.cmake D$:/BSAFE/bsafe_recovery_linux/CMakeLists.txt
   pool = console
 
 
 #############################################
 # A missing CMake input file is not an error.
 
-build C$:/Strawberry/c/share/cmake-3.29/Modules/CMakeCXXCompiler.cmake.in C$:/Strawberry/c/share/cmake-3.29/Modules/CMakeCXXCompilerABI.cpp C$:/Strawberry/c/share/cmake-3.29/Modules/CMakeCXXInformation.cmake C$:/Strawberry/c/share/cmake-3.29/Modules/CMakeCommonLanguageInclude.cmake C$:/Strawberry/c/share/cmake-3.29/Modules/CMakeCompilerIdDetection.cmake C$:/Strawberry/c/share/cmake-3.29/Modules/CMakeDetermineCXXCompiler.cmake C$:/Strawberry/c/share/cmake-3.29/Modules/CMakeDetermineCompileFeatures.cmake C$:/Strawberry/c/share/cmake-3.29/Modules/CMakeDetermineCompiler.cmake C$:/Strawberry/c/share/cmake-3.29/Modules/CMakeDetermineCompilerABI.cmake C$:/Strawberry/c/share/cmake-3.29/Modules/CMakeDetermineCompilerId.cmake C$:/Strawberry/c/share/cmake-3.29/Modules/CMakeDetermineRCCompiler.cmake C$:/Strawberry/c/share/cmake-3.29/Modules/CMakeDetermineSystem.cmake C$:/Strawberry/c/share/cmake-3.29/Modules/CMakeFindBinUtils.cmake C$:/Strawberry/c/share/cmake-3.29/Modules/CMakeGenericSystem.cmake C$:/Strawberry/c/share/cmake-3.29/Modules/CMakeInitializeConfigs.cmake C$:/Strawberry/c/share/cmake-3.29/Modules/CMakeLanguageInformation.cmake C$:/Strawberry/c/share/cmake-3.29/Modules/CMakeNinjaFindMake.cmake C$:/Strawberry/c/share/cmake-3.29/Modules/CMakeParseImplicitIncludeInfo.cmake C$:/Strawberry/c/share/cmake-3.29/Modules/CMakeParseImplicitLinkInfo.cmake C$:/Strawberry/c/share/cmake-3.29/Modules/CMakeParseLibraryArchitecture.cmake C$:/Strawberry/c/share/cmake-3.29/Modules/CMakeRCCompiler.cmake.in C$:/Strawberry/c/share/cmake-3.29/Modules/CMakeRCInformation.cmake C$:/Strawberry/c/share/cmake-3.29/Modules/CMakeSystem.cmake.in C$:/Strawberry/c/share/cmake-3.29/Modules/CMakeSystemSpecificInformation.cmake C$:/Strawberry/c/share/cmake-3.29/Modules/CMakeSystemSpecificInitialize.cmake C$:/Strawberry/c/share/cmake-3.29/Modules/CMakeTestCXXCompiler.cmake C$:/Strawberry/c/share/cmake-3.29/Modules/CMakeTestCompilerCommon.cmake C$:/Strawberry/c/share/cmake-3.29/Modules/CMakeTestRCCompiler.cmake C$:/Strawberry/c/share/cmake-3.29/Modules/Compiler/ADSP-DetermineCompiler.cmake C$:/Strawberry/c/share/cmake-3.29/Modules/Compiler/ARMCC-DetermineCompiler.cmake C$:/Strawberry/c/share/cmake-3.29/Modules/Compiler/ARMClang-DetermineCompiler.cmake C$:/Strawberry/c/share/cmake-3.29/Modules/Compiler/AppleClang-DetermineCompiler.cmake C$:/Strawberry/c/share/cmake-3.29/Modules/Compiler/Borland-DetermineCompiler.cmake C$:/Strawberry/c/share/cmake-3.29/Modules/Compiler/CMakeCommonCompilerMacros.cmake C$:/Strawberry/c/share/cmake-3.29/Modules/Compiler/Clang-DetermineCompiler.cmake C$:/Strawberry/c/share/cmake-3.29/Modules/Compiler/Clang-DetermineCompilerInternal.cmake C$:/Strawberry/c/share/cmake-3.29/Modules/Compiler/Compaq-CXX-DetermineCompiler.cmake C$:/Strawberry/c/share/cmake-3.29/Modules/Compiler/Cray-DetermineCompiler.cmake C$:/Strawberry/c/share/cmake-3.29/Modules/Compiler/CrayClang-DetermineCompiler.cmake C$:/Strawberry/c/share/cmake-3.29/Modules/Compiler/Embarcadero-DetermineCompiler.cmake C$:/Strawberry/c/share/cmake-3.29/Modules/Compiler/Fujitsu-DetermineCompiler.cmake C$:/Strawberry/c/share/cmake-3.29/Modules/Compiler/FujitsuClang-DetermineCompiler.cmake C$:/Strawberry/c/share/cmake-3.29/Modules/Compiler/GHS-DetermineCompiler.cmake C$:/Strawberry/c/share/cmake-3.29/Modules/Compiler/GNU-CXX-DetermineCompiler.cmake C$:/Strawberry/c/share/cmake-3.29/Modules/Compiler/GNU-CXX.cmake C$:/Strawberry/c/share/cmake-3.29/Modules/Compiler/GNU-FindBinUtils.cmake C$:/Strawberry/c/share/cmake-3.29/Modules/Compiler/GNU.cmake C$:/Strawberry/c/share/cmake-3.29/Modules/Compiler/HP-CXX-DetermineCompiler.cmake C$:/Strawberry/c/share/cmake-3.29/Modules/Compiler/IAR-DetermineCompiler.cmake C$:/Strawberry/c/share/cmake-3.29/Modules/Compiler/IBMCPP-CXX-DetermineVersionInternal.cmake C$:/Strawberry/c/share/cmake-3.29/Modules/Compiler/IBMClang-CXX-DetermineCompiler.cmake C$:/Strawberry/c/share/cmake-3.29/Modules/Compiler/Intel-DetermineCompiler.cmake C$:/Strawberry/c/share/cmake-3.29/Modules/Compiler/IntelLLVM-DetermineCompiler.cmake C$:/Strawberry/c/share/cmake-3.29/Modules/Compiler/LCC-CXX-DetermineCompiler.cmake C$:/Strawberry/c/share/cmake-3.29/Modules/Compiler/MSVC-DetermineCompiler.cmake C$:/Strawberry/c/share/cmake-3.29/Modules/Compiler/NVHPC-DetermineCompiler.cmake C$:/Strawberry/c/share/cmake-3.29/Modules/Compiler/NVIDIA-DetermineCompiler.cmake C$:/Strawberry/c/share/cmake-3.29/Modules/Compiler/OpenWatcom-DetermineCompiler.cmake C$:/Strawberry/c/share/cmake-3.29/Modules/Compiler/OrangeC-DetermineCompiler.cmake C$:/Strawberry/c/share/cmake-3.29/Modules/Compiler/PGI-DetermineCompiler.cmake C$:/Strawberry/c/share/cmake-3.29/Modules/Compiler/PathScale-DetermineCompiler.cmake C$:/Strawberry/c/share/cmake-3.29/Modules/Compiler/SCO-DetermineCompiler.cmake C$:/Strawberry/c/share/cmake-3.29/Modules/Compiler/SunPro-CXX-DetermineCompiler.cmake C$:/Strawberry/c/share/cmake-3.29/Modules/Compiler/TI-DetermineCompiler.cmake C$:/Strawberry/c/share/cmake-3.29/Modules/Compiler/TIClang-DetermineCompiler.cmake C$:/Strawberry/c/share/cmake-3.29/Modules/Compiler/Tasking-DetermineCompiler.cmake C$:/Strawberry/c/share/cmake-3.29/Modules/Compiler/VisualAge-CXX-DetermineCompiler.cmake C$:/Strawberry/c/share/cmake-3.29/Modules/Compiler/Watcom-DetermineCompiler.cmake C$:/Strawberry/c/share/cmake-3.29/Modules/Compiler/XL-CXX-DetermineCompiler.cmake C$:/Strawberry/c/share/cmake-3.29/Modules/Compiler/XLClang-CXX-DetermineCompiler.cmake C$:/Strawberry/c/share/cmake-3.29/Modules/Compiler/zOS-CXX-DetermineCompiler.cmake C$:/Strawberry/c/share/cmake-3.29/Modules/FindOpenSSL.cmake C$:/Strawberry/c/share/cmake-3.29/Modules/FindPackageHandleStandardArgs.cmake C$:/Strawberry/c/share/cmake-3.29/Modules/FindPackageMessage.cmake C$:/Strawberry/c/share/cmake-3.29/Modules/Internal/CMakeDetermineLinkerId.cmake C$:/Strawberry/c/share/cmake-3.29/Modules/Internal/FeatureTesting.cmake C$:/Strawberry/c/share/cmake-3.29/Modules/Platform/Windows-Determine-CXX.cmake C$:/Strawberry/c/share/cmake-3.29/Modules/Platform/Windows-GNU-CXX-ABI.cmake C$:/Strawberry/c/share/cmake-3.29/Modules/Platform/Windows-GNU-CXX.cmake C$:/Strawberry/c/share/cmake-3.29/Modules/Platform/Windows-GNU.cmake C$:/Strawberry/c/share/cmake-3.29/Modules/Platform/Windows-Initialize.cmake C$:/Strawberry/c/share/cmake-3.29/Modules/Platform/Windows-windres.cmake C$:/Strawberry/c/share/cmake-3.29/Modules/Platform/Windows.cmake C$:/Strawberry/c/share/cmake-3.29/Modules/Platform/WindowsPaths.cmake CMakeCache.txt CMakeFiles/3.29.2/CMakeCXXCompiler.cmake CMakeFiles/3.29.2/CMakeRCCompiler.cmake CMakeFiles/3.29.2/CMakeSystem.cmake D$:/BSAFE/bsafe_recovery_linux/CMakeLists.txt: phony
+build C$:/Strawberry/c/share/cmake-3.29/Modules/CMakeCXXInformation.cmake C$:/Strawberry/c/share/cmake-3.29/Modules/CMakeCommonLanguageInclude.cmake C$:/Strawberry/c/share/cmake-3.29/Modules/CMakeGenericSystem.cmake C$:/Strawberry/c/share/cmake-3.29/Modules/CMakeInitializeConfigs.cmake C$:/Strawberry/c/share/cmake-3.29/Modules/CMakeLanguageInformation.cmake C$:/Strawberry/c/share/cmake-3.29/Modules/CMakeRCInformation.cmake C$:/Strawberry/c/share/cmake-3.29/Modules/CMakeSystemSpecificInformation.cmake C$:/Strawberry/c/share/cmake-3.29/Modules/CMakeSystemSpecificInitialize.cmake C$:/Strawberry/c/share/cmake-3.29/Modules/Compiler/CMakeCommonCompilerMacros.cmake C$:/Strawberry/c/share/cmake-3.29/Modules/Compiler/GNU-CXX.cmake C$:/Strawberry/c/share/cmake-3.29/Modules/Compiler/GNU.cmake C$:/Strawberry/c/share/cmake-3.29/Modules/FindOpenSSL.cmake C$:/Strawberry/c/share/cmake-3.29/Modules/FindPackageHandleStandardArgs.cmake C$:/Strawberry/c/share/cmake-3.29/Modules/FindPackageMessage.cmake C$:/Strawberry/c/share/cmake-3.29/Modules/Platform/Windows-GNU-CXX-ABI.cmake C$:/Strawberry/c/share/cmake-3.29/Modules/Platform/Windows-GNU-CXX.cmake C$:/Strawberry/c/share/cmake-3.29/Modules/Platform/Windows-GNU.cmake C$:/Strawberry/c/share/cmake-3.29/Modules/Platform/Windows-Initialize.cmake C$:/Strawberry/c/share/cmake-3.29/Modules/Platform/Windows-windres.cmake C$:/Strawberry/c/share/cmake-3.29/Modules/Platform/Windows.cmake C$:/Strawberry/c/share/cmake-3.29/Modules/Platform/WindowsPaths.cmake CMakeCache.txt CMakeFiles/3.29.2/CMakeCXXCompiler.cmake CMakeFiles/3.29.2/CMakeRCCompiler.cmake CMakeFiles/3.29.2/CMakeSystem.cmake D$:/BSAFE/bsafe_recovery_linux/CMakeLists.txt: phony
 
 
 #############################################

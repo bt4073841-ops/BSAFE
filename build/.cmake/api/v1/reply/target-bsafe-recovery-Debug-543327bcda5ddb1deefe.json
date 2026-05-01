@@ -38,23 +38,17 @@
 			{
 				"command" : 1,
 				"file" : 0,
-				"line" : 63,
+				"line" : 71,
 				"parent" : 0
 			},
 			{
 				"command" : 2,
 				"file" : 0,
-				"line" : 60,
+				"line" : 68,
 				"parent" : 0
 			},
 			{
 				"command" : 3,
-				"file" : 0,
-				"line" : 51,
-				"parent" : 0
-			},
-			{
-				"command" : 4,
 				"file" : 0,
 				"line" : 59,
 				"parent" : 0
@@ -62,13 +56,19 @@
 			{
 				"command" : 4,
 				"file" : 0,
-				"line" : 46,
+				"line" : 67,
+				"parent" : 0
+			},
+			{
+				"command" : 4,
+				"file" : 0,
+				"line" : 54,
 				"parent" : 0
 			},
 			{
 				"command" : 5,
 				"file" : 0,
-				"line" : 41,
+				"line" : 49,
 				"parent" : 0
 			}
 		]
@@ -102,7 +102,7 @@
 				},
 				{
 					"backtrace" : 6,
-					"define" : "BSAFE_VERSION_STR=\"0.0.0-dev\""
+					"define" : "BSAFE_VERSION_STR=\"0.1.0.0\""
 				}
 			],
 			"includes" : 
@@ -147,7 +147,15 @@
 				21,
 				22,
 				23,
-				24
+				24,
+				25,
+				26,
+				27,
+				28,
+				29,
+				30,
+				31,
+				32
 			]
 		}
 	],
@@ -227,7 +235,15 @@
 				21,
 				22,
 				23,
-				24
+				24,
+				25,
+				26,
+				27,
+				28,
+				29,
+				30,
+				31,
+				32
 			]
 		}
 	],
@@ -243,6 +259,18 @@
 			"backtrace" : 1,
 			"compileGroupIndex" : 0,
 			"path" : "src/parse_args.cpp",
+			"sourceGroupIndex" : 0
+		},
+		{
+			"backtrace" : 1,
+			"compileGroupIndex" : 0,
+			"path" : "src/bdm_manifest_parse_linux.cpp",
+			"sourceGroupIndex" : 0
+		},
+		{
+			"backtrace" : 1,
+			"compileGroupIndex" : 0,
+			"path" : "src/cmd_list_disk_volumes_local.cpp",
 			"sourceGroupIndex" : 0
 		},
 		{
@@ -272,6 +300,12 @@
 		{
 			"backtrace" : 1,
 			"compileGroupIndex" : 0,
+			"path" : "src/disk_restore_linux.cpp",
+			"sourceGroupIndex" : 0
+		},
+		{
+			"backtrace" : 1,
+			"compileGroupIndex" : 0,
 			"path" : "src/cmd_verify_local.cpp",
 			"sourceGroupIndex" : 0
 		},
@@ -285,6 +319,30 @@
 			"backtrace" : 1,
 			"compileGroupIndex" : 0,
 			"path" : "src/raw_image_writer_linux.cpp",
+			"sourceGroupIndex" : 0
+		},
+		{
+			"backtrace" : 1,
+			"compileGroupIndex" : 0,
+			"path" : "src/image_writer_linux.cpp",
+			"sourceGroupIndex" : 0
+		},
+		{
+			"backtrace" : 1,
+			"compileGroupIndex" : 0,
+			"path" : "src/image_writer_vhd_linux.cpp",
+			"sourceGroupIndex" : 0
+		},
+		{
+			"backtrace" : 1,
+			"compileGroupIndex" : 0,
+			"path" : "src/image_writer_vhdx_linux.cpp",
+			"sourceGroupIndex" : 0
+		},
+		{
+			"backtrace" : 1,
+			"compileGroupIndex" : 0,
+			"path" : "src/guid_random_linux.cpp",
 			"sourceGroupIndex" : 0
 		},
 		{
@@ -333,6 +391,12 @@
 			"backtrace" : 1,
 			"compileGroupIndex" : 0,
 			"path" : "src/catalog_bscat.cpp",
+			"sourceGroupIndex" : 0
+		},
+		{
+			"backtrace" : 1,
+			"compileGroupIndex" : 0,
+			"path" : "src/catalog_builder_linux.cpp",
 			"sourceGroupIndex" : 0
 		},
 		{
