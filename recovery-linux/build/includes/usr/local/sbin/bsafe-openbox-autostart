@@ -14,7 +14,9 @@
 #
 # Openbox rc.xml then matches the window class for any of these and applies the Bsafe
 # theme, fixed 1040x620 size, centered position, and decoration on top.
-set +e
+# Keep explicit checks and logs for fallible operations instead of blanket
+# fail-fast; `set -u` still catches typos/unset variables in this script.
+set -u
 export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 export DISPLAY="${DISPLAY:-:0}"
 
@@ -184,6 +186,9 @@ CHROMIUM_SANDBOX_FLAGS=""
 if [ "${BSAFE_CHROMIUM_ALLOW_SANDBOX:-0}" != "1" ]; then
   CHROMIUM_SANDBOX_FLAGS="--no-sandbox --disable-setuid-sandbox"
 fi
+# Generic system browser launchers can reintroduce URL bars/chrome. Keep them
+# disabled by default; allow only when explicitly opted in.
+BSAFE_ALLOW_GENERIC_BROWSER_FALLBACK="${BSAFE_ALLOW_GENERIC_BROWSER_FALLBACK:-0}"
 
 # If the browser exits immediately, plain "wait" returns and dbus-run-session ends; keep this process up.
 sleep infinity &
@@ -242,6 +247,15 @@ fi
 browser_running() {
   pgrep -u "$_uid" -f 'bsafe-kiosk-shell|chromium|chromium-browser|epiphany|firefox|google-chrome|WebKitWebProcess' >/dev/null 2>&1
 }
+browser_window_visible() {
+  # Require a mapped window from one of the kiosk browsers. If wmctrl is not
+  # available, fall back to process presence so we do not falsely fail launch.
+  if ! command -v wmctrl >/dev/null 2>&1; then
+    browser_running
+    return $?
+  fi
+  wmctrl -l 2>/dev/null | grep -qiE 'BSAFE|bsafe-kiosk|Chromium|Google Chrome|Epiphany|GNOME Web|Firefox|127\.0\.0\.1'
+}
 kill_browser_family() {
   pkill -u "$_uid" -f 'bsafe-kiosk-shell|chromium|chromium-browser|epiphany|firefox|google-chrome|WebKitWebProcess' >/dev/null 2>&1 || true
 }
@@ -249,12 +263,20 @@ mark_launch_or_reset() {
   _name="$1"
   sleep 8
   if browser_running; then
-    # Under TCG emulation, first paint can be very slow. If process is alive, keep it.
-    return 0
+    # Under TCG emulation first paint can be slow, but a process-only check can
+    # false-positive when no browser window appears. Wait for a real window.
+    _w=0
+    while [ "$_w" -lt 100 ]; do
+      if browser_window_visible; then
+        return 0
+      fi
+      _w=$((_w + 1))
+      sleep 0.25
+    done
   fi
   _launched=0
   kill_browser_family
-  echo "bsafe-openbox-autostart: ${_name} did not present a window; trying next browser fallback." >>/tmp/bsafe-openbox.log 2>/dev/null || true
+  echo "bsafe-openbox-autostart: ${_name} did not present a window after timeout; trying next browser fallback." >>/tmp/bsafe-openbox.log 2>/dev/null || true
   return 1
 }
 # Ubuntu transitional packages: shell stubs that require snapd (not on this live image).
@@ -396,35 +418,63 @@ if [ "$_launched" = 0 ] && command -v google-chrome >/dev/null 2>&1; then
   _launched=1
   mark_launch_or_reset "google-chrome"
 fi
-if [ "$_launched" = 0 ] && command -v x-www-browser >/dev/null 2>&1; then
+if [ "$_launched" = 0 ] && [ "$BSAFE_ALLOW_GENERIC_BROWSER_FALLBACK" = "1" ] && command -v x-www-browser >/dev/null 2>&1; then
   x-www-browser "$BOOT_URL" >>/tmp/bsafe-chromium.log 2>&1 &
   _launched=1
   mark_launch_or_reset "x-www-browser"
 fi
-if [ "$_launched" = 0 ] && command -v sensible-browser >/dev/null 2>&1; then
+if [ "$_launched" = 0 ] && [ "$BSAFE_ALLOW_GENERIC_BROWSER_FALLBACK" = "1" ] && command -v sensible-browser >/dev/null 2>&1; then
   sensible-browser "$BOOT_URL" >>/tmp/bsafe-chromium.log 2>&1 &
   _launched=1
   mark_launch_or_reset "sensible-browser"
 fi
+if [ "$_launched" = 0 ] && [ "$BSAFE_ALLOW_GENERIC_BROWSER_FALLBACK" != "1" ]; then
+  echo "bsafe-openbox-autostart: generic browser fallback disabled (set BSAFE_ALLOW_GENERIC_BROWSER_FALLBACK=1 to enable)." >>/tmp/bsafe-openbox.log 2>/dev/null || true
+fi
 
-# Belt-and-suspenders: if the kiosk landed somewhere other than the centered geometry
-# (some browsers ignore --window-position on first launch), nudge it back. This does
-# NOT switch into fullscreen; the WinPE-style window stays a fixed-size centered window.
+# Belt-and-suspenders: continuously enforce centered, non-fullscreen kiosk geometry.
+# This keeps the window stable even if a browser shortcut or link flow tries to
+# toggle fullscreen/maximize or move the window.
 if [ "$_launched" = 1 ] && command -v wmctrl >/dev/null 2>&1; then
   (
-    _tries=0
-    _wid=""
-    while [ "$_tries" -lt 60 ]; do
+    _loops=0
+    while true; do
       _wid=$(wmctrl -l 2>/dev/null | grep -iE 'BSAFE|bsafe-kiosk|Chromium|Google Chrome|Epiphany|GNOME Web|Firefox|127\.0\.0\.1' | head -1 | awk '{print $1}' || true)
       if [ -n "$_wid" ]; then
         # Strip any maximize/fullscreen state the browser may have requested.
         wmctrl -i -r "$_wid" -b remove,fullscreen,maximized_vert,maximized_horz 2>/dev/null || true
-        # Pin to BSAFE geometry. -e syntax: gravity,x,y,w,h (gravity 0 = NorthWest).
-        wmctrl -i -r "$_wid" -e "0,${_BSAFE_X},${_BSAFE_Y},${BSAFE_KIOSK_WIDTH},${BSAFE_KIOSK_HEIGHT}" 2>/dev/null || true
+        # Only re-pin geometry when it has drifted, to avoid visible "snap"
+        # jitter from applying wmctrl -e continuously.
+        _geom=$(wmctrl -lG 2>/dev/null | awk -v w="$_wid" '$1==w {print $3" "$4" "$5" "$6; exit}')
+        if [ -n "$_geom" ]; then
+          set -- $_geom
+          _cx=$1
+          _cy=$2
+          _cw=$3
+          _ch=$4
+          _dx=$((_cx - _BSAFE_X)); [ "$_dx" -lt 0 ] && _dx=$((-_dx))
+          _dy=$((_cy - _BSAFE_Y)); [ "$_dy" -lt 0 ] && _dy=$((-_dy))
+          _dw=$((_cw - BSAFE_KIOSK_WIDTH)); [ "$_dw" -lt 0 ] && _dw=$((-_dw))
+          _dh=$((_ch - BSAFE_KIOSK_HEIGHT)); [ "$_dh" -lt 0 ] && _dh=$((-_dh))
+          if [ "$_dx" -gt 2 ] || [ "$_dy" -gt 2 ] || [ "$_dw" -gt 2 ] || [ "$_dh" -gt 2 ]; then
+            # -e syntax: gravity,x,y,w,h (gravity 0 = NorthWest).
+            wmctrl -i -r "$_wid" -e "0,${_BSAFE_X},${_BSAFE_Y},${BSAFE_KIOSK_WIDTH},${BSAFE_KIOSK_HEIGHT}" 2>/dev/null || true
+          fi
+        else
+          wmctrl -i -r "$_wid" -e "0,${_BSAFE_X},${_BSAFE_Y},${BSAFE_KIOSK_WIDTH},${BSAFE_KIOSK_HEIGHT}" 2>/dev/null || true
+        fi
+      fi
+      # Exit only when no kiosk/browser family process is left.
+      if ! browser_running; then
         break
       fi
-      _tries=$((_tries + 1))
-      sleep 0.5
+      _loops=$((_loops + 1))
+      # Tight checks during startup, then back off for smoother steady-state.
+      if [ "$_loops" -lt 25 ]; then
+        sleep 0.35
+      else
+        sleep 1.2
+      fi
     done
   ) &
 fi

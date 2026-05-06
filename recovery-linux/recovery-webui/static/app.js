@@ -2,6 +2,108 @@
 
 const API = "/api/v1/run";
 
+const KIOSK_ALLOWED_HOSTS = new Set(["127.0.0.1", "localhost", "::1"]);
+
+function kioskUrlAllowed(raw) {
+  if (!raw) return true;
+  let u;
+  try {
+    u = new URL(String(raw), window.location.origin);
+  } catch (_e) {
+    return false;
+  }
+  const scheme = (u.protocol || "").toLowerCase();
+  if (scheme === "about:") return (u.href || "").toLowerCase() === "about:blank";
+  if (scheme !== "http:") return false;
+  return KIOSK_ALLOWED_HOSTS.has((u.hostname || "").toLowerCase());
+}
+
+function installKioskNavigationGuards() {
+  const block = (why, value) => {
+    try {
+      console.warn("BSAFE kiosk blocked navigation", why, value || "");
+    } catch (_e) {}
+  };
+
+  const safeOpen = window.open?.bind(window);
+  if (safeOpen) {
+    try {
+      window.open = function guardedOpen(url, target, features) {
+        if (!kioskUrlAllowed(url)) {
+          block("window.open", url);
+          return null;
+        }
+        return safeOpen(url, target, features);
+      };
+    } catch (_e) {}
+  }
+
+  const safeAssign = window.location.assign?.bind(window.location);
+  if (safeAssign) {
+    try {
+      window.location.assign = function guardedAssign(url) {
+        if (!kioskUrlAllowed(url)) {
+          block("location.assign", url);
+          return;
+        }
+        return safeAssign(url);
+      };
+    } catch (_e) {}
+  }
+
+  const safeReplace = window.location.replace?.bind(window.location);
+  if (safeReplace) {
+    try {
+      window.location.replace = function guardedReplace(url) {
+        if (!kioskUrlAllowed(url)) {
+          block("location.replace", url);
+          return;
+        }
+        return safeReplace(url);
+      };
+    } catch (_e) {}
+  }
+
+  document.addEventListener(
+    "click",
+    (ev) => {
+      const link = ev.target && ev.target.closest ? ev.target.closest("a[href]") : null;
+      if (!link) return;
+      const href = link.getAttribute("href") || "";
+      if (!kioskUrlAllowed(href)) {
+        ev.preventDefault();
+        ev.stopPropagation();
+        block("anchor-click", href);
+      }
+    },
+    true
+  );
+}
+
+installKioskNavigationGuards();
+
+/**
+ * When BSAFE_RECOVERY_WEB_SECRET is set on the server, POST /api/* requests must send
+ * header X-BSAFE-Recovery-Token. Distros can inject window.__BSAFE_RECOVERY_WEB_TOKEN
+ * or `<meta name="bsafe-recovery-api-token" content="...">` before this script loads.
+ */
+function recoveryMutationHeaders(base) {
+  const h =
+    typeof base === "object" && base !== null && !Array.isArray(base)
+      ? Object.assign({}, base)
+      : {};
+  let tok = "";
+  if (typeof window.__BSAFE_RECOVERY_WEB_TOKEN === "string")
+    tok = window.__BSAFE_RECOVERY_WEB_TOKEN.trim();
+  if (!tok) {
+    const m = document.querySelector('meta[name="bsafe-recovery-api-token"]');
+    const c = m && m.getAttribute("content");
+    if (c) tok = String(c).trim();
+  }
+  if (tok) h["X-BSAFE-Recovery-Token"] = tok;
+  return h;
+}
+
 const tabs = [
   { id: "recover", label: "Recover" },
   { id: "disks", label: "Disk tools" },
@@ -1438,7 +1540,7 @@ function closeMessageDialog() {
 async function postRun(body) {
   const r = await fetch(API, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: recoveryMutationHeaders({ "Content-Type": "application/json" }),
     body: JSON.stringify(body),
   });
   const j = await r.json().catch(() => ({ ok: false, error: "Invalid JSON response" }));
@@ -1463,7 +1565,7 @@ async function postRunStream(body, onLine, opts) {
   try {
     r = await fetch(url, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: recoveryMutationHeaders({ "Content-Type": "application/json" }),
       body: JSON.stringify(body),
       signal,
     });
@@ -2670,7 +2772,7 @@ function formatDiskBytes(n) {
 async function postDiskApply(body) {
   const r = await fetch("/api/v1/disks/apply", {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: recoveryMutationHeaders({ "Content-Type": "application/json" }),
     body: JSON.stringify(body),
   });
   const j = await r.json().catch(() => ({}));
@@ -3200,7 +3302,7 @@ async function connectWifiNetwork(ssid, passphrase) {
   try {
     const r = await fetch("/api/v1/system/wifi/connect", {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: recoveryMutationHeaders({ "Content-Type": "application/json" }),
       body: JSON.stringify({ ssid, passphrase: passphrase || undefined }),
       signal: controller.signal,
     });
@@ -3280,7 +3382,10 @@ async function disconnectWifiNetwork() {
     kind: "pending",
   });
   try {
-    const r = await fetch("/api/v1/system/wifi/disconnect", { method: "POST" });
+    const r = await fetch("/api/v1/system/wifi/disconnect", {
+      method: "POST",
+      headers: recoveryMutationHeaders({}),
+    });
     const j = await r.json().catch(() => ({}));
     if (j && j.ok) {
       netWifiLastSnapshot = {
@@ -3458,7 +3563,7 @@ onClick("recover-btn-smb", async () => {
   try {
     const r = await fetch("/api/v1/system/smb/mount", {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: recoveryMutationHeaders({ "Content-Type": "application/json" }),
       body: JSON.stringify({
         share,
         user: user || undefined,
@@ -4054,8 +4159,8 @@ function showShutdownOverlay(message) {
     position: "fixed",
     inset: "0",
     zIndex: "2147483647",
-    background: "#101224",
-    color: "#e8edf5",
+    background: "linear-gradient(180deg, #2d6ea8 0%, #1a4a78 100%)",
+    color: "#eaf4ff",
     display: "flex",
     alignItems: "center",
     justifyContent: "center",
@@ -4091,6 +4196,7 @@ el("btn-reboot").addEventListener("click", async () => {
 async function dismissStartupOverlay() {
   const ov = document.getElementById("bsafe-startup-overlay");
   if (!ov) return;
+  const hint = ov.querySelector(".startup-overlay__hint");
   const deadline = Date.now() + 15000;
   let ok = false;
   while (Date.now() < deadline) {
@@ -4098,6 +4204,7 @@ async function dismissStartupOverlay() {
       const r = await fetch("/api/health", { cache: "no-store" });
       if (r.ok) {
         ok = true;
+        if (hint) hint.textContent = "Connected. Loading recovery view…";
         break;
       }
     } catch {
@@ -4105,15 +4212,11 @@ async function dismissStartupOverlay() {
     }
     await new Promise((res) => setTimeout(res, 280));
   }
-  try {
-    await loadDriveMap();
-  } catch {
-    /* ignore */
-  }
   if (!ok) {
-    const hint = ov.querySelector(".startup-overlay__hint");
     if (hint) hint.textContent = "Recovery API is slow; you can still use the tabs below.";
   }
+  // Smooth first paint: hide overlay as soon as API is reachable, then warm up
+  // non-critical data in the background instead of blocking UI reveal.
   ov.classList.add("startup-overlay--hide");
   setTimeout(() => {
     try {
@@ -4122,6 +4225,9 @@ async function dismissStartupOverlay() {
       /* ignore */
     }
   }, 400);
+  void loadDriveMap().catch(() => {
+    /* ignore */
+  });
 }
 
 /* =====================================================================

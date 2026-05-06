@@ -1,2 +1,0 @@
-{"meta":{"ver":3,"machine":"fixture","volume":"C:","device":"\\.\\C:","fs":"NTFS","mode":"incr","chunk":4096,"size":4096,"pack_mib":4096,"ts":"2026-04-11T00:00:00Z","parent":"../../etc/passwd"}}
-{"off":0,"len":4096,"sha":"ad5dc1725525b3889fae9f1037ad5f9baca84655a6621fe8843cffead05b20f0"}

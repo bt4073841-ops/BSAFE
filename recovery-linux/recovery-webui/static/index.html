@@ -4,6 +4,8 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <meta name="referrer" content="no-referrer" />
+  <!-- When the recovery image sets BSAFE_RECOVERY_WEB_SECRET, inject matching token:
+       <meta name="bsafe-recovery-api-token" content="(same value)" /> or window.__BSAFE_RECOVERY_WEB_TOKEN before app.js. -->
   <meta name="application-name" content="BSAFE Recovery" />
   <meta name="mobile-web-app-capable" content="yes" />
   <meta name="color-scheme" content="dark" />
@@ -11,12 +13,12 @@
   <title>BSAFE Recovery</title>
   <!-- First paint before style.css: match WinPE / Manager navy (bsafe_ui #101224). -->
   <style>
-    html { height: 100%; background: #101224; }
+    html { height: 100%; background: #1a4a78; }
     body {
       margin: 0;
       min-height: 100%;
-      background: #101224;
-      color: #e8edf5;
+      background: linear-gradient(180deg, #2d6ea8 0%, #1a4a78 100%);
+      color: #eaf4ff;
       font-family: "Segoe UI", system-ui, sans-serif;
     }
   </style>
@@ -25,14 +27,7 @@
 <body>
   <div id="bsafe-startup-overlay" class="startup-overlay" aria-busy="true" aria-label="Starting recovery">
     <div class="startup-overlay__panel">
-      <div class="startup-overlay__brand">
-        <img src="/static/branding/bsafe-shield.png" width="48" height="48" alt="" decoding="async" />
-        <div>
-          <div class="startup-overlay__title">BSAFE</div>
-          <div class="startup-overlay__sub">Recovery</div>
-        </div>
-      </div>
-      <p class="startup-overlay__lead">Hardware and drivers finish on the <strong>Linux boot text</strong> above this window. Here we only connect the same recovery console as on WinPE.</p>
+      <img class="startup-overlay__banner" src="/static/branding/bsafe-banner-dark.png" width="1200" height="160" alt="BSAFE" decoding="async" />
       <div class="startup-overlay__spinner" aria-hidden="true"></div>
       <p class="startup-overlay__hint">Connecting…</p>
     </div>

@@ -1,10 +1,18 @@
 #!/usr/bin/env python3
 """
-Localhost-only API and static files for BSAFE Linux recovery.
+Local recovery API and static files for BSAFE Linux recovery.
 Spawns /usr/bin/bsafe-recovery (never a shell). One recovery job at a time.
+
+Binds loopback only by default (BSAFE_RECOVERY_WEB_BIND). Any non-loopback bind
+requires BSAFE_RECOVERY_WEB_SECRET; when that secret is set, every POST under
+/api/* must send header X-BSAFE-Recovery-Token matching the secret (constant-time).
+
+GET /api/* remains unauthenticated: use firewall or VPN if you expose the bind
+address beyond trusted operators.
 """
 from __future__ import annotations
 
+import hmac
 import json
 import os
 import re
@@ -32,6 +40,7 @@ def redact_argv_for_ui(av: list[str]) -> list[str]:
 
 LISTEN = os.environ.get("BSAFE_RECOVERY_WEB_BIND", "127.0.0.1")
 PORT = int(os.environ.get("BSAFE_RECOVERY_WEB_PORT", "8765"))
+RECOVERY_WEB_SECRET = os.environ.get("BSAFE_RECOVERY_WEB_SECRET", "").strip()
 BSAFE_BIN = os.environ.get("BSAFE_RECOVERY_BIN", "/usr/bin/bsafe-recovery")
 STATIC_DIR = Path(__file__).resolve().parent / "static"
 # Human-readable boot lines for boot-splash.html (written by bsafe-boot-milestones.service).
@@ -40,6 +49,35 @@ BOOT_STARTED_PATH = Path("/run/bsafe-boot.started")
 
 # Writable output roots (realpath must start with one of these, or equal).
 OUT_ROOTS = ("/tmp", "/home", "/mnt", "/media", "/var/tmp")
+
+def _listen_binds_all_interfaces(host: str) -> bool:
+    h = host.strip()
+    # Empty hostname with ThreadingHTTPServer typically means all IPv4 interfaces.
+    return h in ("", "0.0.0.0", "::")
+
+
+def _listen_is_loopback_only(host: str) -> bool:
+    return host.strip().lower() in ("127.0.0.1", "::1", "localhost")
+
+
+def _listen_requires_recovery_secret(host: str) -> bool:
+    """Broad network binds must provision a shared secret (checked at startup)."""
+    if _listen_binds_all_interfaces(host):
+        return True
+    if not host.strip():
+        return True
+    return not _listen_is_loopback_only(host)
+
+
+def _recovery_tokens_equal(secret: str, presented: str) -> bool:
+    if not presented or not secret:
+        return False
+    a = secret.encode("utf-8")
+    b = presented.encode("utf-8")
+    if len(a) != len(b):
+        return False
+    return hmac.compare_digest(a, b)
+
 
 _recovery_lock = threading.Lock()
 # Volume snapshots use .bsm; whole-disk backups use .bdm (CLI accepts both via --manifest).
@@ -530,9 +568,10 @@ _C0_CONTROL_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
 #   `sudo mount.cifs` directly. No new privilege boundary is created;
 #   we are only exposing what was already possible from the bundled
 #   shell to the also-bundled web UI.
-# * The HTTP server listens on loopback only (see ThreadingHTTPServer
-#   bind below) so the surface is the operator who already has the
-#   keyboard at the live console.
+# * The HTTP server listens on loopback only by default (LISTEN /
+#   BSAFE_RECOVERY_WEB_BIND). Non-loopback binds require BSAFE_RECOVERY_WEB_SECRET at
+#   startup; POST /api/* also requires matching X-BSAFE-Recovery-Token whenever that
+#   secret is set (see module docstring). Assume GET /api/* callers share that trust zone.
 # * Credentials never appear on argv. We always write a temp
 #   `credentials=` file at mode 0600 in /run/user/<uid> when present
 #   (tmpfs, evicted on reboot) and pass it via -o credentials=.
@@ -1848,14 +1887,51 @@ class Handler(BaseHTTPRequestHandler):
         self.send_response(code)
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(body)))
-        self.send_header("X-Content-Type-Options", "nosniff")
-        self.send_header("Cache-Control", "no-store")
+        self._send_common_security_headers(ctype)
         self.end_headers()
         self.wfile.write(body)
+
+    def _send_common_security_headers(self, ctype: str) -> None:
+        ctype_l = (ctype or "").lower()
+        is_html = "text/html" in ctype_l
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Referrer-Policy", "no-referrer")
+        self.send_header("X-Frame-Options", "DENY")
+        self.send_header("Cross-Origin-Resource-Policy", "same-origin")
+        if is_html:
+            # Keep inline style/script support for bundled kiosk pages while
+            # disallowing external sources and framing.
+            self.send_header(
+                "Content-Security-Policy",
+                "default-src 'self'; "
+                "base-uri 'none'; "
+                "frame-ancestors 'none'; "
+                "form-action 'self'; "
+                "connect-src 'self'; "
+                "img-src 'self' data:; "
+                "style-src 'self' 'unsafe-inline'; "
+                "script-src 'self' 'unsafe-inline'",
+            )
 
     def _json(self, code: int, obj: dict) -> None:
         b = json.dumps(obj, ensure_ascii=False).encode("utf-8")
         self._send(code, b, "application/json; charset=utf-8")
+
+    @staticmethod
+    def _drain_request_body(rfile, nbytes: int) -> None:
+        left = max(0, nbytes)
+        while left > 0:
+            chunk = rfile.read(min(65536, left))
+            if not chunk:
+                break
+            left -= len(chunk)
+
+    def _recovery_post_token_accepted(self) -> bool:
+        if not RECOVERY_WEB_SECRET:
+            return True
+        got = (self.headers.get("X-BSAFE-Recovery-Token") or "").strip()
+        return _recovery_tokens_equal(RECOVERY_WEB_SECRET, got)
 
     def _start_chunked(self, ctype: str) -> None:
         """Send a 200 with Transfer-Encoding: chunked. Caller must follow with
@@ -1863,8 +1939,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_response(200)
         self.send_header("Content-Type", ctype)
         self.send_header("Transfer-Encoding", "chunked")
-        self.send_header("X-Content-Type-Options", "nosniff")
-        self.send_header("Cache-Control", "no-store")
+        self._send_common_security_headers(ctype)
         self.send_header("X-Accel-Buffering", "no")
         self.end_headers()
 
@@ -2188,8 +2263,22 @@ class Handler(BaseHTTPRequestHandler):
         if ln < 0:
             ln = 0
         if ln > 2_000_000:
+            self._drain_request_body(self.rfile, ln)
             self._json(413, {"ok": False, "error": "body too large"})
             return
+
+        if RECOVERY_WEB_SECRET and not self._recovery_post_token_accepted():
+            self._drain_request_body(self.rfile, ln)
+            self._json(
+                401,
+                {
+                    "ok": False,
+                    "error": "Missing or invalid X-BSAFE-Recovery-Token "
+                    "(must match BSAFE_RECOVERY_WEB_SECRET when that env var is set).",
+                },
+            )
+            return
+
         raw = self.rfile.read(ln)
         try:
             body = json.loads(raw.decode("utf-8")) if raw else {}
@@ -2308,9 +2397,39 @@ class Handler(BaseHTTPRequestHandler):
 def main() -> None:
     if not STATIC_DIR.is_dir():
         raise SystemExit(f"missing static dir: {STATIC_DIR}")
+
+    if _listen_requires_recovery_secret(LISTEN) and not RECOVERY_WEB_SECRET:
+        raise SystemExit(
+            "BSAFE_RECOVERY_WEB_SECRET is required when BSAFE_RECOVERY_WEB_BIND is not loopback-only "
+            f"(current bind: {LISTEN!r}). Use a long random value and send it on every POST to /api/* as "
+            "header X-BSAFE-Recovery-Token."
+        )
+
+    if RECOVERY_WEB_SECRET and len(RECOVERY_WEB_SECRET) < 16:
+        raise SystemExit("BSAFE_RECOVERY_WEB_SECRET must be at least 16 characters.")
+
+    if _listen_requires_recovery_secret(LISTEN) and RECOVERY_WEB_SECRET:
+        print(
+            "bsafe-recovery-web SECURITY: listening on a non-loopback bind; GET /api/* is still reachable "
+            "without the recovery token; restrict reach with firewall, VPN, or trusted LAN only.",
+            flush=True,
+        )
+
+    if RECOVERY_WEB_SECRET:
+        print(
+            "bsafe-recovery-web: BSAFE_RECOVERY_WEB_SECRET is set; all POST requests to /api/* require "
+            "header X-BSAFE-Recovery-Token matching that value.",
+            flush=True,
+        )
+
     httpd = ThreadingHTTPServer((LISTEN, PORT), Handler)
     httpd.daemon_threads = True
-    print("bsafe-recovery-web ready (local recovery console only)", flush=True)
+    print(
+        "bsafe-recovery-web ready (bind "
+        + repr(LISTEN)
+        + f", port {PORT}; configure with BSAFE_RECOVERY_WEB_BIND / BSAFE_RECOVERY_WEB_PORT / BSAFE_RECOVERY_WEB_SECRET).",
+        flush=True,
+    )
     httpd.serve_forever()
 
 

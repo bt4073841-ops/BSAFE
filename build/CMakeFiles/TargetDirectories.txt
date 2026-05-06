@@ -1,8 +1,0 @@
-D:/BSAFE/build/CMakeFiles/bsafe-recovery.dir
-D:/BSAFE/build/CMakeFiles/test.dir
-D:/BSAFE/build/CMakeFiles/edit_cache.dir
-D:/BSAFE/build/CMakeFiles/rebuild_cache.dir
-D:/BSAFE/build/CMakeFiles/list_install_components.dir
-D:/BSAFE/build/CMakeFiles/install.dir
-D:/BSAFE/build/CMakeFiles/install/local.dir
-D:/BSAFE/build/CMakeFiles/install/strip.dir

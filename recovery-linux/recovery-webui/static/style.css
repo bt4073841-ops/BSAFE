@@ -1,21 +1,33 @@
-/* Same tokens as bsafe_manager (WinPE / bsafe_ui): root #101224, bar #161930, cards #1a1e37 */
+/* PT-style BSAFE blue palette across the full recovery UI. */
 :root {
-  --bg: #101224;
-  --bg2: #121428;
-  --surface: #161930;
-  --card: #1a1e37;
-  --border: rgba(70, 82, 150, 0.28);
-  --border-hover: rgba(90, 120, 200, 0.45);
-  --text: #e8edf5;
-  --text-bright: #f0f4f8;
-  --muted: #8b96b8;
-  --accent: #3b82f6;
-  --accent-soft: rgba(59, 130, 246, 0.14);
-  --accent2: #2563eb;
+  --bg: #1a4a78;
+  --bg2: #2d6ea8;
+  --surface: #215b8e;
+  --card: #2a6ca4;
+  --border: rgba(208, 226, 245, 0.28);
+  --border-hover: rgba(233, 242, 252, 0.45);
+  --text: #eaf4ff;
+  --text-bright: #f5f9ff;
+  --muted: #c4daf2;
+  --accent: #8fcdff;
+  --accent-soft: rgba(143, 205, 255, 0.18);
+  --accent2: #6db6ed;
   --danger: #dc2626;
   --warn: #f59e0b;
+  --brand: #b8e2ff;
+  --ok: #b9f1cf;
+  --ok-soft: rgba(82, 181, 126, 0.22);
+  --warn-soft: rgba(245, 158, 11, 0.2);
+  --error-soft: rgba(220, 38, 38, 0.2);
+  --info: #d7e9ff;
+  --console-bg: #12365a;
+  --console-fg: #e2f0ff;
+  --console-muted: #b8d0e8;
   --font: "Segoe UI", system-ui, -apple-system, sans-serif;
   --mono: ui-monospace, "Cascadia Mono", "Consolas", monospace;
+  --pe-content-max: min(96vw, 92rem);
+  --pe-form-max: min(92vw, 64rem);
+  --pe-dialog-max: min(92vw, 56rem);
   /* Tells Chromium/WebKit to use dark variants for native form-control
      popups (open <select> menus, scrollbars, autofill highlight) so they
      don't pop up as a bright-white panel on top of the dark recovery UI. */
@@ -77,7 +89,7 @@ body {
   font-weight: 700;
   letter-spacing: 0.06em;
   font-size: 1.1rem;
-  color: #7dd3fc;
+  color: var(--brand);
 }
 
 .sub {
@@ -228,7 +240,7 @@ body {
 }
 
 .agent-breadcrumb-bar .bc-current {
-  color: var(--accent);
+  color: var(--brand);
   font-weight: 600;
 }
 
@@ -268,14 +280,14 @@ body {
   padding: 18px;
   margin: 0 12px 12px 0;
   border-radius: 12px;
-  background: #1a1e37;
+  background: var(--card);
   border: 1px solid rgba(70, 82, 150, 0.2);
   cursor: pointer;
   transition: background 0.15s, border-color 0.15s;
 }
 
 .agent-action-card:hover {
-  background: #222846;
+  background: rgba(255, 255, 255, 0.08);
   border-color: rgba(90, 120, 200, 0.35);
 }
 
@@ -327,7 +339,7 @@ body {
   color: rgba(140, 150, 180, 0.88);
   margin: 0 0 16px 2px;
   line-height: 1.45;
-  max-width: 52rem;
+  max-width: var(--pe-content-max);
 }
 
 .recover-drive-map {
@@ -379,7 +391,7 @@ body {
   margin: 0;
   font-size: 1rem;
   font-weight: 600;
-  color: #f0f4f8;
+  color: var(--text-bright);
 }
 
 .card label {
@@ -459,7 +471,7 @@ label.inline {
 }
 
 .btn.primary {
-  background: linear-gradient(180deg, #2563eb, var(--accent2));
+  background: linear-gradient(180deg, var(--accent), var(--accent2));
   border-color: var(--accent);
 }
 
@@ -473,9 +485,9 @@ label.inline {
 }
 
 .btn.danger {
-  background: rgba(220, 38, 38, 0.18);
-  border-color: #ef4444;
-  color: #fca5a5;
+  background: var(--error-soft);
+  border-color: var(--danger);
+  color: #ffd4d4;
 }
 .btn.danger:hover {
   background: rgba(220, 38, 38, 0.32);
@@ -615,7 +627,7 @@ kbd {
   font-family: var(--mono);
   font-size: 0.78rem;
   line-height: 1.35;
-  color: #b4bdd8;
+  color: var(--console-muted);
   white-space: pre-wrap;
   word-break: break-word;
   /* Scale with the window: at least 8rem so the details are usable, prefer
@@ -639,33 +651,33 @@ kbd {
 }
 
 .status-badge--running {
-  background: rgba(59, 130, 246, 0.16);
-  color: #93c5fd;
-  border-color: rgba(59, 130, 246, 0.4);
+  background: var(--accent-soft);
+  color: var(--brand);
+  border-color: rgba(143, 205, 255, 0.45);
 }
 
 .status-badge--ok {
-  background: rgba(34, 197, 94, 0.16);
-  color: #86efac;
-  border-color: rgba(34, 197, 94, 0.45);
+  background: var(--ok-soft);
+  color: var(--ok);
+  border-color: rgba(124, 218, 165, 0.5);
 }
 
 .status-badge--warn {
-  background: rgba(245, 158, 11, 0.16);
-  color: #fcd34d;
+  background: var(--warn-soft);
+  color: #ffe2a4;
   border-color: rgba(245, 158, 11, 0.45);
 }
 
 .status-badge--error {
-  background: rgba(220, 38, 38, 0.16);
-  color: #fca5a5;
+  background: var(--error-soft);
+  color: #ffd4d4;
   border-color: rgba(220, 38, 38, 0.45);
 }
 
 .status-badge--info {
-  background: rgba(99, 102, 241, 0.16);
-  color: #c7d2fe;
-  border-color: rgba(99, 102, 241, 0.4);
+  background: rgba(143, 205, 255, 0.16);
+  color: var(--info);
+  border-color: rgba(143, 205, 255, 0.45);
 }
 
 .status-badge__dot {
@@ -733,8 +745,8 @@ kbd {
   color: var(--muted);
 }
 
-.fs-list__row--dir .fs-list__icon { color: #fbbf24; }
-.fs-list__row--file .fs-list__icon { color: #93c5fd; }
+.fs-list__row--dir .fs-list__icon { color: #ffd58a; }
+.fs-list__row--file .fs-list__icon { color: var(--brand); }
 
 .fs-list__name {
   font-family: var(--mono);
@@ -781,7 +793,7 @@ kbd {
   position: absolute;
   inset: 0 auto 0 0;
   width: 0%;
-  background: linear-gradient(90deg, #3b82f6, #60a5fa);
+  background: linear-gradient(90deg, var(--accent), var(--accent2));
   border-radius: 999px;
   transition: width 0.18s ease-out;
 }
@@ -813,7 +825,7 @@ kbd {
   border: none;
   padding: 0;
   background: transparent;
-  max-width: min(680px, 92vw);
+  max-width: var(--pe-dialog-max);
   width: 100%;
 }
 
@@ -865,7 +877,7 @@ kbd {
   font-family: var(--mono);
   font-size: 0.82rem;
   line-height: 1.45;
-  color: #d6def0;
+  color: var(--console-fg);
   white-space: pre-wrap;
   word-break: break-word;
 }
@@ -880,19 +892,19 @@ kbd {
 }
 
 .message-dialog--warn .message-dialog__panel {
-  border-left-color: #c9a227;
+  border-left-color: var(--warn);
 }
 
 .message-dialog--ok .message-dialog__panel {
-  border-left-color: #3d9a5b;
+  border-left-color: #4ea678;
 }
 
 .message-dialog--info .message-dialog__panel {
-  border-left-color: var(--accent, #5b8def);
+  border-left-color: var(--accent);
 }
 
 .message-dialog--pending .message-dialog__panel {
-  border-left-color: #6b8cce;
+  border-left-color: var(--accent2);
 }
 
 .message-dialog__head {
@@ -953,7 +965,7 @@ kbd {
   line-height: 1.4;
   white-space: pre-wrap;
   word-break: break-word;
-  color: #d6def0;
+  color: var(--console-fg);
 }
 
 .message-dialog__foot {
@@ -1027,19 +1039,19 @@ kbd {
   color: var(--muted);
 }
 
-.cli-toolbar__status[data-cli-state="running"] { color: #93c5fd; }
-.cli-toolbar__status[data-cli-state="ok"]      { color: #86efac; }
-.cli-toolbar__status[data-cli-state="error"]   { color: #fca5a5; }
+.cli-toolbar__status[data-cli-state="running"] { color: var(--brand); }
+.cli-toolbar__status[data-cli-state="ok"]      { color: var(--ok); }
+.cli-toolbar__status[data-cli-state="error"]   { color: #ffd4d4; }
 
 .cli-scroll {
-  background: #08090f;
+  background: var(--console-bg);
   border: 1px solid var(--border);
   border-radius: 8px;
   padding: 0.6rem 0.7rem;
   font-family: var(--mono);
   font-size: 0.82rem;
   line-height: 1.4;
-  color: #cad3e8;
+  color: var(--console-fg);
   /* Fill the available height inside .cli-shell. Floor keeps it usable on
      tiny screens; no upper cap so a tall window gets a tall terminal. */
   flex: 1 1 auto;
@@ -1066,7 +1078,7 @@ kbd {
 .cli-block:last-child { border-bottom: none; }
 
 .cli-block__cmd {
-  color: #93c5fd;
+  color: var(--brand);
   font-weight: 600;
   white-space: pre-wrap;
   word-break: break-all;
@@ -1079,7 +1091,7 @@ kbd {
 }
 
 .cli-block__out {
-  color: #cad3e8;
+  color: var(--console-fg);
   white-space: pre-wrap;
   word-break: break-word;
 }
@@ -1090,9 +1102,9 @@ kbd {
   color: var(--muted);
 }
 
-.cli-block--ok    .cli-block__foot { color: #86efac; }
-.cli-block--error .cli-block__foot { color: #fca5a5; }
-.cli-block--cancel .cli-block__foot { color: #fcd34d; }
+.cli-block--ok    .cli-block__foot { color: var(--ok); }
+.cli-block--error .cli-block__foot { color: #ffd4d4; }
+.cli-block--cancel .cli-block__foot { color: #ffe2a4; }
 
 .cli-prompt {
   display: flex;
@@ -1107,7 +1119,7 @@ kbd {
 .cli-prompt__sigil {
   font-family: var(--mono);
   font-size: 0.85rem;
-  color: #93c5fd;
+  color: var(--brand);
   white-space: nowrap;
   display: flex;
   align-items: center;
@@ -1265,10 +1277,7 @@ code {
   align-items: center;
   justify-content: center;
   padding: 1.5rem;
-  background:
-    radial-gradient(900px 480px at 18% 0%, rgba(37, 99, 235, 0.14), transparent 55%),
-    radial-gradient(700px 400px at 92% 12%, rgba(22, 163, 74, 0.08), transparent 50%),
-    linear-gradient(180deg, #121428 0%, #101224 100%);
+  background: linear-gradient(180deg, var(--bg2) 0%, var(--bg) 100%);
   color: var(--text);
   transition: opacity 0.35s ease, visibility 0.35s ease;
 }
@@ -1280,45 +1289,19 @@ code {
 }
 
 .startup-overlay__panel {
-  max-width: 28rem;
+  max-width: min(84vw, 72rem);
   width: 100%;
-  padding: 1.5rem 1.35rem;
-  border-radius: 16px;
-  border: 1px solid var(--border);
-  background: var(--card);
-  box-shadow: 0 20px 50px rgba(0, 0, 0, 0.45);
+  padding: 1.25rem 1rem;
   text-align: center;
 }
 
-.startup-overlay__brand {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 0.75rem;
-  margin-bottom: 1rem;
-}
-
-.startup-overlay__title {
-  font-size: 1.35rem;
-  font-weight: 800;
-  letter-spacing: 0.06em;
-  line-height: 1.1;
-}
-
-.startup-overlay__sub {
-  font-size: 0.72rem;
-  font-weight: 600;
-  letter-spacing: 0.2em;
-  text-transform: uppercase;
-  color: var(--muted);
-}
-
-.startup-overlay__lead {
-  margin: 0 0 1.1rem;
-  font-size: 0.88rem;
-  line-height: 1.5;
-  color: var(--muted);
-  text-align: left;
+.startup-overlay__banner {
+  display: block;
+  width: min(90vw, 70rem);
+  max-width: 100%;
+  height: auto;
+  margin: 0 auto 1rem;
+  filter: drop-shadow(0 3px 14px rgba(0, 0, 0, 0.28));
 }
 
 .startup-overlay__spinner {
@@ -1339,8 +1322,9 @@ code {
 
 .startup-overlay__hint {
   margin: 0;
-  font-size: 0.8rem;
-  color: var(--muted);
+  font-size: 0.86rem;
+  color: rgba(232, 237, 245, 0.9);
+  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.3);
 }
 
 /* Network tab: WinPE-style panels */
@@ -1456,7 +1440,7 @@ code {
 
 .net-ssid-btn:hover {
   border-color: var(--border-hover);
-  background: #1c213d;
+  background: rgba(255, 255, 255, 0.08);
 }
 
 .net-ssid-btn--connected {
@@ -1516,7 +1500,7 @@ code {
   margin: 0.6rem 0 0.4rem;
   border: 1px solid var(--border);
   border-radius: 12px;
-  background: #1a1f3a;
+  background: rgba(18, 55, 90, 0.5);
 }
 
 .net-wifi-progress--ok {
@@ -1540,11 +1524,11 @@ code {
 }
 
 .net-wifi-progress--ok .net-wifi-progress__icon {
-  color: #4ade80;
+  color: var(--ok);
 }
 
 .net-wifi-progress--error .net-wifi-progress__icon {
-  color: #f87171;
+  color: #ffd4d4;
 }
 
 .net-wifi-progress__body {
@@ -1674,7 +1658,7 @@ code {
   border: 1px solid var(--border);
   border-radius: 12px;
   padding: 1.1rem 1.2rem 1.25rem;
-  max-width: 56rem;
+  max-width: var(--pe-content-max);
   margin-bottom: 0.75rem;
 }
 
@@ -1684,20 +1668,20 @@ code {
   justify-content: space-between;
   gap: 1rem;
   margin-bottom: 0.9rem;
-  max-width: 56rem;
+  max-width: var(--pe-content-max);
 }
 
 .recover-step-title {
   margin: 0;
   font-size: 1.15rem;
   font-weight: 700;
-  color: var(--text-bright, #e8edf5);
+  color: var(--text-bright);
 }
 
 /* "Browse for backup file…" big primary button */
 .recover-browse-big {
   width: 100%;
-  max-width: 28rem;
+  max-width: min(90vw, 38rem);
   padding: 0.85rem 1.5rem;
   font-size: 1rem;
   margin-bottom: 0.35rem;
@@ -1709,7 +1693,7 @@ code {
   align-items: center;
   gap: 0.6rem;
   margin: 0.5rem 0 0;
-  max-width: 40rem;
+  max-width: var(--pe-form-max);
 }
 .recover-or-divider {
   font-size: 0.78rem;
@@ -1722,13 +1706,13 @@ code {
   display: block;
   font-size: 0.78rem;
   font-weight: 600;
-  color: #93c5fd;
+  color: var(--brand);
   margin: 0.85rem 0 0.25rem;
 }
 
 .recover-field-input {
   width: 100%;
-  max-width: 40rem;
+  max-width: var(--pe-form-max);
   box-sizing: border-box;
   background: var(--bg);
   border: 1px solid var(--border);
@@ -1760,9 +1744,9 @@ code {
 .recover-field-input:focus-visible {
   /* Loud focus ring so the operator sees that the click landed even if
      the OS-drawn caret is invisible for some reason. */
-  outline: 2px solid var(--accent, #3b82f6);
+  outline: 2px solid var(--accent);
   outline-offset: 1px;
-  border-color: var(--accent, #3b82f6);
+  border-color: var(--accent);
 }
 /* Explicit override for password type so the value shows the masked dots
    in the page text colour rather than whatever the browser's "password"
@@ -1813,7 +1797,7 @@ select.recover-field-input:focus {
 
 /* SMB details block */
 .recover-smb-details {
-  max-width: 56rem;
+  max-width: var(--pe-content-max);
   margin-bottom: 0.75rem;
 }
 
@@ -1829,7 +1813,7 @@ select.recover-field-input:focus {
   background: rgba(37, 99, 235, 0.08);
   border: 1px solid rgba(37, 99, 235, 0.25);
   border-radius: 8px;
-  max-width: 56rem;
+  max-width: var(--pe-content-max);
 }
 .recover-step-foot__path {
   display: flex;
@@ -1842,7 +1826,7 @@ select.recover-field-input:focus {
 .recover-step-foot__label {
   font-size: 0.78rem;
   font-weight: 600;
-  color: #93c5fd;
+  color: var(--brand);
   flex-shrink: 0;
 }
 .recover-step-foot__path .mono-inline {
@@ -1861,13 +1845,13 @@ select.recover-field-input:focus {
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: 8px;
-  max-width: 56rem;
+  max-width: var(--pe-content-max);
   font-size: 0.85rem;
   overflow: hidden;
 }
 .recover-path-bar__label {
   font-weight: 600;
-  color: #93c5fd;
+  color: var(--brand);
   flex-shrink: 0;
 }
 .recover-path-bar__val {
@@ -1965,7 +1949,7 @@ select.recover-field-input:focus {
   margin-top: auto;
   flex-shrink: 0;
   border-top: 1px solid var(--border);
-  max-width: 56rem;
+  max-width: var(--pe-content-max);
   width: 100%;
 }
 
@@ -1998,7 +1982,7 @@ select.recover-field-input:focus {
 }
 
 .recover-restore-summary dt {
-  color: #93c5fd;
+  color: var(--brand);
   font-weight: 600;
   font-size: 0.78rem;
   margin-top: 0.55rem;
@@ -2054,7 +2038,7 @@ select.recover-field-input:focus {
   background: rgba(255, 255, 255, 0.04);
 }
 .snap-pe-row:focus-visible {
-  outline: 2px solid var(--accent, #3b82f6);
+  outline: 2px solid var(--accent);
   outline-offset: -2px;
 }
 .snap-pe-row--selected {
@@ -2105,7 +2089,7 @@ select.recover-field-input:focus {
 .snap-disk-card__num {
   font-size: 0.95rem;
   font-weight: 700;
-  color: var(--text-bright, #e8edf5);
+  color: var(--text-bright);
   letter-spacing: 0.02em;
 }
 .snap-disk-card__sep {
@@ -2145,14 +2129,14 @@ select.recover-field-input:focus {
   transition: background 0.1s, color 0.1s, border-color 0.1s;
 }
 .snap-vol-tab:hover {
-  background: rgba(255, 255, 255, 0.05);
-  color: var(--text-bright, #e8edf5);
+  background: rgba(255, 255, 255, 0.09);
+  color: var(--text-bright);
 }
 .snap-vol-tab[aria-selected="true"] {
-  color: var(--text-bright, #e8edf5);
-  border-color: var(--accent, #3b82f6);
+  color: var(--text-bright);
+  border-color: var(--accent);
   border-bottom-color: transparent;
-  background: rgba(59, 130, 246, 0.12);
+  background: rgba(143, 205, 255, 0.18);
   font-weight: 600;
 }
 .snap-vol-tab__name {
@@ -2162,7 +2146,7 @@ select.recover-field-input:focus {
   font-size: 0.7rem;
   font-weight: 600;
   text-transform: uppercase;
-  color: var(--accent, #3b82f6);
+  color: var(--accent);
 }
 .snap-vol-tab__count {
   font-size: 0.72rem;
@@ -2210,17 +2194,17 @@ select.recover-field-input:focus {
   transition: background 0.1s, border-color 0.1s;
 }
 .snap-date-row:hover {
-  background: rgba(255, 255, 255, 0.05);
-  border-color: var(--accent, #3b82f6);
+  background: rgba(255, 255, 255, 0.09);
+  border-color: var(--accent);
 }
 .snap-date-row--selected {
-  background: rgba(59, 130, 246, 0.16);
-  border-color: var(--accent, #3b82f6);
+  background: rgba(143, 205, 255, 0.2);
+  border-color: var(--accent);
 }
 .snap-date-row__ts {
   font-family: var(--mono);
   font-size: 0.85rem;
-  color: var(--text-bright, #e8edf5);
+  color: var(--text-bright);
   white-space: nowrap;
 }
 .snap-date-row__mode {
@@ -2301,15 +2285,15 @@ select.recover-field-input:focus {
   touch-action: manipulation;
 }
 .disk-picker__row:hover {
-  background: rgba(255, 255, 255, 0.05);
-  border-color: var(--accent, #3b82f6);
+  background: rgba(255, 255, 255, 0.09);
+  border-color: var(--accent);
 }
 .disk-picker__row--selected {
-  background: rgba(59, 130, 246, 0.12);
-  border-color: var(--accent, #3b82f6);
+  background: rgba(143, 205, 255, 0.16);
+  border-color: var(--accent);
 }
 .disk-picker__row--boot {
-  border-color: var(--warn, #f59e0b);
+  border-color: var(--warn);
 }
 .disk-picker__icon {
   font-size: 1.15rem;
@@ -2331,13 +2315,13 @@ select.recover-field-input:focus {
 .disk-picker__win {
   font-size: 0.88rem;
   font-weight: 700;
-  color: var(--text-bright, #e8edf5);
+  color: var(--text-bright);
   letter-spacing: 0.02em;
 }
 .disk-picker__dev {
   font-family: var(--mono);
   font-size: 0.9rem;
-  color: #93c5fd;
+  color: var(--brand);
   font-weight: 600;
 }
 .disk-picker__model {
@@ -2353,6 +2337,6 @@ select.recover-field-input:focus {
 }
 .disk-picker__warn {
   font-size: 0.72rem;
-  color: var(--warn, #f59e0b);
+  color: var(--warn);
   width: 100%;
 }

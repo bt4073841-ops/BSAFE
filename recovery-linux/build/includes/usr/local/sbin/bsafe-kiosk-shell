@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import os
 import sys
+from urllib.parse import urlparse
 
 import gi  # type: ignore[import-not-found]
 
@@ -37,6 +38,7 @@ from gi.repository import GLib, Gdk, Gtk, WebKit2  # type: ignore[import-not-fou
 
 DEFAULT_URL = "http://127.0.0.1:8765/"
 APP_ID = "com.bsafesoft.recovery.Kiosk"
+ALLOWED_KIOSK_HOSTS = {"127.0.0.1", "localhost", "::1"}
 
 # Window size envelope. Floor matches the WinPE BSAFE Recovery window so the
 # layout never has to cope with anything narrower than the Windows side. Ceiling
@@ -173,14 +175,14 @@ def main() -> int:
 
     # No right-click context menu (would expose Inspect / View Source).
     webview.connect("context-menu", lambda *_args: True)
-
-    # Block any new-window / popup attempts (kiosk has no second window).
-    webview.connect("create", lambda *_args: None)
+    webview.connect("decide-policy", _decide_policy)
+    webview.connect("create", _deny_new_webview)
 
     webview.load_uri(url)
 
     window.add(webview)
     window.connect("destroy", Gtk.main_quit)
+    window.connect("window-state-event", _enforce_window_state)
     window.connect(
         "key-press-event",
         lambda _w, event: _swallow_kiosk_keys(event),
@@ -223,6 +225,8 @@ def _swallow_kiosk_keys(event) -> bool:
         Gdk.KEY_plus,
         Gdk.KEY_minus,
         Gdk.KEY_0,
+        Gdk.KEY_equal,
+        Gdk.KEY_F5,
     ):
         return True
     if ctrl and shift and keyval in (
@@ -233,8 +237,63 @@ def _swallow_kiosk_keys(event) -> bool:
         Gdk.KEY_T,
         Gdk.KEY_W,
         Gdk.KEY_O,
+        Gdk.KEY_F5,
     ):
         return True
+    return False
+
+
+def _uri_allowed_for_main_frame(uri: str) -> bool:
+    parsed = urlparse(uri or "")
+    scheme = (parsed.scheme or "").lower()
+    host = (parsed.hostname or "").lower()
+    if scheme == "about" and (parsed.path or "").lower() == "blank":
+        return True
+    if scheme != "http":
+        return False
+    return host in ALLOWED_KIOSK_HOSTS
+
+
+def _deny_new_webview(*_args):
+    """Refuse popup/new-window requests from web content."""
+    sys.stderr.write("bsafe-kiosk-shell: blocked popup/new-window request\n")
+    return None
+
+
+def _decide_policy(_webview, decision, decision_type) -> bool:
+    """Allow only localhost top-level navigation; block popup policies."""
+    try:
+        if decision_type == WebKit2.PolicyDecisionType.NEW_WINDOW_ACTION:
+            sys.stderr.write("bsafe-kiosk-shell: blocked NEW_WINDOW_ACTION\n")
+            decision.ignore()
+            return True
+        if decision_type == WebKit2.PolicyDecisionType.NAVIGATION_ACTION:
+            nav = decision.get_navigation_action()
+            req = nav.get_request() if nav is not None else None
+            uri = req.get_uri() if req is not None else ""
+            if not _uri_allowed_for_main_frame(uri):
+                sys.stderr.write(
+                    "bsafe-kiosk-shell: blocked non-local navigation: {0}\n".format(uri)
+                )
+                decision.ignore()
+                return True
+    except Exception as exc:  # noqa: BLE001
+        sys.stderr.write(
+            "bsafe-kiosk-shell: policy handler error: {0}: {1}\n".format(type(exc).__name__, exc)
+        )
+    return False
+
+
+def _enforce_window_state(window: Gtk.Window, event) -> bool:
+    """Keep kiosk non-fullscreen/non-maximized even if a shortcut slips through."""
+    changed = event.changed_mask
+    state = event.new_window_state
+    fullscreen_changed = bool(changed & Gdk.WindowState.FULLSCREEN)
+    maximize_changed = bool(changed & Gdk.WindowState.MAXIMIZED)
+    if fullscreen_changed and (state & Gdk.WindowState.FULLSCREEN):
+        window.unfullscreen()
+    if maximize_changed and (state & Gdk.WindowState.MAXIMIZED):
+        window.unmaximize()
     return False
 
 
