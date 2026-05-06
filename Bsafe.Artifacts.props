@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <!-- Repo root and artifacts root only. Paths that use $(Platform)/$(Configuration) belong in Directory.Build.props or per-project files. -->
+  <PropertyGroup>
+    <BsafeRepoRoot>$(MSBuildThisFileDirectory)</BsafeRepoRoot>
+    <BsafeArtifactRoot>$(BsafeRepoRoot)artifacts</BsafeArtifactRoot>
+  </PropertyGroup>
+</Project>

@@ -104,9 +104,20 @@ $GLOBALS['bsafe_data_dir'] = $dataDir;
 require_once $appRoot . DIRECTORY_SEPARATOR . 'includes' . DIRECTORY_SEPARATOR . 'blocklist.php';
 $clientIp = $_SERVER['REMOTE_ADDR'] ?? '0.0.0.0';
 if (blocklist_is_ip_blocked($dataDir, $clientIp) !== null) {
-    http_response_code(403);
-    echo json_encode(['error' => 'Access denied.', 'unauthorized' => true]);
-    exit;
+    $homeBase = $GLOBALS['basePath'] ?? '';
+    $homeUrl = $homeBase !== '' ? rtrim($homeBase, '/') . '/' : '/';
+    bsafe_api_error(
+        403,
+        'Access denied.',
+        'access_denied_blocklist',
+        ['unauthorized' => true],
+        [
+            'title' => 'Access restricted',
+            'html_message' => 'Traffic from your network has been temporarily blocked. If you think this is wrong, contact support.',
+            'action_url' => $homeUrl,
+            'action_label' => 'Go home',
+        ]
+    );
 }
 
 $useJsonStorage = ($cfg['storage'] ?? '') !== 'sqlite';
@@ -2599,11 +2610,30 @@ if ($method === 'POST' && $path === '/api/store/create-checkout') {
 
 // Complete Stripe session: create license when signed-in purchaser lands on success page (fallback when webhook not configured).
 // SECURITY: Must match portal user to Checkout Session metadata.userId; never return license keys in this HTTP response.
+//
+// This endpoint used to emit `{"created":false,"error":"..."}` with HTTP 200
+// in several "still pending / not your session" branches. That made it look
+// like a successful response with confusing payload, and it dumped raw JSON
+// on anyone who pasted the URL into a browser. We now set proper status
+// codes AND go through bsafe_api_error for browser navigations so a stale
+// /api/store/complete-session?session_id=... bookmark renders a friendly
+// page rather than JSON. The success page polls this endpoint via fetch()
+// (Accept: */*) so it still gets JSON, untouched.
 if ($method === 'GET' && $path === '/api/store/complete-session') {
+    if (bsafe_request_prefers_html()) {
+        // Direct browser hit (link click, bookmark) - no point dumping API
+        // diagnostics; just send them home. The actual success page renders
+        // with /store/success and posts to this endpoint via JS.
+        $base = $GLOBALS['basePath'] ?? '';
+        $home = $base ? rtrim($base, '/') . '/' : '/';
+        bsafe_standalone_page('Checkout', 'Checkout has finished. Open your account to view your licenses.', $home, 'Go to account', $base, 200);
+        exit;
+    }
     header('Content-Type: application/json; charset=utf-8');
     $sessionId = trim((string) ($_GET['session_id'] ?? ''));
     if ($sessionId === '') {
-        echo json_encode(['created' => false, 'error' => 'Missing session_id']);
+        http_response_code(400);
+        echo json_encode(['created' => false, 'error' => 'Missing session_id', 'code' => 'missing_session_id']);
         exit;
     }
     if ($authSecret === '' || $authSecret === null) {
@@ -2620,14 +2650,16 @@ if ($method === 'GET' && $path === '/api/store/complete-session') {
     require_once __DIR__ . '/includes/billing.php';
     $billingCfg = get_billing_cfg($store, $cfg);
     if (empty($billingCfg['stripe_secret_key'])) {
-        echo json_encode(['created' => false, 'error' => 'Stripe not configured']);
+        http_response_code(503);
+        echo json_encode(['created' => false, 'error' => 'Stripe not configured', 'code' => 'stripe_not_configured']);
         exit;
     }
     try {
         $session = stripe_retrieve_session($billingCfg, $sessionId);
     } catch (Throwable $e) {
         error_log('[BSAFE complete-session] ' . $e->getMessage());
-        echo json_encode(['created' => false, 'error' => 'Could not retrieve session']);
+        http_response_code(502);
+        echo json_encode(['created' => false, 'error' => 'Could not retrieve session', 'code' => 'session_lookup_failed']);
         exit;
     }
     $paymentStatus = $session['payment_status'] ?? $session['status'] ?? '';
@@ -2635,7 +2667,11 @@ if ($method === 'GET' && $path === '/api/store/complete-session') {
     $sessSub = is_string($session['subscription'] ?? null) ? $session['subscription'] : '';
     if ($sessMode !== 'subscription' || $sessSub === '') {
         if ($paymentStatus !== 'paid' && $paymentStatus !== 'complete') {
-            echo json_encode(['created' => false, 'error' => 'Payment not complete']);
+            // Pending/incomplete checkout: 202 Accepted is the closest match
+            // (request known, work not yet done). The success page treats
+            // any non-2xx as "show pending" and polls again.
+            http_response_code(202);
+            echo json_encode(['created' => false, 'error' => 'Payment not complete', 'code' => 'payment_pending']);
             exit;
         }
     }
@@ -2648,7 +2684,8 @@ if ($method === 'GET' && $path === '/api/store/complete-session') {
     $seats = max(1, min(5000, (int) $seatsRaw));
     $plan = findPlan($plans, $planId);
     if ($userId === '' || !$plan) {
-        echo json_encode(['created' => false, 'error' => 'Invalid session metadata']);
+        http_response_code(400);
+        echo json_encode(['created' => false, 'error' => 'Invalid session metadata', 'code' => 'invalid_session_metadata']);
         exit;
     }
     if ($userId !== $portalUserId) {
@@ -2666,7 +2703,8 @@ if ($method === 'GET' && $path === '/api/store/complete-session') {
     $amountCents = (int) ($session['amount_total'] ?? 0);
     $currency = strtolower($session['currency'] ?? 'usd');
     if ($currency !== 'usd') {
-        echo json_encode(['created' => false, 'error' => 'Checkout currency must be USD.']);
+        http_response_code(400);
+        echo json_encode(['created' => false, 'error' => 'Checkout currency must be USD.', 'code' => 'currency_not_usd']);
         exit;
     }
     $addr = $session['customer_details']['address'] ?? $session['customer_details'] ?? [];
@@ -2713,6 +2751,7 @@ if ($method === 'GET' && $path === '/api/store/complete-session') {
     // an attacker-chosen price.
     $expectedCents = bsafe_compute_expected_amount_cents($store, $plans, $plan, $userId, $seats, $purchaseType, $dataDir);
     if (!bsafe_reconcile_payment_amount($store, 'stripe', $sessionIdStored, $userId, $plan['id'], $seats, $purchaseType, $amountCents, $expectedCents)) {
+        http_response_code(409);
         echo json_encode(['created' => false, 'error' => 'Payment amount could not be reconciled with the catalog. Support has been notified.', 'code' => 'payment_amount_mismatch']);
         exit;
     }
@@ -3488,11 +3527,26 @@ if ($method === 'POST' && $path === '/api/updates/check') {
 
 if ($method === 'GET' && preg_match('#^/api/updates/download/([^/]+)$#', $path, $m)) {
     require_once __DIR__ . '/includes/validation.php';
+    // For all browser-side error branches in this handler we point the user
+    // at /downloads and frame the situation as "stale link" rather than
+    // "access denied". A user who clicked a forwarded email or a search
+    // result did not do anything wrong; the link itself is no longer valid.
+    $base = $GLOBALS['basePath'] ?? '';
+    $downloadsUrl = ($base !== '' ? rtrim($base, '/') : '') . '/downloads';
+    $linkOpts = [
+        'title' => 'Download link no longer valid',
+        'action_url' => $downloadsUrl,
+        'action_label' => 'View downloads',
+    ];
     $version = validation_version($m[1] ?? null);
     if ($version === null) {
-        http_response_code(400);
-        echo json_encode(['error' => 'Invalid version.']);
-        exit;
+        bsafe_api_error(
+            400,
+            'Invalid version.',
+            'invalid_version',
+            [],
+            $linkOpts + ['html_message' => 'This download link does not refer to a valid version. Browse the downloads page to grab the current release.']
+        );
     }
     $productType = validation_product_type($_GET['productType'] ?? null);
     $ext = validation_ext($_GET['ext'] ?? null);
@@ -3505,9 +3559,18 @@ if ($method === 'GET' && preg_match('#^/api/updates/download/([^/]+)$#', $path, 
     $token = trim((string) ($_GET['token'] ?? ''));
     if (!$allowAnon) {
         if ($token === '' || $authSecret === '' || bsafe_verify_download_token($authSecret, $token, $version, $productType, $ext) === null) {
-            http_response_code(403);
-            echo json_encode(['error' => 'Download token required. Call /api/updates/check first.']);
-            exit;
+            // Browser hit on a stale or token-less download URL: phrase this
+            // as "link expired" with a button to /downloads, not the scary
+            // "Access denied" the generic 403 page would show. The agent /
+            // manager updater is fetch-based and continues to receive the
+            // machine-readable JSON below.
+            bsafe_api_error(
+                403,
+                'Download token required. Call /api/updates/check first.',
+                'download_token_required',
+                [],
+                $linkOpts + ['html_message' => 'This download link has expired or is missing its security token. Open the downloads page for the current release, or use Check for Updates inside BSAFE.']
+            );
         }
     }
     $prefix = ['agent' => 'BSAFE_Installer', 'manager' => 'BSAFE_Manager', 'rescue' => 'BSAFE_Rescue', 'other' => 'BSAFE_Other'][$productType] ?? 'BSAFE_Installer';
@@ -3516,17 +3579,17 @@ if ($method === 'GET' && preg_match('#^/api/updates/download/([^/]+)$#', $path, 
     if (!is_file($filePath)) {
         $filePath = $releasesDir . DIRECTORY_SEPARATOR . $prefix . '_' . $version . '.' . $ext;
     }
+    $missingOpts = $linkOpts + [
+        'title' => 'This release is no longer available',
+        'html_message' => 'The file behind this download link is no longer hosted here. Please visit the downloads page for the current release.',
+    ];
     if (!is_file($filePath)) {
-        http_response_code(404);
-        echo json_encode(['error' => 'Release file not found.']);
-        exit;
+        bsafe_api_error(404, 'Release file not found.', 'release_not_found', [], $missingOpts);
     }
     $realData = realpath($dataDir);
     $realFile = realpath($filePath);
     if ($realData === false || $realFile === false || !validation_path_under($realFile, $realData)) {
-        http_response_code(404);
-        echo json_encode(['error' => 'Release file not found.']);
-        exit;
+        bsafe_api_error(404, 'Release file not found.', 'release_not_found', [], $missingOpts);
     }
     activity_record($store, 'download', $_SERVER['REMOTE_ADDR'] ?? '?', $path, ['version' => $version, 'productType' => $productType]);
     header('Content-Type: application/octet-stream');
@@ -4469,16 +4532,40 @@ if (($method === 'GET' || $method === 'POST') && preg_match('#^/api/cron/refresh
     exit;
 }
 
-http_response_code(404);
-echo json_encode(['error' => 'Not found.']);
+// Bottom-of-file fall-through: any /api/* path / method combination that
+// did not match a handler above. Browsers (real navigations) get a friendly
+// 404 page; API clients keep the JSON 404 they expect.
+bsafe_api_error(404, 'Not found.', 'not_found');
 
 } catch (Throwable $e) {
-    ob_end_clean();
-    http_response_code(500);
-    echo json_encode([
-        'error' => 'Server error.',
-        'detail' => $e->getMessage(),
-        'file' => basename($e->getFile()),
-        'line' => $e->getLine(),
-    ]);
+    // Last-resort safety net. The site-wide bsafe_oops_install() exception
+    // handler usually catches before we get here; this exists in case
+    // something throws after we've already started writing to the buffer.
+    //
+    // Critical: do NOT return $e->getMessage()/getFile()/getLine() to the
+    // client. That used to be useful debugging output but it leaks file
+    // paths, internal class names, and config errors to anyone who can
+    // trigger an exception (intentionally or otherwise). Instead we log
+    // verbosely on the server and give the client a generic response.
+    if (ob_get_level()) {
+        @ob_end_clean();
+    }
+    error_log('[BSAFE api] uncaught: ' . get_class($e) . ' in ' . basename($e->getFile()) . ':' . $e->getLine());
+    if (function_exists('bsafe_oops_dump')) {
+        bsafe_oops_dump('api_exception', $e->getMessage(), [
+            'file' => $e->getFile(),
+            'line' => $e->getLine(),
+            'trace' => $e->getTraceAsString(),
+            'class' => get_class($e),
+        ]);
+    }
+    if (function_exists('bsafe_api_error')) {
+        bsafe_api_error(500, 'Server error.', 'server_error');
+    } else {
+        if (!headers_sent()) {
+            http_response_code(500);
+            header('Content-Type: application/json; charset=utf-8');
+        }
+        echo json_encode(['error' => 'Server error.']);
+    }
 }

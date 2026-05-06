@@ -151,6 +151,10 @@ public partial class MainWindow
     private readonly CheckBox _reportOnBackupFailure = new() { Content = new TextBlock { Text = "Backup Failed", Foreground = new SolidColorBrush(System.Windows.Media.Color.FromArgb(255, 200, 210, 230)) }, IsChecked = true };
     private readonly CheckBox _reportOnConfigChange = new() { Content = new TextBlock { Text = "Configuration Changes Made", Foreground = new SolidColorBrush(System.Windows.Media.Color.FromArgb(255, 200, 210, 230)) }, IsChecked = false };
     private readonly CheckBox _reportOnUpdates = new() { Content = new TextBlock { Text = "Updates Available", Foreground = new SolidColorBrush(System.Windows.Media.Color.FromArgb(255, 200, 210, 230)) }, IsChecked = false };
+    private readonly CheckBox _reportOnPlanAdded = new() { Content = new TextBlock { Text = "Plan Added", Foreground = new SolidColorBrush(System.Windows.Media.Color.FromArgb(255, 200, 210, 230)) }, IsChecked = false };
+    private readonly CheckBox _reportOnPlanDeleted = new() { Content = new TextBlock { Text = "Plan Deleted", Foreground = new SolidColorBrush(System.Windows.Media.Color.FromArgb(255, 200, 210, 230)) }, IsChecked = false };
+    private readonly CheckBox _reportOnPlanUpdated = new() { Content = new TextBlock { Text = "Plan Updated", Foreground = new SolidColorBrush(System.Windows.Media.Color.FromArgb(255, 200, 210, 230)) }, IsChecked = false };
+    private readonly CheckBox _reportOnLicenseExpiry = new() { Content = new TextBlock { Text = "License Expiring Soon (within 30 days)", Foreground = new SolidColorBrush(System.Windows.Media.Color.FromArgb(255, 200, 210, 230)) }, IsChecked = false };
 
     // ── Reports sub-views ───────────────────────────────────────────────
     private StackPanel? _reportsLandingView;
@@ -448,6 +452,10 @@ public partial class MainWindow
                 WithTopMargin(StyledInput(_reportOnBackupFailure), 6),
                 WithTopMargin(StyledInput(_reportOnConfigChange), 6),
                 WithTopMargin(StyledInput(_reportOnUpdates), 6),
+                WithTopMargin(StyledInput(_reportOnPlanAdded), 6),
+                WithTopMargin(StyledInput(_reportOnPlanDeleted), 6),
+                WithTopMargin(StyledInput(_reportOnPlanUpdated), 6),
+                WithTopMargin(StyledInput(_reportOnLicenseExpiry), 6),
                 WithTopMargin(Row(
                     BtnSub("Save", async (_, _) => await SaveReportSelectionsAsync()),
                     BtnSub("Clear All", async (_, _) => await ClearReportEmailConfigAsync())
@@ -918,8 +926,10 @@ public partial class MainWindow
         return ok;
     }
 
-    private async Task SaveDestinationAsync()
+    private async Task<bool> SaveDestinationAsync()
     {
+        if (!CanBackupDestinationWizardSave())
+            return false;
         var ok = await SaveLocationAsync(
             _destNameBox.Text?.Trim() ?? "",
             _destPathBox.Text?.Trim() ?? "",
@@ -933,6 +943,34 @@ public partial class MainWindow
         }
 
         UpdateBackupWizardFooter();
+        return ok;
+    }
+
+    private bool CanAdvanceFromDestinationWizard() =>
+        CanBackupDestinationWizardSave() || _destinationsList.Count > 0;
+
+    private async Task<bool> TryAdvanceFromDestinationWizardAsync()
+    {
+        if (CanBackupDestinationWizardSave())
+        {
+            var saved = await SaveDestinationAsync();
+            if (!saved)
+                return false;
+        }
+        else
+            await LoadDestinationsAsync();
+
+        if (_destinationsList.Count == 0)
+        {
+            ShowFeedbackOnDispatcher("Add and save at least one backup location before continuing.", true);
+            return false;
+        }
+
+        ClearPlanForm();
+        _editingPlanIndex = -1;
+        await LoadDestinationsAsync();
+        SyncPlanRepoFromDestinationCombo();
+        return true;
     }
 
     private async Task DeleteDestinationAsync()
@@ -1693,6 +1731,10 @@ public partial class MainWindow
                 _reportOnBackupFailure.IsChecked = !hasFlags || string.Equals(GetField(resp, "notifyOnFailure"), "1", StringComparison.Ordinal);
                 _reportOnConfigChange.IsChecked = string.Equals(GetField(resp, "notifyOnConfigChange"), "1", StringComparison.Ordinal);
                 _reportOnUpdates.IsChecked = string.Equals(GetField(resp, "notifyOnUpdates"), "1", StringComparison.Ordinal);
+                _reportOnPlanAdded.IsChecked = string.Equals(GetField(resp, "notifyOnPlanAdded"), "1", StringComparison.Ordinal);
+                _reportOnPlanDeleted.IsChecked = string.Equals(GetField(resp, "notifyOnPlanDeleted"), "1", StringComparison.Ordinal);
+                _reportOnPlanUpdated.IsChecked = string.Equals(GetField(resp, "notifyOnScheduleChange"), "1", StringComparison.Ordinal);
+                _reportOnLicenseExpiry.IsChecked = string.Equals(GetField(resp, "notifyOnLicenseExpiry"), "1", StringComparison.Ordinal);
             }
         }
         catch (Exception ex)
@@ -1743,7 +1785,11 @@ public partial class MainWindow
             ["notifyOnSuccess"] = _reportOnBackupSuccess.IsChecked == true ? "1" : "0",
             ["notifyOnFailure"] = _reportOnBackupFailure.IsChecked == true ? "1" : "0",
             ["notifyOnConfigChange"] = _reportOnConfigChange.IsChecked == true ? "1" : "0",
-            ["notifyOnUpdates"] = _reportOnUpdates.IsChecked == true ? "1" : "0"
+            ["notifyOnUpdates"] = _reportOnUpdates.IsChecked == true ? "1" : "0",
+            ["notifyOnPlanAdded"] = _reportOnPlanAdded.IsChecked == true ? "1" : "0",
+            ["notifyOnPlanDeleted"] = _reportOnPlanDeleted.IsChecked == true ? "1" : "0",
+            ["notifyOnScheduleChange"] = _reportOnPlanUpdated.IsChecked == true ? "1" : "0",
+            ["notifyOnLicenseExpiry"] = _reportOnLicenseExpiry.IsChecked == true ? "1" : "0"
         };
         if (authTag == "oauth2")
         {
@@ -1766,7 +1812,11 @@ public partial class MainWindow
             ["notifyOnSuccess"] = _reportOnBackupSuccess.IsChecked == true ? "1" : "0",
             ["notifyOnFailure"] = _reportOnBackupFailure.IsChecked == true ? "1" : "0",
             ["notifyOnConfigChange"] = _reportOnConfigChange.IsChecked == true ? "1" : "0",
-            ["notifyOnUpdates"] = _reportOnUpdates.IsChecked == true ? "1" : "0"
+            ["notifyOnUpdates"] = _reportOnUpdates.IsChecked == true ? "1" : "0",
+            ["notifyOnPlanAdded"] = _reportOnPlanAdded.IsChecked == true ? "1" : "0",
+            ["notifyOnPlanDeleted"] = _reportOnPlanDeleted.IsChecked == true ? "1" : "0",
+            ["notifyOnScheduleChange"] = _reportOnPlanUpdated.IsChecked == true ? "1" : "0",
+            ["notifyOnLicenseExpiry"] = _reportOnLicenseExpiry.IsChecked == true ? "1" : "0"
         });
         if (ok)
         {
@@ -1795,6 +1845,10 @@ public partial class MainWindow
         _reportOnBackupFailure.IsChecked = true;
         _reportOnConfigChange.IsChecked = false;
         _reportOnUpdates.IsChecked = false;
+        _reportOnPlanAdded.IsChecked = false;
+        _reportOnPlanDeleted.IsChecked = false;
+        _reportOnPlanUpdated.IsChecked = false;
+        _reportOnLicenseExpiry.IsChecked = false;
     }
 
     private async Task TestReportEmailAsync()

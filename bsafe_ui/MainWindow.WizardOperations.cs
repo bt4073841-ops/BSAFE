@@ -71,12 +71,12 @@ public partial class MainWindow
 
         public Task SavePlanAsync() => w.SavePlanAsync();
 
-        public Task SaveDestinationAsync() => w.SaveDestinationAsync();
+        public Task<bool> AdvanceFromDestinationWizardAsync() => w.TryAdvanceFromDestinationWizardAsync();
+
+        public bool CanAdvanceFromDestinationWizard() => w.CanAdvanceFromDestinationWizard();
 
         public bool CanAdvanceFromPlanBasics() => w.CanBackupPlanWizardPage0();
 
         public bool CanSavePlanForm() => w.CanBackupPlanWizardProceed();
-
-        public bool CanSaveDestinationForm() => w.CanBackupDestinationWizardSave();
     }
 }

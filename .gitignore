@@ -33,8 +33,11 @@ bld/
 [Ll]og/
 [Ll]ogs/
 
-# MSBuild / dotnet unified outputs (see build/Bsafe.Artifacts.props, Directory.Build.props)
+# MSBuild / dotnet unified outputs (see Bsafe.Artifacts.props, Directory.Build.props)
 /artifacts/
+
+# Root CMake/MSVC scratch build (regenerate locally; do not commit)
+/build/
 
 # Local-only top-level folders (do not commit)
 /dist/

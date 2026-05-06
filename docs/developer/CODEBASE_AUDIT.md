@@ -106,7 +106,7 @@ See [ERROR_HANDLING.md](ERROR_HANDLING.md) for the full per-flow error reporting
 
 ### 5.3 Tests and automation
 
-- No automated test suite. Manual verification per RELEASE_READINESS checklist is the current approach. Adding even a small set of CLI tests (backup, list, get, restore) would help prevent regressions.
+- **Build integrity:** `tests/BSAFE.BuildIntegrity.Tests` (file contracts, script parity, optional CLI golden tests). **Agent UI wizard:** `tests/BSAFE.BsafeUi.Wizard.Tests` exercises backup breadcrumb step mapping (`BackupWizardNavigation`). Full product and CLI coverage is still mostly manual per RELEASE_READINESS; expanding CLI integration tests (backup, list, get, restore) remains a good follow-up.
 
 ---
 

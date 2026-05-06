@@ -547,33 +547,17 @@ static const std::string kEmbeddedDashboardHtml =
     <div class="agent-breadcrumb-bar" aria-label="Backup navigation"><span id="bkCrumb"><span class="bc-current">Backup</span></span></div>
     <div id="backupWsBanner" class="panel-card" style="display:none;margin-bottom:1rem" role="status" aria-live="polite"></div>
 
-    <!-- Backup Home (landing) -->
+    <!-- Backup wizard: intro -->
     <div id="bkHome">
-      <h3 class="agent-landing-title">Choose Backup Action</h3>
-      <p class="agent-landing-sub">Start by choosing what you want to do. Set up a location, create a plan, or review your existing backup list.</p>
-      <div class="agent-action-card-grid">
-        <div class="agent-action-card" role="button" tabindex="0" onclick="bkShowView('dest')" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();bkShowView('dest');}">
-          <div class="agent-action-card-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M2 12h20M12 2a15 15 0 010 20M12 2a15 15 0 000 20"/></svg></div>
-          <div class="agent-action-card-title">Locations</div>
-          <div class="agent-action-card-desc">Add or edit a backup location. Configure local or UNC storage and test access.</div>
-        </div>
-        <div class="agent-action-card" role="button" tabindex="0" onclick="bkNewPlan()" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();bkNewPlan();}">
-          <div class="agent-action-card-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 20h9M16.5 3.5a2.12 2.12 0 013 3L7 19l-4 1 1-4L16.5 3.5z"/></svg></div>
-          <div class="agent-action-card-title">Plan</div>
-          <div class="agent-action-card-desc">Create or edit a backup plan. Choose retention, volumes, encryption, and schedule.</div>
-        </div>
-        <div class="agent-action-card" role="button" tabindex="0" onclick="bkShowView('planList')" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();bkShowView('planList');}">
-          <div class="agent-action-card-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8z"/><path d="M14 2v6h6M16 13H8M16 17H8M10 9H8"/></svg></div>
-          <div class="agent-action-card-title">List</div>
-          <div class="agent-action-card-desc">Review saved plans, check recent backup status, and start a backup from the list.</div>
-        </div>
-      </div>
+      <h3 class="agent-landing-title">Back up this agent</h3>
+      <p class="agent-landing-sub">Use <strong>Next</strong> below to choose where backups are stored, what to include (and optional encryption), when they run, then finish on the plan list to start or stop a job. If you do not run a backup manually, the first run happens at the next scheduled time.</p>
+      <p class="detail" style="margin-bottom:1rem"><a href="#" class="bc-link" onclick="bkWizardSkipToPlans();return false">Skip to saved plans</a></p>
       <div class="panel-card" style="margin-top:1.25rem">
         <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:.75rem;flex-wrap:wrap;gap:.5rem">
           <h3 style="margin:0">Scheduler Status</h3>
           <div style="display:flex;gap:.35rem;flex-wrap:wrap;align-items:center">
             <button class="btn btn-ghost btn-sm" onclick="loadRemoteScheduler()">Refresh</button>
-            <span class="detail" style="font-size:.75rem;color:var(--dim)">Run backup from <strong>List</strong> or <strong>Plan</strong>.</span>
+            <span class="detail" style="font-size:.75rem;color:var(--dim)">Use the wizard <strong>Next</strong> steps to configure plans; run jobs from <strong>Plans</strong>.</span>
           </div>
         </div>
         <div id="remoteSchedulerContent" class="detail" style="color:var(--muted)">Click Refresh to load scheduler from agent.</div>
@@ -590,9 +574,8 @@ static const std::string kEmbeddedDashboardHtml =
     <!-- Locations view -->
     <div id="bkDest" style="display:none">
       <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:.75rem;flex-wrap:wrap;gap:.5rem">
-        <h3 class="agent-landing-title" style="margin:0">Manage Locations</h3>
+        <h3 class="agent-landing-title" style="margin:0">Where to back up</h3>
         <div style="display:flex;gap:.5rem">
-          <button class="btn btn-ghost btn-sm" onclick="bkShowView('home')">Back</button>
           <button class="btn btn-ghost btn-sm" onclick="loadRemoteDestinations()">Refresh</button>
         </div>
       </div>
@@ -601,14 +584,13 @@ static const std::string kEmbeddedDashboardHtml =
       <div class="panel-card">
         <h3 id="destFormTitle">Add Location</h3>
         <div class="form-grid">
-          <div class="form-row"><label>Name</label><input id="destAddName" type="text" placeholder="my-dest"></div>
+          <div class="form-row"><label>Name</label><input id="destAddName" type="text" placeholder="my-dest" oninput="bkWizardUpdateFooter()"></div>
           <div class="form-row"><label>Path / UNC</label>
             <div class="input-with-browse">
-              <input id="destAddRepo" type="text" placeholder="\\\\server\\share or D:\\Backup" autocomplete="off">
+              <input id="destAddRepo" type="text" placeholder="\\\\server\\share or D:\\Backup" autocomplete="off" oninput="bkWizardUpdateFooter()">
               <button type="button" class="btn btn-ghost btn-sm" onclick="openRemoteFsBrowser('destAddRepo',{pick:'any',uncUserInputId:'destAddUser',uncPassInputId:'destAddPass'})" title="Browse folders on the agent (WebSocket IPC)">Browse...</button>
             </div></div>
-)_BE1_" +
-  R"_BE2_(          <div class="form-row"><label>Username (UNC)</label><input id="destAddUser" type="text" placeholder="DOMAIN\\user"></div>
+          <div class="form-row"><label>Username (UNC)</label><input id="destAddUser" type="text" placeholder="DOMAIN\\user"></div>
           <div class="form-row"><label>Password (UNC)</label><div class="pw-wrap"><input id="destAddPass" type="password"></div></div>
         </div>
         <div style="display:flex;gap:.5rem;flex-wrap:wrap;margin-top:.75rem">
@@ -624,24 +606,23 @@ static const std::string kEmbeddedDashboardHtml =
       <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:.75rem;flex-wrap:wrap;gap:.5rem">
         <h3 class="agent-landing-title" style="margin:0">Backup Plans</h3>
         <div style="display:flex;gap:.5rem">
-          <button class="btn btn-ghost btn-sm" onclick="bkShowView('home')">Back</button>
           <button class="btn btn-ghost btn-sm" onclick="loadRemotePlans()">Refresh</button>
           <button class="btn btn-primary btn-sm" onclick="bkNewPlan()">New Plan</button>
         </div>
       </div>
+      <p class="detail" style="margin-bottom:.75rem">Start or stop backups here. If you do not run one now, the agent runs at the next scheduled time.</p>
       <div id="remotePlansContent" class="detail" style="color:var(--muted)">Loading...</div>
     </div>
 
-    <!-- Plan Create/Edit form -->
-    <div id="bkPlanForm" style="display:none">
+    <!-- Plan Create/Edit form (wizard steps: what / when) -->
+)_BE1_" +
+  R"_BE2_(    <div id="bkPlanForm" style="display:none">
       <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:.75rem;flex-wrap:wrap;gap:.5rem">
-        <h3 class="agent-landing-title" style="margin:0" id="planFormTitle">Create Plan</h3>
-        <div style="display:flex;gap:.5rem">
-          <button class="btn btn-ghost btn-sm" onclick="bkShowView('home')">Back</button>
-        </div>
+        <h3 class="agent-landing-title" style="margin:0" id="planFormTitle">What to back up</h3>
       </div>
-      <p class="agent-landing-sub" style="margin-bottom:12px">Choose a location, set retention and schedule, then save or run the plan.</p>
+      <p class="agent-landing-sub" id="planFormSub" style="margin-bottom:12px">Pick the repository, retention, volumes, and optional encryption.</p>
       <div class="panel-card">
+        <div id="bkPlanStepWhat">
         <div class="form-grid">
           <div class="form-row"><label>Location</label><select id="planDest"></select></div>
           <div class="form-row"><label>Plan Name</label><input id="planName" type="text" value="default" placeholder="default"></div>
@@ -661,7 +642,8 @@ static const std::string kEmbeddedDashboardHtml =
           </div>
           <div id="planVolumeList" style="margin-top:.5rem;min-height:2rem;border:1px solid var(--border);border-radius:6px;padding:.4rem"></div>
         </div>
-        <div style="margin-top:1rem">
+        </div>
+        <div id="bkPlanStepWhen" style="display:none;margin-top:1rem;padding-top:1rem;border-top:1px solid var(--border)">
           <h4 style="margin:0 0 .5rem 0">Schedule</h4>
           <div class="form-grid">
             <div class="form-row">
@@ -674,7 +656,7 @@ static const std::string kEmbeddedDashboardHtml =
                 <label style="font-size:.82rem;display:flex;align-items:center;gap:.25rem;text-transform:none"><input type="checkbox" class="sched-day" value="fri"> Fri</label>
                 <label style="font-size:.82rem;display:flex;align-items:center;gap:.25rem;text-transform:none"><input type="checkbox" class="sched-day" value="sat"> Sat</label>
                 <label style="font-size:.82rem;display:flex;align-items:center;gap:.25rem;text-transform:none"><input type="checkbox" class="sched-day" value="sun"> Sun</label>
-                <button class="btn btn-ghost btn-sm" onclick="schedSelectAll()" style="font-size:.75rem">Every Day</button>
+                <button type="button" class="btn btn-ghost btn-sm" onclick="schedSelectAll()" style="font-size:.75rem">Every Day</button>
               </div>
             </div>
             <div class="form-row"><label>Interval</label><select id="schedInterval">
@@ -688,13 +670,18 @@ static const std::string kEmbeddedDashboardHtml =
             <div class="form-row"><label>Start Time</label><input id="schedStart" type="time" value="02:00"></div>
             <div class="form-row"><label>End Time</label><input id="schedEnd" type="time" value="06:00"></div>
           </div>
-        </div>
-        <div style="display:flex;gap:.5rem;flex-wrap:wrap;margin-top:1rem">
-          <button class="btn btn-primary" onclick="savePlan()">Save Plan</button>
-          <button class="btn btn-ghost" onclick="runPlanFromForm()">Run Now</button>
+          <div style="display:flex;gap:.5rem;flex-wrap:wrap;margin-top:1rem">
+            <button type="button" class="btn btn-ghost btn-sm" onclick="runPlanFromForm()">Run Now</button>
+          </div>
         </div>
         <div id="planFormMsg" style="margin-top:.4rem"></div>
       </div>
+    </div>
+
+    <div id="bkWizardFooter" class="panel-card" style="margin-top:1rem;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:.75rem">
+      <button type="button" class="btn btn-ghost btn-sm" id="bkWizardBackBtn" onclick="bkWizardBack()">Back</button>
+      <div style="flex:1"></div>
+      <button type="button" class="btn btn-primary btn-sm" id="bkWizardNextBtn" onclick="bkWizardNext()">Next</button>
     </div>
   </div>
 
@@ -782,8 +769,7 @@ static const std::string kEmbeddedDashboardHtml =
       <div id="remoteSnapshotsContent" class="recover-table-wrap detail">Open this tab or click Refresh list to load snapshots.</div>
     </div>
 
-)_BE2_" +
-  R"_BE3_(    <div class="panel-card recover-browser-card" id="diskVolumesPanel" style="display:none">
+    <div class="panel-card recover-browser-card" id="diskVolumesPanel" style="display:none">
       <h3>Disk snapshot volumes</h3>
       <p class="detail">This disk snapshot contains multiple volume backups. Select a volume to open its file browser, or use the disk manifest directly for a full-disk restore.</p>
       <div id="diskVolumesContent"></div>
@@ -795,7 +781,8 @@ static const std::string kEmbeddedDashboardHtml =
       <div class="recover-browser-toolbar">
         <button type="button" class="btn btn-ghost btn-sm" id="manifestUpBtn" onclick="manifestBrowseUp()" disabled>Up</button>
         <input type="text" id="manifestPathDisplay" class="recover-path-input" readonly value="" placeholder="Select a volume snapshot above">
-        <input type="text" id="manifestFilterBox" class="recover-filter-input" placeholder="Filter by name" oninput="renderManifestBrowseTable()">
+)_BE2_" +
+  R"_BE3_(        <input type="text" id="manifestFilterBox" class="recover-filter-input" placeholder="Filter by name" oninput="renderManifestBrowseTable()">
         <button type="button" class="btn btn-ghost btn-sm" onclick="refreshManifestBrowse()">Refresh</button>
       </div>
       <div class="form-grid" style="margin-top:.75rem">
@@ -969,8 +956,7 @@ static const std::string kEmbeddedDashboardHtml =
           <label for="licKey">License key (manual)</label>
           <input id="licKey" type="text" placeholder="BSAFE-XXXX-XXXX-XXXX-XXXX" spellcheck="false" autocomplete="off">
         </div>
-)_BE3_" +
-  R"_BE4_(        <div class="form-row" id="licDontVerifyRow" style="display:none" title="Shown when the Manager server has registry DWORD HKLM SOFTWARE bsafe Manager ShowLicenseDontVerifyCert = 1">
+        <div class="form-row" id="licDontVerifyRow" style="display:none" title="Shown when the Manager server has registry DWORD HKLM SOFTWARE bsafe Manager ShowLicenseDontVerifyCert = 1">
           <label style="display:flex;align-items:center;gap:.4rem;text-transform:none;letter-spacing:0;color:var(--text)"><input id="licDontVerify" type="checkbox"> Don't verify cert (dev only)</label>
         </div>
       </div>
@@ -986,7 +972,8 @@ static const std::string kEmbeddedDashboardHtml =
   <!-- Commands sub-tab -->
   <div class="mtab-panel" id="mtabCommands">
     <h3 class="agent-landing-title">Remote commands</h3>
-    <p class="agent-landing-sub">Queue work on the agent. The table shows status, output, and delivery. Press Enter in the form to queue immediately.</p>
+)_BE3_" +
+  R"_BE4_(    <p class="agent-landing-sub">Queue work on the agent. The table shows status, output, and delivery. Press Enter in the form to queue immediately.</p>
     <div class="panel-card cmd-compose-card" id="machCmdSection">
       <div class="cmd-compose-head">
         <h3>Queue a command</h3>
@@ -1085,6 +1072,20 @@ static const std::string kEmbeddedDashboardHtml =
     <div class="modal-actions">
       <button class="btn btn-ghost btn-sm" onclick="closeSchedEditModal()">Cancel</button>
       <button class="btn btn-primary btn-sm" onclick="saveSchedEditModal()">Save</button>
+    </div>
+  </div>
+</div>
+
+<!-- Save plan progress modal: shown while plan_add / plan_update is in flight on the agent. -->
+<div class="modal-overlay" id="savePlanModal" role="dialog" aria-modal="true" aria-labelledby="savePlanModalTitle" aria-busy="true">
+  <div class="modal-card save-plan-modal-card">
+    <div class="modal-title" id="savePlanModalTitle">Saving plan</div>
+    <div class="save-plan-modal-body">
+      <span class="recover-spinner" aria-hidden="true"></span>
+      <div class="save-plan-modal-text">
+        <div id="savePlanModalMsg">Saving plan to destination...</div>
+        <div class="detail save-plan-modal-dest" id="savePlanModalDest"></div>
+      </div>
     </div>
   </div>
 </div>
@@ -1583,6 +1584,13 @@ table.cmd-queue-table tbody td { vertical-align:top; }
 .modal-title { font-size:1rem; font-weight:600; margin-bottom:.65rem; color:var(--text-bright); }
 .modal-actions { display:flex; gap:.5rem; justify-content:flex-end; margin-top:.75rem; }
 
+/* Save plan progress modal: spinner + status while plan is being written to the agent repo. */
+.save-plan-modal-card { width:min(440px,92vw); }
+.save-plan-modal-body { display:flex; align-items:center; gap:.85rem; padding:.25rem 0 .15rem; }
+.save-plan-modal-text { display:flex; flex-direction:column; gap:.2rem; min-width:0; }
+.save-plan-modal-text > div:first-child { font-size:.92rem; color:var(--text-bright); }
+.save-plan-modal-dest { font-size:.78rem; color:var(--muted); word-break:break-all; }
+
 /* ---- Bulk select ---- */
 .bulk-bar { background:rgba(18, 20, 40, 0.55); border:1px solid rgba(59, 130, 246, 0.45); border-radius:.75rem; padding:.65rem 1rem; margin-bottom:1rem; display:flex; align-items:center; gap:.75rem; flex-wrap:wrap; }
 .bulk-bar .count { font-weight:600; color:var(--accent); }
@@ -1762,7 +1770,8 @@ table.cmd-queue-table tbody td { vertical-align:top; }
   color:var(--muted);
 }
 #panelMachine .mtab:hover {
-  color:var(--text-bright);
+)_BE1_" +
+  R"_BE2_(  color:var(--text-bright);
   background:var(--surface-hover);
 }
 #panelMachine .mtab.active {
@@ -1778,8 +1787,7 @@ table.cmd-queue-table tbody td { vertical-align:top; }
 }
 #panelMachine #machAgentActions .actions-row { margin-top:0; }
 #panelMachine #machAgentActions .actions-row .btn-outline-danger {
-)_BE1_" +
-  R"_BE2_(  padding:.5rem 1rem;
+  padding:.5rem 1rem;
   font-size:.875rem;
   font-weight:600;
   background:var(--red-soft);
@@ -3720,20 +3728,287 @@ function ipcKvHtml(obj) {
 }
 
 // ---------------------------------------------------------------------------
-// Backup sub-navigation
+// Backup wizard (Start › Where › What › When › Plans)
 // ---------------------------------------------------------------------------
-var bkCurrentView = 'home';
+/** 0 intro, 1 locations, 2 plan what, 3 plan when, 4 list */
+var bkWizardStep = 0;
 var cachedDestinations = [];
 var planVolumes = [];
 var editingPlanName = '';
 /** When opening Edit Plan from the list, select this repo in planDest after locations load. */
 var pendingPlanEditRepo = '';
+var bkPlanEncryptHooked = false;
+
+function bkWizardSkipToPlans() {
+  bkWizardShowStep(4);
+}
+
+function bkPlanRefreshTitles() {
+  var titleEl = document.getElementById('planFormTitle');
+  var subEl = document.getElementById('planFormSub');
+  var editing = !!editingPlanName;
+  if (bkWizardStep === 2) {
+    if (titleEl) titleEl.textContent = editing ? 'Edit plan: what to back up' : 'What to back up';
+    if (subEl) subEl.textContent = 'Pick the repository for this plan, retention, volumes, and optional encryption.';
+  } else if (bkWizardStep === 3) {
+    if (titleEl) titleEl.textContent = editing ? 'Edit plan: when to back up' : 'When to back up';
+    if (subEl) subEl.textContent = 'Set the schedule. After you save, you can run immediately from the plan list; otherwise the first run is at the next scheduled time.';
+  }
+}
+
+function bkWizardShowStep(step) {
+  bkWizardStep = step;
+  var ids = ['bkHome', 'bkDest', 'bkPlanForm', 'bkPlanList'];
+  for (var i = 0; i < ids.length; i++) {
+    var el = document.getElementById(ids[i]);
+    if (el) el.style.display = 'none';
+  }
+  var whatEl = document.getElementById('bkPlanStepWhat');
+  var whenEl = document.getElementById('bkPlanStepWhen');
+  if (whatEl) whatEl.style.display = '';
+  if (whenEl) whenEl.style.display = 'none';
+
+  if (step === 0) {
+    var h = document.getElementById('bkHome');
+    if (h) h.style.display = '';
+  } else if (step === 1) {
+    var d = document.getElementById('bkDest');
+    if (d) d.style.display = '';
+  } else if (step === 2) {
+    var pf = document.getElementById('bkPlanForm');
+    if (pf) pf.style.display = '';
+    if (whatEl) whatEl.style.display = '';
+    if (whenEl) whenEl.style.display = 'none';
+    bkPlanRefreshTitles();
+    bkPreparePlanFormPanel();
+  } else if (step === 3) {
+    var pf3 = document.getElementById('bkPlanForm');
+    if (pf3) pf3.style.display = '';
+    if (whatEl) whatEl.style.display = 'none';
+    if (whenEl) whenEl.style.display = '';
+    bkPlanRefreshTitles();
+  } else if (step === 4) {
+    var pl = document.getElementById('bkPlanList');
+    if (pl) pl.style.display = '';
+    loadRemotePlans();
+  }
+
+  bkWizardUpdateCrumb();
+  bkWizardUpdateFooter();
+}
+
+function ensurePlanFormEncryptHook() {
+  if (bkPlanEncryptHooked) return;
+  var enc = document.getElementById('planEncrypt');
+  if (!enc) return;
+  enc.addEventListener('change', function () {
+    var row = document.getElementById('planEncryptPwRow');
+    if (row) row.style.display = this.checked ? '' : 'none';
+    bkWizardUpdateFooter();
+  });
+  bkPlanEncryptHooked = true;
+}
+
+function bkPreparePlanFormPanel() {
+  ensurePlanFormEncryptHook();
+  populatePlanDestDropdown().then(function () {
+    if (pendingPlanEditRepo) {
+      var sel = document.getElementById('planDest');
+      var want = pendingPlanEditRepo;
+      pendingPlanEditRepo = '';
+      if (sel && want) {
+        sel.value = want;
+        if (sel.value !== want) {
+          for (var j = 0; j < sel.options.length; j++) {
+            if (String(sel.options[j].value).toLowerCase() === want.toLowerCase()) {
+              sel.value = sel.options[j].value;
+              break;
+            }
+          }
+        }
+      }
+    }
+    loadPlanDiskVolumes();
+    bkWizardUpdateFooter();
+  });
+  var sel = document.getElementById('planDest');
+  if (sel && !sel._bkFooterHook) {
+    sel._bkFooterHook = true;
+    sel.addEventListener('change', bkWizardUpdateFooter);
+  }
+  ['planName', 'planKeepDays', 'planEncryptPw'].forEach(function (id) {
+    var el = document.getElementById(id);
+    if (el && !el._bkFh) {
+      el._bkFh = true;
+      el.addEventListener('input', bkWizardUpdateFooter);
+    }
+  });
+  var trans = document.getElementById('planTransient');
+  if (trans && !trans._bkFh) {
+    trans._bkFh = true;
+    trans.addEventListener('change', bkWizardUpdateFooter);
+  }
+  var ptype = document.getElementById('planType');
+  if (ptype && !ptype._bkFh) {
+    ptype._bkFh = true;
+    ptype.addEventListener('change', bkWizardUpdateFooter);
+  }
+}
+
+function bkWizardUpdateCrumb() {
+  var crumb = document.getElementById('bkCrumb');
+  if (!crumb) return;
+  var esc = function (s) { return String(s).replace(/"/g, '&quot;'); };
+  var link = function (step, label) {
+    return '<a href="#" class="bc-link" onclick="bkWizardShowStep(' + step + ');return false">' + esc(label) + '</a>';
+  };
+  var sep = '<span class="bc-sep">&#8250;</span>';
+  var cur = function (t) { return '<span class="bc-current">' + esc(t) + '</span>'; };
+  if (bkWizardStep === 0) {
+    crumb.innerHTML = cur('Start');
+    return;
+  }
+  var parts = [link(0, 'Start')];
+  parts.push(sep);
+  parts.push(bkWizardStep === 1 ? cur('Where') : link(1, 'Where'));
+  parts.push(sep);
+  parts.push(bkWizardStep === 2 ? cur('What') : link(2, 'What'));
+  parts.push(sep);
+  parts.push(bkWizardStep === 3 ? cur('When') : link(3, 'When'));
+  parts.push(sep);
+  parts.push(bkWizardStep === 4 ? cur('Plans') : link(4, 'Plans'));
+  crumb.innerHTML = parts.join('');
+}
+
+function bkWizardCanAdvanceDestination() {
+  var name = (document.getElementById('destAddName') && document.getElementById('destAddName').value || '').trim();
+  var repo = (document.getElementById('destAddRepo') && document.getElementById('destAddRepo').value || '').trim();
+  if (name && repo) return true;
+  return !!(cachedDestinations && cachedDestinations.length);
+}
+
+function bkWizardPlanRepoTrimmed() {
+  var sel = document.getElementById('planDest');
+  return (sel && sel.value || '').trim();
+}
+
+function bkWizardCanAdvancePlanWhat() {
+  return !!bkWizardPlanRepoTrimmed();
+}
+
+function bkWizardCanSavePlanForm() {
+  var repo = bkWizardPlanRepoTrimmed();
+  if (!repo) return false;
+  var enc = document.getElementById('planEncrypt');
+  var encrypt = enc && enc.checked;
+  var encPw = (document.getElementById('planEncryptPw') && document.getElementById('planEncryptPw').value || '').trim();
+  if (encrypt && encPw.length > 0 && encPw.length < 8) return false;
+  return true;
+}
+
+function bkWizardUpdateFooter() {
+  var backBtn = document.getElementById('bkWizardBackBtn');
+  var nextBtn = document.getElementById('bkWizardNextBtn');
+  if (!backBtn || !nextBtn) return;
+  backBtn.disabled = bkWizardStep === 0;
+  if (bkWizardStep === 0) {
+    nextBtn.textContent = 'Next';
+    nextBtn.disabled = false;
+  } else if (bkWizardStep === 1) {
+    nextBtn.textContent = 'Next';
+    nextBtn.disabled = !bkWizardCanAdvanceDestination();
+  } else if (bkWizardStep === 2) {
+    nextBtn.textContent = 'Next';
+    nextBtn.disabled = !bkWizardCanAdvancePlanWhat();
+  } else if (bkWizardStep === 3) {
+    nextBtn.textContent = 'Save plan';
+    nextBtn.disabled = !bkWizardCanSavePlanForm();
+  } else if (bkWizardStep === 4) {
+    nextBtn.textContent = 'Refresh';
+    nextBtn.disabled = false;
+  } else {
+    nextBtn.textContent = 'Next';
+    nextBtn.disabled = true;
+  }
+}
+
+async function bkWizardTryAdvanceDestination() {
+  var name = (document.getElementById('destAddName') && document.getElementById('destAddName').value || '').trim();
+  var repo = (document.getElementById('destAddRepo') && document.getElementById('destAddRepo').value || '').trim();
+  if (name && repo) {
+    await saveDestination();
+    await refreshDestinationsCacheQuiet();
+    if (!cachedDestinations.length) {
+      showToast('Fix location errors or save the location before continuing.', 'error');
+      return false;
+    }
+    return true;
+  }
+  await refreshDestinationsCacheQuiet();
+  if (!cachedDestinations.length) {
+    showToast('Add and save at least one backup location before continuing.', 'info');
+    return false;
+  }
+  return true;
+}
+
+async function bkWizardNext() {
+  switch (bkWizardStep) {
+    case 0:
+      bkWizardShowStep(1);
+      loadRemoteDestinations();
+      return;
+    case 1:
+      if (!(await bkWizardTryAdvanceDestination())) return;
+      editingPlanName = '';
+      pendingPlanEditRepo = '';
+      resetPlanForm();
+      bkWizardShowStep(2);
+      return;
+    case 2:
+      if (!bkWizardCanAdvancePlanWhat()) return;
+      bkWizardShowStep(3);
+      return;
+    case 3: {
+      var ok = await savePlan();
+      if (!ok) return;
+      bkWizardShowStep(4);
+      return;
+    }
+    case 4:
+      await loadRemotePlans();
+      return;
+    default:
+      return;
+  }
+}
+
+function bkWizardBack() {
+  switch (bkWizardStep) {
+    case 0:
+      return;
+    case 1:
+      bkWizardShowStep(0);
+      return;
+    case 2:
+      bkWizardShowStep(1);
+      return;
+    case 3:
+      bkWizardShowStep(2);
+      return;
+    case 4:
+      bkWizardShowStep(0);
+      return;
+    default:
+      return;
+  }
+}
 
 function bkNewPlan() {
   editingPlanName = '';
   pendingPlanEditRepo = '';
   resetPlanForm();
-  bkShowView('planForm');
+  bkWizardShowStep(2);
 }
 
 function resetPlanForm() {
@@ -3761,51 +4036,14 @@ function resetPlanForm() {
 }
 
 function bkShowView(view) {
-  bkCurrentView = view;
-  var views = ['bkHome', 'bkDest', 'bkPlanList', 'bkPlanForm'];
-  for (var i = 0; i < views.length; i++) {
-    var el = document.getElementById(views[i]);
-    if (el) el.style.display = 'none';
-  }
-  var crumb = document.getElementById('bkCrumb');
-  if (view === 'home') {
-    document.getElementById('bkHome').style.display = '';
-    if (crumb) crumb.innerHTML = '<span class="bc-current">Backup</span>';
-  } else if (view === 'dest') {
-    document.getElementById('bkDest').style.display = '';
-    if (crumb) crumb.innerHTML = '<a href="#" class="bc-link" onclick="bkShowView(\'home\');return false">Backup</a><span class="bc-sep">&#8250;</span><span class="bc-current">Locations</span>';
+  if (view === 'home') bkWizardShowStep(0);
+  else if (view === 'dest') {
+    bkWizardShowStep(1);
     loadRemoteDestinations();
   } else if (view === 'planList') {
-    document.getElementById('bkPlanList').style.display = '';
-    if (crumb) crumb.innerHTML = '<a href="#" class="bc-link" onclick="bkShowView(\'home\');return false">Backup</a><span class="bc-sep">&#8250;</span><span class="bc-current">List</span>';
-    loadRemotePlans();
+    bkWizardShowStep(4);
   } else if (view === 'planForm') {
-    document.getElementById('bkPlanForm').style.display = '';
-    if (crumb) crumb.innerHTML = '<a href="#" class="bc-link" onclick="bkShowView(\'home\');return false">Backup</a><span class="bc-sep">&#8250;</span><span class="bc-current">Plan</span>';
-    var titleEl = document.getElementById('planFormTitle');
-    if (titleEl) titleEl.textContent = editingPlanName ? 'Edit Plan: ' + editingPlanName : 'Create Plan';
-    populatePlanDestDropdown().then(function () {
-      if (pendingPlanEditRepo) {
-        var sel = document.getElementById('planDest');
-        var want = pendingPlanEditRepo;
-        pendingPlanEditRepo = '';
-        if (sel && want) {
-          sel.value = want;
-          if (sel.value !== want) {
-            for (var j = 0; j < sel.options.length; j++) {
-              if (String(sel.options[j].value).toLowerCase() === want.toLowerCase()) {
-                sel.value = sel.options[j].value;
-                break;
-              }
-            }
-          }
-        }
-      }
-      loadPlanDiskVolumes();
-    });
-    document.getElementById('planEncrypt').onchange = function () {
-      document.getElementById('planEncryptPwRow').style.display = this.checked ? '' : 'none';
-    };
+    bkWizardShowStep(2);
   }
 }
 
@@ -3835,6 +4073,7 @@ async function loadRemoteDestinations() {
   var parsed = ipcDataArray(r);
   cachedDestinations = parsed;
   recoverPopulateDestDropdown();
+  bkWizardUpdateFooter();
   if (!parsed.length) {
     el.innerHTML = '<span class="detail" style="color:var(--muted)">No locations configured.</span>';
     return;
@@ -3848,7 +4087,8 @@ async function loadRemoteDestinations() {
     var pSafe = jsAttrString(p);
     h += '<tr><td style="font-weight:600">' + escHtml(n) + '</td>';
     h += '<td style="word-break:break-all">' + escHtml(p) + '</td>';
-    h += '<td><button class="btn btn-ghost btn-sm" onclick="editDest(\'' + nSafe + '\',\'' + pSafe + '\')">Edit</button> ';
+)_BE5_" +
+  R"_BE6_(    h += '<td><button class="btn btn-ghost btn-sm" onclick="editDest(\'' + nSafe + '\',\'' + pSafe + '\')">Edit</button> ';
     h += '<button class="btn btn-danger btn-sm" onclick="deleteDest(\'' + nSafe + '\')">Delete</button></td></tr>';
   }
   h += '</tbody></table>';
@@ -3988,8 +4228,7 @@ async function deleteDest(name) {
 async function getEffectiveBackupRepo() {
   var ag = agents.find(function (a) { return a.machine === selMachine; });
   var repo = (ag && ag.repo) ? String(ag.repo).trim() : '';
-)_BE5_" +
-  R"_BE6_(  if (repo) return { repo: repo };
+  if (repo) return { repo: repo };
   var rr = await refreshDestinationsCacheQuiet();
   if (!rr.ok) return { repo: '', listError: rr.error };
   for (var i = 0; i < cachedDestinations.length; i++) {
@@ -4167,7 +4406,8 @@ async function populatePlanDestDropdown() {
     var d = cachedDestinations[i];
     var opt = document.createElement('option');
     opt.value = d.repo || d.Repo || d.path || d.Path || '';
-    opt.textContent = (d.name || d.Name || '') + ' (' + opt.value + ')';
+)_BE6_" +
+  R"_BE7_(    opt.textContent = (d.name || d.Name || '') + ' (' + opt.value + ')';
     sel.appendChild(opt);
   }
   if (!cachedDestinations.length) {
@@ -4345,8 +4585,27 @@ function getScheduleString() {
   var end = document.getElementById('schedEnd').value || '06:00';
   // Match Agent and scheduler: custom mode with 24h = once per day on selected days; window must be HH:MM-HH:MM.
   if (interval === 'daily') return days.join(',') + '@24h@' + start + '-' + end;
-)_BE6_" +
-  R"_BE7_(  return days.join(',') + '@' + interval + '@' + start + '-' + end;
+  return days.join(',') + '@' + interval + '@' + start + '-' + end;
+}
+
+function showSavePlanProgress(name, repo, isUpdate) {
+  var modal = document.getElementById('savePlanModal');
+  if (!modal) return;
+  var titleEl = document.getElementById('savePlanModalTitle');
+  var msgEl = document.getElementById('savePlanModalMsg');
+  var destEl = document.getElementById('savePlanModalDest');
+  if (titleEl) titleEl.textContent = isUpdate ? 'Updating plan' : 'Saving plan';
+  if (msgEl) msgEl.textContent = (isUpdate ? 'Updating plan "' : 'Saving plan "') + (name || 'default') + '" to destination...';
+  if (destEl) destEl.textContent = repo || '';
+  modal.classList.add('show');
+  modal.setAttribute('aria-hidden', 'false');
+}
+
+function hideSavePlanProgress() {
+  var modal = document.getElementById('savePlanModal');
+  if (!modal) return;
+  modal.classList.remove('show');
+  modal.setAttribute('aria-hidden', 'true');
 }
 
 async function savePlan() {
@@ -4361,18 +4620,26 @@ async function savePlan() {
   var schedule = getScheduleString();
   var volume = planVolumes.join(',');
 
-  if (!repo) { if (msgEl) msgEl.innerHTML = '<div class="msg-err">Select a location.</div>'; return; }
-  if (encrypt === '1' && encPw.length < 8) { if (msgEl) msgEl.innerHTML = '<div class="msg-err">Encryption password must be at least 8 characters.</div>'; return; }
+  if (!repo) { if (msgEl) msgEl.innerHTML = '<div class="msg-err">Select a location.</div>'; return false; }
+  if (encrypt === '1' && encPw.length > 0 && encPw.length < 8) { if (msgEl) msgEl.innerHTML = '<div class="msg-err">Encryption password must be at least 8 characters.</div>'; return false; }
 
-  var verb = editingPlanName ? 'plan_update' : 'plan_add';
+  var isUpdate = !!editingPlanName;
+  var verb = isUpdate ? 'plan_update' : 'plan_add';
   var fields = { repo: repo, name: name, type: type, keepDays: keepDays, volume: volume, includeTransient: transient };
   if (schedule) fields.scheduleTimeUtc = schedule;
   if (encrypt === '1') { fields.encrypt = '1'; fields.password = encPw; }
 
-  var r = await agentIpc(verb, fields);
-  if (!r.ok) { if (msgEl) msgEl.innerHTML = '<div class="msg-err">' + escHtml(r.error || r.message || 'Failed') + '</div>'; return; }
+  showSavePlanProgress(name, repo, isUpdate);
+  var r;
+  try {
+    r = await agentIpc(verb, fields);
+  } finally {
+    hideSavePlanProgress();
+  }
+  if (!r.ok) { if (msgEl) msgEl.innerHTML = '<div class="msg-err">' + escHtml(r.error || r.message || 'Failed') + '</div>'; return false; }
   if (msgEl) msgEl.innerHTML = '<div class="msg-ok">Plan saved.</div>';
   showToast('Plan "' + name + '" saved.', 'success');
+  return true;
 }
 
 async function runPlanFromForm() {
@@ -4481,7 +4748,8 @@ function repoSubpathFromAgentFullPath(repoRoot, fullPath) {
   var fl = f.toLowerCase();
   if (fl === rl) return '';
   if (!fl.startsWith(rl + '/')) return null;
-  return f.substring(r.length + 1);
+)_BE7_" +
+  R"_BE8_(  return f.substring(r.length + 1);
 }
 
 function remoteFsIpcBrowseFields() {
@@ -4680,8 +4948,7 @@ function remoteFsRenderBstSearchResults(items) {
     wrap.innerHTML = '<span class="detail" style="color:var(--muted)">No bsafe.bst found under this folder.</span>';
     return;
   }
-)_BE7_" +
-  R"_BE8_(  items.sort(function (a, b) {
+  items.sort(function (a, b) {
     return String(a.path || '').localeCompare(String(b.path || ''), undefined, { sensitivity: 'base' });
   });
   var h = '<table class="recover-file-table remote-fs-table"><thead><tr><th>File</th><th>Path</th><th>Size</th><th>Modified</th></tr></thead><tbody>';
@@ -4824,7 +5091,8 @@ function remoteFsApplyCurrentFolder() {
     return;
   }
   var inp = document.getElementById(remoteFsTargetInputId);
-  if (inp) inp.value = remoteFsCurrentPath;
+)_BE8_" +
+  R"_BE9_(  if (inp) inp.value = remoteFsCurrentPath;
   closeRemoteFsModal();
   showToast('Folder path applied.', 'success');
 }
@@ -5030,8 +5298,7 @@ function ensureManifestBrowseDelegate() {
     var type = tr.getAttribute('data-type') || 'file';
     var name = decodeURIComponent(tr.getAttribute('data-name') || '');
     recoverBrowseSelected = { path: path, type: type, name: name };
-)_BE8_" +
-  R"_BE9_(    Array.prototype.forEach.call(wrap.querySelectorAll('tr.recover-manifest-row'), function (x) { x.classList.remove('recover-row-selected'); });
+    Array.prototype.forEach.call(wrap.querySelectorAll('tr.recover-manifest-row'), function (x) { x.classList.remove('recover-row-selected'); });
     tr.classList.add('recover-row-selected');
   });
   wrap.addEventListener('dblclick', function (ev) {
@@ -5159,7 +5426,8 @@ function repoJoinSubpath(base, name) {
 
 async function browseRepo() {
   var el = document.getElementById('repoBrowseContent');
-  var upBtn = document.getElementById('repoBrowseUpBtn');
+)_BE9_" +
+  R"_BE10_(  var upBtn = document.getElementById('repoBrowseUpBtn');
   if (!el) return;
   el.innerHTML = '<span style="color:var(--muted)">Loading...</span>';
   var repo = recoverEffectiveRepo();
@@ -5312,8 +5580,7 @@ async function loadRemoteEmailConfig() {
   if (!r.ok) { if (msgEl) msgEl.innerHTML = '<div class="msg-err">' + escHtml(r.error || 'Failed') + '</div>'; return; }
   var f = r.fields || {};
   var setVal = function (id, val) { var el = document.getElementById(id); if (el) el.value = val || ''; };
-)_BE9_" +
-  R"_BE10_(  setVal('reportEmailTo', f.to);
+  setVal('reportEmailTo', f.to);
   setVal('reportEmailFrom', f.from);
   setVal('reportSmtpHost', f.smtpHost);
   setVal('reportSmtpPort', f.smtpPort || '587');
@@ -5421,7 +5688,8 @@ async function loadRemoteLicenseStatus() {
 
 // ---------------------------------------------------------------------------
 // Render: machine detail panel
-// ---------------------------------------------------------------------------
+)_BE10_" +
+  R"_BE11_(// ---------------------------------------------------------------------------
 function renderMachinePanel() {
   var m = selMachine;
   if (!m) return;
@@ -5536,8 +5804,7 @@ function renderMachinePanel() {
   if (!mr.length) {
     rh = '<div class="empty">No reports for this machine.</div>';
   } else {
-)_BE10_" +
-  R"_BE11_(    rh = '<table><thead><tr><th>Time</th><th>Op</th><th>Result</th><th>Volume</th><th>Duration</th><th>Bytes</th></tr></thead><tbody>';
+    rh = '<table><thead><tr><th>Time</th><th>Op</th><th>Result</th><th>Volume</th><th>Duration</th><th>Bytes</th></tr></thead><tbody>';
     for (var i = 0; i < Math.min(mr.length, 30); i++) {
       var r = mr[i];
       rh += '<tr><td>' + fmtTs(r.finished) + '</td><td>' + escHtml(r.operation) + '</td><td>' + badge(r.result) + '</td><td>' + escHtml(r.volume || '') + '</td><td>' + fmtDur(r.duration_seconds) + '</td><td>' + fmtSize(r.bytes_processed) + '</td></tr>';
@@ -5690,7 +5957,8 @@ function showTab(name, navEl, navOpts) {
   closeSidebar();
   var panels = document.querySelectorAll('.panel');
   for (var i = 0; i < panels.length; i++) panels[i].classList.remove('active');
-  var target = document.getElementById('panel' + name.charAt(0).toUpperCase() + name.slice(1));
+)_BE11_" +
+  R"_BE12_(  var target = document.getElementById('panel' + name.charAt(0).toUpperCase() + name.slice(1));
   if (target) target.classList.add('active');
 
   var links = document.querySelectorAll('.sidebar-nav a');
@@ -5880,8 +6148,7 @@ async function queueLicenseRefresh() {
   await queueRemoteCommand('license-refresh', args.join(' '), 'licMsg');
 }
 
-)_BE11_" +
-  R"_BE12_(async function queueLicenseStatus() {
+async function queueLicenseStatus() {
   await queueRemoteCommand('license-status', '', 'licMsg');
 }
 
@@ -6008,7 +6275,8 @@ async function disconnectMachine(scope, purgeReports) {
   disconnectInFlight = true;
   var reqId = mkReqId();
   try {
-    var url = API + '/agents/' + encodeURIComponent(machineToRemove);
+)_BE12_" +
+  R"_BE13_(    var url = API + '/agents/' + encodeURIComponent(machineToRemove);
     var qs = [];
     qs.push('scope=' + encodeURIComponent(mode));
     if (mode === 'plan') qs.push('plan=' + encodeURIComponent(planToRemove));
@@ -6153,8 +6421,7 @@ async function saveSchedEditModal() {
   }
   var res = await api('POST', API + '/commands/' + encodeURIComponent(schedEditCommandId) + '/reschedule', { schedule_utc: utcVal });
   if (!res.ok) {
-)_BE12_" +
-  R"_BE13_(    document.getElementById('schedEditMsg').innerHTML = '<div class="msg-err">' + (res.error || 'Edit schedule failed') + '</div>';
+    document.getElementById('schedEditMsg').innerHTML = '<div class="msg-err">' + (res.error || 'Edit schedule failed') + '</div>';
     return;
   }
   closeSchedEditModal();
@@ -6264,7 +6531,8 @@ async function loadUsers() {
 
 async function addUser() {
   var u = document.getElementById('newUser').value.trim();
-  var p = document.getElementById('newUserPw').value;
+)_BE13_" +
+  R"_BE14_(  var p = document.getElementById('newUserPw').value;
   var r = document.getElementById('newUserRole').value;
   var sm = document.getElementById('newUserScopeMachines').value.trim();
   var sg = document.getElementById('newUserScopeGroups').value.trim();
@@ -6411,8 +6679,7 @@ async function delGroupMember(group, machine) {
   }
   if (!confirm('Remove "' + machine + '" from site "' + siteDisplayName(group) + '"? It will return to Default.')) return;
   var res = await api('DELETE', API + '/groups/memberships?group=' + encodeURIComponent(group) + '&machine=' + encodeURIComponent(machine));
-)_BE13_" +
-  R"_BE14_(  if (!res.ok) { umsg(res.error || 'Update failed.', 'err'); return; }
+  if (!res.ok) { umsg(res.error || 'Update failed.', 'err'); return; }
   umsg('Server returned to Default.', 'ok');
   loadGroups();
 }
@@ -6580,7 +6847,8 @@ async function loadSettings() {
     applyLicenseDontVerifyVisibilityFromSettings();
     updateLicServerUrlDisplay();
     updatePortalTopbarIndicator();
-    if (!portalJwtConfigured) {
+)_BE14_" +
+  R"_BE15_(    if (!portalJwtConfigured) {
       portalAccountLicenses = [];
     }
     var ov = document.getElementById('portalOverviewBox');
@@ -6752,8 +7020,7 @@ function rebuildLicKeyPortalSelect() {
     var opt = document.createElement('option');
     opt.value = ak;
     opt.textContent = (L.planName || L.planId || 'License') + ' | ' + ak.slice(0, 14) + '...';
-)_BE14_" +
-  R"_BE15_(    sel.appendChild(opt);
+    sel.appendChild(opt);
   }
   if (sel.options.length === 1) {
     placeholder.textContent = 'No licenses loaded - open Settings and click Refresh overview (or type the key below)';
@@ -6913,7 +7180,8 @@ function doLogout() {
 
 var _refreshTimer = null;
 function debouncedRefresh() {
-  if (_refreshTimer) clearTimeout(_refreshTimer);
+)_BE15_" +
+  R"_BE16_(  if (_refreshTimer) clearTimeout(_refreshTimer);
   _refreshTimer = setTimeout(function () { _refreshTimer = null; refresh(); }, 500);
 }
 
@@ -7056,7 +7324,7 @@ function setupGlobalSearch() {
 
   dashWsConnect();
 })();
-)_BE15_";
+)_BE16_";
 
 static const unsigned char kEmbeddedBannerPng_data[] = {
   0x89,0x50,0x4e,0x47,0x0d,0x0a,0x1a,0x0a,0x00,0x00,0x00,0x0d,0x49,0x48,0x44,0x52,0x00,0x00,0x05,0x90,

@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
-  <Import Project="$(MSBuildThisFileDirectory)build\Bsafe.Artifacts.props" Condition="Exists('$(MSBuildThisFileDirectory)build\Bsafe.Artifacts.props')" />
+  <Import Project="$(MSBuildThisFileDirectory)Bsafe.Artifacts.props" Condition="Exists('$(MSBuildThisFileDirectory)Bsafe.Artifacts.props')" />
 
   <!-- Version: four-part x.y.z.build for Windows VERSIONINFO. Bump for each shipped build.
        Resolution order (first non-empty wins):

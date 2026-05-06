@@ -80,6 +80,8 @@ public partial class MainWindow
     private UIElement? _planListView;
     private StackPanel? _planFormPage0;
     private StackPanel? _planFormPage1;
+    private TextBlock? _planFormHeaderTitle;
+    private TextBlock? _planFormHeaderDesc;
     private bool _planRunInProgress;
     private string _lastActivityState = "";
     /// <summary>Last licenseStateEpoch from the service; null until first activity_status in this session.</summary>
@@ -125,7 +127,7 @@ public partial class MainWindow
 
         var planListHeader = BuildBackupViewHeader(
             "Backup Plans",
-            "Review saved plans, check recent status, and start a backup from the list. Use Refresh at the bottom to reload.");
+            "Start or stop backups here. If you do not run one now, the agent runs at the next scheduled time.");
         var planListListBorder = new Border
         {
             BorderBrush = new SolidColorBrush(System.Windows.Media.Color.FromArgb(50, 70, 82, 150)),
@@ -154,7 +156,12 @@ public partial class MainWindow
                 WithTopMargin(Labeled("Location", StyledInput(_addPlanDestinationCombo)), 6),
                 WithTopMargin(Labeled("Plan Name", StyledInput(_planNameBox)), 6),
                 WithTopMargin(Labeled("Plan Type", StyledInput(_planTypeBox)), 6),
-                WithTopMargin(Labeled("Keep Days", StyledInput(_planDaysBox)), 6)
+                WithTopMargin(Labeled("Keep Days", StyledInput(_planDaysBox)), 6),
+                WithTopMargin(Row(_planEncryptCheck), 6),
+                WithTopMargin(Labeled("Encryption password (stored in Windows Credential Manager for scheduled runs)", PasswordWithReveal(_planEncryptPassword)), 4),
+                WithTopMargin(_planEncryptValidationMessage, 2),
+                WithTopMargin(BuildVolumeSelectionPanel(), 6),
+                WithTopMargin(Row(_planIncludeTransientCheck), 6)
             }
         };
         _planFormPage1 = new StackPanel
@@ -162,12 +169,6 @@ public partial class MainWindow
             Visibility = Visibility.Collapsed,
             Children =
             {
-                WithTopMargin(Row(_planEncryptCheck), 4),
-                WithTopMargin(Labeled("Encryption password (stored in Windows Credential Manager for scheduled runs)", PasswordWithReveal(_planEncryptPassword)), 4),
-                WithTopMargin(_planEncryptValidationMessage, 2),
-                WithTopMargin(BuildVolumeSelectionPanel(), 6),
-                WithTopMargin(Row(_planIncludeTransientCheck), 6),
-                WithTopMargin(new TextBlock { Text = "Schedule", FontSize = 12, Foreground = new SolidColorBrush(System.Windows.Media.Color.FromArgb(180, 130, 140, 170)) }, 8),
                 WithTopMargin(BuildScheduleForm(), 4),
                 WithTopMargin(Row(
                     BtnSub("Run Plan", async (_, _) =>
@@ -180,9 +181,22 @@ public partial class MainWindow
                 ), 8)
             }
         };
-        var planFormHeader = BuildBackupViewHeader(
-            "Create or Edit Plan",
-            "Basics first, then volumes, encryption, and schedule on the next page.");
+        _planFormHeaderTitle = new TextBlock
+        {
+            FontSize = 16,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = new SolidColorBrush(System.Windows.Media.Color.FromArgb(255, 240, 244, 248)),
+            Margin = new Thickness(0, 0, 0, 4)
+        };
+        _planFormHeaderDesc = new TextBlock
+        {
+            FontSize = 12,
+            Foreground = new SolidColorBrush(System.Windows.Media.Color.FromArgb(170, 140, 150, 180)),
+            TextWrapping = TextWrapping.Wrap
+        };
+        var planFormHeader = new StackPanel { Margin = new Thickness(0, 0, 0, 12) };
+        planFormHeader.Children.Add(_planFormHeaderTitle);
+        planFormHeader.Children.Add(_planFormHeaderDesc);
         var planPagesGrid = new Grid { MinHeight = 0 };
         Grid.SetRow(_planFormPage0, 0);
         Grid.SetRow(_planFormPage1, 0);
@@ -314,6 +328,7 @@ public partial class MainWindow
 
         _backupFlow = new BackupWizardCoordinator(this, new BackupWizardOperations(this));
         ShowBackupHomeView();
+        RefreshPlanFormHeaderTexts();
         return grid;
     }
 
@@ -322,7 +337,7 @@ public partial class MainWindow
         var sp = new StackPanel();
         sp.Children.Add(new TextBlock
         {
-            Text = "Choose Backup Action",
+            Text = "Back up this machine",
             FontSize = 16,
             FontWeight = FontWeights.SemiBold,
             Foreground = new SolidColorBrush(System.Windows.Media.Color.FromArgb(255, 240, 244, 248)),
@@ -330,46 +345,39 @@ public partial class MainWindow
         });
         sp.Children.Add(new TextBlock
         {
-            Text = "Start by choosing what you want to do. Set up a location, create a plan, or review your existing backup list.",
+            Text = "Use Next to walk through where to store backups, what to include (and optional encryption), when to run, then finish on the plan list where you can start or stop a run.",
             FontSize = 12,
             Foreground = new SolidColorBrush(System.Windows.Media.Color.FromArgb(170, 140, 150, 180)),
-            Margin = new Thickness(2, 0, 0, 16),
+            Margin = new Thickness(2, 0, 0, 12),
             TextWrapping = TextWrapping.Wrap
         });
-
-        var cardRow = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 16) };
-        cardRow.Children.Add(CreateRecoverActionCard(
-            "\uE774", "Locations",
-            "Add or edit a backup location. Configure local or UNC storage and test access.",
-            true, () =>
-            {
-                ShowDestinationsView();
-                _ = LoadDestinationsAsync();
-            }));
-        cardRow.Children.Add(CreateRecoverActionCard(
-            "\uE70F", "Plan",
-            "Create or edit a backup plan. Choose retention, volumes, encryption, and schedule.",
-            true, async () =>
-            {
-                ClearPlanForm();
-                _editingPlanIndex = -1;
-                _statusText.Text = "Loading locations...";
-                await LoadDestinationsAsync();
-                SyncPlanRepoFromDestinationCombo();
-                ShowPlanFormView();
-                _statusText.Text = _addPlanDestinationCombo.Items.Count > 0 ? "Select a location and fill plan details, then Save." : "Add a location first.";
-            }));
-        cardRow.Children.Add(CreateRecoverActionCard(
-            "\uE8A5", "List",
-            "Review saved plans, check recent backup status, and start a backup from the list.",
-            true, async () =>
-            {
-                ShowPlanListView();
-                await LoadDestinationsAsync();
-                await ListPlansAsync();
-            }));
-        sp.Children.Add(cardRow);
+        sp.Children.Add(BtnSub("Skip to saved plans", async (_, _) =>
+        {
+            ShowPlanListView();
+            await LoadDestinationsAsync();
+            await ListPlansAsync();
+        }));
         return sp;
+    }
+
+    private void RefreshPlanFormHeaderTexts()
+    {
+        if (_planFormHeaderTitle == null || _planFormHeaderDesc == null)
+            return;
+        var onPlan = string.Equals(_backupFlow.CurrentView, "plan", StringComparison.OrdinalIgnoreCase);
+        if (!onPlan)
+            return;
+        var editing = _editingPlanIndex >= 0;
+        if (_backupFlow.PlanWizardSubStep == 0)
+        {
+            _planFormHeaderTitle.Text = editing ? "Edit plan: what to back up" : "What to back up";
+            _planFormHeaderDesc.Text = "Pick the repository for this plan, retention, volumes to include, and optional encryption.";
+        }
+        else
+        {
+            _planFormHeaderTitle.Text = editing ? "Edit plan: when to back up" : "When to back up";
+            _planFormHeaderDesc.Text = "Set the schedule. After you save, you can run immediately from the list; otherwise the first run happens at the next scheduled time.";
+        }
     }
 
     private static Border CreateBackupContentSurface(UIElement content)

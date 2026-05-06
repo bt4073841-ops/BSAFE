@@ -112,8 +112,8 @@ jobs:
       - name: Publish recovery UI (PE Builder MSI / copy-only bundle input)
         run: dotnet publish bsafe_ui\bsafe_ui.csproj -c Release -r win-x64 --self-contained true -p:BSAFE_RECOVERY_MEDIA=true -o artifacts\staging\pe-builder-recovery-publish -v minimal
 
-      - name: dotnet test (BuildIntegrity + CLI golden + script checks)
-        run: dotnet test tests\BSAFE.BuildIntegrity.Tests\BSAFE.BuildIntegrity.Tests.csproj -c Release --verbosity normal --results-directory "${{ github.workspace }}/artifacts/ci-test-results" --logger "trx;LogFileName=windows-msbuild.trx"
+      - name: dotnet test (BuildIntegrity + Agent UI wizard)
+        run: dotnet test tests\BSAFE.BuildIntegrity.Tests\BSAFE.BuildIntegrity.Tests.csproj -c Release --verbosity normal --results-directory "${{ github.workspace }}/artifacts/ci-test-results" --logger "trx;LogFileName=windows-msbuild.trx" && dotnet test tests\BSAFE.BsafeUi.Wizard.Tests\BSAFE.BsafeUi.Wizard.Tests.csproj -c Release --verbosity normal --results-directory "${{ github.workspace }}/artifacts/ci-test-results" --logger "trx;LogFileName=bsafe-ui-wizard.trx"
 
       # Audit W3.14: PeBuilder tests must run on every PR. They were previously
       # only built (as a side effect of the solution build) but never executed,

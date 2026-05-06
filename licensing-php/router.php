@@ -901,10 +901,26 @@ if ($page === 'landing' || $page === '') {
     }
     return;
 } elseif ($page === 'health' || $page === 'healthz') {
-    header('Content-Type: application/json');
+    // Health probes from monitors / load balancers want JSON; humans clicking
+    // in from a status page want a tiny readable confirmation. Same data,
+    // different framing depending on the Accept header.
     $configFile = is_file($appRoot . '/config.php') ? $appRoot . '/config.php' : $appRoot . '/config.sample.php';
     $cfg = is_file($configFile) ? (require $configFile) : [];
     $mode = (($cfg['storage'] ?? '') !== 'sqlite') ? 'json' : 'sqlite';
+    require_once $appRoot . '/includes/error_handler.php';
+    if (function_exists('bsafe_request_prefers_html') && bsafe_request_prefers_html()) {
+        $base = $GLOBALS['basePath'] ?? '';
+        bsafe_standalone_page(
+            'Service is healthy',
+            'BSAFE Licensing is up and running.',
+            ($base !== '' ? rtrim($base, '/') : '') . '/',
+            'Go home',
+            $base,
+            200
+        );
+        return;
+    }
+    header('Content-Type: application/json; charset=utf-8');
     echo json_encode(['status' => 'ok', 'service' => 'BSAFE_Licensing', 'mode' => $mode]);
     return;
 } else {

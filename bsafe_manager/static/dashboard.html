@@ -356,33 +356,17 @@
     <div class="agent-breadcrumb-bar" aria-label="Backup navigation"><span id="bkCrumb"><span class="bc-current">Backup</span></span></div>
     <div id="backupWsBanner" class="panel-card" style="display:none;margin-bottom:1rem" role="status" aria-live="polite"></div>
 
-    <!-- Backup Home (landing) -->
+    <!-- Backup wizard: intro -->
     <div id="bkHome">
-      <h3 class="agent-landing-title">Choose Backup Action</h3>
-      <p class="agent-landing-sub">Start by choosing what you want to do. Set up a location, create a plan, or review your existing backup list.</p>
-      <div class="agent-action-card-grid">
-        <div class="agent-action-card" role="button" tabindex="0" onclick="bkShowView('dest')" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();bkShowView('dest');}">
-          <div class="agent-action-card-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M2 12h20M12 2a15 15 0 010 20M12 2a15 15 0 000 20"/></svg></div>
-          <div class="agent-action-card-title">Locations</div>
-          <div class="agent-action-card-desc">Add or edit a backup location. Configure local or UNC storage and test access.</div>
-        </div>
-        <div class="agent-action-card" role="button" tabindex="0" onclick="bkNewPlan()" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();bkNewPlan();}">
-          <div class="agent-action-card-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 20h9M16.5 3.5a2.12 2.12 0 013 3L7 19l-4 1 1-4L16.5 3.5z"/></svg></div>
-          <div class="agent-action-card-title">Plan</div>
-          <div class="agent-action-card-desc">Create or edit a backup plan. Choose retention, volumes, encryption, and schedule.</div>
-        </div>
-        <div class="agent-action-card" role="button" tabindex="0" onclick="bkShowView('planList')" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();bkShowView('planList');}">
-          <div class="agent-action-card-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8z"/><path d="M14 2v6h6M16 13H8M16 17H8M10 9H8"/></svg></div>
-          <div class="agent-action-card-title">List</div>
-          <div class="agent-action-card-desc">Review saved plans, check recent backup status, and start a backup from the list.</div>
-        </div>
-      </div>
+      <h3 class="agent-landing-title">Back up this agent</h3>
+      <p class="agent-landing-sub">Use <strong>Next</strong> below to choose where backups are stored, what to include (and optional encryption), when they run, then finish on the plan list to start or stop a job. If you do not run a backup manually, the first run happens at the next scheduled time.</p>
+      <p class="detail" style="margin-bottom:1rem"><a href="#" class="bc-link" onclick="bkWizardSkipToPlans();return false">Skip to saved plans</a></p>
       <div class="panel-card" style="margin-top:1.25rem">
         <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:.75rem;flex-wrap:wrap;gap:.5rem">
           <h3 style="margin:0">Scheduler Status</h3>
           <div style="display:flex;gap:.35rem;flex-wrap:wrap;align-items:center">
             <button class="btn btn-ghost btn-sm" onclick="loadRemoteScheduler()">Refresh</button>
-            <span class="detail" style="font-size:.75rem;color:var(--dim)">Run backup from <strong>List</strong> or <strong>Plan</strong>.</span>
+            <span class="detail" style="font-size:.75rem;color:var(--dim)">Use the wizard <strong>Next</strong> steps to configure plans; run jobs from <strong>Plans</strong>.</span>
           </div>
         </div>
         <div id="remoteSchedulerContent" class="detail" style="color:var(--muted)">Click Refresh to load scheduler from agent.</div>
@@ -399,9 +383,8 @@
     <!-- Locations view -->
     <div id="bkDest" style="display:none">
       <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:.75rem;flex-wrap:wrap;gap:.5rem">
-        <h3 class="agent-landing-title" style="margin:0">Manage Locations</h3>
+        <h3 class="agent-landing-title" style="margin:0">Where to back up</h3>
         <div style="display:flex;gap:.5rem">
-          <button class="btn btn-ghost btn-sm" onclick="bkShowView('home')">Back</button>
           <button class="btn btn-ghost btn-sm" onclick="loadRemoteDestinations()">Refresh</button>
         </div>
       </div>
@@ -410,10 +393,10 @@
       <div class="panel-card">
         <h3 id="destFormTitle">Add Location</h3>
         <div class="form-grid">
-          <div class="form-row"><label>Name</label><input id="destAddName" type="text" placeholder="my-dest"></div>
+          <div class="form-row"><label>Name</label><input id="destAddName" type="text" placeholder="my-dest" oninput="bkWizardUpdateFooter()"></div>
           <div class="form-row"><label>Path / UNC</label>
             <div class="input-with-browse">
-              <input id="destAddRepo" type="text" placeholder="\\\\server\\share or D:\\Backup" autocomplete="off">
+              <input id="destAddRepo" type="text" placeholder="\\\\server\\share or D:\\Backup" autocomplete="off" oninput="bkWizardUpdateFooter()">
               <button type="button" class="btn btn-ghost btn-sm" onclick="openRemoteFsBrowser('destAddRepo',{pick:'any',uncUserInputId:'destAddUser',uncPassInputId:'destAddPass'})" title="Browse folders on the agent (WebSocket IPC)">Browse...</button>
             </div></div>
           <div class="form-row"><label>Username (UNC)</label><input id="destAddUser" type="text" placeholder="DOMAIN\\user"></div>
@@ -432,24 +415,22 @@
       <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:.75rem;flex-wrap:wrap;gap:.5rem">
         <h3 class="agent-landing-title" style="margin:0">Backup Plans</h3>
         <div style="display:flex;gap:.5rem">
-          <button class="btn btn-ghost btn-sm" onclick="bkShowView('home')">Back</button>
           <button class="btn btn-ghost btn-sm" onclick="loadRemotePlans()">Refresh</button>
           <button class="btn btn-primary btn-sm" onclick="bkNewPlan()">New Plan</button>
         </div>
       </div>
+      <p class="detail" style="margin-bottom:.75rem">Start or stop backups here. If you do not run one now, the agent runs at the next scheduled time.</p>
       <div id="remotePlansContent" class="detail" style="color:var(--muted)">Loading...</div>
     </div>
 
-    <!-- Plan Create/Edit form -->
+    <!-- Plan Create/Edit form (wizard steps: what / when) -->
     <div id="bkPlanForm" style="display:none">
       <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:.75rem;flex-wrap:wrap;gap:.5rem">
-        <h3 class="agent-landing-title" style="margin:0" id="planFormTitle">Create Plan</h3>
-        <div style="display:flex;gap:.5rem">
-          <button class="btn btn-ghost btn-sm" onclick="bkShowView('home')">Back</button>
-        </div>
+        <h3 class="agent-landing-title" style="margin:0" id="planFormTitle">What to back up</h3>
       </div>
-      <p class="agent-landing-sub" style="margin-bottom:12px">Choose a location, set retention and schedule, then save or run the plan.</p>
+      <p class="agent-landing-sub" id="planFormSub" style="margin-bottom:12px">Pick the repository, retention, volumes, and optional encryption.</p>
       <div class="panel-card">
+        <div id="bkPlanStepWhat">
         <div class="form-grid">
           <div class="form-row"><label>Location</label><select id="planDest"></select></div>
           <div class="form-row"><label>Plan Name</label><input id="planName" type="text" value="default" placeholder="default"></div>
@@ -469,7 +450,8 @@
           </div>
           <div id="planVolumeList" style="margin-top:.5rem;min-height:2rem;border:1px solid var(--border);border-radius:6px;padding:.4rem"></div>
         </div>
-        <div style="margin-top:1rem">
+        </div>
+        <div id="bkPlanStepWhen" style="display:none;margin-top:1rem;padding-top:1rem;border-top:1px solid var(--border)">
           <h4 style="margin:0 0 .5rem 0">Schedule</h4>
           <div class="form-grid">
             <div class="form-row">
@@ -482,7 +464,7 @@
                 <label style="font-size:.82rem;display:flex;align-items:center;gap:.25rem;text-transform:none"><input type="checkbox" class="sched-day" value="fri"> Fri</label>
                 <label style="font-size:.82rem;display:flex;align-items:center;gap:.25rem;text-transform:none"><input type="checkbox" class="sched-day" value="sat"> Sat</label>
                 <label style="font-size:.82rem;display:flex;align-items:center;gap:.25rem;text-transform:none"><input type="checkbox" class="sched-day" value="sun"> Sun</label>
-                <button class="btn btn-ghost btn-sm" onclick="schedSelectAll()" style="font-size:.75rem">Every Day</button>
+                <button type="button" class="btn btn-ghost btn-sm" onclick="schedSelectAll()" style="font-size:.75rem">Every Day</button>
               </div>
             </div>
             <div class="form-row"><label>Interval</label><select id="schedInterval">
@@ -496,13 +478,18 @@
             <div class="form-row"><label>Start Time</label><input id="schedStart" type="time" value="02:00"></div>
             <div class="form-row"><label>End Time</label><input id="schedEnd" type="time" value="06:00"></div>
           </div>
-        </div>
-        <div style="display:flex;gap:.5rem;flex-wrap:wrap;margin-top:1rem">
-          <button class="btn btn-primary" onclick="savePlan()">Save Plan</button>
-          <button class="btn btn-ghost" onclick="runPlanFromForm()">Run Now</button>
+          <div style="display:flex;gap:.5rem;flex-wrap:wrap;margin-top:1rem">
+            <button type="button" class="btn btn-ghost btn-sm" onclick="runPlanFromForm()">Run Now</button>
+          </div>
         </div>
         <div id="planFormMsg" style="margin-top:.4rem"></div>
       </div>
+    </div>
+
+    <div id="bkWizardFooter" class="panel-card" style="margin-top:1rem;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:.75rem">
+      <button type="button" class="btn btn-ghost btn-sm" id="bkWizardBackBtn" onclick="bkWizardBack()">Back</button>
+      <div style="flex:1"></div>
+      <button type="button" class="btn btn-primary btn-sm" id="bkWizardNextBtn" onclick="bkWizardNext()">Next</button>
     </div>
   </div>
 

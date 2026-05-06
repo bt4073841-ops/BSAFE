@@ -31,8 +31,17 @@ if (!is_file($configFile)) {
         fwrite(STDERR, "ERROR: Missing config.php. Copy config.sample.php to config.php.\n");
         exit(2);
     }
-    http_response_code(500);
-    echo 'Missing config.php. Copy config.sample.php to config.php and configure.';
+    require_once __DIR__ . '/includes/error_handler.php';
+    $base = rtrim(dirname($_SERVER['SCRIPT_NAME'] ?? ''), '/\\');
+    if ($base === '.') $base = '';
+    bsafe_standalone_page(
+        'Service unavailable',
+        'The site is not yet configured. Please try again later.',
+        ($base !== '' ? $base : '') . '/',
+        'Go home',
+        $base,
+        503
+    );
     exit;
 }
 
@@ -69,8 +78,18 @@ if ($useJsonStorage) {
             fwrite(STDERR, "ERROR: Database unavailable.\n");
             exit(2);
         }
-        http_response_code(500);
-        echo 'Database unavailable.';
+        error_log('[BSAFE admin] DB unavailable: ' . $e->getMessage());
+        require_once __DIR__ . '/includes/error_handler.php';
+        $base = rtrim(dirname($_SERVER['SCRIPT_NAME'] ?? ''), '/\\');
+        if ($base === '.') $base = '';
+        bsafe_standalone_page(
+            'Service unavailable',
+            'The database is temporarily unavailable. Please try again shortly.',
+            ($base !== '' ? $base : '') . '/',
+            'Go home',
+            $base,
+            503
+        );
         exit;
     }
     if ($initDb) {
@@ -114,8 +133,17 @@ function require_admin_secret(string $adminSecret, bool $isCli): void {
         fwrite(STDERR, "ERROR: Set admin_secret in Admin > Site. Run the web admin once to generate it.\n");
         exit(2);
     }
-    http_response_code(403);
-    echo 'Admin secret not configured.';
+    require_once __DIR__ . '/includes/error_handler.php';
+    $base = rtrim(dirname($_SERVER['SCRIPT_NAME'] ?? ''), '/\\');
+    if ($base === '.') $base = '';
+    bsafe_standalone_page(
+        'Not available',
+        'Admin tools are not available right now.',
+        ($base !== '' ? $base : '') . '/',
+        'Go home',
+        $base,
+        403
+    );
     exit;
 }
 
@@ -224,8 +252,15 @@ function require_admin_auth_web(object $store): void {
     if (function_exists('bsafe_render_not_found')) {
         bsafe_render_not_found();
     }
-    http_response_code(404);
-    echo 'Not found.';
+    require_once __DIR__ . '/includes/error_handler.php';
+    bsafe_standalone_page(
+        'Not found',
+        'The page you were looking for could not be found.',
+        ($basePath !== '' ? $basePath : '') . '/',
+        'Go home',
+        $basePath,
+        404
+    );
     exit;
 }
 
@@ -439,7 +474,7 @@ if ($adminSection === 'logs') {
 }
 
 $adminSubTabsMap = [
-    'licenses' => ['list' => 'Licenses list', 'check-interval' => 'Check interval', 'create-license' => 'Create license', 'enterprise-eval' => 'Enterprise eval'],
+    'licenses' => ['list' => 'Licences', 'check-interval' => 'Check interval', 'create-license' => 'Create license', 'enterprise-eval' => 'Enterprise eval'],
     'users' => ['list' => 'Users list', 'create-user' => 'Create user', 'create-admin' => 'Create admin', 'create-reseller' => 'Create reseller', 'create-nonprofit' => 'Create nonprofit', 'user-detail' => 'User detail'],
     'site' => ['admin-secret' => 'Admin secret', 'auth-secret' => 'Auth secret', 'site-settings' => 'Site settings', 'social-login' => 'Social login (Google / Microsoft)', 'secrets-backup' => 'Offline secrets backup', 'site-archive' => 'Full site backup (ZIP)', 'site-access' => 'Site access', 'maintenance-alert' => 'Post alert'],
     'email' => ['smtp' => 'SMTP', 'templates' => 'Templates', 'alerts' => 'Alerts'],

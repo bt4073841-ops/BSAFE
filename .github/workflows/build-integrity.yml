@@ -4,6 +4,8 @@ on:
   push:
     paths:
       - 'bsafe_ui/RecoveryMedia/**'
+      - 'bsafe_ui/Flows/**'
+      - 'bsafe_manager/static/**'
       - 'build/**'
       - 'Directory.Build.props'
       - 'tools/Verify-PeBootScriptParity.ps1'
@@ -12,10 +14,13 @@ on:
       - 'tools/Build-Bsafe.ps1'
       - 'docs/operations/**'
       - 'tests/BSAFE.BuildIntegrity.Tests/**'
+      - 'tests/BSAFE.BsafeUi.Wizard.Tests/**'
       - '.github/workflows/build-integrity.yml'
   pull_request:
     paths:
       - 'bsafe_ui/RecoveryMedia/**'
+      - 'bsafe_ui/Flows/**'
+      - 'bsafe_manager/static/**'
       - 'build/**'
       - 'Directory.Build.props'
       - 'tools/Verify-PeBootScriptParity.ps1'
@@ -24,6 +29,7 @@ on:
       - 'tools/Build-Bsafe.ps1'
       - 'docs/operations/**'
       - 'tests/BSAFE.BuildIntegrity.Tests/**'
+      - 'tests/BSAFE.BsafeUi.Wizard.Tests/**'
       - '.github/workflows/build-integrity.yml'
 
 jobs:
@@ -37,5 +43,5 @@ jobs:
       - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9  # v4
         with:
           dotnet-version: '8.0.x'
-      - name: dotnet test (Verify-PeBootScriptParity.ps1)
-        run: dotnet test "tests/BSAFE.BuildIntegrity.Tests/BSAFE.BuildIntegrity.Tests.csproj" -c Release --verbosity normal
+      - name: dotnet test (BuildIntegrity + Agent UI wizard)
+        run: dotnet test "tests/BSAFE.BuildIntegrity.Tests/BSAFE.BuildIntegrity.Tests.csproj" -c Release --verbosity normal && dotnet test "tests/BSAFE.BsafeUi.Wizard.Tests/BSAFE.BsafeUi.Wizard.Tests.csproj" -c Release --verbosity normal

@@ -15,6 +15,8 @@
 #include <atomic>
 #include <cctype>
 #include <chrono>
+#include <cmath>
+#include <ctime>
 #include <cstring>
 #include <cwctype>
 #include <deque>
@@ -774,9 +776,18 @@ static void browse_audit_deny(const std::string& verb, const std::string& path,
   append_audit_log(os.str(), BsafeStructuredLog::Level::Warn);
 }
 
-static bool load_report_email_runtime_config(std::string& toOut, Smtp::Config& cfgOut,
-                                             bool& notifyOnBackupSuccessOut, bool& notifyOnBackupFailureOut,
-                                             bool& notifyOnConfigChangeOut, bool& notifyOnUpdatesOut) {
+struct ReportEmailNotifyFlags {
+  bool backupSuccess = true;
+  bool backupFailure = true;
+  bool configChanges = false;
+  bool updatesAvailable = false;
+  bool planAdded = false;
+  bool planDeleted = false;
+  bool scheduleChange = false;
+  bool licenseExpiry = false;
+};
+
+static bool load_report_email_runtime_config(std::string& toOut, Smtp::Config& cfgOut, ReportEmailNotifyFlags& notifyOut) {
   const wchar_t* rootPath = L"SOFTWARE\\bsafe\\Config";
   std::string to = get_registry_string(HKEY_LOCAL_MACHINE, rootPath, L"ReportEmailTo", "");
   std::string host = get_registry_string(HKEY_LOCAL_MACHINE, rootPath, L"ReportSmtpHost", "");
@@ -795,10 +806,14 @@ static bool load_report_email_runtime_config(std::string& toOut, Smtp::Config& c
     cfgOut.oauthClientSecret = get_registry_string(HKEY_LOCAL_MACHINE, rootPath, L"ReportSmtpOAuthClientSecret", "");
     cfgOut.oauthTenantId     = get_registry_string(HKEY_LOCAL_MACHINE, rootPath, L"ReportSmtpOAuthTenantId", "");
   }
-  notifyOnBackupSuccessOut = parse_registry_bool(get_registry_string(HKEY_LOCAL_MACHINE, rootPath, L"ReportNotifyBackupSuccess", "1"), true);
-  notifyOnBackupFailureOut = parse_registry_bool(get_registry_string(HKEY_LOCAL_MACHINE, rootPath, L"ReportNotifyBackupFailure", "1"), true);
-  notifyOnConfigChangeOut = parse_registry_bool(get_registry_string(HKEY_LOCAL_MACHINE, rootPath, L"ReportNotifyConfigChanges", "0"), false);
-  notifyOnUpdatesOut = parse_registry_bool(get_registry_string(HKEY_LOCAL_MACHINE, rootPath, L"ReportNotifyUpdatesAvailable", "0"), false);
+  notifyOut.backupSuccess = parse_registry_bool(get_registry_string(HKEY_LOCAL_MACHINE, rootPath, L"ReportNotifyBackupSuccess", "1"), true);
+  notifyOut.backupFailure = parse_registry_bool(get_registry_string(HKEY_LOCAL_MACHINE, rootPath, L"ReportNotifyBackupFailure", "1"), true);
+  notifyOut.configChanges = parse_registry_bool(get_registry_string(HKEY_LOCAL_MACHINE, rootPath, L"ReportNotifyConfigChanges", "0"), false);
+  notifyOut.updatesAvailable = parse_registry_bool(get_registry_string(HKEY_LOCAL_MACHINE, rootPath, L"ReportNotifyUpdatesAvailable", "0"), false);
+  notifyOut.planAdded = parse_registry_bool(get_registry_string(HKEY_LOCAL_MACHINE, rootPath, L"ReportNotifyPlanAdded", "0"), false);
+  notifyOut.planDeleted = parse_registry_bool(get_registry_string(HKEY_LOCAL_MACHINE, rootPath, L"ReportNotifyPlanDeleted", "0"), false);
+  notifyOut.scheduleChange = parse_registry_bool(get_registry_string(HKEY_LOCAL_MACHINE, rootPath, L"ReportNotifyScheduleChange", "0"), false);
+  notifyOut.licenseExpiry = parse_registry_bool(get_registry_string(HKEY_LOCAL_MACHINE, rootPath, L"ReportNotifyLicenseExpiry", "0"), false);
   toOut = to;
   return true;
 }
@@ -808,6 +823,69 @@ static void send_report_email_async(const std::string& to, const Smtp::Config& c
   std::thread([to, cfg, subject, body]() {
     (void)Smtp::send(cfg, to, subject, body);
   }).detach();
+}
+
+static constexpr int kLicenseExpiryWarningDays = 30;
+
+static bool parse_iso_date_utc_prefix(const std::string& s, int& y, int& mo, int& d) {
+  if (s.size() < 10) return false;
+  return sscanf_s(s.c_str(), "%d-%d-%d", &y, &mo, &d) == 3;
+}
+
+static int calendar_days_from_today_utc_to(int y, int mo, int d) {
+  std::tm expMid{};
+  expMid.tm_year = y - 1900;
+  expMid.tm_mon = mo - 1;
+  expMid.tm_mday = d;
+  expMid.tm_hour = 12;
+  expMid.tm_min = 0;
+  expMid.tm_sec = 0;
+  std::time_t tExp = _mkgmtime(&expMid);
+  if (tExp == (std::time_t)-1) return 9999;
+  std::time_t now = std::time(nullptr);
+  std::tm n{};
+  if (gmtime_s(&n, &now) != 0) return 9999;
+  std::tm todayMid{};
+  todayMid.tm_year = n.tm_year;
+  todayMid.tm_mon = n.tm_mon;
+  todayMid.tm_mday = n.tm_mday;
+  todayMid.tm_hour = 12;
+  todayMid.tm_min = 0;
+  todayMid.tm_sec = 0;
+  std::time_t tToday = _mkgmtime(&todayMid);
+  if (tToday == (std::time_t)-1) return 9999;
+  const double diff = std::difftime(tExp, tToday);
+  return (int)std::llround(diff / 86400.0);
+}
+
+static void maybe_send_license_expiry_warning_email() {
+  std::string to;
+  Smtp::Config cfg;
+  ReportEmailNotifyFlags nf{};
+  if (!load_report_email_runtime_config(to, cfg, nf) || !nf.licenseExpiry) return;
+
+  const BsafeCore::LicensePolicySnapshot pol = BsafeCore::GetLicensePolicy(L"");
+  if (!pol.activated || pol.licenseExpiresAt.empty()) return;
+
+  int y, mo, d;
+  if (!parse_iso_date_utc_prefix(pol.licenseExpiresAt, y, mo, d)) return;
+  const int daysLeft = calendar_days_from_today_utc_to(y, mo, d);
+  if (daysLeft < 0 || daysLeft > kLicenseExpiryWarningDays) return;
+
+  const wchar_t* rootPath = L"SOFTWARE\\bsafe\\Config";
+  const std::string sentFor = get_registry_string(HKEY_LOCAL_MACHINE, rootPath, L"ReportLicenseExpiryWarnSentFor", "");
+  if (sentFor == pol.licenseExpiresAt) return;
+
+  std::ostringstream body;
+  body << "Your BSAFE license on this machine is approaching its expiry date.\n\n";
+  body << "License expires: " << pol.licenseExpiresAt << "\n";
+  body << "Approximate days remaining: " << daysLeft << "\n";
+  body << "Plan: " << pol.planName << " (" << pol.planId << ")\n";
+  body << "Machine: " << get_machine_id() << "\n";
+  body << "Time (UTC): " << now_iso_utc() << "\n\n";
+  body << "Renew or refresh the license before it expires to avoid backup interruptions.\n";
+  send_report_email_async(to, cfg, "BSAFE License Expiring Soon", body.str());
+  set_registry_string(HKEY_LOCAL_MACHINE, rootPath, L"ReportLicenseExpiryWarnSentFor", pol.licenseExpiresAt);
 }
 
 static void ensure_update_registry_defaults() {
@@ -829,6 +907,14 @@ static void ensure_update_registry_defaults() {
   if (notifyCfg.empty()) set_registry_string(HKEY_LOCAL_MACHINE, L"SOFTWARE\\bsafe\\Config", L"ReportNotifyConfigChanges", "0");
   std::string notifyUpdates = get_registry_string(HKEY_LOCAL_MACHINE, L"SOFTWARE\\bsafe\\Config", L"ReportNotifyUpdatesAvailable", "");
   if (notifyUpdates.empty()) set_registry_string(HKEY_LOCAL_MACHINE, L"SOFTWARE\\bsafe\\Config", L"ReportNotifyUpdatesAvailable", "0");
+  std::string npa = get_registry_string(HKEY_LOCAL_MACHINE, L"SOFTWARE\\bsafe\\Config", L"ReportNotifyPlanAdded", "");
+  if (npa.empty()) set_registry_string(HKEY_LOCAL_MACHINE, L"SOFTWARE\\bsafe\\Config", L"ReportNotifyPlanAdded", "0");
+  std::string npd = get_registry_string(HKEY_LOCAL_MACHINE, L"SOFTWARE\\bsafe\\Config", L"ReportNotifyPlanDeleted", "");
+  if (npd.empty()) set_registry_string(HKEY_LOCAL_MACHINE, L"SOFTWARE\\bsafe\\Config", L"ReportNotifyPlanDeleted", "0");
+  std::string nsc = get_registry_string(HKEY_LOCAL_MACHINE, L"SOFTWARE\\bsafe\\Config", L"ReportNotifyScheduleChange", "");
+  if (nsc.empty()) set_registry_string(HKEY_LOCAL_MACHINE, L"SOFTWARE\\bsafe\\Config", L"ReportNotifyScheduleChange", "0");
+  std::string nle = get_registry_string(HKEY_LOCAL_MACHINE, L"SOFTWARE\\bsafe\\Config", L"ReportNotifyLicenseExpiry", "");
+  if (nle.empty()) set_registry_string(HKEY_LOCAL_MACHINE, L"SOFTWARE\\bsafe\\Config", L"ReportNotifyLicenseExpiry", "0");
 }
 
 struct ScheduledPlan {
@@ -3595,9 +3681,8 @@ static BsafeIpc::Message handle_request(const BsafeIpc::Message& req) {
     if (updateAvailable && previousStatus != "update_available") {
       std::string to;
       Smtp::Config cfg;
-      bool notifyOnBackupSuccess = true, notifyOnBackupFailure = true, notifyOnConfigChange = false, notifyOnUpdates = false;
-      if (load_report_email_runtime_config(to, cfg, notifyOnBackupSuccess, notifyOnBackupFailure,
-                                           notifyOnConfigChange, notifyOnUpdates) && notifyOnUpdates) {
+      ReportEmailNotifyFlags nf{};
+      if (load_report_email_runtime_config(to, cfg, nf) && nf.updatesAvailable) {
         std::ostringstream body;
         body << "A new BSAFE update is available.\n\n";
         body << "Current version: " << currentVersion << "\n";
@@ -3854,6 +3939,10 @@ static BsafeIpc::Message handle_request(const BsafeIpc::Message& req) {
     resp.fields["notifyOnFailure"] = get_registry_string(HKEY_LOCAL_MACHINE, rootPath, L"ReportNotifyBackupFailure", "1");
     resp.fields["notifyOnConfigChange"] = get_registry_string(HKEY_LOCAL_MACHINE, rootPath, L"ReportNotifyConfigChanges", "0");
     resp.fields["notifyOnUpdates"] = get_registry_string(HKEY_LOCAL_MACHINE, rootPath, L"ReportNotifyUpdatesAvailable", "0");
+    resp.fields["notifyOnPlanAdded"] = get_registry_string(HKEY_LOCAL_MACHINE, rootPath, L"ReportNotifyPlanAdded", "0");
+    resp.fields["notifyOnPlanDeleted"] = get_registry_string(HKEY_LOCAL_MACHINE, rootPath, L"ReportNotifyPlanDeleted", "0");
+    resp.fields["notifyOnScheduleChange"] = get_registry_string(HKEY_LOCAL_MACHINE, rootPath, L"ReportNotifyScheduleChange", "0");
+    resp.fields["notifyOnLicenseExpiry"] = get_registry_string(HKEY_LOCAL_MACHINE, rootPath, L"ReportNotifyLicenseExpiry", "0");
     return resp;
   }
   if (req.verb == "scheduler_catchup_get") {
@@ -3921,12 +4010,15 @@ static BsafeIpc::Message handle_request(const BsafeIpc::Message& req) {
     ok = ok && write_bool01_if_present("notifyOnFailure", L"ReportNotifyBackupFailure", "1");
     ok = ok && write_bool01_if_present("notifyOnConfigChange", L"ReportNotifyConfigChanges", "0");
     ok = ok && write_bool01_if_present("notifyOnUpdates", L"ReportNotifyUpdatesAvailable", "0");
+    ok = ok && write_bool01_if_present("notifyOnPlanAdded", L"ReportNotifyPlanAdded", "0");
+    ok = ok && write_bool01_if_present("notifyOnPlanDeleted", L"ReportNotifyPlanDeleted", "0");
+    ok = ok && write_bool01_if_present("notifyOnScheduleChange", L"ReportNotifyScheduleChange", "0");
+    ok = ok && write_bool01_if_present("notifyOnLicenseExpiry", L"ReportNotifyLicenseExpiry", "0");
     if (ok && !changedFields.empty()) {
       std::string to;
       Smtp::Config cfg;
-      bool notifyOnBackupSuccess = true, notifyOnBackupFailure = true, notifyOnConfigChange = false, notifyOnUpdates = false;
-      if (load_report_email_runtime_config(to, cfg, notifyOnBackupSuccess, notifyOnBackupFailure,
-                                           notifyOnConfigChange, notifyOnUpdates) && notifyOnConfigChange) {
+      ReportEmailNotifyFlags nf{};
+      if (load_report_email_runtime_config(to, cfg, nf) && nf.configChanges) {
         std::ostringstream body;
         body << "BSAFE configuration settings were updated.\n\nChanged fields:\n";
         for (const auto& f : changedFields) {
@@ -3951,6 +4043,9 @@ static BsafeIpc::Message handle_request(const BsafeIpc::Message& req) {
       RegDeleteValueW(h, L"ReportSmtpOAuthTenantId");
       RegDeleteValueW(h, L"ReportNotifyBackupSuccess"); RegDeleteValueW(h, L"ReportNotifyBackupFailure");
       RegDeleteValueW(h, L"ReportNotifyConfigChanges"); RegDeleteValueW(h, L"ReportNotifyUpdatesAvailable");
+      RegDeleteValueW(h, L"ReportNotifyPlanAdded"); RegDeleteValueW(h, L"ReportNotifyPlanDeleted");
+      RegDeleteValueW(h, L"ReportNotifyScheduleChange"); RegDeleteValueW(h, L"ReportNotifyLicenseExpiry");
+      RegDeleteValueW(h, L"ReportLicenseExpiryWarnSentFor");
       RegCloseKey(h);
     }
     return make_result(true, "report email settings cleared");
@@ -4188,6 +4283,26 @@ static BsafeIpc::Message handle_request(const BsafeIpc::Message& req) {
                                 widen_utf8(BsafeIpc::get(req, "scheduleMode")),
                                 widen_utf8(BsafeIpc::get(req, "scheduleTimeUtc")), encrypt, noVss, includeTransient);
     if (r.exitCode == 0) remember_schedule_repo(repo);
+    if (r.exitCode == 0) {
+      std::string to;
+      Smtp::Config cfg;
+      ReportEmailNotifyFlags nf{};
+      if (load_report_email_runtime_config(to, cfg, nf) && nf.planAdded) {
+        const std::string planName = BsafeIpc::get(req, "name");
+        const std::string sm = BsafeIpc::get(req, "scheduleMode");
+        const std::string st = BsafeIpc::get(req, "scheduleTimeUtc");
+        std::ostringstream body;
+        body << "A backup plan was added on this machine.\n\n";
+        body << "Plan name: " << planName << "\n";
+        body << "Repository: " << narrow_utf8(repo) << "\n";
+        body << "Plan type: " << BsafeIpc::get(req, "type", "incremental") << "\n";
+        if (!sm.empty() && sm != "none") body << "Schedule mode: " << sm << "\n";
+        if (!st.empty()) body << "Schedule: " << st << "\n";
+        body << "Machine: " << get_machine_id() << "\n";
+        body << "Time (UTC): " << now_iso_utc() << "\n";
+        send_report_email_async(to, cfg, "BSAFE Plan Added", body.str());
+      }
+    }
     const std::string failMsg = r.error.empty() ? "plan add failed" : r.error;
     return make_result(r.exitCode == 0, r.exitCode == 0 ? "plan added" : failMsg,
                        r.output + (r.error.empty() ? "" : ("\n" + r.error)), r.exitCode);
@@ -4263,6 +4378,24 @@ static BsafeIpc::Message handle_request(const BsafeIpc::Message& req) {
     if (!scheduleTimeUtc.empty()) { args.push_back(L"--schedule-time"); args.push_back(scheduleTimeUtc); }
     auto r = BsafeCore::RunBsafe(args);
     if (r.exitCode == 0) remember_schedule_repo(repo);
+    if (r.exitCode == 0) {
+      std::string to;
+      Smtp::Config cfg;
+      ReportEmailNotifyFlags nf{};
+      if (load_report_email_runtime_config(to, cfg, nf) && nf.scheduleChange) {
+        const std::string sm = BsafeIpc::get(req, "scheduleMode");
+        const std::string st = BsafeIpc::get(req, "scheduleTimeUtc");
+        std::ostringstream body;
+        body << "A backup plan was updated on this machine (including schedule or other plan settings).\n\n";
+        body << "Plan name: " << narrow_utf8(name) << "\n";
+        body << "Repository: " << narrow_utf8(repo) << "\n";
+        if (!sm.empty()) body << "Schedule mode: " << sm << "\n";
+        if (!st.empty()) body << "Schedule: " << st << "\n";
+        body << "Machine: " << get_machine_id() << "\n";
+        body << "Time (UTC): " << now_iso_utc() << "\n";
+        send_report_email_async(to, cfg, "BSAFE Plan Updated", body.str());
+      }
+    }
     return make_result(r.exitCode == 0, r.exitCode == 0 ? "plan updated" : "plan update failed",
                        r.output + (r.error.empty() ? "" : ("\n" + r.error)), r.exitCode);
   }
@@ -4273,6 +4406,21 @@ static BsafeIpc::Message handle_request(const BsafeIpc::Message& req) {
       auto pl = BsafeCore::PlanList(repo);
       if (pl.exitCode == 0 && trim_copy(pl.output).empty()) {
         forget_schedule_repo(repo);
+      }
+    }
+    if (r.exitCode == 0) {
+      std::string to;
+      Smtp::Config cfg;
+      ReportEmailNotifyFlags nf{};
+      if (load_report_email_runtime_config(to, cfg, nf) && nf.planDeleted) {
+        const std::string planName = BsafeIpc::get(req, "name");
+        std::ostringstream body;
+        body << "A backup plan was deleted on this machine.\n\n";
+        body << "Plan name: " << planName << "\n";
+        body << "Repository: " << narrow_utf8(repo) << "\n";
+        body << "Machine: " << get_machine_id() << "\n";
+        body << "Time (UTC): " << now_iso_utc() << "\n";
+        send_report_email_async(to, cfg, "BSAFE Plan Deleted", body.str());
       }
     }
     return make_result(r.exitCode == 0, r.exitCode == 0 ? "plan deleted" : "plan delete failed",
@@ -4976,6 +5124,8 @@ static void try_license_refresh_if_due() {
   if (now - g_last_license_refresh_ticks < kLicenseRefreshIntervalMs)
     return;
   g_last_license_refresh_ticks = now;
+
+  maybe_send_license_expiry_warning_email();
 
   auto r = BsafeCore::LicenseStatus(L"");
   const std::string blob = lower_ascii_copy(r.output + "\n" + r.error);

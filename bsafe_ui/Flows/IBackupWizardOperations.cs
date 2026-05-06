@@ -10,11 +10,11 @@ public interface IBackupWizardOperations
 
     Task SavePlanAsync();
 
-    Task SaveDestinationAsync();
+    Task<bool> AdvanceFromDestinationWizardAsync();
+
+    bool CanAdvanceFromDestinationWizard();
 
     bool CanAdvanceFromPlanBasics();
 
     bool CanSavePlanForm();
-
-    bool CanSaveDestinationForm();
 }

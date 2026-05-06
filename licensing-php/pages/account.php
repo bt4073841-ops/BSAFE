@@ -11,7 +11,7 @@ $base = $basePath ?? '';
   <div id="authed" class="hidden">
     <nav class="admin-tabs account-tabs" role="tablist" aria-label="Account sections">
       <a href="#profile" class="account-tab-link admin-tab-active" data-account-tab="profile" role="tab" aria-selected="true" aria-controls="account-panel-profile" id="tab-label-profile">Profile</a>
-      <a href="#licensing" class="account-tab-link" data-account-tab="licensing" role="tab" aria-selected="false" aria-controls="account-panel-licensing" id="tab-label-licensing">Licensing</a>
+      <a href="#licensing" class="account-tab-link" data-account-tab="licensing" role="tab" aria-selected="false" aria-controls="account-panel-licensing" id="tab-label-licensing">Licences</a>
       <a href="#devices" class="account-tab-link" data-account-tab="devices" role="tab" aria-selected="false" aria-controls="account-panel-devices" id="tab-label-devices">Devices</a>
       <a href="#manager" class="account-tab-link" data-account-tab="manager" role="tab" aria-selected="false" aria-controls="account-panel-manager" id="tab-label-manager">BSAFE Manager</a>
       <a href="#security" class="account-tab-link" data-account-tab="security" role="tab" aria-selected="false" aria-controls="account-panel-security" id="tab-label-security">Security</a>

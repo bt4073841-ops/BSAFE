@@ -145,7 +145,9 @@ static bool read_report_email_config(std::string& to, std::string& from, std::st
                                      std::string& smtpAuth, std::string& oauthProvider, std::string& oauthClientId,
                                      std::string& oauthClientSecret, std::string& oauthTenantId,
                                      bool& notifyOnSuccess, bool& notifyOnFailure,
-                                     bool& notifyOnConfigChange, bool& notifyOnUpdates) {
+                                     bool& notifyOnConfigChange, bool& notifyOnUpdates,
+                                     bool& notifyOnPlanAdded, bool& notifyOnPlanDeleted,
+                                     bool& notifyOnScheduleChange, bool& notifyOnLicenseExpiry) {
   HKEY h = nullptr;
   if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, L"SOFTWARE\\bsafe\\Config", 0, KEY_READ, &h) != ERROR_SUCCESS) return false;
   bool ok = reg_read_sz(h, L"ReportEmailTo", to);
@@ -162,15 +164,23 @@ static bool read_report_email_config(std::string& to, std::string& from, std::st
   reg_read_sz(h, L"ReportSmtpOAuthClientId", oauthClientId);
   reg_read_sz(h, L"ReportSmtpOAuthClientSecret", oauthClientSecret);
   reg_read_sz(h, L"ReportSmtpOAuthTenantId", oauthTenantId);
-  std::string ns, nf, nc, nu;
+  std::string ns, nf, nc, nu, npa, npd, nsc, nle;
   notifyOnSuccess = true;
   notifyOnFailure = true;
   notifyOnConfigChange = false;
   notifyOnUpdates = false;
+  notifyOnPlanAdded = false;
+  notifyOnPlanDeleted = false;
+  notifyOnScheduleChange = false;
+  notifyOnLicenseExpiry = false;
   if (reg_read_sz(h, L"ReportNotifyBackupSuccess", ns)) notifyOnSuccess = (ns != "0" && ns != "false");
   if (reg_read_sz(h, L"ReportNotifyBackupFailure", nf)) notifyOnFailure = (nf != "0" && nf != "false");
   if (reg_read_sz(h, L"ReportNotifyConfigChanges", nc)) notifyOnConfigChange = (nc != "0" && nc != "false");
   if (reg_read_sz(h, L"ReportNotifyUpdatesAvailable", nu)) notifyOnUpdates = (nu != "0" && nu != "false");
+  if (reg_read_sz(h, L"ReportNotifyPlanAdded", npa)) notifyOnPlanAdded = (npa != "0" && npa != "false");
+  if (reg_read_sz(h, L"ReportNotifyPlanDeleted", npd)) notifyOnPlanDeleted = (npd != "0" && npd != "false");
+  if (reg_read_sz(h, L"ReportNotifyScheduleChange", nsc)) notifyOnScheduleChange = (nsc != "0" && nsc != "false");
+  if (reg_read_sz(h, L"ReportNotifyLicenseExpiry", nle)) notifyOnLicenseExpiry = (nle != "0" && nle != "false");
   RegCloseKey(h);
   return ok;
 }
@@ -178,7 +188,9 @@ static bool write_report_email_config(const std::string& to, const std::string& 
                                       const std::string& smtpUser, const std::string& smtpPassword,
                                       const std::string& smtpAuth, const std::string& oauthProvider,
                                       const std::string& oauthClientId, const std::string& oauthClientSecret, const std::string& oauthTenantId,
-                                      bool notifyOnSuccess, bool notifyOnFailure, bool notifyOnConfigChange, bool notifyOnUpdates) {
+                                      bool notifyOnSuccess, bool notifyOnFailure, bool notifyOnConfigChange, bool notifyOnUpdates,
+                                      bool notifyOnPlanAdded, bool notifyOnPlanDeleted,
+                                      bool notifyOnScheduleChange, bool notifyOnLicenseExpiry) {
   HKEY h = nullptr;
   if (RegCreateKeyExW(HKEY_LOCAL_MACHINE, L"SOFTWARE\\bsafe\\Config", 0, nullptr, REG_OPTION_NON_VOLATILE, KEY_WRITE, nullptr, &h, nullptr) != ERROR_SUCCESS) return false;
   bool ok = reg_write_sz(h, L"ReportEmailTo", to) && reg_write_sz(h, L"ReportEmailFrom", from.empty() ? "bsafe@localhost" : from)
@@ -192,7 +204,11 @@ static bool write_report_email_config(const std::string& to, const std::string& 
     && reg_write_sz(h, L"ReportNotifyBackupSuccess", notifyOnSuccess ? "1" : "0")
     && reg_write_sz(h, L"ReportNotifyBackupFailure", notifyOnFailure ? "1" : "0")
     && reg_write_sz(h, L"ReportNotifyConfigChanges", notifyOnConfigChange ? "1" : "0")
-    && reg_write_sz(h, L"ReportNotifyUpdatesAvailable", notifyOnUpdates ? "1" : "0");
+    && reg_write_sz(h, L"ReportNotifyUpdatesAvailable", notifyOnUpdates ? "1" : "0")
+    && reg_write_sz(h, L"ReportNotifyPlanAdded", notifyOnPlanAdded ? "1" : "0")
+    && reg_write_sz(h, L"ReportNotifyPlanDeleted", notifyOnPlanDeleted ? "1" : "0")
+    && reg_write_sz(h, L"ReportNotifyScheduleChange", notifyOnScheduleChange ? "1" : "0")
+    && reg_write_sz(h, L"ReportNotifyLicenseExpiry", notifyOnLicenseExpiry ? "1" : "0");
   RegCloseKey(h);
   return ok;
 }
@@ -207,6 +223,9 @@ static bool clear_report_email_config() {
   RegDeleteValueW(h, L"ReportSmtpOAuthTenantId");
   RegDeleteValueW(h, L"ReportNotifyBackupSuccess"); RegDeleteValueW(h, L"ReportNotifyBackupFailure");
   RegDeleteValueW(h, L"ReportNotifyConfigChanges"); RegDeleteValueW(h, L"ReportNotifyUpdatesAvailable");
+  RegDeleteValueW(h, L"ReportNotifyPlanAdded"); RegDeleteValueW(h, L"ReportNotifyPlanDeleted");
+  RegDeleteValueW(h, L"ReportNotifyScheduleChange"); RegDeleteValueW(h, L"ReportNotifyLicenseExpiry");
+  RegDeleteValueW(h, L"ReportLicenseExpiryWarnSentFor");
   RegCloseKey(h);
   return true;
 }
@@ -302,9 +321,11 @@ int cmd_report_email_get(const Args& args) {
     std::string smtpAuth, oauthProvider, oauthClientId, oauthClientSecret, oauthTenantId;
     bool useTls = true;
     bool notifyOnSuccess = true, notifyOnFailure = true, notifyOnConfigChange = false, notifyOnUpdates = false;
+    bool notifyOnPlanAdded = false, notifyOnPlanDeleted = false, notifyOnScheduleChange = false, notifyOnLicenseExpiry = false;
     if (!read_report_email_config(to, from, smtpHost, smtpPort, useTls, smtpUser, smtpPassword,
                                   smtpAuth, oauthProvider, oauthClientId, oauthClientSecret, oauthTenantId,
-                                  notifyOnSuccess, notifyOnFailure, notifyOnConfigChange, notifyOnUpdates)) {
+                                  notifyOnSuccess, notifyOnFailure, notifyOnConfigChange, notifyOnUpdates,
+                                  notifyOnPlanAdded, notifyOnPlanDeleted, notifyOnScheduleChange, notifyOnLicenseExpiry)) {
       if (args.telemetryOutput) { Machine::key(true, "TO", ""); Machine::key(true, "SMTP_HOST", ""); Machine::result_ok(true); }
       else std::cout << "No report email config.\n";
       return 0;
@@ -321,6 +342,10 @@ int cmd_report_email_get(const Args& args) {
       Machine::key(true, "NOTIFY_ON_FAILURE", notifyOnFailure ? "1" : "0");
       Machine::key(true, "NOTIFY_ON_CONFIG_CHANGE", notifyOnConfigChange ? "1" : "0");
       Machine::key(true, "NOTIFY_ON_UPDATES", notifyOnUpdates ? "1" : "0");
+      Machine::key(true, "NOTIFY_ON_PLAN_ADDED", notifyOnPlanAdded ? "1" : "0");
+      Machine::key(true, "NOTIFY_ON_PLAN_DELETED", notifyOnPlanDeleted ? "1" : "0");
+      Machine::key(true, "NOTIFY_ON_SCHEDULE_CHANGE", notifyOnScheduleChange ? "1" : "0");
+      Machine::key(true, "NOTIFY_ON_LICENSE_EXPIRY", notifyOnLicenseExpiry ? "1" : "0");
       Machine::result_ok(true);
     } else {
       std::cout << "Report email: To=" << to << " From=" << from << " SMTP=" << smtpHost << ":" << smtpPort << (useTls ? " TLS" : "")
@@ -329,7 +354,11 @@ int cmd_report_email_get(const Args& args) {
       std::cout << " Notify(success=" << (notifyOnSuccess ? "1" : "0")
                 << ",failure=" << (notifyOnFailure ? "1" : "0")
                 << ",config=" << (notifyOnConfigChange ? "1" : "0")
-                << ",updates=" << (notifyOnUpdates ? "1" : "0") << ")\n";
+                << ",updates=" << (notifyOnUpdates ? "1" : "0")
+                << ",plan_added=" << (notifyOnPlanAdded ? "1" : "0")
+                << ",plan_deleted=" << (notifyOnPlanDeleted ? "1" : "0")
+                << ",plan_updated=" << (notifyOnScheduleChange ? "1" : "0")
+                << ",license_expiry=" << (notifyOnLicenseExpiry ? "1" : "0") << ")\n";
     }
     return 0;
   } catch (const std::exception& ex) {
@@ -352,7 +381,8 @@ int cmd_report_email_set(const Args& args) {
     if (!write_report_email_config(to, from, host, port, args.reportSmtpUseTls, args.reportSmtpUser, args.reportSmtpPassword,
                                    args.reportSmtpAuth, args.reportSmtpOAuthProvider,
                                    args.reportSmtpOAuthClientId, args.reportSmtpOAuthClientSecret, args.reportSmtpOAuthTenantId,
-                                   notifyOnSuccess, notifyOnFailure, notifyOnConfigChange, notifyOnUpdates))
+                                   notifyOnSuccess, notifyOnFailure, notifyOnConfigChange, notifyOnUpdates,
+                                   false, false, false, false))
       throw std::runtime_error("Failed to write report email config to registry.");
     if (args.telemetryOutput) Machine::result_ok(true);
     else std::cout << "Report email config saved.\n";
@@ -382,9 +412,11 @@ int cmd_report_email_test(const Args& args) {
     std::string smtpAuth, oauthProvider, oauthClientId, oauthClientSecret, oauthTenantId;
     bool useTls = true;
     bool notifyOnSuccess = true, notifyOnFailure = true, notifyOnConfigChange = false, notifyOnUpdates = false;
+    bool notifyOnPlanAdded = false, notifyOnPlanDeleted = false, notifyOnScheduleChange = false, notifyOnLicenseExpiry = false;
     if (!read_report_email_config(to, from, smtpHost, smtpPort, useTls, smtpUser, smtpPassword,
                                   smtpAuth, oauthProvider, oauthClientId, oauthClientSecret, oauthTenantId,
-                                  notifyOnSuccess, notifyOnFailure, notifyOnConfigChange, notifyOnUpdates)) {
+                                  notifyOnSuccess, notifyOnFailure, notifyOnConfigChange, notifyOnUpdates,
+                                  notifyOnPlanAdded, notifyOnPlanDeleted, notifyOnScheduleChange, notifyOnLicenseExpiry)) {
       const char* msg = "No report email config. Set To and SMTP host first.";
       if (args.telemetryOutput) { Machine::result_fail(true, msg); } else std::cerr << "ERROR: " << msg << "\n";
       return 2;

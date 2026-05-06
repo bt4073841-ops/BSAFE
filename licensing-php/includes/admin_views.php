@@ -48,7 +48,7 @@ $hideAdminTabs = false;
 
   <?php if (!$hideAdminTabs): ?>
   <nav class="admin-tabs" aria-label="Admin sections">
-    <a href="<?= $adminBaseUrl ?>/licenses"<?= $adminSection === 'licenses' ? ' class="admin-tab-active"' : '' ?>>Licenses</a>
+    <a href="<?= $adminBaseUrl ?>/licenses"<?= $adminSection === 'licenses' ? ' class="admin-tab-active"' : '' ?>>Licencing</a>
     <a href="<?= $adminBaseUrl ?>/users"<?= $adminSection === 'users' ? ' class="admin-tab-active"' : '' ?>>Users</a>
     <a href="<?= $adminBaseUrl ?>/site"<?= $adminSection === 'site' ? ' class="admin-tab-active"' : '' ?>>Site</a>
     <a href="<?= $adminBaseUrl ?>/email"<?= $adminSection === 'email' ? ' class="admin-tab-active"' : '' ?>>Email</a>

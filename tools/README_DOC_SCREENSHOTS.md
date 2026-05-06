@@ -37,7 +37,7 @@ The script captures:
 PNG files are written to `docs/user/images/` and copied to `licensing-php/public/images/docs/` for the website `/docs` page.
 
 **Manual captures** still needed:
-- `agent-backup-tab.png`: open **Backup** > **Plan** or **List** with data, then capture manually.
+- `agent-backup-tab.png`: open **Backup**, use the wizard through **Plans** (or skip to list), show data, then capture manually.
 - `agent-recover-repo-browser.png`: open **Recover** > **Browse Files** through to the Repo browser window.
 
 ## Portal (browser)

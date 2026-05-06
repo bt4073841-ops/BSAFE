@@ -1627,20 +1627,287 @@ function ipcKvHtml(obj) {
 }
 
 // ---------------------------------------------------------------------------
-// Backup sub-navigation
+// Backup wizard (Start › Where › What › When › Plans)
 // ---------------------------------------------------------------------------
-var bkCurrentView = 'home';
+/** 0 intro, 1 locations, 2 plan what, 3 plan when, 4 list */
+var bkWizardStep = 0;
 var cachedDestinations = [];
 var planVolumes = [];
 var editingPlanName = '';
 /** When opening Edit Plan from the list, select this repo in planDest after locations load. */
 var pendingPlanEditRepo = '';
+var bkPlanEncryptHooked = false;
+
+function bkWizardSkipToPlans() {
+  bkWizardShowStep(4);
+}
+
+function bkPlanRefreshTitles() {
+  var titleEl = document.getElementById('planFormTitle');
+  var subEl = document.getElementById('planFormSub');
+  var editing = !!editingPlanName;
+  if (bkWizardStep === 2) {
+    if (titleEl) titleEl.textContent = editing ? 'Edit plan: what to back up' : 'What to back up';
+    if (subEl) subEl.textContent = 'Pick the repository for this plan, retention, volumes, and optional encryption.';
+  } else if (bkWizardStep === 3) {
+    if (titleEl) titleEl.textContent = editing ? 'Edit plan: when to back up' : 'When to back up';
+    if (subEl) subEl.textContent = 'Set the schedule. After you save, you can run immediately from the plan list; otherwise the first run is at the next scheduled time.';
+  }
+}
+
+function bkWizardShowStep(step) {
+  bkWizardStep = step;
+  var ids = ['bkHome', 'bkDest', 'bkPlanForm', 'bkPlanList'];
+  for (var i = 0; i < ids.length; i++) {
+    var el = document.getElementById(ids[i]);
+    if (el) el.style.display = 'none';
+  }
+  var whatEl = document.getElementById('bkPlanStepWhat');
+  var whenEl = document.getElementById('bkPlanStepWhen');
+  if (whatEl) whatEl.style.display = '';
+  if (whenEl) whenEl.style.display = 'none';
+
+  if (step === 0) {
+    var h = document.getElementById('bkHome');
+    if (h) h.style.display = '';
+  } else if (step === 1) {
+    var d = document.getElementById('bkDest');
+    if (d) d.style.display = '';
+  } else if (step === 2) {
+    var pf = document.getElementById('bkPlanForm');
+    if (pf) pf.style.display = '';
+    if (whatEl) whatEl.style.display = '';
+    if (whenEl) whenEl.style.display = 'none';
+    bkPlanRefreshTitles();
+    bkPreparePlanFormPanel();
+  } else if (step === 3) {
+    var pf3 = document.getElementById('bkPlanForm');
+    if (pf3) pf3.style.display = '';
+    if (whatEl) whatEl.style.display = 'none';
+    if (whenEl) whenEl.style.display = '';
+    bkPlanRefreshTitles();
+  } else if (step === 4) {
+    var pl = document.getElementById('bkPlanList');
+    if (pl) pl.style.display = '';
+    loadRemotePlans();
+  }
+
+  bkWizardUpdateCrumb();
+  bkWizardUpdateFooter();
+}
+
+function ensurePlanFormEncryptHook() {
+  if (bkPlanEncryptHooked) return;
+  var enc = document.getElementById('planEncrypt');
+  if (!enc) return;
+  enc.addEventListener('change', function () {
+    var row = document.getElementById('planEncryptPwRow');
+    if (row) row.style.display = this.checked ? '' : 'none';
+    bkWizardUpdateFooter();
+  });
+  bkPlanEncryptHooked = true;
+}
+
+function bkPreparePlanFormPanel() {
+  ensurePlanFormEncryptHook();
+  populatePlanDestDropdown().then(function () {
+    if (pendingPlanEditRepo) {
+      var sel = document.getElementById('planDest');
+      var want = pendingPlanEditRepo;
+      pendingPlanEditRepo = '';
+      if (sel && want) {
+        sel.value = want;
+        if (sel.value !== want) {
+          for (var j = 0; j < sel.options.length; j++) {
+            if (String(sel.options[j].value).toLowerCase() === want.toLowerCase()) {
+              sel.value = sel.options[j].value;
+              break;
+            }
+          }
+        }
+      }
+    }
+    loadPlanDiskVolumes();
+    bkWizardUpdateFooter();
+  });
+  var sel = document.getElementById('planDest');
+  if (sel && !sel._bkFooterHook) {
+    sel._bkFooterHook = true;
+    sel.addEventListener('change', bkWizardUpdateFooter);
+  }
+  ['planName', 'planKeepDays', 'planEncryptPw'].forEach(function (id) {
+    var el = document.getElementById(id);
+    if (el && !el._bkFh) {
+      el._bkFh = true;
+      el.addEventListener('input', bkWizardUpdateFooter);
+    }
+  });
+  var trans = document.getElementById('planTransient');
+  if (trans && !trans._bkFh) {
+    trans._bkFh = true;
+    trans.addEventListener('change', bkWizardUpdateFooter);
+  }
+  var ptype = document.getElementById('planType');
+  if (ptype && !ptype._bkFh) {
+    ptype._bkFh = true;
+    ptype.addEventListener('change', bkWizardUpdateFooter);
+  }
+}
+
+function bkWizardUpdateCrumb() {
+  var crumb = document.getElementById('bkCrumb');
+  if (!crumb) return;
+  var esc = function (s) { return String(s).replace(/"/g, '&quot;'); };
+  var link = function (step, label) {
+    return '<a href="#" class="bc-link" onclick="bkWizardShowStep(' + step + ');return false">' + esc(label) + '</a>';
+  };
+  var sep = '<span class="bc-sep">&#8250;</span>';
+  var cur = function (t) { return '<span class="bc-current">' + esc(t) + '</span>'; };
+  if (bkWizardStep === 0) {
+    crumb.innerHTML = cur('Start');
+    return;
+  }
+  var parts = [link(0, 'Start')];
+  parts.push(sep);
+  parts.push(bkWizardStep === 1 ? cur('Where') : link(1, 'Where'));
+  parts.push(sep);
+  parts.push(bkWizardStep === 2 ? cur('What') : link(2, 'What'));
+  parts.push(sep);
+  parts.push(bkWizardStep === 3 ? cur('When') : link(3, 'When'));
+  parts.push(sep);
+  parts.push(bkWizardStep === 4 ? cur('Plans') : link(4, 'Plans'));
+  crumb.innerHTML = parts.join('');
+}
+
+function bkWizardCanAdvanceDestination() {
+  var name = (document.getElementById('destAddName') && document.getElementById('destAddName').value || '').trim();
+  var repo = (document.getElementById('destAddRepo') && document.getElementById('destAddRepo').value || '').trim();
+  if (name && repo) return true;
+  return !!(cachedDestinations && cachedDestinations.length);
+}
+
+function bkWizardPlanRepoTrimmed() {
+  var sel = document.getElementById('planDest');
+  return (sel && sel.value || '').trim();
+}
+
+function bkWizardCanAdvancePlanWhat() {
+  return !!bkWizardPlanRepoTrimmed();
+}
+
+function bkWizardCanSavePlanForm() {
+  var repo = bkWizardPlanRepoTrimmed();
+  if (!repo) return false;
+  var enc = document.getElementById('planEncrypt');
+  var encrypt = enc && enc.checked;
+  var encPw = (document.getElementById('planEncryptPw') && document.getElementById('planEncryptPw').value || '').trim();
+  if (encrypt && encPw.length > 0 && encPw.length < 8) return false;
+  return true;
+}
+
+function bkWizardUpdateFooter() {
+  var backBtn = document.getElementById('bkWizardBackBtn');
+  var nextBtn = document.getElementById('bkWizardNextBtn');
+  if (!backBtn || !nextBtn) return;
+  backBtn.disabled = bkWizardStep === 0;
+  if (bkWizardStep === 0) {
+    nextBtn.textContent = 'Next';
+    nextBtn.disabled = false;
+  } else if (bkWizardStep === 1) {
+    nextBtn.textContent = 'Next';
+    nextBtn.disabled = !bkWizardCanAdvanceDestination();
+  } else if (bkWizardStep === 2) {
+    nextBtn.textContent = 'Next';
+    nextBtn.disabled = !bkWizardCanAdvancePlanWhat();
+  } else if (bkWizardStep === 3) {
+    nextBtn.textContent = 'Save plan';
+    nextBtn.disabled = !bkWizardCanSavePlanForm();
+  } else if (bkWizardStep === 4) {
+    nextBtn.textContent = 'Refresh';
+    nextBtn.disabled = false;
+  } else {
+    nextBtn.textContent = 'Next';
+    nextBtn.disabled = true;
+  }
+}
+
+async function bkWizardTryAdvanceDestination() {
+  var name = (document.getElementById('destAddName') && document.getElementById('destAddName').value || '').trim();
+  var repo = (document.getElementById('destAddRepo') && document.getElementById('destAddRepo').value || '').trim();
+  if (name && repo) {
+    await saveDestination();
+    await refreshDestinationsCacheQuiet();
+    if (!cachedDestinations.length) {
+      showToast('Fix location errors or save the location before continuing.', 'error');
+      return false;
+    }
+    return true;
+  }
+  await refreshDestinationsCacheQuiet();
+  if (!cachedDestinations.length) {
+    showToast('Add and save at least one backup location before continuing.', 'info');
+    return false;
+  }
+  return true;
+}
+
+async function bkWizardNext() {
+  switch (bkWizardStep) {
+    case 0:
+      bkWizardShowStep(1);
+      loadRemoteDestinations();
+      return;
+    case 1:
+      if (!(await bkWizardTryAdvanceDestination())) return;
+      editingPlanName = '';
+      pendingPlanEditRepo = '';
+      resetPlanForm();
+      bkWizardShowStep(2);
+      return;
+    case 2:
+      if (!bkWizardCanAdvancePlanWhat()) return;
+      bkWizardShowStep(3);
+      return;
+    case 3: {
+      var ok = await savePlan();
+      if (!ok) return;
+      bkWizardShowStep(4);
+      return;
+    }
+    case 4:
+      await loadRemotePlans();
+      return;
+    default:
+      return;
+  }
+}
+
+function bkWizardBack() {
+  switch (bkWizardStep) {
+    case 0:
+      return;
+    case 1:
+      bkWizardShowStep(0);
+      return;
+    case 2:
+      bkWizardShowStep(1);
+      return;
+    case 3:
+      bkWizardShowStep(2);
+      return;
+    case 4:
+      bkWizardShowStep(0);
+      return;
+    default:
+      return;
+  }
+}
 
 function bkNewPlan() {
   editingPlanName = '';
   pendingPlanEditRepo = '';
   resetPlanForm();
-  bkShowView('planForm');
+  bkWizardShowStep(2);
 }
 
 function resetPlanForm() {
@@ -1668,51 +1935,14 @@ function resetPlanForm() {
 }
 
 function bkShowView(view) {
-  bkCurrentView = view;
-  var views = ['bkHome', 'bkDest', 'bkPlanList', 'bkPlanForm'];
-  for (var i = 0; i < views.length; i++) {
-    var el = document.getElementById(views[i]);
-    if (el) el.style.display = 'none';
-  }
-  var crumb = document.getElementById('bkCrumb');
-  if (view === 'home') {
-    document.getElementById('bkHome').style.display = '';
-    if (crumb) crumb.innerHTML = '<span class="bc-current">Backup</span>';
-  } else if (view === 'dest') {
-    document.getElementById('bkDest').style.display = '';
-    if (crumb) crumb.innerHTML = '<a href="#" class="bc-link" onclick="bkShowView(\'home\');return false">Backup</a><span class="bc-sep">&#8250;</span><span class="bc-current">Locations</span>';
+  if (view === 'home') bkWizardShowStep(0);
+  else if (view === 'dest') {
+    bkWizardShowStep(1);
     loadRemoteDestinations();
   } else if (view === 'planList') {
-    document.getElementById('bkPlanList').style.display = '';
-    if (crumb) crumb.innerHTML = '<a href="#" class="bc-link" onclick="bkShowView(\'home\');return false">Backup</a><span class="bc-sep">&#8250;</span><span class="bc-current">List</span>';
-    loadRemotePlans();
+    bkWizardShowStep(4);
   } else if (view === 'planForm') {
-    document.getElementById('bkPlanForm').style.display = '';
-    if (crumb) crumb.innerHTML = '<a href="#" class="bc-link" onclick="bkShowView(\'home\');return false">Backup</a><span class="bc-sep">&#8250;</span><span class="bc-current">Plan</span>';
-    var titleEl = document.getElementById('planFormTitle');
-    if (titleEl) titleEl.textContent = editingPlanName ? 'Edit Plan: ' + editingPlanName : 'Create Plan';
-    populatePlanDestDropdown().then(function () {
-      if (pendingPlanEditRepo) {
-        var sel = document.getElementById('planDest');
-        var want = pendingPlanEditRepo;
-        pendingPlanEditRepo = '';
-        if (sel && want) {
-          sel.value = want;
-          if (sel.value !== want) {
-            for (var j = 0; j < sel.options.length; j++) {
-              if (String(sel.options[j].value).toLowerCase() === want.toLowerCase()) {
-                sel.value = sel.options[j].value;
-                break;
-              }
-            }
-          }
-        }
-      }
-      loadPlanDiskVolumes();
-    });
-    document.getElementById('planEncrypt').onchange = function () {
-      document.getElementById('planEncryptPwRow').style.display = this.checked ? '' : 'none';
-    };
+    bkWizardShowStep(2);
   }
 }
 
@@ -1742,6 +1972,7 @@ async function loadRemoteDestinations() {
   var parsed = ipcDataArray(r);
   cachedDestinations = parsed;
   recoverPopulateDestDropdown();
+  bkWizardUpdateFooter();
   if (!parsed.length) {
     el.innerHTML = '<span class="detail" style="color:var(--muted)">No locations configured.</span>';
     return;
@@ -2286,8 +2517,8 @@ async function savePlan() {
   var schedule = getScheduleString();
   var volume = planVolumes.join(',');
 
-  if (!repo) { if (msgEl) msgEl.innerHTML = '<div class="msg-err">Select a location.</div>'; return; }
-  if (encrypt === '1' && encPw.length < 8) { if (msgEl) msgEl.innerHTML = '<div class="msg-err">Encryption password must be at least 8 characters.</div>'; return; }
+  if (!repo) { if (msgEl) msgEl.innerHTML = '<div class="msg-err">Select a location.</div>'; return false; }
+  if (encrypt === '1' && encPw.length > 0 && encPw.length < 8) { if (msgEl) msgEl.innerHTML = '<div class="msg-err">Encryption password must be at least 8 characters.</div>'; return false; }
 
   var isUpdate = !!editingPlanName;
   var verb = isUpdate ? 'plan_update' : 'plan_add';
@@ -2302,9 +2533,10 @@ async function savePlan() {
   } finally {
     hideSavePlanProgress();
   }
-  if (!r.ok) { if (msgEl) msgEl.innerHTML = '<div class="msg-err">' + escHtml(r.error || r.message || 'Failed') + '</div>'; return; }
+  if (!r.ok) { if (msgEl) msgEl.innerHTML = '<div class="msg-err">' + escHtml(r.error || r.message || 'Failed') + '</div>'; return false; }
   if (msgEl) msgEl.innerHTML = '<div class="msg-ok">Plan saved.</div>';
   showToast('Plan "' + name + '" saved.', 'success');
+  return true;
 }
 
 async function runPlanFromForm() {

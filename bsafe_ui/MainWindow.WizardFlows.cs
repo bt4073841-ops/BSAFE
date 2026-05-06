@@ -4,6 +4,7 @@ using System.Windows.Controls;
 using System.Windows.Documents;
 using System.Windows.Media;
 using bsafe_ui.Flows;
+using static bsafe_ui.Flows.BackupWizardNavigation;
 using Run = System.Windows.Documents.Run;
 
 namespace bsafe_ui;
@@ -250,7 +251,7 @@ public partial class MainWindow
     {
         private readonly MainWindow w;
         private readonly IBackupWizardOperations _ops;
-        private string _view = "home";
+        private string _view = "intro";
         private int _planSubStep;
 
         public BackupWizardCoordinator(MainWindow host, IBackupWizardOperations ops)
@@ -267,7 +268,7 @@ public partial class MainWindow
 
         public void EnterHome()
         {
-            _view = "home";
+            _view = "intro";
             _planSubStep = 0;
             if (w._backupLandingView != null) w._backupLandingView.Visibility = Visibility.Visible;
             if (w._planListView != null) w._planListView.Visibility = Visibility.Collapsed;
@@ -294,19 +295,7 @@ public partial class MainWindow
             w.ShowFeedback(null, false);
         }
 
-        public void EnterPlanForm()
-        {
-            _planSubStep = 0;
-            if (w._backupLandingView != null) w._backupLandingView.Visibility = Visibility.Collapsed;
-            if (w._planListView != null) w._planListView.Visibility = Visibility.Collapsed;
-            if (w._planFormView != null) w._planFormView.Visibility = Visibility.Visible;
-            if (w._destinationsView != null) w._destinationsView.Visibility = Visibility.Collapsed;
-            _view = "plan";
-            UpdatePlanPagesVisibility();
-            UpdateBreadcrumb();
-            UpdateFooter();
-            w.ShowFeedback(null, false);
-        }
+        public void EnterPlanForm() => FocusPlanStep(0);
 
         public void EnterDestinationView()
         {
@@ -320,6 +309,22 @@ public partial class MainWindow
             UpdateBreadcrumb();
             UpdateFooter();
             w.ShowFeedback(null, false);
+            _ = w.LoadDestinationsAsync();
+        }
+
+        private void FocusPlanStep(int subStep)
+        {
+            _planSubStep = subStep;
+            if (w._backupLandingView != null) w._backupLandingView.Visibility = Visibility.Collapsed;
+            if (w._planListView != null) w._planListView.Visibility = Visibility.Collapsed;
+            if (w._planFormView != null) w._planFormView.Visibility = Visibility.Visible;
+            if (w._destinationsView != null) w._destinationsView.Visibility = Visibility.Collapsed;
+            _view = "plan";
+            UpdatePlanPagesVisibility();
+            w.RefreshPlanFormHeaderTexts();
+            UpdateBreadcrumb();
+            UpdateFooter();
+            w.ShowFeedback(null, false);
         }
 
         public void UpdatePlanPagesVisibility()
@@ -328,11 +333,12 @@ public partial class MainWindow
             var onPlan = string.Equals(_view, "plan", StringComparison.OrdinalIgnoreCase);
             w._planFormPage0.Visibility = onPlan && _planSubStep == 0 ? Visibility.Visible : Visibility.Collapsed;
             w._planFormPage1.Visibility = onPlan && _planSubStep == 1 ? Visibility.Visible : Visibility.Collapsed;
+            w.RefreshPlanFormHeaderTexts();
         }
 
         public void GoBack()
         {
-            if (_view == "home")
+            if (_view == "intro")
                 return;
             if (string.Equals(_view, "plan", StringComparison.OrdinalIgnoreCase) && _planSubStep > 0)
             {
@@ -342,15 +348,32 @@ public partial class MainWindow
                 return;
             }
 
-            EnterHome();
+            if (string.Equals(_view, "plan", StringComparison.OrdinalIgnoreCase) && _planSubStep == 0)
+            {
+                EnterDestinationView();
+                return;
+            }
+
+            if (_view == "destination")
+            {
+                EnterHome();
+                return;
+            }
+
+            if (_view == "list")
+            {
+                EnterHome();
+                return;
+            }
         }
 
         public async Task GoPrimaryAsync()
         {
             switch (_view)
             {
-                case "home":
-                    return;
+                case "intro":
+                    EnterDestinationView();
+                    break;
                 case "list":
                     await _ops.RefreshPlansAsync();
                     break;
@@ -364,10 +387,14 @@ public partial class MainWindow
                         UpdateFooter();
                     }
                     else
+                    {
                         await _ops.SavePlanAsync();
+                    }
+
                     break;
                 case "destination":
-                    await _ops.SaveDestinationAsync();
+                    if (await _ops.AdvanceFromDestinationWizardAsync())
+                        EnterPlanForm();
                     break;
             }
         }
@@ -377,6 +404,8 @@ public partial class MainWindow
             UpdateBreadcrumb();
             UpdateFooter();
         }
+
+        private int GetBackupWizardStep() => GetLogicalStepNumber(_view, _planSubStep);
 
         private void UpdateBreadcrumb()
         {
@@ -418,20 +447,17 @@ public partial class MainWindow
                 Foreground = new SolidColorBrush(sepColor)
             });
 
-            var isHome = _view == "home";
-            AddPart("Action", true, isHome, isHome ? null : EnterHome);
+            var s = GetBackupWizardStep();
 
-            if (!isHome)
-            {
-                Sep();
-                AddPart(_view switch
-                {
-                    "destination" => "Locations",
-                    "plan" => "Plan",
-                    "list" => "List",
-                    _ => "Backup"
-                }, true, true);
-            }
+            AddPart("Start", s >= StepStart, s == StepStart, s > StepStart ? EnterHome : null);
+            Sep();
+            AddPart("Where", s >= StepWhere, s == StepWhere, s > StepWhere ? EnterDestinationView : null);
+            Sep();
+            AddPart("What", s >= StepWhat, s == StepWhat, s == StepWhen ? () => FocusPlanStep(0) : null);
+            Sep();
+            AddPart("When", s >= StepWhen, s == StepWhen, null);
+            Sep();
+            AddPart("Plans", s >= StepPlans, s == StepPlans, null);
         }
 
         private void UpdateFooter()
@@ -440,13 +466,13 @@ public partial class MainWindow
                 return;
 
             var v = _view;
-            w._backupWizardBackBtn.IsEnabled = v != "home";
+            w._backupWizardBackBtn.IsEnabled = v != "intro";
 
             switch (v)
             {
-                case "home":
+                case "intro":
                     w._backupWizardNextBtn.Content = "Next \u203A";
-                    w._backupWizardNextBtn.IsEnabled = false;
+                    w._backupWizardNextBtn.IsEnabled = true;
                     break;
                 case "list":
                     w._backupWizardNextBtn.Content = "Refresh";
@@ -455,19 +481,19 @@ public partial class MainWindow
                 case "plan":
                     if (_planSubStep == 0)
                     {
-                        w._backupWizardNextBtn.Content = "Continue ›";
+                        w._backupWizardNextBtn.Content = "Next \u203A";
                         w._backupWizardNextBtn.IsEnabled = _ops.CanAdvanceFromPlanBasics();
                     }
                     else
                     {
-                        w._backupWizardNextBtn.Content = "Save";
+                        w._backupWizardNextBtn.Content = "Save plan";
                         w._backupWizardNextBtn.IsEnabled = _ops.CanSavePlanForm();
                     }
 
                     break;
                 case "destination":
-                    w._backupWizardNextBtn.Content = "Save";
-                    w._backupWizardNextBtn.IsEnabled = _ops.CanSaveDestinationForm();
+                    w._backupWizardNextBtn.Content = "Next \u203A";
+                    w._backupWizardNextBtn.IsEnabled = _ops.CanAdvanceFromDestinationWizard();
                     break;
                 default:
                     w._backupWizardNextBtn.Content = "Next \u203A";
