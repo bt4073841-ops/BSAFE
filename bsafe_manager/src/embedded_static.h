@@ -3230,7 +3230,7 @@ function renderAgents() {
   var q = agentSearchTerm.trim().toLowerCase();
   var list = agents.filter(function (a) {
     if (!q) return true;
-    var blob = [a.machine, normalizePlanName(a.plan_name), a.repo, a.os, a.version, a.plan_type, a.license_state, (a.licensed === true ? 'licensed' : 'not licensed')].map(function (x) { return String(x || '').toLowerCase(); }).join(' ');
+    var blob = [a.machine, a.label, normalizePlanName(a.plan_name), a.repo, a.os, a.version, a.plan_type, a.license_state, (a.licensed === true ? 'licensed' : 'not licensed')].map(function (x) { return String(x || '').toLowerCase(); }).join(' ');
     return blob.indexOf(q) >= 0;
   });
   if (!list.length) {
@@ -3262,7 +3262,7 @@ function renderAgents() {
     return '<div class="agent-card ' + bc + '" onclick="openMachine(\'' + machineSafe + '\',\'' + planSafe + '\')">'
       + chk
       + '<div class="dot ' + dc + '"></div><div class="info">'
-      + '<div class="name">' + escHtml(a.machine) + ' <span class="badge badge-neutral" style="font-size:.7rem">' + escHtml(plan) + '</span> ' + agentOnlineBadge(a) + ' ' + agentRemoteChannelBadge(a) + ' ' + agentLicenseBadge(a) + '</div>'
+      + '<div class="name">' + escHtml(a.label || a.machine) + ' <span class="badge badge-neutral" style="font-size:.7rem">' + escHtml(plan) + '</span> ' + agentOnlineBadge(a) + ' ' + agentRemoteChannelBadge(a) + ' ' + agentLicenseBadge(a) + '</div>'
       + '<div class="detail">' + (a.repo ? ('Repo: ' + escHtml(a.repo)) : '') + '</div>'
       + '<div class="detail">' + escHtml(licenseDetailText) + '</div>'
       + '<div class="detail">' + escHtml(a.plan_type || 'incremental') + ' ' + escHtml(a.os || '') + ' ' + (a.version ? ('v' + escHtml(a.version)) : '') + '</div>'
@@ -5695,7 +5695,9 @@ function renderMachinePanel() {
   if (!m) return;
   var pRaw = selPlan || '';
   var p = normalizePlanName(pRaw);
-  document.getElementById('machTitle').textContent = pRaw ? (m + ' / ' + p) : m;
+  var agForTitle = agents.find(function (a) { return String(a.machine || '').toLowerCase() === String(m || '').toLowerCase(); });
+  var displayName = (agForTitle && agForTitle.label) ? agForTitle.label : m;
+  document.getElementById('machTitle').textContent = pRaw ? (displayName + ' / ' + p) : displayName;
 
   var run = runForM(m, pRaw);
   var mLc = String(m || '').toLowerCase();
@@ -5953,12 +5955,12 @@ function ensureMachineContext() {
 }
 
 function showTab(name, navEl, navOpts) {
-  navOpts = navOpts || {};
+)_BE11_" +
+  R"_BE12_(  navOpts = navOpts || {};
   closeSidebar();
   var panels = document.querySelectorAll('.panel');
   for (var i = 0; i < panels.length; i++) panels[i].classList.remove('active');
-)_BE11_" +
-  R"_BE12_(  var target = document.getElementById('panel' + name.charAt(0).toUpperCase() + name.slice(1));
+  var target = document.getElementById('panel' + name.charAt(0).toUpperCase() + name.slice(1));
   if (target) target.classList.add('active');
 
   var links = document.querySelectorAll('.sidebar-nav a');
@@ -6025,7 +6027,9 @@ function openMachine(name, plan) {
     navM.setAttribute('data-machine', name);
     navM.setAttribute('data-plan', plan || '');
   }
-  if (navLabel) navLabel.textContent = selPlan ? (name + ' / ' + selPlan) : name;
+  var agNav = agents.find(function (a) { return String(a.machine || '').toLowerCase() === String(name || '').toLowerCase(); });
+  var navDisplayName = (agNav && agNav.label) ? agNav.label : name;
+  if (navLabel) navLabel.textContent = selPlan ? (navDisplayName + ' / ' + selPlan) : navDisplayName;
   showMachineTab('overview');
   showTab('machine', navM);
   // Subscribe to this machine's events via dashboard WebSocket
@@ -6266,7 +6270,8 @@ async function disconnectMachine(scope, purgeReports) {
   var machineToRemove = selMachine;
   var planToRemove = selPlan || '';
   var mode = (scope === 'plan' && planToRemove) ? 'plan' : 'machine';
-  var target = (mode === 'plan') ? (machineToRemove + ' / ' + planToRemove) : machineToRemove;
+)_BE12_" +
+  R"_BE13_(  var target = (mode === 'plan') ? (machineToRemove + ' / ' + planToRemove) : machineToRemove;
   var purge = !!purgeReports;
   var warn = purge ? ' This also removes historical reports for target.' : '';
   if (!confirm('Disconnect "' + target + '" in ' + mode + ' mode?' + warn)) return;
@@ -6275,8 +6280,7 @@ async function disconnectMachine(scope, purgeReports) {
   disconnectInFlight = true;
   var reqId = mkReqId();
   try {
-)_BE12_" +
-  R"_BE13_(    var url = API + '/agents/' + encodeURIComponent(machineToRemove);
+    var url = API + '/agents/' + encodeURIComponent(machineToRemove);
     var qs = [];
     qs.push('scope=' + encodeURIComponent(mode));
     if (mode === 'plan') qs.push('plan=' + encodeURIComponent(planToRemove));
@@ -6521,7 +6525,8 @@ async function loadUsers() {
     var unameSafe = jsAttrString(u.username);
     h += '<tr><td>' + escHtml(u.username) + '</td><td>' + escHtml(u.role) + '</td><td>' + escHtml(u.scopeMachines || '-') + '</td><td>' + escHtml(u.scopeGroups || '-') + '</td><td>' + fmtTs(u.created) + '</td><td>' + fmtTs(u.lastLogin) + '</td><td>';
     if (u.username !== 'admin' || users.filter(function (x) { return x.role === 'admin'; }).length > 1)
-      h += '<button class="btn btn-danger btn-sm" onclick="delUser(\'' + unameSafe + '\')">Delete</button> ';
+)_BE13_" +
+  R"_BE14_(      h += '<button class="btn btn-danger btn-sm" onclick="delUser(\'' + unameSafe + '\')">Delete</button> ';
     h += '<button class="btn btn-ghost btn-sm" onclick="resetPw(\'' + unameSafe + '\')">Reset PW</button>';
     h += '</td></tr>';
   }
@@ -6531,8 +6536,7 @@ async function loadUsers() {
 
 async function addUser() {
   var u = document.getElementById('newUser').value.trim();
-)_BE13_" +
-  R"_BE14_(  var p = document.getElementById('newUserPw').value;
+  var p = document.getElementById('newUserPw').value;
   var r = document.getElementById('newUserRole').value;
   var sm = document.getElementById('newUserScopeMachines').value.trim();
   var sg = document.getElementById('newUserScopeGroups').value.trim();
@@ -6838,7 +6842,8 @@ async function loadSettings() {
     if (pApp) pApp.value = (s.managerAppId || '').trim();
     if (pKey) pKey.value = '';
     if (linkAcct) {
-      var b = (s.portalBaseUrl || '').trim() || LIC_SERVER_URL;
+)_BE14_" +
+  R"_BE15_(      var b = (s.portalBaseUrl || '').trim() || LIC_SERVER_URL;
       linkAcct.href = b.replace(/\/+$/, '') + '/account';
     }
     effectiveLicenseServerUrl = ((s.portalBaseUrl || '').trim().replace(/\/+$/, '') || LIC_SERVER_URL);
@@ -6847,8 +6852,7 @@ async function loadSettings() {
     applyLicenseDontVerifyVisibilityFromSettings();
     updateLicServerUrlDisplay();
     updatePortalTopbarIndicator();
-)_BE14_" +
-  R"_BE15_(    if (!portalJwtConfigured) {
+    if (!portalJwtConfigured) {
       portalAccountLicenses = [];
     }
     var ov = document.getElementById('portalOverviewBox');
@@ -7165,7 +7169,8 @@ async function checkSession() {
     var navPortal = document.querySelector('.sidebar-nav a[data-panel="portal"]');
     if (navPortal) navPortal.style.display = canOperateAgents() ? '' : 'none';
     var portalChip = document.getElementById('topbarPortalChip');
-    if (portalChip) portalChip.style.display = canOperateAgents() ? '' : 'none';
+)_BE15_" +
+  R"_BE16_(    if (portalChip) portalChip.style.display = canOperateAgents() ? '' : 'none';
     if (canOperateAgents()) loadManagerConfig();
   } catch (e) {
     window.location.href = '/login';
@@ -7180,8 +7185,7 @@ function doLogout() {
 
 var _refreshTimer = null;
 function debouncedRefresh() {
-)_BE15_" +
-  R"_BE16_(  if (_refreshTimer) clearTimeout(_refreshTimer);
+  if (_refreshTimer) clearTimeout(_refreshTimer);
   _refreshTimer = setTimeout(function () { _refreshTimer = null; refresh(); }, 500);
 }
 

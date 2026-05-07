@@ -12,6 +12,7 @@ address beyond trusted operators.
 """
 from __future__ import annotations
 
+import hashlib
 import hmac
 import json
 import os
@@ -23,7 +24,7 @@ import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import unquote, urlparse
+from urllib.parse import parse_qs, unquote, urlparse
 
 def redact_argv_for_ui(av: list[str]) -> list[str]:
     out: list[str] = []
@@ -541,14 +542,29 @@ def build_argv(op: str, params: dict) -> list[str]:
 
 
 def run_system_argv(argv: list[str], timeout: int = 120) -> tuple[int, str, str]:
-    p = subprocess.run(
-        argv,
-        capture_output=True,
-        text=True,
-        timeout=timeout,
-        env={**os.environ, "LC_ALL": "C.UTF-8"},
-    )
-    return p.returncode, p.stdout or "", p.stderr or ""
+    try:
+        p = subprocess.run(
+            argv,
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+            env={**os.environ, "LC_ALL": "C.UTF-8"},
+        )
+        return p.returncode, p.stdout or "", p.stderr or ""
+    except subprocess.TimeoutExpired:
+        return 124, "", f"command timed out after {timeout}s: {argv[0]}"
+    except FileNotFoundError:
+        return 127, "", f"command not found: {argv[0]}"
+    except (OSError, PermissionError) as e:
+        return 126, "", f"cannot execute {argv[0]}: {e}"
+
+
+def _write_system_file(path: str, content: str, mode: int = 0o600) -> None:
+    """Write content to a system path (server runs as root on the recovery image)."""
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(content)
+    os.chmod(path, mode)
 
 
 _wifi_op_lock = threading.Lock()
@@ -563,11 +579,9 @@ _C0_CONTROL_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
 # instructions, which is hostile in the middle of a recovery.
 #
 # Threat model:
-# * The recovery image grants the live `user` passwordless `sudo` (see
-#   includes/etc/sudoers.d/bsafe-live), so server.py can call
-#   `sudo mount.cifs` directly. No new privilege boundary is created;
-#   we are only exposing what was already possible from the bundled
-#   shell to the also-bundled web UI.
+# * The server runs as root (see bsafe-recovery-web.service) on this
+#   single-purpose recovery image, so all system commands (mount, parted,
+#   sfdisk, mkfs, systemctl, etc.) are called directly without sudo.
 # * The HTTP server listens on loopback only by default (LISTEN /
 #   BSAFE_RECOVERY_WEB_BIND). Non-loopback binds require BSAFE_RECOVERY_WEB_SECRET at
 #   startup; POST /api/* also requires matching X-BSAFE-Recovery-Token whenever that
@@ -695,8 +709,7 @@ def _lsblk_removable_nodes() -> list[dict]:
 def automount_usb_volumes() -> dict:
     """Mount removable USB-ish filesystems so the kiosk can browse backup media.
 
-    This runs under the live `user`, which already has passwordless sudo. We
-    only consider removable/hotplug/USB lsblk nodes with known local filesystems
+    We only consider removable/hotplug/USB lsblk nodes with known local filesystems
     and mount them under /media/bsafe. Existing mounts are left alone.
     """
     global _drive_maps_cache
@@ -732,11 +745,11 @@ def automount_usb_volumes() -> dict:
             if fstype in _USB_FSTYPES_RW_USER:
                 opts.extend([f"uid={uid}", f"gid={gid}", "umask=022", "iocharset=utf8"])
             mount_type = "vfat" if fstype in {"fat", "fat16", "fat32"} else fstype
-            argv = ["sudo", "-n", "mount", "-t", mount_type, "-o", ",".join(opts), dev, mp]
+            argv = ["mount", "-t", mount_type, "-o", ",".join(opts), dev, mp]
             code, out, err = run_system_argv(argv, 30)
             if code != 0 and opts[0] == "rw":
                 ro_opts = ["ro"] + opts[1:]
-                code, out, err = run_system_argv(["sudo", "-n", "mount", "-t", mount_type, "-o", ",".join(ro_opts), dev, mp], 30)
+                code, out, err = run_system_argv(["mount", "-t", mount_type, "-o", ",".join(ro_opts), dev, mp], 30)
             if code == 0:
                 seen_mounts.add(mp)
                 mounted.append({"device": dev, "mountpoint": mp, "fstype": fstype, "already": False})
@@ -884,7 +897,6 @@ def smb_mount_api(body: dict) -> dict:
             else:
                 opts_parts.insert(0, "guest")
             argv = [
-                "sudo", "-n",
                 "mount.cifs",
                 f"//{server}/{share}",
                 mp,
@@ -921,6 +933,113 @@ def smb_mount_api(body: dict) -> dict:
         "share": f"//{server}/{share}",
     }
 
+
+# ---------------------------------------------------------------------------
+# Network repo mirror: FTP / HTTP(S) via wget
+# Mirrors the remote backup directory to a local temp folder so the recovery
+# binary can operate on it as a normal local repository path.
+# ---------------------------------------------------------------------------
+
+_NET_REPO_ROOT = "/tmp/bsafe-net-repo"
+_NET_URL_RE = re.compile(r"^(https?|ftp)://[^\s]{3,600}$", re.IGNORECASE)
+_net_repo_lock = threading.Lock()
+
+
+def net_repo_mount_api(body: dict) -> dict:
+    protocol = str(body.get("protocol") or "").lower()
+    url = str(body.get("url") or "").strip()
+    user = body.get("user")
+    password = body.get("password")
+
+    if protocol not in ("ftp", "http", "https"):
+        return {"ok": False, "error": "protocol must be ftp, http, or https"}
+
+    if not url:
+        return {"ok": False, "error": "url is required"}
+
+    # Normalise: allow ftp:// prefix or bare hostname for FTP
+    if protocol == "ftp" and not url.lower().startswith("ftp://"):
+        url = "ftp://" + url
+    if protocol in ("http", "https") and not url.lower().startswith(("http://", "https://")):
+        url = f"{protocol}://" + url
+
+    if not _NET_URL_RE.match(url):
+        return {"ok": False, "error": "invalid URL format"}
+
+    # Ensure trailing slash so wget treats it as a directory
+    if not url.endswith("/"):
+        url += "/"
+
+    if not shutil.which("wget"):
+        return {"ok": False, "error": "wget not available on this image"}
+
+    url_hash = hashlib.sha256(url.encode()).hexdigest()[:12]
+    mp = os.path.join(_NET_REPO_ROOT, url_hash)
+
+    with _net_repo_lock:
+        os.makedirs(mp, exist_ok=True)
+
+        argv = [
+            "wget",
+            "--mirror",
+            "--no-parent",
+            "--no-host-directories",
+            "--reject", "index.html*",
+            "-P", mp,
+            "--timeout=30",
+            "--tries=3",
+            "-q",
+        ]
+
+        if user and password:
+            if protocol == "ftp":
+                argv += [f"--ftp-user={user}", f"--ftp-password={password}"]
+            else:
+                argv += [f"--http-user={user}", f"--http-password={password}"]
+        elif user:
+            if protocol == "ftp":
+                argv += [f"--ftp-user={user}"]
+            else:
+                argv += [f"--http-user={user}"]
+
+        argv.append(url)
+
+        code, out, err = run_system_argv(argv, timeout=120)
+
+    # wget returns 0 on success, 8 on server errors, etc.
+    # Even with warnings wget may have fetched files; check if bsafe.bst exists.
+    # The mirror may nest files under path components from the URL, so walk to find it.
+    bst_path = None
+    for root, _dirs, files in os.walk(mp):
+        if "bsafe.bst" in files:
+            bst_path = root
+            break
+    has_files = bst_path is not None or any(os.scandir(mp))
+
+    if code != 0 and not has_files:
+        try:
+            shutil.rmtree(mp, ignore_errors=True)
+        except OSError:
+            pass
+        hint = (err or out or "wget failed").strip()
+        short = hint.splitlines()[-1] if hint else "download failed"
+        return {
+            "ok": False, "code": code,
+            "stdout": out, "stderr": err,
+            "error": short,
+        }
+
+    repo_path = bst_path or mp
+    note = ""
+    if not bst_path:
+        note = " (warning: bsafe.bst not found in download; check the URL points to the backup folder)"
+
+    return {
+        "ok": True,
+        "mountpoint": repo_path,
+        "stdout": f"Downloaded from {url} to {repo_path}{note}\n",
+        "stderr": err if code != 0 else "",
+    }
 
 def _wifi_station_iface() -> tuple[str | None, str]:
     code, out, err = run_system_argv(["ip", "-json", "link"], 20)
@@ -1291,6 +1410,206 @@ def wifi_connect_api(body: dict) -> dict:
     return base
 
 
+def _ensure_iwd_no_cert_requirement() -> None:
+    """Ensure iwd is not configured with a system CA directory that would
+    force certificate validation for enterprise profiles that omit CACert.
+
+    On the BSAFE live image the /etc/iwd/main.conf should not set
+    SystemCertificateDirectory. If it does, remove it so iwd doesn't
+    attempt CA validation when the profile deliberately omits CACert.
+    """
+    conf_path = "/etc/iwd/main.conf"
+    try:
+        if not os.path.isfile(conf_path):
+            return
+        content = open(conf_path, "r", encoding="utf-8", errors="replace").read()
+        import re as _re
+        cleaned = _re.sub(r"(?m)^SystemCertificateDirectory\s*=.*\n?", "", content)
+        if cleaned != content:
+            _write_system_file(conf_path, cleaned, mode=0o644)
+    except OSError:
+        pass
+
+
+def wifi_connect_enterprise_api(body: dict) -> dict:
+    """
+    Connect to a WPA2/WPA3-Enterprise (802.1X) network by writing an iwd
+    network profile and then triggering connection. Supports EAP-PEAP with
+    MSCHAPv2 (the most common AD/NPS/Azure RADIUS method) and EAP-TTLS.
+    """
+    if not shutil.which("iwctl"):
+        return {"ok": False, "error": "iwctl not found (iwd tools missing on this image).", "station": None}
+    iface, hint = _wifi_station_iface()
+    if not iface:
+        return {"ok": False, "error": hint or "no wireless interface", "station": None}
+
+    try:
+        ssid = _wifi_validate_ssid(body.get("ssid"))
+    except ValueError as e:
+        return {"ok": False, "error": str(e), "station": iface}
+
+    identity = str(body.get("identity") or "").strip()
+    if not identity or len(identity) > 256:
+        return {"ok": False, "error": "identity (username) is required", "station": iface}
+    if "\x00" in identity or "\n" in identity or "\r" in identity:
+        return {"ok": False, "error": "invalid identity", "station": iface}
+
+    password = str(body.get("password") or "")
+    if not password:
+        return {"ok": False, "error": "password is required for enterprise networks", "station": iface}
+    if len(password) > 256 or "\x00" in password or "\n" in password or "\r" in password:
+        return {"ok": False, "error": "invalid password", "station": iface}
+
+    eap_method = str(body.get("eapMethod") or "PEAP").upper().strip()
+    if eap_method not in ("PEAP", "TTLS", "TLS"):
+        return {"ok": False, "error": "eapMethod must be PEAP, TTLS, or TLS", "station": iface}
+
+    phase2 = str(body.get("phase2") or "").upper().strip()
+    if not phase2:
+        phase2 = "MSCHAPV2" if eap_method == "PEAP" else "MSCHAPV2"
+    if phase2 not in ("MSCHAPV2", "PAP", "GTC", "MD5"):
+        return {"ok": False, "error": "phase2 must be MSCHAPV2, PAP, GTC, or MD5", "station": iface}
+
+    anon_identity = str(body.get("anonymousIdentity") or "").strip()
+    if len(anon_identity) > 256 or "\x00" in anon_identity:
+        anon_identity = ""
+
+    no_verify_cert = bool(body.get("skipCertVerify"))
+
+    # Build the iwd 8021x network profile.
+    # EAP-Identity is the outer (unencrypted) identity. Most AD/NPS RADIUS
+    # servers require the real identity in both the outer and inner layers.
+    # If anonymousIdentity is set, use it for the outer layer instead.
+    outer_identity = anon_identity if anon_identity else identity
+    profile_lines = [
+        "[Security]",
+        f"EAP-Method={eap_method}",
+        f"EAP-Identity={outer_identity}",
+    ]
+
+    if eap_method == "PEAP":
+        # When skipping cert verification: do NOT include CACert or
+        # ServerDomainMask. iwd skips all server validation when neither
+        # is present. Adding ServerDomainMask actually triggers cert
+        # chain validation which fails without a CA bundle.
+        if not no_verify_cert:
+            profile_lines.append("EAP-PEAP-ServerDomainMask=*")
+        profile_lines.append(f"EAP-PEAP-Phase2-Method={phase2}")
+        profile_lines.append(f"EAP-PEAP-Phase2-Identity={identity}")
+        profile_lines.append(f"EAP-PEAP-Phase2-Password={password}")
+    elif eap_method == "TTLS":
+        if not no_verify_cert:
+            profile_lines.append("EAP-TTLS-ServerDomainMask=*")
+        # TTLS Phase2 uses "Tunneled-" prefix for non-EAP methods.
+        # iwd expects specific casing: Tunneled-MSCHAPv2, Tunneled-PAP, etc.
+        _ttls_method_map = {
+            "MSCHAPV2": "Tunneled-MSCHAPv2",
+            "PAP": "Tunneled-PAP",
+            "GTC": "GTC",
+            "MD5": "MD5",
+        }
+        ttls_phase2 = _ttls_method_map.get(phase2, phase2)
+        profile_lines.append(f"EAP-TTLS-Phase2-Method={ttls_phase2}")
+        profile_lines.append(f"EAP-TTLS-Phase2-Identity={identity}")
+        profile_lines.append(f"EAP-TTLS-Phase2-Password={password}")
+    elif eap_method == "TLS":
+        if not no_verify_cert:
+            profile_lines.append("EAP-TLS-ServerDomainMask=*")
+        profile_lines.append("EAP-TLS-ClientCert=/var/lib/iwd/client.pem")
+        profile_lines.append("EAP-TLS-ClientKey=/var/lib/iwd/client-key.pem")
+
+    profile_lines.append("")
+    profile_lines.append("[Settings]")
+    profile_lines.append("AutoConnect=true")
+    profile_lines.append("")
+
+    # Sanitize SSID for the filename (iwd uses the SSID verbatim but hex-encodes
+    # non-printable bytes; for simple ASCII SSIDs the filename is <ssid>.8021x).
+    # Hex-encode if the SSID contains path-dangerous characters.
+    safe_ssid_fn = ssid
+    if any(ord(c) < 32 or ord(c) > 126 or c in "/\\" for c in ssid) or ssid in (".", "..") or ssid.startswith("."):
+        safe_ssid_fn = "=" + ssid.encode("utf-8").hex()
+
+    iwd_dir = "/var/lib/iwd"
+    profile_path = os.path.join(iwd_dir, f"{safe_ssid_fn}.8021x")
+
+    # Final safety check: ensure the resolved path is still under iwd_dir
+    real_iwd = os.path.realpath(iwd_dir)
+    real_profile = os.path.realpath(os.path.dirname(profile_path))
+    if real_profile != real_iwd and not real_profile.startswith(real_iwd + "/"):
+        return {"ok": False, "error": "invalid SSID for profile path", "station": iface}
+
+    try:
+        _write_system_file(profile_path, "\n".join(profile_lines), mode=0o600)
+    except OSError as e:
+        return {"ok": False, "error": f"could not write iwd profile: {e}", "station": iface}
+
+    # Ensure iwd main.conf allows connecting without system CA certs.
+    # This is critical for enterprise networks on a recovery image that has
+    # no certificate trust store installed.
+    _ensure_iwd_no_cert_requirement()
+
+    # Restart iwd so it picks up the new/updated profile, then connect.
+    # Simply writing the file is not always enough if iwd cached a stale version.
+    with _wifi_op_lock:
+        run_system_argv(["systemctl", "restart", "iwd"], 15)
+        time.sleep(1.5)
+        code, out, err = run_system_argv(
+            ["iwctl", "station", iface, "connect", ssid], 90
+        )
+
+    base: dict = {
+        "station": iface,
+        "code": code,
+        "stdout": out,
+        "stderr": err,
+        "ssid": ssid,
+        "profilePath": profile_path,
+    }
+
+    if code != 0:
+        translated = _wifi_translate_iwctl_error(out, err)
+        snap = _wifi_status_snapshot(iface)
+        base.update(snap)
+        base["ok"] = False
+        base["stage"] = "associate"
+        # Build a detailed error for enterprise failures
+        raw_err = (err or out or "").strip()
+        if translated:
+            detail = translated
+        elif raw_err:
+            detail = raw_err.splitlines()[-1]
+        else:
+            detail = "802.1X authentication failed. Check your credentials and EAP settings."
+        # Append a hint about the profile for advanced debugging
+        detail += f" (profile: {profile_path})"
+        base["error"] = detail
+        return base
+
+    # Poll for IP address (enterprise networks often take longer for RADIUS)
+    deadline = time.monotonic() + 35.0
+    last_snap: dict = {}
+    while time.monotonic() < deadline:
+        last_snap = _wifi_status_snapshot(iface)
+        if last_snap.get("ip_addresses"):
+            base.update(last_snap)
+            base["ok"] = True
+            base["stage"] = "online"
+            return base
+        time.sleep(0.8)
+
+    if not last_snap:
+        last_snap = _wifi_status_snapshot(iface)
+    base.update(last_snap)
+    base["ok"] = False
+    base["stage"] = "dhcp"
+    base["error"] = (
+        "802.1X authenticated to {0}, but DHCP did not return an IP within 35 s. "
+        "Check the RADIUS server accepted the credentials and that DHCP is available."
+    ).format(ssid)
+    return base
+
+
 def run_recovery_argv(argv: list[str]) -> tuple[int, str, str]:
     # Restore / full verify can run for hours.
     p = subprocess.run(
@@ -1386,6 +1705,97 @@ def spawn_recovery_streaming(argv: list[str]):
         bufsize=1,
         env={**os.environ, "LC_ALL": "C.UTF-8"},
     )
+
+
+# ---------------------------------------------------------------------------
+# Local directory browser API
+# GET /api/v1/browse/local?path=...  GET /api/v1/browse/locations
+# ---------------------------------------------------------------------------
+
+_BROWSE_SAFE_ROOTS = ("/media/", "/mnt/", "/tmp/bsafe-net-repo/", "/home/")
+
+
+def _browse_path_allowed(p: str) -> bool:
+    rp = os.path.realpath(p)
+    for root in _BROWSE_SAFE_ROOTS:
+        canon = root.rstrip("/")
+        if rp == canon or rp.startswith(canon + "/"):
+            return True
+    return False
+
+
+def browse_local_dir(raw_path: str) -> dict:
+    """List a local directory's contents for the web-based file browser."""
+    p = raw_path.strip() if raw_path else ""
+    if not p:
+        return browse_network_locations()
+
+    try:
+        rp = os.path.realpath(p)
+    except OSError:
+        return {"ok": False, "error": "invalid path"}
+
+    if not _browse_path_allowed(rp):
+        return {"ok": False, "error": "path outside allowed roots"}
+
+    if not os.path.isdir(rp):
+        return {"ok": False, "error": "not a directory"}
+
+    entries: list[dict] = []
+    try:
+        with os.scandir(rp) as it:
+            for entry in it:
+                try:
+                    is_dir = entry.is_dir(follow_symlinks=True)
+                    stat = entry.stat(follow_symlinks=True)
+                    entries.append({
+                        "name": entry.name,
+                        "isDir": is_dir,
+                        "size": stat.st_size if not is_dir else 0,
+                        "mtime": int(stat.st_mtime),
+                    })
+                except (OSError, PermissionError):
+                    entries.append({"name": entry.name, "isDir": False, "size": 0, "mtime": 0, "error": True})
+    except (OSError, PermissionError) as e:
+        return {"ok": False, "error": f"cannot read directory: {e}"}
+
+    entries.sort(key=lambda x: (not x["isDir"], x["name"].lower()))
+    return {"ok": True, "path": rp, "entries": entries}
+
+
+def browse_network_locations() -> dict:
+    """Return available network mount roots for the file browser sidebar."""
+    locations: list[dict] = []
+    smb_root = _smb_mount_root()
+    if os.path.isdir(smb_root):
+        try:
+            subs = [e.name for e in os.scandir(smb_root) if e.is_dir()]
+        except OSError:
+            subs = []
+        for s in sorted(subs):
+            locations.append({"name": f"SMB: {s.replace('__', '/')}", "path": os.path.join(smb_root, s), "type": "smb"})
+        if not subs:
+            locations.append({"name": "SMB Shares (none mounted)", "path": smb_root, "type": "smb", "empty": True})
+
+    net_root = _NET_REPO_ROOT
+    if os.path.isdir(net_root):
+        try:
+            subs = [e.name for e in os.scandir(net_root) if e.is_dir()]
+        except OSError:
+            subs = []
+        for s in sorted(subs):
+            locations.append({"name": f"FTP/HTTP: {s[:12]}", "path": os.path.join(net_root, s), "type": "net"})
+
+    usb_root = _USB_MOUNT_ROOT
+    if os.path.isdir(usb_root):
+        try:
+            subs = [e.name for e in os.scandir(usb_root) if e.is_dir()]
+        except OSError:
+            subs = []
+        for s in sorted(subs):
+            locations.append({"name": f"USB: {s}", "path": os.path.join(usb_root, s), "type": "usb"})
+
+    return {"ok": True, "locations": locations}
 
 
 # ---------------------------------------------------------------------------
@@ -1517,14 +1927,15 @@ def _base_disk_for_partition(part_path: str) -> str | None:
     return _disk_realpath_ok(cand)
 
 
-def _sfdisk_json(disk_path: str) -> dict | None:
-    code, out, _ = run_system_argv(["sfdisk", "--json", disk_path], 60)
+def _sfdisk_json(disk_path: str) -> tuple[dict | None, str]:
+    """Returns (parsed JSON or None, stderr/error message)."""
+    code, out, err = run_system_argv(["sfdisk", "--json", disk_path], 60)
     if code != 0 or not out.strip():
-        return None
+        return None, (err or "").strip()
     try:
-        return json.loads(out)
+        return json.loads(out), ""
     except json.JSONDecodeError:
-        return None
+        return None, "invalid JSON from sfdisk"
 
 
 def _pt_int(pt: dict, *keys: str, default: int = 0) -> int:
@@ -1646,7 +2057,7 @@ def disk_layout_linux() -> dict:
         model = str(n.get("model") or "").strip() or "Disk"
         pttype = str(n.get("pttype") or "").lower() or "unknown"
 
-        sj = _sfdisk_json(disk_path)
+        sj, sfdisk_err = _sfdisk_json(disk_path)
         pt = (sj or {}).get("partitiontable") if isinstance(sj, dict) else None
         pt = pt if isinstance(pt, dict) else {}
         sector_size = max(512, _pt_int(pt, "sectorsize", "sector-size", "sector_size", default=512))
@@ -1689,8 +2100,64 @@ def disk_layout_linux() -> dict:
                         "liveLocked": any(_live_sensitive_mount(m) for m in mps),
                     }
                 )
+
+        # Fallback: if sfdisk failed but lsblk reports children (partitions),
+        # populate from lsblk data so we still show partitions correctly.
+        if not parts_out and not sj:
+            lsblk_children = n.get("children")
+            if isinstance(lsblk_children, list):
+                for child in lsblk_children:
+                    if not isinstance(child, dict):
+                        continue
+                    if (child.get("type") or "").lower() != "part":
+                        continue
+                    child_path = child.get("path")
+                    if not isinstance(child_path, str):
+                        child_path = "/dev/" + str(child.get("name") or "")
+                    ppath = _part_realpath_ok(child_path)
+                    if not ppath:
+                        continue
+                    child_size = 0
+                    try:
+                        child_size = int(child.get("size") or 0)
+                    except (TypeError, ValueError):
+                        pass
+                    mps = mounts_by_node.get(ppath, [])
+                    if any(_live_sensitive_mount(m) for m in mps):
+                        disk_live_locked = True
+                    partn_raw = child.get("partn")
+                    part_n = None
+                    if partn_raw is not None:
+                        try:
+                            part_n = int(partn_raw)
+                        except (TypeError, ValueError):
+                            pass
+                    if part_n is None or part_n < 1:
+                        part_n = _partition_number_for_node(ppath)
+                    if part_n is None or part_n < 1:
+                        continue
+                    vol_fs = str(child.get("fstype") or "") or fstype_by_node.get(ppath, "")
+                    parts_out.append(
+                        {
+                            "number": part_n,
+                            "path": ppath,
+                            "startSector": 0,
+                            "sizeSectors": child_size // sector_size if sector_size else 0,
+                            "sizeBytes": child_size,
+                            "gptType": "",
+                            "gptTypeLabel": "",
+                            "name": "",
+                            "volumeFs": vol_fs,
+                            "mountpoints": mps,
+                            "mounted": len(mps) > 0,
+                            "liveLocked": any(_live_sensitive_mount(m) for m in mps),
+                        }
+                    )
+
         parts_out.sort(key=lambda x: int(x.get("number") or 0))
 
+        has_partitions = len(parts_out) > 0
+        has_known_pttype = pttype not in ("unknown", "")
         free_regions = _free_gaps_sectors(pt) if pt else []
         disks.append(
             {
@@ -1700,7 +2167,9 @@ def disk_layout_linux() -> dict:
                 "sizeBytes": size_bytes,
                 "partitionStyle": pttype.upper() if pttype else "UNKNOWN",
                 "sectorSize": sector_size,
-                "layoutOk": bool(sj),
+                "layoutOk": bool(sj) or has_partitions or has_known_pttype,
+                "sfdiskOk": bool(sj),
+                "sfdiskErr": sfdisk_err if not sj else "",
                 "liveSystemDisk": disk_live_locked,
                 "partitions": parts_out,
                 "freeRegions": free_regions,
@@ -1751,7 +2220,7 @@ def disk_apply_linux(body: dict) -> dict:
             raise ValueError("number must be a positive integer partition slot")
         if phrase != f"DELETE {num} {disk}":
             raise ValueError("confirmPhrase must match the exact text shown in the UI")
-        sj = _sfdisk_json(disk)
+        sj, _ = _sfdisk_json(disk)
         if not sj:
             raise ValueError("could not read partition table (sfdisk)")
         pt = sj.get("partitiontable")
@@ -1793,7 +2262,7 @@ def disk_apply_linux(body: dict) -> dict:
             raise ValueError("fstype must be ext4 or fat32")
         if phrase != f"CREATE {disk}":
             raise ValueError("confirmPhrase must match CREATE <disk>")
-        sj = _sfdisk_json(disk)
+        sj, _ = _sfdisk_json(disk)
         if not sj:
             raise ValueError("could not read partition table")
         pt = sj.get("partitiontable")
@@ -1856,7 +2325,6 @@ def disk_apply_linux(body: dict) -> dict:
         if fs.startswith("ext"):
             code, out, err = run_system_argv(["e2fsck", "-n", "-f", part], 600)
             lines.append(out or err)
-            # e2fsck: 0 clean; 1/2 problems reported under -n (see e2fsck(8) exit codes).
             return {"ok": code in (0, 1, 2), "code": code, "stdout": "\n".join(lines), "stderr": err}
         if fs in ("vfat", "msdos", "fat", "fat32"):
             code, out, err = run_system_argv(["fsck.vfat", "-n", part], 600)
@@ -1873,6 +2341,21 @@ def disk_apply_linux(body: dict) -> dict:
             "stderr": (id_out or id_err or "").strip()
             or "blkid did not report a supported filesystem type for this partition",
         }
+
+    if op == "init_table":
+        disk = _disk_realpath_ok(str(body.get("disk") or ""))
+        if not disk:
+            raise ValueError("invalid disk path")
+        style = str(body.get("style") or "").strip().lower()
+        if style not in ("gpt", "msdos"):
+            raise ValueError("style must be gpt or msdos")
+        if phrase != f"INIT {disk}":
+            raise ValueError("confirmPhrase must match INIT <disk>")
+        if _disk_hosts_live_recovery_session(disk):
+            raise ValueError("cannot initialize a disk that hosts this recovery session")
+        code, out, err = run_system_argv(["parted", "-s", disk, "mklabel", style], 120)
+        run_system_argv(["partprobe", disk], 60)
+        return {"ok": code == 0, "code": code, "stdout": out, "stderr": err}
 
     raise ValueError(f"unknown disk op: {op}")
 
@@ -2086,6 +2569,7 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self) -> None:
         u = urlparse(self.path)
         path = unquote(u.path)
+        qs = parse_qs(u.query)
 
         if path == "/api/health":
             self._json(200, {"ok": True})
@@ -2116,7 +2600,10 @@ class Handler(BaseHTTPRequestHandler):
             return
 
         if path == "/api/v1/disks/layout":
-            self._json(200, disk_layout_linux())
+            try:
+                self._json(200, disk_layout_linux())
+            except Exception as e:
+                self._json(200, {"ok": False, "backend": "linux", "disks": [], "error": f"disk_layout_linux crashed: {e}"})
             return
 
         if path == "/api/v1/system/drives":
@@ -2159,6 +2646,14 @@ class Handler(BaseHTTPRequestHandler):
 
         if path == "/api/v1/system/usb/automount":
             self._json(200, automount_usb_volumes())
+            return
+
+        if path == "/api/v1/browse/local":
+            self._json(200, browse_local_dir(qs.get("path", [""])[0]))
+            return
+
+        if path == "/api/v1/browse/locations":
+            self._json(200, browse_network_locations())
             return
 
         if path == "/api/v1/recovery/backups":
@@ -2290,12 +2785,20 @@ class Handler(BaseHTTPRequestHandler):
             self._json(200, wifi_connect_api(body if isinstance(body, dict) else {}))
             return
 
+        if u.path == "/api/v1/system/wifi/connect-enterprise":
+            self._json(200, wifi_connect_enterprise_api(body if isinstance(body, dict) else {}))
+            return
+
         if u.path == "/api/v1/system/wifi/disconnect":
             self._json(200, wifi_disconnect_api())
             return
 
         if u.path == "/api/v1/system/smb/mount":
             self._json(200, smb_mount_api(body if isinstance(body, dict) else {}))
+            return
+
+        if u.path == "/api/v1/system/net-repo/mount":
+            self._json(200, net_repo_mount_api(body if isinstance(body, dict) else {}))
             return
 
         if u.path == "/api/v1/disks/apply":
@@ -2336,7 +2839,7 @@ class Handler(BaseHTTPRequestHandler):
             self._json(400, {"ok": False, "error": "missing op"})
             return
         if op == "poweroff":
-            # logind + polkit (see /etc/polkit-1/rules.d/99-bsafe-recovery.rules); avoids sudo/sudoers in the image.
+            # logind + polkit (see /etc/polkit-1/rules.d/99-bsafe-recovery.rules).
             subprocess.Popen(
                 [
                     "busctl",

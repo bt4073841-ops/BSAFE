@@ -110,7 +110,6 @@ const tabs = [
   { id: "commandline", label: "Command line" },
   { id: "diagnostics", label: "Diagnostics" },
   { id: "network", label: "Network" },
-  { id: "logs", label: "Logs" },
   { id: "about", label: "About" },
 ];
 
@@ -1142,7 +1141,7 @@ async function loadRestoreDiskPicker() {
  * avoids "dead" inputs that never accept keys (same pattern as many PW flows).
  */
 function wireSecretFieldInteractionFix() {
-  const ids = ["recover-repo-pw", "restore-pw", "verify-pw", "recover-smb-pass"];
+  const ids = ["recover-repo-pw", "restore-pw", "verify-pw", "recover-smb-pass", "recover-ftp-pass", "recover-http-pass"];
   for (const id of ids) {
     const node = el(id);
     if (!node || !(node instanceof HTMLInputElement)) continue;
@@ -1209,8 +1208,6 @@ const RESULT_PANEL_BY_TAB = {
   disks: "disks-results",
   diagnostics: "diagnostics-results",
   network: "network-results",
-  logs: "logs-results",
-  about: "about-results",
 };
 
 const STATUS_BADGE_LABELS = {
@@ -1939,13 +1936,7 @@ function opTitle(op) {
   return OP_TITLES[op] || op;
 }
 
-/** "Modal-like" ops that look better in a popup than a result card. */
-const OP_MODAL = new Set(["version", "help"]);
-
 async function runCli(op, params) {
-  if (OP_MODAL.has(op)) {
-    return runCliModal(op, params);
-  }
   if (isStreamingOp(op, params)) {
     return runCliStreaming(op, params);
   }
@@ -1982,74 +1973,6 @@ async function runCli(op, params) {
   applyOpResult(card, op, params, j, stdout, stderr, elapsed);
 }
 
-/** Render version/help into a modal popup (no stub result card). */
-async function runCliModal(op, params) {
-  const started = Date.now();
-  let j;
-  try {
-    j = await postRun({ op, params });
-  } catch (e) {
-    showMessage({
-      kind: "error",
-      title: opTitle(op),
-      subtitle: "Failed",
-      body: renderErrorBlock(String(e && e.message ? e.message : e)),
-    });
-    return;
-  }
-  if (!j.ok) {
-    const msg = j.error || j.stderr || j.stdout || "Command failed.";
-    showMessage({
-      kind: "error",
-      title: opTitle(op),
-      subtitle: "Failed",
-      body: renderErrorBlock(msg),
-      details: { argv: formatArgvDisplay(j.argv), stdout: j.stdout, stderr: j.stderr, error: j.error },
-    });
-    return;
-  }
-
-  const text = scrubRecoveryConsoleUrls(j.stdout || j.stderr || j.error || "");
-  if (op === "version") {
-    const lines = String(text).split("\n").map((s) => s.trim()).filter(Boolean);
-    const dl = document.createElement("dl");
-    dl.className = "kv-grid";
-    if (lines.length) {
-      for (const line of lines) {
-        const m = line.match(/^([^:=]+)[:=]\s*(.+)$/);
-        const dt = document.createElement("dt");
-        const dd = document.createElement("dd");
-        if (m) {
-          dt.textContent = m[1].trim();
-          dd.textContent = m[2].trim();
-        } else {
-          dt.textContent = "info";
-          dd.textContent = line;
-        }
-        dl.appendChild(dt);
-        dl.appendChild(dd);
-      }
-    } else {
-      const dt = document.createElement("dt");
-      const dd = document.createElement("dd");
-      dt.textContent = "version";
-      dd.textContent = "(no output)";
-      dl.appendChild(dt);
-      dl.appendChild(dd);
-    }
-    const wrap = document.createElement("div");
-    wrap.appendChild(dl);
-    appendCliTechnicalDetails(wrap, j);
-    showInfoDialog("BSAFE version", wrap);
-  } else if (op === "help") {
-    const pre = document.createElement("pre");
-    pre.textContent = text || "(no help text)";
-    const wrap = document.createElement("div");
-    wrap.appendChild(pre);
-    appendCliTechnicalDetails(wrap, j);
-    showInfoDialog("BSAFE CLI help", wrap);
-  }
-}
 
 async function runCliStreaming(op, params) {
   const card = createResultCard("recover", opTitle(op), { key: op });
@@ -2635,6 +2558,9 @@ function showTab(id) {
       void loadWifiNetworks(false);
     }, 45000);
   }
+  if (id === "about") {
+    void loadAboutVersion();
+  }
 }
 
 /** lsblk FSTYPE to names familiar from Windows (Linux types get a short hint). */
@@ -2795,7 +2721,21 @@ async function loadDiskEditor() {
     const parts = [];
     for (const d of j.disks) {
       const live = d.liveSystemDisk ? '<span class="status-badge status-badge--warn">Hosts recovery session</span>' : "";
-      const layoutBad = !d.layoutOk ? '<span class="status-badge status-badge--error">Layout read failed</span>' : "";
+      const sfdiskHint = d.sfdiskErr ? ` <span class="hint-inline">${escapeHtml(d.sfdiskErr)}</span>` : "";
+      const layoutBad = !d.layoutOk
+        ? '<span class="status-badge status-badge--error">No partition table</span>'
+        : (d.layoutOk && !d.sfdiskOk ? `<span class="status-badge status-badge--warn">Read-only view</span>${sfdiskHint}` : "");
+      const initBlock =
+        !d.layoutOk && !d.liveSystemDisk
+          ? `<div class="recover-action-row" style="margin-top:0.6rem;flex-wrap:wrap;gap:0.5rem;align-items:center">
+              <span class="hint-inline">Initialize as</span>
+              <select class="recover-field-input" style="max-width:10rem" data-disk-init-style="${d.index}" aria-label="Partition table style">
+                <option value="gpt">GPT</option>
+                <option value="msdos">MBR (DOS)</option>
+              </select>
+              <button type="button" class="btn small" data-disk-act="init" data-dk-idx="${d.index}" data-dpath="${escapeHtml(d.path)}">Initialize…</button>
+            </div>`
+          : "";
       const prows = (d.partitions || [])
         .map((p) => {
           const mps = (p.mountpoints || []).filter(Boolean).join(", ") || "—";
@@ -2827,7 +2767,7 @@ async function loadDiskEditor() {
         return `<option value="${i}">${escapeHtml(lab)}</option>`;
       });
       const createBlock =
-        d.liveSystemDisk || !d.layoutOk || !(d.freeRegions || []).length
+        d.liveSystemDisk || !d.sfdiskOk || !(d.freeRegions || []).length
           ? ""
           : `<div class="recover-action-row" style="margin-top:0.5rem;flex-wrap:wrap;gap:0.5rem;align-items:center">
             <label class="hint-inline">New partition in</label>
@@ -2850,6 +2790,7 @@ async function loadDiskEditor() {
           <thead><tr><th>#</th><th>Device</th><th>Size</th><th>Role / name</th><th>Mount</th><th>Actions</th></tr></thead>
           <tbody>${prows || '<tr><td colspan="6" class="hint">No partitions</td></tr>'}</tbody>
         </table>
+        ${initBlock}
         ${createBlock}
       </article>`);
     }
@@ -2930,6 +2871,30 @@ if (panelDisks) {
       card.setBody(null);
       card.setDetails({ stdout: j.stdout, stderr: j.stderr });
       card.finish(0);
+      return;
+    }
+    if (act === "init") {
+      const disk = btn.getAttribute("data-dpath");
+      const idx = parseInt(btn.getAttribute("data-dk-idx") || "", 10);
+      if (!disk) return;
+      const styleEl = panelDisks.querySelector(`select[data-disk-init-style="${idx}"]`);
+      const style = styleEl ? String(styleEl.value).toLowerCase() : "gpt";
+      const label = style === "gpt" ? "GPT" : "MBR (DOS)";
+      const phrase = `INIT ${disk}`;
+      const ok = await showPhraseConfirm(
+        `Initialize ${disk} with a new ${label} partition table.\n\nWARNING: This will destroy ALL existing data on the disk.\n\nType exactly:\n${phrase}`,
+        phrase,
+      );
+      if (!ok) return;
+      const card = createResultCard("disks", `Initialize ${label}`, { key: `init-${disk}` });
+      if (!card.root) return;
+      card.setStatus("running", "Running");
+      const j = await postDiskApply({ op: "init_table", disk, style, confirmPhrase: phrase });
+      card.setStatus(j.ok ? "ok" : "error", j.ok ? "Done" : "Failed");
+      card.setBody(j.ok ? `${label} partition table created. You can now create partitions.` : (j.error || j.stderr || "Failed"));
+      card.setDetails({ stdout: j.stdout, stderr: j.stderr });
+      card.finish(0);
+      if (j.ok) void loadDiskEditor();
       return;
     }
     if (act === "create") {
@@ -3036,6 +3001,11 @@ function wifiOpenLike(sec) {
   return s === "open" || s === "none" || s === "owe";
 }
 
+function wifiEnterpriseLike(sec) {
+  const s = String(sec || "").toLowerCase();
+  return s === "8021x" || s.includes("enterprise") || s === "eap";
+}
+
 function wifiSignalBars(sig) {
   const n = String(sig || "").replace(/[^*]/g, "").length;
   if (n <= 1) return "▂";
@@ -3070,10 +3040,11 @@ function renderWifiNetworkList(networks) {
     btn.dataset.wifiSec = String(n.security || "");
     btn.dataset.wifiOpen = wifiOpenLike(n.security) ? "1" : "0";
 
+    const isEnt = wifiEnterpriseLike(n.security);
     const g = document.createElement("span");
     g.className = "net-ssid-btn__glyph";
     g.setAttribute("aria-hidden", "true");
-    g.textContent = wifiOpenLike(n.security) ? "◎" : "◆";
+    g.textContent = wifiOpenLike(n.security) ? "◎" : isEnt ? "⛨" : "◆";
 
     const main = document.createElement("span");
     main.className = "net-ssid-btn__main";
@@ -3082,7 +3053,7 @@ function renderWifiNetworkList(networks) {
     name.textContent = n.ssid;
     const sub = document.createElement("span");
     sub.className = "net-ssid-btn__sub";
-    sub.textContent = (n.security || "unknown") + (n.connected ? " · Current" : "");
+    sub.textContent = (n.security || "unknown") + (isEnt ? " · Enterprise" : "") + (n.connected ? " · Current" : "");
     main.appendChild(name);
     main.appendChild(sub);
 
@@ -3601,7 +3572,7 @@ onClick("recover-btn-smb", async () => {
             <li>Use <span class="mono-inline">//SERVER/Share</span> or <span class="mono-inline">\\\\SERVER\\Share</span> (not a drive letter).</li>
             <li>For a domain account use <span class="mono-inline">DOMAIN\\user</span>; leave both fields blank for guest.</li>
             <li>Confirm you can reach the server (Network tab → IP / Wi-Fi).</li>
-            <li>This UI mounts SMB3 only. For legacy SMB1 use a shell: <span class="mono-inline">sudo mount -t cifs //SERVER/Share /mnt/smb -o vers=1.0,...</span></li>
+            <li>This UI mounts SMB3 only. For legacy SMB1 use a shell: <span class="mono-inline">mount -t cifs //SERVER/Share /mnt/smb -o vers=1.0,...</span></li>
           </ul>
         </details>
       `,
@@ -3619,6 +3590,279 @@ onClick("recover-btn-smb", async () => {
     if (btn) btn.disabled = false;
   }
 });
+
+// Network location tab switching
+document.querySelectorAll(".recover-network-tab").forEach((tab) => {
+  tab.addEventListener("click", () => {
+    document.querySelectorAll(".recover-network-tab").forEach((t) => t.classList.remove("active"));
+    tab.classList.add("active");
+    const target = tab.getAttribute("data-net-tab");
+    for (const id of ["recover-net-smb", "recover-net-ftp", "recover-net-http"]) {
+      const panel = el(id);
+      if (panel) panel.classList.toggle("hidden", id !== `recover-net-${target}`);
+    }
+  });
+});
+
+// FTP connect: mirror the repo via wget to a local temp directory
+onClick("recover-btn-ftp", async () => {
+  const urlEl = el("recover-ftp-url");
+  const userEl = el("recover-ftp-user");
+  const passEl = el("recover-ftp-pass");
+  const url = (urlEl?.value || "").trim();
+  const user = (userEl?.value || "").trim();
+  const pass = passEl?.value || "";
+  if (!url) {
+    showMessage({
+      kind: "warn",
+      title: "FTP",
+      body: '<p style="margin:0">Enter an FTP URL above, for example <span class="mono-inline">ftp://fileserver/Backups/MyMachine</span>.</p>',
+    });
+    urlEl?.focus();
+    return;
+  }
+  const btn = el("recover-btn-ftp");
+  if (btn) btn.disabled = true;
+  try {
+    const r = await fetch("/api/v1/system/net-repo/mount", {
+      method: "POST",
+      headers: recoveryMutationHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify({ protocol: "ftp", url, user: user || undefined, password: pass || undefined }),
+    });
+    const j = await r.json().catch(() => ({}));
+    if (j.ok) {
+      if (passEl) passEl.value = "";
+      const mp = String(j.mountpoint || "").trim();
+      const pathEl = el("recover-backup-path");
+      if (pathEl && mp) pathEl.value = mp;
+      showMessage({
+        kind: "ok",
+        title: "FTP connected",
+        subtitle: "Ready",
+        body: `
+        <p style="margin:0 0 0.4rem">Mirrored from <strong>${escapeHtml(url)}</strong> to <span class="mono-inline">${escapeHtml(mp || "(unknown)")}</span>.</p>
+        <p style="margin:0;color:var(--muted)">Backup path field updated. Click <strong>Use this path</strong> to continue.</p>
+      `,
+        details: { stdout: j.stdout, stderr: j.stderr },
+      });
+    } else {
+      showMessage({
+        kind: "error",
+        title: "FTP failed",
+        subtitle: "Connect failed",
+        body: `<p style="margin:0 0 0.5rem">Could not connect to ${escapeHtml(url)}.</p>
+        <p style="margin:0"><strong>Reason:</strong> ${escapeHtml(String(j.error || j.stderr || "unknown error").trim())}</p>`,
+        details: { stdout: j.stdout, stderr: j.stderr },
+      });
+    }
+  } catch (e) {
+    showMessage({ kind: "error", title: "FTP", subtitle: "Failed", body: renderErrorBlock(String(e)) });
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+});
+
+// HTTP/HTTPS connect: mirror the repo via wget to a local temp directory
+onClick("recover-btn-http", async () => {
+  const urlEl = el("recover-http-url");
+  const userEl = el("recover-http-user");
+  const passEl = el("recover-http-pass");
+  const url = (urlEl?.value || "").trim();
+  const user = (userEl?.value || "").trim();
+  const pass = passEl?.value || "";
+  if (!url) {
+    showMessage({
+      kind: "warn",
+      title: "HTTP",
+      body: '<p style="margin:0">Enter an HTTP or HTTPS URL above, for example <span class="mono-inline">https://server/backups/MyMachine</span>.</p>',
+    });
+    urlEl?.focus();
+    return;
+  }
+  const btn = el("recover-btn-http");
+  if (btn) btn.disabled = true;
+  try {
+    const r = await fetch("/api/v1/system/net-repo/mount", {
+      method: "POST",
+      headers: recoveryMutationHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify({ protocol: "http", url, user: user || undefined, password: pass || undefined }),
+    });
+    const j = await r.json().catch(() => ({}));
+    if (j.ok) {
+      if (passEl) passEl.value = "";
+      const mp = String(j.mountpoint || "").trim();
+      const pathEl = el("recover-backup-path");
+      if (pathEl && mp) pathEl.value = mp;
+      showMessage({
+        kind: "ok",
+        title: "HTTP connected",
+        subtitle: "Ready",
+        body: `
+        <p style="margin:0 0 0.4rem">Mirrored from <strong>${escapeHtml(url)}</strong> to <span class="mono-inline">${escapeHtml(mp || "(unknown)")}</span>.</p>
+        <p style="margin:0;color:var(--muted)">Backup path field updated. Click <strong>Use this path</strong> to continue.</p>
+      `,
+        details: { stdout: j.stdout, stderr: j.stderr },
+      });
+    } else {
+      showMessage({
+        kind: "error",
+        title: "HTTP failed",
+        subtitle: "Connect failed",
+        body: `<p style="margin:0 0 0.5rem">Could not fetch from ${escapeHtml(url)}.</p>
+        <p style="margin:0"><strong>Reason:</strong> ${escapeHtml(String(j.error || j.stderr || "unknown error").trim())}</p>`,
+        details: { stdout: j.stdout, stderr: j.stderr },
+      });
+    }
+  } catch (e) {
+    showMessage({ kind: "error", title: "HTTP", subtitle: "Failed", body: renderErrorBlock(String(e)) });
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+});
+
+// ---------------------------------------------------------------------------
+// Network / local file browser (browse mounted SMB, FTP, HTTP, USB locations)
+// ---------------------------------------------------------------------------
+
+async function loadNetBrowserLocations() {
+  const host = el("recover-net-browser");
+  if (!host) return;
+  host.innerHTML = '<p class="hint">Loading…</p>';
+  try {
+    const r = await fetch("/api/v1/browse/locations");
+    const j = await r.json().catch(() => ({}));
+    if (!j.ok || !Array.isArray(j.locations) || !j.locations.length) {
+      host.innerHTML = '<p class="hint">No mounted network or USB locations found. Connect via SMB, FTP, or HTTP above first, or plug in a USB drive.</p>';
+      return;
+    }
+    renderNetBrowserLocationList(host, j.locations);
+  } catch (e) {
+    host.innerHTML = `<p class="hint">Error: ${escapeHtml(String(e))}</p>`;
+  }
+}
+
+function renderNetBrowserLocationList(host, locations) {
+  const rows = locations.map((loc) => {
+    const icon = loc.type === "smb" ? "&#128193;" : loc.type === "usb" ? "&#128190;" : "&#127760;";
+    const cls = loc.empty ? "net-browse-loc net-browse-loc--empty" : "net-browse-loc";
+    return `<div class="${cls}" data-browse-path="${escapeHtml(loc.path)}" role="button" tabindex="0">
+      <span class="net-browse-loc__icon">${icon}</span>
+      <span class="net-browse-loc__name">${escapeHtml(loc.name)}</span>
+    </div>`;
+  });
+  host.innerHTML = `<div class="net-browse-locs">${rows.join("")}</div>`;
+  host.querySelectorAll("[data-browse-path]").forEach((row) => {
+    row.addEventListener("click", () => {
+      const p = row.getAttribute("data-browse-path");
+      if (p) void loadNetBrowserDir(p);
+    });
+    row.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" || e.key === " ") {
+        e.preventDefault();
+        const p = row.getAttribute("data-browse-path");
+        if (p) void loadNetBrowserDir(p);
+      }
+    });
+  });
+}
+
+async function loadNetBrowserDir(dirPath) {
+  const host = el("recover-net-browser");
+  if (!host) return;
+  host.innerHTML = '<p class="hint">Loading…</p>';
+  try {
+    const r = await fetch(`/api/v1/browse/local?path=${encodeURIComponent(dirPath)}`);
+    const j = await r.json().catch(() => ({}));
+    if (!j.ok) {
+      host.innerHTML = `<p class="hint">${escapeHtml(j.error || "Cannot read directory")}</p>`;
+      return;
+    }
+    renderNetBrowserDir(host, j.path, j.entries);
+  } catch (e) {
+    host.innerHTML = `<p class="hint">Error: ${escapeHtml(String(e))}</p>`;
+  }
+}
+
+function renderNetBrowserDir(host, currentPath, entries) {
+  const parentPath = currentPath.replace(/\/[^/]+\/?$/, "") || "/";
+  const backRow = `<div class="net-browse-entry net-browse-entry--back" data-browse-nav="back" data-browse-path="${escapeHtml(parentPath)}" role="button" tabindex="0">
+    <span class="net-browse-entry__icon">&#8617;</span>
+    <span class="net-browse-entry__name">..</span>
+  </div>`;
+  const locRow = `<div class="net-browse-entry net-browse-entry--back" data-browse-nav="locations" role="button" tabindex="0">
+    <span class="net-browse-entry__icon">&#127968;</span>
+    <span class="net-browse-entry__name">All locations</span>
+  </div>`;
+  const useRow = `<div class="net-browse-use-row">
+    <button type="button" class="btn small" data-browse-use="${escapeHtml(currentPath)}">Use this folder</button>
+    <span class="mono-inline hint-inline" style="margin-left:0.4rem">${escapeHtml(currentPath)}</span>
+  </div>`;
+
+  const entryRows = entries.map((e) => {
+    if (e.isDir) {
+      const full = currentPath.replace(/\/$/, "") + "/" + e.name;
+      return `<div class="net-browse-entry net-browse-entry--dir" data-browse-path="${escapeHtml(full)}" role="button" tabindex="0">
+        <span class="net-browse-entry__icon">&#128193;</span>
+        <span class="net-browse-entry__name">${escapeHtml(e.name)}</span>
+      </div>`;
+    }
+    const sizeStr = e.size > 0 ? formatDiskBytes(e.size) : "";
+    const isBst = /\.(bst|bsm|bdm)$/i.test(e.name);
+    const full = currentPath.replace(/\/$/, "") + "/" + e.name;
+    return `<div class="net-browse-entry net-browse-entry--file${isBst ? " net-browse-entry--bst" : ""}" ${isBst ? `data-browse-select="${escapeHtml(full)}"` : ""} ${isBst ? 'role="button" tabindex="0"' : ""}>
+      <span class="net-browse-entry__icon">${isBst ? "&#128230;" : "&#128196;"}</span>
+      <span class="net-browse-entry__name">${escapeHtml(e.name)}</span>
+      <span class="net-browse-entry__size">${escapeHtml(sizeStr)}</span>
+    </div>`;
+  });
+
+  host.innerHTML = `${useRow}<div class="net-browse-entries">${locRow}${backRow}${entryRows.join("")}</div>`;
+
+  host.querySelectorAll("[data-browse-path]").forEach((row) => {
+    row.addEventListener("click", () => void loadNetBrowserDir(row.getAttribute("data-browse-path")));
+    row.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" || e.key === " ") { e.preventDefault(); void loadNetBrowserDir(row.getAttribute("data-browse-path")); }
+    });
+  });
+  host.querySelectorAll("[data-browse-nav='locations']").forEach((row) => {
+    row.addEventListener("click", () => void loadNetBrowserLocations());
+    row.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" || e.key === " ") { e.preventDefault(); void loadNetBrowserLocations(); }
+    });
+  });
+  host.querySelectorAll("[data-browse-use]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const p = btn.getAttribute("data-browse-use");
+      if (p) {
+        const pathEl = el("recover-backup-path");
+        if (pathEl) pathEl.value = p;
+        applyBackupPathToTools(p, { title: "Path selected" });
+      }
+    });
+  });
+  host.querySelectorAll("[data-browse-select]").forEach((row) => {
+    row.addEventListener("click", () => {
+      const full = row.getAttribute("data-browse-select");
+      if (full) {
+        const dir = full.replace(/\/[^/]+$/, "");
+        const pathEl = el("recover-backup-path");
+        if (pathEl) pathEl.value = dir;
+        applyBackupPathToTools(dir, { title: "Backup found" });
+      }
+    });
+    row.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" || e.key === " ") {
+        e.preventDefault();
+        row.click();
+      }
+    });
+  });
+}
+
+onClick("recover-net-browse-btn", () => void loadNetBrowserLocations());
+
+// ---------------------------------------------------------------------------
+
 function applyBackupPathToTools(path, opts) {
   const p = String(path || "").trim();
   if (!p) {
@@ -3727,6 +3971,8 @@ onClick("recover-btn-apply-path", () => {
 });
 onClick("recover-btn-clear-path", () => {
   for (const id of ["recover-backup-path", "recover-repo-pw", "recover-smb-share", "recover-smb-user", "recover-smb-pass",
+                     "recover-ftp-url", "recover-ftp-user", "recover-ftp-pass",
+                     "recover-http-url", "recover-http-user", "recover-http-pass",
                      "list-repo", "browse-repo", "preview-repo", "get-repo", "restore-repo", "verify-repo"]) {
     const n = el(id);
     if (n) n.value = "";
@@ -3770,9 +4016,6 @@ if (recoverBstFile) {
   });
 }
 
-onClick("logs-journal", () =>
-  getDiagText("/api/v1/system/journal", "System log", { panel: "logs", key: "logs/journal" }),
-);
 
 document.querySelectorAll("[data-run]").forEach((btn) => {
   btn.addEventListener("click", async () => {
@@ -3997,7 +4240,7 @@ onClick("diag-wifi", () =>
   getDiagText("/api/v1/system/wifi", "Wi-Fi / iwd status", { panel: "diagnostics", key: "diag/wifi" }),
 );
 onClick("diag-journal", () =>
-  getDiagText("/api/v1/system/journal", "System log (advanced)", { panel: "diagnostics", key: "diag/journal" }),
+  getDiagText("/api/v1/system/journal", "System log", { panel: "diagnostics", key: "diag/journal" }),
 );
 onClick("net-wifi-scan", () => void loadWifiNetworks(true));
 onClick("net-wifi-disconnect", () => void disconnectWifiNetwork());
@@ -4021,6 +4264,16 @@ if (netWifiList) {
     if (!btn) return;
     const ssid = btn.dataset.wifiSsid || "";
     if (!ssid) return;
+    const sec = (btn.dataset.wifiSec || "").toLowerCase();
+    if (sec === "8021x" || sec === "wpa2-enterprise" || sec === "wpa3-enterprise") {
+      const d = el("net-eap-dialog");
+      if (!d) return;
+      const ssidInput = el("net-eap-ssid");
+      if (ssidInput) ssidInput.value = ssid;
+      if (typeof d.showModal === "function") d.showModal();
+      el("net-eap-identity")?.focus();
+      return;
+    }
     const open = btn.dataset.wifiOpen === "1";
     netWifiPendingSsid = ssid;
     netWifiPendingSecure = !open;
@@ -4038,6 +4291,145 @@ if (netWifiPw) {
   });
 }
 
+// Enterprise Wi-Fi (802.1X / RADIUS / NPS / Azure AD)
+onClick("net-wifi-enterprise", () => {
+  const d = el("net-eap-dialog");
+  if (!d) return;
+  if (typeof d.showModal === "function") d.showModal();
+  el("net-eap-ssid")?.focus();
+});
+
+
+onClick("net-eap-cancel", () => {
+  const d = el("net-eap-dialog");
+  if (d && typeof d.close === "function") d.close();
+});
+
+onClick("net-eap-go", async () => {
+  const ssid = (el("net-eap-ssid")?.value || "").trim();
+  const identity = (el("net-eap-identity")?.value || "").trim();
+  const password = el("net-eap-password")?.value || "";
+  const eapMethod = el("net-eap-method")?.value || "PEAP";
+  const phase2 = el("net-eap-phase2")?.value || "MSCHAPV2";
+  const anonymousIdentity = (el("net-eap-anon")?.value || "").trim();
+  const skipCertVerify = el("net-eap-skip-cert")?.checked || false;
+
+  if (!ssid) {
+    showMessage({ kind: "warn", title: "Enterprise Wi-Fi", body: "<p>Enter the network name (SSID).</p>" });
+    el("net-eap-ssid")?.focus();
+    return;
+  }
+  if (!identity) {
+    showMessage({ kind: "warn", title: "Enterprise Wi-Fi", body: "<p>Enter your username (identity).</p>" });
+    el("net-eap-identity")?.focus();
+    return;
+  }
+  if (!password && eapMethod !== "TLS") {
+    showMessage({ kind: "warn", title: "Enterprise Wi-Fi", body: "<p>Enter your password.</p>" });
+    el("net-eap-password")?.focus();
+    return;
+  }
+
+  const d = el("net-eap-dialog");
+  if (d && typeof d.close === "function") d.close();
+
+  const goBtn = el("net-eap-go");
+  if (goBtn) goBtn.disabled = true;
+
+  showWifiProgress({
+    title: `Connecting to ${ssid} (802.1X)…`,
+    sub: "Writing EAP profile and authenticating with RADIUS server…",
+    kind: "pending",
+    actions: [{ label: "Cancel", onClick: () => { abortInflightWifiConnect(); hideWifiProgress(); } }],
+  });
+
+  const started = Date.now();
+  const stepTimer = setInterval(() => {
+    const msgs = [
+      "Authenticating with RADIUS server…",
+      "EAP exchange in progress…",
+      "Waiting for access-accept from RADIUS…",
+      "Authenticated. Requesting IP via DHCP…",
+      "Still waiting for DHCP…",
+    ];
+    const idx = Math.min(msgs.length - 1, Math.floor((Date.now() - started) / 8000));
+    showWifiProgress({
+      title: `Connecting to ${ssid} (802.1X)…`,
+      sub: msgs[idx],
+      kind: "pending",
+      actions: [{ label: "Cancel", onClick: () => { clearInterval(stepTimer); hideWifiProgress(); } }],
+    });
+  }, 2000);
+
+  try {
+    const r = await fetch("/api/v1/system/wifi/connect-enterprise", {
+      method: "POST",
+      headers: recoveryMutationHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify({ ssid, identity, password, eapMethod, phase2, anonymousIdentity, skipCertVerify }),
+    });
+    clearInterval(stepTimer);
+    const j = await r.json().catch(() => ({}));
+
+    if (j && j.ok) {
+      const ip = Array.isArray(j.ip_addresses) && j.ip_addresses.length > 0
+        ? j.ip_addresses.join(", ")
+        : "(no IPv4 yet)";
+      showWifiProgress({
+        title: `Connected to ${ssid} (802.1X)`,
+        sub: `Got IP address ${ip} on ${j.station || "wlan"}.`,
+        kind: "ok",
+        actions: [{ label: "Close", onClick: hideWifiProgress }],
+      });
+      netWifiLastSnapshot = {
+        station: j.station,
+        iwd_active: j.iwd_active,
+        connected_ssid: j.connected_ssid || ssid,
+        ip_addresses: Array.isArray(j.ip_addresses) ? j.ip_addresses : [],
+      };
+      setWifiMetaFromStatus(el("net-wifi-meta"), netWifiLastSnapshot);
+      setWifiDisconnectVisible(true);
+      void loadWifiNetworks(false);
+    } else {
+      const err = (j && j.error) || "802.1X authentication failed.";
+      const details = [];
+      if (j && j.stdout) details.push(j.stdout);
+      if (j && j.stderr) details.push(j.stderr);
+      if (j && j.stage) details.push(`Stage: ${j.stage}`);
+      showMessage({
+        kind: "error",
+        title: `Could not connect to ${ssid} (802.1X)`,
+        subtitle: j && j.stage === "dhcp" ? "No IP address" : "Authentication failed",
+        body: `<p style="margin:0 0 0.5rem">${escapeHtml(String(err))}</p>
+          <details class="advanced-details" style="margin-top:0.4rem">
+            <summary>Debug details</summary>
+            <pre style="margin:0.4rem 0;font-size:0.78rem;white-space:pre-wrap;max-height:12rem;overflow:auto">${escapeHtml(details.join("\n") || "(no output)")}</pre>
+          </details>`,
+        actions: [
+          { label: "Try again", variant: "primary", onClick: () => { closeMessageDialog(); el("net-wifi-enterprise")?.click(); } },
+          { label: "Close" },
+        ],
+      });
+    }
+  } catch (e) {
+    clearInterval(stepTimer);
+    showWifiProgress({
+      title: "Enterprise Wi-Fi failed",
+      sub: String(e),
+      kind: "error",
+      actions: [{ label: "Close", onClick: hideWifiProgress }],
+    });
+  } finally {
+    if (goBtn) goBtn.disabled = false;
+  }
+});
+
+const netEapPw = el("net-eap-password");
+if (netEapPw) {
+  netEapPw.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") { e.preventDefault(); el("net-eap-go")?.click(); }
+  });
+}
+
 const diagRefresh = el("diag-refresh");
 if (diagRefresh) {
   diagRefresh.addEventListener("click", () => {
@@ -4046,12 +4438,42 @@ if (diagRefresh) {
   });
 }
 
-onClick("about-version", async () => {
-  await runCli("version", {});
-});
-onClick("about-help", async () => {
-  await runCli("help", {});
-});
+let aboutLoaded = false;
+async function loadAboutVersion() {
+  if (aboutLoaded) return;
+  aboutLoaded = true;
+  const display = el("about-version-display");
+  if (!display) return;
+  try {
+    const j = await postRun({ op: "version", params: {} });
+    const text = (j.stdout || j.stderr || j.error || "").trim();
+    const lines = text.split("\n").map((s) => s.trim()).filter(Boolean);
+    if (!lines.length) {
+      display.innerHTML = '<p class="hint">Version information unavailable.</p>';
+      return;
+    }
+    const dl = document.createElement("dl");
+    dl.className = "kv-grid";
+    for (const line of lines) {
+      const m = line.match(/^([^:=]+)[:=]\s*(.+)$/);
+      const dt = document.createElement("dt");
+      const dd = document.createElement("dd");
+      if (m) {
+        dt.textContent = m[1].trim();
+        dd.textContent = m[2].trim();
+      } else {
+        dt.textContent = "info";
+        dd.textContent = line;
+      }
+      dl.appendChild(dt);
+      dl.appendChild(dd);
+    }
+    display.innerHTML = "";
+    display.appendChild(dl);
+  } catch (e) {
+    display.innerHTML = `<p class="hint" style="color:var(--error)">Could not load version: ${escapeHtml(String(e && e.message ? e.message : e))}</p>`;
+  }
+}
 
 // (out-clear removed: per-card Dismiss buttons replace the global Clear.)
 
@@ -4159,8 +4581,8 @@ function showShutdownOverlay(message) {
     position: "fixed",
     inset: "0",
     zIndex: "2147483647",
-    background: "linear-gradient(180deg, #2d6ea8 0%, #1a4a78 100%)",
-    color: "#eaf4ff",
+    background: "#101224",
+    color: "#e8edf5",
     display: "flex",
     alignItems: "center",
     justifyContent: "center",

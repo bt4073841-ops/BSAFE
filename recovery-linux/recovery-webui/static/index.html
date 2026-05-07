@@ -13,12 +13,15 @@
   <title>BSAFE Recovery</title>
   <!-- First paint before style.css: match WinPE / Manager navy (bsafe_ui #101224). -->
   <style>
-    html { height: 100%; background: #1a4a78; }
+    html { height: 100%; background: #101224; }
     body {
       margin: 0;
       min-height: 100%;
-      background: linear-gradient(180deg, #2d6ea8 0%, #1a4a78 100%);
-      color: #eaf4ff;
+      background:
+        radial-gradient(1200px 600px at 20% -10%, rgba(37,99,235,.16), transparent 60%),
+        radial-gradient(900px 500px at 90% 10%, rgba(22,163,74,.10), transparent 60%),
+        linear-gradient(rgba(11,15,25,.82), rgba(11,15,25,.94));
+      color: #e8edf5;
       font-family: "Segoe UI", system-ui, sans-serif;
     }
   </style>
@@ -174,30 +177,93 @@
               Used by browse, restore, verify, and extract. Required for repos created with the encrypted-chunks option.
             </p>
           </div>
-          <details class="advanced-details recover-smb-details">
-            <summary>Connect to a Windows or NAS share (SMB)</summary>
-            <p class="hint" style="margin-top:0.45rem">After mounting, the share path appears in Diagnostics; use it as your backup path above.</p>
-            <label class="recover-field-label" for="recover-smb-share">Share</label>
-            <input type="text" id="recover-smb-share" class="recover-field-input"
-              placeholder="//SERVER/Share  or  \\SERVER\Share" autocomplete="off" />
-            <label class="recover-field-label" for="recover-smb-user">User (blank for guest)</label>
-            <input type="text" id="recover-smb-user" class="recover-field-input"
-              placeholder="DOMAIN\user" autocomplete="username" />
-            <label class="recover-field-label" for="recover-smb-pass">Password</label>
-            <input
-              type="text"
-              id="recover-smb-pass"
-              class="recover-field-input recover-secret-masked"
-              autocomplete="off"
-              inputmode="text"
-              data-lpignore="true"
-              data-1p-ignore=""
-              data-bwignore="true"
-            />
-            <div class="recover-action-row">
-              <button type="button" class="btn" id="recover-btn-smb">Connect to share</button>
+          <div class="recover-glass-panel recover-network-panel">
+            <p class="recover-network-heading">Connect to a network backup location</p>
+            <div class="recover-network-tabs">
+              <button type="button" class="recover-network-tab active" data-net-tab="smb">SMB / CIFS</button>
+              <button type="button" class="recover-network-tab" data-net-tab="ftp">FTP</button>
+              <button type="button" class="recover-network-tab" data-net-tab="http">HTTP / HTTPS</button>
             </div>
-          </details>
+            <div class="recover-network-body" id="recover-net-smb">
+              <p class="hint" style="margin-top:0.3rem">Mount a Windows share or NAS. The path is filled automatically after connecting.</p>
+              <label class="recover-field-label" for="recover-smb-share">Share</label>
+              <input type="text" id="recover-smb-share" class="recover-field-input"
+                placeholder="//SERVER/Share  or  \\SERVER\Share" autocomplete="off" />
+              <label class="recover-field-label" for="recover-smb-user">User (blank for guest)</label>
+              <input type="text" id="recover-smb-user" class="recover-field-input"
+                placeholder="DOMAIN\user" autocomplete="username" />
+              <label class="recover-field-label" for="recover-smb-pass">Password</label>
+              <input
+                type="text"
+                id="recover-smb-pass"
+                class="recover-field-input recover-secret-masked"
+                autocomplete="off"
+                inputmode="text"
+                data-lpignore="true"
+                data-1p-ignore=""
+                data-bwignore="true"
+              />
+              <div class="recover-action-row">
+                <button type="button" class="btn" id="recover-btn-smb">Connect</button>
+              </div>
+            </div>
+            <div class="recover-network-body hidden" id="recover-net-ftp">
+              <p class="hint" style="margin-top:0.3rem">Download the backup index from an FTP server. The repo is mirrored locally for restore.</p>
+              <label class="recover-field-label" for="recover-ftp-url">FTP URL</label>
+              <input type="text" id="recover-ftp-url" class="recover-field-input"
+                placeholder="ftp://server/path/to/Backups" autocomplete="off" />
+              <label class="recover-field-label" for="recover-ftp-user">User (blank for anonymous)</label>
+              <input type="text" id="recover-ftp-user" class="recover-field-input"
+                placeholder="ftpuser" autocomplete="username" />
+              <label class="recover-field-label" for="recover-ftp-pass">Password</label>
+              <input
+                type="text"
+                id="recover-ftp-pass"
+                class="recover-field-input recover-secret-masked"
+                autocomplete="off"
+                inputmode="text"
+                data-lpignore="true"
+                data-1p-ignore=""
+                data-bwignore="true"
+              />
+              <div class="recover-action-row">
+                <button type="button" class="btn" id="recover-btn-ftp">Connect</button>
+              </div>
+            </div>
+            <div class="recover-network-body hidden" id="recover-net-http">
+              <p class="hint" style="margin-top:0.3rem">Download backup from an HTTP or HTTPS file server. Directory listing must be enabled on the server.</p>
+              <label class="recover-field-label" for="recover-http-url">URL</label>
+              <input type="text" id="recover-http-url" class="recover-field-input"
+                placeholder="https://server/backups/MyMachine" autocomplete="off" />
+              <label class="recover-field-label" for="recover-http-user">User (blank if none)</label>
+              <input type="text" id="recover-http-user" class="recover-field-input"
+                placeholder="user" autocomplete="username" />
+              <label class="recover-field-label" for="recover-http-pass">Password</label>
+              <input
+                type="text"
+                id="recover-http-pass"
+                class="recover-field-input recover-secret-masked"
+                autocomplete="off"
+                inputmode="text"
+                data-lpignore="true"
+                data-1p-ignore=""
+                data-bwignore="true"
+              />
+              <div class="recover-action-row">
+                <button type="button" class="btn" id="recover-btn-http">Connect</button>
+              </div>
+            </div>
+          </div>
+          <div class="recover-glass-panel" id="recover-net-browser-panel">
+            <p class="recover-network-heading">Browse mounted locations</p>
+            <p class="hint" style="margin:0 0 0.5rem;font-size:0.82rem">
+              After connecting via SMB, FTP, or HTTP above, browse the mounted files here. You can also browse USB drives.
+            </p>
+            <div class="recover-action-row" style="margin-bottom:0.5rem">
+              <button type="button" class="btn" id="recover-net-browse-btn">Load locations</button>
+            </div>
+            <div id="recover-net-browser" class="recover-net-browser" aria-live="polite"></div>
+          </div>
           <div class="recover-step-foot hidden" id="recover-s1-foot">
             <div class="recover-step-foot__inner">
               <span class="recover-step-foot__path">
@@ -469,7 +535,7 @@
     <section id="panel-disks" class="panel hidden" aria-label="Disk tools">
       <h2>Disk tools</h2>
       <p class="hint">
-        View disks and partitions in the same layout as on other BSAFE recovery consoles. Creating, deleting, or formatting removes data on the target device. You must type the exact confirmation phrase for each destructive step. Disks that host this recovery session cannot be repartitioned here; unmount other volumes before formatting them.
+        View disks and partitions in the same layout as on other BSAFE recovery consoles. If a disk shows "No partition table", initialize it with GPT or MBR before creating partitions. Creating, deleting, initializing, or formatting removes data on the target device. You must type the exact confirmation phrase for each destructive step. Disks that host this recovery session cannot be repartitioned here; unmount other volumes before formatting them.
       </p>
       <div class="row-btns">
         <button type="button" class="btn primary" id="disks-refresh">Refresh layout</button>
@@ -486,7 +552,7 @@
         <button type="button" class="btn" id="diag-ip">Refresh IP only</button>
         <button type="button" class="btn" id="diag-wifi">Wi-Fi status</button>
         <button type="button" class="btn" id="diag-lsblk">Raw disk JSON</button>
-        <button type="button" class="btn" id="diag-journal">System log (advanced)</button>
+        <button type="button" class="btn" id="diag-journal">System log</button>
       </div>
       <h3 class="diag-sub">IP addresses</h3>
       <div id="diag-ip-panel" class="diag-table-wrap"></div>
@@ -499,7 +565,7 @@
       <h2>Network</h2>
       <div class="results-region" id="network-results" aria-live="polite"></div>
       <p class="hint">
-        Wi-Fi uses <strong>iwd</strong> on this image (Linux drivers and firmware). Ethernet usually receives an address from DHCP. After you join Wi-Fi, open
+        Wi-Fi uses <strong>iwd</strong> on this image (Linux drivers and firmware). Supports WPA2/WPA3 personal and <strong>enterprise</strong> networks (802.1X with RADIUS / NPS / Azure AD). Ethernet usually receives an address from DHCP. After you join Wi-Fi, open
         <strong>IP addresses</strong> below or on the Diagnostics tab to confirm your address.
       </p>
 
@@ -527,6 +593,7 @@
           <p class="hint net-card__foot" id="net-wifi-foot"></p>
           <div class="net-card__actions">
             <button type="button" class="btn primary btn-block" id="net-wifi-scan">Scan for networks</button>
+            <button type="button" class="btn btn-block" id="net-wifi-enterprise">Join enterprise network (802.1X)</button>
             <button type="button" class="btn ghost btn-block hidden" id="net-wifi-disconnect">Disconnect from current network</button>
           </div>
         </article>
@@ -571,8 +638,8 @@
           <details class="advanced-details net-details">
             <summary>Commands: mount.cifs</summary>
             <p class="hint">After mounting, the share appears under a Linux folder; use the Diagnostics drive table to relate it to a drive letter, or type the path in Recover.</p>
-            <pre>sudo mkdir -p /mnt/smb
-sudo mount -t cifs //server/share /mnt/smb -o username=USER,vers=3.0</pre>
+            <pre>mkdir -p /mnt/smb
+mount -t cifs //server/share /mnt/smb -o username=USER,vers=3.0</pre>
           </details>
           <details class="advanced-details net-details">
             <summary>Fallback: iwctl reference (Wi-Fi panel handles this for you)</summary>
@@ -581,6 +648,7 @@ sudo mount -t cifs //server/share /mnt/smb -o username=USER,vers=3.0</pre>
 station wlan0 scan
 station wlan0 connect <em>SSID</em></pre>
             <pre>iwctl --passphrase '<em>KEY</em>' station wlan0 connect <em>SSID</em></pre>
+            <p class="hint" style="margin-top:0.4rem">For enterprise (802.1X) networks from a shell, create <code>/var/lib/iwd/SSID.8021x</code> with EAP settings then run <code>iwctl station wlan0 connect SSID</code>.</p>
           </details>
         </article>
       </div>
@@ -595,6 +663,60 @@ station wlan0 connect <em>SSID</em></pre>
         <div class="net-dialog__actions">
           <button type="button" class="btn primary" id="net-wifi-dialog-go">Connect</button>
           <button type="button" class="btn ghost" id="net-wifi-dialog-cancel">Cancel</button>
+        </div>
+      </div>
+    </dialog>
+
+    <dialog id="net-eap-dialog" class="net-dialog">
+      <div class="net-dialog__panel net-dialog__panel--wide">
+        <h3 class="net-dialog__title">Connect to enterprise network (802.1X)</h3>
+        <p class="net-dialog__lead">
+          For Active Directory / NPS / Azure RADIUS networks. Uses EAP-PEAP or EAP-TTLS with MSCHAPv2 by default.
+        </p>
+        <label class="net-dialog__label">
+          Network name (SSID)
+          <input type="text" id="net-eap-ssid" autocomplete="off" placeholder="CorpWiFi" />
+        </label>
+        <label class="net-dialog__label">
+          EAP method
+          <select id="net-eap-method">
+            <option value="PEAP" selected>PEAP (most common for AD/NPS)</option>
+            <option value="TTLS">TTLS</option>
+            <option value="TLS">TLS (certificate-based)</option>
+          </select>
+        </label>
+        <label class="net-dialog__label">
+          Inner authentication
+          <select id="net-eap-phase2">
+            <option value="MSCHAPV2" selected>MSCHAPv2 (default for AD)</option>
+            <option value="PAP">PAP</option>
+            <option value="GTC">GTC</option>
+            <option value="MD5">MD5</option>
+          </select>
+        </label>
+        <label class="net-dialog__label">
+          Identity (username)
+          <input type="text" id="net-eap-identity" autocomplete="username"
+            placeholder="DOMAIN\user  or  user@domain.com" />
+        </label>
+        <label class="net-dialog__label">
+          Password
+          <input type="password" id="net-eap-password" autocomplete="off" />
+        </label>
+        <label class="inline" style="margin-top:0.5rem">
+          <input type="checkbox" id="net-eap-skip-cert" checked />
+          Skip server certificate verification (recommended for recovery)
+        </label>
+        <details class="advanced-details" style="margin-top:0.4rem">
+          <summary>Advanced options</summary>
+          <label class="net-dialog__label" style="margin-top:0.4rem">
+            Anonymous identity (optional, for privacy)
+            <input type="text" id="net-eap-anon" autocomplete="off" placeholder="anonymous@domain.com" />
+          </label>
+        </details>
+        <div class="net-dialog__actions" style="margin-top:0.8rem">
+          <button type="button" class="btn primary" id="net-eap-go">Connect</button>
+          <button type="button" class="btn ghost" id="net-eap-cancel">Cancel</button>
         </div>
       </div>
     </dialog>
@@ -642,22 +764,11 @@ station wlan0 connect <em>SSID</em></pre>
       </div>
     </section>
 
-    <section id="panel-logs" class="panel hidden" aria-label="Logs">
-      <h2>Logs</h2>
-      <p class="hint">Boot and service messages from this session (same payload as <strong>Diagnostics → System log (advanced)</strong>).</p>
-      <div class="row-btns">
-        <button type="button" class="btn primary" id="logs-journal">Load system log</button>
-      </div>
-      <div class="results-region" id="logs-results" aria-live="polite"></div>
-    </section>
-
     <section id="panel-about" class="panel hidden" aria-label="About">
       <h2>About</h2>
-      <div class="row-btns">
-        <button type="button" class="btn" id="about-version">Show version</button>
-        <button type="button" class="btn" id="about-help">Show CLI help</button>
+      <div id="about-version-display" class="about-version-info">
+        <p class="hint">Loading version...</p>
       </div>
-      <div class="results-region" id="about-results" aria-live="polite"></div>
     </section>
   </main>
 

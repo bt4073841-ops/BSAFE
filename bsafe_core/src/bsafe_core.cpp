@@ -81,6 +81,13 @@ bool write_machine_server_config(const Report::ServerConfig& cfg, std::string& e
                              (const BYTE*)wKey.c_str(), (DWORD)((wKey.size() + 1) * sizeof(wchar_t))) == ERROR_SUCCESS);
   ok = ok && (RegSetValueExW(hRoot, L"ManagerSkipCertVerify", 0, REG_DWORD,
                              (const BYTE*)&oneOrZero, sizeof(oneOrZero)) == ERROR_SUCCESS);
+
+  // Clear stale agent token and pairing secret from any previous manager
+  // enrollment so the service's heartbeat/WS loop does not present a token
+  // the new manager has no record of (which causes a 401 rejection).
+  RegDeleteValueW(hRoot, L"AgentToken");
+  RegDeleteValueW(hRoot, L"PairingSecret");
+
   close();
   if (!ok) errOut = "Failed to write one or more Manager* registry values.";
   return ok;

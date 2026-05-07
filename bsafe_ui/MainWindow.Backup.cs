@@ -245,7 +245,8 @@ public partial class MainWindow
             BorderBrush = new SolidColorBrush(System.Windows.Media.Color.FromArgb(50, 70, 82, 150)),
             BorderThickness = new Thickness(1),
             CornerRadius = new CornerRadius(8),
-            MinHeight = 80,
+            MinHeight = 60,
+            MaxHeight = 120,
             Child = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Content = _destinationsListHost }
         };
         var destFormStack = new StackPanel
@@ -270,17 +271,17 @@ public partial class MainWindow
                 ), 8)
             }
         };
-        var destRoot = new Grid { MinHeight = 0 };
-        destRoot.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-        destRoot.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star), MinHeight = 80 });
-        destRoot.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-        Grid.SetRow(destHeader, 0);
-        Grid.SetRow(destListBorder, 1);
-        Grid.SetRow(destFormStack, 2);
+        var destRoot = new StackPanel();
         destRoot.Children.Add(destHeader);
         destRoot.Children.Add(destListBorder);
         destRoot.Children.Add(destFormStack);
-        _destinationsView = CreateBackupContentSurface(destRoot);
+        var destScroll = new ScrollViewer
+        {
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+            Content = destRoot
+        };
+        _destinationsView = CreateBackupContentSurface(destScroll);
         _destinationsView.Visibility = Visibility.Collapsed;
         _destNameBox.TextChanged += (_, _) => UpdateBackupWizardFooter();
         _destPathBox.TextChanged += (_, _) => UpdateBackupWizardFooter();

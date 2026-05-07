@@ -392,8 +392,14 @@ RepoLock::~RepoLock() {
     try { hbThread_->join(); } catch (...) {}
   }
   h_.reset();
-  std::error_code ec;
-  fs::remove(lockPath_, ec);
+  // On Windows the file may briefly remain locked by antivirus, search
+  // indexers, or SMB oplocks even after we close our handle. Retry a few
+  // times with a short sleep so transient holds don't leave repo.lock behind.
+  for (int i = 0; i < 5; ++i) {
+    std::error_code ec;
+    if (fs::remove(lockPath_, ec) || !fs::exists(lockPath_, ec)) return;
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+  }
 }
 
 // AtomicManifest

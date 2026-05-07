@@ -1131,7 +1131,7 @@ function renderAgents() {
   var q = agentSearchTerm.trim().toLowerCase();
   var list = agents.filter(function (a) {
     if (!q) return true;
-    var blob = [a.machine, normalizePlanName(a.plan_name), a.repo, a.os, a.version, a.plan_type, a.license_state, (a.licensed === true ? 'licensed' : 'not licensed')].map(function (x) { return String(x || '').toLowerCase(); }).join(' ');
+    var blob = [a.machine, a.label, normalizePlanName(a.plan_name), a.repo, a.os, a.version, a.plan_type, a.license_state, (a.licensed === true ? 'licensed' : 'not licensed')].map(function (x) { return String(x || '').toLowerCase(); }).join(' ');
     return blob.indexOf(q) >= 0;
   });
   if (!list.length) {
@@ -1163,7 +1163,7 @@ function renderAgents() {
     return '<div class="agent-card ' + bc + '" onclick="openMachine(\'' + machineSafe + '\',\'' + planSafe + '\')">'
       + chk
       + '<div class="dot ' + dc + '"></div><div class="info">'
-      + '<div class="name">' + escHtml(a.machine) + ' <span class="badge badge-neutral" style="font-size:.7rem">' + escHtml(plan) + '</span> ' + agentOnlineBadge(a) + ' ' + agentRemoteChannelBadge(a) + ' ' + agentLicenseBadge(a) + '</div>'
+      + '<div class="name">' + escHtml(a.label || a.machine) + ' <span class="badge badge-neutral" style="font-size:.7rem">' + escHtml(plan) + '</span> ' + agentOnlineBadge(a) + ' ' + agentRemoteChannelBadge(a) + ' ' + agentLicenseBadge(a) + '</div>'
       + '<div class="detail">' + (a.repo ? ('Repo: ' + escHtml(a.repo)) : '') + '</div>'
       + '<div class="detail">' + escHtml(licenseDetailText) + '</div>'
       + '<div class="detail">' + escHtml(a.plan_type || 'incremental') + ' ' + escHtml(a.os || '') + ' ' + (a.version ? ('v' + escHtml(a.version)) : '') + '</div>'
@@ -3588,7 +3588,9 @@ function renderMachinePanel() {
   if (!m) return;
   var pRaw = selPlan || '';
   var p = normalizePlanName(pRaw);
-  document.getElementById('machTitle').textContent = pRaw ? (m + ' / ' + p) : m;
+  var agForTitle = agents.find(function (a) { return String(a.machine || '').toLowerCase() === String(m || '').toLowerCase(); });
+  var displayName = (agForTitle && agForTitle.label) ? agForTitle.label : m;
+  document.getElementById('machTitle').textContent = pRaw ? (displayName + ' / ' + p) : displayName;
 
   var run = runForM(m, pRaw);
   var mLc = String(m || '').toLowerCase();
@@ -3917,7 +3919,9 @@ function openMachine(name, plan) {
     navM.setAttribute('data-machine', name);
     navM.setAttribute('data-plan', plan || '');
   }
-  if (navLabel) navLabel.textContent = selPlan ? (name + ' / ' + selPlan) : name;
+  var agNav = agents.find(function (a) { return String(a.machine || '').toLowerCase() === String(name || '').toLowerCase(); });
+  var navDisplayName = (agNav && agNav.label) ? agNav.label : name;
+  if (navLabel) navLabel.textContent = selPlan ? (navDisplayName + ' / ' + selPlan) : navDisplayName;
   showMachineTab('overview');
   showTab('machine', navM);
   // Subscribe to this machine's events via dashboard WebSocket

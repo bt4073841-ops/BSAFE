@@ -8,8 +8,11 @@ Before=lightdm.service
 # Type=simple: unit is "active" when the process exists, not necessarily after bind(2).
 # lightdm.service.d/bsafe-after-web.sh waits for /api/health before starting the DM.
 Type=simple
-User=user
-Group=user
+# Run as root: the recovery server needs direct access to block devices (sfdisk,
+# parted, mkfs), iwd profile directory (/var/lib/iwd/), and systemctl.
+# This is a localhost-only service on a single-purpose recovery image.
+User=root
+Group=root
 WorkingDirectory=/opt/bsafe-recovery-web
 Environment=PYTHONUNBUFFERED=1
 Environment=LC_ALL=C.UTF-8

@@ -1,28 +1,41 @@
-/* PT-style BSAFE blue palette across the full recovery UI. */
+/* BSAFE Manager / PE-aligned palette tokens. */
 :root {
-  --bg: #1a4a78;
-  --bg2: #2d6ea8;
-  --surface: #215b8e;
-  --card: #2a6ca4;
-  --border: rgba(208, 226, 245, 0.28);
-  --border-hover: rgba(233, 242, 252, 0.45);
-  --text: #eaf4ff;
-  --text-bright: #f5f9ff;
-  --muted: #c4daf2;
-  --accent: #8fcdff;
-  --accent-soft: rgba(143, 205, 255, 0.18);
-  --accent2: #6db6ed;
+  --bg: #101224;
+  --bg2: #121428;
+  --surface: #161930;
+  --surface2: #121428;
+  --surface-elevated: #1a1e37;
+  --surface-hover: #222846;
+  --card: #1a1e37;
+  --border: rgba(70, 82, 150, 0.28);
+  --border-hover: rgba(90, 120, 200, 0.45);
+  --text: #e8edf5;
+  --text-bright: #f0f4f8;
+  --muted: #8b96b8;
+  --dim: #6e7896;
+  --accent: #3b82f6;
+  --accent-soft: rgba(59, 130, 246, 0.14);
+  --accent2: #2563eb;
+  --green: #16a34a;
+  --green-soft: rgba(22, 163, 74, 0.12);
+  --green-text: #86efac;
+  --yellow: #f59e0b;
+  --yellow-soft: rgba(245, 158, 11, 0.12);
+  --yellow-text: #fcd34d;
+  --red: #dc2626;
+  --red-soft: rgba(220, 38, 38, 0.12);
+  --red-text: #fca5a5;
   --danger: #dc2626;
   --warn: #f59e0b;
-  --brand: #b8e2ff;
-  --ok: #b9f1cf;
-  --ok-soft: rgba(82, 181, 126, 0.22);
-  --warn-soft: rgba(245, 158, 11, 0.2);
-  --error-soft: rgba(220, 38, 38, 0.2);
-  --info: #d7e9ff;
-  --console-bg: #12365a;
-  --console-fg: #e2f0ff;
-  --console-muted: #b8d0e8;
+  --brand: #7dd3fc;
+  --ok: var(--green-text);
+  --ok-soft: var(--green-soft);
+  --warn-soft: var(--yellow-soft);
+  --error-soft: var(--red-soft);
+  --info: #c7d2fe;
+  --console-bg: #08090f;
+  --console-fg: #cad3e8;
+  --console-muted: #b4bdd8;
   --font: "Segoe UI", system-ui, -apple-system, sans-serif;
   --mono: ui-monospace, "Cascadia Mono", "Consolas", monospace;
   --pe-content-max: min(96vw, 92rem);
@@ -549,6 +562,10 @@ kbd {
   from { opacity: 0; transform: translateY(4px); }
   to   { opacity: 1; transform: none; }
 }
+@keyframes fadeIn {
+  from { opacity: 0; }
+  to   { opacity: 1; }
+}
 
 .result-card__head {
   display: flex;
@@ -766,6 +783,73 @@ kbd {
   text-align: center;
   color: var(--muted);
   font-size: 0.85rem;
+}
+
+/* Network / local file browser panel */
+.recover-net-browser {
+  max-height: clamp(14rem, 45vh, 30rem);
+  overflow-y: auto;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: rgba(0, 0, 0, 0.15);
+}
+.net-browse-locs {
+  display: flex;
+  flex-direction: column;
+}
+.net-browse-loc {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  padding: 0.6rem 0.8rem;
+  border-bottom: 1px solid var(--border);
+  cursor: pointer;
+  transition: background 0.15s;
+}
+.net-browse-loc:hover { background: rgba(255, 255, 255, 0.05); }
+.net-browse-loc:last-child { border-bottom: none; }
+.net-browse-loc--empty { opacity: 0.5; cursor: default; }
+.net-browse-loc__icon { font-size: 1.3rem; flex-shrink: 0; }
+.net-browse-loc__name { font-size: 0.9rem; color: var(--text-bright); }
+
+.net-browse-entries {
+  display: flex;
+  flex-direction: column;
+}
+.net-browse-entry {
+  display: grid;
+  grid-template-columns: 1.6rem 1fr auto;
+  gap: 0.5rem;
+  align-items: center;
+  padding: 0.38rem 0.8rem;
+  border-bottom: 1px solid var(--border);
+  font-size: 0.87rem;
+}
+.net-browse-entry:last-child { border-bottom: none; }
+.net-browse-entry--dir,
+.net-browse-entry--back { cursor: pointer; }
+.net-browse-entry--dir:hover,
+.net-browse-entry--back:hover { background: rgba(255, 255, 255, 0.05); }
+.net-browse-entry--bst { cursor: pointer; background: rgba(80, 180, 255, 0.06); }
+.net-browse-entry--bst:hover { background: rgba(80, 180, 255, 0.14); }
+.net-browse-entry__icon { text-align: center; font-size: 1rem; }
+.net-browse-entry__name {
+  font-family: var(--mono);
+  font-size: 0.84rem;
+  color: var(--text-bright);
+  word-break: break-all;
+}
+.net-browse-entry__size {
+  font-size: 0.78rem;
+  color: var(--muted);
+  white-space: nowrap;
+}
+.net-browse-use-row {
+  display: flex;
+  align-items: center;
+  padding: 0.5rem 0.8rem;
+  border-bottom: 1px solid var(--border);
+  background: rgba(80, 200, 120, 0.06);
 }
 
 /* Restore / verify progress card */
@@ -1277,7 +1361,10 @@ code {
   align-items: center;
   justify-content: center;
   padding: 1.5rem;
-  background: linear-gradient(180deg, var(--bg2) 0%, var(--bg) 100%);
+  background:
+    radial-gradient(1200px 600px at 20% -10%, rgba(37, 99, 235, 0.16), transparent 60%),
+    radial-gradient(900px 500px at 90% 10%, rgba(22, 163, 74, 0.10), transparent 60%),
+    linear-gradient(rgba(11, 15, 25, 0.82), rgba(11, 15, 25, 0.94));
   color: var(--text);
   transition: opacity 0.35s ease, visibility 0.35s ease;
 }
@@ -1323,7 +1410,7 @@ code {
 .startup-overlay__hint {
   margin: 0;
   font-size: 0.86rem;
-  color: rgba(232, 237, 245, 0.9);
+  color: var(--muted);
   text-shadow: 0 1px 4px rgba(0, 0, 0, 0.3);
 }
 
@@ -1650,6 +1737,26 @@ code {
   justify-content: flex-end;
 }
 
+.net-dialog__panel--wide {
+  min-width: min(26rem, 92vw);
+}
+.net-dialog__panel--wide .net-dialog__label {
+  margin-top: 0.45rem;
+}
+.net-dialog__panel--wide select {
+  background: var(--bg);
+  border: 1px solid var(--border);
+  color: var(--text);
+  padding: 0.45rem 0.5rem;
+  border-radius: 8px;
+  font: inherit;
+}
+.net-dialog__panel--wide .net-dialog__lead {
+  margin: 0 0 0.6rem;
+  font-size: 0.84rem;
+  color: var(--muted);
+}
+
 /* Recover: 2-step wizard layout */
 
 /* Glass panel used for each wizard sub-section */
@@ -1799,6 +1906,47 @@ select.recover-field-input:focus {
 .recover-smb-details {
   max-width: var(--pe-content-max);
   margin-bottom: 0.75rem;
+}
+
+/* Network location panel with protocol tabs */
+.recover-network-panel {
+  margin-top: 0.75rem;
+}
+.recover-network-heading {
+  margin: 0 0 0.6rem;
+  font-size: 0.92rem;
+  font-weight: 600;
+  color: var(--text-bright);
+}
+.recover-network-tabs {
+  display: flex;
+  gap: 0;
+  border-bottom: 1px solid var(--border);
+  margin-bottom: 0.75rem;
+}
+.recover-network-tab {
+  background: none;
+  border: none;
+  border-bottom: 2px solid transparent;
+  color: var(--muted);
+  font-size: 0.84rem;
+  font-weight: 500;
+  padding: 0.45rem 1rem;
+  cursor: pointer;
+  transition: color 0.15s, border-color 0.15s;
+}
+.recover-network-tab:hover {
+  color: var(--text);
+}
+.recover-network-tab.active {
+  color: var(--accent);
+  border-bottom-color: var(--accent);
+}
+.recover-network-body {
+  animation: fadeIn 0.15s ease;
+}
+.recover-network-body.hidden {
+  display: none;
 }
 
 /* Footer strip with confirmed path + "Find snapshots" button */

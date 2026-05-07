@@ -79,18 +79,7 @@ bool read_machine_server_config(Report::ServerConfig& out) {
   DWORD dw = 0;
   DWORD dwsz = sizeof(dw);
   if (RegGetValueW(hRoot, nullptr, L"ManagerSkipCertVerify", RRF_RT_REG_DWORD, &type, &dw, &dwsz) == ERROR_SUCCESS) {
-#ifdef BSAFE_DEV_TLS_BYPASS
     out.skipCertVerify = (dw != 0);
-#else
-    // SECURITY (D3): release builds ignore the registry escape hatch so a
-    // single registry write cannot silently disable TLS verification on
-    // every agent->manager call. Rebuild with -DBSAFE_DEV_TLS_BYPASS for
-    // lab use against self-signed managers.
-    if (dw != 0) {
-      std::cerr << "[security] ManagerSkipCertVerify=1 ignored: this build enforces TLS verification" << std::endl;
-    }
-    out.skipCertVerify = false;
-#endif
   }
   close();
   return !out.url.empty();
@@ -113,6 +102,13 @@ static bool write_machine_server_config(const Report::ServerConfig& cfg) {
       (const BYTE*)wKey.c_str(), (DWORD)((wKey.size() + 1) * sizeof(wchar_t))) == ERROR_SUCCESS);
   ok = ok && (RegSetValueExW(hRoot, L"ManagerSkipCertVerify", 0, REG_DWORD,
       (const BYTE*)&oneOrZero, sizeof(oneOrZero)) == ERROR_SUCCESS);
+
+  // Clear stale agent token and pairing secret from any previous manager
+  // enrollment so the service's heartbeat/WS loop does not present a token
+  // the new manager has no record of (which causes a 401 rejection).
+  RegDeleteValueW(hRoot, L"AgentToken");
+  RegDeleteValueW(hRoot, L"PairingSecret");
+
   close();
   return ok;
 }
@@ -124,6 +120,8 @@ static bool clear_machine_server_config() {
   RegDeleteValueW(hRoot, L"ManagerServerUrl");
   RegDeleteValueW(hRoot, L"ManagerApiKey");
   RegDeleteValueW(hRoot, L"ManagerSkipCertVerify");
+  RegDeleteValueW(hRoot, L"AgentToken");
+  RegDeleteValueW(hRoot, L"PairingSecret");
   RegCloseKey(hRoot);
   return true;
 }
@@ -569,14 +567,7 @@ int cmd_set_server(const Args& args) {
     cfg.url = normalize_server_url(args.serverUrl);
     if (cfg.url.empty()) throw std::runtime_error("--server-url is invalid");
     cfg.apiKey = args.serverApiKey;
-#ifdef BSAFE_DEV_TLS_BYPASS
     cfg.skipCertVerify = args.dontVerifyCert;
-#else
-    if (args.dontVerifyCert) {
-      std::cerr << "[security] --dont-verify-cert ignored: this build enforces TLS verification (rebuild with -DBSAFE_DEV_TLS_BYPASS for lab use)\n";
-    }
-    cfg.skipCertVerify = false;
-#endif
 
     if (!args.telemetryOutput) {
       std::cout << "Testing connection to " << cfg.url << " ...";

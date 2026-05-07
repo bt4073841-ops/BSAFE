@@ -139,6 +139,7 @@
       <ComponentRef Id="cmpSystemPath" />
       <ComponentRef Id="cmpBrandingEnv" />
       <ComponentRef Id="cmpServerConfigFromInstall" />
+      <ComponentRef Id="cmpManagerConfigUpgrade" />
       <ComponentRef Id="cmpServiceInstall" />
       <ComponentRef Id="cmpServiceConfigDefaults" />
       <ComponentRef Id="cmpLocalIpcTrustModeDefault" />
@@ -217,6 +218,22 @@
              MANAGER_SERVER_URL / MANAGER_JOIN_KEY on the msiexec command line. -->
         <Component Id="cmpServerConfigFromInstall" Guid="E8A2B3C4-5D6E-4F7A-8B9C-0D1E2F3A4B5C" Bitness="always64" Condition="NOT Installed AND MANAGER_JOIN &lt;&gt; &quot;2&quot;">
           <CreateFolder />
+          <RegistryValue Root="HKLM" Key="Software\bsafe\Config" Name="ManagerServerUrl" Type="string" Value="[MANAGER_SERVER_URL]" KeyPath="yes" />
+          <RegistryValue Root="HKLM" Key="Software\bsafe\Config" Name="ManagerApiKey" Type="string" Value="[MANAGER_JOIN_KEY]" />
+          <RegistryValue Root="HKLM" Key="Software\bsafe\Config" Name="ManagerSkipCertVerify" Type="integer" Value="[MANAGER_SKIP_CERT_VERIFY]" />
+          <RemoveRegistryValue Root="HKLM" Key="Software\bsafe\Config" Name="AgentToken" />
+          <RemoveRegistryValue Root="HKLM" Key="Software\bsafe\Config" Name="PairingSecret" />
+        </Component>
+        <!-- Preserve existing manager config across MajorUpgrade.
+             AppSearch reads ManagerServerUrl / ManagerApiKey / ManagerSkipCertVerify
+             into EXISTING_MANAGER_* properties BEFORE RemoveExistingProducts deletes
+             the old product's components.  The SetProperty chain copies them into
+             MANAGER_SERVER_URL / MANAGER_JOIN_KEY / MANAGER_SKIP_CERT_VERIFY.
+             This component writes those values back unconditionally (gated only on
+             EXISTING_MANAGER_URL being non-empty, so fresh standalone installs are
+             unaffected).  AgentToken is NOT cleared here: the existing token stays
+             valid for the same manager across an upgrade. -->
+        <Component Id="cmpManagerConfigUpgrade" Guid="7A1E9D4C-32B8-4F56-A0C7-E5D83F19B462" Bitness="always64" Condition="EXISTING_MANAGER_URL">
           <RegistryValue Root="HKLM" Key="Software\bsafe\Config" Name="ManagerServerUrl" Type="string" Value="[MANAGER_SERVER_URL]" KeyPath="yes" />
           <RegistryValue Root="HKLM" Key="Software\bsafe\Config" Name="ManagerApiKey" Type="string" Value="[MANAGER_JOIN_KEY]" />
           <RegistryValue Root="HKLM" Key="Software\bsafe\Config" Name="ManagerSkipCertVerify" Type="integer" Value="[MANAGER_SKIP_CERT_VERIFY]" />

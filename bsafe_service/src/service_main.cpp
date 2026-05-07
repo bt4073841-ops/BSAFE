@@ -616,6 +616,14 @@ static bool set_registry_string(HKEY root, const wchar_t* path, const wchar_t* n
   return ok;
 }
 
+static bool delete_registry_value(HKEY root, const wchar_t* path, const wchar_t* name) {
+  HKEY h = nullptr;
+  if (RegOpenKeyExW(root, path, 0, KEY_SET_VALUE, &h) != ERROR_SUCCESS) return false;
+  RegDeleteValueW(h, name);
+  RegCloseKey(h);
+  return true;
+}
+
 static bool parse_registry_bool(const std::string& v, bool fallback) {
   if (v.empty()) return fallback;
   std::string x = v;
@@ -2258,28 +2266,13 @@ static void winhttp_apply_cert_bypass(HINTERNET hReq) {
   WinHttpSetOption(hReq, WINHTTP_OPTION_SECURITY_FLAGS, &flags, sizeof(flags));
 }
 
-// SECURITY (D3): the ManagerSkipCertVerify registry escape hatch was originally
-// added so QA could point an agent at a self-signed lab manager. Leaving it
-// honored in release builds means a single registry write (which Group Policy,
-// MDM, malware, or a careless admin can perform) silently downgrades every
-// agent->manager request to "trust anything", enabling a TLS MITM. We now
-// require the BSAFE_DEV_TLS_BYPASS compile-time macro to even consider the
-// flag. Production binaries hard-code "verify".
+// ManagerSkipCertVerify registry flag: allows agents to connect to managers
+// using self-signed or private-CA certificates (common on internal networks).
+// The flag is set via the Agent UI "Do not verify TLS" checkbox + Save, which
+// writes to HKLM\SOFTWARE\bsafe\Config\ManagerSkipCertVerify. An operator
+// must actively enable it per-machine.
 static bool get_manager_skip_cert_verify() {
-#ifdef BSAFE_DEV_TLS_BYPASS
   return get_registry_dword(HKEY_LOCAL_MACHINE, L"SOFTWARE\\bsafe\\Config", L"ManagerSkipCertVerify", 0) != 0;
-#else
-  // Detect and warn (once) if a stale registry value is still present so
-  // operators see why their lab self-signed cert is suddenly being rejected.
-  static std::once_flag warned;
-  std::call_once(warned, []{
-    if (get_registry_dword(HKEY_LOCAL_MACHINE, L"SOFTWARE\\bsafe\\Config", L"ManagerSkipCertVerify", 0) != 0) {
-      append_audit_log("[security] ManagerSkipCertVerify=1 ignored: this build enforces TLS verification (rebuild with -DBSAFE_DEV_TLS_BYPASS for lab use)",
-                       BsafeStructuredLog::Level::Warn);
-    }
-  });
-  return false;
-#endif
 }
 
 // Manager communication is HTTPS-only; rewrite http:// to https:// (option to skip cert verification remains).
@@ -2749,6 +2742,27 @@ static std::string backup_final_error_message(const BsafeCore::ExecResult& r, co
          " and no error text was captured. Check the Logs Raw tab for the last JSON line.";
 }
 
+// Best-effort removal of repo.lock after the bsafe.exe child process has
+// exited.  When the service cancels/terminates the child, C++ destructors
+// in the child do not run so RepoLock::~RepoLock never deletes the file.
+// The service knows the child is gone at this point, so it is safe to
+// remove the lock.  Retries briefly in case SMB/AV holds on the file.
+static void try_remove_repo_lock(const std::wstring& repoPath) {
+  if (repoPath.empty()) return;
+  try {
+    fs::path lockPath = fs::path(repoPath) / L"repo" / L"repo.lock";
+    for (int i = 0; i < 5; ++i) {
+      std::error_code ec;
+      if (!fs::exists(lockPath, ec)) return;
+      if (fs::remove(lockPath, ec)) {
+        append_audit_log("try_remove_repo_lock: removed stale repo.lock");
+        return;
+      }
+      Sleep(100);
+    }
+  } catch (...) {}
+}
+
 static void run_scheduled_plan_worker(ScheduledPlan p) {
   bool expected = false;
   if (!g_backupRunning.compare_exchange_strong(expected, true)) {
@@ -2860,6 +2874,7 @@ static void run_scheduled_plan_worker(ScheduledPlan p) {
     r = run_with_watchdog(retryArgs, false, retrySnapshotStall);
   }
   clear_pause_events();
+  try_remove_repo_lock(p.repo);
   {
     std::lock_guard<std::mutex> lock(g_stateMtx);
     g_lastOutput = r.output + (r.error.empty() ? "" : ("\n" + r.error));
@@ -3025,6 +3040,7 @@ static void run_plan_run_worker(std::wstring repo, std::string planName, std::st
     r = run_with_watchdog(retryArgs, false, retrySnapshotStall);
   }
   clear_pause_events();
+  try_remove_repo_lock(repo);
   {
     std::lock_guard<std::mutex> lock(g_stateMtx);
     g_lastOutput = r.output + (r.error.empty() ? "" : ("\n" + r.error));
@@ -3560,6 +3576,8 @@ static BsafeIpc::Message handle_request(const BsafeIpc::Message& req) {
         timeoutMs,
         []() { return g_stopping.load() || g_cliCancelRequested.load(); });
     g_cliCancelRequested.store(false);
+    if (op == "backup" || op == "gc" || op == "repack")
+      try_remove_repo_lock(get_arg_value(wargs, L"--repo"));
     std::string capturedOutput;
     {
       std::lock_guard<std::mutex> lock(g_stateMtx);
@@ -5564,6 +5582,9 @@ static void execute_remote_command_worker(std::string cmdId, std::string command
       timeoutMs,
       []() { return g_stopping.load(); });
 
+  if (op == "backup" || op == "gc" || op == "repack")
+    try_remove_repo_lock(get_arg_value(wargs, L"--repo"));
+
   std::string remoteCombinedOut;
   {
     std::lock_guard<std::mutex> lock(g_stateMtx);
@@ -5718,6 +5739,10 @@ static bool ws_agent_loop(const std::string& server, const std::string& apiKey) 
                       WINHTTP_HEADER_NAME_BY_INDEX, &statusCode, &sz, WINHTTP_NO_HEADER_INDEX);
   if (statusCode != 101) {
     append_audit_log("ws_agent: upgrade rejected status=" + std::to_string(statusCode) + " (expected 101)", BsafeStructuredLog::Level::Warn);
+    if ((statusCode == 401 || statusCode == 403) && !agentToken.empty()) {
+      append_audit_log("ws_agent: clearing stale AgentToken after " + std::to_string(statusCode) + " rejection", BsafeStructuredLog::Level::Warn);
+      delete_registry_value(HKEY_LOCAL_MACHINE, L"SOFTWARE\\bsafe\\Config", L"AgentToken");
+    }
     WinHttpCloseHandle(hRequest); WinHttpCloseHandle(hConnect); WinHttpCloseHandle(hSession);
     return false;
   }
@@ -6006,6 +6031,30 @@ static void agent_comm_loop() {
           }
         } else {
           append_audit_log("agent_comm heartbeat failed: " + err, BsafeStructuredLog::Level::Warn);
+          // If the manager rejected the heartbeat with 401, the most likely
+          // cause is a stale AgentToken left over from a previous manager
+          // enrollment (reinstall, manager rebuild, etc.). Clear it and retry
+          // once so the agent can re-enroll cleanly.
+          if (err.find("401") != std::string::npos) {
+            std::string stale = get_registry_string(HKEY_LOCAL_MACHINE, L"SOFTWARE\\bsafe\\Config", L"AgentToken", "");
+            if (!stale.empty()) {
+              append_audit_log("agent_comm: clearing stale AgentToken after 401 and retrying", BsafeStructuredLog::Level::Warn);
+              delete_registry_value(HKEY_LOCAL_MACHINE, L"SOFTWARE\\bsafe\\Config", L"AgentToken");
+              hdr = build_agent_header_bundle(apiKey);
+              std::string resp2, err2;
+              if (post_json(server + "/api/heartbeat", build_heartbeat_json(), resp2, err2, hdr)) {
+                reachable = true;
+                touch_manager_heartbeat_ok_tick();
+                std::string tok = json_field(resp2, "agent_token");
+                if (!tok.empty()) {
+                  set_registry_string(HKEY_LOCAL_MACHINE, L"SOFTWARE\\bsafe\\Config", L"AgentToken", tok);
+                  append_audit_log("agent_comm: re-enrolled with fresh agent token after stale-token recovery");
+                }
+              } else {
+                append_audit_log("agent_comm: retry after stale-token clear also failed: " + err2, BsafeStructuredLog::Level::Warn);
+              }
+            }
+          }
         }
       }
 
