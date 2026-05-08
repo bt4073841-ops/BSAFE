@@ -1,7 +1,9 @@
 #include "repo_cleanup.h"
 
+#include "bsafe_common.h"
 #include "bsafe_format.h"
 
+#include <chrono>
 #include <sstream>
 
 static std::string read_text_best_effort(const fs::path& p) {
@@ -21,19 +23,42 @@ static std::string read_text_best_effort(const fs::path& p) {
   return out;
 }
 
-static bool try_parse_lock_pid_ts(const std::string& s, DWORD& pidOut, std::string& tsOut) {
+static bool try_parse_lock_pid_ts_start_host(const std::string& s, DWORD& pidOut, std::string& tsOut,
+                                             uint64_t& startOut, std::string& hostOut) {
   pidOut = 0;
   tsOut.clear();
+  startOut = 0;
+  hostOut.clear();
   std::istringstream iss(s);
   std::string line;
   while (std::getline(iss, line)) {
     if (line.rfind("pid=", 0) == 0) {
       try { pidOut = (DWORD)std::stoul(line.substr(4)); } catch (...) {}
+    } else if (line.rfind("start=", 0) == 0) {
+      try { startOut = (uint64_t)std::stoull(line.substr(6)); } catch (...) {}
+    } else if (line.rfind("host=", 0) == 0) {
+      hostOut = line.substr(5);
     } else if (line.rfind("ts=", 0) == 0) {
       tsOut = line.substr(3);
     }
   }
   return pidOut != 0;
+}
+
+static std::string lower_ascii(std::string s) {
+  for (char& c : s) {
+    if (c >= 'A' && c <= 'Z') c = (char)(c - 'A' + 'a');
+  }
+  return s;
+}
+
+static bool lock_mtime_is_stale(const fs::path& lockPath) {
+  std::error_code ec;
+  auto t = fs::last_write_time(lockPath, ec);
+  if (ec) return false;
+  auto now = decltype(t)::clock::now();
+  auto age = std::chrono::duration_cast<std::chrono::seconds>(now - t).count();
+  return age > 5 * 60;
 }
 
 static bool is_pid_running(DWORD pid) {
@@ -44,14 +69,35 @@ static bool is_pid_running(DWORD pid) {
   return code == STILL_ACTIVE;
 }
 
+static uint64_t process_start_time_100ns(DWORD pid) {
+  UniqueHandle ph(OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid));
+  if (!ph) return 0;
+  FILETIME ftCreate{}, ftExit{}, ftKernel{}, ftUser{};
+  if (!GetProcessTimes(ph.get(), &ftCreate, &ftExit, &ftKernel, &ftUser)) return 0;
+  ULARGE_INTEGER u{};
+  u.LowPart = ftCreate.dwLowDateTime;
+  u.HighPart = ftCreate.dwHighDateTime;
+  return (uint64_t)u.QuadPart;
+}
+
 RepoLockInfo ReadRepoLockInfo(const fs::path& repoRoot) {
   RepoLockInfo out{};
   const fs::path lockPath = RepoLockPath(repoRoot);
   out.present = fs::exists(lockPath);
   if (!out.present) return out;
   std::string info = read_text_best_effort(lockPath);
-  out.parsed = try_parse_lock_pid_ts(info, out.pid, out.ts);
+  uint64_t recordedStart = 0;
+  std::string host;
+  out.parsed = try_parse_lock_pid_ts_start_host(info, out.pid, out.ts, recordedStart, host);
+  if (!host.empty() && lower_ascii(host) != lower_ascii(narrow(get_machine_name()))) {
+    out.running = !lock_mtime_is_stale(lockPath);
+    return out;
+  }
   out.running = (out.pid != 0) ? is_pid_running(out.pid) : false;
+  if (out.running && recordedStart != 0) {
+    const uint64_t actualStart = process_start_time_100ns(out.pid);
+    if (actualStart != 0 && actualStart != recordedStart) out.running = false;
+  }
   return out;
 }
 

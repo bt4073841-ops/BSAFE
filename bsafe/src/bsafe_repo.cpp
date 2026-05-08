@@ -264,6 +264,17 @@ static bool try_parse_lock_start(const std::string& s, uint64_t& startOut) {
   }
 }
 
+static std::string lower_ascii(std::string s) {
+  for (char& c : s) {
+    if (c >= 'A' && c <= 'Z') c = (char)(c - 'A' + 'a');
+  }
+  return s;
+}
+
+static std::string local_lock_host() {
+  return lower_ascii(narrow(get_machine_name()));
+}
+
 static bool is_pid_running(DWORD pid) {
   UniqueHandle ph(OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid));
   if (!ph) return false;
@@ -272,11 +283,29 @@ static bool is_pid_running(DWORD pid) {
   return code == STILL_ACTIVE;
 }
 
-// Lock is considered live if the recorded PID is running AND has the same
-// start time we recorded (defends against PID reuse). Either condition
-// failing on its own is not enough to call the lock stale, except when the
-// PID is not running at all.
-static bool lock_is_live(const std::string& lockText) {
+static const int kLockHeartbeatSecs = 30;
+static const int kLockRemoteStaleSecs = 5 * 60;
+
+static bool lock_mtime_is_stale(const fs::path& lockPath) {
+  std::error_code ec;
+  auto t = fs::last_write_time(lockPath, ec);
+  if (ec) return false;
+  auto now = decltype(t)::clock::now();
+  auto age = std::chrono::duration_cast<std::chrono::seconds>(now - t).count();
+  return age > kLockRemoteStaleSecs;
+}
+
+// Local locks are live only if the recorded PID/start signature still exists.
+// Remote locks cannot be checked with OpenProcess, so their heartbeat mtime is
+// used as the safety signal.
+static bool lock_is_live(const std::string& lockText, const fs::path& lockPath) {
+  std::string host;
+  if (try_parse_lock_field(lockText, "host", host) && !host.empty()) {
+    if (lower_ascii(host) != local_lock_host()) {
+      return !lock_mtime_is_stale(lockPath);
+    }
+  }
+
   DWORD pid = 0;
   if (!try_parse_lock_pid(lockText, pid)) return false;
   if (!is_pid_running(pid)) return false;
@@ -291,20 +320,6 @@ static bool lock_is_live(const std::string& lockText) {
     return true;
   }
   return actualStart == recordedStart;
-}
-
-// A long-running job is expected to bump the lock's mtime every kLockHeartbeatSecs.
-// If both the PID is gone AND the lock is older than kLockStaleSecs we consider it stale.
-static const int kLockHeartbeatSecs = 30;
-static const int kLockStaleSecs = 5 * 60;
-
-static bool lock_mtime_is_stale(const fs::path& lockPath) {
-  std::error_code ec;
-  auto t = fs::last_write_time(lockPath, ec);
-  if (ec) return false;  // be conservative: if we cannot stat it, do not reap
-  auto now = decltype(t)::clock::now();
-  auto age = std::chrono::duration_cast<std::chrono::seconds>(now - t).count();
-  return age > kLockStaleSecs;
 }
 
 RepoLock::RepoLock(const fs::path& repoRoot) : lockPath_(RepoLockPath(repoRoot)) {
@@ -326,12 +341,11 @@ RepoLock::RepoLock(const fs::path& repoRoot) : lockPath_(RepoLockPath(repoRoot))
     std::string info = read_text_file_best_effort(lockPath_);
     DWORD pid = 0;
     bool havePid = try_parse_lock_pid(info, pid);
-    const bool live = lock_is_live(info);
-    const bool mtimeStale = lock_mtime_is_stale(lockPath_);
+    const bool live = lock_is_live(info, lockPath_);
 
-    // Treat as stale only if the PID/start signature is dead AND the heartbeat is past stale.
-    // A live process with a stale mtime should never have its lock reaped (it may be paused).
-    if (havePid && !live && mtimeStale) {
+    // Local dead owners can be reaped immediately. Remote owners are only
+    // considered stale after their heartbeat mtime stops moving.
+    if (havePid && !live) {
       std::error_code ec;
       const bool removed = fs::remove(lockPath_, ec);
       if (removed || ec == std::errc::no_such_file_or_directory) {
@@ -365,6 +379,7 @@ created:
   std::ostringstream oss;
   oss << "pid=" << pid << "\n";
   oss << "start=" << startTime << "\n";
+  oss << "host=" << local_lock_host() << "\n";
   oss << "ts=" << narrow(ts) << "\n";
   const std::string s = oss.str();
   write_all(h_.get(), s.data(), s.size());

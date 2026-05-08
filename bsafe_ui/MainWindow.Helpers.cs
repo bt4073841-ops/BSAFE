@@ -755,6 +755,49 @@ public partial class MainWindow
         return result;
     }
 
+    private async Task<(bool ok, string message)> ExecuteIpcWithDetailAsync(string verb, Dictionary<string, string>? fields = null)
+    {
+        if (_operationRunning)
+        {
+            AppendOutput($"[{DateTime.Now:T}] [{verb}] Busy - please wait for the current task to finish.");
+            ShowFeedbackOnDispatcher("Please wait, a task is still running...", false);
+            return (false, "Busy - please wait for the current task to finish.");
+        }
+        _operationRunning = true;
+        _busyRing.IsIndeterminate = true;
+        try
+        {
+            var req = new IpcMessage { Verb = verb };
+            if (fields is not null)
+                foreach (var kv in fields) req.Fields[kv.Key] = kv.Value;
+            var resp = await LocalIpcClient.RequestAsync(req);
+            var ok = string.Equals(GetField(resp, "ok"), "1", StringComparison.Ordinal);
+            var message = GetField(resp, "message");
+            AppendOutput($"[{DateTime.Now:T}] [{verb}] {(ok ? "OK" : "ERROR")} {FormatFields(resp.Fields)}");
+            return (ok, message);
+        }
+        catch (OperationCanceledException)
+        {
+            AppendOutput($"[{DateTime.Now:T}] [{verb}] Operation timed out.");
+            return (false, "Operation timed out. The BSAFE service may be busy or unresponsive.");
+        }
+        catch (IOException ioEx) when (ioEx.Message.Contains("pipe"))
+        {
+            AppendOutput($"[{DateTime.Now:T}] [{verb}] Could not connect to the BSAFE service.");
+            return (false, "Could not connect. The BSAFE service may not be running.");
+        }
+        catch (Exception ex)
+        {
+            AppendOutput($"[{DateTime.Now:T}] [{verb}] ERROR {ex.Message}");
+            return (false, ex.Message);
+        }
+        finally
+        {
+            _busyRing.IsIndeterminate = false;
+            _operationRunning = false;
+        }
+    }
+
     private static string GetField(IpcMessage msg, string key)
     {
         return msg.Fields.TryGetValue(key, out var value) ? value : string.Empty;

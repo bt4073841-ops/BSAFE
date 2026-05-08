@@ -56,18 +56,65 @@ internal static class EventTranslator
                 null, null, NormalizeCtx(repoPath), NormalizeCtx(planName), excerpt),
             "cancelled" => new BsafeEvent(DateTime.Now, BsafeEventLevel.Warning, kind, $"{opLabel} was cancelled.",
                 null, null, NormalizeCtx(repoPath), NormalizeCtx(planName), excerpt),
-            "failure" or "failed" => new BsafeEvent(
-                DateTime.Now,
-                BsafeEventLevel.Error,
-                kind,
-                $"{opLabel} failed.",
-                string.IsNullOrWhiteSpace(lastError) ? null : TrimTechnicalPrefix(lastError),
-                SuggestFix(lastError ?? ""),
-                NormalizeCtx(repoPath),
-                NormalizeCtx(planName),
-                excerpt),
+            "failure" or "failed" => BuildFailureEvent(opLabel, kind, lastError, repoPath, planName, excerpt),
             _ => null
         };
+    }
+
+    private static BsafeEvent BuildFailureEvent(string opLabel, BsafeEventKind kind,
+        string lastError, string? repoPath, string? planName, string? excerpt)
+    {
+        var cleanError = CleanErrorMessage(lastError);
+        var causeLabel = DiagnoseCause(lastError);
+        var title = causeLabel != null ? $"{opLabel} failed: {causeLabel}" : $"{opLabel} failed.";
+        var suggestion = SuggestFix(lastError ?? "");
+        return new BsafeEvent(
+            DateTime.Now,
+            BsafeEventLevel.Error,
+            kind,
+            title,
+            cleanError,
+            suggestion,
+            NormalizeCtx(repoPath),
+            NormalizeCtx(planName),
+            null);
+    }
+
+    /// <summary>
+    /// Extract a short cause label from the error text for the title line.
+    /// Returns null when the cause is not recognizable.
+    /// </summary>
+    private static string? DiagnoseCause(string? errorText)
+    {
+        if (string.IsNullOrWhiteSpace(errorText)) return null;
+        var t = errorText.ToLowerInvariant();
+
+        if (IsEncryptionPasswordMissing(t))
+            return "encryption password not stored";
+        if (IsEncryptionPasswordFailure(t))
+            return "encryption password mismatch";
+        if (t.Contains("insufficient free space") || t.Contains("not enough space") || t.Contains("disk full"))
+            return "not enough space on destination";
+        if (t.Contains("unc path") || t.Contains("unc requires") || t.Contains("network share") ||
+            t.Contains("cannot access") || t.Contains("cannot reach"))
+            return "destination not reachable";
+        if (t.Contains("pipe") || t.Contains("could not connect") || t.Contains("service may not be running"))
+            return "service not running";
+        if (t.Contains("licence") || t.Contains("license") || t.Contains("not allowed") || t.Contains("license limit"))
+            return "license issue";
+        if (t.Contains("vss") || t.Contains("shadow copy") || t.Contains("snapshot") || t.Contains("vsssnapshot"))
+            return "VSS snapshot failed";
+        if (t.Contains("access denied") || t.Contains("permission denied"))
+            return "access denied";
+        if (t.Contains("timeout") || t.Contains("timed out"))
+            return "timed out";
+        if (t.Contains("repo") && t.Contains("lock"))
+            return "repo is locked by another operation";
+        if (t.Contains("bitlocker"))
+            return "BitLocker key required";
+        if (t.Contains("no data to backup") || t.Contains("extent list produced zero"))
+            return "volume appears empty";
+        return null;
     }
 
     private static string? NormalizeCtx(string? s)
@@ -108,7 +155,9 @@ internal static class EventTranslator
             return "Check your license status in the Manage tab.";
         if (t.Contains("vss") || t.Contains("shadow copy") || t.Contains("snapshot") || t.Contains("vsssnapshot"))
             return "VSS snapshot failed. Try again; if it persists, check the Windows Volume Shadow Copy service is running.";
-        if (t.Contains("encryption") || t.Contains("password") || t.Contains("decrypt"))
+        if (IsEncryptionPasswordMissing(t))
+            return "Open the plan, enter the encryption password again, and save it so the service can store it for scheduled and Manager-triggered runs.";
+        if (IsEncryptionPasswordFailure(t))
             return "Check that the correct encryption password is stored in the plan settings.";
         if (t.Contains("access denied") || t.Contains("permission denied"))
             return "Check that the backup destination allows write access for the BSAFE service account.";
@@ -196,7 +245,6 @@ internal static class EventTranslator
 
     private static string TrimTechnicalPrefix(string msg)
     {
-        // Remove common technical prefixes that are not user-friendly.
         var prefixes = new[] { "error: ", "exception: ", "[bsafe] error: ", "system error: " };
         var lower = msg.ToLowerInvariant();
         foreach (var pfx in prefixes)
@@ -204,7 +252,70 @@ internal static class EventTranslator
             if (lower.StartsWith(pfx, StringComparison.Ordinal))
                 return msg[pfx.Length..].TrimStart();
         }
-        // Truncate very long messages so they do not flood the detail line.
         return msg.Length > 220 ? msg[..220] + "\u2026" : msg;
+    }
+
+    private static bool IsEncryptionPasswordFailure(string lowerText)
+    {
+        if (lowerText.Contains("literal --password") || lowerText.Contains("command line is visible"))
+            return false;
+        if (IsEncryptionPasswordMissing(lowerText))
+            return false;
+
+        return lowerText.Contains("password mismatch") ||
+               lowerText.Contains("wrong password") ||
+               lowerText.Contains("invalid password") ||
+               lowerText.Contains("incorrect password") ||
+               lowerText.Contains("decrypt") ||
+               lowerText.Contains("decryption") ||
+               lowerText.Contains("repo encryption marker missing") ||
+               lowerText.Contains("encrypted payload") ||
+               lowerText.Contains("authentication tag") ||
+               lowerText.Contains("mac check failed");
+    }
+
+    private static bool IsEncryptionPasswordMissing(string lowerText)
+    {
+        return lowerText.Contains("no decryption key supplied") ||
+               lowerText.Contains("missing --password") ||
+               lowerText.Contains("no encryption password") ||
+               lowerText.Contains("password is required to store for scheduled backups");
+    }
+
+    /// <summary>
+    /// Strip timestamps, log-level prefixes, and noisy WARNING lines from raw
+    /// error text so the event card shows a clean, readable message.
+    /// </summary>
+    private static string? CleanErrorMessage(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw)) return null;
+        var lines = raw.Replace("\r", "").Split('\n');
+        var cleaned = new System.Collections.Generic.List<string>();
+        foreach (var rawLine in lines)
+        {
+            var line = rawLine.Trim();
+            if (string.IsNullOrEmpty(line)) continue;
+            // Skip pure progress lines (tab-delimited numbers)
+            if (line.StartsWith("PROGRESS", StringComparison.OrdinalIgnoreCase)) continue;
+            // Skip JSON telemetry lines
+            if (line.StartsWith("{") && line.EndsWith("}")) continue;
+            // Strip ISO timestamp prefix like [2026-05-07T06:22:00.724Z]
+            if (line.StartsWith("[") && line.Length > 26 && line[25] == ']')
+                line = line[26..].TrimStart();
+            // Strip log level tags like "WARN [backup]", "ERROR [backup]"
+            foreach (var tag in new[] { "WARN [backup] ", "WARN [vss] ", "ERROR [backup] ", "ERROR [vss] ",
+                                        "INFO [backup] ", "WARN ", "ERROR ", "INFO " })
+            {
+                if (line.StartsWith(tag, StringComparison.OrdinalIgnoreCase))
+                { line = line[tag.Length..].TrimStart(); break; }
+            }
+            if (string.IsNullOrEmpty(line)) continue;
+            // Deduplicate identical lines
+            if (cleaned.Count > 0 && cleaned[^1] == line) continue;
+            cleaned.Add(line);
+        }
+        if (cleaned.Count == 0) return null;
+        var result = string.Join("\n", cleaned);
+        return result.Length > 300 ? result[..297] + "\u2026" : result;
     }
 }

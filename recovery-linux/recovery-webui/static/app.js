@@ -1141,7 +1141,7 @@ async function loadRestoreDiskPicker() {
  * avoids "dead" inputs that never accept keys (same pattern as many PW flows).
  */
 function wireSecretFieldInteractionFix() {
-  const ids = ["recover-repo-pw", "restore-pw", "verify-pw", "recover-smb-pass", "recover-ftp-pass", "recover-http-pass"];
+  const ids = ["recover-repo-pw", "restore-pw", "verify-pw", "fb-connect-pass", "recover-smb-pass", "recover-ftp-pass", "recover-http-pass"];
   for (const id of ids) {
     const node = el(id);
     if (!node || !(node instanceof HTMLInputElement)) continue;
@@ -2677,6 +2677,101 @@ async function loadIpPanel() {
   }
 }
 
+async function loadDiagWifi() {
+  const wrap = document.createElement("div");
+  wrap.innerHTML = '<p style="margin:0;color:var(--muted)">Loading...</p>';
+  showInfoDialog("Wi-Fi status", wrap);
+  try {
+    const r = await fetch("/api/v1/system/wifi/status");
+    const j = await r.json().catch(() => ({}));
+    const dlgBody = el("info-dialog-body");
+    if (!dlgBody) return;
+    dlgBody.innerHTML = "";
+
+    const dl = document.createElement("dl");
+    dl.className = "kv-grid";
+    const items = [
+      ["Interface", j.station || "none"],
+      ["iwd service", j.iwd_active ? "active" : "inactive"],
+      ["Connected SSID", j.connected_ssid || "not connected"],
+      ["IP addresses", (j.ip_addresses || []).join(", ") || "none"],
+    ];
+    for (const [k, v] of items) {
+      const dt = document.createElement("dt");
+      dt.textContent = k;
+      const dd = document.createElement("dd");
+      dd.textContent = v;
+      dl.appendChild(dt);
+      dl.appendChild(dd);
+    }
+    dlgBody.appendChild(dl);
+
+    if (j.connected_ssid) {
+      const badge = document.createElement("p");
+      badge.style.cssText = "margin:0.8rem 0 0;padding:0.4rem 0.7rem;border-radius:6px;background:rgba(80,200,120,0.12);color:var(--text-bright);font-size:0.88rem;display:inline-block;";
+      badge.textContent = `Connected to ${j.connected_ssid}`;
+      dlgBody.appendChild(badge);
+    } else if (!j.iwd_active) {
+      const badge = document.createElement("p");
+      badge.style.cssText = "margin:0.8rem 0 0;color:var(--error);font-size:0.88rem;";
+      badge.textContent = "iwd is not running. Wi-Fi is unavailable.";
+      dlgBody.appendChild(badge);
+    }
+
+    if (j.error) {
+      const err = document.createElement("p");
+      err.style.cssText = "margin:0.8rem 0 0;color:var(--error);font-size:0.85rem;";
+      err.textContent = j.error;
+      dlgBody.appendChild(err);
+    }
+  } catch (e) {
+    const dlgBody = el("info-dialog-body");
+    if (dlgBody) dlgBody.innerHTML = `<p style="margin:0;color:var(--error)">${escapeHtml(String(e))}</p>`;
+  }
+}
+
+async function loadDiagJournal() {
+  const wrap = document.createElement("div");
+  wrap.innerHTML = '<p style="margin:0;color:var(--muted)">Loading system log...</p>';
+  showInfoDialog("System log", wrap);
+  try {
+    const r = await fetch("/api/v1/system/journal");
+    const j = await r.json().catch(() => ({}));
+    const text = (j.stdout || j.stderr || j.error || "").trim();
+    const dlgBody = el("info-dialog-body");
+    if (!dlgBody) return;
+    if (!text) {
+      dlgBody.innerHTML = '<p style="margin:0;color:var(--muted)">No log entries.</p>';
+      return;
+    }
+    const lines = text.split("\n");
+    const container = document.createElement("div");
+    container.className = "diag-journal";
+    for (const line of lines.slice(-150)) {
+      const row = document.createElement("div");
+      row.className = "diag-journal__line";
+      const isError = /error|fail|critical/i.test(line);
+      const isWarn = /warn/i.test(line);
+      if (isError) row.classList.add("diag-journal__line--error");
+      else if (isWarn) row.classList.add("diag-journal__line--warn");
+      row.textContent = line;
+      container.appendChild(row);
+    }
+    dlgBody.innerHTML = "";
+    if (lines.length > 150) {
+      const note = document.createElement("p");
+      note.style.cssText = "margin:0 0 0.4rem;color:var(--muted);font-size:0.82rem;";
+      note.textContent = `Showing last 150 of ${lines.length} lines.`;
+      dlgBody.appendChild(note);
+    }
+    dlgBody.appendChild(container);
+    container.scrollTop = container.scrollHeight;
+  } catch (e) {
+    const dlgBody = el("info-dialog-body");
+    if (dlgBody) dlgBody.innerHTML = `<p style="margin:0;color:var(--error)">${escapeHtml(String(e))}</p>`;
+  }
+}
+
 /** Last successful GET /api/v1/disks/layout JSON (for create UI). */
 let diskLayoutCache = null;
 /** Prevents overlapping disk apply / confirmation flows from double clicks. */
@@ -2693,6 +2788,177 @@ function formatDiskBytes(n) {
   }
   const dec = i > 0 && v < 100 ? 1 : 0;
   return `${v.toFixed(dec)} ${u[i]}`;
+}
+
+const DISK_FS_OPTIONS = [
+  ["ext4", "ext4 (Linux)"],
+  ["xfs", "XFS (Linux)"],
+  ["btrfs", "Btrfs (Linux)"],
+  ["fat32", "FAT32"],
+  ["exfat", "exFAT"],
+  ["ntfs", "NTFS"],
+  ["swap", "Linux swap"],
+  ["hfsplus", "HFS+ (Mac, limited)"],
+];
+
+function diskFsOptionsHtml(selected) {
+  const sel = String(selected || "ext4").toLowerCase();
+  return DISK_FS_OPTIONS
+    .map(([value, label]) => `<option value="${value}"${value === sel ? " selected" : ""}>${escapeHtml(label)}</option>`)
+    .join("");
+}
+
+function cssEscapeValue(value) {
+  if (window.CSS && typeof window.CSS.escape === "function") return window.CSS.escape(String(value));
+  return String(value).replace(/\\/g, "\\\\").replace(/"/g, '\\"');
+}
+
+function diskPartTitle(p) {
+  const fs = p.volumeFs ? friendlyFilesystem(p.volumeFs) : "Unformatted";
+  const role = p.gptTypeLabel || p.name || "";
+  return `Partition ${p.number} · ${fs}${role ? ` · ${role}` : ""}`;
+}
+
+function diskPartMountText(p) {
+  const mps = (p.mountpoints || []).filter(Boolean);
+  if (p.liveLocked) return `${mps.join(", ") || "mounted"} (recovery system)`;
+  if (mps.length) return mps.join(", ");
+  return "Not mounted";
+}
+
+function diskLayoutMapHtml(d) {
+  const size = Number(d.sizeBytes || 0);
+  if (!size) return "";
+  const segs = [];
+  for (const p of d.partitions || []) {
+    const bytes = Number(p.sizeBytes || 0);
+    if (bytes <= 0) continue;
+    segs.push({
+      kind: p.liveLocked ? "live" : "used",
+      label: `P${p.number}`,
+      title: `${diskPartTitle(p)} (${formatDiskBytes(bytes)})`,
+      bytes,
+    });
+  }
+  for (const g of d.freeRegions || []) {
+    const bytes = Number(g.sizeBytes || 0);
+    if (bytes <= 0) continue;
+    segs.push({
+      kind: "free",
+      label: "Free",
+      title: `Free space (${formatDiskBytes(bytes)})`,
+      bytes,
+    });
+  }
+  if (!segs.length) {
+    segs.push({ kind: d.layoutOk ? "free" : "unknown", label: d.layoutOk ? "Empty" : "Unknown", title: "No usable layout details", bytes: size });
+  }
+  const html = segs
+    .map((s) => {
+      const pct = Math.max(4, Math.min(100, (s.bytes / size) * 100));
+      return `<div class="disk-map__seg disk-map__seg--${escapeHtml(s.kind)}" style="flex-basis:${pct.toFixed(2)}%" title="${escapeHtml(s.title)}"><span>${escapeHtml(s.label)}</span></div>`;
+    })
+    .join("");
+  return `<div class="disk-map" aria-label="Disk layout">${html}</div>`;
+}
+
+function diskPartActionsHtml(d, p) {
+  const diskPath = escapeHtml(d.path);
+  const partPath = escapeHtml(p.path);
+  const mounted = p.mounted || p.liveLocked;
+  const fsRaw = String(p.volumeFs || "").toLowerCase();
+  const fsDefault = fsRaw === "vfat" || fsRaw === "fat" || fsRaw === "msdos" ? "fat32"
+    : fsRaw === "fuseblk" ? "ntfs"
+    : DISK_FS_OPTIONS.some(([value]) => value === fsRaw) ? fsRaw
+    : "ext4";
+  const common = [];
+  if (!mounted) {
+    common.push(`<button type="button" class="btn ghost small" data-disk-act="fmt" data-ppath="${partPath}">Format…</button>`);
+    common.push(`<button type="button" class="btn ghost small" data-disk-act="chk" data-ppath="${partPath}">Check</button>`);
+  }
+  if (!mounted && d.sfdiskOk) {
+    common.push(`<button type="button" class="btn ghost small" data-disk-act="resize" data-dpath="${diskPath}" data-pnum="${p.number}" data-cur-end="${Number(p.startSector || 0) + Number(p.sizeSectors || 0) - 1}">Resize…</button>`);
+  }
+  const advanced = [];
+  if (!mounted && d.sfdiskOk) {
+    advanced.push(`<button type="button" class="btn ghost small danger-text" data-disk-act="del" data-dpath="${diskPath}" data-pnum="${p.number}">Delete…</button>`);
+  }
+  if (d.sfdiskOk) {
+    advanced.push(`<button type="button" class="btn ghost small" data-disk-act="name" data-dpath="${diskPath}" data-pnum="${p.number}">Name…</button>`);
+    advanced.push(`<button type="button" class="btn ghost small" data-disk-act="flag" data-dpath="${diskPath}" data-pnum="${p.number}">Flags…</button>`);
+  }
+  const formatControls = mounted
+    ? ""
+    : `<div class="disk-format-inline">
+        <select class="recover-field-input small" data-disk-fmt-fs="${partPath}" aria-label="Format filesystem">${diskFsOptionsHtml(fsDefault)}</select>
+        <input class="recover-field-input small" data-disk-fmt-label="${partPath}" value="BSAFE" aria-label="Volume label" />
+      </div>`;
+  return `<div class="disk-card-actions">
+    ${formatControls}
+    <div class="disk-card-actions__row">${common.join("") || '<span class="hint-inline">Unmount to modify</span>'}</div>
+    ${advanced.length ? `<details class="disk-advanced"><summary>Advanced</summary><div class="disk-card-actions__row">${advanced.join("")}</div></details>` : ""}
+  </div>`;
+}
+
+function showDiskFieldDialog(title, fields) {
+  return new Promise((resolve) => {
+    const dlg = el("info-dialog");
+    const body = el("info-dialog-body");
+    const titleEl = el("info-dialog-title");
+    if (!dlg || !body || !titleEl) {
+      resolve(null);
+      return;
+    }
+    titleEl.textContent = title;
+    body.innerHTML = `<form class="disk-field-form">
+      ${fields.map((f) => {
+        const id = `disk-field-${escapeHtml(f.name)}`;
+        if (f.type === "select") {
+          return `<label class="recover-field-label" for="${id}">${escapeHtml(f.label)}</label><select id="${id}" class="recover-field-input" name="${escapeHtml(f.name)}">${(f.options || []).map((o) => `<option value="${escapeHtml(o.value)}"${o.value === f.value ? " selected" : ""}>${escapeHtml(o.label)}</option>`).join("")}</select>`;
+        }
+        return `<label class="recover-field-label" for="${id}">${escapeHtml(f.label)}</label><input id="${id}" class="recover-field-input" name="${escapeHtml(f.name)}" value="${escapeHtml(f.value || "")}" inputmode="${escapeHtml(f.inputmode || "text")}" />`;
+      }).join("")}
+      <div class="disk-field-form__actions">
+        <button type="button" class="btn ghost small" data-disk-dialog-cancel>Cancel</button>
+        <button type="submit" class="btn primary small">Continue</button>
+      </div>
+    </form>`;
+    const form = body.querySelector("form");
+    const cancel = body.querySelector("[data-disk-dialog-cancel]");
+    let done = false;
+    function finish(result) {
+      if (done) return;
+      done = true;
+      form?.removeEventListener("submit", onSubmit);
+      cancel?.removeEventListener("click", onCancel);
+      dlg.removeEventListener("cancel", onCancel);
+      dlg.removeEventListener("close", onClose);
+      if (typeof dlg.close === "function" && dlg.open) dlg.close();
+      resolve(result);
+    }
+    function onSubmit(ev) {
+      ev.preventDefault();
+      const data = {};
+      for (const f of fields) {
+        const node = form?.querySelector(`[name="${cssEscapeValue(f.name)}"]`);
+        data[f.name] = node ? String(node.value || "").trim() : "";
+      }
+      finish(data);
+    }
+    function onCancel(ev) {
+      ev.preventDefault();
+      finish(null);
+    }
+    function onClose() {
+      finish(null);
+    }
+    form?.addEventListener("submit", onSubmit);
+    cancel?.addEventListener("click", onCancel);
+    dlg.addEventListener("cancel", onCancel);
+    dlg.addEventListener("close", onClose);
+    dlg.showModal();
+    queueMicrotask(() => form?.querySelector("input,select")?.focus());
+  });
 }
 
 async function postDiskApply(body) {
@@ -2724,72 +2990,87 @@ async function loadDiskEditor() {
       const sfdiskHint = d.sfdiskErr ? ` <span class="hint-inline">${escapeHtml(d.sfdiskErr)}</span>` : "";
       const layoutBad = !d.layoutOk
         ? '<span class="status-badge status-badge--error">No partition table</span>'
-        : (d.layoutOk && !d.sfdiskOk ? `<span class="status-badge status-badge--warn">Read-only view</span>${sfdiskHint}` : "");
+        : (d.layoutOk && !d.sfdiskOk && (d.partitions||[]).length === 0 ? `<span class="status-badge status-badge--warn">Cannot read layout</span>${sfdiskHint}` : "");
       const initBlock =
         !d.layoutOk && !d.liveSystemDisk
-          ? `<div class="recover-action-row" style="margin-top:0.6rem;flex-wrap:wrap;gap:0.5rem;align-items:center">
-              <span class="hint-inline">Initialize as</span>
-              <select class="recover-field-input" style="max-width:10rem" data-disk-init-style="${d.index}" aria-label="Partition table style">
-                <option value="gpt">GPT</option>
-                <option value="msdos">MBR (DOS)</option>
-              </select>
-              <button type="button" class="btn small" data-disk-act="init" data-dk-idx="${d.index}" data-dpath="${escapeHtml(d.path)}">Initialize…</button>
-            </div>`
+          ? `<p class="hint-inline" style="margin-top:0.6rem">No usable partition table. Choose GPT or MBR under Whole disk, then initialize.</p>`
           : "";
-      const prows = (d.partitions || [])
+      const pcards = (d.partitions || [])
         .map((p) => {
-          const mps = (p.mountpoints || []).filter(Boolean).join(", ") || "—";
-          const ll = p.liveLocked ? " (live)" : "";
-          const del =
-            p.mounted || p.liveLocked
-              ? ""
-              : `<button type="button" class="btn ghost small" data-disk-act="del" data-dpath="${escapeHtml(d.path)}" data-pnum="${p.number}">Delete…</button>`;
-          const fmt =
-            p.mounted || p.liveLocked
-              ? ""
-              : `<button type="button" class="btn ghost small" data-disk-act="fmt" data-fst="ext4" data-ppath="${escapeHtml(p.path)}">Format ext4…</button>` +
-                `<button type="button" class="btn ghost small" data-disk-act="fmt" data-fst="vfat" data-ppath="${escapeHtml(p.path)}">Format FAT32…</button>`;
-          const chk = p.mounted
-            ? ""
-            : `<button type="button" class="btn ghost small" data-disk-act="chk" data-ppath="${escapeHtml(p.path)}">Check</button>`;
-          return `<tr>
-            <td><span class="mono-inline">${escapeHtml(String(p.number))}</span></td>
-            <td><span class="mono-inline">${escapeHtml(p.path)}</span></td>
-            <td>${escapeHtml(formatDiskBytes(p.sizeBytes))}</td>
-            <td>${escapeHtml(p.gptTypeLabel || p.name || "—")}${p.volumeFs ? ` <span class="path-muted">(${escapeHtml(p.volumeFs)})</span>` : ""}</td>
-            <td>${escapeHtml(mps)}${escapeHtml(ll)}</td>
-            <td style="white-space:nowrap">${del}${fmt}${chk}</td>
-          </tr>`;
+          const lockBadge = p.liveLocked
+            ? '<span class="status-badge status-badge--warn">Recovery system</span>'
+            : p.mounted
+              ? '<span class="status-badge status-badge--info">Mounted</span>'
+              : '<span class="status-badge status-badge--ok">Ready</span>';
+          return `<section class="disk-part-card">
+            <div class="disk-part-card__main">
+              <div class="disk-part-card__num">P${escapeHtml(String(p.number))}</div>
+              <div>
+                <h4>${escapeHtml(diskPartTitle(p))}</h4>
+                <div class="disk-part-card__meta">
+                  <span>${escapeHtml(formatDiskBytes(p.sizeBytes))}</span>
+                  <span class="mono-inline">${escapeHtml(p.path)}</span>
+                  <span>${escapeHtml(diskPartMountText(p))}</span>
+                </div>
+              </div>
+            </div>
+            <div class="disk-part-card__side">
+              ${lockBadge}
+              ${diskPartActionsHtml(d, p)}
+            </div>
+          </section>`;
         })
         .join("");
       const freeOpts = (d.freeRegions || []).map((g, i) => {
         const lab = `${formatDiskBytes(g.sizeBytes)} @ LBA ${g.startSector}–${g.endSector}`;
         return `<option value="${i}">${escapeHtml(lab)}</option>`;
       });
-      const createBlock =
-        d.liveSystemDisk || !d.sfdiskOk || !(d.freeRegions || []).length
-          ? ""
-          : `<div class="recover-action-row" style="margin-top:0.5rem;flex-wrap:wrap;gap:0.5rem;align-items:center">
-            <label class="hint-inline">New partition in</label>
+      let createBlock = "";
+      if (d.liveSystemDisk) {
+        createBlock = "";
+      } else if (!d.sfdiskOk && (d.partitions||[]).length > 0) {
+        createBlock = `<p class="hint-inline" style="margin-top:0.5rem">Create partition unavailable (partition table could not be fully parsed)${sfdiskHint}</p>`;
+      } else if (d.sfdiskOk && (d.freeRegions || []).length > 0) {
+        createBlock = `<div class="disk-create-panel">
+            <strong>Create partition</strong>
+            <label class="hint-inline">Free space</label>
             <select class="recover-field-input" style="max-width:22rem" data-disk-free-idx="${d.index}" aria-label="Free region">
               ${freeOpts.join("")}
             </select>
+            <label class="hint-inline">Format as</label>
             <select class="recover-field-input" data-disk-newfs-idx="${d.index}" aria-label="File system type">
-              <option value="ext4">ext4</option>
-              <option value="fat32">FAT32</option>
+              ${diskFsOptionsHtml("ext4")}
             </select>
+            <input class="recover-field-input" style="max-width:8rem" data-disk-newlabel-idx="${d.index}" value="BSAFE" aria-label="Volume label" />
             <button type="button" class="btn small" data-disk-act="create" data-dk-idx="${d.index}">Create…</button>
           </div>`;
-      parts.push(`<article class="recover-glass-panel" style="margin-bottom:1rem">
-        <h3 class="recover-snap-title" style="margin-top:0">
-          <span class="mono-inline">${escapeHtml(d.path)}</span>
-          <span class="hint-inline" style="margin-left:0.5rem">${escapeHtml(d.model)} · ${escapeHtml(formatDiskBytes(d.sizeBytes))} · ${escapeHtml(d.partitionStyle)}</span>
-        </h3>
-        ${live}${layoutBad}
-        <table class="data-table" style="margin-top:0.5rem">
-          <thead><tr><th>#</th><th>Device</th><th>Size</th><th>Role / name</th><th>Mount</th><th>Actions</th></tr></thead>
-          <tbody>${prows || '<tr><td colspan="6" class="hint">No partitions</td></tr>'}</tbody>
-        </table>
+      }
+      const diskActions =
+        d.liveSystemDisk
+          ? ""
+          : `<div class="recover-action-row" style="margin-top:0.5rem;flex-wrap:wrap;gap:0.5rem;align-items:center">
+              <span class="hint-inline">Whole disk</span>
+              <select class="recover-field-input" style="max-width:10rem" data-disk-init-style="${d.index}" aria-label="Partition table style">
+                <option value="gpt">GPT</option>
+                <option value="msdos">MBR (DOS)</option>
+              </select>
+              <button type="button" class="btn ghost small" data-disk-act="init" data-dk-idx="${d.index}" data-dpath="${escapeHtml(d.path)}">Initialize…</button>
+              <button type="button" class="btn ghost small" data-disk-act="wipe" data-dpath="${escapeHtml(d.path)}" data-wipe-mode="quick">Quick wipe…</button>
+              <button type="button" class="btn ghost small" data-disk-act="wipe" data-dpath="${escapeHtml(d.path)}" data-wipe-mode="full">Full zero wipe…</button>
+            </div>`;
+      parts.push(`<article class="recover-glass-panel disk-editor-card">
+        <header class="disk-editor-card__head">
+          <div>
+            <h3 class="recover-snap-title">
+              Disk ${escapeHtml(String(d.index))}: <span class="mono-inline">${escapeHtml(d.path)}</span>
+            </h3>
+            <p>${escapeHtml(d.model)} · ${escapeHtml(formatDiskBytes(d.sizeBytes))} · ${escapeHtml(d.partitionStyle)}</p>
+          </div>
+          <div class="disk-editor-card__badges">${live}${layoutBad}</div>
+        </header>
+        ${diskLayoutMapHtml(d)}
+        <div class="disk-part-list">${pcards || '<p class="hint">No partitions yet. Initialize the disk if needed, then create a partition from free space.</p>'}</div>
+        ${diskActions}
         ${initBlock}
         ${createBlock}
       </article>`);
@@ -2834,27 +3115,49 @@ if (panelDisks) {
     }
     if (act === "fmt") {
       const part = btn.getAttribute("data-ppath");
-      const fst = (btn.getAttribute("data-fst") || "ext4").toLowerCase() === "vfat" ? "vfat" : "ext4";
       if (!part) return;
-      const fsSel = await showConfirm(
-        fst === "vfat"
-          ? "Format as FAT32: all data on this partition will be erased. Continue?"
-          : "Format as ext4: all data on this partition will be erased. Continue?",
-      );
+      const partSel = cssEscapeValue(part);
+      const fsEl = panelDisks.querySelector(`select[data-disk-fmt-fs="${partSel}"]`);
+      const labelEl = panelDisks.querySelector(`input[data-disk-fmt-label="${partSel}"]`);
+      const fst = fsEl ? String(fsEl.value).toLowerCase() : "ext4";
+      const label = labelEl ? String(labelEl.value || "BSAFE").trim() : "BSAFE";
+      const fsSel = await showConfirm(`Format ${part} as ${fst}. All data on this partition will be erased. Continue?`);
       if (!fsSel) return;
       const ok2 = await showPhraseConfirm(`Type the partition path to confirm formatting:\n\n${part}`, part);
       if (!ok2) return;
-      const card = createResultCard("disks", "Format partition", { key: `fmt-${part}` });
+      const card = createResultCard("disks", `Format ${fst}`, { key: `fmt-${part}` });
       if (!card.root) return;
       card.setStatus("running", "Running");
       const j = await postDiskApply({
         op: "format_partition",
         partition: part,
-        fstype: fst === "vfat" ? "vfat" : "ext4",
+        fstype: fst,
+        label,
         confirmPhrase: part,
       });
       card.setStatus(j.ok ? "ok" : "error", j.ok ? "Done" : "Failed");
       card.setBody(j.ok ? "Format finished." : (j.error || j.stderr || "Format failed"));
+      card.setDetails({ stdout: j.stdout, stderr: j.stderr });
+      card.finish(0);
+      if (j.ok) void loadDiskEditor();
+      return;
+    }
+    if (act === "wipe") {
+      const disk = btn.getAttribute("data-dpath");
+      const mode = btn.getAttribute("data-wipe-mode") === "full" ? "full" : "quick";
+      if (!disk) return;
+      const phrase = `WIPE ${disk}`;
+      const ok = await showPhraseConfirm(
+        `${mode === "full" ? "Full zero wipe" : "Quick wipe"} ${disk}.\n\nWARNING: This destroys partition tables and data on the whole disk. Full wipe can take a very long time.\n\nType exactly:\n${phrase}`,
+        phrase,
+      );
+      if (!ok) return;
+      const card = createResultCard("disks", `${mode === "full" ? "Full wipe" : "Quick wipe"} ${disk}`, { key: `wipe-${disk}` });
+      if (!card.root) return;
+      card.setStatus("running", "Running");
+      const j = await postDiskApply({ op: "wipe_disk", disk, mode, confirmPhrase: phrase });
+      card.setStatus(j.ok ? "ok" : "error", j.ok ? "Done" : "Failed");
+      card.setBody(j.ok ? "Disk wiped. Refresh the layout." : (j.error || j.stderr || "Wipe failed"));
       card.setDetails({ stdout: j.stdout, stderr: j.stderr });
       card.finish(0);
       if (j.ok) void loadDiskEditor();
@@ -2905,8 +3208,10 @@ if (panelDisks) {
       const disk = dk.path;
       const sel = panelDisks.querySelector(`select[data-disk-free-idx="${idx}"]`);
       const fsEl = panelDisks.querySelector(`select[data-disk-newfs-idx="${idx}"]`);
+      const labelEl = panelDisks.querySelector(`input[data-disk-newlabel-idx="${idx}"]`);
       const ri = sel ? parseInt(String(sel.value), 10) : 0;
-      const fst = fsEl && String(fsEl.value).toLowerCase() === "fat32" ? "fat32" : "ext4";
+      const fst = fsEl ? String(fsEl.value).toLowerCase() : "ext4";
+      const label = labelEl ? String(labelEl.value || "BSAFE").trim() : "BSAFE";
       const gap = dk.freeRegions[ri];
       if (!gap) return;
       const margin = 2048;
@@ -2931,10 +3236,108 @@ if (panelDisks) {
         startSector: st,
         endSector: en,
         fstype: fst,
+        label,
+        format: true,
         confirmPhrase: phrase,
       });
       card.setStatus(j.ok ? "ok" : "error", j.ok ? "Done" : "Failed");
       card.setBody(j.ok ? "Partition created. Format it if needed, then refresh." : (j.error || j.stderr || "Failed"));
+      card.setDetails({ stdout: j.stdout, stderr: j.stderr });
+      card.finish(0);
+      if (j.ok) void loadDiskEditor();
+      return;
+    }
+    if (act === "resize") {
+      const disk = btn.getAttribute("data-dpath");
+      const num = parseInt(btn.getAttribute("data-pnum") || "", 10);
+      const curEnd = btn.getAttribute("data-cur-end") || "";
+      if (!disk || !Number.isFinite(num)) return;
+      const values = await showDiskFieldDialog(`Resize partition ${num}`, [
+        { name: "endSector", label: `New end sector (current ${curEnd})`, value: curEnd, inputmode: "numeric" },
+      ]);
+      if (!values) return;
+      const endSector = parseInt(values.endSector || "", 10);
+      if (!Number.isFinite(endSector) || endSector <= 0) return;
+      const phrase = `RESIZE ${num} ${disk}`;
+      const ok = await showPhraseConfirm(`Resize partition ${num} on ${disk} to end sector ${endSector}.\n\nThis changes the partition boundary only. Grow or repair the filesystem separately if needed.\n\nType exactly:\n${phrase}`, phrase);
+      if (!ok) return;
+      const card = createResultCard("disks", `Resize partition ${num}`, { key: `resize-${disk}-${num}` });
+      if (!card.root) return;
+      card.setStatus("running", "Running");
+      const j = await postDiskApply({ op: "resize_partition", disk, number: num, endSector, confirmPhrase: phrase });
+      card.setStatus(j.ok ? "ok" : "error", j.ok ? "Done" : "Failed");
+      card.setBody(j.ok ? "Partition boundary changed." : (j.error || j.stderr || "Resize failed"));
+      card.setDetails({ stdout: j.stdout, stderr: j.stderr });
+      card.finish(0);
+      if (j.ok) void loadDiskEditor();
+      return;
+    }
+    if (act === "name") {
+      const disk = btn.getAttribute("data-dpath");
+      const num = parseInt(btn.getAttribute("data-pnum") || "", 10);
+      if (!disk || !Number.isFinite(num)) return;
+      const values = await showDiskFieldDialog(`Name partition ${num}`, [
+        { name: "name", label: "Partition name", value: "BSAFE" },
+      ]);
+      if (!values) return;
+      const name = values.name || "BSAFE";
+      const phrase = `NAME ${num} ${disk}`;
+      const ok = await showPhraseConfirm(`Set partition ${num} name to "${name}".\n\nType exactly:\n${phrase}`, phrase);
+      if (!ok) return;
+      const card = createResultCard("disks", `Name partition ${num}`, { key: `name-${disk}-${num}` });
+      if (!card.root) return;
+      card.setStatus("running", "Running");
+      const j = await postDiskApply({ op: "set_partition_name", disk, number: num, name, confirmPhrase: phrase });
+      card.setStatus(j.ok ? "ok" : "error", j.ok ? "Done" : "Failed");
+      card.setBody(j.ok ? "Partition name updated." : (j.error || j.stderr || "Name failed"));
+      card.setDetails({ stdout: j.stdout, stderr: j.stderr });
+      card.finish(0);
+      if (j.ok) void loadDiskEditor();
+      return;
+    }
+    if (act === "flag") {
+      const disk = btn.getAttribute("data-dpath");
+      const num = parseInt(btn.getAttribute("data-pnum") || "", 10);
+      if (!disk || !Number.isFinite(num)) return;
+      const values = await showDiskFieldDialog(`Partition ${num} flags`, [
+        {
+          name: "flag",
+          label: "Flag",
+          type: "select",
+          value: "esp",
+          options: [
+            { value: "boot", label: "boot" },
+            { value: "esp", label: "esp (EFI System)" },
+            { value: "msftdata", label: "msftdata (Windows data)" },
+            { value: "bios_grub", label: "bios_grub" },
+            { value: "lvm", label: "lvm" },
+            { value: "raid", label: "raid" },
+            { value: "swap", label: "swap" },
+          ],
+        },
+        {
+          name: "state",
+          label: "State",
+          type: "select",
+          value: "on",
+          options: [
+            { value: "on", label: "On" },
+            { value: "off", label: "Off" },
+          ],
+        },
+      ]);
+      if (!values) return;
+      const flag = values.flag || "esp";
+      const state = values.state === "off" ? "off" : "on";
+      const phrase = `FLAG ${num} ${disk}`;
+      const ok = await showPhraseConfirm(`Set flag ${flag} ${state} on partition ${num}.\n\nType exactly:\n${phrase}`, phrase);
+      if (!ok) return;
+      const card = createResultCard("disks", `Set ${flag} ${state}`, { key: `flag-${disk}-${num}` });
+      if (!card.root) return;
+      card.setStatus("running", "Running");
+      const j = await postDiskApply({ op: "set_partition_flag", disk, number: num, flag, state, confirmPhrase: phrase });
+      card.setStatus(j.ok ? "ok" : "error", j.ok ? "Done" : "Failed");
+      card.setBody(j.ok ? "Partition flag updated." : (j.error || j.stderr || "Flag failed"));
       card.setDetails({ stdout: j.stdout, stderr: j.stderr });
       card.finish(0);
       if (j.ok) void loadDiskEditor();
@@ -3099,18 +3502,20 @@ async function loadWifiNetworks(isManual) {
   const meta = el("net-wifi-meta");
   const foot = el("net-wifi-foot");
   const list = el("net-wifi-list");
+  const scanBtn = el("net-wifi-scan");
   if (!meta || !list) return;
   if (isManual) {
     meta.textContent = "Scanning…";
     if (foot) foot.textContent = "";
   }
+  if (scanBtn) scanBtn.disabled = true;
   try {
     const r = await fetch("/api/v1/system/wifi/networks", { cache: "no-store" });
     const j = await r.json().catch(() => ({}));
     if (j.ok === false && j.error) {
       meta.textContent = j.error;
       list.innerHTML = "";
-      if (foot) foot.textContent = "";
+      if (foot) foot.textContent = j.hint || "Open Diagnostics > Wi-Fi status for device details.";
       setWifiDisconnectVisible(false);
       return;
     }
@@ -3129,6 +3534,8 @@ async function loadWifiNetworks(isManual) {
   } catch (e) {
     meta.textContent = "Could not load Wi-Fi list";
     if (foot) foot.textContent = String(e);
+  } finally {
+    if (scanBtn) scanBtn.disabled = false;
   }
 }
 
@@ -3503,6 +3910,7 @@ if (manifestValEl) {
       void loadRecoverBdmVolumesForBrowse(wizardManifestValue.trim());
     } else if (recoverFlowKind === "browse") {
       el("recover-bdm-vol-panel")?.classList.add("hidden");
+  void fbLoadSources();
     }
   });
 }
@@ -3510,324 +3918,115 @@ onClick("recover-bdm-vol-refresh", () => {
   const v = (wizardManifestValue || el("recover-manifest-val")?.value || "").trim();
   if (/\.bdm$/i.test(v)) void loadRecoverBdmVolumesForBrowse(v);
 });
-onClick("recover-btn-smb", async () => {
-  const shareEl = el("recover-smb-share");
-  const userEl = el("recover-smb-user");
-  const passEl = el("recover-smb-pass");
-  const share = (shareEl?.value || "").trim();
-  const user = (userEl?.value || "").trim();
-  const pass = passEl?.value || "";
-  if (!share) {
-    showSimpleResult("recover", {
-      title: "SMB share",
-      key: "smb",
-      status: "warn",
-      statusLabel: "Need a path",
-      body: `<p>Enter a share above first, for example <span class="mono-inline">//fileserver/Backups</span> or <span class="mono-inline">\\\\fileserver\\Backups</span>.</p>
-             <p style="margin:0;color:var(--muted)">The recovery system mounts it under <span class="mono-inline">/mnt/smb</span> and fills the backup path field below.</p>`,
-    });
-    shareEl?.focus();
-    return;
-  }
-  const btn = el("recover-btn-smb");
-  if (btn) btn.disabled = true;
-  try {
-    const r = await fetch("/api/v1/system/smb/mount", {
-      method: "POST",
-      headers: recoveryMutationHeaders({ "Content-Type": "application/json" }),
-      body: JSON.stringify({
-        share,
-        user: user || undefined,
-        password: pass || undefined,
-      }),
-    });
-    const j = await r.json().catch(() => ({}));
-    if (j.ok) {
-      if (passEl) passEl.value = "";
-      const mp = String(j.mountpoint || "").trim();
-      const pathEl = el("recover-backup-path");
-      if (pathEl && mp) pathEl.value = mp;
-      showMessage({
-        kind: "ok",
-        title: `SMB · ${share}`,
-        subtitle: "Mounted",
-        body: `
-        <p style="margin:0 0 0.4rem">Mounted <strong>${escapeHtml(j.share || share)}</strong> at <span class="mono-inline">${escapeHtml(mp || "(unknown)")}</span>.</p>
-        <p style="margin:0;color:var(--muted)">Backup path field updated. Click <strong>Apply typed path</strong> to use it for List, Browse, Restore, and Get.</p>
-      `,
-        details: { stdout: j.stdout, stderr: j.stderr },
-      });
-    } else {
-      const err = j.error || j.stderr || j.stdout || `mount failed (exit ${j.code ?? "?"})`;
-      showMessage({
-        kind: "error",
-        title: "SMB mount failed",
-        subtitle: "Mount failed",
-        body: `
-        <p style="margin:0 0 0.5rem">Could not mount ${escapeHtml(share)}.</p>
-        <p style="margin:0 0 0.4rem"><strong>Reason:</strong> ${escapeHtml(scrubRecoveryConsoleUrls(String(err).trim()))}</p>
-        <details class="advanced-details" style="margin-top:0.4rem">
-          <summary>Common fixes</summary>
-          <ul style="margin:0.4rem 0 0; padding-left:1.2rem; font-size:0.85rem;">
-            <li>Use <span class="mono-inline">//SERVER/Share</span> or <span class="mono-inline">\\\\SERVER\\Share</span> (not a drive letter).</li>
-            <li>For a domain account use <span class="mono-inline">DOMAIN\\user</span>; leave both fields blank for guest.</li>
-            <li>Confirm you can reach the server (Network tab → IP / Wi-Fi).</li>
-            <li>This UI mounts SMB3 only. For legacy SMB1 use a shell: <span class="mono-inline">mount -t cifs //SERVER/Share /mnt/smb -o vers=1.0,...</span></li>
-          </ul>
-        </details>
-      `,
-        details: { stdout: j.stdout, stderr: j.stderr, error: j.error },
-      });
-    }
-  } catch (e) {
-    showMessage({
-      kind: "error",
-      title: "SMB share",
-      subtitle: "Failed",
-      body: renderErrorBlock(String(e)),
-    });
-  } finally {
-    if (btn) btn.disabled = false;
-  }
-});
-
-// Network location tab switching
-document.querySelectorAll(".recover-network-tab").forEach((tab) => {
-  tab.addEventListener("click", () => {
-    document.querySelectorAll(".recover-network-tab").forEach((t) => t.classList.remove("active"));
-    tab.classList.add("active");
-    const target = tab.getAttribute("data-net-tab");
-    for (const id of ["recover-net-smb", "recover-net-ftp", "recover-net-http"]) {
-      const panel = el(id);
-      if (panel) panel.classList.toggle("hidden", id !== `recover-net-${target}`);
-    }
-  });
-});
-
-// FTP connect: mirror the repo via wget to a local temp directory
-onClick("recover-btn-ftp", async () => {
-  const urlEl = el("recover-ftp-url");
-  const userEl = el("recover-ftp-user");
-  const passEl = el("recover-ftp-pass");
-  const url = (urlEl?.value || "").trim();
-  const user = (userEl?.value || "").trim();
-  const pass = passEl?.value || "";
-  if (!url) {
-    showMessage({
-      kind: "warn",
-      title: "FTP",
-      body: '<p style="margin:0">Enter an FTP URL above, for example <span class="mono-inline">ftp://fileserver/Backups/MyMachine</span>.</p>',
-    });
-    urlEl?.focus();
-    return;
-  }
-  const btn = el("recover-btn-ftp");
-  if (btn) btn.disabled = true;
-  try {
-    const r = await fetch("/api/v1/system/net-repo/mount", {
-      method: "POST",
-      headers: recoveryMutationHeaders({ "Content-Type": "application/json" }),
-      body: JSON.stringify({ protocol: "ftp", url, user: user || undefined, password: pass || undefined }),
-    });
-    const j = await r.json().catch(() => ({}));
-    if (j.ok) {
-      if (passEl) passEl.value = "";
-      const mp = String(j.mountpoint || "").trim();
-      const pathEl = el("recover-backup-path");
-      if (pathEl && mp) pathEl.value = mp;
-      showMessage({
-        kind: "ok",
-        title: "FTP connected",
-        subtitle: "Ready",
-        body: `
-        <p style="margin:0 0 0.4rem">Mirrored from <strong>${escapeHtml(url)}</strong> to <span class="mono-inline">${escapeHtml(mp || "(unknown)")}</span>.</p>
-        <p style="margin:0;color:var(--muted)">Backup path field updated. Click <strong>Use this path</strong> to continue.</p>
-      `,
-        details: { stdout: j.stdout, stderr: j.stderr },
-      });
-    } else {
-      showMessage({
-        kind: "error",
-        title: "FTP failed",
-        subtitle: "Connect failed",
-        body: `<p style="margin:0 0 0.5rem">Could not connect to ${escapeHtml(url)}.</p>
-        <p style="margin:0"><strong>Reason:</strong> ${escapeHtml(String(j.error || j.stderr || "unknown error").trim())}</p>`,
-        details: { stdout: j.stdout, stderr: j.stderr },
-      });
-    }
-  } catch (e) {
-    showMessage({ kind: "error", title: "FTP", subtitle: "Failed", body: renderErrorBlock(String(e)) });
-  } finally {
-    if (btn) btn.disabled = false;
-  }
-});
-
-// HTTP/HTTPS connect: mirror the repo via wget to a local temp directory
-onClick("recover-btn-http", async () => {
-  const urlEl = el("recover-http-url");
-  const userEl = el("recover-http-user");
-  const passEl = el("recover-http-pass");
-  const url = (urlEl?.value || "").trim();
-  const user = (userEl?.value || "").trim();
-  const pass = passEl?.value || "";
-  if (!url) {
-    showMessage({
-      kind: "warn",
-      title: "HTTP",
-      body: '<p style="margin:0">Enter an HTTP or HTTPS URL above, for example <span class="mono-inline">https://server/backups/MyMachine</span>.</p>',
-    });
-    urlEl?.focus();
-    return;
-  }
-  const btn = el("recover-btn-http");
-  if (btn) btn.disabled = true;
-  try {
-    const r = await fetch("/api/v1/system/net-repo/mount", {
-      method: "POST",
-      headers: recoveryMutationHeaders({ "Content-Type": "application/json" }),
-      body: JSON.stringify({ protocol: "http", url, user: user || undefined, password: pass || undefined }),
-    });
-    const j = await r.json().catch(() => ({}));
-    if (j.ok) {
-      if (passEl) passEl.value = "";
-      const mp = String(j.mountpoint || "").trim();
-      const pathEl = el("recover-backup-path");
-      if (pathEl && mp) pathEl.value = mp;
-      showMessage({
-        kind: "ok",
-        title: "HTTP connected",
-        subtitle: "Ready",
-        body: `
-        <p style="margin:0 0 0.4rem">Mirrored from <strong>${escapeHtml(url)}</strong> to <span class="mono-inline">${escapeHtml(mp || "(unknown)")}</span>.</p>
-        <p style="margin:0;color:var(--muted)">Backup path field updated. Click <strong>Use this path</strong> to continue.</p>
-      `,
-        details: { stdout: j.stdout, stderr: j.stderr },
-      });
-    } else {
-      showMessage({
-        kind: "error",
-        title: "HTTP failed",
-        subtitle: "Connect failed",
-        body: `<p style="margin:0 0 0.5rem">Could not fetch from ${escapeHtml(url)}.</p>
-        <p style="margin:0"><strong>Reason:</strong> ${escapeHtml(String(j.error || j.stderr || "unknown error").trim())}</p>`,
-        details: { stdout: j.stdout, stderr: j.stderr },
-      });
-    }
-  } catch (e) {
-    showMessage({ kind: "error", title: "HTTP", subtitle: "Failed", body: renderErrorBlock(String(e)) });
-  } finally {
-    if (btn) btn.disabled = false;
-  }
-});
-
 // ---------------------------------------------------------------------------
-// Network / local file browser (browse mounted SMB, FTP, HTTP, USB locations)
+// Custom recovery browser: sidebar sources, network connections, and inline
+// folder/file selection without relying on the desktop file picker.
 // ---------------------------------------------------------------------------
 
-async function loadNetBrowserLocations() {
-  const host = el("recover-net-browser");
-  if (!host) return;
-  host.innerHTML = '<p class="hint">Loading…</p>';
+/* ---------- Custom file browser ---------- */
+
+let fbConnectProto = "";
+
+function fbStatus(msg, isError) {
+  const s = el("fb-status");
+  if (!s) return;
+  if (!msg) { s.classList.add("hidden"); s.innerHTML = ""; return; }
+  s.classList.remove("hidden");
+  s.innerHTML = `<p class="hint" style="margin:0;${isError ? "color:var(--error)" : ""}">${escapeHtml(msg)}</p>`;
+}
+
+async function fbLoadSources() {
   try {
-    const r = await fetch("/api/v1/browse/locations");
+    const r = await fetch("/api/v1/browse/sources");
     const j = await r.json().catch(() => ({}));
-    if (!j.ok || !Array.isArray(j.locations) || !j.locations.length) {
-      host.innerHTML = '<p class="hint">No mounted network or USB locations found. Connect via SMB, FTP, or HTTP above first, or plug in a USB drive.</p>';
+    if (!j.ok) {
+      fbStatus(j.error || "Could not load browser sources", true);
       return;
     }
-    renderNetBrowserLocationList(host, j.locations);
+    const src = j.sources || {};
+    fbRenderSidebarItems("fb-local-items", src.local || []);
+    fbRenderSidebarItems("fb-usb-items", src.usb || []);
+    fbRenderSidebarItems("fb-smb-items", src.smb || []);
+    fbRenderSidebarItems("fb-ftp-items", src.ftp || []);
+    fbRenderSidebarItems("fb-http-items", src.http || []);
   } catch (e) {
-    host.innerHTML = `<p class="hint">Error: ${escapeHtml(String(e))}</p>`;
+    fbStatus(String(e && e.message ? e.message : e), true);
   }
 }
 
-function renderNetBrowserLocationList(host, locations) {
-  const rows = locations.map((loc) => {
-    const icon = loc.type === "smb" ? "&#128193;" : loc.type === "usb" ? "&#128190;" : "&#127760;";
-    const cls = loc.empty ? "net-browse-loc net-browse-loc--empty" : "net-browse-loc";
-    return `<div class="${cls}" data-browse-path="${escapeHtml(loc.path)}" role="button" tabindex="0">
-      <span class="net-browse-loc__icon">${icon}</span>
-      <span class="net-browse-loc__name">${escapeHtml(loc.name)}</span>
-    </div>`;
-  });
-  host.innerHTML = `<div class="net-browse-locs">${rows.join("")}</div>`;
-  host.querySelectorAll("[data-browse-path]").forEach((row) => {
-    row.addEventListener("click", () => {
-      const p = row.getAttribute("data-browse-path");
-      if (p) void loadNetBrowserDir(p);
-    });
-    row.addEventListener("keydown", (e) => {
-      if (e.key === "Enter" || e.key === " ") {
-        e.preventDefault();
-        const p = row.getAttribute("data-browse-path");
-        if (p) void loadNetBrowserDir(p);
-      }
+function fbRenderSidebarItems(containerId, items) {
+  const host = el(containerId);
+  if (!host) return;
+  if (!items.length) {
+    host.innerHTML = '<span class="fb-sidebar__item" style="color:var(--muted);font-style:italic;cursor:default">None</span>';
+    return;
+  }
+  host.innerHTML = items.map((it) =>
+    `<button type="button" class="fb-sidebar__item" data-fb-path="${escapeHtml(it.path)}" title="${escapeHtml(it.path)}">${escapeHtml(it.name)}${it.size ? ' <small style="color:var(--muted)">' + escapeHtml(it.size) + '</small>' : ""}</button>`
+  ).join("");
+  host.querySelectorAll("[data-fb-path]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      document.querySelectorAll(".fb-sidebar__item.active").forEach((a) => a.classList.remove("active"));
+      btn.classList.add("active");
+      const p = btn.getAttribute("data-fb-path");
+      const bar = el("fb-path-bar");
+      if (bar) bar.value = p;
+      void fbBrowse(p);
     });
   });
 }
 
-async function loadNetBrowserDir(dirPath) {
-  const host = el("recover-net-browser");
-  if (!host) return;
-  host.innerHTML = '<p class="hint">Loading…</p>';
+async function fbBrowse(dirPath) {
+  const listing = el("fb-listing");
+  if (!listing) return;
+  listing.innerHTML = '<p class="hint" style="padding:0.5rem 0.7rem">Loading...</p>';
+  fbStatus("");
+  const bar = el("fb-path-bar");
+  if (bar && dirPath) bar.value = dirPath;
   try {
     const r = await fetch(`/api/v1/browse/local?path=${encodeURIComponent(dirPath)}`);
     const j = await r.json().catch(() => ({}));
     if (!j.ok) {
-      host.innerHTML = `<p class="hint">${escapeHtml(j.error || "Cannot read directory")}</p>`;
+      listing.innerHTML = `<p class="hint" style="padding:0.5rem 0.7rem;color:var(--error)">${escapeHtml(j.error || "Cannot read")}</p>`;
       return;
     }
-    renderNetBrowserDir(host, j.path, j.entries);
+    fbRenderListing(listing, j.path, j.entries);
   } catch (e) {
-    host.innerHTML = `<p class="hint">Error: ${escapeHtml(String(e))}</p>`;
+    listing.innerHTML = `<p class="hint" style="padding:0.5rem 0.7rem;color:var(--error)">${escapeHtml(String(e))}</p>`;
   }
 }
 
-function renderNetBrowserDir(host, currentPath, entries) {
+function fbRenderListing(host, currentPath, entries) {
   const parentPath = currentPath.replace(/\/[^/]+\/?$/, "") || "/";
-  const backRow = `<div class="net-browse-entry net-browse-entry--back" data-browse-nav="back" data-browse-path="${escapeHtml(parentPath)}" role="button" tabindex="0">
-    <span class="net-browse-entry__icon">&#8617;</span>
-    <span class="net-browse-entry__name">..</span>
-  </div>`;
-  const locRow = `<div class="net-browse-entry net-browse-entry--back" data-browse-nav="locations" role="button" tabindex="0">
-    <span class="net-browse-entry__icon">&#127968;</span>
-    <span class="net-browse-entry__name">All locations</span>
-  </div>`;
-  const useRow = `<div class="net-browse-use-row">
+  let html = `<div class="net-browse-use-row" style="padding:0.3rem 0.7rem">
     <button type="button" class="btn small" data-browse-use="${escapeHtml(currentPath)}">Use this folder</button>
-    <span class="mono-inline hint-inline" style="margin-left:0.4rem">${escapeHtml(currentPath)}</span>
+    <span class="mono-inline hint-inline" style="margin-left:0.4rem;font-size:0.78rem">${escapeHtml(currentPath)}</span>
   </div>`;
-
-  const entryRows = entries.map((e) => {
+  html += `<div class="net-browse-entries">`;
+  html += `<div class="net-browse-entry net-browse-entry--back" data-fb-nav="${escapeHtml(parentPath)}" role="button" tabindex="0">
+    <span class="net-browse-entry__icon">&#8617;</span><span class="net-browse-entry__name">..</span></div>`;
+  for (const e of entries) {
     if (e.isDir) {
       const full = currentPath.replace(/\/$/, "") + "/" + e.name;
-      return `<div class="net-browse-entry net-browse-entry--dir" data-browse-path="${escapeHtml(full)}" role="button" tabindex="0">
-        <span class="net-browse-entry__icon">&#128193;</span>
+      html += `<div class="net-browse-entry net-browse-entry--dir" data-fb-nav="${escapeHtml(full)}" role="button" tabindex="0">
+        <span class="net-browse-entry__icon">&#128193;</span><span class="net-browse-entry__name">${escapeHtml(e.name)}</span></div>`;
+    } else {
+      const sizeStr = e.size > 0 ? formatDiskBytes(e.size) : "";
+      const isBst = /\.(bst|bsm|bdm)$/i.test(e.name);
+      const full = currentPath.replace(/\/$/, "") + "/" + e.name;
+      html += `<div class="net-browse-entry net-browse-entry--file${isBst ? " net-browse-entry--bst" : ""}" ${isBst ? `data-fb-select="${escapeHtml(full)}" role="button" tabindex="0"` : ""}>
+        <span class="net-browse-entry__icon">${isBst ? "&#128230;" : "&#128196;"}</span>
         <span class="net-browse-entry__name">${escapeHtml(e.name)}</span>
-      </div>`;
+        <span class="net-browse-entry__size">${escapeHtml(sizeStr)}</span></div>`;
     }
-    const sizeStr = e.size > 0 ? formatDiskBytes(e.size) : "";
-    const isBst = /\.(bst|bsm|bdm)$/i.test(e.name);
-    const full = currentPath.replace(/\/$/, "") + "/" + e.name;
-    return `<div class="net-browse-entry net-browse-entry--file${isBst ? " net-browse-entry--bst" : ""}" ${isBst ? `data-browse-select="${escapeHtml(full)}"` : ""} ${isBst ? 'role="button" tabindex="0"' : ""}>
-      <span class="net-browse-entry__icon">${isBst ? "&#128230;" : "&#128196;"}</span>
-      <span class="net-browse-entry__name">${escapeHtml(e.name)}</span>
-      <span class="net-browse-entry__size">${escapeHtml(sizeStr)}</span>
-    </div>`;
-  });
+  }
+  html += `</div>`;
+  host.innerHTML = html;
 
-  host.innerHTML = `${useRow}<div class="net-browse-entries">${locRow}${backRow}${entryRows.join("")}</div>`;
-
-  host.querySelectorAll("[data-browse-path]").forEach((row) => {
-    row.addEventListener("click", () => void loadNetBrowserDir(row.getAttribute("data-browse-path")));
-    row.addEventListener("keydown", (e) => {
-      if (e.key === "Enter" || e.key === " ") { e.preventDefault(); void loadNetBrowserDir(row.getAttribute("data-browse-path")); }
-    });
-  });
-  host.querySelectorAll("[data-browse-nav='locations']").forEach((row) => {
-    row.addEventListener("click", () => void loadNetBrowserLocations());
-    row.addEventListener("keydown", (e) => {
-      if (e.key === "Enter" || e.key === " ") { e.preventDefault(); void loadNetBrowserLocations(); }
+  host.querySelectorAll("[data-fb-nav]").forEach((row) => {
+    row.addEventListener("click", () => void fbBrowse(row.getAttribute("data-fb-nav")));
+    row.addEventListener("keydown", (ev) => {
+      if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); void fbBrowse(row.getAttribute("data-fb-nav")); }
     });
   });
   host.querySelectorAll("[data-browse-use]").forEach((btn) => {
@@ -3840,9 +4039,9 @@ function renderNetBrowserDir(host, currentPath, entries) {
       }
     });
   });
-  host.querySelectorAll("[data-browse-select]").forEach((row) => {
+  host.querySelectorAll("[data-fb-select]").forEach((row) => {
     row.addEventListener("click", () => {
-      const full = row.getAttribute("data-browse-select");
+      const full = row.getAttribute("data-fb-select");
       if (full) {
         const dir = full.replace(/\/[^/]+$/, "");
         const pathEl = el("recover-backup-path");
@@ -3850,16 +4049,96 @@ function renderNetBrowserDir(host, currentPath, entries) {
         applyBackupPathToTools(dir, { title: "Backup found" });
       }
     });
-    row.addEventListener("keydown", (e) => {
-      if (e.key === "Enter" || e.key === " ") {
-        e.preventDefault();
-        row.click();
-      }
-    });
   });
 }
 
-onClick("recover-net-browse-btn", () => void loadNetBrowserLocations());
+function fbShowConnectForm(proto) {
+  fbConnectProto = proto;
+  const form = el("fb-connect-form");
+  const urlEl = el("fb-connect-url");
+  if (!form || !urlEl) return;
+  form.classList.remove("hidden");
+  if (proto === "smb") urlEl.placeholder = "\\\\server\\share  or  //server/share";
+  else if (proto === "ftp") urlEl.placeholder = "ftp://server/path";
+  else urlEl.placeholder = "https://server/backups";
+  urlEl.value = "";
+  const u = el("fb-connect-user"); if (u) u.value = "";
+  const p = el("fb-connect-pass"); if (p) p.value = "";
+  urlEl.focus();
+}
+
+async function fbDoConnect() {
+  const raw = (el("fb-connect-url")?.value || "").trim();
+  const user = (el("fb-connect-user")?.value || "").trim();
+  const pass = el("fb-connect-pass")?.value || "";
+  if (!raw) { el("fb-connect-url")?.focus(); return; }
+
+  const btn = el("fb-connect-go");
+  if (btn) btn.disabled = true;
+  fbStatus("Connecting...");
+
+  try {
+    let apiUrl, body;
+    if (fbConnectProto === "smb") {
+      const share = raw.replace(/\\/g, "/").replace(/^smb:\/\//i, "//");
+      apiUrl = "/api/v1/system/smb/mount";
+      body = { share, user: user || undefined, password: pass || undefined };
+    } else {
+      let url = raw;
+      if (fbConnectProto === "ftp" && !/^ftp:\/\//i.test(url)) url = "ftp://" + url;
+      if (fbConnectProto === "http" && !/^https?:\/\//i.test(url)) url = "http://" + url;
+      apiUrl = "/api/v1/system/net-repo/mount";
+      body = { protocol: fbConnectProto, url, user: user || undefined, password: pass || undefined };
+    }
+
+    const r = await fetch(apiUrl, {
+      method: "POST",
+      headers: recoveryMutationHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify(body),
+    });
+    const j = await r.json().catch(() => ({}));
+
+    if (j.ok) {
+      el("fb-connect-form")?.classList.add("hidden");
+      const mp = String(j.mountpoint || "").trim();
+      fbStatus("");
+      void fbLoadSources();
+      if (mp) void fbBrowse(mp);
+    } else {
+      fbStatus(String(j.error || j.stderr || "connection failed").trim(), true);
+    }
+  } catch (e) {
+    fbStatus(String(e && e.message ? e.message : e), true);
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
+onClick("fb-smb-add", () => fbShowConnectForm("smb"));
+onClick("fb-ftp-add", () => fbShowConnectForm("ftp"));
+onClick("fb-http-add", () => fbShowConnectForm("http"));
+onClick("fb-connect-go", () => void fbDoConnect());
+onClick("fb-connect-cancel", () => { el("fb-connect-form")?.classList.add("hidden"); fbStatus(""); });
+
+el("fb-go")?.addEventListener("click", () => {
+  const p = (el("fb-path-bar")?.value || "").trim();
+  if (p) void fbBrowse(p);
+});
+el("fb-path-bar")?.addEventListener("keydown", (e) => {
+  if (e.key === "Enter") { e.preventDefault(); el("fb-go")?.click(); }
+});
+el("fb-connect-url")?.addEventListener("keydown", (e) => {
+  if (e.key === "Enter") { e.preventDefault(); void fbDoConnect(); }
+});
+el("fb-connect-pass")?.addEventListener("keydown", (e) => {
+  if (e.key === "Enter") { e.preventDefault(); void fbDoConnect(); }
+});
+
+// ---------------------------------------------------------------------------
+// Legacy alias for loadNetBrowserDir (used by other parts of the code)
+// ---------------------------------------------------------------------------
+async function loadNetBrowserDir(dirPath) { return fbBrowse(dirPath); }
+
 
 // ---------------------------------------------------------------------------
 
@@ -3970,9 +4249,8 @@ onClick("recover-btn-apply-path", () => {
   applyBackupPathToTools(el("recover-backup-path")?.value.trim() || "");
 });
 onClick("recover-btn-clear-path", () => {
-  for (const id of ["recover-backup-path", "recover-repo-pw", "recover-smb-share", "recover-smb-user", "recover-smb-pass",
-                     "recover-ftp-url", "recover-ftp-user", "recover-ftp-pass",
-                     "recover-http-url", "recover-http-user", "recover-http-pass",
+  for (const id of ["recover-backup-path", "recover-repo-pw", "fb-path-bar",
+                     "fb-connect-url", "fb-connect-user", "fb-connect-pass",
                      "list-repo", "browse-repo", "preview-repo", "get-repo", "restore-repo", "verify-repo"]) {
     const n = el(id);
     if (n) n.value = "";
@@ -3980,6 +4258,9 @@ onClick("recover-btn-clear-path", () => {
   el("recover-s1-foot")?.classList.add("hidden");
   const nextAfterClear = el("recover-s1-next");
   if (nextAfterClear) nextAfterClear.disabled = true;
+  fbStatus("");
+  const listing = el("fb-listing");
+  if (listing) listing.innerHTML = "";
 });
 
 const recoverBstFile = el("recover-bst-file");
@@ -4236,12 +4517,8 @@ onClick("diag-lsblk", () =>
   getDiagText("/api/v1/system/lsblk", "Raw disk JSON (lsblk)", { panel: "diagnostics", key: "diag/lsblk" }),
 );
 onClick("diag-ip", () => loadIpPanel());
-onClick("diag-wifi", () =>
-  getDiagText("/api/v1/system/wifi", "Wi-Fi / iwd status", { panel: "diagnostics", key: "diag/wifi" }),
-);
-onClick("diag-journal", () =>
-  getDiagText("/api/v1/system/journal", "System log", { panel: "diagnostics", key: "diag/journal" }),
-);
+onClick("diag-wifi", () => void loadDiagWifi());
+onClick("diag-journal", () => void loadDiagJournal());
 onClick("net-wifi-scan", () => void loadWifiNetworks(true));
 onClick("net-wifi-disconnect", () => void disconnectWifiNetwork());
 onClick("net-open-diagnostics-ip", () => {
@@ -4594,7 +4871,7 @@ function showShutdownOverlay(message) {
   document.body.appendChild(o);
 }
 
-el("btn-off").addEventListener("click", async () => {
+el("btn-off")?.addEventListener("click", async () => {
   if (!await showConfirm("Shut down this computer?")) return;
   showShutdownOverlay("Shutting down…");
   try {
@@ -4604,7 +4881,7 @@ el("btn-off").addEventListener("click", async () => {
   }
 });
 
-el("btn-reboot").addEventListener("click", async () => {
+el("btn-reboot")?.addEventListener("click", async () => {
   if (!await showConfirm("Restart this computer?")) return;
   showShutdownOverlay("Restarting…");
   try {

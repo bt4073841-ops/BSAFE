@@ -142,6 +142,12 @@ static std::string json_escape_str(const std::string& s) {
 
 static constexpr size_t kMaxChildPipeCapture = 256u * 1024u;
 
+static void terminate_process_and_wait(HANDLE process, UINT exitCode) {
+  if (!process) return;
+  TerminateProcess(process, exitCode);
+  WaitForSingleObject(process, 30000);
+}
+
 static void append_capped(std::string& dst, const char* p, size_t len) {
   if (len == 0 || dst.size() >= kMaxChildPipeCapture) return;
   size_t take = len;
@@ -206,7 +212,7 @@ ExecResult RunBsafe(const std::vector<std::wstring>& args, uint32_t timeoutMs) {
 
   DWORD waitRc = WaitForSingleObject(pi.hProcess, timeoutMs);
   if (waitRc == WAIT_TIMEOUT) {
-    TerminateProcess(pi.hProcess, 124);
+    terminate_process_and_wait(pi.hProcess, 124);
     r.timedOut = true;
   }
 
@@ -306,11 +312,11 @@ ExecResult RunBsafeStream(const std::vector<std::wstring>& args,
     DWORD wr = WaitForSingleObject(pi.hProcess, 100);
     if (wr == WAIT_OBJECT_0) break;
     if (shouldCancel && shouldCancel()) {
-      TerminateProcess(pi.hProcess, 130);
+      terminate_process_and_wait(pi.hProcess, 130);
       break;
     }
     if (timeoutMs > 0 && (GetTickCount64() - start) > timeoutMs) {
-      TerminateProcess(pi.hProcess, 124);
+      terminate_process_and_wait(pi.hProcess, 124);
       r.timedOut = true;
       break;
     }
@@ -340,6 +346,20 @@ ExecResult SetServer(const std::wstring& serverUrl, const std::wstring& apiKey, 
     r.exitCode = 2;
     r.error = "server-url and api-key are required.";
     return r;
+  }
+
+  // Include existing agent token so re-registration succeeds on a manager
+  // that already has this machine enrolled.
+  {
+    HKEY hTok = nullptr;
+    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, L"SOFTWARE\\bsafe\\Config", 0, KEY_READ, &hTok) == ERROR_SUCCESS && hTok) {
+      wchar_t tokBuf[512] = {};
+      DWORD tokSz = sizeof(tokBuf), tokType = 0;
+      if (RegGetValueW(hTok, nullptr, L"AgentToken", RRF_RT_REG_SZ, &tokType, tokBuf, &tokSz) == ERROR_SUCCESS) {
+        cfg.agentToken = narrow_utf8(tokBuf);
+      }
+      RegCloseKey(hTok);
+    }
   }
 
   auto reg = Report::TestAndRegister(cfg, "", "default", "incremental");

@@ -860,7 +860,7 @@ def smb_mount_api(body: dict) -> dict:
             mountinfo = f.read()
     except OSError:
         mountinfo = ""
-    if any(line.split(" ", 5)[4] == mp for line in mountinfo.splitlines() if line):
+    if any(parts[4] == mp for line in mountinfo.splitlines() if line for parts in [line.split(" ", 5)] if len(parts) > 4):
         return {
             "ok": True, "code": 0,
             "stdout": f"Already mounted: {mp}\n",
@@ -1034,6 +1034,12 @@ def net_repo_mount_api(body: dict) -> dict:
     if not bst_path:
         note = " (warning: bsafe.bst not found in download; check the URL points to the backup folder)"
 
+    try:
+        with open(os.path.join(mp, ".bsafe-net-source.json"), "w", encoding="utf-8") as f:
+            json.dump({"protocol": protocol, "url": url}, f)
+    except OSError:
+        pass
+
     return {
         "ok": True,
         "mountpoint": repo_path,
@@ -1041,29 +1047,108 @@ def net_repo_mount_api(body: dict) -> dict:
         "stderr": err if code != 0 else "",
     }
 
+def _wifi_iwd_active() -> bool:
+    if not shutil.which("systemctl"):
+        return True
+    _code, out, _err = run_system_argv(["systemctl", "is-active", "iwd"], 5)
+    return (out or "").strip() == "active"
+
+
 def _wifi_station_iface() -> tuple[str | None, str]:
+    """Find a wireless station from iwd, kernel link data, iw, or sysfs."""
+    candidates: list[str] = []
+    notes: list[str] = []
+
+    if shutil.which("iwctl"):
+        code0, out0, err0 = run_system_argv(["iwctl", "station", "list"], 15)
+        if code0 == 0:
+            for raw in _clean_iwctl_text(out0).splitlines():
+                line = raw.strip()
+                low = line.lower()
+                if not line or low.startswith("name") or ("station" in low and "mode" in low):
+                    continue
+                if all(c in "-_= " for c in line):
+                    continue
+                token = line.split()[0].strip()
+                if re.match(r"^[A-Za-z0-9_.:-]{1,64}$", token or ""):
+                    candidates.append(token)
+        elif err0.strip():
+            notes.append(err0.strip())
+
     code, out, err = run_system_argv(["ip", "-json", "link"], 20)
     if code == 0 and out.strip().startswith("["):
         try:
             links = json.loads(out)
-            names: list[str] = []
             for it in links:
                 if not isinstance(it, dict):
                     continue
                 name = str(it.get("ifname") or "")
                 if name.startswith(("wlan", "wlp", "wlx")):
-                    names.append(name)
-            if names:
-                names.sort()
-                return names[0], ""
+                    candidates.append(name)
         except json.JSONDecodeError:
             pass
+
     code2, out2, _ = run_system_argv(["ip", "-br", "link", "show"], 20)
     for line in (out2 or "").splitlines():
         parts = line.split()
         if len(parts) >= 2 and parts[0].startswith("wl"):
-            return parts[0], ""
-    return None, (err or "no wlan interface (ip link)")
+            candidates.append(parts[0])
+
+    if shutil.which("iw"):
+        code3, out3, err3 = run_system_argv(["iw", "dev"], 20)
+        if code3 == 0:
+            for raw in out3.splitlines():
+                line = raw.strip()
+                if line.startswith("Interface "):
+                    candidates.append(line.split(None, 1)[1].strip())
+        elif err3.strip():
+            notes.append(err3.strip())
+
+    try:
+        for name in os.listdir("/sys/class/net"):
+            if os.path.isdir(os.path.join("/sys/class/net", name, "wireless")):
+                candidates.append(name)
+    except OSError:
+        pass
+
+    seen: set[str] = set()
+    uniq: list[str] = []
+    for name in candidates:
+        if name and name not in seen:
+            seen.add(name)
+            uniq.append(name)
+    if uniq:
+        uniq.sort(key=lambda n: (not n.startswith(("wlan", "wlp", "wlx", "wl")), n))
+        return uniq[0], ""
+
+    hint = "; ".join(n for n in notes if n).strip() or (err or "no wireless station interface found")
+    if shutil.which("rfkill"):
+        _rc, rfout, rferr = run_system_argv(["rfkill", "list"], 10)
+        rf = (rfout or rferr or "").strip()
+        if rf:
+            hint += f"; rfkill: {rf}"
+    return None, hint
+
+
+def _wifi_prepare_station() -> tuple[str | None, list[str], str]:
+    """Best-effort setup before scanning or connecting."""
+    notes: list[str] = []
+    if not shutil.which("iwctl"):
+        return None, notes, "iwctl not found (iwd tools missing on this image)."
+    if shutil.which("rfkill"):
+        run_system_argv(["rfkill", "unblock", "wifi"], 10)
+    if shutil.which("systemctl") and not _wifi_iwd_active():
+        code, out, err = run_system_argv(["systemctl", "start", "iwd"], 20)
+        if code != 0:
+            notes.append((err or out or "could not start iwd").strip())
+        time.sleep(0.8)
+    iface, hint = _wifi_station_iface()
+    if not iface:
+        return None, notes, hint or "no wireless station interface found"
+    code, out, err = run_system_argv(["iwctl", "device", iface, "set-property", "Powered", "on"], 12)
+    if code != 0 and (err or out).strip():
+        notes.append((err or out).strip())
+    return iface, notes, ""
 
 
 def _clean_iwctl_text(s: object) -> str:
@@ -1103,7 +1188,7 @@ def _wifi_networks_from_json(data: object) -> list[dict]:
     if isinstance(data, list):
         items = data
     elif isinstance(data, dict):
-        for k in ("networks", "results", "stations"):
+        for k in ("networks", "results", "stations", "AvailableNetworks", "available_networks"):
             v = data.get(k)
             if isinstance(v, list):
                 items = v
@@ -1113,20 +1198,21 @@ def _wifi_networks_from_json(data: object) -> list[dict]:
     for it in items:
         if not isinstance(it, dict):
             continue
-        ssid = it.get("name") or it.get("ssid") or it.get("network") or it.get("ssid_name")
+        ssid = it.get("name") or it.get("Name") or it.get("ssid") or it.get("SSID") or it.get("network") or it.get("ssid_name")
         if ssid is None:
             continue
         ssid_s = _clean_iwctl_text(ssid)
         if not ssid_s.strip():
             continue
-        sec = _clean_iwctl_text(it.get("type") or it.get("security") or it.get("network_type") or "unknown")
-        sig_raw = it.get("signal_strength", it.get("signal", it.get("rssi")))
+        sec = _clean_iwctl_text(it.get("type") or it.get("Type") or it.get("security") or it.get("Security") or it.get("network_type") or "unknown")
+        sig_raw = it.get("signal_strength", it.get("SignalStrength", it.get("signal", it.get("Signal", it.get("rssi")))))
         if isinstance(sig_raw, (int, float)):
-            bars = max(1, min(4, int((int(sig_raw) + 95) / 22)))
+            val = int(sig_raw)
+            bars = max(1, min(4, int(val / 25) + 1 if val >= 0 else int((val + 95) / 22)))
             sig_str = "*" * bars
         else:
             sig_str = _clean_iwctl_text(sig_raw or "**")
-        conn = bool(it.get("connected") or it.get("is_connected"))
+        conn = bool(it.get("connected") or it.get("Connected") or it.get("is_connected"))
         out.append({"ssid": ssid_s, "security": sec, "signal": sig_str, "connected": conn})
     return out
 
@@ -1170,18 +1256,21 @@ def _wifi_networks_from_text(blob: str) -> list[dict]:
 def wifi_list_networks_api() -> dict:
     if not shutil.which("iwctl"):
         return {"ok": False, "error": "iwctl not found (iwd tools missing on this image).", "networks": [], "station": None}
-    iface, hint = _wifi_station_iface()
+    iface, prep_notes, hint = _wifi_prepare_station()
     if not iface:
         return {"ok": False, "error": hint or "no wireless interface", "networks": [], "station": None}
-    _iwd_code, iwd_line, _ = run_system_argv(["systemctl", "is-active", "iwd"], 5)
-    iwd_active = (iwd_line or "").strip() == "active"
+    iwd_active = _wifi_iwd_active()
+    if not iwd_active:
+        msg = "iwd is not running; Wi-Fi scan is unavailable."
+        extra = "; ".join(n for n in prep_notes if n)
+        return {"ok": False, "error": msg, "hint": extra, "networks": [], "station": iface, "iwd_active": False}
     with _wifi_op_lock:
-        _c_scan, _o_scan, err_scan = run_system_argv(["iwctl", "station", iface, "scan"], 75)
+        code_scan, out_scan, err_scan = run_system_argv(["iwctl", "station", iface, "scan"], 75)
         connected_known = _wifi_connected_ssid(iface)
         networks: list[dict] = []
-        err_bits: list[str] = []
-        if (err_scan or "").strip():
-            err_bits.append((err_scan or "").strip())
+        err_bits: list[str] = [n for n in prep_notes if n]
+        if code_scan != 0 and (err_scan or out_scan).strip():
+            err_bits.append(_wifi_translate_iwctl_error(out_scan, err_scan) or (err_scan or out_scan).strip())
         code_j, out_j, err_j = run_system_argv(["iwctl", "-j", "station", iface, "get-networks"], 45)
         if (err_j or "").strip() and "Unknown" not in (err_j or "") and "unknown" not in (err_j or ""):
             err_bits.append((err_j or "").strip())
@@ -1295,10 +1384,9 @@ def _wifi_status_snapshot(iface: str | None) -> dict:
             "connected_ssid": None,
             "ip_addresses": [],
         }
-    _iwd_code, iwd_line, _ = run_system_argv(["systemctl", "is-active", "iwd"], 5)
     return {
         "station": iface,
-        "iwd_active": (iwd_line or "").strip() == "active",
+        "iwd_active": _wifi_iwd_active(),
         "connected_ssid": _wifi_connected_ssid(iface),
         "ip_addresses": _wifi_iface_ipv4(iface),
     }
@@ -1314,18 +1402,20 @@ def wifi_status_api() -> dict:
             "connected_ssid": None,
             "ip_addresses": [],
         }
-    iface, hint = _wifi_station_iface()
+    iface, prep_notes, hint = _wifi_prepare_station()
     snap = _wifi_status_snapshot(iface)
-    snap["ok"] = True
+    snap["ok"] = bool(iface)
     if not iface and hint:
         snap["error"] = hint
+    if prep_notes:
+        snap["hint"] = "; ".join(prep_notes)
     return snap
 
 
 def wifi_disconnect_api() -> dict:
     if not shutil.which("iwctl"):
         return {"ok": False, "error": "iwctl not found (iwd tools missing on this image).", "station": None}
-    iface, hint = _wifi_station_iface()
+    iface, _prep_notes, hint = _wifi_prepare_station()
     if not iface:
         return {"ok": False, "error": hint or "no wireless interface", "station": None}
     with _wifi_op_lock:
@@ -1351,7 +1441,7 @@ def wifi_connect_api(body: dict) -> dict:
     """
     if not shutil.which("iwctl"):
         return {"ok": False, "error": "iwctl not found (iwd tools missing on this image).", "station": None}
-    iface, hint = _wifi_station_iface()
+    iface, _prep_notes, hint = _wifi_prepare_station()
     if not iface:
         return {"ok": False, "error": hint or "no wireless interface", "station": None}
     try:
@@ -1439,7 +1529,7 @@ def wifi_connect_enterprise_api(body: dict) -> dict:
     """
     if not shutil.which("iwctl"):
         return {"ok": False, "error": "iwctl not found (iwd tools missing on this image).", "station": None}
-    iface, hint = _wifi_station_iface()
+    iface, _prep_notes, hint = _wifi_prepare_station()
     if not iface:
         return {"ok": False, "error": hint or "no wireless interface", "station": None}
 
@@ -1712,7 +1802,7 @@ def spawn_recovery_streaming(argv: list[str]):
 # GET /api/v1/browse/local?path=...  GET /api/v1/browse/locations
 # ---------------------------------------------------------------------------
 
-_BROWSE_SAFE_ROOTS = ("/media/", "/mnt/", "/tmp/bsafe-net-repo/", "/home/")
+_BROWSE_SAFE_ROOTS = ("/media/", "/mnt/", "/run/media/", "/tmp/bsafe-net-repo/", "/home/")
 
 
 def _browse_path_allowed(p: str) -> bool:
@@ -1796,6 +1886,104 @@ def browse_network_locations() -> dict:
             locations.append({"name": f"USB: {s}", "path": os.path.join(usb_root, s), "type": "usb"})
 
     return {"ok": True, "locations": locations}
+
+
+def browse_sources() -> dict:
+    """Return categorised file browser sources for the sidebar."""
+    sources: dict[str, list[dict]] = {"local": [], "usb": [], "smb": [], "ftp": [], "http": []}
+
+    # Fresh recovery boots may not have mounted removable media yet. Populate
+    # /media/bsafe before the sidebar is rendered so USB does not look empty.
+    automount_usb_volumes()
+
+    # Local internal drives (mounted non-removable partitions)
+    code, out, _ = run_system_argv(
+        ["lsblk", "-J", "-p", "-o", "NAME,PATH,MOUNTPOINTS,LABEL,FSTYPE,SIZE,RM,HOTPLUG,TRAN,TYPE"], 30
+    )
+    if code == 0 and out.strip():
+        try:
+            tree = json.loads(out)
+        except (json.JSONDecodeError, ValueError):
+            tree = {}
+        def walk_sources(items: list | None, removable_parent: bool = False) -> None:
+            if not items:
+                return
+            for node in items:
+                if not isinstance(node, dict):
+                    continue
+                rm = str(node.get("rm") or "").lower() in {"1", "true"}
+                hp = str(node.get("hotplug") or "").lower() in {"1", "true"}
+                tran = str(node.get("tran") or "").lower()
+                is_removable = removable_parent or rm or hp or tran == "usb"
+                typ = str(node.get("type") or "").lower()
+                if typ in {"part", "disk", "lvm"} and str(node.get("fstype") or ""):
+                    for mp in _mountpoint_list(node):
+                        if mp in ("/", "/boot", "/boot/efi") or mp.startswith("/run/live"):
+                            continue
+                        label = node.get("label") or node.get("name") or ""
+                        size = node.get("size") or ""
+                        fstype = node.get("fstype") or ""
+                        entry = {"name": label or os.path.basename(mp), "path": mp, "size": size, "fstype": fstype}
+                        sources["usb" if is_removable else "local"].append(entry)
+                walk_sources(node.get("children"), is_removable)
+
+        walk_sources(tree.get("blockdevices"))
+
+    # USB (auto-mounted via our mount logic)
+    usb_root = _USB_MOUNT_ROOT
+    if os.path.isdir(usb_root):
+        try:
+            for e in sorted(os.scandir(usb_root), key=lambda x: x.name):
+                if e.is_dir():
+                    sources["usb"].append({"name": e.name, "path": e.path})
+        except OSError:
+            pass
+
+    def dedupe(items: list[dict]) -> list[dict]:
+        seen: set[str] = set()
+        out: list[dict] = []
+        for item in items:
+            path = str(item.get("path") or "")
+            if not path or path in seen:
+                continue
+            seen.add(path)
+            out.append(item)
+        return out
+
+    sources["local"] = dedupe(sources["local"])
+    sources["usb"] = dedupe(sources["usb"])
+
+    # Mounted SMB shares
+    smb_root = _smb_mount_root()
+    if os.path.isdir(smb_root):
+        try:
+            for e in sorted(os.scandir(smb_root), key=lambda x: x.name):
+                if e.is_dir():
+                    display = e.name.replace("__", "/")
+                    sources["smb"].append({"name": display, "path": e.path})
+        except OSError:
+            pass
+
+    # FTP/HTTP repos
+    net_root = _NET_REPO_ROOT
+    if os.path.isdir(net_root):
+        try:
+            for e in sorted(os.scandir(net_root), key=lambda x: x.name):
+                if e.is_dir():
+                    proto = ""
+                    meta_path = os.path.join(e.path, ".bsafe-net-source.json")
+                    try:
+                        with open(meta_path, "r", encoding="utf-8") as f:
+                            meta = json.load(f)
+                        proto = str(meta.get("protocol") or "").lower()
+                    except (OSError, ValueError, TypeError):
+                        proto = ""
+                    bucket = "ftp" if proto == "ftp" else "http"
+                    sources[bucket].append({"name": e.name[:16], "path": e.path})
+        except OSError:
+            pass
+
+    return {"ok": True, "sources": sources}
 
 
 # ---------------------------------------------------------------------------
@@ -2207,6 +2395,123 @@ def _body_int_nonbool(v: object, label: str) -> int:
     raise ValueError(f"{label} must be an integer")
 
 
+_DISK_FS_CHOICES = {
+    "ext4": {
+        "parted": "ext4",
+        "mkfs": ["mkfs.ext4", "-F", "-L", "{label}", "{part}"],
+        "check": ["e2fsck", "-n", "-f", "{part}"],
+        "ok_codes": {0, 1, 2},
+    },
+    "xfs": {
+        "parted": "xfs",
+        "mkfs": ["mkfs.xfs", "-f", "-L", "{label}", "{part}"],
+        "check": ["xfs_repair", "-n", "{part}"],
+        "ok_codes": {0},
+    },
+    "btrfs": {
+        "parted": "btrfs",
+        "mkfs": ["mkfs.btrfs", "-f", "-L", "{label}", "{part}"],
+        "check": ["btrfs", "check", "--readonly", "{part}"],
+        "ok_codes": {0},
+    },
+    "fat32": {
+        "parted": "fat32",
+        "mkfs": ["mkfs.vfat", "-F", "32", "-n", "{label}", "{part}"],
+        "check": ["fsck.vfat", "-n", "{part}"],
+        "ok_codes": {0, 1},
+    },
+    "exfat": {
+        "parted": "fat32",
+        "mkfs": ["mkfs.exfat", "-n", "{label}", "{part}"],
+        "check": ["fsck.exfat", "-n", "{part}"],
+        "ok_codes": {0, 1},
+    },
+    "ntfs": {
+        "parted": "ntfs",
+        "mkfs": ["mkfs.ntfs", "-F", "-L", "{label}", "{part}"],
+        "check": ["ntfsfix", "-n", "{part}"],
+        "ok_codes": {0},
+    },
+    "swap": {
+        "parted": "linux-swap",
+        "mkfs": ["mkswap", "-L", "{label}", "{part}"],
+        "check": [],
+        "ok_codes": {0},
+    },
+    "hfsplus": {
+        "parted": "hfs+",
+        "mkfs": ["mkfs.hfsplus", "-v", "{label}", "{part}"],
+        "check": ["fsck.hfsplus", "-n", "{part}"],
+        "ok_codes": {0},
+    },
+}
+
+
+def _disk_fs_choice(raw: object) -> str:
+    fs = str(raw or "").strip().lower()
+    aliases = {"vfat": "fat32", "fat": "fat32", "fat16": "fat32", "linux-swap": "swap"}
+    fs = aliases.get(fs, fs)
+    if fs not in _DISK_FS_CHOICES:
+        raise ValueError("fstype must be ext4, xfs, btrfs, fat32, exfat, ntfs, swap, or hfsplus")
+    return fs
+
+
+def _disk_label(raw: object, fs: str) -> str:
+    label = str(raw or "BSAFE").strip() or "BSAFE"
+    # Keep labels conservative across FAT/exFAT/NTFS/Linux tools.
+    label = re.sub(r"[^A-Za-z0-9._ -]+", "_", label)[:32].strip() or "BSAFE"
+    if fs == "fat32":
+        label = label[:11]
+    return label
+
+
+def _tool_required(argv: list[str]) -> str | None:
+    if argv and not shutil.which(argv[0]):
+        return f"required tool not found: {argv[0]}"
+    return None
+
+
+def _mkfs_partition(part: str, fs: str, label: str) -> tuple[int, str, str]:
+    spec = _DISK_FS_CHOICES[fs]
+    argv = [str(x).replace("{part}", part).replace("{label}", label) for x in spec["mkfs"]]
+    missing = _tool_required(argv)
+    if missing:
+        return 127, "", missing
+    return run_system_argv(argv, 900)
+
+
+def _all_partitions_unmounted_for_disk(disk: str) -> None:
+    mounts = _lsblk_collect_mounts_by_node()
+    for node, mps in mounts.items():
+        if _base_disk_for_partition(node) == disk and mps:
+            raise ValueError(f"cannot modify disk while {node} is mounted ({', '.join(mps)})")
+
+
+def _part_path_after_create(disk: str, before: set[str]) -> str | None:
+    deadline = time.monotonic() + 8.0
+    while time.monotonic() < deadline:
+        code, out, _ = run_system_argv(["lsblk", "-J", "-o", "PATH,NAME,TYPE", disk], 15)
+        if code == 0 and out.strip():
+            try:
+                data = json.loads(out)
+            except json.JSONDecodeError:
+                data = {}
+            parts: list[str] = []
+            for dev in data.get("blockdevices") or []:
+                for ch in dev.get("children") or []:
+                    if (ch.get("type") or "").lower() == "part":
+                        p = ch.get("path") or ("/dev/" + str(ch.get("name") or ""))
+                        rp = _part_realpath_ok(str(p))
+                        if rp:
+                            parts.append(rp)
+            created = [p for p in parts if p not in before]
+            if created:
+                created.sort()
+                return created[-1]
+        time.sleep(0.4)
+    return None
+
+
 def disk_apply_linux(body: dict) -> dict:
     op = str(body.get("op") or "").strip().lower()
     phrase = str(body.get("confirmPhrase") or "").strip()
@@ -2257,9 +2562,9 @@ def disk_apply_linux(body: dict) -> dict:
         en = _body_int_nonbool(body.get("endSector"), "endSector")
         if en <= st:
             raise ValueError("startSector and endSector must satisfy end > start")
-        fst = str(body.get("fstype") or "").strip().lower()
-        if fst not in ("ext4", "fat32"):
-            raise ValueError("fstype must be ext4 or fat32")
+        fst = _disk_fs_choice(body.get("fstype") or "ext4")
+        label = _disk_label(body.get("label"), fst)
+        do_format = bool(body.get("format", True))
         if phrase != f"CREATE {disk}":
             raise ValueError("confirmPhrase must match CREATE <disk>")
         sj, _ = _sfdisk_json(disk)
@@ -2274,7 +2579,21 @@ def disk_apply_linux(body: dict) -> dict:
         ok_gap = any(g["startSector"] <= st and en <= g["endSector"] for g in gaps)
         if not ok_gap:
             raise ValueError("requested range is not inside a single free region")
-        part_fs = "ext4" if fst == "ext4" else "fat32"
+        before = set()
+        code_b, out_b, _ = run_system_argv(["lsblk", "-J", "-o", "PATH,NAME,TYPE", disk], 15)
+        if code_b == 0 and out_b.strip():
+            try:
+                data_b = json.loads(out_b)
+                for dev in data_b.get("blockdevices") or []:
+                    for ch in dev.get("children") or []:
+                        if (ch.get("type") or "").lower() == "part":
+                            p = ch.get("path") or ("/dev/" + str(ch.get("name") or ""))
+                            rp = _part_realpath_ok(str(p))
+                            if rp:
+                                before.add(rp)
+            except json.JSONDecodeError:
+                pass
+        part_fs = str(_DISK_FS_CHOICES[fst]["parted"])
         code, out, err = run_system_argv(
             [
                 "parted",
@@ -2289,25 +2608,33 @@ def disk_apply_linux(body: dict) -> dict:
             300,
         )
         run_system_argv(["partprobe", disk], 60)
-        return {"ok": code == 0, "code": code, "stdout": out, "stderr": err}
+        if code != 0:
+            return {"ok": False, "code": code, "stdout": out, "stderr": err}
+        new_part = _part_path_after_create(disk, before)
+        if do_format and new_part:
+            code2, out2, err2 = _mkfs_partition(new_part, fst, label)
+            return {
+                "ok": code2 == 0,
+                "code": code2,
+                "stdout": (out or "") + (out2 or ""),
+                "stderr": (err or "") + (err2 or ""),
+                "partition": new_part,
+            }
+        return {"ok": True, "code": code, "stdout": out, "stderr": err, "partition": new_part or ""}
 
     if op == "format_partition":
         part = _part_realpath_ok(str(body.get("partition") or ""))
         if not part:
             raise ValueError("invalid partition path")
-        fst = str(body.get("fstype") or "").strip().lower()
-        if fst not in ("ext4", "vfat"):
-            raise ValueError("fstype must be ext4 or vfat")
+        fst = _disk_fs_choice(body.get("fstype") or "ext4")
+        label = _disk_label(body.get("label"), fst)
         if phrase != part:
             raise ValueError("confirmPhrase must exactly equal the partition device path")
         mounts = _lsblk_collect_mounts_by_node()
         mps = mounts.get(part, [])
         if mps:
             raise ValueError("cannot format a mounted partition")
-        if fst == "ext4":
-            code, out, err = run_system_argv(["mkfs.ext4", "-F", "-L", "RECOVERY", part], 600)
-        else:
-            code, out, err = run_system_argv(["mkfs.vfat", "-F", "32", "-n", "RECOVERY", part], 300)
+        code, out, err = _mkfs_partition(part, fst, label)
         return {"ok": code == 0, "code": code, "stdout": out, "stderr": err}
 
     if op == "check_partition":
@@ -2326,10 +2653,26 @@ def disk_apply_linux(body: dict) -> dict:
             code, out, err = run_system_argv(["e2fsck", "-n", "-f", part], 600)
             lines.append(out or err)
             return {"ok": code in (0, 1, 2), "code": code, "stdout": "\n".join(lines), "stderr": err}
+        if fs == "xfs":
+            code, out, err = run_system_argv(["xfs_repair", "-n", part], 600)
+            lines.append(out or err)
+            return {"ok": code == 0, "code": code, "stdout": "\n".join(lines), "stderr": err}
+        if fs == "btrfs":
+            code, out, err = run_system_argv(["btrfs", "check", "--readonly", part], 600)
+            lines.append(out or err)
+            return {"ok": code == 0, "code": code, "stdout": "\n".join(lines), "stderr": err}
         if fs in ("vfat", "msdos", "fat", "fat32"):
             code, out, err = run_system_argv(["fsck.vfat", "-n", part], 600)
             lines.append(out or err)
             return {"ok": code in (0, 1), "code": code, "stdout": "\n".join(lines), "stderr": err}
+        if fs == "exfat":
+            code, out, err = run_system_argv(["fsck.exfat", "-n", part], 600)
+            lines.append(out or err)
+            return {"ok": code in (0, 1), "code": code, "stdout": "\n".join(lines), "stderr": err}
+        if fs in ("hfsplus", "hfs+"):
+            code, out, err = run_system_argv(["fsck.hfsplus", "-n", part], 600)
+            lines.append(out or err)
+            return {"ok": code == 0, "code": code, "stdout": "\n".join(lines), "stderr": err}
         if fs in ("ntfs", "fuseblk"):
             code, out, err = run_system_argv(["ntfsfix", "-n", part], 120)
             lines.append(out or err)
@@ -2355,6 +2698,92 @@ def disk_apply_linux(body: dict) -> dict:
             raise ValueError("cannot initialize a disk that hosts this recovery session")
         code, out, err = run_system_argv(["parted", "-s", disk, "mklabel", style], 120)
         run_system_argv(["partprobe", disk], 60)
+        return {"ok": code == 0, "code": code, "stdout": out, "stderr": err}
+
+    if op == "wipe_disk":
+        disk = _disk_realpath_ok(str(body.get("disk") or ""))
+        if not disk:
+            raise ValueError("invalid disk path")
+        mode = str(body.get("mode") or "quick").strip().lower()
+        if mode not in ("quick", "full"):
+            raise ValueError("mode must be quick or full")
+        if phrase != f"WIPE {disk}":
+            raise ValueError("confirmPhrase must match WIPE <disk>")
+        if _disk_hosts_live_recovery_session(disk):
+            raise ValueError("cannot wipe a disk that hosts this recovery session")
+        _all_partitions_unmounted_for_disk(disk)
+        if mode == "full":
+            code, out, err = run_system_argv(["wipefs", "-a", disk], 120)
+            code2, out2, err2 = run_system_argv(["dd", "if=/dev/zero", f"of={disk}", "bs=16M", "conv=fsync"], 86400)
+            run_system_argv(["partprobe", disk], 60)
+            return {
+                "ok": code == 0 and code2 == 0,
+                "code": code2 if code2 != 0 else code,
+                "stdout": (out or "") + (out2 or ""),
+                "stderr": (err or "") + (err2 or ""),
+            }
+        size = 0
+        try:
+            size = int((run_system_argv(["blockdev", "--getsize64", disk], 15)[1] or "0").strip())
+        except (TypeError, ValueError):
+            size = 0
+        code, out, err = run_system_argv(["wipefs", "-a", disk], 120)
+        writes: list[tuple[int, str, str]] = []
+        writes.append(run_system_argv(["dd", "if=/dev/zero", f"of={disk}", "bs=1M", "count=16", "conv=fsync"], 120))
+        if size > 32 * 1024 * 1024:
+            seek_mib = max(0, size // (1024 * 1024) - 16)
+            writes.append(run_system_argv(["dd", "if=/dev/zero", f"of={disk}", "bs=1M", "count=16", f"seek={seek_mib}", "conv=fsync"], 120))
+        run_system_argv(["partprobe", disk], 60)
+        ok = code == 0 and all(w[0] == 0 for w in writes)
+        return {
+            "ok": ok,
+            "code": 0 if ok else 1,
+            "stdout": (out or "") + "".join(w[1] or "" for w in writes),
+            "stderr": (err or "") + "".join(w[2] or "" for w in writes),
+        }
+
+    if op == "resize_partition":
+        disk = _disk_realpath_ok(str(body.get("disk") or ""))
+        if not disk:
+            raise ValueError("invalid disk path")
+        num = _body_int_nonbool(body.get("number"), "number")
+        end_sector = _body_int_nonbool(body.get("endSector"), "endSector")
+        if num < 1 or end_sector <= 0:
+            raise ValueError("invalid partition number or end sector")
+        if phrase != f"RESIZE {num} {disk}":
+            raise ValueError("confirmPhrase must match RESIZE <number> <disk>")
+        if _disk_hosts_live_recovery_session(disk):
+            raise ValueError("cannot resize partitions on a disk that hosts this recovery session")
+        _all_partitions_unmounted_for_disk(disk)
+        code, out, err = run_system_argv(["parted", "-s", disk, "resizepart", str(num), f"{end_sector}s"], 300)
+        run_system_argv(["partprobe", disk], 60)
+        return {"ok": code == 0, "code": code, "stdout": out, "stderr": err}
+
+    if op == "set_partition_name":
+        disk = _disk_realpath_ok(str(body.get("disk") or ""))
+        if not disk:
+            raise ValueError("invalid disk path")
+        num = _body_int_nonbool(body.get("number"), "number")
+        name = _disk_label(body.get("name"), "ext4")
+        if phrase != f"NAME {num} {disk}":
+            raise ValueError("confirmPhrase must match NAME <number> <disk>")
+        code, out, err = run_system_argv(["parted", "-s", disk, "name", str(num), name], 120)
+        return {"ok": code == 0, "code": code, "stdout": out, "stderr": err}
+
+    if op == "set_partition_flag":
+        disk = _disk_realpath_ok(str(body.get("disk") or ""))
+        if not disk:
+            raise ValueError("invalid disk path")
+        num = _body_int_nonbool(body.get("number"), "number")
+        flag = str(body.get("flag") or "").strip().lower()
+        state = str(body.get("state") or "on").strip().lower()
+        if flag not in ("boot", "esp", "msftdata", "bios_grub", "lvm", "raid", "swap"):
+            raise ValueError("unsupported partition flag")
+        if state not in ("on", "off"):
+            raise ValueError("state must be on or off")
+        if phrase != f"FLAG {num} {disk}":
+            raise ValueError("confirmPhrase must match FLAG <number> <disk>")
+        code, out, err = run_system_argv(["parted", "-s", disk, "set", str(num), flag, state], 120)
         return {"ok": code == 0, "code": code, "stdout": out, "stderr": err}
 
     raise ValueError(f"unknown disk op: {op}")
@@ -2656,6 +3085,10 @@ class Handler(BaseHTTPRequestHandler):
             self._json(200, browse_network_locations())
             return
 
+        if path == "/api/v1/browse/sources":
+            self._json(200, browse_sources())
+            return
+
         if path == "/api/v1/recovery/backups":
             self._json(200, scan_backup_locations())
             return
@@ -2689,11 +3122,17 @@ class Handler(BaseHTTPRequestHandler):
             return
 
         if path == "/api/v1/system/wifi/networks":
-            self._json(200, wifi_list_networks_api())
+            try:
+                self._json(200, wifi_list_networks_api())
+            except Exception as e:
+                self._json(200, {"ok": False, "error": f"wifi scan crashed: {e}", "networks": [], "station": None})
             return
 
         if path == "/api/v1/system/wifi/status":
-            self._json(200, wifi_status_api())
+            try:
+                self._json(200, wifi_status_api())
+            except Exception as e:
+                self._json(200, {"ok": False, "error": f"wifi status crashed: {e}", "station": None, "iwd_active": False})
             return
 
         if path == "/api/v1/system/wifi":
@@ -2823,15 +3262,25 @@ class Handler(BaseHTTPRequestHandler):
             return
 
         if u.path == "/api/v1/run-stream":
+            if not isinstance(body, dict):
+                self._json(400, {"ok": False, "error": "body must be a JSON object"})
+                return
             self._handle_run_stream(body)
             return
 
         if u.path == "/api/v1/cli-stream":
+            if not isinstance(body, dict):
+                self._json(400, {"ok": False, "error": "body must be a JSON object"})
+                return
             self._handle_cli_stream(body)
             return
 
         if u.path != "/api/v1/run":
             self._send(404, b"not found", "text/plain; charset=utf-8")
+            return
+
+        if not isinstance(body, dict):
+            self._json(400, {"ok": False, "error": "body must be a JSON object"})
             return
 
         op = body.get("op")

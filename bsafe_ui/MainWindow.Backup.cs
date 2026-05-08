@@ -790,6 +790,8 @@ public partial class MainWindow
             ["scheduleTimeUtc"] = scheduleTimeUtc
         };
         dict["encrypt"] = _planEncryptCheck.IsChecked == true ? "1" : "0";
+        if (_planEncryptCheck.IsChecked == true && !string.IsNullOrEmpty(_planEncryptPassword.Password))
+            dict["password"] = _planEncryptPassword.Password;
         dict["includeTransient"] = _planIncludeTransientCheck.IsChecked == true ? "1" : "0";
         return dict;
     }

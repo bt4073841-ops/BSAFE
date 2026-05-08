@@ -81,6 +81,10 @@ bool read_machine_server_config(Report::ServerConfig& out) {
   if (RegGetValueW(hRoot, nullptr, L"ManagerSkipCertVerify", RRF_RT_REG_DWORD, &type, &dw, &dwsz) == ERROR_SUCCESS) {
     out.skipCertVerify = (dw != 0);
   }
+  size = sizeof(buf);
+  if (RegGetValueW(hRoot, nullptr, L"AgentToken", RRF_RT_REG_SZ, &type, buf, &size) == ERROR_SUCCESS) {
+    out.agentToken = narrow(buf);
+  }
   close();
   return !out.url.empty();
 }
@@ -103,10 +107,16 @@ static bool write_machine_server_config(const Report::ServerConfig& cfg) {
   ok = ok && (RegSetValueExW(hRoot, L"ManagerSkipCertVerify", 0, REG_DWORD,
       (const BYTE*)&oneOrZero, sizeof(oneOrZero)) == ERROR_SUCCESS);
 
-  // Clear stale agent token and pairing secret from any previous manager
-  // enrollment so the service's heartbeat/WS loop does not present a token
-  // the new manager has no record of (which causes a 401 rejection).
-  RegDeleteValueW(hRoot, L"AgentToken");
+  if (!cfg.agentToken.empty()) {
+    const std::wstring wToken = widen(cfg.agentToken);
+    ok = ok && (RegSetValueExW(hRoot, L"AgentToken", 0, REG_SZ,
+        (const BYTE*)wToken.c_str(), (DWORD)((wToken.size() + 1) * sizeof(wchar_t))) == ERROR_SUCCESS);
+  } else {
+    RegDeleteValueW(hRoot, L"AgentToken");
+  }
+  // Pairing secrets are one-shot enrollment credentials. Do not preserve a
+  // stale secret when saving settings; cmd_set_server stores a supplied fresh
+  // --pairing-secret after this call.
   RegDeleteValueW(hRoot, L"PairingSecret");
 
   close();
@@ -568,6 +578,26 @@ int cmd_set_server(const Args& args) {
     if (cfg.url.empty()) throw std::runtime_error("--server-url is invalid");
     cfg.apiKey = args.serverApiKey;
     cfg.skipCertVerify = args.dontVerifyCert;
+
+    // Include the existing agent token only when saving the same Manager.
+    // Sending a stale token to a different Manager makes that Manager reject
+    // bootstrap registration because it has no record of the presented token.
+    {
+      Report::ServerConfig existing;
+      if (read_machine_server_config(existing) &&
+          normalize_server_url(existing.url) == cfg.url &&
+          !existing.agentToken.empty()) {
+        cfg.agentToken = existing.agentToken;
+      }
+      if (cfg.agentToken.empty() && !repoRoot.empty()) {
+        Report::ServerConfig repoExisting;
+        if (Report::ReadServerConfig(repoRoot, repoExisting) &&
+            normalize_server_url(repoExisting.url) == cfg.url &&
+            !repoExisting.agentToken.empty()) {
+          cfg.agentToken = repoExisting.agentToken;
+        }
+      }
+    }
 
     if (!args.telemetryOutput) {
       std::cout << "Testing connection to " << cfg.url << " ...";

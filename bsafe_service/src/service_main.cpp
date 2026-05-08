@@ -111,6 +111,7 @@ static std::thread g_pipeThread;
 static std::thread g_notifyPipeThread;
 static std::thread g_schedulerThread;
 static std::thread g_agentCommThread;
+static std::thread g_updateCheckThread;
 static std::mutex g_wsHandleMtx;
 static HINTERNET g_wsHandle = nullptr;
 struct PipeClientWorker {
@@ -764,6 +765,22 @@ static bool browse_path_is_allowed(const std::wstring& resolved, BrowsePolicy po
     if (outReasonCode) *outReasonCode = "error.browse.sensitive_path";
     return false;
   }
+
+  // UNC paths (\\server\share\...) are network shares, not local system
+  // directories. They are a primary backup destination and safe to browse
+  // in restricted mode (the agent only sees what the service account or
+  // stored credentials can reach). Do not treat Windows device namespaces
+  // such as \\?\C:\ or \\.\GLOBALROOT as UNC shares.
+  const bool isUncShare =
+      resolved.size() >= 5 &&
+      resolved[0] == L'\\' && resolved[1] == L'\\' &&
+      resolved[2] != L'?' && resolved[2] != L'.' &&
+      resolved.find(L'\\', 2) != std::wstring::npos;
+  const bool isExtendedUncShare =
+      resolved.size() > 8 &&
+      wstr_istarts_with(resolved, L"\\\\?\\UNC\\");
+  if (isUncShare || isExtendedUncShare)
+    return true;
 
   auto roots = enumerate_safe_browse_roots();
   for (const auto& r : roots) {
@@ -2394,7 +2411,7 @@ static bool get_json(const std::string& url, std::string& response, std::string&
 
 // Download URL to file using WinHTTP (TLS 1.2, optional cert bypass for self-signed Manager).
 static bool download_to_file_winhttp(const std::string& url, const fs::path& outFile, std::string& err,
-                                     const std::string& apiKeyHeader = "", bool skipCertVerify = false) {
+                                     const std::string& extraHeaders = "", bool skipCertVerify = false) {
   std::error_code ec;
   fs::create_directories(outFile.parent_path(), ec);
   URL_COMPONENTSW uc{};
@@ -2422,10 +2439,7 @@ static bool download_to_file_winhttp(const std::string& url, const fs::path& out
   HINTERNET req = WinHttpOpenRequest(con, L"GET", path, nullptr, WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES, https ? WINHTTP_FLAG_SECURE : 0);
   if (!req) { WinHttpCloseHandle(con); WinHttpCloseHandle(ses); err = "WinHttpOpenRequest failed"; return false; }
   if (https && skipCertVerify) winhttp_apply_cert_bypass(req);
-  std::wstring hdr;
-  if (!apiKeyHeader.empty()) {
-    hdr = L"X-Api-Key: " + widen_utf8(apiKeyHeader) + L"\r\n";
-  }
+  std::wstring hdr = extraHeaders.empty() ? std::wstring() : widen_utf8(extraHeaders);
   BOOL ok = WinHttpSendRequest(req, hdr.empty() ? WINHTTP_NO_ADDITIONAL_HEADERS : hdr.c_str(),
                                hdr.empty() ? 0 : (DWORD)-1L, WINHTTP_NO_REQUEST_DATA, 0, 0, 0);
   ok = ok && WinHttpReceiveResponse(req, nullptr);
@@ -2569,6 +2583,104 @@ static void post_manager_agent_log(const std::string& eventType,
   (void)post_json(server + "/api/agent_log", b.str(), resp, err, hdr);
 }
 
+static void notify_update_available(const std::string& currentVersion,
+                                    const UpdateState& st,
+                                    const std::string& channel,
+                                    const std::string& source) {
+  std::string to;
+  Smtp::Config cfg;
+  ReportEmailNotifyFlags nf{};
+  if (load_report_email_runtime_config(to, cfg, nf) && nf.updatesAvailable) {
+    std::ostringstream body;
+    body << "A new BSAFE update is available.\n\n";
+    body << "Current version: " << currentVersion << "\n";
+    body << "Available version: " << st.pendingVersion << "\n";
+    if (!channel.empty()) body << "Channel: " << channel << "\n";
+    if (!st.pendingNotes.empty()) body << "Notes: " << st.pendingNotes << "\n";
+    body << "Detected by: " << source << "\n";
+    body << "Time (UTC): " << now_iso_utc() << "\n";
+    send_report_email_async(to, cfg, "BSAFE Updates Available", body.str());
+  }
+
+  const std::string msg = st.pendingVersion.empty()
+      ? "BSAFE update available."
+      : "BSAFE update available: " + st.pendingVersion;
+  post_manager_agent_log("update_available", "warning", "update", "default", source,
+                         msg, "", 0, "", "", st.pendingNotes);
+}
+
+static void perform_manager_update_check(const std::string& source) {
+  std::string server = get_registry_string(HKEY_LOCAL_MACHINE, L"SOFTWARE\\bsafe\\Config", L"ManagerServerUrl", "");
+  std::string apiKey = get_registry_string(HKEY_LOCAL_MACHINE, L"SOFTWARE\\bsafe\\Config", L"ManagerApiKey", "");
+  if (trim_copy(server).empty() || trim_copy(apiKey).empty()) return;
+  if (!server.empty() && server.back() == '/') server.pop_back();
+  server = ensure_manager_https(server);
+
+  const std::string currentVersion =
+      get_registry_string(HKEY_LOCAL_MACHINE, L"SOFTWARE\\bsafe\\Config", L"InstalledVersion", BSAFE_VERSION_DEFAULT);
+  const std::string channel =
+      get_registry_string(HKEY_LOCAL_MACHINE, L"SOFTWARE\\bsafe\\Config", L"UpdateChannel", "stable");
+
+  std::ostringstream b;
+  b << "{\"licenseKey\":\"\",\"machineId\":\"" << json_escape(get_machine_id())
+    << "\",\"currentVersion\":\"" << json_escape(currentVersion)
+    << "\",\"channel\":\"" << json_escape(channel)
+    << "\",\"managed\":true"
+    << ",\"apiVersion\":\"" << json_escape(kUpdateApiVersion) << "\"}";
+
+  std::string resp, err;
+  if (!post_json(server + "/api/updates/check", b.str(), resp, err, build_agent_header_bundle(apiKey))) {
+    append_audit_log("auto update check failed: " + err, BsafeStructuredLog::Level::Warn);
+    return;
+  }
+  if (json_field(resp, "apiVersion") != kUpdateApiVersion || json_field(resp, "contract") != kUpdateCheckContract) {
+    append_audit_log("auto update check protocol mismatch", BsafeStructuredLog::Level::Warn);
+    return;
+  }
+
+  UpdateState st;
+  read_update_state(st);
+  st.pendingVersion = json_field(resp, "version");
+  st.pendingChannel = channel;
+  st.pendingUrl = json_field(resp, "downloadUrl");
+  st.pendingSha256 = json_field(resp, "sha256");
+  st.pendingNotes = json_field(resp, "notes");
+  st.lastPolicyMode = json_field(resp, "mode");
+  st.lastScheduleUtc = json_field(resp, "scheduleUtc");
+  write_update_state(st);
+
+  const bool updateAvailable =
+      (json_field(resp, "updateAvailable") == "true" || json_field(resp, "updateAvailable") == "1");
+  const std::string previousStatus = get_update_status();
+  set_update_status(updateAvailable ? "update_available" : "up_to_date");
+  if (updateAvailable && previousStatus != "update_available") {
+    notify_update_available(currentVersion, st, channel, source);
+  }
+}
+
+static int auto_update_interval_hours() {
+  int h = get_registry_int(HKEY_LOCAL_MACHINE, L"SOFTWARE\\bsafe\\Config", L"AutoUpdateCheckIntervalHours", 24);
+  if (h < 1) h = 1;
+  if (h > 168) h = 168;
+  return h;
+}
+
+static void update_check_loop() {
+  // Let service startup, Manager enrollment, and first heartbeat settle.
+  for (int i = 0; i < 180 && !g_stopping.load(); ++i) Sleep(1000);
+  while (!g_stopping.load()) {
+    try {
+      const bool enabled = parse_registry_bool(
+          get_registry_string(HKEY_LOCAL_MACHINE, L"SOFTWARE\\bsafe\\Config", L"AutoUpdateChecksEnabled", "1"), true);
+      if (enabled) perform_manager_update_check("auto");
+    } catch (...) {
+      append_audit_log("auto update check threw unexpected exception", BsafeStructuredLog::Level::Warn);
+    }
+    const int sleepSeconds = auto_update_interval_hours() * 60 * 60;
+    for (int i = 0; i < sleepSeconds && !g_stopping.load(); ++i) Sleep(1000);
+  }
+}
+
 struct MachineTelemetryState {
   uint64_t currentBytes = 0;
   uint64_t totalBytes = 0;
@@ -2601,6 +2713,94 @@ static std::vector<std::string> split_tabs(const std::string& s) {
 
 static uint64_t parse_u64_or_zero(const std::string& s) {
   try { return (uint64_t)std::stoull(s); } catch (...) { return 0; }
+}
+
+static std::string read_text_file_best_effort(const fs::path& p) {
+  HANDLE h = CreateFileW(p.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                         nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+  if (h == INVALID_HANDLE_VALUE) return "";
+  std::string out;
+  char buf[512];
+  for (;;) {
+    DWORD got = 0;
+    if (!ReadFile(h, buf, (DWORD)sizeof(buf), &got, nullptr) || got == 0) break;
+    out.append(buf, buf + got);
+    if (out.size() > 4096) break;
+  }
+  CloseHandle(h);
+  return out;
+}
+
+static bool try_parse_lock_field(const std::string& s, const char* key, std::string& out) {
+  std::istringstream iss(s);
+  std::string line;
+  const size_t klen = strlen(key);
+  while (std::getline(iss, line)) {
+    if (line.size() >= klen && line.compare(0, klen, key) == 0 &&
+        (line.size() == klen || line[klen] == '=')) {
+      out = (line.size() > klen + 1) ? line.substr(klen + 1) : "";
+      while (!out.empty() && (out.back() == '\r' || out.back() == '\n')) out.pop_back();
+      return true;
+    }
+  }
+  return false;
+}
+
+static bool try_parse_lock_pid(const std::string& s, DWORD& pidOut) {
+  std::string v;
+  if (!try_parse_lock_field(s, "pid", v)) return false;
+  try {
+    unsigned long pid = std::stoul(v);
+    pidOut = (DWORD)pid;
+    return true;
+  } catch (...) {
+    return false;
+  }
+}
+
+static uint64_t process_start_time_100ns(DWORD pid) {
+  HANDLE h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+  if (!h) return 0;
+  FILETIME ftCreate{}, ftExit{}, ftKernel{}, ftUser{};
+  const bool ok = GetProcessTimes(h, &ftCreate, &ftExit, &ftKernel, &ftUser) != FALSE;
+  CloseHandle(h);
+  if (!ok) return 0;
+  ULARGE_INTEGER u{};
+  u.LowPart = ftCreate.dwLowDateTime;
+  u.HighPart = ftCreate.dwHighDateTime;
+  return (uint64_t)u.QuadPart;
+}
+
+static bool lock_mtime_is_stale(const fs::path& lockPath) {
+  std::error_code ec;
+  auto t = fs::last_write_time(lockPath, ec);
+  if (ec) return false;
+  auto now = decltype(t)::clock::now();
+  auto age = std::chrono::duration_cast<std::chrono::seconds>(now - t).count();
+  return age > 5 * 60;
+}
+
+static bool lock_owner_is_live(const std::string& lockText, const fs::path& lockPath) {
+  std::string host;
+  if (try_parse_lock_field(lockText, "host", host) && !host.empty()) {
+    if (lower_ascii_copy(host) != lower_ascii_copy(get_machine_label())) {
+      return !lock_mtime_is_stale(lockPath);
+    }
+  }
+
+  DWORD pid = 0;
+  if (!try_parse_lock_pid(lockText, pid)) return false;
+  HANDLE h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+  if (!h) return false;
+  DWORD code = 0;
+  const bool running = GetExitCodeProcess(h, &code) && code == STILL_ACTIVE;
+  CloseHandle(h);
+  if (!running) return false;
+  std::string startText;
+  if (!try_parse_lock_field(lockText, "start", startText)) return true;
+  const uint64_t recordedStart = parse_u64_or_zero(startText);
+  const uint64_t actualStart = process_start_time_100ns(pid);
+  return actualStart == 0 || actualStart == recordedStart;
 }
 
 static bool is_backup_data_phase(const std::string& phase) {
@@ -2677,6 +2877,14 @@ static bool stderr_line_is_recoverable_usn_noise(const std::string& lineIn) {
   return line.find("Falling back") != std::string::npos;
 }
 
+static bool stderr_line_is_nonfatal_backup_noise(const std::string& lineIn) {
+  const std::string line = trim_copy(lineIn);
+  if (line.empty()) return true;
+  if (stderr_line_is_recoverable_usn_noise(line)) return true;
+  return line.find("WARNING: Literal --password on the command line is visible") != std::string::npos ||
+         line.find("WARN [backup] WARNING: Literal --password on the command line is visible") != std::string::npos;
+}
+
 static std::string pick_backup_failure_stderr_summary(const std::string& stderrText) {
   const std::string t = trim_copy(stderrText);
   if (t.empty()) return {};
@@ -2691,7 +2899,7 @@ static std::string pick_backup_failure_stderr_summary(const std::string& stderrT
   }
   if (lines.empty()) return {};
   if (lines.size() == 1) {
-    if (stderr_line_is_recoverable_usn_noise(lines[0])) return {};
+    if (stderr_line_is_nonfatal_backup_noise(lines[0])) return {};
     return lines[0];
   }
 
@@ -2708,16 +2916,16 @@ static std::string pick_backup_failure_stderr_summary(const std::string& stderrT
     if (u.find("RUNTIME_ERROR") != std::string::npos || u.find("STD::EXCEPTION") != std::string::npos) return lines[i];
   }
   for (int i = (int)lines.size() - 1; i >= 0; --i) {
-    if (!stderr_line_is_recoverable_usn_noise(lines[i])) return lines[i];
+    if (!stderr_line_is_nonfatal_backup_noise(lines[i])) return lines[i];
   }
-  bool all_usn_noise = true;
+  bool all_nonfatal_noise = true;
   for (const auto& ln : lines) {
-    if (!stderr_line_is_recoverable_usn_noise(ln)) {
-      all_usn_noise = false;
+    if (!stderr_line_is_nonfatal_backup_noise(ln)) {
+      all_nonfatal_noise = false;
       break;
     }
   }
-  if (all_usn_noise) return {};
+  if (all_nonfatal_noise) return {};
   return lines.back();
 }
 
@@ -2727,13 +2935,12 @@ static std::string backup_final_error_message(const BsafeCore::ExecResult& r, co
                                               const std::string& telemetryError) {
   const std::string tel = trim_copy(telemetryError);
   const std::string stderrTrim = trim_copy(stderrText);
+  if (!tel.empty()) return tel;
   if (!stderrTrim.empty()) {
     const std::string summary = pick_backup_failure_stderr_summary(stderrText);
     if (!summary.empty()) return summary;
-    if (!tel.empty()) return tel;
     // Stderr was only recoverable USN fallback lines (or unparsed); do not treat as root cause.
   }
-  if (!tel.empty()) return tel;
   if (r.exitCode == 0 || r.exitCode == 130) return {};
   if (r.timedOut || r.exitCode == 124)
     return "Backup wait limit was reached or the process was stopped (exit 124). If the Raw log ends at "
@@ -2754,6 +2961,12 @@ static void try_remove_repo_lock(const std::wstring& repoPath) {
     for (int i = 0; i < 5; ++i) {
       std::error_code ec;
       if (!fs::exists(lockPath, ec)) return;
+      const std::string lockText = read_text_file_best_effort(lockPath);
+      if (lock_owner_is_live(lockText, lockPath)) {
+        append_audit_log("try_remove_repo_lock: repo.lock owner is still running; leaving lock in place",
+                         BsafeStructuredLog::Level::Warn);
+        return;
+      }
       if (fs::remove(lockPath, ec)) {
         append_audit_log("try_remove_repo_lock: removed stale repo.lock");
         return;
@@ -2761,6 +2974,49 @@ static void try_remove_repo_lock(const std::wstring& repoPath) {
       Sleep(100);
     }
   } catch (...) {}
+}
+
+static void try_remove_bst_lock(const std::wstring& repoPath) {
+  if (repoPath.empty()) return;
+  try {
+    fs::path lockPath = fs::path(repoPath) / L"bsafe.bst.lock";
+    for (int i = 0; i < 5; ++i) {
+      std::error_code ec;
+      if (!fs::exists(lockPath, ec)) return;
+      if (fs::remove(lockPath, ec)) {
+        append_audit_log("try_remove_bst_lock: removed stale bsafe.bst.lock");
+        return;
+      }
+      Sleep(100);
+    }
+  } catch (...) {}
+}
+
+static void try_remove_repo_locks(const std::wstring& repoPath) {
+  try_remove_repo_lock(repoPath);
+  try_remove_bst_lock(repoPath);
+}
+
+static bool store_repo_encrypt_password_from_ipc(const BsafeIpc::Message& req, const std::wstring& repo) {
+  if (repo.empty()) return false;
+  const std::string passwordUtf8 = BsafeIpc::get(req, "password");
+  if (passwordUtf8.empty()) return false;
+  return BsafeCore::SetRepoEncryptPassword(repo, widen_utf8(passwordUtf8));
+}
+
+static BsafeIpc::Message make_result(bool ok, const std::string& msg, const std::string& out,
+                                     int exitCode, const std::string& errorCode);
+
+static bool encrypted_plan_password_available(const BsafeIpc::Message& req, const std::wstring& repo) {
+  if (!BsafeIpc::get(req, "password").empty()) return true;
+  return !repo.empty() && BsafeCore::HasRepoEncryptPassword(repo);
+}
+
+static BsafeIpc::Message encrypted_plan_password_required_result() {
+  return make_result(false,
+                     "Encryption is enabled but no password is stored on this agent. Enter the encryption password "
+                     "when saving the plan so scheduled and manager-run backups can unlock the repo.",
+                     "", 2, "error.backup.encryption_password_missing");
 }
 
 static void run_scheduled_plan_worker(ScheduledPlan p) {
@@ -2874,7 +3130,7 @@ static void run_scheduled_plan_worker(ScheduledPlan p) {
     r = run_with_watchdog(retryArgs, false, retrySnapshotStall);
   }
   clear_pause_events();
-  try_remove_repo_lock(p.repo);
+  try_remove_repo_locks(p.repo);
   {
     std::lock_guard<std::mutex> lock(g_stateMtx);
     g_lastOutput = r.output + (r.error.empty() ? "" : ("\n" + r.error));
@@ -2888,7 +3144,7 @@ static void run_scheduled_plan_worker(ScheduledPlan p) {
     rs.lastRunUtc = now_iso_utc();
     rs.lastResult = (r.exitCode == 0) ? "success" : (cancelled ? "cancelled" : "failure");
     rs.lastExitCode = r.exitCode;
-    rs.lastError = (r.exitCode == 0) ? trim_copy(r.error) : finalErr;
+    rs.lastError = (r.exitCode == 0) ? std::string() : finalErr;
   }
   {
     std::lock_guard<std::mutex> lock(g_activityMtx);
@@ -2931,7 +3187,7 @@ static void run_scheduled_plan(const ScheduledPlan& p) {
   t.detach();
 }
 
-static void run_plan_run_worker(std::wstring repo, std::string planName, std::string password) {
+static void run_plan_run_worker(std::wstring repo, std::string planName) {
   bool expected = false;
   if (!g_backupRunning.compare_exchange_strong(expected, true)) {
     append_audit_log("plan_run: skip plan=" + planName + " (backup already running)", BsafeStructuredLog::Level::Warn);
@@ -2972,10 +3228,6 @@ static void run_plan_run_worker(std::wstring repo, std::string planName, std::st
   if (!pauseToken.empty()) {
     args.push_back(L"--pause-token");
     args.push_back(widen_utf8(pauseToken));
-  }
-  if (!password.empty()) {
-    args.push_back(L"--password");
-    args.push_back(L"literal:" + widen_utf8(password));
   }
   auto run_with_watchdog = [&](const std::vector<std::wstring>& runArgs, bool enableSnapshotStallWatchdog, bool& snapshotStallTriggered) {
     snapshotStallTriggered = false;
@@ -3040,7 +3292,7 @@ static void run_plan_run_worker(std::wstring repo, std::string planName, std::st
     r = run_with_watchdog(retryArgs, false, retrySnapshotStall);
   }
   clear_pause_events();
-  try_remove_repo_lock(repo);
+  try_remove_repo_locks(repo);
   {
     std::lock_guard<std::mutex> lock(g_stateMtx);
     g_lastOutput = r.output + (r.error.empty() ? "" : ("\n" + r.error));
@@ -3062,7 +3314,7 @@ static void run_plan_run_worker(std::wstring repo, std::string planName, std::st
     rs.lastRunUtc = now_iso_utc();
     rs.lastResult = (r.exitCode == 0) ? "success" : (cancelled ? "cancelled" : "failure");
     rs.lastExitCode = r.exitCode;
-    rs.lastError = (r.exitCode == 0) ? trim_copy(r.error) : finalErr;
+    rs.lastError = (r.exitCode == 0) ? std::string() : finalErr;
   }
   std::string st = (r.exitCode == 0) ? "success" : (cancelled ? "cancelled" : "failure");
   std::string endPhase = (r.exitCode == 0) ? "completed" : (cancelled ? "cancelled" : "failed");
@@ -3166,6 +3418,8 @@ static std::string redact_license_key_args(std::string args) {
   };
   mask_after_token("--license-key");
   mask_after_equals("--license-key=");
+  mask_after_token("--password");
+  mask_after_equals("--password=");
   return args;
 }
 
@@ -3577,7 +3831,7 @@ static BsafeIpc::Message handle_request(const BsafeIpc::Message& req) {
         []() { return g_stopping.load() || g_cliCancelRequested.load(); });
     g_cliCancelRequested.store(false);
     if (op == "backup" || op == "gc" || op == "repack")
-      try_remove_repo_lock(get_arg_value(wargs, L"--repo"));
+      try_remove_repo_locks(get_arg_value(wargs, L"--repo"));
     std::string capturedOutput;
     {
       std::lock_guard<std::mutex> lock(g_stateMtx);
@@ -3661,7 +3915,7 @@ static BsafeIpc::Message handle_request(const BsafeIpc::Message& req) {
     set_update_status("checking");
     std::string apiKey = get_registry_string(HKEY_LOCAL_MACHINE, L"SOFTWARE\\bsafe\\Config", L"ManagerApiKey", "");
     std::string updateCheckHeaders;
-    if (!apiKey.empty()) updateCheckHeaders = "x-api-key: " + apiKey + "\r\n";
+    if (!apiKey.empty()) updateCheckHeaders = build_agent_header_bundle(apiKey);
     if (!post_json(server + "/api/updates/check", b.str(), resp, err, updateCheckHeaders)) {
       set_update_status("check_failed");
       return make_result(false, "update check failed: " + err, resp, 2, "error.update.check_failed");
@@ -3697,19 +3951,7 @@ static BsafeIpc::Message handle_request(const BsafeIpc::Message& req) {
     const std::string previousStatus = get_update_status();
     set_update_status(updateAvailable ? "update_available" : "up_to_date");
     if (updateAvailable && previousStatus != "update_available") {
-      std::string to;
-      Smtp::Config cfg;
-      ReportEmailNotifyFlags nf{};
-      if (load_report_email_runtime_config(to, cfg, nf) && nf.updatesAvailable) {
-        std::ostringstream body;
-        body << "A new BSAFE update is available.\n\n";
-        body << "Current version: " << currentVersion << "\n";
-        body << "Available version: " << st.pendingVersion << "\n";
-        if (!st.pendingChannel.empty()) body << "Channel: " << st.pendingChannel << "\n";
-        if (!st.pendingNotes.empty()) body << "Notes: " << st.pendingNotes << "\n";
-        body << "Time (UTC): " << now_iso_utc() << "\n";
-        send_report_email_async(to, cfg, "BSAFE Updates Available", body.str());
-      }
+      notify_update_available(currentVersion, st, channel, "manual");
     }
     BsafeIpc::Message out = make_result(true, "update check complete", resp, 0);
     out.fields["correlationId"] = requestId;
@@ -3728,18 +3970,19 @@ static BsafeIpc::Message handle_request(const BsafeIpc::Message& req) {
     fs::path msi = updater_dir() / widen_utf8("bsafe_agent.msi");
     std::string err;
     set_update_status("downloading");
-    std::string downloadApiKey;
+    std::string downloadHeaders;
     if (!server.empty() && server.back() == '/') server.pop_back();
     bool skipCert = false;
     if (!server.empty() && st.pendingUrl.size() >= server.size()) {
       std::string u = st.pendingUrl;
       if (_stricmp(u.substr(0, server.size()).c_str(), server.c_str()) == 0 &&
           (u.size() == server.size() || u[server.size()] == '/' || u[server.size()] == '?')) {
-        downloadApiKey = get_registry_string(HKEY_LOCAL_MACHINE, L"SOFTWARE\\bsafe\\Config", L"ManagerApiKey", "");
+        const std::string managerApiKey = get_registry_string(HKEY_LOCAL_MACHINE, L"SOFTWARE\\bsafe\\Config", L"ManagerApiKey", "");
+        if (!managerApiKey.empty()) downloadHeaders = build_agent_header_bundle(managerApiKey);
         skipCert = get_manager_skip_cert_verify();
       }
     }
-    bool downloaded = download_to_file_winhttp(st.pendingUrl, msi, err, downloadApiKey, skipCert);
+    bool downloaded = download_to_file_winhttp(st.pendingUrl, msi, err, downloadHeaders, skipCert);
     if (!downloaded) {
       st.lastError = err;
       write_update_state(st);
@@ -3873,7 +4116,10 @@ static BsafeIpc::Message handle_request(const BsafeIpc::Message& req) {
         << "\",\"correlationId\":\"" << json_escape(requestId)
         << "\",\"apiVersion\":\"" << json_escape(kUpdateApiVersion) << "\"}";
       std::string rep, e2;
-      (void)post_json(server + "/api/updates/report", b.str(), rep, e2);
+      std::string reportHeaders;
+      const std::string apiKey = get_registry_string(HKEY_LOCAL_MACHINE, L"SOFTWARE\\bsafe\\Config", L"ManagerApiKey", "");
+      if (!apiKey.empty()) reportHeaders = build_agent_header_bundle(apiKey);
+      (void)post_json(server + "/api/updates/report", b.str(), rep, e2, reportHeaders);
     }
     return make_result(true, "update applied", out, 0);
   }
@@ -4291,6 +4537,8 @@ static BsafeIpc::Message handle_request(const BsafeIpc::Message& req) {
     if (!repo.empty()) remember_schedule_repo(repo);
     std::string encStr = BsafeIpc::get(req, "encrypt", "0");
     bool encrypt = (encStr == "1" || encStr == "yes" || encStr == "true");
+    if (encrypt && !encrypted_plan_password_available(req, repo))
+      return encrypted_plan_password_required_result();
     std::string noVssStr = BsafeIpc::get(req, "noVss", "0");
     bool noVss = (noVssStr == "1" || noVssStr == "yes" || noVssStr == "true");
     std::string includeTransientStr = BsafeIpc::get(req, "includeTransient", "0");
@@ -4300,7 +4548,16 @@ static BsafeIpc::Message handle_request(const BsafeIpc::Message& req) {
                                 widen_utf8(BsafeIpc::get(req, "volume")),
                                 widen_utf8(BsafeIpc::get(req, "scheduleMode")),
                                 widen_utf8(BsafeIpc::get(req, "scheduleTimeUtc")), encrypt, noVss, includeTransient);
-    if (r.exitCode == 0) remember_schedule_repo(repo);
+    try_remove_repo_locks(repo);
+    if (r.exitCode == 0) {
+      remember_schedule_repo(repo);
+      if (encrypt && !BsafeIpc::get(req, "password").empty()) {
+        if (store_repo_encrypt_password_from_ipc(req, repo))
+          append_audit_log("plan_add: stored repo encryption password for scheduled/remote runs", BsafeStructuredLog::Level::Info);
+        else
+          append_audit_log("plan_add: failed to store repo encryption password", BsafeStructuredLog::Level::Warn);
+      }
+    }
     if (r.exitCode == 0) {
       std::string to;
       Smtp::Config cfg;
@@ -4375,6 +4632,8 @@ static BsafeIpc::Message handle_request(const BsafeIpc::Message& req) {
     const std::wstring scheduleMode = widen_utf8(BsafeIpc::get(req, "scheduleMode"));
     const std::wstring scheduleTimeUtc = widen_utf8(BsafeIpc::get(req, "scheduleTimeUtc"));
     std::string encStr = BsafeIpc::get(req, "encrypt", "");
+    if ((encStr == "1" || encStr == "yes" || encStr == "true") && !encrypted_plan_password_available(req, repo))
+      return encrypted_plan_password_required_result();
     if (encStr == "1" || encStr == "yes" || encStr == "true") args.push_back(L"--encrypt");
     else if (encStr == "0" || encStr == "no" || encStr == "false") args.push_back(L"--no-encrypt");
     std::string includeTransientStr = BsafeIpc::get(req, "includeTransient", "");
@@ -4395,7 +4654,16 @@ static BsafeIpc::Message handle_request(const BsafeIpc::Message& req) {
     if (!scheduleMode.empty()) { args.push_back(L"--schedule-mode"); args.push_back(scheduleMode); }
     if (!scheduleTimeUtc.empty()) { args.push_back(L"--schedule-time"); args.push_back(scheduleTimeUtc); }
     auto r = BsafeCore::RunBsafe(args);
-    if (r.exitCode == 0) remember_schedule_repo(repo);
+    try_remove_repo_locks(repo);
+    if (r.exitCode == 0) {
+      remember_schedule_repo(repo);
+      if ((encStr == "1" || encStr == "yes" || encStr == "true") && !BsafeIpc::get(req, "password").empty()) {
+        if (store_repo_encrypt_password_from_ipc(req, repo))
+          append_audit_log("plan_update: stored repo encryption password for scheduled/remote runs", BsafeStructuredLog::Level::Info);
+        else
+          append_audit_log("plan_update: failed to store repo encryption password", BsafeStructuredLog::Level::Warn);
+      }
+    }
     if (r.exitCode == 0) {
       std::string to;
       Smtp::Config cfg;
@@ -4420,6 +4688,7 @@ static BsafeIpc::Message handle_request(const BsafeIpc::Message& req) {
   if (req.verb == "plan_delete") {
     const std::wstring repo = widen_utf8(BsafeIpc::get(req, "repo"));
     auto r = BsafeCore::RunBsafe({L"plan-delete", L"--repo", repo, L"--name", widen_utf8(BsafeIpc::get(req, "name"))});
+    try_remove_repo_locks(repo);
     if (r.exitCode == 0 && !repo.empty()) {
       auto pl = BsafeCore::PlanList(repo);
       if (pl.exitCode == 0 && trim_copy(pl.output).empty()) {
@@ -4464,6 +4733,16 @@ static BsafeIpc::Message handle_request(const BsafeIpc::Message& req) {
         return make_result(false, preErr, "", 2, "error.plan.run");
       }
     }
+    if (!password.empty()) {
+      if (!BsafeCore::SetRepoEncryptPassword(repo, widen_utf8(password))) {
+        SecureZeroMemory(password.data(), password.size());
+        password.clear();
+        return make_result(false, "failed to store encryption password for this repo", "", 2,
+                           "error.backup.encryption_password_store_failed");
+      }
+      SecureZeroMemory(password.data(), password.size());
+      password.clear();
+    }
     if (g_backupRunning.load()) {
       return make_result(false, "backup already running", "Another backup is already in progress. Cancel it first or wait for it to finish.", 1, "error.backup.concurrent");
     }
@@ -4477,7 +4756,7 @@ static BsafeIpc::Message handle_request(const BsafeIpc::Message& req) {
       g_activity.planName = name;
       g_activity.source = "manual";
     }
-    std::thread t(run_plan_run_worker, repo, name, password);
+    std::thread t(run_plan_run_worker, repo, name);
     t.detach();
     return make_result(true, "backup started", "Backup is running. Poll activity_status for progress.", 0);
   }
@@ -5583,7 +5862,7 @@ static void execute_remote_command_worker(std::string cmdId, std::string command
       []() { return g_stopping.load(); });
 
   if (op == "backup" || op == "gc" || op == "repack")
-    try_remove_repo_lock(get_arg_value(wargs, L"--repo"));
+    try_remove_repo_locks(get_arg_value(wargs, L"--repo"));
 
   std::string remoteCombinedOut;
   {
@@ -6145,6 +6424,7 @@ static void WINAPI service_main(DWORD, LPWSTR*) {
   g_notifyPipeThread = std::thread(notify_pipe_accept_loop);
   g_schedulerThread = std::thread(scheduler_loop);
   g_agentCommThread = std::thread(agent_comm_loop);
+  g_updateCheckThread = std::thread(update_check_loop);
   set_service_state(SERVICE_RUNNING);
 
   {
@@ -6187,6 +6467,7 @@ static void WINAPI service_main(DWORD, LPWSTR*) {
   joinThread(g_pipeThread);
   joinThread(g_schedulerThread);
   joinThread(g_agentCommThread);
+  joinThread(g_updateCheckThread);
 
   if (g_wakeTimer) { CloseHandle(g_wakeTimer); g_wakeTimer = nullptr; }
 
@@ -6301,6 +6582,7 @@ int wmain(int argc, wchar_t** argv) {
       g_notifyPipeThread = std::thread(notify_pipe_accept_loop);
       g_schedulerThread = std::thread(scheduler_loop);
       g_agentCommThread = std::thread(agent_comm_loop);
+      g_updateCheckThread = std::thread(update_check_loop);
       while (!g_stopping.load()) Sleep(250);
       wake_pipe_server_for_shutdown();
       wake_notify_pipe_for_shutdown();
@@ -6316,6 +6598,7 @@ int wmain(int argc, wchar_t** argv) {
       if (g_pipeThread.joinable()) g_pipeThread.join();
       if (g_schedulerThread.joinable()) g_schedulerThread.join();
       if (g_agentCommThread.joinable()) g_agentCommThread.join();
+      if (g_updateCheckThread.joinable()) g_updateCheckThread.join();
       if (g_wakeTimer) { CloseHandle(g_wakeTimer); g_wakeTimer = nullptr; }
       return 0;
     }

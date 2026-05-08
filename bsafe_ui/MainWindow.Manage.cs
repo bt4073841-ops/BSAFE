@@ -1329,17 +1329,19 @@ public partial class MainWindow
         _managerStatusText.Text = "Saving...";
         _managerStatusText.Foreground = new SolidColorBrush(System.Windows.Media.Color.FromArgb(180, 130, 140, 170));
 
-        var args = $"set-server --server-url \"{EscapeCliArg(url)}\"";
-        if (!string.IsNullOrWhiteSpace(apiKey)) args += $" --api-key \"{EscapeCliArg(apiKey)}\"";
-        if (ignoreCert) args += " --dont-verify-cert";
+        var cliArgs = $"set-server --server-url \"{EscapeCliArg(url)}\"";
+        if (!string.IsNullOrWhiteSpace(apiKey)) cliArgs += $" --api-key \"{EscapeCliArg(apiKey)}\"";
+        if (ignoreCert) cliArgs += " --dont-verify-cert";
 
-        var ok = await ExecuteIpcAsync("run_cli", new() { ["args"] = args });
-        _managerStatusText.Text = ok ? "Manager settings saved." : "Failed to save manager settings.";
+        var (ok, message) = await ExecuteIpcWithDetailAsync("run_cli", new() { ["args"] = cliArgs });
+
+        var friendlyError = ok ? null : CleanManagerError(message);
+        _managerStatusText.Text = ok ? "Manager settings saved." : (friendlyError ?? "Failed to save manager settings.");
         _managerStatusText.Foreground = new SolidColorBrush(ok
             ? System.Windows.Media.Color.FromArgb(230, 110, 231, 183)
             : System.Windows.Media.Color.FromArgb(230, 248, 113, 113));
-        AppendOutput(ok ? $"[{DateTime.Now:T}] [manager] Manager settings saved." : $"[{DateTime.Now:T}] [manager] Save failed. Check Logs for details.");
-        ShowFeedbackOnDispatcher(ok ? "Manager settings saved." : "Manager settings save failed. Check the Logs tab for details.", !ok);
+        AppendOutput(ok ? $"[{DateTime.Now:T}] [manager] Manager settings saved." : $"[{DateTime.Now:T}] [manager] Save failed: {message}");
+        ShowFeedbackOnDispatcher(ok ? "Manager settings saved." : (friendlyError ?? "Manager settings save failed. Check the Logs tab for details."), !ok);
         if (ok) _ = RefreshManagerStatusAsync();
     }
 
@@ -1394,6 +1396,22 @@ public partial class MainWindow
             AppendOutput($"[{DateTime.Now:T}] [manager] Connection failed: {msg}");
         }
         _statusText.Text = "Ready";
+    }
+
+    private static string? CleanManagerError(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw)) return null;
+        var msg = raw.Trim();
+        // Strip common CLI prefixes
+        foreach (var pfx in new[] { "ERROR: ", "error: ", "[bsafe] error: " })
+        {
+            if (msg.StartsWith(pfx, StringComparison.OrdinalIgnoreCase))
+            { msg = msg[pfx.Length..].TrimStart(); break; }
+        }
+        // Trim WinHTTP error codes like "(12175)" for cleaner display
+        msg = System.Text.RegularExpressions.Regex.Replace(msg, @"\s*\(\d{4,5}\)", "");
+        if (msg.Length > 160) msg = msg[..157] + "...";
+        return string.IsNullOrWhiteSpace(msg) ? null : msg;
     }
 
     private async Task ClearManagerSettingsAsync()
@@ -1615,12 +1633,18 @@ public partial class MainWindow
             }
 
             var updateAvailable = false;
+            var updateVersion = "";
+            var updateNotes = "";
             try
             {
                 using var doc = JsonDocument.Parse(output);
                 var root = doc.RootElement;
                 if (root.TryGetProperty("updateAvailable", out var avail))
                     updateAvailable = avail.ValueKind == JsonValueKind.True || (avail.ValueKind == JsonValueKind.String && (avail.GetString() == "true" || avail.GetString() == "1"));
+                if (root.TryGetProperty("version", out var versionEl))
+                    updateVersion = versionEl.GetString() ?? "";
+                if (root.TryGetProperty("notes", out var notesEl))
+                    updateNotes = notesEl.GetString() ?? "";
             }
             catch (Exception ex)
             {
@@ -1631,6 +1655,10 @@ public partial class MainWindow
 
             if (updateAvailable && _updateNowBtn != null)
             {
+                _updateStatusText.Text = string.IsNullOrWhiteSpace(updateVersion)
+                    ? "Update available."
+                    : $"Update available: {updateVersion}" + (string.IsNullOrWhiteSpace(updateNotes) ? "" : $" - {updateNotes}");
+                _updateStatusText.Visibility = Visibility.Visible;
                 _updateNowBtn.Visibility = Visibility.Visible;
             }
             else

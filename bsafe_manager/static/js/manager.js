@@ -1281,6 +1281,8 @@ function translateLogError(err) {
     return 'Permission denied. Check destination share write permissions.';
   if (t.indexOf('timeout') >= 0 || t.indexOf('timed out') >= 0)
     return 'Operation timed out. System or network may be under load.';
+  if (t.indexOf('no decryption key supplied') >= 0 || t.indexOf('missing --password') >= 0)
+    return 'Encryption password is not stored on the agent. Edit the plan, enter the encryption password, and save it again.';
   if (t.indexOf('encryption') >= 0 || t.indexOf('password') >= 0)
     return 'Encryption key issue. Check the plan password settings.';
   if (t.indexOf('cancelled') >= 0) return null;

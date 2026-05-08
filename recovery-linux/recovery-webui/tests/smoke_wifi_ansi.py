@@ -41,8 +41,17 @@ parsed_json = server._wifi_networks_from_json({
 check(parsed_json and parsed_json[0]["ssid"] == "BT", "json parser leaked ANSI into SSID")
 check(parsed_json and parsed_json[0]["security"] == "psk", "json parser leaked ANSI into security")
 
+parsed_iwd_json = server._wifi_networks_from_json({
+    "AvailableNetworks": [
+        {"Name": "Corp WiFi", "Type": "8021x", "SignalStrength": 70}
+    ]
+})
+check(parsed_iwd_json and parsed_iwd_json[0]["ssid"] == "Corp WiFi", "iwd JSON Name parse failed")
+check(parsed_iwd_json and parsed_iwd_json[0]["security"] == "8021x", "iwd JSON Type parse failed")
+
 source = SERVER.read_text(encoding="utf-8")
-check("_iwd_code, iwd_line, _ = run_system_argv" in source, "iwd systemctl result unpacking regressed")
+check("def _wifi_prepare_station()" in source, "Wi-Fi readiness helper missing")
+check('"rfkill", "unblock", "wifi"' in source, "Wi-Fi rfkill unblock missing")
 
 if errors:
     print("FAIL")

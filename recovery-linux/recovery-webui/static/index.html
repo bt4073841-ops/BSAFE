@@ -132,137 +132,69 @@
             <h3 class="recover-step-title" id="recover-s1-title">Browse files</h3>
             <button type="button" class="btn ghost small" id="recover-back-home">&#8249; Actions</button>
           </div>
-          <div class="recover-glass-panel">
-            <button type="button" class="btn primary recover-browse-big" id="recover-btn-browse-bst">
-              Browse for backup file&#8230;
-            </button>
-            <p class="recover-or-row"><span class="recover-or-divider">or type a path</span></p>
-            <label class="recover-field-label" for="recover-backup-path">Backup path</label>
-            <input type="text" id="recover-backup-path" class="recover-field-input"
-              placeholder="D:\Backups  or  /media/bsafe/MY_USB/Backups" autocomplete="off" />
-            <div class="recover-action-row">
-              <button type="button" class="btn" id="recover-btn-apply-path">Use this path</button>
-              <button type="button" class="btn ghost small" id="recover-btn-clear-path">Clear</button>
-            </div>
-            <!-- Repo password is a property of the REPO, not of any single
-                 operation, so we collect it here on step 1 and have browse,
-                 get, restore, and verify all consume it from the same
-                 #recover-repo-pw input. Operation-specific password fields
-                 (restore-pw, verify-pw, get-pw) still exist below for
-                 backwards-compatible CLI calls but mirror this value. -->
-            <label class="recover-field-label" for="recover-repo-pw" style="margin-top:1rem">
-              Encrypted backup password (optional)
-            </label>
-            <!-- type="text" + CSS masking (not type="password"): embedded browsers
-                 and password-manager extensions often attach an invisible capture
-                 layer on password fields, which looks like a normal input but
-                 never shows a caret and ignores keystrokes. This field is only
-                 for the BSAFE repo key on localhost, so masking via
-                 -webkit-text-security is enough for shoulder-surfing. -->
-            <input
-              type="text"
-              id="recover-repo-pw"
-              class="recover-field-input recover-secret-masked"
-              autocomplete="off"
-              autocapitalize="off"
-              autocorrect="off"
-              spellcheck="false"
-              inputmode="text"
-              data-lpignore="true"
-              data-1p-ignore=""
-              data-bwignore="true"
-              placeholder="Leave blank for unencrypted backups"
-            />
-            <p class="hint" style="margin:0.3rem 0 0;font-size:0.78rem">
-              Used by browse, restore, verify, and extract. Required for repos created with the encrypted-chunks option.
-            </p>
-          </div>
-          <div class="recover-glass-panel recover-network-panel">
-            <p class="recover-network-heading">Connect to a network backup location</p>
-            <div class="recover-network-tabs">
-              <button type="button" class="recover-network-tab active" data-net-tab="smb">SMB / CIFS</button>
-              <button type="button" class="recover-network-tab" data-net-tab="ftp">FTP</button>
-              <button type="button" class="recover-network-tab" data-net-tab="http">HTTP / HTTPS</button>
-            </div>
-            <div class="recover-network-body" id="recover-net-smb">
-              <p class="hint" style="margin-top:0.3rem">Mount a Windows share or NAS. The path is filled automatically after connecting.</p>
-              <label class="recover-field-label" for="recover-smb-share">Share</label>
-              <input type="text" id="recover-smb-share" class="recover-field-input"
-                placeholder="//SERVER/Share  or  \\SERVER\Share" autocomplete="off" />
-              <label class="recover-field-label" for="recover-smb-user">User (blank for guest)</label>
-              <input type="text" id="recover-smb-user" class="recover-field-input"
-                placeholder="DOMAIN\user" autocomplete="username" />
-              <label class="recover-field-label" for="recover-smb-pass">Password</label>
-              <input
-                type="text"
-                id="recover-smb-pass"
-                class="recover-field-input recover-secret-masked"
-                autocomplete="off"
-                inputmode="text"
-                data-lpignore="true"
-                data-1p-ignore=""
-                data-bwignore="true"
-              />
-              <div class="recover-action-row">
-                <button type="button" class="btn" id="recover-btn-smb">Connect</button>
+          <div class="recover-glass-panel fb-panel">
+            <div class="fb-layout">
+              <aside class="fb-sidebar" id="fb-sidebar">
+                <div class="fb-sidebar__group">
+                  <h4 class="fb-sidebar__heading">Local Drives</h4>
+                  <div class="fb-sidebar__items" id="fb-local-items"></div>
+                </div>
+                <div class="fb-sidebar__group">
+                  <h4 class="fb-sidebar__heading">USB</h4>
+                  <div class="fb-sidebar__items" id="fb-usb-items"></div>
+                </div>
+                <div class="fb-sidebar__group">
+                  <h4 class="fb-sidebar__heading">Microsoft (SMB)</h4>
+                  <div class="fb-sidebar__items" id="fb-smb-items"></div>
+                  <button type="button" class="fb-sidebar__add" id="fb-smb-add">+ Connect share</button>
+                </div>
+                <div class="fb-sidebar__group">
+                  <h4 class="fb-sidebar__heading">FTP</h4>
+                  <div class="fb-sidebar__items" id="fb-ftp-items"></div>
+                  <button type="button" class="fb-sidebar__add" id="fb-ftp-add">+ Connect FTP</button>
+                </div>
+                <div class="fb-sidebar__group">
+                  <h4 class="fb-sidebar__heading">HTTP</h4>
+                  <div class="fb-sidebar__items" id="fb-http-items"></div>
+                  <button type="button" class="fb-sidebar__add" id="fb-http-add">+ Connect HTTP</button>
+                </div>
+              </aside>
+              <div class="fb-main">
+                <div class="fb-toolbar">
+                  <input type="text" id="fb-path-bar" class="recover-field-input fb-path-bar"
+                    placeholder="Path" autocomplete="off" />
+                  <button type="button" class="btn small" id="fb-go">Go</button>
+                </div>
+                <div id="fb-connect-form" class="fb-connect-form hidden">
+                  <input type="text" id="fb-connect-url" class="recover-field-input" placeholder="Address" autocomplete="off" />
+                  <input type="text" id="fb-connect-user" class="recover-field-input" placeholder="Username (optional)" autocomplete="username" />
+                  <input type="text" id="fb-connect-pass" class="recover-field-input recover-secret-masked" placeholder="Password" autocomplete="off"
+                    inputmode="text" data-lpignore="true" data-1p-ignore="" data-bwignore="true" />
+                  <div class="fb-connect-form__actions">
+                    <button type="button" class="btn primary small" id="fb-connect-go">Connect</button>
+                    <button type="button" class="btn ghost small" id="fb-connect-cancel">Cancel</button>
+                  </div>
+                </div>
+                <div id="fb-status" class="hidden" aria-live="polite"></div>
+                <div id="fb-listing" class="fb-listing" aria-live="polite"></div>
               </div>
             </div>
-            <div class="recover-network-body hidden" id="recover-net-ftp">
-              <p class="hint" style="margin-top:0.3rem">Download the backup index from an FTP server. The repo is mirrored locally for restore.</p>
-              <label class="recover-field-label" for="recover-ftp-url">FTP URL</label>
-              <input type="text" id="recover-ftp-url" class="recover-field-input"
-                placeholder="ftp://server/path/to/Backups" autocomplete="off" />
-              <label class="recover-field-label" for="recover-ftp-user">User (blank for anonymous)</label>
-              <input type="text" id="recover-ftp-user" class="recover-field-input"
-                placeholder="ftpuser" autocomplete="username" />
-              <label class="recover-field-label" for="recover-ftp-pass">Password</label>
-              <input
-                type="text"
-                id="recover-ftp-pass"
-                class="recover-field-input recover-secret-masked"
-                autocomplete="off"
-                inputmode="text"
-                data-lpignore="true"
-                data-1p-ignore=""
-                data-bwignore="true"
-              />
-              <div class="recover-action-row">
-                <button type="button" class="btn" id="recover-btn-ftp">Connect</button>
+            <div class="fb-footer">
+              <label class="recover-field-label" for="recover-backup-path">Selected path</label>
+              <div class="recover-action-row" style="gap:0.4rem">
+                <input type="text" id="recover-backup-path" class="recover-field-input" style="flex:1"
+                  placeholder="/media/bsafe/MY_USB/Backups" autocomplete="off" />
+                <button type="button" class="btn" id="recover-btn-apply-path">Use</button>
+                <button type="button" class="btn ghost small" id="recover-btn-clear-path">Clear</button>
               </div>
+              <label class="recover-field-label" for="recover-repo-pw" style="margin-top:0.5rem">
+                Encrypted backup password (optional)
+              </label>
+              <input type="text" id="recover-repo-pw" class="recover-field-input recover-secret-masked"
+                autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" inputmode="text"
+                data-lpignore="true" data-1p-ignore="" data-bwignore="true"
+                placeholder="Leave blank for unencrypted backups" />
             </div>
-            <div class="recover-network-body hidden" id="recover-net-http">
-              <p class="hint" style="margin-top:0.3rem">Download backup from an HTTP or HTTPS file server. Directory listing must be enabled on the server.</p>
-              <label class="recover-field-label" for="recover-http-url">URL</label>
-              <input type="text" id="recover-http-url" class="recover-field-input"
-                placeholder="https://server/backups/MyMachine" autocomplete="off" />
-              <label class="recover-field-label" for="recover-http-user">User (blank if none)</label>
-              <input type="text" id="recover-http-user" class="recover-field-input"
-                placeholder="user" autocomplete="username" />
-              <label class="recover-field-label" for="recover-http-pass">Password</label>
-              <input
-                type="text"
-                id="recover-http-pass"
-                class="recover-field-input recover-secret-masked"
-                autocomplete="off"
-                inputmode="text"
-                data-lpignore="true"
-                data-1p-ignore=""
-                data-bwignore="true"
-              />
-              <div class="recover-action-row">
-                <button type="button" class="btn" id="recover-btn-http">Connect</button>
-              </div>
-            </div>
-          </div>
-          <div class="recover-glass-panel" id="recover-net-browser-panel">
-            <p class="recover-network-heading">Browse mounted locations</p>
-            <p class="hint" style="margin:0 0 0.5rem;font-size:0.82rem">
-              After connecting via SMB, FTP, or HTTP above, browse the mounted files here. You can also browse USB drives.
-            </p>
-            <div class="recover-action-row" style="margin-bottom:0.5rem">
-              <button type="button" class="btn" id="recover-net-browse-btn">Load locations</button>
-            </div>
-            <div id="recover-net-browser" class="recover-net-browser" aria-live="polite"></div>
           </div>
           <div class="recover-step-foot hidden" id="recover-s1-foot">
             <div class="recover-step-foot__inner">
@@ -535,7 +467,7 @@
     <section id="panel-disks" class="panel hidden" aria-label="Disk tools">
       <h2>Disk tools</h2>
       <p class="hint">
-        View disks and partitions in the same layout as on other BSAFE recovery consoles. If a disk shows "No partition table", initialize it with GPT or MBR before creating partitions. Creating, deleting, initializing, or formatting removes data on the target device. You must type the exact confirmation phrase for each destructive step. Disks that host this recovery session cannot be repartitioned here; unmount other volumes before formatting them.
+        Use the visual disk map to see partitions and free space, then choose the action you need. Common actions are shown first; destructive or specialist options are behind confirmations. Disks that host this recovery session cannot be repartitioned here; unmount other volumes before formatting or resizing them.
       </p>
       <div class="row-btns">
         <button type="button" class="btn primary" id="disks-refresh">Refresh layout</button>

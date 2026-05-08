@@ -53,24 +53,25 @@ static fs::path bst_lock_path(const fs::path& repoRoot) {
 // lock, another BSAFE entrypoint (or admin tool) could race the mutator.
 class BstFileLock {
  public:
-  explicit BstFileLock(const fs::path& repoRoot) {
+  explicit BstFileLock(const fs::path& repoRoot) : lockPath_(bst_lock_path(repoRoot)) {
     ensure_dir(repoRoot);
-    const fs::path lp = bst_lock_path(repoRoot);
     // Open or create the lock file; allow shared access for the handle so
     // other processes can also open it and contend on LockFileEx.
-    h_.reset(CreateFileW(lp.c_str(), GENERIC_READ | GENERIC_WRITE,
-                          FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+    // Do not share delete access: the last releaser removes the marker file,
+    // but deletion must fail while another process is holding or waiting on it.
+    h_.reset(CreateFileW(lockPath_.c_str(), GENERIC_READ | GENERIC_WRITE,
+                          FILE_SHARE_READ | FILE_SHARE_WRITE,
                           nullptr, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL | FILE_ATTRIBUTE_HIDDEN, nullptr));
     if (!h_) return;
     OVERLAPPED ov{};
     // Lock a single byte at offset 0; 60s timeout total via 600 retries x 100ms.
     for (int i = 0; i < 600; ++i) {
-      if (LockFileEx(h_.get(), LOCKFILE_EXCLUSIVE_LOCK, 0, 1, 0, &ov)) {
+      if (LockFileEx(h_.get(), LOCKFILE_EXCLUSIVE_LOCK | LOCKFILE_FAIL_IMMEDIATELY, 0, 1, 0, &ov)) {
         held_ = true;
         return;
       }
       DWORD err = GetLastError();
-      if (err != ERROR_LOCK_VIOLATION && err != ERROR_IO_PENDING) break;
+      if (err != ERROR_LOCK_VIOLATION) break;
       ::Sleep(100);
     }
   }
@@ -79,12 +80,19 @@ class BstFileLock {
       OVERLAPPED ov{};
       UnlockFileEx(h_.get(), 0, 1, 0, &ov);
     }
+    h_.reset();
+    for (int i = 0; i < 5; ++i) {
+      std::error_code ec;
+      if (fs::remove(lockPath_, ec) || !fs::exists(lockPath_, ec)) return;
+      ::Sleep(50);
+    }
   }
   bool ok() const { return held_; }
   BstFileLock(const BstFileLock&) = delete;
   BstFileLock& operator=(const BstFileLock&) = delete;
 
  private:
+  fs::path lockPath_;
   UniqueHandle h_;
   bool held_ = false;
 };
@@ -859,7 +867,7 @@ fs::path RepoDatabasePath(const fs::path& repoRoot) {
 bool ReadRepoDatabaseXml(const fs::path& repoRoot, std::string& xmlOut) {
   std::lock_guard<std::mutex> lock(g_repoDbMtx);
   BstFileLock fl(repoRoot);
-  (void)fl;  // best-effort: even if cross-process lock fails (read-only volume), continue with in-process serialization.
+  if (!fl.ok()) return false;
   if (IsRepoEncrypted(repoRoot)) {
     std::string bin;
     const fs::path bse = encrypted_bse_path(repoRoot);
@@ -896,7 +904,7 @@ static bool ReadRepoDatabaseXmlUnlocked(const fs::path& repoRoot, std::string& x
 bool WriteRepoDatabaseXml(const fs::path& repoRoot, const std::string& xml) {
   std::lock_guard<std::mutex> lock(g_repoDbMtx);
   BstFileLock fl(repoRoot);
-  (void)fl;
+  if (!fl.ok()) return false;
   if (IsRepoEncrypted(repoRoot)) {
     std::string bin;
     if (!encrypt_bse_payload(repoRoot, xml, bin)) return false;
@@ -932,7 +940,7 @@ static bool MutateRepoDatabaseXmlLocked(
     const std::function<bool(std::string&)>& mutator) {
   std::lock_guard<std::mutex> lock(g_repoDbMtx);
   BstFileLock fl(repoRoot);
-  (void)fl;
+  if (!fl.ok()) return false;
   std::string xml;
   if (!ReadRepoDatabaseXmlUnlocked(repoRoot, xml)) {
     if (!seedIfMissing) return false;

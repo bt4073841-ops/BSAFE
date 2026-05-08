@@ -2603,6 +2603,8 @@ int cmd_backup(const Args& args) {
         run_gc_after_backup_if_requested(run);
       }
     } else {
+      size_t volumesSucceeded = 0;
+      std::vector<std::wstring> failedVolumes;
       for (size_t i = 0; i < backupVolumes.size(); ++i) {
         const std::wstring& vol = backupVolumes[i];
         run.volume = vol;
@@ -2610,7 +2612,12 @@ int cmd_backup(const Args& args) {
         if (volumeRoot.size() == 2 && volumeRoot[1] == L':') volumeRoot += L"\\";
         Log::Info("backup", "Backing up volume " + narrow(vol) + " (" + std::to_string(i + 1) + "/" + std::to_string(backupVolumes.size()) + ")");
         int vrc = backup_one_volume_internal(run, volumeRoot, vol, nullptr, nullptr, true, nullptr, nullptr);
-        if (vrc != 0) rc = vrc;
+        if (vrc != 0) {
+          rc = vrc;
+          failedVolumes.push_back(vol);
+        } else {
+          ++volumesSucceeded;
+        }
         if (vrc == 0 && i == 0) capture_boot_partitions_to_repo(fs::path(run.repo), vol);
       }
       if (rc == 0) {
@@ -2624,6 +2631,18 @@ int cmd_backup(const Args& args) {
         Recovery::UpdateBackupStateInBst(fs::path(run.repo), "complete");
         capture_pe_drivers_if_requested(fs::path(run.repo), run);
         run_gc_after_backup_if_requested(run);
+      } else if (volumesSucceeded > 0) {
+        Recovery::UpdateBackupStateInBst(fs::path(run.repo), "partial");
+        std::string failedList;
+        for (size_t i = 0; i < failedVolumes.size(); ++i) {
+          if (i) failedList += ",";
+          failedList += narrow(failedVolumes[i]);
+        }
+        const std::string partialMsg =
+            "Multi-volume backup partially completed: " + std::to_string(volumesSucceeded) + " of " +
+            std::to_string(backupVolumes.size()) + " volume(s) committed; failed volume(s): " + failedList;
+        Log::Warn("backup", partialMsg);
+        if (report.errorMessage.empty()) report.errorMessage = partialMsg;
       }
     }
 
@@ -2631,6 +2650,9 @@ int cmd_backup(const Args& args) {
     report.finishedUtc = narrow(iso_utc_now());
     report.durationSeconds = (uint64_t)std::chrono::duration_cast<std::chrono::seconds>(t1 - t0).count();
     report.result = (rc == 0) ? "success" : "failure";
+    if (rc != 0 && report.errorMessage.empty()) {
+      report.errorMessage = "Backup failed before all requested volumes completed.";
+    }
     Report::Submit(fs::path(run.repo), report);
 
     // Notify dashboard: backup finished

@@ -5221,13 +5221,12 @@ static bool check_api_key(const ServerState& st, const HttpRequest& req) {
 // reached by an agent rather than a browser session) must:
 //   1. carry a valid X-API-Key
 //   2. carry an X-Machine header naming the agent
-//   3. if a per-agent token has already been issued for that machine, also
-//      carry a matching X-Agent-Token. Mismatches are REJECTED (no silent
-//      rotation, see D4); recovery requires an admin-driven rotate.
+//   3. if a per-agent token has already been issued for that machine, regular
+//      calls must carry a matching X-Agent-Token. Wrong tokens are REJECTED
+//      (no silent rotation, see D4).
 //   4. allow `bootstrap` callers (register/heartbeat) to proceed without a
-//      token only if no token is yet on file for the machine. This lets a
-//      fresh agent enroll, but once it has been issued a token any request
-//      missing/wrong token is rejected.
+//      token so an agent that lost local registry state can recover its token
+//      using the connection key. Presenting a wrong token is still rejected.
 //
 // Returns true on success; on failure populates `out` with the error response
 // the caller should return.
@@ -5265,10 +5264,17 @@ static AgentAuthOutcome require_agent_auth(ServerState& st, const HttpRequest& r
   std::string presented = (tIt != req.headers.end()) ? trim_copy(tIt->second) : std::string();
 
   if (hasStoredToken) {
-    if (presented.empty() || !verify_agent_token(st, machine, presented)) {
+    if (presented.empty()) {
+      if (!allowBootstrap) {
+        runtime_log(st.dataDir, "REST: missing agent token for " + machine + " on non-bootstrap endpoint");
+        r.error = json_error(401, "Unauthorized",
+                             "Agent token missing. Call /api/heartbeat or /api/register first so the agent can recover.");
+        return r;
+      }
+    } else if (!verify_agent_token(st, machine, presented)) {
       runtime_log(st.dataDir, "REST: agent token mismatch for " + machine + " (rejecting; admin must rotate to recover)");
       r.error = json_error(401, "Unauthorized",
-                           "Agent token missing or invalid. An administrator must rotate the agent token to recover.");
+                           "Agent token invalid. An administrator must rotate the agent token to recover.");
       return r;
     }
   } else {
