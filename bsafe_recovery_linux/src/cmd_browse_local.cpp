@@ -4,6 +4,9 @@
 #include "catalog_builder_linux.hpp"
 #include "manifest_resolve.h"
 #include "parse_args.h"
+#include "recovery_decryption_key_linux.hpp"
+#include "index_map_linux.hpp"
+#include "repo_crypto_linux.hpp"
 #include "repo_paths.hpp"
 #include "telemetry_min.hpp"
 
@@ -75,11 +78,23 @@ int CmdBrowseLocal(const LinuxRecoveryArgs& args) {
     fs::path repoRoot(args.repo);
     bsafe::repo::ValidateExistingRepoDirectory(repoRoot);
 
-    fs::path manifestPath = *bsafe::manifest::ResolveManifestSelection(repoRoot, args.manifestArg, args.atPrefix, args.useLatest);
+    const bool markerEncrypted = bsafe::repo_crypto::IsRepoEncrypted(repoRoot);
+    const bool encryptedChunks = bsafe::index_map::RepoHasEncryptedChunksBestEffort(repoRoot);
+    if (encryptedChunks && !markerEncrypted) {
+      throw std::runtime_error(
+          "Repo appears to contain encrypted chunks but repo.encrypted marker is missing or invalid. Repo is inconsistent "
+          "and cannot be browsed safely.");
+    }
+
+    bsafe::recovery_key_linux::KeyHolder keyHolder;
+    const uint8_t* decKey = bsafe::recovery_key_linux::ResolveEncryptedRepoKeyOrThrow(repoRoot, args, keyHolder);
+
+    fs::path manifestPath =
+        *bsafe::manifest::ResolveManifestSelection(repoRoot, args.manifestArg, args.atPrefix, args.useLatest);
     bsafe::manifest::EnsureVolumeManifestSupported(manifestPath, "browse");
 
     bsafe::catalog::FileCatalog cat;
-    bsafe::catalog::LoadOrBuildCatalog(repoRoot, manifestPath, args.passwordSource, args.bestEffort, cat);
+    bsafe::catalog::LoadOrBuildCatalog(repoRoot, manifestPath, args.passwordSource, decKey, args.bestEffort, cat);
 
     std::unordered_map<uint64_t, std::string> paths;
     bsafe::catalog::ResolveCatalogPaths(cat, paths);

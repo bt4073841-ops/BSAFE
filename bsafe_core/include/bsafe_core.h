@@ -103,7 +103,13 @@ bool SetBackupPath(const std::wstring& path);
 bool SetBackupCredentials(const std::wstring& user, const std::wstring& password);
 bool GetBackupCredentialsUser(std::string& outUser);  // user only; password not returned for security
 
-// Repo encryption password (Windows Credential Manager). For scheduled encrypted backups.
+// True when repo has the repo.encrypted marker (chunk encryption at rest / encrypted DB).
+bool RepoHasEncryptionMarker(const std::wstring& repoRoot);
+
+// Repo encryption password (Windows Credential Manager + registry DPAPI fallback). For scheduled encrypted backups.
+// GetRepoEncryptPassword returns plaintext into outPassword on success; callers that handle secrets should
+// wipe the buffer after use (e.g. SecureZeroMemory on wchar_t data).
+bool GetRepoEncryptPassword(const std::wstring& repoPath, std::wstring& outPassword);
 bool SetRepoEncryptPassword(const std::wstring& repoPath, const std::wstring& password);
 bool HasRepoEncryptPassword(const std::wstring& repoPath);
 bool DeleteRepoEncryptPassword(const std::wstring& repoPath);

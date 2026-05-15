@@ -24,13 +24,42 @@
 #include <functional>
 #include <mutex>
 #include <set>
+#include <array>
 #include <cstring>
 #include <ctime>
+#include <cwctype>
 
 #pragma comment(lib, "iphlpapi.lib")
 #pragma comment(lib, "ws2_32.lib")
 
 namespace Recovery {
+
+struct RepoDecryptKeyOverrideState {
+  std::mutex mtx;
+  std::array<uint8_t, 32> buf{};
+  bool active = false;
+
+  bool peek_copy(std::array<uint8_t, 32>& out) {
+    std::lock_guard<std::mutex> lg(mtx);
+    if (!active) return false;
+    out = buf;
+    return true;
+  }
+
+  void push(const uint8_t* key32) {
+    std::lock_guard<std::mutex> lg(mtx);
+    memcpy(buf.data(), key32, sizeof(buf));
+    active = true;
+  }
+
+  void clear() {
+    std::lock_guard<std::mutex> lg(mtx);
+    SecureZeroMemory(buf.data(), buf.size());
+    active = false;
+  }
+};
+
+static RepoDecryptKeyOverrideState g_repoDecryptKeyOv;
 
 namespace {
 static std::mutex g_repoDbMtx;
@@ -124,6 +153,11 @@ static bool write_file_all(const fs::path& p, const std::string& data) {
 }
 
 static bool derive_repo_key_for_bse(const fs::path& repoRoot, std::array<uint8_t, 32>& keyOut) {
+  std::array<uint8_t, 32> fromEscrow{};
+  if (g_repoDecryptKeyOv.peek_copy(fromEscrow)) {
+    keyOut = fromEscrow;
+    return true;
+  }
   std::string passwordSource = g_repoPasswordSource;
   RepoEncryptionParams ep{};
   if (!ReadRepoEncryptionParams(repoRoot, ep)) return false;
@@ -487,6 +521,52 @@ static std::wstring narrow_to_wide_trim(const std::string& s) {
   return out;
 }
 
+static bool contains_ci(const std::wstring& haystack, const wchar_t* needle) {
+  if (!needle || !*needle) return true;
+  std::wstring h = haystack;
+  std::wstring n = needle;
+  std::transform(h.begin(), h.end(), h.begin(), [](wchar_t c) { return (wchar_t)towlower(c); });
+  std::transform(n.begin(), n.end(), n.begin(), [](wchar_t c) { return (wchar_t)towlower(c); });
+  return h.find(n) != std::wstring::npos;
+}
+
+static bool is_placeholder_smbios_value(const std::wstring& s) {
+  if (s.empty()) return true;
+  return _wcsicmp(s.c_str(), L"To be filled by O.E.M.") == 0 ||
+         _wcsicmp(s.c_str(), L"To Be Filled By O.E.M.") == 0 ||
+         _wcsicmp(s.c_str(), L"System Product Name") == 0 ||
+         _wcsicmp(s.c_str(), L"System Manufacturer") == 0 ||
+         _wcsicmp(s.c_str(), L"Unknown") == 0 ||
+         _wcsicmp(s.c_str(), L"Not Available") == 0 ||
+         _wcsicmp(s.c_str(), L"Not Specified") == 0 ||
+         _wcsicmp(s.c_str(), L"None") == 0 ||
+         _wcsicmp(s.c_str(), L"Default string") == 0;
+}
+
+static void normalize_virtual_platform(std::wstring& manufacturer, std::wstring& product) {
+  const std::wstring combined = manufacturer + L" " + product;
+  if ((contains_ci(combined, L"microsoft") || contains_ci(combined, L"hyper-v")) &&
+      contains_ci(combined, L"virtual machine")) {
+    manufacturer = L"Microsoft Hyper-V";
+    product = L"Virtual Machine";
+  } else if (contains_ci(combined, L"vmware")) {
+    manufacturer = L"VMware";
+    if (is_placeholder_smbios_value(product)) product = L"Virtual Machine";
+  } else if (contains_ci(combined, L"virtualbox") || contains_ci(combined, L"oracle")) {
+    manufacturer = L"Oracle VirtualBox";
+    if (is_placeholder_smbios_value(product)) product = L"Virtual Machine";
+  } else if (contains_ci(combined, L"qemu") || contains_ci(combined, L"kvm")) {
+    manufacturer = contains_ci(combined, L"kvm") ? L"KVM" : L"QEMU";
+    if (is_placeholder_smbios_value(product)) product = L"Virtual Machine";
+  } else if (contains_ci(combined, L"xen")) {
+    manufacturer = L"Xen";
+    if (is_placeholder_smbios_value(product)) product = L"Virtual Machine";
+  } else if (contains_ci(combined, L"parallels")) {
+    manufacturer = L"Parallels";
+    if (is_placeholder_smbios_value(product)) product = L"Virtual Machine";
+  }
+}
+
 static void capture_motherboard(MachineDetails& out) {
   const DWORD RSMB = 0x424D5352;  // 'RSMB' little-endian
   DWORD bufSize = GetSystemFirmwareTable(RSMB, 0, nullptr, 0);
@@ -500,32 +580,54 @@ static void capture_motherboard(MachineDetails& out) {
   if (tableEnd > buf.data() + bufSize) return;
 
   const char* p = buf.data() + 8;
+  std::wstring systemManufacturer;
+  std::wstring systemProduct;
+  std::wstring systemSerial;
   while (p + 4 <= tableEnd) {
     uint8_t type = static_cast<uint8_t>(p[0]);
     uint8_t len = static_cast<uint8_t>(p[1]);
     if (len < 4) break;
-    if (type == 2) {
-      if (len >= 8) {
-        uint8_t manufacturerIdx = static_cast<uint8_t>(p[4]);
-        uint8_t productIdx = static_cast<uint8_t>(p[5]);
-        uint8_t serialIdx = static_cast<uint8_t>(p[7]);
-        const char* stringsStart = p + len;
-        const char* stringsEnd = stringsStart;
-        while (stringsEnd + 1 < tableEnd && (stringsEnd[0] != '\0' || stringsEnd[1] != '\0'))
-          ++stringsEnd;
-        if (stringsEnd + 1 <= tableEnd && stringsEnd[0] == '\0' && stringsEnd[1] == '\0')
-          stringsEnd += 2;
-        else
-          stringsEnd = tableEnd;
+    if ((type == 1 && len >= 8) || (type == 2 && len >= 8)) {
+      uint8_t manufacturerIdx = static_cast<uint8_t>(p[4]);
+      uint8_t productIdx = static_cast<uint8_t>(p[5]);
+      uint8_t serialIdx = static_cast<uint8_t>(p[7]);
+      const char* stringsStart = p + len;
+      const char* stringsEnd = stringsStart;
+      while (stringsEnd + 1 < tableEnd && (stringsEnd[0] != '\0' || stringsEnd[1] != '\0'))
+        ++stringsEnd;
+      if (stringsEnd + 1 <= tableEnd && stringsEnd[0] == '\0' && stringsEnd[1] == '\0')
+        stringsEnd += 2;
+      else
+        stringsEnd = tableEnd;
+      if (type == 1) {
+        systemManufacturer = narrow_to_wide_trim(get_smbios_string(stringsStart, stringsEnd, manufacturerIdx));
+        systemProduct = narrow_to_wide_trim(get_smbios_string(stringsStart, stringsEnd, productIdx));
+        systemSerial = narrow_to_wide_trim(get_smbios_string(stringsStart, stringsEnd, serialIdx));
+      } else {
         out.motherboardManufacturer = narrow_to_wide_trim(get_smbios_string(stringsStart, stringsEnd, manufacturerIdx));
         out.motherboardProduct = narrow_to_wide_trim(get_smbios_string(stringsStart, stringsEnd, productIdx));
         out.motherboardSerial = narrow_to_wide_trim(get_smbios_string(stringsStart, stringsEnd, serialIdx));
       }
-      break;
     }
     p += len;
     while (p < tableEnd && (p[0] != '\0' || (p + 1 < tableEnd && p[1] != '\0'))) ++p;
     if (p + 1 < tableEnd) p += 2;
+  }
+
+  normalize_virtual_platform(out.motherboardManufacturer, out.motherboardProduct);
+  normalize_virtual_platform(systemManufacturer, systemProduct);
+  const bool baseboardMissingIdentity =
+      is_placeholder_smbios_value(out.motherboardManufacturer) &&
+      is_placeholder_smbios_value(out.motherboardProduct);
+  if (baseboardMissingIdentity &&
+      (!is_placeholder_smbios_value(systemManufacturer) || !is_placeholder_smbios_value(systemProduct))) {
+    out.motherboardManufacturer = is_placeholder_smbios_value(systemManufacturer) ? L"Virtual Machine" : systemManufacturer;
+    out.motherboardProduct = is_placeholder_smbios_value(systemProduct) ? L"Virtual Machine" : systemProduct;
+    out.motherboardSerial = is_placeholder_smbios_value(systemSerial) ? L"" : systemSerial;
+  } else {
+    if (is_placeholder_smbios_value(out.motherboardManufacturer)) out.motherboardManufacturer.clear();
+    if (is_placeholder_smbios_value(out.motherboardProduct)) out.motherboardProduct.clear();
+    if (is_placeholder_smbios_value(out.motherboardSerial)) out.motherboardSerial.clear();
   }
 }
 
@@ -869,34 +971,34 @@ bool ReadRepoDatabaseXml(const fs::path& repoRoot, std::string& xmlOut) {
   BstFileLock fl(repoRoot);
   if (!fl.ok()) return false;
   if (IsRepoEncrypted(repoRoot)) {
-    std::string bin;
     const fs::path bse = encrypted_bse_path(repoRoot);
-    if (read_file_all(bse, bin)) {
+    std::error_code ec;
+    if (fs::exists(bse, ec)) {
+      std::string bin;
+      if (!read_file_all(bse, bin)) return false;
       if (decrypt_bse_payload(repoRoot, bin, xmlOut)) return true;
       // Do not silently downgrade to plain bst when encrypted payload exists but is unreadable.
       return false;
     }
-    // Fallback: encrypted repo may still have a plain bst from before encryption was enabled.
-    const fs::path bst = bst_path(repoRoot);
-    if (!fs::exists(bst)) return false;
-    return read_file_all(bst, xmlOut);
+    // No bse yet (e.g. SaveDetails wrote plaintext bst, then repo.encrypted was created). Merge
+    // from bst on first encrypted DB write instead of seeding an empty document.
+    return read_file_all(bst_path(repoRoot), xmlOut);
   }
   return read_file_all(bst_path(repoRoot), xmlOut);
 }
 
 static bool ReadRepoDatabaseXmlUnlocked(const fs::path& repoRoot, std::string& xmlOut) {
   if (IsRepoEncrypted(repoRoot)) {
-    std::string bin;
     const fs::path bse = encrypted_bse_path(repoRoot);
-    if (read_file_all(bse, bin)) {
+    std::error_code ec;
+    if (fs::exists(bse, ec)) {
+      std::string bin;
+      if (!read_file_all(bse, bin)) return false;
       if (decrypt_bse_payload(repoRoot, bin, xmlOut)) return true;
       // Do not silently downgrade to plain bst when encrypted payload exists but is unreadable.
       return false;
     }
-    // Fallback: encrypted repo may still have a plain bst from before encryption was enabled.
-    const fs::path bst = bst_path(repoRoot);
-    if (!fs::exists(bst)) return false;
-    return read_file_all(bst, xmlOut);
+    return read_file_all(bst_path(repoRoot), xmlOut);
   }
   return read_file_all(bst_path(repoRoot), xmlOut);
 }
@@ -1771,6 +1873,23 @@ static std::wstring NormalizeRepoPathForCredential(const std::wstring& repoPath)
     if (c >= L'A' && c <= L'Z') c = static_cast<wchar_t>(c + (L'a' - L'A'));
   }
   return s;
+}
+
+std::wstring NormalizeRepoRootCredKeyUtf16(const std::wstring& repoPath) {
+  return NormalizeRepoPathForCredential(repoPath);
+}
+
+bool PeekRepoDecryptKeyOverride(std::array<uint8_t, 32>& out) {
+  return g_repoDecryptKeyOv.peek_copy(out);
+}
+
+void PushRepoDecryptKeyOverride(const uint8_t* key32) {
+  if (!key32) return;
+  g_repoDecryptKeyOv.push(key32);
+}
+
+void ClearRepoDecryptKeyOverride() {
+  g_repoDecryptKeyOv.clear();
 }
 
 static const wchar_t kRepoEncryptCredPrefix[] = L"RepoEncrypt:";

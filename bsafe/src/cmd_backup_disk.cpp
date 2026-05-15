@@ -566,15 +566,17 @@ int cmd_backup_disk(const Args& args) {
   const std::array<uint8_t, 32>* encryptionKeyPtr = nullptr;
   if (args.encrypt || IsRepoEncrypted(repoRoot)) {
     std::string passwordSource = args.passwordSource;
+    bool passwordFromCredentialManager = false;
     if (passwordSource.empty()) {
       std::wstring storedPass;
       if (Recovery::GetRepoEncryptPassword(repoRoot.wstring(), storedPass) && !storedPass.empty()) {
         passwordSource = narrow(storedPass);
+        passwordFromCredentialManager = true;
         SecureZeroMemory(storedPass.data(), storedPass.size() * sizeof(wchar_t));
         Log::Info("backup", "Using encryption password from Windows Credential Manager.");
       }
     }
-    if (!passwordSource.empty() && PasswordSourceIsLiteral(passwordSource)) {
+    if (!passwordFromCredentialManager && !passwordSource.empty() && PasswordSourceIsLiteral(passwordSource)) {
       Log::Warn("backup", kPasswordCliWarn);
       if (!args.telemetryOutput) std::cerr << kPasswordCliWarn << "\n";
     }

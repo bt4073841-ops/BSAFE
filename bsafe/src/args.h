@@ -32,6 +32,10 @@ struct Args {
   // do so deliberately. Existing plaintext repos keep working unchanged.
   bool allowPlaintextRepo = false; // --allow-plaintext: I really do want a plaintext repo
   std::string passwordSource; // --password env:VAR | file:path | stdin (required when using --encrypt or opening encrypted repo)
+  std::wstring recoveryEscrowPath;      // --recovery-escrow | --escrow-file
+  std::string recoveryPasswordSource;   // --recovery-password (env:, file:, stdin, literal)
+  bool recoveryPasswordGenerate = false; // --recovery-password-generate (recovery-kit escrow-create)
+  std::string recoveryKitLabel;         // recovery-kit export --recovery-label
   bool deltaBackup = false;   // --delta: write delta-chain manifests (small incrementals; restore replays chain or synthetic full)
   bool usnBackup = false;     // --usn: use NTFS USN journal to limit reads/hashes to changed files (requires NTFS)
   uint32_t syntheticFullEvery = 0; // --synthetic-full-every N: after N delta runs, write a synthetic full manifest

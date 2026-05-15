@@ -108,6 +108,39 @@ Order is **dependency order**: ship early phases on the ISO before later ones.
 4. **M4:** Avalonia **skeleton** wired to CLI telemetry or JSON side-channel.
 5. **M5:** ISO pipeline packages binaries; **user acceptance** on real hardware.
 
+## Encrypted repos, escrow (BSFRKE1), and known limits
+
+This section records **operational limits** and **where they are handled** so they do not get rediscovered ad hoc.
+
+### Implemented behavior
+
+| Topic | Status |
+|--------|--------|
+| **Linux CLI escrow** | `bsafe-recovery` accepts `--recovery-escrow` / `--escrow-file`, optional `--recovery-password`, optional `--escrow-binding-repo-path`; envelope may be supplied via `--password` when `--recovery-password` is empty (Windows-aligned). |
+| **Empty escrow path** | If `--recovery-escrow` or `--escrow-file` is present, the path token must be non-empty; otherwise parsing fails. |
+| **Recovery web UI JSON API** | `build_argv` uses `_crypto_unlock_argv`; escrow path must exist and be exactly **124 bytes** (BSFRKE1 v1) before spawning the CLI. |
+| **Recovery web UI (wizard)** | Step 1 **Encrypted backups** includes the missing `#recover-repo-pw` field and a collapsible **escrow file** block; browse, get, verify, restore, snapshot list, and disk-volume list merge `recoverCryptoApiParams()`. |
+| **C++20 `path::u8string()`** | `repo_escrow_linux.cpp` uses `path_utf8_from_path` so binding strings stay `std::string` UTF-8 when the standard library returns `std::u8string`. |
+| **`KeyHolder` reuse** | `ResolveEncryptedRepoKeyOrThrow` clears a previously loaded key before doing new work. |
+| **ctest `bsafe-recovery-escrow-selftest`** | OpenSSL builds only: synthetic `repo.encrypted` + BSFRKE1 file, `UnwrapEscrowFile` round-trip, wrong passphrase, wrong binding. Source: `bsafe_recovery_linux/test_escrow_roundtrip.cpp`. |
+| **`Aes256GcmEncrypt`** | `repo_crypto_linux` exposes AES-256-GCM encrypt (mirrors decrypt) for the selftest and possible future escrow creation on Linux. |
+
+### Remaining limits (by design or environment)
+
+| Topic | Notes |
+|--------|-------|
+| **Narrow / non–UTF-8 paths (Windows builds)** | `std::filesystem::path` from `argv` on Windows may use the process ANSI code page; primary supported environment for recovery is **Linux UTF-8**. |
+| **Binding normalization** | Same rules as Windows: ASCII `A–Z` to lower, `/` to `\`, trim trailing separators. Non-ASCII path casing is **not** folded on Linux or Windows. |
+| **Envelope vs repo passphrase** | With escrow flags set, **`--password` is the envelope** when `--recovery-password` is omitted, not the repo PBKDF passphrase. |
+| **Escrow file size** | BSFRKE1 v1 files are fixed layout (~124 bytes); other lengths are rejected. |
+| **`SecretString` / `SecureZero`** | Best-effort memory wipe; does not cover `argv` literals or allocator copies. |
+| **Commands without chunk decrypt** | `list`, `list-disk-volumes`, `repo-preview` do not use `ResolveEncryptedRepoKeyOrThrow` today; extra password/escrow argv is forwarded where the web UI builds those ops but the CLI may ignore credentials for plaintext paths. |
+
+### Related implementation files
+
+- CLI: `bsafe_recovery_linux/src/parse_args.*`, `repo_escrow_linux.*`, `repo_crypto_linux.*`, `recovery_decryption_key_linux.*`, `test_escrow_roundtrip.cpp`, `catalog_builder_linux.*`, `cmd_*_local.cpp`
+- Web: `recovery-linux/recovery-webui/server.py` (`_crypto_unlock_argv`, `redact_argv_for_ui`), `static/app.js`, `static/index.html`
+
 ## Related files
 
 - Windows recovery build: `tools/Build-RecoveryIso.ps1`, `docs/developer/bsafe/PE_RECOVERY.html`

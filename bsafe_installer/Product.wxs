@@ -10,10 +10,11 @@
       UpgradeCode="5888B865-6A70-4532-9398-10C6BE5AB430"
       Scope="perMachine"
       InstallerVersion="500">
-    <!-- Install arguments: LICENSE_SERVER_URL, MANAGER_SERVER_URL, MANAGER_JOIN_KEY. Silent: msiexec /qn -->
+    <!-- Install args: LICENSE_SERVER_URL, MANAGER_SERVER_URL, MANAGER_JOIN_KEY, optional MANAGER_PAIRING_SECRET (when Manager uses pairing-required), MANAGER_SKIP_CERT_VERIFY. -->
     <Property Id="LICENSE_SERVER_URL" Secure="yes" />
     <Property Id="MANAGER_SERVER_URL" Secure="yes" />
     <Property Id="MANAGER_JOIN_KEY" Secure="yes" />
+    <Property Id="MANAGER_PAIRING_SECRET" Secure="yes" />
     <Property Id="MANAGER_JOIN" Value="2" Secure="yes" />
     <Property Id="MANAGER_SKIP_CERT_VERIFY" Secure="yes" />
     <!-- MSIFASTINSTALL=3: skip restore point (1) + only file costing (2). Speeds up "Computing space requirements" and install. Win7+ / WinInstaller 5.0+. -->
@@ -139,6 +140,7 @@
       <ComponentRef Id="cmpSystemPath" />
       <ComponentRef Id="cmpBrandingEnv" />
       <ComponentRef Id="cmpServerConfigFromInstall" />
+      <ComponentRef Id="cmpPairingSecretFromInstall" />
       <ComponentRef Id="cmpManagerConfigUpgrade" />
       <ComponentRef Id="cmpServiceInstall" />
       <ComponentRef Id="cmpServiceConfigDefaults" />
@@ -222,7 +224,11 @@
           <RegistryValue Root="HKLM" Key="Software\bsafe\Config" Name="ManagerApiKey" Type="string" Value="[MANAGER_JOIN_KEY]" />
           <RegistryValue Root="HKLM" Key="Software\bsafe\Config" Name="ManagerSkipCertVerify" Type="integer" Value="[MANAGER_SKIP_CERT_VERIFY]" />
           <RemoveRegistryValue Root="HKLM" Key="Software\bsafe\Config" Name="AgentToken" />
-          <RemoveRegistryValue Root="HKLM" Key="Software\bsafe\Config" Name="PairingSecret" />
+        </Component>
+        <!-- Optional one-time pairing ticket when manager runs BSAFE_ENROLLMENT_POLICY=pairing-required -->
+        <Component Id="cmpPairingSecretFromInstall" Guid="A91C5E2B-7F44-4A9D-B0C8-1D2E3F4A5B6C" Bitness="always64"
+                   Condition="NOT Installed AND MANAGER_JOIN &lt;&gt; &quot;2&quot; AND MANAGER_PAIRING_SECRET">
+          <RegistryValue Root="HKLM" Key="Software\bsafe\Config" Name="PairingSecret" Type="string" Value="[MANAGER_PAIRING_SECRET]" KeyPath="yes" />
         </Component>
         <!-- Preserve existing manager config across MajorUpgrade.
              AppSearch reads ManagerServerUrl / ManagerApiKey / ManagerSkipCertVerify
@@ -294,6 +300,10 @@
         TerminateProcess="1"
         RebootPrompt="no" />
     <!-- Credential cleanup during standard REMOVE=ALL flow (runs bsafe.exe uninstall-cleanup before files are removed).
+         Skip during major upgrade removal: uninstall-cleanup deletes HKLM\SOFTWARE\bsafe\Config (including
+         MachineIdProtected / AgentToken). That forces a new stable machine id on the next service start and
+         duplicates the agent on the Manager with the same hostname label.
+         UPGRADINGPRODUCTCODE is set when this product is uninstalled as part of a major upgrade.
          Audit W8.3: changed from Return="ignore" to "check" so a real
          bsafe.exe crash or missing file (Defender quarantined etc.)
          surfaces as an uninstall failure instead of completing silently
@@ -306,7 +316,7 @@
     <InstallExecuteSequence>
       <Custom Action="CA_KillUI" Before="InstallValidate" />
       <Custom Action="CA_KillCLI" After="CA_KillUI" />
-      <Custom Action="CA_UninstallCleanup" Before="RemoveFiles" Condition="REMOVE=&quot;ALL&quot;" />
+      <Custom Action="CA_UninstallCleanup" Before="RemoveFiles" Condition="REMOVE=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE" />
     </InstallExecuteSequence>
   </Package>
 

@@ -198,7 +198,8 @@ async function loadRepoPreview() {
   if (!el) return;
   var repo = recoverEffectiveRepo();
   if (!repo) {
-    el.innerHTML = '<span class="detail" style="color:var(--muted)">No repository path. Register a backup location or set a path above.</span>';
+    el.innerHTML = '<span class="detail" style="color:var(--muted)">No repository path. On <strong>Recover → Browse files</strong> use <strong>Browse repository</strong>, or enter a path above.</span>';
+    recoverRefreshRepoEncryptHint();
     return;
   }
   el.innerHTML = '<span class="detail" style="color:var(--muted)">Loading repository info...</span>';
@@ -207,11 +208,12 @@ async function loadRepoPreview() {
   var r = await agentIpc('recover_repo_preview', fields);
   if (!ipcOk(r)) {
     el.innerHTML = '<div class="msg-err">' + escHtml(ipcErrMsg(r)) + '</div>';
+    recoverRefreshRepoEncryptHint();
     return;
   }
   var d;
   try { d = JSON.parse(ipcFields(r).data || '{}'); } catch (_) { d = {}; }
-  if (!d.ok) { el.innerHTML = '<div class="msg-err">' + escHtml(d.error || 'Unknown error') + '</div>'; return; }
+  if (!d.ok) { el.innerHTML = '<div class="msg-err">' + escHtml(d.error || 'Unknown error') + '</div>'; recoverRefreshRepoEncryptHint(); return; }
   var h = '<div class="recover-preview-grid">';
   if (d.computerName) h += '<div class="recover-preview-item"><span class="recover-preview-label">Computer</span><span class="recover-preview-value">' + escHtml(d.computerName) + '</span></div>';
   if (d.volumes) h += '<div class="recover-preview-item"><span class="recover-preview-label">Volumes</span><span class="recover-preview-value">' + escHtml(d.volumes) + '</span></div>';
@@ -223,6 +225,7 @@ async function loadRepoPreview() {
   if (d.lastError) h += '<div class="recover-preview-item"><span class="recover-preview-label">Last error</span><span class="recover-preview-value" style="color:var(--red-text)">' + escHtml(d.lastError) + '</span></div>';
   h += '</div>';
   el.innerHTML = h;
+  recoverRefreshRepoEncryptHint();
 }
 
 function recoverApplyDestCreds(fields) {
@@ -232,10 +235,82 @@ function recoverApplyDestCreds(fields) {
   fields.destination = destName;
 }
 
+/** Strip paste noise only; preserve leading/trailing spaces to match Agent when saving passwords. */
+function recoverNormalizeEncryptPw(raw) {
+  return String(raw ?? '').replace(/^[\r\n\uFEFF]+|[\r\n\uFEFF]+$/g, '');
+}
+
+/** Repo encryption override for manifest browse/extract (empty lets the agent use Credential Manager). */
+function recoverEffectiveEncryptionPw() {
+  var el = document.getElementById('recoverBrowseEncryptPw');
+  var v = recoverNormalizeEncryptPw(el && el.value);
+  return /\S/.test(v) ? v : '';
+}
+
+async function recoverRefreshRepoEncryptHint() {
+  var note = document.getElementById('recoverRepoEncryptCredNote');
+  if (!note) return;
+  var repo = recoverEffectiveRepo();
+  if (!repo || typeof selMachine === 'undefined' || !selMachine) {
+    note.style.display = 'none';
+    note.textContent = '';
+    return;
+  }
+  note.style.display = 'block';
+  var r = await agentIpc('has_repo_encrypt_password', { repo: repo });
+  if (ipcOk(r) && String(ipcFields(r).has || '') === '1') {
+    note.innerHTML =
+      'Credential Manager on this agent already has a stored repo encryption password for this path (usually from <strong>Add plan</strong> with encryption). Leave the box empty so browse/extract reuse it.';
+  } else {
+    note.innerHTML =
+      'Encrypted repo: type the password here, click <strong>Save to agent</strong> to reuse later, or set it when saving an encrypted backup plan on this machine.';
+  }
+}
+
+async function recoverSaveEncryptPasswordToAgent() {
+  var repo = recoverEffectiveRepo();
+  if (!repo) {
+    showToast('Set the repository path first.', 'error');
+    return;
+  }
+  var pw = recoverEffectiveEncryptionPw();
+  if (!pw) {
+    showToast('Type the encryption password in the box first.', 'error');
+    return;
+  }
+  if (pw.length < 8) {
+    showToast('Password must be at least 8 characters.', 'error');
+    return;
+  }
+  var r = await agentIpc('set_repo_encrypt_password', { repo: repo, password: pw });
+  if (!ipcOk(r)) {
+    showToast(ipcErrMsg(r), 'error');
+    return;
+  }
+  showToast('Encryption password stored on the agent (Credential Manager).', 'success');
+  recoverRefreshRepoEncryptHint();
+}
+
 function recoverBrowseForRepo() {
   openRemoteFsBrowser('recoverRepoInput', {
     pick: 'any',
+    modalTitle: 'Browse for backup repository',
     onApply: function (p) { recoverSetRepo(p); }
+  });
+}
+
+/** Recover → Browse files: open agent filesystem at This PC (or current repo), pick bsafe.bst or repo folder; UNC creds are in the dialog (SMB sign-in). */
+function recoverBrowsePickRepository() {
+  var seed = recoverEffectiveRepo() || '';
+  openRemoteFsBrowser(null, {
+    pick: 'any',
+    seedPath: seed,
+    modalTitle: 'Browse for backup repository',
+    onApply: function (p) {
+      recoverSetRepo(p);
+      loadRemoteDestinations().then(function () { recoverPopulateDestDropdown(); });
+      showToast('Repository set. Loading snapshots.', 'success');
+    }
   });
 }
 
@@ -367,6 +442,10 @@ function upsertActivityLocal(act) {
   }
   if (idx >= 0) activities[idx] = act;
   else activities.push(act);
+  if (activities.length > 600) {
+    activities.sort(function (a, b) { return String(b.timestamp || '').localeCompare(String(a.timestamp || '')); });
+    activities.length = 600;
+  }
 }
 
 function upsertReportLocal(rep) {
@@ -595,6 +674,26 @@ function managerDisplayLocale() {
   }
 }
 
+function safePortalBaseUrl(raw, fallback) {
+  var candidate = String(raw || '').trim() || String(fallback || '').trim();
+  if (!candidate) return '';
+  try {
+    var u = new URL(candidate, window.location.href);
+    var h = String(u.hostname || '').toLowerCase();
+    var local = h === 'localhost' || h === '127.0.0.1' || h === '::1' || h === '[::1]';
+    if (u.protocol !== 'https:' && !(u.protocol === 'http:' && local)) return '';
+    var path = u.pathname ? u.pathname.replace(/\/+$/, '') : '';
+    return u.origin + path;
+  } catch (_) {
+    return '';
+  }
+}
+
+function safePortalAccountUrl(raw, fallback) {
+  var base = safePortalBaseUrl(raw, fallback);
+  return base ? (base + '/account') : '';
+}
+
 var FMT_TS_MONTH_EN = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
 /** e.g. 1 -> "1st", 12 -> "12th", 23 -> "23rd" (avoids 03/03 style ambiguity). */
@@ -613,9 +712,9 @@ function ordinalDayEn(dayOfMonth) {
 
 function fmtTs(s) {
   if (!s) return '-';
-  const iso = s.replace(/(\d{4}-\d{2}-\d{2})T(\d{2})-(\d{2})-(\d{2})Z/, '$1T$2:$3:$4Z');
+  const iso = String(s).replace(/(\d{4}-\d{2}-\d{2})T(\d{2})-(\d{2})-(\d{2})Z/, '$1T$2:$3:$4Z');
   const d = new Date(iso);
-  if (isNaN(d.getTime())) return s;
+  if (isNaN(d.getTime())) return '-';
   var datePart = ordinalDayEn(d.getDate()) + ' of ' + FMT_TS_MONTH_EN[d.getMonth()] + ' ' + d.getFullYear();
   var loc = managerDisplayLocale();
   var timePart;
@@ -945,9 +1044,9 @@ function agentLicenseBadge(a) {
 // ---------------------------------------------------------------------------
 // Dashboard metric cards (template + navigation)
 // ---------------------------------------------------------------------------
-var DASHBOARD_METRIC_PANELS = { dashboard: true, agents: true, reports: true, commands: true, groups: true, settings: true, portal: true, audit: true, users: true, machine: true };
+var DASHBOARD_METRIC_PANELS = { dashboard: true, alerts: true, agents: true, reports: true, commands: true, groups: true, settings: true, portal: true, audit: true, users: true, machine: true };
 var DASHBOARD_METRIC_REPORT_FILTERS = { success: true, warning: true, failure: true };
-var DASHBOARD_METRIC_SCROLL_IDS = { activitySection: true, sectionMachines: true, fleetAlertsSection: true };
+var DASHBOARD_METRIC_SCROLL_IDS = { activitySection: true, sectionMachines: true };
 
 /**
  * One dashboard stat tile. Pass panel (+ optional reportFilter, scrollTo) for a shortcut; omit panel for a static card.
@@ -1063,8 +1162,8 @@ function renderSummary() {
   var logAlerts = agentLogs.filter(function (l) { return l.level === 'warning' || l.level === 'error'; }).length;
   if (logAlerts > 0) {
     parts.push(dashMetricCard({
-      panel: 'dashboard', scrollTo: 'fleetAlertsSection', title: 'Agent backup / retention alerts', cardStyle: 'border-color:var(--red)',
-      ariaLabel: 'Agent log warnings and errors, scroll to list',
+      panel: 'alerts', title: 'Agent backup / retention alerts', cardStyle: 'border-color:var(--red)',
+      ariaLabel: 'Agent log warnings and errors, open alerts page',
       valueHtml: '<span class="status-fail">' + logAlerts + '</span>',
       subHtml: 'Stored on Manager (schedule, GC, repack, verify, remote runs)'
     }));
@@ -1097,16 +1196,29 @@ function renderFleetAlerts() {
   var el = document.getElementById('fleetAlertsSection');
   if (!el) return;
   var rows = agentLogs.filter(function (l) { return l.level === 'warning' || l.level === 'error'; })
-    .sort(function (a, b) { return String(b.timestamp || '').localeCompare(String(a.timestamp || '')); })
-    .slice(0, 16);
+    .sort(function (a, b) { return String(b.timestamp || '').localeCompare(String(a.timestamp || '')); });
   if (!rows.length) {
-    el.style.display = 'none';
-    el.innerHTML = '';
+    el.style.display = '';
+    el.innerHTML = '<div class="panel-card fleet-alerts-card">'
+      + '<div class="section-header" style="margin-bottom:.5rem">'
+      + '<h2 style="margin:0">Agent backup and retention alerts</h2>'
+      + '<button type="button" class="btn btn-ghost btn-sm" onclick="showTab(\'dashboard\')">Back to dashboard</button>'
+      + '</div>'
+      + '<div class="empty">No stored agent backup or retention alerts.</div>'
+      + '</div>';
     return;
   }
   el.style.display = '';
-  var h = '<div class="panel-card fleet-alerts-card"><h3 style="margin:0 0 .5rem 0">Agent backup and retention alerts</h3>';
+  var h = '<div class="panel-card fleet-alerts-card">';
+  h += '<div class="section-header" style="margin-bottom:.5rem">';
+  h += '<h2 style="margin:0">Agent backup and retention alerts</h2>';
+  h += '<div style="display:flex;gap:.5rem;flex-wrap:wrap;justify-content:flex-end">';
+  if (canOperateAgents()) h += '<button type="button" class="btn btn-sm btn-outline-danger" id="clearFleetAlertsBtn" onclick="clearFleetAlerts()">Clear alerts</button>';
+  h += '<button type="button" class="btn btn-ghost btn-sm" onclick="showTab(\'dashboard\')">Back to dashboard</button>';
+  h += '</div>';
+  h += '</div>';
   h += '<p class="detail" style="margin:0 0 .75rem 0">Warnings and errors pushed from agents and stored on the Manager. Open a machine and use the <strong>Logs</strong> tab for the full timeline, including successful scheduled runs.</p>';
+  h += '<div id="fleetAlertsMsg" class="detail" style="margin:0 0 .75rem 0"></div>';
   h += '<ul class="fleet-alerts-list">';
   for (var i = 0; i < rows.length; i++) {
     var lg = rows[i];
@@ -1120,6 +1232,27 @@ function renderFleetAlerts() {
   }
   h += '</ul></div>';
   el.innerHTML = h;
+}
+
+async function clearFleetAlerts() {
+  var alertCount = agentLogs.filter(function (l) { return l.level === 'warning' || l.level === 'error'; }).length;
+  if (!alertCount) return;
+  if (!confirm('Clear all ' + alertCount + ' visible agent backup and retention alerts?')) return;
+  var btn = document.getElementById('clearFleetAlertsBtn');
+  var msg = document.getElementById('fleetAlertsMsg');
+  if (btn) { btn.disabled = true; btn.textContent = 'Clearing...'; }
+  if (msg) msg.textContent = '';
+  var res = await api('DELETE', API + '/agent_logs/alerts');
+  if (btn) { btn.disabled = false; btn.textContent = 'Clear alerts'; }
+  if (!res.ok) {
+    if (msg) msg.innerHTML = '<span class="status-fail">' + escHtml(res.error || 'Clear failed.') + '</span>';
+    return;
+  }
+  agentLogs = agentLogs.filter(function (l) { return l.level !== 'warning' && l.level !== 'error'; });
+  renderSummary();
+  renderFleetAlerts();
+  if (selMachine) renderMachinePanel();
+  showToast('Cleared ' + ((res.data && res.data.removed) || alertCount) + ' alerts', 'success');
 }
 
 // ---------------------------------------------------------------------------
@@ -1550,7 +1683,7 @@ function showMachineTab(name, btn) {
     var rp = document.getElementById('recoverAddLocPanel');
     var tb = document.getElementById('recoverAddLocToggleBtn');
     if (rp) rp.style.display = 'none';
-    if (tb) tb.textContent = 'Add Location';
+    if (tb) tb.textContent = 'Advanced: backup locations';
     recoverClearAddLocationForm();
     recoverOverrideRepo = '';
     var repoInp = document.getElementById('recoverRepoInput');
@@ -1639,6 +1772,272 @@ var editingPlanName = '';
 /** When opening Edit Plan from the list, select this repo in planDest after locations load. */
 var pendingPlanEditRepo = '';
 var bkPlanEncryptHooked = false;
+var bkPlanDraftTimer = null;
+/** True while applying agent plan or draft (skip draft save). */
+var bkPlanLoadingFromAgent = false;
+
+function bkPlanDraftStorageKey() {
+  var m = String(selMachine || '').trim();
+  var repo = bkWizardPlanRepoTrimmed();
+  if (!m || !repo) return '';
+  return 'bsafeMgrPlanDraft_v1\t' + m + '\t' + repo;
+}
+
+function savePlanFormDraft() {
+  if (bkPlanLoadingFromAgent) return;
+  if (editingPlanName) return;
+  var key = bkPlanDraftStorageKey();
+  if (!key || typeof sessionStorage === 'undefined') return;
+  try {
+    var schedDays = [];
+    var sd = document.querySelectorAll('.sched-day:checked');
+    for (var i = 0; i < sd.length; i++) schedDays.push(sd[i].value);
+    var d = {
+      planName: (document.getElementById('planName') && document.getElementById('planName').value) || '',
+      planType: (document.getElementById('planType') && document.getElementById('planType').value) || 'incremental',
+      keepDays: (document.getElementById('planKeepDays') && document.getElementById('planKeepDays').value) || '7',
+      encrypt: !!(document.getElementById('planEncrypt') && document.getElementById('planEncrypt').checked),
+      transient: !!(document.getElementById('planTransient') && document.getElementById('planTransient').checked),
+      planVolumes: planVolumes.slice(),
+      schedDays: schedDays,
+      schedInterval: (document.getElementById('schedInterval') && document.getElementById('schedInterval').value) || 'daily',
+      schedStart: (document.getElementById('schedStart') && document.getElementById('schedStart').value) || '02:00',
+      schedEnd: (document.getElementById('schedEnd') && document.getElementById('schedEnd').value) || '06:00'
+    };
+    sessionStorage.setItem(key, JSON.stringify(d));
+  } catch (_) {}
+}
+
+function schedulePlanFormDraftSave() {
+  if (bkWizardStep !== 2 && bkWizardStep !== 3) return;
+  if (editingPlanName) return;
+  if (bkPlanLoadingFromAgent) return;
+  clearTimeout(bkPlanDraftTimer);
+  bkPlanDraftTimer = setTimeout(savePlanFormDraft, 500);
+}
+
+function clearPlanFormDraft() {
+  var key = bkPlanDraftStorageKey();
+  if (!key || typeof sessionStorage === 'undefined') return;
+  try {
+    sessionStorage.removeItem(key);
+  } catch (_) {}
+}
+
+function restorePlanFormDraftIfAny() {
+  if (editingPlanName) return;
+  var key = bkPlanDraftStorageKey();
+  if (!key || typeof sessionStorage === 'undefined') return;
+  var raw;
+  try {
+    raw = sessionStorage.getItem(key);
+  } catch (_) {
+    return;
+  }
+  if (!raw) return;
+  var d;
+  try {
+    d = JSON.parse(raw);
+  } catch (_) {
+    return;
+  }
+  if (!d || typeof d !== 'object') return;
+  bkPlanLoadingFromAgent = true;
+  try {
+    var pv = d.planVolumes;
+    if (Array.isArray(pv)) {
+      planVolumes = pv.map(function (x) {
+        return String(x);
+      }).filter(Boolean);
+      renderPlanVolumes();
+    }
+    if (d.planName != null && document.getElementById('planName')) document.getElementById('planName').value = d.planName;
+    if (d.planType && document.getElementById('planType')) document.getElementById('planType').value = d.planType;
+    if (d.keepDays != null && document.getElementById('planKeepDays')) document.getElementById('planKeepDays').value = String(d.keepDays);
+    var checks = document.querySelectorAll('.sched-day');
+    for (var i = 0; i < checks.length; i++) checks[i].checked = false;
+    if (Array.isArray(d.schedDays)) {
+      for (var s = 0; s < d.schedDays.length; s++) {
+        var v = d.schedDays[s];
+        for (var j = 0; j < checks.length; j++) {
+          if (checks[j].value === v) checks[j].checked = true;
+        }
+      }
+    }
+    if (d.schedInterval && document.getElementById('schedInterval')) document.getElementById('schedInterval').value = d.schedInterval;
+    if (d.schedStart && document.getElementById('schedStart')) document.getElementById('schedStart').value = d.schedStart;
+    if (d.schedEnd && document.getElementById('schedEnd')) document.getElementById('schedEnd').value = d.schedEnd;
+    var enc = document.getElementById('planEncrypt');
+    if (enc && typeof d.encrypt === 'boolean') {
+      enc.checked = d.encrypt;
+      var encRow = document.getElementById('planEncryptPwRow');
+      if (encRow) encRow.style.display = enc.checked ? '' : 'none';
+    }
+    if (d.transient != null) {
+      var tr = document.getElementById('planTransient');
+      if (tr) tr.checked = !!d.transient;
+    }
+    var msgEl = document.getElementById('planFormMsg');
+    if (msgEl && planVolumes.length)
+      msgEl.innerHTML = '<div class="detail">Restored in-progress selections from this browser tab (repository + machine).</div>';
+  } finally {
+    bkPlanLoadingFromAgent = false;
+  }
+}
+
+function planBackupSourcesValidationMessage() {
+  var typeEl = document.getElementById('planType');
+  var type = (typeEl && typeEl.value) || 'incremental';
+  if (type === 'bare_metal') {
+    for (var i = 0; i < planVolumes.length; i++) {
+      if (/^disk:\d+$/i.test(String(planVolumes[i]).trim())) return '';
+    }
+    return 'Bare metal needs a physical disk in the list. Click Load volumes, choose a disk (disk:0, …), and Add.';
+  }
+  if (!planVolumes.length)
+    return 'Add at least one source volume. The repository is only the destination; it does not choose what to back up.';
+  return '';
+}
+
+function applyPlanScheduleToForm(mode, timeSpec) {
+  mode = String(mode || '').toLowerCase();
+  timeSpec = String(timeSpec || '');
+  var checks = document.querySelectorAll('.sched-day');
+  for (var i = 0; i < checks.length; i++) checks[i].checked = false;
+  var si = document.getElementById('schedInterval');
+  var ss = document.getElementById('schedStart');
+  var se = document.getElementById('schedEnd');
+  if (mode === 'none' || !timeSpec) return;
+  var parts = timeSpec.split('@');
+  if (parts.length === 3) {
+    var daysPart = parts[0];
+    var intervalPart = parts[1];
+    var windowPart = parts[2];
+    var days = daysPart.split(',');
+    for (var d = 0; d < days.length; d++) {
+      var dv = String(days[d] || '')
+        .trim()
+        .toLowerCase();
+      for (var j = 0; j < checks.length; j++) {
+        if (checks[j].value === dv) checks[j].checked = true;
+      }
+    }
+    if (si) {
+      if (intervalPart === '24h') si.value = 'daily';
+      else if (/^\d+h$/.test(intervalPart)) {
+        var want = intervalPart;
+        if (si.querySelector('option[value="' + want + '"]')) si.value = want;
+        else si.value = 'daily';
+      } else si.value = 'daily';
+    }
+    var win = windowPart.split('-');
+    if (win.length === 2 && ss && se) {
+      ss.value = win[0].trim().substring(0, 5);
+      se.value = win[1].trim().substring(0, 5);
+    }
+    return;
+  }
+  if (mode === 'daily' && /^\d{2}:\d{2}$/.test(timeSpec)) {
+    schedSelectAll();
+    if (si) si.value = 'daily';
+    if (ss) ss.value = timeSpec;
+    if (se) {
+      var h = parseInt(timeSpec.slice(0, 2), 10);
+      var m = parseInt(timeSpec.slice(3, 5), 10);
+      m += 60;
+      h += Math.floor(m / 60);
+      m = m % 60;
+      if (h >= 24) h = 23;
+      se.value = (h < 10 ? '0' : '') + h + ':' + (m < 10 ? '0' : '') + m;
+    }
+    return;
+  }
+  if (mode === 'weekly' && /^[a-z]{3}@\d{2}:\d{2}$/i.test(timeSpec)) {
+    var wparts = timeSpec.split('@');
+    var dayv = String(wparts[0] || '')
+      .trim()
+      .toLowerCase();
+    for (var wj = 0; wj < checks.length; wj++) {
+      if (checks[wj].value === dayv) checks[wj].checked = true;
+    }
+    if (si) si.value = 'daily';
+    if (ss && wparts[1]) ss.value = wparts[1].trim().substring(0, 5);
+    if (se && wparts[1]) se.value = wparts[1].trim().substring(0, 5);
+  }
+}
+
+function applyPlanRecordToForm(rec) {
+  if (!rec || typeof rec !== 'object') return;
+  bkPlanLoadingFromAgent = true;
+  try {
+    if (rec.type && document.getElementById('planType')) document.getElementById('planType').value = rec.type;
+    var kd = rec.keepDays || rec.keep_days;
+    if (kd != null && document.getElementById('planKeepDays')) document.getElementById('planKeepDays').value = String(kd);
+    var encVal = rec.encrypt;
+    var enc = document.getElementById('planEncrypt');
+    if (enc) {
+      enc.checked = encVal === 'yes' || encVal === '1' || encVal === 'true';
+      var encRow = document.getElementById('planEncryptPwRow');
+      if (encRow) encRow.style.display = enc.checked ? '' : 'none';
+    }
+    var epw = document.getElementById('planEncryptPw');
+    if (epw) epw.value = '';
+    var it = rec.includeTransient || rec.include_transient;
+    var tr = document.getElementById('planTransient');
+    if (tr) tr.checked = it === 'yes' || it === '1' || it === 'true';
+    var volRaw = rec.volume || '';
+    if (volRaw) {
+      planVolumes = String(volRaw)
+        .split(',')
+        .map(function (s) {
+          return s.trim();
+        })
+        .filter(Boolean);
+    } else planVolumes = [];
+    renderPlanVolumes();
+    applyPlanScheduleToForm(rec.schedule || rec.schedule_mode || '', rec.time || rec.scheduleTimeUtc || '');
+  } finally {
+    bkPlanLoadingFromAgent = false;
+  }
+}
+
+async function loadPlanIntoFormFromAgent(repo, planName) {
+  if (!repo || !planName) return;
+  var msgEl = document.getElementById('planFormMsg');
+  var r = await agentIpc('plan_list', { repo: repo });
+  if (!ipcOk(r)) {
+    if (msgEl) msgEl.innerHTML = '<div class="msg-err">' + escHtml(r.error || r.message || 'Could not load plan') + '</div>';
+    return;
+  }
+  var data = r.data;
+  var plans = null;
+  if (data) {
+    try {
+      plans = typeof data === 'string' ? JSON.parse(data) : data;
+    } catch (_) {}
+  }
+  if (!Array.isArray(plans)) {
+    if (msgEl) msgEl.innerHTML = '<div class="msg-err">Unexpected plan list response.</div>';
+    return;
+  }
+  var rec = null;
+  for (var i = 0; i < plans.length; i++) {
+    var p = plans[i];
+    if (p && String(p.name || '') === planName) {
+      rec = p;
+      break;
+    }
+  }
+  if (!rec) {
+    if (msgEl)
+      msgEl.innerHTML = '<div class="msg-err">Plan "' + escHtml(planName) + '" was not found at this repository.</div>';
+    return;
+  }
+  applyPlanRecordToForm(rec);
+  if (msgEl)
+    msgEl.innerHTML =
+      '<div class="detail">Loaded settings from the agent. Enter the encryption password only if you are changing it; Credential Manager is used when the box is empty.</div>';
+}
 
 function bkWizardSkipToPlans() {
   bkWizardShowStep(4);
@@ -1650,7 +2049,9 @@ function bkPlanRefreshTitles() {
   var editing = !!editingPlanName;
   if (bkWizardStep === 2) {
     if (titleEl) titleEl.textContent = editing ? 'Edit plan: what to back up' : 'What to back up';
-    if (subEl) subEl.textContent = 'Pick the repository for this plan, retention, volumes, and optional encryption.';
+    if (subEl)
+      subEl.textContent =
+        'Choose the backup repository (destination), retention, source volumes, and encryption. New repositories default to encrypted storage.';
   } else if (bkWizardStep === 3) {
     if (titleEl) titleEl.textContent = editing ? 'Edit plan: when to back up' : 'When to back up';
     if (subEl) subEl.textContent = 'Set the schedule. After you save, you can run immediately from the plan list; otherwise the first run is at the next scheduled time.';
@@ -1706,13 +2107,14 @@ function ensurePlanFormEncryptHook() {
     var row = document.getElementById('planEncryptPwRow');
     if (row) row.style.display = this.checked ? '' : 'none';
     bkWizardUpdateFooter();
+    schedulePlanFormDraftSave();
   });
   bkPlanEncryptHooked = true;
 }
 
 function bkPreparePlanFormPanel() {
   ensurePlanFormEncryptHook();
-  populatePlanDestDropdown().then(function () {
+  populatePlanDestDropdown().then(async function () {
     if (pendingPlanEditRepo) {
       var sel = document.getElementById('planDest');
       var want = pendingPlanEditRepo;
@@ -1729,30 +2131,67 @@ function bkPreparePlanFormPanel() {
         }
       }
     }
+    var sel0 = document.getElementById('planDest');
+    var effRepo = (sel0 && sel0.value || '').trim();
+    var pn = editingPlanName;
+    if (pn && effRepo) await loadPlanIntoFormFromAgent(effRepo, pn);
+    else restorePlanFormDraftIfAny();
     loadPlanDiskVolumes();
     bkWizardUpdateFooter();
   });
   var sel = document.getElementById('planDest');
   if (sel && !sel._bkFooterHook) {
     sel._bkFooterHook = true;
-    sel.addEventListener('change', bkWizardUpdateFooter);
+    sel.addEventListener('change', function () {
+      bkWizardUpdateFooter();
+      schedulePlanFormDraftSave();
+    });
   }
   ['planName', 'planKeepDays', 'planEncryptPw'].forEach(function (id) {
     var el = document.getElementById(id);
     if (el && !el._bkFh) {
       el._bkFh = true;
-      el.addEventListener('input', bkWizardUpdateFooter);
+      el.addEventListener('input', function () {
+        bkWizardUpdateFooter();
+        schedulePlanFormDraftSave();
+      });
     }
   });
   var trans = document.getElementById('planTransient');
   if (trans && !trans._bkFh) {
     trans._bkFh = true;
-    trans.addEventListener('change', bkWizardUpdateFooter);
+    trans.addEventListener('change', function () {
+      bkWizardUpdateFooter();
+      schedulePlanFormDraftSave();
+    });
   }
   var ptype = document.getElementById('planType');
   if (ptype && !ptype._bkFh) {
     ptype._bkFh = true;
-    ptype.addEventListener('change', bkWizardUpdateFooter);
+    ptype.addEventListener('change', function () {
+      bkWizardUpdateFooter();
+      schedulePlanFormDraftSave();
+    });
+  }
+  if (!document.body._bkSchedDraftHooked) {
+    document.body._bkSchedDraftHooked = true;
+    var schedChecks = document.querySelectorAll('.sched-day');
+    for (var sc = 0; sc < schedChecks.length; sc++) {
+      schedChecks[sc].addEventListener('change', function () {
+        bkWizardUpdateFooter();
+        schedulePlanFormDraftSave();
+      });
+    }
+    ['schedInterval', 'schedStart', 'schedEnd'].forEach(function (sid) {
+      var el = document.getElementById(sid);
+      if (el && !el._bkSchedDf) {
+        el._bkSchedDf = true;
+        el.addEventListener('change', function () {
+          bkWizardUpdateFooter();
+          schedulePlanFormDraftSave();
+        });
+      }
+    });
   }
 }
 
@@ -1794,12 +2233,14 @@ function bkWizardPlanRepoTrimmed() {
 }
 
 function bkWizardCanAdvancePlanWhat() {
-  return !!bkWizardPlanRepoTrimmed();
+  if (!bkWizardPlanRepoTrimmed()) return false;
+  return !planBackupSourcesValidationMessage();
 }
 
 function bkWizardCanSavePlanForm() {
   var repo = bkWizardPlanRepoTrimmed();
   if (!repo) return false;
+  if (planBackupSourcesValidationMessage()) return false;
   var enc = document.getElementById('planEncrypt');
   var encrypt = enc && enc.checked;
   var encPw = (document.getElementById('planEncryptPw') && document.getElementById('planEncryptPw').value || '').trim();
@@ -1867,7 +2308,14 @@ async function bkWizardNext() {
       bkWizardShowStep(2);
       return;
     case 2:
-      if (!bkWizardCanAdvancePlanWhat()) return;
+      {
+        var pv = planBackupSourcesValidationMessage();
+        if (pv) {
+          showToast(pv, 'error');
+          return;
+        }
+      }
+      savePlanFormDraft();
       bkWizardShowStep(3);
       return;
     case 3: {
@@ -1892,9 +2340,11 @@ function bkWizardBack() {
       bkWizardShowStep(0);
       return;
     case 2:
+      savePlanFormDraft();
       bkWizardShowStep(1);
       return;
     case 3:
+      savePlanFormDraft();
       bkWizardShowStep(2);
       return;
     case 4:
@@ -1922,9 +2372,9 @@ function resetPlanForm() {
   setVal('schedStart', '02:00');
   setVal('schedEnd', '06:00');
   var enc = document.getElementById('planEncrypt');
-  if (enc) enc.checked = false;
+  if (enc) enc.checked = true;
   var encRow = document.getElementById('planEncryptPwRow');
-  if (encRow) encRow.style.display = 'none';
+  if (encRow) encRow.style.display = '';
   setVal('planEncryptPw', '');
   var trans = document.getElementById('planTransient');
   if (trans) trans.checked = false;
@@ -2073,7 +2523,7 @@ function toggleRecoverAddLocation() {
   if (!p || !b) return;
   var opening = p.style.display === 'none' || !p.style.display;
   p.style.display = opening ? 'block' : 'none';
-  b.textContent = opening ? 'Hide Add Location' : 'Add Location';
+  b.textContent = opening ? 'Hide advanced' : 'Advanced: backup locations';
 }
 
 function recoverClearAddLocationForm() {
@@ -2454,6 +2904,8 @@ function planAddVolume() {
   if (!sel || !sel.value) return;
   if (planVolumes.indexOf(sel.value) < 0) planVolumes.push(sel.value);
   renderPlanVolumes();
+  bkWizardUpdateFooter();
+  schedulePlanFormDraftSave();
 }
 
 function planRemoveVolume() {
@@ -2463,6 +2915,8 @@ function planRemoveVolume() {
   if (!selected) { showToast('Select a volume to remove', 'info'); return; }
   planVolumes = planVolumes.filter(function (v) { return v !== selected.dataset.vol; });
   renderPlanVolumes();
+  bkWizardUpdateFooter();
+  schedulePlanFormDraftSave();
 }
 
 function renderPlanVolumes() {
@@ -2520,7 +2974,18 @@ async function savePlan() {
   var volume = planVolumes.join(',');
 
   if (!repo) { if (msgEl) msgEl.innerHTML = '<div class="msg-err">Select a location.</div>'; return false; }
+  var srcErr = planBackupSourcesValidationMessage();
+  if (srcErr) { if (msgEl) msgEl.innerHTML = '<div class="msg-err">' + escHtml(srcErr) + '</div>'; return false; }
   if (encrypt === '1' && encPw.length > 0 && encPw.length < 8) { if (msgEl) msgEl.innerHTML = '<div class="msg-err">Encryption password must be at least 8 characters.</div>'; return false; }
+  if (encrypt === '1' && !encPw) {
+    var hp = await agentIpc('has_repo_encrypt_password', { repo: repo });
+    if (!ipcOk(hp) || String(ipcFields(hp).has || '') !== '1') {
+      if (msgEl)
+        msgEl.innerHTML =
+          '<div class="msg-err">Encryption is on: enter the repository password (at least 8 characters) so this agent can store it. Required when creating a new encrypted repository or when no password is stored yet.</div>';
+      return false;
+    }
+  }
 
   var isUpdate = !!editingPlanName;
   var verb = isUpdate ? 'plan_update' : 'plan_add';
@@ -2536,6 +3001,8 @@ async function savePlan() {
     hideSavePlanProgress();
   }
   if (!r.ok) { if (msgEl) msgEl.innerHTML = '<div class="msg-err">' + escHtml(r.error || r.message || 'Failed') + '</div>'; return false; }
+  editingPlanName = '';
+  clearPlanFormDraft();
   if (msgEl) msgEl.innerHTML = '<div class="msg-ok">Plan saved.</div>';
   showToast('Plan "' + name + '" saved.', 'success');
   return true;
@@ -2663,7 +3130,10 @@ function remoteFsIpcBrowseFields() {
 
 function openRemoteRepoSubpathBrowser() {
   var repo = recoverEffectiveRepo();
-  if (!repo) { showToast('No default backup repository for this agent. Register a backup location or wait for heartbeat.', 'error'); return; }
+  if (!repo) {
+    recoverBrowsePickRepository();
+    return;
+  }
   var subEl = document.getElementById('repoBrowsePath');
   var sub = subEl ? String(subEl.value || '').trim().replace(/\//g, '\\') : '';
   var seed = sub ? joinAgentFsPath(repo, sub) : repo;
@@ -2692,8 +3162,15 @@ function openRemoteFsBrowser(inputId, opts) {
   remoteFsTargetInputId = inputId || '';
   remoteFsPickMode = opts.pick || 'any';
   remoteFsApplyHook = typeof opts.onApply === 'function' ? opts.onApply : null;
-  remoteFsUncUserId = opts.uncUserInputId ? String(opts.uncUserInputId) : '';
-  remoteFsUncPassId = opts.uncPassInputId ? String(opts.uncPassInputId) : '';
+  if (opts.uncUserInputId) {
+    remoteFsUncUserId = String(opts.uncUserInputId);
+    remoteFsUncPassId = opts.uncPassInputId ? String(opts.uncPassInputId) : '';
+  } else {
+    remoteFsUncUserId = 'remoteFsUncUser';
+    remoteFsUncPassId = 'remoteFsUncPass';
+  }
+  var titleEl = document.getElementById('remoteFsModalTitle');
+  if (titleEl) titleEl.textContent = opts.modalTitle || 'Browse agent computer';
   var inp = inputId ? document.getElementById(inputId) : null;
   var seedFromOpt = opts.seedPath != null ? String(opts.seedPath).trim() : '';
   var seed = seedFromOpt || ((inp && String(inp.value || '').trim()) || '');
@@ -2736,6 +3213,12 @@ function closeRemoteFsModal() {
     modal.style.display = 'none';
     modal.setAttribute('aria-hidden', 'true');
   }
+  var titleEl = document.getElementById('remoteFsModalTitle');
+  if (titleEl) titleEl.textContent = 'Browse agent computer';
+  var uncPass = document.getElementById('remoteFsUncPass');
+  if (uncPass) uncPass.value = '';
+  var uncDetails = document.getElementById('remoteFsUncDetails');
+  if (uncDetails) uncDetails.open = false;
   remoteFsTargetInputId = '';
   remoteFsSelected = null;
   remoteFsApplyHook = null;
@@ -3232,13 +3715,12 @@ async function refreshManifestBrowse() {
   el.innerHTML = '<span class="detail" style="color:var(--muted)">Loading catalog...</span>';
   var repo = recoverEffectiveRepo();
   if (!repo) {
-    el.innerHTML = '<div class="msg-err">No <strong>default backup repository</strong> for this agent. Register a backup location or wait for a heartbeat that includes the repo path.</div>';
+    el.innerHTML = '<div class="msg-err">No repository path yet. Use <strong>Browse repository</strong>, or wait for a heartbeat that includes the repo path.</div>';
     return;
   }
   var destSel = document.getElementById('recoverBrowseDestSelect');
   var dest = destSel ? (destSel.value || '').trim() : '';
-  var pwEl = document.getElementById('recoverBrowseEncryptPw');
-  var password = pwEl ? (pwEl.value || '').trim() : '';
+  var password = recoverEffectiveEncryptionPw();
   var fields = { repo: repo, manifest: recoverSelectedManifest, path: recoverManifestBrowsePath || '\\' };
   if (dest) fields.destination = dest;
   if (password) fields.password = password;
@@ -3297,15 +3779,14 @@ async function extractSelectedOnAgent() {
     return;
   }
   var repo = recoverEffectiveRepo();
-  if (!repo) { if (msgEl) msgEl.innerHTML = '<div class="msg-err">No <strong>default backup repository</strong> for this agent. Register a backup location or wait for heartbeat.</div>'; return; }
+  if (!repo) { if (msgEl) msgEl.innerHTML = '<div class="msg-err">No repository path yet. Use <strong>Browse repository</strong> first.</div>'; return; }
   var outInp = document.getElementById('recoverExtractOutPath');
   var outPath = (outInp && String(outInp.value || '').trim()) || '';
   if (!outPath) {
     if (msgEl) msgEl.innerHTML = '<div class="msg-err">Enter <strong>Extract to (on agent)</strong> (full path on the agent PC, e.g. C:\\\\Temp\\\\file.ext).</div>';
     return;
   }
-  var pwEl = document.getElementById('recoverBrowseEncryptPw');
-  var password = pwEl ? (pwEl.value || '').trim() : '';
+  var password = recoverEffectiveEncryptionPw();
   var destSel = document.getElementById('recoverBrowseDestSelect');
   var dest = destSel ? (destSel.value || '').trim() : '';
   var args = '--repo "' + repo.replace(/"/g, '\\"') + '" --manifest "' + String(recoverSelectedManifest).replace(/"/g, '\\"') + '" --path "' + String(recoverBrowseSelected.path).replace(/"/g, '\\"') + '" --out "' + String(outPath).replace(/"/g, '\\"') + '"';
@@ -3328,7 +3809,7 @@ async function browseRepo() {
   el.innerHTML = '<span style="color:var(--muted)">Loading...</span>';
   var repo = recoverEffectiveRepo();
   var subpath = (document.getElementById('repoBrowsePath').value || '').trim().replace(/\\/g, '/');
-  if (!repo) { el.innerHTML = '<div class="msg-err">No <strong>default backup repository</strong> for this agent.</div>'; if (upBtn) upBtn.disabled = !subpath; return; }
+  if (!repo) { el.innerHTML = '<div class="msg-err">No repository path yet. Use <strong>Browse repository</strong> first.</div>'; if (upBtn) upBtn.disabled = !subpath; return; }
   var browseFields = { repo: repo, path: subpath };
   recoverApplyDestCreds(browseFields);
   var r = await agentIpc('browse_repo', browseFields);
@@ -3393,7 +3874,7 @@ async function loadRemoteSnapshots() {
   var repo = recoverEffectiveRepo();
   if (!repo) {
     if (gen !== recoverSnapshotsLoadGen) return;
-    el.innerHTML = '<div class="msg-err">No <strong>default backup repository</strong> for this agent. Register a backup location or wait for a heartbeat that includes the repo path.</div>';
+    el.innerHTML = '<div class="msg-err">No repository path yet. Click <strong>Browse repository</strong> and select the folder that contains <code>bsafe.bst</code> (or pick that file), or wait for a heartbeat that includes the repo path. For UNC shares, use <strong>SMB sign-in</strong> in the browse dialog.</div>';
     return;
   }
   var snapFields = { repo: repo };
@@ -3440,7 +3921,7 @@ async function runRemoteRestore() {
   var msgEl = document.getElementById('restoreMsg');
   var repo = recoverEffectiveRepo();
   if (!manifest) { if (msgEl) msgEl.innerHTML = '<div class="msg-err">Manifest name is required (e.g. snapshot.bsm).</div>'; return; }
-  if (!repo) { if (msgEl) msgEl.innerHTML = '<div class="msg-err">No <strong>default backup repository</strong> for this agent. Register a backup location or wait for heartbeat.</div>'; return; }
+  if (!repo) { if (msgEl) msgEl.innerHTML = '<div class="msg-err">No repository path yet. Use <strong>Browse repository</strong> first.</div>'; return; }
   var args = '--repo "' + repo.replace(/"/g, '\\"') + '" --manifest "' + manifest.replace(/"/g, '\\"') + '"';
   if (to) args += ' --to "' + to.replace(/"/g, '\\"') + '"';
   await queueRemoteCommand('restore', args, 'restoreMsg');
@@ -3450,7 +3931,7 @@ async function runRemoteVerify() {
   var repo = recoverEffectiveRepo();
   var msgEl = document.getElementById('verifyMsg');
   if (!repo) {
-    if (msgEl) msgEl.innerHTML = '<div class="msg-err">No <strong>default backup repository</strong> for this agent. Register a backup location or wait for heartbeat.</div>';
+    if (msgEl) msgEl.innerHTML = '<div class="msg-err">No repository path yet. Use <strong>Browse repository</strong> first.</div>';
     return;
   }
   await queueRemoteCommand('verify', '--repo "' + repo.replace(/"/g, '\\"') + '" --latest', 'verifyMsg');
@@ -3868,7 +4349,8 @@ function showTab(name, navEl, navOpts) {
 
   var titleMap = {
     dashboard: 'Dashboard', agents: 'Agents', reports: 'Reports', commands: 'Commands',
-    groups: 'Sites', settings: 'Settings', portal: 'Licensing portal', audit: 'Audit Log', users: 'Users', machine: 'Machine Detail'
+    groups: 'Sites', settings: 'Settings', portal: 'Licensing portal', audit: 'Audit Log', users: 'Users', machine: 'Machine Detail',
+    alerts: 'Agent Alerts'
   };
   var titleEl = document.getElementById('topbarTitle');
   if (titleEl) titleEl.textContent = titleMap[name] || name;
@@ -4734,10 +5216,11 @@ async function loadSettings() {
     if (pApp) pApp.value = (s.managerAppId || '').trim();
     if (pKey) pKey.value = '';
     if (linkAcct) {
-      var b = (s.portalBaseUrl || '').trim() || LIC_SERVER_URL;
-      linkAcct.href = b.replace(/\/+$/, '') + '/account';
+      var accountUrl = safePortalAccountUrl(s.portalBaseUrl, LIC_SERVER_URL);
+      if (accountUrl) linkAcct.href = accountUrl;
+      else linkAcct.removeAttribute('href');
     }
-    effectiveLicenseServerUrl = ((s.portalBaseUrl || '').trim().replace(/\/+$/, '') || LIC_SERVER_URL);
+    effectiveLicenseServerUrl = safePortalBaseUrl(s.portalBaseUrl, LIC_SERVER_URL) || LIC_SERVER_URL;
     portalJwtConfigured = !!s.portalJwtConfigured;
     showLicenseDontVerifyUi = !!s.showLicenseDontVerifyCert;
     applyLicenseDontVerifyVisibilityFromSettings();

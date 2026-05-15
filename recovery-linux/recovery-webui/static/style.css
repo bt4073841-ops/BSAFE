@@ -356,10 +356,6 @@ body {
   max-width: var(--pe-content-max);
 }
 
-.recover-drive-map {
-  margin-top: 0;
-}
-
 .recover-work-head {
   display: flex;
   align-items: flex-start;
@@ -786,11 +782,52 @@ kbd {
   font-size: 0.85rem;
 }
 
+/* Step 1: encryption card stacks above picker so scrolling the listing never hides */
+.recover-s1-stack {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.65rem;
+  overflow: hidden;
+  max-width: var(--pe-content-max);
+}
+
+.recover-s1-crypto-panel {
+  flex-shrink: 0;
+  margin-bottom: 0 !important;
+  padding: 0.85rem 1rem 1rem;
+}
+
+.recover-s1-crypto-title {
+  margin: 0 0 0.35rem;
+  font-size: 0.93rem;
+  font-weight: 700;
+  color: var(--text-bright);
+}
+
+.recover-s1-crypto-note {
+  margin: 0 0 0.55rem;
+  font-size: 0.82rem;
+  color: var(--muted);
+  line-height: 1.45;
+  max-width: none;
+}
+
+.recover-s1-crypto-first-label {
+  margin-top: 0.2rem !important;
+}
+
+.recover-s1-repo-pw.recover-field-input {
+  max-width: none;
+}
+
 /* Custom file browser */
-.fb-panel { padding: 0 !important; overflow: hidden; }
+.fb-panel { padding: 0 !important; overflow: hidden; display: flex; flex-direction: column; flex: 1; min-height: 0; }
 .fb-layout {
   display: flex;
-  min-height: clamp(18rem, 50vh, 34rem);
+  flex: 1 1 12rem;
+  min-height: 0;
 }
 .fb-sidebar {
   width: clamp(10rem, 22%, 14rem);
@@ -874,7 +911,38 @@ kbd {
 }
 .fb-footer {
   border-top: 1px solid var(--border);
-  padding: 0.6rem 0.8rem;
+  padding: 0.65rem 0.8rem 0.75rem;
+  flex-shrink: 0;
+}
+
+.fb-footer-first-label {
+  margin-top: 0 !important;
+}
+
+.recover-footer-repo-path-input.recover-field-input {
+  width: 100%;
+  max-width: none;
+  margin-top: 0.25rem;
+}
+
+.recover-footer-btn-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+  margin-top: 0.55rem;
+}
+
+.recover-footer-btn-row .btn {
+  flex: 1 1 9rem;
+  min-width: 0;
+  justify-content: center;
+  text-align: center;
+}
+
+@media (max-width: 520px) {
+  .recover-footer-btn-row .btn {
+    flex: 1 1 100%;
+  }
 }
 @media (max-width: 600px) {
   .fb-layout { flex-direction: column; }
@@ -1176,8 +1244,7 @@ kbd {
 }
 
 .cli-toolbar,
-.cli-prompt,
-.cli-examples {
+.cli-prompt {
   flex: 0 0 auto;
 }
 
@@ -1300,25 +1367,6 @@ kbd {
   cursor: not-allowed;
 }
 
-.cli-examples {
-  margin-top: 0;
-}
-
-.cli-examples summary {
-  font-size: 0.78rem;
-}
-
-.cli-examples__grid {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.35rem;
-  margin-top: 0.5rem;
-}
-
-.cli-examples__grid .btn {
-  font-family: var(--mono);
-}
-
 code {
   font-family: var(--mono);
   font-size: 0.88em;
@@ -1327,14 +1375,7 @@ code {
   border-radius: 4px;
 }
 
-.diag-sub {
-  margin: 1rem 0 0.4rem;
-  font-size: 1rem;
-  font-weight: 600;
-  color: var(--text);
-}
-
-.diag-table-wrap {
+.table-scroll-wrap {
   overflow-x: auto;
   margin-bottom: 0.75rem;
 }
@@ -1402,35 +1443,6 @@ code {
  * lines without forcing the operator to scroll inside a tiny pre block. */
 .mono-block--scaled {
   max-height: clamp(10rem, 36vh, 32rem);
-}
-
-/* Diagnostics: journal log viewer */
-.diag-journal {
-  max-height: clamp(16rem, 50vh, 36rem);
-  overflow-y: auto;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  background: var(--bg);
-  padding: 0.4rem 0;
-  font-family: var(--mono);
-  font-size: 0.78rem;
-  line-height: 1.5;
-}
-.diag-journal__line {
-  padding: 0.1rem 0.75rem;
-  white-space: pre-wrap;
-  word-break: break-all;
-}
-.diag-journal__line:hover {
-  background: rgba(255, 255, 255, 0.04);
-}
-.diag-journal__line--error {
-  color: var(--error, #f87171);
-  background: rgba(248, 113, 113, 0.06);
-}
-.diag-journal__line--warn {
-  color: #fbbf24;
-  background: rgba(251, 191, 36, 0.04);
 }
 
 .advanced-details {
@@ -1531,10 +1543,6 @@ code {
   gap: 0.75rem;
 }
 
-.net-card--wide {
-  grid-column: 1 / -1;
-}
-
 .net-card__head {
   display: flex;
   align-items: flex-start;
@@ -1588,6 +1596,50 @@ code {
 .net-card__foot {
   margin: 0;
   font-size: 0.82rem;
+}
+
+.net-ip-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.55rem;
+}
+
+.net-ip-iface {
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface);
+  padding: 0.65rem 0.75rem;
+}
+
+.net-ip-iface h4 {
+  margin: 0 0 0.45rem;
+  color: var(--text-bright);
+  font-size: 0.9rem;
+  font-weight: 600;
+}
+
+.net-ip-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.65rem;
+  padding: 0.25rem 0;
+  font-size: 0.84rem;
+}
+
+.net-ip-row--sub {
+  padding-top: 0;
+}
+
+.net-ip-row__family {
+  color: var(--muted);
+  flex: 0 0 auto;
+}
+
+.net-ip-row__addr {
+  color: var(--text-bright);
+  text-align: right;
+  word-break: break-all;
 }
 
 .btn-block {
@@ -1670,10 +1722,6 @@ code {
   letter-spacing: 0.02em;
   color: var(--muted);
   font-variant-numeric: tabular-nums;
-}
-
-.net-details {
-  margin-top: 0.25rem;
 }
 
 /* Wi-Fi connect / disconnect progress card (replaces silent footer feedback). */
@@ -2001,8 +2049,105 @@ select.recover-field-input:focus {
   align-items: center;
 }
 
+.disk-tools-host {
+  margin-top: 0.75rem;
+}
+
+.disk-tools-layout {
+  display: grid;
+  grid-template-columns: minmax(240px, 320px) minmax(0, 1fr);
+  gap: 1rem;
+  align-items: start;
+}
+
+.disk-tools-layout--landing,
+.disk-tools-layout--detail {
+  grid-template-columns: 1fr;
+}
+
+.disk-available-panel {
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 0.9rem;
+}
+
+.disk-available-panel--landing {
+  padding: 1rem;
+}
+
+.disk-available-panel h3 {
+  margin: 0 0 0.7rem;
+  color: var(--text-bright);
+  font-size: 1rem;
+}
+
+.disk-available-panel__intro {
+  margin: -0.25rem 0 0.85rem;
+  color: var(--muted);
+}
+
+.disk-available-list {
+  display: grid;
+  gap: 0.55rem;
+}
+
+.disk-available-list--grid {
+  grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+}
+
+.disk-available-card {
+  width: 100%;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: rgba(15, 23, 42, 0.55);
+  color: var(--text);
+  padding: 0.75rem;
+  text-align: left;
+  cursor: pointer;
+  display: grid;
+  gap: 0.45rem;
+  transition: border-color 0.15s, background 0.15s, box-shadow 0.15s;
+}
+
+.disk-available-card:hover,
+.disk-available-card--selected {
+  border-color: var(--accent);
+  background: rgba(59, 130, 246, 0.12);
+}
+
+.disk-available-card--selected {
+  box-shadow: 0 0 0 1px rgba(59, 130, 246, 0.22);
+}
+
+.disk-available-card__main,
+.disk-available-card__meta,
+.disk-available-card__badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.3rem 0.55rem;
+  align-items: baseline;
+}
+
+.disk-available-card__title {
+  color: var(--text-bright);
+  font-weight: 700;
+}
+
+.disk-available-card__model,
+.disk-available-card__meta {
+  color: var(--muted);
+  font-size: 0.8rem;
+}
+
+.disk-available-card__path {
+  color: var(--brand);
+  font-size: 0.8rem;
+}
+
 .disk-editor-card {
   margin-bottom: 1rem;
+  min-width: 0;
 }
 
 .disk-editor-card__head {
@@ -2028,6 +2173,12 @@ select.recover-field-input:focus {
   flex-wrap: wrap;
   justify-content: flex-end;
   gap: 0.35rem;
+}
+
+.disk-editor-card__head-actions {
+  display: grid;
+  justify-items: end;
+  gap: 0.55rem;
 }
 
 .disk-map {
@@ -2090,7 +2241,7 @@ select.recover-field-input:focus {
 
 .disk-part-card {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-columns: 1fr;
   gap: 0.75rem;
   align-items: start;
   padding: 0.75rem;
@@ -2136,23 +2287,41 @@ select.recover-field-input:focus {
 .disk-part-card__side {
   display: flex;
   flex-direction: column;
-  align-items: flex-end;
-  gap: 0.45rem;
+  align-items: stretch;
+  gap: 0.65rem;
 }
 
 .disk-card-actions {
   display: grid;
-  gap: 0.4rem;
-  justify-items: end;
+  gap: 0.6rem;
+  justify-items: stretch;
 }
 
 .disk-card-actions__row,
 .disk-format-inline {
   display: flex;
   flex-wrap: wrap;
-  justify-content: flex-end;
+  justify-content: flex-start;
   align-items: center;
   gap: 0.35rem;
+}
+
+.disk-action-group {
+  display: grid;
+  gap: 0.35rem;
+  padding: 0.55rem;
+  border: 1px solid rgba(148, 163, 184, 0.2);
+  border-radius: 9px;
+  background: rgba(2, 6, 23, 0.16);
+}
+
+.disk-action-group__title,
+.disk-tool-section h4,
+.disk-create-panel label span,
+.disk-whole-actions label span {
+  color: var(--text-bright);
+  font-size: 0.82rem;
+  font-weight: 650;
 }
 
 .disk-format-inline .recover-field-input {
@@ -2170,7 +2339,11 @@ select.recover-field-input:focus {
 }
 
 .disk-advanced {
-  text-align: right;
+  text-align: left;
+  padding: 0.55rem;
+  border: 1px solid rgba(148, 163, 184, 0.2);
+  border-radius: 9px;
+  background: rgba(2, 6, 23, 0.12);
 }
 
 .disk-advanced summary {
@@ -2185,11 +2358,42 @@ select.recover-field-input:focus {
   flex-wrap: wrap;
   align-items: center;
   gap: 0.5rem;
-  margin-top: 0.75rem;
-  padding: 0.65rem;
+  padding: 0;
+  background: transparent;
+  border: 0;
+}
+
+.disk-create-panel label,
+.disk-whole-actions label {
+  display: grid;
+  gap: 0.25rem;
+  min-width: 8rem;
+}
+
+.disk-tool-section {
+  display: grid;
+  gap: 0.6rem;
+  margin-top: 0.85rem;
+  padding: 0.75rem;
   background: rgba(59, 130, 246, 0.08);
-  border: 1px solid rgba(59, 130, 246, 0.24);
+  border: 1px solid rgba(59, 130, 246, 0.22);
   border-radius: 10px;
+}
+
+.disk-tool-section h4 {
+  margin: 0;
+}
+
+.disk-tool-section--danger {
+  background: rgba(59, 130, 246, 0.08);
+  border-color: rgba(248, 113, 113, 0.22);
+}
+
+.disk-whole-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  align-items: end;
 }
 
 .disk-create-panel strong {
@@ -2214,12 +2418,93 @@ select.recover-field-input:focus {
   margin-top: 1rem;
 }
 
+.disk-resize-form {
+  display: grid;
+  gap: 0.75rem;
+}
+
+.disk-resize-summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem 0.8rem;
+  color: var(--muted);
+  font-size: 0.86rem;
+}
+
+.disk-resize-summary strong {
+  color: var(--text-bright);
+}
+
+.disk-resize-bar {
+  display: flex;
+  gap: 3px;
+  min-height: 3.6rem;
+  padding: 4px;
+  background: rgba(3, 7, 18, 0.5);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  overflow: hidden;
+}
+
+.disk-resize-bar__seg {
+  min-width: 1.5rem;
+  border-radius: 7px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  color: var(--text-bright);
+  font-size: 0.78rem;
+  font-weight: 700;
+}
+
+.disk-resize-bar__seg--before {
+  background: rgba(148, 163, 184, 0.16);
+  border: 1px solid rgba(148, 163, 184, 0.28);
+}
+
+.disk-resize-bar__seg--part {
+  background: linear-gradient(180deg, rgba(59, 130, 246, 0.62), rgba(37, 99, 235, 0.42));
+  border: 1px solid rgba(96, 165, 250, 0.55);
+}
+
+.disk-resize-bar__seg--after {
+  background: rgba(148, 163, 184, 0.12);
+  border: 1px dashed rgba(148, 163, 184, 0.45);
+  color: var(--muted);
+}
+
+.disk-resize-range {
+  width: 100%;
+  accent-color: var(--accent);
+}
+
+.disk-resize-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr));
+  gap: 0.6rem;
+}
+
+.disk-resize-fields label {
+  display: grid;
+  gap: 0.25rem;
+}
+
+.disk-resize-fields label span {
+  color: var(--text-bright);
+  font-size: 0.82rem;
+  font-weight: 650;
+}
+
 .danger-text {
   color: #fecaca;
   border-color: rgba(248, 113, 113, 0.35);
 }
 
 @media (max-width: 900px) {
+  .disk-tools-layout {
+    grid-template-columns: 1fr;
+  }
   .disk-editor-card__head,
   .disk-part-card {
     grid-template-columns: 1fr;
@@ -2270,7 +2555,7 @@ select.recover-field-input:focus {
   gap: 0.4rem;
   flex: 1;
   min-width: 0;
-  overflow: hidden;
+  overflow: visible;
 }
 .recover-step-foot__label {
   font-size: 0.78rem;
@@ -2279,15 +2564,16 @@ select.recover-field-input:focus {
   flex-shrink: 0;
 }
 .recover-step-foot__path .mono-inline {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  white-space: normal;
+  line-height: 1.35;
 }
 
 /* Step-2 "Backup: <path>" bar */
 .recover-path-bar {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   gap: 0.5rem;
   padding: 0.45rem 0.75rem;
   margin-bottom: 0.75rem;
@@ -2296,17 +2582,20 @@ select.recover-field-input:focus {
   border-radius: 8px;
   max-width: var(--pe-content-max);
   font-size: 0.85rem;
-  overflow: hidden;
+  overflow: visible;
 }
 .recover-path-bar__label {
   font-weight: 600;
   color: var(--brand);
   flex-shrink: 0;
+  padding-top: 0.12rem;
 }
 .recover-path-bar__val {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  white-space: normal;
+  line-height: 1.35;
+  min-width: 0;
 }
 
 /* Snapshot list output in step-2 */
@@ -2696,6 +2985,31 @@ select.recover-field-input:focus {
   overflow-y: auto;
   background: var(--bg);
 }
+.recover-browse-crypto-gap {
+  margin-bottom: 0.75rem;
+}
+
+.recover-browse-crypto-block {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+}
+.recover-browse-pw-lead {
+  overflow-wrap: anywhere;
+  line-height: 1.42;
+}
+.recover-browse-crypto-label {
+  margin-bottom: 0;
+}
+.recover-browse-repo-pw-input {
+  width: 100%;
+  box-sizing: border-box;
+}
+
+.recover-browse-output + .recover-field-label {
+  margin-top: 0.5rem !important;
+}
+
 .recover-browse-output:empty {
   display: none;
 }

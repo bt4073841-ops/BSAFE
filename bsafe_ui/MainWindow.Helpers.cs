@@ -335,7 +335,10 @@ public partial class MainWindow
             if (string.Equals(key, "plans", StringComparison.OrdinalIgnoreCase))
                 _ = RefreshActivityStateAsync();
             if (string.Equals(key, "licensing", StringComparison.OrdinalIgnoreCase))
+            {
                 _ = RefreshManagerStatusAsync();
+                _ = RefreshRecoveryEscrowPanelAsync();
+            }
             if (string.Equals(key, "about", StringComparison.OrdinalIgnoreCase))
 #if !BSAFE_RECOVERY_MEDIA
                 _ = RefreshAboutInfoAsync();
@@ -842,6 +845,22 @@ public partial class MainWindow
         return "********(len=" + value.Length.ToString(System.Globalization.CultureInfo.InvariantCulture) + ")";
     }
 
+    private static string RedactSensitiveText(string value)
+    {
+        if (string.IsNullOrEmpty(value)) return value;
+        var redacted = Regex.Replace(
+            value,
+            @"(?i)(--(?:password|pass|api-key|pairing-secret|license-key)\s+)(?:""[^""]*""|'[^']*'|\S+)",
+            m => m.Groups[1].Value + "********");
+        redacted = Regex.Replace(
+            redacted,
+            @"(?i)(--(?:password|pass|api-key|pairing-secret|license-key)=)(?:""[^""]*""|'[^']*'|\S+)",
+            m => m.Groups[1].Value + "********");
+        redacted = Regex.Replace(redacted, @"(?i)(Bearer\s+)[A-Za-z0-9._~+/=-]{12,}", "$1********");
+        redacted = Regex.Replace(redacted, @"(?i)((?:api[_-]?key|agent[_-]?token|pairing[_-]?secret)\s*[:=]\s*)[A-Za-z0-9._~+/=-]{8,}", "$1********");
+        return redacted;
+    }
+
     private static string FormatFields(Dictionary<string, string> fields)
     {
         var sb = new StringBuilder();
@@ -852,6 +871,11 @@ public partial class MainWindow
             sb.Append(kv.Key).Append('=');
             if (IsSensitiveFieldName(kv.Key))
                 sb.Append(MaskFieldValue(kv.Value));
+            else if (kv.Key.Equals("output", StringComparison.OrdinalIgnoreCase) ||
+                     kv.Key.Equals("message", StringComparison.OrdinalIgnoreCase) ||
+                     kv.Key.Equals("lastError", StringComparison.OrdinalIgnoreCase) ||
+                     kv.Key.Equals("outputExcerpt", StringComparison.OrdinalIgnoreCase))
+                sb.Append(RedactSensitiveText(kv.Value));
             else
                 sb.Append(kv.Value);
             first = false;
@@ -873,6 +897,7 @@ public partial class MainWindow
 
     private void AppendOutput(string line)
     {
+        line = RedactSensitiveText(line);
         _outputBox.Text = string.IsNullOrWhiteSpace(_outputBox.Text)
             ? line
             : _outputBox.Text + Environment.NewLine + line;

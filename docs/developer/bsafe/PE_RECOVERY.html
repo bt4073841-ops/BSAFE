@@ -208,6 +208,9 @@ bsafe_recovery.exe list --repo \\NAS\backup --connect \\NAS\backup --user DOMAIN
       <h2>Linux live recovery alternative</h2>
       <p>For a second recovery path with a strong Wi‑Fi stack and a localhost web console (no WPF), see <a href="BSAFE_LINUX_RECOVERY.html">BSAFE Linux recovery (live ISO)</a>.</p>
 
+      <h2>Encrypted repositories and escrow</h2>
+      <p>In WinPE, use <code>--password</code> (for example <code>env:</code>, <code>file:</code>, or <code>stdin</code>) or <code>--recovery-escrow</code> with <code>--recovery-password</code> the same as on the full agent. Create escrow files and recovery kits on a working Windows install (BSAFE Agent <strong>Manage</strong> tab or <code>bsafe.exe recovery-kit</code>), then copy the <code>.bsescrow</code> and passphrase to secure media for break-glass use. Guide: <a href="../../user/USER_RECOVERY_KIT_AND_ESCROW.html">Recovery kit and escrow</a>.</p>
+
       <h2>Tips</h2>
       <ul>
         <li>Always verify a backup before relying on it for bare-metal restore.</li>

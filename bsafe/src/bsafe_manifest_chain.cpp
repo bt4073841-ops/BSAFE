@@ -49,12 +49,13 @@ Chain Resolve(const fs::path& repoRoot, const fs::path& leafManifestPath, const 
       std::error_code wec;
       fs::path canonParent = fs::weakly_canonical(parentPath, wec);
       fs::path canonDir    = fs::weakly_canonical(manifestsDir, wec);
-      if (!wec) {
-        const std::wstring p = canonParent.wstring();
-        const std::wstring d = canonDir.wstring();
-        if (p.size() < d.size() || p.compare(0, d.size(), d) != 0) {
-          throw std::runtime_error("ManifestChain: parent reference escapes manifests directory: " + narrow(parentPath.wstring()));
-        }
+      if (wec) {
+        throw std::runtime_error("ManifestChain: failed to resolve parent manifest path: " + narrow(parentPath.wstring()));
+      }
+      const std::wstring p = canonParent.wstring();
+      const std::wstring d = canonDir.wstring();
+      if (p.size() < d.size() || p.compare(0, d.size(), d) != 0) {
+        throw std::runtime_error("ManifestChain: parent reference escapes manifests directory: " + narrow(parentPath.wstring()));
       }
     }
     if (!file_exists(parentPath)) {

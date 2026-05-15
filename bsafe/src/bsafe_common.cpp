@@ -448,6 +448,19 @@ void read_all(HANDLE h, void* data, size_t len) {
   }
 }
 
+void read_file_once_or_eof(HANDLE h, void* buf, DWORD requestSize, DWORD& gotOut) {
+  int attempt = 0;
+  for (;;) {
+    if (ReadFile(h, buf, requestSize, &gotOut, nullptr))
+      return;
+    DWORD e = GetLastError();
+    if (!is_retryable_io_error(e) || attempt >= kIoRetryAttempts - 1)
+      throw std::runtime_error("ReadFile failed: " + narrow(winerr(e)));
+    sleep_backoff(attempt);
+    ++attempt;
+  }
+}
+
 void flush_handle(HANDLE h) {
   int attempt = 0;
   for (;;) {

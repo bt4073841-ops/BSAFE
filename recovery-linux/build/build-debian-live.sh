@@ -610,6 +610,7 @@ wmctrl
 x11-utils
 xterm
 x11-apps
+scrot
 feh
 plymouth
 # Compositor: rounded window corners so kiosk windows match polished WinPE-style chrome.
@@ -733,6 +734,7 @@ wmctrl
 x11-utils
 xterm
 x11-apps
+scrot
 feh
 plymouth
 picom

@@ -37,8 +37,8 @@ All paths under `HKLM\SOFTWARE\bsafe` (64-bit). Set by the installer or at runti
 
 The Agent MSI **always** shows Manager URL, Connection Key, and **Do not verify Manager TLS certificate** on the management options page (`ManagerJoinDlg`) for both first-time install and upgrade (after **Upgrade**). Values are written to the registry **only** when the user selects **Yes, join a Manager** (`MANAGER_JOIN` not equal to `2`). If you choose **standalone**, that component is skipped and those registry values are not created by the installer (you can still set them later in the Agent **Manage** tab or via `bsafe.exe set-server`).
 
-- **Silent install** defaults `MANAGER_JOIN` to `2` (standalone). To enroll silently, pass `MANAGER_JOIN=1` and set `MANAGER_SERVER_URL` and `MANAGER_JOIN_KEY` (see `Product.wxs` properties).
-- If URL or Connection Key is missing or wrong, the service will not send heartbeats and the Manager dashboard will show **no registered agents**. The Agent GUI uses `manager_status`: `hasManager` is `1` only when **both** URL and Connection Key are non-empty; `managerOnline` is `1` when a successful heartbeat occurred within the last two minutes.
+- **Silent install** defaults `MANAGER_JOIN` to `2` (standalone). To enroll silently, pass `MANAGER_JOIN=1` and set `MANAGER_SERVER_URL` and `MANAGER_JOIN_KEY` (see `Product.wxs` properties). Optional: `MANAGER_PAIRING_SECRET` when the Manager service uses `BSAFE_ENROLLMENT_POLICY=pairing-required` (strict enrollment).
+- If URL or Connection Key is missing or wrong, the service will not send heartbeats and the Manager dashboard will show **no registered agents**. The Agent GUI uses `manager_status`: `hasManager` is `1` only when **both** URL and Connection Key are non-empty; `managerOnline` is `1` when a successful heartbeat occurred within the last two minutes; `managerLastError` carries the latest manager communication error string when not online.
 - When enrolled, the Manager merges each heartbeat’s license fields (`licensed`, `license_state`, plan identifiers) into the persisted agent row so **`GET /api/agents` and the dashboard stay consistent** after a Manager restart, not only while heartbeats are held in memory.
 
 ---
@@ -54,7 +54,7 @@ Set by the installer (system env) or for dev/testing.
 | `BSAFE_PORTAL_URL` | Portal URL (installer default). |
 | `BSAFE_LICENSE_SERVER_URL` | License server URL (installer). |
 | `BSAFE_INSTALL_DIR` | Install directory (installer adds to Path and sets this). |
-| `BSAFE_DRIVERS_DIR` | Path to folder containing storage driver INFs. Used when building or running from PE rescue media; not set by the main desktop installer. |
+| `BSAFE_ENROLLMENT_POLICY` | **Manager only.** `pairing-required` (or `strict`): new agents must present a one-time secret from `POST /api/agents/enroll` (or MSI `MANAGER_PAIRING_SECRET`). If unset, the Manager defaults to **trust-on-first-use**: any holder of the Manager API key can enroll a new machine id on first `/api/register`, heartbeat, or WebSocket connect. |
 
 ---
 

@@ -7,6 +7,7 @@
 #include "bsafe_machine_output.h"
 #include "bsafe_repo.h"
 #include "bsafe_net.h"
+#include "cmd_escrow_helpers.h"
 
 #include <iostream>
 #include <iomanip>
@@ -50,6 +51,7 @@ int cmd_browse(const Args& args) {
     if (args.repo.empty()) throw std::runtime_error(kRepoRequiredMsg);
 
     fs::path repoRoot(args.repo);
+    auto escrowUnlock = CmdEscrow::OpenUnlockIfRequested(args, repoRoot);
     fs::path manifestPath = ResolveManifestPath(repoRoot, args.manifestPath, args.at, args.useLatest);
     std::wstring stem = manifest_stem(manifestPath);
 

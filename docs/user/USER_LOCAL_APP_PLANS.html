@@ -64,6 +64,7 @@
         <div class="callout-title">Important</div>
         <p>Scheduled encrypted backups require the password to be saved successfully. If you change the encryption password, open the plan, enter the new password, and <strong>Save</strong> again.</p>
       </div>
+      <p>For break-glass procedures (recovery checklist export and optional offline escrow file), use the <strong>Manage</strong> tab or CLI as described in <a href="USER_RECOVERY_KIT_AND_ESCROW.html">Recovery kit and escrow</a>.</p>
 
       <h2 id="backup-plans-last-status">Backup Plans: Last Status after upgrade or service restart</h2>
       <p>The <strong>Last Status</strong> column prefers the Windows service scheduler&rsquo;s record of the last time that plan ran. That record lives in memory, so it is cleared when <strong>BSAFE Service</strong> restarts (for example after an agent upgrade). The UI then shows the repository&rsquo;s last finished operation from <code>bsafe.bst</code> (same machine) when available, so a successful backup history is not lost. <strong>created</strong> appears only when neither the scheduler nor <code>bsafe.bst</code> has a finished run to show (for example a brand-new plan and repo).</p>

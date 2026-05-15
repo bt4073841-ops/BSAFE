@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import ipaddress
 import json
 import os
 import re
@@ -29,9 +30,10 @@ from urllib.parse import parse_qs, unquote, urlparse
 def redact_argv_for_ui(av: list[str]) -> list[str]:
     out: list[str] = []
     i = 0
+    sensitive_flags = {"--password", "--recovery-password"}
     while i < len(av):
-        if av[i] == "--password" and i + 1 < len(av):
-            out.extend(["--password", "[redacted]"])
+        if av[i] in sensitive_flags and i + 1 < len(av):
+            out.extend([av[i], "[redacted]"])
             i += 2
         else:
             out.append(av[i])
@@ -266,8 +268,41 @@ def normalize_snapshot_volume_path(p: str) -> str:
     return s
 
 
-def parse_ip_json_interfaces(out: str) -> list[dict]:
+def _ipv4_netmask(prefixlen: object) -> str:
+    try:
+        n = int(prefixlen)
+        if n < 0 or n > 32:
+            return ""
+        return str(ipaddress.IPv4Network(f"0.0.0.0/{n}").netmask)
+    except (TypeError, ValueError):
+        return ""
+
+
+def parse_ip_json_gateways(out: str) -> dict[str, list[str]]:
+    gateways: dict[str, list[str]] = {}
+    try:
+        data = json.loads(out)
+    except json.JSONDecodeError:
+        return gateways
+    if not isinstance(data, list):
+        return gateways
+    for route in data:
+        if not isinstance(route, dict):
+            continue
+        dst = str(route.get("dst") or "")
+        gw = str(route.get("gateway") or "")
+        dev = str(route.get("dev") or "")
+        if dst != "default" or not gw or not dev:
+            continue
+        gateways.setdefault(dev, [])
+        if gw not in gateways[dev]:
+            gateways[dev].append(gw)
+    return gateways
+
+
+def parse_ip_json_interfaces(out: str, gateways: dict[str, list[str]] | None = None) -> list[dict]:
     rows: list[dict] = []
+    gateways = gateways or {}
     try:
         data = json.loads(out)
     except json.JSONDecodeError:
@@ -278,6 +313,7 @@ def parse_ip_json_interfaces(out: str) -> list[dict]:
         if not isinstance(iface, dict):
             continue
         name = str(iface.get("ifname", "") or "")
+        mac = str(iface.get("address", "") or "")
         for a in iface.get("addr_info") or []:
             if not isinstance(a, dict):
                 continue
@@ -292,6 +328,9 @@ def parse_ip_json_interfaces(out: str) -> list[dict]:
                     "address": str(loc),
                     "prefixlen": plen,
                     "family": str(fam or ""),
+                    "subnetMask": _ipv4_netmask(plen) if str(fam or "").lower() == "inet" else "",
+                    "gateway": ", ".join(gateways.get(name, [])),
+                    "mac": mac,
                 }
             )
     return rows
@@ -380,12 +419,91 @@ def _validate_browse_path(p: str | None) -> str | None:
     return p
 
 
-def _password_arg(src: str | None) -> list[str]:
-    if not src:
-        return []
-    if not isinstance(src, str):
-        raise ValueError("invalid password field")
-    return ["--password", src]
+_BSAFE_CLI_SECRET_MAX = 4096
+
+# BSFRKE1 format v1 on-disk size (bsafe_recovery_linux repo_escrow_linux.cpp).
+_BSFRKE1_V1_ESCROW_FILE_BYTES = 124
+
+
+def _cli_secret_pair(flag: str, value: str) -> list[str]:
+    if "\x00" in value or len(value) > _BSAFE_CLI_SECRET_MAX:
+        raise ValueError(f"invalid value length for {flag}")
+    return [flag, value]
+
+
+def _validate_escrow_file_path(raw: str, *, label: str) -> str:
+    if not raw or not isinstance(raw, str):
+        raise ValueError(f"{label} must be a non-empty string")
+    s = raw.strip()
+    if len(s) > 4096 or "\x00" in s:
+        raise ValueError(f"invalid {label}")
+    ap = os.path.abspath(resolve_user_host_path(s))
+    rp = _real(ap)
+    if not rp or not os.path.isfile(rp):
+        raise ValueError(f"{label} must be an existing file")
+    try:
+        sz = os.path.getsize(rp)
+    except OSError as e:
+        raise ValueError(f"{label} is not readable") from e
+    if sz != _BSFRKE1_V1_ESCROW_FILE_BYTES:
+        raise ValueError(
+            f"{label} must be a BSFRKE1 v1 escrow file ({_BSFRKE1_V1_ESCROW_FILE_BYTES} bytes, got {sz})"
+        )
+    return rp
+
+
+def _validate_escrow_binding_repo_path(raw: str | None) -> str | None:
+    if raw is None or raw == "":
+        return None
+    if not isinstance(raw, str):
+        raise ValueError("escrow_binding_repo_path must be a string")
+    s = raw.strip()
+    if not s:
+        return None
+    if len(s) > _BSAFE_CLI_SECRET_MAX or "\x00" in s or "\n" in s or "\r" in s:
+        raise ValueError("invalid escrow_binding_repo_path")
+    return s
+
+
+def _crypto_unlock_argv(params: dict) -> list[str]:
+    """Append --password and/or escrow unlock flags (parity with bsafe-recovery Linux CLI)."""
+    out: list[str] = []
+    esc_raw = params.get("recovery_escrow") or params.get("escrow_file")
+    esc_path = ""
+    if esc_raw not in (None, ""):
+        if not isinstance(esc_raw, str):
+            raise ValueError("recovery_escrow must be a string")
+        esc_path = _validate_escrow_file_path(esc_raw.strip(), label="recovery_escrow")
+
+    rp_raw = params.get("recovery_password")
+    rp_s = ""
+    if isinstance(rp_raw, str):
+        rp_s = rp_raw.strip()
+    elif rp_raw not in (None, ""):
+        raise ValueError("recovery_password must be a string")
+    if rp_s and not esc_path:
+        raise ValueError("recovery_password requires recovery_escrow or escrow_file")
+
+    bind = _validate_escrow_binding_repo_path(params.get("escrow_binding_repo_path"))
+    if bind and not esc_path:
+        raise ValueError("escrow_binding_repo_path requires recovery_escrow or escrow_file")
+
+    if esc_path:
+        out.extend(["--recovery-escrow", esc_path])
+    if rp_s:
+        out.extend(_cli_secret_pair("--recovery-password", rp_s))
+    if bind:
+        out.extend(["--escrow-binding-repo-path", bind])
+
+    pw = params.get("password")
+    if pw not in (None, ""):
+        if not isinstance(pw, str):
+            raise ValueError("invalid password field")
+        ps = pw.strip()
+        if ps:
+            out.extend(_cli_secret_pair("--password", ps))
+
+    return out
 
 
 def _pick_manifest_args(params: dict) -> list[str]:
@@ -423,7 +541,7 @@ def build_argv(op: str, params: dict) -> list[str]:
             if len(v) != 2 or v[1] != ":" or not ("A" <= v[0] <= "Z"):
                 raise ValueError("volume must be like C:")
             out += ["--volume", v]
-        out += _password_arg(params.get("password"))
+        out += _crypto_unlock_argv(params)
         return out
     if op == "repo_preview":
         return cmd + ["repo-preview", "--repo", _validate_repo(params["repo"])]
@@ -439,7 +557,7 @@ def build_argv(op: str, params: dict) -> list[str]:
             "--disk-manifest",
             _validate_manifest_name(str(dm)),
         ]
-        out += _password_arg(params.get("password"))
+        out += _crypto_unlock_argv(params)
         return out
     if op == "browse_list_dir":
         repo = _validate_repo(params["repo"])
@@ -453,7 +571,7 @@ def build_argv(op: str, params: dict) -> list[str]:
         # case the CLI walks the volume image to rebuild the catalog,
         # which requires decryption. Always forward both, the CLI ignores
         # them when the catalog is already present.
-        argv += _password_arg(params.get("password"))
+        argv += _crypto_unlock_argv(params)
         if params.get("best_effort"):
             argv.append("--best-effort")
         return argv
@@ -465,7 +583,7 @@ def build_argv(op: str, params: dict) -> list[str]:
             raise ValueError("path is required for get")
         out = _validate_out(params["out"])
         argv = cmd + ["get", "--repo", repo] + extra + ["--path", normalize_snapshot_volume_path(path.strip()), "--out", out]
-        argv += _password_arg(params.get("password"))
+        argv += _crypto_unlock_argv(params)
         if params.get("best_effort"):
             argv.append("--best-effort")
         return argv
@@ -477,7 +595,7 @@ def build_argv(op: str, params: dict) -> list[str]:
             argv.append("--quick")
         if params.get("check_seal"):
             argv.append("--check-seal")
-        argv += _password_arg(params.get("password"))
+        argv += _crypto_unlock_argv(params)
         return argv
     if op == "restore":
         repo = _validate_repo(params["repo"])
@@ -520,7 +638,7 @@ def build_argv(op: str, params: dict) -> list[str]:
         argv = cmd + ["restore", "--repo", repo] + extra + ["--out", out]
         if fmt:
             argv += ["--format", fmt]
-        argv += _password_arg(params.get("password"))
+        argv += _crypto_unlock_argv(params)
         if params.get("best_effort"):
             argv.append("--best-effort")
         if params.get("out_size"):
@@ -624,6 +742,27 @@ def _smb_split_share(raw: object) -> tuple[str, str]:
     if not _SMB_SEGMENT_RE.match(share):
         raise ValueError("invalid SMB share name")
     return server, share
+
+
+def _smb_normalize_user(server: str, user: str | None) -> tuple[str | None, str | None]:
+    """Normalize Windows-style SMB users for mount.cifs credentials files."""
+    if user is None:
+        return None, None
+    u = user.replace("/", "\\")
+    if "\\" not in u:
+        return u, None
+    domain, name = u.split("\\", 1)
+    domain = domain.strip()
+    name = name.strip()
+    if not domain or not name:
+        raise ValueError("username must look like user, DOMAIN\\user, or .\\user")
+    if domain == ".":
+        domain = server
+    if len(domain) > _SMB_USER_MAX:
+        raise ValueError("domain too long")
+    if "\x00" in domain or "\n" in domain or "\r" in domain:
+        raise ValueError("invalid domain")
+    return name, domain
 
 
 def _smb_validate_optional(s: object | None, max_len: int, label: str) -> str | None:
@@ -767,6 +906,326 @@ def automount_usb_volumes() -> dict:
     return {"ok": True, "mounted": mounted, "failed": failed}
 
 
+def _findmnt_source_for_path(path: str) -> str | None:
+    """Return the kernel device hosting *path* (e.g. ``/dev/sdb2``), or None."""
+    if not path:
+        return None
+    code, out, _err = run_system_argv(["findmnt", "-n", "-o", "SOURCE", "--target", path], 15)
+    if code != 0:
+        return None
+    line = (out or "").strip().splitlines()
+    if not line:
+        return None
+    src = line[0].strip()
+    if "[" in src and "]" in src:
+        # e.g. "none[/dev/loop0]" from some stacked layouts; trim to bracketed dev if present
+        if "/dev/" in src:
+            inner = src.split("[", 1)[1].split("]", 1)[0]
+            if inner.startswith("/dev/"):
+                src = inner
+    if not src.startswith("/dev/"):
+        return None
+    try:
+        return os.path.realpath(src)
+    except OSError:
+        return src
+
+
+def _base_block_device(dev: str | None) -> str | None:
+    """Return the parent disk device for a partition (``/dev/sdb1`` -> ``/dev/sdb``)."""
+    if not dev or not dev.startswith("/dev/"):
+        return None
+    try:
+        rp = os.path.realpath(dev)
+    except OSError:
+        rp = dev
+    code, out, _err = run_system_argv(["lsblk", "-dn", "-o", "PKNAME", rp], 15)
+    pk = (out or "").strip().split()[0] if (out or "").strip() else ""
+    if not pk:
+        return rp
+    if pk.startswith("/dev/"):
+        base = pk
+    else:
+        base = "/dev/" + pk
+    try:
+        return os.path.realpath(base)
+    except OSError:
+        return base
+
+
+def _live_boot_base_disk() -> str | None:
+    """Disk used for the live boot medium (e.g. the USB you booted from), if detectable."""
+    for p in ("/lib/live/mount/medium", "/run/live/medium"):
+        try:
+            if os.path.isdir(p):
+                src = _findmnt_source_for_path(p)
+                if src:
+                    return _base_block_device(src)
+        except OSError:
+            continue
+    return None
+
+
+def _live_medium_partition_dev() -> str | None:
+    """Block device hosting ``/lib/live/mount/medium`` (the boot partition), if any."""
+    for p in ("/lib/live/mount/medium", "/run/live/medium"):
+        try:
+            if os.path.isdir(p):
+                src = _findmnt_source_for_path(p)
+                if src:
+                    return src
+        except OSError:
+            continue
+    return None
+
+
+def _screenshot_mount_rank(real_mp: str, boot_disk: str | None, live_part: str | None) -> tuple[int, str]:
+    """Lower tuple sorts first: boot USB data partition, then boot USB live partition, then other drives."""
+    src = _findmnt_source_for_path(real_mp)
+    mdisk = _base_block_device(src) if src else None
+    if not boot_disk or not mdisk or mdisk != boot_disk:
+        return (2, real_mp)
+    if (
+        live_part
+        and src
+        and os.path.realpath(src) == os.path.realpath(live_part)
+    ):
+        return (1, real_mp)
+    return (0, real_mp)
+
+
+def _flush_capture_path(out_path: str) -> dict:
+    """Flush page cache to disk for *out_path* (USB-safe removal). Best-effort."""
+    notes: list[str] = []
+    try:
+        fd = os.open(out_path, os.O_RDONLY)
+        try:
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+    except OSError as e:
+        notes.append(f"fsync file: {e}")
+    parent = os.path.dirname(out_path)
+    try:
+        dfd = os.open(parent, os.O_DIRECTORY | os.O_RDONLY)
+        try:
+            os.fsync(dfd)
+        finally:
+            os.close(dfd)
+    except OSError as e:
+        notes.append(f"fsync directory: {e}")
+    if shutil.which("sync"):
+        code, _out, err = run_system_argv(["sync", "-f", out_path], 180)
+        if code != 0:
+            tail = (err or "").strip().splitlines()
+            notes.append((tail[-1] if tail else f"sync -f failed ({code})")[:400])
+    else:
+        try:
+            os.sync()
+        except (AttributeError, OSError) as e:
+            notes.append(f"sync fallback: {e}")
+    dev = _findmnt_source_for_path(out_path)
+    if dev and shutil.which("blockdev"):
+        fs = ""
+        code_fs, fs_out, _fse = run_system_argv(
+            ["findmnt", "-n", "-o", "FSTYPE", "--target", out_path],
+            15,
+        )
+        if code_fs == 0 and (fs_out or "").strip():
+            fs = (fs_out or "").strip().splitlines()[0].lower()
+        # ntfs-3g and similar FUSE stacks often reject blockdev flush; sync -f already ran.
+        if fs not in ("fuseblk", "fuse"):
+            code, _out, err = run_system_argv(["blockdev", "--flushbufs", dev], 60)
+            if code != 0:
+                tail = (err or "").strip().splitlines()
+                notes.append((tail[-1] if tail else f"blockdev flush ({dev}) failed ({code})")[:400])
+    return {"flush_ok": len(notes) == 0, "flush_notes": notes}
+
+
+def _clean_release_usb_volume(volume_mount: str) -> dict:
+    """Unmount the volume we used, then run automount again.
+
+    For FAT/exFAT (and similar) the kernel normally clears the "dirty" volume state only on a
+    **clean** umount. Syncing file data alone can still leave Windows asking to "scan and fix"
+    after a hard pull. Operators expect the recovery UI to leave sticks Windows-friendly.
+    """
+    notes: list[str] = []
+    try:
+        mp = os.path.realpath(volume_mount)
+    except OSError:
+        return {"release_ok": False, "release_notes": ["invalid mountpoint"]}
+    root = os.path.realpath(_USB_MOUNT_ROOT)
+    if not (mp == root or mp.startswith(root + os.sep)):
+        return {"release_ok": True, "release_notes": []}
+    if not os.path.ismount(mp):
+        return {"release_ok": True, "release_notes": []}
+    code, out, err = run_system_argv(["umount", mp], 45)
+    if code != 0:
+        tail = (err or out or "").strip().splitlines()
+        notes.append((tail[-1] if tail else f"umount failed ({code})")[:400])
+        return {"release_ok": False, "release_notes": notes}
+    automount_usb_volumes()
+    return {"release_ok": True, "release_notes": []}
+
+
+def _realpath_under_usb_bsafe_mounts(p: str) -> str | None:
+    """If *p* resolves to a path at or under /media/bsafe, return that realpath; else None."""
+    if not p or not isinstance(p, str):
+        return None
+    try:
+        rp = os.path.realpath(os.path.abspath(p.strip()))
+    except OSError:
+        return None
+    root = os.path.realpath(_USB_MOUNT_ROOT)
+    if rp == root or rp.startswith(root + os.sep):
+        return rp
+    return None
+
+
+def _usb_volume_mountpoints_for_screenshots() -> list[str]:
+    """Return writable USB mounts under /media/bsafe; boot USB (same disk as live medium) first."""
+    root = os.path.realpath(_USB_MOUNT_ROOT)
+    boot_disk = _live_boot_base_disk()
+    live_part = _live_medium_partition_dev()
+    ranked: list[tuple[tuple[int, str], str]] = []
+    if not os.path.isdir(root):
+        return []
+    try:
+        names = os.listdir(root)
+    except OSError:
+        return []
+    for name in names:
+        mp = os.path.join(root, name)
+        try:
+            if not os.path.isdir(mp) or not os.path.ismount(mp) or not os.access(mp, os.W_OK):
+                continue
+            real_mp = os.path.realpath(mp)
+            key = _screenshot_mount_rank(real_mp, boot_disk, live_part)
+            ranked.append((key, real_mp))
+        except OSError:
+            continue
+    ranked.sort(key=lambda t: t[0])
+    return [p for _k, p in ranked]
+
+
+def _pick_usb_screenshot_base_mount(requested: str | None) -> tuple[str | None, str | None]:
+    """Resolve which USB mount receives screenshots. Returns (mountpoint, error_or_none)."""
+    automount_usb_volumes()
+    if isinstance(requested, str) and requested.strip():
+        cand = _realpath_under_usb_bsafe_mounts(requested.strip())
+        if not cand:
+            return None, "USB path must be under /media/bsafe (use a mounted backup USB volume)."
+        if not os.path.isdir(cand) or not os.path.ismount(cand):
+            return None, "That path is not a mounted USB volume. Connect the drive and wait a moment."
+        if not os.access(cand, os.W_OK):
+            return None, "That USB volume looks read-only. Unlock write protection or use another drive."
+        return cand, None
+    mps = _usb_volume_mountpoints_for_screenshots()
+    if not mps:
+        return (
+            None,
+            "No writable USB volume found under /media/bsafe. Plug in a USB stick "
+            "(FAT/exFAT/NTFS) and use Recover → refresh drives, then try again.",
+        )
+    return mps[0], None
+
+
+def _capture_root_display_png(out_path: str) -> tuple[bool, str]:
+    """Capture the full X11 screen to a PNG using the first available tool."""
+    env = {**os.environ, "LC_ALL": "C.UTF-8"}
+    env.setdefault("DISPLAY", ":0")
+    # LightDM session cookie lives in the autologin (user) account; the web server runs as root.
+    _xauth = "/home/user/.Xauthority"
+    if os.path.isfile(_xauth):
+        env["XAUTHORITY"] = _xauth
+    last_err = ""
+    candidates: list[list[str]] = [
+        ["scrot", "-z", out_path],
+        ["import", "-silent", "-window", "root", out_path],
+    ]
+    for argv in candidates:
+        bin0 = argv[0]
+        if not shutil.which(bin0):
+            continue
+        try:
+            p = subprocess.run(
+                argv,
+                capture_output=True,
+                text=True,
+                timeout=25,
+                env=env,
+                check=False,
+            )
+        except (subprocess.TimeoutExpired, OSError) as e:
+            last_err = f"{bin0}: {type(e).__name__}: {e}"
+            continue
+        tail = (p.stderr or p.stdout or "").strip()
+        if p.returncode != 0:
+            last_err = f"{bin0} exited {p.returncode}" + (f": {tail.splitlines()[-1]}" if tail else "")
+            continue
+        try:
+            if os.path.isfile(out_path) and os.path.getsize(out_path) > 0:
+                return True, ""
+        except OSError:
+            pass
+        last_err = f"{bin0} reported success but {out_path} is missing or empty"
+    if not last_err:
+        last_err = "No screenshot tool found (install scrot or imagemagick on the recovery image)."
+    return False, last_err
+
+
+def save_screenshot_to_usb(body: dict) -> dict:
+    """Create ``screens/`` on a USB volume under /media/bsafe and save a full-screen PNG.
+
+    Picks volumes under /media/bsafe, **preferring the same USB stick you booted from**
+    (when the live medium is visible under ``/lib/live/mount/medium``) and **other
+    writable partitions on that disk** ahead of the read-only live partition.
+
+    Optional JSON: ``mountpoint`` (path to a specific volume under /media/bsafe).
+    ``skip_clean_remount``: if true, do not umount/remount (debug only).
+
+    After the file is written, runs **fsync**, ``sync -f``, and ``blockdev --flushbufs``
+    (when not FUSE) so data reaches the device. Then **umount** that ``/media/bsafe/...``
+    volume and **automount** again so FAT/exFAT mark a clean shutdown, which reduces
+    "scan and fix this drive" prompts on Windows after unplugging.
+    """
+    requested = body.get("mountpoint")
+    mount, err = _pick_usb_screenshot_base_mount(requested if isinstance(requested, str) else None)
+    if not mount:
+        return {"ok": False, "error": err or "could not pick a USB mount"}
+    screens_dir = os.path.join(mount, "screens")
+    try:
+        os.makedirs(screens_dir, mode=0o755, exist_ok=True)
+        if not os.path.isdir(screens_dir) or not os.access(screens_dir, os.W_OK):
+            return {"ok": False, "error": "Cannot write to the screens folder on the USB volume."}
+    except OSError as e:
+        return {"ok": False, "error": f"Cannot create screens folder: {e}"}
+    base = time.strftime("bsafe-scrn-%Y%m%d-%H%M%S.png", time.localtime())
+    out_path = os.path.join(screens_dir, base)
+    ok, cap_err = _capture_root_display_png(out_path)
+    if not ok:
+        return {"ok": False, "error": cap_err or "screenshot failed", "mountpoint": mount, "screens_dir": screens_dir}
+    try:
+        sz = os.path.getsize(out_path)
+    except OSError:
+        sz = 0
+    flush = _flush_capture_path(out_path)
+    release = {"release_ok": True, "release_notes": []}
+    if body.get("skip_clean_remount") is not True:
+        release = _clean_release_usb_volume(mount)
+    return {
+        "ok": True,
+        "path": out_path,
+        "mountpoint": mount,
+        "screens_dir": screens_dir,
+        "bytes": sz,
+        "flushed": bool(flush.get("flush_ok")),
+        "flush_notes": flush.get("flush_notes") or [],
+        "released_clean": bool(release.get("release_ok")),
+        "release_notes": release.get("release_notes") or [],
+    }
+
+
 def _backup_repo_path_for_file(path: str) -> str:
     p = Path(path)
     if p.suffix.lower() in {".bsm", ".bdm"} and p.parent.name.lower() == "manifests":
@@ -847,8 +1306,11 @@ def smb_mount_api(body: dict) -> dict:
         server, share = _smb_split_share(body.get("share"))
         user = _smb_validate_optional(body.get("user"), _SMB_USER_MAX, "user")
         pw = _smb_validate_optional(body.get("password"), _SMB_PASS_MAX, "password")
+        user, domain = _smb_normalize_user(server, user)
     except ValueError as e:
         return {"ok": False, "error": str(e)}
+
+    share_unc = f"//{server}/{share}"
 
     # Per-share mount point so multiple shares can coexist.
     mp_name = re.sub(r"[^A-Za-z0-9._-]+", "_", f"{server}__{share}")
@@ -866,7 +1328,7 @@ def smb_mount_api(body: dict) -> dict:
             "stdout": f"Already mounted: {mp}\n",
             "stderr": "",
             "mountpoint": mp,
-            "share": f"//{server}/{share}",
+            "share": share_unc,
         }
 
     cred_path: str | None = None
@@ -883,10 +1345,10 @@ def smb_mount_api(body: dict) -> dict:
             pass
         with os.fdopen(fd, "w", encoding="utf-8") as fp:
             fp.write(f"username={user}\n")
+            if domain is not None:
+                fp.write(f"domain={domain}\n")
             if pw is not None:
                 fp.write(f"password={pw}\n")
-            # Allow either DOMAIN\user or user@REALM in the user field;
-            # cifs.upcall handles both.
 
     try:
         with _smb_op_lock:
@@ -898,7 +1360,7 @@ def smb_mount_api(body: dict) -> dict:
                 opts_parts.insert(0, "guest")
             argv = [
                 "mount.cifs",
-                f"//{server}/{share}",
+                share_unc,
                 mp,
                 "-o", ",".join(opts_parts),
             ]
@@ -917,7 +1379,7 @@ def smb_mount_api(body: dict) -> dict:
             "stdout": out or f"Mounted //{server}/{share} at {mp}\n",
             "stderr": err,
             "mountpoint": mp,
-            "share": f"//{server}/{share}",
+            "share": share_unc,
         }
     # Tear down the empty mount point we just created so a retry with
     # different credentials does not see a stale dir as "already mounted".
@@ -930,7 +1392,7 @@ def smb_mount_api(body: dict) -> dict:
         "ok": False, "code": code,
         "stdout": out, "stderr": err,
         "error": hint.strip().splitlines()[-1] if hint.strip() else "mount.cifs failed",
-        "share": f"//{server}/{share}",
+        "share": share_unc,
     }
 
 
@@ -1168,7 +1630,7 @@ def _clean_iwctl_text(s: object) -> str:
 
 
 def _wifi_connected_ssid(iface: str) -> str | None:
-    code, out, _ = run_system_argv(["iwctl", "station", iface, "show"], 20)
+    code, out, _ = run_system_argv(["iwctl", "station", iface, "show"], 8)
     if code != 0 or not (out or "").strip():
         return None
     for raw in _clean_iwctl_text(out).splitlines():
@@ -1265,13 +1727,13 @@ def wifi_list_networks_api() -> dict:
         extra = "; ".join(n for n in prep_notes if n)
         return {"ok": False, "error": msg, "hint": extra, "networks": [], "station": iface, "iwd_active": False}
     with _wifi_op_lock:
-        code_scan, out_scan, err_scan = run_system_argv(["iwctl", "station", iface, "scan"], 75)
+        code_scan, out_scan, err_scan = run_system_argv(["iwctl", "station", iface, "scan"], 20)
         connected_known = _wifi_connected_ssid(iface)
         networks: list[dict] = []
         err_bits: list[str] = [n for n in prep_notes if n]
         if code_scan != 0 and (err_scan or out_scan).strip():
             err_bits.append(_wifi_translate_iwctl_error(out_scan, err_scan) or (err_scan or out_scan).strip())
-        code_j, out_j, err_j = run_system_argv(["iwctl", "-j", "station", iface, "get-networks"], 45)
+        code_j, out_j, err_j = run_system_argv(["iwctl", "-j", "station", iface, "get-networks"], 12)
         if (err_j or "").strip() and "Unknown" not in (err_j or "") and "unknown" not in (err_j or ""):
             err_bits.append((err_j or "").strip())
         if code_j == 0 and out_j.strip():
@@ -1281,7 +1743,7 @@ def wifi_list_networks_api() -> dict:
             except json.JSONDecodeError:
                 networks = []
         if not networks:
-            code_t, out_t, err_t = run_system_argv(["iwctl", "station", iface, "get-networks"], 45)
+            code_t, out_t, err_t = run_system_argv(["iwctl", "station", iface, "get-networks"], 12)
             if (err_t or "").strip():
                 err_bits.append((err_t or "").strip())
             if code_t == 0 and out_t.strip():
@@ -1952,6 +2414,17 @@ def browse_sources() -> dict:
 
     sources["local"] = dedupe(sources["local"])
     sources["usb"] = dedupe(sources["usb"])
+
+    # Always expose stable entry points even before anything is mounted. This
+    # keeps the picker navigable on fresh boots where lsblk has not reported
+    # user-mounted volumes yet, or where a USB stick is plugged in after the UI
+    # first opens.
+    if os.path.isdir("/mnt") and not any(str(x.get("path") or "") == "/mnt" for x in sources["local"]):
+        sources["local"].insert(0, {"name": "Mounted drives", "path": "/mnt"})
+    if os.path.isdir("/media") and not any(str(x.get("path") or "") == "/media" for x in sources["local"]):
+        sources["local"].append({"name": "Media", "path": "/media"})
+    if os.path.isdir(_USB_MOUNT_ROOT) and not any(str(x.get("path") or "") == _USB_MOUNT_ROOT for x in sources["usb"]):
+        sources["usb"].insert(0, {"name": "USB drives", "path": _USB_MOUNT_ROOT})
 
     # Mounted SMB shares
     smb_root = _smb_mount_root()
@@ -3096,7 +3569,16 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/v1/system/ip-addrs":
             code, out, err = run_system_argv(["ip", "-json", "addr"], 30)
             if code == 0 and out.strip().startswith("["):
-                rows = parse_ip_json_interfaces(out)
+                route_code, route_out, _route_err = run_system_argv(["ip", "-json", "route"], 30)
+                gateways = parse_ip_json_gateways(route_out) if route_code == 0 else {}
+                route6_code, route6_out, _route6_err = run_system_argv(["ip", "-json", "-6", "route"], 30)
+                if route6_code == 0:
+                    for dev, dev_gateways in parse_ip_json_gateways(route6_out).items():
+                        gateways.setdefault(dev, [])
+                        for gateway in dev_gateways:
+                            if gateway not in gateways[dev]:
+                                gateways[dev].append(gateway)
+                rows = parse_ip_json_interfaces(out, gateways)
                 self._json(200, {"ok": True, "format": "json", "interfaces": rows, "stderr": err})
                 return
             code2, out2, err2 = run_system_argv(["ip", "-br", "a"], 30)
@@ -3218,6 +3700,10 @@ class Handler(BaseHTTPRequestHandler):
             body = json.loads(raw.decode("utf-8")) if raw else {}
         except json.JSONDecodeError:
             self._json(400, {"ok": False, "error": "invalid JSON"})
+            return
+
+        if u.path == "/api/v1/system/screenshot":
+            self._json(200, save_screenshot_to_usb(body if isinstance(body, dict) else {}))
             return
 
         if u.path == "/api/v1/system/wifi/connect":

@@ -68,8 +68,25 @@ static HANDLE g_pauseResumeRequested = nullptr;
 static HANDLE g_pauseWeArePaused = nullptr;
 static std::atomic<uint64_t> g_pauseTokenCounter{0};
 static std::atomic<uint64_t> g_lastManagerHeartbeatOkTick{0};
+static std::mutex g_managerCommErrMtx;
+static std::string g_lastManagerCommError;
+
+static void set_manager_comm_error(std::string s) {
+  if (s.size() > 480) s.resize(480);
+  std::lock_guard<std::mutex> lock(g_managerCommErrMtx);
+  g_lastManagerCommError = std::move(s);
+}
+
+static std::string get_manager_comm_error() {
+  std::lock_guard<std::mutex> lock(g_managerCommErrMtx);
+  return g_lastManagerCommError;
+}
 
 static void touch_manager_heartbeat_ok_tick() {
+  {
+    std::lock_guard<std::mutex> lock(g_managerCommErrMtx);
+    g_lastManagerCommError.clear();
+  }
   g_lastManagerHeartbeatOkTick.store(GetTickCount64(), std::memory_order_relaxed);
 }
 
@@ -529,6 +546,10 @@ static std::string build_agent_header_bundle(const std::string& apiKey) {
   if (!mach.empty()) h += "x-machine: " + mach + "\r\n";
   std::string tok = get_registry_string(HKEY_LOCAL_MACHINE, L"SOFTWARE\\bsafe\\Config", L"AgentToken", "");
   if (!tok.empty()) h += "x-agent-token: " + tok + "\r\n";
+  else {
+    std::string pairingSecret = get_registry_string(HKEY_LOCAL_MACHINE, L"SOFTWARE\\bsafe\\Config", L"PairingSecret", "");
+    if (!pairingSecret.empty()) h += "x-pairing-secret: " + pairingSecret + "\r\n";
+  }
   h += "x-protocol-version: " + std::to_string(kAgentProtocolVersion) + "\r\n";
   return h;
 }
@@ -2929,8 +2950,10 @@ static std::string pick_backup_failure_stderr_summary(const std::string& stderrT
   return lines.back();
 }
 
-// bsafe stderr is often empty when the process is terminated mid-flight or stuck in SMB
-// FlushFileBuffers (no user-mode timeout). The JSON log may end at "SMB pack flush starting".
+// bsafe stderr is often empty when the process is terminated mid-flight. When
+// the raw log stops at a flush marker, the child was last observed waiting in
+// Windows file durability code; that can be slow on SMB without the share being
+// generally unreachable.
 static std::string backup_final_error_message(const BsafeCore::ExecResult& r, const std::string& stderrText,
                                               const std::string& telemetryError) {
   const std::string tel = trim_copy(telemetryError);
@@ -2944,7 +2967,8 @@ static std::string backup_final_error_message(const BsafeCore::ExecResult& r, co
   if (r.exitCode == 0 || r.exitCode == 130) return {};
   if (r.timedOut || r.exitCode == 124)
     return "Backup wait limit was reached or the process was stopped (exit 124). If the Raw log ends at "
-           "\"SMB pack flush\" or \"index flush\", the agent was waiting on the UNC/SMB destination.";
+           "\"SMB pack flush\" or \"index flush\", the backup was last observed waiting for Windows to make "
+           "repository writes durable. This can happen during SMB/NAS flushes even when ordinary share tests pass.";
   return std::string("Backup exited with code ") + std::to_string(r.exitCode) +
          " and no error text was captured. Check the Logs Raw tab for the last JSON line.";
 }
@@ -3343,12 +3367,85 @@ static void run_plan_run_worker(std::wstring repo, std::string planName) {
   }
 }
 
+static std::wstring lower_wide_copy(std::wstring s);
+
 static uint32_t operation_timeout_ms(const std::string& op, uint32_t fallbackMs) {
   const std::string l = lower_ascii_copy(op);
   if (l == "backup" || l == "restore") return 6u * 60u * 60u * 1000u;
   if (l == "verify" || l == "gc" || l == "repack") return 2u * 60u * 60u * 1000u;
   if (l == "get-details" || l == "store-bitlocker") return 10u * 60u * 1000u;
+  if (l == "recovery-kit") return 20u * 60u * 1000u;
   return fallbackMs;
+}
+
+// Service / Manager remote CLI: recovery-kit is allowed only in tight subsets so secrets are
+// not passed on argv (repo passphrase / recovery passphrase come from CredMan or generation).
+static bool is_recovery_kit_cli_allowed(const std::vector<std::wstring>& args, std::string& reason) {
+  if (args.size() < 3) {
+    reason = "recovery-kit requires a subcommand";
+    return false;
+  }
+  if (lower_wide_copy(args[0]) != L"recovery-kit") {
+    reason = "unexpected command";
+    return false;
+  }
+  const std::wstring sub = lower_wide_copy(args[1]);
+  if (sub != L"export" && sub != L"escrow-create") {
+    reason = "recovery-kit subcommand must be export or escrow-create";
+    return false;
+  }
+
+  size_t repoCount = 0, outCount = 0, labelCount = 0, genCount = 0;
+  for (size_t i = 2; i < args.size(); ++i) {
+    const std::wstring& t = args[i];
+    if (t.empty() || t[0] != L'-') {
+      reason = "recovery-kit unexpected positional argument";
+      return false;
+    }
+    const std::wstring tl = lower_wide_copy(t);
+    const bool takesValue = (tl == L"--repo" || tl == L"--out" || tl == L"--recovery-label");
+    bool allowed = false;
+    if (tl == L"--repo" || tl == L"--out") allowed = true;
+    else if (sub == L"export" && tl == L"--recovery-label") allowed = true;
+    else if (sub == L"escrow-create" && tl == L"--recovery-password-generate") allowed = true;
+    if (!allowed) {
+      reason = "recovery-kit flag not allowed via service";
+      return false;
+    }
+    if (tl == L"--recovery-password-generate") {
+      ++genCount;
+      continue;
+    }
+    if (takesValue) {
+      if (i + 1 >= args.size() || args[i + 1].empty() || args[i + 1][0] == L'-') {
+        reason = "recovery-kit missing flag value";
+        return false;
+      }
+      if (tl == L"--repo") ++repoCount;
+      if (tl == L"--out") ++outCount;
+      if (tl == L"--recovery-label") ++labelCount;
+      ++i;
+    }
+  }
+
+  if (repoCount != 1 || outCount != 1) {
+    reason = "recovery-kit requires exactly one --repo and one --out";
+    return false;
+  }
+  if (labelCount > 1) {
+    reason = "recovery-kit: at most one --recovery-label";
+    return false;
+  }
+  if (sub == L"escrow-create") {
+    if (genCount != 1) {
+      reason = "recovery-kit escrow-create requires --recovery-password-generate";
+      return false;
+    }
+  } else if (genCount != 0) {
+    reason = "recovery-kit export must not use --recovery-password-generate";
+    return false;
+  }
+  return true;
 }
 
 static bool is_cli_allowed(const std::vector<std::wstring>& args, std::string& reason) {
@@ -3366,6 +3463,7 @@ static bool is_cli_allowed(const std::vector<std::wstring>& args, std::string& r
   }
   std::wstring cmd = args[0];
   std::transform(cmd.begin(), cmd.end(), cmd.begin(), [](wchar_t c) { return (wchar_t)towlower(c); });
+  if (cmd == L"recovery-kit") return is_recovery_kit_cli_allowed(args, reason);
   if (kAllow.find(cmd) == kAllow.end()) {
     reason = "command not allowed in service mode";
     return false;
@@ -3420,7 +3518,35 @@ static std::string redact_license_key_args(std::string args) {
   mask_after_equals("--license-key=");
   mask_after_token("--password");
   mask_after_equals("--password=");
+  mask_after_token("--api-key");
+  mask_after_equals("--api-key=");
+  mask_after_token("--pairing-secret");
+  mask_after_equals("--pairing-secret=");
+  mask_after_token("--pass");
+  mask_after_equals("--pass=");
+  mask_after_token("--recovery-password");
+  mask_after_equals("--recovery-password=");
   return args;
+}
+
+static bool is_sensitive_field_name(const std::string& name) {
+  std::string lower = lower_ascii_copy(name);
+  return lower.find("password") != std::string::npos ||
+         lower.find("secret") != std::string::npos ||
+         lower.find("apikey") != std::string::npos ||
+         lower.find("api_key") != std::string::npos ||
+         lower.find("licensekey") != std::string::npos ||
+         lower.find("license_key") != std::string::npos ||
+         lower.find("token") != std::string::npos ||
+         lower.find("credential") != std::string::npos ||
+         lower.find("accesskey") != std::string::npos ||
+         lower.find("access_key") != std::string::npos ||
+         lower.find("managerkey") != std::string::npos;
+}
+
+static std::string redact_remote_field_value(const std::string& name, const std::string& value) {
+  if (value.empty() || !is_sensitive_field_name(name)) return value;
+  return "********(len=" + std::to_string(value.size()) + ")";
 }
 
 static std::wstring lower_wide_copy(std::wstring s) {
@@ -3463,7 +3589,7 @@ static bool is_under_program_files(const std::wstring& imagePath) {
 }
 
 static bool requires_trusted_local_client(const std::string& verb) {
-  return !(verb == "status" || verb == "update_status" || verb == "update_plan" || verb == "manager_status");
+  return !(verb == "status");
 }
 
 // Token-based identity check on the impersonated pipe client. Returns true if
@@ -3642,6 +3768,22 @@ static bool check_license_active(const std::wstring& repo, std::string& errOut) 
   return false;
 }
 
+static bool check_remote_commands_allowed(const std::wstring& repo, std::string& errOut) {
+  auto pol = BsafeCore::GetLicensePolicy(repo);
+  if (pol.activated && pol.canRemoteCommand) return true;
+  if (!repo.empty()) {
+    auto status = BsafeCore::LicenseStatus(repo);
+    if (status.exitCode == 0) {
+      auto polRetry = BsafeCore::GetLicensePolicy(repo);
+      if (polRetry.activated && polRetry.canRemoteCommand) return true;
+    }
+  }
+  errOut = pol.activated
+      ? "Current license does not allow remote commands from Manager."
+      : "No active license. Activate a license before accepting remote commands from Manager.";
+  return false;
+}
+
 static BsafeIpc::Message make_result(bool ok, const std::string& msg, const std::string& out = "", int exitCode = 0,
                                      const std::string& errorCode = "") {
   BsafeIpc::Message resp;
@@ -3696,7 +3838,7 @@ static BsafeIpc::Message handle_request(const BsafeIpc::Message& req) {
   set_update_correlation(requestId);
   if (req.verb == "status") {
     std::lock_guard<std::mutex> lock(g_stateMtx);
-    BsafeIpc::Message resp = make_result(true, "service running", g_lastOutput, 0);
+    BsafeIpc::Message resp = make_result(true, "service running", "", 0);
     resp.fields["service"] = "running";
     resp.fields["updateStatus"] = get_update_status();
     resp.fields["correlationId"] = get_update_correlation();
@@ -3767,7 +3909,7 @@ static BsafeIpc::Message handle_request(const BsafeIpc::Message& req) {
     if (!wargs.empty()) op = lower_ascii_copy(narrow_utf8(wargs[0]));
 
     static const std::set<std::string> kLicensedOps = {
-      "backup", "restore", "export-wim", "verify", "gc", "repack", "browse", "list", "get"
+      "backup", "restore", "export-wim", "verify", "gc", "repack", "browse", "list", "get", "recovery-kit"
     };
     if (kLicensedOps.count(op)) {
       std::wstring cliRepo = get_arg_value(wargs, L"--repo");
@@ -4176,6 +4318,7 @@ static BsafeIpc::Message handle_request(const BsafeIpc::Message& req) {
     uint64_t elapsedMs = nowTick - lastTick;
     const bool online = enrolled && lastTick != 0 && elapsedMs < 120000;
     resp.fields["managerOnline"] = online ? "1" : "0";
+    resp.fields["managerLastError"] = get_manager_comm_error();
     return resp;
   }
   if (req.verb == "set_server") {
@@ -4487,6 +4630,15 @@ static BsafeIpc::Message handle_request(const BsafeIpc::Message& req) {
     std::string path = BsafeCore::GetBackupPath();
     BsafeIpc::Message resp = make_result(true, path.empty() ? "no path stored" : "ok");
     if (!path.empty()) resp.fields["path"] = path;
+    return resp;
+  }
+  if (req.verb == "repo_has_encryption_marker") {
+    std::wstring repo = widen_utf8(BsafeIpc::get(req, "repo"));
+    if (repo.empty()) repo = widen_utf8(BsafeCore::GetBackupPath());
+    if (repo.empty()) return make_result(false, "repo is required (set backup path first)");
+    const bool enc = BsafeCore::RepoHasEncryptionMarker(repo);
+    BsafeIpc::Message resp = make_result(true, "ok");
+    resp.fields["encrypted"] = enc ? "1" : "0";
     return resp;
   }
   if (req.verb == "set_backup_path") {
@@ -4909,6 +5061,14 @@ static BsafeIpc::Message handle_request(const BsafeIpc::Message& req) {
     if (!password.empty()) {
       args.push_back(L"--password");
       args.push_back(widen_utf8(password));
+    } else if (BsafeCore::RepoHasEncryptionMarker(repo)) {
+      std::wstring storedPw;
+      if (BsafeCore::GetRepoEncryptPassword(repo, storedPw) && !storedPw.empty()) {
+        args.push_back(L"--password");
+        args.push_back(storedPw);
+        SecureZeroMemory(storedPw.data(), storedPw.size() * sizeof(wchar_t));
+        storedPw.clear();
+      }
     }
     auto br = BsafeCore::RunBsafe(args, 180000);
     if (br.timedOut)
@@ -5676,7 +5836,7 @@ static void execute_ipc_query_command(const std::string& cmdId, const std::strin
   for (const auto& kv : ipcResp.fields) {
     if (kv.first == "ok" || kv.first == "message" || kv.first == "output" || kv.first == "data" || kv.first == "exitCode" || kv.first == "errorCode") continue;
     if (!first) qr << ",";
-    qr << "\"" << json_escape(kv.first) << "\":\"" << json_escape(kv.second) << "\"";
+    qr << "\"" << json_escape(kv.first) << "\":\"" << json_escape(redact_remote_field_value(kv.first, kv.second)) << "\"";
     first = false;
   }
   qr << "}}";
@@ -5807,6 +5967,28 @@ static void execute_remote_command_worker(std::string cmdId, std::string command
 
   std::string op;
   if (!wargs.empty()) op = lower_ascii_copy(narrow_utf8(wargs[0]));
+  {
+    std::wstring cliRepo = get_arg_value(wargs, L"--repo");
+    if (cliRepo.empty()) cliRepo = widen_utf8(BsafeCore::GetBackupPath());
+    std::string licErr;
+    // License commands must run remotely even when no license is active yet; otherwise
+    // Manager cannot deliver the first activation (check_remote_commands_allowed requires activation).
+    const bool licenseRemoteBootstrap =
+        (op == "license-activate" || op == "license-refresh" || op == "license-clear-cache" ||
+         op == "license-status");
+    if (!licenseRemoteBootstrap && !check_remote_commands_allowed(cliRepo, licErr)) {
+      append_audit_log("remote command denied license cmd=" + command + " id=" + cmdId +
+                       " reason=" + licErr, BsafeStructuredLog::Level::Warn);
+      std::string body = "{\"status\":\"failed\",\"message\":\"" + json_escape(licErr) +
+        "\",\"correlation_id\":\"" + json_escape(correlationId) + "\"}";
+      std::string resp, err;
+      (void)post_json(server + "/api/commands/" + cmdId + "/result", body, resp, err, hdr);
+      notify_manager_gui_event(BsafeLocalGuiNotify::kSourceRemoteCli,
+                               op.empty() ? std::string(BsafeLocalGuiNotify::kDetailUnknown) : op,
+                               BsafeLocalGuiNotify::kStatusDenied);
+      return;
+    }
+  }
   std::string volume;
   for (size_t i = 0; i + 1 < wargs.size(); ++i) {
     if (lower_wide_copy(wargs[i]) == L"--volume") { volume = narrow_utf8(wargs[i + 1]); break; }
@@ -6018,6 +6200,7 @@ static bool ws_agent_loop(const std::string& server, const std::string& apiKey) 
                       WINHTTP_HEADER_NAME_BY_INDEX, &statusCode, &sz, WINHTTP_NO_HEADER_INDEX);
   if (statusCode != 101) {
     append_audit_log("ws_agent: upgrade rejected status=" + std::to_string(statusCode) + " (expected 101)", BsafeStructuredLog::Level::Warn);
+    set_manager_comm_error("WebSocket upgrade HTTP " + std::to_string(statusCode));
     if ((statusCode == 401 || statusCode == 403) && !agentToken.empty()) {
       append_audit_log("ws_agent: clearing stale AgentToken after " + std::to_string(statusCode) + " rejection", BsafeStructuredLog::Level::Warn);
       delete_registry_value(HKEY_LOCAL_MACHINE, L"SOFTWARE\\bsafe\\Config", L"AgentToken");
@@ -6071,6 +6254,7 @@ static bool ws_agent_loop(const std::string& server, const std::string& apiKey) 
   });
 
   std::vector<BYTE> recvBuf(65536);
+  static constexpr size_t kMaxWsMessageBytes = 1024 * 1024;
   bool connected = true;
 
   while (!g_stopping.load() && connected && wsAlive.load()) {
@@ -6088,11 +6272,21 @@ static bool ws_agent_loop(const std::string& server, const std::string& apiKey) 
           bufType == WINHTTP_WEB_SOCKET_UTF8_FRAGMENT_BUFFER_TYPE) {
         std::string msg((char*)recvBuf.data(), bytesRead);
         while (bufType == WINHTTP_WEB_SOCKET_UTF8_FRAGMENT_BUFFER_TYPE) {
+          if (msg.size() > kMaxWsMessageBytes) {
+            append_audit_log("ws_agent: message too large, closing connection", BsafeStructuredLog::Level::Warn);
+            connected = false;
+            break;
+          }
           err = WinHttpWebSocketReceive(hWs, recvBuf.data(), (DWORD)recvBuf.size(), &bytesRead, &bufType);
           if (err != ERROR_SUCCESS) { connected = false; break; }
           msg.append((char*)recvBuf.data(), bytesRead);
         }
         if (!connected) break;
+        if (msg.size() > kMaxWsMessageBytes) {
+          append_audit_log("ws_agent: message too large, closing connection", BsafeStructuredLog::Level::Warn);
+          connected = false;
+          break;
+        }
 
         std::string type = json_field(msg, "type");
         if (type == "command") {
@@ -6102,8 +6296,6 @@ static bool ws_agent_loop(const std::string& server, const std::string& apiKey) 
           std::string plan = json_field(msg, "plan_name");
           std::string correlationId = json_field(msg, "correlation_id");
           if (!cmdId.empty() && !command.empty()) {
-            { std::lock_guard<std::mutex> lock(wsSendMtx);
-              ws_send_text(hWs, "{\"type\":\"ack\",\"commandId\":\"" + json_escape(cmdId) + "\"}"); }
             append_audit_log("ws_agent executing cmd=" + command + " id=" + cmdId + " corr=" + correlationId +
                              " args=" + redact_license_key_args(cmdArgs));
             execute_remote_command(cmdId, command, cmdArgs, plan, correlationId, server, apiKey);
@@ -6169,7 +6361,7 @@ static bool ws_agent_loop(const std::string& server, const std::string& apiKey) 
             for (const auto& kv : ipcResp.fields) {
               if (kv.first == "ok" || kv.first == "message" || kv.first == "output" || kv.first == "data" || kv.first == "exitCode" || kv.first == "errorCode") continue;
               if (!first) qr << ",";
-              qr << "\"" << json_escape(kv.first) << "\":\"" << json_escape(kv.second) << "\"";
+              qr << "\"" << json_escape(kv.first) << "\":\"" << json_escape(redact_remote_field_value(kv.first, kv.second)) << "\"";
               first = false;
             }
             qr << "}}";
@@ -6266,6 +6458,8 @@ static void agent_comm_loop() {
         std::string resp, err;
         if (post_json(server + "/api/heartbeat", build_heartbeat_json(), resp, err, hdr))
           touch_manager_heartbeat_ok_tick();
+        else
+          set_manager_comm_error(err);
 
         int wsRetry = 0;
         for (; wsRetry < kWsRetryMax && !g_stopping.load(); ++wsRetry) {
@@ -6310,6 +6504,7 @@ static void agent_comm_loop() {
           }
         } else {
           append_audit_log("agent_comm heartbeat failed: " + err, BsafeStructuredLog::Level::Warn);
+          set_manager_comm_error(err);
           // If the manager rejected the heartbeat with 401, the most likely
           // cause is a stale AgentToken left over from a previous manager
           // enrollment (reinstall, manager rebuild, etc.). Clear it and retry
@@ -6331,6 +6526,7 @@ static void agent_comm_loop() {
                 }
               } else {
                 append_audit_log("agent_comm: retry after stale-token clear also failed: " + err2, BsafeStructuredLog::Level::Warn);
+                set_manager_comm_error(err2);
               }
             }
           }

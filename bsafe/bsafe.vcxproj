@@ -167,11 +167,16 @@
       <ExcludedFromBuild Condition="'$(Configuration)|$(Platform)'=='Recovery|x64'">true</ExcludedFromBuild>
     </ClCompile>
     <ClCompile Include="src\main.cpp" />
+    <ClCompile Include="src\cmd_recovery_kit.cpp" />
+    <ClCompile Include="src\cmd_escrow_helpers.cpp" />
     <ClCompile Include="src\bsafe_pause.cpp" />
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="src\args.h" />
     <ClInclude Include="src\bsafe_common.h" />
+    <ClInclude Include="src\repo_recovery_escrow.h" />
+    <ClInclude Include="src\cmd_recovery_kit.h" />
+    <ClInclude Include="src\cmd_escrow_helpers.h" />
     <ClInclude Include="src\bsafe_pause.h" />
     <ClInclude Include="src\bsafe_compress.h" />
     <ClInclude Include="src\bsafe_crypto.h" />

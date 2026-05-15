@@ -11,6 +11,7 @@
 #include "bsafe_recovery.h"
 #include "bsafe_repo.h"
 #include "bsafe_report.h"
+#include "cmd_escrow_helpers.h"
 
 #include <fstream>
 #include <iostream>
@@ -177,6 +178,8 @@ int cmd_repack(const Args& args) {
     fs::path repoRoot(args.repo);
     if (repoRoot.empty()) throw std::runtime_error(kRepoRequiredMsg);
 
+    auto escrowUnlock = CmdEscrow::OpenUnlockIfRequested(args, repoRoot);
+
     RepoLock lock(repoRoot);
 
     uint32_t keepDays = args.keepDays;
@@ -193,10 +196,11 @@ int cmd_repack(const Args& args) {
     if (encryptedChunks && !markerEncrypted) {
       throw std::runtime_error("Repo appears to contain encrypted chunks but repo.encrypted marker is missing or invalid. Repo is inconsistent and cannot be safely repacked.");
     }
-    if (markerEncrypted && args.passwordSource.empty()) {
+    if (markerEncrypted && args.passwordSource.empty() && !escrowUnlock.has_value()) {
       throw std::runtime_error(
-        "Repo is encrypted but no decryption key supplied (missing --password). "
-        "BSAFE does not prompt. Use --password env:VAR, --password file:path, --password stdin, or --password <literal>.");
+          "Repo is encrypted but no decryption key supplied (missing --password). "
+          "BSAFE does not prompt. Use --password env:VAR, --password file:path, --password stdin, or --password <literal>, "
+          "or offline unlock with --recovery-escrow (--escrow-file) and --recovery-password, or the same passphrase via --password.");
     }
 
     // Recover unfinished repack if present

@@ -20,7 +20,7 @@
       <div style="display:flex;align-items:flex-start;justify-content:space-between;gap:.75rem;flex-wrap:wrap;margin-bottom:.35rem">
         <div>
           <h3 id="remoteFsModalTitle" style="margin:0;font-size:1.05rem">Browse agent computer</h3>
-          <p class="detail" style="margin:.35rem 0 0;max-width:42rem">Opens at <strong>This PC</strong> on the agent: all drives (C:, D:, ...) are listed first; double-click a drive to open it. You can also type or paste a full path and press Go. Listing uses the manager WebSocket (HTTP fallback); the agent resolves paths; capped at 1000 entries per folder; 10 requests per second per machine. For UNC shares, use <strong>Backup &gt; Locations</strong> or <strong>Recover</strong> with credentials, or ensure the agent can reach the share.</p>
+          <p class="detail" style="margin:.35rem 0 0;max-width:42rem">Opens at <strong>This PC</strong> on the agent: all drives (C:, D:, ...) are listed first; double-click a drive to open it. You can also type or paste a full path and press Go. Listing uses the manager WebSocket (HTTP fallback); the agent resolves paths; capped at 1000 entries per folder; 10 requests per second per machine. For UNC paths that need different credentials, expand <strong>SMB sign-in</strong> below.</p>
         </div>
         <button type="button" class="btn btn-ghost btn-sm" onclick="closeRemoteFsModal()">Close</button>
       </div>
@@ -32,6 +32,13 @@
         <button type="button" class="btn btn-ghost btn-sm" onclick="remoteFsCreateFolderHere()" title="Create a new folder in the current directory on the agent">New folder…</button>
         <button type="button" class="btn btn-ghost btn-sm" onclick="remoteFsFindBst()" title="Recursive search below this folder for bsafe.bst">Find bsafe.bst</button>
       </div>
+      <details id="remoteFsUncDetails" class="remote-fs-unc-details" style="margin-top:.65rem">
+        <summary class="detail" style="cursor:pointer;user-select:none">SMB sign-in (for UNC paths)</summary>
+        <div class="form-grid" style="margin-top:.5rem">
+          <div class="form-row"><label for="remoteFsUncUser">Username</label><input id="remoteFsUncUser" type="text" autocomplete="off" placeholder="DOMAIN\\user"></div>
+          <div class="form-row"><label for="remoteFsUncPass">Password</label><div class="pw-wrap"><input id="remoteFsUncPass" type="password" autocomplete="off" placeholder="If the share requires different credentials"></div></div>
+        </div>
+      </details>
       <div id="remoteFsTableWrap" class="recover-table-wrap" style="max-height:min(42dvh,340px);margin-top:.5rem"></div>
       <div id="remoteFsMsg" class="detail" style="margin-top:.5rem"></div>
       <div style="display:flex;gap:.5rem;flex-wrap:wrap;margin-top:.75rem;padding-top:.75rem;border-top:1px solid var(--border)">
@@ -123,12 +130,16 @@
 <!-- Dashboard Panel -->
 <div class="panel active" id="panelDashboard">
   <div id="managerSetupBox" class="setup-box" style="display:none"></div>
-  <div id="fleetAlertsSection" style="display:none;margin-bottom:1rem"></div>
   <div class="cards" id="summaryCards"></div>
   <div id="activitySection" style="display:none">
     <div class="section-header" style="margin-bottom:.75rem"><h2>Live Activity</h2></div>
     <div id="activityGrid" class="grid"></div>
   </div>
+</div>
+
+<!-- Fleet Alerts Panel (opened from the red dashboard alert card) -->
+<div class="panel" id="panelAlerts">
+  <div id="fleetAlertsSection" style="display:none;margin-bottom:1rem"></div>
 </div>
 
 <!-- Agents Panel -->
@@ -432,7 +443,7 @@
       <div class="panel-card">
         <div id="bkPlanStepWhat">
         <div class="form-grid">
-          <div class="form-row"><label>Location</label><select id="planDest"></select></div>
+          <div class="form-row"><label>Backup repository</label><select id="planDest"></select><div class="detail" style="margin-top:.25rem;line-height:1.35">Destination for backup data (local path or UNC). This is not a source volume.</div></div>
           <div class="form-row"><label>Plan Name</label><input id="planName" type="text" value="default" placeholder="default"></div>
           <div class="form-row"><label>Plan Type</label><select id="planType"><option value="incremental">Incremental</option><option value="bare_metal">Bare Metal</option></select></div>
           <div class="form-row"><label>Keep Days</label><input id="planKeepDays" type="number" value="7" placeholder="7" style="width:100px"></div>
@@ -441,7 +452,8 @@
           <div class="form-row"><label style="display:flex;align-items:center;gap:.4rem;text-transform:none"><input id="planTransient" type="checkbox"> Include transient OS files</label></div>
         </div>
         <div style="margin-top:1rem">
-          <h4 style="margin:0 0 .5rem 0">Volumes</h4>
+          <h4 style="margin:0 0 .5rem 0">Sources (volumes)</h4>
+          <p class="detail" style="margin:0 0 .5rem 0;line-height:1.35">Incremental plans need at least one drive to back up. Load volumes from the agent, then add them to the list. Bare metal plans need a physical disk instead.</p>
           <div class="plan-volumes-toolbar">
             <select id="planVolumeSelect" class="plan-volume-select" aria-label="Volume or disk to add"></select>
             <button class="btn btn-ghost btn-sm" onclick="planAddVolume()">Add</button>
@@ -479,7 +491,7 @@
             <div class="form-row"><label>End Time</label><input id="schedEnd" type="time" value="06:00"></div>
           </div>
           <div style="display:flex;gap:.5rem;flex-wrap:wrap;margin-top:1rem">
-            <button type="button" class="btn btn-ghost btn-sm" onclick="runPlanFromForm()">Run Now</button>
+            <button type="button" class="btn btn-ghost btn-sm" onclick="runPlanFromForm()" title="Starts backup using the plan already saved on the agent. Use Save plan first if you changed volumes or encryption.">Run Now</button>
           </div>
         </div>
         <div id="planFormMsg" style="margin-top:.4rem"></div>
@@ -538,14 +550,14 @@
       <h3 class="agent-landing-title" style="margin:0">Browse &amp; snapshot</h3>
       <button type="button" class="btn btn-ghost btn-sm" onclick="rcvShowView('home')">Back</button>
     </div>
-    <p class="agent-landing-sub" style="margin-bottom:1rem">Pick a location, load snapshots, open the catalog for volume backups, or browse the repository tree.</p>
+    <p class="agent-landing-sub" style="margin-bottom:1rem">Use <strong>Browse repository</strong> to open the on-agent browser, find <code>bsafe.bst</code> or the backup folder, then pick a snapshot. Credentials for a UNC path are in the browse dialog under SMB sign-in.</p>
 
     <div class="panel-card" style="margin-bottom:1rem">
       <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:.5rem">
-        <h3 style="margin:0">Backup locations</h3>
-        <button type="button" class="btn btn-ghost btn-sm" id="recoverAddLocToggleBtn" onclick="toggleRecoverAddLocation()">Add Location</button>
+        <h3 style="margin:0">Backup locations (optional)</h3>
+        <button type="button" class="btn btn-ghost btn-sm" id="recoverAddLocToggleBtn" onclick="toggleRecoverAddLocation()">Advanced: backup locations</button>
       </div>
-      <p class="detail">Same entries as <strong>Backup &gt; Locations</strong> on the agent. Add a UNC path here if snapshots need stored SMB credentials.</p>
+      <p class="detail">Primary workflow: <strong>Browse repository</strong> below. Expand this only to register a named location on the agent from the Manager (same as <strong>Backup &gt; Locations</strong>).</p>
       <div id="recoverAddLocPanel" style="display:none;margin-top:1rem;padding-top:1rem;border-top:1px solid var(--border)">
         <h4 style="margin:0 0 .5rem;font-size:1rem">New location</h4>
         <p class="detail" style="margin-bottom:.75rem">For UNC shares, enter SMB user and password, then Save.</p>
@@ -569,9 +581,12 @@
 
     <div class="panel-card recover-browser-card">
       <h3>Backups on this agent</h3>
-      <p class="detail">Pick a volume snapshot (.bsm) to open the file browser. Pick a disk snapshot (.bdm) to see volumes inside it.</p>
-      <div class="recover-toolbar">
-        <span id="recoverSnapHint" class="detail" style="color:var(--muted)"></span>
+      <p class="detail">If the list is empty or the repo path is unknown, click <strong>Browse repository</strong> on the agent, select the folder that contains <code>bsafe.bst</code> (or pick that file). Then refresh to load snapshots. Pick a volume snapshot (.bsm) to open the file browser; pick a disk snapshot (.bdm) to see volumes inside it.</p>
+      <div class="recover-toolbar" style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:.5rem">
+        <div style="display:flex;align-items:center;gap:.5rem;flex-wrap:wrap">
+          <button type="button" class="btn btn-primary btn-sm" onclick="recoverBrowsePickRepository()" title="Browse drives and shares on the agent; set repo from bsafe.bst or backup folder">Browse repository…</button>
+          <span id="recoverSnapHint" class="detail" style="color:var(--muted)"></span>
+        </div>
         <button type="button" class="btn btn-ghost btn-sm" onclick="loadRemoteSnapshots()">Refresh list</button>
       </div>
       <div id="remoteSnapshotsContent" class="recover-table-wrap detail">Open this tab or click Refresh list to load snapshots.</div>
@@ -595,7 +610,11 @@
       <div class="form-grid" style="margin-top:.75rem">
         <div class="form-row"><label>Location (stored credentials)</label>
           <select id="recoverBrowseDestSelect"><option value="">Default repo path</option></select></div>
-        <div class="form-row"><label>Encryption password</label><div class="pw-wrap"><input type="password" id="recoverBrowseEncryptPw" autocomplete="off" placeholder="If catalog is encrypted"></div></div>
+        <div class="form-row"><label>Encryption password</label><div class="pw-wrap"><input type="password" id="recoverBrowseEncryptPw" autocomplete="off" placeholder="Often empty if backup plan saved it"></div></div>
+        <div class="form-row" style="grid-column:1/-1;display:flex;flex-wrap:wrap;align-items:flex-start;gap:.5rem;justify-content:space-between">
+          <p id="recoverRepoEncryptCredNote" class="detail" style="margin:0;flex:1;min-width:12rem;line-height:1.45;display:none"></p>
+          <button type="button" class="btn btn-ghost btn-sm" style="flex-shrink:0" onclick="recoverSaveEncryptPasswordToAgent()" title="Windows Credential Manager (Local Machine)">Save to agent…</button>
+        </div>
         <div class="form-row"><label for="recoverExtractOutPath">Extract to (on agent)</label>
           <div class="input-with-browse">
             <input type="text" id="recoverExtractOutPath" class="recover-path-input" style="max-width:none;width:100%" placeholder="e.g. C:\\Temp\\restored-file.docx" autocomplete="off">

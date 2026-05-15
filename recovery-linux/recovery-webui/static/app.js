@@ -108,7 +108,6 @@ const tabs = [
   { id: "recover", label: "Recover" },
   { id: "disks", label: "Disk tools" },
   { id: "commandline", label: "Command line" },
-  { id: "diagnostics", label: "Diagnostics" },
   { id: "network", label: "Network" },
   { id: "about", label: "About" },
 ];
@@ -129,6 +128,8 @@ let netWifiPendingSsid = "";
 let netWifiPendingSecure = false;
 /** @type {{ station?: string|null, connected_ssid?: string|null, ip_addresses?: string[] } | null} */
 let netWifiLastSnapshot = null;
+/** @type {AbortController | null} */
+let netWifiListAbort = null;
 
 /** Wizard manifest state: "latest" or "manifest" */
 let wizardManifestMode = "latest";
@@ -137,6 +138,141 @@ let wizardManifestValue = "";
 
 /** Step-2 sub-screen: 0 = snapshot, 1 = browse UI or restore destination, 2 = restore confirm */
 let recoverStep2Sub = 0;
+
+/** Strip accidental paste newlines/BOM from ends; keep inner and leading/trailing spaces (matches Windows agent). */
+function normalizeRecoverRepoPasswordField(s) {
+  const v = String(s ?? "");
+  if (!v) return "";
+  return v.replace(/^[\r\n\uFEFF]+|[\r\n\uFEFF]+$/g, "");
+}
+
+/** True if the field has no non-whitespace (treat as no password). */
+function recoverRepoPasswordIsEmptyish(s) {
+  return !/\S/.test(s);
+}
+
+/** Mirrors step-1 and browse-step repo password inputs (and legacy #get-pw). */
+function getRecoverRepoPassword() {
+  const a = normalizeRecoverRepoPasswordField(el("recover-repo-pw")?.value || "");
+  if (!recoverRepoPasswordIsEmptyish(a)) return a;
+  const b = normalizeRecoverRepoPasswordField(el("recover-browse-repo-pw")?.value || "");
+  if (!recoverRepoPasswordIsEmptyish(b)) return b;
+  const c = normalizeRecoverRepoPasswordField(el("get-pw")?.value || "");
+  return recoverRepoPasswordIsEmptyish(c) ? "" : c;
+}
+
+/** Escrow unlock fields for /api/v1/run (optional). */
+function getRecoverEscrowApiParams() {
+  const file = (el("recover-escrow-file")?.value || "").trim();
+  if (!file) return {};
+  const o = { recovery_escrow: file };
+  const rp = normalizeRecoverRepoPasswordField(el("recover-escrow-pw")?.value || "");
+  if (!recoverRepoPasswordIsEmptyish(rp)) o.recovery_password = rp;
+  const bind = (el("recover-escrow-binding")?.value || "").trim().replace(/^[\r\n\uFEFF]+|[\r\n\uFEFF]+$/g, "");
+  if (bind) o.escrow_binding_repo_path = bind;
+  return o;
+}
+
+/** Password + optional escrow for API params (browse/get/list/verify/restore). */
+function recoverCryptoApiParams() {
+  const o = { ...getRecoverEscrowApiParams() };
+  const pwd = getRecoverRepoPassword();
+  if (pwd) o.password = pwd;
+  return o;
+}
+
+/**
+ * Like recoverCryptoApiParams but with an optional per-panel password override
+ * (verify-pw / restore-pw) when non-empty; otherwise falls back to step-1 password.
+ * @param {string} [overridePw]
+ */
+function recoverCryptoApiParamsWithOverride(overridePw) {
+  const o = { ...getRecoverEscrowApiParams() };
+  const ow = normalizeRecoverRepoPasswordField(overridePw || "");
+  const pwd = !recoverRepoPasswordIsEmptyish(ow) ? ow : getRecoverRepoPassword();
+  if (pwd) o.password = pwd;
+  return o;
+}
+
+function syncRecoverBrowseRepoPasswordFromMain() {
+  const main = el("recover-repo-pw");
+  const br = el("recover-browse-repo-pw");
+  if (!main || !br) return;
+  br.value = main.value;
+}
+
+function wireRecoverRepoPasswordMirrors() {
+  const main = el("recover-repo-pw");
+  const br = el("recover-browse-repo-pw");
+  const gp = el("get-pw");
+  if (!main) return;
+  const pushAll = () => {
+    const v = main.value;
+    if (gp) gp.value = v;
+    if (br) br.value = v;
+    recoverSessionPwSave();
+  };
+  main.addEventListener("input", () => pushAll());
+  br?.addEventListener("input", () => {
+    main.value = br.value;
+    if (gp) gp.value = br.value;
+    recoverSessionPwSave();
+  });
+}
+
+const RECOVER_PW_SESSION_FLAG_KEY = "bsafe_remember_repo_pw_tab";
+const RECOVER_PW_SESSION_VALUE_KEY = "bsafe_recover_repo_pw_tab_v1";
+
+function recoverSessionPwClear() {
+  try {
+    sessionStorage?.removeItem(RECOVER_PW_SESSION_FLAG_KEY);
+    sessionStorage?.removeItem(RECOVER_PW_SESSION_VALUE_KEY);
+  } catch {
+    /* ignore */
+  }
+}
+
+function recoverSessionPwSave() {
+  const cb = el("recover-repo-pw-remember-session");
+  if (!cb?.checked) return;
+  try {
+    sessionStorage?.setItem(RECOVER_PW_SESSION_FLAG_KEY, "1");
+    const pwd = getRecoverRepoPassword();
+    if (!recoverRepoPasswordIsEmptyish(pwd)) sessionStorage?.setItem(RECOVER_PW_SESSION_VALUE_KEY, pwd);
+    else sessionStorage?.removeItem(RECOVER_PW_SESSION_VALUE_KEY);
+  } catch {
+    /* ignore */
+  }
+}
+
+/** Restore checkbox + mirrored fields from tab sessionStorage (encrypted recovery UX). */
+function recoverSessionPwApplyStored() {
+  const cb = el("recover-repo-pw-remember-session");
+  if (!cb || typeof sessionStorage === "undefined") return;
+  try {
+    if (sessionStorage.getItem(RECOVER_PW_SESSION_FLAG_KEY) !== "1") return;
+    cb.checked = true;
+    const raw = sessionStorage.getItem(RECOVER_PW_SESSION_VALUE_KEY) || "";
+    if (recoverRepoPasswordIsEmptyish(raw)) return;
+    const main = el("recover-repo-pw");
+    const br = el("recover-browse-repo-pw");
+    const gp = el("get-pw");
+    if (main) main.value = raw;
+    if (br) br.value = raw;
+    if (gp) gp.value = raw;
+  } catch {
+    /* ignore */
+  }
+}
+
+function wireRecoverRepoPasswordSessionOpt() {
+  const cb = el("recover-repo-pw-remember-session");
+  if (!cb) return;
+  cb.addEventListener("change", () => {
+    if (!cb.checked) recoverSessionPwClear();
+    else recoverSessionPwSave();
+  });
+}
 
 /** Guards double-submit while `recoverWizGoToStep2` is in flight */
 let recoverWizGoToStep2Busy = false;
@@ -278,6 +414,8 @@ function recoverSetStep2Sub(n) {
   const s2back = el("recover-s2-back");
   if (s2back) s2back.classList.toggle("hidden", n !== 0);
 
+  if (recoverFlowKind === "browse" && n === 1) syncRecoverBrowseRepoPasswordFromMain();
+
   if (recoverFlowKind === "baremetal" && n === 1) void loadRestoreDiskPicker();
   if ((recoverFlowKind === "image" || recoverFlowKind === "baremetal") && n === 2) recoverFillRestoreSummary();
 
@@ -372,6 +510,7 @@ function recoveryShowWork(kind) {
       `<span class="bc-sep">&gt;</span><span class="bc-current">${escapeHtml(flowLabel)}</span>`;
   }
   el("recover-bdm-vol-panel")?.classList.add("hidden");
+  void fbLoadSources();
 }
 
 /** Advance from step 1 to step 2: show the right action form and auto-load snapshots. */
@@ -468,8 +607,7 @@ async function loadSnapshotList(repo) {
   const gen = ++recoverSnapshotLoadGen;
   outEl.innerHTML = '<p style="margin:0;color:var(--muted)">Loading snapshots&#8230;</p>';
   try {
-    const pwd = (el("recover-repo-pw")?.value || "").trim();
-    const j = await postRun({ op: "list", params: { repo, ...(pwd ? { password: pwd } : {}) } });
+    const j = await postRun({ op: "list", params: { repo, ...recoverCryptoApiParams() } });
     if (gen !== recoverSnapshotLoadGen) return;
     const text = ((j.stdout || "") + (j.stderr || "")).trim();
     if (!j.ok) {
@@ -736,7 +874,7 @@ function recoverWarnPickVolumeFromDiskSnapshot() {
     kind: "warn",
     title: "Whole disk snapshot",
     subtitle: "Choose a volume first",
-    body: `<p style="margin:0">You selected a <strong>whole-disk</strong> snapshot (<span class="mono-inline">.bdm</span>). Pick one of the <strong>volume</strong> rows under <strong>Volume inside this disk snapshot</strong> (same flow as WinPE), or select a <span class="mono-inline">.bsm</span> row from the snapshot table instead.</p>`,
+    body: `<p style="margin:0">You selected a <strong>whole-disk</strong> snapshot. Pick one of the <strong>volume</strong> rows below, or select a volume snapshot from the table instead.</p>`,
   });
 }
 
@@ -756,11 +894,10 @@ async function loadRecoverBdmVolumesForBrowse(bdmFile) {
   status.textContent = "Loading…";
   listEl.innerHTML = "";
   const repo = (el("browse-repo")?.value || el("recover-backup-path")?.value || "").trim();
-  const pwd = (el("recover-repo-pw")?.value || "").trim();
   try {
     const j = await postRun({
       op: "list_disk_volumes",
-      params: { repo, disk_manifest: f, ...(pwd ? { password: pwd } : {}) },
+      params: { repo, disk_manifest: f, ...recoverCryptoApiParams() },
     });
     if (gen !== recoverBdmVolFetchGen) return;
     if (!j.ok) {
@@ -1006,15 +1143,15 @@ function primeBrowseOutputForSelection() {
   outEl.innerHTML =
     '<div style="margin:0;color:var(--muted);font-size:0.88rem">' +
     '<p style="margin:0 0 0.35rem 0"><strong>Snapshot selected.</strong></p>' +
-    '<p style="margin:0">If the backup is <strong>encrypted</strong>, type the repo password above. ' +
+    '<p style="margin:0">If the backup is <strong>encrypted</strong>, fill <strong>Encrypted backup password</strong> on this page (same as Backup location). ' +
     'Then click <strong>List directory</strong> to load the file tree. ' +
-    "(For unencrypted backups the password field can stay empty.)</p>" +
+    "(For unencrypted backups leave the password empty.)</p>" +
     "</div>";
 }
 
 /**
  * When lsblk omits TYPE or uses an unexpected value, still recognise common
- * whole-disk device names at the tree root (same idea as Diagnostics).
+ * whole-disk device names at the tree root.
  * @param {Record<string, unknown>} n
  */
 function recoverLooksLikePhysicalDiskRoot(n) {
@@ -1030,8 +1167,8 @@ function recoverLooksLikePhysicalDiskRoot(n) {
  * Load the list of physical disks from /api/v1/system/drives and render them
  * as clickable rows inside #restore-disk-picker (bare metal flow only).
  * Selecting a row populates restore-out and pre-ticks restore-erase.
- * Rows show the same Windows-style Disk N label as Diagnostics so operators
- * can match "Disk 0" in the layout table to the restore target.
+ * Rows show Windows-style Disk N labels so operators can match the disk map
+ * to the restore target.
  */
 async function loadRestoreDiskPicker() {
   const pickerEl = el("restore-disk-picker");
@@ -1141,7 +1278,17 @@ async function loadRestoreDiskPicker() {
  * avoids "dead" inputs that never accept keys (same pattern as many PW flows).
  */
 function wireSecretFieldInteractionFix() {
-  const ids = ["recover-repo-pw", "restore-pw", "verify-pw", "fb-connect-pass", "recover-smb-pass", "recover-ftp-pass", "recover-http-pass"];
+  const ids = [
+    "recover-repo-pw",
+    "recover-browse-repo-pw",
+    "recover-escrow-pw",
+    "restore-pw",
+    "verify-pw",
+    "fb-connect-pass",
+    "recover-smb-pass",
+    "recover-ftp-pass",
+    "recover-http-pass",
+  ];
   for (const id of ids) {
     const node = el(id);
     if (!node || !(node instanceof HTMLInputElement)) continue;
@@ -1206,7 +1353,6 @@ function buildCliDetailsText(parts) {
 const RESULT_PANEL_BY_TAB = {
   recover: "recover-results",
   disks: "disks-results",
-  diagnostics: "diagnostics-results",
   network: "network-results",
 };
 
@@ -1247,7 +1393,7 @@ function formatDurationSeconds(s) {
 /**
  * Create or reuse a result card under the given panel.
  *
- * @param {string} panelKey  panel identifier (recover/diagnostics/...)
+ * @param {string} panelKey  panel identifier (recover/network/...)
  * @param {string} title     visible card title
  * @param {object} [opts]
  * @param {string} [opts.key] re-use an existing card with this key (so repeated
@@ -1285,7 +1431,7 @@ function createResultCard(panelKey, title, opts) {
       </header>
       <div class="result-card__body"></div>
       <details class="result-card__details hidden">
-        <summary>Show CLI details</summary>
+        <summary>Show technical details</summary>
         <pre></pre>
       </details>
     `;
@@ -1855,11 +2001,6 @@ async function loadDriveMap() {
       drives.mountToLetter = j.mountToLetter;
       drives.letters = j.letters || {};
       drives.loaded = true;
-      const hint = el("drive-map-hint");
-      if (hint) {
-        const parts = Object.entries(drives.letters).map(([L, m]) => `${L} → ${m}`);
-        hint.textContent = parts.length ? `Volumes: ${parts.join(" · ")}` : "";
-      }
     }
   } catch {
     drives.loaded = false;
@@ -2214,7 +2355,7 @@ function renderListResult(stdout) {
     wrap.appendChild(p);
   } else {
     const tableWrap = document.createElement("div");
-    tableWrap.className = "diag-table-wrap";
+    tableWrap.className = "table-scroll-wrap";
     const tbl = document.createElement("table");
     tbl.className = "data-table";
     tbl.innerHTML = `
@@ -2519,8 +2660,6 @@ document.getElementById("tabs").innerHTML = tabs
   )
   .join("");
 
-let diagLoaded = false;
-
 function showTab(id) {
   if (id !== "recover") {
     recoveryShowHome();
@@ -2530,6 +2669,10 @@ function showTab(id) {
     networkWifiPoll = null;
   }
   if (id !== "network") {
+    if (netWifiListAbort) {
+      netWifiListAbort.abort();
+      netWifiListAbort = null;
+    }
     // Cancel any in-flight connect attempt when leaving the Network panel.
     // Only close the message dialog if a Wi-Fi operation is actually in
     // progress; closing it unconditionally would dismiss unrelated dialogs
@@ -2545,17 +2688,16 @@ function showTab(id) {
   document.querySelectorAll(".panel").forEach((p) => p.classList.add("hidden"));
   const p = el("panel-" + id);
   if (p) p.classList.remove("hidden");
-  if (id === "diagnostics" && !diagLoaded) {
-    diagLoaded = true;
-    loadDiagnosticsPanels();
-  }
   if (id === "disks") {
+    selectedDiskIndex = null;
     void loadDiskEditor();
   }
   if (id === "network") {
+    void loadIpPanel();
     void loadWifiNetworks(true);
     networkWifiPoll = setInterval(() => {
       void loadWifiNetworks(false);
+      void loadIpPanel();
     }, 45000);
   }
   if (id === "about") {
@@ -2651,7 +2793,7 @@ function formatWindowsDriveAndPathHtml(mps, mtl) {
 }
 
 async function loadIpPanel() {
-  const ipEl = el("diag-ip-panel");
+  const ipEl = el("net-ip-panel");
   if (!ipEl) return;
   ipEl.innerHTML = '<p class="hint">Loading…</p>';
   try {
@@ -2659,121 +2801,47 @@ async function loadIpPanel() {
     const j = await r.json().catch(() => ({}));
     if (j.format === "json" && Array.isArray(j.interfaces)) {
       if (j.interfaces.length === 0) {
-        ipEl.innerHTML = "<p class=\"hint\">No addresses reported.</p>";
+        ipEl.innerHTML = "<p class=\"hint\">No network addresses yet.</p>";
       } else {
-        const rows = j.interfaces
-          .map(
-            (it) =>
-              `<tr><td>${escapeHtml(it.interface)}</td><td>${escapeHtml(it.family)}</td><td>${escapeHtml(it.address)}</td><td>${escapeHtml(String(it.prefixlen ?? ""))}</td></tr>`,
-          )
+        const groups = new Map();
+        for (const it of j.interfaces) {
+          const name = String(it.interface || "unknown");
+          if (!groups.has(name)) groups.set(name, []);
+          groups.get(name).push(it);
+        }
+        ipEl.innerHTML = Array.from(groups.entries())
+          .map(([name, addrs]) => {
+            const first = addrs[0] || {};
+            const metaRows = [
+              first.mac ? ["MAC", first.mac] : null,
+              first.gateway ? ["Gateway", first.gateway] : null,
+            ].filter(Boolean);
+            const rows = metaRows.map(([label, value]) => (
+              `<div class="net-ip-row"><span class="net-ip-row__family">${escapeHtml(label)}</span><span class="net-ip-row__addr mono-inline">${escapeHtml(String(value))}</span></div>`
+            )).join("") + addrs.map((it) => {
+              const fam = String(it.family || "").toLowerCase() === "inet6" ? "IPv6" : "IPv4";
+              const prefix = it.prefixlen == null || it.prefixlen === "" ? "" : `/${escapeHtml(String(it.prefixlen))}`;
+              const subnet = String(it.subnetMask || "");
+              const subnetRow = subnet
+                ? `<div class="net-ip-row net-ip-row--sub"><span class="net-ip-row__family">Subnet mask</span><span class="net-ip-row__addr mono-inline">${escapeHtml(subnet)}</span></div>`
+                : "";
+              return `<div class="net-ip-row"><span class="net-ip-row__family">${fam}</span><span class="net-ip-row__addr mono-inline">${escapeHtml(String(it.address || ""))}${prefix}</span></div>${subnetRow}`;
+            }).join("");
+            return `<section class="net-ip-iface"><h4>${escapeHtml(name)}</h4>${rows}</section>`;
+          })
           .join("");
-        ipEl.innerHTML = `<table class="data-table"><thead><tr><th>Interface</th><th>Family</th><th>Address</th><th>Prefix</th></tr></thead><tbody>${rows}</tbody></table>`;
       }
     } else {
-      ipEl.innerHTML = `<pre class="mono-block">${escapeHtml(j.stdout || j.error || "—")}</pre>`;
+      ipEl.innerHTML = `<p class="hint">${escapeHtml(j.error || "Could not read IP addresses.")}</p>`;
     }
   } catch (e) {
-    ipEl.innerHTML = `<p class="hint">Could not load IP data: ${escapeHtml(String(e))}</p>`;
-  }
-}
-
-async function loadDiagWifi() {
-  const wrap = document.createElement("div");
-  wrap.innerHTML = '<p style="margin:0;color:var(--muted)">Loading...</p>';
-  showInfoDialog("Wi-Fi status", wrap);
-  try {
-    const r = await fetch("/api/v1/system/wifi/status");
-    const j = await r.json().catch(() => ({}));
-    const dlgBody = el("info-dialog-body");
-    if (!dlgBody) return;
-    dlgBody.innerHTML = "";
-
-    const dl = document.createElement("dl");
-    dl.className = "kv-grid";
-    const items = [
-      ["Interface", j.station || "none"],
-      ["iwd service", j.iwd_active ? "active" : "inactive"],
-      ["Connected SSID", j.connected_ssid || "not connected"],
-      ["IP addresses", (j.ip_addresses || []).join(", ") || "none"],
-    ];
-    for (const [k, v] of items) {
-      const dt = document.createElement("dt");
-      dt.textContent = k;
-      const dd = document.createElement("dd");
-      dd.textContent = v;
-      dl.appendChild(dt);
-      dl.appendChild(dd);
-    }
-    dlgBody.appendChild(dl);
-
-    if (j.connected_ssid) {
-      const badge = document.createElement("p");
-      badge.style.cssText = "margin:0.8rem 0 0;padding:0.4rem 0.7rem;border-radius:6px;background:rgba(80,200,120,0.12);color:var(--text-bright);font-size:0.88rem;display:inline-block;";
-      badge.textContent = `Connected to ${j.connected_ssid}`;
-      dlgBody.appendChild(badge);
-    } else if (!j.iwd_active) {
-      const badge = document.createElement("p");
-      badge.style.cssText = "margin:0.8rem 0 0;color:var(--error);font-size:0.88rem;";
-      badge.textContent = "iwd is not running. Wi-Fi is unavailable.";
-      dlgBody.appendChild(badge);
-    }
-
-    if (j.error) {
-      const err = document.createElement("p");
-      err.style.cssText = "margin:0.8rem 0 0;color:var(--error);font-size:0.85rem;";
-      err.textContent = j.error;
-      dlgBody.appendChild(err);
-    }
-  } catch (e) {
-    const dlgBody = el("info-dialog-body");
-    if (dlgBody) dlgBody.innerHTML = `<p style="margin:0;color:var(--error)">${escapeHtml(String(e))}</p>`;
-  }
-}
-
-async function loadDiagJournal() {
-  const wrap = document.createElement("div");
-  wrap.innerHTML = '<p style="margin:0;color:var(--muted)">Loading system log...</p>';
-  showInfoDialog("System log", wrap);
-  try {
-    const r = await fetch("/api/v1/system/journal");
-    const j = await r.json().catch(() => ({}));
-    const text = (j.stdout || j.stderr || j.error || "").trim();
-    const dlgBody = el("info-dialog-body");
-    if (!dlgBody) return;
-    if (!text) {
-      dlgBody.innerHTML = '<p style="margin:0;color:var(--muted)">No log entries.</p>';
-      return;
-    }
-    const lines = text.split("\n");
-    const container = document.createElement("div");
-    container.className = "diag-journal";
-    for (const line of lines.slice(-150)) {
-      const row = document.createElement("div");
-      row.className = "diag-journal__line";
-      const isError = /error|fail|critical/i.test(line);
-      const isWarn = /warn/i.test(line);
-      if (isError) row.classList.add("diag-journal__line--error");
-      else if (isWarn) row.classList.add("diag-journal__line--warn");
-      row.textContent = line;
-      container.appendChild(row);
-    }
-    dlgBody.innerHTML = "";
-    if (lines.length > 150) {
-      const note = document.createElement("p");
-      note.style.cssText = "margin:0 0 0.4rem;color:var(--muted);font-size:0.82rem;";
-      note.textContent = `Showing last 150 of ${lines.length} lines.`;
-      dlgBody.appendChild(note);
-    }
-    dlgBody.appendChild(container);
-    container.scrollTop = container.scrollHeight;
-  } catch (e) {
-    const dlgBody = el("info-dialog-body");
-    if (dlgBody) dlgBody.innerHTML = `<p style="margin:0;color:var(--error)">${escapeHtml(String(e))}</p>`;
+    ipEl.innerHTML = `<p class="hint">Could not load IP addresses: ${escapeHtml(String(e))}</p>`;
   }
 }
 
 /** Last successful GET /api/v1/disks/layout JSON (for create UI). */
 let diskLayoutCache = null;
+let selectedDiskIndex = null;
 /** Prevents overlapping disk apply / confirmation flows from double clicks. */
 let diskPanelOpBusy = false;
 
@@ -2889,15 +2957,49 @@ function diskPartActionsHtml(d, p) {
   }
   const formatControls = mounted
     ? ""
-    : `<div class="disk-format-inline">
-        <select class="recover-field-input small" data-disk-fmt-fs="${partPath}" aria-label="Format filesystem">${diskFsOptionsHtml(fsDefault)}</select>
-        <input class="recover-field-input small" data-disk-fmt-label="${partPath}" value="BSAFE" aria-label="Volume label" />
+    : `<div class="disk-action-group disk-action-group--format">
+        <div class="disk-action-group__title">Format</div>
+        <div class="disk-format-inline">
+          <select class="recover-field-input small" data-disk-fmt-fs="${partPath}" aria-label="Format filesystem">${diskFsOptionsHtml(fsDefault)}</select>
+          <input class="recover-field-input small" data-disk-fmt-label="${partPath}" value="BSAFE" aria-label="Volume label" />
+          <button type="button" class="btn ghost small danger-text" data-disk-act="fmt" data-ppath="${partPath}">Format partition…</button>
+        </div>
       </div>`;
   return `<div class="disk-card-actions">
+    <div class="disk-action-group">
+      <div class="disk-action-group__title">Tools</div>
+      <div class="disk-card-actions__row">${common.filter((x) => !x.includes('data-disk-act="fmt"')).join("") || '<span class="hint-inline">Unmount to modify</span>'}</div>
+    </div>
     ${formatControls}
-    <div class="disk-card-actions__row">${common.join("") || '<span class="hint-inline">Unmount to modify</span>'}</div>
-    ${advanced.length ? `<details class="disk-advanced"><summary>Advanced</summary><div class="disk-card-actions__row">${advanced.join("")}</div></details>` : ""}
+    ${advanced.length ? `<details class="disk-advanced"><summary>Advanced partition options</summary><div class="disk-card-actions__row">${advanced.join("")}</div></details>` : ""}
   </div>`;
+}
+
+function diskStatusBadges(d) {
+  const live = d.liveSystemDisk ? '<span class="status-badge status-badge--warn">Recovery disk</span>' : "";
+  const sfdiskHint = d.sfdiskErr ? ` <span class="hint-inline">${escapeHtml(d.sfdiskErr)}</span>` : "";
+  const layoutBad = !d.layoutOk
+    ? '<span class="status-badge status-badge--error">No partition table</span>'
+    : (d.layoutOk && !d.sfdiskOk && (d.partitions || []).length === 0 ? `<span class="status-badge status-badge--warn">Cannot read layout</span>${sfdiskHint}` : "");
+  return `${live}${layoutBad}`;
+}
+
+function diskCardHtml(d, selected) {
+  const model = String(d.model || "").trim() || "Unknown disk";
+  const partCount = Array.isArray(d.partitions) ? d.partitions.length : 0;
+  return `<button type="button" class="disk-available-card${selected ? " disk-available-card--selected" : ""}" data-disk-select="${escapeHtml(String(d.index))}">
+    <span class="disk-available-card__main">
+      <span class="disk-available-card__title">Disk ${escapeHtml(String(d.index))}</span>
+      <span class="disk-available-card__model">${escapeHtml(model)}</span>
+      <span class="disk-available-card__path mono-inline">${escapeHtml(d.path)}</span>
+    </span>
+    <span class="disk-available-card__meta">
+      <span>${escapeHtml(formatDiskBytes(d.sizeBytes))}</span>
+      <span>${escapeHtml(d.partitionStyle || "unknown")}</span>
+      <span>${partCount} partition${partCount === 1 ? "" : "s"}</span>
+    </span>
+    <span class="disk-available-card__badges">${diskStatusBadges(d)}</span>
+  </button>`;
 }
 
 function showDiskFieldDialog(title, fields) {
@@ -2961,6 +3063,113 @@ function showDiskFieldDialog(title, fields) {
   });
 }
 
+function showDiskResizeDialog(disk, part) {
+  return new Promise((resolve) => {
+    const dlg = el("info-dialog");
+    const body = el("info-dialog-body");
+    const titleEl = el("info-dialog-title");
+    if (!dlg || !body || !titleEl) {
+      resolve(null);
+      return;
+    }
+    const sectorSize = Number(disk.sectorSize || 512) || 512;
+    const diskSectors = Math.max(1, Math.floor(Number(disk.sizeBytes || 0) / sectorSize));
+    const start = Number(part.startSector || 0);
+    const currentEnd = start + Number(part.sizeSectors || 0) - 1;
+    const sorted = [...(disk.partitions || [])].sort((a, b) => Number(a.startSector || 0) - Number(b.startSector || 0));
+    const pos = sorted.findIndex((p) => Number(p.number) === Number(part.number));
+    const next = pos >= 0 ? sorted[pos + 1] : null;
+    const minEnd = start + 1;
+    const maxEnd = next ? Number(next.startSector || currentEnd) - 1 : diskSectors - 1;
+    if (!Number.isFinite(start) || !Number.isFinite(currentEnd) || !Number.isFinite(maxEnd) || maxEnd <= minEnd) {
+      void showMessage({ kind: "warn", title: "Cannot resize", body: "There is not enough layout information or free space to resize this partition." });
+      resolve(null);
+      return;
+    }
+    const clampEnd = (v) => Math.max(minEnd, Math.min(maxEnd, Math.round(Number(v) || currentEnd)));
+    const sizeText = (end) => formatDiskBytes((end - start + 1) * sectorSize);
+    const pct = (sectors) => Math.max(1, Math.min(100, (sectors / diskSectors) * 100));
+
+    titleEl.textContent = `Resize partition ${part.number}`;
+    body.innerHTML = `<form class="disk-resize-form">
+      <p class="hint" style="margin:0">Drag the partition edge or type the final end sector. The graphic updates as you change the value.</p>
+      <div class="disk-resize-summary">
+        <span><strong>${escapeHtml(part.path || `Partition ${part.number}`)}</strong></span>
+        <span>Current: <span class="mono-inline">${escapeHtml(String(currentEnd))}</span></span>
+        <span>Size: <span class="mono-inline" data-resize-size>${escapeHtml(sizeText(currentEnd))}</span></span>
+      </div>
+      <div class="disk-resize-bar" aria-hidden="true">
+        <div class="disk-resize-bar__seg disk-resize-bar__seg--before"></div>
+        <div class="disk-resize-bar__seg disk-resize-bar__seg--part"><span>P${escapeHtml(String(part.number))}</span></div>
+        <div class="disk-resize-bar__seg disk-resize-bar__seg--after"><span>Free</span></div>
+      </div>
+      <label class="recover-field-label" for="disk-resize-range">Partition end</label>
+      <input id="disk-resize-range" class="disk-resize-range" type="range" min="${minEnd}" max="${maxEnd}" step="1" value="${clampEnd(currentEnd)}" />
+      <div class="disk-resize-fields">
+        <label><span>End sector</span><input id="disk-resize-end" class="recover-field-input" inputmode="numeric" value="${clampEnd(currentEnd)}" /></label>
+        <label><span>Maximum end</span><input class="recover-field-input" value="${maxEnd}" readonly /></label>
+      </div>
+      <div class="disk-field-form__actions">
+        <button type="button" class="btn ghost small" data-disk-dialog-cancel>Cancel</button>
+        <button type="submit" class="btn primary small">Continue</button>
+      </div>
+    </form>`;
+
+    const form = body.querySelector(".disk-resize-form");
+    const range = body.querySelector("#disk-resize-range");
+    const endInput = body.querySelector("#disk-resize-end");
+    const sizeEl = body.querySelector("[data-resize-size]");
+    const beforeSeg = body.querySelector(".disk-resize-bar__seg--before");
+    const partSeg = body.querySelector(".disk-resize-bar__seg--part");
+    const afterSeg = body.querySelector(".disk-resize-bar__seg--after");
+    const cancel = body.querySelector("[data-disk-dialog-cancel]");
+    let done = false;
+
+    function update(raw) {
+      const end = clampEnd(raw);
+      if (range) range.value = String(end);
+      if (endInput) endInput.value = String(end);
+      if (sizeEl) sizeEl.textContent = sizeText(end);
+      if (beforeSeg) beforeSeg.style.flexBasis = `${pct(start)}%`;
+      if (partSeg) partSeg.style.flexBasis = `${pct(end - start + 1)}%`;
+      if (afterSeg) afterSeg.style.flexBasis = `${pct(Math.max(0, diskSectors - end - 1))}%`;
+      return end;
+    }
+    function finish(result) {
+      if (done) return;
+      done = true;
+      form?.removeEventListener("submit", onSubmit);
+      range?.removeEventListener("input", onRange);
+      endInput?.removeEventListener("input", onEndInput);
+      cancel?.removeEventListener("click", onCancel);
+      dlg.removeEventListener("cancel", onCancel);
+      dlg.removeEventListener("close", onClose);
+      if (typeof dlg.close === "function" && dlg.open) dlg.close();
+      resolve(result);
+    }
+    function onRange() { update(range?.value); }
+    function onEndInput() { update(endInput?.value); }
+    function onSubmit(ev) {
+      ev.preventDefault();
+      finish({ endSector: update(endInput?.value) });
+    }
+    function onCancel(ev) {
+      ev.preventDefault();
+      finish(null);
+    }
+    function onClose() { finish(null); }
+
+    form?.addEventListener("submit", onSubmit);
+    range?.addEventListener("input", onRange);
+    endInput?.addEventListener("input", onEndInput);
+    cancel?.addEventListener("click", onCancel);
+    dlg.addEventListener("cancel", onCancel);
+    dlg.addEventListener("close", onClose);
+    update(currentEnd);
+    dlg.showModal();
+  });
+}
+
 async function postDiskApply(body) {
   const r = await fetch("/api/v1/disks/apply", {
     method: "POST",
@@ -2984,98 +3193,119 @@ async function loadDiskEditor() {
       host.innerHTML = `<p class="hint">Could not load disks: ${escapeHtml(j.error || j.stderr || "unknown error")}</p>`;
       return;
     }
-    const parts = [];
-    for (const d of j.disks) {
-      const live = d.liveSystemDisk ? '<span class="status-badge status-badge--warn">Hosts recovery session</span>' : "";
-      const sfdiskHint = d.sfdiskErr ? ` <span class="hint-inline">${escapeHtml(d.sfdiskErr)}</span>` : "";
-      const layoutBad = !d.layoutOk
-        ? '<span class="status-badge status-badge--error">No partition table</span>'
-        : (d.layoutOk && !d.sfdiskOk && (d.partitions||[]).length === 0 ? `<span class="status-badge status-badge--warn">Cannot read layout</span>${sfdiskHint}` : "");
-      const initBlock =
-        !d.layoutOk && !d.liveSystemDisk
-          ? `<p class="hint-inline" style="margin-top:0.6rem">No usable partition table. Choose GPT or MBR under Whole disk, then initialize.</p>`
-          : "";
-      const pcards = (d.partitions || [])
-        .map((p) => {
-          const lockBadge = p.liveLocked
-            ? '<span class="status-badge status-badge--warn">Recovery system</span>'
-            : p.mounted
-              ? '<span class="status-badge status-badge--info">Mounted</span>'
-              : '<span class="status-badge status-badge--ok">Ready</span>';
-          return `<section class="disk-part-card">
-            <div class="disk-part-card__main">
-              <div class="disk-part-card__num">P${escapeHtml(String(p.number))}</div>
-              <div>
-                <h4>${escapeHtml(diskPartTitle(p))}</h4>
-                <div class="disk-part-card__meta">
-                  <span>${escapeHtml(formatDiskBytes(p.sizeBytes))}</span>
-                  <span class="mono-inline">${escapeHtml(p.path)}</span>
-                  <span>${escapeHtml(diskPartMountText(p))}</span>
-                </div>
+    if (!j.disks.length) {
+      selectedDiskIndex = null;
+      host.innerHTML = '<p class="hint">No fixed disks detected.</p>';
+      return;
+    }
+    if (selectedDiskIndex != null && !j.disks.some((d) => Number(d.index) === Number(selectedDiskIndex))) {
+      selectedDiskIndex = null;
+    }
+
+    const diskCards = j.disks.map((d) => diskCardHtml(d, Number(d.index) === Number(selectedDiskIndex))).join("");
+    if (selectedDiskIndex == null) {
+      host.innerHTML = `<div class="disk-tools-layout disk-tools-layout--landing">
+        <section class="disk-available-panel disk-available-panel--landing">
+          <h3>Disks available</h3>
+          <p class="disk-available-panel__intro">Choose a disk to view partitions and disk tools.</p>
+          <div class="disk-available-list disk-available-list--grid">${diskCards}</div>
+        </section>
+      </div>`;
+      return;
+    }
+
+    const selected = j.disks.find((d) => Number(d.index) === Number(selectedDiskIndex)) || j.disks[0];
+    selectedDiskIndex = Number(selected.index);
+
+    const d = selected;
+    const sfdiskHint = d.sfdiskErr ? ` <span class="hint-inline">${escapeHtml(d.sfdiskErr)}</span>` : "";
+    const initBlock =
+      !d.layoutOk && !d.liveSystemDisk
+        ? `<p class="hint-inline" style="margin-top:0.6rem">No usable partition table. Choose GPT or MBR, then initialize this disk.</p>`
+        : "";
+    const pcards = (d.partitions || [])
+      .map((p) => {
+        const lockBadge = p.liveLocked
+          ? '<span class="status-badge status-badge--warn">Recovery system</span>'
+          : p.mounted
+            ? '<span class="status-badge status-badge--info">Mounted</span>'
+            : '<span class="status-badge status-badge--ok">Ready</span>';
+        return `<section class="disk-part-card">
+          <div class="disk-part-card__main">
+            <div class="disk-part-card__num">P${escapeHtml(String(p.number))}</div>
+            <div>
+              <h4>${escapeHtml(diskPartTitle(p))}</h4>
+              <div class="disk-part-card__meta">
+                <span>${escapeHtml(formatDiskBytes(p.sizeBytes))}</span>
+                <span class="mono-inline">${escapeHtml(p.path)}</span>
+                <span>${escapeHtml(diskPartMountText(p))}</span>
               </div>
             </div>
-            <div class="disk-part-card__side">
-              ${lockBadge}
-              ${diskPartActionsHtml(d, p)}
-            </div>
-          </section>`;
-        })
-        .join("");
-      const freeOpts = (d.freeRegions || []).map((g, i) => {
-        const lab = `${formatDiskBytes(g.sizeBytes)} @ LBA ${g.startSector}–${g.endSector}`;
-        return `<option value="${i}">${escapeHtml(lab)}</option>`;
-      });
-      let createBlock = "";
-      if (d.liveSystemDisk) {
-        createBlock = "";
-      } else if (!d.sfdiskOk && (d.partitions||[]).length > 0) {
-        createBlock = `<p class="hint-inline" style="margin-top:0.5rem">Create partition unavailable (partition table could not be fully parsed)${sfdiskHint}</p>`;
-      } else if (d.sfdiskOk && (d.freeRegions || []).length > 0) {
-        createBlock = `<div class="disk-create-panel">
-            <strong>Create partition</strong>
-            <label class="hint-inline">Free space</label>
-            <select class="recover-field-input" style="max-width:22rem" data-disk-free-idx="${d.index}" aria-label="Free region">
-              ${freeOpts.join("")}
-            </select>
-            <label class="hint-inline">Format as</label>
-            <select class="recover-field-input" data-disk-newfs-idx="${d.index}" aria-label="File system type">
-              ${diskFsOptionsHtml("ext4")}
-            </select>
-            <input class="recover-field-input" style="max-width:8rem" data-disk-newlabel-idx="${d.index}" value="BSAFE" aria-label="Volume label" />
-            <button type="button" class="btn small" data-disk-act="create" data-dk-idx="${d.index}">Create…</button>
-          </div>`;
-      }
-      const diskActions =
-        d.liveSystemDisk
-          ? ""
-          : `<div class="recover-action-row" style="margin-top:0.5rem;flex-wrap:wrap;gap:0.5rem;align-items:center">
-              <span class="hint-inline">Whole disk</span>
-              <select class="recover-field-input" style="max-width:10rem" data-disk-init-style="${d.index}" aria-label="Partition table style">
+          </div>
+          <div class="disk-part-card__side">
+            ${lockBadge}
+            ${diskPartActionsHtml(d, p)}
+          </div>
+        </section>`;
+      })
+      .join("");
+    const freeOpts = (d.freeRegions || []).map((g, i) => {
+      const lab = `${formatDiskBytes(g.sizeBytes)} @ LBA ${g.startSector}-${g.endSector}`;
+      return `<option value="${i}">${escapeHtml(lab)}</option>`;
+    });
+    let createBlock = "";
+    if (d.liveSystemDisk) {
+      createBlock = "";
+    } else if (!d.sfdiskOk && (d.partitions || []).length > 0) {
+      createBlock = `<p class="hint-inline" style="margin-top:0.5rem">Create partition unavailable because the partition table could not be fully parsed.${sfdiskHint}</p>`;
+    } else if (d.sfdiskOk && (d.freeRegions || []).length > 0) {
+      createBlock = `<section class="disk-tool-section">
+          <h4>Create partition</h4>
+          <div class="disk-create-panel">
+            <label><span>Free space</span><select class="recover-field-input" data-disk-free-idx="${d.index}" aria-label="Free region">${freeOpts.join("")}</select></label>
+            <label><span>Format as</span><select class="recover-field-input" data-disk-newfs-idx="${d.index}" aria-label="File system type">${diskFsOptionsHtml("ext4")}</select></label>
+            <label><span>Label</span><input class="recover-field-input" data-disk-newlabel-idx="${d.index}" value="BSAFE" aria-label="Volume label" /></label>
+            <button type="button" class="btn primary small" data-disk-act="create" data-dk-idx="${d.index}">Create partition…</button>
+          </div>
+        </section>`;
+    }
+    const diskActions =
+      d.liveSystemDisk
+        ? '<p class="hint-inline">This disk hosts the recovery session, so whole-disk actions are disabled.</p>'
+        : `<section class="disk-tool-section disk-tool-section--danger">
+            <h4>Whole disk actions</h4>
+            <div class="disk-whole-actions">
+              <label><span>Partition table</span><select class="recover-field-input" data-disk-init-style="${d.index}" aria-label="Partition table style">
                 <option value="gpt">GPT</option>
                 <option value="msdos">MBR (DOS)</option>
-              </select>
-              <button type="button" class="btn ghost small" data-disk-act="init" data-dk-idx="${d.index}" data-dpath="${escapeHtml(d.path)}">Initialize…</button>
-              <button type="button" class="btn ghost small" data-disk-act="wipe" data-dpath="${escapeHtml(d.path)}" data-wipe-mode="quick">Quick wipe…</button>
-              <button type="button" class="btn ghost small" data-disk-act="wipe" data-dpath="${escapeHtml(d.path)}" data-wipe-mode="full">Full zero wipe…</button>
-            </div>`;
-      parts.push(`<article class="recover-glass-panel disk-editor-card">
+              </select></label>
+              <button type="button" class="btn ghost small" data-disk-act="init" data-dk-idx="${d.index}" data-dpath="${escapeHtml(d.path)}">Initialize disk…</button>
+              <button type="button" class="btn ghost small danger-text" data-disk-act="wipe" data-dpath="${escapeHtml(d.path)}" data-wipe-mode="quick">Quick wipe…</button>
+              <button type="button" class="btn ghost small danger-text" data-disk-act="wipe" data-dpath="${escapeHtml(d.path)}" data-wipe-mode="full">Full zero wipe…</button>
+            </div>
+          </section>`;
+    host.innerHTML = `<div class="disk-tools-layout disk-tools-layout--detail">
+      <article class="recover-glass-panel disk-editor-card">
         <header class="disk-editor-card__head">
           <div>
-            <h3 class="recover-snap-title">
-              Disk ${escapeHtml(String(d.index))}: <span class="mono-inline">${escapeHtml(d.path)}</span>
-            </h3>
-            <p>${escapeHtml(d.model)} · ${escapeHtml(formatDiskBytes(d.sizeBytes))} · ${escapeHtml(d.partitionStyle)}</p>
+            <h3 class="recover-snap-title">Disk ${escapeHtml(String(d.index))}: <span class="mono-inline">${escapeHtml(d.path)}</span></h3>
+            <p>${escapeHtml(d.model || "Unknown disk")} · ${escapeHtml(formatDiskBytes(d.sizeBytes))} · ${escapeHtml(d.partitionStyle || "unknown")}</p>
           </div>
-          <div class="disk-editor-card__badges">${live}${layoutBad}</div>
+          <div class="disk-editor-card__head-actions">
+            <div class="disk-editor-card__badges">${diskStatusBadges(d)}</div>
+            <button type="button" class="btn ghost small" data-disk-back="1">All disks</button>
+          </div>
         </header>
         ${diskLayoutMapHtml(d)}
-        <div class="disk-part-list">${pcards || '<p class="hint">No partitions yet. Initialize the disk if needed, then create a partition from free space.</p>'}</div>
+        <section class="disk-tool-section">
+          <h4>Partitions</h4>
+          <div class="disk-part-list">${pcards || '<p class="hint">No partitions yet. Initialize the disk if needed, then create a partition from free space.</p>'}</div>
+        </section>
+        ${createBlock}
         ${diskActions}
         ${initBlock}
-        ${createBlock}
-      </article>`);
-    }
-    host.innerHTML = parts.join("") || '<p class="hint">No fixed disks detected.</p>';
+      </article>
+    </div>`;
   } catch (e) {
     diskLayoutCache = null;
     host.innerHTML = `<p class="hint">Error: ${escapeHtml(String(e))}</p>`;
@@ -3086,6 +3316,18 @@ const panelDisks = el("panel-disks");
 if (panelDisks) {
   panelDisks.addEventListener("click", async (e) => {
     const t = /** @type {HTMLElement} */ (e.target);
+    const diskBack = t.closest("[data-disk-back]");
+    if (diskBack) {
+      selectedDiskIndex = null;
+      void loadDiskEditor();
+      return;
+    }
+    const diskSelect = t.closest("[data-disk-select]");
+    if (diskSelect) {
+      selectedDiskIndex = Number(diskSelect.getAttribute("data-disk-select"));
+      void loadDiskEditor();
+      return;
+    }
     const btn = t.closest("[data-disk-act]");
     if (!btn) return;
     if (diskPanelOpBusy) return;
@@ -3252,9 +3494,17 @@ if (panelDisks) {
       const num = parseInt(btn.getAttribute("data-pnum") || "", 10);
       const curEnd = btn.getAttribute("data-cur-end") || "";
       if (!disk || !Number.isFinite(num)) return;
-      const values = await showDiskFieldDialog(`Resize partition ${num}`, [
-        { name: "endSector", label: `New end sector (current ${curEnd})`, value: curEnd, inputmode: "numeric" },
-      ]);
+      const dk = diskLayoutCache && Array.isArray(diskLayoutCache.disks)
+        ? diskLayoutCache.disks.find((x) => x.path === disk)
+        : null;
+      const part = dk && Array.isArray(dk.partitions)
+        ? dk.partitions.find((x) => Number(x.number) === Number(num))
+        : null;
+      const values = dk && part
+        ? await showDiskResizeDialog(dk, part)
+        : await showDiskFieldDialog(`Resize partition ${num}`, [
+          { name: "endSector", label: `New end sector (current ${curEnd})`, value: curEnd, inputmode: "numeric" },
+        ]);
       if (!values) return;
       const endSector = parseInt(values.endSector || "", 10);
       if (!Number.isFinite(endSector) || endSector <= 0) return;
@@ -3349,47 +3599,6 @@ if (panelDisks) {
 }
 
 onClick("disks-refresh", () => void loadDiskEditor());
-
-async function loadDrivesPanel() {
-  const diskEl = el("diag-drives-panel");
-  if (!diskEl) return;
-  diskEl.innerHTML = '<p class="hint">Loading…</p>';
-  try {
-    const r2 = await fetch("/api/v1/system/drives");
-    const j2 = await r2.json().catch(() => ({}));
-    const mtl = j2.mountToLetter || {};
-    const tree = j2.lsblk && j2.lsblk.blockdevices;
-    if (!tree || !Array.isArray(tree)) {
-      diskEl.innerHTML = "<p class=\"hint\">Could not read disk layout (lsblk).</p>";
-      return;
-    }
-    const rows = [];
-    const walk = (nodes, depth) => {
-      for (const n of nodes || []) {
-        const size = escapeHtml(n.size || "—");
-        let mps = n.mountpoints;
-        if (!Array.isArray(mps)) mps = n.mountpoint ? [n.mountpoint] : [];
-        const labelCell = diskVolumeLabelHtml(n);
-        const fsCell = friendlyFilesystem(n.fstype);
-        const partCell = partitionStyleLabel(n);
-        const mediaCell = escapeHtml(windowsMediaType(n));
-        const volCell = formatWindowsDriveAndPathHtml(mps, mtl);
-        rows.push(
-          `<tr><td style="padding-left:${depth * 12}px">${labelCell}</td><td>${size}</td><td>${fsCell}</td><td>${partCell}</td><td>${mediaCell}</td><td class="volume-drive-cell">${volCell}</td></tr>`,
-        );
-        walk(n.children, depth + 1);
-      }
-    };
-    walk(tree, 0);
-    diskEl.innerHTML = `<table class="data-table"><thead><tr><th>Disk / volume</th><th>Size</th><th>File system</th><th>Partition style</th><th>Media type</th><th>Drive letter &amp; path</th></tr></thead><tbody>${rows.join("")}</tbody></table>`;
-  } catch (e2) {
-    diskEl.innerHTML = `<p class="hint">Could not load disks: ${escapeHtml(String(e2))}</p>`;
-  }
-}
-
-async function loadDiagnosticsPanels() {
-  await Promise.all([loadIpPanel(), loadDrivesPanel()]);
-}
 
 function escapeHtml(s) {
   return String(s)
@@ -3505,17 +3714,25 @@ async function loadWifiNetworks(isManual) {
   const scanBtn = el("net-wifi-scan");
   if (!meta || !list) return;
   if (isManual) {
+    if (netWifiListAbort) netWifiListAbort.abort();
     meta.textContent = "Scanning…";
+    list.innerHTML = '<p class="hint" style="margin:0.5rem 0">Scanning for nearby Wi-Fi networks…</p>';
     if (foot) foot.textContent = "";
+  } else if (netWifiListAbort) {
+    return;
   }
-  if (scanBtn) scanBtn.disabled = true;
+  const controller = new AbortController();
+  netWifiListAbort = controller;
+  const timeout = setTimeout(() => controller.abort(), 70000);
+  if (scanBtn && isManual) scanBtn.disabled = true;
   try {
-    const r = await fetch("/api/v1/system/wifi/networks", { cache: "no-store" });
+    const r = await fetch("/api/v1/system/wifi/networks", { cache: "no-store", signal: controller.signal });
     const j = await r.json().catch(() => ({}));
+    if (netWifiListAbort !== controller) return;
     if (j.ok === false && j.error) {
       meta.textContent = j.error;
       list.innerHTML = "";
-      if (foot) foot.textContent = j.hint || "Open Diagnostics > Wi-Fi status for device details.";
+      if (foot) foot.textContent = j.hint || "Check the Wi-Fi and IP panels for connection details.";
       setWifiDisconnectVisible(false);
       return;
     }
@@ -3532,10 +3749,22 @@ async function loadWifiNetworks(isManual) {
     setWifiDisconnectVisible(!!j.connected_ssid);
     renderWifiNetworkList(Array.isArray(j.networks) ? j.networks : []);
   } catch (e) {
-    meta.textContent = "Could not load Wi-Fi list";
-    if (foot) foot.textContent = String(e);
+    if (netWifiListAbort !== controller) return;
+    if (e && e.name === "AbortError") {
+      if (isManual) {
+        meta.textContent = "Wi-Fi scan timed out";
+        if (foot) foot.textContent = "The wireless adapter did not return a scan result. Try Scan again, check the Wi-Fi switch, or reconnect the adapter.";
+      }
+    } else {
+      meta.textContent = "Could not load Wi-Fi list";
+      if (foot) foot.textContent = String(e);
+    }
   } finally {
-    if (scanBtn) scanBtn.disabled = false;
+    clearTimeout(timeout);
+    if (netWifiListAbort === controller) {
+      netWifiListAbort = null;
+      if (scanBtn && isManual) scanBtn.disabled = false;
+    }
   }
 }
 
@@ -3711,6 +3940,7 @@ async function connectWifiNetwork(ssid, passphrase) {
       setWifiMetaFromStatus(el("net-wifi-meta"), netWifiLastSnapshot);
       setWifiDisconnectVisible(true);
       void loadWifiNetworks(false);
+      void loadIpPanel();
       return;
     }
     const err = (j && j.error) || (j && j.stderr) || (j && j.stdout) || "Wi-Fi connect failed.";
@@ -3781,6 +4011,7 @@ async function disconnectWifiNetwork() {
         actions: [{ label: "Close", onClick: hideWifiProgress }],
       });
       void loadWifiNetworks(false);
+      void loadIpPanel();
       return;
     }
     showWifiProgress({
@@ -3910,7 +4141,6 @@ if (manifestValEl) {
       void loadRecoverBdmVolumesForBrowse(wizardManifestValue.trim());
     } else if (recoverFlowKind === "browse") {
       el("recover-bdm-vol-panel")?.classList.add("hidden");
-  void fbLoadSources();
     }
   });
 }
@@ -4249,7 +4479,9 @@ onClick("recover-btn-apply-path", () => {
   applyBackupPathToTools(el("recover-backup-path")?.value.trim() || "");
 });
 onClick("recover-btn-clear-path", () => {
-  for (const id of ["recover-backup-path", "recover-repo-pw", "fb-path-bar",
+  // Do not clear repo encryption passwords: operators often reset only the folder path,
+  // and clearing "Encrypted backup password" silently breaks encrypted browse/catalog rebuild.
+  for (const id of ["recover-backup-path", "fb-path-bar",
                      "fb-connect-url", "fb-connect-user", "fb-connect-pass",
                      "list-repo", "browse-repo", "preview-repo", "get-repo", "restore-repo", "verify-repo"]) {
     const n = el(id);
@@ -4291,7 +4523,7 @@ if (recoverBstFile) {
       statusLabel: "Hint",
       body: `
         <p style="margin:0 0 0.3rem">Selected: <strong>${escapeHtml(name)}</strong></p>
-        <p style="margin:0;color:var(--muted)">If the path was not filled automatically, open <strong>Backup path</strong> and type the folder that contains this file. On this system, USB volumes are usually under <span class="mono-inline">/media/bsafe/</span> (for example <span class="mono-inline">/media/bsafe/usb0/Backups</span>). On Windows-style paths use <span class="mono-inline">D:\\Backups</span> after drives are listed in Diagnostics. Then click <strong>Apply typed path</strong>.</p>
+        <p style="margin:0;color:var(--muted)">If the path was not filled automatically, open <strong>Backup path</strong> and type the folder that contains this file. On this system, USB volumes are usually under <span class="mono-inline">/media/bsafe/</span> (for example <span class="mono-inline">/media/bsafe/usb0/Backups</span>). You can also use Windows-style paths such as <span class="mono-inline">D:\\Backups</span>. Then click <strong>Apply typed path</strong>.</p>
       `,
     });
   });
@@ -4307,17 +4539,19 @@ document.querySelectorAll("[data-run]").forEach((btn) => {
           recoverWarnPickVolumeFromDiskSnapshot();
           return;
         }
-        // Read the password from the canonical step-1 field with the
-        // legacy per-operation field as a fallback override. This keeps
-        // older code paths (and any external callers still poking the
-        // hidden #get-pw mirror) working while the new wizard flow is
-        // entirely driven by the step-1 input.
-        const repoPw = el("recover-repo-pw")?.value || "";
+        // Ensure browse-pane password is merged into canonical #recover-repo-pw (server reads JSON only).
+        const br = el("recover-browse-repo-pw");
+        const main = el("recover-repo-pw");
+        const gp = el("get-pw");
+        if (br && main && (br.value || "").trim()) {
+          main.value = br.value;
+          if (gp) gp.value = main.value;
+        }
         const bdParams = {
           repo: el("browse-repo")?.value.trim() || "",
           ...manifestParams("browse-manifest-mode", "browse-manifest", "browse-at"),
           path: el("browse-path")?.value.trim() || undefined,
-          password: (el("get-pw")?.value || repoPw) || undefined,
+          ...recoverCryptoApiParams(),
           best_effort: el("get-best")?.checked || undefined,
         };
         // Update inline browse output area so the user sees results in context.
@@ -4363,7 +4597,7 @@ document.querySelectorAll("[data-run]").forEach((btn) => {
           ...manifestParams("get-manifest-mode", "get-manifest", "get-at"),
           path: el("get-path")?.value.trim() || "",
           out: el("get-out")?.value.trim() || "",
-          password: (el("get-pw")?.value || el("recover-repo-pw")?.value || "") || undefined,
+          ...recoverCryptoApiParams(),
           best_effort: el("get-best")?.checked,
         });
       } else if (run === "restore") {
@@ -4395,7 +4629,7 @@ document.querySelectorAll("[data-run]").forEach((btn) => {
           repo: el("restore-repo")?.value.trim() || "",
           ...restoreManifestParams(),
           out: outValue,
-          password: (el("restore-pw")?.value || el("recover-repo-pw")?.value || "") || undefined,
+          ...recoverCryptoApiParamsWithOverride(el("restore-pw")?.value || ""),
           best_effort: el("restore-best")?.checked,
           out_size: el("restore-out-size")?.value.trim() || undefined,
           extra_free: el("restore-extra-free")?.value.trim() || undefined,
@@ -4416,7 +4650,7 @@ document.querySelectorAll("[data-run]").forEach((btn) => {
           ...manifestParams("verify-manifest-mode", "verify-manifest", "verify-at"),
           quick: el("verify-quick")?.checked,
           check_seal: el("verify-seal")?.checked,
-          password: (el("verify-pw")?.value || el("recover-repo-pw")?.value || "") || undefined,
+          ...recoverCryptoApiParamsWithOverride(el("verify-pw")?.value || ""),
         });
       }
     } catch (err) {
@@ -4513,19 +4747,9 @@ function onClick(id, fn) {
   if (n) n.addEventListener("click", fn);
 }
 
-onClick("diag-lsblk", () =>
-  getDiagText("/api/v1/system/lsblk", "Raw disk JSON (lsblk)", { panel: "diagnostics", key: "diag/lsblk" }),
-);
-onClick("diag-ip", () => loadIpPanel());
-onClick("diag-wifi", () => void loadDiagWifi());
-onClick("diag-journal", () => void loadDiagJournal());
 onClick("net-wifi-scan", () => void loadWifiNetworks(true));
 onClick("net-wifi-disconnect", () => void disconnectWifiNetwork());
-onClick("net-open-diagnostics-ip", () => {
-  showTab("diagnostics");
-  diagLoaded = true;
-  void loadIpPanel();
-});
+onClick("net-ip-refresh", () => void loadIpPanel());
 onClick("net-wifi-dialog-cancel", () => {
   const d = el("net-wifi-dialog");
   if (d && typeof d.close === "function") d.close();
@@ -4666,6 +4890,7 @@ onClick("net-eap-go", async () => {
       setWifiMetaFromStatus(el("net-wifi-meta"), netWifiLastSnapshot);
       setWifiDisconnectVisible(true);
       void loadWifiNetworks(false);
+      void loadIpPanel();
     } else {
       const err = (j && j.error) || "802.1X authentication failed.";
       const details = [];
@@ -4704,14 +4929,6 @@ const netEapPw = el("net-eap-password");
 if (netEapPw) {
   netEapPw.addEventListener("keydown", (e) => {
     if (e.key === "Enter") { e.preventDefault(); el("net-eap-go")?.click(); }
-  });
-}
-
-const diagRefresh = el("diag-refresh");
-if (diagRefresh) {
-  diagRefresh.addEventListener("click", () => {
-    diagLoaded = true;
-    loadDiagnosticsPanels();
   });
 }
 
@@ -4878,6 +5095,75 @@ el("btn-off")?.addEventListener("click", async () => {
     await postRun({ op: "poweroff" });
   } catch {
     /* still halting; avoid surfacing fetch errors over the overlay */
+  }
+});
+
+el("btn-screenshot-usb")?.addEventListener("click", async () => {
+  const btn = el("btn-screenshot-usb");
+  const prev = btn ? btn.textContent : "";
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = "Saving…";
+  }
+  try {
+    const r = await fetch("/api/v1/system/screenshot", {
+      method: "POST",
+      headers: recoveryMutationHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify({}),
+    });
+    const j = await r.json().catch(() => ({}));
+    if (j && j.ok && j.path) {
+      const flushOk = j.flushed === true;
+      const releaseOk = j.released_clean === true;
+      const flushNotes =
+        Array.isArray(j.flush_notes) && j.flush_notes.length
+          ? j.flush_notes.map((x) => escapeHtml(String(x))).join("; ")
+          : "";
+      const releaseNotes =
+        Array.isArray(j.release_notes) && j.release_notes.length
+          ? j.release_notes.map((x) => escapeHtml(String(x))).join("; ")
+          : "";
+      let flushLine = "";
+      if (!flushOk && flushNotes) {
+        flushLine = `<p style="color:var(--muted);font-size:0.9rem;line-height:1.45;margin-top:0.65rem">Screenshot saved, but flush reported: ${flushNotes}</p>`;
+      } else if (!flushOk) {
+        flushLine = `<p style="color:var(--muted);font-size:0.9rem;line-height:1.45;margin-top:0.65rem">Screenshot saved; flush did not fully confirm. Wait for the activity light before unplugging.</p>`;
+      }
+      let releaseLine = "";
+      if (releaseOk) {
+        releaseLine = `<p style="color:var(--muted);font-size:0.9rem;line-height:1.45;margin-top:0.65rem">The volume was cleanly unmounted and put back online so Windows is less likely to ask to scan the stick. You can still wait for the activity light before unplugging.</p>`;
+      } else if (releaseNotes) {
+        releaseLine = `<p style="color:var(--muted);font-size:0.9rem;line-height:1.45;margin-top:0.65rem">Could not fully release the volume (${releaseNotes}). Windows may still suggest scanning the drive; running that once is usually fine if the screenshot file looks good.</p>`;
+      } else {
+        releaseLine = `<p style="color:var(--muted);font-size:0.9rem;line-height:1.45;margin-top:0.65rem">Windows may suggest scanning the stick if it was unplugged without a clean release. That is usually a filesystem bookkeeping flag, not necessarily corruption.</p>`;
+      }
+      const allOk = flushOk && releaseOk;
+      showMessage({
+        kind: allOk ? "ok" : "warn",
+        title: allOk ? "Screenshot saved" : "Screenshot saved (read the note)",
+        body: `<p>Saved to the USB drive:</p><p class="cli-path-copy">${escapeHtml(j.path)}</p>${flushLine}${releaseLine}`,
+        subtitle: j.bytes ? `${j.bytes} bytes` : undefined,
+      });
+      return;
+    }
+    const err = (j && j.error) || "Could not save screenshot.";
+    showMessage({
+      kind: "warn",
+      title: "Screenshot not saved",
+      body: `<p>${escapeHtml(String(err))}</p><p style="color:var(--muted);font-size:0.92rem;line-height:1.45;margin-top:0.75rem">Plug in a writable USB stick. The recovery image stores files under <code>/media/bsafe/</code> in a <code>screens</code> folder. If you have several drives, the first writable volume under <code>/media/bsafe</code> is used.</p>`,
+      details: j || null,
+    });
+  } catch (e) {
+    showMessage({
+      kind: "error",
+      title: "Screenshot request failed",
+      body: escapeHtml(String(e)),
+    });
+  } finally {
+    if (btn) {
+      btn.disabled = false;
+      btn.textContent = prev || "Screenshot to USB";
+    }
   }
 });
 
@@ -5174,27 +5460,15 @@ function cliWire() {
   onClick("cli-cancel", () => cliCancelInflight());
   onClick("cli-clear", () => cliClearScrollback());
 
-  // Example chips: insert into prompt and focus so the operator can edit before running.
-  const examples = el("cli-examples");
-  if (examples) {
-    examples.addEventListener("click", (e) => {
-      const target = e.target;
-      if (!(target instanceof HTMLElement)) return;
-      const btn = target.closest("button[data-cli-example]");
-      if (!btn) return;
-      const cmd = btn.getAttribute("data-cli-example") || "";
-      input.value = cmd;
-      input.focus();
-      input.setSelectionRange(input.value.length, input.value.length);
-    });
-  }
-
   cliSetStatus("", "Idle");
 }
 
 cliWire();
 
 wireSecretFieldInteractionFix();
+wireRecoverRepoPasswordMirrors();
+wireRecoverRepoPasswordSessionOpt();
+recoverSessionPwApplyStored();
 
 showTab("recover");
 void dismissStartupOverlay();

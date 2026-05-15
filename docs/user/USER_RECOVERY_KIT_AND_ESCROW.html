@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>BSAFE User Guide - Recovery kit and escrow</title>
+  <link rel="stylesheet" href="../style.css">
+</head>
+<body>
+  <header class="doc-header">
+    <a href="../README.html" class="brand doc-logo-wrap" aria-label="BSAFE home"><img src="../assets/images/banner-main.svg" alt="BSAFE" class="brand-logo-img" width="180" height="36" decoding="async"></a>
+    <span class="doc-title">Documentation</span>
+    <nav class="doc-nav"><a href="index.html">User docs</a> &nbsp; <a href="../README.html">Docs home</a></nav>
+  </header>
+  <div class="container">
+    <div class="card">
+      <div class="crumbs"><a href="../README.html">Docs home</a> / <a href="index.html">User docs</a> / Recovery kit and escrow</div>
+      <h1>Recovery kit and offline escrow</h1>
+      <p class="lead">Use these features when your repo uses <strong>encryption at rest</strong> and you need a break-glass path if the copy of the repo passphrase in Windows Credential Manager on the agent is lost. They complement your normal enterprise vault procedures; BSAFE does not replace a password manager or sealed envelope policy.</p>
+
+      <h2>What each artifact is</h2>
+      <table>
+        <thead><tr><th>Artifact</th><th>Contains secrets?</th><th>Purpose</th></tr></thead>
+        <tbody>
+          <tr><td><strong>Recovery kit</strong> (<code>recovery_kit.txt</code> inside an export folder)</td><td>No</td><td>Operator checklist: normalized repo fingerprint, <code>repo.encrypted</code> parameters when present, pointers and hints for restore and vault records.</td></tr>
+          <tr><td><strong>Escrow file</strong> (<code>*.bsescrow</code>)</td><td>Wrapped key material</td><td>Offline envelope: protects the repo symmetric key with a <strong>separate</strong> recovery passphrase (not the same string as the day-to-day repo passphrase unless you choose that).</td></tr>
+        </tbody>
+      </table>
+
+      <h2>Where files go (BSAFE Agent)</h2>
+      <p>When you use the <strong>Manage</strong> tab in BSAFE Agent, exports and escrow files are written under the machine-wide folder:</p>
+      <pre>%ProgramData%\BSAFE\Agent\Escrow\</pre>
+      <p>Each run uses a timestamped subfolder or filename (<code>recovery_kit_</code>&hellip;, <code>recovery_escrow_</code>&hellip;<code>.bsescrow</code>). Use <strong>Open escrow folder</strong> on the same screen to open that directory in File Explorer.</p>
+      <div class="callout callout-important">
+        <div class="callout-title">Important</div>
+        <p>BSAFE does <strong>not</strong> store the escrow recovery passphrase under <code>ProgramData</code>. The Agent can generate a random passphrase, show it once, and copy it to the clipboard. You must store it offline (vault, sealed media) separately from the <code>.bsescrow</code> file.</p>
+      </div>
+
+      <h2>BSAFE Agent UI (Manage tab)</h2>
+      <ol>
+        <li>Open <strong>Manage</strong>. Below Manager connection settings, find <strong>Recovery kit and offline escrow</strong>.</li>
+        <li>Review status: default backup repo, whether the repo is encrypted at rest, whether this agent has a stored repo passphrase (Credential Manager / fallback).</li>
+        <li><strong>Export recovery kit</strong> requires an active license and a configured default backup path. It runs <code>recovery-kit export</code> through the service.</li>
+        <li><strong>Create escrow file</strong> is enabled only when the repo is encrypted <strong>and</strong> a repo passphrase is stored for this agent (so the service can unwrap the repo key without putting your passphrase on the command line). It generates a new recovery passphrase and writes a <code>.bsescrow</code> file.</li>
+        <li><strong>Open escrow folder</strong> opens <code>%ProgramData%\BSAFE\Agent\Escrow</code>.</li>
+      </ol>
+      <p>Screen labels and navigation: <a href="USER_CONFIGURATOR_REFERENCE.html">Agent UI map</a>.</p>
+
+      <h2>BSAFE Manager (browser)</h2>
+      <p>The Manager dashboard does <strong>not</strong> include a dedicated recovery-kit or escrow wizard. Create kits and escrow files on each machine using the <strong>Agent</strong> <strong>Manage</strong> tab, or run the CLI on that machine (or an elevated session that can reach the repo and secrets). Remote automation may use allowed <code>run_cli</code> commands only where your deployment permits; see <a href="../developer/protocol/IPC_LOCAL_PROTOCOL.html">IPC local protocol</a> for policy.</p>
+
+      <h2>Command line (<code>bsafe.exe</code>)</h2>
+      <p>Full syntax and flags are in <a href="DOCUMENTATION.html#recovery-kit-command">Agent command reference (recovery-kit)</a> and inline help:</p>
+      <pre>bsafe.exe help recovery-kit</pre>
+      <h3>Export recovery kit</h3>
+      <pre>bsafe.exe recovery-kit export --repo &quot;E:\backups&quot; --out &quot;D:\kits\run1&quot; [--recovery-label &quot;Q1 drill&quot;]</pre>
+      <p>For encrypted repos you must supply the repo passphrase (for example <code>--password</code>) or use a stored secret / escrow unlock as described in help.</p>
+      <h3>Create escrow file</h3>
+      <pre>bsafe.exe recovery-kit escrow-create --repo &quot;E:\backups&quot; --out &quot;D:\escrow\pc1.bsescrow&quot; --password env:BSAFE_REPO_PASS --recovery-password-generate</pre>
+      <p>Or provide <code>--recovery-password</code> with <code>env:</code>, <code>file:</code>, or <code>stdin</code> instead of generate. Recommended file extension: <code>.bsescrow</code>.</p>
+      <h3>Runtime unlock (restore, verify, get, browse, &hellip;)</h3>
+      <pre>bsafe.exe restore --repo &quot;E:\backups&quot; --latest --out D:\out.vhdx --recovery-escrow D:\escrow\pc1.bsescrow --recovery-password env:BSAFE_ESCROW_PASS</pre>
+      <p><code>--escrow-file</code> is an alias for <code>--recovery-escrow</code>. When an escrow file is set and you omit <code>--recovery-password</code>, the envelope passphrase may be read from <code>--password</code> (see help).</p>
+
+      <h2>When to create escrow</h2>
+      <p>You do <strong>not</strong> have to create escrow before the first backup. Create it while you can still unlock the encrypted repo with the normal repo passphrase. If you lose the repo passphrase before creating escrow, escrow cannot be created afterward.</p>
+
+      <h2>License</h2>
+      <p><code>recovery-kit</code> from the Agent UI runs through the service and requires an <strong>active</strong> license, like other backup-class CLI operations.</p>
+
+      <h2>Further reading</h2>
+      <ul>
+        <li><a href="../developer/CREDENTIALS_AND_PASSWORDS.html">Credentials, Credential Manager, and vault guidance</a> (developer HTML)</li>
+        <li><a href="../developer/bsafe/ENCRYPTION.html">Encryption at rest</a> (developer)</li>
+        <li><a href="USER_LOCAL_APP_PLANS.html">Backup and plans</a> (encryption checkbox and stored passphrase)</li>
+      </ul>
+    </div>
+  </div>
+  <footer class="doc-footer"><a href="https://www.bsafesoft.com">BSAFE Software</a> &nbsp;&ndash;&nbsp; &copy; 2026 bsafesoft.com.</footer>
+</body>
+</html>

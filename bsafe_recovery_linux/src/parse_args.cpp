@@ -82,6 +82,20 @@ LinuxRecoveryArgs ParseLinuxArgs(int argc, char** argv) {
     else if (k == "--path") a.pathArg = need("--path");
     else if (k == "--out") a.outPath = need("--out");
     else if (k == "--password") a.passwordSource = need("--password");
+    else if (k == "--recovery-escrow" || k == "--escrow-file") {
+      a.recoveryEscrowOptionGiven = true;
+      std::string p = need(k.c_str());
+      while (!p.empty() && (p.back() == ' ' || p.back() == '\t')) p.pop_back();
+      size_t lead = 0;
+      while (lead < p.size() && (p[lead] == ' ' || p[lead] == '\t')) ++lead;
+      if (lead) p.erase(0, lead);
+      if (p.empty()) {
+        throw std::runtime_error(std::string("Empty path for ") + k + " (escrow file path is required).");
+      }
+      a.recoveryEscrowPath = std::move(p);
+    }
+    else if (k == "--recovery-password") a.recoveryPasswordSource = need("--recovery-password");
+    else if (k == "--escrow-binding-repo-path") a.escrowBindingRepoPath = need("--escrow-binding-repo-path");
     else if (k == "--best-effort") a.bestEffort = true;
     else if (k == "--out-size") a.outSizeBytes = parse_size_bytes_utf8(need("--out-size"));
     else if (k == "--extra-free") a.extraFreeBytes = parse_size_bytes_utf8(need("--extra-free"));
@@ -101,12 +115,23 @@ LinuxRecoveryArgs ParseLinuxArgs(int argc, char** argv) {
     else throw std::runtime_error("Unknown option: " + k);
   }
 
+  if (!a.escrowBindingRepoPath.empty() && a.recoveryEscrowPath.empty()) {
+    throw std::runtime_error("--escrow-binding-repo-path requires --recovery-escrow or --escrow-file.");
+  }
+  if (!a.recoveryPasswordSource.empty() && a.recoveryEscrowPath.empty()) {
+    throw std::runtime_error("--recovery-password requires --recovery-escrow or --escrow-file.");
+  }
+
   return a;
 }
 
 void PrintLinuxRecoveryHelp() {
   std::cout
-      << "bsafe-recovery (Linux) - recovery subset; see docs/developer/bsafe/RECOVERY_LINUX_PORT.md\n"
+      <<          "bsafe-recovery (Linux) - recovery subset; see docs/developer/bsafe/RECOVERY_LINUX_PORT.md\n"
+         "\n"
+         "Encrypted repos: use --password for the agent repo passphrase, or --recovery-escrow / --escrow-file\n"
+         "with the recovery-kit .bsescrow. The escrow envelope is --recovery-password when set; otherwise\n"
+         "--password is used as the envelope (not PBKDF of the original repo passphrase).\n"
          "\n"
          "Usage:\n"
          "  bsafe-recovery list --repo <path> [--manifest <file.bsm|.bdm>|--at <prefix>|--latest]\n"
@@ -114,16 +139,20 @@ void PrintLinuxRecoveryHelp() {
          "  bsafe-recovery list-disk-volumes --repo <path> --disk-manifest <file.bdm> [--telemetry]\n"
          "  bsafe-recovery repo-preview --repo <path>\n"
          "  bsafe-recovery browse --repo <path> (--manifest|--at|--latest) --list-dir [--path \\\\dir]\n"
-         "      [--password ...] [--best-effort] [--telemetry]\n"
+         "      [--password ...] [--recovery-escrow|--escrow-file <.bsescrow>] [--recovery-password ...]\n"
+         "      [--escrow-binding-repo-path <utf8>] [--best-effort] [--telemetry]\n"
          "      (if the .bscat catalog is missing, walks the volume's NTFS MFT to build one\n"
          "       on demand and persists it under repo/manifests/catalogs/ for next time;\n"
-         "       --password is required iff the repo is encrypted)\n"
-         "  bsafe-recovery get --repo <path> (--manifest|--at|--latest) --path \\\\file --out <local> [--password ...] [--best-effort]\n"
+         "       credentials required iff the repo is encrypted: --password or escrow file + envelope passphrase)\n"
+         "  bsafe-recovery get --repo <path> (--manifest|--at|--latest) --path \\\\file --out <local>\n"
+         "      [--password ... | --recovery-escrow|--escrow-file <.bsescrow> [--recovery-password ...]] [--best-effort]\n"
          "  bsafe-recovery restore --repo <path> (--manifest|--at|--latest|--disk-manifest <file.bdm>) --out <image|/dev/...>\n"
          "      [--format raw|vhd|vhd-dynamic|vhdx|vhdx-dynamic] (default: from --out extension, else raw)\n"
          "      [--out-size <bytes|NK|NM|NG|NT>] [--extra-free <size>] [--restore-workers N] [--restore-pack-order]\n"
-         "      [--password ...] [--best-effort] [--i-know-this-will-erase-the-disk] (required for block devices)\n"
-         "  bsafe-recovery verify --repo <path> (--manifest|--at|--latest) [--quick] [--check-seal] [--password ...]\n"
+         "      [--password ... | --recovery-escrow|--escrow-file ... [--recovery-password ...]] [--best-effort]\n"
+         "      [--i-know-this-will-erase-the-disk] (required for block devices)\n"
+         "  bsafe-recovery verify --repo <path> (--manifest|--at|--latest) [--quick] [--check-seal]\n"
+         "      [--password ... | --recovery-escrow|--escrow-file ... [--recovery-password ...]]\n"
          "  bsafe-recovery version [--telemetry]\n"
          "  bsafe-recovery help\n";
 }

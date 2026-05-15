@@ -20,6 +20,7 @@ public sealed partial class SnapshotBrowserWindow : Window
     private readonly string _destinationArg;
     private readonly string _uncConnectArg;
     private readonly string _passwordArg;
+    private readonly string _encryptPassword;
     private readonly ObservableCollection<BrowserItem> _items = new();
     private readonly ICollectionView _listViewSource;
     private string _currentPath = "\\";
@@ -34,7 +35,8 @@ public sealed partial class SnapshotBrowserWindow : Window
         _uncConnectArg = "";
         if (!string.IsNullOrWhiteSpace(uncUser) && TryGetUncShareRoot(repo, out var shr))
             _uncConnectArg = $" --connect \"{Escape(shr)}\" --user \"{Escape(uncUser)}\" --pass \"{Escape(uncPassword ?? "")}\"";
-        _passwordArg = string.IsNullOrWhiteSpace(encryptPassword) ? "" : $" --password \"{Escape(encryptPassword)}\"";
+        _encryptPassword = encryptPassword ?? "";
+        _passwordArg = string.IsNullOrWhiteSpace(_encryptPassword) ? "" : " --password stdin";
         InitializeComponent();
         _listViewSource = CollectionViewSource.GetDefaultView(_items);
         _listViewSource.Filter = o => FilterItem((BrowserItem)o);
@@ -78,6 +80,13 @@ public sealed partial class SnapshotBrowserWindow : Window
     private static string Escape(string s)
     {
         return s.Replace("\"", "\\\"");
+    }
+
+    private async Task SendRepoPasswordIfNeededAsync(Process proc)
+    {
+        if (string.IsNullOrWhiteSpace(_encryptPassword)) return;
+        await proc.StandardInput.WriteLineAsync(_encryptPassword);
+        proc.StandardInput.Close();
     }
 
     private static bool TryGetUncShareRoot(string repo, out string shareRoot)
@@ -212,12 +221,14 @@ public sealed partial class SnapshotBrowserWindow : Window
                 FileName = _exePath,
                 Arguments = args,
                 UseShellExecute = false,
+                RedirectStandardInput = !string.IsNullOrWhiteSpace(_encryptPassword),
                 RedirectStandardError = true,
                 CreateNoWindow = true,
                 WorkingDirectory = Path.GetDirectoryName(_exePath) ?? Environment.CurrentDirectory
             };
             using var proc = Process.Start(psi);
             if (proc == null) { _statusText.Text = "Failed to start extract."; return; }
+            await SendRepoPasswordIfNeededAsync(proc);
             var stderr = await proc.StandardError.ReadToEndAsync();
             await proc.WaitForExitAsync();
             if (proc.ExitCode != 0)
@@ -310,12 +321,14 @@ public sealed partial class SnapshotBrowserWindow : Window
                     FileName = _exePath,
                     Arguments = args,
                     UseShellExecute = false,
+                    RedirectStandardInput = !string.IsNullOrWhiteSpace(_encryptPassword),
                     RedirectStandardError = true,
                     CreateNoWindow = true,
                     WorkingDirectory = Path.GetDirectoryName(_exePath) ?? Environment.CurrentDirectory
                 };
                 using var proc = Process.Start(psi);
                 if (proc == null) { lastError = "Failed to start process"; continue; }
+                await SendRepoPasswordIfNeededAsync(proc);
                 var stderr = await proc.StandardError.ReadToEndAsync();
                 await proc.WaitForExitAsync();
                 if (proc.ExitCode == 0)

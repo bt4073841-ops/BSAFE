@@ -9,6 +9,7 @@
 #include "engine_verify.h"
 #include "bsafe_net.h"
 #include "bsafe_report.h"
+#include "cmd_escrow_helpers.h"
 
 #include <iostream>
 #include <chrono>
@@ -70,15 +71,18 @@ int cmd_verify(const Args& args) {
 
     fs::path repoRoot(args.repo);
 
+    auto escrowUnlock = CmdEscrow::OpenUnlockIfRequested(args, repoRoot);
+
     const bool markerEncrypted = IsRepoEncrypted(repoRoot);
     const bool encryptedChunks = RepoHasEncryptedChunksBestEffort(repoRoot);
     if (encryptedChunks && !markerEncrypted) {
       throw std::runtime_error("Repo appears to contain encrypted chunks but repo.encrypted marker is missing or invalid. Repo is inconsistent and cannot be safely verified.");
     }
-    if (markerEncrypted && args.passwordSource.empty()) {
+    if (markerEncrypted && args.passwordSource.empty() && !escrowUnlock.has_value()) {
       throw std::runtime_error(
         "Repo is encrypted but no decryption key supplied (missing --password). "
-        "BSAFE does not prompt. Use --password env:VAR, --password file:path, --password stdin, or --password <literal>.");
+        "BSAFE does not prompt. Use --password env:VAR, --password file:path, --password stdin, or --password <literal>, "
+        "or offline unlock with --recovery-escrow (--escrow-file) and --recovery-password, or the same passphrase via --password.");
     }
 
     if (!args.passwordSource.empty() && PasswordSourceIsLiteral(args.passwordSource) && IsRepoEncrypted(repoRoot)) {

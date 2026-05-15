@@ -10,6 +10,7 @@
 #include "bsafe_recovery.h"
 #include "bsafe_repo.h"
 #include "bsafe_virtual_volume.h"
+#include "cmd_escrow_helpers.h"
 #include "ntfs_reader.h"
 
 #include <windows.h>
@@ -80,6 +81,7 @@ int cmd_export_wim(const Args& args) {
     if (args.outPath.empty()) throw std::runtime_error("export-wim requires --out <path.wim>");
 
     fs::path repoRoot(args.repo);
+    auto escrowUnlock = CmdEscrow::OpenUnlockIfRequested(args, repoRoot);
     fs::path manifestPath = ResolveManifestPath(repoRoot, args.manifestPath, args.at, args.useLatest);
 
     const bool markerEncrypted = IsRepoEncrypted(repoRoot);
@@ -88,7 +90,7 @@ int cmd_export_wim(const Args& args) {
       throw std::runtime_error("Repo appears to contain encrypted chunks but repo.encrypted marker is missing or invalid.");
     }
     std::string passwordSource = args.passwordSource;
-    if (markerEncrypted && passwordSource.empty()) {
+    if (markerEncrypted && passwordSource.empty() && !escrowUnlock.has_value()) {
       std::wstring storedPass;
       if (Recovery::GetRepoEncryptPassword(repoRoot.wstring(), storedPass) && !storedPass.empty()) {
         passwordSource = narrow(storedPass);
@@ -97,10 +99,11 @@ int cmd_export_wim(const Args& args) {
       }
     }
 
-    if (markerEncrypted && passwordSource.empty()) {
+    if (markerEncrypted && passwordSource.empty() && !escrowUnlock.has_value()) {
       throw std::runtime_error(
         "Repo is encrypted but no decryption key supplied (missing --password). "
-        "Use --password env:VAR, --password file:path, --password stdin, or --password <literal>.");
+        "Use --password env:VAR, --password file:path, --password stdin, or --password <literal>, "
+        "or offline unlock with --recovery-escrow (--escrow-file) and --recovery-password, or the same passphrase via --password.");
     }
 
     DecryptionKeyGuard keyGuard;

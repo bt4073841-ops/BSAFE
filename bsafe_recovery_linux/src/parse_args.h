@@ -29,6 +29,12 @@ struct LinuxRecoveryArgs {
   // get
   std::string outPath;
   std::string passwordSource;
+  // Offline escrow (BSFRKE1); envelope via --recovery-password or --password when non-empty.
+  bool recoveryEscrowOptionGiven = false; // true if argv contained --recovery-escrow or --escrow-file
+  std::string recoveryEscrowPath;
+  std::string recoveryPasswordSource;
+  // Optional UTF-8 path string: credential-normalized repo key from recovery_kit.txt if binding fails.
+  std::string escrowBindingRepoPath;
   bool bestEffort = false;
 
   // restore

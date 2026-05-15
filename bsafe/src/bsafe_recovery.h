@@ -2,11 +2,20 @@
 
 #include "bsafe_common.h"
 
+#include <array>
 #include <cstdint>
 #include <string>
 #include <vector>
 
 namespace Recovery {
+
+// Same UNC/path normalization Windows Credential Manager uses for RepoEncrypt keys (escrow binding + docs).
+std::wstring NormalizeRepoRootCredKeyUtf16(const std::wstring& repoPath);
+// Process-wide decrypted repo chunk/BSE key from escrow (32 bytes); cleared explicitly or on Clear.
+void PushRepoDecryptKeyOverride(const uint8_t* key32);
+void ClearRepoDecryptKeyOverride();
+/** Copies override key into out when active (thread-safe); returns whether override is installed. */
+bool PeekRepoDecryptKeyOverride(std::array<uint8_t, 32>& out);
 
 // Named destination: name -> path (local or UNC). Stored under HKLM\SOFTWARE\bsafe\Destinations\<Name>.
 struct StoredDestination {

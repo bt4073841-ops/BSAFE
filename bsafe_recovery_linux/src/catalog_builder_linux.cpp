@@ -499,6 +499,7 @@ void SaveCatalogToRepo(const fs::path& repoRoot, const std::string& manifestStem
 bool LoadOrBuildCatalog(const fs::path& repoRoot,
                         const fs::path& manifestPath,
                         const std::string& passwordSource,
+                        const uint8_t* decryptionKeyIfEncrypted,
                         bool bestEffort,
                         FileCatalog& out) {
   std::string stem = manifestPath.stem().string();
@@ -517,10 +518,10 @@ bool LoadOrBuildCatalog(const fs::path& repoRoot,
         "Repo appears to contain encrypted chunks but repo.encrypted marker is missing or invalid; "
         "cannot rebuild catalog.");
   }
-  if (markerEncrypted && passwordSource.empty()) {
+  if (markerEncrypted && !decryptionKeyIfEncrypted && passwordSource.empty()) {
     throw std::runtime_error(
-        "Repo is encrypted but no decryption key supplied (missing --password); "
-        "catalog rebuild needs the password to read the volume image.");
+        "Repo is encrypted but no decryption key supplied (missing --password or escrow open); "
+        "catalog rebuild needs the chunk key to read the volume image.");
   }
 
   struct KeyHolder {
@@ -532,16 +533,19 @@ bool LoadOrBuildCatalog(const fs::path& repoRoot,
   } keyHolder;
   const uint8_t* decKey = nullptr;
   if (markerEncrypted) {
-    bsafe::repo_crypto::RepoEncryptionParams ep{};
-    if (!bsafe::repo_crypto::ReadRepoEncryptionParams(repoRoot, ep))
-      throw std::runtime_error("Repo encryption marker missing or invalid");
-    std::string pw = bsafe::repo_crypto::PasswordFromSource(passwordSource);
-    if (pw.empty()) throw std::runtime_error("Empty password from --password source");
-    keyHolder.key = bsafe::repo_crypto::DeriveKeyPbkdf2Sha256(pw.data(), pw.size(),
+    if (decryptionKeyIfEncrypted) {
+      decKey = decryptionKeyIfEncrypted;
+    } else {
+      bsafe::repo_crypto::RepoEncryptionParams ep{};
+      if (!bsafe::repo_crypto::ReadRepoEncryptionParams(repoRoot, ep))
+        throw std::runtime_error("Repo encryption marker missing or invalid");
+      bsafe::repo_crypto::SecretString pw(bsafe::repo_crypto::PasswordFromSource(passwordSource));
+      if (pw.value.empty()) throw std::runtime_error("Empty password from --password source");
+      keyHolder.key = bsafe::repo_crypto::DeriveKeyPbkdf2Sha256(pw.value.data(), pw.value.size(),
                                                               ep.salt.data(), ep.salt.size(), ep.iterations);
-    keyHolder.loaded = true;
-    bsafe::repo_crypto::SecureZero(pw.data(), pw.size());
-    decKey = keyHolder.key.data();
+      keyHolder.loaded = true;
+      decKey = keyHolder.key.data();
+    }
   }
 
   bsafe::volume::VolumeImageReader vol(repoRoot, manifestPath, decKey, bestEffort);

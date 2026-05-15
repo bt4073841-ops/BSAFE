@@ -45,6 +45,7 @@
     </div>
     <nav class="tabs" id="tabs"></nav>
     <div class="power">
+      <button type="button" class="btn ghost" id="btn-screenshot-usb" title="Save full-screen image to USB/screens">Screenshot to USB</button>
       <button type="button" class="btn ghost" id="btn-reboot" title="Restart">Restart</button>
       <button type="button" class="btn ghost" id="btn-off" title="Shut down">Shut down</button>
     </div>
@@ -56,13 +57,12 @@
       <div class="agent-breadcrumb-bar" aria-label="Recovery navigation">
         <span id="recoverCrumb"><span class="bc-current">Recover</span></span>
       </div>
-      <p class="hint recover-drive-map" id="drive-map-hint"></p>
       <div class="results-region" id="recover-results" aria-live="polite"></div>
 
       <div id="recover-view-home">
         <h3 class="agent-landing-title">Choose Recovery Action</h3>
         <p class="agent-landing-sub">
-          Start by choosing what you want to do. For browse, image restore, or bare metal, you will pick a backup location and snapshot. To create bootable WinPE recovery media, install BSAFE PE Builder on a PC with the Windows ADK (see product documentation). Operations below call the same <strong>bsafe-recovery</strong> CLI as on WinPE.
+          Choose what you want to recover. You will pick a backup location, choose a snapshot, then browse files or restore data.
         </p>
         <div class="agent-action-card-grid">
           <div
@@ -99,8 +99,7 @@
             </div>
             <div class="agent-action-card-title">Restore to Image</div>
             <div class="agent-action-card-desc">
-              Recover a per-volume snapshot to a raw .img, VHD, or VHDX file (fixed or dynamic).
-              For Windows-style WIM packaging boot the Windows PE recovery image instead.
+              Save a volume snapshot to an image file, such as raw .img, VHD, or VHDX.
             </div>
           </div>
           <div
@@ -132,6 +131,53 @@
             <h3 class="recover-step-title" id="recover-s1-title">Browse files</h3>
             <button type="button" class="btn ghost small" id="recover-back-home">&#8249; Actions</button>
           </div>
+          <!-- Crypto first so it stays above the tall file picker (operators were missing it at the footer). -->
+          <div class="recover-s1-stack">
+          <section class="recover-glass-panel recover-s1-crypto-panel" aria-labelledby="recover-s1-crypto-title">
+            <h4 id="recover-s1-crypto-title" class="recover-s1-crypto-title">Encrypted backups</h4>
+            <p class="recover-s1-crypto-note">
+              Only if backup encryption was turned on in BSAFE Agent. Leave empty for normal backups.
+            </p>
+            <label class="recover-field-label recover-s1-crypto-first-label" for="recover-repo-pw">
+              Repository decryption password (optional)
+            </label>
+            <input
+              type="text"
+              id="recover-repo-pw"
+              class="recover-field-input recover-secret-masked"
+              autocomplete="off"
+              autocapitalize="off"
+              autocorrect="off"
+              spellcheck="false"
+              inputmode="text"
+              data-lpignore="true"
+              data-1p-ignore=""
+              data-bwignore="true"
+              placeholder="Agent passphrase if the backup is encrypted; leave empty otherwise"
+            />
+            <details class="advanced-details" style="margin-top:0.65rem">
+              <summary>Lost repo password: escrow file (recovery kit)</summary>
+              <p class="hint" style="margin:0.35rem 0 0.5rem;font-size:0.85rem">
+                Point to the offline <span class="mono-inline">.bsescrow</span> file and the <strong>recovery passphrase</strong> (envelope).
+                You can put the envelope in <strong>Escrow passphrase</strong> below, or in the repository password field above when that field is empty.
+                If you see a binding error after moving the repo, paste the credential-normalized line from <span class="mono-inline">recovery_kit.txt</span>.
+              </p>
+              <label class="recover-field-label" for="recover-escrow-file">Escrow file</label>
+              <input type="text" id="recover-escrow-file" class="recover-field-input" autocomplete="off"
+                placeholder="/path/to/repo.bsescrow" />
+              <label class="recover-field-label" for="recover-escrow-pw" style="margin-top:0.45rem">Escrow passphrase (optional if using envelope in the field above)</label>
+              <input type="text" id="recover-escrow-pw" class="recover-field-input recover-secret-masked"
+                autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" inputmode="text"
+                data-lpignore="true" data-1p-ignore="" data-bwignore="true" placeholder="Recovery kit passphrase" />
+              <label class="recover-field-label" for="recover-escrow-binding" style="margin-top:0.45rem">Binding path override (optional)</label>
+              <input type="text" id="recover-escrow-binding" class="recover-field-input" autocomplete="off"
+                placeholder="From recovery_kit.txt if the repo path string changed" />
+            </details>
+            <label class="inline recover-session-pw-label" style="margin-top:.55rem;align-items:flex-start;gap:.4rem;line-height:1.35;color:var(--muted)">
+              <input type="checkbox" id="recover-repo-pw-remember-session" style="margin-top:.18rem;flex-shrink:0" />
+              Remember for this tab session only (cleared when you close the tab; still avoid on shared PCs)
+            </label>
+          </section>
           <div class="recover-glass-panel fb-panel">
             <div class="fb-layout">
               <aside class="fb-sidebar" id="fb-sidebar">
@@ -180,22 +226,19 @@
               </div>
             </div>
             <div class="fb-footer">
-              <label class="recover-field-label" for="recover-backup-path">Selected path</label>
-              <div class="recover-action-row" style="gap:0.4rem">
-                <input type="text" id="recover-backup-path" class="recover-field-input" style="flex:1"
-                  placeholder="/media/bsafe/MY_USB/Backups" autocomplete="off" />
-                <button type="button" class="btn" id="recover-btn-apply-path">Use</button>
-                <button type="button" class="btn ghost small" id="recover-btn-clear-path">Clear</button>
-              </div>
-              <label class="recover-field-label" for="recover-repo-pw" style="margin-top:0.5rem">
-                Encrypted backup password (optional)
+              <label class="recover-field-label fb-footer-first-label" for="recover-backup-path">
+                Selected backup folder or <span class="mono-inline">.bst</span> file path
               </label>
-              <input type="text" id="recover-repo-pw" class="recover-field-input recover-secret-masked"
-                autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" inputmode="text"
-                data-lpignore="true" data-1p-ignore="" data-bwignore="true"
-                placeholder="Leave blank for unencrypted backups" />
+              <input type="text" id="recover-backup-path" class="recover-field-input recover-footer-repo-path-input"
+                  placeholder="/media/bsafe/MY_USB/Backups or path to repo root" autocomplete="off" />
+              <div class="recover-footer-btn-row">
+                <button type="button" class="btn" id="recover-btn-apply-path">Use this folder</button>
+                <button type="button" class="btn ghost small" id="recover-btn-browse-bst">Choose file…</button>
+                <button type="button" class="btn ghost small" id="recover-btn-clear-path">Clear path</button>
+              </div>
             </div>
           </div>
+          </div><!-- .recover-s1-stack -->
           <div class="recover-step-foot hidden" id="recover-s1-foot">
             <div class="recover-step-foot__inner">
               <span class="recover-step-foot__path">
@@ -204,7 +247,7 @@
               </span>
               <div class="recover-wiz-nav recover-wiz-nav--inline">
                 <button type="button" class="btn ghost" id="recover-s1-nav-back">Back</button>
-                <button type="button" class="btn primary" id="recover-s1-next" disabled>Next</button>
+                <button type="button" class="btn primary" id="recover-s1-next" disabled>Find snapshots</button>
               </div>
             </div>
           </div>
@@ -236,7 +279,7 @@
           <div class="recover-glass-panel recover-glass-panel--snap">
             <p class="recover-snap-title">Available snapshots</p>
             <p class="hint" style="margin:0 0 0.65rem;font-size:0.82rem">
-              Same layout as <strong>WinPE recovery</strong>: one table, newest first, with <strong>Volume</strong> (.bsm) and <strong>Disk</strong> (.bdm) rows. Click a row to select that snapshot (or leave <em>Use the latest snapshot</em> checked). <strong>Restore</strong> supports both types. For <strong>Browse files</strong>, if you pick a <strong>Disk</strong> (.bdm) row, choose one of the volumes listed below (same as WinPE). Browse, extract, and verify always run against a single volume <span class="mono-inline">.bsm</span>.
+              Leave <em>Use the latest snapshot</em> checked, or click a row to choose a different backup point. For file browsing, choose a volume snapshot; if you choose a disk snapshot, select one of its volumes below.
             </p>
             <div class="recover-snap-output" id="recover-snap-output">
               <p style="margin:0;color:var(--muted)">Loading&#8230;</p>
@@ -257,7 +300,7 @@
             <div id="recover-bdm-vol-panel" class="hidden" style="margin-top:0.85rem;padding-top:0.85rem;border-top:1px solid rgba(120,140,200,0.25)">
               <p class="recover-field-label" style="margin-bottom:0.35rem">Volume inside this disk snapshot</p>
               <p class="hint" style="margin:0 0 0.5rem;font-size:0.82rem">
-                Pick a row to set the volume manifest for browse, extract, and verify (calls <span class="mono-inline">list-disk-volumes</span> on this machine).
+                Pick the volume you want to browse or extract from.
               </p>
               <div style="display:flex;gap:0.5rem;align-items:center;margin-bottom:0.45rem;flex-wrap:wrap">
                 <button type="button" class="btn ghost small" id="recover-bdm-vol-refresh">Refresh</button>
@@ -304,10 +347,18 @@
           <!-- Browse action form -->
           <div class="recover-glass-panel" id="recover-s2-browse-form">
             <p class="recover-snap-title">Browse &amp; Extract</p>
-            <p class="hint" id="recover-browse-pw-reminder" style="margin:0 0 0.6rem;font-size:0.82rem">
-              For encrypted backups, the password you entered on the previous step is used automatically.
-              Use <strong>Back</strong> if you need to change the snapshot or backup path.
-            </p>
+            <div class="recover-browse-crypto-block recover-browse-crypto-gap">
+              <p class="hint recover-browse-pw-lead" id="recover-browse-pw-reminder" style="margin:0">
+                If this repository is <strong>encrypted</strong>, fill the password below (same as under <strong>Backup location</strong>) before you tap <strong>List directory</strong>.
+                Use <strong>Back</strong> to change the snapshot or repo path.
+              </p>
+              <label class="recover-field-label recover-browse-crypto-label" for="recover-browse-repo-pw">
+                Repository decryption password (optional)
+              </label>
+              <input type="text" id="recover-browse-repo-pw" class="recover-field-input recover-secret-masked recover-browse-repo-pw-input"
+                autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" inputmode="text"
+                data-lpignore="true" data-1p-ignore="" data-bwignore="true" placeholder="Must match what you used on Backup location (if encrypted)" />
+            </div>
             <div class="recover-browse-output" id="recover-browse-output" aria-live="polite"></div>
             <label class="recover-field-label" for="browse-path">Path inside snapshot (optional)</label>
             <input type="text" id="browse-path" class="recover-field-input"
@@ -326,7 +377,7 @@
             <details class="advanced-details" style="margin-top:0.9rem">
               <summary>Extract a specific file</summary>
               <p style="margin:0.4rem 0;color:var(--muted);font-size:0.85rem">
-                Uses the password from the previous step and the best-effort setting above.
+                Uses the repository password from <strong>Backup location</strong> or from the field above, and the same best-effort setting.
               </p>
               <label class="recover-field-label" for="get-path">File path in snapshot</label>
               <input type="text" id="get-path" class="recover-field-input"
@@ -348,16 +399,10 @@
           <div class="recover-glass-panel" id="recover-s2-restore-form">
             <p class="recover-snap-title" id="recover-restore-form-title">Restore</p>
             <p class="callout hidden" id="recover-baremetal-callout" role="note">
-              <strong>Bare metal:</strong> pick a <strong>Volume</strong> (.bsm) or <strong>Disk</strong> (.bdm) on the previous step, then choose a <strong>target disk</strong> row here (same <strong>Disk 0</strong> numbering as <strong>Diagnostics &rsaquo; Disks</strong>). Tick both erase confirmations before the final <strong>Restore</strong> step. Whole-disk restore replays disk metadata then each volume at its original byte offset, same as WinPE.
+              <strong>Bare metal:</strong> choose the target disk, then tick both erase confirmations before the final <strong>Restore</strong> step. Restoring to a disk erases the selected target.
             </p>
             <p class="callout hidden" id="recover-image-callout" role="note">
-              <strong>Restore to image:</strong> writes the selected volume snapshot to a regular
-              file. Pick the container format below: <strong>raw</strong> (sector-for-sector
-              <code>.img</code>), <strong>VHD</strong> / <strong>VHD dynamic</strong>
-              (Hyper-V Generation 1, MBR), or <strong>VHDX</strong> / <strong>VHDX dynamic</strong>
-              (Hyper-V Generation 2, GPT-friendly). Dynamic variants only consume disk space for
-              touched 2 MiB / 32 MiB blocks. WIM packaging is WinPE-only. The output file is
-              overwritten without prompting, so double-check the path before the final <strong>Restore</strong> step.
+              <strong>Restore to image:</strong> save the selected snapshot as an image file. Choose a format below, then double-check the output path before the final <strong>Restore</strong> step.
             </p>
             <!-- Disk picker: shown only for bare metal flow -->
             <div id="restore-disk-picker-section" class="hidden" style="margin-bottom:0.85rem">
@@ -366,7 +411,7 @@
                 <button type="button" class="btn ghost small" id="restore-disk-refresh">Refresh</button>
               </div>
               <p class="hint" style="margin:0 0 0.5rem;font-size:0.78rem">
-                Rows use the same <strong>Disk 0</strong> / <strong>Disk 1</strong> names as <strong>Diagnostics &rsaquo; Disks and volumes</strong>, plus the Linux device (for example <span class="mono-inline">/dev/sda</span>). Click a row to fill the target device and enable whole-disk restore.
+                Click a row to select the target disk. Use the size and model to make sure it is the correct device.
               </p>
               <div id="restore-disk-picker" class="disk-picker" aria-live="polite">
                 <p style="margin:0;color:var(--muted)">Loading disks&#8230;</p>
@@ -466,39 +511,18 @@
 
     <section id="panel-disks" class="panel hidden" aria-label="Disk tools">
       <h2>Disk tools</h2>
-      <p class="hint">
-        Use the visual disk map to see partitions and free space, then choose the action you need. Common actions are shown first; destructive or specialist options are behind confirmations. Disks that host this recovery session cannot be repartitioned here; unmount other volumes before formatting or resizing them.
-      </p>
       <div class="row-btns">
         <button type="button" class="btn primary" id="disks-refresh">Refresh layout</button>
       </div>
-      <div id="disks-editor-host" class="diag-table-wrap" style="margin-top:0.75rem"></div>
+      <div id="disks-editor-host" class="disk-tools-host"></div>
       <div class="results-region" id="disks-results" aria-live="polite"></div>
-    </section>
-
-    <section id="panel-diagnostics" class="panel hidden" aria-label="Diagnostics">
-      <h2>Diagnostics</h2>
-      <p class="hint">Disks and volumes use <strong>Windows-style</strong> labels (<strong>Disk 0</strong>, <strong>Partition 1</strong>, <strong>NTFS</strong> / <strong>FAT</strong> / <strong>exFAT</strong>, GPT or MBR where available). Drive letters match what you can type in Recover.</p>
-      <div class="row-btns">
-        <button type="button" class="btn primary" id="diag-refresh">Refresh tables</button>
-        <button type="button" class="btn" id="diag-ip">Refresh IP only</button>
-        <button type="button" class="btn" id="diag-wifi">Wi-Fi status</button>
-        <button type="button" class="btn" id="diag-lsblk">Raw disk JSON</button>
-        <button type="button" class="btn" id="diag-journal">System log</button>
-      </div>
-      <h3 class="diag-sub">IP addresses</h3>
-      <div id="diag-ip-panel" class="diag-table-wrap"></div>
-      <h3 class="diag-sub">Disks and volumes</h3>
-      <div id="diag-drives-panel" class="diag-table-wrap"></div>
-      <div class="results-region" id="diagnostics-results" aria-live="polite"></div>
     </section>
 
     <section id="panel-network" class="panel hidden" aria-label="Network">
       <h2>Network</h2>
       <div class="results-region" id="network-results" aria-live="polite"></div>
       <p class="hint">
-        Wi-Fi uses <strong>iwd</strong> on this image (Linux drivers and firmware). Supports WPA2/WPA3 personal and <strong>enterprise</strong> networks (802.1X with RADIUS / NPS / Azure AD). Ethernet usually receives an address from DHCP. After you join Wi-Fi, open
-        <strong>IP addresses</strong> below or on the Diagnostics tab to confirm your address.
+        Join Wi-Fi if needed, or plug in Ethernet. Confirm the assigned address in the IP panel before connecting to a network backup location.
       </p>
 
       <div class="net-grid">
@@ -540,49 +564,34 @@
             </span>
             <div>
               <h3 class="net-card__title">Ethernet</h3>
-              <p class="net-card__status">Most wired NICs get an address automatically. Use the table for details.</p>
+              <p class="net-card__status">Most wired adapters get an address automatically after you plug in the cable.</p>
             </div>
-          </div>
-          <div class="net-card__actions">
-            <button type="button" class="btn primary btn-block" id="net-open-diagnostics-ip">View IP addresses</button>
           </div>
         </article>
 
-        <article class="net-card net-card--wide">
+        <article class="net-card">
           <div class="net-card__head">
             <span class="net-card__glyph" aria-hidden="true">
               <svg viewBox="0 0 24 24" class="net-card__svg" focusable="false">
-                <path
-                  d="M4 6h16v12H4zM4 10h16M8 14h4"
-                  fill="none"
-                  stroke="currentColor"
-                  stroke-width="1.6"
-                  stroke-linecap="round"
-                  stroke-linejoin="round"
-                />
+                <path d="M4 7h16M4 12h16M4 17h16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" />
+                <circle cx="8" cy="7" r="1.5" fill="currentColor" />
+                <circle cx="16" cy="12" r="1.5" fill="currentColor" />
+                <circle cx="11" cy="17" r="1.5" fill="currentColor" />
               </svg>
             </span>
             <div>
-              <h3 class="net-card__title">Windows share (SMB)</h3>
-              <p class="net-card__status">Mount a backup share on this machine, then use its path as a repository in Recover.</p>
+              <h3 class="net-card__title">IP addresses</h3>
+              <p class="net-card__status">Current network addresses for this recovery machine.</p>
             </div>
           </div>
-          <details class="advanced-details net-details">
-            <summary>Commands: mount.cifs</summary>
-            <p class="hint">After mounting, the share appears under a Linux folder; use the Diagnostics drive table to relate it to a drive letter, or type the path in Recover.</p>
-            <pre>mkdir -p /mnt/smb
-mount -t cifs //server/share /mnt/smb -o username=USER,vers=3.0</pre>
-          </details>
-          <details class="advanced-details net-details">
-            <summary>Fallback: iwctl reference (Wi-Fi panel handles this for you)</summary>
-            <p class="hint">The Wi-Fi panel above runs <code>iwctl</code> for you. Equivalent commands if you ever recover from a shell:</p>
-            <pre>iwctl
-station wlan0 scan
-station wlan0 connect <em>SSID</em></pre>
-            <pre>iwctl --passphrase '<em>KEY</em>' station wlan0 connect <em>SSID</em></pre>
-            <p class="hint" style="margin-top:0.4rem">For enterprise (802.1X) networks from a shell, create <code>/var/lib/iwd/SSID.8021x</code> with EAP settings then run <code>iwctl station wlan0 connect SSID</code>.</p>
-          </details>
+          <div id="net-ip-panel" class="net-ip-list" aria-live="polite">
+            <p class="hint">Loading…</p>
+          </div>
+          <div class="net-card__actions">
+            <button type="button" class="btn ghost btn-block" id="net-ip-refresh">Refresh IP addresses</button>
+          </div>
         </article>
+
       </div>
     </section>
 
@@ -674,25 +683,12 @@ station wlan0 connect <em>SSID</em></pre>
             spellcheck="false"
             autocapitalize="off"
             autocorrect="off"
-            placeholder="help        list --repo D:\        verify --repo D:\ --use-latest --quick"
+            placeholder="Type a command"
             aria-label="Command"
           />
           <button type="submit" class="btn primary" id="cli-run">Run</button>
           <button type="button" class="btn warn hidden" id="cli-cancel">Cancel</button>
         </form>
-        <details class="advanced-details cli-examples">
-          <summary>Examples (click to insert)</summary>
-          <div class="cli-examples__grid" id="cli-examples">
-            <button type="button" class="btn ghost small" data-cli-example="help">help</button>
-            <button type="button" class="btn ghost small" data-cli-example="version">version</button>
-            <button type="button" class="btn ghost small" data-cli-example="list --repo D:\\">list --repo D:\</button>
-            <button type="button" class="btn ghost small" data-cli-example="repo-preview --repo D:\\">repo-preview --repo D:\</button>
-            <button type="button" class="btn ghost small" data-cli-example="verify --repo D:\\ --use-latest --quick">verify --use-latest --quick</button>
-            <button type="button" class="btn ghost small" data-cli-example="browse --repo D:\\ --use-latest --list-dir --path \\Users">browse --list-dir --path \Users</button>
-            <button type="button" class="btn ghost small" data-cli-example="status --repo D:\\">status --repo D:\</button>
-            <button type="button" class="btn ghost small" data-cli-example="cleanup --repo D:\\ --dry-run">cleanup --repo D:\ --dry-run</button>
-          </div>
-        </details>
       </div>
     </section>
 

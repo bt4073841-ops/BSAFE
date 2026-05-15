@@ -6,12 +6,12 @@
 #include "index_map_linux.hpp"
 #include "manifest_meta.h"
 #include "manifest_resolve.h"
+#include "recovery_decryption_key_linux.hpp"
 #include "repo_crypto_linux.hpp"
 #include "repo_paths.hpp"
 #include "volume_reader_linux.hpp"
 
 #include <algorithm>
-#include <array>
 #include <cctype>
 #include <fstream>
 #include <iostream>
@@ -63,33 +63,9 @@ int CmdGetLocal(const LinuxRecoveryArgs& args) {
           "Repo appears to contain encrypted chunks but repo.encrypted marker is missing or invalid. Repo is inconsistent "
           "and cannot be safely read.");
     }
-    if (markerEncrypted && args.passwordSource.empty()) {
-      throw std::runtime_error(
-          "Repo is encrypted but no decryption key supplied (missing --password). "
-          "Use --password env:VAR, file:path, stdin, or a literal after --password.");
-    }
 
-    struct KeyHolder {
-      std::array<uint8_t, 32> key{};
-      bool loaded = false;
-      ~KeyHolder() {
-        if (loaded) bsafe::repo_crypto::SecureZero(key.data(), key.size());
-      }
-    } keyHolder;
-    const uint8_t* decKey = nullptr;
-    if (markerEncrypted) {
-      bsafe::repo_crypto::RepoEncryptionParams ep{};
-      if (!bsafe::repo_crypto::ReadRepoEncryptionParams(repoRoot, ep))
-        throw std::runtime_error("Repo encryption marker missing or invalid");
-      std::string pw = bsafe::repo_crypto::PasswordFromSource(args.passwordSource);
-      if (pw.empty())
-        throw std::runtime_error("Empty password from --password source");
-      keyHolder.key = bsafe::repo_crypto::DeriveKeyPbkdf2Sha256(pw.data(), pw.size(), ep.salt.data(), ep.salt.size(),
-                                                                  ep.iterations);
-      keyHolder.loaded = true;
-      bsafe::repo_crypto::SecureZero(pw.data(), pw.size());
-      decKey = keyHolder.key.data();
-    }
+    bsafe::recovery_key_linux::KeyHolder keyHolder;
+    const uint8_t* decKey = bsafe::recovery_key_linux::ResolveEncryptedRepoKeyOrThrow(repoRoot, args, keyHolder);
 
     fs::path manifestPath =
         *bsafe::manifest::ResolveManifestSelection(repoRoot, args.manifestArg, args.atPrefix, args.useLatest);
@@ -100,7 +76,7 @@ int CmdGetLocal(const LinuxRecoveryArgs& args) {
     if (fsLower != "ntfs") throw std::runtime_error("get on Linux supports NTFS manifests only (fs=" + meta.fs + ")");
 
     bsafe::catalog::FileCatalog cat;
-    bsafe::catalog::LoadOrBuildCatalog(repoRoot, manifestPath, args.passwordSource, args.bestEffort, cat);
+    bsafe::catalog::LoadOrBuildCatalog(repoRoot, manifestPath, args.passwordSource, decKey, args.bestEffort, cat);
 
     std::unordered_map<uint64_t, std::string> paths;
     bsafe::catalog::ResolveCatalogPaths(cat, paths);

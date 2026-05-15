@@ -5,6 +5,7 @@
 
 #include <cstring>
 #include <stdexcept>
+#include <string>
 #include <vector>
 
 namespace bsafe::chunk_io {
@@ -12,7 +13,24 @@ namespace bsafe::chunk_io {
 namespace {
 constexpr size_t kEncIVBytes = 12;
 constexpr size_t kEncTagBytes = 16;
+
+uint32_t effective_stored(const packfmt::ChunkLoc& loc) {
+  return loc.storedLength ? loc.storedLength : loc.length;
+}
 } // namespace
+
+void ThrowChunkDecompressFailed(const packfmt::ChunkLoc& loc, bool afterDecrypt) {
+  const uint32_t stored = effective_stored(loc);
+  std::string msg =
+      "Decompress chunk failed (XPRESS): payload could not be decoded after reading the backup pack.";
+  msg += afterDecrypt ? " Decryption succeeded; the ciphertext is plausible but plaintext is not valid XPRESS; "
+                         "often a truncated or overwritten pack file or a mismatched repo copy."
+                       : " This usually indicates corrupt pack bytes, wrong offset in the index, or an incomplete SMB/mirror sync.";
+  msg += " Re-copy the repo, compare pack file sizes/hashes against the source, run verify on Windows if possible, or try --best-effort for gaps.";
+  msg += " packId=" + std::to_string(loc.packId) + " offset=" + std::to_string(loc.offset) +
+         " storedBytes=" + std::to_string(stored) + " uncompressedChunk=" + std::to_string(loc.length) + ".";
+  throw std::runtime_error(msg);
+}
 
 void ReadChunkPayload(std::ifstream& pack, const packfmt::ChunkLoc& loc, uint8_t* outPlain,
                       const uint8_t* decryptionKey32) {
@@ -47,7 +65,7 @@ void ReadChunkPayload(std::ifstream& pack, const packfmt::ChunkLoc& loc, uint8_t
     plainStoredLen = cipherLen;
     if (plainStoredLen < loc.length) {
       if (!xpress::DecompressHuffman(plainBuf.data(), plainStoredLen, outPlain, loc.length))
-        throw std::runtime_error("Decompress chunk failed");
+        ThrowChunkDecompressFailed(loc, true);
     } else {
       std::memcpy(outPlain, plainBuf.data(), loc.length);
     }
@@ -58,7 +76,7 @@ void ReadChunkPayload(std::ifstream& pack, const packfmt::ChunkLoc& loc, uint8_t
     std::vector<uint8_t> tmp(stored);
     read_all(tmp.data(), stored);
     if (!xpress::DecompressHuffman(tmp.data(), stored, outPlain, loc.length))
-      throw std::runtime_error("Decompress chunk failed");
+      ThrowChunkDecompressFailed(loc, false);
   } else {
     read_all(outPlain, loc.length);
   }

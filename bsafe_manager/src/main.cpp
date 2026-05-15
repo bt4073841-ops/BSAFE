@@ -66,6 +66,8 @@ namespace fs = std::filesystem;
 #ifndef BSAFE_VERSION_STR
 #define BSAFE_VERSION_STR "0.1.0.0"
 #endif
+
+static void restrict_credentials_file_acl(const fs::path& path);
 static constexpr const char* kVersion = BSAFE_VERSION_STR;
 static constexpr const char* kDefaultLicensingPortalBase = "https://www.bsafesoft.com";
 
@@ -1032,7 +1034,11 @@ static std::wstring load_or_generate_pfx_password(const fs::path& dataDir) {
   std::error_code ec;
   fs::create_directories(dataDir, ec);
   std::ofstream f(passPath, std::ios::binary | std::ios::trunc);
-  if (f) f << pw;
+  if (f) {
+    f << pw;
+    f.close();
+    restrict_credentials_file_acl(passPath);
+  }
   return std::wstring(pw.begin(), pw.end());
 }
 
@@ -2815,6 +2821,19 @@ static std::string get_session_cookie_token(const HttpRequest& req, bool tlsEnab
   return token;
 }
 
+static bool dashboard_origin_allowed(const HttpRequest& req, bool tlsEnabled) {
+  auto originIt = req.headers.find("origin");
+  if (originIt == req.headers.end()) return false;
+  auto hostIt = req.headers.find("host");
+  if (hostIt == req.headers.end()) return false;
+  std::string origin = ascii_lower_copy(trim_copy(originIt->second));
+  std::string host = ascii_lower_copy(trim_copy(hostIt->second));
+  if (origin.empty() || host.empty()) return false;
+  while (!origin.empty() && origin.back() == '/') origin.pop_back();
+  const std::string expected = std::string(tlsEnabled ? "https://" : "http://") + host;
+  return origin == expected;
+}
+
 static std::string query_param(const std::string& path, const std::string& key) {
   size_t q = path.find('?');
   if (q == std::string::npos) return "";
@@ -3040,6 +3059,7 @@ static bool save_portal_account(ServerState& st) {
     if (!out.flush()) return false;
   }
   fs::rename(tmp, p, ec);
+  if (!ec) restrict_credentials_file_acl(p);
   return !ec;
 }
 
@@ -3722,6 +3742,7 @@ static bool write_jsonl_lines_atomic(const fs::path& p, const std::vector<std::s
     f.flush();
     if (!f.good()) return false;
   }
+  restrict_credentials_file_acl(tmp);
   fs::rename(tmp, p, ec);
   if (ec) {
     ec.clear();
@@ -3734,6 +3755,7 @@ static bool write_jsonl_lines_atomic(const fs::path& p, const std::vector<std::s
     fs::remove(tmp, ec2);
     return false;
   }
+  restrict_credentials_file_acl(p);
   return true;
 }
 
@@ -4583,6 +4605,28 @@ static size_t remove_agent_logs_for_agent(ServerState& st, const std::string& ma
   return removed;
 }
 
+static size_t remove_agent_alert_logs_scoped(ServerState& st, const Session& session) {
+  std::lock_guard<std::mutex> lock(st.mtx);
+  auto lines = read_state_kind_lines(st, "agent_log");
+  std::vector<std::string> kept;
+  kept.reserve(lines.size());
+  size_t removed = 0;
+  for (const auto& json : lines) {
+    std::string level = ascii_lower_copy(trim_copy(jget_str(json, "level")));
+    bool isAlert = (level == "warning" || level == "error");
+    if (isAlert) {
+      std::string machine = trim_copy(jget_str(json, "machine"));
+      if (user_can_access_machine(st, session, machine)) {
+        ++removed;
+        continue;
+      }
+    }
+    kept.push_back(json);
+  }
+  if (removed > 0) write_state_kind_lines(st, "agent_log", kept);
+  return removed;
+}
+
 static std::string load_reports_json(ServerState& st) {
   std::lock_guard<std::mutex> lock(st.mtx);
   auto lines = read_state_kind_lines(st, "report");
@@ -5224,9 +5268,9 @@ static bool check_api_key(const ServerState& st, const HttpRequest& req) {
 //   3. if a per-agent token has already been issued for that machine, regular
 //      calls must carry a matching X-Agent-Token. Wrong tokens are REJECTED
 //      (no silent rotation, see D4).
-//   4. allow `bootstrap` callers (register/heartbeat) to proceed without a
-//      token so an agent that lost local registry state can recover its token
-//      using the connection key. Presenting a wrong token is still rejected.
+//   4. allow token recovery only when a bootstrap caller presents an
+//      admin-issued X-Pairing-Secret. The fleet API key alone must not recover
+//      an existing machine's token. Presenting a wrong token is still rejected.
 //
 // Returns true on success; on failure populates `out` with the error response
 // the caller should return.
@@ -5234,10 +5278,13 @@ struct AgentAuthOutcome {
   bool ok = false;
   HttpResponse error;
   std::string machine;     // canonicalized (trimmed) machine name on success
+  bool needsEnrollment = false; // true when no token exists and bootstrap may mint one
 };
 
 // Forward declarations for token helpers used below.
 static bool verify_agent_token(ServerState& st, const std::string& machine, const std::string& token);
+static bool consume_agent_enrollment(ServerState& st, const std::string& machine,
+                                     const std::string& presentedSecret);
 
 static AgentAuthOutcome require_agent_auth(ServerState& st, const HttpRequest& req, bool allowBootstrap) {
   AgentAuthOutcome r;
@@ -5265,10 +5312,15 @@ static AgentAuthOutcome require_agent_auth(ServerState& st, const HttpRequest& r
 
   if (hasStoredToken) {
     if (presented.empty()) {
-      if (!allowBootstrap) {
-        runtime_log(st.dataDir, "REST: missing agent token for " + machine + " on non-bootstrap endpoint");
+      std::string pairingSecret;
+      if (allowBootstrap) {
+        auto secIt = req.headers.find("x-pairing-secret");
+        if (secIt != req.headers.end()) pairingSecret = trim_copy(secIt->second);
+      }
+      if (!allowBootstrap || !consume_agent_enrollment(st, machine, pairingSecret)) {
+        runtime_log(st.dataDir, "REST: missing agent token for " + machine + " (pairing secret required for recovery)");
         r.error = json_error(401, "Unauthorized",
-                             "Agent token missing. Call /api/heartbeat or /api/register first so the agent can recover.");
+                             "Agent token missing. Administrator must issue a pairing secret to recover this machine.");
         return r;
       }
     } else if (!verify_agent_token(st, machine, presented)) {
@@ -5296,6 +5348,7 @@ static AgentAuthOutcome require_agent_auth(ServerState& st, const HttpRequest& r
                            "Agent token presented but server has no record. An administrator must re-enroll this machine.");
       return r;
     }
+    r.needsEnrollment = true;
   }
   r.ok = true;
   r.machine = machine;
@@ -5399,31 +5452,38 @@ enum class EnrollmentPolicy { PairingRequired, Tofu };
 
 static EnrollmentPolicy load_enrollment_policy_once() {
   static std::once_flag once;
-  static EnrollmentPolicy policy = EnrollmentPolicy::PairingRequired;
-  static bool warned = false;
+  static EnrollmentPolicy policy = EnrollmentPolicy::Tofu;
   std::call_once(once, []() {
+    // Default TOFU: installer and Agent GUI only collect URL + API key; first
+    // successful /api/register or /api/heartbeat (or WS connect) enrolls the
+    // machine id. Enterprises set BSAFE_ENROLLMENT_POLICY=pairing-required
+    // and deploy POST /api/agents/enroll secrets (optional MANAGER_PAIRING_SECRET on MSI).
+    policy = EnrollmentPolicy::Tofu;
     char buf[64] = {};
     DWORD n = GetEnvironmentVariableA("BSAFE_ENROLLMENT_POLICY", buf, (DWORD)sizeof(buf));
-    if (n == 0 || n >= sizeof(buf)) return;
-    std::string v(buf, buf + n);
-    std::transform(v.begin(), v.end(), v.begin(),
-                   [](unsigned char c) { return (char)std::tolower(c); });
-    v.erase(0, v.find_first_not_of(" \t\r\n"));
-    v.erase(v.find_last_not_of(" \t\r\n") + 1);
-    if (v == "tofu" || v == "trust-on-first-use" || v == "legacy") {
-      policy = EnrollmentPolicy::Tofu;
-    } else if (v == "pairing-required" || v == "strict" || v == "" ) {
-      policy = EnrollmentPolicy::PairingRequired;
+    if (n > 0 && n < sizeof(buf)) {
+      std::string v(buf, buf + n);
+      std::transform(v.begin(), v.end(), v.begin(),
+                     [](unsigned char c) { return (char)std::tolower(c); });
+      v.erase(0, v.find_first_not_of(" \t\r\n"));
+      v.erase(v.find_last_not_of(" \t\r\n") + 1);
+      if (v.empty()) {
+        policy = EnrollmentPolicy::Tofu;
+      } else if (v == "pairing-required" || v == "strict") {
+        policy = EnrollmentPolicy::PairingRequired;
+      } else if (v == "tofu" || v == "trust-on-first-use" || v == "legacy") {
+        policy = EnrollmentPolicy::Tofu;
+      } else {
+        policy = EnrollmentPolicy::PairingRequired;
+      }
+    }
+    if (policy == EnrollmentPolicy::Tofu) {
+      std::cerr << "BSAFE Manager: trust-on-first-use enrollment (default). New agents enroll with API key + machine id.\n"
+                   "            Set BSAFE_ENROLLMENT_POLICY=pairing-required to require pairing secrets from POST /api/agents/enroll.\n";
+    } else {
+      std::cerr << "BSAFE Manager: pairing-required enrollment (BSAFE_ENROLLMENT_POLICY). Agents need a one-time pairing secret.\n";
     }
   });
-  if (policy == EnrollmentPolicy::Tofu && !warned) {
-    warned = true;
-    std::cerr << "WARNING: BSAFE_ENROLLMENT_POLICY=tofu is set. The manager will\n"
-                 "         auto-mint agent tokens on first WS connect for ANY machine\n"
-                 "         ID that has the API key. This is the legacy behaviour and\n"
-                 "         is documented as a P1 finding (audit 2026-04 W2.2). Use\n"
-                 "         POST /api/agents/enroll for new agents instead.\n";
-  }
   return policy;
 }
 
@@ -5557,19 +5617,27 @@ static bool consume_agent_enrollment(ServerState& st, const std::string& machine
   return true;
 }
 
-// Auto-register an agent on its first heartbeat if it isn't already in the
-// persisted agent list.  Tracked per manager session so the disk check only
-// happens once per machine.
-static void ensure_agent_registered(ServerState& st, const std::string& machine, const std::string& heartbeatJson) {
-  static std::mutex s_mtx;
-  static std::unordered_map<std::string, bool> s_seen;
-  std::string key = machine;
-  for (auto& c : key) c = (char)tolower((unsigned char)c);
-  {
-    std::lock_guard<std::mutex> lock(s_mtx);
-    if (s_seen.count(key)) return;
-    s_seen[key] = true;
+static bool require_http_bootstrap_enrollment(ServerState& st, const HttpRequest& req,
+                                              const std::string& machine, HttpResponse& errorOut) {
+  if (load_enrollment_policy_once() == EnrollmentPolicy::Tofu) return true;
+  std::string pairingSecret;
+  auto h = req.headers.find("x-pairing-secret");
+  if (h != req.headers.end()) pairingSecret = trim_copy(h->second);
+  if (pairingSecret.empty()) pairingSecret = trim_copy(jget_str(req.body, "pairing_secret"));
+  if (!consume_agent_enrollment(st, machine, pairingSecret)) {
+    runtime_log(st.dataDir, "HTTP bootstrap rejected for " + machine + " (missing or invalid pairing secret)");
+    errorOut = json_error(401, "Unauthorized", "Pairing secret required for first-time agent enrollment.");
+    return false;
   }
+  runtime_log(st.dataDir, "HTTP bootstrap enrollment accepted for " + machine);
+  return true;
+}
+
+// Auto-register an agent on heartbeat if it isn't already in the persisted
+// agent list. Always re-check disk state: admins can delete/disconnect an
+// agent while the Manager is running, and a reinstall/re-enroll must be able
+// to add the same machine id back without restarting the Manager.
+static void ensure_agent_registered(ServerState& st, const std::string& machine, const std::string& heartbeatJson) {
   bool exists = false;
   {
     std::lock_guard<std::mutex> lock(st.mtx);
@@ -5689,7 +5757,8 @@ static void ws_process_ack(ServerState& st, const std::string& json, const std::
     }
   }
   if (!machine.empty())
-    dash_broadcast_for_machine(st, machine, "{\"type\":\"agent_ack\",\"machine\":\"" + json_escape(machine) + "\",\"payload\":" + json + "}");
+    dash_broadcast_for_machine(st, machine, "{\"type\":\"agent_ack\",\"machine\":\"" + json_escape(machine) +
+                                        "\",\"payload\":" + mask_secret_fields(json) + "}");
 }
 
 static void ws_process_result(ServerState& st, const std::string& json, const std::string& authedMachine) {
@@ -5724,7 +5793,8 @@ static void ws_process_result(ServerState& st, const std::string& json, const st
     }
   }
   if (!machine.empty())
-    dash_broadcast_for_machine(st, machine, "{\"type\":\"agent_result\",\"machine\":\"" + json_escape(machine) + "\",\"payload\":" + json + "}");
+    dash_broadcast_for_machine(st, machine, "{\"type\":\"agent_result\",\"machine\":\"" + json_escape(machine) +
+                                        "\",\"payload\":" + mask_secret_fields(json) + "}");
 }
 
 static bool handle_dashboard_websocket(ServerState& st, Connection& conn, const HttpRequest& req);
@@ -5738,16 +5808,15 @@ static bool handle_websocket(ServerState& st, Connection& conn, const HttpReques
   if (req.path == "/ws/dashboard") return handle_dashboard_websocket(st, conn, req);
   if (req.path != "/ws/agent") return false;
 
-  // Authenticate with API key (shared key gates initial access)
-  if (!st.apiKey.empty()) {
-    auto keyIt = req.headers.find("x-api-key");
-    if (keyIt == req.headers.end() || !constant_time_eq(keyIt->second, st.apiKey)) {
-      HttpResponse err;
-      err.status = 403; err.statusText = "Forbidden";
-      err.body = "Invalid API key";
-      send_response(conn, err);
-      return true;
-    }
+  // Authenticate with API key (shared key gates initial access). Fail closed
+  // even if manager state is misconfigured with an empty API key.
+  auto apiKeyIt = req.headers.find("x-api-key");
+  if (st.apiKey.empty() || apiKeyIt == req.headers.end() || !constant_time_eq(apiKeyIt->second, st.apiKey)) {
+    HttpResponse err;
+    err.status = 403; err.statusText = "Forbidden";
+    err.body = "Invalid API key";
+    send_response(conn, err);
+    return true;
   }
 
   // Get machine identity from header
@@ -5791,10 +5860,10 @@ static bool handle_websocket(ServerState& st, Connection& conn, const HttpReques
   // POST /api/agents/<machine>/rotate-token, which intentionally invalidates
   // the prior credential.
   //
-  // SECURITY (W2.2): for an unknown machine ID (no stored token) the manager
-  // must NOT mint a fresh agent token unless the caller presents a matching
-  // X-Pairing-Secret previously issued via POST /api/agents/enroll. The legacy
-  // "trust on first use" behaviour is opt-in via BSAFE_ENROLLMENT_POLICY=tofu.
+  // SECURITY (W2.2): for an unknown machine ID (no stored token), strict
+  // enrollment requires a matching X-Pairing-Secret from POST /api/agents/enroll.
+  // Default Manager policy is trust-on-first-use (see load_enrollment_policy_once);
+  // set BSAFE_ENROLLMENT_POLICY=pairing-required on the Manager to enforce secrets.
   {
     std::string machineLower = ascii_lower_copy(machine);
     bool hasStoredToken = false;
@@ -5833,8 +5902,7 @@ static bool handle_websocket(ServerState& st, Connection& conn, const HttpReques
       } else {
         // tofu mode: legacy auto-mint, already warned at startup. Log every
         // first-connect so the audit trail still shows what was added.
-        runtime_log(st.dataDir, "WS: TOFU enrollment for new machine " + machine +
-                                   " (BSAFE_ENROLLMENT_POLICY=tofu)");
+        runtime_log(st.dataDir, "WS: TOFU enrollment for new machine " + machine);
       }
     }
   }
@@ -5980,6 +6048,14 @@ static bool handle_dashboard_websocket(ServerState& st, Connection& conn, const 
     HttpResponse err;
     err.status = 401; err.statusText = "Unauthorized";
     err.body = "Not logged in";
+    send_response(conn, err);
+    return true;
+  }
+
+  if (!dashboard_origin_allowed(req, st.tlsEnabled)) {
+    HttpResponse err;
+    err.status = 403; err.statusText = "Forbidden";
+    err.body = "Invalid WebSocket origin";
     send_response(conn, err);
     return true;
   }
@@ -6454,13 +6530,19 @@ static HttpResponse handle_request(ServerState& st, const HttpRequest& req) {
       runtime_log(st.dataDir, "Register rejected: " + machine + " unsupported protocol_version=" + std::to_string(agentProto));
       return protocol_version_error(agentProto);
     }
+    if (auth.needsEnrollment) {
+      HttpResponse enrollErr;
+      if (!require_http_bootstrap_enrollment(st, req, machine, enrollErr)) return enrollErr;
+    }
     save_agent(st, req.body);
     if (planName.empty()) planName = "default";
     runtime_log(st.dataDir, "Agent registered: " + machine + " plan=" + planName +
                             (agentProto > 0 ? (" proto=" + std::to_string(agentProto)) : ""));
+    std::string tok = get_or_create_agent_token(st, machine);
     std::string v = kVersion;
     std::ostringstream o;
     o << "{\"status\":\"ok\",\"server\":\"bsafe_manager\",\"version\":\"" << v << "\""
+      << ",\"agent_token\":\"" << json_escape(tok) << "\""
       << ",\"protocol_version_min\":" << kProtocolVersionMin
       << ",\"protocol_version_current\":" << kProtocolVersionCurrent << "}\n";
     return json_ok(o.str());
@@ -6610,6 +6692,10 @@ static HttpResponse handle_request(ServerState& st, const HttpRequest& req) {
       runtime_log(st.dataDir, "Heartbeat rejected: " + machine + " unsupported protocol_version=" + std::to_string(agentProto));
       return protocol_version_error(agentProto);
     }
+    if (auth.needsEnrollment) {
+      HttpResponse enrollErr;
+      if (!require_http_bootstrap_enrollment(st, req, machine, enrollErr)) return enrollErr;
+    }
     ensure_agent_registered(st, machine, req.body);
     bool licenseServerUnreachable = jget_bool(req.body, "license_server_unreachable", false);
     bool shouldQueueClear = false;
@@ -6690,6 +6776,10 @@ static HttpResponse handle_request(ServerState& st, const HttpRequest& req) {
     std::lock_guard<std::mutex> lock(st.cmdMtx);
     for (auto& c : st.commands) {
       if (c.id == cmdId) {
+        if (!iequals_ascii(c.machine, auth.machine)) {
+          runtime_log(st.dataDir, "REST: ack rejected for cmd " + cmdId + " from " + auth.machine + " (owned by " + c.machine + ")");
+          return json_error(403, "Forbidden", "Command belongs to another machine.");
+        }
         if (c.status == "pending") {
           c.ackCount++;
           c.status = "running";
@@ -6721,7 +6811,6 @@ static HttpResponse handle_request(ServerState& st, const HttpRequest& req) {
   if (req.method == "POST" && req.path.rfind("/api/commands/", 0) == 0 && req.path.find("/result") != std::string::npos) {
     auto auth = require_agent_auth(st, req, /*allowBootstrap=*/false);
     if (!auth.ok) return auth.error;
-    (void)auth.machine;
     size_t s = 14, e = req.path.find("/result");
     std::string cmdId = req.path.substr(s, e - s);
     std::string status = jget_str(req.body, "status");
@@ -6753,6 +6842,10 @@ static HttpResponse handle_request(ServerState& st, const HttpRequest& req) {
     std::lock_guard<std::mutex> lock(st.cmdMtx);
     for (auto& c : st.commands) {
       if (c.id == cmdId) {
+        if (!iequals_ascii(c.machine, auth.machine)) {
+          runtime_log(st.dataDir, "REST: result rejected for cmd " + cmdId + " from " + auth.machine + " (owned by " + c.machine + ")");
+          return json_error(403, "Forbidden", "Command belongs to another machine.");
+        }
         if (c.status == "completed" || c.status == "failed" || c.status == "expired") {
           c.resultCount++;
           c.duplicateResultCount++;
@@ -6940,6 +7033,14 @@ static HttpResponse handle_request(ServerState& st, const HttpRequest& req) {
     resp.contentType = "application/json";
     resp.body = load_agent_logs_json_scoped(st, session);
     return resp;
+  }
+
+  if (req.method == "DELETE" && req.path == "/api/agent_logs/alerts") {
+    if (!role_can_operate_agents(session.role)) return json_error(403, "Forbidden", "Operator access required.");
+    size_t removed = remove_agent_alert_logs_scoped(st, session);
+    audit_event(st.dataDir, "agent_alerts.clear", session.username, "agent_logs", "ok", "",
+                "removed=" + std::to_string(removed));
+    return json_ok("{\"status\":\"ok\",\"removed\":" + std::to_string(removed) + "}\n");
   }
 
   if (req.method == "GET" && req.path == "/api/agents") {
@@ -7260,7 +7361,7 @@ static HttpResponse handle_request(ServerState& st, const HttpRequest& req) {
   // POST /api/agents/enroll - create or rotate a pairing ticket for a machine.
   // Body: {"machine":"hostname-or-id","ttlSec":3600,"note":"..."}.
   // Returns the pairing secret exactly once; agents must present it in the
-  // X-Pairing-Secret header on their first WS connect.
+  // X-Pairing-Secret header on first connect or token recovery.
   if (req.method == "POST" && req.path == "/api/agents/enroll") {
     if (session.role != "admin" && session.role != "superadmin")
       return json_error(403, "Forbidden", "Admin access required.");
@@ -7280,18 +7381,6 @@ static HttpResponse handle_request(ServerState& st, const HttpRequest& req) {
     if (ttlSec > 7 * 24 * 3600) ttlSec = 7 * 24 * 3600; // cap at 7 days
     std::string note = trim_copy(jget_str(req.body, "note"));
     if (note.size() > 256) note.resize(256);
-    // Refuse to issue a ticket for a machine that already has a stored token;
-    // the admin must rotate that agent's token instead, so we never silently
-    // bypass the "no second identity for the same hostname" guarantee.
-    {
-      std::string key = ascii_lower_copy(machine);
-      std::lock_guard<std::mutex> lock(st.agentTokenMtx);
-      if (st.agentTokens.count(key) > 0) {
-        return json_error(409, "Conflict",
-                          "Machine already has an agent token. Use POST /api/agents/" +
-                          machine + "/rotate-token to issue a new one.");
-      }
-    }
     std::string secret = create_agent_enrollment(st, machine, ttlSec, session.username, note);
     audit_event(st.dataDir, "enroll_agent", session.username, machine, "ok", "",
                 "ttl=" + std::to_string(ttlSec));
@@ -7907,6 +7996,7 @@ static int run_manager_server(const ManagerRunOptions& opt) {
       std::ofstream of(keyFile, std::ios::trunc);
       if (of) of << st.apiKey << "\n";
     }
+    restrict_credentials_file_acl(keyFile);
   }
 
   // Ensure default admin user exists

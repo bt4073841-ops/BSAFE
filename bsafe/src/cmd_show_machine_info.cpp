@@ -6,6 +6,7 @@
 #include "bsafe_machine_output.h"
 #include "bsafe_net.h"
 #include "bsafe_repo.h"
+#include "cmd_escrow_helpers.h"
 
 #include <fstream>
 #include <iostream>
@@ -83,6 +84,7 @@ int cmd_show_machine_info(const Args& args) {
     if (args.repo.empty()) throw std::runtime_error(kRepoRequiredMsg);
 
     fs::path repoRoot(args.repo);
+    auto escrowUnlock = CmdEscrow::OpenUnlockIfRequested(args, repoRoot);
     fs::path manifestPath = ResolveManifestPath(repoRoot, args.manifestPath, args.at, args.useLatest);
 
     std::string machineInfo = read_machine_info_line(manifestPath);

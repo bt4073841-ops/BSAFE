@@ -103,6 +103,7 @@
     <ClCompile Include="..\bsafe\src\bsafe_preflight.cpp" />
     <ClCompile Include="..\bsafe\src\bsafe_report.cpp" />
     <ClCompile Include="..\bsafe\src\bsafe_repo.cpp" />
+    <ClCompile Include="..\bsafe\src\repo_recovery_escrow.cpp" />
     <ClCompile Include="..\bsafe\src\bsafe_rescue.cpp" />
     <ClCompile Include="..\bsafe\src\bsafe_recovery.cpp" />
     <ClCompile Include="..\bsafe\src\bsafe_settings.cpp" />

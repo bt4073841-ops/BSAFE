@@ -92,6 +92,41 @@ std::array<uint8_t, 32> DeriveKeyPbkdf2Sha256(const char* password, size_t passw
 #endif
 }
 
+bool Aes256GcmEncrypt(const uint8_t* key32, const uint8_t* iv12, const uint8_t* plain, size_t plainLen,
+                      uint8_t* cipherOut, uint8_t* tagOut16) {
+#ifndef BSAFE_HAVE_OPENSSL
+  (void)key32;
+  (void)iv12;
+  (void)plain;
+  (void)plainLen;
+  (void)cipherOut;
+  (void)tagOut16;
+  return false;
+#else
+  if (plainLen > 0xFFFFFFFFu) return false;
+  EVP_CIPHER_CTX* ctx = EVP_CIPHER_CTX_new();
+  if (!ctx) return false;
+  bool ok = false;
+  int len = 0;
+  int tot = 0;
+  if (EVP_EncryptInit_ex(ctx, EVP_aes_256_gcm(), nullptr, nullptr, nullptr) != 1) goto done;
+  if (EVP_CIPHER_CTX_ctrl(ctx, EVP_CTRL_GCM_SET_IVLEN, 12, nullptr) != 1) goto done;
+  if (EVP_EncryptInit_ex(ctx, nullptr, nullptr, key32, iv12) != 1) goto done;
+  if (EVP_EncryptUpdate(ctx, cipherOut, &len, plain, static_cast<int>(plainLen)) != 1) goto done;
+  tot = len;
+  {
+    int fin = 0;
+    if (EVP_EncryptFinal_ex(ctx, cipherOut + tot, &fin) != 1) goto done;
+    tot += fin;
+  }
+  if (EVP_CIPHER_CTX_ctrl(ctx, EVP_CTRL_GCM_GET_TAG, 16, tagOut16) != 1) goto done;
+  ok = (static_cast<size_t>(tot) == plainLen);
+done:
+  EVP_CIPHER_CTX_free(ctx);
+  return ok;
+#endif
+}
+
 bool Aes256GcmDecrypt(const uint8_t* key32, const uint8_t* iv12, const uint8_t* cipher, size_t cipherLen,
                       const uint8_t* tag16, uint8_t* plainOut) {
 #ifndef BSAFE_HAVE_OPENSSL

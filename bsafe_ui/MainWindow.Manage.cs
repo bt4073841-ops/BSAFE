@@ -42,7 +42,7 @@ public partial class MainWindow
 
     // ── License fields ──────────────────────────────────────────────────
     private readonly TextBox _licenseServerUrlBox = new();
-    private readonly TextBox _apiKeyBox = new();
+    private readonly PasswordBox _apiKeyBox = new();
     private readonly CheckBox _dontVerifyCheck = new()
     {
         Visibility = Visibility.Collapsed,
@@ -102,7 +102,7 @@ public partial class MainWindow
 
     // ── Manager fields ──────────────────────────────────────────────────
     private readonly TextBox _managerUrlBox = new() { Text = "https://localhost:8443" };
-    private readonly TextBox _managerApiKeyBox = new();
+    private readonly PasswordBox _managerApiKeyBox = new();
     private readonly CheckBox _managerIgnoreCertCheck = new()
     {
         Content = new TextBlock
@@ -128,6 +128,18 @@ public partial class MainWindow
         Visibility = Visibility.Collapsed
     };
     private string _lastManagerUrl = string.Empty;
+
+    // Recovery kit + escrow (files under %ProgramData%\BSAFE\Agent\Escrow)
+    private readonly TextBlock _recoveryKitStatusText = new()
+    {
+        Text = "",
+        FontSize = 12,
+        Foreground = new SolidColorBrush(System.Windows.Media.Color.FromArgb(180, 130, 140, 170)),
+        TextWrapping = TextWrapping.Wrap
+    };
+    private Button? _recoveryKitExportBtn;
+    private Button? _recoveryKitEscrowBtn;
+    private Button? _recoveryKitOpenFolderBtn;
 
     // ── Report email fields ─────────────────────────────────────────────
     private readonly TextBox _reportEmailTo = new();
@@ -186,7 +198,7 @@ public partial class MainWindow
                 },
                 _managerPlanNoteText,
                 Labeled("Manager URL", StyledInput(_managerUrlBox)),
-                Labeled("Connection Key", StyledInput(_managerApiKeyBox)),
+                Labeled("Connection Key", PasswordWithReveal(_managerApiKeyBox)),
                 Labeled("Manager HTTPS / TLS", _managerIgnoreCertCheck),
                 Row(
                     BtnSub("Save", async (_, _) => await SaveManagerSettingsAsync()),
@@ -196,7 +208,244 @@ public partial class MainWindow
                 _managerStatusText
             }
         }, 16, 14));
+        sp.Children.Add(GlassCard(BuildRecoveryKitCardContent(), 16, 14));
         return sp;
+    }
+
+    private static string AgentEscrowDirectory()
+        => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "BSAFE", "Agent", "Escrow");
+
+    private StackPanel BuildRecoveryKitCardContent()
+    {
+        _recoveryKitExportBtn = BtnSub("Export recovery kit", async (_, _) => await ExportRecoveryKitFromManageAsync());
+        _recoveryKitEscrowBtn = BtnSub("Create escrow file", async (_, _) => await CreateEscrowFromManageAsync());
+        _recoveryKitOpenFolderBtn = BtnSub("Open escrow folder", (_, _) => OpenAgentEscrowFolder());
+
+        return new StackPanel
+        {
+            Children =
+            {
+                new TextBlock
+                {
+                    Text = "Recovery kit and offline escrow help you recover if the Windows Credential Manager copy of the repo passphrase is lost. "
+                           + "Exports and escrow files are written under the machine-wide folder below (not inside the backup repo). "
+                           + "The escrow step only applies when backup encryption at rest is enabled. Store any generated recovery passphrase offline; it is not saved by BSAFE.",
+                    FontSize = 12,
+                    TextWrapping = TextWrapping.Wrap,
+                    Foreground = new SolidColorBrush(System.Windows.Media.Color.FromArgb(170, 140, 150, 180))
+                },
+                new TextBlock
+                {
+                    Text = AgentEscrowDirectory(),
+                    FontSize = 12,
+                    FontFamily = new FontFamily("Consolas"),
+                    TextWrapping = TextWrapping.Wrap,
+                    Foreground = new SolidColorBrush(System.Windows.Media.Color.FromArgb(200, 160, 200, 230)),
+                    Margin = new Thickness(0, 6, 0, 0)
+                },
+                _recoveryKitStatusText,
+                Row(_recoveryKitExportBtn, _recoveryKitEscrowBtn, _recoveryKitOpenFolderBtn)
+            }
+        };
+    }
+
+    private void OpenAgentEscrowFolder()
+    {
+        try
+        {
+            var dir = AgentEscrowDirectory();
+            Directory.CreateDirectory(dir);
+            Process.Start(new ProcessStartInfo { FileName = dir, UseShellExecute = true });
+        }
+        catch (Exception ex)
+        {
+            ShowFeedbackOnDispatcher("Could not open folder: " + ex.Message, true);
+        }
+    }
+
+    private static bool TryParseGeneratedRecoveryPassphrase(string output, out string passphrase)
+    {
+        passphrase = "";
+        if (string.IsNullOrWhiteSpace(output)) return false;
+        foreach (var raw in output.Replace("\r\n", "\n").Split('\n'))
+        {
+            var line = raw.TrimEnd('\r');
+            const string prefix = "GENERATED_RECOVERY_PASSPHRASE\t";
+            if (line.StartsWith(prefix, StringComparison.Ordinal))
+            {
+                passphrase = line[prefix.Length..].Trim();
+                return passphrase.Length > 0;
+            }
+        }
+        return false;
+    }
+
+    internal async Task RefreshRecoveryEscrowPanelAsync()
+    {
+        try
+        {
+            string repoHint = "(not set)";
+            string encHint = "n/a";
+            string credHint = "n/a";
+
+            var pathResp = await LocalIpcClient.RequestAsync(new IpcMessage { Verb = "get_backup_path" });
+            var repoPath = GetField(pathResp, "path")?.Trim() ?? "";
+            var canRepo = !string.IsNullOrEmpty(repoPath);
+            if (canRepo) repoHint = repoPath;
+
+            var encOn = false;
+            var hasCred = false;
+            if (canRepo)
+            {
+                var encResp = await LocalIpcClient.RequestAsync(new IpcMessage
+                {
+                    Verb = "repo_has_encryption_marker",
+                    Fields = { ["repo"] = repoPath }
+                });
+                encOn = string.Equals(GetField(encResp, "encrypted"), "1", StringComparison.Ordinal);
+                encHint = encOn ? "encrypted at rest" : "not encrypted";
+
+                var hasResp = await LocalIpcClient.RequestAsync(new IpcMessage
+                {
+                    Verb = "has_repo_encrypt_password",
+                    Fields = { ["repo"] = repoPath }
+                });
+                hasCred = string.Equals(GetField(hasResp, "has"), "1", StringComparison.Ordinal);
+                credHint = hasCred ? "repo passphrase stored for this agent" : "no stored repo passphrase on this agent";
+            }
+
+            _recoveryKitStatusText.Text =
+                $"Default backup repo: {repoHint}\n"
+                + $"Encryption: {encHint}. {credHint}.";
+
+            var licensed = _licenseActive;
+
+            if (_recoveryKitExportBtn != null)
+                _recoveryKitExportBtn.IsEnabled = licensed && canRepo;
+            if (_recoveryKitEscrowBtn != null)
+                _recoveryKitEscrowBtn.IsEnabled = licensed && canRepo && encOn && hasCred;
+        }
+        catch (Exception ex)
+        {
+            _recoveryKitStatusText.Text = "Could not load repo status (" + ex.Message + ").";
+            if (_recoveryKitExportBtn != null) _recoveryKitExportBtn.IsEnabled = false;
+            if (_recoveryKitEscrowBtn != null) _recoveryKitEscrowBtn.IsEnabled = false;
+        }
+    }
+
+    private async Task<(bool ok, string message, string output)> RunCliWithOutputAsync(string cliArgs)
+    {
+        if (_operationRunning)
+        {
+            ShowFeedbackOnDispatcher("Please wait, a task is still running...", false);
+            return (false, "Busy", "");
+        }
+        _operationRunning = true;
+        _busyRing.IsIndeterminate = true;
+        try
+        {
+            var req = new IpcMessage { Verb = "run_cli", Fields = { ["args"] = cliArgs } };
+            var resp = await LocalIpcClient.RequestAsync(req);
+            var ok = string.Equals(GetField(resp, "ok"), "1", StringComparison.Ordinal);
+            var message = GetField(resp, "message") ?? "";
+            var output = GetField(resp, "output") ?? "";
+            AppendOutput($"[{DateTime.Now:T}] [run_cli] {(ok ? "OK" : "ERROR")} {message}");
+            return (ok, message, output);
+        }
+        catch (Exception ex)
+        {
+            AppendOutput($"[{DateTime.Now:T}] [run_cli] ERROR {ex.Message}");
+            return (false, ex.Message, "");
+        }
+        finally
+        {
+            _busyRing.IsIndeterminate = false;
+            _operationRunning = false;
+            _statusText.Text = "Ready";
+        }
+    }
+
+    private async Task ExportRecoveryKitFromManageAsync()
+    {
+        if (!RequireLicense("Recovery kit export")) return;
+        var pathResp = await LocalIpcClient.RequestAsync(new IpcMessage { Verb = "get_backup_path" });
+        var repo = GetField(pathResp, "path")?.Trim() ?? "";
+        if (string.IsNullOrEmpty(repo))
+        {
+            ShowFeedbackOnDispatcher("Set a default backup location before exporting a recovery kit.", true);
+            return;
+        }
+
+        var root = AgentEscrowDirectory();
+        Directory.CreateDirectory(root);
+        var stamp = DateTime.UtcNow.ToString("yyyyMMdd_HHmmss", System.Globalization.CultureInfo.InvariantCulture);
+        var outDir = Path.Combine(root, "recovery_kit_" + stamp);
+
+        var args = $"recovery-kit export --repo \"{EscapeCliArg(repo)}\" --out \"{EscapeCliArg(outDir)}\" --recovery-label ui-manage";
+        _statusText.Text = "Exporting recovery kit...";
+        var (ok, message, _) = await RunCliWithOutputAsync(args);
+        if (ok)
+        {
+            ShowFeedbackOnDispatcher("Recovery kit exported to " + outDir, false);
+            AppendOutput($"[{DateTime.Now:T}] [recovery-kit] Wrote: {outDir}");
+        }
+        else
+        {
+            ShowFeedbackOnDispatcher(string.IsNullOrWhiteSpace(message) ? "Recovery kit export failed." : message, true);
+        }
+        await RefreshRecoveryEscrowPanelAsync();
+    }
+
+    private async Task CreateEscrowFromManageAsync()
+    {
+        if (!RequireLicense("Escrow file")) return;
+        var pathResp = await LocalIpcClient.RequestAsync(new IpcMessage { Verb = "get_backup_path" });
+        var repo = GetField(pathResp, "path")?.Trim() ?? "";
+        if (string.IsNullOrEmpty(repo))
+        {
+            ShowFeedbackOnDispatcher("Set a default backup location first.", true);
+            return;
+        }
+
+        var root = AgentEscrowDirectory();
+        Directory.CreateDirectory(root);
+        var stamp = DateTime.UtcNow.ToString("yyyyMMdd_HHmmss", System.Globalization.CultureInfo.InvariantCulture);
+        var outFile = Path.Combine(root, "recovery_escrow_" + stamp + ".bsescrow");
+
+        var args = "recovery-kit escrow-create --recovery-password-generate "
+                     + $"--repo \"{EscapeCliArg(repo)}\" --out \"{EscapeCliArg(outFile)}\"";
+        _statusText.Text = "Creating escrow file...";
+        var (ok, message, output) = await RunCliWithOutputAsync(args);
+
+        if (ok && TryParseGeneratedRecoveryPassphrase(output, out var phrase))
+        {
+            try
+            {
+                System.Windows.Clipboard.SetText(phrase);
+            }
+            catch
+            {
+                // clipboard may be unavailable
+            }
+            System.Windows.MessageBox.Show(
+                "Escrow file was written to:\n" + outFile + "\n\n"
+                + "A random recovery passphrase was generated and copied to the clipboard.\n"
+                + "Store this passphrase offline in a separate place from the .bsescrow file.\n\n"
+                + "Passphrase (also in Logs output):\n" + phrase,
+                "Escrow created",
+                MessageBoxButton.OK,
+                MessageBoxImage.Information);
+            AppendOutput($"[{DateTime.Now:T}] [recovery-kit] Escrow file: {outFile}");
+        }
+        else if (ok)
+        {
+            ShowFeedbackOnDispatcher("Escrow file created: " + outFile, false);
+        }
+        else
+        {
+            ShowFeedbackOnDispatcher(string.IsNullOrWhiteSpace(message) ? "Escrow create failed." : message, true);
+        }
+        await RefreshRecoveryEscrowPanelAsync();
     }
 
     /// <summary>HKLM\SOFTWARE\bsafe\Config ShowLicenseDontVerifyCert (REG_DWORD ≠ 0): show License tab TLS bypass checkbox.</summary>
@@ -229,7 +478,7 @@ public partial class MainWindow
     {
         var activateBtn = BtnSub("Activate", async (_, _) =>
         {
-            var licKey = _apiKeyBox.Text.Trim();
+            var licKey = _apiKeyBox.Password.Trim();
             if (string.IsNullOrWhiteSpace(licKey))
             {
                 AppendOutput($"[{DateTime.Now:T}] [license] License key is required.");
@@ -271,7 +520,7 @@ public partial class MainWindow
                     Foreground = new SolidColorBrush(System.Windows.Media.Color.FromArgb(180, 130, 140, 170))
                 },
                 Labeled("License server URL", StyledInput(_licenseServerUrlBox)),
-                Labeled("License Key", StyledInput(_apiKeyBox)),
+                Labeled("License Key", PasswordWithReveal(_apiKeyBox)),
                 _dontVerifyCheck,
                 Row(
                     activateBtn,
@@ -1312,7 +1561,7 @@ public partial class MainWindow
     private async Task SaveManagerSettingsAsync()
     {
         var url = _managerUrlBox.Text?.Trim() ?? string.Empty;
-        var apiKey = _managerApiKeyBox.Text?.Trim() ?? string.Empty;
+        var apiKey = _managerApiKeyBox.Password?.Trim() ?? string.Empty;
         var ignoreCert = _managerIgnoreCertCheck.IsChecked == true;
 
         if (string.IsNullOrWhiteSpace(url))
@@ -1369,7 +1618,7 @@ public partial class MainWindow
             if (ignoreCert) handler.ServerCertificateCustomValidationCallback = (_, _, _, _) => true;
 
             using var client = new System.Net.Http.HttpClient(handler) { Timeout = TimeSpan.FromSeconds(10) };
-            var apiKey = _managerApiKeyBox.Text?.Trim() ?? string.Empty;
+            var apiKey = _managerApiKeyBox.Password?.Trim() ?? string.Empty;
             if (!string.IsNullOrWhiteSpace(apiKey)) client.DefaultRequestHeaders.Add("X-API-Key", apiKey);
 
             var resp = await client.GetAsync(testUrl);
@@ -1420,7 +1669,7 @@ public partial class MainWindow
         _statusText.Text = "Clearing manager settings...";
         await ExecuteIpcAsync("run_cli", new() { ["args"] = "unset-server" });
         _managerUrlBox.Text = string.Empty;
-        _managerApiKeyBox.Text = string.Empty;
+        _managerApiKeyBox.Password = string.Empty;
         _managerIgnoreCertCheck.IsChecked = false;
         _managerStatusText.Text = "Manager settings cleared.";
         _managerStatusText.Foreground = new SolidColorBrush(System.Windows.Media.Color.FromArgb(200, 160, 170, 195));
@@ -1542,8 +1791,14 @@ public partial class MainWindow
             var resp = await LocalIpcClient.RequestAsync(new IpcMessage { Verb = "manager_status" });
             var hasManager = string.Equals(GetField(resp, "hasManager"), "1", StringComparison.Ordinal);
             var managerOnline = string.Equals(GetField(resp, "managerOnline"), "1", StringComparison.Ordinal);
+            var managerLastError = GetField(resp, "managerLastError") ?? string.Empty;
             _lastManagerUrl = GetField(resp, "managerUrl") ?? string.Empty;
             ApplyManagedStatusVisual(hasManager, managerOnline);
+            if (hasManager && !managerOnline && !string.IsNullOrWhiteSpace(managerLastError))
+            {
+                var shortErr = managerLastError.Length > 72 ? managerLastError.Substring(0, 69) + "..." : managerLastError;
+                _managedStatusText.Text = "Manager: connecting... - " + shortErr;
+            }
             if (!string.IsNullOrWhiteSpace(_lastManagerUrl))
                 _managerUrlBox.Text = _lastManagerUrl;
             else if (string.IsNullOrWhiteSpace(_managerUrlBox.Text))
@@ -1600,7 +1855,7 @@ public partial class MainWindow
         return new Dictionary<string, string>
         {
             ["server"] = server,
-            ["licenseKey"] = _apiKeyBox.Text.Trim(),
+            ["licenseKey"] = _apiKeyBox.Password.Trim(),
             ["channel"] = "stable",
             ["currentVersion"] = typeof(MainWindow).Assembly.GetName().Version?.ToString() ?? "0.1.0.0",
             ["managed"] = _managed ? "1" : "0"

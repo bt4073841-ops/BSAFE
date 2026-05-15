@@ -124,7 +124,7 @@ void read_chunk_from_open_pack(std::ifstream& pack, uint64_t& curPos, const pack
       throw std::runtime_error("Read pack failed");
     curPos += stored;
     if (!bsafe::xpress::DecompressHuffman(tmp.data(), stored, out, loc.length))
-      throw std::runtime_error("Decompress chunk failed");
+      bsafe::chunk_io::ThrowChunkDecompressFailed(loc, false);
   } else {
     if (!pack.read(reinterpret_cast<char*>(out), static_cast<std::streamsize>(loc.length)) ||
         static_cast<size_t>(pack.gcount()) != static_cast<size_t>(loc.length))

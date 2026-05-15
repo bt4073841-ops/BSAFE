@@ -106,6 +106,8 @@ uint64_t file_size_bytes(HANDLE h);
 
 void write_all(HANDLE h, const void* data, size_t len);
 void read_all(HANDLE h, void* data, size_t len); // exact or throw
+// Single ReadFile with transient network/share retries. On success, gotOut is bytes read (0 = EOF).
+void read_file_once_or_eof(HANDLE h, void* buf, DWORD requestSize, DWORD& gotOut);
 void flush_handle(HANDLE h);
 
 void set_file_size(HANDLE h, uint64_t size);

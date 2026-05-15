@@ -607,6 +607,16 @@ int cmd_uninstall_cleanup(const Args& args) {
     return 2;
   }
   Settings::DeleteAllBsafeCredentials();
+  HKEY h = nullptr;
+  if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, L"SOFTWARE\\bsafe", 0, KEY_READ | KEY_WRITE, &h) == ERROR_SUCCESS) {
+    RegDeleteTreeW(h, L"Config");
+    RegCloseKey(h);
+  }
+  wchar_t pd[MAX_PATH] = {};
+  if (SUCCEEDED(SHGetFolderPathW(nullptr, CSIDL_COMMON_APPDATA, nullptr, SHGFP_TYPE_CURRENT, pd))) {
+    std::error_code ec;
+    fs::remove_all(fs::path(pd) / L"BSAFE" / L"Updater", ec);
+  }
   return 0;
 }
 

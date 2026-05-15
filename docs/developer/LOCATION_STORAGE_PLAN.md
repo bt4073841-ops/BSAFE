@@ -2,7 +2,7 @@
 
 This document is the implementation roadmap for moving BSAFE from **path-only** destinations (local + UNC) to **typed locations** backed by a **storage abstraction**, so CLI, agent service, GUI, and recovery (including WinPE) can support the full tier list we care about without lying to users about what a “path” is.
 
-**Related:** [CREDENTIALS_AND_PASSWORDS.md](./CREDENTIALS_AND_PASSWORDS.md) (extend the same vault patterns for non-UNC secrets).
+**Related:** [CREDENTIALS_AND_PASSWORDS.html](./CREDENTIALS_AND_PASSWORDS.html) (extend the same vault patterns for non-UNC secrets).
 
 ---
 
@@ -62,7 +62,7 @@ Implementations:
 
 ### 3.3 Credential vault
 
-Extend patterns in [CREDENTIALS_AND_PASSWORDS.md](./CREDENTIALS_AND_PASSWORDS.md):
+Extend patterns in [CREDENTIALS_AND_PASSWORDS.html](./CREDENTIALS_AND_PASSWORDS.html):
 
 - **New target name prefixes** under `BSAFE:` per kind (e.g. `BSAFE:Location:<id>:oauth`, `BSAFE:Location:<id>:s3_keys`).
 - Same rule: **Credential Manager first**, DPAPI HKLM fallback for service scenarios.

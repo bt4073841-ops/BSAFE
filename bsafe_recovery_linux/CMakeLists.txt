@@ -44,6 +44,8 @@ add_executable(bsafe-recovery
   src/chunk_read_linux.cpp
   src/volume_reader_linux.cpp
   src/repo_crypto_linux.cpp
+  src/repo_escrow_linux.cpp
+  src/recovery_decryption_key_linux.cpp
 )
 
 target_include_directories(bsafe-recovery PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
@@ -66,6 +68,23 @@ endif()
 if(OpenSSL_FOUND)
   target_compile_definitions(bsafe-recovery PRIVATE BSAFE_HAVE_OPENSSL=1)
   target_link_libraries(bsafe-recovery PRIVATE OpenSSL::Crypto)
+endif()
+
+if(OpenSSL_FOUND)
+  add_executable(bsafe-recovery-escrow-selftest
+    test_escrow_roundtrip.cpp
+    src/repo_escrow_linux.cpp
+    src/repo_crypto_linux.cpp
+    src/sha256_linux.cpp
+  )
+  target_include_directories(bsafe-recovery-escrow-selftest PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
+  target_compile_definitions(bsafe-recovery-escrow-selftest PRIVATE BSAFE_HAVE_OPENSSL=1)
+  if(MSVC)
+    target_compile_options(bsafe-recovery-escrow-selftest PRIVATE /W3 /permissive-)
+  else()
+    target_compile_options(bsafe-recovery-escrow-selftest PRIVATE -Wall -Wextra -Wpedantic)
+  endif()
+  target_link_libraries(bsafe-recovery-escrow-selftest PRIVATE OpenSSL::Crypto)
 endif()
 
 install(TARGETS bsafe-recovery RUNTIME DESTINATION bin)
@@ -280,3 +299,13 @@ add_test(
           -DOUT_DIR=${CMAKE_CURRENT_BINARY_DIR}
           -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/ManifestTraversalGuardTest.cmake
 )
+
+if(OpenSSL_FOUND)
+  add_test(
+    NAME bsafe-recovery-escrow-selftest
+    COMMAND bsafe-recovery-escrow-selftest
+  )
+  set_tests_properties(bsafe-recovery-escrow-selftest PROPERTIES
+    PASS_REGULAR_EXPRESSION "OK escrow BSFRKE1 round-trip"
+  )
+endif()

@@ -571,6 +571,7 @@ Report::RegisterResult Report::TestAndRegister(const ServerConfig& cfg, const st
   // token may be empty on the very first registration.
   if (!machine.empty()) headers += L"X-Machine: " + widen(machine) + L"\r\n";
   if (!cfg.agentToken.empty()) headers += L"X-Agent-Token: " + widen(cfg.agentToken) + L"\r\n";
+  else if (!cfg.pairingSecret.empty()) headers += L"X-Pairing-Secret: " + widen(cfg.pairingSecret) + L"\r\n";
 
   BOOL sent = WinHttpSendRequest(hRequest, headers.c_str(), (DWORD)headers.size(),
                                  (LPVOID)body.data(), (DWORD)body.size(), (DWORD)body.size(), 0);
@@ -630,7 +631,7 @@ Report::RegisterResult Report::TestAndRegister(const ServerConfig& cfg, const st
     return res;
   }
 
-  // Parse response: {"status":"ok","server":"bsafe_manager","version":"..."}
+  // Parse response: {"status":"ok","server":"bsafe_manager","version":"...","agent_token":"..."}
   res.ok = true;
   // Extract version from response body
   size_t vpos = responseBody.find("\"version\":\"");
@@ -638,6 +639,12 @@ Report::RegisterResult Report::TestAndRegister(const ServerConfig& cfg, const st
     vpos += 11;
     size_t vend = responseBody.find('"', vpos);
     if (vend != std::string::npos) res.serverVersion = responseBody.substr(vpos, vend - vpos);
+  }
+  size_t tpos = responseBody.find("\"agent_token\":\"");
+  if (tpos != std::string::npos) {
+    tpos += 15;
+    size_t tend = responseBody.find('"', tpos);
+    if (tend != std::string::npos) res.agentToken = responseBody.substr(tpos, tend - tpos);
   }
   Log::Info("set-server", "Register test OK");
 
@@ -674,6 +681,32 @@ static std::string reg_read_string(HKEY h, const wchar_t* name) {
   if (RegQueryValueExW(h, name, nullptr, &type, (BYTE*)buf, &cb) == ERROR_SUCCESS && (type == REG_SZ || type == REG_EXPAND_SZ))
     return narrow(std::wstring(buf));
   return {};
+}
+
+static bool read_machine_server_config(Report::ServerConfig& out) {
+  HKEY h = nullptr;
+  if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, L"SOFTWARE\\bsafe\\Config", 0, KEY_READ, &h) != ERROR_SUCCESS) return false;
+  out.url = reg_read_string(h, L"ManagerServerUrl");
+  out.apiKey = reg_read_string(h, L"ManagerApiKey");
+  out.agentToken = reg_read_string(h, L"AgentToken");
+  std::string scv = reg_read_string(h, L"ManagerSkipCertVerify");
+  out.skipCertVerify = (scv == "1" || scv == "true");
+  RegCloseKey(h);
+  return !out.url.empty();
+}
+
+static bool read_effective_server_config(const fs::path& repoRoot, Report::ServerConfig& out) {
+  Report::ServerConfig repoCfg;
+  const bool hasRepo = !repoRoot.empty() && Report::ReadServerConfig(repoRoot, repoCfg);
+  const bool hasMachine = read_machine_server_config(out);
+  if (!hasMachine && hasRepo) {
+    out = repoCfg;
+    return !out.url.empty();
+  }
+  if (hasMachine && hasRepo && !repoCfg.url.empty() && repoCfg.url != out.url) {
+    out.url = repoCfg.url;
+  }
+  return !out.url.empty();
 }
 
 static bool read_report_email_registry(std::string& to, std::string& from, std::string& host, std::string& port, bool& useTls,
@@ -803,7 +836,7 @@ void Report::Submit(const fs::path& repoRoot, const RunReport& r) {
   try {
     if (!repoRoot.empty()) {
       ServerConfig cfg;
-      if (ReadServerConfig(repoRoot, cfg) && !cfg.url.empty()) {
+      if (read_effective_server_config(repoRoot, cfg) && !cfg.url.empty() && !cfg.apiKey.empty()) {
         HttpPushAsync(cfg.url, cfg.apiKey, Report::ToJson(r), cfg.skipCertVerify);
       }
     }
@@ -938,20 +971,15 @@ bool Report::ReadServerConfig(const fs::path& repoRoot, ServerConfig& out) {
 bool Report::WriteServerConfig(const fs::path& repoRoot, const ServerConfig& cfg) {
   std::string sec = "<server>\n";
   sec += "<url>" + xesc(cfg.url) + "</url>\n";
-  sec += "<apikey>" + xesc(cfg.apiKey) + "</apikey>\n";
-  if (!cfg.agentToken.empty()) sec += "<agent_token>" + xesc(cfg.agentToken) + "</agent_token>\n";
   if (cfg.skipCertVerify) sec += "<skip_cert_verify>1</skip_cert_verify>\n";
   sec += "</server>\n";
   return UpdateSectionInBst(repoRoot, "<server>", "</server>", sec);
 }
 
 bool Report::SaveAgentToken(const fs::path& repoRoot, const std::string& token) {
-  if (repoRoot.empty() || token.empty()) return false;
-  ServerConfig cfg;
-  if (!ReadServerConfig(repoRoot, cfg)) return false;
-  if (cfg.agentToken == token) return true;
-  cfg.agentToken = token;
-  return WriteServerConfig(repoRoot, cfg);
+  (void)repoRoot;
+  (void)token;
+  return true;
 }
 
 bool Report::ClearServerConfig(const fs::path& repoRoot) {
@@ -1059,7 +1087,7 @@ void Report::PushActivity(const fs::path& repoRoot, const ActivityEvent& ev) {
   try {
     if (repoRoot.empty()) return;
     ServerConfig cfg;
-    if (!ReadServerConfig(repoRoot, cfg) || cfg.url.empty()) return;
+    if (!read_effective_server_config(repoRoot, cfg) || cfg.url.empty() || cfg.apiKey.empty()) return;
     PushActivityDirect(cfg, ev);
   } catch (...) {}
 }

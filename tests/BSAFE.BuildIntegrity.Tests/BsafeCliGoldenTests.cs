@@ -93,6 +93,78 @@ public sealed class BsafeCliGoldenTests
     }
 
     [SkippableFact]
+    public void Bsafe_recovery_kit_help_recovery_kit_topic_prints_banner()
+    {
+        var exe = ReleaseBsafeExe;
+        Skip.IfNot(File.Exists(exe), $"Missing {exe}. Build Release|x64 first (MSBuild or CI).");
+
+        var (code, stdout, stderr) = Run(exe, "help", "recovery-kit");
+        Assert.Equal(0, code);
+        var combined = (stdout ?? string.Empty) + "\n" + (stderr ?? string.Empty);
+        Assert.Contains("RECOVERY-KIT", combined, StringComparison.Ordinal);
+        Assert.Contains("recovery-kit export", combined, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [SkippableFact]
+    public void Bsafe_recovery_kit_export_fixture_writes_recovery_kit_txt()
+    {
+        var exe = ReleaseBsafeExe;
+        Skip.IfNot(File.Exists(exe), $"Missing {exe}. Build Release|x64 first (MSBuild or CI).");
+        Assert.True(Directory.Exists(FixtureRepo), $"Missing fixture: {FixtureRepo}");
+
+        var tempDir = Path.Combine(Path.GetTempPath(), "bsafe_recovery_kit_ci_" + Guid.NewGuid().ToString("n"));
+        Directory.CreateDirectory(tempDir);
+        try
+        {
+            var (code, stdout, stderr) = Run(exe, "recovery-kit", "export", "--repo", FixtureRepo, "--out", tempDir);
+            Assert.Equal(0, code);
+
+            var kitPath = Path.Combine(tempDir, "recovery_kit.txt");
+            Assert.True(File.Exists(kitPath), $"Expected {kitPath}; stdout={stdout}\nstderr={stderr}");
+
+            var body = File.ReadAllText(kitPath);
+            Assert.Contains("BSAFE recovery kit metadata", body, StringComparison.OrdinalIgnoreCase);
+            Assert.Contains("recovery_kit.txt", stdout, StringComparison.OrdinalIgnoreCase);
+        }
+        finally
+        {
+            try { Directory.Delete(tempDir, recursive: true); } catch { /* best-effort */ }
+        }
+    }
+
+    [SkippableFact]
+    public void Bsafe_recovery_kit_escrow_create_plain_fixture_exits_nonzero()
+    {
+        var exe = ReleaseBsafeExe;
+        Skip.IfNot(File.Exists(exe), $"Missing {exe}. Build Release|x64 first (MSBuild or CI).");
+        Assert.True(Directory.Exists(FixtureRepo), $"Missing fixture: {FixtureRepo}");
+
+        var tempEscrow = Path.Combine(Path.GetTempPath(), $"bsafe_escrow_plain_{Guid.NewGuid():n}.bsescrow");
+        try
+        {
+            var (code, _, stderr) = Run(
+                exe,
+                "recovery-kit",
+                "escrow-create",
+                "--repo",
+                FixtureRepo,
+                "--out",
+                tempEscrow,
+                "--password",
+                "dummy_plain_repo_passphrase_ci_only",
+                "--recovery-password",
+                "recovery_ci_phase_secret_only");
+
+            Assert.NotEqual(0, code);
+            Assert.Contains("manifests/repo.encrypted", stderr ?? string.Empty, StringComparison.OrdinalIgnoreCase);
+        }
+        finally
+        {
+            try { if (File.Exists(tempEscrow)) File.Delete(tempEscrow); } catch { /* best-effort */ }
+        }
+    }
+
+    [SkippableFact]
     public void Bsafe_recovery_binary_exists_after_recovery_build()
     {
         var path = Path.GetFullPath(Path.Combine(RepoRoot, "artifacts", "native", "x64", "Recovery", "bsafe_recovery.exe"));

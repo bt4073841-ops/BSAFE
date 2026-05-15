@@ -5,6 +5,7 @@
 #include "bsafe_format.h"
 #include "bsafe_recovery.h"
 #include "bsafe_repo.h"
+#include "cmd_escrow_helpers.h"
 #include "bsafe_log.h"
 #include "bsafe_machine_output.h"
 #include "bsafe_net.h"
@@ -34,6 +35,7 @@ int cmd_get(const Args& args) {
     if (args.outPath.empty()) throw std::runtime_error("--out is required");
 
     fs::path repoRoot(args.repo);
+    auto escrowUnlock = CmdEscrow::OpenUnlockIfRequested(args, repoRoot);
     fs::path manifestPath = ResolveManifestPath(repoRoot, args.manifestPath, args.at, args.useLatest);
 
     const bool markerEncrypted = IsRepoEncrypted(repoRoot);
@@ -43,21 +45,24 @@ int cmd_get(const Args& args) {
     }
 
     std::string passwordSource = args.passwordSource;
-    if (markerEncrypted && passwordSource.empty()) {
+    bool passwordFromCredentialManager = false;
+    if (markerEncrypted && passwordSource.empty() && !escrowUnlock.has_value()) {
       std::wstring storedPass;
       if (Recovery::GetRepoEncryptPassword(repoRoot.wstring(), storedPass) && !storedPass.empty()) {
         passwordSource = narrow(storedPass);
+        passwordFromCredentialManager = true;
         SecureZeroMemory(storedPass.data(), storedPass.size() * sizeof(wchar_t));
         Log::Info("get", "Using encryption password from Windows Credential Manager.");
       }
     }
-    if (markerEncrypted && passwordSource.empty()) {
+    if (markerEncrypted && passwordSource.empty() && !escrowUnlock.has_value()) {
       throw std::runtime_error(
         "Repo is encrypted but no decryption key supplied (missing --password). "
-        "BSAFE does not prompt. Use --password env:VAR, --password file:path, --password stdin, or --password <literal>.");
+        "BSAFE does not prompt. Use --password env:VAR, --password file:path, --password stdin, or --password <literal>, "
+        "or offline unlock with --recovery-escrow (--escrow-file) and --recovery-password, or the same passphrase via --password.");
     }
 
-    if (!passwordSource.empty() && PasswordSourceIsLiteral(passwordSource) && markerEncrypted) {
+    if (!passwordFromCredentialManager && !passwordSource.empty() && PasswordSourceIsLiteral(passwordSource) && markerEncrypted) {
       Log::Warn("get", kPasswordCliWarn);
       if (!args.telemetryOutput) std::cerr << kPasswordCliWarn << "\n";
     }

@@ -578,6 +578,7 @@ int cmd_set_server(const Args& args) {
     if (cfg.url.empty()) throw std::runtime_error("--server-url is invalid");
     cfg.apiKey = args.serverApiKey;
     cfg.skipCertVerify = args.dontVerifyCert;
+    cfg.pairingSecret = args.serverPairingSecret;
 
     // Include the existing agent token only when saving the same Manager.
     // Sending a stale token to a different Manager makes that Manager reject
@@ -654,7 +655,7 @@ int cmd_set_server(const Args& args) {
     } else {
       std::cout << "\nDashboard server configured.\n"
                 << "  URL:     " << cfg.url << "\n"
-                << "  API key: " << cfg.apiKey << "\n"
+                << "  API key: [stored]\n"
                 << "  Config saved to HKLM\\SOFTWARE\\bsafe\\Config"
                 << (repoRoot.empty() ? "" : (" and " + narrow(Recovery::RepoDatabasePath(repoRoot).filename().wstring()))) << "\n";
     }

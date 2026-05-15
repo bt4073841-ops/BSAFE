@@ -8,6 +8,7 @@
 #include "bsafe_repo.h"
 #include "bsafe_net.h"
 #include "bsafe_virtual_volume.h"
+#include "cmd_escrow_helpers.h"
 #include "ntfs_reader.h"
 
 #include <windows.h>
@@ -383,6 +384,7 @@ int cmd_mount(const Args& args) {
 
     std::wstring repoNormalizedW = NormalizeUncPath(args.repo);
     fs::path repoRoot(repoNormalizedW);
+    auto escrowUnlock = CmdEscrow::OpenUnlockIfRequested(args, repoRoot);
     fs::path manifestPath = ResolveManifestPath(repoRoot, args.manifestPath, args.at, args.useLatest);
     std::wstring stem = manifest_stem(manifestPath);
 

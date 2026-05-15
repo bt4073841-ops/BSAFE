@@ -3,11 +3,11 @@
 #include "index_map_linux.hpp"
 #include "manifest_resolve.h"
 #include "parse_args.h"
+#include "recovery_decryption_key_linux.hpp"
 #include "repo_crypto_linux.hpp"
 #include "repo_paths.hpp"
 #include "verify_engine_linux.hpp"
 
-#include <array>
 #include <functional>
 #include <filesystem>
 #include <iostream>
@@ -31,32 +31,9 @@ int CmdVerifyLocal(const LinuxRecoveryArgs& args) {
           "Repo appears to contain encrypted chunks but repo.encrypted marker is missing or invalid. Repo is inconsistent "
           "and cannot be safely verified.");
     }
-    if (markerEncrypted && args.passwordSource.empty()) {
-      throw std::runtime_error(
-          "Repo is encrypted but no decryption key supplied (missing --password). "
-          "Use --password env:VAR, file:path, stdin, or a literal after --password.");
-    }
 
-    struct KeyHolder {
-      std::array<uint8_t, 32> key{};
-      bool loaded = false;
-      ~KeyHolder() {
-        if (loaded) bsafe::repo_crypto::SecureZero(key.data(), key.size());
-      }
-    } keyHolder;
-    const uint8_t* decKey = nullptr;
-    if (markerEncrypted) {
-      bsafe::repo_crypto::RepoEncryptionParams ep{};
-      if (!bsafe::repo_crypto::ReadRepoEncryptionParams(repoRoot, ep))
-        throw std::runtime_error("Repo encryption marker missing or invalid");
-      std::string pw = bsafe::repo_crypto::PasswordFromSource(args.passwordSource);
-      if (pw.empty()) throw std::runtime_error("Empty password from --password source");
-      keyHolder.key = bsafe::repo_crypto::DeriveKeyPbkdf2Sha256(pw.data(), pw.size(), ep.salt.data(), ep.salt.size(),
-                                                                ep.iterations);
-      keyHolder.loaded = true;
-      bsafe::repo_crypto::SecureZero(pw.data(), pw.size());
-      decKey = keyHolder.key.data();
-    }
+    bsafe::recovery_key_linux::KeyHolder keyHolder;
+    const uint8_t* decKey = bsafe::recovery_key_linux::ResolveEncryptedRepoKeyOrThrow(repoRoot, args, keyHolder);
 
     fs::path manifestPath =
         *bsafe::manifest::ResolveManifestSelection(repoRoot, args.manifestArg, args.atPrefix, args.useLatest);

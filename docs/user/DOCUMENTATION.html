@@ -164,6 +164,7 @@
       <li><a href="#examples">12. Examples</a></li>
       <li><a href="#troubleshooting">13. Troubleshooting</a></li>
       <li><a href="#recovery">14. Recovery features</a></li>
+      <li><a href="#recovery-kit-command">14b. Recovery kit and escrow (CLI)</a></li>
       <li><a href="#performance">15. Performance</a></li>
       <li><a href="#plans-licensing">16. Plans and licensing</a></li>
     </ul>
@@ -171,7 +172,7 @@
 
   <div class="card" style="margin-bottom:1.5rem;border:1px solid #26344d;border-radius:10px;padding:1rem 1.25rem;background:#162032">
     <h2 style="margin-top:0">GUI and operator guides</h2>
-    <p>Most users run <strong>BSAFE Agent</strong> (<code>bsafe_ui.exe</code>) and optional <strong>BSAFE Manager</strong> in the browser. Start with <a href="USER_GETTING_STARTED.html">Getting started</a>, the <a href="USER_CONFIGURATOR_REFERENCE.html">Agent UI map</a>, <a href="USER_LOCAL_MANAGER_GUIDE.html">Manager guide</a>, and <a href="USER_MANAGER_RECOVER_REMOTE.html">Manager recover and remote browsing</a>. The <strong>command reference below</strong> is the full <code>bsafe.exe</code> surface (including Server Core and automation).</p>
+    <p>Most users run <strong>BSAFE Agent</strong> (<code>bsafe_ui.exe</code>) and optional <strong>BSAFE Manager</strong> in the browser. Start with <a href="USER_GETTING_STARTED.html">Getting started</a>, the <a href="USER_CONFIGURATOR_REFERENCE.html">Agent UI map</a>, <a href="USER_LOCAL_MANAGER_GUIDE.html">Manager guide</a>, and <a href="USER_MANAGER_RECOVER_REMOTE.html">Manager recover and remote browsing</a>. Encrypted-repo break-glass: <a href="USER_RECOVERY_KIT_AND_ESCROW.html">Recovery kit and escrow</a>. The <strong>command reference below</strong> is the full <code>bsafe.exe</code> surface (including Server Core and automation).</p>
     <p>Screenshot automation: <code>tools/capture_bsafe_agent_screenshots.py</code> and <code>tools/README_DOC_SCREENSHOTS.md</code>.</p>
   </div>
 
@@ -250,6 +251,12 @@ bsafe.exe set-server --repo E:\backups --server-url https://dashboard-host:8443 
     <p>See <a href="DOCUMENTATION_SERVER.html">BSAFE Management Server documentation</a> for server setup, TLS certificates, and dashboard details.</p>
 
     <p><strong>Tips:</strong> Add <code>--resume</code> to backup for interrupt/resume support. Add <code>--gc-after</code> to run retention after each backup. Add <code>--telemetry</code> for structured output (scripting/GUI). Incrementals are automatic (only changed data is stored). The NTFS USN journal is used automatically to skip reading unchanged blocks.</p>
+
+    <h3>Recovery kit and escrow (encrypted repos)</h3>
+    <p>Export a non-secret checklist and optionally create an offline <code>.bsescrow</code> envelope for disaster recovery. See <a href="USER_RECOVERY_KIT_AND_ESCROW.html">Recovery kit and escrow (user guide)</a> and <a href="#recovery-kit-command">command reference below</a>. Quick examples:</p>
+    <pre><code>bsafe.exe recovery-kit export --repo E:\backups --out D:\kits\run1
+bsafe.exe recovery-kit escrow-create --repo E:\backups --out D:\escrow\pc.bsescrow --password env:BSAFE_REPO_PASS --recovery-password-generate
+bsafe.exe restore --repo E:\backups --latest --out D:\r.vhdx --recovery-escrow D:\escrow\pc.bsescrow --recovery-password env:BSAFE_ESCROW_PASS</code></pre>
   </div>
 
   <main>
@@ -271,6 +278,7 @@ bsafe.exe set-server --repo E:\backups --server-url https://dashboard-host:8443 
         <li><strong>Repack</strong> - Rewrite packs so only referenced chunks remain; reclaims space.</li>
         <li><strong>Diag</strong> - VSS testing, self-test, and readiness audit.</li>
         <li><strong>Report</strong> - View recent operation reports (backup, restore, verify, gc, repack). Reports are stored as JSON, written to the Windows Event Log, and pushed to a dashboard server if configured (see <a href="DOCUMENTATION_SERVER.html">server docs</a>).</li>
+        <li><strong>recovery-kit</strong> - Export a non-secret recovery checklist (<code>export</code>) or create an offline escrow file (<code>escrow-create</code>) for encrypted repos. See <a href="#recovery-kit-command">command reference</a> and <a href="USER_RECOVERY_KIT_AND_ESCROW.html">user guide</a>.</li>
         <li><strong>show-machine-info</strong> - Print machine_info (cores, arch, NICs/MACs, disks) from a manifest for use when creating a Hyper-V or planning restore.</li>
         <li><strong>Recovery</strong> - The repo database <code>bsafe.bst</code> (at repo root) stores machine identity, latest pointer, retention, and backup state. Backup writes details automatically; <code>put-details</code> and <code>get-details</code> manage them on demand.</li>
       </ul>
@@ -557,6 +565,15 @@ bsafe.exe diag audit [--repo &lt;path&gt;] [--telemetry]  # readiness check</cod
       <h3>list-disk-volumes</h3>
       <pre><code>bsafe.exe list-disk-volumes --repo &lt;path&gt; --disk-manifest &lt;file.bdm&gt;</code></pre>
       <p>Prints one tab-separated line per volume inside the disk manifest. Fields: <code>VOL</code>, manifest <code>.bsm</code> file name, volume label, file system, start offset, source size (bytes), backup stored (bytes). The <code>--disk-manifest</code> value is normalized to a bare <code>.bdm</code> file name under <code>repo/repo/disks/</code>. Shipped on full <code>bsafe.exe</code> and on <code>bsafe_recovery.exe</code> (WinPE). See <a href="../developer/bsafe/REPO_SNAPSHOT_AND_SIZE_REPORTING.html">developer: snapshot listing and sizes</a> for the exact format.</p>
+
+      <h3 id="recovery-kit-command">recovery-kit</h3>
+      <pre><code>bsafe.exe recovery-kit export --repo &lt;path&gt; --out &lt;directory&gt; [--recovery-label &lt;note&gt;]
+bsafe.exe recovery-kit escrow-create --repo &lt;path&gt; --out &lt;file.bsescrow&gt; --password &lt;repo secret&gt;
+    [--recovery-password &lt;vault secret&gt; | --recovery-password-generate]</code></pre>
+      <p><strong>export</strong> writes <code>recovery_kit.txt</code> with public crypto parameters and operator hints. For encrypted repos, supply the repo passphrase (<code>--password</code>), use Credential Manager storage on the agent, or combine with <code>--recovery-escrow</code> / <code>--escrow-file</code> when exporting metadata that requires reading encrypted BST (see <code>bsafe.exe help recovery-kit</code>).</p>
+      <p><strong>escrow-create</strong> needs an encrypted repo and a usable repo key. It writes a <code>.bsescrow</code> file; keep it separate from the recovery passphrase.</p>
+      <p><strong>Runtime unlock:</strong> <code>get</code>, <code>restore</code>, <code>verify</code>, <code>browse</code>, <code>mount</code>, <code>export-wim</code>, <code>repack</code>, and <code>show-machine-info</code> accept <code>--recovery-escrow</code> (or <code>--escrow-file</code>) and <code>--recovery-password</code>. If you set an escrow file and omit <code>--recovery-password</code>, the envelope passphrase may be taken from <code>--password</code> (see help).</p>
+      <p>BSAFE Agent (<strong>Manage</strong> tab) runs a constrained subset of <code>recovery-kit</code> through the Windows service; see <a href="USER_RECOVERY_KIT_AND_ESCROW.html">user guide</a>.</p>
 
       <h3>show-machine-info</h3>
       <pre><code>bsafe.exe show-machine-info --repo &lt;path&gt; [--latest | --manifest &lt;file&gt; | --at &lt;prefix&gt;] [--telemetry]</code></pre>
@@ -851,7 +868,8 @@ bsafe.exe add-user --name &lt;destination&gt; --user ... --pass ...  # credentia
         <li>UNC credentials (for backup/restore to network shares) are stored in Windows Credential Manager. Passwords are never stored in the registry.</li>
         <li><code>repo.lock</code> ensures only one process uses a repo at a time. Stale locks (dead PID) are auto-removed.</li>
       </ul>
-    </section>
+      <h3>Recovery kit and offline escrow</h3>
+      <p>For encrypted repositories, <code>recovery-kit export</code> writes operator metadata (no repo secrets). <code>recovery-kit escrow-create</code> wraps the repo symmetric key in a <code>.bsescrow</code> file protected by a separate recovery passphrase. Runtime commands accept <code>--recovery-escrow</code> (alias <code>--escrow-file</code>) and <code>--recovery-password</code> with the same sourcing as <code>--password</code>. End-user guide: <a href="USER_RECOVERY_KIT_AND_ESCROW.html">USER_RECOVERY_KIT_AND_ESCROW.html</a>. Developer detail: <a href="../developer/CREDENTIALS_AND_PASSWORDS.html">CREDENTIALS_AND_PASSWORDS.html</a>.</p>
 
     <hr>
     <section id="exit-codes">
@@ -1050,6 +1068,10 @@ bsafe.exe get-details --repo E:\backups</code></pre>
     <hr>
     <section id="recovery">
       <h2>14. Recovery features</h2>
+
+      <h3>Recovery kit and escrow (encrypted repos)</h3>
+      <p>Use <code>recovery-kit export</code> for a non-secret operator checklist and <code>recovery-kit escrow-create</code> for a <code>.bsescrow</code> offline envelope. On the desktop agent, the <strong>Manage</strong> tab runs supported subcommands through the service into <code>%ProgramData%\BSAFE\Agent\Escrow</code>. See <a href="USER_RECOVERY_KIT_AND_ESCROW.html">Recovery kit and escrow</a> and <a href="#recovery-kit-command">section 6 (recovery-kit)</a>.</p>
+
       <h3>Dedicated PE recovery binary</h3>
       <p>BSAFE includes a dedicated recovery build target that produces <code>bsafe_recovery.exe</code> (Configuration: <code>Recovery|x64</code>). This binary is compile-time stripped to recovery-safe commands and is intended for WinPE or break-glass restore environments.</p>
       <p><strong>Available commands in bsafe_recovery.exe:</strong> <code>restore</code>, <code>list</code>, <code>verify</code>, <code>get</code>, <code>help</code>, <code>version</code> (recovery ISO SKU; no <code>backup</code>). Full <code>bsafe.exe</code> with <code>--recovery-mode</code> can also run <code>backup</code> without a license check.</p>
@@ -1116,7 +1138,7 @@ bsafe.exe plan-run --repo E:\backups --name os-c
 bsafe.exe backup --repo E:\backups --plan os-c</code></pre>
 
       <h3>License requirement and activation</h3>
-      <p><strong>Standard agent (bsafe.exe):</strong> <code>backup</code>, <code>gc</code>, <code>repack</code>, <code>mount</code>, <code>status</code>, <code>report</code>, and most other mutating or operational commands require an activated machine license. <strong>Recovery-side read-only commands</strong> (<code>restore</code>, <code>list</code>, <code>verify</code>, <code>get</code>, <code>browse</code>, <code>export-wim</code>, <code>repo-preview</code>, <code>list-disk-volumes</code>) do not require a license: using an existing repository implies a prior licensed backup. <code>help</code> and <code>version</code> never require a license.</p>
+      <p><strong>Standard agent (bsafe.exe):</strong> <code>backup</code>, <code>gc</code>, <code>repack</code>, <code>mount</code>, <code>status</code>, <code>report</code>, <code>recovery-kit</code>, and most other mutating or operational commands require an activated machine license. <strong>Recovery-side read-only commands</strong> (<code>restore</code>, <code>list</code>, <code>verify</code>, <code>get</code>, <code>browse</code>, <code>export-wim</code>, <code>repo-preview</code>, <code>list-disk-volumes</code>) do not require a license: using an existing repository implies a prior licensed backup. <code>help</code> and <code>version</code> never require a license.</p>
       <p><strong>Recovery mode (<code>--recovery-mode</code>):</strong> extends the same idea to <code>backup</code> without a license check, for WinPE and break-glass scenarios. A normal desktop session should still activate to run <code>backup</code> without <code>--recovery-mode</code>.</p>
       <p>The license is <strong>bound to the current machine</strong> (Windows computer name). Copying the repo to another PC does not allow that PC to use the same license; the client detects the machine mismatch and refuses to run. Refresh requests send the current machine id so the server can reject cloned installs.</p>
       <p>BSAFE activates against the licensing server, caches the entitlement in the Windows registry (machine-wide cache key), and enforces policy locally. This supports service installs and temporary offline operation until the token nears expiry.</p>
@@ -1145,6 +1167,7 @@ bsafe.exe license-refresh</code></pre>
         <li><code>backup --disk</code> requires licensed bare metal permission</li>
         <li><code>backup --delta</code> requires licensed delta permission</li>
         <li><code>backup --encrypt</code> requires licensed encryption permission</li>
+        <li><code>recovery-kit</code> requires an active license (same class as backup operations when run from the standard agent)</li>
         <li><code>poll-server</code> requires licensed remote command permission</li>
         <li>Repo size is limited by entitlement <code>maxRepoBytes</code></li>
         <li><code>--recovery-mode</code> skips license checks for allowed commands (restore/backup against an existing repo).</li>

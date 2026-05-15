@@ -38,10 +38,9 @@ void SaveCatalogToRepo(const fs::path& repoRoot, const std::string& manifestStem
 // build the catalog from the volume image and persist the result so the next
 // call hits the fast path.
 //
-// `passwordSource` is the same string accepted by --password (env:VAR,
-// file:path, stdin, or a literal); pass an empty string for unencrypted
-// repos. The function detects whether the repo is encrypted and either
-// requires or refuses the password accordingly.
+// `passwordSource` is used only when the repo is encrypted and `decryptionKeyIfEncrypted` is null
+// (PBKDF path). When `decryptionKeyIfEncrypted` is non-null, that key is used and `passwordSource`
+// may be empty. Pass empty password for unencrypted repos with null key.
 //
 // On success returns true and populates `out`. On failure throws with a
 // detailed diagnostic (including the ComposeMissingCatalogError text when
@@ -50,6 +49,7 @@ void SaveCatalogToRepo(const fs::path& repoRoot, const std::string& manifestStem
 bool LoadOrBuildCatalog(const fs::path& repoRoot,
                         const fs::path& manifestPath,
                         const std::string& passwordSource,
+                        const uint8_t* decryptionKeyIfEncrypted,
                         bool bestEffort,
                         FileCatalog& out);
 

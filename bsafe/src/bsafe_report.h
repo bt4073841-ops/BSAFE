@@ -72,6 +72,8 @@ struct ServerConfig {
   // every subsequent /api/* request so the manager can authenticate that the
   // request really came from the previously-enrolled agent for this machine.
   std::string agentToken;
+  // Transient first-enrollment secret. It is never written to bsafe.bst.
+  std::string pairingSecret;
 };
 
 // Persist the agent_token issued by the manager (typically via /api/heartbeat
@@ -90,6 +92,7 @@ bool ClearServerConfig(const fs::path& repoRoot);
 struct RegisterResult {
   bool ok = false;
   std::string serverVersion;
+  std::string agentToken;
   std::string errorMsg;
 };
 RegisterResult TestAndRegister(const ServerConfig& cfg, const std::string& repoPath,

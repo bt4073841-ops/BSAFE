@@ -81,6 +81,13 @@ Args ParseArgs(int argc, char** argv) {
       i++;
     }
   }
+  if (a.cmd == "recovery-kit" && i < argc) {
+    std::string s = argv[i];
+    if (!s.empty() && s[0] != '-') {
+      a.subcmd = s;
+      i++;
+    }
+  }
   // "bsafe.exe help <topic>" - capture the topic so main.cpp can dispatch
   // PrintCommandHelp(topic). Without this, the loop below would throw
   // "Unknown arg: <topic>" and operators would never see per-command help.
@@ -120,6 +127,13 @@ Args ParseArgs(int argc, char** argv) {
     else if (k == "--no-encrypt") { a.encrypt = false; a.encryptSpecified = true; }
     else if (k == "--allow-plaintext") a.allowPlaintextRepo = true;
     else if (k == "--password") a.passwordSource = need("--password");
+    else if (k == "--recovery-escrow" || k == "--escrow-file") {
+      const char* flag = (k == "--escrow-file") ? "--escrow-file" : "--recovery-escrow";
+      a.recoveryEscrowPath = widen(need(flag));
+    }
+    else if (k == "--recovery-password") a.recoveryPasswordSource = need("--recovery-password");
+    else if (k == "--recovery-password-generate") a.recoveryPasswordGenerate = true;
+    else if (k == "--recovery-label") a.recoveryKitLabel = need("--recovery-label");
     else if (k == "--latest") a.useLatest = true;
     else if (k == "--manifest") a.manifestPath = widen(need("--manifest"));
     else if (k == "--path") a.filePath = widen(need("--path"));
@@ -247,6 +261,7 @@ COMMANDS:
   export-wim         Export a volume snapshot to WIM
   repo-preview       Print JSON summary of repo (machine identity, counts; for GUI)
   list-disk-volumes  List volumes inside a .bdm (requires --disk-manifest)
+  recovery-kit       Export non-secret recovery checklist or create an offline escrow key file
   version            Show build/version info
   help               Show this help
 
@@ -283,6 +298,7 @@ COMMANDS:
   cleanup          Safe cleanup of stale/incomplete state
   gc               Apply retention and garbage-collect unreferenced packs
   repack           Rewrite packs to keep only live chunks
+  recovery-kit    Export recovery checklist (no secrets) or create an offline escrow wrapping the repo crypto key
   put-details      Save machine identity (OS, IPs, NICs, GPUs, disks, etc.) to repo database (bsafe.bst)
   get-details      Retrieve and display all saved details (identity, OS, IPs, NICs, GPUs, disks, snapshots) from repo; use get-details --repo <path>
   store-bitlocker  Collect and store BitLocker recovery keys from local drives
@@ -348,7 +364,7 @@ void PrintCommandHelp(const std::string& cmd_in) {
   }
 #ifdef BSAFE_RECOVERY_PE
   if (cmd == "restore" || cmd == "list" || cmd == "verify" || cmd == "get" || cmd == "export-wim" || cmd == "browse" ||
-      cmd == "repo-preview" || cmd == "list-disk-volumes") {
+      cmd == "repo-preview" || cmd == "list-disk-volumes" || cmd == "recovery-kit") {
     PrintHelp();
     return;
   }
@@ -458,7 +474,8 @@ OPTIONAL:
                  Still requires --allow-plaintext when creating a new repo.
   --allow-plaintext
                  Acknowledge that you really do want a plaintext repo. Required only when
-                 creating a NEW repo without --encrypt. Existing plaintext repos keep working.
+                 creating a NEW repo without --encrypt from the CLI. Backups run via a saved
+                 plan with encryption disabled imply this automatically. Existing plaintext repos keep working.
   --password S   Password: env:VARNAME, file:path, stdin, or literal (e.g. --password mysecret)
   --delta      Write delta-chain manifests (smaller incrementals). Restore will replay chain (or a synthetic full if present).
   --usn        Use NTFS USN journal to limit reads/hashes to changed files (NTFS only; falls back when unavailable)
@@ -536,6 +553,7 @@ CHOICE (one required):
 
 OPTIONAL:
   --password S    Required when repo is encrypted: env:VAR, file:path, stdin, or literal
+  --recovery-escrow <file> | --escrow-file <file>  Offline escrow; envelope passphrase via --recovery-password or --password (see: bsafe.exe help recovery-kit)
   --format        Default vhdx-dynamic. Or raw, img, iso, vhd, vhd-dynamic, vhdx, vhdx-dynamic. Extension normalized to format.
   --out-size      Output size (e.g. 100G). Smaller only if data fits; larger adds free space. Omit = backup size.
   --extra-free    Add free space to volume size (e.g. 50G). Not allowed with --out-size. Volume/boot only.
@@ -590,6 +608,7 @@ CHOICE (one): --latest | --manifest <file> | --at <prefix>
 
 OPTIONAL:
   --password S   Required when repo is encrypted: env:VAR, file:path, or stdin
+  --recovery-escrow <file> | --escrow-file <file>  Offline escrow (see recovery-kit); passphrase via --recovery-password or --password
   --best-effort  Zero-fill missing/corrupt chunks and continue (partial recovery).
 
 NOTES:
@@ -617,6 +636,7 @@ CHOICE (one): --latest | --manifest <file> | --at <prefix>
 
 OPTIONAL:
   --password S   Required when repo is encrypted: env:VAR, file:path, or stdin
+  --recovery-escrow <file> | --escrow-file <file>  Offline escrow; passphrase via --recovery-password or --password
   --best-effort  Zero-fill missing/corrupt chunks and continue (partial recovery).
   --telemetry      Line-based telemetry output for automation
 
@@ -682,6 +702,7 @@ CHOICE (one): --latest | --manifest <file> | --at <prefix>
 
 OPTIONAL:
   --password S   Required when repo is encrypted: env:VAR, file:path, or stdin
+  --recovery-escrow <file> | --escrow-file <file>  Offline escrow; passphrase via --recovery-password or --password
   --check-seal   Verify stream seal (if present in manifest). Delta manifests typically have no seal.
   --quick        Audit W5.3: metadata checks (index + pack trailer + range) PLUS payload-hash a
                  random sample of chunks (default 1%, configurable with --quick-sample-pct).
@@ -755,6 +776,7 @@ OPTIONAL:
   --no-keep-latest  Do not force-keep the manifest referenced as latest in bsafe.bst
   --pack-mib N      Max pack size in MiB for new packs (default 4096)
   --password S      Required when repo is encrypted: env:VAR, file:path, stdin, or literal
+  --recovery-escrow <file> | --escrow-file <file>  Offline escrow; passphrase via --recovery-password or --password
 
 RESULT:
   Rewrites packs and index so only chunks referenced by kept manifests remain. Frees space.
@@ -984,6 +1006,37 @@ USAGE:
     return;
   }
 
+  if (cmd == "recovery-kit") {
+    std::cerr <<
+R"(RECOVERY-KIT
+
+USAGE:
+  bsafe.exe recovery-kit export --repo <path> --out <directory> [--recovery-label <note>]
+  bsafe.exe recovery-kit escrow-create --repo <path> --out <file.bsescrow> --password <repo secret>
+      [--recovery-password <vault secret> | --recovery-password-generate]
+
+SUBCOMMANDS:
+  export         Write recovery_kit.txt with public repo crypto parameters, normalized path key, and hints.
+                 For encrypted repos use one of: --password (repo passphrase), Credential Manager, or
+                 --recovery-escrow | --escrow-file <path>, with --recovery-password or --password (to read bsafe.bse for <latest> metadata).
+  escrow-create  Wrap the 32-byte repo chunk/BSE symmetric key in an offline escrow protected by a
+                 separate passphrase (PBKDF2 + AES-GCM, bound to this repo's repo.encrypted + path).
+
+COMMON FLAGS:
+  --repo <path>
+
+ESCROW UNLOCK (runtime, for get/restore/verify/mount/export-wim/repack/etc.):
+  --recovery-escrow <path.bsescrow> | --escrow-file <path>   Offline escrow file from escrow-create
+  --recovery-password S   Envelope passphrase (env:, file:, stdin, literal). If omitted, --password is used as the envelope passphrase when an escrow file is set.
+
+NOTES:
+  - Keep the escrow file and its recovery passphrase strictly separate from the repo copy.
+  - Repo encryption passphrase and recovery passphrase are independent; rotating one does not rotate the other.
+
+)";
+    return;
+  }
+
   if (cmd == "mount") {
     std::cerr <<
 R"(MOUNT
@@ -999,6 +1052,7 @@ CHOICE (one): --latest | --manifest <file> | --at <prefix>
 
 OPTIONAL:
   --password S      Required when repo is encrypted: env:VAR, file:path, stdin, or literal
+  --recovery-escrow <file> | --escrow-file <file>  Offline escrow; passphrase via --recovery-password or --password
   --best-effort     Zero-fill missing/corrupt chunks
   --no-console      Allocate a console when launched without one (e.g. from GUI)
 

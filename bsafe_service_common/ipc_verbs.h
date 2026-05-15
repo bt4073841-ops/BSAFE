@@ -58,6 +58,7 @@ inline constexpr std::string_view kAllowedVerbs[] = {
     "list_disk_volumes",
     "list_snapshots",
     "recover_repo_preview",
+    "repo_has_encryption_marker",
     "repo_status",
 
     // Licensing.

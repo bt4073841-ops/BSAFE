@@ -73,7 +73,7 @@ errorCode=ok
         <tbody>
           <tr><td><code>status</code></td><td>No</td><td>(none)</td><td>Returns service state, last operation output, and update status.</td></tr>
           <tr><td><code>activity_status</code></td><td>Yes</td><td>(none)</td><td>Returns live progress of the currently running operation: phase, progress percent, bytes processed/total, speed (avg/window B/s), ETA, elapsed time, last error.</td></tr>
-          <tr><td><code>manager_status</code></td><td>Yes</td><td>(none)</td><td>Returns whether a Manager server URL is configured. Response fields: <code>hasManager</code> ("0" or "1"), <code>managerUrl</code> (may be empty).</td></tr>
+          <tr><td><code>manager_status</code></td><td>Yes</td><td>(none)</td><td>Manager connectivity snapshot. Response fields: <code>hasManager</code> ("1" when URL and API key are both set), <code>managerUrl</code>, <code>managerOnline</code> ("1" when a heartbeat succeeded within the last two minutes), <code>managerLastError</code> (best-effort last heartbeat or WebSocket failure text; empty when online or not yet attempted).</td></tr>
           <tr><td><code>scheduler_status</code></td><td>Yes</td><td>(none)</td><td>Returns all known scheduled plans with next run time, last run result, exit code, and last error.</td></tr>
           <tr><td><code>browse_repo</code></td><td>Yes</td><td><code>repo</code></td><td>Directory listing of a repo path (up to 500 entries). Returns [D]/[F] prefixed lines.</td></tr>
           <tr><td><code>shutdown_service</code></td><td>Yes</td><td>(none)</td><td>Signals graceful service shutdown.</td></tr>
@@ -95,8 +95,10 @@ plan-add, plan-update, plan-delete, plan-list, plan-run,
 license-status, license-refresh, license-clear-cache, license-activate,
 get-details, put-details, store-bitlocker,
 set-server, unset-server, gc, repack, verify, get, browse,
-report-email-get, report-email-set, report-email-clear, report-email-test</pre>
-      <p>To add more commands, edit the <code>kAllow</code> set in <code>is_cli_allowed()</code> in <code>bsafe_service\src\service_main.cpp</code>.</p>
+report-email-get, report-email-set, report-email-clear, report-email-test,
+recovery-kit</pre>
+      <p>The command <code>recovery-kit</code> is allowed only in a constrained form: subcommands <code>export</code> or <code>escrow-create</code> with exactly one <code>--repo</code> and one <code>--out</code>, optional single <code>--recovery-label</code> for export, and <code>--recovery-password-generate</code> required for <code>escrow-create</code> from this path. Passphrases must not appear on the <code>run_cli</code> argument string. Validation lives in <code>is_recovery_kit_cli_allowed()</code> in <code>bsafe_service\src\service_main.cpp</code> (separate from the main <code>kAllow</code> set).</p>
+      <p>To add other commands, edit <code>is_cli_allowed()</code> in <code>bsafe_service\src\service_main.cpp</code>.</p>
 
       <h3>Licensing</h3>
       <p>Licensing can be done from the Agent UI (Manage tab), Manager UI, or CLI without requiring the machine to be joined to a Manager. The Agent UI sends <code>server</code> (license server URL, e.g. https://www.bsafesoft.com) and <code>licenseKey</code>; <code>repo</code> is optional.</p>
@@ -148,6 +150,7 @@ report-email-get, report-email-set, report-email-clear, report-email-test</pre>
         <tbody>
           <tr><td><code>set_repo_encrypt_password</code></td><td>Yes</td><td><code>repo</code>, <code>password</code></td><td>Stores repo encryption password in Credential Manager via Core. Password must be non-empty.</td></tr>
           <tr><td><code>has_repo_encrypt_password</code></td><td>Yes</td><td><code>repo</code></td><td>Checks whether a stored encryption password exists. Response field: <code>has</code> ("1" or "0").</td></tr>
+          <tr><td><code>repo_has_encryption_marker</code></td><td>Yes</td><td><code>repo</code> (optional; defaults to configured backup path)</td><td>True when the repo has encryption-at-rest metadata (<code>manifests/repo.encrypted</code>). Response field: <code>encrypted</code> ("1" or "0").</td></tr>
           <tr><td><code>delete_repo_encrypt_password</code></td><td>Yes</td><td><code>repo</code></td><td>Removes stored repo encryption password from Credential Manager.</td></tr>
         </tbody>
       </table>

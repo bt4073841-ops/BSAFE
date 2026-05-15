@@ -30,7 +30,8 @@ public partial class MainWindow
     private readonly TextBox _planDaysBox = new() { Text = "7" };
     private readonly CheckBox _planEncryptCheck = new()
     {
-        Content = new TextBlock { Text = "Encrypt backup (AES-256-GCM at rest)", Foreground = new SolidColorBrush(System.Windows.Media.Color.FromArgb(255, 200, 210, 230)) }
+        Content = new TextBlock { Text = "Encrypt backup (AES-256-GCM at rest)", Foreground = new SolidColorBrush(System.Windows.Media.Color.FromArgb(255, 200, 210, 230)) },
+        ToolTip = "When cleared, new repositories are stored without encryption at rest. The plan stores that choice and each run honors it.",
     };
     private readonly CheckBox _planIncludeTransientCheck = new()
     {

@@ -13,6 +13,7 @@
 #include "engine_restore.h"
 #include "bsafe_report.h"
 #include "bsafe_dhr.h"
+#include "cmd_escrow_helpers.h"
 
 #include <algorithm>
 #include <cctype>
@@ -91,12 +92,13 @@ static fs::path safe_repo_manifest_path(const fs::path& repoRoot, const std::wst
   std::error_code wec;
   fs::path canonJoined = fs::weakly_canonical(joined, wec);
   fs::path canonDir    = fs::weakly_canonical(manifestsDir, wec);
-  if (!wec) {
-    const std::wstring jp = canonJoined.wstring();
-    const std::wstring dp = canonDir.wstring();
-    if (jp.size() < dp.size() || jp.compare(0, dp.size(), dp) != 0) {
-      throw std::runtime_error("restore: manifest reference escapes manifests directory: " + narrow(joined.wstring()));
-    }
+  if (wec) {
+    throw std::runtime_error("restore: failed to resolve manifest path: " + narrow(joined.wstring()));
+  }
+  const std::wstring jp = canonJoined.wstring();
+  const std::wstring dp = canonDir.wstring();
+  if (jp.size() < dp.size() || jp.compare(0, dp.size(), dp) != 0) {
+    throw std::runtime_error("restore: manifest reference escapes manifests directory: " + narrow(joined.wstring()));
   }
   return joined;
 }
@@ -1143,6 +1145,8 @@ int cmd_restore(const Args& args) {
     fs::path repoRoot(args.repo);
     if (repoRoot.empty()) throw std::runtime_error(kRepoRequiredMsg);
 
+    auto escrowUnlock = CmdEscrow::OpenUnlockIfRequested(args, repoRoot);
+
     const bool markerEncrypted = IsRepoEncrypted(repoRoot);
     const bool encryptedChunks = RepoHasEncryptedChunksBestEffort(repoRoot);
     if (encryptedChunks && !markerEncrypted) {
@@ -1150,22 +1154,25 @@ int cmd_restore(const Args& args) {
     }
 
     std::string passwordSource = args.passwordSource;
-    if (markerEncrypted && passwordSource.empty()) {
+    bool passwordFromCredentialManager = false;
+    if (markerEncrypted && passwordSource.empty() && !escrowUnlock.has_value()) {
       std::wstring storedPass;
       if (Recovery::GetRepoEncryptPassword(repoRoot.wstring(), storedPass) && !storedPass.empty()) {
         passwordSource = narrow(storedPass);
+        passwordFromCredentialManager = true;
         SecureZeroMemory(storedPass.data(), storedPass.size() * sizeof(wchar_t));
         Log::Info("restore", "Using encryption password from Windows Credential Manager.");
       }
     }
 
-    if (markerEncrypted && passwordSource.empty()) {
+    if (markerEncrypted && passwordSource.empty() && !escrowUnlock.has_value()) {
       throw std::runtime_error(
         "Repo is encrypted but no decryption key supplied (missing --password). "
-        "BSAFE does not prompt. Use --password env:VAR, --password file:path, --password stdin, or --password <literal>.");
+        "BSAFE does not prompt. Use --password env:VAR, --password file:path, --password stdin, or --password <literal>, "
+        "or offline unlock with --recovery-escrow (--escrow-file) and --recovery-password, or the same passphrase via --password.");
     }
 
-    if (!passwordSource.empty() && PasswordSourceIsLiteral(passwordSource) && IsRepoEncrypted(repoRoot)) {
+    if (!passwordFromCredentialManager && !passwordSource.empty() && PasswordSourceIsLiteral(passwordSource) && IsRepoEncrypted(repoRoot)) {
       Log::Warn("restore", kPasswordCliWarn);
       if (!args.telemetryOutput) std::cerr << kPasswordCliWarn << "\n";
     }

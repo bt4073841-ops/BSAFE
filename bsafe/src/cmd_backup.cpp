@@ -1632,15 +1632,17 @@ int backup_one_volume_internal(const Args& args,
   const std::array<uint8_t, 32>* encryptionKeyPtr = nullptr;
   if (args.encrypt || IsRepoEncrypted(repoRoot)) {
     std::string passwordSource = args.passwordSource;
+    bool passwordFromCredentialManager = false;
     if (passwordSource.empty()) {
       std::wstring storedPass;
       if (Recovery::GetRepoEncryptPassword(repoRoot.wstring(), storedPass) && !storedPass.empty()) {
         passwordSource = narrow(storedPass);
+        passwordFromCredentialManager = true;
         SecureZeroMemory(storedPass.data(), storedPass.size() * sizeof(wchar_t));
         Log::Info("backup", "Using encryption password from Windows Credential Manager.");
       }
     }
-    if (!passwordSource.empty() && PasswordSourceIsLiteral(passwordSource)) {
+    if (!passwordFromCredentialManager && !passwordSource.empty() && PasswordSourceIsLiteral(passwordSource)) {
       Log::Warn("backup", kPasswordCliWarn);
       if (!args.telemetryOutput && !reporter) std::cerr << kPasswordCliWarn << "\n";
     }
@@ -2485,6 +2487,8 @@ int cmd_backup(const Args& args) {
       run.keepDaysExplicit = true;
       run.planType = p.type;
       run.encrypt = p.encrypt;
+      // Plan encrypt=false is an explicit operator choice in Agent/Manager UI; same intent as CLI --allow-plaintext for new repos.
+      if (!p.encrypt) run.allowPlaintextRepo = true;
       run.hasDisk = p.hasDisk;
       run.diskIndex = p.diskIndex;
       if (!run.transientSettingSpecified) {

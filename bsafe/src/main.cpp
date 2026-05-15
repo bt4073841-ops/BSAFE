@@ -21,6 +21,7 @@
 #include "cmd_browse.h"
 #include "cmd_export_wim.h"
 #include "cmd_mount.h"
+#include "cmd_recovery_kit.h"
 #include "cmd_report.h"
 #include "cmd_license.h"
 #include "bsafe_license.h"
@@ -114,6 +115,7 @@ static const CmdEntry g_dispatch[] = {
   // Handlers call ConnectIfRequested; skip ResolveRepoAndConnect to avoid double WNet and duplicate failures.
   { "repo-preview", cmd_repo_preview, true },
   { "list-disk-volumes", cmd_list_disk_volumes, true },
+  { "recovery-kit", cmd_recovery_kit, false },
   { "version", cmd_version, true },
   { "help", nullptr, true },
 };
@@ -163,6 +165,7 @@ static const CmdEntry g_dispatch[] = {
   { "set-server", cmd_set_server, true },
   { "unset-server", cmd_unset_server, true },
   { "poll-server", cmd_poll_server, false },
+  { "recovery-kit", cmd_recovery_kit, false },
   { "license-activate", cmd_license_activate, true },
   { "license-refresh", cmd_license_refresh, true },
   { "license-status", cmd_license_status, true },
@@ -189,7 +192,7 @@ static bool command_has_help(const std::string& c) {
 
 static bool is_recovery_readonly_command(const std::string& c) {
   return c == "restore" || c == "list" || c == "verify" || c == "get" || c == "browse" || c == "export-wim" ||
-         c == "repo-preview" || c == "list-disk-volumes";
+         c == "repo-preview" || c == "list-disk-volumes" || c == "recovery-kit";
 }
 
 int main(int argc, char** argv) {
@@ -326,7 +329,7 @@ int main(int argc, char** argv) {
       if (!is_recovery_readonly_command(a.cmd) && a.cmd != "help" && a.cmd != "version" &&
           a.cmd != "uninstall-cleanup" && a.cmd != "backup") {
         throw std::runtime_error(
-            "Command not allowed in recovery mode. Allowed: restore, list, verify, get, browse, export-wim, "
+            "Command not allowed in recovery mode. Allowed: restore, list, verify, get, browse, export-wim, recovery-kit, "
             "repo-preview, list-disk-volumes, backup, uninstall-cleanup, help, version.");
       }
       if (a.cmd == "backup" && a.repo.empty())

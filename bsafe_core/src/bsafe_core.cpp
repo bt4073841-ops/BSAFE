@@ -82,10 +82,16 @@ bool write_machine_server_config(const Report::ServerConfig& cfg, std::string& e
   ok = ok && (RegSetValueExW(hRoot, L"ManagerSkipCertVerify", 0, REG_DWORD,
                              (const BYTE*)&oneOrZero, sizeof(oneOrZero)) == ERROR_SUCCESS);
 
-  // Clear stale agent token and pairing secret from any previous manager
-  // enrollment so the service's heartbeat/WS loop does not present a token
-  // the new manager has no record of (which causes a 401 rejection).
-  RegDeleteValueW(hRoot, L"AgentToken");
+  // Clear stale pairing secret from any previous enrollment. Store the freshly
+  // issued token when /api/register returned one; otherwise clear stale tokens
+  // so the heartbeat/WS loop can recover with a bootstrap heartbeat.
+  if (!cfg.agentToken.empty()) {
+    const std::wstring wTok = widen(cfg.agentToken);
+    ok = ok && (RegSetValueExW(hRoot, L"AgentToken", 0, REG_SZ,
+                               (const BYTE*)wTok.c_str(), (DWORD)((wTok.size() + 1) * sizeof(wchar_t))) == ERROR_SUCCESS);
+  } else {
+    RegDeleteValueW(hRoot, L"AgentToken");
+  }
   RegDeleteValueW(hRoot, L"PairingSecret");
 
   close();
@@ -368,6 +374,7 @@ ExecResult SetServer(const std::wstring& serverUrl, const std::wstring& apiKey, 
     r.error = "Server connection failed: " + reg.errorMsg;
     return r;
   }
+  if (!reg.agentToken.empty()) cfg.agentToken = reg.agentToken;
   std::string err;
   if (!write_machine_server_config(cfg, err)) {
     r.exitCode = 2;
@@ -689,11 +696,34 @@ bool ValidatePlanRunPrerequisites(const std::wstring& repo, const std::string& p
     }
     return false;
   }
+  const Recovery::BackupPlan* match = nullptr;
   for (const auto& p : plans) {
-    if (p.name == planNameUtf8) return true;
+    if (p.name == planNameUtf8) {
+      match = &p;
+      break;
+    }
   }
-  outError = "Plan \"" + planNameUtf8 + "\" is not saved in this repo yet. Use Save Plan first, then run.";
-  return false;
+  if (!match) {
+    outError = "Plan \"" + planNameUtf8 + "\" is not saved in this repo yet. Use Save Plan first, then run.";
+    return false;
+  }
+  const Recovery::BackupPlan& p = *match;
+  if (p.type == "bare_metal") {
+    if (!p.hasDisk) {
+      outError = "Plan \"" + planNameUtf8 +
+                 "\" is bare metal but no physical disk is set. Edit the plan on the agent or in Manager and choose a disk.";
+      return false;
+    }
+  } else {
+    if (p.volume.empty() && !p.hasDisk) {
+      outError =
+          "Plan \"" + planNameUtf8 +
+          "\" has no source volumes to back up. The repository path is only the destination. "
+          "Edit the plan and add at least one volume (or switch to bare metal with a disk).";
+      return false;
+    }
+  }
+  return true;
 }
 
 bool EnsureRepoConnected(const std::wstring& repo, const std::wstring& uncUser, const std::wstring& uncPassword) {
@@ -1091,6 +1121,14 @@ bool GetBackupCredentialsUser(std::string& outUser) {
   if (!Recovery::GetBackupCredentials(user, pass)) return false;
   outUser = narrow_utf8(user);
   return true;
+}
+
+bool RepoHasEncryptionMarker(const std::wstring& repoRoot) {
+  return IsRepoEncrypted(fs::path(repoRoot));
+}
+
+bool GetRepoEncryptPassword(const std::wstring& repoPath, std::wstring& outPassword) {
+  return Recovery::GetRepoEncryptPassword(repoPath, outPassword);
 }
 
 bool SetRepoEncryptPassword(const std::wstring& repoPath, const std::wstring& password) {

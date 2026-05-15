@@ -85,12 +85,16 @@
         <figcaption><strong>Reports</strong>: Configure Reporting.</figcaption>
       </figure>
 
-      <h2>Manage (Manager)</h2>
-      <p>Section title: <strong>Manage</strong>. Fields: <strong>Manager URL</strong>, <strong>Connection Key</strong>, and <strong>Manager HTTPS / TLS</strong> (checkbox to skip TLS verification when the Manager uses HTTPS with a self-signed certificate, a private CA, or another cert Windows does not trust; common on internal networks). The checkbox state is loaded from <code>HKLM\SOFTWARE\bsafe\Config\ManagerSkipCertVerify</code> when status refreshes (for example after install or Save). Buttons: <strong>Save</strong>, <strong>Test Connection</strong>, <strong>Clear</strong>.</p>
+      <h2>Manage (Manager and recovery kit)</h2>
+      <p>Section title: <strong>Manage</strong>. The screen has two topic areas in one scroll:</p>
+      <ol>
+        <li><strong>BSAFE Manager connection:</strong> <strong>Manager URL</strong>, <strong>Connection Key</strong>, and <strong>Manager HTTPS / TLS</strong> (checkbox to skip TLS verification when the Manager uses HTTPS with a self-signed certificate, a private CA, or another cert Windows does not trust; common on internal networks). The checkbox state is loaded from <code>HKLM\SOFTWARE\bsafe\Config\ManagerSkipCertVerify</code> when status refreshes (for example after install or Save). Buttons: <strong>Save</strong>, <strong>Test Connection</strong>, <strong>Clear</strong>.</li>
+        <li><strong>Recovery kit and offline escrow:</strong> short explanation, path <code>%ProgramData%\BSAFE\Agent\Escrow</code>, status lines for the default backup repo / encryption / stored repo passphrase, buttons <strong>Export recovery kit</strong>, <strong>Create escrow file</strong>, <strong>Open escrow folder</strong>. Requires an active license for export and escrow create. Escrow create is enabled only when the repo is encrypted at rest and this agent has a stored repo passphrase. Details: <a href="USER_RECOVERY_KIT_AND_ESCROW.html">Recovery kit and escrow</a>.</li>
+      </ol>
       <p>The Agent MSI setup wizard shows the same Manager URL, connection key, and TLS skip option on the management step for both new installs and upgrades (when you choose Upgrade).</p>
       <figure class="doc-screenshot">
         <img src="images/agent-manage-tab.png" alt="BSAFE Agent Manage section" loading="lazy">
-        <figcaption><strong>Manage</strong>: Manager URL and Connection Key.</figcaption>
+        <figcaption><strong>Manage</strong>: primary controls are Manager URL and Connection Key; recovery kit and escrow appear on the same tab below (layout may vary by version).</figcaption>
       </figure>
 
       <h2>License (licensing server)</h2>
@@ -123,6 +127,7 @@
         <li><a href="USER_GETTING_STARTED.html">Getting started</a></li>
         <li><a href="USER_LOCAL_APP_LICENSING.html">License tab workflows</a></li>
         <li><a href="USER_LOCAL_APP_PLANS.html">Backup and plans</a></li>
+        <li><a href="USER_RECOVERY_KIT_AND_ESCROW.html">Recovery kit and escrow</a></li>
         <li><a href="USER_MANAGER_RECOVER_REMOTE.html">Manager recover and remote browsing</a></li>
       </ul>
     </div>

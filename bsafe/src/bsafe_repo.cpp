@@ -5,6 +5,7 @@
 #include "bsafe_manifest_chain.h"
 #include "bsafe_recovery.h"
 
+#include <array>
 #include <fstream>
 #include <iostream>
 #include <iterator>
@@ -19,6 +20,8 @@
 
 namespace {
 constexpr uint8_t kRepoEncryptedVersion = 2;
+constexpr uint64_t kLocalFlushIntervalBytes = 64ull * 1024ull * 1024ull;
+constexpr uint64_t kUncFlushIntervalBytes = 1024ull * 1024ull * 1024ull;
 const wchar_t* kRepoEncryptedName = L"repo.encrypted";
 } // namespace
 
@@ -161,6 +164,12 @@ PasswordSourceKind ClassifyPasswordSource(const std::string& passwordSource) {
 
 bool LoadDecryptionKeyIfNeeded(const fs::path& repoRoot, const std::string& passwordSource, DecryptionKeyGuard& keyGuard) {
   if (!IsRepoEncrypted(repoRoot)) return false;
+  std::array<uint8_t, 32> escrowKey{};
+  if (Recovery::PeekRepoDecryptKeyOverride(escrowKey)) {
+    keyGuard.key = escrowKey;
+    keyGuard.loaded = true;
+    return true;
+  }
   std::string password = GetPasswordFromSource(passwordSource);
   if (password.empty()) {
     throw std::runtime_error(
@@ -779,7 +788,7 @@ PackStore::PackStore(fs::path repoRoot, uint64_t packMaxBytes, bool useCompressi
                      const std::array<uint8_t, 32>* encryptionKey)
   : repoRoot_(std::move(repoRoot)), packMaxBytes_(packMaxBytes), useCompression_(useCompression),
     encryptionKey_(encryptionKey),
-    flushIntervalBytes_(IsUncPath(repoRoot_.wstring()) ? (128ull * 1024ull * 1024ull) : (64ull * 1024ull * 1024ull)) {
+    flushIntervalBytes_(IsUncPath(repoRoot_.wstring()) ? kUncFlushIntervalBytes : kLocalFlushIntervalBytes) {
   open_or_create();
   load_index();
   open_current_pack();
@@ -1133,9 +1142,10 @@ void PackStore::open_current_pack() {
   std::vector<uint8_t> buf(bufSz);
   while (true) {
     DWORD got = 0;
-    if (!ReadFile(hPack_.get(), buf.data(), bufSz, &got, nullptr)) {
-      DWORD e = GetLastError();
-      throw std::runtime_error("Read pack for hash failed: " + narrow(winerr(e)));
+    try {
+      read_file_once_or_eof(hPack_.get(), buf.data(), bufSz, got);
+    } catch (const std::exception& e) {
+      throw std::runtime_error(std::string("Read pack for hash failed: ") + e.what());
     }
     if (got == 0) break;
     currentPackPayloadBytes_ += got;
@@ -1240,6 +1250,7 @@ ChunkLoc PackStore::Put(const std::array<uint8_t,32>& sha, const uint8_t* data, 
 
   // Periodic flush: flush pack+index every flushIntervalBytes_ instead of every Put().
   // This dramatically improves throughput on USB/network drives where FlushFileBuffers is expensive.
+  // UNC repos use a wider interval to avoid repeatedly entering long SMB durability waits mid-backup.
   // On crash, at most flushIntervalBytes_ of unflushed data may be lost. The index truncation
   // logic (load_index CRC validation) handles the mismatch on resume: records referencing
   // unflushed pack data will have valid CRCs but point to truncated/missing pack bytes,
@@ -1254,13 +1265,16 @@ ChunkLoc PackStore::Put(const std::array<uint8_t,32>& sha, const uint8_t* data, 
     const auto tFlush0 = std::chrono::steady_clock::now();
     if (unc) {
       Log::Info("repo", std::string("PackStore: SMB pack flush starting (") + std::to_string(flushBytes) +
-                           " bytes since last flush). If backup appears hung, the wait is often here or index flush.");
+                           " bytes since last flush). If backup appears hung, it was last observed in a durability flush.");
     }
     flush_handle(hPack_.get());
     bytesSinceFlush_ = 0;
     const auto packMs = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - tFlush0).count();
-    if (unc && packMs >= 3000)
-      Log::Warn("repo", std::string("PackStore: pack flush took ") + std::to_string(packMs) + "ms (UNC)");
+    if (unc) {
+      const std::string msg = std::string("PackStore: SMB pack flush completed in ") + std::to_string(packMs) + "ms";
+      if (packMs >= 3000) Log::Warn("repo", msg);
+      else Log::Info("repo", msg);
+    }
   }
 
   ChunkLoc loc{currentPackId_, off, len, storedLen};
@@ -1292,8 +1306,11 @@ ChunkLoc PackStore::Put(const std::array<uint8_t,32>& sha, const uint8_t* data, 
       Log::Info("repo", "PackStore: SMB index flush starting");
     flush_handle(hIndex_.get());
     const auto idxMs = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - tIdx0).count();
-    if (IsUncPath(repoRoot_.wstring()) && idxMs >= 3000)
-      Log::Warn("repo", std::string("PackStore: index flush took ") + std::to_string(idxMs) + "ms (UNC)");
+    if (IsUncPath(repoRoot_.wstring())) {
+      const std::string msg = std::string("PackStore: SMB index flush completed in ") + std::to_string(idxMs) + "ms";
+      if (idxMs >= 3000) Log::Warn("repo", msg);
+      else Log::Info("repo", msg);
+    }
   }
 
   map_.emplace(key, loc);
