@@ -20,8 +20,12 @@
     <!-- MSIFASTINSTALL=3: skip restore point (1) + only file costing (2). Speeds up "Computing space requirements" and install. Win7+ / WinInstaller 5.0+. -->
     <Property Id="MSIFASTINSTALL" Value="3" />
     <SetProperty Id="LICENSE_SERVER_URL" Value="https://www.bsafesoft.com" Before="CostInitialize" Sequence="execute" Condition="LICENSE_SERVER_URL = &quot;&quot;" />
-    <SetProperty Id="MANAGER_SERVER_URL" Value="[LICENSE_SERVER_URL]" Before="CostInitialize" Sequence="execute" Condition="MANAGER_SERVER_URL = &quot;&quot;" />
-    <SetProperty Id="MANAGER_SKIP_CERT_VERIFY" Value="0" Before="CostInitialize" Sequence="execute" Condition="MANAGER_SKIP_CERT_VERIFY = &quot;&quot;" />
+    <!-- Do NOT default MANAGER_SERVER_URL or MANAGER_SKIP_CERT_VERIFY before AppSearch.
+         CostInitialize runs before AppSearch in the execute sequence; seeding MANAGER_SERVER_URL
+         from LICENSE_SERVER_URL here left MANAGER non-empty so SetMgrUrlFromExisting never ran,
+         and cmpManagerConfigUpgrade rewrote HKLM\...\ManagerServerUrl with the license server
+         (e.g. https://www.bsafesoft.com) instead of the real Manager URL. Same for skip-cert:
+         defaulting MANAGER_SKIP_CERT_VERIFY=0 before AppSearch blocked SetMgrSkipCertFromExisting. -->
     <!-- Registry searches for config existence removed: the config-default components are now
          unconditional to prevent values being lost on MajorUpgrade. -->
     <!-- Upgrade preserves user data: backup plans (stored in each repo), destinations (HKLM\SOFTWARE\bsafe\Destinations), default backup path (HKLM\SOFTWARE\bsafe\RecoveryInfo), and config (ManagerServerUrl, ReportEmail*, etc. under Config). Only InstalledVersion and ConfigSchemaVersion are updated by the installer. Do not add components that remove or overwrite RecoveryInfo or Destinations. -->
@@ -88,10 +92,15 @@
     <!-- Pre-populate manager properties from existing config (survives MajorUpgrade) -->
     <SetProperty Id="MANAGER_SERVER_URL" Value="[EXISTING_MANAGER_URL]" After="AppSearch" Sequence="both" Action="SetMgrUrlFromExisting"
       Condition="MANAGER_SERVER_URL = &quot;&quot; AND EXISTING_MANAGER_URL" />
+    <!-- Fresh / standalone: only after AppSearch, if no Manager URL in registry and property still empty, use license server default. -->
+    <SetProperty Id="MANAGER_SERVER_URL" Value="[LICENSE_SERVER_URL]" After="AppSearch" Sequence="execute" Action="SetMgrUrlFromLicenseDefault"
+      Condition="MANAGER_SERVER_URL = &quot;&quot; AND NOT EXISTING_MANAGER_URL" />
     <SetProperty Id="MANAGER_JOIN_KEY" Value="[EXISTING_MANAGER_KEY]" After="AppSearch" Sequence="both" Action="SetMgrKeyFromExisting"
       Condition="MANAGER_JOIN_KEY = &quot;&quot; AND EXISTING_MANAGER_KEY" />
     <SetProperty Id="MANAGER_SKIP_CERT_VERIFY" Value="1" After="AppSearch" Sequence="both" Action="SetMgrSkipCertFromExisting"
       Condition="MANAGER_SKIP_CERT_VERIFY = &quot;&quot; AND EXISTING_MANAGER_SKIP_CERT = &quot;#1&quot;" />
+    <SetProperty Id="MANAGER_SKIP_CERT_VERIFY" Value="0" After="AppSearch" Sequence="execute" Action="SetMgrSkipCertDefaultZero"
+      Condition="MANAGER_SKIP_CERT_VERIFY = &quot;&quot;" />
     <!-- UI defaults for MANAGER_JOIN radio button (Property table keeps 2 for silent install safety) -->
     <SetProperty Id="MANAGER_JOIN" Value="1" After="AppSearch" Sequence="ui" Action="SetMgrJoinFreshUI"
       Condition="NOT BSAFE_CURRENT_INSTALL_EXISTS" />
