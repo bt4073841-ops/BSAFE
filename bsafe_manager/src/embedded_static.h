@@ -635,7 +635,7 @@ static const std::string kEmbeddedDashboardHtml =
       <div class="panel-card">
         <div id="bkPlanStepWhat">
         <div class="form-grid">
-          <div class="form-row"><label>Location</label><select id="planDest"></select></div>
+          <div class="form-row"><label>Backup repository</label><select id="planDest"></select><div class="detail" style="margin-top:.25rem;line-height:1.35">Destination for backup data (local path or UNC). This is not a source volume.</div></div>
           <div class="form-row"><label>Plan Name</label><input id="planName" type="text" value="default" placeholder="default"></div>
           <div class="form-row"><label>Plan Type</label><select id="planType"><option value="incremental">Incremental</option><option value="bare_metal">Bare Metal</option></select></div>
           <div class="form-row"><label>Keep Days</label><input id="planKeepDays" type="number" value="7" placeholder="7" style="width:100px"></div>
@@ -644,7 +644,8 @@ static const std::string kEmbeddedDashboardHtml =
           <div class="form-row"><label style="display:flex;align-items:center;gap:.4rem;text-transform:none"><input id="planTransient" type="checkbox"> Include transient OS files</label></div>
         </div>
         <div style="margin-top:1rem">
-          <h4 style="margin:0 0 .5rem 0">Volumes</h4>
+          <h4 style="margin:0 0 .5rem 0">Sources (volumes)</h4>
+          <p class="detail" style="margin:0 0 .5rem 0;line-height:1.35">Incremental plans need at least one drive to back up. Load volumes from the agent, then add them to the list. Bare metal plans need a physical disk instead.</p>
           <div class="plan-volumes-toolbar">
             <select id="planVolumeSelect" class="plan-volume-select" aria-label="Volume or disk to add"></select>
             <button class="btn btn-ghost btn-sm" onclick="planAddVolume()">Add</button>
@@ -682,7 +683,7 @@ static const std::string kEmbeddedDashboardHtml =
             <div class="form-row"><label>End Time</label><input id="schedEnd" type="time" value="06:00"></div>
           </div>
           <div style="display:flex;gap:.5rem;flex-wrap:wrap;margin-top:1rem">
-            <button type="button" class="btn btn-ghost btn-sm" onclick="runPlanFromForm()">Run Now</button>
+            <button type="button" class="btn btn-ghost btn-sm" onclick="runPlanFromForm()" title="Starts backup using the plan already saved on the agent. Use Save plan first if you changed volumes or encryption.">Run Now</button>
           </div>
         </div>
         <div id="planFormMsg" style="margin-top:.4rem"></div>
@@ -772,11 +773,11 @@ static const std::string kEmbeddedDashboardHtml =
 
     <div class="panel-card recover-browser-card">
       <h3>Backups on this agent</h3>
-      <p class="detail">If the list is empty or the repo path is unknown, click <strong>Browse repository</strong> on the agent, select the folder that contains <code>bsafe.bst</code> (or pick that file). Then refresh to load snapshots. Pick a volume snapshot (.bsm) to open the file browser; pick a disk snapshot (.bdm) to see volumes inside it.</p>
+)_BE2_" +
+  R"_BE3_(      <p class="detail">If the list is empty or the repo path is unknown, click <strong>Browse repository</strong> on the agent, select the folder that contains <code>bsafe.bst</code> (or pick that file). Then refresh to load snapshots. Pick a volume snapshot (.bsm) to open the file browser; pick a disk snapshot (.bdm) to see volumes inside it.</p>
       <div class="recover-toolbar" style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:.5rem">
         <div style="display:flex;align-items:center;gap:.5rem;flex-wrap:wrap">
-)_BE2_" +
-  R"_BE3_(          <button type="button" class="btn btn-primary btn-sm" onclick="recoverBrowsePickRepository()" title="Browse drives and shares on the agent; set repo from bsafe.bst or backup folder">Browse repository…</button>
+          <button type="button" class="btn btn-primary btn-sm" onclick="recoverBrowsePickRepository()" title="Browse drives and shares on the agent; set repo from bsafe.bst or backup folder">Browse repository…</button>
           <span id="recoverSnapHint" class="detail" style="color:var(--muted)"></span>
         </div>
         <button type="button" class="btn btn-ghost btn-sm" onclick="loadRemoteSnapshots()">Refresh list</button>
@@ -945,7 +946,8 @@ static const std::string kEmbeddedDashboardHtml =
       </div>
       <div class="inline-form">
         <div class="form-row"><label>Minutes</label><input id="catchupMinutes" type="number" placeholder="60" style="max-width:120px"></div>
-        <div class="inline-form-actions"><button class="btn btn-primary btn-sm" onclick="saveRemoteCatchup()">Save</button></div>
+)_BE3_" +
+  R"_BE4_(        <div class="inline-form-actions"><button class="btn btn-primary btn-sm" onclick="saveRemoteCatchup()">Save</button></div>
       </div>
       <div id="catchupMsg" style="margin-top:.4rem"></div>
     </div>
@@ -957,8 +959,7 @@ static const std::string kEmbeddedDashboardHtml =
     <p class="agent-landing-sub">Activation is per machine (agent registry), not per backup folder. Status loads automatically; use Refresh after activate or refresh.</p>
     <div class="panel-card">
       <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:.75rem">
-)_BE3_" +
-  R"_BE4_(        <h3 style="margin:0">License Status</h3>
+        <h3 style="margin:0">License Status</h3>
         <button class="btn btn-ghost btn-sm" onclick="loadRemoteLicenseStatus()">Refresh</button>
       </div>
       <div id="remoteLicenseContent" class="detail" style="color:var(--muted)">Loading license status from agent…</div>
@@ -3891,6 +3892,273 @@ var editingPlanName = '';
 /** When opening Edit Plan from the list, select this repo in planDest after locations load. */
 var pendingPlanEditRepo = '';
 var bkPlanEncryptHooked = false;
+var bkPlanDraftTimer = null;
+/** True while applying agent plan or draft (skip draft save). */
+var bkPlanLoadingFromAgent = false;
+
+function bkPlanDraftStorageKey() {
+  var m = String(selMachine || '').trim();
+  var repo = bkWizardPlanRepoTrimmed();
+  if (!m || !repo) return '';
+  return 'bsafeMgrPlanDraft_v1\t' + m + '\t' + repo;
+}
+
+function savePlanFormDraft() {
+  if (bkPlanLoadingFromAgent) return;
+  if (editingPlanName) return;
+  var key = bkPlanDraftStorageKey();
+  if (!key || typeof sessionStorage === 'undefined') return;
+  try {
+    var schedDays = [];
+    var sd = document.querySelectorAll('.sched-day:checked');
+    for (var i = 0; i < sd.length; i++) schedDays.push(sd[i].value);
+    var d = {
+      planName: (document.getElementById('planName') && document.getElementById('planName').value) || '',
+      planType: (document.getElementById('planType') && document.getElementById('planType').value) || 'incremental',
+      keepDays: (document.getElementById('planKeepDays') && document.getElementById('planKeepDays').value) || '7',
+      encrypt: !!(document.getElementById('planEncrypt') && document.getElementById('planEncrypt').checked),
+      transient: !!(document.getElementById('planTransient') && document.getElementById('planTransient').checked),
+      planVolumes: planVolumes.slice(),
+      schedDays: schedDays,
+      schedInterval: (document.getElementById('schedInterval') && document.getElementById('schedInterval').value) || 'daily',
+      schedStart: (document.getElementById('schedStart') && document.getElementById('schedStart').value) || '02:00',
+      schedEnd: (document.getElementById('schedEnd') && document.getElementById('schedEnd').value) || '06:00'
+    };
+    sessionStorage.setItem(key, JSON.stringify(d));
+  } catch (_) {}
+}
+
+function schedulePlanFormDraftSave() {
+  if (bkWizardStep !== 2 && bkWizardStep !== 3) return;
+  if (editingPlanName) return;
+  if (bkPlanLoadingFromAgent) return;
+  clearTimeout(bkPlanDraftTimer);
+  bkPlanDraftTimer = setTimeout(savePlanFormDraft, 500);
+}
+
+function clearPlanFormDraft() {
+  var key = bkPlanDraftStorageKey();
+  if (!key || typeof sessionStorage === 'undefined') return;
+  try {
+    sessionStorage.removeItem(key);
+  } catch (_) {}
+}
+
+function restorePlanFormDraftIfAny() {
+  if (editingPlanName) return;
+  var key = bkPlanDraftStorageKey();
+  if (!key || typeof sessionStorage === 'undefined') return;
+  var raw;
+  try {
+    raw = sessionStorage.getItem(key);
+  } catch (_) {
+    return;
+  }
+  if (!raw) return;
+  var d;
+  try {
+    d = JSON.parse(raw);
+  } catch (_) {
+    return;
+  }
+  if (!d || typeof d !== 'object') return;
+  bkPlanLoadingFromAgent = true;
+  try {
+    var pv = d.planVolumes;
+    if (Array.isArray(pv)) {
+      planVolumes = pv.map(function (x) {
+        return String(x);
+      }).filter(Boolean);
+      renderPlanVolumes();
+    }
+    if (d.planName != null && document.getElementById('planName')) document.getElementById('planName').value = d.planName;
+    if (d.planType && document.getElementById('planType')) document.getElementById('planType').value = d.planType;
+    if (d.keepDays != null && document.getElementById('planKeepDays')) document.getElementById('planKeepDays').value = String(d.keepDays);
+    var checks = document.querySelectorAll('.sched-day');
+    for (var i = 0; i < checks.length; i++) checks[i].checked = false;
+    if (Array.isArray(d.schedDays)) {
+      for (var s = 0; s < d.schedDays.length; s++) {
+        var v = d.schedDays[s];
+        for (var j = 0; j < checks.length; j++) {
+          if (checks[j].value === v) checks[j].checked = true;
+        }
+      }
+    }
+    if (d.schedInterval && document.getElementById('schedInterval')) document.getElementById('schedInterval').value = d.schedInterval;
+    if (d.schedStart && document.getElementById('schedStart')) document.getElementById('schedStart').value = d.schedStart;
+    if (d.schedEnd && document.getElementById('schedEnd')) document.getElementById('schedEnd').value = d.schedEnd;
+    var enc = document.getElementById('planEncrypt');
+    if (enc && typeof d.encrypt === 'boolean') {
+      enc.checked = d.encrypt;
+      var encRow = document.getElementById('planEncryptPwRow');
+      if (encRow) encRow.style.display = enc.checked ? '' : 'none';
+    }
+    if (d.transient != null) {
+      var tr = document.getElementById('planTransient');
+      if (tr) tr.checked = !!d.transient;
+    }
+    var msgEl = document.getElementById('planFormMsg');
+    if (msgEl && planVolumes.length)
+      msgEl.innerHTML = '<div class="detail">Restored in-progress selections from this browser tab (repository + machine).</div>';
+  } finally {
+    bkPlanLoadingFromAgent = false;
+  }
+}
+
+function planBackupSourcesValidationMessage() {
+  var typeEl = document.getElementById('planType');
+  var type = (typeEl && typeEl.value) || 'incremental';
+  if (type === 'bare_metal') {
+    for (var i = 0; i < planVolumes.length; i++) {
+      if (/^disk:\d+$/i.test(String(planVolumes[i]).trim())) return '';
+    }
+    return 'Bare metal needs a physical disk in the list. Click Load volumes, choose a disk (disk:0, …), and Add.';
+  }
+  if (!planVolumes.length)
+    return 'Add at least one source volume. The repository is only the destination; it does not choose what to back up.';
+  return '';
+}
+
+function applyPlanScheduleToForm(mode, timeSpec) {
+  mode = String(mode || '').toLowerCase();
+  timeSpec = String(timeSpec || '');
+  var checks = document.querySelectorAll('.sched-day');
+  for (var i = 0; i < checks.length; i++) checks[i].checked = false;
+  var si = document.getElementById('schedInterval');
+  var ss = document.getElementById('schedStart');
+)_BE5_" +
+  R"_BE6_(  var se = document.getElementById('schedEnd');
+  if (mode === 'none' || !timeSpec) return;
+  var parts = timeSpec.split('@');
+  if (parts.length === 3) {
+    var daysPart = parts[0];
+    var intervalPart = parts[1];
+    var windowPart = parts[2];
+    var days = daysPart.split(',');
+    for (var d = 0; d < days.length; d++) {
+      var dv = String(days[d] || '')
+        .trim()
+        .toLowerCase();
+      for (var j = 0; j < checks.length; j++) {
+        if (checks[j].value === dv) checks[j].checked = true;
+      }
+    }
+    if (si) {
+      if (intervalPart === '24h') si.value = 'daily';
+      else if (/^\d+h$/.test(intervalPart)) {
+        var want = intervalPart;
+        if (si.querySelector('option[value="' + want + '"]')) si.value = want;
+        else si.value = 'daily';
+      } else si.value = 'daily';
+    }
+    var win = windowPart.split('-');
+    if (win.length === 2 && ss && se) {
+      ss.value = win[0].trim().substring(0, 5);
+      se.value = win[1].trim().substring(0, 5);
+    }
+    return;
+  }
+  if (mode === 'daily' && /^\d{2}:\d{2}$/.test(timeSpec)) {
+    schedSelectAll();
+    if (si) si.value = 'daily';
+    if (ss) ss.value = timeSpec;
+    if (se) {
+      var h = parseInt(timeSpec.slice(0, 2), 10);
+      var m = parseInt(timeSpec.slice(3, 5), 10);
+      m += 60;
+      h += Math.floor(m / 60);
+      m = m % 60;
+      if (h >= 24) h = 23;
+      se.value = (h < 10 ? '0' : '') + h + ':' + (m < 10 ? '0' : '') + m;
+    }
+    return;
+  }
+  if (mode === 'weekly' && /^[a-z]{3}@\d{2}:\d{2}$/i.test(timeSpec)) {
+    var wparts = timeSpec.split('@');
+    var dayv = String(wparts[0] || '')
+      .trim()
+      .toLowerCase();
+    for (var wj = 0; wj < checks.length; wj++) {
+      if (checks[wj].value === dayv) checks[wj].checked = true;
+    }
+    if (si) si.value = 'daily';
+    if (ss && wparts[1]) ss.value = wparts[1].trim().substring(0, 5);
+    if (se && wparts[1]) se.value = wparts[1].trim().substring(0, 5);
+  }
+}
+
+function applyPlanRecordToForm(rec) {
+  if (!rec || typeof rec !== 'object') return;
+  bkPlanLoadingFromAgent = true;
+  try {
+    if (rec.type && document.getElementById('planType')) document.getElementById('planType').value = rec.type;
+    var kd = rec.keepDays || rec.keep_days;
+    if (kd != null && document.getElementById('planKeepDays')) document.getElementById('planKeepDays').value = String(kd);
+    var encVal = rec.encrypt;
+    var enc = document.getElementById('planEncrypt');
+    if (enc) {
+      enc.checked = encVal === 'yes' || encVal === '1' || encVal === 'true';
+      var encRow = document.getElementById('planEncryptPwRow');
+      if (encRow) encRow.style.display = enc.checked ? '' : 'none';
+    }
+    var epw = document.getElementById('planEncryptPw');
+    if (epw) epw.value = '';
+    var it = rec.includeTransient || rec.include_transient;
+    var tr = document.getElementById('planTransient');
+    if (tr) tr.checked = it === 'yes' || it === '1' || it === 'true';
+    var volRaw = rec.volume || '';
+    if (volRaw) {
+      planVolumes = String(volRaw)
+        .split(',')
+        .map(function (s) {
+          return s.trim();
+        })
+        .filter(Boolean);
+    } else planVolumes = [];
+    renderPlanVolumes();
+    applyPlanScheduleToForm(rec.schedule || rec.schedule_mode || '', rec.time || rec.scheduleTimeUtc || '');
+  } finally {
+    bkPlanLoadingFromAgent = false;
+  }
+}
+
+async function loadPlanIntoFormFromAgent(repo, planName) {
+  if (!repo || !planName) return;
+  var msgEl = document.getElementById('planFormMsg');
+  var r = await agentIpc('plan_list', { repo: repo });
+  if (!ipcOk(r)) {
+    if (msgEl) msgEl.innerHTML = '<div class="msg-err">' + escHtml(r.error || r.message || 'Could not load plan') + '</div>';
+    return;
+  }
+  var data = r.data;
+  var plans = null;
+  if (data) {
+    try {
+      plans = typeof data === 'string' ? JSON.parse(data) : data;
+    } catch (_) {}
+  }
+  if (!Array.isArray(plans)) {
+    if (msgEl) msgEl.innerHTML = '<div class="msg-err">Unexpected plan list response.</div>';
+    return;
+  }
+  var rec = null;
+  for (var i = 0; i < plans.length; i++) {
+    var p = plans[i];
+    if (p && String(p.name || '') === planName) {
+      rec = p;
+      break;
+    }
+  }
+  if (!rec) {
+    if (msgEl)
+      msgEl.innerHTML = '<div class="msg-err">Plan "' + escHtml(planName) + '" was not found at this repository.</div>';
+    return;
+  }
+  applyPlanRecordToForm(rec);
+  if (msgEl)
+    msgEl.innerHTML =
+      '<div class="detail">Loaded settings from the agent. Enter the encryption password only if you are changing it; Credential Manager is used when the box is empty.</div>';
+}
 
 function bkWizardSkipToPlans() {
   bkWizardShowStep(4);
@@ -3902,7 +4170,9 @@ function bkPlanRefreshTitles() {
   var editing = !!editingPlanName;
   if (bkWizardStep === 2) {
     if (titleEl) titleEl.textContent = editing ? 'Edit plan: what to back up' : 'What to back up';
-    if (subEl) subEl.textContent = 'Pick the repository for this plan, retention, volumes, and optional encryption.';
+    if (subEl)
+      subEl.textContent =
+        'Choose the backup repository (destination), retention, source volumes, and encryption. New repositories default to encrypted storage.';
   } else if (bkWizardStep === 3) {
     if (titleEl) titleEl.textContent = editing ? 'Edit plan: when to back up' : 'When to back up';
     if (subEl) subEl.textContent = 'Set the schedule. After you save, you can run immediately from the plan list; otherwise the first run is at the next scheduled time.';
@@ -3958,13 +4228,14 @@ function ensurePlanFormEncryptHook() {
     var row = document.getElementById('planEncryptPwRow');
     if (row) row.style.display = this.checked ? '' : 'none';
     bkWizardUpdateFooter();
+    schedulePlanFormDraftSave();
   });
   bkPlanEncryptHooked = true;
 }
 
 function bkPreparePlanFormPanel() {
   ensurePlanFormEncryptHook();
-  populatePlanDestDropdown().then(function () {
+  populatePlanDestDropdown().then(async function () {
     if (pendingPlanEditRepo) {
       var sel = document.getElementById('planDest');
       var want = pendingPlanEditRepo;
@@ -3981,30 +4252,67 @@ function bkPreparePlanFormPanel() {
         }
       }
     }
+    var sel0 = document.getElementById('planDest');
+    var effRepo = (sel0 && sel0.value || '').trim();
+    var pn = editingPlanName;
+    if (pn && effRepo) await loadPlanIntoFormFromAgent(effRepo, pn);
+    else restorePlanFormDraftIfAny();
     loadPlanDiskVolumes();
     bkWizardUpdateFooter();
   });
   var sel = document.getElementById('planDest');
   if (sel && !sel._bkFooterHook) {
     sel._bkFooterHook = true;
-    sel.addEventListener('change', bkWizardUpdateFooter);
+    sel.addEventListener('change', function () {
+      bkWizardUpdateFooter();
+      schedulePlanFormDraftSave();
+    });
   }
   ['planName', 'planKeepDays', 'planEncryptPw'].forEach(function (id) {
     var el = document.getElementById(id);
     if (el && !el._bkFh) {
       el._bkFh = true;
-      el.addEventListener('input', bkWizardUpdateFooter);
+      el.addEventListener('input', function () {
+        bkWizardUpdateFooter();
+        schedulePlanFormDraftSave();
+      });
     }
   });
   var trans = document.getElementById('planTransient');
   if (trans && !trans._bkFh) {
     trans._bkFh = true;
-    trans.addEventListener('change', bkWizardUpdateFooter);
+    trans.addEventListener('change', function () {
+      bkWizardUpdateFooter();
+      schedulePlanFormDraftSave();
+    });
   }
   var ptype = document.getElementById('planType');
   if (ptype && !ptype._bkFh) {
     ptype._bkFh = true;
-    ptype.addEventListener('change', bkWizardUpdateFooter);
+    ptype.addEventListener('change', function () {
+      bkWizardUpdateFooter();
+      schedulePlanFormDraftSave();
+    });
+  }
+  if (!document.body._bkSchedDraftHooked) {
+    document.body._bkSchedDraftHooked = true;
+    var schedChecks = document.querySelectorAll('.sched-day');
+    for (var sc = 0; sc < schedChecks.length; sc++) {
+      schedChecks[sc].addEventListener('change', function () {
+        bkWizardUpdateFooter();
+        schedulePlanFormDraftSave();
+      });
+    }
+    ['schedInterval', 'schedStart', 'schedEnd'].forEach(function (sid) {
+      var el = document.getElementById(sid);
+      if (el && !el._bkSchedDf) {
+        el._bkSchedDf = true;
+        el.addEventListener('change', function () {
+          bkWizardUpdateFooter();
+          schedulePlanFormDraftSave();
+        });
+      }
+    });
   }
 }
 
@@ -4046,14 +4354,15 @@ function bkWizardPlanRepoTrimmed() {
 }
 
 function bkWizardCanAdvancePlanWhat() {
-  return !!bkWizardPlanRepoTrimmed();
+  if (!bkWizardPlanRepoTrimmed()) return false;
+  return !planBackupSourcesValidationMessage();
 }
 
 function bkWizardCanSavePlanForm() {
   var repo = bkWizardPlanRepoTrimmed();
   if (!repo) return false;
-)_BE5_" +
-  R"_BE6_(  var enc = document.getElementById('planEncrypt');
+  if (planBackupSourcesValidationMessage()) return false;
+  var enc = document.getElementById('planEncrypt');
   var encrypt = enc && enc.checked;
   var encPw = (document.getElementById('planEncryptPw') && document.getElementById('planEncryptPw').value || '').trim();
   if (encrypt && encPw.length > 0 && encPw.length < 8) return false;
@@ -4120,7 +4429,15 @@ async function bkWizardNext() {
       bkWizardShowStep(2);
       return;
     case 2:
-      if (!bkWizardCanAdvancePlanWhat()) return;
+      {
+        var pv = planBackupSourcesValidationMessage();
+)_BE6_" +
+  R"_BE7_(        if (pv) {
+          showToast(pv, 'error');
+          return;
+        }
+      }
+      savePlanFormDraft();
       bkWizardShowStep(3);
       return;
     case 3: {
@@ -4145,9 +4462,11 @@ function bkWizardBack() {
       bkWizardShowStep(0);
       return;
     case 2:
+      savePlanFormDraft();
       bkWizardShowStep(1);
       return;
     case 3:
+      savePlanFormDraft();
       bkWizardShowStep(2);
       return;
     case 4:
@@ -4175,9 +4494,9 @@ function resetPlanForm() {
   setVal('schedStart', '02:00');
   setVal('schedEnd', '06:00');
   var enc = document.getElementById('planEncrypt');
-  if (enc) enc.checked = false;
+  if (enc) enc.checked = true;
   var encRow = document.getElementById('planEncryptPwRow');
-  if (encRow) encRow.style.display = 'none';
+  if (encRow) encRow.style.display = '';
   setVal('planEncryptPw', '');
   var trans = document.getElementById('planTransient');
   if (trans) trans.checked = false;
@@ -4416,8 +4735,7 @@ async function collectDistinctBackupRepos() {
 }
 
 // ---------------------------------------------------------------------------
-)_BE6_" +
-  R"_BE7_(// Remote operations: Backup tab - Plans
+// Remote operations: Backup tab - Plans
 // ---------------------------------------------------------------------------
 async function loadRemotePlans() {
   var el = document.getElementById('remotePlansContent');
@@ -4473,7 +4791,8 @@ async function loadRemotePlans() {
     for (var i = 0; i < merged.length; i++) {
       var p = merged[i];
       var pn = p.name || p.planName || p.plan_name || 'default';
-      var pnSafe = jsAttrString(pn);
+)_BE7_" +
+  R"_BE8_(      var pnSafe = jsAttrString(pn);
       var rowRepo = String(p._queriedRepo || p.repo || '').trim();
       var rowRepoSafe = jsAttrString(rowRepo);
       h += '<tr>';
@@ -4708,6 +5027,8 @@ function planAddVolume() {
   if (!sel || !sel.value) return;
   if (planVolumes.indexOf(sel.value) < 0) planVolumes.push(sel.value);
   renderPlanVolumes();
+  bkWizardUpdateFooter();
+  schedulePlanFormDraftSave();
 }
 
 function planRemoveVolume() {
@@ -4717,6 +5038,8 @@ function planRemoveVolume() {
   if (!selected) { showToast('Select a volume to remove', 'info'); return; }
   planVolumes = planVolumes.filter(function (v) { return v !== selected.dataset.vol; });
   renderPlanVolumes();
+  bkWizardUpdateFooter();
+  schedulePlanFormDraftSave();
 }
 
 function renderPlanVolumes() {
@@ -4767,15 +5090,25 @@ async function savePlan() {
   var name = (document.getElementById('planName').value || 'default').trim();
   var type = document.getElementById('planType').value || 'incremental';
   var keepDays = (document.getElementById('planKeepDays').value || '7').trim();
-)_BE7_" +
-  R"_BE8_(  var encrypt = document.getElementById('planEncrypt').checked ? '1' : '0';
+  var encrypt = document.getElementById('planEncrypt').checked ? '1' : '0';
   var encPw = (document.getElementById('planEncryptPw').value || '').trim();
   var transient = document.getElementById('planTransient').checked ? '1' : '0';
   var schedule = getScheduleString();
   var volume = planVolumes.join(',');
 
   if (!repo) { if (msgEl) msgEl.innerHTML = '<div class="msg-err">Select a location.</div>'; return false; }
+  var srcErr = planBackupSourcesValidationMessage();
+  if (srcErr) { if (msgEl) msgEl.innerHTML = '<div class="msg-err">' + escHtml(srcErr) + '</div>'; return false; }
   if (encrypt === '1' && encPw.length > 0 && encPw.length < 8) { if (msgEl) msgEl.innerHTML = '<div class="msg-err">Encryption password must be at least 8 characters.</div>'; return false; }
+  if (encrypt === '1' && !encPw) {
+    var hp = await agentIpc('has_repo_encrypt_password', { repo: repo });
+    if (!ipcOk(hp) || String(ipcFields(hp).has || '') !== '1') {
+      if (msgEl)
+        msgEl.innerHTML =
+          '<div class="msg-err">Encryption is on: enter the repository password (at least 8 characters) so this agent can store it. Required when creating a new encrypted repository or when no password is stored yet.</div>';
+      return false;
+    }
+  }
 
   var isUpdate = !!editingPlanName;
   var verb = isUpdate ? 'plan_update' : 'plan_add';
@@ -4791,12 +5124,15 @@ async function savePlan() {
     hideSavePlanProgress();
   }
   if (!r.ok) { if (msgEl) msgEl.innerHTML = '<div class="msg-err">' + escHtml(r.error || r.message || 'Failed') + '</div>'; return false; }
+  editingPlanName = '';
+  clearPlanFormDraft();
   if (msgEl) msgEl.innerHTML = '<div class="msg-ok">Plan saved.</div>';
   showToast('Plan "' + name + '" saved.', 'success');
   return true;
 }
 
-async function runPlanFromForm() {
+)_BE8_" +
+  R"_BE9_(async function runPlanFromForm() {
   var repo = (document.getElementById('planDest').value || '').trim();
   var name = (document.getElementById('planName').value || 'default').trim();
   var msgEl = document.getElementById('planFormMsg');
@@ -5111,8 +5447,7 @@ async function remoteFsRefresh() {
 }
 
 function remoteFsRenderBstSearchResults(items) {
-)_BE8_" +
-  R"_BE9_(  var wrap = document.getElementById('remoteFsTableWrap');
+  var wrap = document.getElementById('remoteFsTableWrap');
   if (!wrap) return;
   if (!items.length) {
     wrap.innerHTML = '<span class="detail" style="color:var(--muted)">No bsafe.bst found under this folder.</span>';
@@ -5141,7 +5476,8 @@ function remoteFsRenderBstSearchResults(items) {
 
 async function remoteFsFindBst() {
   var msgEl = document.getElementById('remoteFsMsg');
-  var wrap = document.getElementById('remoteFsTableWrap');
+)_BE9_" +
+  R"_BE10_(  var wrap = document.getElementById('remoteFsTableWrap');
   if (remoteFsLoading) return;
   var pi = document.getElementById('remoteFsPathInput');
   var rawPath = pi && String(pi.value || '').trim();
@@ -5464,8 +5800,7 @@ function ensureManifestBrowseDelegate() {
     var tr = ev.target.closest('tr[data-path]');
     if (!tr || !tr.getAttribute('data-path')) return;
     var path = decodeURIComponent(tr.getAttribute('data-path'));
-)_BE9_" +
-  R"_BE10_(    var type = tr.getAttribute('data-type') || 'file';
+    var type = tr.getAttribute('data-type') || 'file';
     var name = decodeURIComponent(tr.getAttribute('data-name') || '');
     recoverBrowseSelected = { path: path, type: type, name: name };
     Array.prototype.forEach.call(wrap.querySelectorAll('tr.recover-manifest-row'), function (x) { x.classList.remove('recover-row-selected'); });
@@ -5491,7 +5826,8 @@ async function refreshManifestBrowse() {
   if (!recoverSelectedManifest || recoverSelectedSnapshotKind !== 'volume') {
     if (el) {
       if (recoverSelectedSnapshotKind === 'disk') {
-        el.innerHTML = '<div class="recover-hint">Disk images (.bdm) do not open a file catalog here. Queue <strong>Restore</strong> with this manifest name, or use the Configurator on the agent for volume pickers inside a disk backup.</div>';
+)_BE10_" +
+  R"_BE11_(        el.innerHTML = '<div class="recover-hint">Disk images (.bdm) do not open a file catalog here. Queue <strong>Restore</strong> with this manifest name, or use the Configurator on the agent for volume pickers inside a disk backup.</div>';
       } else if (!recoverSelectedManifest) {
         el.innerHTML = '<div class="recover-hint">Select a volume snapshot row above to load the same file list as the Configurator repo browser.</div>';
       } else {
@@ -5746,8 +6082,7 @@ async function loadRemoteEmailConfig() {
   var r = await agentIpc('report_email_get');
   if (!r.ok) { if (msgEl) msgEl.innerHTML = '<div class="msg-err">' + escHtml(r.error || 'Failed') + '</div>'; return; }
   var f = r.fields || {};
-)_BE10_" +
-  R"_BE11_(  var setVal = function (id, val) { var el = document.getElementById(id); if (el) el.value = val || ''; };
+  var setVal = function (id, val) { var el = document.getElementById(id); if (el) el.value = val || ''; };
   setVal('reportEmailTo', f.to);
   setVal('reportEmailFrom', f.from);
   setVal('reportSmtpHost', f.smtpHost);
@@ -5770,7 +6105,8 @@ async function saveRemoteEmailConfig() {
   var to = (document.getElementById('reportEmailTo').value || '').trim();
   var host = (document.getElementById('reportSmtpHost').value || '').trim();
   var msgEl = document.getElementById('reportEmailMsg');
-  if (!to || !host) { if (msgEl) msgEl.innerHTML = '<div class="msg-err">Email To and SMTP host are required.</div>'; return; }
+)_BE11_" +
+  R"_BE12_(  if (!to || !host) { if (msgEl) msgEl.innerHTML = '<div class="msg-err">Email To and SMTP host are required.</div>'; return; }
   var authEl = document.getElementById('reportSmtpAuth');
   var authMethod = authEl ? authEl.value : 'password';
   var payload = {
@@ -5963,8 +6299,7 @@ function renderMachinePanel() {
   } else {
     var showSections = ['machCmdSection', 'machLicSection', 'machReportEmailSection'];
     for (var si = 0; si < showSections.length; si++) {
-)_BE11_" +
-  R"_BE12_(      var se = document.getElementById(showSections[si]);
+      var se = document.getElementById(showSections[si]);
       if (se) se.style.display = '';
     }
   }
@@ -5989,7 +6324,8 @@ function renderMachinePanel() {
 
 // ---------------------------------------------------------------------------
 // Load machine commands
-// ---------------------------------------------------------------------------
+)_BE12_" +
+  R"_BE13_(// ---------------------------------------------------------------------------
 function formatCmdDeliveryMeta(c) {
   var a = Number((c && c.ack_count) || 0);
   var r = Number((c && c.result_count) || 0);
@@ -6307,8 +6643,7 @@ function buildLicCommonArgs() {
 async function queueLicenseActivate() {
   var key = (document.getElementById('licKey').value || '').trim();
   if (!key) {
-)_BE12_" +
-  R"_BE13_(    document.getElementById('licMsg').innerHTML = '<div class="msg-err">License key is required for activate.</div>';
+    document.getElementById('licMsg').innerHTML = '<div class="msg-err">License key is required for activate.</div>';
     return;
   }
   var args = buildLicCommonArgs();
@@ -6339,7 +6674,8 @@ function reportEmailMsg(elId, html) {
 
 function queueReportEmailGet() {
   queueRemoteCommand('report-email-get', '--telemetry', 'reportEmailMsg').then(function (ok) {
-    if (ok) reportEmailMsg('reportEmailMsg', '<div class="msg-ok">Get config queued. Check Command Queue for result; refresh to see output.</div>');
+)_BE13_" +
+  R"_BE14_(    if (ok) reportEmailMsg('reportEmailMsg', '<div class="msg-ok">Get config queued. Check Command Queue for result; refresh to see output.</div>');
   });
 }
 
@@ -6584,8 +6920,7 @@ async function saveSchedEditModal() {
   var localVal = (document.getElementById('schedEditWhen').value || '').trim();
   var utcVal = toUtcIsoFromLocalInput(localVal);
   if (!utcVal) {
-)_BE13_" +
-  R"_BE14_(    document.getElementById('schedEditMsg').innerHTML = '<div class="msg-err">Pick a valid date and time.</div>';
+    document.getElementById('schedEditMsg').innerHTML = '<div class="msg-err">Pick a valid date and time.</div>';
     return;
   }
   if (Date.parse(utcVal) <= Date.now()) {
@@ -6613,7 +6948,8 @@ function updateCmdArgsHint() {
   var op = document.getElementById('cmdOp').value;
   var args = document.getElementById('cmdArgs');
   var hint = document.getElementById('cmdArgsHint');
-  if (!args || !hint) return;
+)_BE14_" +
+  R"_BE15_(  if (!args || !hint) return;
   if (op === 'backup') {
     args.placeholder = 'e.g. --volume C: --no-transient';
     hint.textContent = 'Backup example: --volume C: --no-transient';
@@ -6844,8 +7180,7 @@ async function delGroup(name) {
 function delGroupByEnc(nameEnc) { return delGroup(decodeURIComponent(nameEnc || '')); }
 
 async function delGroupMember(group, machine) {
-)_BE14_" +
-  R"_BE15_(  if (!group || !machine) return;
+  if (!group || !machine) return;
   if (isDefaultSiteName(group)) {
     umsg('Move the server to another site instead of removing it from Default.', 'err');
     return;
@@ -6879,7 +7214,8 @@ function clearBulk() {
   updateBulkBar();
   renderAgents();
 }
-
+)_BE15_" +
+  R"_BE16_(
 function updateBulkBar() {
   var bar = document.getElementById('bulkBar');
   var countEl = document.getElementById('bulkCount');
@@ -7182,8 +7518,7 @@ function rebuildLicKeyPortalSelect() {
   sel.innerHTML = '';
   var placeholder = document.createElement('option');
   placeholder.value = '';
-)_BE15_" +
-  R"_BE16_(  placeholder.textContent = 'Select a license from your account...';
+  placeholder.textContent = 'Select a license from your account...';
   sel.appendChild(placeholder);
   var list = portalAccountLicenses || [];
   for (var i = 0; i < list.length; i++) {
@@ -7220,7 +7555,8 @@ function rebuildLicKeyPortalSelect() {
 async function refreshPortalOverview() {
   var ov = document.getElementById('portalOverviewBox');
   if (!ov) return;
-  ov.innerHTML = '<div class="empty">Loading...</div>';
+)_BE16_" +
+  R"_BE17_(  ov.innerHTML = '<div class="empty">Loading...</div>';
   var res = await api('GET', API + '/licensing/portal-overview');
   if (!res.ok) {
     ov.innerHTML = '<div class="empty">' + escHtml(res.error || 'Could not load overview') + '</div>';
@@ -7497,7 +7833,7 @@ function setupGlobalSearch() {
 
   dashWsConnect();
 })();
-)_BE16_";
+)_BE17_";
 
 static const unsigned char kEmbeddedBannerPng_data[] = {
   0x89,0x50,0x4e,0x47,0x0d,0x0a,0x1a,0x0a,0x00,0x00,0x00,0x0d,0x49,0x48,0x44,0x52,0x00,0x00,0x05,0x90,
