@@ -1,5 +1,6 @@
 #include "args.h"
 
+#include <cstdlib>
 #include <iostream>
 #include <stdexcept>
 
@@ -227,7 +228,24 @@ Args ParseArgs(int argc, char** argv) {
     else if (k == "--schedule-mode") a.scheduleMode = need("--schedule-mode");
     else if (k == "--schedule-time") a.scheduleTimeUtc = need("--schedule-time");
     else if (k == "--pause-token") a.pauseToken = need("--pause-token");
+    else if (k == "--op-id") a.opId = need("--op-id");
     else throw std::runtime_error("Unknown arg: " + k);
+  }
+
+  // Correlation-id fallback: if the caller did not pass --op-id but
+  // exported BSAFE_OP_ID (e.g. a future shell wrapper around bsafe), pick
+  // it up so the id still flows. The final fallback (generate a fresh id
+  // when neither is present) lives in main() so that test harnesses can
+  // observe an empty `a.opId` here and inject their own. See bsafe::corr.
+  // _dupenv_s instead of std::getenv: the codebase builds with /sdl which
+  // makes the latter an error under MSVC.
+  if (a.opId.empty()) {
+    char* env = nullptr;
+    size_t envLen = 0;
+    if (_dupenv_s(&env, &envLen, "BSAFE_OP_ID") == 0 && env != nullptr) {
+      if (envLen > 0 && env[0] != '\0') a.opId = env;
+      free(env);
+    }
   }
 
   if (a.chunkKiB != 0 && (a.chunkKiB < 4 || a.chunkKiB > 8192 || (a.chunkKiB % 4) != 0))
@@ -268,6 +286,7 @@ COMMANDS:
 COMMON:
   --repo <path>
   --no-reg           Do not use the registry (recommended in WinPE)
+  --op-id <hex>      Correlation id (also reads BSAFE_OP_ID env var)
   --help
 
 CONNECT (optional, for UNC repos):
@@ -339,6 +358,9 @@ CONNECT (optional, for UNC repos):
 
   --no-reg   Do not read or write the registry (use in PE or when registry is unavailable; requires --repo)
   --telemetry  Line-based output for GUI/service (PROTO, PHASE, PROGRESS, STATS2, KEY, RESULT)
+  --op-id <hex>  Correlation id for this invocation (auto-injected by the
+                 service when spawning the CLI; also reads BSAFE_OP_ID env
+                 var; otherwise a fresh 16-hex id is generated)
 
 EXIT CODES: 0 = success, 1 = non-fatal (e.g. unknown command, audit issues), 2 = fatal error, 3 = verify found bad blocks or seal mismatch
 

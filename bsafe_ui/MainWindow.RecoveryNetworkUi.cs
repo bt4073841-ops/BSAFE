@@ -1,4 +1,15 @@
-#if BSAFE_RECOVERY_MEDIA
+// BENDOC Task 6 phase 3: this MainWindow partial was historically
+// gated by `#if BSAFE_RECOVERY_MEDIA`. It is now compiled in BOTH
+// builds. See `MainWindow.RecoveryDriversUi.cs` for the full
+// rationale; the same conditions hold here:
+//   - `BuildRecoveryNetworkSection` and
+//     `OnRecoveryNetworkSectionShown` are never invoked from
+//     standard-build control flow.
+//   - All shell-out commands (`netsh interface ...`, `ipconfig`)
+//     route through `RecoveryEnvironment.RunSystemProcessArgvAsync`
+//     which throws if called outside the recovery build.
+//   - Added fields use the `_recoveryNet*` prefix; no collisions
+//     verified.
 using System.Collections.Generic;
 using System.IO;
 using System.Net;
@@ -363,7 +374,7 @@ public partial class MainWindow
 
         if (index != 1) return;
         if (string.IsNullOrEmpty(_recoveryNetLastIpConfigRaw))
-            _ = RecoveryNetRunIpConfigTabAsync();
+            RecoveryNetRunIpConfigTabAsync().FireAndForget("recovery network ipconfig tab refresh");
         else if (_recoveryNetIpConfigOutput != null)
             _recoveryNetIpConfigOutput.Text = _recoveryNetLastIpConfigRaw;
     }
@@ -414,7 +425,7 @@ public partial class MainWindow
 
     private void OnRecoveryNetworkSectionShown()
     {
-        _ = RecoveryNetRefreshAsync();
+        RecoveryNetRefreshAsync().FireAndForget("recovery network section shown");
     }
 
     internal static bool RecoveryPeTryGetValidatedExistingFilePath(string? path, out string fullPath)
@@ -893,4 +904,3 @@ public partial class MainWindow
             await RecoveryNetRefreshAsync();
     }
 }
-#endif

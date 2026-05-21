@@ -7,6 +7,7 @@
 #include "bsafe_common.h"
 #include "bsafe_recovery.h"
 #include "bsafe_smtp.h"
+#include "../../bsafe_service_common/registry_secret.h"
 
 #include <iomanip>
 #include <iostream>
@@ -81,11 +82,16 @@ bool read_machine_server_config(Report::ServerConfig& out) {
   if (RegGetValueW(hRoot, nullptr, L"ManagerSkipCertVerify", RRF_RT_REG_DWORD, &type, &dw, &dwsz) == ERROR_SUCCESS) {
     out.skipCertVerify = (dw != 0);
   }
-  size = sizeof(buf);
-  if (RegGetValueW(hRoot, nullptr, L"AgentToken", RRF_RT_REG_SZ, &type, buf, &size) == ERROR_SUCCESS) {
-    out.agentToken = narrow(buf);
-  }
   close();
+  // Audit follow-up: route AgentToken through the DPAPI-wrapped
+  // helper so this CLI read site no longer depends on REG_SZ
+  // plaintext. The helper transparently upgrades any legacy
+  // plaintext value as a side effect of the first read.
+  {
+    std::string tok = bsafe::service::secret::ReadProtectedString(
+        HKEY_LOCAL_MACHINE, L"SOFTWARE\\bsafe\\Config", L"AgentToken", "");
+    if (!tok.empty()) out.agentToken = std::move(tok);
+  }
   return !out.url.empty();
 }
 
@@ -107,32 +113,45 @@ static bool write_machine_server_config(const Report::ServerConfig& cfg) {
   ok = ok && (RegSetValueExW(hRoot, L"ManagerSkipCertVerify", 0, REG_DWORD,
       (const BYTE*)&oneOrZero, sizeof(oneOrZero)) == ERROR_SUCCESS);
 
+  close();
+  // Audit follow-up: AgentToken and PairingSecret now go through the
+  // DPAPI-wrapped helper. The write also wipes any matching legacy
+  // plaintext REG_SZ value of the same name as part of the same call,
+  // matching the "clear stale" semantics this code path expects.
   if (!cfg.agentToken.empty()) {
-    const std::wstring wToken = widen(cfg.agentToken);
-    ok = ok && (RegSetValueExW(hRoot, L"AgentToken", 0, REG_SZ,
-        (const BYTE*)wToken.c_str(), (DWORD)((wToken.size() + 1) * sizeof(wchar_t))) == ERROR_SUCCESS);
+    ok = ok && bsafe::service::secret::WriteProtectedString(
+                   HKEY_LOCAL_MACHINE, L"SOFTWARE\\bsafe\\Config",
+                   L"AgentToken", cfg.agentToken);
   } else {
-    RegDeleteValueW(hRoot, L"AgentToken");
+    bsafe::service::secret::DeleteProtectedString(
+        HKEY_LOCAL_MACHINE, L"SOFTWARE\\bsafe\\Config", L"AgentToken");
   }
   // Pairing secrets are one-shot enrollment credentials. Do not preserve a
   // stale secret when saving settings; cmd_set_server stores a supplied fresh
   // --pairing-secret after this call.
-  RegDeleteValueW(hRoot, L"PairingSecret");
+  bsafe::service::secret::DeleteProtectedString(
+      HKEY_LOCAL_MACHINE, L"SOFTWARE\\bsafe\\Config", L"PairingSecret");
 
-  close();
   return ok;
 }
 
 static bool clear_machine_server_config() {
   HKEY hRoot = nullptr;
   LONG r = RegOpenKeyExW(HKEY_LOCAL_MACHINE, L"SOFTWARE\\bsafe\\Config", 0, KEY_SET_VALUE, &hRoot);
-  if (r != ERROR_SUCCESS || !hRoot) return true;
-  RegDeleteValueW(hRoot, L"ManagerServerUrl");
-  RegDeleteValueW(hRoot, L"ManagerApiKey");
-  RegDeleteValueW(hRoot, L"ManagerSkipCertVerify");
-  RegDeleteValueW(hRoot, L"AgentToken");
-  RegDeleteValueW(hRoot, L"PairingSecret");
-  RegCloseKey(hRoot);
+  if (r == ERROR_SUCCESS && hRoot) {
+    RegDeleteValueW(hRoot, L"ManagerServerUrl");
+    RegDeleteValueW(hRoot, L"ManagerApiKey");
+    RegDeleteValueW(hRoot, L"ManagerSkipCertVerify");
+    RegCloseKey(hRoot);
+  }
+  // Audit follow-up: delete BOTH the legacy plaintext and the
+  // DPAPI-wrapped (...Enc) variant of each secret. DeleteProtectedString
+  // is idempotent and tolerates a missing key, so "the registry has
+  // already been cleaned" remains success.
+  bsafe::service::secret::DeleteProtectedString(
+      HKEY_LOCAL_MACHINE, L"SOFTWARE\\bsafe\\Config", L"AgentToken");
+  bsafe::service::secret::DeleteProtectedString(
+      HKEY_LOCAL_MACHINE, L"SOFTWARE\\bsafe\\Config", L"PairingSecret");
   return true;
 }
 
@@ -638,15 +657,15 @@ int cmd_set_server(const Args& args) {
     // service wipes the value as soon as the manager hello returns an
     // agent_token, so this only needs to survive long enough to phone home.
     if (!args.serverPairingSecret.empty()) {
-      HKEY hRoot = nullptr;
-      if (RegCreateKeyExW(HKEY_LOCAL_MACHINE, L"SOFTWARE\\bsafe\\Config", 0, nullptr,
-                          REG_OPTION_NON_VOLATILE, KEY_READ | KEY_WRITE, nullptr, &hRoot, nullptr) == ERROR_SUCCESS && hRoot) {
-        std::wstring wSec = widen(args.serverPairingSecret);
-        RegSetValueExW(hRoot, L"PairingSecret", 0, REG_SZ,
-                       (const BYTE*)wSec.c_str(), (DWORD)((wSec.size() + 1) * sizeof(wchar_t)));
-        RegCloseKey(hRoot);
-      } else {
-        std::cerr << "[security] Failed to persist pairing secret to HKLM\\SOFTWARE\\bsafe\\Config\\PairingSecret\n";
+      // Audit follow-up: write the pairing secret through the DPAPI
+      // wrapper so the one-shot enrollment ticket is never persisted
+      // as REG_SZ plaintext, even briefly. The helper also scrubs
+      // any matching legacy plaintext value left over from previous
+      // set-server invocations.
+      if (!bsafe::service::secret::WriteProtectedString(
+              HKEY_LOCAL_MACHINE, L"SOFTWARE\\bsafe\\Config",
+              L"PairingSecret", args.serverPairingSecret)) {
+        std::cerr << "[security] Failed to persist DPAPI-protected pairing secret to HKLM\\SOFTWARE\\bsafe\\Config\\PairingSecretEnc\n";
       }
     }
 

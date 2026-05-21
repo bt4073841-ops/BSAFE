@@ -5,6 +5,26 @@
 
 IDI_BSAFE_MANAGER_APP ICON "resources\\bsafe_manager.ico"
 
+// BENDOC smaller things: bsafe_manager static binary assets used to live
+// inline in embedded_static.h as hex byte arrays (which exploded the
+// generated header to 8 MB because hex-escaped bytes cost 5x their on-disk
+// size). They are now compiled into the exe as RT_RCDATA resources, which
+// the binary embeds at the original bytewise size. The header now only
+// contains the text assets (login.html, manager.css, etc) which stay as
+// raw-string literals because they compile faster than runtime resource
+// lookups.
+//
+// Keep the IDs here in sync with src/embedded_binaries.h. Any new binary
+// served from /static/<path> needs:
+//   1. An ID #defined in BOTH files (here and embedded_binaries.h).
+//   2. A line in this .rc declaring the file at build time.
+//   3. A mapping from URL key to ID in embedded_binaries.h::id_for_key.
+#define IDR_BSAFE_BANNER_PNG 201
+#define IDR_BSAFE_HERO_BG_JPG 202
+
+IDR_BSAFE_BANNER_PNG  RCDATA "static\\images\\banner-main.png"
+IDR_BSAFE_HERO_BG_JPG RCDATA "static\\images\\hero-bg-tile.jpg"
+
 VS_VERSION_INFO VERSIONINFO
  FILEVERSION VER_FILEVERSION
  PRODUCTVERSION VER_PRODUCTVERSION

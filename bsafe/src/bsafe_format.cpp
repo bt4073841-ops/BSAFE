@@ -1,7 +1,13 @@
 #include "bsafe_format.h"
 
+#include "bsafe_crypto.h"
+
+#include <cstring>
 #include <fstream>
+#include <sstream>
 #include <stdexcept>
+#include <unordered_map>
+#include <unordered_set>
 
 bool ParseIsoTimestamp(const std::string& s, std::tm& out) {
   if (s.size() < 10) return false;
@@ -211,6 +217,33 @@ fs::path PackPath(const fs::path& repoRoot, uint32_t id) {
 }
 
 
+namespace {
+uint64_t parse_uint_after_key(const std::string& line, const std::string& key) {
+  size_t bp = line.find(key);
+  if (bp == std::string::npos) return 0;
+  bp += key.size();
+  while (bp < line.size() && line[bp] == ' ') bp++;
+  uint64_t v = 0;
+  bool any = false;
+  while (bp < line.size() && line[bp] >= '0' && line[bp] <= '9') {
+    any = true;
+    v = v * 10 + (uint64_t)(line[bp] - '0');
+    bp++;
+  }
+  return any ? v : 0;
+}
+
+bool extract_hex_after_key(const std::string& line, const std::string& key,
+                           std::array<uint8_t, 32>& out) {
+  size_t p = line.find(key);
+  if (p == std::string::npos) return false;
+  p += key.size();
+  if (p + 64 > line.size()) return false;
+  std::string hex = line.substr(p, 64);
+  return hex_decode_32(hex, out);
+}
+} // namespace
+
 bool ReadManifestSeal(const fs::path& manifestPath, ManifestSeal& out) {
   out = ManifestSeal{};
   std::ifstream f(manifestPath, std::ios::binary);
@@ -223,36 +256,102 @@ bool ReadManifestSeal(const fs::path& manifestPath, ManifestSeal& out) {
   while (std::getline(f, line)) {
     if (line.find("\"seal\"") == std::string::npos) continue;
 
-    // Find stream_sha256
-    const std::string key = "\"stream_sha256\":\"";
-    size_t p = line.find(key);
-    if (p == std::string::npos) continue;
-    p += key.size();
-    if (p + 64 > line.size()) continue;
-    std::string hex = line.substr(p, 64);
-
-    // Find bytes
-    uint64_t bytes = 0;
-    const std::string bkey = "\"bytes\":";
-    size_t bp = line.find(bkey);
-    if (bp != std::string::npos) {
-      bp += bkey.size();
-      // parse uint
-      while (bp < line.size() && (line[bp] == ' ')) bp++;
-      uint64_t v = 0;
-      bool any = false;
-      while (bp < line.size() && line[bp] >= '0' && line[bp] <= '9') {
-        any = true;
-        v = v * 10 + (uint64_t)(line[bp] - '0');
-        bp++;
-      }
-      if (any) bytes = v;
+    // v2: manifest_sha256 (preferred, cheap). When present, parse and return.
+    std::array<uint8_t, 32> sha{};
+    if (extract_hex_after_key(line, "\"manifest_sha256\":\"", sha)) {
+      out.version = 2;
+      out.streamSha = sha;
+      out.bytes = parse_uint_after_key(line, "\"bytes\":");
+      out.entries = parse_uint_after_key(line, "\"entries\":");
+      out.present = true;
+      return true;
     }
 
-    if (!hex_decode_32(hex, out.streamSha)) continue;
-    out.bytes = bytes;
-    out.present = true;
-    return true;
+    // v1 legacy: stream_sha256 over plaintext chunk bytes (verify must read packs).
+    if (extract_hex_after_key(line, "\"stream_sha256\":\"", sha)) {
+      out.version = 1;
+      out.streamSha = sha;
+      out.bytes = parse_uint_after_key(line, "\"bytes\":");
+      out.present = true;
+      return true;
+    }
   }
   return false;
+}
+
+// Deduplicate manifest entries by offset, keeping the LAST entry for each
+// offset. This matches the restore reader's last-wins semantics in
+// bsafe_manifest_chain.cpp so a sealed manifest hash never disagrees with the
+// bytes that would actually be served at restore time.
+//
+// Duplicates only arise in the resume corner case: SaveBackupStateAtomic
+// flushes the resume cursor on a 64 MiB boundary, but manifest lines are
+// written per chunk, so a crash after writing a chunk line but before the
+// next state save causes those chunks to be re-emitted on resume.
+//
+// The output preserves the order of FIRST occurrence so the seal hash is
+// deterministic regardless of how many times an offset was rewritten.
+std::vector<ManifestEntry> CanonicalManifestEntries(
+    const std::vector<ManifestEntry>& entries) {
+  // Walk once to find the latest entry per offset.
+  std::unordered_map<uint64_t, size_t> latestIndex;
+  latestIndex.reserve(entries.size());
+  for (size_t i = 0; i < entries.size(); ++i) {
+    latestIndex[entries[i].off] = i;  // last assignment wins
+  }
+  // Walk again to emit in first-seen order so the seal is stable.
+  std::vector<ManifestEntry> out;
+  out.reserve(latestIndex.size());
+  std::unordered_set<uint64_t> emitted;
+  emitted.reserve(latestIndex.size());
+  for (size_t i = 0; i < entries.size(); ++i) {
+    uint64_t off = entries[i].off;
+    if (!emitted.insert(off).second) continue;
+    out.push_back(entries[latestIndex[off]]);
+  }
+  return out;
+}
+
+std::array<uint8_t, 32> ComputeManifestSealV2(const std::vector<ManifestEntry>& entries) {
+  // Dedup so a resume that re-emits a small tail still produces the seal hash
+  // that verify will reproduce from the same dedup'd entry set.
+  auto canonical = CanonicalManifestEntries(entries);
+  Sha256Stream s;
+  uint8_t buf[8 + 4 + 32];
+  for (const auto& e : canonical) {
+    // 8 bytes off LE
+    for (int i = 0; i < 8; ++i) buf[i] = (uint8_t)((e.off >> (i * 8)) & 0xff);
+    // 4 bytes len LE
+    for (int i = 0; i < 4; ++i) buf[8 + i] = (uint8_t)((e.len >> (i * 8)) & 0xff);
+    // 32 bytes sha
+    std::memcpy(buf + 12, e.sha.data(), 32);
+    s.Update(buf, sizeof(buf));
+  }
+  return s.Final();
+}
+
+std::string BuildManifestSealV2Line(const std::vector<ManifestEntry>& entries) {
+  // Use the same canonical dedup'd set for the entries count and byte total
+  // so {entries, bytes, manifest_sha256} are all internally consistent.
+  auto canonical = CanonicalManifestEntries(entries);
+  uint64_t bytes = 0;
+  for (const auto& e : canonical) bytes += e.len;
+  // Recompute the hash directly here from the dedup'd set rather than calling
+  // ComputeManifestSealV2(entries) (which would dedup again -- correct, but
+  // wasteful) to avoid the redundant pass.
+  Sha256Stream s;
+  uint8_t buf[8 + 4 + 32];
+  for (const auto& e : canonical) {
+    for (int i = 0; i < 8; ++i) buf[i] = (uint8_t)((e.off >> (i * 8)) & 0xff);
+    for (int i = 0; i < 4; ++i) buf[8 + i] = (uint8_t)((e.len >> (i * 8)) & 0xff);
+    std::memcpy(buf + 12, e.sha.data(), 32);
+    s.Update(buf, sizeof(buf));
+  }
+  auto dig = s.Final();
+  std::ostringstream out;
+  out << "{\"seal\":{\"manifest_sha256\":\"" << hex_encode(dig.data(), dig.size())
+      << "\",\"entries\":" << (unsigned long long)canonical.size()
+      << ",\"bytes\":" << (unsigned long long)bytes
+      << ",\"v\":2}}\n";
+  return out.str();
 }

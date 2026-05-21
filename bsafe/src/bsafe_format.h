@@ -99,21 +99,41 @@ static constexpr const char* kManifestModeNtfsUsedBlocks = "ntfs_used_blocks";
 static constexpr const char* kManifestModeNtfsUsedBlocksDelta = "ntfs_used_blocks_delta";
 static constexpr const char* kManifestModeNtfsUsedBlocksSynth = "ntfs_used_blocks_synth";
 
-struct ManifestSeal {
-  bool present = false;
-  std::array<uint8_t,32> streamSha{};
-  uint64_t bytes = 0;
-};
-
 struct ManifestEntry {
   uint64_t off = 0;
   uint32_t len = 0;
   std::array<uint8_t,32> sha{};
 };
 
+struct ManifestSeal {
+  bool present = false;
+  // version=1: legacy stream_sha256 over plaintext bytes of every chunk (read from packs).
+  // version=2: manifest_sha256 over (off|len|sha) per entry; no pack reads required.
+  uint32_t version = 0;
+  std::array<uint8_t,32> streamSha{}; // v1: stream SHA-256; v2: manifest SHA-256.
+  uint64_t bytes = 0;                 // total chunk bytes
+  uint64_t entries = 0;               // v2 only: number of entries hashed
+};
+
 ManifestMeta ReadManifestMeta(const fs::path& manifestPath);
 void ReadManifestEntries(const fs::path& manifestPath, std::vector<ManifestEntry>& out);
 bool ReadManifestSeal(const fs::path& manifestPath, ManifestSeal& out);
+
+// Return the entries collapsed to a single per-offset last-write-wins copy,
+// preserving first-occurrence order. Used by both seal computation and verify
+// so a resume that re-emits a small tail still produces a self-consistent
+// {entries, bytes, manifest_sha256} triple. Mirrors restore's last-wins logic
+// in bsafe_manifest_chain.cpp.
+std::vector<ManifestEntry> CanonicalManifestEntries(const std::vector<ManifestEntry>& entries);
+
+// v2 seal: SHA-256 over a deterministic encoding of manifest entries.
+// For each entry in supplied order: 8 bytes off LE || 4 bytes len LE || 32 bytes sha.
+// Cheap to compute (no pack reads, no decryption) and fully captures manifest content.
+std::array<uint8_t,32> ComputeManifestSealV2(const std::vector<ManifestEntry>& entries);
+
+// JSON line, terminated with '\n', suitable for writing to a manifest as the seal:
+//   {"seal":{"manifest_sha256":"<hex>","entries":N,"bytes":TOTAL,"v":2}}
+std::string BuildManifestSealV2Line(const std::vector<ManifestEntry>& entries);
 
 fs::path RepoDataDir(const fs::path& repoRoot);    // repo/  (all data lives here)
 fs::path RepoPacksDir(const fs::path& repoRoot);

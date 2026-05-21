@@ -25,6 +25,40 @@
     <IntDir>$(BsafeArtifactRoot)\obj\native\$(MSBuildProjectName)\$(Platform)\$(Configuration)\</IntDir>
   </PropertyGroup>
 
+  <!--
+    BENDOC "smaller things": treat compiler warnings as errors in C++.
+
+    Defaults to ON for every .vcxproj in the solution. The native tree
+    is warning-clean at Level3 today (validated by rebuilding every
+    project with /WX during the audit), so any new warning a future PR
+    introduces fails the build loudly instead of accumulating into the
+    "we have 47 warnings, ignore them" pattern that 9 of 10 long-lived
+    C++ codebases drift into.
+
+    Opt-out:
+      * Set BsafeNativeWarningsAsErrors=false on the msbuild command
+        line if you genuinely need to ship a build with an unsolvable
+        warning (rare; prefer #pragma warning(suppress: NNNN) at the
+        exact call site so the suppression is auditable).
+      * The legacy BSAFE_UNUSED_SCAN / BSAFE_DEADCODE_AUDIT opt-in
+        groups in bsafe.vcxproj already bump to Level4; this top-level
+        default complements them rather than fighting them.
+
+    Note: we do NOT bump WarningLevel from Level3 to Level4 globally
+    here. Level4 introduces a lot of unsigned/signed and noexcept
+    diagnostics that would need a tree-wide audit before they could
+    be made fatal; doing both at once would force "disable a bunch of
+    warnings to keep the build green" which defeats the whole point.
+  -->
+  <PropertyGroup Condition="'$(MSBuildProjectExtension)' == '.vcxproj'">
+    <BsafeNativeWarningsAsErrors Condition="'$(BsafeNativeWarningsAsErrors)' == ''">true</BsafeNativeWarningsAsErrors>
+  </PropertyGroup>
+  <ItemDefinitionGroup Condition="'$(MSBuildProjectExtension)' == '.vcxproj' and '$(BsafeNativeWarningsAsErrors)' == 'true'">
+    <ClCompile>
+      <TreatWarningAsError>true</TreatWarningAsError>
+    </ClCompile>
+  </ItemDefinitionGroup>
+
   <!-- .NET SDK projects: final outputs under artifacts\bin\<ProjectName>\ (intermediates stay under each project's obj\ so WPF codegen is not duplicated). -->
   <PropertyGroup Condition="'$(MSBuildProjectExtension)' == '.csproj' And '$(UsingMicrosoftNETSdk)' == 'true'">
     <BaseOutputPath>$(BsafeArtifactRoot)\bin\$(MSBuildProjectName)\</BaseOutputPath>

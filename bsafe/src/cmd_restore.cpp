@@ -136,6 +136,56 @@ static int restore_partial_exit_code(const Engine::RestoreResult& r, const Args&
   return 5;
 }
 
+// Audit C3 (BENDOC follow-up): the OK/PARTIAL/FAIL line emitted on
+// telemetry MUST agree with the process exit code. The original
+// implementation always emitted RESULT\tOK and relied on the exit
+// code alone, which meant GUIs that only parsed telemetry saw a
+// hole-filled restore as a success. emit_restore_telemetry_result
+// centralises the decision so single-volume, bootable, and disk
+// restore paths can all share it.
+//
+// Reason codes are deliberately short and machine-readable; we
+// surface the chunk-gap counters as the detail payload so support
+// can reconstruct the failure mode from a single log line.
+static void emit_restore_telemetry_result(const Args& args,
+                                          const Engine::RestoreResult& rr,
+                                          const std::string& outPath) {
+  if (!args.telemetryOutput) return;
+  const int rc = restore_partial_exit_code(rr, args);
+  if (rc == 0) {
+    Machine::result_ok(true);
+  } else {
+    const uint64_t totalGaps =
+        rr.chunksMissing + rr.chunksPackMissing + rr.chunksShaMismatch;
+    std::string detail = "gaps=" + std::to_string(totalGaps) +
+                         " missing=" + std::to_string(rr.chunksMissing) +
+                         " pack_missing=" + std::to_string(rr.chunksPackMissing) +
+                         " sha_mismatch=" + std::to_string(rr.chunksShaMismatch);
+    const char* reason =
+        (args.allowPartial || args.bestEffort) ? "best_effort_gaps" : "incomplete";
+    Machine::result_partial(true, reason, detail);
+  }
+  Machine::key(true, "OUT", outPath);
+}
+
+// Multi-volume disk restore aggregates per-volume Engine::RestoreResult
+// values into a single PARTIAL signal. We carry the worst gap counters
+// across volumes so the emitted detail line is still actionable.
+struct AggregatedRestoreResult {
+  Engine::RestoreResult totals{};
+  bool anyGaps = false;
+};
+
+static void merge_restore_result(AggregatedRestoreResult& agg,
+                                 const Engine::RestoreResult& r) {
+  agg.totals.chunksMissing += r.chunksMissing;
+  agg.totals.chunksPackMissing += r.chunksPackMissing;
+  agg.totals.chunksShaMismatch += r.chunksShaMismatch;
+  if (r.chunksMissing || r.chunksPackMissing || r.chunksShaMismatch) {
+    agg.anyGaps = true;
+  }
+}
+
 static void log_dhr_result(bool telemetry, const DhrResult& dr) {
   if (dr.driversInjected > 0 || dr.ok) {
     Log::Info("restore", "DHR: injected " + std::to_string(dr.driversInjected) + " driver(s)");
@@ -778,8 +828,7 @@ static int do_restore_bootable_from_c(const Args& args, const fs::path& repoRoot
 
   Log::Info("restore", "Bootable restore complete: " + narrow(cfg.outPath.wstring()));
   if (args.telemetryOutput) {
-    Machine::result_ok(true);
-    Machine::key(true, "OUT", narrow(cfg.outPath.wstring()));
+    emit_restore_telemetry_result(args, rr, narrow(cfg.outPath.wstring()));
   } else {
     std::cout << "Bootable restore complete: " << narrow(cfg.outPath.wstring()) << "\n";
   }
@@ -987,8 +1036,7 @@ static int do_restore_volume(const Args& args, const fs::path& repoRoot, const f
 
   Log::Info("restore", "Restore complete: " + narrow(cfg.outPath.wstring()));
   if (args.telemetryOutput) {
-    Machine::result_ok(true);
-    Machine::key(true, "OUT", narrow(cfg.outPath.wstring()));
+    emit_restore_telemetry_result(args, rr, narrow(cfg.outPath.wstring()));
   } else {
     std::cout << "Restore complete: " << narrow(cfg.outPath.wstring());
     if (args.outSizeBytes != 0) std::cout << " (size " << volumeBytes << " bytes)";
@@ -1033,6 +1081,7 @@ static int do_restore_disk(const Args& args, const fs::path& repoRoot, const fs:
   writer->Create(cfg);
 
   int partialExit = 0;
+  AggregatedRestoreResult agg{};
 
   // Restore disk metadata first (MBR/GPT headers)
   {
@@ -1054,6 +1103,7 @@ static int do_restore_disk(const Args& args, const fs::path& repoRoot, const fs:
     ro.decryptionKey = decryptionKey;
     auto rr = Engine::RestoreManifestIntoWriter(ro, *writer, &rep);
     report_best_effort_gaps(rr, args.telemetryOutput);
+    merge_restore_result(agg, rr);
     if (int rc = restore_partial_exit_code(rr, args)) partialExit = rc;
 
     if (sizeBytes != dm.diskBytes) {
@@ -1088,6 +1138,7 @@ static int do_restore_disk(const Args& args, const fs::path& repoRoot, const fs:
     ro.decryptionKey = decryptionKey;
     auto rr = Engine::RestoreManifestIntoWriter(ro, *writer, &rep);
     report_best_effort_gaps(rr, args.telemetryOutput);
+    merge_restore_result(agg, rr);
     if (int rc = restore_partial_exit_code(rr, args)) partialExit = rc;
   }
 
@@ -1105,8 +1156,10 @@ static int do_restore_disk(const Args& args, const fs::path& repoRoot, const fs:
 
   Log::Info("restore", "Disk restore complete: " + narrow(cfg.outPath.wstring()));
   if (args.telemetryOutput) {
-    Machine::result_ok(true);
-    Machine::key(true, "OUT", narrow(cfg.outPath.wstring()));
+    // Disk restores fan out across many manifests; surface a single
+    // OK/PARTIAL decision based on the aggregated gap counters so a
+    // single hole-filled volume cannot masquerade as a clean disk.
+    emit_restore_telemetry_result(args, agg.totals, narrow(cfg.outPath.wstring()));
   } else {
     std::cout << "Disk restore complete: " << narrow(cfg.outPath.wstring()) << "\n";
   }

@@ -219,6 +219,24 @@ int cmd_verify(const Args& args) {
     opt.quickSamplePct = args.verifyQuickSamplePct;
     opt.progressEvery = 4096;
     opt.decryptionKey = decryptionKey;
+    // CRITICAL: warn loudly that quick/index-only modes are NOT integrity
+    // verification. They check metadata and (for --quick) a small payload
+    // sample; un-sampled chunk corruption will not be detected. Operators
+    // sometimes wire `verify --quick` into automation thinking it is an
+    // integrity check; this warning makes the limitation visible in logs.
+    if (opt.indexOnly) {
+      Log::Warn("verify",
+                "--index-only checks metadata only; chunk payloads are NOT read or hashed. "
+                "Use full verify (no flags) or `--pack-hash` for integrity validation.");
+    } else if (opt.quick) {
+      const unsigned pct = opt.quickSamplePct;
+      if (pct < 100) {
+        Log::Warn("verify",
+                  "--quick samples only " + std::to_string(pct) +
+                      "% of chunk payloads. Corruption in un-sampled chunks will not be detected. "
+                      "Use full verify (no flags) for integrity validation.");
+      }
+    }
 
     VerifyReporter rep;
     rep.machine = args.telemetryOutput;

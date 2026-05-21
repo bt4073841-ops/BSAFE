@@ -25,6 +25,52 @@ struct ShaKey {
   bool operator==(const ShaKey& o) const noexcept { return b == o.b; }
 };
 
+// Write a small journal file describing where we are in the swap so a crashed
+// repack can be diagnosed (and, in future, auto-recovered) by reading a single
+// file instead of guessing from filesystem state. Best-effort: a failed write
+// to the journal is logged but not fatal.
+static void write_swap_journal(const fs::path& repoRoot, const std::string& phase,
+                               const fs::path& stageRoot, const fs::path& bakRoot) {
+  fs::path j = RepoDataDir(repoRoot) / L"repack_swap_journal.txt";
+  std::error_code ec;
+  fs::path tmp = j;
+  tmp += L".tmp";
+  {
+    std::ofstream f(tmp, std::ios::binary | std::ios::trunc);
+    if (!f.good()) {
+      Log::Warn("repack", "Could not write swap journal at " + narrow(tmp.wstring()));
+      return;
+    }
+    f << "phase=" << phase << "\n"
+      << "stage=" << narrow(stageRoot.wstring()) << "\n"
+      << "backup=" << narrow(bakRoot.wstring()) << "\n"
+      << "ts=" << narrow(iso_utc_now()) << "\n";
+    f.flush();
+  }
+  if (!MoveFileExW(tmp.c_str(), j.c_str(),
+                   MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
+    Log::Warn("repack", "Could not move swap journal into place: " +
+                            std::to_string(GetLastError()));
+    fs::remove(tmp, ec);
+  }
+}
+
+static void clear_swap_journal(const fs::path& repoRoot) {
+  std::error_code ec;
+  fs::remove(RepoDataDir(repoRoot) / L"repack_swap_journal.txt", ec);
+}
+
+static bool atomic_rename_through(const fs::path& from, const fs::path& to,
+                                   std::string& errOut) {
+  if (!MoveFileExW(from.c_str(), to.c_str(),
+                   MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
+    errOut = "MoveFileEx(" + narrow(from.wstring()) + " -> " + narrow(to.wstring()) +
+             ") failed: " + std::to_string(GetLastError());
+    return false;
+  }
+  return true;
+}
+
 static void CompleteRepackSwap(const fs::path& repoRoot, const fs::path& stageRoot) {
   fs::path stagePacks = stageRoot / "packs";
   fs::path stageIndex = stageRoot / "index.bsi";
@@ -33,6 +79,20 @@ static void CompleteRepackSwap(const fs::path& repoRoot, const fs::path& stageRo
 
   if (!fs::exists(ready) || !fs::exists(stagePacks) || !fs::exists(stageIndex)) {
     throw std::runtime_error("repack_tmp is missing READY/packs/index.bsi; cannot complete swap");
+  }
+
+  // CRITICAL (audit eng #4): refuse to start a new swap if a previous swap
+  // journal still exists. A leftover journal means an earlier repack crashed
+  // mid-swap and the repo state is unknown -- starting another swap on top
+  // would lose the forensic information needed for manual recovery.
+  fs::path swapJournal = RepoDataDir(repoRoot) / L"repack_swap_journal.txt";
+  if (fs::exists(swapJournal)) {
+    throw std::runtime_error(
+        "Found leftover repack swap journal at " + narrow(swapJournal.wstring()) +
+        ". A previous repack crashed mid-swap. Inspect the repo and the latest "
+        "repack_bak_* directory under repo/, restore packs/index.bsi from the "
+        "backup if the live ones are missing/inconsistent, then delete the "
+        "swap journal before retrying.");
   }
 
   fs::path oldPacks = RepoPacksDir(repoRoot);
@@ -48,19 +108,56 @@ static void CompleteRepackSwap(const fs::path& repoRoot, const fs::path& stageRo
   fs::path bakIndex = bakRoot / "index.bsi";
   fs::path bakChk   = bakRoot / "index.bsi.chk";
 
-  // Move old repo state to backup (if present)
-  if (fs::exists(oldPacks)) fs::rename(oldPacks, bakPacks);
-  if (fs::exists(oldIndex)) fs::rename(oldIndex, bakIndex);
-  if (fs::exists(oldChk))   fs::rename(oldChk,   bakChk);
+  // STEP 1: write journal so a crash from this point on can be diagnosed.
+  write_swap_journal(repoRoot, "started", stageRoot, bakRoot);
 
-  // Move staged into place
-  fs::rename(stagePacks, oldPacks);
-  fs::rename(stageIndex, oldIndex);
-  if (fs::exists(stageChk)) fs::rename(stageChk, oldChk);
+  // STEP 2: move OLD state into the backup directory. We do this FIRST so
+  // that the repo never has a moment where the new packs are live but the
+  // old packs are also present and shadowing them. Use atomic-per-file
+  // moves with write-through to flush metadata to disk.
+  std::string moveErr;
+  write_swap_journal(repoRoot, "moving_old_to_backup", stageRoot, bakRoot);
+  if (fs::exists(oldPacks) && !atomic_rename_through(oldPacks, bakPacks, moveErr))
+    throw std::runtime_error("Repack swap aborted while backing up old packs: " + moveErr +
+                              ". Journal at " + narrow(swapJournal.wstring()) +
+                              " kept for forensic recovery.");
+  if (fs::exists(oldIndex) && !atomic_rename_through(oldIndex, bakIndex, moveErr))
+    throw std::runtime_error("Repack swap aborted while backing up old index: " + moveErr +
+                              ". Journal at " + narrow(swapJournal.wstring()) +
+                              " kept for forensic recovery.");
+  if (fs::exists(oldChk) && !atomic_rename_through(oldChk, bakChk, moveErr))
+    throw std::runtime_error("Repack swap aborted while backing up old index.chk: " + moveErr +
+                              ". Journal at " + narrow(swapJournal.wstring()) +
+                              " kept for forensic recovery.");
 
-  // Cleanup staging directory
+  // STEP 3: move staged into place. If any of these fail, the repo is in
+  // a half-state (some staged files in place, others not). The journal +
+  // backup dir let the operator complete the swap manually.
+  write_swap_journal(repoRoot, "moving_staged_into_place", stageRoot, bakRoot);
+  if (!atomic_rename_through(stagePacks, oldPacks, moveErr))
+    throw std::runtime_error("Repack swap aborted while installing new packs: " + moveErr +
+                              ". Repo packs may be missing; restore from " +
+                              narrow(bakPacks.wstring()));
+  if (!atomic_rename_through(stageIndex, oldIndex, moveErr))
+    throw std::runtime_error("Repack swap aborted while installing new index: " + moveErr +
+                              ". Repo index may be missing; restore from " +
+                              narrow(bakIndex.wstring()));
+  if (fs::exists(stageChk) && !atomic_rename_through(stageChk, oldChk, moveErr)) {
+    // .chk is best-effort: a missing chk is a self-healing condition on the
+    // next index load (it will be regenerated). Warn but do not fail.
+    Log::Warn("repack", "Could not install new index.chk: " + moveErr +
+                          " (will be regenerated on next index load)");
+  }
+
+  // STEP 4: clean up staging and remove the journal in that order. If we
+  // crash between remove_all(stageRoot) and clear_swap_journal, on next
+  // start the journal still exists but the swap is actually complete; the
+  // operator can confirm by checking that repo/packs and repo/index.bsi
+  // match the new sizes and delete the journal manually.
+  write_swap_journal(repoRoot, "cleaning_up", stageRoot, bakRoot);
   std::error_code ec;
   fs::remove_all(stageRoot, ec);
+  clear_swap_journal(repoRoot);
 
   Log::Info("repack", "Swap complete. Backup: " + narrow(bakRoot.wstring()));
   std::cout << "Swap complete. Backup: " << narrow(bakRoot.wstring()) << "\n";

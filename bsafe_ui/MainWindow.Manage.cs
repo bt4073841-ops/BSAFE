@@ -575,8 +575,10 @@ public partial class MainWindow
             "Configure the email address, SMTP server, port, TLS, credentials, and scheduler catch-up window.",
             true, () =>
             {
-                _ = LoadReportEmailConfigAsync();
-                _ = LoadSchedulerCatchupMinutesAsync();
+                LoadReportEmailConfigAsync()
+                    .FireAndForget("reports: open connection settings");
+                LoadSchedulerCatchupMinutesAsync()
+                    .FireAndForget("reports: open connection settings (scheduler catchup)");
                 ShowReportsConnectionView();
             }));
         landingCards.Children.Add(CreateRecoverActionCard(
@@ -584,7 +586,8 @@ public partial class MainWindow
             "Choose which events trigger an email notification: backup success, failure, config changes, or updates.",
             true, () =>
             {
-                _ = LoadReportEmailConfigAsync();
+                LoadReportEmailConfigAsync()
+                    .FireAndForget("reports: open selections view");
                 ShowReportsSelectionsView();
             }));
         _reportsLandingView.Children.Add(landingCards);
@@ -750,74 +753,82 @@ public partial class MainWindow
         var bodyBrush = new SolidColorBrush(System.Windows.Media.Color.FromArgb(220, 200, 210, 230));
         var sp = new StackPanel();
         sp.Children.Add(SectionTitle("About"));
-#if BSAFE_RECOVERY_MEDIA
-        sp.Children.Add(GlassCard(new StackPanel
+        // BENDOC Task 6 phase 2: the two About cards differ only in
+        // which children get appended (recovery omits portal links,
+        // update buttons, and uses WinPE-specific copy). All
+        // referenced symbols are unconditional in both builds, so
+        // the compile-time branch becomes a runtime gate.
+        if (BsafeUiMode.IsRecoveryMedia)
         {
-            Children =
+            sp.Children.Add(GlassCard(new StackPanel
             {
-                new TextBlock { Text = "About", FontSize = 12, FontWeight = FontWeights.SemiBold, Foreground = new SolidColorBrush(System.Windows.Media.Colors.White) },
-                new TextBlock { Text = $"Version {ver} (recovery / WinPE)", FontSize = 12, Foreground = mutedBrush, TextWrapping = TextWrapping.Wrap },
-                new TextBlock { Margin = new Thickness(0, 10, 0, 0) },
-                new TextBlock
+                Children =
                 {
-                    Inlines =
+                    new TextBlock { Text = "About", FontSize = 12, FontWeight = FontWeights.SemiBold, Foreground = new SolidColorBrush(System.Windows.Media.Colors.White) },
+                    new TextBlock { Text = $"Version {ver} (recovery / WinPE)", FontSize = 12, Foreground = mutedBrush, TextWrapping = TextWrapping.Wrap },
+                    new TextBlock { Margin = new Thickness(0, 10, 0, 0) },
+                    new TextBlock
                     {
-                        new Run { Text = "BSAFE: ", FontSize = 12, Foreground = bodyBrush },
-                        new Run { Text = "protect what matters", FontSize = 12, Foreground = new SolidColorBrush(System.Windows.Media.Color.FromArgb(255, 96, 165, 250)) },
-                        new Run { Text = ", without complexity.", FontSize = 12, Foreground = bodyBrush }
+                        Inlines =
+                        {
+                            new Run { Text = "BSAFE: ", FontSize = 12, Foreground = bodyBrush },
+                            new Run { Text = "protect what matters", FontSize = 12, Foreground = new SolidColorBrush(System.Windows.Media.Color.FromArgb(255, 96, 165, 250)) },
+                            new Run { Text = ", without complexity.", FontSize = 12, Foreground = bodyBrush }
+                        },
+                        TextWrapping = TextWrapping.Wrap,
+                        LineHeight = 18
                     },
-                    TextWrapping = TextWrapping.Wrap,
-                    LineHeight = 18
-                },
-                new TextBlock
-                {
-                    Text = "This environment has no agent service, no in-app update checks, and no portal links. Use Ethernet and the Network tab for IPv4 (DHCP or static); add drivers under BSAFE-PE-Drivers on USB if hardware is not detected.",
-                    FontSize = 12,
-                    Foreground = mutedBrush,
-                    TextWrapping = TextWrapping.Wrap,
-                    Margin = new Thickness(0, 10, 0, 0),
-                    LineHeight = 18
-                },
-                new TextBlock { Margin = new Thickness(0, 12, 0, 0) },
-                new TextBlock { Text = "\u00a9 bsafesoft.com", FontSize = 12, Foreground = new SolidColorBrush(System.Windows.Media.Color.FromArgb(180, 140, 150, 180)) }
-            }
-        }, 16, 14));
-#else
-        sp.Children.Add(GlassCard(new StackPanel
+                    new TextBlock
+                    {
+                        Text = "This environment has no agent service, no in-app update checks, and no portal links. Use Ethernet and the Network tab for IPv4 (DHCP or static); add drivers under BSAFE-PE-Drivers on USB if hardware is not detected.",
+                        FontSize = 12,
+                        Foreground = mutedBrush,
+                        TextWrapping = TextWrapping.Wrap,
+                        Margin = new Thickness(0, 10, 0, 0),
+                        LineHeight = 18
+                    },
+                    new TextBlock { Margin = new Thickness(0, 12, 0, 0) },
+                    new TextBlock { Text = "\u00a9 bsafesoft.com", FontSize = 12, Foreground = new SolidColorBrush(System.Windows.Media.Color.FromArgb(180, 140, 150, 180)) }
+                }
+            }, 16, 14));
+        }
+        else
         {
-            Children =
+            sp.Children.Add(GlassCard(new StackPanel
             {
-                new TextBlock { Text = "About", FontSize = 12, FontWeight = FontWeights.SemiBold, Foreground = new SolidColorBrush(System.Windows.Media.Colors.White) },
-                Row(
-                    new TextBlock { Text = $"Version {ver}", FontSize = 12, Foreground = mutedBrush, VerticalAlignment = VerticalAlignment.Center },
-                    BtnSub("Check for updates", async (_, _) => await CheckForUpdatesAsync())
-                ),
-                _updateStatusText,
-                CreateUpdateNowButton(),
-                new TextBlock { Margin = new Thickness(0, 8, 0, 0) },
-                new TextBlock
+                Children =
                 {
-                    Inlines =
+                    new TextBlock { Text = "About", FontSize = 12, FontWeight = FontWeights.SemiBold, Foreground = new SolidColorBrush(System.Windows.Media.Colors.White) },
+                    Row(
+                        new TextBlock { Text = $"Version {ver}", FontSize = 12, Foreground = mutedBrush, VerticalAlignment = VerticalAlignment.Center },
+                        BtnSub("Check for updates", async (_, _) => await CheckForUpdatesAsync())
+                    ),
+                    _updateStatusText,
+                    CreateUpdateNowButton(),
+                    new TextBlock { Margin = new Thickness(0, 8, 0, 0) },
+                    new TextBlock
                     {
-                        new Run { Text = "BSAFE: ", FontSize = 12, Foreground = bodyBrush },
-                        new Run { Text = "protect what matters", FontSize = 12, Foreground = new SolidColorBrush(System.Windows.Media.Color.FromArgb(255, 96, 165, 250)) },
-                        new Run { Text = ", without complexity. Backup, recovery, and management in one workspace.", FontSize = 12, Foreground = bodyBrush }
+                        Inlines =
+                        {
+                            new Run { Text = "BSAFE: ", FontSize = 12, Foreground = bodyBrush },
+                            new Run { Text = "protect what matters", FontSize = 12, Foreground = new SolidColorBrush(System.Windows.Media.Color.FromArgb(255, 96, 165, 250)) },
+                            new Run { Text = ", without complexity. Backup, recovery, and management in one workspace.", FontSize = 12, Foreground = bodyBrush }
+                        },
+                        TextWrapping = TextWrapping.Wrap,
+                        LineHeight = 18
                     },
-                    TextWrapping = TextWrapping.Wrap,
-                    LineHeight = 18
-                },
-                new TextBlock { Margin = new Thickness(0, 12, 0, 0) },
-                new TextBlock { Text = "Site Support", FontSize = 12, FontWeight = FontWeights.SemiBold, Foreground = new SolidColorBrush(System.Windows.Media.Colors.White) },
-                LinkRow("Web", PortalWebsite, mutedBrush),
-                LinkRow("Sales", SalesUrl, mutedBrush),
-                LinkRow("Support", SupportDocsUrl, mutedBrush),
-                new TextBlock { Margin = new Thickness(0, 12, 0, 0) },
-                new TextBlock { Text = "\u00a9 bsafesoft.com", FontSize = 12, Foreground = new SolidColorBrush(System.Windows.Media.Color.FromArgb(180, 140, 150, 180)) },
-                new TextBlock { Margin = new Thickness(0, 12, 0, 0) },
-                BtnSub("Open Portal", (_, _) => SafeOpenUrl(PortalWebsite, "about"))
-            }
-        }, 16, 14));
-#endif
+                    new TextBlock { Margin = new Thickness(0, 12, 0, 0) },
+                    new TextBlock { Text = "Site Support", FontSize = 12, FontWeight = FontWeights.SemiBold, Foreground = new SolidColorBrush(System.Windows.Media.Colors.White) },
+                    LinkRow("Web", PortalWebsite, mutedBrush),
+                    LinkRow("Sales", SalesUrl, mutedBrush),
+                    LinkRow("Support", SupportDocsUrl, mutedBrush),
+                    new TextBlock { Margin = new Thickness(0, 12, 0, 0) },
+                    new TextBlock { Text = "\u00a9 bsafesoft.com", FontSize = 12, Foreground = new SolidColorBrush(System.Windows.Media.Color.FromArgb(180, 140, 150, 180)) },
+                    new TextBlock { Margin = new Thickness(0, 12, 0, 0) },
+                    BtnSub("Open Portal", (_, _) => SafeOpenUrl(PortalWebsite, "about"))
+                }
+            }, 16, 14));
+        }
         return sp;
     }
 
@@ -827,14 +838,21 @@ public partial class MainWindow
 
     private async Task LoadDestinationsAsync()
     {
-#if BSAFE_RECOVERY_MEDIA
-        _destinationsList.Clear();
-        _destinationsData.Clear();
-        PopulateDestinationCombos();
-        RenderDestinationsList();
-        await Task.CompletedTask;
-        return;
-#else
+        // BENDOC Task 6 phase 2: recovery host has no agent service
+        // to call list_destinations against, so we render an empty
+        // list. Runtime gate replaces the compile-time #if; all
+        // referenced symbols (LocalIpcClient, IpcMessage, GetField,
+        // IsServiceConnectionException, ShowServiceUnreachableOnce)
+        // are unconditional.
+        if (BsafeUiMode.IsRecoveryMedia)
+        {
+            _destinationsList.Clear();
+            _destinationsData.Clear();
+            PopulateDestinationCombos();
+            RenderDestinationsList();
+            await Task.CompletedTask;
+            return;
+        }
         try
         {
             var resp = await LocalIpcClient.RequestAsync(new IpcMessage { Verb = "list_destinations" });
@@ -875,7 +893,6 @@ public partial class MainWindow
             if (IsServiceConnectionException(ex))
                 _ = Dispatcher.BeginInvoke(() => ShowServiceUnreachableOnce());
         }
-#endif
     }
 
     private bool TryParseDestinationsJson(string json)
@@ -1011,7 +1028,8 @@ public partial class MainWindow
                 _destNameBox.Text = destName;
                 _destPathBox.Text = destPath;
                 UpdateBackupWizardFooter();
-                _ = LoadDestinationCredentialsUserAsync(destName);
+                LoadDestinationCredentialsUserAsync(destName)
+                    .FireAndForget("destination edit: load credentials user");
             };
             row.Children.Add(editBtn);
             var delBtn = CreateIconButton("\uE74D", "Delete this location");
@@ -1676,7 +1694,8 @@ public partial class MainWindow
         AppendOutput($"[{DateTime.Now:T}] [manager] Manager settings cleared.");
         _statusText.Text = "Ready";
         ShowFeedbackOnDispatcher("Manager settings cleared.", false);
-        _ = RefreshManagerStatusAsync();
+        RefreshManagerStatusAsync()
+            .FireAndForget("manager settings cleared: refresh manager status");
     }
 
     private void ApplyLicenseStatusVisual(string state)

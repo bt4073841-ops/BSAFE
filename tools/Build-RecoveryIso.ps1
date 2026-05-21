@@ -1505,10 +1505,47 @@ if (-not $SkipSourceBuild) {
     $RecoveryExe = Join-Path $RepoRoot "artifacts\native\x64\Recovery\bsafe_recovery.exe"
     if (-not (Test-Path $RecoveryExe)) { throw "Missing $RecoveryExe" }
 
-    Write-Host "== dotnet publish bsafe_recovery_ui ==" -ForegroundColor Cyan
+    Write-Host "== dotnet publish bsafe_ui (renamed to bsafe_recovery_ui) ==" -ForegroundColor Cyan
+    # BENDOC Task 6 phase 4: bsafe_ui.csproj is now a single build
+    # variant. Publish it, rename the exe / pdb to the historical
+    # bsafe_recovery_ui.exe name expected by the WinPE launcher
+    # scripts, and stage the bootstrap scripts from
+    # bsafe_ui\RecoveryMedia next to it. The runtime BsafeUiMode
+    # detection picks "recovery host" inside WinPE.
     dotnet publish "$RepoRoot\bsafe_ui\bsafe_ui.csproj" -c Release -r win-x64 --self-contained true `
-        -p:BSAFE_RECOVERY_MEDIA=true -o $PublishDir -v minimal
+        -o $PublishDir -v minimal
     if ($LASTEXITCODE -ne 0) { throw "dotnet publish failed." }
+
+    # Rename bsafe_ui.exe / .pdb -> bsafe_recovery_ui.exe / .pdb so
+    # the rest of the staging chain (and the WinPE startnet.cmd /
+    # BootHidden.vbs scripts) keep finding the expected filename.
+    $uiSrc = Join-Path $PublishDir "bsafe_ui.exe"
+    $uiDst = Join-Path $PublishDir "bsafe_recovery_ui.exe"
+    if (Test-Path -LiteralPath $uiSrc) {
+        if (Test-Path -LiteralPath $uiDst) { Remove-Item -LiteralPath $uiDst -Force }
+        Move-Item -LiteralPath $uiSrc -Destination $uiDst -Force
+    }
+    $pdbSrc = Join-Path $PublishDir "bsafe_ui.pdb"
+    $pdbDst = Join-Path $PublishDir "bsafe_recovery_ui.pdb"
+    if (Test-Path -LiteralPath $pdbSrc) {
+        if (Test-Path -LiteralPath $pdbDst) { Remove-Item -LiteralPath $pdbDst -Force }
+        Move-Item -LiteralPath $pdbSrc -Destination $pdbDst -Force
+    }
+    if (-not (Test-Path -LiteralPath $uiDst)) {
+        throw "Recovery rename failed: $uiDst not found after publish (publish dir: $PublishDir)."
+    }
+
+    # Copy the recovery bootstrap scripts (used to be a recovery-only
+    # <Content> group inside bsafe_ui.csproj; moved to packaging in
+    # phase 4) next to the exe so startnet.cmd can call them.
+    $rmSrc = Join-Path $RepoRoot "bsafe_ui\RecoveryMedia"
+    foreach ($name in @('LoadUsbDrivers.cmd', 'LaunchRecoveryUi.vbs', 'BootHidden.vbs', 'LoadUsbDrivers.vbs')) {
+        $from = Join-Path $rmSrc $name
+        if (-not (Test-Path -LiteralPath $from)) {
+            throw "Recovery media file missing in source tree: $from"
+        }
+        Copy-Item -Force -LiteralPath $from -Destination (Join-Path $PublishDir $name)
+    }
 
     Copy-Item -Force $RecoveryExe $PublishDir
 }

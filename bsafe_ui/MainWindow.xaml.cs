@@ -45,6 +45,12 @@ public partial class MainWindow : Window
     private readonly Dictionary<string, Border> _sections = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, Button> _navButtons = new(StringComparer.OrdinalIgnoreCase);
     private readonly Grid _sectionHost = new();
+    // BENDOC Task 2 scaffolding. The view model mirrors _sections in
+    // declarative form so future XAML-based chrome can bind to it. Today
+    // it is written through by RegisterSection / ShowSection and not
+    // bound to anything; the imperative chrome remains the source of
+    // truth until subsequent sub-phases of Task 2 swap the XAML.
+    private readonly ViewModels.MainWindowViewModel _mainViewModel = new();
 
     private readonly ProgressBar _progressBar = new() { Minimum = 0, Maximum = 100, Value = 0, Height = 6, Visibility = Visibility.Collapsed };
     private readonly TextBlock _progressText = new() { FontSize = 12, Visibility = Visibility.Collapsed, Foreground = new SolidColorBrush(System.Windows.Media.Color.FromArgb(200, 170, 180, 210)) };
@@ -94,29 +100,68 @@ public partial class MainWindow : Window
     private static readonly string BrandDomain = string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("BSAFE_BRAND_DOMAIN"))
         ? "bsafesoft.com"
         : Environment.GetEnvironmentVariable("BSAFE_BRAND_DOMAIN")!.Trim().ToLowerInvariant();
-#if !BSAFE_RECOVERY_MEDIA
+    // BENDOC Task 6 phase 2: these are pure URL strings that are
+    // never reachable from the recovery host's UI (the About card
+    // there has no portal links) but they have no recovery-only
+    // dependencies. Keeping them unconditional lets the About
+    // section migrate from #if BSAFE_RECOVERY_MEDIA to a runtime
+    // BsafeUiMode gate without dragging the conditional surface
+    // back across MainWindow.Manage.cs.
     private static readonly string PortalWebsite = BuildPortalUrl();
     private static readonly string SalesUrl = "https://www.bsafesoft.com/store";
     private static readonly string SupportDocsUrl = "https://www." + BrandDomain + "/docs";
-#endif
     private static readonly string ManagedApiServerUrl = BuildManagedServerUrl();
     private bool _serviceUnreachableShown;
 
     public MainWindow()
     {
         InitializeComponent();
-#if BSAFE_RECOVERY_MEDIA
-        Title = "BSAFE Recovery";
-        WindowStartupLocation = WindowStartupLocation.Manual;
-        Background = new SolidColorBrush(System.Windows.Media.Color.FromRgb(16, 18, 36));
-#else
-        Title = "BSAFE Agent";
-#endif
+        // BENDOC Task 2 scaffolding. Exposed via DataContext so future
+        // declarative XAML can bind without code-behind changes. Today
+        // no element binds to it; the imperative chrome remains
+        // authoritative, and RegisterSection/ShowSection write through.
+        DataContext = _mainViewModel;
+        if (BsafeUiMode.IsRecoveryMedia)
+        {
+            // BENDOC Task 6 phase 4: recovery host renders full-screen
+            // in WinPE so we keep manual startup location (App.xaml.cs
+            // re-centers after layout) and a forced dark background to
+            // avoid a brief white flash before the splash takes over.
+            Title = "BSAFE Recovery";
+            WindowStartupLocation = WindowStartupLocation.Manual;
+            Background = new SolidColorBrush(System.Windows.Media.Color.FromRgb(16, 18, 36));
+        }
+        else
+        {
+            Title = "BSAFE Agent";
+        }
         _planEncryptCheck.Style = (Style)FindResource("EncryptCheckBoxStyle");
         var whiteOutlineCheckStyle = (Style)FindResource("EncryptCheckBoxStyle");
         foreach (var chk in new CheckBox[] { _dontVerifyCheck, _managerIgnoreCertCheck, _scheduleDayMon, _scheduleDayTue, _scheduleDayWed, _scheduleDayThu, _scheduleDayFri, _scheduleDaySat, _scheduleDaySun, _scheduleDayEvery })
             chk.Style = whiteOutlineCheckStyle;
-        BuildUi();
+        try
+        {
+            BuildUi();
+        }
+        catch (Exception buildEx)
+        {
+            // BuildUi failed partway through. Without this guard the user
+            // gets the empty XAML grid (no tabs, no error) and there is no
+            // way to diagnose remotely. Log + paint a visible fallback panel
+            // so the failure is obvious and operators have something to send
+            // back to support.
+            AppCrashLog.Write("MainWindow.BuildUi", buildEx);
+            try
+            {
+                Content = BuildStartupErrorPanel(buildEx);
+            }
+            catch (Exception paintEx)
+            {
+                AppCrashLog.Write("MainWindow.BuildStartupErrorPanel", paintEx);
+                throw;
+            }
+            return;
+        }
 
         _statusRefreshTimer = new DispatcherTimer { Interval = TimeSpan.FromMinutes(5) };
         _statusRefreshTimer.Tick += (_, _) =>
@@ -141,11 +186,10 @@ public partial class MainWindow : Window
             }
         };
 
-        _ = StartupSequenceAsync();
+        StartupSequenceAsync().FireAndForget("MainWindow startup sequence");
 
-#if !BSAFE_RECOVERY_MEDIA
-        Loaded += (_, _) => LoadPersistedEventsFromDisk();
-#endif
+        if (!BsafeUiMode.IsRecoveryMedia)
+            Loaded += (_, _) => LoadPersistedEventsFromDisk();
 
         Closed += (_, _) =>
         {
@@ -160,7 +204,12 @@ public partial class MainWindow : Window
         };
     }
 
-#if !BSAFE_RECOVERY_MEDIA
+    // BENDOC Task 6 phase 4: in-window splash panel used by the
+    // standard agent host. The recovery host uses a separate
+    // top-level splash Window (see App.xaml.cs::CreateBannerSplashWindow)
+    // and never invokes these helpers, but the methods now compile
+    // unconditionally so App.xaml.cs can be a single body that
+    // branches on BsafeUiMode.IsRecoveryMedia at runtime.
     private UIElement? _agentStartupSplash;
 
     /// <summary>Covers the agent window client area with the brand splash until <see cref="RemoveAgentStartupSplash"/>.</summary>
@@ -184,7 +233,6 @@ public partial class MainWindow : Window
         root.Children.Remove(_agentStartupSplash);
         _agentStartupSplash = null;
     }
-#endif
 
     [DllImport("dwmapi.dll")]
     private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int value, int size);
@@ -215,20 +263,25 @@ public partial class MainWindow : Window
             }
         }
         catch { /* ignore if OS does not support */ }
-#if BSAFE_RECOVERY_MEDIA
-        try
+        if (BsafeUiMode.IsRecoveryMedia)
         {
-            var wa = SystemParameters.WorkArea;
-            var winW = ActualWidth > 0 ? ActualWidth : (Width > 0 ? Width : 1040);
-            var winH = ActualHeight > 0 ? ActualHeight : (Height > 0 ? Height : 620);
-            Left = wa.Left + Math.Max(0, (wa.Width - winW) / 2);
-            Top = wa.Top + Math.Max(0, (wa.Height - winH) / 2);
+            // BENDOC Task 6 phase 4: recovery host uses
+            // WindowStartupLocation.Manual (see ctor) so we have to
+            // re-center after the work-area is known. Standard agent
+            // uses CenterScreen and skips this.
+            try
+            {
+                var wa = SystemParameters.WorkArea;
+                var winW = ActualWidth > 0 ? ActualWidth : (Width > 0 ? Width : 1040);
+                var winH = ActualHeight > 0 ? ActualHeight : (Height > 0 ? Height : 620);
+                Left = wa.Left + Math.Max(0, (wa.Width - winW) / 2);
+                Top = wa.Top + Math.Max(0, (wa.Height - winH) / 2);
+            }
+            catch
+            {
+                /* ignore */
+            }
         }
-        catch
-        {
-            /* ignore */
-        }
-#endif
     }
 
     private static bool TryCreateFileUri(string fullPath, out Uri uri)
@@ -298,7 +351,9 @@ public partial class MainWindow : Window
         return logoImage;
     }
 
-#if !BSAFE_RECOVERY_MEDIA
+    // BENDOC Task 6 phase 2: see PortalWebsite block above. This
+    // helper now compiles in both builds; the recovery host never
+    // calls it because its About card omits the portal link row.
     private static string BuildPortalUrl()
     {
         var env = Environment.GetEnvironmentVariable("BSAFE_PORTAL_URL");
@@ -306,7 +361,6 @@ public partial class MainWindow : Window
         while (baseUrl.EndsWith("/", StringComparison.Ordinal) || baseUrl.EndsWith("\\", StringComparison.Ordinal)) baseUrl = baseUrl[..^1];
         return baseUrl;
     }
-#endif
 
     private static string BuildManagedServerUrl()
     {
@@ -320,30 +374,38 @@ public partial class MainWindow : Window
 
     private async Task StartupSequenceAsync()
     {
-#if BSAFE_RECOVERY_MEDIA
-        try
+        // BENDOC Task 6 phase 4: recovery has no service to talk to
+        // (it runs entirely in user-space against a local engine
+        // exe), so we skip every "probe service / list plans" step
+        // and land straight on the recover section. The standard
+        // agent runs the full plan-discovery handshake against the
+        // background service.
+        if (BsafeUiMode.IsRecoveryMedia)
         {
-            _statusText.Text = "Ready";
-            ShowSection("recover");
-        }
-        catch (Exception ex)
-        {
-            Debug.WriteLine($"[bsafe_ui] Recovery startup: {ex}");
             try
             {
-                AppendOutput($"[{DateTime.Now:T}] [startup] ERROR " + ex.Message);
+                _statusText.Text = "Ready";
+                ShowSection("recover");
             }
-            catch
+            catch (Exception ex)
             {
-                /* ignore */
+                Debug.WriteLine($"[bsafe_ui] Recovery startup: {ex}");
+                try
+                {
+                    AppendOutput($"[{DateTime.Now:T}] [startup] ERROR " + ex.Message);
+                }
+                catch
+                {
+                    /* ignore */
+                }
             }
+            finally
+            {
+                _startupComplete = true;
+            }
+            return;
         }
-        finally
-        {
-            _startupComplete = true;
-        }
-        return;
-#else
+
         try
         {
             ShowBackupHomeView();
@@ -364,12 +426,13 @@ public partial class MainWindow : Window
             _startupComplete = true;
             _statusRefreshTimer?.Start();
             _activityRefreshTimer?.Start();
-            _ = RefreshActivityStateAsync();
+            RefreshActivityStateAsync()
+                .FireAndForget("startup: initial activity state refresh");
             UpdateLicenseGateVisuals();
-            _ = AutoNavigateToActiveOperationAsync();
+            AutoNavigateToActiveOperationAsync()
+                .FireAndForget("startup: auto-navigate to active operation");
             StartIpcNotifyListener();
         }
-#endif
     }
 
     private async Task AutoNavigateToActiveOperationAsync()
@@ -427,6 +490,64 @@ public partial class MainWindow : Window
         }
     }
 
+    /// <summary>Visible fallback rendered when <see cref="BuildUi"/> throws.
+    /// Shows the failure source + a pointer to the crash log so support can
+    /// triage instead of staring at an empty dark window.</summary>
+    private static UIElement BuildStartupErrorPanel(Exception ex)
+    {
+        var brandBg = new SolidColorBrush(System.Windows.Media.Color.FromRgb(16, 18, 36));
+        var headText = new TextBlock
+        {
+            Text = "BSAFE Agent could not finish loading the main window.",
+            FontSize = 18,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = System.Windows.Media.Brushes.White,
+            TextWrapping = TextWrapping.Wrap,
+            Margin = new Thickness(0, 0, 0, 12)
+        };
+        var subText = new TextBlock
+        {
+            Text = ex.GetType().FullName + ":  " + ex.Message,
+            FontSize = 13,
+            Foreground = new SolidColorBrush(System.Windows.Media.Color.FromArgb(255, 252, 165, 165)),
+            TextWrapping = TextWrapping.Wrap,
+            Margin = new Thickness(0, 0, 0, 12)
+        };
+        var hintText = new TextBlock
+        {
+            Text = "A diagnostic log has been written to:\n" +
+                   AppCrashLog.FilePath + "\n\n" +
+                   "Please send that file (and " +
+                   "C:\\ProgramData\\BSAFE\\Agent\\agent_events.jsonl if it exists) " +
+                   "to support along with what you were doing when this happened.",
+            FontSize = 12,
+            Foreground = new SolidColorBrush(System.Windows.Media.Color.FromArgb(220, 200, 210, 230)),
+            TextWrapping = TextWrapping.Wrap,
+            Margin = new Thickness(0, 0, 0, 12)
+        };
+        var stackText = new TextBlock
+        {
+            Text = ex.StackTrace ?? "(no stack trace available)",
+            FontFamily = new FontFamily("Consolas"),
+            FontSize = 11,
+            Foreground = new SolidColorBrush(System.Windows.Media.Color.FromArgb(200, 160, 170, 195)),
+            TextWrapping = TextWrapping.NoWrap
+        };
+        var stackScroll = new ScrollViewer
+        {
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            MaxHeight = 280,
+            Content = stackText
+        };
+        var inner = new StackPanel { Margin = new Thickness(36) };
+        inner.Children.Add(headText);
+        inner.Children.Add(subText);
+        inner.Children.Add(hintText);
+        inner.Children.Add(stackScroll);
+        return new Grid { Background = brandBg, Children = { inner } };
+    }
+
     private void BuildUi()
     {
         _scheduleDayMon.IsChecked = true;
@@ -468,19 +589,26 @@ public partial class MainWindow : Window
         root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
-#if BSAFE_RECOVERY_MEDIA
-        var bgBackdrop = new Grid
+        if (BsafeUiMode.IsRecoveryMedia)
         {
-            HorizontalAlignment = System.Windows.HorizontalAlignment.Stretch,
-            VerticalAlignment = VerticalAlignment.Stretch,
-            Background = new SolidColorBrush(System.Windows.Media.Color.FromArgb(255, 16, 18, 36))
-        };
-        Grid.SetRow(bgBackdrop, 0);
-        Grid.SetRowSpan(bgBackdrop, 4);
-        root.Children.Add(bgBackdrop);
-#else
-        root.Background = new SolidColorBrush(System.Windows.Media.Color.FromArgb(255, 16, 18, 36));
-#endif
+            // BENDOC Task 6 phase 4: recovery host paints the
+            // backdrop as a sibling element so the splash window can
+            // fade away revealing it cleanly; the standard agent
+            // simply paints the root grid background.
+            var bgBackdrop = new Grid
+            {
+                HorizontalAlignment = System.Windows.HorizontalAlignment.Stretch,
+                VerticalAlignment = VerticalAlignment.Stretch,
+                Background = new SolidColorBrush(System.Windows.Media.Color.FromArgb(255, 16, 18, 36))
+            };
+            Grid.SetRow(bgBackdrop, 0);
+            Grid.SetRowSpan(bgBackdrop, 4);
+            root.Children.Add(bgBackdrop);
+        }
+        else
+        {
+            root.Background = new SolidColorBrush(System.Windows.Media.Color.FromArgb(255, 16, 18, 36));
+        }
 
         var topBar = new Grid();
         topBar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -490,31 +618,43 @@ public partial class MainWindow : Window
         var topBarLogo = BuildTopBarBannerImage();
         Grid.SetColumn(topBarLogo, 0);
         topBar.Children.Add(topBarLogo);
-#if BSAFE_RECOVERY_MEDIA
-        var powerRow = BuildRecoveryPowerButtons();
-        if (powerRow is FrameworkElement powerFe)
-            powerFe.HorizontalAlignment = System.Windows.HorizontalAlignment.Right;
-        Grid.SetColumn(powerRow, 2);
-        topBar.Children.Add(powerRow);
-#endif
+        if (BsafeUiMode.IsRecoveryMedia)
+        {
+            // BENDOC Task 6 phase 4: recovery top bar carries the
+            // shutdown / reboot power buttons (WinPE has no shell
+            // taskbar to reach them from). Standard agent omits this
+            // row entirely.
+            var powerRow = BuildRecoveryPowerButtons();
+            if (powerRow is FrameworkElement powerFe)
+                powerFe.HorizontalAlignment = System.Windows.HorizontalAlignment.Right;
+            Grid.SetColumn(powerRow, 2);
+            topBar.Children.Add(powerRow);
+        }
 
         var navRow = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(28, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
-#if BSAFE_RECOVERY_MEDIA
-        navRow.Children.Add(NavBtn("recover", "Recover"));
-        navRow.Children.Add(NavBtn("cli", "Command line"));
-        navRow.Children.Add(NavBtn("drivers", "Drivers"));
-        navRow.Children.Add(NavBtn("network", "Network"));
-        navRow.Children.Add(NavBtn("output", "Logs"));
-        navRow.Children.Add(NavBtn("about", "About"));
-#else
-        navRow.Children.Add(NavBtn("plans", "Backup"));
-        navRow.Children.Add(NavBtn("recover", "Recover"));
-        navRow.Children.Add(NavBtn("reports", "Reports"));
-        navRow.Children.Add(NavBtn("licensing", "Manage"));
-        navRow.Children.Add(NavBtn("license", "License"));
-        navRow.Children.Add(NavBtn("output", "Logs"));
-        navRow.Children.Add(NavBtn("about", "About"));
-#endif
+        if (BsafeUiMode.IsRecoveryMedia)
+        {
+            // BENDOC Task 6 phase 4: nav layout differs per host.
+            // Recovery exposes recover/cli/drivers/network/logs/about;
+            // standard agent exposes plans/recover/reports/manage/
+            // license/logs/about.
+            navRow.Children.Add(NavBtn("recover", "Recover"));
+            navRow.Children.Add(NavBtn("cli", "Command line"));
+            navRow.Children.Add(NavBtn("drivers", "Drivers"));
+            navRow.Children.Add(NavBtn("network", "Network"));
+            navRow.Children.Add(NavBtn("output", "Logs"));
+            navRow.Children.Add(NavBtn("about", "About"));
+        }
+        else
+        {
+            navRow.Children.Add(NavBtn("plans", "Backup"));
+            navRow.Children.Add(NavBtn("recover", "Recover"));
+            navRow.Children.Add(NavBtn("reports", "Reports"));
+            navRow.Children.Add(NavBtn("licensing", "Manage"));
+            navRow.Children.Add(NavBtn("license", "License"));
+            navRow.Children.Add(NavBtn("output", "Logs"));
+            navRow.Children.Add(NavBtn("about", "About"));
+        }
         Grid.SetColumn(navRow, 1);
         topBar.Children.Add(navRow);
 
@@ -535,21 +675,29 @@ public partial class MainWindow : Window
         _topBarLicenseBadge.Child = _topBarLicenseText;
         statusArea.Children.Add(_topBarLicenseBadge);
         statusArea.Children.Add(_managedStatusBadge);
-#if BSAFE_RECOVERY_MEDIA
-        statusArea.Visibility = Visibility.Collapsed;
-#endif
+        if (BsafeUiMode.IsRecoveryMedia)
+        {
+            // BENDOC Task 6 phase 4: recovery has no license / no
+            // manager so the right-hand status badges have nothing
+            // meaningful to show; hide them entirely.
+            statusArea.Visibility = Visibility.Collapsed;
+        }
         Grid.SetColumn(statusArea, 2);
         topBar.Children.Add(statusArea);
 
+        // BENDOC Task 6 phase 4: top bar padding/background differ
+        // because the recovery host reserves the right-hand slot for
+        // power buttons (so no extra right padding needed) and uses
+        // a semi-transparent background that lets the splash fade
+        // away cleanly.
         var topBarBorder = new Border
         {
-#if BSAFE_RECOVERY_MEDIA
-            Padding = new Thickness(24, 20, 24, 20),
-            Background = new SolidColorBrush(System.Windows.Media.Color.FromArgb(236, 22, 25, 48)),
-#else
-            Padding = new Thickness(24, 20, 140, 20),
-            Background = new SolidColorBrush(System.Windows.Media.Color.FromArgb(255, 22, 25, 48)),
-#endif
+            Padding = BsafeUiMode.IsRecoveryMedia
+                ? new Thickness(24, 20, 24, 20)
+                : new Thickness(24, 20, 140, 20),
+            Background = BsafeUiMode.IsRecoveryMedia
+                ? new SolidColorBrush(System.Windows.Media.Color.FromArgb(236, 22, 25, 48))
+                : new SolidColorBrush(System.Windows.Media.Color.FromArgb(255, 22, 25, 48)),
             BorderThickness = new Thickness(0),
             Child = topBar
         };
@@ -630,20 +778,26 @@ public partial class MainWindow : Window
         root.Children.Add(progressPanel);
         _progressBar.Tag = progressPanel;
 
-#if !BSAFE_RECOVERY_MEDIA
-        RegisterSection("licensing", BuildManageSection());
-        RegisterSection("license", BuildLicenseSection());
-        RegisterSection("plans", BuildBackupSection(), SectionOuterScrollMode.None);
-        RegisterSection("reports", BuildReportsSection());
-#endif
+        // BENDOC Task 6 phase 4: each host registers a different
+        // set of sections. The standard agent owns plans/license/
+        // reports/manage; the recovery host owns cli/drivers/
+        // network. Both share recover/output/about.
+        if (!BsafeUiMode.IsRecoveryMedia)
+        {
+            RegisterSection("licensing", BuildManageSection());
+            RegisterSection("license", BuildLicenseSection());
+            RegisterSection("plans", BuildBackupSection(), SectionOuterScrollMode.None);
+            RegisterSection("reports", BuildReportsSection());
+        }
         RegisterSection("recover", BuildRecoverSection(), SectionOuterScrollMode.None);
         RegisterSection("output", BuildLogsSection());
         RegisterSection("about", BuildAboutSection(ver: Assembly.GetExecutingAssembly().GetName().Version?.ToString() ?? "0.1.0.0"));
-#if BSAFE_RECOVERY_MEDIA
-        RegisterSection("cli", BuildRecoveryCliSection());
-        RegisterSection("drivers", BuildRecoveryDriversSection(), SectionOuterScrollMode.None);
-        RegisterSection("network", BuildRecoveryNetworkSection(), SectionOuterScrollMode.None);
-#endif
+        if (BsafeUiMode.IsRecoveryMedia)
+        {
+            RegisterSection("cli", BuildRecoveryCliSection());
+            RegisterSection("drivers", BuildRecoveryDriversSection(), SectionOuterScrollMode.None);
+            RegisterSection("network", BuildRecoveryNetworkSection(), SectionOuterScrollMode.None);
+        }
 
         var licBannerText = new TextBlock
         {
@@ -691,11 +845,8 @@ public partial class MainWindow : Window
         Grid.SetRow(outerPanel, 3);
         root.Children.Add(outerPanel);
 
-#if BSAFE_RECOVERY_MEDIA
-        ShowSection("recover");
-#else
-        ShowSection("plans");
-#endif
+        // BENDOC Task 6 phase 4: landing section differs per host.
+        ShowSection(BsafeUiMode.IsRecoveryMedia ? "recover" : "plans");
         Content = root;
     }
 
@@ -717,11 +868,12 @@ public partial class MainWindow : Window
         // Ensure a friendly empty-state message inside the events panel.
         _eventsStack.Children.Add(new TextBlock
         {
-#if BSAFE_RECOVERY_MEDIA
-            Text = "Events will appear here as actions are performed.",
-#else
-            Text = "Events will appear here as actions are performed. A longer history is kept on disk under ProgramData\\BSAFE\\Agent (open Log folder).",
-#endif
+            // BENDOC Task 6 phase 4: recovery never persists events
+            // to disk (read-only WinPE FS); omit the "longer history
+            // on disk" hint there.
+            Text = BsafeUiMode.IsRecoveryMedia
+                ? "Events will appear here as actions are performed."
+                : "Events will appear here as actions are performed. A longer history is kept on disk under ProgramData\\BSAFE\\Agent (open Log folder).",
             FontSize = 12,
             TextWrapping = TextWrapping.Wrap,
             Foreground = new SolidColorBrush(System.Windows.Media.Color.FromArgb(100, 140, 150, 180)),
@@ -750,53 +902,65 @@ public partial class MainWindow : Window
         });
         SetToggleActive(evtBtn, true);
 
-#if BSAFE_RECOVERY_MEDIA
-        sp.Children.Add(GlassCard(new StackPanel
+        // BENDOC Task 6 phase 4: logs card actions differ per host.
+        // Recovery exposes Version (via RecoveryEnvironment.RunAsync)
+        // + Clear, because there is no live service IPC and no log
+        // folder on disk. Standard agent exposes Status (IPC),
+        // Backup successes / Errors history, and Log folder.
+        if (BsafeUiMode.IsRecoveryMedia)
         {
-            Children =
+            sp.Children.Add(GlassCard(new StackPanel
             {
-                Row(
-                    evtBtn, rawBtn,
-                    BtnSub("Version", async (_, _) =>
-                    {
-                        try
+                Children =
+                {
+                    Row(
+                        evtBtn, rawBtn,
+                        BtnSub("Version", async (_, _) =>
                         {
-                            var (code, stdout, stderr) =
-                                await RecoveryEnvironment.RunAsync("version", TimeSpan.FromSeconds(30));
-                            AppendOutput($"[{DateTime.Now:T}] [version] exit {code}\n{stdout}{stderr}");
-                        }
-                        catch (Exception ex)
-                        {
-                            AppendOutput($"[{DateTime.Now:T}] [version] ERROR {ex.Message}");
-                        }
-                    }),
-                    BtnSub("Clear", (_, _) => { ClearEvents(); _outputBox.Text = string.Empty; _statusText.Text = "Logs cleared"; })
-                ),
-                _eventsView,
-                _rawView
-            }
-        }, 16, 14));
-#else
-        sp.Children.Add(GlassCard(new StackPanel
+                            try
+                            {
+                                var (code, stdout, stderr) =
+                                    await RecoveryEnvironment.RunAsync("version", TimeSpan.FromSeconds(30));
+                                AppendOutput($"[{DateTime.Now:T}] [version] exit {code}\n{stdout}{stderr}");
+                            }
+                            catch (Exception ex)
+                            {
+                                AppendOutput($"[{DateTime.Now:T}] [version] ERROR {ex.Message}");
+                            }
+                        }),
+                        BtnSub("Clear", (_, _) => { ClearEvents(); _outputBox.Text = string.Empty; _statusText.Text = "Logs cleared"; })
+                    ),
+                    _eventsView,
+                    _rawView
+                }
+            }, 16, 14));
+        }
+        else
         {
-            Children =
+            sp.Children.Add(GlassCard(new StackPanel
             {
-                Row(
-                    evtBtn, rawBtn,
-                    BtnSub("Status", async (_, _) => await ExecuteIpcAsync("status"))),
-                Row(
-                    BtnSub("Backup successes", (_, _) => ShowBackupSuccessHistory()),
-                    BtnSub("Errors", (_, _) => ShowErrorHistory()),
-                    BtnSub("Log folder", (_, _) => AgentEventLog.OpenLogFolder())),
-                _eventsView,
-                _rawView
-            }
-        }, 16, 14));
-#endif
+                Children =
+                {
+                    Row(
+                        evtBtn, rawBtn,
+                        BtnSub("Status", async (_, _) => await ExecuteIpcAsync("status"))),
+                    Row(
+                        BtnSub("Backup successes", (_, _) => ShowBackupSuccessHistory()),
+                        BtnSub("Errors", (_, _) => ShowErrorHistory()),
+                        BtnSub("Log folder", (_, _) => AgentEventLog.OpenLogFolder())),
+                    _eventsView,
+                    _rawView
+                }
+            }, 16, 14));
+        }
         return sp;
     }
 
-#if !BSAFE_RECOVERY_MEDIA
+    // BENDOC Task 6 phase 4: these helpers read the on-disk event
+    // log used by the standard agent. The recovery host does not
+    // persist events to disk (read-only WinPE FS) and never wires
+    // these into UI buttons, but the methods compile unconditionally
+    // so the surrounding code does not need preprocessor branching.
     private void LoadPersistedEventsFromDisk()
     {
         try
@@ -826,18 +990,15 @@ public partial class MainWindow : Window
         var filtered = all.Where(e => e.Level == BsafeEventLevel.Error).ToList();
         EventHistoryDialog.Show(this, "Errors (saved log)", filtered);
     }
-#endif
 
     private void ClearEvents()
     {
         _eventsStack.Children.Clear();
         _eventsStack.Children.Add(new TextBlock
         {
-#if BSAFE_RECOVERY_MEDIA
-            Text = "Events will appear here as actions are performed.",
-#else
-            Text = "Events will appear here as actions are performed. A longer history is kept on disk under ProgramData\\BSAFE\\Agent (open Log folder).",
-#endif
+            Text = BsafeUiMode.IsRecoveryMedia
+                ? "Events will appear here as actions are performed."
+                : "Events will appear here as actions are performed. A longer history is kept on disk under ProgramData\\BSAFE\\Agent (open Log folder).",
             FontSize = 12,
             TextWrapping = TextWrapping.Wrap,
             Foreground = new SolidColorBrush(System.Windows.Media.Color.FromArgb(100, 140, 150, 180)),
@@ -934,14 +1095,13 @@ public partial class MainWindow : Window
         _progressBackupStopBtn.IsEnabled = showBackupControls;
 
         _progressCancelBtn.Tag = operation ?? "";
-#if BSAFE_RECOVERY_MEDIA
-        // Audit W6.7: in the recovery-media build the Cancel handler is just
-        // a "close the window if it hangs" log line, so the button looks
-        // broken when clicked. Hide it entirely in that build flavour.
-        _progressCancelBtn.Visibility = Visibility.Collapsed;
-#else
-        _progressCancelBtn.Visibility = showCancel ? Visibility.Visible : Visibility.Collapsed;
-#endif
+        // Audit W6.7 + BENDOC Task 6 phase 4: the recovery host has
+        // no IPC channel to ask the engine to cancel, so the Cancel
+        // button can only log "close the window if it hangs" and
+        // looks broken when clicked. Hide it entirely in recovery.
+        _progressCancelBtn.Visibility = (!BsafeUiMode.IsRecoveryMedia && showCancel)
+            ? Visibility.Visible
+            : Visibility.Collapsed;
         _progressCancelBtn.IsEnabled = true;
         _progressCancelBtn.Content = "Cancel";
         _progressCancelBtn.ToolTip = !string.IsNullOrEmpty(operation) && operation.Contains("backup", StringComparison.OrdinalIgnoreCase)
@@ -981,15 +1141,20 @@ public partial class MainWindow : Window
         finally { _progressBackupStopBtn.IsEnabled = true; }
     }
 
-#if BSAFE_RECOVERY_MEDIA
-    private void ProgressCancelBtn_Click(object? sender, RoutedEventArgs e)
-    {
-        AppendOutput(
-            $"[{DateTime.Now:T}] [cancel] Cancel is not wired for recovery media. If the tool hangs, close this window.");
-    }
-#else
+    // BENDOC Task 6 phase 4: the recovery host has no service IPC
+    // to drive a real cancel, so the button is hidden there (see
+    // SetGlobalActivityBar). The async body would never execute,
+    // but we still need a single method body that compiles and is
+    // safe to call from either host. In recovery mode we just log;
+    // the standard agent fires the IPC cancel verb.
     private async void ProgressCancelBtn_Click(object? sender, RoutedEventArgs e)
     {
+        if (BsafeUiMode.IsRecoveryMedia)
+        {
+            AppendOutput(
+                $"[{DateTime.Now:T}] [cancel] Cancel is not wired for recovery media. If the tool hangs, close this window.");
+            return;
+        }
         try
         {
             _progressCancelBtn.IsEnabled = false;
@@ -1003,7 +1168,6 @@ public partial class MainWindow : Window
             AppendOutput($"[{DateTime.Now:T}] [cancel] ERROR " + ex.Message);
         }
     }
-#endif
 
     private static string GetPhaseDisplayName(string phase)
     {

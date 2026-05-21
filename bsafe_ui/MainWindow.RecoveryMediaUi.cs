@@ -1,4 +1,12 @@
-#if BSAFE_RECOVERY_MEDIA
+// BENDOC Task 6 phase 3: this MainWindow partial was historically
+// gated by `#if BSAFE_RECOVERY_MEDIA`. It is now compiled in BOTH
+// builds. See `MainWindow.RecoveryDriversUi.cs` for the full
+// rationale; in particular `BuildRecoveryCliSection` is never
+// called from standard-build control flow (the matching
+// `RegisterSection("cli", ...)` in MainWindow.xaml.cs is still
+// inside `#if BSAFE_RECOVERY_MEDIA`), and the shutdown/reboot
+// helpers are only wired up inside that section's UI which the
+// standard build never instantiates.
 using System.Diagnostics;
 using System.IO;
 using System.Windows;
@@ -272,4 +280,3 @@ public partial class MainWindow
         }
     }
 }
-#endif

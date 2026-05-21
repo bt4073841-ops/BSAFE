@@ -371,8 +371,15 @@ bsafe.exe restore --repo E:\backups --latest --out D:\r.vhdx --recovery-escrow D
       <p>With <code>--delta</code>, BSAFE writes a <strong>delta manifest</strong> that contains only changed chunk entries. It also records a parent link (<code>meta.parent</code>) and chain depth (<code>meta.chain_depth</code>). Restore/verify automatically resolve the chain to a full view at the chosen restore point.</p>
       <ul>
         <li><strong>When a delta is created</strong>: when <code>--delta</code> is set and a previous manifest for the same volume is found, unchanged chunks are omitted from the new manifest. If no previous manifest exists, BSAFE creates a full/base manifest.</li>
-        <li><strong>Seals</strong>: delta manifests do not currently include a stream seal. Synthetic fulls do (see below). <code>verify --check-seal</code> warns (does not fail) when a seal is absent.</li>
+        <li><strong>Seals</strong>: delta manifests do not currently include a seal line. Full manifests and synthetic fulls do. <code>verify --check-seal</code> warns (does not fail) when a seal is absent.</li>
       </ul>
+      <h4>Manifest seal (v1 vs v2)</h4>
+      <p>Every full or synthetic-full manifest ends with a <strong>seal line</strong> that lets <code>verify --check-seal</code> detect tampering or accidental corruption of the manifest as a whole. Two formats exist:</p>
+      <ul>
+        <li><strong>v2 (default for new manifests):</strong> <code>{"seal":{"manifest_sha256":"&lt;hex&gt;","entries":N,"bytes":TOTAL,"v":2}}</code>. The hash is SHA-256 over a deterministic encoding of the manifest entries (per entry: 8-byte LE offset, 4-byte LE length, 32-byte chunk SHA-256). Verification reads only the manifest itself: no pack reads, no decryption. This is cheap on any storage and especially important for incremental backups against <em>encrypted</em> repos over SMB / UNC links, where the older format forced the engine to re-read and decrypt every reused chunk from the pack just to recompute the seal.</li>
+        <li><strong>v1 (legacy):</strong> <code>{"seal":{"stream_sha256":"&lt;hex&gt;","bytes":TOTAL}}</code>. The hash is SHA-256 over the concatenated plaintext of every chunk in manifest order. Existing manifests with this format continue to verify correctly using the old read-from-pack path.</li>
+      </ul>
+      <p>Backwards compatibility: existing manifests with <code>stream_sha256</code> seals keep working with newer builds. Older <code>bsafe.exe</code> builds running against a new <code>manifest_sha256</code> seal will not recognise the seal field, so <code>verify --check-seal</code> emits the standard "manifest has no seal; skipped" warning and continues, the same fail-open behaviour it already has for delta manifests. Production should run a consistent build of <code>bsafe.exe</code> for backup and verify.</p>
       <h4>Synthetic fulls (periodic full manifest, no re-read)</h4>
       <p>With <code>--synthetic-full-every N</code> (used together with <code>--delta</code>), BSAFE periodically materializes a full manifest by resolving the current delta chain and writing a new base manifest. This keeps chains short and restores fast without re-reading the source volume.</p>
       <h4>USN-accelerated delta (faster scans)</h4>
@@ -688,7 +695,7 @@ bsafe.exe add-user --name &lt;destination&gt; --user ... --pass ...  # credentia
         <thead><tr><th>Option</th><th>Description</th></tr></thead>
         <tbody>
           <tr><td><code>verify --repo ... (--latest|--manifest|--at)</code></td><td>Validate manifest chunks. Exit 0 OK, 3 bad.</td></tr>
-          <tr><td><code>--check-seal</code></td><td>Verify stream seal if present in manifest.</td></tr>
+          <tr><td><code>--check-seal</code></td><td>Verify the manifest seal if present (v2 <code>manifest_sha256</code> or legacy v1 <code>stream_sha256</code>). v2 is computed from manifest entries (cheap, no pack reads). v1 is recomputed by reading and hashing every chunk's plaintext from the pack.</td></tr>
           <tr><td><code>--quick</code></td><td>Metadata-only (no chunk hash).</td></tr>
           <tr><td><code>--pack-hash</code></td><td>Hash packs referenced by manifest; compare to trailer.</td></tr>
           <tr><td><code>--pack-hash-all</code></td><td>Hash all packs in repo.</td></tr>

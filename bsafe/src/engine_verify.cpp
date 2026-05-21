@@ -409,7 +409,9 @@ VerifyResult VerifyManifest(const VerifyOptions& opt, Reporter* reporter) {
         r.bad++;
         Log::Error("verify", "CORRUPT sha=" + hex_encode(e.sha.data(), e.sha.size()));
       } else {
-        if (checkSeal) { stream.Update(buf.data(), e.len); streamBytes += e.len; }
+        // Only legacy v1 seals need the per-chunk plaintext stream; v2 seals are
+        // recomputed from manifest entries below (no pack reads needed).
+        if (checkSeal && seal.version != 2) { stream.Update(buf.data(), e.len); streamBytes += e.len; }
         r.ok++;
       }
       }
@@ -428,12 +430,27 @@ VerifyResult VerifyManifest(const VerifyOptions& opt, Reporter* reporter) {
   if (checkSeal) {
     CheckCancelled();
     r.sealChecked = true;
-    auto dig = stream.Final();
-    if (dig != seal.streamSha || streamBytes != seal.bytes) {
+    std::array<uint8_t, 32> dig{};
+    uint64_t observedBytes = 0;
+    if (seal.version == 2) {
+      // v2: deterministic seal recomputed from manifest entries (no pack reads).
+      // Both the digest and the byte count must use the canonical (per-offset
+      // last-wins) entry set so a resume-induced duplicate tail does not cause
+      // a false-positive verify failure. ComputeManifestSealV2 already dedups
+      // internally; we mirror that here for observedBytes.
+      auto canonical = CanonicalManifestEntries(entries);
+      dig = ComputeManifestSealV2(canonical);
+      for (const auto& e : canonical) observedBytes += e.len;
+    } else {
+      dig = stream.Final();
+      observedBytes = streamBytes;
+    }
+    if (dig != seal.streamSha || observedBytes != seal.bytes) {
       r.sealOk = false;
-      Log::Error("verify", "SEAL_MISMATCH expected=" + hex_encode(seal.streamSha.data(), seal.streamSha.size()) +
+      Log::Error("verify", std::string("SEAL_MISMATCH v=") + std::to_string(seal.version) +
+                 " expected=" + hex_encode(seal.streamSha.data(), seal.streamSha.size()) +
                  " got=" + hex_encode(dig.data(), dig.size()) +
-                 " bytes_expected=" + std::to_string(seal.bytes) + " bytes_got=" + std::to_string(streamBytes));
+                 " bytes_expected=" + std::to_string(seal.bytes) + " bytes_got=" + std::to_string(observedBytes));
       r.bad++;
     }
   }

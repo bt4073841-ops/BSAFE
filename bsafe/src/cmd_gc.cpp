@@ -396,16 +396,38 @@ int RunGc(const fs::path& repoRoot, uint32_t keepDays, bool keepLatest, bool tel
       return 0;
     }
 
-    // Step 1: swap the rewritten index into place. After this point the index
-    // matches the surviving keepMan set; deletes below are safe to crash through.
+    // Step 1: swap the rewritten index into place atomically.
+    //
+    // The previous implementation did this in two MoveFileEx steps:
+    //   (a) MoveFileEx(idxPath -> idxPath.bak)
+    //   (b) MoveFileEx(idxTmp  -> idxPath)
+    // A crash, kill, or power loss BETWEEN (a) and (b) left the repo with
+    // NO live `index.bsi` -- only `.bak` and possibly `.tmp` -- so restore
+    // and verify could not find any index until manual recovery. NTFS lets
+    // us do this in a single atomic step: MoveFileEx with both
+    // MOVEFILE_REPLACE_EXISTING and MOVEFILE_WRITE_THROUGH renames the new
+    // file into place and replaces the old one in one transaction. We still
+    // keep a `.bak` copy of the previous index for forensic recovery, but
+    // we create it by COPYing first (non-atomic, but only used for human
+    // recovery) and only then do the single atomic swap.
     fs::path idxBak = idxPath; idxBak += L".bak";
     std::error_code ec;
     fs::remove(idxBak, ec);
-    if (!MoveFileExW(idxPath.c_str(), idxBak.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
-      DWORD e = GetLastError();
-      throw std::runtime_error("MoveFileEx index to .bak failed: " + narrow(winerr(e)));
+    if (fs::exists(idxPath, ec)) {
+      // Copy is best-effort: a failure here is not fatal because the .bak
+      // file is for forensic / recovery use only, not for normal operation.
+      // The atomic rename below is what guarantees the repo always has a
+      // live index.bsi after this step.
+      fs::copy_file(idxPath, idxBak,
+                    fs::copy_options::overwrite_existing, ec);
+      if (ec) {
+        // Continue without .bak; the operator loses the forensic copy but
+        // the swap itself is still safe.
+        ec.clear();
+      }
     }
-    if (!MoveFileExW(idxTmp.c_str(), idxPath.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
+    if (!MoveFileExW(idxTmp.c_str(), idxPath.c_str(),
+                     MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
       DWORD e = GetLastError();
       throw std::runtime_error("MoveFileEx index swap failed: " + narrow(winerr(e)));
     }

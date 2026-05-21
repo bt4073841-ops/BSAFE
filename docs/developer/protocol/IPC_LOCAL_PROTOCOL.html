@@ -49,21 +49,30 @@ errorCode=ok
       <p>High-risk verbs (anything other than <code>status</code>, <code>update_status</code>, and <code>update_plan</code>) require a trusted local client process. The service checks:</p>
       <ol>
         <li><strong>Process identity:</strong> resolves the client PID via <code>GetNamedPipeClientProcessId</code> and queries the process image path.</li>
-        <li><strong>Executable allowlist:</strong> the binary filename must be <code>bsafe_gui.exe</code>, <code>bsafe_gui_wpf.exe</code>, or <code>bsafe_service.exe</code> (case-insensitive).</li>
+        <li><strong>Executable allowlist:</strong> the binary filename must be <code>bsafe_ui.exe</code> (the BSAFE Agent GUI), <code>bsafe.exe</code> (the CLI), or <code>bsafe_service.exe</code> (case-insensitive).</li>
         <li><strong>Install path:</strong> the binary must reside under a <code>Program Files</code> directory.</li>
+        <li><strong>Caller token (enforced mode only):</strong> after the path check, the service impersonates the client and requires the caller to hold a <code>SYSTEM</code> token or be a member of the local <code>Administrators</code> group with that membership currently enabled (i.e. an elevated session). This blocks an unprivileged user from connecting from a path-allowlisted binary they planted.</li>
       </ol>
-      <p>Rejection returns <code>errorCode=error.auth.untrusted_client</code>.</p>
+      <p>Rejection returns <code>errorCode=error.auth.untrusted_client</code> and is recorded in the service audit log (<code>service_audit.log</code>) with the verb name and the specific reason (PID not resolvable, path not allowlisted, path not under Program Files, or token check failed).</p>
 
       <h3>Trust mode configuration</h3>
       <table>
         <thead><tr><th>Mode</th><th>Behavior</th></tr></thead>
         <tbody>
-          <tr><td><code>enforced</code> (default)</td><td>Rejects untrusted clients for high-risk verbs.</td></tr>
-          <tr><td><code>permissive</code></td><td>Logs warnings but allows untrusted clients. For development only.</td></tr>
-          <tr><td><code>off</code></td><td>No trust checks. Not recommended.</td></tr>
+          <tr><td><code>enforced</code> (default)</td><td>Full check: PID + executable allowlist + path under Program Files + caller token must be SYSTEM or elevated Administrators. Rejects on any failure.</td></tr>
+          <tr><td><code>path-only</code></td><td>Skips the caller-token check. PID, executable allowlist, and Program Files path are still required. Logs a one-time WARNING on first use so operators can see they are running with a weaker policy than default.</td></tr>
+          <tr><td><code>permissive</code></td><td>Same checks as enforced, but PID-resolution and image-path failures are treated as soft passes (logged, not rejected). Caller-token failure still rejects. Logs a one-time WARNING. For development only.</td></tr>
+          <tr><td><code>off</code></td><td>No trust checks. Not recommended outside a controlled lab.</td></tr>
         </tbody>
       </table>
-      <p>Set via registry <code>HKLM\SOFTWARE\bsafe\Config\LocalIpcTrustMode</code> or environment variable <code>BSAFE_LOCAL_IPC_TRUST_MODE</code>.</p>
+      <p>Set via registry <code>HKLM\SOFTWARE\bsafe\Config\LocalIpcTrustMode</code> (<code>REG_SZ</code>) or environment variable <code>BSAFE_LOCAL_IPC_TRUST_MODE</code>. Unknown values are coerced to <code>enforced</code>.</p>
+
+      <h3>Request limits and timeouts</h3>
+      <ul>
+        <li><strong>Maximum request size:</strong> 1&nbsp;MiB. Anything larger is rejected with <code>error.request.too_large</code> (<code>exitCode=413</code>).</li>
+        <li><strong>Read timeout:</strong> the server waits up to 5&nbsp;seconds for the client to send a complete request (terminated by an empty line, i.e. <code>\n\n</code>). Falling short returns <code>error.request.timeout</code> (<code>exitCode=408</code>) and is logged in <code>service_audit.log</code>.</li>
+        <li><strong>Transport failures:</strong> if the pipe breaks mid-request (e.g. client died), the server best-effort responds with <code>error.request.transport</code> (<code>exitCode=499</code>) before disconnecting.</li>
+      </ul>
 
       <h2>Complete verb reference</h2>
 
@@ -225,18 +234,24 @@ recovery-kit</pre>
       </table>
 
       <h2>Error codes</h2>
+      <p>Every response carries both <code>exitCode</code> (numeric, suitable for non-textual handling) and <code>errorCode</code> (string, namespaced). Clients should branch on <code>errorCode</code>; <code>exitCode</code> roughly mirrors HTTP status semantics for readability.</p>
       <table>
-        <thead><tr><th>errorCode</th><th>Meaning</th></tr></thead>
+        <thead><tr><th>errorCode</th><th>exitCode</th><th>Meaning</th></tr></thead>
         <tbody>
-          <tr><td><code>ok</code></td><td>Success.</td></tr>
-          <tr><td><code>error.internal</code></td><td>Generic failure.</td></tr>
-          <tr><td><code>error.auth.untrusted_client</code></td><td>Caller process failed trust check.</td></tr>
-          <tr><td><code>error.policy.blocked</code></td><td><code>run_cli</code> command not in allowlist.</td></tr>
-          <tr><td><code>error.request.unknown_verb</code></td><td>Unrecognized verb.</td></tr>
-          <tr><td><code>error.request.invalid_payload</code></td><td>Could not parse the request.</td></tr>
-          <tr><td><code>error.request.exception</code></td><td>Unhandled exception during request processing.</td></tr>
-          <tr><td><code>error.update.*</code></td><td>Update lifecycle errors (check_failed, protocol_mismatch, download_failed, sha256_mismatch, install_failed, health_failed, no_pending, no_rollback_package, rollback_failed).</td></tr>
-          <tr><td><code>error.repo.not_found</code></td><td><code>browse_repo</code> path does not exist.</td></tr>
+          <tr><td><code>ok</code></td><td><code>0</code></td><td>Success.</td></tr>
+          <tr><td><code>error.internal</code></td><td><code>2</code></td><td>Generic failure (catch-all when the verb handler returns a non-specific error).</td></tr>
+          <tr><td><code>error.auth.untrusted_client</code></td><td><code>403</code></td><td>Caller process failed the trust gate. Reason text in <code>message</code> and <code>output</code>.</td></tr>
+          <tr><td><code>error.policy.blocked</code></td><td><code>403</code></td><td><code>run_cli</code> command not in allowlist (also used for the constrained <code>recovery-kit</code> form).</td></tr>
+          <tr><td><code>error.request.unknown_verb</code></td><td><code>404</code></td><td>Unrecognized verb.</td></tr>
+          <tr><td><code>error.request.invalid_payload</code></td><td><code>400</code></td><td>Could not parse the request (malformed envelope or missing <code>verb</code>).</td></tr>
+          <tr><td><code>error.request.too_large</code></td><td><code>413</code></td><td>Request body exceeded the 1&nbsp;MiB envelope limit.</td></tr>
+          <tr><td><code>error.request.timeout</code></td><td><code>408</code></td><td>Client connected but did not send a complete request (terminated by <code>\n\n</code>) within 5&nbsp;seconds.</td></tr>
+          <tr><td><code>error.request.transport</code></td><td><code>499</code></td><td>Pipe read failed mid-request (client disconnected or pipe error). Best-effort response; the client may not be listening anymore.</td></tr>
+          <tr><td><code>error.request.exception</code></td><td><code>2</code></td><td>Unhandled C++ exception during request processing.</td></tr>
+          <tr><td><code>error.request.exception_unknown</code></td><td><code>2</code></td><td>Non-<code>std::exception</code> thrown during request processing.</td></tr>
+          <tr><td><code>error.update.*</code></td><td>varies</td><td>Update lifecycle errors (<code>check_failed</code>, <code>protocol_mismatch</code>, <code>download_failed</code>, <code>sha256_mismatch</code>, <code>install_failed</code>, <code>health_failed</code>, <code>no_pending</code>, <code>no_rollback_package</code>, <code>rollback_failed</code>).</td></tr>
+          <tr><td><code>error.repo.not_found</code></td><td><code>2</code></td><td><code>browse_repo</code> path does not exist.</td></tr>
+          <tr><td><code>error.fs.mkdir_failed</code></td><td><code>2</code></td><td>Could not create requested folder (permissions or invalid path).</td></tr>
         </tbody>
       </table>
 

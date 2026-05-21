@@ -1,4 +1,23 @@
-#if BSAFE_RECOVERY_MEDIA
+// BENDOC Task 6 phase 3: this file was historically gated by
+// `#if BSAFE_RECOVERY_MEDIA` so only the recovery-media build saw
+// it. It is now compiled in BOTH builds so that the same source
+// set yields both `bsafe_ui.dll` and `bsafe_recovery_ui.dll`,
+// removing one of the divergence points BENDOC complained about.
+//
+// Why this is safe in the standard agent build:
+//   - The class is `internal static`; no external assembly can
+//     reach it.
+//   - Every call site in `MainWindow.Recover.cs` is still inside
+//     an `#if BSAFE_RECOVERY_MEDIA` block (phase 2 has not
+//     migrated those yet), so the standard build cannot reach
+//     `TryConnectDiskShare` through normal control flow.
+//   - All P/Invokes target `mpr.dll`, which is present in every
+//     Windows install (not just WinPE), so the JIT can resolve the
+//     bindings without ever calling them.
+//   - The mode assertion at the top of `TryConnectDiskShare`
+//     surfaces a clear `InvalidOperationException` if the standard
+//     build ever does manage to invoke this code, instead of
+//     silently doing something WinPE-shaped on a normal desktop.
 using System.ComponentModel;
 using System.Runtime.InteropServices;
 using System.Threading;
@@ -70,6 +89,21 @@ internal static class PeUncConnection
     internal static bool TryConnectDiskShare(string shareRoot, string? user, string? password, out string error,
         bool allowSystemCredentialPrompt = false)
     {
+        // BENDOC Task 6 phase 3: defensive guard. The standard
+        // agent UI must never map SMB shares from a UI thread; that
+        // workflow only makes sense inside the recovery host where
+        // the user is restoring a backup from an offline boot.
+        // Surfacing this as a thrown exception (instead of silently
+        // returning false) makes any future regression where a
+        // standard-build code path reaches this method obvious in
+        // crash telemetry rather than a confusing "failed to
+        // connect" UI message.
+        if (!BsafeUiMode.IsRecoveryMedia)
+        {
+            error = "PeUncConnection is recovery-media only.";
+            throw new InvalidOperationException(
+                "PeUncConnection.TryConnectDiskShare may only be called from the recovery-media UI build.");
+        }
         error = "";
         var remote = (shareRoot ?? "").Trim().TrimEnd('\\', '/');
         if (remote.Length < 3 || !remote.StartsWith("\\\\", StringComparison.Ordinal))
@@ -159,4 +193,3 @@ internal static class PeUncConnection
         return baseMsg;
     }
 }
-#endif

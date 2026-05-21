@@ -4,6 +4,84 @@ Deep analysis of the codebase for errors, bad patterns, broken functionality, an
 
 ---
 
+## 0. May 2026 audit pass: backup, encryption, manager API, JSON/IPC protocols
+
+A multi-area code review (four subagents, four reports) ran across the
+backup pipeline, crypto/secrets handling, the manager REST + WebSocket
+surface, and the JSON / IPC line protocols. The "fix now" tier landed
+in this session; the rest is captured here so future sessions can pick
+it up without re-running the audit.
+
+### 0.1 Fixed in this session
+
+| Area | Severity | Fix |
+|------|----------|-----|
+| JSON parse | CRITICAL | `bsafe_service` `json_field_object` was a substring scanner that anchored on `"<key>"` bytes inside other string values. Replaced with `bsafe::jsonhelp::extract_object_field`, a string-aware walker (mirrors the manager's `jget_object` / Audit W6.3). 6 new regression tests in `bsafe_service_tests`. |
+| Restore telemetry | CRITICAL | `cmd_restore.cpp` emitted `RESULT\tOK` even when `--allow-partial` / `--best-effort` had filled gaps with zeros. New `Machine::result_partial` helper + `emit_restore_telemetry_result` dispatch; multi-volume disk restores aggregate per-volume gap counters into one `PARTIAL` line. Protocol spec updated. |
+| JSON emit | HIGH | `Report::ReportCommandResult` spliced `status` into the JSON envelope without escape. Routed through `jesc()` so a future caller can't smuggle `"` or `\` past the manager parser. |
+| Manager redaction | HIGH | `kSecretFieldNames[]` now masks `pairingSecret`, `oauthClientSecret`, `clientSecret`, `refreshToken`, `idToken`, `sessionCookie`, `privateKey`, plus snake_case variants. Previously these survived the dashboard broadcast in clear text. |
+| Crypto compare | HIGH | `agent_auth_state.h` token-write path replaced `operator!=` with `bsafe::ct::eq` so an attacker with timing access to the agent can't probe the stored `agent_token` byte-by-byte. |
+| BCrypt NTSTATUS | HIGH | `manager::pbkdf2_hash`, `gen_request_id`, and `load_or_generate_pfx_password` now check every NTSTATUS, fail closed (throw / fallback id with prefix), and wipe derived buffers on error. Previously a failing RNG silently produced an all-zero hash, request id, or PFX password. |
+| Login timing | HIGH | `/auth/login` now runs a single PBKDF2 verify against a pre-computed sentinel hash on the unknown-user path, equalising wall-clock time and closing the user-enumeration side channel. |
+| Scheduler TOCTOU | HIGH | Scheduler stamped `g_lastScheduleFireMinute` BEFORE attempting `try_reserve_backup_slot`. A busy slot silently dropped the run for the rest of the minute. Stamp now happens only after the slot is actually reserved, so a busy reject re-fires on the next tick. |
+| Scheduler stuck-running | HIGH | A worker exception left `lastResult == "running"` forever, permanently disabling the plan until service restart (the dispatch tick reads `lastResult` and skips). The detached worker now resets to `"fail"` with a captured error message in both `catch (...)` paths. |
+| Agent log spoofing | HIGH | `POST /api/agent_log` previously persisted and broadcast `row.machine` verbatim, letting any authenticated agent forge entries against any peer. Rows whose claimed `machine` does not match the authenticated `X-Machine` are now dropped and an `agent_log_spoof_attempt` audit event is recorded. |
+
+### 0.1.b Follow-up batch (also in this session)
+
+| Area | Severity | Fix |
+|------|----------|-----|
+| Backup telemetry | MEDIUM | `cmd_backup.cpp` multi-volume orchestrator and `cmd_backup_disk.cpp` now emit exactly one consolidated `RESULT` (`OK` / `PARTIAL` / `FAIL`) at the outer level. Per-volume completion publishes an informational `VOLUME_RESULT` marker. New `suppressFinalResultLine` parameter on `backup_one_volume_internal`; protocol comment updated to mirror the restore-side fix. |
+| JSON drift | MEDIUM | Deleted the duplicate `json_field` / `json_escape` static copies in `bsafe_service/src/service_main.cpp` and pulled the canonical `bsafe_service_common/json_helpers.h` versions in via `using` declarations. One implementation, no future drift. |
+| JSON DoS | MEDIUM | `bsafe::jsonhelp::json_field` and `extract_object_field` now bail (`{}` / empty string) once nesting exceeds `kMaxJsonNestingDepth = 32`. Hostile peers can no longer pin a CPU by sending a megabyte of opening braces. 3 new regression tests cover the cap and a shallow-nesting positive case. |
+| IPC doc | LOW | `bsafe_service_common/ipc_protocol.h` header now documents frame terminator, key/value separator, last-wins duplicate-key semantics, empty-value behaviour, and the whole-line trim quirk; `parse()` body cross-references the audit IDs so future readers know the contract. |
+| State store seam (BENDOC Task 3 spike) | ARCH | New `bsafe::service::StateStore` interface + `FilePerLineStateStore` concrete in `bsafe_service_common/state_store.{h,cpp}`. `CommandDedupStore` consumes the interface; legacy path-based constructor preserved for backward compatibility. 6 new tests pin the contract. Phase 2 (drop in `SqliteStateStore` behind the same interface) is scoped in `docs/developer/SQLITE_STATE_STORE_PLAN.md`. |
+
+### 0.1.c HIGH-severity deferred items batch (also in this session)
+
+| Area | Severity | Fix |
+|------|----------|-----|
+| Manager `/static/` path traversal | HIGH | New `sanitize_static_relative_path` (URL-decode, per-component rejection of `.`/`..`/empty/drive-letters/embedded NULs, backslash normalisation) plus `resolved_path_under_root` (post-canonical check that the resolved file is a child of the search root). Percent-escaped traversal sequences (`/static/%2e%2e/...`), Windows backslash, and the third search candidate's `exeDir/../..` escape vector are all blocked. |
+| Manager WS rate-limit bypass | HIGH | WebSocket upgrade frames (`/ws/agent`, `/ws/dashboard`) now pass through `g_restRateLimiter` before dispatch, returning the matching 429 + `Retry-After: 1` response shape the REST surface uses. Post-upgrade message traffic intentionally untouched (different concern, handled per-handler). Refactored to dispatch-then-rate-limit so an unknown-path upgrade does not double-count against the limiter. |
+| Manager unbounded thread-per-accept | HIGH | New `kMaxConcurrentClientHandlers = 256` admission cap in the accept loop; the slot is reserved at accept time and released by the existing `done()` lambda. Excess connections get a clean close + a once-per-second `runtime_log` line so the log itself does not become the new DoS vector. Thread spawn wrapped in `try`/`catch` so a `std::system_error` from `std::thread`'s constructor releases the reserved slot + tears down the accepted socket (otherwise the cap drifts down on every OS-level spawn failure). |
+| `run_cli` / remote-command backup paths lack the scheduler's progress watchdog | HIGH | Both call sites now construct a `bsafe::service::BackupProgressWatchdog` (snapshot-stall 8 min, no-progress 60 min) when `op == "backup"`, hook `on_progress` into the telemetry callback, and route `check().kill` into the existing cancel callback. Trigger surfaces as `r.timedOut = true` with a dedicated audit-log line. Unlike the scheduler, neither path silently retries with `--vss-no-writers` (operator chose the args). `wd->on_progress` is intentionally decoupled from the `trackActivity` guard so a future change to that policy cannot silently disable the watchdog. |
+
+### 0.1.d DPAPI registry-secret seam (`AgentToken` + `PairingSecret` migrated)
+
+| Area | Severity | Fix |
+|------|----------|-----|
+| Plaintext `AgentToken` and `PairingSecret` in HKLM registry | HIGH | New shared module `bsafe_service_common/registry_secret.{h,cpp}` exposing `ProtectSecret` / `UnprotectSecret` primitives plus `Read`/`Write`/`DeleteProtectedString` helpers backed by classic DPAPI with `CRYPTPROTECT_LOCAL_MACHINE`. Storage layout: legacy plaintext at `<Name>` (REG_SZ) and the protected variant at `<Name>Enc` (REG_BINARY). `Read` prefers the encrypted variant; if absent it returns and upgrades the legacy plaintext in place (encrypt -> write `<Name>Enc` -> delete `<Name>`). `Write` and `Delete` always scrub the legacy plaintext as part of the same call so the registry never carries both variants for more than one read cycle. 11 new regression tests (4 primitive, 7 registry round-trip + upgrade) under HKCU sandboxes so HKLM is never touched by the test runner. |
+| Wired through every `AgentToken` / `PairingSecret` read and write site | HIGH | `HklmAuthBackend` (FSM canonical), the legacy non-FSM heartbeat bypass in `service_main.cpp`, the `WsUpgradeRequest` builder, `manager_session::BuildHeaderBundle`, `bsafe_core::SetServer` (write + pre-register read), `cmd_report::read_machine_server_config` / `write_machine_server_config` / `clear_machine_server_config` / `cmd_set_server --pairing-secret`, and `bsafe_report::read_machine_server_config`. Every persistence path that used to write `RegSetValueExW(... L"AgentToken" / L"PairingSecret" ... REG_SZ ...)` now flows through `WriteProtectedString`; every read path through `ReadProtectedString`. |
+
+**Migration semantics**: the change is strictly forward. A deployment that rolls back to a service version predating the seam will not understand `<Name>Enc` and will see the secret as unset (the upgrade also deletes the legacy plaintext variant on first read). This is acceptable because the legacy plaintext path will be removed in a subsequent release once the floor version is bumped; an operator wanting to roll back must re-run `bsafe set-server --pairing-secret <fresh>` to re-seed enrollment.
+
+**Out of scope this session** (same pattern applies; tracked below): `ManagerApiKey`, `ReportSmtpPassword`, `ReportSmtpOAuthClientSecret`, `LicenseCache\Machine\LicenseKey`, and `LicenseCache\Machine\EntitlementToken`. Each is read/written at known sites identified by the registry audit (see commit log) and slots into the same `WriteProtectedString` / `ReadProtectedString` helpers with no new abstraction work required.
+
+### 0.2 Deferred to future sessions (tracked, not lost)
+
+These came out of the same audit and are real findings, but each is
+either too risky to land in a single batch or needs its own design
+discussion. They are listed here so they survive context resets.
+
+#### Deferred HIGH
+
+| Finding | Why deferred | Next-session note |
+|---------|--------------|---------------------|
+| Default TOFU agent enrollment (`require_http_bootstrap_enrollment` accepts first-seen machine without operator approval). | Changing the default flips a deployment policy used by every existing installer. Needs an opt-in / migration story. | Add a registry/config knob (`PairingApprovalRequired=1`) defaulted to `0` for backwards compat, and a manager UI gesture to approve pending machines. |
+| Plaintext remainder: `ManagerApiKey`, `ReportSmtpPassword`, `ReportSmtpOAuthClientSecret`, `LicenseCache\Machine\LicenseKey`, `LicenseCache\Machine\EntitlementToken` in HKLM registry (`server.pfxkey` on disk). | Mechanical migration through `bsafe::service::secret::*ProtectedString` (the seam landed in 0.1.d). Deferred only because each secret has multiple read sites across CLI, service, and shared report helpers that should land per-secret with regression tests, not in one mega-commit. | One session per secret: `ManagerApiKey` first (highest blast radius), then SMTP pair, then licensing pair. `server.pfxkey` is a separate file-on-disk migration (Manager process, not agent registry). |
+| `ResponseClass::kOkNoTokenChange` clears the sticky token rejection on any 2xx. | Test `AgentAuthStateTests::*` encodes this behaviour explicitly; flipping it changes the FSM contract. | Decide whether to require an explicit `kOkTokenAccepted` class before clearing, or document the current behaviour as intentional. |
+| FSM bypass on license-triggered heartbeat (heartbeat with `license=stale` skips the auth FSM apply). | The bypass exists so a stale-license agent can still report status; closing it without breaking that signal needs the manager-side license cache to gain a "trust state separately" mode. | Combine with the licensing cache rework. |
+
+#### Deferred MEDIUM / LOW
+
+- Three incompatible hand-rolled JSON string decoders (`json_field`, `jget_str`, `JsonStringFindFirst`). Consolidate on `decode_json_string` for all wire parsing; large surgical refactor.
+- IPC line `trim_copy` strips trailing whitespace from values. Behaviour is now documented (Audit LOW-13 / `ipc_protocol.h` header) but surprising; would prefer trim-key-only.
+- IPC `\r` is not escaped on the wire (only `\n`, `\\`, `=`). Add a symmetric `\r` <-> `\\r` pair on all three implementations (`ipc_protocol.h`, `LocalIpcClient.cs`, `IntegrationIpcClient.cs`).
+- `LocalIpcNotifyClient.cs` trims key and value after the `=` split; the canonical parser only trims the whole line once. Pick one and align.
+- `data` field spliced raw into JSON envelopes (`service_main.cpp:6051`, `:6568`) without parse-validation; a future producer bug could corrupt the outer document.
+
+---
+
 ## 1. Summary
 
 | Area | Status | Notes |

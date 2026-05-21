@@ -28,7 +28,9 @@ inline constexpr int kHeaderVersion = 1;
 inline constexpr std::string_view kAllowedVerbs[] = {
     // Status / read-only health.
     "activity_status",
+    "health",
     "manager_status",
+    "metrics",
     "scheduler_status",
     "status",
 

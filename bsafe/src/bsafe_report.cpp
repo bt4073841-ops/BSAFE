@@ -3,6 +3,7 @@
 #include "bsafe_log.h"
 #include "bsafe_recovery.h"
 #include "bsafe_smtp.h"
+#include "../../bsafe_service_common/registry_secret.h"
 
 #include <algorithm>
 #include <cctype>
@@ -604,13 +605,19 @@ Report::RegisterResult Report::TestAndRegister(const ServerConfig& cfg, const st
   WinHttpQueryHeaders(hRequest, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
                       WINHTTP_HEADER_NAME_BY_INDEX, &statusCode, &statusSize, WINHTTP_NO_HEADER_INDEX);
 
-  // Read response body
+  // Read response body, bounded to defend against a runaway / malicious
+  // server. Manager registration responses are small JSON objects in
+  // practice (< 4 KiB); 1 MiB is plenty of headroom.
   std::string responseBody;
+  constexpr size_t kMaxRespBytes = 1 * 1024 * 1024;
   DWORD bytesAvail = 0;
   while (WinHttpQueryDataAvailable(hRequest, &bytesAvail) && bytesAvail > 0) {
-    std::vector<char> buf(bytesAvail);
+    if (responseBody.size() >= kMaxRespBytes) break;
+    DWORD remaining = (DWORD)((std::min<size_t>)(bytesAvail, kMaxRespBytes - responseBody.size()));
+    std::vector<char> buf(remaining);
     DWORD read = 0;
-    WinHttpReadData(hRequest, buf.data(), bytesAvail, &read);
+    if (!WinHttpReadData(hRequest, buf.data(), remaining, &read)) break;
+    if (read == 0) break;
     responseBody.append(buf.data(), read);
   }
 
@@ -688,10 +695,16 @@ static bool read_machine_server_config(Report::ServerConfig& out) {
   if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, L"SOFTWARE\\bsafe\\Config", 0, KEY_READ, &h) != ERROR_SUCCESS) return false;
   out.url = reg_read_string(h, L"ManagerServerUrl");
   out.apiKey = reg_read_string(h, L"ManagerApiKey");
-  out.agentToken = reg_read_string(h, L"AgentToken");
   std::string scv = reg_read_string(h, L"ManagerSkipCertVerify");
   out.skipCertVerify = (scv == "1" || scv == "true");
   RegCloseKey(h);
+  // Audit follow-up: AgentToken now lives behind the DPAPI-wrapped
+  // helper. The helper reads from <name>Enc preferentially and
+  // upgrades any legacy plaintext value transparently. We pull it
+  // last so a failure to read the agent token does not mask the
+  // ManagerServerUrl emptiness check that decides the return value.
+  out.agentToken = bsafe::service::secret::ReadProtectedString(
+      HKEY_LOCAL_MACHINE, L"SOFTWARE\\bsafe\\Config", L"AgentToken", "");
   return !out.url.empty();
 }
 
@@ -1174,11 +1187,22 @@ static SyncHttpResult sync_http(const std::string& serverUrl, const std::string&
                       WINHTTP_HEADER_NAME_BY_INDEX, &sc, &ss, WINHTTP_NO_HEADER_INDEX);
   r.statusCode = sc;
 
+  // SAFETY (BENDOC Task 7): cap response body to defend against a
+  // runaway or malicious server. Command-poll responses and result
+  // acks are small JSON objects (a typical command result is well
+  // under 64 KiB even when output is included); 4 MiB matches the cap
+  // used by the license helpers and the agent's WinHTTP wrappers, so
+  // an attacker can't OOM the agent by streaming an endless body
+  // through a single command poll.
+  constexpr size_t kMaxSyncRespBytes = 4 * 1024 * 1024;
   DWORD ba = 0;
   while (WinHttpQueryDataAvailable(hReq, &ba) && ba > 0) {
-    std::vector<char> buf(ba);
+    if (r.body.size() >= kMaxSyncRespBytes) break;
+    DWORD remaining = (DWORD)((std::min<size_t>)(ba, kMaxSyncRespBytes - r.body.size()));
+    std::vector<char> buf(remaining);
     DWORD rd = 0;
-    WinHttpReadData(hReq, buf.data(), ba, &rd);
+    if (!WinHttpReadData(hReq, buf.data(), remaining, &rd)) break;
+    if (rd == 0) break;
     r.body.append(buf.data(), rd);
   }
   r.ok = (sc == 200);
@@ -1237,7 +1261,13 @@ void Report::AckCommand(const ServerConfig& cfg, const std::string& machine, con
 void Report::ReportCommandResult(const ServerConfig& cfg, const std::string& machine,
                                  const std::string& cmdId,
                                  const std::string& status, const std::string& message) {
-  std::string body = "{\"status\":\"" + status + "\",\"message\":\"" + jesc(message) + "\"}";
+  // Audit H4: `status` was previously concatenated into the JSON
+  // envelope without escaping while `message` was. Today callers
+  // pass a small set of fixed tokens (completed/failed/...) but the
+  // emitter must not assume that: a `"` or `\` smuggled in from a
+  // future caller would either produce invalid JSON or open an
+  // injection vector into manager-side parsers. Always escape.
+  std::string body = "{\"status\":\"" + jesc(status) + "\",\"message\":\"" + jesc(message) + "\"}";
   sync_http(cfg.url, cfg.apiKey, "POST", "/api/commands/" + cmdId + "/result",
             body, cfg.skipCertVerify, machine, "", cfg.agentToken);
 }

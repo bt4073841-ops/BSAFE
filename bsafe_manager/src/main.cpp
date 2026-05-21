@@ -59,7 +59,9 @@
 
 #include "structured_log.h"
 #include "ipc_verbs.h"
+#include "bsafe_ct.h"
 #include "embedded_static.h"
+#include "embedded_binaries.h"
 
 namespace fs = std::filesystem;
 
@@ -331,10 +333,32 @@ static void runtime_log(const fs::path& dataDir, const std::string& msg) {
 
 static std::string gen_request_id() {
   BYTE rnd[8]{};
-  BCryptGenRandom(nullptr, rnd, sizeof(rnd), BCRYPT_USE_SYSTEM_PREFERRED_RNG);
-  char hex[32];
-  sprintf_s(hex, "%02x%02x%02x%02x%02x%02x%02x%02x", rnd[0], rnd[1], rnd[2], rnd[3], rnd[4], rnd[5], rnd[6], rnd[7]);
-  return std::string("req-") + iso_utc_now_safe() + "-" + hex;
+  // Audit H7: BCryptGenRandom returns NTSTATUS. Discarding it meant a
+  // failing RNG (driver fault, low entropy, denial of service against
+  // bcryptprimitives) silently produced an all-zero request id, so
+  // every correlation log line emitted in that window collided. We
+  // surface the failure on stderr and fall back to a high-resolution
+  // counter id with a "fallback-" prefix so audit tooling can detect
+  // the degraded mode rather than silently trust the all-zero id.
+  NTSTATUS st = BCryptGenRandom(nullptr, rnd, sizeof(rnd),
+                                BCRYPT_USE_SYSTEM_PREFERRED_RNG);
+  std::string idTail;
+  if (st >= 0) {
+    char hex[32];
+    sprintf_s(hex, "%02x%02x%02x%02x%02x%02x%02x%02x", rnd[0], rnd[1], rnd[2],
+              rnd[3], rnd[4], rnd[5], rnd[6], rnd[7]);
+    idTail.assign(hex);
+  } else {
+    LARGE_INTEGER ctr{};
+    QueryPerformanceCounter(&ctr);
+    char hex[40];
+    sprintf_s(hex, "fallback-%016llx", (unsigned long long)ctr.QuadPart);
+    idTail.assign(hex);
+    std::fprintf(stderr,
+                 "[manager] gen_request_id: BCryptGenRandom failed status=0x%08lx using fallback id\n",
+                 (unsigned long)st);
+  }
+  return std::string("req-") + iso_utc_now_safe() + "-" + idTail;
 }
 
 static void audit_event(const fs::path& dataDir,
@@ -377,6 +401,21 @@ static std::vector<BYTE> read_file_binary(const fs::path& p) {
 
 static std::atomic<bool> g_cancel{false};
 static std::atomic<int> g_activeClientHandlers{0};
+// Audit HIGH (deferred -> fixed): hard cap on concurrent connection
+// handler threads. The accept loop used to spawn an unbounded
+// std::thread per accept; a handful of slow-consume peers (or a
+// trivial fork-bomb client) could pin our process address space at
+// ~1MB stack per detached thread and starve the rest of the box.
+// 256 simultaneous handlers is a generous ceiling for a management
+// service (and an order of magnitude more than the historical peak
+// observed in production); excess accepts get an immediate
+// connection close with a runtime_log note rather than being
+// silently dropped. Bumping this is a one-line change if telemetry
+// ever shows healthy traffic bumping the lid.
+static constexpr int kMaxConcurrentClientHandlers = 256;
+// Throttle the "rejected accept" log line to once a second so a
+// flood does not pin runtime_log on its own mutex.
+static std::atomic<long long> g_lastAcceptRejectLogSecond{0};
 static std::mutex g_userDbMtx;
 
 static BOOL WINAPI console_handler(DWORD evt) {
@@ -1027,7 +1066,21 @@ static std::wstring load_or_generate_pfx_password(const fs::path& dataDir) {
     }
   }
   BYTE rnd[24]{};
-  BCryptGenRandom(nullptr, rnd, sizeof(rnd), BCRYPT_USE_SYSTEM_PREFERRED_RNG);
+  // Audit H7: BCryptGenRandom can fail in low-entropy / driver-error
+  // states. The original implementation discarded the NTSTATUS, so a
+  // failing RNG would have written an all-zero PFX password to disk
+  // and used it forever. Fail closed: throw and let the caller (which
+  // is on the startup path) abort the manager rather than persist a
+  // predictable password.
+  NTSTATUS st = BCryptGenRandom(nullptr, rnd, sizeof(rnd),
+                                BCRYPT_USE_SYSTEM_PREFERRED_RNG);
+  if (st < 0) {
+    char msg[160];
+    sprintf_s(msg,
+              "load_or_generate_pfx_password: BCryptGenRandom failed status=0x%08lx",
+              (unsigned long)st);
+    throw std::runtime_error(msg);
+  }
   char hex[64]{};
   for (int i = 0; i < 24; ++i) sprintf_s(hex + i * 2, 3, "%02x", rnd[i]);
   std::string pw(hex, 48);
@@ -1580,9 +1633,16 @@ static std::string load_static_file_prefer_datadir(const fs::path& dataDir, cons
     std::string content = try_read_file(p);
     if (!content.empty()) return content;
   }
-  // Fall back to embedded copy compiled into the binary
+  // Fall back to the text copy compiled into the binary via
+  // embedded_static.h (raw string literals).
   const std::string& embedded = get_embedded_static(name);
   if (!embedded.empty()) return embedded;
+  // Last resort: binary RT_RCDATA copy (banner, hero, etc).
+  // load_embedded_binary returns an empty string for keys it does
+  // not own, so the chain naturally falls through to the
+  // `fallback` argument.
+  std::string bin = bsafe::manager::load_embedded_binary(name);
+  if (!bin.empty()) return bin;
   return fallback;
 }
 
@@ -1861,11 +1921,28 @@ static bool machine_has_agent_websocket(const std::string& machine) {
 // Mask sensitive JSON string fields in-place.  Replaces the value of any
 // key matching the list with "********".  Only handles simple "key":"value"
 // patterns (not nested objects or arrays).
+// Audit H6: keep this list in sync with anything a bsafe service can put on
+// the wire. The agent enrollment/pairing flow round-trips `pairingSecret`,
+// the OAuth helper sends `clientSecret` / `oauthClientSecret`, and the
+// portal-style sign-in path forwards `refreshToken` / `idToken`. Missing
+// names here meant those values were broadcast to dashboard subscribers
+// and persisted in audit forwarding paths in clear text.
+//
+// Match is case-insensitive (see secret_field_match) so we only need to
+// list one canonical spelling per casing family, but we explicitly list
+// the snake_case + camelCase variants we have actually observed because
+// the comparator requires exact length match (any future fuzzy matcher
+// must preserve that contract or risk masking unrelated keys).
 static const char* kSecretFieldNames[] = {
   "smtpPassword", "password", "unc_password", "secret", "apiKey", "api_key",
   "token", "licenseKey", "license_key", "credential", "portalJwt", "managerKey",
   "accessKey", "access_key", "authToken", "auth_token",
   "agent_token",
+  "pairingSecret", "pairing_secret",
+  "oauthClientSecret", "oauth_client_secret", "clientSecret", "client_secret",
+  "refreshToken", "refresh_token", "idToken", "id_token",
+  "sessionCookie", "session_cookie",
+  "privateKey", "private_key",
   nullptr
 };
 
@@ -2272,7 +2349,11 @@ struct PendingIpcCmd {
 static std::mutex g_pendingIpcCmdMtx;
 static std::unordered_map<std::string, std::shared_ptr<PendingIpcCmd>> g_pendingIpcCmds;
 
-static void ws_push_to_machine(const std::string& machine, const std::string& json) {
+// Returns true if the message was enqueued for an alive WS client; false if
+// no live agent is connected for `machine` or the outbox was already full
+// (which caused us to mark the connection dead instead of growing
+// unboundedly). Callers that record dispatch state should only mark on true.
+static bool ws_push_to_machine(const std::string& machine, const std::string& json) {
   std::shared_ptr<WsClient> client;
   {
     std::lock_guard<std::mutex> lock(g_wsClientsMtx);
@@ -2281,7 +2362,7 @@ static void ws_push_to_machine(const std::string& machine, const std::string& js
       for (auto& kv : g_wsClients) {
         if (iequals_ascii(kv.first, machine)) { it = g_wsClients.find(kv.first); break; }
       }
-      if (it == g_wsClients.end()) return;
+      if (it == g_wsClients.end()) return false;
     }
     client = it->second;
   }
@@ -2289,11 +2370,12 @@ static void ws_push_to_machine(const std::string& machine, const std::string& js
     std::lock_guard<std::mutex> lock(client->cvMtx);
     if (client->outbox.size() >= kWsOutboxLimit) {
       client->alive.store(false);
-      return;
+      return false;
     }
     client->outbox.push(json);
   }
   client->cv.notify_one();
+  return true;
 }
 
 static std::string ws_close_payload(uint16_t code, const std::string& reason = "") {
@@ -2349,14 +2431,43 @@ static std::string hex_encode(const uint8_t* data, size_t len) {
 }
 
 static std::string pbkdf2_hash(const std::string& password, const std::string& saltHex, int iterations = 100000) {
+  // Audit H5: every BCrypt call here returns NTSTATUS and the legacy
+  // implementation ignored all of them. On failure the `derived`
+  // buffer stayed zeroed, and the function returned the SHA-256 hex
+  // of "all zeros", which matched any stored hash that was likewise
+  // computed from a failed call. That collapsed the entire password
+  // namespace to a single value. Each step now bails (throwing a
+  // runtime_error so the verify path returns "no match"), and on
+  // any non-zero exit we wipe the derived buffer first.
   auto salt = hex_decode(saltHex);
   BCRYPT_ALG_HANDLE hAlg = nullptr;
-  BCryptOpenAlgorithmProvider(&hAlg, BCRYPT_SHA256_ALGORITHM, nullptr, BCRYPT_ALG_HANDLE_HMAC_FLAG);
+  NTSTATUS st = BCryptOpenAlgorithmProvider(&hAlg, BCRYPT_SHA256_ALGORITHM,
+                                            nullptr,
+                                            BCRYPT_ALG_HANDLE_HMAC_FLAG);
+  if (st < 0 || !hAlg) {
+    char msg[160];
+    sprintf_s(msg,
+              "pbkdf2_hash: BCryptOpenAlgorithmProvider failed status=0x%08lx",
+              (unsigned long)st);
+    throw std::runtime_error(msg);
+  }
   uint8_t derived[32]{};
-  BCryptDeriveKeyPBKDF2(hAlg, (PUCHAR)password.data(), (ULONG)password.size(),
-                        salt.data(), (ULONG)salt.size(), (ULONGLONG)iterations, derived, 32, 0);
+  st = BCryptDeriveKeyPBKDF2(hAlg, (PUCHAR)password.data(),
+                             (ULONG)password.size(),
+                             salt.data(), (ULONG)salt.size(),
+                             (ULONGLONG)iterations, derived, 32, 0);
   BCryptCloseAlgorithmProvider(hAlg, 0);
-  return hex_encode(derived, 32);
+  if (st < 0) {
+    SecureZeroMemory(derived, sizeof(derived));
+    char msg[160];
+    sprintf_s(msg,
+              "pbkdf2_hash: BCryptDeriveKeyPBKDF2 failed status=0x%08lx",
+              (unsigned long)st);
+    throw std::runtime_error(msg);
+  }
+  std::string out = hex_encode(derived, 32);
+  SecureZeroMemory(derived, sizeof(derived));
+  return out;
 }
 
 static std::string hash_password(const std::string& password, std::string& outSalt) {
@@ -2367,7 +2478,47 @@ static std::string hash_password(const std::string& password, std::string& outSa
 static bool constant_time_eq(const std::string& a, const std::string& b);
 
 static bool verify_password(const std::string& password, const std::string& storedHash, const std::string& salt) {
-  return constant_time_eq(pbkdf2_hash(password, salt), storedHash);
+  // pbkdf2_hash throws on RNG / KDF errors (Audit H5). Catch here so
+  // the caller never sees an exception and a transient BCrypt fault
+  // becomes a clean "invalid credentials" outcome rather than a 500.
+  try {
+    return constant_time_eq(pbkdf2_hash(password, salt), storedHash);
+  } catch (const std::exception& ex) {
+    std::fprintf(stderr, "[manager] verify_password: %s\n", ex.what());
+    return false;
+  }
+}
+
+// Audit H9: dummy salt + dummy hash used by the /auth/login handler
+// to keep the unknown-user path's wall-clock cost equal to the
+// known-user path. We compute the hash once on first use (PBKDF2 is
+// ~30ms at 100k iterations and we don't want to pay it on every
+// failed-but-valid-user login). Both helpers are thread-safe by
+// virtue of static-local initialisation, which the compiler guards
+// with a single-shot atomic flag.
+static const std::string& dummy_login_salt() {
+  static const std::string s = random_hex(16);
+  return s;
+}
+
+static const std::string& dummy_login_hash() {
+  // Compute against a literally fixed dummy password. The actual
+  // value doesn't matter; an attacker who recovers it learns nothing
+  // useful because there is no user with this hash in the database.
+  static const std::string h = [] {
+    try {
+      return pbkdf2_hash("bsafe-dummy-login-timing-equalizer", dummy_login_salt());
+    } catch (const std::exception& ex) {
+      // If BCrypt is so broken we can't even compute the dummy hash,
+      // fall back to a fixed string so the dummy verify still runs
+      // a (much cheaper) constant-time compare. The login path will
+      // be slower for real users in that mode but enumeration is
+      // still defended because both paths run the same code.
+      std::fprintf(stderr, "[manager] dummy_login_hash init failed: %s\n", ex.what());
+      return std::string(64, '0');
+    }
+  }();
+  return h;
 }
 
 // ---------------------------------------------------------------------------
@@ -2881,6 +3032,20 @@ struct RemoteCommand {
   uint32_t resultCount = 0;
   uint32_t duplicateAckCount = 0;
   uint32_t duplicateResultCount = 0;
+  // BUG FIX (audit 2026-05-20, mgr HIGH #12): every WS reconnect previously
+  // re-broadcast all `pending` commands for the agent, even ones the agent
+  // had already received on a prior connection and was actively executing.
+  // The agent's local dedup would treat the second delivery as a duplicate
+  // and post a synthetic "completed" result; the manager then double-counted
+  // success. Worse, if the agent acked but had not yet posted /result, the
+  // re-push could legitimately start a second execution on flaky links. We
+  // track in-memory whether the command has been dispatched on the current
+  // session and skip re-pushing dispatched commands; the flag is cleared on
+  // result / failure / expiry. NOT persisted across manager restart: after a
+  // restart we redeliver everything so an agent that completed silently
+  // gets a fresh signal (its own dedup catches the duplicate).
+  bool dispatched = false;
+  std::string dispatchedUtc;  // diagnostics only
 };
 
 static std::string ws_command_json(const RemoteCommand& c) {
@@ -4444,6 +4609,12 @@ static std::string pending_commands_json(ServerState& st, const std::string& mac
   o << "[";
   bool first = true;
   const std::string nowUtc = iso_utc_now();
+  // NOTE: unlike the WS reconnect path, we intentionally do NOT filter by the
+  // `dispatched` flag here. HTTP polling runs at a slow (~30s) cadence, so
+  // redelivery is bounded and the agent's two-phase dedup (inflight +
+  // persistent completed) catches duplicates cleanly. Filtering here would
+  // turn a missed /result delivery into a silently lost command for HTTP
+  // fallback agents that have no WS reconnect to retrigger.
   for (const auto& c : st.commands) {
     const bool due = c.scheduleUtc.empty() || c.scheduleUtc <= nowUtc;
     if (iequals_ascii(c.machine, machine) && c.status == "pending" && due) {
@@ -4818,9 +4989,18 @@ static RemoteCommand Queue(ServerState& st, const std::string& machine, const st
     st.commands.insert(st.commands.begin(), c);
     save_commands_to_disk(st);
   }
-  // Push to WebSocket-connected agent if command is immediately due
+  // Push to WebSocket-connected agent if command is immediately due. Mark the
+  // command as dispatched so the WS reconnect handler does not push it again
+  // on the next reconnect. The flag is cleared in the /result and expiry
+  // paths so legitimate retries (timeout, agent died) re-deliver.
   if (c.scheduleUtc.empty() || c.scheduleUtc <= iso_utc_now()) {
-    ws_push_to_machine(machine, ws_command_json(c));
+    bool pushed = ws_push_to_machine(machine, ws_command_json(c));
+    if (pushed) {
+      std::lock_guard<std::mutex> lock(st.cmdMtx);
+      for (auto& rc : st.commands) {
+        if (rc.id == c.id) { rc.dispatched = true; rc.dispatchedUtc = iso_utc_now(); break; }
+      }
+    }
   }
   return c;
 }
@@ -5231,12 +5411,20 @@ static HttpResponse redirect(const std::string& location) {
   return r;
 }
 
+// Constant-time string equality. Returns true iff a == b.
+//
+// CRITICAL FIX (audit 2026-05-20): the previous implementation reduced the
+// length difference into an `unsigned char` via `a.size() ^ b.size()`. If the
+// two lengths differed by an exact multiple of 256 (e.g. 32 vs 288), the XOR
+// modulo 256 was zero and the function would compare only the common prefix.
+// For an attacker-controlled secondary input that effectively meant length
+// differences could be ignored. Compare lengths first (cheap; not secret) and
+// use a width-safe difference accumulator for the bytewise compare.
 static bool constant_time_eq(const std::string& a, const std::string& b) {
-  volatile unsigned char diff = (unsigned char)(a.size() ^ b.size());
-  size_t len = (std::min)(a.size(), b.size());
-  for (size_t i = 0; i < len; ++i)
-    diff |= (unsigned char)(a[i] ^ b[i]);
-  return diff == 0;
+  // Delegates to the shared bsafe::ct primitive (BENDOC Task 7). The
+  // free function lives on so the existing six call sites in this file
+  // don't churn; new code should call bsafe::ct::eq directly.
+  return bsafe::ct::eq(a, b);
 }
 
 // Audit W6.1: previously this function default-allowed when st.apiKey was
@@ -5805,8 +5993,39 @@ static bool handle_websocket(ServerState& st, Connection& conn, const HttpReques
   std::string upgVal = upg->second;
   for (auto& ch : upgVal) ch = (char)tolower((unsigned char)ch);
   if (upgVal != "websocket") return false;
+
+  // We only support two WS endpoints; anything else falls through to
+  // handle_request (where the rate limiter and 404 handling already
+  // live). Filtering here before the rate-limit check below avoids
+  // double-counting an unknown-path WS upgrade against the per-IP
+  // limit (once here, once in handle_request).
+  if (req.path != "/ws/agent" && req.path != "/ws/dashboard") return false;
+
+  // Audit HIGH (deferred -> fixed): WebSocket upgrade frames used to
+  // skip the per-IP REST rate limiter (`handle_websocket` runs in the
+  // accept loop before `handle_request`, where the limiter lives).
+  // An unauthenticated peer could therefore flood `/ws/agent` or
+  // `/ws/dashboard` upgrade handshakes without ever hitting the
+  // 50-req/s ceiling. Pin the same limiter onto the upgrade itself
+  // so flood / DoS attempts are throttled consistently across HTTP
+  // and WS surfaces. Post-upgrade frames are intentionally NOT rate
+  // limited here -- that is the job of the per-session message
+  // bookkeeping inside the dashboard / agent handlers.
+  {
+    const std::string rlKey = req.peerIp.empty() ? "unknown" : req.peerIp;
+    if (!g_restRateLimiter.allow(rlKey)) {
+      HttpResponse r;
+      r.status = 429;
+      r.statusText = "Too Many Requests";
+      r.contentType = "application/json";
+      r.body = "{\"error\":\"Rate limit exceeded. Try again shortly.\"}\n";
+      r.extraHeaders.push_back("Retry-After: 1");
+      send_response(conn, r);
+      return true;
+    }
+  }
+
   if (req.path == "/ws/dashboard") return handle_dashboard_websocket(st, conn, req);
-  if (req.path != "/ws/agent") return false;
 
   // Authenticate with API key (shared key gates initial access). Fail closed
   // even if manager state is misconfigured with an empty API key.
@@ -5949,15 +6168,29 @@ static bool handle_websocket(ServerState& st, Connection& conn, const HttpReques
   // Notify subscribed browsers that this agent reconnected
   dash_broadcast_for_machine(st, machine, "{\"type\":\"agent_connected\",\"machine\":\"" + json_escape(machine) + "\"}");
 
-  // Push any already-pending commands for this machine
+  // Push any already-pending commands for this machine.
+  //
+  // BUG FIX (audit mgr HIGH #12): previously this pushed EVERY pending command
+  // on every reconnect, which double-delivered any command that was already
+  // in-flight on a prior socket. The agent's local dedup caught most cases as
+  // "duplicate" and posted a synthetic completed result, but the manager then
+  // counted two completions and (worse) the agent could legitimately start a
+  // second execution if /result had not yet been processed. We now skip
+  // commands the agent was already told about (`dispatched`) and only push
+  // commands that have either never been dispatched or that we expired /
+  // failed (which clears the flag in the relevant handlers below).
   {
     std::lock_guard<std::mutex> lock(st.cmdMtx);
     const std::string nowUtc = iso_utc_now();
-    for (const auto& c : st.commands) {
+    for (auto& c : st.commands) {
       const bool due = c.scheduleUtc.empty() || c.scheduleUtc <= nowUtc;
-      if (iequals_ascii(c.machine, machine) && c.status == "pending" && due) {
-        std::lock_guard<std::mutex> olock(client->cvMtx);
-        client->outbox.push(ws_command_json(c));
+      if (iequals_ascii(c.machine, machine) && c.status == "pending" && due && !c.dispatched) {
+        {
+          std::lock_guard<std::mutex> olock(client->cvMtx);
+          client->outbox.push(ws_command_json(c));
+        }
+        c.dispatched = true;
+        c.dispatchedUtc = nowUtc;
       }
     }
   }
@@ -6368,36 +6601,158 @@ static std::string mime_for_ext(const std::string& ext) {
   return "application/octet-stream";
 }
 
+// Audit HIGH (deferred -> fixed): canonicalise the requested static
+// path before any filesystem lookup.
+//
+// The original guard rejected only literal ".." substrings in the
+// raw HTTP path. That was incomplete in two ways:
+//
+//   * Percent-encoded traversal (`/static/%2e%2e/...`) slips through
+//     the substring check, and weakly_canonical does NOT decode
+//     percent-escapes itself, so today the attack reduces to "404
+//     because no directory literally named `%2e%2e` exists." A single
+//     upstream URL-decode change (e.g. switching the HTTP parser to
+//     decode paths inline) would turn this into an arbitrary file
+//     read.
+//   * The substring check is whole-string, so a legitimate file name
+//     containing the bytes ".." anywhere (e.g. `foo..bar.png`) would
+//     have been rejected even though it does not denote a traversal.
+//
+// New contract for the relative path arriving here:
+//   1. URL-decode percent-escapes once. Reject if the result is empty,
+//      contains a NUL byte, an explicit drive letter (`:`), or is
+//      anchored to the root (`/` prefix).
+//   2. Normalise backslashes to forward slashes (a `\` in a URL path
+//      is not legal but cheap to defend against on Windows where the
+//      filesystem treats it as a separator).
+//   3. Split on `/`; reject if any component is `.`, `..`, or empty
+//      (double slash). This is the canonical "no parent navigation,
+//      no rooted paths" check that lexically_normal would do for us
+//      AFTER the fact, but we want to fail before the join so the
+//      filesystem layer never sees a hostile string.
+//   4. After joining with each search root, weakly_canonical the
+//      result AND the canonical root, and require the result to be
+//      a child of the root (using path::lexically_relative against
+//      the canonical root and checking the first component is not
+//      `..`). This defends against the third search candidate
+//      (`exeDir/../..`) escaping the static surface even if a future
+//      relative path mutation reintroduced traversal.
+static bool sanitize_static_relative_path(const std::string& raw,
+                                          std::string& out) {
+  std::string decoded = url_decode_component(raw);
+  if (decoded.empty()) return false;
+  if (decoded.find('\0') != std::string::npos) return false;
+  // Reject absolute / rooted paths and drive letters / alt-streams.
+  if (decoded.front() == '/' || decoded.front() == '\\') return false;
+  if (decoded.find(':') != std::string::npos) return false;
+  for (char& c : decoded) {
+    if (c == '\\') c = '/';
+  }
+  std::string component;
+  std::vector<std::string> parts;
+  for (char c : decoded) {
+    if (c == '/') {
+      if (component.empty()) return false;  // "//" or leading slash
+      if (component == "." || component == "..") return false;
+      parts.push_back(std::move(component));
+      component.clear();
+    } else {
+      component.push_back(c);
+    }
+  }
+  if (component.empty()) return false;  // trailing slash
+  if (component == "." || component == "..") return false;
+  parts.push_back(std::move(component));
+  // Re-assemble with forward slashes; fs::path on Windows accepts both
+  // but emitting forward slashes keeps the audit trail readable.
+  out.clear();
+  for (size_t i = 0; i < parts.size(); ++i) {
+    if (i) out.push_back('/');
+    out += parts[i];
+  }
+  return !out.empty();
+}
+
+// Audit HIGH (deferred -> fixed): defence-in-depth check that a
+// resolved candidate path is actually under the search root. Even
+// with the per-component check above, the third search candidate is
+// `exeDir/../../static/<name>` which canonicalises higher in the
+// tree; if any future change ever loosened the per-component guard,
+// this layer still refuses to serve a file outside the canonical
+// root. Both arguments are weakly_canonicalised so we are comparing
+// real, symlink-resolved paths.
+static bool resolved_path_under_root(const fs::path& candidate,
+                                     const fs::path& root) {
+  std::error_code ec;
+  fs::path cCand = fs::weakly_canonical(candidate, ec);
+  if (ec) cCand = candidate;
+  fs::path cRoot = fs::weakly_canonical(root, ec);
+  if (ec) cRoot = root;
+  fs::path rel = cCand.lexically_relative(cRoot);
+  if (rel.empty()) return false;
+  // lexically_relative returns "" if the paths are unrelated on
+  // Windows when drive letters differ; we treat that as "not under
+  // root". A `..` prefix in the relative path means we escaped the
+  // root after canonicalisation.
+  auto it = rel.begin();
+  if (it != rel.end() && it->wstring() == L"..") return false;
+  return true;
+}
+
 static HttpResponse serve_static_file(const fs::path& dataDir, const std::string& relativePath) {
   HttpResponse resp;
-  if (relativePath.find("..") != std::string::npos) {
-    resp.status = 400; resp.statusText = "Bad Request"; resp.body = "Invalid path"; return resp;
+
+  std::string safe;
+  if (!sanitize_static_relative_path(relativePath, safe)) {
+    resp.status = 400;
+    resp.statusText = "Bad Request";
+    resp.body = "Invalid path";
+    return resp;
   }
-  // Search order: dataDir, exeDir, exeDir/../../.., CWD/bsafe_manager
+
+  // Search order: dataDir, exeDir, exeDir/../../.., CWD/bsafe_manager.
+  // Each candidate is paired with the root it is allowed to descend
+  // from; the resolved file path must canonicalise to a child of
+  // that root or we refuse to read it.
+  const auto& exeDir = get_exe_dir();
+  fs::path cwdRoot = fs::current_path() / "bsafe_manager";
+  struct Candidate {
+    fs::path file;
+    fs::path root;
+  };
+  const Candidate candidates[] = {
+      {dataDir / safe, dataDir},
+      {exeDir / safe, exeDir},
+      {exeDir / ".." / ".." / safe, exeDir / ".." / ".."},
+      {cwdRoot / safe, cwdRoot},
+  };
   std::string content;
-  content = try_read_file(dataDir / relativePath);
-  if (content.empty()) {
-    const auto& exeDir = get_exe_dir();
-    content = try_read_file(exeDir / relativePath);
+  for (const auto& c : candidates) {
+    if (!resolved_path_under_root(c.file, c.root)) continue;
+    content = try_read_file(c.file);
+    if (!content.empty()) break;
   }
+  // Re-bind relativePath downstream to the sanitised form so the
+  // embedded-static fallback and the MIME-type detection see the
+  // canonical key.
+  const std::string& relativePathSafe = safe;
+  // Fall back to embedded copy for known static assets (strip leading "static/" for lookup).
+  // Text assets live in embedded_static.h, binary assets (banner/hero) live in
+  // bsafe_manager.rc as RT_RCDATA and are pulled via load_embedded_binary().
   if (content.empty()) {
-    const auto& exeDir = get_exe_dir();
-    content = try_read_file(exeDir / ".." / ".." / relativePath);
-  }
-  if (content.empty()) {
-    content = try_read_file(fs::current_path() / "bsafe_manager" / relativePath);
-  }
-  // Fall back to embedded copy for known static assets (strip leading "static/" for lookup)
-  if (content.empty()) {
-    std::string key = relativePath;
+    std::string key = relativePathSafe;
     if (key.rfind("static/", 0) == 0) key = key.substr(7);
     const std::string& embedded = get_embedded_static(key);
     if (!embedded.empty()) content = embedded;
+    else {
+      std::string bin = bsafe::manager::load_embedded_binary(key);
+      if (!bin.empty()) content = std::move(bin);
+    }
   }
   if (content.empty()) {
     resp.status = 404; resp.statusText = "Not Found"; resp.contentType = "text/plain"; resp.body = "Not found.\n"; return resp;
   }
-  fs::path p(relativePath);
+  fs::path p(relativePathSafe);
   std::string ext = p.extension().string();
   for (auto& ch : ext) ch = (char)tolower((unsigned char)ch);
   resp.contentType = mime_for_ext(ext);
@@ -6460,25 +6815,60 @@ static HttpResponse handle_request(ServerState& st, const HttpRequest& req) {
     std::lock_guard<std::mutex> ulock(g_userDbMtx);
     fs::path dbPath = users_db_path(st.dataDir);
     auto users = load_users(dbPath);
+    const UserRecord* match = nullptr;
     for (auto& u : users) {
-      if (u.username == user && verify_password(pass, u.passwordHash, u.salt)) {
-        std::string token = st.sessions.create(u.username, u.role, u.mustChangePassword);
-        u.lastLogin = iso_utc_now();
-        save_users(dbPath, users);
-
-        resp.contentType = "application/json";
-        resp.extraHeaders.push_back(make_session_cookie_header(token, st.tlsEnabled));
-        std::string csrf = st.sessions.getCsrfToken(token);
-        if (u.mustChangePassword) {
-          resp.body = "{\"status\":\"ok\",\"mustChangePassword\":true,\"csrfToken\":\"" + json_escape(csrf) + "\"}\n";
-        } else {
-          resp.body = "{\"status\":\"ok\",\"mustChangePassword\":false,\"csrfToken\":\"" + json_escape(csrf) + "\"}\n";
-        }
-        st.clearLoginFailures(user);
-        runtime_log(st.dataDir, "Login: " + user);
-        audit_event(st.dataDir, "login", user, "", "success", "", "");
-        return resp;
+      if (u.username == user) {
+        match = &u;
+        break;
       }
+    }
+
+    // Audit H9: previously the unknown-user path returned immediately,
+    // skipping the ~100k-iteration PBKDF2 the known-user path runs.
+    // That left the wall-clock response time as a clean side channel
+    // for user enumeration (unknown user: <1ms, known user: ~30ms).
+    // We now always do exactly one verify_password() call: the real
+    // one if the user exists, or a dummy verify against a sentinel
+    // hash + salt so the runtime is statistically indistinguishable.
+    // The dummy hash/salt are computed once at process start (see
+    // dummy_login_hash / dummy_login_salt) so each login does a
+    // single PBKDF2.
+    bool ok = false;
+    if (match) {
+      ok = verify_password(pass, match->passwordHash, match->salt);
+    } else {
+      const std::string& dummyHash = dummy_login_hash();
+      const std::string& dummySalt = dummy_login_salt();
+      (void)verify_password(pass, dummyHash, dummySalt);
+      ok = false;
+    }
+
+    if (ok && match) {
+      std::string token = st.sessions.create(match->username, match->role, match->mustChangePassword);
+      // Update lastLogin via a fresh search so we mutate the loaded
+      // vector (match was a const* pointer; the lookup above kept it
+      // const so the dummy-verify code path could not silently mutate
+      // anything).
+      for (auto& u : users) {
+        if (u.username == match->username) {
+          u.lastLogin = iso_utc_now();
+          break;
+        }
+      }
+      save_users(dbPath, users);
+
+      resp.contentType = "application/json";
+      resp.extraHeaders.push_back(make_session_cookie_header(token, st.tlsEnabled));
+      std::string csrf = st.sessions.getCsrfToken(token);
+      if (match->mustChangePassword) {
+        resp.body = "{\"status\":\"ok\",\"mustChangePassword\":true,\"csrfToken\":\"" + json_escape(csrf) + "\"}\n";
+      } else {
+        resp.body = "{\"status\":\"ok\",\"mustChangePassword\":false,\"csrfToken\":\"" + json_escape(csrf) + "\"}\n";
+      }
+      st.clearLoginFailures(user);
+      runtime_log(st.dataDir, "Login: " + user);
+      audit_event(st.dataDir, "login", user, "", "success", "", "");
+      return resp;
     }
     st.recordLoginFailure(user);
     audit_event(st.dataDir, "login_failed", user, "", "failure", "", "");
@@ -6659,14 +7049,42 @@ static HttpResponse handle_request(ServerState& st, const HttpRequest& req) {
   if (req.method == "POST" && req.path == "/api/agent_log") {
     auto auth = require_agent_auth(st, req, /*allowBootstrap=*/false);
     if (!auth.ok) return auth.error;
+    if (!valid_name_field(auth.machine, 128)) {
+      return json_error(400, "Bad Request", "Authenticated machine identifier is invalid.");
+    }
     constexpr size_t kMaxBatch = 32;
     auto objs = agent_log_parse_post_payload(req.body, kMaxBatch);
     if (objs.empty()) return json_error(400, "Bad Request", "Invalid agent_log payload.");
     std::vector<std::string> norm;
     norm.reserve(objs.size());
+    size_t rejectedSpoof = 0;
     for (const auto& raw : objs) {
       std::string row = normalize_agent_log_row(raw);
-      if (!row.empty()) norm.push_back(std::move(row));
+      if (row.empty()) continue;
+      // Audit H10: previously any authenticated agent could POST a
+      // row whose `machine` field named another agent, and the row
+      // was persisted and broadcast verbatim. That let a compromised
+      // agent forge log entries against any peer's dashboard panel
+      // (potentially masking the attacker's own activity behind a
+      // victim's name, or planting a fake "failed backup" alert).
+      // normalize_agent_log_row already requires a non-empty machine
+      // (rejects with {} otherwise), so we just need to enforce that
+      // the claimed machine equals the authenticated X-Machine
+      // header. Drop and audit-log any row that fails the check.
+      std::string rowMachine = trim_copy(jget_str(row, "machine"));
+      if (!iequals_ascii(rowMachine, auth.machine)) {
+        ++rejectedSpoof;
+        runtime_log(st.dataDir,
+                    "Rejected agent_log row: agent=" + auth.machine +
+                        " claimed machine=" + rowMachine);
+        continue;
+      }
+      norm.push_back(std::move(row));
+    }
+    if (rejectedSpoof > 0) {
+      audit_event(st.dataDir, "agent_log_spoof_attempt", auth.machine,
+                  "", "rejected", "",
+                  std::string("rows=") + std::to_string(rejectedSpoof));
     }
     if (norm.empty()) return json_error(400, "Bad Request", "No valid agent log events.");
     save_agent_logs_batch(st, norm);
@@ -8233,6 +8651,28 @@ static int run_manager_server(const ManagerRunOptions& opt) {
     SOCKET client = accept(listenSock, (sockaddr*)&clientAddr, &addrLen);
     if (client == INVALID_SOCKET) continue;
 
+    // Audit HIGH (deferred -> fixed): bounded admission control.
+    // If we are already at the concurrent-handler cap, refuse the
+    // new connection immediately rather than spawning yet another
+    // detached std::thread. We close the socket cleanly so a
+    // well-behaved client sees a connection reset and can back off;
+    // the rate log is throttled to once per second to keep a flood
+    // from itself becoming the DoS vector.
+    if (g_activeClientHandlers.load() >= kMaxConcurrentClientHandlers) {
+      shutdown(client, SD_BOTH);
+      closesocket(client);
+      const long long nowSec = static_cast<long long>(time(nullptr));
+      long long last = g_lastAcceptRejectLogSecond.load();
+      if (nowSec > last &&
+          g_lastAcceptRejectLogSecond.compare_exchange_strong(last, nowSec)) {
+        runtime_log(st.dataDir,
+                    "Refused incoming connection: concurrent handler cap "
+                    "reached (" +
+                        std::to_string(kMaxConcurrentClientHandlers) + ")");
+      }
+      continue;
+    }
+
     // Extract peer IP for rate limiting
     char peerIpBuf[INET6_ADDRSTRLEN] = {};
     if (clientAddr.ss_family == AF_INET) {
@@ -8242,46 +8682,74 @@ static int run_manager_server(const ManagerRunOptions& opt) {
     }
     std::string peerIp(peerIpBuf);
 
-    std::thread([client, &st, useTls, &tlsServer, peerIp]() {
-      g_activeClientHandlers.fetch_add(1);
-      auto done = [&]() {
-        shutdown(client, SD_BOTH);
-        closesocket(client);
-        g_activeClientHandlers.fetch_sub(1);
-      };
-      TlsConn tlsConn;
-      try {
-        Connection conn;
-        conn.sock = client;
+    // Reserve the handler slot here (before detach) so the cap
+    // check above is monotonic with respect to spawn: the next
+    // iteration of the accept loop sees the increment immediately.
+    // The handler decrements via `done()` on every exit path.
+    g_activeClientHandlers.fetch_add(1);
 
-        if (useTls) {
-          tlsConn.sock = client;
-          if (!tlsConn.Handshake(tlsServer)) {
-            tlsConn.Close();
-            done();
-            return;
+    // Wrap the thread construction itself in a try/catch: under
+    // memory pressure / handle exhaustion, std::thread's constructor
+    // (and .detach() in principle) can throw std::system_error. If
+    // that happens after we have already reserved the slot, we must
+    // release the slot and tear down the accepted socket here in the
+    // accept loop, otherwise the cap drifts down over time and the
+    // process eventually stops accepting connections entirely.
+    try {
+      std::thread([client, &st, useTls, &tlsServer, peerIp]() {
+        // Slot was reserved by the accept loop (see fetch_add above)
+        // to keep the admission cap monotonic. We just need to make
+        // sure every exit path decrements via `done()`.
+        auto done = [&]() {
+          shutdown(client, SD_BOTH);
+          closesocket(client);
+          g_activeClientHandlers.fetch_sub(1);
+        };
+        TlsConn tlsConn;
+        try {
+          Connection conn;
+          conn.sock = client;
+
+          if (useTls) {
+            tlsConn.sock = client;
+            if (!tlsConn.Handshake(tlsServer)) {
+              tlsConn.Close();
+              done();
+              return;
+            }
+            conn.tls = &tlsConn;
           }
-          conn.tls = &tlsConn;
-        }
 
-        HttpRequest req = parse_request(conn);
-        req.peerIp = peerIp;
-        if (!req.method.empty()) {
-          if (handle_websocket(st, conn, req)) {
-            // WebSocket session completed; connection stays open until handler returns
-          } else {
-            HttpResponse resp = handle_request(st, req);
-            send_response(conn, resp);
+          HttpRequest req = parse_request(conn);
+          req.peerIp = peerIp;
+          if (!req.method.empty()) {
+            if (handle_websocket(st, conn, req)) {
+              // WebSocket session completed; connection stays open until handler returns
+            } else {
+              HttpResponse resp = handle_request(st, req);
+              send_response(conn, resp);
+            }
           }
-        }
 
-        if (useTls) tlsConn.Close();
-        done();
-      } catch (...) {
-        if (useTls) try { tlsConn.Close(); } catch (...) {}
-        done();
-      }
-    }).detach();
+          if (useTls) tlsConn.Close();
+          done();
+        } catch (...) {
+          if (useTls) try { tlsConn.Close(); } catch (...) {}
+          done();
+        }
+      }).detach();
+    } catch (...) {
+      // Thread spawn failed; release the slot we reserved above so
+      // the cap remains accurate, and tear down the accepted socket
+      // so the peer sees a clean reset rather than a half-open
+      // connection.
+      g_activeClientHandlers.fetch_sub(1);
+      shutdown(client, SD_BOTH);
+      closesocket(client);
+      runtime_log(st.dataDir,
+                  "Failed to spawn connection handler thread; "
+                  "closing accepted socket");
+    }
   }
 
   if (!opt.service_mode) std::cout << "\nShutting down...\n";

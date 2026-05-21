@@ -884,18 +884,8 @@ static void run_parallel_backup(const std::wstring& devicePath,
 
   const uint64_t progressStep = 256ull * 1024ull * 1024ull;
 
-  std::unordered_map<uint32_t, UniqueHandle> packHandles;
-  auto getPackHandle = [&](uint32_t packId) -> HANDLE {
-    auto it = packHandles.find(packId);
-    if (it != packHandles.end()) return it->second.get();
-    fs::path packPath = PackPath(repoRoot, packId);
-    UniqueHandle h(CreateFileW(packPath.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr));
-    if (!h) throw std::runtime_error("Open pack for reuse failed: " + narrow(winerr(GetLastError())));
-    HANDLE ret = h.get();
-    packHandles[packId] = std::move(h);
-    return ret;
-  };
-
+  // No pack handles are opened here any more. Seal is computed post-write from
+  // manifest entries (seal v2), so reused chunks never need to be read back.
   uint64_t skippedCount = 0;
   auto writerThread = [&]() {
     uint64_t nextTaskIndex = 0;
@@ -969,13 +959,11 @@ static void run_parallel_backup(const std::wstring& devicePath,
           if (storedNew) storedNewCount++;
         }
         bytesReadTotal += item.length;
-        if (item.reuseFromPack) {
-          std::vector<uint8_t> buf(item.length);
-          ReadChunkPayload(getPackHandle(item.reuseLoc.packId), item.reuseLoc, buf.data(), encKey);
-          stream.Update(buf.data(), item.length);
-        } else {
-          stream.Update(item.data.data(), item.length);
-        }
+        // Seal is computed post-write from manifest entries (seal v2). No need to
+        // re-read reused chunks from packs and decrypt them here just to feed a
+        // stream hash; that is what made incremental on encrypted UNC repos
+        // crawl (every unchanged chunk = 1 SMB random read + AES-GCM decrypt).
+        (void)encKey;
 
         std::string hex = hex_encode(item.sha.data(), item.sha.size());
         if (!(deltaManifest && skipPut)) {
@@ -1004,13 +992,9 @@ static void run_parallel_backup(const std::wstring& devicePath,
             if (storedNew) storedNewCount++;
           }
           bytesReadTotal += c.length;
-          if (c.reuseFromPack) {
-            std::vector<uint8_t> buf(c.length);
-            ReadChunkPayload(getPackHandle(c.reuseLoc.packId), c.reuseLoc, buf.data(), encKey);
-            stream.Update(buf.data(), buf.size());
-          } else {
-            stream.Update(c.data.data(), c.length);
-          }
+          // Seal v2 (computed post-write from manifest entries) does not need
+          // chunk plaintext here, so we no longer re-read reused chunks from
+          // the pack just to feed a stream hash. See note above for rationale.
           if (!(deltaManifest && skipPut)) {
             std::ostringstream cline;
             cline << "{\"off\":" << c.offset << ",\"len\":" << c.length << ",\"sha\":\"" << hex_encode(c.sha.data(), c.sha.size()) << "\"}\n";
@@ -1313,7 +1297,8 @@ int backup_one_volume_internal(const Args& args,
                               const std::wstring* runMachine,
                               bool updateLatest,
                               fs::path* outManifest,
-                              Engine::Reporter* reporter)
+                              Engine::Reporter* reporter,
+                              bool suppressFinalResultLine)
 {
   if (args.chunkKiB == 0 || (args.chunkKiB % 4) != 0) throw std::runtime_error("--chunk-kib must be multiple of 4");
   if (args.packMiB < 128) throw std::runtime_error("--pack-mib must be >= 128");
@@ -1757,18 +1742,21 @@ int backup_one_volume_internal(const Args& args,
               std::vector<std::pair<uint64_t,uint64_t>> collectedExtents;
               uint64_t usnSkipped = 0;
               if (NtfsUsn::CollectFileExtentsOnSnapshot(devicePath, info.bytesPerCluster, changedIds, collectedExtents, usnSkipped)) {
-                // SAFETY: when any FRN cannot be opened on the snapshot, we do NOT know which
-                // clusters those files occupy. With USN acceleration this would let the writer
-                // reuse stale pack bytes for those clusters and silently produce an incomplete
-                // incremental backup. Fall back to full used-block enumeration so every used
-                // cluster is read fresh from the snapshot. (Delta path keeps existing behaviour
-                // of expanding the scan set conservatively.)
-                const bool skipUsnAccelDueToInaccessible = (usnSkipped > 0 && !wantUsnDelta);
+                // SAFETY (CRITICAL DATA-INTEGRITY): when any FRN cannot be opened on the
+                // snapshot we do NOT know which clusters those files occupy. Using the
+                // partial extent set in either mode (acceleration OR delta) would commit
+                // an incremental that silently omits data for those files -- restore
+                // through the parent chain would then serve stale bytes for the missing
+                // regions. The audit specifically flagged the delta-mode case which was
+                // previously NOT guarded. Fall back to full used-block enumeration in
+                // BOTH modes when any FRN is inaccessible so every used cluster is read
+                // fresh from the snapshot.
+                const bool skipUsnAccelDueToInaccessible = (usnSkipped > 0);
                 if (skipUsnAccelDueToInaccessible) {
                   Log::Warn("backup", "USN: " + std::to_string((unsigned long long)usnSkipped) +
                                       " changed file ids could not be opened on the snapshot. "
-                                      "Disabling USN acceleration for this run and falling back to full "
-                                      "used-block enumeration to avoid stale incremental data.");
+                                      "Disabling USN acceleration/delta for this run and falling back to full "
+                                      "used-block enumeration to avoid silently omitting their clusters.");
                   usnAccelActive = false;
                   usnAccelExtents.clear();
                   // Leave usedUsn=false so the full-enumeration block below runs.
@@ -1979,6 +1967,10 @@ int backup_one_volume_internal(const Args& args,
           uint64_t curOff = exOff + exDone;
 
           // USN-accelerated reuse in sequential path: skip snapshot read for unchanged chunks.
+          // Seal v2 (computed post-write from manifest entries) means we no longer need to
+          // read the chunk back from the pack here just to feed a stream hash. On encrypted
+          // UNC repos that pack read + AES-GCM decrypt per chunk was the primary cause of
+          // incremental backups taking many hours.
           bool seqReused = false;
           if (usnAccelActive && idxForReuse && pPrevByOffset &&
               !overlaps_changed_extent(curOff, toRead, usnAccelExtents)) {
@@ -1986,24 +1978,15 @@ int backup_one_volume_internal(const Args& args,
             if (prevIt != pPrevByOffset->end() && prevIt->second.len == toRead) {
               ChunkLoc loc{};
               if (idxForReuse->TryGet(prevIt->second.sha, loc)) {
-                // Reuse: read from pack for stream hash, skip snapshot read.
-                std::vector<uint8_t> packBuf(loc.length);
-                const uint8_t* decKey = encryptionKeyPtr ? encryptionKeyPtr->data() : nullptr;
-                fs::path packPath = PackPath(repoRoot, loc.packId);
-                UniqueHandle hp(CreateFileW(packPath.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr));
-                if (hp) {
-                  ReadChunkPayload(hp.get(), loc, packBuf.data(), decKey);
-                  bytesReadTotal += toRead;
-                  stream.Update(packBuf.data(), loc.length);
-                  chunksSkippedUnchanged++;
-                  std::string hex = hex_encode(prevIt->second.sha.data(), prevIt->second.sha.size());
-                  if (!(deltaManifest)) {
-                    std::ostringstream line;
-                    line << "{\"off\":" << curOff << ",\"len\":" << toRead << ",\"sha\":\"" << hex << "\"}\n";
-                    manifest.write_line(line.str());
-                  }
-                  seqReused = true;
+                bytesReadTotal += toRead;
+                chunksSkippedUnchanged++;
+                std::string hex = hex_encode(prevIt->second.sha.data(), prevIt->second.sha.size());
+                if (!(deltaManifest)) {
+                  std::ostringstream line;
+                  line << "{\"off\":" << curOff << ",\"len\":" << toRead << ",\"sha\":\"" << hex << "\"}\n";
+                  manifest.write_line(line.str());
                 }
+                seqReused = true;
               }
             }
           }
@@ -2073,42 +2056,15 @@ int backup_one_volume_internal(const Args& args,
     } else {
       if (reporter) reporter->Phase("seal", 0, 0);
       else if (args.telemetryOutput) Machine::phase(true, "seal", 0, 0);
-      // Seal: end-to-end stream SHA-256 for the backed up byte stream.
-      // Fast path: when not resuming, we already computed the stream hash while reading the snapshot.
-      // Resume path: recompute from stored blocks so the seal covers the whole manifest across runs.
-      if (!resume) {
-        auto dig = stream.Final();
-        std::string dhex = hex_encode(dig.data(), dig.size());
-        std::ostringstream seal;
-        seal << "{\"seal\":{\"stream_sha256\":\"" << dhex << "\",\"bytes\":" << (unsigned long long)bytesReadTotal << "}}\n";
-        manifest.write_line(seal.str());
-      } else {
-        // Compute end-to-end stream seal from stored blocks (supports resume)
-        // Ensure manifest data is readable on network shares before we re-open it for reading.
-        manifest.flush();
-        std::vector<ManifestEntry> ents;
-        ReadManifestEntries(manifest.tmp_path(), ents);
-        IndexReader idx(repoRoot);
-        Sha256Stream streamSeal;
-        uint64_t total = 0;
-        const uint8_t* decKey = encryptionKeyPtr ? encryptionKeyPtr->data() : nullptr;
-        for (const auto& e : ents) {
-          ChunkLoc loc{};
-          if (!idx.TryGet(e.sha, loc)) throw std::runtime_error("Missing chunk during seal computation");
-          fs::path packPath = PackPath(repoRoot, loc.packId);
-          UniqueHandle hp(CreateFileW(packPath.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr));
-          if (!hp) { DWORD err = GetLastError(); throw std::runtime_error("Open pack failed during seal: " + narrow(winerr(err))); }
-          std::vector<uint8_t> bufv(loc.length);
-          ReadChunkPayload(hp.get(), loc, bufv.data(), decKey);
-          streamSeal.Update(bufv.data(), loc.length);
-          total += loc.length;
-        }
-        auto dig = streamSeal.Final();
-        std::string dhex = hex_encode(dig.data(), dig.size());
-        std::ostringstream seal;
-        seal << "{\"seal\":{\"stream_sha256\":\"" << dhex << "\",\"bytes\":" << (unsigned long long)total << "}}\n";
-        manifest.write_line(seal.str());
-      }
+      // Seal v2: deterministic SHA-256 over manifest entries (off|len|sha). Works
+      // identically for the fast path and the resume path; never reads packs or
+      // decrypts. Verify recomputes from manifest entries (see ReadManifestSeal /
+      // ComputeManifestSealV2 in bsafe_format.cpp).
+      manifest.flush();
+      std::vector<ManifestEntry> ents;
+      ReadManifestEntries(manifest.tmp_path(), ents);
+      (void)stream; // legacy stream is unused now; kept as a local for blast-radius minimal patch.
+      manifest.write_line(BuildManifestSealV2Line(ents));
     }
 
     if (reporter) reporter->Phase("commit", 0, 0);
@@ -2144,27 +2100,9 @@ int backup_one_volume_internal(const Args& args,
           synth.write_line(line.str());
         }
 
-        // Write a seal for synthetic full by hashing resolved chunks in manifest order (offset order).
+        // Synthetic full seal v2: deterministic over manifest entries; no pack reads.
         synth.flush();
-        IndexReader idx(repoRoot);
-        Sha256Stream streamSeal;
-        uint64_t total = 0;
-        const uint8_t* decKey = encryptionKeyPtr ? encryptionKeyPtr->data() : nullptr;
-        for (const auto& e : fullEntries) {
-          ChunkLoc loc{};
-          if (!idx.TryGet(e.sha, loc)) throw std::runtime_error("Synthetic full: missing chunk in index during seal computation");
-          fs::path packPath = PackPath(repoRoot, loc.packId);
-          UniqueHandle hp(CreateFileW(packPath.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr));
-          if (!hp) { DWORD err = GetLastError(); throw std::runtime_error("Synthetic full: open pack failed during seal: " + narrow(winerr(err))); }
-          std::vector<uint8_t> bufv(loc.length);
-          ReadChunkPayload(hp.get(), loc, bufv.data(), decKey);
-          streamSeal.Update(bufv.data(), loc.length);
-          total += loc.length;
-        }
-        auto dig = streamSeal.Final();
-        std::ostringstream seal;
-        seal << "{\"seal\":{\"stream_sha256\":\"" << hex_encode(dig.data(), dig.size()) << "\",\"bytes\":" << (unsigned long long)total << "}}\n";
-        synth.write_line(seal.str());
+        synth.write_line(BuildManifestSealV2Line(fullEntries));
 
         ensure_manifest_index_consistency(repoRoot, synth.tmp_path());
         synth.commit();
@@ -2265,7 +2203,17 @@ int backup_one_volume_internal(const Args& args,
       Log::Info("backup", "Backup complete. Manifest: " + narrow(finalManifestPath.wstring()) + " bytes read (used blocks): " + std::to_string(bytesReadTotal) + " new chunks: " + std::to_string(storedNewCount));
     }
     if (!reporter && args.telemetryOutput) {
-      Machine::result_ok(true);
+      // Audit C3 follow-up: when an outer orchestrator (multi-volume
+      // or whole-disk) drives us, it emits the consolidated final
+      // RESULT. We just publish a per-volume marker so operators can
+      // see progress in the raw stream; the MANIFEST/BYTES/NEW_CHUNKS
+      // keys still flow either way so downstream consumers do not
+      // lose information.
+      if (suppressFinalResultLine) {
+        Machine::key(true, "VOLUME_RESULT", narrow(volumeLabelForName) + "\tOK");
+      } else {
+        Machine::result_ok(true);
+      }
       Machine::key(true, "MANIFEST", narrow(finalManifestPath.filename().wstring()));
       Machine::key(true, "BYTES", bytesReadTotal);
       Machine::key(true, "NEW_CHUNKS", storedNewCount);
@@ -2411,38 +2359,14 @@ int backup_one_volume_internal(const Args& args,
     write_rescue_ranges_file(repoRoot, manifestFileName, rescueStatsRaw, args.telemetryOutput);
   }
 
-  // Seal (raw full): same approach as NTFS path.
-  if (!resume) {
-    auto dig = stream.Final();
-    std::string dhex = hex_encode(dig.data(), dig.size());
-    std::ostringstream seal;
-    seal << "{\"seal\":{\"stream_sha256\":\"" << dhex << "\",\"bytes\":" << (unsigned long long)bytesReadTotal << "}}\n";
-    manifest.write_line(seal.str());
-  } else {
-    // Ensure manifest data is readable on network shares before we re-open it for reading.
-    manifest.flush();
+  // Seal v2 (raw full): deterministic SHA-256 over manifest entries. No pack reads.
+  // Works identically for fast and resume paths.
+  manifest.flush();
+  {
     std::vector<ManifestEntry> ents;
     ReadManifestEntries(manifest.tmp_path(), ents);
-    IndexReader idx(repoRoot);
-    Sha256Stream streamSeal2;
-    uint64_t total = 0;
-    const uint8_t* decKey = encryptionKeyPtr ? encryptionKeyPtr->data() : nullptr;
-    for (const auto& e : ents) {
-      ChunkLoc loc{};
-      if (!idx.TryGet(e.sha, loc)) throw std::runtime_error("Missing chunk during seal computation");
-      fs::path packPath = PackPath(repoRoot, loc.packId);
-      UniqueHandle hp(CreateFileW(packPath.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr));
-      if (!hp) { DWORD err = GetLastError(); throw std::runtime_error("Open pack failed during seal: " + narrow(winerr(err))); }
-      std::vector<uint8_t> bufv(loc.length);
-      ReadChunkPayload(hp.get(), loc, bufv.data(), decKey);
-      streamSeal2.Update(bufv.data(), loc.length);
-      total += loc.length;
-    }
-    auto dig = streamSeal2.Final();
-    std::string dhex = hex_encode(dig.data(), dig.size());
-    std::ostringstream seal;
-    seal << "{\"seal\":{\"stream_sha256\":\"" << dhex << "\",\"bytes\":" << (unsigned long long)total << "}}\n";
-    manifest.write_line(seal.str());
+    (void)stream; // unused; left so other code paths in this function still compile.
+    manifest.write_line(BuildManifestSealV2Line(ents));
   }
 
   store.Finalize();
@@ -2465,7 +2389,14 @@ int backup_one_volume_internal(const Args& args,
 
   Log::Info("backup", "Backup complete. Manifest: " + narrow(finalManifestPath.wstring()) + " bytes read: " + std::to_string(bytesReadTotal) + " new chunks: " + std::to_string(storedNewCount));
   if (!reporter && args.telemetryOutput) {
-    Machine::result_ok(true);
+    // Audit C3 follow-up (raw / FAT / EFI / MSR path): same shape as
+    // the NTFS branch above. When an orchestrator suppresses the
+    // terminal RESULT, emit a per-volume marker instead.
+    if (suppressFinalResultLine) {
+      Machine::key(true, "VOLUME_RESULT", narrow(volumeLabelForName) + "\tOK");
+    } else {
+      Machine::result_ok(true);
+    }
     Machine::key(true, "MANIFEST", narrow(finalManifestPath.filename().wstring()));
     Machine::key(true, "BYTES", bytesReadTotal);
     Machine::key(true, "NEW_CHUNKS", storedNewCount);
@@ -2588,6 +2519,13 @@ int cmd_backup(const Args& args) {
         capture_boot_partitions_to_repo(fs::path(run.repo), vol);
         capture_pe_drivers_if_requested(fs::path(run.repo), run);
         run_gc_after_backup_if_requested(run);
+        // Audit C3 follow-up: cmd_backup_disk now suppresses per-volume
+        // terminal RESULT lines (each volume publishes VOLUME_RESULT
+        // instead). We emit the single terminal RESULT here so disk
+        // backups have the same one-line-final-outcome shape as
+        // single-volume backups. Failure path emits RESULT\tFAIL via
+        // the outer catch (cmd_backup_disk throws on volume failure).
+        if (run.telemetryOutput) Machine::result_ok(true);
       }
     } else if (backupVolumes.size() == 1) {
       std::wstring volumeRoot = run.volume;
@@ -2615,7 +2553,14 @@ int cmd_backup(const Args& args) {
         std::wstring volumeRoot = vol;
         if (volumeRoot.size() == 2 && volumeRoot[1] == L':') volumeRoot += L"\\";
         Log::Info("backup", "Backing up volume " + narrow(vol) + " (" + std::to_string(i + 1) + "/" + std::to_string(backupVolumes.size()) + ")");
-        int vrc = backup_one_volume_internal(run, volumeRoot, vol, nullptr, nullptr, true, nullptr, nullptr);
+        // Audit C3 follow-up: suppress per-volume terminal RESULT
+        // lines (the per-volume helper still emits an informational
+        // VOLUME_RESULT marker). We aggregate into one final RESULT
+        // below so the protocol still has the documented "last line
+        // is the outcome" invariant even when multiple volumes
+        // partially succeed.
+        int vrc = backup_one_volume_internal(run, volumeRoot, vol, nullptr, nullptr, true, nullptr, nullptr,
+                                             /*suppressFinalResultLine=*/true);
         if (vrc != 0) {
           rc = vrc;
           failedVolumes.push_back(vol);
@@ -2647,6 +2592,41 @@ int cmd_backup(const Args& args) {
             std::to_string(backupVolumes.size()) + " volume(s) committed; failed volume(s): " + failedList;
         Log::Warn("backup", partialMsg);
         if (report.errorMessage.empty()) report.errorMessage = partialMsg;
+      }
+
+      // Consolidated terminal RESULT for the whole multi-volume run.
+      // Three cases (volume internals that throw never reach here;
+      // they propagate to the outer catch which emits FAIL):
+      //   * all volumes returned 0      -> RESULT\tOK
+      //   * some 0 and some non-zero   -> RESULT\tPARTIAL with the
+      //                                   failed volume list as detail
+      //   * all volumes returned non-0 -> RESULT\tFAIL with the same
+      //                                   detail; legacy code emitted
+      //                                   nothing here, so a fully
+      //                                   failed multi-volume run was
+      //                                   protocol-silent. Fix it now
+      //                                   so consumers see a deterministic
+      //                                   terminal line in every case.
+      if (run.telemetryOutput) {
+        if (rc == 0) {
+          Machine::result_ok(true);
+        } else {
+          std::string failedList;
+          for (size_t i = 0; i < failedVolumes.size(); ++i) {
+            if (i) failedList += ",";
+            failedList += narrow(failedVolumes[i]);
+          }
+          const std::string detail = "succeeded=" + std::to_string(volumesSucceeded) +
+                                     " failed=" + std::to_string(failedVolumes.size()) +
+                                     " total=" + std::to_string(backupVolumes.size()) +
+                                     " failed_volumes=" + failedList;
+          if (volumesSucceeded > 0) {
+            Machine::result_partial(true, "multi_volume_partial", detail);
+          } else {
+            Machine::result_fail(true,
+                                 "Multi-volume backup failed: " + detail);
+          }
+        }
       }
     }
 

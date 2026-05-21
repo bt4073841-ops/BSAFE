@@ -93,9 +93,49 @@ int cmd_recovery_kit(const Args& args) {
         std::array<uint8_t, 16> r{};
         fill_random(r.data(), r.size());
         recoverySecret = hex_encode(r.data(), r.size());
-        Log::Warn("recovery-kit", "Emitted generated recovery passphrase; store it offline only.");
+        // SECURITY (audit): the generated passphrase is the ONLY thing that
+        // can decrypt the escrow file -- losing it bricks recovery, but
+        // leaking it bypasses the whole encryption scheme. Writing it to
+        // stdout means it lands in terminal history, RDP capture buffers,
+        // service log scrapes, and BuildKite-style CI artifact captures.
+        // Write to a sibling sidecar file next to the escrow with a clear
+        // banner so the operator must consciously move/destroy it. The file
+        // has the same NTFS ACL as the escrow (which the caller chooses), so
+        // existing repo ACL controls apply. If the operator truly needs the
+        // value piped (e.g. wrapping in their own secrets manager), they can
+        // pass --recovery-password literal:... or stdin and bypass the
+        // generator entirely.
+        fs::path passphraseFile = fs::path(args.outPath);
+        passphraseFile += L".passphrase.txt";
+        {
+          std::ofstream pf(passphraseFile, std::ios::binary | std::ios::trunc);
+          if (!pf.good()) {
+            SecureZeroMemory(recoverySecret.data(), recoverySecret.size());
+            recoverySecret.clear();
+            throw std::runtime_error(
+                "Failed to write generated passphrase to '" + narrow(passphraseFile.wstring()) +
+                "'. Refusing to emit to stdout.");
+          }
+          pf << "# BSAFE generated recovery passphrase. KEEP OFFLINE.\n"
+             << "# Move this file to secure storage (HSM, password manager, vault) and\n"
+             << "# delete the local copy. Anyone with this value can decrypt the escrow.\n"
+             << "PASSPHRASE=" << recoverySecret << "\n";
+          pf.flush();
+          if (!pf.good()) {
+            SecureZeroMemory(recoverySecret.data(), recoverySecret.size());
+            recoverySecret.clear();
+            throw std::runtime_error(
+                "Disk error while writing generated passphrase to '" +
+                narrow(passphraseFile.wstring()) + "'.");
+          }
+        }
+        Log::Warn("recovery-kit",
+                  "Generated recovery passphrase written to '" + narrow(passphraseFile.wstring()) +
+                      "'. Move this file to secure offline storage immediately and delete the local copy.");
+        // Print only the location (NOT the value) on stdout so scripts can
+        // collect it without leaking the secret into the same stream.
         if (!args.telemetryOutput)
-          std::cout << "GENERATED_RECOVERY_PASSPHRASE\t" << recoverySecret << "\n";
+          std::cout << "GENERATED_RECOVERY_PASSPHRASE_FILE\t" << narrow(passphraseFile.wstring()) << "\n";
       } else {
         recoverySecret = GetPasswordFromSource(args.recoveryPasswordSource);
       }

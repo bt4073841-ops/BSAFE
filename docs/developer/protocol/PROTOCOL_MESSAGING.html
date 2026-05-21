@@ -191,6 +191,47 @@
       <h3>Recovery and WinPE</h3>
       <p>You do not need a separate token file to restore. Point the agent or recovery tools at an existing backup repo: restore, verify, browse, list, and related read-only commands do not require a license against an existing repo. On Windows PE or recovery media, use the BSAFE Recovery build (recovery mode); typical PE use is restore-only. To run backup into an existing repo from a recovery environment, use <code>--recovery-mode</code>.</p>
 
+      <h2>4b. Agent event log (<code>agent_events.jsonl</code>)</h2>
+      <p>The service writes a one-line JSON entry to <code>%ProgramData%\BSAFE\Agent\agent_events.jsonl</code> at the end of every backup, restore, gc, repack, verify, and update activity. The local GUI tails this file to populate the "Recent activity" pane. This is a strictly-append, machine-readable log; lines never span more than 1&nbsp;KB and never contain newlines inside the JSON object.</p>
+      <table>
+        <thead><tr><th>Field</th><th>Type</th><th>Meaning</th></tr></thead>
+        <tbody>
+          <tr><td><code>time</code></td><td>string</td><td>Local-time ISO timestamp.</td></tr>
+          <tr><td><code>level</code></td><td>string</td><td><code>Success</code> (status="success"), <code>Warning</code> (status="cancelled"), <code>Error</code> (status="failure"), <code>Info</code> (others).</td></tr>
+          <tr><td><code>kind</code></td><td>string</td><td>Activity kind: <code>backup</code>, <code>restore</code>, <code>verify</code>, <code>gc</code>, <code>repack</code>, <code>update</code>, etc.</td></tr>
+          <tr><td><code>title</code></td><td>string</td><td>Short human title (e.g. "Backup completed").</td></tr>
+          <tr><td><code>detail</code></td><td>string|null</td><td>Operator-facing explanation. When <code>timedOut=true</code> the service replaces this with a clear "Backup was stopped after the service watchdog limit (Nh Mm Ss)..." sentence so the UI never shows a stale or misleading mid-run WARN as the apparent failure reason.</td></tr>
+          <tr><td><code>repoPath</code></td><td>string|null</td><td>Repo path the activity targeted.</td></tr>
+          <tr><td><code>planName</code></td><td>string|null</td><td>Plan name, when applicable.</td></tr>
+          <tr><td><code>exitCode</code></td><td>integer</td><td>Process exit code from <code>bsafe.exe</code>. <code>0</code>=success, <code>124</code>=watchdog timeout, <code>130</code>=cancelled (user or service-side stall kill), other=engine error.</td></tr>
+          <tr><td><code>timedOut</code></td><td>boolean</td><td>True when the service killed the child because it hit either the absolute 24h ceiling or the dynamic no-progress watchdog (see below). Always written; clients should branch on this rather than guessing from the exit code.</td></tr>
+          <tr><td><code>elapsedSec</code></td><td>integer</td><td>Wall-clock seconds the activity ran. Useful for the UI to render "ran for 6h 0m" without re-parsing telemetry.</td></tr>
+          <tr><td><code>outputExcerpt</code></td><td>string|null</td><td>Tail of the combined stdout+stderr (up to ~520 chars on failure, ~320 chars on success). Used by the GUI's expand-detail view. Single-line, JSON-escaped.</td></tr>
+        </tbody>
+      </table>
+
+      <h3>Service-side backup watchdog</h3>
+      <p>The service runs <code>bsafe.exe backup</code> under two complementary watchdogs:</p>
+      <ul>
+        <li><strong>Absolute timeout</strong> (24 hours, hard ceiling). Prevents a runaway forever-stuck process. Configurable only at compile time via <code>kBackupAbsoluteTimeoutMs</code> in <code>bsafe_service\src\service_main.cpp</code>.</li>
+        <li><strong>No-progress watchdog</strong> (60 minutes default). Once the engine has entered the data phase, the service tracks the high-water mark of <code>currentBytes</code> coming back on PROGRESS lines. If that high-water mark does not advance for the configured window, the child is killed and the result is reported with <code>timedOut=true</code> in <code>agent_events.jsonl</code>, plus an audit line such as <code>scheduler: backup made no PROGRESS for 60 min on plan=X; killed (no-progress watchdog).</code> in <code>service_audit.log</code>. The previous 6&nbsp;hour absolute limit incorrectly killed slow-but-working incremental backups on degraded SMB / UNC links; the new design only kills on actual hangs.</li>
+      </ul>
+      <p>When the no-progress watchdog fires the child exits with code 130, but the service overrides <code>cancelled=false</code> and <code>timedOut=true</code> for reporting so the UI shows "timed out" rather than "user cancelled".</p>
+
+      <h3>Backup failure summarization (stderr noise filter)</h3>
+      <p>When a backup fails, the service summarizes the cause by scanning <code>bsafe.exe</code> stderr for the first meaningful error line. The following <code>WARN [backup]</code> messages are explicitly classified as <em>recoverable noise</em> and skipped by the summarizer so that the actual fatal cause (timeout, SMB write error, etc.) wins:</p>
+      <ul>
+        <li><code>WARN [backup] machine details: save to repo failed</code> / <code>capture failed</code> (best-effort write to <code>bsafe.bst</code>; backup is independent)</li>
+        <li><code>WARN [backup] Could not persist backup excludes to bsafe.bst</code> (same)</li>
+        <li><code>WARN [backup] USN: ... Falling back ...</code> (recoverable fallback to full enumeration)</li>
+        <li><code>WARN [backup] vss: post-backup snapshot delete failed</code> / <code>vss: post-backup resumed snapshot delete failed</code> (housekeeping)</li>
+        <li><code>WARN [backup] pe-drivers: ...</code> (informational driver capture)</li>
+        <li><code>WARN [backup] Could not read volume bitmap</code> / <code>Bitmap cache save failed</code> (recoverable bitmap caching)</li>
+        <li><code>WARN [backup] Snapshot ReadFile took ...</code> / <code>PackStore::Put took ...</code> (slow-link samples; informational only)</li>
+        <li><code>WARNING: Literal --password on the command line is visible</code> (security advisory; not a failure)</li>
+      </ul>
+      <p>Any other stderr line is eligible as the failure summary.</p>
+
       <h2>5. Consistency rules</h2>
       <ol>
         <li><strong>License server is the authority.</strong> Agent cache and Manager display are derived state.</li>

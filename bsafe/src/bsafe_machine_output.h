@@ -8,8 +8,20 @@
 //   PROGRESS  <current_bytes>  <total_bytes>     (total 0 if unknown)
 //   STATS2    <avg_bps> <win_bps> <eta_sec> <elapsed_sec> [<eta_human> <elapsed_human>]  (e.g. 5h2m, 10m42s)
 //   PHASE     <name>           <current>         <total>            (current/total 0 if unknown)
-//   RESULT    OK | FAIL
+//   RESULT    OK | PARTIAL | FAIL
 //   ERROR     <message>                           (only after RESULT FAIL)
+//   PARTIAL_REASON <code> [<detail>]              (only after RESULT PARTIAL)
+//
+//   RESULT semantics:
+//     OK      - operation finished and the produced artifact is byte-for-byte
+//               complete. Schedulers may mark the run "succeeded".
+//     PARTIAL - operation finished but the artifact is not whole (e.g. a
+//               restore filled missing chunks with zeros under
+//               --allow-partial / --best-effort). The process exit code is
+//               non-zero so callers see the failure on the wire; the
+//               telemetry line lets GUI consumers distinguish "user opted
+//               into a hole-filled image" from a hard failure.
+//     FAIL    - operation could not produce a usable artifact.
 //   MANIFEST  <filename>                          (backup)
 //   BYTES     <number>
 //   NEW_CHUNKS <number>
@@ -72,6 +84,22 @@ inline void phase(bool enable, const std::string& name, uint64_t current = 0, ui
 
 inline void result_ok(bool enable) {
   line(enable, "RESULT", "OK");
+}
+
+// Audit C3: operations that finished but produced an incomplete artifact
+// (e.g. a restore that zero-filled missing chunks under --allow-partial
+// or --best-effort) must NOT emit RESULT\tOK. They emit
+// RESULT\tPARTIAL plus a PARTIAL_REASON line so schedulers/UI can tell
+// "user accepted holes" apart from a clean success. The process exit
+// code is still non-zero so command-line callers see the failure too.
+inline void result_partial(bool enable, const std::string& reasonCode,
+                           const std::string& detail = "") {
+  if (!enable) return;
+  std::cout << "RESULT\tPARTIAL\n";
+  std::cout << "PARTIAL_REASON\t" << reasonCode;
+  if (!detail.empty()) std::cout << "\t" << detail;
+  std::cout << "\n";
+  std::cout.flush();
 }
 
 inline void result_fail(bool enable, const std::string& message) {

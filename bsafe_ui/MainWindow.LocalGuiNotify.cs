@@ -6,17 +6,32 @@ namespace bsafe_ui;
 
 public partial class MainWindow
 {
-#if !BSAFE_RECOVERY_MEDIA
+    // BENDOC Task 6: the IPC notify listener was historically
+    // compiled out of the recovery-media build entirely. The
+    // listener helpers (LocalIpcNotifyClient, LocalGuiNotifyProtocol,
+    // LocalIpcNotifyEvent) are unconditional, so the file no longer
+    // needs the outer #if; we use the runtime mode seam instead so a
+    // single set of .cs files is identical across both builds. The
+    // recovery host MUST NOT bring up the listener because the
+    // bsafe_service named pipe is not present in WinPE.
     private void StartIpcNotifyListener()
     {
+        if (BsafeUiMode.IsRecoveryMedia) return;
         _ipcNotifyCts?.Cancel();
         _ipcNotifyCts?.Dispose();
         _ipcNotifyCts = new CancellationTokenSource();
-        _ = LocalIpcNotifyClient.RunAsync(OnLocalIpcNotifyEvent, _ipcNotifyCts.Token);
+        LocalIpcNotifyClient.RunAsync(OnLocalIpcNotifyEvent, _ipcNotifyCts.Token)
+            .FireAndForget("local IPC notify listener loop");
     }
 
     private void OnLocalIpcNotifyEvent(LocalIpcNotifyEvent evt)
     {
+        // Dispatcher.BeginInvoke returns a DispatcherOperation, not a
+        // Task; the synchronous "schedule then return" is the contract
+        // we want (we are called from the notify reader thread and
+        // must not block it). The discard makes the lack of result
+        // intentional - if marshalling itself fails the WPF dispatcher
+        // surfaces it via DispatcherUnhandledException.
         _ = Dispatcher.BeginInvoke(new Action(() => HandleLocalIpcNotifyEvent(evt)));
     }
 
@@ -26,22 +41,26 @@ public partial class MainWindow
         {
             if (evt.Epoch.HasValue)
                 _lastSeenLicenseEpoch = evt.Epoch.Value;
-            _ = ExecuteIpcAsync("license_status", null, allowDuringBusy: true, silent: true);
+            ExecuteIpcAsync("license_status", null, allowDuringBusy: true, silent: true)
+                .FireAndForget("notify: license_state -> refresh license_status");
             return;
         }
 
         if (!string.Equals(evt.Verb, LocalGuiNotifyProtocol.VerbManagerEvent, StringComparison.OrdinalIgnoreCase))
             return;
 
-        _ = RefreshActivityStateAsync();
+        RefreshActivityStateAsync()
+            .FireAndForget("notify: manager_event -> refresh activity state");
 
         var reloadPlans = string.Equals(evt.Source, LocalGuiNotifyProtocol.SourceIpcQuery, StringComparison.OrdinalIgnoreCase)
             ? NotifyEventShouldReloadPlansForIpcVerb(evt.Detail)
             : NotifyEventShouldReloadPlansForRemoteCliOp(evt.Detail);
         if (reloadPlans)
         {
-            _ = LoadDestinationsAsync();
-            _ = ListPlansAsync();
+            LoadDestinationsAsync()
+                .FireAndForget("notify: manager_event -> reload destinations");
+            ListPlansAsync()
+                .FireAndForget("notify: manager_event -> reload plans");
         }
     }
 
@@ -75,5 +94,4 @@ public partial class MainWindow
             || d.Contains("backup-path", StringComparison.Ordinal)
             || d == "update-plan";
     }
-#endif
 }

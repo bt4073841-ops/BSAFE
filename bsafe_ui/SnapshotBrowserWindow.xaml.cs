@@ -192,7 +192,8 @@ public sealed partial class SnapshotBrowserWindow : Window
         var parent = idx <= 0 ? "\\" : _currentPath[..idx];
         if (parent.Length == 0) parent = "\\";
         _currentPath = NormalizePath(parent);
-        _ = LoadDirectoryAsync(_currentPath);
+        LoadDirectoryAsync(_currentPath)
+            .FireAndForget("snapshot browser navigate to parent dir");
     }
 
     private async void _listView_MouseDoubleClick(object sender, MouseButtonEventArgs e)

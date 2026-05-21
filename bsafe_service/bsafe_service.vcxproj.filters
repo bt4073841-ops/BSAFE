@@ -1,14 +1,142 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!--
+  Solution Explorer grouping for bsafe_service. Matches the module map
+  in docs/developer/SERVICE_ARCHITECTURE.md so the IDE view mirrors the
+  documented architecture. If you add a new module:
+    1) Add it to bsafe_service.vcxproj as <ClCompile>/<ClInclude>.
+    2) Add the same Include path here under the right filter.
+    3) Update SERVICE_ARCHITECTURE.md's module map.
+-->
 <Project ToolsVersion="4.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
   <ItemGroup>
-    <Filter Include="Source Files">
-      <UniqueIdentifier>{4FC737F1-C7A5-4376-A066-2A32D752A2FF}</UniqueIdentifier>
-      <Extensions>cpp;c;cc;cxx;c++;def;odl;idl;hpj;bat;asm;asmx</Extensions>
+    <Filter Include="Composition root">
+      <UniqueIdentifier>{1d0d3a5e-3a01-4d0a-8c8d-c3b2a1f00010}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="Configuration + identity">
+      <UniqueIdentifier>{1d0d3a5e-3a01-4d0a-8c8d-c3b2a1f00020}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="Manager transport">
+      <UniqueIdentifier>{1d0d3a5e-3a01-4d0a-8c8d-c3b2a1f00030}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="IPC server">
+      <UniqueIdentifier>{1d0d3a5e-3a01-4d0a-8c8d-c3b2a1f00040}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="Background workers">
+      <UniqueIdentifier>{1d0d3a5e-3a01-4d0a-8c8d-c3b2a1f00050}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="Self-update">
+      <UniqueIdentifier>{1d0d3a5e-3a01-4d0a-8c8d-c3b2a1f00060}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="Auth FSM">
+      <UniqueIdentifier>{1d0d3a5e-3a01-4d0a-8c8d-c3b2a1f00080}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="Resources">
+      <UniqueIdentifier>{1d0d3a5e-3a01-4d0a-8c8d-c3b2a1f00070}</UniqueIdentifier>
     </Filter>
   </ItemGroup>
   <ItemGroup>
     <ClCompile Include="src\service_main.cpp">
-      <Filter>Source Files</Filter>
+      <Filter>Composition root</Filter>
     </ClCompile>
+    <ClCompile Include="src\registry_settings.cpp">
+      <Filter>Configuration + identity</Filter>
+    </ClCompile>
+    <ClCompile Include="src\manager_session.cpp">
+      <Filter>Configuration + identity</Filter>
+    </ClCompile>
+    <ClCompile Include="src\manager_http_client.cpp">
+      <Filter>Manager transport</Filter>
+    </ClCompile>
+    <ClCompile Include="src\manager_ws_client.cpp">
+      <Filter>Manager transport</Filter>
+    </ClCompile>
+    <ClCompile Include="src\manager_transport.cpp">
+      <Filter>Manager transport</Filter>
+    </ClCompile>
+    <ClCompile Include="src\manager_health_monitor.cpp">
+      <Filter>Manager transport</Filter>
+    </ClCompile>
+    <ClCompile Include="src\ipc_server.cpp">
+      <Filter>IPC server</Filter>
+    </ClCompile>
+    <ClCompile Include="src\ipc_request_reader.cpp">
+      <Filter>IPC server</Filter>
+    </ClCompile>
+    <ClCompile Include="src\backup_slot.cpp">
+      <Filter>Background workers</Filter>
+    </ClCompile>
+    <ClCompile Include="src\command_dedup.cpp">
+      <Filter>Background workers</Filter>
+    </ClCompile>
+    <ClCompile Include="..\bsafe_service_common\state_store.cpp">
+      <Filter>Background workers</Filter>
+    </ClCompile>
+    <ClCompile Include="..\bsafe_service_common\registry_secret.cpp">
+      <Filter>Background workers</Filter>
+    </ClCompile>
+    <ClCompile Include="src\updater_state.cpp">
+      <Filter>Self-update</Filter>
+    </ClCompile>
+    <ClCompile Include="src\updater_service.cpp">
+      <Filter>Self-update</Filter>
+    </ClCompile>
+  </ItemGroup>
+  <ItemGroup>
+    <ClInclude Include="src\audit_logger.h">
+      <Filter>Composition root</Filter>
+    </ClInclude>
+    <ClInclude Include="src\registry_settings.h">
+      <Filter>Configuration + identity</Filter>
+    </ClInclude>
+    <ClInclude Include="src\manager_session.h">
+      <Filter>Configuration + identity</Filter>
+    </ClInclude>
+    <ClInclude Include="src\manager_http_client.h">
+      <Filter>Manager transport</Filter>
+    </ClInclude>
+    <ClInclude Include="src\manager_ws_client.h">
+      <Filter>Manager transport</Filter>
+    </ClInclude>
+    <ClInclude Include="src\manager_transport.h">
+      <Filter>Manager transport</Filter>
+    </ClInclude>
+    <ClInclude Include="src\manager_health_monitor.h">
+      <Filter>Manager transport</Filter>
+    </ClInclude>
+    <ClInclude Include="src\ws_handle_gate.h">
+      <Filter>Manager transport</Filter>
+    </ClInclude>
+    <ClInclude Include="src\ipc_server.h">
+      <Filter>IPC server</Filter>
+    </ClInclude>
+    <ClInclude Include="src\ipc_request_reader.h">
+      <Filter>IPC server</Filter>
+    </ClInclude>
+    <ClInclude Include="src\backup_slot.h">
+      <Filter>Background workers</Filter>
+    </ClInclude>
+    <ClInclude Include="src\backup_watchdog.h">
+      <Filter>Background workers</Filter>
+    </ClInclude>
+    <ClInclude Include="src\command_dedup.h">
+      <Filter>Background workers</Filter>
+    </ClInclude>
+    <ClInclude Include="src\updater_state.h">
+      <Filter>Self-update</Filter>
+    </ClInclude>
+    <ClInclude Include="src\update_status_tracker.h">
+      <Filter>Self-update</Filter>
+    </ClInclude>
+    <ClInclude Include="src\updater_service.h">
+      <Filter>Self-update</Filter>
+    </ClInclude>
+    <ClInclude Include="src\agent_auth_state.h">
+      <Filter>Auth FSM</Filter>
+    </ClInclude>
+  </ItemGroup>
+  <ItemGroup>
+    <ResourceCompile Include="bsafe_service.rc">
+      <Filter>Resources</Filter>
+    </ResourceCompile>
   </ItemGroup>
 </Project>

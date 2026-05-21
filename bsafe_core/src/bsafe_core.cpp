@@ -10,6 +10,12 @@
 #include "../../bsafe/src/bsafe_report.h"
 #include "../../bsafe/src/bsafe_repo.h"
 #include "../../bsafe/src/schedule_plan_spec.h"
+// BENDOC Task 8e: propagate the current correlation id from the parent
+// process (service IPC scope, UpdaterService Scope, etc) into every CLI
+// subprocess we spawn so logs stitch end-to-end without per-command code
+// changes.
+#include "../../bsafe_service_common/bsafe_corr.h"
+#include "../../bsafe_service_common/registry_secret.h"
 
 #include <algorithm>
 #include <filesystem>
@@ -60,6 +66,27 @@ std::wstring build_cmdline(const std::wstring& exe, const std::vector<std::wstri
   return cmd;
 }
 
+// Returns `args`, possibly with `--op-id <bsafe::corr::Current()>` appended
+// so the child CLI inherits the parent's correlation scope. We do NOT
+// override an explicit caller-supplied --op-id (the caller is the
+// authority on what id this particular subprocess should advertise; the
+// service's run_cli verb, for instance, may want to use the requestId from
+// the IPC message), and we do NOT inject anything when there is no active
+// Scope on the calling thread (Current() returns ""). The injection is the
+// single source of truth for service -> CLI correlation, which removes the
+// need for every cmd_*.cpp to remember to forward the id.
+std::vector<std::wstring> with_propagated_op_id(const std::vector<std::wstring>& args) {
+  const std::string& cur = bsafe::corr::Current();
+  if (cur.empty()) return args;
+  for (const auto& a : args) {
+    if (a == L"--op-id") return args;
+  }
+  std::vector<std::wstring> out = args;
+  out.push_back(L"--op-id");
+  out.emplace_back(cur.begin(), cur.end());
+  return out;
+}
+
 bool write_machine_server_config(const Report::ServerConfig& cfg, std::string& errOut) {
   HKEY hRoot = nullptr;
   LONG r = RegCreateKeyExW(HKEY_LOCAL_MACHINE, L"SOFTWARE\\bsafe\\Config", 0, nullptr,
@@ -85,14 +112,23 @@ bool write_machine_server_config(const Report::ServerConfig& cfg, std::string& e
   // Clear stale pairing secret from any previous enrollment. Store the freshly
   // issued token when /api/register returned one; otherwise clear stale tokens
   // so the heartbeat/WS loop can recover with a bootstrap heartbeat.
+  //
+  // Audit follow-up: AgentToken and PairingSecret go through the
+  // DPAPI-wrapped helper (bsafe_service_common/registry_secret.h)
+  // so the persisted bytes are never plaintext. The helpers also
+  // wipe any pre-existing legacy plaintext value of the same name
+  // as part of the write/delete, which is exactly what this code
+  // path expects for the "clear stale" semantics.
   if (!cfg.agentToken.empty()) {
-    const std::wstring wTok = widen(cfg.agentToken);
-    ok = ok && (RegSetValueExW(hRoot, L"AgentToken", 0, REG_SZ,
-                               (const BYTE*)wTok.c_str(), (DWORD)((wTok.size() + 1) * sizeof(wchar_t))) == ERROR_SUCCESS);
+    ok = ok && bsafe::service::secret::WriteProtectedString(
+                   HKEY_LOCAL_MACHINE, L"SOFTWARE\\bsafe\\Config",
+                   L"AgentToken", cfg.agentToken);
   } else {
-    RegDeleteValueW(hRoot, L"AgentToken");
+    bsafe::service::secret::DeleteProtectedString(
+        HKEY_LOCAL_MACHINE, L"SOFTWARE\\bsafe\\Config", L"AgentToken");
   }
-  RegDeleteValueW(hRoot, L"PairingSecret");
+  bsafe::service::secret::DeleteProtectedString(
+      HKEY_LOCAL_MACHINE, L"SOFTWARE\\bsafe\\Config", L"PairingSecret");
 
   close();
   if (!ok) errOut = "Failed to write one or more Manager* registry values.";
@@ -176,7 +212,7 @@ std::wstring GetBsafeExePath() {
 ExecResult RunBsafe(const std::vector<std::wstring>& args, uint32_t timeoutMs) {
   ExecResult r;
   std::wstring exe = GetBsafeExePath();
-  std::wstring cmdLine = build_cmdline(exe, args);
+  std::wstring cmdLine = build_cmdline(exe, with_propagated_op_id(args));
   std::wstring cmdLineMutable = cmdLine;
 
   SECURITY_ATTRIBUTES sa{};
@@ -244,7 +280,7 @@ ExecResult RunBsafeStream(const std::vector<std::wstring>& args,
                           const std::function<bool()>& shouldCancel) {
   ExecResult r;
   std::wstring exe = GetBsafeExePath();
-  std::wstring cmdLine = build_cmdline(exe, args);
+  std::wstring cmdLine = build_cmdline(exe, with_propagated_op_id(args));
   std::wstring cmdLineMutable = cmdLine;
 
   SECURITY_ATTRIBUTES sa{};
@@ -356,16 +392,16 @@ ExecResult SetServer(const std::wstring& serverUrl, const std::wstring& apiKey, 
 
   // Include existing agent token so re-registration succeeds on a manager
   // that already has this machine enrolled.
+  //
+  // Audit follow-up: route through the DPAPI-wrapped helper so this
+  // call site no longer relies on REG_SZ plaintext. The first read
+  // after an upgrade also opportunistically rewrites any legacy
+  // plaintext value as encrypted, which closes the migration loop
+  // for installs that have not yet executed the service-side seam.
   {
-    HKEY hTok = nullptr;
-    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, L"SOFTWARE\\bsafe\\Config", 0, KEY_READ, &hTok) == ERROR_SUCCESS && hTok) {
-      wchar_t tokBuf[512] = {};
-      DWORD tokSz = sizeof(tokBuf), tokType = 0;
-      if (RegGetValueW(hTok, nullptr, L"AgentToken", RRF_RT_REG_SZ, &tokType, tokBuf, &tokSz) == ERROR_SUCCESS) {
-        cfg.agentToken = narrow_utf8(tokBuf);
-      }
-      RegCloseKey(hTok);
-    }
+    std::string existing = bsafe::service::secret::ReadProtectedString(
+        HKEY_LOCAL_MACHINE, L"SOFTWARE\\bsafe\\Config", L"AgentToken", "");
+    if (!existing.empty()) cfg.agentToken = existing;
   }
 
   auto reg = Report::TestAndRegister(cfg, "", "default", "incremental");
@@ -926,12 +962,21 @@ std::string ListSnapshots(const std::wstring& repo, bool includeDisks, const std
           disks.push_back(de.path());
       }
       std::sort(disks.begin(), disks.end());
+      // Safety cap on .bdm reads. Disk manifests describe partition layouts,
+      // not bulk data, so a legitimate file is well under 1 MiB. A malformed
+      // or crafted file above this limit is treated as corrupt -- it cannot be
+      // safely parsed with std::regex without exposing the manager / agent to
+      // unbounded heap growth and catastrophic regex backtracking.
+      constexpr std::uintmax_t kMaxBdmBytes = 16ull * 1024ull * 1024ull;  // 16 MiB
       for (const auto& p : disks) {
         std::string fn = narrow(p.filename().wstring());
         std::string ts, machine, volumesCsv;
         int volCount = 0;
         uint64_t totalBytes = 0;
         try {
+          std::error_code szEc;
+          std::uintmax_t sz = fs::file_size(p, szEc);
+          if (szEc || sz > kMaxBdmBytes) continue;  // skip oversize / unreadable
           std::ifstream f(p, std::ios::binary);
           std::string txt((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
           auto extract = [&](const char* key) -> std::string {
@@ -1039,6 +1084,12 @@ std::string ListDiskVolumes(const std::wstring& repo, const std::string& bdmFile
 
   std::ostringstream out;
   try {
+    // Safety cap (see ListSnapshots): malformed / oversized .bdm files cannot
+    // be safely fed to std::regex without unbounded backtracking + heap use.
+    constexpr std::uintmax_t kMaxBdmBytes = 16ull * 1024ull * 1024ull;
+    std::error_code szEc;
+    std::uintmax_t sz = fs::file_size(bdmPath, szEc);
+    if (szEc || sz > kMaxBdmBytes) return {};
     std::ifstream f(bdmPath, std::ios::binary);
     std::string txt((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
     std::regex volRg(

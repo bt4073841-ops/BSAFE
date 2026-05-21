@@ -1,4 +1,23 @@
-#if BSAFE_RECOVERY_MEDIA
+// BENDOC Task 6 phase 3: this file was historically gated by
+// `#if BSAFE_RECOVERY_MEDIA`. It is now compiled in BOTH builds so
+// that the source set yields both `bsafe_ui.dll` and
+// `bsafe_recovery_ui.dll` from one set of files.
+//
+// Why this is safe in the standard agent build:
+//   - The class is `internal static`; no external assembly sees it.
+//   - All current call sites (in MainWindow.xaml.cs,
+//     MainWindow.Recover.cs, MainWindow.RecoveryDriversUi.cs,
+//     MainWindow.RecoveryMediaUi.cs, MainWindow.RecoveryNetworkUi.cs)
+//     are still inside `#if BSAFE_RECOVERY_MEDIA` blocks; the
+//     standard build's control flow cannot reach this code today.
+//   - The three side-effecting methods (RunAsync, RunArgvAsync,
+//     RunSystemProcessArgvAsync) carry a BsafeUiMode assertion at
+//     entry. Pure helpers (CliPath getter, AppendPeFlags,
+//     FormatArgvForLog, TryGetSystemExecutablePath,
+//     DescribeSystemExecutableFailure) are left unguarded because
+//     they have no side effects and are useful as static helpers.
+//   - The shell32 / kernel32 P/Invokes resolve lazily; the JIT
+//     does not bind them until first call.
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Diagnostics;
@@ -58,6 +77,13 @@ internal static class RecoveryEnvironment
     public static async Task<(int exitCode, string stdout, string stderr)> RunAsync(string arguments, TimeSpan timeout,
         CancellationToken ct = default, Action<string>? onStdoutLine = null, Action<string>? onStderrLine = null)
     {
+        // BENDOC Task 6 phase 3: defensive guard - bsafe_recovery.exe
+        // is the WinPE-mode CLI binary; spawning it from the standard
+        // agent UI would either fail (binary not present) or behave
+        // unexpectedly (it expects --no-reg / no service running).
+        if (!BsafeUiMode.IsRecoveryMedia)
+            throw new InvalidOperationException(
+                "RecoveryEnvironment.RunAsync may only be called from the recovery-media UI build.");
         var line = AppendPeFlags(arguments);
         var psi = new ProcessStartInfo
         {
@@ -132,6 +158,10 @@ internal static class RecoveryEnvironment
         Action<string>? onStdoutLine = null,
         Action<string>? onStderrLine = null)
     {
+        // BENDOC Task 6 phase 3: see RunAsync for rationale.
+        if (!BsafeUiMode.IsRecoveryMedia)
+            throw new InvalidOperationException(
+                "RecoveryEnvironment.RunArgvAsync may only be called from the recovery-media UI build.");
         if (arguments == null || arguments.Count == 0)
             throw new ArgumentException("At least the command name is required.", nameof(arguments));
 
@@ -292,6 +322,12 @@ internal static class RecoveryEnvironment
     /// <returns>exit code, combined stdout+stderr, and the exact command line (full exe path) for UI logs.</returns>
     public static async Task<(int exitCode, string combined, string commandLineForLog)> RunSystemProcessArgvAsync(string executableBaseName, IEnumerable<string> arguments)
     {
+        // BENDOC Task 6 phase 3: defensive guard. Standard agent UI
+        // has no business shelling out to ipconfig / netsh / etc
+        // from a UI thread; that is a WinPE recovery workflow.
+        if (!BsafeUiMode.IsRecoveryMedia)
+            throw new InvalidOperationException(
+                "RecoveryEnvironment.RunSystemProcessArgvAsync may only be called from the recovery-media UI build.");
         var argList = arguments as IList<string> ?? arguments.ToList();
         if (!TryGetSystemExecutablePath(executableBaseName, out var exe))
         {
@@ -461,4 +497,3 @@ internal static class RecoveryEnvironment
     [DllImport("kernel32.dll", SetLastError = true)]
     private static extern IntPtr LocalFree(IntPtr hMem);
 }
-#endif

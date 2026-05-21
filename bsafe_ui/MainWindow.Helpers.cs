@@ -317,11 +317,41 @@ public partial class MainWindow
         };
         _sections[key] = host;
         _sectionHost.Children.Add(host);
+        // BENDOC Task 2 scaffolding. Mirror into the view model so future
+        // declarative chrome (bound TabControl/ItemsControl) sees the same
+        // section list. The title here is a human-readable friendly form;
+        // when sections migrate to UserControls (later sub-phase) the
+        // title becomes the binding target for the nav button caption.
+        _mainViewModel.AddSection(new ViewModels.SectionDescriptor(
+            key,
+            FriendlyTitleForSection(key),
+            host));
     }
+
+    private static string FriendlyTitleForSection(string key) => key switch
+    {
+        "plans" => "Backup",
+        "recover" => "Recover",
+        "reports" => "Reports",
+        "licensing" => "Manage",
+        "license" => "License",
+        "output" => "Logs",
+        "about" => "About",
+        "cli" => "Command line",
+        "drivers" => "Drivers",
+        "network" => "Network",
+        _ => key
+    };
 
     private void ShowSection(string key)
     {
         _currentSection = key ?? "service";
+        // BENDOC Task 2 scaffolding. Keep the view model's ActiveSection
+        // in sync so future declarative chrome resolves to the same
+        // current section. TrySelectSection is silently a no-op for keys
+        // that never reached RegisterSection (e.g. the synthetic
+        // "service" id used before the UI has finished startup).
+        _mainViewModel.TrySelectSection(_currentSection);
         foreach (var kv in _sections)
         {
             kv.Value.Visibility = string.Equals(kv.Key, key, StringComparison.OrdinalIgnoreCase)
@@ -331,31 +361,46 @@ public partial class MainWindow
         if (_startupComplete)
         {
             if (string.Equals(key, "service", StringComparison.OrdinalIgnoreCase))
-                _ = RefreshActivityStateAsync();
+                RefreshActivityStateAsync().FireAndForget("section shown: service");
             if (string.Equals(key, "plans", StringComparison.OrdinalIgnoreCase))
-                _ = RefreshActivityStateAsync();
+                RefreshActivityStateAsync().FireAndForget("section shown: plans (activity)");
             if (string.Equals(key, "licensing", StringComparison.OrdinalIgnoreCase))
             {
-                _ = RefreshManagerStatusAsync();
-                _ = RefreshRecoveryEscrowPanelAsync();
+                RefreshManagerStatusAsync().FireAndForget("section shown: licensing (manager status)");
+                RefreshRecoveryEscrowPanelAsync().FireAndForget("section shown: licensing (recovery escrow)");
             }
             if (string.Equals(key, "about", StringComparison.OrdinalIgnoreCase))
-#if !BSAFE_RECOVERY_MEDIA
-                _ = RefreshAboutInfoAsync();
-#endif
+            {
+                // BENDOC Task 6 phase 2: RefreshAboutInfoAsync is
+                // unconditional but only meaningful when there's a
+                // service to query (it pulls service version info
+                // via IPC). Runtime gate replaces compile-time #if.
+                if (!BsafeUiMode.IsRecoveryMedia)
+                    RefreshAboutInfoAsync().FireAndForget("section shown: about");
+            }
             if (string.Equals(key, "recover", StringComparison.OrdinalIgnoreCase))
                 OnRecoverSectionShown();
-#if BSAFE_RECOVERY_MEDIA
-            if (string.Equals(key, "drivers", StringComparison.OrdinalIgnoreCase))
-                OnRecoveryDriversSectionShown();
-            if (string.Equals(key, "network", StringComparison.OrdinalIgnoreCase))
-                OnRecoveryNetworkSectionShown();
-#endif
+            // BENDOC Task 6 phase 3: OnRecoveryDriversSectionShown
+            // and OnRecoveryNetworkSectionShown now compile in both
+            // builds (the recovery partials they live in were
+            // un-conditioned in phase 3). The standard build never
+            // navigates to "drivers" or "network" because the
+            // matching RegisterSection calls in
+            // MainWindow.xaml.cs::BuildUi are still inside
+            // #if BSAFE_RECOVERY_MEDIA. The runtime gate here
+            // documents that intent and is defence-in-depth.
+            if (BsafeUiMode.IsRecoveryMedia)
+            {
+                if (string.Equals(key, "drivers", StringComparison.OrdinalIgnoreCase))
+                    OnRecoveryDriversSectionShown();
+                if (string.Equals(key, "network", StringComparison.OrdinalIgnoreCase))
+                    OnRecoveryNetworkSectionShown();
+            }
             if (string.Equals(key, "plans", StringComparison.OrdinalIgnoreCase))
             {
-                _ = LoadDestinationsAsync();
+                LoadDestinationsAsync().FireAndForget("section shown: plans (destinations)");
                 ShowBackupHomeView();
-                _ = ListPlansAsync();
+                ListPlansAsync().FireAndForget("section shown: plans (list)");
             }
             if (string.Equals(key, "reports", StringComparison.OrdinalIgnoreCase))
             {
@@ -364,10 +409,11 @@ public partial class MainWindow
         }
         if (string.Equals(key, "license", StringComparison.OrdinalIgnoreCase) || string.Equals(key, "about", StringComparison.OrdinalIgnoreCase))
         {
-#if !BSAFE_RECOVERY_MEDIA
-            if (string.IsNullOrWhiteSpace(_licenseServerUrlBox.Text))
+            // BENDOC Task 6 phase 2: license server URL prefill is
+            // a standard-agent affordance; the recovery host's
+            // License/About cards do not expose this box.
+            if (!BsafeUiMode.IsRecoveryMedia && string.IsNullOrWhiteSpace(_licenseServerUrlBox.Text))
                 _licenseServerUrlBox.Text = ManagedApiServerUrl;
-#endif
         }
         foreach (var kv in _navButtons)
         {
@@ -395,33 +441,42 @@ public partial class MainWindow
     {
         return Dispatcher.InvokeAsync(() =>
         {
-#if BSAFE_RECOVERY_MEDIA
-            // WinPE: FolderBrowserDialog (SHBrowseForFolder) often crashes or kills the shell; use classic OpenFileDialog instead.
-            try
+            // BENDOC Task 6 phase 2: WinPE's SHBrowseForFolder (the
+            // backing for FolderBrowserDialog) is known to crash or
+            // kill the shell on minimal images, so the recovery
+            // host falls back to OpenFileDialog and infers the
+            // folder from the picked file. Runtime gate replaces
+            // the compile-time #if; both WinForms dialog types are
+            // unconditional and GetRecoverBrowseInitialDirectory is
+            // a static helper defined unconditionally.
+            if (BsafeUiMode.IsRecoveryMedia)
             {
-                using var dlg = new WinForms.OpenFileDialog
+                try
                 {
-                    Title = "Pick any file inside the folder (we use that folder path)",
-                    Filter = "All files (*.*)|*.*",
-                    CheckFileExists = true,
-                    AutoUpgradeEnabled = false,
-                    RestoreDirectory = true
-                };
-                var init = GetRecoverBrowseInitialDirectory();
-                if (!string.IsNullOrEmpty(init)) dlg.InitialDirectory = init;
-                var helper = new WindowInteropHelper(this);
-                var dr = helper.Handle != IntPtr.Zero
-                    ? dlg.ShowDialog(new Win32Window(helper.Handle))
-                    : dlg.ShowDialog();
-                if (dr != WinForms.DialogResult.OK) return null;
-                var dir = Path.GetDirectoryName(dlg.FileName);
-                return string.IsNullOrEmpty(dir) ? null : dir;
+                    using var dlg = new WinForms.OpenFileDialog
+                    {
+                        Title = "Pick any file inside the folder (we use that folder path)",
+                        Filter = "All files (*.*)|*.*",
+                        CheckFileExists = true,
+                        AutoUpgradeEnabled = false,
+                        RestoreDirectory = true
+                    };
+                    var init = GetRecoverBrowseInitialDirectory();
+                    if (!string.IsNullOrEmpty(init)) dlg.InitialDirectory = init;
+                    var helper = new WindowInteropHelper(this);
+                    var dr = helper.Handle != IntPtr.Zero
+                        ? dlg.ShowDialog(new Win32Window(helper.Handle))
+                        : dlg.ShowDialog();
+                    if (dr != WinForms.DialogResult.OK) return null;
+                    var dir = Path.GetDirectoryName(dlg.FileName);
+                    return string.IsNullOrEmpty(dir) ? null : dir;
+                }
+                catch
+                {
+                    return null;
+                }
             }
-            catch
-            {
-                return null;
-            }
-#else
+
             try
             {
                 using var dialog = new WinForms.FolderBrowserDialog();
@@ -437,7 +492,6 @@ public partial class MainWindow
             }
 
             return null;
-#endif
         }).Task;
     }
 
@@ -585,39 +639,31 @@ public partial class MainWindow
 
     private static string GetBsafeExePath()
     {
+        // BENDOC Task 6 phase 2: pick the matching CLI binary for
+        // the current host. The recovery host ships
+        // bsafe_recovery.exe (a WinPE-tolerant variant); the
+        // standard agent ships bsafe.exe. All three compile-time
+        // branches collapse to a single string selection driven by
+        // BsafeUiMode.
+        var exeName = BsafeUiMode.IsRecoveryMedia ? "bsafe_recovery.exe" : "bsafe.exe";
+
         var baseDir = AppContext.BaseDirectory;
         if (!string.IsNullOrEmpty(baseDir))
         {
             var dir = baseDir.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
-#if BSAFE_RECOVERY_MEDIA
-            var recovery = Path.Combine(dir, "bsafe_recovery.exe");
-            if (File.Exists(recovery))
-                return recovery;
-#else
-            var exeInSameDir = Path.Combine(dir, "bsafe.exe");
+            var exeInSameDir = Path.Combine(dir, exeName);
             if (File.Exists(exeInSameDir))
                 return exeInSameDir;
-#endif
         }
         var installDir = Environment.GetEnvironmentVariable("BSAFE_INSTALL_DIR");
         if (!string.IsNullOrWhiteSpace(installDir))
         {
             var id = installDir.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
-#if BSAFE_RECOVERY_MEDIA
-            var r = Path.Combine(id, "bsafe_recovery.exe");
-            if (File.Exists(r))
-                return r;
-#else
-            var exeInInstall = Path.Combine(id, "bsafe.exe");
+            var exeInInstall = Path.Combine(id, exeName);
             if (File.Exists(exeInInstall))
                 return exeInInstall;
-#endif
         }
-#if BSAFE_RECOVERY_MEDIA
-        return "bsafe_recovery.exe";
-#else
-        return "bsafe.exe";
-#endif
+        return exeName;
     }
 
     // ── License gating ──────────────────────────────────────────────────
@@ -626,14 +672,15 @@ public partial class MainWindow
 
     private bool RequireLicense(string operation = "This operation")
     {
-#if BSAFE_RECOVERY_MEDIA
-        return true;
-#else
+        // BENDOC Task 6 phase 2: the recovery host has no license
+        // model (you cannot pay for a license from inside WinPE and
+        // the offline media is licensed as a sibling of the agent
+        // entitlement). Pretend everything is licensed there.
+        if (BsafeUiMode.IsRecoveryMedia) return true;
         if (_licenseActive) return true;
         ShowFeedbackOnDispatcher($"{operation} requires an active license. Go to the License tab to activate.", true);
         AppendOutput($"[{DateTime.Now:T}] [{operation}] Blocked: no active license.");
         return false;
-#endif
     }
 
     private void UpdateLicenseGateVisuals()
@@ -909,13 +956,22 @@ public partial class MainWindow
     /// </summary>
     private void AppendEvent(BsafeEvent evt, bool persistToDisk = true)
     {
-#if !BSAFE_RECOVERY_MEDIA
-        var e = AgentEventLog.EnrichFromDisk(evt);
-        if (persistToDisk)
-            AgentEventLog.Append(e);
-#else
-        var e = evt;
-#endif
+        // BENDOC Task 6 phase 2: enrichment + persistence read/write
+        // the on-disk event log, which does not exist on WinPE
+        // media (no ProgramData layout). The recovery host shows
+        // the raw event without disk side effects. AgentEventLog
+        // is an unconditional class.
+        BsafeEvent e;
+        if (BsafeUiMode.IsRecoveryMedia)
+        {
+            e = evt;
+        }
+        else
+        {
+            e = AgentEventLog.EnrichFromDisk(evt);
+            if (persistToDisk)
+                AgentEventLog.Append(e);
+        }
         var card = BuildEventCard(e);
         // Remove the empty-state placeholder on first real event (identified by Tag).
         if (_eventsStack.Children.Count == 1 &&

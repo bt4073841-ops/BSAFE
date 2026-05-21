@@ -1,0 +1,71 @@
+
+1. Decompose bsafe_service/src/service_main.cpp
+One 6,000+ line file is doing: Windows service host, console mode, IPC server, scheduler, watchdog, updater, WS client, REST poller, command dedup, audit logger, telemetry, license cache, and pipe trust gate. Today's audit found a TOCTOU race in plan_run that had to be fixed in four entry points at once (scheduler, plan_run IPC, run_cli IPC, remote command worker) because there was no single owner of "is a mutating repo op running." That's a symptom, not a one-off.
+
+What I'd do: extract a BackupSlotService, UpdaterService, CommandDedupStore, ManagerTransport (with WS + HTTP poll behind one interface), Watchdog, and IpcServer as proper classes with their own files, lifetime, and unit tests. Wire them in main via composition. Then the audit fixes I added are constructor invariants, not policed by ad-hoc atomics.
+
+2. Stop building WPF UIs programmatically
+MainWindow.xaml.cs and its partials build the entire window tree in BuildUi() (then RegisterSection("plans", BuildBackupSection(), ...) etc). The empty <Grid/> in MainWindow.xaml is a dead giveaway. Symptoms:
+
+Today's "no tabs" issue is invisible because one exception inside one section builder silently nukes the whole layout (which is why I had to add the crash log + fallback panel).
+Nothing is data-bindable, so _planTypeBox.Items.Add(...) + manual state sync is everywhere.
+Untestable. The Wizard.Tests project exists but exercises a tiny slice.
+1,300+ lines just in MainWindow.xaml.cs and similar in each partial.
+What I'd do: real XAML + MVVM with a MainWindowViewModel, view models per section, ICommand-driven actions, INotifyPropertyChanged. Section content moves to UserControls. Tab nav becomes an ItemsControl bound to a list of section descriptors. That eliminates whole categories of bugs (including this one) and makes the wizard tests meaningful.
+
+3. Move from text-file state to a real datastore
+I count at least: bsafe.bst, manager_state.db.jsonl, updater_state.txt, cmd_dedup.txt, agent_events.jsonl, repack_swap_journal.txt, index.bsi, users.bst, registry blobs, plus various *.bdm files. Today I had to invent atomic-rename-with-journal patterns in three places (cmd_gc, cmd_repack, updater_state) and each one is subtly different. Each one is also a re-invented wheel for transactionality.
+
+What I'd do: SQLite (or LMDB) for state-of-record. WAL mode gives you crash safety for free. Then cmd_repack is a transaction, not a hand-rolled journal. cmd_dedup is a table with (id, status, completed_at), not two text files and a custom two-phase scheme. The repo manifest stays its own format (it's bulk data), but the metadata index moves to SQLite.
+
+4. Replace the custom IPC protocol with JSON-RPC over named pipes
+The current verb=foo\nkey=val\n...\n\n line protocol works but I just had to:
+
+Write a bytewise \n\n scanner that handles chunk boundaries (in LocalIpcClient.ReadUntilMessageEndAsync).
+Hand-roll escape/unescape (\\, \n, \e=) on both sides.
+Add separate error.request.too_large / error.request.timeout / error.request.transport / error.request.invalid_payload error codes because the framing is ambiguous.
+Manually maintain timeouts per verb in the client (run_cli is 6.5 hours!).
+What I'd do: JSON-RPC 2.0 (or gRPC-on-pipes) with a schema file (OpenAPI or .proto) that both the service and the UI generate code from. Then "IPC verb drift" stops being a thing the team has to maintain a guard against, because schema mismatch fails at build time.
+
+5. Build a proper auth state machine between Agent and Manager
+Today's "lost connection" issue was: AgentToken mismatch + no PairingSecret + 401 with no actionable error body. Fixes I had to bolt on: prioritize X-Pairing-Secret, conditionally clear AgentToken, parse JSON error reason, distinguish "TOFU OK" vs "must rotate." The Manager log shows the same agent rejecting every 60 seconds for hours.
+
+What I'd do: model agent enrollment as an explicit FSM with states {unenrolled, paired, token_active, token_rejected_needs_pairing, blocked}, persist the current state, and gate every outbound call on the current state. Use mTLS plus short-lived rotating JWTs over a long-lived enrollment certificate. The "rotate the agent in the Manager and the agent self-recovers" path becomes a state transition, not three layers of conditional logic across the agent and server.
+
+6. Kill #if BSAFE_RECOVERY_MEDIA
+It's sprinkled across the UI, the network layer, the recovery flows, App.xaml.cs splash logic, the csproj. Every time someone reads a file they have to mentally branch. Two builds of the same .cs files diverge in ways nobody can audit holistically.
+
+What I'd do: IBsafeAgentHost interface with two implementations (StandardAgentHost, RecoveryMediaHost) in two separate projects that depend on a shared bsafe_ui.core library. Composition root selects which one runs. The Recovery UI gets its own minimal MainWindow.xaml composed from shared controls.
+
+7. Single secrets/crypto module with vetted primitives
+Today alone I found a length-modulo-256 bug in constant_time_eq (Manager), non-constant comparisons of SHA-256 hashes and agent tokens (service), a generated passphrase being printed to stdout, and unbounded HTTP body reads in license/report helpers. The pattern repeats: each call site re-implements the safe version when it remembers to.
+
+What I'd do: one bsafe::crypto module exposing ct_eq, ct_hmac_verify, Secret<T> (a wrapper that zeros on drop, never serializes via debug printing, never logs via <<), and HttpClient with built-in body size caps + TLS version pinning. Then bsafe_license.cpp doesn't get to do its own thing.
+
+8. Centralized structured logging with correlation IDs
+I waded through service_audit.log, agent_events.jsonl, manager.log, plus inline Log::Warn / Log::Info / AppendOutput calls from a half-dozen call sites today. None of them share a request ID, so tracing one backup from UI click to scheduler tick to CLI invocation to manifest write is a manual stitching job.
+
+What I'd do: every operation gets a UUID at the outer boundary (UI button click, scheduler tick, remote command). Logs are JSONL with {ts, level, source, op_id, fields...} and the op_id flows through IPC headers, WS messages, and CLI args. One log query, one timeline.
+
+9. Observability/health endpoints
+Right now the only way to know "is the agent healthy" is "is the Windows service Running and does the IPC pipe respond." No /healthz, no /metrics, no /debug/dump. When today's incremental backup ran for 6 hours at 70 KB/s, the only signal was the watchdog killing it.
+
+What I'd do: a local-only HTTP control plane (or just more IPC verbs) for health, metrics (Prometheus format), dump_state (current in-flight ops, queues, mutex owners), and last_n_events. Manager scrapes them. Agent UI shows them in a "Diagnostics" tab.
+
+10. Test the integration boundaries, not just the units
+There are unit tests (PeBuilder.Tests, BuildIntegrity.Tests, BsafeUi.Wizard.Tests) but no test that says "if the UI sends verb=list_destinations, the service replies with a parseable list" or "if the Manager sends a remote command, the agent posts a result within N seconds." Today's audit found exactly the kind of contract drift you only catch with integration tests.
+
+What I'd do: a tests/integration/ project that spawns the real service exe and pokes it via the real IPC pipe, asserting protocol contract. Same for Manager-Agent via the real WS endpoint with a stub authenticator. Run in CI on every commit.
+
+Smaller things I'd also change
+Treat compiler warnings as errors in C++ (the build runs with default warning level today).
+Run ASAN/UBSAN in CI for the C++ projects, plus the MSVC /sdl and /guard:cf switches.
+Replace WiX with WiX-Burn-and-MSIX or even a single-file self-extractor. WiX's "the Windows Installer service refused to start" failure we just hit is not unique to our dev box; it's a class of fragility.
+Move the bsafe_manager static HTML out of embedded_static.h (8 MB header generated by PowerShell on every build is a smell). Embed as MSVC .rc resources or ship as files next to the exe.
+Adopt one async style in C# (it's mostly async/await but with the occasional Dispatcher.Invoke and fire-and-forget _ = SomeAsync() that swallow errors silently; my new UnobservedTaskException handler will catch some of those now but the pattern itself should go).
+Standardize the agent UI splash on either "no splash, window appears with content" or "real SplashScreen from WPF," not a custom z-index 100000 overlay that can stick if a timer misfires.
+What I'd NOT change
+For balance: the v2 manifest seal redesign, the BackupSlotGuard RAII, the two-phase command dedup, and the journal-based atomic rename patterns I added are the right shapes even if I'd encapsulate them differently. The actual algorithms in cmd_backup (USN delta, used-block enumeration) and the on-wire pack format look thoughtfully designed. The repository is solid at the bottom; it's the orchestration layers above it that have accreted faster than they've been refactored.
+
+If I had exactly one week as architect
+I'd do (2) and (4): MVVM the UI and put a schema in front of IPC. Those two changes give you the biggest reduction in "weird, hard to diagnose" issues going forward, including the exact class of bug that bit you today, and they unlock real testing of everything above the engine.

@@ -883,7 +883,8 @@ public partial class MainWindow
             if (!_lastSeenLicenseEpoch.HasValue || licenseEpoch != _lastSeenLicenseEpoch.Value)
             {
                 _lastSeenLicenseEpoch = licenseEpoch;
-                _ = ExecuteIpcAsync("license_status", null, allowDuringBusy: true, silent: true);
+                ExecuteIpcAsync("license_status", null, allowDuringBusy: true, silent: true)
+                    .FireAndForget("license_status refresh after epoch change");
             }
 
             await Dispatcher.InvokeAsync(() =>
@@ -949,7 +950,7 @@ public partial class MainWindow
                     if (actEvt != null) AppendEvent(actEvt, persistToDisk: false);
                     _statusText.Text = success ? "Backup completed." : (cancelled ? "Backup cancelled." : "Backup failed. Check Logs.");
                     ShowFeedbackOnDispatcher(success ? "Backup completed." : (cancelled ? "Backup cancelled." : "Backup failed. Check the Logs tab for details."), !success && !cancelled);
-                    _ = ListPlansAsync();
+                    ListPlansAsync().FireAndForget("refresh plans after backup terminal event");
                 }
             });
         }

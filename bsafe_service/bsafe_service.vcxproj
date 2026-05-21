@@ -87,7 +87,40 @@
     </Link>
   </ItemDefinitionGroup>
   <ItemGroup>
+    <ClCompile Include="src\backup_slot.cpp" />
+    <ClCompile Include="src\command_dedup.cpp" />
+    <ClCompile Include="..\bsafe_service_common\state_store.cpp" />
+    <ClCompile Include="..\bsafe_service_common\registry_secret.cpp" />
+    <ClCompile Include="src\ipc_request_reader.cpp" />
+    <ClCompile Include="src\ipc_server.cpp" />
+    <ClCompile Include="src\manager_health_monitor.cpp" />
+    <ClCompile Include="src\manager_http_client.cpp" />
+    <ClCompile Include="src\manager_session.cpp" />
+    <ClCompile Include="src\manager_transport.cpp" />
+    <ClCompile Include="src\manager_ws_client.cpp" />
+    <ClCompile Include="src\registry_settings.cpp" />
+    <ClCompile Include="src\updater_service.cpp" />
+    <ClCompile Include="src\updater_state.cpp" />
     <ClCompile Include="src\service_main.cpp" />
+  </ItemGroup>
+  <ItemGroup>
+    <ClInclude Include="src\agent_auth_state.h" />
+    <ClInclude Include="src\audit_logger.h" />
+    <ClInclude Include="src\backup_slot.h" />
+    <ClInclude Include="src\backup_watchdog.h" />
+    <ClInclude Include="src\command_dedup.h" />
+    <ClInclude Include="src\ipc_request_reader.h" />
+    <ClInclude Include="src\ipc_server.h" />
+    <ClInclude Include="src\manager_health_monitor.h" />
+    <ClInclude Include="src\manager_http_client.h" />
+    <ClInclude Include="src\manager_session.h" />
+    <ClInclude Include="src\manager_transport.h" />
+    <ClInclude Include="src\manager_ws_client.h" />
+    <ClInclude Include="src\registry_settings.h" />
+    <ClInclude Include="src\update_status_tracker.h" />
+    <ClInclude Include="src\updater_service.h" />
+    <ClInclude Include="src\updater_state.h" />
+    <ClInclude Include="src\ws_handle_gate.h" />
   </ItemGroup>
   <ItemGroup>
     <ResourceCompile Include="bsafe_service.rc" />

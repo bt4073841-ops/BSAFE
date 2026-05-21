@@ -715,7 +715,14 @@ int cmd_backup_disk(const Args& args) {
         volManifest = backup_volume_raw_manifest(repoRoot, disk, start, len, label, machine, ts, args.chunkKiB, args.packMiB, !args.noCompress, encryptionKeyPtr, args.rescueBackup, &diskRescueStats,
                                                  args.telemetryOutput);
       } else {
-        int rc = backup_one_volume_internal(args, v, label, &ts, &machine, false, &volManifest, nullptr);
+        // Audit C3 follow-up: whole-disk backup is the orchestrator;
+        // it loops over volumes and partitions and emits exactly one
+        // terminal RESULT line at the outer cmd_backup level. Per
+        // volume we publish a VOLUME_RESULT marker so operators can
+        // still see progress in the raw stream without breaking the
+        // documented "RESULT is the final line" invariant.
+        int rc = backup_one_volume_internal(args, v, label, &ts, &machine, false, &volManifest, nullptr,
+                                            /*suppressFinalResultLine=*/true);
         if (rc != 0) throw std::runtime_error("Volume backup failed for " + narrow(v));
       }
       if (is_static_incremental_role(partitionRole) && hDiskForFp)

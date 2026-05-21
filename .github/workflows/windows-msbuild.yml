@@ -109,8 +109,33 @@ jobs:
         shell: cmd
         run: msbuild bsafe\bsafe.vcxproj /m /p:Configuration=Recovery /p:Platform=x64 /p:SolutionDir=%GITHUB_WORKSPACE%\ /v:minimal
 
+      # BENDOC Task 6 phase 4: bsafe_ui.csproj is one build variant
+      # now. Publish, rename bsafe_ui.exe / .pdb to bsafe_recovery_ui.*,
+      # and stage the WinPE bootstrap scripts next to it so the
+      # PE Builder MSI input matches the historical layout. Runtime
+      # BsafeUiMode detection picks "recovery host" in WinPE.
       - name: Publish recovery UI (PE Builder MSI / copy-only bundle input)
-        run: dotnet publish bsafe_ui\bsafe_ui.csproj -c Release -r win-x64 --self-contained true -p:BSAFE_RECOVERY_MEDIA=true -o artifacts\staging\pe-builder-recovery-publish -v minimal
+        shell: pwsh
+        run: |
+          $PublishDir = "artifacts\staging\pe-builder-recovery-publish"
+          dotnet publish bsafe_ui\bsafe_ui.csproj -c Release -r win-x64 --self-contained true -o $PublishDir -v minimal
+          if ($LASTEXITCODE -ne 0) { throw "dotnet publish failed." }
+          $uiSrc = Join-Path $PublishDir "bsafe_ui.exe"
+          $uiDst = Join-Path $PublishDir "bsafe_recovery_ui.exe"
+          if (Test-Path -LiteralPath $uiSrc) {
+            if (Test-Path -LiteralPath $uiDst) { Remove-Item -LiteralPath $uiDst -Force }
+            Move-Item -LiteralPath $uiSrc -Destination $uiDst -Force
+          }
+          $pdbSrc = Join-Path $PublishDir "bsafe_ui.pdb"
+          $pdbDst = Join-Path $PublishDir "bsafe_recovery_ui.pdb"
+          if (Test-Path -LiteralPath $pdbSrc) {
+            if (Test-Path -LiteralPath $pdbDst) { Remove-Item -LiteralPath $pdbDst -Force }
+            Move-Item -LiteralPath $pdbSrc -Destination $pdbDst -Force
+          }
+          if (-not (Test-Path -LiteralPath $uiDst)) { throw "Recovery rename failed: $uiDst" }
+          foreach ($name in @('LoadUsbDrivers.cmd', 'LaunchRecoveryUi.vbs', 'BootHidden.vbs', 'LoadUsbDrivers.vbs')) {
+            Copy-Item -Force -LiteralPath (Join-Path 'bsafe_ui\RecoveryMedia' $name) -Destination (Join-Path $PublishDir $name)
+          }
 
       - name: dotnet test (BuildIntegrity + Agent UI wizard)
         run: dotnet test tests\BSAFE.BuildIntegrity.Tests\BSAFE.BuildIntegrity.Tests.csproj -c Release --verbosity normal --results-directory "${{ github.workspace }}/artifacts/ci-test-results" --logger "trx;LogFileName=windows-msbuild.trx" && dotnet test tests\BSAFE.BsafeUi.Wizard.Tests\BSAFE.BsafeUi.Wizard.Tests.csproj -c Release --verbosity normal --results-directory "${{ github.workspace }}/artifacts/ci-test-results" --logger "trx;LogFileName=bsafe-ui-wizard.trx"
@@ -121,6 +146,16 @@ jobs:
       # ship undetected.
       - name: dotnet test (PeBuilder)
         run: dotnet test tests\BSAFE.PeBuilder.Tests\BSAFE.PeBuilder.Tests.csproj -c Release --verbosity normal --results-directory "${{ github.workspace }}/artifacts/ci-test-results" --logger "trx;LogFileName=pebuilder.trx"
+
+      # BENDOC Task 10: Integration harness spawns the just-built
+      # bsafe_service.exe in --console mode and pokes it through the
+      # real local-control named pipe. Failures here catch IPC-contract
+      # drift that unit suites cannot see because they never serialize
+      # over the wire. The fixture skips cleanly when bsafe_service.exe
+      # is missing, so a future job that only builds C# can reuse the
+      # same test project without false failures.
+      - name: dotnet test (Integration / live service IPC)
+        run: dotnet test tests\BSAFE.Integration.Tests\BSAFE.Integration.Tests.csproj -c Release --verbosity normal --results-directory "${{ github.workspace }}/artifacts/ci-test-results" --logger "trx;LogFileName=integration.trx"
 
       - name: Upload test results
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4

@@ -38,8 +38,31 @@
 #include "../../bsafe_service_common/ipc_protocol.h"
 #include "../../bsafe_service_common/local_gui_notify_protocol.h"
 #include "../../bsafe_service_common/structured_log.h"
+#include "../../bsafe_service_common/bsafe_corr.h"
+#include "../../bsafe_service_common/health_registry.h"
 #include "../../bsafe_service_common/ipc_verbs.h"
+#include "../../bsafe_service_common/json_helpers.h"
+#include "../../bsafe_service_common/metrics_registry.h"
+#include "../../bsafe_service_common/registry_secret.h"
+#include "agent_auth_state.h"
+#include "audit_logger.h"
+#include "backup_slot.h"
+#include "backup_watchdog.h"
+#include "command_dedup.h"
+#include "ipc_request_reader.h"
+#include "ipc_server.h"
+#include "manager_health_monitor.h"
+#include "manager_http_client.h"
+#include "manager_session.h"
+#include "manager_transport.h"
+#include "manager_ws_client.h"
+#include "registry_settings.h"
+#include "update_status_tracker.h"
+#include "updater_service.h"
+#include "updater_state.h"
+#include "ws_handle_gate.h"
 #include "bsafe_smtp.h"
+#include "bsafe_ct.h"
 
 #ifndef BSAFE_VERSION_DEFAULT
 #define BSAFE_VERSION_DEFAULT "0.1.0.0"
@@ -58,36 +81,64 @@ static const char* kUpdateCheckContract = "updates.check.v1";
 static SERVICE_STATUS_HANDLE g_statusHandle = nullptr;
 static SERVICE_STATUS g_serviceStatus{};
 static std::atomic<bool> g_stopping{false};
-static std::atomic<bool> g_backupRunning{false};
 static std::atomic<bool> g_backupCancelRequested{false};
 static std::atomic<bool> g_cliCancelRequested{false};
+
+// Backup / GC / repack mutual exclusion. See backup_slot.h for design notes.
+// One instance per service process; every code path that mutates a repo
+// (scheduled backup, plan_run IPC, run_cli backup|gc|repack IPC, remote
+// command worker) goes through this slot so two writers can never race.
+static bsafe::service::BackupSlot g_backupSlot;
+
+// Compatibility wrappers around g_backupSlot. Kept as free functions because
+// there are call sites scattered through this file; once the rest of the
+// service is decomposed into proper services, these wrappers can be deleted
+// and call sites can refer to g_backupSlot directly.
+static bool try_reserve_backup_slot(const std::string& ownerLabel) {
+  return g_backupSlot.try_reserve(ownerLabel);
+}
+static void release_backup_slot() { g_backupSlot.release(); }
+static std::string current_backup_slot_owner() {
+  return g_backupSlot.current_owner();
+}
+
+// Local alias so the existing `BackupSlotGuard guard(true);` style at call
+// sites keeps reading naturally. The new guard binds explicitly to the slot
+// instance, which is now a constructor argument rather than a hidden global.
+struct BackupSlotGuard : public bsafe::service::BackupSlotGuard {
+  BackupSlotGuard() noexcept = default;
+  explicit BackupSlotGuard(bool acquired) noexcept
+      : bsafe::service::BackupSlotGuard(g_backupSlot, acquired) {}
+};
 static std::mutex g_pauseMtx;
 static std::string g_pauseToken;
 static HANDLE g_pausePauseRequested = nullptr;
 static HANDLE g_pauseResumeRequested = nullptr;
 static HANDLE g_pauseWeArePaused = nullptr;
 static std::atomic<uint64_t> g_pauseTokenCounter{0};
-static std::atomic<uint64_t> g_lastManagerHeartbeatOkTick{0};
-static std::mutex g_managerCommErrMtx;
-static std::string g_lastManagerCommError;
+// Manager link health. See manager_health_monitor.h for design notes.
+// Compatibility wrappers below keep the existing call sites unchanged; the
+// member function names are what the rest of the codebase will migrate to.
+static bsafe::service::ManagerHealthMonitor g_managerHealth;
 
 static void set_manager_comm_error(std::string s) {
-  if (s.size() > 480) s.resize(480);
-  std::lock_guard<std::mutex> lock(g_managerCommErrMtx);
-  g_lastManagerCommError = std::move(s);
+  g_managerHealth.record_comm_error(std::move(s));
+}
+
+// Constant-time string equality, used for agent token comparisons and
+// SHA-256 hex compares. Delegates to the vetted shared implementation
+// in bsafe::ct so the manager and service share one canonical primitive
+// (BENDOC Task 7). Length is not a secret in any of our callers.
+static bool ct_str_equal(const std::string& a, const std::string& b) {
+  return bsafe::ct::eq(a, b);
 }
 
 static std::string get_manager_comm_error() {
-  std::lock_guard<std::mutex> lock(g_managerCommErrMtx);
-  return g_lastManagerCommError;
+  return g_managerHealth.last_comm_error();
 }
 
 static void touch_manager_heartbeat_ok_tick() {
-  {
-    std::lock_guard<std::mutex> lock(g_managerCommErrMtx);
-    g_lastManagerCommError.clear();
-  }
-  g_lastManagerHeartbeatOkTick.store(GetTickCount64(), std::memory_order_relaxed);
+  g_managerHealth.touch_heartbeat_ok();
 }
 
 static std::wstring widen_utf8(const std::string& s);
@@ -129,37 +180,38 @@ static std::thread g_notifyPipeThread;
 static std::thread g_schedulerThread;
 static std::thread g_agentCommThread;
 static std::thread g_updateCheckThread;
-static std::mutex g_wsHandleMtx;
-static HINTERNET g_wsHandle = nullptr;
-struct PipeClientWorker {
-  std::thread thread;
-  std::shared_ptr<std::atomic<bool>> done;
-};
-static std::mutex g_pipeClientsMtx;
-static std::vector<PipeClientWorker> g_pipeClientWorkers;
-static thread_local DWORD tls_pipeSehCode = 0;
+// Live WebSocket handle gate. See ws_handle_gate.h for design notes.
+static bsafe::service::WsHandleGate g_wsHandleGate;
+// IPC worker pool now lives inside bsafe::service::IpcServer. The acceptor
+// loop instance is constructed in pipe_server_loop() so its lifetime is
+// scoped to the thread that runs it.
 static ULONGLONG g_serviceStartTick = 0;
 static std::mutex g_stateMtx;
 static std::string g_lastOutput;
-static std::string g_updateStatus = "idle";
-static std::string g_updateCorrelationId;
-static std::mutex g_updateMtx;
+// Self-update status string + sticky correlation id used by the IPC
+// update_* verbs and the auto-poll loop. Moved into a single
+// UpdateStatusTracker so the tracker can also be passed into the new
+// UpdaterService (see updater_service.h) without exposing the raw
+// globals to the extracted module.
+static bsafe::service::UpdateStatusTracker& update_status_tracker() {
+  static bsafe::service::UpdateStatusTracker tracker;
+  return tracker;
+}
 
+// Wrappers keep every existing call site (set_update_status("idle"),
+// get_update_status(), set_update_correlation(reqId), ...) working
+// without churn. New code should call update_status_tracker() directly.
 static void set_update_status(const std::string& s) {
-  std::lock_guard<std::mutex> lock(g_updateMtx);
-  g_updateStatus = s;
+  update_status_tracker().SetStatus(s);
 }
 static std::string get_update_status() {
-  std::lock_guard<std::mutex> lock(g_updateMtx);
-  return g_updateStatus;
+  return update_status_tracker().Status();
 }
 static void set_update_correlation(const std::string& s) {
-  std::lock_guard<std::mutex> lock(g_updateMtx);
-  if (g_updateCorrelationId.empty()) g_updateCorrelationId = s;
+  update_status_tracker().SetCorrelation(s);
 }
 static std::string get_update_correlation() {
-  std::lock_guard<std::mutex> lock(g_updateMtx);
-  return g_updateCorrelationId;
+  return update_status_tracker().Correlation();
 }
 static std::mutex g_schedulerMtx;
 static std::set<std::wstring> g_knownScheduleRepos;
@@ -259,39 +311,12 @@ static void wake_notify_pipe_for_shutdown() {
   CloseHandle(h);
 }
 
-static void reap_pipe_client_workers(bool joinAll) {
-  std::vector<std::thread> toJoin;
-  {
-    std::lock_guard<std::mutex> lock(g_pipeClientsMtx);
-    auto it = g_pipeClientWorkers.begin();
-    while (it != g_pipeClientWorkers.end()) {
-      const bool finished = it->done && it->done->load();
-      if (joinAll || finished) {
-        if (it->thread.joinable()) toJoin.push_back(std::move(it->thread));
-        it = g_pipeClientWorkers.erase(it);
-      } else {
-        ++it;
-      }
-    }
-  }
-  for (auto& t : toJoin) {
-    if (t.joinable()) t.join();
-  }
-}
+// reap_pipe_client_workers moved into bsafe::service::IpcServer::reap_workers.
 
-struct UpdateState {
-  std::string pendingVersion;
-  std::string pendingChannel;
-  std::string pendingUrl;
-  std::string pendingSha256;
-  std::string pendingNotes;
-  std::string rollbackPackage;
-  std::string lastGoodPackage;
-  std::string lastFromVersion;
-  std::string lastError;
-  std::string lastPolicyMode;
-  std::string lastScheduleUtc;
-};
+// UpdateState lives in updater_state.h alongside its store. The using-alias
+// keeps existing call sites in this file unchanged while letting the type
+// own its persistence concerns.
+using UpdateState = bsafe::service::UpdateState;
 
 static fs::path updater_dir() {
   wchar_t p[MAX_PATH] = {};
@@ -345,6 +370,189 @@ static void append_audit_log(const std::string& line,
       "service",
       "runtime",
       line);
+}
+
+// Forward decl: defined further down (next to the HklmAuthBackend
+// shim). The manager.auth health check below captures auth_state()
+// by reference inside a lambda body, which requires the symbol to
+// be visible at parse time even though the call only happens at
+// scrape time. Keeping the FSM wiring near the other registry
+// helpers (where it logically belongs) means we need this prototype
+// here rather than reordering the whole file.
+static bsafe::service::auth::AgentAuthState& auth_state();
+
+// Registers the process-wide default metrics + health checks. Called
+// once at service startup (both the SCM path and --console path) so
+// the `metrics` and `health` IPC verbs return useful values from the
+// moment the service is up. Each producer is intentionally tiny and
+// cheap: the health verb evaluates every check on every call.
+static void register_default_observability() {
+  auto& health = bsafe::observability::HealthRegistry::Default();
+
+  // service.uptime - reports the wall-clock uptime in seconds.
+  // Always kOk; this is a "yes, the service is running" signal that
+  // an external monitor can rely on without poking the service
+  // process itself.
+  health.Register("service.uptime", []() {
+    bsafe::observability::HealthCheckResult r;
+    r.status = bsafe::observability::HealthStatus::kOk;
+    if (g_serviceStartTick != 0) {
+      const ULONGLONG ms = GetTickCount64() - g_serviceStartTick;
+      r.message = "up " + std::to_string(ms / 1000) + " s";
+    }
+    return r;
+  });
+
+  // manager.auth - reports the current state of the agent->manager
+  // authentication FSM (Task 5). Maps:
+  //   token_active        -> kOk        (steady state)
+  //   pairing_presented   -> kOk        (operator just re-enrolled)
+  //   unenrolled          -> kDegraded  (not actively wrong, but no
+  //                                      backups will reach manager
+  //                                      until pairing arrives)
+  //   token_rejected_...  -> kDown      (the manager is actively
+  //                                      rejecting us; operator must
+  //                                      rotate to recover; staying
+  //                                      this way for hours is the
+  //                                      original BENDOC complaint)
+  //   blocked             -> kDown      (administratively blocked)
+  health.Register("manager.auth", []() {
+    bsafe::observability::HealthCheckResult r;
+    const auto s = auth_state().Current();
+    r.message = bsafe::service::auth::StateText(s);
+    switch (s) {
+      case bsafe::service::auth::AuthState::kTokenActive:
+      case bsafe::service::auth::AuthState::kPairingPresented:
+        r.status = bsafe::observability::HealthStatus::kOk;
+        break;
+      case bsafe::service::auth::AuthState::kUnenrolled:
+        r.status = bsafe::observability::HealthStatus::kDegraded;
+        break;
+      case bsafe::service::auth::AuthState::kTokenRejectedNeedsOperator:
+      case bsafe::service::auth::AuthState::kBlocked:
+        r.status = bsafe::observability::HealthStatus::kDown;
+        break;
+    }
+    return r;
+  });
+
+  // updater.status - reflects the last-observed updater status. We
+  // map: "applied" / "up_to_date" / "idle" / "update_available" -> kOk,
+  // "checking" / "downloading" / "installing" / "health_check" /
+  // "rolling_back" -> kOk (operation in flight, no problem),
+  // anything ending in "_failed" -> kDegraded so an operator sees a
+  // sticky non-success state without it killing the aggregate.
+  health.Register("updater.status", []() {
+    bsafe::observability::HealthCheckResult r;
+    const std::string st = get_update_status();
+    r.message = st;
+    if (st.size() >= 7 && st.compare(st.size() - 7, 7, "_failed") == 0) {
+      r.status = bsafe::observability::HealthStatus::kDegraded;
+    } else {
+      r.status = bsafe::observability::HealthStatus::kOk;
+    }
+    return r;
+  });
+
+  // Seed the metrics registry so the first metrics scrape sees the
+  // standard counters even if nothing has incremented them yet.
+  // (Otherwise the absence of a metric is indistinguishable from
+  // "never started", which makes alerting awkward.)
+  auto& m = bsafe::observability::MetricsRegistry::Default();
+  m.IncrementCounter("bsafe_service_starts_total",
+                     "BSAFE service start events since install (process scope)",
+                     1);
+  m.SetGauge("bsafe_service_up", "1 while the service is running", 1.0);
+}
+
+// Forward decls for the registry helpers used by HklmAuthBackend
+// below. The full definitions live further down the file (next to
+// the other registry helpers, kept together for readability). We
+// must declare them here because class-member function bodies are
+// parsed in order and would otherwise see undefined-symbol errors
+// for delete_registry_value (the get/set pair is already forward-
+// declared further down with the other helpers, but earlier;
+// duplicating the prototype is harmless and keeps this block self
+// contained).
+static std::string get_registry_string(HKEY root, const wchar_t* path,
+                                       const wchar_t* name,
+                                       const std::string& fallback);
+static bool set_registry_string(HKEY root, const wchar_t* path,
+                                const wchar_t* name,
+                                const std::string& value);
+static bool delete_registry_value(HKEY root, const wchar_t* path,
+                                  const wchar_t* name);
+
+// HKLM-backed Backend that wires AgentAuthState's pure FSM to the
+// real registry. Centralising the key + value-name constants here
+// (rather than re-typing them in three places like the legacy code
+// did) means a future migration to e.g. a tamper-evident store only
+// has to change this struct.
+//
+// Audit follow-up: routes through bsafe::service::secret::*Protected
+// so the persisted bytes are DPAPI-wrapped (CRYPTPROTECT_LOCAL_MACHINE).
+// ReadProtectedString transparently upgrades any legacy plaintext
+// REG_SZ value (left over from an older service version or from the
+// MSI's seed of PairingSecret) by writing the encrypted variant and
+// deleting the plaintext one in the same call. The FSM contract is
+// unchanged because the wrapper preserves the empty-string-on-miss
+// semantics get_registry_string had.
+struct HklmAuthBackend final : public bsafe::service::auth::Backend {
+  std::string GetAgentToken() override {
+    return bsafe::service::secret::ReadProtectedString(
+        HKEY_LOCAL_MACHINE, L"SOFTWARE\\bsafe\\Config", L"AgentToken", "");
+  }
+  void SetAgentToken(const std::string& v) override {
+    bsafe::service::secret::WriteProtectedString(
+        HKEY_LOCAL_MACHINE, L"SOFTWARE\\bsafe\\Config", L"AgentToken", v);
+  }
+  void DeleteAgentToken() override {
+    bsafe::service::secret::DeleteProtectedString(
+        HKEY_LOCAL_MACHINE, L"SOFTWARE\\bsafe\\Config", L"AgentToken");
+  }
+  std::string GetPairingSecret() override {
+    return bsafe::service::secret::ReadProtectedString(
+        HKEY_LOCAL_MACHINE, L"SOFTWARE\\bsafe\\Config", L"PairingSecret", "");
+  }
+  void SetPairingSecret(const std::string& v) override {
+    bsafe::service::secret::WriteProtectedString(
+        HKEY_LOCAL_MACHINE, L"SOFTWARE\\bsafe\\Config", L"PairingSecret", v);
+  }
+};
+
+// Process-wide auth FSM. Lazy-initialised on first call so the
+// service start-up order (registry helpers come up via static
+// init; this FSM is wired into them) is the operator's expectation.
+// Lifetime is the process; the underlying Backend is a singleton
+// stateless adapter so re-entry is safe.
+static bsafe::service::auth::AgentAuthState& auth_state() {
+  static HklmAuthBackend backend;
+  static bsafe::service::auth::AgentAuthState fsm(
+      backend,
+      [](const std::string& msg) { append_audit_log(msg); },
+      [](const std::string& metric_name) {
+        bsafe::observability::MetricsRegistry::Default().IncrementCounter(
+            metric_name, "Agent auth FSM response classifications", 1);
+      });
+  return fsm;
+}
+
+// Shared logger callback that new modules (IpcServer, ManagerSession, etc.)
+// accept as a constructor argument. Forwards to append_audit_log() so the
+// single audit destination is preserved. The wrapper is captured by value
+// (cheap; std::function holds two pointers in the typical fast-path SBO);
+// each module gets its own copy bound to this lambda so callers do not
+// race over the std::function instance itself.
+static bsafe::service::log::Logger make_service_audit_logger() {
+  return [](std::string msg, bsafe::service::log::LogLevel lvl) {
+    BsafeStructuredLog::Level translated;
+    switch (lvl) {
+      case bsafe::service::log::LogLevel::Info: translated = BsafeStructuredLog::Level::Info; break;
+      case bsafe::service::log::LogLevel::Warn: translated = BsafeStructuredLog::Level::Warn; break;
+      default: translated = BsafeStructuredLog::Level::Error; break;
+    }
+    append_audit_log(std::move(msg), translated);
+  };
 }
 
 // Forward decl: defined further below alongside other registry helpers.
@@ -536,121 +744,67 @@ static std::string get_machine_id() {
 static constexpr int kAgentProtocolVersion = 1;
 
 // SECURITY (D1): every /api/* call from the agent must include the X-Machine
-// and (when known) X-Agent-Token headers so the manager can authenticate the
-// caller as a previously enrolled agent. Centralised here so we never drift.
-// SECURITY (D5): also stamp the protocol version into every outbound request
-// so the manager can reject mismatched dialects up-front.
+// Delegates to manager_session.h. Wrapper kept because the per-call apiKey
+// argument is convenient at the existing call sites; manager_session's
+// BuildHeaderBundle takes the machine_id and protocol version explicitly
+// so that module has no dependency on get_machine_id() in this file.
 static std::string build_agent_header_bundle(const std::string& apiKey) {
-  std::string h = "x-api-key: " + apiKey + "\r\n";
-  std::string mach = get_machine_id();
-  if (!mach.empty()) h += "x-machine: " + mach + "\r\n";
-  std::string tok = get_registry_string(HKEY_LOCAL_MACHINE, L"SOFTWARE\\bsafe\\Config", L"AgentToken", "");
-  if (!tok.empty()) h += "x-agent-token: " + tok + "\r\n";
-  else {
-    std::string pairingSecret = get_registry_string(HKEY_LOCAL_MACHINE, L"SOFTWARE\\bsafe\\Config", L"PairingSecret", "");
-    if (!pairingSecret.empty()) h += "x-pairing-secret: " + pairingSecret + "\r\n";
-  }
-  h += "x-protocol-version: " + std::to_string(kAgentProtocolVersion) + "\r\n";
-  return h;
+  return bsafe::service::manager::BuildHeaderBundle(
+      apiKey, get_machine_id(), kAgentProtocolVersion);
 }
 
+// Single store instance for updater_state.txt. The lambda lets us defer
+// path construction until first use so it picks up the latest ProgramData
+// after the service has impersonated SYSTEM (matching the historical
+// behavior of updater_state_file()).
+static bsafe::service::UpdaterStateStore& updater_state_store() {
+  static bsafe::service::UpdaterStateStore store(updater_state_file());
+  return store;
+}
+
+// Compatibility wrappers around updater_state_store(). Failures from save()
+// flow back through *err so we can attribute the audit log line to the call
+// site that triggered the write (background poll vs IPC verb).
 static bool read_update_state(UpdateState& s) {
-  s = UpdateState{};
-  std::ifstream f(updater_state_file(), std::ios::binary);
-  if (!f.good()) return false;
-  std::string line;
-  while (std::getline(f, line)) {
-    auto eq = line.find('=');
-    if (eq == std::string::npos) continue;
-    std::string k = trim_copy(line.substr(0, eq));
-    std::string v = trim_copy(line.substr(eq + 1));
-    if (k == "pendingVersion") s.pendingVersion = v;
-    else if (k == "pendingChannel") s.pendingChannel = v;
-    else if (k == "pendingUrl") s.pendingUrl = v;
-    else if (k == "pendingSha256") s.pendingSha256 = v;
-    else if (k == "pendingNotes") s.pendingNotes = v;
-    else if (k == "rollbackPackage") s.rollbackPackage = v;
-    else if (k == "lastGoodPackage") s.lastGoodPackage = v;
-    else if (k == "lastFromVersion") s.lastFromVersion = v;
-    else if (k == "lastError") s.lastError = v;
-    else if (k == "lastPolicyMode") s.lastPolicyMode = v;
-    else if (k == "lastScheduleUtc") s.lastScheduleUtc = v;
-  }
-  return true;
+  return updater_state_store().load(s);
 }
 
-static void write_update_state(const UpdateState& s) {
-  std::ofstream f(updater_state_file(), std::ios::binary | std::ios::trunc);
-  f << "pendingVersion=" << s.pendingVersion << "\n";
-  f << "pendingChannel=" << s.pendingChannel << "\n";
-  f << "pendingUrl=" << s.pendingUrl << "\n";
-  f << "pendingSha256=" << s.pendingSha256 << "\n";
-  f << "pendingNotes=" << s.pendingNotes << "\n";
-  f << "rollbackPackage=" << s.rollbackPackage << "\n";
-  f << "lastGoodPackage=" << s.lastGoodPackage << "\n";
-  f << "lastFromVersion=" << s.lastFromVersion << "\n";
-  f << "lastError=" << s.lastError << "\n";
-  f << "lastPolicyMode=" << s.lastPolicyMode << "\n";
-  f << "lastScheduleUtc=" << s.lastScheduleUtc << "\n";
+static bool write_update_state(const UpdateState& s) {
+  std::string err;
+  if (updater_state_store().save(s, &err)) return true;
+  append_audit_log("update: " + err, BsafeStructuredLog::Level::Error);
+  return false;
 }
 
-static std::string get_registry_string(HKEY root, const wchar_t* path, const wchar_t* name, const std::string& fallback = "") {
-  HKEY h = nullptr;
-  if (RegOpenKeyExW(root, path, 0, KEY_READ, &h) != ERROR_SUCCESS) return fallback;
-  wchar_t buf[1024] = {};
-  DWORD type = 0, cb = sizeof(buf);
-  std::string out = fallback;
-  if (RegQueryValueExW(h, name, nullptr, &type, (BYTE*)buf, &cb) == ERROR_SUCCESS && (type == REG_SZ || type == REG_EXPAND_SZ)) {
-    out = narrow_utf8(std::wstring(buf));
-  }
-  RegCloseKey(h);
-  return out;
+// Registry helpers live in registry_settings.h. These wrappers preserve the
+// historical call-site spellings (the codebase has 100+ uses) until the
+// rest of the file is decomposed into proper services that can take a
+// Settings interface as a constructor argument.
+static std::string get_registry_string(HKEY root,
+                                       const wchar_t* path,
+                                       const wchar_t* name,
+                                       const std::string& fallback = "") {
+  return bsafe::service::registry::GetString(root, path, name, fallback);
 }
 
 static int get_registry_int(HKEY root, const wchar_t* path, const wchar_t* name, int fallback) {
-  std::string s = get_registry_string(root, path, name, "");
-  if (s.empty()) return fallback;
-  try {
-    return std::stoi(s);
-  } catch (...) {
-    return fallback;
-  }
+  return bsafe::service::registry::GetIntFromString(root, path, name, fallback);
 }
 
 static int get_registry_dword(HKEY root, const wchar_t* path, const wchar_t* name, int fallback) {
-  HKEY h = nullptr;
-  if (RegOpenKeyExW(root, path, 0, KEY_READ, &h) != ERROR_SUCCESS) return fallback;
-  DWORD val = 0, type = 0, cb = sizeof(val);
-  int out = fallback;
-  if (RegQueryValueExW(h, name, nullptr, &type, (BYTE*)&val, &cb) == ERROR_SUCCESS && type == REG_DWORD) {
-    out = (int)val;
-  }
-  RegCloseKey(h);
-  return out;
+  return bsafe::service::registry::GetDword(root, path, name, fallback);
 }
 
 static bool set_registry_string(HKEY root, const wchar_t* path, const wchar_t* name, const std::string& value) {
-  HKEY h = nullptr;
-  if (RegCreateKeyExW(root, path, 0, nullptr, REG_OPTION_NON_VOLATILE, KEY_WRITE, nullptr, &h, nullptr) != ERROR_SUCCESS) return false;
-  std::wstring w = widen_utf8(value);
-  bool ok = RegSetValueExW(h, name, 0, REG_SZ, (BYTE*)w.c_str(), (DWORD)((w.size() + 1) * sizeof(wchar_t))) == ERROR_SUCCESS;
-  RegCloseKey(h);
-  return ok;
+  return bsafe::service::registry::SetString(root, path, name, value);
 }
 
 static bool delete_registry_value(HKEY root, const wchar_t* path, const wchar_t* name) {
-  HKEY h = nullptr;
-  if (RegOpenKeyExW(root, path, 0, KEY_SET_VALUE, &h) != ERROR_SUCCESS) return false;
-  RegDeleteValueW(h, name);
-  RegCloseKey(h);
-  return true;
+  return bsafe::service::registry::DeleteValue(root, path, name);
 }
 
 static bool parse_registry_bool(const std::string& v, bool fallback) {
-  if (v.empty()) return fallback;
-  std::string x = v;
-  std::transform(x.begin(), x.end(), x.begin(), [](unsigned char c) { return (char)std::tolower(c); });
-  return !(x == "0" || x == "false" || x == "no" || x == "off");
+  return bsafe::service::registry::ParseBool(v, fallback);
 }
 
 // -----------------------------------------------------------------------------
@@ -1441,7 +1595,7 @@ static std::vector<ScheduledPlan> list_scheduled_plans_for_repo(const std::wstri
   return out;
 }
 
-static void run_scheduled_plan(const ScheduledPlan& p);
+static bool run_scheduled_plan(const ScheduledPlan& p);
 
 // Audit W10.1: regression coverage for the scheduler arithmetic. The audit
 // flagged "scheduler uses GetLocalTime, no DST or sleep/resume regression
@@ -1706,12 +1860,27 @@ static void scheduler_loop() {
             }
             auto it = g_lastScheduleFireMinute.find(planKey);
             if (it != g_lastScheduleFireMinute.end() && it->second == dueSlotKey) continue;
-            g_lastScheduleFireMinute[planKey] = dueSlotKey;
+            // Audit H1 (was: TOCTOU between fire-minute stamp and slot
+            // reservation). Previously this stamped
+            // g_lastScheduleFireMinute = dueSlotKey unconditionally
+            // before calling run_scheduled_plan(), which only THEN
+            // tried to acquire the exclusive backup slot. If the slot
+            // was busy (manual plan_run, remote backup, run_cli) the
+            // plan was silently dropped for that minute and never
+            // retried, because the next tick would see the stamp and
+            // skip the slot the moment it became free. We now leave
+            // the stamp unset on the busy-slot path so the next tick
+            // re-evaluates and fires once the busy work finishes.
+            // The success path stamps below after run_scheduled_plan
+            // has actually reserved the slot.
           }
           append_audit_log("scheduler: start plan=" + p.name + " repo=" + narrow_utf8(p.repo) +
                            (exactMinute ? " on-time" : " catch-up"),
                            BsafeStructuredLog::Level::Info);
-          run_scheduled_plan(p);
+          if (run_scheduled_plan(p)) {
+            std::lock_guard<std::mutex> lock(g_schedulerMtx);
+            g_lastScheduleFireMinute[planKey] = dueSlotKey;
+          }
           if (g_stopping.load()) break;
         }
         if (g_stopping.load()) break;
@@ -1956,80 +2125,20 @@ static bool verify_authenticode(const fs::path& file, std::string& err, const st
   return true;
 }
 
-static std::string json_field(const std::string& json, const std::string& key) {
-  std::string needle = "\"" + key + "\"";
-  int depth = 0;
-  size_t i = 0;
-  while (i < json.size()) {
-    char c = json[i];
-    if (c == '{' || c == '[') { ++depth; ++i; continue; }
-    if (c == '}' || c == ']') { --depth; ++i; continue; }
-    if (c == '"') {
-      if (depth == 1 && json.compare(i, needle.size(), needle) == 0) {
-        size_t p = i + needle.size();
-        while (p < json.size() && (json[p] == ' ' || json[p] == '\t')) ++p;
-        if (p < json.size() && json[p] == ':') {
-          ++p;
-          while (p < json.size() && (json[p] == ' ' || json[p] == '\n' || json[p] == '\r' || json[p] == '\t')) ++p;
-          if (p < json.size() && json[p] == '"') {
-            ++p;
-            std::string out;
-            bool esc = false;
-            for (; p < json.size(); ++p) {
-              if (esc) { out.push_back(json[p]); esc = false; continue; }
-              if (json[p] == '\\') { esc = true; continue; }
-              if (json[p] == '"') break;
-              out.push_back(json[p]);
-            }
-            return out;
-          }
-          size_t e = p;
-          while (e < json.size() && json[e] != ',' && json[e] != '}' && json[e] != '\n' && json[e] != '\r') ++e;
-          return trim_copy(json.substr(p, e - p));
-        }
-      }
-      ++i;
-      while (i < json.size()) {
-        if (json[i] == '\\') { i += 2; continue; }
-        if (json[i] == '"') { ++i; break; }
-        ++i;
-      }
-    } else {
-      ++i;
-    }
-  }
-  return {};
-}
+// Audit MEDIUM-15: this TU used to carry full copies of `json_field`
+// and `json_escape` alongside the canonical implementations in
+// bsafe_service_common/json_helpers.h. That meant two slightly
+// different implementations could (and did) drift over time. The
+// duplicates are gone; we now `using`-pull the shared versions into
+// file scope so existing unqualified call sites compile unchanged.
+using bsafe::jsonhelp::json_field;
 
-// Extract a nested JSON object as a raw string, brace-matched.
+// Delegates to the shared, string-aware implementation in
+// bsafe_service_common/json_helpers.h::extract_object_field. See the
+// comment there for the substring-injection bug this guards against
+// (mirror of bsafe_manager Audit W6.3 / `jget_object`).
 static std::string json_field_object(const std::string& json, const std::string& key) {
-  std::string needle = "\"" + key + "\"";
-  size_t pos = json.find(needle);
-  while (pos != std::string::npos) {
-    size_t p = pos + needle.size();
-    while (p < json.size() && (json[p] == ' ' || json[p] == '\t')) ++p;
-    if (p < json.size() && json[p] == ':') {
-      ++p;
-      while (p < json.size() && (json[p] == ' ' || json[p] == '\t' || json[p] == '\n' || json[p] == '\r')) ++p;
-      if (p < json.size() && json[p] == '{') {
-        int depth = 0;
-        bool inStr = false;
-        size_t start = p;
-        for (size_t i = p; i < json.size(); ++i) {
-          if (inStr) {
-            if (json[i] == '\\') { ++i; continue; }
-            if (json[i] == '"') inStr = false;
-          } else {
-            if (json[i] == '"') inStr = true;
-            else if (json[i] == '{') ++depth;
-            else if (json[i] == '}') { --depth; if (depth == 0) return json.substr(start, i - start + 1); }
-          }
-        }
-      }
-    }
-    pos = json.find(needle, pos + 1);
-  }
-  return "{}";
+  return bsafe::jsonhelp::extract_object_field(json, key);
 }
 
 static std::vector<std::string> split_tab_fields(const std::string& line) {
@@ -2071,31 +2180,11 @@ static std::string json_unescape(const std::string& s) {
   return out;
 }
 
-static std::string json_escape(const std::string& s) {
-  std::string out;
-  out.reserve(s.size() + 16);
-  for (unsigned char c : s) {
-    switch (c) {
-      case '\"': out += "\\\""; break;
-      case '\\': out += "\\\\"; break;
-      case '\b': out += "\\b"; break;
-      case '\f': out += "\\f"; break;
-      case '\n': out += "\\n"; break;
-      case '\r': out += "\\r"; break;
-      case '\t': out += "\\t"; break;
-      default:
-        if (c < 0x20) {
-          char b[7];
-          snprintf(b, sizeof(b), "\\u%04x", (unsigned)c);
-          out += b;
-        } else {
-          out.push_back((char)c);
-        }
-        break;
-    }
-  }
-  return out;
-}
+// Audit MEDIUM-15: pull the canonical escaper from json_helpers.h so
+// the in-file static no longer drifts. See the `using bsafe::jsonhelp
+// ::json_field;` declaration above for the matching pattern on the
+// parse side.
+using bsafe::jsonhelp::json_escape;
 
 // Agent UI reads JSON lines from ProgramData\BSAFE\Agent\agent_events.jsonl (shared schema with bsafe_ui AgentEventLog):
 // time, level, kind, title, detail, suggestion, repoPath, planName, outputExcerpt.
@@ -2153,9 +2242,43 @@ static std::string agent_log_tail_excerpt(const std::string& combined, size_t ma
   return std::string(ell) + s.substr(s.size() - (maxLen - elln));
 }
 
+// Sentinel exit codes from RunBsafeStream / our own backup runner.
+static constexpr int kExitCodeWatchdogTimeout = 124;  // service-side watchdog killed bsafe.exe
+static constexpr int kExitCodeUserCancelled = 130;
+
+// Hard ceiling on a single bsafe.exe backup run. Previously this was 6 hours,
+// which was triggered cleanly when an encrypted backup over a slow SMB share
+// inched along below ~100 KB/s. The kill happened even though the child was
+// still making progress, so the operator just saw "Backup failed" with no
+// useful explanation. The new ceiling is 24h. The dynamic no-progress watchdog
+// below kills sooner if the child genuinely hangs.
+static constexpr ULONGLONG kBackupAbsoluteTimeoutMs = 24ULL * 60ULL * 60ULL * 1000ULL;
+
+// If we are past the data phase and PROGRESS has not advanced for this long,
+// kill the child. "Not advanced" means mt.currentBytes is the same value it
+// was kBackupNoProgressKillMs ago. The threshold is generous (60 min) to
+// tolerate long single-chunk reads on cold SMB shares and large pack flushes.
+static constexpr ULONGLONG kBackupNoProgressKillMs = 60ULL * 60ULL * 1000ULL;
+
+// Format an integer duration in seconds as "Nh Mm Ss" (skips zero pieces). Used in agent event
+// detail to make watchdog timeouts unambiguous ("Backup timed out after 6h 0m 38s").
+static std::string format_duration_hms(uint64_t sec) {
+  if (sec == 0) return "0s";
+  std::ostringstream o;
+  uint64_t h = sec / 3600;
+  uint64_t m = (sec % 3600) / 60;
+  uint64_t s = sec % 60;
+  bool any = false;
+  if (h) { o << h << "h"; any = true; }
+  if (m) { if (any) o << " "; o << m << "m"; any = true; }
+  if (s || !any) { if (any) o << " "; o << s << "s"; }
+  return o.str();
+}
+
 static void append_agent_ui_activity_jsonl(const std::string& op, const std::string& status, const std::string& lastError,
                                            const std::string& repoPathUtf8, const std::string& planNameUtf8,
-                                           const std::string& combinedOutput) {
+                                           const std::string& combinedOutput,
+                                           int exitCode, bool timedOut, uint64_t elapsedSec) {
   std::string level = "Info";
   if (status == "success")
     level = "Success";
@@ -2165,8 +2288,20 @@ static void append_agent_ui_activity_jsonl(const std::string& op, const std::str
     level = "Error";
   const std::string kind = agent_activity_kind_for_op(op);
   const std::string title = agent_activity_title(op, status);
+
+  // Build the operator-facing detail. Order of preference:
+  //   1) explicit watchdog timeout (most common gotcha on slow SMB shares)
+  //   2) lastError from telemetry / stderr summary
+  //   3) blank
   std::string detail;
-  if ((status == "failure" || status == "failed") && !lastError.empty()) {
+  const bool failed = (status == "failure" || status == "failed");
+  if (failed && (timedOut || exitCode == kExitCodeWatchdogTimeout)) {
+    detail = std::string("Backup was stopped after the service watchdog limit (") +
+             format_duration_hms(elapsedSec) +
+             ") because it was making little or no progress. "
+             "Typical cause: the repository share/network is very slow. "
+             "Check repo throughput (SMB/NAS), share credentials, and any antivirus scanning the repo.";
+  } else if (failed && !lastError.empty()) {
     detail = trim_copy(lastError);
     if (detail.size() > 220) detail = detail.substr(0, 217) + "...";
   }
@@ -2188,6 +2323,12 @@ static void append_agent_ui_activity_jsonl(const std::string& op, const std::str
     json << ",\"planName\":null";
   else
     json << ",\"planName\":\"" << json_escape(planNameUtf8) << "\"";
+  // Machine-readable post-mortem fields. The Agent / Manager can read these to
+  // show e.g. "Timed out after 6h 0m" or "Exit code 2" instead of guessing from
+  // a raw log excerpt.
+  json << ",\"exitCode\":" << exitCode;
+  json << ",\"timedOut\":" << (timedOut ? "true" : "false");
+  json << ",\"elapsedSec\":" << (unsigned long long)elapsedSec;
   if (excerpt.empty())
     json << ",\"outputExcerpt\":null";
   else {
@@ -2296,12 +2437,15 @@ static std::string build_status_json_from_result(const BsafeCore::RepoStatusResu
   return out;
 }
 
-static void winhttp_apply_cert_bypass(HINTERNET hReq) {
-  DWORD flags = SECURITY_FLAG_IGNORE_UNKNOWN_CA |
-                SECURITY_FLAG_IGNORE_CERT_DATE_INVALID |
-                SECURITY_FLAG_IGNORE_CERT_CN_INVALID |
-                SECURITY_FLAG_IGNORE_CERT_WRONG_USAGE;
-  WinHttpSetOption(hReq, WINHTTP_OPTION_SECURITY_FLAGS, &flags, sizeof(flags));
+// All three HTTP helpers (post_json, get_json, download_to_file_winhttp)
+// and the error formatters now live in manager_http_client.h, behind the
+// ManagerHttpClient class. The free-function wrappers below keep existing
+// call sites in this file unchanged while the rest of agent_comm_loop is
+// being decomposed.
+static bsafe::service::ManagerHttpClient make_manager_http_client() {
+  bsafe::service::ManagerHttpClient::Config cfg;
+  cfg.skip_cert_verify = bsafe::service::manager::ShouldSkipCertVerify();
+  return bsafe::service::ManagerHttpClient(std::move(cfg));
 }
 
 // ManagerSkipCertVerify registry flag: allows agents to connect to managers
@@ -2309,196 +2453,66 @@ static void winhttp_apply_cert_bypass(HINTERNET hReq) {
 // The flag is set via the Agent UI "Do not verify TLS" checkbox + Save, which
 // writes to HKLM\SOFTWARE\bsafe\Config\ManagerSkipCertVerify. An operator
 // must actively enable it per-machine.
+// Both helpers now live in manager_session.h alongside related session
+// concerns. Wrappers preserve the historical call sites.
 static bool get_manager_skip_cert_verify() {
-  return get_registry_dword(HKEY_LOCAL_MACHINE, L"SOFTWARE\\bsafe\\Config", L"ManagerSkipCertVerify", 0) != 0;
+  return bsafe::service::manager::ShouldSkipCertVerify();
+}
+static std::string ensure_manager_https(std::string url) {
+  return bsafe::service::manager::EnsureHttps(std::move(url));
 }
 
-// Manager communication is HTTPS-only; rewrite http:// to https:// (option to skip cert verification remains).
-static std::string ensure_manager_https(std::string url) {
-  if (url.size() >= 7 && (url[0] == 'h' || url[0] == 'H') && (url[1] == 't' || url[1] == 'T') &&
-      (url[2] == 't' || url[2] == 'T') && (url[3] == 'p' || url[3] == 'P') && url[4] == ':' && url[5] == '/' && url[6] == '/') {
-    if (url.size() == 7 || (url[7] != 's' && url[7] != 'S'))
-      return "https://" + url.substr(7);
-  }
-  return url;
-}
+// NOTE: winhttp_apply_cert_bypass, extract_json_error_reason, and
+// format_http_error used to be free-function wrappers in this file.
+// They were the last residue of the pre-ManagerHttpClient era and had
+// no remaining call sites after the Task 1 extraction; new code should
+// call bsafe::service::WinhttpApplyCertBypass / ExtractJsonErrorReason /
+// FormatHttpError directly.
 
 static bool post_json(const std::string& url, const std::string& body, std::string& response, std::string& err,
                       const std::string& extraHeaders = "") {
-  response.clear();
-  URL_COMPONENTSW uc{};
-  wchar_t host[256] = {};
-  wchar_t path[1024] = {};
-  uc.dwStructSize = sizeof(uc);
-  uc.lpszHostName = host;
-  uc.dwHostNameLength = (DWORD)std::size(host);
-  uc.lpszUrlPath = path;
-  uc.dwUrlPathLength = (DWORD)std::size(path);
-  std::wstring wurl = widen_utf8(url);
-  if (!WinHttpCrackUrl(wurl.c_str(), 0, 0, &uc)) {
-    err = "WinHttpCrackUrl failed";
+  // The legacy free function used a "BSAFEUpdater/1.0" UA on POST; preserve
+  // that here so manager-side request logs continue to identify these calls.
+  bsafe::service::ManagerHttpClient::Config cfg;
+  cfg.skip_cert_verify = bsafe::service::manager::ShouldSkipCertVerify();
+  cfg.user_agent = L"BSAFEUpdater/1.0";
+  bsafe::service::ManagerHttpClient client(std::move(cfg));
+  auto r = client.PostJson(url, body, extraHeaders);
+  response = std::move(r.body);
+  if (!r.err.empty()) {
+    err = std::move(r.err);
     return false;
   }
-  bool https = (uc.nScheme == INTERNET_SCHEME_HTTPS);
-  HINTERNET ses = WinHttpOpen(L"BSAFEUpdater/1.0", WINHTTP_ACCESS_TYPE_DEFAULT_PROXY, WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
-  if (!ses) { err = "WinHttpOpen failed"; return false; }
-  if (https) {
-    DWORD protocols = WINHTTP_FLAG_SECURE_PROTOCOL_TLS1_2 | WINHTTP_FLAG_SECURE_PROTOCOL_TLS1_3;
-    WinHttpSetOption(ses, WINHTTP_OPTION_SECURE_PROTOCOLS, &protocols, sizeof(protocols));
-  }
-  HINTERNET con = WinHttpConnect(ses, host, uc.nPort, 0);
-  if (!con) { WinHttpCloseHandle(ses); err = "WinHttpConnect failed"; return false; }
-  HINTERNET req = WinHttpOpenRequest(con, L"POST", path, nullptr, WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES, https ? WINHTTP_FLAG_SECURE : 0);
-  if (!req) {
-    WinHttpCloseHandle(con); WinHttpCloseHandle(ses); err = "WinHttpOpenRequest failed"; return false;
-  }
-  if (https && get_manager_skip_cert_verify()) winhttp_apply_cert_bypass(req);
-  std::wstring hdr = L"Content-Type: application/json\r\n";
-  if (!extraHeaders.empty()) {
-    hdr += widen_utf8(extraHeaders);
-    if (hdr.size() < 2 || hdr.substr(hdr.size() - 2) != L"\r\n") hdr += L"\r\n";
-  }
-  BOOL ok = WinHttpSendRequest(req, hdr.c_str(), (DWORD)-1L, (LPVOID)body.data(), (DWORD)body.size(), (DWORD)body.size(), 0);
-  ok = ok && WinHttpReceiveResponse(req, nullptr);
-  if (!ok) {
-    WinHttpCloseHandle(req); WinHttpCloseHandle(con); WinHttpCloseHandle(ses); err = "HTTP request failed"; return false;
-  }
-  DWORD status = 0, slen = sizeof(status);
-  WinHttpQueryHeaders(req, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_HEADER_NAME_BY_INDEX, &status, &slen, WINHTTP_NO_HEADER_INDEX);
-  for (;;) {
-    DWORD avail = 0;
-    if (!WinHttpQueryDataAvailable(req, &avail) || avail == 0) break;
-    std::string chunk(avail, '\0');
-    DWORD rd = 0;
-    if (!WinHttpReadData(req, &chunk[0], avail, &rd)) break;
-    response.append(chunk.data(), chunk.data() + rd);
-  }
-  WinHttpCloseHandle(req);
-  WinHttpCloseHandle(con);
-  WinHttpCloseHandle(ses);
-  if (status < 200 || status >= 300) {
-    err = "HTTP status " + std::to_string(status);
-    return false;
-  }
+  err.clear();
   return true;
 }
 
 static bool get_json(const std::string& url, std::string& response, std::string& err,
                      const std::string& extraHeaders = "") {
-  response.clear();
-  URL_COMPONENTSW uc{};
-  wchar_t host[256] = {};
-  wchar_t path[1024] = {};
-  uc.dwStructSize = sizeof(uc);
-  uc.lpszHostName = host;  uc.dwHostNameLength = (DWORD)std::size(host);
-  uc.lpszUrlPath = path;   uc.dwUrlPathLength = (DWORD)std::size(path);
-  std::wstring wurl = widen_utf8(url);
-  if (!WinHttpCrackUrl(wurl.c_str(), 0, 0, &uc)) { err = "WinHttpCrackUrl failed"; return false; }
-  bool https = (uc.nScheme == INTERNET_SCHEME_HTTPS);
-  HINTERNET ses = WinHttpOpen(L"BSAFEAgent/1.0", WINHTTP_ACCESS_TYPE_DEFAULT_PROXY, WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
-  if (!ses) { err = "WinHttpOpen failed"; return false; }
-  if (https) {
-    DWORD protocols = WINHTTP_FLAG_SECURE_PROTOCOL_TLS1_2 | WINHTTP_FLAG_SECURE_PROTOCOL_TLS1_3;
-    WinHttpSetOption(ses, WINHTTP_OPTION_SECURE_PROTOCOLS, &protocols, sizeof(protocols));
+  bsafe::service::ManagerHttpClient client = make_manager_http_client();
+  auto r = client.GetJson(url, extraHeaders);
+  response = std::move(r.body);
+  if (!r.err.empty()) {
+    err = std::move(r.err);
+    return false;
   }
-  HINTERNET con = WinHttpConnect(ses, host, uc.nPort, 0);
-  if (!con) { WinHttpCloseHandle(ses); err = "WinHttpConnect failed"; return false; }
-  HINTERNET req = WinHttpOpenRequest(con, L"GET", path, nullptr, WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES, https ? WINHTTP_FLAG_SECURE : 0);
-  if (!req) { WinHttpCloseHandle(con); WinHttpCloseHandle(ses); err = "WinHttpOpenRequest failed"; return false; }
-  if (https && get_manager_skip_cert_verify()) winhttp_apply_cert_bypass(req);
-  std::wstring hdr;
-  if (!extraHeaders.empty()) {
-    hdr = widen_utf8(extraHeaders);
-    if (hdr.size() < 2 || hdr.substr(hdr.size() - 2) != L"\r\n") hdr += L"\r\n";
-  }
-  BOOL ok = WinHttpSendRequest(req, hdr.empty() ? WINHTTP_NO_ADDITIONAL_HEADERS : hdr.c_str(),
-                               hdr.empty() ? 0 : (DWORD)-1L, WINHTTP_NO_REQUEST_DATA, 0, 0, 0);
-  ok = ok && WinHttpReceiveResponse(req, nullptr);
-  if (!ok) { WinHttpCloseHandle(req); WinHttpCloseHandle(con); WinHttpCloseHandle(ses); err = "HTTP request failed"; return false; }
-  DWORD status = 0, slen = sizeof(status);
-  WinHttpQueryHeaders(req, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_HEADER_NAME_BY_INDEX, &status, &slen, WINHTTP_NO_HEADER_INDEX);
-  for (;;) {
-    DWORD avail = 0;
-    if (!WinHttpQueryDataAvailable(req, &avail) || avail == 0) break;
-    std::string chunk(avail, '\0');
-    DWORD rd = 0;
-    if (!WinHttpReadData(req, &chunk[0], avail, &rd)) break;
-    response.append(chunk.data(), chunk.data() + rd);
-  }
-  WinHttpCloseHandle(req); WinHttpCloseHandle(con); WinHttpCloseHandle(ses);
-  if (status < 200 || status >= 300) { err = "HTTP status " + std::to_string(status); return false; }
+  err.clear();
   return true;
 }
 
 // Download URL to file using WinHTTP (TLS 1.2, optional cert bypass for self-signed Manager).
+// DATA INTEGRITY: the helper writes to <outFile>.part and only renames to
+// outFile after a confirmed clean read; on any failure the partial file is
+// deleted so a later caller never observes a half-written payload at outFile.
+// See ManagerHttpClient::DownloadToFile for the full streaming/atomic-rename
+// implementation. The free function retains the same signature so the update
+// path in run_self_update_loop and elsewhere keeps working unchanged.
 static bool download_to_file_winhttp(const std::string& url, const fs::path& outFile, std::string& err,
                                      const std::string& extraHeaders = "", bool skipCertVerify = false) {
-  std::error_code ec;
-  fs::create_directories(outFile.parent_path(), ec);
-  URL_COMPONENTSW uc{};
-  wchar_t host[256] = {};
-  wchar_t path[1024] = {};
-  uc.dwStructSize = sizeof(uc);
-  uc.lpszHostName = host;
-  uc.dwHostNameLength = (DWORD)std::size(host);
-  uc.lpszUrlPath = path;
-  uc.dwUrlPathLength = (DWORD)std::size(path);
-  std::wstring wurl = widen_utf8(url);
-  if (!WinHttpCrackUrl(wurl.c_str(), 0, 0, &uc)) {
-    err = "WinHttpCrackUrl failed";
-    return false;
-  }
-  bool https = (uc.nScheme == INTERNET_SCHEME_HTTPS);
-  HINTERNET ses = WinHttpOpen(L"BSAFEAgent/1.0", WINHTTP_ACCESS_TYPE_DEFAULT_PROXY, WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
-  if (!ses) { err = "WinHttpOpen failed"; return false; }
-  if (https) {
-    DWORD protocols = WINHTTP_FLAG_SECURE_PROTOCOL_TLS1_2 | WINHTTP_FLAG_SECURE_PROTOCOL_TLS1_3;
-    WinHttpSetOption(ses, WINHTTP_OPTION_SECURE_PROTOCOLS, &protocols, sizeof(protocols));
-  }
-  HINTERNET con = WinHttpConnect(ses, host, uc.nPort, 0);
-  if (!con) { WinHttpCloseHandle(ses); err = "WinHttpConnect failed"; return false; }
-  HINTERNET req = WinHttpOpenRequest(con, L"GET", path, nullptr, WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES, https ? WINHTTP_FLAG_SECURE : 0);
-  if (!req) { WinHttpCloseHandle(con); WinHttpCloseHandle(ses); err = "WinHttpOpenRequest failed"; return false; }
-  if (https && skipCertVerify) winhttp_apply_cert_bypass(req);
-  std::wstring hdr = extraHeaders.empty() ? std::wstring() : widen_utf8(extraHeaders);
-  BOOL ok = WinHttpSendRequest(req, hdr.empty() ? WINHTTP_NO_ADDITIONAL_HEADERS : hdr.c_str(),
-                               hdr.empty() ? 0 : (DWORD)-1L, WINHTTP_NO_REQUEST_DATA, 0, 0, 0);
-  ok = ok && WinHttpReceiveResponse(req, nullptr);
-  if (!ok) {
-    WinHttpCloseHandle(req); WinHttpCloseHandle(con); WinHttpCloseHandle(ses);
-    err = "HTTP request failed";
-    return false;
-  }
-  DWORD status = 0, slen = sizeof(status);
-  WinHttpQueryHeaders(req, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_HEADER_NAME_BY_INDEX, &status, &slen, WINHTTP_NO_HEADER_INDEX);
-  if (status < 200 || status >= 300) {
-    WinHttpCloseHandle(req); WinHttpCloseHandle(con); WinHttpCloseHandle(ses);
-    err = "HTTP status " + std::to_string(status);
-    return false;
-  }
-  std::ofstream ofs(outFile, std::ios::binary);
-  if (!ofs) {
-    WinHttpCloseHandle(req); WinHttpCloseHandle(con); WinHttpCloseHandle(ses);
-    err = "Failed to open output file";
-    return false;
-  }
-  for (;;) {
-    DWORD avail = 0;
-    if (!WinHttpQueryDataAvailable(req, &avail) || avail == 0) break;
-    std::vector<char> chunk(avail);
-    DWORD rd = 0;
-    if (!WinHttpReadData(req, chunk.data(), avail, &rd)) break;
-    ofs.write(chunk.data(), rd);
-  }
-  WinHttpCloseHandle(req);
-  WinHttpCloseHandle(con);
-  WinHttpCloseHandle(ses);
-  ofs.close();
-  if (!ofs.good()) {
-    err = "Failed to write output file";
-    return false;
-  }
-  return true;
+  bsafe::service::ManagerHttpClient::Config cfg;
+  cfg.skip_cert_verify = skipCertVerify;
+  bsafe::service::ManagerHttpClient client(std::move(cfg));
+  return client.DownloadToFile(url, outFile, err, extraHeaders);
 }
 
 static std::wstring get_arg_value(const std::vector<std::wstring>& args, const std::wstring& key) {
@@ -2630,55 +2644,9 @@ static void notify_update_available(const std::string& currentVersion,
                          msg, "", 0, "", "", st.pendingNotes);
 }
 
-static void perform_manager_update_check(const std::string& source) {
-  std::string server = get_registry_string(HKEY_LOCAL_MACHINE, L"SOFTWARE\\bsafe\\Config", L"ManagerServerUrl", "");
-  std::string apiKey = get_registry_string(HKEY_LOCAL_MACHINE, L"SOFTWARE\\bsafe\\Config", L"ManagerApiKey", "");
-  if (trim_copy(server).empty() || trim_copy(apiKey).empty()) return;
-  if (!server.empty() && server.back() == '/') server.pop_back();
-  server = ensure_manager_https(server);
-
-  const std::string currentVersion =
-      get_registry_string(HKEY_LOCAL_MACHINE, L"SOFTWARE\\bsafe\\Config", L"InstalledVersion", BSAFE_VERSION_DEFAULT);
-  const std::string channel =
-      get_registry_string(HKEY_LOCAL_MACHINE, L"SOFTWARE\\bsafe\\Config", L"UpdateChannel", "stable");
-
-  std::ostringstream b;
-  b << "{\"licenseKey\":\"\",\"machineId\":\"" << json_escape(get_machine_id())
-    << "\",\"currentVersion\":\"" << json_escape(currentVersion)
-    << "\",\"channel\":\"" << json_escape(channel)
-    << "\",\"managed\":true"
-    << ",\"apiVersion\":\"" << json_escape(kUpdateApiVersion) << "\"}";
-
-  std::string resp, err;
-  if (!post_json(server + "/api/updates/check", b.str(), resp, err, build_agent_header_bundle(apiKey))) {
-    append_audit_log("auto update check failed: " + err, BsafeStructuredLog::Level::Warn);
-    return;
-  }
-  if (json_field(resp, "apiVersion") != kUpdateApiVersion || json_field(resp, "contract") != kUpdateCheckContract) {
-    append_audit_log("auto update check protocol mismatch", BsafeStructuredLog::Level::Warn);
-    return;
-  }
-
-  UpdateState st;
-  read_update_state(st);
-  st.pendingVersion = json_field(resp, "version");
-  st.pendingChannel = channel;
-  st.pendingUrl = json_field(resp, "downloadUrl");
-  st.pendingSha256 = json_field(resp, "sha256");
-  st.pendingNotes = json_field(resp, "notes");
-  st.lastPolicyMode = json_field(resp, "mode");
-  st.lastScheduleUtc = json_field(resp, "scheduleUtc");
-  write_update_state(st);
-
-  const bool updateAvailable =
-      (json_field(resp, "updateAvailable") == "true" || json_field(resp, "updateAvailable") == "1");
-  const std::string previousStatus = get_update_status();
-  set_update_status(updateAvailable ? "update_available" : "up_to_date");
-  if (updateAvailable && previousStatus != "update_available") {
-    notify_update_available(currentVersion, st, channel, source);
-  }
-}
-
+// Auto-update interval helper. Same clamp range [1, 168] hours the
+// historical implementation enforced; preserved as a free function so
+// the lambda we hand to UpdaterService stays a one-liner.
 static int auto_update_interval_hours() {
   int h = get_registry_int(HKEY_LOCAL_MACHINE, L"SOFTWARE\\bsafe\\Config", L"AutoUpdateCheckIntervalHours", 24);
   if (h < 1) h = 1;
@@ -2686,20 +2654,101 @@ static int auto_update_interval_hours() {
   return h;
 }
 
+// Process-wide UpdaterService. Built lazily so the singleton picks up
+// the post-impersonation ProgramData layout (matches updater_state_store)
+// and so test/console mode never spins up an HTTP client it won't use.
+//
+// Composition:
+//   * state         -> updater_state_store() (existing singleton)
+//   * status        -> update_status_tracker() (new singleton above)
+//   * http          -> a dedicated ManagerHttpClient with the legacy
+//                      "BSAFEUpdater/1.0" UA preserved so manager-side
+//                      logs continue to identify auto-update traffic.
+//                      Cert verify policy is read here so an operator
+//                      toggle takes effect on the NEXT poll without a
+//                      service restart.
+//   * provider lambdas / logger / notifier - thin shims over the
+//                      existing helpers in this file.
+static bsafe::service::UpdaterService& updater_service() {
+  static bsafe::service::ManagerHttpClient http = []() {
+    bsafe::service::ManagerHttpClient::Config c;
+    c.skip_cert_verify = bsafe::service::manager::ShouldSkipCertVerify();
+    c.user_agent = L"BSAFEUpdater/1.0";
+    return bsafe::service::ManagerHttpClient(std::move(c));
+  }();
+
+  static bsafe::service::UpdaterService svc{
+      bsafe::service::UpdaterService::Deps{
+          updater_state_store(),
+          update_status_tracker(),
+          http,
+          [](std::string m, bsafe::service::log::LogLevel lvl) {
+            // Map the module-local log level to the BsafeStructuredLog
+            // level the rest of service_main writes through. Note: Info
+            // is the audit default so we drop the level argument there.
+            switch (lvl) {
+              case bsafe::service::log::LogLevel::Warn:
+                append_audit_log(std::move(m), BsafeStructuredLog::Level::Warn);
+                return;
+              case bsafe::service::log::LogLevel::Error:
+                append_audit_log(std::move(m), BsafeStructuredLog::Level::Error);
+                return;
+              case bsafe::service::log::LogLevel::Info:
+              default:
+                append_audit_log(std::move(m));
+                return;
+            }
+          },
+          []() {
+            bsafe::service::UpdaterService::AttemptInputs in;
+            std::string server = get_registry_string(
+                HKEY_LOCAL_MACHINE, L"SOFTWARE\\bsafe\\Config",
+                L"ManagerServerUrl", "");
+            std::string apiKey = get_registry_string(
+                HKEY_LOCAL_MACHINE, L"SOFTWARE\\bsafe\\Config",
+                L"ManagerApiKey", "");
+            server = trim_copy(server);
+            apiKey = trim_copy(apiKey);
+            if (server.empty() || apiKey.empty()) return in;  // empty -> skip
+            if (server.back() == '/') server.pop_back();
+            in.server_url = ensure_manager_https(server);
+            in.api_key = apiKey;
+            in.machine_id = get_machine_id();
+            in.current_version = get_registry_string(
+                HKEY_LOCAL_MACHINE, L"SOFTWARE\\bsafe\\Config",
+                L"InstalledVersion", BSAFE_VERSION_DEFAULT);
+            in.channel = get_registry_string(
+                HKEY_LOCAL_MACHINE, L"SOFTWARE\\bsafe\\Config",
+                L"UpdateChannel", "stable");
+            in.api_version = kUpdateApiVersion;
+            in.contract = kUpdateCheckContract;
+            in.header_bundle = build_agent_header_bundle(apiKey);
+            return in;
+          },
+          []() {
+            return parse_registry_bool(
+                get_registry_string(HKEY_LOCAL_MACHINE,
+                                    L"SOFTWARE\\bsafe\\Config",
+                                    L"AutoUpdateChecksEnabled", "1"),
+                true);
+          },
+          []() { return auto_update_interval_hours(); },
+          [](const std::string& curVer, const UpdateState& pending,
+             const std::string& channel, const std::string& source) {
+            notify_update_available(curVer, pending, channel, source);
+          }}};
+  return svc;
+}
+
+// Compatibility wrappers so the existing call sites (today: only
+// update_check_loop and the future "manual trigger" code path) don't
+// need to know about the UpdaterService singleton.
+static void perform_manager_update_check(const std::string& source) {
+  (void)updater_service().PerformCheck(source);
+}
+
 static void update_check_loop() {
-  // Let service startup, Manager enrollment, and first heartbeat settle.
-  for (int i = 0; i < 180 && !g_stopping.load(); ++i) Sleep(1000);
-  while (!g_stopping.load()) {
-    try {
-      const bool enabled = parse_registry_bool(
-          get_registry_string(HKEY_LOCAL_MACHINE, L"SOFTWARE\\bsafe\\Config", L"AutoUpdateChecksEnabled", "1"), true);
-      if (enabled) perform_manager_update_check("auto");
-    } catch (...) {
-      append_audit_log("auto update check threw unexpected exception", BsafeStructuredLog::Level::Warn);
-    }
-    const int sleepSeconds = auto_update_interval_hours() * 60 * 60;
-    for (int i = 0; i < sleepSeconds && !g_stopping.load(); ++i) Sleep(1000);
-  }
+  updater_service().RunBackgroundLoop(g_stopping);
 }
 
 struct MachineTelemetryState {
@@ -2898,10 +2947,45 @@ static bool stderr_line_is_recoverable_usn_noise(const std::string& lineIn) {
   return line.find("Falling back") != std::string::npos;
 }
 
+// Several other backup WARNs are recoverable/cosmetic and must not be reported
+// to the operator as "the reason backup failed". The canonical example: a
+// scheduled run is killed by the service watchdog at the 6h limit because the
+// SMB link to the repo was crawling. Earlier in the same run, the engine may
+// have logged a single WARN such as "machine details: save to repo failed"
+// (because writing bsafe.bst over the bad link timed out). The watchdog kill
+// surfaces no stderr, so without this list the operator would see the harmless
+// WARN as the apparent cause instead of "timed out".
+static bool stderr_line_is_recoverable_backup_warn(const std::string& lineIn) {
+  const std::string line = trim_copy(lineIn);
+  if (line.find("WARN [backup]") == std::string::npos) return false;
+  static const char* kPatterns[] = {
+      // bsafe.bst best-effort writes (network/permission flakiness, lock contention)
+      "machine details: save to repo failed",
+      "machine details: capture failed",
+      "Could not persist backup excludes to bsafe.bst",
+      // Best-effort post-run housekeeping
+      "vss: post-backup snapshot delete failed",
+      "vss: post-backup resumed snapshot delete failed",
+      // PE drivers capture is informational; backup is independent
+      "pe-drivers:",
+      // Volume bitmap / catalog cache failures are recoverable
+      "Could not read volume bitmap",
+      "Bitmap cache save failed",
+      // Slow but non-fatal SMB / disk samples (info-grade)
+      "Snapshot ReadFile took",
+      "PackStore::Put took",
+  };
+  for (const char* p : kPatterns) {
+    if (line.find(p) != std::string::npos) return true;
+  }
+  return false;
+}
+
 static bool stderr_line_is_nonfatal_backup_noise(const std::string& lineIn) {
   const std::string line = trim_copy(lineIn);
   if (line.empty()) return true;
   if (stderr_line_is_recoverable_usn_noise(line)) return true;
+  if (stderr_line_is_recoverable_backup_warn(line)) return true;
   return line.find("WARNING: Literal --password on the command line is visible") != std::string::npos ||
          line.find("WARN [backup] WARNING: Literal --password on the command line is visible") != std::string::npos;
 }
@@ -3044,12 +3128,8 @@ static BsafeIpc::Message encrypted_plan_password_required_result() {
 }
 
 static void run_scheduled_plan_worker(ScheduledPlan p) {
-  bool expected = false;
-  if (!g_backupRunning.compare_exchange_strong(expected, true)) {
-    append_audit_log("scheduler: skip plan=" + p.name + " (backup already running)", BsafeStructuredLog::Level::Warn);
-    return;
-  }
-  struct BackupGuard { ~BackupGuard() { g_backupRunning.store(false); } } backupGuard;
+  // Caller (scheduler dispatch) acquires the slot; worker owns release.
+  BackupSlotGuard backupGuard(true);
   SleepGuard sleepGuard; // prevent system sleep/hibernate for the duration of this backup
   static constexpr DWORD kSnapshotPhaseStallMs = 8u * 60u * 1000u;
   const std::string planKey = schedule_plan_key(p);
@@ -3091,18 +3171,24 @@ static void run_scheduled_plan_worker(ScheduledPlan p) {
     args.push_back(L"--pause-token");
     args.push_back(widen_utf8(pauseToken));
   }
-  auto run_with_watchdog = [&](const std::vector<std::wstring>& runArgs, bool enableSnapshotStallWatchdog, bool& snapshotStallTriggered) {
-    snapshotStallTriggered = false;
-    const ULONGLONG startTick = GetTickCount64();
-    ULONGLONG lastEmitTick = startTick;
-    bool reachedDataPhase = false;
+  // Single shared state machine for both the initial attempt and the
+  // post-snapshot-stall retry. See backup_watchdog.h for the full design
+  // notes; the constants below are the historical thresholds.
+  const bsafe::service::WatchdogConfig kWatchdogCfg{
+      std::chrono::milliseconds(kBackupAbsoluteTimeoutMs),
+      std::chrono::milliseconds(kSnapshotPhaseStallMs),
+      std::chrono::milliseconds(kBackupNoProgressKillMs)};
+
+  auto run_with_watchdog = [&](const std::vector<std::wstring>& runArgs,
+                               bsafe::service::BackupProgressWatchdog& wd) {
+    ULONGLONG lastEmitTick = GetTickCount64();
     return BsafeCore::RunBsafeStream(
         runArgs,
         [&](const std::string& line) {
           if (line.empty()) return;
           auto parts = split_tabs(line);
           parse_telemetry_line(mt, parts);
-          if (is_backup_data_phase(mt.phase)) reachedDataPhase = true;
+          wd.on_progress(mt.currentBytes, is_backup_data_phase(mt.phase));
           {
             std::lock_guard<std::mutex> lock(g_activityMtx);
             update_activity_from_telemetry(mt);
@@ -3116,20 +3202,16 @@ static void run_scheduled_plan_worker(ScheduledPlan p) {
           post_activity_event("backup", evStatus, phaseText, planName, volume, pct, mt.currentBytes, "",
                               mt.avgBps, mt.winBps, mt.etaSec, mt.elapsedSec);
         },
-        6 * 60 * 60 * 1000,
+        (uint32_t)wd.absolute_timeout().count(),
         [&]() {
           if (g_stopping.load() || g_backupCancelRequested.load()) return true;
-          if (!enableSnapshotStallWatchdog || reachedDataPhase) return false;
-          ULONGLONG now = GetTickCount64();
-          if (now - startTick >= kSnapshotPhaseStallMs) {
-            snapshotStallTriggered = true;
-            return true;
-          }
-          return false;
+          return wd.check().kill;
         });
   };
-  bool snapshotStallTriggered = false;
-  auto r = run_with_watchdog(args, true, snapshotStallTriggered);
+  bsafe::service::BackupProgressWatchdog wd(kWatchdogCfg, /*enable_snapshot_stall=*/true);
+  auto r = run_with_watchdog(args, wd);
+  bool snapshotStallTriggered = wd.snapshot_stall_triggered();
+  bool progressStallTriggered = wd.progress_stall_triggered();
   if (snapshotStallTriggered && !g_backupCancelRequested.load() && !g_stopping.load()) {
     append_audit_log("scheduler: snapshot stalled; retry --vss-no-writers", BsafeStructuredLog::Level::Warn);
     {
@@ -3150,8 +3232,12 @@ static void run_scheduled_plan_worker(ScheduledPlan p) {
     retryArgs.push_back(L"--vss-timeout-sec");
     retryArgs.push_back(L"120");
     mt = MachineTelemetryState{};
-    bool retrySnapshotStall = false;
-    r = run_with_watchdog(retryArgs, false, retrySnapshotStall);
+    // Fresh watchdog for the retry. Snapshot-stall kill is disabled here
+    // because we have explicitly told VSS to skip writers; if the retry still
+    // hangs on the snapshot phase the no-progress kill will catch it later.
+    bsafe::service::BackupProgressWatchdog wdRetry(kWatchdogCfg, /*enable_snapshot_stall=*/false);
+    r = run_with_watchdog(retryArgs, wdRetry);
+    progressStallTriggered = progressStallTriggered || wdRetry.progress_stall_triggered();
   }
   clear_pause_events();
   try_remove_repo_locks(p.repo);
@@ -3160,7 +3246,17 @@ static void run_scheduled_plan_worker(ScheduledPlan p) {
     g_lastOutput = r.output + (r.error.empty() ? "" : ("\n" + r.error));
   }
   g_backupCancelRequested.store(false);
-  const bool cancelled = (r.exitCode == 130);
+  // A watchdog stall kill terminates the child with exit 130, but that is *not*
+  // a user cancel. Surface it as a timeout for reporting and audit logs so the
+  // operator does not think they pressed Cancel.
+  if (progressStallTriggered) {
+    r.timedOut = true;
+    append_audit_log(std::string("scheduler: backup made no PROGRESS for ") +
+                         std::to_string(kBackupNoProgressKillMs / 60000ULL) +
+                         " min on plan=" + p.name + "; killed (no-progress watchdog).",
+                     BsafeStructuredLog::Level::Warn);
+  }
+  const bool cancelled = (r.exitCode == 130) && !progressStallTriggered;
   const std::string finalErr = backup_final_error_message(r, r.error, mt.lastError);
   {
     std::lock_guard<std::mutex> lock(g_schedulerMtx);
@@ -3188,7 +3284,8 @@ static void run_scheduled_plan_worker(ScheduledPlan p) {
   {
     const std::string combined = r.output + (r.error.empty() ? "" : ("\n" + r.error));
     append_agent_ui_activity_jsonl("backup", st, (st == "success" || st == "cancelled") ? std::string() : finalErr,
-                                   narrow_utf8(p.repo), planName, combined);
+                                   narrow_utf8(p.repo), planName, combined,
+                                   r.exitCode, r.timedOut, mt.elapsedSec);
   }
   {
     const std::string level = (st == "success") ? "info" : (st == "cancelled" ? "warning" : "error");
@@ -3206,22 +3303,70 @@ static void run_scheduled_plan_worker(ScheduledPlan p) {
 
 }
 
-static void run_scheduled_plan(const ScheduledPlan& p) {
-  std::thread t(run_scheduled_plan_worker, p);
+// Audit H1 + H2: returns true iff the worker thread was successfully
+// spawned (i.e. the backup slot was reserved). The caller uses this
+// to decide whether to stamp g_lastScheduleFireMinute, so that a
+// busy-slot reject re-fires on the next tick instead of getting
+// silently skipped for the rest of the minute.
+static bool run_scheduled_plan(const ScheduledPlan& p) {
+  // Reserve the exclusive backup slot before spawning the worker so a manual
+  // plan_run or remote backup that arrives between this dispatch and the
+  // worker actually starting cannot win the race. The worker takes ownership
+  // and releases on completion.
+  if (!try_reserve_backup_slot("scheduled:" + p.name)) {
+    append_audit_log("scheduler: skip plan=" + p.name +
+                         " (backup slot busy with " + current_backup_slot_owner() + ")",
+                     BsafeStructuredLog::Level::Warn);
+    return false;
+  }
+  std::thread t([p]() {
+    try {
+      run_scheduled_plan_worker(p);
+    } catch (const std::exception& ex) {
+      // Audit H2: previously a worker exception left lastResult ==
+      // "running" indefinitely. The scheduler dispatch tick reads
+      // lastResult before deciding whether to fire and silently
+      // skipped any plan stuck in that state, so a single bad
+      // throw permanently disabled the plan until service restart.
+      // Mark the run as failed so the next tick can re-evaluate.
+      {
+        std::lock_guard<std::mutex> lock(g_schedulerMtx);
+        auto& rs = g_lastScheduleRun[schedule_plan_key(p)];
+        if (rs.lastResult == "running") {
+          rs.lastResult = "fail";
+          rs.lastExitCode = -1;
+          rs.lastError = std::string("worker threw: ") + ex.what();
+        }
+      }
+      append_audit_log(std::string("scheduler: worker threw for plan=") + p.name +
+                           " : " + ex.what(),
+                       BsafeStructuredLog::Level::Error);
+    } catch (...) {
+      // Unknown-exception path: same recovery as above, with a
+      // generic reason string. run_scheduled_plan_worker owns its
+      // BackupSlotGuard which releases on unwind, so the lock isn't
+      // held; we only need to clear the sticky lastResult.
+      {
+        std::lock_guard<std::mutex> lock(g_schedulerMtx);
+        auto& rs = g_lastScheduleRun[schedule_plan_key(p)];
+        if (rs.lastResult == "running") {
+          rs.lastResult = "fail";
+          rs.lastExitCode = -1;
+          rs.lastError = "worker threw (unknown exception)";
+        }
+      }
+      append_audit_log("scheduler: worker threw for plan=" + p.name +
+                           " (unknown exception)",
+                       BsafeStructuredLog::Level::Error);
+    }
+  });
   t.detach();
+  return true;
 }
 
 static void run_plan_run_worker(std::wstring repo, std::string planName) {
-  bool expected = false;
-  if (!g_backupRunning.compare_exchange_strong(expected, true)) {
-    append_audit_log("plan_run: skip plan=" + planName + " (backup already running)", BsafeStructuredLog::Level::Warn);
-    std::lock_guard<std::mutex> lock(g_activityMtx);
-    g_activity.status = "failure";
-    g_activity.phase = "rejected";
-    g_activity.lastError = "Another backup is already running.";
-    return;
-  }
-  struct BackupGuard { ~BackupGuard() { g_backupRunning.store(false); } } backupGuard;
+  // Caller (plan_run IPC handler) acquires the slot; worker owns release.
+  BackupSlotGuard backupGuard(true);
   SleepGuard sleepGuard; // prevent system sleep/hibernate for the duration of this backup
   static constexpr DWORD kSnapshotPhaseStallMs = 8u * 60u * 1000u;
   const std::string planNameCopy = planName;
@@ -3253,18 +3398,22 @@ static void run_plan_run_worker(std::wstring repo, std::string planName) {
     args.push_back(L"--pause-token");
     args.push_back(widen_utf8(pauseToken));
   }
-  auto run_with_watchdog = [&](const std::vector<std::wstring>& runArgs, bool enableSnapshotStallWatchdog, bool& snapshotStallTriggered) {
-    snapshotStallTriggered = false;
-    const ULONGLONG startTick = GetTickCount64();
-    ULONGLONG lastEmitTick = startTick;
-    bool reachedDataPhase = false;
+  // Single shared state machine for both attempts. See backup_watchdog.h.
+  const bsafe::service::WatchdogConfig kWatchdogCfg{
+      std::chrono::milliseconds(kBackupAbsoluteTimeoutMs),
+      std::chrono::milliseconds(kSnapshotPhaseStallMs),
+      std::chrono::milliseconds(kBackupNoProgressKillMs)};
+
+  auto run_with_watchdog = [&](const std::vector<std::wstring>& runArgs,
+                               bsafe::service::BackupProgressWatchdog& wd) {
+    ULONGLONG lastEmitTick = GetTickCount64();
     return BsafeCore::RunBsafeStream(
         runArgs,
         [&](const std::string& line) {
           if (line.empty()) return;
           auto parts = split_tabs(line);
           parse_telemetry_line(mt, parts);
-          if (is_backup_data_phase(mt.phase)) reachedDataPhase = true;
+          wd.on_progress(mt.currentBytes, is_backup_data_phase(mt.phase));
           {
             std::lock_guard<std::mutex> lock(g_activityMtx);
             update_activity_from_telemetry(mt);
@@ -3278,20 +3427,16 @@ static void run_plan_run_worker(std::wstring repo, std::string planName) {
           post_activity_event("backup", evStatus, phaseText, planNameCopy, volume, pct, mt.currentBytes, "",
                               mt.avgBps, mt.winBps, mt.etaSec, mt.elapsedSec);
         },
-        6 * 60 * 60 * 1000,
+        (uint32_t)wd.absolute_timeout().count(),
         [&]() {
           if (g_stopping.load() || g_backupCancelRequested.load()) return true;
-          if (!enableSnapshotStallWatchdog || reachedDataPhase) return false;
-          ULONGLONG now = GetTickCount64();
-          if (now - startTick >= kSnapshotPhaseStallMs) {
-            snapshotStallTriggered = true;
-            return true;
-          }
-          return false;
+          return wd.check().kill;
         });
   };
-  bool snapshotStallTriggered = false;
-  auto r = run_with_watchdog(args, true, snapshotStallTriggered);
+  bsafe::service::BackupProgressWatchdog wd(kWatchdogCfg, /*enable_snapshot_stall=*/true);
+  auto r = run_with_watchdog(args, wd);
+  bool snapshotStallTriggered = wd.snapshot_stall_triggered();
+  bool progressStallTriggered = wd.progress_stall_triggered();
   if (snapshotStallTriggered && !g_backupCancelRequested.load() && !g_stopping.load()) {
     append_audit_log("manual: snapshot stalled; retry --vss-no-writers", BsafeStructuredLog::Level::Warn);
     {
@@ -3312,8 +3457,9 @@ static void run_plan_run_worker(std::wstring repo, std::string planName) {
     retryArgs.push_back(L"--vss-timeout-sec");
     retryArgs.push_back(L"120");
     mt = MachineTelemetryState{};
-    bool retrySnapshotStall = false;
-    r = run_with_watchdog(retryArgs, false, retrySnapshotStall);
+    bsafe::service::BackupProgressWatchdog wdRetry(kWatchdogCfg, /*enable_snapshot_stall=*/false);
+    r = run_with_watchdog(retryArgs, wdRetry);
+    progressStallTriggered = progressStallTriggered || wdRetry.progress_stall_triggered();
   }
   clear_pause_events();
   try_remove_repo_locks(repo);
@@ -3322,7 +3468,14 @@ static void run_plan_run_worker(std::wstring repo, std::string planName) {
     g_lastOutput = r.output + (r.error.empty() ? "" : ("\n" + r.error));
   }
   g_backupCancelRequested.store(false);
-  const bool cancelled = (r.exitCode == 130);
+  if (progressStallTriggered) {
+    r.timedOut = true;
+    append_audit_log(std::string("manual: backup made no PROGRESS for ") +
+                         std::to_string(kBackupNoProgressKillMs / 60000ULL) +
+                         " min on plan=" + planNameCopy + "; killed (no-progress watchdog).",
+                     BsafeStructuredLog::Level::Warn);
+  }
+  const bool cancelled = (r.exitCode == 130) && !progressStallTriggered;
   const std::string finalErr = backup_final_error_message(r, r.error, mt.lastError);
   {
     std::lock_guard<std::mutex> lock(g_activityMtx);
@@ -3350,7 +3503,8 @@ static void run_plan_run_worker(std::wstring repo, std::string planName) {
   {
     const std::string combined = r.output + (r.error.empty() ? "" : ("\n" + r.error));
     append_agent_ui_activity_jsonl("backup", st, (st == "success" || st == "cancelled") ? std::string() : finalErr,
-                                   narrow_utf8(repo), planNameCopy, combined);
+                                   narrow_utf8(repo), planNameCopy, combined,
+                                   r.exitCode, r.timedOut, mt.elapsedSec);
   }
   {
     const std::string level = (st == "success") ? "info" : (st == "cancelled" ? "warning" : "error");
@@ -3835,6 +3989,14 @@ static void populate_license_state_fields(BsafeIpc::Message& resp,
 static BsafeIpc::Message handle_request(const BsafeIpc::Message& req) {
   try {
   const std::string requestId = BsafeIpc::get(req, "requestId", random_hex(8));
+  // BENDOC Task 8: pin requestId as the per-thread correlation id for
+  // the lifetime of this verb handler. Every append_audit_log() call
+  // inside any verb body below (or any module it delegates to) will
+  // pick up the id automatically via structured_log.h's auto-attach.
+  // The Scope is destroyed when handle_request returns so the worker
+  // thread can be reused for an unrelated next request without
+  // dragging a stale id into its log lines.
+  bsafe::corr::Scope corr_scope(requestId);
   set_update_correlation(requestId);
   if (req.verb == "status") {
     std::lock_guard<std::mutex> lock(g_stateMtx);
@@ -3842,6 +4004,49 @@ static BsafeIpc::Message handle_request(const BsafeIpc::Message& req) {
     resp.fields["service"] = "running";
     resp.fields["updateStatus"] = get_update_status();
     resp.fields["correlationId"] = get_update_correlation();
+    return resp;
+  }
+  if (req.verb == "metrics") {
+    // BENDOC Task 9 / observability. Returns the full Prometheus
+    // text-exposition rendering of every counter / gauge any module
+    // has published into the process-wide MetricsRegistry. The body
+    // is intentionally a single plain-text blob; the manager can
+    // forward it to any scrape-style collector without parsing.
+    BsafeIpc::Message resp = make_result(
+        true, "ok",
+        bsafe::observability::MetricsRegistry::Default().Render(), 0);
+    resp.fields["correlationId"] = requestId;
+    resp.fields["contentType"] = "text/plain; version=0.0.4";
+    return resp;
+  }
+  if (req.verb == "health") {
+    // BENDOC Task 9 / observability. Evaluates every registered
+    // health check and returns a small JSON aggregate. The shape
+    // mirrors common Kubernetes liveness probes so an operator can
+    // alert on a single "overall" string and drill into individual
+    // checks for diagnosis. Producers register checks via
+    // bsafe::observability::HealthRegistry::Default().Register(...).
+    auto snap = bsafe::observability::HealthRegistry::Default().Evaluate();
+    std::ostringstream body;
+    body << "{\"overall\":\""
+         << bsafe::observability::HealthStatusText(snap.overall)
+         << "\",\"checks\":[";
+    for (std::size_t i = 0; i < snap.checks.size(); ++i) {
+      const auto& c = snap.checks[i];
+      if (i) body << ",";
+      body << "{\"name\":\"" << json_escape(c.name)
+           << "\",\"status\":\""
+           << bsafe::observability::HealthStatusText(c.result.status)
+           << "\",\"message\":\"" << json_escape(c.result.message) << "\"}";
+    }
+    body << "]}";
+    const bool ok = (snap.overall == bsafe::observability::HealthStatus::kOk);
+    BsafeIpc::Message resp = make_result(ok, ok ? "ok" : "unhealthy",
+                                         body.str(), ok ? 0 : 1);
+    resp.fields["correlationId"] = requestId;
+    resp.fields["contentType"] = "application/json";
+    resp.fields["overall"] =
+        bsafe::observability::HealthStatusText(snap.overall);
     return resp;
   }
   if (req.verb == "activity_status") {
@@ -3908,6 +4113,27 @@ static BsafeIpc::Message handle_request(const BsafeIpc::Message& req) {
     std::string op;
     if (!wargs.empty()) op = lower_ascii_copy(narrow_utf8(wargs[0]));
 
+    // MUTATING ops must hold the exclusive backup slot to avoid corrupting the
+    // repo when a scheduled / manual backup is running. Reserve here and
+    // release after RunBsafeStream returns. Read ops (verify/restore/list/etc.)
+    // are intentionally allowed concurrent with a backup.
+    static const std::set<std::string> kMutatingOps = {
+      "backup", "gc", "repack", "recovery-kit"
+    };
+    BackupSlotGuard runCliSlotGuard;
+    if (kMutatingOps.count(op)) {
+      if (!try_reserve_backup_slot("run_cli:" + op)) {
+        append_audit_log("run_cli denied requestId=" + requestId + " op=" + op +
+                             " (backup slot busy with " + current_backup_slot_owner() + ")",
+                         BsafeStructuredLog::Level::Warn);
+        return make_result(false, "backup already running",
+                           "Another " + current_backup_slot_owner() +
+                               " is in progress on this machine. Wait for it to finish or cancel it.",
+                           1, "error.backup.concurrent");
+      }
+      runCliSlotGuard = BackupSlotGuard(true);
+    }
+
     static const std::set<std::string> kLicensedOps = {
       "backup", "restore", "export-wim", "verify", "gc", "repack", "browse", "list", "get", "recovery-kit"
     };
@@ -3951,12 +4177,39 @@ static BsafeIpc::Message handle_request(const BsafeIpc::Message& req) {
       post_activity_event(op, "running", "starting", planName, volume, 0, 0);
     }
     const uint32_t timeoutMs = operation_timeout_ms(op, 20u * 60u * 1000u);
+    // Audit HIGH (deferred -> fixed): the run_cli backup path used to
+    // ride on the absolute timeout only. The scheduler additionally
+    // runs a BackupProgressWatchdog so a backup that has not made any
+    // PROGRESS for ~60 minutes (or hung in the snapshot phase for
+    // ~8 minutes) is killed even if the absolute timer has not fired.
+    // Wire the same watchdog here so manual / Agent UI backups get
+    // the same protection. Unlike the scheduler we do NOT do the
+    // VSS-no-writers retry on a snapshot stall: the operator chose
+    // the CLI args explicitly and silently mutating them would be
+    // surprising. The watchdog still kills the child to release the
+    // backup slot.
+    std::unique_ptr<bsafe::service::BackupProgressWatchdog> wd;
+    if (op == "backup") {
+      const bsafe::service::WatchdogConfig wdCfg{
+          std::chrono::milliseconds(kBackupAbsoluteTimeoutMs),
+          std::chrono::milliseconds(8 * 60 * 1000),
+          std::chrono::milliseconds(kBackupNoProgressKillMs)};
+      wd = std::make_unique<bsafe::service::BackupProgressWatchdog>(
+          wdCfg, /*enable_snapshot_stall=*/true);
+    }
     auto r = BsafeCore::RunBsafeStream(
         wargs,
         [&](const std::string& line) {
-          if (!trackActivity || line.empty()) return;
+          if (line.empty()) return;
+          // Parse telemetry unconditionally so the watchdog sees every
+          // PROGRESS line even if a future change to `trackActivity`
+          // dropped activity-event emission for op=="backup". The
+          // watchdog correctness MUST NOT depend on the activity-tracking
+          // policy.
           auto parts = split_tabs(line);
           parse_telemetry_line(mt, parts);
+          if (wd) wd->on_progress(mt.currentBytes, is_backup_data_phase(mt.phase));
+          if (!trackActivity) return;
           {
             std::lock_guard<std::mutex> lock(g_activityMtx);
             update_activity_from_telemetry(mt);
@@ -3970,8 +4223,26 @@ static BsafeIpc::Message handle_request(const BsafeIpc::Message& req) {
                               mt.avgBps, mt.winBps, mt.etaSec, mt.elapsedSec);
         },
         timeoutMs,
-        []() { return g_stopping.load() || g_cliCancelRequested.load(); });
+        [&]() {
+          if (g_stopping.load() || g_cliCancelRequested.load()) return true;
+          if (wd && wd->check().kill) return true;
+          return false;
+        });
     g_cliCancelRequested.store(false);
+    if (wd && wd->progress_stall_triggered()) {
+      r.timedOut = true;
+      append_audit_log(std::string("run_cli backup made no PROGRESS for ") +
+                           std::to_string(kBackupNoProgressKillMs / 60000ULL) +
+                           " min on plan=" + planName +
+                           "; killed (no-progress watchdog).",
+                       BsafeStructuredLog::Level::Warn);
+    } else if (wd && wd->snapshot_stall_triggered()) {
+      r.timedOut = true;
+      append_audit_log(std::string("run_cli backup stalled in snapshot phase >") +
+                           std::to_string(8) + " min on plan=" + planName +
+                           "; killed (snapshot-stall watchdog).",
+                       BsafeStructuredLog::Level::Warn);
+    }
     if (op == "backup" || op == "gc" || op == "repack")
       try_remove_repo_locks(get_arg_value(wargs, L"--repo"));
     std::string capturedOutput;
@@ -3996,7 +4267,8 @@ static BsafeIpc::Message handle_request(const BsafeIpc::Message& req) {
       post_activity_event(op, st, endPhase, planName, volume, pct, mt.currentBytes, mt.lastError.empty() ? r.error : mt.lastError);
       std::string errForLog = mt.lastError.empty() ? r.error : mt.lastError;
       append_agent_ui_activity_jsonl(op, st, (st == "success" || st == "cancelled") ? std::string() : errForLog,
-                                     narrow_utf8(get_arg_value(wargs, L"--repo")), planName, capturedOutput);
+                                     narrow_utf8(get_arg_value(wargs, L"--repo")), planName, capturedOutput,
+                                     r.exitCode, r.timedOut, mt.elapsedSec);
       std::string evType = "agent_cli";
       if (op == "backup") evType = "backup_cli";
       else if (op == "gc" || op == "repack" || op == "verify") evType = "retention_cli";
@@ -4181,7 +4453,7 @@ static BsafeIpc::Message handle_request(const BsafeIpc::Message& req) {
       std::string want = st.pendingSha256;
       std::transform(h.begin(), h.end(), h.begin(), ::tolower);
       std::transform(want.begin(), want.end(), want.begin(), ::tolower);
-      if (h != want) {
+      if (!ct_str_equal(h, want)) {
         st.lastError = "sha256 mismatch";
         write_update_state(st);
         set_update_status("verify_failed");
@@ -4313,7 +4585,7 @@ static BsafeIpc::Message handle_request(const BsafeIpc::Message& req) {
     const bool enrolled = !trim_copy(url).empty() && !trim_copy(apiKey).empty();
     resp.fields["hasManager"] = enrolled ? "1" : "0";
     resp.fields["managerUrl"] = url;
-    uint64_t lastTick = g_lastManagerHeartbeatOkTick.load(std::memory_order_relaxed);
+    uint64_t lastTick = g_managerHealth.last_heartbeat_tick();
     uint64_t nowTick = GetTickCount64();
     uint64_t elapsedMs = nowTick - lastTick;
     const bool online = enrolled && lastTick != 0 && elapsedMs < 120000;
@@ -4895,8 +5167,14 @@ static BsafeIpc::Message handle_request(const BsafeIpc::Message& req) {
       SecureZeroMemory(password.data(), password.size());
       password.clear();
     }
-    if (g_backupRunning.load()) {
-      return make_result(false, "backup already running", "Another backup is already in progress. Cancel it first or wait for it to finish.", 1, "error.backup.concurrent");
+    // ATOMIC: reserve the backup slot before spawning the worker so two
+    // back-to-back plan_run RPCs (or plan_run + scheduled backup) cannot both
+    // pass the gate. The worker owns the slot and releases it on completion.
+    if (!try_reserve_backup_slot("plan_run:" + name)) {
+      return make_result(false, "backup already running",
+                         "Another backup is already in progress (" + current_backup_slot_owner() +
+                             "). Cancel it first or wait for it to finish.",
+                         1, "error.backup.concurrent");
     }
     (void)BsafeCore::SetBackupPath(repo);
     {
@@ -4908,8 +5186,15 @@ static BsafeIpc::Message handle_request(const BsafeIpc::Message& req) {
       g_activity.planName = name;
       g_activity.source = "manual";
     }
-    std::thread t(run_plan_run_worker, repo, name);
-    t.detach();
+    try {
+      std::thread t(run_plan_run_worker, repo, name);
+      t.detach();
+    } catch (...) {
+      // std::thread construction can throw on resource exhaustion. Release
+      // the slot synchronously so future requests are not permanently blocked.
+      release_backup_slot();
+      return make_result(false, "failed to spawn backup worker", "", 1, "error.backup.spawn_failed");
+    }
     return make_result(true, "backup started", "Backup is running. Poll activity_status for progress.", 0);
   }
   if (req.verb == "backup_cancel") {
@@ -5381,66 +5666,63 @@ static BsafeIpc::Message handle_request(const BsafeIpc::Message& req) {
   }
 }
 
-static void handle_client(HANDLE pipe);
-
-// Wrapper that runs handle_client under SEH. Must not use C++ objects with destructors
-// so that __try/__except is allowed (no object unwinding).
-static DWORD handle_client_with_seh(HANDLE pipe) {
-  DWORD sehCode = 0;
-  __try {
-    handle_client(pipe);
-  } __except (EXCEPTION_EXECUTE_HANDLER) {
-    sehCode = GetExceptionCode();
-  }
-  return sehCode;
-}
-
+// Per-client IPC handler. Reads one request, optionally trust-checks the
+// verb, dispatches via handle_request(), writes the response, flushes.
+// Framing + timeout / size-limit live in ipc_request_reader.h; SEH wrapping
+// + worker pool live in ipc_server.h.
 static void handle_client(HANDLE pipe) {
+  // Request envelope limits.
+  //   kMaxIpcRequestBytes: largest single request we will buffer. Larger
+  //     requests get a structured "too_large" rejection so the client knows
+  //     the server is alive but the payload is over budget.
+  //   kIpcReadTimeoutMs: wall-clock budget to receive the terminating "\n\n".
+  //     Local IPC requests are tiny key=value envelopes; 5s is generous.
   static constexpr size_t kMaxIpcRequestBytes = 1024 * 1024;
-  std::string in;
-  char buf[4096] = {};
-  DWORD readN = 0, avail = 0;
-  bool requestTooLarge = false;
-  const ULONGLONG startTick = GetTickCount64();
-  while (GetTickCount64() - startTick < 5000) {
-    if (!PeekNamedPipe(pipe, nullptr, 0, nullptr, &avail, nullptr)) break;
-    if (avail == 0) {
-      Sleep(10);
-      continue;
-    }
-    const DWORD chunk = (DWORD)(avail > sizeof(buf) ? sizeof(buf) : avail);
-    if (in.size() + chunk > kMaxIpcRequestBytes) {
-      requestTooLarge = true;
-      break;
-    }
-    if (!ReadFile(pipe, buf, chunk, &readN, nullptr) || readN == 0) break;
-    in.append(buf, buf + readN);
-    if (in.size() > kMaxIpcRequestBytes) {
-      requestTooLarge = true;
-      break;
-    }
-    if (in.find("\n\n") != std::string::npos) break;
-  }
+  static constexpr ULONGLONG kIpcReadTimeoutMs = 5000;
+
+  bsafe::service::IpcReadResult r =
+      bsafe::service::ReadIpcRequest(pipe, kMaxIpcRequestBytes, kIpcReadTimeoutMs);
 
   BsafeIpc::Message req;
   BsafeIpc::Message resp;
-  if (requestTooLarge) {
-    resp = make_result(false, "request too large", "", 413, "error.request.too_large");
-  } else if (!BsafeIpc::parse(in, req)) resp = make_result(false, "invalid request", "", 400, "error.request.invalid_payload");
-  else if (requires_trusted_local_client(req.verb)) {
-    std::string trustReason;
-    if (!is_trusted_pipe_client(pipe, req.verb, trustReason)) {
-      append_audit_log("ipc denied verb=" + req.verb + " reason=" + trustReason, BsafeStructuredLog::Level::Warn);
-      resp = make_result(false,
-                         "untrusted local client for verb: " + req.verb,
-                         "",
-                         403,
-                         "error.auth.untrusted_client");
-    } else {
-      resp = handle_request(req);
+  switch (r.status) {
+    case bsafe::service::IpcReadStatus::kTooLarge:
+      resp = make_result(false, "request too large", "", 413, "error.request.too_large");
+      break;
+    case bsafe::service::IpcReadStatus::kTimedOut:
+      append_audit_log(
+          std::string("ipc: client sent ") + std::to_string(r.buffer.size()) +
+              " byte(s) but no \\n\\n terminator within " +
+              std::to_string(kIpcReadTimeoutMs) + "ms; dropping",
+          BsafeStructuredLog::Level::Warn);
+      resp = make_result(false, "request timed out (no terminator received)", "",
+                         408, "error.request.timeout");
+      break;
+    case bsafe::service::IpcReadStatus::kPeekFailed:
+    case bsafe::service::IpcReadStatus::kReadFailed:
+      // Pipe broke mid-request (e.g. client disconnected). Best-effort response;
+      // client may not be listening anymore, which is fine.
+      resp = make_result(false, "pipe read failed mid-request", "", 499, "error.request.transport");
+      break;
+    case bsafe::service::IpcReadStatus::kOk: {
+      if (!BsafeIpc::parse(r.buffer, req)) {
+        resp = make_result(false, "invalid request", "", 400, "error.request.invalid_payload");
+      } else if (requires_trusted_local_client(req.verb)) {
+        std::string trustReason;
+        if (!is_trusted_pipe_client(pipe, req.verb, trustReason)) {
+          append_audit_log("ipc denied verb=" + req.verb + " reason=" + trustReason,
+                           BsafeStructuredLog::Level::Warn);
+          resp = make_result(false,
+                             "untrusted local client for verb: " + req.verb,
+                             "", 403, "error.auth.untrusted_client");
+        } else {
+          resp = handle_request(req);
+        }
+      } else {
+        resp = handle_request(req);
+      }
+      break;
     }
-  } else {
-    resp = handle_request(req);
   }
 
   std::string out = BsafeIpc::serialize(resp);
@@ -5450,15 +5732,6 @@ static void handle_client(HANDLE pipe) {
     return;
   }
   if (!FlushFileBuffers(pipe)) append_audit_log("pipe flush failed", BsafeStructuredLog::Level::Warn);
-}
-
-// SEH wrapper so __try lives in a function without C++ object unwinding (avoids C2712).
-static void handle_client_seh(HANDLE pipe) {
-  __try {
-    handle_client(pipe);
-  } __except (EXCEPTION_EXECUTE_HANDLER) {
-    tls_pipeSehCode = GetExceptionCode();
-  }
 }
 
 static void notify_pipe_accept_loop() {
@@ -5500,57 +5773,28 @@ static void notify_pipe_accept_loop() {
   g_notifyPipeClients.clear();
 }
 
-static void pipe_server_loop() {
-  while (!g_stopping.load()) {
-    reap_pipe_client_workers(false);
-    PSECURITY_DESCRIPTOR pipeSd = nullptr;
-    SECURITY_ATTRIBUTES sa{};
-    sa.nLength = sizeof(sa);
-    sa.bInheritHandle = FALSE;
-    // SDDL: SY=System, BA=Administrators, AU=Authenticated Users.
-    // AU is allowed to connect because the BSAFE GUI (bsafe_ui.exe) normally
-    // runs as the logged-in interactive user, which may not be an admin. The
-    // GRGW grant lets it complete the request/response handshake. Privilege
-    // separation for mutating verbs is enforced inside is_trusted_pipe_client
-    // via ImpersonateNamedPipeClient + CheckTokenMembership(Administrators).
-    // Read-only verbs (status/manager_status/etc.) bypass the trust check by
-    // design so unprivileged users can monitor service health.
-    if (ConvertStringSecurityDescriptorToSecurityDescriptorW(
-            L"D:(A;;GA;;;SY)(A;;GA;;;BA)(A;;GRGW;;;AU)", SDDL_REVISION_1, &pipeSd, nullptr)) {
-      sa.lpSecurityDescriptor = pipeSd;
-    }
-    HANDLE pipe = CreateNamedPipeW(
-        kPipeName,
-        PIPE_ACCESS_DUPLEX,
-        PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT,
-        PIPE_UNLIMITED_INSTANCES,
-        1 << 16, 1 << 16, 0, sa.lpSecurityDescriptor ? &sa : nullptr);
-    if (pipeSd) LocalFree(pipeSd);
-    if (pipe == INVALID_HANDLE_VALUE) {
-      Sleep(250);
-      continue;
-    }
+// SDDL for the main IPC pipe.
+//   SY = System, BA = Administrators, AU = Authenticated Users.
+// AU is granted Generic Read + Generic Write because the BSAFE GUI
+// (bsafe_ui.exe) normally runs as the logged-in interactive user, which may
+// not be an admin. Privilege separation for mutating verbs is enforced
+// inside is_trusted_pipe_client via ImpersonateNamedPipeClient +
+// CheckTokenMembership(Administrators). Read-only verbs (status, etc.)
+// bypass the trust check by design so unprivileged users can monitor
+// service health.
+static const wchar_t* kIpcPipeSddl =
+    L"D:(A;;GA;;;SY)(A;;GA;;;BA)(A;;GRGW;;;AU)";
 
-    BOOL connected = ConnectNamedPipe(pipe, nullptr) ? TRUE : (GetLastError() == ERROR_PIPE_CONNECTED);
-    if (connected) {
-      auto done = std::make_shared<std::atomic<bool>>(false);
-      std::thread clientThread([pipe, done]() {
-        DWORD sehCode = handle_client_with_seh(pipe);
-        if (sehCode != 0) {
-          append_audit_log("pipe client SEH exception: 0x" + std::to_string(sehCode), BsafeStructuredLog::Level::Error);
-        }
-        DisconnectNamedPipe(pipe);
-        CloseHandle(pipe);
-        done->store(true);
-      });
-      std::lock_guard<std::mutex> lock(g_pipeClientsMtx);
-      g_pipeClientWorkers.push_back(PipeClientWorker{std::move(clientThread), done});
-    } else {
-      DisconnectNamedPipe(pipe);
-      CloseHandle(pipe);
-    }
-  }
-  reap_pipe_client_workers(true);
+static void pipe_server_loop() {
+  bsafe::service::IpcServer server(
+      kPipeName,
+      kIpcPipeSddl,
+      /*in_buf_size=*/1 << 16,
+      /*out_buf_size=*/1 << 16,
+      &handle_client,
+      make_service_audit_logger(),
+      &g_stopping);
+  server.run();
 }
 
 // ---------------------------------------------------------------------------
@@ -5729,9 +5973,18 @@ static void try_push_manager_heartbeat_async() {
       touch_manager_heartbeat_ok_tick();
       std::string tok = json_field(resp, "agent_token");
       if (!tok.empty()) {
-        std::string cur = get_registry_string(HKEY_LOCAL_MACHINE, L"SOFTWARE\\bsafe\\Config", L"AgentToken", "");
-        if (tok != cur)
-          set_registry_string(HKEY_LOCAL_MACHINE, L"SOFTWARE\\bsafe\\Config", L"AgentToken", tok);
+        // Audit follow-up: this is the legacy non-FSM write site. It
+        // still routes through the new protected-secret wrapper so
+        // it does not regress the DPAPI-at-rest invariant the FSM
+        // backend now enforces. Migrating the heartbeat path to the
+        // FSM is a separate, larger refactor (TASK 5 in BENDOC).
+        std::string cur = bsafe::service::secret::ReadProtectedString(
+            HKEY_LOCAL_MACHINE, L"SOFTWARE\\bsafe\\Config", L"AgentToken", "");
+        if (!ct_str_equal(tok, cur)) {
+          bsafe::service::secret::WriteProtectedString(
+              HKEY_LOCAL_MACHINE, L"SOFTWARE\\bsafe\\Config", L"AgentToken",
+              tok);
+        }
       }
     } else {
       append_audit_log("license change: immediate manager heartbeat failed: " + err, BsafeStructuredLog::Level::Warn);
@@ -5851,58 +6104,34 @@ static void execute_ipc_query_command(const std::string& cmdId, const std::strin
                            ipcOk ? BsafeLocalGuiNotify::kStatusCompleted : BsafeLocalGuiNotify::kStatusFailed);
 }
 
-// SECURITY (D7): persistent in-flight / completed cmdId set so that if the
-// manager re-delivers a command after a network blip or service restart we do
-// not execute it twice (dangerous for backup, restore, gc, repack, license-*,
-// shutdown, etc.). Stored in ProgramData\BSAFE\Updater\cmd_dedup.txt as one
-// line per cmdId. We bound the file by retaining only the most recent
-// kCmdDedupKeep entries on every flush.
-static std::mutex g_cmdDedupMtx;
-static std::unordered_set<std::string> g_cmdDedupCache;
-static std::deque<std::string> g_cmdDedupOrder;
-static bool g_cmdDedupLoaded = false;
-static constexpr size_t kCmdDedupKeep = 1024;
-
-static fs::path cmd_dedup_path() { return updater_dir() / L"cmd_dedup.txt"; }
-
-static void cmd_dedup_load_locked() {
-  if (g_cmdDedupLoaded) return;
-  g_cmdDedupLoaded = true;
-  std::ifstream f(cmd_dedup_path(), std::ios::binary);
-  if (!f.good()) return;
-  std::string line;
-  while (std::getline(f, line)) {
-    while (!line.empty() && (line.back() == '\r' || line.back() == '\n')) line.pop_back();
-    if (line.empty()) continue;
-    if (g_cmdDedupCache.insert(line).second) g_cmdDedupOrder.push_back(line);
-    while (g_cmdDedupOrder.size() > kCmdDedupKeep) {
-      g_cmdDedupCache.erase(g_cmdDedupOrder.front());
-      g_cmdDedupOrder.pop_front();
-    }
-  }
+// SECURITY (D7): two-phase cmdId dedup so the manager can safely retry after
+// a network blip without us (a) executing the same command twice when it
+// really is the same delivery and (b) permanently refusing to run a command
+// that crashed before it ever produced a result.
+//
+// See command_dedup.h for the full design notes. One instance per service
+// process, persisted to ProgramData\BSAFE\Updater\cmd_dedup.txt.
+//
+// The free-function wrappers below preserve the historical call sites while
+// the rest of service_main.cpp is being decomposed; once Task 1g is done the
+// wrappers go away and call sites refer to g_cmdDedup directly.
+static bsafe::service::CommandDedupStore& cmd_dedup_store() {
+  static bsafe::service::CommandDedupStore store(updater_dir() / L"cmd_dedup.txt");
+  return store;
 }
 
-static void cmd_dedup_flush_locked() {
-  std::ofstream f(cmd_dedup_path(), std::ios::binary | std::ios::trunc);
-  if (!f.good()) return;
-  for (const auto& id : g_cmdDedupOrder) f << id << '\n';
+using CmdDedupReserveResult = bsafe::service::DedupReserveResult;
+
+static CmdDedupReserveResult cmd_dedup_reserve_inflight(const std::string& cmdId) {
+  return cmd_dedup_store().try_reserve_inflight(cmdId);
 }
 
-// Returns true if the cmdId is new (and reserves it). Returns false if we have
-// already seen this cmdId, in which case the caller must skip execution.
-static bool cmd_dedup_reserve(const std::string& cmdId) {
-  if (cmdId.empty()) return true;  // missing id: cannot dedup, let it run
-  std::lock_guard<std::mutex> lock(g_cmdDedupMtx);
-  cmd_dedup_load_locked();
-  if (g_cmdDedupCache.count(cmdId)) return false;
-  g_cmdDedupCache.insert(cmdId);
-  g_cmdDedupOrder.push_back(cmdId);
-  while (g_cmdDedupOrder.size() > kCmdDedupKeep) {
-    g_cmdDedupCache.erase(g_cmdDedupOrder.front());
-    g_cmdDedupOrder.pop_front();
-  }
-  cmd_dedup_flush_locked();
-  return true;
+static void cmd_dedup_promote_completed(const std::string& cmdId) {
+  cmd_dedup_store().promote_to_completed(cmdId);
+}
+
+static void cmd_dedup_release_inflight(const std::string& cmdId) {
+  cmd_dedup_store().release_inflight(cmdId);
 }
 
 static void execute_remote_command_worker(std::string cmdId, std::string command,
@@ -5911,22 +6140,48 @@ static void execute_remote_command_worker(std::string cmdId, std::string command
                                          std::string server, std::string apiKey) {
   std::string hdr = build_agent_header_bundle(apiKey);
 
-  // SECURITY (D7): refuse duplicate execution. The manager will still see an
-  // "ack" + "completed" pair so the command moves out of the pending state
-  // and operators get a clear note in the result message.
-  if (!cmd_dedup_reserve(cmdId)) {
-    append_audit_log("ws_agent: refusing duplicate cmd id=" + cmdId + " cmd=" + command, BsafeStructuredLog::Level::Warn);
+  // SECURITY (D7): two-phase dedup. We reserve the cmdId in an in-memory
+  // inflight set at the start and only promote to the persistent completed
+  // set after /result has been posted. That way:
+  //   * an in-process duplicate (same delivery received twice) is rejected
+  //     immediately (kRejectedInflight),
+  //   * an already-completed cmdId is rejected with a stable "completed"
+  //     answer to the manager (kRejectedCompleted),
+  //   * a worker that crashed mid-execution does NOT poison future retries
+  //     because the inflight set is in-memory only and is cleared on
+  //     service restart.
+  auto reserveStatus = cmd_dedup_reserve_inflight(cmdId);
+  if (reserveStatus == CmdDedupReserveResult::kRejectedInflight ||
+      reserveStatus == CmdDedupReserveResult::kRejectedCompleted) {
+    const char* reasonLabel =
+        (reserveStatus == CmdDedupReserveResult::kRejectedInflight) ? "inflight" : "completed";
+    append_audit_log(std::string("ws_agent: refusing duplicate cmd id=") + cmdId +
+                         " cmd=" + command + " reason=" + reasonLabel,
+                     BsafeStructuredLog::Level::Warn);
     {
       std::string resp, err;
       (void)post_json(server + "/api/commands/" + cmdId + "/ack", "{}", resp, err, hdr);
     }
     std::string body = "{\"status\":\"completed\",\"message\":\"" +
-                       json_escape("duplicate cmdId; previous execution suppressed by agent dedup cache") +
+                       json_escape(std::string("duplicate cmdId (") + reasonLabel +
+                                   "); previous execution suppressed by agent dedup") +
                        "\",\"correlation_id\":\"" + json_escape(correlationId) + "\"}";
     std::string resp, err;
     (void)post_json(server + "/api/commands/" + cmdId + "/result", body, resp, err, hdr);
     return;
   }
+
+  // RAII: ensure we always promote (success path) or release (early-return
+  // failure path) so the inflight set never leaks past worker exit.
+  struct DedupOnExit {
+    std::string id;
+    bool promoted = false;
+    ~DedupOnExit() {
+      if (id.empty()) return;
+      if (promoted) cmd_dedup_promote_completed(id);
+      else cmd_dedup_release_inflight(id);
+    }
+  } dedupGuard{cmdId, false};
 
   {
     std::string resp, err;
@@ -5935,6 +6190,7 @@ static void execute_remote_command_worker(std::string cmdId, std::string command
 
   if (command == "ipc_query") {
     execute_ipc_query_command(cmdId, args, server, apiKey);
+    dedupGuard.promoted = true;
     return;
   }
 
@@ -5962,11 +6218,42 @@ static void execute_remote_command_worker(std::string cmdId, std::string command
     std::string denyOp = BsafeLocalGuiNotify::kDetailPolicyBlocked;
     if (!wargs.empty()) denyOp = lower_ascii_copy(narrow_utf8(wargs[0]));
     notify_manager_gui_event(BsafeLocalGuiNotify::kSourceRemoteCli, denyOp, BsafeLocalGuiNotify::kStatusDenied);
+    dedupGuard.promoted = true;
     return;
   }
 
   std::string op;
   if (!wargs.empty()) op = lower_ascii_copy(narrow_utf8(wargs[0]));
+
+  // MUTATING ops must hold the exclusive backup slot. Reject duplicates so
+  // the Manager learns immediately that the agent is busy and can decide
+  // whether to retry later or escalate; do NOT silently queue.
+  static const std::set<std::string> kMutatingRemoteOps = {
+    "backup", "gc", "repack", "recovery-kit"
+  };
+  BackupSlotGuard remoteSlotGuard;
+  if (kMutatingRemoteOps.count(op)) {
+    if (!try_reserve_backup_slot("remote:" + op + ":" + cmdId)) {
+      std::string owner = current_backup_slot_owner();
+      append_audit_log("remote command denied (busy) cmd=" + command + " id=" + cmdId +
+                           " owner=" + owner,
+                       BsafeStructuredLog::Level::Warn);
+      std::string body = "{\"status\":\"failed\",\"message\":\"" +
+                         json_escape("agent busy: another " + owner + " is in progress") +
+                         "\",\"correlation_id\":\"" + json_escape(correlationId) + "\"}";
+      std::string resp, err;
+      (void)post_json(server + "/api/commands/" + cmdId + "/result", body, resp, err, hdr);
+      notify_manager_gui_event(BsafeLocalGuiNotify::kSourceRemoteCli, op,
+                               BsafeLocalGuiNotify::kStatusDenied);
+      // Do NOT promote: agent-busy is a transient failure and the operator
+      // (or scheduler) may legitimately retry the same cmdId after the current
+      // run finishes. Releasing the inflight reservation here means the next
+      // delivery is treated as fresh.
+      return;
+    }
+    remoteSlotGuard = BackupSlotGuard(true);
+  }
+
   {
     std::wstring cliRepo = get_arg_value(wargs, L"--repo");
     if (cliRepo.empty()) cliRepo = widen_utf8(BsafeCore::GetBackupPath());
@@ -5986,6 +6273,7 @@ static void execute_remote_command_worker(std::string cmdId, std::string command
       notify_manager_gui_event(BsafeLocalGuiNotify::kSourceRemoteCli,
                                op.empty() ? std::string(BsafeLocalGuiNotify::kDetailUnknown) : op,
                                BsafeLocalGuiNotify::kStatusDenied);
+      dedupGuard.promoted = true;
       return;
     }
   }
@@ -6022,12 +6310,32 @@ static void execute_remote_command_worker(std::string cmdId, std::string command
   }
 
   const uint32_t timeoutMs = operation_timeout_ms(op, 20u * 60u * 1000u);
+  // Audit HIGH (deferred -> fixed): mirror of the run_cli watchdog
+  // wiring above. The remote-command worker is the third entry point
+  // that spawns a backup child (scheduler, run_cli IPC, remote
+  // command). Both of the latter two previously relied on the
+  // absolute timeout alone; a hung snapshot or wedged SMB read would
+  // sit for hours before the 6h ceiling fired. Same watchdog config
+  // as the scheduler; same no-VSS-retry policy as run_cli.
+  std::unique_ptr<bsafe::service::BackupProgressWatchdog> wd;
+  if (op == "backup") {
+    const bsafe::service::WatchdogConfig wdCfg{
+        std::chrono::milliseconds(kBackupAbsoluteTimeoutMs),
+        std::chrono::milliseconds(8 * 60 * 1000),
+        std::chrono::milliseconds(kBackupNoProgressKillMs)};
+    wd = std::make_unique<bsafe::service::BackupProgressWatchdog>(
+        wdCfg, /*enable_snapshot_stall=*/true);
+  }
   auto r = BsafeCore::RunBsafeStream(
       wargs,
       [&](const std::string& line) {
-        if (!trackActivity || line.empty()) return;
+        if (line.empty()) return;
+        // Parse telemetry unconditionally so the watchdog sees every
+        // PROGRESS line; see the matching comment in the run_cli path.
         auto parts = split_tabs(line);
         parse_telemetry_line(mt, parts);
+        if (wd) wd->on_progress(mt.currentBytes, is_backup_data_phase(mt.phase));
+        if (!trackActivity) return;
         {
           std::lock_guard<std::mutex> lock(g_activityMtx);
           update_activity_from_telemetry(mt);
@@ -6041,7 +6349,25 @@ static void execute_remote_command_worker(std::string cmdId, std::string command
                             mt.avgBps, mt.winBps, mt.etaSec, mt.elapsedSec);
       },
       timeoutMs,
-      []() { return g_stopping.load(); });
+      [&]() {
+        if (g_stopping.load()) return true;
+        if (wd && wd->check().kill) return true;
+        return false;
+      });
+  if (wd && wd->progress_stall_triggered()) {
+    r.timedOut = true;
+    append_audit_log(std::string("remote-command backup made no PROGRESS for ") +
+                         std::to_string(kBackupNoProgressKillMs / 60000ULL) +
+                         " min on plan=" + usePlan +
+                         "; killed (no-progress watchdog).",
+                     BsafeStructuredLog::Level::Warn);
+  } else if (wd && wd->snapshot_stall_triggered()) {
+    r.timedOut = true;
+    append_audit_log(std::string("remote-command backup stalled in snapshot phase >") +
+                         std::to_string(8) + " min on plan=" + usePlan +
+                         "; killed (snapshot-stall watchdog).",
+                     BsafeStructuredLog::Level::Warn);
+  }
 
   if (op == "backup" || op == "gc" || op == "repack")
     try_remove_repo_locks(get_arg_value(wargs, L"--repo"));
@@ -6067,7 +6393,8 @@ static void execute_remote_command_worker(std::string cmdId, std::string command
     post_activity_event(op, st, endPhase, usePlan, volume, pct, mt.currentBytes, mt.lastError.empty() ? r.error : mt.lastError);
     std::string errForLog = mt.lastError.empty() ? r.error : mt.lastError;
     append_agent_ui_activity_jsonl(op, st, (st == "success" || st == "cancelled") ? std::string() : errForLog,
-                                   narrow_utf8(get_arg_value(wargs, L"--repo")), usePlan, remoteCombinedOut);
+                                   narrow_utf8(get_arg_value(wargs, L"--repo")), usePlan, remoteCombinedOut,
+                                   r.exitCode, r.timedOut, mt.elapsedSec);
     std::string evType = "agent_remote";
     if (op == "backup") evType = "backup_remote";
     else if (op == "gc" || op == "repack" || op == "verify") evType = "retention_remote";
@@ -6096,6 +6423,10 @@ static void execute_remote_command_worker(std::string cmdId, std::string command
     notifyStatus = BsafeLocalGuiNotify::kStatusCancelled;
   notify_manager_gui_event(BsafeLocalGuiNotify::kSourceRemoteCli,
                            op.empty() ? std::string(BsafeLocalGuiNotify::kDetailUnknown) : op, notifyStatus);
+  // /result was posted (success or failure -- the manager has a definitive
+  // answer either way), so promote to the persistent completed set so a
+  // genuine duplicate redelivery is suppressed.
+  dedupGuard.promoted = true;
 }
 
 static void execute_remote_command(const std::string& cmdId, const std::string& command,
@@ -6110,61 +6441,13 @@ static void execute_remote_command(const std::string& cmdId, const std::string& 
 // WebSocket agent loop (real-time command delivery)
 // ---------------------------------------------------------------------------
 
+// Thin wrapper preserving the original call-site signature inside
+// service_main. All new code should call bsafe::service::WsSendText directly.
 static bool ws_send_text(HINTERNET hWs, const std::string& msg) {
-  DWORD err = WinHttpWebSocketSend(hWs, WINHTTP_WEB_SOCKET_UTF8_MESSAGE_BUFFER_TYPE,
-                                   (PVOID)msg.data(), (DWORD)msg.size());
-  return err == ERROR_SUCCESS;
+  return bsafe::service::WsSendText(hWs, msg);
 }
 
 static bool ws_agent_loop(const std::string& server, const std::string& apiKey) {
-  URL_COMPONENTSW uc{};
-  wchar_t host[256] = {};
-  wchar_t path[1024] = {};
-  uc.dwStructSize = sizeof(uc);
-  uc.lpszHostName = host; uc.dwHostNameLength = (DWORD)std::size(host);
-  uc.lpszUrlPath = path; uc.dwUrlPathLength = (DWORD)std::size(path);
-  std::wstring wurl = widen_utf8(server + "/ws/agent");
-  if (!WinHttpCrackUrl(wurl.c_str(), 0, 0, &uc)) {
-    append_audit_log("ws_agent: WinHttpCrackUrl failed for " + server + "/ws/agent err=" + std::to_string(GetLastError()), BsafeStructuredLog::Level::Warn);
-    return false;
-  }
-  bool https = (uc.nScheme == INTERNET_SCHEME_HTTPS);
-
-  HINTERNET hSession = WinHttpOpen(L"BSAFEAgent/1.0", WINHTTP_ACCESS_TYPE_DEFAULT_PROXY,
-                                   WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
-  if (!hSession) {
-    append_audit_log("ws_agent: WinHttpOpen failed err=" + std::to_string(GetLastError()), BsafeStructuredLog::Level::Warn);
-    return false;
-  }
-
-  if (https) {
-    DWORD secProtos = WINHTTP_FLAG_SECURE_PROTOCOL_TLS1_2 | WINHTTP_FLAG_SECURE_PROTOCOL_TLS1_3;
-    WinHttpSetOption(hSession, WINHTTP_OPTION_SECURE_PROTOCOLS, &secProtos, sizeof(secProtos));
-  }
-
-  HINTERNET hConnect = WinHttpConnect(hSession, host, uc.nPort, 0);
-  if (!hConnect) {
-    append_audit_log("ws_agent: WinHttpConnect failed host=" + narrow_utf8(std::wstring(host)) + " port=" + std::to_string(uc.nPort) + " err=" + std::to_string(GetLastError()), BsafeStructuredLog::Level::Warn);
-    WinHttpCloseHandle(hSession); return false;
-  }
-
-  HINTERNET hRequest = WinHttpOpenRequest(hConnect, L"GET", path, nullptr, WINHTTP_NO_REFERER,
-                                          WINHTTP_DEFAULT_ACCEPT_TYPES, https ? WINHTTP_FLAG_SECURE : 0);
-  if (!hRequest) {
-    append_audit_log("ws_agent: WinHttpOpenRequest failed err=" + std::to_string(GetLastError()), BsafeStructuredLog::Level::Warn);
-    WinHttpCloseHandle(hConnect); WinHttpCloseHandle(hSession); return false;
-  }
-
-  if (https && get_manager_skip_cert_verify()) winhttp_apply_cert_bypass(hRequest);
-
-  if (!WinHttpSetOption(hRequest, WINHTTP_OPTION_UPGRADE_TO_WEB_SOCKET, nullptr, 0)) {
-    append_audit_log("ws_agent: WINHTTP_OPTION_UPGRADE_TO_WEB_SOCKET failed err=" + std::to_string(GetLastError()), BsafeStructuredLog::Level::Warn);
-    WinHttpCloseHandle(hRequest); WinHttpCloseHandle(hConnect); WinHttpCloseHandle(hSession);
-    return false;
-  }
-
-  std::string machine = get_machine_id();
-  std::string agentToken = get_registry_string(HKEY_LOCAL_MACHINE, L"SOFTWARE\\bsafe\\Config", L"AgentToken", "");
   // SECURITY (W2.2): on first connect for a previously-unknown machine the
   // manager refuses to mint a token unless we present the operator-issued
   // pairing secret. The secret is stored under HKLM\SOFTWARE\bsafe\Config
@@ -6172,57 +6455,62 @@ static bool ws_agent_loop(const std::string& server, const std::string& apiKey) 
   // manual `bsafe set-server --pairing-secret ...`. Once the manager accepts
   // it (we receive an agent_token in hello) the agent clears the value so
   // it cannot be reused.
-  std::string pairingSecret = get_registry_string(HKEY_LOCAL_MACHINE, L"SOFTWARE\\bsafe\\Config", L"PairingSecret", "");
-  std::wstring hdr = L"X-Api-Key: " + widen_utf8(apiKey) + L"\r\nX-Machine: " + widen_utf8(machine);
-  if (!agentToken.empty()) hdr += L"\r\nX-Agent-Token: " + widen_utf8(agentToken);
-  if (agentToken.empty() && !pairingSecret.empty()) {
-    hdr += L"\r\nX-Pairing-Secret: " + widen_utf8(pairingSecret);
-  }
-  // SECURITY (D5): include protocol_version on the WS upgrade so the manager
-  // can refuse stale agents before any frames are exchanged.
-  hdr += L"\r\nX-Protocol-Version: " + widen_utf8(std::to_string(kAgentProtocolVersion));
-  hdr += L"\r\n";
-  BOOL ok = WinHttpSendRequest(hRequest, hdr.c_str(), (DWORD)-1L, WINHTTP_NO_REQUEST_DATA, 0, 0, 0);
-  if (!ok) {
-    append_audit_log("ws_agent: WinHttpSendRequest failed err=" + std::to_string(GetLastError()), BsafeStructuredLog::Level::Warn);
-    WinHttpCloseHandle(hRequest); WinHttpCloseHandle(hConnect); WinHttpCloseHandle(hSession);
-    return false;
-  }
-  ok = WinHttpReceiveResponse(hRequest, nullptr);
-  if (!ok) {
-    append_audit_log("ws_agent: WinHttpReceiveResponse failed err=" + std::to_string(GetLastError()), BsafeStructuredLog::Level::Warn);
-    WinHttpCloseHandle(hRequest); WinHttpCloseHandle(hConnect); WinHttpCloseHandle(hSession);
-    return false;
-  }
+  std::string machine = get_machine_id();
+  // Audit follow-up: pull the DPAPI-wrapped variant (transparently
+  // upgrading any legacy plaintext leftovers) so this WS upgrade
+  // handshake never reads plaintext from the registry.
+  std::string agentToken = bsafe::service::secret::ReadProtectedString(
+      HKEY_LOCAL_MACHINE, L"SOFTWARE\\bsafe\\Config", L"AgentToken", "");
+  std::string pairingSecret = bsafe::service::secret::ReadProtectedString(
+      HKEY_LOCAL_MACHINE, L"SOFTWARE\\bsafe\\Config", L"PairingSecret", "");
 
-  DWORD statusCode = 0, sz = sizeof(statusCode);
-  WinHttpQueryHeaders(hRequest, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
-                      WINHTTP_HEADER_NAME_BY_INDEX, &statusCode, &sz, WINHTTP_NO_HEADER_INDEX);
-  if (statusCode != 101) {
-    append_audit_log("ws_agent: upgrade rejected status=" + std::to_string(statusCode) + " (expected 101)", BsafeStructuredLog::Level::Warn);
-    set_manager_comm_error("WebSocket upgrade HTTP " + std::to_string(statusCode));
-    if ((statusCode == 401 || statusCode == 403) && !agentToken.empty()) {
-      append_audit_log("ws_agent: clearing stale AgentToken after " + std::to_string(statusCode) + " rejection", BsafeStructuredLog::Level::Warn);
-      delete_registry_value(HKEY_LOCAL_MACHINE, L"SOFTWARE\\bsafe\\Config", L"AgentToken");
+  bsafe::service::WsUpgradeRequest req;
+  req.server_url = server;
+  req.api_key = apiKey;
+  req.machine_id = machine;
+  req.agent_token = agentToken;
+  req.pairing_secret = pairingSecret;
+  req.protocol_version = kAgentProtocolVersion;
+  req.skip_cert_verify = bsafe::service::manager::ShouldSkipCertVerify();
+  bsafe::service::WsUpgradeResult up = bsafe::service::OpenManagerWebSocket(req);
+
+  if (!up.ws_handle) {
+    if (up.status_code == 0) {
+      // Pre-HTTP failure (DNS, TLS handshake, connect, etc.). The err
+      // string already carries the originating GetLastError() code.
+      append_audit_log("ws_agent: " + up.err, BsafeStructuredLog::Level::Warn);
+      return false;
     }
-    WinHttpCloseHandle(hRequest); WinHttpCloseHandle(hConnect); WinHttpCloseHandle(hSession);
+    if (up.status_code != 101) {
+      append_audit_log("ws_agent: upgrade rejected " + up.err + " (expected 101)",
+                       BsafeStructuredLog::Level::Warn);
+      set_manager_comm_error("WebSocket upgrade " + up.err);
+      // BENDOC Task 5 / 5f: route the upgrade response through the
+      // shared auth FSM. The legacy code only recognised "server has
+      // no record" here; the FSM now also classifies "Agent token
+      // invalid", "Agent token missing", and "has not enrolled" with
+      // the same registry-mutation policy as the HTTP heartbeat path
+      // (keep the token unless the manager has explicitly forgotten
+      // us). body_token is intentionally empty: WS upgrade failures
+      // do not carry a new token; even if they did, we have not yet
+      // proven the upgrade succeeded.
+      auth_state().Apply(static_cast<int>(up.status_code),
+                         up.response_body,
+                         /*body_token=*/std::string());
+      return false;
+    }
+    append_audit_log("ws_agent: " + up.err, BsafeStructuredLog::Level::Warn);
     return false;
   }
+  HINTERNET hWs = up.ws_handle;
+  HINTERNET hConnect = up.connection;
+  HINTERNET hSession = up.session;
 
-  HINTERNET hWs = WinHttpWebSocketCompleteUpgrade(hRequest, 0);
-  WinHttpCloseHandle(hRequest);
-  if (!hWs) {
-    append_audit_log("ws_agent: WinHttpWebSocketCompleteUpgrade failed err=" + std::to_string(GetLastError()), BsafeStructuredLog::Level::Warn);
-    WinHttpCloseHandle(hConnect); WinHttpCloseHandle(hSession);
-    return false;
-  }
-
-  // WINHTTP_OPTION_RECEIVE_TIMEOUT is unreliable for WebSocket operations;
-  // heartbeats are sent from a dedicated thread instead.
-  DWORD recvTimeout = 10000;
-  WinHttpSetOption(hWs, WINHTTP_OPTION_RECEIVE_TIMEOUT, &recvTimeout, sizeof(recvTimeout));
-
-  { std::lock_guard<std::mutex> lock(g_wsHandleMtx); g_wsHandle = hWs; }
+  // Publish the live WS handle for the duration of this function so the
+  // shutdown path can interrupt WinHttpWebSocketReceive cleanly. Cleared
+  // automatically when wsPublication leaves scope below; this guarantees
+  // the gate never holds a stale pointer past WinHttpCloseHandle(hWs).
+  bsafe::service::WsHandlePublication wsPublication(g_wsHandleGate, hWs);
 
   append_audit_log("ws_agent: WebSocket connected to " + server);
 
@@ -6375,16 +6663,17 @@ static bool ws_agent_loop(const std::string& server, const std::string& apiKey) 
               ws_send_text(hWs, errJson); }
           }
         } else if (type == "hello") {
-          std::string receivedToken = json_field(msg, "agent_token");
-          if (!receivedToken.empty()) {
-            set_registry_string(HKEY_LOCAL_MACHINE, L"SOFTWARE\\bsafe\\Config", L"AgentToken", receivedToken);
-            // SECURITY (W2.2): pairing secret is single-use. Once the manager
-            // has accepted it (proof: we just received an agent_token in the
-            // hello), wipe the secret from the registry so a stolen image
-            // cannot be replayed to claim the same machine identity.
-            set_registry_string(HKEY_LOCAL_MACHINE, L"SOFTWARE\\bsafe\\Config", L"PairingSecret", "");
-            append_audit_log("ws_agent: stored agent token from manager hello");
-          }
+          // BENDOC Task 5 / 5f: route the hello through the shared
+          // auth FSM. A WS hello carrying an agent_token is the
+          // semantic equivalent of a 2xx HTTP response carrying one
+          // (manager has accepted our identity); the FSM stores the
+          // token, clears any one-shot PairingSecret, and clears the
+          // sticky token-rejected flag if we had been in that state
+          // from an earlier failed attempt. We synthesize a 200
+          // status because the upgrade itself returned 101 and the
+          // hello is downstream of that successful handshake.
+          const std::string receivedToken = json_field(msg, "agent_token");
+          auth_state().Apply(200, msg, receivedToken);
           // SECURITY (D5): warn if the manager's protocol range no longer covers
           // this agent's version. Surfaces upgrade pressure in the audit log
           // long before the manager starts returning HTTP 426.
@@ -6414,11 +6703,11 @@ static bool ws_agent_loop(const std::string& server, const std::string& apiKey) 
   }
 
   wsAlive.store(false);
-  { std::lock_guard<std::mutex> lock(g_wsHandleMtx); g_wsHandle = nullptr; }
+  // wsPublication's destructor will clear the gate when this function
+  // returns; no explicit clear needed here.
   if (heartbeatThread.joinable()) heartbeatThread.join();
 
-  WinHttpWebSocketClose(hWs, WINHTTP_WEB_SOCKET_SUCCESS_CLOSE_STATUS, nullptr, 0);
-  WinHttpCloseHandle(hWs);
+  bsafe::service::CloseManagerWebSocket(hWs);
   WinHttpCloseHandle(hConnect);
   WinHttpCloseHandle(hSession);
   append_audit_log("ws_agent: WebSocket disconnected");
@@ -6484,61 +6773,77 @@ static void agent_comm_loop() {
       append_audit_log("ws_agent exception: unknown", BsafeStructuredLog::Level::Warn);
     }
 
-    // Fallback: HTTP polling
-    std::string hdr = build_agent_header_bundle(apiKey);
+    // Fallback: HTTP polling via ManagerTransport (encapsulates the
+    // header-bundle + HTTP-client boilerplate that used to be open-coded
+    // here). The transport snapshots cert policy at construction so
+    // calls below share a single skipCertVerify decision per iteration.
+    bsafe::service::ManagerTransport transport =
+        bsafe::service::ManagerTransport::BuildForCurrentRun(get_machine_id(), kAgentProtocolVersion);
     bool reachable = false;
     try {
       try_license_refresh_if_due();
       {
-        std::string resp, err;
-        if (post_json(server + "/api/heartbeat", build_heartbeat_json(), resp, err, hdr)) {
+        auto hb = transport.Heartbeat(build_heartbeat_json());
+        if (hb.ok) {
           reachable = true;
           touch_manager_heartbeat_ok_tick();
-          std::string tok = json_field(resp, "agent_token");
-          if (!tok.empty()) {
-            std::string cur = get_registry_string(HKEY_LOCAL_MACHINE, L"SOFTWARE\\bsafe\\Config", L"AgentToken", "");
-            if (tok != cur) {
-              set_registry_string(HKEY_LOCAL_MACHINE, L"SOFTWARE\\bsafe\\Config", L"AgentToken", tok);
-              append_audit_log("agent_comm: updated agent token from heartbeat response");
-            }
-          }
         } else {
-          append_audit_log("agent_comm heartbeat failed: " + err, BsafeStructuredLog::Level::Warn);
-          set_manager_comm_error(err);
-          // If the manager rejected the heartbeat with 401, the most likely
-          // cause is a stale AgentToken left over from a previous manager
-          // enrollment (reinstall, manager rebuild, etc.). Clear it and retry
-          // once so the agent can re-enroll cleanly.
-          if (err.find("401") != std::string::npos) {
-            std::string stale = get_registry_string(HKEY_LOCAL_MACHINE, L"SOFTWARE\\bsafe\\Config", L"AgentToken", "");
-            if (!stale.empty()) {
-              append_audit_log("agent_comm: clearing stale AgentToken after 401 and retrying", BsafeStructuredLog::Level::Warn);
-              delete_registry_value(HKEY_LOCAL_MACHINE, L"SOFTWARE\\bsafe\\Config", L"AgentToken");
-              hdr = build_agent_header_bundle(apiKey);
-              std::string resp2, err2;
-              if (post_json(server + "/api/heartbeat", build_heartbeat_json(), resp2, err2, hdr)) {
-                reachable = true;
-                touch_manager_heartbeat_ok_tick();
-                std::string tok = json_field(resp2, "agent_token");
-                if (!tok.empty()) {
-                  set_registry_string(HKEY_LOCAL_MACHINE, L"SOFTWARE\\bsafe\\Config", L"AgentToken", tok);
-                  append_audit_log("agent_comm: re-enrolled with fresh agent token after stale-token recovery");
-                }
-              } else {
-                append_audit_log("agent_comm: retry after stale-token clear also failed: " + err2, BsafeStructuredLog::Level::Warn);
-                set_manager_comm_error(err2);
-              }
-            }
+          append_audit_log("agent_comm heartbeat failed: " + hb.err,
+                           BsafeStructuredLog::Level::Warn);
+          set_manager_comm_error(hb.err);
+        }
+        // BENDOC Task 5: every manager response is interpreted by a
+        // single FSM that owns the token + pairing-secret policy. The
+        // FSM persists the new token, clears one-shot pairing secrets
+        // on successful enrolment, and either keeps or clears the
+        // AgentToken based on the manager's specific 401 reason. The
+        // duplicated copy of this logic in the WS hello path remains
+        // (for now) but will migrate to the same Apply() call in a
+        // follow-up; once both paths share this seam, the audit-log
+        // history of "did the agent rotate cleanly?" lives in one
+        // place and the manager-side string vocabulary is matched
+        // against in one place too.
+        const std::string body_token =
+            json_field(hb.response_body, "agent_token");
+        auth_state().Apply(static_cast<int>(hb.http_status),
+                           hb.response_body, body_token);
+        // RECOVERY: after the FSM has cleared a stale AgentToken in
+        // response to "server has no record", we want the very next
+        // heartbeat to go out as a fresh bootstrap (rather than wait
+        // for the next outer-loop tick). Rebuild the transport so
+        // BuildHeaderBundle re-reads the now-cleared registry and
+        // retry once. The retry's response is fed back through the
+        // FSM so a successful enrollment persists immediately. This
+        // chunk is a transport-level retry policy; the FSM only
+        // decides whether the registry mutation was warranted.
+        if (!hb.ok && hb.http_status == 401 &&
+            hb.response_body.find(
+                bsafe::service::auth::kFragServerHasNoRecord) !=
+                std::string::npos) {
+          transport = bsafe::service::ManagerTransport::BuildForCurrentRun(
+              get_machine_id(), kAgentProtocolVersion);
+          auto hb2 = transport.Heartbeat(build_heartbeat_json());
+          const std::string body_token2 =
+              json_field(hb2.response_body, "agent_token");
+          auth_state().Apply(static_cast<int>(hb2.http_status),
+                             hb2.response_body, body_token2);
+          if (hb2.ok) {
+            reachable = true;
+            touch_manager_heartbeat_ok_tick();
+          } else {
+            append_audit_log(
+                "agent_comm: bootstrap retry after server-no-record clear also failed: " +
+                    hb2.err,
+                BsafeStructuredLog::Level::Warn);
+            set_manager_comm_error(hb2.err);
           }
         }
       }
 
       if (reachable) {
-        std::string machine = get_machine_id();
-        std::string resp, err;
-        std::string pollUrl = server + "/api/commands/pending?machine=" + machine;
-        if (get_json(pollUrl, resp, err, hdr)) {
-          auto items = parse_json_array_items(resp);
+        auto poll = transport.PollPending();
+        if (poll.ok) {
+          auto items = parse_json_array_items(poll.response_body);
           for (const auto& item : items) {
             if (g_stopping.load()) break;
             std::string cmdId = json_field(item, "id");
@@ -6610,6 +6915,7 @@ static void WINAPI service_main(DWORD, LPWSTR*) {
 
   g_stopping.store(false);
   g_serviceStartTick = GetTickCount64();
+  register_default_observability();
   // Create the wake timer (manual-reset, unnamed). fResume=TRUE in SetWaitableTimer
   // will instruct the power manager to resume the system from sleep/hibernate when it fires.
   g_wakeTimer = CreateWaitableTimerW(nullptr, TRUE, nullptr);
@@ -6651,17 +6957,20 @@ static void WINAPI service_main(DWORD, LPWSTR*) {
     if (waiter.joinable()) waiter.join();
   };
   wake_notify_pipe_for_shutdown();
-  {
-    std::lock_guard<std::mutex> lock(g_wsHandleMtx);
-    if (g_wsHandle) {
-      WinHttpWebSocketClose(g_wsHandle, WINHTTP_WEB_SOCKET_ABORTED_CLOSE_STATUS, nullptr, 0);
-      WinHttpCloseHandle(g_wsHandle);
-      g_wsHandle = nullptr;
-    }
-  }
+  // Wake up any agent thread blocked in WinHttpWebSocketReceive by sending a
+  // graceful close frame on the live WS handle. Do NOT call WinHttpCloseHandle
+  // here: the receive loop's owner (ws_agent_loop) closes the handle itself
+  // when its loop unwinds; closing it from two threads is undefined behaviour
+  // (silent UB on most builds, but it has bitten us with intermittent
+  // ERROR_INVALID_HANDLE during stop). After WinHttpWebSocketClose the recv
+  // returns ERROR_SUCCESS with CLOSE_BUFFER_TYPE and the agent thread exits
+  // its loop, then we join below.
+  g_wsHandleGate.request_close();
   joinThread(g_notifyPipeThread);
   joinThread(g_pipeThread);
   joinThread(g_schedulerThread);
+  // Join the agent comm thread before update-check so any in-flight
+  // WinHTTP handles owned by ws_agent_loop are released by their owner first.
   joinThread(g_agentCommThread);
   joinThread(g_updateCheckThread);
 
@@ -6773,6 +7082,7 @@ int wmain(int argc, wchar_t** argv) {
       load_known_schedule_repos();
       g_stopping.store(false);
       g_serviceStartTick = GetTickCount64();
+      register_default_observability();
       g_wakeTimer = CreateWaitableTimerW(nullptr, TRUE, nullptr);
       g_pipeThread = std::thread(pipe_server_loop);
       g_notifyPipeThread = std::thread(notify_pipe_accept_loop);
@@ -6782,14 +7092,10 @@ int wmain(int argc, wchar_t** argv) {
       while (!g_stopping.load()) Sleep(250);
       wake_pipe_server_for_shutdown();
       wake_notify_pipe_for_shutdown();
-      {
-        std::lock_guard<std::mutex> lock(g_wsHandleMtx);
-        if (g_wsHandle) {
-          WinHttpWebSocketClose(g_wsHandle, WINHTTP_WEB_SOCKET_ABORTED_CLOSE_STATUS, nullptr, 0);
-          WinHttpCloseHandle(g_wsHandle);
-          g_wsHandle = nullptr;
-        }
-      }
+      // Soft-close the WS so the agent thread's receive loop exits cleanly.
+      // The owner thread closes the handle when it unwinds; calling
+      // WinHttpCloseHandle here would double-close (see service_main()).
+      g_wsHandleGate.request_close();
       if (g_notifyPipeThread.joinable()) g_notifyPipeThread.join();
       if (g_pipeThread.joinable()) g_pipeThread.join();
       if (g_schedulerThread.joinable()) g_schedulerThread.join();

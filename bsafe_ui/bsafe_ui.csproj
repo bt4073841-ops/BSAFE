@@ -27,12 +27,19 @@
   <PropertyGroup Condition="'$(Configuration)' == 'Release'">
     <SelfContained>true</SelfContained>
   </PropertyGroup>
-  <PropertyGroup Condition="'$(BSAFE_RECOVERY_MEDIA)' == 'true'">
-    <DefineConstants>$(DefineConstants);BSAFE_RECOVERY_MEDIA</DefineConstants>
-    <AssemblyName>bsafe_recovery_ui</AssemblyName>
-    <Product>BSAFE Recovery</Product>
-    <Description>BSAFE Recovery environment (WinPE / offline)</Description>
-  </PropertyGroup>
+  <!--
+    BENDOC Task 6 phase 4: the recovery-media build is no longer
+    a compile-time variant. Both hosts ship from one project that
+    always builds as bsafe_ui.dll / bsafe_ui.exe; BsafeUiMode picks
+    the right host at runtime (CLI flag / env var / WinPE registry /
+    process-name heuristic). The PE Builder packaging renames the
+    exe to bsafe_recovery_ui.exe and stages the RecoveryMedia
+    bootstrap scripts alongside it (tools/Stage-PeBuilderBundle.ps1
+    + tools/Build-RecoveryIso.ps1). The "Release Recovery"
+    configuration is kept as a CI / IDE convenience so
+    `dotnet build -c "Release Recovery"` still works during the
+    transition; it builds identical bits to plain "Release".
+  -->
   <ItemGroup>
     <PackageReference Include="System.Management" />
   </ItemGroup>
@@ -42,24 +49,6 @@
   <ItemGroup>
     <Content Include="Assets\banner-main.png">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
-    </Content>
-  </ItemGroup>
-  <ItemGroup Condition="'$(BSAFE_RECOVERY_MEDIA)' == 'true'">
-    <Content Include="RecoveryMedia\LoadUsbDrivers.cmd">
-      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
-      <TargetPath>LoadUsbDrivers.cmd</TargetPath>
-    </Content>
-    <Content Include="RecoveryMedia\LaunchRecoveryUi.vbs">
-      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
-      <TargetPath>LaunchRecoveryUi.vbs</TargetPath>
-    </Content>
-    <Content Include="RecoveryMedia\BootHidden.vbs">
-      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
-      <TargetPath>BootHidden.vbs</TargetPath>
-    </Content>
-    <Content Include="RecoveryMedia\LoadUsbDrivers.vbs">
-      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
-      <TargetPath>LoadUsbDrivers.vbs</TargetPath>
     </Content>
   </ItemGroup>
 </Project>

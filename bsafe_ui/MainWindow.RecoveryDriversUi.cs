@@ -1,4 +1,19 @@
-#if BSAFE_RECOVERY_MEDIA
+// BENDOC Task 6 phase 3: this MainWindow partial was historically
+// gated by `#if BSAFE_RECOVERY_MEDIA`. It is now compiled in BOTH
+// builds so the two assemblies are produced from one source set.
+//
+// Why this is safe in the standard agent build:
+//   - The standard build never calls `BuildRecoveryDriversSection`
+//     or `OnRecoveryDriversSectionShown`; the matching
+//     `RegisterSection("drivers", ...)` line in MainWindow.xaml.cs
+//     is still inside an `#if BSAFE_RECOVERY_MEDIA` block. The
+//     methods exist as dead code in standard mode.
+//   - All side-effecting operations route through
+//     `RecoveryEnvironment.RunSystemProcessArgvAsync`, which throws
+//     `InvalidOperationException` if called outside the recovery
+//     build (guard added in phase 3).
+//   - All added fields use the `_recoveryDrv*` prefix; no collision
+//     with any standard MainWindow partial.
 using System.IO;
 using System.Text;
 using System.Windows;
@@ -423,4 +438,3 @@ public partial class MainWindow
         ShowFeedbackOnDispatcher(code == 0 ? "drvload completed. Retry the hardware check or Ethernet settings on the Network tab." : "drvload failed; see output.", code != 0);
     }
 }
-#endif

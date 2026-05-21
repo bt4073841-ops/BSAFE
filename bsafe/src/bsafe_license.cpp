@@ -538,11 +538,21 @@ static bool http_post_json(const std::string& url, const std::string& body, bool
   WinHttpQueryHeaders(hReq, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
                       WINHTTP_HEADER_NAME_BY_INDEX, &sc, &ss, WINHTTP_NO_HEADER_INDEX);
   statusOut = sc;
+  // SAFETY: cap response body to prevent OOM on a malicious / misbehaving
+  // license / portal server. License responses (activation JSON, JWT, error
+  // detail) are well under 256 KiB in practice. 4 MiB is generous.
+  constexpr size_t kMaxLicenseRespBytes = 4 * 1024 * 1024;
   DWORD ba = 0;
   while (WinHttpQueryDataAvailable(hReq, &ba) && ba > 0) {
-    std::vector<char> buf(ba);
+    if (respBodyOut.size() >= kMaxLicenseRespBytes) {
+      errorOut = "License server response exceeded the 4 MiB safety cap; truncating.";
+      break;
+    }
+    DWORD remaining = (DWORD)((std::min<size_t>)(ba, kMaxLicenseRespBytes - respBodyOut.size()));
+    std::vector<char> buf(remaining);
     DWORD rd = 0;
-    WinHttpReadData(hReq, buf.data(), ba, &rd);
+    if (!WinHttpReadData(hReq, buf.data(), remaining, &rd)) break;
+    if (rd == 0) break;
     respBodyOut.append(buf.data(), rd);
   }
   WinHttpCloseHandle(hReq);
@@ -580,6 +590,16 @@ static bool http_get_text(const std::string& url, bool skipCertVerify,
                                    WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
   if (!hSession) { errorOut = "WinHttpOpen failed."; return false; }
   WinHttpSetTimeouts(hSession, 5000, 10000, 10000, 10000);
+  // Match http_post_json: opt in to TLS 1.2/1.3 explicitly. Without this,
+  // Windows may negotiate older protocols (TLS 1.0/1.1) which are deprecated
+  // and rejected by modern license / portal endpoints.
+  {
+    DWORD sp = WINHTTP_FLAG_SECURE_PROTOCOL_TLS1_2;
+#if defined(WINHTTP_FLAG_SECURE_PROTOCOL_TLS1_3)
+    sp |= WINHTTP_FLAG_SECURE_PROTOCOL_TLS1_3;
+#endif
+    WinHttpSetOption(hSession, WINHTTP_OPTION_SECURE_PROTOCOLS, &sp, sizeof(sp));
+  }
   HINTERNET hConn = WinHttpConnect(hSession, host, uc.nPort, 0);
   if (!hConn) { WinHttpCloseHandle(hSession); errorOut = "WinHttpConnect failed."; return false; }
   DWORD rf = (uc.nScheme == INTERNET_SCHEME_HTTPS) ? WINHTTP_FLAG_SECURE : 0;
@@ -610,11 +630,19 @@ static bool http_get_text(const std::string& url, bool skipCertVerify,
   WinHttpQueryHeaders(hReq, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
                       WINHTTP_HEADER_NAME_BY_INDEX, &sc, &ss, WINHTTP_NO_HEADER_INDEX);
   statusOut = sc;
+  // Same body cap as http_post_json: bound license/portal response body.
+  constexpr size_t kMaxLicenseRespBytes = 4 * 1024 * 1024;
   DWORD ba = 0;
   while (WinHttpQueryDataAvailable(hReq, &ba) && ba > 0) {
-    std::vector<char> buf(ba);
+    if (respBodyOut.size() >= kMaxLicenseRespBytes) {
+      errorOut = "License server response exceeded the 4 MiB safety cap; truncating.";
+      break;
+    }
+    DWORD remaining = (DWORD)((std::min<size_t>)(ba, kMaxLicenseRespBytes - respBodyOut.size()));
+    std::vector<char> buf(remaining);
     DWORD rd = 0;
-    WinHttpReadData(hReq, buf.data(), ba, &rd);
+    if (!WinHttpReadData(hReq, buf.data(), remaining, &rd)) break;
+    if (rd == 0) break;
     respBodyOut.append(buf.data(), rd);
   }
   WinHttpCloseHandle(hReq);

@@ -1,5 +1,6 @@
 #include "args.h"
 #include "bsafe_common.h"
+#include "bsafe_corr.h"  // BENDOC Task 8e: CLI-side correlation id seam.
 #include "bsafe_format.h"
 #include "bsafe_log.h"
 #include "bsafe_machine_output.h"
@@ -30,6 +31,7 @@
 #endif
 
 #include <iostream>
+#include <memory>
 #include <sstream>
 #include <stdexcept>
 #include <cstdio>
@@ -206,9 +208,37 @@ int main(int argc, char** argv) {
   std::cerr.setf(std::ios::unitbuf);
 
   Args a;
+  // Defer Scope construction until after ParseArgs so we can adopt the
+  // caller-supplied --op-id / BSAFE_OP_ID env var when present. unique_ptr
+  // gives the Scope process-lifetime tied to the try-block boundary; we do
+  // NOT want it constructed before ParseArgs because that would force every
+  // invocation to start with a generated id even when the caller already
+  // has one.
+  std::unique_ptr<bsafe::corr::Scope> opScope;
   try {
     a = ParseArgs(argc, argv);
     Recovery::SetRepoPasswordSourceForBst(a.passwordSource);
+
+    // Install the correlation-id scope as early as possible so every log
+    // line (including the ones emitted while resolving the repo, license,
+    // and plan below) carries it. Three cases:
+    //   * Caller passed --op-id or set BSAFE_OP_ID: adopt it. This is the
+    //     primary BENDOC Task 8 path; the service IPC scope, the GUI
+    //     button-click handler, or the manager remote command supplies a
+    //     stable id and we pin it for the whole process.
+    //   * Neither was supplied: generate one. Even a one-off `bsafe.exe
+    //     diag` from a developer's shell ends up with a coherent id in
+    //     its own logs and on any --telemetry KEY OP_ID line we emit
+    //     below, which makes after-the-fact triage easier.
+    if (!a.opId.empty()) {
+      opScope = std::make_unique<bsafe::corr::Scope>(a.opId);
+    } else {
+      opScope = std::make_unique<bsafe::corr::Scope>();
+    }
+    // Emit the id over the telemetry channel so the parent (service or
+    // GUI) can record what id this child actually ran with even when the
+    // parent did not supply one. Cheap: a single KEY line at startup.
+    if (a.telemetryOutput) Machine::key(true, "OP_ID", bsafe::corr::Current());
 
 #ifdef BSAFE_RECOVERY_PE
     // Dedicated PE recovery build: always run in recovery policy mode.

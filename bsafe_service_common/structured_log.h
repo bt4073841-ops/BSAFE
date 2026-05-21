@@ -15,6 +15,8 @@
 #include <windows.h>
 #endif
 
+#include "bsafe_corr.h"
+
 namespace BsafeStructuredLog {
 
 enum class Level { Debug, Info, Warn, Error };
@@ -88,6 +90,24 @@ inline void write_line(
   line << ",\"pid\":" << (unsigned long)GetCurrentProcessId()
        << ",\"tid\":" << (unsigned long)GetCurrentThreadId();
 #endif
+  // Auto-attach the current correlation id (BENDOC Task 8). When a
+  // bsafe::corr::Scope is active on this thread every log line picks
+  // up its id automatically; threads outside a Scope emit no opId
+  // field so a grep can distinguish "explicitly correlated" lines
+  // from incidental background output without producing false hits.
+  // An opId explicitly passed via extra_fields takes precedence over
+  // the thread-local value so callers can deliberately stamp a
+  // foreign id (e.g. when replaying or proxying an operation).
+  bool extra_has_op_id = false;
+  for (const auto& kv : extra_fields) {
+    if (kv.first == "opId") { extra_has_op_id = true; break; }
+  }
+  if (!extra_has_op_id) {
+    const std::string& cur = bsafe::corr::Current();
+    if (!cur.empty()) {
+      line << ",\"opId\":\"" << json_escape(cur) << "\"";
+    }
+  }
   for (const auto& kv : extra_fields) {
     line << ",\"" << json_escape(kv.first) << "\":\"" << json_escape(kv.second) << "\"";
   }

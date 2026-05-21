@@ -220,6 +220,17 @@ struct Args {
   // restoring to identical hardware where no DHR is actually needed.
   bool dhrAllowNoDrivers = false;
 
+  // Correlation id propagated from the caller (service IPC scope, GUI button
+  // click, manager remote command) so a single grep of the same id stitches
+  // together UI events, service audit log, CLI stdout/stderr, and any
+  // downstream HTTP/WS body the CLI later emits. Optional; if empty,
+  // `main()` falls back to the `BSAFE_OP_ID` environment variable and, as a
+  // last resort, generates a fresh id so even ad-hoc invocations end up in
+  // logs with a coherent opId. See `bsafe::corr` (bsafe_service_common/
+  // bsafe_corr.h) and `docs/developer/SERVICE_ARCHITECTURE.md` ("Correlation
+  // IDs"). BENDOC Task 8e.
+  std::string opId;
+
   bool help = false;
 };
 

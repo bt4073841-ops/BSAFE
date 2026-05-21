@@ -8,6 +8,17 @@ namespace Engine { struct Reporter; }
 // If runTs/runMachine are provided, they are used for manifest naming (needed for disk backup).
 // If updateLatest is true, repo "latest" pointer is updated in bsafe.bst.
 // If outManifest is non-null, receives the final manifest filename (relative to <repo>\manifests).
+//
+// suppressFinalResultLine (Audit C3 follow-up): when true the per-volume
+// implementation does NOT emit a terminal `RESULT\tOK` telemetry line on
+// success. Callers that drive multi-volume or whole-disk backups
+// (`cmd_backup` multi-volume branch, `cmd_backup_disk`) set this to true
+// so they can emit exactly one consolidated `RESULT` (OK / PARTIAL / FAIL)
+// at the end of the whole operation. Per-volume completion is still
+// surfaced as an informational `VOLUME_RESULT\tOK\t<label>` line so
+// operators can see progress in the raw telemetry stream. Single-volume
+// `bsafe backup` callers leave the default (false) and continue to emit
+// the terminal `RESULT\tOK` themselves.
 int backup_one_volume_internal(const Args& args,
                               const std::wstring& volumeRoot,
                               const std::wstring& volumeLabelForName,
@@ -15,7 +26,8 @@ int backup_one_volume_internal(const Args& args,
                               const std::wstring* runMachine,
                               bool updateLatest,
                               fs::path* outManifest,
-                              Engine::Reporter* reporter = nullptr);
+                              Engine::Reporter* reporter = nullptr,
+                              bool suppressFinalResultLine = false);
 
 // Checks that the repo destination has enough free space for the estimated backup size.
 // Throws std::runtime_error with a descriptive message if space is insufficient.
