@@ -610,7 +610,20 @@ public partial class MainWindow : Window
             root.Background = new SolidColorBrush(System.Windows.Media.Color.FromArgb(255, 16, 18, 36));
         }
 
+        // Top-bar layout. Four columns:
+        //   0  Auto   logo
+        //   1  Auto   nav row (always gets its natural width so all
+        //              tabs are visible; previous layout gave this a
+        //              * star and the status pills' Auto column would
+        //              squeeze it whenever the manager error message
+        //              became long, pushing every nav button except
+        //              "Backup" off-screen)
+        //   2  *      flexible spacer
+        //   3  Auto   status pills (license + manager) -- pills clamp
+        //              their text width below so this column cannot
+        //              run away again even when reading a long error
         var topBar = new Grid();
+        topBar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         topBar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         topBar.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         topBar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -627,7 +640,7 @@ public partial class MainWindow : Window
             var powerRow = BuildRecoveryPowerButtons();
             if (powerRow is FrameworkElement powerFe)
                 powerFe.HorizontalAlignment = System.Windows.HorizontalAlignment.Right;
-            Grid.SetColumn(powerRow, 2);
+            Grid.SetColumn(powerRow, 3);
             topBar.Children.Add(powerRow);
         }
 
@@ -659,6 +672,19 @@ public partial class MainWindow : Window
         topBar.Children.Add(navRow);
 
         var statusArea = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+        // Clamp the badge texts so a long manager error message can
+        // never grow the status column wider than this; the full text
+        // still surfaces via the tooltip set in RefreshManagerStatusAsync /
+        // ApplyTopBarLicenseVisual. 280 px gives roughly 50-60 chars
+        // of ellipsised "Manager: connecting... - HTTP 401: Agent ..."
+        // which is enough for an at-a-glance status while keeping every
+        // navigation tab visible at 1024 px width.
+        _topBarLicenseText.MaxWidth = 200;
+        _topBarLicenseText.TextTrimming = TextTrimming.CharacterEllipsis;
+        _topBarLicenseText.TextWrapping = TextWrapping.NoWrap;
+        _managedStatusText.MaxWidth = 280;
+        _managedStatusText.TextTrimming = TextTrimming.CharacterEllipsis;
+        _managedStatusText.TextWrapping = TextWrapping.NoWrap;
         _licenseStatusBadge.Padding = new Thickness(10, 5, 10, 5);
         _licenseStatusBadge.CornerRadius = new CornerRadius(6);
         _licenseStatusBadge.BorderThickness = new Thickness(1);
@@ -682,7 +708,7 @@ public partial class MainWindow : Window
             // meaningful to show; hide them entirely.
             statusArea.Visibility = Visibility.Collapsed;
         }
-        Grid.SetColumn(statusArea, 2);
+        Grid.SetColumn(statusArea, 3);
         topBar.Children.Add(statusArea);
 
         // BENDOC Task 6 phase 4: top bar padding/background differ

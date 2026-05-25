@@ -103,6 +103,17 @@ public partial class MainWindow
     // ── Manager fields ──────────────────────────────────────────────────
     private readonly TextBox _managerUrlBox = new() { Text = "https://localhost:8443" };
     private readonly PasswordBox _managerApiKeyBox = new();
+    // Optional one-time enrollment ticket. Two situations need it:
+    //   1. The Manager is configured with BSAFE_ENROLLMENT_POLICY=pairing-required (strict mode),
+    //      in which case TOFU enrollment is rejected and the agent must present a fresh secret
+    //      issued by the Manager admin via POST /api/agents/enroll.
+    //   2. The agent's existing AgentToken is in the TokenRejectedNeedsOperator state (auth_state.h):
+    //      the Manager admin rotated, the agent's token is now invalid, and recovery requires a
+    //      newly-issued pairing secret. Prior to this field, recovery required dropping to a CLI
+    //      "bsafe set-server --pairing-secret <key>" which most operators do not know about.
+    // Leave empty when running against a TOFU-mode Manager (the default) and not in token-rejected
+    // recovery; cmd_set_server treats the empty input as "do not touch the existing PairingSecret".
+    private readonly PasswordBox _managerPairingSecretBox = new();
     private readonly CheckBox _managerIgnoreCertCheck = new()
     {
         Content = new TextBlock
@@ -199,6 +210,16 @@ public partial class MainWindow
                 _managerPlanNoteText,
                 Labeled("Manager URL", StyledInput(_managerUrlBox)),
                 Labeled("Connection Key", PasswordWithReveal(_managerApiKeyBox)),
+                Labeled("Pairing Secret (optional, leave blank for typical TOFU enrollment)",
+                    PasswordWithReveal(_managerPairingSecretBox)),
+                new TextBlock
+                {
+                    Text = "Only required when the Manager runs in 'pairing-required' mode, or when the operator needs to recover a rejected agent token after rotating it on the Manager. For a typical Manager, leave this field empty.",
+                    FontSize = 11,
+                    TextWrapping = TextWrapping.Wrap,
+                    Margin = new Thickness(0, 2, 0, 0),
+                    Foreground = new SolidColorBrush(System.Windows.Media.Color.FromArgb(180, 130, 140, 170))
+                },
                 Labeled("Manager HTTPS / TLS", _managerIgnoreCertCheck),
                 Row(
                     BtnSub("Save", async (_, _) => await SaveManagerSettingsAsync()),
@@ -1580,6 +1601,7 @@ public partial class MainWindow
     {
         var url = _managerUrlBox.Text?.Trim() ?? string.Empty;
         var apiKey = _managerApiKeyBox.Password?.Trim() ?? string.Empty;
+        var pairingSecret = _managerPairingSecretBox.Password?.Trim() ?? string.Empty;
         var ignoreCert = _managerIgnoreCertCheck.IsChecked == true;
 
         if (string.IsNullOrWhiteSpace(url))
@@ -1598,6 +1620,7 @@ public partial class MainWindow
 
         var cliArgs = $"set-server --server-url \"{EscapeCliArg(url)}\"";
         if (!string.IsNullOrWhiteSpace(apiKey)) cliArgs += $" --api-key \"{EscapeCliArg(apiKey)}\"";
+        if (!string.IsNullOrWhiteSpace(pairingSecret)) cliArgs += $" --pairing-secret \"{EscapeCliArg(pairingSecret)}\"";
         if (ignoreCert) cliArgs += " --dont-verify-cert";
 
         var (ok, message) = await ExecuteIpcWithDetailAsync("run_cli", new() { ["args"] = cliArgs });
@@ -1609,6 +1632,12 @@ public partial class MainWindow
             : System.Windows.Media.Color.FromArgb(230, 248, 113, 113));
         AppendOutput(ok ? $"[{DateTime.Now:T}] [manager] Manager settings saved." : $"[{DateTime.Now:T}] [manager] Save failed: {message}");
         ShowFeedbackOnDispatcher(ok ? "Manager settings saved." : (friendlyError ?? "Manager settings save failed. Check the Logs tab for details."), !ok);
+        // Pairing secret is single-use; the agent service wipes it as soon as the manager
+        // accepts the bootstrap. Always clear the input field after save (success OR failure):
+        // - on success, the field would otherwise hold a now-consumed credential
+        // - on failure, leaving it visible would tempt the operator to "retry with the same
+        //   secret" even though the manager may have already consumed/invalidated it
+        if (ok) _managerPairingSecretBox.Password = string.Empty;
         if (ok) _ = RefreshManagerStatusAsync();
     }
 
@@ -1688,6 +1717,7 @@ public partial class MainWindow
         await ExecuteIpcAsync("run_cli", new() { ["args"] = "unset-server" });
         _managerUrlBox.Text = string.Empty;
         _managerApiKeyBox.Password = string.Empty;
+        _managerPairingSecretBox.Password = string.Empty;
         _managerIgnoreCertCheck.IsChecked = false;
         _managerStatusText.Text = "Manager settings cleared.";
         _managerStatusText.Foreground = new SolidColorBrush(System.Windows.Media.Color.FromArgb(200, 160, 170, 195));
@@ -1758,7 +1788,11 @@ public partial class MainWindow
     {
         _managed = enrolled;
         _managedStatusBadge.Visibility = enrolled ? Visibility.Visible : Visibility.Collapsed;
-        if (!enrolled) return;
+        if (!enrolled)
+        {
+            _managedStatusBadge.ToolTip = null;
+            return;
+        }
 
         if (online)
         {
@@ -1766,6 +1800,7 @@ public partial class MainWindow
             _managedStatusText.Foreground = new SolidColorBrush(System.Windows.Media.Color.FromArgb(245, 110, 231, 183));
             _managedStatusBadge.Background = new SolidColorBrush(System.Windows.Media.Color.FromArgb(255, 20, 32, 38));
             _managedStatusBadge.BorderBrush = new SolidColorBrush(System.Windows.Media.Color.FromArgb(180, 52, 211, 153));
+            _managedStatusBadge.ToolTip = "Agent is connected to the Manager and last heartbeat was successful.";
         }
         else
         {
@@ -1773,7 +1808,62 @@ public partial class MainWindow
             _managedStatusText.Foreground = new SolidColorBrush(System.Windows.Media.Color.FromArgb(245, 230, 190, 120));
             _managedStatusBadge.Background = new SolidColorBrush(System.Windows.Media.Color.FromArgb(255, 28, 24, 18));
             _managedStatusBadge.BorderBrush = new SolidColorBrush(System.Windows.Media.Color.FromArgb(200, 220, 150, 60));
+            _managedStatusBadge.ToolTip = "Agent has a Manager URL configured but has not heartbeated successfully yet.";
         }
+    }
+
+    // Reduce a long Manager error message to a single human-readable
+    // word so it always fits in the top-bar status pill. Falls back to
+    // a generic "error" so an unmatched message still surfaces a state.
+    // The original full error is shown in the badge tooltip and in the
+    // Manage tab so this label only has to be glanceable, not detailed.
+    private static string SummarizeManagerError(string err)
+    {
+        if (string.IsNullOrWhiteSpace(err)) return "connecting...";
+        var lower = err.ToLowerInvariant();
+        // Authentication / enrollment failures: the agent has not been
+        // issued a pairing secret or its token is rejected.
+        if (lower.Contains("401") || lower.Contains("agent token missing") ||
+            lower.Contains("pairing secret") || lower.Contains("unauthorized"))
+        {
+            return "not enrolled (auth)";
+        }
+        if (lower.Contains("403") || lower.Contains("forbidden"))
+        {
+            return "not enrolled (forbidden)";
+        }
+        if (lower.Contains("404") || lower.Contains("not found"))
+        {
+            return "endpoint not found";
+        }
+        if (lower.Contains("certificate") || lower.Contains("tls") || lower.Contains("ssl"))
+        {
+            return "TLS error";
+        }
+        if (lower.Contains("timed out") || lower.Contains("timeout"))
+        {
+            return "timeout";
+        }
+        if (lower.Contains("name resolution") || lower.Contains("dns") ||
+            lower.Contains("no such host") || lower.Contains("could not resolve"))
+        {
+            return "DNS error";
+        }
+        if (lower.Contains("connection refused") || lower.Contains("connect failed") ||
+            lower.Contains("unreachable") || lower.Contains("network"))
+        {
+            return "network error";
+        }
+        if (lower.Contains("5") && (lower.Contains("500") || lower.Contains("502") ||
+                                     lower.Contains("503") || lower.Contains("504")))
+        {
+            return "server error";
+        }
+        // Fall back to a trimmed version of the message instead of just
+        // "error" so the operator still sees something specific in the
+        // pill itself when none of the known categories match.
+        var trimmed = err.Trim();
+        return trimmed.Length > 28 ? trimmed.Substring(0, 25) + "..." : trimmed;
     }
 
     private static void ApplyManagerSkipCertCheckboxFromRegistry(CheckBox checkBox)
@@ -1815,8 +1905,14 @@ public partial class MainWindow
             ApplyManagedStatusVisual(hasManager, managerOnline);
             if (hasManager && !managerOnline && !string.IsNullOrWhiteSpace(managerLastError))
             {
-                var shortErr = managerLastError.Length > 72 ? managerLastError.Substring(0, 69) + "..." : managerLastError;
-                _managedStatusText.Text = "Manager: connecting... - " + shortErr;
+                // Keep the visible pill label short so it cannot push
+                // the navigation tabs off-screen. Common failure modes
+                // get a single-word summary (Auth / Network / Server)
+                // that maps to the operator's likely next action; the
+                // raw error stays in the tooltip for diagnosis.
+                var label = SummarizeManagerError(managerLastError);
+                _managedStatusText.Text = "Manager: " + label;
+                _managedStatusBadge.ToolTip = managerLastError;
             }
             if (!string.IsNullOrWhiteSpace(_lastManagerUrl))
                 _managerUrlBox.Text = _lastManagerUrl;

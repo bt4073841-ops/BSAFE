@@ -262,6 +262,13 @@ int main(int argc, char** argv) {
       if (a.volume.empty() && !p.volume.empty()) a.volume = p.volume;
       a.planType = p.type;
       a.encrypt = p.encrypt;
+      // Audit W5.4: Saving a plan with encrypt=false IS an explicit operator choice in the
+      // Agent/Manager wizard and is the moral equivalent of CLI --allow-plaintext. Propagate it
+      // here so the W5.4 "refuse new plaintext repo" guard in cmd_backup / cmd_backup_disk does
+      // not fire on the very first run of a plaintext plan against a fresh repo. cmd_backup
+      // performs the same propagation when it re-resolves the plan, but doing it here covers any
+      // future callers that rely on main.cpp's pre-dispatch plan resolution.
+      if (!p.encrypt) a.allowPlaintextRepo = true;
       a.noVss = p.noVss;
       if (!a.keepDaysExplicit) {
         a.keepDays = p.keepDays;

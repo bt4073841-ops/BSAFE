@@ -125,7 +125,17 @@ Args ParseArgs(int argc, char** argv) {
     else if (k == "--usn") a.usnBackup = true;
     else if (k == "--synthetic-full-every") a.syntheticFullEvery = (uint32_t)parse_u64(widen(need("--synthetic-full-every")));
     else if (k == "--encrypt") { a.encrypt = true; a.encryptSpecified = true; }
-    else if (k == "--no-encrypt") { a.encrypt = false; a.encryptSpecified = true; }
+    else if (k == "--no-encrypt") {
+      a.encrypt = false;
+      a.encryptSpecified = true;
+      // Audit W5.4: An explicit --no-encrypt IS the operator's acknowledgment that they want a
+      // plaintext repo. The double-confirmation via --allow-plaintext was a CLI UX papercut that
+      // surfaced as a hard failure in the Agent/Manager UIs when the user chose "do not encrypt"
+      // in the wizard. We now treat explicit opt-out as implicit allow-plaintext. The legacy
+      // safety net (refuse to create a plaintext repo) still fires when neither --encrypt nor
+      // --no-encrypt is passed, which catches the genuine "operator forgot a flag" mistake.
+      a.allowPlaintextRepo = true;
+    }
     else if (k == "--allow-plaintext") a.allowPlaintextRepo = true;
     else if (k == "--password") a.passwordSource = need("--password");
     else if (k == "--recovery-escrow" || k == "--escrow-file") {
@@ -490,14 +500,19 @@ OPTIONAL:
                      including it in the new manifest. Defense-in-depth against silent pack
                      corruption; adds a read per dedup hit.
   --encrypt      Store chunk payloads encrypted at rest (AES-256-GCM). Requires --password.
-                 Audit W5.4: From v1.1, NEW repos require either --encrypt or --allow-plaintext
-                 (encryption is the recommended default). Existing repos are unaffected.
-  --no-encrypt   Force a plaintext repo even if a higher-level wrapper passed --encrypt.
-                 Still requires --allow-plaintext when creating a new repo.
+                 Audit W5.4: From v1.1, NEW repos default to encrypted. If the operator passes
+                 neither --encrypt nor --no-encrypt, BSAFE refuses to create a new plaintext
+                 repo (use --allow-plaintext to override that single case). Existing repos are
+                 unaffected.
+  --no-encrypt   Explicitly choose plaintext for a NEW repo (overrides any --encrypt that a
+                 wrapper script may have passed). Because this is an explicit operator choice,
+                 it implies --allow-plaintext: backups will run without the additional
+                 confirmation flag.
   --allow-plaintext
-                 Acknowledge that you really do want a plaintext repo. Required only when
-                 creating a NEW repo without --encrypt from the CLI. Backups run via a saved
-                 plan with encryption disabled imply this automatically. Existing plaintext repos keep working.
+                 Acknowledge that you really do want a plaintext repo. Only required when
+                 the operator passed NO encryption flag at all and the destination is a new
+                 repo. Implicit when --no-encrypt is passed or when a saved plan stores
+                 encrypt=false. Existing plaintext repos keep working without the flag.
   --password S   Password: env:VARNAME, file:path, stdin, or literal (e.g. --password mysecret)
   --delta      Write delta-chain manifests (smaller incrementals). Restore will replay chain (or a synthetic full if present).
   --usn        Use NTFS USN journal to limit reads/hashes to changed files (NTFS only; falls back when unavailable)

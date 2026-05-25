@@ -643,6 +643,21 @@ int cmd_set_server(const Args& args) {
       std::cout << "\n  Agent registered successfully.\n";
     }
 
+    // Persist the agent_token returned by the manager from this bootstrap call.
+    // Without this step, `write_machine_server_config(cfg)` below would see an
+    // empty `cfg.agentToken` (because the URL-match preservation block on lines
+    // 605-620 only carries an EXISTING token forward) and would actively DELETE
+    // the AgentTokenEnc registry value. The service heartbeat would then have
+    // to re-enroll from scratch on its next pump. That is merely wasteful under
+    // the default TOFU manager policy but is an outright failure under
+    // BSAFE_ENROLLMENT_POLICY=pairing-required, where TOFU re-enrollment is
+    // not permitted -- only the explicit pairing flow mints tokens. Capturing
+    // the token here makes set-server an atomic "registered, ready, no extra
+    // enrollment round trip required" operation for both policies.
+    if (!reg.agentToken.empty()) {
+      cfg.agentToken = reg.agentToken;
+    }
+
     // Write config only after successful connection.
     // Always write to HKLM so the service has Manager URL, API key, and skip-cert for all communication.
     if (!write_machine_server_config(cfg))

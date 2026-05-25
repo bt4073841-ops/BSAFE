@@ -554,13 +554,17 @@ int cmd_backup_disk(const Args& args) {
 
   // Disk backups must honor encryption at rest just like volume backups.
   // If the repo is already encrypted, require --password and encrypt all disk/partition manifests too.
-  // Audit W5.4: refuse to create a new plaintext disk-backup repo without explicit opt-in.
+  // Audit W5.4: refuse to create a new plaintext disk-backup repo only when the operator made NO
+  // encryption choice at all. Explicit --no-encrypt (args.cpp now sets allowPlaintextRepo) and
+  // saved plans with encrypt=false (cmd_backup re-propagates allowPlaintextRepo) are honored
+  // without an additional confirmation flag.
   if (!args.encrypt && !IsRepoEncrypted(repoRoot) && !args.allowPlaintextRepo && IsNewRepo(repoRoot)) {
     throw std::runtime_error(
         "Refusing to create a new plaintext repo. From v1.1, BSAFE creates encrypted repos "
         "by default so customer disk images are protected at rest on the destination. To "
-        "proceed, either: (a) pass --encrypt --password env:VAR (or file:path/stdin), or "
-        "(b) pass --allow-plaintext to acknowledge that you really do want plaintext storage.");
+        "proceed, either: (a) pass --encrypt --password env:VAR (or file:path/stdin), "
+        "(b) pass --no-encrypt to explicitly choose plaintext, or "
+        "(c) pass --allow-plaintext to acknowledge that you really do want plaintext storage.");
   }
   DecryptionKeyGuard keyGuard;
   const std::array<uint8_t, 32>* encryptionKeyPtr = nullptr;

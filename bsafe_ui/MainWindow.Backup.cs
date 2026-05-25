@@ -52,6 +52,21 @@ public partial class MainWindow
         TextWrapping = TextWrapping.Wrap,
         Margin = new Thickness(0, 2, 0, 0)
     };
+    // Shown ONLY when the encrypt checkbox is checked. Tells the operator that
+    // at-rest encryption has a measurable cost across backup / restore / gc /
+    // repack and that placing the repo at a physically- or access-controlled
+    // destination is usually a better trade-off when both options are
+    // available. The encrypt option is still here for the cases that
+    // genuinely need it (offsite NAS, compliance, shared bucket, etc.).
+    private readonly TextBlock _planEncryptPerfWarning = new()
+    {
+        Text = "Heads up: encryption-at-rest adds CPU and I/O cost to every backup, restore, garbage-collect and repack run, and the password becomes a recovery dependency you must protect separately. Where practical, prefer storing the repo at a secure / access-controlled destination (locked NAS, restricted SMB share, BitLocker volume, etc.) rather than relying on encrypted chunk files. Keep this enabled when the destination cannot be trusted on its own.",
+        FontSize = 11,
+        Foreground = new SolidColorBrush(System.Windows.Media.Color.FromArgb(255, 251, 191, 36)),
+        TextWrapping = TextWrapping.Wrap,
+        Margin = new Thickness(0, 4, 0, 0),
+        Visibility = Visibility.Collapsed
+    };
     private readonly ComboBox _planVolumeCombo = new() { MinWidth = 120 };
     private readonly ListBox _planVolumeList = new() { MinHeight = 50, MaxHeight = 80, SelectionMode = SelectionMode.Single };
     private readonly List<string> _selectedVolumes = new();
@@ -159,6 +174,7 @@ public partial class MainWindow
                 WithTopMargin(Labeled("Plan Type", StyledInput(_planTypeBox)), 6),
                 WithTopMargin(Labeled("Keep Days", StyledInput(_planDaysBox)), 6),
                 WithTopMargin(Row(_planEncryptCheck), 6),
+                WithTopMargin(_planEncryptPerfWarning, 4),
                 WithTopMargin(Labeled("Encryption password (stored in Windows Credential Manager for scheduled runs)", PasswordWithReveal(_planEncryptPassword)), 4),
                 WithTopMargin(_planEncryptValidationMessage, 2),
                 WithTopMargin(BuildVolumeSelectionPanel(), 6),
@@ -226,6 +242,10 @@ public partial class MainWindow
         _planEncryptPassword.PasswordChanged += (_, _) => UpdateEncryptPasswordValidationMessage();
         _planEncryptCheck.Checked += (_, _) => UpdateEncryptPasswordValidationMessage();
         _planEncryptCheck.Unchecked += (_, _) => UpdateEncryptPasswordValidationMessage();
+        // Do NOT eager-init the validation message here: BuildBackupSection runs FIRST during
+        // MainWindow ctor (before _backupFlow exists), and UpdateEncryptPasswordValidationMessage
+        // calls into UpdateBackupWizardFooter -> _backupFlow.RefreshChrome which would NRE.
+        // ClearPlanForm() already initializes the message when the user opens the plan form.
         _planNameBox.TextChanged += (_, _) => UpdateBackupWizardFooter();
         _planDaysBox.TextChanged += (_, _) => UpdateBackupWizardFooter();
         _planTypeBox.SelectionChanged += (_, _) => UpdateBackupWizardFooter();
@@ -353,13 +373,126 @@ public partial class MainWindow
             Margin = new Thickness(2, 0, 0, 12),
             TextWrapping = TextWrapping.Wrap
         });
-        sp.Children.Add(BtnSub("Skip to saved plans", async (_, _) =>
+
+        // Quick-glance info card so the landing step is not just an
+        // intro paragraph + one button (which previously left a tall
+        // empty area under the breadcrumb). Surfaces machine name,
+        // number of fixed volumes, and any existing plan count so the
+        // operator can decide between "new plan" (Next) and "go to
+        // existing plans" (Skip) without leaving this step.
+        sp.Children.Add(BuildBackupLandingInfoCard());
+
+        var actionRow = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Margin = new Thickness(2, 4, 0, 0)
+        };
+        actionRow.Children.Add(BtnSub("Skip to saved plans", async (_, _) =>
         {
             ShowPlanListView();
             await LoadDestinationsAsync();
             await ListPlansAsync();
         }));
+        sp.Children.Add(actionRow);
         return sp;
+    }
+
+    // Lightweight one-row card placed under the landing intro. Reads
+    // local hostname + drives synchronously (both are cheap Win32
+    // calls) so it is safe to build during the wizard's BuildUi pass;
+    // the plan count is refreshed asynchronously once the section is
+    // shown via RefreshBackupLandingPlanCountAsync.
+    private TextBlock? _backupLandingPlanCountText;
+    private Border BuildBackupLandingInfoCard()
+    {
+        string machineName;
+        try { machineName = System.Environment.MachineName; }
+        catch { machineName = "(this machine)"; }
+
+        int fixedDriveCount;
+        try
+        {
+            fixedDriveCount = System.IO.DriveInfo.GetDrives()
+                .Count(d => d.DriveType == System.IO.DriveType.Fixed);
+        }
+        catch { fixedDriveCount = 0; }
+
+        var rowGrid = new Grid { Margin = new Thickness(0, 0, 0, 12) };
+        rowGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        rowGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        rowGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+
+        Border MakeChip(string label, string value)
+        {
+            var stack = new StackPanel();
+            stack.Children.Add(new TextBlock
+            {
+                Text = label,
+                FontSize = 10,
+                Foreground = new SolidColorBrush(System.Windows.Media.Color.FromArgb(180, 140, 150, 180))
+            });
+            stack.Children.Add(new TextBlock
+            {
+                Text = value,
+                FontSize = 13,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = new SolidColorBrush(System.Windows.Media.Color.FromArgb(255, 220, 230, 245))
+            });
+            return new Border
+            {
+                Padding = new Thickness(12, 6, 16, 6),
+                Margin = new Thickness(0, 0, 8, 0),
+                CornerRadius = new CornerRadius(6),
+                Background = new SolidColorBrush(System.Windows.Media.Color.FromArgb(255, 22, 25, 48)),
+                BorderBrush = new SolidColorBrush(System.Windows.Media.Color.FromArgb(60, 70, 82, 150)),
+                BorderThickness = new Thickness(1),
+                Child = stack
+            };
+        }
+
+        var machineChip = MakeChip("THIS MACHINE", machineName);
+        Grid.SetColumn(machineChip, 0);
+        rowGrid.Children.Add(machineChip);
+
+        var drivesChip = MakeChip("FIXED DRIVES",
+            fixedDriveCount > 0 ? fixedDriveCount.ToString() : "n/a");
+        Grid.SetColumn(drivesChip, 1);
+        rowGrid.Children.Add(drivesChip);
+
+        _backupLandingPlanCountText = new TextBlock
+        {
+            Text = "...",
+            FontSize = 13,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = new SolidColorBrush(System.Windows.Media.Color.FromArgb(255, 220, 230, 245))
+        };
+        var plansStack = new StackPanel();
+        plansStack.Children.Add(new TextBlock
+        {
+            Text = "EXISTING PLANS",
+            FontSize = 10,
+            Foreground = new SolidColorBrush(System.Windows.Media.Color.FromArgb(180, 140, 150, 180))
+        });
+        plansStack.Children.Add(_backupLandingPlanCountText);
+        var plansChip = new Border
+        {
+            Padding = new Thickness(12, 6, 16, 6),
+            CornerRadius = new CornerRadius(6),
+            Background = new SolidColorBrush(System.Windows.Media.Color.FromArgb(255, 22, 25, 48)),
+            BorderBrush = new SolidColorBrush(System.Windows.Media.Color.FromArgb(60, 70, 82, 150)),
+            BorderThickness = new Thickness(1),
+            Child = plansStack,
+            HorizontalAlignment = System.Windows.HorizontalAlignment.Left
+        };
+        Grid.SetColumn(plansChip, 2);
+        plansChip.HorizontalAlignment = System.Windows.HorizontalAlignment.Left;
+        rowGrid.Children.Add(plansChip);
+
+        return new Border
+        {
+            Margin = new Thickness(0, 0, 0, 4),
+            Child = rowGrid
+        };
     }
 
     private void RefreshPlanFormHeaderTexts()
@@ -1374,6 +1507,18 @@ public partial class MainWindow
 
     private void RenderPlanList()
     {
+        // Mirror the current plan count into the backup landing card
+        // (the chip rendered by BuildBackupLandingInfoCard). Cheap and
+        // keeps the at-a-glance number on the Start step truthful.
+        if (_backupLandingPlanCountText != null)
+        {
+            _backupLandingPlanCountText.Text = _planListData.Count switch
+            {
+                0 => "0",
+                1 => "1",
+                _ => _planListData.Count.ToString()
+            };
+        }
         _planListHost.Children.Clear();
         if (_planListData.Count == 0)
         {
@@ -1544,14 +1689,31 @@ public partial class MainWindow
     private void UpdateEncryptPasswordValidationMessage()
     {
         if (_planEncryptValidationMessage == null) return;
+        // Defense-in-depth: events on _planEncryptCheck / _planEncryptPassword can theoretically
+        // fire during MainWindow ctor (template-applied default values, attached-property
+        // initializers, etc.) BEFORE _backupFlow is constructed in BuildBackupSection. Hitting
+        // UpdateBackupWizardFooter() in that window NRE-s the whole app on startup. Bail out
+        // cleanly until the wizard chrome is wired up; the next user-initiated event or the
+        // ClearPlanForm() call from the section-show path will run this end-to-end.
+        if (_backupFlow == null) return;
         if (_planEncryptCheck.IsChecked != true)
         {
-            _planEncryptValidationMessage.Text = "";
-            _planEncryptValidationMessage.Visibility = Visibility.Collapsed;
+            // Encryption off: advisory amber line (kept from the "do not fail when not encrypted" change),
+            // and the dedicated perf-warning block is hidden because it is irrelevant.
+            _planEncryptPerfWarning.Visibility = Visibility.Collapsed;
+            _planEncryptValidationMessage.Visibility = Visibility.Visible;
+            _planEncryptValidationMessage.Text =
+                "Backups for this plan will be stored unencrypted at rest. Encryption is recommended for offsite destinations; you can change this later by editing the plan.";
+            _planEncryptValidationMessage.Foreground = new SolidColorBrush(System.Windows.Media.Color.FromArgb(255, 230, 170, 90));
             UpdateBackupWizardFooter();
             return;
         }
+        // Encryption on: surface the cost / trade-off warning above the password input
+        // so the operator makes an informed choice (and is nudged toward securing the
+        // destination instead, when that is an option).
+        _planEncryptPerfWarning.Visibility = Visibility.Visible;
         _planEncryptValidationMessage.Visibility = Visibility.Visible;
+        _planEncryptValidationMessage.Foreground = new SolidColorBrush(System.Windows.Media.Color.FromArgb(255, 180, 200, 220));
         var pw = _planEncryptPassword.Password ?? "";
         if (pw.Length == 0)
             _planEncryptValidationMessage.Text = "Enter a password to store for scheduled backups (optional; leave empty to use Credential Manager only).";

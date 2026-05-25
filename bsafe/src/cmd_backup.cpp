@@ -1601,17 +1601,21 @@ int backup_one_volume_internal(const Args& args,
   else if (args.telemetryOutput) Machine::phase(true, "repo_lock", 0, 0);
   Log::Info("backup", "Acquiring repo lock...");
   RepoLock lock(repoRoot);
-  // Audit W5.4: New repos must be encrypted by default. Operators may opt out
-  // with --allow-plaintext (e.g. compliance/perf reasons), but they cannot
-  // accidentally ship plaintext customer data to an offsite NAS by forgetting
-  // a flag. Existing repos (encrypted or plaintext) are unaffected.
+  // Audit W5.4: New repos must be encrypted by default. The guard fires only when the operator
+  // made NO encryption choice at all (no --encrypt, no --no-encrypt, no saved plan with
+  // encrypt=false) AND the destination has no committed payload yet. Explicit operator opt-outs
+  // -- CLI --no-encrypt (which now sets allowPlaintextRepo, see args.cpp) and saved plans with
+  // encrypt=false (see cmd_backup.cpp:run.allowPlaintextRepo below and main.cpp's plan
+  // resolution) -- are honored without an additional confirmation flag. Existing repos
+  // (encrypted or plaintext) are unaffected.
   if (!args.encrypt && !IsRepoEncrypted(repoRoot) && !args.allowPlaintextRepo && IsNewRepo(repoRoot)) {
     throw std::runtime_error(
         "Refusing to create a new plaintext repo. From v1.1, BSAFE creates encrypted repos "
         "by default so customer data is protected at rest on the destination. To proceed, "
         "either: (a) pass --encrypt --password env:VAR (or file:path/stdin) to create an "
-        "encrypted repo (recommended), or (b) pass --allow-plaintext to acknowledge that "
-        "you really do want plaintext storage at this location.");
+        "encrypted repo (recommended), (b) pass --no-encrypt to explicitly choose plaintext, "
+        "or (c) pass --allow-plaintext to acknowledge that you really do want plaintext "
+        "storage at this location.");
   }
   DecryptionKeyGuard keyGuard;
   const std::array<uint8_t, 32>* encryptionKeyPtr = nullptr;
