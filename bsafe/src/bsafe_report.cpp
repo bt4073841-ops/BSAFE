@@ -300,6 +300,7 @@ static bool UpdateLastRunInBst(const fs::path& repoRoot, const RunReport& r) {
 // ---------------------------------------------------------------------------
 
 static void HttpPushAsync(const std::string& serverUrl, const std::string& apiKey,
+                          const std::string& machineId, const std::string& agentToken,
                           const std::string& jsonBody, bool skipCertVerify) {
   std::thread([=]() {
     try {
@@ -350,12 +351,29 @@ static void HttpPushAsync(const std::string& serverUrl, const std::string& apiKe
       WinHttpSetOption(hRequest, WINHTTP_OPTION_SECURITY_FLAGS, &secFlags, sizeof(secFlags));
     }
 
+    // Manager's /api/report handler runs require_agent_auth with
+    // allowBootstrap=false, so X-Machine + X-Agent-Token are mandatory.
+    // Without these, the POST is silently rejected with 400/401 and the
+    // report never reaches the dashboard (BENDOC: agent reports invisible
+    // in Manager).
     std::wstring headers = L"Content-Type: application/json\r\n";
     if (!apiKey.empty()) headers += L"X-Api-Key: " + widen(apiKey) + L"\r\n";
+    if (!machineId.empty()) headers += L"X-Machine: " + widen(machineId) + L"\r\n";
+    if (!agentToken.empty()) headers += L"X-Agent-Token: " + widen(agentToken) + L"\r\n";
+    headers += L"X-Protocol-Version: " + std::to_wstring((long long)Report::kAgentProtocolVersion) + L"\r\n";
 
     WinHttpSendRequest(hRequest, headers.c_str(), (DWORD)headers.size(),
                        (LPVOID)jsonBody.data(), (DWORD)jsonBody.size(), (DWORD)jsonBody.size(), 0);
     WinHttpReceiveResponse(hRequest, nullptr);
+
+    DWORD statusCode = 0, statusLen = sizeof(statusCode);
+    WinHttpQueryHeaders(hRequest, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
+                        WINHTTP_HEADER_NAME_BY_INDEX, &statusCode, &statusLen, WINHTTP_NO_HEADER_INDEX);
+    if (statusCode >= 400) {
+      Log::Warn("report", "report push to /api/report rejected with HTTP " + std::to_string(statusCode) +
+                          (machineId.empty() ? " (no machine id)" : "") +
+                          (agentToken.empty() ? " (no agent token; run set-server to enroll)" : ""));
+    }
 
     WinHttpCloseHandle(hRequest);
     WinHttpCloseHandle(hConnect);
@@ -850,7 +868,12 @@ void Report::Submit(const fs::path& repoRoot, const RunReport& r) {
     if (!repoRoot.empty()) {
       ServerConfig cfg;
       if (read_effective_server_config(repoRoot, cfg) && !cfg.url.empty() && !cfg.apiKey.empty()) {
-        HttpPushAsync(cfg.url, cfg.apiKey, Report::ToJson(r), cfg.skipCertVerify);
+        // Resolve the canonical machine id once so /api/report can carry the
+        // X-Machine header the Manager requires. cfg.agentToken is populated
+        // by read_machine_server_config() via the DPAPI-protected variant.
+        const std::string machineId = get_stable_machine_id();
+        HttpPushAsync(cfg.url, cfg.apiKey, machineId, cfg.agentToken,
+                      Report::ToJson(r), cfg.skipCertVerify);
       }
     }
   } catch (...) { Log::Warn("report", "report HTTP push failed"); }
@@ -1022,6 +1045,7 @@ static std::string activity_to_json(const Report::ActivityEvent& ev) {
 }
 
 static void HttpPushActivityAsync(const std::string& serverUrl, const std::string& apiKey,
+                                  const std::string& machineId, const std::string& agentToken,
                                   const std::string& jsonBody, bool skipCertVerify) {
   std::thread([=]() {
     try {
@@ -1071,12 +1095,24 @@ static void HttpPushActivityAsync(const std::string& serverUrl, const std::strin
       WinHttpSetOption(hRequest, WINHTTP_OPTION_SECURITY_FLAGS, &secFlags, sizeof(secFlags));
     }
 
+    // Manager's /api/activity handler also runs require_agent_auth with
+    // allowBootstrap=false; same X-Machine + X-Agent-Token contract.
     std::wstring headers = L"Content-Type: application/json\r\n";
     if (!apiKey.empty()) headers += L"X-Api-Key: " + widen(apiKey) + L"\r\n";
+    if (!machineId.empty()) headers += L"X-Machine: " + widen(machineId) + L"\r\n";
+    if (!agentToken.empty()) headers += L"X-Agent-Token: " + widen(agentToken) + L"\r\n";
+    headers += L"X-Protocol-Version: " + std::to_wstring((long long)Report::kAgentProtocolVersion) + L"\r\n";
 
     WinHttpSendRequest(hRequest, headers.c_str(), (DWORD)headers.size(),
                        (LPVOID)jsonBody.data(), (DWORD)jsonBody.size(), (DWORD)jsonBody.size(), 0);
     WinHttpReceiveResponse(hRequest, nullptr);
+
+    DWORD statusCode = 0, statusLen = sizeof(statusCode);
+    WinHttpQueryHeaders(hRequest, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
+                        WINHTTP_HEADER_NAME_BY_INDEX, &statusCode, &statusLen, WINHTTP_NO_HEADER_INDEX);
+    if (statusCode >= 400) {
+      Log::Warn("report", "activity push to /api/activity rejected with HTTP " + std::to_string(statusCode));
+    }
 
     WinHttpCloseHandle(hRequest);
     WinHttpCloseHandle(hConnect);
@@ -1092,7 +1128,9 @@ static void HttpPushActivityAsync(const std::string& serverUrl, const std::strin
 void Report::PushActivityDirect(const ServerConfig& cfg, const ActivityEvent& ev) {
   if (cfg.url.empty()) return;
   try {
-    HttpPushActivityAsync(cfg.url, cfg.apiKey, activity_to_json(ev), cfg.skipCertVerify);
+    const std::string machineId = get_stable_machine_id();
+    HttpPushActivityAsync(cfg.url, cfg.apiKey, machineId, cfg.agentToken,
+                          activity_to_json(ev), cfg.skipCertVerify);
   } catch (...) {}
 }
 

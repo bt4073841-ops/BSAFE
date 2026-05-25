@@ -5484,6 +5484,12 @@ static AgentAuthOutcome require_agent_auth(ServerState& st, const HttpRequest& r
   auto mIt = req.headers.find("x-machine");
   if (mIt != req.headers.end()) machine = trim_copy(mIt->second);
   if (!valid_name_field(machine, 128)) {
+    // Leave a log trail: silently 400'ing was a known footgun. When an
+    // older agent (or a misconfigured caller) forgets the X-Machine
+    // header on /api/report or /api/activity, the dashboard appears
+    // empty with no operator-visible explanation.
+    runtime_log(st.dataDir, "REST: rejecting " + req.method + " " + req.path +
+                            " (missing or invalid X-Machine header)");
     r.error = json_error(400, "Bad Request", "X-Machine header required.");
     return r;
   }
