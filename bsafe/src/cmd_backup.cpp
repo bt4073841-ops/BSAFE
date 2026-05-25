@@ -2703,6 +2703,43 @@ int cmd_backup(const Args& args) {
     if (rc != 0 && report.errorMessage.empty()) {
       report.errorMessage = "Backup failed before all requested volumes completed.";
     }
+
+    // Phase 4 (W12.4): throughput regression alert. When the current
+    // successful run is much slower than the rolling median of recent
+    // successful runs against the same repo, attach a warning so the
+    // operator can investigate before it turns into the next failure
+    // (NAS scrub, antivirus on the share, NIC offload, congested link).
+    if (rc == 0 && report.bytesProcessed > 0 && report.durationSeconds >= 30) {
+      try {
+        const auto recent = Report::LoadReports(fs::path(run.repo), 30);
+        std::vector<double> mbps;
+        mbps.reserve(recent.size());
+        for (const auto& r : recent) {
+          if (r.operation != "backup" || r.result != "success") continue;
+          if (r.bytesProcessed == 0 || r.durationSeconds < 30) continue;
+          mbps.push_back((double)r.bytesProcessed / (1024.0 * 1024.0) / (double)r.durationSeconds);
+        }
+        if (mbps.size() >= 3) {
+          std::sort(mbps.begin(), mbps.end());
+          double p50 = mbps[mbps.size() / 2];
+          double current = (double)report.bytesProcessed / (1024.0 * 1024.0) / (double)report.durationSeconds;
+          if (p50 > 0.5 && current < p50 / 5.0) {
+            char buf[256];
+            snprintf(buf, sizeof(buf),
+                     "Backup throughput regression: %.2f MB/s this run vs %.2f MB/s rolling P50 "
+                     "of %zu prior runs. Check NAS load, antivirus on the share, NIC offload, "
+                     "and link health.",
+                     current, p50, mbps.size());
+            std::string w = buf;
+            Log::Warn("backup", w);
+            report.warnings.push_back(std::move(w));
+          }
+        }
+      } catch (...) {
+        // Never let throughput analytics block report submission.
+      }
+    }
+
     Report::Submit(fs::path(run.repo), report);
 
     // Notify dashboard: backup finished
