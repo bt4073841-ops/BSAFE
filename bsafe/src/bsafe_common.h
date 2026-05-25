@@ -110,6 +110,43 @@ void read_all(HANDLE h, void* data, size_t len); // exact or throw
 void read_file_once_or_eof(HANDLE h, void* buf, DWORD requestSize, DWORD& gotOut);
 void flush_handle(HANDLE h);
 
+// ---------------------------------------------------------------------------
+// Phase 1 + Phase 3: I/O diagnostic context and typed SMB-drop exception.
+//
+// Callers that own long-lived handles (PackStore, AtomicManifest, RepoLock
+// heartbeat) push a short tag describing the handle into IoContext before
+// issuing writes/flushes; the retry helpers include the tag in every WARN
+// log line so we can tell pack vs index vs manifest failures apart in the
+// run report. The tag is also embedded in SmbHandleDeadError messages so
+// the writer-thread recovery path can decide how to rewind.
+//
+// SmbHandleDeadError is thrown only after the per-handle retry budget is
+// exhausted and the failing error is one of the "session/handle is dead"
+// codes (ERROR_UNEXP_NET_ERR / ERROR_NETWORK_NAME_DELETED). Plain transient
+// timeouts continue to surface as runtime_error so existing callers see no
+// behavior change.
+class SmbHandleDeadError : public std::runtime_error {
+public:
+  SmbHandleDeadError(DWORD winerr, const std::string& message)
+      : std::runtime_error(message), winerr_(winerr) {}
+  DWORD winerr() const noexcept { return winerr_; }
+private:
+  DWORD winerr_;
+};
+
+// RAII helper. Pushes a tag onto the thread-local IO context stack; the
+// retry helpers consult the top tag for log lines and for the message on
+// SmbHandleDeadError. Tags are short and printable, e.g. "pack#42:UNC".
+class IoContext {
+public:
+  explicit IoContext(std::string tag);
+  ~IoContext();
+  IoContext(const IoContext&) = delete;
+  IoContext& operator=(const IoContext&) = delete;
+private:
+  bool pushed_;
+};
+
 void set_file_size(HANDLE h, uint64_t size);
 
 bool file_exists(const fs::path& p);

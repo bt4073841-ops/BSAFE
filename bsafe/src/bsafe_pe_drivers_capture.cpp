@@ -219,7 +219,13 @@ void CapturePeDriversToRepo(const fs::path& repoRoot) {
     std::set<std::wstring> published;
     collect_published_infs(published);
     if (published.empty()) {
-      Log::Warn("backup", "pe-drivers: no packages from PnP list");
+      // Inbox-driver-only systems (cloud guests, Hyper-V, vanilla VMs) legitimately have
+      // no third-party oemNN.inf packages in NIC/storage/USB/HDC classes. WinPE will boot
+      // with its own inbox driver set; nothing is missing from the backup. This was
+      // historically logged as WARN, which made the operator chase a non-issue (and made
+      // the agent's daily report look like a failure for VM workloads). Keep it at INFO.
+      Log::Info("backup", "pe-drivers: no third-party (oemNN.inf) NIC/storage/USB packages "
+                          "on this system; WinPE recovery will use inbox drivers only");
       return;
     }
 

@@ -2661,7 +2661,7 @@ int cmd_backup(const Args& args) {
 
   } catch (const std::exception& ex) {
     Pause::CleanupPause();
-    const std::string msg = ex.what();
+    std::string msg = ex.what();
     const bool cancelled = (msg == "Cancelled" || g_cancel.load());
     Log::Error("backup", std::string(cancelled ? "Backup cancelled" : "Backup failed: ") + msg);
     std::cerr << (cancelled ? "CANCELLED" : "ERROR") << ": " << msg << "\n";
@@ -2671,6 +2671,21 @@ int cmd_backup(const Args& args) {
     report.finishedUtc = narrow(iso_utc_now());
     report.durationSeconds = (uint64_t)std::chrono::duration_cast<std::chrono::seconds>(t1 - t0).count();
     report.result = cancelled ? "cancelled" : "failure";
+
+    // Phase 1: enrich the report with an SMB-specific hint when the failure
+    // was a session/handle-dead error. The bare "WriteFile failed: An
+    // unexpected network error occurred." text in earlier reports gave
+    // operators no clue which share dropped, how long the backup had been
+    // running, or where to look on the NAS side.
+    if (auto* smb = dynamic_cast<const SmbHandleDeadError*>(&ex)) {
+      uint64_t mins = report.durationSeconds / 60;
+      msg += "\nSMB session to the repo share dropped after " + std::to_string(mins) +
+             " min of writes (win32 err=" + std::to_string(smb->winerr()) +
+             "). Retries on the existing file handle could not recover. Check NAS-side "
+             "SMB idle/session timeouts, antivirus on the share, NIC offload (try "
+             "disabling RSC/LSO/Chimney), and SMB credential lifetime. To extend the "
+             "retry window past the default 30 minutes, set BSAFE_IO_RETRY_MINUTES.";
+    }
     report.errorMessage = msg;
     Report::Submit(fs::path(run.repo), report);
 

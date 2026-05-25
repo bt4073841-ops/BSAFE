@@ -490,11 +490,26 @@ AtomicManifest::~AtomicManifest() {
 }
 
 void AtomicManifest::write_line(const std::string& line) {
+  // Phase 1: tag manifest writes so retry/SmbHandleDead failures name the
+  // handle. The tag includes "@\\\\server\\share" when the manifest lives on
+  // a UNC repo so the share-probe diagnostic kicks in.
+  std::string ioTag = "manifest";
+  if (IsUncPath(tmpPath_.wstring())) {
+    std::wstring shareW = UncShareRoot(tmpPath_.wstring());
+    if (!shareW.empty()) ioTag += "@" + narrow(shareW);
+  }
+  IoContext ioCtx(ioTag);
   write_all(h_.get(), line.data(), line.size());
 }
 
 void AtomicManifest::flush() {
   if (!h_) return;
+  std::string ioTag = "manifest";
+  if (IsUncPath(tmpPath_.wstring())) {
+    std::wstring shareW = UncShareRoot(tmpPath_.wstring());
+    if (!shareW.empty()) ioTag += "@" + narrow(shareW);
+  }
+  IoContext ioCtx(ioTag);
   flush_handle(h_.get());
 }
 
@@ -1172,6 +1187,18 @@ void PackStore::rotate_pack_if_needed(uint32_t nextWriteLen) {
 }
 
 ChunkLoc PackStore::Put(const std::array<uint8_t,32>& sha, const uint8_t* data, uint32_t len, bool* storedNew) {
+  // Phase 1: tag every pack/index io done from inside this Put() with
+  // "pack#N@\\server\share" (or just "pack#N" for local). The retry logger
+  // and SmbHandleDeadError message include this tag so a failure trace makes
+  // clear which file died, and the share-probe diagnostic kicks in when a
+  // UNC share is involved.
+  std::string ioTag = "pack#" + std::to_string(currentPackId_);
+  if (IsUncPath(repoRoot_.wstring())) {
+    std::wstring shareW = UncShareRoot(repoRoot_.wstring());
+    if (!shareW.empty()) ioTag += "@" + narrow(shareW);
+  }
+  IoContext ioCtx(ioTag);
+
   ShaKey key{sha};
   auto it = map_.find(key);
   if (it != map_.end()) {

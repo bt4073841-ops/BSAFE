@@ -344,11 +344,19 @@ HANDLE UniqueHandle::get() const { return h; }
 UniqueHandle::operator bool() const { return h != INVALID_HANDLE_VALUE; }
 
 // Retry policy for network/share I/O (transient errors). Same pattern as rescue reads.
+//
+// Phase 2 (W12.2): the attempt budget is now UNC-aware and operator-tunable
+// via the BSAFE_IO_RETRY_MINUTES environment variable. The previous fixed
+// ~4 minute budget killed a 12 hour SMB backup outright on a single brief
+// session drop; with the new defaults a transient ~30 min NAS hiccup is
+// tolerated on UNC paths while local I/O retries still cap quickly.
 namespace {
-constexpr int kIoRetryAttempts = 10;      // 10 attempts = 9 retries (~4 min total backoff)
+constexpr int kIoRetryAttemptsLocal = 10;      // 10 attempts = 9 retries (~4 min total backoff)
+constexpr int kIoRetryAttemptsUncDefault = 60; // ~30 min total at 30s cap
 constexpr unsigned kIoRetryDelayMs = 2000;
 constexpr unsigned kIoRetryMaxDelayMs = 30000;
 constexpr unsigned kIoRetryBackoff = 2;
+constexpr unsigned kShareProbeEveryAttempts = 4; // probe share-root every N attempts during retries
 
 inline bool is_retryable_io_error(DWORD e) {
   switch (e) {
@@ -371,23 +379,115 @@ inline bool is_retryable_io_error(DWORD e) {
   }
 }
 
+// Phase 3: errors that mean the FILE HANDLE itself is now dead (SMB session
+// torn down or share unmounted). Retrying on the same handle will never
+// recover; the caller must close+reopen to make progress. Other retryable
+// errors are typically transient blips where the same handle can be reused.
+inline bool is_smb_handle_dead_error(DWORD e) {
+  switch (e) {
+    case 59:   // ERROR_UNEXP_NET_ERR
+    case 64:   // ERROR_NETWORK_NAME_DELETED
+    case 1236: // ERROR_CONNECTION_ABORTED
+      return true;
+    default:
+      return false;
+  }
+}
+
 void sleep_backoff(int attempt) {
   unsigned ms = kIoRetryDelayMs;
   for (int i = 0; i < attempt && ms < kIoRetryMaxDelayMs; ++i)
     ms = (ms * kIoRetryBackoff <= kIoRetryMaxDelayMs) ? (ms * kIoRetryBackoff) : kIoRetryMaxDelayMs;
   std::this_thread::sleep_for(std::chrono::milliseconds(ms));
 }
+
+// Phase 1 + Phase 3: thread-local IO context stack. Set by PackStore /
+// AtomicManifest / RepoLock so the retry logger and the typed
+// SmbHandleDeadError message can name the failing handle.
+//
+// Stored as a vector so nested contexts (e.g. pack-write inside a recovery
+// reopen) compose; the topmost tag is what gets reported.
+thread_local std::vector<std::string> tls_io_context;
+
+const char* current_io_context_or_default() {
+  if (tls_io_context.empty()) return "io";
+  return tls_io_context.back().c_str();
+}
+
+// Phase 2: BSAFE_IO_RETRY_MINUTES overrides the per-handle budget. Cached so
+// we don't hit getenv on every IO retry attempt.
+unsigned io_retry_attempts_for_path() {
+  static int cached = -1;
+  if (cached >= 0) return (unsigned)cached;
+  unsigned attempts = kIoRetryAttemptsUncDefault;
+  size_t needed = 0;
+  if (getenv_s(&needed, nullptr, 0, "BSAFE_IO_RETRY_MINUTES") == 0 && needed > 0 && needed < 16) {
+    std::string buf(needed, '\0');
+    if (getenv_s(&needed, buf.data(), buf.size(), "BSAFE_IO_RETRY_MINUTES") == 0) {
+      try {
+        long minutes = std::stol(buf.c_str());
+        if (minutes < 1) minutes = 1;
+        if (minutes > 24 * 60) minutes = 24 * 60;
+        // Each attempt sleeps up to kIoRetryMaxDelayMs (30s); two attempts/min.
+        attempts = (unsigned)(minutes * 60 * 1000 / kIoRetryMaxDelayMs);
+        if (attempts < 4) attempts = 4;
+      } catch (...) {}
+    }
+  }
+  cached = (int)attempts;
+  return attempts;
+}
+
+// Phase 2: when the IO context tag carries a "@\\server\share" suffix the
+// retry loop periodically probes the share to give the operator a clear
+// signal in the log: "share probe ok / failed". Pure diagnostic, no
+// behavior change to the retry budget itself.
+void maybe_probe_share_root(int attempt) {
+  if (tls_io_context.empty()) return;
+  const std::string& tag = tls_io_context.back();
+  auto pos = tag.find("@\\\\");
+  if (pos == std::string::npos) return;
+  if (attempt == 0 || (attempt % kShareProbeEveryAttempts) != 0) return;
+  std::string share = tag.substr(pos + 1);
+  std::wstring shareW = widen(share);
+  WIN32_FILE_ATTRIBUTE_DATA fa{};
+  if (GetFileAttributesExW(shareW.c_str(), GetFileExInfoStandard, &fa)) {
+    Log::Info(current_io_context_or_default(),
+              "share probe ok " + share + " attempt=" + std::to_string(attempt));
+  } else {
+    DWORD pe = GetLastError();
+    Log::Info(current_io_context_or_default(),
+              "share probe failed " + share + " err=" + std::to_string(pe) +
+              " attempt=" + std::to_string(attempt));
+  }
+}
 }  // namespace
+
+IoContext::IoContext(std::string tag) : pushed_(false) {
+  if (!tag.empty()) {
+    tls_io_context.push_back(std::move(tag));
+    pushed_ = true;
+  }
+}
+IoContext::~IoContext() {
+  if (pushed_ && !tls_io_context.empty()) tls_io_context.pop_back();
+}
 
 uint64_t file_size_bytes(HANDLE h) {
   LARGE_INTEGER li{};
   int attempt = 0;
+  const unsigned budget = io_retry_attempts_for_path();
   for (;;) {
     if (GetFileSizeEx(h, &li))
       return (uint64_t)li.QuadPart;
     DWORD e = GetLastError();
-    if (!is_retryable_io_error(e) || attempt >= kIoRetryAttempts - 1)
+    if (!is_retryable_io_error(e) || (unsigned)attempt + 1 >= budget) {
+      if (is_smb_handle_dead_error(e))
+        throw SmbHandleDeadError(e, std::string("GetFileSizeEx failed [") + current_io_context_or_default() +
+                                        "]: " + narrow(winerr(e)));
       throw std::runtime_error("GetFileSizeEx failed: " + narrow(winerr(e)));
+    }
+    maybe_probe_share_root(attempt);
     sleep_backoff(attempt);
     ++attempt;
   }
@@ -396,6 +496,8 @@ uint64_t file_size_bytes(HANDLE h) {
 void write_all(HANDLE h, const void* data, size_t len) {
   const uint8_t* p = (const uint8_t*)data;
   size_t left = len;
+  const unsigned budget = io_retry_attempts_for_path();
+  const char* ctx = current_io_context_or_default();
   while (left > 0) {
     DWORD chunk = (left > (1u << 20)) ? (1u << 20) : (DWORD)left;
     DWORD written = 0;
@@ -405,7 +507,7 @@ void write_all(HANDLE h, const void* data, size_t len) {
       BOOL ok = WriteFile(h, p, chunk, &written, nullptr);
       DWORD elapsed = GetTickCount() - startTick;
       if (elapsed > 10000) {
-        Log::Warn("io", "WriteFile took " + std::to_string(elapsed) + "ms for " +
+        Log::Warn(ctx, "WriteFile took " + std::to_string(elapsed) + "ms for " +
                   std::to_string(chunk) + " bytes (attempt " + std::to_string(attempt) + ")");
       }
       if (ok) {
@@ -414,10 +516,14 @@ void write_all(HANDLE h, const void* data, size_t len) {
         break;
       }
       DWORD e = GetLastError();
-      Log::Warn("io", "WriteFile failed err=" + std::to_string(e) + " (" + narrow(winerr(e)) +
+      Log::Warn(ctx, "WriteFile failed err=" + std::to_string(e) + " (" + narrow(winerr(e)) +
                 ") attempt " + std::to_string(attempt) + " chunk=" + std::to_string(chunk));
-      if (!is_retryable_io_error(e) || attempt >= kIoRetryAttempts - 1)
+      if (!is_retryable_io_error(e) || (unsigned)attempt + 1 >= budget) {
+        if (is_smb_handle_dead_error(e))
+          throw SmbHandleDeadError(e, std::string("WriteFile failed [") + ctx + "]: " + narrow(winerr(e)));
         throw std::runtime_error("WriteFile failed: " + narrow(winerr(e)));
+      }
+      maybe_probe_share_root(attempt);
       sleep_backoff(attempt);
       ++attempt;
     }
@@ -427,6 +533,8 @@ void write_all(HANDLE h, const void* data, size_t len) {
 void read_all(HANDLE h, void* data, size_t len) {
   uint8_t* p = (uint8_t*)data;
   size_t left = len;
+  const unsigned budget = io_retry_attempts_for_path();
+  const char* ctx = current_io_context_or_default();
   while (left > 0) {
     DWORD chunk = (left > (1u << 20)) ? (1u << 20) : (DWORD)left;
     DWORD got = 0;
@@ -438,8 +546,12 @@ void read_all(HANDLE h, void* data, size_t len) {
         break;
       }
       DWORD e = GetLastError();
-      if (!is_retryable_io_error(e) || attempt >= kIoRetryAttempts - 1)
+      if (!is_retryable_io_error(e) || (unsigned)attempt + 1 >= budget) {
+        if (is_smb_handle_dead_error(e))
+          throw SmbHandleDeadError(e, std::string("ReadFile failed [") + ctx + "]: " + narrow(winerr(e)));
         throw std::runtime_error("ReadFile failed: " + narrow(winerr(e)));
+      }
+      maybe_probe_share_root(attempt);
       sleep_backoff(attempt);
       ++attempt;
     }
@@ -450,12 +562,18 @@ void read_all(HANDLE h, void* data, size_t len) {
 
 void read_file_once_or_eof(HANDLE h, void* buf, DWORD requestSize, DWORD& gotOut) {
   int attempt = 0;
+  const unsigned budget = io_retry_attempts_for_path();
+  const char* ctx = current_io_context_or_default();
   for (;;) {
     if (ReadFile(h, buf, requestSize, &gotOut, nullptr))
       return;
     DWORD e = GetLastError();
-    if (!is_retryable_io_error(e) || attempt >= kIoRetryAttempts - 1)
+    if (!is_retryable_io_error(e) || (unsigned)attempt + 1 >= budget) {
+      if (is_smb_handle_dead_error(e))
+        throw SmbHandleDeadError(e, std::string("ReadFile failed [") + ctx + "]: " + narrow(winerr(e)));
       throw std::runtime_error("ReadFile failed: " + narrow(winerr(e)));
+    }
+    maybe_probe_share_root(attempt);
     sleep_backoff(attempt);
     ++attempt;
   }
@@ -463,20 +581,26 @@ void read_file_once_or_eof(HANDLE h, void* buf, DWORD requestSize, DWORD& gotOut
 
 void flush_handle(HANDLE h) {
   int attempt = 0;
+  const unsigned budget = io_retry_attempts_for_path();
+  const char* ctx = current_io_context_or_default();
   for (;;) {
     DWORD startTick = GetTickCount();
     BOOL ok = FlushFileBuffers(h);
     DWORD elapsed = GetTickCount() - startTick;
     if (elapsed > 10000) {
-      Log::Warn("io", "FlushFileBuffers took " + std::to_string(elapsed) + "ms (attempt " + std::to_string(attempt) + ")");
+      Log::Warn(ctx, "FlushFileBuffers took " + std::to_string(elapsed) + "ms (attempt " + std::to_string(attempt) + ")");
     }
     if (ok)
       return;
     DWORD e = GetLastError();
-    Log::Warn("io", "FlushFileBuffers failed err=" + std::to_string(e) + " (" + narrow(winerr(e)) +
+    Log::Warn(ctx, "FlushFileBuffers failed err=" + std::to_string(e) + " (" + narrow(winerr(e)) +
               ") attempt " + std::to_string(attempt));
-    if (!is_retryable_io_error(e) || attempt >= kIoRetryAttempts - 1)
+    if (!is_retryable_io_error(e) || (unsigned)attempt + 1 >= budget) {
+      if (is_smb_handle_dead_error(e))
+        throw SmbHandleDeadError(e, std::string("FlushFileBuffers failed [") + ctx + "]: " + narrow(winerr(e)));
       throw std::runtime_error("FlushFileBuffers failed: " + narrow(winerr(e)));
+    }
+    maybe_probe_share_root(attempt);
     sleep_backoff(attempt);
     ++attempt;
   }
