@@ -48,12 +48,19 @@ static std::vector<uint8_t> read_file_all_binary(const fs::path& p) {
 
 namespace bsafe::recovery_escrow {
 
-std::array<uint8_t, 32> RepoBindingHash(const fs::path& repoRoot) {
+std::array<uint8_t, 32> RepoBindingHash(const fs::path& repoRoot,
+                                        const std::wstring& bindingPathOverrideUtf16) {
   RepoEncryptionParams ep{};
   if (!ReadRepoEncryptionParams(repoRoot, ep))
     throw std::runtime_error("repo.encrypted not found or invalid (binding hash needs repo PBKDF parameters).");
 
-  std::wstring norm = Recovery::NormalizeRepoRootCredKeyUtf16(repoRoot.wstring());
+  // If the operator supplies the path string that was used at escrow-create
+  // time (typically the "Credential-normalized repo key" line from
+  // recovery_kit.txt), normalize it the same way and use it instead of the
+  // current repo root. Otherwise re-derive from the current path.
+  std::wstring norm = bindingPathOverrideUtf16.empty()
+                          ? Recovery::NormalizeRepoRootCredKeyUtf16(repoRoot.wstring())
+                          : Recovery::NormalizeRepoRootCredKeyUtf16(bindingPathOverrideUtf16);
   std::string pu = narrow(norm);
 
   std::vector<uint8_t> buf;
@@ -109,7 +116,8 @@ void CreateEscrowFile(const fs::path& repoRoot, const std::array<uint8_t, 32>& r
 }
 
 std::array<uint8_t, 32> UnwrapEscrowFile(const fs::path& repoRoot, const fs::path& escrowFilePath,
-                                         const std::string& recoverySecretUtf8) {
+                                         const std::string& recoverySecretUtf8,
+                                         const std::wstring& bindingPathOverrideUtf16) {
   if (recoverySecretUtf8.size() < 8) throw std::runtime_error("Recovery passphrase must be at least 8 characters.");
 
   std::vector<uint8_t> blob = read_file_all_binary(escrowFilePath);
@@ -124,11 +132,19 @@ std::array<uint8_t, 32> UnwrapEscrowFile(const fs::path& repoRoot, const fs::pat
     throw std::runtime_error("Escrow PBKDF2 iteration count in file is invalid.");
 
   const uint8_t* fileBinding = blob.data() + 32;
-  std::array<uint8_t, 32> expectBind = RepoBindingHash(repoRoot);
-  if (memcmp(fileBinding, expectBind.data(), 32) != 0)
+  std::array<uint8_t, 32> expectBind = RepoBindingHash(repoRoot, bindingPathOverrideUtf16);
+  if (memcmp(fileBinding, expectBind.data(), 32) != 0) {
+    if (bindingPathOverrideUtf16.empty()) {
+      throw std::runtime_error(
+          "Escrow binding mismatch: file was not created for this repo path/repo.encrypted parameters "
+          "(or repo was re-keyed without a fresh escrow file). If this repo was relocated, re-run with "
+          "--escrow-binding-repo-path \"<value from recovery_kit.txt 'Credential-normalized repo key'>\".");
+    }
     throw std::runtime_error(
-        "Escrow binding mismatch: file was not created for this repo path/repo.encrypted parameters "
-        "(or repo was re-keyed without a fresh escrow file).");
+        "Escrow binding mismatch even with --escrow-binding-repo-path: ensure the override matches the "
+        "agent's original 'Credential-normalized repo key' verbatim and that repo.encrypted has not been "
+        "re-keyed since the escrow was created.");
+  }
 
   auto escrowWrapKey = derive_key_pbkdf2_sha256(recoverySecretUtf8.c_str(), recoverySecretUtf8.size(),
                                                 escrowSalt, 16u, escrowIterations);
@@ -145,8 +161,10 @@ std::array<uint8_t, 32> UnwrapEscrowFile(const fs::path& repoRoot, const fs::pat
 }
 
 UnlockScope::UnlockScope(const fs::path& repoRoot, const fs::path& escrowFilePath,
-                         const std::string& recoverySecretUtf8) {
-  std::array<uint8_t, 32> k = UnwrapEscrowFile(repoRoot, escrowFilePath, recoverySecretUtf8);
+                         const std::string& recoverySecretUtf8,
+                         const std::wstring& bindingPathOverrideUtf16) {
+  std::array<uint8_t, 32> k =
+      UnwrapEscrowFile(repoRoot, escrowFilePath, recoverySecretUtf8, bindingPathOverrideUtf16);
   Recovery::PushRepoDecryptKeyOverride(k.data());
   SecureZeroMemory(k.data(), k.size());
   installed_ = true;

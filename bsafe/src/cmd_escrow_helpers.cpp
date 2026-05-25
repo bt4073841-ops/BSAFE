@@ -22,7 +22,8 @@ std::optional<bsafe::recovery_escrow::UnlockScope> CmdEscrow::OpenUnlockIfReques
   if (!IsRepoEncrypted(repoRoot))
     throw std::runtime_error("--recovery-escrow / --escrow-file is only meaningful for repos with manifests/repo.encrypted.");
 
-  bsafe::recovery_escrow::UnlockScope unlocked(repoRoot, fs::path(args.recoveryEscrowPath), rpw);
+  bsafe::recovery_escrow::UnlockScope unlocked(repoRoot, fs::path(args.recoveryEscrowPath), rpw,
+                                                args.escrowBindingRepoPath);
   if (!rpw.empty()) SecureZeroMemory(rpw.data(), rpw.size());
   rpw.clear();
   return unlocked;

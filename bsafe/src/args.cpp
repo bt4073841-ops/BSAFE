@@ -145,6 +145,16 @@ Args ParseArgs(int argc, char** argv) {
     else if (k == "--recovery-password") a.recoveryPasswordSource = need("--recovery-password");
     else if (k == "--recovery-password-generate") a.recoveryPasswordGenerate = true;
     else if (k == "--recovery-label") a.recoveryKitLabel = need("--recovery-label");
+    // PE recovery / cross-machine restore: the binding hash inside the
+    // .bsescrow file is derived from repo.encrypted (salt + iterations) PLUS
+    // the path string the agent used when creating the escrow. When the
+    // recovery operator opens the same repo from a different mount point
+    // (e.g. local USB copy at E:\backup vs the original \\nas\backup) the
+    // wrap key would decrypt fine, but the binding check refuses. This flag
+    // overrides the path used in the binding hash. Pass the
+    // "Credential-normalized repo key" line from recovery_kit.txt verbatim.
+    // Matches the Linux bsafe-recovery flag of the same name.
+    else if (k == "--escrow-binding-repo-path") a.escrowBindingRepoPath = widen(need("--escrow-binding-repo-path"));
     else if (k == "--latest") a.useLatest = true;
     else if (k == "--manifest") a.manifestPath = widen(need("--manifest"));
     else if (k == "--path") a.filePath = widen(need("--path"));
@@ -1065,10 +1075,18 @@ COMMON FLAGS:
 ESCROW UNLOCK (runtime, for get/restore/verify/mount/export-wim/repack/etc.):
   --recovery-escrow <path.bsescrow> | --escrow-file <path>   Offline escrow file from escrow-create
   --recovery-password S   Envelope passphrase (env:, file:, stdin, literal). If omitted, --password is used as the envelope passphrase when an escrow file is set.
+  --escrow-binding-repo-path "<text>"   Cross-machine / WinPE recovery: override the repo path string
+                              mixed into the escrow binding hash. Pass the exact
+                              "Credential-normalized repo key" line from the
+                              original agent's recovery_kit.txt. Required only when
+                              the recovery repo path differs from the path the
+                              agent used at escrow-create time.
 
 NOTES:
   - Keep the escrow file and its recovery passphrase strictly separate from the repo copy.
   - Repo encryption passphrase and recovery passphrase are independent; rotating one does not rotate the other.
+  - The "Credential-normalized repo key" line is written to recovery_kit.txt by recovery-kit export and
+    is the only correct input for --escrow-binding-repo-path.
 
 )";
     return;

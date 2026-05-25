@@ -93,6 +93,25 @@ public partial class MainWindow
     private Border? _recoverEncryptPanel;
     private TextBlock? _recoverEncryptMessage;
     private TextBlock? _recoverStoredKeyNote;
+
+    // Offline-escrow inputs for PE recovery.
+    //
+    // The agent can publish a recovery_kit.txt + .bsescrow pair so an operator
+    // can unlock an encrypted repo without ever knowing the repo passphrase.
+    // The same triple (file, recovery password, optional binding-path override)
+    // is forwarded to every CLI call that touches encrypted repo data
+    // (repo-preview, list-disk-volumes, list, restore, get, etc.) via
+    // AppendRecoverEscrowArgv / BuildRecoverEscrowCliSuffix.
+    //
+    // Binding-path override exists because the .bsescrow hash mixes in the
+    // repo path the agent used at create time; when the operator restores
+    // from a copy at a different mount point (USB vs original UNC) the wrap
+    // key still decrypts the keymat but the binding check refuses. The
+    // operator pastes the "Credential-normalized repo key" line from
+    // recovery_kit.txt into this box. See repo_recovery_escrow.cpp.
+    private readonly TextBox _recoverEscrowFilePath = new() { MinWidth = 320 };
+    private PasswordBox _recoverEscrowPassword = new();
+    private readonly TextBox _recoverEscrowBindingPathOverride = new() { MinWidth = 320 };
     private string _recoverSelectedRepo = "";
     private string? _recoverSelectedDest;
 
@@ -511,6 +530,7 @@ public partial class MainWindow
             Visibility = Visibility.Collapsed
         };
         encryptContent.Children.Add(_recoverStoredKeyNote);
+        encryptContent.Children.Add(BuildRecoverEscrowSection());
         _recoverEncryptPanel = new Border
         {
             Visibility = Visibility.Visible,
@@ -853,6 +873,7 @@ public partial class MainWindow
             {
                 var lvArgv = new List<string> { "list-disk-volumes", "--repo", repo, "--disk-manifest", snap.Filename };
                 AppendRecoverUncArgv(lvArgv, repo);
+                AppendRecoverEscrowArgv(lvArgv);
                 var (lvCode, lvOut, _) = await RecoveryEnvironment.RunArgvAsync(lvArgv, TimeSpan.FromMinutes(2));
                 ok = lvCode == 0;
                 output = lvOut ?? "";
@@ -1603,6 +1624,7 @@ public partial class MainWindow
                 bmArgv.Add(_recoverSelectedDest);
             }
             AppendRecoverUncArgv(bmArgv, repo);
+            AppendRecoverEscrowArgv(bmArgv);
             if (isDisk)
             {
                 bmArgv.Add("--disk-manifest");
@@ -1660,6 +1682,7 @@ public partial class MainWindow
             if (!string.IsNullOrEmpty(_recoverSelectedDest))
                 args += $" --destination \"{EscapeCliArg(_recoverSelectedDest)}\"";
             args += BuildRecoverUncCliSuffix(repo);
+            args += BuildRecoverEscrowCliSuffix();
 
             if (isDisk)
                 args += $" --disk-manifest \"{EscapeCliArg(manifest)}\"";
@@ -1914,6 +1937,157 @@ public partial class MainWindow
         if (string.IsNullOrEmpty(u)) return;
         req.Fields["unc_user"] = u;
         req.Fields["unc_password"] = _recoverUncPassword.Password ?? "";
+    }
+
+    /// <summary>
+    /// Builds the "Offline escrow (advanced)" sub-panel for the Review step:
+    /// .bsescrow file picker + recovery passphrase + binding-path override.
+    /// All three controls are optional and have no effect on plaintext repos.
+    /// Layout style mirrors the SMB credential block above so the recovery
+    /// review panel stays visually consistent in WinPE.
+    /// </summary>
+    private UIElement BuildRecoverEscrowSection()
+    {
+        var sp = new StackPanel { Margin = new Thickness(0, 10, 0, 0) };
+        sp.Children.Add(new TextBlock
+        {
+            Text = "Offline escrow (use when you do not know the repo passphrase)",
+            FontSize = 12,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = new SolidColorBrush(System.Windows.Media.Color.FromArgb(255, 200, 210, 230)),
+            Margin = new Thickness(0, 0, 0, 6),
+            TextWrapping = TextWrapping.Wrap
+        });
+        sp.Children.Add(new TextBlock
+        {
+            Text =
+                "Point this at the .bsescrow file produced by recovery-kit escrow-create, then enter the matching "
+                + "recovery passphrase. The binding-path override is only required when the repo is accessed at a "
+                + "different path than the one used when the escrow file was created (paste the "
+                + "'Credential-normalized repo key' line from recovery_kit.txt).",
+            FontSize = 11,
+            Foreground = new SolidColorBrush(System.Windows.Media.Color.FromArgb(170, 140, 150, 180)),
+            Margin = new Thickness(0, 0, 0, 8),
+            TextWrapping = TextWrapping.Wrap
+        });
+
+        StyledInput(_recoverEscrowFilePath);
+        var browseEscrow = new Button
+        {
+            Content = "Browse...",
+            Margin = new Thickness(8, 0, 0, 0),
+            Padding = new Thickness(10, 4, 10, 4)
+        };
+        browseEscrow.Click += (_, _) => OnBrowseRecoverEscrowFile();
+        var escrowRow = new DockPanel { LastChildFill = true, Margin = new Thickness(0, 0, 0, 6) };
+        DockPanel.SetDock(browseEscrow, Dock.Right);
+        escrowRow.Children.Add(browseEscrow);
+        escrowRow.Children.Add(_recoverEscrowFilePath);
+        sp.Children.Add(Labeled("Escrow file (.bsescrow)", escrowRow));
+
+        sp.Children.Add(WithTopMargin(
+            Labeled("Recovery passphrase (from recovery-kit escrow-create)", PasswordWithReveal(_recoverEscrowPassword)),
+            6));
+
+        StyledInput(_recoverEscrowBindingPathOverride);
+        sp.Children.Add(WithTopMargin(
+            Labeled("Binding-path override (optional; paste from recovery_kit.txt)",
+                _recoverEscrowBindingPathOverride),
+            6));
+
+        return sp;
+    }
+
+    /// <summary>
+    /// File picker for the .bsescrow. Uses the classic Win32 dialog in WinPE
+    /// (same fallback that the .bst/.bsm browse path uses) because the
+    /// modern WPF dialog needs IFileDialog pieces that WinPE often lacks.
+    /// </summary>
+    private void OnBrowseRecoverEscrowFile()
+    {
+        try
+        {
+            string? picked;
+            if (BsafeUiMode.IsRecoveryMedia)
+            {
+                RecoverPePrepareUncForBrowse();
+                using var dlgPe = new WinForms.OpenFileDialog
+                {
+                    Title = "Select offline escrow file",
+                    Filter = "BSAFE escrow (*.bsescrow)|*.bsescrow|All files|*.*",
+                    CheckFileExists = true,
+                    AutoUpgradeEnabled = false,
+                    RestoreDirectory = true,
+                    DereferenceLinks = true
+                };
+                dlgPe.InitialDirectory = GetRecoverPeBrowseInitialDirectory();
+                var helper = new WindowInteropHelper(this);
+                Win32Window? owner = helper.Handle != IntPtr.Zero ? new Win32Window(helper.Handle) : null;
+                var dr = owner != null ? dlgPe.ShowDialog(owner) : dlgPe.ShowDialog();
+                picked = dr == WinForms.DialogResult.OK ? dlgPe.FileName : null;
+            }
+            else
+            {
+                var dlg = new Microsoft.Win32.OpenFileDialog
+                {
+                    Title = "Select offline escrow file",
+                    Filter = "BSAFE escrow (*.bsescrow)|*.bsescrow|All files|*.*",
+                    CheckFileExists = true
+                };
+                picked = dlg.ShowDialog() == true ? dlg.FileName : null;
+            }
+
+            if (!string.IsNullOrEmpty(picked))
+                _recoverEscrowFilePath.Text = picked;
+        }
+        catch (Exception ex)
+        {
+            ShowFeedbackOnDispatcher("Could not open the escrow file browser: " + ex.Message, true);
+        }
+    }
+
+    /// <summary>
+    /// Appends <c>--recovery-escrow</c>, <c>--recovery-password</c>, and
+    /// optional <c>--escrow-binding-repo-path</c> tokens whenever an escrow
+    /// file is selected. Used by every CLI shell-out the recovery wizard
+    /// makes (repo-preview, list-disk-volumes, list, restore, get, etc.).
+    /// No-op when the escrow file box is empty, so plaintext-repo paths are
+    /// unaffected.
+    /// </summary>
+    private void AppendRecoverEscrowArgv(List<string> argv)
+    {
+        var escrow = _recoverEscrowFilePath?.Text?.Trim() ?? "";
+        if (escrow.Length == 0) return;
+        argv.Add("--recovery-escrow");
+        argv.Add(escrow);
+        var rpw = _recoverEscrowPassword?.Password ?? "";
+        if (rpw.Length > 0)
+        {
+            argv.Add("--recovery-password");
+            argv.Add(rpw);
+        }
+        var bind = _recoverEscrowBindingPathOverride?.Text?.Trim() ?? "";
+        if (bind.Length > 0)
+        {
+            argv.Add("--escrow-binding-repo-path");
+            argv.Add(bind);
+        }
+    }
+
+    /// <summary>String form of <see cref="AppendRecoverEscrowArgv"/> for run_cli (agent IPC, quoted args).</summary>
+    private string BuildRecoverEscrowCliSuffix()
+    {
+        var escrow = _recoverEscrowFilePath?.Text?.Trim() ?? "";
+        if (escrow.Length == 0) return "";
+        var sb = new StringBuilder();
+        sb.Append($" --recovery-escrow \"{EscapeCliArg(escrow)}\"");
+        var rpw = _recoverEscrowPassword?.Password ?? "";
+        if (rpw.Length > 0)
+            sb.Append($" --recovery-password \"{EscapeCliArg(rpw)}\"");
+        var bind = _recoverEscrowBindingPathOverride?.Text?.Trim() ?? "";
+        if (bind.Length > 0)
+            sb.Append($" --escrow-binding-repo-path \"{EscapeCliArg(bind)}\"");
+        return sb.ToString();
     }
 
     /// <summary>WinPE: append <c>--connect</c> and optional <c>--user</c>/<c>--pass</c> as argv tokens (never double-escape UNC for CommandLineToArgvW).</summary>
@@ -2331,6 +2505,7 @@ public partial class MainWindow
             {
                 var rpArgv = new List<string> { "repo-preview", "--repo", norm };
                 AppendRecoverUncArgv(rpArgv, norm);
+                AppendRecoverEscrowArgv(rpArgv);
                 var (rpCode, rpOut, rpErr) = await RecoveryEnvironment.RunArgvAsync(rpArgv, TimeSpan.FromMinutes(2));
                 if (rpCode != 0)
                 {
@@ -2692,6 +2867,7 @@ public partial class MainWindow
             {
                 var listArgv = new List<string> { "list", "--repo", repo, "--list-disks" };
                 AppendRecoverUncArgv(listArgv, repo);
+                AppendRecoverEscrowArgv(listArgv);
                 var listPwd = _recoverEncryptPassword.Password;
                 if (!string.IsNullOrEmpty(listPwd))
                 {
@@ -2737,6 +2913,7 @@ public partial class MainWindow
                     if (!string.IsNullOrEmpty(_recoverSelectedDest))
                         args += $" --destination \"{EscapeCliArg(_recoverSelectedDest)}\"";
                     args += BuildRecoverUncCliSuffix(repo);
+                    args += BuildRecoverEscrowCliSuffix();
                     var pwd = _recoverEncryptPassword.Password;
                     if (!string.IsNullOrEmpty(pwd))
                         args += $" --password \"{EscapeCliArg(pwd)}\"";
@@ -2985,6 +3162,7 @@ public partial class MainWindow
                     imgArgv.Add(_recoverSelectedDest);
                 }
                 AppendRecoverUncArgv(imgArgv, repo);
+                AppendRecoverEscrowArgv(imgArgv);
                 imgArgv.Add("--manifest");
                 imgArgv.Add(manifest);
                 imgArgv.Add("--out");
@@ -3000,6 +3178,7 @@ public partial class MainWindow
                     imgArgv.Add(_recoverSelectedDest);
                 }
                 AppendRecoverUncArgv(imgArgv, repo);
+                AppendRecoverEscrowArgv(imgArgv);
                 if (isDisk)
                 {
                     imgArgv.Add("--disk-manifest");
@@ -3069,6 +3248,7 @@ public partial class MainWindow
                 if (!string.IsNullOrEmpty(_recoverSelectedDest))
                     args += $" --destination \"{EscapeCliArg(_recoverSelectedDest)}\"";
                 args += BuildRecoverUncCliSuffix(repo);
+                args += BuildRecoverEscrowCliSuffix();
                 args += $" --manifest \"{EscapeCliArg(manifest)}\"";
                 args += $" --out \"{EscapeCliArg(outPath)}\"";
                 args += " --telemetry";
@@ -3079,6 +3259,7 @@ public partial class MainWindow
                 if (!string.IsNullOrEmpty(_recoverSelectedDest))
                     args += $" --destination \"{EscapeCliArg(_recoverSelectedDest)}\"";
                 args += BuildRecoverUncCliSuffix(repo);
+                args += BuildRecoverEscrowCliSuffix();
 
                 if (isDisk)
                     args += $" --disk-manifest \"{EscapeCliArg(manifest)}\"";

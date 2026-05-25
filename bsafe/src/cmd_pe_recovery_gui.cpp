@@ -7,10 +7,12 @@
 #include "bsafe_recovery.h"
 #include "bsafe_report.h"
 #include "bsafe_repo.h"
+#include "cmd_escrow_helpers.h"
 
 #include <fstream>
 #include <iostream>
 #include <memory>
+#include <optional>
 #include <regex>
 #include <sstream>
 
@@ -78,6 +80,21 @@ int cmd_repo_preview(const Args& args) {
     if (!repo_path_reachable_after_connect(repoRoot)) {
       std::cout << "{\"ok\":false,\"error\":\"" << json_escape_str(
                        "cannot reach repo path (for UNC, use --connect, --user, and --pass)") << "\"}\n";
+      return 2;
+    }
+
+    // Honor --recovery-escrow / --escrow-file so the PE recovery UI (and any
+    // operator running this command at the CLI) can preview encrypted repos
+    // when only the offline escrow + recovery passphrase are available.
+    // The unlock installs a process-wide repo decrypt key override that the
+    // bse / chunk read paths pick up automatically; it tears down when the
+    // optional<UnlockScope> goes out of scope at function exit.
+    std::optional<bsafe::recovery_escrow::UnlockScope> escrowUnlock;
+    try {
+      escrowUnlock = CmdEscrow::OpenUnlockIfRequested(args, repoRoot);
+    } catch (const std::exception& ex) {
+      std::cout << "{\"ok\":false,\"error\":\"" << json_escape_str(std::string("escrow unlock failed: ") + ex.what())
+                << "\"}\n";
       return 2;
     }
 
@@ -159,6 +176,17 @@ int cmd_list_disk_volumes(const Args& args) {
 
     fs::path repoRoot(args.repo);
     if (!repo_path_reachable_after_connect(repoRoot)) {
+      return 2;
+    }
+
+    // See cmd_repo_preview for rationale: list-disk-volumes calls
+    // ManifestUniqueStoredBytes which loads bsm/bse + reads chunks via the
+    // index; without escrow unlock the per-volume "backupStored" column
+    // silently collapses to zero on encrypted repos.
+    std::optional<bsafe::recovery_escrow::UnlockScope> escrowUnlock;
+    try {
+      escrowUnlock = CmdEscrow::OpenUnlockIfRequested(args, repoRoot);
+    } catch (...) {
       return 2;
     }
 

@@ -36,6 +36,13 @@ struct Args {
   std::string recoveryPasswordSource;   // --recovery-password (env:, file:, stdin, literal)
   bool recoveryPasswordGenerate = false; // --recovery-password-generate (recovery-kit escrow-create)
   std::string recoveryKitLabel;         // recovery-kit export --recovery-label
+  // Override for the path string mixed into the escrow binding hash (paired
+  // with --recovery-escrow / --escrow-file). Necessary when the operator
+  // restores from PE / a copy at a different mount path than the one the
+  // agent used when the .bsescrow was created. Use the
+  // "Credential-normalized repo key" line from recovery_kit.txt verbatim.
+  // Matches the Linux bsafe-recovery --escrow-binding-repo-path flag.
+  std::wstring escrowBindingRepoPath;
   bool deltaBackup = false;   // --delta: write delta-chain manifests (small incrementals; restore replays chain or synthetic full)
   bool usnBackup = false;     // --usn: use NTFS USN journal to limit reads/hashes to changed files (requires NTFS)
   uint32_t syntheticFullEvery = 0; // --synthetic-full-every N: after N delta runs, write a synthetic full manifest
