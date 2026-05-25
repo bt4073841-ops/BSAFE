@@ -850,6 +850,7 @@ static void run_parallel_backup(const std::wstring& devicePath,
                                uint64_t& bytesReadTotal,
                                uint64_t& storedNewCount,
                                uint64_t& chunksSkippedUnchanged,
+                               uint64_t& smbRecoveryEventsOut,  // Phase 3: number of SMB drops we recovered from in this run
                                const std::unordered_map<uint64_t, ManifestEntry>* prevByOffset,
                                bool deltaManifest,
                                const fs::path& repoRoot,
@@ -860,6 +861,7 @@ static void run_parallel_backup(const std::wstring& devicePath,
                                const IndexReader* idxForReuse = nullptr,
                                const Args* pauseArgs = nullptr)
 {
+  smbRecoveryEventsOut = 0;
   if (tasks.empty()) return;
 
   using clock = std::chrono::steady_clock;
@@ -887,6 +889,16 @@ static void run_parallel_backup(const std::wstring& devicePath,
   // No pack handles are opened here any more. Seal is computed post-write from
   // manifest entries (seal v2), so reused chunks never need to be read back.
   uint64_t skippedCount = 0;
+  // Phase 3 (W12.3): checkpoint state for SMB recovery. The writer records
+  // `done` bytes and the manifest's durable byte position at the same
+  // moments PackStore takes its own checkpoint. On SmbHandleDeadError, the
+  // recovery path rewinds done / manifest / nextTaskIndex / taskQueue back
+  // to these values.
+  uint64_t doneAtCheckpoint = 0;
+  uint64_t manifestBytesAtCheckpoint = 0;
+  // Counts how many times the writer caught SmbHandleDeadError and recovered;
+  // surfaced at the end of the run for the operator report.
+  uint64_t smbRecoveryEvents = 0;
   auto writerThread = [&]() {
     uint64_t nextTaskIndex = 0;
     std::map<size_t, CompletedBackupChunk> pending;
@@ -938,71 +950,107 @@ static void run_parallel_backup(const std::wstring& devicePath,
           continue;
         }
 
-        // Unchanged chunks: skip writing to pack so we never duplicate data. Same SHA elsewhere
-        // in the repo also deduplicates in PackStore::Put (index lookup).
-        bool skipPut = item.reuseFromPack;
-        if (!skipPut && prevByOffset) {
-          auto it = prevByOffset->find(item.offset);
-          if (it != prevByOffset->end() && it->second.len == item.length && it->second.sha == item.sha)
-            skipPut = true;
-        }
-        if (skipPut) skippedCount++;
-        bool storedNew = false;
-        if (!skipPut) {
-          auto putStart = clock::now();
-          store.Put(item.sha, item.data.data(), item.length, &storedNew);
-          auto putMs = std::chrono::duration_cast<std::chrono::milliseconds>(clock::now() - putStart).count();
-          if (putMs > 10000) {
-            Log::Warn("backup", "PackStore::Put took " + std::to_string(putMs) + "ms for chunk " +
-                      std::to_string(item.length) + " bytes at task " + std::to_string(item.taskIndex));
-          }
-          if (storedNew) storedNewCount++;
-        }
-        bytesReadTotal += item.length;
-        // Seal is computed post-write from manifest entries (seal v2). No need to
-        // re-read reused chunks from packs and decrypt them here just to feed a
-        // stream hash; that is what made incremental on encrypted UNC repos
-        // crawl (every unchanged chunk = 1 SMB random read + AES-GCM decrypt).
-        (void)encKey;
-
-        std::string hex = hex_encode(item.sha.data(), item.sha.size());
-        if (!(deltaManifest && skipPut)) {
-          std::ostringstream line;
-          line << "{\"off\":" << item.offset << ",\"len\":" << item.length << ",\"sha\":\"" << hex << "\"}\n";
-          manifest.write_line(line.str());
-        }
-
-        done += item.length;
-        nextTaskIndex++;
-
-        while (true) {
-          auto it = pending.find(nextTaskIndex);
-          if (it == pending.end()) break;
-          CompletedBackupChunk& c = it->second;
-          skipPut = c.reuseFromPack;
+        // Phase 3: process one task. Factored as a lambda so both the
+        // primary path (item just popped from writeQueue) and the
+        // pending-drain loop below funnel through the same SmbHandleDeadError
+        // recovery handler.
+        auto process_one = [&](CompletedBackupChunk& c) -> bool {
+          bool skipPut = c.reuseFromPack;
           if (!skipPut && prevByOffset) {
             auto pit = prevByOffset->find(c.offset);
             if (pit != prevByOffset->end() && pit->second.len == c.length && pit->second.sha == c.sha)
               skipPut = true;
           }
           if (skipPut) skippedCount++;
+          bool storedNew = false;
+          // Tell PackStore which task this chunk belongs to so its post-flush
+          // checkpoint captures the right rewind point if SMB later dies.
+          store.NotePutTaskIndex(c.taskIndex);
+          uint64_t prevFlushedTask = store.LastFlushedTaskIndex();
           if (!skipPut) {
-            // Put() also deduplicates by SHA (returns existing loc if SHA already in index)
+            auto putStart = clock::now();
             store.Put(c.sha, c.data.data(), c.length, &storedNew);
+            auto putMs = std::chrono::duration_cast<std::chrono::milliseconds>(clock::now() - putStart).count();
+            if (putMs > 10000) {
+              Log::Warn("backup", "PackStore::Put took " + std::to_string(putMs) + "ms for chunk " +
+                        std::to_string(c.length) + " bytes at task " + std::to_string(c.taskIndex));
+            }
             if (storedNew) storedNewCount++;
           }
           bytesReadTotal += c.length;
-          // Seal v2 (computed post-write from manifest entries) does not need
-          // chunk plaintext here, so we no longer re-read reused chunks from
-          // the pack just to feed a stream hash. See note above for rationale.
+          (void)encKey;
+
           if (!(deltaManifest && skipPut)) {
-            std::ostringstream cline;
-            cline << "{\"off\":" << c.offset << ",\"len\":" << c.length << ",\"sha\":\"" << hex_encode(c.sha.data(), c.sha.size()) << "\"}\n";
-            manifest.write_line(cline.str());
+            std::ostringstream line;
+            line << "{\"off\":" << c.offset << ",\"len\":" << c.length << ",\"sha\":\""
+                 << hex_encode(c.sha.data(), c.sha.size()) << "\"}\n";
+            manifest.write_line(line.str());
           }
           done += c.length;
+
+          // Phase 3 checkpoint: if PackStore's periodic flush fired during
+          // this Put, the pack+index for THIS chunk are now durable. Flush
+          // the manifest line we just wrote and snapshot the rewind state
+          // so a future SMB drop unwinds to this exact task boundary.
+          if (store.LastFlushedTaskIndex() > prevFlushedTask) {
+            manifest.flush();
+            doneAtCheckpoint = done;
+            manifestBytesAtCheckpoint = manifest.durable_bytes();
+          }
+          return true;
+        };
+
+        // Phase 3: wrap one-task-processing + pending drain in an SMB
+        // recovery handler. On SmbHandleDeadError we discard the in-flight
+        // writeQueue/pending/taskQueue state, rewind to the last
+        // checkpoint, and re-push tasks for workers to redo. The current
+        // `item` is dropped (its work is in the rewound range and will be
+        // redone by a worker).
+        try {
+          (void)process_one(item);
           nextTaskIndex++;
-          pending.erase(it);
+
+          while (true) {
+            auto it = pending.find(nextTaskIndex);
+            if (it == pending.end()) break;
+            CompletedBackupChunk c = std::move(it->second);
+            pending.erase(it);
+            (void)process_one(c);
+            nextTaskIndex++;
+          }
+        } catch (const SmbHandleDeadError& smbex) {
+          ++smbRecoveryEvents;
+          Log::Warn("backup", std::string("SMB session drop detected (") + smbex.what() +
+                    "); attempting in-process recovery (event #" + std::to_string(smbRecoveryEvents) + ")");
+          store.RecoverFromSmbDrop();
+          manifest.RecoverFromSmbDrop(manifestBytesAtCheckpoint);
+          uint64_t resumeTaskIndex = store.LastFlushedTaskIndex() + 1;
+          nextTaskIndex = resumeTaskIndex;
+          done = doneAtCheckpoint;
+          // Drop any in-flight worker outputs; the rewound range will be
+          // redone from scratch. Pending entries for the rewound range are
+          // also stale (their pack data was rolled back). Late-arriving
+          // stale items will be re-pended by the writer's primary loop and
+          // garbage-collected at exit.
+          {
+            std::lock_guard<std::mutex> wlock(writeMutex);
+            while (!writeQueue.empty()) writeQueue.pop();
+          }
+          pending.clear();
+          // Re-queue every task from resumeTaskIndex to the end of the work.
+          // Workers will discover them and redo them. Tasks they may currently
+          // be processing in (resumeTaskIndex, oldNextTaskIndex] will produce
+          // duplicate outputs (dedup'd by PackStore::Put map lookup); harmless.
+          {
+            std::lock_guard<std::mutex> tlock(taskMutex);
+            while (!taskQueue.empty()) taskQueue.pop();
+            for (size_t i = resumeTaskIndex; i < tasks.size(); ++i)
+              taskQueue.push(i);
+          }
+          taskCv.notify_all();
+          Log::Warn("backup", "SMB recovery complete; resuming from task " + std::to_string(resumeTaskIndex) +
+                    " (of " + std::to_string(tasks.size()) + ")");
+          continue;
         }
 
         {
@@ -1227,6 +1275,7 @@ static void run_parallel_backup(const std::wstring& devicePath,
 
   if (workerEx) std::rethrow_exception(workerEx);
   chunksSkippedUnchanged = skippedCount;
+  smbRecoveryEventsOut = smbRecoveryEvents;
 }
 
 static void write_manifest_meta(AtomicManifest& manifest,
@@ -1920,10 +1969,18 @@ int backup_one_volume_internal(const Args& args,
       }
       if (!tasks.empty()) {
         Log::Info("backup", "Starting parallel backup: " + std::to_string(extents.size()) + " extents, " + std::to_string(tasks.size()) + " tasks");
-        run_parallel_backup(devicePath, tasks, store, manifest, stream, bytesReadTotal, storedNewCount, chunksSkippedUnchanged, pPrevByOffset, deltaManifest, repoRoot, encryptionKeyPtr, args.telemetryOutput, reporter,
+        uint64_t smbRecoveryEvents = 0;
+        run_parallel_backup(devicePath, tasks, store, manifest, stream, bytesReadTotal, storedNewCount, chunksSkippedUnchanged, smbRecoveryEvents, pPrevByOffset, deltaManifest, repoRoot, encryptionKeyPtr, args.telemetryOutput, reporter,
                             usnAccelActive ? &usnAccelExtents : nullptr,
                             usnAccelActive ? idxForReuse.get() : nullptr,
                             &args);
+        if (smbRecoveryEvents > 0) {
+          // Phase 3: surface the count so the operator and the run report
+          // both reflect that the backup completed despite intermittent SMB
+          // session drops.
+          Log::Warn("backup", "SMB session recovered mid-run " + std::to_string(smbRecoveryEvents) +
+                              " time(s); backup completed.");
+        }
       }
       }
     } else {
@@ -2289,7 +2346,12 @@ int backup_one_volume_internal(const Args& args,
   const bool useParallelRaw = (!args.resumeBackup && !resume && !args.rescueBackup);
   RescueStats rescueStatsRaw{};
   if (useParallelRaw) {
-    run_parallel_backup(devicePath, tasks, store, manifest, stream, bytesReadTotal, storedNewCount, chunksSkippedDummy, nullptr, false, repoRoot, encryptionKeyPtr, args.telemetryOutput, reporter, nullptr, nullptr, &args);
+    uint64_t smbRecoveryEventsRaw = 0;
+    run_parallel_backup(devicePath, tasks, store, manifest, stream, bytesReadTotal, storedNewCount, chunksSkippedDummy, smbRecoveryEventsRaw, nullptr, false, repoRoot, encryptionKeyPtr, args.telemetryOutput, reporter, nullptr, nullptr, &args);
+    if (smbRecoveryEventsRaw > 0) {
+      Log::Warn("backup", "SMB session recovered mid-run " + std::to_string(smbRecoveryEventsRaw) +
+                          " time(s); raw backup completed.");
+    }
   } else {
     // Sequential read so we can persist a resume cursor (extentOffset = byte offset into the volume).
     using clock = std::chrono::steady_clock;

@@ -500,6 +500,7 @@ void AtomicManifest::write_line(const std::string& line) {
   }
   IoContext ioCtx(ioTag);
   write_all(h_.get(), line.data(), line.size());
+  pendingBytes_ += line.size();
 }
 
 void AtomicManifest::flush() {
@@ -511,6 +512,47 @@ void AtomicManifest::flush() {
   }
   IoContext ioCtx(ioTag);
   flush_handle(h_.get());
+  durableBytes_ = pendingBytes_;
+}
+
+// Phase 3 (W12.3): Recover manifest temp file from a SMB session drop.
+//
+// Called by the backup writer thread after PackStore::RecoverFromSmbDrop
+// successfully rewound the pack/index state. durableBytes is the byte
+// offset of the last fully-written-and-flushed manifest line; any bytes
+// past that on disk may be from chunks whose pack data was rolled back.
+//
+// We:
+//  1. Drop the dead handle.
+//  2. Reopen the same temp path (it was kept open for read-sharing only,
+//     so the OS should already have closed our writer's side when the
+//     SMB session died).
+//  3. Query EOF and truncate back to durableBytes (whichever is shorter).
+//  4. Seek to the truncated EOF so subsequent write_line continues from
+//     the right place.
+void AtomicManifest::RecoverFromSmbDrop(uint64_t durableBytes) {
+  h_.reset();
+  // Use OPEN_ALWAYS so a vanished temp file (rare; we set FILE_SHARE_READ
+  // only, not FILE_SHARE_DELETE, so the file should still exist) can be
+  // recreated as empty; the subsequent truncate will then no-op.
+  h_.reset(CreateFileW(tmpPath_.c_str(), GENERIC_WRITE, FILE_SHARE_READ, nullptr,
+                       OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr));
+  if (!h_) {
+    DWORD e = GetLastError();
+    throw std::runtime_error("AtomicManifest: cannot reopen temp manifest during recovery: " + narrow(winerr(e)));
+  }
+  uint64_t onDisk = file_size_bytes(h_.get());
+  uint64_t target = std::min(onDisk, durableBytes);
+  LARGE_INTEGER li{}; li.QuadPart = (LONGLONG)target;
+  if (!SetFilePointerEx(h_.get(), li, nullptr, FILE_BEGIN) || !SetEndOfFile(h_.get())) {
+    DWORD e = GetLastError();
+    throw std::runtime_error("AtomicManifest: SetEndOfFile failed during recovery: " + narrow(winerr(e)));
+  }
+  flush_handle(h_.get());
+  pendingBytes_ = target;
+  durableBytes_ = target;
+  Log::Warn("repo", "AtomicManifest: SMB recovery truncated temp manifest to " +
+                       std::to_string(target) + " bytes (was " + std::to_string(onDisk) + ")");
 }
 
 void AtomicManifest::commit() {
@@ -804,6 +846,17 @@ PackStore::PackStore(fs::path repoRoot, uint64_t packMaxBytes, bool useCompressi
   : repoRoot_(std::move(repoRoot)), packMaxBytes_(packMaxBytes), useCompression_(useCompression),
     encryptionKey_(encryptionKey),
     flushIntervalBytes_(IsUncPath(repoRoot_.wstring()) ? kUncFlushIntervalBytes : kLocalFlushIntervalBytes) {
+  // Phase 3: BSAFE_NO_SMB_REOPEN=1 disables the W12.3 SMB recovery path
+  // and restores pre-W12.3 behavior (any session drop is fatal). Provides
+  // an operator escape hatch if the recovery logic itself misbehaves on
+  // some NAS implementation.
+  size_t needed = 0;
+  if (getenv_s(&needed, nullptr, 0, "BSAFE_NO_SMB_REOPEN") == 0 && needed > 0 && needed < 8) {
+    std::string buf(needed, '\0');
+    if (getenv_s(&needed, buf.data(), buf.size(), "BSAFE_NO_SMB_REOPEN") == 0) {
+      if (buf == "1" || buf == "true" || buf == "TRUE") smbReopenEnabled_ = false;
+    }
+  }
   open_or_create();
   load_index();
   open_current_pack();
@@ -1343,7 +1396,188 @@ ChunkLoc PackStore::Put(const std::array<uint8_t,32>& sha, const uint8_t* data, 
   map_.emplace(key, loc);
   indexRecordsWritten_++;
   if (storedNew) *storedNew = true;
+
+  // Phase 3: AFTER everything in this Put has been issued (including the
+  // post-Put pack flush if doFlush was true), refresh the durable
+  // checkpoint snapshot. Once we get here, the current pack/index extents
+  // and the most recent NotePutTaskIndex value are all consistent on disk.
+  // RecoverFromSmbDrop will rewind back to this point if SMB later dies.
+  if (doFlush) {
+    lastFlushedPackId_     = currentPackId_;
+    lastFlushedPackBytes_  = currentPackPayloadBytes_;
+    lastFlushedIndexRecords_ = indexRecordsWritten_;
+    lastFlushedTaskIndex_  = lastPutTaskIndex_;
+  }
   return loc;
+}
+
+// Phase 3 (W12.3): Recover from a mid-backup SMB session drop.
+//
+// Pre: Put() (or another PackStore path) just threw SmbHandleDeadError; both
+//      hPack_ and hIndex_ are presumed dead.
+// Post: handles reopened against the live share, pack/index files truncated
+//       back to the last successful periodic-flush checkpoint, packHash_
+//       rebuilt from the surviving pack bytes, map_ scrubbed of entries
+//       that pointed past the checkpoint, currentPackId_ / payload bytes /
+//       index record count reset to checkpoint values.
+//
+// Throws SmbHandleDeadError if the share is still unreachable when the
+// retry budget expires, or runtime_error if a non-recoverable inconsistency
+// is detected (pack on disk shorter than checkpoint - means we never had
+// a coherent state to fall back to; backup must abort).
+void PackStore::RecoverFromSmbDrop() {
+  if (!smbReopenEnabled_) {
+    throw std::runtime_error("PackStore: BSAFE_NO_SMB_REOPEN is set; refusing to attempt SMB session recovery");
+  }
+  if (lastFlushedPackId_ == 0) {
+    // No periodic flush has ever succeeded since open_or_create. Nothing to
+    // safely rewind to (the first flush happens after flushIntervalBytes_ of
+    // writes, so for UNC that is at least 1 GiB). Surface the error.
+    throw std::runtime_error("PackStore: SMB drop before first checkpoint; cannot recover (retry whole backup)");
+  }
+
+  const bool unc = IsUncPath(repoRoot_.wstring());
+  const std::wstring shareW = unc ? UncShareRoot(repoRoot_.wstring()) : std::wstring{};
+  const std::string share = narrow(shareW);
+
+  Log::Warn("repo", std::string("PackStore: recovering from SMB drop; will rewind to checkpoint pack#") +
+                       std::to_string(lastFlushedPackId_) + " bytes=" + std::to_string(lastFlushedPackBytes_) +
+                       " indexRecords=" + std::to_string(lastFlushedIndexRecords_) +
+                       " taskIndex=" + std::to_string(lastFlushedTaskIndex_) +
+                       (share.empty() ? "" : (" share=" + share)));
+
+  // Step 1: close dead handles. Best-effort: CloseHandle on a dead SMB
+  // handle is fine.
+  hPack_.reset();
+  hIndex_.reset();
+
+  // Step 2: probe the share until it answers (UNC only). Reuses the same
+  // BSAFE_IO_RETRY_MINUTES budget that the inner retry loops use.
+  if (unc && !shareW.empty()) {
+    const int probeBudgetSec = 30 * 60;  // 30 minutes worst-case, mirrors UNC retry budget
+    int waited = 0;
+    while (true) {
+      WIN32_FILE_ATTRIBUTE_DATA fa{};
+      if (GetFileAttributesExW(shareW.c_str(), GetFileExInfoStandard, &fa)) {
+        Log::Info("repo", "PackStore: share probe ok after " + std::to_string(waited) + "s");
+        break;
+      }
+      if (waited >= probeBudgetSec) {
+        DWORD pe = GetLastError();
+        throw SmbHandleDeadError(pe,
+            std::string("PackStore: share ") + share + " still unreachable after " +
+            std::to_string(waited) + "s; aborting recovery (err=" + std::to_string(pe) + ")");
+      }
+      std::this_thread::sleep_for(std::chrono::seconds(10));
+      waited += 10;
+    }
+  }
+
+  // Step 3: truncate any pack file with id > lastFlushedPackId_ (rotated
+  // pack created between the checkpoint and the drop). We don't need its
+  // content. Best-effort fs::remove.
+  for (uint32_t pid = lastFlushedPackId_ + 1; pid <= currentPackId_; ++pid) {
+    fs::path stale = PackPath(repoRoot_, pid);
+    std::error_code rmEc;
+    fs::remove(stale, rmEc);
+    if (!rmEc)
+      Log::Info("repo", "PackStore: discarded post-checkpoint pack#" + std::to_string(pid));
+  }
+
+  // Step 4: open the checkpoint pack, truncate to lastFlushedPackBytes_,
+  // recompute packHash_ from disk content.
+  currentPackId_ = lastFlushedPackId_;
+  fs::path packPath = PackPath(repoRoot_, currentPackId_);
+  hPack_.reset(CreateFileW(packPath.c_str(), GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ,
+                           nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr));
+  if (!hPack_) {
+    DWORD e = GetLastError();
+    throw std::runtime_error("PackStore: cannot reopen checkpoint pack: " + narrow(winerr(e)));
+  }
+  uint64_t packSize = file_size_bytes(hPack_.get());
+  if (packSize < lastFlushedPackBytes_) {
+    throw std::runtime_error("PackStore: checkpoint pack shorter on disk than recorded checkpoint (" +
+                             std::to_string(packSize) + " < " + std::to_string(lastFlushedPackBytes_) + ")");
+  }
+  // Truncate the pack back to checkpoint length (drops any post-checkpoint
+  // bytes including a partial trailer if the pack had started rotating).
+  LARGE_INTEGER li{}; li.QuadPart = (LONGLONG)lastFlushedPackBytes_;
+  if (!SetFilePointerEx(hPack_.get(), li, nullptr, FILE_BEGIN) || !SetEndOfFile(hPack_.get())) {
+    DWORD e = GetLastError();
+    throw std::runtime_error("PackStore: SetEndOfFile(pack) failed during recovery: " + narrow(winerr(e)));
+  }
+  flush_handle(hPack_.get());
+
+  // Rehash the truncated pack so packHash_ matches the current EOF. For a
+  // 4 GiB max pack on a local snapshot this is seconds; on UNC it's tens
+  // of seconds. Acceptable for a rare recovery event.
+  packHash_.Reset();
+  li.QuadPart = 0;
+  if (!SetFilePointerEx(hPack_.get(), li, nullptr, FILE_BEGIN)) {
+    DWORD e = GetLastError();
+    throw std::runtime_error("PackStore: seek(pack 0) failed during recovery: " + narrow(winerr(e)));
+  }
+  {
+    constexpr DWORD kReadBuf = 1u << 20;
+    std::vector<uint8_t> buf(kReadBuf);
+    uint64_t remaining = lastFlushedPackBytes_;
+    while (remaining > 0) {
+      DWORD want = (remaining > kReadBuf) ? kReadBuf : (DWORD)remaining;
+      DWORD got = 0;
+      if (!ReadFile(hPack_.get(), buf.data(), want, &got, nullptr) || got == 0) {
+        DWORD e = GetLastError();
+        throw std::runtime_error("PackStore: rehash ReadFile failed during recovery: " + narrow(winerr(e)));
+      }
+      packHash_.Update(buf.data(), got);
+      remaining -= got;
+    }
+  }
+  // Position for append at the end.
+  li.QuadPart = (LONGLONG)lastFlushedPackBytes_;
+  if (!SetFilePointerEx(hPack_.get(), li, nullptr, FILE_BEGIN)) {
+    DWORD e = GetLastError();
+    throw std::runtime_error("PackStore: seek(pack end-after-rehash) failed: " + narrow(winerr(e)));
+  }
+  currentPackPayloadBytes_ = lastFlushedPackBytes_;
+  bytesSinceFlush_ = 0;
+
+  // Step 5: reopen index, truncate to lastFlushedIndexRecords boundary.
+  hIndex_.reset(CreateFileW(indexPath_.c_str(), GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ,
+                            nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr));
+  if (!hIndex_) {
+    DWORD e = GetLastError();
+    throw std::runtime_error("PackStore: cannot reopen index: " + narrow(winerr(e)));
+  }
+  const uint64_t recBytes = indexV2_ ? sizeof(IndexRecordV2) : sizeof(IndexRecord);
+  const uint64_t headerBytes = indexV2_ ? (sizeof(uint32_t) * 2) : 0;
+  const uint64_t durableIndexBytes = headerBytes + lastFlushedIndexRecords_ * recBytes;
+  li.QuadPart = (LONGLONG)durableIndexBytes;
+  if (!SetFilePointerEx(hIndex_.get(), li, nullptr, FILE_BEGIN) || !SetEndOfFile(hIndex_.get())) {
+    DWORD e = GetLastError();
+    throw std::runtime_error("PackStore: SetEndOfFile(index) failed during recovery: " + narrow(winerr(e)));
+  }
+  flush_handle(hIndex_.get());
+  indexRecordsWritten_ = lastFlushedIndexRecords_;
+
+  // Step 6: scrub map_ of any entry whose loc points past the checkpoint
+  // (entries inserted between the last flush and the SMB drop). These
+  // ChunkLocs are now stale and would lead to reads past EOF.
+  size_t scrubbed = 0;
+  for (auto it = map_.begin(); it != map_.end();) {
+    const ChunkLoc& loc = it->second;
+    bool stale = (loc.packId > lastFlushedPackId_) ||
+                 (loc.packId == lastFlushedPackId_ && loc.offset >= lastFlushedPackBytes_);
+    if (stale) {
+      it = map_.erase(it);
+      ++scrubbed;
+    } else {
+      ++it;
+    }
+  }
+
+  Log::Warn("repo", "PackStore: SMB recovery complete. scrubbed " + std::to_string(scrubbed) +
+                       " stale map entries; replay will resume from task " +
+                       std::to_string(lastFlushedTaskIndex_ + 1));
 }
 
 

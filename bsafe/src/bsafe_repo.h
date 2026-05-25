@@ -96,6 +96,18 @@ public:
   void flush();
   void commit();
 
+  // Phase 3 (W12.3): SMB session recovery for the manifest temp file.
+  // RecoverFromSmbDrop reopens the temp manifest after a SmbHandleDeadError,
+  // queries on-disk EOF, and truncates back to durableBytes (so the durable
+  // tail is on a known boundary). Caller computes durableBytes from "bytes
+  // written before the last successful flush()". The current byte position
+  // we believe we have appended to is available via durable_bytes() AFTER
+  // every successful flush() (a SmbHandleDeadError invalidates that, hence
+  // the caller-provided value).
+  void RecoverFromSmbDrop(uint64_t durableBytes);
+  // Bytes durably on-disk in the temp manifest (only updated by flush()).
+  uint64_t durable_bytes() const { return durableBytes_; }
+
   // Audit W11.1 P0: explicit durability dependency. When a manifest references
   // chunks that were just written to a PackStore, the caller must guarantee
   // the pack and index bytes are durably on disk *before* the manifest is
@@ -121,6 +133,11 @@ private:
   UniqueHandle h_;
   bool committed_ = false;
   bool keepOnFailure_ = false;
+  // Phase 3: bytes appended since open. Updated by write_line; flush()
+  // promotes pendingBytes_ into durableBytes_ once the OS confirms the
+  // flush succeeded. RecoverFromSmbDrop rewinds to durableBytes_.
+  uint64_t pendingBytes_ = 0;
+  uint64_t durableBytes_ = 0;
 };
 
 bool WriteLatestPointerAtomic(const fs::path& repoRoot, const fs::path& manifestFileName);
@@ -201,6 +218,32 @@ public:
 
   ChunkLoc Put(const std::array<uint8_t,32>& sha, const uint8_t* data, uint32_t len, bool* storedNew);
 
+  // -- Phase 3 (W12.3): SMB session recovery --
+  //
+  // Writer-thread callback to record the highest task index whose chunks have
+  // all been Put() so far. Called by cmd_backup's writer right before each
+  // chunk it adds. If a later Put() throws SmbHandleDeadError, RecoverFromSmbDrop
+  // will return the last task index that is fully durable on disk so the
+  // writer can rewind nextTaskIndex and re-feed the worker queue.
+  void NotePutTaskIndex(uint64_t taskIndex) { lastPutTaskIndex_ = taskIndex; }
+  uint64_t LastFlushedTaskIndex() const { return lastFlushedTaskIndex_; }
+
+  // Reopen pack + index handles after a SmbHandleDeadError, truncate pack/
+  // index back to the last successful periodic-flush boundary, re-hash the
+  // pack from disk to restore packHash_ state, and scrub map_ entries that
+  // pointed to bytes we just discarded. Returns true on success; throws
+  // (re-raises the underlying SmbHandleDeadError) if the share is still
+  // unreachable after the per-handle retry budget. Caller must hold whatever
+  // single-writer invariant is normally maintained (PackStore is not
+  // thread-safe for concurrent Put/recovery).
+  //
+  // After this returns, currentPackId_ / currentPackPayloadBytes_ / packHash_
+  // / indexRecordsWritten_ / map_ all reflect the durable-on-disk state at
+  // the last checkpoint. The writer thread must drop any in-flight manifest
+  // lines past lastFlushedTaskIndex_ and re-execute the corresponding
+  // tasks. See cmd_backup.cpp writerThread for the integration.
+  void RecoverFromSmbDrop();
+
 private:
   fs::path repoRoot_;
   fs::path packsDir_;
@@ -227,6 +270,19 @@ private:
   uint64_t bytesSinceFlush_ = 0;
   bool lightweight_ = false;
   bool verifyOnReuse_ = false;
+
+  // Phase 3: durable-on-disk checkpoint snapshot, refreshed inside Put()
+  // right after each successful periodic flush (pack flushed AND index
+  // flushed). RecoverFromSmbDrop rewinds in-memory state back to this
+  // snapshot.
+  uint32_t lastFlushedPackId_ = 0;
+  uint64_t lastFlushedPackBytes_ = 0;
+  uint64_t lastFlushedIndexRecords_ = 0;
+  uint64_t lastFlushedTaskIndex_ = 0;  // copied from lastPutTaskIndex_ at flush time
+  uint64_t lastPutTaskIndex_ = 0;      // last Put-task index seen via NotePutTaskIndex
+  // Phase 3: callers can opt out via BSAFE_NO_SMB_REOPEN=1 (treats every
+  // SMB session drop as fatal, restoring pre-W12.3 behavior).
+  bool smbReopenEnabled_ = true;
 
   struct ShaKey {
     std::array<uint8_t, 32> b{};
