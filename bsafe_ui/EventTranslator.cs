@@ -151,9 +151,20 @@ internal static class EventTranslator
             return "The BSAFE service may not be running. Start it from Manage > Service.";
         if (t.Contains("not saved") && t.Contains("plan"))
             return "Save the plan first using the Save button before running it.";
-        if (t.Contains("licence") || t.Contains("license") || t.Contains("not allowed") || t.Contains("license limit"))
+        // Match only license FAILURE phrases, not any line that mentions a license.
+        if (t.Contains("license invalid") || t.Contains("licence invalid") ||
+            t.Contains("license expired") || t.Contains("licence expired") ||
+            t.Contains("license required") || t.Contains("licence required") ||
+            t.Contains("license limit") || t.Contains("not licensed") ||
+            t.Contains("not allowed"))
             return "Check your license status in the Manage tab.";
-        if (t.Contains("vss") || t.Contains("shadow copy") || t.Contains("snapshot") || t.Contains("vsssnapshot"))
+        // Be specific: bare "snapshot" matches innocent log lines like
+        // "could not be opened on the snapshot" (USN-acceleration WARN).
+        // Match only phrases that actually indicate a VSS failure.
+        if (t.Contains("vss failed") || t.Contains("vsssnapshot") ||
+            t.Contains("dosnapshotset") || t.Contains("vss create") ||
+            t.Contains("shadow copy service") || t.Contains("snapshot failed") ||
+            t.Contains("createvssbackupcomponents") || t.Contains("snapshot creation"))
             return "VSS snapshot failed. Try again; if it persists, check the Windows Volume Shadow Copy service is running.";
         if (IsEncryptionPasswordMissing(t))
             return "Open the plan, enter the encryption password again, and save it so the service can store it for scheduled and Manager-triggered runs.";

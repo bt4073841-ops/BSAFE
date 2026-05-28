@@ -159,6 +159,12 @@ internal static class AgentEventLog
     internal static BsafeEvent EnrichFromDisk(BsafeEvent e)
     {
         if (!string.IsNullOrWhiteSpace(e.Suggestion)) return e;
+        // Never attach an error-style "suggestion" to a successful or info row.
+        // The substring matchers in SuggestFix are tuned for ERROR text; running
+        // them against a successful backup's log tail produces false positives
+        // (e.g. a benign USN WARN containing the word "snapshot" was triggering
+        // "VSS snapshot failed. Try again..." on green Backup completed rows).
+        if (e.Level == BsafeEventLevel.Success || e.Level == BsafeEventLevel.Info) return e;
         var fromDetail = EventTranslator.SuggestFix(e.Detail);
         if (!string.IsNullOrWhiteSpace(fromDetail)) return e with { Suggestion = fromDetail };
         var fromExcerpt = EventTranslator.SuggestFix(e.OutputExcerpt);
