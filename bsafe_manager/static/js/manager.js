@@ -1383,7 +1383,19 @@ function renderActivity() {
     var oc = opBadgeClass(a.status);
     var prog = '';
     if (isR && a.progress_pct >= 0) prog = '<div class="progress-bar"><div class="progress-fill" style="width:' + safeProgressWidthPct(a.progress_pct) + '%"></div></div>';
-    var err = a.error ? '<div class="detail" style="color:var(--red)">' + escHtml(a.error) + '</div>' : '';
+    // Only failures get the red error tail. For success / cancelled / running
+    // events we sometimes still receive non-empty `a.error` text (older agents,
+    // or telemetry tails captured as stderr), but painting that in red on a
+    // SUCCESS card makes operators think a clean backup actually failed. Show
+    // the text muted on non-failure status so it is informational, not alarming.
+    var err = '';
+    if (a.error) {
+      if (a.status === 'failure') {
+        err = '<div class="detail" style="color:var(--red)">' + escHtml(a.error) + '</div>';
+      } else {
+        err = '<div class="detail" style="color:var(--muted)">' + escHtml(a.error) + '</div>';
+      }
+    }
     var machineSafe = jsAttrString(a.machine);
     var planSafe = jsAttrString(a.plan_name || 'default');
     return '<div class="activity-card" style="cursor:pointer" onclick="openMachine(\'' + machineSafe + '\',\'' + planSafe + '\')"><div class="dot ' + dc + '"></div><div class="info"><div class="name">'
@@ -1406,9 +1418,23 @@ function translateLogError(err) {
     return 'Destination is out of space. Free up space or choose a different destination.';
   if (t.indexOf('cannot access') >= 0 || t.indexOf('cannot reach') >= 0 || t.indexOf('network share') >= 0)
     return 'Network share unavailable. Check credentials and connectivity.';
-  if (t.indexOf('vss') >= 0 || t.indexOf('shadow copy') >= 0 || t.indexOf('snapshot') >= 0)
-    return 'VSS snapshot failed. Check the Windows Volume Shadow Copy service.';
-  if (t.indexOf('licence') >= 0 || t.indexOf('license') >= 0 || t.indexOf('not allowed') >= 0)
+  // Audit: previously matched any line containing "vss", "shadow copy" or
+  // "snapshot" - that included benign INFO lines like "VSS not supported,
+  // using direct read" or "Disabling USN acceleration/delta ... full
+  // used-block enumeration ... snapshot ...", which produced a false
+  // "VSS snapshot failed" hint on a clean backup.
+  if (t.indexOf('vss failed') >= 0 || t.indexOf('vsssnapshot') >= 0 ||
+      t.indexOf('dosnapshotset') >= 0 || t.indexOf('vss create') >= 0 ||
+      t.indexOf('shadow copy service') >= 0 || t.indexOf('snapshot failed') >= 0 ||
+      t.indexOf('createvssbackupcomponents') >= 0 || t.indexOf('snapshot creation') >= 0)
+    return 'VSS snapshot failed. Try again; if it persists, check the Windows Volume Shadow Copy service is running.';
+  // Audit: previously matched any "license" / "not allowed" substring, which
+  // tripped on harmless lines that merely mention the license subsystem.
+  if (t.indexOf('license invalid') >= 0 || t.indexOf('licence invalid') >= 0 ||
+      t.indexOf('license expired') >= 0 || t.indexOf('licence expired') >= 0 ||
+      t.indexOf('license required') >= 0 || t.indexOf('licence required') >= 0 ||
+      t.indexOf('license check failed') >= 0 || t.indexOf('licence check failed') >= 0 ||
+      t.indexOf('not licensed') >= 0 || t.indexOf('error.license') >= 0)
     return 'License issue. Check the license in Manager settings.';
   if (t.indexOf('access denied') >= 0 || t.indexOf('permission denied') >= 0)
     return 'Permission denied. Check destination share write permissions.';
@@ -1416,7 +1442,8 @@ function translateLogError(err) {
     return 'Operation timed out. System or network may be under load.';
   if (t.indexOf('no decryption key supplied') >= 0 || t.indexOf('missing --password') >= 0)
     return 'Encryption password is not stored on the agent. Edit the plan, enter the encryption password, and save it again.';
-  if (t.indexOf('encryption') >= 0 || t.indexOf('password') >= 0)
+  if (t.indexOf('encryption failed') >= 0 || t.indexOf('decryption failed') >= 0 ||
+      t.indexOf('password mismatch') >= 0 || t.indexOf('wrong password') >= 0)
     return 'Encryption key issue. Check the plan password settings.';
   if (t.indexOf('cancelled') >= 0) return null;
   return null;

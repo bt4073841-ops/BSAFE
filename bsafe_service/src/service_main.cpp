@@ -4264,8 +4264,16 @@ static BsafeIpc::Message handle_request(const BsafeIpc::Message& req) {
       int pct = (st == "success") ? 100 : (mt.totalBytes > 0 ? (int)((mt.currentBytes * 100ULL) / mt.totalBytes) : -1);
       std::string endPhase = st == "success" ? "completed" : "failed";
       if (!mt.phase.empty() && st != "success") endPhase = mt.phase;
-      post_activity_event(op, st, endPhase, planName, volume, pct, mt.currentBytes, mt.lastError.empty() ? r.error : mt.lastError);
       std::string errForLog = mt.lastError.empty() ? r.error : mt.lastError;
+      // Audit (dashboard red text on SUCCESS): r.error captures the agent's stderr,
+      // which Log::Warn writes to (e.g. "[ts] WARN [backup] USN: ... falling back to
+      // full used-block enumeration"). Pushing that as activity.error tags a
+      // successful backup with a red error tail in the manager UI even though the
+      // run completed cleanly. Only surface error text when the operation actually
+      // failed; success / cancelled runs report no error.
+      const std::string errForActivity =
+          (st == "success" || st == "cancelled") ? std::string() : errForLog;
+      post_activity_event(op, st, endPhase, planName, volume, pct, mt.currentBytes, errForActivity);
       append_agent_ui_activity_jsonl(op, st, (st == "success" || st == "cancelled") ? std::string() : errForLog,
                                      narrow_utf8(get_arg_value(wargs, L"--repo")), planName, capturedOutput,
                                      r.exitCode, r.timedOut, mt.elapsedSec);
@@ -6390,8 +6398,14 @@ static void execute_remote_command_worker(std::string cmdId, std::string command
     else if (r.timedOut || r.exitCode == 124 || r.exitCode == 1223 || r.exitCode == 130) st = "cancelled";
     int pct = (st == "success") ? 100 : (mt.totalBytes > 0 ? (int)((mt.currentBytes * 100ULL) / mt.totalBytes) : -1);
     std::string endPhase = st == "success" ? "completed" : "failed";
-    post_activity_event(op, st, endPhase, usePlan, volume, pct, mt.currentBytes, mt.lastError.empty() ? r.error : mt.lastError);
     std::string errForLog = mt.lastError.empty() ? r.error : mt.lastError;
+    // See note in run_cli path above: r.error is the captured stderr which
+    // includes benign Log::Warn lines (USN fallback, etc.). Only push error
+    // text for genuine failures so the manager dashboard does not paint a
+    // successful run with a red error tail.
+    const std::string errForActivity =
+        (st == "success" || st == "cancelled") ? std::string() : errForLog;
+    post_activity_event(op, st, endPhase, usePlan, volume, pct, mt.currentBytes, errForActivity);
     append_agent_ui_activity_jsonl(op, st, (st == "success" || st == "cancelled") ? std::string() : errForLog,
                                    narrow_utf8(get_arg_value(wargs, L"--repo")), usePlan, remoteCombinedOut,
                                    r.exitCode, r.timedOut, mt.elapsedSec);

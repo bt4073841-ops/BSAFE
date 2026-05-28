@@ -3504,7 +3504,19 @@ function renderActivity() {
     var oc = opBadgeClass(a.status);
     var prog = '';
     if (isR && a.progress_pct >= 0) prog = '<div class="progress-bar"><div class="progress-fill" style="width:' + safeProgressWidthPct(a.progress_pct) + '%"></div></div>';
-    var err = a.error ? '<div class="detail" style="color:var(--red)">' + escHtml(a.error) + '</div>' : '';
+    // Only failures get the red error tail. For success / cancelled / running
+    // events we sometimes still receive non-empty `a.error` text (older agents,
+    // or telemetry tails captured as stderr), but painting that in red on a
+    // SUCCESS card makes operators think a clean backup actually failed. Show
+    // the text muted on non-failure status so it is informational, not alarming.
+    var err = '';
+    if (a.error) {
+      if (a.status === 'failure') {
+        err = '<div class="detail" style="color:var(--red)">' + escHtml(a.error) + '</div>';
+      } else {
+        err = '<div class="detail" style="color:var(--muted)">' + escHtml(a.error) + '</div>';
+      }
+    }
     var machineSafe = jsAttrString(a.machine);
     var planSafe = jsAttrString(a.plan_name || 'default');
     return '<div class="activity-card" style="cursor:pointer" onclick="openMachine(\'' + machineSafe + '\',\'' + planSafe + '\')"><div class="dot ' + dc + '"></div><div class="info"><div class="name">'
@@ -3527,9 +3539,23 @@ function translateLogError(err) {
     return 'Destination is out of space. Free up space or choose a different destination.';
   if (t.indexOf('cannot access') >= 0 || t.indexOf('cannot reach') >= 0 || t.indexOf('network share') >= 0)
     return 'Network share unavailable. Check credentials and connectivity.';
-  if (t.indexOf('vss') >= 0 || t.indexOf('shadow copy') >= 0 || t.indexOf('snapshot') >= 0)
-    return 'VSS snapshot failed. Check the Windows Volume Shadow Copy service.';
-  if (t.indexOf('licence') >= 0 || t.indexOf('license') >= 0 || t.indexOf('not allowed') >= 0)
+  // Audit: previously matched any line containing "vss", "shadow copy" or
+  // "snapshot" - that included benign INFO lines like "VSS not supported,
+  // using direct read" or "Disabling USN acceleration/delta ... full
+  // used-block enumeration ... snapshot ...", which produced a false
+  // "VSS snapshot failed" hint on a clean backup.
+  if (t.indexOf('vss failed') >= 0 || t.indexOf('vsssnapshot') >= 0 ||
+      t.indexOf('dosnapshotset') >= 0 || t.indexOf('vss create') >= 0 ||
+      t.indexOf('shadow copy service') >= 0 || t.indexOf('snapshot failed') >= 0 ||
+      t.indexOf('createvssbackupcomponents') >= 0 || t.indexOf('snapshot creation') >= 0)
+    return 'VSS snapshot failed. Try again; if it persists, check the Windows Volume Shadow Copy service is running.';
+  // Audit: previously matched any "license" / "not allowed" substring, which
+  // tripped on harmless lines that merely mention the license subsystem.
+  if (t.indexOf('license invalid') >= 0 || t.indexOf('licence invalid') >= 0 ||
+      t.indexOf('license expired') >= 0 || t.indexOf('licence expired') >= 0 ||
+      t.indexOf('license required') >= 0 || t.indexOf('licence required') >= 0 ||
+      t.indexOf('license check failed') >= 0 || t.indexOf('licence check failed') >= 0 ||
+      t.indexOf('not licensed') >= 0 || t.indexOf('error.license') >= 0)
     return 'License issue. Check the license in Manager settings.';
   if (t.indexOf('access denied') >= 0 || t.indexOf('permission denied') >= 0)
     return 'Permission denied. Check destination share write permissions.';
@@ -3537,7 +3563,8 @@ function translateLogError(err) {
     return 'Operation timed out. System or network may be under load.';
   if (t.indexOf('no decryption key supplied') >= 0 || t.indexOf('missing --password') >= 0)
     return 'Encryption password is not stored on the agent. Edit the plan, enter the encryption password, and save it again.';
-  if (t.indexOf('encryption') >= 0 || t.indexOf('password') >= 0)
+  if (t.indexOf('encryption failed') >= 0 || t.indexOf('decryption failed') >= 0 ||
+      t.indexOf('password mismatch') >= 0 || t.indexOf('wrong password') >= 0)
     return 'Encryption key issue. Check the plan password settings.';
   if (t.indexOf('cancelled') >= 0) return null;
   return null;
@@ -3646,7 +3673,8 @@ function buildMachineLogItems() {
 }
 
 function renderMachineLogs() {
-  var el = document.getElementById('machLogsTable');
+)_BE4_" +
+  R"_BE5_(  var el = document.getElementById('machLogsTable');
   if (!el) return;
   var logs = buildMachineLogItems();
   if (!logs.length) { el.innerHTML = '<div class="empty">No machine log events yet.</div>'; return; }
@@ -3681,8 +3709,7 @@ async function revealApiKey() {
   return managerCfg.apiKey;
 }
 
-)_BE4_" +
-  R"_BE5_(async function copySetupApiKey() {
+async function copySetupApiKey() {
   var t = (managerCfg && managerCfg.apiKey) ? managerCfg.apiKey : '';
   if (!t) {
     t = await revealApiKey();
@@ -3988,7 +4015,8 @@ function restorePlanFormDraftIfAny() {
     }
     if (d.schedInterval && document.getElementById('schedInterval')) document.getElementById('schedInterval').value = d.schedInterval;
     if (d.schedStart && document.getElementById('schedStart')) document.getElementById('schedStart').value = d.schedStart;
-    if (d.schedEnd && document.getElementById('schedEnd')) document.getElementById('schedEnd').value = d.schedEnd;
+)_BE5_" +
+  R"_BE6_(    if (d.schedEnd && document.getElementById('schedEnd')) document.getElementById('schedEnd').value = d.schedEnd;
     var enc = document.getElementById('planEncrypt');
     if (enc && typeof d.encrypt === 'boolean') {
       enc.checked = d.encrypt;
@@ -4028,8 +4056,7 @@ function applyPlanScheduleToForm(mode, timeSpec) {
   for (var i = 0; i < checks.length; i++) checks[i].checked = false;
   var si = document.getElementById('schedInterval');
   var ss = document.getElementById('schedStart');
-)_BE5_" +
-  R"_BE6_(  var se = document.getElementById('schedEnd');
+  var se = document.getElementById('schedEnd');
   if (mode === 'none' || !timeSpec) return;
   var parts = timeSpec.split('@');
   if (parts.length === 3) {
@@ -4378,7 +4405,8 @@ function bkWizardUpdateFooter() {
   backBtn.disabled = bkWizardStep === 0;
   if (bkWizardStep === 0) {
     nextBtn.textContent = 'Next';
-    nextBtn.disabled = false;
+)_BE6_" +
+  R"_BE7_(    nextBtn.disabled = false;
   } else if (bkWizardStep === 1) {
     nextBtn.textContent = 'Next';
     nextBtn.disabled = !bkWizardCanAdvanceDestination();
@@ -4433,8 +4461,7 @@ async function bkWizardNext() {
     case 2:
       {
         var pv = planBackupSourcesValidationMessage();
-)_BE6_" +
-  R"_BE7_(        if (pv) {
+        if (pv) {
           showToast(pv, 'error');
           return;
         }
@@ -4745,7 +4772,8 @@ async function loadRemotePlans() {
   el.innerHTML = '<span style="color:var(--muted)">Loading plans...</span>';
   var coll = await collectDistinctBackupRepos();
   if (coll.listError) {
-    el.innerHTML = '<div class="msg-err">' + escHtml(coll.listError) + '</div>';
+)_BE7_" +
+  R"_BE8_(    el.innerHTML = '<div class="msg-err">' + escHtml(coll.listError) + '</div>';
     return;
   }
   if (!coll.repos.length) {
@@ -4793,8 +4821,7 @@ async function loadRemotePlans() {
     for (var i = 0; i < merged.length; i++) {
       var p = merged[i];
       var pn = p.name || p.planName || p.plan_name || 'default';
-)_BE7_" +
-  R"_BE8_(      var pnSafe = jsAttrString(pn);
+      var pnSafe = jsAttrString(pn);
       var rowRepo = String(p._queriedRepo || p.repo || '').trim();
       var rowRepoSafe = jsAttrString(rowRepo);
       h += '<tr>';
@@ -5096,7 +5123,8 @@ async function savePlan() {
   var encPw = (document.getElementById('planEncryptPw').value || '').trim();
   var transient = document.getElementById('planTransient').checked ? '1' : '0';
   var schedule = getScheduleString();
-  var volume = planVolumes.join(',');
+)_BE8_" +
+  R"_BE9_(  var volume = planVolumes.join(',');
 
   if (!repo) { if (msgEl) msgEl.innerHTML = '<div class="msg-err">Select a location.</div>'; return false; }
   var srcErr = planBackupSourcesValidationMessage();
@@ -5133,8 +5161,7 @@ async function savePlan() {
   return true;
 }
 
-)_BE8_" +
-  R"_BE9_(async function runPlanFromForm() {
+async function runPlanFromForm() {
   var repo = (document.getElementById('planDest').value || '').trim();
   var name = (document.getElementById('planName').value || 'default').trim();
   var msgEl = document.getElementById('planFormMsg');
@@ -5436,7 +5463,8 @@ async function remoteFsRefresh() {
   if (!ipcOk(r)) {
     if (wrap) wrap.innerHTML = '';
     if (msgEl) msgEl.innerHTML = '<div class="msg-err">' + escHtml(ipcErrMsg(r)) + '</div>';
-    return;
+)_BE9_" +
+  R"_BE10_(    return;
   }
   var resolved = ipcFields(r).resolvedPath;
   if (typeof resolved === 'string' && resolved.length) {
@@ -5478,8 +5506,7 @@ function remoteFsRenderBstSearchResults(items) {
 
 async function remoteFsFindBst() {
   var msgEl = document.getElementById('remoteFsMsg');
-)_BE9_" +
-  R"_BE10_(  var wrap = document.getElementById('remoteFsTableWrap');
+  var wrap = document.getElementById('remoteFsTableWrap');
   if (remoteFsLoading) return;
   var pi = document.getElementById('remoteFsPathInput');
   var rawPath = pi && String(pi.value || '').trim();
@@ -5795,7 +5822,8 @@ function manifestBrowseUp() {
 }
 
 function ensureManifestBrowseDelegate() {
-  var wrap = document.getElementById('manifestBrowseContent');
+)_BE10_" +
+  R"_BE11_(  var wrap = document.getElementById('manifestBrowseContent');
   if (!wrap || recoverManifestBrowseDelegated) return;
   recoverManifestBrowseDelegated = true;
   wrap.addEventListener('click', function (ev) {
@@ -5828,8 +5856,7 @@ async function refreshManifestBrowse() {
   if (!recoverSelectedManifest || recoverSelectedSnapshotKind !== 'volume') {
     if (el) {
       if (recoverSelectedSnapshotKind === 'disk') {
-)_BE10_" +
-  R"_BE11_(        el.innerHTML = '<div class="recover-hint">Disk images (.bdm) do not open a file catalog here. Queue <strong>Restore</strong> with this manifest name, or use the Configurator on the agent for volume pickers inside a disk backup.</div>';
+        el.innerHTML = '<div class="recover-hint">Disk images (.bdm) do not open a file catalog here. Queue <strong>Restore</strong> with this manifest name, or use the Configurator on the agent for volume pickers inside a disk backup.</div>';
       } else if (!recoverSelectedManifest) {
         el.innerHTML = '<div class="recover-hint">Select a volume snapshot row above to load the same file list as the Configurator repo browser.</div>';
       } else {
@@ -6080,7 +6107,8 @@ function toggleOAuthFields() {
 
 async function loadRemoteEmailConfig() {
   var msgEl = document.getElementById('reportEmailMsg');
-  if (msgEl) msgEl.innerHTML = '<span style="color:var(--muted)">Loading email config...</span>';
+)_BE11_" +
+  R"_BE12_(  if (msgEl) msgEl.innerHTML = '<span style="color:var(--muted)">Loading email config...</span>';
   var r = await agentIpc('report_email_get');
   if (!r.ok) { if (msgEl) msgEl.innerHTML = '<div class="msg-err">' + escHtml(r.error || 'Failed') + '</div>'; return; }
   var f = r.fields || {};
@@ -6107,8 +6135,7 @@ async function saveRemoteEmailConfig() {
   var to = (document.getElementById('reportEmailTo').value || '').trim();
   var host = (document.getElementById('reportSmtpHost').value || '').trim();
   var msgEl = document.getElementById('reportEmailMsg');
-)_BE11_" +
-  R"_BE12_(  if (!to || !host) { if (msgEl) msgEl.innerHTML = '<div class="msg-err">Email To and SMTP host are required.</div>'; return; }
+  if (!to || !host) { if (msgEl) msgEl.innerHTML = '<div class="msg-err">Email To and SMTP host are required.</div>'; return; }
   var authEl = document.getElementById('reportSmtpAuth');
   var authMethod = authEl ? authEl.value : 'password';
   var payload = {
@@ -6295,7 +6322,8 @@ function renderMachinePanel() {
   if (!canOperateAgents()) {
     var hideSections = ['machCmdSection', 'machLicSection', 'machReportEmailSection'];
     for (var hi = 0; hi < hideSections.length; hi++) {
-      var he = document.getElementById(hideSections[hi]);
+)_BE12_" +
+  R"_BE13_(      var he = document.getElementById(hideSections[hi]);
       if (he) he.style.display = 'none';
     }
   } else {
@@ -6326,8 +6354,7 @@ function renderMachinePanel() {
 
 // ---------------------------------------------------------------------------
 // Load machine commands
-)_BE12_" +
-  R"_BE13_(// ---------------------------------------------------------------------------
+// ---------------------------------------------------------------------------
 function formatCmdDeliveryMeta(c) {
   var a = Number((c && c.ack_count) || 0);
   var r = Number((c && c.result_count) || 0);
@@ -6637,7 +6664,8 @@ function applyLicenseDontVerifyVisibilityFromSettings() {
 
 function buildLicCommonArgs() {
   var a = ['--license-server "' + String(effectiveLicenseServerUrl || LIC_SERVER_URL).replace(/\\/g, '\\\\').replace(/"/g, '\\"') + '"'];
-  var cb = document.getElementById('licDontVerify');
+)_BE13_" +
+  R"_BE14_(  var cb = document.getElementById('licDontVerify');
   if (showLicenseDontVerifyUi && cb && cb.checked) a.push('--dont-verify-cert');
   return a;
 }
@@ -6676,8 +6704,7 @@ function reportEmailMsg(elId, html) {
 
 function queueReportEmailGet() {
   queueRemoteCommand('report-email-get', '--telemetry', 'reportEmailMsg').then(function (ok) {
-)_BE13_" +
-  R"_BE14_(    if (ok) reportEmailMsg('reportEmailMsg', '<div class="msg-ok">Get config queued. Check Command Queue for result; refresh to see output.</div>');
+    if (ok) reportEmailMsg('reportEmailMsg', '<div class="msg-ok">Get config queued. Check Command Queue for result; refresh to see output.</div>');
   });
 }
 
@@ -6917,7 +6944,8 @@ function closeSchedEditModal() {
   schedEditCommandId = '';
 }
 
-async function saveSchedEditModal() {
+)_BE14_" +
+  R"_BE15_(async function saveSchedEditModal() {
   if (!schedEditCommandId) return;
   var localVal = (document.getElementById('schedEditWhen').value || '').trim();
   var utcVal = toUtcIsoFromLocalInput(localVal);
@@ -6950,8 +6978,7 @@ function updateCmdArgsHint() {
   var op = document.getElementById('cmdOp').value;
   var args = document.getElementById('cmdArgs');
   var hint = document.getElementById('cmdArgsHint');
-)_BE14_" +
-  R"_BE15_(  if (!args || !hint) return;
+  if (!args || !hint) return;
   if (op === 'backup') {
     args.placeholder = 'e.g. --volume C: --no-transient';
     hint.textContent = 'Backup example: --volume C: --no-transient';
@@ -7175,7 +7202,8 @@ async function delGroup(name) {
   if (isDefaultSiteName(name)) { umsg('The default site cannot be deleted.', 'err'); return; }
   if (!confirm('Delete site "' + siteDisplayName(name) + '" and remove all server assignments to it?')) return;
   var res = await api('DELETE', API + '/groups?name=' + encodeURIComponent(name));
-  if (!res.ok) { umsg(res.error || 'Delete failed.', 'err'); return; }
+)_BE15_" +
+  R"_BE16_(  if (!res.ok) { umsg(res.error || 'Delete failed.', 'err'); return; }
   umsg('Site deleted.', 'ok');
   loadGroups();
 }
@@ -7216,8 +7244,7 @@ function clearBulk() {
   updateBulkBar();
   renderAgents();
 }
-)_BE15_" +
-  R"_BE16_(
+
 function updateBulkBar() {
   var bar = document.getElementById('bulkBar');
   var countEl = document.getElementById('bulkCount');
@@ -7511,7 +7538,8 @@ function rebuildLicKeyPortalSelect() {
   var row = document.getElementById('licKeyPortalRow');
   var sel = document.getElementById('licKeyPortalSelect');
   if (!sel) return;
-  if (!portalJwtConfigured) {
+)_BE16_" +
+  R"_BE17_(  if (!portalJwtConfigured) {
     if (row) row.style.display = 'none';
     return;
   }
@@ -7557,8 +7585,7 @@ function rebuildLicKeyPortalSelect() {
 async function refreshPortalOverview() {
   var ov = document.getElementById('portalOverviewBox');
   if (!ov) return;
-)_BE16_" +
-  R"_BE17_(  ov.innerHTML = '<div class="empty">Loading...</div>';
+  ov.innerHTML = '<div class="empty">Loading...</div>';
   var res = await api('GET', API + '/licensing/portal-overview');
   if (!res.ok) {
     ov.innerHTML = '<div class="empty">' + escHtml(res.error || 'Could not load overview') + '</div>';
