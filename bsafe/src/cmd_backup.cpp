@@ -1551,9 +1551,24 @@ int backup_one_volume_internal(const Args& args,
     Log::Info("backup", "Skipping VSS (--no-vss); opening volume for live read...");
     do_live_read();
   } else if (!resume && !hRaw) {
+    // Skip VSS entirely for drive types that VSS will never accept. Trying
+    // anyway just spends 5-10s in the VSS pipeline only to bail out with
+    // VSS_E_VOLUME_NOT_SUPPORTED_BY_PROVIDER, which the operator then sees
+    // as a scary "VSS failed" line. Drive-type detection is free and
+    // deterministic, so prefer it over the reactive fallback.
     std::wstring rootForType = ensure_trailing_slash(volumeRoot);
-    if (GetDriveTypeW(rootForType.c_str()) == DRIVE_REMOVABLE) {
-      Log::Info("backup", "Removable drive detected; skipping VSS (not supported on USB).");
+    UINT dt = GetDriveTypeW(rootForType.c_str());
+    const char* skipReason = nullptr;
+    switch (dt) {
+      case DRIVE_REMOVABLE: skipReason = "removable drive (USB/SD)"; break;
+      case DRIVE_CDROM:     skipReason = "CD/DVD drive";             break;
+      case DRIVE_RAMDISK:   skipReason = "RAM disk";                 break;
+      case DRIVE_REMOTE:    skipReason = "network drive";            break;
+      default: break;  // DRIVE_FIXED, DRIVE_UNKNOWN, DRIVE_NO_ROOT_DIR: try VSS
+    }
+    if (skipReason) {
+      Log::Info("backup", std::string("VSS not supported on ") + skipReason +
+                          "; using direct volume read instead of a shadow copy.");
       do_live_read();
     }
   }
@@ -1582,16 +1597,30 @@ int backup_one_volume_internal(const Args& args,
       snap.reset(new VssSnapshot(volumeRoot, VssWriterPolicy::Ignore, 1, firstAttemptTimeoutSec, provider, wantNoWriters));
     } catch (const std::exception& ex) {
       const std::string msg = ex.what();
+      // Both VSS_E_VOLUME_NOT_SUPPORTED (0x8004230c) and
+      // VSS_E_VOLUME_NOT_SUPPORTED_BY_PROVIDER (0x8004230e) mean "the volume
+      // simply cannot be snapshotted"; the difference is whether ANY provider
+      // can do it (0x8004230c) or just the one we selected (0x8004230e).
+      // Either way the right answer is direct read, not a hard failure.
       const bool volumeNotSupported = (msg.find("AddToSnapshotSet") != std::string::npos) &&
-          (msg.find("0x8004230e") != std::string::npos || msg.find("VSS_E_VOLUME_NOT_SUPPORTED_BY_PROVIDER") != std::string::npos);
+          (msg.find("0x8004230c") != std::string::npos ||
+           msg.find("0x8004230e") != std::string::npos ||
+           msg.find("VSS_E_VOLUME_NOT_SUPPORTED") != std::string::npos);
       const bool gatherTimeout = (msg.find("GatherWriterMetadata timed out") != std::string::npos);
       const bool snapshotTimeout = (msg.find("DoSnapshotSet timed out") != std::string::npos);
       const bool canFallbackNoWriters = (!wantNoWriters && args.vssAutoFallbackNoWriters &&
                                         (gatherTimeout || snapshotTimeout) &&
                                         !pf.adDetected && !pf.sqlDetected);
       if (volumeNotSupported) {
-        Log::Warn("backup", "VSS does not support this volume (e.g. USB stick). Falling back to live read.");
-        if (!reporter && !args.telemetryOutput) std::cout << "[BSAFE] VSS failed for removable volume. Reading volume live.\n" << std::flush;
+        // Not an error: the provider just told us the volume type is outside
+        // VSS's supported set (a USB stick, exFAT partition, raw container
+        // that GetDriveTypeW reported as DRIVE_FIXED, etc.). The upfront
+        // drive-type check above catches the common cases; this is the
+        // backstop. Log as INFO and use clear "not supported, using direct
+        // read" wording so the operator does not chase a phantom failure.
+        Log::Info("backup", "VSS not supported on this volume (provider returned "
+                            "VSS_E_VOLUME_NOT_SUPPORTED_BY_PROVIDER). Using direct volume read instead of a shadow copy.");
+        if (!reporter && !args.telemetryOutput) std::cout << "[BSAFE] VSS not supported on this volume. Reading volume directly.\n" << std::flush;
         devicePath = volume_root_to_device_for_usn(volumeRoot);
         while (!devicePath.empty() && (devicePath.back() == L'\\' || devicePath.back() == L'/')) devicePath.pop_back();
         hRaw = open_snapshot_raw_volume(devicePath);
