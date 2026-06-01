@@ -331,6 +331,7 @@ public partial class MainWindow
     private static string FriendlyTitleForSection(string key) => key switch
     {
         "plans" => "Backup",
+        "destinations" => "Destinations",
         "recover" => "Recover",
         "reports" => "Reports",
         "licensing" => "Manage",
@@ -398,13 +399,16 @@ public partial class MainWindow
             }
             if (string.Equals(key, "plans", StringComparison.OrdinalIgnoreCase))
             {
-                LoadDestinationsAsync().FireAndForget("section shown: plans (destinations)");
-                ShowBackupHomeView();
-                ListPlansAsync().FireAndForget("section shown: plans (list)");
+                // Loads plans then auto-skips to the saved-plans list when plans exist.
+                ShowBackupSectionEntryAsync().FireAndForget("section shown: plans (entry)");
             }
             if (string.Equals(key, "reports", StringComparison.OrdinalIgnoreCase))
             {
                 ShowReportsHomeView();
+            }
+            if (string.Equals(key, "destinations", StringComparison.OrdinalIgnoreCase))
+            {
+                LoadDestinationsAsync().FireAndForget("section shown: destinations");
             }
         }
         if (string.Equals(key, "license", StringComparison.OrdinalIgnoreCase) || string.Equals(key, "about", StringComparison.OrdinalIgnoreCase))

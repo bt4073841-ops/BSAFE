@@ -19,7 +19,7 @@
 namespace BsafeIpcVerbs {
 
 // Bump when adding/removing verbs so callers that pin a version notice.
-inline constexpr int kHeaderVersion = 1;
+inline constexpr int kHeaderVersion = 2;
 
 // Allowlisted IPC verbs the manager will forward to agents AND that the
 // agent will accept on its WebSocket query channel and (where applicable)
@@ -62,6 +62,7 @@ inline constexpr std::string_view kAllowedVerbs[] = {
     "recover_repo_preview",
     "repo_has_encryption_marker",
     "repo_status",
+    "test_destination",
 
     // Licensing.
     "license_activate",

@@ -78,6 +78,43 @@ struct RepoStatusResult {
 RepoStatusResult GetRepoStatus(const std::wstring& repo, const std::wstring& uncUser = L"",
                                const std::wstring& uncPassword = L"");
 
+// Result of a destination access test run IN THE SERVICE PROCESS (Local System),
+// i.e. the same security context that scheduled backups run under. This is the
+// truthful test: the interactive desktop user may be able to reach a UNC share
+// that the service cannot (or vice versa), which is a common "the backup ran
+// once but now the app can't see the repo" failure. Each field is independently
+// meaningful so the UI can show a checklist.
+struct DestinationTestResult {
+  bool reachable = false;          // path exists / UNC share connected with creds
+  bool writable = false;           // created + wrote + read back + deleted a temp file
+  bool isExistingRepo = false;     // bsafe.bst or bsafe.bse already present
+  bool encrypted = false;          // repo.encrypted marker present
+  bool hasStoredPassword = false;  // an encryption password is stored for this repo
+  bool encryptionUnlockOk = false; // stored password actually decrypts the repo DB
+  std::string message;             // single-line human summary
+};
+
+// Test whether THIS machine's service account can reach, write to, and (if
+// encrypted) unlock the repo at `repo`. uncUser/uncPassword are optional
+// overrides for UNC shares; when empty, stored destination/share credentials
+// are used (same resolution order as a real backup).
+DestinationTestResult TestDestinationAccess(const std::wstring& repo,
+                                            const std::wstring& uncUser = L"",
+                                            const std::wstring& uncPassword = L"");
+
+// Record a backup outcome into the repo's bsafe.bst <last_run> summary WITHOUT
+// triggering any JSON report, Event Log, HTTP push, or email. The service calls
+// this after it has to terminate a backup child (watchdog kill): the engine was
+// force-killed before it could write its own report, so the repo's last-run
+// record would otherwise keep showing the previous successful run. Existing
+// machine/volume/planType fields are preserved when not supplied. Returns true
+// on success. result is typically "failure".
+bool RecordBackupOutcomeToBst(const std::wstring& repo, const std::string& operation,
+                              const std::string& result, const std::string& planName,
+                              const std::string& volume, const std::string& startedUtc,
+                              const std::string& finishedUtc, uint64_t durationSeconds,
+                              uint64_t bytesProcessed, const std::string& errorMessage);
+
 // JSON for Recover UI: identity + latest manifest meta + GetRepoStatus. Read in the service process (e.g. Local System).
 // On failure returns {"ok":false,"error":"..."}; on success {"ok":true,...} with optional string fields.
 std::string GetRecoverRepoPreviewJson(const std::wstring& repo, const std::wstring& uncUser = L"",

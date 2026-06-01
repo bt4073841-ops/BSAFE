@@ -1019,6 +1019,8 @@ public partial class MainWindow
 
     private void RenderDestinationsList()
     {
+        // Keep the dedicated Destinations tab in sync with the same data.
+        RenderDestinationsTabList();
         _destinationsListHost.Children.Clear();
         if (_destinationsData.Count == 0)
         {

@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.IO;
+using System.Linq;
 using System.Text;
 using System.Text.Json;
 using System.Threading;
@@ -109,6 +110,9 @@ public partial class MainWindow
     private UIElement? _planFormView;
 
     private readonly Dictionary<string, Dictionary<string, string>> _repoStatusByPath = new(StringComparer.OrdinalIgnoreCase);
+    // Per-repo snapshot timestamps (best-effort) used to derive the
+    // "Earliest" / "Latest" backup columns on the saved-plans list.
+    private readonly Dictionary<string, List<PlanSnapshotInfo>> _repoSnapshotsByPath = new(StringComparer.OrdinalIgnoreCase);
     private readonly SemaphoreSlim _planListLoadGate = new(1, 1);
     private Button? _backupWizardBackBtn;
     private Button? _backupWizardNextBtn;
@@ -1094,6 +1098,25 @@ public partial class MainWindow
         }
     }
 
+    /// <summary>
+    /// Entry point when the Backup nav tab is opened. Loads plans, then jumps
+    /// straight to the saved-plans list when at least one plan exists (so the
+    /// user is not forced through the Start wizard every time). If the user has
+    /// already navigated into the wizard while loading, we leave them be.
+    /// </summary>
+    private async Task ShowBackupSectionEntryAsync()
+    {
+        ShowBackupHomeView();
+        await LoadDestinationsAsync();
+        await ListPlansAsync();
+        if (_planListData.Count > 0 &&
+            string.Equals(_currentSection, "plans", StringComparison.OrdinalIgnoreCase) &&
+            string.Equals(_backupFlow.CurrentView, "intro", StringComparison.OrdinalIgnoreCase))
+        {
+            ShowPlanListView();
+        }
+    }
+
     private async Task ListPlansAsync()
     {
         await _planListLoadGate.WaitAsync();
@@ -1173,9 +1196,15 @@ public partial class MainWindow
                             p["repo"] = path;
                             var key = $"{path}\t{p.GetValueOrDefault("name", "")}";
                             if (statusMap.TryGetValue(key, out var status))
-                                p["last_result"] = status;
+                            {
+                                p["last_result"] = status.Result;
+                                p["last_error"] = status.Error;
+                                p["last_run_utc"] = status.LastRunUtc;
+                            }
                             else
+                            {
                                 p["last_result"] = "-";
+                            }
                             allPlans.Add(p);
                         }
                     }
@@ -1192,6 +1221,7 @@ public partial class MainWindow
                     ShowFeedbackOnDispatcher("No plans were found for the current locations. If this is a UNC path, confirm credentials and access.", false, 8, infoStyle: true);
                 }
                 _repoStatusByPath.Clear();
+                _repoSnapshotsByPath.Clear();
                 var repos = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
                 foreach (var p in _planListData)
                 {
@@ -1203,6 +1233,9 @@ public partial class MainWindow
                     var status = await FetchRepoStatusAsync(repo);
                     if (status != null && status.Count > 0)
                         _repoStatusByPath[repo] = status;
+                    var snaps = await FetchRepoSnapshotsAsync(repo);
+                    if (snaps != null && snaps.Count > 0)
+                        _repoSnapshotsByPath[repo] = snaps;
                 }
                 if (_planListData.Count > 0)
                     _statusText.Text = "Done: plan_list";
@@ -1256,9 +1289,90 @@ public partial class MainWindow
         }
     }
 
-    private async Task<Dictionary<string, string>> FetchSchedulerStatusMapAsync()
+    /// <summary>A single snapshot's timestamp + scope, used to derive earliest/latest backup columns.</summary>
+    internal sealed class PlanSnapshotInfo
     {
-        var map = new Dictionary<string, string>(StringComparer.Ordinal);
+        public DateTime TimestampUtc;
+        public string Volume = "";
+        public bool IsDisk;
+    }
+
+    /// <summary>
+    /// Best-effort enumeration of a repo's snapshots so the plan list can show the
+    /// earliest and latest backup per plan. Failures (e.g. an encrypted repo with no
+    /// stored key, or an unreachable UNC path) are swallowed - the columns just show "-".
+    /// </summary>
+    private async Task<List<PlanSnapshotInfo>?> FetchRepoSnapshotsAsync(string repoPath)
+    {
+        if (string.IsNullOrWhiteSpace(repoPath)) return null;
+        try
+        {
+            var req = new IpcMessage { Verb = "list_snapshots" };
+            req.Fields["repo"] = repoPath;
+            var resp = await LocalIpcClient.RequestAsync(req);
+            if (!string.Equals(GetField(resp, "ok"), "1", StringComparison.Ordinal))
+                return null;
+            var output = GetField(resp, "output") ?? "";
+            if (string.IsNullOrEmpty(output) || output.StartsWith("LIST_ERROR\t", StringComparison.Ordinal))
+                return null;
+            var result = new List<PlanSnapshotInfo>();
+            foreach (var line in output.Replace("\r", string.Empty).Split('\n', StringSplitOptions.RemoveEmptyEntries))
+            {
+                if (line.StartsWith("ENTRY\t", StringComparison.Ordinal))
+                {
+                    var parts = line.Split('\t');
+                    if (parts.Length < 8) continue;
+                    if (IsDiskBackupInternalBsm(parts[1])) continue;
+                    var ts = ParseSnapshotTimestampUtc(parts[2]);
+                    var volume = parts.Length > 4 ? parts[4] : "";
+                    result.Add(new PlanSnapshotInfo { TimestampUtc = ts, Volume = volume, IsDisk = false });
+                }
+                else if (line.StartsWith("DISK\t", StringComparison.Ordinal))
+                {
+                    var parts = line.Split('\t');
+                    if (parts.Length < 3) continue;
+                    var ts = ParseSnapshotTimestampUtc(parts[2]);
+                    result.Add(new PlanSnapshotInfo { TimestampUtc = ts, Volume = "", IsDisk = true });
+                }
+            }
+            return result;
+        }
+        catch (Exception ex)
+        {
+            AppendOutput($"[{DateTime.Now:T}] [list_snapshots] {repoPath}: " + ex.Message);
+            return null;
+        }
+    }
+
+    /// <summary>Parse the tab-delimited snapshot timestamp (e.g. 2026-06-01T19-05-12Z) into UTC.</summary>
+    private static DateTime ParseSnapshotTimestampUtc(string tsRaw)
+    {
+        if (string.IsNullOrWhiteSpace(tsRaw)) return DateTime.MinValue;
+        var tIdx = tsRaw.IndexOf('T');
+        if (tIdx >= 0)
+        {
+            var datePart = tsRaw[..tIdx];
+            var timePart = tsRaw[(tIdx + 1)..];
+            var segs = timePart.TrimEnd('Z', 'z').Split('-');
+            if (segs.Length >= 3)
+                tsRaw = datePart + "T" + string.Join(":", segs) + (timePart.EndsWith('Z') || timePart.EndsWith('z') ? "Z" : "");
+        }
+        DateTime.TryParse(tsRaw, System.Globalization.CultureInfo.InvariantCulture,
+            System.Globalization.DateTimeStyles.AssumeUniversal | System.Globalization.DateTimeStyles.AdjustToUniversal, out var tsUtc);
+        return tsUtc;
+    }
+
+    /// <summary>Per-plan scheduler status: last result, last error detail, and last run time.</summary>
+    private sealed class SchedPlanStatus
+    {
+        public string Result = "";
+        public string Error = "";
+        public string LastRunUtc = "";
+    }
+
+    private async Task<Dictionary<string, SchedPlanStatus>> FetchSchedulerStatusMapAsync()
+    {
+        var map = new Dictionary<string, SchedPlanStatus>(StringComparer.Ordinal);
         try
         {
             var resp = await LocalIpcClient.RequestAsync(new IpcMessage { Verb = "scheduler_status" });
@@ -1272,7 +1386,7 @@ public partial class MainWindow
             {
                 if (!line.StartsWith("plan\t", StringComparison.OrdinalIgnoreCase)) continue;
                 var parts = line.Split('\t');
-                string? repo = null, name = null, result = null;
+                string? repo = null, name = null, result = null, error = null, lastRun = null;
                 for (var i = 1; i < parts.Length; i++)
                 {
                     var kv = parts[i];
@@ -1283,9 +1397,16 @@ public partial class MainWindow
                     if (k.Equals("repo", StringComparison.OrdinalIgnoreCase)) repo = v;
                     else if (k.Equals("name", StringComparison.OrdinalIgnoreCase)) name = v;
                     else if (k.Equals("last_result", StringComparison.OrdinalIgnoreCase)) result = v;
+                    else if (k.Equals("last_error", StringComparison.OrdinalIgnoreCase)) error = v;
+                    else if (k.Equals("last_run_utc", StringComparison.OrdinalIgnoreCase)) lastRun = v;
                 }
                 if (!string.IsNullOrEmpty(repo) && !string.IsNullOrEmpty(name) && result != null)
-                    map[$"{repo}\t{name}"] = result;
+                    map[$"{repo}\t{name}"] = new SchedPlanStatus
+                    {
+                        Result = result,
+                        Error = (error == null || error == "-") ? "" : error,
+                        LastRunUtc = (lastRun == null || lastRun == "-") ? "" : lastRun
+                    };
             }
         }
         catch (Exception ex)
@@ -1531,7 +1652,32 @@ public partial class MainWindow
             });
             return;
         }
-        var header = CreatePlanListRow(new[] { "Name", "Type", "Last Status", "Snapshots", "Retention", "Schedule" }, true);
+        var muted = new SolidColorBrush(System.Windows.Media.Color.FromArgb(180, 130, 140, 170));
+        // The durable agent event log records EVERY terminal backup outcome
+        // (success/failure/cancel) and survives service restarts, so it is the
+        // most authoritative source for "what did the last run actually do".
+        // The scheduler's in-memory state is lost on restart and a watchdog-
+        // killed run can leave the repo's bsafe.bst showing a stale success, so
+        // we let a matching log event override the derived status below.
+        List<BsafeEvent> recentBackupEvents;
+        try
+        {
+            recentBackupEvents = AgentEventLog.ReadRecent(4000)
+                .Where(e => e.Kind == BsafeEventKind.Backup &&
+                            (e.Level == BsafeEventLevel.Error ||
+                             e.Level == BsafeEventLevel.Success ||
+                             e.Level == BsafeEventLevel.Warning))
+                .ToList();
+        }
+        catch { recentBackupEvents = new List<BsafeEvent>(); }
+        var header = CreatePlanListRow(new[]
+        {
+            new PlanCell("Name"), new PlanCell("Type"), new PlanCell("Status"),
+            new PlanCell("Reason"), new PlanCell("Earliest") { Tooltip = "Earliest backup on file" },
+            new PlanCell("Latest") { Tooltip = "Most recent backup on file" },
+            new PlanCell("Snaps") { Tooltip = "Snapshots stored" }, new PlanCell("Keep") { Tooltip = "Retention" },
+            new PlanCell("Schedule")
+        }, true);
         _planListHost.Children.Add(header);
         for (var i = 0; i < _planListData.Count; i++)
         {
@@ -1540,52 +1686,293 @@ public partial class MainWindow
             var type = p.GetValueOrDefault("type", "-");
             var schedLast = p.GetValueOrDefault("last_result", "-");
             var repo = p.GetValueOrDefault("repo", "");
+            var volume = p.GetValueOrDefault("volume", "");
             var snapshots = "-";
-            var status = schedLast;
+
+            // Reduce the raw status (success / failure / never / created / running)
+            // to a single readable token; the timestamp lives in the Latest column now.
+            var rawStatus = schedLast;
             if (!string.IsNullOrWhiteSpace(repo) && _repoStatusByPath.TryGetValue(repo, out var repoStatus))
             {
                 snapshots = (type == "bare_metal")
                     ? repoStatus.GetValueOrDefault("DISK_MANIFEST_COUNT", repoStatus.GetValueOrDefault("MANIFEST_COUNT", "-"))
                     : repoStatus.GetValueOrDefault("MANIFEST_COUNT", "-");
-                var lastFinished = repoStatus.GetValueOrDefault("LAST_FINISHED", "");
                 var lastResult = repoStatus.GetValueOrDefault("LAST_RESULT", "");
                 var schedKnown = !string.IsNullOrWhiteSpace(schedLast) && schedLast != "-" && schedLast != "never";
                 if (schedKnown)
-                {
-                    status = schedLast;
-                    if (!string.IsNullOrWhiteSpace(lastFinished))
-                        status = status + " | " + FormatShortDate(lastFinished);
-                }
+                    rawStatus = schedLast;
                 else if (!string.IsNullOrWhiteSpace(lastResult))
-                {
                     // e.g. service restart after upgrade: in-memory scheduler history is empty; bsafe.bst still has last run.
-                    status = lastResult;
-                    if (!string.IsNullOrWhiteSpace(lastFinished))
-                        status = status + " | " + FormatShortDate(lastFinished);
-                }
+                    rawStatus = lastResult;
                 else if (string.IsNullOrWhiteSpace(schedLast) || schedLast == "-" || schedLast == "never")
-                    status = "created";
+                    rawStatus = "created";
             }
             else if (string.IsNullOrWhiteSpace(schedLast) || schedLast == "-" || schedLast == "never")
-                status = "created";
+                rawStatus = "created";
+
+            var (statusLabel, statusBrush, isError) = NormalizePlanStatus(rawStatus);
+
+            // Reason: clickable only when the last run failed and we have detail.
+            var reasonText = p.GetValueOrDefault("last_error", "");
+
+            // Authoritative override: if the durable event log has a terminal
+            // backup outcome for this plan+repo, trust it over the scheduler/repo
+            // signals (which can be stale after a restart or a watchdog kill).
+            var latestEvent = FindLatestBackupEventForPlan(recentBackupEvents, name, repo);
+            if (latestEvent != null)
+            {
+                switch (latestEvent.Level)
+                {
+                    case BsafeEventLevel.Error:
+                        statusLabel = "Error";
+                        statusBrush = new SolidColorBrush(System.Windows.Media.Color.FromArgb(255, 235, 110, 110));
+                        isError = true;
+                        if (!string.IsNullOrWhiteSpace(latestEvent.Detail)) reasonText = latestEvent.Detail!;
+                        break;
+                    case BsafeEventLevel.Warning:
+                        statusLabel = "Cancelled";
+                        statusBrush = muted;
+                        isError = false;
+                        break;
+                    case BsafeEventLevel.Success:
+                        statusLabel = "Success";
+                        statusBrush = new SolidColorBrush(System.Windows.Media.Color.FromArgb(255, 80, 200, 140));
+                        isError = false;
+                        break;
+                }
+            }
+            PlanCell reasonCell;
+            if (isError && !string.IsNullOrWhiteSpace(reasonText))
+            {
+                var planName = name;
+                var planRepo = repo;
+                var reasonForDialog = reasonText;
+                reasonCell = new PlanCell("View")
+                {
+                    Foreground = new SolidColorBrush(System.Windows.Media.Color.FromArgb(255, 110, 170, 250)),
+                    Tooltip = reasonText,
+                    OnClick = () => ShowPlanReasonDialog(planName, planRepo, reasonForDialog)
+                };
+            }
+            else if (isError)
+            {
+                var planName = name;
+                var planRepo = repo;
+                reasonCell = new PlanCell("View")
+                {
+                    Foreground = new SolidColorBrush(System.Windows.Media.Color.FromArgb(255, 110, 170, 250)),
+                    Tooltip = "Show the recorded failure detail",
+                    OnClick = () => ShowPlanReasonDialog(planName, planRepo, "")
+                };
+            }
+            else
+            {
+                reasonCell = new PlanCell("-") { Foreground = muted };
+            }
+
+            var (earliest, latest) = ComputePlanBackupSpan(repo, type, volume);
+            // Fall back to the repo's recorded last-finished time when no snapshot scan is available.
+            if (latest == null && !string.IsNullOrWhiteSpace(repo) && _repoStatusByPath.TryGetValue(repo, out var rs2))
+            {
+                var lf = rs2.GetValueOrDefault("LAST_FINISHED", "");
+                if (!string.IsNullOrWhiteSpace(lf) && DateTime.TryParse(lf, null,
+                        System.Globalization.DateTimeStyles.RoundtripKind, out var lfDt))
+                    latest = lfDt.ToUniversalTime();
+            }
+
             var keepDays = p.GetValueOrDefault("keepDays", p.GetValueOrDefault("keep_days", "")).Trim();
-            var retention = string.IsNullOrWhiteSpace(keepDays) ? "-" : (int.TryParse(keepDays, out var d) ? $"{d} days" : keepDays);
+            var retention = string.IsNullOrWhiteSpace(keepDays) ? "-" : (int.TryParse(keepDays, out var d) ? $"{d}d" : keepDays);
             var scheduleStr = p.GetValueOrDefault("time", "");
             if (string.IsNullOrWhiteSpace(scheduleStr)) scheduleStr = p.GetValueOrDefault("scheduleTimeUtc", "");
             var schedule = FormatScheduleDisplay(scheduleStr);
-            var row = CreatePlanListRow(new[] { name, type, status, snapshots, retention, schedule }, false, i, repo, name);
+
+            var row = CreatePlanListRow(new[]
+            {
+                new PlanCell(name),
+                new PlanCell(type),
+                new PlanCell(statusLabel) { Foreground = statusBrush },
+                reasonCell,
+                new PlanCell(FormatSpanDate(earliest)),
+                new PlanCell(FormatSpanDate(latest)),
+                new PlanCell(snapshots),
+                new PlanCell(retention),
+                new PlanCell(schedule)
+            }, false, i, repo, name);
             _planListHost.Children.Add(row);
         }
 
     }
 
-    private UIElement CreatePlanListRow(string[] cells, bool header, int planIndex = -1, string? planRepo = null, string? planName = null)
+    /// <summary>
+    /// Finds the newest terminal backup event for a plan in the durable agent log.
+    /// Matches on plan name and (when both sides have one) repository path, so two
+    /// plans named "default" in different repos do not cross-contaminate.
+    /// </summary>
+    private static BsafeEvent? FindLatestBackupEventForPlan(List<BsafeEvent> events, string planName, string repo)
     {
+        if (events.Count == 0 || string.IsNullOrWhiteSpace(planName)) return null;
+        static string NormRepo(string s) => (s ?? "").Trim().TrimEnd('\\', '/').ToUpperInvariant();
+        var wantRepo = NormRepo(repo);
+        BsafeEvent? best = null;
+        foreach (var e in events)
+        {
+            if (!string.Equals(e.PlanName, planName, StringComparison.OrdinalIgnoreCase)) continue;
+            // If both the event and the plan carry a repo path, require a match.
+            if (wantRepo.Length > 0 && !string.IsNullOrWhiteSpace(e.RepoPath) &&
+                NormRepo(e.RepoPath) != wantRepo)
+                continue;
+            if (best == null || e.Time > best.Time) best = e;
+        }
+        return best;
+    }
+
+    /// <summary>Maps a raw plan status token to a friendly label, colour, and whether it denotes a failure.</summary>
+    private static (string label, System.Windows.Media.Brush brush, bool isError) NormalizePlanStatus(string raw)
+    {
+        var muted = new SolidColorBrush(System.Windows.Media.Color.FromArgb(180, 130, 140, 170));
+        var green = new SolidColorBrush(System.Windows.Media.Color.FromArgb(255, 80, 200, 140));
+        var red = new SolidColorBrush(System.Windows.Media.Color.FromArgb(255, 235, 110, 110));
+        var amber = new SolidColorBrush(System.Windows.Media.Color.FromArgb(255, 230, 180, 90));
+        var t = (raw ?? "").Trim().ToLowerInvariant();
+        if (t.Length == 0 || t == "-" || t == "never")
+            return ("Never", muted, false);
+        if (t.Contains("success") || t == "ok" || t == "done" || t == "completed")
+            return ("Success", green, false);
+        if (t.Contains("fail") || t.Contains("error"))
+            return ("Error", red, true);
+        if (t.Contains("cancel"))
+            return ("Cancelled", muted, false);
+        if (t.Contains("running") || t.Contains("progress") || t.Contains("backing"))
+            return ("Running", amber, false);
+        if (t == "created")
+            return ("Created", muted, false);
+        // Unknown token: show capitalised, neutral colour.
+        return (char.ToUpperInvariant(t[0]) + t[1..], muted, false);
+    }
+
+    /// <summary>Computes the earliest and latest stored backup (UTC) for a plan from the per-repo snapshot scan.</summary>
+    private (DateTime? earliest, DateTime? latest) ComputePlanBackupSpan(string repo, string type, string volume)
+    {
+        if (string.IsNullOrWhiteSpace(repo) ||
+            !_repoSnapshotsByPath.TryGetValue(repo, out var snaps) || snaps.Count == 0)
+            return (null, null);
+        var isBareMetal = string.Equals(type, "bare_metal", StringComparison.OrdinalIgnoreCase);
+        IEnumerable<PlanSnapshotInfo> matches;
+        if (isBareMetal)
+            matches = snaps.Where(s => s.IsDisk);
+        else if (!string.IsNullOrWhiteSpace(volume))
+        {
+            var byVol = snaps.Where(s => !s.IsDisk && VolumeMatches(s.Volume, volume)).ToList();
+            matches = byVol.Count > 0 ? byVol : snaps.Where(s => !s.IsDisk);
+        }
+        else
+            matches = snaps.Where(s => !s.IsDisk);
+        var valid = matches.Where(s => s.TimestampUtc > DateTime.MinValue).ToList();
+        if (valid.Count == 0) return (null, null);
+        return (valid.Min(s => s.TimestampUtc), valid.Max(s => s.TimestampUtc));
+    }
+
+    private static bool VolumeMatches(string snapVolume, string planVolumeField)
+    {
+        static string Norm(string s) => (s ?? "").Trim().TrimEnd('\\').ToUpperInvariant();
+        var sv = Norm(snapVolume);
+        if (sv.Length == 0) return false;
+        foreach (var pv in (planVolumeField ?? "").Split(new[] { ',', ';' }, StringSplitOptions.RemoveEmptyEntries))
+            if (Norm(pv) == sv) return true;
+        return false;
+    }
+
+    private static string FormatSpanDate(DateTime? utc)
+    {
+        if (utc == null || utc.Value == DateTime.MinValue) return "-";
+        return utc.Value.ToLocalTime().ToString("d MMM HH:mm", System.Globalization.CultureInfo.CurrentUICulture);
+    }
+
+    /// <summary>Pops a read-only dialog with the full recorded failure detail for a plan.</summary>
+    private void ShowPlanReasonDialog(string planName, string repo, string schedError)
+    {
+        var sb = new StringBuilder();
+        if (!string.IsNullOrWhiteSpace(schedError))
+            sb.AppendLine("Last error:").AppendLine(schedError.Trim()).AppendLine();
+        if (!string.IsNullOrWhiteSpace(repo) && _repoStatusByPath.TryGetValue(repo, out var rs))
+        {
+            var repoErr = rs.GetValueOrDefault("LAST_ERROR", "");
+            if (!string.IsNullOrWhiteSpace(repoErr) &&
+                !string.Equals(repoErr.Trim(), schedError.Trim(), StringComparison.OrdinalIgnoreCase))
+                sb.AppendLine("Repository last error:").AppendLine(repoErr.Trim()).AppendLine();
+        }
+        try
+        {
+            var match = AgentEventLog.ReadRecent(2000)
+                .Where(e => e.Level == BsafeEventLevel.Error || e.Level == BsafeEventLevel.Warning)
+                .Where(e => string.IsNullOrEmpty(planName) ||
+                            string.Equals(e.PlanName, planName, StringComparison.OrdinalIgnoreCase))
+                .OrderByDescending(e => e.Time)
+                .FirstOrDefault();
+            if (match != null)
+            {
+                sb.AppendLine("Most recent logged failure (" +
+                              (match.Time == DateTime.MinValue ? "?" : match.Time.ToString("g")) + "):");
+                if (!string.IsNullOrWhiteSpace(match.Title)) sb.AppendLine(match.Title);
+                if (!string.IsNullOrWhiteSpace(match.Detail)) sb.AppendLine(match.Detail);
+                if (!string.IsNullOrWhiteSpace(match.OutputExcerpt))
+                    sb.AppendLine().AppendLine("Log excerpt:").AppendLine(match.OutputExcerpt);
+                if (!string.IsNullOrWhiteSpace(match.Suggestion))
+                    sb.AppendLine().AppendLine("Suggested fix: " + match.Suggestion);
+            }
+        }
+        catch { }
+
+        var text = sb.ToString().Trim();
+        if (text.Length == 0) text = "No error detail was recorded for this plan.";
+
+        var box = new TextBox
+        {
+            Text = text,
+            IsReadOnly = true,
+            TextWrapping = TextWrapping.Wrap,
+            AcceptsReturn = true,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            BorderThickness = new Thickness(0),
+            Margin = new Thickness(14),
+            FontSize = 12,
+            Background = new SolidColorBrush(System.Windows.Media.Color.FromRgb(24, 28, 48)),
+            Foreground = new SolidColorBrush(System.Windows.Media.Color.FromRgb(220, 225, 240))
+        };
+        var win = new Window
+        {
+            Title = string.IsNullOrWhiteSpace(planName) ? "Backup failure detail" : $"Backup failure: {planName}",
+            Width = 600,
+            Height = 420,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner,
+            Owner = this,
+            ShowInTaskbar = false,
+            Background = new SolidColorBrush(System.Windows.Media.Color.FromRgb(16, 18, 36)),
+            Foreground = new SolidColorBrush(System.Windows.Media.Color.FromRgb(220, 225, 240)),
+            Content = box
+        };
+        win.ShowDialog();
+    }
+
+    /// <summary>Describes a single plan-list cell: text plus optional colour, tooltip, and click action.</summary>
+    private sealed class PlanCell
+    {
+        public PlanCell(string text) { Text = text; }
+        public string Text;
+        public System.Windows.Media.Brush? Foreground;
+        public string? Tooltip;
+        public Action? OnClick;
+    }
+
+    private UIElement CreatePlanListRow(PlanCell[] cells, bool header, int planIndex = -1, string? planRepo = null, string? planName = null)
+    {
+        var lastCol = PlanListColumnWidths.Length - 1;
+        var actionCol = PlanListColumnWidths.Length;
         var grid = new Grid();
         for (var i = 0; i < PlanListColumnWidths.Length; i++)
         {
             var cd = new ColumnDefinition { Width = PlanListColumnWidths[i] };
-            if (i == 5) cd.MinWidth = PlanListScheduleMinWidth;
+            if (i == lastCol) cd.MinWidth = PlanListScheduleMinWidth;
             grid.ColumnDefinitions.Add(cd);
         }
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -1599,23 +1986,45 @@ public partial class MainWindow
             for (var i = 0; i < PlanListColumnWidths.Length; i++)
             {
                 var cd = new ColumnDefinition { Width = PlanListColumnWidths[i] };
-                if (i == 5) cd.MinWidth = PlanListScheduleMinWidth;
+                if (i == lastCol) cd.MinWidth = PlanListScheduleMinWidth;
                 dataGrid.ColumnDefinitions.Add(cd);
             }
             for (var c = 0; c < cells.Length; c++)
             {
+                var cell = cells[c];
                 var tb = new TextBlock
                 {
-                    Text = cells[c],
+                    Text = cell.Text,
                     FontSize = 11,
-                    Foreground = body,
+                    Foreground = cell.Foreground ?? body,
                     TextTrimming = TextTrimming.CharacterEllipsis,
                     Margin = cellMargin,
                     HorizontalAlignment = System.Windows.HorizontalAlignment.Left,
                     VerticalAlignment = System.Windows.VerticalAlignment.Center
                 };
-                Grid.SetColumn(tb, c);
-                dataGrid.Children.Add(tb);
+                if (!string.IsNullOrWhiteSpace(cell.Tooltip)) tb.ToolTip = cell.Tooltip;
+                if (cell.OnClick != null)
+                {
+                    // A clickable cell (e.g. the Reason link). Wrap it so the whole
+                    // cell area is hit-testable, and stop the click from also toggling
+                    // the row selection underneath.
+                    tb.TextDecorations = TextDecorations.Underline;
+                    var clickBorder = new Border
+                    {
+                        Child = tb,
+                        Background = new SolidColorBrush(System.Windows.Media.Colors.Transparent),
+                        Cursor = System.Windows.Input.Cursors.Hand
+                    };
+                    var action = cell.OnClick;
+                    clickBorder.MouseLeftButtonDown += (_, e) => { e.Handled = true; action(); };
+                    Grid.SetColumn(clickBorder, c);
+                    dataGrid.Children.Add(clickBorder);
+                }
+                else
+                {
+                    Grid.SetColumn(tb, c);
+                    dataGrid.Children.Add(tb);
+                }
             }
             var dataBorder = new Border
             {
@@ -1632,7 +2041,7 @@ public partial class MainWindow
                 RenderPlanList();
             };
             Grid.SetColumn(dataBorder, 0);
-            Grid.SetColumnSpan(dataBorder, 6);
+            Grid.SetColumnSpan(dataBorder, actionCol);
             grid.Children.Add(dataBorder);
 
             var btnPanel = new StackPanel { Orientation = Orientation.Horizontal };
@@ -1655,7 +2064,7 @@ public partial class MainWindow
             btnPanel.Children.Add(runBtn);
             btnPanel.Children.Add(editBtn);
             btnPanel.Children.Add(delBtn);
-            Grid.SetColumn(btnPanel, 6);
+            Grid.SetColumn(btnPanel, actionCol);
             grid.Children.Add(btnPanel);
 
             var rowBorder = new Border
@@ -1669,17 +2078,19 @@ public partial class MainWindow
 
         for (var c = 0; c < cells.Length; c++)
         {
+            var cell = cells[c];
             var tb = new TextBlock
             {
-                Text = cells[c],
+                Text = cell.Text,
                 FontSize = 11,
-                Foreground = header ? muted : body,
+                Foreground = header ? muted : (cell.Foreground ?? body),
                 FontWeight = header ? FontWeights.SemiBold : FontWeights.Normal,
                 TextTrimming = TextTrimming.CharacterEllipsis,
                 Margin = cellMargin,
                 HorizontalAlignment = System.Windows.HorizontalAlignment.Left,
                 VerticalAlignment = System.Windows.VerticalAlignment.Center
             };
+            if (!string.IsNullOrWhiteSpace(cell.Tooltip)) tb.ToolTip = cell.Tooltip;
             Grid.SetColumn(tb, c);
             grid.Children.Add(tb);
         }

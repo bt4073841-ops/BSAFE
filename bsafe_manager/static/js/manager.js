@@ -1719,6 +1719,10 @@ function showMachineTab(name, btn) {
     loadRepoPreview();
     loadRemoteSnapshots();
   }
+  if (name === 'destinations') {
+    updateLiveChannelBanners();
+    loadDestTab();
+  }
   if (name === 'logs') {
     renderMachineLogs();
   }
@@ -2542,6 +2546,152 @@ async function saveDestination() {
   if (msgEl) msgEl.innerHTML = '<div class="msg-ok">Location saved.</div>';
   clearDestForm();
   loadRemoteDestinations();
+}
+
+// ---------------------------------------------------------------------------
+// Destinations sub-tab (first-class, with service-account access test)
+// ---------------------------------------------------------------------------
+async function loadDestTab() {
+  var el = document.getElementById('destTabList');
+  if (!el) return;
+  el.innerHTML = '<span style="color:var(--muted)">Loading destinations...</span>';
+  var r = await agentIpc('list_destinations');
+  if (!r.ok) { el.innerHTML = '<div class="msg-err">' + escHtml(r.error || r.message || 'Failed to load destinations') + '</div>'; return; }
+  var parsed = ipcDataArray(r);
+  cachedDestinations = parsed;
+  if (!parsed.length) {
+    el.innerHTML = '<span class="detail" style="color:var(--muted)">No destinations yet. Add one below.</span>';
+    return;
+  }
+  var h = '<table><thead><tr><th>Name</th><th>Path</th><th>Actions</th></tr></thead><tbody>';
+  for (var i = 0; i < parsed.length; i++) {
+    var d = parsed[i];
+    var n = d.name || d.Name || '';
+    var p = d.repo || d.Repo || d.path || d.Path || '';
+    var nSafe = jsAttrString(n);
+    var pSafe = jsAttrString(p);
+    h += '<tr><td style="font-weight:600">' + escHtml(n) + '</td>';
+    h += '<td style="word-break:break-all">' + escHtml(p) + '</td>';
+    h += '<td><button class="btn btn-ghost btn-sm" onclick="testDestTabByPath(\'' + pSafe + '\')">Test</button> ';
+    h += '<button class="btn btn-ghost btn-sm" onclick="editDestTab(\'' + nSafe + '\',\'' + pSafe + '\')">Edit</button> ';
+    h += '<button class="btn btn-danger btn-sm" onclick="deleteDestTab(\'' + nSafe + '\')">Delete</button></td></tr>';
+  }
+  h += '</tbody></table>';
+  el.innerHTML = h;
+}
+
+function editDestTab(name, path) {
+  var setVal = function (id, v) { var e = document.getElementById(id); if (e) e.value = v; };
+  setVal('destTabName', name);
+  setVal('destTabRepo', path);
+  setVal('destTabPass', '');
+  setVal('destTabEncrypt', '');
+  var t = document.getElementById('destTabFormTitle');
+  if (t) t.textContent = 'Edit destination: ' + name;
+}
+
+function clearDestTabForm() {
+  var ids = ['destTabName', 'destTabRepo', 'destTabUser', 'destTabPass', 'destTabEncrypt'];
+  for (var i = 0; i < ids.length; i++) { var e = document.getElementById(ids[i]); if (e) e.value = ''; }
+  var t = document.getElementById('destTabFormTitle'); if (t) t.textContent = 'Add or edit a destination';
+  var m = document.getElementById('destTabMsg'); if (m) m.innerHTML = '';
+}
+
+async function saveDestTab() {
+  var name = (document.getElementById('destTabName').value || '').trim();
+  var repo = (document.getElementById('destTabRepo').value || '').trim();
+  var user = (document.getElementById('destTabUser') || {}).value || '';
+  var pass = (document.getElementById('destTabPass') || {}).value || '';
+  var msgEl = document.getElementById('destTabMsg');
+  if (!name || !repo) { if (msgEl) msgEl.innerHTML = '<div class="msg-err">Name and path are required.</div>'; return; }
+  if (msgEl) msgEl.innerHTML = '';
+  var pr = await persistAgentLocation(name, repo, user, pass);
+  if (!pr.ok) {
+    if (!pr.credsOk && msgEl) {
+      msgEl.innerHTML = '<div class="msg-err">Saved but credentials failed: ' + escHtml((pr.credsResult && (pr.credsResult.error || pr.credsResult.message)) || '') + '</div>';
+      loadDestTab();
+      return;
+    }
+    if (msgEl) msgEl.innerHTML = '<div class="msg-err">' + escHtml((pr.addResult && (pr.addResult.error || pr.addResult.message)) || 'Failed') + '</div>';
+    return;
+  }
+  // Optionally store the encryption password for this repo.
+  var enc = (document.getElementById('destTabEncrypt') || {}).value || '';
+  if (enc) {
+    var er = await agentIpc('set_repo_encrypt_password', { repo: repo, password: enc });
+    if (msgEl) msgEl.innerHTML = er.ok
+      ? '<div class="msg-ok">Destination and encryption password saved.</div>'
+      : '<div class="msg-err">Destination saved, but encryption password failed: ' + escHtml(er.error || er.message || '') + '</div>';
+  } else if (msgEl) {
+    msgEl.innerHTML = '<div class="msg-ok">Destination saved.</div>';
+  }
+  loadDestTab();
+}
+
+async function saveDestTabEncrypt() {
+  var repo = (document.getElementById('destTabRepo').value || '').trim();
+  var enc = (document.getElementById('destTabEncrypt') || {}).value || '';
+  var msgEl = document.getElementById('destTabMsg');
+  if (!repo) { if (msgEl) msgEl.innerHTML = '<div class="msg-err">Enter the destination path first.</div>'; return; }
+  if (!enc) { if (msgEl) msgEl.innerHTML = '<div class="msg-err">Enter an encryption password to store.</div>'; return; }
+  var er = await agentIpc('set_repo_encrypt_password', { repo: repo, password: enc });
+  if (msgEl) msgEl.innerHTML = er.ok
+    ? '<div class="msg-ok">Encryption password stored for this location.</div>'
+    : '<div class="msg-err">' + escHtml(er.error || er.message || 'Failed') + '</div>';
+}
+
+async function deleteDestTab(name) {
+  if (!name) return;
+  var r = await agentIpc('delete_destination', { name: name });
+  var msgEl = document.getElementById('destTabMsg');
+  if (msgEl) msgEl.innerHTML = r.ok
+    ? '<div class="msg-ok">Destination deleted.</div>'
+    : '<div class="msg-err">' + escHtml(r.error || r.message || 'Delete failed') + '</div>';
+  loadDestTab();
+}
+
+async function testDestTab() {
+  var repo = (document.getElementById('destTabRepo').value || '').trim();
+  var user = ((document.getElementById('destTabUser') || {}).value || '').trim();
+  var pass = (document.getElementById('destTabPass') || {}).value || '';
+  await runDestTabTest(repo, user, pass);
+}
+
+async function testDestTabByPath(path) {
+  await runDestTabTest(path, '', '');
+}
+
+async function runDestTabTest(repo, user, pass) {
+  var msgEl = document.getElementById('destTabMsg');
+  if (!repo) { if (msgEl) msgEl.innerHTML = '<div class="msg-err">Enter a path first.</div>'; return; }
+  if (msgEl) msgEl.innerHTML = '<span style="color:var(--muted)">Testing access on the agent...</span>';
+  var fields = { repo: repo };
+  if (user && /^\\\\/.test(repo)) { fields.unc_user = user; if (pass) fields.unc_password = pass; }
+  var r = await agentIpc('test_destination', fields);
+  var f = ipcFields(r);
+  function mark(v) { return (v === '1' || v === 1 || v === true) ? '\u2713' : '\u2717'; }
+  var existing = f.existing === '1';
+  var encrypted = f.encrypted === '1';
+  var lines = [];
+  lines.push(mark(f.reachable) + ' Reachable by the backup service');
+  lines.push(mark(f.writable) + ' Writable (create / write / delete)');
+  if (existing) {
+    if (encrypted) {
+      lines.push('\u2713 Encrypted repository');
+      lines.push(mark(f.hasPassword) + ' Encryption password stored on the agent');
+      if (f.hasPassword === '1') lines.push(mark(f.unlockOk) + ' Stored password unlocks the repository');
+    } else {
+      lines.push('\u2022 Existing repository (not encrypted)');
+    }
+  } else {
+    lines.push('\u2022 No repository here yet (created on first backup)');
+  }
+  var cls = r.ok ? 'msg-ok' : 'msg-err';
+  var summary = r.message || f.message || '';
+  var html = '<div class="' + cls + '" style="white-space:pre-line">' + escHtml(lines.join('\n'));
+  if (summary) html += '\n\n' + escHtml(summary);
+  html += '</div>';
+  if (msgEl) msgEl.innerHTML = html;
 }
 
 function toggleRecoverAddLocation() {

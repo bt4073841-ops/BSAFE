@@ -62,6 +62,13 @@ void PruneReports(const fs::path& repoRoot, size_t maxKeep = 100);
 // Read/write last_run summary in bsafe.bst.
 bool ReadLastRunFromBst(const fs::path& repoRoot, RunReport& out);
 
+// Update ONLY the bsafe.bst <last_run> summary (no JSON report, Event Log,
+// HTTP push, or email). Used by the service to record a truthful outcome for a
+// backup child it had to terminate (watchdog kill), which the engine itself
+// never got to write because it was force-killed mid-run. Without this the
+// repo's own last-run record keeps showing the previous successful run.
+bool WriteLastRunOnly(const fs::path& repoRoot, const RunReport& r);
+
 // Server config stored in bsafe.bst <server> section.
 struct ServerConfig {
   std::string url;     // e.g. https://dashboard:8443

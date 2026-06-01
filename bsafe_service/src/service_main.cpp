@@ -1160,6 +1160,82 @@ static void save_known_schedule_repos_locked() {
   set_registry_string(HKEY_LOCAL_MACHINE, kSchedulerReposPath, L"Repos", o.str());
 }
 
+// Persisted per-plan last-run state. Without this the in-memory g_lastScheduleRun
+// is lost on every service restart, after which scheduler_status reports "never"
+// and the GUI plan list falls back to the repo's bsafe.bst record - which is
+// stale (showing the previous success) for a watchdog-killed run. Persisting the
+// state keeps the agent's view of the last result truthful across restarts and
+// upgrades. Stored in HKLM\SOFTWARE\bsafe\Scheduler\RunState as one record per
+// line, fields separated by the unit-separator (0x1f) so repo paths and error
+// text cannot collide with the delimiter.
+static const wchar_t* kSchedulerRunStatePath = L"SOFTWARE\\bsafe\\Scheduler";
+
+static std::string sanitize_runstate_field(std::string s) {
+  for (char& c : s) {
+    if (c == '\r' || c == '\n' || c == '\x1f') c = ' ';
+  }
+  if (s.size() > 800) s = s.substr(0, 800);
+  return s;
+}
+
+static void save_schedule_run_state() {
+  std::ostringstream o;
+  {
+    std::lock_guard<std::mutex> lock(g_schedulerMtx);
+    for (const auto& kv : g_lastScheduleRun) {
+      // Do not persist transient "running" rows; they are meaningless after a
+      // restart and would otherwise mask the previous terminal result.
+      if (kv.second.lastResult == "running" || kv.second.lastResult.empty()) continue;
+      o << sanitize_runstate_field(kv.first) << '\x1f'
+        << sanitize_runstate_field(kv.second.lastResult) << '\x1f'
+        << kv.second.lastExitCode << '\x1f'
+        << sanitize_runstate_field(kv.second.lastRunUtc) << '\x1f'
+        << sanitize_runstate_field(kv.second.lastError) << '\n';
+    }
+  }
+  HKEY h = nullptr;
+  if (RegCreateKeyExW(HKEY_LOCAL_MACHINE, kSchedulerRunStatePath, 0, nullptr, REG_OPTION_NON_VOLATILE,
+                      KEY_WRITE, nullptr, &h, nullptr) != ERROR_SUCCESS)
+    return;
+  RegCloseKey(h);
+  set_registry_string(HKEY_LOCAL_MACHINE, kSchedulerRunStatePath, L"RunState", o.str());
+}
+
+static void load_schedule_run_state() {
+  const std::string blob =
+      get_registry_string(HKEY_LOCAL_MACHINE, kSchedulerRunStatePath, L"RunState", "");
+  if (blob.empty()) return;
+  std::lock_guard<std::mutex> lock(g_schedulerMtx);
+  std::istringstream in(blob);
+  std::string line;
+  while (std::getline(in, line)) {
+    while (!line.empty() && (line.back() == '\r' || line.back() == '\n')) line.pop_back();
+    if (line.empty()) continue;
+    std::vector<std::string> f;
+    size_t start = 0;
+    for (;;) {
+      size_t sep = line.find('\x1f', start);
+      if (sep == std::string::npos) {
+        f.push_back(line.substr(start));
+        break;
+      }
+      f.push_back(line.substr(start, sep - start));
+      start = sep + 1;
+    }
+    if (f.size() < 4) continue;
+    ScheduleRunState rs;
+    rs.lastResult = f[1];
+    try {
+      rs.lastExitCode = std::stoi(f[2]);
+    } catch (...) {
+      rs.lastExitCode = 0;
+    }
+    rs.lastRunUtc = f[3];
+    rs.lastError = f.size() > 4 ? f[4] : "";
+    if (!f[0].empty()) g_lastScheduleRun[f[0]] = rs;
+  }
+}
+
 static std::wstring normalize_repo_path(std::wstring path) {
   while (path.size() > 1 && (path.back() == L'\\' || path.back() == L'/')) path.pop_back();
   return path;
@@ -2296,11 +2372,23 @@ static void append_agent_ui_activity_jsonl(const std::string& op, const std::str
   std::string detail;
   const bool failed = (status == "failure" || status == "failed");
   if (failed && (timedOut || exitCode == kExitCodeWatchdogTimeout)) {
-    detail = std::string("Backup was stopped after the service watchdog limit (") +
-             format_duration_hms(elapsedSec) +
-             ") because it was making little or no progress. "
-             "Typical cause: the repository share/network is very slow. "
-             "Check repo throughput (SMB/NAS), share credentials, and any antivirus scanning the repo.";
+    // NOTE: elapsedSec is the engine's total run time, NOT the watchdog
+    // threshold. Earlier wording said "watchdog limit (<elapsed>)" which read
+    // as if the limit itself were e.g. 60h. Make clear that the run lasted
+    // <elapsed> and was then stopped, and which guard fired.
+    if (exitCode == kExitCodeWatchdogTimeout) {
+      detail = std::string("Backup ran for ") + format_duration_hms(elapsedSec) +
+               " and was stopped because it exceeded the maximum allowed run time. "
+               "Typical cause: the repository share/network is very slow. "
+               "Check repo throughput (SMB/NAS), share credentials, and any antivirus scanning the repo.";
+    } else {
+      detail = std::string("Backup ran for ") + format_duration_hms(elapsedSec) +
+               " and was then stopped by the safety watchdog because it made no progress for about " +
+               std::to_string(kBackupNoProgressKillMs / 60000ULL) +
+               " minutes (stalled). "
+               "Typical cause: the repository share/network is very slow or has dropped. "
+               "Check repo throughput (SMB/NAS), share credentials, and any antivirus scanning the repo.";
+    }
   } else if (failed && !lastError.empty()) {
     detail = trim_copy(lastError);
     if (detail.size() > 220) detail = detail.substr(0, 217) + "...";
@@ -3172,6 +3260,7 @@ static void run_scheduled_plan_worker(ScheduledPlan p) {
   const std::string planKey = schedule_plan_key(p);
   const std::string planName = p.name;
   const std::string volume;
+  const std::string runStartedUtc = now_iso_utc();
   {
     std::lock_guard<std::mutex> lock(g_schedulerMtx);
     auto& rs = g_lastScheduleRun[planKey];
@@ -3295,6 +3384,23 @@ static void run_scheduled_plan_worker(ScheduledPlan p) {
   }
   const bool cancelled = (r.exitCode == 130) && !progressStallTriggered;
   const std::string finalErr = backup_final_error_message(r, r.error, mt.lastError);
+  // Truthful repo record: when WE killed the child (watchdog / absolute
+  // timeout), the engine was force-terminated before it could write its own
+  // bsafe.bst <last_run>, so the repo would otherwise keep reporting the
+  // previous successful run. Stamp a failure record so status/Recover/Manager
+  // and the GUI plan list all agree with the durable event log.
+  const bool serviceKilled =
+      (r.exitCode != 0) && !cancelled && (r.timedOut || r.exitCode == kExitCodeWatchdogTimeout);
+  if (serviceKilled) {
+    try {
+      BsafeCore::RecordBackupOutcomeToBst(p.repo, "backup", "failure", planName, volume,
+                                          runStartedUtc, now_iso_utc(), mt.elapsedSec,
+                                          mt.currentBytes, finalErr);
+    } catch (...) {
+      append_audit_log("scheduler: failed to stamp killed-backup outcome into bsafe.bst for plan=" + p.name,
+                       BsafeStructuredLog::Level::Warn);
+    }
+  }
   {
     std::lock_guard<std::mutex> lock(g_schedulerMtx);
     auto& rs = g_lastScheduleRun[planKey];
@@ -3303,6 +3409,7 @@ static void run_scheduled_plan_worker(ScheduledPlan p) {
     rs.lastExitCode = r.exitCode;
     rs.lastError = (r.exitCode == 0) ? std::string() : finalErr;
   }
+  save_schedule_run_state();
   {
     std::lock_guard<std::mutex> lock(g_activityMtx);
     g_activity.status = (r.exitCode == 0) ? "success" : (cancelled ? "cancelled" : "failure");
@@ -3375,6 +3482,7 @@ static bool run_scheduled_plan(const ScheduledPlan& p) {
           rs.lastError = std::string("worker threw: ") + ex.what();
         }
       }
+      save_schedule_run_state();
       append_audit_log(std::string("scheduler: worker threw for plan=") + p.name +
                            " : " + ex.what(),
                        BsafeStructuredLog::Level::Error);
@@ -3392,6 +3500,7 @@ static bool run_scheduled_plan(const ScheduledPlan& p) {
           rs.lastError = "worker threw (unknown exception)";
         }
       }
+      save_schedule_run_state();
       append_audit_log("scheduler: worker threw for plan=" + p.name +
                            " (unknown exception)",
                        BsafeStructuredLog::Level::Error);
@@ -3408,6 +3517,7 @@ static void run_plan_run_worker(std::wstring repo, std::string planName) {
   static constexpr DWORD kSnapshotPhaseStallMs = 8u * 60u * 1000u;
   const std::string planNameCopy = planName;
   const std::string volume;
+  const std::string runStartedUtc = now_iso_utc();
   {
     std::lock_guard<std::mutex> lock(g_activityMtx);
     g_activity = {};
@@ -3514,6 +3624,20 @@ static void run_plan_run_worker(std::wstring repo, std::string planName) {
   }
   const bool cancelled = (r.exitCode == 130) && !progressStallTriggered;
   const std::string finalErr = backup_final_error_message(r, r.error, mt.lastError);
+  // See run_scheduled_plan_worker: stamp a truthful failure into bsafe.bst when
+  // WE killed the child, since the engine never got to write its own record.
+  const bool serviceKilled =
+      (r.exitCode != 0) && !cancelled && (r.timedOut || r.exitCode == kExitCodeWatchdogTimeout);
+  if (serviceKilled) {
+    try {
+      BsafeCore::RecordBackupOutcomeToBst(repo, "backup", "failure", planNameCopy, volume,
+                                          runStartedUtc, now_iso_utc(), mt.elapsedSec,
+                                          mt.currentBytes, finalErr);
+    } catch (...) {
+      append_audit_log("manual: failed to stamp killed-backup outcome into bsafe.bst for plan=" + planNameCopy,
+                       BsafeStructuredLog::Level::Warn);
+    }
+  }
   {
     std::lock_guard<std::mutex> lock(g_activityMtx);
     g_activity.status = (r.exitCode == 0) ? "success" : (cancelled ? "cancelled" : "failure");
@@ -3530,6 +3654,7 @@ static void run_plan_run_worker(std::wstring repo, std::string planName) {
     rs.lastExitCode = r.exitCode;
     rs.lastError = (r.exitCode == 0) ? std::string() : finalErr;
   }
+  save_schedule_run_state();
   std::string st = (r.exitCode == 0) ? "success" : (cancelled ? "cancelled" : "failure");
   std::string endPhase = (r.exitCode == 0) ? "completed" : (cancelled ? "cancelled" : "failed");
   int pct = (r.exitCode == 0) ? 100 : (mt.totalBytes > 0 ? (int)((mt.currentBytes * 100ULL) / mt.totalBytes) : -1);
@@ -5078,6 +5203,35 @@ static BsafeIpc::Message handle_request(const BsafeIpc::Message& req) {
       return make_result(false, std::string("repo status failed: ") + ex.what(), "", 2);
     } catch (...) {
       return make_result(false, "repo status failed: unknown error", "", 2);
+    }
+  }
+  if (req.verb == "test_destination") {
+    // Service-account (Local System) access test for a backup location. This is
+    // the truthful test: it exercises the exact reachability + write + encryption
+    // unlock path a scheduled backup uses, instead of testing from the desktop
+    // user's session (which can have different network rights).
+    const std::wstring repo = widen_utf8(BsafeIpc::get(req, "repo"));
+    if (repo.empty()) return make_result(false, "repo is required");
+    std::wstring uncU, uncP;
+    ipc_read_unc_creds(req, uncU, uncP);
+    try {
+      BsafeCore::DestinationTestResult t = BsafeCore::TestDestinationAccess(repo, uncU, uncP);
+      const bool ok = t.reachable && t.writable &&
+                      (!t.encrypted || !t.isExistingRepo || t.encryptionUnlockOk);
+      BsafeIpc::Message resp = make_result(ok, t.message, "", ok ? 0 : 2);
+      auto b = [](bool v) -> std::string { return v ? "1" : "0"; };
+      resp.fields["reachable"] = b(t.reachable);
+      resp.fields["writable"] = b(t.writable);
+      resp.fields["existing"] = b(t.isExistingRepo);
+      resp.fields["encrypted"] = b(t.encrypted);
+      resp.fields["hasPassword"] = b(t.hasStoredPassword);
+      resp.fields["unlockOk"] = b(t.encryptionUnlockOk);
+      resp.fields["message"] = t.message;
+      return resp;
+    } catch (const std::exception& ex) {
+      return make_result(false, std::string("destination test failed: ") + ex.what(), "", 2);
+    } catch (...) {
+      return make_result(false, "destination test failed: unknown error", "", 2);
     }
   }
   if (req.verb == "recover_repo_preview") {
@@ -6963,6 +7117,11 @@ static void WINAPI service_main(DWORD, LPWSTR*) {
   set_service_state(SERVICE_START_PENDING, NO_ERROR, 1500);
   apply_service_recovery_policy();
   load_known_schedule_repos();
+  // Restore persisted per-plan last-run results so a restart does not reset the
+  // GUI/scheduler view to "never" (which would then fall back to a possibly
+  // stale repo record). Load once at startup only - never in the dispatch loop,
+  // which would clobber an in-flight "running" state.
+  load_schedule_run_state();
 
   g_stopping.store(false);
   g_serviceStartTick = GetTickCount64();
@@ -7131,6 +7290,7 @@ int wmain(int argc, wchar_t** argv) {
     if (arg == L"--console") {
       SetConsoleCtrlHandler([](DWORD) -> BOOL { g_stopping.store(true); return TRUE; }, TRUE);
       load_known_schedule_repos();
+      load_schedule_run_state();
       g_stopping.store(false);
       g_serviceStartTick = GetTickCount64();
       register_default_observability();

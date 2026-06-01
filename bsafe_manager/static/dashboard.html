@@ -343,6 +343,7 @@
   <div class="mtabs">
     <button class="mtab active" data-mtab="overview" onclick="showMachineTab('overview',this)">Overview</button>
     <button class="mtab" data-mtab="backup" onclick="showMachineTab('backup',this)">Backup</button>
+    <button class="mtab" data-mtab="destinations" onclick="showMachineTab('destinations',this)">Destinations</button>
     <button class="mtab" data-mtab="recover" onclick="showMachineTab('recover',this)">Recover</button>
     <button class="mtab" data-mtab="reports" onclick="showMachineTab('reports',this)">Reports</button>
     <button class="mtab" data-mtab="license" onclick="showMachineTab('license',this)">License</button>
@@ -872,6 +873,37 @@
   </div>
 
   <!-- Logs sub-tab (activity, reports, and command outcomes for this machine) -->
+  <!-- Destinations sub-tab: first-class location management with service-account access test -->
+  <div class="mtab-panel" id="mtabDestinations">
+    <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:.75rem;flex-wrap:wrap;gap:.5rem">
+      <h3 class="agent-landing-title" style="margin:0">Backup Destinations</h3>
+      <button type="button" class="btn btn-ghost btn-sm" onclick="loadDestTab()">Refresh</button>
+    </div>
+    <p class="agent-landing-sub" style="margin-bottom:12px">Manage the local folders and network (UNC) shares where this agent stores backups. <strong>Test access</strong> runs on the agent as the backup service account, so it confirms scheduled backups will actually work - and verifies encrypted repositories can be unlocked.</p>
+    <div id="destTabList" class="detail" style="color:var(--muted);margin-bottom:1rem">Loading...</div>
+    <div class="panel-card">
+      <h3 id="destTabFormTitle">Add or edit a destination</h3>
+      <div class="form-grid">
+        <div class="form-row"><label>Name</label><input id="destTabName" type="text" placeholder="my-nas"></div>
+        <div class="form-row"><label>Path / UNC</label>
+          <div class="input-with-browse">
+            <input id="destTabRepo" type="text" placeholder="\\\\server\\share or D:\\Backup" autocomplete="off">
+            <button type="button" class="btn btn-ghost btn-sm" onclick="openRemoteFsBrowser('destTabRepo',{pick:'any',uncUserInputId:'destTabUser',uncPassInputId:'destTabPass'})" title="Browse folders on the agent">Browse...</button>
+          </div></div>
+        <div class="form-row"><label>Username (UNC)</label><input id="destTabUser" type="text" placeholder="DOMAIN\\user"></div>
+        <div class="form-row"><label>Password (UNC)</label><div class="pw-wrap"><input id="destTabPass" type="password"></div></div>
+        <div class="form-row"><label>Encryption password (for encrypted repos)</label><div class="pw-wrap"><input id="destTabEncrypt" type="password"></div></div>
+      </div>
+      <div style="display:flex;gap:.5rem;flex-wrap:wrap;margin-top:.75rem">
+        <button class="btn btn-ghost btn-sm" onclick="testDestTab()">Test access</button>
+        <button class="btn btn-primary btn-sm" onclick="saveDestTab()">Save destination</button>
+        <button class="btn btn-ghost btn-sm" onclick="saveDestTabEncrypt()">Save encryption password</button>
+        <button class="btn btn-ghost btn-sm" onclick="clearDestTabForm()">Clear / New</button>
+      </div>
+      <div id="destTabMsg" style="margin-top:.5rem"></div>
+    </div>
+  </div>
+
   <div class="mtab-panel" id="mtabLogs">
     <h3 class="agent-landing-title">Logs</h3>
     <p class="agent-landing-sub">Timeline of live activity, finished reports, remote command results, and <strong>stored agent logs</strong> (scheduled backups, cleanup/GC, verify, and other events the agent pushed to the Manager). Use <strong>Refresh</strong> in the top bar to pull the latest.</p>

@@ -850,6 +850,136 @@ RepoStatusResult GetRepoStatus(const std::wstring& repo, const std::wstring& unc
   return out;
 }
 
+DestinationTestResult TestDestinationAccess(const std::wstring& repo, const std::wstring& uncUser,
+                                            const std::wstring& uncPassword) {
+  DestinationTestResult out;
+  if (repo.empty()) {
+    out.message = "No path supplied.";
+    return out;
+  }
+  // 1) Reachability (UNC connect with resolved creds, same as a real backup).
+  if (!EnsureRepoConnected(repo, uncUser, uncPassword)) {
+    out.message =
+        "Cannot reach the location from the backup service. For a network (UNC) path, save the "
+        "share username/password on this destination, and check the server name and that the share "
+        "is online.";
+    return out;
+  }
+  fs::path repoRoot(repo);
+  std::error_code ec;
+  if (!fs::exists(repoRoot, ec)) {
+    // The folder may not exist yet for a brand-new destination; creating it is
+    // part of "can we use this location".
+    fs::create_directories(repoRoot, ec);
+  }
+  if (!fs::exists(repoRoot, ec) || !fs::is_directory(repoRoot, ec)) {
+    out.message = "The location is reachable but is not a usable folder (could not create it).";
+    return out;
+  }
+  out.reachable = true;
+
+  // 2) Write test: create + write + read back + delete a temp file as the
+  //    service account. This is the part the old UI test got wrong - it wrote
+  //    as the interactive desktop user, which has different network rights.
+  {
+    wchar_t name[64];
+    swprintf(name, 64, L".bsafe_test_%08x.tmp", (unsigned)GetTickCount());
+    fs::path probe = repoRoot / name;
+    bool wroteOk = false, readOk = false;
+    const std::string token = "bsafe-destination-test";
+    {
+      std::ofstream f(probe, std::ios::binary | std::ios::trunc);
+      if (f) {
+        f.write(token.data(), (std::streamsize)token.size());
+        f.flush();
+        wroteOk = f.good();
+      }
+    }
+    if (wroteOk) {
+      std::ifstream rf(probe, std::ios::binary);
+      if (rf) {
+        std::string back((std::istreambuf_iterator<char>(rf)), std::istreambuf_iterator<char>());
+        readOk = (back == token);
+      }
+    }
+    fs::remove(probe, ec);
+    out.writable = wroteOk && readOk;
+  }
+
+  // 3) Repo state: does a repo already live here, and is it encrypted?
+  out.isExistingRepo = fs::exists(repoRoot / "bsafe.bst", ec) || fs::exists(repoRoot / "bsafe.bse", ec);
+  out.encrypted = IsRepoEncrypted(repoRoot);
+
+  // 4) Encryption unlock: if encrypted and we have a stored password, prove it
+  //    actually decrypts the repo database (AES-GCM auth-tag failure on a wrong
+  //    key makes this a real verification, not just a "password present" check).
+  if (out.encrypted) {
+    std::wstring storedPw;
+    out.hasStoredPassword =
+        Recovery::GetRepoEncryptPassword(repo, storedPw) && !storedPw.empty();
+    if (out.hasStoredPassword) {
+      Recovery::SetRepoPasswordSourceForBst(narrow_utf8(storedPw));
+      std::string xml;
+      out.encryptionUnlockOk =
+          Recovery::ReadRepoDatabaseXml(repoRoot, xml) && xml.find("<bsafe>") != std::string::npos;
+      Recovery::SetRepoPasswordSourceForBst("");
+      SecureZeroMemory(&storedPw[0], storedPw.size() * sizeof(wchar_t));
+    }
+  }
+
+  // 5) Compose a single-line summary for the UI feedback strip.
+  std::ostringstream m;
+  if (out.writable)
+    m << "Reachable and writable by the backup service.";
+  else
+    m << "Reachable but NOT writable by the backup service (check share permissions).";
+  if (out.isExistingRepo) {
+    m << " An existing repository was found here.";
+    if (out.encrypted) {
+      if (!out.hasStoredPassword)
+        m << " It is encrypted but no password is stored on this machine - scheduled backups and "
+             "restores will fail until you set the encryption password.";
+      else if (out.encryptionUnlockOk)
+        m << " It is encrypted and the stored password unlocks it.";
+      else
+        m << " It is encrypted but the stored password does NOT unlock it (wrong password).";
+    } else {
+      m << " It is not encrypted.";
+    }
+  } else {
+    m << " No repository here yet (a new one will be created on first backup).";
+  }
+  out.message = m.str();
+  return out;
+}
+
+bool RecordBackupOutcomeToBst(const std::wstring& repo, const std::string& operation,
+                              const std::string& result, const std::string& planName,
+                              const std::string& volume, const std::string& startedUtc,
+                              const std::string& finishedUtc, uint64_t durationSeconds,
+                              uint64_t bytesProcessed, const std::string& errorMessage) {
+  if (repo.empty()) return false;
+  if (!EnsureRepoConnected(repo)) return false;
+  fs::path repoRoot(repo);
+  std::error_code ec;
+  if (!fs::exists(repoRoot, ec) || !fs::is_directory(repoRoot, ec)) return false;
+  // Seed from the existing record so we preserve machine/volume/planType when
+  // the caller does not supply them.
+  RunReport r;
+  Report::ReadLastRunFromBst(repoRoot, r);
+  r.operation = operation.empty() ? "backup" : operation;
+  r.result = result.empty() ? "failure" : result;
+  if (!planName.empty()) r.planName = planName;
+  if (!volume.empty()) r.volume = volume;
+  if (!startedUtc.empty()) r.startedUtc = startedUtc;
+  if (!finishedUtc.empty()) r.finishedUtc = finishedUtc;
+  r.durationSeconds = durationSeconds;
+  r.bytesProcessed = bytesProcessed;
+  r.errorMessage = errorMessage;
+  r.warnings.clear();
+  return Report::WriteLastRunOnly(repoRoot, r);
+}
+
 std::string GetRecoverRepoPreviewJson(const std::wstring& repo, const std::wstring& uncUser,
                                       const std::wstring& uncPassword) {
   std::ostringstream j;

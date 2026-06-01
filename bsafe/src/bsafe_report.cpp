@@ -853,6 +853,16 @@ static void EmailReportAsync(const RunReport& r) {
 // Public API
 // ---------------------------------------------------------------------------
 
+bool Report::WriteLastRunOnly(const fs::path& repoRoot, const RunReport& r) {
+  if (repoRoot.empty()) return false;
+  try {
+    return UpdateLastRunInBst(repoRoot, r);
+  } catch (...) {
+    Log::Warn("report", "bsafe.bst last_run-only update failed");
+    return false;
+  }
+}
+
 void Report::Submit(const fs::path& repoRoot, const RunReport& r) {
   try { WriteJsonReport(repoRoot, r); }
   catch (...) { Log::Warn("report", "JSON report write failed"); }

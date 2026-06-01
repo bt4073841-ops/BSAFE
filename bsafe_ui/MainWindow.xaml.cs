@@ -415,6 +415,14 @@ public partial class MainWindow : Window
             await LoadDestinationsAsync();
             ShowPlanListLoading("Loading backup plans...");
             await ListPlansAsync();
+            // If the user already has saved plans, open the Backup tab straight
+            // to the plans list instead of the Start wizard.
+            if (_planListData.Count > 0 &&
+                string.Equals(_currentSection, "plans", StringComparison.OrdinalIgnoreCase) &&
+                string.Equals(_backupFlow.CurrentView, "intro", StringComparison.OrdinalIgnoreCase))
+            {
+                ShowPlanListView();
+            }
         }
         catch (Exception ex)
         {
@@ -661,6 +669,7 @@ public partial class MainWindow : Window
         else
         {
             navRow.Children.Add(NavBtn("plans", "Backup"));
+            navRow.Children.Add(NavBtn("destinations", "Destinations"));
             navRow.Children.Add(NavBtn("recover", "Recover"));
             navRow.Children.Add(NavBtn("reports", "Reports"));
             navRow.Children.Add(NavBtn("licensing", "Manage"));
@@ -813,6 +822,7 @@ public partial class MainWindow : Window
             RegisterSection("licensing", BuildManageSection());
             RegisterSection("license", BuildLicenseSection());
             RegisterSection("plans", BuildBackupSection(), SectionOuterScrollMode.None);
+            RegisterSection("destinations", BuildDestinationsSection());
             RegisterSection("reports", BuildReportsSection());
         }
         RegisterSection("recover", BuildRecoverSection(), SectionOuterScrollMode.None);
@@ -1372,14 +1382,17 @@ public partial class MainWindow : Window
     }
 
     private static readonly GridLength[] PlanListColumnWidths = {
-        new GridLength(90, GridUnitType.Pixel),
-        new GridLength(70, GridUnitType.Pixel),
-        new GridLength(85, GridUnitType.Pixel),
-        new GridLength(50, GridUnitType.Pixel),
-        new GridLength(55, GridUnitType.Pixel),
-        new GridLength(1, GridUnitType.Star)
+        new GridLength(84, GridUnitType.Pixel),   // Name
+        new GridLength(58, GridUnitType.Pixel),   // Type
+        new GridLength(58, GridUnitType.Pixel),   // Status
+        new GridLength(52, GridUnitType.Pixel),   // Reason
+        new GridLength(82, GridUnitType.Pixel),   // Earliest
+        new GridLength(82, GridUnitType.Pixel),   // Latest
+        new GridLength(46, GridUnitType.Pixel),   // Snaps
+        new GridLength(50, GridUnitType.Pixel),   // Keep
+        new GridLength(1, GridUnitType.Star)      // Schedule
     };
-    private const double PlanListScheduleMinWidth = 120;
+    private const double PlanListScheduleMinWidth = 110;
 
     private static Button CreateIconButton(string glyph, string tooltip)
     {
