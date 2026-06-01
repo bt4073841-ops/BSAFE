@@ -2570,8 +2570,8 @@ async function loadDestTab() {
     var p = d.repo || d.Repo || d.path || d.Path || '';
     var nSafe = jsAttrString(n);
     var pSafe = jsAttrString(p);
-    h += '<tr><td style="font-weight:600">' + escHtml(n) + '</td>';
-    h += '<td style="word-break:break-all">' + escHtml(p) + '</td>';
+    h += '<tr><td style="font-weight:600;cursor:pointer" title="Click to edit" onclick="editDestTab(\'' + nSafe + '\',\'' + pSafe + '\')">' + escHtml(n) + '</td>';
+    h += '<td style="word-break:break-all;cursor:pointer" title="Click to edit" onclick="editDestTab(\'' + nSafe + '\',\'' + pSafe + '\')">' + escHtml(p) + '</td>';
     h += '<td><button class="btn btn-ghost btn-sm" onclick="testDestTabByPath(\'' + pSafe + '\')">Test</button> ';
     h += '<button class="btn btn-ghost btn-sm" onclick="editDestTab(\'' + nSafe + '\',\'' + pSafe + '\')">Edit</button> ';
     h += '<button class="btn btn-danger btn-sm" onclick="deleteDestTab(\'' + nSafe + '\')">Delete</button></td></tr>';
@@ -2580,14 +2580,22 @@ async function loadDestTab() {
   el.innerHTML = h;
 }
 
-function editDestTab(name, path) {
+async function editDestTab(name, path) {
   var setVal = function (id, v) { var e = document.getElementById(id); if (e) e.value = v; };
   setVal('destTabName', name);
   setVal('destTabRepo', path);
+  setVal('destTabUser', '');
   setVal('destTabPass', '');
   setVal('destTabEncrypt', '');
   var t = document.getElementById('destTabFormTitle');
   if (t) t.textContent = 'Edit destination: ' + name;
+  var m = document.getElementById('destTabMsg');
+  if (m) m.innerHTML = '<div class="detail" style="color:var(--muted)">Editing "' + escHtml(name) + '". Leave password blank to keep the stored one.</div>';
+  // Prefill the stored UNC username (passwords are never read back).
+  try {
+    var r = await agentIpc('get_destination_credentials_user', { name: name });
+    if (r.ok) { var u = (ipcFields(r).user) || ''; if (u) setVal('destTabUser', u); }
+  } catch (e) { /* best-effort prefill */ }
 }
 
 function clearDestTabForm() {

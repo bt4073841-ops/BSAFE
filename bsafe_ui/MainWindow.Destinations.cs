@@ -140,7 +140,18 @@ public partial class MainWindow
         for (var i = 0; i < _destinationsData.Count; i++)
         {
             var (name, path) = _destinationsData[i];
-            var row = new Grid { Margin = new Thickness(8, 6, 8, 6) };
+            var destName = name;
+            var destPath = path;
+            // The whole row is clickable so the operator can load a destination into
+            // the form (prefilled) without hunting for the edit icon.
+            var row = new Grid
+            {
+                Margin = new Thickness(8, 6, 8, 6),
+                Background = System.Windows.Media.Brushes.Transparent,
+                Cursor = System.Windows.Input.Cursors.Hand,
+                ToolTip = "Click to edit this destination"
+            };
+            row.MouseLeftButtonUp += (_, _) => BeginEditDestination(destName, destPath);
             row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
@@ -163,21 +174,11 @@ public partial class MainWindow
             row.Children.Add(textCol);
 
             var actions = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
-            var destName = name;
-            var destPath = path;
             var testBtn = CreateIconButton("\uE9D9", "Test access from the backup service");
             testBtn.Click += async (_, _) => await TestDestinationByPathAsync(destName, destPath);
             actions.Children.Add(testBtn);
             var editBtn = CreateIconButton("\uE70F", "Edit");
-            editBtn.Click += (_, _) =>
-            {
-                _dtEditingName = destName;
-                _dtNameBox.Text = destName;
-                _dtPathBox.Text = destPath;
-                _dtPasswordBox.Password = "";
-                _dtEncryptBox.Password = "";
-                LoadDestinationTabCredentialsUserAsync(destName).FireAndForget("destinations tab: load user");
-            };
+            editBtn.Click += (_, _) => BeginEditDestination(destName, destPath);
             actions.Children.Add(editBtn);
             var delBtn = CreateIconButton("\uE74D", "Delete");
             delBtn.Click += async (_, _) =>
@@ -191,6 +192,20 @@ public partial class MainWindow
 
             _dtListHost.Children.Add(row);
         }
+    }
+
+    // Load an existing destination into the form for editing: name + path are
+    // known locally, the UNC username is fetched from the service, and the
+    // passwords are intentionally left blank (we never read secrets back).
+    private void BeginEditDestination(string name, string path)
+    {
+        _dtEditingName = name;
+        _dtNameBox.Text = name;
+        _dtPathBox.Text = path;
+        _dtPasswordBox.Password = "";
+        _dtEncryptBox.Password = "";
+        SetDestFeedback("Editing \"" + name + "\". Change fields and Save. Leave password blank to keep the stored one.", false);
+        LoadDestinationTabCredentialsUserAsync(name).FireAndForget("destinations tab: load user");
     }
 
     private void ClearDestinationForm()

@@ -4726,8 +4726,8 @@ async function loadDestTab() {
     var p = d.repo || d.Repo || d.path || d.Path || '';
     var nSafe = jsAttrString(n);
     var pSafe = jsAttrString(p);
-    h += '<tr><td style="font-weight:600">' + escHtml(n) + '</td>';
-    h += '<td style="word-break:break-all">' + escHtml(p) + '</td>';
+    h += '<tr><td style="font-weight:600;cursor:pointer" title="Click to edit" onclick="editDestTab(\'' + nSafe + '\',\'' + pSafe + '\')">' + escHtml(n) + '</td>';
+    h += '<td style="word-break:break-all;cursor:pointer" title="Click to edit" onclick="editDestTab(\'' + nSafe + '\',\'' + pSafe + '\')">' + escHtml(p) + '</td>';
     h += '<td><button class="btn btn-ghost btn-sm" onclick="testDestTabByPath(\'' + pSafe + '\')">Test</button> ';
     h += '<button class="btn btn-ghost btn-sm" onclick="editDestTab(\'' + nSafe + '\',\'' + pSafe + '\')">Edit</button> ';
     h += '<button class="btn btn-danger btn-sm" onclick="deleteDestTab(\'' + nSafe + '\')">Delete</button></td></tr>';
@@ -4736,14 +4736,22 @@ async function loadDestTab() {
   el.innerHTML = h;
 }
 
-function editDestTab(name, path) {
+async function editDestTab(name, path) {
   var setVal = function (id, v) { var e = document.getElementById(id); if (e) e.value = v; };
   setVal('destTabName', name);
   setVal('destTabRepo', path);
+  setVal('destTabUser', '');
   setVal('destTabPass', '');
   setVal('destTabEncrypt', '');
   var t = document.getElementById('destTabFormTitle');
   if (t) t.textContent = 'Edit destination: ' + name;
+  var m = document.getElementById('destTabMsg');
+  if (m) m.innerHTML = '<div class="detail" style="color:var(--muted)">Editing "' + escHtml(name) + '". Leave password blank to keep the stored one.</div>';
+  // Prefill the stored UNC username (passwords are never read back).
+  try {
+    var r = await agentIpc('get_destination_credentials_user', { name: name });
+    if (r.ok) { var u = (ipcFields(r).user) || ''; if (u) setVal('destTabUser', u); }
+  } catch (e) { /* best-effort prefill */ }
 }
 
 function clearDestTabForm() {
@@ -4778,7 +4786,8 @@ async function saveDestTab() {
     if (msgEl) msgEl.innerHTML = er.ok
       ? '<div class="msg-ok">Destination and encryption password saved.</div>'
       : '<div class="msg-err">Destination saved, but encryption password failed: ' + escHtml(er.error || er.message || '') + '</div>';
-  } else if (msgEl) {
+)_BE7_" +
+  R"_BE8_(  } else if (msgEl) {
     msgEl.innerHTML = '<div class="msg-ok">Destination saved.</div>';
   }
   loadDestTab();
@@ -4792,8 +4801,7 @@ async function saveDestTabEncrypt() {
   if (!enc) { if (msgEl) msgEl.innerHTML = '<div class="msg-err">Enter an encryption password to store.</div>'; return; }
   var er = await agentIpc('set_repo_encrypt_password', { repo: repo, password: enc });
   if (msgEl) msgEl.innerHTML = er.ok
-)_BE7_" +
-  R"_BE8_(    ? '<div class="msg-ok">Encryption password stored for this location.</div>'
+    ? '<div class="msg-ok">Encryption password stored for this location.</div>'
     : '<div class="msg-err">' + escHtml(er.error || er.message || 'Failed') + '</div>';
 }
 
@@ -5097,7 +5105,8 @@ async function populatePlanDestDropdown() {
     var opt = document.createElement('option');
     opt.value = '';
     opt.textContent = '(no locations configured)';
-    sel.appendChild(opt);
+)_BE8_" +
+  R"_BE9_(    sel.appendChild(opt);
   }
 }
 
@@ -5118,8 +5127,7 @@ function diskVolumesItemsFromResult(r) {
       var lines = String(r.output).split('\n');
       for (var i = 0; i < lines.length; i++) {
         var l = lines[i].trim();
-)_BE8_" +
-  R"_BE9_(        if (l) items.push({ label: l, value: l });
+        if (l) items.push({ label: l, value: l });
       }
     }
   }
@@ -5437,7 +5445,8 @@ function parentAgentFsPath(p) {
   var idx = s.lastIndexOf('\\');
   if (idx < 0) return '';
   if (idx === 2 && s[1] === ':') return s.substring(0, 3);
-  return s.substring(0, idx) || '';
+)_BE9_" +
+  R"_BE10_(  return s.substring(0, idx) || '';
 }
 
 /** Path under repo root for browse_repo, or null if fullPath is not under repoRoot (case-insensitive). */
@@ -5454,8 +5463,7 @@ function repoSubpathFromAgentFullPath(repoRoot, fullPath) {
 
 function remoteFsIpcBrowseFields() {
   var f = { path: remoteFsCurrentPath };
-)_BE9_" +
-  R"_BE10_(  var uEl = remoteFsUncUserId ? document.getElementById(remoteFsUncUserId) : null;
+  var uEl = remoteFsUncUserId ? document.getElementById(remoteFsUncUserId) : null;
   var pEl = remoteFsUncPassId ? document.getElementById(remoteFsUncPassId) : null;
   var u = uEl ? String(uEl.value || '').trim() : '';
   var pw = pEl ? String(pEl.value || '') : '';
@@ -5777,7 +5785,8 @@ function remoteFsEnsureTableDelegate() {
     Array.prototype.forEach.call(wrap.querySelectorAll('tr.remote-fs-row'), function (x) { x.classList.remove('recover-row-selected'); });
     tr.classList.add('recover-row-selected');
     remoteFsSelected = { type: typ, name: name, fullPath: full };
-    remoteFsUpdateApplyButtons();
+)_BE10_" +
+  R"_BE11_(    remoteFsUpdateApplyButtons();
   });
   wrap.addEventListener('dblclick', function (ev) {
     var tr = ev.target.closest('tr.remote-fs-row');
@@ -5795,8 +5804,7 @@ function remoteFsEnsureTableDelegate() {
 
 function remoteFsApplyCurrentFolder() {
   if (!String(remoteFsCurrentPath || '').replace(/\\/g, '').trim()) {
-)_BE10_" +
-  R"_BE11_(    showToast('Open a drive or folder first (double-click a drive from This PC).', 'info');
+    showToast('Open a drive or folder first (double-click a drive from This PC).', 'info');
     return;
   }
   if (typeof remoteFsApplyHook === 'function') {
@@ -6125,7 +6133,8 @@ async function extractSelectedOnAgent() {
   }
   var password = recoverEffectiveEncryptionPw();
   var destSel = document.getElementById('recoverBrowseDestSelect');
-  var dest = destSel ? (destSel.value || '').trim() : '';
+)_BE11_" +
+  R"_BE12_(  var dest = destSel ? (destSel.value || '').trim() : '';
   var args = '--repo "' + repo.replace(/"/g, '\\"') + '" --manifest "' + String(recoverSelectedManifest).replace(/"/g, '\\"') + '" --path "' + String(recoverBrowseSelected.path).replace(/"/g, '\\"') + '" --out "' + String(outPath).replace(/"/g, '\\"') + '"';
   if (dest) args += ' --destination "' + dest.replace(/"/g, '\\"') + '"';
   if (password) args += ' --password "' + password.replace(/"/g, '\\"') + '"';
@@ -6134,8 +6143,7 @@ async function extractSelectedOnAgent() {
 
 function repoJoinSubpath(base, name) {
   var b = (base || '').replace(/\\/g, '/').replace(/\/+$/, '');
-)_BE11_" +
-  R"_BE12_(  var n = String(name || '').replace(/^\/+/, '');
+  var n = String(name || '').replace(/^\/+/, '');
   if (!b) return n;
   return b + '/' + n;
 }
@@ -6387,7 +6395,8 @@ async function saveRemoteCatchup() {
 
 // ---------------------------------------------------------------------------
 // Remote operations: License tab
-// ---------------------------------------------------------------------------
+)_BE12_" +
+  R"_BE13_(// ---------------------------------------------------------------------------
 async function loadRemoteLicenseStatus() {
   var el = document.getElementById('remoteLicenseContent');
   if (!el) return;
@@ -6396,8 +6405,7 @@ async function loadRemoteLicenseStatus() {
   var r = await agentIpc('license_status', { repo: '' });
   if (!r.ok) { el.innerHTML = '<div class="msg-err">' + escHtml(r.error || r.message || 'Failed to load license status') + '</div>'; return; }
   var f = r.fields || {};
-)_BE12_" +
-  R"_BE13_(  var allFields = Object.assign({}, f);
+  var allFields = Object.assign({}, f);
   if (r.message) allFields.message = r.message;
   el.innerHTML = ipcKvHtml(allFields);
 }
@@ -6646,7 +6654,8 @@ function resetCmdForm() {
   var op = document.getElementById('cmdOp');
   var args = document.getElementById('cmdArgs');
   var sched = document.getElementById('cmdScheduleLocal');
-  var msg = document.getElementById('cmdMsg');
+)_BE13_" +
+  R"_BE14_(  var msg = document.getElementById('cmdMsg');
   if (op) op.value = 'backup';
   if (args) args.value = '';
   if (sched) sched.value = '';
@@ -6660,8 +6669,7 @@ function resetCmdForm() {
 /** Restore selMachine/selPlan when re-opening the machine panel from the sidebar after Dashboard (showTab clears them). */
 function ensureMachineContext() {
   if (selMachine) return true;
-)_BE13_" +
-  R"_BE14_(  var nm = document.getElementById('navMachine');
+  var nm = document.getElementById('navMachine');
   if (!nm) return false;
   var dn = nm.getAttribute('data-machine');
   if (!dn) return false;
@@ -6965,7 +6973,8 @@ async function clearAllCommands() {
   if (!machineCommands.length) return;
   if (!confirm('Delete all ' + machineCommands.length + ' commands for this machine?')) return;
   var btn = document.getElementById('clearCmdsBtn');
-  if (btn) { btn.disabled = true; btn.textContent = 'Clearing...'; }
+)_BE14_" +
+  R"_BE15_(  if (btn) { btn.disabled = true; btn.textContent = 'Clearing...'; }
   for (var i = 0; i < machineCommands.length; i++) {
     await api('DELETE', API + '/commands/' + machineCommands[i].id);
   }
@@ -6979,8 +6988,7 @@ async function clearAllCommands() {
 async function disconnectMachine(scope, purgeReports) {
   if (!selMachine) return;
   if (disconnectInFlight) {
-)_BE14_" +
-  R"_BE15_(    var busyEl = document.getElementById('machAgentMsg');
+    var busyEl = document.getElementById('machAgentMsg');
     if (busyEl) busyEl.innerHTML = '<div class="msg-err">Disconnect already in progress.</div>';
     return;
   }
@@ -7228,7 +7236,8 @@ function updateCmdArgsHint() {
   }
 }
 
-// ---------------------------------------------------------------------------
+)_BE15_" +
+  R"_BE16_(// ---------------------------------------------------------------------------
 // User management
 // ---------------------------------------------------------------------------
 async function loadUsers() {
@@ -7239,8 +7248,7 @@ async function loadUsers() {
   for (var i = 0; i < users.length; i++) {
     var u = users[i];
     var unameSafe = jsAttrString(u.username);
-)_BE15_" +
-  R"_BE16_(    h += '<tr><td>' + escHtml(u.username) + '</td><td>' + escHtml(u.role) + '</td><td>' + escHtml(u.scopeMachines || '-') + '</td><td>' + escHtml(u.scopeGroups || '-') + '</td><td>' + fmtTs(u.created) + '</td><td>' + fmtTs(u.lastLogin) + '</td><td>';
+    h += '<tr><td>' + escHtml(u.username) + '</td><td>' + escHtml(u.role) + '</td><td>' + escHtml(u.scopeMachines || '-') + '</td><td>' + escHtml(u.scopeGroups || '-') + '</td><td>' + fmtTs(u.created) + '</td><td>' + fmtTs(u.lastLogin) + '</td><td>';
     if (u.username !== 'admin' || users.filter(function (x) { return x.role === 'admin'; }).length > 1)
       h += '<button class="btn btn-danger btn-sm" onclick="delUser(\'' + unameSafe + '\')">Delete</button> ';
     h += '<button class="btn btn-ghost btn-sm" onclick="resetPw(\'' + unameSafe + '\')">Reset PW</button>';
@@ -7540,7 +7548,8 @@ async function loadSettings() {
       } catch (_) {
         localeEl.value = '';
       }
-    }
+)_BE16_" +
+  R"_BE17_(    }
     if (!managerCfg) {
       managerCfg = { apiKeyMasked: s.apiKeyMasked || '', apiKeyLength: s.apiKeyLength || 0 };
     } else if (!managerCfg.apiKeyMasked && s.apiKeyMasked) {
@@ -7552,8 +7561,7 @@ async function loadSettings() {
 
     var pBase = document.getElementById('settingsPortalBaseUrl');
     var pApp = document.getElementById('settingsManagerAppId');
-)_BE16_" +
-  R"_BE17_(    var pKey = document.getElementById('settingsManagerKey');
+    var pKey = document.getElementById('settingsManagerKey');
     var linkAcct = document.getElementById('linkPortalAccount');
     if (pBase) pBase.value = (s.portalBaseUrl || '').trim() || LIC_SERVER_URL;
     if (pApp) pApp.value = (s.managerAppId || '').trim();
@@ -7867,7 +7875,8 @@ async function loadManagerConfig() {
 
 // ---------------------------------------------------------------------------
 // Session, refresh, init
-// ---------------------------------------------------------------------------
+)_BE17_" +
+  R"_BE18_(// ---------------------------------------------------------------------------
 async function checkSession() {
   try {
     var r = await fetch('/auth/me');
@@ -7881,8 +7890,7 @@ async function checkSession() {
       var navUsers = document.getElementById('navUsers');
       if (navUsers) navUsers.style.display = '';
     }
-)_BE17_" +
-  R"_BE18_(    var navAudit = document.getElementById('navAudit');
+    var navAudit = document.getElementById('navAudit');
     if (navAudit && (canManageUsers() || currentRole === 'auditor')) navAudit.style.display = '';
     var navPortal = document.querySelector('.sidebar-nav a[data-panel="portal"]');
     if (navPortal) navPortal.style.display = canOperateAgents() ? '' : 'none';
