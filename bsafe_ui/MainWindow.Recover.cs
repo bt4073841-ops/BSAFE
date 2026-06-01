@@ -1880,7 +1880,10 @@ public partial class MainWindow
 
         var fileName = Path.GetFileName(normalized);
         var ext = Path.GetExtension(normalized);
-        if (string.Equals(fileName, "bsafe.bst", StringComparison.OrdinalIgnoreCase))
+        // Accept either the plain (bsafe.bst) or encrypted (bsafe.bse) repo
+        // database; an encrypted repo only has bsafe.bse on disk.
+        if (string.Equals(fileName, "bsafe.bst", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(fileName, "bsafe.bse", StringComparison.OrdinalIgnoreCase))
         {
             var dir = Path.GetDirectoryName(normalized);
             if (string.IsNullOrEmpty(dir)) return false;
@@ -2185,7 +2188,7 @@ public partial class MainWindow
             var dlg = new Microsoft.Win32.OpenFileDialog
             {
                 Title = "Open backup database or restore point",
-                Filter = "Backup database (bsafe.bst)|bsafe.bst|Volume snapshot (*.bsm)|*.bsm|Disk snapshot (*.bdm)|*.bdm|All supported|*.bst;*.bsm;*.bdm",
+                Filter = "Backup database (bsafe.bst, bsafe.bse)|bsafe.bst;bsafe.bse|Volume snapshot (*.bsm)|*.bsm|Disk snapshot (*.bdm)|*.bdm|All supported|*.bst;*.bse;*.bsm;*.bdm",
                 CheckFileExists = true
             };
             if (dlg.ShowDialog() != true) return;
@@ -2244,7 +2247,7 @@ public partial class MainWindow
         using var dlg = new WinForms.OpenFileDialog
         {
             Title = "Open backup database or restore point",
-            Filter = "Backup database (bsafe.bst)|bsafe.bst|Volume snapshot (*.bsm)|*.bsm|Disk snapshot (*.bdm)|*.bdm|All supported|*.bst;*.bsm;*.bdm",
+            Filter = "Backup database (bsafe.bst, bsafe.bse)|bsafe.bst;bsafe.bse|Volume snapshot (*.bsm)|*.bsm|Disk snapshot (*.bdm)|*.bdm|All supported|*.bst;*.bse;*.bsm;*.bdm",
             CheckFileExists = true,
             AutoUpgradeEnabled = false,
             RestoreDirectory = true,

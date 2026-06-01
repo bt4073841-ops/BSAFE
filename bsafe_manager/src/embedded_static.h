@@ -222,7 +222,7 @@ static const std::string kEmbeddedDashboardHtml =
         <button type="button" class="btn btn-ghost btn-sm" onclick="remoteFsGoOpen()">Go</button>
         <button type="button" class="btn btn-ghost btn-sm" onclick="remoteFsRefresh()">Refresh</button>
         <button type="button" class="btn btn-ghost btn-sm" onclick="remoteFsCreateFolderHere()" title="Create a new folder in the current directory on the agent">New folder…</button>
-        <button type="button" class="btn btn-ghost btn-sm" onclick="remoteFsFindBst()" title="Recursive search below this folder for bsafe.bst">Find bsafe.bst</button>
+        <button type="button" class="btn btn-ghost btn-sm" onclick="remoteFsFindBst()" title="Recursive search below this folder for bsafe.bst or bsafe.bse (encrypted)">Find repo database</button>
       </div>
       <details id="remoteFsUncDetails" class="remote-fs-unc-details" style="margin-top:.65rem">
         <summary class="detail" style="cursor:pointer;user-select:none">SMB sign-in (for UNC paths)</summary>
@@ -396,10 +396,10 @@ static const std::string kEmbeddedDashboardHtml =
       <div class="form-row"><label>Site name</label><input id="newGroupName" type="text" placeholder="e.g. Chicago DC"></div>
       <div class="form-row"><label>Description</label><input id="newGroupDesc" type="text" placeholder="Optional"></div>
       <div class="inline-form-actions"><button class="btn btn-primary btn-sm" onclick="addGroup()">Save Site</button></div>
-    </div>
-  </div>
 )_BE0_") +
-  R"_BE1_(  <div class="panel-card">
+  R"_BE1_(    </div>
+  </div>
+  <div class="panel-card">
     <h3>Move Server to Site</h3>
     <div class="inline-form">
       <div class="form-row"><label>Site</label><input id="newGroupMemberGroup" type="text" placeholder="Site name (use default for Default)"></div>
@@ -713,7 +713,7 @@ static const std::string kEmbeddedDashboardHtml =
           <input type="text" id="recoverRepoInput" class="recover-path-input" style="flex:1;min-width:200px" placeholder="e.g. D:\Backup or \\server\share" autocomplete="off">
           <button type="button" class="btn btn-ghost btn-sm" onclick="recoverApplyRepoInput()" title="Load this repo">Open</button>
           <button type="button" class="btn btn-ghost btn-sm" onclick="recoverBrowseForRepo()" title="Browse folders on the agent">Browse</button>
-          <button type="button" class="btn btn-ghost btn-sm" onclick="recoverFindBst()" title="Search for bsafe.bst files on the agent">Find bsafe.bst</button>
+          <button type="button" class="btn btn-ghost btn-sm" onclick="recoverFindBst()" title="Search for bsafe.bst or bsafe.bse (encrypted) files on the agent">Find repo database</button>
           <button type="button" class="btn btn-ghost btn-sm" onclick="recoverResetRepo()" title="Reset to agent default">Reset</button>
         </div>
         <div id="recoverRepoPreview" style="margin-top:.75rem"></div>
@@ -775,9 +775,9 @@ static const std::string kEmbeddedDashboardHtml =
     </div>
 
     <div class="panel-card recover-browser-card">
-      <h3>Backups on this agent</h3>
 )_BE2_" +
-  R"_BE3_(      <p class="detail">If the list is empty or the repo path is unknown, click <strong>Browse repository</strong> on the agent, select the folder that contains <code>bsafe.bst</code> (or pick that file). Then refresh to load snapshots. Pick a volume snapshot (.bsm) to open the file browser; pick a disk snapshot (.bdm) to see volumes inside it.</p>
+  R"_BE3_(      <h3>Backups on this agent</h3>
+      <p class="detail">If the list is empty or the repo path is unknown, click <strong>Browse repository</strong> on the agent, select the folder that contains <code>bsafe.bst</code> (or pick that file). Then refresh to load snapshots. Pick a volume snapshot (.bsm) to open the file browser; pick a disk snapshot (.bdm) to see volumes inside it.</p>
       <div class="recover-toolbar" style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:.5rem">
         <div style="display:flex;align-items:center;gap:.5rem;flex-wrap:wrap">
           <button type="button" class="btn btn-primary btn-sm" onclick="recoverBrowsePickRepository()" title="Browse drives and shares on the agent; set repo from bsafe.bst or backup folder">Browse repository…</button>
@@ -2290,7 +2290,9 @@ function normalizeRecoverRepoPath(raw) {
   if (!t) return '';
   var norm = t.replace(/\//g, '\\');
   while (norm.length > 1 && (norm[norm.length - 1] === '\\' || norm[norm.length - 1] === '/')) norm = norm.slice(0, -1);
-  if (/\\bsafe\.bst$/i.test(norm) || /^bsafe\.bst$/i.test(norm)) {
+  // Accept either the plain (bsafe.bst) or encrypted (bsafe.bse) repo database;
+  // an encrypted repo only has bsafe.bse on disk. Strip it to get the repo folder.
+  if (/\\bsafe\.bs[te]$/i.test(norm) || /^bsafe\.bs[te]$/i.test(norm)) {
     var cut = norm.lastIndexOf('\\');
     return cut > 0 ? norm.substring(0, cut) : norm;
   }
@@ -2475,13 +2477,13 @@ function recoverFindBst() {
   setTimeout(function () { remoteFsFindBst(); }, 300);
 }
 
-function updateRecoverCrumbHtml() {
+)_BE0_") +
+  R"_BE1_(function updateRecoverCrumbHtml() {
   var el = document.getElementById('recoverCrumb');
   if (!el) return;
   var v = recoverUiView;
   if (v === 'home') {
-)_BE0_") +
-  R"_BE1_(    el.innerHTML = '<span class="bc-current">Recover</span>';
+    el.innerHTML = '<span class="bc-current">Recover</span>';
   } else if (v === 'browse') {
     el.innerHTML = '<a href="#" class="bc-link" onclick="rcvShowView(\'home\');return false">Recover</a><span class="bc-sep">&#8250;</span><span class="bc-current">Browse files</span>';
   } else if (v === 'image') {
@@ -2851,12 +2853,12 @@ function ordinalDayEn(dayOfMonth) {
   var n = Math.floor(Number(dayOfMonth));
   if (!isFinite(n) || n < 1 || n > 31) return String(dayOfMonth);
   var mod100 = n % 100;
-  if (mod100 >= 11 && mod100 <= 13) return n + 'th';
+)_BE1_" +
+  R"_BE2_(  if (mod100 >= 11 && mod100 <= 13) return n + 'th';
   switch (n % 10) {
     case 1: return n + 'st';
     case 2: return n + 'nd';
-)_BE1_" +
-  R"_BE2_(    case 3: return n + 'rd';
+    case 3: return n + 'rd';
     default: return n + 'th';
   }
 }
@@ -3188,9 +3190,9 @@ function agentLicenseBadge(a) {
   if (st === 'active') return '<span class="badge badge-success" style="font-size:.65rem">licensed</span>';
   if (st === 'expired') return '<span class="badge badge-warning" style="font-size:.65rem">expired</span>';
   if (st === 'revoked') return '<span class="badge badge-failure" style="font-size:.65rem">revoked</span>';
-  if (st === 'inactive') return '<span class="badge badge-neutral" style="font-size:.65rem">not licensed</span>';
 )_BE2_" +
-  R"_BE3_(  return '<span class="badge badge-neutral" style="font-size:.65rem">license unknown</span>';
+  R"_BE3_(  if (st === 'inactive') return '<span class="badge badge-neutral" style="font-size:.65rem">not licensed</span>';
+  return '<span class="badge badge-neutral" style="font-size:.65rem">license unknown</span>';
 }
 
 // ---------------------------------------------------------------------------
@@ -3458,10 +3460,10 @@ function renderAgents() {
   }).join('');
 }
 
-// ---------------------------------------------------------------------------
-// Render: machine cards (from reports)
 )_BE3_" +
   R"_BE4_(// ---------------------------------------------------------------------------
+// Render: machine cards (from reports)
+// ---------------------------------------------------------------------------
 function renderMachines() {
   var el = document.getElementById('machineGrid');
   if (!el) return;
@@ -3700,13 +3702,13 @@ function buildMachineLogItems() {
       _logSource: lg.source || ''
     });
   }
-  items.sort(function (a, b) { return String(b.ts || '').localeCompare(String(a.ts || '')); });
+)_BE4_" +
+  R"_BE5_(  items.sort(function (a, b) { return String(b.ts || '').localeCompare(String(a.ts || '')); });
   return items;
 }
 
 function renderMachineLogs() {
-)_BE4_" +
-  R"_BE5_(  var el = document.getElementById('machLogsTable');
+  var el = document.getElementById('machLogsTable');
   if (!el) return;
   var logs = buildMachineLogItems();
   if (!logs.length) { el.innerHTML = '<div class="empty">No machine log events yet.</div>'; return; }
@@ -4049,9 +4051,9 @@ function restorePlanFormDraftIfAny() {
         }
       }
     }
-    if (d.schedInterval && document.getElementById('schedInterval')) document.getElementById('schedInterval').value = d.schedInterval;
 )_BE5_" +
-  R"_BE6_(    if (d.schedStart && document.getElementById('schedStart')) document.getElementById('schedStart').value = d.schedStart;
+  R"_BE6_(    if (d.schedInterval && document.getElementById('schedInterval')) document.getElementById('schedInterval').value = d.schedInterval;
+    if (d.schedStart && document.getElementById('schedStart')) document.getElementById('schedStart').value = d.schedStart;
     if (d.schedEnd && document.getElementById('schedEnd')) document.getElementById('schedEnd').value = d.schedEnd;
     var enc = document.getElementById('planEncrypt');
     if (enc && typeof d.encrypt === 'boolean') {
@@ -4435,10 +4437,10 @@ function bkWizardCanSavePlanForm() {
 }
 
 function bkWizardUpdateFooter() {
-  var backBtn = document.getElementById('bkWizardBackBtn');
-  var nextBtn = document.getElementById('bkWizardNextBtn');
 )_BE6_" +
-  R"_BE7_(  if (!backBtn || !nextBtn) return;
+  R"_BE7_(  var backBtn = document.getElementById('bkWizardBackBtn');
+  var nextBtn = document.getElementById('bkWizardNextBtn');
+  if (!backBtn || !nextBtn) return;
   backBtn.disabled = bkWizardStep === 0;
   if (bkWizardStep === 0) {
     nextBtn.textContent = 'Next';
@@ -4785,9 +4787,9 @@ async function saveDestTab() {
     var er = await agentIpc('set_repo_encrypt_password', { repo: repo, password: enc });
     if (msgEl) msgEl.innerHTML = er.ok
       ? '<div class="msg-ok">Destination and encryption password saved.</div>'
-      : '<div class="msg-err">Destination saved, but encryption password failed: ' + escHtml(er.error || er.message || '') + '</div>';
 )_BE7_" +
-  R"_BE8_(  } else if (msgEl) {
+  R"_BE8_(      : '<div class="msg-err">Destination saved, but encryption password failed: ' + escHtml(er.error || er.message || '') + '</div>';
+  } else if (msgEl) {
     msgEl.innerHTML = '<div class="msg-ok">Destination saved.</div>';
   }
   loadDestTab();
@@ -5101,12 +5103,12 @@ async function populatePlanDestDropdown() {
     opt.textContent = (d.name || d.Name || '') + ' (' + opt.value + ')';
     sel.appendChild(opt);
   }
-  if (!cachedDestinations.length) {
+)_BE8_" +
+  R"_BE9_(  if (!cachedDestinations.length) {
     var opt = document.createElement('option');
     opt.value = '';
     opt.textContent = '(no locations configured)';
-)_BE8_" +
-  R"_BE9_(    sel.appendChild(opt);
+    sel.appendChild(opt);
   }
 }
 
@@ -5440,13 +5442,13 @@ function parentAgentFsPath(p) {
     var tail = s.slice(2);
     var parts = tail.split('\\').filter(Boolean);
     if (parts.length <= 2) return s;
-    return '\\\\' + parts[0] + '\\' + parts.slice(1, -1).join('\\');
+)_BE9_" +
+  R"_BE10_(    return '\\\\' + parts[0] + '\\' + parts.slice(1, -1).join('\\');
   }
   var idx = s.lastIndexOf('\\');
   if (idx < 0) return '';
   if (idx === 2 && s[1] === ':') return s.substring(0, 3);
-)_BE9_" +
-  R"_BE10_(  return s.substring(0, idx) || '';
+  return s.substring(0, idx) || '';
 }
 
 /** Path under repo root for browse_repo, or null if fullPath is not under repoRoot (case-insensitive). */
@@ -5670,7 +5672,7 @@ function remoteFsRenderBstSearchResults(items) {
   var wrap = document.getElementById('remoteFsTableWrap');
   if (!wrap) return;
   if (!items.length) {
-    wrap.innerHTML = '<span class="detail" style="color:var(--muted)">No bsafe.bst found under this folder.</span>';
+    wrap.innerHTML = '<span class="detail" style="color:var(--muted)">No bsafe.bst / bsafe.bse found under this folder.</span>';
     return;
   }
   items.sort(function (a, b) {
@@ -5711,7 +5713,7 @@ async function remoteFsFindBst() {
   remoteFsSelected = null;
   remoteFsUpdateApplyButtons();
   remoteFsLoading = true;
-  if (wrap) wrap.innerHTML = '<span class="detail" style="color:var(--muted)">Searching for bsafe.bst...</span>';
+  if (wrap) wrap.innerHTML = '<span class="detail" style="color:var(--muted)">Searching for bsafe.bst / bsafe.bse...</span>';
   if (msgEl) msgEl.innerHTML = '';
   var fb = remoteFsIpcBrowseFields();
   fb.maxDepth = '8';
@@ -5732,7 +5734,7 @@ async function remoteFsFindBst() {
   var items = ipcDataArray(r);
   remoteFsRenderBstSearchResults(items);
   var underLabel = remoteFsCurrentPath || 'This PC';
-  if (msgEl) msgEl.innerHTML = '<span class="detail" style="color:var(--muted)">' + items.length + ' match(es) for bsafe.bst under ' + escHtml(underLabel) + '.</span>';
+  if (msgEl) msgEl.innerHTML = '<span class="detail" style="color:var(--muted)">' + items.length + ' match(es) for bsafe.bst / bsafe.bse under ' + escHtml(underLabel) + '.</span>';
 }
 
 function remoteFsRenderTable(items) {
@@ -5782,11 +5784,11 @@ function remoteFsEnsureTableDelegate() {
     var typ = tr.getAttribute('data-type') || 'file';
     var full = safeDecodeUri(tr.getAttribute('data-full') || '');
     var name = safeDecodeUri(tr.getAttribute('data-name') || '');
-    Array.prototype.forEach.call(wrap.querySelectorAll('tr.remote-fs-row'), function (x) { x.classList.remove('recover-row-selected'); });
+)_BE10_" +
+  R"_BE11_(    Array.prototype.forEach.call(wrap.querySelectorAll('tr.remote-fs-row'), function (x) { x.classList.remove('recover-row-selected'); });
     tr.classList.add('recover-row-selected');
     remoteFsSelected = { type: typ, name: name, fullPath: full };
-)_BE10_" +
-  R"_BE11_(    remoteFsUpdateApplyButtons();
+    remoteFsUpdateApplyButtons();
   });
   wrap.addEventListener('dblclick', function (ev) {
     var tr = ev.target.closest('tr.remote-fs-row');
@@ -6128,13 +6130,13 @@ async function extractSelectedOnAgent() {
   var outInp = document.getElementById('recoverExtractOutPath');
   var outPath = (outInp && String(outInp.value || '').trim()) || '';
   if (!outPath) {
-    if (msgEl) msgEl.innerHTML = '<div class="msg-err">Enter <strong>Extract to (on agent)</strong> (full path on the agent PC, e.g. C:\\\\Temp\\\\file.ext).</div>';
+)_BE11_" +
+  R"_BE12_(    if (msgEl) msgEl.innerHTML = '<div class="msg-err">Enter <strong>Extract to (on agent)</strong> (full path on the agent PC, e.g. C:\\\\Temp\\\\file.ext).</div>';
     return;
   }
   var password = recoverEffectiveEncryptionPw();
   var destSel = document.getElementById('recoverBrowseDestSelect');
-)_BE11_" +
-  R"_BE12_(  var dest = destSel ? (destSel.value || '').trim() : '';
+  var dest = destSel ? (destSel.value || '').trim() : '';
   var args = '--repo "' + repo.replace(/"/g, '\\"') + '" --manifest "' + String(recoverSelectedManifest).replace(/"/g, '\\"') + '" --path "' + String(recoverBrowseSelected.path).replace(/"/g, '\\"') + '" --out "' + String(outPath).replace(/"/g, '\\"') + '"';
   if (dest) args += ' --destination "' + dest.replace(/"/g, '\\"') + '"';
   if (password) args += ' --password "' + password.replace(/"/g, '\\"') + '"';
@@ -6389,14 +6391,14 @@ async function saveRemoteCatchup() {
   var min = (document.getElementById('catchupMinutes').value || '').trim();
   var msgEl = document.getElementById('catchupMsg');
   if (!min) { if (msgEl) msgEl.innerHTML = '<div class="msg-err">Minutes value required.</div>'; return; }
-  var r = await agentIpc('scheduler_catchup_set', { minutes: min });
+)_BE12_" +
+  R"_BE13_(  var r = await agentIpc('scheduler_catchup_set', { minutes: min });
   if (msgEl) msgEl.innerHTML = r.ok ? '<div class="msg-ok">Catch-up window saved.</div>' : '<div class="msg-err">' + escHtml(r.error || r.message || 'Failed') + '</div>';
 }
 
 // ---------------------------------------------------------------------------
 // Remote operations: License tab
-)_BE12_" +
-  R"_BE13_(// ---------------------------------------------------------------------------
+// ---------------------------------------------------------------------------
 async function loadRemoteLicenseStatus() {
   var el = document.getElementById('remoteLicenseContent');
   if (!el) return;
@@ -6644,7 +6646,8 @@ async function loadMachineCommands() {
   if (!res.ok) return;
   var cmds = res.data || [];
   machineCommands = cmds;
-  var clrBtn = document.getElementById('clearCmdsBtn');
+)_BE13_" +
+  R"_BE14_(  var clrBtn = document.getElementById('clearCmdsBtn');
   if (clrBtn) clrBtn.style.display = cmds.length ? '' : 'none';
   renderCmdQueueTable();
   renderMachineLogs();
@@ -6654,8 +6657,7 @@ function resetCmdForm() {
   var op = document.getElementById('cmdOp');
   var args = document.getElementById('cmdArgs');
   var sched = document.getElementById('cmdScheduleLocal');
-)_BE13_" +
-  R"_BE14_(  var msg = document.getElementById('cmdMsg');
+  var msg = document.getElementById('cmdMsg');
   if (op) op.value = 'backup';
   if (args) args.value = '';
   if (sched) sched.value = '';
@@ -6965,7 +6967,8 @@ function queueReportEmailClear() {
 // ---------------------------------------------------------------------------
 async function delCmd(id) {
   if (!confirm('Delete this command?')) return;
-  var res = await api('DELETE', API + '/commands/' + id);
+)_BE14_" +
+  R"_BE15_(  var res = await api('DELETE', API + '/commands/' + id);
   if (res.ok) loadMachineCommands();
 }
 
@@ -6973,8 +6976,7 @@ async function clearAllCommands() {
   if (!machineCommands.length) return;
   if (!confirm('Delete all ' + machineCommands.length + ' commands for this machine?')) return;
   var btn = document.getElementById('clearCmdsBtn');
-)_BE14_" +
-  R"_BE15_(  if (btn) { btn.disabled = true; btn.textContent = 'Clearing...'; }
+  if (btn) { btn.disabled = true; btn.textContent = 'Clearing...'; }
   for (var i = 0; i < machineCommands.length; i++) {
     await api('DELETE', API + '/commands/' + machineCommands[i].id);
   }
@@ -7226,7 +7228,8 @@ function updateCmdArgsHint() {
     hint.textContent = 'Required: --report-email-to, --report-smtp-host. Optional: --report-email-from, --report-smtp-port, --report-smtp-use-tls/--report-smtp-no-tls, --report-smtp-user, --report-smtp-password, --report-smtp-auth [password|oauth2], --report-smtp-oauth-provider [microsoft|google], --report-smtp-oauth-client-id, --report-smtp-oauth-client-secret, --report-smtp-oauth-tenant-id.';
   } else if (op === 'report-email-clear') {
     args.placeholder = 'No args';
-    hint.textContent = 'Removes report email config from registry.';
+)_BE15_" +
+  R"_BE16_(    hint.textContent = 'Removes report email config from registry.';
   } else if (op === 'report-email-test') {
     args.placeholder = 'No args';
     hint.textContent = 'Sends test email using saved settings. Check Command Queue for result.';
@@ -7236,8 +7239,7 @@ function updateCmdArgsHint() {
   }
 }
 
-)_BE15_" +
-  R"_BE16_(// ---------------------------------------------------------------------------
+// ---------------------------------------------------------------------------
 // User management
 // ---------------------------------------------------------------------------
 async function loadUsers() {
@@ -7539,7 +7541,8 @@ async function loadSettings() {
     if (joinCmdEl) joinCmdEl.value = 'bsafe set-server --server-url ' + proto + '://<host>:' + (s.port || '') + ' --api-key ' + joinKey;
     if (versionEl) versionEl.value = s.version || '-';
     if (dataDirEl) dataDirEl.value = s.dataDir || '-';
-    if (tlsEl) tlsEl.value = s.tls ? 'Enabled' : 'Disabled';
+)_BE16_" +
+  R"_BE17_(    if (tlsEl) tlsEl.value = s.tls ? 'Enabled' : 'Disabled';
     if (agentCountEl) agentCountEl.value = String(s.agentCount || 0);
     var localeEl = document.getElementById('settingsDisplayLocale');
     if (localeEl) {
@@ -7548,8 +7551,7 @@ async function loadSettings() {
       } catch (_) {
         localeEl.value = '';
       }
-)_BE16_" +
-  R"_BE17_(    }
+    }
     if (!managerCfg) {
       managerCfg = { apiKeyMasked: s.apiKeyMasked || '', apiKeyLength: s.apiKeyLength || 0 };
     } else if (!managerCfg.apiKeyMasked && s.apiKeyMasked) {
@@ -7864,7 +7866,8 @@ function clearMachineSearch() {
 
 // ---------------------------------------------------------------------------
 // Manager config loader
-// ---------------------------------------------------------------------------
+)_BE17_" +
+  R"_BE18_(// ---------------------------------------------------------------------------
 async function loadManagerConfig() {
   if (!canOperateAgents()) return;
   var res = await api('GET', API + '/manager/config');
@@ -7875,8 +7878,7 @@ async function loadManagerConfig() {
 
 // ---------------------------------------------------------------------------
 // Session, refresh, init
-)_BE17_" +
-  R"_BE18_(// ---------------------------------------------------------------------------
+// ---------------------------------------------------------------------------
 async function checkSession() {
   try {
     var r = await fetch('/auth/me');

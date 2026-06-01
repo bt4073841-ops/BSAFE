@@ -30,7 +30,7 @@
         <button type="button" class="btn btn-ghost btn-sm" onclick="remoteFsGoOpen()">Go</button>
         <button type="button" class="btn btn-ghost btn-sm" onclick="remoteFsRefresh()">Refresh</button>
         <button type="button" class="btn btn-ghost btn-sm" onclick="remoteFsCreateFolderHere()" title="Create a new folder in the current directory on the agent">New folder…</button>
-        <button type="button" class="btn btn-ghost btn-sm" onclick="remoteFsFindBst()" title="Recursive search below this folder for bsafe.bst">Find bsafe.bst</button>
+        <button type="button" class="btn btn-ghost btn-sm" onclick="remoteFsFindBst()" title="Recursive search below this folder for bsafe.bst or bsafe.bse (encrypted)">Find repo database</button>
       </div>
       <details id="remoteFsUncDetails" class="remote-fs-unc-details" style="margin-top:.65rem">
         <summary class="detail" style="cursor:pointer;user-select:none">SMB sign-in (for UNC paths)</summary>
@@ -519,7 +519,7 @@
           <input type="text" id="recoverRepoInput" class="recover-path-input" style="flex:1;min-width:200px" placeholder="e.g. D:\Backup or \\server\share" autocomplete="off">
           <button type="button" class="btn btn-ghost btn-sm" onclick="recoverApplyRepoInput()" title="Load this repo">Open</button>
           <button type="button" class="btn btn-ghost btn-sm" onclick="recoverBrowseForRepo()" title="Browse folders on the agent">Browse</button>
-          <button type="button" class="btn btn-ghost btn-sm" onclick="recoverFindBst()" title="Search for bsafe.bst files on the agent">Find bsafe.bst</button>
+          <button type="button" class="btn btn-ghost btn-sm" onclick="recoverFindBst()" title="Search for bsafe.bst or bsafe.bse (encrypted) files on the agent">Find repo database</button>
           <button type="button" class="btn btn-ghost btn-sm" onclick="recoverResetRepo()" title="Reset to agent default">Reset</button>
         </div>
         <div id="recoverRepoPreview" style="margin-top:.75rem"></div>

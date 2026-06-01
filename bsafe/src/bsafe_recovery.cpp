@@ -164,6 +164,19 @@ static bool derive_repo_key_for_bse(const fs::path& repoRoot, std::array<uint8_t
   std::string pw = GetPasswordFromSource(passwordSource);
   if (!passwordSource.empty()) SecureZeroMemory(passwordSource.data(), passwordSource.size());
   passwordSource.clear();
+  // Fallback: no explicit in-process password source was set. This is the
+  // headless metadata-read case - e.g. the service listing plans, reading
+  // status or retention for an encrypted repo when the GUI reconnects. Use the
+  // password stored for this repo in Windows Credential Manager (the same one
+  // scheduled backups use). Without this, every metadata read of an encrypted
+  // repo fails and the UI reports "no plans" after the engine/service restarts.
+  if (pw.empty()) {
+    std::wstring stored;
+    if (GetRepoEncryptPassword(repoRoot.wstring(), stored) && !stored.empty()) {
+      pw = narrow(stored);
+      SecureZeroMemory(&stored[0], stored.size() * sizeof(wchar_t));
+    }
+  }
   if (pw.empty()) return false;
   keyOut = derive_key_pbkdf2_sha256(pw.c_str(), pw.size(), ep.salt.data(), ep.salt.size(), ep.iterations);
   SecureZeroMemory(&pw[0], pw.size());

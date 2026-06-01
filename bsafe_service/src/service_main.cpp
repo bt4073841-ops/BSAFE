@@ -5761,7 +5761,13 @@ static BsafeIpc::Message handle_request(const BsafeIpc::Message& req) {
       bool isDir = it->is_directory(ec); ec.clear();
       if (isDir) continue;
       std::string baseName = narrow_utf8(it->path().filename().wstring());
-      if (lower_ascii_copy(baseName) != "bsafe.bst") continue;
+      {
+        // Recognize both plain (bsafe.bst) and encrypted (bsafe.bse) repo
+        // databases. An encrypted repo only has bsafe.bse, so matching just
+        // bsafe.bst made "Find bsafe.bst" silently skip encrypted repos.
+        const std::string lower = lower_ascii_copy(baseName);
+        if (lower != "bsafe.bst" && lower != "bsafe.bse") continue;
+      }
 
       uint64_t sz = (uint64_t)it->file_size(ec); ec.clear();
       std::string mtime;

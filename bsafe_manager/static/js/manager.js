@@ -141,7 +141,9 @@ function normalizeRecoverRepoPath(raw) {
   if (!t) return '';
   var norm = t.replace(/\//g, '\\');
   while (norm.length > 1 && (norm[norm.length - 1] === '\\' || norm[norm.length - 1] === '/')) norm = norm.slice(0, -1);
-  if (/\\bsafe\.bst$/i.test(norm) || /^bsafe\.bst$/i.test(norm)) {
+  // Accept either the plain (bsafe.bst) or encrypted (bsafe.bse) repo database;
+  // an encrypted repo only has bsafe.bse on disk. Strip it to get the repo folder.
+  if (/\\bsafe\.bs[te]$/i.test(norm) || /^bsafe\.bs[te]$/i.test(norm)) {
     var cut = norm.lastIndexOf('\\');
     return cut > 0 ? norm.substring(0, cut) : norm;
   }
@@ -3511,7 +3513,7 @@ function remoteFsRenderBstSearchResults(items) {
   var wrap = document.getElementById('remoteFsTableWrap');
   if (!wrap) return;
   if (!items.length) {
-    wrap.innerHTML = '<span class="detail" style="color:var(--muted)">No bsafe.bst found under this folder.</span>';
+    wrap.innerHTML = '<span class="detail" style="color:var(--muted)">No bsafe.bst / bsafe.bse found under this folder.</span>';
     return;
   }
   items.sort(function (a, b) {
@@ -3552,7 +3554,7 @@ async function remoteFsFindBst() {
   remoteFsSelected = null;
   remoteFsUpdateApplyButtons();
   remoteFsLoading = true;
-  if (wrap) wrap.innerHTML = '<span class="detail" style="color:var(--muted)">Searching for bsafe.bst...</span>';
+  if (wrap) wrap.innerHTML = '<span class="detail" style="color:var(--muted)">Searching for bsafe.bst / bsafe.bse...</span>';
   if (msgEl) msgEl.innerHTML = '';
   var fb = remoteFsIpcBrowseFields();
   fb.maxDepth = '8';
@@ -3573,7 +3575,7 @@ async function remoteFsFindBst() {
   var items = ipcDataArray(r);
   remoteFsRenderBstSearchResults(items);
   var underLabel = remoteFsCurrentPath || 'This PC';
-  if (msgEl) msgEl.innerHTML = '<span class="detail" style="color:var(--muted)">' + items.length + ' match(es) for bsafe.bst under ' + escHtml(underLabel) + '.</span>';
+  if (msgEl) msgEl.innerHTML = '<span class="detail" style="color:var(--muted)">' + items.length + ' match(es) for bsafe.bst / bsafe.bse under ' + escHtml(underLabel) + '.</span>';
 }
 
 function remoteFsRenderTable(items) {
