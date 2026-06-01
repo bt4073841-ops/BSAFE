@@ -2180,8 +2180,23 @@ int backup_one_volume_internal(const Args& args,
     if (updateLatest) commit_latest_pointer_or_throw(repoRoot, finalManifestPath.filename());
 
     // Optional: synthetic full generation to cap delta chain length.
-    if (deltaManifest && args.syntheticFullEvery != 0 && (chainDepth % args.syntheticFullEvery) == 0) {
-      Log::Info("backup", "Synthetic full: chainDepth=" + std::to_string(chainDepth) + " syntheticFullEvery=" + std::to_string(args.syntheticFullEvery));
+    //
+    // Audit (C2, delta chains grow unbounded): with --delta and no explicit
+    // --synthetic-full-every, chains grew without limit. ManifestChain::Resolve
+    // caps at depth 256, so once an hourly-delta plan crossed ~11 days, restore
+    // and verify of the leaf would throw "depth limit exceeded", and resolve
+    // cost grew linearly with depth. We now apply a safe default cadence for
+    // delta backups when the operator did not pick one, so chains self-cap.
+    // An explicit --synthetic-full-every always wins; pass a large N to
+    // effectively keep long chains.
+    const uint32_t kDefaultSyntheticFullEvery = 64;
+    const uint32_t effSyntheticFullEvery =
+        args.syntheticFullEvery != 0 ? args.syntheticFullEvery
+                                     : (deltaManifest ? kDefaultSyntheticFullEvery : 0u);
+    if (deltaManifest && effSyntheticFullEvery != 0 && (chainDepth % effSyntheticFullEvery) == 0) {
+      Log::Info("backup", "Synthetic full: chainDepth=" + std::to_string(chainDepth) +
+                          " syntheticFullEvery=" + std::to_string(effSyntheticFullEvery) +
+                          (args.syntheticFullEvery == 0 ? " (default)" : ""));
 
       std::vector<ManifestEntry> fullEntries;
       read_manifest_entries_resolved(repoRoot, finalManifestPath, fullEntries);

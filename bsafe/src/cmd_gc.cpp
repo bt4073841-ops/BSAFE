@@ -74,6 +74,29 @@ static void write_gc_log(const fs::path& repoRoot, const std::wstring& ts, const
   f.flush();
 }
 
+// Periodic full-sweep bookkeeping for the GC early-out (efficiency). GC runs
+// after every backup, but with a retention window far longer than the backup
+// interval most runs have nothing to expire. We skip the expensive live-set
+// rebuild + index rewrite on those runs, and use this marker to still force a
+// full sweep roughly once a day so crash-orphan packs are eventually reclaimed.
+static constexpr int64_t kGcFullSweepIntervalSec = 24 * 60 * 60;
+
+static int64_t read_gc_last_full_sweep(const fs::path& repoRoot) {
+  fs::path p = RepoGcDir(repoRoot) / L"gc_last_full.txt";
+  std::ifstream f(p);
+  if (!f) return 0;
+  int64_t v = 0;
+  f >> v;
+  return f ? v : 0;
+}
+static void write_gc_last_full_sweep(const fs::path& repoRoot, int64_t whenUnix) {
+  fs::path gcDir = RepoGcDir(repoRoot);
+  ensure_dir(gcDir);
+  fs::path p = gcDir / L"gc_last_full.txt";
+  std::ofstream f(p, std::ios::trunc);
+  if (f) f << whenUnix;
+}
+
 int RunGc(const fs::path& repoRoot, uint32_t keepDays, bool keepLatest, bool telemetryOutput,
           const GcOptions& opts) {
   RepoLock lock(repoRoot);
@@ -166,7 +189,17 @@ int RunGc(const fs::path& repoRoot, uint32_t keepDays, bool keepLatest, bool tel
     // Walk parent chains of every kept manifest and protect all ancestors.
     // Without this, GC could delete a base manifest that a kept delta depends on,
     // breaking the chain and making the delta unrestorable.
-    {
+    //
+    // Audit (C1, data loss): this MUST be re-run after every later mutation of
+    // keepMan. The previous code ran the walk exactly once, before the
+    // last-snapshot guard below. When a volume's snapshots were all older than
+    // keepDays and keepLatest=false, the guard pinned the newest delta leaf but
+    // its parent .bsm files were never re-walked, so they landed in
+    // manifestsToDelete. The chunks survived the current run (the live-set walk
+    // still reads the chain), but deleting the parent manifest files left the
+    // pinned leaf unrestorable on the next run. We now wrap the walk in a lambda
+    // and call it to a fixpoint after each keepMan mutation.
+    auto pin_ancestor_manifests = [&]() {
       std::vector<std::wstring> toWalk(keepMan.begin(), keepMan.end());
       for (size_t i = 0; i < toWalk.size(); ++i) {
         fs::path p = manDir / fs::path(toWalk[i]);
@@ -179,7 +212,8 @@ int RunGc(const fs::path& repoRoot, uint32_t keepDays, bool keepLatest, bool tel
           }
         }
       }
-    }
+    };
+    pin_ancestor_manifests();
 
     // SAFETY (B3): never let a volume end up with zero snapshots in the repo.
     // For every volume that has at least one manifest on disk, ensure at least
@@ -207,6 +241,11 @@ int RunGc(const fs::path& repoRoot, uint32_t keepDays, bool keepLatest, bool tel
       }
     }
 
+    // C1: the last-snapshot guard may have pinned manifests whose ancestors are
+    // not yet in keepMan. Re-pin ancestors to a fixpoint so a pinned delta leaf
+    // never has its parents deleted out from under it.
+    pin_ancestor_manifests();
+
     // Plan deletions before doing anything destructive (B5: build live set first).
     std::vector<fs::path> manifestsToDelete;
     for (const auto& de : fs::directory_iterator(manDir)) {
@@ -217,16 +256,100 @@ int RunGc(const fs::path& repoRoot, uint32_t keepDays, bool keepLatest, bool tel
       manifestsToDelete.push_back(p);
     }
 
+    // Cheap GC early-out (efficiency: retention window >> backup interval).
+    // GC runs after every backup, but most runs under a long retention window
+    // have nothing aged past the cutoff. If no .bsm and no .bdm is being pruned,
+    // there is no reference to remove, so no previously-live pack can become
+    // garbage; the only thing a full run would still reclaim is a crash-orphan
+    // pack from an incomplete backup. Skip the expensive live-set rebuild, full
+    // index rewrite, and pack-directory scan on those runs, but force a full
+    // sweep about once a day (kGcFullSweepIntervalSec) so orphans are still
+    // collected. Dry-run always does the full analysis so previews stay honest.
+    bool anyDiskToDelete = false;
+    if (fs::exists(disksDir)) {
+      for (const auto& de : fs::directory_iterator(disksDir)) {
+        if (!de.is_regular_file()) continue;
+        fs::path p = de.path();
+        if (p.extension() != ".bdm") continue;
+        if (keepDisk.find(p.filename().wstring()) != keepDisk.end()) continue;
+        auto ftime = fs::last_write_time(p);
+        if (TimeTFromFileTime(ftime) >= cutoff) continue;
+        anyDiskToDelete = true;
+        break;
+      }
+    }
+    const std::time_t nowUnix = std::time(nullptr);
+    const bool fullSweepDue =
+        (nowUnix - (std::time_t)read_gc_last_full_sweep(repoRoot)) >= kGcFullSweepIntervalSec;
+    if (!opts.dryRun && manifestsToDelete.empty() && !anyDiskToDelete && !fullSweepDue) {
+      std::ostringstream rep;
+      rep << "GC REPORT (early-out: nothing to prune)\n";
+      rep << "keepDays=" << keepDays << "\n";
+      rep << "keepLatest=" << (keepLatest ? "true" : "false") << "\n";
+      rep << "keptManifests=" << keepMan.size() << "\n";
+      rep << "deletedManifests=0\n";
+      rep << "deletedPacks=0\n";
+      rep << "deletedDiskManifests=0\n";
+      Log::Info("gc", "GC early-out: no manifests or disk manifests expired this run; "
+                      "skipped live-set rebuild and index rewrite (next full sweep when due).");
+      if (telemetryOutput) {
+        Machine::result_ok(true);
+        Machine::key(true, "deletedManifests", (uint64_t)0);
+        Machine::key(true, "deletedPacks", (uint64_t)0);
+        Machine::key(true, "earlyOut", "true");
+      } else {
+        std::cout << rep.str();
+      }
+      return 0;
+    }
+
+    // Build the live chunk set as the union of the OWN entries of every manifest
+    // reachable from a kept manifest (kept leaf + all ancestors via parent),
+    // reading each manifest file exactly once.
+    //
+    // Efficiency (was O(K^2)): the previous implementation called
+    // ManifestChain::Resolve() once per kept manifest, and Resolve re-walks the
+    // full parent chain on every call. With K retained delta snapshots that is
+    // ~K(K+1)/2 manifest reads -- e.g. a 90-day window of hourly delta backups
+    // (~2160 snapshots) is millions of file reads per GC run. Reading each
+    // manifest's own entries once (memoized via liveWalkSeen) and unioning the
+    // SHAs is O(distinct manifests). For standard (non-delta) incrementals each
+    // manifest is self-contained (no parent), so this is identical work to
+    // before, just without the redundant chain machinery.
+    //
+    // Correctness/safety: every chunk in a kept snapshot's resolved view is, by
+    // construction, some reachable ancestor's own entry, so unioning own entries
+    // over the reachable set is a SUPERSET of the strictly-live set and can
+    // never drop a live chunk. Because C1 above already pins every ancestor in
+    // keepMan, this superset equals the strictly-live set in the normal case; in
+    // a degenerate missing-parent case it errs toward keeping data, never toward
+    // deleting it. The parent reference is normalized to a bare filename (same
+    // rule as ManifestChain) so it cannot escape the manifests directory, and
+    // liveWalkSeen also serves as loop protection.
     std::unordered_set<ShaKey, ShaKeyHash> live;
     uint64_t keptManCount = 0;
-    for (const auto& wname : keepMan) {
-      fs::path p = manDir / fs::path(wname);
-      if (!fs::exists(p)) continue;
-      keptManCount++;
-      auto chain = ManifestChain::Resolve(repoRoot, p);
-      for (const auto& e : chain.resolvedEntriesByOffset) {
-        ShaKey k; k.b = e.sha;
-        live.insert(k);
+    {
+      std::unordered_set<std::wstring> liveWalkSeen;
+      std::vector<std::wstring> stack(keepMan.begin(), keepMan.end());
+      std::vector<::ManifestEntry> ents;  // global manifest-format type (RunGc has a local ManifestEntry)
+      while (!stack.empty()) {
+        std::wstring name = stack.back();
+        stack.pop_back();
+        if (!liveWalkSeen.insert(name).second) continue;
+        fs::path p = manDir / fs::path(name);
+        if (!fs::exists(p)) continue;
+        keptManCount++;
+        ents.clear();
+        ReadManifestEntries(p, ents);
+        for (const auto& e : ents) {
+          ShaKey k; k.b = e.sha;
+          live.insert(k);
+        }
+        ManifestMeta m = ReadManifestMeta(p);
+        if (!m.parent.empty()) {
+          std::wstring pw = fs::path(widen(m.parent)).filename().wstring();
+          if (!pw.empty() && liveWalkSeen.find(pw) == liveWalkSeen.end()) stack.push_back(pw);
+        }
       }
     }
 
@@ -509,6 +632,10 @@ int RunGc(const fs::path& repoRoot, uint32_t keepDays, bool keepLatest, bool tel
         }
       }
     }
+
+    // Record that a full sweep completed so the early-out can skip subsequent
+    // "nothing to prune" runs until the next periodic sweep is due.
+    write_gc_last_full_sweep(repoRoot, (int64_t)nowUnix);
 
     std::ostringstream rep;
     rep << "GC REPORT\n";

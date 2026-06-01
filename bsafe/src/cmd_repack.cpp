@@ -15,7 +15,6 @@
 
 #include <fstream>
 #include <iostream>
-#include <regex>
 #include <unordered_set>
 #include <unordered_map>
 #include <vector>
@@ -187,14 +186,20 @@ static void collect_disk_manifest_refs(const fs::path& diskManifestPath,
 {
   std::string txt = slurp_text(diskManifestPath);
 
-  std::regex diskmetaRg("\"diskmeta_manifest\"\\s*:\\s*\"([^\"]*)\"");
-  std::smatch dm;
-  if (std::regex_search(txt, dm, diskmetaRg)) outDiskMeta = fs::path(widen(dm[1].str()));
+  // Audit (C3, data loss): this previously used std::regex with a `[^"]*`
+  // pattern, which silently truncates any value containing an escaped quote
+  // (e.g. a volume label like `Backup of "C:"`). A truncated match drops
+  // referenced manifests from the keep set, so repack omits their chunks from
+  // the staged packs and then CompleteRepackSwap replaces the live packs with
+  // the incomplete set -- silent data loss for those disk-backup references.
+  // cmd_gc.cpp already moved to the JSON-aware finder (audit W5.6); mirror it
+  // here so repack and GC agree on what a disk manifest references.
+  std::string dm = JsonStringFindFirst(txt, "diskmeta_manifest");
+  if (!dm.empty()) outDiskMeta = fs::path(widen(dm));
 
-  std::regex manRg("\"manifest\"\\s*:\\s*\"([^\"]*)\"");
-  auto it = std::sregex_iterator(txt.begin(), txt.end(), manRg);
-  auto end = std::sregex_iterator();
-  for (; it != end; ++it) outManifests.push_back(fs::path(widen((*it)[1].str())));
+  for (const auto& v : JsonStringFindAll(txt, "manifest")) {
+    if (!v.empty()) outManifests.push_back(fs::path(widen(v)));
+  }
 }
 
 static void collect_keep_manifests(const fs::path& repoRoot, uint32_t keepDays, bool keepLatest,
@@ -330,26 +335,55 @@ int cmd_repack(const Args& args) {
         if (!fs::exists(mp)) continue;
         ManifestMeta m = ReadManifestMeta(mp);
         if (!m.parent.empty()) {
-          std::wstring pw = widen(m.parent);
-          if (keepMan.insert(pw).second) {
+          // Audit (H4): keepMan keys are bare FILENAMES (collect_keep_manifests
+          // inserts p.filename()), and the deletion/keep checks below compare on
+          // filename. m.parent may carry path separators, so normalize to the
+          // filename like cmd_gc.cpp does; otherwise an ancestor could fail to
+          // match keepMan and be pruned, breaking the chain (data loss).
+          std::wstring pw = fs::path(widen(m.parent)).filename().wstring();
+          if (!pw.empty() && keepMan.insert(pw).second) {
             toWalk.push_back(pw);
           }
         }
       }
     }
 
-    // Collect live chunk SHAs from kept manifests
+    // Collect live chunk SHAs as the union of the OWN entries of every manifest
+    // reachable from a kept manifest (kept leaf + ancestors), reading each file
+    // once. This mirrors cmd_gc.cpp:
+    //   * Efficiency: avoids ManifestChain::Resolve's per-leaf full chain
+    //     re-walk (O(K^2) for long delta chains).
+    //   * Deep chains: Resolve throws past maxDepth (256); this walk has no such
+    //     cap (only loop protection), so repack of an already-deep chain no
+    //     longer fails outright.
+    //   * Safety: unioning own entries over the reachable set is a superset of
+    //     the strictly-live set and can never drop a live chunk; ancestors were
+    //     already pinned into keepMan above.
     std::unordered_set<ShaKey, ShaHash> live;
     fs::path manDir = RepoManifestsDir(repoRoot);
     uint64_t keptCount = 0;
-    for (const auto& wname : keepMan) {
-      fs::path mp = manDir / fs::path(wname);
-      if (!fs::exists(mp)) continue;
-      keptCount++;
-      auto chain = ManifestChain::Resolve(repoRoot, mp);
-      for (const auto& e : chain.resolvedEntriesByOffset) {
-        ShaKey k; k.b = e.sha;
-        live.insert(k);
+    {
+      std::unordered_set<std::wstring> seen;
+      std::vector<std::wstring> stack(keepMan.begin(), keepMan.end());
+      std::vector<ManifestEntry> ents;
+      while (!stack.empty()) {
+        std::wstring name = stack.back();
+        stack.pop_back();
+        if (!seen.insert(name).second) continue;
+        fs::path mp = manDir / fs::path(name);
+        if (!fs::exists(mp)) continue;
+        keptCount++;
+        ents.clear();
+        ReadManifestEntries(mp, ents);
+        for (const auto& e : ents) {
+          ShaKey k; k.b = e.sha;
+          live.insert(k);
+        }
+        ManifestMeta m = ReadManifestMeta(mp);
+        if (!m.parent.empty()) {
+          std::wstring pw = fs::path(widen(m.parent)).filename().wstring();
+          if (!pw.empty() && seen.find(pw) == seen.end()) stack.push_back(pw);
+        }
       }
     }
 
