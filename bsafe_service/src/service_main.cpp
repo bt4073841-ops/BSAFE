@@ -2940,11 +2940,28 @@ static void update_activity_from_telemetry(const MachineTelemetryState& mt) {
 
 // USN acceleration often logs recoverable fallbacks to stderr (human WARN lines). Those must not
 // mask the real failure line when summarizing for the Manager (first line of error_snippet).
+//
+// Audit (alerts page showing "Scheduled backup failed for plan default" with the
+// USN WARN as the apparent cause): the previous filter required the literal
+// substring "Falling back" (capital F), but the engine emits at least one
+// recoverable USN WARN as a wrapped sentence: "... Disabling USN acceleration/
+// delta for this run and falling back to full used-block enumeration..."
+// (lowercase 'falling'). That line slipped through, was returned as the
+// failure summary, and got pushed to the Manager as the operator-visible
+// reason. Make the match case-insensitive AND accept any of the well-known
+// recoverable phrases used by the engine so any USN-fallback WARN is treated
+// as non-fatal noise.
 static bool stderr_line_is_recoverable_usn_noise(const std::string& lineIn) {
   const std::string line = trim_copy(lineIn);
   if (line.empty()) return true;
-  if (line.find("WARN [backup] USN:") == std::string::npos) return false;
-  return line.find("Falling back") != std::string::npos;
+  std::string lower = line;
+  for (char& c : lower) {
+    if (c >= 'A' && c <= 'Z') c = (char)(c - 'A' + 'a');
+  }
+  if (lower.find("warn [backup] usn:") == std::string::npos) return false;
+  return lower.find("falling back") != std::string::npos ||
+         lower.find("full used-block enumeration") != std::string::npos ||
+         lower.find("disabling usn acceleration") != std::string::npos;
 }
 
 // Several other backup WARNs are recoverable/cosmetic and must not be reported
@@ -3014,24 +3031,44 @@ static std::string pick_backup_failure_stderr_summary(const std::string& stderrT
     }
     return s;
   };
+  // Stderr lines from Log::Warn / Log::Error look like:
+  //   "[<ts>] WARN [component] msg"
+  //   "[<ts>] ERROR [component] msg"
+  // A WARN-level line is, by the engine's convention, a recoverable event:
+  // it tells the operator that something unexpected happened but the run
+  // continued. It should NEVER be promoted as "this is why the backup
+  // failed", because the real fatal cause has to be either an ERROR line
+  // or an external kill (watchdog / OOM / OS) that stderr didn't capture.
+  auto line_is_warn_level = [](const std::string& s) {
+    if (s.compare(0, 5, "WARN ") == 0) return true;
+    return s.find("] WARN ") != std::string::npos;
+  };
   for (int i = (int)lines.size() - 1; i >= 0; --i) {
     const std::string u = ascii_upper(lines[i]);
-    if (u.find("ERROR") != std::string::npos) return lines[i];
+    // An ERROR-level prefix is the strongest signal; check it explicitly so
+    // we don't false-match a WARN whose message text happens to contain
+    // the word "error".
+    if (u.find("] ERROR ") != std::string::npos || u.compare(0, 6, "ERROR ") == 0) return lines[i];
     if (u.find("BACKUP FAILED") != std::string::npos) return lines[i];
     if (u.find("RUNTIME_ERROR") != std::string::npos || u.find("STD::EXCEPTION") != std::string::npos) return lines[i];
   }
+  // No explicit ERROR / exception line. Look for a non-noise, non-WARN line
+  // as the apparent cause. A non-WARN, non-noise line could be e.g. an
+  // unstructured panic or a stderr write from a child the engine spawned.
   for (int i = (int)lines.size() - 1; i >= 0; --i) {
-    if (!stderr_line_is_nonfatal_backup_noise(lines[i])) return lines[i];
+    if (stderr_line_is_nonfatal_backup_noise(lines[i])) continue;
+    if (line_is_warn_level(lines[i])) continue;
+    return lines[i];
   }
-  bool all_nonfatal_noise = true;
-  for (const auto& ln : lines) {
-    if (!stderr_line_is_nonfatal_backup_noise(ln)) {
-      all_nonfatal_noise = false;
-      break;
-    }
-  }
-  if (all_nonfatal_noise) return {};
-  return lines.back();
+  // Audit (alerts page: "Scheduled backup failed for plan default" with a
+  // benign USN WARN as the apparent cause): the previous fallback returned
+  // `lines.back()` when the picker found nothing - which surfaced a
+  // recoverable WARN to the operator as if it were the fatal cause. Drop
+  // that fallback: return empty here so backup_final_error_message gives a
+  // truthful "exit N, no fatal error captured" message and the operator
+  // knows to check the agent log for the actual killer (watchdog / OOM /
+  // external kill) instead of chasing the WARN.
+  return {};
 }
 
 // bsafe stderr is often empty when the process is terminated mid-flight. When
