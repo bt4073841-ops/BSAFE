@@ -53,6 +53,16 @@ void ReadChunkPayload(HANDLE hPack, const ChunkLoc& loc, uint8_t* out, const uin
   if (!encryptionKey32 && loc.storedLength != 0 && loc.storedLength > loc.length) {
     throw std::runtime_error("Repo contains encrypted chunks but no decryption key supplied (missing --password)");
   }
+  // Audit (decrypt fail-closed): when a decryption key IS supplied, every
+  // encrypted chunk on disk must carry the IV (12) + GCM tag (16) framing, so
+  // the stored length can never be smaller than 28. A smaller value means the
+  // index record is truncated/corrupt or points at plaintext bytes. Falling
+  // through to the plaintext/decompress path below would bypass authentication
+  // entirely (returning unverified bytes). Fail loudly instead.
+  if (encryptionKey32 && stored < kEncIVBytes + kEncTagBytes) {
+    throw std::runtime_error("Encrypted chunk is too small to contain IV+tag (storedLength=" +
+                             std::to_string(stored) + "); index record is corrupt");
+  }
   LARGE_INTEGER li{}; li.QuadPart = (LONGLONG)loc.offset;
   if (!SetFilePointerEx(hPack, li, nullptr, FILE_BEGIN)) {
     DWORD e = GetLastError();

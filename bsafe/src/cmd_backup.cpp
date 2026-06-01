@@ -1724,6 +1724,19 @@ int backup_one_volume_internal(const Args& args,
     }
     DeriveKeyFromPassword(passwordSource, ep.salt.data(), ep.salt.size(), ep.iterations, keyGuard);
     encryptionKeyPtr = &keyGuard.key;
+    // Audit (encrypted scheduled backup fails at <latest> commit): chunk
+    // encryption resolves the password from Windows Credential Manager when
+    // --password is absent (the normal headless/scheduled setup), but the
+    // encrypted repo database (bsafe.bse, which holds the <latest> pointer)
+    // derives its key from a SEPARATE process-global that main() only seeds
+    // from the raw --password CLI flag. Without bridging them, a backup
+    // launched with a stored password writes every encrypted chunk fine and
+    // then throws "Failed to update repository <latest> pointer" because
+    // derive_repo_key_for_bse() has no password. Propagate the resolved
+    // source (literal CredMan secret or the original spec) so the bse write
+    // at commit time uses the same key. GetPasswordFromSource() treats the
+    // resolved value as a literal, exactly as DeriveKeyFromPassword did above.
+    Recovery::SetRepoPasswordSourceForBst(passwordSource);
     Log::Info("backup", "Chunk payloads will be stored encrypted.");
   }
   Log::Info("backup", "Opening pack store (index and pack)...");

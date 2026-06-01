@@ -595,6 +595,11 @@ int cmd_backup_disk(const Args& args) {
     }
     DeriveKeyFromPassword(passwordSource, ep.salt.data(), ep.salt.size(), ep.iterations, keyGuard);
     encryptionKeyPtr = &keyGuard.key;
+    // See cmd_backup.cpp: bridge the resolved (possibly Credential Manager)
+    // password to the encrypted-database key path so disk-image backups that
+    // rely on a stored password can commit the <latest>/disk manifest pointer
+    // in bsafe.bse instead of failing at the end.
+    Recovery::SetRepoPasswordSourceForBst(passwordSource);
     Log::Info("backup", "Chunk payloads will be stored encrypted.");
   }
 
