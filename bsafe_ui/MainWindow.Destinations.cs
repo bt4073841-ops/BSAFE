@@ -175,7 +175,7 @@ public partial class MainWindow
 
             var actions = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
             var testBtn = CreateIconButton("\uE9D9", "Test access from the backup service");
-            testBtn.Click += async (_, _) => await TestDestinationByPathAsync(destName, destPath);
+            testBtn.Click += async (_, _) => await TestDestinationByPathAsync(destPath);
             actions.Children.Add(testBtn);
             var editBtn = CreateIconButton("\uE70F", "Edit");
             editBtn.Click += (_, _) => BeginEditDestination(destName, destPath);
@@ -285,7 +285,7 @@ public partial class MainWindow
         await RunDestinationTestAsync(path, user, pass);
     }
 
-    private async Task TestDestinationByPathAsync(string name, string path)
+    private async Task TestDestinationByPathAsync(string path)
     {
         // For a saved row, rely on the destination's stored credentials.
         await RunDestinationTestAsync(path, "", "");
