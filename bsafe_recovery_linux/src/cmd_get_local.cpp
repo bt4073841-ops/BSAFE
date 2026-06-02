@@ -68,7 +68,7 @@ int CmdGetLocal(const LinuxRecoveryArgs& args) {
     const uint8_t* decKey = bsafe::recovery_key_linux::ResolveEncryptedRepoKeyOrThrow(repoRoot, args, keyHolder);
 
     fs::path manifestPath =
-        *bsafe::manifest::ResolveManifestSelection(repoRoot, args.manifestArg, args.atPrefix, args.useLatest);
+        *bsafe::manifest::ResolveManifestSelection(repoRoot, args.manifestArg, args.atPrefix, args.useLatest, decKey);
     bsafe::manifest::EnsureVolumeManifestSupported(manifestPath, "get");
     bsafe::manifest::ManifestMeta meta = bsafe::manifest::ReadManifestMeta(manifestPath);
     std::string fsLower = meta.fs;

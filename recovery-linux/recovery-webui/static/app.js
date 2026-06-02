@@ -4242,7 +4242,7 @@ function fbRenderListing(host, currentPath, entries) {
         <span class="net-browse-entry__icon">&#128193;</span><span class="net-browse-entry__name">${escapeHtml(e.name)}</span></div>`;
     } else {
       const sizeStr = e.size > 0 ? formatDiskBytes(e.size) : "";
-      const isBst = /\.(bst|bsm|bdm)$/i.test(e.name);
+      const isBst = /\.(bst|bse|bsm|bdm)$/i.test(e.name);
       const full = currentPath.replace(/\/$/, "") + "/" + e.name;
       html += `<div class="net-browse-entry net-browse-entry--file${isBst ? " net-browse-entry--bst" : ""}" ${isBst ? `data-fb-select="${escapeHtml(full)}" role="button" tabindex="0"` : ""}>
         <span class="net-browse-entry__icon">${isBst ? "&#128230;" : "&#128196;"}</span>

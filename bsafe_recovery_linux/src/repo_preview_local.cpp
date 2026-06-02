@@ -2,7 +2,9 @@
 
 #include "manifest_meta.h"
 #include "parse_args.h"
+#include "recovery_decryption_key_linux.hpp"
 #include "repo_bst_xml.hpp"
+#include "repo_crypto_linux.hpp"
 #include "repo_paths.hpp"
 
 #include <fstream>
@@ -61,13 +63,6 @@ std::string trunc_utf8(const std::string& s, size_t maxBytes) {
   return s.substr(0, maxBytes) + "...";
 }
 
-bool read_file_utf8(const fs::path& p, std::string& out) {
-  std::ifstream f(p, std::ios::binary);
-  if (!f) return false;
-  out.assign((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
-  return true;
-}
-
 } // namespace
 
 int CmdRepoPreviewLocal(const LinuxRecoveryArgs& args) {
@@ -91,8 +86,26 @@ int CmdRepoPreviewLocal(const LinuxRecoveryArgs& args) {
 
     j << "{\"ok\":true";
 
+    const bool encrypted = bsafe::repo_crypto::IsRepoEncrypted(repoRoot);
+    add("encrypted", encrypted ? "true" : "false");
+
+    // For an encrypted repo the database (bsafe.bse) needs the repo key to read.
+    // Resolve it best-effort: if no --password/escrow was supplied we still emit
+    // the manifest counts below (a useful preview) instead of failing outright.
+    bsafe::recovery_key_linux::KeyHolder keyHolder;
+    const uint8_t* decKey = nullptr;
+    if (encrypted) {
+      try {
+        decKey = bsafe::recovery_key_linux::ResolveEncryptedRepoKeyOrThrow(repoRoot, args, keyHolder);
+      } catch (...) {
+        decKey = nullptr;  // locked: report counts only
+      }
+      if (!decKey) add("dbLocked", "true");
+    }
+
     std::string bstXml;
-    if (read_file_utf8(bsafe::repo::RepoBstPath(repoRoot), bstXml) && bstXml.find("<bsafe>") != std::string::npos) {
+    if (bsafe::repo_crypto::ReadRepoDatabaseXml(repoRoot, decKey, bstXml) &&
+        bstXml.find("<bsafe>") != std::string::npos) {
       std::string latestRaw = rx::UnescapeBasic(rx::ExtractTagInner(bstXml, "latest"));
       rx::TrimAsciiWs(latestRaw);
       if (!latestRaw.empty()) {

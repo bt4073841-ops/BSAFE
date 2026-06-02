@@ -2,6 +2,7 @@
 
 #include "manifest_meta.h"
 #include "repo_bst_xml.hpp"
+#include "repo_crypto_linux.hpp"
 #include "repo_paths.hpp"
 
 #include <fstream>
@@ -14,11 +15,14 @@ namespace bsafe::manifest {
 
 namespace {
 
-std::string read_latest_from_bst(const fs::path& repoRoot) {
+// Reads the <latest> manifest pointer from the repo database. For an encrypted
+// repo this decrypts bsafe.bse using repoKey32; for a plain repo it reads
+// bsafe.bst. Returns "" when the database is unreadable (e.g. encrypted with no
+// key) so the caller can emit an actionable error.
+std::string read_latest_from_db(const fs::path& repoRoot, const uint8_t* repoKey32) {
   namespace rx = bsafe::repo_xml;
-  std::ifstream f(bsafe::repo::RepoBstPath(repoRoot), std::ios::binary);
-  if (!f) return "";
-  std::string xml((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+  std::string xml;
+  if (!bsafe::repo_crypto::ReadRepoDatabaseXml(repoRoot, repoKey32, xml)) return "";
   if (xml.find("<bsafe>") == std::string::npos) return "";
   std::string raw = rx::UnescapeBasic(rx::ExtractTagInner(xml, "latest"));
   rx::TrimAsciiWs(raw);
@@ -28,7 +32,8 @@ std::string read_latest_from_bst(const fs::path& repoRoot) {
 } // namespace
 
 std::optional<fs::path> ResolveManifestSelection(const fs::path& repoRoot, const std::string& manifestArg,
-                                                 const std::string& atPrefix, bool useLatest) {
+                                                 const std::string& atPrefix, bool useLatest,
+                                                 const uint8_t* repoKey32) {
   const bool haveAt = !atPrefix.empty();
   const bool haveMan = !manifestArg.empty();
   if (!haveAt && !haveMan && !useLatest) return std::nullopt;
@@ -78,12 +83,19 @@ std::optional<fs::path> ResolveManifestSelection(const fs::path& repoRoot, const
     return manifestPath;
   }
 
-  std::string latestRaw = read_latest_from_bst(repoRoot);
-  if (latestRaw.empty()) throw std::runtime_error(
-      "Latest manifest not found (no <latest> in bsafe.bst; run a backup first)");
+  std::string latestRaw = read_latest_from_db(repoRoot, repoKey32);
+  if (latestRaw.empty()) {
+    if (bsafe::repo_crypto::IsRepoEncrypted(repoRoot) && repoKey32 == nullptr)
+      throw std::runtime_error(
+          "Repo is encrypted: resolving --latest needs the repo unlocked. Pass --password "
+          "(env:VAR, file:path, stdin, or a literal) or offline escrow (--recovery-escrow / "
+          "--escrow-file with --recovery-password), or pick a snapshot explicitly with --manifest.");
+    throw std::runtime_error(
+        "Latest manifest not found (no <latest> in the repo database; run a backup first)");
+  }
   fs::path latestPath(latestRaw);
   std::string latestFile = latestPath.filename().string();
-  if (latestFile.empty()) throw std::runtime_error("Latest manifest not found (empty <latest> in bsafe.bst)");
+  if (latestFile.empty()) throw std::runtime_error("Latest manifest not found (empty <latest> in the repo database)");
   fs::path manifestPath = manDir / latestFile;
   if (!fs::exists(manifestPath)) throw std::runtime_error("Manifest not found: " + latestFile);
   return manifestPath;

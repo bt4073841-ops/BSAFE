@@ -4,6 +4,7 @@
 #include "manifest_meta.h"
 #include "manifest_resolve.h"
 #include "parse_args.h"
+#include "recovery_decryption_key_linux.hpp"
 #include "repo_paths.hpp"
 #include "telemetry_min.hpp"
 
@@ -117,7 +118,16 @@ int CmdListLocal(const LinuxRecoveryArgs& args) {
       std::sort(manifests.begin(), manifests.end());
     }
 
-    if (auto single = bsafe::manifest::ResolveManifestSelection(repoRoot, args.manifestArg, args.atPrefix, args.useLatest)) {
+    // --latest reads the <latest> pointer from the repo database, which is
+    // encrypted (bsafe.bse) for encrypted repos. Resolve the repo key only when
+    // it's needed (useLatest); plain `list` must still work with no password.
+    // ResolveEncryptedRepoKeyOrThrow returns nullptr for plain repos.
+    bsafe::recovery_key_linux::KeyHolder keyHolder;
+    const uint8_t* decKey =
+        args.useLatest ? bsafe::recovery_key_linux::ResolveEncryptedRepoKeyOrThrow(repoRoot, args, keyHolder) : nullptr;
+
+    if (auto single =
+            bsafe::manifest::ResolveManifestSelection(repoRoot, args.manifestArg, args.atPrefix, args.useLatest, decKey)) {
       manifests.erase(std::remove_if(manifests.begin(), manifests.end(),
                                      [&](const fs::path& p) {
                                        if (p == *single) return false;

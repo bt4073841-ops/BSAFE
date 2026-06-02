@@ -790,7 +790,7 @@ _USB_FSTYPES_RW_USER = {"vfat", "fat", "fat16", "fat32", "exfat", "ntfs", "ntfs3
 _USB_FSTYPES_SAFE = _USB_FSTYPES_RW_USER | {
     "ext2", "ext3", "ext4", "xfs", "btrfs", "iso9660", "udf"
 }
-_BACKUP_FILE_EXTS = {".bst", ".bsm", ".bdm"}
+_BACKUP_FILE_EXTS = {".bst", ".bse", ".bsm", ".bdm"}
 
 
 def _safe_mount_name(*parts: object) -> str:
@@ -1469,11 +1469,12 @@ def net_repo_mount_api(body: dict) -> dict:
         code, out, err = run_system_argv(argv, timeout=120)
 
     # wget returns 0 on success, 8 on server errors, etc.
-    # Even with warnings wget may have fetched files; check if bsafe.bst exists.
+    # Even with warnings wget may have fetched files; check if the repo database
+    # exists. Encrypted repos only have bsafe.bse, so accept either name.
     # The mirror may nest files under path components from the URL, so walk to find it.
     bst_path = None
     for root, _dirs, files in os.walk(mp):
-        if "bsafe.bst" in files:
+        if "bsafe.bst" in files or "bsafe.bse" in files:
             bst_path = root
             break
     has_files = bst_path is not None or any(os.scandir(mp))

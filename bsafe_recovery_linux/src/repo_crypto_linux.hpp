@@ -18,6 +18,14 @@ struct RepoEncryptionParams {
 bool IsRepoEncrypted(const std::filesystem::path& repoRoot);
 bool ReadRepoEncryptionParams(const std::filesystem::path& repoRoot, RepoEncryptionParams& out);
 
+// Reads the repo database XML. Plain repos read bsafe.bst as-is. Encrypted repos
+// (repo.encrypted present and bsafe.bse on disk) are decrypted with repoKey32 -
+// the 32-byte repo key obtained from a password (DeriveKeyPbkdf2Sha256) or from
+// an escrow unwrap. Pass repoKey32 = nullptr for a plain repo. Returns false if
+// the database is missing, the repo is encrypted but no key was supplied, or the
+// decrypt fails. Mirrors the Windows engine's ReadRepoDatabaseXml / BSE1 format.
+bool ReadRepoDatabaseXml(const std::filesystem::path& repoRoot, const uint8_t* repoKey32, std::string& xmlOut);
+
 std::string PasswordFromSource(const std::string& passwordSource);
 
 // PBKDF2-HMAC-SHA256, 32-byte key (same as Windows bsafe). Requires OpenSSL in this build.

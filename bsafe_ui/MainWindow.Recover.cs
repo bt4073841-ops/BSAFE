@@ -874,6 +874,14 @@ public partial class MainWindow
                 var lvArgv = new List<string> { "list-disk-volumes", "--repo", repo, "--disk-manifest", snap.Filename };
                 AppendRecoverUncArgv(lvArgv, repo);
                 AppendRecoverEscrowArgv(lvArgv);
+                // Encrypted repos: list-disk-volumes reads the disk manifest, which
+                // can require the repo key; pass the typed password (not escrow-only).
+                var lvPwd = _recoverEncryptPassword.Password;
+                if (!string.IsNullOrEmpty(lvPwd))
+                {
+                    lvArgv.Add("--password");
+                    lvArgv.Add(lvPwd);
+                }
                 var (lvCode, lvOut, _) = await RecoveryEnvironment.RunArgvAsync(lvArgv, TimeSpan.FromMinutes(2));
                 ok = lvCode == 0;
                 output = lvOut ?? "";
@@ -2509,6 +2517,14 @@ public partial class MainWindow
                 var rpArgv = new List<string> { "repo-preview", "--repo", norm };
                 AppendRecoverUncArgv(rpArgv, norm);
                 AppendRecoverEscrowArgv(rpArgv);
+                // Encrypted repos: pass the typed password so repo-preview can read
+                // the encrypted database (bsafe.bse), not just escrow-only unlock.
+                var rpPwd = _recoverEncryptPassword.Password;
+                if (!string.IsNullOrEmpty(rpPwd))
+                {
+                    rpArgv.Add("--password");
+                    rpArgv.Add(rpPwd);
+                }
                 var (rpCode, rpOut, rpErr) = await RecoveryEnvironment.RunArgvAsync(rpArgv, TimeSpan.FromMinutes(2));
                 if (rpCode != 0)
                 {

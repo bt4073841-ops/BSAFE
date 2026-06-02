@@ -17,11 +17,51 @@ namespace repo_crypto {
 
 namespace {
 constexpr uint8_t kRepoEncryptedVersion = 2;
+
+// bsafe.bse layout (matches Windows encrypt_bse_payload): "BSE1" magic (4 bytes)
+// + IV (12) + GCM tag (16) + AES-256-GCM ciphertext (rest).
+constexpr size_t kBseIvBytes = 12;
+constexpr size_t kBseTagBytes = 16;
+
+bool read_file_bytes(const std::filesystem::path& p, std::string& out) {
+  std::ifstream f(p, std::ios::binary);
+  if (!f) return false;
+  out.assign((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+  return true;
+}
 } // namespace
 
 bool IsRepoEncrypted(const std::filesystem::path& repoRoot) {
   std::error_code ec;
   return std::filesystem::is_regular_file(bsafe::repo::RepoEncryptedMarkerPath(repoRoot), ec) && !ec;
+}
+
+bool ReadRepoDatabaseXml(const std::filesystem::path& repoRoot, const uint8_t* repoKey32, std::string& xmlOut) {
+  xmlOut.clear();
+  const std::filesystem::path bse = repoRoot / "bsafe.bse";
+  std::error_code ec;
+  if (IsRepoEncrypted(repoRoot) && std::filesystem::is_regular_file(bse, ec)) {
+    if (!repoKey32) return false;  // encrypted but caller has no key
+    std::string bin;
+    if (!read_file_bytes(bse, bin)) return false;
+    const size_t header = 4 + kBseIvBytes + kBseTagBytes;
+    if (bin.size() < header) return false;
+    if (std::memcmp(bin.data(), "BSE1", 4) != 0) return false;
+    const uint8_t* iv = reinterpret_cast<const uint8_t*>(bin.data() + 4);
+    const uint8_t* tag = reinterpret_cast<const uint8_t*>(bin.data() + 4 + kBseIvBytes);
+    const uint8_t* cipher = reinterpret_cast<const uint8_t*>(bin.data() + header);
+    const size_t cipherLen = bin.size() - header;
+    std::string plain;
+    plain.resize(cipherLen);
+    if (cipherLen > 0 &&
+        !Aes256GcmDecrypt(repoKey32, iv, cipher, cipherLen, tag, reinterpret_cast<uint8_t*>(&plain[0]))) {
+      return false;
+    }
+    xmlOut.swap(plain);
+    return true;
+  }
+  // Plain repo (or an encrypted marker with no bse written yet): read bsafe.bst.
+  return read_file_bytes(bsafe::repo::RepoBstPath(repoRoot), xmlOut);
 }
 
 bool ReadRepoEncryptionParams(const std::filesystem::path& repoRoot, RepoEncryptionParams& out) {
