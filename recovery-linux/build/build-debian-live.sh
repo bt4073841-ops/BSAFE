@@ -311,13 +311,30 @@ bsafe_fix_ubuntu_syslinux_theme() {
   grep -vE '^(LB_SYSLINUX_THEME|LB_INITRAMFS|LB_INITSYSTEM|GENISOIMAGE_OPTIONS_EXTRA|ISOHYBRID_OPTIONS)=' "$WORK/config/source" >"$tmp" || true
   mv -f "$tmp" "$WORK/config/source"
   printf '\n# BSAFE: noble: live-boot + systemd + binary/live kernels (not casper/upstart).\nLB_SYSLINUX_THEME="live-build"\nLB_INITRAMFS="live-boot"\nLB_INITSYSTEM="systemd"\n' >>"$WORK/config/source"
-  # UEFI: second El Torito entry + FAT efiboot.img (0800-bsafe-efibootimg.binary); isohybrid -u for GPT USB.
-  printf '\n# BSAFE: UEFI hybrid (Rufus / bare UEFI) alongside isolinux.\nGENISOIMAGE_OPTIONS_EXTRA="-eltorito-alt-boot -e boot/efiboot.img -no-emul-boot -boot-load-size 4"\nISOHYBRID_OPTIONS="-u"\n' >>"$WORK/config/source"
   # If a prior run used casper, wrong init stack, or stale ISO/hook stages, force rebuild.
   rm -f "$WORK/.build/binary_linux-image" "$WORK/.build/binary_syslinux" "$WORK/.build/chroot_live-packages" \
     "$WORK/.build/binary_hooks" "$WORK/.build/binary_iso" 2>/dev/null || true
 }
 bsafe_fix_ubuntu_syslinux_theme
+
+# UEFI El Torito + isohybrid -u for GPT USB (0800-bsafe-efibootimg.binary). Both Ubuntu and Debian.
+bsafe_set_uefi_hybrid_opts() {
+  mkdir -p "$WORK/config"
+  local f tmp
+  while IFS= read -r f; do
+    grep -qE '^(GENISOIMAGE_OPTIONS_EXTRA|ISOHYBRID_OPTIONS)=' "$f" || continue
+    tmp=$(mktemp)
+    grep -vE '^(GENISOIMAGE_OPTIONS_EXTRA|ISOHYBRID_OPTIONS)=' "$f" >"$tmp"
+    mv -f "$tmp" "$f"
+  done < <(find "$WORK/config" -maxdepth 1 -type f 2>/dev/null)
+  touch "$WORK/config/source"
+  tmp=$(mktemp)
+  grep -vE '^(GENISOIMAGE_OPTIONS_EXTRA|ISOHYBRID_OPTIONS)=' "$WORK/config/source" >"$tmp" || true
+  mv -f "$tmp" "$WORK/config/source"
+  printf '\n# BSAFE: UEFI hybrid (Rufus / bare UEFI) alongside isolinux.\nGENISOIMAGE_OPTIONS_EXTRA="-eltorito-alt-boot -e boot/efiboot.img -no-emul-boot -boot-load-size 4"\nISOHYBRID_OPTIONS="-u"\n' >>"$WORK/config/source"
+  rm -f "$WORK/.build/binary_hooks" "$WORK/.build/binary_iso" 2>/dev/null || true
+}
+bsafe_set_uefi_hybrid_opts
 
 # Ubuntu 24.04+: stock /usr/share/live/build/bootloaders/isolinux symlinks point at
 # /usr/lib/syslinux/{isolinux.bin,vesamenu.c32}, but Noble uses /usr/lib/ISOLINUX/isolinux.bin and
@@ -724,6 +741,10 @@ lvm2
 # isohybrid for iso-hybrid (package split safety on newer distros)
 syslinux-utils
 
+# grub-mkstandalone for UEFI efiboot.img (0800-bsafe-efibootimg.binary)
+grub-common
+grub-efi-amd64-bin
+
 # Splash SVG -> PNG in chroot hook (matches Ubuntu theme rsvg use)
 librsvg2-bin
 
@@ -788,6 +809,7 @@ BINPKGS
 
 mkdir -p config/includes.chroot_after_packages
 rsync -a "$SCRIPT_DIR/includes/" config/includes.chroot_after_packages/
+chmod 0755 config/includes.chroot_after_packages/usr/local/sbin/bsafe-diag 2>/dev/null || true
 # live-build invokes `rsvg`; noble only provides rsvg-convert (see includes/usr/bin/rsvg shim).
 chmod 0755 config/includes.chroot_after_packages/usr/bin/rsvg 2>/dev/null || true
 
@@ -879,13 +901,9 @@ install -m0755 "$SCRIPT_DIR/hooks/normal/9999-bsafe.chroot" config/hooks/9999-bs
 # CRLF in hook shebangs makes Linux report "not found" (interpreter /bin/sh\r). Strip after copy from Windows trees.
 sed -i 's/\r$//' config/hooks/9999-bsafe.chroot
 
-if [ "$LIVE_FAMILY" = "ubuntu" ]; then
-  mkdir -p config/hooks
-  install -m0755 "$SCRIPT_DIR/hooks/binary/0800-bsafe-efibootimg.binary" config/hooks/0800-bsafe-efibootimg.binary
-  sed -i 's/\r$//' config/hooks/0800-bsafe-efibootimg.binary
-else
-  rm -f config/hooks/0800-bsafe-efibootimg.binary
-fi
+mkdir -p config/hooks
+install -m0755 "$SCRIPT_DIR/hooks/binary/0800-bsafe-efibootimg.binary" config/hooks/0800-bsafe-efibootimg.binary
+sed -i 's/\r$//' config/hooks/0800-bsafe-efibootimg.binary
 
 # GRUB on the ISO filesystem (not only the slim efiboot.img from 0800): drop failsafe / safe graphics, instant boot.
 mkdir -p config/hooks

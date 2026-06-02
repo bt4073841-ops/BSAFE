@@ -45,7 +45,10 @@ if [ -x /usr/bin/bsafe-recovery ]; then
 fi
 chmod 0755 /usr/local/sbin/bsafe-usb-automount 2>/dev/null || true
 chmod 0755 /usr/local/sbin/bsafe-wifi-status 2>/dev/null || true
-chmod 0755 /usr/bin/bsafe-diag 2>/dev/null || true
+chmod 0755 /usr/local/sbin/bsafe-diag 2>/dev/null || true
+if [ -x /usr/local/sbin/bsafe-diag ]; then
+  ln -sf /usr/local/sbin/bsafe-diag /usr/bin/bsafe-diag 2>/dev/null || true
+fi
 chmod 0755 /usr/bin/bsafe-recovery 2>/dev/null || true
 chmod 0755 /opt/bsafe-recovery-web/server.py 2>/dev/null || true
 chmod 0644 /etc/skel/.profile 2>/dev/null || true

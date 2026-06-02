@@ -1,0 +1,42 @@
+#!/bin/sh
+# BSAFE recovery live: one-shot diagnostic bundle for tty support.
+OUT=/tmp/bsafe-diag.txt
+{
+  echo "=== BSAFE recovery diagnostics $(date -Is 2>/dev/null || date) ==="
+  echo
+  echo "--- uname ---"
+  uname -a
+  echo
+  echo "--- cmdline ---"
+  cat /proc/cmdline 2>/dev/null || true
+  echo
+  echo "--- bsafe-recovery ---"
+  bsafe-recovery version 2>&1 || true
+  echo
+  echo "--- api health ---"
+  if command -v curl >/dev/null 2>&1; then
+    curl -sS --max-time 3 http://127.0.0.1:8765/api/health 2>&1 || echo "(web ui not responding)"
+  elif command -v wget >/dev/null 2>&1; then
+    wget -qO- --timeout=3 http://127.0.0.1:8765/api/health 2>&1 || echo "(web ui not responding)"
+  else
+    echo "(curl/wget not available)"
+  fi
+  echo
+  echo "--- systemd (bsafe*) ---"
+  systemctl is-active bsafe-deferred-storage bsafe-recovery-web lightdm 2>&1 || true
+  echo
+  echo "--- deferred storage log ---"
+  cat /run/bsafe-deferred-storage.log 2>/dev/null || echo "(no log)"
+  echo
+  echo "--- lsblk ---"
+  lsblk -o NAME,TYPE,SIZE,MODEL,TRAN,MOUNTPOINTS 2>&1 || lsblk 2>&1 || true
+  echo
+  echo "--- boot log tail ---"
+  tail -40 /run/bsafe-boot.log 2>/dev/null || true
+  echo
+  echo "--- recent storage / clock kernel messages ---"
+  dmesg 2>/dev/null | grep -iE 'vmd|nvme|ata[0-9]|scsi host|clocksource' | tail -30 || true
+} >"$OUT" 2>&1
+chmod 644 "$OUT" 2>/dev/null || true
+echo "Wrote $OUT"
+echo "View: less $OUT"
