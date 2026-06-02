@@ -94,14 +94,16 @@ cd "$WORK"
 
 LB_HELP="$(lb config --help 2>&1 || true)"
 
-# Kernel cmdline for the live session:
-#   - default: quiet + splash + Plymouth (same artwork as greeter / feh); minimal console text
-#   - BSAFE_LIVE_BOOT_VERBOSE=1: noplymouth + noisy status (debug hangs)
-#   - BSAFE_BOOT_THEME=1: legacy no-op (same default cmdline as before this knob was folded in)
-# Optional: BSAFE_BOOTAPPEND_EXTRA='nomodeset'
+# Kernel cmdline for the live session (single shipped recovery image):
+#   - default: BSAFE_LAPTOP_COMPAT=1 (nomodeset, tsc=unstable, hpet=disable, driver blacklists) for broad laptop USB boot
+#   - default: BSAFE_LIVE_BOOT_VERBOSE=1 (noplymouth + systemd status on tty1; keep until HP boot is stable)
+#   - BSAFE_LIVE_BOOT_VERBOSE=0: quiet splash + Plymouth (use after boot is sorted on target hardware)
+#   - BSAFE_LAPTOP_COMPAT=0: drop noapic/nomodeset/laptop driver blacklists (QEMU/dev only)
+#   - BSAFE_BOOT_THEME=1: legacy no-op
+# Optional: BSAFE_BOOTAPPEND_EXTRA='acpi_osi=Linux' (extra tokens, one experiment at a time)
 bsafe_bootappend_live() {
   local mid v
-  if [ "${BSAFE_LIVE_BOOT_VERBOSE:-0}" = "1" ]; then
+  if [ "${BSAFE_LIVE_BOOT_VERBOSE:-1}" = "1" ]; then
     # Diagnostics: no Plymouth; full kernel + systemd status on the console.
     mid="noplymouth loglevel=7 systemd.show_status=yes"
   else
@@ -120,9 +122,26 @@ bsafe_bootappend_live() {
   # Default: no console=ttyS0 (that makes the VGA console idle in QEMU until X; use
   # BSAFE_LIVE_SERIAL_CONSOLE=1 for serial-only debugging).
   v="boot=live components ${mid} username=user hostname=bsafe-live"
+  # Cap udev worker hangs during live-boot initramfs (HP USB boot). 25s per stuck worker;
+  # boot continues after timeout instead of waiting for the kernel default (~180s).
+  v="${v} rd.udev.event_timeout=25 udev.event_timeout=25"
   # Optional: make the default entry QEMU-friendly (simple KMS path).
   if [ "${BSAFE_SAFE_GRAPHICS_DEFAULT:-0}" = "1" ]; then
     v="${v} nomodeset"
+  fi
+  # HP Pavilion and similar: nomodeset avoids GPU hang; i8042.noloop helps touchpad.
+  # tsc=unstable + hpet=disable avoid clocksource/TSC watchdog stalls (see README).
+  # Do NOT default noapic: on many newer HP laptops it hangs at "Disabling IRQ #11".
+  if [ "${BSAFE_LAPTOP_COMPAT:-1}" = "1" ]; then
+    v="${v} nomodeset i8042.noloop modprobe.blacklist=ucsi_ccg modprobe.blacklist=i2c_nvidia_gpu"
+    # Broken BIOS timers on HP Pavilion/EliteBook: kernel 6.x can hang or freeze
+    # >60s at clocksource/TSC watchdog ("Switched to clocksource tsc/hpet").
+    # tsc=unstable + hpet=disable avoid clocksource/TSC watchdog stalls; processor.max_cstate=1
+    # limits deep C-states that can hang some HP firmware after timer init.
+    v="${v} tsc=unstable hpet=disable processor.max_cstate=1"
+    # NVMe APST/PCIe PM: reduces "timeout, completion polled" on HP internal SSDs.
+    # Do NOT modprobe.blacklist=nvme here — that also blocks bsafe-deferred-storage.
+    v="${v} nvme_core.default_ps_max_latency_us=0 pcie_aspm=off"
   fi
   if [ "${BSAFE_LIVE_SERIAL_CONSOLE:-0}" = "1" ]; then
     v="${v} console=ttyS0"
@@ -133,9 +152,7 @@ bsafe_bootappend_live() {
   printf '%s\n' "$v"
 }
 BSAFE_BOOTAPPEND_LIVE=$(bsafe_bootappend_live)
-if [ -n "${BSAFE_BOOTAPPEND_EXTRA:-}" ] || [ "${BSAFE_LIVE_BOOT_VERBOSE:-0}" = "1" ]; then
-  echo "== BSAFE: live kernel cmdline: $BSAFE_BOOTAPPEND_LIVE =="
-fi
+echo "== BSAFE: live kernel cmdline: $BSAFE_BOOTAPPEND_LIVE =="
 
 # Audit W8.1: the EFI boot image hook (0800-bsafe-efibootimg.binary) needs
 # the SAME kernel cmdline as the BIOS / isolinux path so a UEFI fallback
@@ -596,8 +613,10 @@ fonts-dejavu-core
 python3
 polkitd
 xserver-xorg-core
-xserver-xorg-input-libinput
-xserver-xorg-input-evdev
+# All generic X input drivers (libinput, evdev, wacom, legacy synaptics path where packaged).
+xserver-xorg-input-all
+libinput-tools
+evtest
 # modesetting: KMS path for most Intel/AMD laptops (vesa/fbdev alone often yield a dead X session)
 xserver-xorg-video-modesetting
 xserver-xorg-video-vesa
@@ -721,8 +740,10 @@ fonts-dejavu-core
 python3
 polkitd
 xserver-xorg-core
-xserver-xorg-input-libinput
-xserver-xorg-input-evdev
+# All generic X input drivers (libinput, evdev, wacom, legacy synaptics path where packaged).
+xserver-xorg-input-all
+libinput-tools
+evtest
 xserver-xorg-video-modesetting
 xserver-xorg-video-vesa
 xserver-xorg-video-fbdev

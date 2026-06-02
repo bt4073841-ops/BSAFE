@@ -69,3 +69,8 @@ For balance: the v2 manifest seal redesign, the BackupSlotGuard RAII, the two-ph
 
 If I had exactly one week as architect
 I'd do (2) and (4): MVVM the UI and put a schema in front of IPC. Those two changes give you the biggest reduction in "weird, hard to diagnose" issues going forward, including the exact class of bug that bit you today, and they unlock real testing of everything above the engine.
+
+---
+
+Cloud storage destinations (deferred — see docs/developer/CLOUD_STORAGE_STRATEGY.md)
+Do not start this in main BSAFE until stability work allows it. When ready: new BSAFE.Storage repo (library, not a fork) for IRepoStorage + S3 proof; main repo integrates via explicit gates only. Partner/discounted storage (Wasabi, B2, etc.) is a Manager descriptor + billing layer on top of the same S3 backend. Technical phases: docs/developer/LOCATION_STORAGE_PLAN.md. Distinct from cloud-as-source (ONEDRIVE_BACKUP_DESIGN.html).

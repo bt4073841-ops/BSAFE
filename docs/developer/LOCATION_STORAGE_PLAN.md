@@ -2,7 +2,10 @@
 
 This document is the implementation roadmap for moving BSAFE from **path-only** destinations (local + UNC) to **typed locations** backed by a **storage abstraction**, so CLI, agent service, GUI, and recovery (including WinPE) can support the full tier list we care about without lying to users about what a “path” is.
 
-**Related:** [CREDENTIALS_AND_PASSWORDS.html](./CREDENTIALS_AND_PASSWORDS.html) (extend the same vault patterns for non-UNC secrets).
+**Related:**
+
+- [CREDENTIALS_AND_PASSWORDS.html](./CREDENTIALS_AND_PASSWORDS.html) (extend the same vault patterns for non-UNC secrets).
+- [CLOUD_STORAGE_STRATEGY.md](./CLOUD_STORAGE_STRATEGY.md) (repo isolation, integration gates, partner storage model — **deferred**, start here for *where* to build before changing main BSAFE).
 
 ---
 

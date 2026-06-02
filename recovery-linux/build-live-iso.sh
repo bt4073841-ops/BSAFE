@@ -4,10 +4,13 @@
 #   sudo bash recovery-linux/install-build-deps.sh   # once
 #   bash recovery-linux/build-live-iso.sh
 #
+# No exports required for HP/laptop boot: BSAFE_LAPTOP_COMPAT=1 and
+# BSAFE_LIVE_BOOT_VERBOSE=1 are the defaults (nomodeset, tsc=unstable,
+# hpet=disable, processor.max_cstate=1, udev caps, verbose tty1, etc.).
+# Optional faster rebuilds only: export BSAFE_LB_KEEP_WORK=1
+#
 # If the repo is on drvfs (/mnt/...), this rsyncs to /tmp before live-build (required for reliable builds).
 # Optional: export BSAFE_COPY_ISO_TO_WINDOWS=/mnt/d/BSAFE/dist
-#
-# Faster rebuilds: BSAFE_LB_KEEP_WORK=1 (see build/build-debian-live.sh header).
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -48,6 +51,13 @@ preflight() {
 }
 
 preflight || exit 1
+
+echo "== BSAFE build defaults (no exports needed) =="
+echo "  BSAFE_LAPTOP_COMPAT=${BSAFE_LAPTOP_COMPAT:-1}  BSAFE_LIVE_BOOT_VERBOSE=${BSAFE_LIVE_BOOT_VERBOSE:-1}"
+echo "  BSAFE_LB_KEEP_WORK=${BSAFE_LB_KEEP_WORK:-0}  (0 = fresh workspace each run; only set =1 for faster iteration)"
+if [ -n "${BSAFE_BOOTAPPEND_EXTRA:-}" ]; then
+  echo "  BSAFE_BOOTAPPEND_EXTRA=${BSAFE_BOOTAPPEND_EXTRA}"
+fi
 
 real=$(readlink -f "$ROOT" 2>/dev/null || echo "$ROOT")
 if [[ "$real" == /mnt/* ]]; then

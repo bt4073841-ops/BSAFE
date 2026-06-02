@@ -1,0 +1,14 @@
+#!/bin/sh
+# Best-effort touchpad bring-up on HP Pavilion/EliteBook and other I2C pads.
+set +e
+for m in i2c_hid i2c_hid_acpi hid_multitouch psmouse; do
+  modprobe "$m" 2>/dev/null || true
+done
+# Some HP firmware leaves the pad disabled until explicitly turned on.
+for f in /sys/devices/platform/*/touchpad_state /sys/bus/platform/devices/*/touchpad_state; do
+  [ -f "$f" ] && echo 1 >"$f" 2>/dev/null || true
+done
+if command -v udevadm >/dev/null 2>&1; then
+  udevadm trigger --subsystem-match=input --action=change 2>/dev/null || true
+fi
+exit 0

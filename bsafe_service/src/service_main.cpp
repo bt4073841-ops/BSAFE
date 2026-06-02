@@ -1292,6 +1292,13 @@ static void ipc_read_unc_creds(const BsafeIpc::Message& req, std::wstring& outUs
   outPass = widen_utf8(BsafeIpc::get(req, "unc_password"));
 }
 
+static void ipc_resolve_unc_creds(const BsafeIpc::Message& req, const std::wstring& repo, std::wstring& outUser,
+                                  std::wstring& outPass) {
+  std::wstring u, p;
+  ipc_read_unc_creds(req, u, p);
+  BsafeCore::ResolveUncCredentials(repo, u, p, widen_utf8(BsafeIpc::get(req, "destination")), outUser, outPass);
+}
+
 static bool ipc_path_is_unc(const std::wstring& p) { return p.size() >= 2 && p[0] == L'\\' && p[1] == L'\\'; }
 
 // \\\\server\\share from a UNC repo path (same semantics as bsafe UncShareRoot).
@@ -1315,6 +1322,114 @@ static void append_unc_cli_args(std::vector<std::wstring>& args, const std::wstr
   args.push_back(uncUser);
   args.push_back(L"--pass");
   args.push_back(uncPass);
+}
+
+// BSFRKE1 v1 escrow artifact size (repo_recovery_escrow.cpp).
+static constexpr size_t kEscrowFileBytes = 124;
+
+class IpcEscrowTempFile {
+ public:
+  fs::path path;
+  ~IpcEscrowTempFile() {
+    std::error_code ec;
+    if (!path.empty()) fs::remove(path, ec);
+  }
+};
+
+static bool ipc_validate_escrow_file_path(const fs::path& p, std::string& err) {
+  std::error_code ec;
+  if (p.empty() || !fs::is_regular_file(p, ec) || ec) {
+    err = "recovery escrow file not found or not readable on the agent";
+    return false;
+  }
+  const auto sz = fs::file_size(p, ec);
+  if (ec || sz != kEscrowFileBytes) {
+    err = "recovery escrow file must be a BSFRKE1 v1 .bsescrow file (" + std::to_string(kEscrowFileBytes) +
+          " bytes)";
+    return false;
+  }
+  return true;
+}
+
+static bool ipc_parse_repo_crypto_unlock(const BsafeIpc::Message& req, BsafeCore::RepoCryptoUnlockParams& out,
+                                         IpcEscrowTempFile& tempEscrow, std::string& err) {
+  out = {};
+  out.passwordUtf8 = BsafeIpc::get(req, "password");
+  out.recoveryPasswordUtf8 = BsafeIpc::get(req, "recovery_password");
+  out.escrowBindingRepoPath = widen_utf8(BsafeIpc::get(req, "escrow_binding_repo_path"));
+
+  const std::string b64 = BsafeIpc::get(req, "recovery_escrow_b64");
+  const std::string escPathUtf8 = BsafeIpc::get(req, "recovery_escrow");
+  if (!b64.empty()) {
+    const std::vector<uint8_t> raw = base64_decode_bytes(b64);
+    if (raw.size() != kEscrowFileBytes) {
+      err = "recovery_escrow_b64 must decode to a BSFRKE1 v1 escrow file (" + std::to_string(kEscrowFileBytes) +
+            " bytes)";
+      return false;
+    }
+    fs::path dir = updater_dir().parent_path() / L"Agent" / L"EscrowUpload";
+    std::error_code ec;
+    fs::create_directories(dir, ec);
+    wchar_t name[64];
+    swprintf(name, 64, L"upload_%08x.bsescrow", (unsigned)GetTickCount());
+    tempEscrow.path = dir / name;
+    {
+      std::ofstream f(tempEscrow.path, std::ios::binary | std::ios::trunc);
+      if (!f) {
+        err = "failed to write uploaded escrow file on the agent";
+        tempEscrow.path.clear();
+        return false;
+      }
+      f.write(reinterpret_cast<const char*>(raw.data()), (std::streamsize)raw.size());
+      if (!f.good()) {
+        err = "failed to write uploaded escrow file on the agent";
+        fs::remove(tempEscrow.path, ec);
+        tempEscrow.path.clear();
+        return false;
+      }
+    }
+    out.escrowFilePath = tempEscrow.path.wstring();
+    return true;
+  }
+  if (!escPathUtf8.empty()) {
+    out.escrowFilePath = widen_utf8(escPathUtf8);
+    return ipc_validate_escrow_file_path(fs::path(out.escrowFilePath), err);
+  }
+  return true;
+}
+
+static void append_escrow_cli_args(std::vector<std::wstring>& args, const BsafeCore::RepoCryptoUnlockParams& crypto) {
+  if (crypto.escrowFilePath.empty()) return;
+  args.push_back(L"--recovery-escrow");
+  args.push_back(crypto.escrowFilePath);
+  std::string rpw = crypto.recoveryPasswordUtf8;
+  if (rpw.empty()) rpw = crypto.passwordUtf8;
+  if (!rpw.empty()) {
+    args.push_back(L"--recovery-password");
+    args.push_back(widen_utf8(rpw));
+  }
+  if (!crypto.escrowBindingRepoPath.empty()) {
+    args.push_back(L"--escrow-binding-repo-path");
+    args.push_back(crypto.escrowBindingRepoPath);
+  }
+}
+
+static void append_repo_crypto_cli_args(std::vector<std::wstring>& args, const std::wstring& repo,
+                                        const BsafeCore::RepoCryptoUnlockParams& crypto) {
+  append_escrow_cli_args(args, crypto);
+  if (!crypto.escrowFilePath.empty()) return;
+  if (!crypto.passwordUtf8.empty()) {
+    args.push_back(L"--password");
+    args.push_back(widen_utf8(crypto.passwordUtf8));
+    return;
+  }
+  if (BsafeCore::RepoHasEncryptionMarker(repo)) {
+    std::wstring storedPw;
+    if (BsafeCore::GetRepoEncryptPassword(repo, storedPw) && !storedPw.empty()) {
+      args.push_back(L"--password");
+      args.push_back(std::move(storedPw));
+    }
+  }
 }
 
 static bool parse_hhmm(const std::string& s, int& hh, int& mm) {
@@ -5015,8 +5130,13 @@ static BsafeIpc::Message handle_request(const BsafeIpc::Message& req) {
     std::wstring repo = widen_utf8(BsafeIpc::get(req, "repo"));
     if (repo.empty()) return make_result(false, "repo is required", "", 2, "error.repo.required");
     std::wstring uncU, uncP;
-    ipc_read_unc_creds(req, uncU, uncP);
-    std::string output = BsafeCore::ListSnapshots(repo, true, uncU, uncP);
+    ipc_resolve_unc_creds(req, repo, uncU, uncP);
+    BsafeCore::RepoCryptoUnlockParams crypto;
+    IpcEscrowTempFile tempEscrow;
+    std::string cryptoErr;
+    if (!ipc_parse_repo_crypto_unlock(req, crypto, tempEscrow, cryptoErr))
+      return make_result(false, cryptoErr, "", 2, "error.recover.escrow");
+    std::string output = BsafeCore::ListSnapshots(repo, true, uncU, uncP, crypto);
     static constexpr char kListErr[] = "LIST_ERROR\t";
     if (output.size() > sizeof(kListErr) - 1 &&
         std::memcmp(output.data(), kListErr, sizeof(kListErr) - 1) == 0) {
@@ -5038,8 +5158,13 @@ static BsafeIpc::Message handle_request(const BsafeIpc::Message& req) {
     }
     if (repo.empty()) return make_result(false, "repo is required when bdm is set");
     std::wstring uncU, uncP;
-    ipc_read_unc_creds(req, uncU, uncP);
-    std::string output = BsafeCore::ListDiskVolumes(repo, bdm, uncU, uncP);
+    ipc_resolve_unc_creds(req, repo, uncU, uncP);
+    BsafeCore::RepoCryptoUnlockParams crypto;
+    IpcEscrowTempFile tempEscrow;
+    std::string cryptoErr;
+    if (!ipc_parse_repo_crypto_unlock(req, crypto, tempEscrow, cryptoErr))
+      return make_result(false, cryptoErr, "", 2, "error.recover.escrow");
+    std::string output = BsafeCore::ListDiskVolumes(repo, bdm, uncU, uncP, crypto);
     return make_result(true, "ok", output, 0);
   }
   if (req.verb == "delete_destination") {
@@ -5190,7 +5315,7 @@ static BsafeIpc::Message handle_request(const BsafeIpc::Message& req) {
     const std::wstring repo = widen_utf8(BsafeIpc::get(req, "repo"));
     if (repo.empty()) return make_result(false, "repo is required");
     std::wstring uncU, uncP;
-    ipc_read_unc_creds(req, uncU, uncP);
+    ipc_resolve_unc_creds(req, repo, uncU, uncP);
     try {
       BsafeCore::RepoStatusResult status = BsafeCore::GetRepoStatus(repo, uncU, uncP);
       if (!status.ok) {
@@ -5213,7 +5338,7 @@ static BsafeIpc::Message handle_request(const BsafeIpc::Message& req) {
     const std::wstring repo = widen_utf8(BsafeIpc::get(req, "repo"));
     if (repo.empty()) return make_result(false, "repo is required");
     std::wstring uncU, uncP;
-    ipc_read_unc_creds(req, uncU, uncP);
+    ipc_resolve_unc_creds(req, repo, uncU, uncP);
     try {
       BsafeCore::DestinationTestResult t = BsafeCore::TestDestinationAccess(repo, uncU, uncP);
       const bool ok = t.reachable && t.writable &&
@@ -5237,8 +5362,13 @@ static BsafeIpc::Message handle_request(const BsafeIpc::Message& req) {
   if (req.verb == "recover_repo_preview") {
     const std::wstring repo = widen_utf8(BsafeIpc::get(req, "repo"));
     std::wstring uncU, uncP;
-    ipc_read_unc_creds(req, uncU, uncP);
-    const std::string j = BsafeCore::GetRecoverRepoPreviewJson(repo, uncU, uncP);
+    ipc_resolve_unc_creds(req, repo, uncU, uncP);
+    BsafeCore::RepoCryptoUnlockParams crypto;
+    IpcEscrowTempFile tempEscrow;
+    std::string cryptoErr;
+    if (!ipc_parse_repo_crypto_unlock(req, crypto, tempEscrow, cryptoErr))
+      return make_result(false, cryptoErr, "", 2, "error.recover.escrow");
+    const std::string j = BsafeCore::GetRecoverRepoPreviewJson(repo, uncU, uncP, crypto);
     const bool ok = j.find("\"ok\":true") != std::string::npos;
     BsafeIpc::Message resp = make_result(ok, ok ? "ok" : "recover_repo_preview failed", "", ok ? 0 : 2);
     resp.fields["data"] = j;
@@ -5472,7 +5602,7 @@ static BsafeIpc::Message handle_request(const BsafeIpc::Message& req) {
     const std::wstring repoRootW = widen_utf8(BsafeIpc::get(req, "repo"));
     if (repoRootW.empty()) return make_result(false, "repo is required", "", 2, "error.repo.required");
     std::wstring uncU, uncP;
-    ipc_read_unc_creds(req, uncU, uncP);
+    ipc_resolve_unc_creds(req, repoRootW, uncU, uncP);
     if (!BsafeCore::EnsureRepoConnected(repoRootW, uncU, uncP))
       return make_result(false, "cannot connect to repo (UNC credentials required)", "", 2, "error.repo.unreachable");
     fs::path repoRoot = fs::path(repoRootW);
@@ -5529,11 +5659,15 @@ static BsafeIpc::Message handle_request(const BsafeIpc::Message& req) {
     std::string manifest = BsafeIpc::get(req, "manifest");
     std::string pathUtf8 = BsafeIpc::get(req, "path");
     const std::string destination = BsafeIpc::get(req, "destination");
-    const std::string password = BsafeIpc::get(req, "password");
     std::wstring uncU, uncP;
-    ipc_read_unc_creds(req, uncU, uncP);
+    ipc_resolve_unc_creds(req, repo, uncU, uncP);
     if (repo.empty() || manifest.empty())
       return make_result(false, "repo and manifest are required", "", 2, "error.browse_manifest.args");
+    BsafeCore::RepoCryptoUnlockParams crypto;
+    IpcEscrowTempFile tempEscrow;
+    std::string cryptoErr;
+    if (!ipc_parse_repo_crypto_unlock(req, crypto, tempEscrow, cryptoErr))
+      return make_result(false, cryptoErr, "", 2, "error.recover.escrow");
     if (pathUtf8.empty()) pathUtf8 = "\\";
     std::vector<std::wstring> args = {L"browse", L"--repo", repo, L"--manifest", widen_utf8(manifest), L"--path",
                                         widen_utf8(pathUtf8), L"--list-dir"};
@@ -5542,18 +5676,7 @@ static BsafeIpc::Message handle_request(const BsafeIpc::Message& req) {
       args.push_back(L"--destination");
       args.push_back(widen_utf8(destination));
     }
-    if (!password.empty()) {
-      args.push_back(L"--password");
-      args.push_back(widen_utf8(password));
-    } else if (BsafeCore::RepoHasEncryptionMarker(repo)) {
-      std::wstring storedPw;
-      if (BsafeCore::GetRepoEncryptPassword(repo, storedPw) && !storedPw.empty()) {
-        args.push_back(L"--password");
-        args.push_back(storedPw);
-        SecureZeroMemory(storedPw.data(), storedPw.size() * sizeof(wchar_t));
-        storedPw.clear();
-      }
-    }
+    append_repo_crypto_cli_args(args, repo, crypto);
     auto br = BsafeCore::RunBsafe(args, 180000);
     if (br.timedOut)
       return make_result(false, "browse timed out", br.output + br.error, 124, "error.browse_manifest.timeout");
@@ -5637,7 +5760,7 @@ static BsafeIpc::Message handle_request(const BsafeIpc::Message& req) {
     }
     std::wstring pathWide = widen_utf8(pathStr);
     std::wstring uncU, uncP;
-    ipc_read_unc_creds(req, uncU, uncP);
+    ipc_resolve_unc_creds(req, pathWide, uncU, uncP);
     if (ipc_path_is_unc(pathWide)) {
       if (!BsafeCore::EnsureRepoConnected(pathWide, uncU, uncP))
         return make_result(false, "cannot connect to UNC path (credentials required or unreachable)", "", 2,
@@ -5718,7 +5841,7 @@ static BsafeIpc::Message handle_request(const BsafeIpc::Message& req) {
 
     std::wstring pathWide = widen_utf8(pathStr);
     std::wstring uncU, uncP;
-    ipc_read_unc_creds(req, uncU, uncP);
+    ipc_resolve_unc_creds(req, pathWide, uncU, uncP);
     if (ipc_path_is_unc(pathWide)) {
       if (!BsafeCore::EnsureRepoConnected(pathWide, uncU, uncP))
         return make_result(false, "cannot connect to UNC path (credentials required or unreachable)", "", 2,
@@ -5826,7 +5949,7 @@ static BsafeIpc::Message handle_request(const BsafeIpc::Message& req) {
 
     std::wstring pathWide = widen_utf8(pathStr);
     std::wstring uncU, uncP;
-    ipc_read_unc_creds(req, uncU, uncP);
+    ipc_resolve_unc_creds(req, pathWide, uncU, uncP);
     if (ipc_path_is_unc(pathWide)) {
       if (!BsafeCore::EnsureRepoConnected(pathWide, uncU, uncP))
         return make_result(false, "cannot connect to UNC path (credentials required or unreachable)", "", 2,
@@ -6515,6 +6638,29 @@ static void execute_remote_command_worker(std::string cmdId, std::string command
   }
 
   const uint32_t timeoutMs = operation_timeout_ms(op, 20u * 60u * 1000u);
+  // Encrypted repos: inject stored repo password when Manager Recover did not pass --password on the CLI line.
+  {
+    static const std::set<std::string> kRepoPwOps = {"get", "browse", "verify", "restore", "list"};
+    if (kRepoPwOps.count(op)) {
+      bool hasPwArg = false;
+      for (size_t i = 0; i + 1 < wargs.size(); ++i) {
+        if (lower_wide_copy(wargs[i]) == L"--password") {
+          hasPwArg = true;
+          break;
+        }
+      }
+      if (!hasPwArg) {
+        const std::wstring cliRepo = get_arg_value(wargs, L"--repo");
+        if (!cliRepo.empty() && BsafeCore::RepoHasEncryptionMarker(cliRepo)) {
+          std::wstring storedPw;
+          if (BsafeCore::GetRepoEncryptPassword(cliRepo, storedPw) && !storedPw.empty()) {
+            wargs.push_back(L"--password");
+            wargs.push_back(std::move(storedPw));
+          }
+        }
+      }
+    }
+  }
   // Audit HIGH (deferred -> fixed): mirror of the run_cli watchdog
   // wiring above. The remote-command worker is the third entry point
   // that spawns a backup child (scheduler, run_cli IPC, remote

@@ -1,7 +1,8 @@
 [Unit]
 Description=BSAFE recovery web UI (localhost only)
 # Listen on loopback only; do not wait on network.target (live images can block there).
-After=local-fs.target sysinit.target
+# Disk picker needs vmd/nvme from bsafe-deferred-storage before first API calls.
+After=local-fs.target sysinit.target bsafe-deferred-storage.service
 Before=lightdm.service
 
 [Service]

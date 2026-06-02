@@ -704,6 +704,44 @@ static const std::string kEmbeddedDashboardHtml =
   <div class="mtab-panel" id="mtabRecover">
     <div class="agent-breadcrumb-bar" aria-label="Recovery navigation"><span id="recoverCrumb"><span class="bc-current">Recover</span></span></div>
     <div id="recoverWsBanner" class="panel-card" style="display:none;margin-bottom:1rem" role="status" aria-live="polite"></div>
+    <div id="recoverFlowBanner" class="recover-flow-banner panel-card" style="display:none;margin-bottom:1rem" role="navigation" aria-label="Recovery progress"></div>
+    <p id="recoverFlowStatus" class="recover-flow-status detail" style="display:none;margin:-0.5rem 0 1rem" aria-live="polite"></p>
+
+    <div id="recoverUnlockPanel" class="recover-unlock-panel panel-card" style="display:none;margin-bottom:1rem" role="region" aria-labelledby="recoverUnlockTitle">
+      <h3 id="recoverUnlockTitle" style="margin:0 0 .35rem">Encrypted repository</h3>
+      <p class="detail" style="margin-bottom:.75rem">This folder contains <code>bsafe.bse</code>. Enter the backup encryption password to browse files and extract data. Snapshot names may appear before unlock; file browse needs the password.</p>
+      <div class="form-grid" style="max-width:36rem">
+        <div class="form-row"><label for="recoverBrowseEncryptPw">Repository password</label><div class="pw-wrap"><input type="password" id="recoverBrowseEncryptPw" autocomplete="off" placeholder="Same password as the backup plan" onkeydown="if(event.key==='Enter'){event.preventDefault();recoverTryUnlockPassword();}"></div></div>
+      </div>
+      <div style="display:flex;gap:.5rem;flex-wrap:wrap;margin-top:.75rem;align-items:center">
+        <button type="button" class="btn btn-primary btn-sm" onclick="recoverTryUnlockPassword()">Unlock &amp; continue</button>
+        <button type="button" class="btn btn-ghost btn-sm" onclick="recoverSaveEncryptPasswordToAgent()" title="Store in Windows Credential Manager on the agent">Save to agent</button>
+      </div>
+      <p id="recoverRepoEncryptCredNote" class="detail" style="margin:.65rem 0 0;line-height:1.45;display:none"></p>
+      <div id="recoverUnlockMsg" style="margin-top:.5rem"></div>
+      <div class="recover-escrow-block" style="margin-top:1rem;padding-top:1rem;border-top:1px solid var(--border)">
+        <h4 style="margin:0 0 .35rem;font-size:.95rem">Lost repository password? Use recovery escrow</h4>
+        <p class="detail" style="margin-bottom:.65rem">From the agent: <strong>Manage &gt; Recovery kit</strong> or <code>recovery-kit escrow-create</code>. You need the offline <code>.bsescrow</code> file and the separate <strong>recovery passphrase</strong> (not the repo password).</p>
+        <div class="form-grid" style="max-width:42rem">
+          <div class="form-row"><label for="recoverEscrowPath">Escrow file on agent</label>
+            <div style="display:flex;gap:.4rem;flex-wrap:wrap;align-items:center">
+              <input type="text" id="recoverEscrowPath" class="recover-path-input" style="flex:1;min-width:160px" autocomplete="off" placeholder="Path on the agent, e.g. D:\Escrow\repo.bsescrow">
+              <button type="button" class="btn btn-ghost btn-sm" onclick="recoverBrowseEscrowOnAgent()">Browse agent</button>
+            </div>
+          </div>
+          <div class="form-row"><label>Escrow file on this PC</label>
+            <div style="display:flex;gap:.4rem;flex-wrap:wrap;align-items:center">
+              <input type="file" id="recoverEscrowFileUpload" accept=".bsescrow,application/octet-stream" onchange="recoverOnEscrowFileUpload(this)">
+              <button type="button" class="btn btn-ghost btn-sm" onclick="recoverClearEscrowUpload()">Clear upload</button>
+              <span id="recoverEscrowUploadLabel" class="detail" style="margin:0"></span>
+            </div>
+          </div>
+          <div class="form-row"><label for="recoverEscrowRecoveryPw">Recovery passphrase</label><div class="pw-wrap"><input type="password" id="recoverEscrowRecoveryPw" autocomplete="off" placeholder="From escrow-create (envelope passphrase)" onkeydown="if(event.key==='Enter'){event.preventDefault();recoverTryUnlockPassword();}"></div></div>
+          <div class="form-row"><label for="recoverEscrowBinding">Binding path override (optional)</label><input type="text" id="recoverEscrowBinding" autocomplete="off" placeholder="Credential-normalized repo key from recovery_kit.txt if path changed"></div>
+        </div>
+        <p class="detail" style="margin:.65rem 0 0">Escrow unlock is sent with each browse request for this session (it is not stored on the agent like the repo password).</p>
+      </div>
+    </div>
 
     <div id="rcvHome">
       <div class="panel-card" style="margin-bottom:1.25rem">
@@ -727,7 +765,8 @@ static const std::string kEmbeddedDashboardHtml =
           <div class="agent-action-card-title">Browse Files</div>
           <div class="agent-action-card-desc">Open a snapshot in the Repo Browser so you can explore folders and extract files.</div>
         </div>
-        <div class="agent-action-card" role="button" tabindex="0" onclick="rcvShowView('image')" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();rcvShowView('image');}">
+)_BE2_" +
+  R"_BE3_(        <div class="agent-action-card" role="button" tabindex="0" onclick="rcvShowView('image')" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();rcvShowView('image');}">
           <div class="agent-action-card-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="2" y="6" width="20" height="12" rx="2"/><path d="M6 10h4M6 14h8"/><path d="M18 6V4a2 2 0 00-2-2h-4"/></svg></div>
           <div class="agent-action-card-title">Restore to Image</div>
           <div class="agent-action-card-desc">Recover a snapshot into a virtual disk image such as VHDX, VHD, IMG, or WIM. Queue a restore on the agent with the right target options.</div>
@@ -745,7 +784,7 @@ static const std::string kEmbeddedDashboardHtml =
       <h3 class="agent-landing-title" style="margin:0">Browse &amp; snapshot</h3>
       <button type="button" class="btn btn-ghost btn-sm" onclick="rcvShowView('home')">Back</button>
     </div>
-    <p class="agent-landing-sub" style="margin-bottom:1rem">Use <strong>Browse repository</strong> to open the on-agent browser, find <code>bsafe.bst</code> or the backup folder, then pick a snapshot. Credentials for a UNC path are in the browse dialog under SMB sign-in.</p>
+    <p class="agent-landing-sub" style="margin-bottom:1rem">Use <strong>Browse repository</strong> to pick the backup folder (or <code>bsafe.bst</code> / <code>bsafe.bse</code>). The steps banner shows progress. For UNC paths, use <strong>SMB sign-in</strong> in the browse dialog.</p>
 
     <div class="panel-card" style="margin-bottom:1rem">
       <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:.5rem">
@@ -775,17 +814,16 @@ static const std::string kEmbeddedDashboardHtml =
     </div>
 
     <div class="panel-card recover-browser-card">
-)_BE2_" +
-  R"_BE3_(      <h3>Backups on this agent</h3>
-      <p class="detail">If the list is empty or the repo path is unknown, click <strong>Browse repository</strong> on the agent, select the folder that contains <code>bsafe.bst</code> (or pick that file). Then refresh to load snapshots. Pick a volume snapshot (.bsm) to open the file browser; pick a disk snapshot (.bdm) to see volumes inside it.</p>
+      <h3>Backups on this agent</h3>
+      <p class="detail">After you open a repository, snapshots load here automatically. Click a <strong>volume</strong> row (.bsm) to open the file browser below, or a <strong>disk</strong> row (.bdm) to see volumes inside it.</p>
       <div class="recover-toolbar" style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:.5rem">
         <div style="display:flex;align-items:center;gap:.5rem;flex-wrap:wrap">
-          <button type="button" class="btn btn-primary btn-sm" onclick="recoverBrowsePickRepository()" title="Browse drives and shares on the agent; set repo from bsafe.bst or backup folder">Browse repository…</button>
+          <button type="button" class="btn btn-primary btn-sm" onclick="recoverBrowsePickRepository()" title="Browse drives and shares on the agent; set repo from bsafe.bst, bsafe.bse, or backup folder">Browse repository…</button>
           <span id="recoverSnapHint" class="detail" style="color:var(--muted)"></span>
         </div>
         <button type="button" class="btn btn-ghost btn-sm" onclick="loadRemoteSnapshots()">Refresh list</button>
       </div>
-      <div id="remoteSnapshotsContent" class="recover-table-wrap detail">Open this tab or click Refresh list to load snapshots.</div>
+      <div id="remoteSnapshotsContent" class="recover-table-wrap detail"><span class="detail" style="color:var(--muted)">Open a repository to load snapshots.</span></div>
     </div>
 
     <div class="panel-card recover-browser-card" id="diskVolumesPanel" style="display:none">
@@ -806,11 +844,6 @@ static const std::string kEmbeddedDashboardHtml =
       <div class="form-grid" style="margin-top:.75rem">
         <div class="form-row"><label>Location (stored credentials)</label>
           <select id="recoverBrowseDestSelect"><option value="">Default repo path</option></select></div>
-        <div class="form-row"><label>Encryption password</label><div class="pw-wrap"><input type="password" id="recoverBrowseEncryptPw" autocomplete="off" placeholder="Often empty if backup plan saved it"></div></div>
-        <div class="form-row" style="grid-column:1/-1;display:flex;flex-wrap:wrap;align-items:flex-start;gap:.5rem;justify-content:space-between">
-          <p id="recoverRepoEncryptCredNote" class="detail" style="margin:0;flex:1;min-width:12rem;line-height:1.45;display:none"></p>
-          <button type="button" class="btn btn-ghost btn-sm" style="flex-shrink:0" onclick="recoverSaveEncryptPasswordToAgent()" title="Windows Credential Manager (Local Machine)">Save to agent…</button>
-        </div>
         <div class="form-row"><label for="recoverExtractOutPath">Extract to (on agent)</label>
           <div class="input-with-browse">
             <input type="text" id="recoverExtractOutPath" class="recover-path-input" style="max-width:none;width:100%" placeholder="e.g. C:\\Temp\\restored-file.docx" autocomplete="off">
@@ -905,7 +938,8 @@ static const std::string kEmbeddedDashboardHtml =
     <div class="panel-card" id="machReportEmailSection">
       <h3>Report Email (notifications)</h3>
       <div class="detail">Configure backup/restore report email for this machine.</div>
-      <div style="display:flex;gap:.5rem;flex-wrap:wrap;margin:.75rem 0">
+)_BE3_" +
+  R"_BE4_(      <div style="display:flex;gap:.5rem;flex-wrap:wrap;margin:.75rem 0">
         <button class="btn btn-ghost btn-sm" onclick="loadRemoteEmailConfig()">Load from Agent</button>
       </div>
       <div class="form-grid">
@@ -949,8 +983,7 @@ static const std::string kEmbeddedDashboardHtml =
       </div>
       <div class="inline-form">
         <div class="form-row"><label>Minutes</label><input id="catchupMinutes" type="number" placeholder="60" style="max-width:120px"></div>
-)_BE3_" +
-  R"_BE4_(        <div class="inline-form-actions"><button class="btn btn-primary btn-sm" onclick="saveRemoteCatchup()">Save</button></div>
+        <div class="inline-form-actions"><button class="btn btn-primary btn-sm" onclick="saveRemoteCatchup()">Save</button></div>
       </div>
       <div id="catchupMsg" style="margin-top:.4rem"></div>
     </div>
@@ -1118,7 +1151,8 @@ static const std::string kEmbeddedDashboardHtml =
 
 <!-- Schedule edit modal -->
 <div class="modal-overlay" id="schedEditModal" onclick="if(event.target===this)closeSchedEditModal()">
-  <div class="modal-card">
+)_BE4_" +
+  R"_BE5_(  <div class="modal-card">
     <div class="modal-title">Edit Scheduled Time</div>
     <div class="form-row"><label>New schedule (local time)</label><input id="schedEditWhen" type="datetime-local" step="60"></div>
     <div id="schedEditMsg"></div>
@@ -1146,7 +1180,7 @@ static const std::string kEmbeddedDashboardHtml =
 <script src="/static/js/manager.js"></script>
 </body>
 </html>
-)_BE4_";
+)_BE5_";
 
 static const std::string kEmbeddedManagerCss =
   std::string(R"_BE0_(/* BSAFE Manager - Design tokens aligned with bsafe_ui (WPF agent): root #101224, bar #161930, cards #1a1e37 */
@@ -2119,6 +2153,30 @@ tbody tr[onclick], tbody td[style*="cursor:pointer"] { cursor:pointer; }
 }
 @keyframes recover-spin { to { transform:rotate(360deg); } }
 
+.recover-flow-banner { padding:.85rem 1rem; border-left:3px solid var(--accent); }
+.recover-flow-status { color:var(--muted); font-size:.88rem; line-height:1.45; }
+.recover-flow-steps { display:flex; flex-wrap:wrap; gap:.5rem .75rem; }
+.recover-flow-step {
+  display:flex; align-items:flex-start; gap:.5rem; flex:1 1 160px; min-width:140px;
+  padding:.45rem .65rem; border-radius:8px; border:1px solid var(--border); background:var(--surface2);
+}
+.recover-flow-step-num {
+  flex-shrink:0; width:1.5rem; height:1.5rem; border-radius:999px; display:flex; align-items:center; justify-content:center;
+  font-size:.75rem; font-weight:700; background:var(--surface); color:var(--muted); border:1px solid var(--border);
+}
+.recover-flow-step-text { display:flex; flex-direction:column; gap:.1rem; font-size:.82rem; }
+.recover-flow-step-text .detail { font-size:.72rem; }
+.recover-flow-step--active { border-color:var(--accent); background:var(--accent-soft); }
+.recover-flow-step--active .recover-flow-step-num { background:var(--accent); color:#fff; border-color:var(--accent); }
+.recover-flow-step--done { opacity:.85; }
+.recover-flow-step--done .recover-flow-step-num { background:rgba(34,197,94,.2); color:var(--green-text); border-color:rgba(34,197,94,.35); }
+.recover-flow-step--blocked { opacity:.55; }
+.recover-flow-step--skip { display:none; }
+.recover-unlock-panel { border-left:3px solid var(--yellow-text, #ca8a04); }
+.recover-unlock-panel--urgent { box-shadow:0 0 0 1px rgba(202,138,4,.25); }
+.recover-escrow-block h4 { color:var(--text-bright); }
+.recover-escrow-block code { font-size:.82em; }
+
 /* Dashboard: stored agent log alerts (backup schedule, GC, etc.) */
 .fleet-alerts-card {
   border:1px solid var(--border);
@@ -2280,10 +2338,93 @@ var recoverManifestBrowseDelegated = false;
 var recoverUiView = 'home';
 /** When set, overrides the agent default repo for this recover session. */
 var recoverOverrideRepo = '';
+/** SMB creds from the last remote-fs browse dialog (used for list_snapshots after picking a UNC repo). */
+var recoverSessionUncUser = '';
+var recoverSessionUncPass = '';
 /** Cached disk volume rows for the currently selected .bdm. */
 var recoverDiskVolumes = [];
 /** Bumped on each loadRemoteSnapshots() so stale IPC completions do not overwrite the table. */
 var recoverSnapshotsLoadGen = 0;
+/** Cached repo preview flags for flow UI (encrypted / unlockOk / counts). */
+var recoverRepoMeta = { encrypted: false, unlockOk: true, hasPassword: false, manifestCount: 0, diskManifestCount: 0 };
+/** Base64 BSFRKE1 escrow uploaded from this browser session (sent to agent per IPC). */
+var recoverEscrowB64Session = '';
+var recoverEscrowUploadName = '';
+/** recover flow: none | opening | unlock | pick_snapshot | browse | ready */
+var recoverFlowStep = 'none';
+
+function recoverLoadingHtml(message) {
+  return '<div class="recover-loading" role="status" aria-live="polite"><span class="recover-spinner" aria-hidden="true"></span><span>' + escHtml(message || 'Working...') + '</span></div>';
+}
+
+function recoverShowFlowBanner(show) {
+  var el = document.getElementById('recoverFlowBanner');
+  if (el) el.style.display = show ? '' : 'none';
+}
+
+function recoverUpdateFlowUi() {
+  var banner = document.getElementById('recoverFlowBanner');
+  var unlock = document.getElementById('recoverUnlockPanel');
+  var statusEl = document.getElementById('recoverFlowStatus');
+  var repo = recoverEffectiveRepo();
+  if (!repo || recoverFlowStep === 'none') {
+    recoverShowFlowBanner(false);
+    if (unlock) unlock.style.display = 'none';
+    if (statusEl) statusEl.textContent = '';
+    return;
+  }
+  recoverShowFlowBanner(true);
+  var enc = recoverRepoMeta.encrypted === true || recoverRepoMeta.encrypted === '1';
+  var unlocked = !enc || recoverRepoMeta.unlockOk === true || recoverRepoMeta.unlockOk === '1';
+  var needsUnlock = enc && !unlocked;
+  if (unlock) {
+    unlock.style.display = needsUnlock ? '' : 'none';
+    unlock.classList.toggle('recover-unlock-panel--urgent', needsUnlock && recoverFlowStep === 'unlock');
+  }
+  if (banner) {
+    function stepClass(id) {
+      if (recoverFlowStep === id) return ' recover-flow-step--active';
+      var order = ['opening', 'unlock', 'pick_snapshot', 'browse'];
+      var cur = order.indexOf(recoverFlowStep);
+      var mine = order.indexOf(id);
+      if (cur < 0) return '';
+      if (mine < cur) return ' recover-flow-step--done';
+      if (needsUnlock && id === 'unlock' && mine > cur) return ' recover-flow-step--blocked';
+      if (!needsUnlock && id === 'unlock') return ' recover-flow-step--skip';
+      return '';
+    }
+    var h = '<div class="recover-flow-steps" role="list" aria-label="Recovery steps">';
+    h += '<div class="recover-flow-step' + stepClass('opening') + '" role="listitem"><span class="recover-flow-step-num">1</span><span class="recover-flow-step-text"><strong>Open repository</strong><span class="detail">Path on the agent</span></span></div>';
+    if (enc) {
+      h += '<div class="recover-flow-step' + stepClass('unlock') + '" role="listitem"><span class="recover-flow-step-num">2</span><span class="recover-flow-step-text"><strong>Unlock encrypted repo</strong><span class="detail">bsafe.bse password</span></span></div>';
+    }
+    var snapNum = enc ? '3' : '2';
+    var browseNum = enc ? '4' : '3';
+    h += '<div class="recover-flow-step' + stepClass('pick_snapshot') + '" role="listitem"><span class="recover-flow-step-num">' + snapNum + '</span><span class="recover-flow-step-text"><strong>Choose snapshot</strong><span class="detail">Pick a row in the list</span></span></div>';
+    h += '<div class="recover-flow-step' + stepClass('browse') + '" role="listitem"><span class="recover-flow-step-num">' + browseNum + '</span><span class="recover-flow-step-text"><strong>Browse or extract</strong><span class="detail">Files inside the snapshot</span></span></div>';
+    h += '</div>';
+    banner.innerHTML = h;
+  }
+  if (statusEl) {
+    statusEl.style.display = repo && recoverFlowStep !== 'none' ? '' : 'none';
+    var msg = '';
+    if (recoverFlowStep === 'opening') msg = 'Connecting to the agent and reading repository info...';
+    else if (recoverFlowStep === 'unlock') msg = 'This backup is encrypted. Enter the repository password below, then click Unlock & continue.';
+    else if (recoverFlowStep === 'pick_snapshot') {
+      var n = parseInt(recoverRepoMeta.manifestCount || '0', 10) + parseInt(recoverRepoMeta.diskManifestCount || '0', 10);
+      msg = n > 0
+        ? ('Found ' + n + ' snapshot' + (n !== 1 ? 's' : '') + '. Click a row in the list below to open the file browser.')
+        : 'No snapshots found at this path. Check the folder or SMB credentials.';
+    } else if (recoverFlowStep === 'browse') {
+      msg = recoverSelectedManifest
+        ? ('Browsing ' + recoverSelectedManifest + '. Double-click folders; select a file to extract.')
+        : 'Select a volume snapshot to browse files.';
+    }
+    statusEl.textContent = msg;
+  }
+  var snapHint = document.getElementById('recoverSnapHint');
+  if (snapHint && recoverFlowStep === 'opening') snapHint.textContent = 'Loading snapshots...';
+}
 
 function normalizeRecoverRepoPath(raw) {
   var t = String(raw || '').trim();
@@ -2314,21 +2455,61 @@ function recoverEffectiveRepo() {
   return r ? normalizeRecoverRepoPath(r) : '';
 }
 
-function recoverSetRepo(path) {
+function recoverSetRepo(path, opts) {
+  recoverOpenRepoAsync(path, opts);
+}
+
+async function recoverOpenRepoAsync(path, opts) {
+  opts = opts || {};
   var norm = normalizeRecoverRepoPath(path);
   recoverOverrideRepo = norm;
   var inp = document.getElementById('recoverRepoInput');
   if (inp) inp.value = norm || '';
-  loadRepoPreview();
-  loadRemoteSnapshots();
+  var autoDest = recoverDestNameForRepo(norm);
+  var destSel = document.getElementById('recoverBrowseDestSelect');
+  if (destSel && autoDest) destSel.value = autoDest;
+  recoverSelectedManifest = '';
+  recoverSelectedSnapshotKind = '';
+  recoverManifestBrowsePath = '\\';
+  recoverBrowseSelected = null;
+  recoverManifestLastItems = [];
+  recoverFlowStep = 'opening';
+  recoverUpdateFlowUi();
+  if (opts.goBrowse) rcvShowView('browse');
+  showToast('Opening repository on the agent...', 'info');
+  await loadRepoPreview();
+  if (recoverRepoMeta.encrypted && recoverRepoMeta.unlockOk !== '1' && !recoverCryptoSupplied()) {
+    recoverFlowStep = 'unlock';
+    recoverUpdateFlowUi();
+    var pwEl = document.getElementById('recoverBrowseEncryptPw');
+    if (pwEl) {
+      try { pwEl.focus(); } catch (_) {}
+    }
+    var unlockMsg = document.getElementById('recoverUnlockMsg');
+    if (unlockMsg) unlockMsg.innerHTML = '<div class="detail">Enter the repository password from the backup plan, or use the <strong>recovery escrow</strong> section below if you only have the offline .bsescrow file and recovery passphrase.</div>';
+    await loadRemoteSnapshots();
+    recoverUpdateFlowUi();
+    return;
+  }
+  recoverFlowStep = 'pick_snapshot';
+  recoverUpdateFlowUi();
+  await loadRemoteSnapshots();
+  recoverUpdateFlowUi();
 }
 
 function recoverResetRepo() {
   recoverOverrideRepo = '';
+  recoverFlowStep = 'none';
+  recoverRepoMeta = { encrypted: false, unlockOk: true, hasPassword: false, manifestCount: 0, diskManifestCount: 0 };
+  recoverEscrowB64Session = '';
+  recoverEscrowUploadName = '';
+  recoverClearEscrowUpload();
   var ag = agents.find(function (a) { return a.machine === selMachine; });
-  var def = (ag && ag.repo) ? normalizeRecoverRepoPath(ag.repo) : '';
+)_BE0_") +
+  R"_BE1_(  var def = (ag && ag.repo) ? normalizeRecoverRepoPath(ag.repo) : '';
   var inp = document.getElementById('recoverRepoInput');
   if (inp) inp.value = def;
+  recoverUpdateFlowUi();
   loadRepoPreview();
   loadRemoteSnapshots();
 }
@@ -2338,10 +2519,7 @@ function recoverApplyRepoInput() {
   if (!inp) return;
   var v = inp.value.trim();
   if (!v) { recoverResetRepo(); return; }
-  recoverOverrideRepo = normalizeRecoverRepoPath(v);
-  inp.value = recoverOverrideRepo;
-  loadRepoPreview();
-  loadRemoteSnapshots();
+  recoverOpenRepoAsync(v, { goBrowse: recoverUiView === 'browse' });
 }
 
 async function loadRepoPreview() {
@@ -2351,9 +2529,10 @@ async function loadRepoPreview() {
   if (!repo) {
     el.innerHTML = '<span class="detail" style="color:var(--muted)">No repository path. On <strong>Recover → Browse files</strong> use <strong>Browse repository</strong>, or enter a path above.</span>';
     recoverRefreshRepoEncryptHint();
+    recoverUpdateFlowUi();
     return;
   }
-  el.innerHTML = '<span class="detail" style="color:var(--muted)">Loading repository info...</span>';
+  el.innerHTML = recoverLoadingHtml('Reading repository on the agent...');
   var fields = { repo: repo };
   recoverApplyDestCreds(fields);
   var r = await agentIpc('recover_repo_preview', fields);
@@ -2364,8 +2543,20 @@ async function loadRepoPreview() {
   }
   var d;
   try { d = JSON.parse(ipcFields(r).data || '{}'); } catch (_) { d = {}; }
-  if (!d.ok) { el.innerHTML = '<div class="msg-err">' + escHtml(d.error || 'Unknown error') + '</div>'; recoverRefreshRepoEncryptHint(); return; }
+  if (!d.ok) { el.innerHTML = '<div class="msg-err">' + escHtml(d.error || 'Unknown error') + '</div>'; recoverRefreshRepoEncryptHint(); recoverUpdateFlowUi(); return; }
+  recoverRepoMeta = {
+    encrypted: d.encrypted === '1',
+    unlockOk: d.encrypted !== '1' || d.unlockOk === '1',
+    hasPassword: d.hasPassword === '1',
+    manifestCount: parseInt(d.manifestCount || '0', 10) || 0,
+    diskManifestCount: parseInt(d.diskManifestCount || '0', 10) || 0
+  };
   var h = '<div class="recover-preview-grid">';
+  if (d.encrypted === '1' && d.unlockOk !== '1') {
+    h += '<div class="recover-preview-item" style="grid-column:1/-1"><span class="recover-preview-label">Encrypted repo</span><span class="recover-preview-value" style="color:var(--yellow-text)"><strong>bsafe.bse</strong> detected. Enter the encryption password in the panel below and click <strong>Unlock &amp; continue</strong> before browsing files.</span></div>';
+  } else if (d.encrypted === '1') {
+    h += '<div class="recover-preview-item" style="grid-column:1/-1"><span class="recover-preview-label">Encrypted repo</span><span class="recover-preview-value" style="color:var(--green-text)">Unlocked. You can pick a snapshot and browse files.</span></div>';
+  }
   if (d.computerName) h += '<div class="recover-preview-item"><span class="recover-preview-label">Computer</span><span class="recover-preview-value">' + escHtml(d.computerName) + '</span></div>';
   if (d.volumes) h += '<div class="recover-preview-item"><span class="recover-preview-label">Volumes</span><span class="recover-preview-value">' + escHtml(d.volumes) + '</span></div>';
   var mCount = parseInt(d.manifestCount || '0', 10);
@@ -2377,13 +2568,124 @@ async function loadRepoPreview() {
   h += '</div>';
   el.innerHTML = h;
   recoverRefreshRepoEncryptHint();
+  recoverUpdateFlowUi();
+}
+
+function recoverDestNameForRepo(repo) {
+  var norm = normalizeRecoverRepoPath(repo || '');
+  if (!norm) return '';
+  var normLower = norm.toLowerCase();
+  for (var i = 0; i < cachedDestinations.length; i++) {
+    var d = cachedDestinations[i];
+    var p = normalizeRecoverRepoPath(d.repo || d.Repo || d.path || d.Path || '');
+    if (p && p.toLowerCase() === normLower) return String(d.name || d.Name || '').trim();
+  }
+  return '';
 }
 
 function recoverApplyDestCreds(fields) {
+  if (!fields) return;
+  var repo = fields.repo || recoverEffectiveRepo();
+  var destName = recoverDestNameForRepo(repo);
   var destSel = document.getElementById('recoverBrowseDestSelect');
-  var destName = destSel ? (destSel.value || '').trim() : '';
-  if (!destName) return;
-  fields.destination = destName;
+  if (destSel && destSel.value) destName = String(destSel.value || '').trim() || destName;
+  if (destName) fields.destination = destName;
+  if (repo && /^\\\\/.test(repo)) {
+    if (!fields.unc_user && recoverSessionUncUser) fields.unc_user = recoverSessionUncUser;
+    if (fields.unc_password == null && recoverSessionUncPass) fields.unc_password = recoverSessionUncPass;
+  }
+  recoverApplyEscrowFields(fields);
+  if (!recoverHasEscrowFile()) {
+    var pw = recoverEffectiveEncryptionPw();
+    if (pw && !fields.password) fields.password = pw;
+  }
+}
+
+function recoverUint8ToBase64(bytes) {
+  var s = '';
+  for (var i = 0; i < bytes.length; i++) s += String.fromCharCode(bytes[i]);
+  return btoa(s);
+}
+
+function recoverEffectiveEscrowPath() {
+  var el = document.getElementById('recoverEscrowPath');
+  return String(el && el.value || '').trim();
+}
+
+function recoverEffectiveEscrowRecoveryPw() {
+  var el = document.getElementById('recoverEscrowRecoveryPw');
+  return recoverNormalizeEncryptPw(el && el.value);
+}
+
+function recoverEffectiveEscrowBinding() {
+  var el = document.getElementById('recoverEscrowBinding');
+  return String(el && el.value || '').trim().replace(/^[\r\n\uFEFF]+|[\r\n\uFEFF]+$/g, '');
+}
+
+function recoverHasEscrowFile() {
+  return !!(recoverEscrowB64Session || recoverEffectiveEscrowPath());
+}
+
+function recoverCryptoSupplied() {
+  if (recoverEffectiveEncryptionPw()) return true;
+  return recoverHasEscrowFile() && recoverEffectiveEscrowRecoveryPw().length >= 8;
+}
+
+function recoverApplyEscrowFields(fields) {
+  if (!fields || !recoverHasEscrowFile()) return;
+  if (recoverEscrowB64Session) fields.recovery_escrow_b64 = recoverEscrowB64Session;
+  else if (recoverEffectiveEscrowPath()) fields.recovery_escrow = recoverEffectiveEscrowPath();
+  var rpw = recoverEffectiveEscrowRecoveryPw();
+  if (rpw) fields.recovery_password = rpw;
+  var bind = recoverEffectiveEscrowBinding();
+  if (bind) fields.escrow_binding_repo_path = bind;
+}
+
+function recoverBrowseEscrowOnAgent() {
+  openRemoteFsBrowser(null, {
+    pick: 'file',
+    modalTitle: 'Select .bsescrow file on the agent',
+    onApply: function (p) {
+      var el = document.getElementById('recoverEscrowPath');
+      if (el) el.value = p;
+      recoverEscrowB64Session = '';
+      recoverEscrowUploadName = '';
+      var lab = document.getElementById('recoverEscrowUploadLabel');
+      if (lab) lab.textContent = '';
+    }
+  });
+}
+
+function recoverOnEscrowFileUpload(input) {
+  var f = input && input.files && input.files[0];
+  if (!f) return;
+  if (f.size !== 124) {
+    showToast('Not a valid .bsescrow file (expected 124 bytes).', 'error');
+    input.value = '';
+    return;
+  }
+  var reader = new FileReader();
+  reader.onload = function () {
+    recoverEscrowB64Session = recoverUint8ToBase64(new Uint8Array(reader.result));
+    recoverEscrowUploadName = f.name || 'escrow.bsescrow';
+    var pathEl = document.getElementById('recoverEscrowPath');
+    if (pathEl) pathEl.value = '';
+    var lab = document.getElementById('recoverEscrowUploadLabel');
+    if (lab) lab.textContent = 'Uploaded from this PC: ' + recoverEscrowUploadName;
+  };
+  reader.onerror = function () {
+    showToast('Could not read the escrow file.', 'error');
+  };
+  reader.readAsArrayBuffer(f);
+}
+
+function recoverClearEscrowUpload() {
+  recoverEscrowB64Session = '';
+  recoverEscrowUploadName = '';
+  var lab = document.getElementById('recoverEscrowUploadLabel');
+  if (lab) lab.textContent = '';
+  var up = document.getElementById('recoverEscrowFileUpload');
+  if (up) up.value = '';
 }
 
 /** Strip paste noise only; preserve leading/trailing spaces to match Agent when saving passwords. */
@@ -2418,6 +2720,65 @@ async function recoverRefreshRepoEncryptHint() {
   }
 }
 
+async function recoverTryUnlockPassword() {
+  var repo = recoverEffectiveRepo();
+  var msgEl = document.getElementById('recoverUnlockMsg');
+  if (!repo) {
+    showToast('Set the repository path first.', 'error');
+    return;
+  }
+  var useEscrow = recoverHasEscrowFile();
+  var pw = recoverEffectiveEncryptionPw();
+  var rpw = recoverEffectiveEscrowRecoveryPw();
+  if (useEscrow) {
+    if (!rpw || rpw.length < 8) {
+      showToast('Enter the recovery escrow passphrase (at least 8 characters).', 'error');
+      if (msgEl) msgEl.innerHTML = '<div class="msg-err">Recovery escrow passphrase is required when using a .bsescrow file.</div>';
+      return;
+    }
+  } else if (!pw) {
+    showToast('Enter the repository encryption password, or choose an escrow file below.', 'error');
+    if (msgEl) msgEl.innerHTML = '<div class="msg-err">Password is required to unlock bsafe.bse (unless using recovery escrow).</div>';
+    return;
+  } else if (pw.length < 8) {
+    showToast('Password must be at least 8 characters.', 'error');
+    return;
+  }
+  if (msgEl) msgEl.innerHTML = recoverLoadingHtml(useEscrow ? 'Checking escrow on the agent...' : 'Checking password on the agent...');
+  var fields = { repo: repo };
+  recoverApplyDestCreds(fields);
+  var r = await agentIpc('recover_repo_preview', fields);
+  if (!ipcOk(r)) {
+    if (msgEl) msgEl.innerHTML = '<div class="msg-err">' + escHtml(ipcErrMsg(r)) + '</div>';
+    return;
+  }
+  var d;
+  try { d = JSON.parse(ipcFields(r).data || '{}'); } catch (_) { d = {}; }
+  if (!d.ok || d.unlockOk !== '1') {
+    if (useEscrow) {
+      if (msgEl) msgEl.innerHTML = '<div class="msg-err">Escrow unlock failed. Check the .bsescrow file, recovery passphrase, and binding-path override (from recovery_kit.txt) if the repo path changed.</div>';
+    } else {
+      if (msgEl) msgEl.innerHTML = '<div class="msg-err">That password did not unlock this repository. If you lost the repo password, use recovery escrow below.</div>';
+    }
+    return;
+  }
+  if (!useEscrow && pw) {
+    var sr = await agentIpc('set_repo_encrypt_password', { repo: repo, password: pw });
+    if (!ipcOk(sr)) {
+      if (msgEl) msgEl.innerHTML = '<div class="msg-err">Unlocked for this session but could not save to the agent: ' + escHtml(ipcErrMsg(sr)) + '</div>';
+    } else {
+      if (msgEl) msgEl.innerHTML = '<div class="msg-ok">Repository unlocked. Loading snapshots...</div>';
+    }
+  } else {
+    if (msgEl) msgEl.innerHTML = '<div class="msg-ok">Repository unlocked via escrow. Loading snapshots...</div>';
+  }
+  recoverFlowStep = 'pick_snapshot';
+  await loadRepoPreview();
+  await loadRemoteSnapshots();
+  recoverUpdateFlowUi();
+  showToast('Repository unlocked. Pick a snapshot to browse files.', 'success');
+}
+
 async function recoverSaveEncryptPasswordToAgent() {
   var repo = recoverEffectiveRepo();
   if (!repo) {
@@ -2440,6 +2801,9 @@ async function recoverSaveEncryptPasswordToAgent() {
   }
   showToast('Encryption password stored on the agent (Credential Manager).', 'success');
   recoverRefreshRepoEncryptHint();
+  await loadRepoPreview();
+  await loadRemoteSnapshots();
+  recoverUpdateFlowUi();
 }
 
 function recoverBrowseForRepo() {
@@ -2458,9 +2822,9 @@ function recoverBrowsePickRepository() {
     seedPath: seed,
     modalTitle: 'Browse for backup repository',
     onApply: function (p) {
-      recoverSetRepo(p);
-      loadRemoteDestinations().then(function () { recoverPopulateDestDropdown(); });
-      showToast('Repository set. Loading snapshots.', 'success');
+      recoverOpenRepoAsync(p, { goBrowse: true });
+)_BE1_" +
+  R"_BE2_(      loadRemoteDestinations().then(function () { recoverPopulateDestDropdown(); });
     }
   });
 }
@@ -2477,8 +2841,7 @@ function recoverFindBst() {
   setTimeout(function () { remoteFsFindBst(); }, 300);
 }
 
-)_BE0_") +
-  R"_BE1_(function updateRecoverCrumbHtml() {
+function updateRecoverCrumbHtml() {
   var el = document.getElementById('recoverCrumb');
   if (!el) return;
   var v = recoverUiView;
@@ -2507,6 +2870,7 @@ function rcvShowView(v) {
   vis(bm, v === 'baremetal');
   vis(rv, v === 'image' || v === 'baremetal');
   updateRecoverCrumbHtml();
+  recoverUpdateFlowUi();
 }
 
 // ---------------------------------------------------------------------------
@@ -2843,7 +3207,8 @@ function safePortalBaseUrl(raw, fallback) {
 
 function safePortalAccountUrl(raw, fallback) {
   var base = safePortalBaseUrl(raw, fallback);
-  return base ? (base + '/account') : '';
+)_BE2_" +
+  R"_BE3_(  return base ? (base + '/account') : '';
 }
 
 var FMT_TS_MONTH_EN = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
@@ -2853,8 +3218,7 @@ function ordinalDayEn(dayOfMonth) {
   var n = Math.floor(Number(dayOfMonth));
   if (!isFinite(n) || n < 1 || n > 31) return String(dayOfMonth);
   var mod100 = n % 100;
-)_BE1_" +
-  R"_BE2_(  if (mod100 >= 11 && mod100 <= 13) return n + 'th';
+  if (mod100 >= 11 && mod100 <= 13) return n + 'th';
   switch (n % 10) {
     case 1: return n + 'st';
     case 2: return n + 'nd';
@@ -3185,13 +3549,13 @@ function agentLicenseState(a) {
   if (licensedFalsy(a.licensed)) return 'inactive';
   return 'unknown';
 }
-function agentLicenseBadge(a) {
+)_BE3_" +
+  R"_BE4_(function agentLicenseBadge(a) {
   var st = agentLicenseState(a);
   if (st === 'active') return '<span class="badge badge-success" style="font-size:.65rem">licensed</span>';
   if (st === 'expired') return '<span class="badge badge-warning" style="font-size:.65rem">expired</span>';
   if (st === 'revoked') return '<span class="badge badge-failure" style="font-size:.65rem">revoked</span>';
-)_BE2_" +
-  R"_BE3_(  if (st === 'inactive') return '<span class="badge badge-neutral" style="font-size:.65rem">not licensed</span>';
+  if (st === 'inactive') return '<span class="badge badge-neutral" style="font-size:.65rem">not licensed</span>';
   return '<span class="badge badge-neutral" style="font-size:.65rem">license unknown</span>';
 }
 
@@ -3453,15 +3817,15 @@ function renderAgents() {
       + '<div class="name">' + escHtml(a.label || a.machine) + ' <span class="badge badge-neutral" style="font-size:.7rem">' + escHtml(plan) + '</span> ' + agentOnlineBadge(a) + ' ' + agentRemoteChannelBadge(a) + ' ' + agentLicenseBadge(a) + '</div>'
       + '<div class="detail">' + (a.repo ? ('Repo: ' + escHtml(a.repo)) : '') + '</div>'
       + '<div class="detail">' + escHtml(licenseDetailText) + '</div>'
-      + '<div class="detail">' + escHtml(a.plan_type || 'incremental') + ' ' + escHtml(a.os || '') + ' ' + (a.version ? ('v' + escHtml(a.version)) : '') + '</div>'
+)_BE4_" +
+  R"_BE5_(      + '<div class="detail">' + escHtml(a.plan_type || 'incremental') + ' ' + escHtml(a.os || '') + ' ' + (a.version ? ('v' + escHtml(a.version)) : '') + '</div>'
       + '<div class="detail">Registered: ' + fmtTs(a.registered) + '</div>'
       + '<div class="detail" style="margin-top:2px">' + lo + '</div>'
       + statusLine(a.machine, plan) + '</div></div>';
   }).join('');
 }
 
-)_BE3_" +
-  R"_BE4_(// ---------------------------------------------------------------------------
+// ---------------------------------------------------------------------------
 // Render: machine cards (from reports)
 // ---------------------------------------------------------------------------
 function renderMachines() {
@@ -3689,7 +4053,8 @@ function buildMachineLogItems() {
     if (lg.schedule_mode) msg += ' | schedule=' + lg.schedule_mode;
     if (lg.schedule_time_spec) msg += ' @' + lg.schedule_time_spec;
     if (lg.repo) msg += ' | repo=' + lg.repo;
-    if (lg.error_snippet) msg += ' | err=' + lg.error_snippet;
+)_BE5_" +
+  R"_BE6_(    if (lg.error_snippet) msg += ' | err=' + lg.error_snippet;
     items.push({
       ts: lg.timestamp || '',
       source: 'agent_log',
@@ -3702,8 +4067,7 @@ function buildMachineLogItems() {
       _logSource: lg.source || ''
     });
   }
-)_BE4_" +
-  R"_BE5_(  items.sort(function (a, b) { return String(b.ts || '').localeCompare(String(a.ts || '')); });
+  items.sort(function (a, b) { return String(b.ts || '').localeCompare(String(a.ts || '')); });
   return items;
 }
 
@@ -4042,7 +4406,8 @@ function restorePlanFormDraftIfAny() {
     if (d.planType && document.getElementById('planType')) document.getElementById('planType').value = d.planType;
     if (d.keepDays != null && document.getElementById('planKeepDays')) document.getElementById('planKeepDays').value = String(d.keepDays);
     var checks = document.querySelectorAll('.sched-day');
-    for (var i = 0; i < checks.length; i++) checks[i].checked = false;
+)_BE6_" +
+  R"_BE7_(    for (var i = 0; i < checks.length; i++) checks[i].checked = false;
     if (Array.isArray(d.schedDays)) {
       for (var s = 0; s < d.schedDays.length; s++) {
         var v = d.schedDays[s];
@@ -4051,8 +4416,7 @@ function restorePlanFormDraftIfAny() {
         }
       }
     }
-)_BE5_" +
-  R"_BE6_(    if (d.schedInterval && document.getElementById('schedInterval')) document.getElementById('schedInterval').value = d.schedInterval;
+    if (d.schedInterval && document.getElementById('schedInterval')) document.getElementById('schedInterval').value = d.schedInterval;
     if (d.schedStart && document.getElementById('schedStart')) document.getElementById('schedStart').value = d.schedStart;
     if (d.schedEnd && document.getElementById('schedEnd')) document.getElementById('schedEnd').value = d.schedEnd;
     var enc = document.getElementById('planEncrypt');
@@ -4429,7 +4793,8 @@ function bkWizardCanSavePlanForm() {
   var repo = bkWizardPlanRepoTrimmed();
   if (!repo) return false;
   if (planBackupSourcesValidationMessage()) return false;
-  var enc = document.getElementById('planEncrypt');
+)_BE7_" +
+  R"_BE8_(  var enc = document.getElementById('planEncrypt');
   var encrypt = enc && enc.checked;
   var encPw = (document.getElementById('planEncryptPw') && document.getElementById('planEncryptPw').value || '').trim();
   if (encrypt && encPw.length > 0 && encPw.length < 8) return false;
@@ -4437,8 +4802,7 @@ function bkWizardCanSavePlanForm() {
 }
 
 function bkWizardUpdateFooter() {
-)_BE6_" +
-  R"_BE7_(  var backBtn = document.getElementById('bkWizardBackBtn');
+  var backBtn = document.getElementById('bkWizardBackBtn');
   var nextBtn = document.getElementById('bkWizardNextBtn');
   if (!backBtn || !nextBtn) return;
   backBtn.disabled = bkWizardStep === 0;
@@ -4781,14 +5145,14 @@ async function saveDestTab() {
     if (msgEl) msgEl.innerHTML = '<div class="msg-err">' + escHtml((pr.addResult && (pr.addResult.error || pr.addResult.message)) || 'Failed') + '</div>';
     return;
   }
-  // Optionally store the encryption password for this repo.
+)_BE8_" +
+  R"_BE9_(  // Optionally store the encryption password for this repo.
   var enc = (document.getElementById('destTabEncrypt') || {}).value || '';
   if (enc) {
     var er = await agentIpc('set_repo_encrypt_password', { repo: repo, password: enc });
     if (msgEl) msgEl.innerHTML = er.ok
       ? '<div class="msg-ok">Destination and encryption password saved.</div>'
-)_BE7_" +
-  R"_BE8_(      : '<div class="msg-err">Destination saved, but encryption password failed: ' + escHtml(er.error || er.message || '') + '</div>';
+      : '<div class="msg-err">Destination saved, but encryption password failed: ' + escHtml(er.error || er.message || '') + '</div>';
   } else if (msgEl) {
     msgEl.innerHTML = '<div class="msg-ok">Destination saved.</div>';
   }
@@ -5094,7 +5458,8 @@ async function populatePlanDestDropdown() {
   if (!cachedDestinations.length) {
     sel.innerHTML = '<option value="">Loading locations...</option>';
     await loadRemoteDestinations();
-  }
+)_BE9_" +
+  R"_BE10_(  }
   sel.innerHTML = '';
   for (var i = 0; i < cachedDestinations.length; i++) {
     var d = cachedDestinations[i];
@@ -5103,8 +5468,7 @@ async function populatePlanDestDropdown() {
     opt.textContent = (d.name || d.Name || '') + ' (' + opt.value + ')';
     sel.appendChild(opt);
   }
-)_BE8_" +
-  R"_BE9_(  if (!cachedDestinations.length) {
+  if (!cachedDestinations.length) {
     var opt = document.createElement('option');
     opt.value = '';
     opt.textContent = '(no locations configured)';
@@ -5434,7 +5798,8 @@ function agentFsBaseName(p) {
   return s.substring(idx + 1);
 }
 
-function parentAgentFsPath(p) {
+)_BE10_" +
+  R"_BE11_(function parentAgentFsPath(p) {
   var s = String(p || '').replace(/\//g, '\\').replace(/\\+$/, '');
   if (!s) return '';
   if (/^[A-Za-z]:$/i.test(s)) return '';
@@ -5442,8 +5807,7 @@ function parentAgentFsPath(p) {
     var tail = s.slice(2);
     var parts = tail.split('\\').filter(Boolean);
     if (parts.length <= 2) return s;
-)_BE9_" +
-  R"_BE10_(    return '\\\\' + parts[0] + '\\' + parts.slice(1, -1).join('\\');
+    return '\\\\' + parts[0] + '\\' + parts.slice(1, -1).join('\\');
   }
   var idx = s.lastIndexOf('\\');
   if (idx < 0) return '';
@@ -5469,8 +5833,14 @@ function remoteFsIpcBrowseFields() {
   var pEl = remoteFsUncPassId ? document.getElementById(remoteFsUncPassId) : null;
   var u = uEl ? String(uEl.value || '').trim() : '';
   var pw = pEl ? String(pEl.value || '') : '';
-  if (u) f.unc_user = u;
-  if (pw) f.unc_password = pw;
+  if (u) {
+    f.unc_user = u;
+    recoverSessionUncUser = u;
+  }
+  if (pw) {
+    f.unc_password = pw;
+    recoverSessionUncPass = pw;
+  }
   return f;
 }
 
@@ -5777,15 +6147,15 @@ function remoteFsRenderTable(items) {
 function remoteFsEnsureTableDelegate() {
   var wrap = document.getElementById('remoteFsTableWrap');
   if (!wrap || remoteFsTableDelegated) return;
-  remoteFsTableDelegated = true;
+)_BE11_" +
+  R"_BE12_(  remoteFsTableDelegated = true;
   wrap.addEventListener('click', function (ev) {
     var tr = ev.target.closest('tr.remote-fs-row');
     if (!tr) return;
     var typ = tr.getAttribute('data-type') || 'file';
     var full = safeDecodeUri(tr.getAttribute('data-full') || '');
     var name = safeDecodeUri(tr.getAttribute('data-name') || '');
-)_BE10_" +
-  R"_BE11_(    Array.prototype.forEach.call(wrap.querySelectorAll('tr.remote-fs-row'), function (x) { x.classList.remove('recover-row-selected'); });
+    Array.prototype.forEach.call(wrap.querySelectorAll('tr.remote-fs-row'), function (x) { x.classList.remove('recover-row-selected'); });
     tr.classList.add('recover-row-selected');
     remoteFsSelected = { type: typ, name: name, fullPath: full };
     remoteFsUpdateApplyButtons();
@@ -5903,12 +6273,14 @@ function selectRecoverSnapshot(filename, kind) {
   recoverBrowseSelected = null;
   recoverManifestLastItems = [];
   recoverDiskVolumes = [];
+  recoverFlowStep = 'browse';
   var hint = document.getElementById('recoverSnapHint');
   if (hint) {
     hint.textContent = recoverSelectedManifest
       ? ('Selected snapshot: ' + recoverSelectedManifest + (recoverSelectedSnapshotKind === 'disk' ? ' (disk image)' : ''))
       : '';
   }
+  recoverUpdateFlowUi();
   syncManifestPathUi();
   refreshManifestBrowse();
   if (recoverSelectedSnapshotKind === 'disk' && recoverSelectedManifest) {
@@ -5921,7 +6293,7 @@ function selectRecoverSnapshot(filename, kind) {
 async function loadRecoverBdmDiskVolumes(bdmFilename) {
   var el = document.getElementById('diskVolumesContent');
   if (!el) return;
-  el.innerHTML = '<span class="detail" style="color:var(--muted)">Loading disk volumes...</span>';
+  el.innerHTML = recoverLoadingHtml('Loading disk volumes from snapshot...');
   var repo = recoverEffectiveRepo();
   if (!repo) { el.innerHTML = '<div class="msg-err">No repository path.</div>'; return; }
   var fields = { repo: repo, bdm: bdmFilename };
@@ -5992,8 +6364,10 @@ function selectDiskVolumeBsm(tr) {
   recoverManifestBrowsePath = '\\';
   recoverBrowseSelected = null;
   recoverManifestLastItems = [];
+  recoverFlowStep = 'browse';
   var hint = document.getElementById('recoverSnapHint');
   if (hint) hint.textContent = 'Selected volume from disk: ' + bsm;
+  recoverUpdateFlowUi();
   syncManifestPathUi();
   refreshManifestBrowse();
 }
@@ -6050,7 +6424,7 @@ async function refreshManifestBrowse() {
       if (recoverSelectedSnapshotKind === 'disk') {
         el.innerHTML = '<div class="recover-hint">Disk images (.bdm) do not open a file catalog here. Queue <strong>Restore</strong> with this manifest name, or use the Configurator on the agent for volume pickers inside a disk backup.</div>';
       } else if (!recoverSelectedManifest) {
-        el.innerHTML = '<div class="recover-hint">Select a volume snapshot row above to load the same file list as the Configurator repo browser.</div>';
+        el.innerHTML = '<div class="recover-hint">Select a volume snapshot row above to load the file list.</div>';
       } else {
         el.innerHTML = '';
       }
@@ -6058,8 +6432,15 @@ async function refreshManifestBrowse() {
     syncManifestPathUi();
     return;
   }
+  if (recoverRepoMeta.encrypted && !recoverRepoMeta.unlockOk && !recoverCryptoSupplied()) {
+    if (el) {
+      el.innerHTML = '<div class="recover-hint">This repository is encrypted. Use <strong>Unlock &amp; continue</strong> in the panel above (repo password or recovery escrow), then click the snapshot again.</div>';
+    }
+    syncManifestPathUi();
+    return;
+  }
   if (!el) return;
-  el.innerHTML = '<span class="detail" style="color:var(--muted)">Loading catalog...</span>';
+  el.innerHTML = recoverLoadingHtml('Loading file list from snapshot...');
   var repo = recoverEffectiveRepo();
   if (!repo) {
     el.innerHTML = '<div class="msg-err">No repository path yet. Use <strong>Browse repository</strong>, or wait for a heartbeat that includes the repo path.</div>';
@@ -6067,10 +6448,9 @@ async function refreshManifestBrowse() {
   }
   var destSel = document.getElementById('recoverBrowseDestSelect');
   var dest = destSel ? (destSel.value || '').trim() : '';
-  var password = recoverEffectiveEncryptionPw();
   var fields = { repo: repo, manifest: recoverSelectedManifest, path: recoverManifestBrowsePath || '\\' };
   if (dest) fields.destination = dest;
-  if (password) fields.password = password;
+  recoverApplyDestCreds(fields);
   var r = await agentIpc('browse_manifest', fields);
   if (!ipcOk(r)) {
     el.innerHTML = '<div class="msg-err">' + escHtml(ipcErrMsg(r)) + '</div>';
@@ -6121,7 +6501,8 @@ function fillRestoreFromBrowser() {
 
 async function extractSelectedOnAgent() {
   var msgEl = document.getElementById('manifestBrowseMsg');
-  if (!recoverBrowseSelected || recoverBrowseSelected.type !== 'file') {
+)_BE12_" +
+  R"_BE13_(  if (!recoverBrowseSelected || recoverBrowseSelected.type !== 'file') {
     if (msgEl) msgEl.innerHTML = '<div class="msg-err">Select a file in the browser (single click), then extract. Folders open on double-click.</div>';
     return;
   }
@@ -6130,8 +6511,7 @@ async function extractSelectedOnAgent() {
   var outInp = document.getElementById('recoverExtractOutPath');
   var outPath = (outInp && String(outInp.value || '').trim()) || '';
   if (!outPath) {
-)_BE11_" +
-  R"_BE12_(    if (msgEl) msgEl.innerHTML = '<div class="msg-err">Enter <strong>Extract to (on agent)</strong> (full path on the agent PC, e.g. C:\\\\Temp\\\\file.ext).</div>';
+    if (msgEl) msgEl.innerHTML = '<div class="msg-err">Enter <strong>Extract to (on agent)</strong> (full path on the agent PC, e.g. C:\\\\Temp\\\\file.ext).</div>';
     return;
   }
   var password = recoverEffectiveEncryptionPw();
@@ -6154,7 +6534,7 @@ async function browseRepo() {
   var el = document.getElementById('repoBrowseContent');
   var upBtn = document.getElementById('repoBrowseUpBtn');
   if (!el) return;
-  el.innerHTML = '<span style="color:var(--muted)">Loading...</span>';
+  el.innerHTML = recoverLoadingHtml('Listing repository folder...');
   var repo = recoverEffectiveRepo();
   var subpath = (document.getElementById('repoBrowsePath').value || '').trim().replace(/\\/g, '/');
   if (!repo) { el.innerHTML = '<div class="msg-err">No repository path yet. Use <strong>Browse repository</strong> first.</div>'; if (upBtn) upBtn.disabled = !subpath; return; }
@@ -6211,7 +6591,7 @@ function repoBrowseUp() {
 }
 
 function recoverSnapshotsLoadingHtml() {
-  return '<div class="recover-loading" role="status" aria-live="polite"><span class="recover-spinner" aria-hidden="true"></span><span>Collecting snapshot list from the repository...</span></div>';
+  return recoverLoadingHtml('Collecting snapshot list from the repository...');
 }
 
 async function loadRemoteSnapshots() {
@@ -6222,7 +6602,7 @@ async function loadRemoteSnapshots() {
   var repo = recoverEffectiveRepo();
   if (!repo) {
     if (gen !== recoverSnapshotsLoadGen) return;
-    el.innerHTML = '<div class="msg-err">No repository path yet. Click <strong>Browse repository</strong> and select the folder that contains <code>bsafe.bst</code> (or pick that file), or wait for a heartbeat that includes the repo path. For UNC shares, use <strong>SMB sign-in</strong> in the browse dialog.</div>';
+    el.innerHTML = '<div class="msg-err">No repository path yet. Click <strong>Browse repository</strong> and select the folder that contains <code>bsafe.bst</code> or <code>bsafe.bse</code> (or pick either file), or wait for a heartbeat that includes the repo path. For UNC shares, use <strong>SMB sign-in</strong> in the browse dialog.</div>';
     return;
   }
   var snapFields = { repo: repo };
@@ -6234,7 +6614,11 @@ async function loadRemoteSnapshots() {
   var rows = parseSnapshotList(out);
   if (!rows.length) {
     if (gen !== recoverSnapshotsLoadGen) return;
-    el.innerHTML = '<span class="detail" style="color:var(--muted)">No snapshots in this repository.</span>';
+    var emptyMsg = recoverRepoMeta.encrypted && !recoverRepoMeta.unlockOk
+      ? 'No snapshots listed yet, or the path is wrong. If this is an encrypted repo, unlock it with the password panel above first.'
+      : 'No snapshots in this repository.';
+    el.innerHTML = '<span class="detail" style="color:var(--muted)">' + emptyMsg + '</span>';
+    recoverUpdateFlowUi();
     return;
   }
   var h = '<table class="recover-snapshot-table"><thead><tr><th>Type</th><th>When (UTC)</th><th>Volume / disk</th><th>Mode</th><th>Source size</th><th>Backup size</th><th>Machine</th></tr></thead><tbody>';
@@ -6261,6 +6645,7 @@ async function loadRemoteSnapshots() {
   h += '</tbody></table>';
   if (gen !== recoverSnapshotsLoadGen) return;
   el.innerHTML = h;
+  recoverUpdateFlowUi();
 }
 
 async function runRemoteRestore() {
@@ -6272,6 +6657,8 @@ async function runRemoteRestore() {
   if (!repo) { if (msgEl) msgEl.innerHTML = '<div class="msg-err">No repository path yet. Use <strong>Browse repository</strong> first.</div>'; return; }
   var args = '--repo "' + repo.replace(/"/g, '\\"') + '" --manifest "' + manifest.replace(/"/g, '\\"') + '"';
   if (to) args += ' --to "' + to.replace(/"/g, '\\"') + '"';
+  var pw = recoverEffectiveEncryptionPw();
+  if (pw) args += ' --password "' + pw.replace(/"/g, '\\"') + '"';
   await queueRemoteCommand('restore', args, 'restoreMsg');
 }
 
@@ -6282,7 +6669,10 @@ async function runRemoteVerify() {
     if (msgEl) msgEl.innerHTML = '<div class="msg-err">No repository path yet. Use <strong>Browse repository</strong> first.</div>';
     return;
   }
-  await queueRemoteCommand('verify', '--repo "' + repo.replace(/"/g, '\\"') + '" --latest', 'verifyMsg');
+  var args = '--repo "' + repo.replace(/"/g, '\\"') + '" --latest';
+  var pw = recoverEffectiveEncryptionPw();
+  if (pw) args += ' --password "' + pw.replace(/"/g, '\\"') + '"';
+  await queueRemoteCommand('verify', args, 'verifyMsg');
 }
 
 // ---------------------------------------------------------------------------
@@ -6377,7 +6767,8 @@ async function clearRemoteEmailConfig() {
 }
 
 async function loadRemoteCatchup() {
-  var msgEl = document.getElementById('catchupMsg');
+)_BE13_" +
+  R"_BE14_(  var msgEl = document.getElementById('catchupMsg');
   if (msgEl) msgEl.innerHTML = '<span style="color:var(--muted)">Loading...</span>';
   var r = await agentIpc('scheduler_catchup_get');
   if (!r.ok) { if (msgEl) msgEl.innerHTML = '<div class="msg-err">' + escHtml(r.error || 'Failed') + '</div>'; return; }
@@ -6391,8 +6782,7 @@ async function saveRemoteCatchup() {
   var min = (document.getElementById('catchupMinutes').value || '').trim();
   var msgEl = document.getElementById('catchupMsg');
   if (!min) { if (msgEl) msgEl.innerHTML = '<div class="msg-err">Minutes value required.</div>'; return; }
-)_BE12_" +
-  R"_BE13_(  var r = await agentIpc('scheduler_catchup_set', { minutes: min });
+  var r = await agentIpc('scheduler_catchup_set', { minutes: min });
   if (msgEl) msgEl.innerHTML = r.ok ? '<div class="msg-ok">Catch-up window saved.</div>' : '<div class="msg-err">' + escHtml(r.error || r.message || 'Failed') + '</div>';
 }
 
@@ -6620,7 +7010,8 @@ function renderCmdQueueTable() {
       var blob = [c.command, c.args, c.status, c.createdBy, c.correlation_id, c.result, c.schedule_utc, c.created].map(function (x) {
         return String(x || '').toLowerCase();
       }).join(' ');
-      return blob.indexOf(ft) >= 0;
+)_BE14_" +
+  R"_BE15_(      return blob.indexOf(ft) >= 0;
     });
   }
   if (!machineCommands.length) {
@@ -6646,8 +7037,7 @@ async function loadMachineCommands() {
   if (!res.ok) return;
   var cmds = res.data || [];
   machineCommands = cmds;
-)_BE13_" +
-  R"_BE14_(  var clrBtn = document.getElementById('clearCmdsBtn');
+  var clrBtn = document.getElementById('clearCmdsBtn');
   if (clrBtn) clrBtn.style.display = cmds.length ? '' : 'none';
   renderCmdQueueTable();
   renderMachineLogs();
@@ -6950,7 +7340,8 @@ function queueReportEmailClear() {
   queueRemoteCommand('report-email-clear', '', 'reportEmailMsg').then(function (ok) {
     if (ok) {
       reportEmailMsg('reportEmailMsg', '<div class="msg-ok">Clear queued.</div>');
-      var setVal = function (id, val) { var el = document.getElementById(id); if (el) el.value = val || ''; };
+)_BE15_" +
+  R"_BE16_(      var setVal = function (id, val) { var el = document.getElementById(id); if (el) el.value = val || ''; };
       setVal('reportEmailTo', ''); setVal('reportEmailFrom', ''); setVal('reportSmtpHost', '');
       setVal('reportSmtpPort', '587'); setVal('reportSmtpUser', ''); setVal('reportSmtpPass', '');
       setVal('reportOAuthClientId', ''); setVal('reportOAuthClientSecret', ''); setVal('reportOAuthTenantId', '');
@@ -6967,8 +7358,7 @@ function queueReportEmailClear() {
 // ---------------------------------------------------------------------------
 async function delCmd(id) {
   if (!confirm('Delete this command?')) return;
-)_BE14_" +
-  R"_BE15_(  var res = await api('DELETE', API + '/commands/' + id);
+  var res = await api('DELETE', API + '/commands/' + id);
   if (res.ok) loadMachineCommands();
 }
 
@@ -7218,7 +7608,8 @@ function updateCmdArgsHint() {
     args.placeholder = 'e.g. --repo D:\\BSAFERepo';
     hint.textContent = 'List plans and schedules on agent.';
   } else if (op === 'plan-run') {
-    args.placeholder = 'e.g. --repo D:\\BSAFERepo --name nightly';
+)_BE16_" +
+  R"_BE17_(    args.placeholder = 'e.g. --repo D:\\BSAFERepo --name nightly';
     hint.textContent = 'Run one plan immediately.';
   } else if (op === 'report-email-get') {
     args.placeholder = 'e.g. --telemetry';
@@ -7228,8 +7619,7 @@ function updateCmdArgsHint() {
     hint.textContent = 'Required: --report-email-to, --report-smtp-host. Optional: --report-email-from, --report-smtp-port, --report-smtp-use-tls/--report-smtp-no-tls, --report-smtp-user, --report-smtp-password, --report-smtp-auth [password|oauth2], --report-smtp-oauth-provider [microsoft|google], --report-smtp-oauth-client-id, --report-smtp-oauth-client-secret, --report-smtp-oauth-tenant-id.';
   } else if (op === 'report-email-clear') {
     args.placeholder = 'No args';
-)_BE15_" +
-  R"_BE16_(    hint.textContent = 'Removes report email config from registry.';
+    hint.textContent = 'Removes report email config from registry.';
   } else if (op === 'report-email-test') {
     args.placeholder = 'No args';
     hint.textContent = 'Sends test email using saved settings. Check Command Queue for result.';
@@ -7524,7 +7914,8 @@ async function loadSettings() {
   var res = await api('GET', API + '/settings');
   if (res.ok && res.data) {
     var s = res.data;
-    var apiKeyEl = document.getElementById('settingsApiKey');
+)_BE17_" +
+  R"_BE18_(    var apiKeyEl = document.getElementById('settingsApiKey');
     var joinCmdEl = document.getElementById('settingsJoinCmd');
     var versionEl = document.getElementById('settingsVersion');
     var dataDirEl = document.getElementById('settingsDataDir');
@@ -7541,8 +7932,7 @@ async function loadSettings() {
     if (joinCmdEl) joinCmdEl.value = 'bsafe set-server --server-url ' + proto + '://<host>:' + (s.port || '') + ' --api-key ' + joinKey;
     if (versionEl) versionEl.value = s.version || '-';
     if (dataDirEl) dataDirEl.value = s.dataDir || '-';
-)_BE16_" +
-  R"_BE17_(    if (tlsEl) tlsEl.value = s.tls ? 'Enabled' : 'Disabled';
+    if (tlsEl) tlsEl.value = s.tls ? 'Enabled' : 'Disabled';
     if (agentCountEl) agentCountEl.value = String(s.agentCount || 0);
     var localeEl = document.getElementById('settingsDisplayLocale');
     if (localeEl) {
@@ -7840,7 +8230,8 @@ function exportReports() {
   var a = document.createElement('a');
   a.href = url;
   var day = new Date().toISOString().slice(0, 10);
-  a.download = 'bsafe-reports' + (reportResultFilter ? '-' + reportResultFilter : '') + '-' + day + '.csv';
+)_BE18_" +
+  R"_BE19_(  a.download = 'bsafe-reports' + (reportResultFilter ? '-' + reportResultFilter : '') + '-' + day + '.csv';
   document.body.appendChild(a);
   a.click();
   document.body.removeChild(a);
@@ -7866,8 +8257,7 @@ function clearMachineSearch() {
 
 // ---------------------------------------------------------------------------
 // Manager config loader
-)_BE17_" +
-  R"_BE18_(// ---------------------------------------------------------------------------
+// ---------------------------------------------------------------------------
 async function loadManagerConfig() {
   if (!canOperateAgents()) return;
   var res = await api('GET', API + '/manager/config');
@@ -8055,7 +8445,7 @@ function setupGlobalSearch() {
 
   dashWsConnect();
 })();
-)_BE18_";
+)_BE19_";
 
 static const std::string& get_embedded_static(const std::string& key) {
   static const std::unordered_map<std::string, const std::string*> m = {

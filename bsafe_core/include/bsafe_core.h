@@ -2,6 +2,7 @@
 
 #include <cstdint>
 #include <functional>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -62,6 +63,45 @@ bool ValidatePlanRunPrerequisites(const std::wstring& repo, const std::string& p
 bool EnsureRepoConnected(const std::wstring& repo, const std::wstring& uncUser = L"",
                          const std::wstring& uncPassword = L"");
 
+// Recover IPC: merge explicit unc_user/pass, named backup destination, then repo-path / share-root stored creds.
+void ResolveUncCredentials(const std::wstring& repo, const std::wstring& explicitUser,
+                           const std::wstring& explicitPass, const std::wstring& destinationName,
+                           std::wstring& outUser, std::wstring& outPass);
+
+// RAII: install in-process repo DB password for encrypted bsafe.bse reads (service IPC / preview).
+class RepoEncryptPasswordScope {
+ public:
+  RepoEncryptPasswordScope(const std::wstring& repo, const std::string& passwordUtf8 = {});
+  ~RepoEncryptPasswordScope();
+  bool active() const { return active_; }
+
+ private:
+  bool active_ = false;
+};
+
+// Optional repo password and/or offline recovery escrow (.bsescrow + recovery passphrase).
+struct RepoCryptoUnlockParams {
+  std::string passwordUtf8;
+  std::wstring escrowFilePath;
+  std::string recoveryPasswordUtf8;
+  std::wstring escrowBindingRepoPath;
+};
+
+// Applies escrow unlock when escrowFilePath is set; otherwise password / stored Credential Manager password.
+class RepoCryptoUnlockScope {
+ public:
+  RepoCryptoUnlockScope(const std::wstring& repo, const RepoCryptoUnlockParams& params = {});
+  ~RepoCryptoUnlockScope();
+  RepoCryptoUnlockScope(const RepoCryptoUnlockScope&) = delete;
+  RepoCryptoUnlockScope& operator=(const RepoCryptoUnlockScope&) = delete;
+  bool active() const { return active_; }
+
+ private:
+  bool active_ = false;
+  struct Impl;
+  std::unique_ptr<Impl> impl_;
+};
+
 // Repo status in-process (no CLI spawn). Same data as "status --repo <path> --telemetry" for GUI: manifest count and last run.
 struct RepoStatusResult {
   bool ok = false;
@@ -118,17 +158,19 @@ bool RecordBackupOutcomeToBst(const std::wstring& repo, const std::string& opera
 // JSON for Recover UI: identity + latest manifest meta + GetRepoStatus. Read in the service process (e.g. Local System).
 // On failure returns {"ok":false,"error":"..."}; on success {"ok":true,...} with optional string fields.
 std::string GetRecoverRepoPreviewJson(const std::wstring& repo, const std::wstring& uncUser = L"",
-                                      const std::wstring& uncPassword = L"");
+                                      const std::wstring& uncPassword = L"",
+                                      const RepoCryptoUnlockParams& crypto = {});
 
 // List snapshots in-process (no CLI spawn). Returns ENTRY/DISK lines in same format as list --telemetry.
 // Use when run_cli may fail (e.g. service vs user drive mapping). includeDisks=true adds disk manifests.
 std::string ListSnapshots(const std::wstring& repo, bool includeDisks = true, const std::wstring& uncUser = L"",
-                          const std::wstring& uncPassword = L"");
+                          const std::wstring& uncPassword = L"", const RepoCryptoUnlockParams& crypto = {});
 
 // List volumes contained in a disk manifest (.bdm). Returns tab-separated lines:
 //   VOL\t<manifest_bsm>\t<volume_label>\t<fs>\t<start>\t<source_size>\t<backup_stored>
 std::string ListDiskVolumes(const std::wstring& repo, const std::string& bdmFilename,
-                            const std::wstring& uncUser = L"", const std::wstring& uncPassword = L"");
+                            const std::wstring& uncUser = L"", const std::wstring& uncPassword = L"",
+                            const RepoCryptoUnlockParams& crypto = {});
 
 // Enumerate this machine's mounted drives and optional physical disk indices (for Manager plan UI).
 // JSON array of objects: {"value":"C:","label":"C: (NTFS) ~100 GB"}, {"value":"disk:0","label":"Physical disk 0"}, ...

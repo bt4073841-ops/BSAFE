@@ -1815,6 +1815,47 @@ def _wifi_iface_ipv4(iface: str) -> list[str]:
     return addrs
 
 
+def _wifi_dhcp_fallback(iface: str) -> list[str]:
+    """If iwd's built-in DHCP did not assign IPv4, try isc-dhcp-client once."""
+    if not iface or not shutil.which("dhclient"):
+        return []
+    run_system_argv(["dhclient", "-r", iface], 12)
+    pid_file = f"/run/bsafe-dhclient-{iface}.pid"
+    lease_file = f"/run/bsafe-dhclient-{iface}.lease"
+    code, _out, _err = run_system_argv(
+        ["dhclient", "-1", "-v", "-pf", pid_file, "-lf", lease_file, iface],
+        75,
+    )
+    if code != 0:
+        run_system_argv(["dhclient", "-1", iface], 75)
+    return _wifi_iface_ipv4(iface)
+
+
+def _wifi_wait_for_ipv4(
+    iface: str,
+    timeout_sec: float = 45.0,
+    *,
+    try_dhclient_fallback: bool = True,
+) -> tuple[list[str], dict]:
+    """Poll for IPv4 after association; optionally fall back to dhclient."""
+    deadline = time.monotonic() + timeout_sec
+    last_snap: dict = {}
+    while time.monotonic() < deadline:
+        last_snap = _wifi_status_snapshot(iface)
+        ips = last_snap.get("ip_addresses") or []
+        if ips:
+            return ips, last_snap
+        time.sleep(0.6)
+    if try_dhclient_fallback:
+        fallback_ips = _wifi_dhcp_fallback(iface)
+        if fallback_ips:
+            last_snap = _wifi_status_snapshot(iface)
+            return fallback_ips, last_snap
+    if not last_snap:
+        last_snap = _wifi_status_snapshot(iface)
+    return [], last_snap
+
+
 def _wifi_translate_iwctl_error(stdout: str, stderr: str) -> str | None:
     """Map iwctl exit-1 messages to a human sentence for the kiosk panel."""
     blob = ((stderr or "") + "\n" + (stdout or "")).lower()
@@ -1939,26 +1980,21 @@ def wifi_connect_api(body: dict) -> dict:
         )
         return base
 
-    # iwctl returned 0 - associated. Poll up to ~25s for iwd's built-in DHCP.
-    deadline = time.monotonic() + 25.0
-    last_snap: dict = {}
-    while time.monotonic() < deadline:
-        last_snap = _wifi_status_snapshot(iface)
-        if last_snap.get("ip_addresses"):
-            base.update(last_snap)
-            base["ok"] = True
-            base["stage"] = "online"
-            return base
-        time.sleep(0.6)
-
-    if not last_snap:
-        last_snap = _wifi_status_snapshot(iface)
+    # iwctl returned 0 - associated. Poll for iwd DHCP, then dhclient fallback.
+    ips, last_snap = _wifi_wait_for_ipv4(iface, 40.0)
     base.update(last_snap)
+    if ips:
+        base["ok"] = True
+        base["stage"] = "online"
+        base["ip_addresses"] = ips
+        return base
+
     base["ok"] = False
     base["stage"] = "dhcp"
     base["error"] = (
-        "Associated to {0}, but DHCP did not return an IP within 25 s. "
-        "Check the AP's DHCP server, or try Disconnect and reconnect."
+        "Associated to {0}, but DHCP did not return an IP within 40 s "
+        "(iwd and dhclient fallback both tried). Check the AP's DHCP server, "
+        "or try Disconnect and reconnect."
     ).format(ssid)
     return base
 
@@ -2102,14 +2138,18 @@ def wifi_connect_enterprise_api(body: dict) -> dict:
     # no certificate trust store installed.
     _ensure_iwd_no_cert_requirement()
 
-    # Restart iwd so it picks up the new/updated profile, then connect.
-    # Simply writing the file is not always enough if iwd cached a stale version.
+    # iwd picks up new .8021x profiles from /var/lib/iwd without a full restart.
+    # Restarting iwd slows EAP and can drop an in-flight association.
     with _wifi_op_lock:
-        run_system_argv(["systemctl", "restart", "iwd"], 15)
-        time.sleep(1.5)
         code, out, err = run_system_argv(
-            ["iwctl", "station", iface, "connect", ssid], 90
+            ["iwctl", "station", iface, "connect", ssid], 120
         )
+        if code != 0:
+            run_system_argv(["systemctl", "restart", "iwd"], 15)
+            time.sleep(1.0)
+            code, out, err = run_system_argv(
+                ["iwctl", "station", iface, "connect", ssid], 120
+            )
 
     base: dict = {
         "station": iface,
@@ -2139,26 +2179,21 @@ def wifi_connect_enterprise_api(body: dict) -> dict:
         base["error"] = detail
         return base
 
-    # Poll for IP address (enterprise networks often take longer for RADIUS)
-    deadline = time.monotonic() + 35.0
-    last_snap: dict = {}
-    while time.monotonic() < deadline:
-        last_snap = _wifi_status_snapshot(iface)
-        if last_snap.get("ip_addresses"):
-            base.update(last_snap)
-            base["ok"] = True
-            base["stage"] = "online"
-            return base
-        time.sleep(0.8)
-
-    if not last_snap:
-        last_snap = _wifi_status_snapshot(iface)
+    # Poll for IP (EAP + DHCP can be slow); fall back to dhclient if iwd DHCP stalls.
+    ips, last_snap = _wifi_wait_for_ipv4(iface, 55.0)
     base.update(last_snap)
+    if ips:
+        base["ok"] = True
+        base["stage"] = "online"
+        base["ip_addresses"] = ips
+        return base
+
     base["ok"] = False
     base["stage"] = "dhcp"
     base["error"] = (
-        "802.1X authenticated to {0}, but DHCP did not return an IP within 35 s. "
-        "Check the RADIUS server accepted the credentials and that DHCP is available."
+        "802.1X authenticated to {0}, but DHCP did not return an IP within 55 s "
+        "(iwd and dhclient fallback both tried). Check RADIUS accepted the session "
+        "and that the VLAN offers DHCP."
     ).format(ssid)
     return base
 

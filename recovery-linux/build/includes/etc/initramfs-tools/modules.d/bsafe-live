@@ -1,0 +1,16 @@
+# Minimal block/USB stack for hybrid ISO + USB stick boot (live-boot hooks add squashfs/overlay/loop).
+# Intentionally omit nvme/vmd here; bsafe-deferred-storage loads them after pivot to the live root.
+sd_mod
+sr_mod
+usb-storage
+uas
+scsi_mod
+libata
+ehci_hcd
+ehci_pci
+xhci_hcd
+xhci_pci
+uhci_hcd
+ohci_hcd
+ohci_pci
+iso9660

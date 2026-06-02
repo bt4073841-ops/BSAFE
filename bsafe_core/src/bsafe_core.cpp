@@ -9,6 +9,7 @@
 #include "../../bsafe/src/bsafe_recovery.h"
 #include "../../bsafe/src/bsafe_report.h"
 #include "../../bsafe/src/bsafe_repo.h"
+#include "../../bsafe/src/repo_recovery_escrow.h"
 #include "../../bsafe/src/schedule_plan_spec.h"
 // BENDOC Task 8e: propagate the current correlation id from the parent
 // process (service IPC scope, UpdaterService Scope, etc) into every CLI
@@ -21,6 +22,7 @@
 #include <filesystem>
 #include <fstream>
 #include <memory>
+#include <optional>
 #include <regex>
 #include <sstream>
 
@@ -762,6 +764,61 @@ bool ValidatePlanRunPrerequisites(const std::wstring& repo, const std::string& p
   return true;
 }
 
+void ResolveUncCredentials(const std::wstring& repo, const std::wstring& explicitUser,
+                           const std::wstring& explicitPass, const std::wstring& destinationName,
+                           std::wstring& outUser, std::wstring& outPass) {
+  outUser = explicitUser;
+  outPass = explicitPass;
+  if (!outUser.empty()) return;
+  if (!destinationName.empty()) {
+    if (Recovery::GetCredentialsForDestination(destinationName, outUser, outPass)) return;
+  }
+  if (repo.empty() || !IsUncPath(repo)) return;
+  const std::wstring shareRoot = UncShareRoot(repo);
+  if (!shareRoot.empty() && Recovery::GetCredentialsForShareRoot(shareRoot, outUser, outPass)) return;
+  if (Recovery::GetCredentialsForRepoPath(repo, outUser, outPass)) return;
+  Recovery::GetBackupCredentials(outUser, outPass);
+}
+
+RepoEncryptPasswordScope::RepoEncryptPasswordScope(const std::wstring& repo, const std::string& passwordUtf8) {
+  if (!passwordUtf8.empty()) {
+    Recovery::SetRepoPasswordSourceForBst(passwordUtf8);
+    active_ = true;
+    return;
+  }
+  std::wstring stored;
+  if (Recovery::GetRepoEncryptPassword(repo, stored) && !stored.empty()) {
+    Recovery::SetRepoPasswordSourceForBst(narrow_utf8(stored));
+    active_ = true;
+    SecureZeroMemory(stored.data(), stored.size() * sizeof(wchar_t));
+  }
+}
+
+RepoEncryptPasswordScope::~RepoEncryptPasswordScope() {
+  if (active_) Recovery::SetRepoPasswordSourceForBst("");
+}
+
+struct RepoCryptoUnlockScope::Impl {
+  std::optional<bsafe::recovery_escrow::UnlockScope> escrow;
+  std::unique_ptr<RepoEncryptPasswordScope> password;
+};
+
+RepoCryptoUnlockScope::RepoCryptoUnlockScope(const std::wstring& repo, const RepoCryptoUnlockParams& params) {
+  impl_ = std::make_unique<Impl>();
+  if (!params.escrowFilePath.empty()) {
+    std::string rpw = params.recoveryPasswordUtf8;
+    if (rpw.empty()) rpw = params.passwordUtf8;
+    if (rpw.size() < 8) throw std::runtime_error("Recovery passphrase must be at least 8 characters.");
+    impl_->escrow.emplace(fs::path(repo), fs::path(params.escrowFilePath), rpw, params.escrowBindingRepoPath);
+    active_ = true;
+    return;
+  }
+  impl_->password = std::make_unique<RepoEncryptPasswordScope>(repo, params.passwordUtf8);
+  active_ = impl_->password->active();
+}
+
+RepoCryptoUnlockScope::~RepoCryptoUnlockScope() = default;
+
 bool EnsureRepoConnected(const std::wstring& repo, const std::wstring& uncUser, const std::wstring& uncPassword) {
   if (!IsUncPath(repo)) return true;
   std::wstring shareRoot = UncShareRoot(repo);
@@ -981,10 +1038,13 @@ bool RecordBackupOutcomeToBst(const std::wstring& repo, const std::string& opera
 }
 
 std::string GetRecoverRepoPreviewJson(const std::wstring& repo, const std::wstring& uncUser,
-                                      const std::wstring& uncPassword) {
+                                      const std::wstring& uncPassword, const RepoCryptoUnlockParams& crypto) {
   std::ostringstream j;
   auto add = [&j](const char* key, const std::string& val) {
     if (val.empty()) return;
+    j << ",\"" << key << "\":\"" << json_escape_str(val) << '"';
+  };
+  auto addAlways = [&j](const char* key, const std::string& val) {
     j << ",\"" << key << "\":\"" << json_escape_str(val) << '"';
   };
   if (repo.empty()) {
@@ -998,7 +1058,24 @@ std::string GetRecoverRepoPreviewJson(const std::wstring& repo, const std::wstri
            "\"}";
   }
   fs::path repoRoot(repo);
+  std::unique_ptr<RepoCryptoUnlockScope> encScope;
+  try {
+    encScope = std::make_unique<RepoCryptoUnlockScope>(repo, crypto);
+  } catch (const std::exception& ex) {
+    return std::string("{\"ok\":false,\"error\":\"") + json_escape_str(ex.what()) + "\"}";
+  }
   j << "{\"ok\":true";
+  const bool encrypted = IsRepoEncrypted(repoRoot);
+  if (encrypted) {
+    addAlways("encrypted", "1");
+    const bool hasPw = HasRepoEncryptPassword(repo) || !crypto.passwordUtf8.empty() ||
+                       !crypto.recoveryPasswordUtf8.empty() || !crypto.escrowFilePath.empty();
+    addAlways("hasPassword", hasPw ? "1" : "0");
+    if (!crypto.escrowFilePath.empty()) addAlways("escrow", "1");
+    std::string xmlProbe;
+    const bool unlockOk = Recovery::ReadRepoDatabaseXml(repoRoot, xmlProbe) && xmlProbe.find("<bsafe>") != std::string::npos;
+    addAlways("unlockOk", unlockOk ? "1" : "0");
+  }
   Recovery::MachineDetails d;
   if (Recovery::LoadDetailsFromRepo(repoRoot, d)) {
     add("computerName", narrow_utf8(d.computerName));
@@ -1035,7 +1112,7 @@ std::string GetRecoverRepoPreviewJson(const std::wstring& repo, const std::wstri
 }
 
 std::string ListSnapshots(const std::wstring& repo, bool includeDisks, const std::wstring& uncUser,
-                          const std::wstring& uncPassword) {
+                          const std::wstring& uncPassword, const RepoCryptoUnlockParams& crypto) {
   std::ostringstream out;
   if (repo.empty()) return {};
   if (!EnsureRepoConnected(repo, uncUser, uncPassword)) {
@@ -1049,6 +1126,12 @@ std::string ListSnapshots(const std::wstring& repo, bool includeDisks, const std
   fs::path repoRoot(repo);
   std::error_code ec;
   if (!fs::exists(repoRoot, ec) || !fs::is_directory(repoRoot, ec)) return {};
+  std::unique_ptr<RepoCryptoUnlockScope> encScope;
+  try {
+    encScope = std::make_unique<RepoCryptoUnlockScope>(repo, crypto);
+  } catch (const std::exception& ex) {
+    return std::string("LIST_ERROR\t") + ex.what() + "\n";
+  }
   fs::path manDir = RepoManifestsDir(repoRoot);
   std::vector<fs::path> manifests;
   if (fs::exists(manDir, ec)) {
@@ -1199,10 +1282,16 @@ std::string ListLocalMountedVolumesJson() {
 }
 
 std::string ListDiskVolumes(const std::wstring& repo, const std::string& bdmFilename, const std::wstring& uncUser,
-                            const std::wstring& uncPassword) {
+                            const std::wstring& uncPassword, const RepoCryptoUnlockParams& crypto) {
   if (repo.empty() || bdmFilename.empty()) return {};
   if (!EnsureRepoConnected(repo, uncUser, uncPassword)) return {};
   fs::path repoRoot(repo);
+  std::unique_ptr<RepoCryptoUnlockScope> encScope;
+  try {
+    encScope = std::make_unique<RepoCryptoUnlockScope>(repo, crypto);
+  } catch (...) {
+    return {};
+  }
   fs::path disksDir = RepoDisksDir(repoRoot);
   fs::path safeBdm = fs::path(bdmFilename).filename();
   if (safeBdm.empty() || safeBdm.native() == L"." || safeBdm.native() == L"..") return {};

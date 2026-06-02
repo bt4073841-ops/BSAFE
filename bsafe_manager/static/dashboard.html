@@ -510,6 +510,44 @@
   <div class="mtab-panel" id="mtabRecover">
     <div class="agent-breadcrumb-bar" aria-label="Recovery navigation"><span id="recoverCrumb"><span class="bc-current">Recover</span></span></div>
     <div id="recoverWsBanner" class="panel-card" style="display:none;margin-bottom:1rem" role="status" aria-live="polite"></div>
+    <div id="recoverFlowBanner" class="recover-flow-banner panel-card" style="display:none;margin-bottom:1rem" role="navigation" aria-label="Recovery progress"></div>
+    <p id="recoverFlowStatus" class="recover-flow-status detail" style="display:none;margin:-0.5rem 0 1rem" aria-live="polite"></p>
+
+    <div id="recoverUnlockPanel" class="recover-unlock-panel panel-card" style="display:none;margin-bottom:1rem" role="region" aria-labelledby="recoverUnlockTitle">
+      <h3 id="recoverUnlockTitle" style="margin:0 0 .35rem">Encrypted repository</h3>
+      <p class="detail" style="margin-bottom:.75rem">This folder contains <code>bsafe.bse</code>. Enter the backup encryption password to browse files and extract data. Snapshot names may appear before unlock; file browse needs the password.</p>
+      <div class="form-grid" style="max-width:36rem">
+        <div class="form-row"><label for="recoverBrowseEncryptPw">Repository password</label><div class="pw-wrap"><input type="password" id="recoverBrowseEncryptPw" autocomplete="off" placeholder="Same password as the backup plan" onkeydown="if(event.key==='Enter'){event.preventDefault();recoverTryUnlockPassword();}"></div></div>
+      </div>
+      <div style="display:flex;gap:.5rem;flex-wrap:wrap;margin-top:.75rem;align-items:center">
+        <button type="button" class="btn btn-primary btn-sm" onclick="recoverTryUnlockPassword()">Unlock &amp; continue</button>
+        <button type="button" class="btn btn-ghost btn-sm" onclick="recoverSaveEncryptPasswordToAgent()" title="Store in Windows Credential Manager on the agent">Save to agent</button>
+      </div>
+      <p id="recoverRepoEncryptCredNote" class="detail" style="margin:.65rem 0 0;line-height:1.45;display:none"></p>
+      <div id="recoverUnlockMsg" style="margin-top:.5rem"></div>
+      <div class="recover-escrow-block" style="margin-top:1rem;padding-top:1rem;border-top:1px solid var(--border)">
+        <h4 style="margin:0 0 .35rem;font-size:.95rem">Lost repository password? Use recovery escrow</h4>
+        <p class="detail" style="margin-bottom:.65rem">From the agent: <strong>Manage &gt; Recovery kit</strong> or <code>recovery-kit escrow-create</code>. You need the offline <code>.bsescrow</code> file and the separate <strong>recovery passphrase</strong> (not the repo password).</p>
+        <div class="form-grid" style="max-width:42rem">
+          <div class="form-row"><label for="recoverEscrowPath">Escrow file on agent</label>
+            <div style="display:flex;gap:.4rem;flex-wrap:wrap;align-items:center">
+              <input type="text" id="recoverEscrowPath" class="recover-path-input" style="flex:1;min-width:160px" autocomplete="off" placeholder="Path on the agent, e.g. D:\Escrow\repo.bsescrow">
+              <button type="button" class="btn btn-ghost btn-sm" onclick="recoverBrowseEscrowOnAgent()">Browse agent</button>
+            </div>
+          </div>
+          <div class="form-row"><label>Escrow file on this PC</label>
+            <div style="display:flex;gap:.4rem;flex-wrap:wrap;align-items:center">
+              <input type="file" id="recoverEscrowFileUpload" accept=".bsescrow,application/octet-stream" onchange="recoverOnEscrowFileUpload(this)">
+              <button type="button" class="btn btn-ghost btn-sm" onclick="recoverClearEscrowUpload()">Clear upload</button>
+              <span id="recoverEscrowUploadLabel" class="detail" style="margin:0"></span>
+            </div>
+          </div>
+          <div class="form-row"><label for="recoverEscrowRecoveryPw">Recovery passphrase</label><div class="pw-wrap"><input type="password" id="recoverEscrowRecoveryPw" autocomplete="off" placeholder="From escrow-create (envelope passphrase)" onkeydown="if(event.key==='Enter'){event.preventDefault();recoverTryUnlockPassword();}"></div></div>
+          <div class="form-row"><label for="recoverEscrowBinding">Binding path override (optional)</label><input type="text" id="recoverEscrowBinding" autocomplete="off" placeholder="Credential-normalized repo key from recovery_kit.txt if path changed"></div>
+        </div>
+        <p class="detail" style="margin:.65rem 0 0">Escrow unlock is sent with each browse request for this session (it is not stored on the agent like the repo password).</p>
+      </div>
+    </div>
 
     <div id="rcvHome">
       <div class="panel-card" style="margin-bottom:1.25rem">
@@ -551,7 +589,7 @@
       <h3 class="agent-landing-title" style="margin:0">Browse &amp; snapshot</h3>
       <button type="button" class="btn btn-ghost btn-sm" onclick="rcvShowView('home')">Back</button>
     </div>
-    <p class="agent-landing-sub" style="margin-bottom:1rem">Use <strong>Browse repository</strong> to open the on-agent browser, find <code>bsafe.bst</code> or the backup folder, then pick a snapshot. Credentials for a UNC path are in the browse dialog under SMB sign-in.</p>
+    <p class="agent-landing-sub" style="margin-bottom:1rem">Use <strong>Browse repository</strong> to pick the backup folder (or <code>bsafe.bst</code> / <code>bsafe.bse</code>). The steps banner shows progress. For UNC paths, use <strong>SMB sign-in</strong> in the browse dialog.</p>
 
     <div class="panel-card" style="margin-bottom:1rem">
       <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:.5rem">
@@ -582,15 +620,15 @@
 
     <div class="panel-card recover-browser-card">
       <h3>Backups on this agent</h3>
-      <p class="detail">If the list is empty or the repo path is unknown, click <strong>Browse repository</strong> on the agent, select the folder that contains <code>bsafe.bst</code> (or pick that file). Then refresh to load snapshots. Pick a volume snapshot (.bsm) to open the file browser; pick a disk snapshot (.bdm) to see volumes inside it.</p>
+      <p class="detail">After you open a repository, snapshots load here automatically. Click a <strong>volume</strong> row (.bsm) to open the file browser below, or a <strong>disk</strong> row (.bdm) to see volumes inside it.</p>
       <div class="recover-toolbar" style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:.5rem">
         <div style="display:flex;align-items:center;gap:.5rem;flex-wrap:wrap">
-          <button type="button" class="btn btn-primary btn-sm" onclick="recoverBrowsePickRepository()" title="Browse drives and shares on the agent; set repo from bsafe.bst or backup folder">Browse repository…</button>
+          <button type="button" class="btn btn-primary btn-sm" onclick="recoverBrowsePickRepository()" title="Browse drives and shares on the agent; set repo from bsafe.bst, bsafe.bse, or backup folder">Browse repository…</button>
           <span id="recoverSnapHint" class="detail" style="color:var(--muted)"></span>
         </div>
         <button type="button" class="btn btn-ghost btn-sm" onclick="loadRemoteSnapshots()">Refresh list</button>
       </div>
-      <div id="remoteSnapshotsContent" class="recover-table-wrap detail">Open this tab or click Refresh list to load snapshots.</div>
+      <div id="remoteSnapshotsContent" class="recover-table-wrap detail"><span class="detail" style="color:var(--muted)">Open a repository to load snapshots.</span></div>
     </div>
 
     <div class="panel-card recover-browser-card" id="diskVolumesPanel" style="display:none">
@@ -611,11 +649,6 @@
       <div class="form-grid" style="margin-top:.75rem">
         <div class="form-row"><label>Location (stored credentials)</label>
           <select id="recoverBrowseDestSelect"><option value="">Default repo path</option></select></div>
-        <div class="form-row"><label>Encryption password</label><div class="pw-wrap"><input type="password" id="recoverBrowseEncryptPw" autocomplete="off" placeholder="Often empty if backup plan saved it"></div></div>
-        <div class="form-row" style="grid-column:1/-1;display:flex;flex-wrap:wrap;align-items:flex-start;gap:.5rem;justify-content:space-between">
-          <p id="recoverRepoEncryptCredNote" class="detail" style="margin:0;flex:1;min-width:12rem;line-height:1.45;display:none"></p>
-          <button type="button" class="btn btn-ghost btn-sm" style="flex-shrink:0" onclick="recoverSaveEncryptPasswordToAgent()" title="Windows Credential Manager (Local Machine)">Save to agent…</button>
-        </div>
         <div class="form-row"><label for="recoverExtractOutPath">Extract to (on agent)</label>
           <div class="input-with-browse">
             <input type="text" id="recoverExtractOutPath" class="recover-path-input" style="max-width:none;width:100%" placeholder="e.g. C:\\Temp\\restored-file.docx" autocomplete="off">

@@ -70,11 +70,25 @@ for f in \
   /etc/systemd/system/bsafe-gui-teardown.service \
   /etc/systemd/system/bsafe-graphical-vt.service \
   /etc/systemd/system/bsafe-usb-automount@.service \
+  /etc/systemd/system/bsafe-usb-automount-ready.service \
+  /etc/systemd/system/bsafe-touchpad-enable.service \
+  /etc/systemd/system/bsafe-deferred-storage.service \
+  /etc/systemd/system/iwd.service.d/50-bsafe-resolvconf.conf \
   /etc/systemd/system/lightdm.service.d/bsafe-after-web.conf; do
   [ -f "$f" ] && chmod 0644 "$f"
 done
 [ -f /etc/udev/rules.d/99-bsafe-usb-automount.rules ] && chmod 0644 /etc/udev/rules.d/99-bsafe-usb-automount.rules
+[ -f /etc/udev/udev.conf.d/99-bsafe-event-timeout.conf ] && chmod 0644 /etc/udev/udev.conf.d/99-bsafe-event-timeout.conf
+[ -f /etc/modprobe.d/bsafe-laptop-compat.conf ] && chmod 0644 /etc/modprobe.d/bsafe-laptop-compat.conf
+[ -f /etc/modprobe.d/bsafe-nvme-boot.conf ] && chmod 0644 /etc/modprobe.d/bsafe-nvme-boot.conf
+[ -f /etc/initramfs-tools/conf.d/zz-bsafe-fast-initramfs.conf ] && chmod 0644 /etc/initramfs-tools/conf.d/zz-bsafe-fast-initramfs.conf
+[ -f /etc/initramfs-tools/modules.d/bsafe-live ] && chmod 0644 /etc/initramfs-tools/modules.d/bsafe-live
+[ -f /etc/modules-load.d/bsafe-touchpad.conf ] && chmod 0644 /etc/modules-load.d/bsafe-touchpad.conf
+[ -f /etc/X11/xorg.conf.d/70-bsafe-touchpad.conf ] && chmod 0644 /etc/X11/xorg.conf.d/70-bsafe-touchpad.conf
+[ -f /etc/systemd/network/10-bsafe-wired.network ] && chmod 0644 /etc/systemd/network/10-bsafe-wired.network
 [ -f /etc/sysctl.d/99-bsafe-userns.conf ] && chmod 0644 /etc/sysctl.d/99-bsafe-userns.conf
+chmod 0755 /usr/local/sbin/bsafe-deferred-storage 2>/dev/null || true
+chmod 0755 /usr/local/sbin/bsafe-touchpad-enable 2>/dev/null || true
 # systemd and POSIX sh reject carriage returns; strip CRLF if includes were edited on Windows.
 for f in \
   /etc/systemd/system/bsafe-recovery-web.service \
@@ -82,11 +96,24 @@ for f in \
   /etc/systemd/system/bsafe-gui-teardown.service \
   /etc/systemd/system/bsafe-graphical-vt.service \
   /etc/systemd/system/bsafe-usb-automount@.service \
+  /etc/systemd/system/bsafe-usb-automount-ready.service \
+  /etc/systemd/system/bsafe-touchpad-enable.service \
+  /etc/systemd/system/bsafe-deferred-storage.service \
+  /etc/systemd/system/iwd.service.d/50-bsafe-resolvconf.conf \
   /etc/systemd/system/lightdm.service.d/bsafe-after-web.conf \
   /etc/systemd/logind.conf.d/bsafe.conf \
   /etc/sysctl.d/99-bsafe-userns.conf \
   /etc/sudoers.d/bsafe-live \
   /etc/udev/rules.d/99-bsafe-usb-automount.rules \
+  /etc/udev/udev.conf.d/99-bsafe-event-timeout.conf \
+  /etc/modprobe.d/bsafe-laptop-compat.conf \
+  /etc/modprobe.d/bsafe-touchpad.conf \
+  /etc/modprobe.d/bsafe-nvme-boot.conf \
+  /etc/modules-load.d/bsafe-touchpad.conf \
+  /etc/X11/xorg.conf.d/70-bsafe-touchpad.conf \
+  /etc/systemd/network/10-bsafe-wired.network \
+  /usr/local/sbin/bsafe-touchpad-enable \
+  /usr/local/sbin/bsafe-deferred-storage \
   /usr/local/sbin/bsafe-usb-automount \
   /usr/local/sbin/bsafe-wait-recovery-web.sh \
   /usr/local/sbin/bsafe-boot-milestones.sh \
@@ -107,6 +134,13 @@ done
 if [ -f /etc/iwd/main.conf ]; then
   sed -i 's/\r$//' /etc/iwd/main.conf 2>/dev/null || true
   chmod 0644 /etc/iwd/main.conf 2>/dev/null || true
+fi
+# resolvconf must be able to update /etc/resolv.conf when iwd completes DHCP.
+if command -v resolvconf >/dev/null 2>&1; then
+  mkdir -p /etc/resolvconf/resolv.conf.d /run/resolvconf 2>/dev/null || true
+  if [ ! -e /etc/resolv.conf ] || [ ! -L /etc/resolv.conf ]; then
+    ln -sf /run/resolvconf/resolv.conf /etc/resolv.conf 2>/dev/null || true
+  fi
 fi
 # Match WinPE-style Openbox chrome (usr/share/themes/Bsafe). The shipped rc.xml under
 # config/includes already declares <name>Bsafe</name>, the WinPE 1040x620 window rules,
@@ -267,8 +301,10 @@ if [ -f /etc/systemd/system/bsafe-boot-milestones.service ]; then
   }
 fi
 if command -v update-initramfs >/dev/null 2>&1; then
+  # lb_chroot_hacks also runs update-initramfs; MODULES=dep (Ubuntu driver-policy) fails in chroot.
   if ! update-initramfs -u -k all; then
-    echo "9999-bsafe.chroot: WARNING: update-initramfs -u -k all failed" >&2
+    echo "9999-bsafe.chroot: ERROR: update-initramfs -u -k all failed (check zz-bsafe-fast-initramfs.conf MODULES=list)" >&2
+    exit 1
   fi
 fi
 # Power off / reboot for the web UI is granted via polkit (99-bsafe-recovery.rules), not sudoers.
@@ -323,7 +359,22 @@ printf '%s\n' "BSAFE recovery Linux live image. Expect: /usr/bin/bsafe-recovery 
   echo "/etc/systemd/logind.conf.d/bsafe.conf"
   echo "/etc/sysctl.d/99-bsafe-userns.conf"
   echo "/etc/udev/rules.d/99-bsafe-usb-automount.rules"
+  echo "/etc/udev/udev.conf.d/99-bsafe-event-timeout.conf"
+  echo "/etc/modprobe.d/bsafe-laptop-compat.conf"
+  echo "/etc/modprobe.d/bsafe-touchpad.conf"
+  echo "/etc/modprobe.d/bsafe-nvme-boot.conf"
+  echo "/etc/initramfs-tools/conf.d/zz-bsafe-fast-initramfs.conf"
+  echo "/etc/initramfs-tools/modules.d/bsafe-live"
+  echo "/etc/systemd/system/bsafe-deferred-storage.service"
+  echo "/usr/local/sbin/bsafe-deferred-storage"
+  echo "/etc/modules-load.d/bsafe-touchpad.conf"
+  echo "/etc/X11/xorg.conf.d/70-bsafe-touchpad.conf"
+  echo "/etc/systemd/network/10-bsafe-wired.network"
+  echo "/etc/systemd/system/iwd.service.d/50-bsafe-resolvconf.conf"
+  echo "/etc/systemd/system/bsafe-touchpad-enable.service"
+  echo "/usr/local/sbin/bsafe-touchpad-enable"
   echo "/etc/systemd/system/bsafe-usb-automount@.service"
+  echo "/etc/systemd/system/bsafe-usb-automount-ready.service"
   echo "/usr/local/sbin/bsafe-usb-automount"
   echo "/usr/local/sbin/bsafe-wifi-status"
   echo "/usr/bin/bsafe-diag"
@@ -409,8 +460,12 @@ mkdir -p /var/lib/AccountsService/users
 printf '%s\n' '[User]' 'SystemAccount=false' 'XSession=bsafe-recovery' > /var/lib/AccountsService/users/user
 chmod 0644 /var/lib/AccountsService/users/user
 
-# Order: iwd before user-facing UI; graphical vt last.
+# Order: wired DHCP (networkd), Wi-Fi (iwd), touchpad, then user-facing UI.
+systemctl enable systemd-networkd.service 2>/dev/null || true
 systemctl enable iwd.service
+systemctl enable bsafe-deferred-storage.service
+systemctl enable bsafe-touchpad-enable.service
+systemctl enable bsafe-usb-automount-ready.service
 systemctl enable bsafe-recovery-web.service
 systemctl enable bsafe-gui-teardown.service
 

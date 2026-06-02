@@ -57,8 +57,9 @@ If boot still goes black:
   BIOS/isolinux: highlight "Live", press Tab, append: nomodeset
   UEFI/GRUB:     press e, append: nomodeset, then boot with Ctrl+X/F10
 
-For repeatable tests, rebuild with:
-  export BSAFE_SAFE_GRAPHICS_DEFAULT=1
+For repeatable tests, rebuild with (defaults already include nomodeset):
+  export BSAFE_LAPTOP_COMPAT=1
+  export BSAFE_LIVE_BOOT_VERBOSE=1
 EOF
 fi
 exec "$Q" \

@@ -1,0 +1,8 @@
+# Wired Ethernet only (iwd owns Wi-Fi). Gives cable DHCP without touching wlan*.
+[Match]
+Type=ether
+Name=eth* enp* ens* eno*
+
+[Network]
+DHCP=ipv4
+LinkLocalAddressing=ipv6

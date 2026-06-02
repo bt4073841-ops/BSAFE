@@ -4846,17 +4846,21 @@ onClick("net-eap-go", async () => {
 
   const started = Date.now();
   const stepTimer = setInterval(() => {
+    const elapsed = Date.now() - started;
     const msgs = [
-      "Authenticating with RADIUS server…",
-      "EAP exchange in progress…",
-      "Waiting for access-accept from RADIUS…",
-      "Authenticated. Requesting IP via DHCP…",
-      "Still waiting for DHCP…",
+      { after: 0, sub: "Writing EAP profile and authenticating with RADIUS server…" },
+      { after: 12000, sub: "EAP exchange in progress…" },
+      { after: 28000, sub: "Waiting for access-accept from RADIUS…" },
+      { after: 50000, sub: "Authenticated. Requesting IP via DHCP…" },
+      { after: 70000, sub: "Still waiting for DHCP (trying dhclient if needed)…" },
     ];
-    const idx = Math.min(msgs.length - 1, Math.floor((Date.now() - started) / 8000));
+    let sub = msgs[0].sub;
+    for (const m of msgs) {
+      if (elapsed >= m.after) sub = m.sub;
+    }
     showWifiProgress({
       title: `Connecting to ${ssid} (802.1X)…`,
-      sub: msgs[idx],
+      sub,
       kind: "pending",
       actions: [{ label: "Cancel", onClick: () => { clearInterval(stepTimer); hideWifiProgress(); } }],
     });
