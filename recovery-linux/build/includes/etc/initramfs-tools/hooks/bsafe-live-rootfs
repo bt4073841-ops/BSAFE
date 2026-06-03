@@ -1,0 +1,31 @@
+#!/bin/sh
+# BSAFE: ensure live-root + USB block modules are in the initramfs when MODULES=list.
+# manual_add_modules also pulls module dependencies (plain /etc/initramfs-tools/modules lines do not).
+PREREQ=""
+prereqs()
+{
+	echo "$PREREQ"
+}
+
+case $1 in
+prereqs)
+	prereqs
+	exit 0
+	;;
+esac
+
+. /usr/share/initramfs-tools/hook-functions
+
+for mod in \
+	loop squashfs overlay isofs vfat fat \
+	usb-storage uas sd_mod sr_mod \
+	scsi_mod libata \
+	ehci_hcd ehci_pci xhci_hcd xhci_pci uhci_hcd ohci_hcd ohci_pci
+do
+	manual_add_modules "$mod"
+done
+for mod in usb-storage uas isofs overlay ehci_hcd xhci_hcd; do
+	force_load "$mod"
+done
+
+exit 0

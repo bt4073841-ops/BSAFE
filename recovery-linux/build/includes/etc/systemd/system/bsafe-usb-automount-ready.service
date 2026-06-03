@@ -1,0 +1,21 @@
+[Unit]
+Description=Enable BSAFE USB automount after live boot udev settles
+# live-boot waits for an empty udev queue during early init. Firing
+# bsafe-usb-automount@.service from udev for every USB block device (including
+# the boot stick itself) can keep that queue busy and trigger:
+#   "Timed out for waiting the udev queue being empty"
+# on HP and other laptops with many USB endpoints. Defer hotplug automount
+# until live-config has finished, then re-trigger block devices so already-
+# plugged backup sticks still appear under /media/bsafe.
+After=live-config.service
+Before=bsafe-recovery-web.service
+DefaultDependencies=no
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/bin/touch /run/bsafe-usb-automount-enabled
+ExecStart=/usr/bin/udevadm trigger --subsystem-match=block --action=change
+
+[Install]
+WantedBy=multi-user.target

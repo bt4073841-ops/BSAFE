@@ -44,6 +44,10 @@ public partial class MainWindow : Window
     private CancellationTokenSource? _ipcNotifyCts;
     private readonly Dictionary<string, Border> _sections = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, Button> _navButtons = new(StringComparer.OrdinalIgnoreCase);
+    private StackPanel? _topBarNavRow;
+    private StackPanel? _topBarStatusArea;
+    private UIElement? _topBarLogo;
+    private Border? _topBarHost;
     private readonly Grid _sectionHost = new();
     // BENDOC Task 2 scaffolding. The view model mirrors _sections in
     // declarative form so future XAML-based chrome can bind to it. Today
@@ -189,7 +193,13 @@ public partial class MainWindow : Window
         StartupSequenceAsync().FireAndForget("MainWindow startup sequence");
 
         if (!BsafeUiMode.IsRecoveryMedia)
-            Loaded += (_, _) => LoadPersistedEventsFromDisk();
+        {
+            Loaded += (_, _) =>
+            {
+                LoadPersistedEventsFromDisk();
+                UpdateTopBarNavBudget();
+            };
+        }
 
         Closed += (_, _) =>
         {
@@ -349,6 +359,34 @@ public partial class MainWindow : Window
         }
 
         return logoImage;
+    }
+
+    /// <summary>
+    /// Caps nav tab width so license/manager pills on the right stay fully visible.
+    /// </summary>
+    private void UpdateTopBarNavBudget()
+    {
+        if (_topBarHost == null || _topBarNavRow == null || _topBarStatusArea == null || _topBarLogo == null)
+            return;
+        if (_topBarHost.ActualWidth <= 0)
+            return;
+
+        var pad = _topBarHost.Padding;
+        var inner = _topBarHost.ActualWidth - pad.Left - pad.Right;
+
+        _topBarStatusArea.Measure(new System.Windows.Size(double.PositiveInfinity, double.PositiveInfinity));
+        _topBarLogo.Measure(new System.Windows.Size(double.PositiveInfinity, double.PositiveInfinity));
+
+        var statusW = _topBarStatusArea.Visibility == Visibility.Visible
+            ? _topBarStatusArea.DesiredSize.Width + _topBarStatusArea.Margin.Left + _topBarStatusArea.Margin.Right
+            : 0;
+        var logoW = _topBarLogo.DesiredSize.Width;
+        if (_topBarLogo is FrameworkElement logoFe)
+            logoW += logoFe.Margin.Left + logoFe.Margin.Right;
+
+        var navMargin = _topBarNavRow.Margin;
+        var navBudget = inner - statusW - logoW - navMargin.Left - navMargin.Right;
+        _topBarNavRow.MaxWidth = Math.Max(0, navBudget);
     }
 
     // BENDOC Task 6 phase 2: see PortalWebsite block above. This
@@ -618,26 +656,14 @@ public partial class MainWindow : Window
             root.Background = new SolidColorBrush(System.Windows.Media.Color.FromArgb(255, 16, 18, 36));
         }
 
-        // Top-bar layout. Four columns:
-        //   0  Auto   logo
-        //   1  Auto   nav row (always gets its natural width so all
-        //              tabs are visible; previous layout gave this a
-        //              * star and the status pills' Auto column would
-        //              squeeze it whenever the manager error message
-        //              became long, pushing every nav button except
-        //              "Backup" off-screen)
-        //   2  *      flexible spacer
-        //   3  Auto   status pills (license + manager) -- pills clamp
-        //              their text width below so this column cannot
-        //              run away again even when reading a long error
-        var topBar = new Grid();
-        topBar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        topBar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        topBar.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        topBar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        // Top-bar layout: DockPanel keeps license/manager pills pinned to
+        // the right with symmetric padding; nav tabs fill the middle and
+        // are width-capped in UpdateTopBarNavBudget so status never clips.
+        var topBar = new DockPanel { LastChildFill = true };
 
         var topBarLogo = BuildTopBarBannerImage();
-        Grid.SetColumn(topBarLogo, 0);
+        _topBarLogo = topBarLogo;
+        DockPanel.SetDock(topBarLogo, Dock.Left);
         topBar.Children.Add(topBarLogo);
         if (BsafeUiMode.IsRecoveryMedia)
         {
@@ -648,11 +674,18 @@ public partial class MainWindow : Window
             var powerRow = BuildRecoveryPowerButtons();
             if (powerRow is FrameworkElement powerFe)
                 powerFe.HorizontalAlignment = System.Windows.HorizontalAlignment.Right;
-            Grid.SetColumn(powerRow, 3);
+            DockPanel.SetDock(powerRow, Dock.Right);
             topBar.Children.Add(powerRow);
         }
 
-        var navRow = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(28, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
+        var navRow = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Margin = new Thickness(20, 0, 8, 0),
+            VerticalAlignment = VerticalAlignment.Center,
+            ClipToBounds = true
+        };
+        _topBarNavRow = navRow;
         if (BsafeUiMode.IsRecoveryMedia)
         {
             // BENDOC Task 6 phase 4: nav layout differs per host.
@@ -677,65 +710,60 @@ public partial class MainWindow : Window
             navRow.Children.Add(NavBtn("output", "Logs"));
             navRow.Children.Add(NavBtn("about", "About"));
         }
-        Grid.SetColumn(navRow, 1);
+        if (!BsafeUiMode.IsRecoveryMedia)
+        {
+            var statusArea = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(12, 0, 0, 0)
+            };
+            _topBarStatusArea = statusArea;
+            // Clamp badge text; full strings stay in tooltips.
+            _topBarLicenseText.MaxWidth = 168;
+            _topBarLicenseText.TextTrimming = TextTrimming.CharacterEllipsis;
+            _topBarLicenseText.TextWrapping = TextWrapping.NoWrap;
+            _managedStatusText.MaxWidth = 220;
+            _managedStatusText.TextTrimming = TextTrimming.CharacterEllipsis;
+            _managedStatusText.TextWrapping = TextWrapping.NoWrap;
+            _licenseStatusBadge.Padding = new Thickness(10, 5, 10, 5);
+            _licenseStatusBadge.CornerRadius = new CornerRadius(6);
+            _licenseStatusBadge.BorderThickness = new Thickness(1);
+            _licenseStatusBadge.Child = _licenseStatusText;
+            ApplyLicenseStatusVisual("unknown");
+            _managedStatusBadge.Padding = new Thickness(8, 4, 8, 4);
+            _managedStatusBadge.Margin = new Thickness(8, 0, 0, 0);
+            _managedStatusBadge.CornerRadius = new CornerRadius(6);
+            _managedStatusBadge.BorderThickness = new Thickness(1);
+            _managedStatusBadge.Child = _managedStatusText;
+            _managedStatusBadge.Visibility = Visibility.Collapsed;
+            _topBarLicenseBadge.Padding = new Thickness(8, 4, 8, 4);
+            _topBarLicenseBadge.CornerRadius = new CornerRadius(6);
+            _topBarLicenseBadge.BorderThickness = new Thickness(1);
+            _topBarLicenseBadge.Child = _topBarLicenseText;
+            statusArea.Children.Add(_topBarLicenseBadge);
+            statusArea.Children.Add(_managedStatusBadge);
+            DockPanel.SetDock(statusArea, Dock.Right);
+            topBar.Children.Add(statusArea);
+        }
+
         topBar.Children.Add(navRow);
 
-        var statusArea = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
-        // Clamp the badge texts so a long manager error message can
-        // never grow the status column wider than this; the full text
-        // still surfaces via the tooltip set in RefreshManagerStatusAsync /
-        // ApplyTopBarLicenseVisual. 280 px gives roughly 50-60 chars
-        // of ellipsised "Manager: connecting... - HTTP 401: Agent ..."
-        // which is enough for an at-a-glance status while keeping every
-        // navigation tab visible at 1024 px width.
-        _topBarLicenseText.MaxWidth = 200;
-        _topBarLicenseText.TextTrimming = TextTrimming.CharacterEllipsis;
-        _topBarLicenseText.TextWrapping = TextWrapping.NoWrap;
-        _managedStatusText.MaxWidth = 280;
-        _managedStatusText.TextTrimming = TextTrimming.CharacterEllipsis;
-        _managedStatusText.TextWrapping = TextWrapping.NoWrap;
-        _licenseStatusBadge.Padding = new Thickness(10, 5, 10, 5);
-        _licenseStatusBadge.CornerRadius = new CornerRadius(6);
-        _licenseStatusBadge.BorderThickness = new Thickness(1);
-        _licenseStatusBadge.Child = _licenseStatusText;
-        ApplyLicenseStatusVisual("unknown");
-        _managedStatusBadge.Padding = new Thickness(8, 4, 8, 4);
-        _managedStatusBadge.CornerRadius = new CornerRadius(6);
-        _managedStatusBadge.BorderThickness = new Thickness(1);
-        _managedStatusBadge.Child = _managedStatusText;
-        _managedStatusBadge.Visibility = Visibility.Collapsed;
-        _topBarLicenseBadge.Padding = new Thickness(8, 4, 8, 4);
-        _topBarLicenseBadge.CornerRadius = new CornerRadius(6);
-        _topBarLicenseBadge.BorderThickness = new Thickness(1);
-        _topBarLicenseBadge.Child = _topBarLicenseText;
-        statusArea.Children.Add(_topBarLicenseBadge);
-        statusArea.Children.Add(_managedStatusBadge);
-        if (BsafeUiMode.IsRecoveryMedia)
-        {
-            // BENDOC Task 6 phase 4: recovery has no license / no
-            // manager so the right-hand status badges have nothing
-            // meaningful to show; hide them entirely.
-            statusArea.Visibility = Visibility.Collapsed;
-        }
-        Grid.SetColumn(statusArea, 3);
-        topBar.Children.Add(statusArea);
-
         // BENDOC Task 6 phase 4: top bar padding/background differ
-        // because the recovery host reserves the right-hand slot for
-        // power buttons (so no extra right padding needed) and uses
-        // a semi-transparent background that lets the splash fade
-        // away cleanly.
+        // because the recovery host uses a semi-transparent background
+        // that lets the splash fade away cleanly.
         var topBarBorder = new Border
         {
-            Padding = BsafeUiMode.IsRecoveryMedia
-                ? new Thickness(24, 20, 24, 20)
-                : new Thickness(24, 20, 140, 20),
+            Padding = new Thickness(24, 20, 24, 20),
             Background = BsafeUiMode.IsRecoveryMedia
                 ? new SolidColorBrush(System.Windows.Media.Color.FromArgb(236, 22, 25, 48))
                 : new SolidColorBrush(System.Windows.Media.Color.FromArgb(255, 22, 25, 48)),
             BorderThickness = new Thickness(0),
             Child = topBar
         };
+        _topBarHost = topBarBorder;
+        if (!BsafeUiMode.IsRecoveryMedia)
+            topBarBorder.SizeChanged += (_, _) => UpdateTopBarNavBudget();
         Grid.SetRow(topBarBorder, 0);
         root.Children.Add(topBarBorder);
 

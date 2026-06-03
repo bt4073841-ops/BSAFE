@@ -97,8 +97,10 @@ LB_HELP="$(lb config --help 2>&1 || true)"
 # Kernel cmdline for the live session:
 #   - default: quiet + splash + Plymouth (same artwork as greeter / feh); minimal console text
 #   - BSAFE_LIVE_BOOT_VERBOSE=1: noplymouth + noisy status (debug hangs)
+#   - BSAFE_LAPTOP_COMPAT=1 (default): nomodeset, HP timer/USB tokens, live-media-delay, NVMe APST off
+#   - BSAFE_LAPTOP_COMPAT=0: drop laptop cmdline tokens (QEMU/dev only)
 #   - BSAFE_BOOT_THEME=1: legacy no-op (same default cmdline as before this knob was folded in)
-# Optional: BSAFE_BOOTAPPEND_EXTRA='nomodeset'
+# Optional: BSAFE_BOOTAPPEND_EXTRA='acpi_osi=Linux'
 bsafe_bootappend_live() {
   local mid v
   if [ "${BSAFE_LIVE_BOOT_VERBOSE:-0}" = "1" ]; then
@@ -120,9 +122,20 @@ bsafe_bootappend_live() {
   # Default: no console=ttyS0 (that makes the VGA console idle in QEMU until X; use
   # BSAFE_LIVE_SERIAL_CONSOLE=1 for serial-only debugging).
   v="boot=live components ${mid} username=user hostname=bsafe-live"
+  # Cap udev worker hangs during live-boot init (HP USB boot). 25s per stuck worker;
+  # boot continues after timeout instead of waiting for the kernel default (~180s).
+  v="${v} rd.udev.event_timeout=25 udev.event_timeout=25"
   # Optional: make the default entry QEMU-friendly (simple KMS path).
   if [ "${BSAFE_SAFE_GRAPHICS_DEFAULT:-0}" = "1" ]; then
     v="${v} nomodeset"
+  fi
+  # Laptop USB boot: graphics/timers/USB medium scan. Does not change userspace udev automount
+  # (still gated by bsafe-usb-automount-ready.service). Set BSAFE_LAPTOP_COMPAT=0 for QEMU-only builds.
+  if [ "${BSAFE_LAPTOP_COMPAT:-1}" = "1" ]; then
+    v="${v} nomodeset i8042.noloop modprobe.blacklist=ucsi_ccg modprobe.blacklist=i2c_nvidia_gpu"
+    v="${v} tsc=unstable hpet=disable processor.max_cstate=1"
+    v="${v} live-media-delay=8 rootdelay=5"
+    v="${v} nvme_core.default_ps_max_latency_us=0 pcie_aspm=off"
   fi
   if [ "${BSAFE_LIVE_SERIAL_CONSOLE:-0}" = "1" ]; then
     v="${v} console=ttyS0"

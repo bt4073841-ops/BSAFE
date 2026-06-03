@@ -72,6 +72,26 @@ sudo ./build-debian-live.sh
 
 **Dell laptop, black screen, but an LED lights up on a function key (often around F5):** on many Latitudes that key is **keyboard backlight** (or another **Dell WMI** LED). If it flips on while the panel stays black, the **kernel and ACPI are often already running**; try an **external HDMI or USB‑C display**, **BIOS** hybrid vs discrete graphics, then a rebuild with **`BSAFE_BOOTAPPEND_EXTRA='nomodeset acpi_osi=Linux'`**. **Nvidia‑Optimus** machines sometimes need **`nomodeset modprobe.blacklist=nouveau`** for a first boot test only.
 
+**Boot stops with `Timed out for waiting the udev queue being empty` (common on HP / busy USB laptops):** the live image used to start **`bsafe-usb-automount@`** from udev for every USB block device during early init, including the boot stick, which keeps the udev queue busy. Current builds ship **`bsafe-usb-automount-ready.service`** (runs after **`live-config`**, then touches **`/run/bsafe-usb-automount-enabled`** and re-triggers block devices) plus a gated udev rule and **`udev.event_timeout=25`** on the kernel cmdline. Rebuild the ISO if you still see the message on an older stick.
+
+### Laptop hardware stack (without re-breaking boot or Wi‑Fi)
+
+The **June 2026 revert** dropped a large “laptop ISO” bundle that fixed HP boot but regressed **Wi‑Fi**, **shutdown**, and **boot time** (mainly **`systemd-networkd`** fighting **iwd**, default **`noplymouth`** for everyone, and inbound **firewall** at boot). The tree now uses **layers**:
+
+| Layer | Always on? | What it does |
+|-------|------------|--------------|
+| **Udev-safe USB automount** | Yes | **`bsafe-usb-automount-ready`** + gated udev rule (see above). |
+| **Laptop cmdline + drivers** | Default **`BSAFE_LAPTOP_COMPAT=1`** | **`nomodeset`**, HP timer/USB tokens, **`live-media-delay`**, NVMe APST off; small **`MODULES=list`** initramfs; **`bsafe-deferred-storage`** loads **vmd/nvme** after live-config. |
+| **Wi‑Fi prep** | Yes (with laptop stack) | **`bsafe-wifi-ready`** + **iwd** resolvconf drop-in; **no** **`systemd-networkd`** wired unit. |
+| **Touchpad** | Yes (with laptop stack) | **`bsafe-touchpad-enable`** after **LightDM** (does not block early boot). |
+| **Inbound firewall** | Not shipped by default | Was optional in the old bundle; use host/network policy if you need it. |
+
+**QEMU / dev builds without laptop tokens:** `export BSAFE_LAPTOP_COMPAT=0` before **`build-live-iso.sh`**.
+
+**Verbose boot for a hang:** `export BSAFE_LIVE_BOOT_VERBOSE=1` (keeps Plymouth off and shows **systemd** status on **tty1**; default remains quiet splash).
+
+**Internal NVMe missing in UI:** after boot, **`cat /run/bsafe-deferred-storage.log`** on **tty1**; **`bsafe-diag`** includes the same.
+
 If the build fails after a bad cache, wipe the workspace and (if needed) the persistent apt pool: `sudo rm -rf recovery-linux/work/live-build` and `sudo rm -rf /var/cache/bsafe-live-build`.
 
 ### Why every run used to download “everything”
@@ -89,6 +109,8 @@ By default **`build-debian-live.sh` deletes `recovery-linux/work/live-build/`** 
 | **`BSAFE_LB_CACHE_STAGES`** | Optional; if set, passed to **`lb config --cache-stages`** (e.g. **`bootstrap chroot`**) to snapshot whole stages. **Large on disk**; only if you know you want it. |
 | **`BSAFE_BOOT_THEME=1`** | Legacy no-op (default boot already uses **`quiet splash`** + Plymouth). |
 | **`BSAFE_SAFE_GRAPHICS_DEFAULT=1`** | Adds **`nomodeset`** to the default live entry (useful for QEMU/GPU troubleshooting baselines). |
+| **`BSAFE_LAPTOP_COMPAT=1`** | Default: HP/laptop kernel cmdline, small initramfs, deferred NVMe, touchpad + Wi‑Fi prep units. Set to **`0`** for QEMU-only builds. |
+| **`BSAFE_LIVE_BOOT_VERBOSE=1`** | **`noplymouth`** + visible **systemd** status (debug boot hangs). Default is quiet Plymouth. |
 
 **Faster iteration:** export **`BSAFE_LB_KEEP_WORK=1`** before **`recovery-linux/build-live-iso.sh`** or **`build/build-debian-live.sh`**. Use a **full** clean (unset **`BSAFE_LB_KEEP_WORK`**) after you change the live **distribution**, change the package set in a breaking way, or if **live-build** misbehaves. If apt acts strange after a distro bump, clear **`/var/cache/bsafe-live-build`** once.
 

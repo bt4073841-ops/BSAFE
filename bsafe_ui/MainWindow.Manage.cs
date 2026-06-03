@@ -1783,6 +1783,7 @@ public partial class MainWindow
             SetBoth($"License: {s.ToUpperInvariant()}", System.Windows.Media.Color.FromArgb(200, 160, 170, 195), System.Windows.Media.Color.FromArgb(255, 22, 26, 46), System.Windows.Media.Color.FromArgb(60, 90, 105, 170));
 
         UpdateLicenseGateVisuals();
+        UpdateTopBarNavBudget();
     }
 
     private async Task ProbeLicenseOnStartupAsync()
@@ -1815,6 +1816,7 @@ public partial class MainWindow
         if (!enrolled)
         {
             _managedStatusBadge.ToolTip = null;
+            UpdateTopBarNavBudget();
             return;
         }
 
@@ -1834,6 +1836,8 @@ public partial class MainWindow
             _managedStatusBadge.BorderBrush = new SolidColorBrush(System.Windows.Media.Color.FromArgb(200, 220, 150, 60));
             _managedStatusBadge.ToolTip = "Agent has a Manager URL configured but has not heartbeated successfully yet.";
         }
+
+        UpdateTopBarNavBudget();
     }
 
     // Reduce a long Manager error message to a single human-readable
@@ -1937,6 +1941,7 @@ public partial class MainWindow
                 var label = SummarizeManagerError(managerLastError);
                 _managedStatusText.Text = "Manager: " + label;
                 _managedStatusBadge.ToolTip = managerLastError;
+                UpdateTopBarNavBudget();
             }
             if (!string.IsNullOrWhiteSpace(_lastManagerUrl))
                 _managerUrlBox.Text = _lastManagerUrl;
