@@ -428,7 +428,9 @@ ExecResult LicenseActivate(const std::wstring& repo, const std::wstring& serverU
   ExecResult r;
   fs::path repoRoot(repo);
   std::string machineName = narrow(get_machine_name());
-  std::string machineId = machineName;
+  if (machineName.empty()) machineName = "unknown-machine";
+  std::string machineId = get_stable_machine_id();
+  if (machineId.empty()) machineId = machineName;
   License::Policy p;
   std::string err;
   if (!License::ActivateAndCache(repoRoot, narrow_utf8(serverUrl), narrow_utf8(licenseKey), machineId, machineName,
@@ -442,14 +444,18 @@ ExecResult LicenseActivate(const std::wstring& repo, const std::wstring& serverU
   return r;
 }
 
-ExecResult LicenseRefresh(const std::wstring& repo, const std::wstring& serverUrl, bool dontVerifyCert) {
+ExecResult LicenseRefresh(const std::wstring& repo, const std::wstring& serverUrl, bool dontVerifyCert,
+                          bool* outServerRejected) {
   ExecResult r;
+  if (outServerRejected) *outServerRejected = false;
   fs::path repoRoot(repo);
   License::Policy p;
   std::string err;
-  if (!License::RefreshAndCache(repoRoot, narrow_utf8(serverUrl), dontVerifyCert, err, &p)) {
+  bool serverRejected = false;
+  if (!License::RefreshAndCache(repoRoot, narrow_utf8(serverUrl), dontVerifyCert, err, &p, &serverRejected)) {
     r.exitCode = 2;
     r.error = err;
+    if (outServerRejected) *outServerRejected = serverRejected;
     return r;
   }
   r.exitCode = 0;
@@ -461,7 +467,7 @@ ExecResult LicenseStatus(const std::wstring& repo) {
   ExecResult r;
   fs::path repoRoot(repo);
   License::Policy p;
-  if (!License::ReadCachedPolicy(repoRoot, p)) {
+  if (!License::ReadCachedPolicy(repoRoot, p) && !License::ReadCachedPolicy(repoRoot, p, true)) {
     p = License::Policy{};
   }
   std::ostringstream o;
@@ -476,6 +482,8 @@ ExecResult LicenseStatus(const std::wstring& repo) {
     << " delta=" << (p.canDelta ? "yes" : "no")
     << " encryption=" << (p.canEncryption ? "yes" : "no") << "\n";
   if (!p.tokenExpiryUtc.empty()) o << "  Token expiry: " << p.tokenExpiryUtc << "\n";
+  if (p.checkIntervalHours > 0) o << "  Check interval (hours, from server): " << p.checkIntervalHours << "\n";
+  if (p.nextCheckAtEpoch > 0) o << "  Next check: " << License::FormatEpochUtc(p.nextCheckAtEpoch) << "\n";
   r.exitCode = 0;
   r.output = o.str();
   return r;
@@ -485,7 +493,7 @@ LicensePolicySnapshot GetLicensePolicy(const std::wstring& repo) {
   LicensePolicySnapshot s;
   fs::path repoRoot(repo);
   License::Policy p;
-  if (!License::ReadCachedPolicy(repoRoot, p)) {
+  if (!License::ReadCachedPolicy(repoRoot, p) && !License::ReadCachedPolicy(repoRoot, p, true)) {
     p = License::Policy{};
   }
   s.activated = p.activated;
@@ -501,7 +509,13 @@ LicensePolicySnapshot GetLicensePolicy(const std::wstring& repo) {
   // see when their license actually ends, not when the next refresh fires.
   s.renewalDate = !p.licenseExpiryUtc.empty() ? p.licenseExpiryUtc : p.tokenExpiryUtc;
   s.licenseExpiresAt = p.licenseExpiryUtc;
+  if (p.nextCheckAtEpoch > 0) s.nextCheckAtUtc = License::FormatEpochUtc(p.nextCheckAtEpoch);
+  s.checkIntervalHours = p.checkIntervalHours;
   return s;
+}
+
+bool IsLicenseRefreshDue(const std::wstring& repo) {
+  return License::IsRefreshDue(fs::path(repo));
 }
 
 ExecResult LicenseClearCache() {

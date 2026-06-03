@@ -41,7 +41,9 @@ int cmd_license_activate(const Args& args) {
     const bool skipVerify = resolve_skip_cert_verify("license-activate", args.dontVerifyCert);
 
     std::string machineName = narrow(get_machine_name());
-    std::string machineId = args.licenseMachineId.empty() ? machineName : args.licenseMachineId;
+    if (machineName.empty()) machineName = "unknown-machine";
+    std::string machineId = args.licenseMachineId.empty() ? get_stable_machine_id() : args.licenseMachineId;
+    if (machineId.empty()) machineId = machineName;
 
     License::Policy p;
     std::string err;
@@ -90,7 +92,7 @@ int cmd_license_status(const Args& args) {
   try {
     fs::path repoRoot(args.repo);
     License::Policy p;
-    if (!License::ReadCachedPolicy(repoRoot, p)) {
+    if (!License::ReadCachedPolicy(repoRoot, p) && !License::ReadCachedPolicy(repoRoot, p, true)) {
       std::cout << "No activated machine license cache found. Using default Free Home policy.\n";
       p = License::Policy{};
     }
@@ -105,6 +107,10 @@ int cmd_license_status(const Args& args) {
               << " delta=" << (p.canDelta ? "yes" : "no")
               << " encryption=" << (p.canEncryption ? "yes" : "no") << "\n";
     if (!p.tokenExpiryUtc.empty()) std::cout << "  Token expiry: " << p.tokenExpiryUtc << "\n";
+    if (p.checkIntervalHours > 0)
+      std::cout << "  Check interval (hours, from server): " << p.checkIntervalHours << "\n";
+    if (p.nextCheckAtEpoch > 0)
+      std::cout << "  Next check: " << License::FormatEpochUtc(p.nextCheckAtEpoch) << "\n";
     return 0;
   } catch (const std::exception& ex) {
     Log::Error("license-status", ex.what());

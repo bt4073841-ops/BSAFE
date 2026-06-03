@@ -3319,6 +3319,7 @@ if ($method === 'POST' && $path === '/api/licenses/activate') {
     $checkH = (int)($store->getSiteSetting('check_interval_hours') ?: ($cfg['check_interval_hours'] ?? 24));
     if ($checkH < 1) $checkH = 24;
     if ($checkH > 168) $checkH = 168;
+    $payload['checkIntervalHours'] = $checkH;
     $payload['nextCheckAt'] = gmdate('Y-m-d\TH:i:s\Z', time() + $checkH * 3600);
     echo json_encode($payload);
     exit;
@@ -3389,6 +3390,7 @@ if ($method === 'POST' && $path === '/api/licenses/refresh') {
     $checkH = (int)($store->getSiteSetting('check_interval_hours') ?: ($cfg['check_interval_hours'] ?? 24));
     if ($checkH < 1) $checkH = 24;
     if ($checkH > 168) $checkH = 168;
+    $payload['checkIntervalHours'] = $checkH;
     $payload['nextCheckAt'] = gmdate('Y-m-d\TH:i:s\Z', time() + $checkH * 3600);
     echo json_encode($payload);
     exit;

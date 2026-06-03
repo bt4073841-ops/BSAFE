@@ -5852,7 +5852,6 @@ static void ws_process_heartbeat(ServerState& st, const std::string& json, const
   if (machine.empty()) return;
   ensure_agent_registered(st, machine, json);
   bool licenseServerUnreachable = jget_bool(json, "license_server_unreachable", false);
-  bool shouldQueueClear = false;
   {
     std::lock_guard<std::mutex> lock(st.heartbeatMtx);
     auto& hb = st.heartbeats[machine];
@@ -5869,14 +5868,11 @@ static void ws_process_heartbeat(ServerState& st, const std::string& json, const
     hb.lastSeenUtc = iso_utc_now();
     if (licenseServerUnreachable && !hb.licenseClearQueuedForUnreachable) {
       hb.licenseClearQueuedForUnreachable = true;
-      shouldQueueClear = true;
+      runtime_log(st.dataDir,
+                  "Agent " + machine + " could not reach license server on last refresh; cached license retained");
     }
   }
   persist_agent_license_from_heartbeat(st, machine, json);
-  if (shouldQueueClear) {
-    CommandService::Queue(st, machine, "", "license-clear-cache", "", "", "system", "");
-    runtime_log(st.dataDir, "Queued license-clear-cache for " + machine + " (agent reported license server unreachable)");
-  }
   auto cleared = reconcile_heartbeat_activity(st, machine, json);
   for (const auto& key : cleared) {
     runtime_log(st.dataDir, "Activity reconciled (stale running cleared via heartbeat): " + machine + " key=" + key);
@@ -7122,7 +7118,6 @@ static HttpResponse handle_request(ServerState& st, const HttpRequest& req) {
     }
     ensure_agent_registered(st, machine, req.body);
     bool licenseServerUnreachable = jget_bool(req.body, "license_server_unreachable", false);
-    bool shouldQueueClear = false;
     {
       std::lock_guard<std::mutex> lock(st.heartbeatMtx);
       auto& hb = st.heartbeats[machine];
@@ -7139,14 +7134,11 @@ static HttpResponse handle_request(ServerState& st, const HttpRequest& req) {
       hb.lastSeenUtc = iso_utc_now();
       if (licenseServerUnreachable && !hb.licenseClearQueuedForUnreachable) {
         hb.licenseClearQueuedForUnreachable = true;
-        shouldQueueClear = true;
+        runtime_log(st.dataDir,
+                    "Agent " + machine + " could not reach license server on last refresh; cached license retained");
       }
     }
     persist_agent_license_from_heartbeat(st, machine, req.body);
-    if (shouldQueueClear) {
-      CommandService::Queue(st, machine, "", "license-clear-cache", "", "", "system", "");
-      runtime_log(st.dataDir, "Queued license-clear-cache for " + machine + " (agent reported license server unreachable)");
-    }
     auto cleared = reconcile_heartbeat_activity(st, machine, req.body);
     for (const auto& key : cleared) {
       runtime_log(st.dataDir, "Activity reconciled (stale running cleared via heartbeat): " + machine + " key=" + key);

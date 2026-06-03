@@ -690,6 +690,8 @@ static bool write_cache(const fs::path& repoRoot, const Policy& p, const std::st
   ok = ok && reg_write_sz(h, L"LocalMachineName", localMachineName);
   ok = ok && reg_write_sz(h, L"LastSuccessfulRefreshEpoch", std::to_string(static_cast<unsigned long long>(now_epoch())));
   if (p.nextCheckAtEpoch > 0) ok = ok && reg_write_sz(h, L"NextCheckAtEpoch", std::to_string(static_cast<unsigned long long>(p.nextCheckAtEpoch)));
+  if (p.checkIntervalHours > 0)
+    ok = ok && reg_write_sz(h, L"CheckIntervalHours", std::to_string(static_cast<unsigned long long>(p.checkIntervalHours)));
   if (!serverPublicKeyDerB64.empty()) ok = ok && reg_write_sz(h, L"ServerPublicKeyDerB64", serverPublicKeyDerB64);
   RegCloseKey(h);
   if (!ok) {
@@ -724,6 +726,8 @@ static bool parse_activation_response(const std::string& resp, Policy& out, std:
   if (!parse_entitlement_token(tokenOut, out, errorOut, publicKeyDerBase64Override, false)) return false;
   std::string nextCheckAt = jget_str(resp, "nextCheckAt");
   if (!nextCheckAt.empty()) out.nextCheckAtEpoch = iso_utc_to_epoch(nextCheckAt);
+  const uint64_t checkH = jget_u64(resp, "checkIntervalHours");
+  if (checkH >= 1 && checkH <= 168) out.checkIntervalHours = static_cast<uint32_t>(checkH);
   return true;
 }
 
@@ -740,12 +744,14 @@ bool ReadCachedPolicy(const fs::path& repoRoot, Policy& out, bool allowExpired) 
       std::string token;
       std::string keyDerB64;
       std::string nextCheckAtEpochStr;
+      std::string checkIntervalHoursStr;
       bool ok = reg_read_sz(h, L"ServerUrl", serverUrl) &&
                 reg_read_sz(h, L"LicenseKey", licenseKey) &&
                 reg_read_sz(h, L"MachineId", machineId) &&
                 reg_read_sz(h, L"EntitlementToken", token);
       (void)reg_read_sz(h, L"ServerPublicKeyDerB64", keyDerB64);
       (void)reg_read_sz(h, L"NextCheckAtEpoch", nextCheckAtEpochStr);
+      (void)reg_read_sz(h, L"CheckIntervalHours", checkIntervalHoursStr);
       RegCloseKey(h);
       if (ok && !token.empty()) {
         Policy parsed{};
@@ -761,6 +767,14 @@ bool ReadCachedPolicy(const fs::path& repoRoot, Policy& out, bool allowExpired) 
             else break;
           }
           parsed.nextCheckAtEpoch = v;
+        }
+        if (!checkIntervalHoursStr.empty()) {
+          uint64_t h = 0;
+          for (char c : checkIntervalHoursStr) {
+            if (c >= '0' && c <= '9') h = h * 10 + (uint64_t)(c - '0');
+            else break;
+          }
+          if (h >= 1 && h <= 168) parsed.checkIntervalHours = static_cast<uint32_t>(h);
         }
         out = parsed;
         out.activated = true;
@@ -879,6 +893,17 @@ bool ClearCachedPolicy(std::string& errorOut) {
   return false;
 }
 
+bool IsRefreshDue(const fs::path& repoRoot) {
+  Policy p;
+  if (!ReadCachedPolicy(repoRoot, p, true) || !p.activated) return false;
+  const uint64_t now = static_cast<uint64_t>(now_epoch());
+  if (p.nextCheckAtEpoch > 0) return now >= p.nextCheckAtEpoch;
+  if (p.tokenExpiryEpoch > 0) return p.tokenExpiryEpoch <= now + kRefreshLeadSeconds;
+  return false;
+}
+
+std::string FormatEpochUtc(uint64_t epoch) { return epoch_to_iso_utc(epoch); }
+
 bool EnforceCommandPolicy(const Args& args, std::string& errorOut, Policy* outPolicy) {
   Policy p;
   const fs::path repoRoot(args.repo);
@@ -961,10 +986,7 @@ bool EnforceCommandPolicy(const Args& args, std::string& errorOut, Policy* outPo
                "Activate on this machine with license-activate, or revoke the other machine from the server.";
     return false;
   }
-  const uint64_t now = static_cast<uint64_t>(now_epoch());
-  const bool shouldRefresh = (p.nextCheckAtEpoch > 0 && now >= p.nextCheckAtEpoch) ||
-                             (p.nextCheckAtEpoch == 0 && p.tokenExpiryEpoch > 0 && p.tokenExpiryEpoch <= now + kRefreshLeadSeconds);
-  if (shouldRefresh) {
+  if (IsRefreshDue(repoRoot)) {
     Policy refreshed;
     std::string refErr;
     if (RefreshAndCache(repoRoot, "", args.dontVerifyCert, refErr, &refreshed)) {

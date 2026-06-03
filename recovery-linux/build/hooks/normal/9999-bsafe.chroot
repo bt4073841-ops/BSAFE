@@ -27,6 +27,42 @@ fi
 mkdir -p /etc/network/interfaces.d 2>/dev/null || true
 echo "9999-bsafe.chroot: ensured /etc/network (stub if needed)" >&2
 
+# apt autoremove after chromium/plymouth purges must not drop Wi-Fi firmware or the kernel.
+_bsafe_protect_apt_packages() {
+  _pkg=
+  for _pkg in \
+    linux-firmware firmware-linux firmware-linux-free \
+    linux-image-generic linux-headers-generic linux-generic \
+    iwd iw rfkill nftables resolvconf \
+    isc-dhcp-client epiphany-browser lightdm openbox \
+    python3 polkitd cifs-utils nvme-cli; do
+    if dpkg-query -W -f '${Status}' "$_pkg" 2>/dev/null | grep -q 'ok installed'; then
+      apt-mark manual "$_pkg" 2>/dev/null || true
+    fi
+  done
+}
+
+_bsafe_safe_autoremove() {
+  if ! command -v apt-get >/dev/null 2>&1; then
+    return 0
+  fi
+  _bsafe_protect_apt_packages
+  echo "9999-bsafe.chroot: apt autoremove (recovery packages protected)..." >&2
+  env DEBIAN_FRONTEND=noninteractive apt-get autoremove -y 2>/dev/null || true
+  if ! dpkg-query -W -f '${Status}' linux-firmware 2>/dev/null | grep -q 'ok installed'; then
+    if [ -f /etc/os-release ] && grep -q '^ID=ubuntu$' /etc/os-release; then
+      echo "9999-bsafe.chroot: reinstalling linux-firmware (must not be autoremoved)" >&2
+      env DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends linux-firmware 2>/dev/null || true
+    fi
+  fi
+  if ! dpkg-query -W -f '${Status}' firmware-linux 2>/dev/null | grep -q 'ok installed'; then
+    if [ -f /etc/os-release ] && grep -q '^ID=debian$' /etc/os-release; then
+      echo "9999-bsafe.chroot: reinstalling firmware-linux (must not be autoremoved)" >&2
+      env DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends firmware-linux 2>/dev/null || true
+    fi
+  fi
+}
+
 chmod 0755 /usr/local/sbin/bsafe-openbox-autostart 2>/dev/null || true
 chmod 0755 /usr/local/sbin/bsafe-kiosk-shell 2>/dev/null || true
 chmod 0755 /usr/local/sbin/bsafe-boot-milestones.sh 2>/dev/null || true
@@ -77,6 +113,8 @@ for f in \
   /etc/systemd/system/bsafe-touchpad-enable.service \
   /etc/systemd/system/bsafe-deferred-storage.service \
   /etc/systemd/system/iwd.service.d/50-bsafe-resolvconf.conf \
+  /etc/systemd/system/bsafe-wifi-ready.service \
+  /etc/systemd/system/bsafe-recovery-firewall.service \
   /etc/systemd/system/lightdm.service.d/bsafe-after-web.conf; do
   [ -f "$f" ] && chmod 0644 "$f"
 done
@@ -85,11 +123,13 @@ done
 [ -f /etc/modprobe.d/bsafe-laptop-compat.conf ] && chmod 0644 /etc/modprobe.d/bsafe-laptop-compat.conf
 [ -f /etc/modprobe.d/bsafe-nvme-boot.conf ] && chmod 0644 /etc/modprobe.d/bsafe-nvme-boot.conf
 [ -f /etc/initramfs-tools/conf.d/zz-bsafe-fast-initramfs.conf ] && chmod 0644 /etc/initramfs-tools/conf.d/zz-bsafe-fast-initramfs.conf
-[ -f /etc/initramfs-tools/modules.d/bsafe-live ] && chmod 0644 /etc/initramfs-tools/modules.d/bsafe-live
+[ -f /etc/initramfs-tools/modules ] && chmod 0644 /etc/initramfs-tools/modules
 [ -f /etc/modules-load.d/bsafe-touchpad.conf ] && chmod 0644 /etc/modules-load.d/bsafe-touchpad.conf
 [ -f /etc/X11/xorg.conf.d/70-bsafe-touchpad.conf ] && chmod 0644 /etc/X11/xorg.conf.d/70-bsafe-touchpad.conf
 [ -f /etc/systemd/network/10-bsafe-wired.network ] && chmod 0644 /etc/systemd/network/10-bsafe-wired.network
 [ -f /etc/sysctl.d/99-bsafe-userns.conf ] && chmod 0644 /etc/sysctl.d/99-bsafe-userns.conf
+chmod 0755 /usr/local/sbin/bsafe-recovery-firewall 2>/dev/null || true
+chmod 0755 /usr/local/sbin/bsafe-wifi-ready 2>/dev/null || true
 chmod 0755 /usr/local/sbin/bsafe-deferred-storage 2>/dev/null || true
 chmod 0755 /usr/local/sbin/bsafe-touchpad-enable 2>/dev/null || true
 # systemd and POSIX sh reject carriage returns; strip CRLF if includes were edited on Windows.
@@ -103,6 +143,8 @@ for f in \
   /etc/systemd/system/bsafe-touchpad-enable.service \
   /etc/systemd/system/bsafe-deferred-storage.service \
   /etc/systemd/system/iwd.service.d/50-bsafe-resolvconf.conf \
+  /etc/systemd/system/bsafe-wifi-ready.service \
+  /etc/systemd/system/bsafe-recovery-firewall.service \
   /etc/systemd/system/lightdm.service.d/bsafe-after-web.conf \
   /etc/systemd/logind.conf.d/bsafe.conf \
   /etc/sysctl.d/99-bsafe-userns.conf \
@@ -116,6 +158,8 @@ for f in \
   /etc/X11/xorg.conf.d/70-bsafe-touchpad.conf \
   /etc/systemd/network/10-bsafe-wired.network \
   /usr/local/sbin/bsafe-touchpad-enable \
+  /usr/local/sbin/bsafe-recovery-firewall \
+  /usr/local/sbin/bsafe-wifi-ready \
   /usr/local/sbin/bsafe-deferred-storage \
   /usr/local/sbin/bsafe-usb-automount \
   /usr/local/sbin/bsafe-wait-recovery-web.sh \
@@ -145,7 +189,7 @@ if command -v resolvconf >/dev/null 2>&1; then
     ln -sf /run/resolvconf/resolv.conf /etc/resolv.conf 2>/dev/null || true
   fi
 fi
-# Match WinPE-style Openbox chrome (usr/share/themes/Bsafe). The shipped rc.xml under
+# Match WinPE-style Openbox chrome (usr/share/themes/Bsafe). The shipped rc.xml unde
 # config/includes already declares <name>Bsafe</name>, the WinPE 1040x620 window rules,
 # and kiosk-escape keybindings. The block here only does post-build hardening that has
 # to happen inside the chroot (e.g. neutralising root-menu mousebinds) and validates
@@ -260,7 +304,7 @@ PLYMOUTHDCF
         env DEBIAN_FRONTEND=noninteractive apt-get purge -y "$p" 2>/dev/null || true
       fi
     done
-    env DEBIAN_FRONTEND=noninteractive apt-get autoremove -y 2>/dev/null || true
+    _bsafe_safe_autoremove
   fi
   # Re-assert after purges in case a postrm touched alternatives.
   if [ -f "$BSPLY" ] && command -v update-alternatives >/dev/null 2>&1; then
@@ -268,6 +312,7 @@ PLYMOUTHDCF
     update-alternatives --set default.plymouth "$BSPLY" 2>/dev/null || true
   fi
   if command -v plymouth-set-default-theme >/dev/null 2>&1; then
+    echo "9999-bsafe.chroot: plymouth-set-default-theme bsafe -R (may take several minutes)..." >&2
     if plymouth-set-default-theme bsafe -R; then
       echo "9999-bsafe.chroot: plymouth-set-default-theme bsafe -R ok" >&2
     else
@@ -305,10 +350,45 @@ if [ -f /etc/systemd/system/bsafe-boot-milestones.service ]; then
 fi
 if command -v update-initramfs >/dev/null 2>&1; then
   # lb_chroot_hacks also runs update-initramfs; MODULES=dep (Ubuntu driver-policy) fails in chroot.
+  # Write modules here (mkinitramfs reads /etc/initramfs-tools/modules only, not modules.d/).
+  cat >/etc/initramfs-tools/modules <<'BSAFE_INITRAMFS_MODULES'
+# BSAFE recovery live: USB/ISO block stack + live root (MODULES=list).
+sd_mod
+sr_mod
+usb-storage
+uas
+scsi_mod
+libata
+ehci_hcd
+ehci_pci
+xhci_hcd
+xhci_pci
+uhci_hcd
+ohci_hcd
+ohci_pci
+isofs
+nls_iso8859-1
+nls_utf8
+vfat
+fat
+overlay
+BSAFE_INITRAMFS_MODULES
+  chmod 0644 /etc/initramfs-tools/modules
+  sed -i 's/\r$//' /etc/initramfs-tools/modules 2>/dev/null || true
+  if [ -f /etc/initramfs-tools/hooks/bsafe-live-rootfs ]; then
+    sed -i 's/\r$//' /etc/initramfs-tools/hooks/bsafe-live-rootfs 2>/dev/null || true
+    chmod 0755 /etc/initramfs-tools/hooks/bsafe-live-rootfs
+  fi
+  # conf.d override is not always picked up during lb; force list on the main config too.
+  if [ -f /etc/initramfs-tools/initramfs.conf ]; then
+    sed -i 's/^MODULES=.*/MODULES=list/' /etc/initramfs-tools/initramfs.conf
+  fi
+  echo "9999-bsafe.chroot: update-initramfs -u -k all (often 5-15 min, sparse output)..." >&2
   if ! update-initramfs -u -k all; then
     echo "9999-bsafe.chroot: ERROR: update-initramfs -u -k all failed (check zz-bsafe-fast-initramfs.conf MODULES=list)" >&2
     exit 1
   fi
+  echo "9999-bsafe.chroot: update-initramfs finished" >&2
 fi
 # Power off / reboot for the web UI is granted via polkit (99-bsafe-recovery.rules), not sudoers.
 chmod 0644 /etc/polkit-1/rules.d/99-bsafe-recovery.rules 2>/dev/null || true
@@ -367,13 +447,17 @@ printf '%s\n' "BSAFE recovery Linux live image. Expect: /usr/bin/bsafe-recovery 
   echo "/etc/modprobe.d/bsafe-touchpad.conf"
   echo "/etc/modprobe.d/bsafe-nvme-boot.conf"
   echo "/etc/initramfs-tools/conf.d/zz-bsafe-fast-initramfs.conf"
-  echo "/etc/initramfs-tools/modules.d/bsafe-live"
+  echo "/etc/initramfs-tools/modules"
   echo "/etc/systemd/system/bsafe-deferred-storage.service"
   echo "/usr/local/sbin/bsafe-deferred-storage"
   echo "/etc/modules-load.d/bsafe-touchpad.conf"
   echo "/etc/X11/xorg.conf.d/70-bsafe-touchpad.conf"
   echo "/etc/systemd/network/10-bsafe-wired.network"
   echo "/etc/systemd/system/iwd.service.d/50-bsafe-resolvconf.conf"
+  echo "/etc/systemd/system/bsafe-recovery-firewall.service"
+  echo "/usr/local/sbin/bsafe-recovery-firewall"
+  echo "/etc/systemd/system/bsafe-wifi-ready.service"
+  echo "/usr/local/sbin/bsafe-wifi-ready"
   echo "/etc/systemd/system/bsafe-touchpad-enable.service"
   echo "/usr/local/sbin/bsafe-touchpad-enable"
   echo "/etc/systemd/system/bsafe-usb-automount@.service"
@@ -452,20 +536,42 @@ if command -v apt-get >/dev/null 2>&1 && [ -f /etc/os-release ] && grep -q '^ID=
       DEBIAN_FRONTEND=noninteractive apt-get purge -y chromium 2>/dev/null || true
     fi
   fi
-  DEBIAN_FRONTEND=noninteractive apt-get autoremove -y 2>/dev/null || true
+  _bsafe_safe_autoremove
 fi
 systemctl disable nodm.service 2>/dev/null || true
 printf '%s\n' '/usr/sbin/lightdm' > /etc/X11/default-display-manager 2>/dev/null || true
 
 # LightDM often prefers AccountsService's per-user XSession over lightdm.conf autologin-session.
-# Without this, autologin may stay on stock "openbox" (Ubuntu Xsession chain) and miss bsafe-nodm-xsession.
 mkdir -p /var/lib/AccountsService/users
-printf '%s\n' '[User]' 'SystemAccount=false' 'XSession=bsafe-recovery' > /var/lib/AccountsService/users/user
-chmod 0644 /var/lib/AccountsService/users/user
+if [ -f /var/lib/AccountsService/users/user ]; then
+  chmod 0644 /var/lib/AccountsService/users/user
+else
+  printf '%s\n' '[User]' 'SystemAccount=false' 'XSession=bsafe-recovery' > /var/lib/AccountsService/users/user
+  chmod 0644 /var/lib/AccountsService/users/user
+fi
+rm -f /var/lib/AccountsService/users/use 2>/dev/null || true
 
-# Order: wired DHCP (networkd), Wi-Fi (iwd), touchpad, then user-facing UI.
+# Network stack: no conflicting managers; do not wait 2+ min for unplugged Ethernet.
+systemctl disable networking.service 2>/dev/null || true
+systemctl mask NetworkManager.service 2>/dev/null || true
+systemctl mask systemd-networkd-wait-online.service 2>/dev/null || true
+systemctl mask systemd-networkd-wait-online@.service 2>/dev/null || true
+systemctl disable smartd.service 2>/dev/null || true
+systemctl mask smartd.service 2>/dev/null || true
+for _remote in ssh.service ssh.socket sshd.service sshd.socket \
+  avahi-daemon.service avahi-daemon.socket \
+  cups.service cups.socket cups-browsed.service \
+  rpcbind.service rpcbind.socket vsftpd.service; do
+  systemctl disable "$_remote" 2>/dev/null || true
+  systemctl mask "$_remote" 2>/dev/null || true
+done
+# Order: wired DHCP (networkd), Wi-Fi prep + iwd, inbound firewall, storage, then UI.
+echo "9999-bsafe.chroot: enabling systemd units..." >&2
+systemctl mask systemd-resolved.service 2>/dev/null || true
 systemctl enable systemd-networkd.service 2>/dev/null || true
+systemctl enable bsafe-wifi-ready.service 2>/dev/null || true
 systemctl enable iwd.service
+systemctl enable bsafe-recovery-firewall.service 2>/dev/null || true
 systemctl enable bsafe-deferred-storage.service
 systemctl enable bsafe-touchpad-enable.service
 systemctl enable bsafe-usb-automount-ready.service
@@ -498,3 +604,4 @@ fi
 systemctl enable lightdm.service
 
 systemctl enable bsafe-graphical-vt.service
+echo "9999-bsafe.chroot: chroot hook finished" >&2

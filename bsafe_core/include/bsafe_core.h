@@ -25,7 +25,8 @@ ExecResult RunBsafeStream(const std::vector<std::wstring>& args,
 // Convenience wrappers for common management flows.
 ExecResult SetServer(const std::wstring& serverUrl, const std::wstring& apiKey, bool dontVerifyCert);
 ExecResult LicenseActivate(const std::wstring& repo, const std::wstring& serverUrl, const std::wstring& licenseKey, bool dontVerifyCert);
-ExecResult LicenseRefresh(const std::wstring& repo, const std::wstring& serverUrl, bool dontVerifyCert);
+ExecResult LicenseRefresh(const std::wstring& repo, const std::wstring& serverUrl, bool dontVerifyCert,
+                          bool* outServerRejected = nullptr);
 ExecResult LicenseStatus(const std::wstring& repo);
 struct LicensePolicySnapshot {
   bool activated = false;
@@ -41,8 +42,12 @@ struct LicensePolicySnapshot {
   // when license has no expiry (perpetual / active subscription). Used by
   // the agent UI to render "Trial expires in N days" banners.
   std::string licenseExpiresAt;
+  // From licensing site activate/refresh JSON (Admin → Check interval).
+  std::string nextCheckAtUtc;
+  uint32_t checkIntervalHours = 0;
 };
 LicensePolicySnapshot GetLicensePolicy(const std::wstring& repo);
+bool IsLicenseRefreshDue(const std::wstring& repo);
 ExecResult LicenseClearCache();
 ExecResult AddDestination(const std::wstring& name, const std::wstring& repoPath);
 ExecResult ListDestinations();

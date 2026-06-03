@@ -17,6 +17,7 @@ Group=root
 WorkingDirectory=/opt/bsafe-recovery-web
 Environment=PYTHONUNBUFFERED=1
 Environment=LC_ALL=C.UTF-8
+Environment=BSAFE_RECOVERY_WEB_BIND=127.0.0.1
 ExecStart=/usr/bin/python3 /opt/bsafe-recovery-web/server.py
 Restart=on-failure
 RestartSec=2

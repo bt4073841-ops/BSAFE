@@ -1,0 +1,21 @@
+# BSAFE recovery live: modules for MODULES=list initramfs (read from this file, not modules.d/).
+# USB/ISO block stack + live root filesystem. NVMe/vmd load later via bsafe-deferred-storage.
+sd_mod
+sr_mod
+usb-storage
+uas
+scsi_mod
+libata
+ehci_hcd
+ehci_pci
+xhci_hcd
+xhci_pci
+uhci_hcd
+ohci_hcd
+ohci_pci
+isofs
+nls_iso8859-1
+nls_utf8
+vfat
+fat
+overlay

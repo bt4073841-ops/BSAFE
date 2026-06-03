@@ -4793,6 +4793,68 @@ if (netWifiPw) {
 }
 
 // Enterprise Wi-Fi (802.1X / RADIUS / NPS / Azure AD)
+async function connectWifiEnterprise(payload) {
+  const ssid = String(payload.ssid || "").trim();
+  if (netWifiInflight) abortInflightWifiConnect();
+  const controller = new AbortController();
+  const abortTimer = setTimeout(() => controller.abort(), 240000);
+  const started = Date.now();
+  const stepTimer = setInterval(() => {
+    const elapsed = Date.now() - started;
+    const msgs = [
+      { after: 0, sub: "Writing EAP profile and authenticating with RADIUS server…" },
+      { after: 12000, sub: "EAP exchange in progress…" },
+      { after: 28000, sub: "Waiting for access-accept from RADIUS…" },
+      { after: 50000, sub: "Authenticated. Requesting IP via DHCP…" },
+      { after: 90000, sub: "Still waiting for DHCP (iwd restart / dhclient if needed)…" },
+    ];
+    let sub = msgs[0].sub;
+    for (const m of msgs) {
+      if (elapsed >= m.after) sub = m.sub;
+    }
+    showWifiProgress({
+      title: `Connecting to ${ssid} (802.1X)…`,
+      sub,
+      kind: "pending",
+      actions: wifiPendingCancelActions(ssid),
+    });
+  }, 2000);
+  netWifiInflight = { ssid, secure: true, controller, stepTimer };
+  showWifiProgress({
+    title: `Connecting to ${ssid} (802.1X)…`,
+    sub: "Writing EAP profile and authenticating with RADIUS server…",
+    kind: "pending",
+    actions: wifiPendingCancelActions(ssid),
+  });
+  try {
+    const r = await fetch("/api/v1/system/wifi/connect-enterprise", {
+      method: "POST",
+      headers: recoveryMutationHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify(payload),
+      signal: controller.signal,
+    });
+    const j = await r.json().catch(() => ({}));
+    if (netWifiInflight && netWifiInflight.controller === controller) {
+      clearInterval(stepTimer);
+      netWifiInflight = null;
+    } else {
+      clearInterval(stepTimer);
+      return null;
+    }
+    return j;
+  } catch (e) {
+    if (netWifiInflight && netWifiInflight.controller === controller) {
+      clearInterval(stepTimer);
+      netWifiInflight = null;
+    } else {
+      clearInterval(stepTimer);
+    }
+    throw e;
+  } finally {
+    clearTimeout(abortTimer);
+  }
+}
+
 onClick("net-wifi-enterprise", () => {
   const d = el("net-eap-dialog");
   if (!d) return;
@@ -4837,45 +4899,13 @@ onClick("net-eap-go", async () => {
   const goBtn = el("net-eap-go");
   if (goBtn) goBtn.disabled = true;
 
-  showWifiProgress({
-    title: `Connecting to ${ssid} (802.1X)…`,
-    sub: "Writing EAP profile and authenticating with RADIUS server…",
-    kind: "pending",
-    actions: [{ label: "Cancel", onClick: () => { abortInflightWifiConnect(); hideWifiProgress(); } }],
-  });
-
-  const started = Date.now();
-  const stepTimer = setInterval(() => {
-    const elapsed = Date.now() - started;
-    const msgs = [
-      { after: 0, sub: "Writing EAP profile and authenticating with RADIUS server…" },
-      { after: 12000, sub: "EAP exchange in progress…" },
-      { after: 28000, sub: "Waiting for access-accept from RADIUS…" },
-      { after: 50000, sub: "Authenticated. Requesting IP via DHCP…" },
-      { after: 70000, sub: "Still waiting for DHCP (trying dhclient if needed)…" },
-    ];
-    let sub = msgs[0].sub;
-    for (const m of msgs) {
-      if (elapsed >= m.after) sub = m.sub;
-    }
-    showWifiProgress({
-      title: `Connecting to ${ssid} (802.1X)…`,
-      sub,
-      kind: "pending",
-      actions: [{ label: "Cancel", onClick: () => { clearInterval(stepTimer); hideWifiProgress(); } }],
-    });
-  }, 2000);
-
   try {
-    const r = await fetch("/api/v1/system/wifi/connect-enterprise", {
-      method: "POST",
-      headers: recoveryMutationHeaders({ "Content-Type": "application/json" }),
-      body: JSON.stringify({ ssid, identity, password, eapMethod, phase2, anonymousIdentity, skipCertVerify }),
+    const j = await connectWifiEnterprise({
+      ssid, identity, password, eapMethod, phase2, anonymousIdentity, skipCertVerify,
     });
-    clearInterval(stepTimer);
-    const j = await r.json().catch(() => ({}));
+    if (!j) return;
 
-    if (j && j.ok) {
+    if (j.ok) {
       const ip = Array.isArray(j.ip_addresses) && j.ip_addresses.length > 0
         ? j.ip_addresses.join(", ")
         : "(no IPv4 yet)";
@@ -4917,10 +4947,12 @@ onClick("net-eap-go", async () => {
       });
     }
   } catch (e) {
-    clearInterval(stepTimer);
+    const msg = (e && e.name === "AbortError")
+      ? "Enterprise Wi-Fi connect timed out or was cancelled."
+      : String(e);
     showWifiProgress({
       title: "Enterprise Wi-Fi failed",
-      sub: String(e),
+      sub: msg,
       kind: "error",
       actions: [{ label: "Close", onClick: hideWifiProgress }],
     });

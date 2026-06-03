@@ -1,0 +1,27 @@
+#!/bin/sh
+# BSAFE recovery live: drop inbound connections on wlan/eth while allowing outbound
+# (Wi-Fi join, SMB/CIFS to backup servers, DNS). The web UI stays on 127.0.0.1 only.
+set -e
+if command -v nft >/dev/null 2>&1; then
+  modprobe nf_tables 2>/dev/null || true
+  if nft list table inet bsafe >/dev/null 2>&1; then
+    exit 0
+  fi
+  nft add table inet bsafe
+  nft add chain inet bsafe input '{ type filter hook input priority filter; policy drop; }'
+  nft add chain inet bsafe forward '{ type filter hook forward priority filter; policy drop; }'
+  nft add rule inet bsafe input iif lo accept
+  nft add rule inet bsafe input ct state established,related accept
+  exit 0
+fi
+if command -v iptables >/dev/null 2>&1; then
+  iptables -P INPUT DROP 2>/dev/null || true
+  iptables -P FORWARD DROP 2>/dev/null || true
+  iptables -P OUTPUT ACCEPT 2>/dev/null || true
+  iptables -C INPUT -i lo -j ACCEPT 2>/dev/null || iptables -A INPUT -i lo -j ACCEPT
+  iptables -C INPUT -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT 2>/dev/null || \
+    iptables -A INPUT -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
+  exit 0
+fi
+echo "bsafe-recovery-firewall: no nft or iptables; inbound not filtered" >&2
+exit 0

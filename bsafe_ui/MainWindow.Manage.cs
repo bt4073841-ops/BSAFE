@@ -1291,6 +1291,19 @@ public partial class MainWindow
             return;
         }
 
+        // Scheduled refresh can fail when the licensing server is offline while the
+        // cached entitlement is still valid (7-day grace). Do not show "not active".
+        if (verb == "license_refresh" && !ok)
+        {
+            var refreshState = GetField(resp, "license_state")?.Trim().ToLowerInvariant();
+            if (refreshState == "active" || GetField(resp, "license_activated") == "1")
+            {
+                ApplyLicenseStatusVisual("active");
+                UpdateLicensePlanDisplay(resp);
+                return;
+            }
+        }
+
         // Audit W9.3: prefer the structured license_state field that the
         // service now emits on every license_* response. We used to substring-
         // search a concatenation of message + output + every field's text,
@@ -1336,25 +1349,24 @@ public partial class MainWindow
         UpdateLicensePlanDisplay(ok ? resp : null);
 
         if (ok && GetField(resp, "license_activated") == "1")
-            ScheduleLicenseRefreshFromRenewalDate(GetField(resp, "renewal_date"));
+            ScheduleLicenseRefresh(GetField(resp, "next_check_at"));
     }
 
-    /// <summary>Schedule a one-off token refresh based on the licensing site's renewal/expiry. Refreshes before expiry so token stays valid.</summary>
-    private void ScheduleLicenseRefreshFromRenewalDate(string? renewalDate)
+    /// <summary>Wake for refresh at the licensing site's nextCheckAt (from activate/refresh API → registry → IPC).</summary>
+    private void ScheduleLicenseRefresh(string? nextCheckAtUtc)
     {
         _licenseRefreshTimer?.Stop();
         _licenseRefreshTimer = null;
-        if (string.IsNullOrWhiteSpace(renewalDate)) return;
 
-        if (!DateTime.TryParse(renewalDate.Trim(), System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.AssumeUniversal | System.Globalization.DateTimeStyles.AdjustToUniversal, out var expiryUtc))
-            return;
+        var scheduleUtc = ParseLicenseUtc(nextCheckAtUtc);
+        if (scheduleUtc == null) return;
+
         var now = DateTime.UtcNow;
-        if (expiryUtc <= now) return;
+        if (scheduleUtc.Value <= now) return;
 
-        var timeUntilExpiry = expiryUtc - now;
-        var refreshIn = timeUntilExpiry.TotalHours > 25
-            ? TimeSpan.FromHours(24)
-            : TimeSpan.FromHours(Math.Max(0.25, timeUntilExpiry.TotalHours - 1));
+        var refreshIn = scheduleUtc.Value - now;
+        if (refreshIn < TimeSpan.FromMinutes(1))
+            refreshIn = TimeSpan.FromMinutes(1);
 
         _licenseRefreshTimer = new DispatcherTimer { Interval = refreshIn };
         _licenseRefreshTimer.Tick += async (_, _) =>
@@ -1369,6 +1381,16 @@ public partial class MainWindow
             }
         };
         _licenseRefreshTimer.Start();
+    }
+
+    private static DateTime? ParseLicenseUtc(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value)) return null;
+        if (DateTime.TryParse(value.Trim(), System.Globalization.CultureInfo.InvariantCulture,
+                System.Globalization.DateTimeStyles.AssumeUniversal | System.Globalization.DateTimeStyles.AdjustToUniversal,
+                out var utc))
+            return utc;
+        return null;
     }
 
     private async Task DoScheduledLicenseRefreshAsync()

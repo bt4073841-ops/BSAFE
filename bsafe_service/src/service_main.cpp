@@ -180,6 +180,7 @@ static std::thread g_notifyPipeThread;
 static std::thread g_schedulerThread;
 static std::thread g_agentCommThread;
 static std::thread g_updateCheckThread;
+static std::thread g_licenseMaintenanceThread;
 // Live WebSocket handle gate. See ws_handle_gate.h for design notes.
 static bsafe::service::WsHandleGate g_wsHandleGate;
 // IPC worker pool now lives inside bsafe::service::IpcServer. The acceptor
@@ -4248,15 +4249,25 @@ static void populate_license_state_fields(BsafeIpc::Message& resp,
   resp.fields["can_encryption"] = pol.canEncryption ? "1" : "0";
   if (!pol.renewalDate.empty()) resp.fields["renewal_date"] = pol.renewalDate;
   if (!pol.licenseExpiresAt.empty()) resp.fields["license_expires_at"] = pol.licenseExpiresAt;
+  if (!pol.nextCheckAtUtc.empty()) resp.fields["next_check_at"] = pol.nextCheckAtUtc;
+  if (pol.checkIntervalHours > 0)
+    resp.fields["license_check_interval_hours"] = std::to_string(pol.checkIntervalHours);
 
   std::string state;
   const std::string blob = lower_ascii_copy(cliResult.output + "\n" + cliResult.error);
-  if (blob.find("revoked") != std::string::npos) {
+  const bool serverRejected =
+      blob.find("activation_revoked") != std::string::npos ||
+      blob.find("license_expired") != std::string::npos ||
+      blob.find("license_inactive") != std::string::npos ||
+      blob.find("\"code\":\"activation_revoked\"") != std::string::npos ||
+      blob.find("\"code\":\"license_expired\"") != std::string::npos ||
+      blob.find("\"code\":\"license_inactive\"") != std::string::npos;
+  if (serverRejected || blob.find("revoked") != std::string::npos) {
     state = "revoked";
-  } else if (blob.find("expired") != std::string::npos) {
-    state = "expired";
   } else if (pol.activated) {
     state = "active";
+  } else if (blob.find("expired") != std::string::npos) {
+    state = "expired";
   } else {
     state = "inactive";
   }
@@ -6131,7 +6142,8 @@ static void pipe_server_loop() {
 
 static std::atomic<bool> g_license_server_unreachable{false};
 static ULONGLONG g_last_license_refresh_ticks = 0;
-static const ULONGLONG kLicenseRefreshIntervalMs = 15 * 60 * 1000;  // 15 min
+// How often we read registry nextCheckAt; HTTP refresh only when the licensing site schedule is due.
+static const ULONGLONG kLicenseRefreshPollMs = 60 * 1000;  // 1 min
 
 // Parse "  Server: https://..." from license-status output; return empty if not found.
 static std::string parse_license_server_from_status_output(const std::string& output) {
@@ -6146,13 +6158,17 @@ static std::string parse_license_server_from_status_output(const std::string& ou
   return "";
 }
 
-// When connected to a Manager, periodically try to refresh license. On revoked/expired clear cache
-// so heartbeat shows unlicensed; on network failure set flag so Manager can send license-clear-cache.
+// When connected to a Manager, periodically try to refresh license. On definitive server
+// rejection (revoked/expired) clear cache so heartbeat shows unlicensed; on transient network
+// failure set license_server_unreachable for the dashboard but keep the cached entitlement.
 static void try_license_refresh_if_due() {
   ULONGLONG now = GetTickCount64();
-  if (now - g_last_license_refresh_ticks < kLicenseRefreshIntervalMs)
+  if (now - g_last_license_refresh_ticks < kLicenseRefreshPollMs)
     return;
   g_last_license_refresh_ticks = now;
+
+  if (!BsafeCore::IsLicenseRefreshDue(L""))
+    return;
 
   maybe_send_license_expiry_warning_email();
 
@@ -6166,24 +6182,35 @@ static void try_license_refresh_if_due() {
   if (serverUrl.empty())
     return;
 
-  auto ref = BsafeCore::LicenseRefresh(L"", widen_utf8(serverUrl), false);
-  std::string errBlob = lower_ascii_copy(ref.output + "\n" + ref.error);
+  bool serverRejected = false;
+  auto ref = BsafeCore::LicenseRefresh(L"", widen_utf8(serverUrl), false, &serverRejected);
   if (ref.exitCode == 0) {
     g_license_server_unreachable.store(false);
     return;
   }
-  if (errBlob.find("revoked") != std::string::npos ||
-      errBlob.find("expired") != std::string::npos ||
-      errBlob.find("401") != std::string::npos ||
-      errBlob.find("403") != std::string::npos ||
-      errBlob.find("404") != std::string::npos) {
+  if (serverRejected) {
     (void)BsafeCore::LicenseClearCache();
     g_license_server_unreachable.store(false);
-    append_audit_log("license: refresh failed (revoked/expired); cache cleared", BsafeStructuredLog::Level::Info);
+    append_audit_log("license: refresh rejected by server; cache cleared", BsafeStructuredLog::Level::Info);
     return;
   }
   g_license_server_unreachable.store(true);
-  append_audit_log("license: server unreachable; notifying Manager", BsafeStructuredLog::Level::Warn);
+  append_audit_log("license: server unreachable on refresh; keeping cached license", BsafeStructuredLog::Level::Warn);
+}
+
+static void license_maintenance_loop() {
+  while (!g_stopping.load()) {
+    for (int i = 0; i < 60 && !g_stopping.load(); ++i)
+      Sleep(1000);
+    if (g_stopping.load()) break;
+    try {
+      try_license_refresh_if_due();
+    } catch (const std::exception& ex) {
+      append_audit_log(std::string("license maintenance: ") + ex.what(), BsafeStructuredLog::Level::Warn);
+    } catch (...) {
+      append_audit_log("license maintenance: unknown error", BsafeStructuredLog::Level::Warn);
+    }
+  }
 }
 
 struct LicenseHeartbeatSnapshot {
@@ -6887,7 +6914,6 @@ static bool ws_agent_loop(const std::string& server, const std::string& apiKey) 
       for (int i = 0; i < 30 && wsAlive.load() && !g_stopping.load(); ++i)
         Sleep(1000);
       if (!wsAlive.load() || g_stopping.load()) break;
-      try_license_refresh_if_due();
       std::string hb = "{\"type\":\"heartbeat\"," + build_heartbeat_json().substr(1);
       std::lock_guard<std::mutex> lock(wsSendMtx);
       if (!ws_send_text(hWs, hb)) {
@@ -7138,7 +7164,6 @@ static void agent_comm_loop() {
         bsafe::service::ManagerTransport::BuildForCurrentRun(get_machine_id(), kAgentProtocolVersion);
     bool reachable = false;
     try {
-      try_license_refresh_if_due();
       {
         auto hb = transport.Heartbeat(build_heartbeat_json());
         if (hb.ok) {
@@ -7289,6 +7314,7 @@ static void WINAPI service_main(DWORD, LPWSTR*) {
   g_schedulerThread = std::thread(scheduler_loop);
   g_agentCommThread = std::thread(agent_comm_loop);
   g_updateCheckThread = std::thread(update_check_loop);
+  g_licenseMaintenanceThread = std::thread(license_maintenance_loop);
   set_service_state(SERVICE_RUNNING);
 
   {
@@ -7335,6 +7361,7 @@ static void WINAPI service_main(DWORD, LPWSTR*) {
   // WinHTTP handles owned by ws_agent_loop are released by their owner first.
   joinThread(g_agentCommThread);
   joinThread(g_updateCheckThread);
+  joinThread(g_licenseMaintenanceThread);
 
   if (g_wakeTimer) { CloseHandle(g_wakeTimer); g_wakeTimer = nullptr; }
 
@@ -7452,6 +7479,7 @@ int wmain(int argc, wchar_t** argv) {
       g_schedulerThread = std::thread(scheduler_loop);
       g_agentCommThread = std::thread(agent_comm_loop);
       g_updateCheckThread = std::thread(update_check_loop);
+      g_licenseMaintenanceThread = std::thread(license_maintenance_loop);
       while (!g_stopping.load()) Sleep(250);
       wake_pipe_server_for_shutdown();
       wake_notify_pipe_for_shutdown();
@@ -7464,6 +7492,7 @@ int wmain(int argc, wchar_t** argv) {
       if (g_schedulerThread.joinable()) g_schedulerThread.join();
       if (g_agentCommThread.joinable()) g_agentCommThread.join();
       if (g_updateCheckThread.joinable()) g_updateCheckThread.join();
+      if (g_licenseMaintenanceThread.joinable()) g_licenseMaintenanceThread.join();
       if (g_wakeTimer) { CloseHandle(g_wakeTimer); g_wakeTimer = nullptr; }
       return 0;
     }

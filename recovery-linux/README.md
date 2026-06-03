@@ -39,12 +39,14 @@ If you want the **identical** WPF binary as on Windows, stay on the **WinPE** pi
 2. **Build the ISO** (single script; preflight + drvfs rsync + **live-build**). From repo root in WSL:
 
    ```bash
-   export BSAFE_COPY_ISO_TO_WINDOWS=/mnt/d/BSAFE/dist
+   export BSAFE_COPY_ISO_TO_WINDOWS=/mnt/f/BSAFE/dist
    mkdir -p "$BSAFE_COPY_ISO_TO_WINDOWS"
    bash recovery-linux/build-live-iso.sh
    ```
 
-  **Try the ISO in QEMU:** `bash recovery-linux/tools/boot-iso-qemu.sh /path/to/the.iso` (opens a normal QEMU window; pass extra **QEMU** flags at the end if you need them). For guided nomodeset testing, run `bash recovery-linux/tools/boot-iso-qemu.sh --safe-graphics /path/to/the.iso`.
+   **Only `BSAFE_COPY_ISO_TO_WINDOWS` is worth exporting.** `build-live-iso.sh` clears other stale `BSAFE_*` overrides from your shell each run (`BSAFE_LB_KEEP_WORK`, `BSAFE_BOOTAPPEND_EXTRA`, etc.). To reset manually first: `source recovery-linux/clean-build-env.sh`.
+
+   **Try the ISO in QEMU:** `bash recovery-linux/tools/boot-iso-qemu.sh /path/to/the.iso` (opens a normal QEMU window; pass extra **QEMU** flags at the end if you need them). For guided nomodeset testing, run `bash recovery-linux/tools/boot-iso-qemu.sh --safe-graphics /path/to/the.iso`.
 
 3. **Flash the stick on Windows** with [Rufus](https://rufus.ie/):
    - **Device:** your USB stick (for example **`F:`** when it is the empty target drive; Rufus lists the whole device, not only the letter).
@@ -55,7 +57,22 @@ If you want the **identical** WPF binary as on Windows, stay on the **WinPE** pi
    - **Secure Boot:** the embedded loader is **not** Microsoft-signed; you **will** need **Secure Boot off** in the firmware setup screen, or your own signing flow. See the [Secure Boot](#secure-boot) section below for details and the BitLocker / LUKS recovery-key warning.
    - **Warning:** this **erases** that USB stick.
 
-4. **Boot** the PC from USB (UEFI or legacy per firmware; try UEFI first). Login **`user`** / **`bsafe`** for text consoles or any greeter; **`sudo`** is passwordless for **`user`**. **Graphical recovery** comes up on **tty7** (often **Alt+F7**); the kiosk browser opens **`http://127.0.0.1:8765/`**. **Alt+F1** shows the text console with a short hint; run **`bsafe-recovery-menu`** for the **dialog** UI. **Wi‑Fi:** web **Network** tab or **`iwctl`**. **Ethernet** usually gets DHCP. **CLI:** **`bsafe-recovery list --repo /path/to/repo`**.
+4. **Boot** the PC from USB (UEFI or legacy per firmware; try UEFI first). Login **`user`** / **`bsafe`** for text consoles or any greeter; **`sudo`** is passwordless for **`user`**. **Graphical recovery** comes up on **tty7** (often **Alt+F7**); the kiosk browser opens **`http://127.0.0.1:8765/`** (localhost only). **Alt+F1** shows the text console with a short hint; run **`bsafe-recovery-menu`** for the **dialog** UI. **Wi‑Fi:** web **Network** tab or **`iwctl`**. **Ethernet** usually gets DHCP. **CLI:** **`bsafe-recovery list --repo /path/to/repo`**.
+
+## Security during recovery (practical, not paranoid)
+
+You already have **physical access** to the machine; the recovery stick is built for that. The risk we care about is **someone on the same network** (café Wi‑Fi, compromised VLAN, etc.) reaching the recovery session while you are connected and restoring.
+
+| What the image does | Why |
+|---------------------|-----|
+| **Web UI on `127.0.0.1` only** | Remote hosts cannot drive restore/verify/wipe APIs |
+| **`bsafe-recovery-firewall`** at boot | **Blocks all inbound** on Wi‑Fi/Ethernet; outbound still works (DHCP, DNS, **SMB to your backup server**) |
+| **No SSH server** | Only **`openssh-client`** is installed; **`ssh.service` is masked** |
+| **No remote login daemons** | **`avahi`**, **`cups`**, **`rpcbind`**, etc. masked if present |
+
+**Still your responsibility:** mount **trusted** backup paths (correct SMB server / USB repo). A malicious server you point the UI at is a social/engineering problem, not something the stick can fully solve. Prefer **cable to a known NAS**, **USB repo**, or **corporate Wi‑Fi you trust** for restore.
+
+**Not the goal:** locking down the console, blocking **`sudo`**, or adding MFA. The operator at the keyboard must be able to work quickly.
 
 **Safe vs “normal” boot (Linux live jargon):** some installers ship two GRUB lines for the same kernel: a **default** line (full kernel mode-setting / GPU stack) and a **“fail-safe” / “safe graphics”** line that adds **`nomodeset`** (and sometimes other tokens) so difficult laptops get a text console or a simpler framebuffer path. BSAFE ships **one recovery image for all hardware**: the default kernel cmdline includes **`nomodeset`**, capped udev timeouts, and laptop driver blacklists (**`BSAFE_LAPTOP_COMPAT=1`** by default), plus **`noplymouth`** and visible **systemd** status on **tty1** (**`BSAFE_LIVE_BOOT_VERBOSE=1`** by default until HP/target boot is fully stable). Set **`BSAFE_LIVE_BOOT_VERBOSE=0`** when rebuilding for quiet splash after boot is sorted.
 
@@ -91,9 +108,9 @@ If it **sits forever** after the udev message, **rebuild and re-flash the stick*
 bash recovery-linux/build-live-iso.sh
 ```
 
-Only use **`export BSAFE_LB_KEEP_WORK=1`** when you want a *faster* incremental rebuild and you have **not** changed kernel cmdline, initramfs, or package lists. If you previously exported **`BSAFE_LB_KEEP_WORK=1`** in the same shell, run **`unset BSAFE_LB_KEEP_WORK`** once before rebuilding after cmdline changes.
+Only **`export BSAFE_COPY_ISO_TO_WINDOWS=...`** is needed for normal builds. **`build-live-iso.sh` clears other stale `BSAFE_*` exports** (`BSAFE_LB_KEEP_WORK`, `BSAFE_BOOTAPPEND_EXTRA`, …) each run. Optional: **`source recovery-linux/clean-build-env.sh`** to reset your shell before exporting the copy path.
 
-**HP boot is slow but progressing:** on Pavilion/EliteBook over USB this is common. You may see **udev queue timeout** or **`nvme nvme0: I/O tag … timeout, completion polled`** while the kernel waits on the internal SSD firmware (often **NVMe APST**). Current builds use a **small initramfs** (`MODULES=list` plus **`modules.d/bsafe-live`**, not **`most`** / **`dep`**), **`nvme_core.default_ps_max_latency_us=0 pcie_aspm=off`**, and **`bsafe-deferred-storage.service`** (loads **`vmd`** then **`nvme`** before the recovery UI). Check **`cat /run/bsafe-deferred-storage.log`** on **tty1** if disks are missing.
+**HP boot is slow but progressing:** on Pavilion/EliteBook over USB this is common. You may see **udev queue timeout** or **`nvme nvme0: I/O tag … timeout, completion polled`** while the kernel waits on the internal SSD firmware (often **NVMe APST**). Current builds use a **small initramfs** (`MODULES=list` plus **`/etc/initramfs-tools/modules`**, not **`most`** / **`dep`**), **`nvme_core.default_ps_max_latency_us=0 pcie_aspm=off`**, and **`bsafe-deferred-storage.service`** (loads **`vmd`** then **`nvme`** before the recovery UI). Check **`cat /run/bsafe-deferred-storage.log`** on **tty1** if disks are missing.
 
 **Internal NVMe not visible in the recovery UI:** on many Intel laptops the SSD is behind **Intel VMD**. The image loads **`vmd`** before **`nvme`**. If **`lsblk`** still shows no **`nvme*n*`**, open HP firmware setup and try **disable Intel VMD** (or switch storage from **RAID** to **AHCI/NVMe**), then reboot the stick. Until then, use a **USB backup drive** for repo access.
 
@@ -103,11 +120,28 @@ The default cmdline includes **`nomodeset i8042.noloop tsc=unstable hpet=disable
 
 **HP boot hangs at `clocksource` / `Switched to clocksource tsc` (or a long freeze with no progress):** common on **Pavilion / EliteBook** with kernel **6.x** when the firmware exposes a broken **TSC** or **HPET**. Default builds already add **`tsc=unstable hpet=disable processor.max_cstate=1`** (via **`BSAFE_LAPTOP_COMPAT=1`**, on by default). Rebuild with **`bash recovery-linux/build-live-iso.sh`** and re-flash. If it still stalls, try **`export BSAFE_BOOTAPPEND_EXTRA='clocksource=acpi_pm'`** once (never combine **`noapic`** with an IRQ #11 hang).
 
+**`(initramfs) Unable to find a medium containing a live file system` (drops to BusyBox shell):** the kernel and initramfs started, but **live-boot** could not mount **`/live/filesystem.squashfs`** on the USB stick. Common causes: **missing `usb-storage` in initramfs** (fixed in current builds via **`/etc/initramfs-tools/modules`** in **`9999-bsafe.chroot`**), **`live-media=removable`** on the cmdline (removed; some sticks/SSDs are not marked removable), **HP USB 3.0 ports** enumerating slowly, or a bad Rufus flash. Try first **without rebuilding**: rear **USB 2.0** port, no other USB devices, Rufus **ISO image** mode (if that fails, try **DD image** mode), **Secure Boot off**, UEFI boot. On the **initramfs** shell: **`cat /proc/cmdline`**, **`ls /dev/sd* /dev/sr*`**, **`dmesg | tail -40`**. Rebuild and re-flash with a current tree:
+
+```bash
+export BSAFE_COPY_ISO_TO_WINDOWS=/mnt/f/BSAFE/dist
+bash recovery-linux/build-live-iso.sh
+```
+
+Confirm the build log shows **`initramfs module verify ok`** and **`live-media-delay=8 rootdelay=5`** in the kernel cmdline line (and **no** **`live-media=removable`**).
+
+**Boot hangs at `Job bsafe-recovery-firewall.service/start` / long `(N of 5)` on tty1:** ensure **`systemd-networkd-wait-online`** stays masked (default in current hooks). Firewall runs **after iwd** with a **15 s** timeout so it cannot block Wi‑Fi for minutes.
+
+**Boot hangs 2–3 minutes / “Wait for Network”:** older images enabled **`systemd-networkd-wait-online`**, which blocks until Ethernet gets DHCP. On a **Wi‑Fi-only laptop with no cable**, that waits ~**2 min** for nothing. Current builds **mask wait-online**, set wired **`RequiredForOnline=no`**, and use **`resolvconf`** with iwd (not **`systemd-resolved`**). **`smartd`** is masked (harmless package install, no daemon at boot).
+
+**`iwd.service` failed / Wi‑Fi scan empty / no SSIDs:** use **`NameResolvingService=resolvconf`** and **`iwd.service.d/50-bsafe-resolvconf.conf`** (RuntimeDirectory + ReadWritePaths). Do **not** switch iwd to **`systemd-resolved`** on the live image. **`bsafe-wifi-ready.service`** unblocks rfkill and fixes **`/etc/resolv.conf`** before iwd. On **tty1**: **`systemctl status iwd bsafe-wifi-ready`**, **`journalctl -u iwd -b --no-pager | tail -40`**, **`rfkill list`**, **`iwctl device list`**, **`iwctl station wlan0 get-networks`**.
+
 **Touchpad not working (HP and other laptops):** default builds ship **`xserver-xorg-input-all`**, **`libinput-tools`**, early **`i2c_hid`** module load, **`psmouse.synaptics_intertouch=1`**, **`i8042.noloop`**, and **`bsafe-touchpad-enable.service`**. Use a **USB mouse** if needed, then on **tty1** run **`libinput list-devices`**.
 
-**Wi‑Fi connects but no IP / “Still waiting for DHCP”:** older images hit an **iwd + resolvconf sandbox** bug (iwd could not write DNS state, so DHCP appeared stuck). Current builds add **`iwd.service.d/50-bsafe-resolvconf.conf`**, **`dhclient` fallback** in the web UI, and longer EAP timeouts. On **tty1**: **`ip -4 addr show`** and **`journalctl -u iwd -b --no-pager | tail -40`**.
+**Wi‑Fi connects but no IP / “Still waiting for DHCP”:** iwd runs DHCP (`EnableNetworkConfiguration=true`). Enterprise joins wait up to **90 s**, then **`iwd` restart + `dhclient`**. On **tty1**: **`ip -4 addr show`** and **`journalctl -u iwd -b --no-pager | tail -40`**.
 
 If the build fails after a bad cache, wipe the workspace and (if needed) the persistent apt pool: `sudo rm -rf recovery-linux/work/live-build` and `sudo rm -rf /var/cache/bsafe-live-build`.
+
+**Build looks stuck after many `Del …` lines:** that is **`apt-get autoremove`** after purging Ubuntu chromium/snap stubs inside **`9999-bsafe.chroot`**. It can sit silent for several minutes while removing large packages (e.g. old **`linux-firmware`** metadata). Current hooks **`apt-mark manual`** on **`linux-firmware`**, **`iwd`**, kernel metapackages, etc., so autoremove must not strip Wi‑Fi firmware. You should then see **`9999-bsafe.chroot: enabling systemd units...`** and **`chroot hook finished`**. Earlier in the same hook, **`update-initramfs -u -k all`** often runs **5–15 minutes** with almost no output; wait for **`update-initramfs finished`**. In another terminal: `ps aux | grep -E 'lb build|update-initramfs|apt-get'`.
 
 ### Why every run used to download “everything”
 
