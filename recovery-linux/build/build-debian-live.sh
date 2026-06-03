@@ -94,16 +94,14 @@ cd "$WORK"
 
 LB_HELP="$(lb config --help 2>&1 || true)"
 
-# Kernel cmdline for the live session (single shipped recovery image):
-#   - default: BSAFE_LAPTOP_COMPAT=1 (nomodeset, tsc=unstable, hpet=disable, driver blacklists) for broad laptop USB boot
-#   - default: BSAFE_LIVE_BOOT_VERBOSE=1 (noplymouth + systemd status on tty1; keep until HP boot is stable)
-#   - BSAFE_LIVE_BOOT_VERBOSE=0: quiet splash + Plymouth (use after boot is sorted on target hardware)
-#   - BSAFE_LAPTOP_COMPAT=0: drop noapic/nomodeset/laptop driver blacklists (QEMU/dev only)
-#   - BSAFE_BOOT_THEME=1: legacy no-op
-# Optional: BSAFE_BOOTAPPEND_EXTRA='acpi_osi=Linux' (extra tokens, one experiment at a time)
+# Kernel cmdline for the live session:
+#   - default: quiet + splash + Plymouth (same artwork as greeter / feh); minimal console text
+#   - BSAFE_LIVE_BOOT_VERBOSE=1: noplymouth + noisy status (debug hangs)
+#   - BSAFE_BOOT_THEME=1: legacy no-op (same default cmdline as before this knob was folded in)
+# Optional: BSAFE_BOOTAPPEND_EXTRA='nomodeset'
 bsafe_bootappend_live() {
   local mid v
-  if [ "${BSAFE_LIVE_BOOT_VERBOSE:-1}" = "1" ]; then
+  if [ "${BSAFE_LIVE_BOOT_VERBOSE:-0}" = "1" ]; then
     # Diagnostics: no Plymouth; full kernel + systemd status on the console.
     mid="noplymouth loglevel=7 systemd.show_status=yes"
   else
@@ -122,29 +120,9 @@ bsafe_bootappend_live() {
   # Default: no console=ttyS0 (that makes the VGA console idle in QEMU until X; use
   # BSAFE_LIVE_SERIAL_CONSOLE=1 for serial-only debugging).
   v="boot=live components ${mid} username=user hostname=bsafe-live"
-  # Cap udev worker hangs during live-boot initramfs (HP USB boot). 25s per stuck worker;
-  # boot continues after timeout instead of waiting for the kernel default (~180s).
-  v="${v} rd.udev.event_timeout=25 udev.event_timeout=25"
   # Optional: make the default entry QEMU-friendly (simple KMS path).
   if [ "${BSAFE_SAFE_GRAPHICS_DEFAULT:-0}" = "1" ]; then
     v="${v} nomodeset"
-  fi
-  # HP Pavilion and similar: nomodeset avoids GPU hang; i8042.noloop helps touchpad.
-  # tsc=unstable + hpet=disable avoid clocksource/TSC watchdog stalls (see README).
-  # Do NOT default noapic: on many newer HP laptops it hangs at "Disabling IRQ #11".
-  if [ "${BSAFE_LAPTOP_COMPAT:-1}" = "1" ]; then
-    v="${v} nomodeset i8042.noloop modprobe.blacklist=ucsi_ccg modprobe.blacklist=i2c_nvidia_gpu"
-    # Broken BIOS timers on HP Pavilion/EliteBook: kernel 6.x can hang or freeze
-    # >60s at clocksource/TSC watchdog ("Switched to clocksource tsc/hpet").
-    # tsc=unstable + hpet=disable avoid clocksource/TSC watchdog stalls; processor.max_cstate=1
-    # limits deep C-states that can hang some HP firmware after timer init.
-    v="${v} tsc=unstable hpet=disable processor.max_cstate=1"
-    # HP USB sticks often enumerate after udev timeout; delay live-medium scan so initramfs
-    # can find /live/filesystem.squashfs (avoids "Unable to find a medium containing a live file system").
-    v="${v} live-media-delay=8 rootdelay=5"
-    # NVMe APST/PCIe PM: reduces "timeout, completion polled" on HP internal SSDs.
-    # Do NOT modprobe.blacklist=nvme here — that also blocks bsafe-deferred-storage.
-    v="${v} nvme_core.default_ps_max_latency_us=0 pcie_aspm=off"
   fi
   if [ "${BSAFE_LIVE_SERIAL_CONSOLE:-0}" = "1" ]; then
     v="${v} console=ttyS0"
@@ -155,7 +133,9 @@ bsafe_bootappend_live() {
   printf '%s\n' "$v"
 }
 BSAFE_BOOTAPPEND_LIVE=$(bsafe_bootappend_live)
-echo "== BSAFE: live kernel cmdline: $BSAFE_BOOTAPPEND_LIVE =="
+if [ -n "${BSAFE_BOOTAPPEND_EXTRA:-}" ] || [ "${BSAFE_LIVE_BOOT_VERBOSE:-0}" = "1" ]; then
+  echo "== BSAFE: live kernel cmdline: $BSAFE_BOOTAPPEND_LIVE =="
+fi
 
 # Audit W8.1: the EFI boot image hook (0800-bsafe-efibootimg.binary) needs
 # the SAME kernel cmdline as the BIOS / isolinux path so a UEFI fallback
@@ -314,30 +294,13 @@ bsafe_fix_ubuntu_syslinux_theme() {
   grep -vE '^(LB_SYSLINUX_THEME|LB_INITRAMFS|LB_INITSYSTEM|GENISOIMAGE_OPTIONS_EXTRA|ISOHYBRID_OPTIONS)=' "$WORK/config/source" >"$tmp" || true
   mv -f "$tmp" "$WORK/config/source"
   printf '\n# BSAFE: noble: live-boot + systemd + binary/live kernels (not casper/upstart).\nLB_SYSLINUX_THEME="live-build"\nLB_INITRAMFS="live-boot"\nLB_INITSYSTEM="systemd"\n' >>"$WORK/config/source"
+  # UEFI: second El Torito entry + FAT efiboot.img (0800-bsafe-efibootimg.binary); isohybrid -u for GPT USB.
+  printf '\n# BSAFE: UEFI hybrid (Rufus / bare UEFI) alongside isolinux.\nGENISOIMAGE_OPTIONS_EXTRA="-eltorito-alt-boot -e boot/efiboot.img -no-emul-boot -boot-load-size 4"\nISOHYBRID_OPTIONS="-u"\n' >>"$WORK/config/source"
   # If a prior run used casper, wrong init stack, or stale ISO/hook stages, force rebuild.
   rm -f "$WORK/.build/binary_linux-image" "$WORK/.build/binary_syslinux" "$WORK/.build/chroot_live-packages" \
     "$WORK/.build/binary_hooks" "$WORK/.build/binary_iso" 2>/dev/null || true
 }
 bsafe_fix_ubuntu_syslinux_theme
-
-# UEFI El Torito + isohybrid -u for GPT USB (0800-bsafe-efibootimg.binary). Both Ubuntu and Debian.
-bsafe_set_uefi_hybrid_opts() {
-  mkdir -p "$WORK/config"
-  local f tmp
-  while IFS= read -r f; do
-    grep -qE '^(GENISOIMAGE_OPTIONS_EXTRA|ISOHYBRID_OPTIONS)=' "$f" || continue
-    tmp=$(mktemp)
-    grep -vE '^(GENISOIMAGE_OPTIONS_EXTRA|ISOHYBRID_OPTIONS)=' "$f" >"$tmp"
-    mv -f "$tmp" "$f"
-  done < <(find "$WORK/config" -maxdepth 1 -type f 2>/dev/null)
-  touch "$WORK/config/source"
-  tmp=$(mktemp)
-  grep -vE '^(GENISOIMAGE_OPTIONS_EXTRA|ISOHYBRID_OPTIONS)=' "$WORK/config/source" >"$tmp" || true
-  mv -f "$tmp" "$WORK/config/source"
-  printf '\n# BSAFE: UEFI hybrid (Rufus / bare UEFI) alongside isolinux.\nGENISOIMAGE_OPTIONS_EXTRA="-eltorito-alt-boot -e boot/efiboot.img -no-emul-boot -boot-load-size 4"\nISOHYBRID_OPTIONS="-u"\n' >>"$WORK/config/source"
-  rm -f "$WORK/.build/binary_hooks" "$WORK/.build/binary_iso" 2>/dev/null || true
-}
-bsafe_set_uefi_hybrid_opts
 
 # Ubuntu 24.04+: stock /usr/share/live/build/bootloaders/isolinux symlinks point at
 # /usr/lib/syslinux/{isolinux.bin,vesamenu.c32}, but Noble uses /usr/lib/ISOLINUX/isolinux.bin and
@@ -573,10 +536,12 @@ curl
 wget
 iproute2
 isc-dhcp-client
-ifupdown
-resolvconf
-nftables
 # live-boot init writes /etc/network/interfaces; without ifupdown, /etc/network may be missing and /init aborts.
+ifupdown
+# resolvconf updates /etc/resolv.conf when iwd learns DHCP DNS (see /etc/iwd/main.conf:
+# NameResolvingService=resolvconf). Without it, Wi-Fi associates and gets an IP, but
+# nslookup / SMB hostname mounts fail because resolv.conf stays empty.
+resolvconf
 cifs-utils
 
 # Storage / disks
@@ -631,10 +596,8 @@ fonts-dejavu-core
 python3
 polkitd
 xserver-xorg-core
-# All generic X input drivers (libinput, evdev, wacom, legacy synaptics path where packaged).
-xserver-xorg-input-all
-libinput-tools
-evtest
+xserver-xorg-input-libinput
+xserver-xorg-input-evdev
 # modesetting: KMS path for most Intel/AMD laptops (vesa/fbdev alone often yield a dead X session)
 xserver-xorg-video-modesetting
 xserver-xorg-video-vesa
@@ -702,10 +665,12 @@ curl
 wget
 iproute2
 isc-dhcp-client
-ifupdown
-resolvconf
-nftables
 # live-boot init writes /etc/network/interfaces; without ifupdown, /etc/network may be missing and /init aborts.
+ifupdown
+# resolvconf updates /etc/resolv.conf when iwd learns DHCP DNS (see /etc/iwd/main.conf:
+# NameResolvingService=resolvconf). Without it, Wi-Fi associates and gets an IP, but
+# nslookup / SMB hostname mounts fail because resolv.conf stays empty.
+resolvconf
 cifs-utils
 
 # Storage / disks
@@ -740,10 +705,6 @@ lvm2
 # isohybrid for iso-hybrid (package split safety on newer distros)
 syslinux-utils
 
-# grub-mkstandalone for UEFI efiboot.img (0800-bsafe-efibootimg.binary)
-grub-common
-grub-efi-amd64-bin
-
 # Splash SVG -> PNG in chroot hook (matches Ubuntu theme rsvg use)
 librsvg2-bin
 
@@ -760,10 +721,8 @@ fonts-dejavu-core
 python3
 polkitd
 xserver-xorg-core
-# All generic X input drivers (libinput, evdev, wacom, legacy synaptics path where packaged).
-xserver-xorg-input-all
-libinput-tools
-evtest
+xserver-xorg-input-libinput
+xserver-xorg-input-evdev
 xserver-xorg-video-modesetting
 xserver-xorg-video-vesa
 xserver-xorg-video-fbdev
@@ -808,8 +767,6 @@ BINPKGS
 
 mkdir -p config/includes.chroot_after_packages
 rsync -a "$SCRIPT_DIR/includes/" config/includes.chroot_after_packages/
-chmod 0755 config/includes.chroot_after_packages/usr/local/sbin/bsafe-diag 2>/dev/null || true
-chmod 0755 config/includes.chroot_after_packages/etc/initramfs-tools/hooks/bsafe-live-rootfs 2>/dev/null || true
 # live-build invokes `rsvg`; noble only provides rsvg-convert (see includes/usr/bin/rsvg shim).
 chmod 0755 config/includes.chroot_after_packages/usr/bin/rsvg 2>/dev/null || true
 
@@ -901,16 +858,18 @@ install -m0755 "$SCRIPT_DIR/hooks/normal/9999-bsafe.chroot" config/hooks/9999-bs
 # CRLF in hook shebangs makes Linux report "not found" (interpreter /bin/sh\r). Strip after copy from Windows trees.
 sed -i 's/\r$//' config/hooks/9999-bsafe.chroot
 
-mkdir -p config/hooks
-install -m0755 "$SCRIPT_DIR/hooks/binary/0800-bsafe-efibootimg.binary" config/hooks/0800-bsafe-efibootimg.binary
-sed -i 's/\r$//' config/hooks/0800-bsafe-efibootimg.binary
+if [ "$LIVE_FAMILY" = "ubuntu" ]; then
+  mkdir -p config/hooks
+  install -m0755 "$SCRIPT_DIR/hooks/binary/0800-bsafe-efibootimg.binary" config/hooks/0800-bsafe-efibootimg.binary
+  sed -i 's/\r$//' config/hooks/0800-bsafe-efibootimg.binary
+else
+  rm -f config/hooks/0800-bsafe-efibootimg.binary
+fi
 
 # GRUB on the ISO filesystem (not only the slim efiboot.img from 0800): drop failsafe / safe graphics, instant boot.
 mkdir -p config/hooks
 install -m0755 "$SCRIPT_DIR/hooks/binary/0810-bsafe-grub-menu.binary" config/hooks/0810-bsafe-grub-menu.binary
 sed -i 's/\r$//' config/hooks/0810-bsafe-grub-menu.binary
-install -m0755 "$SCRIPT_DIR/hooks/binary/0820-bsafe-sync-initrd.binary" config/hooks/0820-bsafe-sync-initrd.binary
-sed -i 's/\r$//' config/hooks/0820-bsafe-sync-initrd.binary
 
 BANNER_SRC=""
 for candidate in \
@@ -943,7 +902,6 @@ find config/includes.chroot -type f ! -path '*/usr/bin/bsafe-recovery' ! -name '
   -o -path '*/usr/share/plymouth/themes/bsafe/*' \
   -o -name '.xsession' -o -name '.profile' -o -name 'autostart' -o -name 'dialogrc' \
   -o -path '*/etc/default/*' -o -path '*/etc/lightdm/*' -o -path '*/etc/network/interfaces' -o -path '*/etc/systemd/system/lightdm.service.d/*' -o -path '*/usr/share/xsessions/*' -o -path '*/var/lib/AccountsService/users/*' -o -path '*/usr/local/sbin/*' -o -path '*/usr/bin/rsvg' \
-  -o -path '*/initramfs-tools/hooks/*' -o -path '*/initramfs-tools/modules' \
   -o -path '*/opt/bsafe-recovery-web/*' -o -path '*/gtk-3.0/settings.ini' \
   -o -path '*/dconf/db/local.d/*' \) -print0 2>/dev/null \
   | while IFS= read -r -d '' f; do sed -i 's/\r$//' "$f"; done
@@ -1000,11 +958,7 @@ fi
 # regenerate grub.cfg without re-running 0810-bsafe-grub-menu.binary. Also nuke the grub2 / syslinux
 # / iso stamps so live-build re-emits grub.cfg + isolinux.cfg fresh and our hooks then patch them
 # (otherwise BSAFE_LB_KEEP_WORK=1 keeps the previous unpatched grub.cfg under binary/boot/grub/).
-# 9999-bsafe.chroot applies initramfs config; never skip it on incremental lb or USB boot breaks.
-# binary_linux-image must re-copy initrd.img-* or binary/live/initrd.img stays stale.
 rm -f \
-  "$WORK/.build/chroot_hooks" \
-  "$WORK/.build/binary_linux-image" \
   "$WORK/.build/binary_hooks" \
   "$WORK/.build/binary_grub2" \
   "$WORK/.build/binary_grub-pc" \
@@ -1013,76 +967,6 @@ rm -f \
   "$WORK/.build/binary_iso" 2>/dev/null || true
 
 lb build
-
-# Prove initramfs still contains live-root modules (MODULES=list requires explicit listing).
-BSAFE_INITRD_VERIFY_RESULT=unknown
-bsafe_verify_initramfs_modules() {
-  local initrd f miss listing src cand
-  initrd=""
-  for cand in \
-    "$WORK/binary/live/initrd.img" \
-    "$WORK/chroot/boot/initrd.img" \
-    "$WORK"/chroot/boot/initrd.img-*
-  do
-    if [ -f "$cand" ]; then
-      initrd=$cand
-      break
-    fi
-  done
-  if [ -z "$initrd" ]; then
-    echo "WARNING: BSAFE initramfs verify skipped (no initrd.img under binary/live or chroot/boot)." >&2
-    BSAFE_INITRD_VERIFY_RESULT=skipped_no_initrd
-    return 0
-  fi
-  if ! command -v lsinitramfs >/dev/null 2>&1; then
-    echo "WARNING: install initramfs-tools to enable BSAFE initramfs module check." >&2
-    BSAFE_INITRD_VERIFY_RESULT=skipped_no_lsinitramfs
-    return 0
-  fi
-  bsafe_initrd_listing_ok() {
-    local img="$1"
-    listing=$(lsinitramfs "$img" 2>/dev/null) || return 1
-    printf '%s\n' "$listing" | grep -qF 'usb-storage.ko' || return 1
-    printf '%s\n' "$listing" | grep -qF 'isofs.ko' || return 1
-    printf '%s\n' "$listing" | grep -qF 'overlay.ko' || return 1
-    return 0
-  }
-  if ! bsafe_initrd_listing_ok "$initrd"; then
-    src=""
-    if ls "$WORK"/chroot/boot/initrd.img-* >/dev/null 2>&1; then
-      src=$(ls -1 "$WORK"/chroot/boot/initrd.img-* | tail -1)
-    elif [ -f "$WORK/chroot/boot/initrd.img" ]; then
-      src=$WORK/chroot/boot/initrd.img
-    fi
-    if [ -n "$src" ] && [ "$src" != "$initrd" ] && bsafe_initrd_listing_ok "$src"; then
-      echo "WARNING: BSAFE initramfs verify: $initrd stale; copying $src -> binary/live/initrd.img" >&2
-      mkdir -p "$WORK/binary/live"
-      cp -f "$src" "$WORK/binary/live/initrd.img"
-      initrd=$WORK/binary/live/initrd.img
-    fi
-  fi
-  miss=""
-  listing=$(lsinitramfs "$initrd" 2>/dev/null) || listing=""
-  if [ -z "$listing" ]; then
-    echo "ERROR: BSAFE verify: lsinitramfs failed on $initrd" >&2
-    BSAFE_INITRD_VERIFY_RESULT=failed
-    return 1
-  fi
-  for f in usb-storage isofs overlay; do
-    if ! printf '%s\n' "$listing" | grep -qF "${f}.ko"; then
-      miss="${miss} ${f}"
-    fi
-  done
-  if [ -n "$miss" ]; then
-    echo "ERROR: BSAFE verify: initramfs $initrd missing modules:${miss}" >&2
-    echo "ERROR: check 9999-bsafe.chroot initramfs block and hooks/bsafe-live-rootfs; re-run without BSAFE_LB_KEEP_WORK=1." >&2
-    BSAFE_INITRD_VERIFY_RESULT=failed
-    return 1
-  fi
-  echo "== BSAFE: initramfs module verify ok ($initrd) =="
-  BSAFE_INITRD_VERIFY_RESULT=ok
-}
-bsafe_verify_initramfs_modules || exit 1
 
 # Newest .iso only: find | head is arbitrary order; stale *.iso in work/ could be picked first.
 ISO=$(find . -maxdepth 4 \( -name '*.iso' -o -name '*.ISO' \) -type f -printf '%T@\t%p\n' 2>/dev/null | sort -n | tail -1 | cut -f2- || true)
@@ -1209,7 +1093,6 @@ fi
 {
   echo "BSAFE_META_VERSION=1"
   echo "BSAFE_SQUASHFS_VERIFY=${BSAFE_SQFS_VERIFY_RESULT:-unknown}"
-  echo "BSAFE_INITRD_VERIFY=${BSAFE_INITRD_VERIFY_RESULT:-unknown}"
   if [ -n "$ABS_ISO" ]; then
     echo "BSAFE_ISO_PATH=$ABS_ISO"
     if command -v stat >/dev/null 2>&1; then
@@ -1220,4 +1103,4 @@ fi
     echo "BSAFE_SBOM_PATH=$BSAFE_SBOM_PATH"
   fi
 } >"$WORK/.bsafe-build-report.meta"
-echo "== BSAFE: wrote $WORK/.bsafe-build-report.meta (initrd verify: ${BSAFE_INITRD_VERIFY_RESULT:-unknown}; squashfs verify: ${BSAFE_SQFS_VERIFY_RESULT:-unknown}) =="
+echo "== BSAFE: wrote $WORK/.bsafe-build-report.meta (squashfs verify: ${BSAFE_SQFS_VERIFY_RESULT:-unknown}) =="

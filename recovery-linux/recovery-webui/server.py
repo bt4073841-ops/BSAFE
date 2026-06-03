@@ -3,9 +3,12 @@
 Local recovery API and static files for BSAFE Linux recovery.
 Spawns /usr/bin/bsafe-recovery (never a shell). One recovery job at a time.
 
-Binds loopback only by default (BSAFE_RECOVERY_WEB_BIND). On the shipped recovery live
-image (/etc/bsafe-recovery-live) the bind is forced to 127.0.0.1 and bsafe-recovery-firewall
-blocks inbound LAN/Wi-Fi traffic while outbound (SMB, DNS, DHCP) still works.
+Binds loopback only by default (BSAFE_RECOVERY_WEB_BIND). Any non-loopback bind
+requires BSAFE_RECOVERY_WEB_SECRET; when that secret is set, every POST under
+/api/* must send header X-BSAFE-Recovery-Token matching the secret (constant-time).
+
+GET /api/* remains unauthenticated: use firewall or VPN if you expose the bind
+address beyond trusted operators.
 """
 from __future__ import annotations
 
@@ -58,22 +61,6 @@ def _listen_binds_all_interfaces(host: str) -> bool:
 
 def _listen_is_loopback_only(host: str) -> bool:
     return host.strip().lower() in ("127.0.0.1", "::1", "localhost")
-
-
-def _recovery_listen_host() -> str:
-    """Recovery live images never expose the UI on the LAN (physical kiosk only)."""
-    bind = os.environ.get("BSAFE_RECOVERY_WEB_BIND", "127.0.0.1").strip() or "127.0.0.1"
-    if os.path.isfile("/etc/bsafe-recovery-live") and not _listen_is_loopback_only(bind):
-        print(
-            "bsafe-recovery-web: ignoring non-loopback BSAFE_RECOVERY_WEB_BIND "
-            f"({bind!r}) on recovery live image; using 127.0.0.1",
-            flush=True,
-        )
-        return "127.0.0.1"
-    return bind
-
-
-LISTEN = _recovery_listen_host()
 
 
 def _listen_requires_recovery_secret(host: str) -> bool:
@@ -1606,73 +1593,11 @@ def _wifi_station_iface() -> tuple[str | None, str]:
     return None, hint
 
 
-_RESOLVCONF_TARGET = "/run/resolvconf/resolv.conf"
-
-
-def _ensure_wifi_dns_ready() -> None:
-    """Point resolv.conf at resolvconf before iwd DHCP (matches /etc/iwd/main.conf)."""
-    if not shutil.which("resolvconf"):
-        return
-    try:
-        os.makedirs("/etc/resolvconf/resolv.conf.d", exist_ok=True)
-        os.makedirs("/run/resolvconf", exist_ok=True)
-        if os.path.islink("/etc/resolv.conf"):
-            if os.readlink("/etc/resolv.conf") != _RESOLVCONF_TARGET:
-                os.remove("/etc/resolv.conf")
-                os.symlink(_RESOLVCONF_TARGET, "/etc/resolv.conf")
-        elif os.path.exists("/etc/resolv.conf"):
-            os.remove("/etc/resolv.conf")
-            os.symlink(_RESOLVCONF_TARGET, "/etc/resolv.conf")
-        else:
-            os.symlink(_RESOLVCONF_TARGET, "/etc/resolv.conf")
-    except OSError:
-        pass
-
-
-def _ensure_iwd_main_conf() -> None:
-    """Keep iwd DHCP on; repair CRLF in main.conf only."""
-    conf_path = "/etc/iwd/main.conf"
-    try:
-        if not os.path.isfile(conf_path):
-            return
-        content = open(conf_path, "r", encoding="utf-8", errors="replace").read()
-        content = content.replace("\r\n", "\n").replace("\r", "\n")
-        fixed = re.sub(
-            r"(?mi)^EnableNetworkConfiguration\s*=\s*false\s*$",
-            "EnableNetworkConfiguration=true",
-            content,
-        )
-        fixed = re.sub(
-            r"(?mi)^NameResolvingService\s*=\s*systemd\s*$",
-            "NameResolvingService=resolvconf",
-            fixed,
-        )
-        if fixed == content:
-            return
-        _write_system_file(conf_path, fixed, mode=0o644)
-        if shutil.which("systemctl"):
-            run_system_argv(["systemctl", "restart", "iwd"], 15)
-            time.sleep(0.8)
-    except OSError:
-        pass
-
-
-def _peap_phase2_iwd_method(phase2: str) -> str:
-    return {
-        "MSCHAPV2": "MSCHAPV2",
-        "PAP": "PAP",
-        "GTC": "GTC",
-        "MD5": "MD5",
-    }.get(phase2.upper().strip(), phase2)
-
-
 def _wifi_prepare_station() -> tuple[str | None, list[str], str]:
     """Best-effort setup before scanning or connecting."""
     notes: list[str] = []
     if not shutil.which("iwctl"):
         return None, notes, "iwctl not found (iwd tools missing on this image)."
-    _ensure_wifi_dns_ready()
-    _ensure_iwd_main_conf()
     if shutil.which("rfkill"):
         run_system_argv(["rfkill", "unblock", "wifi"], 10)
     if shutil.which("systemctl") and not _wifi_iwd_active():
@@ -1890,62 +1815,6 @@ def _wifi_iface_ipv4(iface: str) -> list[str]:
     return addrs
 
 
-def _wifi_dhcp_fallback(iface: str, *, reconnect_ssid: str | None = None) -> list[str]:
-    """If iwd DHCP stalled, restart iwd (re-associate) then try isc-dhcp-client once."""
-    if not iface:
-        return []
-    if shutil.which("systemctl") and shutil.which("iwctl"):
-        run_system_argv(["systemctl", "restart", "iwd"], 20)
-        time.sleep(1.5)
-        run_system_argv(["iwctl", "device", iface, "set-property", "Powered", "on"], 12)
-        if reconnect_ssid:
-            run_system_argv(["iwctl", "station", iface, "connect", reconnect_ssid], 90)
-        deadline = time.monotonic() + 25.0
-        while time.monotonic() < deadline:
-            ips = _wifi_iface_ipv4(iface)
-            if ips:
-                return ips
-            time.sleep(0.8)
-    if not shutil.which("dhclient"):
-        return []
-    run_system_argv(["dhclient", "-r", iface], 12)
-    pid_file = f"/run/bsafe-dhclient-{iface}.pid"
-    lease_file = f"/run/bsafe-dhclient-{iface}.lease"
-    code, _out, _err = run_system_argv(
-        ["dhclient", "-1", "-v", "-pf", pid_file, "-lf", lease_file, iface],
-        75,
-    )
-    if code != 0:
-        run_system_argv(["dhclient", "-1", iface], 75)
-    return _wifi_iface_ipv4(iface)
-
-
-def _wifi_wait_for_ipv4(
-    iface: str,
-    timeout_sec: float = 45.0,
-    *,
-    try_dhclient_fallback: bool = True,
-    reconnect_ssid: str | None = None,
-) -> tuple[list[str], dict]:
-    """Poll for IPv4 after association; optionally fall back to iwd restart / dhclient."""
-    deadline = time.monotonic() + timeout_sec
-    last_snap: dict = {}
-    while time.monotonic() < deadline:
-        last_snap = _wifi_status_snapshot(iface)
-        ips = last_snap.get("ip_addresses") or []
-        if ips:
-            return ips, last_snap
-        time.sleep(0.6)
-    if try_dhclient_fallback:
-        fallback_ips = _wifi_dhcp_fallback(iface, reconnect_ssid=reconnect_ssid)
-        if fallback_ips:
-            last_snap = _wifi_status_snapshot(iface)
-            return fallback_ips, last_snap
-    if not last_snap:
-        last_snap = _wifi_status_snapshot(iface)
-    return [], last_snap
-
-
 def _wifi_translate_iwctl_error(stdout: str, stderr: str) -> str | None:
     """Map iwctl exit-1 messages to a human sentence for the kiosk panel."""
     blob = ((stderr or "") + "\n" + (stdout or "")).lower()
@@ -2070,21 +1939,26 @@ def wifi_connect_api(body: dict) -> dict:
         )
         return base
 
-    # iwctl returned 0 - associated. Poll for iwd DHCP, then dhclient fallback.
-    ips, last_snap = _wifi_wait_for_ipv4(iface, 40.0)
-    base.update(last_snap)
-    if ips:
-        base["ok"] = True
-        base["stage"] = "online"
-        base["ip_addresses"] = ips
-        return base
+    # iwctl returned 0 - associated. Poll up to ~25s for iwd's built-in DHCP.
+    deadline = time.monotonic() + 25.0
+    last_snap: dict = {}
+    while time.monotonic() < deadline:
+        last_snap = _wifi_status_snapshot(iface)
+        if last_snap.get("ip_addresses"):
+            base.update(last_snap)
+            base["ok"] = True
+            base["stage"] = "online"
+            return base
+        time.sleep(0.6)
 
+    if not last_snap:
+        last_snap = _wifi_status_snapshot(iface)
+    base.update(last_snap)
     base["ok"] = False
     base["stage"] = "dhcp"
     base["error"] = (
-        "Associated to {0}, but DHCP did not return an IP within 40 s "
-        "(iwd and dhclient fallback both tried). Check the AP's DHCP server, "
-        "or try Disconnect and reconnect."
+        "Associated to {0}, but DHCP did not return an IP within 25 s. "
+        "Check the AP's DHCP server, or try Disconnect and reconnect."
     ).format(ssid)
     return base
 
@@ -2161,9 +2035,6 @@ def wifi_connect_enterprise_api(body: dict) -> dict:
     # If anonymousIdentity is set, use it for the outer layer instead.
     outer_identity = anon_identity if anon_identity else identity
     profile_lines = [
-        "[IPv6]",
-        "Enabled=true",
-        "",
         "[Security]",
         f"EAP-Method={eap_method}",
         f"EAP-Identity={outer_identity}",
@@ -2176,7 +2047,7 @@ def wifi_connect_enterprise_api(body: dict) -> dict:
         # chain validation which fails without a CA bundle.
         if not no_verify_cert:
             profile_lines.append("EAP-PEAP-ServerDomainMask=*")
-        profile_lines.append(f"EAP-PEAP-Phase2-Method={_peap_phase2_iwd_method(phase2)}")
+        profile_lines.append(f"EAP-PEAP-Phase2-Method={phase2}")
         profile_lines.append(f"EAP-PEAP-Phase2-Identity={identity}")
         profile_lines.append(f"EAP-PEAP-Phase2-Password={password}")
     elif eap_method == "TTLS":
@@ -2231,22 +2102,14 @@ def wifi_connect_enterprise_api(body: dict) -> dict:
     # no certificate trust store installed.
     _ensure_iwd_no_cert_requirement()
 
-    # iwd picks up new .8021x profiles from /var/lib/iwd without a full restart.
-    # Restarting iwd slows EAP and can drop an in-flight association.
+    # Restart iwd so it picks up the new/updated profile, then connect.
+    # Simply writing the file is not always enough if iwd cached a stale version.
     with _wifi_op_lock:
-        connected = _wifi_connected_ssid(iface)
-        if connected and connected != ssid:
-            run_system_argv(["iwctl", "station", iface, "disconnect"], 15)
-            time.sleep(0.6)
+        run_system_argv(["systemctl", "restart", "iwd"], 15)
+        time.sleep(1.5)
         code, out, err = run_system_argv(
-            ["iwctl", "station", iface, "connect", ssid], 120
+            ["iwctl", "station", iface, "connect", ssid], 90
         )
-        if code != 0:
-            run_system_argv(["systemctl", "restart", "iwd"], 15)
-            time.sleep(1.0)
-            code, out, err = run_system_argv(
-                ["iwctl", "station", iface, "connect", ssid], 120
-            )
 
     base: dict = {
         "station": iface,
@@ -2276,30 +2139,26 @@ def wifi_connect_enterprise_api(body: dict) -> dict:
         base["error"] = detail
         return base
 
-    associated = _wifi_connected_ssid(iface)
-    if associated and associated != ssid:
-        base["ok"] = False
-        base["stage"] = "associate"
-        base["error"] = (
-            f"iwctl reported success but station is associated to {associated!r}, not {ssid!r}."
-        )
-        return base
+    # Poll for IP address (enterprise networks often take longer for RADIUS)
+    deadline = time.monotonic() + 35.0
+    last_snap: dict = {}
+    while time.monotonic() < deadline:
+        last_snap = _wifi_status_snapshot(iface)
+        if last_snap.get("ip_addresses"):
+            base.update(last_snap)
+            base["ok"] = True
+            base["stage"] = "online"
+            return base
+        time.sleep(0.8)
 
-    # Poll for IP (EAP + VLAN DHCP can be slow); fall back to iwd restart / dhclient.
-    ips, last_snap = _wifi_wait_for_ipv4(iface, 90.0, reconnect_ssid=ssid)
+    if not last_snap:
+        last_snap = _wifi_status_snapshot(iface)
     base.update(last_snap)
-    if ips:
-        base["ok"] = True
-        base["stage"] = "online"
-        base["ip_addresses"] = ips
-        return base
-
     base["ok"] = False
     base["stage"] = "dhcp"
     base["error"] = (
-        "802.1X authenticated to {0}, but DHCP did not return an IP within 90 s "
-        "(iwd restart and dhclient fallback both tried). Check RADIUS accepted the session "
-        "and that the VLAN offers DHCP."
+        "802.1X authenticated to {0}, but DHCP did not return an IP within 35 s. "
+        "Check the RADIUS server accepted the credentials and that DHCP is available."
     ).format(ssid)
     return base
 

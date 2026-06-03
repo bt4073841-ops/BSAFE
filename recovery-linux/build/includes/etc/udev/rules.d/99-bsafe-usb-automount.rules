@@ -4,12 +4,6 @@
 # SUBSYSTEMS=="usb" (plural) walks the parent chain - matches any block device
 # (partition or whole-disk) whose ancestry includes a USB bus, covering flash
 # drives, USB HDDs, and USB card readers regardless of ID_BUS.
-#
-# Do NOT run during live-boot init: wait until bsafe-usb-automount-ready.service
-# creates /run/bsafe-usb-automount-enabled (see that unit). Skip iso9660/udf so
-# the live ISO partition on the boot stick is not mounted as a backup repo.
 SUBSYSTEM=="block", ACTION=="add", ENV{ID_FS_TYPE}!="", KERNEL!="loop[0-9]*", \
-  ENV{ID_FS_TYPE}!="iso9660", ENV{ID_FS_TYPE}!="udf", \
-  SUBSYSTEMS=="usb", \
-  PROGRAM="/usr/bin/test -f /run/bsafe-usb-automount-enabled", RESULT=="0", \
-  TAG+="systemd", ENV{SYSTEMD_WANTS}="bsafe-usb-automount@%k.service"
+  SUBSYSTEMS=="usb", TAG+="systemd", \
+  ENV{SYSTEMD_WANTS}="bsafe-usb-automount@%k.service"
