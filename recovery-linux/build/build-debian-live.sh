@@ -132,10 +132,15 @@ bsafe_bootappend_live() {
   # Laptop USB boot: graphics/timers/USB medium scan. Does not change userspace udev automount
   # (still gated by bsafe-usb-automount-ready.service). Set BSAFE_LAPTOP_COMPAT=0 for QEMU-only builds.
   if [ "${BSAFE_LAPTOP_COMPAT:-1}" = "1" ]; then
-    v="${v} nomodeset i8042.noloop modprobe.blacklist=ucsi_ccg modprobe.blacklist=i2c_nvidia_gpu"
+    v="${v} nomodeset modprobe.blacklist=ucsi_ccg modprobe.blacklist=i2c_nvidia_gpu"
     v="${v} tsc=unstable hpet=disable processor.max_cstate=1"
-    v="${v} live-media-delay=8 rootdelay=5"
+    # USB stick scan delay (seconds). Default 3+2 was 8+5 and added ~13s before every boot.
+    v="${v} live-media-delay=${BSAFE_LIVE_MEDIA_DELAY:-3} rootdelay=${BSAFE_LIVE_ROOT_DELAY:-2}"
     v="${v} nvme_core.default_ps_max_latency_us=0 pcie_aspm=off"
+    # i8042.noloop helps some PS/2 pads but breaks others; opt in when needed.
+    if [ "${BSAFE_I8042_NOLOOP:-0}" = "1" ]; then
+      v="${v} i8042.noloop"
+    fi
   fi
   if [ "${BSAFE_LIVE_SERIAL_CONSOLE:-0}" = "1" ]; then
     v="${v} console=ttyS0"
@@ -621,6 +626,7 @@ lightdm-gtk-greeter
 accountsservice
 wmctrl
 x11-utils
+xinput
 xterm
 x11-apps
 scrot
@@ -745,6 +751,7 @@ lightdm-gtk-greeter
 accountsservice
 wmctrl
 x11-utils
+xinput
 xterm
 x11-apps
 scrot

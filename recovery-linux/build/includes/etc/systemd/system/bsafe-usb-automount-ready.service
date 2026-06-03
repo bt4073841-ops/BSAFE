@@ -8,7 +8,6 @@ Description=Enable BSAFE USB automount after live boot udev settles
 # until live-config has finished, then re-trigger block devices so already-
 # plugged backup sticks still appear under /media/bsafe.
 After=live-config.service
-Before=bsafe-recovery-web.service
 DefaultDependencies=no
 
 [Service]

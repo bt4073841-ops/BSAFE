@@ -143,6 +143,16 @@ bsafe_kiosk_origin() {
   echo "bsafe-openbox-autostart: kiosk geom=${BSAFE_KIOSK_WIDTH}x${BSAFE_KIOSK_HEIGHT} screen=$(bsafe_kiosk_screen_geom) origin=$(bsafe_kiosk_origin)"
 } >>/tmp/bsafe-openbox.log 2>/dev/null || true
 
+# I2C touchpads on HP often bind after the first X input probe; retry in the background.
+if [ -x /usr/local/sbin/bsafe-touchpad-enable ]; then
+  (
+    sleep 2
+    /usr/local/sbin/bsafe-touchpad-enable
+    sleep 4
+    /usr/local/sbin/bsafe-touchpad-enable
+  ) >>/tmp/bsafe-openbox.log 2>&1 &
+fi
+
 # Open the main recovery UI. Boot lines run on the Linux console during systemd startup;
 # LightDM waits for /api/health so a separate /boot-splash browser page is redundant.
 BOOT_URL="http://127.0.0.1:8765/"

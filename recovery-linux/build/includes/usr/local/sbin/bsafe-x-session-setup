@@ -56,4 +56,9 @@ if command -v xsetroot >/dev/null 2>&1; then
   xsetroot -cursor_name left_ptr >>"$LOG" 2>&1 || true
 fi
 
+# Touchpad/USB pointer often enumerates after LightDM; run once with DISPLAY set.
+if [ -x /usr/local/sbin/bsafe-touchpad-enable ]; then
+  /usr/local/sbin/bsafe-touchpad-enable >>"$LOG" 2>&1 || true
+fi
+
 exit 0

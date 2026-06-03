@@ -1,14 +1,31 @@
 #!/bin/sh
-# Best-effort touchpad bring-up on HP Pavilion/EliteBook and other I2C pads.
+# Best-effort pointer bring-up: USB mouse, PS/2, and I2C touchpads (HP/Elan/Synaptics).
 set +e
-for m in i2c_hid i2c_hid_acpi hid_multitouch psmouse; do
-  modprobe "$m" 2>/dev/null || true
-done
-# Some HP firmware leaves the pad disabled until explicitly turned on.
-for f in /sys/devices/platform/*/touchpad_state /sys/bus/platform/devices/*/touchpad_state; do
-  [ -f "$f" ] && echo 1 >"$f" 2>/dev/null || true
-done
-if command -v udevadm >/dev/null 2>&1; then
-  udevadm trigger --subsystem-match=input --action=change 2>/dev/null || true
-fi
+LOG=/run/bsafe-touchpad-enable.log
+umask 022
+{
+  echo "bsafe-touchpad-enable: start $(date -Is 2>/dev/null || date) DISPLAY=${DISPLAY:-}"
+  for m in usbhid hid-generic hid_multitouch i2c_hid i2c_hid_acpi psmouse mousedev; do
+    modprobe "$m" 2>&1 || true
+  done
+  # Some HP firmware leaves the pad disabled until explicitly turned on.
+  for f in /sys/devices/platform/*/touchpad_state /sys/bus/platform/devices/*/touchpad_state; do
+    [ -f "$f" ] && echo 1 >"$f" 2>/dev/null || true
+  done
+  if command -v udevadm >/dev/null 2>&1; then
+    udevadm trigger --subsystem-match=input --action=change 2>&1 || true
+    udevadm settle --timeout=5 2>&1 || true
+  fi
+  if [ -n "${DISPLAY:-}" ] && command -v xinput >/dev/null 2>&1; then
+    sleep 0.5
+    xinput list >>"$LOG" 2>&1 || true
+    for id in $(xinput list --id-only 2>/dev/null); do
+      xinput enable "$id" 2>/dev/null || true
+    done
+  fi
+  echo "bsafe-touchpad-enable: input devices:"
+  ls -la /dev/input/event* 2>/dev/null || echo "(no /dev/input/event*)"
+  echo "bsafe-touchpad-enable: done"
+} >>"$LOG" 2>&1
+chmod 0644 "$LOG" 2>/dev/null || true
 exit 0

@@ -47,6 +47,7 @@ chmod 0755 /usr/local/sbin/bsafe-usb-automount 2>/dev/null || true
 chmod 0755 /usr/local/sbin/bsafe-deferred-storage 2>/dev/null || true
 chmod 0755 /usr/local/sbin/bsafe-wifi-ready 2>/dev/null || true
 chmod 0755 /usr/local/sbin/bsafe-touchpad-enable 2>/dev/null || true
+chmod 0755 /usr/local/sbin/bsafe-apply-logind-powerkey 2>/dev/null || true
 chmod 0755 /usr/local/sbin/bsafe-wifi-status 2>/dev/null || true
 chmod 0755 /usr/bin/bsafe-diag 2>/dev/null || true
 chmod 0755 /usr/bin/bsafe-recovery 2>/dev/null || true
@@ -77,8 +78,10 @@ for f in \
   /etc/systemd/system/bsafe-deferred-storage.service \
   /etc/systemd/system/bsafe-wifi-ready.service \
   /etc/systemd/system/bsafe-touchpad-enable.service \
+  /etc/systemd/system/bsafe-apply-logind-powerkey.service \
   /etc/systemd/system/iwd.service.d/50-bsafe-resolvconf.conf \
-  /etc/systemd/system/lightdm.service.d/bsafe-after-web.conf; do
+  /etc/systemd/system/lightdm.service.d/bsafe-after-web.conf \
+  /etc/systemd/system/lightdm.service.d/bsafe-powerkey.conf; do
   [ -f "$f" ] && chmod 0644 "$f"
 done
 [ -f /etc/udev/rules.d/99-bsafe-usb-automount.rules ] && chmod 0644 /etc/udev/rules.d/99-bsafe-usb-automount.rules
@@ -103,8 +106,11 @@ for f in \
   /etc/systemd/system/bsafe-deferred-storage.service \
   /etc/systemd/system/bsafe-wifi-ready.service \
   /etc/systemd/system/bsafe-touchpad-enable.service \
+  /etc/systemd/system/bsafe-apply-logind-powerkey.service \
   /etc/systemd/system/iwd.service.d/50-bsafe-resolvconf.conf \
   /etc/systemd/system/lightdm.service.d/bsafe-after-web.conf \
+  /etc/systemd/system/lightdm.service.d/bsafe-powerkey.conf \
+  /usr/local/sbin/bsafe-apply-logind-powerkey \
   /etc/systemd/logind.conf.d/bsafe.conf \
   /etc/sysctl.d/99-bsafe-userns.conf \
   /etc/sudoers.d/bsafe-live \
@@ -457,8 +463,12 @@ mkdir -p /var/lib/AccountsService/users
 printf '%s\n' '[User]' 'SystemAccount=false' 'XSession=bsafe-recovery' > /var/lib/AccountsService/users/user
 chmod 0644 /var/lib/AccountsService/users/user
 
+# Suspend targets masked so a mis-routed power key cannot sleep instead of poweroff.
+systemctl mask sleep.target suspend.target hibernate.target hybrid-sleep.target 2>/dev/null || true
+
 # Boot order: udev-safe USB automount, Wi-Fi prep, iwd, deferred NVMe, then recovery UI.
 # Do NOT enable systemd-networkd here (conflicts with iwd DHCP on laptops; caused Wi-Fi regressions).
+systemctl enable bsafe-apply-logind-powerkey.service 2>/dev/null || true
 systemctl enable bsafe-usb-automount-ready.service
 systemctl enable bsafe-wifi-ready.service 2>/dev/null || true
 systemctl enable iwd.service

@@ -88,9 +88,23 @@ The **June 2026 revert** dropped a large “laptop ISO” bundle that fixed HP b
 
 **QEMU / dev builds without laptop tokens:** `export BSAFE_LAPTOP_COMPAT=0` before **`build-live-iso.sh`**.
 
+**Faster boot (if USB stick is found reliably):** defaults are now **`live-media-delay=3`** and **`rootdelay=2`** (~5s less than the old 8+5). Tighter tuning when rebuilding:
+
+```bash
+export BSAFE_LIVE_MEDIA_DELAY=0
+export BSAFE_LIVE_ROOT_DELAY=0
+bash recovery-linux/build-live-iso.sh
+```
+
+If the stick then fails with **Unable to find a medium containing a live file system**, put the delays back (**`3`** / **`2`** or higher). **`bsafe-deferred-storage`** no longer blocks the web UI or **LightDM**; internal NVMe may appear a few seconds after the kiosk is up.
+
 **Verbose boot for a hang:** `export BSAFE_LIVE_BOOT_VERBOSE=1` (keeps Plymouth off and shows **systemd** status on **tty1**; default remains quiet splash).
 
-**Internal NVMe missing in UI:** after boot, **`cat /run/bsafe-deferred-storage.log`** on **tty1**; **`bsafe-diag`** includes the same.
+**Touchpad or USB mouse dead in the recovery UI:** rebuild with current includes (pointer enable runs before **LightDM**, in **X session setup**, and twice from **Openbox** autostart). On **tty1**: **`cat /run/bsafe-touchpad-enable.log`**. If only a PS/2 pad fails, try **`export BSAFE_I8042_NOLOOP=1`** when rebuilding (off by default because it breaks some machines).
+
+**Internal NVMe missing in UI:** wait ~10s after boot, then **`cat /run/bsafe-deferred-storage.log`** on **tty1**; **`bsafe-diag`** includes the same.
+
+**Physical power button logs out instead of shutting down:** the image forces **`HandlePowerKey=poweroff`** with **`PowerKeyIgnoreInhibited=yes`** and broad **polkit** rules for **`org.freedesktop.login1.*`**. **`bsafe-apply-logind-powerkey`** runs before and after **LightDM** so session inhibitors cannot hand the key to the greeter. If it still misbehaves on **tty1**: **`cat /run/bsafe-logind-powerkey.log`** and **`loginctl list-inhibitors`**. Use the web UI **Shut down** button or **`systemctl poweroff`** as a workaround until you rebuild.
 
 If the build fails after a bad cache, wipe the workspace and (if needed) the persistent apt pool: `sudo rm -rf recovery-linux/work/live-build` and `sudo rm -rf /var/cache/bsafe-live-build`.
 
@@ -110,6 +124,9 @@ By default **`build-debian-live.sh` deletes `recovery-linux/work/live-build/`** 
 | **`BSAFE_BOOT_THEME=1`** | Legacy no-op (default boot already uses **`quiet splash`** + Plymouth). |
 | **`BSAFE_SAFE_GRAPHICS_DEFAULT=1`** | Adds **`nomodeset`** to the default live entry (useful for QEMU/GPU troubleshooting baselines). |
 | **`BSAFE_LAPTOP_COMPAT=1`** | Default: HP/laptop kernel cmdline, small initramfs, deferred NVMe, touchpad + Wi‑Fi prep units. Set to **`0`** for QEMU-only builds. |
+| **`BSAFE_LIVE_MEDIA_DELAY`** | Seconds before live-boot scans for the squashfs medium (default **`3`**). |
+| **`BSAFE_LIVE_ROOT_DELAY`** | Extra root wait in seconds (default **`2`**). |
+| **`BSAFE_I8042_NOLOOP=1`** | Adds **`i8042.noloop`** for some PS/2 touchpads (off by default). |
 | **`BSAFE_LIVE_BOOT_VERBOSE=1`** | **`noplymouth`** + visible **systemd** status (debug boot hangs). Default is quiet Plymouth. |
 
 **Faster iteration:** export **`BSAFE_LB_KEEP_WORK=1`** before **`recovery-linux/build-live-iso.sh`** or **`build/build-debian-live.sh`**. Use a **full** clean (unset **`BSAFE_LB_KEEP_WORK`**) after you change the live **distribution**, change the package set in a breaking way, or if **live-build** misbehaves. If apt acts strange after a distro bump, clear **`/var/cache/bsafe-live-build`** once.

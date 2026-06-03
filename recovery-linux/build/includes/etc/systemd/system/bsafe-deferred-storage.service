@@ -3,13 +3,13 @@ Description=BSAFE recovery: load NVMe/storage drivers after live boot
 # USB live root does not need internal NVMe in initramfs; load vmd+nvme here for lsblk/restore.
 # Run after live-config and USB automount gate so we do not refill the udev queue during live-boot init.
 After=live-config.service bsafe-usb-automount-ready.service local-fs.target sysinit.target
-Before=bsafe-recovery-web.service
+# Do not block recovery-web or LightDM; internal disks appear in the background.
 
 [Service]
 Type=oneshot
 RemainAfterExit=yes
-# NVMe APST on some HP laptops can take a minute after modprobe.
-TimeoutStartSec=120
+# NVMe APST on some HP laptops can take a while after modprobe.
+TimeoutStartSec=60
 ExecStart=/usr/local/sbin/bsafe-deferred-storage
 
 [Install]

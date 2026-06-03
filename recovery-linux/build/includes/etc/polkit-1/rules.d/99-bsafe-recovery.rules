@@ -1,13 +1,10 @@
-// BSAFE recovery live: allow the live account "user" to shut down or reboot via logind (web UI uses busctl).
-// Avoids /etc/sudoers.d fragments (visudo breaks on CRLF and other host-tree quirks when the repo lives on drvfs).
+// BSAFE recovery live: allow shutdown/reboot and logind power-key handling for the kiosk user.
+// Narrow rules caused the ACPI power button to fall through to LightDM (session end / "logout").
 polkit.addRule(function (action, subject) {
-    if (subject.user != "user") {
+    if (action.id.indexOf("org.freedesktop.login1.") !== 0) {
         return polkit.Result.NOT_HANDLED;
     }
-    if (action.id == "org.freedesktop.login1.power-off" ||
-        action.id == "org.freedesktop.login1.reboot" ||
-        action.id == "org.freedesktop.login1.power-off-multiple-sessions" ||
-        action.id == "org.freedesktop.login1.reboot-multiple-sessions") {
+    if (subject.user === "user" || subject.user === "root") {
         return polkit.Result.YES;
     }
     return polkit.Result.NOT_HANDLED;
