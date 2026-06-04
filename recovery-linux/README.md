@@ -76,7 +76,7 @@ sudo ./build-debian-live.sh
 
 ### Laptop acceptance (read this first)
 
-**Cold checklist and triage:** [`recovery-linux/LAPTOP_ACCEPTANCE.md`](LAPTOP_ACCEPTANCE.md). On a problem machine run **`bsafe-diag`** on tty1 and capture **`/tmp/bsafe-diag.txt`**.
+**Cold checklist and triage:** [`recovery-linux/LAPTOP_ACCEPTANCE.md`](LAPTOP_ACCEPTANCE.md). Before building, run **`bash recovery-linux/tools/verify-recovery-tree.sh`**. On a problem machine run **`bsafe-diag`** on tty1 and capture **`/tmp/bsafe-diag.txt`**.
 
 ### Laptop hardware stack (without re-breaking boot or Wi‑Fi)
 

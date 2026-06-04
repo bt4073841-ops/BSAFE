@@ -382,6 +382,9 @@ printf '%s\n' "BSAFE recovery Linux live image. Expect: /usr/bin/bsafe-recovery 
   echo "/etc/systemd/system/bsafe-wifi-ready.service"
   echo "/usr/local/sbin/bsafe-wifi-ready"
   echo "/etc/systemd/system/iwd.service.d/50-bsafe-resolvconf.conf"
+  echo "/etc/systemd/system/bsafe-apply-logind-powerkey.service"
+  echo "/usr/local/sbin/bsafe-apply-logind-powerkey"
+  echo "/etc/systemd/system/lightdm.service.d/bsafe-powerkey.conf"
   echo "/etc/systemd/system/bsafe-touchpad-enable.service"
   echo "/usr/local/sbin/bsafe-touchpad-enable"
   echo "/usr/local/sbin/bsafe-usb-automount"
@@ -472,7 +475,30 @@ chmod 0644 /var/lib/AccountsService/users/user
 # Suspend targets masked so a mis-routed power key cannot sleep instead of poweroff.
 systemctl mask sleep.target suspend.target hibernate.target hybrid-sleep.target 2>/dev/null || true
 
-# Boot order: udev-safe USB automount, Wi-Fi prep, iwd, deferred NVMe, then recovery UI.
+# iwd owns Wi-Fi; mask units that block multi-user.target or fight iwd on wlan*.
+systemctl disable networking.service 2>/dev/null || true
+systemctl mask NetworkManager.service 2>/dev/null || true
+systemctl disable systemd-networkd.service 2>/dev/null || true
+systemctl mask systemd-networkd.service 2>/dev/null || true
+systemctl mask systemd-networkd.socket 2>/dev/null || true
+systemctl mask systemd-networkd-wait-online.service 2>/dev/null || true
+systemctl mask systemd-networkd-wait-online@.service 2>/dev/null || true
+systemctl mask systemd-resolved.service 2>/dev/null || true
+systemctl disable systemd-timesyncd.service 2>/dev/null || true
+systemctl mask systemd-timesyncd.service 2>/dev/null || true
+systemctl mask systemd-timesyncd.socket 2>/dev/null || true
+systemctl mask systemd-time-wait-sync.service 2>/dev/null || true
+systemctl mask proc-sys-fs-binfmt_misc.automount 2>/dev/null || true
+systemctl mask proc-sys-fs-binfmt_misc.mount 2>/dev/null || true
+for _remote in ssh.service ssh.socket sshd.service sshd.socket \
+  avahi-daemon.service avahi-daemon.socket \
+  cups.service cups.socket cups-browsed.service \
+  rpcbind.service rpcbind.socket vsftpd.service; do
+  systemctl disable "$_remote" 2>/dev/null || true
+  systemctl mask "$_remote" 2>/dev/null || true
+done
+
+# Boot order: udev-safe USB automount, Wi-Fi prep, iwd, deferred NVMe (background), then recovery UI.
 # Do NOT enable systemd-networkd here (conflicts with iwd DHCP on laptops; caused Wi-Fi regressions).
 systemctl enable bsafe-apply-logind-powerkey.service 2>/dev/null || true
 systemctl enable bsafe-usb-automount-ready.service

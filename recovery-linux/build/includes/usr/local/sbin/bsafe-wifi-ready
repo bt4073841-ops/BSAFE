@@ -1,6 +1,6 @@
 #!/bin/sh
 # Prepare Wi-Fi before iwd starts: rfkill, resolv.conf symlink, strip CRLF from iwd config.
-set -e
+set +e
 if command -v rfkill >/dev/null 2>&1; then
   rfkill unblock wifi 2>/dev/null || true
   rfkill unblock all 2>/dev/null || true
@@ -10,6 +10,9 @@ if [ -f /etc/iwd/main.conf ]; then
 fi
 if command -v resolvconf >/dev/null 2>&1; then
   mkdir -p /etc/resolvconf/resolv.conf.d /run/resolvconf 2>/dev/null || true
+  if [ -e /etc/resolv.conf ] && [ ! -L /etc/resolv.conf ]; then
+    rm -f /etc/resolv.conf 2>/dev/null || true
+  fi
   ln -sf /run/resolvconf/resolv.conf /etc/resolv.conf 2>/dev/null || true
 fi
 exit 0

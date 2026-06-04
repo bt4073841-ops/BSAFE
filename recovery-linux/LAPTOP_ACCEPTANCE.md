@@ -50,6 +50,8 @@ bash recovery-linux/build-live-iso.sh
 
 Defaults: laptop cmdline on, `live-media-delay=3`, `rootdelay=2`, udev-safe USB automount, iwd-only networking (no systemd-networkd), deferred NVMe in **background**.
 
+Before building, run **`bash recovery-linux/tools/verify-recovery-tree.sh`** (checks manifest paths and boot policy in the chroot hook).
+
 ## If something still fails
 
 | Symptom | Likely cause | Next step |

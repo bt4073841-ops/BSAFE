@@ -1,0 +1,58 @@
+#!/usr/bin/env bash
+# Verify recovery-linux build/includes paths listed in 9999-bsafe.chroot manifest exist on disk.
+set -eu
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+INCLUDES="$ROOT/build/includes"
+CHROOT="$ROOT/build/hooks/normal/9999-bsafe.chroot"
+errors=0
+
+check() {
+  if [ ! -e "$1" ]; then
+    echo "MISSING: $1"
+    errors=$((errors + 1))
+  fi
+}
+
+echo "== BSAFE recovery-linux tree verify =="
+echo "includes: $INCLUDES"
+echo
+
+while IFS= read -r path; do
+  case "$path" in
+    /usr/bin/bsafe-recovery|/usr/bin/bsafe|/usr/bin/bsafe-diag) continue ;;
+    /opt/bsafe-recovery-web/*) continue ;;
+    /etc/bsafe-recovery-live|/etc/bsafe-recovery-manifest.txt) continue ;;
+    */splash.png|*/spinner.png|*/bsafe-shield.png|*/bsafe-banner-dark.png) continue ;;
+  esac
+  rel="${path#/}"
+  check "$INCLUDES/$rel"
+done < <(sed -n '/^  echo "\//,/^} > \/etc\/bsafe-recovery-manifest.txt/p' "$CHROOT" \
+  | sed -n 's/^  echo "\(\/[^"]*\)".*/\1/p')
+
+# Scripts referenced by systemd units must be executable in includes.
+for s in \
+  usr/local/sbin/bsafe-wifi-ready \
+  usr/local/sbin/bsafe-deferred-storage \
+  usr/local/sbin/bsafe-deferred-storage-start \
+  usr/local/sbin/bsafe-apply-logind-powerkey \
+  usr/local/sbin/bsafe-touchpad-enable \
+  usr/local/sbin/bsafe-gui-teardown.sh \
+  usr/local/sbin/bsafe-wait-recovery-web.sh; do
+  f="$INCLUDES/$s"
+  if [ -f "$f" ] && [ ! -x "$f" ]; then
+    echo "NOT EXECUTABLE: $f"
+    errors=$((errors + 1))
+  fi
+done
+
+# Boot policy strings in chroot hook.
+grep -q 'mask systemd-networkd.service' "$CHROOT" || { echo "POLICY: chroot must mask systemd-networkd"; errors=$((errors + 1)); }
+grep -q 'systemctl enable iwd.service' "$CHROOT" || { echo "POLICY: chroot must enable iwd"; errors=$((errors + 1)); }
+grep -q 'Do NOT enable systemd-networkd' "$CHROOT" || { echo "POLICY: chroot must document no networkd enable"; errors=$((errors + 1)); }
+
+if [ "$errors" -ne 0 ]; then
+  echo
+  echo "FAIL ($errors problem(s))"
+  exit 1
+fi
+echo "OK"

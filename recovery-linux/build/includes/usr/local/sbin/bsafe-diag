@@ -23,7 +23,14 @@ OUT=/tmp/bsafe-diag.txt
   fi
   echo
   echo "--- systemd (bsafe*) ---"
-  systemctl is-active bsafe-usb-automount-ready bsafe-deferred-storage bsafe-recovery-web lightdm iwd 2>&1 || true
+  systemctl is-active bsafe-usb-automount-ready bsafe-wifi-ready bsafe-deferred-storage bsafe-recovery-web lightdm iwd 2>&1 || true
+  echo
+  echo "--- network stack (must not block boot) ---"
+  systemctl is-active systemd-networkd systemd-timesyncd systemd-resolved 2>&1 || true
+  systemctl is-enabled systemd-networkd systemd-timesyncd 2>&1 || true
+  echo
+  echo "--- iwd ---"
+  journalctl -u iwd -b --no-pager 2>&1 | tail -25 || true
   echo
   echo "--- logind power key ---"
   if command -v busctl >/dev/null 2>&1; then
