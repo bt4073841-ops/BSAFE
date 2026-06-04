@@ -4821,11 +4821,245 @@ static std::string load_reports_json(ServerState& st) {
 // Agent registration
 // ---------------------------------------------------------------------------
 
+static bool looks_uuid_machine_id(const std::string& s) {
+  if (s.size() != 36) return false;
+  for (size_t i = 0; i < s.size(); ++i) {
+    const char c = s[i];
+    if (i == 8 || i == 13 || i == 18 || i == 23) {
+      if (c != '-') return false;
+    } else if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F'))) {
+      return false;
+    }
+  }
+  return true;
+}
+
+static bool machine_has_any_agent_row(ServerState& st, const std::string& machine);
+static bool remove_agent_token(ServerState& st, const std::string& machine);
+static bool remove_agent(ServerState& st, const std::string& machine, const std::string& planName,
+                         bool purgeReports, size_t* outReportsRemoved, size_t* outActivitiesRemoved,
+                         size_t* outCommandsRemoved);
+
+static void remove_heartbeat_for_machine(ServerState& st, const std::string& machine) {
+  if (machine.empty()) return;
+  std::lock_guard<std::mutex> lock(st.heartbeatMtx);
+  for (auto it = st.heartbeats.begin(); it != st.heartbeats.end();) {
+    if (iequals_ascii(it->first, machine))
+      it = st.heartbeats.erase(it);
+    else
+      ++it;
+  }
+}
+
+static std::string agent_row_recency_key(ServerState& st, const std::string& machine, const std::string& line) {
+  std::string seen = trim_copy(jget_str(line, "last_seen"));
+  if (!seen.empty()) return seen;
+  seen = trim_copy(jget_str(line, "timestamp"));
+  if (!seen.empty()) return seen;
+  seen = trim_copy(jget_str(line, "registered"));
+  if (!seen.empty()) return seen;
+  std::lock_guard<std::mutex> lock(st.heartbeatMtx);
+  for (const auto& kv : st.heartbeats) {
+    if (iequals_ascii(kv.first, machine) && !kv.second.lastSeenUtc.empty()) return kv.second.lastSeenUtc;
+  }
+  return {};
+}
+
+static bool agent_row_superseded_by_label(const std::string& rowMachine, const std::string& rowLabel,
+                                          const std::string& canonicalMachine, const std::string& label) {
+  if (iequals_ascii(rowMachine, canonicalMachine)) return false;
+  if (iequals_ascii(rowMachine, label)) return true;
+  if (!rowLabel.empty() && iequals_ascii(rowLabel, label)) return true;
+  return false;
+}
+
+// Agents used to register with the NetBIOS name as `machine`. Current agents
+// send a stable GUID as `machine` and the friendly name as `label`. Without
+// cleanup, re-enrolling or reinstalling the same host creates duplicate cards
+// (legacy hostname row and/or a second GUID with the same label).
+static void remove_legacy_hostname_agent_alias(ServerState& st, const std::string& machineId,
+                                               const std::string& label) {
+  if (label.empty() || iequals_ascii(machineId, label)) return;
+  if (!looks_uuid_machine_id(machineId)) return;
+
+  const std::string labelKey = ascii_lower_copy(label);
+  const std::string machineKey = ascii_lower_copy(machineId);
+  bool prunedRows = false;
+  std::vector<std::string> prunedMachines;
+
+  {
+    std::lock_guard<std::mutex> lock(st.mtx);
+    auto lines = read_state_kind_lines(st, "agent");
+    std::vector<std::string> kept;
+    kept.reserve(lines.size());
+    for (const auto& line : lines) {
+      std::string m = trim_copy(jget_str(line, "machine"));
+      std::string rowLabel = trim_copy(jget_str(line, "label"));
+      if (agent_row_superseded_by_label(m, rowLabel, machineId, label)) {
+        prunedRows = true;
+        prunedMachines.push_back(m);
+        continue;
+      }
+      kept.push_back(line);
+    }
+    if (prunedRows) {
+      write_state_kind_lines(st, "agent", kept);
+      runtime_log(st.dataDir, "Removed superseded agent row(s) for label=" + label +
+                              " (canonical machine=" + machineId + ")");
+    }
+  }
+
+  for (const auto& pruned : prunedMachines) {
+    remove_heartbeat_for_machine(st, pruned);
+    if (!machine_has_any_agent_row(st, pruned)) remove_agent_token(st, pruned);
+  }
+
+  bool migratedToken = false;
+  {
+    std::lock_guard<std::mutex> lock(st.agentTokenMtx);
+    auto itLegacy = st.agentTokens.find(labelKey);
+    auto itNew = st.agentTokens.find(machineKey);
+    if (itLegacy != st.agentTokens.end() && itNew == st.agentTokens.end()) {
+      st.agentTokens[machineKey] = itLegacy->second;
+      st.agentTokens.erase(itLegacy);
+      migratedToken = true;
+    }
+    for (const auto& pruned : prunedMachines) {
+      if (iequals_ascii(pruned, machineId)) continue;
+      const std::string prunedKey = ascii_lower_copy(pruned);
+      if (st.agentTokens.erase(prunedKey) > 0) migratedToken = true;
+    }
+  }
+  if (migratedToken) {
+    std::vector<std::string> tokenLines;
+    {
+      std::lock_guard<std::mutex> lock(st.agentTokenMtx);
+      for (const auto& kv : st.agentTokens) {
+        tokenLines.push_back("{\"kind\":\"agent_token\",\"machine\":\"" + json_escape(kv.first) +
+                             "\",\"token\":\"" + json_escape(kv.second) + "\"}");
+      }
+    }
+    write_state_kind_lines(st, "agent_token", tokenLines);
+    runtime_log(st.dataDir, "Migrated/revoked agent token for superseded label=" + label +
+                            " canonical=" + machineId);
+  }
+}
+
+// Startup pass: collapse duplicate persisted rows that share the same label+plan
+// but different machine ids (common after agent reinstall generates a new GUID).
+static void dedupe_agents_by_shared_label(ServerState& st) {
+  struct RowRef {
+    std::string machine;
+    std::string plan;
+    std::string line;
+    std::string labelKey;
+    std::string recency;
+  };
+  std::vector<RowRef> rows;
+  {
+    std::lock_guard<std::mutex> lock(st.mtx);
+    for (const auto& line : read_state_kind_lines(st, "agent")) {
+      std::string machine = trim_copy(jget_str(line, "machine"));
+      if (machine.empty() || iequals_ascii(machine, "unknown")) continue;
+      std::string rowLabel = trim_copy(jget_str(line, "label"));
+      std::string labelKey;
+      if (!rowLabel.empty())
+        labelKey = ascii_lower_copy(rowLabel);
+      else if (!looks_uuid_machine_id(machine))
+        labelKey = ascii_lower_copy(machine);
+      else
+        continue;
+      std::string plan = trim_copy(jget_str(line, "plan_name"));
+      if (plan.empty()) plan = "default";
+      rows.push_back({machine, plan, line, labelKey, agent_row_recency_key(st, machine, line)});
+    }
+  }
+
+  std::unordered_map<std::string, std::vector<size_t>> groups;
+  for (size_t i = 0; i < rows.size(); ++i) {
+    const std::string key = rows[i].labelKey + "\t" + ascii_lower_copy(rows[i].plan);
+    groups[key].push_back(i);
+  }
+
+  for (const auto& g : groups) {
+    if (g.second.size() < 2) continue;
+    std::vector<std::string> distinctMachines;
+    for (size_t idx : g.second) {
+      const std::string& m = rows[idx].machine;
+      if (std::find_if(distinctMachines.begin(), distinctMachines.end(),
+                       [&](const std::string& d) { return iequals_ascii(d, m); }) == distinctMachines.end())
+        distinctMachines.push_back(m);
+    }
+    if (distinctMachines.size() < 2) continue;
+
+    size_t keepIdx = g.second[0];
+    std::string keepRecency = rows[keepIdx].recency;
+    bool keepHasHb = false;
+    {
+      std::lock_guard<std::mutex> lock(st.heartbeatMtx);
+      keepHasHb = std::any_of(st.heartbeats.begin(), st.heartbeats.end(),
+                              [&](const auto& kv) { return iequals_ascii(kv.first, rows[keepIdx].machine); });
+    }
+    for (size_t idx : g.second) {
+      if (idx == keepIdx) continue;
+      if (iequals_ascii(rows[idx].machine, rows[keepIdx].machine)) continue;
+      bool candHasHb = false;
+      {
+        std::lock_guard<std::mutex> lock(st.heartbeatMtx);
+        candHasHb = std::any_of(st.heartbeats.begin(), st.heartbeats.end(),
+                                [&](const auto& kv) { return iequals_ascii(kv.first, rows[idx].machine); });
+      }
+      const std::string& candRecency = rows[idx].recency;
+      bool replace = false;
+      if (candHasHb && !keepHasHb)
+        replace = true;
+      else if (candHasHb == keepHasHb && candRecency > keepRecency)
+        replace = true;
+      else if (candHasHb == keepHasHb && candRecency == keepRecency &&
+               looks_uuid_machine_id(rows[idx].machine) && !looks_uuid_machine_id(rows[keepIdx].machine))
+        replace = true;
+      if (replace) {
+        keepIdx = idx;
+        keepRecency = candRecency;
+        keepHasHb = candHasHb;
+      }
+    }
+
+    const std::string& keeper = rows[keepIdx].machine;
+    for (size_t idx : g.second) {
+      if (iequals_ascii(rows[idx].machine, keeper)) continue;
+      remove_agent(st, rows[idx].machine, rows[idx].plan, false, nullptr, nullptr, nullptr);
+      remove_heartbeat_for_machine(st, rows[idx].machine);
+      if (!machine_has_any_agent_row(st, rows[idx].machine)) remove_agent_token(st, rows[idx].machine);
+      runtime_log(st.dataDir, "Deduped agent label=" + rows[idx].labelKey + " plan=" + rows[idx].plan +
+                              " removed machine=" + rows[idx].machine + " kept=" + keeper);
+    }
+  }
+}
+
+static void dedupe_legacy_agent_aliases(ServerState& st) {
+  std::vector<std::pair<std::string, std::string>> stableRows;
+  {
+    std::lock_guard<std::mutex> lock(st.mtx);
+    for (const auto& line : read_state_kind_lines(st, "agent")) {
+      std::string machine = trim_copy(jget_str(line, "machine"));
+      std::string label = trim_copy(jget_str(line, "label"));
+      if (machine.empty() || label.empty()) continue;
+      if (!looks_uuid_machine_id(machine)) continue;
+      stableRows.emplace_back(machine, label);
+    }
+  }
+  for (const auto& row : stableRows) remove_legacy_hostname_agent_alias(st, row.first, row.second);
+  dedupe_agents_by_shared_label(st);
+}
+
 static void save_agent(ServerState& st, const std::string& json) {
   std::string machine;
+  std::string label;
   {
     std::lock_guard<std::mutex> lock(st.mtx);
     machine = trim_copy(jget_str(json, "machine"));
+    label = trim_copy(jget_str(json, "label"));
     if (machine.empty()) machine = "unknown";
     const bool planMissingInJson = trim_copy(jget_str(json, "plan_name")).empty();
     std::string planName = trim_copy(jget_str(json, "plan_name"));
@@ -4852,6 +5086,7 @@ static void save_agent(ServerState& st, const std::string& json) {
     if (!replaced) lines.push_back(json_with_kind(normalized, "agent"));
     write_state_kind_lines(st, "agent", lines);
   }
+  if (!label.empty() && machine != "unknown") remove_legacy_hostname_agent_alias(st, machine, label);
   if (machine != "unknown") ensure_machine_in_default_site(st, machine);
 }
 
@@ -4880,6 +5115,83 @@ static size_t remove_reports_for_agent(ServerState& st, const std::string& machi
   }
   if (removed > 0) write_state_kind_lines(st, "report", kept);
   return removed;
+}
+
+static void ws_disconnect_machine(const std::string& machine) {
+  std::lock_guard<std::mutex> lock(g_wsClientsMtx);
+  for (auto& kv : g_wsClients) {
+    if (iequals_ascii(kv.first, machine)) kv.second->alive.store(false);
+  }
+}
+
+static bool is_agent_admin_disconnected(ServerState& st, const std::string& machine) {
+  std::lock_guard<std::mutex> lock(st.mtx);
+  const std::string key = ascii_lower_copy(trim_copy(machine));
+  for (const auto& line : read_state_kind_lines(st, "agent_disconnect")) {
+    if (iequals_ascii(ascii_lower_copy(trim_copy(jget_str(line, "machine"))), key)) return true;
+  }
+  return false;
+}
+
+static void mark_agent_admin_disconnected(ServerState& st, const std::string& machine) {
+  const std::string key = ascii_lower_copy(trim_copy(machine));
+  if (key.empty()) return;
+  std::lock_guard<std::mutex> lock(st.mtx);
+  auto lines = read_state_kind_lines(st, "agent_disconnect");
+  for (const auto& line : lines) {
+    if (iequals_ascii(ascii_lower_copy(trim_copy(jget_str(line, "machine"))), key)) return;
+  }
+  std::ostringstream o;
+  o << "{\"kind\":\"agent_disconnect\",\"machine\":\"" << json_escape(key)
+    << "\",\"disconnected_utc\":\"" << json_escape(iso_utc_now()) << "\"}";
+  lines.push_back(o.str());
+  write_state_kind_lines(st, "agent_disconnect", lines);
+  runtime_log(st.dataDir, "Agent marked administratively disconnected: " + key);
+}
+
+static void clear_agent_admin_disconnected(ServerState& st, const std::string& machine) {
+  const std::string key = ascii_lower_copy(trim_copy(machine));
+  if (key.empty()) return;
+  std::lock_guard<std::mutex> lock(st.mtx);
+  auto lines = read_state_kind_lines(st, "agent_disconnect");
+  std::vector<std::string> kept;
+  kept.reserve(lines.size());
+  bool removed = false;
+  for (const auto& line : lines) {
+    if (iequals_ascii(ascii_lower_copy(trim_copy(jget_str(line, "machine"))), key)) {
+      removed = true;
+      continue;
+    }
+    kept.push_back(line);
+  }
+  if (removed) write_state_kind_lines(st, "agent_disconnect", kept);
+}
+
+static HttpResponse agent_admin_disconnected_error();
+
+static bool remove_agent_token(ServerState& st, const std::string& machine) {
+  const std::string key = ascii_lower_copy(trim_copy(machine));
+  bool removed = false;
+  {
+    std::lock_guard<std::mutex> lock(st.agentTokenMtx);
+    auto it = st.agentTokens.find(key);
+    if (it != st.agentTokens.end()) {
+      st.agentTokens.erase(it);
+      removed = true;
+    }
+  }
+  if (!removed) return false;
+  std::vector<std::string> tokenLines;
+  {
+    std::lock_guard<std::mutex> lock(st.agentTokenMtx);
+    for (const auto& kv : st.agentTokens) {
+      tokenLines.push_back("{\"kind\":\"agent_token\",\"machine\":\"" + json_escape(kv.first) +
+                           "\",\"token\":\"" + json_escape(kv.second) + "\"}");
+    }
+  }
+  write_state_kind_lines(st, "agent_token", tokenLines);
+  runtime_log(st.dataDir, "Agent token revoked for: " + machine);
+  return true;
 }
 
 static bool remove_agent(ServerState& st, const std::string& machine, const std::string& planName,
@@ -4964,6 +5276,11 @@ struct DisconnectResult {
 static DisconnectResult Disconnect(ServerState& st, const std::string& machine, const std::string& planName, bool purgeReports) {
   DisconnectResult r{};
   r.agentFileRemoved = remove_agent(st, machine, planName, purgeReports, &r.reports, &r.activities, &r.commands);
+  if (r.agentFileRemoved && !machine_has_any_agent_row(st, machine)) {
+    remove_agent_token(st, machine);
+    mark_agent_admin_disconnected(st, machine);
+    ws_disconnect_machine(machine);
+  }
   r.found = r.agentFileRemoved || r.reports > 0 || r.activities > 0 || r.commands > 0;
   return r;
 }
@@ -5395,6 +5712,11 @@ static HttpResponse json_error(int status, const std::string& statusText, const 
   return r;
 }
 
+static HttpResponse agent_admin_disconnected_error() {
+  return json_error(403, "Forbidden",
+                    "Agent was disconnected by administrator. Re-enrollment requires a new pairing secret.");
+}
+
 static HttpResponse json_ok(const std::string& body = "{\"status\":\"ok\"}\n") {
   HttpResponse r;
   r.contentType = "application/json";
@@ -5542,7 +5864,15 @@ static AgentAuthOutcome require_agent_auth(ServerState& st, const HttpRequest& r
                            "Agent token presented but server has no record. An administrator must re-enroll this machine.");
       return r;
     }
+    if (is_agent_admin_disconnected(st, machine)) {
+      r.error = agent_admin_disconnected_error();
+      return r;
+    }
     r.needsEnrollment = true;
+  }
+  if (is_agent_admin_disconnected(st, machine)) {
+    r.error = agent_admin_disconnected_error();
+    return r;
   }
   r.ok = true;
   r.machine = machine;
@@ -5746,6 +6076,7 @@ static std::string create_agent_enrollment(ServerState& st, const std::string& m
     st.enrollments[key] = t;
     persist_agent_enrollments_unlocked(st);
   }
+  clear_agent_admin_disconnected(st, machine);
   runtime_log(st.dataDir, "Agent enrollment ticket created for: " + machine + " by " + createdBy);
   return secret;
 }
@@ -5841,6 +6172,7 @@ static void ensure_agent_registered(ServerState& st, const std::string& machine,
     }
   }
   if (!exists) {
+    if (is_agent_admin_disconnected(st, machine)) return;
     save_agent(st, heartbeatJson);
     runtime_log(st.dataDir, "Agent auto-registered via heartbeat: " + machine);
   }
@@ -6093,6 +6425,11 @@ static bool handle_websocket(ServerState& st, Connection& conn, const HttpReques
       hasStoredToken = st.agentTokens.count(machineLower) > 0;
     }
     if (hasStoredToken) {
+      if (is_agent_admin_disconnected(st, machine)) {
+        runtime_log(st.dataDir, "WS: rejecting administratively disconnected machine " + machine);
+        send_response(conn, agent_admin_disconnected_error());
+        return true;
+      }
       auto tokenIt = req.headers.find("x-agent-token");
       if (tokenIt == req.headers.end() || !verify_agent_token(st, machine, tokenIt->second)) {
         runtime_log(st.dataDir, "WS: agent token mismatch for " + machine + " - rejecting (admin must rotate to recover)");
@@ -6121,6 +6458,12 @@ static bool handle_websocket(ServerState& st, Connection& conn, const HttpReques
         }
         runtime_log(st.dataDir, "WS: pairing secret accepted for new machine " + machine);
       } else {
+        if (is_agent_admin_disconnected(st, machine)) {
+          runtime_log(st.dataDir, "WS: refusing reconnect for administratively disconnected machine " + machine);
+          HttpResponse err = agent_admin_disconnected_error();
+          send_response(conn, err);
+          return true;
+        }
         // tofu mode: legacy auto-mint, already warned at startup. Log every
         // first-connect so the audit trail still shows what was added.
         runtime_log(st.dataDir, "WS: TOFU enrollment for new machine " + machine);
@@ -6923,9 +7266,11 @@ static HttpResponse handle_request(ServerState& st, const HttpRequest& req) {
       return protocol_version_error(agentProto);
     }
     if (auth.needsEnrollment) {
+      if (is_agent_admin_disconnected(st, machine)) return agent_admin_disconnected_error();
       HttpResponse enrollErr;
       if (!require_http_bootstrap_enrollment(st, req, machine, enrollErr)) return enrollErr;
     }
+    clear_agent_admin_disconnected(st, machine);
     save_agent(st, req.body);
     if (planName.empty()) planName = "default";
     runtime_log(st.dataDir, "Agent registered: " + machine + " plan=" + planName +
@@ -7113,9 +7458,11 @@ static HttpResponse handle_request(ServerState& st, const HttpRequest& req) {
       return protocol_version_error(agentProto);
     }
     if (auth.needsEnrollment) {
+      if (is_agent_admin_disconnected(st, machine)) return agent_admin_disconnected_error();
       HttpResponse enrollErr;
       if (!require_http_bootstrap_enrollment(st, req, machine, enrollErr)) return enrollErr;
     }
+    if (is_agent_admin_disconnected(st, machine)) return agent_admin_disconnected_error();
     ensure_agent_registered(st, machine, req.body);
     bool licenseServerUnreachable = jget_bool(req.body, "license_server_unreachable", false);
     {
@@ -8427,6 +8774,7 @@ static int run_manager_server(const ManagerRunOptions& opt) {
   load_groups_state(st);
   backfill_agents_into_default_site(st);
   load_agent_tokens(st);
+  dedupe_legacy_agent_aliases(st);
   load_agent_enrollments(st);
   // Initialise enrollment policy from the environment so any startup warning
   // is printed before we accept the first WS connection.

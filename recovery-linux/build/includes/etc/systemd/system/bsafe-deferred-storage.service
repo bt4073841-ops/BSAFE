@@ -9,8 +9,8 @@ After=live-config.service bsafe-usb-automount-ready.service local-fs.target sysi
 Type=oneshot
 RemainAfterExit=yes
 # NVMe APST on some HP laptops can take a while after modprobe.
-TimeoutStartSec=60
-ExecStart=/usr/local/sbin/bsafe-deferred-storage
+TimeoutStartSec=10
+ExecStart=/usr/local/sbin/bsafe-deferred-storage-start
 
 [Install]
 WantedBy=multi-user.target

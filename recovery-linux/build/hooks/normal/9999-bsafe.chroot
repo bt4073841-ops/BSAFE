@@ -45,6 +45,7 @@ if [ -x /usr/bin/bsafe-recovery ]; then
 fi
 chmod 0755 /usr/local/sbin/bsafe-usb-automount 2>/dev/null || true
 chmod 0755 /usr/local/sbin/bsafe-deferred-storage 2>/dev/null || true
+chmod 0755 /usr/local/sbin/bsafe-deferred-storage-start 2>/dev/null || true
 chmod 0755 /usr/local/sbin/bsafe-wifi-ready 2>/dev/null || true
 chmod 0755 /usr/local/sbin/bsafe-touchpad-enable 2>/dev/null || true
 chmod 0755 /usr/local/sbin/bsafe-apply-logind-powerkey 2>/dev/null || true
@@ -85,6 +86,7 @@ for f in \
   [ -f "$f" ] && chmod 0644 "$f"
 done
 [ -f /etc/udev/rules.d/99-bsafe-usb-automount.rules ] && chmod 0644 /etc/udev/rules.d/99-bsafe-usb-automount.rules
+[ -f /etc/udev/rules.d/99-bsafe-input-hotplug.rules ] && chmod 0644 /etc/udev/rules.d/99-bsafe-input-hotplug.rules
 [ -f /etc/udev/udev.conf.d/99-bsafe-event-timeout.conf ] && chmod 0644 /etc/udev/udev.conf.d/99-bsafe-event-timeout.conf
 [ -f /etc/modprobe.d/bsafe-laptop-compat.conf ] && chmod 0644 /etc/modprobe.d/bsafe-laptop-compat.conf
 [ -f /etc/modprobe.d/bsafe-nvme-boot.conf ] && chmod 0644 /etc/modprobe.d/bsafe-nvme-boot.conf
@@ -115,7 +117,9 @@ for f in \
   /etc/sysctl.d/99-bsafe-userns.conf \
   /etc/sudoers.d/bsafe-live \
   /etc/udev/rules.d/99-bsafe-usb-automount.rules \
+  /etc/udev/rules.d/99-bsafe-input-hotplug.rules \
   /etc/udev/udev.conf.d/99-bsafe-event-timeout.conf \
+  /usr/local/sbin/bsafe-deferred-storage-start \
   /etc/modprobe.d/bsafe-laptop-compat.conf \
   /etc/modprobe.d/bsafe-nvme-boot.conf \
   /etc/modprobe.d/bsafe-touchpad.conf \
@@ -363,6 +367,8 @@ printf '%s\n' "BSAFE recovery Linux live image. Expect: /usr/bin/bsafe-recovery 
   echo "/etc/systemd/logind.conf.d/bsafe.conf"
   echo "/etc/sysctl.d/99-bsafe-userns.conf"
   echo "/etc/udev/rules.d/99-bsafe-usb-automount.rules"
+  echo "/etc/udev/rules.d/99-bsafe-input-hotplug.rules"
+  echo "/usr/local/sbin/bsafe-deferred-storage-start"
   echo "/etc/udev/udev.conf.d/99-bsafe-event-timeout.conf"
   echo "/etc/modprobe.d/bsafe-laptop-compat.conf"
   echo "/etc/modprobe.d/bsafe-nvme-boot.conf"

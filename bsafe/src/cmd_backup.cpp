@@ -2545,6 +2545,8 @@ int cmd_backup(const Args& args) {
       if (!p.encrypt) run.allowPlaintextRepo = true;
       run.hasDisk = p.hasDisk;
       run.diskIndex = p.diskIndex;
+      run.diskIndices = Recovery::GetPlanDiskIndices(p);
+      if (run.hasDisk && run.diskIndices.empty()) run.diskIndices.push_back(run.diskIndex);
       if (!run.transientSettingSpecified) {
         run.includeTransient = p.includeTransient;
         run.noTransientBackup = !p.includeTransient;
@@ -2599,7 +2601,13 @@ int cmd_backup(const Args& args) {
   report.operation = "backup";
   report.machine = narrow(get_machine_name());
   if (run.hasDisk) {
-    report.volume = run.volume.empty() ? "" : narrow(run.volume);  // disk backup: report actual volume from plan, not include-path set
+    std::string diskVol;
+    const auto disks = run.diskIndices.empty() ? std::vector<uint32_t>{run.diskIndex} : run.diskIndices;
+    for (size_t i = 0; i < disks.size(); ++i) {
+      if (i) diskVol += ",";
+      diskVol += "disk:" + std::to_string(disks[i]);
+    }
+    report.volume = diskVol;
   } else if (backupVolumes.empty()) {
     report.volume = narrow(run.volume);
   } else {
@@ -2628,7 +2636,45 @@ int cmd_backup(const Args& args) {
   try {
     int rc = 0;
     if (run.hasDisk) {
-      rc = cmd_backup_disk(run);
+      std::vector<uint32_t> disks = run.diskIndices;
+      if (disks.empty()) disks.push_back(run.diskIndex);
+      size_t disksSucceeded = 0;
+      std::vector<uint32_t> failedDisks;
+      if (run.telemetryOutput && disks.size() > 1) {
+        std::cout << "DISK_PHYS\t" << disks.size() << "\n";
+        std::cout.flush();
+      }
+      for (size_t di = 0; di < disks.size(); ++di) {
+        if (g_cancel.load()) throw std::runtime_error("Cancelled");
+        Args diskRun = run;
+        diskRun.diskIndex = disks[di];
+        if (run.telemetryOutput && disks.size() > 1) {
+          std::cout << "DISK_PHYS_IDX\t" << (di + 1) << "\t" << disks.size() << "\t" << disks[di] << "\n";
+          std::cout.flush();
+        } else if (!run.telemetryOutput && disks.size() > 1) {
+          std::cout << "[BSAFE] Disk " << (di + 1) << "/" << disks.size() << ": PhysicalDrive" << disks[di] << "\n";
+        }
+        const int diskRc = cmd_backup_disk(diskRun);
+        if (diskRc != 0) {
+          rc = diskRc;
+          failedDisks.push_back(disks[di]);
+        } else {
+          ++disksSucceeded;
+        }
+      }
+      if (rc != 0 && disksSucceeded > 0) {
+        Recovery::UpdateBackupStateInBst(fs::path(run.repo), "partial");
+        std::string failedList;
+        for (size_t i = 0; i < failedDisks.size(); ++i) {
+          if (i) failedList += ",";
+          failedList += "disk:" + std::to_string(failedDisks[i]);
+        }
+        const std::string partialMsg =
+            "Multi-disk backup partially completed: " + std::to_string(disksSucceeded) + " of " +
+            std::to_string(disks.size()) + " disk(s) committed; failed: " + failedList;
+        Log::Warn("backup", partialMsg);
+        if (report.errorMessage.empty()) report.errorMessage = partialMsg;
+      }
       if (rc == 0) {
         Recovery::BackupExcludePolicy pol{};
         pol.noTransient = run.noTransientBackup;
@@ -2638,8 +2684,10 @@ int cmd_backup(const Args& args) {
           Log::Warn("backup", kWarnPersistExcludes);
         }
         Recovery::UpdateBackupStateInBst(fs::path(run.repo), "complete");
-        std::wstring vol = run.volume.empty() ? L"C:" : run.volume;
-        capture_boot_partitions_to_repo(fs::path(run.repo), vol);
+        std::wstring bootVol = L"C:";
+        if (run.volume.size() >= 2 && run.volume[1] == L':' && run.volume.find(L"disk:") == std::wstring::npos)
+          bootVol = run.volume.substr(0, 2);
+        capture_boot_partitions_to_repo(fs::path(run.repo), bootVol);
         capture_pe_drivers_if_requested(fs::path(run.repo), run);
         run_gc_after_backup_if_requested(run);
         // Audit C3 follow-up: cmd_backup_disk now suppresses per-volume

@@ -71,8 +71,7 @@ public partial class MainWindow
     private readonly ComboBox _planVolumeCombo = new() { MinWidth = 120 };
     private readonly ListBox _planVolumeList = new() { MinHeight = 50, MaxHeight = 80, SelectionMode = SelectionMode.Single };
     private readonly List<string> _selectedVolumes = new();
-    private bool _planWholeDisk = false;
-    private int _planDiskIndex = 0;
+    private string? _lastPlanVolumeComboTag;
     private readonly CheckBox _scheduleDayMon = new() { Content = new TextBlock { Text = "Mon", Foreground = new SolidColorBrush(System.Windows.Media.Color.FromArgb(255, 200, 210, 230)) } };
     private readonly CheckBox _scheduleDayTue = new() { Content = new TextBlock { Text = "Tue", Foreground = new SolidColorBrush(System.Windows.Media.Color.FromArgb(255, 200, 210, 230)) } };
     private readonly CheckBox _scheduleDayWed = new() { Content = new TextBlock { Text = "Wed", Foreground = new SolidColorBrush(System.Windows.Media.Color.FromArgb(255, 200, 210, 230)) } };
@@ -93,6 +92,8 @@ public partial class MainWindow
     private string? _editingPlanOriginalName;
     private int _selectedPlanIndex = -1;
     private StackPanel? _backupLandingView;
+    private Border? _backupPaneLoadingBar;
+    private TextBlock? _backupPaneLoadingText;
     private TextBlock? _backupBreadcrumb;
     private UIElement? _planListView;
     private StackPanel? _planFormPage0;
@@ -252,7 +253,12 @@ public partial class MainWindow
         // ClearPlanForm() already initializes the message when the user opens the plan form.
         _planNameBox.TextChanged += (_, _) => UpdateBackupWizardFooter();
         _planDaysBox.TextChanged += (_, _) => UpdateBackupWizardFooter();
-        _planTypeBox.SelectionChanged += (_, _) => UpdateBackupWizardFooter();
+        _planTypeBox.SelectionChanged += (_, _) =>
+        {
+            OnPlanTypeSelectionChanged();
+            UpdateBackupWizardFooter();
+        };
+        _planVolumeCombo.SelectionChanged += (_, _) => _lastPlanVolumeComboTag = ResolveVolumeComboTag();
         _planIncludeTransientCheck.Checked += (_, _) => UpdateBackupWizardFooter();
         _planIncludeTransientCheck.Unchecked += (_, _) => UpdateBackupWizardFooter();
         _scheduleIntervalBox.SelectionChanged += (_, _) => UpdateBackupWizardFooter();
@@ -312,10 +318,45 @@ public partial class MainWindow
         _destPathBox.TextChanged += (_, _) => UpdateBackupWizardFooter();
 
         var backupContentGrid = new Grid { MinHeight = 0 };
+        backupContentGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         backupContentGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star), MinHeight = 0 });
+        _backupPaneLoadingText = new TextBlock
+        {
+            FontSize = 12,
+            VerticalAlignment = VerticalAlignment.Center,
+            Foreground = new SolidColorBrush(System.Windows.Media.Color.FromArgb(200, 148, 158, 188)),
+            TextWrapping = TextWrapping.Wrap
+        };
+        _backupPaneLoadingBar = new Border
+        {
+            Visibility = Visibility.Collapsed,
+            Margin = new Thickness(0, 0, 0, 8),
+            Padding = new Thickness(10, 8, 10, 8),
+            CornerRadius = new CornerRadius(6),
+            Background = new SolidColorBrush(System.Windows.Media.Color.FromArgb(40, 70, 90, 160)),
+            BorderBrush = new SolidColorBrush(System.Windows.Media.Color.FromArgb(50, 70, 82, 150)),
+            BorderThickness = new Thickness(1),
+            Child = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                Children =
+                {
+                    new ProgressBar
+                    {
+                        Width = 16,
+                        Height = 16,
+                        IsIndeterminate = true,
+                        Margin = new Thickness(0, 0, 10, 0)
+                    },
+                    _backupPaneLoadingText
+                }
+            }
+        };
+        Grid.SetRow(_backupPaneLoadingBar, 0);
+        backupContentGrid.Children.Add(_backupPaneLoadingBar);
         void AddBackupLayer(UIElement layer)
         {
-            Grid.SetRow(layer, 0);
+            Grid.SetRow(layer, 1);
             if (layer is FrameworkElement fe)
                 fe.VerticalAlignment = VerticalAlignment.Stretch;
             backupContentGrid.Children.Add(layer);
@@ -393,6 +434,8 @@ public partial class MainWindow
         };
         actionRow.Children.Add(BtnSub("Skip to saved plans", async (_, _) =>
         {
+            if (_backupConfigLoading)
+                return;
             ShowPlanListView();
             await LoadDestinationsAsync();
             await ListPlansAsync();
@@ -579,7 +622,11 @@ public partial class MainWindow
 
     private void ShowPlanListView() => _backupFlow.EnterListView();
 
-    private void ShowPlanFormView() => _backupFlow.EnterPlanForm();
+    private void ShowPlanFormView()
+    {
+        PopulateVolumeCombo();
+        _backupFlow.EnterPlanForm();
+    }
 
     private bool CanBackupDestinationWizardSave()
     {
@@ -627,7 +674,9 @@ public partial class MainWindow
         if (string.Equals(planType, "bare_metal", StringComparison.OrdinalIgnoreCase))
         {
             var vol = fields.GetValueOrDefault("volume", "");
-            if (string.IsNullOrWhiteSpace(vol) || !vol.StartsWith("disk:", StringComparison.OrdinalIgnoreCase))
+            var hasDisk = vol.Split(',', StringSplitOptions.RemoveEmptyEntries)
+                .Any(p => p.Trim().StartsWith("disk:", StringComparison.OrdinalIgnoreCase));
+            if (!hasDisk)
                 return false;
         }
 
@@ -768,8 +817,10 @@ public partial class MainWindow
         });
 
         var selectionRow = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 4, 0, 0) };
+        _planVolumeCombo.IsEditable = false;
         selectionRow.Children.Add(StyledInput(_planVolumeCombo));
         var addBtn = BtnSub("Add", (_, _) => AddSelectedVolume());
+        addBtn.PreviewMouseDown += (_, _) => _lastPlanVolumeComboTag = ResolveVolumeComboTag();
         addBtn.Margin = new Thickness(6, 0, 0, 0);
         selectionRow.Children.Add(addBtn);
         var removeBtn = BtnSub("Remove", (_, _) => RemoveSelectedVolume());
@@ -787,27 +838,25 @@ public partial class MainWindow
         return panel;
     }
 
-    private static int GetPhysicalDiskCount()
-    {
-        try
-        {
-            using var searcher = new System.Management.ManagementObjectSearcher("SELECT * FROM Win32_DiskDrive");
-            using var collection = searcher.Get();
-            return collection.Count;
-        }
-        catch
-        {
-            return 1;
-        }
-    }
-
     private void PopulateVolumeCombo()
     {
         _planVolumeCombo.Items.Clear();
-        var physicalDisks = GetPhysicalDiskCount();
-        for (var i = 0; i < physicalDisks; i++)
+        _lastPlanVolumeComboTag = null;
+        try
         {
-            _planVolumeCombo.Items.Add(new ComboBoxItem { Content = $"Disk {i}", Tag = $"disk:{i}" });
+            foreach (var row in PhysicalDiskNative.EnumerateBareMetalDisks())
+            {
+                _planVolumeCombo.Items.Add(new ComboBoxItem
+                {
+                    Content = $"Disk {row.DiskIndex}",
+                    Tag = $"disk:{row.DiskIndex}"
+                });
+            }
+        }
+        catch
+        {
+            for (var i = 0; i < 4; i++)
+                _planVolumeCombo.Items.Add(new ComboBoxItem { Content = $"Disk {i}", Tag = $"disk:{i}" });
         }
 
         foreach (var drive in DriveInfo.GetDrives())
@@ -818,52 +867,124 @@ public partial class MainWindow
                 var label = drive.IsReady && !string.IsNullOrWhiteSpace(drive.VolumeLabel)
                     ? $"{name} ({drive.VolumeLabel})"
                     : name;
-                _planVolumeCombo.Items.Add(new ComboBoxItem { Content = label, Tag = $"vol:{drive.Name.TrimEnd('\\')}" });
+                _planVolumeCombo.Items.Add(new ComboBoxItem { Content = label, Tag = $"vol:{name}" });
             }
         }
-        _planVolumeCombo.SelectedIndex = 0;
+
+        if (_planVolumeCombo.Items.Count > 0)
+            _planVolumeCombo.SelectedIndex = 0;
+        _lastPlanVolumeComboTag = ResolveVolumeComboTag();
+    }
+
+    private string? ResolveVolumeComboTag()
+    {
+        if (_planVolumeCombo.SelectedItem is ComboBoxItem item && item.Tag is string tag && !string.IsNullOrWhiteSpace(tag))
+            return tag;
+        var idx = _planVolumeCombo.SelectedIndex;
+        if (idx >= 0 && idx < _planVolumeCombo.Items.Count &&
+            _planVolumeCombo.Items[idx] is ComboBoxItem byIdx && byIdx.Tag is string tagByIdx && !string.IsNullOrWhiteSpace(tagByIdx))
+            return tagByIdx;
+        var text = _planVolumeCombo.Text?.Trim();
+        if (string.IsNullOrEmpty(text)) return null;
+        foreach (var obj in _planVolumeCombo.Items)
+        {
+            if (obj is ComboBoxItem ci &&
+                string.Equals(ci.Content?.ToString(), text, StringComparison.OrdinalIgnoreCase) &&
+                ci.Tag is string matchTag)
+                return matchTag;
+        }
+        if (text.StartsWith("Disk ", StringComparison.OrdinalIgnoreCase) &&
+            int.TryParse(text.AsSpan(5), out var diskNum) && diskNum >= 0)
+            return $"disk:{diskNum}";
+        return null;
+    }
+
+    private void OnPlanTypeSelectionChanged()
+    {
+        if (_suppressPlanTypeVolumeSync) return;
+        var isBareMetal = string.Equals(SelectedText(_planTypeBox, "incremental"), "bare_metal", StringComparison.OrdinalIgnoreCase);
+        if (isBareMetal)
+            _selectedVolumes.RemoveAll(v => !v.StartsWith("disk:", StringComparison.OrdinalIgnoreCase));
+        else
+            _selectedVolumes.RemoveAll(v => v.StartsWith("disk:", StringComparison.OrdinalIgnoreCase));
+        RefreshVolumeList();
+    }
+
+    private void EnsureBareMetalPlanTypeForDiskAdd()
+    {
+        if (string.Equals(SelectedText(_planTypeBox, "incremental"), "bare_metal", StringComparison.OrdinalIgnoreCase))
+            return;
+        for (var i = 0; i < _planTypeBox.Items.Count; i++)
+        {
+            if (_planTypeBox.Items[i] is ComboBoxItem item &&
+                string.Equals(item.Content?.ToString(), "bare_metal", StringComparison.OrdinalIgnoreCase))
+            {
+                _planTypeBox.SelectedIndex = i;
+                break;
+            }
+        }
+        ShowFeedback("Plan type set to bare metal for physical disk backup.", false, 6, infoStyle: true);
     }
 
     private void AddSelectedVolume()
     {
-        if (_planVolumeCombo.SelectedItem is not ComboBoxItem item || item.Tag is not string tag) return;
-
-        if (tag.StartsWith("disk:"))
+        var tag = ResolveVolumeComboTag() ?? _lastPlanVolumeComboTag;
+        if (string.IsNullOrWhiteSpace(tag))
         {
-            _selectedVolumes.Clear();
-            _selectedVolumes.Add(tag);
-            _planWholeDisk = true;
-            _planDiskIndex = int.TryParse(tag.Substring(5), out var d) ? d : 0;
+            ShowFeedback("Select a volume or disk from the list, then click Add.", true);
+            return;
         }
-        else if (tag.StartsWith("vol:"))
+
+        var isBareMetal = string.Equals(SelectedText(_planTypeBox, "incremental"), "bare_metal", StringComparison.OrdinalIgnoreCase);
+
+        if (tag.StartsWith("disk:", StringComparison.OrdinalIgnoreCase))
         {
-            if (_planWholeDisk)
+            if (!isBareMetal)
+                EnsureBareMetalPlanTypeForDiskAdd();
+            if (_selectedVolumes.Contains(tag, StringComparer.OrdinalIgnoreCase))
             {
-                _selectedVolumes.Clear();
-                _planWholeDisk = false;
+                ShowFeedback($"{tag} is already in the list.", false, 4, infoStyle: true);
+                return;
+            }
+            _selectedVolumes.Add(tag);
+        }
+        else if (tag.StartsWith("vol:", StringComparison.OrdinalIgnoreCase))
+        {
+            if (isBareMetal)
+            {
+                ShowFeedback("Bare metal plans use physical disks only. Switch plan type to incremental to add drive letters.", true);
+                return;
             }
             var vol = tag.Substring(4);
-            if (!_selectedVolumes.Contains(vol))
-                _selectedVolumes.Add(vol);
+            if (_selectedVolumes.Contains(vol, StringComparer.OrdinalIgnoreCase))
+            {
+                ShowFeedback($"{vol} is already in the list.", false, 4, infoStyle: true);
+                return;
+            }
+            _selectedVolumes.Add(vol);
         }
+        else
+        {
+            ShowFeedback("Could not read the selected volume. Choose an item from the dropdown.", true);
+            return;
+        }
+
         RefreshVolumeList();
+        ShowFeedback(null, false);
     }
 
     private void RemoveSelectedVolume()
     {
         if (_planVolumeList.SelectedItem is not string selected) return;
-        if (selected.StartsWith("Disk "))
+        if (selected.StartsWith("Disk ", StringComparison.Ordinal))
         {
             var diskIdx = selected.Substring("Disk ".Length);
-            _selectedVolumes.Remove($"disk:{diskIdx}");
-            _planWholeDisk = false;
+            _selectedVolumes.RemoveAll(v => string.Equals(v, $"disk:{diskIdx}", StringComparison.OrdinalIgnoreCase));
         }
         else
         {
             _selectedVolumes.Remove(selected);
         }
-        if (_selectedVolumes.Count == 0)
-            _planWholeDisk = false;
         RefreshVolumeList();
     }
 
@@ -936,9 +1057,13 @@ public partial class MainWindow
 
     private string GetVolumeFieldValue()
     {
-        if (_planWholeDisk)
-            return $"disk:{_planDiskIndex}";
-        var vols = _selectedVolumes.Where(v => !v.StartsWith("disk:")).ToList();
+        var isBareMetal = string.Equals(SelectedText(_planTypeBox, "incremental"), "bare_metal", StringComparison.OrdinalIgnoreCase);
+        if (isBareMetal)
+        {
+            var disks = _selectedVolumes.Where(v => v.StartsWith("disk:", StringComparison.OrdinalIgnoreCase)).ToList();
+            return string.Join(",", disks);
+        }
+        var vols = _selectedVolumes.Where(v => !v.StartsWith("disk:", StringComparison.OrdinalIgnoreCase)).ToList();
         return string.Join(",", vols);
     }
 
@@ -962,11 +1087,26 @@ public partial class MainWindow
         return progressPct <= 100 ? progressPct : 100;
     }
 
-    private static double? GetExactProgressPct(int progressPct, ulong bytesProcessed, ulong bytesTotal, int diskVolCount, int diskVolIndex)
+    private static double? GetExactProgressPct(int progressPct, ulong bytesProcessed, ulong bytesTotal,
+        int diskVolCount, int diskVolIndex, int diskPhysCount, int diskPhysIndex)
     {
         if (bytesTotal > 0)
         {
             double volPct = Math.Clamp((double)bytesProcessed * 100.0 / bytesTotal, 0.0, 100.0);
+            if (diskPhysCount > 1 && diskVolCount > 1 && diskVolIndex > 0)
+            {
+                double pctPerPhys = 100.0 / diskPhysCount;
+                double pctPerVol = pctPerPhys / diskVolCount;
+                int completedPhys = Math.Max(0, diskPhysIndex - 1);
+                int completedVols = Math.Max(0, diskVolIndex - 1);
+                return Math.Min(100.0, (completedPhys * pctPerPhys) + (completedVols * pctPerVol) + (volPct * pctPerVol / 100.0));
+            }
+            if (diskPhysCount > 1 && diskPhysIndex > 0)
+            {
+                double pctPerPhys = 100.0 / diskPhysCount;
+                int completedPhys = Math.Max(0, diskPhysIndex - 1);
+                return Math.Min(100.0, (completedPhys * pctPerPhys) + (volPct * pctPerPhys / 100.0));
+            }
             if (diskVolCount > 1 && diskVolIndex > 0)
             {
                 double pctPerVol = 100.0 / diskVolCount;
@@ -1009,9 +1149,13 @@ public partial class MainWindow
             var outputExcerpt = GetField(resp, "outputExcerpt");
             int diskVolCount = int.TryParse(GetField(resp, "diskVolCount"), out var dvc) ? dvc : 0;
             int diskVolIndex = int.TryParse(GetField(resp, "diskVolIndex"), out var dvi) ? dvi : 0;
+            int diskPhysCount = int.TryParse(GetField(resp, "diskPhysCount"), out var dpc) ? dpc : 0;
+            int diskPhysIndex = int.TryParse(GetField(resp, "diskPhysIndex"), out var dpi) ? dpi : 0;
             var diskVolLabel = GetField(resp, "diskVolLabel") ?? "";
             var phaseLabel = GetPhaseDisplayName(phase);
-            if (diskVolCount > 1 && diskVolIndex > 0 && !string.IsNullOrEmpty(diskVolLabel))
+            if (diskPhysCount > 1 && diskPhysIndex > 0)
+                phaseLabel = $"Disk {diskPhysIndex - 1} ({diskPhysIndex}/{diskPhysCount}) {phaseLabel}";
+            else if (diskVolCount > 1 && diskVolIndex > 0 && !string.IsNullOrEmpty(diskVolLabel))
                 phaseLabel = $"{diskVolLabel} ({diskVolIndex}/{diskVolCount}) {phaseLabel}";
             var phaseLabelPlan = string.IsNullOrWhiteSpace(planName) ? $"{op} {phaseLabel}" : $"{planName}: {phaseLabel}";
 
@@ -1041,7 +1185,7 @@ public partial class MainWindow
                         _progressDataPhaseStartUtc = null;
 
                     int displayPct = GetDisplayProgressPct(phase, pct, true);
-                    double? exactPct = GetExactProgressPct(pct, bytesProcessed, bytesTotal, diskVolCount, diskVolIndex);
+                    double? exactPct = GetExactProgressPct(pct, bytesProcessed, bytesTotal, diskVolCount, diskVolIndex, diskPhysCount, diskPhysIndex);
                     var detailForDisplay = FormatProgressDetail(displayPct, exactPct, bytesProcessed, bytesTotal, etaSec, elapsedSec);
                     var activityText = string.IsNullOrEmpty(detailForDisplay) ? phaseLabelPlan : $"{phaseLabelPlan}  {detailForDisplay}";
 
@@ -1106,6 +1250,8 @@ public partial class MainWindow
     /// </summary>
     private async Task ShowBackupSectionEntryAsync()
     {
+        if (_backupConfigLoading)
+            return;
         ShowBackupHomeView();
         await LoadDestinationsAsync();
         await ListPlansAsync();
@@ -1132,8 +1278,11 @@ public partial class MainWindow
                 return;
             }
 
-            _operationRunning = true;
-            _busyRing.IsIndeterminate = true;
+            if (!_backupConfigLoading)
+            {
+                _operationRunning = true;
+                _busyRing.IsIndeterminate = true;
+            }
             _statusText.Text = "Running: plan_list";
             var allPlans = new List<Dictionary<string, string>>();
             try
@@ -1251,8 +1400,11 @@ public partial class MainWindow
             }
             finally
             {
-                _busyRing.IsIndeterminate = false;
-                _operationRunning = false;
+                if (!_backupConfigLoading)
+                {
+                    _busyRing.IsIndeterminate = false;
+                    _operationRunning = false;
+                }
                 UpdateBackupWizardFooter();
             }
         }
@@ -1599,31 +1751,17 @@ public partial class MainWindow
         }
     }
 
-    private void ShowPlanListLoading(string message = "Loading backup plans...")
+    private void ShowBackupPaneLoading(string message)
     {
-        _planListHost.Children.Clear();
-        var row = new StackPanel
-        {
-            Orientation = Orientation.Horizontal,
-            Margin = new Thickness(8, 14, 8, 14),
-            Children =
-            {
-                new ProgressBar
-                {
-                    Width = 18, Height = 18,
-                    IsIndeterminate = true,
-                    Margin = new Thickness(0, 0, 10, 0)
-                },
-                new TextBlock
-                {
-                    Text = message,
-                    FontSize = 12,
-                    VerticalAlignment = VerticalAlignment.Center,
-                    Foreground = new SolidColorBrush(System.Windows.Media.Color.FromArgb(180, 130, 140, 170))
-                }
-            }
-        };
-        _planListHost.Children.Add(row);
+        if (_backupPaneLoadingBar == null || _backupPaneLoadingText == null) return;
+        _backupPaneLoadingText.Text = message ?? "Getting configuration details...";
+        _backupPaneLoadingBar.Visibility = Visibility.Visible;
+    }
+
+    private void HideBackupPaneLoading()
+    {
+        if (_backupPaneLoadingBar != null)
+            _backupPaneLoadingBar.Visibility = Visibility.Collapsed;
     }
 
     private void RenderPlanList()
@@ -2138,6 +2276,7 @@ public partial class MainWindow
     private void ClearPlanForm()
     {
         _backupFlow.SetPlanWizardSubStep(0);
+        PopulateVolumeCombo();
         _planNameBox.Text = "";
         _planNameBox.IsReadOnly = false;
         _editingPlanOriginalName = null;
@@ -2156,8 +2295,6 @@ public partial class MainWindow
     private void ClearVolumeSelection()
     {
         _selectedVolumes.Clear();
-        _planWholeDisk = false;
-        _planDiskIndex = 0;
         RefreshVolumeList();
     }
 
@@ -2173,15 +2310,6 @@ public partial class MainWindow
                 _addPlanDestinationCombo.SelectedIndex = i;
         }
         _planNameBox.Text = p.GetValueOrDefault("name", "default");
-        var type = p.GetValueOrDefault("type", "incremental");
-        for (var i = 0; i < _planTypeBox.Items.Count; i++)
-        {
-            if (_planTypeBox.Items[i] is ComboBoxItem item && string.Equals(item.Content?.ToString(), type, StringComparison.OrdinalIgnoreCase))
-            {
-                _planTypeBox.SelectedIndex = i;
-                break;
-            }
-        }
         _planDaysBox.Text = p.GetValueOrDefault("keepDays", "7");
         var enc = p.GetValueOrDefault("encrypt", "");
         _planEncryptCheck.IsChecked = IsPlanEncryptedValue(enc);
@@ -2195,26 +2323,43 @@ public partial class MainWindow
         var scheduleTime = p.GetValueOrDefault("time", "");
         if (string.IsNullOrWhiteSpace(scheduleTime)) scheduleTime = p.GetValueOrDefault("scheduleTimeUtc", "");
         ParseScheduleIntoForm(scheduleTime);
-        PopulateVolumeFromPlan(p.GetValueOrDefault("volume", ""));
+        _suppressPlanTypeVolumeSync = true;
+        try
+        {
+            var type = p.GetValueOrDefault("type", "incremental");
+            for (var i = 0; i < _planTypeBox.Items.Count; i++)
+            {
+                if (_planTypeBox.Items[i] is ComboBoxItem item &&
+                    string.Equals(item.Content?.ToString(), type, StringComparison.OrdinalIgnoreCase))
+                {
+                    _planTypeBox.SelectedIndex = i;
+                    break;
+                }
+            }
+            PopulateVolumeFromPlan(p.GetValueOrDefault("volume", ""));
+        }
+        finally
+        {
+            _suppressPlanTypeVolumeSync = false;
+        }
     }
 
     private void PopulateVolumeFromPlan(string volumeValue)
     {
         ClearVolumeSelection();
         if (string.IsNullOrWhiteSpace(volumeValue)) return;
-        if (volumeValue.StartsWith("disk:"))
+        foreach (var part in volumeValue.Split(',', StringSplitOptions.RemoveEmptyEntries))
         {
-            _planWholeDisk = true;
-            _planDiskIndex = int.TryParse(volumeValue.Substring(5), out var d) ? d : 0;
-            _selectedVolumes.Add(volumeValue);
-        }
-        else
-        {
-            foreach (var vol in volumeValue.Split(',', StringSplitOptions.RemoveEmptyEntries))
+            var v = part.Trim();
+            if (string.IsNullOrEmpty(v)) continue;
+            if (v.StartsWith("disk:", StringComparison.OrdinalIgnoreCase))
             {
-                var v = vol.Trim();
-                if (!string.IsNullOrEmpty(v) && !_selectedVolumes.Contains(v))
+                if (!_selectedVolumes.Contains(v, StringComparer.OrdinalIgnoreCase))
                     _selectedVolumes.Add(v);
+            }
+            else if (!_selectedVolumes.Contains(v, StringComparer.OrdinalIgnoreCase))
+            {
+                _selectedVolumes.Add(v);
             }
         }
         RefreshVolumeList();
@@ -2337,9 +2482,11 @@ public partial class MainWindow
             if (string.Equals(planType, "bare_metal", StringComparison.OrdinalIgnoreCase))
             {
                 var vol = fields.GetValueOrDefault("volume", "");
-                if (string.IsNullOrWhiteSpace(vol) || !vol.StartsWith("disk:", StringComparison.OrdinalIgnoreCase))
+                var hasDisk = vol.Split(',', StringSplitOptions.RemoveEmptyEntries)
+                    .Any(p => p.Trim().StartsWith("disk:", StringComparison.OrdinalIgnoreCase));
+                if (!hasDisk)
                 {
-                    var msg = "bare_metal plan requires selecting a disk in Volume (not a volume letter).";
+                    var msg = "bare_metal plan requires at least one physical disk in Volumes and Disks (not a drive letter).";
                     _statusText.Text = msg;
                     AppendOutput($"[{DateTime.Now:T}] [plan] {msg}");
                     ShowFeedbackOnDispatcher(msg, true);

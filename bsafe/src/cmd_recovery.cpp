@@ -754,13 +754,19 @@ int cmd_plan_add(const Args& args) {
   p.encrypt = args.encrypt;
   p.noVss = args.noVss;
   p.includeTransient = args.includeTransient;
-  p.hasDisk = args.hasDisk;
-  p.diskIndex = args.diskIndex;
-  p.volume = args.volume;
   p.repoPath = repoRoot.wstring();
+  if (!args.volume.empty()) {
+    p.volume = args.volume;
+    Recovery::ApplyVolumeFieldToPlan(p);
+  } else if (args.hasDisk) {
+    p.volume = L"disk:" + std::to_wstring(args.diskIndex);
+    Recovery::ApplyVolumeFieldToPlan(p);
+  } else {
+    p.volume = args.volume;
+  }
   if (!apply_schedule_args_to_plan(args, p, false)) return 1;
-  if (p.type == "bare_metal" && !p.hasDisk) {
-    std::cerr << "bare_metal plan requires --disk <N>.\n";
+  if (p.type == "bare_metal" && Recovery::GetPlanDiskIndices(p).empty()) {
+    std::cerr << "bare_metal plan requires --disk <N> (or --volume disk:0,disk:1,...).\n";
     return 1;
   }
   if (!Recovery::UpsertPlanInRepo(repoRoot, p)) {
@@ -801,14 +807,21 @@ int cmd_plan_update(const Args& args) {
     p.type = t;
   }
   if (args.keepDaysExplicit) p.keepDays = args.keepDays;
-  if (args.hasDisk) { p.hasDisk = true; p.diskIndex = args.diskIndex; }
-  if (!args.volume.empty()) p.volume = args.volume;
+  if (!args.volume.empty()) {
+    p.volume = args.volume;
+    Recovery::ApplyVolumeFieldToPlan(p);
+  } else if (args.hasDisk) {
+    p.hasDisk = true;
+    p.diskIndex = args.diskIndex;
+    p.volume = L"disk:" + std::to_wstring(args.diskIndex);
+    Recovery::ApplyVolumeFieldToPlan(p);
+  }
   if (args.encryptSpecified) p.encrypt = args.encrypt;
   if (args.noVssSpecified) p.noVss = args.noVss;
   if (args.transientSettingSpecified) p.includeTransient = args.includeTransient;
   if (!apply_schedule_args_to_plan(args, p, true)) return 1;
-  if (p.type == "bare_metal" && !p.hasDisk) {
-    std::cerr << "bare_metal plan requires --disk <N>.\n";
+  if (p.type == "bare_metal" && Recovery::GetPlanDiskIndices(p).empty()) {
+    std::cerr << "bare_metal plan requires at least one disk (--disk or --volume disk:N,...).\n";
     return 1;
   }
   if (!Recovery::UpsertPlanInRepo(repoRoot, p)) {

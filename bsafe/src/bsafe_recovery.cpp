@@ -891,6 +891,91 @@ static std::string parse_plan_attr(const std::string& tagOpen, const char* attr)
   return xml_unescape(tagOpen.substr(p, e - p));
 }
 
+static std::wstring trim_w(const std::wstring& s) {
+  size_t b = 0;
+  while (b < s.size() && (s[b] == L' ' || s[b] == L'\t' || s[b] == L'\r' || s[b] == L'\n')) ++b;
+  size_t e = s.size();
+  while (e > b && (s[e - 1] == L' ' || s[e - 1] == L'\t' || s[e - 1] == L'\r' || s[e - 1] == L'\n')) --e;
+  return s.substr(b, e - b);
+}
+
+static bool parse_disk_token(const std::wstring& token, uint32_t& outIndex) {
+  const std::wstring t = trim_w(token);
+  if (t.size() < 6) return false;
+  std::wstring prefix = t.substr(0, 5);
+  for (wchar_t& c : prefix) {
+    if (c >= L'A' && c <= L'Z') c = (wchar_t)(c - L'A' + L'a');
+  }
+  if (prefix != L"disk:") return false;
+  wchar_t* end = nullptr;
+  unsigned long idx = std::wcstoul(t.c_str() + 5, &end, 10);
+  if (end == t.c_str() + 5 || idx > 255) return false;
+  outIndex = (uint32_t)idx;
+  return true;
+}
+
+void ApplyVolumeFieldToPlan(BackupPlan& p) {
+  std::wstring volField = trim_w(p.volume);
+  if (volField.empty()) {
+    p.diskIndices.clear();
+    if (p.hasDisk) p.diskIndices.push_back(p.diskIndex);
+    return;
+  }
+
+  p.diskIndices.clear();
+  p.hasDisk = false;
+  p.diskIndex = 0;
+
+  std::vector<std::wstring> letterVols;
+  std::vector<uint32_t> disks;
+  size_t start = 0;
+  while (start <= volField.size()) {
+    size_t comma = volField.find(L',', start);
+    std::wstring part = trim_w(volField.substr(start, comma == std::wstring::npos ? std::wstring::npos : comma - start));
+    if (!part.empty()) {
+      uint32_t diskIdx = 0;
+      if (parse_disk_token(part, diskIdx)) {
+        if (std::find(disks.begin(), disks.end(), diskIdx) == disks.end()) disks.push_back(diskIdx);
+      } else {
+        letterVols.push_back(part);
+      }
+    }
+    if (comma == std::wstring::npos) break;
+    start = comma + 1;
+  }
+
+  if (!disks.empty()) {
+    p.hasDisk = true;
+    p.diskIndices = disks;
+    p.diskIndex = disks.front();
+    std::wstring canon;
+    for (size_t i = 0; i < disks.size(); ++i) {
+      if (i) canon += L",";
+      canon += L"disk:" + std::to_wstring(disks[i]);
+    }
+    p.volume = canon;
+    return;
+  }
+
+  if (!letterVols.empty()) {
+    std::wstring canon;
+    for (size_t i = 0; i < letterVols.size(); ++i) {
+      if (i) canon += L",";
+      canon += letterVols[i];
+    }
+    p.volume = canon;
+  }
+}
+
+std::vector<uint32_t> GetPlanDiskIndices(const BackupPlan& p) {
+  if (!p.diskIndices.empty()) return p.diskIndices;
+  BackupPlan tmp = p;
+  ApplyVolumeFieldToPlan(tmp);
+  if (!tmp.diskIndices.empty()) return tmp.diskIndices;
+  if (p.hasDisk) return {p.diskIndex};
+  return {};
+}
+
 static std::string plans_to_xml(const std::vector<BackupPlan>& plans) {
   std::ostringstream o;
   o << "<plans>\n";
@@ -957,6 +1042,7 @@ static bool parse_plans_xml(const std::string& xml, std::vector<BackupPlan>& out
       if (!diskIndexStr.empty()) {
         p.diskIndex = (uint32_t)std::stoul(diskIndexStr);
         p.hasDisk = true;
+        if (p.diskIndices.empty()) p.diskIndices.push_back(p.diskIndex);
       }
     } catch (...) {}
     try {
@@ -964,7 +1050,10 @@ static bool parse_plans_xml(const std::string& xml, std::vector<BackupPlan>& out
     } catch (...) {}
     p.keepLatest = (keepLatestStr == "1" || keepLatestStr == "true" || keepLatestStr == "yes");
     if (p.scheduleMode.empty()) p.scheduleMode = "none";
-    if (!p.name.empty()) outPlans.push_back(p);
+    if (!p.name.empty()) {
+      ApplyVolumeFieldToPlan(p);
+      outPlans.push_back(p);
+    }
     pos = close + 7;
   }
   return true;

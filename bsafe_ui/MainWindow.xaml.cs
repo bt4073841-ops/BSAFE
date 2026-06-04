@@ -167,6 +167,11 @@ public partial class MainWindow : Window
             return;
         }
 
+        if (BsafeUiMode.IsRecoveryMedia)
+            RunRecoveryStartupSequenceAsync().FireAndForget("MainWindow recovery startup");
+        else
+            RunAgentStartupSequenceAsync().FireAndForget("MainWindow agent startup");
+
         _statusRefreshTimer = new DispatcherTimer { Interval = TimeSpan.FromMinutes(5) };
         _statusRefreshTimer.Tick += (_, _) =>
         {
@@ -189,8 +194,6 @@ public partial class MainWindow : Window
                     AppendOutput($"[{DateTime.Now:T}] [activity_refresh] ERROR " + ex.Message);
             }
         };
-
-        StartupSequenceAsync().FireAndForget("MainWindow startup sequence");
 
         if (!BsafeUiMode.IsRecoveryMedia)
         {
@@ -410,57 +413,51 @@ public partial class MainWindow : Window
         return baseUrl;
     }
 
-    private async Task StartupSequenceAsync()
+    private Task RunRecoveryStartupSequenceAsync()
     {
-        // BENDOC Task 6 phase 4: recovery has no service to talk to
-        // (it runs entirely in user-space against a local engine
-        // exe), so we skip every "probe service / list plans" step
-        // and land straight on the recover section. The standard
-        // agent runs the full plan-discovery handshake against the
-        // background service.
-        if (BsafeUiMode.IsRecoveryMedia)
-        {
-            try
-            {
-                _statusText.Text = "Ready";
-                ShowSection("recover");
-            }
-            catch (Exception ex)
-            {
-                Debug.WriteLine($"[bsafe_ui] Recovery startup: {ex}");
-                try
-                {
-                    AppendOutput($"[{DateTime.Now:T}] [startup] ERROR " + ex.Message);
-                }
-                catch
-                {
-                    /* ignore */
-                }
-            }
-            finally
-            {
-                _startupComplete = true;
-            }
-            return;
-        }
-
         try
         {
-            ShowBackupHomeView();
-            ShowPlanListLoading("Connecting to service...");
-            await ProbeServiceOnStartupAsync();
-            ShowPlanListLoading("Loading locations...");
-            await LoadDestinationsAsync();
-            ShowPlanListLoading("Loading backup plans...");
-            await ListPlansAsync();
-            // If the user already has saved plans, open the Backup tab straight
-            // to the plans list instead of the Start wizard.
-            if (_planListData.Count > 0 &&
-                string.Equals(_currentSection, "plans", StringComparison.OrdinalIgnoreCase) &&
-                string.Equals(_backupFlow.CurrentView, "intro", StringComparison.OrdinalIgnoreCase))
+            _statusText.Text = "Ready";
+            ShowSection("recover");
+        }
+        catch (Exception ex)
+        {
+            Debug.WriteLine($"[bsafe_ui] Recovery startup: {ex}");
+            try
             {
-                ShowPlanListView();
+                AppendOutput($"[{DateTime.Now:T}] [startup] ERROR " + ex.Message);
             }
+            catch
+            {
+                /* ignore */
+            }
+        }
+        finally
+        {
+            _startupComplete = true;
+        }
+
+        return Task.CompletedTask;
+    }
+
+    private async Task RunAgentStartupSequenceAsync()
+    {
+        _backupConfigLoading = true;
+        try
+        {
+            await Dispatcher.InvokeAsync(() => ShowBackupPaneLoading("Getting configuration details..."));
+            await ProbeServiceOnStartupAsync(showBusyRing: false);
+            await ProbeLicenseOnStartupAsync();
+            await Dispatcher.InvokeAsync(MarkStartupShellReady);
+
+            await Dispatcher.InvokeAsync(() => ShowBackupPaneLoading("Loading locations..."));
+            await LoadDestinationsAsync();
+            await Dispatcher.InvokeAsync(() => ShowBackupPaneLoading("Loading backup plans..."));
+            await ListPlansAsync();
+            await Dispatcher.InvokeAsync(() => ShowBackupPaneLoading("Checking for active tasks..."));
+
+            var active = await QueryActiveOperationStateAsync();
+            await Dispatcher.InvokeAsync(() => ApplyStartupNavigation(active));
         }
         catch (Exception ex)
         {
@@ -469,59 +466,77 @@ public partial class MainWindow : Window
         }
         finally
         {
-            _startupComplete = true;
-            _statusRefreshTimer?.Start();
-            _activityRefreshTimer?.Start();
+            _backupConfigLoading = false;
+            await Dispatcher.InvokeAsync(HideBackupPaneLoading);
+            await Dispatcher.InvokeAsync(MarkStartupShellReady);
             RefreshActivityStateAsync()
                 .FireAndForget("startup: initial activity state refresh");
             UpdateLicenseGateVisuals();
-            AutoNavigateToActiveOperationAsync()
-                .FireAndForget("startup: auto-navigate to active operation");
-            StartIpcNotifyListener();
         }
     }
 
-    private async Task AutoNavigateToActiveOperationAsync()
+    private void MarkStartupShellReady()
+    {
+        if (_startupComplete) return;
+        _startupComplete = true;
+        _statusRefreshTimer?.Start();
+        _activityRefreshTimer?.Start();
+        StartIpcNotifyListener();
+    }
+
+    private readonly record struct ActiveOperationState(bool IsRunning, bool IsBackup, bool IsRestore);
+
+    private static async Task<ActiveOperationState> QueryActiveOperationStateAsync()
     {
         try
         {
-            var req = new IpcMessage { Verb = "activity_status" };
-            var resp = await LocalIpcClient.RequestAsync(req);
+            var resp = await LocalIpcClient.RequestAsync(new IpcMessage { Verb = "activity_status" });
             var state = GetField(resp, "activityState");
             var op = GetField(resp, "operation");
             bool isRunning = string.Equals(state, "running", StringComparison.OrdinalIgnoreCase)
                           || string.Equals(state, "paused", StringComparison.OrdinalIgnoreCase);
-            if (!isRunning) return;
-
+            if (!isRunning) return new ActiveOperationState(false, false, false);
             bool isRestore = !string.IsNullOrEmpty(op) && op.Contains("restore", StringComparison.OrdinalIgnoreCase);
             bool isBackup = !string.IsNullOrEmpty(op) && op.Contains("backup", StringComparison.OrdinalIgnoreCase);
-
-            await Dispatcher.InvokeAsync(() =>
-            {
-                if (isRestore)
-                {
-                    ShowSection("recover");
-                }
-                else if (isBackup)
-                {
-                    ShowSection("plans");
-                }
-            });
+            return new ActiveOperationState(true, isBackup, isRestore);
         }
-        catch (Exception ex)
+        catch
         {
-            Debug.WriteLine($"[bsafe_ui] AutoNavigate: {ex.Message}");
+            return new ActiveOperationState(false, false, false);
         }
     }
 
-    private async Task ProbeServiceOnStartupAsync()
+    private void ApplyStartupNavigation(ActiveOperationState active)
     {
-        _busyRing.IsIndeterminate = true;
+        if (active.IsRestore)
+        {
+            ShowSection("recover");
+            return;
+        }
+
+        if (!string.Equals(_currentSection, "plans", StringComparison.OrdinalIgnoreCase))
+            return;
+
+        if (active.IsRunning && active.IsBackup)
+        {
+            ShowPlanListView();
+            return;
+        }
+
+        if (!string.Equals(_backupFlow.CurrentView, "intro", StringComparison.OrdinalIgnoreCase))
+            return;
+
+        if (_planListData.Count > 0)
+            ShowPlanListView();
+    }
+
+    private async Task ProbeServiceOnStartupAsync(bool showBusyRing = true)
+    {
+        if (showBusyRing) _busyRing.IsIndeterminate = true;
         try
         {
             await Task.Delay(300);
             _ = await QueryServiceStateAsync();
-            await ProbeLicenseOnStartupAsync();
             _statusText.Text = "Ready";
         }
         catch (Exception ex)
@@ -532,7 +547,7 @@ public partial class MainWindow : Window
         }
         finally
         {
-            _busyRing.IsIndeterminate = false;
+            if (showBusyRing) _busyRing.IsIndeterminate = false;
         }
     }
 

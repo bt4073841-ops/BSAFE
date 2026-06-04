@@ -14,6 +14,7 @@ struct Args {
   // disk backup
   bool hasDisk = false;
   uint32_t diskIndex = 0;
+  std::vector<uint32_t> diskIndices; // bare_metal plan: multiple PhysicalDrive indices
   bool rawDiskBackup = false;  // --raw: do not use VSS; read all volumes/partitions raw from disk (for damaged or spare disks)
 
   // backup

@@ -74,6 +74,10 @@ sudo ./build-debian-live.sh
 
 **Boot stops with `Timed out for waiting the udev queue being empty` (common on HP / busy USB laptops):** the live image used to start **`bsafe-usb-automount@`** from udev for every USB block device during early init, including the boot stick, which keeps the udev queue busy. Current builds ship **`bsafe-usb-automount-ready.service`** (runs after **`live-config`**, then touches **`/run/bsafe-usb-automount-enabled`** and re-triggers block devices) plus a gated udev rule and **`udev.event_timeout=25`** on the kernel cmdline. Rebuild the ISO if you still see the message on an older stick.
 
+### Laptop acceptance (read this first)
+
+**Cold checklist and triage:** [`recovery-linux/LAPTOP_ACCEPTANCE.md`](LAPTOP_ACCEPTANCE.md). On a problem machine run **`bsafe-diag`** on tty1 and capture **`/tmp/bsafe-diag.txt`**.
+
 ### Laptop hardware stack (without re-breaking boot or Wi‑Fi)
 
 The **June 2026 revert** dropped a large “laptop ISO” bundle that fixed HP boot but regressed **Wi‑Fi**, **shutdown**, and **boot time** (mainly **`systemd-networkd`** fighting **iwd**, default **`noplymouth`** for everyone, and inbound **firewall** at boot). The tree now uses **layers**:

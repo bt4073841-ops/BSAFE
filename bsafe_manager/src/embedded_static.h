@@ -4444,7 +4444,7 @@ function planBackupSourcesValidationMessage() {
     for (var i = 0; i < planVolumes.length; i++) {
       if (/^disk:\d+$/i.test(String(planVolumes[i]).trim())) return '';
     }
-    return 'Bare metal needs a physical disk in the list. Click Load volumes, choose a disk (disk:0, …), and Add.';
+    return 'Bare metal needs at least one physical disk in the list. Click Load volumes, choose Disk 0, Disk 1, …, and Add for each disk to include.';
   }
   if (!planVolumes.length)
     return 'Add at least one source volume. The repository is only the destination; it does not choose what to back up.';
@@ -4792,9 +4792,9 @@ function bkWizardCanAdvancePlanWhat() {
 function bkWizardCanSavePlanForm() {
   var repo = bkWizardPlanRepoTrimmed();
   if (!repo) return false;
-  if (planBackupSourcesValidationMessage()) return false;
 )_BE7_" +
-  R"_BE8_(  var enc = document.getElementById('planEncrypt');
+  R"_BE8_(  if (planBackupSourcesValidationMessage()) return false;
+  var enc = document.getElementById('planEncrypt');
   var encrypt = enc && enc.checked;
   var encPw = (document.getElementById('planEncryptPw') && document.getElementById('planEncryptPw').value || '').trim();
   if (encrypt && encPw.length > 0 && encPw.length < 8) return false;
@@ -5143,10 +5143,10 @@ async function saveDestTab() {
       return;
     }
     if (msgEl) msgEl.innerHTML = '<div class="msg-err">' + escHtml((pr.addResult && (pr.addResult.error || pr.addResult.message)) || 'Failed') + '</div>';
-    return;
-  }
 )_BE8_" +
-  R"_BE9_(  // Optionally store the encryption password for this repo.
+  R"_BE9_(    return;
+  }
+  // Optionally store the encryption password for this repo.
   var enc = (document.getElementById('destTabEncrypt') || {}).value || '';
   if (enc) {
     var er = await agentIpc('set_repo_encrypt_password', { repo: repo, password: enc });
@@ -5457,9 +5457,9 @@ async function populatePlanDestDropdown() {
   if (!sel) return;
   if (!cachedDestinations.length) {
     sel.innerHTML = '<option value="">Loading locations...</option>';
-    await loadRemoteDestinations();
 )_BE9_" +
-  R"_BE10_(  }
+  R"_BE10_(    await loadRemoteDestinations();
+  }
   sel.innerHTML = '';
   for (var i = 0; i < cachedDestinations.length; i++) {
     var d = cachedDestinations[i];
@@ -5611,7 +5611,23 @@ async function loadPlanDiskVolumes() {
 function planAddVolume() {
   var sel = document.getElementById('planVolumeSelect');
   if (!sel || !sel.value) return;
-  if (planVolumes.indexOf(sel.value) < 0) planVolumes.push(sel.value);
+  var val = String(sel.value).trim();
+  if (!val) return;
+  var typeEl = document.getElementById('planType');
+  if (/^disk:\d+$/i.test(val)) {
+    if (typeEl && typeEl.value !== 'bare_metal') {
+      typeEl.value = 'bare_metal';
+      showToast('Plan type set to Bare Metal for physical disk backup.', 'info');
+    }
+  } else if (typeEl && typeEl.value === 'bare_metal') {
+    showToast('Bare metal plans use physical disks (disk:0, disk:1, …). Switch to Incremental to add drive letters.', 'info');
+    return;
+  }
+  if (planVolumes.indexOf(val) < 0) planVolumes.push(val);
+  else {
+    showToast(val + ' is already in the list.', 'info');
+    return;
+  }
   renderPlanVolumes();
   bkWizardUpdateFooter();
   schedulePlanFormDraftSave();
@@ -5778,7 +5794,8 @@ var remoteFsTableDelegated = false;
 var remoteFsEscapeHandler = null;
 /** When set, Apply uses this instead of writing to an input (see openRemoteFsBrowser opts.onApply). */
 var remoteFsApplyHook = null;
-/** Optional element ids for UNC SMB creds (e.g. Add Location form); sent as unc_user / unc_password on browse IPC. */
+)_BE10_" +
+  R"_BE11_(/** Optional element ids for UNC SMB creds (e.g. Add Location form); sent as unc_user / unc_password on browse IPC. */
 var remoteFsUncUserId = '';
 var remoteFsUncPassId = '';
 
@@ -5798,8 +5815,7 @@ function agentFsBaseName(p) {
   return s.substring(idx + 1);
 }
 
-)_BE10_" +
-  R"_BE11_(function parentAgentFsPath(p) {
+function parentAgentFsPath(p) {
   var s = String(p || '').replace(/\//g, '\\').replace(/\\+$/, '');
   if (!s) return '';
   if (/^[A-Za-z]:$/i.test(s)) return '';
@@ -6133,7 +6149,8 @@ function remoteFsRenderTable(items) {
     var full = joinAgentFsPath(remoteFsCurrentPath, nmRaw);
     var fe = encodeURIComponent(full);
     var ne = encodeURIComponent(nmRaw);
-    var te = escAttr(typ);
+)_BE11_" +
+  R"_BE12_(    var te = escAttr(typ);
     h += '<tr class="remote-fs-row" data-full="' + fe + '" data-name="' + ne + '" data-type="' + te + '">';
     h += '<td>' + (typ === 'dir' ? '&#128193; ' : '&#128196; ') + escHtml(nmRaw) + '</td>';
     h += '<td>' + escHtml(typ) + '</td>';
@@ -6147,8 +6164,7 @@ function remoteFsRenderTable(items) {
 function remoteFsEnsureTableDelegate() {
   var wrap = document.getElementById('remoteFsTableWrap');
   if (!wrap || remoteFsTableDelegated) return;
-)_BE11_" +
-  R"_BE12_(  remoteFsTableDelegated = true;
+  remoteFsTableDelegated = true;
   wrap.addEventListener('click', function (ev) {
     var tr = ev.target.closest('tr.remote-fs-row');
     if (!tr) return;
@@ -6481,7 +6497,8 @@ function renderManifestBrowseTable() {
     var sel = recoverBrowseSelected && recoverBrowseSelected.path === it.path ? ' recover-row-selected' : '';
     h += '<tr class="recover-manifest-row' + sel + '" data-path="' + pe + '" data-type="' + escAttr(typ) + '" data-name="' + ne + '">';
     h += '<td>' + (typ === 'dir' ? '&#128193; ' : '&#128196; ') + escHtml(it.name) + '</td>';
-    h += '<td>' + (typ === 'dir' ? '\u2014' : escHtml(fmtSize(it.size || 0))) + '</td>';
+)_BE12_" +
+  R"_BE13_(    h += '<td>' + (typ === 'dir' ? '\u2014' : escHtml(fmtSize(it.size || 0))) + '</td>';
     h += '<td>' + escHtml(it.lastModified || '') + '</td>';
     h += '</tr>';
   }
@@ -6501,8 +6518,7 @@ function fillRestoreFromBrowser() {
 
 async function extractSelectedOnAgent() {
   var msgEl = document.getElementById('manifestBrowseMsg');
-)_BE12_" +
-  R"_BE13_(  if (!recoverBrowseSelected || recoverBrowseSelected.type !== 'file') {
+  if (!recoverBrowseSelected || recoverBrowseSelected.type !== 'file') {
     if (msgEl) msgEl.innerHTML = '<div class="msg-err">Select a file in the browser (single click), then extract. Folders open on double-click.</div>';
     return;
   }
@@ -6757,7 +6773,8 @@ async function clearRemoteEmailConfig() {
     var setVal = function (id, val) { var el = document.getElementById(id); if (el) el.value = val || ''; };
     setVal('reportEmailTo', ''); setVal('reportEmailFrom', ''); setVal('reportSmtpHost', '');
     setVal('reportSmtpPort', '587'); setVal('reportSmtpUser', ''); setVal('reportSmtpPass', '');
-    setVal('reportOAuthClientId', ''); setVal('reportOAuthClientSecret', ''); setVal('reportOAuthTenantId', '');
+)_BE13_" +
+  R"_BE14_(    setVal('reportOAuthClientId', ''); setVal('reportOAuthClientSecret', ''); setVal('reportOAuthTenantId', '');
     var authEl = document.getElementById('reportSmtpAuth'); if (authEl) authEl.value = 'password';
     var provEl = document.getElementById('reportOAuthProvider'); if (provEl) provEl.value = 'microsoft';
     var tlsEl = document.getElementById('reportSmtpUseTls'); if (tlsEl) tlsEl.checked = true;
@@ -6767,8 +6784,7 @@ async function clearRemoteEmailConfig() {
 }
 
 async function loadRemoteCatchup() {
-)_BE13_" +
-  R"_BE14_(  var msgEl = document.getElementById('catchupMsg');
+  var msgEl = document.getElementById('catchupMsg');
   if (msgEl) msgEl.innerHTML = '<span style="color:var(--muted)">Loading...</span>';
   var r = await agentIpc('scheduler_catchup_get');
   if (!r.ok) { if (msgEl) msgEl.innerHTML = '<div class="msg-err">' + escHtml(r.error || 'Failed') + '</div>'; return; }
@@ -6990,7 +7006,8 @@ function cmdQueueRowHtml(c) {
 
 function clearCmdQueueFilter() {
   var finp = document.getElementById('cmdQueueFilter');
-  if (finp) finp.value = '';
+)_BE14_" +
+  R"_BE15_(  if (finp) finp.value = '';
   renderCmdQueueTable();
 }
 
@@ -7010,8 +7027,7 @@ function renderCmdQueueTable() {
       var blob = [c.command, c.args, c.status, c.createdBy, c.correlation_id, c.result, c.schedule_utc, c.created].map(function (x) {
         return String(x || '').toLowerCase();
       }).join(' ');
-)_BE14_" +
-  R"_BE15_(      return blob.indexOf(ft) >= 0;
+      return blob.indexOf(ft) >= 0;
     });
   }
   if (!machineCommands.length) {
@@ -7329,7 +7345,8 @@ function queueReportEmailSave() {
   });
 }
 
-function queueReportEmailTest() {
+)_BE15_" +
+  R"_BE16_(function queueReportEmailTest() {
   queueRemoteCommand('report-email-test', '', 'reportEmailMsg').then(function (ok) {
     if (ok) reportEmailMsg('reportEmailMsg', '<div class="msg-ok">Test queued. Check Command Queue for result (test email sent or failed).</div>');
   });
@@ -7340,8 +7357,7 @@ function queueReportEmailClear() {
   queueRemoteCommand('report-email-clear', '', 'reportEmailMsg').then(function (ok) {
     if (ok) {
       reportEmailMsg('reportEmailMsg', '<div class="msg-ok">Clear queued.</div>');
-)_BE15_" +
-  R"_BE16_(      var setVal = function (id, val) { var el = document.getElementById(id); if (el) el.value = val || ''; };
+      var setVal = function (id, val) { var el = document.getElementById(id); if (el) el.value = val || ''; };
       setVal('reportEmailTo', ''); setVal('reportEmailFrom', ''); setVal('reportSmtpHost', '');
       setVal('reportSmtpPort', '587'); setVal('reportSmtpUser', ''); setVal('reportSmtpPass', '');
       setVal('reportOAuthClientId', ''); setVal('reportOAuthClientSecret', ''); setVal('reportOAuthTenantId', '');
@@ -7598,7 +7614,8 @@ function updateCmdArgsHint() {
   } else if (op === 'plan-add') {
     args.placeholder = 'e.g. --repo D:\\BSAFERepo --name nightly --plan-type incremental --schedule-mode daily --schedule-time 02:00';
     hint.textContent = 'Create scheduled plan on agent (UTC schedule).';
-  } else if (op === 'plan-update') {
+)_BE16_" +
+  R"_BE17_(  } else if (op === 'plan-update') {
     args.placeholder = 'e.g. --repo D:\\BSAFERepo --name nightly --schedule-mode weekly --schedule-time sun@02:00';
     hint.textContent = 'Update plan schedule or settings on agent.';
   } else if (op === 'plan-delete') {
@@ -7608,8 +7625,7 @@ function updateCmdArgsHint() {
     args.placeholder = 'e.g. --repo D:\\BSAFERepo';
     hint.textContent = 'List plans and schedules on agent.';
   } else if (op === 'plan-run') {
-)_BE16_" +
-  R"_BE17_(    args.placeholder = 'e.g. --repo D:\\BSAFERepo --name nightly';
+    args.placeholder = 'e.g. --repo D:\\BSAFERepo --name nightly';
     hint.textContent = 'Run one plan immediately.';
   } else if (op === 'report-email-get') {
     args.placeholder = 'e.g. --telemetry';
@@ -7895,7 +7911,8 @@ function initDisplayLocaleControl() {
   var sel = document.getElementById('settingsDisplayLocale');
   if (!sel) return;
   try {
-    sel.value = localStorage.getItem('bsafe-display-locale') || '';
+)_BE17_" +
+  R"_BE18_(    sel.value = localStorage.getItem('bsafe-display-locale') || '';
   } catch (_) {
     sel.value = '';
   }
@@ -7914,8 +7931,7 @@ async function loadSettings() {
   var res = await api('GET', API + '/settings');
   if (res.ok && res.data) {
     var s = res.data;
-)_BE17_" +
-  R"_BE18_(    var apiKeyEl = document.getElementById('settingsApiKey');
+    var apiKeyEl = document.getElementById('settingsApiKey');
     var joinCmdEl = document.getElementById('settingsJoinCmd');
     var versionEl = document.getElementById('settingsVersion');
     var dataDirEl = document.getElementById('settingsDataDir');
@@ -8215,7 +8231,8 @@ function exportReports() {
   var headers = ['finished', 'operation', 'result', 'machine', 'volume', 'duration_seconds', 'bytes_processed', 'manifest', 'error'];
   var csvRows = [headers.join(',')];
   for (var i = 0; i < list.length; i++) {
-    var r = list[i];
+)_BE18_" +
+  R"_BE19_(    var r = list[i];
     var row = headers.map(function (h) {
       var v = String(r[h] == null ? '' : r[h]);
       if (v.indexOf(',') >= 0 || v.indexOf('"') >= 0 || v.indexOf('\n') >= 0) {
@@ -8230,8 +8247,7 @@ function exportReports() {
   var a = document.createElement('a');
   a.href = url;
   var day = new Date().toISOString().slice(0, 10);
-)_BE18_" +
-  R"_BE19_(  a.download = 'bsafe-reports' + (reportResultFilter ? '-' + reportResultFilter : '') + '-' + day + '.csv';
+  a.download = 'bsafe-reports' + (reportResultFilter ? '-' + reportResultFilter : '') + '-' + day + '.csv';
   document.body.appendChild(a);
   a.click();
   document.body.removeChild(a);

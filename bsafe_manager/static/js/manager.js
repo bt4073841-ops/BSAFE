@@ -2230,7 +2230,7 @@ function planBackupSourcesValidationMessage() {
     for (var i = 0; i < planVolumes.length; i++) {
       if (/^disk:\d+$/i.test(String(planVolumes[i]).trim())) return '';
     }
-    return 'Bare metal needs a physical disk in the list. Click Load volumes, choose a disk (disk:0, …), and Add.';
+    return 'Bare metal needs at least one physical disk in the list. Click Load volumes, choose Disk 0, Disk 1, …, and Add for each disk to include.';
   }
   if (!planVolumes.length)
     return 'Add at least one source volume. The repository is only the destination; it does not choose what to back up.';
@@ -3394,7 +3394,23 @@ async function loadPlanDiskVolumes() {
 function planAddVolume() {
   var sel = document.getElementById('planVolumeSelect');
   if (!sel || !sel.value) return;
-  if (planVolumes.indexOf(sel.value) < 0) planVolumes.push(sel.value);
+  var val = String(sel.value).trim();
+  if (!val) return;
+  var typeEl = document.getElementById('planType');
+  if (/^disk:\d+$/i.test(val)) {
+    if (typeEl && typeEl.value !== 'bare_metal') {
+      typeEl.value = 'bare_metal';
+      showToast('Plan type set to Bare Metal for physical disk backup.', 'info');
+    }
+  } else if (typeEl && typeEl.value === 'bare_metal') {
+    showToast('Bare metal plans use physical disks (disk:0, disk:1, …). Switch to Incremental to add drive letters.', 'info');
+    return;
+  }
+  if (planVolumes.indexOf(val) < 0) planVolumes.push(val);
+  else {
+    showToast(val + ' is already in the list.', 'info');
+    return;
+  }
   renderPlanVolumes();
   bkWizardUpdateFooter();
   schedulePlanFormDraftSave();

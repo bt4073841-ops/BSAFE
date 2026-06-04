@@ -34,6 +34,8 @@ public partial class MainWindow
 
     private bool _operationRunning;
     private bool _startupComplete;
+    private bool _backupConfigLoading;
+    private bool _suppressPlanTypeVolumeSync;
 
     // ── UI Factory / Styling ─────────────────────────────────────────────
 
@@ -809,16 +811,20 @@ public partial class MainWindow
         return result;
     }
 
-    private async Task<(bool ok, string message)> ExecuteIpcWithDetailAsync(string verb, Dictionary<string, string>? fields = null)
+    private async Task<(bool ok, string message)> ExecuteIpcWithDetailAsync(string verb, Dictionary<string, string>? fields = null,
+        bool allowDuringBusy = false)
     {
-        if (_operationRunning)
+        if (!allowDuringBusy)
         {
-            AppendOutput($"[{DateTime.Now:T}] [{verb}] Busy - please wait for the current task to finish.");
-            ShowFeedbackOnDispatcher("Please wait, a task is still running...", false);
-            return (false, "Busy - please wait for the current task to finish.");
+            if (_operationRunning)
+            {
+                AppendOutput($"[{DateTime.Now:T}] [{verb}] Busy - please wait for the current task to finish.");
+                ShowFeedbackOnDispatcher("Please wait, a task is still running...", false);
+                return (false, "Busy - please wait for the current task to finish.");
+            }
+            _operationRunning = true;
+            _busyRing.IsIndeterminate = true;
         }
-        _operationRunning = true;
-        _busyRing.IsIndeterminate = true;
         try
         {
             var req = new IpcMessage { Verb = verb };
@@ -847,8 +853,11 @@ public partial class MainWindow
         }
         finally
         {
-            _busyRing.IsIndeterminate = false;
-            _operationRunning = false;
+            if (!allowDuringBusy)
+            {
+                _busyRing.IsIndeterminate = false;
+                _operationRunning = false;
+            }
         }
     }
 

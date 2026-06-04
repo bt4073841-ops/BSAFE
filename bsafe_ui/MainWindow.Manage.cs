@@ -1647,7 +1647,8 @@ public partial class MainWindow
         if (!string.IsNullOrWhiteSpace(pairingSecret)) cliArgs += $" --pairing-secret \"{EscapeCliArg(pairingSecret)}\"";
         if (ignoreCert) cliArgs += " --dont-verify-cert";
 
-        var (ok, message) = await ExecuteIpcWithDetailAsync("run_cli", new() { ["args"] = cliArgs });
+        // Manager enrollment must not block on unrelated UI tasks (backups, plan runs).
+        var (ok, message) = await ExecuteIpcWithDetailAsync("run_cli", new() { ["args"] = cliArgs }, allowDuringBusy: true);
 
         var friendlyError = ok ? null : CleanManagerError(message);
         _managerStatusText.Text = ok ? "Manager settings saved." : (friendlyError ?? "Failed to save manager settings.");
@@ -1807,7 +1808,7 @@ public partial class MainWindow
         }
     }
 
-    /// <param name="enrolled">Manager URL and Connection Key are both set (service can attempt enrollment).</param>
+    /// <param name="enrolled">Agent holds a valid Manager fleet enrollment (agent token on file).</param>
     /// <param name="online">A successful Manager heartbeat was seen recently (service-reported).</param>
     private void ApplyManagedStatusVisual(bool enrolled, bool online)
     {
@@ -1851,6 +1852,10 @@ public partial class MainWindow
         var lower = err.ToLowerInvariant();
         // Authentication / enrollment failures: the agent has not been
         // issued a pairing secret or its token is rejected.
+        if (lower.Contains("disconnected by administrator"))
+        {
+            return "disconnected";
+        }
         if (lower.Contains("401") || lower.Contains("agent token missing") ||
             lower.Contains("pairing secret") || lower.Contains("unauthorized"))
         {
@@ -1926,7 +1931,10 @@ public partial class MainWindow
         try
         {
             var resp = await LocalIpcClient.RequestAsync(new IpcMessage { Verb = "manager_status" });
-            var hasManager = string.Equals(GetField(resp, "hasManager"), "1", StringComparison.Ordinal);
+            var enrolledField = GetField(resp, "managerEnrolled");
+            var hasManager = !string.IsNullOrEmpty(enrolledField)
+                ? string.Equals(enrolledField, "1", StringComparison.Ordinal)
+                : string.Equals(GetField(resp, "hasManager"), "1", StringComparison.Ordinal);
             var managerOnline = string.Equals(GetField(resp, "managerOnline"), "1", StringComparison.Ordinal);
             var managerLastError = GetField(resp, "managerLastError") ?? string.Empty;
             _lastManagerUrl = GetField(resp, "managerUrl") ?? string.Empty;

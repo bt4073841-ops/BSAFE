@@ -1,14 +1,17 @@
 #!/bin/sh
-# Best-effort pointer bring-up: USB mouse, PS/2, and I2C touchpads (HP/Elan/Synaptics).
+# Pointer bring-up: USB mouse, PS/2, and I2C touchpads (HP/Elan/Synaptics).
+# Set BSAFE_POINTER_KERNEL_ONLY=1 to skip X11/xinput (udev hotplug path).
 set +e
 LOG=/run/bsafe-touchpad-enable.log
 umask 022
 {
-  echo "bsafe-touchpad-enable: start $(date -Is 2>/dev/null || date) DISPLAY=${DISPLAY:-}"
+  echo "bsafe-touchpad-enable: start $(date -Is 2>/dev/null || date) DISPLAY=${DISPLAY:-} kernel_only=${BSAFE_POINTER_KERNEL_ONLY:-0}"
+  if command -v rfkill >/dev/null 2>&1; then
+    rfkill unblock all 2>&1 || true
+  fi
   for m in usbhid hid-generic hid_multitouch i2c_hid i2c_hid_acpi psmouse mousedev; do
     modprobe "$m" 2>&1 || true
   done
-  # Some HP firmware leaves the pad disabled until explicitly turned on.
   for f in /sys/devices/platform/*/touchpad_state /sys/bus/platform/devices/*/touchpad_state; do
     [ -f "$f" ] && echo 1 >"$f" 2>/dev/null || true
   done
@@ -16,15 +19,19 @@ umask 022
     udevadm trigger --subsystem-match=input --action=change 2>&1 || true
     udevadm settle --timeout=5 2>&1 || true
   fi
-  if [ -n "${DISPLAY:-}" ] && command -v xinput >/dev/null 2>&1; then
-    sleep 0.5
-    xinput list >>"$LOG" 2>&1 || true
-    for id in $(xinput list --id-only 2>/dev/null); do
-      xinput enable "$id" 2>/dev/null || true
-    done
+  echo "input nodes:"
+  ls -la /dev/input/event* /dev/input/mice 2>/dev/null || echo "(no input nodes yet)"
+  if [ "${BSAFE_POINTER_KERNEL_ONLY:-0}" != "1" ] && [ -n "${DISPLAY:-}" ]; then
+    if command -v xinput >/dev/null 2>&1; then
+      sleep 0.5
+      xinput list 2>&1 || true
+      for id in $(xinput list --id-only 2>/dev/null); do
+        xinput enable "$id" 2>/dev/null || true
+      done
+    else
+      echo "xinput not installed"
+    fi
   fi
-  echo "bsafe-touchpad-enable: input devices:"
-  ls -la /dev/input/event* 2>/dev/null || echo "(no /dev/input/event*)"
   echo "bsafe-touchpad-enable: done"
 } >>"$LOG" 2>&1
 chmod 0644 "$LOG" 2>/dev/null || true

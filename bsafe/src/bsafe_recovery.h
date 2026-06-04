@@ -28,8 +28,9 @@ struct BackupPlan {
   std::string type;           // bare_metal | incremental
   std::wstring repoPath;      // effective repo for this plan
   bool hasDisk = false;       // bare_metal target by disk
-  uint32_t diskIndex = 0;     // PhysicalDriveN index when hasDisk=true
-  std::wstring volume;        // optional primary volume (e.g. C:)
+  uint32_t diskIndex = 0;     // first PhysicalDriveN index when hasDisk=true (legacy)
+  std::vector<uint32_t> diskIndices; // bare_metal: one or more PhysicalDrive indices
+  std::wstring volume;        // incremental: C:,D:  bare_metal: disk:0,disk:1
   uint32_t keepDays = 90;
   bool keepLatest = true;
   bool enabled = true;
@@ -39,6 +40,10 @@ struct BackupPlan {
   std::string scheduleMode;   // none | daily | weekly
   std::string scheduleTimeUtc; // HH:MM or day@HH:MM (weekly: mon@02:00)
 };
+
+// Parse/normalize plan.volume (comma-separated C:,D: or disk:0,disk:1).
+void ApplyVolumeFieldToPlan(BackupPlan& p);
+std::vector<uint32_t> GetPlanDiskIndices(const BackupPlan& p);
 
 struct BackupExcludePolicy {
   bool noTransient = false;

@@ -608,18 +608,8 @@ ExecResult PlanAdd(const std::wstring& repo, const std::wstring& name, const std
   p.encrypt = encrypt;
   p.noVss = noVss;
   p.includeTransient = includeTransient;
-  if (volume.size() > 5 && volume.compare(0, 5, L"disk:") == 0) {
-    wchar_t* end = nullptr;
-    unsigned long idx = std::wcstoul(volume.c_str() + 5, &end, 10);
-    if (end != volume.c_str() + 5 && idx <= 255) {
-      p.hasDisk = true;
-      p.diskIndex = (uint32_t)idx;
-    } else {
-      p.volume = volume;
-    }
-  } else {
-    p.volume = volume;
-  }
+  p.volume = volume;
+  Recovery::ApplyVolumeFieldToPlan(p);
   const bool modeProvided = !scheduleMode.empty();
   std::string schedMode = modeProvided ? bsafe_schedule_spec::lower_ascii(narrow_utf8(scheduleMode)) : std::string("none");
   if (schedMode.empty()) schedMode = "none";
@@ -711,8 +701,8 @@ ExecResult PlanList(const std::wstring& repo) {
       << "\tnoVss=" << (p.noVss ? "yes" : "no")
       << "\tincludeTransient=" << (p.includeTransient ? "yes" : "no")
       << "\tkeepDays=" << p.keepDays;
-    if (p.hasDisk) o << "\tvolume=disk:" << p.diskIndex;
-    else if (!p.volume.empty()) o << "\tvolume=" << narrow(p.volume);
+    if (!p.volume.empty()) o << "\tvolume=" << narrow(p.volume);
+    else if (p.hasDisk) o << "\tvolume=disk:" << p.diskIndex;
     o << "\n";
   }
   r.exitCode = 0;
@@ -761,9 +751,9 @@ bool ValidatePlanRunPrerequisites(const std::wstring& repo, const std::string& p
   }
   const Recovery::BackupPlan& p = *match;
   if (p.type == "bare_metal") {
-    if (!p.hasDisk) {
+    if (Recovery::GetPlanDiskIndices(p).empty()) {
       outError = "Plan \"" + planNameUtf8 +
-                 "\" is bare metal but no physical disk is set. Edit the plan on the agent or in Manager and choose a disk.";
+                 "\" is bare metal but no physical disk is set. Edit the plan on the agent or in Manager and choose one or more disks.";
       return false;
     }
   } else {

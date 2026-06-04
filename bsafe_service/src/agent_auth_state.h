@@ -125,6 +125,9 @@ enum class ResponseClass {
   // Treat as Unenrolled; do not touch token (there should not be
   // one to touch in this case anyway).
   kUnauthorizedNotEnrolled,
+  // 401/403 after an administrator disconnected this machine on the
+  // manager. Clear local credentials; do not auto-retry bootstrap.
+  kAdministrativelyDisconnected,
   // 4xx/5xx for any other reason (transport, parsing, etc). Do not
   // mutate registry; treat as a transient failure for the caller's
   // retry policy to handle.
@@ -143,6 +146,8 @@ inline const char* ResponseClassText(ResponseClass c) {
       return "unauthorized_token_missing";
     case ResponseClass::kUnauthorizedNotEnrolled:
       return "unauthorized_not_enrolled";
+    case ResponseClass::kAdministrativelyDisconnected:
+      return "administratively_disconnected";
     case ResponseClass::kTransientFailure: return "transient_failure";
   }
   return "unknown";
@@ -184,6 +189,7 @@ inline constexpr std::string_view kFragServerHasNoRecord = "server has no record
 inline constexpr std::string_view kFragTokenInvalid = "Agent token invalid";
 inline constexpr std::string_view kFragTokenMissing = "Agent token missing";
 inline constexpr std::string_view kFragNotEnrolled = "has not enrolled";
+inline constexpr std::string_view kFragAdminDisconnected = "disconnected by administrator";
 
 // Pure-function classifier. Production callers use this through
 // AgentAuthState::Apply(); tests can call it directly.
@@ -194,7 +200,9 @@ inline ResponseClass ClassifyResponse(int http_status,
     return body_has_agent_token ? ResponseClass::kOkAgentTokenIssued
                                 : ResponseClass::kOkNoTokenChange;
   }
-  if (http_status == 401) {
+  if (http_status == 401 || http_status == 403) {
+    if (body.find(kFragAdminDisconnected) != std::string::npos)
+      return ResponseClass::kAdministrativelyDisconnected;
     if (body.find(kFragServerHasNoRecord) != std::string::npos)
       return ResponseClass::kUnauthorizedServerHasNoRecord;
     if (body.find(kFragTokenInvalid) != std::string::npos)
@@ -302,6 +310,18 @@ class AgentAuthState {
         if (!backend_.GetAgentToken().empty()) {
           backend_.DeleteAgentToken();
           Log("auth_state: cleared AgentToken (manager reports we have never enrolled)");
+        }
+        token_rejected_ = false;
+        next = Current();
+        break;
+      case ResponseClass::kAdministrativelyDisconnected:
+        if (!backend_.GetAgentToken().empty()) {
+          backend_.DeleteAgentToken();
+          Log("auth_state: cleared AgentToken (manager disconnected this agent)");
+        }
+        if (!backend_.GetPairingSecret().empty()) {
+          backend_.SetPairingSecret("");
+          Log("auth_state: cleared pairing secret after manager disconnect");
         }
         token_rejected_ = false;
         next = Current();

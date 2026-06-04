@@ -51,6 +51,8 @@ public partial class MainWindow
 
         RefreshActivityStateAsync()
             .FireAndForget("notify: manager_event -> refresh activity state");
+        RefreshManagerStatusAsync()
+            .FireAndForget("notify: manager_event -> refresh manager status");
 
         var reloadPlans = string.Equals(evt.Source, LocalGuiNotifyProtocol.SourceIpcQuery, StringComparison.OrdinalIgnoreCase)
             ? NotifyEventShouldReloadPlansForIpcVerb(evt.Detail)

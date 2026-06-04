@@ -4,9 +4,30 @@
 #include <iostream>
 #include <stdexcept>
 
+static std::wstring trim_w(std::wstring v) {
+  size_t start = 0;
+  while (start < v.size() && (v[start] == L' ' || v[start] == L'\t' || v[start] == L'\r' || v[start] == L'\n'))
+    ++start;
+  size_t end = v.size();
+  while (end > start && (v[end - 1] == L' ' || v[end - 1] == L'\t' || v[end - 1] == L'\r' || v[end - 1] == L'\n'))
+    --end;
+  return v.substr(start, end - start);
+}
+
 static std::wstring norm_volume(std::wstring v) {
   if (v.size() >= 3 && (v[2] == L'\\' || v[2] == L'/')) v = v.substr(0, 2);
   if (v.size() != 2 || v[1] != L':') throw std::runtime_error("--volume must be like C:");
+  return v;
+}
+
+static bool is_plan_volume_command(const std::string& cmd) {
+  return cmd == "plan-add" || cmd == "plan-update";
+}
+
+// plan-add/plan-update: comma-separated C:,D: and/or disk:N (parsed in ApplyVolumeFieldToPlan).
+static std::wstring parse_plan_volume_arg(std::wstring v) {
+  v = trim_w(std::move(v));
+  if (v.empty()) throw std::runtime_error("--volume must not be empty for plan add/update");
   return v;
 }
 
@@ -111,7 +132,10 @@ Args ParseArgs(int argc, char** argv) {
     else if (k == "--repo") a.repo = widen(need("--repo"));
     else if (k == "--disk") { a.hasDisk = true; a.diskIndex = (uint32_t)parse_u64(widen(need("--disk"))); }
     else if (k == "--raw") a.rawDiskBackup = true;
-    else if (k == "--volume") a.volume = norm_volume(widen(need("--volume")));
+    else if (k == "--volume") {
+      std::wstring vol = widen(need("--volume"));
+      a.volume = is_plan_volume_command(a.cmd) ? parse_plan_volume_arg(std::move(vol)) : norm_volume(std::move(vol));
+    }
     else if (k == "--include-path") a.includePaths.push_back(widen(need("--include-path")));
     else if (k == "--include-cloud-folders") a.includeCloudFolders = true;
     else if (k == "--chunk-kib") a.chunkKiB = (uint32_t)parse_u64(widen(need("--chunk-kib")));

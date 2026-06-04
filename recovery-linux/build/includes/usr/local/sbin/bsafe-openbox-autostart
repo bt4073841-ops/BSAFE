@@ -143,13 +143,23 @@ bsafe_kiosk_origin() {
   echo "bsafe-openbox-autostart: kiosk geom=${BSAFE_KIOSK_WIDTH}x${BSAFE_KIOSK_HEIGHT} screen=$(bsafe_kiosk_screen_geom) origin=$(bsafe_kiosk_origin)"
 } >>/tmp/bsafe-openbox.log 2>/dev/null || true
 
-# I2C touchpads on HP often bind after the first X input probe; retry in the background.
+# Pointers and power key: browser/LightDM can register logind inhibitors after the kiosk starts.
+bsafe_post_kiosk_fixup() {
+  [ -x /usr/local/sbin/bsafe-touchpad-enable ] && bsafe-touchpad-enable
+  if [ -x /usr/local/sbin/bsafe-apply-logind-powerkey ]; then
+    sudo /usr/local/sbin/bsafe-apply-logind-powerkey 2>/dev/null \
+      || /usr/local/sbin/bsafe-apply-logind-powerkey 2>/dev/null \
+      || true
+  fi
+}
 if [ -x /usr/local/sbin/bsafe-touchpad-enable ]; then
   (
     sleep 2
-    /usr/local/sbin/bsafe-touchpad-enable
-    sleep 4
-    /usr/local/sbin/bsafe-touchpad-enable
+    bsafe_post_kiosk_fixup
+    sleep 5
+    bsafe_post_kiosk_fixup
+    sleep 15
+    bsafe_post_kiosk_fixup
   ) >>/tmp/bsafe-openbox.log 2>&1 &
 fi
 
@@ -440,6 +450,11 @@ if [ "$_launched" = 0 ] && [ "$BSAFE_ALLOW_GENERIC_BROWSER_FALLBACK" = "1" ] && 
 fi
 if [ "$_launched" = 0 ] && [ "$BSAFE_ALLOW_GENERIC_BROWSER_FALLBACK" != "1" ]; then
   echo "bsafe-openbox-autostart: generic browser fallback disabled (set BSAFE_ALLOW_GENERIC_BROWSER_FALLBACK=1 to enable)." >>/tmp/bsafe-openbox.log 2>/dev/null || true
+fi
+
+# Re-apply pointer + logind policy once the browser process exists (common inhibitor source).
+if [ "$_launched" = 1 ]; then
+  bsafe_post_kiosk_fixup >>/tmp/bsafe-openbox.log 2>&1 || true
 fi
 
 # Belt-and-suspenders: continuously enforce centered, non-fullscreen kiosk geometry.

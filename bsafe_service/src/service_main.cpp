@@ -257,6 +257,8 @@ struct ActivityState {
   int diskVolCount = 0;
   int diskVolIndex = 0;
   std::string diskVolLabel;
+  int diskPhysCount = 0;
+  int diskPhysIndex = 0;
 };
 static std::mutex g_activityMtx;
 static ActivityState g_activity;
@@ -2968,6 +2970,9 @@ struct MachineTelemetryState {
   int diskVolIndex = 0;
   std::string diskVolLabel;
   uint64_t diskCumulativeBytes = 0;
+  int diskPhysCount = 0;
+  int diskPhysIndex = 0;
+  uint32_t diskPhysId = 0;
 };
 
 static std::vector<std::string> split_tabs(const std::string& s) {
@@ -3096,6 +3101,20 @@ static void parse_telemetry_line(MachineTelemetryState& mt, const std::vector<st
     mt.elapsedSec = parse_u64_or_zero(parts[4]);
   } else if (tag == "PHASE" && parts.size() >= 2) {
     mt.phase = parts[1];
+  } else if (tag == "DISK_PHYS" && parts.size() >= 2) {
+    mt.diskPhysCount = (int)parse_u64_or_zero(parts[1]);
+    mt.diskPhysIndex = 0;
+    mt.diskPhysId = 0;
+    mt.diskVolCount = 0;
+    mt.diskVolIndex = 0;
+    mt.diskCumulativeBytes = 0;
+  } else if (tag == "DISK_PHYS_IDX" && parts.size() >= 4) {
+    mt.diskPhysIndex = (int)parse_u64_or_zero(parts[1]);
+    mt.diskPhysCount = (int)parse_u64_or_zero(parts[2]);
+    mt.diskPhysId = (uint32_t)parse_u64_or_zero(parts[3]);
+    mt.diskVolCount = 0;
+    mt.diskVolIndex = 0;
+    mt.diskCumulativeBytes = 0;
   } else if (tag == "DISK_INFO" && parts.size() >= 2) {
     mt.diskVolCount = (int)parse_u64_or_zero(parts[1]);
     mt.diskVolIndex = 0;
@@ -3125,17 +3144,30 @@ static void update_activity_from_telemetry(const MachineTelemetryState& mt) {
   g_activity.diskVolCount = mt.diskVolCount;
   g_activity.diskVolIndex = mt.diskVolIndex;
   g_activity.diskVolLabel = mt.diskVolLabel;
+  g_activity.diskPhysCount = mt.diskPhysCount;
+  g_activity.diskPhysIndex = mt.diskPhysIndex;
   if (mt.phase == "paused") g_activity.status = "paused";
   else if (mt.phase == "resumed") g_activity.status = "running";
   bool isDataPhase = is_backup_data_phase(mt.phase);
   if (isDataPhase && mt.totalBytes > 0) {
-    if (mt.diskVolCount > 1) {
+    int volPct = (int)((mt.currentBytes * 100ULL) / mt.totalBytes);
+    if (mt.diskPhysCount > 1 && mt.diskVolCount > 1) {
+      const int pctPerPhys = 100 / mt.diskPhysCount;
+      const int pctPerVol = pctPerPhys / mt.diskVolCount;
+      const int completedPhys = mt.diskPhysIndex > 0 ? mt.diskPhysIndex - 1 : 0;
+      const int completedVols = mt.diskVolIndex > 0 ? mt.diskVolIndex - 1 : 0;
+      g_activity.progressPct =
+          (completedPhys * pctPerPhys) + (completedVols * pctPerVol) + (volPct * pctPerVol / 100);
+    } else if (mt.diskPhysCount > 1) {
+      const int pctPerPhys = 100 / mt.diskPhysCount;
+      const int completedPhys = mt.diskPhysIndex > 0 ? mt.diskPhysIndex - 1 : 0;
+      g_activity.progressPct = (completedPhys * pctPerPhys) + (volPct * pctPerPhys / 100);
+    } else if (mt.diskVolCount > 1) {
       int completedVols = mt.diskVolIndex > 0 ? mt.diskVolIndex - 1 : 0;
       int pctPerVol = 100 / mt.diskVolCount;
-      int volPct = (int)((mt.currentBytes * 100ULL) / mt.totalBytes);
       g_activity.progressPct = (completedVols * pctPerVol) + (volPct * pctPerVol / 100);
     } else {
-      g_activity.progressPct = (int)((mt.currentBytes * 100ULL) / mt.totalBytes);
+      g_activity.progressPct = volPct;
     }
   } else {
     g_activity.progressPct = -1;
@@ -4367,6 +4399,8 @@ static BsafeIpc::Message handle_request(const BsafeIpc::Message& req) {
     resp.fields["diskVolCount"] = std::to_string(snap.diskVolCount);
     resp.fields["diskVolIndex"] = std::to_string(snap.diskVolIndex);
     resp.fields["diskVolLabel"] = snap.diskVolLabel;
+    resp.fields["diskPhysCount"] = std::to_string(snap.diskPhysCount);
+    resp.fields["diskPhysIndex"] = std::to_string(snap.diskPhysIndex);
     resp.fields["outputExcerpt"] = outputExcerpt;
     resp.fields["licenseStateEpoch"] = std::to_string(g_licenseStateEpoch.load(std::memory_order_relaxed));
     return resp;
@@ -4878,13 +4912,20 @@ static BsafeIpc::Message handle_request(const BsafeIpc::Message& req) {
     std::string url = get_registry_string(HKEY_LOCAL_MACHINE, L"SOFTWARE\\bsafe\\Config", L"ManagerServerUrl", "");
     std::string apiKey = get_registry_string(HKEY_LOCAL_MACHINE, L"SOFTWARE\\bsafe\\Config", L"ManagerApiKey", "");
     BsafeIpc::Message resp = make_result(true, "ok");
-    const bool enrolled = !trim_copy(url).empty() && !trim_copy(apiKey).empty();
-    resp.fields["hasManager"] = enrolled ? "1" : "0";
+    const bool configured = !trim_copy(url).empty() && !trim_copy(apiKey).empty();
+    const std::string agentToken = bsafe::service::secret::ReadProtectedString(
+        HKEY_LOCAL_MACHINE, L"SOFTWARE\\bsafe\\Config", L"AgentToken", "");
+    const bool fleetEnrolled = !trim_copy(agentToken).empty();
+    resp.fields["managerConfigured"] = configured ? "1" : "0";
+    resp.fields["managerEnrolled"] = fleetEnrolled ? "1" : "0";
+    // hasManager: enrolled with the Manager fleet (valid agent token), not
+    // merely "URL + API key saved locally" (which survives an admin disconnect).
+    resp.fields["hasManager"] = fleetEnrolled ? "1" : "0";
     resp.fields["managerUrl"] = url;
     uint64_t lastTick = g_managerHealth.last_heartbeat_tick();
     uint64_t nowTick = GetTickCount64();
     uint64_t elapsedMs = nowTick - lastTick;
-    const bool online = enrolled && lastTick != 0 && elapsedMs < 120000;
+    const bool online = fleetEnrolled && lastTick != 0 && elapsedMs < 120000;
     resp.fields["managerOnline"] = online ? "1" : "0";
     resp.fields["managerLastError"] = get_manager_comm_error();
     return resp;
@@ -5407,12 +5448,8 @@ static BsafeIpc::Message handle_request(const BsafeIpc::Message& req) {
     if (noVssStr == "1" || noVssStr == "yes" || noVssStr == "true") args.push_back(L"--no-vss");
     if (!type.empty()) { args.push_back(L"--plan-type"); args.push_back(type); }
     if (!volume.empty()) {
-      if (volume.size() > 5 && volume.compare(0, 5, L"disk:") == 0) {
-        std::wstring diskNum = volume.substr(5);
-        if (!diskNum.empty()) { args.push_back(L"--disk"); args.push_back(diskNum); }
-      } else {
-        args.push_back(L"--volume"); args.push_back(volume);
-      }
+      args.push_back(L"--volume");
+      args.push_back(volume);
     }
     if (!keepDays.empty()) { args.push_back(L"--keep-days"); args.push_back(keepDays); }
     if (!scheduleMode.empty()) { args.push_back(L"--schedule-mode"); args.push_back(scheduleMode); }
@@ -6878,9 +6915,17 @@ static bool ws_agent_loop(const std::string& server, const std::string& apiKey) 
       // us). body_token is intentionally empty: WS upgrade failures
       // do not carry a new token; even if they did, we have not yet
       // proven the upgrade succeeded.
+      const auto authPrev = auth_state().Current();
       auth_state().Apply(static_cast<int>(up.status_code),
                          up.response_body,
                          /*body_token=*/std::string());
+      const auto authNext = auth_state().Current();
+      if (authPrev != bsafe::service::auth::AuthState::kUnenrolled &&
+          authNext == bsafe::service::auth::AuthState::kUnenrolled) {
+        notify_manager_gui_event(BsafeLocalGuiNotify::kSourceIpcQuery,
+                                 "manager_enrollment_lost",
+                                 BsafeLocalGuiNotify::kStatusCompleted);
+      }
       return false;
     }
     append_audit_log("ws_agent: " + up.err, BsafeStructuredLog::Level::Warn);
@@ -7187,8 +7232,16 @@ static void agent_comm_loop() {
         // against in one place too.
         const std::string body_token =
             json_field(hb.response_body, "agent_token");
+        const auto authPrev = auth_state().Current();
         auth_state().Apply(static_cast<int>(hb.http_status),
                            hb.response_body, body_token);
+        const auto authNext = auth_state().Current();
+        if (authPrev != bsafe::service::auth::AuthState::kUnenrolled &&
+            authNext == bsafe::service::auth::AuthState::kUnenrolled) {
+          notify_manager_gui_event(BsafeLocalGuiNotify::kSourceIpcQuery,
+                                   "manager_enrollment_lost",
+                                   BsafeLocalGuiNotify::kStatusCompleted);
+        }
         // RECOVERY: after the FSM has cleared a stale AgentToken in
         // response to "server has no record", we want the very next
         // heartbeat to go out as a fresh bootstrap (rather than wait
@@ -7198,6 +7251,8 @@ static void agent_comm_loop() {
         // FSM so a successful enrollment persists immediately. This
         // chunk is a transport-level retry policy; the FSM only
         // decides whether the registry mutation was warranted.
+        // Do not auto-retry when an administrator disconnected this
+        // machine; re-enrollment requires a new pairing secret.
         if (!hb.ok && hb.http_status == 401 &&
             hb.response_body.find(
                 bsafe::service::auth::kFragServerHasNoRecord) !=

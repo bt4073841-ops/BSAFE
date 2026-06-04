@@ -1333,10 +1333,24 @@ TEST_CASE(AuthFsm_Classify401MessagesMatchManagerStrings) {
   EXPECT_TRUE(bsafe::service::auth::ClassifyResponse(
                   401, "Agent has not enrolled (no agent token on file).",
                   false) == ResponseClass::kUnauthorizedNotEnrolled);
+  EXPECT_TRUE(bsafe::service::auth::ClassifyResponse(
+                  403, "Agent was disconnected by administrator. Re-enrollment requires a new pairing secret.",
+                  false) == ResponseClass::kAdministrativelyDisconnected);
   // An unrecognised 401 is transient (do not mutate state).
   EXPECT_TRUE(bsafe::service::auth::ClassifyResponse(
                   401, "Something else entirely", false) ==
               ResponseClass::kTransientFailure);
+}
+
+TEST_CASE(AuthFsm_ApplyAdminDisconnectClearsToken) {
+  FakeAuthBackend be;
+  be.agent_token = "old-token";
+  bsafe::service::auth::AgentAuthState s(be);
+  auto next = s.Apply(403,
+                      "Agent was disconnected by administrator. Re-enrollment requires a new pairing secret.",
+                      "");
+  EXPECT_TRUE(be.agent_token.empty());
+  EXPECT_TRUE(next == bsafe::service::auth::AuthState::kUnenrolled);
 }
 
 TEST_CASE(AuthFsm_ApplyOkWithTokenStoresAndClearsPairing) {
