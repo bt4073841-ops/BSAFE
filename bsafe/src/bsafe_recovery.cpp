@@ -2103,4 +2103,59 @@ bool SetDestinationCredentials(const std::wstring& destinationName, const std::w
   return Settings::StoreCredentials(DestCredKey(destinationName), user, password);
 }
 
+static void append_scheduler_repo_candidates(std::vector<std::wstring>& out) {
+  const wchar_t* reposPath = L"SOFTWARE\\bsafe\\Scheduler\\Repos";
+  HKEY h = nullptr;
+  if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, reposPath, 0, KEY_READ, &h) != ERROR_SUCCESS) return;
+  wchar_t buf[32768] = {};
+  DWORD type = 0, cb = sizeof(buf);
+  if (RegQueryValueExW(h, L"Repos", nullptr, &type, reinterpret_cast<BYTE*>(buf), &cb) == ERROR_SUCCESS &&
+      (type == REG_SZ || type == REG_EXPAND_SZ)) {
+    std::wistringstream in(buf);
+    std::wstring line;
+    while (std::getline(in, line)) {
+      while (!line.empty() && (line.back() == L'\r' || line.back() == L'\n' || line.back() == L' ' || line.back() == L'\t'))
+        line.pop_back();
+      while (!line.empty() && (line.front() == L' ' || line.front() == L'\t')) line.erase(0, 1);
+      if (!line.empty()) out.push_back(line);
+    }
+  }
+  RegCloseKey(h);
+}
+
+std::vector<StoredDestination> ListRememberedRepoPaths() {
+  std::set<std::wstring> registeredPaths;
+  std::set<std::wstring> usedNames;
+  for (const auto& d : ListDestinations()) {
+    registeredPaths.insert(NormalizeRepoPathForCredential(d.path));
+    usedNames.insert(d.name);
+  }
+
+  std::vector<std::wstring> candidates;
+  std::wstring backupPath;
+  if (GetBackupPath(backupPath) && !backupPath.empty()) candidates.push_back(backupPath);
+  append_scheduler_repo_candidates(candidates);
+  Settings::Config cfg;
+  if (Settings::LoadConfig(cfg) && !cfg.defaultRepo.empty())
+    candidates.push_back(cfg.defaultRepo);
+
+  std::set<std::wstring> seen;
+  std::vector<StoredDestination> out;
+  for (const auto& raw : candidates) {
+    const std::wstring norm = NormalizeRepoPathForCredential(raw);
+    if (norm.empty() || seen.count(norm) || registeredPaths.count(norm)) continue;
+    seen.insert(norm);
+
+    std::wstring leaf = fs::path(norm).filename().wstring();
+    if (leaf.empty()) leaf = norm;
+    std::wstring baseName = L"Recovered: " + leaf;
+    std::wstring name = baseName;
+    for (int n = 2; usedNames.count(name); ++n)
+      name = baseName + L" (" + std::to_wstring(n) + L")";
+    usedNames.insert(name);
+    out.push_back({name, norm});
+  }
+  return out;
+}
+
 } // namespace Recovery

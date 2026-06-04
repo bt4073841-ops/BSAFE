@@ -900,6 +900,13 @@ public partial class MainWindow
             }
             PopulateDestinationCombos();
             RenderDestinationsList();
+            if (_destinationsList.Any(d => d.Name.StartsWith("Recovered:", StringComparison.Ordinal)))
+            {
+                ShowFeedbackOnDispatcher(
+                    "Backup paths from a previous install were found on this PC. Your plans should appear on the Backup tab. " +
+                    "Open Locations, pick each Recovered entry, enter UNC credentials if needed, then Save under a permanent name so they survive the next reinstall.",
+                    false, 14, infoStyle: true);
+            }
         }
         catch (Exception ex)
         {
@@ -1055,9 +1062,12 @@ public partial class MainWindow
                     .FireAndForget("destination edit: load credentials user");
             };
             row.Children.Add(editBtn);
-            var delBtn = CreateIconButton("\uE74D", "Delete this location");
-            delBtn.Click += async (_, _) => await DeleteDestinationByNameAsync(destName);
-            row.Children.Add(delBtn);
+            if (!destName.StartsWith("Recovered:", StringComparison.Ordinal))
+            {
+                var delBtn = CreateIconButton("\uE74D", "Delete this location");
+                delBtn.Click += async (_, _) => await DeleteDestinationByNameAsync(destName);
+                row.Children.Add(delBtn);
+            }
             _destinationsListHost.Children.Add(row);
         }
     }

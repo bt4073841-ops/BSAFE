@@ -552,6 +552,8 @@ ExecResult AddDestination(const std::wstring& name, const std::wstring& repoPath
 ExecResult ListDestinations() {
   ExecResult r;
   auto list = Recovery::ListDestinations();
+  for (const auto& d : Recovery::ListRememberedRepoPaths())
+    list.push_back(d);
   std::ostringstream o;
   for (const auto& d : list) {
     o << narrow(d.name) << "\t" << narrow(d.path) << "\n";

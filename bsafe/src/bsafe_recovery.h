@@ -154,6 +154,8 @@ bool DeleteRepoEncryptPassword(const std::wstring& repoPath);
 
 // Named destinations (multiple). Registry: HKLM\SOFTWARE\bsafe\Destinations\<Name> = Path.
 std::vector<StoredDestination> ListDestinations();
+// Repo paths from Scheduler\Repos and RecoveryInfo\BackupPath not already in Destinations (reinstall recovery).
+std::vector<StoredDestination> ListRememberedRepoPaths();
 bool GetDestinationPath(const std::wstring& name, std::wstring& outPath);
 bool AddDestination(const std::wstring& name, const std::wstring& path);
 bool DeleteDestination(const std::wstring& name);

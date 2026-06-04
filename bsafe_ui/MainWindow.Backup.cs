@@ -1367,7 +1367,10 @@ public partial class MainWindow
                     _editingPlanIndex = -1;
                     AppendOutput($"[{DateTime.Now:T}] [plan_list] No plans loaded from current locations.");
                     _statusText.Text = "No plans found for current locations.";
-                    ShowFeedbackOnDispatcher("No plans were found for the current locations. If this is a UNC path, confirm credentials and access.", false, 8, infoStyle: true);
+                    var noPlansMsg = _destinationsList.Any(d => d.Name.StartsWith("Recovered:", StringComparison.Ordinal))
+                        ? "No plans were found at the recovered paths. Re-enter the repository path under Locations (must match the folder that contains bsafe.bst), set UNC credentials, then Save."
+                        : "No plans were found for the current locations. If this is a UNC path, confirm credentials and access. Plans live in the repository (bsafe.bst), not on this PC alone.";
+                    ShowFeedbackOnDispatcher(noPlansMsg, false, 10, infoStyle: true);
                 }
                 _repoStatusByPath.Clear();
                 _repoSnapshotsByPath.Clear();
@@ -2440,7 +2443,7 @@ public partial class MainWindow
             if (string.IsNullOrWhiteSpace(repo))
             {
                 var msg = _destinationsList.Count == 0
-                    ? "Add at least one location under Backup > Locations, then try again."
+                    ? "Add at least one location under Backup > Locations (same UNC or folder as your existing backup repository), then try again."
                     : "Select a location from the list (or add one under Locations first).";
                 AppendOutput($"[{DateTime.Now:T}] [plan] {msg}");
                 _statusText.Text = msg;
