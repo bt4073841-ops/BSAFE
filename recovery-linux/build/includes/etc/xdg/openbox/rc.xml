@@ -106,6 +106,26 @@
       <layer>normal</layer>
     </application>
 
+    <!-- USB screenshot float: always above recovery UI dialogs (top-right). -->
+    <application class="bsafe-capture-float">
+      <decor>yes</decor>
+      <fullscreen>no</fullscreen>
+      <maximized>no</maximized>
+      <skip_pager>yes</skip_pager>
+      <skip_taskbar>yes</skip_taskbar>
+      <focus>no</focus>
+      <layer>above</layer>
+    </application>
+    <application class="BSAFECapture">
+      <decor>yes</decor>
+      <fullscreen>no</fullscreen>
+      <maximized>no</maximized>
+      <skip_pager>yes</skip_pager>
+      <skip_taskbar>yes</skip_taskbar>
+      <focus>no</focus>
+      <layer>above</layer>
+    </application>
+
     <!-- Chromium / Chrome / Google Chrome variants. class is "Chromium" or
          "chromium-browser" or "Google-chrome" depending on packaging.
          Chromium app mode (single page, no URL bar / tab strip) is what

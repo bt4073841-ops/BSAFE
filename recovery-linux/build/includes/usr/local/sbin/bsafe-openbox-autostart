@@ -457,6 +457,12 @@ if [ "$_launched" = 1 ]; then
   bsafe_post_kiosk_fixup >>/tmp/bsafe-openbox.log 2>&1 || true
 fi
 
+# Always-on-top USB screenshot control (separate window; works when recovery UI has a dialog open).
+if [ "$_launched" = 1 ] && command -v bsafe-capture-float >/dev/null 2>&1; then
+  export DISPLAY="${DISPLAY:-:0}"
+  bsafe-capture-float >>/tmp/bsafe-capture-float.log 2>&1 &
+fi
+
 # Belt-and-suspenders: continuously enforce centered, non-fullscreen kiosk geometry.
 # This keeps the window stable even if a browser shortcut or link flow tries to
 # toggle fullscreen/maximize or move the window.

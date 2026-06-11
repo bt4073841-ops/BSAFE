@@ -666,14 +666,17 @@ int RunGc(const fs::path& repoRoot, uint32_t keepDays, bool keepLatest, bool tel
 int cmd_gc(const Args& args) {
   RunReport report;
   report.operation = "gc";
-  report.machine = narrow(get_machine_name());
+  report.machine = get_stable_machine_id();
   report.startedUtc = narrow(iso_utc_now());
   auto t0 = std::chrono::steady_clock::now();
+  std::string activityPlan = args.planName.empty() ? "default" : args.planName;
 
   // Notify dashboard: gc starting
   if (!args.repo.empty()) {
+    activityPlan = Recovery::ResolvePrimaryPlanName(fs::path(args.repo), args.planName);
+    report.planName = activityPlan;
     Report::ActivityEvent ae; ae.operation="gc"; ae.status="running";
-    ae.machine=report.machine; ae.timestampUtc=report.startedUtc;
+    ae.machine=report.machine; ae.planName=activityPlan; ae.timestampUtc=report.startedUtc;
     Report::PushActivity(fs::path(args.repo), ae);
   }
 
@@ -682,6 +685,8 @@ int cmd_gc(const Args& args) {
 
     fs::path repoRoot(args.repo);
     if (repoRoot.empty()) throw std::runtime_error(kRepoRequiredMsg);
+    activityPlan = Recovery::ResolvePrimaryPlanName(repoRoot, args.planName);
+    report.planName = activityPlan;
 
     uint32_t keepDays = args.keepDays;
     bool keepLatest = args.keepLatest;
@@ -704,7 +709,7 @@ int cmd_gc(const Args& args) {
     Report::Submit(repoRoot, report);
 
     { Report::ActivityEvent ae; ae.operation="gc"; ae.status=report.result;
-      ae.machine=report.machine; ae.timestampUtc=report.finishedUtc;
+      ae.machine=report.machine; ae.planName=activityPlan; ae.timestampUtc=report.finishedUtc;
       Report::PushActivity(repoRoot, ae); }
     return rc;
   } catch (const std::exception& ex) {
@@ -719,7 +724,8 @@ int cmd_gc(const Args& args) {
     if (!args.repo.empty()) Report::Submit(fs::path(args.repo), report);
 
     { Report::ActivityEvent ae; ae.operation="gc"; ae.status="failure";
-      ae.machine=report.machine; ae.errorMessage=ex.what(); ae.timestampUtc=report.finishedUtc;
+      ae.machine=report.machine; ae.planName=activityPlan; ae.errorMessage=ex.what();
+      ae.timestampUtc=report.finishedUtc;
       if (!args.repo.empty()) Report::PushActivity(fs::path(args.repo), ae); }
     return 2;
   }

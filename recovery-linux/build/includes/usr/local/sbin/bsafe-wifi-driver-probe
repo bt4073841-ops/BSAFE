@@ -1,0 +1,17 @@
+#!/bin/sh
+# Background Wi-Fi driver retries after live boot (do not block LightDM / recovery-web).
+set +e
+/usr/local/sbin/bsafe-wifi-driver-probe-once
+(
+  sleep 45
+  /usr/local/sbin/bsafe-wifi-driver-probe-once
+  sleep 60
+  /usr/local/sbin/bsafe-wifi-driver-probe-once
+  sleep 90
+  /usr/local/sbin/bsafe-wifi-driver-probe-once
+  sleep 120
+  /usr/local/sbin/bsafe-wifi-driver-probe-once
+  sleep 180
+  /usr/local/sbin/bsafe-wifi-driver-probe-once
+) &
+exit 0

@@ -67,6 +67,21 @@ else
   LIVE_FAMILY=ubuntu
 fi
 
+# Customer shipping ISO: floating capture saves PNG only. Internal/support builds include -support.txt.
+CAPTURE_CONF="$SCRIPT_DIR/includes/etc/bsafe-recovery-capture.conf"
+if [ "${BSAFE_CUSTOMER_ISO:-0}" = "1" ]; then
+  echo "== BSAFE: customer ISO — USB capture is screenshot-only (no diagnostics bundle) =="
+  cat >"$CAPTURE_CONF" <<'CAP'
+# BSAFE customer recovery capture policy (see bsafe-capture-float).
+include_support_bundle=0
+CAP
+else
+  cat >"$CAPTURE_CONF" <<'CAP'
+# BSAFE internal/support capture policy (see bsafe-capture-float).
+include_support_bundle=1
+CAP
+fi
+
 if [ "$LIVE_FAMILY" = "debian" ]; then
   if [ ! -f /usr/share/keyrings/debian-archive-keyring.gpg ]; then
     echo "Missing /usr/share/keyrings/debian-archive-keyring.gpg (debootstrap cannot verify Debian)." >&2
@@ -538,10 +553,11 @@ user-setup
 ca-certificates
 openssl
 
-# Firmware (Ubuntu metapackage)
+# Firmware (Ubuntu metapackage). rtw89_8852ce is in linux-modules-extra-<kver> (installed in 9999-bsafe.chroot).
 linux-firmware
 
 # Session bus for Epiphany / Chromium (dbus-user-session + logind under LightDM)
+dbus
 dbus-user-session
 dbus-x11
 
@@ -556,10 +572,7 @@ iproute2
 isc-dhcp-client
 # live-boot init writes /etc/network/interfaces; without ifupdown, /etc/network may be missing and /init aborts.
 ifupdown
-# resolvconf updates /etc/resolv.conf when iwd learns DHCP DNS (see /etc/iwd/main.conf:
-# NameResolvingService=resolvconf). Without it, Wi-Fi associates and gets an IP, but
-# nslookup / SMB hostname mounts fail because resolv.conf stays empty.
-resolvconf
+# resolvconf: shipped in build/includes/usr/sbin/resolvconf (apt virtual package picks systemd-resolved on Noble).
 cifs-utils
 
 # Storage / disks
@@ -672,6 +685,7 @@ firmware-linux-free
 firmware-linux
 
 # Session bus for Epiphany / Chromium (dbus-user-session + logind under LightDM)
+dbus
 dbus-user-session
 dbus-x11
 
@@ -686,10 +700,7 @@ iproute2
 isc-dhcp-client
 # live-boot init writes /etc/network/interfaces; without ifupdown, /etc/network may be missing and /init aborts.
 ifupdown
-# resolvconf updates /etc/resolv.conf when iwd learns DHCP DNS (see /etc/iwd/main.conf:
-# NameResolvingService=resolvconf). Without it, Wi-Fi associates and gets an IP, but
-# nslookup / SMB hostname mounts fail because resolv.conf stays empty.
-resolvconf
+# resolvconf: shipped in build/includes/usr/sbin/resolvconf (apt virtual package picks systemd-resolved on Noble).
 cifs-utils
 
 # Storage / disks

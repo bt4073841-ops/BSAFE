@@ -1,0 +1,34 @@
+#!/bin/sh
+# Single ordered Wi-Fi bring-up: resolvconf prep, driver probe, blocking iwd start, background retries.
+set +e
+LOG=/run/bsafe-wifi-stack.log
+umask 022
+{
+  echo "bsafe-wifi-stack: start $(date -Is 2>/dev/null || date)"
+  /usr/local/sbin/bsafe-wifi-ready
+  /usr/local/sbin/bsafe-wifi-driver-probe-once
+  if command -v systemctl >/dev/null 2>&1; then
+    systemctl reset-failed iwd.service 2>/dev/null || true
+    if command -v timeout >/dev/null 2>&1; then
+      timeout 90 systemctl start iwd.service 2>&1 || true
+    else
+      systemctl start iwd.service 2>&1 || true
+    fi
+    sleep 2
+  fi
+  /usr/local/sbin/bsafe-wifi-driver-probe-once
+  if command -v iwctl >/dev/null 2>&1; then
+    iwctl device list 2>&1 || true
+  fi
+  echo "bsafe-wifi-stack: first pass done"
+} >>"$LOG" 2>&1
+(
+  sleep 60
+  /usr/local/sbin/bsafe-wifi-driver-probe-once
+  sleep 90
+  /usr/local/sbin/bsafe-wifi-driver-probe-once
+  sleep 120
+  /usr/local/sbin/bsafe-wifi-driver-probe-once
+) >>"$LOG" 2>&1 &
+chmod 0644 "$LOG" 2>/dev/null || true
+exit 0

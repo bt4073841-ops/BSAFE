@@ -302,6 +302,10 @@ static bool UpdateLastRunInBst(const fs::path& repoRoot, const RunReport& r) {
 static void HttpPushAsync(const std::string& serverUrl, const std::string& apiKey,
                           const std::string& machineId, const std::string& agentToken,
                           const std::string& jsonBody, bool skipCertVerify) {
+  if (machineId.empty()) {
+    Log::Warn("report", "report push skipped: stable machine id unavailable (start BSAFE service or repair MachineIdProtected)");
+    return;
+  }
   std::thread([=]() {
     try {
     std::wstring wUrl = widen(serverUrl + "/api/report");
@@ -438,6 +442,11 @@ Report::RegisterResult Report::TestAndRegister(const ServerConfig& cfg, const st
   // SECURITY (D6): the wire identifier is the stable DPAPI-protected GUID;
   // the NetBIOS name is sent only as a human-friendly label.
   std::string machine = get_stable_machine_id();
+  if (machine.empty()) {
+    res.errorMsg = "Stable machine id unavailable. Start the BSAFE service once so MachineIdProtected is created, then retry.";
+    Log::Error("set-server", res.errorMsg);
+    return res;
+  }
   std::string label = narrow(get_machine_name());
 
   // Get OS version with friendly name for Windows 10/11 and Windows Server 2016+ (NT 10.0); otherwise numeric version.
@@ -591,6 +600,7 @@ Report::RegisterResult Report::TestAndRegister(const ServerConfig& cfg, const st
   if (!machine.empty()) headers += L"X-Machine: " + widen(machine) + L"\r\n";
   if (!cfg.agentToken.empty()) headers += L"X-Agent-Token: " + widen(cfg.agentToken) + L"\r\n";
   else if (!cfg.pairingSecret.empty()) headers += L"X-Pairing-Secret: " + widen(cfg.pairingSecret) + L"\r\n";
+  headers += L"X-Protocol-Version: " + std::to_wstring((long long)Report::kAgentProtocolVersion) + L"\r\n";
 
   BOOL sent = WinHttpSendRequest(hRequest, headers.c_str(), (DWORD)headers.size(),
                                  (LPVOID)body.data(), (DWORD)body.size(), (DWORD)body.size(), 0);
@@ -882,8 +892,17 @@ void Report::Submit(const fs::path& repoRoot, const RunReport& r) {
         // X-Machine header the Manager requires. cfg.agentToken is populated
         // by read_machine_server_config() via the DPAPI-protected variant.
         const std::string machineId = get_stable_machine_id();
-        HttpPushAsync(cfg.url, cfg.apiKey, machineId, cfg.agentToken,
-                      Report::ToJson(r), cfg.skipCertVerify);
+        if (machineId.empty()) {
+          Log::Warn("report", "manager report push skipped: stable machine id unavailable");
+        } else {
+          RunReport pushReport = r;
+          // Body "machine" must match X-Machine (stable GUID).
+          pushReport.machine = machineId;
+          if (pushReport.planName.empty() && !repoRoot.empty())
+            pushReport.planName = Recovery::ResolvePrimaryPlanName(repoRoot, "");
+          HttpPushAsync(cfg.url, cfg.apiKey, machineId, cfg.agentToken,
+                        Report::ToJson(pushReport), cfg.skipCertVerify);
+        }
       }
     }
   } catch (...) { Log::Warn("report", "report HTTP push failed"); }
@@ -1057,6 +1076,10 @@ static std::string activity_to_json(const Report::ActivityEvent& ev) {
 static void HttpPushActivityAsync(const std::string& serverUrl, const std::string& apiKey,
                                   const std::string& machineId, const std::string& agentToken,
                                   const std::string& jsonBody, bool skipCertVerify) {
+  if (machineId.empty()) {
+    Log::Warn("report", "activity push skipped: stable machine id unavailable");
+    return;
+  }
   std::thread([=]() {
     try {
     std::wstring wUrl = widen(serverUrl + "/api/activity");
@@ -1139,8 +1162,11 @@ void Report::PushActivityDirect(const ServerConfig& cfg, const ActivityEvent& ev
   if (cfg.url.empty()) return;
   try {
     const std::string machineId = get_stable_machine_id();
+    if (machineId.empty()) return;
+    ActivityEvent pushEv = ev;
+    pushEv.machine = machineId;
     HttpPushActivityAsync(cfg.url, cfg.apiKey, machineId, cfg.agentToken,
-                          activity_to_json(ev), cfg.skipCertVerify);
+                          activity_to_json(pushEv), cfg.skipCertVerify);
   } catch (...) {}
 }
 

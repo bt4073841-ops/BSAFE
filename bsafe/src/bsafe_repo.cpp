@@ -2,10 +2,12 @@
 #include "bsafe_compress.h"
 #include "bsafe_format.h"
 #include "bsafe_log.h"
+#include "bsafe_machine_output.h"
 #include "bsafe_manifest_chain.h"
 #include "bsafe_recovery.h"
 
 #include <array>
+#include <atomic>
 #include <fstream>
 #include <iostream>
 #include <iterator>
@@ -21,8 +23,36 @@
 namespace {
 constexpr uint8_t kRepoEncryptedVersion = 2;
 constexpr uint64_t kLocalFlushIntervalBytes = 64ull * 1024ull * 1024ull;
-constexpr uint64_t kUncFlushIntervalBytes = 1024ull * 1024ull * 1024ull;
+constexpr uint64_t kUncFirstFlushIntervalBytes = 64ull * 1024ull * 1024ull;
+constexpr uint64_t kUncFlushIntervalBytes = 256ull * 1024ull * 1024ull;
 const wchar_t* kRepoEncryptedName = L"repo.encrypted";
+
+// Emit smb_flush telemetry every 30s while FlushFileBuffers blocks on SMB/NAS.
+class SmbFlushHeartbeat {
+ public:
+  SmbFlushHeartbeat(bool enabled, uint64_t bytes, uint64_t threshold)
+      : enabled_(enabled) {
+    if (!enabled_) return;
+    th_ = std::thread([this, bytes, threshold]() {
+      while (!done_.load(std::memory_order_relaxed)) {
+        Machine::phase(true, "smb_flush", bytes, threshold);
+        for (int i = 0; i < 30; ++i) {
+          if (done_.load(std::memory_order_relaxed)) return;
+          std::this_thread::sleep_for(std::chrono::seconds(1));
+        }
+      }
+    });
+  }
+  ~SmbFlushHeartbeat() {
+    done_.store(true);
+    if (th_.joinable()) th_.join();
+  }
+
+ private:
+  bool enabled_ = false;
+  std::atomic<bool> done_{false};
+  std::thread th_;
+};
 } // namespace
 
 static std::array<uint8_t,32> sha256_file(HANDLE h, uint64_t& outBytes);
@@ -842,10 +872,11 @@ uint64_t DiskManifestUniqueStoredBytes(const fs::path& repoRoot, const fs::path&
 size_t PackStore::ShaKeyHash::operator()(const ShaKey& k) const noexcept { return hash_sha(k.b); }
 
 PackStore::PackStore(fs::path repoRoot, uint64_t packMaxBytes, bool useCompression,
-                     const std::array<uint8_t, 32>* encryptionKey)
+                     const std::array<uint8_t, 32>* encryptionKey, bool telemetryOutput)
   : repoRoot_(std::move(repoRoot)), packMaxBytes_(packMaxBytes), useCompression_(useCompression),
-    encryptionKey_(encryptionKey),
-    flushIntervalBytes_(IsUncPath(repoRoot_.wstring()) ? kUncFlushIntervalBytes : kLocalFlushIntervalBytes) {
+    encryptionKey_(encryptionKey), isRemoteRepo_(IsRemoteRepoPath(repoRoot_.wstring())),
+    telemetryOutput_(telemetryOutput),
+    flushIntervalBytes_(isRemoteRepo_ ? kUncFlushIntervalBytes : kLocalFlushIntervalBytes) {
   // Phase 3: BSAFE_NO_SMB_REOPEN=1 disables the W12.3 SMB recovery path
   // and restores pre-W12.3 behavior (any session drop is fatal). Provides
   // an operator escape hatch if the recovery logic itself misbehaves on
@@ -1246,8 +1277,8 @@ ChunkLoc PackStore::Put(const std::array<uint8_t,32>& sha, const uint8_t* data, 
   // clear which file died, and the share-probe diagnostic kicks in when a
   // UNC share is involved.
   std::string ioTag = "pack#" + std::to_string(currentPackId_);
-  if (IsUncPath(repoRoot_.wstring())) {
-    std::wstring shareW = UncShareRoot(repoRoot_.wstring());
+  if (isRemoteRepo_) {
+    std::wstring shareW = RepoShareRoot(repoRoot_.wstring());
     if (!shareW.empty()) ioTag += "@" + narrow(shareW);
   }
   IoContext ioCtx(ioTag);
@@ -1330,27 +1361,31 @@ ChunkLoc PackStore::Put(const std::array<uint8_t,32>& sha, const uint8_t* data, 
 
   // Periodic flush: flush pack+index every flushIntervalBytes_ instead of every Put().
   // This dramatically improves throughput on USB/network drives where FlushFileBuffers is expensive.
-  // UNC repos use a wider interval to avoid repeatedly entering long SMB durability waits mid-backup.
-  // On crash, at most flushIntervalBytes_ of unflushed data may be lost. The index truncation
+  // UNC repos flush more often than local (but still batched) so each SMB durability wait is
+  // shorter, recovery checkpoints arrive sooner, and the service watchdog sees liveness.
+  // On crash, at most one flush interval of unflushed data may be lost. The index truncation
   // logic (load_index CRC validation) handles the mismatch on resume: records referencing
   // unflushed pack data will have valid CRCs but point to truncated/missing pack bytes,
   // which is detected and the records are discarded.
   //
   // Note: FlushFileBuffers on SMB has no user-mode timeout. A slow or stuck NAS can block here
   // for a long time; the backup writer then stalls and parallel readers back up (write queue full).
-  bool doFlush = (bytesSinceFlush_ >= flushIntervalBytes_);
+  const uint64_t flushThreshold =
+      (isRemoteRepo_ && lastFlushedPackId_ == 0) ? kUncFirstFlushIntervalBytes : flushIntervalBytes_;
+  bool doFlush = (bytesSinceFlush_ >= flushThreshold);
+  uint64_t flushBytes = 0;
   if (doFlush) {
-    const uint64_t flushBytes = bytesSinceFlush_;
-    const bool unc = IsUncPath(repoRoot_.wstring());
+    flushBytes = bytesSinceFlush_;
     const auto tFlush0 = std::chrono::steady_clock::now();
-    if (unc) {
+    if (isRemoteRepo_) {
+      if (telemetryOutput_) Machine::phase(true, "smb_flush", flushBytes, flushThreshold);
       Log::Info("repo", std::string("PackStore: SMB pack flush starting (") + std::to_string(flushBytes) +
                            " bytes since last flush). If backup appears hung, it was last observed in a durability flush.");
     }
-    flush_handle(hPack_.get());
+    flushDurable(hPack_.get(), flushBytes, flushThreshold);
     bytesSinceFlush_ = 0;
     const auto packMs = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - tFlush0).count();
-    if (unc) {
+    if (isRemoteRepo_) {
       const std::string msg = std::string("PackStore: SMB pack flush completed in ") + std::to_string(packMs) + "ms";
       if (packMs >= 3000) Log::Warn("repo", msg);
       else Log::Info("repo", msg);
@@ -1382,14 +1417,15 @@ ChunkLoc PackStore::Put(const std::array<uint8_t,32>& sha, const uint8_t* data, 
 
   if (doFlush) {
     const auto tIdx0 = std::chrono::steady_clock::now();
-    if (IsUncPath(repoRoot_.wstring()))
+    if (isRemoteRepo_)
       Log::Info("repo", "PackStore: SMB index flush starting");
-    flush_handle(hIndex_.get());
+    flushDurable(hIndex_.get(), flushBytes, flushThreshold);
     const auto idxMs = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - tIdx0).count();
-    if (IsUncPath(repoRoot_.wstring())) {
+    if (isRemoteRepo_) {
       const std::string msg = std::string("PackStore: SMB index flush completed in ") + std::to_string(idxMs) + "ms";
       if (idxMs >= 3000) Log::Warn("repo", msg);
       else Log::Info("repo", msg);
+      if (telemetryOutput_) Machine::phase(true, telemetryDataPhase_, 0, 0);
     }
   }
 
@@ -1411,6 +1447,94 @@ ChunkLoc PackStore::Put(const std::array<uint8_t,32>& sha, const uint8_t* data, 
   return loc;
 }
 
+void PackStore::flushDurable(HANDLE h, uint64_t bytesHint, uint64_t thresholdHint) {
+  SmbFlushHeartbeat hb(telemetryOutput_ && isRemoteRepo_, bytesHint, thresholdHint);
+  flush_handle(h);
+}
+
+void PackStore::probeRemoteShareUntilLive() {
+  if (!isRemoteRepo_) return;
+  const std::wstring shareW = RepoShareRoot(repoRoot_.wstring());
+  if (shareW.empty()) return;
+  const std::string share = narrow(shareW);
+  const int probeBudgetSec = 30 * 60;
+  int waited = 0;
+  while (true) {
+    (void)Recovery::ConnectUncRepoIfNeeded(repoRoot_);
+    WIN32_FILE_ATTRIBUTE_DATA fa{};
+    if (GetFileAttributesExW(shareW.c_str(), GetFileExInfoStandard, &fa)) {
+      Log::Info("repo", "PackStore: share probe ok after " + std::to_string(waited) + "s");
+      return;
+    }
+    if (waited >= probeBudgetSec) {
+      DWORD pe = GetLastError();
+      throw SmbHandleDeadError(pe,
+          std::string("PackStore: share ") + share + " still unreachable after " +
+          std::to_string(waited) + "s; aborting recovery (err=" + std::to_string(pe) + ")");
+    }
+    std::this_thread::sleep_for(std::chrono::seconds(10));
+    waited += 10;
+    if (telemetryOutput_) {
+      Machine::phase(true, "smb_recover", static_cast<uint64_t>(waited),
+                     static_cast<uint64_t>(probeBudgetSec));
+    }
+  }
+}
+
+void PackStore::recoverToEmptyCheckpoint() {
+  hPack_.reset();
+  hIndex_.reset();
+  probeRemoteShareUntilLive();
+
+  const uint32_t maxPackId = currentPackId_;
+  for (uint32_t pid = 2; pid <= maxPackId; ++pid) {
+    fs::path stale = PackPath(repoRoot_, pid);
+    std::error_code rmEc;
+    fs::remove(stale, rmEc);
+    if (!rmEc)
+      Log::Info("repo", "PackStore: discarded pack#" + std::to_string(pid) + " during empty recovery");
+  }
+
+  currentPackId_ = 1;
+  fs::path packPath = PackPath(repoRoot_, currentPackId_);
+  hPack_.reset(CreateFileW(packPath.c_str(), GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ,
+                           nullptr, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr));
+  if (!hPack_) {
+    DWORD e = GetLastError();
+    throw std::runtime_error("PackStore: cannot reopen pack for empty recovery: " + narrow(winerr(e)));
+  }
+  LARGE_INTEGER li{}; li.QuadPart = 0;
+  if (!SetFilePointerEx(hPack_.get(), li, nullptr, FILE_BEGIN) || !SetEndOfFile(hPack_.get())) {
+    DWORD e = GetLastError();
+    throw std::runtime_error("PackStore: SetEndOfFile(pack empty) failed: " + narrow(winerr(e)));
+  }
+  flushDurable(hPack_.get(), 0, 0);
+  packHash_.Reset();
+  currentPackPayloadBytes_ = 0;
+  bytesSinceFlush_ = 0;
+
+  hIndex_.reset(CreateFileW(indexPath_.c_str(), GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ,
+                            nullptr, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr));
+  if (!hIndex_) {
+    DWORD e = GetLastError();
+    throw std::runtime_error("PackStore: cannot reopen index for empty recovery: " + narrow(winerr(e)));
+  }
+  const uint64_t headerBytes = indexV2_ ? (sizeof(uint32_t) * 2) : 0;
+  li.QuadPart = (LONGLONG)headerBytes;
+  if (!SetFilePointerEx(hIndex_.get(), li, nullptr, FILE_BEGIN) || !SetEndOfFile(hIndex_.get())) {
+    DWORD e = GetLastError();
+    throw std::runtime_error("PackStore: SetEndOfFile(index empty) failed: " + narrow(winerr(e)));
+  }
+  flushDurable(hIndex_.get(), 0, 0);
+  indexRecordsWritten_ = 0;
+  map_.clear();
+  lastFlushedPackId_ = 0;
+  lastFlushedPackBytes_ = 0;
+  lastFlushedIndexRecords_ = 0;
+  lastFlushedTaskIndex_ = 0;
+  Log::Warn("repo", "PackStore: empty SMB recovery complete; will replay from task 0");
+}
+
 // Phase 3 (W12.3): Recover from a mid-backup SMB session drop.
 //
 // Pre: Put() (or another PackStore path) just threw SmbHandleDeadError; both
@@ -1429,15 +1553,15 @@ void PackStore::RecoverFromSmbDrop() {
   if (!smbReopenEnabled_) {
     throw std::runtime_error("PackStore: BSAFE_NO_SMB_REOPEN is set; refusing to attempt SMB session recovery");
   }
+
+  if (telemetryOutput_) Machine::phase(true, "smb_recover", 0, 0);
   if (lastFlushedPackId_ == 0) {
-    // No periodic flush has ever succeeded since open_or_create. Nothing to
-    // safely rewind to (the first flush happens after flushIntervalBytes_ of
-    // writes, so for UNC that is at least 1 GiB). Surface the error.
-    throw std::runtime_error("PackStore: SMB drop before first checkpoint; cannot recover (retry whole backup)");
+    recoverToEmptyCheckpoint();
+    if (telemetryOutput_) Machine::phase(true, telemetryDataPhase_, 0, 0);
+    return;
   }
 
-  const bool unc = IsUncPath(repoRoot_.wstring());
-  const std::wstring shareW = unc ? UncShareRoot(repoRoot_.wstring()) : std::wstring{};
+  const std::wstring shareW = RepoShareRoot(repoRoot_.wstring());
   const std::string share = narrow(shareW);
 
   Log::Warn("repo", std::string("PackStore: recovering from SMB drop; will rewind to checkpoint pack#") +
@@ -1446,32 +1570,9 @@ void PackStore::RecoverFromSmbDrop() {
                        " taskIndex=" + std::to_string(lastFlushedTaskIndex_) +
                        (share.empty() ? "" : (" share=" + share)));
 
-  // Step 1: close dead handles. Best-effort: CloseHandle on a dead SMB
-  // handle is fine.
   hPack_.reset();
   hIndex_.reset();
-
-  // Step 2: probe the share until it answers (UNC only). Reuses the same
-  // BSAFE_IO_RETRY_MINUTES budget that the inner retry loops use.
-  if (unc && !shareW.empty()) {
-    const int probeBudgetSec = 30 * 60;  // 30 minutes worst-case, mirrors UNC retry budget
-    int waited = 0;
-    while (true) {
-      WIN32_FILE_ATTRIBUTE_DATA fa{};
-      if (GetFileAttributesExW(shareW.c_str(), GetFileExInfoStandard, &fa)) {
-        Log::Info("repo", "PackStore: share probe ok after " + std::to_string(waited) + "s");
-        break;
-      }
-      if (waited >= probeBudgetSec) {
-        DWORD pe = GetLastError();
-        throw SmbHandleDeadError(pe,
-            std::string("PackStore: share ") + share + " still unreachable after " +
-            std::to_string(waited) + "s; aborting recovery (err=" + std::to_string(pe) + ")");
-      }
-      std::this_thread::sleep_for(std::chrono::seconds(10));
-      waited += 10;
-    }
-  }
+  probeRemoteShareUntilLive();
 
   // Step 3: truncate any pack file with id > lastFlushedPackId_ (rotated
   // pack created between the checkpoint and the drop). We don't need its
@@ -1506,7 +1607,7 @@ void PackStore::RecoverFromSmbDrop() {
     DWORD e = GetLastError();
     throw std::runtime_error("PackStore: SetEndOfFile(pack) failed during recovery: " + narrow(winerr(e)));
   }
-  flush_handle(hPack_.get());
+  flushDurable(hPack_.get(), lastFlushedPackBytes_, 0);
 
   // Rehash the truncated pack so packHash_ matches the current EOF. For a
   // 4 GiB max pack on a local snapshot this is seconds; on UNC it's tens
@@ -1556,7 +1657,7 @@ void PackStore::RecoverFromSmbDrop() {
     DWORD e = GetLastError();
     throw std::runtime_error("PackStore: SetEndOfFile(index) failed during recovery: " + narrow(winerr(e)));
   }
-  flush_handle(hIndex_.get());
+  flushDurable(hIndex_.get(), lastFlushedIndexRecords_, 0);
   indexRecordsWritten_ = lastFlushedIndexRecords_;
 
   // Step 6: scrub map_ of any entry whose loc points past the checkpoint
@@ -1578,6 +1679,8 @@ void PackStore::RecoverFromSmbDrop() {
   Log::Warn("repo", "PackStore: SMB recovery complete. scrubbed " + std::to_string(scrubbed) +
                        " stale map entries; replay will resume from task " +
                        std::to_string(lastFlushedTaskIndex_ + 1));
+
+  if (telemetryOutput_) Machine::phase(true, telemetryDataPhase_, 0, 0);
 }
 
 
@@ -1657,8 +1760,14 @@ static void finalize_pack_with_trailer(HANDLE hPack, uint32_t packId, uint64_t p
 }
 
 void PackStore::Finalize() {
-  if (hPack_) flush_handle(hPack_.get());
-  if (hIndex_) flush_handle(hIndex_.get());
+  if (hPack_) {
+    if (telemetryOutput_ && isRemoteRepo_) Machine::phase(true, "smb_flush", currentPackPayloadBytes_, 0);
+    flushDurable(hPack_.get(), currentPackPayloadBytes_, 0);
+  }
+  if (hIndex_) {
+    if (telemetryOutput_ && isRemoteRepo_) Machine::phase(true, "smb_flush", indexRecordsWritten_, 0);
+    flushDurable(hIndex_.get(), indexRecordsWritten_, 0);
+  }
 
   if (hPack_) {
     auto digest = packHash_.Final();
@@ -1681,8 +1790,14 @@ void PackStore::FlushPending() {
   // never be ahead of the pack (we may legitimately lose trailing index
   // records, but they will not point to non-existent pack bytes; load_index()
   // also re-validates this on the next open).
-  if (hPack_) flush_handle(hPack_.get());
-  if (hIndex_) flush_handle(hIndex_.get());
+  if (hPack_) {
+    if (telemetryOutput_ && isRemoteRepo_) Machine::phase(true, "smb_flush", currentPackPayloadBytes_, 0);
+    flushDurable(hPack_.get(), currentPackPayloadBytes_, 0);
+  }
+  if (hIndex_) {
+    if (telemetryOutput_ && isRemoteRepo_) Machine::phase(true, "smb_flush", indexRecordsWritten_, 0);
+    flushDurable(hIndex_.get(), indexRecordsWritten_, 0);
+  }
   bytesSinceFlush_ = 0;
 }
 

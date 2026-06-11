@@ -1,0 +1,13 @@
+[Unit]
+Description=BSAFE recovery: start iwd after Wi-Fi driver probe
+After=dbus.service bsafe-wifi-ready.service bsafe-wifi-driver-probe.service
+# Run in parallel with recovery-web / LightDM (must not block graphical boot).
+ConditionPathExists=/usr/lib/systemd/system/iwd.service
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+TimeoutStartSec=45
+ExecStart=/usr/local/sbin/bsafe-iwd-bootstrap
+
+[Install]
+WantedBy=multi-user.target

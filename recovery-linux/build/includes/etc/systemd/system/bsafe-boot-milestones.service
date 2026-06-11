@@ -1,7 +1,7 @@
 [Unit]
 Description=BSAFE boot status lines for recovery splash
-After=local-fs.target sysinit.target bsafe-recovery-web.service
-Before=lightdm.service
+After=local-fs.target sysinit.target
+# Must not run Before=lightdm: the script used to wait for lightdm and deadlocked the DM.
 
 [Service]
 Type=simple

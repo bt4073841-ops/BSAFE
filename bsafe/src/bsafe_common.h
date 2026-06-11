@@ -39,12 +39,12 @@ std::wstring iso_utc_now();
 // NetBIOS computer name. Used for human-friendly labels and report display.
 std::wstring get_machine_name();
 // SECURITY (D6): canonical agent identity sent on the wire to the manager
-// (X-Machine header, "machine" JSON field). On Windows this is the stable
-// DPAPI-protected GUID written to HKLM\SOFTWARE\bsafe\Config\MachineIdProtected
-// by the service. Falls back to the NetBIOS name only if the protected value
-// cannot be read or decrypted (e.g. fresh install before the service has run
-// once). Keeping this distinct from get_machine_name() means renaming the
-// host or cloning the registry no longer silently re-binds activity history.
+// (X-Machine header, "machine" JSON field). Reads the DPAPI-protected GUID
+// from HKLM\SOFTWARE\bsafe\Config\MachineIdProtected (written by the service),
+// then MachineIdPlain if DPAPI decrypt fails. NetBIOS fallback applies only
+// when no stable id exists yet (fresh install before first service start).
+// Returns empty when MachineIdProtected exists but cannot be read; callers must
+// skip manager pushes until the service has established identity.
 std::string get_stable_machine_id();
 
 void ensure_dir(const fs::path& p);
@@ -57,6 +57,10 @@ std::wstring StripDiskImageSuffixIfPhysicalDrive(std::wstring path);
 
 // UNC path helpers (for credential lookup and connect).
 bool IsUncPath(const std::wstring& path);
+// UNC paths or repos on a mapped network drive (Z:\... backed by \\server\share).
+bool IsRemoteRepoPath(const std::wstring& path);
+// \\server\share for UNC repos, or the UNC target of a mapped drive letter. Empty if local.
+std::wstring RepoShareRoot(const std::wstring& path);
 // Normalize UNC to exactly two leading backslashes (\\\\server -> \\server). No-op for non-UNC.
 std::string NormalizeUncPath(const std::string& path);
 std::wstring NormalizeUncPath(const std::wstring& path);

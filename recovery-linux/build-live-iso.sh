@@ -6,6 +6,7 @@
 #
 # If the repo is on drvfs (/mnt/...), this rsyncs to /tmp before live-build (required for reliable builds).
 # Optional: export BSAFE_COPY_ISO_TO_WINDOWS=/mnt/d/BSAFE/dist
+# Customer ISO (screenshot only, no -support.txt on USB): export BSAFE_CUSTOMER_ISO=1
 #
 # Faster rebuilds: BSAFE_LB_KEEP_WORK=1 (see build/build-debian-live.sh header).
 set -euo pipefail

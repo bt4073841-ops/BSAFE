@@ -1,6 +1,6 @@
 [Unit]
 Description=BSAFE recovery: unblock Wi-Fi and resolv.conf before iwd
-After=local-fs.target sysinit.target
+After=dbus.socket dbus.service local-fs.target sysinit.target
 Before=iwd.service
 ConditionPathExists=/usr/lib/systemd/system/iwd.service
 

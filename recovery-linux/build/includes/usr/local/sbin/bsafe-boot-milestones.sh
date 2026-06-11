@@ -6,7 +6,7 @@ set +e
 umask 022
 LOG=/run/bsafe-boot.log
 STAMP=/run/bsafe-boot.started
-MAX_SEC=180
+WEB_WAIT_SEC=35
 
 mkdir -p /run 2>/dev/null || true
 : >"$LOG" 2>/dev/null || true
@@ -72,17 +72,21 @@ if command -v lsblk >/dev/null 2>&1; then
 fi
 sleep 1
 
-if systemctl is-active --quiet NetworkManager 2>/dev/null; then
+if ip -br link 2>/dev/null | grep -q '^wl'; then
+  _append "Wi-Fi radio detected"
+elif systemctl is-active --quiet iwd 2>/dev/null; then
+  _append "Wi-Fi service started (waiting for radio)"
+elif systemctl is-active --quiet NetworkManager 2>/dev/null; then
   _append "Network is up (NetworkManager)"
 elif systemctl is-active --quiet systemd-networkd 2>/dev/null; then
   _append "Network is up (systemd-networkd)"
 else
-  _append "Initializing network"
+  _append "Initializing network (iwd)"
 fi
 sleep 1
 
 i=0
-while [ "$i" -lt 90 ]; do
+while [ "$i" -lt "$WEB_WAIT_SEC" ]; do
   if _web_health_ok; then
     _append "Recovery console is responding"
     break
@@ -90,25 +94,29 @@ while [ "$i" -lt 90 ]; do
   i=$((i + 1))
   sleep 1
 done
-if [ "$i" -ge 90 ]; then
+if [ "$i" -ge "$WEB_WAIT_SEC" ]; then
   _append "Recovery console is still starting"
 fi
 
 _append "Preparing graphical session"
-sleep 1
 
-while true; do
-  now=$(date +%s 2>/dev/null || echo "$_started")
-  elapsed=$((now - _started))
-  if [ "$elapsed" -ge "$MAX_SEC" ]; then
-    _append "Continuing to graphical session"
-    break
-  fi
+# Keep Plymouth status honest while graphical.target/LightDM start (stub plymouth-quit no longer blocks).
+i=0
+while [ "$i" -lt 90 ]; do
   if systemctl is-active --quiet lightdm.service 2>/dev/null; then
-    _append "Starting GUI (display manager)"
+    _append "Graphical session is starting"
     break
   fi
+  if [ -S /tmp/.X11-unix/X0 ] 2>/dev/null; then
+    _append "Display server is ready"
+    break
+  fi
+  case "$i" in
+    15) _append "Still starting graphical session (HP storage can be slow)" ;;
+    35) _append "Graphical boot in progress — Alt+F1 opens a shell" ;;
+    55) _append "If this persists, run bsafe-diag on Alt+F1" ;;
+  esac
+  i=$((i + 1))
   sleep 1
 done
-
 exit 0

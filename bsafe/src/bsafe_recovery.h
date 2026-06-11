@@ -164,6 +164,9 @@ bool SetDestinationCredentials(const std::wstring& destinationName, const std::w
 // Multi-plan support in repo database (bsafe.bst <plans> section).
 bool ListPlansFromRepo(const fs::path& repoRoot, std::vector<BackupPlan>& outPlans);
 bool GetPlanFromRepo(const fs::path& repoRoot, const std::string& planName, BackupPlan& outPlan);
+// Same plan pick as retention/gc when --plan is omitted: single plan, else "default",
+// else first enabled, else first listed; falls back to "default" when repo has no plans.
+std::string ResolvePrimaryPlanName(const fs::path& repoRoot, const std::string& explicitPlan = "");
 bool UpsertPlanInRepo(const fs::path& repoRoot, const BackupPlan& plan);
 bool PlanExistsInRepo(const fs::path& repoRoot, const std::string& planName);
 std::string GenerateUniquePlanName(const fs::path& repoRoot, const std::string& baseName = "default");

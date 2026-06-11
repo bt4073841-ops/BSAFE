@@ -1,0 +1,13 @@
+[Unit]
+Description=BSAFE recovery: load Wi-Fi drivers after live/NVMe settle (background)
+After=live-config.service bsafe-deferred-storage.service dbus.service
+# Parallel with recovery-web; must not block graphical boot.
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+TimeoutStartSec=30
+ExecStart=/usr/local/sbin/bsafe-wifi-driver-probe
+
+[Install]
+WantedBy=multi-user.target

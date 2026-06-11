@@ -9,17 +9,13 @@
 //      --vss-no-writers.
 //   2. The backup is actually streaming but the data phase has not made any
 //      forward progress for a long time (typically a wedged SMB connection).
-//      Kill at ~60 min.
+//      Kill after the configured no-progress window (default 4h).
+//   3. Seal/commit/pack flush on SMB can hold the byte counter flat while
+//      Windows makes remote writes durable. Use a longer flush-phase window
+//      (default 6h) before killing.
 // A pure wall-clock ceiling is also enforced by BsafeCore::RunBsafeStream
-// (24h) so a truly runaway child cannot block the service forever.
-//
-// The previous design open-coded all three thresholds plus the per-run state
-// (startTick, lastProgressTick, lastProgressBytes, reachedDataPhase, two
-// "triggered" bools) inside two identical lambdas in service_main.cpp. That
-// duplication is why this audit cycle found that the no-progress threshold
-// existed in one place but not the other. The new design has one state
-// machine, owned by an instance whose lifetime exactly matches the child
-// process run.
+// (default 7 days, registry-tunable) so a truly runaway child cannot block
+// the service forever.
 
 #pragma once
 
@@ -27,6 +23,7 @@
 
 #include <chrono>
 #include <cstdint>
+#include <string>
 
 namespace bsafe::service {
 
@@ -34,15 +31,18 @@ struct WatchdogConfig {
   // Hard ceiling on a single bsafe.exe backup run. Enforced by
   // BsafeCore::RunBsafeStream's own timeout argument; exposed here so the
   // caller can pass it through without duplicating the constant.
-  std::chrono::milliseconds absolute_timeout{std::chrono::hours{24}};
+  std::chrono::milliseconds absolute_timeout{std::chrono::hours{168}};
 
   // Kill if we haven't transitioned to the data phase within this window.
   // Applied only when `enable_snapshot_stall` is true (the first attempt).
-  std::chrono::milliseconds snapshot_phase_stall{std::chrono::minutes{8}};
+  std::chrono::milliseconds snapshot_phase_stall{std::chrono::minutes{30}};
 
   // After the data phase has started, kill if PROGRESS has not advanced for
   // this long. Tolerates slow but real backups (cold SMB, big pack flushes).
-  std::chrono::milliseconds no_progress_kill{std::chrono::minutes{60}};
+  std::chrono::milliseconds no_progress_kill{std::chrono::minutes{240}};
+
+  // Seal/commit/pack_store: byte counter may not move while SMB flush runs.
+  std::chrono::milliseconds flush_phase_stall{std::chrono::minutes{360}};
 };
 
 struct WatchdogDecision {
@@ -64,10 +64,19 @@ class BackupProgressWatchdog {
   // is mt.currentBytes; `in_data_phase` is the result of
   // is_backup_data_phase(mt.phase). Updates the last-progress markers if
   // bytes advanced and latches reached_data_phase_ once we have entered it.
-  void on_progress(std::uint64_t current_bytes, bool in_data_phase) {
+  // `activity_without_bytes` is set when STATS2 (or similar) proves the child
+  // is still alive even though PROGRESS bytes are flat (slow SMB read/flush).
+  void on_progress(std::uint64_t current_bytes, bool in_data_phase,
+                   const std::string& phase = {},
+                   bool activity_without_bytes = false) {
+    if (!phase.empty()) current_phase_ = phase;
     if (in_data_phase) reached_data_phase_ = true;
-    if (current_bytes > last_progress_bytes_) {
+    if (current_bytes != last_progress_bytes_) {
+      // Accept decreases too: SMB recovery rewinds done bytes and the next
+      // PROGRESS line will report a lower value than the pre-drop peak.
       last_progress_bytes_ = current_bytes;
+      last_progress_tick_ = GetTickCount64();
+    } else if (activity_without_bytes || is_flush_phase(current_phase_)) {
       last_progress_tick_ = GetTickCount64();
     }
   }
@@ -78,36 +87,33 @@ class BackupProgressWatchdog {
   WatchdogDecision check() {
     WatchdogDecision d;
     const ULONGLONG now = GetTickCount64();
-    // chrono::milliseconds::count() returns int64_t; convert to the unsigned
-    // tick domain after clamping negatives (shouldn't happen with our
-    // defaults, but defensive against a future caller passing a negative
-    // duration by mistake).
-    const ULONGLONG snapshot_thresh =
-        cfg_.snapshot_phase_stall.count() < 0 ? 0
-            : static_cast<ULONGLONG>(cfg_.snapshot_phase_stall.count());
-    const ULONGLONG no_progress_thresh =
-        cfg_.no_progress_kill.count() < 0 ? 0
-            : static_cast<ULONGLONG>(cfg_.no_progress_kill.count());
-    if (enable_snapshot_stall_ && !reached_data_phase_ &&
+    const ULONGLONG snapshot_thresh = ms_from_cfg(cfg_.snapshot_phase_stall);
+    const ULONGLONG no_progress_thresh = ms_from_cfg(cfg_.no_progress_kill);
+    const ULONGLONG flush_thresh = ms_from_cfg(cfg_.flush_phase_stall);
+    // pack_store / SMB flush can legitimately run long before backup_data starts.
+    // Always enforce snapshot stall (including retry runs where the service
+    // disables auto-retry): a --vss-no-writers retry that still never reaches
+    // the data phase must not sit until the absolute timeout.
+    if (!reached_data_phase_ && !is_flush_phase(current_phase_) &&
         ms_since(start_tick_, now) >= snapshot_thresh) {
       snapshot_stall_triggered_ = true;
       d.kill = true;
       d.snapshot_stall_triggered = true;
       return d;
     }
-    if (reached_data_phase_ &&
-        ms_since(last_progress_tick_, now) >= no_progress_thresh) {
-      progress_stall_triggered_ = true;
-      d.kill = true;
-      d.progress_stall_triggered = true;
-      return d;
+    if (reached_data_phase_) {
+      const ULONGLONG stall_thresh =
+          is_flush_phase(current_phase_) ? flush_thresh : no_progress_thresh;
+      if (ms_since(last_progress_tick_, now) >= stall_thresh) {
+        progress_stall_triggered_ = true;
+        d.kill = true;
+        d.progress_stall_triggered = true;
+        return d;
+      }
     }
     return d;
   }
 
-  // Post-run accessors. Useful for the caller's audit log line and for
-  // distinguishing "child exited with 130 due to user cancel" from "child
-  // exited with 130 because we killed it for stalling."
   bool snapshot_stall_triggered() const noexcept { return snapshot_stall_triggered_; }
   bool progress_stall_triggered() const noexcept { return progress_stall_triggered_; }
 
@@ -117,12 +123,27 @@ class BackupProgressWatchdog {
   std::chrono::milliseconds no_progress_threshold() const noexcept {
     return cfg_.no_progress_kill;
   }
+  std::chrono::milliseconds flush_phase_threshold() const noexcept {
+    return cfg_.flush_phase_stall;
+  }
+  bool last_stall_was_flush_phase() const noexcept {
+    return progress_stall_triggered_ && is_flush_phase(current_phase_);
+  }
 
  private:
+  static bool is_flush_phase(const std::string& phase) {
+    if (phase.empty()) return false;
+    if (phase == "seal" || phase == "commit" || phase == "pack_store") return true;
+    if (phase.rfind("smb_", 0) == 0) return true;
+    return phase.find("flush") != std::string::npos;
+  }
+
+  static ULONGLONG ms_from_cfg(std::chrono::milliseconds ms) {
+    if (ms.count() < 0) return 0;
+    return static_cast<ULONGLONG>(ms.count());
+  }
+
   static ULONGLONG ms_since(ULONGLONG since_tick, ULONGLONG now_tick) {
-    // GetTickCount64 is monotonic on Windows; subtraction is safe but we
-    // still clamp the underflow case to 0 to be defensive against time
-    // adjustment surprises.
     return (now_tick >= since_tick) ? (now_tick - since_tick) : 0;
   }
 
@@ -134,6 +155,7 @@ class BackupProgressWatchdog {
   bool reached_data_phase_ = false;
   bool snapshot_stall_triggered_ = false;
   bool progress_stall_triggered_ = false;
+  std::string current_phase_;
 };
 
 }  // namespace bsafe::service

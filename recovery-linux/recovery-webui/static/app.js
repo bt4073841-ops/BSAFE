@@ -3615,7 +3615,7 @@ function wifiOpenLike(sec) {
 
 function wifiEnterpriseLike(sec) {
   const s = String(sec || "").toLowerCase();
-  return s === "8021x" || s.includes("enterprise") || s === "eap";
+  return s === "8021x" || s.includes("enterprise") || s.includes("eap") || s.includes("802.1");
 }
 
 function wifiSignalBars(sig) {
@@ -3690,11 +3690,13 @@ function setWifiMetaFromStatus(meta, snap, fallback) {
   const sta = snap.station || "—";
   const iwd = snap.iwd_active ? "iwd running" : "iwd not active";
   let conn;
-  if (snap.connected_ssid) {
-    const ip = Array.isArray(snap.ip_addresses) && snap.ip_addresses.length > 0
-      ? ` · ${snap.ip_addresses.join(", ")}`
-      : "";
-    conn = `Connected: ${snap.connected_ssid}${ip}`;
+  const ips = Array.isArray(snap.ip_addresses) ? snap.ip_addresses : [];
+  const dns = Array.isArray(snap.dns_servers) ? snap.dns_servers : [];
+  if (snap.connected_ssid && ips.length > 0) {
+    const dnsBit = dns.length ? ` · DNS ${dns.join(", ")}` : "";
+    conn = `Connected: ${snap.connected_ssid} · ${ips.join(", ")}${dnsBit}`;
+  } else if (snap.associated_ssid) {
+    conn = `802.1X / DHCP in progress: ${snap.associated_ssid} (no IP yet)`;
   } else {
     conn = "Not associated";
   }
@@ -3723,7 +3725,7 @@ async function loadWifiNetworks(isManual) {
   }
   const controller = new AbortController();
   netWifiListAbort = controller;
-  const timeout = setTimeout(() => controller.abort(), 70000);
+  const timeout = setTimeout(() => controller.abort(), 95000);
   if (scanBtn && isManual) scanBtn.disabled = true;
   try {
     const r = await fetch("/api/v1/system/wifi/networks", { cache: "no-store", signal: controller.signal });
@@ -3777,7 +3779,9 @@ async function refreshWifiStatusHeader() {
         station: j.station,
         iwd_active: j.iwd_active,
         connected_ssid: j.connected_ssid,
+        associated_ssid: j.associated_ssid,
         ip_addresses: Array.isArray(j.ip_addresses) ? j.ip_addresses : [],
+        dns_servers: Array.isArray(j.dns_servers) ? j.dns_servers : [],
       };
       setWifiMetaFromStatus(el("net-wifi-meta"), netWifiLastSnapshot);
       setWifiDisconnectVisible(!!j.connected_ssid);
@@ -4765,8 +4769,8 @@ if (netWifiList) {
     if (!btn) return;
     const ssid = btn.dataset.wifiSsid || "";
     if (!ssid) return;
-    const sec = (btn.dataset.wifiSec || "").toLowerCase();
-    if (sec === "8021x" || sec === "wpa2-enterprise" || sec === "wpa3-enterprise") {
+    const sec = btn.dataset.wifiSec || "";
+    if (wifiEnterpriseLike(sec)) {
       const d = el("net-eap-dialog");
       if (!d) return;
       const ssidInput = el("net-eap-ssid");
@@ -4813,7 +4817,7 @@ onClick("net-eap-go", async () => {
   const eapMethod = el("net-eap-method")?.value || "PEAP";
   const phase2 = el("net-eap-phase2")?.value || "MSCHAPV2";
   const anonymousIdentity = (el("net-eap-anon")?.value || "").trim();
-  const skipCertVerify = el("net-eap-skip-cert")?.checked || false;
+  const skipCertVerify = el("net-eap-skip-cert")?.checked !== false;
 
   if (!ssid) {
     showMessage({ kind: "warn", title: "Enterprise Wi-Fi", body: "<p>Enter the network name (SSID).</p>" });
@@ -5095,75 +5099,6 @@ el("btn-off")?.addEventListener("click", async () => {
     await postRun({ op: "poweroff" });
   } catch {
     /* still halting; avoid surfacing fetch errors over the overlay */
-  }
-});
-
-el("btn-screenshot-usb")?.addEventListener("click", async () => {
-  const btn = el("btn-screenshot-usb");
-  const prev = btn ? btn.textContent : "";
-  if (btn) {
-    btn.disabled = true;
-    btn.textContent = "Saving…";
-  }
-  try {
-    const r = await fetch("/api/v1/system/screenshot", {
-      method: "POST",
-      headers: recoveryMutationHeaders({ "Content-Type": "application/json" }),
-      body: JSON.stringify({}),
-    });
-    const j = await r.json().catch(() => ({}));
-    if (j && j.ok && j.path) {
-      const flushOk = j.flushed === true;
-      const releaseOk = j.released_clean === true;
-      const flushNotes =
-        Array.isArray(j.flush_notes) && j.flush_notes.length
-          ? j.flush_notes.map((x) => escapeHtml(String(x))).join("; ")
-          : "";
-      const releaseNotes =
-        Array.isArray(j.release_notes) && j.release_notes.length
-          ? j.release_notes.map((x) => escapeHtml(String(x))).join("; ")
-          : "";
-      let flushLine = "";
-      if (!flushOk && flushNotes) {
-        flushLine = `<p style="color:var(--muted);font-size:0.9rem;line-height:1.45;margin-top:0.65rem">Screenshot saved, but flush reported: ${flushNotes}</p>`;
-      } else if (!flushOk) {
-        flushLine = `<p style="color:var(--muted);font-size:0.9rem;line-height:1.45;margin-top:0.65rem">Screenshot saved; flush did not fully confirm. Wait for the activity light before unplugging.</p>`;
-      }
-      let releaseLine = "";
-      if (releaseOk) {
-        releaseLine = `<p style="color:var(--muted);font-size:0.9rem;line-height:1.45;margin-top:0.65rem">The volume was cleanly unmounted and put back online so Windows is less likely to ask to scan the stick. You can still wait for the activity light before unplugging.</p>`;
-      } else if (releaseNotes) {
-        releaseLine = `<p style="color:var(--muted);font-size:0.9rem;line-height:1.45;margin-top:0.65rem">Could not fully release the volume (${releaseNotes}). Windows may still suggest scanning the drive; running that once is usually fine if the screenshot file looks good.</p>`;
-      } else {
-        releaseLine = `<p style="color:var(--muted);font-size:0.9rem;line-height:1.45;margin-top:0.65rem">Windows may suggest scanning the stick if it was unplugged without a clean release. That is usually a filesystem bookkeeping flag, not necessarily corruption.</p>`;
-      }
-      const allOk = flushOk && releaseOk;
-      showMessage({
-        kind: allOk ? "ok" : "warn",
-        title: allOk ? "Screenshot saved" : "Screenshot saved (read the note)",
-        body: `<p>Saved to the USB drive:</p><p class="cli-path-copy">${escapeHtml(j.path)}</p>${flushLine}${releaseLine}`,
-        subtitle: j.bytes ? `${j.bytes} bytes` : undefined,
-      });
-      return;
-    }
-    const err = (j && j.error) || "Could not save screenshot.";
-    showMessage({
-      kind: "warn",
-      title: "Screenshot not saved",
-      body: `<p>${escapeHtml(String(err))}</p><p style="color:var(--muted);font-size:0.92rem;line-height:1.45;margin-top:0.75rem">Plug in a writable USB stick. The recovery image stores files under <code>/media/bsafe/</code> in a <code>screens</code> folder. If you have several drives, the first writable volume under <code>/media/bsafe</code> is used.</p>`,
-      details: j || null,
-    });
-  } catch (e) {
-    showMessage({
-      kind: "error",
-      title: "Screenshot request failed",
-      body: escapeHtml(String(e)),
-    });
-  } finally {
-    if (btn) {
-      btn.disabled = false;
-      btn.textContent = prev || "Screenshot to USB";
-    }
   }
 });
 

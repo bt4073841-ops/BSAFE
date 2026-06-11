@@ -1,12 +1,12 @@
 [Unit]
 Description=BSAFE recovery web UI (localhost only)
 # Listen on loopback only; do not wait on network.target (live images can block there).
+# Do not wait on Wi-Fi (bsafe-iwd-bootstrap); iwd dbus start must not block the GUI.
 After=local-fs.target sysinit.target
-Before=lightdm.service
 
 [Service]
 # Type=simple: unit is "active" when the process exists, not necessarily after bind(2).
-# lightdm.service.d/bsafe-after-web.sh waits for /api/health before starting the DM.
+# LightDM starts in parallel; openbox polls /api/health after X is up.
 Type=simple
 # Run as root: the recovery server needs direct access to block devices (sfdisk,
 # parted, mkfs), iwd profile directory (/var/lib/iwd/), and systemctl.

@@ -2440,19 +2440,41 @@ static std::string agent_log_tail_excerpt(const std::string& combined, size_t ma
 static constexpr int kExitCodeWatchdogTimeout = 124;  // service-side watchdog killed bsafe.exe
 static constexpr int kExitCodeUserCancelled = 130;
 
-// Hard ceiling on a single bsafe.exe backup run. Previously this was 6 hours,
-// which was triggered cleanly when an encrypted backup over a slow SMB share
-// inched along below ~100 KB/s. The kill happened even though the child was
-// still making progress, so the operator just saw "Backup failed" with no
-// useful explanation. The new ceiling is 24h. The dynamic no-progress watchdog
-// below kills sooner if the child genuinely hangs.
-static constexpr ULONGLONG kBackupAbsoluteTimeoutMs = 24ULL * 60ULL * 60ULL * 1000ULL;
+// Backup watchdog thresholds (absolute run time, snapshot stall, no-progress,
+// flush-phase stall). Defaults favour slow SMB/NAS weekend backups; override in
+// HKLM\SOFTWARE\bsafe\Config:
+//   BackupAbsoluteTimeoutHours     (default 168, range 24-336)
+//   BackupSnapshotPhaseStallMinutes (default 30, range 5-120)
+//   BackupNoProgressKillMinutes    (default 240, range 30-2880)
+//   BackupFlushPhaseStallMinutes   (default 360, range 60-2880)
+static uint64_t read_registry_uint_clamped(const wchar_t* name, uint64_t def,
+                                           uint64_t minVal, uint64_t maxVal) {
+  const std::string s =
+      trim_copy(get_registry_string(HKEY_LOCAL_MACHINE, L"SOFTWARE\\bsafe\\Config", name, ""));
+  if (s.empty()) return def;
+  uint64_t v = 0;
+  try {
+    v = std::stoull(s);
+  } catch (...) {
+    return def;
+  }
+  if (v < minVal) return minVal;
+  if (v > maxVal) return maxVal;
+  return v;
+}
 
-// If we are past the data phase and PROGRESS has not advanced for this long,
-// kill the child. "Not advanced" means mt.currentBytes is the same value it
-// was kBackupNoProgressKillMs ago. The threshold is generous (60 min) to
-// tolerate long single-chunk reads on cold SMB shares and large pack flushes.
-static constexpr ULONGLONG kBackupNoProgressKillMs = 60ULL * 60ULL * 1000ULL;
+static bsafe::service::WatchdogConfig load_backup_watchdog_config() {
+  const uint64_t absH = read_registry_uint_clamped(L"BackupAbsoluteTimeoutHours", 168, 24, 336);
+  const uint64_t snapM = read_registry_uint_clamped(L"BackupSnapshotPhaseStallMinutes", 30, 5, 120);
+  const uint64_t stallM = read_registry_uint_clamped(L"BackupNoProgressKillMinutes", 240, 30, 2880);
+  const uint64_t flushM = read_registry_uint_clamped(L"BackupFlushPhaseStallMinutes", 360, 60, 2880);
+  return bsafe::service::WatchdogConfig{
+      std::chrono::hours(absH),
+      std::chrono::minutes(snapM),
+      std::chrono::minutes(stallM),
+      std::chrono::minutes(flushM),
+  };
+}
 
 // Format an integer duration in seconds as "Nh Mm Ss" (skips zero pieces). Used in agent event
 // detail to make watchdog timeouts unambiguous ("Backup timed out after 6h 0m 38s").
@@ -2469,10 +2491,18 @@ static std::string format_duration_hms(uint64_t sec) {
   return o.str();
 }
 
+static bool is_watchdog_flush_stall_phase(const std::string& phase) {
+  if (phase.empty()) return false;
+  if (phase == "seal" || phase == "commit" || phase == "pack_store") return true;
+  if (phase.rfind("smb_", 0) == 0) return true;
+  return phase.find("flush") != std::string::npos;
+}
+
 static void append_agent_ui_activity_jsonl(const std::string& op, const std::string& status, const std::string& lastError,
                                            const std::string& repoPathUtf8, const std::string& planNameUtf8,
                                            const std::string& combinedOutput,
-                                           int exitCode, bool timedOut, uint64_t elapsedSec) {
+                                           int exitCode, bool timedOut, uint64_t elapsedSec,
+                                           const std::string& lastPhase = {}) {
   std::string level = "Info";
   if (status == "success")
     level = "Success";
@@ -2500,11 +2530,18 @@ static void append_agent_ui_activity_jsonl(const std::string& op, const std::str
                "Typical cause: the repository share/network is very slow. "
                "Check repo throughput (SMB/NAS), share credentials, and any antivirus scanning the repo.";
     } else {
+      const bool flushStall = is_watchdog_flush_stall_phase(lastPhase);
+      const uint64_t stallMin = flushStall
+                                    ? read_registry_uint_clamped(L"BackupFlushPhaseStallMinutes", 360, 60, 2880)
+                                    : read_registry_uint_clamped(L"BackupNoProgressKillMinutes", 240, 30, 2880);
       detail = std::string("Backup ran for ") + format_duration_hms(elapsedSec) +
-               " and was then stopped by the safety watchdog because it made no progress for about " +
-               std::to_string(kBackupNoProgressKillMs / 60000ULL) +
-               " minutes (stalled). "
+               " and was then stopped by the safety watchdog because PROGRESS bytes did not advance for about " +
+               std::to_string(stallMin) +
+               " minutes" + (flushStall ? " during a slow repository flush/recovery phase" : " (stalled)") +
+               ". "
                "Typical cause: the repository share/network is very slow or has dropped. "
+               "For slow SMB backups you can raise BackupAbsoluteTimeoutHours, "
+               "BackupNoProgressKillMinutes, and BackupFlushPhaseStallMinutes under HKLM\\SOFTWARE\\bsafe\\Config. "
                "Check repo throughput (SMB/NAS), share credentials, and any antivirus scanning the repo.";
     }
   } else if (failed && !lastError.empty()) {
@@ -3085,7 +3122,23 @@ static bool lock_owner_is_live(const std::string& lockText, const fs::path& lock
 static bool is_backup_data_phase(const std::string& phase) {
   return (phase.find("backup_data") != std::string::npos ||
           phase == "disk_raw" || phase == "disk_raw_volume" || phase == "disk_meta_read" ||
-          phase == "seal" || phase == "commit" || phase == "restore");
+          phase == "pack_store" || phase == "enumerate_extents" ||
+          phase == "seal" || phase == "commit" || phase == "restore" ||
+          phase.rfind("smb_", 0) == 0);
+}
+
+static bool is_backup_activity_without_bytes(const std::vector<std::string>& parts,
+                                             const std::string& phase) {
+  // STATS2 only proves liveness during an active data-phase backup. Pre-snapshot
+  // STATS2 must not defer the snapshot-stall guard (snapshot stall uses start_tick,
+  // but this keeps flush/no-progress semantics tight).
+  if (!parts.empty() && parts[0] == "STATS2") return is_backup_data_phase(phase);
+  return phase.rfind("smb_", 0) == 0;
+}
+
+static uint64_t watchdog_stall_minutes(const bsafe::service::BackupProgressWatchdog& wd) {
+  return wd.last_stall_was_flush_phase() ? wd.flush_phase_threshold().count() / 60000ULL
+                                         : wd.no_progress_threshold().count() / 60000ULL;
 }
 
 static void parse_telemetry_line(MachineTelemetryState& mt, const std::vector<std::string>& parts) {
@@ -3404,7 +3457,6 @@ static void run_scheduled_plan_worker(ScheduledPlan p) {
   // Caller (scheduler dispatch) acquires the slot; worker owns release.
   BackupSlotGuard backupGuard(true);
   SleepGuard sleepGuard; // prevent system sleep/hibernate for the duration of this backup
-  static constexpr DWORD kSnapshotPhaseStallMs = 8u * 60u * 1000u;
   const std::string planKey = schedule_plan_key(p);
   const std::string planName = p.name;
   const std::string volume;
@@ -3448,10 +3500,7 @@ static void run_scheduled_plan_worker(ScheduledPlan p) {
   // Single shared state machine for both the initial attempt and the
   // post-snapshot-stall retry. See backup_watchdog.h for the full design
   // notes; the constants below are the historical thresholds.
-  const bsafe::service::WatchdogConfig kWatchdogCfg{
-      std::chrono::milliseconds(kBackupAbsoluteTimeoutMs),
-      std::chrono::milliseconds(kSnapshotPhaseStallMs),
-      std::chrono::milliseconds(kBackupNoProgressKillMs)};
+  const bsafe::service::WatchdogConfig kWatchdogCfg = load_backup_watchdog_config();
 
   auto run_with_watchdog = [&](const std::vector<std::wstring>& runArgs,
                                bsafe::service::BackupProgressWatchdog& wd) {
@@ -3462,7 +3511,8 @@ static void run_scheduled_plan_worker(ScheduledPlan p) {
           if (line.empty()) return;
           auto parts = split_tabs(line);
           parse_telemetry_line(mt, parts);
-          wd.on_progress(mt.currentBytes, is_backup_data_phase(mt.phase));
+          wd.on_progress(mt.currentBytes, is_backup_data_phase(mt.phase), mt.phase,
+                         is_backup_activity_without_bytes(parts, mt.phase));
           {
             std::lock_guard<std::mutex> lock(g_activityMtx);
             update_activity_from_telemetry(mt);
@@ -3486,6 +3536,8 @@ static void run_scheduled_plan_worker(ScheduledPlan p) {
   auto r = run_with_watchdog(args, wd);
   bool snapshotStallTriggered = wd.snapshot_stall_triggered();
   bool progressStallTriggered = wd.progress_stall_triggered();
+  const bsafe::service::BackupProgressWatchdog* stallWd =
+      progressStallTriggered ? &wd : nullptr;
   if (snapshotStallTriggered && !g_backupCancelRequested.load() && !g_stopping.load()) {
     append_audit_log("scheduler: snapshot stalled; retry --vss-no-writers", BsafeStructuredLog::Level::Warn);
     {
@@ -3511,7 +3563,10 @@ static void run_scheduled_plan_worker(ScheduledPlan p) {
     // hangs on the snapshot phase the no-progress kill will catch it later.
     bsafe::service::BackupProgressWatchdog wdRetry(kWatchdogCfg, /*enable_snapshot_stall=*/false);
     r = run_with_watchdog(retryArgs, wdRetry);
-    progressStallTriggered = progressStallTriggered || wdRetry.progress_stall_triggered();
+    if (wdRetry.progress_stall_triggered()) {
+      progressStallTriggered = true;
+      stallWd = &wdRetry;
+    }
   }
   clear_pause_events();
   try_remove_repo_locks(p.repo);
@@ -3523,11 +3578,13 @@ static void run_scheduled_plan_worker(ScheduledPlan p) {
   // A watchdog stall kill terminates the child with exit 130, but that is *not*
   // a user cancel. Surface it as a timeout for reporting and audit logs so the
   // operator does not think they pressed Cancel.
-  if (progressStallTriggered) {
+  if (progressStallTriggered && stallWd) {
     r.timedOut = true;
     append_audit_log(std::string("scheduler: backup made no PROGRESS for ") +
-                         std::to_string(kBackupNoProgressKillMs / 60000ULL) +
-                         " min on plan=" + p.name + "; killed (no-progress watchdog).",
+                         std::to_string(watchdog_stall_minutes(*stallWd)) +
+                         " min on plan=" + p.name +
+                         (stallWd->last_stall_was_flush_phase() ? "; killed (flush-phase watchdog)."
+                                                                : "; killed (no-progress watchdog)."),
                      BsafeStructuredLog::Level::Warn);
   }
   const bool cancelled = (r.exitCode == 130) && !progressStallTriggered;
@@ -3577,7 +3634,7 @@ static void run_scheduled_plan_worker(ScheduledPlan p) {
     const std::string combined = r.output + (r.error.empty() ? "" : ("\n" + r.error));
     append_agent_ui_activity_jsonl("backup", st, (st == "success" || st == "cancelled") ? std::string() : finalErr,
                                    narrow_utf8(p.repo), planName, combined,
-                                   r.exitCode, r.timedOut, mt.elapsedSec);
+                                   r.exitCode, r.timedOut, mt.elapsedSec, mt.phase);
   }
   {
     const std::string level = (st == "success") ? "info" : (st == "cancelled" ? "warning" : "error");
@@ -3662,7 +3719,6 @@ static void run_plan_run_worker(std::wstring repo, std::string planName) {
   // Caller (plan_run IPC handler) acquires the slot; worker owns release.
   BackupSlotGuard backupGuard(true);
   SleepGuard sleepGuard; // prevent system sleep/hibernate for the duration of this backup
-  static constexpr DWORD kSnapshotPhaseStallMs = 8u * 60u * 1000u;
   const std::string planNameCopy = planName;
   const std::string volume;
   const std::string runStartedUtc = now_iso_utc();
@@ -3694,10 +3750,7 @@ static void run_plan_run_worker(std::wstring repo, std::string planName) {
     args.push_back(widen_utf8(pauseToken));
   }
   // Single shared state machine for both attempts. See backup_watchdog.h.
-  const bsafe::service::WatchdogConfig kWatchdogCfg{
-      std::chrono::milliseconds(kBackupAbsoluteTimeoutMs),
-      std::chrono::milliseconds(kSnapshotPhaseStallMs),
-      std::chrono::milliseconds(kBackupNoProgressKillMs)};
+  const bsafe::service::WatchdogConfig kWatchdogCfg = load_backup_watchdog_config();
 
   auto run_with_watchdog = [&](const std::vector<std::wstring>& runArgs,
                                bsafe::service::BackupProgressWatchdog& wd) {
@@ -3708,7 +3761,8 @@ static void run_plan_run_worker(std::wstring repo, std::string planName) {
           if (line.empty()) return;
           auto parts = split_tabs(line);
           parse_telemetry_line(mt, parts);
-          wd.on_progress(mt.currentBytes, is_backup_data_phase(mt.phase));
+          wd.on_progress(mt.currentBytes, is_backup_data_phase(mt.phase), mt.phase,
+                         is_backup_activity_without_bytes(parts, mt.phase));
           {
             std::lock_guard<std::mutex> lock(g_activityMtx);
             update_activity_from_telemetry(mt);
@@ -3732,6 +3786,8 @@ static void run_plan_run_worker(std::wstring repo, std::string planName) {
   auto r = run_with_watchdog(args, wd);
   bool snapshotStallTriggered = wd.snapshot_stall_triggered();
   bool progressStallTriggered = wd.progress_stall_triggered();
+  const bsafe::service::BackupProgressWatchdog* stallWd =
+      progressStallTriggered ? &wd : nullptr;
   if (snapshotStallTriggered && !g_backupCancelRequested.load() && !g_stopping.load()) {
     append_audit_log("manual: snapshot stalled; retry --vss-no-writers", BsafeStructuredLog::Level::Warn);
     {
@@ -3754,7 +3810,10 @@ static void run_plan_run_worker(std::wstring repo, std::string planName) {
     mt = MachineTelemetryState{};
     bsafe::service::BackupProgressWatchdog wdRetry(kWatchdogCfg, /*enable_snapshot_stall=*/false);
     r = run_with_watchdog(retryArgs, wdRetry);
-    progressStallTriggered = progressStallTriggered || wdRetry.progress_stall_triggered();
+    if (wdRetry.progress_stall_triggered()) {
+      progressStallTriggered = true;
+      stallWd = &wdRetry;
+    }
   }
   clear_pause_events();
   try_remove_repo_locks(repo);
@@ -3763,11 +3822,13 @@ static void run_plan_run_worker(std::wstring repo, std::string planName) {
     g_lastOutput = r.output + (r.error.empty() ? "" : ("\n" + r.error));
   }
   g_backupCancelRequested.store(false);
-  if (progressStallTriggered) {
+  if (progressStallTriggered && stallWd) {
     r.timedOut = true;
     append_audit_log(std::string("manual: backup made no PROGRESS for ") +
-                         std::to_string(kBackupNoProgressKillMs / 60000ULL) +
-                         " min on plan=" + planNameCopy + "; killed (no-progress watchdog).",
+                         std::to_string(watchdog_stall_minutes(*stallWd)) +
+                         " min on plan=" + planNameCopy +
+                         (stallWd->last_stall_was_flush_phase() ? "; killed (flush-phase watchdog)."
+                                                                : "; killed (no-progress watchdog)."),
                      BsafeStructuredLog::Level::Warn);
   }
   const bool cancelled = (r.exitCode == 130) && !progressStallTriggered;
@@ -3814,7 +3875,7 @@ static void run_plan_run_worker(std::wstring repo, std::string planName) {
     const std::string combined = r.output + (r.error.empty() ? "" : ("\n" + r.error));
     append_agent_ui_activity_jsonl("backup", st, (st == "success" || st == "cancelled") ? std::string() : finalErr,
                                    narrow_utf8(repo), planNameCopy, combined,
-                                   r.exitCode, r.timedOut, mt.elapsedSec);
+                                   r.exitCode, r.timedOut, mt.elapsedSec, mt.phase);
   }
   {
     const std::string level = (st == "success") ? "info" : (st == "cancelled" ? "warning" : "error");
@@ -4271,7 +4332,8 @@ static BsafeIpc::Message make_result(bool ok, const std::string& msg, const std:
 // so older UI builds that read those continue to work.
 static void populate_license_state_fields(BsafeIpc::Message& resp,
                                           const BsafeCore::LicensePolicySnapshot& pol,
-                                          const BsafeCore::ExecResult& cliResult) {
+                                          const BsafeCore::ExecResult& cliResult,
+                                          const std::wstring& repo = L"") {
   resp.fields["license_plan"] = pol.planName;
   resp.fields["license_plan_id"] = pol.planId;
   resp.fields["license_activated"] = pol.activated ? "1" : "0";
@@ -4294,8 +4356,22 @@ static void populate_license_state_fields(BsafeIpc::Message& resp,
       blob.find("\"code\":\"activation_revoked\"") != std::string::npos ||
       blob.find("\"code\":\"license_expired\"") != std::string::npos ||
       blob.find("\"code\":\"license_inactive\"") != std::string::npos;
+  std::string enforceErr;
+  const bool backupsAllowed = BsafeCore::IsLicenseEnforcementPassing(repo, &enforceErr);
+  const std::string enforceBlob = lower_ascii_copy(enforceErr);
+
   if (serverRejected || blob.find("revoked") != std::string::npos) {
     state = "revoked";
+  } else if (!backupsAllowed) {
+    // Cached policy may still read as activated (allowExpired) while backup is blocked.
+    if (enforceBlob.find("grace period") != std::string::npos ||
+        enforceBlob.find("cannot reach server") != std::string::npos ||
+        enforceBlob.find("expired") != std::string::npos ||
+        blob.find("expired") != std::string::npos) {
+      state = "expired";
+    } else {
+      state = "inactive";
+    }
   } else if (pol.activated) {
     state = "active";
   } else if (blob.find("expired") != std::string::npos) {
@@ -4304,6 +4380,9 @@ static void populate_license_state_fields(BsafeIpc::Message& resp,
     state = "inactive";
   }
   resp.fields["license_state"] = state;
+  resp.fields["license_backups_allowed"] = backupsAllowed ? "1" : "0";
+  if (!backupsAllowed && !enforceErr.empty())
+    resp.fields["license_enforcement_error"] = enforceErr;
 }
 
 static BsafeIpc::Message handle_request(const BsafeIpc::Message& req) {
@@ -4512,12 +4591,8 @@ static BsafeIpc::Message handle_request(const BsafeIpc::Message& req) {
     // backup slot.
     std::unique_ptr<bsafe::service::BackupProgressWatchdog> wd;
     if (op == "backup") {
-      const bsafe::service::WatchdogConfig wdCfg{
-          std::chrono::milliseconds(kBackupAbsoluteTimeoutMs),
-          std::chrono::milliseconds(8 * 60 * 1000),
-          std::chrono::milliseconds(kBackupNoProgressKillMs)};
       wd = std::make_unique<bsafe::service::BackupProgressWatchdog>(
-          wdCfg, /*enable_snapshot_stall=*/true);
+          load_backup_watchdog_config(), /*enable_snapshot_stall=*/true);
     }
     auto r = BsafeCore::RunBsafeStream(
         wargs,
@@ -4530,7 +4605,10 @@ static BsafeIpc::Message handle_request(const BsafeIpc::Message& req) {
           // policy.
           auto parts = split_tabs(line);
           parse_telemetry_line(mt, parts);
-          if (wd) wd->on_progress(mt.currentBytes, is_backup_data_phase(mt.phase));
+          if (wd) {
+            wd->on_progress(mt.currentBytes, is_backup_data_phase(mt.phase), mt.phase,
+                            is_backup_activity_without_bytes(parts, mt.phase));
+          }
           if (!trackActivity) return;
           {
             std::lock_guard<std::mutex> lock(g_activityMtx);
@@ -4553,15 +4631,19 @@ static BsafeIpc::Message handle_request(const BsafeIpc::Message& req) {
     g_cliCancelRequested.store(false);
     if (wd && wd->progress_stall_triggered()) {
       r.timedOut = true;
+      const auto stallMin = wd->last_stall_was_flush_phase()
+                                ? wd->flush_phase_threshold().count() / 60000
+                                : wd->no_progress_threshold().count() / 60000;
       append_audit_log(std::string("run_cli backup made no PROGRESS for ") +
-                           std::to_string(kBackupNoProgressKillMs / 60000ULL) +
+                           std::to_string(stallMin) +
                            " min on plan=" + planName +
                            "; killed (no-progress watchdog).",
                        BsafeStructuredLog::Level::Warn);
     } else if (wd && wd->snapshot_stall_triggered()) {
       r.timedOut = true;
       append_audit_log(std::string("run_cli backup stalled in snapshot phase >") +
-                           std::to_string(8) + " min on plan=" + planName +
+                           std::to_string(load_backup_watchdog_config().snapshot_phase_stall.count() / 60000) +
+                           " min on plan=" + planName +
                            "; killed (snapshot-stall watchdog).",
                        BsafeStructuredLog::Level::Warn);
     }
@@ -4598,7 +4680,7 @@ static BsafeIpc::Message handle_request(const BsafeIpc::Message& req) {
       post_activity_event(op, st, endPhase, planName, volume, pct, mt.currentBytes, errForActivity);
       append_agent_ui_activity_jsonl(op, st, (st == "success" || st == "cancelled") ? std::string() : errForLog,
                                      narrow_utf8(get_arg_value(wargs, L"--repo")), planName, capturedOutput,
-                                     r.exitCode, r.timedOut, mt.elapsedSec);
+                                     r.exitCode, r.timedOut, mt.elapsedSec, mt.phase);
       std::string evType = "agent_cli";
       if (op == "backup") evType = "backup_cli";
       else if (op == "gc" || op == "repack" || op == "verify") evType = "retention_cli";
@@ -5110,12 +5192,12 @@ static BsafeIpc::Message handle_request(const BsafeIpc::Message& req) {
     if (r.exitCode == 0) {
       bump_license_state_epoch();
       const auto pol = BsafeCore::GetLicensePolicy(repo);
-      populate_license_state_fields(resp, pol, r);
+      populate_license_state_fields(resp, pol, r, repo);
     } else {
       // Activation failed: still publish a structured state so the UI can
       // distinguish "expired key" from "invalid key" without scraping free text.
       const auto pol = BsafeCore::GetLicensePolicy(repo);
-      populate_license_state_fields(resp, pol, r);
+      populate_license_state_fields(resp, pol, r, repo);
     }
     return resp;
   }
@@ -5139,7 +5221,7 @@ static BsafeIpc::Message handle_request(const BsafeIpc::Message& req) {
       bump_license_state_epoch();
     }
     const auto pol = BsafeCore::GetLicensePolicy(repo);
-    populate_license_state_fields(resp, pol, r);
+    populate_license_state_fields(resp, pol, r, repo);
     return resp;
   }
   if (req.verb == "license_status") {
@@ -5148,7 +5230,7 @@ static BsafeIpc::Message handle_request(const BsafeIpc::Message& req) {
     auto resp = make_result(r.exitCode == 0, r.exitCode == 0 ? "ok" : "license status failed",
                             r.output + (r.error.empty() ? "" : ("\n" + r.error)), r.exitCode);
     const auto pol = BsafeCore::GetLicensePolicy(repo);
-    populate_license_state_fields(resp, pol, r);
+    populate_license_state_fields(resp, pol, r, repo);
     return resp;
   }
   if (req.verb == "license_clear") {
@@ -5159,7 +5241,7 @@ static BsafeIpc::Message handle_request(const BsafeIpc::Message& req) {
     // Audit W9.3: even after a clear, emit license_state="inactive" so the
     // UI's license panel updates immediately without a follow-up status round-trip.
     BsafeCore::LicensePolicySnapshot pol{};
-    populate_license_state_fields(resp, pol, r);
+    populate_license_state_fields(resp, pol, r, L"");
     resp.fields["license_state"] = (r.exitCode == 0) ? "inactive" : resp.fields["license_state"];
     return resp;
   }
@@ -5488,9 +5570,24 @@ static BsafeIpc::Message handle_request(const BsafeIpc::Message& req) {
   }
   if (req.verb == "plan_delete") {
     const std::wstring repo = widen_utf8(BsafeIpc::get(req, "repo"));
-    auto r = BsafeCore::RunBsafe({L"plan-delete", L"--repo", repo, L"--name", widen_utf8(BsafeIpc::get(req, "name"))});
+    const std::string planName = BsafeIpc::get(req, "name");
+    if (repo.empty()) return make_result(false, "repo is required", "", 2, "error.repo.required");
+    const std::string backupOwner = current_backup_slot_owner();
+    if (!backupOwner.empty()) {
+      return make_result(false, "backup already running",
+                         "Wait for the current backup to finish before deleting a plan (" + backupOwner + ").",
+                         1, "error.backup.concurrent");
+    }
+    try_remove_repo_locks(repo);
+    auto r = BsafeCore::PlanDelete(repo, widen_utf8(planName));
     try_remove_repo_locks(repo);
     if (r.exitCode == 0 && !repo.empty()) {
+      {
+        std::lock_guard<std::mutex> lock(g_schedulerMtx);
+        const std::string planKey = schedule_plan_key(repo, planName);
+        g_lastScheduleRun.erase(planKey);
+        g_lastScheduleFireMinute.erase(planKey);
+      }
       auto pl = BsafeCore::PlanList(repo);
       if (pl.exitCode == 0 && trim_copy(pl.output).empty()) {
         forget_schedule_repo(repo);
@@ -5501,7 +5598,6 @@ static BsafeIpc::Message handle_request(const BsafeIpc::Message& req) {
       Smtp::Config cfg;
       ReportEmailNotifyFlags nf{};
       if (load_report_email_runtime_config(to, cfg, nf) && nf.planDeleted) {
-        const std::string planName = BsafeIpc::get(req, "name");
         std::ostringstream body;
         body << "A backup plan was deleted on this machine.\n\n";
         body << "Plan name: " << planName << "\n";
@@ -5511,7 +5607,10 @@ static BsafeIpc::Message handle_request(const BsafeIpc::Message& req) {
         send_report_email_async(to, cfg, "BSAFE Plan Deleted", body.str());
       }
     }
-    return make_result(r.exitCode == 0, r.exitCode == 0 ? "plan deleted" : "plan delete failed",
+    std::string failMsg = trim_copy(r.error);
+    if (failMsg.empty()) failMsg = trim_copy(r.output);
+    if (failMsg.empty()) failMsg = "plan delete failed";
+    return make_result(r.exitCode == 0, r.exitCode == 0 ? "plan deleted" : failMsg,
                        r.output + (r.error.empty() ? "" : ("\n" + r.error)), r.exitCode);
   }
   if (req.verb == "plan_run") {
@@ -6262,10 +6361,25 @@ static LicenseHeartbeatSnapshot read_license_heartbeat_snapshot() {
   // Prefer structured policy (registry cache) so heartbeat matches GUI / license-status.
   // String parsing of LicenseStatus output was fragile (ordering, extra stderr lines).
   const BsafeCore::LicensePolicySnapshot pol = BsafeCore::GetLicensePolicy(L"");
-  s.active = pol.activated;
   s.planName = pol.planName;
   s.planId = pol.planId;
-  s.state = pol.activated ? "active" : "inactive";
+
+  std::string enforceErr;
+  if (BsafeCore::IsLicenseEnforcementPassing(L"", &enforceErr)) {
+    s.active = pol.activated;
+    s.state = pol.activated ? "active" : "inactive";
+  } else {
+    s.active = false;
+    const std::string el = lower_ascii_copy(enforceErr);
+    if (el.find("revoked") != std::string::npos)
+      s.state = "revoked";
+    else if (el.find("grace period") != std::string::npos ||
+             el.find("cannot reach server") != std::string::npos ||
+             el.find("expired") != std::string::npos)
+      s.state = "expired";
+    else
+      s.state = "inactive";
+  }
 
   auto r = BsafeCore::LicenseStatus(L"");
   const std::string blob = lower_ascii_copy(r.output + "\n" + r.error);
@@ -6734,12 +6848,8 @@ static void execute_remote_command_worker(std::string cmdId, std::string command
   // as the scheduler; same no-VSS-retry policy as run_cli.
   std::unique_ptr<bsafe::service::BackupProgressWatchdog> wd;
   if (op == "backup") {
-    const bsafe::service::WatchdogConfig wdCfg{
-        std::chrono::milliseconds(kBackupAbsoluteTimeoutMs),
-        std::chrono::milliseconds(8 * 60 * 1000),
-        std::chrono::milliseconds(kBackupNoProgressKillMs)};
     wd = std::make_unique<bsafe::service::BackupProgressWatchdog>(
-        wdCfg, /*enable_snapshot_stall=*/true);
+        load_backup_watchdog_config(), /*enable_snapshot_stall=*/true);
   }
   auto r = BsafeCore::RunBsafeStream(
       wargs,
@@ -6749,7 +6859,10 @@ static void execute_remote_command_worker(std::string cmdId, std::string command
         // PROGRESS line; see the matching comment in the run_cli path.
         auto parts = split_tabs(line);
         parse_telemetry_line(mt, parts);
-        if (wd) wd->on_progress(mt.currentBytes, is_backup_data_phase(mt.phase));
+        if (wd) {
+          wd->on_progress(mt.currentBytes, is_backup_data_phase(mt.phase), mt.phase,
+                          is_backup_activity_without_bytes(parts, mt.phase));
+        }
         if (!trackActivity) return;
         {
           std::lock_guard<std::mutex> lock(g_activityMtx);
@@ -6771,15 +6884,19 @@ static void execute_remote_command_worker(std::string cmdId, std::string command
       });
   if (wd && wd->progress_stall_triggered()) {
     r.timedOut = true;
+    const auto stallMin = wd->last_stall_was_flush_phase()
+                              ? wd->flush_phase_threshold().count() / 60000
+                              : wd->no_progress_threshold().count() / 60000;
     append_audit_log(std::string("remote-command backup made no PROGRESS for ") +
-                         std::to_string(kBackupNoProgressKillMs / 60000ULL) +
+                         std::to_string(stallMin) +
                          " min on plan=" + usePlan +
                          "; killed (no-progress watchdog).",
                      BsafeStructuredLog::Level::Warn);
   } else if (wd && wd->snapshot_stall_triggered()) {
     r.timedOut = true;
     append_audit_log(std::string("remote-command backup stalled in snapshot phase >") +
-                         std::to_string(8) + " min on plan=" + usePlan +
+                         std::to_string(load_backup_watchdog_config().snapshot_phase_stall.count() / 60000) +
+                         " min on plan=" + usePlan +
                          "; killed (snapshot-stall watchdog).",
                      BsafeStructuredLog::Level::Warn);
   }
@@ -6815,7 +6932,7 @@ static void execute_remote_command_worker(std::string cmdId, std::string command
     post_activity_event(op, st, endPhase, usePlan, volume, pct, mt.currentBytes, errForActivity);
     append_agent_ui_activity_jsonl(op, st, (st == "success" || st == "cancelled") ? std::string() : errForLog,
                                    narrow_utf8(get_arg_value(wargs, L"--repo")), usePlan, remoteCombinedOut,
-                                   r.exitCode, r.timedOut, mt.elapsedSec);
+                                   r.exitCode, r.timedOut, mt.elapsedSec, mt.phase);
     std::string evType = "agent_remote";
     if (op == "backup") evType = "backup_remote";
     else if (op == "gc" || op == "repack" || op == "verify") evType = "retention_remote";

@@ -23,14 +23,55 @@ OUT=/tmp/bsafe-diag.txt
   fi
   echo
   echo "--- systemd (bsafe*) ---"
-  systemctl is-active bsafe-usb-automount-ready bsafe-wifi-ready bsafe-deferred-storage bsafe-recovery-web lightdm iwd 2>&1 || true
+  systemctl is-active bsafe-usb-automount-ready bsafe-wifi-ready bsafe-iwd-bootstrap bsafe-deferred-storage bsafe-recovery-web lightdm iwd 2>&1 || true
   echo
   echo "--- network stack (must not block boot) ---"
   systemctl is-active systemd-networkd systemd-timesyncd systemd-resolved 2>&1 || true
   systemctl is-enabled systemd-networkd systemd-timesyncd 2>&1 || true
   echo
   echo "--- iwd ---"
-  journalctl -u iwd -b --no-pager 2>&1 | tail -25 || true
+  systemctl status iwd --no-pager -l 2>&1 | tail -20 || true
+  journalctl -u iwd -b --no-pager 2>&1 | tail -40 || true
+  journalctl -u bsafe-iwd-bootstrap -b --no-pager 2>&1 | tail -20 || true
+  echo
+  echo "--- Wi-Fi (ip / iwctl) ---"
+  ip -br link 2>&1 || true
+  ip -br addr 2>&1 || true
+  if [ -x /usr/local/sbin/bsafe-wifi-status ]; then
+    /usr/local/sbin/bsafe-wifi-status 2>&1 || true
+  fi
+  if [ -f /etc/iwd/main.conf ]; then
+    echo "--- /etc/iwd/main.conf ---"
+    cat /etc/iwd/main.conf 2>/dev/null || true
+  fi
+  echo
+  echo "--- DNS (resolvconf + iwd; systemd-resolved must be inactive) ---"
+  systemctl is-active systemd-resolved 2>&1 || true
+  ls -la /etc/resolv.conf 2>&1 || true
+  cat /etc/resolv.conf 2>/dev/null || true
+  if [ -d /run/resolvconf ]; then
+    echo "--- /run/resolvconf ---"
+    ls -la /run/resolvconf 2>/dev/null || true
+    for f in /run/resolvconf/resolv.conf /run/resolvconf/interface/*; do
+      [ -f "$f" ] || continue
+      echo "--- $f ---"
+      cat "$f" 2>/dev/null || true
+    done
+  fi
+  if [ -f /etc/resolvconf/resolv.conf.d/head ]; then
+    echo "--- resolvconf head ---"
+    cat /etc/resolvconf/resolv.conf.d/head 2>/dev/null || true
+  fi
+  echo
+  echo "--- firewall (recovery image: none expected) ---"
+  systemctl is-active ufw nftables 2>&1 || true
+  if command -v nft >/dev/null 2>&1; then
+    nft list ruleset 2>&1 | head -40 || true
+  elif command -v iptables >/dev/null 2>&1; then
+    iptables -L -n 2>&1 | head -40 || true
+  else
+    echo "(no nft/iptables)"
+  fi
   echo
   echo "--- logind power key ---"
   if command -v busctl >/dev/null 2>&1; then

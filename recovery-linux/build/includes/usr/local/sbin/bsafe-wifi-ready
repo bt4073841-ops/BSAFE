@@ -1,15 +1,50 @@
 #!/bin/sh
-# Prepare Wi-Fi before iwd starts: rfkill, resolv.conf symlink, strip CRLF from iwd config.
+# Prepare Wi-Fi before iwd starts: rfkill, kernel modules, resolv.conf, iwd state dirs.
 set +e
 if command -v rfkill >/dev/null 2>&1; then
   rfkill unblock wifi 2>/dev/null || true
   rfkill unblock all 2>/dev/null || true
 fi
+if command -v modprobe >/dev/null 2>&1; then
+  for m in cfg80211 mac80211; do
+    modprobe "$m" 2>/dev/null || true
+  done
+fi
+if command -v udevadm >/dev/null 2>&1; then
+  udevadm settle --timeout=8 2>/dev/null || true
+fi
+mkdir -p /etc/iwd /var/lib/iwd /run/iwd /run/resolvconf /etc/resolvconf/resolv.conf.d /usr/lib/resolvconf 2>/dev/null || true
+chmod 0755 /etc/iwd /var/lib/iwd /run/iwd 2>/dev/null || true
+if [ ! -x /usr/lib/resolvconf/libc ]; then
+  if [ -f /usr/local/share/bsafe/resolvconf-libc ]; then
+    cp -f /usr/local/share/bsafe/resolvconf-libc /usr/lib/resolvconf/libc 2>/dev/null || true
+    chmod 0755 /usr/lib/resolvconf/libc 2>/dev/null || true
+  elif [ -f /usr/lib/resolvconf/libc ]; then
+    chmod 0755 /usr/lib/resolvconf/libc 2>/dev/null || true
+  fi
+fi
+if command -v resolvconf >/dev/null 2>&1; then
+  resolvconf -v >/dev/null 2>&1 || true
+fi
+if [ -f /etc/resolvconf/resolv.conf.d/head ] && [ ! -s /run/resolvconf/resolv.conf ]; then
+  if command -v resolvconf >/dev/null 2>&1; then
+    if command -v timeout >/dev/null 2>&1; then
+      timeout 5 resolvconf -u 2>/dev/null || true
+    else
+      resolvconf -u 2>/dev/null || true
+    fi
+  fi
+fi
+if getent passwd iwd >/dev/null 2>&1; then
+  chown -R iwd:iwd /var/lib/iwd /run/iwd 2>/dev/null || true
+fi
 if [ -f /etc/iwd/main.conf ]; then
   sed -i 's/\r$//' /etc/iwd/main.conf 2>/dev/null || true
 fi
 if command -v resolvconf >/dev/null 2>&1; then
-  mkdir -p /etc/resolvconf/resolv.conf.d /run/resolvconf 2>/dev/null || true
+  if [ ! -s /run/resolvconf/resolv.conf ]; then
+    printf '%s\n' 'nameserver 1.1.1.1' 'nameserver 8.8.8.8' > /run/resolvconf/resolv.conf 2>/dev/null || true
+  fi
   if [ -e /etc/resolv.conf ] && [ ! -L /etc/resolv.conf ]; then
     rm -f /etc/resolv.conf 2>/dev/null || true
   fi

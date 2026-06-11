@@ -6,7 +6,7 @@ set +e
 # One beat for the interpreter to import and enter main().
 sleep 0.15
 i=0
-while [ "$i" -lt 500 ]; do
+while [ "$i" -lt 60 ]; do
   if command -v wget >/dev/null 2>&1; then
     if wget -qO- --timeout=1 "http://127.0.0.1:8765/api/health" >/dev/null 2>&1; then
       exit 0

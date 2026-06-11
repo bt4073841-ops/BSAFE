@@ -1,0 +1,168 @@
+#!/usr/bin/env python3
+"""Always-on-top USB screenshot control (separate X11 window, works over UI dialogs).
+
+Internal/support ISOs save PNG + -support.txt; customer ISOs (include_support_bundle=0) save PNG only.
+"""
+from __future__ import annotations
+
+import json
+import os
+import sys
+import threading
+import urllib.error
+import urllib.request
+
+import gi  # type: ignore[import-not-found]
+
+gi.require_version("Gtk", "3.0")
+from gi.repository import Gdk, GLib, Gtk  # type: ignore[import-not-found]  # noqa: E402
+
+API_URL = os.environ.get("BSAFE_CAPTURE_API", "http://127.0.0.1:8765/api/v1/system/screenshot")
+CONF_PATH = "/etc/bsafe-recovery-capture.conf"
+MARGIN_X = 12
+MARGIN_Y = 12
+WIN_W = 148
+WIN_H = 52
+
+
+def _include_support_default() -> bool:
+    if os.path.isfile(CONF_PATH):
+        try:
+            with open(CONF_PATH, encoding="utf-8", errors="replace") as f:
+                for raw in f:
+                    line = raw.strip()
+                    if not line or line.startswith("#"):
+                        continue
+                    if line.startswith("include_support_bundle="):
+                        val = line.split("=", 1)[1].strip().lower()
+                        return val not in ("0", "false", "no", "off")
+        except OSError:
+            pass
+    return True
+
+
+def _screen_size() -> tuple[int, int]:
+    try:
+        display = Gdk.Display.get_default()
+        if display is None:
+            return (1280, 800)
+        monitor = display.get_primary_monitor() or display.get_monitor(0)
+        if monitor is None:
+            return (1280, 800)
+        rect = monitor.get_geometry()
+        return (int(rect.width) or 1280, int(rect.height) or 800)
+    except Exception:
+        return (1280, 800)
+
+
+def _post_capture(include_support: bool) -> dict:
+    body = json.dumps({"include_support": include_support}).encode("utf-8")
+    req = urllib.request.Request(
+        API_URL,
+        data=body,
+        method="POST",
+        headers={"Content-Type": "application/json"},
+    )
+    with urllib.request.urlopen(req, timeout=120) as resp:
+        return json.loads(resp.read().decode("utf-8", errors="replace"))
+
+
+class CaptureFloat:
+    def __init__(self) -> None:
+        self.include_support = _include_support_default()
+        self.busy = False
+        self.win = Gtk.Window(type=Gtk.WindowType.TOPLEVEL)
+        self.win.set_title("BSAFE capture")
+        self.win.set_wmclass("bsafe-capture-float", "BSAFECapture")
+        self.win.set_decorated(True)
+        self.win.set_resizable(False)
+        self.win.set_default_size(WIN_W, WIN_H)
+        self.win.set_keep_above(True)
+        self.win.set_skip_taskbar_hint(True)
+        self.win.set_skip_pager_hint(True)
+        self.win.set_type_hint(Gdk.WindowTypeHint.UTILITY)
+        self.win.connect("delete-event", lambda *_: False)
+        self.win.connect("map-event", self._on_map)
+
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+        box.set_margin_start(8)
+        box.set_margin_end(8)
+        box.set_margin_top(6)
+        box.set_margin_bottom(6)
+
+        label = "Save screen + Wi-Fi/DNS logs" if self.include_support else "Save screenshot"
+        self.btn = Gtk.Button(label=label)
+        self.btn.connect("clicked", self._on_click)
+        box.pack_start(self.btn, False, False, 0)
+
+        self.status = Gtk.Label(label="")
+        self.status.set_line_wrap(True)
+        self.status.set_max_width_chars(18)
+        self.status.get_style_context().add_class("dim-label")
+        box.pack_start(self.status, False, False, 0)
+
+        self.win.add(box)
+
+    def _on_map(self, *_args) -> None:
+        sw, sh = _screen_size()
+        self.win.move(max(MARGIN_X, sw - WIN_W - MARGIN_X), MARGIN_Y)
+        self.win.set_keep_above(True)
+
+    def _set_status(self, text: str) -> None:
+        GLib.idle_add(self._apply_status, text)
+
+    def _apply_status(self, text: str) -> bool:
+        self.status.set_text(text)
+        return False
+
+    def _on_click(self, _btn: Gtk.Button) -> None:
+        if self.busy:
+            return
+        self.busy = True
+        self.btn.set_sensitive(False)
+        self._set_status("Saving…")
+        threading.Thread(target=self._worker, daemon=True).start()
+
+    def _worker(self) -> None:
+        try:
+            data = _post_capture(self.include_support)
+            if data.get("ok") and data.get("path"):
+                name = os.path.basename(str(data["path"]))
+                if self.include_support and data.get("support_path"):
+                    msg = f"Saved {name} + log"
+                else:
+                    msg = f"Saved {name}"
+                self._set_status(msg)
+            else:
+                err = str(data.get("error") or "Save failed")
+                if len(err) > 80:
+                    err = err[:77] + "…"
+                self._set_status(err)
+        except urllib.error.URLError as e:
+            self._set_status("API not ready")
+            sys.stderr.write(f"bsafe-capture-float: {e}\n")
+        except Exception as e:
+            self._set_status("Save failed")
+            sys.stderr.write(f"bsafe-capture-float: {type(e).__name__}: {e}\n")
+        finally:
+            def done() -> bool:
+                self.busy = False
+                self.btn.set_sensitive(True)
+                return False
+
+            GLib.idle_add(done)
+
+    def run(self) -> None:
+        self.win.show_all()
+        Gtk.main()
+
+
+def main() -> int:
+    if not os.environ.get("DISPLAY"):
+        os.environ["DISPLAY"] = ":0"
+    CaptureFloat().run()
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

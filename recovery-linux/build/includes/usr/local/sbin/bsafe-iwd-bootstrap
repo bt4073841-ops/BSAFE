@@ -1,0 +1,15 @@
+#!/bin/sh
+# Start iwd after bsafe-wifi-driver-probe-once (see unit ordering). bsafe-wifi-ready runs in its own unit.
+set +e
+if command -v systemctl >/dev/null 2>&1; then
+  systemctl reset-failed iwd.service 2>/dev/null || true
+  if ! systemctl is-active --quiet iwd.service 2>/dev/null; then
+    # Never block boot on dbus/iwd activation (Type=dbus can take minutes on live).
+    if command -v timeout >/dev/null 2>&1; then
+      timeout 20 systemctl start --no-block iwd.service 2>/dev/null || true
+    else
+      systemctl start --no-block iwd.service 2>/dev/null || true
+    fi
+  fi
+fi
+exit 0

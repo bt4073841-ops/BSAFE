@@ -264,14 +264,17 @@ static void stage_dirs(const fs::path& repoRoot, fs::path& stageRoot, fs::path& 
 int cmd_repack(const Args& args) {
   RunReport report;
   report.operation = "repack";
-  report.machine = narrow(get_machine_name());
+  report.machine = get_stable_machine_id();
   report.startedUtc = narrow(iso_utc_now());
   auto t0 = std::chrono::steady_clock::now();
+  std::string activityPlan = args.planName.empty() ? "default" : args.planName;
 
   // Notify dashboard: repack starting
   if (!args.repo.empty()) {
+    activityPlan = Recovery::ResolvePrimaryPlanName(fs::path(args.repo), args.planName);
+    report.planName = activityPlan;
     Report::ActivityEvent ae; ae.operation="repack"; ae.status="running";
-    ae.machine=report.machine; ae.timestampUtc=report.startedUtc;
+    ae.machine=report.machine; ae.planName=activityPlan; ae.timestampUtc=report.startedUtc;
     Report::PushActivity(fs::path(args.repo), ae);
   }
 
@@ -279,6 +282,8 @@ int cmd_repack(const Args& args) {
     ConnectIfRequested(args);
     fs::path repoRoot(args.repo);
     if (repoRoot.empty()) throw std::runtime_error(kRepoRequiredMsg);
+    activityPlan = Recovery::ResolvePrimaryPlanName(repoRoot, args.planName);
+    report.planName = activityPlan;
 
     auto escrowUnlock = CmdEscrow::OpenUnlockIfRequested(args, repoRoot);
 
@@ -457,7 +462,7 @@ int cmd_repack(const Args& args) {
       Report::Submit(repoRoot, report);
     }
     { Report::ActivityEvent ae; ae.operation="repack"; ae.status="success";
-      ae.machine=report.machine; ae.timestampUtc=report.finishedUtc;
+      ae.machine=report.machine; ae.planName=activityPlan; ae.timestampUtc=report.finishedUtc;
       ae.bytesProcessed=report.bytesProcessed;
       Report::PushActivity(repoRoot, ae); }
     return 0;
@@ -474,7 +479,8 @@ int cmd_repack(const Args& args) {
       if (!args.repo.empty()) Report::Submit(fs::path(args.repo), report);
     }
     { Report::ActivityEvent ae; ae.operation="repack"; ae.status="failure";
-      ae.machine=report.machine; ae.errorMessage=ex.what(); ae.timestampUtc=report.finishedUtc;
+      ae.machine=report.machine; ae.planName=activityPlan; ae.errorMessage=ex.what();
+      ae.timestampUtc=report.finishedUtc;
       if (!args.repo.empty()) Report::PushActivity(fs::path(args.repo), ae); }
     return 2;
   }

@@ -32,6 +32,14 @@ done < <(sed -n '/^  echo "\//,/^} > \/etc\/bsafe-recovery-manifest.txt/p' "$CHR
 # Scripts referenced by systemd units must be executable in includes.
 for s in \
   usr/local/sbin/bsafe-wifi-ready \
+  usr/local/sbin/bsafe-iwd-bootstrap \
+  usr/local/sbin/bsafe-wifi-driver-probe \
+  usr/local/sbin/bsafe-wifi-driver-probe-once \
+  usr/local/sbin/bsafe-wifi-stack-start \
+  usr/sbin/resolvconf \
+  usr/lib/resolvconf/libc \
+  usr/local/share/bsafe/resolvconf-libc \
+  usr/local/sbin/bsafe-capture-float \
   usr/local/sbin/bsafe-deferred-storage \
   usr/local/sbin/bsafe-deferred-storage-start \
   usr/local/sbin/bsafe-apply-logind-powerkey \
@@ -47,7 +55,23 @@ done
 
 # Boot policy strings in chroot hook.
 grep -q 'mask systemd-networkd.service' "$CHROOT" || { echo "POLICY: chroot must mask systemd-networkd"; errors=$((errors + 1)); }
-grep -q 'systemctl enable iwd.service' "$CHROOT" || { echo "POLICY: chroot must enable iwd"; errors=$((errors + 1)); }
+grep -q 'systemctl enable bsafe-wifi-stack.service' "$CHROOT" || { echo "POLICY: chroot must enable bsafe-wifi-stack"; errors=$((errors + 1)); }
+grep -q 'ProtectSystem=off' "$INCLUDES/etc/systemd/system/iwd.service.d/50-bsafe-resolvconf.conf" 2>/dev/null || {
+  echo "POLICY: iwd drop-in must set ProtectSystem=off (dbus start timeout on live)"
+  errors=$((errors + 1))
+}
+grep -q 'FallbackNameservers=' "$INCLUDES/etc/iwd/main.conf" 2>/dev/null || {
+  echo "POLICY: iwd main.conf should set FallbackNameservers for live DHCP gaps"
+  errors=$((errors + 1))
+}
+check "$INCLUDES/etc/systemd/system/systemd-modules-load.service.d/bsafe-timeout.conf"
+check "$INCLUDES/etc/resolvconf/resolv.conf.d/head"
+check "$INCLUDES/etc/resolvconf.conf"
+check "$INCLUDES/usr/lib/resolvconf/libc"
+grep -q 'mask ufw.service' "$CHROOT" 2>/dev/null || {
+  echo "POLICY: chroot must mask ufw (no inbound firewall on recovery live)"
+  errors=$((errors + 1))
+}
 grep -q 'Do NOT enable systemd-networkd' "$CHROOT" || { echo "POLICY: chroot must document no networkd enable"; errors=$((errors + 1)); }
 
 if [ "$errors" -ne 0 ]; then

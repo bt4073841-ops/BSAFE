@@ -5,6 +5,7 @@
 
 #include "../../bsafe/src/bsafe_common.h"
 #include "../../bsafe/src/bsafe_format.h"
+#include "../../bsafe/src/args.h"
 #include "../../bsafe/src/bsafe_license.h"
 #include "../../bsafe/src/bsafe_recovery.h"
 #include "../../bsafe/src/bsafe_report.h"
@@ -514,6 +515,18 @@ LicensePolicySnapshot GetLicensePolicy(const std::wstring& repo) {
   return s;
 }
 
+bool IsLicenseEnforcementPassing(const std::wstring& repo, std::string* outError) {
+  if (outError) outError->clear();
+  Args a{};
+  a.cmd = "backup";
+  if (!repo.empty()) a.repo = repo;
+  std::string err;
+  License::Policy pol;
+  const bool ok = License::EnforceCommandPolicy(a, err, &pol);
+  if (!ok && outError) *outError = err;
+  return ok;
+}
+
 bool IsLicenseRefreshDue(const std::wstring& repo) {
   return License::IsRefreshDue(fs::path(repo));
 }
@@ -709,6 +722,54 @@ ExecResult PlanList(const std::wstring& repo) {
   }
   r.exitCode = 0;
   r.output = o.str();
+  return r;
+}
+
+ExecResult PlanDelete(const std::wstring& repo, const std::wstring& name) {
+  ExecResult r;
+  fs::path repoRoot(repo);
+  if (repoRoot.empty()) {
+    r.exitCode = 2;
+    r.error = "repo path is required.";
+    return r;
+  }
+  std::string planName = narrow_utf8(name);
+  if (planName.empty()) {
+    r.exitCode = 2;
+    r.error = "plan name is required.";
+    return r;
+  }
+  if (!EnsureRepoConnected(repo)) {
+    r.exitCode = 2;
+    r.error =
+        "Cannot reach the repo path. For a network share (UNC), set destination credentials first, then try again.";
+    return r;
+  }
+  if (!Recovery::PlanExistsInRepo(repoRoot, planName)) {
+    r.exitCode = 2;
+    r.error = "Plan \"" + planName + "\" was not found in this repo.";
+    return r;
+  }
+  if (!Recovery::DeletePlanFromRepo(repoRoot, planName)) {
+    r.exitCode = 2;
+    std::string xml;
+    const bool canRead = Recovery::ReadRepoDatabaseXml(repoRoot, xml);
+    if (!canRead) {
+      if (IsRepoEncrypted(repoRoot)) {
+        r.error =
+            "Cannot update encrypted repo database. Ensure the repo encryption password is stored on this agent.";
+      } else {
+        r.error =
+            "Cannot update repo database (bsafe.bst). Check path access, permissions, and that no other backup is using this repo.";
+      }
+    } else {
+      r.error =
+          "Could not remove plan from repo database. Another process may be holding the repo lock; wait for any backup to finish and try again.";
+    }
+    return r;
+  }
+  r.exitCode = 0;
+  r.output = "Deleted plan \"" + planName + "\".";
   return r;
 }
 

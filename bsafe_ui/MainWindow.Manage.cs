@@ -1301,12 +1301,18 @@ public partial class MainWindow
             return;
         }
 
-        // Scheduled refresh can fail when the licensing server is offline while the
-        // cached entitlement is still valid (7-day grace). Do not show "not active".
+        // Refresh may fail offline while grace still allows backups; service sets
+        // license_state from the same enforcement gate backup uses (not allowExpired cache).
         if (verb == "license_refresh" && !ok)
         {
             var refreshState = GetField(resp, "license_state")?.Trim().ToLowerInvariant();
-            if (refreshState == "active" || GetField(resp, "license_activated") == "1")
+            if (!string.IsNullOrWhiteSpace(refreshState) && refreshState != "active")
+            {
+                ApplyLicenseStatusVisual(refreshState);
+                UpdateLicensePlanDisplay(resp);
+                return;
+            }
+            if (refreshState == "active" || GetField(resp, "license_backups_allowed") == "1")
             {
                 ApplyLicenseStatusVisual("active");
                 UpdateLicensePlanDisplay(resp);

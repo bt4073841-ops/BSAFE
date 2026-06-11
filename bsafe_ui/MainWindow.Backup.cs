@@ -1650,7 +1650,10 @@ public partial class MainWindow
             var resp = await LocalIpcClient.RequestAsync(req);
             var ok = string.Equals(GetField(resp, "ok"), "1", StringComparison.Ordinal);
             var message = GetField(resp, "message") ?? "";
+            var output = GetField(resp, "output") ?? "";
             AppendOutput($"[{DateTime.Now:T}] [plan_delete] {(ok ? "OK" : "ERROR")} {message}");
+            if (!ok && !string.IsNullOrWhiteSpace(output))
+                AppendOutput($"[{DateTime.Now:T}] [plan_delete] {output.Trim()}");
             if (ok)
             {
                 var removedIndex = -1;
@@ -1685,7 +1688,10 @@ public partial class MainWindow
             else
             {
                 _statusText.Text = "Delete failed. Check Logs.";
-                ShowFeedbackOnDispatcher(!string.IsNullOrWhiteSpace(message) ? message : "Plan delete failed. Check the Logs tab for details.", true);
+                var feedback = !string.IsNullOrWhiteSpace(message) && !string.Equals(message, "plan delete failed", StringComparison.OrdinalIgnoreCase)
+                    ? message
+                    : FirstNonEmptyLine(output) ?? "Plan delete failed. Check the Logs tab for details.";
+                ShowFeedbackOnDispatcher(feedback, true);
             }
         }
         catch (Exception ex)
@@ -2536,5 +2542,16 @@ public partial class MainWindow
             _statusText.Text = "Save failed: " + ex.Message;
             ShowFeedbackOnDispatcher("Plan save failed: " + ex.Message, true);
         }
+    }
+
+    private static string? FirstNonEmptyLine(string text)
+    {
+        if (string.IsNullOrWhiteSpace(text)) return null;
+        foreach (var line in text.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries))
+        {
+            var trimmed = line.Trim();
+            if (!string.IsNullOrWhiteSpace(trimmed)) return trimmed;
+        }
+        return null;
     }
 }

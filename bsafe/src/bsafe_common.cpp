@@ -1,6 +1,9 @@
 #include "bsafe_common.h"
 #include "bsafe_log.h"
 
+#include <windows.h>
+#include <winnetwk.h>
+
 #include <chrono>
 #include <cwchar>
 #include <mutex>
@@ -143,7 +146,7 @@ std::string get_stable_machine_id() {
   std::lock_guard<std::mutex> lock(mtx);
   if (!cached.empty()) return cached;
 
-  std::string protectedB64 = read_reg_sz(L"MachineIdProtected");
+  const std::string protectedB64 = read_reg_sz(L"MachineIdProtected");
   if (!protectedB64.empty()) {
     std::vector<uint8_t> raw = b64_decode(protectedB64);
     if (!raw.empty()) {
@@ -156,8 +159,13 @@ std::string get_stable_machine_id() {
         if (looks_uuid(p)) { cached = p; return cached; }
       }
     }
+    Log::Warn("machine-id",
+              "MachineIdProtected is present but could not be decrypted; not using NetBIOS fallback");
+    const std::string plain = read_reg_sz(L"MachineIdPlain");
+    if (looks_uuid(plain)) { cached = plain; return cached; }
+    return cached;
   }
-  std::string plain = read_reg_sz(L"MachineIdPlain");
+  const std::string plain = read_reg_sz(L"MachineIdPlain");
   if (looks_uuid(plain)) { cached = plain; return cached; }
   cached = narrow(get_machine_name());
   return cached;
@@ -175,6 +183,31 @@ void ensure_parent_dir(const fs::path& p) {
 
 bool IsUncPath(const std::wstring& path) {
   return path.size() >= 2 && path[0] == L'\\' && path[1] == L'\\';
+}
+
+static std::wstring drive_root_from_path(const std::wstring& path) {
+  if (path.size() >= 2 && path[1] == L':') return path.substr(0, 2) + L"\\";
+  return {};
+}
+
+bool IsRemoteRepoPath(const std::wstring& path) {
+  if (IsUncPath(path)) return true;
+  const std::wstring root = drive_root_from_path(path);
+  if (root.empty()) return false;
+  return GetDriveTypeW(root.c_str()) == DRIVE_REMOTE;
+}
+
+std::wstring RepoShareRoot(const std::wstring& path) {
+  if (IsUncPath(path)) return UncShareRoot(path);
+  const std::wstring root = drive_root_from_path(path);
+  if (root.empty() || GetDriveTypeW(root.c_str()) != DRIVE_REMOTE) return {};
+  wchar_t remote[1024]{};
+  DWORD size = (DWORD)(sizeof(remote) / sizeof(remote[0]));
+  const DWORD err = WNetGetConnectionW(root.c_str(), remote, &size);
+  if (err != NO_ERROR || remote[0] == L'\0') return {};
+  std::wstring s(remote);
+  while (s.size() > 1 && (s.back() == L'\\' || s.back() == L'/')) s.pop_back();
+  return s;
 }
 
 std::string NormalizeUncPath(const std::string& path) {

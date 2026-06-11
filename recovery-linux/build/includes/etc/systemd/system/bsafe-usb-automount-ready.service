@@ -14,7 +14,8 @@ DefaultDependencies=no
 Type=oneshot
 RemainAfterExit=yes
 ExecStart=/bin/touch /run/bsafe-usb-automount-enabled
-ExecStart=/usr/bin/udevadm trigger --subsystem-match=block --action=change
+# Defer block re-trigger so we do not refill the udev queue while LightDM starts X.
+ExecStart=/bin/sh -c 'nohup sh -c "sleep 25; udevadm trigger --subsystem-match=block --action=change" >/dev/null 2>&1 &'
 
 [Install]
 WantedBy=multi-user.target

@@ -1172,7 +1172,7 @@ int cmd_restore(const Args& args) {
 
   RunReport report;
   report.operation = "restore";
-  report.machine = narrow(get_machine_name());
+  report.machine = get_stable_machine_id();
   report.volume = narrow(args.volume);
   report.startedUtc = narrow(iso_utc_now());
   auto t0 = std::chrono::steady_clock::now();

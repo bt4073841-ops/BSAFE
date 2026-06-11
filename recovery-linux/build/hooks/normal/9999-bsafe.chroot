@@ -29,6 +29,7 @@ echo "9999-bsafe.chroot: ensured /etc/network (stub if needed)" >&2
 
 chmod 0755 /usr/local/sbin/bsafe-openbox-autostart 2>/dev/null || true
 chmod 0755 /usr/local/sbin/bsafe-kiosk-shell 2>/dev/null || true
+chmod 0755 /usr/local/sbin/bsafe-capture-float 2>/dev/null || true
 chmod 0755 /usr/local/sbin/bsafe-boot-milestones.sh 2>/dev/null || true
 chmod 0755 /usr/local/sbin/bsafe-wait-recovery-web.sh 2>/dev/null || true
 chmod 0755 /usr/local/sbin/bsafe-nodm-xsession 2>/dev/null || true
@@ -47,6 +48,11 @@ chmod 0755 /usr/local/sbin/bsafe-usb-automount 2>/dev/null || true
 chmod 0755 /usr/local/sbin/bsafe-deferred-storage 2>/dev/null || true
 chmod 0755 /usr/local/sbin/bsafe-deferred-storage-start 2>/dev/null || true
 chmod 0755 /usr/local/sbin/bsafe-wifi-ready 2>/dev/null || true
+chmod 0755 /usr/local/sbin/bsafe-wifi-stack-start 2>/dev/null || true
+chmod 0755 /usr/local/sbin/bsafe-iwd-bootstrap 2>/dev/null || true
+chmod 0755 /usr/local/sbin/bsafe-wifi-driver-probe 2>/dev/null || true
+chmod 0755 /usr/local/sbin/bsafe-wifi-driver-probe-once 2>/dev/null || true
+chmod 0755 /usr/sbin/resolvconf /usr/lib/resolvconf/libc /usr/local/share/bsafe/resolvconf-libc 2>/dev/null || true
 chmod 0755 /usr/local/sbin/bsafe-touchpad-enable 2>/dev/null || true
 chmod 0755 /usr/local/sbin/bsafe-apply-logind-powerkey 2>/dev/null || true
 chmod 0755 /usr/local/sbin/bsafe-wifi-status 2>/dev/null || true
@@ -78,20 +84,29 @@ for f in \
   /etc/systemd/system/bsafe-usb-automount-ready.service \
   /etc/systemd/system/bsafe-deferred-storage.service \
   /etc/systemd/system/bsafe-wifi-ready.service \
+  /etc/systemd/system/bsafe-wifi-stack.service \
+  /etc/systemd/system/bsafe-iwd-bootstrap.service \
+  /etc/systemd/system/bsafe-wifi-driver-probe.service \
   /etc/systemd/system/bsafe-touchpad-enable.service \
   /etc/systemd/system/bsafe-apply-logind-powerkey.service \
+  /etc/systemd/system/plymouth-quit.service \
+  /etc/systemd/system/plymouth-quit-wait.service \
   /etc/systemd/system/iwd.service.d/50-bsafe-resolvconf.conf \
   /etc/systemd/system/lightdm.service.d/bsafe-after-web.conf \
-  /etc/systemd/system/lightdm.service.d/bsafe-powerkey.conf; do
+  /etc/systemd/system/lightdm.service.d/bsafe-powerkey.conf \
+  /etc/systemd/system/systemd-modules-load.service.d/bsafe-timeout.conf; do
   [ -f "$f" ] && chmod 0644 "$f"
 done
+chmod 0755 /usr/local/sbin/bsafe-apply-logind-powerkey 2>/dev/null || true
 [ -f /etc/udev/rules.d/99-bsafe-usb-automount.rules ] && chmod 0644 /etc/udev/rules.d/99-bsafe-usb-automount.rules
 [ -f /etc/udev/rules.d/99-bsafe-input-hotplug.rules ] && chmod 0644 /etc/udev/rules.d/99-bsafe-input-hotplug.rules
 [ -f /etc/udev/udev.conf.d/99-bsafe-event-timeout.conf ] && chmod 0644 /etc/udev/udev.conf.d/99-bsafe-event-timeout.conf
 [ -f /etc/modprobe.d/bsafe-laptop-compat.conf ] && chmod 0644 /etc/modprobe.d/bsafe-laptop-compat.conf
 [ -f /etc/modprobe.d/bsafe-nvme-boot.conf ] && chmod 0644 /etc/modprobe.d/bsafe-nvme-boot.conf
+[ -f /etc/modprobe.d/bsafe-wifi-pci.conf ] && chmod 0644 /etc/modprobe.d/bsafe-wifi-pci.conf
 [ -f /etc/modprobe.d/bsafe-touchpad.conf ] && chmod 0644 /etc/modprobe.d/bsafe-touchpad.conf
-[ -f /etc/modules-load.d/bsafe-touchpad.conf ] && chmod 0644 /etc/modules-load.d/bsafe-touchpad.conf
+[ -f /etc/systemd/system/systemd-modules-load.service.d/bsafe-timeout.conf ] && \
+  chmod 0644 /etc/systemd/system/systemd-modules-load.service.d/bsafe-timeout.conf
 [ -f /etc/X11/xorg.conf.d/70-bsafe-touchpad.conf ] && chmod 0644 /etc/X11/xorg.conf.d/70-bsafe-touchpad.conf
 [ -f /etc/initramfs-tools/conf.d/zz-bsafe-fast-initramfs.conf ] && chmod 0644 /etc/initramfs-tools/conf.d/zz-bsafe-fast-initramfs.conf
 [ -f /etc/initramfs-tools/modules ] && chmod 0644 /etc/initramfs-tools/modules
@@ -107,8 +122,13 @@ for f in \
   /etc/systemd/system/bsafe-usb-automount-ready.service \
   /etc/systemd/system/bsafe-deferred-storage.service \
   /etc/systemd/system/bsafe-wifi-ready.service \
+  /etc/systemd/system/bsafe-wifi-stack.service \
+  /etc/systemd/system/bsafe-iwd-bootstrap.service \
+  /etc/systemd/system/bsafe-wifi-driver-probe.service \
   /etc/systemd/system/bsafe-touchpad-enable.service \
   /etc/systemd/system/bsafe-apply-logind-powerkey.service \
+  /etc/systemd/system/plymouth-quit.service \
+  /etc/systemd/system/plymouth-quit-wait.service \
   /etc/systemd/system/iwd.service.d/50-bsafe-resolvconf.conf \
   /etc/systemd/system/lightdm.service.d/bsafe-after-web.conf \
   /etc/systemd/system/lightdm.service.d/bsafe-powerkey.conf \
@@ -122,24 +142,33 @@ for f in \
   /usr/local/sbin/bsafe-deferred-storage-start \
   /etc/modprobe.d/bsafe-laptop-compat.conf \
   /etc/modprobe.d/bsafe-nvme-boot.conf \
+  /etc/modprobe.d/bsafe-wifi-pci.conf \
   /etc/modprobe.d/bsafe-touchpad.conf \
-  /etc/modules-load.d/bsafe-touchpad.conf \
+  /etc/systemd/system/systemd-modules-load.service.d/bsafe-timeout.conf \
   /etc/X11/xorg.conf.d/70-bsafe-touchpad.conf \
   /etc/initramfs-tools/conf.d/zz-bsafe-fast-initramfs.conf \
   /etc/initramfs-tools/modules \
   /etc/initramfs-tools/hooks/bsafe-live-rootfs \
   /usr/local/sbin/bsafe-deferred-storage \
   /usr/local/sbin/bsafe-wifi-ready \
+  /usr/local/sbin/bsafe-wifi-stack-start \
+  /usr/local/sbin/bsafe-iwd-bootstrap \
+  /usr/local/sbin/bsafe-wifi-driver-probe \
+  /usr/local/sbin/bsafe-wifi-driver-probe-once \
   /usr/local/sbin/bsafe-touchpad-enable \
   /usr/local/sbin/bsafe-usb-automount \
   /usr/local/sbin/bsafe-wait-recovery-web.sh \
   /usr/local/sbin/bsafe-boot-milestones.sh \
   /usr/local/sbin/bsafe-openbox-autostart \
   /usr/local/sbin/bsafe-kiosk-shell \
+  /usr/local/sbin/bsafe-capture-float \
   /usr/local/sbin/bsafe-nodm-xsession \
   /usr/local/sbin/bsafe-lightdm-session \
   /usr/local/sbin/bsafe-x-session-setup \
-  /usr/bin/bsafe-diag; do
+  /usr/bin/bsafe-diag \
+  /usr/sbin/resolvconf \
+  /usr/lib/resolvconf/libc \
+  /usr/local/share/bsafe/resolvconf-libc; do
   [ -f "$f" ] && sed -i 's/\r$//' "$f" 2>/dev/null || true
 done
 [ -f /etc/lightdm/lightdm.conf.d/70-bsafe-autologin.conf ] && chmod 0644 /etc/lightdm/lightdm.conf.d/70-bsafe-autologin.conf
@@ -152,6 +181,9 @@ if [ -f /etc/iwd/main.conf ]; then
   sed -i 's/\r$//' /etc/iwd/main.conf 2>/dev/null || true
   chmod 0644 /etc/iwd/main.conf 2>/dev/null || true
 fi
+[ -f /etc/resolvconf/resolv.conf.d/head ] && sed -i 's/\r$//' /etc/resolvconf/resolv.conf.d/head 2>/dev/null || true
+[ -f /etc/resolvconf/resolv.conf.d/head ] && chmod 0644 /etc/resolvconf/resolv.conf.d/head 2>/dev/null || true
+[ -f /etc/bsafe-recovery-capture.conf ] && chmod 0644 /etc/bsafe-recovery-capture.conf
 # Match WinPE-style Openbox chrome (usr/share/themes/Bsafe). The shipped rc.xml under
 # config/includes already declares <name>Bsafe</name>, the WinPE 1040x620 window rules,
 # and kiosk-escape keybindings. The block here only does post-build hardening that has
@@ -294,11 +326,15 @@ PLYMOUTHDCF
       update-alternatives --set default.plymouth "$BSPLY" 2>/dev/null || true
     fi
   fi
-  # Prevent systemd from auto-quitting Plymouth before X paints the BSAFE root splash.
-  # bsafe-x-session-setup calls "plymouth quit" after feh so there is no OEM-logo gap.
-  mkdir -p /etc/systemd/system
+  # Stub plymouth-quit units: satisfy LightDM/graphical.target ordering without killing Plymouth.
+  # (/dev/null masks left graphical.target waiting forever on the BSAFE spinner.)
   for u in plymouth-quit plymouth-quit-wait; do
-    ln -sf /dev/null "/etc/systemd/system/${u}.service"
+    if [ -f "/etc/systemd/system/${u}.service" ]; then
+      chmod 0644 "/etc/systemd/system/${u}.service"
+      sed -i 's/\r$//' "/etc/systemd/system/${u}.service" 2>/dev/null || true
+    else
+      echo "9999-bsafe.chroot: WARNING: missing stub /etc/systemd/system/${u}.service" >&2
+    fi
   done
 else
   echo "9999-bsafe.chroot: NOTE: $THEME_DIR incomplete; Plymouth theme not configured" >&2
@@ -372,6 +408,7 @@ printf '%s\n' "BSAFE recovery Linux live image. Expect: /usr/bin/bsafe-recovery 
   echo "/etc/udev/udev.conf.d/99-bsafe-event-timeout.conf"
   echo "/etc/modprobe.d/bsafe-laptop-compat.conf"
   echo "/etc/modprobe.d/bsafe-nvme-boot.conf"
+  echo "/etc/modprobe.d/bsafe-wifi-pci.conf"
   echo "/etc/initramfs-tools/conf.d/zz-bsafe-fast-initramfs.conf"
   echo "/etc/initramfs-tools/modules"
   echo "/etc/initramfs-tools/hooks/bsafe-live-rootfs"
@@ -379,19 +416,36 @@ printf '%s\n' "BSAFE recovery Linux live image. Expect: /usr/bin/bsafe-recovery 
   echo "/etc/systemd/system/bsafe-usb-automount-ready.service"
   echo "/etc/systemd/system/bsafe-deferred-storage.service"
   echo "/usr/local/sbin/bsafe-deferred-storage"
-  echo "/etc/systemd/system/bsafe-wifi-ready.service"
   echo "/usr/local/sbin/bsafe-wifi-ready"
+  echo "/etc/systemd/system/bsafe-wifi-stack.service"
+  echo "/usr/local/sbin/bsafe-wifi-stack-start"
+  echo "/etc/systemd/system/bsafe-iwd-bootstrap.service"
+  echo "/usr/local/sbin/bsafe-iwd-bootstrap"
+  echo "/etc/systemd/system/bsafe-wifi-driver-probe.service"
+  echo "/usr/local/sbin/bsafe-wifi-driver-probe"
+  echo "/usr/local/sbin/bsafe-wifi-driver-probe-once"
   echo "/etc/systemd/system/iwd.service.d/50-bsafe-resolvconf.conf"
+  echo "/etc/iwd/main.conf"
+  echo "/etc/resolvconf/resolv.conf.d/head"
+  echo "/etc/systemd/system/systemd-modules-load.service.d/bsafe-timeout.conf"
   echo "/etc/systemd/system/bsafe-apply-logind-powerkey.service"
   echo "/usr/local/sbin/bsafe-apply-logind-powerkey"
   echo "/etc/systemd/system/lightdm.service.d/bsafe-powerkey.conf"
   echo "/etc/systemd/system/bsafe-touchpad-enable.service"
   echo "/usr/local/sbin/bsafe-touchpad-enable"
+  echo "/etc/systemd/system/plymouth-quit.service"
+  echo "/etc/systemd/system/plymouth-quit-wait.service"
   echo "/usr/local/sbin/bsafe-usb-automount"
   echo "/usr/local/sbin/bsafe-wifi-status"
   echo "/usr/bin/bsafe-diag"
+  echo "/usr/sbin/resolvconf"
+  echo "/usr/lib/resolvconf/libc"
+  echo "/etc/resolvconf.conf"
+  echo "/usr/local/share/bsafe/resolvconf-libc"
   echo "/opt/bsafe-recovery-web/server.py"
   echo "/etc/bsafe-recovery-live"
+  echo "/etc/bsafe-recovery-capture.conf"
+  echo "/usr/local/sbin/bsafe-capture-float"
   echo "/etc/bsafe-recovery-manifest.txt"
   echo "/etc/systemd/system/bsafe-recovery-web.service"
   echo "/etc/systemd/system/bsafe-graphical-vt.service"
@@ -475,8 +529,61 @@ chmod 0644 /var/lib/AccountsService/users/user
 # Suspend targets masked so a mis-routed power key cannot sleep instead of poweroff.
 systemctl mask sleep.target suspend.target hibernate.target hybrid-sleep.target 2>/dev/null || true
 
+# RTL8852CE and other laptop Wi-Fi chips often live in linux-modules-extra-<kernel version>.
+if command -v apt-get >/dev/null 2>&1; then
+  kver=$(ls -1 /lib/modules 2>/dev/null | LC_ALL=C sort -V | tail -1)
+  if [ -n "$kver" ]; then
+    extra_pkg="linux-modules-extra-${kver}"
+    if apt-cache show "$extra_pkg" >/dev/null 2>&1; then
+      echo "9999-bsafe.chroot: installing $extra_pkg (Wi-Fi drivers e.g. rtw89_8852ce)" >&2
+      if DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends "$extra_pkg"; then
+        _wifi_mod_ok=0
+        if modinfo -k "$kver" rtw89_8852ce >/dev/null 2>&1; then
+          _wifi_mod_ok=1
+        elif find "/lib/modules/$kver" -name 'rtw89_8852ce.ko*' 2>/dev/null | grep -q .; then
+          _wifi_mod_ok=1
+        fi
+        if [ "$_wifi_mod_ok" = 1 ]; then
+          echo "9999-bsafe.chroot: verified rtw89_8852ce present for kernel $kver" >&2
+        else
+          echo "9999-bsafe.chroot: WARNING: rtw89_8852ce not found after $extra_pkg (RTL8852CE Wi-Fi may fail on target laptop)" >&2
+        fi
+      else
+        echo "9999-bsafe.chroot: WARNING: $extra_pkg install failed (RTL8852CE Wi-Fi may fail)" >&2
+      fi
+    else
+      echo "9999-bsafe.chroot: NOTE: $extra_pkg not in archive" >&2
+    fi
+  fi
+  # iwd uses our /usr/sbin/resolvconf (includes); purge apt's systemd-resolved if it was pulled in.
+  if dpkg-query -W -f='${Status}' systemd-resolved 2>/dev/null | grep -q 'install ok installed'; then
+    echo "9999-bsafe.chroot: removing systemd-resolved (use BSAFE resolvconf + iwd)" >&2
+    DEBIAN_FRONTEND=noninteractive apt-get remove -y systemd-resolved 2>/dev/null || true
+  fi
+fi
+chmod 0755 /usr/sbin/resolvconf /usr/lib/resolvconf/libc /usr/local/share/bsafe/resolvconf-libc 2>/dev/null || true
+
+# systemd-modules-load runs before sysinit; heavy modules (i2c_hid, nvme, Wi-Fi) block HP boot for minutes.
+rm -f /etc/modules-load.d/bsafe-touchpad.conf /etc/modules-load.d/bsafe-wifi.conf 2>/dev/null || true
+for _mld in /etc/modules-load.d /usr/lib/modules-load.d; do
+  [ -d "$_mld" ] || continue
+  for _mlf in "$_mld"/*.conf; do
+    [ -f "$_mlf" ] || continue
+    if grep -qE '^[[:space:]]*(i2c_hid|i2c_hid_acpi|nvme|nvme_core|vmd|hid_multitouch|rtw89|iwlwifi|mt7921|cfg80211|mac80211)[[:space:]]*$' "$_mlf" 2>/dev/null; then
+      echo "9999-bsafe.chroot: removing modules-load $(basename "$_mlf") (load via bsafe-* scripts instead)" >&2
+      rm -f "$_mlf"
+    fi
+  done
+done
+
 # iwd owns Wi-Fi; mask units that block multi-user.target or fight iwd on wlan*.
 systemctl disable networking.service 2>/dev/null || true
+systemctl mask connman.service 2>/dev/null || true
+systemctl disable connman.service 2>/dev/null || true
+if command -v apt-get >/dev/null 2>&1 && dpkg-query -W -f='${Status}' connman 2>/dev/null | grep -q 'install ok installed'; then
+  echo "9999-bsafe.chroot: purging connman (conflicts with iwd on recovery live)" >&2
+  DEBIAN_FRONTEND=noninteractive apt-get purge -y connman 2>/dev/null || true
+fi
 systemctl mask NetworkManager.service 2>/dev/null || true
 systemctl disable systemd-networkd.service 2>/dev/null || true
 systemctl mask systemd-networkd.service 2>/dev/null || true
@@ -484,6 +591,14 @@ systemctl mask systemd-networkd.socket 2>/dev/null || true
 systemctl mask systemd-networkd-wait-online.service 2>/dev/null || true
 systemctl mask systemd-networkd-wait-online@.service 2>/dev/null || true
 systemctl mask systemd-resolved.service 2>/dev/null || true
+# No inbound firewall on recovery live (old laptop bundle blocked DHCP/DNS and SMB).
+systemctl disable ufw.service 2>/dev/null || true
+systemctl mask ufw.service 2>/dev/null || true
+systemctl mask nftables.service 2>/dev/null || true
+if command -v apt-get >/dev/null 2>&1 && dpkg-query -W -f='${Status}' ufw 2>/dev/null | grep -q 'install ok installed'; then
+  echo "9999-bsafe.chroot: purging ufw (not used on recovery live)" >&2
+  DEBIAN_FRONTEND=noninteractive apt-get purge -y ufw 2>/dev/null || true
+fi
 systemctl disable systemd-timesyncd.service 2>/dev/null || true
 systemctl mask systemd-timesyncd.service 2>/dev/null || true
 systemctl mask systemd-timesyncd.socket 2>/dev/null || true
@@ -498,14 +613,26 @@ for _remote in ssh.service ssh.socket sshd.service sshd.socket \
   systemctl mask "$_remote" 2>/dev/null || true
 done
 
-# Boot order: udev-safe USB automount, Wi-Fi prep, iwd, deferred NVMe (background), then recovery UI.
-# Do NOT enable systemd-networkd here (conflicts with iwd DHCP on laptops; caused Wi-Fi regressions).
-systemctl enable bsafe-apply-logind-powerkey.service 2>/dev/null || true
+# Boot order: USB automount gate, unified Wi-Fi stack (driver then iwd), deferred NVMe, recovery UI.
 systemctl enable bsafe-usb-automount-ready.service
-systemctl enable bsafe-wifi-ready.service 2>/dev/null || true
-systemctl enable iwd.service
+systemctl enable bsafe-wifi-stack.service 2>/dev/null || true
+systemctl disable bsafe-wifi-ready.service 2>/dev/null || true
+systemctl disable bsafe-wifi-driver-probe.service 2>/dev/null || true
+systemctl disable bsafe-iwd-bootstrap.service 2>/dev/null || true
+systemctl disable iwd.service 2>/dev/null || true
 systemctl enable bsafe-deferred-storage.service 2>/dev/null || true
-systemctl enable bsafe-touchpad-enable.service 2>/dev/null || true
+if getent passwd iwd >/dev/null 2>&1; then
+  install -d -o iwd -g iwd -m 0755 /var/lib/iwd /run/iwd 2>/dev/null || true
+else
+  echo "9999-bsafe.chroot: WARNING: iwd system user missing; enterprise Wi-Fi profiles may fail" >&2
+fi
+if command -v apt-mark >/dev/null 2>&1; then
+  apt-mark manual linux-firmware 2>/dev/null || true
+fi
+# Touchpad: x-session-setup only (avoid duplicate udev/modprobe at multi-user).
+systemctl disable bsafe-touchpad-enable.service 2>/dev/null || true
+# Logind power key: LightDM ExecStartPost only.
+systemctl disable bsafe-apply-logind-powerkey.service 2>/dev/null || true
 systemctl enable bsafe-recovery-web.service
 systemctl enable bsafe-gui-teardown.service
 

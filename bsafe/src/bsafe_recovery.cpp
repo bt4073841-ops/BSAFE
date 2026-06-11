@@ -1531,6 +1531,37 @@ bool ReadEffectiveRepoRetention(const fs::path& repoRoot, uint32_t& keepDaysOut,
   return pick_plan_values_for_repo_retention(plans, keepDaysOut, keepLatestOut);
 }
 
+static bool pick_primary_plan_name(const std::vector<BackupPlan>& plans, std::string& nameOut) {
+  if (plans.empty()) return false;
+  if (plans.size() == 1) {
+    nameOut = plans[0].name;
+    return true;
+  }
+  for (const auto& p : plans) {
+    if (p.name == "default") {
+      nameOut = "default";
+      return true;
+    }
+  }
+  for (const auto& p : plans) {
+    if (p.enabled) {
+      nameOut = p.name;
+      return true;
+    }
+  }
+  nameOut = plans[0].name;
+  return true;
+}
+
+std::string ResolvePrimaryPlanName(const fs::path& repoRoot, const std::string& explicitPlan) {
+  if (!explicitPlan.empty()) return explicitPlan;
+  std::vector<BackupPlan> plans;
+  if (!ListPlansFromRepo(repoRoot, plans)) return "default";
+  std::string name = "default";
+  (void)pick_primary_plan_name(plans, name);
+  return name;
+}
+
 // Keeps <retention> aligned with the same plan ordering gc uses when <retention> is absent (see pick_plan_values...).
 static void sync_repo_retention_with_plans_best_effort(const fs::path& repoRoot) {
   std::vector<BackupPlan> plans;
@@ -1621,11 +1652,19 @@ bool DeletePlanFromRepo(const fs::path& repoRoot, const std::string& planName) {
     const std::string closeTag = "</plans>";
     size_t before = xml.find(openTag);
     size_t after = xml.find(closeTag, before == std::string::npos ? 0 : before);
-    if (before == std::string::npos || after == std::string::npos) return false;
-    after += closeTag.size();
-    if (after < xml.size() && xml[after] == '\n') ++after;
-    xml = xml.substr(0, before) + plansXml + xml.substr(after);
-    return true;
+    if (before != std::string::npos && after != std::string::npos) {
+      after += closeTag.size();
+      if (after < xml.size() && xml[after] == '\n') ++after;
+      xml = xml.substr(0, before) + plansXml + xml.substr(after);
+      return true;
+    }
+    if (!plansXml.empty()) {
+      size_t end = xml.rfind("</bsafe>");
+      if (end == std::string::npos) return false;
+      xml = xml.substr(0, end) + plansXml + xml.substr(end);
+      return true;
+    }
+    return false;
   })) return false;
   sync_repo_retention_with_plans_best_effort(repoRoot);
   return true;
@@ -1932,8 +1971,8 @@ bool GetCredentialsForRepoPath(const std::wstring& repoPath, std::wstring& outUs
 
 bool ConnectUncRepoIfNeeded(const fs::path& repoRoot) {
   std::wstring p = repoRoot.wstring();
-  if (!IsUncPath(p)) return true;
-  std::wstring shareRoot = UncShareRoot(p);
+  if (!IsRemoteRepoPath(p)) return true;
+  std::wstring shareRoot = RepoShareRoot(p);
   if (shareRoot.empty()) return true;
   // If we are already connected (e.g. ResolveRepoAndConnect connected earlier in this process), skip credential lookup.
   WIN32_FILE_ATTRIBUTE_DATA fa{};

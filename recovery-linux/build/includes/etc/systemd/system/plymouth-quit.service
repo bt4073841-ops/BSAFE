@@ -1,0 +1,12 @@
+[Unit]
+Description=BSAFE stub plymouth-quit (real quit runs from bsafe-x-session-setup)
+# Stock LightDM and graphical.target After=/Wants= plymouth-quit. Masking to /dev/null
+# leaves those jobs unsatisfied and the BSAFE Plymouth spinner never hands off to X.
+DefaultDependencies=no
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/bin/true
+
+[Install]

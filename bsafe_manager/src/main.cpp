@@ -665,6 +665,30 @@ static std::string jget_str(const std::string& j, const char* key) {
   return "";
 }
 
+// Replace or insert a JSON string field (refresh agent label/os/version from heartbeat).
+static std::string jset_str(const std::string& j, const char* key, const std::string& value) {
+  const std::string needle = std::string("\"") + key + "\"";
+  const std::string escaped = json_escape(value);
+  size_t pos = j.find(needle);
+  if (pos != std::string::npos) {
+    size_t col = j.find(':', pos + needle.size());
+    if (col == std::string::npos) return j;
+    size_t vstart = j.find('"', col + 1);
+    if (vstart == std::string::npos) return j;
+    size_t vend = vstart + 1;
+    while (vend < j.size()) {
+      if (j[vend] == '\\') { vend += 2; continue; }
+      if (j[vend] == '"') break;
+      ++vend;
+    }
+    if (vend >= j.size()) return j;
+    return j.substr(0, vstart + 1) + escaped + j.substr(vend);
+  }
+  size_t end = j.rfind('}');
+  if (end == std::string::npos) return j;
+  return j.substr(0, end) + ",\"" + key + "\":\"" + escaped + "\"" + j.substr(end);
+}
+
 static uint64_t jget_u64(const std::string& j, const char* key) {
   std::string needle = std::string("\"") + key + "\"";
   size_t pos = 0;
@@ -4836,6 +4860,9 @@ static bool looks_uuid_machine_id(const std::string& s) {
 
 static bool machine_has_any_agent_row(ServerState& st, const std::string& machine);
 static bool remove_agent_token(ServerState& st, const std::string& machine);
+static bool revoke_agent_enrollment(ServerState& st, const std::string& machine);
+static bool purge_machine_fleet_identity(ServerState& st, const std::string& machine);
+static void prune_orphan_agent_tokens(ServerState& st);
 static bool remove_agent(ServerState& st, const std::string& machine, const std::string& planName,
                          bool purgeReports, size_t* outReportsRemoved, size_t* outActivitiesRemoved,
                          size_t* outCommandsRemoved);
@@ -5276,12 +5303,16 @@ struct DisconnectResult {
 static DisconnectResult Disconnect(ServerState& st, const std::string& machine, const std::string& planName, bool purgeReports) {
   DisconnectResult r{};
   r.agentFileRemoved = remove_agent(st, machine, planName, purgeReports, &r.reports, &r.activities, &r.commands);
-  if (r.agentFileRemoved && !machine_has_any_agent_row(st, machine)) {
-    remove_agent_token(st, machine);
-    mark_agent_admin_disconnected(st, machine);
+  // When no agent rows remain, drop token/enrollment/disconnect state so a
+  // reinstall or re-added agent can enroll with Connection Key + Save (TOFU).
+  bool identityPurged = false;
+  if (!machine_has_any_agent_row(st, machine)) {
+    identityPurged = purge_machine_fleet_identity(st, machine);
     ws_disconnect_machine(machine);
+    if (identityPurged)
+      runtime_log(st.dataDir, "Fleet identity purged for removed machine: " + machine);
   }
-  r.found = r.agentFileRemoved || r.reports > 0 || r.activities > 0 || r.commands > 0;
+  r.found = r.agentFileRemoved || r.reports > 0 || r.activities > 0 || r.commands > 0 || identityPurged;
   return r;
 }
 } // namespace AgentService
@@ -6096,6 +6127,52 @@ static bool revoke_agent_enrollment(ServerState& st, const std::string& machine)
   return removed;
 }
 
+// Remove all per-machine auth/enrollment state when an agent is gone from the
+// fleet. Without this, a stale agent_token leaves re-join failing with
+// "Agent token missing" even though the dashboard shows no agent card.
+static bool purge_machine_fleet_identity(ServerState& st, const std::string& machine) {
+  if (trim_copy(machine).empty()) return false;
+  bool any = false;
+  if (is_agent_admin_disconnected(st, machine)) {
+    clear_agent_admin_disconnected(st, machine);
+    any = true;
+  }
+  if (remove_agent_token(st, machine)) any = true;
+  if (revoke_agent_enrollment(st, machine)) any = true;
+  remove_heartbeat_for_machine(st, machine);
+  return any;
+}
+
+// Tokens can outlive agent rows (WS connect, failed UI save, reinstall).
+static void prune_orphan_agent_tokens(ServerState& st) {
+  std::vector<std::string> orphanKeys;
+  {
+    std::lock_guard<std::mutex> lock(st.agentTokenMtx);
+    orphanKeys.reserve(st.agentTokens.size());
+    for (const auto& kv : st.agentTokens) {
+      if (!machine_has_any_agent_row(st, kv.first)) orphanKeys.push_back(kv.first);
+    }
+  }
+  for (const auto& key : orphanKeys) {
+    if (remove_agent_token(st, key))
+      runtime_log(st.dataDir, "Pruned orphan agent token (no agent row): " + key);
+  }
+  std::vector<std::string> disconnectMachines;
+  {
+    std::lock_guard<std::mutex> lock(st.mtx);
+    for (const auto& line : read_state_kind_lines(st, "agent_disconnect")) {
+      std::string m = trim_copy(jget_str(line, "machine"));
+      if (!m.empty()) disconnectMachines.push_back(m);
+    }
+  }
+  for (const auto& m : disconnectMachines) {
+    if (!machine_has_any_agent_row(st, m) && is_agent_admin_disconnected(st, m)) {
+      clear_agent_admin_disconnected(st, m);
+      runtime_log(st.dataDir, "Pruned orphan admin-disconnect flag (no agent row): " + m);
+    }
+  }
+}
+
 // Check the X-Pairing-Secret presented on first WS connect. On success the
 // ticket is consumed (single-use) and the function returns true; on any
 // validation failure (no ticket, expired, hash mismatch) it returns false
@@ -6162,6 +6239,45 @@ static bool require_http_bootstrap_enrollment(ServerState& st, const HttpRequest
 // agent list. Always re-check disk state: admins can delete/disconnect an
 // agent while the Manager is running, and a reinstall/re-enroll must be able
 // to add the same machine id back without restarting the Manager.
+static void refresh_persisted_agent_from_heartbeat(ServerState& st, const std::string& machine,
+                                                   const std::string& heartbeatJson) {
+  const std::string newLabel = trim_copy(jget_str(heartbeatJson, "label"));
+  const std::string newVersion = trim_copy(jget_str(heartbeatJson, "version"));
+  const std::string newOs = trim_copy(jget_str(heartbeatJson, "os"));
+  if (machine.empty() || (newLabel.empty() && newVersion.empty() && newOs.empty())) return;
+
+  bool anyChanged = false;
+  {
+    std::lock_guard<std::mutex> lock(st.mtx);
+    auto lines = read_state_kind_lines(st, "agent");
+    for (auto& line : lines) {
+      if (!iequals_ascii(trim_copy(jget_str(line, "machine")), machine)) continue;
+      std::string updated = line;
+      bool rowChanged = false;
+      if (!newLabel.empty() && jget_str(line, "label") != newLabel) {
+        updated = jset_str(updated, "label", newLabel);
+        rowChanged = true;
+      }
+      if (!newVersion.empty() && jget_str(line, "version") != newVersion) {
+        updated = jset_str(updated, "version", newVersion);
+        rowChanged = true;
+      }
+      if (!newOs.empty() && jget_str(line, "os") != newOs) {
+        updated = jset_str(updated, "os", newOs);
+        rowChanged = true;
+      }
+      if (rowChanged) {
+        line = updated;
+        anyChanged = true;
+      }
+    }
+    if (anyChanged) write_state_kind_lines(st, "agent", lines);
+  }
+  // remove_legacy_hostname_agent_alias acquires st.mtx; must not run under the lock above.
+  if (anyChanged && !newLabel.empty())
+    remove_legacy_hostname_agent_alias(st, machine, newLabel);
+}
+
 static void ensure_agent_registered(ServerState& st, const std::string& machine, const std::string& heartbeatJson) {
   bool exists = false;
   {
@@ -6176,6 +6292,7 @@ static void ensure_agent_registered(ServerState& st, const std::string& machine,
     save_agent(st, heartbeatJson);
     runtime_log(st.dataDir, "Agent auto-registered via heartbeat: " + machine);
   }
+  refresh_persisted_agent_from_heartbeat(st, machine, heartbeatJson);
 }
 
 static void ws_process_heartbeat(ServerState& st, const std::string& json, const std::string& authedMachine) {
@@ -8028,6 +8145,14 @@ static HttpResponse handle_request(ServerState& st, const HttpRequest& req) {
     if (!planName.empty() && !valid_name_field(planName, 64, true)) return json_error(400, "Bad Request", "Invalid plan.");
     if (!user_can_access_machine(st, session, machine)) return json_error(403, "Forbidden", "Machine is outside your scope.");
     auto dr = AgentService::Disconnect(st, machine, planName, purgeReports);
+    if (!dr.found && planName.empty()) {
+      // Orphan fleet identity (token without agent row) after reinstall/WS-only enroll.
+      if (purge_machine_fleet_identity(st, machine)) {
+        ws_disconnect_machine(machine);
+        dr.found = true;
+        runtime_log(st.dataDir, "Purged orphaned fleet identity on disconnect: " + machine);
+      }
+    }
     if (!dr.found) {
       AuditService::Record(st, "agent.disconnect", session.username, machine + (planName.empty() ? "" : ("/" + planName)), "not_found", requestId,
                   "scope=" + scope + ",purgeReports=" + (purgeReports ? "1" : "0"));
@@ -8775,6 +8900,7 @@ static int run_manager_server(const ManagerRunOptions& opt) {
   backfill_agents_into_default_site(st);
   load_agent_tokens(st);
   dedupe_legacy_agent_aliases(st);
+  prune_orphan_agent_tokens(st);
   load_agent_enrollments(st);
   // Initialise enrollment policy from the environment so any startup warning
   // is printed before we accept the first WS connection.

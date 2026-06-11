@@ -3794,6 +3794,13 @@ function renderAgents() {
     var plan = a.plan_name || 'default';
     var run = runForM(a.machine, plan);
     var lr = reports.find(function (r) { return r.machine === a.machine && (r.plan_name || 'default') === plan; });
+    if (!lr) {
+      var forMachine = reports.filter(function (r) { return r.machine === a.machine; });
+      if (forMachine.length) {
+        forMachine.sort(function (x, y) { return String(y.finished || '').localeCompare(String(x.finished || '')); });
+        lr = forMachine[0];
+      }
+    }
     var hb = agentHeartbeatState(a);
     var on = hb === 'online';
     var licenseState = agentLicenseState(a);
@@ -3814,11 +3821,11 @@ function renderAgents() {
     return '<div class="agent-card ' + bc + '" onclick="openMachine(\'' + machineSafe + '\',\'' + planSafe + '\')">'
       + chk
       + '<div class="dot ' + dc + '"></div><div class="info">'
-      + '<div class="name">' + escHtml(a.label || a.machine) + ' <span class="badge badge-neutral" style="font-size:.7rem">' + escHtml(plan) + '</span> ' + agentOnlineBadge(a) + ' ' + agentRemoteChannelBadge(a) + ' ' + agentLicenseBadge(a) + '</div>'
+)_BE4_" +
+  R"_BE5_(      + '<div class="name">' + escHtml(a.label || a.machine) + ' <span class="badge badge-neutral" style="font-size:.7rem">' + escHtml(plan) + '</span> ' + agentOnlineBadge(a) + ' ' + agentRemoteChannelBadge(a) + ' ' + agentLicenseBadge(a) + '</div>'
       + '<div class="detail">' + (a.repo ? ('Repo: ' + escHtml(a.repo)) : '') + '</div>'
       + '<div class="detail">' + escHtml(licenseDetailText) + '</div>'
-)_BE4_" +
-  R"_BE5_(      + '<div class="detail">' + escHtml(a.plan_type || 'incremental') + ' ' + escHtml(a.os || '') + ' ' + (a.version ? ('v' + escHtml(a.version)) : '') + '</div>'
+      + '<div class="detail">' + escHtml(a.plan_type || 'incremental') + ' ' + escHtml(a.os || '') + ' ' + (a.version ? ('v' + escHtml(a.version)) : '') + '</div>'
       + '<div class="detail">Registered: ' + fmtTs(a.registered) + '</div>'
       + '<div class="detail" style="margin-top:2px">' + lo + '</div>'
       + statusLine(a.machine, plan) + '</div></div>';
@@ -4047,14 +4054,14 @@ function buildMachineLogItems() {
     if (lg.machine !== m) continue;
     if (pRaw && normalizePlanName(lg.plan_name || 'default') !== p) continue;
     var msg = (lg.event_type || 'agent').replace(/_/g, ' ') + ': ' + (lg.message || '');
-    if (lg.operation) msg += ' | op=' + lg.operation;
+)_BE5_" +
+  R"_BE6_(    if (lg.operation) msg += ' | op=' + lg.operation;
     if (lg.source) msg += ' | source=' + lg.source;
     if (lg.exit_code !== undefined && lg.exit_code !== null && String(lg.exit_code) !== '') msg += ' | exit=' + lg.exit_code;
     if (lg.schedule_mode) msg += ' | schedule=' + lg.schedule_mode;
     if (lg.schedule_time_spec) msg += ' @' + lg.schedule_time_spec;
     if (lg.repo) msg += ' | repo=' + lg.repo;
-)_BE5_" +
-  R"_BE6_(    if (lg.error_snippet) msg += ' | err=' + lg.error_snippet;
+    if (lg.error_snippet) msg += ' | err=' + lg.error_snippet;
     items.push({
       ts: lg.timestamp || '',
       source: 'agent_log',
@@ -4402,12 +4409,12 @@ function restorePlanFormDraftIfAny() {
       }).filter(Boolean);
       renderPlanVolumes();
     }
-    if (d.planName != null && document.getElementById('planName')) document.getElementById('planName').value = d.planName;
+)_BE6_" +
+  R"_BE7_(    if (d.planName != null && document.getElementById('planName')) document.getElementById('planName').value = d.planName;
     if (d.planType && document.getElementById('planType')) document.getElementById('planType').value = d.planType;
     if (d.keepDays != null && document.getElementById('planKeepDays')) document.getElementById('planKeepDays').value = String(d.keepDays);
     var checks = document.querySelectorAll('.sched-day');
-)_BE6_" +
-  R"_BE7_(    for (var i = 0; i < checks.length; i++) checks[i].checked = false;
+    for (var i = 0; i < checks.length; i++) checks[i].checked = false;
     if (Array.isArray(d.schedDays)) {
       for (var s = 0; s < d.schedDays.length; s++) {
         var v = d.schedDays[s];
@@ -4776,7 +4783,8 @@ function bkWizardCanAdvanceDestination() {
   var name = (document.getElementById('destAddName') && document.getElementById('destAddName').value || '').trim();
   var repo = (document.getElementById('destAddRepo') && document.getElementById('destAddRepo').value || '').trim();
   if (name && repo) return true;
-  return !!(cachedDestinations && cachedDestinations.length);
+)_BE7_" +
+  R"_BE8_(  return !!(cachedDestinations && cachedDestinations.length);
 }
 
 function bkWizardPlanRepoTrimmed() {
@@ -4792,8 +4800,7 @@ function bkWizardCanAdvancePlanWhat() {
 function bkWizardCanSavePlanForm() {
   var repo = bkWizardPlanRepoTrimmed();
   if (!repo) return false;
-)_BE7_" +
-  R"_BE8_(  if (planBackupSourcesValidationMessage()) return false;
+  if (planBackupSourcesValidationMessage()) return false;
   var enc = document.getElementById('planEncrypt');
   var encrypt = enc && enc.checked;
   var encPw = (document.getElementById('planEncryptPw') && document.getElementById('planEncryptPw').value || '').trim();
@@ -5135,7 +5142,8 @@ async function saveDestTab() {
   var msgEl = document.getElementById('destTabMsg');
   if (!name || !repo) { if (msgEl) msgEl.innerHTML = '<div class="msg-err">Name and path are required.</div>'; return; }
   if (msgEl) msgEl.innerHTML = '';
-  var pr = await persistAgentLocation(name, repo, user, pass);
+)_BE8_" +
+  R"_BE9_(  var pr = await persistAgentLocation(name, repo, user, pass);
   if (!pr.ok) {
     if (!pr.credsOk && msgEl) {
       msgEl.innerHTML = '<div class="msg-err">Saved but credentials failed: ' + escHtml((pr.credsResult && (pr.credsResult.error || pr.credsResult.message)) || '') + '</div>';
@@ -5143,8 +5151,7 @@ async function saveDestTab() {
       return;
     }
     if (msgEl) msgEl.innerHTML = '<div class="msg-err">' + escHtml((pr.addResult && (pr.addResult.error || pr.addResult.message)) || 'Failed') + '</div>';
-)_BE8_" +
-  R"_BE9_(    return;
+    return;
   }
   // Optionally store the encryption password for this repo.
   var enc = (document.getElementById('destTabEncrypt') || {}).value || '';
@@ -5444,7 +5451,8 @@ async function deletePlanByName(name, repoOpt) {
     if (eff.listError || !eff.repo) {
       showToast(eff.listError || 'No backup repository path for plans. Add a location under Backup or set the agent default repo.', 'error');
       return;
-    }
+)_BE9_" +
+  R"_BE10_(    }
     repo = eff.repo;
   }
   var r = await agentIpc('plan_delete', { repo: repo, name: name });
@@ -5457,8 +5465,7 @@ async function populatePlanDestDropdown() {
   if (!sel) return;
   if (!cachedDestinations.length) {
     sel.innerHTML = '<option value="">Loading locations...</option>';
-)_BE9_" +
-  R"_BE10_(    await loadRemoteDestinations();
+    await loadRemoteDestinations();
   }
   sel.innerHTML = '';
   for (var i = 0; i < cachedDestinations.length; i++) {
@@ -5783,7 +5790,8 @@ async function cancelRemoteBackup() {
 }
 
 // ---------------------------------------------------------------------------
-// Remote filesystem browser (agent IPC browse_filesystem over WS; canonical + rate-limited on agent)
+)_BE10_" +
+  R"_BE11_(// Remote filesystem browser (agent IPC browse_filesystem over WS; canonical + rate-limited on agent)
 // ---------------------------------------------------------------------------
 var remoteFsTargetInputId = '';
 var remoteFsPickMode = 'any';
@@ -5794,8 +5802,7 @@ var remoteFsTableDelegated = false;
 var remoteFsEscapeHandler = null;
 /** When set, Apply uses this instead of writing to an input (see openRemoteFsBrowser opts.onApply). */
 var remoteFsApplyHook = null;
-)_BE10_" +
-  R"_BE11_(/** Optional element ids for UNC SMB creds (e.g. Add Location form); sent as unc_user / unc_password on browse IPC. */
+/** Optional element ids for UNC SMB creds (e.g. Add Location form); sent as unc_user / unc_password on browse IPC. */
 var remoteFsUncUserId = '';
 var remoteFsUncPassId = '';
 
@@ -6137,7 +6144,8 @@ function remoteFsRenderTable(items) {
     var da = a.type === 'dir' ? 0 : 1;
     var db = b.type === 'dir' ? 0 : 1;
     if (da !== db) return da - db;
-    return String(a.name || '').localeCompare(String(b.name || ''), undefined, { sensitivity: 'base' });
+)_BE11_" +
+  R"_BE12_(    return String(a.name || '').localeCompare(String(b.name || ''), undefined, { sensitivity: 'base' });
   });
   var h = '<table class="recover-file-table remote-fs-table"><thead><tr><th>Name</th><th>Type</th><th>Size</th><th>Modified</th></tr></thead><tbody>';
   for (var i = 0; i < items.length; i++) {
@@ -6149,8 +6157,7 @@ function remoteFsRenderTable(items) {
     var full = joinAgentFsPath(remoteFsCurrentPath, nmRaw);
     var fe = encodeURIComponent(full);
     var ne = encodeURIComponent(nmRaw);
-)_BE11_" +
-  R"_BE12_(    var te = escAttr(typ);
+    var te = escAttr(typ);
     h += '<tr class="remote-fs-row" data-full="' + fe + '" data-name="' + ne + '" data-type="' + te + '">';
     h += '<td>' + (typ === 'dir' ? '&#128193; ' : '&#128196; ') + escHtml(nmRaw) + '</td>';
     h += '<td>' + escHtml(typ) + '</td>';
@@ -6488,7 +6495,8 @@ function renderManifestBrowseTable() {
     wrap.innerHTML = '<span class="detail" style="color:var(--muted)">' + (items.length ? 'Nothing matches the filter.' : 'This folder is empty.') + '</span>';
     return;
   }
-  var h = '<table class="recover-file-table"><thead><tr><th>Name</th><th>Size</th><th>Date modified</th></tr></thead><tbody>';
+)_BE12_" +
+  R"_BE13_(  var h = '<table class="recover-file-table"><thead><tr><th>Name</th><th>Size</th><th>Date modified</th></tr></thead><tbody>';
   for (var i = 0; i < filtered.length; i++) {
     var it = filtered[i];
     var typ = it.type === 'dir' ? 'dir' : 'file';
@@ -6497,8 +6505,7 @@ function renderManifestBrowseTable() {
     var sel = recoverBrowseSelected && recoverBrowseSelected.path === it.path ? ' recover-row-selected' : '';
     h += '<tr class="recover-manifest-row' + sel + '" data-path="' + pe + '" data-type="' + escAttr(typ) + '" data-name="' + ne + '">';
     h += '<td>' + (typ === 'dir' ? '&#128193; ' : '&#128196; ') + escHtml(it.name) + '</td>';
-)_BE12_" +
-  R"_BE13_(    h += '<td>' + (typ === 'dir' ? '\u2014' : escHtml(fmtSize(it.size || 0))) + '</td>';
+    h += '<td>' + (typ === 'dir' ? '\u2014' : escHtml(fmtSize(it.size || 0))) + '</td>';
     h += '<td>' + escHtml(it.lastModified || '') + '</td>';
     h += '</tr>';
   }
@@ -6762,7 +6769,8 @@ async function testRemoteEmail() {
   var msgEl = document.getElementById('reportEmailMsg');
   if (msgEl) msgEl.innerHTML = '<span style="color:var(--muted)">Sending test...</span>';
   var r = await agentIpc('report_email_test');
-  if (msgEl) msgEl.innerHTML = r.ok ? '<div class="msg-ok">Test email sent.</div>' : '<div class="msg-err">' + escHtml(r.error || r.message || 'Failed') + '</div>';
+)_BE13_" +
+  R"_BE14_(  if (msgEl) msgEl.innerHTML = r.ok ? '<div class="msg-ok">Test email sent.</div>' : '<div class="msg-err">' + escHtml(r.error || r.message || 'Failed') + '</div>';
 }
 
 async function clearRemoteEmailConfig() {
@@ -6773,8 +6781,7 @@ async function clearRemoteEmailConfig() {
     var setVal = function (id, val) { var el = document.getElementById(id); if (el) el.value = val || ''; };
     setVal('reportEmailTo', ''); setVal('reportEmailFrom', ''); setVal('reportSmtpHost', '');
     setVal('reportSmtpPort', '587'); setVal('reportSmtpUser', ''); setVal('reportSmtpPass', '');
-)_BE13_" +
-  R"_BE14_(    setVal('reportOAuthClientId', ''); setVal('reportOAuthClientSecret', ''); setVal('reportOAuthTenantId', '');
+    setVal('reportOAuthClientId', ''); setVal('reportOAuthClientSecret', ''); setVal('reportOAuthTenantId', '');
     var authEl = document.getElementById('reportSmtpAuth'); if (authEl) authEl.value = 'password';
     var provEl = document.getElementById('reportOAuthProvider'); if (provEl) provEl.value = 'microsoft';
     var tlsEl = document.getElementById('reportSmtpUseTls'); if (tlsEl) tlsEl.checked = true;
@@ -6992,7 +6999,8 @@ function cmdQueueRowHtml(c) {
   var resRaw = (c.result || '').trim();
   var resHtml = detailCell(domSafeId(id) + '-res', resRaw || '-');
   var actions = '';
-  if (c.status === 'pending' || c.status === 'completed' || c.status === 'failed' || c.status === 'expired') {
+)_BE14_" +
+  R"_BE15_(  if (c.status === 'pending' || c.status === 'completed' || c.status === 'failed' || c.status === 'expired') {
     actions = '<button type="button" class="btn btn-ghost btn-sm" onclick="delCmd(\'' + idSafe + '\')" title="Remove this queue entry">Remove</button>';
   }
   return '<tr>'
@@ -7006,8 +7014,7 @@ function cmdQueueRowHtml(c) {
 
 function clearCmdQueueFilter() {
   var finp = document.getElementById('cmdQueueFilter');
-)_BE14_" +
-  R"_BE15_(  if (finp) finp.value = '';
+  if (finp) finp.value = '';
   renderCmdQueueTable();
 }
 
@@ -7331,7 +7338,8 @@ function queueReportEmailSave() {
     var prov = provEl ? provEl.value : 'microsoft';
     args.push('--report-smtp-oauth-provider ' + prov);
     var cid = (document.getElementById('reportOAuthClientId').value || '').trim();
-    var csec = (document.getElementById('reportOAuthClientSecret').value || '').trim();
+)_BE15_" +
+  R"_BE16_(    var csec = (document.getElementById('reportOAuthClientSecret').value || '').trim();
     var tid = (document.getElementById('reportOAuthTenantId').value || '').trim();
     if (cid) args.push('--report-smtp-oauth-client-id "' + esc(cid) + '"');
     if (csec) args.push('--report-smtp-oauth-client-secret "' + esc(csec) + '"');
@@ -7345,8 +7353,7 @@ function queueReportEmailSave() {
   });
 }
 
-)_BE15_" +
-  R"_BE16_(function queueReportEmailTest() {
+function queueReportEmailTest() {
   queueRemoteCommand('report-email-test', '', 'reportEmailMsg').then(function (ok) {
     if (ok) reportEmailMsg('reportEmailMsg', '<div class="msg-ok">Test queued. Check Command Queue for result (test email sent or failed).</div>');
   });
@@ -7601,7 +7608,8 @@ function updateCmdArgsHint() {
     hint.textContent = 'Clears local machine license cache (HKLM).';
   } else if (op === 'diag') {
     args.placeholder = 'e.g. vss --volume C:';
-    hint.textContent = 'Use subcommand in args, for example: vss --volume C:';
+)_BE16_" +
+  R"_BE17_(    hint.textContent = 'Use subcommand in args, for example: vss --volume C:';
   } else if (op === 'put-details') {
     args.placeholder = 'e.g. --repo D:\\BSAFERepo';
     hint.textContent = 'Refresh machine identity details in repo database.';
@@ -7614,8 +7622,7 @@ function updateCmdArgsHint() {
   } else if (op === 'plan-add') {
     args.placeholder = 'e.g. --repo D:\\BSAFERepo --name nightly --plan-type incremental --schedule-mode daily --schedule-time 02:00';
     hint.textContent = 'Create scheduled plan on agent (UTC schedule).';
-)_BE16_" +
-  R"_BE17_(  } else if (op === 'plan-update') {
+  } else if (op === 'plan-update') {
     args.placeholder = 'e.g. --repo D:\\BSAFERepo --name nightly --schedule-mode weekly --schedule-time sun@02:00';
     hint.textContent = 'Update plan schedule or settings on agent.';
   } else if (op === 'plan-delete') {
@@ -7890,7 +7897,8 @@ function updatePortalTopbarIndicator() {
   if (!el) return;
   if (portalJwtConfigured) {
     el.classList.remove('topbar-portal-off');
-    el.classList.add('topbar-portal-on');
+)_BE17_" +
+  R"_BE18_(    el.classList.add('topbar-portal-on');
     el.setAttribute('aria-label', 'Licensing portal: connected. Click to open.');
     var dot = el.querySelector('.topbar-portal-dot');
     var lab = el.querySelector('.topbar-portal-label');
@@ -7911,8 +7919,7 @@ function initDisplayLocaleControl() {
   var sel = document.getElementById('settingsDisplayLocale');
   if (!sel) return;
   try {
-)_BE17_" +
-  R"_BE18_(    sel.value = localStorage.getItem('bsafe-display-locale') || '';
+    sel.value = localStorage.getItem('bsafe-display-locale') || '';
   } catch (_) {
     sel.value = '';
   }
@@ -8212,7 +8219,8 @@ async function loadAuditLog() {
   var h = '<table><thead><tr><th>Time</th><th>User</th><th>Action</th><th>Target</th><th>Outcome</th><th>Request</th><th>Details</th></tr></thead><tbody>';
   for (var i = 0; i < entries.length; i++) {
     var e = entries[i];
-    h += '<tr><td>' + fmtTs(e.ts || '') + '</td><td>' + escHtml(e.actor || '') + '</td><td>' + escHtml(e.action || '') + '</td><td>' + escHtml(e.target || '') + '</td><td>' + auditOutcomeBadge(e.outcome || 'info') + '</td><td style="font-size:.76rem">' + escHtml(e.request_id || '') + '</td><td style="font-size:.78rem;max-width:320px">' + detailCell('audit-' + i, e.detail || '') + '</td></tr>';
+)_BE18_" +
+  R"_BE19_(    h += '<tr><td>' + fmtTs(e.ts || '') + '</td><td>' + escHtml(e.actor || '') + '</td><td>' + escHtml(e.action || '') + '</td><td>' + escHtml(e.target || '') + '</td><td>' + auditOutcomeBadge(e.outcome || 'info') + '</td><td style="font-size:.76rem">' + escHtml(e.request_id || '') + '</td><td style="font-size:.78rem;max-width:320px">' + detailCell('audit-' + i, e.detail || '') + '</td></tr>';
   }
   h += '</tbody></table>';
   el.innerHTML = h;
@@ -8231,8 +8239,7 @@ function exportReports() {
   var headers = ['finished', 'operation', 'result', 'machine', 'volume', 'duration_seconds', 'bytes_processed', 'manifest', 'error'];
   var csvRows = [headers.join(',')];
   for (var i = 0; i < list.length; i++) {
-)_BE18_" +
-  R"_BE19_(    var r = list[i];
+    var r = list[i];
     var row = headers.map(function (h) {
       var v = String(r[h] == null ? '' : r[h]);
       if (v.indexOf(',') >= 0 || v.indexOf('"') >= 0 || v.indexOf('\n') >= 0) {

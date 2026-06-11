@@ -47,6 +47,8 @@ struct LicensePolicySnapshot {
   uint32_t checkIntervalHours = 0;
 };
 LicensePolicySnapshot GetLicensePolicy(const std::wstring& repo);
+// Same gate backup/scheduler use (strict token + grace). UI badge must match this.
+bool IsLicenseEnforcementPassing(const std::wstring& repo, std::string* outError = nullptr);
 bool IsLicenseRefreshDue(const std::wstring& repo);
 ExecResult LicenseClearCache();
 ExecResult AddDestination(const std::wstring& name, const std::wstring& repoPath);
@@ -57,6 +59,7 @@ bool GetDestinationCredentialsUser(const std::wstring& name, std::string& outUse
 ExecResult PlanAdd(const std::wstring& repo, const std::wstring& name, const std::wstring& type, int keepDays, const std::wstring& volume,
                    const std::wstring& scheduleMode, const std::wstring& scheduleTimeUtc, bool encrypt = false, bool noVss = false, bool includeTransient = false);
 ExecResult PlanList(const std::wstring& repo);
+ExecResult PlanDelete(const std::wstring& repo, const std::wstring& name);
 
 // For plan_run IPC: ensures UNC/local repo is reachable and the named plan exists in bsafe.bst before reporting success.
 // On failure, outError is a user-facing message (same themes as PlanList / plan-add).

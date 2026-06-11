@@ -145,19 +145,21 @@ internal static class EventTranslator
 
         if (t.Contains("insufficient free space") || t.Contains("not enough space") || t.Contains("disk full"))
             return "Free up space on the backup destination, or switch to one with more capacity.";
+        // License failures before generic "cannot reach" (license text says "cannot reach server").
+        if (t.Contains("license invalid") || t.Contains("licence invalid") ||
+            t.Contains("license expired") || t.Contains("licence expired") ||
+            t.Contains("license required") || t.Contains("licence required") ||
+            t.Contains("license limit") || t.Contains("not licensed") ||
+            t.Contains("grace period") || t.Contains("license-activate") ||
+            t.Contains("cannot reach server") ||
+            t.Contains("not allowed"))
+            return "Open Manage > License and refresh, or reconnect to your license server and activate again.";
         if (t.Contains("unc path") || t.Contains("unc requires") || t.Contains("network share") || t.Contains("cannot access") || t.Contains("cannot reach"))
             return "Check that the network share is reachable and credentials are set under Manage > Destinations.";
         if (t.Contains("pipe") || t.Contains("could not connect") || t.Contains("service may not be running"))
             return "The BSAFE service may not be running. Start it from Manage > Service.";
         if (t.Contains("not saved") && t.Contains("plan"))
             return "Save the plan first using the Save button before running it.";
-        // Match only license FAILURE phrases, not any line that mentions a license.
-        if (t.Contains("license invalid") || t.Contains("licence invalid") ||
-            t.Contains("license expired") || t.Contains("licence expired") ||
-            t.Contains("license required") || t.Contains("licence required") ||
-            t.Contains("license limit") || t.Contains("not licensed") ||
-            t.Contains("not allowed"))
-            return "Check your license status in the Manage tab.";
         // Be specific: bare "snapshot" matches innocent log lines like
         // "could not be opened on the snapshot" (USN-acceleration WARN).
         // Match only phrases that actually indicate a VSS failure.

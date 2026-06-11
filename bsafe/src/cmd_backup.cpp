@@ -1024,7 +1024,8 @@ static void run_parallel_backup(const std::wstring& devicePath,
                     "); attempting in-process recovery (event #" + std::to_string(smbRecoveryEvents) + ")");
           store.RecoverFromSmbDrop();
           manifest.RecoverFromSmbDrop(manifestBytesAtCheckpoint);
-          uint64_t resumeTaskIndex = store.LastFlushedTaskIndex() + 1;
+          uint64_t resumeTaskIndex =
+              store.LastFlushedPackId() == 0 ? 0 : (store.LastFlushedTaskIndex() + 1);
           nextTaskIndex = resumeTaskIndex;
           done = doneAtCheckpoint;
           // Drop any in-flight worker outputs; the rewound range will be
@@ -1050,6 +1051,13 @@ static void run_parallel_backup(const std::wstring& devicePath,
           taskCv.notify_all();
           Log::Warn("backup", "SMB recovery complete; resuming from task " + std::to_string(resumeTaskIndex) +
                     " (of " + std::to_string(tasks.size()) + ")");
+          // Rewind telemetry so the service watchdog/UI see the checkpointed
+          // byte position, not the pre-drop peak we were at when SMB died.
+          if (reporter) {
+            reporter->Progress(done, totalBytesForProgress);
+          } else if (telemetryOutput) {
+            Machine::progress(true, done, totalBytesForProgress);
+          }
           continue;
         }
 
@@ -1740,7 +1748,7 @@ int backup_one_volume_internal(const Args& args,
     Log::Info("backup", "Chunk payloads will be stored encrypted.");
   }
   Log::Info("backup", "Opening pack store (index and pack)...");
-  PackStore store(repoRoot, packMaxBytes, !args.noCompress, encryptionKeyPtr);
+  PackStore store(repoRoot, packMaxBytes, !args.noCompress, encryptionKeyPtr, args.telemetryOutput);
   store.SetVerifyOnReuse(args.verifyOnReuse);
   if (reporter) reporter->Phase("pack_store", 0, 0);
   else if (args.telemetryOutput) Machine::phase(true, "pack_store", 0, 0);
@@ -1788,6 +1796,8 @@ int backup_one_volume_internal(const Args& args,
     // snapshot reads for chunks that fall outside these ranges.
     std::vector<std::pair<uint64_t,uint64_t>> usnAccelExtents;
     bool usnAccelActive = false;
+    std::string usnScanMode = "full_scan";
+    std::string usnBaseline = "n/a";
 
     // Automatically query USN journal for any incremental backup (not just --usn --delta).
     // Two uses:
@@ -1807,25 +1817,31 @@ int backup_one_volume_internal(const Args& args,
         NtfsUsn::UsnRepoState usnPrev{};
         const bool havePrevState = NtfsUsn::LoadRepoState(repoRoot, safeVol, usnPrev);
         if (!havePrevState) {
+          usnBaseline = "missing";
           Log::Info("backup", "USN: no prior state. This run will do full used-block enumeration but will record a baseline for next time.");
-        } else if (usnPrev.journalId != jId) {
-          Log::Info("backup", "USN: journal id changed (journal reset). prev=" + std::to_string((unsigned long long)usnPrev.journalId) +
-                             " cur=" + std::to_string((unsigned long long)jId) + ". Falling back to full used-block enumeration this run.");
-        } else if (usnPrev.nextUsn == nextUsn) {
-          if (wantUsnDelta) {
-            usedUsn = true;
-            extents.clear();
-            Log::Info("backup", "USN: no changes since last baseline (next_usn unchanged). Delta manifest will contain no chunk entries.");
-          } else {
-            // No changes: every chunk can be reused.
-            usnAccelActive = true;
-            usnAccelExtents.clear();
-            Log::Info("backup", "USN: no changes since last baseline. All chunks will be reused from previous backup (fast incremental).");
-          }
-        } else if (usnPrev.nextUsn > nextUsn) {
-          Log::Info("backup", "USN: next_usn moved backwards (journal likely reset or wrapped). prev=" + std::to_string((unsigned long long)usnPrev.nextUsn) +
-                             " cur=" + std::to_string((unsigned long long)nextUsn) + ". Falling back to full used-block enumeration this run.");
         } else {
+          usnBaseline = "present";
+          if (usnPrev.journalId != jId) {
+            usnBaseline = "journal_reset";
+            Log::Info("backup", "USN: journal id changed (journal reset). prev=" + std::to_string((unsigned long long)usnPrev.journalId) +
+                               " cur=" + std::to_string((unsigned long long)jId) + ". Falling back to full used-block enumeration this run.");
+          } else if (usnPrev.nextUsn == nextUsn) {
+            if (wantUsnDelta) {
+              usedUsn = true;
+              usnScanMode = "delta";
+              extents.clear();
+              Log::Info("backup", "USN: no changes since last baseline (next_usn unchanged). Delta manifest will contain no chunk entries.");
+            } else {
+              usnAccelActive = true;
+              usnScanMode = "accel";
+              usnAccelExtents.clear();
+              Log::Info("backup", "USN: no changes since last baseline. All chunks will be reused from previous backup (fast incremental).");
+            }
+          } else if (usnPrev.nextUsn > nextUsn) {
+            usnBaseline = "journal_reset";
+            Log::Info("backup", "USN: next_usn moved backwards (journal likely reset or wrapped). prev=" + std::to_string((unsigned long long)usnPrev.nextUsn) +
+                               " cur=" + std::to_string((unsigned long long)nextUsn) + ". Falling back to full used-block enumeration this run.");
+          } else {
           std::vector<uint64_t> changedIds;
           if (NtfsUsn::ReadChangedFileIds(liveVolDev, jId, usnPrev.nextUsn, nextUsn, changedIds)) {
             usnChangedFileIds = (uint64_t)changedIds.size();
@@ -1876,10 +1892,14 @@ int backup_one_volume_internal(const Args& args,
                                      "). Falling back to full used-block enumeration.");
                 } else if (wantUsnDelta) {
                   usedUsn = true;
+                  usnScanMode = "delta";
+                  usnBaseline = "present";
                   extents = std::move(collectedExtents);
                   Log::Info("backup", "USN: collected " + std::to_string(extents.size()) + " merged extents to scan (" + std::to_string((unsigned long long)totalBytes) + " bytes)");
                 } else {
                   usnAccelActive = true;
+                  usnScanMode = "accel";
+                  usnBaseline = "present";
                   usnAccelExtents = std::move(collectedExtents);
                   Log::Info("backup", "USN accel: " + std::to_string(usnAccelExtents.size()) + " changed extents (" +
                                      std::to_string((unsigned long long)totalBytes) + " bytes). Unchanged chunks will be reused from packs.");
@@ -1892,8 +1912,10 @@ int backup_one_volume_internal(const Args& args,
           } else {
             Log::Info("backup", "USN: failed to read journal records. Falling back to full used-block enumeration.");
           }
+          }
         }
       } else {
+        usnBaseline = "journal_unavailable";
         if (wantUsnDelta) {
           Log::Warn("backup", "USN: FSCTL_QUERY_USN_JOURNAL failed. Falling back to full used-block enumeration.");
         } else {
@@ -1901,6 +1923,13 @@ int backup_one_volume_internal(const Args& args,
           Log::Info("backup", "USN accel: journal not available. All chunks will be read from snapshot.");
         }
       }
+    }
+
+    if (usnAccelActive) usnScanMode = "accel";
+    else if (usedUsn) usnScanMode = "delta";
+    if (args.telemetryOutput && incremental) {
+      Machine::key(true, "USN_SCAN_MODE", usnScanMode);
+      Machine::key(true, "USN_BASELINE", usnBaseline);
     }
 
     // Step 2: Bitmap XOR to complement USN. If we have a previous bitmap on disk,
@@ -1981,6 +2010,7 @@ int backup_one_volume_internal(const Args& args,
     }
 
     if (useParallel) {
+      store.SetTelemetryDataPhase("backup_data_parallel");
       if (reporter) reporter->Phase("backup_data_parallel", 0, 0);
       else if (args.telemetryOutput) Machine::phase(true, "backup_data_parallel", 0, 0);
       if (noChangedExtents) {
@@ -2026,8 +2056,10 @@ int backup_one_volume_internal(const Args& args,
       }
       }
     } else {
-      if (reporter) reporter->Phase(args.rescueBackup ? "backup_data_rescue" : "backup_data_sequential", 0, 0);
-      else if (args.telemetryOutput) Machine::phase(true, args.rescueBackup ? "backup_data_rescue" : "backup_data_sequential", 0, 0);
+      const char* seqPhase = args.rescueBackup ? "backup_data_rescue" : "backup_data_sequential";
+      store.SetTelemetryDataPhase(seqPhase);
+      if (reporter) reporter->Phase(seqPhase, 0, 0);
+      else if (args.telemetryOutput) Machine::phase(true, seqPhase, 0, 0);
       std::vector<uint8_t> buf(chunkSize);
       uint64_t totalBytesForProgress = 0;
       for (const auto& ex : extents) totalBytesForProgress += ex.second;
@@ -2352,8 +2384,10 @@ int backup_one_volume_internal(const Args& args,
     CheckRepoFreeSpace(repoRoot, totalBytes, args.telemetryOutput);
   }
 
-  if (reporter) reporter->Phase(args.rescueBackup ? "backup_data_rescue" : "backup_data_raw_full", 0, totalBytes);
-  else if (args.telemetryOutput) Machine::phase(true, args.rescueBackup ? "backup_data_rescue" : "backup_data_raw_full", 0, totalBytes);
+  const char* rawPhase = args.rescueBackup ? "backup_data_rescue" : "backup_data_raw_full";
+  store.SetTelemetryDataPhase(rawPhase);
+  if (reporter) reporter->Phase(rawPhase, 0, totalBytes);
+  else if (args.telemetryOutput) Machine::phase(true, rawPhase, 0, totalBytes);
 
   if (!resume) {
     write_manifest_meta(manifest, machine, volumeLabelForName, devicePath, chunkSize, totalBytes,
@@ -2599,7 +2633,7 @@ int cmd_backup(const Args& args) {
 
   RunReport report;
   report.operation = "backup";
-  report.machine = narrow(get_machine_name());
+  report.machine = get_stable_machine_id();
   if (run.hasDisk) {
     std::string diskVol;
     const auto disks = run.diskIndices.empty() ? std::vector<uint32_t>{run.diskIndex} : run.diskIndices;

@@ -1,0 +1,4 @@
+# BSAFE recovery live: baseline DNS before iwd DHCP updates resolvconf.
+# iwd pushes per-interface servers via resolvconf when NameResolvingService=resolvconf.
+nameserver 1.1.1.1
+nameserver 8.8.8.8

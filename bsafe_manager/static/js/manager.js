@@ -1583,6 +1583,13 @@ function renderAgents() {
     var plan = a.plan_name || 'default';
     var run = runForM(a.machine, plan);
     var lr = reports.find(function (r) { return r.machine === a.machine && (r.plan_name || 'default') === plan; });
+    if (!lr) {
+      var forMachine = reports.filter(function (r) { return r.machine === a.machine; });
+      if (forMachine.length) {
+        forMachine.sort(function (x, y) { return String(y.finished || '').localeCompare(String(x.finished || '')); });
+        lr = forMachine[0];
+      }
+    }
     var hb = agentHeartbeatState(a);
     var on = hb === 'online';
     var licenseState = agentLicenseState(a);

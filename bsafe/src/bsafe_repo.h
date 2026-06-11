@@ -186,7 +186,8 @@ class PackStore {
 public:
   // If encryptionKey is non-null, chunk payloads are encrypted (AES-256-GCM) before writing to pack.
   PackStore(fs::path repoRoot, uint64_t packMaxBytes, bool useCompression = true,
-            const std::array<uint8_t, 32>* encryptionKey = nullptr);
+            const std::array<uint8_t, 32>* encryptionKey = nullptr,
+            bool telemetryOutput = false);
   ~PackStore();
 
   // Flush pack/index, finalize current pack, write index checksum, and close handles.
@@ -216,6 +217,9 @@ public:
   // returning. Costs an extra read per dedup hit; off by default.
   void SetVerifyOnReuse(bool v) { verifyOnReuse_ = v; }
 
+  // PHASE name to restore after smb_flush / smb_recover (e.g. backup_data_parallel).
+  void SetTelemetryDataPhase(std::string phase) { telemetryDataPhase_ = std::move(phase); }
+
   ChunkLoc Put(const std::array<uint8_t,32>& sha, const uint8_t* data, uint32_t len, bool* storedNew);
 
   // -- Phase 3 (W12.3): SMB session recovery --
@@ -227,6 +231,7 @@ public:
   // writer can rewind nextTaskIndex and re-feed the worker queue.
   void NotePutTaskIndex(uint64_t taskIndex) { lastPutTaskIndex_ = taskIndex; }
   uint64_t LastFlushedTaskIndex() const { return lastFlushedTaskIndex_; }
+  uint32_t LastFlushedPackId() const { return lastFlushedPackId_; }
 
   // Reopen pack + index handles after a SmbHandleDeadError, truncate pack/
   // index back to the last successful periodic-flush boundary, re-hash the
@@ -283,6 +288,9 @@ private:
   // Phase 3: callers can opt out via BSAFE_NO_SMB_REOPEN=1 (treats every
   // SMB session drop as fatal, restoring pre-W12.3 behavior).
   bool smbReopenEnabled_ = true;
+  bool isRemoteRepo_ = false;
+  bool telemetryOutput_ = false;
+  std::string telemetryDataPhase_ = "backup_data";
 
   struct ShaKey {
     std::array<uint8_t, 32> b{};
@@ -298,6 +306,9 @@ private:
   void load_index();
   void open_current_pack();
   void rotate_pack_if_needed(uint32_t nextWriteLen);
+  void flushDurable(HANDLE h, uint64_t bytesHint = 0, uint64_t thresholdHint = 0);
+  void probeRemoteShareUntilLive();
+  void recoverToEmptyCheckpoint();
 };
 
 

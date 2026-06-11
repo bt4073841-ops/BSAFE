@@ -1130,6 +1130,237 @@ def _pick_usb_screenshot_base_mount(requested: str | None) -> tuple[str | None, 
     return mps[0], None
 
 
+_SUPPORT_SECTION_MAX = 14_000
+_SUPPORT_FILE_MAX = 600_000
+
+
+def _diag_section(title: str, argv: list[str], timeout: int = 25) -> str:
+    """Run one diagnostic command and return a titled text block."""
+    header = f"=== {title} ===\n"
+    if not argv:
+        return header + "(no command)\n\n"
+    if argv[0] != "/bin/sh" and shutil.which(argv[0]) is None:
+        return header + f"(command not found: {argv[0]})\n\n"
+    code, out, err = run_system_argv(argv, timeout)
+    blob = ((out or "") + ("\n" if (out or "").strip() and (err or "").strip() else "") + (err or "")).strip()
+    if not blob:
+        blob = f"(exit {code}, no output)"
+    if len(blob) > _SUPPORT_SECTION_MAX:
+        blob = blob[:_SUPPORT_SECTION_MAX] + "\n... [section truncated]\n"
+    return f"{header}$ {' '.join(argv)}\n{blob}\n\n"
+
+
+def _read_file_section(title: str, path: str, max_bytes: int = 32_000) -> str:
+    header = f"=== {title} ===\n"
+    try:
+        with open(path, "rb") as f:
+            raw = f.read(max_bytes)
+        text = raw.decode("utf-8", errors="replace")
+        if len(raw) >= max_bytes:
+            text += "\n... [file truncated]\n"
+        return header + text.rstrip() + "\n\n"
+    except OSError as e:
+        return header + f"(unreadable: {e})\n\n"
+
+
+def _wifi_dns_triage_cmd_blocks() -> list[tuple[str, list[str], int]]:
+    """Commands bundled with every screenshot (same checklist as tty1 Wi-Fi triage)."""
+    return [
+        ("bsafe-diag", ["/bin/sh", "-c", "bsafe-diag 2>&1"], 95),
+        (
+            "systemctl is-active iwd bsafe-wifi-ready bsafe-iwd-bootstrap",
+            [
+                "systemctl",
+                "is-active",
+                "iwd",
+                "bsafe-wifi-ready",
+                "bsafe-iwd-bootstrap",
+            ],
+            12,
+        ),
+        (
+            "systemctl is-active systemd-resolved ufw nftables",
+            ["systemctl", "is-active", "systemd-resolved", "ufw", "nftables"],
+            12,
+        ),
+        ("cat /etc/resolv.conf", ["/bin/sh", "-c", "ls -la /etc/resolv.conf 2>&1; cat /etc/resolv.conf 2>&1"], 10),
+        (
+            "journalctl -u iwd -b (tail -20)",
+            ["/bin/sh", "-c", "journalctl -u iwd -b --no-pager 2>&1 | tail -20"],
+            20,
+        ),
+        (
+            "resolvconf runtime",
+            [
+                "/bin/sh",
+                "-c",
+                "ls -la /run/resolvconf 2>&1; "
+                "for f in /run/resolvconf/resolv.conf /run/resolvconf/interface/*; do "
+                '[ -f "$f" ] || continue; echo "--- $f ---"; cat "$f" 2>/dev/null; done',
+            ],
+            15,
+        ),
+        (
+            "firewall rules (expect empty on recovery live)",
+            [
+                "/bin/sh",
+                "-c",
+                "if command -v nft >/dev/null 2>&1; then nft list ruleset 2>&1 | head -40; "
+                "elif command -v iptables >/dev/null 2>&1; then iptables -L -n 2>&1 | head -40; "
+                'else echo "(no nft/iptables)"; fi',
+            ],
+            15,
+        ),
+    ]
+
+
+def _collect_support_diagnostics_text() -> str:
+    """Text bundle for support: boot, storage, Wi-Fi, network, GUI, and service logs."""
+    parts: list[str] = [
+        "=== BSAFE recovery support bundle ===\n",
+        f"generated_utc: {time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())}\n",
+        f"generated_local: {time.strftime('%Y-%m-%d %H:%M:%S', time.localtime())}\n\n",
+        "=== Wi-Fi / DNS triage (saved with screenshot) ===\n",
+        "Mirrors tty1: bsafe-diag; systemctl is-active iwd …; resolv.conf; journalctl iwd\n\n",
+    ]
+    for title, argv, timeout in _wifi_dns_triage_cmd_blocks():
+        parts.append(_diag_section(title, argv, timeout))
+    for diag_bin in ("/usr/bin/bsafe-diag", "/usr/local/sbin/bsafe-diag"):
+        if os.path.isfile(diag_bin) and os.access(diag_bin, os.X_OK):
+            run_system_argv([diag_bin], 90)
+            if os.path.isfile("/tmp/bsafe-diag.txt"):
+                parts.append(_read_file_section("bsafe-diag (/tmp/bsafe-diag.txt)", "/tmp/bsafe-diag.txt", 48_000))
+            break
+    if os.path.isfile("/usr/local/sbin/bsafe-wifi-status") and os.access("/usr/local/sbin/bsafe-wifi-status", os.X_OK):
+        parts.append(_diag_section("bsafe-wifi-status", ["/usr/local/sbin/bsafe-wifi-status"], 35))
+    for path, label in (
+        ("/run/bsafe-deferred-storage.log", "deferred storage log"),
+        ("/run/bsafe-touchpad-enable.log", "touchpad enable log"),
+        ("/run/bsafe-logind-powerkey.log", "logind powerkey log"),
+        ("/run/bsafe-boot.log", "boot milestones log"),
+        ("/run/bsafe-wifi-driver-probe.log", "wifi driver probe log"),
+    ):
+        if os.path.isfile(path):
+            parts.append(_read_file_section(label, path, 24_000))
+    cmd_blocks: list[tuple[str, list[str], int]] = [
+        ("uname", ["uname", "-a"], 8),
+        ("cmdline", ["/bin/sh", "-c", "cat /proc/cmdline 2>/dev/null"], 8),
+        ("bsafe-recovery version", ["bsafe-recovery", "version"], 12),
+        ("api health", ["curl", "-sS", "--max-time", "4", "http://127.0.0.1:8765/api/health"], 10),
+        (
+            "systemctl is-active (bsafe + iwd)",
+            [
+                "systemctl",
+                "is-active",
+                "bsafe-usb-automount-ready",
+                "bsafe-wifi-ready",
+                "bsafe-iwd-bootstrap",
+                "bsafe-deferred-storage",
+                "bsafe-recovery-web",
+                "lightdm",
+                "iwd",
+                "dbus",
+            ],
+            15,
+        ),
+        (
+            "systemctl is-enabled (network stack)",
+            [
+                "systemctl",
+                "is-enabled",
+                "iwd",
+                "systemd-networkd",
+                "NetworkManager",
+                "connman",
+                "networking",
+            ],
+            15,
+        ),
+        ("systemctl status iwd", ["systemctl", "status", "iwd", "--no-pager", "-l"], 20),
+        ("systemctl status bsafe-iwd-bootstrap", ["systemctl", "status", "bsafe-iwd-bootstrap", "--no-pager", "-l"], 15),
+        ("journalctl iwd (boot)", ["journalctl", "-u", "iwd", "-b", "--no-pager", "-n", "50", "-o", "short-precise"], 25),
+        (
+            "journalctl bsafe-iwd-bootstrap",
+            ["journalctl", "-u", "bsafe-iwd-bootstrap", "-b", "--no-pager", "-n", "30", "-o", "short-precise"],
+            20,
+        ),
+        (
+            "journalctl bsafe-recovery-web",
+            ["journalctl", "-u", "bsafe-recovery-web", "-b", "--no-pager", "-n", "25", "-o", "short-precise"],
+            20,
+        ),
+        ("journalctl lightdm", ["journalctl", "-u", "lightdm", "-b", "--no-pager", "-n", "20", "-o", "short-precise"], 20),
+        ("rfkill", ["rfkill", "list"], 10),
+        ("lspci network", ["/bin/sh", "-c", "lspci -nn 2>/dev/null | grep -iE 'network|wireless|wifi|wlan' || lspci -nn 2>/dev/null | tail -20"], 15),
+        ("lsmod wifi", ["/bin/sh", "-c", "lsmod 2>/dev/null | grep -iE 'iwl|wifi|wlan|cfg80211|mac80211|rtw|mt7|brcm|ath' || echo '(no wifi modules loaded)'"], 12),
+        (
+            "wifi firmware (RTL8852CE)",
+            ["/bin/sh", "-c", "ls -la /lib/firmware/rtw89/rtw8852c_fw*.bin 2>&1 || echo '(no rtw8852c firmware)'"],
+            10,
+        ),
+        ("ip link", ["ip", "-br", "link"], 12),
+        ("ip addr", ["ip", "-br", "addr"], 12),
+        ("ip route", ["ip", "route"], 12),
+        ("iw dev", ["iw", "dev"], 15),
+        ("iwctl device list", ["iwctl", "device", "list"], 20),
+        ("iwctl station list", ["iwctl", "station", "list"], 20),
+        ("lsblk", ["lsblk", "-o", "NAME,TYPE,SIZE,MODEL,TRAN,MOUNTPOINTS,FSTYPE"], 25),
+        ("mount", ["/bin/sh", "-c", "mount | sort"], 15),
+        ("df", ["df", "-hT"], 15),
+        (
+            "dmesg (storage wifi input udev)",
+            [
+                "/bin/sh",
+                "-c",
+                "dmesg 2>/dev/null | grep -iE 'iwd|iwl|wifi|wlan|rfkill|firmware|vmd|nvme|ata|scsi|udev|i2c|hid|input|clocksource|error|fail' | tail -80",
+            ],
+            20,
+        ),
+        ("dmesg tail", ["/bin/sh", "-c", "dmesg 2>/dev/null | tail -40"], 15),
+        ("loginctl inhibitors", ["loginctl", "list-inhibitors"], 12),
+    ]
+    for title, argv, timeout in cmd_blocks:
+        parts.append(_diag_section(title, argv, timeout))
+    for cfg in ("/etc/iwd/main.conf", "/etc/resolv.conf"):
+        if os.path.isfile(cfg):
+            parts.append(_read_file_section(cfg, cfg, 8_000))
+    parts.append(_diag_section("ls /var/lib/iwd", ["/bin/sh", "-c", "ls -la /var/lib/iwd /run/iwd 2>&1"], 10))
+    parts.append("=== recovery-web Wi-Fi snapshot (read-only; does not restart iwd) ===\n")
+    try:
+        parts.append(f"iwd_active: {_wifi_iwd_active()}\n")
+        iface, hint = _wifi_station_iface()
+        parts.append(f"station_iface: {iface}\n")
+        if hint:
+            parts.append(f"station_hint: {hint}\n")
+        if iface and _wifi_iwd_active():
+            _c, _o, _e = run_system_argv(["iwctl", "station", iface, "get-networks"], 15)
+            if (_o or "").strip():
+                parts.append(f"get-networks:\n{(_o or '')[:4000]}\n")
+        jhint = _wifi_iwd_journal_hint()
+        if jhint:
+            parts.append(f"iwd_journal_last: {jhint}\n")
+    except Exception as e:
+        parts.append(f"probe_error: {type(e).__name__}: {e}\n")
+    parts.append("\n")
+    text = "".join(parts)
+    if len(text) > _SUPPORT_FILE_MAX:
+        text = text[:_SUPPORT_FILE_MAX] + "\n=== END (bundle truncated) ===\n"
+    return text
+
+
+def _write_support_bundle(screens_dir: str, stem: str) -> dict:
+    """Write ``{stem}-support.txt`` next to the screenshot PNG."""
+    path = os.path.join(screens_dir, f"{stem}-support.txt")
+    try:
+        text = _collect_support_diagnostics_text()
+        with open(path, "w", encoding="utf-8", errors="replace") as f:
+            f.write(text)
+        sz = os.path.getsize(path)
+        return {"ok": True, "path": path, "bytes": sz, "error": ""}
+    except OSError as e:
+        return {"ok": False, "path": None, "bytes": 0, "error": str(e)}
+
+
 def _capture_root_display_png(out_path: str) -> tuple[bool, str]:
     """Capture the full X11 screen to a PNG using the first available tool."""
     env = {**os.environ, "LC_ALL": "C.UTF-8"}
@@ -1174,14 +1405,41 @@ def _capture_root_display_png(out_path: str) -> tuple[bool, str]:
     return False, last_err
 
 
+_CAPTURE_CONF_PATH = "/etc/bsafe-recovery-capture.conf"
+
+
+def _capture_include_support_bundle(body: dict) -> bool:
+    """Whether to write ``-support.txt`` next to the PNG (off on customer ISO builds)."""
+    if body.get("include_support") is False:
+        return False
+    if body.get("include_support") is True:
+        return True
+    if os.path.isfile(_CAPTURE_CONF_PATH):
+        try:
+            with open(_CAPTURE_CONF_PATH, encoding="utf-8", errors="replace") as f:
+                for raw in f:
+                    line = raw.strip()
+                    if not line or line.startswith("#"):
+                        continue
+                    if line.startswith("include_support_bundle="):
+                        val = line.split("=", 1)[1].strip().lower()
+                        return val not in ("0", "false", "no", "off")
+        except OSError:
+            pass
+    return True
+
+
 def save_screenshot_to_usb(body: dict) -> dict:
     """Create ``screens/`` on a USB volume under /media/bsafe and save a full-screen PNG.
+
+    When enabled (internal builds), also writes ``{same-stem}-support.txt`` diagnostics.
 
     Picks volumes under /media/bsafe, **preferring the same USB stick you booted from**
     (when the live medium is visible under ``/lib/live/mount/medium``) and **other
     writable partitions on that disk** ahead of the read-only live partition.
 
-    Optional JSON: ``mountpoint`` (path to a specific volume under /media/bsafe).
+    Optional JSON: ``mountpoint`` (path to a specific volume under /media/bsafe),
+    ``include_support`` (bool, overrides ``/etc/bsafe-recovery-capture.conf``),
     ``skip_clean_remount``: if true, do not umount/remount (debug only).
 
     After the file is written, runs **fsync**, ``sync -f``, and ``blockdev --flushbufs``
@@ -1200,7 +1458,9 @@ def save_screenshot_to_usb(body: dict) -> dict:
             return {"ok": False, "error": "Cannot write to the screens folder on the USB volume."}
     except OSError as e:
         return {"ok": False, "error": f"Cannot create screens folder: {e}"}
-    base = time.strftime("bsafe-scrn-%Y%m%d-%H%M%S.png", time.localtime())
+    stamp = time.strftime("%Y%m%d-%H%M%S", time.localtime())
+    stem = f"bsafe-scrn-{stamp}"
+    base = stem + ".png"
     out_path = os.path.join(screens_dir, base)
     ok, cap_err = _capture_root_display_png(out_path)
     if not ok:
@@ -1209,11 +1469,19 @@ def save_screenshot_to_usb(body: dict) -> dict:
         sz = os.path.getsize(out_path)
     except OSError:
         sz = 0
+    support: dict = {"ok": False}
+    if _capture_include_support_bundle(body):
+        support = _write_support_bundle(screens_dir, stem)
     flush = _flush_capture_path(out_path)
+    if support.get("ok") and support.get("path"):
+        sup_flush = _flush_capture_path(support["path"])
+        if not sup_flush.get("flush_ok"):
+            flush["flush_ok"] = False
+            flush.setdefault("flush_notes", []).extend(sup_flush.get("flush_notes") or [])
     release = {"release_ok": True, "release_notes": []}
     if body.get("skip_clean_remount") is not True:
         release = _clean_release_usb_volume(mount)
-    return {
+    out: dict = {
         "ok": True,
         "path": out_path,
         "mountpoint": mount,
@@ -1224,6 +1492,12 @@ def save_screenshot_to_usb(body: dict) -> dict:
         "released_clean": bool(release.get("release_ok")),
         "release_notes": release.get("release_notes") or [],
     }
+    if support.get("ok") and support.get("path"):
+        out["support_path"] = support["path"]
+        out["support_bytes"] = support.get("bytes") or 0
+    elif support.get("error"):
+        out["support_error"] = support["error"]
+    return out
 
 
 def _backup_repo_path_for_file(path: str) -> str:
@@ -1517,6 +1791,240 @@ def _wifi_iwd_active() -> bool:
     return (out or "").strip() == "active"
 
 
+def _wifi_iwd_journal_hint() -> str:
+    if not shutil.which("journalctl"):
+        return ""
+    _code, out, _err = run_system_argv(
+        ["journalctl", "-u", "iwd", "-b", "-n", "6", "--no-pager", "-o", "cat"],
+        10,
+    )
+    lines = [ln.strip() for ln in (out or "").splitlines() if ln.strip()]
+    return lines[-1] if lines else ""
+
+
+def _wifi_iwd_journal_snippet(max_lines: int = 12) -> str:
+    if not shutil.which("journalctl"):
+        return ""
+    _code, out, _err = run_system_argv(
+        ["journalctl", "-u", "iwd", "-b", "--no-pager", "-n", str(max_lines), "-o", "short-precise"],
+        15,
+    )
+    return (out or "").strip()
+
+
+def _wifi_enterprise_error_from_journal() -> str | None:
+    blob = _wifi_iwd_journal_snippet(20).lower()
+    if not blob:
+        return None
+    if "unsupported_certificate" in blob:
+        return (
+            "The RADIUS server TLS certificate was rejected. On this recovery image, "
+            "leave “Skip server certificate verification” checked, then disconnect and connect again."
+        )
+    if "eapfail" in blob or "ieee8021x_failed" in blob:
+        if "identity exchange" in blob:
+            return (
+                "802.1X identity was rejected. Try DOMAIN\\user or user@domain.com as the username "
+                "(outer and inner identity must match what your Wi-Fi expects)."
+            )
+        return "802.1X authentication failed (EAP). Check username, password, and EAP method (PEAP / MSCHAPv2)."
+    return None
+
+
+def _iwd_peap_phase2_method(phase2: str) -> str:
+    return {
+        "MSCHAPV2": "MSCHAPv2",
+        "PAP": "PAP",
+        "GTC": "GTC",
+        "MD5": "MD5",
+    }.get(phase2.upper().strip(), phase2)
+
+
+def _finalize_iwd_profile(path: str) -> None:
+    """iwd often runs as user ``iwd``; root-only 0600 profiles are unreadable."""
+    try:
+        os.chmod(path, 0o600)
+    except OSError:
+        pass
+    code, _, _ = run_system_argv(["chown", "iwd:iwd", path], 5)
+    if code != 0:
+        run_system_argv(["chown", "root:iwd", path], 5)
+        try:
+            os.chmod(path, 0o640)
+        except OSError:
+            pass
+
+
+def _wifi_try_dhclient(iface: str) -> bool:
+    if not shutil.which("dhclient"):
+        return False
+    run_system_argv(["dhclient", "-4", "-1", iface], 75)
+    return bool(_wifi_iface_ipv4(iface))
+
+
+def _wifi_driver_probe_once() -> None:
+    """Load Wi-Fi drivers and restart iwd if the kernel has wl* but iwd was started too early."""
+    probe = "/usr/local/sbin/bsafe-wifi-driver-probe-once"
+    if os.path.isfile(probe) and os.access(probe, os.X_OK):
+        run_system_argv([probe], 50)
+        return
+    if shutil.which("rfkill"):
+        run_system_argv(["rfkill", "unblock", "wifi"], 10)
+        run_system_argv(["rfkill", "unblock", "all"], 10)
+    if shutil.which("lspci"):
+        _c, lspci_out, _e = run_system_argv(
+            ["/bin/sh", "-c", "lspci -nn 2>/dev/null | grep -iE 'network|wireless' || true"],
+            12,
+        )
+        blob = (lspci_out or "").lower()
+        if "10ec:c852" in blob or "rtl8852ce" in blob:
+            for mod in ("rtw89_core", "rtw89_pci", "rtw89_8852c", "rtw89_8852ce", "rtw88_8852ce"):
+                run_system_argv(["modprobe", mod], 12)
+        elif "8086" in blob and "0280" in blob:
+            for mod in ("iwlwifi", "iwlmvm"):
+                run_system_argv(["modprobe", mod], 12)
+        else:
+            for mod in ("rtw89_8852ce", "iwlwifi", "mt7921e"):
+                run_system_argv(["modprobe", mod], 12)
+    else:
+        for mod in ("rtw89_8852ce", "iwlwifi", "mt7921e"):
+            run_system_argv(["modprobe", mod], 12)
+    if shutil.which("udevadm"):
+        run_system_argv(["udevadm", "trigger", "--subsystem-match=net", "--action=add"], 15)
+        run_system_argv(["udevadm", "settle", "--timeout=20"], 25)
+
+
+def _wifi_kernel_wlan_ifaces() -> list[str]:
+    names: list[str] = []
+    code, out, _ = run_system_argv(["ip", "-br", "link", "show"], 15)
+    for line in (out or "").splitlines():
+        parts = line.split()
+        if parts and parts[0].startswith("wl"):
+            names.append(parts[0])
+    try:
+        for name in os.listdir("/sys/class/net"):
+            if os.path.isdir(os.path.join("/sys/class/net", name, "wireless")):
+                if name not in names:
+                    names.append(name)
+    except OSError:
+        pass
+    return names
+
+
+def _wifi_iwd_device_list_has_wlan() -> bool:
+    if not shutil.which("iwctl"):
+        return False
+    _c, out, _e = run_system_argv(["iwctl", "device", "list"], 15)
+    return bool(re.search(r"\bw(lan|lp|lx)", out or ""))
+
+
+def _wifi_iwd_restart_if_needed() -> None:
+    """Restart or start iwd when the kernel has wlan* but iwd has not registered the radio yet."""
+    if not shutil.which("systemctl"):
+        return
+    if not _wifi_kernel_wlan_ifaces():
+        return
+    if _wifi_iwd_device_list_has_wlan():
+        return
+    if _wifi_iwd_active():
+        run_system_argv(["systemctl", "restart", "iwd"], 45)
+    else:
+        run_system_argv(["systemctl", "reset-failed", "iwd"], 8)
+        run_system_argv(["systemctl", "start", "iwd"], 90)
+    time.sleep(2.0)
+
+
+_RESOLVCONF_LIBC_SCRIPT = """#!/bin/sh
+set +e
+SYSCONFDIR=/etc/resolvconf
+VARDIR=/run/resolvconf
+KEYDIR="$VARDIR/interface"
+HEAD="$SYSCONFDIR/resolv.conf.d/head"
+if [ -f /etc/resolvconf.conf ]; then . /etc/resolvconf.conf; fi
+: ${resolv_conf:=/run/resolvconf/resolv.conf}
+mkdir -p "$KEYDIR" "$(dirname "$resolv_conf")" 2>/dev/null || true
+tmp="${resolv_conf}.new"
+: >"$tmp" 2>/dev/null || true
+[ -f "$HEAD" ] && cat "$HEAD" >>"$tmp" 2>/dev/null || true
+if [ -d "$KEYDIR" ]; then
+  for f in "$KEYDIR"/*; do
+    [ -f "$f" ] || continue
+    cat "$f" >>"$tmp" 2>/dev/null || true
+  done
+fi
+[ ! -s "$tmp" ] && printf '%s\\n' 'nameserver 1.1.1.1' 'nameserver 8.8.8.8' >"$tmp" 2>/dev/null || true
+mv -f "$tmp" "$resolv_conf" 2>/dev/null || cp -f "$tmp" "$resolv_conf" 2>/dev/null || true
+[ -e /etc/resolv.conf ] && [ ! -L /etc/resolv.conf ] && rm -f /etc/resolv.conf 2>/dev/null || true
+ln -sf "$resolv_conf" /etc/resolv.conf 2>/dev/null || true
+exit 0
+"""
+
+
+def _wifi_ensure_resolvconf_for_iwd() -> None:
+    """iwd refuses to start unless openresolv-style /usr/lib/resolvconf/libc exists."""
+    libc_dst = "/usr/lib/resolvconf/libc"
+    if os.path.isfile(libc_dst) and os.access(libc_dst, os.X_OK):
+        return
+    try:
+        os.makedirs("/usr/lib/resolvconf", exist_ok=True)
+        libc_src = "/usr/local/share/bsafe/resolvconf-libc"
+        if os.path.isfile(libc_src):
+            shutil.copy2(libc_src, libc_dst)
+        else:
+            with open(libc_dst, "w", encoding="utf-8", newline="\n") as f:
+                f.write(_RESOLVCONF_LIBC_SCRIPT)
+        os.chmod(libc_dst, 0o755)
+        if not os.path.isfile("/etc/resolvconf.conf"):
+            with open("/etc/resolvconf.conf", "w", encoding="utf-8", newline="\n") as f:
+                f.write("resolv_conf=/run/resolvconf/resolv.conf\n")
+    except OSError:
+        pass
+
+
+def _wifi_bootstrap() -> list[str]:
+    """Load drivers, resolv.conf, and iwd before scan/connect (live image defers Wi-Fi modules)."""
+    notes: list[str] = []
+    ready = "/usr/local/sbin/bsafe-wifi-ready"
+    if os.path.isfile(ready) and os.access(ready, os.X_OK):
+        run_system_argv([ready], 45)
+    _wifi_ensure_resolvconf_for_iwd()
+    _wifi_driver_probe_once()
+    if shutil.which("systemctl") and not _wifi_iwd_active():
+        run_system_argv(["systemctl", "reset-failed", "iwd"], 8)
+        code, out, err = run_system_argv(["systemctl", "start", "iwd"], 90)
+        if code != 0:
+            hint = _wifi_iwd_journal_hint()
+            msg = (err or out or "could not start iwd").strip()
+            if hint and hint not in msg:
+                msg = f"{msg}; {hint}"
+            notes.append(msg)
+        time.sleep(2.0)
+    _wifi_driver_probe_once()
+    _wifi_iwd_restart_if_needed()
+    return notes
+
+
+def _wifi_wait_for_station(max_sec: float = 55.0) -> tuple[str | None, list[str]]:
+    """Poll for a wlan netdev after driver probe (NVMe/udev can delay PCI Wi-Fi for minutes)."""
+    notes: list[str] = []
+    deadline = time.monotonic() + max_sec
+    attempt = 0
+    while time.monotonic() < deadline:
+        iface, hint = _wifi_station_iface()
+        if iface:
+            _wifi_iwd_restart_if_needed()
+            iface2, _ = _wifi_station_iface()
+            return iface2 or iface, notes
+        attempt += 1
+        if attempt in (1, 4, 8, 12):
+            _wifi_driver_probe_once()
+            _wifi_iwd_restart_if_needed()
+        elif hint and hint not in notes:
+            notes.append(hint)
+        time.sleep(2.0)
+    return None, notes
+
+
 def _wifi_station_iface() -> tuple[str | None, str]:
     """Find a wireless station from iwd, kernel link data, iw, or sysfs."""
     candidates: list[str] = []
@@ -1537,6 +2045,22 @@ def _wifi_station_iface() -> tuple[str | None, str]:
                     candidates.append(token)
         elif err0.strip():
             notes.append(err0.strip())
+
+        code_d, out_d, err_d = run_system_argv(["iwctl", "device", "list"], 15)
+        if code_d == 0:
+            for raw in _clean_iwctl_text(out_d).splitlines():
+                line = raw.strip()
+                low = line.lower()
+                if not line or ("name" in low and "model" in low):
+                    continue
+                if all(c in "-_=*> " for c in line.replace(" ", "")):
+                    continue
+                for token in line.split():
+                    if re.match(r"^w(lan|lp|lx)[A-Za-z0-9_.:-]*$", token or ""):
+                        candidates.append(token)
+                        break
+        elif err_d.strip():
+            notes.append(err_d.strip())
 
     code, out, err = run_system_argv(["ip", "-json", "link"], 20)
     if code == 0 and out.strip().startswith("["):
@@ -1598,16 +2122,19 @@ def _wifi_prepare_station() -> tuple[str | None, list[str], str]:
     notes: list[str] = []
     if not shutil.which("iwctl"):
         return None, notes, "iwctl not found (iwd tools missing on this image)."
-    if shutil.which("rfkill"):
-        run_system_argv(["rfkill", "unblock", "wifi"], 10)
-    if shutil.which("systemctl") and not _wifi_iwd_active():
-        code, out, err = run_system_argv(["systemctl", "start", "iwd"], 20)
-        if code != 0:
-            notes.append((err or out or "could not start iwd").strip())
-        time.sleep(0.8)
-    iface, hint = _wifi_station_iface()
+    notes.extend(_wifi_bootstrap())
+    iface, wait_notes = _wifi_wait_for_station()
+    notes.extend(wait_notes)
     if not iface:
-        return None, notes, hint or "no wireless station interface found"
+        iface, hint = _wifi_station_iface()
+        if not iface:
+            hint = hint or "no wireless station interface found"
+            if _wifi_iwd_active():
+                hint += (
+                    ". iwd is running but no Wi-Fi adapter is visible yet "
+                    "(on some laptops the radio appears several minutes after boot; try Scan again)."
+                )
+            return None, notes, hint
     code, out, err = run_system_argv(["iwctl", "device", iface, "set-property", "Powered", "on"], 12)
     if code != 0 and (err or out).strip():
         notes.append((err or out).strip())
@@ -1630,18 +2157,43 @@ def _clean_iwctl_text(s: object) -> str:
     return t.strip()
 
 
-def _wifi_connected_ssid(iface: str) -> str | None:
-    code, out, _ = run_system_argv(["iwctl", "station", iface, "show"], 8)
+def _wifi_iface_has_carrier(iface: str) -> bool:
+    code, out, _ = run_system_argv(["ip", "-br", "link", "show", "dev", iface], 8)
     if code != 0 or not (out or "").strip():
-        return None
-    for raw in _clean_iwctl_text(out).splitlines():
-        line = raw.strip()
-        low = line.lower()
-        if "connected network" in low:
-            idx = low.index("connected network") + len("connected network")
-            rest = _clean_iwctl_text(line[idx:])
-            if rest:
-                return rest
+        return False
+    line = (out or "").strip().lower()
+    return "up" in line.split() and "no-carrier" not in line and "dormant" not in line
+
+
+def _wifi_associated_ssid(iface: str) -> str | None:
+    """SSID the radio is trying to use (may still lack 802.1X / DHCP)."""
+    code, out, _ = run_system_argv(["iwctl", "station", iface, "show"], 8)
+    if code == 0 and (out or "").strip():
+        for raw in _clean_iwctl_text(out).splitlines():
+            line = raw.strip()
+            low = line.lower()
+            if "connected network" in low:
+                idx = low.index("connected network") + len("connected network")
+                rest = _clean_iwctl_text(line[idx:])
+                if rest:
+                    return rest
+    if shutil.which("iw"):
+        code2, out2, _ = run_system_argv(["iw", "dev", iface, "info"], 10)
+        if code2 == 0:
+            for raw in (out2 or "").splitlines():
+                line = raw.strip()
+                if line.startswith("ssid "):
+                    ssid = line.split(None, 1)[1].strip() if len(line.split(None, 1)) > 1 else ""
+                    if ssid and ssid != "off/any":
+                        return ssid
+    return None
+
+
+def _wifi_connected_ssid(iface: str) -> str | None:
+    """SSID only when the interface has an IPv4 address (actually online)."""
+    ssid = _wifi_associated_ssid(iface)
+    if ssid and _wifi_iface_ipv4(iface):
+        return ssid
     return None
 
 
@@ -1716,6 +2268,128 @@ def _wifi_networks_from_text(blob: str) -> list[dict]:
     return nets
 
 
+def _wifi_signal_bars_from_dbm(dbm: int) -> str:
+    if dbm >= -50:
+        bars = 4
+    elif dbm >= -65:
+        bars = 3
+    elif dbm >= -75:
+        bars = 2
+    else:
+        bars = 1
+    return "*" * bars
+
+
+def _wifi_security_from_iw_bss(capability: str, auth_suites: list[str]) -> str:
+    cap = (capability or "").lower()
+    suites = {s.strip().lower() for s in auth_suites if s and s.strip()}
+    if not suites and "privacy" not in cap:
+        return "open"
+    if any("802.1x" in s or "ieee 802.1x" in s for s in suites):
+        return "8021x"
+    if any("psk" in s or "sae" in s for s in suites):
+        return "psk"
+    if suites:
+        return "wpa2"
+    if "privacy" in cap:
+        return "wpa2"
+    return "unknown"
+
+
+def _wifi_networks_from_iw_scan(iface: str) -> list[dict]:
+    """Fallback SSID list when iwd get-networks is empty but the kernel driver works."""
+    if not shutil.which("iw"):
+        return []
+    run_system_argv(["iw", "dev", iface, "scan", "trigger"], 10)
+    time.sleep(1.2)
+    code, out, _err = run_system_argv(["iw", "dev", iface, "scan", "dump"], 18)
+    if code != 0 or not (out or "").strip():
+        code, out, _err = run_system_argv(["iw", "dev", iface, "scan"], 40)
+    if code != 0 or not (out or "").strip():
+        return []
+    best: dict[str, dict] = {}
+    cur_signal: int | None = None
+    last_ssid: str | None = None
+    cur_cap = ""
+    cur_auths: list[str] = []
+    for raw in out.splitlines():
+        line = raw.rstrip()
+        if line.startswith("BSS "):
+            cur_signal = None
+            last_ssid = None
+            cur_cap = ""
+            cur_auths = []
+            continue
+        stripped = line.strip()
+        if stripped.startswith("signal:"):
+            m = re.search(r"(-?\d+)", stripped)
+            if m:
+                cur_signal = int(m.group(1))
+                if last_ssid and last_ssid in best:
+                    best[last_ssid]["signal"] = _wifi_signal_bars_from_dbm(cur_signal)
+            continue
+        if stripped.startswith("capability:"):
+            cur_cap = stripped.split(":", 1)[1].strip()
+            continue
+        if "Authentication suites:" in stripped:
+            cur_auths.append(stripped.split(":", 1)[1].strip())
+            continue
+        if stripped.startswith("SSID:"):
+            ssid = stripped.split(":", 1)[1].strip()
+            if not ssid:
+                continue
+            last_ssid = ssid
+            sig = _wifi_signal_bars_from_dbm(cur_signal if cur_signal is not None else -80)
+            sec = _wifi_security_from_iw_bss(cur_cap, cur_auths)
+            prev = best.get(ssid)
+            if prev is None or len(sig) > len(str(prev.get("signal") or "")):
+                best[ssid] = {"ssid": ssid, "security": sec, "signal": sig, "connected": False}
+            elif prev is not None and prev.get("security") in ("unknown", "wpa2") and sec == "8021x":
+                prev["security"] = sec
+    return list(best.values())
+
+
+def _wifi_fetch_networks(iface: str, prep_notes: list[str]) -> tuple[list[dict], list[str]]:
+    err_bits: list[str] = [n for n in prep_notes if n]
+    run_system_argv(["ip", "link", "set", iface, "up"], 10)
+    if not _wifi_iwd_active():
+        iw_nets = _wifi_networks_from_iw_scan(iface)
+        if iw_nets:
+            err_bits.append("SSID list from kernel scan (iwd was not running).")
+        return iw_nets, err_bits
+    run_system_argv(["iwctl", "device", iface, "set-property", "Powered", "on"], 12)
+    _wifi_iwd_restart_if_needed()
+    run_system_argv(["iwctl", "station", iface, "scan"], 30)
+    networks: list[dict] = []
+    for _attempt in range(6):
+        if _attempt:
+            time.sleep(1.0)
+        code_t, out_t, err_t = run_system_argv(["iwctl", "station", iface, "get-networks"], 12)
+        if (err_t or "").strip() and "invalid option" not in (err_t or "").lower():
+            err_bits.append((err_t or "").strip())
+        if code_t == 0 and out_t.strip():
+            networks = _wifi_networks_from_text(out_t)
+        if networks:
+            break
+        if _attempt in (3, 7) and shutil.which("iw"):
+            run_system_argv(["iw", "dev", iface, "scan"], 25)
+    if not networks:
+        iw_nets = _wifi_networks_from_iw_scan(iface)
+        if iw_nets:
+            networks = iw_nets
+            err_bits.append("SSID list from kernel scan (iwd cache was empty).")
+            if not _wifi_iwd_device_list_has_wlan():
+                _wifi_iwd_restart_if_needed()
+                run_system_argv(["iwctl", "station", iface, "scan"], 45)
+                code_t2, out_t2, _ = run_system_argv(["iwctl", "station", iface, "get-networks"], 15)
+                if code_t2 == 0 and out_t2.strip():
+                    iwd_nets = _wifi_networks_from_text(out_t2)
+                    if iwd_nets:
+                        networks = iwd_nets
+                        err_bits.append("iwd resynced after kernel scan found SSIDs.")
+    return networks, err_bits
+
+
 def wifi_list_networks_api() -> dict:
     if not shutil.which("iwctl"):
         return {"ok": False, "error": "iwctl not found (iwd tools missing on this image).", "networks": [], "station": None}
@@ -1723,38 +2397,30 @@ def wifi_list_networks_api() -> dict:
     if not iface:
         return {"ok": False, "error": hint or "no wireless interface", "networks": [], "station": None}
     iwd_active = _wifi_iwd_active()
-    if not iwd_active:
-        msg = "iwd is not running; Wi-Fi scan is unavailable."
-        extra = "; ".join(n for n in prep_notes if n)
-        return {"ok": False, "error": msg, "hint": extra, "networks": [], "station": iface, "iwd_active": False}
     with _wifi_op_lock:
-        code_scan, out_scan, err_scan = run_system_argv(["iwctl", "station", iface, "scan"], 20)
-        connected_known = _wifi_connected_ssid(iface)
-        networks: list[dict] = []
-        err_bits: list[str] = [n for n in prep_notes if n]
-        if code_scan != 0 and (err_scan or out_scan).strip():
-            err_bits.append(_wifi_translate_iwctl_error(out_scan, err_scan) or (err_scan or out_scan).strip())
-        code_j, out_j, err_j = run_system_argv(["iwctl", "-j", "station", iface, "get-networks"], 12)
-        if (err_j or "").strip() and "Unknown" not in (err_j or "") and "unknown" not in (err_j or ""):
-            err_bits.append((err_j or "").strip())
-        if code_j == 0 and out_j.strip():
-            try:
-                data = json.loads(out_j)
-                networks = _wifi_networks_from_json(data)
-            except json.JSONDecodeError:
-                networks = []
-        if not networks:
-            code_t, out_t, err_t = run_system_argv(["iwctl", "station", iface, "get-networks"], 12)
-            if (err_t or "").strip():
-                err_bits.append((err_t or "").strip())
-            if code_t == 0 and out_t.strip():
-                networks = _wifi_networks_from_text(out_t)
+        connected_known = _wifi_connected_ssid(iface) if iwd_active else None
+        if iwd_active:
+            networks, err_bits = _wifi_fetch_networks(iface, prep_notes)
+        else:
+            err_bits = [n for n in prep_notes if n]
+            err_bits.append("iwd is not running; using kernel scan only (connect may fail until iwd starts).")
+            networks = _wifi_networks_from_iw_scan(iface)
         for n in networks:
             if connected_known and n.get("ssid") == connected_known:
                 n["connected"] = True
-    hint_msg = None
+    hint_msg = " ".join(err_bits).strip() or None
     if not networks:
-        hint_msg = " ".join(err_bits).strip() or "No networks listed yet (try Scan again, check rfkill, or use a text console)."
+        hint_msg = hint_msg or "No networks listed yet (try Scan again, check rfkill, or use a text console)."
+    if not iwd_active and not networks:
+        extra = "; ".join(n for n in prep_notes if n)
+        return {
+            "ok": False,
+            "error": "iwd is not running and no SSIDs were found.",
+            "hint": extra or hint_msg,
+            "networks": [],
+            "station": iface,
+            "iwd_active": False,
+        }
     return {
         "ok": True,
         "station": iface,
@@ -1785,6 +2451,20 @@ def _wifi_validate_passphrase(s: object | None) -> str | None:
     if "\x00" in t:
         raise ValueError("invalid passphrase")
     return t
+
+
+def _wifi_read_dns_servers() -> list[str]:
+    """Nameservers from /etc/resolv.conf (resolvconf + iwd DHCP)."""
+    servers: list[str] = []
+    try:
+        with open("/etc/resolv.conf", encoding="utf-8", errors="replace") as f:
+            for line in f:
+                parts = line.split()
+                if len(parts) >= 2 and parts[0].lower() == "nameserver":
+                    servers.append(parts[1])
+    except OSError:
+        pass
+    return servers
 
 
 def _wifi_iface_ipv4(iface: str) -> list[str]:
@@ -1847,11 +2527,16 @@ def _wifi_status_snapshot(iface: str | None) -> dict:
             "connected_ssid": None,
             "ip_addresses": [],
         }
+    assoc = _wifi_associated_ssid(iface)
+    ips = _wifi_iface_ipv4(iface)
     return {
         "station": iface,
         "iwd_active": _wifi_iwd_active(),
-        "connected_ssid": _wifi_connected_ssid(iface),
-        "ip_addresses": _wifi_iface_ipv4(iface),
+        "associated_ssid": assoc,
+        "connected_ssid": assoc if ips else None,
+        "ip_addresses": ips,
+        "dns_servers": _wifi_read_dns_servers() if ips else [],
+        "has_carrier": _wifi_iface_has_carrier(iface) if iface else False,
     }
 
 
@@ -1862,6 +2547,7 @@ def wifi_status_api() -> dict:
             "error": "iwctl not found (iwd tools missing on this image).",
             "station": None,
             "iwd_active": False,
+            "associated_ssid": None,
             "connected_ssid": None,
             "ip_addresses": [],
         }
@@ -1939,8 +2625,8 @@ def wifi_connect_api(body: dict) -> dict:
         )
         return base
 
-    # iwctl returned 0 - associated. Poll up to ~25s for iwd's built-in DHCP.
-    deadline = time.monotonic() + 25.0
+    # iwctl returned 0 - associated. Poll up to ~30s for iwd's built-in DHCP.
+    deadline = time.monotonic() + 30.0
     last_snap: dict = {}
     while time.monotonic() < deadline:
         last_snap = _wifi_status_snapshot(iface)
@@ -1951,13 +2637,22 @@ def wifi_connect_api(body: dict) -> dict:
             return base
         time.sleep(0.6)
 
+    if _wifi_try_dhclient(iface):
+        last_snap = _wifi_status_snapshot(iface)
+        if last_snap.get("ip_addresses"):
+            base.update(last_snap)
+            base["ok"] = True
+            base["stage"] = "online"
+            base["dhcp_via"] = "dhclient"
+            return base
+
     if not last_snap:
         last_snap = _wifi_status_snapshot(iface)
     base.update(last_snap)
     base["ok"] = False
     base["stage"] = "dhcp"
     base["error"] = (
-        "Associated to {0}, but DHCP did not return an IP within 25 s. "
+        "Associated to {0}, but DHCP did not return an IP within 30 s. "
         "Check the AP's DHCP server, or try Disconnect and reconnect."
     ).format(ssid)
     return base
@@ -2027,7 +2722,8 @@ def wifi_connect_enterprise_api(body: dict) -> dict:
     if len(anon_identity) > 256 or "\x00" in anon_identity:
         anon_identity = ""
 
-    no_verify_cert = bool(body.get("skipCertVerify"))
+    skip_raw = body.get("skipCertVerify")
+    no_verify_cert = True if skip_raw is None else bool(skip_raw)
 
     # Build the iwd 8021x network profile.
     # EAP-Identity is the outer (unencrypted) identity. Most AD/NPS RADIUS
@@ -2047,7 +2743,7 @@ def wifi_connect_enterprise_api(body: dict) -> dict:
         # chain validation which fails without a CA bundle.
         if not no_verify_cert:
             profile_lines.append("EAP-PEAP-ServerDomainMask=*")
-        profile_lines.append(f"EAP-PEAP-Phase2-Method={phase2}")
+        profile_lines.append(f"EAP-PEAP-Phase2-Method={_iwd_peap_phase2_method(phase2)}")
         profile_lines.append(f"EAP-PEAP-Phase2-Identity={identity}")
         profile_lines.append(f"EAP-PEAP-Phase2-Password={password}")
     elif eap_method == "TTLS":
@@ -2086,6 +2782,15 @@ def wifi_connect_enterprise_api(body: dict) -> dict:
     iwd_dir = "/var/lib/iwd"
     profile_path = os.path.join(iwd_dir, f"{safe_ssid_fn}.8021x")
 
+    # Drop stale profiles so iwd does not reuse old PEAP/cert settings after a UI change.
+    for suffix in (".8021x", ".psk", ".open"):
+        stale = os.path.join(iwd_dir, f"{safe_ssid_fn}{suffix}")
+        if os.path.isfile(stale):
+            try:
+                os.remove(stale)
+            except OSError:
+                pass
+
     # Final safety check: ensure the resolved path is still under iwd_dir
     real_iwd = os.path.realpath(iwd_dir)
     real_profile = os.path.realpath(os.path.dirname(profile_path))
@@ -2094,21 +2799,19 @@ def wifi_connect_enterprise_api(body: dict) -> dict:
 
     try:
         _write_system_file(profile_path, "\n".join(profile_lines), mode=0o600)
+        _finalize_iwd_profile(profile_path)
+        run_system_argv(["chown", "-R", "iwd:iwd", iwd_dir], 8)
     except OSError as e:
         return {"ok": False, "error": f"could not write iwd profile: {e}", "station": iface}
 
-    # Ensure iwd main.conf allows connecting without system CA certs.
-    # This is critical for enterprise networks on a recovery image that has
-    # no certificate trust store installed.
     _ensure_iwd_no_cert_requirement()
 
-    # Restart iwd so it picks up the new/updated profile, then connect.
-    # Simply writing the file is not always enough if iwd cached a stale version.
+    # Disconnect and reconnect (do not restart iwd — that drops scans and breaks the UI).
     with _wifi_op_lock:
-        run_system_argv(["systemctl", "restart", "iwd"], 15)
-        time.sleep(1.5)
+        run_system_argv(["iwctl", "station", iface, "disconnect"], 20)
+        time.sleep(0.4)
         code, out, err = run_system_argv(
-            ["iwctl", "station", iface, "connect", ssid], 90
+            ["iwctl", "station", iface, "connect", ssid], 120
         )
 
     base: dict = {
@@ -2128,21 +2831,30 @@ def wifi_connect_enterprise_api(body: dict) -> dict:
         base["stage"] = "associate"
         # Build a detailed error for enterprise failures
         raw_err = (err or out or "").strip()
-        if translated:
+        journal_hint = _wifi_enterprise_error_from_journal()
+        if journal_hint:
+            detail = journal_hint
+        elif translated:
             detail = translated
         elif raw_err:
             detail = raw_err.splitlines()[-1]
         else:
             detail = "802.1X authentication failed. Check your credentials and EAP settings."
-        # Append a hint about the profile for advanced debugging
         detail += f" (profile: {profile_path})"
         base["error"] = detail
         return base
 
-    # Poll for IP address (enterprise networks often take longer for RADIUS)
-    deadline = time.monotonic() + 35.0
+    # Poll for IP (802.1X + DHCP). Fail fast if iwd logs EAP errors.
+    deadline = time.monotonic() + 55.0
     last_snap: dict = {}
     while time.monotonic() < deadline:
+        journal_hint = _wifi_enterprise_error_from_journal()
+        if journal_hint and not _wifi_iface_ipv4(iface):
+            base.update(_wifi_status_snapshot(iface))
+            base["ok"] = False
+            base["stage"] = "eap"
+            base["error"] = journal_hint
+            return base
         last_snap = _wifi_status_snapshot(iface)
         if last_snap.get("ip_addresses"):
             base.update(last_snap)
@@ -2151,15 +2863,31 @@ def wifi_connect_enterprise_api(body: dict) -> dict:
             return base
         time.sleep(0.8)
 
+    if _wifi_try_dhclient(iface):
+        last_snap = _wifi_status_snapshot(iface)
+        if last_snap.get("ip_addresses"):
+            base.update(last_snap)
+            base["ok"] = True
+            base["stage"] = "online"
+            base["dhcp_via"] = "dhclient"
+            return base
+
     if not last_snap:
         last_snap = _wifi_status_snapshot(iface)
     base.update(last_snap)
+    journal_hint = _wifi_enterprise_error_from_journal()
+    if journal_hint and not last_snap.get("ip_addresses"):
+        base["ok"] = False
+        base["stage"] = "eap"
+        base["error"] = journal_hint
+        return base
     base["ok"] = False
     base["stage"] = "dhcp"
+    assoc = last_snap.get("associated_ssid") or ssid
     base["error"] = (
-        "802.1X authenticated to {0}, but DHCP did not return an IP within 35 s. "
-        "Check the RADIUS server accepted the credentials and that DHCP is available."
-    ).format(ssid)
+        "Link to {0} is up but no IP address was assigned within 45 s. "
+        "If 802.1X was failing, enable “Skip server certificate verification”, check DOMAIN\\user format, then retry."
+    ).format(assoc)
     return base
 
 
@@ -3475,7 +4203,13 @@ class Handler(BaseHTTPRequestHandler):
         qs = parse_qs(u.query)
 
         if path == "/api/health":
-            self._json(200, {"ok": True})
+            self._json(
+                200,
+                {
+                    "ok": True,
+                    "capture_include_support": _capture_include_support_bundle({}),
+                },
+            )
             return
 
         if path == "/api/boot-status":

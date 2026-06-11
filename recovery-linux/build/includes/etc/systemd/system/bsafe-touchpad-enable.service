@@ -1,8 +1,7 @@
 [Unit]
 Description=BSAFE recovery: enable laptop touchpad (HP/Elan/Synaptics I2C)
-# Once before LightDM; openbox-autostart runs the script again after X is up.
+# Parallel with LightDM; bsafe-x-session-setup runs again after X is up.
 After=local-fs.target sysinit.target
-Before=lightdm.service
 
 [Service]
 Type=oneshot

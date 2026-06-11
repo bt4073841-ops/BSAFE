@@ -26,6 +26,10 @@ else
   echo "(iwctl not installed)"
 fi
 echo ""
+echo "=== DNS (/etc/resolv.conf) ==="
+ls -la /etc/resolv.conf 2>/dev/null || true
+cat /etc/resolv.conf 2>/dev/null || echo "(missing)"
+echo ""
 echo "=== iw dev (may need: sudo iw dev) ==="
 if command -v iw >/dev/null 2>&1; then
   iw dev 2>/dev/null || echo "(no permission or no wireless — try sudo iw dev)"
