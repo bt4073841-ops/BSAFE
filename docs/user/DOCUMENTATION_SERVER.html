@@ -297,7 +297,8 @@ https://localhost:8443/
     <hr>
     <section id="auth">
       <h2>6. Authentication and users</h2>
-      <p>The dashboard requires login. All dashboard pages and dashboard API endpoints are protected by session-based authentication. Agent endpoints (<code>/api/report</code>, <code>/api/register</code>, <code>/api/status</code>) use API key authentication and do not require a user session.</p>
+      <p>The dashboard requires login. All dashboard pages and dashboard API endpoints are protected by session-based authentication.</p>
+      <p><strong>Agent endpoints</strong> (<code>/api/report</code>, <code>/api/register</code>, <code>/api/heartbeat</code>, <code>/api/activity</code>, command poll/ack/result, WebSocket upgrade) use the Connection Key plus machine identity. After enrollment they also require <code>X-Agent-Token</code> (or <code>X-Pairing-Secret</code> for one-shot re-enrollment). <code>GET /api/status</code> requires only a valid <code>X-Api-Key</code>. Agent endpoints do not require a browser session.</p>
 
       <h3>Default admin account</h3>
       <p>On first run, the server creates a default admin user:</p>
@@ -439,18 +440,30 @@ Dashboard server configured.
     <hr>
     <section id="api">
       <h2>9. API reference</h2>
-      <p>All API endpoints are under <code>/api/</code>. Report and register endpoints require the <code>X-Api-Key</code> header.</p>
+      <p>All API endpoints are under <code>/api/</code>. Agent endpoints require the headers below. Dashboard read endpoints require a browser session.</p>
+
+      <h3>Agent authentication headers</h3>
+      <table>
+        <thead><tr><th>Header</th><th>Description</th></tr></thead>
+        <tbody>
+          <tr><td><code>X-Api-Key</code></td><td>Connection Key (same value as agent <code>ManagerApiKey</code>)</td></tr>
+          <tr><td><code>X-Machine</code></td><td>Stable machine GUID (not the NetBIOS hostname)</td></tr>
+          <tr><td><code>X-Agent-Token</code></td><td>Per-agent token issued on enrollment (required for <code>/api/report</code>, <code>/api/activity</code>, and commands after first connect)</td></tr>
+          <tr><td><code>X-Pairing-Secret</code></td><td>One-shot enrollment secret from Manager admin UI (first connect or re-enroll when pairing policy requires it)</td></tr>
+          <tr><td><code>X-Protocol-Version</code></td><td>Agent wire protocol version (currently <code>1</code>)</td></tr>
+        </tbody>
+      </table>
 
       <h3>POST /api/report</h3>
-      <p>Push an operation report. Called automatically by BSAFE agents after each operation.</p>
+      <p>Push a terminal operation report. Called synchronously by <code>bsafe.exe</code> after each backup, restore, verify, gc, and repack when Manager URL and Connection Key are configured. The service may also push a report when it records a watchdog-killed backup the child never finished reporting. This endpoint populates the dashboard Reports tab and success/failure counters.</p>
       <table>
         <thead><tr><th>Detail</th><th>Value</th></tr></thead>
         <tbody>
           <tr><td>Method</td><td>POST</td></tr>
           <tr><td>Content-Type</td><td>application/json</td></tr>
-          <tr><td>Authentication</td><td><code>X-Api-Key: &lt;key&gt;</code> header</td></tr>
+          <tr><td>Authentication</td><td><code>X-Api-Key</code>, <code>X-Machine</code>, <code>X-Agent-Token</code> (after enrollment)</td></tr>
           <tr><td>Success</td><td>200 <code>{"status":"ok"}</code></td></tr>
-          <tr><td>Auth failure</td><td>403 <code>Invalid or missing API key.</code></td></tr>
+          <tr><td>Auth failure</td><td>401/403 (missing token, invalid key, machine mismatch)</td></tr>
         </tbody>
       </table>
       <h4>Report JSON fields</h4>
@@ -458,8 +471,8 @@ Dashboard server configured.
         <thead><tr><th>Field</th><th>Type</th><th>Description</th></tr></thead>
         <tbody>
           <tr><td><code>operation</code></td><td>string</td><td>"backup", "restore", "verify", "gc", "repack"</td></tr>
-          <tr><td><code>result</code></td><td>string</td><td>"success", "warning", "failure"</td></tr>
-          <tr><td><code>machine</code></td><td>string</td><td>Computer name of the agent</td></tr>
+          <tr><td><code>result</code></td><td>string</td><td>"success", "warning", "failure", "cancelled"</td></tr>
+          <tr><td><code>machine</code></td><td>string</td><td>Stable machine GUID (same value as <code>X-Machine</code> header)</td></tr>
           <tr><td><code>volume</code></td><td>string</td><td>Volume letter (e.g. "C:")</td></tr>
           <tr><td><code>plan_name</code></td><td>string</td><td>Plan identity on the machine (default: "default")</td></tr>
           <tr><td><code>plan_type</code></td><td>string</td><td>Plan type (e.g. "incremental", "bare_metal")</td></tr>
@@ -471,27 +484,32 @@ Dashboard server configured.
           <tr><td><code>bytes_processed</code></td><td>number</td><td>Bytes read/written</td></tr>
           <tr><td><code>chunks_new</code></td><td>number</td><td>New chunks written (backup)</td></tr>
           <tr><td><code>chunks_reused</code></td><td>number</td><td>Deduplicated chunks reused (backup)</td></tr>
+          <tr><td><code>chunks_ok</code></td><td>number</td><td>Chunks verified OK (verify)</td></tr>
+          <tr><td><code>chunks_bad</code></td><td>number</td><td>Chunks failed verification</td></tr>
+          <tr><td><code>items_deleted</code></td><td>number</td><td>Items removed (gc)</td></tr>
+          <tr><td><code>items_kept</code></td><td>number</td><td>Items retained (gc)</td></tr>
           <tr><td><code>error</code></td><td>string</td><td>Error message (if result is "failure")</td></tr>
           <tr><td><code>warnings</code></td><td>array</td><td>Warning messages</td></tr>
         </tbody>
       </table>
 
       <h3>POST /api/register</h3>
-      <p>Register an agent. Called by <code>bsafe.exe set-server</code>.</p>
+      <p>Register an agent. Called by <code>bsafe.exe set-server</code> (which POSTs here directly; it does not call <code>/api/status</code> first).</p>
       <table>
         <thead><tr><th>Detail</th><th>Value</th></tr></thead>
         <tbody>
           <tr><td>Method</td><td>POST</td></tr>
           <tr><td>Content-Type</td><td>application/json</td></tr>
-          <tr><td>Authentication</td><td><code>X-Api-Key: &lt;key&gt;</code> header</td></tr>
-          <tr><td>Success</td><td>200 <code>{"status":"ok","server":"bsafe_manager","version":"..."}</code></td></tr>
+          <tr><td>Authentication</td><td><code>X-Api-Key</code>, <code>X-Machine</code>, <code>X-Protocol-Version</code>; plus <code>X-Agent-Token</code> or <code>X-Pairing-Secret</code> when enrolling</td></tr>
+          <tr><td>Success</td><td>200 <code>{"status":"ok","server":"bsafe_manager","version":"...","agent_token":"...","protocol_version_min":...,"protocol_version_current":...}</code></td></tr>
         </tbody>
       </table>
       <h4>Registration JSON fields</h4>
       <table>
         <thead><tr><th>Field</th><th>Type</th><th>Description</th></tr></thead>
         <tbody>
-          <tr><td><code>machine</code></td><td>string</td><td>Computer name</td></tr>
+          <tr><td><code>machine</code></td><td>string</td><td>Stable machine GUID (display name sent separately as <code>label</code>)</td></tr>
+          <tr><td><code>label</code></td><td>string</td><td>NetBIOS / friendly hostname for dashboard display</td></tr>
           <tr><td><code>repo</code></td><td>string</td><td>Repository path</td></tr>
           <tr><td><code>plan_name</code></td><td>string</td><td>Plan identity for this registration</td></tr>
           <tr><td><code>plan_type</code></td><td>string</td><td>Plan type for this registration</td></tr>
@@ -500,6 +518,16 @@ Dashboard server configured.
           <tr><td><code>registered</code></td><td>string</td><td>Registration timestamp (ISO 8601 UTC)</td></tr>
         </tbody>
       </table>
+
+      <h3>POST /api/heartbeat</h3>
+      <p>Periodic liveness and license snapshot from the agent service. Preferred transport is WebSocket <code>/ws/agent</code>; HTTP fallback uses this endpoint.</p>
+      <p>JSON includes <code>machine</code>, <code>label</code>, <code>version</code>, <code>os</code>, <code>uptime_sec</code>, <code>licensed</code>, <code>license_state</code>, <code>license_plan</code>, <code>license_plan_id</code>, <code>protocol_version</code>, optional <code>activity_status</code> and in-run activity fields. Response includes <code>agent_token</code> when enrolling.</p>
+
+      <h3>POST /api/activity</h3>
+      <p>Live operation progress from <code>bsafe_service.exe</code> during scheduled, manual, and remote runs. Not persisted as historical reports; use <code>/api/report</code> for terminal results. JSON includes <code>operation</code>, <code>status</code>, <code>machine</code>, <code>plan_name</code>, <code>phase</code>, <code>progress_pct</code>, <code>bytes_processed</code>, <code>timestamp</code>, and optional <code>volume</code>, throughput, ETA, elapsed, and <code>error</code> fields.</p>
+
+      <h3>POST /api/unregister</h3>
+      <p>Remove agent registration. Called by <code>bsafe.exe unset-server</code>.</p>
 
       <h3>GET /api/reports</h3>
       <p>Returns the most recent 500 reports as a JSON array. Requires a valid user session (used by the dashboard).</p>
@@ -638,7 +666,15 @@ bsafe.exe backup --repo E:\backups --volume C:
       <p><code>bind() failed</code> means another process is using that port. Use <code>--port</code> to pick a different one, or stop the other process.</p>
 
       <h3>No reports appearing on dashboard</h3>
-      <p>Check: (1) Agent is configured with <code>set-server</code>. (2) Server URL and API key are correct. (3) Agent has network access to the server. (4) Run a backup and check the BSAFE console output for push errors.</p>
+      <p>The dashboard counts come only from <code>POST /api/report</code>. Live activity and heartbeats do not populate the Reports tab. Check:</p>
+      <ol>
+        <li>Agent is configured with <code>set-server</code> (Manager URL and Connection Key in <code>HKLM\SOFTWARE\bsafe\Config</code>).</li>
+        <li>Agent shows <strong>Manager connected</strong> (enrollment token present and heartbeat OK).</li>
+        <li>For self-signed Manager certificates, enable <strong>Do not verify Manager TLS certificate</strong> on the agent Manage tab (sets <code>ManagerSkipCertVerify=1</code>).</li>
+        <li>Run a backup and check agent logs for <code>report push to /api/report rejected</code> or <code>manager report push skipped</code>.</li>
+        <li>Confirm local report files exist under <code>&lt;repo&gt;\reports\</code> (proves the operation completed locally even if Manager push failed).</li>
+      </ol>
+      <p>See also <a href="../developer/protocol/HTTP_REMOTE_PROTOCOL.html">HTTP remote protocol</a> for the full agent/Manager contract.</p>
 
       <h3>"Forgot admin password"</h3>
       <p>Create an empty file named <code>RESET_ADMIN_PASSWORD</code> in the server data directory. The server detects it within 5 seconds, resets the admin password to <code>bsafe</code>, sets the forced change flag, and deletes the file. The exact path is shown in the server startup banner. See <a href="#auth">section 6</a>.</p>

@@ -48,51 +48,11 @@ static std::string format_duration(uint64_t sec) {
 }
 
 static std::string normalize_server_url(std::string url) {
-  while (!url.empty() && (url.back() == '/' || url.back() == '\\')) {
-    url.pop_back();
-  }
-  // Manager communication is HTTPS-only; store https URL (use --dont-verify-cert for self-signed).
-  if (url.size() >= 7 && url.compare(0, 7, "http://") == 0) {
-    url = "https://" + url.substr(7);
-  }
-  return url;
+  return Report::NormalizeManagerUrl(std::move(url));
 }
 
 bool read_machine_server_config(Report::ServerConfig& out) {
-  out = Report::ServerConfig{};
-  HKEY hRoot = nullptr;
-  LONG r = RegOpenKeyExW(HKEY_LOCAL_MACHINE, L"SOFTWARE\\bsafe\\Config", 0, KEY_READ, &hRoot);
-  if (r != ERROR_SUCCESS) return false;
-  auto close = [&]() { RegCloseKey(hRoot); };
-
-  wchar_t buf[2048] = {};
-  DWORD size = sizeof(buf), type = 0;
-  if (RegGetValueW(hRoot, nullptr, L"ManagerServerUrl", RRF_RT_REG_SZ, &type, buf, &size) != ERROR_SUCCESS) {
-    close();
-    return false;
-  }
-  out.url = narrow(buf);
-
-  size = sizeof(buf);
-  if (RegGetValueW(hRoot, nullptr, L"ManagerApiKey", RRF_RT_REG_SZ, &type, buf, &size) == ERROR_SUCCESS) {
-    out.apiKey = narrow(buf);
-  }
-  DWORD dw = 0;
-  DWORD dwsz = sizeof(dw);
-  if (RegGetValueW(hRoot, nullptr, L"ManagerSkipCertVerify", RRF_RT_REG_DWORD, &type, &dw, &dwsz) == ERROR_SUCCESS) {
-    out.skipCertVerify = (dw != 0);
-  }
-  close();
-  // Audit follow-up: route AgentToken through the DPAPI-wrapped
-  // helper so this CLI read site no longer depends on REG_SZ
-  // plaintext. The helper transparently upgrades any legacy
-  // plaintext value as a side effect of the first read.
-  {
-    std::string tok = bsafe::service::secret::ReadProtectedString(
-        HKEY_LOCAL_MACHINE, L"SOFTWARE\\bsafe\\Config", L"AgentToken", "");
-    if (!tok.empty()) out.agentToken = std::move(tok);
-  }
-  return !out.url.empty();
+  return Report::ReadMachineServerConfig(out);
 }
 
 static bool write_machine_server_config(const Report::ServerConfig& cfg) {

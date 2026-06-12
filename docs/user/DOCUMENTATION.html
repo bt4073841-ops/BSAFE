@@ -232,7 +232,7 @@ bsafe.exe restore --repo E:\backups --latest --boot --out D:\restore\disk.vhdx</
     <p>This builds a full GPT disk (ESP + MSR + Windows partition) using the machine's own boot data saved in the repo. If no boot data was captured, it falls back to vanilla boot images from the bsafe.exe directory.</p>
 
     <h3>Reporting</h3>
-    <p>Every backup, restore, verify, gc, and repack operation automatically generates a report (JSON file + Windows Event Log + bsafe.bst summary). View recent reports:</p>
+    <p>Every backup, restore, verify, gc, and repack operation automatically generates a report (JSON file + Windows Event Log + bsafe.bst summary). When a Manager is configured, the agent also POSTs the report synchronously to <code>/api/report</code> before the CLI process exits (so scheduled service backups reliably reach the dashboard).</p>
     <pre><code># View last 10 reports
 bsafe.exe report --repo E:\backups --count 10
 
@@ -389,7 +389,7 @@ bsafe.exe restore --repo E:\backups --latest --out D:\r.vhdx --recovery-escrow D
       <h4>Bitmap change tracking</h4>
       <p>After each backup, BSAFE saves a compressed copy of the NTFS allocation bitmap. On the next incremental, it XORs the previous bitmap with the current one to detect clusters whose allocation status changed. This complements USN by catching changes that the journal might miss: raw disk writes below the filesystem, defragmentation, journal resets, and journal wraps. The bitmap and USN changed-extent sets are merged for maximum coverage without a kernel filter driver.</p>
       <h4>File catalog</h4>
-      <p>After each backup, BSAFE enumerates every MFT record on the snapshot and builds a file catalog (<code>.bscat</code>) containing every file and directory: name, parent directory, file size, modification time, and on-disk byte extents. This catalog is compressed and stored alongside the manifest. It enables fast file browsing (<code>browse</code> and <code>mount</code> commands) without reading pack files, and supports granular file recovery by name or path.</p>
+      <p>After each backup, BSAFE enumerates every MFT record on the snapshot and builds a file catalog (<code>.bscat</code>) containing every file and directory: name, parent directory, file size, modification time, and on-disk byte extents. This catalog is compressed and stored alongside the manifest. It enables fast catalog browsing via <code>browse</code> (no pack reads) and interactive extraction via <code>mount</code>, and supports granular file recovery by name or path.</p>
       <h3>Retention (single source of truth)</h3>
       <p>Retention defines how long restore points are kept. It is stored in the repo database (<code>bsafe.bst</code> at repo root), not in the registry. Use <code>set-retention --repo &lt;path&gt; --keep-days N</code> to set it. When you run <code>gc</code> or <code>repack</code> <em>without</em> <code>--keep-days</code>, BSAFE reads retention from <code>bsafe.bst</code> (default 90 days if not set). Use <code>--keep-days N</code> to override for a single run. Use <code>get-details --repo</code> to see retention. The manifest marked as latest is always kept unless you pass <code>--no-keep-latest</code>.</p>
       <p><strong>Apply retention after backup</strong>: Add <code>--gc-after</code> to backup so that after each successful run, gc runs automatically with your config retention. That keeps the "restore to any time" window exactly equal to your retention period. Alternatively, run <code>bsafe.exe gc --repo &lt;path&gt;</code> on a schedule (e.g. daily after backups); without <code>--keep-days</code> it uses config, so you set retention once and it is applied every time.</p>
@@ -458,27 +458,14 @@ bsafe.exe backup --repo &lt;path&gt; --disk &lt;N&gt; [--resume] [--rescue] [--t
       <div class="note">Current implementation supports NTFS manifests and extracts the unnamed <code>$DATA</code> stream.</div>
 
       <h3>browse</h3>
-      <pre><code>bsafe.exe browse --repo &lt;path&gt; (--latest | --manifest &lt;file&gt; | --at &lt;prefix&gt;) [--password ...]</code></pre>
-      <p>Opens the file catalog (<code>.bscat</code>) for the selected restore point and provides an interactive shell for listing and searching files. This does not read pack files, so it is fast even for large backups.</p>
-      <table>
-        <thead><tr><th>Option</th><th>Description</th></tr></thead>
-        <tbody>
-          <tr><td><code>--latest</code></td><td>Use manifest from bsafe.bst</td></tr>
-          <tr><td><code>--manifest</code></td><td>Specific .bsm file</td></tr>
-          <tr><td><code>--at</code></td><td>Manifest at or before a timestamp/prefix</td></tr>
-        </tbody>
-      </table>
-      <p><strong>Interactive commands:</strong></p>
-      <table>
-        <thead><tr><th>Command</th><th>Description</th></tr></thead>
-        <tbody>
-          <tr><td><code>ls [path]</code></td><td>List files and directories in the current or specified directory</td></tr>
-          <tr><td><code>cd &lt;path&gt;</code></td><td>Change directory</td></tr>
-          <tr><td><code>find &lt;pattern&gt;</code></td><td>Search for files matching a name pattern (case-insensitive substring)</td></tr>
-          <tr><td><code>pwd</code></td><td>Print current working directory</td></tr>
-          <tr><td><code>quit</code> / <code>exit</code></td><td>Exit the browser</td></tr>
-        </tbody>
-      </table>
+      <pre><code>bsafe.exe browse --repo &lt;path&gt; (--latest | --manifest &lt;file&gt; | --at &lt;prefix&gt;) [--password ...] [--path &lt;pattern&gt;] [--list-dir --path &lt;dir&gt;]</code></pre>
+      <p>Uses the file catalog (<code>.bscat</code>) only (no pack reads). Modes:</p>
+      <ul>
+        <li><strong>Default interactive:</strong> directory picker (type a subdirectory name, <code>..</code> for parent, <code>q</code> to quit).</li>
+        <li><strong>Search:</strong> <code>--path &lt;pattern&gt;</code> lists catalog paths matching the pattern.</li>
+        <li><strong>GUI/script listing:</strong> <code>--list-dir --path &lt;dir&gt;</code> emits tab-separated rows for the Agent Repo browser.</li>
+      </ul>
+      <p>For full shell commands (<code>ls</code>, <code>cd</code>, <code>find</code>, <code>get</code>, <code>info</code>, <code>tree</code>) that read pack files on demand, use <code>mount</code> instead.</p>
 
       <h3>mount</h3>
       <pre><code>bsafe.exe mount --repo &lt;path&gt; (--latest | --manifest &lt;file&gt; | --at &lt;prefix&gt;) [options]</code></pre>
@@ -535,7 +522,7 @@ bsafe.exe backup --repo &lt;path&gt; --disk &lt;N&gt; [--resume] [--rescue] [--t
       <pre><code>bsafe.exe verify --repo &lt;path&gt; (--latest | --manifest &lt;file&gt; | --at &lt;prefix&gt;) [--password ...] [--check-seal] [--quick] [--pack-hash | --pack-hash-all] [--telemetry]</code></pre>
       <p>Exit 0 = OK. Exit 3 = missing/corrupt chunks or seal mismatch. If the repo is encrypted, supply <code>--password</code> so chunk content and seal can be verified.</p>
       <div class="note">
-        <p><code>--quick</code> is a fast metadata-only check that does not read and hash chunk payloads. It validates that every manifest chunk is present in the index and references a valid, sealed pack region.</p>
+        <p><code>--quick</code> samples chunk payloads (default 1% of chunks) and compares hashes; use <code>--index-only</code> for metadata-only checks without payload reads. Use <code>--quick-sample-pct N</code> to change the sample rate.</p>
         <p><code>--pack-hash</code> hashes each referenced pack payload sequentially and compares it to the pack trailer SHA-256. This is often much faster than full verify on UNC shares because it avoids random reads, while still detecting pack corruption.</p>
         <p><code>--pack-hash-all</code> hashes all pack payloads in the repo (even if not referenced by the chosen manifest) and compares trailers. Useful to audit the entire repo.</p>
       </div>
@@ -560,9 +547,17 @@ bsafe.exe diag audit [--repo &lt;path&gt;] [--telemetry]  # readiness check</cod
       <p>Reports are stored in three locations: JSON files in <code>repo/reports/</code>, the Windows Application Event Log (source "BSAFE"), and the <code>&lt;last_run&gt;</code> section of <code>bsafe.bst</code>. If a dashboard server is configured, reports are also pushed via HTTPS.</p>
 
       <h3>set-server</h3>
-      <pre><code>bsafe.exe set-server [--repo &lt;path&gt;] --server-url https://dashboard:8443 --api-key &lt;key&gt; [--dont-verify-cert]</code></pre>
-      <p>Configures the dashboard server URL and API key. Without <code>--repo</code>, config is machine-level (HKLM) and can be set before any repo exists. With <code>--repo</code>, config is stored in that repo's <code>bsafe.bst</code> as an override. The command tests connection first, verifies the server is a valid BSAFE dashboard, and registers this agent (machine name, repo path when provided, OS info) with the server. If connection fails or API key is rejected, config is not saved.</p>
-      <p><strong>TLS certificate verification:</strong> By default the agent verifies the server's TLS certificate. If the server uses a self-signed or untrusted certificate, add <code>--dont-verify-cert</code> to skip validation. This preference is saved with whichever scope you configure (machine-level HKLM or repo-level <code>bsafe.bst</code>). For production, use a proper CA-issued certificate and leave verification enabled.</p>
+      <pre><code>bsafe.exe set-server [--repo &lt;path&gt;] --server-url https://dashboard:8443 --api-key &lt;key&gt; [--dont-verify-cert] [--pairing-secret &lt;secret&gt;]</code></pre>
+      <p>Configures the Manager URL and Connection Key. Without <code>--repo</code>, config is machine-level (HKLM) and can be set before any repo exists. With <code>--repo</code>, only the URL may be stored in that repo's <code>bsafe.bst</code> as an override (API key and agent token always live in HKLM). The command POSTs to <code>/api/register</code>, verifies the server responds, and persists the returned <code>agent_token</code> to protected registry storage. Use <code>--pairing-secret</code> when the Manager requires pairing-based enrollment. If connection fails or the API key is rejected, config is not saved.</p>
+      <p><strong>TLS certificate verification:</strong> For self-signed Manager certificates, add <code>--dont-verify-cert</code> (sets <code>ManagerSkipCertVerify=1</code> in HKLM). This applies to all Manager HTTP/WebSocket traffic from the agent.</p>
+
+      <h3>unset-server</h3>
+      <pre><code>bsafe.exe unset-server [--repo &lt;path&gt;]</code></pre>
+      <p>Removes Manager configuration and calls <code>POST /api/unregister</code> on the server when possible.</p>
+
+      <h3>poll-server</h3>
+      <pre><code>bsafe.exe poll-server [--repo &lt;path&gt;]</code></pre>
+      <p>Polls the Manager for pending remote commands and executes allowlisted operations locally.</p>
 
       <h3>list</h3>
       <pre><code>bsafe.exe list --repo &lt;path&gt; [--filter-volume C:] [--list-disks]</code></pre>
@@ -682,7 +677,7 @@ bsafe.exe add-user --name &lt;destination&gt; --user ... --pass ...  # credentia
           <tr><td><code>--restore-pack-order</code></td><td>Restore in pack order (fewer seeks).</td></tr>
           <tr><td><code>--wrap-volume-disk</code></td><td>Single volume: write GPT + one partition so Windows can mount.</td></tr>
           <tr><td><code>get --repo ... --path &lt;\path\in\volume&gt; --out &lt;file&gt;</code></td><td>Extract one file from a restore point. Choice: <code>--latest</code> | <code>--manifest</code> | <code>--at</code>.</td></tr>
-          <tr><td><code>browse --repo ... [--latest|--manifest|--at]</code></td><td>Interactive catalog browser. Search and list files. No pack reads.</td></tr>
+          <tr><td><code>browse --repo ... [--latest|--manifest|--at]</code></td><td>Catalog browser: interactive picker, <code>--path</code> search, or <code>--list-dir</code> for GUI. No pack reads.</td></tr>
           <tr><td><code>mount --repo ... [--latest|--manifest|--at]</code></td><td>Run interactive CLI browser (ls, cd, find, get) for backup.</td></tr>
           <tr><td><code>list --repo &lt;path&gt;</code></td><td>List volume manifests (source size and backup stored in repo). Optional: <code>--filter-volume C:</code>, <code>--list-disks</code>.</td></tr>
           <tr><td><code>list-disk-volumes --repo ... --disk-manifest &lt;bdm&gt;</code></td><td>List volumes inside a disk manifest; tab <code>VOL</code> lines with source and backup sizes.</td></tr>
@@ -745,7 +740,13 @@ bsafe.exe add-user --name &lt;destination&gt; --user ... --pass ...  # credentia
           <tr><td><code>diag audit</code></td><td><code>[--repo &lt;path&gt;]</code> <code>[--telemetry]</code></td><td>Readiness checklist; optional repo checks.</td></tr>
           <tr><td><code>diag rebuild-index</code></td><td><code>--repo &lt;path&gt;</code></td><td>Rebuild index.bsi from pack trailers (recovery).</td></tr>
           <tr><td><code>report</code></td><td><code>--repo &lt;path&gt;</code> <code>[--count N]</code> <code>[--telemetry]</code></td><td>Show recent operation reports from repo/reports/.</td></tr>
-          <tr><td><code>set-server</code></td><td><code>[--repo &lt;path&gt;]</code> <code>--server-url &lt;url&gt;</code> <code>--api-key &lt;key&gt;</code> <code>[--dont-verify-cert]</code></td><td>Configure dashboard server, test connection, register agent. Without --repo uses machine-level config (HKLM); with --repo uses repo-scoped override. Add --dont-verify-cert for self-signed certs. See <a href="DOCUMENTATION_SERVER.html">server docs</a>.</td></tr>
+          <tr><td><code>set-server</code></td><td><code>[--repo &lt;path&gt;]</code> <code>--server-url &lt;url&gt;</code> <code>--api-key &lt;key&gt;</code> <code>[--dont-verify-cert]</code> <code>[--pairing-secret &lt;secret&gt;]</code></td><td>Configure Manager, register via <code>/api/register</code>, store credentials in HKLM. Optional repo URL override in <code>bsafe.bst</code>. See <a href="DOCUMENTATION_SERVER.html">server docs</a>.</td></tr>
+          <tr><td><code>unset-server</code></td><td><code>[--repo &lt;path&gt;]</code></td><td>Remove Manager config and call <code>/api/unregister</code> when possible.</td></tr>
+          <tr><td><code>poll-server</code></td><td><code>[--repo &lt;path&gt;]</code></td><td>Poll Manager for remote commands (requires licensed remote permission).</td></tr>
+          <tr><td><code>report-email-get</code></td><td>none or <code>[--telemetry]</code></td><td>Print report email/SMTP/OAuth settings from HKLM.</td></tr>
+          <tr><td><code>report-email-set</code></td><td><code>--report-email-to</code> <code>--report-smtp-host</code> plus SMTP/OAuth options</td><td>Save report email config to HKLM (see <code>bsafe.exe report-email-set --help</code>).</td></tr>
+          <tr><td><code>report-email-clear</code></td><td>none</td><td>Remove report email config from HKLM.</td></tr>
+          <tr><td><code>report-email-test</code></td><td>none</td><td>Send a test email using current registry settings.</td></tr>
         </tbody>
       </table>
 
@@ -785,7 +786,7 @@ bsafe.exe add-user --name &lt;destination&gt; --user ... --pass ...  # credentia
     <section id="repo-layout">
       <h2>7. Repository layout</h2>
       <pre><code>&lt;repo&gt;\
-  bsafe.bst                Repo database: details, latest manifest pointer, backup state, retention, USN state, last run summary, dashboard server config.
+  bsafe.bst                Repo database: details, latest manifest pointer, backup state, retention, USN state, last run summary; optional per-repo Manager URL override (<code>&lt;server&gt;&lt;url&gt;</code> only).
   repo\
     manifests\
       index.bsi            Chunk index (SHA-256 -&gt; pack, offset, length)
@@ -809,7 +810,7 @@ bsafe.exe add-user --name &lt;destination&gt; --user ... --pass ...  # credentia
     repo.lock              Lock file (active operation guard)</code></pre>
       <p>The top-level directory contains only <code>bsafe.bst</code> and a <code>repo\</code> folder. All data files (manifests, packs, logs, boot images, lock file) live inside <code>repo\</code>. The latest manifest pointer and USN journal state are stored in <code>bsafe.bst</code>. Backup writes new manifests under <code>repo\manifests\</code>, updates the index, and updates <code>bsafe.bst</code>. Disk backups write <code>.bdm</code> files under <code>repo\disks\</code>.</p>
       <p><strong>Bitmaps</strong> (<code>repo\manifests\bitmaps\</code>): Each backup saves a compressed copy of the NTFS <code>$Bitmap</code>. On the next incremental, BSAFE loads the previous bitmap and XORs it with the current one to detect changed clusters. Files are named to match their manifest (e.g. <code>MACHINE-C_-2026-02-17T120000Z.bsbitmap</code>).</p>
-      <p><strong>Catalogs</strong> (<code>repo\manifests\catalogs\</code>): Each backup enumerates the MFT and saves a compressed file catalog. This enables fast file browsing (<code>browse</code>, <code>mount</code>) and granular recovery (<code>get --path</code>) without reading pack files for navigation.</p>
+      <p><strong>Catalogs</strong> (<code>repo\manifests\catalogs\</code>): Each backup enumerates the MFT and saves a compressed file catalog. This enables fast catalog navigation via <code>browse</code> (and the Agent Repo browser) without pack reads, plus interactive extraction via <code>mount</code> and granular recovery (<code>get --path</code>).</p>
       <p><strong>Boot</strong> (<code>repo\boot\</code>): During volume and disk backups, BSAFE reads the ESP and MSR partitions from the source disk and saves them to the repo. When restoring with <code>--boot</code>, these machine-specific images are used first. If not present, the restore falls back to vanilla boot images in the <code>boot\</code> folder next to <code>bsafe.exe</code>.</p>
     </section>
 
@@ -1145,7 +1146,7 @@ bsafe.exe plan-run --repo E:\backups --name os-c
 bsafe.exe backup --repo E:\backups --plan os-c</code></pre>
 
       <h3>License requirement and activation</h3>
-      <p><strong>Standard agent (bsafe.exe):</strong> <code>backup</code>, <code>gc</code>, <code>repack</code>, <code>mount</code>, <code>status</code>, <code>report</code>, <code>recovery-kit</code>, and most other mutating or operational commands require an activated machine license. <strong>Recovery-side read-only commands</strong> (<code>restore</code>, <code>list</code>, <code>verify</code>, <code>get</code>, <code>browse</code>, <code>export-wim</code>, <code>repo-preview</code>, <code>list-disk-volumes</code>) do not require a license: using an existing repository implies a prior licensed backup. <code>help</code> and <code>version</code> never require a license.</p>
+      <p><strong>Standard agent (bsafe.exe):</strong> <code>backup</code>, <code>gc</code>, <code>repack</code>, <code>mount</code>, <code>status</code>, <code>report</code>, <code>recovery-kit</code>, and most other mutating or operational commands require an activated machine license. <strong>Recovery-side read-only commands</strong> (<code>restore</code>, <code>list</code>, <code>verify</code>, <code>get</code>, <code>browse</code>, <code>export-wim</code>) do not require a license on the full agent. <code>repo-preview</code> and <code>list-disk-volumes</code> are available on the PE recovery build (<code>bsafe_recovery.exe</code>) only. <code>help</code> and <code>version</code> never require a license.</p>
       <p><strong>Recovery mode (<code>--recovery-mode</code>):</strong> extends the same idea to <code>backup</code> without a license check, for WinPE and break-glass scenarios. A normal desktop session should still activate to run <code>backup</code> without <code>--recovery-mode</code>.</p>
       <p>The license is <strong>bound to the current machine</strong> (Windows computer name). Copying the repo to another PC does not allow that PC to use the same license; the client detects the machine mismatch and refuses to run. Refresh requests send the current machine id so the server can reject cloned installs.</p>
       <p>BSAFE activates against the licensing server, caches the entitlement in the Windows registry (machine-wide cache key), and enforces policy locally. This supports service installs and temporary offline operation until the token nears expiry.</p>
@@ -1158,7 +1159,7 @@ bsafe.exe license-status
 # Manual refresh (service installs can schedule this)
 bsafe.exe license-refresh</code></pre>
       <p><strong>Note:</strong> license cache is machine-level in HKLM. <code>--repo</code> is optional for license commands (e.g. when reporting status for a specific repo).</p>
-      <p><strong>Dev/test TLS bypass:</strong> if the licensing server is using a self-signed or unavailable certificate during development, add <code>--dont-verify-cert</code> to <code>license-activate</code> and/or <code>license-refresh</code>. This is opt-in and should not be used in production.</p>
+      <p><strong>Dev/test TLS bypass:</strong> add <code>--dont-verify-cert</code> to <code>license-activate</code> and/or <code>license-refresh</code> only in dev/test builds compiled with <code>BSAFE_DEV_TLS_BYPASS</code>. Release builds ignore this flag and always verify TLS. Do not use TLS bypass in production.</p>
       <p><strong>BSAFE Agent (License tab):</strong> the <em>Do not verify cert</em> checkbox is hidden unless an administrator sets <code>HKLM\SOFTWARE\bsafe\Config</code> value <code>ShowLicenseDontVerifyCert</code> (REG_DWORD) to a non-zero value, then restarts <code>bsafe_ui.exe</code>.</p>
 
       <p>If the licensing endpoint changes, you can override it during refresh (and the cache is updated to the new URL):</p>

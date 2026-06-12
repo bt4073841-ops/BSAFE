@@ -46,7 +46,7 @@ errorCode=ok
       <p>All responses include <code>ok</code> (1 or 0), <code>message</code>, <code>output</code>, <code>exitCode</code>, and <code>errorCode</code>. Additional verb-specific fields may be present. For <code>list_destinations</code>, <code>plan_list</code>, and <code>repo_status</code>, the service may also return a <code>data</code> field containing JSON (array of destinations/plans, or object of status keys) for structured parsing.</p>
 
       <h2>Trust gate</h2>
-      <p>High-risk verbs (anything other than <code>status</code>, <code>update_status</code>, and <code>update_plan</code>) require a trusted local client process. The service checks:</p>
+      <p>High-risk verbs (anything other than <code>status</code>) require a trusted local client process when <code>LocalIpcTrustMode</code> is <code>enforced</code> (default). The service checks:</p>
       <ol>
         <li><strong>Process identity:</strong> resolves the client PID via <code>GetNamedPipeClientProcessId</code> and queries the process image path.</li>
         <li><strong>Executable allowlist:</strong> the binary filename must be <code>bsafe_ui.exe</code> (the BSAFE Agent GUI), <code>bsafe.exe</code> (the CLI), or <code>bsafe_service.exe</code> (case-insensitive).</li>
@@ -125,7 +125,7 @@ recovery-kit</pre>
       <table>
         <thead><tr><th>Verb</th><th>Trust required</th><th>Fields</th><th>Description</th></tr></thead>
         <tbody>
-          <tr><td><code>set_server</code></td><td>Yes</td><td><code>url</code>, <code>apiKey</code>, <code>dontVerify</code></td><td>Calls <code>bsafe.exe set-server</code>.</td></tr>
+          <tr><td><code>set_server</code></td><td>Yes</td><td><code>url</code>, <code>apiKey</code>, <code>dontVerify</code></td><td>Configures Manager URL and Connection Key in HKLM via <code>BsafeCore::SetServer</code> (in-process; does not spawn <code>bsafe.exe set-server</code>). Does not accept <code>pairingSecret</code> or per-repo scope; use CLI <code>set-server --pairing-secret</code> for pairing-required enrollment.</td></tr>
         </tbody>
       </table>
 
@@ -203,8 +203,8 @@ recovery-kit</pre>
       <table>
         <thead><tr><th>Verb</th><th>Trust required</th><th>Fields</th><th>Description</th></tr></thead>
         <tbody>
-          <tr><td><code>report_email_get</code></td><td>Yes</td><td>(none)</td><td>Returns current report email/SMTP settings (to, from, smtpHost, smtpPort, useTls, smtpUser). Password is not returned.</td></tr>
-          <tr><td><code>report_email_set</code></td><td>Yes</td><td><code>to</code>, <code>smtpHost</code> (required); optional: <code>from</code>, <code>smtpPort</code>, <code>useTls</code>, <code>smtpUser</code>, <code>smtpPassword</code></td><td>Saves report email and SMTP settings to registry. Validate with <code>report_email_test</code> after saving.</td></tr>
+          <tr><td><code>report_email_get</code></td><td>Yes</td><td>(none)</td><td>Returns report email/SMTP settings including OAuth fields and notification flags. Returns <code>smtpPassword</code> and <code>oauthClientSecret</code> when configured (local GUI only; treat response as sensitive).</td></tr>
+          <tr><td><code>report_email_set</code></td><td>Yes</td><td><code>to</code>, <code>smtpHost</code> (required); optional: <code>from</code>, <code>smtpPort</code>, <code>useTls</code>, <code>smtpUser</code>, <code>smtpPassword</code>, <code>smtpAuth</code> (<code>password</code>|<code>oauth2</code>), OAuth client fields, and <code>notifyOn*</code> flags (backup success/failure, config changes, updates, plan add/delete/update, license expiring)</td><td>Saves report email and SMTP settings to registry. Validate with <code>report_email_test</code> after saving.</td></tr>
           <tr><td><code>report_email_clear</code></td><td>Yes</td><td>(none)</td><td>Removes report email config from registry.</td></tr>
           <tr><td><code>report_email_test</code></td><td>Yes</td><td>(none)</td><td>Sends a test email using current registry settings. Response message: &quot;test email sent&quot; or &quot;test email failed (check SMTP settings)&quot;.</td></tr>
         </tbody>
@@ -254,6 +254,9 @@ recovery-kit</pre>
           <tr><td><code>error.fs.mkdir_failed</code></td><td><code>2</code></td><td>Could not create requested folder (permissions or invalid path).</td></tr>
         </tbody>
       </table>
+
+      <h3>Additional local-only verbs</h3>
+      <p>The service also handles these verbs on the named pipe (not listed in <code>ipc_verbs.h</code>, which covers WebSocket query allowlist only): <code>health</code>, <code>metrics</code>, <code>browse_manifest</code>, <code>recover_repo_preview</code>, <code>test_destination</code>, <code>browse_filesystem</code>, <code>create_directory</code>, <code>find_bsafe_bst</code>, <code>run_cli</code>, <code>shutdown_service</code>, <code>update_check</code>, <code>update_apply</code>, <code>update_rollback</code>. See <code>service_main.cpp</code> <code>handle_request</code> for the authoritative list.</p>
 
       <h2>Related documentation</h2>
       <ul>

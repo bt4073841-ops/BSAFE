@@ -154,6 +154,12 @@ Session JWT and long-lived **manager connection keys** (My account → BSAFE Man
 | POST | `/api/admin/activity/reset-summary` | Reset attack/error summary (CSRF) |
 | POST | `/api/admin/unblock-rate-limit` | Unblock by email or IP (CSRF) |
 | PATCH | `/api/admin/licenses/:id/seats` | Update license seat count |
+| GET | `/api/admin/releases` | List all releases (including unpublished) |
+| POST | `/api/admin/releases` | Create or update release metadata (CSRF) |
+| POST | `/api/admin/releases/publish` | Publish or hide a release (CSRF) |
+| GET | `/api/admin/update-policy` | Read site update policy settings |
+| POST | `/api/admin/update-policy` | Update site update policy (CSRF) |
+| GET | `/api/admin/update-events` | List agent update report events (paginated) |
 | POST | `/api/admin/logs/clear-oops` | Clear oops dump log (CSRF) |
 | POST | `/api/admin/logs/clear-app-errors` | Clear application errors log (CSRF) |
 

@@ -296,98 +296,193 @@ static bool UpdateLastRunInBst(const fs::path& repoRoot, const RunReport& r) {
 }
 
 // ---------------------------------------------------------------------------
-// WinHTTP push (fire-and-forget in background thread)
+// Manager URL + server config (HKLM + optional repo bsafe.bst)
 // ---------------------------------------------------------------------------
 
-static void HttpPushAsync(const std::string& serverUrl, const std::string& apiKey,
-                          const std::string& machineId, const std::string& agentToken,
-                          const std::string& jsonBody, bool skipCertVerify) {
-  if (machineId.empty()) {
-    Log::Warn("report", "report push skipped: stable machine id unavailable (start BSAFE service or repair MachineIdProtected)");
-    return;
+std::string Report::NormalizeManagerUrl(std::string url) {
+  while (!url.empty() && (url.back() == '/' || url.back() == '\\')) url.pop_back();
+  if (url.size() >= 7 && url.compare(0, 7, "http://") == 0)
+    url = "https://" + url.substr(7);
+  return url;
+}
+
+bool Report::ReadMachineServerConfig(ServerConfig& out) {
+  out = ServerConfig{};
+  HKEY hRoot = nullptr;
+  LONG r = RegOpenKeyExW(HKEY_LOCAL_MACHINE, L"SOFTWARE\\bsafe\\Config", 0, KEY_READ, &hRoot);
+  if (r != ERROR_SUCCESS) return false;
+  auto close = [&]() { RegCloseKey(hRoot); };
+
+  wchar_t buf[2048] = {};
+  DWORD size = sizeof(buf), type = 0;
+  if (RegGetValueW(hRoot, nullptr, L"ManagerServerUrl", RRF_RT_REG_SZ, &type, buf, &size) != ERROR_SUCCESS) {
+    close();
+    return false;
   }
-  std::thread([=]() {
-    try {
-    std::wstring wUrl = widen(serverUrl + "/api/report");
+  out.url = NormalizeManagerUrl(narrow(buf));
 
-    URL_COMPONENTSW uc{};
-    uc.dwStructSize = sizeof(uc);
-    wchar_t host[256] = {};
-    wchar_t path[1024] = {};
-    uc.lpszHostName = host;
-    uc.dwHostNameLength = _countof(host);
-    uc.lpszUrlPath = path;
-    uc.dwUrlPathLength = _countof(path);
-    if (!WinHttpCrackUrl(wUrl.c_str(), 0, 0, &uc)) return;
+  size = sizeof(buf);
+  if (RegGetValueW(hRoot, nullptr, L"ManagerApiKey", RRF_RT_REG_SZ, &type, buf, &size) == ERROR_SUCCESS)
+    out.apiKey = narrow(buf);
 
-    HINTERNET hSession = WinHttpOpen(L"BSAFE-Agent/1.0", WINHTTP_ACCESS_TYPE_DEFAULT_PROXY,
-                                     WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
-    if (!hSession) return;
+  DWORD dw = 0;
+  DWORD dwsz = sizeof(dw);
+  if (RegGetValueW(hRoot, nullptr, L"ManagerSkipCertVerify", RRF_RT_REG_DWORD, &type, &dw, &dwsz) == ERROR_SUCCESS)
+    out.skipCertVerify = (dw != 0);
 
-    DWORD secureProtocols = WINHTTP_FLAG_SECURE_PROTOCOL_TLS1_2;
+  close();
+  out.agentToken = bsafe::service::secret::ReadProtectedString(
+      HKEY_LOCAL_MACHINE, L"SOFTWARE\\bsafe\\Config", L"AgentToken", "");
+  return !out.url.empty();
+}
+
+bool Report::ReadEffectiveServerConfig(const fs::path& repoRoot, ServerConfig& out) {
+  ServerConfig repoCfg;
+  const bool hasRepo = !repoRoot.empty() && Report::ReadServerConfig(repoRoot, repoCfg);
+  const bool hasMachine = ReadMachineServerConfig(out);
+  if (!hasMachine && hasRepo) {
+    out = repoCfg;
+    out.url = NormalizeManagerUrl(out.url);
+    return !out.url.empty();
+  }
+  if (hasMachine && hasRepo && !repoCfg.url.empty()) {
+    const std::string repoUrl = NormalizeManagerUrl(repoCfg.url);
+    if (!repoUrl.empty() && repoUrl != out.url) out.url = repoUrl;
+  }
+  return !out.url.empty();
+}
+
+// ---------------------------------------------------------------------------
+// Synchronous HTTP helper (Manager agent API)
+// ---------------------------------------------------------------------------
+
+struct SyncHttpResult {
+  bool ok = false;
+  DWORD statusCode = 0;
+  std::string body;
+};
+
+static SyncHttpResult sync_http(const std::string& serverUrl, const std::string& apiKey,
+                                const std::string& method, const std::string& endpoint,
+                                const std::string& body, bool skipCertVerify,
+                                const std::string& machineName = "",
+                                const std::string& planName = "",
+                                const std::string& agentToken = "") {
+  SyncHttpResult r;
+  std::wstring wUrl = widen(serverUrl + endpoint);
+
+  URL_COMPONENTSW uc{};
+  uc.dwStructSize = sizeof(uc);
+  wchar_t host[256] = {};
+  wchar_t path[1024] = {};
+  uc.lpszHostName = host; uc.dwHostNameLength = _countof(host);
+  uc.lpszUrlPath = path;  uc.dwUrlPathLength = _countof(path);
+  if (!WinHttpCrackUrl(wUrl.c_str(), 0, 0, &uc)) return r;
+
+  HINTERNET hSession = WinHttpOpen(L"BSAFE-Agent/1.0", WINHTTP_ACCESS_TYPE_DEFAULT_PROXY,
+                                   WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
+  if (!hSession) return r;
+
+  WinHttpSetTimeouts(hSession, 5000, 10000, 10000, 10000);
+  DWORD sp = WINHTTP_FLAG_SECURE_PROTOCOL_TLS1_2;
 #if defined(WINHTTP_FLAG_SECURE_PROTOCOL_TLS1_3)
-    secureProtocols |= WINHTTP_FLAG_SECURE_PROTOCOL_TLS1_3;
+  sp |= WINHTTP_FLAG_SECURE_PROTOCOL_TLS1_3;
 #endif
-    WinHttpSetOption(hSession, WINHTTP_OPTION_SECURE_PROTOCOLS, &secureProtocols, sizeof(secureProtocols));
+  WinHttpSetOption(hSession, WINHTTP_OPTION_SECURE_PROTOCOLS, &sp, sizeof(sp));
 
-    HINTERNET hConnect = WinHttpConnect(hSession, host, uc.nPort, 0);
-    if (!hConnect) { WinHttpCloseHandle(hSession); return; }
+  HINTERNET hConn = WinHttpConnect(hSession, host, uc.nPort, 0);
+  if (!hConn) { WinHttpCloseHandle(hSession); return r; }
 
-    DWORD reqFlags = (uc.nScheme == INTERNET_SCHEME_HTTPS) ? WINHTTP_FLAG_SECURE : 0;
-    HINTERNET hRequest = WinHttpOpenRequest(hConnect, L"POST", path, nullptr,
-                                            WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES, reqFlags);
-    if (!hRequest) { WinHttpCloseHandle(hConnect); WinHttpCloseHandle(hSession); return; }
+  DWORD rf = (uc.nScheme == INTERNET_SCHEME_HTTPS) ? WINHTTP_FLAG_SECURE : 0;
+  std::wstring wMethod = widen(method);
+  HINTERNET hReq = WinHttpOpenRequest(hConn, wMethod.c_str(), path, nullptr,
+                                      WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES, rf);
+  if (!hReq) { WinHttpCloseHandle(hConn); WinHttpCloseHandle(hSession); return r; }
 
-    if (uc.nScheme == INTERNET_SCHEME_HTTPS) {
-      DWORD reqProtocols = WINHTTP_FLAG_SECURE_PROTOCOL_TLS1_2;
+  if (uc.nScheme == INTERNET_SCHEME_HTTPS) {
+    DWORD rp = WINHTTP_FLAG_SECURE_PROTOCOL_TLS1_2;
 #if defined(WINHTTP_FLAG_SECURE_PROTOCOL_TLS1_3)
-      reqProtocols |= WINHTTP_FLAG_SECURE_PROTOCOL_TLS1_3;
+    rp |= WINHTTP_FLAG_SECURE_PROTOCOL_TLS1_3;
 #endif
-      WinHttpSetOption(hRequest, WINHTTP_OPTION_SECURE_PROTOCOLS, &reqProtocols, sizeof(reqProtocols));
-    }
+    WinHttpSetOption(hReq, WINHTTP_OPTION_SECURE_PROTOCOLS, &rp, sizeof(rp));
+  }
+  if (skipCertVerify && uc.nScheme == INTERNET_SCHEME_HTTPS) {
+    DWORD sf = SECURITY_FLAG_IGNORE_UNKNOWN_CA | SECURITY_FLAG_IGNORE_CERT_DATE_INVALID
+             | SECURITY_FLAG_IGNORE_CERT_CN_INVALID | SECURITY_FLAG_IGNORE_CERT_WRONG_USAGE;
+    WinHttpSetOption(hReq, WINHTTP_OPTION_SECURITY_FLAGS, &sf, sizeof(sf));
+  }
 
-    // Skip TLS certificate validation only when explicitly configured
-    if (skipCertVerify && uc.nScheme == INTERNET_SCHEME_HTTPS) {
-      DWORD secFlags = SECURITY_FLAG_IGNORE_UNKNOWN_CA
-                     | SECURITY_FLAG_IGNORE_CERT_DATE_INVALID
-                     | SECURITY_FLAG_IGNORE_CERT_CN_INVALID
-                     | SECURITY_FLAG_IGNORE_CERT_WRONG_USAGE;
-      WinHttpSetOption(hRequest, WINHTTP_OPTION_SECURITY_FLAGS, &secFlags, sizeof(secFlags));
-    }
+  std::wstring headers = L"Content-Type: application/json\r\n";
+  if (!apiKey.empty()) headers += L"X-Api-Key: " + widen(apiKey) + L"\r\n";
+  if (!machineName.empty()) headers += L"X-Machine: " + widen(machineName) + L"\r\n";
+  if (!planName.empty()) headers += L"X-Plan: " + widen(planName) + L"\r\n";
+  if (!agentToken.empty()) headers += L"X-Agent-Token: " + widen(agentToken) + L"\r\n";
+  headers += L"X-Protocol-Version: " + std::to_wstring((long long)Report::kAgentProtocolVersion) + L"\r\n";
 
-    // Manager's /api/report handler runs require_agent_auth with
-    // allowBootstrap=false, so X-Machine + X-Agent-Token are mandatory.
-    // Without these, the POST is silently rejected with 400/401 and the
-    // report never reaches the dashboard (BENDOC: agent reports invisible
-    // in Manager).
-    std::wstring headers = L"Content-Type: application/json\r\n";
-    if (!apiKey.empty()) headers += L"X-Api-Key: " + widen(apiKey) + L"\r\n";
-    if (!machineId.empty()) headers += L"X-Machine: " + widen(machineId) + L"\r\n";
-    if (!agentToken.empty()) headers += L"X-Agent-Token: " + widen(agentToken) + L"\r\n";
-    headers += L"X-Protocol-Version: " + std::to_wstring((long long)Report::kAgentProtocolVersion) + L"\r\n";
+  BOOL sent = WinHttpSendRequest(hReq, headers.c_str(), (DWORD)headers.size(),
+    body.empty() ? WINHTTP_NO_REQUEST_DATA : (LPVOID)body.data(),
+    (DWORD)body.size(), (DWORD)body.size(), 0);
+  if (!sent) { WinHttpCloseHandle(hReq); WinHttpCloseHandle(hConn); WinHttpCloseHandle(hSession); return r; }
 
-    WinHttpSendRequest(hRequest, headers.c_str(), (DWORD)headers.size(),
-                       (LPVOID)jsonBody.data(), (DWORD)jsonBody.size(), (DWORD)jsonBody.size(), 0);
-    WinHttpReceiveResponse(hRequest, nullptr);
+  if (!WinHttpReceiveResponse(hReq, nullptr)) {
+    WinHttpCloseHandle(hReq); WinHttpCloseHandle(hConn); WinHttpCloseHandle(hSession); return r;
+  }
 
-    DWORD statusCode = 0, statusLen = sizeof(statusCode);
-    WinHttpQueryHeaders(hRequest, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
-                        WINHTTP_HEADER_NAME_BY_INDEX, &statusCode, &statusLen, WINHTTP_NO_HEADER_INDEX);
-    if (statusCode >= 400) {
-      Log::Warn("report", "report push to /api/report rejected with HTTP " + std::to_string(statusCode) +
-                          (machineId.empty() ? " (no machine id)" : "") +
-                          (agentToken.empty() ? " (no agent token; run set-server to enroll)" : ""));
-    }
+  DWORD sc = 0, ss = sizeof(sc);
+  WinHttpQueryHeaders(hReq, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
+                      WINHTTP_HEADER_NAME_BY_INDEX, &sc, &ss, WINHTTP_NO_HEADER_INDEX);
+  r.statusCode = sc;
 
-    WinHttpCloseHandle(hRequest);
-    WinHttpCloseHandle(hConnect);
-    WinHttpCloseHandle(hSession);
-    } catch (const std::exception& ex) {
-      Log::Warn("report", std::string("report push: ") + ex.what());
-    } catch (...) {
-      Log::Warn("report", "report push: unknown error");
-    }
-  }).detach();
+  constexpr size_t kMaxSyncRespBytes = 4 * 1024 * 1024;
+  DWORD ba = 0;
+  while (WinHttpQueryDataAvailable(hReq, &ba) && ba > 0) {
+    if (r.body.size() >= kMaxSyncRespBytes) break;
+    DWORD remaining = (DWORD)((std::min<size_t>)(ba, kMaxSyncRespBytes - r.body.size()));
+    std::vector<char> buf(remaining);
+    DWORD rd = 0;
+    if (!WinHttpReadData(hReq, buf.data(), remaining, &rd)) break;
+    if (rd == 0) break;
+    r.body.append(buf.data(), rd);
+  }
+  r.ok = (sc == 200);
+
+  WinHttpCloseHandle(hReq);
+  WinHttpCloseHandle(hConn);
+  WinHttpCloseHandle(hSession);
+  return r;
+}
+
+bool Report::PushRunReportHttp(const fs::path& repoRoot, const RunReport& r) {
+  ServerConfig cfg;
+  if (!ReadEffectiveServerConfig(repoRoot, cfg) || cfg.url.empty()) {
+    Log::Warn("report", "manager report push skipped: no Manager URL configured (run set-server)");
+    return false;
+  }
+  if (cfg.apiKey.empty()) {
+    Log::Warn("report", "manager report push skipped: Manager API key (Connection Key) not configured");
+    return false;
+  }
+  const std::string machineId = get_stable_machine_id();
+  if (machineId.empty()) {
+    Log::Warn("report", "manager report push skipped: stable machine id unavailable (start BSAFE service or repair MachineIdProtected)");
+    return false;
+  }
+  RunReport pushReport = r;
+  pushReport.machine = machineId;
+  if (pushReport.planName.empty() && !repoRoot.empty())
+    pushReport.planName = Recovery::ResolvePrimaryPlanName(repoRoot, "");
+
+  const SyncHttpResult http = sync_http(cfg.url, cfg.apiKey, "POST", "/api/report",
+                                        Report::ToJson(pushReport), cfg.skipCertVerify,
+                                        machineId, pushReport.planName, cfg.agentToken);
+  if (http.ok) return true;
+  if (http.statusCode >= 400) {
+    Log::Warn("report", "report push to /api/report rejected with HTTP " + std::to_string(http.statusCode) +
+                        (cfg.agentToken.empty() ? " (no agent token; run set-server to enroll)" : ""));
+  } else {
+    Log::Warn("report", "report push to /api/report failed (transport error or non-200 response)");
+  }
+  return false;
 }
 
 // ---------------------------------------------------------------------------
@@ -718,38 +813,6 @@ static std::string reg_read_string(HKEY h, const wchar_t* name) {
   return {};
 }
 
-static bool read_machine_server_config(Report::ServerConfig& out) {
-  HKEY h = nullptr;
-  if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, L"SOFTWARE\\bsafe\\Config", 0, KEY_READ, &h) != ERROR_SUCCESS) return false;
-  out.url = reg_read_string(h, L"ManagerServerUrl");
-  out.apiKey = reg_read_string(h, L"ManagerApiKey");
-  std::string scv = reg_read_string(h, L"ManagerSkipCertVerify");
-  out.skipCertVerify = (scv == "1" || scv == "true");
-  RegCloseKey(h);
-  // Audit follow-up: AgentToken now lives behind the DPAPI-wrapped
-  // helper. The helper reads from <name>Enc preferentially and
-  // upgrades any legacy plaintext value transparently. We pull it
-  // last so a failure to read the agent token does not mask the
-  // ManagerServerUrl emptiness check that decides the return value.
-  out.agentToken = bsafe::service::secret::ReadProtectedString(
-      HKEY_LOCAL_MACHINE, L"SOFTWARE\\bsafe\\Config", L"AgentToken", "");
-  return !out.url.empty();
-}
-
-static bool read_effective_server_config(const fs::path& repoRoot, Report::ServerConfig& out) {
-  Report::ServerConfig repoCfg;
-  const bool hasRepo = !repoRoot.empty() && Report::ReadServerConfig(repoRoot, repoCfg);
-  const bool hasMachine = read_machine_server_config(out);
-  if (!hasMachine && hasRepo) {
-    out = repoCfg;
-    return !out.url.empty();
-  }
-  if (hasMachine && hasRepo && !repoCfg.url.empty() && repoCfg.url != out.url) {
-    out.url = repoCfg.url;
-  }
-  return !out.url.empty();
-}
-
 static bool read_report_email_registry(std::string& to, std::string& from, std::string& host, std::string& port, bool& useTls,
                                        std::string& smtpUser, std::string& smtpPassword,
                                        std::string& smtpAuth, std::string& oauthProvider,
@@ -886,23 +949,11 @@ void Report::Submit(const fs::path& repoRoot, const RunReport& r) {
 
   try {
     if (!repoRoot.empty()) {
-      ServerConfig cfg;
-      if (read_effective_server_config(repoRoot, cfg) && !cfg.url.empty() && !cfg.apiKey.empty()) {
-        // Resolve the canonical machine id once so /api/report can carry the
-        // X-Machine header the Manager requires. cfg.agentToken is populated
-        // by read_machine_server_config() via the DPAPI-protected variant.
-        const std::string machineId = get_stable_machine_id();
-        if (machineId.empty()) {
-          Log::Warn("report", "manager report push skipped: stable machine id unavailable");
-        } else {
-          RunReport pushReport = r;
-          // Body "machine" must match X-Machine (stable GUID).
-          pushReport.machine = machineId;
-          if (pushReport.planName.empty() && !repoRoot.empty())
-            pushReport.planName = Recovery::ResolvePrimaryPlanName(repoRoot, "");
-          HttpPushAsync(cfg.url, cfg.apiKey, machineId, cfg.agentToken,
-                        Report::ToJson(pushReport), cfg.skipCertVerify);
-        }
+      RunReport pushReport = r;
+      if (pushReport.planName.empty())
+        pushReport.planName = Recovery::ResolvePrimaryPlanName(repoRoot, "");
+      if (!PushRunReportHttp(repoRoot, pushReport)) {
+        Log::Warn("report", "manager report push did not succeed (see prior report log lines)");
       }
     }
   } catch (...) { Log::Warn("report", "report HTTP push failed"); }
@@ -1052,7 +1103,7 @@ bool Report::ClearServerConfig(const fs::path& repoRoot) {
 }
 
 // ---------------------------------------------------------------------------
-// Live activity push (fire-and-forget)
+// Live activity push (synchronous HTTP to /api/activity)
 // ---------------------------------------------------------------------------
 
 static std::string activity_to_json(const Report::ActivityEvent& ev) {
@@ -1073,100 +1124,19 @@ static std::string activity_to_json(const Report::ActivityEvent& ev) {
   return o.str();
 }
 
-static void HttpPushActivityAsync(const std::string& serverUrl, const std::string& apiKey,
-                                  const std::string& machineId, const std::string& agentToken,
-                                  const std::string& jsonBody, bool skipCertVerify) {
-  if (machineId.empty()) {
-    Log::Warn("report", "activity push skipped: stable machine id unavailable");
-    return;
-  }
-  std::thread([=]() {
-    try {
-    std::wstring wUrl = widen(serverUrl + "/api/activity");
-
-    URL_COMPONENTSW uc{};
-    uc.dwStructSize = sizeof(uc);
-    wchar_t host[256] = {};
-    wchar_t path[1024] = {};
-    uc.lpszHostName = host;
-    uc.dwHostNameLength = _countof(host);
-    uc.lpszUrlPath = path;
-    uc.dwUrlPathLength = _countof(path);
-    if (!WinHttpCrackUrl(wUrl.c_str(), 0, 0, &uc)) return;
-
-    HINTERNET hSession = WinHttpOpen(L"BSAFE-Agent/1.0", WINHTTP_ACCESS_TYPE_DEFAULT_PROXY,
-                                     WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
-    if (!hSession) return;
-
-    DWORD secureProtocols = WINHTTP_FLAG_SECURE_PROTOCOL_TLS1_2;
-#if defined(WINHTTP_FLAG_SECURE_PROTOCOL_TLS1_3)
-    secureProtocols |= WINHTTP_FLAG_SECURE_PROTOCOL_TLS1_3;
-#endif
-    WinHttpSetOption(hSession, WINHTTP_OPTION_SECURE_PROTOCOLS, &secureProtocols, sizeof(secureProtocols));
-
-    HINTERNET hConnect = WinHttpConnect(hSession, host, uc.nPort, 0);
-    if (!hConnect) { WinHttpCloseHandle(hSession); return; }
-
-    DWORD reqFlags = (uc.nScheme == INTERNET_SCHEME_HTTPS) ? WINHTTP_FLAG_SECURE : 0;
-    HINTERNET hRequest = WinHttpOpenRequest(hConnect, L"POST", path, nullptr,
-                                            WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES, reqFlags);
-    if (!hRequest) { WinHttpCloseHandle(hConnect); WinHttpCloseHandle(hSession); return; }
-
-    if (uc.nScheme == INTERNET_SCHEME_HTTPS) {
-      DWORD reqProtocols = WINHTTP_FLAG_SECURE_PROTOCOL_TLS1_2;
-#if defined(WINHTTP_FLAG_SECURE_PROTOCOL_TLS1_3)
-      reqProtocols |= WINHTTP_FLAG_SECURE_PROTOCOL_TLS1_3;
-#endif
-      WinHttpSetOption(hRequest, WINHTTP_OPTION_SECURE_PROTOCOLS, &reqProtocols, sizeof(reqProtocols));
-    }
-
-    if (skipCertVerify && uc.nScheme == INTERNET_SCHEME_HTTPS) {
-      DWORD secFlags = SECURITY_FLAG_IGNORE_UNKNOWN_CA
-                     | SECURITY_FLAG_IGNORE_CERT_DATE_INVALID
-                     | SECURITY_FLAG_IGNORE_CERT_CN_INVALID
-                     | SECURITY_FLAG_IGNORE_CERT_WRONG_USAGE;
-      WinHttpSetOption(hRequest, WINHTTP_OPTION_SECURITY_FLAGS, &secFlags, sizeof(secFlags));
-    }
-
-    // Manager's /api/activity handler also runs require_agent_auth with
-    // allowBootstrap=false; same X-Machine + X-Agent-Token contract.
-    std::wstring headers = L"Content-Type: application/json\r\n";
-    if (!apiKey.empty()) headers += L"X-Api-Key: " + widen(apiKey) + L"\r\n";
-    if (!machineId.empty()) headers += L"X-Machine: " + widen(machineId) + L"\r\n";
-    if (!agentToken.empty()) headers += L"X-Agent-Token: " + widen(agentToken) + L"\r\n";
-    headers += L"X-Protocol-Version: " + std::to_wstring((long long)Report::kAgentProtocolVersion) + L"\r\n";
-
-    WinHttpSendRequest(hRequest, headers.c_str(), (DWORD)headers.size(),
-                       (LPVOID)jsonBody.data(), (DWORD)jsonBody.size(), (DWORD)jsonBody.size(), 0);
-    WinHttpReceiveResponse(hRequest, nullptr);
-
-    DWORD statusCode = 0, statusLen = sizeof(statusCode);
-    WinHttpQueryHeaders(hRequest, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
-                        WINHTTP_HEADER_NAME_BY_INDEX, &statusCode, &statusLen, WINHTTP_NO_HEADER_INDEX);
-    if (statusCode >= 400) {
-      Log::Warn("report", "activity push to /api/activity rejected with HTTP " + std::to_string(statusCode));
-    }
-
-    WinHttpCloseHandle(hRequest);
-    WinHttpCloseHandle(hConnect);
-    WinHttpCloseHandle(hSession);
-    } catch (const std::exception& ex) {
-      Log::Warn("report", std::string("activity push: ") + ex.what());
-    } catch (...) {
-      Log::Warn("report", "activity push: unknown error");
-    }
-  }).detach();
-}
-
 void Report::PushActivityDirect(const ServerConfig& cfg, const ActivityEvent& ev) {
-  if (cfg.url.empty()) return;
+  if (cfg.url.empty() || cfg.apiKey.empty()) return;
   try {
     const std::string machineId = get_stable_machine_id();
     if (machineId.empty()) return;
     ActivityEvent pushEv = ev;
     pushEv.machine = machineId;
-    HttpPushActivityAsync(cfg.url, cfg.apiKey, machineId, cfg.agentToken,
-                          activity_to_json(pushEv), cfg.skipCertVerify);
+    const SyncHttpResult http = sync_http(cfg.url, cfg.apiKey, "POST", "/api/activity",
+                                          activity_to_json(pushEv), cfg.skipCertVerify,
+                                          machineId, pushEv.planName, cfg.agentToken);
+    if (!http.ok && http.statusCode >= 400) {
+      Log::Warn("report", "activity push to /api/activity rejected with HTTP " + std::to_string(http.statusCode));
+    }
   } catch (...) {}
 }
 
@@ -1174,117 +1144,9 @@ void Report::PushActivity(const fs::path& repoRoot, const ActivityEvent& ev) {
   try {
     if (repoRoot.empty()) return;
     ServerConfig cfg;
-    if (!read_effective_server_config(repoRoot, cfg) || cfg.url.empty() || cfg.apiKey.empty()) return;
+    if (!ReadEffectiveServerConfig(repoRoot, cfg) || cfg.url.empty() || cfg.apiKey.empty()) return;
     PushActivityDirect(cfg, ev);
   } catch (...) {}
-}
-
-// ---------------------------------------------------------------------------
-// Synchronous HTTP helper for command polling
-// ---------------------------------------------------------------------------
-
-struct SyncHttpResult {
-  bool ok = false;
-  DWORD statusCode = 0;
-  std::string body;
-};
-
-static SyncHttpResult sync_http(const std::string& serverUrl, const std::string& apiKey,
-                                const std::string& method, const std::string& endpoint,
-                                const std::string& body, bool skipCertVerify,
-                                const std::string& machineName = "",
-                                const std::string& planName = "",
-                                const std::string& agentToken = "") {
-  SyncHttpResult r;
-  std::wstring wUrl = widen(serverUrl + endpoint);
-
-  URL_COMPONENTSW uc{};
-  uc.dwStructSize = sizeof(uc);
-  wchar_t host[256] = {};
-  wchar_t path[1024] = {};
-  uc.lpszHostName = host; uc.dwHostNameLength = _countof(host);
-  uc.lpszUrlPath = path;  uc.dwUrlPathLength = _countof(path);
-  if (!WinHttpCrackUrl(wUrl.c_str(), 0, 0, &uc)) return r;
-
-  HINTERNET hSession = WinHttpOpen(L"BSAFE-Agent/1.0", WINHTTP_ACCESS_TYPE_DEFAULT_PROXY,
-                                   WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
-  if (!hSession) return r;
-
-  WinHttpSetTimeouts(hSession, 5000, 10000, 10000, 10000);
-  DWORD sp = WINHTTP_FLAG_SECURE_PROTOCOL_TLS1_2;
-#if defined(WINHTTP_FLAG_SECURE_PROTOCOL_TLS1_3)
-  sp |= WINHTTP_FLAG_SECURE_PROTOCOL_TLS1_3;
-#endif
-  WinHttpSetOption(hSession, WINHTTP_OPTION_SECURE_PROTOCOLS, &sp, sizeof(sp));
-
-  HINTERNET hConn = WinHttpConnect(hSession, host, uc.nPort, 0);
-  if (!hConn) { WinHttpCloseHandle(hSession); return r; }
-
-  DWORD rf = (uc.nScheme == INTERNET_SCHEME_HTTPS) ? WINHTTP_FLAG_SECURE : 0;
-  std::wstring wMethod = widen(method);
-  HINTERNET hReq = WinHttpOpenRequest(hConn, wMethod.c_str(), path, nullptr,
-                                      WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES, rf);
-  if (!hReq) { WinHttpCloseHandle(hConn); WinHttpCloseHandle(hSession); return r; }
-
-  if (uc.nScheme == INTERNET_SCHEME_HTTPS) {
-    DWORD rp = WINHTTP_FLAG_SECURE_PROTOCOL_TLS1_2;
-#if defined(WINHTTP_FLAG_SECURE_PROTOCOL_TLS1_3)
-    rp |= WINHTTP_FLAG_SECURE_PROTOCOL_TLS1_3;
-#endif
-    WinHttpSetOption(hReq, WINHTTP_OPTION_SECURE_PROTOCOLS, &rp, sizeof(rp));
-  }
-  if (skipCertVerify && uc.nScheme == INTERNET_SCHEME_HTTPS) {
-    DWORD sf = SECURITY_FLAG_IGNORE_UNKNOWN_CA | SECURITY_FLAG_IGNORE_CERT_DATE_INVALID
-             | SECURITY_FLAG_IGNORE_CERT_CN_INVALID | SECURITY_FLAG_IGNORE_CERT_WRONG_USAGE;
-    WinHttpSetOption(hReq, WINHTTP_OPTION_SECURITY_FLAGS, &sf, sizeof(sf));
-  }
-
-  std::wstring headers = L"Content-Type: application/json\r\n";
-  if (!apiKey.empty()) headers += L"X-Api-Key: " + widen(apiKey) + L"\r\n";
-  if (!machineName.empty()) headers += L"X-Machine: " + widen(machineName) + L"\r\n";
-  if (!planName.empty()) headers += L"X-Plan: " + widen(planName) + L"\r\n";
-  if (!agentToken.empty()) headers += L"X-Agent-Token: " + widen(agentToken) + L"\r\n";
-  // SECURITY (D5): always advertise the wire protocol version this build speaks.
-  headers += L"X-Protocol-Version: " + std::to_wstring((long long)Report::kAgentProtocolVersion) + L"\r\n";
-
-  BOOL sent = WinHttpSendRequest(hReq, headers.c_str(), (DWORD)headers.size(),
-    body.empty() ? WINHTTP_NO_REQUEST_DATA : (LPVOID)body.data(),
-    (DWORD)body.size(), (DWORD)body.size(), 0);
-  if (!sent) { WinHttpCloseHandle(hReq); WinHttpCloseHandle(hConn); WinHttpCloseHandle(hSession); return r; }
-
-  if (!WinHttpReceiveResponse(hReq, nullptr)) {
-    WinHttpCloseHandle(hReq); WinHttpCloseHandle(hConn); WinHttpCloseHandle(hSession); return r;
-  }
-
-  DWORD sc = 0, ss = sizeof(sc);
-  WinHttpQueryHeaders(hReq, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
-                      WINHTTP_HEADER_NAME_BY_INDEX, &sc, &ss, WINHTTP_NO_HEADER_INDEX);
-  r.statusCode = sc;
-
-  // SAFETY (BENDOC Task 7): cap response body to defend against a
-  // runaway or malicious server. Command-poll responses and result
-  // acks are small JSON objects (a typical command result is well
-  // under 64 KiB even when output is included); 4 MiB matches the cap
-  // used by the license helpers and the agent's WinHTTP wrappers, so
-  // an attacker can't OOM the agent by streaming an endless body
-  // through a single command poll.
-  constexpr size_t kMaxSyncRespBytes = 4 * 1024 * 1024;
-  DWORD ba = 0;
-  while (WinHttpQueryDataAvailable(hReq, &ba) && ba > 0) {
-    if (r.body.size() >= kMaxSyncRespBytes) break;
-    DWORD remaining = (DWORD)((std::min<size_t>)(ba, kMaxSyncRespBytes - r.body.size()));
-    std::vector<char> buf(remaining);
-    DWORD rd = 0;
-    if (!WinHttpReadData(hReq, buf.data(), remaining, &rd)) break;
-    if (rd == 0) break;
-    r.body.append(buf.data(), rd);
-  }
-  r.ok = (sc == 200);
-
-  WinHttpCloseHandle(hReq);
-  WinHttpCloseHandle(hConn);
-  WinHttpCloseHandle(hSession);
-  return r;
 }
 
 // Tiny JSON array parser for command list

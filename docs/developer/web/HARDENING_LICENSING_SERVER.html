@@ -63,8 +63,8 @@
 
   <h3>2.3 Proxy and Client IP Trust</h3>
   <ul>
-    <li class="ok">Proxy trust is configurable via <code>--trust-proxy</code> / <code>BSAFE_TRUST_PROXY</code>.</li>
-    <li class="ok">Auth audit IP metadata now uses <code>req.ip</code> (proxy-aware) instead of raw spoofable headers.</li>
+    <li class="ok"><code>bsafe_request_is_https()</code> treats <code>X-Forwarded-Proto: https</code> and <code>X-Forwarded-SSL: on</code> as HTTPS for cookies and redirects.</li>
+    <li class="ok"><code>bsafe_client_ip()</code> prefers Cloudflare <code>CF-Connecting-IP</code> when present, otherwise <code>REMOTE_ADDR</code>.</li>
   </ul>
 
   <h3>2.4 Auth Flow Hardening</h3>
@@ -124,13 +124,13 @@
       <tr><td>Cross-site request forgery</td><td>Origin/Referer checks on API writes</td><td>Implemented</td></tr>
       <tr><td>XSS amplification</td><td>Nonce CSP + no inline event handlers</td><td>Implemented</td></tr>
       <tr><td>Payment replay / duplicate issue</td><td>Atomic idempotent payment-license transaction</td><td>Implemented</td></tr>
-      <tr><td>Header spoofed IP logs</td><td>Proxy-aware <code>req.ip</code> with configurable trust</td><td>Implemented</td></tr>
+      <tr><td>Header spoofed IP logs</td><td><code>bsafe_client_ip()</code> prefers Cloudflare edge header; HTTPS via forwarded proto headers</td><td>Implemented</td></tr>
     </tbody>
   </table>
 
   <h2>4. Production Checklist</h2>
   <ul>
-    <li>Set <code>BSAFE_TRUST_PROXY</code> to your exact proxy topology, not broad wildcard values.</li>
+    <li>Configure your reverse proxy to set <code>X-Forwarded-Proto: https</code> (and use Cloudflare or similar if you need a trusted client IP header).</li>
     <li>Set CORS origins narrowly. Avoid <code>*</code> in production.</li>
     <li>Use valid TLS certs and keep HSTS enabled.</li>
     <li>Rotate auth secret and signing key under controlled maintenance windows.</li>

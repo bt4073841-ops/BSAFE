@@ -40,11 +40,16 @@ bool UpdaterService::PerformCheck(const std::string& source) {
   AttemptInputs in = deps_.attempt_inputs_provider
                          ? deps_.attempt_inputs_provider()
                          : AttemptInputs{};
-  // Both server_url and api_key MUST be present. A missing key means
-  // the agent is not yet enrolled; a missing URL means the operator
-  // has not configured the manager. Either way the legacy behaviour
-  // was to silently no-op so unenrolled agents do not spam logs.
-  if (in.server_url.empty() || in.api_key.empty()) return false;
+  // Both server_url and credentials MUST be present. Managed mode needs
+  // Manager URL + Connection Key; standalone needs licensing ServerUrl +
+  // LicenseKey from the machine cache. Either way the legacy behaviour on
+  // missing config is to silently no-op so unconfigured agents do not spam logs.
+  if (in.server_url.empty()) return false;
+  if (in.managed) {
+    if (in.api_key.empty()) return false;
+  } else {
+    if (in.license_key.empty()) return false;
+  }
 
   // BENDOC Task 8: stamp every audit line emitted by this attempt
   // (and any helper it calls) with the same opId so a follow-up
@@ -56,11 +61,11 @@ bool UpdaterService::PerformCheck(const std::string& source) {
 
   std::ostringstream body;
   using bsafe::jsonhelp::json_escape;
-  body << "{\"licenseKey\":\"\",\"machineId\":\""
-       << json_escape(in.machine_id)
+  body << "{\"licenseKey\":\"" << json_escape(in.license_key)
+       << "\",\"machineId\":\"" << json_escape(in.machine_id)
        << "\",\"currentVersion\":\"" << json_escape(in.current_version)
        << "\",\"channel\":\"" << json_escape(in.channel)
-       << "\",\"managed\":true"
+       << "\",\"managed\":" << (in.managed ? "true" : "false")
        << ",\"apiVersion\":\"" << json_escape(in.api_version) << "\"}";
 
   HttpResponse r = deps_.http.PostJson(

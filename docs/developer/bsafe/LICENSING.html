@@ -29,10 +29,10 @@
       <h2>License check and grace period</h2>
       <p>Licenses are checked once per day. If the software cannot reach the server to renew:</p>
       <ul>
-        <li><strong>Grace period:</strong> The cached policy continues to allow protected operations for 2 more days.</li>
-        <li><strong>After grace:</strong> The software stops functioning for protected operations. The service keeps running, but no backup, restore, gc, or other licensed actions are allowed. Only the same actions as a first install before licensing (e.g. license-activate, license-status, license-refresh, report, status).</li>
+        <li><strong>Grace period:</strong> The cached policy continues to allow protected operations for 7 more days.</li>
+        <li><strong>After grace:</strong> Protected operations (backup, gc, repack, etc.) are blocked. The service keeps running. Recovery-side read-only commands (<code>restore</code>, <code>list</code>, <code>verify</code>, <code>get</code>, <code>browse</code>, <code>export-wim</code>, <code>repo-preview</code>, <code>list-disk-volumes</code> on PE build) remain available. License maintenance commands (<code>license-activate</code>, <code>license-refresh</code>, <code>license-status</code>, <code>license-clear-cache</code>) remain available. <code>report</code> and <code>status</code> require a valid license.</li>
       </ul>
-      <p>Implementation: entitlement tokens have 1-day expiry. Client attempts refresh when token is near expiry. On refresh failure, a grace window (2 days) is tracked. After grace expires, the client treats the machine as unlicensed.</p>
+      <p>Implementation: entitlement tokens have 1-day expiry. Client attempts refresh when token is near expiry. On refresh failure, a grace window of <strong>7 days</strong> is tracked (<code>kGracePeriodSeconds</code> in <code>bsafe_license.cpp</code>). After grace expires, the client treats the machine as unlicensed for protected operations.</p>
       <p><strong>Server-driven check interval:</strong> The activation and refresh responses include <code>nextCheckAt</code> (ISO datetime). The client stores this and checks again when that time is reached. The server can adjust the interval (e.g. 24h default, 48h under high traffic) via <code>BSAFE_CHECK_INTERVAL_HOURS</code> or <code>check_interval_hours</code> config. This lets you reduce license-check traffic without client updates.</p>
 
       <h2>Server enforcement</h2>

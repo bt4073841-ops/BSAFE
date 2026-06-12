@@ -757,6 +757,33 @@ class JsonStore implements LicensingStorageInterface {
         });
     }
 
+    public function listUpdateEvents(int $limit = 100, int $offset = 0): array {
+        $limit = max(1, min(500, $limit));
+        $offset = max(0, $offset);
+        $data = $this->load();
+        $events = $data['update_events'] ?? [];
+        usort($events, static function ($a, $b) {
+            return strcmp((string) ($b['created_at'] ?? ''), (string) ($a['created_at'] ?? ''));
+        });
+        $slice = array_slice($events, $offset, $limit);
+        return array_map(static function ($row) {
+            return [
+                'id' => $row['id'] ?? '',
+                'licenseId' => $row['license_id'] ?? '',
+                'machineId' => $row['machine_id'] ?? '',
+                'eventType' => $row['event_type'] ?? '',
+                'status' => $row['status'] ?? '',
+                'fromVersion' => $row['from_version'] ?? '',
+                'toVersion' => $row['to_version'] ?? '',
+                'correlationId' => $row['correlation_id'] ?? '',
+                'errorCode' => $row['error_code'] ?? '',
+                'errorMessage' => $row['error_message'] ?? '',
+                'detailJson' => $row['detail_json'] ?? '{}',
+                'createdAt' => $row['created_at'] ?? '',
+            ];
+        }, $slice);
+    }
+
     public function insertSignupPending(string $ticket, string $email, string $pwHash, string $fullName, int $expiresEpoch, string $now, string $agreementVersion): void {
         $this->mutate(function (array $data) use ($ticket, $email, $pwHash, $fullName, $expiresEpoch, $now, $agreementVersion) {
             $data['signup_pending'][] = [

@@ -3851,6 +3851,180 @@ if ($method === 'GET' && preg_match('#^/api/admin/plans-pricing$#', $path)) {
     exit;
 }
 
+// GET /api/admin/releases
+if ($method === 'GET' && $path === '/api/admin/releases') {
+    $userId = $authSecret ? api_get_user_id($authSecret) : null;
+    if (!$userId || !$store->isAdmin($userId)) {
+        http_response_code($userId ? 403 : 401);
+        echo json_encode(['error' => $userId ? 'Admin access required.' : 'Authentication required.', 'unauthorized' => !$userId]);
+        exit;
+    }
+    echo json_encode(['releases' => $store->listAllReleases()]);
+    exit;
+}
+
+// POST /api/admin/releases
+if ($method === 'POST' && $path === '/api/admin/releases') {
+    api_require_csrf();
+    $userId = $authSecret ? api_get_user_id($authSecret) : null;
+    if (!$userId || !$store->isAdmin($userId)) {
+        http_response_code($userId ? 403 : 401);
+        echo json_encode(['error' => $userId ? 'Admin access required.' : 'Authentication required.', 'unauthorized' => !$userId]);
+        exit;
+    }
+    require_once __DIR__ . '/includes/validation.php';
+    $body = json_decode(file_get_contents('php://input') ?: '{}', true) ?? [];
+    $version = trim((string) ($body['version'] ?? ''));
+    $channel = trim((string) ($body['channel'] ?? 'stable')) ?: 'stable';
+    $productType = validation_product_type($body['productType'] ?? null);
+    $downloadUrl = trim((string) ($body['downloadUrl'] ?? ''));
+    $sha256 = trim((string) ($body['sha256'] ?? ''));
+    $notes = trim((string) ($body['notes'] ?? ''));
+    $published = !empty($body['published']);
+    if ($version === '' || !preg_match('/^[\d.]+$/', $version) || strlen($version) > 32) {
+        http_response_code(400);
+        echo json_encode(['error' => 'Invalid version (digits and dots only).']);
+        exit;
+    }
+    if ($downloadUrl === '') {
+        $baseUrl = (bsafe_request_is_https() ? 'https' : 'http') . '://' . ($_SERVER['HTTP_HOST'] ?? 'localhost');
+        $downloadUrl = rtrim($baseUrl, '/') . '/api/updates/download/' . $version;
+    } else {
+        $dlLower = strtolower($downloadUrl);
+        if (strpos($dlLower, 'javascript:') === 0 || strpos($dlLower, 'data:') === 0 || strpos($dlLower, 'vbscript:') === 0) {
+            http_response_code(400);
+            echo json_encode(['error' => 'Download URL must be http/https or a relative path.']);
+            exit;
+        }
+        if (!preg_match('#^(https?://|/)#', $downloadUrl)) {
+            http_response_code(400);
+            echo json_encode(['error' => 'Download URL must start with http://, https://, or /.']);
+            exit;
+        }
+    }
+    if ($sha256 !== '') {
+        require_once __DIR__ . '/includes/downloads_helper.php';
+        $shaNorm = downloads_normalize_sha256($sha256);
+        if ($shaNorm !== '') {
+            $sha256 = $shaNorm;
+        }
+    }
+    $now = isoUtc();
+    $id = 'rel-' . preg_replace('/[^a-z0-9.]/i', '-', $version) . '-' . preg_replace('/[^a-z0-9]/i', '-', $channel) . '-' . $productType;
+    try {
+        $store->upsertRelease($id, $version, $channel, $downloadUrl, $sha256, substr($notes, 0, 4096), $now, $published, $productType);
+        if ($published) {
+            $store->setReleasePublished($version, $channel, $productType, true);
+        }
+        echo json_encode(['ok' => true, 'id' => $id, 'version' => $version, 'published' => $published]);
+    } catch (Throwable $e) {
+        error_log('[BSAFE] POST /api/admin/releases failed: ' . $e->getMessage());
+        http_response_code(500);
+        echo json_encode(['error' => 'Failed to save release.']);
+    }
+    exit;
+}
+
+// POST /api/admin/releases/publish
+if ($method === 'POST' && $path === '/api/admin/releases/publish') {
+    api_require_csrf();
+    $userId = $authSecret ? api_get_user_id($authSecret) : null;
+    if (!$userId || !$store->isAdmin($userId)) {
+        http_response_code($userId ? 403 : 401);
+        echo json_encode(['error' => $userId ? 'Admin access required.' : 'Authentication required.', 'unauthorized' => !$userId]);
+        exit;
+    }
+    require_once __DIR__ . '/includes/validation.php';
+    $body = json_decode(file_get_contents('php://input') ?: '{}', true) ?? [];
+    $version = trim((string) ($body['version'] ?? ''));
+    $channel = trim((string) ($body['channel'] ?? 'stable')) ?: 'stable';
+    $productType = validation_product_type($body['productType'] ?? null);
+    $published = array_key_exists('published', $body) ? !empty($body['published']) : true;
+    if ($version === '' || !preg_match('/^[\d.]+$/', $version) || strlen($version) > 32) {
+        http_response_code(400);
+        echo json_encode(['error' => 'Invalid version.']);
+        exit;
+    }
+    try {
+        $store->setReleasePublished($version, $channel, $productType, $published);
+        echo json_encode(['ok' => true, 'version' => $version, 'published' => $published]);
+    } catch (Throwable $e) {
+        error_log('[BSAFE] POST /api/admin/releases/publish failed: ' . $e->getMessage());
+        http_response_code(500);
+        echo json_encode(['error' => 'Failed to update release.']);
+    }
+    exit;
+}
+
+// GET /api/admin/update-policy
+if ($method === 'GET' && $path === '/api/admin/update-policy') {
+    $userId = $authSecret ? api_get_user_id($authSecret) : null;
+    if (!$userId || !$store->isAdmin($userId)) {
+        http_response_code($userId ? 403 : 401);
+        echo json_encode(['error' => $userId ? 'Admin access required.' : 'Authentication required.', 'unauthorized' => !$userId]);
+        exit;
+    }
+    echo json_encode([
+        'mode' => $store->getSiteSetting('update_mode') ?: 'standalone',
+        'scheduleUtc' => $store->getSiteSetting('update_schedule_utc') ?: '',
+        'allowUserTrigger' => ($store->getSiteSetting('update_allow_user_trigger') ?: '1') === '1',
+        'forceAfterHours' => (int) ($store->getSiteSetting('update_force_after_hours') ?: '0'),
+        'managedJoinKeyRequired' => ($store->getSiteSetting('managed_join_key') ?: '0') === '1',
+    ]);
+    exit;
+}
+
+// POST /api/admin/update-policy
+if ($method === 'POST' && $path === '/api/admin/update-policy') {
+    api_require_csrf();
+    $userId = $authSecret ? api_get_user_id($authSecret) : null;
+    if (!$userId || !$store->isAdmin($userId)) {
+        http_response_code($userId ? 403 : 401);
+        echo json_encode(['error' => $userId ? 'Admin access required.' : 'Authentication required.', 'unauthorized' => !$userId]);
+        exit;
+    }
+    $body = json_decode(file_get_contents('php://input') ?: '{}', true) ?? [];
+    $now = isoUtc();
+    if (array_key_exists('mode', $body)) {
+        $mode = trim((string) $body['mode']);
+        if (!in_array($mode, ['standalone', 'managed'], true)) {
+            http_response_code(400);
+            echo json_encode(['error' => 'mode must be standalone or managed.']);
+            exit;
+        }
+        $store->upsertSiteSetting('update_mode', $mode, $now);
+    }
+    if (array_key_exists('scheduleUtc', $body)) {
+        $store->upsertSiteSetting('update_schedule_utc', trim((string) $body['scheduleUtc']), $now);
+    }
+    if (array_key_exists('allowUserTrigger', $body)) {
+        $store->upsertSiteSetting('update_allow_user_trigger', !empty($body['allowUserTrigger']) ? '1' : '0', $now);
+    }
+    if (array_key_exists('forceAfterHours', $body)) {
+        $hrs = max(0, min(8760, (int) $body['forceAfterHours']));
+        $store->upsertSiteSetting('update_force_after_hours', (string) $hrs, $now);
+    }
+    if (array_key_exists('managedJoinKeyRequired', $body)) {
+        $store->upsertSiteSetting('managed_join_key', !empty($body['managedJoinKeyRequired']) ? '1' : '0', $now);
+    }
+    echo json_encode(['ok' => true]);
+    exit;
+}
+
+// GET /api/admin/update-events
+if ($method === 'GET' && $path === '/api/admin/update-events') {
+    $userId = $authSecret ? api_get_user_id($authSecret) : null;
+    if (!$userId || !$store->isAdmin($userId)) {
+        http_response_code($userId ? 403 : 401);
+        echo json_encode(['error' => $userId ? 'Admin access required.' : 'Authentication required.', 'unauthorized' => !$userId]);
+        exit;
+    }
+    $limit = isset($_GET['limit']) ? (int) $_GET['limit'] : 100;
+    $offset = isset($_GET['offset']) ? (int) $_GET['offset'] : 0;
+    echo json_encode(['events' => $store->listUpdateEvents($limit, $offset)]);
+    exit;
+}
+
 // Admin reseller applications (require JWT + admin role)
 if ($method === 'GET' && preg_match('#^/api/admin/reseller-applications$#', $path)) {
     $userId = $authSecret ? api_get_user_id($authSecret) : null;

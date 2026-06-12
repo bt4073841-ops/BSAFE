@@ -1101,7 +1101,9 @@ bool RecordBackupOutcomeToBst(const std::wstring& repo, const std::string& opera
   r.bytesProcessed = bytesProcessed;
   r.errorMessage = errorMessage;
   r.warnings.clear();
-  return Report::WriteLastRunOnly(repoRoot, r);
+  if (!Report::WriteLastRunOnly(repoRoot, r)) return false;
+  (void)Report::PushRunReportHttp(repoRoot, r);
+  return true;
 }
 
 std::string GetRecoverRepoPreviewJson(const std::wstring& repo, const std::wstring& uncUser,

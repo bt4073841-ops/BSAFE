@@ -122,6 +122,8 @@ interface LicensingStorageInterface {
     public function upsertSiteSetting(string $key, string $value, string $now): void;
     public function getPublishedRelease(string $channel = 'stable', string $productType = 'agent'): ?array;
     public function addUpdateEvent(array $evt): void;
+    /** Recent agent update install/report events for admin review. */
+    public function listUpdateEvents(int $limit = 100, int $offset = 0): array;
     public function upsertRelease(string $id, string $version, string $channel, string $downloadUrl, string $sha256, string $notes, string $now, bool $published, string $productType = 'agent'): void;
     /** Unpublish all releases for the given channel and product type (call before publishing a new one). */
     public function unpublishReleases(string $channel, string $productType = 'agent'): void;

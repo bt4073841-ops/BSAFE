@@ -194,15 +194,20 @@ during recovery.
 
 ## Agent / Manager Protocol (Phase D)
 
-### D1: REST `/api/*` agent endpoints require `X-Machine` + `X-Agent-Token`
+### D1: REST `/api/*` agent endpoints require `X-Machine` + enrolled credentials
 
-Every agent-originated REST request now MUST include both
-`X-Machine: <stable id>` and `X-Agent-Token: <token>`. Mismatches are
-rejected with HTTP 401. Old agents that omit the token are rejected
-and must be re-enrolled.
+After enrollment, agent-originated REST requests to protected Manager
+routes MUST include `X-Machine: <stable GUID>` and a valid
+`X-Agent-Token` (or a one-shot `X-Pairing-Secret` during re-enrollment
+recovery). Mismatches are rejected with HTTP 401.
 
-There is no opt-out. To re-enroll a machine after rotating the token,
-run `bsafe set-server` again on the agent.
+Bootstrap routes (`POST /api/register`, `POST /api/heartbeat`, WebSocket
+first connect) may enroll without a stored token when pairing policy
+allows. `GET /api/status` requires only `X-Api-Key`.
+
+There is no opt-out for enrolled machines. To re-enroll after rotating
+the token, run `bsafe set-server` again on the agent (or present a fresh
+pairing secret from the Manager admin UI).
 
 ### D2: Empty user scope means "no access"
 
@@ -214,15 +219,23 @@ This breaks the older convention where "no scope" meant "see
 everything". After upgrading the manager, audit each non-admin user's
 scope and add `"*"` where appropriate.
 
-### D3: TLS certificate verification cannot be bypassed in release builds
+### D3: TLS certificate verification for the Manager
 
-`ManagerSkipCertVerify=1` (registry) and `<skip_cert_verify>true</...>`
-(`bsafe.bst`) are silently ignored in release builds. A warning is
-logged once per process if either is set.
+**Registry (supported in all builds):** `ManagerSkipCertVerify=1`
+(`HKLM\SOFTWARE\bsafe\Config`, REG_DWORD) tells agent HTTP clients
+(report push, activity, heartbeat, command poll, WebSocket upgrade) to
+skip TLS certificate validation for the Manager URL. This is the
+supported operator control for self-signed or private-CA Manager
+certificates (common on internal networks). Set via Agent Manage tab or
+`bsafe set-server --dont-verify-cert`.
 
-To run an in-house lab against a self-signed manager, build the agent
-with `-DBSAFE_DEV_TLS_BYPASS=1`. The release MSI does NOT define this
-flag.
+**Per-repo bsafe.bst (release builds):** `<skip_cert_verify>` inside
+`<server>` is ignored in release builds unless compiled with
+`-DBSAFE_DEV_TLS_BYPASS=1`. Do not rely on repo-level skip flags for
+Manager TLS in production; use the registry DWORD instead.
+
+License-server TLS bypass (`--dont-verify-cert` on `license-activate`
+/ `license-refresh`) is a separate dev-build gate; see `cmd_license.cpp`.
 
 ### D4: No silent agent token rotation on header mismatch
 
@@ -234,18 +247,19 @@ enrollment proof during `bsafe set-server`.
 
 ### D5: Explicit protocol version negotiation
 
-Every agent message (REST and WebSocket) now includes a
-`protocol_version` (JSON body) and `X-Protocol-Version` (header). The
-manager validates the version against `[kProtocolVersionMin,
-kProtocolVersionCurrent]` and responds with HTTP 426 +
-`{"protocol_version_min": ..., "protocol_version_current": ...}` for
-mismatches. The WebSocket "hello" message also carries the manager's
-range so the agent can warn on mismatch.
+Agents send `X-Protocol-Version: 1` on all Manager HTTP calls and include
+`protocol_version` in JSON bodies for register, heartbeat, and WebSocket
+hello frames. The manager validates JSON `protocol_version` on
+`POST /api/register` and `POST /api/heartbeat` (and on WebSocket upgrade)
+against `[kProtocolVersionMin, kProtocolVersionCurrent]` and responds
+with HTTP 426 when out of range.
+
+`/api/report`, `/api/activity`, and command ack/result bodies do not
+carry `protocol_version`; they rely on the header for observability only.
+The manager does not reject those routes based on protocol version today.
 
 To accept older agents during a rolling upgrade, lower
-`kProtocolVersionMin` in `bsafe_manager/src/main.cpp`. The default is
-deliberately permissive at hardening time and should be raised once
-the fleet is upgraded.
+`kProtocolVersionMin` in `bsafe_manager/src/main.cpp`.
 
 ### D6: Stable per-machine identity (DPAPI-protected GUID)
 

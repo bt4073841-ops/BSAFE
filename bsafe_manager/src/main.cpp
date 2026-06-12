@@ -4663,6 +4663,14 @@ static void save_report(ServerState& st, const std::string& json) {
   write_state_kind_lines(st, "report", lines);
 }
 
+static void save_update_event(ServerState& st, const std::string& json) {
+  std::lock_guard<std::mutex> lock(st.mtx);
+  auto lines = read_state_kind_lines(st, "update_event");
+  lines.push_back(json_with_kind(json, "update_event"));
+  if (lines.size() > 5000) lines.erase(lines.begin(), lines.begin() + (lines.size() - 5000));
+  write_state_kind_lines(st, "update_event", lines);
+}
+
 static constexpr size_t kMaxAgentLogLinesPersist = 15000;
 static constexpr size_t kMaxAgentLogLinesReturn = 1200;
 
@@ -5636,6 +5644,7 @@ static std::string commands_json_scoped(ServerState& st, const Session& session,
 
 static const char* kUpdateApiVersion = "2026-02-20";
 static const char* kUpdateCheckContract = "updates.check.v1";
+static const char* kUpdateReportContract = "updates.report.v1";
 
 // SECURITY (D5): explicit agent<->manager wire protocol version.
 // Bump kProtocolVersionCurrent on any breaking change to JSON schema or WS
@@ -7487,6 +7496,52 @@ static HttpResponse handle_request(ServerState& st, const HttpRequest& req) {
     r.body.resize((size_t)size);
     if (!f.read(&r.body[0], size)) { r.body.clear(); return json_error(500, "Internal Server Error", "Could not read release file."); }
     return r;
+  }
+
+  // Agent update report (managed distribution): same contract as licensing server.
+  if (req.method == "POST" && req.path == "/api/updates/report") {
+    auto auth = require_agent_auth(st, req, /*allowBootstrap=*/false);
+    if (!auth.ok) return auth.error;
+    std::string machine = trim_copy(jget_str(req.body, "machineId"));
+    if (machine.empty()) machine = trim_copy(jget_str(req.body, "machine"));
+    if (!valid_name_field(machine, 128)) return json_error(400, "Bad Request", "machineId is required.");
+    if (!iequals_ascii(machine, auth.machine)) return json_error(400, "Bad Request", "machineId does not match enrolled agent.");
+    std::string eventType = trim_copy(jget_str(req.body, "eventType"));
+    if (eventType.empty()) eventType = "unknown";
+    if (!valid_name_field(eventType, 64, true)) return json_error(400, "Bad Request", "Invalid eventType.");
+    std::string status = trim_copy(jget_str(req.body, "status"));
+    if (!status.empty() && !valid_name_field(status, 32, true)) return json_error(400, "Bad Request", "Invalid status.");
+    std::string fromVersion = trim_copy(jget_str(req.body, "fromVersion"));
+    std::string toVersion = trim_copy(jget_str(req.body, "toVersion"));
+    if (!valid_text_field(fromVersion, 64, true) || !valid_text_field(toVersion, 64, true))
+      return json_error(400, "Bad Request", "Invalid version field.");
+    std::string correlationId = trim_copy(jget_str(req.body, "correlationId"));
+    if (!valid_text_field(correlationId, 128, true)) return json_error(400, "Bad Request", "Invalid correlationId.");
+    std::string errorCode = trim_copy(jget_str(req.body, "errorCode"));
+    std::string errorMessage = trim_copy(jget_str(req.body, "errorMessage"));
+    if (!valid_text_field(errorCode, 64, true) || !valid_text_field(errorMessage, 600, true))
+      return json_error(400, "Bad Request", "Invalid error field.");
+    const std::string eventId = std::string("upd-") + random_hex(16);
+    std::ostringstream stored;
+    stored << "{\"id\":\"" << json_escape(eventId) << "\""
+           << ",\"machine\":\"" << json_escape(machine) << "\""
+           << ",\"event_type\":\"" << json_escape(eventType) << "\""
+           << ",\"status\":\"" << json_escape(status) << "\""
+           << ",\"from_version\":\"" << json_escape(fromVersion) << "\""
+           << ",\"to_version\":\"" << json_escape(toVersion) << "\""
+           << ",\"correlation_id\":\"" << json_escape(correlationId) << "\""
+           << ",\"error_code\":\"" << json_escape(errorCode) << "\""
+           << ",\"error_message\":\"" << json_escape(errorMessage) << "\""
+           << ",\"timestamp\":\"" << json_escape(iso_utc_now()) << "\""
+           << ",\"received_at\":" << (uint64_t)time(nullptr) << "}";
+    save_update_event(st, stored.str());
+    runtime_log(st.dataDir, "Update report: " + machine + " " + eventType + " " + status +
+                            (toVersion.empty() ? "" : (" -> " + toVersion)));
+    std::ostringstream o;
+    o << "{\"apiVersion\":\"" << kUpdateApiVersion << "\",\"contract\":\"" << kUpdateReportContract
+      << "\",\"status\":\"ok\",\"errorCode\":\"ok\",\"message\":\"\""
+      << ",\"data\":{\"accepted\":true,\"eventId\":\"" << json_escape(eventId) << "\"}}";
+    return json_ok(o.str());
   }
 
   if (req.method == "POST" && req.path == "/api/activity") {

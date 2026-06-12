@@ -9,7 +9,7 @@
 //   1. JSON file in repo/reports/
 //   2. Windows Application Event Log (source "BSAFE")
 //   3. bsafe.bst <last_run> summary
-//   4. HTTP POST to configured dashboard server (if set)
+//   4. Synchronous HTTP POST to configured Manager (if URL + Connection Key set)
 
 struct RunReport {
   std::string operation;        // "backup", "restore", "verify", "gc", "repack"
@@ -74,23 +74,35 @@ struct ServerConfig {
   std::string url;     // e.g. https://dashboard:8443
   std::string apiKey;
   bool skipCertVerify = false; // --dont-verify-cert: skip TLS certificate validation
-  // SECURITY (D1): per-agent token issued by the manager on first heartbeat.
-  // Stored in bsafe.bst alongside url/apikey and sent as X-Agent-Token on
+  // SECURITY (D1): per-agent token issued by the manager on enrollment.
+  // Stored in HKLM (DPAPI-protected AgentToken) and sent as X-Agent-Token on
   // every subsequent /api/* request so the manager can authenticate that the
   // request really came from the previously-enrolled agent for this machine.
   std::string agentToken;
-  // Transient first-enrollment secret. It is never written to bsafe.bst.
+  // Transient first-enrollment secret. It is never persisted.
   std::string pairingSecret;
 };
 
-// Persist the agent_token issued by the manager (typically via /api/heartbeat
-// reply or the WS hello frame) so that future REST calls present it. No-op
-// when token is empty or repoRoot has no server config yet.
+// Legacy no-op: agent tokens are persisted to HKLM via set-server / heartbeat.
 bool SaveAgentToken(const fs::path& repoRoot, const std::string& token);
 
 bool ReadServerConfig(const fs::path& repoRoot, ServerConfig& out);
 bool WriteServerConfig(const fs::path& repoRoot, const ServerConfig& cfg);
 bool ClearServerConfig(const fs::path& repoRoot);
+
+// Machine-level Manager URL, API key, TLS skip flag, and agent token from
+// HKLM\SOFTWARE\bsafe\Config (canonical read path for all agent HTTP).
+bool ReadMachineServerConfig(ServerConfig& out);
+
+// Merge HKLM machine config with optional per-repo bsafe.bst <server> URL.
+bool ReadEffectiveServerConfig(const fs::path& repoRoot, ServerConfig& out);
+
+// Trim trailing slashes and upgrade http:// to https:// (Manager is HTTPS-only).
+std::string NormalizeManagerUrl(std::string url);
+
+// POST /api/report synchronously. Returns true on HTTP 200. Used by Submit
+// and by the service when a backup child was killed before it could push.
+bool PushRunReportHttp(const fs::path& repoRoot, const RunReport& r);
 
 // Test connection to a dashboard server and register this agent.
 // Returns true if the server responded successfully.
@@ -129,8 +141,8 @@ struct ActivityEvent {
   std::string errorMessage;
 };
 
-// Push a live activity event to the dashboard server (fire-and-forget).
-// Reads server config from bsafe.bst.
+// Push a live activity event to the dashboard server (synchronous POST).
+// Reads server config from HKLM and/or bsafe.bst.
 void PushActivity(const fs::path& repoRoot, const ActivityEvent& ev);
 
 // Push a live activity event using explicit server config (for use when

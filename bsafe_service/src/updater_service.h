@@ -57,7 +57,9 @@ class UpdaterService {
   // operator rotation takes effect immediately).
   struct AttemptInputs {
     std::string server_url;       // already normalized via EnsureHttps
-    std::string api_key;          // empty disables the poll
+    std::string api_key;          // Manager Connection Key (managed mode)
+    std::string license_key;      // licensing server (standalone mode)
+    bool managed = false;
     std::string machine_id;
     std::string current_version;  // "InstalledVersion" or
                                   // BSAFE_VERSION_DEFAULT

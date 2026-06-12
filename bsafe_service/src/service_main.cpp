@@ -77,6 +77,7 @@ static const wchar_t* kServiceName = L"BSAFEService";
 static const wchar_t* kPipeName = L"\\\\.\\pipe\\BSAFE.LocalControl";
 static const char* kUpdateApiVersion = "2026-02-20";
 static const char* kUpdateCheckContract = "updates.check.v1";
+static const char* kUpdateReportContract = "updates.report.v1";
 
 static SERVICE_STATUS_HANDLE g_statusHandle = nullptr;
 static SERVICE_STATUS g_serviceStatus{};
@@ -2912,6 +2913,92 @@ static int auto_update_interval_hours() {
 //                      service restart.
 //   * provider lambdas / logger / notifier - thin shims over the
 //                      existing helpers in this file.
+struct UpdateServerConfig {
+  std::string url;
+  std::string apiKey;
+  std::string licenseKey;
+  bool managed = false;
+  bool valid = false;
+};
+
+static std::string normalize_update_server_url(std::string url) {
+  url = trim_copy(url);
+  while (!url.empty() && url.back() == '/') url.pop_back();
+  if (url.size() >= 7 && url.compare(0, 7, "http://") == 0)
+    url = "https://" + url.substr(7);
+  return url;
+}
+
+static bool update_server_urls_equal(const std::string& a, const std::string& b) {
+  return _stricmp(normalize_update_server_url(a).c_str(),
+                  normalize_update_server_url(b).c_str()) == 0;
+}
+
+// Map a concrete update-server URL to credentials (Manager vs licensing cache).
+static UpdateServerConfig config_for_update_server_url(std::string serverUrl) {
+  UpdateServerConfig cfg;
+  cfg.url = normalize_update_server_url(std::move(serverUrl));
+  if (cfg.url.empty()) return cfg;
+
+  const std::string managerUrl = normalize_update_server_url(
+      get_registry_string(HKEY_LOCAL_MACHINE, L"SOFTWARE\\bsafe\\Config", L"ManagerServerUrl", ""));
+  const std::string apiKey = trim_copy(get_registry_string(
+      HKEY_LOCAL_MACHINE, L"SOFTWARE\\bsafe\\Config", L"ManagerApiKey", ""));
+  if (!managerUrl.empty() && !apiKey.empty() && update_server_urls_equal(cfg.url, managerUrl)) {
+    cfg.apiKey = apiKey;
+    cfg.managed = true;
+    cfg.valid = true;
+    return cfg;
+  }
+
+  const std::string licUrl = normalize_update_server_url(get_registry_string(
+      HKEY_LOCAL_MACHINE, L"SOFTWARE\\bsafe\\LicenseCache\\Machine", L"ServerUrl", ""));
+  const std::string licKey = trim_copy(get_registry_string(
+      HKEY_LOCAL_MACHINE, L"SOFTWARE\\bsafe\\LicenseCache\\Machine", L"LicenseKey", ""));
+  if (!licUrl.empty() && !licKey.empty() && update_server_urls_equal(cfg.url, licUrl)) {
+    cfg.licenseKey = licKey;
+    cfg.managed = false;
+    cfg.valid = true;
+  }
+  return cfg;
+}
+
+static UpdateServerConfig resolve_update_server_config() {
+  const std::string managerUrl = trim_copy(get_registry_string(
+      HKEY_LOCAL_MACHINE, L"SOFTWARE\\bsafe\\Config", L"ManagerServerUrl", ""));
+  const std::string apiKey = trim_copy(get_registry_string(
+      HKEY_LOCAL_MACHINE, L"SOFTWARE\\bsafe\\Config", L"ManagerApiKey", ""));
+  if (!managerUrl.empty() && !apiKey.empty())
+    return config_for_update_server_url(managerUrl);
+
+  const std::string licUrl = trim_copy(get_registry_string(
+      HKEY_LOCAL_MACHINE, L"SOFTWARE\\bsafe\\LicenseCache\\Machine", L"ServerUrl", ""));
+  const std::string licKey = trim_copy(get_registry_string(
+      HKEY_LOCAL_MACHINE, L"SOFTWARE\\bsafe\\LicenseCache\\Machine", L"LicenseKey", ""));
+  if (!licUrl.empty() && !licKey.empty())
+    return config_for_update_server_url(licUrl);
+
+  return UpdateServerConfig{};
+}
+
+static void post_update_install_report(const UpdateServerConfig& cfg,
+                                       const std::string& fromVersion,
+                                       const std::string& toVersion,
+                                       const std::string& correlationId) {
+  if (!cfg.valid || cfg.url.empty()) return;
+  std::ostringstream b;
+  b << "{\"licenseKey\":\"" << json_escape(cfg.managed ? std::string() : cfg.licenseKey)
+    << "\",\"machineId\":\"" << json_escape(get_machine_id())
+    << "\",\"eventType\":\"install_ok\",\"status\":\"ok\",\"fromVersion\":\"" << json_escape(fromVersion)
+    << "\",\"toVersion\":\"" << json_escape(toVersion)
+    << "\",\"correlationId\":\"" << json_escape(correlationId)
+    << "\",\"apiVersion\":\"" << json_escape(kUpdateApiVersion) << "\"}";
+  std::string rep, err;
+  std::string reportHeaders;
+  if (cfg.managed && !cfg.apiKey.empty()) reportHeaders = build_agent_header_bundle(cfg.apiKey);
+  (void)post_json(cfg.url + "/api/updates/report", b.str(), rep, err, reportHeaders);
+}
+
 static bsafe::service::UpdaterService& updater_service() {
   static bsafe::service::ManagerHttpClient http = []() {
     bsafe::service::ManagerHttpClient::Config c;
@@ -2944,18 +3031,12 @@ static bsafe::service::UpdaterService& updater_service() {
           },
           []() {
             bsafe::service::UpdaterService::AttemptInputs in;
-            std::string server = get_registry_string(
-                HKEY_LOCAL_MACHINE, L"SOFTWARE\\bsafe\\Config",
-                L"ManagerServerUrl", "");
-            std::string apiKey = get_registry_string(
-                HKEY_LOCAL_MACHINE, L"SOFTWARE\\bsafe\\Config",
-                L"ManagerApiKey", "");
-            server = trim_copy(server);
-            apiKey = trim_copy(apiKey);
-            if (server.empty() || apiKey.empty()) return in;  // empty -> skip
-            if (server.back() == '/') server.pop_back();
-            in.server_url = ensure_manager_https(server);
-            in.api_key = apiKey;
+            const UpdateServerConfig cfg = resolve_update_server_config();
+            if (!cfg.valid) return in;
+            in.server_url = cfg.url;
+            in.api_key = cfg.apiKey;
+            in.license_key = cfg.licenseKey;
+            in.managed = cfg.managed;
             in.machine_id = get_machine_id();
             in.current_version = get_registry_string(
                 HKEY_LOCAL_MACHINE, L"SOFTWARE\\bsafe\\Config",
@@ -2965,7 +3046,8 @@ static bsafe::service::UpdaterService& updater_service() {
                 L"UpdateChannel", "stable");
             in.api_version = kUpdateApiVersion;
             in.contract = kUpdateCheckContract;
-            in.header_bundle = build_agent_header_bundle(apiKey);
+            if (cfg.managed && !cfg.apiKey.empty())
+              in.header_bundle = build_agent_header_bundle(cfg.apiKey);
             return in;
           },
           []() {
@@ -4721,27 +4803,42 @@ static BsafeIpc::Message handle_request(const BsafeIpc::Message& req) {
     return make_result(r.exitCode == 0, msg, capturedOutput, r.exitCode);
   }
   if (req.verb == "update_check") {
+    UpdateServerConfig cfg = resolve_update_server_config();
     std::string server = BsafeIpc::get(req, "server");
-    if (server.empty()) server = get_registry_string(HKEY_LOCAL_MACHINE, L"SOFTWARE\\bsafe\\Config", L"ManagerServerUrl", "");
+    if (server.empty()) server = cfg.url;
     if (server.empty()) return make_result(false, "No update server configured.");
-    if (!server.empty() && server.back() == '/') server.pop_back();
-    server = ensure_manager_https(server);
+    server = normalize_update_server_url(server);
+    cfg = config_for_update_server_url(server);
+    if (!cfg.valid) {
+      return make_result(false,
+                         "Update server URL is not configured for this machine (missing Connection Key or license).",
+                         "", 2, "error.update.no_credentials");
+    }
     std::string licenseKey = BsafeIpc::get(req, "licenseKey");
+    if (licenseKey.empty()) licenseKey = cfg.licenseKey;
     std::string machineId = BsafeIpc::get(req, "machineId", get_machine_id());
     std::string currentVersion = BsafeIpc::get(req, "currentVersion", BSAFE_VERSION_DEFAULT);
     std::string channel = BsafeIpc::get(req, "channel");
     if (channel.empty()) channel = get_registry_string(HKEY_LOCAL_MACHINE, L"SOFTWARE\\bsafe\\Config", L"UpdateChannel", "stable");
-    std::string managed = BsafeIpc::get(req, "managed", "0");
+    std::string managedField = BsafeIpc::get(req, "managed");
+    const bool managed = managedField.empty() ? cfg.managed : (managedField == "1");
+    if (managed && cfg.apiKey.empty()) {
+      return make_result(false, "Manager Connection Key required for managed update check.", "", 2,
+                         "error.update.no_credentials");
+    }
+    if (!managed && licenseKey.empty()) {
+      return make_result(false, "License key required for standalone update check.", "", 2,
+                         "error.update.no_credentials");
+    }
     std::ostringstream b;
-    b << "{\"licenseKey\":\"" << json_escape(licenseKey) << "\",\"machineId\":\"" << json_escape(machineId)
+    b << "{\"licenseKey\":\"" << json_escape(managed ? std::string() : licenseKey) << "\",\"machineId\":\"" << json_escape(machineId)
       << "\",\"currentVersion\":\"" << json_escape(currentVersion) << "\",\"channel\":\"" << json_escape(channel)
-      << "\",\"managed\":" << (managed == "1" ? "true" : "false")
+      << "\",\"managed\":" << (managed ? "true" : "false")
       << ",\"apiVersion\":\"" << json_escape(kUpdateApiVersion) << "\"}";
     std::string resp, err;
     set_update_status("checking");
-    std::string apiKey = get_registry_string(HKEY_LOCAL_MACHINE, L"SOFTWARE\\bsafe\\Config", L"ManagerApiKey", "");
     std::string updateCheckHeaders;
-    if (!apiKey.empty()) updateCheckHeaders = build_agent_header_bundle(apiKey);
+    if (managed && !cfg.apiKey.empty()) updateCheckHeaders = build_agent_header_bundle(cfg.apiKey);
     if (!post_json(server + "/api/updates/check", b.str(), resp, err, updateCheckHeaders)) {
       set_update_status("check_failed");
       return make_result(false, "update check failed: " + err, resp, 2, "error.update.check_failed");
@@ -4785,9 +4882,8 @@ static BsafeIpc::Message handle_request(const BsafeIpc::Message& req) {
   }
   if (req.verb == "update_apply") {
     std::string server = BsafeIpc::get(req, "server");
-    if (server.empty()) server = get_registry_string(HKEY_LOCAL_MACHINE, L"SOFTWARE\\bsafe\\Config", L"ManagerServerUrl", "");
-    if (!server.empty() && server.back() == '/') server.pop_back();
-    server = ensure_manager_https(server);
+    if (server.empty()) server = resolve_update_server_config().url;
+    server = normalize_update_server_url(server);
     UpdateState st;
     read_update_state(st);
     if (st.pendingUrl.empty() || st.pendingVersion.empty()) {
@@ -4797,7 +4893,6 @@ static BsafeIpc::Message handle_request(const BsafeIpc::Message& req) {
     std::string err;
     set_update_status("downloading");
     std::string downloadHeaders;
-    if (!server.empty() && server.back() == '/') server.pop_back();
     bool skipCert = false;
     if (!server.empty() && st.pendingUrl.size() >= server.size()) {
       std::string u = st.pendingUrl;
@@ -4934,19 +5029,18 @@ static BsafeIpc::Message handle_request(const BsafeIpc::Message& req) {
     set_registry_string(HKEY_LOCAL_MACHINE, L"SOFTWARE\\bsafe\\Config", L"InstalledVersion", appliedVersion.empty() ? st.lastFromVersion : appliedVersion);
     write_update_state(st);
     set_update_status("applied");
-    if (!server.empty() && !BsafeIpc::get(req, "licenseKey").empty()) {
-      std::ostringstream b;
-      b << "{\"licenseKey\":\"" << json_escape(BsafeIpc::get(req, "licenseKey")) << "\",\"machineId\":\"" << json_escape(BsafeIpc::get(req, "machineId", get_machine_id()))
-        << "\",\"eventType\":\"install_ok\",\"status\":\"ok\",\"fromVersion\":\"" << json_escape(st.lastFromVersion)
-        << "\",\"toVersion\":\"" << json_escape(appliedVersion.empty() ? st.lastFromVersion : appliedVersion)
-        << "\",\"correlationId\":\"" << json_escape(requestId)
-        << "\",\"apiVersion\":\"" << json_escape(kUpdateApiVersion) << "\"}";
-      std::string rep, e2;
-      std::string reportHeaders;
-      const std::string apiKey = get_registry_string(HKEY_LOCAL_MACHINE, L"SOFTWARE\\bsafe\\Config", L"ManagerApiKey", "");
-      if (!apiKey.empty()) reportHeaders = build_agent_header_bundle(apiKey);
-      (void)post_json(server + "/api/updates/report", b.str(), rep, e2, reportHeaders);
+    UpdateServerConfig reportCfg = config_for_update_server_url(server);
+    if (!reportCfg.valid) {
+      const std::string ipcKey = BsafeIpc::get(req, "licenseKey");
+      if (!ipcKey.empty() && !server.empty()) {
+        reportCfg.url = server;
+        reportCfg.licenseKey = ipcKey;
+        reportCfg.managed = false;
+        reportCfg.valid = true;
+      }
     }
+    post_update_install_report(reportCfg, st.lastFromVersion,
+                               appliedVersion.empty() ? st.lastFromVersion : appliedVersion, requestId);
     return make_result(true, "update applied", out, 0);
   }
   if (req.verb == "update_rollback") {

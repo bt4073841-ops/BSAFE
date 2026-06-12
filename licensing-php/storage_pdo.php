@@ -266,6 +266,21 @@ class PdoStore implements LicensingStorageInterface {
         ]);
     }
 
+    public function listUpdateEvents(int $limit = 100, int $offset = 0): array {
+        $limit = max(1, min(500, $limit));
+        $offset = max(0, $offset);
+        $st = $this->pdo->prepare(
+            'SELECT id, license_id AS licenseId, machine_id AS machineId, event_type AS eventType, status, '
+            . 'from_version AS fromVersion, to_version AS toVersion, correlation_id AS correlationId, '
+            . 'error_code AS errorCode, error_message AS errorMessage, detail_json AS detailJson, created_at AS createdAt '
+            . 'FROM update_events ORDER BY created_at DESC LIMIT ? OFFSET ?'
+        );
+        $st->bindValue(1, $limit, PDO::PARAM_INT);
+        $st->bindValue(2, $offset, PDO::PARAM_INT);
+        $st->execute();
+        return $st->fetchAll(PDO::FETCH_ASSOC) ?: [];
+    }
+
     public function insertSignupPending(string $ticket, string $email, string $pwHash, string $fullName, int $expiresEpoch, string $now, string $agreementVersion): void {
         $st = $this->pdo->prepare('INSERT INTO signup_pending(ticket, email, password_hash, full_name, expires_epoch, created_at, terms_accepted, terms_version) VALUES(?,?,?,?,?,?,1,?)');
         $st->execute([$ticket, $email, $pwHash, $fullName, $expiresEpoch, $now, $agreementVersion]);

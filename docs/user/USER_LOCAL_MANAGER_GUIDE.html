@@ -105,7 +105,7 @@
       <ul>
         <li><strong>Machine not appearing:</strong> rerun <code>set-server</code> on the client and verify URL and <code>--api-key</code> (same value as the <strong>Connection Key</strong> on the agent <strong>Manage</strong> tab).</li>
         <li><strong>TLS/cert issues:</strong> install trusted cert or use no-verify for dev/test only.</li>
-        <li><strong>No new reports:</strong> confirm service is running on client and that outbound path to manager is open.</li>
+        <li><strong>No new reports:</strong> confirm Manager URL and Connection Key on the agent, TLS skip for self-signed certs if needed, and that backups complete (local files under <code>&lt;repo&gt;\reports\</code>). Reports are sent via synchronous <code>POST /api/report</code> after each operation; heartbeats alone do not populate the Reports tab. See <a href="../developer/protocol/HTTP_REMOTE_PROTOCOL.html">HTTP remote protocol</a>.</li>
       </ul>
 
       <h2>Audit log</h2>

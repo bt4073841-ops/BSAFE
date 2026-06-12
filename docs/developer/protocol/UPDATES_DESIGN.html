@@ -28,12 +28,13 @@
       <h2>Modes</h2>
 
       <h3>Standalone (update from licensing website)</h3>
-      <p>Agent is not joined to a Manager, or is configured to use the licensing server for updates.</p>
+      <p>When the agent is <strong>not</strong> joined to a Manager (<code>ManagerApiKey</code> unset), background update polling uses the activated licensing server from <code>HKLM\SOFTWARE\bsafe\LicenseCache\Machine</code> (<code>ServerUrl</code> + <code>LicenseKey</code>) and sends <code>managed=false</code>.</p>
+      <p>Intended standalone flow (licensing server as update source):</p>
       <ol>
-        <li>Configure agent with the <strong>licensing server</strong> URL via set-server (or a dedicated “update server” URL if you split later): <code>set-server --server-url https://www.bsafesoft.com --api-key ...</code>. Then <code>ManagerServerUrl</code> = licensing server.</li>
-        <li>Agent <code>update_check</code> POSTs to <code>ManagerServerUrl + /api/updates/check</code> (i.e. licensing server).</li>
-        <li>Licensing server returns <code>updateAvailable</code>, <code>release</code> (version, downloadUrl, sha256, notes). <code>downloadUrl</code> can be the licensing server itself (e.g. <code>https://www.bsafesoft.com/api/updates/download/1.0.0.0</code>) or a CDN.</li>
-        <li>Agent <code>update_apply</code> downloads from <code>downloadUrl</code>, verifies SHA-256, runs msiexec, reports via <code>POST /api/updates/report</code> to the same server.</li>
+        <li>Point the agent at the licensing server URL and a valid API key (not the same as <code>set-server</code> Manager enrollment, which calls <code>/api/register</code>).</li>
+        <li>Agent <code>update_check</code> POSTs to <code>/api/updates/check</code> on that server with a valid license key when required.</li>
+        <li>Licensing server returns <code>updateAvailable</code>, <code>release</code> (version, downloadUrl, sha256, notes).</li>
+        <li>Agent <code>update_apply</code> downloads from <code>downloadUrl</code>, verifies SHA-256, runs msiexec, reports via <code>POST /api/updates/report</code> to the licensing server.</li>
       </ol>
       <p><strong>Serve MSI from licensing server (current PHP behavior):</strong> <code>GET /api/updates/download/:version</code> looks on disk under <code>&lt;data-dir&gt;/releases/</code> for an <strong>agent</strong> MSI named <code>BSAFE_Installer_&lt;version&gt;.msi</code>. Admin upload stores it as <code>&lt;data-dir&gt;/releases/&lt;version&gt;/BSAFE_Installer_&lt;version&gt;.msi</code> (or the same filename directly under <code>releases/</code>). The shipped Windows installer you build is <code>bsafe_agent.msi</code>; the portal renames on upload to match this lookup. Other product types use different prefixes (see <code>api.php</code>). You can still set <code>downloadUrl</code> on a release to any HTTPS URL (CDN, etc.) if you do not host the file locally.</p>
 
@@ -43,12 +44,13 @@
         <li>Configure agent with the <strong>Manager</strong> URL: <code>set-server --server-url https://manager.company.com --api-key ...</code>. <code>ManagerServerUrl</code> = Manager.</li>
         <li>Agent sends <code>update_check</code> with <code>managed=true</code> to the Manager (<code>ManagerServerUrl + /api/updates/check</code>).</li>
         <li>Manager implements <code>/api/updates/check</code>: either <em>proxies</em> to the licensing server (with server-side auth) and returns the same contract, or uses its own release list. To “distribute” the update, Manager returns <code>downloadUrl</code> that points to the <strong>Manager</strong> (e.g. <code>https://manager.company.com/api/updates/download/1.0.0.0</code>). Manager fetches/caches the MSI from the licensing server (or admin upload) and serves it to agents.</li>
-        <li>Agent <code>update_apply</code> downloads from that Manager URL, installs, reports to Manager; Manager can forward report to licensing server if desired.</li>
+        <li>Agent <code>update_apply</code> downloads from that Manager URL, installs, and POSTs <code>/api/updates/report</code> to the Manager (stored as <code>update_event</code> rows in Manager state).</li>
       </ol>
       <p><strong>Manager implementation:</strong> <code>bsafe_manager</code> exposes:</p>
       <ul>
         <li><code>POST /api/updates/check</code> – same request/response contract as licensing server. Reads <code>&lt;data-dir&gt;/updates/current.json</code>. If that version is greater than the agent's currentVersion, returns <code>downloadUrl</code> = Manager’s own download endpoint.</li>
         <li><code>GET /api/updates/download/:version</code> – requires API key; serves <code>&lt;data-dir&gt;/updates/releases/bsafe_agent.msi</code> (the URL segment <code>:version</code> is validated; the file on disk is the single agent MSI). Place the MSI there and set <code>current.json</code> so agents download from the Manager.</li>
+        <li><code>POST /api/updates/report</code> – same contract as licensing server; stores bounded update event history per Manager.</li>
       </ul>
 
       <h2>Update-check response shape (agent compatibility)</h2>
@@ -60,11 +62,12 @@
         <tbody>
           <tr><td>Licensing server <code>/api/updates/check</code></td><td>Implemented. Uses <code>releases</code> table, site_settings (update_mode, schedule, etc.), returns updateAvailable, release (version, downloadUrl, sha256, notes).</td></tr>
           <tr><td>Licensing server <code>/api/updates/report</code></td><td>Implemented. Writes to <code>update_events</code>.</td></tr>
-          <tr><td>Licensing server admin releases</td><td>Implemented. POST/GET releases, publish; <code>downloadUrl</code> is stored per release (any URL).</td></tr>
-          <tr><td>Licensing server <code>GET /api/updates/download/:version</code></td><td>Implemented. Resolves files under <code>&lt;data-dir&gt;/releases/</code>; default agent artifact name is <code>BSAFE_Installer_&lt;version&gt;.msi</code> (see <code>api.php</code>). Admin upload uses the same naming. Optional query <code>productType</code> / <code>ext</code> for non-agent artifacts.</td></tr>
-          <tr><td>Agent update_check / update_apply</td><td>Implemented. Uses <code>ManagerServerUrl</code>; POSTs to <code>/api/updates/check</code>, downloads from returned <code>downloadUrl</code>, reports.</td></tr>
+          <tr><td>Licensing server admin releases REST</td><td>Implemented. <code>GET/POST /api/admin/releases</code>, <code>POST /api/admin/releases/publish</code>, <code>GET/POST /api/admin/update-policy</code>, <code>GET /api/admin/update-events</code> (plus Admin panel forms).</td></tr>
+          <tr><td>Licensing server <code>GET /api/updates/download/:version</code></td><td>Implemented. Serves files under <code>&lt;data-dir&gt;/releases/</code>; may require signed token from check.</td></tr>
+          <tr><td>Agent update_check / update_apply</td><td>Implemented. Prefers Manager when enrolled; otherwise licensing server cache. Sends <code>managed=true|false</code> accordingly; reports to the same server after apply.</td></tr>
           <tr><td>Manager <code>/api/updates/check</code></td><td>Implemented. Requires API key; reads <code>updates/current.json</code>; returns same contract with <code>downloadUrl</code> pointing to Manager.</td></tr>
           <tr><td>Manager <code>/api/updates/download/:version</code></td><td>Implemented. Requires API key; serves <code>&lt;data-dir&gt;/updates/releases/bsafe_agent.msi</code>. Agent sends API key when download URL host matches Manager.</td></tr>
+          <tr><td>Manager <code>/api/updates/report</code></td><td>Implemented. Requires enrolled agent token; stores update events in Manager state.</td></tr>
         </tbody>
       </table>
 
@@ -74,7 +77,7 @@
         <li><strong>Manual:</strong> Admin downloads new Manager installer from licensing website and upgrades the server.</li>
         <li><strong>Auto:</strong> Manager checks licensing server (or a dedicated “manager-releases” endpoint) for a newer Manager version and notifies admin or self-updates (design TBD; same idea: check endpoint, downloadUrl, verify, apply).</li>
       </ul>
-      <p>For 1.0.0.0, manual upgrade of the Manager is sufficient; auto-update of the Manager can be a later enhancement.</p>
+      <p>For current builds (0.1.x), manual upgrade of the Manager is sufficient; auto-update of the Manager can be a later enhancement.</p>
 
       <h2>Summary</h2>
       <ul>
@@ -86,7 +89,7 @@
       <ul>
         <li><a href="IPC_LOCAL_PROTOCOL.html">IPC local protocol</a> – update_check, update_apply, update_status, update_plan</li>
         <li><a href="HTTP_REMOTE_PROTOCOL.html">HTTP remote protocol</a> – update endpoints</li>
-        <li><a href="../web/DOCUMENTATION_LICENSING_SERVER.html">Licensing Server reference</a> – admin releases and update policy</li>
+        <li><a href="../../user/DOCUMENTATION_LICENSING_SERVER.html">Licensing Server reference</a> – admin releases and update policy</li>
       </ul>
     </div>
   </div>

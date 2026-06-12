@@ -16,28 +16,82 @@
     <div class="card">
       <div class="crumbs"><a href="../../README.html">Docs index</a> / Protocol</div>
       <h1>Remote HTTP Protocol (Service/Agent &lt;-&gt; Web API)</h1>
-      <p>Control-plane API is implemented by the licensing site (<code>licensing-php</code>) with JSON request/response contracts. This document is the canonical API reference. See also <a href="DATA_DICTIONARY.html">DATA_DICTIONARY.html</a> for field names.</p>
-      <p>When the portal runs under a base path (e.g. <code>BSAFE_BASE_PATH=/license</code>), all paths are prefixed: <code>/license/api/licenses/activate</code>, <code>/license/api/plans</code>, etc. Clients must use the full URL including base path.</p>
+      <p>This document describes JSON/HTTPS contracts between BSAFE agents and remote servers. The <strong>licensing site</strong> (<code>licensing-php</code>) and the <strong>Manager</strong> (<code>bsafe_manager.exe</code>) are separate backends; agents may talk to one or both depending on deployment mode.</p>
+      <p>See also <a href="DATA_DICTIONARY.html">DATA_DICTIONARY.html</a> for field names and <a href="SECURITY_PROFILE.html">SECURITY_PROFILE.html</a> for auth rules.</p>
+      <p>When the portal runs under a base path (e.g. <code>BSAFE_BASE_PATH=/license</code>), licensing paths are prefixed: <code>/license/api/licenses/activate</code>, etc. The Manager is typically served at the site root (<code>https://host:8443/</code>).</p>
 
-      <h2>Licensing endpoints</h2>
+      <h2>Licensing endpoints (licensing-php)</h2>
       <ul>
         <li><code>POST /api/licenses/activate</code></li>
         <li><code>POST /api/licenses/refresh</code></li>
         <li><code>POST /api/licenses/revoke</code></li>
       </ul>
 
-      <h2>Account endpoints</h2>
+      <h2>Account endpoints (licensing-php)</h2>
       <ul>
         <li><code>GET /api/account/me</code> (auth required): Returns user profile and <code>unreadAlerts</code> count.</li>
         <li><code>GET /api/alerts</code> (auth required): List alerts for the user (admins see site-wide alerts too). Query: <code>limit</code>, <code>offset</code>.</li>
         <li><code>POST /api/alerts/:id/read</code> (auth required): Mark an alert as read.</li>
       </ul>
 
-      <h2>Manager &lt;-&gt; agent command endpoints</h2>
-      <p class="callout"><strong>Note:</strong> Heartbeat and command endpoints are implemented by <strong>bsafe_manager</strong> (the management server), not by the licensing site (licensing-php). The licensing site implements only license, account, update, and admin endpoints. Agents talk to the Manager for heartbeats and commands; they talk to the licensing site for license activate/refresh and updates.</p>
+      <h2>Manager &lt;-&gt; agent endpoints (bsafe_manager)</h2>
+      <p class="callout"><strong>Scope:</strong> Implemented by <strong>bsafe_manager</strong>, not the licensing site. Agents use the Manager for fleet enrollment, heartbeats, operation reports, live activity, remote commands, and managed updates.</p>
+
+      <h3>Common agent authentication (all Manager <code>/api/*</code> agent routes)</h3>
+      <p>Every agent call includes these HTTP headers (case-insensitive):</p>
+      <table>
+        <thead><tr><th>Header</th><th>Required</th><th>Description</th></tr></thead>
+        <tbody>
+          <tr><td><code>X-Api-Key</code></td><td>Yes</td><td>Connection Key configured on the agent (<code>ManagerApiKey</code> in registry). Same value shown on the Manager dashboard.</td></tr>
+          <tr><td><code>X-Machine</code></td><td>Yes (most routes)</td><td>Stable machine identity: DPAPI-protected GUID from <code>HKLM\SOFTWARE\bsafe\Config\MachineIdProtected</code>. Must match the <code>machine</code> field in JSON bodies where present.</td></tr>
+          <tr><td><code>X-Agent-Token</code></td><td>After enrollment</td><td>Per-agent token issued by the Manager on first successful enrollment (heartbeat/register/WS hello). Stored in registry as protected <code>AgentToken</code>.</td></tr>
+          <tr><td><code>X-Pairing-Secret</code></td><td>First enroll only</td><td>One-shot enrollment secret from the Manager admin UI when <code>BSAFE_ENROLLMENT_POLICY=pairing-required</code>. Sent instead of <code>X-Agent-Token</code> on first contact.</td></tr>
+          <tr><td><code>X-Protocol-Version</code></td><td>Recommended</td><td>Agent wire protocol version (currently <code>1</code>). Validated on register, heartbeat, and WebSocket upgrade; sent on all agent HTTP calls.</td></tr>
+        </tbody>
+      </table>
+      <p>Human-friendly hostname is <strong>not</strong> used as <code>machine</code>. It is sent as JSON field <code>label</code> on register/heartbeat for dashboard display.</p>
+      <p>When a fresh <code>PairingSecret</code> is present in agent registry (re-enroll gesture from Manager admin UI), agents prefer <code>X-Pairing-Secret</code> over a stale <code>X-Agent-Token</code> on the next outbound request.</p>
+      <p>Manager URLs are HTTPS-only. Agents normalize <code>http://</code> to <code>https://</code>. For self-signed Manager certificates, set <code>ManagerSkipCertVerify=1</code> (REG_DWORD) on the agent or use <code>set-server --dont-verify-cert</code>.</p>
+
+      <h3>Operation reports vs live activity</h3>
+      <table>
+        <thead><tr><th>Endpoint</th><th>Purpose</th><th>Who sends it</th><th>Dashboard use</th></tr></thead>
+        <tbody>
+          <tr><td><code>POST /api/report</code></td><td>Terminal result of backup, restore, verify, gc, or repack</td><td><code>bsafe.exe</code> via synchronous <code>Report::Submit</code>; service may push when recording a watchdog-killed backup</td><td>Reports tab, success/failure counters, "Last: backup success" on agent cards</td></tr>
+          <tr><td><code>POST /api/activity</code></td><td>Live progress and terminal activity state</td><td><code>bsafe_service.exe</code> during scheduled/manual/remote runs (synchronous POST)</td><td>Live "running" indicators; not persisted as historical reports</td></tr>
+        </tbody>
+      </table>
+      <p><strong>Important:</strong> Dashboard report counts come only from <code>/api/report</code>. A connected agent with heartbeats but zero reports usually means report POST never succeeded (misconfiguration, auth failure, or TLS).</p>
+
+      <h3>POST /api/report</h3>
+      <p>Push one completed operation report. Called automatically after every backup, restore, verify, gc, and repack when Manager URL and Connection Key are configured.</p>
+      <p>Success: HTTP 200 <code>{"status":"ok"}</code>. Auth failures: HTTP 401/403 with JSON error body.</p>
+      <p>Key JSON fields: <code>operation</code>, <code>result</code> (<code>success</code>|<code>warning</code>|<code>failure</code>|<code>cancelled</code>), <code>machine</code> (stable GUID), <code>plan_name</code>, <code>started</code>, <code>finished</code>, <code>duration_seconds</code>, <code>bytes_processed</code>, <code>error</code>, <code>warnings</code>. Full field list: <a href="../../user/DOCUMENTATION_SERVER.html#api">DOCUMENTATION_SERVER.html</a>.</p>
+
+      <h3>POST /api/register</h3>
+      <p>Explicit agent registration. Called by <code>bsafe.exe set-server</code>. May also auto-register via heartbeat/WS on first contact (TOFU or pairing policy).</p>
+
+      <h3>POST /api/heartbeat</h3>
+      <p>Periodic agent liveness and license snapshot. JSON includes <code>machine</code>, <code>label</code>, <code>version</code>, <code>os</code>, <code>uptime_sec</code>, <code>licensed</code>, <code>license_state</code>, <code>license_plan</code>, <code>license_plan_id</code>, <code>protocol_version</code>, <code>timestamp</code>, optional <code>license_server_unreachable</code>, <code>activity_status</code>, and when running: <code>activity_operation</code>, <code>activity_plan_name</code>, <code>activity_phase</code>, <code>activity_progress_pct</code>, <code>activity_bytes_processed</code>.</p>
+      <p>Response includes <code>agent_token</code> on enrollment and supported protocol version range.</p>
+
+      <h3>POST /api/activity</h3>
+      <p>Live operation telemetry. JSON includes <code>operation</code>, <code>status</code> (<code>running</code>|<code>success</code>|<code>failure</code>|<code>cancelled</code>|<code>paused</code>), <code>machine</code>, <code>plan_name</code>, <code>phase</code>, <code>progress_pct</code>, <code>bytes_processed</code>, <code>timestamp</code>, optional <code>volume</code>, <code>avg_bps</code>, <code>win_bps</code>, <code>eta_sec</code>, <code>elapsed_sec</code>, and <code>error</code>.</p>
+
+      <h3>POST /api/unregister</h3>
+      <p>Remove agent registration. Called by <code>bsafe unset-server</code>.</p>
+
+      <h3>POST /api/agent_log</h3>
+      <p>Structured log lines from the agent service (backup schedule events, errors). Authenticated like other agent routes.</p>
+
+      <h3>GET /api/health</h3>
+      <p>Unauthenticated liveness probe (distinct from <code>GET /api/status</code>, which requires <code>X-Api-Key</code>).</p>
+
+      <h3>WebSocket <code>/ws/agent</code></h3>
+      <p>Preferred channel for heartbeat, command delivery, and dashboard push updates. Uses the same auth headers as REST on the HTTP upgrade request. Server sends a <code>hello</code> JSON frame with <code>agent_token</code> when enrolling a new machine.</p>
+
+      <h3>Command endpoints</h3>
       <ul>
-        <li><code>POST /api/heartbeat</code> - agent heartbeat (machine, version, os, uptime, timestamp)</li>
-        <li><code>POST /api/activity</code> - live/terminal activity telemetry</li>
         <li><code>GET /api/commands/pending?machine=&lt;id&gt;&amp;plan=&lt;name&gt;</code> - pending commands for machine/plan</li>
         <li><code>POST /api/commands/&lt;id&gt;/ack</code> - marks command running (idempotent for already-running)</li>
         <li><code>POST /api/commands/&lt;id&gt;/result</code> - command terminal result payload</li>
@@ -65,14 +119,24 @@
 }</pre>
       <p>Result and ack endpoints are idempotent-safe from the server side so duplicate delivery after transient network faults does not corrupt command state. Duplicate deliveries are acknowledged with <code>duplicate=true</code>, and delivery counters let clients and operators verify replay behavior.</p>
 
-      <h2>Update endpoints</h2>
+      <h3>Dashboard-only endpoints (session auth)</h3>
       <ul>
-        <li><code>POST /api/updates/check</code> (contract <code>updates.check.v1</code>, apiVersion <code>2026-02-20</code>)</li>
-        <li><code>POST /api/updates/report</code> (contract <code>updates.report.v1</code>, apiVersion <code>2026-02-20</code>)</li>
+        <li><code>GET /api/reports</code> - recent reports (browser session required)</li>
+        <li><code>GET /api/agents</code> - registered agents (browser session required)</li>
       </ul>
 
-      <h2>Reseller endpoints</h2>
-      <p>Approved resellers use <code>X-Api-Key</code> header. Keys are generated when admin creates a reseller account; admins can regenerate keys via Admin > Resellers.</p>
+      <h2>Update endpoints (licensing-php and Manager)</h2>
+      <p class="callout"><strong>Backend split:</strong> The licensing site implements the full update API (check, report, download, admin release management). The Manager implements <code>POST /api/updates/check</code>, <code>GET /api/updates/download/:version</code>, and <code>POST /api/updates/report</code> for managed fleets. Reseller and licensing-admin REST routes are on the licensing portal only, not on <code>bsafe_manager</code>.</p>
+      <ul>
+        <li><code>POST /api/updates/check</code> (licensing-php and bsafe_manager)</li>
+        <li><code>POST /api/updates/report</code> (licensing-php and bsafe_manager)</li>
+        <li><code>GET /api/updates/download/:version</code> (both; licensing server may require a signed token from check unless anonymous download is enabled)</li>
+        <li><code>GET/POST /api/admin/releases*</code>, <code>GET/POST /api/admin/update-policy</code>, <code>GET /api/admin/update-events</code> (licensing-php only)</li>
+      </ul>
+
+      <h2>Reseller and admin endpoints (licensing-php only)</h2>
+      <p>These routes are implemented by the licensing portal, not by <code>bsafe_manager</code>:</p>
+      <p>Approved resellers use <code>X-Api-Key</code> header. Keys are generated when admin creates a reseller account; admins can regenerate keys via Admin &gt; Resellers.</p>
       <pre>POST /api/reseller/purchase
 X-Api-Key: res-xxxxxxxxxxxxxxxxxxxxxxxx
 Content-Type: application/json
@@ -80,8 +144,8 @@ Content-Type: application/json
 {
   "planId": "reseller",
   "seats": 10,
-  "email": "customer@reseller-client.com",  // optional
-  "idempotencyKey": "order-12345"           // optional: 1-64 chars [a-zA-Z0-9_-] to avoid duplicates on retries
+  "email": "customer@reseller-client.com",
+  "idempotencyKey": "order-12345"
 }</pre>
       <p>Response: <code>{"licenseKey": "BSAFE-XXXX-...", "planId": "reseller", "seatLimit": 10}</code>. On idempotent retry, <code>"duplicate": true</code> and the existing license key.</p>
       <p>Per-reseller rate limit: 60 requests per 60 seconds per reseller account.</p>
@@ -94,7 +158,7 @@ GET /api/admin/update-policy
 POST /api/admin/update-policy
 GET /api/admin/update-events
 </pre>
-      <p>Regenerate reseller key via Admin > Resellers form: <code>action=regenerate-reseller-key</code>, <code>account_id</code>.</p>
+      <p>Admin release and update-policy REST endpoints are implemented on the licensing server (<code>GET/POST /api/admin/releases</code>, <code>POST /api/admin/releases/publish</code>, <code>GET/POST /api/admin/update-policy</code>, <code>GET /api/admin/update-events</code>). The Admin panel also supports the same operations via form POSTs to <code>admin.php</code>.</p>
 
       <h2>Security notes</h2>
       <ul>
@@ -102,6 +166,7 @@ GET /api/admin/update-events
         <li><code>/api/updates/*</code> supports non-browser clients.</li>
         <li>Rate limits are applied to update routes.</li>
         <li>Reseller purchase: per-reseller rate limit (60/min) and per-IP limits.</li>
+        <li>Manager agent routes require <code>X-Api-Key</code> plus enrolled <code>X-Agent-Token</code> on protected routes (report, activity, commands). Bootstrap register/heartbeat/WS and <code>GET /api/status</code> (API key only) are exceptions; see Manager auth table above.</li>
       </ul>
     </div>
   </div>
