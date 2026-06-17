@@ -161,12 +161,6 @@
     <button class="btn btn-ghost btn-sm" onclick="clearAgentSearch()">Clear</button>
   </div>
   <div class="grid" id="agentGrid"></div>
-  <div class="section-header" style="margin-top:1.5rem" id="sectionMachines"><h2>Machines (from reports)</h2></div>
-  <div class="filter-row">
-    <input id="machineSearch" type="text" class="topbar-search filter-input" placeholder="Filter machines (machine, operation, result)">
-    <button class="btn btn-ghost btn-sm" onclick="clearMachineSearch()">Clear</button>
-  </div>
-  <div class="grid" id="machineGrid"></div>
 </div>
 
 <!-- Reports Panel -->
@@ -354,13 +348,11 @@
   <!-- Overview sub-tab -->
   <div class="mtab-panel active" id="mtabOverview">
     <h3 class="agent-landing-title">Overview</h3>
-    <p class="agent-landing-sub">Machine identity, license (per agent), default backup repo path, live activity, and recent reports.</p>
+    <p class="agent-landing-sub">Machine identity, license, repo path, live activity, and last backup outcome.</p>
     <div class="cards" id="machInfoCards"></div>
     <div id="machLiveActivity" style="margin-bottom:1.25rem"></div>
     <div id="machAgentActions" style="margin-bottom:1.25rem"></div>
     <div id="machAgentMsg" style="margin-bottom:1rem"></div>
-    <div class="section-header" style="margin-top:1.25rem"><h3>Recent Reports</h3></div>
-    <div id="machReportTable"></div>
   </div>
 
   <!-- Backup sub-tab with sub-navigation -->
@@ -727,7 +719,9 @@
   <!-- Reports sub-tab -->
   <div class="mtab-panel" id="mtabReports">
     <h3 class="agent-landing-title">Reports &amp; email</h3>
-    <p class="agent-landing-sub">Choose report events, SMTP notifications, and scheduler catch-up for this machine.</p>
+    <p class="agent-landing-sub">Backup history for this machine and email notification settings.</p>
+    <div class="section-header" style="margin-top:0"><h3>Backup history</h3></div>
+    <div id="machReportTable" style="margin-bottom:1.25rem"></div>
     <div class="panel-card">
       <h3>Report Event Selection</h3>
       <div class="detail">Choose which events trigger email reports for this agent.</div>

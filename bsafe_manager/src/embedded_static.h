@@ -353,12 +353,6 @@ static const std::string kEmbeddedDashboardHtml =
     <button class="btn btn-ghost btn-sm" onclick="clearAgentSearch()">Clear</button>
   </div>
   <div class="grid" id="agentGrid"></div>
-  <div class="section-header" style="margin-top:1.5rem" id="sectionMachines"><h2>Machines (from reports)</h2></div>
-  <div class="filter-row">
-    <input id="machineSearch" type="text" class="topbar-search filter-input" placeholder="Filter machines (machine, operation, result)">
-    <button class="btn btn-ghost btn-sm" onclick="clearMachineSearch()">Clear</button>
-  </div>
-  <div class="grid" id="machineGrid"></div>
 </div>
 
 <!-- Reports Panel -->
@@ -396,15 +390,15 @@ static const std::string kEmbeddedDashboardHtml =
       <div class="form-row"><label>Site name</label><input id="newGroupName" type="text" placeholder="e.g. Chicago DC"></div>
       <div class="form-row"><label>Description</label><input id="newGroupDesc" type="text" placeholder="Optional"></div>
       <div class="inline-form-actions"><button class="btn btn-primary btn-sm" onclick="addGroup()">Save Site</button></div>
-)_BE0_") +
-  R"_BE1_(    </div>
+    </div>
   </div>
   <div class="panel-card">
     <h3>Move Server to Site</h3>
     <div class="inline-form">
       <div class="form-row"><label>Site</label><input id="newGroupMemberGroup" type="text" placeholder="Site name (use default for Default)"></div>
       <div class="form-row"><label>Machine</label><input id="newGroupMemberMachine" type="text" placeholder="Registered machine name"></div>
-      <div class="inline-form-actions"><button class="btn btn-primary btn-sm" onclick="addGroupMember()">Move</button></div>
+)_BE0_") +
+  R"_BE1_(      <div class="inline-form-actions"><button class="btn btn-primary btn-sm" onclick="addGroupMember()">Move</button></div>
     </div>
   </div>
   </div>
@@ -547,13 +541,11 @@ static const std::string kEmbeddedDashboardHtml =
   <!-- Overview sub-tab -->
   <div class="mtab-panel active" id="mtabOverview">
     <h3 class="agent-landing-title">Overview</h3>
-    <p class="agent-landing-sub">Machine identity, license (per agent), default backup repo path, live activity, and recent reports.</p>
+    <p class="agent-landing-sub">Machine identity, license, repo path, live activity, and last backup outcome.</p>
     <div class="cards" id="machInfoCards"></div>
     <div id="machLiveActivity" style="margin-bottom:1.25rem"></div>
     <div id="machAgentActions" style="margin-bottom:1.25rem"></div>
     <div id="machAgentMsg" style="margin-bottom:1rem"></div>
-    <div class="section-header" style="margin-top:1.25rem"><h3>Recent Reports</h3></div>
-    <div id="machReportTable"></div>
   </div>
 
   <!-- Backup sub-tab with sub-navigation -->
@@ -615,8 +607,7 @@ static const std::string kEmbeddedDashboardHtml =
       </div>
     </div>
 
-)_BE1_" +
-  R"_BE2_(    <!-- Plan List view -->
+    <!-- Plan List view -->
     <div id="bkPlanList" style="display:none">
       <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:.75rem;flex-wrap:wrap;gap:.5rem">
         <h3 class="agent-landing-title" style="margin:0">Backup Plans</h3>
@@ -625,7 +616,8 @@ static const std::string kEmbeddedDashboardHtml =
           <button class="btn btn-primary btn-sm" onclick="bkNewPlan()">New Plan</button>
         </div>
       </div>
-      <p class="detail" style="margin-bottom:.75rem">Start or stop backups here. If you do not run one now, the agent runs at the next scheduled time.</p>
+)_BE1_" +
+  R"_BE2_(      <p class="detail" style="margin-bottom:.75rem">Start or stop backups here. If you do not run one now, the agent runs at the next scheduled time.</p>
       <div id="remotePlansContent" class="detail" style="color:var(--muted)">Loading...</div>
     </div>
 
@@ -765,11 +757,11 @@ static const std::string kEmbeddedDashboardHtml =
           <div class="agent-action-card-title">Browse Files</div>
           <div class="agent-action-card-desc">Open a snapshot in the Repo Browser so you can explore folders and extract files.</div>
         </div>
-)_BE2_" +
-  R"_BE3_(        <div class="agent-action-card" role="button" tabindex="0" onclick="rcvShowView('image')" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();rcvShowView('image');}">
+        <div class="agent-action-card" role="button" tabindex="0" onclick="rcvShowView('image')" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();rcvShowView('image');}">
           <div class="agent-action-card-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="2" y="6" width="20" height="12" rx="2"/><path d="M6 10h4M6 14h8"/><path d="M18 6V4a2 2 0 00-2-2h-4"/></svg></div>
           <div class="agent-action-card-title">Restore to Image</div>
-          <div class="agent-action-card-desc">Recover a snapshot into a virtual disk image such as VHDX, VHD, IMG, or WIM. Queue a restore on the agent with the right target options.</div>
+)_BE2_" +
+  R"_BE3_(          <div class="agent-action-card-desc">Recover a snapshot into a virtual disk image such as VHDX, VHD, IMG, or WIM. Queue a restore on the agent with the right target options.</div>
         </div>
         <div class="agent-action-card" role="button" tabindex="0" onclick="rcvShowView('baremetal')" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();rcvShowView('baremetal');}">
           <div class="agent-action-card-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4"/></svg></div>
@@ -922,7 +914,9 @@ static const std::string kEmbeddedDashboardHtml =
   <!-- Reports sub-tab -->
   <div class="mtab-panel" id="mtabReports">
     <h3 class="agent-landing-title">Reports &amp; email</h3>
-    <p class="agent-landing-sub">Choose report events, SMTP notifications, and scheduler catch-up for this machine.</p>
+    <p class="agent-landing-sub">Backup history for this machine and email notification settings.</p>
+    <div class="section-header" style="margin-top:0"><h3>Backup history</h3></div>
+    <div id="machReportTable" style="margin-bottom:1.25rem"></div>
     <div class="panel-card">
       <h3>Report Event Selection</h3>
       <div class="detail">Choose which events trigger email reports for this agent.</div>
@@ -938,13 +932,13 @@ static const std::string kEmbeddedDashboardHtml =
     <div class="panel-card" id="machReportEmailSection">
       <h3>Report Email (notifications)</h3>
       <div class="detail">Configure backup/restore report email for this machine.</div>
-)_BE3_" +
-  R"_BE4_(      <div style="display:flex;gap:.5rem;flex-wrap:wrap;margin:.75rem 0">
+      <div style="display:flex;gap:.5rem;flex-wrap:wrap;margin:.75rem 0">
         <button class="btn btn-ghost btn-sm" onclick="loadRemoteEmailConfig()">Load from Agent</button>
       </div>
       <div class="form-grid">
         <div class="form-row"><label>Email To</label><input id="reportEmailTo" type="text" placeholder="admin@example.com"></div>
-        <div class="form-row"><label>From (optional)</label><input id="reportEmailFrom" type="text" placeholder="bsafe@localhost"></div>
+)_BE3_" +
+  R"_BE4_(        <div class="form-row"><label>From (optional)</label><input id="reportEmailFrom" type="text" placeholder="bsafe@localhost"></div>
         <div class="form-row"><label>SMTP host</label><input id="reportSmtpHost" type="text" placeholder="smtp.office365.com"></div>
         <div class="form-row"><label>SMTP port</label><input id="reportSmtpPort" type="number" placeholder="587" value="587"></div>
         <div class="form-row"><label style="display:flex;align-items:center;gap:.4rem;text-transform:none"><input id="reportSmtpUseTls" type="checkbox" checked> Use TLS</label></div>
@@ -1151,13 +1145,13 @@ static const std::string kEmbeddedDashboardHtml =
 
 <!-- Schedule edit modal -->
 <div class="modal-overlay" id="schedEditModal" onclick="if(event.target===this)closeSchedEditModal()">
-)_BE4_" +
-  R"_BE5_(  <div class="modal-card">
+  <div class="modal-card">
     <div class="modal-title">Edit Scheduled Time</div>
     <div class="form-row"><label>New schedule (local time)</label><input id="schedEditWhen" type="datetime-local" step="60"></div>
     <div id="schedEditMsg"></div>
     <div class="modal-actions">
-      <button class="btn btn-ghost btn-sm" onclick="closeSchedEditModal()">Cancel</button>
+)_BE4_" +
+  R"_BE5_(      <button class="btn btn-ghost btn-sm" onclick="closeSchedEditModal()">Cancel</button>
       <button class="btn btn-primary btn-sm" onclick="saveSchedEditModal()">Save</button>
     </div>
   </div>
@@ -3429,6 +3423,68 @@ function actForM(m, p) {
   var pn = normalizePlanName(p);
   return activities.filter(function (a) { return a.machine === m && (!p || normalizePlanName(a.plan_name) === pn); });
 }
+
+/** Latest completed backup outcome for an agent (POST /api/report first, then /api/activity). */
+function lastBackupOutcome(machine, plan) {
+  var planN = normalizePlanName(plan || 'default');
+  var pickNewest = function (rows, tsKey) {
+    var best = null;
+    var bestTs = '';
+    for (var i = 0; i < rows.length; i++) {
+      var ts = String(rows[i][tsKey] || '');
+      if (!best || ts > bestTs) { best = rows[i]; bestTs = ts; }
+    }
+    return best;
+  };
+  var backupReports = reports.filter(function (r) {
+    return r.machine === machine && String(r.operation || '').toLowerCase() === 'backup';
+  });
+  var planReports = backupReports.filter(function (r) { return normalizePlanName(r.plan_name) === planN; });
+  var bestR = pickNewest(planReports.length ? planReports : backupReports, 'finished');
+  if (bestR) {
+    return {
+      result: bestR.result,
+      when: bestR.finished,
+      error: bestR.error,
+      volume: bestR.volume,
+      source: 'report'
+    };
+  }
+  var acts = actForM(machine, plan).filter(function (a) {
+    return String(a.operation || '').toLowerCase() === 'backup' && a.status !== 'running';
+  });
+  if (!acts.length && plan) {
+    acts = actForM(machine, '').filter(function (a) {
+      return String(a.operation || '').toLowerCase() === 'backup' && a.status !== 'running';
+    });
+  }
+  acts.sort(function (a, b) { return String(b.timestamp || '').localeCompare(String(a.timestamp || '')); });
+  if (acts.length) {
+    var a = acts[0];
+    return { result: a.status, when: a.timestamp, error: a.error, volume: a.volume, source: 'activity' };
+  }
+  return null;
+}
+
+function lastBackupLineHtml(machine, plan, run) {
+  if (run && String(run.operation || '').toLowerCase() === 'backup') {
+    return '<div class="detail" style="margin-top:4px"><strong>Last backup:</strong> <span class="badge badge-warning">Running</span></div>';
+  }
+  var lb = lastBackupOutcome(machine, plan);
+  if (!lb) {
+    return '<div class="detail" style="margin-top:4px"><strong>Last backup:</strong> <span class="badge badge-neutral">Unknown</span>'
+      + ' <span style="color:var(--muted);font-size:.8rem">(no outcome received yet)</span></div>';
+  }
+  var line = '<div class="detail" style="margin-top:4px"><strong>Last backup:</strong> ' + badge(lb.result)
+    + ' <span style="color:var(--muted)">' + fmtTs(lb.when) + '</span>';
+  if (lb.volume) line += ' <span style="color:var(--muted)">' + escHtml(lb.volume) + '</span>';
+  line += '</div>';
+  if (lb.error && (String(lb.result || '').toLowerCase() === 'failure' || String(lb.result || '').toLowerCase() === 'warning')) {
+    line += '<div class="detail" style="color:var(--red);font-size:.8rem">' + escHtml(lb.error) + '</div>';
+  }
+  return line;
+}
+
 function runForM(m, p) {
   p = p || '';
   var pn = normalizePlanName(p);
@@ -3438,8 +3494,15 @@ function cardBorder(m, p) {
   p = p || '';
   var run = runForM(m, p);
   if (run) return 'mc-running';
+  var lb = lastBackupOutcome(m, p);
+  if (lb) {
+    var lr = String(lb.result || '').toLowerCase();
+    if (lr === 'failure' || lr === 'failed' || lr === 'error') return 'mc-failure';
+    if (lr === 'cancelled') return 'mc-cancelled';
+  }
   var acts = actForM(m, p).filter(function (x) { return x.status !== 'running'; });
   if (acts.length) {
+    acts.sort(function (a, b) { return String(b.timestamp || '').localeCompare(String(a.timestamp || '')); });
     var s = acts[0].status;
     if (s === 'failure') return 'mc-failure';
     if (s === 'cancelled') return 'mc-cancelled';
@@ -3462,6 +3525,7 @@ function statusLine(m, p) {
     return t;
   }
   var acts = actForM(m, p).filter(function (x) { return x.status !== 'running'; });
+  acts.sort(function (a, b) { return String(b.timestamp || '').localeCompare(String(a.timestamp || '')); });
   if (acts.length) {
     var a = acts[0];
     var col = a.status === 'success' ? 'var(--green)' : a.status === 'failure' ? 'var(--red)' : 'var(--muted)';
@@ -3477,7 +3541,8 @@ function agentHeartbeatState(a) {
   if (!a.last_seen) return 'never';
   var d = new Date(a.last_seen);
   if (isNaN(d)) return 'never';
-  var age = Date.now() - d.getTime();
+)_BE3_" +
+  R"_BE4_(  var age = Date.now() - d.getTime();
   if (age < 90000) return 'online';
   if (age < 300000) return 'stale';
   return 'offline';
@@ -3549,8 +3614,7 @@ function agentLicenseState(a) {
   if (licensedFalsy(a.licensed)) return 'inactive';
   return 'unknown';
 }
-)_BE3_" +
-  R"_BE4_(function agentLicenseBadge(a) {
+function agentLicenseBadge(a) {
   var st = agentLicenseState(a);
   if (st === 'active') return '<span class="badge badge-success" style="font-size:.65rem">licensed</span>';
   if (st === 'expired') return '<span class="badge badge-warning" style="font-size:.65rem">expired</span>';
@@ -3651,12 +3715,7 @@ function reportsMatchingTableFilter() {
 function renderSummary() {
   var el = document.getElementById('summaryCards');
   if (!el) return;
-  var t = reports.length;
-  var ok = reports.filter(function (r) { return r.result === 'success'; }).length;
-  var warn = reports.filter(function (r) { return r.result === 'warning'; }).length;
   var fail = reports.filter(function (r) { return r.result === 'failure'; }).length;
-  var mc = new Set(reports.map(function (r) { return r.machine; })).size;
-  var run = activities.filter(function (a) { return a.status === 'running'; }).length;
   var onlineN = agents.filter(agentOnline).length;
   var liveN = agents.filter(function (a) { return agentOnline(a) && agentWsConnected(a); }).length;
   var onSub = onlineN > 0
@@ -3670,41 +3729,10 @@ function renderSummary() {
     panel: 'agents', title: 'Registered Agents', ariaLabel: 'Registered agents, open Agents',
     valueHtml: String(agents.length), subHtml: onSub
   }));
-  if (run > 0) {
-    parts.push(dashMetricCard({
-      panel: 'dashboard', scrollTo: 'activitySection', title: 'Active Operations', cardStyle: 'border-color:var(--green)',
-      ariaLabel: 'Active operations, scroll to live activity',
-      valueHtml: '<span style="color:var(--green)">' + run + '</span>', subHtml: 'Currently running'
-    }));
-  }
-  var logAlerts = agentLogs.filter(function (l) { return l.level === 'warning' || l.level === 'error'; }).length;
-  if (logAlerts > 0) {
-    parts.push(dashMetricCard({
-      panel: 'alerts', title: 'Agent backup / retention alerts', cardStyle: 'border-color:var(--red)',
-      ariaLabel: 'Agent log warnings and errors, open alerts page',
-      valueHtml: '<span class="status-fail">' + logAlerts + '</span>',
-      subHtml: 'Stored on Manager (schedule, GC, repack, verify, remote runs)'
-    }));
-  }
   parts.push(dashMetricCard({
-    panel: 'reports', title: 'Total Reports', ariaLabel: 'Total reports, open Reports',
-    valueHtml: String(t)
-  }));
-  parts.push(dashMetricCard({
-    panel: 'reports', reportFilter: 'success', title: 'Successful', ariaLabel: 'Successful reports, open Reports',
-    valueHtml: String(ok), valueClass: 'status-ok'
-  }));
-  parts.push(dashMetricCard({
-    panel: 'reports', reportFilter: 'warning', title: 'Warnings', ariaLabel: 'Warnings, open Reports',
-    valueHtml: String(warn), valueClass: 'status-warn'
-  }));
-  parts.push(dashMetricCard({
-    panel: 'reports', reportFilter: 'failure', title: 'Failures', ariaLabel: 'Failures, open Reports',
-    valueHtml: String(fail), valueClass: 'status-fail'
-  }));
-  parts.push(dashMetricCard({
-    panel: 'agents', scrollTo: 'sectionMachines', title: 'Reporting Machines', ariaLabel: 'Reporting machines, open Agents',
-    valueHtml: String(mc)
+    panel: 'reports', reportFilter: 'failure', title: 'Failures', ariaLabel: 'Backup failures from agent reports, open Reports',
+    valueHtml: String(fail), valueClass: fail > 0 ? 'status-fail' : '',
+    subHtml: 'Failed backup reports from agents'
   }));
   el.innerHTML = parts.join('');
   renderFleetAlerts();
@@ -3793,14 +3821,7 @@ function renderAgents() {
   el.innerHTML = list.map(function (a) {
     var plan = a.plan_name || 'default';
     var run = runForM(a.machine, plan);
-    var lr = reports.find(function (r) { return r.machine === a.machine && (r.plan_name || 'default') === plan; });
-    if (!lr) {
-      var forMachine = reports.filter(function (r) { return r.machine === a.machine; });
-      if (forMachine.length) {
-        forMachine.sort(function (x, y) { return String(y.finished || '').localeCompare(String(x.finished || '')); });
-        lr = forMachine[0];
-      }
-    }
+    var lb = lastBackupOutcome(a.machine, plan);
     var hb = agentHeartbeatState(a);
     var on = hb === 'online';
     var licenseState = agentLicenseState(a);
@@ -3809,9 +3830,9 @@ function renderAgents() {
       : ('License: ' + licenseState.toUpperCase());
     var machineSafe = jsAttrString(a.machine);
     var planSafe = jsAttrString(plan);
-    var dc = run ? 'dot-pulse' : hb === 'online' ? 'dot-green' : hb === 'stale' ? 'dot-yellow' : lr ? dot(lr.result) : 'dot-gray';
-    var bc = run ? 'mc-running' : on && !lr ? 'mc-idle' : cardBorder(a.machine, plan);
-    var lo = lr ? ('Last: ' + escHtml(lr.operation) + ' ' + escHtml(lr.result) + ' - ' + fmtTs(lr.finished)) : 'No reports yet';
+)_BE4_" +
+  R"_BE5_(    var dc = run ? 'dot-pulse' : lb ? dot(lb.result) : (hb === 'online' ? 'dot-green' : hb === 'stale' ? 'dot-yellow' : 'dot-gray');
+    var bc = run ? 'mc-running' : cardBorder(a.machine, plan);
     var agKey = a.machine + '||' + plan;
     var chk = '';
     if (showCheck) {
@@ -3821,14 +3842,13 @@ function renderAgents() {
     return '<div class="agent-card ' + bc + '" onclick="openMachine(\'' + machineSafe + '\',\'' + planSafe + '\')">'
       + chk
       + '<div class="dot ' + dc + '"></div><div class="info">'
-)_BE4_" +
-  R"_BE5_(      + '<div class="name">' + escHtml(a.label || a.machine) + ' <span class="badge badge-neutral" style="font-size:.7rem">' + escHtml(plan) + '</span> ' + agentOnlineBadge(a) + ' ' + agentRemoteChannelBadge(a) + ' ' + agentLicenseBadge(a) + '</div>'
+      + '<div class="name">' + escHtml(a.label || a.machine) + ' <span class="badge badge-neutral" style="font-size:.7rem">' + escHtml(plan) + '</span> ' + agentOnlineBadge(a) + ' ' + agentRemoteChannelBadge(a) + ' ' + agentLicenseBadge(a) + '</div>'
       + '<div class="detail">' + (a.repo ? ('Repo: ' + escHtml(a.repo)) : '') + '</div>'
       + '<div class="detail">' + escHtml(licenseDetailText) + '</div>'
       + '<div class="detail">' + escHtml(a.plan_type || 'incremental') + ' ' + escHtml(a.os || '') + ' ' + (a.version ? ('v' + escHtml(a.version)) : '') + '</div>'
       + '<div class="detail">Registered: ' + fmtTs(a.registered) + '</div>'
-      + '<div class="detail" style="margin-top:2px">' + lo + '</div>'
-      + statusLine(a.machine, plan) + '</div></div>';
+      + lastBackupLineHtml(a.machine, plan, run)
+      + (run ? statusLine(a.machine, plan) : '') + '</div></div>';
   }).join('');
 }
 
@@ -4042,7 +4062,8 @@ function buildMachineLogItems() {
   for (var i = 0; i < machineCommands.length; i++) {
     var c = machineCommands[i];
     if (c.machine !== m) continue;
-    if (pRaw && normalizePlanName(c.plan_name) !== p) continue;
+)_BE5_" +
+  R"_BE6_(    if (pRaw && normalizePlanName(c.plan_name) !== p) continue;
     var msg = (c.command || 'command') + ' ' + (c.status || '');
     if (c.args) msg += ' args=' + c.args;
     if (c.result) msg += ' result=' + c.result;
@@ -4054,8 +4075,7 @@ function buildMachineLogItems() {
     if (lg.machine !== m) continue;
     if (pRaw && normalizePlanName(lg.plan_name || 'default') !== p) continue;
     var msg = (lg.event_type || 'agent').replace(/_/g, ' ') + ': ' + (lg.message || '');
-)_BE5_" +
-  R"_BE6_(    if (lg.operation) msg += ' | op=' + lg.operation;
+    if (lg.operation) msg += ' | op=' + lg.operation;
     if (lg.source) msg += ' | source=' + lg.source;
     if (lg.exit_code !== undefined && lg.exit_code !== null && String(lg.exit_code) !== '') msg += ' | exit=' + lg.exit_code;
     if (lg.schedule_mode) msg += ' | schedule=' + lg.schedule_mode;
@@ -4378,7 +4398,8 @@ function clearPlanFormDraft() {
   var key = bkPlanDraftStorageKey();
   if (!key || typeof sessionStorage === 'undefined') return;
   try {
-    sessionStorage.removeItem(key);
+)_BE6_" +
+  R"_BE7_(    sessionStorage.removeItem(key);
   } catch (_) {}
 }
 
@@ -4409,8 +4430,7 @@ function restorePlanFormDraftIfAny() {
       }).filter(Boolean);
       renderPlanVolumes();
     }
-)_BE6_" +
-  R"_BE7_(    if (d.planName != null && document.getElementById('planName')) document.getElementById('planName').value = d.planName;
+    if (d.planName != null && document.getElementById('planName')) document.getElementById('planName').value = d.planName;
     if (d.planType && document.getElementById('planType')) document.getElementById('planType').value = d.planType;
     if (d.keepDays != null && document.getElementById('planKeepDays')) document.getElementById('planKeepDays').value = String(d.keepDays);
     var checks = document.querySelectorAll('.sched-day');
@@ -4769,7 +4789,8 @@ function bkWizardUpdateCrumb() {
   }
   var parts = [link(0, 'Start')];
   parts.push(sep);
-  parts.push(bkWizardStep === 1 ? cur('Where') : link(1, 'Where'));
+)_BE7_" +
+  R"_BE8_(  parts.push(bkWizardStep === 1 ? cur('Where') : link(1, 'Where'));
   parts.push(sep);
   parts.push(bkWizardStep === 2 ? cur('What') : link(2, 'What'));
   parts.push(sep);
@@ -4783,8 +4804,7 @@ function bkWizardCanAdvanceDestination() {
   var name = (document.getElementById('destAddName') && document.getElementById('destAddName').value || '').trim();
   var repo = (document.getElementById('destAddRepo') && document.getElementById('destAddRepo').value || '').trim();
   if (name && repo) return true;
-)_BE7_" +
-  R"_BE8_(  return !!(cachedDestinations && cachedDestinations.length);
+  return !!(cachedDestinations && cachedDestinations.length);
 }
 
 function bkWizardPlanRepoTrimmed() {
@@ -5130,7 +5150,8 @@ async function editDestTab(name, path) {
 function clearDestTabForm() {
   var ids = ['destTabName', 'destTabRepo', 'destTabUser', 'destTabPass', 'destTabEncrypt'];
   for (var i = 0; i < ids.length; i++) { var e = document.getElementById(ids[i]); if (e) e.value = ''; }
-  var t = document.getElementById('destTabFormTitle'); if (t) t.textContent = 'Add or edit a destination';
+)_BE8_" +
+  R"_BE9_(  var t = document.getElementById('destTabFormTitle'); if (t) t.textContent = 'Add or edit a destination';
   var m = document.getElementById('destTabMsg'); if (m) m.innerHTML = '';
 }
 
@@ -5142,8 +5163,7 @@ async function saveDestTab() {
   var msgEl = document.getElementById('destTabMsg');
   if (!name || !repo) { if (msgEl) msgEl.innerHTML = '<div class="msg-err">Name and path are required.</div>'; return; }
   if (msgEl) msgEl.innerHTML = '';
-)_BE8_" +
-  R"_BE9_(  var pr = await persistAgentLocation(name, repo, user, pass);
+  var pr = await persistAgentLocation(name, repo, user, pass);
   if (!pr.ok) {
     if (!pr.credsOk && msgEl) {
       msgEl.innerHTML = '<div class="msg-err">Saved but credentials failed: ' + escHtml((pr.credsResult && (pr.credsResult.error || pr.credsResult.message)) || '') + '</div>';
@@ -5433,7 +5453,8 @@ async function runPlanByName(name, repoOpt) {
     repo = eff.repo;
   }
   var r = await agentIpc('plan_run', { repo: repo, name: name });
-  showToast(r.ok ? 'Plan "' + name + '" started.' : ('Failed: ' + (r.error || r.message || '')), r.ok ? 'success' : 'error');
+)_BE9_" +
+  R"_BE10_(  showToast(r.ok ? 'Plan "' + name + '" started.' : ('Failed: ' + (r.error || r.message || '')), r.ok ? 'success' : 'error');
 }
 
 function editPlanByName(name, repoForPlan) {
@@ -5451,8 +5472,7 @@ async function deletePlanByName(name, repoOpt) {
     if (eff.listError || !eff.repo) {
       showToast(eff.listError || 'No backup repository path for plans. Add a location under Backup or set the agent default repo.', 'error');
       return;
-)_BE9_" +
-  R"_BE10_(    }
+    }
     repo = eff.repo;
   }
   var r = await agentIpc('plan_delete', { repo: repo, name: name });
@@ -5776,7 +5796,8 @@ async function pauseRemoteBackup() {
 
 async function resumeRemoteBackup() {
   var r = await agentIpc('backup_resume');
-  var el = document.getElementById('backupMsg');
+)_BE10_" +
+  R"_BE11_(  var el = document.getElementById('backupMsg');
   if (!el) return;
   el.innerHTML = r.ok ? '<div class="msg-ok">Resume requested.</div>' : '<div class="msg-err">' + escHtml(r.error || r.message || 'Failed') + '</div>';
 }
@@ -5790,8 +5811,7 @@ async function cancelRemoteBackup() {
 }
 
 // ---------------------------------------------------------------------------
-)_BE10_" +
-  R"_BE11_(// Remote filesystem browser (agent IPC browse_filesystem over WS; canonical + rate-limited on agent)
+// Remote filesystem browser (agent IPC browse_filesystem over WS; canonical + rate-limited on agent)
 // ---------------------------------------------------------------------------
 var remoteFsTargetInputId = '';
 var remoteFsPickMode = 'any';
@@ -6130,7 +6150,8 @@ async function remoteFsFindBst() {
   if (msgEl) msgEl.innerHTML = '<span class="detail" style="color:var(--muted)">' + items.length + ' match(es) for bsafe.bst / bsafe.bse under ' + escHtml(underLabel) + '.</span>';
 }
 
-function remoteFsRenderTable(items) {
+)_BE11_" +
+  R"_BE12_(function remoteFsRenderTable(items) {
   var wrap = document.getElementById('remoteFsTableWrap');
   if (!wrap) return;
   if (!items.length) {
@@ -6144,8 +6165,7 @@ function remoteFsRenderTable(items) {
     var da = a.type === 'dir' ? 0 : 1;
     var db = b.type === 'dir' ? 0 : 1;
     if (da !== db) return da - db;
-)_BE11_" +
-  R"_BE12_(    return String(a.name || '').localeCompare(String(b.name || ''), undefined, { sensitivity: 'base' });
+    return String(a.name || '').localeCompare(String(b.name || ''), undefined, { sensitivity: 'base' });
   });
   var h = '<table class="recover-file-table remote-fs-table"><thead><tr><th>Name</th><th>Type</th><th>Size</th><th>Modified</th></tr></thead><tbody>';
   for (var i = 0; i < items.length; i++) {
@@ -6485,7 +6505,8 @@ async function refreshManifestBrowse() {
 }
 
 function renderManifestBrowseTable() {
-  var wrap = document.getElementById('manifestBrowseContent');
+)_BE12_" +
+  R"_BE13_(  var wrap = document.getElementById('manifestBrowseContent');
   if (!wrap) return;
   var filtEl = document.getElementById('manifestFilterBox');
   var filt = (filtEl && filtEl.value || '').trim().toLowerCase();
@@ -6495,8 +6516,7 @@ function renderManifestBrowseTable() {
     wrap.innerHTML = '<span class="detail" style="color:var(--muted)">' + (items.length ? 'Nothing matches the filter.' : 'This folder is empty.') + '</span>';
     return;
   }
-)_BE12_" +
-  R"_BE13_(  var h = '<table class="recover-file-table"><thead><tr><th>Name</th><th>Size</th><th>Date modified</th></tr></thead><tbody>';
+  var h = '<table class="recover-file-table"><thead><tr><th>Name</th><th>Size</th><th>Date modified</th></tr></thead><tbody>';
   for (var i = 0; i < filtered.length; i++) {
     var it = filtered[i];
     var typ = it.type === 'dir' ? 'dir' : 'file';
@@ -6759,7 +6779,8 @@ async function saveRemoteEmailConfig() {
     payload.oauthClientSecret = (document.getElementById('reportOAuthClientSecret').value || '').trim();
     payload.oauthTenantId = (document.getElementById('reportOAuthTenantId').value || '').trim();
   } else {
-    payload.smtpPassword = (document.getElementById('reportSmtpPass').value || '').trim();
+)_BE13_" +
+  R"_BE14_(    payload.smtpPassword = (document.getElementById('reportSmtpPass').value || '').trim();
   }
   var r = await agentIpc('report_email_set', payload);
   if (msgEl) msgEl.innerHTML = r.ok ? '<div class="msg-ok">Email config saved to agent.</div>' : '<div class="msg-err">' + escHtml(r.error || r.message || 'Failed') + '</div>';
@@ -6769,8 +6790,7 @@ async function testRemoteEmail() {
   var msgEl = document.getElementById('reportEmailMsg');
   if (msgEl) msgEl.innerHTML = '<span style="color:var(--muted)">Sending test...</span>';
   var r = await agentIpc('report_email_test');
-)_BE13_" +
-  R"_BE14_(  if (msgEl) msgEl.innerHTML = r.ok ? '<div class="msg-ok">Test email sent.</div>' : '<div class="msg-err">' + escHtml(r.error || r.message || 'Failed') + '</div>';
+  if (msgEl) msgEl.innerHTML = r.ok ? '<div class="msg-ok">Test email sent.</div>' : '<div class="msg-err">' + escHtml(r.error || r.message || 'Failed') + '</div>';
 }
 
 async function clearRemoteEmailConfig() {
@@ -6838,6 +6858,7 @@ function renderMachinePanel() {
   document.getElementById('machTitle').textContent = pRaw ? (displayName + ' / ' + p) : displayName;
 
   var run = runForM(m, pRaw);
+  var lb = lastBackupOutcome(m, pRaw);
   var mLc = String(m || '').toLowerCase();
   var ag = agents.find(function (a) {
     return String(a.machine || '').toLowerCase() === mLc && (!pRaw || normalizePlanName(a.plan_name) === p);
@@ -6845,7 +6866,7 @@ function renderMachinePanel() {
 
   document.getElementById('machStatusBadge').innerHTML = run
     ? '<span class="badge badge-warning" style="font-size:.85rem">RUNNING: ' + escHtml(run.operation) + '</span>'
-    : (actForM(m, pRaw).length ? badge(actForM(m, pRaw)[0].status) : '<span class="badge badge-neutral">Idle</span>');
+    : (lb ? badge(lb.result) : '<span class="badge badge-neutral">Idle</span>');
 
   var info = '';
   if (ag) {
@@ -6865,8 +6886,18 @@ function renderMachinePanel() {
         : (agentOnline(ag) ? '<span style="color:var(--warning, #ca8a04)">HTTP only (no /ws/agent)</span>' : '<span style="color:var(--muted)">Offline</span>'))
       + '</div><div class="sub" style="font-size:.75rem;color:var(--muted);margin-top:4px">Backup and Recover tabs need the WebSocket when using live controls.</div>', 'backup');
   }
-  var mr = reports.filter(function (r) { return r.machine === m && (!pRaw || (normalizePlanName(r.plan_name) === p)); });
-  info += overviewMetricCard('Reports', '<div class="value">' + mr.length + '</div>', 'reports');
+  var lbCardBody;
+  if (run && String(run.operation || '').toLowerCase() === 'backup') {
+    lbCardBody = '<div class="value" style="font-size:1.1rem"><span class="badge badge-warning">Running now</span></div>';
+  } else if (lb) {
+    lbCardBody = '<div class="value" style="font-size:1.1rem">' + badge(lb.result) + '</div>'
+      + '<div class="sub">' + fmtTs(lb.when) + (lb.volume ? (' · ' + escHtml(lb.volume)) : '') + '</div>';
+    if (lb.error) lbCardBody += '<div class="sub" style="color:var(--red);margin-top:4px">' + escHtml(lb.error) + '</div>';
+  } else {
+    lbCardBody = '<div class="value" style="font-size:1rem;color:var(--muted)">Unknown</div>'
+      + '<div class="sub">Outcome arrives when the agent posts a backup report after each run.</div>';
+  }
+  info += overviewMetricCard('Last backup', lbCardBody, null);
   document.getElementById('machInfoCards').innerHTML = info;
 
   // Live activity section
@@ -6939,16 +6970,21 @@ function renderMachinePanel() {
     }
   }
 
-  // Machine-specific reports table
+  // Machine-specific backup history (Reports sub-tab only; overview uses Last backup card).
+  var mr = reports.filter(function (r) {
+    return r.machine === m && (!pRaw || (normalizePlanName(r.plan_name) === p));
+  });
+  mr.sort(function (a, b) { return String(b.finished || '').localeCompare(String(a.finished || '')); });
   var rh = '';
   if (!mr.length) {
-    rh = '<div class="empty">No reports for this machine.</div>';
+    rh = '<div class="empty">No backup reports for this machine yet.</div>';
   } else {
-    rh = '<table><thead><tr><th>Time</th><th>Op</th><th>Result</th><th>Volume</th><th>Duration</th><th>Bytes</th></tr></thead><tbody>';
+    rh = '<table><thead><tr><th>Time</th><th>Result</th><th>Volume</th><th>Duration</th><th>Bytes</th></tr></thead><tbody>';
     for (var i = 0; i < Math.min(mr.length, 30); i++) {
       var r = mr[i];
-      rh += '<tr><td>' + fmtTs(r.finished) + '</td><td>' + escHtml(r.operation) + '</td><td>' + badge(r.result) + '</td><td>' + escHtml(r.volume || '') + '</td><td>' + fmtDur(r.duration_seconds) + '</td><td>' + fmtSize(r.bytes_processed) + '</td></tr>';
-      if (r.error) rh += '<tr><td colspan="6" style="color:var(--red);font-size:.8rem;padding-left:2rem">' + escHtml(r.error) + '</td></tr>';
+      if (String(r.operation || '').toLowerCase() !== 'backup') continue;
+      rh += '<tr><td>' + fmtTs(r.finished) + '</td><td>' + badge(r.result) + '</td><td>' + escHtml(r.volume || '') + '</td><td>' + fmtDur(r.duration_seconds) + '</td><td>' + fmtSize(r.bytes_processed) + '</td></tr>';
+      if (r.error) rh += '<tr><td colspan="5" style="color:var(--red);font-size:.8rem;padding-left:2rem">' + escHtml(r.error) + '</td></tr>';
     }
     rh += '</tbody></table>';
   }
@@ -6964,7 +7000,8 @@ function formatCmdDeliveryMeta(c) {
   var a = Number((c && c.ack_count) || 0);
   var r = Number((c && c.result_count) || 0);
   var da = Number((c && c.dup_ack_count) || 0);
-  var dr = Number((c && c.dup_result_count) || 0);
+)_BE14_" +
+  R"_BE15_(  var dr = Number((c && c.dup_result_count) || 0);
   var s = 'Delivery ack ' + a + ' / result ' + r;
   if (da || dr) s += ' | dup ack ' + da + ' / dup result ' + dr;
   return s;
@@ -6999,8 +7036,7 @@ function cmdQueueRowHtml(c) {
   var resRaw = (c.result || '').trim();
   var resHtml = detailCell(domSafeId(id) + '-res', resRaw || '-');
   var actions = '';
-)_BE14_" +
-  R"_BE15_(  if (c.status === 'pending' || c.status === 'completed' || c.status === 'failed' || c.status === 'expired') {
+  if (c.status === 'pending' || c.status === 'completed' || c.status === 'failed' || c.status === 'expired') {
     actions = '<button type="button" class="btn btn-ghost btn-sm" onclick="delCmd(\'' + idSafe + '\')" title="Remove this queue entry">Remove</button>';
   }
   return '<tr>'
@@ -7315,7 +7351,8 @@ function queueReportEmailGet() {
 
 function queueReportEmailSave() {
   var to = (document.getElementById('reportEmailTo').value || '').trim();
-  var host = (document.getElementById('reportSmtpHost').value || '').trim();
+)_BE15_" +
+  R"_BE16_(  var host = (document.getElementById('reportSmtpHost').value || '').trim();
   if (!to || !host) { reportEmailMsg('reportEmailMsg', '<div class="msg-err">Email To and SMTP host are required.</div>'); return; }
   var esc = function(s) { return String(s).replace(/\\/g, '\\\\').replace(/"/g, '\\"'); };
   var from = (document.getElementById('reportEmailFrom').value || '').trim();
@@ -7338,8 +7375,7 @@ function queueReportEmailSave() {
     var prov = provEl ? provEl.value : 'microsoft';
     args.push('--report-smtp-oauth-provider ' + prov);
     var cid = (document.getElementById('reportOAuthClientId').value || '').trim();
-)_BE15_" +
-  R"_BE16_(    var csec = (document.getElementById('reportOAuthClientSecret').value || '').trim();
+    var csec = (document.getElementById('reportOAuthClientSecret').value || '').trim();
     var tid = (document.getElementById('reportOAuthTenantId').value || '').trim();
     if (cid) args.push('--report-smtp-oauth-client-id "' + esc(cid) + '"');
     if (csec) args.push('--report-smtp-oauth-client-secret "' + esc(csec) + '"');
@@ -7588,7 +7624,8 @@ function updateCmdArgsHint() {
     args.placeholder = 'e.g. --volume C: --no-transient';
     hint.textContent = 'Backup example: --volume C: --no-transient';
   } else if (op === 'restore') {
-    args.placeholder = 'e.g. --manifest <path.bmf> --to C:\\RestoreTarget';
+)_BE16_" +
+  R"_BE17_(    args.placeholder = 'e.g. --manifest <path.bmf> --to C:\\RestoreTarget';
     hint.textContent = 'Restore example: --manifest <file> --to <path> (adjust for your workflow).';
   } else if (op === 'license-activate') {
     args.placeholder = showLicenseDontVerifyUi
@@ -7608,8 +7645,7 @@ function updateCmdArgsHint() {
     hint.textContent = 'Clears local machine license cache (HKLM).';
   } else if (op === 'diag') {
     args.placeholder = 'e.g. vss --volume C:';
-)_BE16_" +
-  R"_BE17_(    hint.textContent = 'Use subcommand in args, for example: vss --volume C:';
+    hint.textContent = 'Use subcommand in args, for example: vss --volume C:';
   } else if (op === 'put-details') {
     args.placeholder = 'e.g. --repo D:\\BSAFERepo';
     hint.textContent = 'Refresh machine identity details in repo database.';
@@ -7855,7 +7891,8 @@ function updateBulkBar() {
   var countEl = document.getElementById('bulkCount');
   if (!bar) return;
   if (selectedAgents.size === 0) {
-    bar.style.display = 'none';
+)_BE17_" +
+  R"_BE18_(    bar.style.display = 'none';
   } else {
     bar.style.display = '';
     if (countEl) countEl.textContent = selectedAgents.size + ' selected';
@@ -7897,8 +7934,7 @@ function updatePortalTopbarIndicator() {
   if (!el) return;
   if (portalJwtConfigured) {
     el.classList.remove('topbar-portal-off');
-)_BE17_" +
-  R"_BE18_(    el.classList.add('topbar-portal-on');
+    el.classList.add('topbar-portal-on');
     el.setAttribute('aria-label', 'Licensing portal: connected. Click to open.');
     var dot = el.querySelector('.topbar-portal-dot');
     var lab = el.querySelector('.topbar-portal-label');
@@ -8193,7 +8229,8 @@ async function refreshPortalOverview() {
   ov.innerHTML = '<div class="empty">Loading...</div>';
   var res = await api('GET', API + '/licensing/portal-overview');
   if (!res.ok) {
-    ov.innerHTML = '<div class="empty">' + escHtml(res.error || 'Could not load overview') + '</div>';
+)_BE18_" +
+  R"_BE19_(    ov.innerHTML = '<div class="empty">' + escHtml(res.error || 'Could not load overview') + '</div>';
     ov.dataset.sticky = '1';
     rebuildLicKeyPortalSelect();
     return;
@@ -8219,8 +8256,7 @@ async function loadAuditLog() {
   var h = '<table><thead><tr><th>Time</th><th>User</th><th>Action</th><th>Target</th><th>Outcome</th><th>Request</th><th>Details</th></tr></thead><tbody>';
   for (var i = 0; i < entries.length; i++) {
     var e = entries[i];
-)_BE18_" +
-  R"_BE19_(    h += '<tr><td>' + fmtTs(e.ts || '') + '</td><td>' + escHtml(e.actor || '') + '</td><td>' + escHtml(e.action || '') + '</td><td>' + escHtml(e.target || '') + '</td><td>' + auditOutcomeBadge(e.outcome || 'info') + '</td><td style="font-size:.76rem">' + escHtml(e.request_id || '') + '</td><td style="font-size:.78rem;max-width:320px">' + detailCell('audit-' + i, e.detail || '') + '</td></tr>';
+    h += '<tr><td>' + fmtTs(e.ts || '') + '</td><td>' + escHtml(e.actor || '') + '</td><td>' + escHtml(e.action || '') + '</td><td>' + escHtml(e.target || '') + '</td><td>' + auditOutcomeBadge(e.outcome || 'info') + '</td><td style="font-size:.76rem">' + escHtml(e.request_id || '') + '</td><td style="font-size:.78rem;max-width:320px">' + detailCell('audit-' + i, e.detail || '') + '</td></tr>';
   }
   h += '</tbody></table>';
   el.innerHTML = h;

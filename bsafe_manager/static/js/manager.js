@@ -1219,6 +1219,68 @@ function actForM(m, p) {
   var pn = normalizePlanName(p);
   return activities.filter(function (a) { return a.machine === m && (!p || normalizePlanName(a.plan_name) === pn); });
 }
+
+/** Latest completed backup outcome for an agent (POST /api/report first, then /api/activity). */
+function lastBackupOutcome(machine, plan) {
+  var planN = normalizePlanName(plan || 'default');
+  var pickNewest = function (rows, tsKey) {
+    var best = null;
+    var bestTs = '';
+    for (var i = 0; i < rows.length; i++) {
+      var ts = String(rows[i][tsKey] || '');
+      if (!best || ts > bestTs) { best = rows[i]; bestTs = ts; }
+    }
+    return best;
+  };
+  var backupReports = reports.filter(function (r) {
+    return r.machine === machine && String(r.operation || '').toLowerCase() === 'backup';
+  });
+  var planReports = backupReports.filter(function (r) { return normalizePlanName(r.plan_name) === planN; });
+  var bestR = pickNewest(planReports.length ? planReports : backupReports, 'finished');
+  if (bestR) {
+    return {
+      result: bestR.result,
+      when: bestR.finished,
+      error: bestR.error,
+      volume: bestR.volume,
+      source: 'report'
+    };
+  }
+  var acts = actForM(machine, plan).filter(function (a) {
+    return String(a.operation || '').toLowerCase() === 'backup' && a.status !== 'running';
+  });
+  if (!acts.length && plan) {
+    acts = actForM(machine, '').filter(function (a) {
+      return String(a.operation || '').toLowerCase() === 'backup' && a.status !== 'running';
+    });
+  }
+  acts.sort(function (a, b) { return String(b.timestamp || '').localeCompare(String(a.timestamp || '')); });
+  if (acts.length) {
+    var a = acts[0];
+    return { result: a.status, when: a.timestamp, error: a.error, volume: a.volume, source: 'activity' };
+  }
+  return null;
+}
+
+function lastBackupLineHtml(machine, plan, run) {
+  if (run && String(run.operation || '').toLowerCase() === 'backup') {
+    return '<div class="detail" style="margin-top:4px"><strong>Last backup:</strong> <span class="badge badge-warning">Running</span></div>';
+  }
+  var lb = lastBackupOutcome(machine, plan);
+  if (!lb) {
+    return '<div class="detail" style="margin-top:4px"><strong>Last backup:</strong> <span class="badge badge-neutral">Unknown</span>'
+      + ' <span style="color:var(--muted);font-size:.8rem">(no outcome received yet)</span></div>';
+  }
+  var line = '<div class="detail" style="margin-top:4px"><strong>Last backup:</strong> ' + badge(lb.result)
+    + ' <span style="color:var(--muted)">' + fmtTs(lb.when) + '</span>';
+  if (lb.volume) line += ' <span style="color:var(--muted)">' + escHtml(lb.volume) + '</span>';
+  line += '</div>';
+  if (lb.error && (String(lb.result || '').toLowerCase() === 'failure' || String(lb.result || '').toLowerCase() === 'warning')) {
+    line += '<div class="detail" style="color:var(--red);font-size:.8rem">' + escHtml(lb.error) + '</div>';
+  }
+  return line;
+}
+
 function runForM(m, p) {
   p = p || '';
   var pn = normalizePlanName(p);
@@ -1228,8 +1290,15 @@ function cardBorder(m, p) {
   p = p || '';
   var run = runForM(m, p);
   if (run) return 'mc-running';
+  var lb = lastBackupOutcome(m, p);
+  if (lb) {
+    var lr = String(lb.result || '').toLowerCase();
+    if (lr === 'failure' || lr === 'failed' || lr === 'error') return 'mc-failure';
+    if (lr === 'cancelled') return 'mc-cancelled';
+  }
   var acts = actForM(m, p).filter(function (x) { return x.status !== 'running'; });
   if (acts.length) {
+    acts.sort(function (a, b) { return String(b.timestamp || '').localeCompare(String(a.timestamp || '')); });
     var s = acts[0].status;
     if (s === 'failure') return 'mc-failure';
     if (s === 'cancelled') return 'mc-cancelled';
@@ -1252,6 +1321,7 @@ function statusLine(m, p) {
     return t;
   }
   var acts = actForM(m, p).filter(function (x) { return x.status !== 'running'; });
+  acts.sort(function (a, b) { return String(b.timestamp || '').localeCompare(String(a.timestamp || '')); });
   if (acts.length) {
     var a = acts[0];
     var col = a.status === 'success' ? 'var(--green)' : a.status === 'failure' ? 'var(--red)' : 'var(--muted)';
@@ -1440,12 +1510,7 @@ function reportsMatchingTableFilter() {
 function renderSummary() {
   var el = document.getElementById('summaryCards');
   if (!el) return;
-  var t = reports.length;
-  var ok = reports.filter(function (r) { return r.result === 'success'; }).length;
-  var warn = reports.filter(function (r) { return r.result === 'warning'; }).length;
   var fail = reports.filter(function (r) { return r.result === 'failure'; }).length;
-  var mc = new Set(reports.map(function (r) { return r.machine; })).size;
-  var run = activities.filter(function (a) { return a.status === 'running'; }).length;
   var onlineN = agents.filter(agentOnline).length;
   var liveN = agents.filter(function (a) { return agentOnline(a) && agentWsConnected(a); }).length;
   var onSub = onlineN > 0
@@ -1459,41 +1524,10 @@ function renderSummary() {
     panel: 'agents', title: 'Registered Agents', ariaLabel: 'Registered agents, open Agents',
     valueHtml: String(agents.length), subHtml: onSub
   }));
-  if (run > 0) {
-    parts.push(dashMetricCard({
-      panel: 'dashboard', scrollTo: 'activitySection', title: 'Active Operations', cardStyle: 'border-color:var(--green)',
-      ariaLabel: 'Active operations, scroll to live activity',
-      valueHtml: '<span style="color:var(--green)">' + run + '</span>', subHtml: 'Currently running'
-    }));
-  }
-  var logAlerts = agentLogs.filter(function (l) { return l.level === 'warning' || l.level === 'error'; }).length;
-  if (logAlerts > 0) {
-    parts.push(dashMetricCard({
-      panel: 'alerts', title: 'Agent backup / retention alerts', cardStyle: 'border-color:var(--red)',
-      ariaLabel: 'Agent log warnings and errors, open alerts page',
-      valueHtml: '<span class="status-fail">' + logAlerts + '</span>',
-      subHtml: 'Stored on Manager (schedule, GC, repack, verify, remote runs)'
-    }));
-  }
   parts.push(dashMetricCard({
-    panel: 'reports', title: 'Total Reports', ariaLabel: 'Total reports, open Reports',
-    valueHtml: String(t)
-  }));
-  parts.push(dashMetricCard({
-    panel: 'reports', reportFilter: 'success', title: 'Successful', ariaLabel: 'Successful reports, open Reports',
-    valueHtml: String(ok), valueClass: 'status-ok'
-  }));
-  parts.push(dashMetricCard({
-    panel: 'reports', reportFilter: 'warning', title: 'Warnings', ariaLabel: 'Warnings, open Reports',
-    valueHtml: String(warn), valueClass: 'status-warn'
-  }));
-  parts.push(dashMetricCard({
-    panel: 'reports', reportFilter: 'failure', title: 'Failures', ariaLabel: 'Failures, open Reports',
-    valueHtml: String(fail), valueClass: 'status-fail'
-  }));
-  parts.push(dashMetricCard({
-    panel: 'agents', scrollTo: 'sectionMachines', title: 'Reporting Machines', ariaLabel: 'Reporting machines, open Agents',
-    valueHtml: String(mc)
+    panel: 'reports', reportFilter: 'failure', title: 'Failures', ariaLabel: 'Backup failures from agent reports, open Reports',
+    valueHtml: String(fail), valueClass: fail > 0 ? 'status-fail' : '',
+    subHtml: 'Failed backup reports from agents'
   }));
   el.innerHTML = parts.join('');
   renderFleetAlerts();
@@ -1582,14 +1616,7 @@ function renderAgents() {
   el.innerHTML = list.map(function (a) {
     var plan = a.plan_name || 'default';
     var run = runForM(a.machine, plan);
-    var lr = reports.find(function (r) { return r.machine === a.machine && (r.plan_name || 'default') === plan; });
-    if (!lr) {
-      var forMachine = reports.filter(function (r) { return r.machine === a.machine; });
-      if (forMachine.length) {
-        forMachine.sort(function (x, y) { return String(y.finished || '').localeCompare(String(x.finished || '')); });
-        lr = forMachine[0];
-      }
-    }
+    var lb = lastBackupOutcome(a.machine, plan);
     var hb = agentHeartbeatState(a);
     var on = hb === 'online';
     var licenseState = agentLicenseState(a);
@@ -1598,9 +1625,8 @@ function renderAgents() {
       : ('License: ' + licenseState.toUpperCase());
     var machineSafe = jsAttrString(a.machine);
     var planSafe = jsAttrString(plan);
-    var dc = run ? 'dot-pulse' : hb === 'online' ? 'dot-green' : hb === 'stale' ? 'dot-yellow' : lr ? dot(lr.result) : 'dot-gray';
-    var bc = run ? 'mc-running' : on && !lr ? 'mc-idle' : cardBorder(a.machine, plan);
-    var lo = lr ? ('Last: ' + escHtml(lr.operation) + ' ' + escHtml(lr.result) + ' - ' + fmtTs(lr.finished)) : 'No reports yet';
+    var dc = run ? 'dot-pulse' : lb ? dot(lb.result) : (hb === 'online' ? 'dot-green' : hb === 'stale' ? 'dot-yellow' : 'dot-gray');
+    var bc = run ? 'mc-running' : cardBorder(a.machine, plan);
     var agKey = a.machine + '||' + plan;
     var chk = '';
     if (showCheck) {
@@ -1615,8 +1641,8 @@ function renderAgents() {
       + '<div class="detail">' + escHtml(licenseDetailText) + '</div>'
       + '<div class="detail">' + escHtml(a.plan_type || 'incremental') + ' ' + escHtml(a.os || '') + ' ' + (a.version ? ('v' + escHtml(a.version)) : '') + '</div>'
       + '<div class="detail">Registered: ' + fmtTs(a.registered) + '</div>'
-      + '<div class="detail" style="margin-top:2px">' + lo + '</div>'
-      + statusLine(a.machine, plan) + '</div></div>';
+      + lastBackupLineHtml(a.machine, plan, run)
+      + (run ? statusLine(a.machine, plan) : '') + '</div></div>';
   }).join('');
 }
 
@@ -4617,6 +4643,7 @@ function renderMachinePanel() {
   document.getElementById('machTitle').textContent = pRaw ? (displayName + ' / ' + p) : displayName;
 
   var run = runForM(m, pRaw);
+  var lb = lastBackupOutcome(m, pRaw);
   var mLc = String(m || '').toLowerCase();
   var ag = agents.find(function (a) {
     return String(a.machine || '').toLowerCase() === mLc && (!pRaw || normalizePlanName(a.plan_name) === p);
@@ -4624,7 +4651,7 @@ function renderMachinePanel() {
 
   document.getElementById('machStatusBadge').innerHTML = run
     ? '<span class="badge badge-warning" style="font-size:.85rem">RUNNING: ' + escHtml(run.operation) + '</span>'
-    : (actForM(m, pRaw).length ? badge(actForM(m, pRaw)[0].status) : '<span class="badge badge-neutral">Idle</span>');
+    : (lb ? badge(lb.result) : '<span class="badge badge-neutral">Idle</span>');
 
   var info = '';
   if (ag) {
@@ -4644,8 +4671,18 @@ function renderMachinePanel() {
         : (agentOnline(ag) ? '<span style="color:var(--warning, #ca8a04)">HTTP only (no /ws/agent)</span>' : '<span style="color:var(--muted)">Offline</span>'))
       + '</div><div class="sub" style="font-size:.75rem;color:var(--muted);margin-top:4px">Backup and Recover tabs need the WebSocket when using live controls.</div>', 'backup');
   }
-  var mr = reports.filter(function (r) { return r.machine === m && (!pRaw || (normalizePlanName(r.plan_name) === p)); });
-  info += overviewMetricCard('Reports', '<div class="value">' + mr.length + '</div>', 'reports');
+  var lbCardBody;
+  if (run && String(run.operation || '').toLowerCase() === 'backup') {
+    lbCardBody = '<div class="value" style="font-size:1.1rem"><span class="badge badge-warning">Running now</span></div>';
+  } else if (lb) {
+    lbCardBody = '<div class="value" style="font-size:1.1rem">' + badge(lb.result) + '</div>'
+      + '<div class="sub">' + fmtTs(lb.when) + (lb.volume ? (' · ' + escHtml(lb.volume)) : '') + '</div>';
+    if (lb.error) lbCardBody += '<div class="sub" style="color:var(--red);margin-top:4px">' + escHtml(lb.error) + '</div>';
+  } else {
+    lbCardBody = '<div class="value" style="font-size:1rem;color:var(--muted)">Unknown</div>'
+      + '<div class="sub">Outcome arrives when the agent posts a backup report after each run.</div>';
+  }
+  info += overviewMetricCard('Last backup', lbCardBody, null);
   document.getElementById('machInfoCards').innerHTML = info;
 
   // Live activity section
@@ -4718,16 +4755,21 @@ function renderMachinePanel() {
     }
   }
 
-  // Machine-specific reports table
+  // Machine-specific backup history (Reports sub-tab only; overview uses Last backup card).
+  var mr = reports.filter(function (r) {
+    return r.machine === m && (!pRaw || (normalizePlanName(r.plan_name) === p));
+  });
+  mr.sort(function (a, b) { return String(b.finished || '').localeCompare(String(a.finished || '')); });
   var rh = '';
   if (!mr.length) {
-    rh = '<div class="empty">No reports for this machine.</div>';
+    rh = '<div class="empty">No backup reports for this machine yet.</div>';
   } else {
-    rh = '<table><thead><tr><th>Time</th><th>Op</th><th>Result</th><th>Volume</th><th>Duration</th><th>Bytes</th></tr></thead><tbody>';
+    rh = '<table><thead><tr><th>Time</th><th>Result</th><th>Volume</th><th>Duration</th><th>Bytes</th></tr></thead><tbody>';
     for (var i = 0; i < Math.min(mr.length, 30); i++) {
       var r = mr[i];
-      rh += '<tr><td>' + fmtTs(r.finished) + '</td><td>' + escHtml(r.operation) + '</td><td>' + badge(r.result) + '</td><td>' + escHtml(r.volume || '') + '</td><td>' + fmtDur(r.duration_seconds) + '</td><td>' + fmtSize(r.bytes_processed) + '</td></tr>';
-      if (r.error) rh += '<tr><td colspan="6" style="color:var(--red);font-size:.8rem;padding-left:2rem">' + escHtml(r.error) + '</td></tr>';
+      if (String(r.operation || '').toLowerCase() !== 'backup') continue;
+      rh += '<tr><td>' + fmtTs(r.finished) + '</td><td>' + badge(r.result) + '</td><td>' + escHtml(r.volume || '') + '</td><td>' + fmtDur(r.duration_seconds) + '</td><td>' + fmtSize(r.bytes_processed) + '</td></tr>';
+      if (r.error) rh += '<tr><td colspan="5" style="color:var(--red);font-size:.8rem;padding-left:2rem">' + escHtml(r.error) + '</td></tr>';
     }
     rh += '</tbody></table>';
   }
