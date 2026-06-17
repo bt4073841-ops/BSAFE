@@ -1174,18 +1174,12 @@ public partial class MainWindow : Window
         _progressBackupStopBtn.IsEnabled = showBackupControls;
 
         _progressCancelBtn.Tag = operation ?? "";
-        // Audit W6.7 + BENDOC Task 6 phase 4: the recovery host has
-        // no IPC channel to ask the engine to cancel, so the Cancel
-        // button can only log "close the window if it hangs" and
-        // looks broken when clicked. Hide it entirely in recovery.
-        _progressCancelBtn.Visibility = (!BsafeUiMode.IsRecoveryMedia && showCancel)
-            ? Visibility.Visible
-            : Visibility.Collapsed;
+        _progressCancelBtn.Visibility = showCancel ? Visibility.Visible : Visibility.Collapsed;
         _progressCancelBtn.IsEnabled = true;
         _progressCancelBtn.Content = "Cancel";
         _progressCancelBtn.ToolTip = !string.IsNullOrEmpty(operation) && operation.Contains("backup", StringComparison.OrdinalIgnoreCase)
             ? "Stop backup"
-            : "Cancel operation";
+            : "Stop restore";
     }
 
     private void HideGlobalActivityBar()
@@ -1220,25 +1214,20 @@ public partial class MainWindow : Window
         finally { _progressBackupStopBtn.IsEnabled = true; }
     }
 
-    // BENDOC Task 6 phase 4: the recovery host has no service IPC
-    // to drive a real cancel, so the button is hidden there (see
-    // SetGlobalActivityBar). The async body would never execute,
-    // but we still need a single method body that compiles and is
-    // safe to call from either host. In recovery mode we just log;
-    // the standard agent fires the IPC cancel verb.
+    // WinPE: cancel via RestoreCancelSession; agent: backup_cancel / cli_cancel over IPC.
     private async void ProgressCancelBtn_Click(object? sender, RoutedEventArgs e)
     {
-        if (BsafeUiMode.IsRecoveryMedia)
-        {
-            AppendOutput(
-                $"[{DateTime.Now:T}] [cancel] Cancel is not wired for recovery media. If the tool hangs, close this window.");
-            return;
-        }
         try
         {
             _progressCancelBtn.IsEnabled = false;
             _progressCancelBtn.Content = "Cancelling...";
             var op = (_progressCancelBtn.Tag as string) ?? "";
+            if (BsafeUiMode.IsRecoveryMedia && op.Contains("restore", StringComparison.OrdinalIgnoreCase))
+            {
+                RequestActiveRestoreCancel();
+                AppendOutput($"[{DateTime.Now:T}] [cancel] Restore cancel requested.");
+                return;
+            }
             var verb = op.Contains("backup", StringComparison.OrdinalIgnoreCase) ? "backup_cancel" : "cli_cancel";
             await LocalIpcClient.RequestAsync(new IpcMessage { Verb = verb });
         }

@@ -148,6 +148,10 @@ fs::path RepoBootDir(const fs::path& repoRoot);
 // Unpacked driver packages for WinPE (copy contents to USB \BSAFE-PE-Drivers\).
 fs::path RepoPeDriversDir(const fs::path& repoRoot);
 fs::path RepoDisksDir(const fs::path& repoRoot);
+// Resolve a plain .bsm filename under repo/manifests with traversal checks.
+fs::path SafeRepoManifestPath(const fs::path& repoRoot, const std::wstring& filename);
+// Resolve a plain .bdm filename under repo/disks with traversal checks.
+fs::path SafeRepoDiskManifestPath(const fs::path& repoRoot, const std::wstring& filename);
 fs::path RepoGcDir(const fs::path& repoRoot);
 fs::path RepoLockPath(const fs::path& repoRoot);
 fs::path RepoReportsDir(const fs::path& repoRoot);

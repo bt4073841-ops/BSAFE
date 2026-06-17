@@ -1,5 +1,6 @@
 #include "bsafe_format.h"
 
+#include "bsafe_common.h"
 #include "bsafe_crypto.h"
 
 #include <cstring>
@@ -203,6 +204,49 @@ fs::path RepoLogPath(const fs::path& repoRoot) { return RepoLogDir(repoRoot) / "
 fs::path RepoBootDir(const fs::path& repoRoot) { return RepoDataDir(repoRoot) / "boot"; }
 fs::path RepoPeDriversDir(const fs::path& repoRoot) { return RepoDataDir(repoRoot) / "pe-drivers"; }
 fs::path RepoDisksDir(const fs::path& repoRoot) { return RepoDataDir(repoRoot) / "disks"; }
+
+static fs::path safe_repo_file_in_dir(const fs::path& repoRoot, const fs::path& parentDir,
+                                      const std::wstring& untrustedFilename, const wchar_t* requiredExt,
+                                      const char* kindLabel) {
+  const std::wstring s = untrustedFilename;
+  bool bad = s.empty() || s.size() > 4096 || s == L"." || s == L"..";
+  for (wchar_t c : s) {
+    if (c == L'/' || c == L'\\' || c == L':') { bad = true; break; }
+  }
+  if (bad) {
+    throw std::runtime_error(std::string(kindLabel) + ": refusing filename with invalid characters: " + narrow(s));
+  }
+  fs::path fname(s);
+  std::wstring ext = fname.extension().wstring();
+  for (auto& c : ext)
+    if (c >= L'A' && c <= L'Z') c = (wchar_t)(c - L'A' + L'a');
+  if (!requiredExt || ext != requiredExt) {
+    throw std::runtime_error(std::string(kindLabel) + ": filename must end with " + narrow(requiredExt) + ": " + narrow(s));
+  }
+
+  fs::path joined = parentDir / fname;
+  std::error_code wec;
+  fs::path canonJoined = fs::weakly_canonical(joined, wec);
+  fs::path canonDir = fs::weakly_canonical(parentDir, wec);
+  if (wec) {
+    throw std::runtime_error(std::string(kindLabel) + ": failed to resolve path: " + narrow(joined.wstring()));
+  }
+  const std::wstring jp = canonJoined.wstring();
+  const std::wstring dp = canonDir.wstring();
+  if (jp.size() < dp.size() || jp.compare(0, dp.size(), dp) != 0) {
+    throw std::runtime_error(std::string(kindLabel) + ": path escapes repo directory: " + narrow(joined.wstring()));
+  }
+  return joined;
+}
+
+fs::path SafeRepoManifestPath(const fs::path& repoRoot, const std::wstring& filename) {
+  return safe_repo_file_in_dir(repoRoot, RepoManifestsDir(repoRoot), filename, L".bsm", "manifest");
+}
+
+fs::path SafeRepoDiskManifestPath(const fs::path& repoRoot, const std::wstring& filename) {
+  return safe_repo_file_in_dir(repoRoot, RepoDisksDir(repoRoot), filename, L".bdm", "disk manifest");
+}
+
 fs::path RepoGcDir(const fs::path& repoRoot) { return RepoDataDir(repoRoot) / "gc"; }
 fs::path RepoLockPath(const fs::path& repoRoot) { return RepoDataDir(repoRoot) / "repo.lock"; }
 fs::path RepoReportsDir(const fs::path& repoRoot) { return RepoDataDir(repoRoot) / "reports"; }

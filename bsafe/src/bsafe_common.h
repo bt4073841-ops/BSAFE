@@ -47,6 +47,9 @@ std::wstring get_machine_name();
 // skip manager pushes until the service has established identity.
 std::string get_stable_machine_id();
 
+// True when running inside WinPE (HKLM\...\Control\MiniNT exists).
+bool running_on_winpe();
+
 void ensure_dir(const fs::path& p);
 void ensure_parent_dir(const fs::path& p);
 

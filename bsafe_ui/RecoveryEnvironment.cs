@@ -129,7 +129,7 @@ internal static class RecoveryEnvironment
         {
             await proc.WaitForExitAsync(linked.Token);
         }
-        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        catch (OperationCanceledException)
         {
             try
             {
@@ -140,7 +140,9 @@ internal static class RecoveryEnvironment
                 /* ignore */
             }
 
-            throw;
+            await proc.WaitForExitAsync(CancellationToken.None);
+            var userCancel = ct.IsCancellationRequested;
+            return (userCancel ? -130 : -124, stdout.ToString(), stderr.ToString());
         }
 
         return (proc.ExitCode, stdout.ToString(), stderr.ToString());
@@ -206,7 +208,7 @@ internal static class RecoveryEnvironment
         {
             await proc.WaitForExitAsync(linked.Token);
         }
-        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        catch (OperationCanceledException)
         {
             try
             {
@@ -217,7 +219,9 @@ internal static class RecoveryEnvironment
                 /* ignore */
             }
 
-            throw;
+            await proc.WaitForExitAsync(CancellationToken.None);
+            var userCancel = ct.IsCancellationRequested;
+            return (userCancel ? -130 : -124, stdout.ToString(), stderr.ToString());
         }
 
         return (proc.ExitCode, stdout.ToString(), stderr.ToString());

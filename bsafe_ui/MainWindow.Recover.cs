@@ -76,6 +76,7 @@ public partial class MainWindow
     private const string RecoverActionImage = "image";
     private const string RecoverActionBareMetal = "bare_metal";
     private string _recoverChosenAction = "";
+    private RestoreCancelSession? _restoreCancelSession;
 
     // Step 2: open backup (browse bsafe.bst / snapshot)
     private TextBox? _recoverRepoPathBox;
@@ -893,6 +894,7 @@ public partial class MainWindow
                 if (!string.IsNullOrEmpty(_recoverSelectedDest))
                     req.Fields["destination"] = _recoverSelectedDest;
                 ApplyRecoverUncToRequest(req, repo);
+                ApplyRecoverCryptoToRequest(req);
                 req.Fields["bdm"] = snap.Filename;
 
                 var resp = await LocalIpcClient.RequestAsync(req);
@@ -1521,7 +1523,7 @@ public partial class MainWindow
 
             var detail = FormatProgressDetail(displayPct, barExact, cur, tot, _winPeRestoreTelemetryEtaSec, _winPeRestoreTelemetryElapsedSec);
             var text = string.IsNullOrEmpty(detail) ? title : $"{title}  {detail}";
-            UpdateGlobalActivityBar("restore", text, displayPct, indeterminate: indet, showCancel: false, progressBarExactPercent: barExact);
+            UpdateGlobalActivityBar("restore", text, displayPct, indeterminate: indet, showCancel: true, progressBarExactPercent: barExact);
             return;
         }
 
@@ -1536,7 +1538,7 @@ public partial class MainWindow
             var text = hasByteTotal
                 ? $"{title}: {phaseName} ({FormatByteCount(ptot)})"
                 : $"{title}: {phaseName}";
-            UpdateGlobalActivityBar("restore", text, 1, indeterminate: !hasByteTotal, showCancel: false);
+            UpdateGlobalActivityBar("restore", text, 1, indeterminate: !hasByteTotal, showCancel: true);
         }
     }
 
@@ -1577,6 +1579,85 @@ public partial class MainWindow
         }
     }
 
+    internal void RequestActiveRestoreCancel()
+    {
+        _restoreCancelSession?.RequestCancel();
+    }
+
+    private static bool IsPhysicalRestoreTarget(string path)
+    {
+        var t = (path ?? "").Trim();
+        if (t.Length < 4) return false;
+        return t.StartsWith(@"\\.\", StringComparison.OrdinalIgnoreCase)
+               || t.StartsWith(@"\\?\", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static bool IsRestoreExitCancelled(int exitCode, string? combinedOutput)
+    {
+        if (exitCode is 130 or -130 or 1223) return true;
+        if (string.IsNullOrWhiteSpace(combinedOutput)) return false;
+        return combinedOutput.Contains("Cancelled", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private void TryCleanupRestoreOutputFile(string? path, string? formatTag)
+    {
+        if (string.IsNullOrWhiteSpace(path) || IsPhysicalRestoreTarget(path)) return;
+
+        var candidates = new List<string> { path.Trim() };
+        if (string.IsNullOrEmpty(Path.GetExtension(path)) && !string.IsNullOrWhiteSpace(formatTag))
+        {
+            var tag = formatTag.Trim().ToLowerInvariant();
+            if (tag is "raw" or "img") candidates.Add(path + ".img");
+            else if (tag is "vhd" or "vhd-dynamic") candidates.Add(path + ".vhd");
+            else if (tag is "vhdx" or "vhdx-dynamic") candidates.Add(path + ".vhdx");
+            else if (tag == "wim") candidates.Add(path + ".wim");
+        }
+
+        foreach (var candidate in candidates.Distinct(StringComparer.OrdinalIgnoreCase))
+        {
+            try
+            {
+                if (File.Exists(candidate))
+                {
+                    File.Delete(candidate);
+                    AppendOutput($"[{DateTime.Now:T}] [restore] Removed incomplete output: {candidate}");
+                    return;
+                }
+            }
+            catch (Exception ex)
+            {
+                AppendOutput($"[{DateTime.Now:T}] [restore] Could not remove incomplete output ({candidate}): {ex.Message}");
+            }
+        }
+    }
+
+    private void BeginRestoreCancelSession(string outputPath, bool isPhysicalTarget, string? formatTag)
+    {
+        _restoreCancelSession?.Dispose();
+        _restoreCancelSession = new RestoreCancelSession
+        {
+            OutputPath = outputPath,
+            IsPhysicalTarget = isPhysicalTarget,
+            FormatTag = formatTag
+        };
+    }
+
+    private void EndRestoreCancelSession(bool success, int exitCode, string? combinedOutput)
+    {
+        var session = _restoreCancelSession;
+        _restoreCancelSession = null;
+        if (session == null) return;
+
+        var cancelled = session.CancelRequested || IsRestoreExitCancelled(exitCode, combinedOutput);
+        // Exit 5 = best-effort partial restore; keep the image (matches native cleanup policy).
+        if (!success && exitCode != 5 && !session.IsPhysicalTarget)
+            TryCleanupRestoreOutputFile(session.OutputPath, session.FormatTag);
+
+        session.Dispose();
+        if (cancelled)
+            AppendOutput($"[{DateTime.Now:T}] [restore] Restore cancelled.");
+    }
+
     private async Task BareMetalRestoreAsync()
     {
         if (!RequireLicense("Bare metal restore")) return;
@@ -1612,11 +1693,18 @@ public partial class MainWindow
         if (result != MessageBoxResult.Yes)
             return;
 
+        if (_operationRunning)
+        {
+            ShowFeedbackOnDispatcher("Another operation is already running.", true);
+            return;
+        }
+        _operationRunning = true;
+
         var manifest = _recoverSelectedSnapshot.Filename;
         var isDisk = _recoverSelectedSnapshot.IsDisk;
         var outPath = $@"\\.\PhysicalDrive{_recoverBmSelectedDisk}";
 
-        // BENDOC Task 6 phase 4: recovery shells out via
+        BeginRestoreCancelSession(outPath, isPhysicalTarget: true, formatTag: "raw");
         // RecoveryEnvironment with a typed argv list (no shell
         // quoting needed); standard agent dispatches "run_cli"
         // over IPC with a shell-escaped string. We build both
@@ -1647,7 +1735,7 @@ public partial class MainWindow
             bmArgv.Add(outPath);
             bmArgv.Add("--format");
             bmArgv.Add("raw");
-            if (_recoverBmBoot.IsChecked == true)
+            if (_recoverBmBoot.IsChecked == true && !isDisk)
                 bmArgv.Add("--boot");
             var extraFree = _recoverBmExtraFree.Text?.Trim();
             if (!string.IsNullOrWhiteSpace(extraFree))
@@ -1700,7 +1788,7 @@ public partial class MainWindow
             args += $" --out \"{EscapeCliArg(outPath)}\"";
             args += " --format raw";
 
-            if (_recoverBmBoot.IsChecked == true)
+            if (_recoverBmBoot.IsChecked == true && !isDisk)
                 args += " --boot";
 
             var extraFreeLegacy = _recoverBmExtraFree.Text?.Trim();
@@ -1738,27 +1826,31 @@ public partial class MainWindow
         _busyRing.IsIndeterminate = true;
         _statusText.Text = "Restoring to disk...";
         ResetWinPeRestoreTelemetryState();
-        // BENDOC Task 6 phase 4: recovery uses an indeterminate
-        // progress bar without a Cancel button (no IPC channel to
-        // cancel); standard agent shows determinate progress + a
-        // Cancel button that fires the backup_cancel IPC verb.
         UpdateGlobalActivityBar("restore",
             "Starting bare metal restore...",
             BsafeUiMode.IsRecoveryMedia ? 0 : 1,
             indeterminate: BsafeUiMode.IsRecoveryMedia,
-            showCancel: !BsafeUiMode.IsRecoveryMedia);
+            showCancel: true);
         var ok = false;
+        var exitCode = 1;
+        var cancelled = false;
         string? failureDetail = null;
+        string combinedOutput = "";
         try
         {
             string output;
             IpcMessage? resp = null;
             if (BsafeUiMode.IsRecoveryMedia)
             {
-                var (code, stdout, stderr) = await RecoveryEnvironment.RunArgvAsync(bmArgv!, TimeSpan.FromHours(8), onStdoutLine: line => QueueWinPeRestoreTelemetryLine(line, "Bare metal restore"));
+                var (code, stdout, stderr) = await RecoveryEnvironment.RunArgvAsync(
+                    bmArgv!, TimeSpan.FromHours(8), _restoreCancelSession!.Token,
+                    onStdoutLine: line => QueueWinPeRestoreTelemetryLine(line, "Bare metal restore"));
+                exitCode = code;
+                cancelled = IsRestoreExitCancelled(code, stdout + stderr);
                 ok = code == 0;
                 output = string.IsNullOrWhiteSpace(stdout) ? stderr : stdout;
-                AppendOutput($"[{DateTime.Now:T}] [bare_metal] {(ok ? "OK" : "ERROR")} exit {code}");
+                combinedOutput = output;
+                AppendOutput($"[{DateTime.Now:T}] [bare_metal] {(ok ? "OK" : cancelled ? "CANCELLED" : "ERROR")} exit {code}");
             }
             else
             {
@@ -1766,12 +1858,15 @@ public partial class MainWindow
                 req.Fields["args"] = args!;
                 resp = await LocalIpcClient.RequestAsync(req);
                 ok = string.Equals(GetField(resp, "ok"), "1", StringComparison.Ordinal);
+                exitCode = int.TryParse(GetField(resp, "exitCode"), out var ec) ? ec : (ok ? 0 : 1);
                 output = GetField(resp, "output") ?? string.Empty;
-                AppendOutput($"[{DateTime.Now:T}] [bare_metal] {(ok ? "OK" : "ERROR")} {GetField(resp, "message")}");
+                combinedOutput = output;
+                cancelled = IsRestoreExitCancelled(exitCode, output);
+                AppendOutput($"[{DateTime.Now:T}] [bare_metal] {(ok ? "OK" : cancelled ? "CANCELLED" : "ERROR")} {GetField(resp, "message")}");
             }
             if (!string.IsNullOrWhiteSpace(output))
                 AppendOutput(output);
-            if (!ok)
+            if (!ok && !cancelled)
             {
                 failureDetail = ExtractFirstError(output)
                     ?? (resp != null ? GetField(resp, "message") : null)
@@ -1786,8 +1881,10 @@ public partial class MainWindow
         }
         finally
         {
+            EndRestoreCancelSession(ok, exitCode, combinedOutput);
+            _operationRunning = false;
             _busyRing.IsIndeterminate = false;
-            _statusText.Text = ok ? "Done: bare metal restore" : "Error: bare metal restore";
+            _statusText.Text = ok ? "Done: bare metal restore" : cancelled ? "Restore cancelled" : "Error: bare metal restore";
             HideGlobalActivityBar();
         }
 
@@ -1801,6 +1898,16 @@ public partial class MainWindow
                 MessageBoxImage.Information);
             if (rebootAfter)
                 TryRequestRebootAfterRestore();
+        }
+        else if (cancelled)
+        {
+            System.Windows.MessageBox.Show(this,
+                "Bare metal restore was cancelled.\n\n"
+                + "The target disk may contain partial data from an incomplete restore. "
+                + "Do not boot from it until you run a full restore again.",
+                "Restore cancelled",
+                MessageBoxButton.OK,
+                MessageBoxImage.Warning);
         }
         else
         {
@@ -1948,6 +2055,32 @@ public partial class MainWindow
         if (string.IsNullOrEmpty(u)) return;
         req.Fields["unc_user"] = u;
         req.Fields["unc_password"] = _recoverUncPassword.Password ?? "";
+    }
+
+    private void ApplyRecoverCryptoToRequest(IpcMessage req)
+    {
+        var pwd = _recoverEncryptPassword?.Password ?? "";
+        if (!string.IsNullOrEmpty(pwd))
+            req.Fields["password"] = pwd;
+        var escrow = _recoverEscrowFilePath?.Text?.Trim() ?? "";
+        if (escrow.Length > 0)
+            req.Fields["recovery_escrow"] = escrow;
+        var rpw = _recoverEscrowPassword?.Password ?? "";
+        if (rpw.Length > 0)
+            req.Fields["recovery_password"] = rpw;
+        var bind = _recoverEscrowBindingPathOverride?.Text?.Trim() ?? "";
+        if (bind.Length > 0)
+            req.Fields["escrow_binding_repo_path"] = bind;
+    }
+
+    private SnapshotBrowserWindow.EscrowContext BuildRecoverEscrowContext()
+    {
+        var escrow = _recoverEscrowFilePath?.Text?.Trim() ?? "";
+        if (escrow.Length == 0) return new SnapshotBrowserWindow.EscrowContext(null, null, null);
+        return new SnapshotBrowserWindow.EscrowContext(
+            escrow,
+            string.IsNullOrEmpty(_recoverEscrowPassword?.Password) ? null : _recoverEscrowPassword.Password,
+            string.IsNullOrEmpty(_recoverEscrowBindingPathOverride?.Text?.Trim()) ? null : _recoverEscrowBindingPathOverride.Text.Trim());
     }
 
     /// <summary>
@@ -2545,6 +2678,7 @@ public partial class MainWindow
                 var req = new IpcMessage { Verb = "recover_repo_preview" };
                 req.Fields["repo"] = norm;
                 ApplyRecoverUncToRequest(req, norm);
+                ApplyRecoverCryptoToRequest(req);
                 var resp = await LocalIpcClient.RequestAsync(req);
                 if (!string.Equals(GetField(resp, "ok"), "1", StringComparison.Ordinal))
                 {
@@ -2910,6 +3044,7 @@ public partial class MainWindow
                 if (!string.IsNullOrEmpty(_recoverSelectedDest))
                     listReq.Fields["destination"] = _recoverSelectedDest;
                 ApplyRecoverUncToRequest(listReq, repo);
+                ApplyRecoverCryptoToRequest(listReq);
                 try
                 {
                     var listResp = await LocalIpcClient.RequestAsync(listReq);
@@ -3130,7 +3265,7 @@ public partial class MainWindow
         var pwd = _recoverEncryptPassword.Password;
         var uncU = _recoverUncUser.Text?.Trim();
         var w = new SnapshotBrowserWindow(exePath, _recoverSelectedRepo, _recoverSelectedSnapshot.Filename, _recoverSelectedDest, string.IsNullOrEmpty(pwd) ? null : pwd,
-            string.IsNullOrEmpty(uncU) ? null : uncU, _recoverUncPassword.Password)
+            string.IsNullOrEmpty(uncU) ? null : uncU, _recoverUncPassword.Password, BuildRecoverEscrowContext())
         {
             Owner = this
         };
@@ -3160,14 +3295,18 @@ public partial class MainWindow
             return;
         }
 
+        if (_operationRunning)
+        {
+            ShowFeedbackOnDispatcher("Another operation is already running.", true);
+            return;
+        }
+        _operationRunning = true;
+
         var manifest = _recoverSelectedSnapshot.Filename;
         var isDisk = _recoverSelectedSnapshot.IsDisk;
         var formatTag = (_recoverImgFormat.SelectedItem as ComboBoxItem)?.Tag as string ?? "vhdx-dynamic";
+        BeginRestoreCancelSession(outPath, IsPhysicalRestoreTarget(outPath), formatTag);
 
-        // BENDOC Task 6 phase 4: as in the bare-metal restore path,
-        // build the argv list for recovery (RecoveryEnvironment
-        // spawns the engine directly) or the CLI string for the
-        // standard agent (IPC "run_cli" verb), then dispatch.
         List<string>? imgArgv = null;
         string? args = null;
         if (BsafeUiMode.IsRecoveryMedia)
@@ -3340,19 +3479,27 @@ public partial class MainWindow
             "Starting restore...",
             BsafeUiMode.IsRecoveryMedia ? 0 : 1,
             indeterminate: BsafeUiMode.IsRecoveryMedia,
-            showCancel: !BsafeUiMode.IsRecoveryMedia);
+            showCancel: true);
         var ok = false;
+        var exitCode = 1;
+        var cancelled = false;
         string? failureDetail = null;
+        string combinedOutput = "";
         try
         {
             string output;
             IpcMessage? resp = null;
             if (BsafeUiMode.IsRecoveryMedia)
             {
-                var (imgCode, imgOut, imgErr) = await RecoveryEnvironment.RunArgvAsync(imgArgv!, TimeSpan.FromHours(8), onStdoutLine: line => QueueWinPeRestoreTelemetryLine(line, "Restore"));
+                var (imgCode, imgOut, imgErr) = await RecoveryEnvironment.RunArgvAsync(
+                    imgArgv!, TimeSpan.FromHours(8), _restoreCancelSession!.Token,
+                    onStdoutLine: line => QueueWinPeRestoreTelemetryLine(line, "Restore"));
+                exitCode = imgCode;
+                cancelled = IsRestoreExitCancelled(imgCode, imgOut + imgErr);
                 ok = imgCode == 0;
                 output = string.IsNullOrWhiteSpace(imgOut) ? imgErr : imgOut;
-                AppendOutput($"[{DateTime.Now:T}] [recover] {(ok ? "OK" : "ERROR")} exit {imgCode}");
+                combinedOutput = output;
+                AppendOutput($"[{DateTime.Now:T}] [recover] {(ok ? "OK" : cancelled ? "CANCELLED" : "ERROR")} exit {imgCode}");
             }
             else
             {
@@ -3360,12 +3507,15 @@ public partial class MainWindow
                 req.Fields["args"] = args!;
                 resp = await LocalIpcClient.RequestAsync(req);
                 ok = string.Equals(GetField(resp, "ok"), "1", StringComparison.Ordinal);
+                exitCode = int.TryParse(GetField(resp, "exitCode"), out var ec) ? ec : (ok ? 0 : 1);
                 output = GetField(resp, "output") ?? string.Empty;
-                AppendOutput($"[{DateTime.Now:T}] [recover] {(ok ? "OK" : "ERROR")} {GetField(resp, "message")}");
+                combinedOutput = output;
+                cancelled = IsRestoreExitCancelled(exitCode, output);
+                AppendOutput($"[{DateTime.Now:T}] [recover] {(ok ? "OK" : cancelled ? "CANCELLED" : "ERROR")} {GetField(resp, "message")}");
             }
             if (!string.IsNullOrWhiteSpace(output))
                 AppendOutput(output);
-            if (!ok)
+            if (!ok && !cancelled)
             {
                 failureDetail = ExtractFirstError(output)
                     ?? (resp != null ? GetField(resp, "message") : null)
@@ -3380,8 +3530,10 @@ public partial class MainWindow
         }
         finally
         {
+            EndRestoreCancelSession(ok, exitCode, combinedOutput);
+            _operationRunning = false;
             _busyRing.IsIndeterminate = false;
-            _statusText.Text = ok ? "Done: restore" : "Error: restore";
+            _statusText.Text = ok ? "Done: restore" : cancelled ? "Restore cancelled" : "Error: restore";
             HideGlobalActivityBar();
         }
 
@@ -3395,6 +3547,14 @@ public partial class MainWindow
                 MessageBoxImage.Information);
             if (rebootAfter)
                 TryRequestRebootAfterRestore();
+        }
+        else if (cancelled)
+        {
+            System.Windows.MessageBox.Show(this,
+                "Restore was cancelled.\n\nAny incomplete image file was removed when possible.",
+                "Restore cancelled",
+                MessageBoxButton.OK,
+                MessageBoxImage.Information);
         }
         else
         {

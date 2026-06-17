@@ -669,7 +669,7 @@ bool WriteLatestPointerAtomic(const fs::path& repoRoot, const fs::path& manifest
 bool ReadLatestPointer(const fs::path& repoRoot, fs::path& outManifestPath) {
   std::wstring fromBst = Recovery::ReadLatestFromBst(repoRoot);
   if (!fromBst.empty()) {
-    outManifestPath = RepoManifestsDir(repoRoot) / fromBst;
+    outManifestPath = SafeRepoManifestPath(repoRoot, fs::path(fromBst).filename().wstring());
     return true;
   }
   return false;
@@ -696,8 +696,7 @@ fs::path ResolveManifestPath(const fs::path& repoRoot, const std::wstring& manif
     if (best.empty()) throw std::runtime_error("No manifest matched --at " + prefix);
     manifestPath = best;
   } else if (!manifestPathArg.empty()) {
-    manifestPath = RepoManifestsDir(repoRoot) / fs::path(manifestPathArg);
-    if (!fs::exists(manifestPath)) manifestPath = fs::path(manifestPathArg);
+    manifestPath = SafeRepoManifestPath(repoRoot, fs::path(manifestPathArg).filename().wstring());
   } else if (useLatest) {
     fs::path latest;
     if (!ReadLatestPointer(repoRoot, latest)) throw std::runtime_error("Latest manifest not found (no <latest> in bsafe.bst; run a backup first)");

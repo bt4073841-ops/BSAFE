@@ -59,9 +59,10 @@ int cmd_verify(const Args& args) {
   report.startedUtc = narrow(iso_utc_now());
   auto t0 = std::chrono::steady_clock::now();
   std::string activityPlan = args.planName.empty() ? "default" : args.planName;
+  const bool skipRepoSideEffects = args.noRepoSideEffects || args.noReg || running_on_winpe();
 
   // Notify dashboard: verify starting
-  if (!args.repo.empty()) {
+  if (!args.repo.empty() && !skipRepoSideEffects) {
     activityPlan = Recovery::ResolvePrimaryPlanName(fs::path(args.repo), args.planName);
     report.planName = activityPlan;
     Report::ActivityEvent ae; ae.operation="verify"; ae.status="running";
@@ -84,20 +85,29 @@ int cmd_verify(const Args& args) {
     if (encryptedChunks && !markerEncrypted) {
       throw std::runtime_error("Repo appears to contain encrypted chunks but repo.encrypted marker is missing or invalid. Repo is inconsistent and cannot be safely verified.");
     }
-    if (markerEncrypted && args.passwordSource.empty() && !escrowUnlock.has_value()) {
+    std::string passwordSource = args.passwordSource;
+    if (markerEncrypted && passwordSource.empty() && !escrowUnlock.has_value()) {
+      std::wstring storedPass;
+      if (Recovery::GetRepoEncryptPassword(repoRoot.wstring(), storedPass) && !storedPass.empty()) {
+        passwordSource = narrow(storedPass);
+        SecureZeroMemory(storedPass.data(), storedPass.size() * sizeof(wchar_t));
+        Log::Info("verify", "Using encryption password from Windows Credential Manager.");
+      }
+    }
+    if (markerEncrypted && passwordSource.empty() && !escrowUnlock.has_value()) {
       throw std::runtime_error(
         "Repo is encrypted but no decryption key supplied (missing --password). "
         "BSAFE does not prompt. Use --password env:VAR, --password file:path, --password stdin, or --password <literal>, "
         "or offline unlock with --recovery-escrow (--escrow-file) and --recovery-password, or the same passphrase via --password.");
     }
 
-    if (!args.passwordSource.empty() && PasswordSourceIsLiteral(args.passwordSource) && IsRepoEncrypted(repoRoot)) {
+    if (!passwordSource.empty() && PasswordSourceIsLiteral(passwordSource) && IsRepoEncrypted(repoRoot)) {
       Log::Warn("verify", kPasswordCliWarn);
       if (!args.telemetryOutput) std::cerr << kPasswordCliWarn << "\n";
     }
 
     DecryptionKeyGuard keyGuard;
-    const uint8_t* decryptionKey = LoadDecryptionKeyIfNeeded(repoRoot, args.passwordSource, keyGuard) ? keyGuard.key.data() : nullptr;
+    const uint8_t* decryptionKey = LoadDecryptionKeyIfNeeded(repoRoot, passwordSource, keyGuard) ? keyGuard.key.data() : nullptr;
 
     InstallConsoleCancelHandler();
 
@@ -136,10 +146,12 @@ int cmd_verify(const Args& args) {
       report.chunksBad = pr.bad;
       report.result = failed ? "failure" : "success";
       if (failed) report.errorMessage = "bad_packs=" + std::to_string(pr.bad);
-      Report::Submit(repoRoot, report);
-      { Report::ActivityEvent ae; ae.operation="verify"; ae.status=report.result;
+      if (!skipRepoSideEffects) Report::Submit(repoRoot, report);
+      if (!skipRepoSideEffects) {
+        Report::ActivityEvent ae; ae.operation="verify"; ae.status=report.result;
         ae.machine=report.machine; ae.planName=activityPlan; ae.timestampUtc=report.finishedUtc;
-        Report::PushActivity(repoRoot, ae); }
+        Report::PushActivity(repoRoot, ae);
+      }
       return failed ? 3 : 0;
     }
 
@@ -204,11 +216,13 @@ int cmd_verify(const Args& args) {
         report.chunksBad = pr.bad;
         report.result = failed ? "failure" : "success";
         if (failed) report.errorMessage = "bad_packs=" + std::to_string(pr.bad);
-        Report::Submit(repoRoot, report);
+        if (!skipRepoSideEffects) Report::Submit(repoRoot, report);
       }
-      { Report::ActivityEvent ae; ae.operation="verify"; ae.status=report.result;
+      if (!skipRepoSideEffects) {
+        Report::ActivityEvent ae; ae.operation="verify"; ae.status=report.result;
         ae.machine=report.machine; ae.planName=activityPlan; ae.timestampUtc=report.finishedUtc;
-        Report::PushActivity(repoRoot, ae); }
+        Report::PushActivity(repoRoot, ae);
+      }
       return failed ? 3 : 0;
     }
 
@@ -290,11 +304,13 @@ int cmd_verify(const Args& args) {
         if (sealBad) { if (!reason.empty()) reason += " "; reason += "seal_mismatch"; }
         report.errorMessage = reason;
       }
-      Report::Submit(repoRoot, report);
+      if (!skipRepoSideEffects) Report::Submit(repoRoot, report);
     }
-    { Report::ActivityEvent ae; ae.operation="verify"; ae.status=report.result;
+    if (!skipRepoSideEffects) {
+      Report::ActivityEvent ae; ae.operation="verify"; ae.status=report.result;
       ae.machine=report.machine; ae.planName=activityPlan; ae.timestampUtc=report.finishedUtc;
-      Report::PushActivity(repoRoot, ae); }
+      Report::PushActivity(repoRoot, ae);
+    }
     return failed ? 3 : 0;
   } catch (const std::exception& ex) {
     Log::Error("verify", ex.what());
@@ -306,12 +322,14 @@ int cmd_verify(const Args& args) {
       report.durationSeconds = (uint64_t)std::chrono::duration_cast<std::chrono::seconds>(t1 - t0).count();
       report.result = "failure";
       report.errorMessage = ex.what();
-      if (!args.repo.empty()) Report::Submit(fs::path(args.repo), report);
+      if (!args.repo.empty() && !skipRepoSideEffects) Report::Submit(fs::path(args.repo), report);
     }
-    { Report::ActivityEvent ae; ae.operation="verify"; ae.status="failure";
+    if (!args.repo.empty() && !skipRepoSideEffects) {
+      Report::ActivityEvent ae; ae.operation="verify"; ae.status="failure";
       ae.machine=report.machine; ae.planName=activityPlan; ae.errorMessage=ex.what();
       ae.timestampUtc=report.finishedUtc;
-      if (!args.repo.empty()) Report::PushActivity(fs::path(args.repo), ae); }
+      Report::PushActivity(fs::path(args.repo), ae);
+    }
     return 2;
   }
 }

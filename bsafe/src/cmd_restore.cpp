@@ -36,30 +36,24 @@
 static const char kBootSectorPatchSkippedPrefix[] = "Boot sector patch skipped: ";
 
 // SAFETY (C4): when running from recovery media (WinPE) we must not write run
-// reports or mutate bsafe.bst inside the customer's repo. The repo may be
-// read-only, on a network share that the user is restoring _from_, or shared
-// with another machine running its own backups. WinPE creates the registry
-// key HKLM\SYSTEM\CurrentControlSet\Control\MiniNT, which is the canonical
-// detection signal.
-static bool running_on_winpe() {
-  HKEY h = nullptr;
-  if (RegOpenKeyExW(HKEY_LOCAL_MACHINE,
-                    L"SYSTEM\\CurrentControlSet\\Control\\MiniNT",
-                    0, KEY_READ, &h) == ERROR_SUCCESS) {
-    RegCloseKey(h);
-    return true;
-  }
-  return false;
-}
-
+// reports or mutate bsafe.bst inside the customer's repo.
 static bool restore_skip_repo_side_effects(const Args& args) {
-  return args.noRepoSideEffects || running_on_winpe();
+  return args.noRepoSideEffects || args.noReg || running_on_winpe();
 }
 
-// SAFETY (C5): never silently truncate an existing output image. The user has
-// to opt-in via --force. This applies only to file-style outputs: physical disk
-// paths (\\.\PhysicalDriveN, \\?\GLOBALROOT, etc.) and other devices are
-// passed through unchanged because they are not "files" in the FS sense.
+// Remove incomplete file output after a failed restore (not for physical devices).
+static void cleanup_failed_restore_output(const fs::path& outPath) {
+  if (outPath.empty()) return;
+  const std::wstring s = outPath.wstring();
+  if (s.compare(0, 4, L"\\\\.\\") == 0) return;
+  if (s.compare(0, 4, L"\\\\?\\") == 0) return;
+  std::error_code ec;
+  if (fs::remove(outPath, ec) && !ec) {
+    Log::Warn("restore", "Removed incomplete output after failed restore: " + narrow(s));
+  }
+}
+
+// SAFETY (C5): never silently truncate an existing output image.
 static void enforce_output_no_overwrite_or_force(const fs::path& outPath, const Args& args) {
   if (outPath.empty()) return;
   const std::wstring s = outPath.wstring();
@@ -78,32 +72,6 @@ static void enforce_output_no_overwrite_or_force(const fs::path& outPath, const 
 }
 
 // SECURITY (C1): manifest filenames embedded in .bdm/.bsm bodies are untrusted.
-// Reject anything that is not a plain filename inside manifests/. Throws on bad input.
-static fs::path safe_repo_manifest_path(const fs::path& repoRoot, const std::wstring& untrustedFilename) {
-  const std::wstring& s = untrustedFilename;
-  bool bad = s.empty() || s.size() > 4096 || s == L"." || s == L"..";
-  for (wchar_t c : s) {
-    if (c == L'/' || c == L'\\' || c == L':') { bad = true; break; }
-  }
-  if (bad) throw std::runtime_error("restore: refusing manifest reference with invalid characters: " + narrow(s));
-
-  fs::path manifestsDir = RepoManifestsDir(repoRoot);
-  fs::path joined = manifestsDir / fs::path(s);
-  std::error_code wec;
-  fs::path canonJoined = fs::weakly_canonical(joined, wec);
-  fs::path canonDir    = fs::weakly_canonical(manifestsDir, wec);
-  if (wec) {
-    throw std::runtime_error("restore: failed to resolve manifest path: " + narrow(joined.wstring()));
-  }
-  const std::wstring jp = canonJoined.wstring();
-  const std::wstring dp = canonDir.wstring();
-  if (jp.size() < dp.size() || jp.compare(0, dp.size(), dp) != 0) {
-    throw std::runtime_error("restore: manifest reference escapes manifests directory: " + narrow(joined.wstring()));
-  }
-  return joined;
-}
-
-// Report best-effort gap summary if any chunks were missing
 static void report_best_effort_gaps(const Engine::RestoreResult& r, bool machine) {
   const uint64_t totalGaps = r.chunksMissing + r.chunksPackMissing + r.chunksShaMismatch;
   if (totalGaps == 0) return;
@@ -907,7 +875,7 @@ static DiskManifestV2 ReadDiskManifestV2(const fs::path& repoRoot, const fs::pat
   }
 
   // Determine disk size from diskmeta manifest meta.size
-  fs::path diskmetaPath = safe_repo_manifest_path(repoRoot, dm.diskMetaManifest.wstring());
+  fs::path diskmetaPath = SafeRepoManifestPath(repoRoot, dm.diskMetaManifest.wstring());
   ManifestMeta meta = ReadManifestMeta(diskmetaPath);
   dm.diskBytes = meta.size;
   if (dm.diskBytes == 0) throw std::runtime_error("diskmeta manifest size was 0");
@@ -1085,7 +1053,7 @@ static int do_restore_disk(const Args& args, const fs::path& repoRoot, const fs:
 
   // Restore disk metadata first (MBR/GPT headers)
   {
-    fs::path diskMetaPath = safe_repo_manifest_path(repoRoot, dm.diskMetaManifest.wstring());
+    fs::path diskMetaPath = SafeRepoManifestPath(repoRoot, dm.diskMetaManifest.wstring());
     Log::Info("restore", "Restoring disk metadata");
     if (!args.telemetryOutput) std::cout << "Restoring disk metadata...\n";
     RestoreReporter rep;
@@ -1120,7 +1088,7 @@ static int do_restore_disk(const Args& args, const fs::path& repoRoot, const fs:
 
   // Restore each volume into its disk offset
   for (const auto& v : dm.vols) {
-    fs::path mp = safe_repo_manifest_path(repoRoot, v.manifestFileName.wstring());
+    fs::path mp = SafeRepoManifestPath(repoRoot, v.manifestFileName.wstring());
     Log::Info("restore", "Restoring volume at offset " + std::to_string(v.start) + " : " + narrow(v.volume));
     if (!args.telemetryOutput) std::cout << "Restoring volume at offset " << v.start << " : " << narrow(v.volume) << "\n";
     RestoreReporter rep;
@@ -1166,8 +1134,14 @@ static int do_restore_disk(const Args& args, const fs::path& repoRoot, const fs:
   return partialExit;
 }
 
+static fs::path restore_output_path_for_cleanup(const Args& args) {
+  if (args.outPath.empty()) return {};
+  return fs::path(resolve_restore_output_path(args.format, args.outPath));
+}
+
 int cmd_restore(const Args& args) {
   ConnectIfRequested(args);
+  g_cancel.store(false);
   InstallConsoleCancelHandler();
 
   RunReport report;
@@ -1235,13 +1209,12 @@ int cmd_restore(const Args& args) {
 
     int rc = 0;
     if (!args.diskManifestPath.empty()) {
-      // .bdm files live under <repo>/data/disks (see cmd_backup_disk, list_disk_volumes). UI passes filename only;
-      // do not open relative to process CWD (WinPE would look on X:\ and fail).
-      fs::path dm = RepoDisksDir(repoRoot) / fs::path(args.diskManifestPath);
+      const std::wstring bdmName = fs::path(args.diskManifestPath).filename().wstring();
+      if (bdmName.empty() || bdmName == L"." || bdmName == L"..")
+        throw std::runtime_error("Invalid --disk-manifest filename.");
+      fs::path dm = SafeRepoDiskManifestPath(repoRoot, bdmName);
       if (!fs::exists(dm))
-        dm = fs::path(args.diskManifestPath);
-      if (!fs::exists(dm))
-        throw std::runtime_error("Disk manifest not found: " + narrow(fs::path(args.diskManifestPath).wstring()));
+        throw std::runtime_error("Disk manifest not found: " + narrow(bdmName));
       rc = do_restore_disk(args, repoRoot, dm, decryptionKey);
     } else {
       fs::path manifestPath = ResolveManifestPath(repoRoot, args.manifestPath, args.at, args.useLatest);
@@ -1262,12 +1235,17 @@ int cmd_restore(const Args& args) {
       ae.machine=report.machine; ae.volume=report.volume; ae.timestampUtc=report.finishedUtc;
       Report::PushActivity(fs::path(args.repo), ae);
     }
+    if (rc != 0 && rc != 5) {
+      cleanup_failed_restore_output(restore_output_path_for_cleanup(args));
+    }
     return rc;
 
   } catch (const std::exception& ex) {
     Log::Error("restore", ex.what());
     if (args.telemetryOutput) Machine::result_fail(true, ex.what());
     else std::cerr << "ERROR: " << ex.what() << "\n";
+
+    cleanup_failed_restore_output(restore_output_path_for_cleanup(args));
 
     auto t1 = std::chrono::steady_clock::now();
     report.finishedUtc = narrow(iso_utc_now());
@@ -1281,6 +1259,7 @@ int cmd_restore(const Args& args) {
       ae.timestampUtc=report.finishedUtc;
       Report::PushActivity(fs::path(args.repo), ae);
     }
+    if (std::string(ex.what()) == "Cancelled") return 130;
     return 2;
   }
 }

@@ -140,6 +140,17 @@ bool looks_uuid(const std::string& s) {
 }
 }  // namespace
 
+bool running_on_winpe() {
+  HKEY h = nullptr;
+  if (RegOpenKeyExW(HKEY_LOCAL_MACHINE,
+                    L"SYSTEM\\CurrentControlSet\\Control\\MiniNT",
+                    0, KEY_READ, &h) == ERROR_SUCCESS) {
+    RegCloseKey(h);
+    return true;
+  }
+  return false;
+}
+
 std::string get_stable_machine_id() {
   static std::mutex mtx;
   static std::string cached;

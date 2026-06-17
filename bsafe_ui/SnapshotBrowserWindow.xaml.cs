@@ -14,29 +14,29 @@ public sealed partial class SnapshotBrowserWindow : Window
 {
     public record BrowserItem(string Name, string Path, bool IsDir, string SizeText, string Modified);
 
+    public sealed record EscrowContext(string? EscrowFile, string? RecoveryPassword, string? BindingPathOverride);
+
     private readonly string _exePath;
     private readonly string _repo;
+    private readonly string? _destination;
     private readonly string _manifest;
-    private readonly string _destinationArg;
-    private readonly string _uncConnectArg;
-    private readonly string _passwordArg;
     private readonly string _encryptPassword;
+    private readonly EscrowContext? _escrow;
     private readonly ObservableCollection<BrowserItem> _items = new();
     private readonly ICollectionView _listViewSource;
     private string _currentPath = "\\";
 
     public SnapshotBrowserWindow(string exePath, string repo, string manifest, string? destination = null, string? encryptPassword = null,
-        string? uncUser = null, string? uncPassword = null)
+        string? uncUser = null, string? uncPassword = null, EscrowContext? escrow = null)
     {
         _exePath = exePath;
         _repo = repo;
         _manifest = manifest;
-        _destinationArg = string.IsNullOrWhiteSpace(destination) ? "" : $" --destination \"{Escape(destination)}\"";
-        _uncConnectArg = "";
-        if (!string.IsNullOrWhiteSpace(uncUser) && TryGetUncShareRoot(repo, out var shr))
-            _uncConnectArg = $" --connect \"{Escape(shr)}\" --user \"{Escape(uncUser)}\" --pass \"{Escape(uncPassword ?? "")}\"";
+        _destination = destination;
         _encryptPassword = encryptPassword ?? "";
-        _passwordArg = string.IsNullOrWhiteSpace(_encryptPassword) ? "" : " --password stdin";
+        _escrow = escrow;
+        _uncUser = uncUser ?? "";
+        _uncPassword = uncPassword ?? "";
         InitializeComponent();
         _listViewSource = CollectionViewSource.GetDefaultView(_items);
         _listViewSource.Filter = o => FilterItem((BrowserItem)o);
@@ -44,6 +44,82 @@ public sealed partial class SnapshotBrowserWindow : Window
         _pathBox.Text = _currentPath;
         _filterBox.TextChanged += (_, _) => _listViewSource.Refresh();
         Loaded += (_, _) => _ = LoadDirectoryAsync(_currentPath);
+    }
+
+    private readonly string _uncUser;
+    private readonly string _uncPassword;
+
+    private void AppendCommonArgv(List<string> argv)
+    {
+        if (!string.IsNullOrWhiteSpace(_destination))
+        {
+            argv.Add("--destination");
+            argv.Add(_destination);
+        }
+        if (TryGetUncShareRoot(_repo, out var share))
+        {
+            argv.Add("--connect");
+            argv.Add(share);
+            if (_uncUser.Length > 0)
+            {
+                argv.Add("--user");
+                argv.Add(_uncUser);
+            }
+            if (_uncPassword.Length > 0)
+            {
+                argv.Add("--pass");
+                argv.Add(_uncPassword);
+            }
+        }
+        if (_escrow != null && !string.IsNullOrWhiteSpace(_escrow.EscrowFile))
+        {
+            argv.Add("--recovery-escrow");
+            argv.Add(_escrow.EscrowFile);
+            if (!string.IsNullOrWhiteSpace(_escrow.RecoveryPassword))
+            {
+                argv.Add("--recovery-password");
+                argv.Add(_escrow.RecoveryPassword);
+            }
+            if (!string.IsNullOrWhiteSpace(_escrow.BindingPathOverride))
+            {
+                argv.Add("--escrow-binding-repo-path");
+                argv.Add(_escrow.BindingPathOverride);
+            }
+        }
+    }
+
+    private async Task<(int exitCode, string stdout, string stderr)> RunEngineAsync(List<string> argv, bool sendPasswordOnStdin)
+    {
+        if (BsafeUiMode.IsRecoveryMedia)
+        {
+            return await RecoveryEnvironment.RunArgvAsync(argv, TimeSpan.FromHours(2));
+        }
+
+        var psi = new ProcessStartInfo
+        {
+            FileName = _exePath,
+            UseShellExecute = false,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            RedirectStandardInput = sendPasswordOnStdin && !string.IsNullOrWhiteSpace(_encryptPassword),
+            CreateNoWindow = true,
+            WorkingDirectory = Path.GetDirectoryName(_exePath) ?? Environment.CurrentDirectory
+        };
+        foreach (var a in argv)
+            psi.ArgumentList.Add(a);
+
+        using var proc = Process.Start(psi);
+        if (proc == null)
+            return (-1, "", "Failed to start BSAFE.");
+        if (psi.RedirectStandardInput)
+        {
+            await proc.StandardInput.WriteLineAsync(_encryptPassword);
+            proc.StandardInput.Close();
+        }
+        var stdout = await proc.StandardOutput.ReadToEndAsync();
+        var stderr = await proc.StandardError.ReadToEndAsync();
+        await proc.WaitForExitAsync();
+        return (proc.ExitCode, stdout, stderr);
     }
 
     private bool FilterItem(BrowserItem item)
@@ -77,18 +153,6 @@ public sealed partial class SnapshotBrowserWindow : Window
         return string.IsNullOrEmpty(s) ? "\\" : s;
     }
 
-    private static string Escape(string s)
-    {
-        return s.Replace("\"", "\\\"");
-    }
-
-    private async Task SendRepoPasswordIfNeededAsync(Process proc)
-    {
-        if (string.IsNullOrWhiteSpace(_encryptPassword)) return;
-        await proc.StandardInput.WriteLineAsync(_encryptPassword);
-        proc.StandardInput.Close();
-    }
-
     private static bool TryGetUncShareRoot(string repo, out string shareRoot)
     {
         shareRoot = "";
@@ -107,10 +171,39 @@ public sealed partial class SnapshotBrowserWindow : Window
         return true;
     }
 
-    /// <summary>Escape path for use inside quoted Process arguments so Windows command-line parsing receives the intended value (e.g. one backslash for root).</summary>
-    private static string EscapePathForProcess(string path)
+    private List<string> BuildBrowseArgv(string pathArg)
     {
-        return Escape(path).Replace("\\", "\\\\");
+        var argv = new List<string> { "browse", "--repo", _repo };
+        AppendCommonArgv(argv);
+        if (!string.IsNullOrWhiteSpace(_encryptPassword))
+        {
+            argv.Add("--password");
+            argv.Add("stdin");
+        }
+        argv.Add("--manifest");
+        argv.Add(_manifest);
+        argv.Add("--path");
+        argv.Add(pathArg);
+        argv.Add("--list-dir");
+        return argv;
+    }
+
+    private List<string> BuildGetArgv(string pathArg, string outPath)
+    {
+        var argv = new List<string> { "get", "--repo", _repo };
+        AppendCommonArgv(argv);
+        if (!string.IsNullOrWhiteSpace(_encryptPassword))
+        {
+            argv.Add("--password");
+            argv.Add("stdin");
+        }
+        argv.Add("--manifest");
+        argv.Add(_manifest);
+        argv.Add("--path");
+        argv.Add(pathArg);
+        argv.Add("--out");
+        argv.Add(outPath);
+        return argv;
     }
 
     private async Task LoadDirectoryAsync(string path)
@@ -120,29 +213,12 @@ public sealed partial class SnapshotBrowserWindow : Window
         try
         {
             var pathArg = string.IsNullOrEmpty(path) || path == "\\" ? "\\" : NormalizePath(path);
-            var args = $"browse --repo \"{Escape(_repo)}\"{_destinationArg}{_uncConnectArg} --manifest \"{Escape(_manifest)}\" --path \"{EscapePathForProcess(pathArg)}\" --list-dir";
-            var psi = new ProcessStartInfo
+            var (code, output, err) = await RunEngineAsync(
+                BuildBrowseArgv(pathArg),
+                sendPasswordOnStdin: !string.IsNullOrWhiteSpace(_encryptPassword));
+            if (code != 0)
             {
-                FileName = _exePath,
-                Arguments = args,
-                UseShellExecute = false,
-                RedirectStandardOutput = true,
-                RedirectStandardError = true,
-                CreateNoWindow = true,
-                WorkingDirectory = Path.GetDirectoryName(_exePath) ?? Environment.CurrentDirectory
-            };
-            using var proc = Process.Start(psi);
-            if (proc == null)
-            {
-                _statusText.Text = "Failed to start BSAFE.";
-                return;
-            }
-            var output = await proc.StandardOutput.ReadToEndAsync();
-            await proc.WaitForExitAsync();
-            if (proc.ExitCode != 0)
-            {
-                var err = await proc.StandardError.ReadToEndAsync();
-                _statusText.Text = "Error: " + (string.IsNullOrWhiteSpace(err) ? "exit " + proc.ExitCode : err.Trim());
+                _statusText.Text = "Error: " + (string.IsNullOrWhiteSpace(err) ? "exit " + code : err.Trim());
                 return;
             }
             var lines = output.Replace("\r", "").Split('\n', StringSplitOptions.RemoveEmptyEntries);
@@ -214,28 +290,12 @@ public sealed partial class SnapshotBrowserWindow : Window
         try
         {
             _statusText.Text = "Extracting...";
-            var pathArg = EscapePathForProcess(NormalizePath(item.Path));
-            var outArg = EscapePathForProcess(tempPath);
-            var args = $"get --repo \"{Escape(_repo)}\"{_destinationArg}{_uncConnectArg}{_passwordArg} --manifest \"{Escape(_manifest)}\" --path \"{pathArg}\" --out \"{outArg}\"";
-            var psi = new ProcessStartInfo
-            {
-                FileName = _exePath,
-                Arguments = args,
-                UseShellExecute = false,
-                RedirectStandardInput = !string.IsNullOrWhiteSpace(_encryptPassword),
-                RedirectStandardError = true,
-                CreateNoWindow = true,
-                WorkingDirectory = Path.GetDirectoryName(_exePath) ?? Environment.CurrentDirectory
-            };
-            using var proc = Process.Start(psi);
-            if (proc == null) { _statusText.Text = "Failed to start extract."; return; }
-            await SendRepoPasswordIfNeededAsync(proc);
-            var stderr = await proc.StandardError.ReadToEndAsync();
-            await proc.WaitForExitAsync();
-            if (proc.ExitCode != 0)
+            var pathArg = NormalizePath(item.Path);
+            var (code, _, stderr) = await RunEngineAsync(BuildGetArgv(pathArg, tempPath), sendPasswordOnStdin: !string.IsNullOrWhiteSpace(_encryptPassword));
+            if (code != 0)
             {
                 var err = (stderr ?? "").Trim();
-                var firstLine = string.IsNullOrEmpty(err) ? "Exit code " + proc.ExitCode : err.Split('\n')[0].Trim();
+                var firstLine = string.IsNullOrEmpty(err) ? "Exit code " + code : err.Split('\n')[0].Trim();
                 _statusText.Text = "Extract failed: " + firstLine;
                 return;
             }
@@ -314,25 +374,10 @@ public sealed partial class SnapshotBrowserWindow : Window
                 var destDir = Path.GetDirectoryName(destPath);
                 if (!string.IsNullOrEmpty(destDir))
                     Directory.CreateDirectory(destDir);
-                var pathArg = EscapePathForProcess(ntfsPath);
-                var outArg = EscapePathForProcess(destPath.TrimEnd('\\', '/'));
-                var args = $"get --repo \"{Escape(_repo)}\"{_destinationArg}{_uncConnectArg}{_passwordArg} --manifest \"{Escape(_manifest)}\" --path \"{pathArg}\" --out \"{outArg}\"";
-                var psi = new ProcessStartInfo
-                {
-                    FileName = _exePath,
-                    Arguments = args,
-                    UseShellExecute = false,
-                    RedirectStandardInput = !string.IsNullOrWhiteSpace(_encryptPassword),
-                    RedirectStandardError = true,
-                    CreateNoWindow = true,
-                    WorkingDirectory = Path.GetDirectoryName(_exePath) ?? Environment.CurrentDirectory
-                };
-                using var proc = Process.Start(psi);
-                if (proc == null) { lastError = "Failed to start process"; continue; }
-                await SendRepoPasswordIfNeededAsync(proc);
-                var stderr = await proc.StandardError.ReadToEndAsync();
-                await proc.WaitForExitAsync();
-                if (proc.ExitCode == 0)
+                var (code, _, stderr) = await RunEngineAsync(
+                    BuildGetArgv(NormalizePath(ntfsPath), destPath.TrimEnd('\\', '/')),
+                    sendPasswordOnStdin: !string.IsNullOrWhiteSpace(_encryptPassword));
+                if (code == 0)
                     saved++;
                 else
                     lastError = (stderr ?? "").Trim().Split('\n')[0].Trim();
@@ -363,22 +408,10 @@ public sealed partial class SnapshotBrowserWindow : Window
         {
             var current = queue.Dequeue();
             var pathArg = string.IsNullOrEmpty(current) || current == "\\" ? "\\" : NormalizePath(current);
-            var args = $"browse --repo \"{Escape(_repo)}\"{_destinationArg}{_uncConnectArg} --manifest \"{Escape(_manifest)}\" --path \"{EscapePathForProcess(pathArg)}\" --list-dir";
-            var psi = new ProcessStartInfo
-            {
-                FileName = _exePath,
-                Arguments = args,
-                UseShellExecute = false,
-                RedirectStandardOutput = true,
-                RedirectStandardError = true,
-                CreateNoWindow = true,
-                WorkingDirectory = Path.GetDirectoryName(_exePath) ?? Environment.CurrentDirectory
-            };
-            using var proc = Process.Start(psi);
-            if (proc == null) continue;
-            var output = await proc.StandardOutput.ReadToEndAsync();
-            await proc.WaitForExitAsync();
-            if (proc.ExitCode != 0) continue;
+            var (code, output, _) = await RunEngineAsync(
+                BuildBrowseArgv(pathArg),
+                sendPasswordOnStdin: !string.IsNullOrWhiteSpace(_encryptPassword));
+            if (code != 0) continue;
             var lines = output.Replace("\r", "").Split('\n', StringSplitOptions.RemoveEmptyEntries);
             foreach (var line in lines)
             {
