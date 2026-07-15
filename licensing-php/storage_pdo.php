@@ -13,6 +13,7 @@ class PdoStore implements LicensingStorageInterface {
     public function __construct(PDO $pdo) {
         $this->pdo = $pdo;
         $this->ensureUsersLocalPasswordAuthColumn();
+        $this->ensureMfaSchema();
     }
 
     private function ensureUsersLocalPasswordAuthColumn(): void {
@@ -122,12 +123,100 @@ class PdoStore implements LicensingStorageInterface {
     }
 
     public function setUserMfaEnabled(string $userId, bool $enabled, string $now): void {
-        $st = $this->pdo->prepare('UPDATE user_profiles SET mfa_email_enabled = ?, updated_at = ? WHERE user_id = ?');
-        $st->execute([$enabled ? 1 : 0, $now, $userId]);
+        $this->ensureMfaSchema();
+        if ($enabled) {
+            // Single primary MFA method: enabling email codes turns off any
+            // authenticator app on the same account.
+            $st = $this->pdo->prepare('UPDATE user_profiles SET mfa_email_enabled = 1, totp_enabled = 0, totp_secret = \'\', totp_backup_codes = \'\', updated_at = ? WHERE user_id = ?');
+            $st->execute([$now, $userId]);
+        } else {
+            $st = $this->pdo->prepare('UPDATE user_profiles SET mfa_email_enabled = 0, updated_at = ? WHERE user_id = ?');
+            $st->execute([$now, $userId]);
+        }
         if ($st->rowCount() === 0) {
-            $this->pdo->prepare('INSERT INTO user_profiles(user_id, full_name, company_name, mfa_email_enabled, created_at, updated_at) VALUES(?,?,?,?,?,?)')
+            $this->pdo->prepare('INSERT INTO user_profiles(user_id, full_name, company_name, mfa_email_enabled, totp_enabled, totp_secret, totp_backup_codes, created_at, updated_at) VALUES(?,?,?,?,0,\'\',\',?,?)')
                 ->execute([$userId, '', '', $enabled ? 1 : 0, $now, $now]);
         }
+    }
+
+    /** Add authenticator (TOTP) columns to user_profiles if missing. */
+    private function ensureMfaSchema(): void {
+        static $done = false;
+        if ($done) {
+            return;
+        }
+        $done = true;
+        foreach ([
+            'ALTER TABLE user_profiles ADD COLUMN totp_secret TEXT DEFAULT \'\'',
+            'ALTER TABLE user_profiles ADD COLUMN totp_enabled INTEGER DEFAULT 0',
+            'ALTER TABLE user_profiles ADD COLUMN totp_backup_codes TEXT DEFAULT \'\'',
+        ] as $sql) {
+            try {
+                $this->pdo->exec($sql);
+            } catch (PDOException $e) {
+                /* duplicate column */
+            }
+        }
+    }
+
+    public function getUserMfa(string $userId): array {
+        $fallback = static function (bool $emailEnabled): array {
+            return [
+                'email_enabled'     => $emailEnabled,
+                'totp_enabled'      => false,
+                'totp_secret'       => '',
+                'totp_backup_codes' => [],
+            ];
+        };
+        try {
+            $this->ensureMfaSchema();
+            $st = $this->pdo->prepare('SELECT COALESCE(mfa_email_enabled,0) AS e, COALESCE(totp_enabled,0) AS t, COALESCE(totp_secret,\'\') AS s, COALESCE(totp_backup_codes,\'\') AS b FROM user_profiles WHERE user_id = ?');
+            $st->execute([$userId]);
+            $row = $st->fetch(PDO::FETCH_ASSOC) ?: [];
+            $codes = json_decode((string) ($row['b'] ?? ''), true);
+            return [
+                'email_enabled'      => !empty($row['e']),
+                'totp_enabled'       => !empty($row['t']),
+                'totp_secret'        => (string) ($row['s'] ?? ''),
+                'totp_backup_codes'  => is_array($codes) ? array_values($codes) : [],
+            ];
+        } catch (Throwable $e) {
+            error_log('[BSAFE] getUserMfa fallback: ' . $e->getMessage());
+            try {
+                return $fallback($this->getUserMfaEnabled($userId));
+            } catch (Throwable $e2) {
+                return $fallback(false);
+            }
+        }
+    }
+
+    public function setUserTotp(string $userId, string $secretEnc, bool $enabled, array $backupCodeHashes, string $now): void {
+        $this->ensureMfaSchema();
+        $codesJson = json_encode(array_values($backupCodeHashes));
+        // Enabling an authenticator makes it the single primary method: turn off email MFA.
+        if ($enabled) {
+            $st = $this->pdo->prepare('UPDATE user_profiles SET totp_secret = ?, totp_enabled = 1, totp_backup_codes = ?, mfa_email_enabled = 0, updated_at = ? WHERE user_id = ?');
+            $st->execute([$secretEnc, $codesJson, $now, $userId]);
+        } else {
+            $st = $this->pdo->prepare('UPDATE user_profiles SET totp_secret = ?, totp_enabled = 0, totp_backup_codes = ?, updated_at = ? WHERE user_id = ?');
+            $st->execute([$secretEnc, $codesJson, $now, $userId]);
+        }
+        if ($st->rowCount() === 0) {
+            $this->pdo->prepare('INSERT INTO user_profiles(user_id, full_name, company_name, mfa_email_enabled, totp_secret, totp_enabled, totp_backup_codes, created_at, updated_at) VALUES(?,?,?,?,?,?,?,?,?)')
+                ->execute([$userId, '', '', 0, $secretEnc, $enabled ? 1 : 0, $codesJson, $now, $now]);
+        }
+    }
+
+    public function setUserTotpBackupCodes(string $userId, array $backupCodeHashes, string $now): void {
+        $this->ensureMfaSchema();
+        $st = $this->pdo->prepare('UPDATE user_profiles SET totp_backup_codes = ?, updated_at = ? WHERE user_id = ?');
+        $st->execute([json_encode(array_values($backupCodeHashes)), $now, $userId]);
+    }
+
+    public function disableUserTotp(string $userId, string $now): void {
+        $this->ensureMfaSchema();
+        $st = $this->pdo->prepare('UPDATE user_profiles SET totp_secret = \'\', totp_enabled = 0, totp_backup_codes = \'\', updated_at = ? WHERE user_id = ?');
+        $st->execute([$now, $userId]);
     }
 
     public function getLicenseByKey(string $key): ?array {
@@ -292,10 +381,15 @@ class PdoStore implements LicensingStorageInterface {
     }
 
     public function getEmailChallenge(string $ticket, string $purpose): ?array {
-        $st = $this->pdo->prepare('SELECT id, ticket, email, code_hash, expires_epoch FROM email_challenges WHERE ticket = ? AND purpose = ? AND consumed = 0 AND expires_epoch > ?');
+        $st = $this->pdo->prepare('SELECT id, ticket, email, user_id, code_hash, expires_epoch FROM email_challenges WHERE ticket = ? AND purpose = ? AND consumed = 0 AND expires_epoch > ?');
         $st->execute([$ticket, $purpose, time()]);
         $row = $st->fetch(PDO::FETCH_ASSOC);
         return $row ?: null;
+    }
+
+    public function consumeEmailChallenge(string $ticket, string $purpose): void {
+        $st = $this->pdo->prepare('UPDATE email_challenges SET consumed = 1 WHERE ticket = ? AND purpose = ?');
+        $st->execute([$ticket, $purpose]);
     }
 
     public function getSignupPending(string $ticket): ?array {
@@ -314,13 +408,46 @@ class PdoStore implements LicensingStorageInterface {
 
     public function getAccountOverview(string $userId): ?array {
         $this->ensureStripeBillingSchema();
-        $st = $this->pdo->prepare('SELECT user_id, full_name, company_name, mfa_email_enabled, timezone, date_locale, COALESCE(stripe_customer_id, \'\') AS stripe_customer_id FROM user_profiles WHERE user_id = ?');
-        $st->execute([$userId]);
-        $pro = $st->fetch(PDO::FETCH_ASSOC);
+        $this->ensureMfaSchema();
         $st = $this->pdo->prepare('SELECT email, COALESCE(local_password_auth, 1) AS local_password_auth FROM users WHERE id = ?');
         $st->execute([$userId]);
         $u = $st->fetch(PDO::FETCH_ASSOC);
-        if (!$pro || !$u) return null;
+        if (!$u) return null;
+        try {
+            $st = $this->pdo->prepare('SELECT user_id, full_name, company_name, mfa_email_enabled, COALESCE(totp_enabled,0) AS totp_enabled, timezone, date_locale, COALESCE(stripe_customer_id, \'\') AS stripe_customer_id FROM user_profiles WHERE user_id = ?');
+            $st->execute([$userId]);
+            $pro = $st->fetch(PDO::FETCH_ASSOC);
+        } catch (Throwable $e) {
+            error_log('[BSAFE] getAccountOverview profile query: ' . $e->getMessage());
+            try {
+                $st = $this->pdo->prepare('SELECT user_id, full_name, company_name, mfa_email_enabled, timezone, date_locale, COALESCE(stripe_customer_id, \'\') AS stripe_customer_id FROM user_profiles WHERE user_id = ?');
+                $st->execute([$userId]);
+                $pro = $st->fetch(PDO::FETCH_ASSOC);
+                if (is_array($pro)) {
+                    $pro['totp_enabled'] = 0;
+                }
+            } catch (Throwable $e2) {
+                $pro = false;
+            }
+        }
+        if (!$pro) {
+            $now = gmdate('Y-m-d\TH:i:s\Z');
+            $this->pdo->prepare('INSERT INTO user_profiles(user_id, full_name, company_name, mfa_email_enabled, created_at, updated_at) VALUES(?,?,?,0,?,?)')
+                ->execute([$userId, '', '', $now, $now]);
+            try {
+                $st = $this->pdo->prepare('SELECT user_id, full_name, company_name, mfa_email_enabled, COALESCE(totp_enabled,0) AS totp_enabled, timezone, date_locale, COALESCE(stripe_customer_id, \'\') AS stripe_customer_id FROM user_profiles WHERE user_id = ?');
+                $st->execute([$userId]);
+                $pro = $st->fetch(PDO::FETCH_ASSOC);
+            } catch (Throwable $e) {
+                $st = $this->pdo->prepare('SELECT user_id, full_name, company_name, mfa_email_enabled, timezone, date_locale, COALESCE(stripe_customer_id, \'\') AS stripe_customer_id FROM user_profiles WHERE user_id = ?');
+                $st->execute([$userId]);
+                $pro = $st->fetch(PDO::FETCH_ASSOC);
+                if (is_array($pro)) {
+                    $pro['totp_enabled'] = 0;
+                }
+            }
+        }
+        if (!$pro) return null;
         $licenses = [];
         $st = $this->pdo->prepare('SELECT id, license_key, plan_id, status, seat_limit, created_at, expires_at, COALESCE(stripe_subscription_id, \'\') AS stripe_subscription_id, COALESCE(subscription_status, \'\') AS subscription_status, COALESCE(subscription_cancel_at_period_end, 0) AS subscription_cancel_at_period_end FROM licenses WHERE user_id = ? ORDER BY created_at DESC');
         $st->execute([$userId]);
@@ -352,6 +479,7 @@ class PdoStore implements LicensingStorageInterface {
                 'full_name' => $pro['full_name'] ?? '',
                 'company_name' => $pro['company_name'] ?? '',
                 'mfa_email_enabled' => (bool)($pro['mfa_email_enabled'] ?? 0),
+                'totp_enabled' => (bool)($pro['totp_enabled'] ?? 0),
                 'timezone' => $pro['timezone'] ?? 'UTC',
                 'date_locale' => $pro['date_locale'] ?? '',
                 'stripeCustomerId' => trim((string) ($pro['stripe_customer_id'] ?? '')),

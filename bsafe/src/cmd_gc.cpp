@@ -97,8 +97,184 @@ static void write_gc_last_full_sweep(const fs::path& repoRoot, int64_t whenUnix)
   if (f) f << whenUnix;
 }
 
+namespace {
+
+// Telemetry + cancel surface for a single GC run. Retention used to run totally
+// dark: no PHASE/PROGRESS lines, so a long GC on a slow/SMB repo was
+// indistinguishable from a hung process to both the service watchdog and the
+// UI (which kept showing the last, now-stale, backup ETA). This centralizes the
+// "announce a phase", "beat the liveness heartbeat", and "should we stop"
+// decisions so every GC stage cooperates with cancellation and the watchdog the
+// same way.
+struct GcTelemetry {
+  bool enabled = false;                       // mirror of telemetryOutput
+  const std::function<bool()>* cancel = nullptr;
+  ULONGLONG lastBeatTick = 0;
+
+  void phase(const char* name, uint64_t cur = 0, uint64_t total = 0) {
+    Machine::phase(enabled, name, cur, total);
+    Log::Info("gc", std::string("phase: ") + name);
+    lastBeatTick = 0;  // let the next beat emit promptly after a phase change
+  }
+
+  // Throttled liveness signal. A PROGRESS line whose counter advances resets the
+  // service watchdog's no-progress timer, so a GC that is genuinely working never
+  // trips the stall kill, while one that truly wedges eventually does.
+  void beat(uint64_t cur, uint64_t total) {
+    if (!enabled) return;
+    ULONGLONG now = GetTickCount64();
+    if (lastBeatTick != 0 && now - lastBeatTick < 750) return;
+    lastBeatTick = now;
+    Machine::progress(true, cur, total);
+  }
+
+  bool cancelled() const { return cancel && *cancel && (*cancel)(); }
+  void throw_if_cancelled() const {
+    if (cancelled()) throw std::runtime_error("GC cancelled before index swap; repo left unchanged");
+  }
+};
+
+}  // namespace
+
+// Build the live chunk set as the union of the OWN entries of every manifest
+// reachable from a kept manifest (kept leaf + all ancestors via parent), reading
+// each manifest file exactly once. See the long correctness/safety note at the
+// call site in RunGc for why unioning own-entries over the reachable set is a
+// safe superset. Instrumented + cancellable.
+static void gc_build_live_set(const fs::path& manDir,
+                              const std::unordered_set<std::wstring>& keepMan,
+                              std::unordered_set<ShaKey, ShaKeyHash>& live,
+                              uint64_t& keptManCount,
+                              GcTelemetry& tel) {
+  keptManCount = 0;
+  std::unordered_set<std::wstring> liveWalkSeen;
+  std::vector<std::wstring> stack(keepMan.begin(), keepMan.end());
+  std::vector<::ManifestEntry> ents;  // global manifest-format type (RunGc has a local ManifestEntry)
+  while (!stack.empty()) {
+    tel.throw_if_cancelled();
+    std::wstring name = stack.back();
+    stack.pop_back();
+    if (!liveWalkSeen.insert(name).second) continue;
+    fs::path p = manDir / fs::path(name);
+    if (!fs::exists(p)) continue;
+    keptManCount++;
+    tel.beat(keptManCount, keepMan.size());
+    ents.clear();
+    ReadManifestEntries(p, ents);
+    for (const auto& e : ents) {
+      ShaKey k; k.b = e.sha;
+      live.insert(k);
+    }
+    ManifestMeta m = ReadManifestMeta(p);
+    if (!m.parent.empty()) {
+      std::wstring pw = fs::path(widen(m.parent)).filename().wstring();
+      if (!pw.empty() && liveWalkSeen.find(pw) == liveWalkSeen.end()) stack.push_back(pw);
+    }
+  }
+}
+
+// Rewrite index.bsi keeping only records whose SHA is live. In dry-run nothing is
+// written but livePacks/keptRecs/totalRecs are still computed for the preview.
+// Instrumented + cancellable: cancel is honored only up to (not during) the
+// caller's atomic swap, so the repo is never left with a half-written index.
+static void gc_rewrite_index(const fs::path& idxPath, const fs::path& idxTmp, bool dryRun,
+                             const std::unordered_set<ShaKey, ShaKeyHash>& live,
+                             std::unordered_map<uint32_t, uint64_t>& livePacks,
+                             uint64_t& keptRecs, uint64_t& totalRecs,
+                             GcTelemetry& tel) {
+  livePacks.clear();
+  keptRecs = 0;
+  totalRecs = 0;
+
+  UniqueHandle hIn(CreateFileW(idxPath.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr));
+  if (!hIn) { DWORD e = GetLastError(); throw std::runtime_error("Open index failed: " + narrow(winerr(e))); }
+  UniqueHandle hOut;
+  if (!dryRun) {
+    hOut.reset(CreateFileW(idxTmp.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr));
+    if (!hOut) { DWORD e = GetLastError(); throw std::runtime_error("Create temp index failed: " + narrow(winerr(e))); }
+  }
+
+  uint32_t fileMagic = 0;
+  DWORD got = 0;
+  if (!ReadFile(hIn.get(), &fileMagic, sizeof(fileMagic), &got, nullptr) || got != sizeof(fileMagic))
+    throw std::runtime_error("Index file empty or unreadable");
+
+  if (fileMagic == kIndexFileMagicV2) {
+    uint32_t version = 0;
+    if (!ReadFile(hIn.get(), &version, sizeof(version), &got, nullptr) || got != sizeof(version))
+      throw std::runtime_error("Index v2 header truncated");
+    const uint32_t header[2] = { kIndexFileMagicV2, version };
+    if (!dryRun) {
+      DWORD bw = 0;
+      if (!WriteFile(hOut.get(), header, sizeof(header), &bw, nullptr) || bw != sizeof(header))
+        throw std::runtime_error("Write temp index header failed");
+    }
+    while (true) {
+      IndexRecordV2 rec{};
+      if (!ReadFile(hIn.get(), &rec, sizeof(rec), &got, nullptr)) break;
+      if (got != sizeof(rec)) break;
+      totalRecs++;
+      if ((totalRecs & 0x3FFF) == 0) { tel.throw_if_cancelled(); tel.beat(keptRecs, totalRecs); }
+      if (rec.magic != kIndexMagic) continue;
+      if (index_record_v2_crc(rec) != rec.crc) continue;
+      ShaKey k{};
+      memcpy(k.b.data(), rec.sha, 32);
+      if (live.find(k) == live.end()) continue;
+      if (!dryRun) {
+        DWORD bw = 0;
+        if (!WriteFile(hOut.get(), &rec, sizeof(rec), &bw, nullptr) || bw != sizeof(rec))
+          throw std::runtime_error("Write temp index failed");
+      }
+      keptRecs++;
+      livePacks[rec.packId] += 1;
+    }
+  } else {
+    IndexRecord rec{};
+    rec.magic = fileMagic;
+    const size_t firstRecRest = sizeof(IndexRecord) - sizeof(uint32_t);
+    if (ReadFile(hIn.get(), &rec.sha, (DWORD)firstRecRest, &got, nullptr) && got == firstRecRest) {
+      totalRecs++;
+      if (rec.magic == kIndexMagic && index_record_crc(rec) == rec.crc) {
+        ShaKey k{};
+        memcpy(k.b.data(), rec.sha, 32);
+        if (live.find(k) != live.end()) {
+          if (!dryRun) {
+            DWORD bw = 0;
+            if (!WriteFile(hOut.get(), &rec, sizeof(rec), &bw, nullptr) || bw != sizeof(rec))
+              throw std::runtime_error("Write temp index failed");
+          }
+          keptRecs++;
+          livePacks[rec.packId] += 1;
+        }
+      }
+    }
+    while (true) {
+      if (!ReadFile(hIn.get(), &rec, sizeof(rec), &got, nullptr)) break;
+      if (got != sizeof(rec)) break;
+      totalRecs++;
+      if ((totalRecs & 0x3FFF) == 0) { tel.throw_if_cancelled(); tel.beat(keptRecs, totalRecs); }
+      if (rec.magic != kIndexMagic) continue;
+      if (index_record_crc(rec) != rec.crc) continue;
+      ShaKey k{};
+      memcpy(k.b.data(), rec.sha, 32);
+      if (live.find(k) == live.end()) continue;
+      if (!dryRun) {
+        DWORD bw = 0;
+        if (!WriteFile(hOut.get(), &rec, sizeof(rec), &bw, nullptr) || bw != sizeof(rec))
+          throw std::runtime_error("Write temp index failed");
+      }
+      keptRecs++;
+      livePacks[rec.packId] += 1;
+    }
+  }
+}
+
 int RunGc(const fs::path& repoRoot, uint32_t keepDays, bool keepLatest, bool telemetryOutput,
           const GcOptions& opts) {
+  GcTelemetry tel;
+  tel.enabled = telemetryOutput;
+  tel.cancel = opts.shouldCancel ? &opts.shouldCancel : nullptr;
+  tel.phase("gc_lock");
   RepoLock lock(repoRoot);
 
   // SAFETY (B2): clamp at every entry point. A 0 here would make cutoff == now, which
@@ -142,11 +318,15 @@ int RunGc(const fs::path& repoRoot, uint32_t keepDays, bool keepLatest, bool tel
     };
     std::vector<ManifestEntry> allManifests;
 
+    tel.phase("gc_scan");
+    uint64_t scanned = 0;
     for (const auto& de : fs::directory_iterator(manDir)) {
       if (!de.is_regular_file()) continue;
       fs::path p = de.path();
       if (p.extension() != ".bsm") continue;
 
+      tel.throw_if_cancelled();
+      tel.beat(++scanned, 0);
       ManifestMeta m = ReadManifestMeta(p);
       std::tm tm{};
       std::time_t when = 0;
@@ -326,32 +506,10 @@ int RunGc(const fs::path& repoRoot, uint32_t keepDays, bool keepLatest, bool tel
     // deleting it. The parent reference is normalized to a bare filename (same
     // rule as ManifestChain) so it cannot escape the manifests directory, and
     // liveWalkSeen also serves as loop protection.
+    tel.phase("gc_liveset");
     std::unordered_set<ShaKey, ShaKeyHash> live;
     uint64_t keptManCount = 0;
-    {
-      std::unordered_set<std::wstring> liveWalkSeen;
-      std::vector<std::wstring> stack(keepMan.begin(), keepMan.end());
-      std::vector<::ManifestEntry> ents;  // global manifest-format type (RunGc has a local ManifestEntry)
-      while (!stack.empty()) {
-        std::wstring name = stack.back();
-        stack.pop_back();
-        if (!liveWalkSeen.insert(name).second) continue;
-        fs::path p = manDir / fs::path(name);
-        if (!fs::exists(p)) continue;
-        keptManCount++;
-        ents.clear();
-        ReadManifestEntries(p, ents);
-        for (const auto& e : ents) {
-          ShaKey k; k.b = e.sha;
-          live.insert(k);
-        }
-        ManifestMeta m = ReadManifestMeta(p);
-        if (!m.parent.empty()) {
-          std::wstring pw = fs::path(widen(m.parent)).filename().wstring();
-          if (!pw.empty() && liveWalkSeen.find(pw) == liveWalkSeen.end()) stack.push_back(pw);
-        }
-      }
-    }
+    gc_build_live_set(manDir, keepMan, live, keptManCount, tel);
 
     // SAFETY (B5): index swap and pack/manifest deletion happen in this order so a
     // crash never leaves a manifest pointing at a deleted pack.
@@ -367,93 +525,12 @@ int RunGc(const fs::path& repoRoot, uint32_t keepDays, bool keepLatest, bool tel
     // In dry-run we still need livePacks (to predict pack deletions) but we must not
     // touch the on-disk index. Stream the same scan into a temp counter; for live
     // (non dry-run) we write the rewritten index to a temp file before swapping.
+    tel.phase("gc_index");
     fs::path idxTmp = idxPath; idxTmp += L".tmp";
-    UniqueHandle hIn(CreateFileW(idxPath.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr));
-    if (!hIn) { DWORD e = GetLastError(); throw std::runtime_error("Open index failed: " + narrow(winerr(e))); }
-    UniqueHandle hOut;
-    if (!opts.dryRun) {
-      hOut.reset(CreateFileW(idxTmp.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr));
-      if (!hOut) { DWORD e = GetLastError(); throw std::runtime_error("Create temp index failed: " + narrow(winerr(e))); }
-    }
-
     std::unordered_map<uint32_t,uint64_t> livePacks;
     uint64_t keptRecs = 0;
     uint64_t totalRecs = 0;
-
-    uint32_t fileMagic = 0;
-    DWORD got = 0;
-    if (!ReadFile(hIn.get(), &fileMagic, sizeof(fileMagic), &got, nullptr) || got != sizeof(fileMagic))
-      throw std::runtime_error("Index file empty or unreadable");
-
-    if (fileMagic == kIndexFileMagicV2) {
-      uint32_t version = 0;
-      if (!ReadFile(hIn.get(), &version, sizeof(version), &got, nullptr) || got != sizeof(version))
-        throw std::runtime_error("Index v2 header truncated");
-      const uint32_t header[2] = { kIndexFileMagicV2, version };
-      if (!opts.dryRun) {
-        DWORD bw = 0;
-        if (!WriteFile(hOut.get(), header, sizeof(header), &bw, nullptr) || bw != sizeof(header))
-          throw std::runtime_error("Write temp index header failed");
-      }
-      while (true) {
-        IndexRecordV2 rec{};
-        if (!ReadFile(hIn.get(), &rec, sizeof(rec), &got, nullptr)) break;
-        if (got != sizeof(rec)) break;
-        totalRecs++;
-        if (rec.magic != kIndexMagic) continue;
-        if (index_record_v2_crc(rec) != rec.crc) continue;
-        ShaKey k{};
-        memcpy(k.b.data(), rec.sha, 32);
-        if (live.find(k) == live.end()) continue;
-        if (!opts.dryRun) {
-          DWORD bw = 0;
-          if (!WriteFile(hOut.get(), &rec, sizeof(rec), &bw, nullptr) || bw != sizeof(rec))
-            throw std::runtime_error("Write temp index failed");
-        }
-        keptRecs++;
-        livePacks[rec.packId] += 1;
-      }
-    } else {
-      IndexRecord rec{};
-      rec.magic = fileMagic;
-      const size_t firstRecRest = sizeof(IndexRecord) - sizeof(uint32_t);
-      if (ReadFile(hIn.get(), &rec.sha, (DWORD)firstRecRest, &got, nullptr) && got == firstRecRest) {
-        totalRecs++;
-        if (rec.magic == kIndexMagic && index_record_crc(rec) == rec.crc) {
-          ShaKey k{};
-          memcpy(k.b.data(), rec.sha, 32);
-          if (live.find(k) != live.end()) {
-            if (!opts.dryRun) {
-              DWORD bw = 0;
-              if (!WriteFile(hOut.get(), &rec, sizeof(rec), &bw, nullptr) || bw != sizeof(rec))
-                throw std::runtime_error("Write temp index failed");
-            }
-            keptRecs++;
-            livePacks[rec.packId] += 1;
-          }
-        }
-      }
-      while (true) {
-        if (!ReadFile(hIn.get(), &rec, sizeof(rec), &got, nullptr)) break;
-        if (got != sizeof(rec)) break;
-        totalRecs++;
-        if (rec.magic != kIndexMagic) continue;
-        if (index_record_crc(rec) != rec.crc) continue;
-        ShaKey k{};
-        memcpy(k.b.data(), rec.sha, 32);
-        if (live.find(k) == live.end()) continue;
-        if (!opts.dryRun) {
-          DWORD bw = 0;
-          if (!WriteFile(hOut.get(), &rec, sizeof(rec), &bw, nullptr) || bw != sizeof(rec))
-            throw std::runtime_error("Write temp index failed");
-        }
-        keptRecs++;
-        livePacks[rec.packId] += 1;
-      }
-    }
-
-    hIn.reset();
-    hOut.reset();
+    gc_rewrite_index(idxPath, idxTmp, opts.dryRun, live, livePacks, keptRecs, totalRecs, tel);
 
     fs::path packsDir = RepoPacksDir(repoRoot);
     uint64_t deletedMan = 0;
@@ -519,6 +596,16 @@ int RunGc(const fs::path& repoRoot, uint32_t keepDays, bool keepLatest, bool tel
       return 0;
     }
 
+    // Last safe cancel point: everything above is non-destructive (temp index
+    // only). Past the atomic swap we are committed, so honor a cancel request
+    // here and leave the repo exactly as we found it (the temp index is removed
+    // on the throw path by the caller's cleanup / next run).
+    if (tel.cancelled()) {
+      std::error_code ecCancel;
+      fs::remove(idxTmp, ecCancel);
+      throw std::runtime_error("GC cancelled before index swap; repo left unchanged");
+    }
+
     // Step 1: swap the rewritten index into place atomically.
     //
     // The previous implementation did this in two MoveFileEx steps:
@@ -556,14 +643,20 @@ int RunGc(const fs::path& repoRoot, uint32_t keepDays, bool keepLatest, bool tel
     }
 
     // Step 2: delete pruned manifest files (after index swap so the index never
-    // describes a chunk reachable only through a deleted manifest).
+    // describes a chunk reachable only through a deleted manifest). No cancel
+    // checks from here on: the index is already swapped, so finishing the sweep
+    // only ever reclaims space and never risks correctness. A cancel mid-sweep
+    // would just leave stray unreferenced packs for the next run to collect.
+    tel.phase("gc_manifests", 0, manifestsToDelete.size());
     for (const auto& p : manifestsToDelete) {
       std::error_code ec2;
       fs::remove(p, ec2);
       if (!ec2) deletedMan++;
+      tel.beat(deletedMan, manifestsToDelete.size());
     }
 
     // Step 3: delete unreferenced pack files.
+    tel.phase("gc_packs");
     if (fs::exists(packsDir)) {
       for (const auto& de : fs::directory_iterator(packsDir)) {
         if (!de.is_regular_file()) continue;
@@ -581,6 +674,7 @@ int RunGc(const fs::path& repoRoot, uint32_t keepDays, bool keepLatest, bool tel
         std::error_code ec2;
         fs::remove(p, ec2);
         if (!ec2) deletedPacks++;
+        tel.beat(deletedPacks, 0);
       }
     }
 
@@ -604,6 +698,7 @@ int RunGc(const fs::path& repoRoot, uint32_t keepDays, bool keepLatest, bool tel
     // Step 5 (B4): if the current <latest> got pruned, repoint to the newest
     // surviving manifest. Without this, "restore latest" would fail even though
     // other manifests exist.
+    tel.phase("gc_finalize");
     bool latestRepointed = false;
     std::wstring repointedTo;
     if (!currentLatestFilename.empty() &&

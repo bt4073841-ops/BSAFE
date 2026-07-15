@@ -8,6 +8,7 @@
 
 #include <array>
 #include <atomic>
+#include <functional>
 #include <fstream>
 #include <iostream>
 #include <iterator>
@@ -25,32 +26,76 @@ constexpr uint8_t kRepoEncryptedVersion = 2;
 constexpr uint64_t kLocalFlushIntervalBytes = 64ull * 1024ull * 1024ull;
 constexpr uint64_t kUncFirstFlushIntervalBytes = 64ull * 1024ull * 1024ull;
 constexpr uint64_t kUncFlushIntervalBytes = 256ull * 1024ull * 1024ull;
+
+// Anti-thrash flush gating (see PackStore::Put). The byte thresholds above say
+// "enough data has accumulated to be worth a durability flush". On a fast share
+// that condition can be true every ~2s, which flushes far more often than
+// durability requires and stalls the writer each time. So once the byte
+// threshold is met we still wait at least kMinFlushIntervalMs between flushes,
+// UNLESS kFlushHardCapBytes has accumulated, in which case we flush now to bound
+// how much data a crash / SMB session drop would force us to re-write.
+constexpr uint64_t kMinFlushIntervalMs = 5000;                       // >= 5s between flushes
+constexpr uint64_t kFlushHardCapBytes = 1024ull * 1024ull * 1024ull; // force flush at 1 GiB
 const wchar_t* kRepoEncryptedName = L"repo.encrypted";
 
-// Emit smb_flush telemetry every 30s while FlushFileBuffers blocks on SMB/NAS.
+// Surfaces the "smb_flush" telemetry phase ONLY when a durability flush
+// (FlushFileBuffers) actually blocks on a slow SMB/NAS share, then repeats
+// roughly every 30s while it stays blocked.
+//
+// WHY THE GRACE PERIOD: on a healthy fast share the periodic pack/index flush
+// completes in milliseconds and fires every flush interval (e.g. every 256 MiB,
+// which at high throughput is every couple of seconds). If we emitted smb_flush
+// on every flush, the UI phase label would rapidly flicker between "smb_flush"
+// and the data phase (and the ETA would blink on/off) even though nothing is
+// wrong. So we wait kVisibleAfterSec before the first emit: a normal fast flush
+// finishes inside the grace window and is never shown, while a genuinely slow /
+// stuck flush (the case the user actually needs to see, and that the service
+// flush-phase watchdog cares about) still surfaces smb_flush and keeps emitting
+// liveness heartbeats.
+//
+// On stop, if we ever emitted smb_flush we invoke onRestore so the UI returns
+// to the data phase. If we never emitted (fast flush), we leave telemetry
+// untouched so the data phase and its ETA are never disturbed.
 class SmbFlushHeartbeat {
  public:
-  SmbFlushHeartbeat(bool enabled, uint64_t bytes, uint64_t threshold)
-      : enabled_(enabled) {
+  static constexpr int kVisibleAfterSec = 4;
+
+  SmbFlushHeartbeat(bool enabled, uint64_t bytes, uint64_t threshold,
+                    std::function<void()> onRestore)
+      : enabled_(enabled), onRestore_(std::move(onRestore)) {
     if (!enabled_) return;
     th_ = std::thread([this, bytes, threshold]() {
+      // Grace window: a fast, healthy flush completes and stops us before this
+      // elapses, so smb_flush is never emitted for it.
+      for (int i = 0; i < kVisibleAfterSec; ++i) {
+        if (done_.load(std::memory_order_relaxed)) return;
+        std::this_thread::sleep_for(std::chrono::seconds(1));
+      }
+      emitted_.store(true, std::memory_order_relaxed);
+      Machine::phase(true, "smb_flush", bytes, threshold);
       while (!done_.load(std::memory_order_relaxed)) {
-        Machine::phase(true, "smb_flush", bytes, threshold);
         for (int i = 0; i < 30; ++i) {
           if (done_.load(std::memory_order_relaxed)) return;
           std::this_thread::sleep_for(std::chrono::seconds(1));
         }
+        if (done_.load(std::memory_order_relaxed)) return;
+        Machine::phase(true, "smb_flush", bytes, threshold);
       }
     });
   }
   ~SmbFlushHeartbeat() {
     done_.store(true);
     if (th_.joinable()) th_.join();
+    // Only repaint the data phase if we actually showed smb_flush; otherwise
+    // leave the current (data) phase and its ETA exactly as they were.
+    if (emitted_.load(std::memory_order_relaxed) && onRestore_) onRestore_();
   }
 
  private:
   bool enabled_ = false;
   std::atomic<bool> done_{false};
+  std::atomic<bool> emitted_{false};
+  std::function<void()> onRestore_;
   std::thread th_;
 };
 } // namespace
@@ -426,25 +471,38 @@ created:
 
   // Spawn a heartbeat thread that bumps the lock-file mtime every kLockHeartbeatSecs
   // so other processes can distinguish a live but quiet job from a dead one.
+  //
+  // The thread is DETACHED, not joined at destruction. On a wedged network share
+  // the bump (fs::last_write_time -> an SMB metadata write) can block in the
+  // kernel indefinitely. If ~RepoLock joined such a thread it would hang the
+  // whole process there even after the real work (e.g. a full GC) had finished,
+  // which is exactly the "backup/retention stuck for hours" symptom. Detaching
+  // lets teardown proceed immediately; the thread owns its captures (an
+  // atomic<bool> and the path, both kept alive by the shared_ptr), checks the
+  // stop flag before every write, and exits on its own once unblocked or when
+  // the process ends. It never writes after stop is set, so it cannot race the
+  // lock-file removal below.
   hbStop_ = std::make_shared<std::atomic<bool>>(false);
-  hbThread_ = std::make_shared<std::thread>([path = lockPath_, stop = hbStop_]() {
-    while (!stop->load()) {
-      for (int i = 0; i < kLockHeartbeatSecs * 10 && !stop->load(); ++i) {
-        std::this_thread::sleep_for(std::chrono::milliseconds(100));
+  {
+    std::thread hb([path = lockPath_, stop = hbStop_]() {
+      while (!stop->load()) {
+        for (int i = 0; i < kLockHeartbeatSecs * 10 && !stop->load(); ++i) {
+          std::this_thread::sleep_for(std::chrono::milliseconds(100));
+        }
+        if (stop->load()) break;
+        std::error_code ec;
+        auto now = fs::file_time_type::clock::now();
+        fs::last_write_time(path, now, ec);
       }
-      if (stop->load()) break;
-      std::error_code ec;
-      auto now = fs::file_time_type::clock::now();
-      fs::last_write_time(path, now, ec);
-    }
-  });
+    });
+    hb.detach();
+  }
 }
 
 RepoLock::~RepoLock() {
+  // Signal the detached heartbeat thread to stop. We deliberately do NOT join it
+  // (see the constructor note): a join could block forever on a dead share.
   if (hbStop_) hbStop_->store(true);
-  if (hbThread_ && hbThread_->joinable()) {
-    try { hbThread_->join(); } catch (...) {}
-  }
   h_.reset();
   // On Windows the file may briefly remain locked by antivirus, search
   // indexers, or SMB oplocks even after we close our handle. Retry a few
@@ -875,7 +933,8 @@ PackStore::PackStore(fs::path repoRoot, uint64_t packMaxBytes, bool useCompressi
   : repoRoot_(std::move(repoRoot)), packMaxBytes_(packMaxBytes), useCompression_(useCompression),
     encryptionKey_(encryptionKey), isRemoteRepo_(IsRemoteRepoPath(repoRoot_.wstring())),
     telemetryOutput_(telemetryOutput),
-    flushIntervalBytes_(isRemoteRepo_ ? kUncFlushIntervalBytes : kLocalFlushIntervalBytes) {
+    flushIntervalBytes_(isRemoteRepo_ ? kUncFlushIntervalBytes : kLocalFlushIntervalBytes),
+    lastFlushTime_(std::chrono::steady_clock::now()) {
   // Phase 3: BSAFE_NO_SMB_REOPEN=1 disables the W12.3 SMB recovery path
   // and restores pre-W12.3 behavior (any session drop is fatal). Provides
   // an operator escape hatch if the recovery logic itself misbehaves on
@@ -1371,18 +1430,29 @@ ChunkLoc PackStore::Put(const std::array<uint8_t,32>& sha, const uint8_t* data, 
   // for a long time; the backup writer then stalls and parallel readers back up (write queue full).
   const uint64_t flushThreshold =
       (isRemoteRepo_ && lastFlushedPackId_ == 0) ? kUncFirstFlushIntervalBytes : flushIntervalBytes_;
-  bool doFlush = (bytesSinceFlush_ >= flushThreshold);
+  // Flush when enough bytes have accumulated AND at least kMinFlushIntervalMs
+  // has elapsed since the last flush, so a fast share does not thrash on tiny,
+  // frequent flushes. A hard byte cap overrides the time gate to keep the
+  // crash / SMB-drop recovery window bounded even at very high throughput.
+  const auto nowT = std::chrono::steady_clock::now();
+  const uint64_t msSinceFlush = (uint64_t)std::chrono::duration_cast<std::chrono::milliseconds>(
+      nowT - lastFlushTime_).count();
+  const bool firstFlush = (lastFlushedPackId_ == 0); // get an early recovery checkpoint promptly
+  const bool byteReady = (bytesSinceFlush_ >= flushThreshold);
+  const bool timeReady = firstFlush || (msSinceFlush >= kMinFlushIntervalMs);
+  const bool hardCap = (bytesSinceFlush_ >= kFlushHardCapBytes);
+  bool doFlush = hardCap || (byteReady && timeReady);
   uint64_t flushBytes = 0;
   if (doFlush) {
     flushBytes = bytesSinceFlush_;
     const auto tFlush0 = std::chrono::steady_clock::now();
     if (isRemoteRepo_) {
-      if (telemetryOutput_) Machine::phase(true, "smb_flush", flushBytes, flushThreshold);
       Log::Info("repo", std::string("PackStore: SMB pack flush starting (") + std::to_string(flushBytes) +
                            " bytes since last flush). If backup appears hung, it was last observed in a durability flush.");
     }
     flushDurable(hPack_.get(), flushBytes, flushThreshold);
     bytesSinceFlush_ = 0;
+    lastFlushTime_ = std::chrono::steady_clock::now();
     const auto packMs = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - tFlush0).count();
     if (isRemoteRepo_) {
       const std::string msg = std::string("PackStore: SMB pack flush completed in ") + std::to_string(packMs) + "ms";
@@ -1424,7 +1494,8 @@ ChunkLoc PackStore::Put(const std::array<uint8_t,32>& sha, const uint8_t* data, 
       const std::string msg = std::string("PackStore: SMB index flush completed in ") + std::to_string(idxMs) + "ms";
       if (idxMs >= 3000) Log::Warn("repo", msg);
       else Log::Info("repo", msg);
-      if (telemetryOutput_) Machine::phase(true, telemetryDataPhase_, 0, 0);
+      // Phase restore is handled by flushDurable's heartbeat and only when a
+      // slow flush actually surfaced smb_flush; a fast flush emits nothing.
     }
   }
 
@@ -1447,7 +1518,14 @@ ChunkLoc PackStore::Put(const std::array<uint8_t,32>& sha, const uint8_t* data, 
 }
 
 void PackStore::flushDurable(HANDLE h, uint64_t bytesHint, uint64_t thresholdHint) {
-  SmbFlushHeartbeat hb(telemetryOutput_ && isRemoteRepo_, bytesHint, thresholdHint);
+  // The heartbeat only shows smb_flush if this flush blocks past its grace
+  // window; if it does, restore the data phase afterward so the UI does not get
+  // stuck on "smb_flush". Fast flushes emit nothing and leave the phase/ETA
+  // untouched (no flicker).
+  const bool tel = telemetryOutput_ && isRemoteRepo_;
+  SmbFlushHeartbeat hb(tel, bytesHint, thresholdHint, [this]() {
+    if (telemetryOutput_) Machine::phase(true, telemetryDataPhase_, 0, 0);
+  });
   flush_handle(h);
 }
 
@@ -1759,12 +1837,12 @@ static void finalize_pack_with_trailer(HANDLE hPack, uint32_t packId, uint64_t p
 }
 
 void PackStore::Finalize() {
+  // flushDurable surfaces smb_flush itself only if these final flushes block on
+  // a slow share, so no eager phase emit here (that only caused UI churn).
   if (hPack_) {
-    if (telemetryOutput_ && isRemoteRepo_) Machine::phase(true, "smb_flush", currentPackPayloadBytes_, 0);
     flushDurable(hPack_.get(), currentPackPayloadBytes_, 0);
   }
   if (hIndex_) {
-    if (telemetryOutput_ && isRemoteRepo_) Machine::phase(true, "smb_flush", indexRecordsWritten_, 0);
     flushDurable(hIndex_.get(), indexRecordsWritten_, 0);
   }
 
@@ -1790,14 +1868,13 @@ void PackStore::FlushPending() {
   // records, but they will not point to non-existent pack bytes; load_index()
   // also re-validates this on the next open).
   if (hPack_) {
-    if (telemetryOutput_ && isRemoteRepo_) Machine::phase(true, "smb_flush", currentPackPayloadBytes_, 0);
     flushDurable(hPack_.get(), currentPackPayloadBytes_, 0);
   }
   if (hIndex_) {
-    if (telemetryOutput_ && isRemoteRepo_) Machine::phase(true, "smb_flush", indexRecordsWritten_, 0);
     flushDurable(hIndex_.get(), indexRecordsWritten_, 0);
   }
   bytesSinceFlush_ = 0;
+  lastFlushTime_ = std::chrono::steady_clock::now();
 }
 
 PackStore::~PackStore() {

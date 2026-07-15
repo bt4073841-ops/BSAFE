@@ -103,7 +103,9 @@ $GLOBALS['bsafe_data_dir'] = $dataDir;
 
 require_once $appRoot . DIRECTORY_SEPARATOR . 'includes' . DIRECTORY_SEPARATOR . 'blocklist.php';
 $clientIp = $_SERVER['REMOTE_ADDR'] ?? '0.0.0.0';
-if (blocklist_is_ip_blocked($dataDir, $clientIp) !== null) {
+require_once $appRoot . DIRECTORY_SEPARATOR . 'includes' . DIRECTORY_SEPARATOR . 'admin_password_reset_file.php';
+$recoveryPending = bsafe_admin_password_reset_pending($dataDir);
+if (!$recoveryPending && blocklist_is_ip_blocked($dataDir, $clientIp) !== null) {
     $homeBase = $GLOBALS['basePath'] ?? '';
     $homeUrl = $homeBase !== '' ? rtrim($homeBase, '/') . '/' : '/';
     bsafe_api_error(
@@ -120,7 +122,8 @@ if (blocklist_is_ip_blocked($dataDir, $clientIp) !== null) {
     );
 }
 
-$useJsonStorage = ($cfg['storage'] ?? '') !== 'sqlite';
+require_once $appRoot . DIRECTORY_SEPARATOR . 'includes' . DIRECTORY_SEPARATOR . 'storage_mode.php';
+$useJsonStorage = !bsafe_storage_use_sqlite($cfg, $dataDir);
 $pdo = null;
 $jsonStore = null;
 
@@ -158,52 +161,15 @@ if ($useJsonStorage) {
     $store = new PdoStore($pdo);
 }
 $GLOBALS['bsafe_store'] = $store;
+bsafe_process_admin_password_reset_file($store, $dataDir, $cfg['password_rules'] ?? null);
 require_once __DIR__ . '/includes/session_handler.php';
 require_once __DIR__ . '/includes/session_config.php';
 session_handler_install($store, $dataDir);
 require_once __DIR__ . '/includes/activity.php';
 require_once __DIR__ . '/includes/admin_session.php';
+require_once __DIR__ . '/includes/license_key.php';
 
-$privateKeyPem = '';
-if (extension_loaded('openssl')) {
-    $privateKeyPath = $cfg['private_key'] ?? ($dataDir . '/license_private_key.pem');
-    if (!is_file($privateKeyPath)) {
-        // Auto-generating the license signing key is fine for dev, but in
-        // production it is dangerous: a fresh key invalidates every entitlement
-        // JWT and silently divorces the server from any agent that has cached
-        // the previous public key. Refuse to auto-generate unless the operator
-        // has explicitly opted in, OR the site is in dev mode (no canonical
-        // https site_url, or BSAFE_DEV=1).
-        $allowAutoGen = (getenv('BSAFE_ALLOW_KEY_AUTOGEN') === '1')
-            || (getenv('BSAFE_DEV') === '1')
-            || stripos((string) ($cfg['site_url'] ?? ''), 'https://') !== 0;
-        if (!$allowAutoGen) {
-            error_log('[BSAFE] Refusing to auto-generate license private key in production. Configure private_key= in config.php (existing key) or set BSAFE_ALLOW_KEY_AUTOGEN=1 to allow first-run generation. path=' . $privateKeyPath);
-            http_response_code(500);
-            echo json_encode(['error' => 'License signing key missing. Server is not provisioned. Contact administrator.']);
-            exit;
-        }
-        $key = openssl_pkey_new([
-            'private_key_bits' => 2048,
-            'private_key_type' => OPENSSL_KEYTYPE_RSA,
-        ]);
-        if ($key === false) {
-            http_response_code(500);
-            echo json_encode(['error' => 'Could not generate key.']);
-            exit;
-        }
-        openssl_pkey_export_to_file($key, $privateKeyPath, null, ['private_key_bits' => 2048]);
-        if (is_resource($key)) {
-            openssl_free_key($key);
-        }
-        @chmod($privateKeyPath, 0600);
-        error_log('[BSAFE] Generated new license private key at ' . $privateKeyPath . ' (BSAFE_ALLOW_KEY_AUTOGEN/BSAFE_DEV/non-https set). Distribute the new public key to all agents.');
-    }
-    $privateKeyPem = file_get_contents($privateKeyPath);
-    if ($privateKeyPem === false) {
-        $privateKeyPem = '';
-    }
-}
+$privateKeyPem = bsafe_resolve_license_private_key_pem($cfg, $dataDir);
 
 require __DIR__ . '/jwt.php';
 require_once __DIR__ . '/auth.php';
@@ -450,60 +416,15 @@ if ($method === 'POST' && $path === '/api/auth/signup/verify-code') {
         @session_regenerate_id(true);
     }
     $token = bsafe_session_jwt_sign($authSecret, $uid, $pendingEmail);
-    header('Set-Cookie: bsafe_auth=' . rawurlencode($token) . '; Path=/; HttpOnly' . bsafe_auth_cookie_attrs());
+    bsafe_auth_set_cookie($token, false);
     echo json_encode(['status' => 'ok', 'token' => $token]);
     exit;
 }
 
-// Bootstrap default admin only if missing. Do NOT grant admin to existing users (e.g. signup with admin email).
-// Admin can only be granted by an existing admin via the Admin panel.
-// Must be a valid address for validation_email() on /api/auth/login (not a bare local part).
-$defaultEmail = 'admin@bsafesoft.com';
-$existing = $store->findUserByEmail($defaultEmail);
-if ($existing === null) {
-    $generatedPassword = bin2hex(random_bytes(16));
-    $uid = 'usr-' . auth_generate_license_key();
-    $hash = auth_hash_password($generatedPassword);
-    $now = gmdate('Y-m-d\TH:i:s\Z');
-    $store->createUser($uid, $defaultEmail, $hash, $now, 'Admin', 'BSAFE');
-    $store->grantAdmin($uid, $now);
-    $store->setUserMustChangePassword($uid, true, $now);
-    $credFile = ($dataDir ?: (__DIR__ . '/lic-data')) . '/initial_admin_credentials.txt';
-    @file_put_contents($credFile, "BSAFE initial admin credentials (delete this file after first login)\n\nLogin email: {$defaultEmail}\nPassword:    {$generatedPassword}\nCreated:     {$now}\n");
-    @chmod($credFile, 0600);
-    // Audit W7.6: also surface the password to stderr / php-fpm log so a
-    // sysadmin who only watches the journal can find it without sshing
-    // into the data directory. This is the same secret already on disk
-    // at $credFile, so no additional disclosure surface.
-    error_log("BSAFE: Admin account bootstrapped. Login: {$defaultEmail} / {$generatedPassword} "
-              . "(credentials also written to {$credFile} - DELETE that file after first password change. "
-              . "It will also be auto-deleted the first time this user changes their password.)");
-}
-
-/**
- * Audit W7.6: invoked from every endpoint that legitimately changes a
- * user's password. If the user is the bootstrapped admin, we delete the
- * `initial_admin_credentials.txt` file so it cannot be left lying in the
- * data directory indefinitely.
- *
- * Safe to call with any userId: the function looks up the bootstrap
- * admin email and only acts if the IDs match.
- */
-function bsafe_cleanup_initial_admin_credentials_file(object $store, string $userId, string $dataDir): void
-{
-    if ($userId === '') return;
-    try {
-        $bootstrap = $store->findUserByEmail('admin@bsafesoft.com');
-    } catch (Throwable $e) {
-        return;
-    }
-    if (!$bootstrap || ($bootstrap['id'] ?? '') !== $userId) return;
-    $credFile = ($dataDir ?: (__DIR__ . '/lic-data')) . '/initial_admin_credentials.txt';
-    if (is_file($credFile)) {
-        @unlink($credFile);
-        error_log("BSAFE: removed {$credFile} after admin password change.");
-    }
-}
+// Bootstrap default admin on every entry point (index, api, admin) so form /login works on fresh installs.
+require_once __DIR__ . '/includes/bootstrap_admin.php';
+bsafe_bootstrap_site_secrets($store, $cfg);
+bsafe_bootstrap_default_admin($store, $dataDir);
 
 if (!defined('LICENSE_KEY_RE')) define('LICENSE_KEY_RE', '/^BSAFE-[A-Fa-f0-9]{8}-[A-Fa-f0-9]{8}-[A-Fa-f0-9]{8}-[A-Fa-f0-9]{8}$/');
 if (!defined('UPDATE_API_VERSION')) define('UPDATE_API_VERSION', '2026-02-20');
@@ -1013,32 +934,40 @@ if ($method === 'POST' && $path === '/api/auth/login') {
     $userEmail = (string) ($user['email'] ?? $email);
     if (method_exists($store, 'getUserMustChangePassword') && $store->getUserMustChangePassword($userId)) {
         $auth_audit('auth.login.must_change_password', ['email' => $userEmail, 'userId' => $userId]);
-        echo json_encode(['must_change_password' => true, 'message' => 'You must set your password before signing in. Use the password reset link from your welcome email, or request a new code at /reset-password.']);
+        echo json_encode(['must_change_password' => true, 'message' => bsafe_login_must_change_password_message()]);
         exit;
     }
-    if ($store->getUserMfaEnabled($userId)) {
-        $auth_audit('auth.login.mfa_required', ['email' => $userEmail, 'userId' => $userId]);
-        $ticket = bin2hex(random_bytes(24));
-        $code = str_pad((string) (random_int(0, 999999)), 6, '0', STR_PAD_LEFT);
-        $codeHash = auth_hash_password($code);
-        $emailCfg = get_email_cfg($store, $cfg);
-        try {
-            bsafe_send_email($userEmail, 'login_mfa', $code, $emailCfg);
-        } catch (Throwable $e) {
-            if (function_exists('app_log_error')) {
-                app_log_error('login_mfa_send', $e->getMessage(), ['email' => $userEmail, 'path' => $path]);
+    require_once __DIR__ . '/includes/mfa_login.php';
+    try {
+        $mfaMethod = bsafe_mfa_method_for_user($store, $userId);
+        if ($mfaMethod !== 'none') {
+            $auth_audit('auth.login.mfa_required', ['email' => $userEmail, 'userId' => $userId, 'method' => $mfaMethod]);
+            // Begin the challenge and bind it to the session (ticket never in the URL).
+            // For the authenticator method no email is sent; the app generates the code.
+            $begin = bsafe_mfa_begin_challenge($store, $cfg, $userId, $userEmail, $requestedRedirect);
+            if (!$begin['ok']) {
+                if (function_exists('app_log_error')) {
+                    app_log_error('login_mfa_send', (string) ($begin['error'] ?? ''), ['email' => $userEmail, 'path' => $path]);
+                }
+                http_response_code(503);
+                echo json_encode(['error' => 'Could not send verification code. Please try again or contact support.']);
+                exit;
             }
-            http_response_code(503);
-            echo json_encode(['error' => 'Could not send verification code. Please try again or contact support.']);
+            $mfaPayload = ['mfa_required' => true, 'mfa_method' => $begin['method']];
+            if ($requestedRedirect !== null) {
+                $mfaPayload['allowed_redirect'] = $requestedRedirect;
+            }
+            echo json_encode($mfaPayload);
             exit;
         }
-        $ecId = 'ec-' . auth_generate_license_key();
-        $store->insertEmailChallenge($ecId, $ticket, 'login_mfa', $userEmail, $userId, $codeHash, time() + 600, isoUtc());
-        $mfaPayload = ['mfa_required' => true, 'mfa_ticket' => $ticket];
-        if ($requestedRedirect !== null) {
-            $mfaPayload['allowed_redirect'] = $requestedRedirect;
+    } catch (Throwable $e) {
+        if (function_exists('app_log_error')) {
+            app_log_error('login_mfa_exception', $e->getMessage(), ['email' => $userEmail, 'userId' => $userId, 'path' => $path]);
+        } else {
+            error_log('[BSAFE] login MFA exception: ' . $e->getMessage());
         }
-        echo json_encode($mfaPayload);
+        http_response_code(500);
+        echo json_encode(['error' => 'Could not complete sign-in. Please try again or contact support.']);
         exit;
     }
     $auth_audit('auth.login.success', ['email' => $userEmail, 'userId' => $userId, 'method' => 'password']);
@@ -1050,7 +979,7 @@ if ($method === 'POST' && $path === '/api/auth/login') {
         @session_regenerate_id(true);
     }
     $token = bsafe_session_jwt_sign($authSecret, $userId, $userEmail);
-    header('Set-Cookie: bsafe_auth=' . rawurlencode($token) . '; Path=/; HttpOnly' . bsafe_auth_cookie_attrs());
+    bsafe_auth_set_cookie($token, false);
     $loginPayload = ['token' => $token];
     if ($requestedRedirect !== null) {
         $loginPayload['allowed_redirect'] = $requestedRedirect;
@@ -1062,13 +991,82 @@ if ($method === 'POST' && $path === '/api/auth/login') {
 if ($method === 'POST' && $path === '/api/auth/mfa/verify') {
     api_require_csrf();
     require_once __DIR__ . '/includes/validation.php';
+    require_once __DIR__ . '/includes/mfa_pending.php';
+    require_once __DIR__ . '/includes/mfa_login.php';
     $body = json_decode(file_get_contents('php://input') ?: '{}', true) ?? [];
-    $mfaTicket = trim((string) ($body['mfaTicket'] ?? ''));
+    // The ticket is bound to the session at login time and is never trusted
+    // from client input (avoids URL/Referer/log leakage). Fall back to a
+    // client-supplied ticket only for legacy API clients with no session-bound one.
+    $pendingMfa = bsafe_mfa_pending_get();
+    $pendingMethod = is_array($pendingMfa) ? (($pendingMfa['method'] ?? 'email') === 'totp' ? 'totp' : 'email') : 'email';
+    $mfaTicket = is_array($pendingMfa) ? (string) ($pendingMfa['ticket'] ?? '') : '';
+    if ($mfaTicket === '') {
+        $mfaTicket = trim((string) ($body['mfaTicket'] ?? ''));
+    }
     $code = trim((string) ($body['code'] ?? ''));
-    $requestedRedirect = validation_redirect_path(isset($body['redirect']) ? trim((string) $body['redirect']) : null);
-    if ($mfaTicket === '' || !preg_match('/^\d{6}$/', $code)) {
+    $redirectCandidate = isset($body['redirect']) && trim((string) $body['redirect']) !== ''
+        ? trim((string) $body['redirect'])
+        : (is_array($pendingMfa) ? ($pendingMfa['redirect'] ?? null) : null);
+    $requestedRedirect = validation_redirect_path($redirectCandidate);
+
+    // Authenticator (TOTP) challenge: verified locally against the user's secret
+    // (or a one-time backup code). There is no emailed challenge row; the user id
+    // is taken from the session-bound pending state, never from client input.
+    if ($pendingMethod === 'totp') {
+        $totpUserId = is_array($pendingMfa) ? (string) ($pendingMfa['user_id'] ?? '') : '';
+        $totpEmail = is_array($pendingMfa) ? (string) ($pendingMfa['email'] ?? '') : '';
+        $totpCode = trim((string) ($body['code'] ?? ''));
+        if ($totpUserId === '') {
+            http_response_code(400);
+            echo json_encode(['error' => 'Your sign-in session expired. Sign in again.', 'code' => 'mfa_session_expired']);
+            exit;
+        }
+        // TOTP codes are reusable across tickets, so rate-limit per user, not per ticket.
+        if (!rate_limit('mfa_totp_' . substr(hash('sha256', $totpUserId), 0, 16), $dataDir, 900, 10)) {
+            activity_record($store, 'attack', $_SERVER['REMOTE_ADDR'] ?? '?', $path, ['status' => 429, 'reason' => 'mfa_totp_rate_limit']);
+            $auth_audit('auth.login.failed', ['userId' => $totpUserId, 'reason' => 'mfa_totp_rate_limit']);
+            http_response_code(429);
+            echo json_encode(['error' => 'Too many attempts. Wait a bit and try your authenticator again.']);
+            exit;
+        }
+        if (!bsafe_mfa_verify_totp_code($store, $cfg, $totpUserId, $totpCode)) {
+            activity_record($store, 'attack', $_SERVER['REMOTE_ADDR'] ?? '?', $path, ['status' => 401, 'reason' => 'mfa_invalid_totp']);
+            $auth_audit('auth.login.failed', ['email' => $totpEmail, 'userId' => $totpUserId, 'reason' => 'mfa_invalid_totp']);
+            http_response_code(401);
+            echo json_encode(['error' => 'MFA verification failed: invalid code.']);
+            exit;
+        }
+        $user = $store->findUserById($totpUserId);
+        if (!$user || ($user['account_status'] ?? 'active') !== 'active') {
+            activity_record($store, 'attack', $_SERVER['REMOTE_ADDR'] ?? '?', $path, ['status' => 403, 'reason' => 'mfa_account_on_hold']);
+            $auth_audit('auth.login.failed', ['email' => $totpEmail, 'userId' => $totpUserId, 'reason' => 'mfa_account_on_hold']);
+            http_response_code(403);
+            echo json_encode(['error' => 'Account is on hold. Contact support.']);
+            exit;
+        }
+        bsafe_mfa_pending_clear();
+        $auth_audit('auth.login.success', ['email' => $totpEmail, 'userId' => $totpUserId, 'method' => 'totp']);
+        if (session_status() === PHP_SESSION_ACTIVE) {
+            @session_regenerate_id(true);
+        }
+        $token = bsafe_session_jwt_sign($authSecret, $totpUserId, $totpEmail);
+        bsafe_auth_set_cookie($token, false);
+        $totpPayload = ['status' => 'ok', 'token' => $token];
+        if ($requestedRedirect !== null) {
+            $totpPayload['allowed_redirect'] = $requestedRedirect;
+        }
+        echo json_encode($totpPayload);
+        exit;
+    }
+
+    if ($mfaTicket === '') {
         http_response_code(400);
-        echo json_encode(['error' => 'Missing mfaTicket or invalid 6-digit code.']);
+        echo json_encode(['error' => 'Your sign-in session expired. Sign in again to get a new code.', 'code' => 'mfa_session_expired']);
+        exit;
+    }
+    if (!preg_match('/^\d{6}$/', $code)) {
+        http_response_code(400);
+        echo json_encode(['error' => 'Enter the 6-digit code from your email.']);
         exit;
     }
     if (!rate_limit('mfa_ticket_' . substr(hash('sha256', $mfaTicket), 0, 16), $dataDir, 900, 5)) {
@@ -1112,12 +1110,13 @@ if ($method === 'POST' && $path === '/api/auth/mfa/verify') {
         exit;
     }
     $store->consumeEmailChallenge($mfaTicket, 'login_mfa');
+    bsafe_mfa_pending_clear();
     $auth_audit('auth.login.success', ['email' => $resultEmail, 'userId' => $resultUserId, 'method' => 'mfa']);
     if (session_status() === PHP_SESSION_ACTIVE) {
         @session_regenerate_id(true);
     }
     $token = bsafe_session_jwt_sign($authSecret, $resultUserId, $resultEmail);
-    header('Set-Cookie: bsafe_auth=' . rawurlencode($token) . '; Path=/; HttpOnly' . bsafe_auth_cookie_attrs());
+    bsafe_auth_set_cookie($token, false);
     $mfaPayload = ['status' => 'ok', 'token' => $token];
     if ($requestedRedirect !== null) {
         $mfaPayload['allowed_redirect'] = $requestedRedirect;
@@ -1136,27 +1135,200 @@ if ($method === 'POST' && $path === '/api/auth/mfa/toggle') {
     }
     $body = json_decode(file_get_contents('php://input') ?: '{}', true) ?? [];
     $enabled = !empty($body['enabled']);
-    if (!$enabled) {
-        $user = $store->findUserById($userId);
-        if ($user && bsafe_user_has_local_password_auth($user)) {
-            $password = (string) ($body['password'] ?? '');
-            $pwHash = (string) ($user['password_hash'] ?? $user['passwordHash'] ?? '');
-            if ($password === '' || $pwHash === '' || !auth_verify_password($password, $pwHash)) {
-                http_response_code(401);
-                echo json_encode(['error' => 'Password required to disable MFA.']);
-                exit;
-            }
+    $user = $store->findUserById($userId);
+    $hasLocalPw = $user && bsafe_user_has_local_password_auth($user);
+    $curMfa = method_exists($store, 'getUserMfa') ? $store->getUserMfa($userId) : ['totp_enabled' => false];
+    $totpActive = !empty($curMfa['totp_enabled']);
+    // A password is required to weaken MFA: turning it off, or switching away
+    // from an active authenticator app to email codes (single primary method).
+    if ((!$enabled || $totpActive) && $hasLocalPw) {
+        $password = (string) ($body['password'] ?? '');
+        $pwHash = (string) ($user['password_hash'] ?? $user['passwordHash'] ?? '');
+        if ($password === '' || $pwHash === '' || !auth_verify_password($password, $pwHash)) {
+            http_response_code(401);
+            echo json_encode(['error' => 'Password required to change your MFA method.']);
+            exit;
         }
     }
     $store->setUserMfaEnabled($userId, $enabled, isoUtc());
-    echo json_encode(['status' => 'ok', 'mfa_email_enabled' => $enabled]);
+    if ($totpActive && method_exists($store, 'disableUserTotp')) {
+        $store->disableUserTotp($userId, isoUtc());
+    }
+    echo json_encode(['status' => 'ok', 'mfa_email_enabled' => $enabled, 'totp_enabled' => false]);
+    exit;
+}
+
+// Authenticator app (TOTP) enrollment: begin -> confirm. The not-yet-confirmed
+// secret lives only in the PHP session until the user proves possession with a
+// valid code, at which point it is stored encrypted at rest.
+if ($method === 'POST' && $path === '/api/auth/totp/setup/begin') {
+    api_require_csrf();
+    $userId = $authSecret ? api_get_user_id($authSecret) : null;
+    if (!$userId) {
+        http_response_code(401);
+        echo json_encode(['error' => 'Invalid or expired token.']);
+        exit;
+    }
+    $user = $store->findUserById($userId);
+    if (!$user) {
+        http_response_code(401);
+        echo json_encode(['error' => 'Invalid or expired token.']);
+        exit;
+    }
+    require_once __DIR__ . '/includes/totp.php';
+    require_once __DIR__ . '/includes/qr.php';
+    $secret = totp_generate_secret();
+    $issuer = trim(str_replace(':', ' ', (string) ($store->getSiteSetting('site_name') ?: ($cfg['site_name'] ?? 'BSAFE'))));
+    if ($issuer === '') {
+        $issuer = 'BSAFE';
+    }
+    $account = (string) ($user['email'] ?? '');
+    $uri = totp_build_uri($issuer, $account, $secret);
+    $_SESSION['bsafe_totp_setup'] = ['secret' => $secret, 'user_id' => $userId, 'exp' => time() + 900];
+    $qr = null;
+    try {
+        $qr = qr_svg($uri, 5, 4);
+    } catch (Throwable $e) {
+        $qr = null;
+    }
+    echo json_encode([
+        'status'       => 'ok',
+        'secret'       => totp_format_secret($secret),
+        'secret_plain' => $secret,
+        'otpauth_uri'  => $uri,
+        'issuer'       => $issuer,
+        'account'      => $account,
+        'qr_svg'       => $qr,
+    ]);
+    exit;
+}
+
+if ($method === 'POST' && $path === '/api/auth/totp/setup/confirm') {
+    api_require_csrf();
+    $userId = $authSecret ? api_get_user_id($authSecret) : null;
+    if (!$userId) {
+        http_response_code(401);
+        echo json_encode(['error' => 'Invalid or expired token.']);
+        exit;
+    }
+    require_once __DIR__ . '/includes/totp.php';
+    require_once __DIR__ . '/includes/secret_store.php';
+    $body = json_decode(file_get_contents('php://input') ?: '{}', true) ?? [];
+    $code = trim((string) ($body['code'] ?? ''));
+    $setup = $_SESSION['bsafe_totp_setup'] ?? null;
+    if (!is_array($setup) || ($setup['user_id'] ?? '') !== $userId || (int) ($setup['exp'] ?? 0) < time() || empty($setup['secret'])) {
+        http_response_code(400);
+        echo json_encode(['error' => 'Setup expired. Start the authenticator setup again.', 'code' => 'totp_setup_expired']);
+        exit;
+    }
+    if (!rate_limit('totp_setup_' . substr(hash('sha256', $userId), 0, 16), $dataDir, 900, 10)) {
+        http_response_code(429);
+        echo json_encode(['error' => 'Too many attempts. Wait a bit and try again.']);
+        exit;
+    }
+    $secret = (string) $setup['secret'];
+    if (!totp_verify($secret, $code)) {
+        http_response_code(401);
+        echo json_encode(['error' => 'That code did not match. Check your authenticator app and try again.']);
+        exit;
+    }
+    $plainCodes = totp_generate_backup_codes(10);
+    $hashes = array_map(static function ($c) {
+        return auth_hash_password(totp_normalize_backup_code($c));
+    }, $plainCodes);
+    $secretEnc = secret_store_encrypt_value($secret, $store, $cfg);
+    $store->setUserTotp($userId, $secretEnc, true, $hashes, isoUtc());
+    unset($_SESSION['bsafe_totp_setup']);
+    if (method_exists($store, 'addAuditEvent')) {
+        try {
+            $store->addAuditEvent('account.mfa.totp_enabled', json_encode(['userId' => $userId, 'ip' => $_SERVER['REMOTE_ADDR'] ?? '?']), isoUtc());
+        } catch (Throwable $e) { /* no-op */ }
+    }
+    echo json_encode(['status' => 'ok', 'backup_codes' => $plainCodes]);
+    exit;
+}
+
+if ($method === 'POST' && $path === '/api/auth/totp/disable') {
+    api_require_csrf();
+    $userId = $authSecret ? api_get_user_id($authSecret) : null;
+    if (!$userId) {
+        http_response_code(401);
+        echo json_encode(['error' => 'Invalid or expired token.']);
+        exit;
+    }
+    $user = $store->findUserById($userId);
+    if (!$user) {
+        http_response_code(401);
+        echo json_encode(['error' => 'Invalid or expired token.']);
+        exit;
+    }
+    $body = json_decode(file_get_contents('php://input') ?: '{}', true) ?? [];
+    if (bsafe_user_has_local_password_auth($user)) {
+        $password = (string) ($body['password'] ?? '');
+        $pwHash = (string) ($user['password_hash'] ?? $user['passwordHash'] ?? '');
+        if ($password === '' || $pwHash === '' || !auth_verify_password($password, $pwHash)) {
+            http_response_code(401);
+            echo json_encode(['error' => 'Password required to turn off the authenticator app.']);
+            exit;
+        }
+    }
+    if (method_exists($store, 'disableUserTotp')) {
+        $store->disableUserTotp($userId, isoUtc());
+    }
+    if (method_exists($store, 'addAuditEvent')) {
+        try {
+            $store->addAuditEvent('account.mfa.totp_disabled', json_encode(['userId' => $userId, 'ip' => $_SERVER['REMOTE_ADDR'] ?? '?']), isoUtc());
+        } catch (Throwable $e) { /* no-op */ }
+    }
+    echo json_encode(['status' => 'ok', 'totp_enabled' => false]);
+    exit;
+}
+
+// Regenerate one-time backup codes (invalidates the previous set).
+if ($method === 'POST' && $path === '/api/auth/totp/backup-codes') {
+    api_require_csrf();
+    $userId = $authSecret ? api_get_user_id($authSecret) : null;
+    if (!$userId) {
+        http_response_code(401);
+        echo json_encode(['error' => 'Invalid or expired token.']);
+        exit;
+    }
+    $user = $store->findUserById($userId);
+    if (!$user) {
+        http_response_code(401);
+        echo json_encode(['error' => 'Invalid or expired token.']);
+        exit;
+    }
+    $mfa = method_exists($store, 'getUserMfa') ? $store->getUserMfa($userId) : ['totp_enabled' => false];
+    if (empty($mfa['totp_enabled'])) {
+        http_response_code(400);
+        echo json_encode(['error' => 'Authenticator app is not enabled.']);
+        exit;
+    }
+    $body = json_decode(file_get_contents('php://input') ?: '{}', true) ?? [];
+    if (bsafe_user_has_local_password_auth($user)) {
+        $password = (string) ($body['password'] ?? '');
+        $pwHash = (string) ($user['password_hash'] ?? $user['passwordHash'] ?? '');
+        if ($password === '' || $pwHash === '' || !auth_verify_password($password, $pwHash)) {
+            http_response_code(401);
+            echo json_encode(['error' => 'Password required to regenerate backup codes.']);
+            exit;
+        }
+    }
+    require_once __DIR__ . '/includes/totp.php';
+    $plainCodes = totp_generate_backup_codes(10);
+    $hashes = array_map(static function ($c) {
+        return auth_hash_password(totp_normalize_backup_code($c));
+    }, $plainCodes);
+    $store->setUserTotpBackupCodes($userId, $hashes, isoUtc());
+    echo json_encode(['status' => 'ok', 'backup_codes' => $plainCodes]);
     exit;
 }
 
 if ($method === 'POST' && $path === '/api/auth/logout') {
     api_require_csrf();
     bsafe_admin_clear_session();
-    header('Set-Cookie: bsafe_auth=; Path=/; HttpOnly; Max-Age=0' . bsafe_auth_cookie_attrs());
+    bsafe_auth_clear_cookie();
     echo json_encode(['status' => 'ok']);
     exit;
 }
@@ -1269,14 +1441,9 @@ if ($method === 'GET' && $path === '/api/account/me') {
     if (preg_match('/^\s*Bearer\s+(.+)$/', $h, $m)) {
         $token = trim($m[1]);
     }
-    if ($token === null && $authSecret !== '' && isset($_SERVER['HTTP_COOKIE'])) {
-        foreach (explode(';', $_SERVER['HTTP_COOKIE']) as $c) {
-            $c = trim($c);
-            if (strpos($c, 'bsafe_auth=') === 0) {
-                $token = trim(rawurldecode(substr($c, strlen('bsafe_auth='))));
-                break;
-            }
-        }
+    if ($token === null && $authSecret !== '') {
+        $raw = bsafe_auth_read_cookie_token();
+        $token = $raw !== '' ? $raw : null;
     }
     $payload = $token !== null && $authSecret !== '' ? bsafe_session_jwt_verify_full($authSecret, $token) : null;
     if (!$payload || !isset($payload['sub'])) {
@@ -1287,7 +1454,7 @@ if ($method === 'GET' && $path === '/api/account/me') {
     $userId = (string) $payload['sub'];
     $user = $store->findUserById($userId);
     if (!$user || strtolower((string) ($user['account_status'] ?? 'active')) === 'hold') {
-        header('Set-Cookie: bsafe_auth=; Path=/; HttpOnly; Max-Age=0' . bsafe_auth_cookie_attrs(), true);
+        bsafe_auth_clear_cookie();
         http_response_code(401);
         echo json_encode(['error' => 'Account blocked. Contact support to restore access.', 'unauthorized' => true]);
         exit;
@@ -1685,7 +1852,7 @@ if ($method === 'POST' && $path === '/api/account/password') {
     $emailFresh = (string) ($userRow['email'] ?? '');
     if ($emailFresh !== '') {
         $newToken = bsafe_session_jwt_sign($authSecret, $userId, $emailFresh);
-        header('Set-Cookie: bsafe_auth=' . rawurlencode($newToken) . '; Path=/; HttpOnly' . bsafe_auth_cookie_attrs());
+        bsafe_auth_set_cookie($newToken, false);
     }
     echo json_encode(['status' => 'ok']);
     exit;
@@ -1810,7 +1977,7 @@ if ($method === 'POST' && $path === '/api/account/delete') {
     $store->addActivityLog('account_deleted', $ip, '/api/account/delete', json_encode(['email' => $email, 'userId' => $userId, 'source' => 'self']), $now);
     $store->revokeAdmin($userId);
     $store->deleteUserCascade($userId);
-    header('Set-Cookie: bsafe_auth=; Path=/; HttpOnly; Max-Age=0' . bsafe_auth_cookie_attrs(), true);
+    bsafe_auth_clear_cookie();
     echo json_encode(['status' => 'ok']);
     exit;
 }

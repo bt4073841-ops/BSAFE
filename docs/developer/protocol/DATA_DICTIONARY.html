@@ -34,6 +34,18 @@
         <li><code>/api/updates/check</code>: apiVersion, contract, status/errorCode/message, and <code>data</code> policy/release fields.</li>
         <li><code>/api/updates/report</code> request: eventType/status/fromVersion/toVersion/errorCode/errorMessage/detail.</li>
         <li><code>/api/updates/report</code> response: apiVersion/contract/status/errorCode/message with accepted + eventId.</li>
+        <li><code>/api/heartbeat</code> response: <code>agent_token</code> (on enroll), <code>protocol_version_min</code>, <code>protocol_version_current</code>, optional one-shot <code>sync_status</code> (<code>true</code> asks the agent to push heartbeat + activity + persisted <code>&lt;last_run&gt;</code> reports).</li>
+        <li><code>/api/fleet/probe</code> response: <code>status</code>, <code>machines</code>, <code>ws_pushed</code>, <code>http_flagged</code>.</li>
+      </ul>
+
+      <h2>Report identity (dedupe key)</h2>
+      <p><code>POST /api/report</code> rows are keyed by the tuple (<code>machine</code>, <code>operation</code>, <code>plan_name</code>, <code>finished</code>), where an empty <code>plan_name</code> is treated as <code>default</code>. A report whose tuple matches an existing row replaces it in place rather than appending a duplicate. Both the Manager (server-side store) and the dashboard JS (in-memory list) apply this rule.</p>
+
+      <h2>Retention telemetry phases</h2>
+      <p>Emitted on <code>PHASE</code> lines by <code>bsafe.exe gc</code> / <code>repack</code> under <code>--telemetry</code>. The service classifies these as monitored work for the no-progress watchdog. See <a href="../bsafe/RETENTION_AND_GC.html">Retention and GC</a>.</p>
+      <ul>
+        <li>GC: <code>gc_lock</code>, <code>gc_scan</code>, <code>gc_liveset</code>, <code>gc_index</code>, <code>gc_packs</code>, <code>gc_manifests</code>, <code>gc_finalize</code>.</li>
+        <li>Repack: <code>repack_*</code> family (same convention).</li>
       </ul>
 
       <h2>Snapshot list text lines (tab-separated)</h2>

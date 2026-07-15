@@ -21,6 +21,9 @@ $files = [
     'email_canonical_test.php',
     'enterprise_eval_test.php',
     'legal_pages_test.php',
+    'totp_test.php',
+    'qr_test.php',
+    'mfa_login_test.php',
 ];
 
 $failed = 0;

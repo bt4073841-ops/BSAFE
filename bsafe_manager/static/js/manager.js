@@ -757,6 +757,20 @@ function upsertActivityLocal(act) {
 
 function upsertReportLocal(rep) {
   if (!rep || !rep.machine) return;
+  var plan = normalizePlanName(rep.plan_name || 'default');
+  var finished = String(rep.finished || '');
+  if (finished) {
+    for (var i = 0; i < reports.length; i++) {
+      var r = reports[i];
+      if (r.machine === rep.machine &&
+          String(r.operation || '').toLowerCase() === String(rep.operation || '').toLowerCase() &&
+          normalizePlanName(r.plan_name) === plan &&
+          String(r.finished || '') === finished) {
+        reports[i] = rep;
+        return;
+      }
+    }
+  }
   reports.unshift(rep);
   if (reports.length > 600) reports.length = 600;
 }
@@ -1101,6 +1115,47 @@ function fmtDur(s) {
   if (s < 60) return s + 's';
   if (s < 3600) return Math.floor(s / 60) + 'm ' + (s % 60) + 's';
   return Math.floor(s / 3600) + 'h ' + Math.floor((s % 3600) / 60) + 'm';
+}
+
+/**
+ * Human label for a telemetry phase. Retention (gc_*) and repack (repack_*)
+ * phases are mapped so operators see "Cleaning up..." instead of a cryptic raw
+ * token, matching the agent GUI.
+ */
+function phaseLabel(phase) {
+  var p = String(phase == null ? '' : phase).trim().toLowerCase();
+  if (!p) return '';
+  var map = {
+    gc_lock: 'Preparing cleanup', gc_scan: 'Cleaning up: scanning snapshots',
+    gc_liveset: 'Cleaning up: computing live data', gc_index: 'Cleaning up: rewriting index',
+    gc_packs: 'Cleaning up: removing old data', gc_manifests: 'Cleaning up: removing old snapshots',
+    gc_finalize: 'Cleaning up: finalizing', seal: 'Finalizing', commit: 'Committing',
+    repo_lock: 'Preparing'
+  };
+  if (map[p]) return map[p];
+  if (p.indexOf('gc_') === 0) return 'Cleaning up (retention)';
+  if (p.indexOf('repack_') === 0) return 'Repacking';
+  return phase;
+}
+
+/**
+ * An ETA is only meaningful while bytes are actively streaming. Flush/finalize
+ * (seal, commit) and retention/repack phases hold the byte counter flat, so the
+ * last-computed ETA there is stale and balloons to tens of hours - the "stuck at
+ * ~60 h" symptom. Suppress the ETA for those phases.
+ */
+function phaseShowsEta(phase) {
+  var p = String(phase == null ? '' : phase).trim().toLowerCase();
+  return p.indexOf('backup_data') === 0 || p === 'disk_raw' || p === 'disk_raw_volume' || p === 'restore';
+}
+
+/** Format an ETA in seconds, suppressing absurd (stale) values. Returns '' if not shown. */
+function fmtEta(sec, phase) {
+  var s = parseInt(sec || 0, 10);
+  if (!(s > 0)) return '';
+  if (!phaseShowsEta(phase)) return '';
+  if (s > 14 * 24 * 3600) return ''; // sanity cap: nothing legitimately shows > 14 days
+  return fmtDur(s) + ' left';
 }
 
 // ---------------------------------------------------------------------------
@@ -1741,7 +1796,7 @@ function renderActivity() {
     return '<div class="activity-card" style="cursor:pointer" onclick="openMachine(\'' + machineSafe + '\',\'' + planSafe + '\')"><div class="dot ' + dc + '"></div><div class="info"><div class="name">'
       + escHtml(a.machine) + ' / ' + escHtml(a.plan_name || 'default') + '<span class="op-badge ' + oc + '">' + escHtml(a.operation) + ' ' + escHtml(a.status) + '</span></div>'
       + (a.volume ? '<div class="detail">Volume: ' + escHtml(a.volume) + '</div>' : '')
-      + (a.phase ? '<div class="detail">Phase: ' + escHtml(a.phase) + '</div>' : '')
+      + (a.phase ? '<div class="detail">Phase: ' + escHtml(phaseLabel(a.phase)) + '</div>' : '')
       + (a.bytes_processed ? '<div class="detail">Processed: ' + fmtSize(a.bytes_processed) + '</div>' : '')
       + '<div class="detail">' + fmtTs(a.timestamp) + '</div>' + prog + err + '</div></div>';
   }).join('');
@@ -4692,12 +4747,12 @@ function renderMachinePanel() {
     live = '<div style="padding:12px;background:rgba(34,197,94,.06);border:1px solid var(--green);border-radius:8px">'
       + '<div style="font-weight:600;color:var(--green);font-size:.9rem">' + escHtml(String(run.operation || '').toUpperCase()) + ' in progress</div>'
       + (run.volume ? '<div class="detail">Volume: ' + escHtml(run.volume) + '</div>' : '')
-      + (run.phase ? '<div class="detail">Phase: ' + escHtml(run.phase) + '</div>' : '')
+      + (run.phase ? '<div class="detail">Phase: ' + escHtml(phaseLabel(run.phase)) + '</div>' : '')
       + (run.bytes_processed ? '<div class="detail">Processed: ' + fmtSize(run.bytes_processed) + '</div>' : '')
       + (run.avg_bps ? '<div class="detail">Avg speed: ' + fmtSize(run.avg_bps) + '/s</div>' : '')
       + (run.win_bps ? '<div class="detail">Current speed: ' + fmtSize(run.win_bps) + '/s</div>' : '')
-      + (run.eta_sec ? '<div class="detail">ETA: ' + escHtml(String(run.eta_sec)) + 's</div>' : '')
-      + (run.elapsed_sec ? '<div class="detail">Elapsed: ' + escHtml(String(run.elapsed_sec)) + 's</div>' : '')
+      + (fmtEta(run.eta_sec, run.phase) ? '<div class="detail">ETA: ' + escHtml(fmtEta(run.eta_sec, run.phase)) + '</div>' : '')
+      + (run.elapsed_sec ? '<div class="detail">Elapsed: ' + fmtDur(run.elapsed_sec) + '</div>' : '')
       + '<div class="detail">Started: ' + fmtTs(run.timestamp) + '</div>';
     if (run.progress_pct >= 0) {
       var rp = safeProgressWidthPct(run.progress_pct);
@@ -4713,9 +4768,10 @@ function renderMachinePanel() {
       var a = acts[i];
       var col = a.status === 'running' ? 'var(--green)' : a.status === 'success' ? 'var(--green)' : a.status === 'failure' ? 'var(--red)' : 'var(--muted)';
       var stats = ((a.win_bps || 0) > 0 || (a.avg_bps || 0) > 0) ? (' speed ' + fmtSize(a.win_bps || a.avg_bps) + '/s') : '';
-      var eta = (a.eta_sec || 0) > 0 ? (' eta ' + a.eta_sec + 's') : '';
+      var etaStr = fmtEta(a.eta_sec, a.phase);
+      var eta = etaStr ? (' eta ' + etaStr) : '';
       live += '<div class="detail" style="margin:.2rem 0"><span style="color:' + col + ';font-weight:600">' + escHtml(a.operation || 'op') + ' ' + escHtml(a.status || '') + '</span>'
-        + (a.phase ? (' - ' + escHtml(a.phase)) : '')
+        + (a.phase ? (' - ' + escHtml(phaseLabel(a.phase))) : '')
         + (a.volume ? (' [' + escHtml(a.volume) + ']') : '')
         + escHtml(stats) + escHtml(eta) + ' <span style="color:var(--muted)">(' + fmtTs(a.timestamp) + ')</span></div>';
     }
@@ -6187,6 +6243,24 @@ async function refresh() {
   }
 }
 
+/** Ask every registered agent to push heartbeat, activity, and last backup status. */
+async function probeFleetStatus() {
+  if (!canOperateAgents()) return;
+  var info = document.getElementById('refreshInfo');
+  if (info) info.textContent = 'Probing agents for latest status...';
+  try {
+    var r = await api('POST', API + '/fleet/probe', {});
+    if (r.ok && info) {
+      var d = r.data || {};
+      var ws = d.ws_pushed != null ? d.ws_pushed : 0;
+      var http = d.http_flagged != null ? d.http_flagged : 0;
+      info.textContent = 'Probing ' + (d.machines || agents.length) + ' agent(s) (' + ws + ' live, ' + http + ' on next heartbeat)';
+    }
+  } catch (e) {
+    if (info) info.textContent = 'Probe failed: ' + (e.message || e);
+  }
+}
+
 // ---------------------------------------------------------------------------
 // Password toggle init
 // ---------------------------------------------------------------------------
@@ -6270,7 +6344,8 @@ function setupGlobalSearch() {
   initDisplayLocaleControl();
   await checkSession();
   if (canOperateAgents()) loadSettings();
-  refresh();
+  await refresh();
+  if (canOperateAgents()) probeFleetStatus();
   // HTTP fallback only when dashboard WebSocket is down; live updates use WS push from the Manager process.
   setInterval(function () {
     if (dashWsReady) return;

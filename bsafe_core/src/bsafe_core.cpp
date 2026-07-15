@@ -1106,6 +1106,24 @@ bool RecordBackupOutcomeToBst(const std::wstring& repo, const std::string& opera
   return true;
 }
 
+int PushLastRunReportHttp(const std::wstring& repo) {
+  if (repo.empty()) return 0;
+  if (!EnsureRepoConnected(repo)) return 0;
+  fs::path repoRoot(repo);
+  std::error_code ec;
+  if (!fs::exists(repoRoot, ec) || !fs::is_directory(repoRoot, ec)) return 0;
+  RunReport r;
+  if (!Report::ReadLastRunFromBst(repoRoot, r)) return 0;
+  if (r.operation.empty() || r.finishedUtc.empty()) return 0;
+  return Report::PushRunReportHttp(repoRoot, r) ? 1 : 0;
+}
+
+int PushLastRunReportsForRepos(const std::vector<std::wstring>& repos) {
+  int pushed = 0;
+  for (const auto& repo : repos) pushed += PushLastRunReportHttp(repo);
+  return pushed;
+}
+
 std::string GetRecoverRepoPreviewJson(const std::wstring& repo, const std::wstring& uncUser,
                                       const std::wstring& uncPassword, const RepoCryptoUnlockParams& crypto) {
   std::ostringstream j;

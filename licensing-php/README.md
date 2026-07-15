@@ -13,4 +13,4 @@ Customer-facing site: store, account, downloads, and **in-app documentation** at
 
 ## Quick run (development)
 
-Copy `config.sample.php` to `config.php`, set secrets and data paths, point a vhost or `php -S` at `public/` or project root per your layout. See `docs/developer/licensing-php/GO_LIVE_CHECKLIST.md` for production.
+Copy `config.sample.php` to `config.php` and set `site_url` (https). `data_dir` defaults to `lic-data/`. Portal secrets (`auth_secret`, `admin_secret`, `secret_store_key`) are saved into site settings on first request. After the first page load, read `lic-data/initial_admin_credentials.txt` for the bootstrap admin password.

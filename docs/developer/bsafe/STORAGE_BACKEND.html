@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Storage backend abstraction</title>
+  <link rel="stylesheet" href="../../style.css">
+</head>
+<body>
+  <header class="doc-header">
+    <a href="../../README.html" class="brand doc-logo-wrap" aria-label="BSAFE home"><img src="../../assets/images/banner-main.svg" alt="BSAFE" class="brand-logo-img" width="180" height="36" decoding="async"></a>
+    <span class="doc-title">Documentation</span>
+    <nav class="doc-nav"><a href="../../README.html">Docs index</a></nav>
+  </header>
+  <div class="container">
+    <div class="card">
+      <div class="crumbs"><a href="../../README.html">Docs index</a> / BSAFE</div>
+      <h1>Storage backend abstraction</h1>
+      <p><code>bsafe::storage::StorageBackend</code> is the seam between repo logic and where the bytes actually live. It is the concrete realization of the <code>IRepoStorage</code> contract described in the <a href="../LOCATION_STORAGE_PLAN.md">Location storage plan</a>, and it is the Phase&nbsp;1 core module: a filesystem backend behind the interface with no behavior change for existing local/UNC repos, plus a place for cloud/SFTP backends to plug in.</p>
+
+      <h2>Why it exists</h2>
+      <p>Every repo read/write used to be a direct <code>std::filesystem</code> / Win32 call on a path. Two structural problems followed from that:</p>
+      <ul>
+        <li><strong>Unkillable stalls.</strong> A synchronous <code>ReadFile</code> / <code>WriteFile</code> / <code>MoveFileEx</code> against a wedged SMB share blocks for the OS SMB timeout with no way to give up early. There is nothing to cancel because the thread is parked inside one syscall. This is the root of the "backup stuck for days on a 60-hour ETA" symptom.</li>
+        <li><strong>No place for other stores.</strong> S3, Azure Blob, SFTP, WebDAV, etc. would each have to be threaded through dozens of call sites that assume a filesystem path.</li>
+      </ul>
+      <p>The abstraction gives every operation an <code>OpContext</code> carrying a cooperative-cancel hook and a wall-clock deadline, and it names a small set of key-addressed operations that any store can implement.</p>
+
+      <h2>Files</h2>
+      <table>
+        <thead><tr><th>File</th><th>Contents</th></tr></thead>
+        <tbody>
+          <tr><td><code>bsafe/src/storage_backend.h</code></td><td>Interface, <code>OpContext</code>, <code>Status</code>/<code>StorageError</code>, <code>BackendCaps</code>, <code>ObjectReader</code>/<code>ObjectWriter</code>, <code>StorageConfig</code>, and the <code>MakeStorageBackend</code> factory.</td></tr>
+          <tr><td><code>bsafe/src/storage_backend_local.cpp</code></td><td><code>LocalStorageBackend</code> (the <code>file</code> scheme: local paths, <code>file://</code> URIs, and UNC/SMB) plus the factory implementation.</td></tr>
+        </tbody>
+      </table>
+      <p>Both build into <code>bsafe_engine.lib</code>, the shared core linked by the CLI, service, and core, so any consumer can adopt the backend.</p>
+
+      <h2>Keys</h2>
+      <p>Keys are repo-relative, forward-slash separated (e.g. <code>repo/packs/000001.bsp</code>, <code>bsafe.bst</code>). They are backend-neutral. The local backend joins a key onto its root path and <strong>rejects traversal</strong> (any <code>..</code> component fails with <code>Invalid</code>); an object backend joins the key onto its bucket/prefix. Callers never build absolute OS paths for backend I/O.</p>
+
+      <h2>Operations</h2>
+      <table>
+        <thead><tr><th>Operation</th><th>Purpose</th></tr></thead>
+        <tbody>
+          <tr><td><code>Stat</code> / <code>Exists</code></td><td>Metadata (size, mtime, dir flag) / presence.</td></tr>
+          <tr><td><code>ReadAll</code> / <code>WriteAll</code></td><td>Whole-object convenience for small keys (manifests, index checksum, markers).</td></tr>
+          <tr><td><code>OpenRead</code> / <code>OpenWrite</code></td><td>Streaming handles for large objects (packs). Reads are chunked; writes stage to a temp object and rename on <code>Close</code>.</td></tr>
+          <tr><td><code>List</code></td><td>Prefix enumeration for index and maintenance tools.</td></tr>
+          <tr><td><code>Remove</code> / <code>MakeDir</code></td><td>Delete; ensure a directory (no-op where dirs are implicit).</td></tr>
+          <tr><td><code>Commit</code></td><td>Make a temp key become a final key. Atomic and durable when <code>Caps().atomicRename</code>; otherwise best-effort copy + delete.</td></tr>
+        </tbody>
+      </table>
+
+      <h2>Cancellation and deadlines</h2>
+      <p>Every call takes an <code>OpContext</code> with an optional <code>cancelled()</code> hook and a <code>timeout</code> (zero means the backend default, currently 10&nbsp;minutes). The local backend enforces both between I/O chunks: whole-object and streaming transfers move data in 4&nbsp;MiB chunks and check cancel/deadline between chunks. A single in-flight syscall still cannot be interrupted, but bounded chunk sizes keep each syscall short, which is what turns an unkillable multi-minute SMB stall into something a watchdog or cancel can escape promptly. Errors are returned as a typed <code>Status</code> (<code>NotFound</code>, <code>AccessDenied</code>, <code>Timeout</code>, <code>Cancelled</code>, <code>AlreadyExists</code>, <code>NotSupported</code>, <code>Io</code>, <code>Invalid</code>) instead of collapsing everything into a thrown <code>runtime_error</code>.</p>
+
+      <h2>Capabilities</h2>
+      <p><code>BackendCaps</code> lets callers pick a safe strategy instead of assuming filesystem semantics: <code>atomicRename</code>, <code>randomWriteInPlace</code>, <code>listing</code>, <code>caseSensitiveKeys</code>, <code>crossProcessLock</code>, and <code>maxSingleObjectBytes</code>. The local backend reports atomic rename, in-place random write, and lockfile-style cross-process locking (so <code>RepoLock</code> semantics apply); object-store backends will report <code>atomicRename = false</code> and <code>crossProcessLock = false</code>, forcing callers onto copy+delete and lease-style coordination.</p>
+
+      <h2>Atomic writes on the local backend</h2>
+      <p><code>OpenWrite</code> streams into a sibling <code>.bstmp</code> file and renames it onto the target with <code>MoveFileEx(MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)</code> on <code>Close</code>. A crash mid-write leaves only a temp file for the next run / GC to sweep, never a torn final object. <code>Commit</code> exposes the same rename for the write-temp-then-publish workflows the repo already uses (index swap, latest pointer).</p>
+
+      <h2>Factory and schemes</h2>
+      <p><code>MakeStorageBackend(cfg, st)</code> parses <code>cfg.location</code>:</p>
+      <ul>
+        <li><code>file</code> &ndash; bare OS paths (<code>C:\repos\acme</code>), UNC (<code>\\server\share\acme</code>), and <code>file://</code> URIs. Served today by <code>LocalStorageBackend</code>.</li>
+        <li><code>s3</code>, <code>azure</code>, <code>sftp</code>, <code>gcs</code>, &hellip; &ndash; recognized schemes that currently return <code>Status{NotSupported}</code>. Each future backend maps the same surface onto its SDK, translating <code>OpContext.timeout</code>/<code>cancelled()</code> into that SDK's request timeouts and abort tokens.</li>
+      </ul>
+
+      <h2>Relationship to the location storage plan</h2>
+      <p>This module is Phase&nbsp;1 of the <a href="../LOCATION_STORAGE_PLAN.md">Location storage plan</a> (introduce the interface with a filesystem implementation, behavior-identical). Phases 2+ layer typed location descriptors, credential vault entries, and the cloud/protocol backends on top of this same contract. Naming note: the plan calls the contract <code>IRepoStorage</code> and the filesystem impl <code>FilesystemRepoStorage</code>; the landed code uses <code>StorageBackend</code> and <code>LocalStorageBackend</code> for the same roles.</p>
+
+      <h2>Migration plan (call-site adoption)</h2>
+      <p>Nothing is forced onto the new path at once; consumers migrate incrementally, lowest-risk first, each validated on local and UNC before the next:</p>
+      <ol>
+        <li><strong>Whole-object markers</strong> (<code>repo.encrypted</code>, index checksum, latest pointer) via <code>ReadAll</code>/<code>WriteAll</code>/<code>Commit</code>.</li>
+        <li><strong>Manifest read/write and listing</strong> via <code>OpenRead</code>/<code>OpenWrite</code>/<code>List</code>.</li>
+        <li><strong>Pack streaming</strong> (<code>PackStore</code>) via <code>OpenWrite</code>/<code>OpenRead</code> with range reads.</li>
+        <li><strong>Index rewrite / atomic swap</strong> (GC, repack) via temp write + <code>Commit</code>.</li>
+        <li><strong>Advisory lock</strong> (<code>RepoLock</code>) generalized behind a capability so object stores can use leases.</li>
+      </ol>
+      <p>Until a consumer is migrated it keeps its existing direct <code>fs::</code> path, so the abstraction adds capability without destabilizing the audited repo core.</p>
+    </div>
+  </div>
+  <footer class="doc-footer"><a href="https://www.bsafesoft.com">BSAFE Software</a> &nbsp;&ndash;&nbsp; &#169; 2026 bsafesoft.com. &nbsp;&ndash;&nbsp; All rights reserved.</footer>
+</body>
+</html>

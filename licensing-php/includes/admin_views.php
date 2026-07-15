@@ -928,6 +928,44 @@ $hideAdminTabs = false;
       <p class="text-muted mb-1" style="font-size:.85rem;margin-top:.25rem">Idle sessions expire after this many minutes (1&ndash;1440). Default 60.</p>
       <button type="submit" class="btn">Save</button>
     </form>
+    <?php
+      require_once __DIR__ . '/session_handler.php';
+      $bsafeSessionCount = bsafe_session_count($store, $GLOBALS['bsafe_data_dir'] ?? $dataDir ?? '');
+      $bsafeSessionTimeout = bsafe_session_timeout_minutes($store);
+    ?>
+    <div class="mt-2" style="margin-top:1.5rem;padding-top:1rem;border-top:1px solid rgba(255,255,255,.08)">
+      <h4 style="margin:0 0 .5rem 0;font-size:1rem">Stored PHP sessions</h4>
+      <p class="text-muted mb-1" style="font-size:.88rem">Every page view starts a PHP session (CSRF token, login state). Bots and crawlers create sessions too. PHP&apos;s built-in cleanup runs rarely on shared hosting, so old sessions can accumulate in the <code>sessions</code> table (SQLite mode) or as files under <code>lic-data/sessions/</code> (default JSON mode).</p>
+      <p class="mb-1"><strong><?= (int) $bsafeSessionCount ?></strong> session(s) stored now. Expired means idle longer than <?= (int) $bsafeSessionTimeout ?> minutes (+ 5 minute buffer).</p>
+      <form method="post" action="<?= htmlspecialchars($adminAction) ?>" style="display:inline-block;margin-right:.5rem">
+        <?= $adminCsrfField ?>
+        <input type="hidden" name="action" value="purge-expired-sessions">
+        <button type="submit" class="btn btn-outline">Purge expired sessions</button>
+      </form>
+      <form method="post" action="<?= htmlspecialchars($adminAction) ?>" style="display:inline-block;margin-top:.5rem">
+        <?= $adminCsrfField ?>
+        <input type="hidden" name="action" value="purge-all-sessions">
+        <label style="display:flex;align-items:flex-start;gap:.5rem;cursor:pointer;max-width:36rem;margin:.5rem 0">
+          <input type="checkbox" name="confirm_purge_all_sessions" value="1" required style="width:auto;margin:.15rem 0 0 0;flex-shrink:0">
+          <span>I understand this signs out every visitor and admin immediately.</span>
+        </label>
+        <button type="submit" class="btn btn-outline">Purge all sessions</button>
+      </form>
+      <p class="text-muted mb-1" style="font-size:.85rem;margin-top:.75rem">Automatic cleanup now runs about every 10 minutes on normal traffic. Fresh deploys using <code>prepare-lic-data-clean</code> start with zero sessions.</p>
+    </div>
+    <div class="mt-2" style="margin-top:1.5rem;padding-top:1rem;border-top:1px solid rgba(255,255,255,.08)">
+      <h4 style="margin:0 0 .5rem 0;font-size:1rem">Emergency admin password reset (FTP)</h4>
+      <p class="text-muted mb-1" style="font-size:.88rem">If you are locked out and cannot run <code>php admin.php create-admin</code> on the server, upload a one-shot reset file (same idea as <code>maintenance.on</code>):</p>
+      <ol class="text-muted mb-1" style="font-size:.88rem;margin:.5rem 0 0 1.1rem;padding:0">
+        <li>Create <code>admin-password-reset.on</code> in <code>lic-data/</code> with:<br><code style="white-space:pre;display:block;margin:.35rem 0;padding:.5rem;background:rgba(0,0,0,.25);border-radius:4px">email=admin@bsafesoft.com
+password=YourNewPassword123!
+clear_mfa=1</code></li>
+        <li>Upload via FTP or file manager (keep <code>lic-data</code> outside the web root if possible).</li>
+        <li>Visit <strong>/recovery/admin-password</strong> once (or <code>/login</code>). The reset file is deleted automatically.</li>
+        <li>Sign in with that password. MFA is cleared when <code>clear_mfa=1</code>.</li>
+      </ol>
+      <p class="text-muted mb-1" style="font-size:.85rem;margin-top:.5rem">A sample template ships as <code>admin-password-reset.on.sample</code> in fresh installs. Works even when <code>maintenance.on</code> is present.</p>
+    </div>
   </div>
   <?php endif; ?>
   <?php if (empty($adminSubTabs) || ($adminSub ?? '') === 'maintenance-alert'): ?>

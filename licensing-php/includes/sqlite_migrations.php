@@ -160,4 +160,24 @@ function bsafe_sqlite_apply_pending_migrations(PDO $pdo, string $appRoot): void 
             error_log('[BSAFE migration 23 unique trial per user] ' . $e->getMessage());
         }
     }
+
+    $mig24Path = $m . 'migration_24_totp.sql';
+    if (is_file($mig24Path)) {
+        try {
+            $info = $pdo->query('PRAGMA table_info(user_profiles)')->fetchAll(PDO::FETCH_ASSOC);
+            $hasTotp = false;
+            foreach ($info as $col) {
+                if (($col['name'] ?? '') === 'totp_enabled') {
+                    $hasTotp = true;
+                    break;
+                }
+            }
+            if (!$hasTotp && $info !== []) {
+                $pdo->exec(file_get_contents($mig24Path) ?: '');
+                $pdo->exec("INSERT OR IGNORE INTO schema_version(version, applied_at) VALUES(24, datetime('now'))");
+            }
+        } catch (Throwable $e) {
+            error_log('[BSAFE migration 24 totp] ' . $e->getMessage());
+        }
+    }
 }

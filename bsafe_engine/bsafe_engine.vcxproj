@@ -123,6 +123,7 @@
     <ClCompile Include="..\bsafe\src\ntfs_usedblocks.cpp" />
     <ClCompile Include="..\bsafe\src\ntfs_usn.cpp" />
     <ClCompile Include="..\bsafe\src\repo_cleanup.cpp" />
+    <ClCompile Include="..\bsafe\src\storage_backend_local.cpp" />
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
   <ImportGroup Label="ExtensionTargets" />

@@ -20,6 +20,7 @@ $userSections = [
     'portal'     => ['title' => 'Portal', 'html' => docs_portal()],
     'licensing'  => ['title' => 'Licensing', 'html' => docs_licensing()],
     'recovery'   => ['title' => 'Recovery USB', 'html' => docs_recovery_winpe()],
+    'roadmap'    => ['title' => 'Roadmap', 'html' => docs_roadmap()],
     'faq'        => ['title' => 'FAQ', 'html' => docs_faq()],
 ];
 
@@ -165,6 +166,7 @@ function docs_overview() {
   <li><a href="' . $b . '/docs/portal">Portal</a> - Navigating your account, store, downloads, and billing.</li>
   <li><a href="' . $b . '/docs/licensing">Licensing</a> - How licensing, activation, and plans work.</li>
   <li><a href="' . $b . '/docs/recovery">Recovery USB</a> - Building a bootable WinPE recovery drive.</li>
+  <li><a href="' . $b . '/docs/roadmap">Roadmap</a> - Where the product is heading (hosted web manager, cloud storage destinations).</li>
   <li><a href="' . $b . '/docs/faq">FAQ</a> - Common questions answered.</li>
 </ul>';
 }
@@ -628,6 +630,27 @@ function docs_recovery_winpe(): string {
 <h4 class="mt-2">Linux recovery media</h4>
 <p class="mt-1">A separate <strong>Linux live ISO</strong> with BSAFE recovery tools is built from <code>recovery-linux/</code> in the product tree (not WinPE).</p>
 <p class="mt-1"><a href="' . htmlspecialchars($b . '/docs/agent', ENT_QUOTES, 'UTF-8') . '">← Back to Agent docs</a></p>';
+}
+
+/**
+ * PUBLIC product roadmap (customer-facing). Keep this intentionally high level.
+ * This is NOT the internal roadmap: do not paste internal plans, designs,
+ * timelines, or unannounced features here. Only list themes we are happy to
+ * share publicly. The detailed/internal roadmap lives in the source tree
+ * (docs/developer/ROADMAP.html) and stays private.
+ */
+function docs_roadmap(): string {
+    $b = $GLOBALS['basePath'] ?? '';
+    return '<p class="docs-intro">A few things we are working toward. This is a <strong>high-level, public</strong> view of direction, shared so you can plan ahead. It is <strong>directional only</strong>: nothing here is a commitment to ship, and there are no dates.</p>'
+        . docs_callout('note', 'Not a commitment', 'Roadmap items can change, merge, or be dropped. They are not part of any purchase or contract. Buy based on the features available today, described in the rest of these docs.') . '
+
+<h4 class="mt-2">Hosted web manager</h4>
+<p>Today <strong>BSAFE Manager</strong> is a dashboard you host yourself (see <a href="' . $b . '/docs/manager">Manager</a>). We are working toward a <strong>hosted, web-based Manager</strong> linked to your portal account, so you can monitor and control your fleet from a browser without running your own Manager server. The self-hosted Manager stays fully supported.</p>
+
+<h4 class="mt-2">Cloud storage destinations</h4>
+<p>Backups today target local drives and network shares (see <a href="' . $b . '/docs/agent">Agent → Locations</a>). We are working toward backing up directly to <strong>cloud object storage</strong> (for example S3-compatible providers and Azure Blob) as a first-class destination.</p>
+
+<p class="mt-2">There is more we are not ready to talk about yet. If there is something that would change your buying decision, tell us through <a href="' . $b . '/support">Support</a>.</p>';
 }
 
 function docs_api_reference() {

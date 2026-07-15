@@ -285,6 +285,10 @@ static void notify_broadcast_to_gui_clients(const std::string& payload) {
 }
 
 static void try_push_manager_heartbeat_async();
+static void maybe_run_manager_sync_from_response(const std::string& server,
+                                                 const std::string& apiKey,
+                                                 const std::string& responseBody);
+static void sync_manager_status_async(std::string server, std::string apiKey);
 
 static void bump_license_state_epoch() {
   uint64_t v = g_licenseStateEpoch.fetch_add(1, std::memory_order_relaxed) + 1;
@@ -3209,6 +3213,24 @@ static bool is_backup_data_phase(const std::string& phase) {
           phase.rfind("smb_", 0) == 0);
 }
 
+// Retention (gc) and repack phases emitted by the CLI: gc_lock, gc_scan,
+// gc_liveset, gc_index, gc_packs, gc_manifests, gc_finalize (and future repack_*
+// phases). These are treated as "active work" by the watchdog so a long but
+// healthy retention run is not misread as a stalled snapshot phase, while its
+// throttled PROGRESS heartbeats still reset the no-progress timer. Without this,
+// GC ran completely dark and looked identical to a hung process.
+static bool is_retention_phase(const std::string& phase) {
+  return phase.rfind("gc_", 0) == 0 || phase.rfind("repack_", 0) == 0;
+}
+
+// True when the watchdog should consider the child to be doing monitored work
+// (either a backup data phase or a retention phase). Used to latch
+// reached_data_phase_ so the pre-data snapshot-stall guard does not fire on a
+// legitimately long gc/repack.
+static bool is_monitored_work_phase(const std::string& phase) {
+  return is_backup_data_phase(phase) || is_retention_phase(phase);
+}
+
 static bool is_backup_activity_without_bytes(const std::vector<std::string>& parts,
                                              const std::string& phase) {
   // STATS2 only proves liveness during an active data-phase backup. Pre-snapshot
@@ -3268,11 +3290,19 @@ static void parse_telemetry_line(MachineTelemetryState& mt, const std::vector<st
 }
 
 static void update_activity_from_telemetry(const MachineTelemetryState& mt) {
-  g_activity.bytesProcessed = mt.currentBytes;
-  g_activity.bytesTotal = mt.totalBytes;
-  g_activity.avgBps = mt.avgBps;
-  g_activity.winBps = mt.winBps;
-  g_activity.etaSec = mt.etaSec;
+  // Retention/repack phases reuse PROGRESS purely as a liveness heartbeat: its
+  // "bytes" are really record/file counters, and gc/repack never emit STATS2, so
+  // avgBps/winBps/etaSec would otherwise carry the PRIOR backup's now-stale
+  // values (the frozen "~60 h left"). Present cleanup as byte-less, speed-less,
+  // ETA-less work; the phase label is what tells the operator what is happening.
+  // The watchdog reads the raw MachineTelemetryState (not g_activity), so zeroing
+  // these display fields does not affect stall detection.
+  const bool retentionPhase = is_retention_phase(mt.phase);
+  g_activity.bytesProcessed = retentionPhase ? 0 : mt.currentBytes;
+  g_activity.bytesTotal = retentionPhase ? 0 : mt.totalBytes;
+  g_activity.avgBps = retentionPhase ? 0 : mt.avgBps;
+  g_activity.winBps = retentionPhase ? 0 : mt.winBps;
+  g_activity.etaSec = retentionPhase ? 0 : mt.etaSec;
   g_activity.elapsedSec = mt.elapsedSec;
   g_activity.phase = mt.phase.empty() ? "running" : mt.phase;
   g_activity.lastError = mt.lastError;
@@ -3570,7 +3600,7 @@ static void run_scheduled_plan_worker(ScheduledPlan p) {
   post_activity_event("backup", "running", "starting", planName, volume, 0, 0);
   MachineTelemetryState mt;
   std::vector<std::wstring> args{
-      L"backup", L"--repo", p.repo, L"--plan", widen_utf8(p.name), L"--telemetry"};
+      L"backup", L"--repo", p.repo, L"--plan", widen_utf8(p.name), L"--telemetry", L"--gc-after"};
   args.push_back(L"--vss-provider");
   args.push_back(L"microsoft");
   args.push_back(L"--vss-timeout-sec");
@@ -3593,7 +3623,7 @@ static void run_scheduled_plan_worker(ScheduledPlan p) {
           if (line.empty()) return;
           auto parts = split_tabs(line);
           parse_telemetry_line(mt, parts);
-          wd.on_progress(mt.currentBytes, is_backup_data_phase(mt.phase), mt.phase,
+          wd.on_progress(mt.currentBytes, is_monitored_work_phase(mt.phase), mt.phase,
                          is_backup_activity_without_bytes(parts, mt.phase));
           {
             std::lock_guard<std::mutex> lock(g_activityMtx);
@@ -3822,7 +3852,7 @@ static void run_plan_run_worker(std::wstring repo, std::string planName) {
   if (!create_pause_events(pauseToken)) pauseToken.clear();
   MachineTelemetryState mt;
   std::vector<std::wstring> args{
-      L"backup", L"--repo", repo, L"--plan", widen_utf8(planNameCopy), L"--telemetry"};
+      L"backup", L"--repo", repo, L"--plan", widen_utf8(planNameCopy), L"--telemetry", L"--gc-after"};
   args.push_back(L"--vss-provider");
   args.push_back(L"microsoft");
   args.push_back(L"--vss-timeout-sec");
@@ -3843,7 +3873,7 @@ static void run_plan_run_worker(std::wstring repo, std::string planName) {
           if (line.empty()) return;
           auto parts = split_tabs(line);
           parse_telemetry_line(mt, parts);
-          wd.on_progress(mt.currentBytes, is_backup_data_phase(mt.phase), mt.phase,
+          wd.on_progress(mt.currentBytes, is_monitored_work_phase(mt.phase), mt.phase,
                          is_backup_activity_without_bytes(parts, mt.phase));
           {
             std::lock_guard<std::mutex> lock(g_activityMtx);
@@ -4675,6 +4705,15 @@ static BsafeIpc::Message handle_request(const BsafeIpc::Message& req) {
     if (op == "backup") {
       wd = std::make_unique<bsafe::service::BackupProgressWatchdog>(
           load_backup_watchdog_config(), /*enable_snapshot_stall=*/true);
+    } else if (op == "gc" || op == "repack") {
+      // Retention/repack also gets a no-progress watchdog now that the CLI emits
+      // gc_*/repack_* phases + heartbeats (service forces --telemetry above). The
+      // first gc phase latches reached_data_phase_ almost immediately, so the
+      // snapshot-stall guard never fires on a healthy long GC; a truly wedged
+      // run (no heartbeat for the no-progress window) is still killed instead of
+      // sitting until the 2h operation timeout.
+      wd = std::make_unique<bsafe::service::BackupProgressWatchdog>(
+          load_backup_watchdog_config(), /*enable_snapshot_stall=*/false);
     }
     auto r = BsafeCore::RunBsafeStream(
         wargs,
@@ -4688,7 +4727,7 @@ static BsafeIpc::Message handle_request(const BsafeIpc::Message& req) {
           auto parts = split_tabs(line);
           parse_telemetry_line(mt, parts);
           if (wd) {
-            wd->on_progress(mt.currentBytes, is_backup_data_phase(mt.phase), mt.phase,
+            wd->on_progress(mt.currentBytes, is_monitored_work_phase(mt.phase), mt.phase,
                             is_backup_activity_without_bytes(parts, mt.phase));
           }
           if (!trackActivity) return;
@@ -6571,6 +6610,7 @@ static void try_push_manager_heartbeat_async() {
     std::string resp, err;
     if (post_json(server + "/api/heartbeat", body, resp, err, hdr)) {
       touch_manager_heartbeat_ok_tick();
+      maybe_run_manager_sync_from_response(server, apiKey, resp);
       std::string tok = json_field(resp, "agent_token");
       if (!tok.empty()) {
         // Audit follow-up: this is the legacy non-FSM write site. It
@@ -6590,6 +6630,82 @@ static void try_push_manager_heartbeat_async() {
       append_audit_log("license change: immediate manager heartbeat failed: " + err, BsafeStructuredLog::Level::Warn);
     }
   }).detach();
+}
+
+static std::vector<std::wstring> collect_repos_for_manager_sync() {
+  std::set<std::wstring> repos;
+  for (const auto& r : collect_destination_repos()) repos.insert(r);
+  {
+    std::lock_guard<std::mutex> lock(g_schedulerMtx);
+    repos.insert(g_knownScheduleRepos.begin(), g_knownScheduleRepos.end());
+  }
+  return std::vector<std::wstring>(repos.begin(), repos.end());
+}
+
+// Single-flight + throttle for manager status sync. A probe can arrive over
+// two independent channels (a WS {type:"sync_status"} frame and a one-shot
+// sync_status flag on an HTTP heartbeat response), and multiple operators /
+// browser tabs can each trigger a manager-side probe. Without a guard each
+// trigger would spawn a detached thread doing repo I/O (potentially over a
+// slow UNC share) and push duplicate reports. We allow at most one sync at a
+// time and ignore triggers that land within kMinManagerSyncIntervalMs of the
+// last completed sync (the persisted state is already fresh within that
+// window, and the manager dedupes reports by finished-time regardless).
+static std::atomic<bool> g_managerSyncInProgress{false};
+static std::atomic<ULONGLONG> g_lastManagerSyncTick{0};
+static constexpr ULONGLONG kMinManagerSyncIntervalMs = 5000;
+
+static void sync_manager_status(const std::string& server, const std::string& apiKey) {
+  if (g_stopping.load(std::memory_order_relaxed)) return;
+  if (server.empty() || apiKey.empty()) return;
+
+  std::string hdr = build_agent_header_bundle(apiKey);
+  std::string resp, err;
+  if (post_json(server + "/api/heartbeat", build_heartbeat_json(), resp, err, hdr))
+    touch_manager_heartbeat_ok_tick();
+
+  ActivityState snap;
+  {
+    std::lock_guard<std::mutex> lock(g_activityMtx);
+    snap = g_activity;
+  }
+  if (!snap.operation.empty() && snap.status == "running") {
+    post_activity_event(snap.operation, snap.status, snap.phase, snap.planName, "",
+                        snap.progressPct, snap.bytesProcessed, snap.lastError,
+                        snap.avgBps, snap.winBps, snap.etaSec, snap.elapsedSec);
+  }
+
+  const int pushed = BsafeCore::PushLastRunReportsForRepos(collect_repos_for_manager_sync());
+  append_audit_log("manager status sync: last_run_reports=" + std::to_string(pushed));
+}
+
+static void sync_manager_status_async(std::string server, std::string apiKey) {
+  if (g_stopping.load(std::memory_order_relaxed)) return;
+  if (server.empty() || apiKey.empty()) return;
+
+  const ULONGLONG now = GetTickCount64();
+  const ULONGLONG last = g_lastManagerSyncTick.load(std::memory_order_relaxed);
+  if (last != 0 && now - last < kMinManagerSyncIntervalMs) return;
+
+  bool expected = false;
+  if (!g_managerSyncInProgress.compare_exchange_strong(expected, true,
+                                                       std::memory_order_acq_rel)) {
+    return;  // a sync is already running; it captures current state for us
+  }
+
+  std::thread([server = std::move(server), apiKey = std::move(apiKey)]() {
+    sync_manager_status(server, apiKey);
+    g_lastManagerSyncTick.store(GetTickCount64(), std::memory_order_relaxed);
+    g_managerSyncInProgress.store(false, std::memory_order_release);
+  }).detach();
+}
+
+static void maybe_run_manager_sync_from_response(const std::string& server,
+                                               const std::string& apiKey,
+                                               const std::string& responseBody) {
+  std::string flag = trim_copy(json_field(responseBody, "sync_status"));
+  if (flag != "true" && flag != "1") return;
+  sync_manager_status_async(server, apiKey);
 }
 
 static std::vector<std::string> parse_json_array_items(const std::string& json) {
@@ -6944,6 +7060,12 @@ static void execute_remote_command_worker(std::string cmdId, std::string command
   if (op == "backup") {
     wd = std::make_unique<bsafe::service::BackupProgressWatchdog>(
         load_backup_watchdog_config(), /*enable_snapshot_stall=*/true);
+  } else if (op == "gc" || op == "repack") {
+    // See run_cli: retention/repack gets a no-progress watchdog driven by the
+    // gc_*/repack_* telemetry so a wedged remote cleanup is killed instead of
+    // hanging until the operation timeout.
+    wd = std::make_unique<bsafe::service::BackupProgressWatchdog>(
+        load_backup_watchdog_config(), /*enable_snapshot_stall=*/false);
   }
   auto r = BsafeCore::RunBsafeStream(
       wargs,
@@ -6954,7 +7076,7 @@ static void execute_remote_command_worker(std::string cmdId, std::string command
         auto parts = split_tabs(line);
         parse_telemetry_line(mt, parts);
         if (wd) {
-          wd->on_progress(mt.currentBytes, is_backup_data_phase(mt.phase), mt.phase,
+          wd->on_progress(mt.currentBytes, is_monitored_work_phase(mt.phase), mt.phase,
                           is_backup_activity_without_bytes(parts, mt.phase));
         }
         if (!trackActivity) return;
@@ -7330,6 +7452,8 @@ static bool ws_agent_loop(const std::string& server, const std::string& apiKey) 
         } else if (type == "ping") {
           std::lock_guard<std::mutex> lock(wsSendMtx);
           ws_send_text(hWs, "{\"type\":\"pong\"}");
+        } else if (type == "sync_status") {
+          sync_manager_status_async(server, apiKey);
         }
       }
     } else if (err == ERROR_WINHTTP_TIMEOUT) {
@@ -7388,6 +7512,7 @@ static void agent_comm_loop() {
           touch_manager_heartbeat_ok_tick();
         else
           set_manager_comm_error(err);
+        maybe_run_manager_sync_from_response(server, apiKey, resp);
 
         int wsRetry = 0;
         for (; wsRetry < kWsRetryMax && !g_stopping.load(); ++wsRetry) {
@@ -7425,6 +7550,7 @@ static void agent_comm_loop() {
         if (hb.ok) {
           reachable = true;
           touch_manager_heartbeat_ok_tick();
+          maybe_run_manager_sync_from_response(server, apiKey, hb.response_body);
         } else {
           append_audit_log("agent_comm heartbeat failed: " + hb.err,
                            BsafeStructuredLog::Level::Warn);
@@ -7478,6 +7604,7 @@ static void agent_comm_loop() {
           if (hb2.ok) {
             reachable = true;
             touch_manager_heartbeat_ok_tick();
+            maybe_run_manager_sync_from_response(server, apiKey, hb2.response_body);
           } else {
             append_audit_log(
                 "agent_comm: bootstrap retry after server-no-record clear also failed: " +

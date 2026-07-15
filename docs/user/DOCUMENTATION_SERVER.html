@@ -196,7 +196,7 @@ https://localhost:8443/
 
 # Default login: admin / bsafe
 # You will be prompted to change the password on first login.</code></pre>
-    <p>The dashboard shows registered agents, machine status, recent operations, success/failure counts, and warnings. Auto-refreshes every 10 seconds. Admin users can manage other users from the Users tab.</p>
+    <p>The dashboard shows registered agents, machine status, recent operations, success/failure counts, and warnings. Auto-refreshes every 10 seconds. When it opens, operators also trigger a one-time <strong>fleet status probe</strong> that asks every connected agent to push its latest heartbeat, live activity, and last backup result, so the view is current immediately instead of waiting for the next scheduled heartbeat. Admin users can manage other users from the Users tab.</p>
 
     <p><strong>That's it.</strong> Every backup, restore, verify, gc, and repack operation on configured agents will automatically push reports to the server.</p>
     <p><strong>Operator guide:</strong> Recover tab (including snapshot tables with <strong>Source size</strong> and <strong>Backup size</strong>), remote filesystem browse, manifest catalog, and Commands are documented for end users in <a href="USER_MANAGER_RECOVER_REMOTE.html"><code>USER_MANAGER_RECOVER_REMOTE.html</code></a>. Integrators: tab-separated <code>ENTRY</code> / <code>DISK</code> / <code>VOL</code> formats are specified in <a href="../developer/bsafe/REPO_SNAPSHOT_AND_SIZE_REPORTING.html"><code>docs/developer/bsafe/REPO_SNAPSHOT_AND_SIZE_REPORTING.html</code></a>.</p>
@@ -434,7 +434,7 @@ Dashboard server configured.
       <h3>Header bar</h3>
       <p>The header shows: BSAFE Dashboard title, version, last refresh time, Dashboard/Users tab buttons, current user (username and role), and a Logout button. All timestamps in the dashboard use the browser's locale for human-readable formatting (e.g. "2/17/2026, 2:58:49 PM" instead of raw ISO).</p>
 
-      <p>The dashboard auto-refreshes every 10 seconds.</p>
+      <p>The dashboard auto-refreshes every 10 seconds. On open (and via the operator "probe" action) the Manager nudges every registered agent to push a fresh heartbeat, current activity, and its last backup result. WebSocket-connected agents respond immediately; poll-only agents respond on their next heartbeat. This makes agent cards show the latest "Last: backup success/failure" without waiting for a scheduled report. The probe is debounced so multiple open browser tabs do not repeatedly hammer the fleet.</p>
     </section>
 
     <hr>
@@ -455,7 +455,8 @@ Dashboard server configured.
       </table>
 
       <h3>POST /api/report</h3>
-      <p>Push a terminal operation report. Called synchronously by <code>bsafe.exe</code> after each backup, restore, verify, gc, and repack when Manager URL and Connection Key are configured. The service may also push a report when it records a watchdog-killed backup the child never finished reporting. This endpoint populates the dashboard Reports tab and success/failure counters.</p>
+      <p>Push a terminal operation report. Called synchronously by <code>bsafe.exe</code> after each backup, restore, verify, gc, and repack when Manager URL and Connection Key are configured. The service may also push a report when it records a watchdog-killed backup the child never finished reporting, or when re-pushing the last stored result during a fleet status probe. This endpoint populates the dashboard Reports tab and success/failure counters.</p>
+      <p><strong>Duplicate-safe.</strong> Reports are identified by the combination of machine, operation, plan name, and finish time. Pushing a report that matches an existing one <em>replaces</em> it in place instead of adding a duplicate row, so a status probe that re-sends the last result does not clutter the Reports tab.</p>
       <table>
         <thead><tr><th>Detail</th><th>Value</th></tr></thead>
         <tbody>
@@ -521,7 +522,7 @@ Dashboard server configured.
 
       <h3>POST /api/heartbeat</h3>
       <p>Periodic liveness and license snapshot from the agent service. Preferred transport is WebSocket <code>/ws/agent</code>; HTTP fallback uses this endpoint.</p>
-      <p>JSON includes <code>machine</code>, <code>label</code>, <code>version</code>, <code>os</code>, <code>uptime_sec</code>, <code>licensed</code>, <code>license_state</code>, <code>license_plan</code>, <code>license_plan_id</code>, <code>protocol_version</code>, optional <code>activity_status</code> and in-run activity fields. Response includes <code>agent_token</code> when enrolling.</p>
+      <p>JSON includes <code>machine</code>, <code>label</code>, <code>version</code>, <code>os</code>, <code>uptime_sec</code>, <code>licensed</code>, <code>license_state</code>, <code>license_plan</code>, <code>license_plan_id</code>, <code>protocol_version</code>, optional <code>activity_status</code> and in-run activity fields. Response includes <code>agent_token</code> when enrolling, and may include a one-shot <code>sync_status: true</code> flag that asks a poll-only agent to push a fresh heartbeat, activity, and last backup report on receipt (this is how the dashboard fleet probe reaches agents that are not on a live WebSocket).</p>
 
       <h3>POST /api/activity</h3>
       <p>Live operation progress from <code>bsafe_service.exe</code> during scheduled, manual, and remote runs. Not persisted as historical reports; use <code>/api/report</code> for terminal results. JSON includes <code>operation</code>, <code>status</code>, <code>machine</code>, <code>plan_name</code>, <code>phase</code>, <code>progress_pct</code>, <code>bytes_processed</code>, <code>timestamp</code>, and optional <code>volume</code>, throughput, ETA, elapsed, and <code>error</code> fields.</p>
@@ -534,6 +535,9 @@ Dashboard server configured.
 
       <h3>GET /api/agents</h3>
       <p>Returns all registered agents as a JSON array. Requires a valid user session (used by the dashboard).</p>
+
+      <h3>POST /api/fleet/probe</h3>
+      <p>Asks every registered agent to push a fresh heartbeat, current activity, and its last backup result. Requires a valid user session with operator role or higher (403 otherwise). WebSocket-connected agents are signaled immediately; poll-only agents are flagged to sync on their next heartbeat. Response: <code>{"status":"ok","machines":N,"ws_pushed":N,"http_flagged":N}</code>. The dashboard calls this automatically (debounced) when it opens; operators can also trigger it explicitly.</p>
 
       <h3>Plan-aware command routing</h3>
       <p>Remote commands are scoped by <code>machine + plan_name</code>. Dashboard requests can pass <code>plan_name</code> to target one plan on a client with multiple plans. Agent polling also supports plan scope through <code>X-Plan</code> header or <code>?plan=...</code> query parameter.</p>
@@ -673,6 +677,7 @@ bsafe.exe backup --repo E:\backups --volume C:
         <li>For self-signed Manager certificates, enable <strong>Do not verify Manager TLS certificate</strong> on the agent Manage tab (sets <code>ManagerSkipCertVerify=1</code>).</li>
         <li>Run a backup and check agent logs for <code>report push to /api/report rejected</code> or <code>manager report push skipped</code>.</li>
         <li>Confirm local report files exist under <code>&lt;repo&gt;\reports\</code> (proves the operation completed locally even if Manager push failed).</li>
+        <li>Reopen the dashboard (or use the operator probe): this asks each agent to re-push its last stored result. If the agent is reachable but a past push failed, the probe backfills the Reports tab. A re-pushed report replaces the matching row rather than duplicating it.</li>
       </ol>
       <p>See also <a href="../developer/protocol/HTTP_REMOTE_PROTOCOL.html">HTTP remote protocol</a> for the full agent/Manager contract.</p>
 

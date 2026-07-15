@@ -13,6 +13,22 @@ interface LicensingStorageInterface {
     public function getAccountOverview(string $userId): ?array;
     public function getUserMfaEnabled(string $userId): bool;
     public function setUserMfaEnabled(string $userId, bool $enabled, string $now): void;
+    /**
+     * MFA configuration for a user.
+     * @return array{email_enabled:bool,totp_enabled:bool,totp_secret:string,totp_backup_codes:array<int,string>}
+     *   totp_secret is the stored (encrypted-at-rest) value; empty when unset.
+     */
+    public function getUserMfa(string $userId): array;
+    /**
+     * Persist an authenticator (TOTP) secret and its enabled flag. When $enabled is true the
+     * implementation must disable email MFA (single primary MFA method per user).
+     * @param array<int,string> $backupCodeHashes password-hashed one-time recovery codes
+     */
+    public function setUserTotp(string $userId, string $secretEnc, bool $enabled, array $backupCodeHashes, string $now): void;
+    /** Replace the stored one-time backup code hashes (e.g. after consuming one). */
+    public function setUserTotpBackupCodes(string $userId, array $backupCodeHashes, string $now): void;
+    /** Remove the authenticator secret, disable it, and clear backup codes. */
+    public function disableUserTotp(string $userId, string $now): void;
     /** True if user must set a new password on next login (e.g. created with temp password). */
     public function getUserMustChangePassword(string $userId): bool;
     public function setUserMustChangePassword(string $userId, bool $must, string $now): void;

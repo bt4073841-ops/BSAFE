@@ -2960,6 +2960,20 @@ function upsertActivityLocal(act) {
 
 function upsertReportLocal(rep) {
   if (!rep || !rep.machine) return;
+  var plan = normalizePlanName(rep.plan_name || 'default');
+  var finished = String(rep.finished || '');
+  if (finished) {
+    for (var i = 0; i < reports.length; i++) {
+      var r = reports[i];
+      if (r.machine === rep.machine &&
+          String(r.operation || '').toLowerCase() === String(rep.operation || '').toLowerCase() &&
+          normalizePlanName(r.plan_name) === plan &&
+          String(r.finished || '') === finished) {
+        reports[i] = rep;
+        return;
+      }
+    }
+  }
   reports.unshift(rep);
   if (reports.length > 600) reports.length = 600;
 }
@@ -3188,7 +3202,8 @@ function safePortalBaseUrl(raw, fallback) {
   var candidate = String(raw || '').trim() || String(fallback || '').trim();
   if (!candidate) return '';
   try {
-    var u = new URL(candidate, window.location.href);
+)_BE2_" +
+  R"_BE3_(    var u = new URL(candidate, window.location.href);
     var h = String(u.hostname || '').toLowerCase();
     var local = h === 'localhost' || h === '127.0.0.1' || h === '::1' || h === '[::1]';
     if (u.protocol !== 'https:' && !(u.protocol === 'http:' && local)) return '';
@@ -3201,8 +3216,7 @@ function safePortalBaseUrl(raw, fallback) {
 
 function safePortalAccountUrl(raw, fallback) {
   var base = safePortalBaseUrl(raw, fallback);
-)_BE2_" +
-  R"_BE3_(  return base ? (base + '/account') : '';
+  return base ? (base + '/account') : '';
 }
 
 var FMT_TS_MONTH_EN = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
@@ -3305,6 +3319,47 @@ function fmtDur(s) {
   if (s < 60) return s + 's';
   if (s < 3600) return Math.floor(s / 60) + 'm ' + (s % 60) + 's';
   return Math.floor(s / 3600) + 'h ' + Math.floor((s % 3600) / 60) + 'm';
+}
+
+/**
+ * Human label for a telemetry phase. Retention (gc_*) and repack (repack_*)
+ * phases are mapped so operators see "Cleaning up..." instead of a cryptic raw
+ * token, matching the agent GUI.
+ */
+function phaseLabel(phase) {
+  var p = String(phase == null ? '' : phase).trim().toLowerCase();
+  if (!p) return '';
+  var map = {
+    gc_lock: 'Preparing cleanup', gc_scan: 'Cleaning up: scanning snapshots',
+    gc_liveset: 'Cleaning up: computing live data', gc_index: 'Cleaning up: rewriting index',
+    gc_packs: 'Cleaning up: removing old data', gc_manifests: 'Cleaning up: removing old snapshots',
+    gc_finalize: 'Cleaning up: finalizing', seal: 'Finalizing', commit: 'Committing',
+    repo_lock: 'Preparing'
+  };
+  if (map[p]) return map[p];
+  if (p.indexOf('gc_') === 0) return 'Cleaning up (retention)';
+  if (p.indexOf('repack_') === 0) return 'Repacking';
+  return phase;
+}
+
+/**
+ * An ETA is only meaningful while bytes are actively streaming. Flush/finalize
+ * (seal, commit) and retention/repack phases hold the byte counter flat, so the
+ * last-computed ETA there is stale and balloons to tens of hours - the "stuck at
+ * ~60 h" symptom. Suppress the ETA for those phases.
+ */
+function phaseShowsEta(phase) {
+  var p = String(phase == null ? '' : phase).trim().toLowerCase();
+  return p.indexOf('backup_data') === 0 || p === 'disk_raw' || p === 'disk_raw_volume' || p === 'restore';
+}
+
+/** Format an ETA in seconds, suppressing absurd (stale) values. Returns '' if not shown. */
+function fmtEta(sec, phase) {
+  var s = parseInt(sec || 0, 10);
+  if (!(s > 0)) return '';
+  if (!phaseShowsEta(phase)) return '';
+  if (s > 14 * 24 * 3600) return ''; // sanity cap: nothing legitimately shows > 14 days
+  return fmtDur(s) + ' left';
 }
 
 // ---------------------------------------------------------------------------
@@ -3490,7 +3545,8 @@ function runForM(m, p) {
   var pn = normalizePlanName(p);
   return activities.find(function (a) { return a.machine === m && (!p || normalizePlanName(a.plan_name) === pn) && a.status === 'running'; });
 }
-function cardBorder(m, p) {
+)_BE3_" +
+  R"_BE4_(function cardBorder(m, p) {
   p = p || '';
   var run = runForM(m, p);
   if (run) return 'mc-running';
@@ -3541,8 +3597,7 @@ function agentHeartbeatState(a) {
   if (!a.last_seen) return 'never';
   var d = new Date(a.last_seen);
   if (isNaN(d)) return 'never';
-)_BE3_" +
-  R"_BE4_(  var age = Date.now() - d.getTime();
+  var age = Date.now() - d.getTime();
   if (age < 90000) return 'online';
   if (age < 300000) return 'stale';
   return 'offline';
@@ -3784,7 +3839,8 @@ async function clearFleetAlerts() {
   var alertCount = agentLogs.filter(function (l) { return l.level === 'warning' || l.level === 'error'; }).length;
   if (!alertCount) return;
   if (!confirm('Clear all ' + alertCount + ' visible agent backup and retention alerts?')) return;
-  var btn = document.getElementById('clearFleetAlertsBtn');
+)_BE4_" +
+  R"_BE5_(  var btn = document.getElementById('clearFleetAlertsBtn');
   var msg = document.getElementById('fleetAlertsMsg');
   if (btn) { btn.disabled = true; btn.textContent = 'Clearing...'; }
   if (msg) msg.textContent = '';
@@ -3830,8 +3886,7 @@ function renderAgents() {
       : ('License: ' + licenseState.toUpperCase());
     var machineSafe = jsAttrString(a.machine);
     var planSafe = jsAttrString(plan);
-)_BE4_" +
-  R"_BE5_(    var dc = run ? 'dot-pulse' : lb ? dot(lb.result) : (hb === 'online' ? 'dot-green' : hb === 'stale' ? 'dot-yellow' : 'dot-gray');
+    var dc = run ? 'dot-pulse' : lb ? dot(lb.result) : (hb === 'online' ? 'dot-green' : hb === 'stale' ? 'dot-yellow' : 'dot-gray');
     var bc = run ? 'mc-running' : cardBorder(a.machine, plan);
     var agKey = a.machine + '||' + plan;
     var chk = '';
@@ -3947,7 +4002,7 @@ function renderActivity() {
     return '<div class="activity-card" style="cursor:pointer" onclick="openMachine(\'' + machineSafe + '\',\'' + planSafe + '\')"><div class="dot ' + dc + '"></div><div class="info"><div class="name">'
       + escHtml(a.machine) + ' / ' + escHtml(a.plan_name || 'default') + '<span class="op-badge ' + oc + '">' + escHtml(a.operation) + ' ' + escHtml(a.status) + '</span></div>'
       + (a.volume ? '<div class="detail">Volume: ' + escHtml(a.volume) + '</div>' : '')
-      + (a.phase ? '<div class="detail">Phase: ' + escHtml(a.phase) + '</div>' : '')
+      + (a.phase ? '<div class="detail">Phase: ' + escHtml(phaseLabel(a.phase)) + '</div>' : '')
       + (a.bytes_processed ? '<div class="detail">Processed: ' + fmtSize(a.bytes_processed) + '</div>' : '')
       + '<div class="detail">' + fmtTs(a.timestamp) + '</div>' + prog + err + '</div></div>';
   }).join('');
@@ -4015,7 +4070,8 @@ function summarizeLogItem(item) {
     else                                summary = opLabel + ' ' + escHtml(status) + '.';
   } else if (item.source === 'command') {
     if (status === 'success' || status === 'completed') summary = 'Command completed.';
-    else if (status === 'failed' || status === 'failure') summary = 'Command failed.';
+)_BE5_" +
+  R"_BE6_(    else if (status === 'failed' || status === 'failure') summary = 'Command failed.';
     else summary = 'Command ' + escHtml(status) + '.';
   } else if (item.source === 'agent_log') {
     var et = item._eventType || '';
@@ -4062,8 +4118,7 @@ function buildMachineLogItems() {
   for (var i = 0; i < machineCommands.length; i++) {
     var c = machineCommands[i];
     if (c.machine !== m) continue;
-)_BE5_" +
-  R"_BE6_(    if (pRaw && normalizePlanName(c.plan_name) !== p) continue;
+    if (pRaw && normalizePlanName(c.plan_name) !== p) continue;
     var msg = (c.command || 'command') + ' ' + (c.status || '');
     if (c.args) msg += ' args=' + c.args;
     if (c.result) msg += ' result=' + c.result;
@@ -4347,7 +4402,8 @@ var bkWizardStep = 0;
 var cachedDestinations = [];
 var planVolumes = [];
 var editingPlanName = '';
-/** When opening Edit Plan from the list, select this repo in planDest after locations load. */
+)_BE6_" +
+  R"_BE7_(/** When opening Edit Plan from the list, select this repo in planDest after locations load. */
 var pendingPlanEditRepo = '';
 var bkPlanEncryptHooked = false;
 var bkPlanDraftTimer = null;
@@ -4398,8 +4454,7 @@ function clearPlanFormDraft() {
   var key = bkPlanDraftStorageKey();
   if (!key || typeof sessionStorage === 'undefined') return;
   try {
-)_BE6_" +
-  R"_BE7_(    sessionStorage.removeItem(key);
+    sessionStorage.removeItem(key);
   } catch (_) {}
 }
 
@@ -4718,7 +4773,8 @@ function bkPreparePlanFormPanel() {
     loadPlanDiskVolumes();
     bkWizardUpdateFooter();
   });
-  var sel = document.getElementById('planDest');
+)_BE7_" +
+  R"_BE8_(  var sel = document.getElementById('planDest');
   if (sel && !sel._bkFooterHook) {
     sel._bkFooterHook = true;
     sel.addEventListener('change', function () {
@@ -4789,8 +4845,7 @@ function bkWizardUpdateCrumb() {
   }
   var parts = [link(0, 'Start')];
   parts.push(sep);
-)_BE7_" +
-  R"_BE8_(  parts.push(bkWizardStep === 1 ? cur('Where') : link(1, 'Where'));
+  parts.push(bkWizardStep === 1 ? cur('Where') : link(1, 'Where'));
   parts.push(sep);
   parts.push(bkWizardStep === 2 ? cur('What') : link(2, 'What'));
   parts.push(sep);
@@ -5109,7 +5164,8 @@ async function loadDestTab() {
   var parsed = ipcDataArray(r);
   cachedDestinations = parsed;
   if (!parsed.length) {
-    el.innerHTML = '<span class="detail" style="color:var(--muted)">No destinations yet. Add one below.</span>';
+)_BE8_" +
+  R"_BE9_(    el.innerHTML = '<span class="detail" style="color:var(--muted)">No destinations yet. Add one below.</span>';
     return;
   }
   var h = '<table><thead><tr><th>Name</th><th>Path</th><th>Actions</th></tr></thead><tbody>';
@@ -5150,8 +5206,7 @@ async function editDestTab(name, path) {
 function clearDestTabForm() {
   var ids = ['destTabName', 'destTabRepo', 'destTabUser', 'destTabPass', 'destTabEncrypt'];
   for (var i = 0; i < ids.length; i++) { var e = document.getElementById(ids[i]); if (e) e.value = ''; }
-)_BE8_" +
-  R"_BE9_(  var t = document.getElementById('destTabFormTitle'); if (t) t.textContent = 'Add or edit a destination';
+  var t = document.getElementById('destTabFormTitle'); if (t) t.textContent = 'Add or edit a destination';
   var m = document.getElementById('destTabMsg'); if (m) m.innerHTML = '';
 }
 
@@ -5406,7 +5461,8 @@ async function loadRemotePlans() {
       var pn = p.name || p.planName || p.plan_name || 'default';
       var pnSafe = jsAttrString(pn);
       var rowRepo = String(p._queriedRepo || p.repo || '').trim();
-      var rowRepoSafe = jsAttrString(rowRepo);
+)_BE9_" +
+  R"_BE10_(      var rowRepoSafe = jsAttrString(rowRepo);
       h += '<tr>';
       if (multiRepo) {
         h += '<td style="font-size:.78rem;word-break:break-all;max-width:14rem">' + escHtml(rowRepo) + '</td>';
@@ -5453,8 +5509,7 @@ async function runPlanByName(name, repoOpt) {
     repo = eff.repo;
   }
   var r = await agentIpc('plan_run', { repo: repo, name: name });
-)_BE9_" +
-  R"_BE10_(  showToast(r.ok ? 'Plan "' + name + '" started.' : ('Failed: ' + (r.error || r.message || '')), r.ok ? 'success' : 'error');
+  showToast(r.ok ? 'Plan "' + name + '" started.' : ('Failed: ' + (r.error || r.message || '')), r.ok ? 'success' : 'error');
 }
 
 function editPlanByName(name, repoForPlan) {
@@ -5745,7 +5800,8 @@ async function savePlan() {
   if (schedule) fields.scheduleTimeUtc = schedule;
   if (encrypt === '1') { fields.encrypt = '1'; fields.password = encPw; }
 
-  showSavePlanProgress(name, repo, isUpdate);
+)_BE10_" +
+  R"_BE11_(  showSavePlanProgress(name, repo, isUpdate);
   var r;
   try {
     r = await agentIpc(verb, fields);
@@ -5796,8 +5852,7 @@ async function pauseRemoteBackup() {
 
 async function resumeRemoteBackup() {
   var r = await agentIpc('backup_resume');
-)_BE10_" +
-  R"_BE11_(  var el = document.getElementById('backupMsg');
+  var el = document.getElementById('backupMsg');
   if (!el) return;
   el.innerHTML = r.ok ? '<div class="msg-ok">Resume requested.</div>' : '<div class="msg-err">' + escHtml(r.error || r.message || 'Failed') + '</div>';
 }
@@ -6098,7 +6153,8 @@ function remoteFsRenderBstSearchResults(items) {
     if (!full) continue;
     var name = it.name || agentFsBaseName(full) || 'bsafe.bst';
     var fe = encodeURIComponent(full);
-    var ne = encodeURIComponent(name);
+)_BE11_" +
+  R"_BE12_(    var ne = encodeURIComponent(name);
     h += '<tr class="remote-fs-row" data-full="' + fe + '" data-name="' + ne + '" data-type="file">';
     h += '<td>&#128196; ' + escHtml(name) + '</td>';
     h += '<td style="word-break:break-all">' + escHtml(full) + '</td>';
@@ -6150,8 +6206,7 @@ async function remoteFsFindBst() {
   if (msgEl) msgEl.innerHTML = '<span class="detail" style="color:var(--muted)">' + items.length + ' match(es) for bsafe.bst / bsafe.bse under ' + escHtml(underLabel) + '.</span>';
 }
 
-)_BE11_" +
-  R"_BE12_(function remoteFsRenderTable(items) {
+function remoteFsRenderTable(items) {
   var wrap = document.getElementById('remoteFsTableWrap');
   if (!wrap) return;
   if (!items.length) {
@@ -6452,7 +6507,8 @@ function ensureManifestBrowseDelegate() {
     if (type !== 'dir') return;
     var path = decodeURIComponent(tr.getAttribute('data-path') || '');
     recoverManifestBrowsePath = path;
-    recoverBrowseSelected = null;
+)_BE12_" +
+  R"_BE13_(    recoverBrowseSelected = null;
     syncManifestPathUi();
     refreshManifestBrowse();
   });
@@ -6505,8 +6561,7 @@ async function refreshManifestBrowse() {
 }
 
 function renderManifestBrowseTable() {
-)_BE12_" +
-  R"_BE13_(  var wrap = document.getElementById('manifestBrowseContent');
+  var wrap = document.getElementById('manifestBrowseContent');
   if (!wrap) return;
   var filtEl = document.getElementById('manifestFilterBox');
   var filt = (filtEl && filtEl.value || '').trim().toLowerCase();
@@ -6738,7 +6793,8 @@ async function loadRemoteEmailConfig() {
   if (!r.ok) { if (msgEl) msgEl.innerHTML = '<div class="msg-err">' + escHtml(r.error || 'Failed') + '</div>'; return; }
   var f = r.fields || {};
   var setVal = function (id, val) { var el = document.getElementById(id); if (el) el.value = val || ''; };
-  setVal('reportEmailTo', f.to);
+)_BE13_" +
+  R"_BE14_(  setVal('reportEmailTo', f.to);
   setVal('reportEmailFrom', f.from);
   setVal('reportSmtpHost', f.smtpHost);
   setVal('reportSmtpPort', f.smtpPort || '587');
@@ -6779,8 +6835,7 @@ async function saveRemoteEmailConfig() {
     payload.oauthClientSecret = (document.getElementById('reportOAuthClientSecret').value || '').trim();
     payload.oauthTenantId = (document.getElementById('reportOAuthTenantId').value || '').trim();
   } else {
-)_BE13_" +
-  R"_BE14_(    payload.smtpPassword = (document.getElementById('reportSmtpPass').value || '').trim();
+    payload.smtpPassword = (document.getElementById('reportSmtpPass').value || '').trim();
   }
   var r = await agentIpc('report_email_set', payload);
   if (msgEl) msgEl.innerHTML = r.ok ? '<div class="msg-ok">Email config saved to agent.</div>' : '<div class="msg-err">' + escHtml(r.error || r.message || 'Failed') + '</div>';
@@ -6907,12 +6962,12 @@ function renderMachinePanel() {
     live = '<div style="padding:12px;background:rgba(34,197,94,.06);border:1px solid var(--green);border-radius:8px">'
       + '<div style="font-weight:600;color:var(--green);font-size:.9rem">' + escHtml(String(run.operation || '').toUpperCase()) + ' in progress</div>'
       + (run.volume ? '<div class="detail">Volume: ' + escHtml(run.volume) + '</div>' : '')
-      + (run.phase ? '<div class="detail">Phase: ' + escHtml(run.phase) + '</div>' : '')
+      + (run.phase ? '<div class="detail">Phase: ' + escHtml(phaseLabel(run.phase)) + '</div>' : '')
       + (run.bytes_processed ? '<div class="detail">Processed: ' + fmtSize(run.bytes_processed) + '</div>' : '')
       + (run.avg_bps ? '<div class="detail">Avg speed: ' + fmtSize(run.avg_bps) + '/s</div>' : '')
       + (run.win_bps ? '<div class="detail">Current speed: ' + fmtSize(run.win_bps) + '/s</div>' : '')
-      + (run.eta_sec ? '<div class="detail">ETA: ' + escHtml(String(run.eta_sec)) + 's</div>' : '')
-      + (run.elapsed_sec ? '<div class="detail">Elapsed: ' + escHtml(String(run.elapsed_sec)) + 's</div>' : '')
+      + (fmtEta(run.eta_sec, run.phase) ? '<div class="detail">ETA: ' + escHtml(fmtEta(run.eta_sec, run.phase)) + '</div>' : '')
+      + (run.elapsed_sec ? '<div class="detail">Elapsed: ' + fmtDur(run.elapsed_sec) + '</div>' : '')
       + '<div class="detail">Started: ' + fmtTs(run.timestamp) + '</div>';
     if (run.progress_pct >= 0) {
       var rp = safeProgressWidthPct(run.progress_pct);
@@ -6928,9 +6983,10 @@ function renderMachinePanel() {
       var a = acts[i];
       var col = a.status === 'running' ? 'var(--green)' : a.status === 'success' ? 'var(--green)' : a.status === 'failure' ? 'var(--red)' : 'var(--muted)';
       var stats = ((a.win_bps || 0) > 0 || (a.avg_bps || 0) > 0) ? (' speed ' + fmtSize(a.win_bps || a.avg_bps) + '/s') : '';
-      var eta = (a.eta_sec || 0) > 0 ? (' eta ' + a.eta_sec + 's') : '';
+      var etaStr = fmtEta(a.eta_sec, a.phase);
+      var eta = etaStr ? (' eta ' + etaStr) : '';
       live += '<div class="detail" style="margin:.2rem 0"><span style="color:' + col + ';font-weight:600">' + escHtml(a.operation || 'op') + ' ' + escHtml(a.status || '') + '</span>'
-        + (a.phase ? (' - ' + escHtml(a.phase)) : '')
+        + (a.phase ? (' - ' + escHtml(phaseLabel(a.phase))) : '')
         + (a.volume ? (' [' + escHtml(a.volume) + ']') : '')
         + escHtml(stats) + escHtml(eta) + ' <span style="color:var(--muted)">(' + fmtTs(a.timestamp) + ')</span></div>';
     }
@@ -6950,7 +7006,8 @@ function renderMachinePanel() {
     b += '<span class="detail">Supports plan-only, machine-wide, and optional report purge modes.</span></div>';
     actionsEl.innerHTML = b;
   } else {
-    actionsEl.className = '';
+)_BE14_" +
+  R"_BE15_(    actionsEl.className = '';
     actionsEl.innerHTML = '';
   }
 
@@ -7000,8 +7057,7 @@ function formatCmdDeliveryMeta(c) {
   var a = Number((c && c.ack_count) || 0);
   var r = Number((c && c.result_count) || 0);
   var da = Number((c && c.dup_ack_count) || 0);
-)_BE14_" +
-  R"_BE15_(  var dr = Number((c && c.dup_result_count) || 0);
+  var dr = Number((c && c.dup_result_count) || 0);
   var s = 'Delivery ack ' + a + ' / result ' + r;
   if (da || dr) s += ' | dup ack ' + da + ' / dup result ' + dr;
   return s;
@@ -7294,7 +7350,8 @@ async function sendCmd() {
 }
 
 // ---------------------------------------------------------------------------
-// License commands
+)_BE15_" +
+  R"_BE16_(// License commands
 // ---------------------------------------------------------------------------
 function applyLicenseDontVerifyVisibilityFromSettings() {
   var row = document.getElementById('licDontVerifyRow');
@@ -7351,8 +7408,7 @@ function queueReportEmailGet() {
 
 function queueReportEmailSave() {
   var to = (document.getElementById('reportEmailTo').value || '').trim();
-)_BE15_" +
-  R"_BE16_(  var host = (document.getElementById('reportSmtpHost').value || '').trim();
+  var host = (document.getElementById('reportSmtpHost').value || '').trim();
   if (!to || !host) { reportEmailMsg('reportEmailMsg', '<div class="msg-err">Email To and SMTP host are required.</div>'); return; }
   var esc = function(s) { return String(s).replace(/\\/g, '\\\\').replace(/"/g, '\\"'); };
   var from = (document.getElementById('reportEmailFrom').value || '').trim();
@@ -7567,7 +7623,8 @@ function utcIsoToLocalInputValue(iso) {
 }
 
 function toUtcIsoFromLocalInput(v) {
-  if (!v) return '';
+)_BE16_" +
+  R"_BE17_(  if (!v) return '';
   var d = new Date(v);
   if (isNaN(d)) return '';
   return d.toISOString().replace(/\.\d{3}Z$/, 'Z');
@@ -7624,8 +7681,7 @@ function updateCmdArgsHint() {
     args.placeholder = 'e.g. --volume C: --no-transient';
     hint.textContent = 'Backup example: --volume C: --no-transient';
   } else if (op === 'restore') {
-)_BE16_" +
-  R"_BE17_(    args.placeholder = 'e.g. --manifest <path.bmf> --to C:\\RestoreTarget';
+    args.placeholder = 'e.g. --manifest <path.bmf> --to C:\\RestoreTarget';
     hint.textContent = 'Restore example: --manifest <file> --to <path> (adjust for your workflow).';
   } else if (op === 'license-activate') {
     args.placeholder = showLicenseDontVerifyUi
@@ -7835,7 +7891,8 @@ async function addGroupMember() {
   var machine = document.getElementById('newGroupMemberMachine').value.trim();
   if (!group || !machine) { umsg('Site and machine name are required.', 'err'); return; }
   var res = await api('POST', API + '/groups/memberships', { group: group, machine: machine });
-  if (!res.ok) { umsg(res.error || 'Could not move server to that site.', 'err'); return; }
+)_BE17_" +
+  R"_BE18_(  if (!res.ok) { umsg(res.error || 'Could not move server to that site.', 'err'); return; }
   umsg(isDefaultSiteName(group) ? 'Server moved back to Default.' : 'Server moved to site.', 'ok');
   loadGroups();
 }
@@ -7891,8 +7948,7 @@ function updateBulkBar() {
   var countEl = document.getElementById('bulkCount');
   if (!bar) return;
   if (selectedAgents.size === 0) {
-)_BE17_" +
-  R"_BE18_(    bar.style.display = 'none';
+    bar.style.display = 'none';
   } else {
     bar.style.display = '';
     if (countEl) countEl.textContent = selectedAgents.size + ' selected';
@@ -8162,7 +8218,8 @@ async function portalRevokeMachine(btn) {
       showToast(msg, 'error');
       return;
     }
-    showToast('Activation revoked on licensing server', 'success');
+)_BE18_" +
+  R"_BE19_(    showToast('Activation revoked on licensing server', 'success');
     await refreshPortalOverview();
   } catch (e) {
     showToast(e.message || 'Revoke failed', 'error');
@@ -8229,8 +8286,7 @@ async function refreshPortalOverview() {
   ov.innerHTML = '<div class="empty">Loading...</div>';
   var res = await api('GET', API + '/licensing/portal-overview');
   if (!res.ok) {
-)_BE18_" +
-  R"_BE19_(    ov.innerHTML = '<div class="empty">' + escHtml(res.error || 'Could not load overview') + '</div>';
+    ov.innerHTML = '<div class="empty">' + escHtml(res.error || 'Could not load overview') + '</div>';
     ov.dataset.sticky = '1';
     rebuildLicKeyPortalSelect();
     return;
@@ -8407,6 +8463,24 @@ async function refresh() {
   }
 }
 
+/** Ask every registered agent to push heartbeat, activity, and last backup status. */
+async function probeFleetStatus() {
+  if (!canOperateAgents()) return;
+  var info = document.getElementById('refreshInfo');
+  if (info) info.textContent = 'Probing agents for latest status...';
+  try {
+    var r = await api('POST', API + '/fleet/probe', {});
+    if (r.ok && info) {
+      var d = r.data || {};
+      var ws = d.ws_pushed != null ? d.ws_pushed : 0;
+      var http = d.http_flagged != null ? d.http_flagged : 0;
+      info.textContent = 'Probing ' + (d.machines || agents.length) + ' agent(s) (' + ws + ' live, ' + http + ' on next heartbeat)';
+    }
+  } catch (e) {
+    if (info) info.textContent = 'Probe failed: ' + (e.message || e);
+  }
+}
+
 // ---------------------------------------------------------------------------
 // Password toggle init
 // ---------------------------------------------------------------------------
@@ -8484,13 +8558,15 @@ function setupGlobalSearch() {
 
   setupGlobalSearch();
   setupDashboardMetricNav();
-  setupMachineOverviewCardNav();
+)_BE19_" +
+  R"_BE20_(  setupMachineOverviewCardNav();
   updateCmdArgsHint();
   initPwToggles();
   initDisplayLocaleControl();
   await checkSession();
   if (canOperateAgents()) loadSettings();
-  refresh();
+  await refresh();
+  if (canOperateAgents()) probeFleetStatus();
   // HTTP fallback only when dashboard WebSocket is down; live updates use WS push from the Manager process.
   setInterval(function () {
     if (dashWsReady) return;
@@ -8504,7 +8580,7 @@ function setupGlobalSearch() {
 
   dashWsConnect();
 })();
-)_BE19_";
+)_BE20_";
 
 static const std::string& get_embedded_static(const std::string& key) {
   static const std::unordered_map<std::string, const std::string*> m = {

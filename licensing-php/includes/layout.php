@@ -7,7 +7,11 @@
 if (!isset($basePath)) $basePath = '';
 $basePathSafe = htmlspecialchars($basePath, ENT_QUOTES, 'UTF-8');
 $nav = $activeNav ?? '';
-$showAdminNav = !empty($_SESSION['bsafe_admin_ok']);
+$portalAuth = $GLOBALS['bsafe_portal_auth'] ?? ['authenticated' => false, 'email' => '', 'isAdmin' => false];
+$portalLoggedIn = !empty($portalAuth['authenticated']);
+$portalEmail = (string) ($portalAuth['email'] ?? '');
+$portalIsAdmin = !empty($portalAuth['isAdmin']);
+$showAdminNav = $portalIsAdmin || !empty($_SESSION['bsafe_admin_ok']);
 $bsafePhpRoot = defined('BSAFE_PHP_ROOT') ? BSAFE_PHP_ROOT : dirname(__DIR__);
 $bsafeStoreForLayout = $GLOBALS['bsafe_store'] ?? null;
 if (is_object($bsafeStoreForLayout)) {
@@ -79,13 +83,13 @@ $link = function ($href, $label, $key) use ($basePath, $nav) {
     <?= $link('/store', 'Store', 'store') ?>
     <?= $link('/docs', 'Docs', 'docs') ?>
     <?= $link('/downloads', 'Downloads', 'downloads') ?>
-    <a href="<?= $basePathSafe ?>/login" id="nav-signin">Sign in</a>
-    <a href="<?= $basePathSafe ?>/support" id="nav-support"<?= $nav === 'support' ? ' class="nav-active"' : '' ?> style="display:none">Support</a>
-    <a href="<?= $basePathSafe ?>/account" id="nav-account"<?= $nav === 'account' ? ' class="nav-active"' : '' ?> style="display:none">Account</a>
-    <a href="#" id="nav-admin"<?= $nav === 'admin' ? ' class="nav-active"' : '' ?> style="display:none;min-width:4.2em;">Admin</a>
-    <span id="nav-user-email" class="nav-user" style="display:none" aria-label="Signed in as"></span>
-    <a href="<?= $basePathSafe ?>/alerts" id="nav-alerts" title="Alerts" style="display:none;position:relative" class="nav-alerts-link<?= $nav === 'alerts' ? ' nav-active' : '' ?>"><svg class="nav-alerts-icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg><span id="nav-alerts-badge" class="nav-alerts-badge hidden">0</span></a>
-    <a href="#" id="nav-logout" style="display:none">Sign out</a>
+    <a href="<?= $basePathSafe ?>/login" id="nav-signin"<?= $portalLoggedIn ? ' style="display:none"' : '' ?>>Sign in</a>
+    <a href="<?= $basePathSafe ?>/support" id="nav-support"<?= $nav === 'support' ? ' class="nav-active"' : '' ?><?= $portalLoggedIn ? '' : ' style="display:none"' ?>>Support</a>
+    <a href="<?= $basePathSafe ?>/account" id="nav-account"<?= $nav === 'account' ? ' class="nav-active"' : '' ?><?= $portalLoggedIn ? '' : ' style="display:none"' ?>>Account</a>
+    <a href="#" id="nav-admin"<?= $nav === 'admin' ? ' class="nav-active"' : '' ?><?= $portalIsAdmin ? '' : ' style="display:none;min-width:4.2em;visibility:hidden;pointer-events:none"' ?>>Admin</a>
+    <span id="nav-user-email" class="nav-user"<?= $portalLoggedIn && $portalEmail !== '' ? '' : ' style="display:none"' ?> aria-label="Signed in as"><?= $portalLoggedIn && $portalEmail !== '' ? htmlspecialchars($portalEmail, ENT_QUOTES, 'UTF-8') : '' ?></span>
+    <a href="<?= $basePathSafe ?>/alerts" id="nav-alerts" title="Alerts" class="nav-alerts-link<?= $nav === 'alerts' ? ' nav-active' : '' ?>" style="position:relative;<?= $portalLoggedIn ? '' : 'display:none;' ?>"><svg class="nav-alerts-icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg><span id="nav-alerts-badge" class="nav-alerts-badge hidden">0</span></a>
+    <a href="#" id="nav-logout"<?= $portalLoggedIn ? '' : ' style="display:none"' ?>>Sign out</a>
   </div>
 </nav>
 <div id="bsafe-toast-container" class="bsafe-toast-container" role="status" aria-live="polite" aria-label="Notification"></div>
@@ -137,7 +141,7 @@ window.BSAFE_BASE_PATH = <?= json_encode($basePath) ?>;
   }
 })();
 </script>
-<script<?= function_exists('bsafe_csp_nonce_attr') ? bsafe_csp_nonce_attr() : '' ?>>window.BSAFE_ADMIN = <?= $showAdminNav ? 'true' : 'false' ?>;</script>
+<script<?= function_exists('bsafe_csp_nonce_attr') ? bsafe_csp_nonce_attr() : '' ?>>window.BSAFE_ADMIN = <?= ($portalIsAdmin || $showAdminNav) ? 'true' : 'false' ?>;</script>
 <script<?= function_exists('bsafe_csp_nonce_attr') ? bsafe_csp_nonce_attr() : '' ?>>window.BSAFE_DEVELOPER_DOCS = <?= $showAdminNav ? 'true' : 'false' ?>;</script>
 <script<?= function_exists('bsafe_csp_nonce_attr') ? bsafe_csp_nonce_attr() : '' ?>>
 (function(){

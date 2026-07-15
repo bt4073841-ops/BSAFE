@@ -48,9 +48,5 @@ $bp = $basePath ?? '';
       <h3>Fleet management</h3>
       <p>Manage agents from BSAFE Manager: remote commands, heartbeat monitoring, and centralized control for growing deployments.</p>
     </div>
-    <div class="feature-card" style="border-style:dashed;opacity:.95">
-      <h3>On the roadmap</h3>
-      <p>Broader <strong>cloud storage</strong> integration is in the product plan: native object-storage destinations (for example S3-compatible and Azure Blob), clearer typed &quot;locations&quot; in the UI beyond a single path string, and stronger recovery-media support for provider-specific auth. Nothing here is a shipping promise or date; see <a href="<?= htmlspecialchars($bp, ENT_QUOTES, 'UTF-8') ?>/docs/agent">Documentation → Agent</a> for a short roadmap note.</p>
-    </div>
   </div>
 </div>

@@ -16,8 +16,23 @@ if (!function_exists('bsafe_request_is_https')) {
             return true;
         }
         $xfssl = strtolower(trim((string) ($_SERVER['HTTP_X_FORWARDED_SSL'] ?? '')));
+        if ($xfssl === 'on') {
+            return true;
+        }
+        $scheme = strtolower(trim((string) ($_SERVER['REQUEST_SCHEME'] ?? '')));
+        if ($scheme === 'https') {
+            return true;
+        }
+        $port = (int) ($_SERVER['SERVER_PORT'] ?? 0);
+        if ($port === 443) {
+            return true;
+        }
+        $cfVisitor = trim((string) ($_SERVER['HTTP_CF_VISITOR'] ?? ''));
+        if ($cfVisitor !== '' && stripos($cfVisitor, '"scheme":"https"') !== false) {
+            return true;
+        }
 
-        return $xfssl === 'on';
+        return false;
     }
 }
 

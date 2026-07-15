@@ -942,5 +942,6 @@ int cmd_plan_run(const Args& args) {
   runArgs.keepDays = p.keepDays;
   runArgs.keepLatest = p.keepLatest;
   runArgs.keepDaysExplicit = true;
+  runArgs.gcAfter = true;
   return cmd_backup(runArgs);
 }

@@ -3978,6 +3978,79 @@ static bool write_state_kind_lines(ServerState& st, const std::string& kind, con
   return write_jsonl_lines_atomic(unified_state_path(st), merged);
 }
 
+// Fleet status probe: when the dashboard opens (or an operator calls
+// POST /api/fleet/probe), nudge every registered agent to push heartbeat,
+// live activity, and persisted <last_run> reports. WS-connected agents get
+// an immediate {type:"sync_status"} frame; HTTP-polling agents are flagged
+// for a one-shot sync_status on their next heartbeat response.
+static std::mutex g_fleetProbeMtx;
+static std::unordered_set<std::string> g_fleetProbeHttpPending;
+static std::mutex g_fleetProbeDebounceMtx;
+static std::chrono::steady_clock::time_point g_fleetProbeLastDash =
+    std::chrono::steady_clock::time_point::min();
+static constexpr int kFleetProbeDashDebounceSec = 25;
+
+static std::vector<std::string> list_registered_agent_machines(ServerState& st) {
+  std::vector<std::string> out;
+  std::unordered_set<std::string> seen;
+  std::lock_guard<std::mutex> lock(st.mtx);
+  for (const auto& line : read_state_kind_lines(st, "agent")) {
+    std::string machine = trim_copy(jget_str(line, "machine"));
+    if (machine.empty() || iequals_ascii(machine, "unknown")) continue;
+    std::string key = ascii_lower_copy(machine);
+    if (!seen.insert(key).second) continue;
+    out.push_back(machine);
+  }
+  return out;
+}
+
+static bool fleet_probe_take_http_sync_flag(const std::string& machine) {
+  const std::string key = ascii_lower_copy(machine);
+  std::lock_guard<std::mutex> lock(g_fleetProbeMtx);
+  auto it = g_fleetProbeHttpPending.find(key);
+  if (it == g_fleetProbeHttpPending.end()) return false;
+  g_fleetProbeHttpPending.erase(it);
+  return true;
+}
+
+static std::string fleet_probe_agents(ServerState& st) {
+  const auto machines = list_registered_agent_machines(st);
+  uint32_t wsPushed = 0;
+  uint32_t httpFlagged = 0;
+  {
+    std::lock_guard<std::mutex> lock(g_fleetProbeMtx);
+    g_fleetProbeHttpPending.clear();
+    for (const auto& machine : machines) {
+      if (ws_push_to_machine(machine, "{\"type\":\"sync_status\"}")) {
+        wsPushed++;
+      } else {
+        g_fleetProbeHttpPending.insert(ascii_lower_copy(machine));
+        httpFlagged++;
+      }
+    }
+  }
+  runtime_log(st.dataDir, "Fleet probe: machines=" + std::to_string(machines.size()) +
+                              " ws=" + std::to_string(wsPushed) + " http_flagged=" + std::to_string(httpFlagged));
+  std::ostringstream o;
+  o << "{\"status\":\"ok\",\"machines\":" << machines.size()
+    << ",\"ws_pushed\":" << wsPushed
+    << ",\"http_flagged\":" << httpFlagged << "}\n";
+  return o.str();
+}
+
+static void fleet_probe_agents_debounced_for_dashboard(ServerState& st) {
+  const auto now = std::chrono::steady_clock::now();
+  {
+    std::lock_guard<std::mutex> lock(g_fleetProbeDebounceMtx);
+    if (g_fleetProbeLastDash != std::chrono::steady_clock::time_point::min()) {
+      const auto elapsed = std::chrono::duration_cast<std::chrono::seconds>(now - g_fleetProbeLastDash).count();
+      if (elapsed < kFleetProbeDashDebounceSec) return;
+    }
+    g_fleetProbeLastDash = now;
+  }
+  (void)fleet_probe_agents(st);
+}
+
 static void save_groups_state(ServerState& st) {
   std::vector<std::string> lines;
   {
@@ -4657,7 +4730,26 @@ static std::string pending_commands_json(ServerState& st, const std::string& mac
 static void save_report(ServerState& st, const std::string& json) {
   std::lock_guard<std::mutex> lock(st.mtx);
   auto lines = read_state_kind_lines(st, "report");
-  lines.push_back(json_with_kind(json, "report"));
+  const std::string machine = trim_copy(jget_str(json, "machine"));
+  const std::string op = trim_copy(jget_str(json, "operation"));
+  const std::string finished = trim_copy(jget_str(json, "finished"));
+  std::string plan = trim_copy(jget_str(json, "plan_name"));
+  if (plan.empty()) plan = "default";
+  const std::string row = json_with_kind(json, "report");
+  if (!machine.empty() && !op.empty() && !finished.empty()) {
+    for (auto& line : lines) {
+      if (!iequals_ascii(trim_copy(jget_str(line, "machine")), machine)) continue;
+      if (trim_copy(jget_str(line, "operation")) != op) continue;
+      std::string linePlan = trim_copy(jget_str(line, "plan_name"));
+      if (linePlan.empty()) linePlan = "default";
+      if (linePlan != plan) continue;
+      if (trim_copy(jget_str(line, "finished")) != finished) continue;
+      line = row;
+      write_state_kind_lines(st, "report", lines);
+      return;
+    }
+  }
+  lines.push_back(row);
   // Keep bounded report history.
   if (lines.size() > 5000) lines.erase(lines.begin(), lines.begin() + (lines.size() - 5000));
   write_state_kind_lines(st, "report", lines);
@@ -6805,6 +6897,8 @@ static bool handle_dashboard_websocket(ServerState& st, Connection& conn, const 
             "\",\"current_seq\":" + std::to_string((unsigned long long)curSeq) +
             ",\"oldest_seq\":" + std::to_string((unsigned long long)oldestSeq) + "}");
 
+  fleet_probe_agents_debounced_for_dashboard(st);
+
   DWORD timeout = 2000;
   setsockopt(conn.sock, SOL_SOCKET, SO_RCVTIMEO, (const char*)&timeout, sizeof(timeout));
 
@@ -7669,10 +7763,13 @@ static HttpResponse handle_request(ServerState& st, const HttpRequest& req) {
                                         "\",\"ws_connected\":" + std::string(wsConn ? "true" : "false") +
                                         ",\"payload\":" + mask_secret_fields(req.body) + "}");
     std::string tok = get_or_create_agent_token(st, machine);
+    const bool syncStatus = fleet_probe_take_http_sync_flag(machine);
     std::ostringstream o;
     o << "{\"status\":\"ok\",\"agent_token\":\"" << json_escape(tok) << "\""
       << ",\"protocol_version_min\":" << kProtocolVersionMin
-      << ",\"protocol_version_current\":" << kProtocolVersionCurrent << "}\n";
+      << ",\"protocol_version_current\":" << kProtocolVersionCurrent;
+    if (syncStatus) o << ",\"sync_status\":true";
+    o << "}\n";
     return json_ok(o.str());
   }
 
@@ -7981,6 +8078,14 @@ static HttpResponse handle_request(ServerState& st, const HttpRequest& req) {
   if (req.method == "GET" && req.path == "/api/agents") {
     resp.contentType = "application/json";
     resp.body = load_agents_json_scoped(st, session);
+    return resp;
+  }
+
+  if (req.method == "POST" && req.path == "/api/fleet/probe") {
+    if (!role_can_operate_agents(session.role)) return json_error(403, "Forbidden", "Operator access required.");
+    resp.contentType = "application/json";
+    resp.body = fleet_probe_agents(st);
+    audit_event(st.dataDir, "fleet.probe", session.username, "fleet", "ok", "", "");
     return resp;
   }
 

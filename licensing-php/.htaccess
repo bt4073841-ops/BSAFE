@@ -29,7 +29,7 @@ DirectoryIndex index.php index.html
     RewriteRule ^oauth(/.*)?$ index.php [L,QSA]
 
     # App routes: send to index.php even when matching dir exists (e.g. docs/ would otherwise 403)
-    RewriteRule ^(docs|store|admin|account|support|login|signup|downloads|reset-password|coming-soon|reseller-faq|reseller-signup|nonprofit-signup|alerts|analytics|oops|user-agreement|refund-policy|refund-policy-text|health|healthz)(/.*)?$ index.php [L,QSA]
+    RewriteRule ^(docs|store|admin|account|support|login|signup|downloads|reset-password|coming-soon|reseller-faq|reseller-signup|nonprofit-signup|alerts|analytics|oops|user-agreement|refund-policy|refund-policy-text|health|healthz|recovery)(/.*)?$ index.php [L,QSA]
 
     # Front controller: non-file, non-dir -> index.php
     RewriteCond %{REQUEST_FILENAME} !-f

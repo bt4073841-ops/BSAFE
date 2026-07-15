@@ -437,12 +437,28 @@ if ($page === 'oauth') {
                 'ua' => substr((string) ($_SERVER['HTTP_USER_AGENT'] ?? ''), 0, 300),
             ]), $now);
         } catch (Throwable $e) { /* no-op */ }
+        $finalRedirect = validation_redirect_path((string) ($pending['r'] ?? '/account')) ?: '/account';
+        // OAuth must not bypass the account's MFA: route through the same
+        // session-bound /login/mfa verification as password login. An
+        // authenticator (TOTP) sends no email; email MFA sends a code. The
+        // ticket is bound to the session and never appears in the URL.
+        require_once __DIR__ . '/includes/mfa_login.php';
+        $oauthMfaMethod = bsafe_mfa_method_for_user($store, $userId);
+        if ($oauthMfaMethod !== 'none') {
+            $begin = bsafe_mfa_begin_challenge($store, $cfg, $userId, $emailNorm, $finalRedirect);
+            if ($begin['ok']) {
+                oauth_social_log($oauthDataDir, "MFA_REQUIRED user=$userId provider=$provider method={$begin['method']}");
+                header('Location: ' . ($basePath !== '' ? $basePath : '') . '/login/mfa', true, 302);
+                exit;
+            }
+            oauth_social_log($oauthDataDir, 'MFA challenge failed: ' . (string) ($begin['error'] ?? ''));
+            $oauthFail('Could not send your verification code. Please try signing in again.');
+        }
         if (session_status() === PHP_SESSION_ACTIVE) {
             @session_regenerate_id(true);
         }
         $token = bsafe_session_jwt_sign($oauthAuthSecret, $userId, $emailNorm);
-        header('Set-Cookie: bsafe_auth=' . rawurlencode($token) . '; Path=/; HttpOnly' . bsafe_auth_cookie_attrs());
-        $finalRedirect = validation_redirect_path((string) ($pending['r'] ?? '/account')) ?: '/account';
+        bsafe_auth_set_cookie($token, true);
         oauth_social_log($oauthDataDir, "SUCCESS user=$userId redirect=$finalRedirect");
         header('Location: ' . ($basePath !== '' ? $basePath : '') . $finalRedirect, true, 302);
         exit;
@@ -473,6 +489,18 @@ if ($page === 'landing' || $page === '') {
 } elseif ($page === 'login') {
     // Must load before pages/login.php so the form includes _csrf on first GET (otherwise first POST always fails CSRF).
     require_once __DIR__ . '/includes/csrf.php';
+    $dataDirLogin = $GLOBALS['bsafe_data_dir'] ?? '';
+    if ($dataDirLogin !== '') {
+        require_once __DIR__ . '/includes/admin_password_reset_file.php';
+        $resetNotice = bsafe_admin_password_reset_consume_notice($dataDirLogin);
+        if ($resetNotice !== null && ($GLOBALS['login_form_message'] ?? '') === '') {
+            $GLOBALS['login_form_message'] = $resetNotice['message'];
+            $GLOBALS['login_form_message_type'] = $resetNotice['type'] ?? (($resetNotice['email'] ?? '') !== '' ? 'success' : 'error');
+            if (($resetNotice['email'] ?? '') !== '') {
+                $GLOBALS['login_prefill_email'] = $resetNotice['email'];
+            }
+        }
+    }
     $sub = $segments[1] ?? '';
     $oauthGoogleHref = '';
     $oauthMicrosoftHref = '';
@@ -526,6 +554,10 @@ if ($page === 'landing' || $page === '') {
                     'redirect' => isset($_GET['redirect']) ? substr((string) $_GET['redirect'], 0, 500) : '',
                 ]), gmdate('Y-m-d\TH:i:s\Z'));
             } catch (Throwable $e) { /* no-op */ }
+        }
+        if (($GLOBALS['login_form_message'] ?? '') === '') {
+            $GLOBALS['login_form_message'] = 'Your sign-in did not stick (session cookie missing or expired). Try again. If this repeats, use /recovery/admin-password and ensure you use the same host name every time (e.g. always www or always non-www).';
+            $GLOBALS['login_form_message_type'] = 'warning';
         }
     }
     if ($sub !== 'mfa' && ($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
@@ -607,33 +639,49 @@ if ($page === 'landing' || $page === '') {
                         $userId = (string) ($user['id'] ?? '');
                         $userEmail = (string) ($user['email'] ?? $email);
                         if (method_exists($store, 'getUserMustChangePassword') && $store->getUserMustChangePassword($userId)) {
-                            $GLOBALS['login_form_message'] = 'You must set your password before signing in. Use the password reset link from your welcome email, or request a new code at /reset-password.';
-                        } elseif ($store->getUserMfaEnabled($userId)) {
-                            require_once __DIR__ . '/includes/email.php';
-                            require_once __DIR__ . '/includes/email_config.php';
-                            $ticket = bin2hex(random_bytes(24));
-                            $code = str_pad((string) (random_int(0, 999999)), 6, '0', STR_PAD_LEFT);
-                            $codeHash = auth_hash_password($code);
-                            $emailCfg = get_email_cfg($store, $cfg);
-                            try {
-                                bsafe_send_email($userEmail, 'login_mfa', $code, $emailCfg);
-                                $ecId = 'ec-' . auth_generate_license_key();
-                                $store->insertEmailChallenge($ecId, $ticket, 'login_mfa', $userEmail, $userId, $codeHash, time() + 600, gmdate('Y-m-d\TH:i:s\Z'));
-                                $mfaUrl = ($basePath !== '' ? $basePath : '') . '/login/mfa?ticket=' . rawurlencode($ticket);
-                                if ($requestedRedirect !== null) {
-                                    $mfaUrl .= '&redirect=' . rawurlencode(($basePath !== '' ? $basePath : '') . $requestedRedirect);
-                                }
-                                header('Location: ' . $mfaUrl, true, 302);
-                                exit;
-                            } catch (Throwable $e) {
-                                $GLOBALS['login_form_message'] = 'Could not send verification code. Please try again or contact support.';
-                            }
+                            $GLOBALS['login_form_message'] = bsafe_login_must_change_password_message();
                         } else {
-                            $token = bsafe_session_jwt_sign($authSecret, $userId, $userEmail);
-                            header('Set-Cookie: bsafe_auth=' . rawurlencode($token) . '; Path=/; HttpOnly' . bsafe_auth_cookie_attrs());
-                            $finalRedirect = ($basePath !== '' ? $basePath : '') . ($requestedRedirect ?? '/account');
-                            header('Location: ' . $finalRedirect, true, 302);
-                            exit;
+                            require_once __DIR__ . '/includes/mfa_login.php';
+                            try {
+                                $mfaMethod = bsafe_mfa_method_for_user($store, $userId);
+                                if ($mfaMethod !== 'none') {
+                                    // Begin the challenge (authenticator = no email) and route through
+                                    // the same session-bound /login/mfa page; the ticket never enters the URL.
+                                    $begin = bsafe_mfa_begin_challenge($store, $cfg, $userId, $userEmail, $requestedRedirect);
+                                    if ($begin['ok']) {
+                                        header('Location: ' . ($basePath !== '' ? $basePath : '') . '/login/mfa', true, 302);
+                                        exit;
+                                    }
+                                    if (function_exists('app_log_error')) {
+                                        app_log_error('login_mfa_begin', (string) ($begin['error'] ?? 'unknown'), ['userId' => $userId, 'method' => $begin['method'] ?? '']);
+                                    }
+                                    $GLOBALS['login_form_message'] = ($begin['method'] ?? '') === 'totp'
+                                        ? 'Could not start authenticator verification. Please try again or contact support.'
+                                        : 'Could not send verification code. Please try again or contact support.';
+                                } else {
+                                    // Defense against session fixation: rotate the pre-auth
+                                    // session id (created by the CSRF check) before issuing the
+                                    // authenticated token, mirroring the JSON login path.
+                                    if (session_status() === PHP_SESSION_ACTIVE) {
+                                        @session_regenerate_id(true);
+                                    }
+                                    $token = bsafe_session_jwt_sign($authSecret, $userId, $userEmail);
+                                    bsafe_auth_set_cookie($token, false);
+                                    if (headers_sent($hsFile, $hsLine)) {
+                                        error_log("[BSAFE] login: auth cookie may not have been set (headers already sent at {$hsFile}:{$hsLine})");
+                                    }
+                                    $finalRedirect = ($basePath !== '' ? $basePath : '') . ($requestedRedirect ?? '/account');
+                                    header('Location: ' . $finalRedirect, true, 302);
+                                    exit;
+                                }
+                            } catch (Throwable $e) {
+                                if (function_exists('app_log_error')) {
+                                    app_log_error('login_mfa_exception', $e->getMessage(), ['userId' => $userId]);
+                                } else {
+                                    error_log('[BSAFE] login MFA exception: ' . $e->getMessage());
+                                }
+                                $GLOBALS['login_form_message'] = 'Could not complete sign-in. Please try again or contact support.';
+                            }
                         }
                     }
                 }
@@ -693,7 +741,8 @@ if ($page === 'landing' || $page === '') {
     ob_start();
     include __DIR__ . '/pages/account.php';
     $bodyHtml = ob_get_clean();
-    $scriptHtml = $GLOBALS['account_script'] ?? '';
+    $acctVer = (string) (@filemtime(__DIR__ . '/public/js/account.js') ?: time());
+    $scriptHtml = '<script src="' . htmlspecialchars(($basePath ?? '') . '/js/account.js?v=' . rawurlencode($acctVer), ENT_QUOTES, 'UTF-8') . '"></script>';
 } elseif ($page === 'support') {
     $pageTitle = 'BSAFE - Support';
     $activeNav = 'support';
@@ -790,14 +839,14 @@ if ($page === 'landing' || $page === '') {
     $cfg = require $configFile;
     require_once $appRoot . '/includes/storage_interface.php';
     require_once $appRoot . '/includes/downloads_helper.php';
-    $useJsonStorage = ($cfg['storage'] ?? '') !== 'sqlite';
+    $dataDir = $cfg['data_dir'] ?? ($appRoot . DIRECTORY_SEPARATOR . 'lic-data');
+    require_once $appRoot . '/includes/storage_mode.php';
+    $useJsonStorage = !bsafe_storage_use_sqlite($cfg, $dataDir);
     if ($useJsonStorage) {
         require_once $appRoot . '/storage_json.php';
-        $dataDir = $cfg['data_dir'] ?? ($appRoot . DIRECTORY_SEPARATOR . 'lic-data');
         $store = new JsonStore($dataDir, (int)($cfg['json_max_records_per_shard'] ?? 1000) ?: 1000);
     } else {
         require_once $appRoot . '/storage_pdo.php';
-        $dataDir = $cfg['data_dir'] ?? ($appRoot . DIRECTORY_SEPARATOR . 'lic-data');
         $pdo = new PDO('sqlite:' . $dataDir . DIRECTORY_SEPARATOR . 'licensing.db', null, null, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
         $store = new PdoStore($pdo);
     }
@@ -906,7 +955,9 @@ if ($page === 'landing' || $page === '') {
     // different framing depending on the Accept header.
     $configFile = is_file($appRoot . '/config.php') ? $appRoot . '/config.php' : $appRoot . '/config.sample.php';
     $cfg = is_file($configFile) ? (require $configFile) : [];
-    $mode = (($cfg['storage'] ?? '') !== 'sqlite') ? 'json' : 'sqlite';
+    $dataDirHealth = is_array($cfg) ? ($cfg['data_dir'] ?? ($appRoot . DIRECTORY_SEPARATOR . 'lic-data')) : ($appRoot . DIRECTORY_SEPARATOR . 'lic-data');
+    require_once $appRoot . '/includes/storage_mode.php';
+    $mode = bsafe_storage_mode_name(is_array($cfg) ? $cfg : [], $dataDirHealth);
     require_once $appRoot . '/includes/error_handler.php';
     if (function_exists('bsafe_request_prefers_html') && bsafe_request_prefers_html()) {
         $base = $GLOBALS['basePath'] ?? '';

@@ -32,13 +32,34 @@ if (!function_exists('bsafe_admin_require_reauth')) {
             header('Location: ' . $redirectTo);
             exit;
         }
-        $user = method_exists($store, 'getUserById') ? $store->getUserById($userId) : null;
+        // Lockout: throttle password re-entry so a stolen admin session cannot
+        // brute-force the account password against this prompt. Bound to the
+        // session (which is what carries the admin auth in the first place).
+        $now = time();
+        $rl = $_SESSION['admin_reauth_rl'] ?? ['fails' => 0, 'first' => $now, 'lock_until' => 0];
+        if (!is_array($rl)) { $rl = ['fails' => 0, 'first' => $now, 'lock_until' => 0]; }
+        if ((int) ($rl['lock_until'] ?? 0) > $now) {
+            $wait = (int) ceil(((int) $rl['lock_until'] - $now) / 60);
+            $_SESSION['admin_message'] = 'Too many failed re-authentication attempts. Try again in about ' . max(1, $wait) . ' minute(s).';
+            header('Location: ' . $redirectTo);
+            exit;
+        }
+        // Reset the counter window after 15 minutes of no failures.
+        if ($now - (int) ($rl['first'] ?? $now) > 900) {
+            $rl = ['fails' => 0, 'first' => $now, 'lock_until' => 0];
+        }
+        $user = method_exists($store, 'findUserById') ? $store->findUserById($userId) : null;
         $hash = '';
         if (is_array($user)) {
             $hash = (string) ($user['password_hash'] ?? $user['passwordHash'] ?? '');
         }
         $ok = ($hash !== '' && function_exists('auth_verify_password') && auth_verify_password($reauth, $hash));
         if (!$ok) {
+            $rl['fails'] = (int) ($rl['fails'] ?? 0) + 1;
+            if ($rl['fails'] >= 5) {
+                $rl['lock_until'] = $now + 900;
+            }
+            $_SESSION['admin_reauth_rl'] = $rl;
             // Audit the failed attempt; an attacker probing a stolen session
             // will leave a trail.
             if (method_exists($store, 'addAuditEvent')) {
@@ -54,6 +75,7 @@ if (!function_exists('bsafe_admin_require_reauth')) {
             header('Location: ' . $redirectTo);
             exit;
         }
+        unset($_SESSION['admin_reauth_rl']);
         return true;
     }
 }
@@ -511,14 +533,36 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $action === 'add-release') {
         } elseif ($downloadUrl === '') {
             $downloadUrl = rtrim($baseUrl, '/') . '/api/updates/download/' . $version;
         } else {
-            $dl = $downloadUrl;
+            $dl = trim($downloadUrl);
             $dlLower = strtolower($dl);
+            $fallbackDownloadUrl = rtrim($baseUrl, '/') . '/api/updates/download/' . $version;
             if (strpos($dlLower, 'javascript:') === 0 || strpos($dlLower, 'data:') === 0 || strpos($dlLower, 'vbscript:') === 0) {
                 $message = 'Download URL must be http/https or a relative path.';
-                $downloadUrl = rtrim($baseUrl, '/') . '/api/updates/download/' . $version;
+                $downloadUrl = $fallbackDownloadUrl;
             } elseif (!preg_match('#^(https?://|/)#', $dl)) {
                 $message = 'Download URL must start with http://, https://, or /.';
-                $downloadUrl = rtrim($baseUrl, '/') . '/api/updates/download/' . $version;
+                $downloadUrl = $fallbackDownloadUrl;
+            } elseif (strpos($dl, '/') === 0 && strpos($dl, '//') !== 0) {
+                // Relative path on this site: always allowed.
+            } else {
+                // Absolute http(s) URL: the host must be allowlisted (this site's
+                // own host, or a CDN host explicitly listed in config), so a
+                // compromised or mistyped admin value can't point users off-site.
+                $urlHost = strtolower((string) parse_url($dl, PHP_URL_HOST));
+                $allowedHosts = [];
+                $siteHost = strtolower((string) parse_url(rtrim($baseUrl, '/'), PHP_URL_HOST));
+                if ($siteHost !== '') {
+                    $allowedHosts[] = $siteHost;
+                    $allowedHosts[] = (strpos($siteHost, 'www.') === 0) ? substr($siteHost, 4) : ('www.' . $siteHost);
+                }
+                foreach ((array) ($cfg['downloads_url_allowed_hosts'] ?? []) as $allowedHost) {
+                    $allowedHost = strtolower(trim((string) $allowedHost));
+                    if ($allowedHost !== '') { $allowedHosts[] = $allowedHost; }
+                }
+                if ($urlHost === '' || !in_array($urlHost, $allowedHosts, true)) {
+                    $message = 'Download URL host "' . $urlHost . '" is not allowed. Use a relative /path, your own site domain, or add the host to downloads_url_allowed_hosts in config.php.';
+                    $downloadUrl = $fallbackDownloadUrl;
+                }
             }
         }
         if ($uploadError === null) {
@@ -708,7 +752,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $action === 'download-site-full-bac
         exit;
     }
     @set_time_limit(600);
-    $useJson = ($cfg['storage'] ?? '') !== 'sqlite';
+    require_once __DIR__ . '/storage_mode.php';
+    $useJson = !bsafe_storage_use_sqlite($cfg, $dataDir);
     $pdo = $GLOBALS['bsafe_admin_pdo'] ?? null;
     if (!$useJson && !($pdo instanceof PDO) && isset($store) && method_exists($store, 'getPdo')) {
         $pdo = $store->getPdo();
@@ -863,6 +908,31 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $action === 'save-site-access') {
     $store->upsertSiteSetting('session_timeout_minutes', (string) $timeout, $now);
     $_SESSION['admin_message'] = 'Site access settings saved.';
     header('Location: ' . $adminBaseUrl . '/site');
+    exit;
+}
+
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && $action === 'purge-expired-sessions') {
+    require_once __DIR__ . '/session_handler.php';
+    $deleted = bsafe_session_gc_proactive($store, $dataDir, true);
+    $_SESSION['admin_message'] = 'Purged ' . $deleted . ' expired session(s).';
+    header('Location: ' . $adminBaseUrl . '/site?sub=site-access');
+    exit;
+}
+
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && $action === 'purge-all-sessions') {
+    if (empty($_POST['confirm_purge_all_sessions'])) {
+        $_SESSION['admin_message'] = 'Confirm the checkbox to purge all sessions.';
+        header('Location: ' . $adminBaseUrl . '/site?sub=site-access');
+        exit;
+    }
+    require_once __DIR__ . '/session_handler.php';
+    require_once __DIR__ . '/admin_session.php';
+    bsafe_session_purge_all($store, $dataDir);
+    bsafe_admin_clear_session();
+    $basePath = $GLOBALS['basePath'] ?? '';
+    $adminTarget = ($basePath !== '' ? $basePath : '') . '/admin';
+    $loginUrl = ($basePath !== '' ? $basePath : '') . '/login?redirect=' . rawurlencode($adminTarget) . '&reason=session_expired';
+    header('Location: ' . $loginUrl);
     exit;
 }
 

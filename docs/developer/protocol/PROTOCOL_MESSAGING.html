@@ -83,6 +83,7 @@
           <tr><td><code>result</code></td><td>Agent &rarr; Manager</td><td>JSON: <code>commandId</code>, <code>status</code> (completed|failed), <code>message</code>, <code>correlation_id</code>.</td></tr>
           <tr><td><code>query</code></td><td>Manager &rarr; Agent</td><td>JSON: <code>id</code> (unique query ID), <code>verb</code> (IPC verb name), <code>fields</code> (object of key-value pairs). Manager forwards queries from the browser or HTTP IPC relay to the agent.</td></tr>
           <tr><td><code>query_result</code></td><td>Agent &rarr; Manager</td><td>JSON: <code>id</code> (matching query ID), <code>verb</code>, <code>ok</code> (boolean), <code>exitCode</code>, <code>errorCode</code>, <code>message</code>, <code>output</code>, <code>data</code> (raw JSON when structured, string otherwise), <code>fields</code> (object of additional key-value pairs).</td></tr>
+          <tr><td><code>sync_status</code></td><td>Manager &rarr; Agent</td><td>JSON: <code>{"type":"sync_status"}</code> (no payload). Asks the agent to immediately push a fresh heartbeat, its live activity (if running), and the persisted <code>&lt;last_run&gt;</code> report for every known repo. See <a href="#fleet-sync">3.7 Fleet status sync</a>.</td></tr>
           <tr><td><code>ping</code> / <code>pong</code></td><td>Both</td><td>Keepalive. Manager pings every 30s (both WS_PING frame and JSON <code>{"type":"ping"}</code>); agent replies with pong. Stale client (no pong in 90s) is disconnected.</td></tr>
         </tbody>
       </table>
@@ -144,6 +145,15 @@
         <li><strong>Response data:</strong> JSON array of <code>{"name", "type" ("dir"|"file"), "size", "lastModified"}</code></li>
       </ul>
 
+      <h3 id="fleet-sync">3.7 Fleet status sync</h3>
+      <p>To make the dashboard reflect current fleet state the moment it opens (instead of waiting for the next scheduled heartbeat), the Manager can ask agents to push status on demand. Two channels carry the same request:</p>
+      <ul>
+        <li><strong>WebSocket:</strong> Manager pushes <code>{"type":"sync_status"}</code> to connected agents.</li>
+        <li><strong>HTTP fallback:</strong> Manager sets a one-shot <code>sync_status: true</code> field on the poll-only agent's next <code>/api/heartbeat</code> response.</li>
+      </ul>
+      <p>On either trigger the agent pushes (1) a heartbeat, (2) its current <code>activity</code> if an operation is running, and (3) the persisted <code>&lt;last_run&gt;</code> report from each known repo's <code>bsafe.bst</code> via <code>POST /api/report</code>. The agent guards this with single-flight plus a ~5s throttle so overlapping triggers (multiple operators, multiple browser tabs, WS and HTTP arriving together) do not spawn duplicate repo I/O. Because <code>/api/report</code> is deduped by identity &mdash; the tuple (<code>machine</code>, <code>operation</code>, <code>plan_name</code>, <code>finished</code>), see <a href="HTTP_REMOTE_PROTOCOL.html">HTTP Remote Protocol</a> &mdash; any duplicates that do slip through update the same Reports row in place instead of stacking.</p>
+      <p>The probe originates from <code>POST /api/fleet/probe</code> (operator role) and, automatically and debounced, whenever a dashboard WebSocket connects. See <a href="HTTP_REMOTE_PROTOCOL.html#fleet-probe">HTTP Remote Protocol</a>.</p>
+
       <h2>3b. Browser &harr; Manager (Dashboard WebSocket)</h2>
       <p>The browser connects to the Manager at <code>/ws/dashboard</code>. Authentication is via session cookie (same as the HTTP dashboard). The Manager authenticates the session on upgrade and rejects unauthenticated connections with HTTP 401.</p>
 
@@ -176,7 +186,7 @@
 
       <h3>3.3 HTTP endpoints (fallback)</h3>
       <ul>
-        <li><strong>POST /api/heartbeat</strong>: Body = same JSON as WebSocket heartbeat (without <code>type</code> wrapper). Manager updates <code>heartbeats[machine]</code> and, if <code>license_server_unreachable</code> is true, may queue <code>license-clear-cache</code> once per machine.</li>
+        <li><strong>POST /api/heartbeat</strong>: Body = same JSON as WebSocket heartbeat (without <code>type</code> wrapper). Manager updates <code>heartbeats[machine]</code> and, if <code>license_server_unreachable</code> is true, may queue <code>license-clear-cache</code> once per machine. The response may carry a one-shot <code>sync_status: true</code> flag for poll-only agents (see <a href="#fleet-sync">3.7 Fleet status sync</a>).</li>
         <li><strong>GET /api/commands/pending?machine=&lt;id&gt;&amp;plan=&lt;name&gt;</strong>: Returns JSON array of pending commands for that machine/plan. Agent executes each and POSTs to <code>/api/commands/&lt;id&gt;/ack</code> and <code>/api/commands/&lt;id&gt;/result</code>.</li>
       </ul>
 
@@ -214,9 +224,22 @@
       <p>The service runs <code>bsafe.exe backup</code> under two complementary watchdogs:</p>
       <ul>
         <li><strong>Absolute timeout</strong> (24 hours, hard ceiling). Prevents a runaway forever-stuck process. Configurable only at compile time via <code>kBackupAbsoluteTimeoutMs</code> in <code>bsafe_service\src\service_main.cpp</code>.</li>
-        <li><strong>No-progress watchdog</strong> (60 minutes default). Once the engine has entered the data phase, the service tracks the high-water mark of <code>currentBytes</code> coming back on PROGRESS lines. If that high-water mark does not advance for the configured window, the child is killed and the result is reported with <code>timedOut=true</code> in <code>agent_events.jsonl</code>, plus an audit line such as <code>scheduler: backup made no PROGRESS for 60 min on plan=X; killed (no-progress watchdog).</code> in <code>service_audit.log</code>. The previous 6&nbsp;hour absolute limit incorrectly killed slow-but-working incremental backups on degraded SMB / UNC links; the new design only kills on actual hangs.</li>
+        <li><strong>No-progress watchdog</strong> (60 minutes default). Once the engine has entered a monitored work phase, the service tracks the high-water mark of <code>currentBytes</code> coming back on PROGRESS lines. If that high-water mark does not advance for the configured window, the child is killed and the result is reported with <code>timedOut=true</code> in <code>agent_events.jsonl</code>, plus an audit line such as <code>scheduler: backup made no PROGRESS for 60 min on plan=X; killed (no-progress watchdog).</code> in <code>service_audit.log</code>. The previous 6&nbsp;hour absolute limit incorrectly killed slow-but-working incremental backups on degraded SMB / UNC links; the new design only kills on actual hangs.</li>
       </ul>
       <p>When the no-progress watchdog fires the child exits with code 130, but the service overrides <code>cancelled=false</code> and <code>timedOut=true</code> for reporting so the UI shows "timed out" rather than "user cancelled".</p>
+
+      <h4>Monitored work phases (backup vs retention)</h4>
+      <p>The watchdog treats two families of telemetry phase as "active monitored work":</p>
+      <ul>
+        <li><strong>Backup data phases</strong> (e.g. <code>ntfs_*</code>, <code>disk_*</code>, <code>smb_*</code>).</li>
+        <li><strong>Retention phases</strong>: <code>gc_lock</code>, <code>gc_scan</code>, <code>gc_liveset</code>, <code>gc_index</code>, <code>gc_packs</code>, <code>gc_manifests</code>, <code>gc_finalize</code>, and the equivalent <code>repack_*</code> family.</li>
+      </ul>
+      <p>Retention used to run completely dark: <code>gc</code> / <code>repack</code> emitted no PHASE / PROGRESS lines, so a long GC on a slow or SMB-backed repo looked identical to a hung process. GC and repack now emit these phases plus a throttled PROGRESS heartbeat, and the service forces <code>--telemetry</code> for both. Consequences:</p>
+      <ul>
+        <li><code>gc</code> and <code>repack</code> operations get a no-progress watchdog (the snapshot-stall pre-data guard is disabled for them). The first <code>gc_*</code> phase latches "monitored work reached" almost immediately, so the pre-data stall guard never fires on a healthy long GC.</li>
+        <li>A genuinely wedged retention run (no heartbeat for the no-progress window) is killed promptly instead of sitting until the 2&nbsp;hour operation timeout.</li>
+        <li>Because a hard kill would orphan <code>repo.lock</code> / <code>bsafe.bst.lock</code>, GC is also cooperatively cancellable and aborts cleanly before its atomic index swap. See <a href="../bsafe/RETENTION_AND_GC.html">Retention and GC</a>.</li>
+      </ul>
 
       <h3>Backup failure summarization (stderr noise filter)</h3>
       <p>When a backup fails, the service summarizes the cause by scanning <code>bsafe.exe</code> stderr for the first meaningful error line. The following <code>WARN [backup]</code> messages are explicitly classified as <em>recoverable noise</em> and skipped by the summarizer so that the actual fatal cause (timeout, SMB write error, etc.) wins:</p>

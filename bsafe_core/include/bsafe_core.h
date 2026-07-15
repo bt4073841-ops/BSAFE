@@ -163,6 +163,13 @@ bool RecordBackupOutcomeToBst(const std::wstring& repo, const std::string& opera
                               const std::string& finishedUtc, uint64_t durationSeconds,
                               uint64_t bytesProcessed, const std::string& errorMessage);
 
+// Push the repo's persisted <last_run> to the Manager (HTTP POST /api/report).
+// Returns 1 when a report was pushed, 0 when skipped or failed.
+int PushLastRunReportHttp(const std::wstring& repo);
+
+// Push <last_run> for every repo in repos. Returns count of reports pushed.
+int PushLastRunReportsForRepos(const std::vector<std::wstring>& repos);
+
 // JSON for Recover UI: identity + latest manifest meta + GetRepoStatus. Read in the service process (e.g. Local System).
 // On failure returns {"ok":false,"error":"..."}; on success {"ok":true,...} with optional string fields.
 std::string GetRecoverRepoPreviewJson(const std::wstring& repo, const std::wstring& uncUser = L"",

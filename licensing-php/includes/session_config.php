@@ -7,6 +7,26 @@ declare(strict_types=1);
 
 require_once __DIR__ . '/request_https.php';
 
+function bsafe_session_timeout_minutes(?object $store): int
+{
+    $timeoutMinutes = 60;
+    if ($store !== null && method_exists($store, 'getSiteSetting')) {
+        $v = $store->getSiteSetting('session_timeout_minutes');
+        if ($v !== null && $v !== '') {
+            $n = (int) $v;
+            if ($n >= 1 && $n <= 1440) {
+                $timeoutMinutes = $n;
+            }
+        }
+    }
+    return $timeoutMinutes;
+}
+
+function bsafe_session_timeout_seconds(?object $store): int
+{
+    return bsafe_session_timeout_minutes($store) * 60;
+}
+
 if (session_status() !== PHP_SESSION_NONE) {
     return;
 }
@@ -17,7 +37,17 @@ ini_set('session.use_only_cookies', '1');
 ini_set('session.cookie_httponly', '1');
 
 $secure = bsafe_request_is_https();
-$samesite = $secure ? 'None' : 'Lax';
+if (!$secure) {
+    $appRootCfg = defined('BSAFE_PHP_ROOT') ? BSAFE_PHP_ROOT : dirname(__DIR__);
+    $cfgFileSc = $appRootCfg . DIRECTORY_SEPARATOR . 'config.php';
+    if (is_file($cfgFileSc)) {
+        $cfgSc = require $cfgFileSc;
+        if (is_array($cfgSc) && stripos(trim((string) ($cfgSc['site_url'] ?? '')), 'https://') === 0) {
+            $secure = true;
+        }
+    }
+}
+$samesite = 'Lax';
 ini_set('session.cookie_samesite', $samesite);
 session_set_cookie_params([
     'lifetime' => 0,
@@ -36,16 +66,7 @@ session_set_cookie_params([
  */
 function session_validate(?object $store): void
 {
-    $timeoutMinutes = 60;
-    if ($store !== null && method_exists($store, 'getSiteSetting')) {
-        $v = $store->getSiteSetting('session_timeout_minutes');
-        if ($v !== null && $v !== '') {
-            $n = (int) $v;
-            if ($n >= 1 && $n <= 1440) {
-                $timeoutMinutes = $n;
-            }
-        }
-    }
+    $timeoutMinutes = bsafe_session_timeout_minutes($store);
 
     $now = time();
     $ip = bsafe_client_ip();

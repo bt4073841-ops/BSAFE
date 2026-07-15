@@ -62,10 +62,12 @@ licensing-php/config.php
 
 # Licensing PHP runtime data (sessions, DB, JSON storage)
 licensing-php/lic-data/
+licensing-php/lic-data-fresh-test-*/
 
 # Licensing PHP generated / packaged artifacts (not compile-time but regeneratable)
 licensing-php/jwt.zip
 licensing-php/public.zip
+licensing-php/dist/
 # Ad-hoc DB / legal exports (do not commit)
 licensing-php/migrations.zip
 licensing-php/legal.zip

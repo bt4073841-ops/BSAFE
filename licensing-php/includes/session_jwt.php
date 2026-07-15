@@ -20,9 +20,108 @@ function bsafe_resolve_auth_secret(object $store): string {
     return $secret;
 }
 
-/** Cookie attributes for bsafe_auth. Use SameSite=None on HTTPS so cookie is sent when returning from Stripe/OAuth redirects. */
-function bsafe_auth_cookie_attrs(): string {
-    return bsafe_request_is_https() ? '; Secure; SameSite=None' : '; SameSite=Lax';
+/** @deprecated Prefer bsafe_auth_set_cookie() */
+function bsafe_auth_cookie_attrs(): string
+{
+    $secure = bsafe_auth_cookie_secure();
+    return $secure ? '; Secure; SameSite=Lax' : '; SameSite=Lax';
+}
+
+/** Whether the auth cookie must be Secure (HTTPS or production site_url). */
+function bsafe_auth_cookie_secure(): bool
+{
+    if (bsafe_request_is_https()) {
+        return true;
+    }
+    $appRoot = defined('BSAFE_PHP_ROOT') ? BSAFE_PHP_ROOT : dirname(__DIR__);
+    $cfgFile = $appRoot . DIRECTORY_SEPARATOR . 'config.php';
+    if (!is_file($cfgFile)) {
+        return false;
+    }
+    $cfg = require $cfgFile;
+    if (!is_array($cfg)) {
+        return false;
+    }
+    return stripos(trim((string) ($cfg['site_url'] ?? '')), 'https://') === 0;
+}
+
+/** Read bsafe_auth cookie from the current request. */
+function bsafe_auth_read_cookie_token(): string
+{
+    if (!isset($_SERVER['HTTP_COOKIE'])) {
+        return '';
+    }
+    foreach (explode(';', (string) $_SERVER['HTTP_COOKIE']) as $cookiePart) {
+        $cookiePart = trim($cookiePart);
+        if (strpos($cookiePart, 'bsafe_auth=') === 0) {
+            return trim(rawurldecode(substr($cookiePart, strlen('bsafe_auth='))));
+        }
+    }
+    return '';
+}
+
+/**
+ * Cookie Domain attribute. Host-only (empty) is most reliable on shared hosting.
+ * Set auth_cookie_domain in config.php (e.g. .bsafesoft.com) only if you need apex+www sharing.
+ */
+function bsafe_auth_cookie_domain(): string
+{
+    static $cached = null;
+    if ($cached !== null) {
+        return $cached;
+    }
+    $cached = '';
+    $appRoot = defined('BSAFE_PHP_ROOT') ? BSAFE_PHP_ROOT : dirname(__DIR__);
+    $cfgFile = $appRoot . DIRECTORY_SEPARATOR . 'config.php';
+    if (!is_file($cfgFile)) {
+        return $cached;
+    }
+    $cfg = require $cfgFile;
+    if (!is_array($cfg)) {
+        return $cached;
+    }
+    $explicit = trim((string) ($cfg['auth_cookie_domain'] ?? ''));
+    if ($explicit !== '') {
+        $cached = $explicit;
+    }
+    return $cached;
+}
+
+/**
+ * Set or clear the portal auth cookie. Same-site logins use SameSite=Lax (more reliable
+ * in browsers than None). OAuth / payment return paths pass $crossSiteReturn=true.
+ */
+function bsafe_auth_set_cookie(string $token, bool $crossSiteReturn = false): void {
+    $secure = bsafe_auth_cookie_secure();
+    $sameSite = ($secure && $crossSiteReturn) ? 'None' : 'Lax';
+    $domain = bsafe_auth_cookie_domain();
+    $opts = [
+        'expires' => $token === '' ? time() - 3600 : 0,
+        'path' => '/',
+        'secure' => $secure,
+        'httponly' => true,
+        'samesite' => $sameSite,
+    ];
+    if ($domain !== '') {
+        $opts['domain'] = $domain;
+    }
+    if (PHP_VERSION_ID >= 70300) {
+        setcookie('bsafe_auth', $token, $opts);
+        return;
+    }
+    $suffix = $secure ? '; Secure' : '';
+    $suffix .= '; SameSite=' . $sameSite;
+    $domain = bsafe_auth_cookie_domain();
+    $domainAttr = $domain !== '' ? '; Domain=' . $domain : '';
+    if ($token === '') {
+        header('Set-Cookie: bsafe_auth=; Path=/; HttpOnly; Max-Age=0' . $domainAttr . $suffix, false);
+    } else {
+        header('Set-Cookie: bsafe_auth=' . rawurlencode($token) . '; Path=/; HttpOnly' . $domainAttr . $suffix, false);
+    }
+}
+
+function bsafe_auth_clear_cookie(): void {
+    bsafe_auth_set_cookie('', false);
 }
 
 /**
@@ -126,13 +225,10 @@ function bsafe_portal_user_id_from_request(object $store, string $authSecret): ?
     if (preg_match('/^\s*Bearer\s+(.+)$/', $h, $m)) {
         $token = trim($m[1]);
     }
-    if ($token === null && $authSecret !== '' && isset($_SERVER['HTTP_COOKIE'])) {
-        foreach (explode(';', $_SERVER['HTTP_COOKIE']) as $c) {
-            $c = trim($c);
-            if (strpos($c, 'bsafe_auth=') === 0) {
-                $token = trim(rawurldecode(substr($c, strlen('bsafe_auth='))));
-                break;
-            }
+    if ($token === null && $authSecret !== '') {
+        $token = bsafe_auth_read_cookie_token();
+        if ($token === '') {
+            $token = null;
         }
     }
     $userId = $token !== null && $token !== '' ? bsafe_session_jwt_verify($authSecret, $token) : null;

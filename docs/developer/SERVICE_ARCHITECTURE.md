@@ -60,7 +60,7 @@ Shared primitives that are also used by `bsafe_manager` live in
 | --- | --- |
 | `backup_slot.h/.cpp` | `BackupSlotService`: a single-slot guard so a remote-issued backup cannot start while another one is still running. |
 | `command_dedup.h/.cpp` | Two-phase dedup for Manager command deliveries. Inflight set is in-memory; completed set is persisted with FIFO eviction and atomic replace. See `CommandDedupGuard` for the RAII helper. |
-| `backup_watchdog.h/.cpp` | Watchdog for the `run_with_watchdog` pattern (was inlined twice with subtle differences). |
+| `backup_watchdog.h/.cpp` | `BackupProgressWatchdog` for the `run_with_watchdog` pattern (was inlined twice with subtle differences). Also drives `gc` / `repack`: those operations construct it with `enable_snapshot_stall=false` because retention has no pre-data snapshot phase, but they still get the no-progress kill via the `gc_*` / `repack_*` telemetry heartbeats. See "Watchdog work phases" below. |
 | `audit_logger.h` | `bsafe::service::log::Logger` callback alias. Every extracted module takes one of these by value instead of reaching into `append_audit_log`. |
 
 ### 5. Self-update
@@ -249,6 +249,61 @@ The current FSM state is also published as the `manager.auth` health
 check, so `health` IPC verb consumers see `ok` / `degraded` / `down`
 without having to read registry values directly.
 
+## Watchdog work phases (backup vs retention)
+
+The progress watchdog needs to know when the child is doing real work
+so it does not misfire on a legitimately long operation. Two helpers in
+`service_main.cpp` classify the telemetry `phase` string:
+
+- `is_backup_data_phase()` - the backup data phases (`ntfs_*`,
+  `disk_*`, `smb_*`, ...).
+- `is_retention_phase()` - the retention phases emitted by the CLI:
+  `gc_lock`, `gc_scan`, `gc_liveset`, `gc_index`, `gc_packs`,
+  `gc_manifests`, `gc_finalize`, plus the `repack_*` family.
+- `is_monitored_work_phase()` - the union of the two. This is what all
+  three `on_progress` call sites (scheduler worker, `plan_run` worker,
+  remote command worker, and the generic `run_cli` handler) now pass so
+  a long but healthy `gc` / `repack` latches "reached work" and is not
+  killed by the pre-data snapshot-stall guard.
+
+Before this, `gc` / `repack` ran with no watchdog at all and emitted no
+telemetry, so a wedged retention run sat until the 2 hour operation
+timeout and looked identical to a healthy one. Now `run_cli` (and the
+remote command worker) build a `BackupProgressWatchdog` with
+`enable_snapshot_stall=false` for `op == "gc" || op == "repack"`, and the
+CLI's throttled `gc_*` PROGRESS heartbeats reset the no-progress timer.
+Because a hard kill would orphan the repo lock, GC is also cooperatively
+cancellable before its atomic index swap (see
+`docs/developer/bsafe/RETENTION_AND_GC.html`).
+
+## Fleet status sync (agent side)
+
+When the Manager wants an agent to refresh what the dashboard shows, it
+sends a `sync_status` trigger over one of two channels (a WS
+`{"type":"sync_status"}` frame, or a one-shot `sync_status: true` field
+on an HTTP heartbeat response). `service_main.cpp` handles both:
+
+- `maybe_run_manager_sync_from_response()` inspects every heartbeat
+  response body for the flag; the WS receive loop calls
+  `sync_manager_status_async()` directly on the frame.
+- `sync_manager_status()` pushes a heartbeat, re-posts live activity if
+  an operation is running, and calls
+  `BsafeCore::PushLastRunReportsForRepos()` to push each known repo's
+  persisted `<last_run>` report (`collect_repos_for_manager_sync()`
+  unions destination repos and scheduled-plan repos).
+- `sync_manager_status_async()` enforces a **single-flight** guard
+  (`g_managerSyncInProgress`) plus a ~5 s throttle
+  (`kMinManagerSyncIntervalMs`) so a probe arriving on both channels, or
+  from multiple operators / browser tabs, spawns at most one detached
+  worker doing repo I/O. The Manager dedupes reports by identity, so any
+  duplicate that does slip through updates in place.
+
+`BsafeCore::PushLastRunReportHttp()` / `PushLastRunReportsForRepos()`
+(in `bsafe_core`) read `<last_run>` from each repo's `bsafe.bst` and
+POST it to `/api/report`; they return the count actually pushed for the
+audit line. The Manager-side probe (`POST /api/fleet/probe` and the
+debounced dashboard-open probe) lives in `bsafe_manager/src/main.cpp`.
+
 ## Observability (metrics + health)
 
 The service exposes two diagnostic IPC verbs that any local client
@@ -320,7 +375,9 @@ at construction.
 | Manager WebSocket loop | `service_main::ws_agent_loop` | One persistent receive loop; uses `WsHandleGate` to publish/clear the handle safely. |
 | HTTP poll fallback | `service_main::agent_comm_loop` | Runs only when WS is unavailable; uses `ManagerTransport`. |
 | Background update poll | `UpdaterService::RunBackgroundLoop` | 3-minute startup grace + configurable interval. Skips when `AutoUpdateChecksEnabled=0`. |
-| Watchdog | `BackupProgressWatchdog` | Per-backup ticker thread. |
+| Watchdog | `BackupProgressWatchdog` | Per-operation ticker thread (backup, and now `gc` / `repack`). |
+| Manager status sync | `sync_manager_status_async` | Detached worker, at most one at a time (single-flight + throttle). Does repo I/O to push `<last_run>`. |
+| Repo lock heartbeat | `RepoLock` | **Detached**, never joined. Bumps the lock-file mtime; detaching prevents `~RepoLock` from hanging on a wedged SMB share. Stops via a shared `atomic<bool>` flag. |
 
 Mutex inventory (the ones that matter):
 
@@ -328,6 +385,8 @@ Mutex inventory (the ones that matter):
 - `UpdaterStateStore::mtx_` - serializes load/save.
 - `CommandDedupStore::mtx_` - protects inflight + completed sets.
 - `WsHandleGate` internal CS - protects the active WebSocket handle.
+- `g_managerSyncInProgress` / `g_lastManagerSyncTick` (atomics) - the
+  single-flight + throttle guard for fleet status sync.
 
 ## Open seams (not yet extracted)
 
@@ -459,6 +518,14 @@ exact wire shape independent of the C++ unit tests.
 | `%ProgramData%\BSAFE\Agent\audit_log.jsonl` | `append_audit_log` | One JSON line per event. |
 | `%ProgramData%\BSAFE\Agent\agent_events.jsonl` | `service_main::append_agent_ui_event` | One JSON line per event, consumed by the agent UI. |
 | `HKLM\SOFTWARE\bsafe\Config\*` | `registry_settings` | Operator-controlled configuration values. |
+
+## Planned: Explorer self-service recover
+
+End-user right-click recover (live write AccessCheck, bounded reader
+job queue, narrow IPC verb allowlist) is specified in
+[SHELL_SELF_SERVICE_RECOVER_PLAN.md](./SHELL_SELF_SERVICE_RECOVER_PLAN.md).
+When Phase 1 lands, add `RecoverAuthz`, `RecoverPathMap`, and
+`RecoverJobQueue` to the module map above.
 
 ## Naming conventions
 

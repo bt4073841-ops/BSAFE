@@ -1073,6 +1073,8 @@ public partial class MainWindow
     {
         if (!isRunning)
             return progressPct >= 0 && progressPct <= 100 ? progressPct : 0;
+        if (IsCleanupPhase(phase))
+            return 0; // 0 -> caller renders an indeterminate marquee for retention/repack
         if (progressPct < 0)
             return 1;
         if (!IsDataPhase(phase))
@@ -1186,7 +1188,7 @@ public partial class MainWindow
 
                     int displayPct = GetDisplayProgressPct(phase, pct, true);
                     double? exactPct = GetExactProgressPct(pct, bytesProcessed, bytesTotal, diskVolCount, diskVolIndex, diskPhysCount, diskPhysIndex);
-                    var detailForDisplay = FormatProgressDetail(displayPct, exactPct, bytesProcessed, bytesTotal, etaSec, elapsedSec);
+                    var detailForDisplay = FormatProgressDetail(displayPct, exactPct, bytesProcessed, bytesTotal, etaSec, elapsedSec, PhaseShowsEta(phase));
                     var activityText = string.IsNullOrEmpty(detailForDisplay) ? phaseLabelPlan : $"{phaseLabelPlan}  {detailForDisplay}";
 
                     if (isBackupOp)

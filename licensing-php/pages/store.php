@@ -1,74 +1,25 @@
 <?php
-/** Store page. Plans loaded via JS from /api/plans. */
+/** Store page. Plans loaded via JS from /api/plans. Single-page checkout with a live order summary. */
 $base = $basePath ?? '';
-$storeUrl = ($base !== '' ? $base : '') . '/store';
-$loginCheckoutHref = htmlspecialchars(($base !== '' ? $base : '') . '/login?redirect=' . rawurlencode($storeUrl), ENT_QUOTES, 'UTF-8');
-$signupCheckoutHref = htmlspecialchars(($base !== '' ? $base : '') . '/signup?redirect=' . rawurlencode($storeUrl), ENT_QUOTES, 'UTF-8');
 ?>
-<div class="wrap-wide">
+<div class="wrap-wide store-wrap">
   <header class="portal-page-header portal-page-header--center">
   <h1>Plans &amp; Pricing</h1>
   <p class="subtitle" id="storeSubtitleDefault">Choose the plan that fits your setup</p>
   <p class="subtitle hidden" id="storeSubtitleOnetime" style="font-weight:400;color:#9ca3af;font-size:1rem;max-width:32rem;margin-left:auto;margin-right:auto">One payment per seat, yours to keep. No monthly subscription on this store. Browse without an account; sign in at checkout.</p>
   <p class="text-muted" style="margin:0.5rem 0 0;font-size:0.9rem">All prices in USD. <a href="<?= $base ?>/refund-policy">Refund policy</a></p>
   </header>
-  <div class="pricing-grid hydrate-pending" id="pricingGrid"><span class="bsafe-spinner"></span> Loading plans...</div>
-  <div class="card mt-3" id="checkout-card" style="display:none">
-    <h3>Checkout</h3>
-    <p id="checkout-plan" class="mb-1"></p>
-    <div id="checkout-free" class="hidden">
-      <div class="row">
-        <div>
-          <label for="seats">Number of machines (seats)</label>
-          <input id="seats" type="number" value="1" min="1" max="500">
-        </div>
-        <div>
-          <label>&nbsp;</label>
-          <p id="checkout-total" style="font-size:1.1rem;color:#60a5fa;padding-top:.4rem"></p>
-        </div>
-      </div>
-      <div id="checkout-auth" class="hidden">
-        <p class="text-muted mt-1">To get a license, <a href="<?= $loginCheckoutHref ?>">sign in</a> or <a href="<?= $signupCheckoutHref ?>">create an account</a>, then complete checkout here.</p>
-      </div>
-      <div id="checkout-btn" class="hidden">
-        <button class="btn-green btn-lg" id="purchaseBtn">Get license</button>
-      </div>
+  <div class="store-layout">
+    <div class="store-main">
+      <div class="pricing-grid hydrate-pending" id="pricingGrid"><span class="bsafe-spinner"></span> Loading plans...</div>
     </div>
-    <div id="checkout-paid" class="hidden">
-      <div id="checkout-paid-form" class="hidden">
-        <div class="row">
-          <div>
-            <label for="seats-paid">Number of machines (seats)</label>
-            <input id="seats-paid" type="number" value="1" min="1" max="500">
-          </div>
-          <div id="checkout-purchase-type-row">
-            <label for="purchaseType">Purchase type</label>
-            <select id="purchaseType">
-              <option value="subscription">Subscription (monthly, auto-renew)</option>
-              <option value="perpetual">Perpetual (one-time)</option>
-            </select>
-          </div>
-          <div>
-            <label for="paymentMethod">Payment method</label>
-            <select id="paymentMethod">
-              <option value="card">Credit or debit card (Visa, Mastercard)</option>
-              <option value="paypal">PayPal</option>
-            </select>
-          </div>
-          <div>
-            <label>&nbsp;</label>
-            <p id="checkout-paid-total" style="font-size:1.1rem;color:#60a5fa;padding-top:.4rem"></p>
-          </div>
-        </div>
-        <div id="checkout-paid-auth" class="hidden">
-          <p class="text-muted mt-1">To pay, <a href="<?= $loginCheckoutHref ?>">sign in</a> or <a href="<?= $signupCheckoutHref ?>">create an account</a>, then use Complete purchase below.</p>
-        </div>
-        <div id="checkout-paid-btn" class="hidden">
-          <button class="btn-green btn-lg" id="purchasePaidBtn">Complete purchase</button>
-        </div>
+    <aside class="store-summary">
+      <div class="order-summary-card" id="orderSummary">
+        <h3>Order summary</h3>
+        <p class="summary-empty" id="summaryEmpty">Pick a plan to see your total and check out. You can browse without an account; sign in at checkout.</p>
+        <div id="summaryContent" class="hidden"></div>
       </div>
-      <p id="checkout-paid-unconfigured" class="text-muted hidden">This plan requires payment. Configure Stripe or PayPal in config to enable checkout.</p>
-    </div>
+    </aside>
   </div>
 </div>
 <?php
@@ -76,9 +27,16 @@ $GLOBALS['store_script'] = <<<SCRIPT
 <script>
 (function(){
   var base = window.BSAFE_BASE_PATH || '';
+  var storeUrl = base + '/store';
+  var loginCheckoutHref = base + '/login?redirect=' + encodeURIComponent(storeUrl);
+  var signupCheckoutHref = base + '/signup?redirect=' + encodeURIComponent(storeUrl);
   var plans = [];
   var offerSubscriptions = false;
+  var billing = { hasCard: false, hasPaypal: false };
+  var isAuthenticated = false;
   var setMsg = window.setMsg || window.bsafeToast || function(t) { if (typeof alert !== 'undefined') alert(t); };
+  var UNLIMITED = 999999;
+
   function formatPrice(usdCents) {
     var amount = (Number(usdCents) / 100).toFixed(2);
     var parts = amount.split('.');
@@ -87,9 +45,11 @@ $GLOBALS['store_script'] = <<<SCRIPT
   }
   function esc(s){
     var d = document.createElement('div');
-    d.textContent = s;
+    d.textContent = s == null ? '' : s;
     return d.innerHTML;
   }
+
+  /* ---------- Plans grid (unchanged pricing display logic) ---------- */
   function getPriceHtml(p) {
     var sub = p.priceCents != null ? Number(p.priceCents) : null;
     var perm = p.priceCentsPerpetual != null ? Number(p.priceCentsPerpetual) : null;
@@ -126,50 +86,51 @@ $GLOBALS['store_script'] = <<<SCRIPT
     if (sub != null && sub > 0) return '<div class="price">' + formatPrice(sub) + ' <span>per machine / month</span></div>';
     return '<div class="price">Contact for pricing</div>';
   }
+  function buttonLabel(p) {
+    if (p.id === 'trial') return 'Start trial';
+    if (p.id === 'reseller') return 'Apply for reseller';
+    if (p.id === 'not_for_profit') {
+      var nc = p.priceCents != null ? Number(p.priceCents) : null;
+      var npc = p.priceCentsPerpetual != null ? Number(p.priceCentsPerpetual) : null;
+      if (!offerSubscriptions && npc != null && npc > 0) return 'Select';
+      if (offerSubscriptions && nc != null && nc > 0) return 'Select';
+      return (nc != null && nc > 0) ? 'Select' : 'Apply for non-profit';
+    }
+    var cents = p.priceCents != null ? Number(p.priceCents) : null;
+    var pc = p.priceCentsPerpetual != null ? Number(p.priceCentsPerpetual) : null;
+    if (!offerSubscriptions) {
+      if (pc != null && pc > 0) return 'Select';
+      return 'Get started';
+    }
+    if (cents != null && cents > 0) return 'Select';
+    return 'Get started';
+  }
+  function machineRange(policy) {
+    var min = policy.minMachines != null ? Number(policy.minMachines) : 1;
+    var max = policy.maxMachines != null ? Number(policy.maxMachines) : 1;
+    if (max >= UNLIMITED) return min + '\u2013Unlimited';
+    if (min === max) return min + (min === 1 ? ' seat' : ' seats');
+    return min + '\u2013' + max;
+  }
+  function seatsDisplay(policy) {
+    var r = machineRange(policy);
+    var max = policy.maxMachines != null ? Number(policy.maxMachines) : 1;
+    return (r.indexOf('\u2013') >= 0 || max >= UNLIMITED) ? r + ' seats' : r;
+  }
+  function seatBounds(policy) {
+    var min = policy.minMachines != null ? Number(policy.minMachines) : 1;
+    var max = Math.min(500, (policy.maxMachines != null && policy.maxMachines < UNLIMITED) ? Number(policy.maxMachines) : 500);
+    if (max < min) max = min;
+    return { min: min, max: max };
+  }
   function renderPlans(){
     var grid = document.getElementById('pricingGrid');
     if (!grid) return;
     var html = '';
-    function priceHtml(p) {
-      return getPriceHtml(p);
-    }
-    function buttonLabel(p) {
-      if (p.id === 'trial') return 'Start trial';
-      if (p.id === 'reseller') return 'Apply for reseller';
-      if (p.id === 'not_for_profit') {
-        var nc = p.priceCents != null ? Number(p.priceCents) : null;
-        var npc = p.priceCentsPerpetual != null ? Number(p.priceCentsPerpetual) : null;
-        if (!offerSubscriptions && npc != null && npc > 0) return 'Buy now';
-        if (offerSubscriptions && nc != null && nc > 0) return 'Buy now';
-        return (nc != null && nc > 0) ? 'Buy now' : 'Apply for non-profit';
-      }
-      var cents = p.priceCents != null ? Number(p.priceCents) : null;
-      var pc = p.priceCentsPerpetual != null ? Number(p.priceCentsPerpetual) : null;
-      if (!offerSubscriptions) {
-        if (pc != null && pc > 0) return 'Buy now';
-        return 'Get started';
-      }
-      if (cents != null && cents > 0) return 'Buy now';
-      return 'Get started';
-    }
-    var UNLIMITED = 999999;
-    function machineRange(policy) {
-      var min = policy.minMachines != null ? Number(policy.minMachines) : 1;
-      var max = policy.maxMachines != null ? Number(policy.maxMachines) : 1;
-      if (max >= UNLIMITED) return min + '–Unlimited';
-      if (min === max) return min + (min === 1 ? ' seat' : ' seats');
-      return min + '–' + max;
-    }
-    function seatsDisplay(policy) {
-      var r = machineRange(policy);
-      var min = policy.minMachines != null ? Number(policy.minMachines) : 1;
-      var max = policy.maxMachines != null ? Number(policy.maxMachines) : 1;
-      return (r.indexOf('–') >= 0 || max >= UNLIMITED) ? r + ' seats' : r;
-    }
     for (var i = 0; i < plans.length; i++) {
       var p = plans[i];
       var policy = p.policy || {};
-      var price = priceHtml(p);
+      var price = getPriceHtml(p);
       var seatsText = seatsDisplay(policy);
       var features = [];
       if (policy.canBareMetal) features.push('<li>Bare-metal restore</li>'); else features.push('<li class="disabled">Bare-metal restore</li>');
@@ -201,14 +162,9 @@ $GLOBALS['store_script'] = <<<SCRIPT
     if (window.bsafeHydrate) window.bsafeHydrate('pricingGrid', html || 'No plans available.');
     else grid.innerHTML = html || 'No plans available.';
     var cards = grid.querySelectorAll('.pricing-card');
-    function setFeatured(card) {
-      cards.forEach(function(c){ c.classList.remove('featured'); });
-      if (card) card.classList.add('featured');
-    }
     cards.forEach(function(card){
-      card.addEventListener('mouseenter', function(){ setFeatured(card); });
-      card.addEventListener('mouseleave', function(){ setFeatured(null); });
-      card.addEventListener('touchstart', function(){ setFeatured(card); }, { passive: true });
+      card.addEventListener('mouseenter', function(){ if (!card.classList.contains('selected')) card.classList.add('featured'); });
+      card.addEventListener('mouseleave', function(){ card.classList.remove('featured'); });
     });
     document.addEventListener('click', function(e){
       var card = e.target.closest('.pricing-card');
@@ -228,118 +184,293 @@ $GLOBALS['store_script'] = <<<SCRIPT
       selectPlan(planId);
     });
   }
-  var selectedPlan = null;
-  var billing = { hasCard: false, hasPaypal: false };
-  var isAuthenticated = false;
-  function updatePaidTotal(){
-    if (!selectedPlan) return;
-    var el = document.getElementById('seats-paid');
-    var typeEl = document.getElementById('purchaseType');
-    var s = parseInt(el && el.value, 10) || 1;
-    var isPerpetual = !offerSubscriptions || (typeEl && typeEl.value === 'perpetual');
-    var cents = isPerpetual && (selectedPlan.priceCentsPerpetual != null)
-      ? Number(selectedPlan.priceCentsPerpetual) * s
-      : (selectedPlan.priceCents != null ? Number(selectedPlan.priceCents) : 0) * s;
-    var totalEl = document.getElementById('checkout-paid-total');
-    if (totalEl) totalEl.textContent = 'Total: ' + formatPrice(cents) + (isPerpetual ? ' one-time' : '/month');
+
+  /* ---------- Order summary (single-page checkout) ---------- */
+  var state = { plan: null, mode: 'free', seats: 1, purchaseType: 'subscription', paymentMethod: 'card' };
+
+  function markSelectedCard(id){
+    var cards = document.querySelectorAll('#pricingGrid .pricing-card');
+    cards.forEach(function(c){
+      var on = c.getAttribute('data-plan') === id;
+      c.classList.toggle('selected', on);
+      if (on) c.classList.remove('featured');
+    });
   }
-  function selectPlan(id){
-    selectedPlan = plans.find(function(p){ return p.id === id; });
-    if (!selectedPlan) return;
-    var card = document.getElementById('checkout-card');
-    var freeBlock = document.getElementById('checkout-free');
-    var paidBlock = document.getElementById('checkout-paid');
-    var paidForm = document.getElementById('checkout-paid-form');
-    var paidUnconfigured = document.getElementById('checkout-paid-unconfigured');
-    card.style.display = '';
-    document.getElementById('checkout-plan').textContent = 'Selected: ' + selectedPlan.name + ' (' + selectedPlan.id + ')';
-    var subC = selectedPlan.priceCents != null ? Number(selectedPlan.priceCents) : null;
-    var permC = selectedPlan.priceCentsPerpetual != null ? Number(selectedPlan.priceCentsPerpetual) : null;
-    var isPaidPlan = (subC != null && subC > 0) || (permC != null && permC > 0);
-    if (isPaidPlan) {
-      if (freeBlock) freeBlock.classList.add('hidden');
-      if (paidBlock) paidBlock.classList.remove('hidden');
-      if (billing.hasCard || billing.hasPaypal) {
-        if (paidForm) paidForm.classList.remove('hidden');
-        if (paidUnconfigured) paidUnconfigured.classList.add('hidden');
-        var ptr = document.getElementById('checkout-purchase-type-row');
-        var pt = document.getElementById('purchaseType');
-        if (ptr) ptr.classList.toggle('hidden', !offerSubscriptions);
-        if (pt) {
-          if (!offerSubscriptions) pt.value = 'perpetual';
-          var hasPerpetual = selectedPlan.priceCentsPerpetual != null && selectedPlan.priceCentsPerpetual > 0;
-          var opt = pt.querySelector('option[value="perpetual"]');
-          if (opt) opt.disabled = !hasPerpetual;
-        }
-        updatePaidTotal();
-        if (isAuthenticated) {
-          var paidBtn = document.getElementById('checkout-paid-btn');
-          var paidAuth = document.getElementById('checkout-paid-auth');
-          if (paidBtn) paidBtn.classList.remove('hidden');
-          if (paidAuth) paidAuth.classList.add('hidden');
-        } else {
-          var paidAuth = document.getElementById('checkout-paid-auth');
-          var paidBtn = document.getElementById('checkout-paid-btn');
-          if (paidAuth) paidAuth.classList.remove('hidden');
-          if (paidBtn) paidBtn.classList.add('hidden');
-        }
-        var pm = document.getElementById('paymentMethod');
-        if (pm) { pm.options[0].disabled = !billing.hasCard; pm.options[1].disabled = !billing.hasPaypal; if (!billing.hasCard && billing.hasPaypal) pm.value = 'paypal'; }
-        (function syncPaypalForSub(){
-          var pmEl = document.getElementById('paymentMethod');
-          var ptEl = document.getElementById('purchaseType');
-          if (!pmEl || !ptEl) return;
-          var isSub = offerSubscriptions && (ptEl.value || '') === 'subscription';
-          if (pmEl.options[1] && pmEl.options[1].value === 'paypal') {
-            pmEl.options[1].disabled = isSub || !billing.hasPaypal;
-            if (isSub && pmEl.value === 'paypal') pmEl.value = 'card';
-          }
-        })();
-        var policy = selectedPlan.policy || {};
-        var minSeats = policy.minMachines != null ? Number(policy.minMachines) : 1;
-        var maxSeats = Math.min(500, (policy.maxMachines != null && policy.maxMachines < 999999) ? Number(policy.maxMachines) : 500);
-        var seatsPaidInp = document.getElementById('seats-paid');
-        if (seatsPaidInp) {
-          seatsPaidInp.min = minSeats;
-          seatsPaidInp.max = maxSeats;
-          var v = parseInt(seatsPaidInp.value, 10) || 1;
-          if (v < minSeats) seatsPaidInp.value = minSeats;
-          else if (v > maxSeats) seatsPaidInp.value = maxSeats;
-        }
+
+  function planPrices(p){
+    return {
+      sub: p.priceCents != null ? Number(p.priceCents) : null,
+      perm: p.priceCentsPerpetual != null ? Number(p.priceCentsPerpetual) : null
+    };
+  }
+
+  function classify(p){
+    if (p.id === 'reseller') return { mode: 'apply', label: 'Apply for reseller', href: base + '/reseller-signup', note: 'Reseller pricing is tailored to volume. Apply and we will get you set up.' };
+    var pr = planPrices(p);
+    if (p.id === 'not_for_profit') {
+      var hasNp = offerSubscriptions ? (pr.sub != null && pr.sub > 0) : (pr.perm != null && pr.perm > 0);
+      if (!hasNp) return { mode: 'apply', label: 'Apply for non-profit', href: base + '/nonprofit-signup', note: 'Verify your non-profit status to unlock 50% off Small Business rates.' };
+    }
+    var isPaid = (pr.sub != null && pr.sub > 0) || (pr.perm != null && pr.perm > 0);
+    if (isPaid) {
+      if (!billing.hasCard && !billing.hasPaypal) return { mode: 'paid_unconfigured' };
+      return { mode: 'paid' };
+    }
+    if (p.id === 'enterprise') return { mode: 'apply', label: 'Contact us', href: base + '/support', note: 'Enterprise pricing is custom. Contact us and we will tailor a quote.' };
+    return { mode: 'free' };
+  }
+
+  function seg(id, ariaLabel, options){
+    var h = '<div class="segmented" id="' + id + '" role="group" aria-label="' + esc(ariaLabel) + '">';
+    for (var i = 0; i < options.length; i++) {
+      var o = options[i];
+      h += '<button type="button" data-val="' + esc(o.val) + '" aria-pressed="' + (o.on ? 'true' : 'false') + '"' + (o.disabled ? ' disabled' : '') + '>' + esc(o.label) + '</button>';
+    }
+    return h + '</div>';
+  }
+
+  function renderSummary(){
+    var p = state.plan;
+    var empty = document.getElementById('summaryEmpty');
+    var content = document.getElementById('summaryContent');
+    if (!p || !content) return;
+    if (empty) empty.classList.add('hidden');
+    content.classList.remove('hidden');
+
+    var info = classify(p);
+    state.mode = info.mode;
+    var policy = p.policy || {};
+    var bounds = seatBounds(policy);
+    if (state.seats < bounds.min) state.seats = bounds.min;
+    if (state.seats > bounds.max) state.seats = bounds.max;
+
+    var html = '<p class="summary-plan-name">' + esc(p.name) + '</p>'
+      + '<p class="summary-plan-range">' + esc(seatsDisplay(policy)) + '</p>';
+
+    if (info.mode === 'apply') {
+      html += '<p class="summary-note" style="margin-top:0">' + esc(info.note || '') + '</p>'
+        + '<div class="summary-actions"><a class="btn btn-lg" href="' + info.href + '">' + esc(info.label) + '</a></div>';
+      content.innerHTML = html;
+      return;
+    }
+
+    if (info.mode === 'paid_unconfigured') {
+      html += '<p class="summary-note" style="margin-top:0">This plan requires payment. Card or PayPal checkout is not configured yet, so it cannot be purchased right now.</p>';
+      content.innerHTML = html;
+      return;
+    }
+
+    var pr = planPrices(p);
+    var isPaid = info.mode === 'paid';
+
+    // Seats
+    var stepperDisabled = bounds.min === bounds.max;
+    html += '<div class="summary-field"><label for="sumSeats">Machines (seats)</label>'
+      + '<div class="seat-stepper">'
+      + '<button type="button" id="sumSeatMinus" aria-label="Fewer seats"' + (stepperDisabled ? ' disabled' : '') + '>\u2212</button>'
+      + '<input id="sumSeats" type="number" inputmode="numeric" value="' + state.seats + '" min="' + bounds.min + '" max="' + bounds.max + '"' + (stepperDisabled ? ' readonly' : '') + '>'
+      + '<button type="button" id="sumSeatPlus" aria-label="More seats"' + (stepperDisabled ? ' disabled' : '') + '>+</button>'
+      + '</div></div>';
+
+    if (isPaid) {
+      var hasSub = pr.sub != null && pr.sub > 0;
+      var hasPerm = pr.perm != null && pr.perm > 0;
+      // Billing period toggle only when subscriptions are offered and both options exist.
+      if (offerSubscriptions && hasSub) {
+        if (state.purchaseType === 'perpetual' && !hasPerm) state.purchaseType = 'subscription';
+        html += '<div class="summary-field"><label>Billing</label>'
+          + seg('sumTypeSeg', 'Billing period', [
+              { val: 'subscription', label: 'Monthly', on: state.purchaseType === 'subscription' },
+              { val: 'perpetual', label: 'One-time', on: state.purchaseType === 'perpetual', disabled: !hasPerm }
+            ])
+          + '</div>';
       } else {
-        if (paidForm) paidForm.classList.add('hidden');
-        if (paidUnconfigured) paidUnconfigured.classList.remove('hidden');
+        state.purchaseType = 'perpetual';
       }
+      // Payment method toggle when more than one is configured.
+      if (billing.hasCard && billing.hasPaypal) {
+        if (state.paymentMethod === 'card' && !billing.hasCard) state.paymentMethod = 'paypal';
+        if (state.paymentMethod === 'paypal' && !billing.hasPaypal) state.paymentMethod = 'card';
+        var isSub = offerSubscriptions && state.purchaseType === 'subscription';
+        if (isSub && state.paymentMethod === 'paypal') state.paymentMethod = 'card';
+        html += '<div class="summary-field"><label>Payment method</label>'
+          + seg('sumMethodSeg', 'Payment method', [
+              { val: 'card', label: 'Card', on: state.paymentMethod === 'card' },
+              { val: 'paypal', label: 'PayPal', on: state.paymentMethod === 'paypal', disabled: isSub }
+            ])
+          + '</div>';
+      } else {
+        state.paymentMethod = billing.hasCard ? 'card' : 'paypal';
+      }
+      html += '<div class="summary-divider"></div>'
+        + '<div class="summary-row"><span class="summary-label">Price per seat</span><span id="sumUnitVal"></span></div>'
+        + '<div class="summary-row"><span class="summary-label">Seats</span><span id="sumSeatsVal"></span></div>'
+        + '<div class="summary-total"><span class="summary-total-label">Total</span><span><span class="summary-total-amount" id="sumTotalAmount"></span><span class="summary-total-suffix" id="sumTotalSuffix"></span></span></div>';
     } else {
-      if (paidBlock) paidBlock.classList.add('hidden');
-      if (freeBlock) freeBlock.classList.remove('hidden');
-      var policy = selectedPlan.policy || {};
-      var minSeats = policy.minMachines != null ? Number(policy.minMachines) : 1;
-      var maxSeats = Math.min(500, (policy.maxMachines != null && policy.maxMachines < 999999) ? Number(policy.maxMachines) : 500);
-      var seatsInp = document.getElementById('seats');
-      if (seatsInp) {
-        seatsInp.min = minSeats;
-        seatsInp.max = maxSeats;
-        var v = parseInt(seatsInp.value, 10) || 1;
-        if (v < minSeats) seatsInp.value = minSeats;
-        else if (v > maxSeats) seatsInp.value = maxSeats;
-      }
-      updateTotal();
-      if (isAuthenticated) {
-        document.getElementById('checkout-btn').classList.remove('hidden');
-        document.getElementById('checkout-auth').classList.add('hidden');
-      } else {
-        document.getElementById('checkout-auth').classList.remove('hidden');
-        document.getElementById('checkout-btn').classList.add('hidden');
+      html += '<div class="summary-divider"></div>'
+        + '<div class="summary-row"><span class="summary-label">Seats</span><span id="sumSeatsVal"></span></div>'
+        + '<div class="summary-total"><span class="summary-total-label">Total</span><span><span class="summary-total-amount" id="sumTotalAmount">Free</span></span></div>';
+    }
+
+    // Action / auth
+    html += '<div class="summary-actions" id="sumActions"></div>';
+    if (!isAuthenticated) {
+      html += '<p class="summary-note">New to BSAFE? <a href="' + signupCheckoutHref + '">Create an account</a>.</p>';
+    }
+    content.innerHTML = html;
+
+    // Action button
+    var actions = document.getElementById('sumActions');
+    if (!isAuthenticated) {
+      actions.innerHTML = '<a class="btn btn-green btn-lg" href="' + loginCheckoutHref + '">Sign in to continue</a>';
+    } else if (isPaid) {
+      actions.innerHTML = '<button type="button" class="btn btn-green btn-lg" id="sumCheckoutBtn">Complete purchase</button>';
+      document.getElementById('sumCheckoutBtn').addEventListener('click', purchase);
+    } else {
+      var freeLabel = p.id === 'trial' ? 'Start trial' : 'Get license';
+      actions.innerHTML = '<button type="button" class="btn btn-green btn-lg" id="sumCheckoutBtn">' + esc(freeLabel) + '</button>';
+      document.getElementById('sumCheckoutBtn').addEventListener('click', purchase);
+    }
+
+    bindSummaryControls();
+    updateTotal();
+  }
+
+  function clampSeats(v){
+    var p = state.plan; if (!p) return 1;
+    var bounds = seatBounds(p.policy || {});
+    v = parseInt(v, 10);
+    if (isNaN(v)) v = bounds.min;
+    if (v < bounds.min) v = bounds.min;
+    if (v > bounds.max) v = bounds.max;
+    return v;
+  }
+
+  function bindSummaryControls(){
+    var seatsInp = document.getElementById('sumSeats');
+    var minus = document.getElementById('sumSeatMinus');
+    var plus = document.getElementById('sumSeatPlus');
+    if (seatsInp) {
+      seatsInp.addEventListener('input', function(){ state.seats = parseInt(seatsInp.value, 10) || state.seats; updateTotal(); });
+      seatsInp.addEventListener('blur', function(){ seatsInp.value = clampSeats(seatsInp.value); state.seats = parseInt(seatsInp.value, 10); updateTotal(); });
+    }
+    if (minus) minus.addEventListener('click', function(){ seatsInp.value = clampSeats((parseInt(seatsInp.value, 10) || state.seats) - 1); state.seats = parseInt(seatsInp.value, 10); updateTotal(); });
+    if (plus) plus.addEventListener('click', function(){ seatsInp.value = clampSeats((parseInt(seatsInp.value, 10) || state.seats) + 1); state.seats = parseInt(seatsInp.value, 10); updateTotal(); });
+
+    var typeSeg = document.getElementById('sumTypeSeg');
+    if (typeSeg) typeSeg.addEventListener('click', function(e){
+      var b = e.target.closest('button'); if (!b || b.disabled) return;
+      state.purchaseType = b.getAttribute('data-val');
+      setPressed(typeSeg, state.purchaseType);
+      // PayPal is card-only for subscriptions; re-render to reflect method availability.
+      renderSummary();
+    });
+    var methodSeg = document.getElementById('sumMethodSeg');
+    if (methodSeg) methodSeg.addEventListener('click', function(e){
+      var b = e.target.closest('button'); if (!b || b.disabled) return;
+      state.paymentMethod = b.getAttribute('data-val');
+      setPressed(methodSeg, state.paymentMethod);
+    });
+  }
+
+  function setPressed(container, val){
+    container.querySelectorAll('button').forEach(function(b){
+      b.setAttribute('aria-pressed', b.getAttribute('data-val') === val ? 'true' : 'false');
+    });
+  }
+
+  function updateTotal(){
+    var p = state.plan; if (!p) return;
+    var seatsVal = document.getElementById('sumSeatsVal');
+    var s = state.seats || 1;
+    if (seatsVal) seatsVal.textContent = String(s);
+    if (state.mode !== 'paid') return;
+    var pr = planPrices(p);
+    var isPerpetual = !offerSubscriptions || state.purchaseType === 'perpetual';
+    var unit = isPerpetual
+      ? (pr.perm != null ? pr.perm : 0)
+      : (pr.sub != null ? pr.sub : 0);
+    var unitEl = document.getElementById('sumUnitVal');
+    var amountEl = document.getElementById('sumTotalAmount');
+    var suffixEl = document.getElementById('sumTotalSuffix');
+    if (unitEl) unitEl.textContent = formatPrice(unit) + (isPerpetual ? '' : '/mo');
+    if (amountEl) amountEl.textContent = formatPrice(unit * s);
+    if (suffixEl) suffixEl.textContent = isPerpetual ? ' one-time' : '/month';
+  }
+
+  function selectPlan(id){
+    var p = plans.find(function(x){ return x.id === id; });
+    if (!p) return;
+    state.plan = p;
+    var bounds = seatBounds(p.policy || {});
+    state.seats = bounds.min;
+    var pr = planPrices(p);
+    state.purchaseType = (offerSubscriptions && pr.sub != null && pr.sub > 0) ? 'subscription' : 'perpetual';
+    state.paymentMethod = billing.hasCard ? 'card' : (billing.hasPaypal ? 'paypal' : 'card');
+    markSelectedCard(id);
+    renderSummary();
+    var card = document.getElementById('orderSummary');
+    if (card && window.matchMedia && !window.matchMedia('(min-width:1000px)').matches) {
+      card.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+  }
+
+  async function purchase(){
+    if (typeof window.clearMsg === 'function') window.clearMsg();
+    var p = state.plan;
+    if (!p) return;
+    var pr = planPrices(p);
+    var s = clampSeats(state.seats);
+
+    if ((pr.sub != null && pr.sub > 0) || (pr.perm != null && pr.perm > 0)) {
+      var method = state.paymentMethod || 'card';
+      var purchaseType = offerSubscriptions ? (state.purchaseType || 'subscription') : 'perpetual';
+      try {
+        var r = await window.api('/api/store/create-checkout', 'POST', { planId: p.id, seats: s, paymentMethod: method, purchaseType: purchaseType });
+        if (r.redirecting) return;
+        if (r.checkoutUrl) { window.location.href = r.checkoutUrl; return; }
+        var paidMsg = r.detail || r.error || 'Checkout failed.';
+        if (r.code === 'sign_in_required' || r.unauthorized) {
+          paidMsg = 'Your session expired. Sign in again, then return to checkout.';
+        } else if (r.code === 'nonprofit_required') {
+          paidMsg = 'Apply for nonprofit verification first, then you can purchase this plan.';
+        } else if (r.code === 'rate_limit_checkout') {
+          paidMsg = 'Too many checkout attempts. Wait a minute and try again.';
+        } else if (r.code === 'perpetual_price_required') {
+          paidMsg = r.error || 'Outright price required for this plan. Check Admin > Products.';
+        }
+        setMsg(paidMsg, 'error');
+      } catch(e) { setMsg('Connection error.', 'error'); }
+      return;
+    }
+
+    if (p.id === 'enterprise' || p.id === 'reseller') { setMsg('Contact us for pricing.', 'info'); window.location.href = base + '/support'; return; }
+    if (p.id === 'not_for_profit') {
+      if (!offerSubscriptions) {
+        if (pr.perm == null || pr.perm <= 0) { setMsg('Apply for nonprofit verification to unlock pricing.', 'info'); window.location.href = base + '/nonprofit-signup'; return; }
+      } else if (pr.sub == null || pr.sub <= 0) {
+        setMsg('Apply for nonprofit verification to unlock pricing.', 'info'); window.location.href = base + '/nonprofit-signup'; return;
       }
     }
-    card.scrollIntoView({ behavior: 'smooth' });
+    try {
+      var fr = await window.api('/api/store/create-checkout', 'POST', { planId: p.id, seats: s });
+      if (fr.redirecting) return;
+      if (fr.licenseKey) {
+        setMsg('License created: ' + fr.licenseKey + '. Go to Account to see it.', 'success');
+      } else {
+        var freeMsg = fr.error || 'Failed.';
+        if (fr.code === 'sign_in_required' || fr.unauthorized) {
+          freeMsg = 'Your session expired. Sign in again, then complete checkout.';
+        } else if (fr.code === 'nonprofit_required') {
+          freeMsg = 'Apply for nonprofit verification first, then you can get this plan.';
+        } else if (fr.code === 'rate_limit_checkout') {
+          freeMsg = 'Too many checkout attempts. Wait a minute and try again.';
+        }
+        setMsg(freeMsg, 'error');
+      }
+    } catch(e) { setMsg('Connection error.', 'error'); }
   }
-  function updateTotal(){
-    var el = document.getElementById('seats');
-    var s = parseInt(el && el.value, 10) || 1;
-    document.getElementById('checkout-total').textContent = 'Total: ' + s + ' seat(s)';
-  }
+
   async function loadPlans(){
     /* Do not redirect anonymous visitors: browsing prices is public; sign-in is only required at checkout (API returns sign_in_required). */
     var authRes = await window.api('/api/account/me', 'GET', null, { redirectOn401: false });
@@ -372,76 +503,8 @@ $GLOBALS['store_script'] = <<<SCRIPT
     }
     renderPlans();
   }
-  async function purchase(){
-    if (typeof window.clearMsg === 'function') window.clearMsg();
-    if (!selectedPlan) return;
-    var subPaid = selectedPlan.priceCents != null ? Number(selectedPlan.priceCents) : null;
-    var permPaid = selectedPlan.priceCentsPerpetual != null ? Number(selectedPlan.priceCentsPerpetual) : null;
-    if ((subPaid != null && subPaid > 0) || (permPaid != null && permPaid > 0)) {
-      var s = parseInt(document.getElementById('seats-paid') && document.getElementById('seats-paid').value, 10) || 1;
-      var method = (document.getElementById('paymentMethod') && document.getElementById('paymentMethod').value) || 'card';
-      var purchaseType = offerSubscriptions
-        ? ((document.getElementById('purchaseType') && document.getElementById('purchaseType').value) || 'subscription')
-        : 'perpetual';
-      try {
-        var r = await window.api('/api/store/create-checkout', 'POST', { planId: selectedPlan.id, seats: s, paymentMethod: method, purchaseType: purchaseType });
-        if (r.redirecting) return;
-        if (r.checkoutUrl) { window.location.href = r.checkoutUrl; return; }
-        var paidMsg = r.detail || r.error || 'Checkout failed.';
-        if (r.code === 'sign_in_required' || r.unauthorized) {
-          paidMsg = 'Your session expired. Sign in again, then return to checkout.';
-        } else if (r.code === 'nonprofit_required') {
-          paidMsg = 'Apply for nonprofit verification first, then you can purchase this plan.';
-        } else if (r.code === 'rate_limit_checkout') {
-          paidMsg = 'Too many checkout attempts. Wait a minute and try again.';
-        } else if (r.code === 'perpetual_price_required') {
-          paidMsg = r.error || 'Outright price required for this plan. Check Admin > Products.';
-        }
-        setMsg(paidMsg, 'error');
-      } catch(e) { setMsg('Connection error.', 'error'); }
-      return;
-    }
-    if (selectedPlan.id === 'enterprise' || selectedPlan.id === 'reseller') { setMsg('Contact us for pricing.', 'info'); window.location.href = base + '/support'; return; }
-    if (selectedPlan.id === 'not_for_profit') {
-      var npc = selectedPlan.priceCents != null ? Number(selectedPlan.priceCents) : null;
-      var npp = selectedPlan.priceCentsPerpetual != null ? Number(selectedPlan.priceCentsPerpetual) : null;
-      if (!offerSubscriptions) {
-        if (npp == null || npp <= 0) { setMsg('Apply for nonprofit verification to unlock pricing.', 'info'); window.location.href = base + '/nonprofit-signup'; return; }
-      } else if (npc == null || npc <= 0) {
-        setMsg('Apply for nonprofit verification to unlock pricing.', 'info'); window.location.href = base + '/nonprofit-signup'; return;
-      }
-    }
-    var seatsEl = document.getElementById('seats');
-    var s = parseInt(seatsEl && seatsEl.value, 10) || 1;
-    try {
-      var r = await window.api('/api/store/create-checkout', 'POST', { planId: selectedPlan.id, seats: s });
-      if (r.redirecting) return;
-      if (r.licenseKey) {
-        setMsg('License created: ' + r.licenseKey + '. Go to Account to see it.', 'success');
-      } else {
-        var freeMsg = r.error || 'Failed.';
-        if (r.code === 'sign_in_required' || r.unauthorized) {
-          freeMsg = 'Your session expired. Sign in again, then complete checkout.';
-        } else if (r.code === 'nonprofit_required') {
-          freeMsg = 'Apply for nonprofit verification first, then you can get this plan.';
-        } else if (r.code === 'rate_limit_checkout') {
-          freeMsg = 'Too many checkout attempts. Wait a minute and try again.';
-        }
-        setMsg(freeMsg, 'error');
-      }
-    } catch(e) { setMsg('Connection error.', 'error'); }
-  }
+
   loadPlans();
-  var seatsEl = document.getElementById('seats');
-  if (seatsEl) seatsEl.addEventListener('input', updateTotal);
-  var seatsPaidEl = document.getElementById('seats-paid');
-  if (seatsPaidEl) seatsPaidEl.addEventListener('input', updatePaidTotal);
-  var purchaseTypeEl = document.getElementById('purchaseType');
-  if (purchaseTypeEl) purchaseTypeEl.addEventListener('change', function(){ updatePaidTotal(); var pmEl = document.getElementById('paymentMethod'); var ptEl = document.getElementById('purchaseType'); if (!pmEl || !ptEl) return; var isSub = offerSubscriptions && (ptEl.value || '') === 'subscription'; if (pmEl.options[1] && pmEl.options[1].value === 'paypal') { pmEl.options[1].disabled = isSub || !billing.hasPaypal; if (isSub && pmEl.value === 'paypal') pmEl.value = 'card'; } });
-  var purchaseBtn = document.getElementById('purchaseBtn');
-  if (purchaseBtn) purchaseBtn.addEventListener('click', purchase);
-  var purchasePaidBtn = document.getElementById('purchasePaidBtn');
-  if (purchasePaidBtn) purchasePaidBtn.addEventListener('click', purchase);
 })();
 </script>
 SCRIPT;

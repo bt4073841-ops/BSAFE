@@ -96,6 +96,8 @@ Phases are ordered to **reduce risk**: prove the abstraction with zero behavior 
 
 ### Phase 1: `FilesystemRepoStorage` behind `IRepoStorage` (core refactor)
 
+> **Status: started.** The interface has landed as `bsafe::storage::StorageBackend` with a filesystem implementation `LocalStorageBackend` (serving the `file` scheme: local paths, `file://` URIs, and UNC/SMB), in `bsafe/src/storage_backend.h` and `bsafe/src/storage_backend_local.cpp` (compiled into `bsafe_engine.lib`). It adds per-operation cancel + wall-clock deadline (`OpContext`), typed `Status`/`BackendCaps`, streaming reader/writer, and atomic `Commit`. See [STORAGE_BACKEND.html](./bsafe/STORAGE_BACKEND.html). Naming: `StorageBackend`/`LocalStorageBackend` fill the `IRepoStorage`/`FilesystemRepoStorage` roles named in this plan. Call-site migration (`PackStore`, `IndexReader`, `AtomicManifest`, `RepoLock`, atomic helpers) is the remaining Phase 1 work.
+
 **Work**
 
 - Introduce `IRepoStorage` (or equivalent) in a small module owned by the repo layer.

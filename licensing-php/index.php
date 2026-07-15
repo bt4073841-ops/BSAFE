@@ -120,40 +120,6 @@ function bsafe_render_not_found(): void {
     exit;
 }
 
-function bsafe_portal_auth_state(object $store, string $authSecret): array {
-    $token = '';
-    if ($authSecret !== '' && isset($_SERVER['HTTP_COOKIE'])) {
-        foreach (explode(';', $_SERVER['HTTP_COOKIE']) as $cookiePart) {
-            $cookiePart = trim($cookiePart);
-            if (strpos($cookiePart, 'bsafe_auth=') === 0) {
-                $token = trim(rawurldecode(substr($cookiePart, strlen('bsafe_auth='))));
-                break;
-            }
-        }
-    }
-
-    if ($token === '') {
-        return ['authenticated' => false, 'isAdmin' => false, 'userId' => null];
-    }
-
-    $payload = bsafe_session_jwt_verify_full($authSecret, $token);
-    if ($payload === null || !isset($payload['sub'])) {
-        return ['authenticated' => false, 'isAdmin' => false, 'userId' => null];
-    }
-
-    $userId = (string) $payload['sub'];
-    $user = $store->findUserById($userId);
-    if (!$user || strtolower((string) ($user['account_status'] ?? 'active')) === 'hold') {
-        return ['authenticated' => false, 'isAdmin' => false, 'userId' => $userId];
-    }
-
-    return [
-        'authenticated' => true,
-        'isAdmin' => $store->isAdmin($userId),
-        'userId' => $userId,
-    ];
-}
-
 function bsafe_log_admin_probe(object $store, string $path, array $authState, bool $repeated = false): void {
     require_once __DIR__ . '/includes/activity.php';
     $ip = $_SERVER['REMOTE_ADDR'] ?? '?';
@@ -228,6 +194,28 @@ if (preg_match('#^(public/)?(css|images|js)/#', $pathForStatic)) {
     }
 }
 
+// Recovery routes (no full gate block; work when startup is broken).
+if ($path === '/recovery/admin-password') {
+    require_once __DIR__ . '/includes/admin_password_reset_file.php';
+    bsafe_admin_password_reset_recovery_http(__DIR__, $basePath ?? '');
+    return;
+}
+if ($path === '/recovery/auth-check') {
+    require_once __DIR__ . '/includes/portal_auth.php';
+    bsafe_portal_auth_recovery_http(__DIR__, $basePath ?? '');
+    return;
+}
+if ($path === '/recovery/startup') {
+    require_once __DIR__ . '/includes/startup_helpers.php';
+    bsafe_startup_recovery_http(__DIR__, $basePath ?? '');
+    return;
+}
+if ($path === '/recovery/provision') {
+    require_once __DIR__ . '/includes/startup_helpers.php';
+    bsafe_provision_recovery_http(__DIR__, $basePath ?? '');
+    return;
+}
+
 // Staging gate: if admin enabled "Require sign-in", require login for pages only (skip for /api/* so Stripe webhooks work)
 // Also skip /store/success so users returning from Stripe see the success page without re-auth.
 // OAuth under /oauth/* must run this block so $GLOBALS['bsafe_store'] exists; gateBypass below allows /oauth/* without staging_ok.
@@ -248,9 +236,16 @@ if (!$skipGate && !$isStoreSuccess && !$isOopsPage && is_file($configFile) && st
     if (!is_dir($dataDir)) @mkdir($dataDir, 0755, true);
     $dataDir = realpath($dataDir) ?: $dataDir;
     $GLOBALS['bsafe_data_dir'] = $dataDir;
+    require_once $appRoot . '/includes/startup_helpers.php';
+    $writableErr = bsafe_check_data_dir_writable($dataDir);
+    if ($writableErr !== null) {
+        throw new RuntimeException($writableErr);
+    }
     // File-based maintenance: if lic-data/maintenance.on exists, show maintenance for everyone (no login). Delete or rename the file to resume.
     $maintFile = $dataDir . DIRECTORY_SEPARATOR . 'maintenance.on';
-    if (is_file($maintFile)) {
+    require_once $appRoot . '/includes/admin_password_reset_file.php';
+    $pendingAdminReset = bsafe_admin_password_reset_pending($dataDir);
+    if (is_file($maintFile) && !$pendingAdminReset) {
         header('Content-Type: text/html; charset=utf-8');
         http_response_code(503);
         header('Retry-After: 300');
@@ -260,12 +255,14 @@ if (!$skipGate && !$isStoreSuccess && !$isOopsPage && is_file($configFile) && st
     }
     require_once $appRoot . '/includes/blocklist.php';
     $clientIp = $_SERVER['REMOTE_ADDR'] ?? '0.0.0.0';
-    if (blocklist_is_ip_blocked($dataDir, $clientIp) !== null) {
+    $recoveryPending = bsafe_admin_password_reset_pending($dataDir);
+    if (!$recoveryPending && blocklist_is_ip_blocked($dataDir, $clientIp) !== null) {
         $homeUrl = $basePath ? rtrim($basePath, '/') . '/' : '/';
         bsafe_standalone_page('Access denied', 'Access denied.', $homeUrl, 'Continue', $basePath ?? '', 403);
         exit;
     }
-    $useJson = ($cfg['storage'] ?? '') !== 'sqlite';
+    require_once $appRoot . '/includes/storage_mode.php';
+    $useJson = !bsafe_storage_use_sqlite($cfg, $dataDir);
     if ($useJson) {
         require_once $appRoot . '/includes/storage_interface.php';
         require_once $appRoot . '/storage_json.php';
@@ -293,12 +290,20 @@ if (!$skipGate && !$isStoreSuccess && !$isOopsPage && is_file($configFile) && st
         $store = new PdoStore($pdo);
     }
     $GLOBALS['bsafe_store'] = $store;
+    require_once $appRoot . '/includes/bootstrap_admin.php';
+    bsafe_bootstrap_site_secrets($store, $cfg);
+    bsafe_bootstrap_default_admin($store, $dataDir);
+    require_once $appRoot . '/includes/admin_password_reset_file.php';
+    bsafe_process_admin_password_reset_file($store, $dataDir, $cfg['password_rules'] ?? null);
     require_once $appRoot . '/includes/session_handler.php';
     session_handler_install($store, $dataDir);
     require_once $appRoot . '/includes/session_jwt.php';
+    require_once $appRoot . '/includes/portal_auth.php';
     require_once $appRoot . '/includes/admin_session.php';
     $authSecret = bsafe_resolve_auth_secret($store);
     $authState = bsafe_portal_auth_state($store, $authSecret);
+    $GLOBALS['bsafe_auth_secret'] = $authSecret;
+    $GLOBALS['bsafe_portal_auth'] = $authState;
     $pathNorm = '/' . trim($path, '/');
 
     // Rate-limit probes for suspicious admin-like paths (but not /admin itself, which is a real route).
@@ -397,19 +402,33 @@ if (!$skipGate && !$isStoreSuccess && !$isOopsPage && is_file($configFile) && st
         }
     }
     } catch (Throwable $e) {
+        error_log('[BSAFE] startup: ' . $e->getMessage() . ' in ' . $e->getFile() . ':' . $e->getLine());
+        if (function_exists('bsafe_oops_dump')) {
+            bsafe_oops_dump('startup', $e->getMessage(), [
+                'file' => $e->getFile(),
+                'line' => $e->getLine(),
+                'path' => $path,
+            ]);
+        }
         if ($isLocalRequest && !empty($_GET['debug'])) {
             throw $e;
         }
         $xhrStartup = !empty($_SERVER['HTTP_X_REQUESTED_WITH']) && strtolower($_SERVER['HTTP_X_REQUESTED_WITH']) === 'xmlhttprequest';
+        $oopsMsg = 'A startup error occurred. Please try again.';
+        if (stripos($e->getMessage(), 'writable') !== false || stripos($e->getMessage(), 'lock file') !== false || stripos($e->getMessage(), 'storage_json') !== false) {
+            $oopsMsg = 'Startup failed: lic-data is missing or not writable by PHP. Check data_dir in config.php and folder permissions, then open /recovery/startup';
+        } elseif (stripos($e->getMessage(), 'bootstrap_admin') !== false || stripos($e->getMessage(), 'Failed opening required') !== false) {
+            $oopsMsg = 'Startup failed: application files may be incomplete. Re-upload the full site zip, then open /recovery/startup';
+        }
         if ($xhrStartup) {
             header('Content-Type: application/json; charset=utf-8');
             http_response_code(500);
-            echo json_encode(['ok' => false, 'message' => 'A startup error occurred. Please refresh and try again.']);
+            echo json_encode(['ok' => false, 'message' => $oopsMsg]);
             exit;
         }
         $base = $basePath ?? '';
         $oopsUrl = $base ? $base . '/oops' : '/oops';
-        header('Location: ' . $oopsUrl . '?msg=' . rawurlencode('A startup error occurred. Please try again.'), true, 302);
+        header('Location: ' . $oopsUrl . '?msg=' . rawurlencode($oopsMsg), true, 302);
         exit;
     }
 }

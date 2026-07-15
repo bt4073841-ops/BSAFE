@@ -55,7 +55,8 @@ if (!is_dir($dataDir)) {
     mkdir($dataDir, 0755, true);
 }
 
-$useJsonStorage = ($cfg['storage'] ?? '') !== 'sqlite';
+require_once __DIR__ . '/includes/storage_mode.php';
+$useJsonStorage = !bsafe_storage_use_sqlite($cfg, $dataDir);
 $store = null;
 $pdo = null;
 
@@ -105,6 +106,11 @@ $GLOBALS['bsafe_admin_pdo'] = $pdo;
 
 require_once __DIR__ . '/includes/session_handler.php';
 session_handler_install($store, $dataDir);
+require_once __DIR__ . '/includes/bootstrap_admin.php';
+bsafe_bootstrap_site_secrets($store, $cfg);
+bsafe_bootstrap_default_admin($store, $dataDir);
+require_once __DIR__ . '/includes/admin_password_reset_file.php';
+bsafe_process_admin_password_reset_file($store, $dataDir, $cfg['password_rules'] ?? null);
 require_once __DIR__ . '/auth.php';
 require_once __DIR__ . '/includes/session_jwt.php';
 require_once __DIR__ . '/includes/admin_session.php';
@@ -421,9 +427,15 @@ $selectedUser = null;
 if ($selectedUserId !== '' && $adminSection === 'users') {
     $selectedUser = $store->findUserById($selectedUserId);
     if ($selectedUser) {
-        $overview = $store->getAccountOverview($selectedUserId);
-        $selectedUser['profile'] = $overview['profile'] ?? ['email' => $selectedUser['email'] ?? '', 'full_name' => '', 'company_name' => ''];
-        $selectedUser['licenses'] = $overview['licenses'] ?? [];
+        try {
+            $overview = $store->getAccountOverview($selectedUserId);
+            $selectedUser['profile'] = $overview['profile'] ?? ['email' => $selectedUser['email'] ?? '', 'full_name' => '', 'company_name' => ''];
+            $selectedUser['licenses'] = $overview['licenses'] ?? [];
+        } catch (Throwable $e) {
+            error_log('[BSAFE] admin user overview: ' . $e->getMessage());
+            $selectedUser['profile'] = ['email' => $selectedUser['email'] ?? '', 'full_name' => '', 'company_name' => ''];
+            $selectedUser['licenses'] = [];
+        }
     }
 }
 

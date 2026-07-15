@@ -4,6 +4,7 @@
 
 #include <array>
 #include <atomic>
+#include <chrono>
 #include <memory>
 #include <thread>
 #include <unordered_map>
@@ -75,11 +76,13 @@ public:
 private:
   fs::path lockPath_;
   UniqueHandle h_;
-  // Long-job heartbeat: the lock thread bumps the lock-file mtime so other
-  // processes can distinguish a live but quiet job from a dead one when
-  // deciding whether to reap a stale lock.
+  // Long-job heartbeat: a detached worker bumps the lock-file mtime so other
+  // processes can distinguish a live but quiet job from a dead one when deciding
+  // whether to reap a stale lock. Only the stop flag is retained here; the thread
+  // is detached (never joined) so a wedged network share cannot hang ~RepoLock.
+  // The flag is a shared_ptr because the detached thread captures a copy and may
+  // outlive this object briefly.
   std::shared_ptr<std::atomic<bool>> hbStop_;
-  std::shared_ptr<std::thread> hbThread_;
 };
 
 class PackStore; // fwd decl for AtomicManifest::commit(PackStore*)
@@ -273,6 +276,12 @@ private:
   // Smaller for UNC paths to avoid FlushFileBuffers pushing too much at once (reduces ERROR_UNEXP_NET_ERR).
   uint64_t flushIntervalBytes_;
   uint64_t bytesSinceFlush_ = 0;
+  // Anti-thrash time gate: on a fast share the byte threshold is reached every
+  // couple of seconds, which would flush (and stall the writer) far more often
+  // than durability needs. We additionally require a minimum wall-clock gap
+  // between flushes, unless a hard byte cap is hit (which bounds crash / SMB-drop
+  // recovery re-work regardless of speed). Set at construction.
+  std::chrono::steady_clock::time_point lastFlushTime_{};
   bool lightweight_ = false;
   bool verifyOnReuse_ = false;
 

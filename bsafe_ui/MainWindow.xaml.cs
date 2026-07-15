@@ -1258,6 +1258,18 @@ public partial class MainWindow : Window
         if (p == "restore") return "Restoring...";
         if (p == "paused") return "Paused";
         if (p == "resumed") return "Resuming...";
+        // Retention (gc) and repack phases. These have no byte total, so the bar
+        // is indeterminate and no ETA is shown; the label is what tells the
+        // operator the run is cleaning up rather than hung.
+        if (p == "gc_lock") return "Preparing cleanup...";
+        if (p == "gc_scan") return "Cleaning up: scanning snapshots...";
+        if (p == "gc_liveset") return "Cleaning up: computing live data...";
+        if (p == "gc_index") return "Cleaning up: rewriting index...";
+        if (p == "gc_packs") return "Cleaning up: removing old data...";
+        if (p == "gc_manifests") return "Cleaning up: removing old snapshots...";
+        if (p == "gc_finalize") return "Cleaning up: finalizing...";
+        if (p.StartsWith("gc_")) return "Cleaning up (retention)...";
+        if (p.StartsWith("repack_")) return "Repacking...";
         return phase;
     }
 
@@ -1274,8 +1286,36 @@ public partial class MainWindow : Window
                || string.Equals(phase, "restore", StringComparison.OrdinalIgnoreCase);
     }
 
+    /// <summary>
+    /// True only for phases that are actively streaming bytes, where a
+    /// throughput-derived ETA is meaningful. Flush/finalize phases (seal, commit)
+    /// and retention/repack phases hold the byte counter flat while doing slow
+    /// (often network) metadata work, so the last-computed ETA there is stale and
+    /// balloons to tens of hours. Those phases must NOT show an ETA countdown -
+    /// this is the "stuck at ~60 h" symptom.
+    /// </summary>
+    private static bool PhaseShowsEta(string? phase)
+    {
+        if (string.IsNullOrWhiteSpace(phase)) return false;
+        var p = phase.Trim().ToLowerInvariant();
+        return p.StartsWith("backup_data")
+               || p == "disk_raw"
+               || p == "disk_raw_volume"
+               || p == "restore";
+    }
+
+    /// <summary>Retention (gc) / repack phases: no byte total, so the bar should be an
+    /// indeterminate marquee that visibly moves rather than a determinate bar frozen at 1%.</summary>
+    private static bool IsCleanupPhase(string? phase)
+    {
+        if (string.IsNullOrWhiteSpace(phase)) return false;
+        var p = phase.Trim().ToLowerInvariant();
+        return p.StartsWith("gc_") || p.StartsWith("repack_");
+    }
+
     /// <summary>Format progress percentage, size, and ETA for display (e.g. "45% | 1.2 GB / 2.5 GB | ~8 min left").</summary>
-    private static string FormatProgressDetail(int progressPct, double? exactProgressPct, ulong bytesProcessed, ulong bytesTotal, ulong etaSec, ulong elapsedSec)
+    /// <param name="allowEta">When false, the ETA segment is suppressed (flush/finalize/retention phases where a byte-rate ETA is meaningless).</param>
+    private static string FormatProgressDetail(int progressPct, double? exactProgressPct, ulong bytesProcessed, ulong bytesTotal, ulong etaSec, ulong elapsedSec, bool allowEta = true)
     {
         var parts = new List<string>();
         if (exactProgressPct.HasValue)
@@ -1298,7 +1338,11 @@ public partial class MainWindow : Window
             string tot = FormatByteCount(bytesTotal);
             parts.Add($"{cur} / {tot}");
         }
-        if (etaSec > 0)
+        // Only show an ETA when the current phase is actively streaming bytes and
+        // the estimate is sane. A stale ETA during a flat-byte flush/cleanup phase
+        // is what produced the misleading "~60 h left" that sat frozen for days.
+        const ulong kMaxSaneEtaSec = 14UL * 24UL * 3600UL; // 14 days
+        if (allowEta && etaSec > 0 && etaSec <= kMaxSaneEtaSec)
         {
             if (etaSec >= 3600)
                 parts.Add($"~{etaSec / 3600} h left");

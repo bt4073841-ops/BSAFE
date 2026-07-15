@@ -11,7 +11,8 @@ A plan to modernize the BSAFE Manager dashboard so it matches the BSAFE design l
 | Area | Status | Notes |
 |------|--------|-------|
 | **Backend** | Single `main.cpp` (~6400+ lines) | C++ HTTPS server, Schannel TLS, WinHTTP-like HTTP handling, RFC 6455 WebSocket |
-| **API endpoints** | Implemented | `/api/heartbeat`, `/api/commands/*`, `/api/agents`, `/api/reports`, `/api/groups`, `/api/updates/check|download`, `/api/activity`, `/api/machines/*`, `/auth/*` |
+| **API endpoints** | Implemented | `/api/heartbeat`, `/api/commands/*`, `/api/agents`, `/api/reports`, `/api/groups`, `/api/updates/check|download`, `/api/activity`, `/api/machines/*`, `/api/fleet/probe`, `/auth/*` |
+| **Fleet status sync** | Implemented | `POST /api/fleet/probe` (operator role) + debounced dashboard-open probe nudge every agent to push heartbeat/activity/last-run. WS agents get a `{type:"sync_status"}` frame; poll-only agents get a one-shot `sync_status:true` on their next heartbeat response. Reports are deduped by (machine, operation, plan, finished) so re-pushes replace instead of duplicate. |
 | **WebSocket** | `/ws/agent` | Agent connect with X-Machine, X-Api-Key; heartbeat, command, ack, result, ping/pong |
 | **Auth** | Basic | Session cookie, password hash (PBKDF2), roles (readonly, auditor, operator, user, admin, superadmin), scope (machines/groups) |
 | **UI** | Embedded HTML/JS in C++ | Dashboard, Scheduled Jobs, Users, Machine detail, Login. Inline CSS different from licensing site |

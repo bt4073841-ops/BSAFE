@@ -524,13 +524,89 @@ class JsonStore implements LicensingStorageInterface {
             foreach ($data['user_profiles'] as &$p) {
                 if (($p['user_id'] ?? '') === $userId) {
                     $p['mfa_email_enabled'] = $enabled ? 1 : 0;
+                    if ($enabled) {
+                        $p['totp_enabled'] = 0;
+                        $p['totp_secret'] = '';
+                        $p['totp_backup_codes'] = [];
+                    }
                     $p['updated_at'] = $now;
                     $found = true;
                     break;
                 }
             }
             if (!$found) {
-                $data['user_profiles'][] = ['user_id' => $userId, 'full_name' => '', 'company_name' => '', 'mfa_email_enabled' => $enabled ? 1 : 0, 'created_at' => $now, 'updated_at' => $now];
+                $data['user_profiles'][] = ['user_id' => $userId, 'full_name' => '', 'company_name' => '', 'mfa_email_enabled' => $enabled ? 1 : 0, 'totp_enabled' => 0, 'totp_secret' => '', 'totp_backup_codes' => [], 'created_at' => $now, 'updated_at' => $now];
+            }
+            return $data;
+        });
+    }
+
+    public function getUserMfa(string $userId): array {
+        $data = $this->load();
+        foreach ($data['user_profiles'] ?? [] as $p) {
+            if (($p['user_id'] ?? '') === $userId) {
+                $codes = $p['totp_backup_codes'] ?? [];
+                if (is_string($codes)) {
+                    $codes = json_decode($codes, true);
+                }
+                return [
+                    'email_enabled'     => !empty($p['mfa_email_enabled']),
+                    'totp_enabled'      => !empty($p['totp_enabled']),
+                    'totp_secret'       => (string) ($p['totp_secret'] ?? ''),
+                    'totp_backup_codes' => is_array($codes) ? array_values($codes) : [],
+                ];
+            }
+        }
+        return ['email_enabled' => false, 'totp_enabled' => false, 'totp_secret' => '', 'totp_backup_codes' => []];
+    }
+
+    public function setUserTotp(string $userId, string $secretEnc, bool $enabled, array $backupCodeHashes, string $now): void {
+        $this->mutate(function (array $data) use ($userId, $secretEnc, $enabled, $backupCodeHashes, $now) {
+            $found = false;
+            foreach ($data['user_profiles'] as &$p) {
+                if (($p['user_id'] ?? '') === $userId) {
+                    $p['totp_secret'] = $secretEnc;
+                    $p['totp_enabled'] = $enabled ? 1 : 0;
+                    $p['totp_backup_codes'] = array_values($backupCodeHashes);
+                    // Single primary MFA method: enabling authenticator disables email MFA.
+                    if ($enabled) {
+                        $p['mfa_email_enabled'] = 0;
+                    }
+                    $p['updated_at'] = $now;
+                    $found = true;
+                    break;
+                }
+            }
+            if (!$found) {
+                $data['user_profiles'][] = ['user_id' => $userId, 'full_name' => '', 'company_name' => '', 'mfa_email_enabled' => 0, 'totp_secret' => $secretEnc, 'totp_enabled' => $enabled ? 1 : 0, 'totp_backup_codes' => array_values($backupCodeHashes), 'created_at' => $now, 'updated_at' => $now];
+            }
+            return $data;
+        });
+    }
+
+    public function setUserTotpBackupCodes(string $userId, array $backupCodeHashes, string $now): void {
+        $this->mutate(function (array $data) use ($userId, $backupCodeHashes, $now) {
+            foreach ($data['user_profiles'] as &$p) {
+                if (($p['user_id'] ?? '') === $userId) {
+                    $p['totp_backup_codes'] = array_values($backupCodeHashes);
+                    $p['updated_at'] = $now;
+                    break;
+                }
+            }
+            return $data;
+        });
+    }
+
+    public function disableUserTotp(string $userId, string $now): void {
+        $this->mutate(function (array $data) use ($userId, $now) {
+            foreach ($data['user_profiles'] as &$p) {
+                if (($p['user_id'] ?? '') === $userId) {
+                    $p['totp_secret'] = '';
+                    $p['totp_enabled'] = 0;
+                    $p['totp_backup_codes'] = [];
+                    $p['updated_at'] = $now;
+                    break;
+                }
             }
             return $data;
         });
@@ -881,7 +957,23 @@ class JsonStore implements LicensingStorageInterface {
         foreach ($data['user_profiles'] as $p) {
             if (($p['user_id'] ?? '') === $userId) { $pro = $p; break; }
         }
-        if (!$pro) return null;
+        if (!$pro) {
+            $now = gmdate('Y-m-d\TH:i:s\Z');
+            $this->mutate(function (array $data) use ($userId, $now) {
+                $data['user_profiles'][] = [
+                    'user_id' => $userId, 'full_name' => '', 'company_name' => '',
+                    'mfa_email_enabled' => 0, 'totp_enabled' => 0,
+                    'timezone' => 'UTC', 'date_locale' => '',
+                    'created_at' => $now, 'updated_at' => $now,
+                ];
+                return $data;
+            });
+            $data = $this->load();
+            foreach ($data['user_profiles'] as $p) {
+                if (($p['user_id'] ?? '') === $userId) { $pro = $p; break; }
+            }
+            if (!$pro) return null;
+        }
         $licenses = [];
         foreach ($data['licenses'] as $l) {
             if (($l['user_id'] ?? '') === $userId) {
@@ -920,6 +1012,7 @@ class JsonStore implements LicensingStorageInterface {
                 'full_name' => $pro['full_name'] ?? '',
                 'company_name' => $pro['company_name'] ?? '',
                 'mfa_email_enabled' => (bool)($pro['mfa_email_enabled'] ?? 0),
+                'totp_enabled' => (bool)($pro['totp_enabled'] ?? 0),
                 'timezone' => $pro['timezone'] ?? 'UTC',
                 'date_locale' => $pro['date_locale'] ?? '',
                 'stripeCustomerId' => trim((string) ($pro['stripe_customer_id'] ?? '')),

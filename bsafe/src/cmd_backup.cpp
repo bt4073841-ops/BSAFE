@@ -2573,6 +2573,9 @@ int cmd_backup(const Args& args) {
       run.keepDays = p.keepDays;
       run.keepLatest = p.keepLatest;
       run.keepDaysExplicit = true;
+      // Plan Keep Days is a retention policy: apply it after every successful plan backup
+      // so Agent/Manager schedules enforce retention without a separate gc step.
+      run.gcAfter = true;
       run.planType = p.type;
       run.encrypt = p.encrypt;
       // Plan encrypt=false is an explicit operator choice in Agent/Manager UI; same intent as CLI --allow-plaintext for new repos.
