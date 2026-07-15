@@ -7,6 +7,7 @@
 struct GcOptions {
   bool dryRun = false;            // when true: enumerate planned deletions, do not delete or rewrite index
   bool allowEmptyRepo = false;    // when true: bypass the "never delete the last surviving snapshot per volume" guard
+  bool forceFullSweep = false;    // when true: skip early-out; always rebuild live set / scan packs (e.g. after backup)
 
   // Optional cooperative-cancel hook. RunGc polls this at safe points (between
   // files during the big scans and in the index-rewrite loop). When it returns

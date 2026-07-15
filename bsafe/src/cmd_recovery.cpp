@@ -941,7 +941,7 @@ int cmd_plan_run(const Args& args) {
   if (!p.volume.empty()) runArgs.volume = p.volume;
   runArgs.keepDays = p.keepDays;
   runArgs.keepLatest = p.keepLatest;
-  runArgs.keepDaysExplicit = true;
+  // keepDaysExplicit stays as caller set it (CLI only). Repo GC uses effective retention.
   runArgs.gcAfter = true;
   return cmd_backup(runArgs);
 }

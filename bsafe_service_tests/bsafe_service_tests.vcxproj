@@ -101,6 +101,11 @@
          tests to main.cpp typically requires adding the corresponding
          .cpp here. -->
     <ClCompile Include="..\bsafe_service\src\command_dedup.cpp" />
+    <ClCompile Include="..\bsafe_service\src\recover_authz.cpp" />
+    <ClCompile Include="..\bsafe_service\src\recover_job_queue.cpp" />
+    <ClCompile Include="..\bsafe_service\src\recover_path_map.cpp" />
+    <ClCompile Include="..\bsafe_service\src\recover_policy.cpp" />
+    <ClCompile Include="..\bsafe_service\src\registry_settings.cpp" />
     <ClCompile Include="..\bsafe_service_common\state_store.cpp" />
     <ClCompile Include="..\bsafe_service_common\registry_secret.cpp" />
     <ClCompile Include="..\bsafe_service\src\updater_state.cpp" />
@@ -108,6 +113,10 @@
   <ItemGroup>
     <ClInclude Include="..\bsafe_service\src\agent_auth_state.h" />
     <ClInclude Include="..\bsafe_service\src\command_dedup.h" />
+    <ClInclude Include="..\bsafe_service\src\recover_authz.h" />
+    <ClInclude Include="..\bsafe_service\src\recover_job_queue.h" />
+    <ClInclude Include="..\bsafe_service\src\recover_path_map.h" />
+    <ClInclude Include="..\bsafe_service\src\recover_policy.h" />
     <ClInclude Include="..\bsafe_service\src\update_status_tracker.h" />
     <ClInclude Include="..\bsafe_service\src\updater_state.h" />
     <ClInclude Include="..\bsafe_service_common\bsafe_corr.h" />

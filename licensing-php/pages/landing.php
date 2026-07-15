@@ -42,7 +42,7 @@ $bp = $basePath ?? '';
     </div>
     <div class="feature-card">
       <h3>Granular file recovery</h3>
-      <p>Recover any file without a full restore. Extract single files directly from the repository by path, no image mount required.</p>
+      <p>Recover any file without a full restore. Extract single files from the Agent Repo browser, or use optional <a href="<?= htmlspecialchars($bp, ENT_QUOTES, 'UTF-8') ?>/docs/flashback">BSAFE Flashback</a> for Explorer integration.</p>
     </div>
     <div class="feature-card">
       <h3>Fleet management</h3>

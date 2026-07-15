@@ -1494,41 +1494,69 @@ bool GetPlanFromRepo(const fs::path& repoRoot, const std::string& planName, Back
   return false;
 }
 
-// Single plan: that plan. Multiple: plan named "default" if present, else first enabled plan, else first listed plan.
+// Repo retention from plans: single plan = that plan's keepDays/keepLatest;
+// multiple = longest keepDays among enabled plans (fallback: all plans) so a
+// short plan cannot starve a longer one. Multi-plan always keepLatest=true.
 static bool pick_plan_values_for_repo_retention(const std::vector<BackupPlan>& plans, uint32_t& keepDaysOut,
                                                 bool& keepLatestOut) {
   if (plans.empty()) return false;
-  if (plans.size() == 1) {
-    keepDaysOut = plans[0].keepDays;
-    keepLatestOut = plans[0].keepLatest;
-    return true;
-  }
+
+  std::vector<const BackupPlan*> candidates;
+  candidates.reserve(plans.size());
   for (const auto& p : plans) {
-    if (p.name == "default") {
-      keepDaysOut = p.keepDays;
-      keepLatestOut = p.keepLatest;
-      return true;
-    }
+    if (p.enabled) candidates.push_back(&p);
   }
-  for (const auto& p : plans) {
-    if (p.enabled) {
-      keepDaysOut = p.keepDays;
-      keepLatestOut = p.keepLatest;
-      return true;
-    }
+  if (candidates.empty()) {
+    for (const auto& p : plans) candidates.push_back(&p);
   }
-  keepDaysOut = plans[0].keepDays;
-  keepLatestOut = plans[0].keepLatest;
+
+  uint32_t maxDays = 0;
+  for (const BackupPlan* p : candidates) {
+    uint32_t d = p->keepDays == 0 ? 1u : p->keepDays;
+    if (d > maxDays) maxDays = d;
+  }
+  if (maxDays == 0) maxDays = 90;
+  keepDaysOut = maxDays;
+  if (candidates.size() == 1) {
+    keepLatestOut = candidates[0]->keepLatest;
+  } else {
+    keepLatestOut = true;
+  }
   return true;
 }
 
 bool ReadEffectiveRepoRetention(const fs::path& repoRoot, uint32_t& keepDaysOut, bool& keepLatestOut) {
-  if (ReadRetentionFromBst(repoRoot, keepDaysOut, keepLatestOut)) return true;
-  keepDaysOut = 90;
-  keepLatestOut = true;
+  uint32_t kdBst = 90;
+  bool klBst = true;
+  const bool haveBst = ReadRetentionFromBst(repoRoot, kdBst, klBst);
+
+  uint32_t kdPlan = 90;
+  bool klPlan = true;
+  bool havePlan = false;
   std::vector<BackupPlan> plans;
-  if (!ListPlansFromRepo(repoRoot, plans)) return false;
-  return pick_plan_values_for_repo_retention(plans, keepDaysOut, keepLatestOut);
+  if (ListPlansFromRepo(repoRoot, plans)) {
+    havePlan = pick_plan_values_for_repo_retention(plans, kdPlan, klPlan);
+  }
+
+  if (!haveBst && !havePlan) {
+    keepDaysOut = 90;
+    keepLatestOut = true;
+    return false;
+  }
+  // Take the longer window so a short plan or a stale <retention> cannot
+  // undercut a longer plan (or an explicit set-retention with more days).
+  if (haveBst && havePlan) {
+    keepDaysOut = kdBst > kdPlan ? kdBst : kdPlan;
+    keepLatestOut = klBst || klPlan;
+  } else if (haveBst) {
+    keepDaysOut = kdBst;
+    keepLatestOut = klBst;
+  } else {
+    keepDaysOut = kdPlan;
+    keepLatestOut = klPlan;
+  }
+  if (keepDaysOut == 0) keepDaysOut = 1;
+  return true;
 }
 
 static bool pick_primary_plan_name(const std::vector<BackupPlan>& plans, std::string& nameOut) {
@@ -1562,7 +1590,7 @@ std::string ResolvePrimaryPlanName(const fs::path& repoRoot, const std::string& 
   return name;
 }
 
-// Keeps <retention> aligned with the same plan ordering gc uses when <retention> is absent (see pick_plan_values...).
+// Keeps <retention> aligned with the longest enabled plan keepDays (see pick_plan_values...).
 static void sync_repo_retention_with_plans_best_effort(const fs::path& repoRoot) {
   std::vector<BackupPlan> plans;
   if (!ListPlansFromRepo(repoRoot, plans)) return;

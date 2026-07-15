@@ -61,6 +61,10 @@ Shared primitives that are also used by `bsafe_manager` live in
 | `backup_slot.h/.cpp` | `BackupSlotService`: a single-slot guard so a remote-issued backup cannot start while another one is still running. |
 | `command_dedup.h/.cpp` | Two-phase dedup for Manager command deliveries. Inflight set is in-memory; completed set is persisted with FIFO eviction and atomic replace. See `CommandDedupGuard` for the RAII helper. |
 | `backup_watchdog.h/.cpp` | `BackupProgressWatchdog` for the `run_with_watchdog` pattern (was inlined twice with subtle differences). Also drives `gc` / `repack`: those operations construct it with `enable_snapshot_stall=false` because retention has no pre-data snapshot phase, but they still get the no-progress kill via the `gc_*` / `repack_*` telemetry heartbeats. See "Watchdog work phases" below. |
+| `recover_policy.h/.cpp` | HKLM `SelfServiceRecover*` policy loader (default disabled). |
+| `recover_authz.h/.cpp` | Live path canonicalize + write/create AccessCheck under a caller token. |
+| `recover_path_map.h/.cpp` | Live path → volume root / GUID + in-snapshot NTFS path. |
+| `recover_job_queue.h/.cpp` | Bounded per-user/global job reservation (Phase 1 scaffold; workers in Phase 2). |
 | `audit_logger.h` | `bsafe::service::log::Logger` callback alias. Every extracted module takes one of these by value instead of reaching into `append_audit_log`. |
 
 ### 5. Self-update
@@ -519,13 +523,13 @@ exact wire shape independent of the C++ unit tests.
 | `%ProgramData%\BSAFE\Agent\agent_events.jsonl` | `service_main::append_agent_ui_event` | One JSON line per event, consumed by the agent UI. |
 | `HKLM\SOFTWARE\bsafe\Config\*` | `registry_settings` | Operator-controlled configuration values. |
 
-## Planned: Explorer self-service recover
+## Explorer self-service recover (Phase 1)
 
-End-user right-click recover (live write AccessCheck, bounded reader
-job queue, narrow IPC verb allowlist) is specified in
-[SHELL_SELF_SERVICE_RECOVER_PLAN.md](./SHELL_SELF_SERVICE_RECOVER_PLAN.md).
-When Phase 1 lands, add `RecoverAuthz`, `RecoverPathMap`, and
-`RecoverJobQueue` to the module map above.
+See [SHELL_SELF_SERVICE_RECOVER_PLAN.md](./SHELL_SELF_SERVICE_RECOVER_PLAN.md).
+Phase 1 lands `RecoverAuthz` / `RecoverPathMap` / `RecoverJobQueue` /
+`RecoverPolicy` and the local IPC verb `recover_self_probe` (policy
+default off; still Admin/SYSTEM pipe trust). Phase 2 adds list/browse/get
+workers and the Authenticated-Users verb split.
 
 ## Naming conventions
 

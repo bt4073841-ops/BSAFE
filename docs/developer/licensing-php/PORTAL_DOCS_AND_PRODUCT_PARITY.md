@@ -9,8 +9,9 @@ The **full** command line, IPC, and on-disk formats live under the main BSAFE re
 | Topic | Location in repo |
 |--------|------------------|
 | Snapshot list text lines (`ENTRY`, `DISK`, `VOL`), source vs backup size semantics | [`docs/developer/bsafe/REPO_SNAPSHOT_AND_SIZE_REPORTING.html`](../bsafe/REPO_SNAPSHOT_AND_SIZE_REPORTING.html) |
-| Local service IPC verbs (`list_snapshots`, `list_disk_volumes`, …) | [`docs/developer/protocol/IPC_LOCAL_PROTOCOL.html`](../protocol/IPC_LOCAL_PROTOCOL.html) |
+| Local service IPC verbs (`list_snapshots`, `list_disk_volumes`, `recover_self_probe`, …) | [`docs/developer/protocol/IPC_LOCAL_PROTOCOL.html`](../protocol/IPC_LOCAL_PROTOCOL.html) |
 | Agent command reference (`list`, `list-disk-volumes`, …) | [`docs/user/DOCUMENTATION.html`](../../user/DOCUMENTATION.html) |
+| BSAFE Flashback (Explorer previous versions) | [`docs/user/USER_FLASHBACK.html`](../../user/USER_FLASHBACK.html) · [`docs/developer/bsafe/FLASHBACK.html`](../bsafe/FLASHBACK.html) · portal `/docs/flashback` |
 | Manager Recover UI | [`docs/user/USER_MANAGER_RECOVER_REMOTE.html`](../../user/USER_MANAGER_RECOVER_REMOTE.html) |
 
 When product behavior changes (for example new snapshot table columns), update **both**:

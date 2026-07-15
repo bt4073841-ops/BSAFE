@@ -56,6 +56,10 @@
 #include "manager_session.h"
 #include "manager_transport.h"
 #include "manager_ws_client.h"
+#include "recover_authz.h"
+#include "recover_job_queue.h"
+#include "recover_path_map.h"
+#include "recover_policy.h"
 #include "registry_settings.h"
 #include "update_status_tracker.h"
 #include "updater_service.h"
@@ -4225,6 +4229,12 @@ static bool is_under_program_files(const std::wstring& imagePath) {
   return false;
 }
 
+static bool is_self_service_recover_verb(const std::string& verb) {
+  // Exact allowlist only — never a prefix. New verbs must be added deliberately
+  // so they do not inherit the non-Admin trust skip by accident.
+  return verb == "recover_self_probe";
+}
+
 static bool requires_trusted_local_client(const std::string& verb) {
   return !(verb == "status");
 }
@@ -4288,7 +4298,6 @@ static bool client_token_is_privileged(HANDLE pipe, std::string& reason) {
 }
 
 static bool is_trusted_pipe_client(HANDLE pipe, const std::string& verb, std::string& reason) {
-  (void)verb;
   std::string trustMode = get_registry_string(HKEY_LOCAL_MACHINE, L"SOFTWARE\\bsafe\\Config", L"LocalIpcTrustMode", "");
   if (trustMode.empty()) {
     char buf[64] = {};
@@ -4321,7 +4330,9 @@ static bool is_trusted_pipe_client(HANDLE pipe, const std::string& verb, std::st
   }
 
   const std::wstring base = lower_wide_copy(fs::path(imagePath).filename().wstring());
-  const bool exeAllowlisted = (base == L"bsafe_ui.exe" || base == L"bsafe.exe" || base == L"bsafe_service.exe");
+  const bool exeAllowlisted =
+      (base == L"bsafe_ui.exe" || base == L"bsafe.exe" || base == L"bsafe_service.exe" ||
+       base == L"bsafe_flashback.exe");
   if (!exeAllowlisted) {
     reason = "client executable not allowlisted";
     if (trustMode == "permissive") return true;
@@ -4333,12 +4344,15 @@ static bool is_trusted_pipe_client(HANDLE pipe, const std::string& verb, std::st
     return false;
   }
 
-  // Defense in depth: the path check is bypassable by code injection into an
-  // allowlisted exe. In enforced mode we additionally require the caller to
-  // hold a SYSTEM or elevated-Administrator token. permissive and path-only
-  // modes log a one-time warning so operators can see they are running with
-  // a weaker policy than default.
+  // Defense in depth: path check alone is bypassable by injection into an
+  // allowlisted exe. In enforced mode, Admin/SYSTEM is required — except for
+  // the exact self-service recover verbs, and only when the caller image is
+  // bsafe_flashback.exe (AccessCheck is the real authZ). Elevated Agent UI /
+  // CLI can still call those verbs via the privileged path below.
   if (trustMode == "enforced") {
+    if (is_self_service_recover_verb(verb) && base == L"bsafe_flashback.exe") {
+      return true;
+    }
     std::string tokenReason;
     if (!client_token_is_privileged(pipe, tokenReason)) {
       reason = "token check failed: " + tokenReason;
@@ -4497,7 +4511,152 @@ static void populate_license_state_fields(BsafeIpc::Message& resp,
     resp.fields["license_enforcement_error"] = enforceErr;
 }
 
-static BsafeIpc::Message handle_request(const BsafeIpc::Message& req) {
+// Process-wide self-service recover queue (Phase 1: reservation only).
+static bsafe::service::RecoverJobQueue& recover_job_queue() {
+  static bsafe::service::RecoverJobQueue q;
+  return q;
+}
+
+static std::string sid_string_from_token(HANDLE token) {
+  DWORD needed = 0;
+  GetTokenInformation(token, TokenUser, nullptr, 0, &needed);
+  if (needed == 0) return {};
+  std::vector<unsigned char> buf(needed);
+  if (!GetTokenInformation(token, TokenUser, buf.data(), needed, &needed)) return {};
+  auto* tu = reinterpret_cast<TOKEN_USER*>(buf.data());
+  LPSTR sidStr = nullptr;
+  if (!ConvertSidToStringSidA(tu->User.Sid, &sidStr) || !sidStr) return {};
+  std::string out(sidStr);
+  LocalFree(sidStr);
+  return out;
+}
+
+// Best-effort per-SID soft limit so a buggy or hostile Flashback client cannot
+// flood AccessCheck / path map work. Fail closed only when the token SID is
+// unknown (treat as one anonymous bucket).
+static bool recover_probe_rate_limit_allow(const std::string& sid) {
+  static std::mutex mtx;
+  static std::map<std::string, std::deque<ULONGLONG>> hits;
+  constexpr size_t kMaxHits = 20;
+  constexpr ULONGLONG kWindowMs = 10000;
+  const ULONGLONG now = GetTickCount64();
+  const std::string key = sid.empty() ? std::string("(unknown)") : sid;
+  std::lock_guard<std::mutex> lock(mtx);
+  auto& q = hits[key];
+  while (!q.empty() && now - q.front() > kWindowMs) q.pop_front();
+  if (q.size() >= kMaxHits) return false;
+  q.push_back(now);
+  // Bound map growth for transient SIDs.
+  if (hits.size() > 4096) {
+    for (auto it = hits.begin(); it != hits.end();) {
+      while (!it->second.empty() && now - it->second.front() > kWindowMs) it->second.pop_front();
+      if (it->second.empty()) it = hits.erase(it);
+      else ++it;
+    }
+  }
+  return true;
+}
+
+static bool token_is_interactive_logon(HANDLE token) {
+  HANDLE check = token;
+  HANDLE owned = nullptr;
+  TOKEN_TYPE typ = TokenPrimary;
+  DWORD len = sizeof(typ);
+  if (GetTokenInformation(token, TokenType, &typ, sizeof(typ), &len) && typ == TokenPrimary) {
+    if (!DuplicateToken(token, SecurityImpersonation, &owned)) return false;
+    check = owned;
+  }
+  SID_IDENTIFIER_AUTHORITY ntAuth = SECURITY_NT_AUTHORITY;
+  PSID interactiveSid = nullptr;
+  bool ok = false;
+  if (AllocateAndInitializeSid(&ntAuth, 1, SECURITY_INTERACTIVE_RID, 0, 0, 0, 0, 0, 0, 0,
+                               &interactiveSid)) {
+    BOOL member = FALSE;
+    if (CheckTokenMembership(check, interactiveSid, &member) && member) ok = true;
+    FreeSid(interactiveSid);
+  }
+  if (owned) CloseHandle(owned);
+  return ok;
+}
+
+static BsafeIpc::Message handle_recover_self_probe(const BsafeIpc::Message& req, HANDLE pipe) {
+  auto policy = bsafe::service::LoadSelfServiceRecoverPolicy();
+  if (!policy.enabled) {
+    return make_result(false, "self-service recover is disabled by policy", "", 403,
+                       "error.recover.disabled");
+  }
+  const std::string pathUtf8 = trim_copy(BsafeIpc::get(req, "path", ""));
+  if (pathUtf8.empty()) {
+    return make_result(false, "path is required", "", 2, "error.recover.path_invalid");
+  }
+  if (pathUtf8.size() > 32000) {
+    return make_result(false, "path is too long", "", 2, "error.recover.path_invalid");
+  }
+  if (!pipe || pipe == INVALID_HANDLE_VALUE) {
+    return make_result(false, "no pipe client for AccessCheck", "", 2, "error.recover.token_failed");
+  }
+  if (!ImpersonateNamedPipeClient(pipe)) {
+    return make_result(false,
+                       "ImpersonateNamedPipeClient failed (" + std::to_string(GetLastError()) + ")",
+                       "", 2, "error.recover.token_failed");
+  }
+  HANDLE hTok = nullptr;
+  const BOOL opened =
+      OpenThreadToken(GetCurrentThread(), TOKEN_QUERY | TOKEN_DUPLICATE, TRUE, &hTok);
+  const DWORD openErr = opened ? 0 : GetLastError();
+  RevertToSelf();
+  if (!opened || !hTok) {
+    return make_result(false, "OpenThreadToken failed (" + std::to_string(openErr) + ")", "", 2,
+                       "error.recover.token_failed");
+  }
+  if (policy.require_interactive && !token_is_interactive_logon(hTok)) {
+    CloseHandle(hTok);
+    return make_result(false, "interactive logon required", "", 403, "error.recover.access_denied");
+  }
+
+  const std::string sid = sid_string_from_token(hTok);
+  if (!recover_probe_rate_limit_allow(sid)) {
+    CloseHandle(hTok);
+    append_audit_log("recover_self_probe rate_limited sid=" + sid, BsafeStructuredLog::Level::Warn);
+    return make_result(false, "too many recover probes; try again shortly", "", 429,
+                       "error.recover.rate_limited");
+  }
+
+  const std::wstring live = widen_utf8(pathUtf8);
+  auto access = bsafe::service::CheckLiveWriteAccess(hTok, live);
+  CloseHandle(hTok);
+  if (!access.allowed) {
+    // Do not echo raw paths for denials beyond the request id correlation.
+    append_audit_log("recover_self_probe deny sid=" + sid + " code=" + access.error_code,
+                     BsafeStructuredLog::Level::Warn);
+    return make_result(false, access.message, "", 403,
+                       access.error_code.empty() ? "error.recover.access_denied" : access.error_code);
+  }
+
+  auto mapped = bsafe::service::MapLivePathToSnapshotAddress(access.canonical_path.empty()
+                                                                 ? live
+                                                                 : access.canonical_path);
+  if (!mapped.ok) {
+    return make_result(false, mapped.message, "", 2,
+                       mapped.error_code.empty() ? "error.recover.path_invalid" : mapped.error_code);
+  }
+
+  append_audit_log("recover_self_probe allow sid=" + sid + " ntfs=" + narrow_utf8(mapped.ntfs_path),
+                   BsafeStructuredLog::Level::Info);
+  BsafeIpc::Message resp = make_result(true, "ok", "", 0);
+  resp.fields["allowed"] = "1";
+  resp.fields["canonicalPath"] = narrow_utf8(mapped.canonical_live);
+  resp.fields["ntfsPath"] = narrow_utf8(mapped.ntfs_path);
+  resp.fields["volumeRoot"] = narrow_utf8(mapped.volume_root);
+  // Volume GUID is useful for matching plans; omit on create-missing probes if desired later.
+  resp.fields["volumeGuid"] = narrow_utf8(mapped.volume_guid_path);
+  resp.fields["driveLetter"] = narrow_utf8(mapped.drive_letter);
+  resp.fields["targetExists"] = access.target_exists ? "1" : "0";
+  resp.fields["checkedAsCreate"] = access.checked_as_create ? "1" : "0";
+  return resp;
+}
+
+static BsafeIpc::Message handle_request(const BsafeIpc::Message& req, HANDLE pipe) {
   try {
   const std::string requestId = BsafeIpc::get(req, "requestId", random_hex(8));
   // BENDOC Task 8: pin requestId as the per-thread correlation id for
@@ -6266,6 +6425,11 @@ static BsafeIpc::Message handle_request(const BsafeIpc::Message& req) {
     g_stopping.store(true);
     return make_result(true, "service stopping");
   }
+  // Phase 1 self-service recover: AccessCheck + path map only. Still behind
+  // the existing Admin/SYSTEM pipe trust gate; DACL split is Phase 2.
+  if (req.verb == "recover_self_probe") {
+    return handle_recover_self_probe(req, pipe);
+  }
   return make_result(false, "unknown verb: " + req.verb, "", 404, "error.request.unknown_verb");
   } catch (const std::exception& ex) {
     return make_result(false, std::string("request exception: ") + ex.what(), "", 2, "error.request.exception");
@@ -6324,10 +6488,10 @@ static void handle_client(HANDLE pipe) {
                              "untrusted local client for verb: " + req.verb,
                              "", 403, "error.auth.untrusted_client");
         } else {
-          resp = handle_request(req);
+          resp = handle_request(req, pipe);
         }
       } else {
-        resp = handle_request(req);
+        resp = handle_request(req, pipe);
       }
       break;
     }
@@ -6790,7 +6954,7 @@ static void execute_ipc_query_command(const std::string& cmdId, const std::strin
     }
   }
 
-  auto ipcResp = handle_request(ipcReq);
+  auto ipcResp = handle_request(ipcReq, nullptr);
   std::string dataVal = BsafeIpc::get(ipcResp, "data");
   bool dataIsJson = !dataVal.empty() && (dataVal.front() == '[' || dataVal.front() == '{');
   std::ostringstream qr;
@@ -7393,7 +7557,7 @@ static bool ws_agent_loop(const std::string& server, const std::string& apiKey) 
                 }
               }
             }
-            auto ipcResp = handle_request(ipcReq);
+            auto ipcResp = handle_request(ipcReq, nullptr);
             std::string dataVal = BsafeIpc::get(ipcResp, "data");
             bool dataIsJson = !dataVal.empty() && (dataVal.front() == '[' || dataVal.front() == '{');
             std::ostringstream qr;

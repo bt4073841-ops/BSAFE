@@ -88,14 +88,14 @@ std::vector<packfmt::ManifestEntry> ResolveManifestChain(const std::filesystem::
                                                            const std::filesystem::path& leafManifestPath,
                                                            uint32_t maxDepth) {
   namespace fs = std::filesystem;
-  if (maxDepth == 0) throw std::runtime_error("ResolveManifestChain: maxDepth must be > 0");
+  // maxDepth == 0: unlimited (loop detection only). Non-zero: hard cap.
 
   std::vector<fs::path> chain;
   chain.reserve(8);
   fs::path cur = leafManifestPath;
   std::set<std::string> seen;
 
-  for (uint32_t depth = 0; depth < maxDepth; ++depth) {
+  for (;;) {
     std::string key = cur.generic_string();
     if (!seen.insert(key).second) throw std::runtime_error("ManifestChain: parent loop detected");
 
@@ -131,12 +131,10 @@ std::vector<packfmt::ManifestEntry> ResolveManifestChain(const std::filesystem::
     if (!fs::exists(parentPath, ec)) {
       throw std::runtime_error("ManifestChain: missing parent manifest: " + parentPath.filename().string());
     }
+    if (maxDepth != 0 && chain.size() >= maxDepth) {
+      throw std::runtime_error("ManifestChain: depth limit exceeded");
+    }
     cur = parentPath;
-  }
-
-  if (chain.size() == static_cast<size_t>(maxDepth)) {
-    bsafe::manifest::ManifestMeta m = bsafe::manifest::ReadManifestMeta(chain.back());
-    if (!m.parent.empty()) throw std::runtime_error("ManifestChain: depth limit exceeded");
   }
 
   std::map<uint64_t, packfmt::ManifestEntry> byOff;

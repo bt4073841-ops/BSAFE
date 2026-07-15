@@ -1,0 +1,28 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <Version>$(BsafeVersion)</Version>
+    <FileVersion>$(BsafeVersion)</FileVersion>
+    <InformationalVersion>$(BsafeVersion)</InformationalVersion>
+    <Company>BSAFE Software</Company>
+    <Product>BSAFE Flashback</Product>
+    <Description>BSAFE Flashback — explore and recover previous file versions from BSAFE backups</Description>
+    <Copyright>Copyright (C) BSAFE Software</Copyright>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <UseWPF>true</UseWPF>
+    <RootNamespace>BsafeFlashback</RootNamespace>
+    <AssemblyName>bsafe_flashback</AssemblyName>
+    <ApplicationIcon>..\bsafe_ui\Assets\bsafe_gui.ico</ApplicationIcon>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <Platforms>x64</Platforms>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(Configuration)' == 'Release'">
+    <SelfContained>true</SelfContained>
+  </PropertyGroup>
+  <ItemGroup>
+    <None Include="..\bsafe_ui\Assets\bsafe_gui.ico" Link="Assets\bsafe_gui.ico" />
+  </ItemGroup>
+</Project>

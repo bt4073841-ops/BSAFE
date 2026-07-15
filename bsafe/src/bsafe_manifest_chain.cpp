@@ -8,7 +8,7 @@ namespace ManifestChain {
 Chain Resolve(const fs::path& repoRoot, const fs::path& leafManifestPath, const Options& opt) {
   if (repoRoot.empty()) throw std::runtime_error("ManifestChain::Resolve: repoRoot is required");
   if (leafManifestPath.empty()) throw std::runtime_error("ManifestChain::Resolve: leafManifestPath is required");
-  if (opt.maxDepth == 0) throw std::runtime_error("ManifestChain::Resolve: maxDepth must be > 0");
+  // maxDepth == 0: unlimited (loop detection only). Non-zero: hard cap for tests / callers.
 
   Chain out{};
   out.complete = true;
@@ -17,7 +17,7 @@ Chain Resolve(const fs::path& repoRoot, const fs::path& leafManifestPath, const 
   std::unordered_set<std::wstring> seen;
   seen.reserve(64);
 
-  for (uint32_t depth = 0; depth < opt.maxDepth; ++depth) {
+  for (;;) {
     const std::wstring key = cur.wstring();
     if (!seen.insert(key).second) {
       throw std::runtime_error("ManifestChain: parent loop detected at: " + narrow(cur.wstring()));
@@ -65,14 +65,14 @@ Chain Resolve(const fs::path& repoRoot, const fs::path& leafManifestPath, const 
       }
       throw std::runtime_error("ManifestChain: missing parent manifest: " + narrow(parentPath.filename().wstring()));
     }
-    cur = parentPath;
-  }
 
-  if (out.chainLeafToBase.size() == (size_t)opt.maxDepth) {
-    ManifestMeta m = ReadManifestMeta(out.chainLeafToBase.back());
-    if (!m.parent.empty()) {
+    // Optional hard cap (opt.maxDepth > 0). Default 0 = unlimited, so old
+    // delta chains deeper than 256 remain restorable. Loop detection above is
+    // the only hard stop when unlimited.
+    if (opt.maxDepth != 0 && out.chainLeafToBase.size() >= opt.maxDepth) {
       throw std::runtime_error("ManifestChain: depth limit exceeded (" + std::to_string(opt.maxDepth) + ")");
     }
+    cur = parentPath;
   }
 
   if (out.chainLeafToBase.empty()) return out;
@@ -91,4 +91,3 @@ Chain Resolve(const fs::path& repoRoot, const fs::path& leafManifestPath, const 
 }
 
 } // namespace ManifestChain
-

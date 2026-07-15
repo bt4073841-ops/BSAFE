@@ -220,35 +220,76 @@ static void collect_keep_manifests(const fs::path& repoRoot, uint32_t keepDays, 
     if (ReadLatestPointer(repoRoot, latest)) keepSet.insert(latest.filename().wstring());
   }
 
+  // Track every .bsm for the last-snapshot-per-volume guard (B3). Repack does not
+  // delete aged manifests, but it rewrites packs/index to the keep set only. If a
+  // volume's every snapshot falls outside keepDays and is omitted here, those
+  // .bsm files would remain on disk with no live chunks -- a silent restore break.
+  // Match cmd_gc.cpp: never drop the newest surviving snapshot for any volume.
+  struct ManStamp {
+    std::wstring filename;
+    std::wstring volume;
+    std::time_t when = 0;
+  };
+  std::vector<ManStamp> allManifests;
+
   for (const auto& de : fs::directory_iterator(manDir)) {
     if (!de.is_regular_file()) continue;
     fs::path p = de.path();
     if (p.extension() != ".bsm") continue;
 
     ManifestMeta m = ReadManifestMeta(p);
-    bool keep = false;
     std::tm tm{};
-    if (ParseIsoTimestamp(m.ts, tm)) keep = (TimeUtcFromTm(tm) >= cutoff);
-    else keep = (TimeTFromFileTime(fs::last_write_time(p)) >= cutoff);
+    std::time_t when = 0;
+    if (ParseIsoTimestamp(m.ts, tm)) when = TimeUtcFromTm(tm);
+    else when = TimeTFromFileTime(fs::last_write_time(p));
 
-    if (keep) keepSet.insert(p.filename().wstring());
+    if (when >= cutoff) keepSet.insert(p.filename().wstring());
+
+    ManStamp ms;
+    ms.filename = p.filename().wstring();
+    ms.volume = widen(m.volume);
+    ms.when = when;
+    allManifests.push_back(std::move(ms));
   }
 
   // Disk backups reference volume manifests and optional diskmeta manifests.
   // Keep those references as roots so repack preserves all required chunks.
   fs::path disksDir = RepoDisksDir(repoRoot);
-  if (!fs::exists(disksDir)) return;
-  for (const auto& de : fs::directory_iterator(disksDir)) {
-    if (!de.is_regular_file()) continue;
-    fs::path p = de.path();
-    if (p.extension() != ".bdm") continue;
-    auto ftime = fs::last_write_time(p);
-    if (TimeTFromFileTime(ftime) < cutoff) continue;
-    std::vector<fs::path> refs;
-    fs::path diskMeta;
-    collect_disk_manifest_refs(p, refs, diskMeta);
-    if (!diskMeta.empty()) keepSet.insert(fs::path(diskMeta).filename().wstring());
-    for (const auto& r : refs) keepSet.insert(fs::path(r).filename().wstring());
+  if (fs::exists(disksDir)) {
+    for (const auto& de : fs::directory_iterator(disksDir)) {
+      if (!de.is_regular_file()) continue;
+      fs::path p = de.path();
+      if (p.extension() != ".bdm") continue;
+      auto ftime = fs::last_write_time(p);
+      if (TimeTFromFileTime(ftime) < cutoff) continue;
+      std::vector<fs::path> refs;
+      fs::path diskMeta;
+      collect_disk_manifest_refs(p, refs, diskMeta);
+      if (!diskMeta.empty()) keepSet.insert(fs::path(diskMeta).filename().wstring());
+      for (const auto& r : refs) keepSet.insert(fs::path(r).filename().wstring());
+    }
+  }
+
+  if (!allManifests.empty()) {
+    std::unordered_map<std::wstring, const ManStamp*> newestPerVolume;
+    std::unordered_map<std::wstring, bool> volumeHasKept;
+    for (const auto& m : allManifests) {
+      if (keepSet.find(m.filename) != keepSet.end()) volumeHasKept[m.volume] = true;
+      else (void)volumeHasKept[m.volume];
+      auto it = newestPerVolume.find(m.volume);
+      if (it == newestPerVolume.end() || m.when > it->second->when) newestPerVolume[m.volume] = &m;
+    }
+    for (const auto& kv : volumeHasKept) {
+      if (kv.second) continue;
+      auto it = newestPerVolume.find(kv.first);
+      if (it == newestPerVolume.end() || !it->second) continue;
+      const std::wstring& f = it->second->filename;
+      if (keepSet.insert(f).second) {
+        Log::Warn("repack", "Last-snapshot guard: keeping newest manifest " + narrow(f) +
+                            " for volume '" + narrow(kv.first) +
+                            "' (outside retention window; chunks must stay for restore).");
+      }
+    }
   }
 }
 
@@ -332,6 +373,8 @@ int cmd_repack(const Args& args) {
 
     // Walk parent chains: every ancestor of a kept delta must also be kept,
     // otherwise the chain is broken and the delta is unrestorable.
+    // Re-run after collect_keep_manifests (which may pin last-snapshot leaves
+    // via B3) so those leaves' parents are not dropped from the live chunk set.
     {
       fs::path manDir2 = RepoManifestsDir(repoRoot);
       std::vector<std::wstring> toWalk(keepMan.begin(), keepMan.end());
@@ -358,9 +401,8 @@ int cmd_repack(const Args& args) {
     // once. This mirrors cmd_gc.cpp:
     //   * Efficiency: avoids ManifestChain::Resolve's per-leaf full chain
     //     re-walk (O(K^2) for long delta chains).
-    //   * Deep chains: Resolve throws past maxDepth (256); this walk has no such
-    //     cap (only loop protection), so repack of an already-deep chain no
-    //     longer fails outright.
+    //   * Deep chains: Resolve defaults to unlimited depth (loop detection only);
+    //     this walk matches that posture so rempack of a long delta chain succeeds.
     //   * Safety: unioning own entries over the reachable set is a superset of
     //     the strictly-live set and can never drop a live chunk; ancestors were
     //     already pinned into keepMan above.

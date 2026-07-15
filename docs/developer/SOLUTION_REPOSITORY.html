@@ -25,7 +25,7 @@
           <ul>
             <li><strong>src-native</strong> – C++ projects (<code>bsafe</code>, <code>bsafe_engine</code>, <code>bsafe_core</code>, <code>bsafe_service</code>, <code>bsafe_manager</code>)</li>
             <li><strong>src-dotnet</strong> – <code>bsafe_ui</code>, <strong>BSAFE PE Builder</strong></li>
-            <li><strong>installers</strong> – WiX: <code>bsafe_installer</code>, <code>bsafe_manager_installer</code>, <code>bsafe_pe_builder_installer</code></li>
+            <li><strong>installers</strong> – WiX: <code>bsafe_installer</code>, <code>bsafe_manager_installer</code>, <code>bsafe_pe_builder_installer</code>, <code>bsafe_flashback_installer</code></li>
             <li><strong>tests</strong> – <code>BSAFE.BuildIntegrity.Tests</code></li>
           </ul>
         </li>
@@ -75,6 +75,7 @@
           <tr><td>Agent MSI</td><td><code>artifacts/installers/bsafe_agent/&lt;Debug|Release&gt;/en-us/bsafe_agent.msi</code></td></tr>
           <tr><td>Manager MSI</td><td><code>artifacts/installers/bsafe_manager/&lt;Debug|Release&gt;/bsafe_manager.msi</code></td></tr>
           <tr><td>PE Builder MSI</td><td><code>artifacts/installers/bsafe_pe_builder/&lt;Debug|Release&gt;/bsafe_pe_builder.msi</code></td></tr>
+          <tr><td>Flashback MSI</td><td><code>artifacts/installers/bsafe_flashback/&lt;Debug|Release&gt;/bsafe_flashback.msi</code></td></tr>
         </tbody>
       </table>
       <p><strong>Note:</strong> The agent MSI is under <code>en-us\</code> because the WiX project builds a localized package (<code>Package.en-us.wxl</code>). The file name is still <code>bsafe_agent.msi</code>.</p>

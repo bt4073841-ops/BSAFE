@@ -103,9 +103,9 @@ bool UpdateBackupStateInBst(const fs::path& repoRoot, const std::string& state);
 // Retention (keep-days, keep-latest). Stored in bsafe.bst <retention>; not in registry.
 // Returns true if bst had a <retention> section; out params unchanged if false. Default when false: 90 days, keepLatest true.
 bool ReadRetentionFromBst(const fs::path& repoRoot, uint32_t& keepDaysOut, bool& keepLatestOut);
-// For gc, repack, and backup --gc-after: use <retention> when present; otherwise one plan's keepDays:
-// single plan, else plan named "default", else first enabled plan, else first listed plan; if no plans,
-// 90 days / keep-latest true. Same bst/bse path as ReadRetentionFromBst. Plan save uses the same pick to refresh <retention>.
+// For gc, repack, and backup --gc-after: use <retention> when present; otherwise
+// longest keepDays among enabled plans (multi-plan safe), else 90 days /
+// keep-latest true. Plan save refreshes <retention> from the same pick.
 bool ReadEffectiveRepoRetention(const fs::path& repoRoot, uint32_t& keepDaysOut, bool& keepLatestOut);
 // Write retention to bsafe.bst (creates minimal bst if missing).
 bool UpdateRetentionInBst(const fs::path& repoRoot, uint32_t keepDays, bool keepLatest);

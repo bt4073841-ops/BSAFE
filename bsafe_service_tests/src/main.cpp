@@ -28,6 +28,10 @@
 
 #include "agent_auth_state.h"
 #include "command_dedup.h"
+#include "recover_authz.h"
+#include "recover_job_queue.h"
+#include "recover_path_map.h"
+#include "recover_policy.h"
 #include "update_status_tracker.h"
 #include "updater_state.h"
 #include "../../bsafe_service_common/bsafe_corr.h"
@@ -38,6 +42,7 @@
 #include "../../bsafe_service_common/registry_secret.h"
 
 #include <windows.h>
+#include <aclapi.h>
 
 #include <algorithm>
 #include <atomic>
@@ -45,6 +50,7 @@
 #include <cstdio>
 #include <exception>
 #include <filesystem>
+#include <fstream>
 #include <functional>
 #include <iostream>
 #include <string>
@@ -1551,6 +1557,141 @@ TEST_CASE(CorrCli_PropagatedIdMatchesGeneratedScope) {
   EXPECT_EQ(out.size(), static_cast<std::size_t>(3));
   EXPECT_TRUE(out[1] == L"--op-id");
   EXPECT_EQ(out[2].size(), static_cast<std::size_t>(16));
+}
+
+TEST_CASE(RecoverAuthz_RejectsEmptyAndUnc) {
+  auto empty = bsafe::service::CanonicalizeLivePath(L"");
+  EXPECT_FALSE(empty.allowed);
+  EXPECT_EQ(empty.error_code, std::string("error.recover.path_invalid"));
+
+  auto unc = bsafe::service::CanonicalizeLivePath(L"\\\\server\\share\\file.txt");
+  EXPECT_FALSE(unc.allowed);
+  EXPECT_EQ(unc.error_code, std::string("error.recover.path_invalid"));
+
+  // Device-namespace UNC must not sneak past as a local \\?\ path.
+  auto uncDevice = bsafe::service::CanonicalizeLivePath(L"\\\\?\\UNC\\server\\share\\file.txt");
+  EXPECT_FALSE(uncDevice.allowed);
+  EXPECT_TRUE(bsafe::service::IsRejectedRemotePath(L"\\\\?\\UNC\\server\\share\\x"));
+  EXPECT_FALSE(bsafe::service::IsRejectedRemotePath(L"C:\\Windows\\System32"));
+  EXPECT_FALSE(bsafe::service::IsRejectedRemotePath(L"\\\\?\\C:\\Windows\\System32"));
+}
+
+TEST_CASE(RecoverAuthz_AllowsWritableScratchFile) {
+  ScratchDir scratch;
+  const fs::path file = scratch.path / "owned.txt";
+  {
+    std::ofstream out(file, std::ios::binary);
+    out << "hello";
+  }
+  auto r = bsafe::service::CheckLiveWriteAccess(nullptr, file.wstring());
+  EXPECT_TRUE(r.allowed);
+  EXPECT_TRUE(r.target_exists);
+  EXPECT_FALSE(r.checked_as_create);
+}
+
+TEST_CASE(RecoverAuthz_AllowsCreateInWritableParent) {
+  ScratchDir scratch;
+  const fs::path missing = scratch.path / "does-not-exist-yet.txt";
+  auto r = bsafe::service::CheckLiveWriteAccess(nullptr, missing.wstring());
+  EXPECT_TRUE(r.allowed);
+  EXPECT_FALSE(r.target_exists);
+  EXPECT_TRUE(r.checked_as_create);
+}
+
+TEST_CASE(RecoverAuthz_DeniesReadOnlyAclFile) {
+  ScratchDir scratch;
+  const fs::path file = scratch.path / "readonly.txt";
+  {
+    std::ofstream out(file, std::ios::binary);
+    out << "x";
+  }
+
+  HANDLE procTok = nullptr;
+  ASSERT_TRUE(OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &procTok));
+  DWORD needed = 0;
+  GetTokenInformation(procTok, TokenUser, nullptr, 0, &needed);
+  std::vector<unsigned char> buf(needed);
+  ASSERT_TRUE(GetTokenInformation(procTok, TokenUser, buf.data(), needed, &needed));
+  CloseHandle(procTok);
+  auto* tu = reinterpret_cast<TOKEN_USER*>(buf.data());
+
+  EXPLICIT_ACCESSW ea{};
+  ea.grfAccessPermissions = GENERIC_READ;
+  ea.grfAccessMode = SET_ACCESS;
+  ea.grfInheritance = NO_INHERITANCE;
+  ea.Trustee.TrusteeForm = TRUSTEE_IS_SID;
+  ea.Trustee.TrusteeType = TRUSTEE_IS_USER;
+  ea.Trustee.ptstrName = reinterpret_cast<LPWSTR>(tu->User.Sid);
+
+  PACL acl = nullptr;
+  ASSERT_TRUE(SetEntriesInAclW(1, &ea, nullptr, &acl) == ERROR_SUCCESS);
+  ASSERT_TRUE(SetNamedSecurityInfoW(const_cast<LPWSTR>(file.wstring().c_str()), SE_FILE_OBJECT,
+                                    DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION,
+                                    nullptr, nullptr, acl, nullptr) == ERROR_SUCCESS);
+  LocalFree(acl);
+
+  auto r = bsafe::service::CheckLiveWriteAccess(nullptr, file.wstring());
+  EXPECT_FALSE(r.allowed);
+  EXPECT_EQ(r.error_code, std::string("error.recover.access_denied"));
+}
+
+TEST_CASE(RecoverPathMap_MapsDriveRelativeNtfsPath) {
+  ScratchDir scratch;
+  const fs::path file = scratch.path / "map-me.txt";
+  {
+    std::ofstream out(file, std::ios::binary);
+    out << "y";
+  }
+  auto m = bsafe::service::MapLivePathToSnapshotAddress(file.wstring());
+  ASSERT_TRUE(m.ok);
+  EXPECT_FALSE(m.volume_root.empty());
+  EXPECT_FALSE(m.ntfs_path.empty());
+  EXPECT_TRUE(m.ntfs_path[0] == L'\\');
+  // Relative NTFS path should include the leaf name.
+  EXPECT_TRUE(m.ntfs_path.find(L"map-me.txt") != std::wstring::npos);
+}
+
+TEST_CASE(RecoverJobQueue_EnforcesCapsAndOwnership) {
+  bsafe::service::SelfServiceRecoverPolicy policy;
+  policy.enabled = true;
+  policy.max_jobs = 2;
+  policy.max_jobs_per_user = 1;
+  bsafe::service::RecoverJobQueue q(policy);
+
+  bsafe::service::RecoverJob j1;
+  auto r1 = q.TryEnqueue("S-1-5-21-A", bsafe::service::RecoverJobKind::kGet, L"C:\\a", L"C:\\a",
+                         "snap1", j1);
+  EXPECT_TRUE(r1 == bsafe::service::RecoverEnqueueResult::kOk);
+
+  bsafe::service::RecoverJob j2;
+  auto r2 = q.TryEnqueue("S-1-5-21-A", bsafe::service::RecoverJobKind::kGet, L"C:\\b", L"C:\\b",
+                         "snap1", j2);
+  EXPECT_TRUE(r2 == bsafe::service::RecoverEnqueueResult::kPerUserCap);
+
+  bsafe::service::RecoverJob j3;
+  auto r3 = q.TryEnqueue("S-1-5-21-B", bsafe::service::RecoverJobKind::kGet, L"C:\\c", L"C:\\c",
+                         "snap1", j3);
+  EXPECT_TRUE(r3 == bsafe::service::RecoverEnqueueResult::kOk);
+
+  bsafe::service::RecoverJob j4;
+  auto r4 = q.TryEnqueue("S-1-5-21-C", bsafe::service::RecoverJobKind::kGet, L"C:\\d", L"C:\\d",
+                         "snap1", j4);
+  EXPECT_TRUE(r4 == bsafe::service::RecoverEnqueueResult::kGlobalCap);
+
+  bsafe::service::RecoverJob got;
+  EXPECT_FALSE(q.TryGet(j1.id, "S-1-5-21-B", got));
+  EXPECT_TRUE(q.TryGet(j1.id, "S-1-5-21-A", got));
+  EXPECT_TRUE(q.Cancel(j1.id, "S-1-5-21-A"));
+  EXPECT_EQ(q.ActiveCount(), 1);
+}
+
+TEST_CASE(RecoverJobQueue_DisabledRejectsEnqueue) {
+  bsafe::service::SelfServiceRecoverPolicy policy;
+  policy.enabled = false;
+  bsafe::service::RecoverJobQueue q(policy);
+  bsafe::service::RecoverJob j;
+  auto r = q.TryEnqueue("S-1-5-21-A", bsafe::service::RecoverJobKind::kProbe, L"C:\\a", L"", "", j);
+  EXPECT_TRUE(r == bsafe::service::RecoverEnqueueResult::kDisabled);
 }
 
 // -----------------------------------------------------------------------------

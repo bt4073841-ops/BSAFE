@@ -509,6 +509,8 @@ static void run_gc_after_backup_if_requested(const Args& args) {
   fs::path repoRoot(args.repo);
   if (repoRoot.empty()) return;
 
+  // Retention is repo-scoped. Only an explicit CLI --keep-days overrides;
+  // plan-loaded keepDays must not shrink retention below other plans' windows.
   uint32_t keepDays = 90;
   bool keepLatest = true;
   if (args.keepDaysExplicit) {
@@ -523,6 +525,9 @@ static void run_gc_after_backup_if_requested(const Args& args) {
     // Even if config says keepDays=1 and the new snapshot is older than 1 day
     // (clock skew), the last-snapshot guard inside RunGc will pin it.
     opts.allowEmptyRepo = false;
+    // Always do a full pack sweep after backup so crash-orphan packs from a
+    // prior interrupted run are reclaimed, not deferred to a daily early-out skip.
+    opts.forceFullSweep = true;
     RunGc(repoRoot, keepDays, keepLatest, args.telemetryOutput, opts);
   } catch (const std::exception& e) {
     Log::Warn("gc", std::string("GC after backup failed: ") + e.what());
@@ -2211,16 +2216,12 @@ int backup_one_volume_internal(const Args& args,
     if (!reporter && args.telemetryOutput) Machine::phase(true, "finalize", 0, 0);
     if (updateLatest) commit_latest_pointer_or_throw(repoRoot, finalManifestPath.filename());
 
-    // Optional: synthetic full generation to cap delta chain length.
+    // Optional: synthetic full generation to cap delta chain length for I/O cost.
     //
-    // Audit (C2, delta chains grow unbounded): with --delta and no explicit
-    // --synthetic-full-every, chains grew without limit. ManifestChain::Resolve
-    // caps at depth 256, so once an hourly-delta plan crossed ~11 days, restore
-    // and verify of the leaf would throw "depth limit exceeded", and resolve
-    // cost grew linearly with depth. We now apply a safe default cadence for
-    // delta backups when the operator did not pick one, so chains self-cap.
-    // An explicit --synthetic-full-every always wins; pass a large N to
-    // effectively keep long chains.
+    // Deep chains remain restorable (ManifestChain has no default depth cap), but
+    // resolve cost grows with depth. When --delta is used without an explicit
+    // --synthetic-full-every, apply a cadence so chains self-cap. An explicit
+    // --synthetic-full-every always wins; pass a large N to keep long chains.
     const uint32_t kDefaultSyntheticFullEvery = 64;
     const uint32_t effSyntheticFullEvery =
         args.syntheticFullEvery != 0 ? args.syntheticFullEvery
@@ -2572,7 +2573,9 @@ int cmd_backup(const Args& args) {
       if (!p.volume.empty()) run.volume = p.volume;
       run.keepDays = p.keepDays;
       run.keepLatest = p.keepLatest;
-      run.keepDaysExplicit = true;
+      // Do not set keepDaysExplicit: that flag means the operator passed
+      // --keep-days on the CLI. Plan Keep Days still sync into bsafe.bst;
+      // gc-after must use ReadEffectiveRepoRetention (longest plan window).
       // Plan Keep Days is a retention policy: apply it after every successful plan backup
       // so Agent/Manager schedules enforce retention without a separate gc step.
       run.gcAfter = true;

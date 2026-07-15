@@ -461,7 +461,7 @@ int RunGc(const fs::path& repoRoot, uint32_t keepDays, bool keepLatest, bool tel
     const std::time_t nowUnix = std::time(nullptr);
     const bool fullSweepDue =
         (nowUnix - (std::time_t)read_gc_last_full_sweep(repoRoot)) >= kGcFullSweepIntervalSec;
-    if (!opts.dryRun && manifestsToDelete.empty() && !anyDiskToDelete && !fullSweepDue) {
+    if (!opts.dryRun && !opts.forceFullSweep && manifestsToDelete.empty() && !anyDiskToDelete && !fullSweepDue) {
       std::ostringstream rep;
       rep << "GC REPORT (early-out: nothing to prune)\n";
       rep << "keepDays=" << keepDays << "\n";

@@ -16,6 +16,7 @@ if (in_array($section, $adminSectionIds, true) && !$showAdminDocs) {
 $userSections = [
     'overview'   => ['title' => 'Overview', 'html' => docs_overview()],
     'agent'      => ['title' => 'Agent', 'html' => docs_agent()],
+    'flashback'  => ['title' => 'Flashback', 'html' => docs_flashback()],
     'manager'    => ['title' => 'Manager', 'html' => docs_manager()],
     'portal'     => ['title' => 'Portal', 'html' => docs_portal()],
     'licensing'  => ['title' => 'Licensing', 'html' => docs_licensing()],
@@ -143,11 +144,12 @@ function docs_overview() {
     if ($agentShot !== '' || $mgrShot !== '') {
         $strip = '<p class="docs-section-label">Product snapshots</p><div class="docs-hero-strip">' . $agentShot . $mgrShot . '</div>';
     }
-    return '<p class="docs-intro">BSAFE is a block-level backup and recovery platform for Windows. Three components work together to protect your machines:</p>
+    return '<p class="docs-intro">BSAFE is a block-level backup and recovery platform for Windows. Core components protect your machines; optional add-ons extend day-to-day recover:</p>
 <ul class="docs-list">
   <li><strong>Agent</strong> - The backup engine installed on each Windows machine. Includes a desktop app (<strong>BSAFE Agent</strong>), a background Windows service for scheduled backups, and a command-line tool for scripting.</li>
   <li><strong>Manager</strong> - A secure web dashboard you host on your network. Operators use it to monitor agents, manage join keys, trigger remote backups, browse agent filesystems, and handle licensing across the fleet.</li>
   <li><strong>Portal</strong> - This website. Purchase licenses in the Store, manage your account and machines, download installers, and access documentation.</li>
+  <li><strong>Flashback</strong> (optional MSI) - Explorer right-click previous-versions checks against Agent backups. See <a href="' . $b . '/docs/flashback">Flashback</a>.</li>
 </ul>
 <p class="mt-1">Need a bootable recovery USB? See <a href="' . $b . '/docs/recovery">Recovery USB (WinPE)</a>.</p>' . $strip . '
 <h4 class="mt-2">Quick start</h4>
@@ -162,6 +164,7 @@ function docs_overview() {
 <h4 class="mt-2">Where to go next</h4>
 <ul class="docs-list">
   <li><a href="' . $b . '/docs/agent">Agent</a> - Detailed guide for the BSAFE Agent desktop app and all its screens.</li>
+  <li><a href="' . $b . '/docs/flashback">Flashback</a> - Explorer previous-versions add-on (right-click recover check).</li>
   <li><a href="' . $b . '/docs/manager">Manager</a> - Setting up and using the Manager web dashboard.</li>
   <li><a href="' . $b . '/docs/portal">Portal</a> - Navigating your account, store, downloads, and billing.</li>
   <li><a href="' . $b . '/docs/licensing">Licensing</a> - How licensing, activation, and plans work.</li>
@@ -295,6 +298,9 @@ function docs_agent() {
   <li>Select files and click <strong>Save selected to folder...</strong> to extract them to your local machine</li>
 </ul>
 <p>Browsing is read-only toward the repository: it does not modify your backup data.</p>' . $figRepoBrowser . '
+
+<h4 class="mt-2">BSAFE Flashback (Explorer)</h4>
+<p>Optionally install <strong>BSAFE Flashback</strong> (<code>bsafe_flashback.msi</code>) for a right-click <strong>BSAFE Flashback</strong> menu on files and folders. It asks the Agent service whether you can write that live path and maps it into backup-catalog form. Snapshot list and extract from Explorer arrive in a later update; until then use <strong>Recover → Browse Files</strong> for file extract. Full guide: <a href="' . $b . '/docs/flashback">Flashback</a>.</p>
 
 <h4 class="mt-2">Reports</h4>
 <p>The <strong>Reports</strong> section configures email notifications so you are alerted when backups succeed, fail, or when other events occur. It has two sub-sections:</p>' . $figReportsLanding . '
@@ -561,7 +567,10 @@ function docs_faq() {
 <p class="mt-1">Yes. In <strong>Backup > Locations</strong>, enter a UNC path (e.g. <code>\\\\server\\share\\BSAFE</code>) and provide credentials if needed. Use <strong>Test read/write</strong> to verify access. The credentials are stored in Windows Credential Manager so scheduled backups can reach the share automatically.</p>
 
 <h4 class="mt-2">How do I restore individual files?</h4>
-<p class="mt-1">In the Agent, go to <strong>Recover</strong>, choose <strong>Browse Files</strong>, select a snapshot, and the Repo browser opens. Navigate to the files you need, select them, and click <strong>Save selected to folder...</strong> to extract them. You do not need to restore the entire volume.</p>
+<p class="mt-1">In the Agent, go to <strong>Recover</strong>, choose <strong>Browse Files</strong>, select a snapshot, and the Repo browser opens. Navigate to the files you need, select them, and click <strong>Save selected to folder...</strong> to extract them. You do not need to restore the entire volume. Optionally install <a href="' . $b . '/docs/flashback">BSAFE Flashback</a> for an Explorer right-click entry that checks recover permission for the selected path (full previous-versions extract from Explorer is coming later).</p>
+
+<h4 class="mt-2">What is BSAFE Flashback?</h4>
+<p class="mt-1"><strong>BSAFE Flashback</strong> is a separate MSI that adds a Windows Explorer menu for previous-versions style recover checks against your BSAFE Agent backups. It requires the Agent service. See <a href="' . $b . '/docs/flashback">Flashback</a>.</p>
 
 <h4 class="mt-2">How much storage do backups use?</h4>
 <p class="mt-1">BSAFE uses deduplication and compression, so only changed data is stored after the first backup. A typical incremental backup is much smaller than the source volume. The <strong>Backup size</strong> column in snapshot lists shows the actual repository footprint for each restore point.</p>
@@ -577,6 +586,51 @@ function docs_faq() {
 
 <h4 class="mt-2">Can I use BSAFE from the command line?</h4>
 <p class="mt-1">Yes. The <code>bsafe.exe</code> command-line tool supports all backup, restore, verify, browse, and administrative operations. It is installed to the system PATH by the Agent MSI. Run <code>bsafe.exe --help</code> for a list of commands.</p>';
+}
+
+/**
+ * BSAFE Flashback: Explorer previous-versions add-on.
+ */
+function docs_flashback(): string {
+    $b = $GLOBALS['basePath'] ?? '';
+    return '<p class="docs-intro"><strong>BSAFE Flashback</strong> is an optional Windows add-on. After you install it, right-click a file or folder in Explorer and choose <strong>BSAFE Flashback</strong>. The app asks the BSAFE Agent service whether you have write permission on that path and maps it into the form used inside your backups.</p>'
+        . docs_callout('tip', 'Agent required', 'Flashback talks to the local <code>BSAFEService</code>. Install or upgrade the BSAFE Agent first, then install <code>bsafe_flashback.msi</code>.')
+        . '<h4 class="mt-2">Install</h4>
+<ol class="docs-list">
+  <li>Install a current <strong>BSAFE Agent</strong> (<code>bsafe_agent.msi</code>) so the service includes self-service recover support.</li>
+  <li>Install <strong>BSAFE Flashback</strong> from <a href="' . $b . '/downloads">Downloads</a> when the package is published for your release channel (or from your admin).</li>
+  <li>Confirm Start menu: <strong>BSAFE → BSAFE Flashback</strong>.</li>
+</ol>
+<pre>msiexec /i bsafe_flashback.msi /qn</pre>
+<p class="mt-1">Files land in <code>C:\Program Files\BSAFE Flashback\</code>.</p>
+<h4 class="mt-2">Use</h4>
+<ol class="docs-list">
+  <li>Right-click a file or folder in Explorer.</li>
+  <li>Choose <strong>BSAFE Flashback</strong>.</li>
+  <li>Review the status: allowed or denied write access, and the mapped NTFS / volume path.</li>
+</ol>
+<p>Command line:</p>
+<pre>&quot;C:\Program Files\BSAFE Flashback\bsafe_flashback.exe&quot; &quot;D:\path\to\file.docx&quot;</pre>
+<h4 class="mt-2">What this version does</h4>
+<ul class="docs-list">
+  <li>Checks that you can write the live file, or create in the parent folder if the file is gone.</li>
+  <li>Shows the catalog path used inside BSAFE snapshots.</li>
+  <li>Does <strong>not</strong> yet list snapshot times or extract older file content from Explorer.</li>
+</ul>
+<p>For extracting files today, use the Agent <a href="' . $b . '/docs/agent">Recover → Browse Files</a> flow or Manager remote recover.</p>
+<h4 class="mt-2">Permissions</h4>
+<ul class="docs-list">
+  <li>Runs as your interactive user (no elevation prompt for normal use).</li>
+  <li>Read-only rights are not enough; you need write/modify (or create in the parent).</li>
+  <li>Network UNC paths are not supported in this version.</li>
+</ul>
+<h4 class="mt-2">Troubleshooting</h4>
+<ul class="docs-list">
+  <li><strong>Could not reach the BSAFE agent service</strong> — start <code>BSAFEService</code>; reinstall/upgrade Agent.</li>
+  <li><strong>self-service recover is disabled</strong> — confirm Flashback is installed, or ask an admin about <code>SelfServiceRecoverForceOff</code>.</li>
+  <li><strong>access denied</strong> — you need write permission on the path.</li>
+  <li><strong>Menu missing</strong> — sign out or restart Explorer after install.</li>
+</ul>';
 }
 
 /**
@@ -646,6 +700,9 @@ function docs_roadmap(): string {
 
 <h4 class="mt-2">Hosted web manager</h4>
 <p>Today <strong>BSAFE Manager</strong> is a dashboard you host yourself (see <a href="' . $b . '/docs/manager">Manager</a>). We are working toward a <strong>hosted, web-based Manager</strong> linked to your portal account, so you can monitor and control your fleet from a browser without running your own Manager server. The self-hosted Manager stays fully supported.</p>
+
+<h4 class="mt-2">Explorer previous versions (Flashback)</h4>
+<p><strong>BSAFE Flashback</strong> is available as an optional MSI: right-click recover checks from Explorer against your Agent backups. Snapshot list and one-click extract from that menu are rolling out next. See <a href="' . $b . '/docs/flashback">Flashback</a>.</p>
 
 <h4 class="mt-2">Cloud storage destinations</h4>
 <p>Backups today target local drives and network shares (see <a href="' . $b . '/docs/agent">Agent → Locations</a>). We are working toward backing up directly to <strong>cloud object storage</strong> (for example S3-compatible providers and Azure Blob) as a first-class destination.</p>

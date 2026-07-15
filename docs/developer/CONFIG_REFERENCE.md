@@ -25,6 +25,13 @@ All paths under `HKLM\SOFTWARE\bsafe` (64-bit). Set by the installer or at runti
 | `SOFTWARE\bsafe\Config` | `ServiceFailureActionsEnabled` | 0 or 1. |
 | `SOFTWARE\bsafe\Config` | `ServiceFailureRestartDelaySec` | e.g. 60. |
 | `SOFTWARE\bsafe\Config` | `SchedulerCatchupMinutes` | Integer 0–30. Grace window (in minutes) after a scheduled backup slot is missed. If the service was not polling at the exact scheduled minute (e.g. due to a brief UNC/network hiccup), the scheduler will still start the plan within this many minutes of the slot. Default 5. 0 disables catch-up. Configurable via GUI (Reports tab) or CLI (`scheduler-catchup-get` / `scheduler-catchup-set`). |
+| `SOFTWARE\bsafe\Config` | `SelfServiceRecoverEnabled` | `0` (default) or `1`. Explicit lab/dev enable for self-service recover without Flashback installed. |
+| `SOFTWARE\bsafe\Config` | `SelfServiceRecoverForceOff` | `1` forces self-service recover off even if Flashback is installed. |
+| `SOFTWARE\bsafe\Flashback` | `Installed` | `1` while **BSAFE Flashback** MSI is installed. Service treats this as enabling self-service recover (unless ForceOff). |
+| `SOFTWARE\bsafe\Config` | `SelfServiceRecoverMaxJobs` | Max concurrent self-service recover jobs machine-wide (default `4`). |
+| `SOFTWARE\bsafe\Config` | `SelfServiceRecoverMaxJobsPerUser` | Max concurrent jobs per Windows user SID (default `2`). |
+| `SOFTWARE\bsafe\Config` | `SelfServiceRecoverMaxFolderMiB` | Folder recover size budget in MiB (default `512`). |
+| `SOFTWARE\bsafe\Config` | `SelfServiceRecoverRequireInteractive` | `1` (default) or `0`. When `1`, reject non-interactive tokens for `recover_self_*`. |
 | `SOFTWARE\bsafe\Config` | `ReportEmailTo`, `ReportEmailFrom`, `ReportSmtpHost`, `ReportSmtpPort`, `ReportSmtpUseTls`, `ReportSmtpUser`, `ReportSmtpPassword` | Report email / SMTP basic auth settings. |
 | `SOFTWARE\bsafe\Config` | `ReportSmtpAuth` | `password` (default) or `oauth2`. When `oauth2`, uses XOAUTH2 bearer token instead of password. |
 | `SOFTWARE\bsafe\Config` | `ReportSmtpOAuthProvider`, `ReportSmtpOAuthClientId`, `ReportSmtpOAuthClientSecret`, `ReportSmtpOAuthTenantId` | OAuth2 Client Credentials settings for M365 / Google Workspace SMTP. |

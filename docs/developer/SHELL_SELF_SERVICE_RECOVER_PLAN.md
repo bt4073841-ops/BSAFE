@@ -15,6 +15,19 @@ Audience: engineers implementing Explorer context-menu recover for multi-user en
 
 ---
 
+## Product name: BSAFE Flashback
+
+Shipped Explorer add-on product name is **BSAFE Flashback**.
+Installer: `bsafe_flashback_installer` → `bsafe_flashback.msi`
+(`artifacts/installers/bsafe_flashback/<Config>/en-us/` or flat Release).
+Installs to `C:\Program Files\BSAFE Flashback\`, registers static shell verbs
+**BSAFE Flashback** on files and folders, enables
+`SelfServiceRecoverEnabled`, and launches `bsafe_flashback.exe`.
+
+Requires a BSAFE Agent whose service includes `recover_self_*` (Phase 1+).
+
+---
+
 ## 1. Goals
 
 1. **Right-click recover:** A signed Explorer surface (“BSAFE → Previous versions…”) on files and folders lets an interactive user list snapshots that contain that path and extract a chosen revision.
@@ -211,12 +224,14 @@ Signing: Authenticode on DLL and picker; installer registers only under Program 
 - Threat-model note: T3 may use self-service verbs, gated by live write AccessCheck (update SECURITY_THREAT_MODEL when Phase 2 lands).
 - IPC dictionary stubs marked “planned” when verb table is copied into IPC_LOCAL_PROTOCOL.
 
-### Phase 1 — AuthZ + path map unit scaffolding (service library)
+### Phase 1 — AuthZ + path map + probe IPC (**landed**)
 
-- Add `RecoverAuthz` / `RecoverPathMap` with unit tests (temp dirs, ACLs granting/denying a test SID).
-- No shell yet; drive via a DEV-only IPC verb behind `SelfServiceRecoverEnabled=0`.
+- `RecoverAuthz` / `RecoverPathMap` / `RecoverJobQueue` / `RecoverPolicy` in `bsafe_service/src/`.
+- Unit tests: ACL allow/deny, path map, job caps.
+- Local IPC `recover_self_probe` behind `SelfServiceRecoverEnabled` (default `0`); Admin/SYSTEM trust gate unchanged.
+- Docs: `CONFIG_REFERENCE.md`, `IPC_LOCAL_PROTOCOL.html`, `SERVICE_ARCHITECTURE.md`.
 
-**Exit:** AccessCheck correctly allows writer and denies reader-only; junctions cannot escape to another volume’s tree.
+**Exit:** AccessCheck correctly allows writer and denies reader-only; junctions cannot escape via UNC; probe maps volume + NTFS path.
 
 ### Phase 2 — Self-service IPC + job queue
 

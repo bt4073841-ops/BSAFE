@@ -49,10 +49,12 @@
           <tr><td><code>bsafe.exe</code></td><td>CLI agent (backup, restore, verify, all repo operations)</td></tr>
           <tr><td><code>bsafe_service.exe</code></td><td>Windows service (scheduling, IPC, updates)</td></tr>
           <tr><td><code>bsafe_ui.exe</code></td><td>WPF desktop configurator (GUI, no Windows App Runtime required)</td></tr>
+          <tr><td><code>bsafe_flashback.exe</code></td><td>Optional <strong>BSAFE Flashback</strong> MSI: Explorer previous-versions picker (<code>C:\Program Files\BSAFE Flashback\</code>)</td></tr>
         </tbody>
       </table>
-      <p>All installed to <code>C:\Program Files\BSAFE\</code>. The install folder is appended to the system PATH so <code>bsafe.exe</code> is globally accessible from any terminal.</p>
+      <p>Agent binaries install to <code>C:\Program Files\BSAFE\</code>. The install folder is appended to the system PATH so <code>bsafe.exe</code> is globally accessible from any terminal.</p>
       <p>Windows service: <code>BSAFEService</code> (auto-start, LocalSystem).</p>
+      <p><strong>BSAFE Flashback</strong> is a separate package (<code>bsafe_flashback.msi</code>). It registers Explorer shell verbs and enables Agent self-service recover while installed. See <a href="../../user/USER_FLASHBACK.html">USER_FLASHBACK.html</a> and <a href="../bsafe/FLASHBACK.html">FLASHBACK.html</a>.</p>
 
       <h2>4. Initial configuration defaults</h2>
       <p>Written to <code>HKLM\Software\bsafe\Config\</code>:</p>

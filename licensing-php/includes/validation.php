@@ -5,7 +5,7 @@
  */
 declare(strict_types=1);
 
-const VALID_DOC_SECTIONS = ['overview', 'agent', 'manager', 'portal', 'licensing', 'faq', 'recovery', 'roadmap', 'api', 'admin-cli', 'getting-started'];
+const VALID_DOC_SECTIONS = ['overview', 'agent', 'manager', 'portal', 'licensing', 'faq', 'recovery', 'flashback', 'roadmap', 'api', 'admin-cli', 'getting-started'];
 const DOC_SECTION_ALIASES = ['licencing' => 'licensing'];
 const VALID_PAGES = ['landing', 'docs', 'login', 'signup', 'store', 'account', 'support', 'alerts', 'reset-password', 'coming-soon', 'downloads', 'user-agreement', 'refund-policy', 'refund-policy-text', 'privacy', 'terms', 'health', 'healthz', 'admin', 'analytics', 'reseller-faq', 'reseller-signup', 'nonprofit-signup', 'oops', 'oauth', 'legal'];
 const VALID_PRODUCT_TYPES = ['agent', 'manager', 'rescue', 'other'];

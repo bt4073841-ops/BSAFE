@@ -1,0 +1,53 @@
+<Project Sdk="WixToolset.Sdk/5.0.2">
+  <PropertyGroup>
+    <Configuration Condition=" '$(Configuration)' == '' ">Release</Configuration>
+    <Platform Condition=" '$(Platform)' == '' ">x64</Platform>
+    <OutputName>bsafe_flashback</OutputName>
+    <OutputType>Package</OutputType>
+    <InstallerPlatform>x64</InstallerPlatform>
+    <SuppressIces>ICE61;ICE03</SuppressIces>
+    <SuppressValidation Condition=" '$(SuppressValidation)' == '' and '$(Configuration)' != 'Release' ">true</SuppressValidation>
+    <SuppressValidation Condition=" '$(SuppressValidation)' == '' ">false</SuppressValidation>
+    <BsafeWebsite Condition="'$(BsafeWebsite)' == ''">https://www.bsafesoft.com</BsafeWebsite>
+    <BsafeFlashbackPublishDir>$(BsafeArtifactRoot)\bin\bsafe_flashback\x64\$(Configuration)\net8.0-windows\win-x64\</BsafeFlashbackPublishDir>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Recovery|x64' Or '$(Configuration)|$(Platform)'=='Recovery|ARM64'">
+    <BsafeFlashbackPublishDir>$(BsafeArtifactRoot)\bin\bsafe_flashback\x64\Release\net8.0-windows\win-x64\</BsafeFlashbackPublishDir>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">
+    <OutputPath>$(BsafeArtifactRoot)\installers\bsafe_flashback\Debug\</OutputPath>
+    <IntermediateOutputPath>$(BsafeArtifactRoot)\obj\installer\bsafe_flashback\Debug\</IntermediateOutputPath>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Release|x64' Or '$(Configuration)|$(Platform)'=='Recovery|x64'">
+    <OutputPath>$(BsafeArtifactRoot)\installers\bsafe_flashback\Release\</OutputPath>
+    <IntermediateOutputPath>$(BsafeArtifactRoot)\obj\installer\bsafe_flashback\Release\</IntermediateOutputPath>
+  </PropertyGroup>
+  <PropertyGroup>
+    <DefineConstants>$(DefineConstants);BSAFE_VERSION=$(BsafeVersion);BSAFE_FLASHBACK_DIR=$(BsafeFlashbackPublishDir);BSAFE_WEBSITE=$(BsafeWebsite)</DefineConstants>
+  </PropertyGroup>
+  <PropertyGroup>
+    <CoreCompileDependsOn>PublishFlashbackApp;$(CoreCompileDependsOn)</CoreCompileDependsOn>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="..\bsafe_installer\BsafeFriendlyProgressText.wxs" />
+    <PackageReference Include="WixToolset.UI.wixext" />
+    <PackageReference Include="WixToolset.Util.wixext" />
+  </ItemGroup>
+  <Target Name="PublishFlashbackApp" Condition="'$(BuildingSolutionFile)' != 'true'">
+    <PropertyGroup>
+      <_LocalConfig Condition="'$(Configuration)' == '' or '$(Configuration)' == 'Recovery'">Release</_LocalConfig>
+      <_LocalConfig Condition="'$(_LocalConfig)' == ''">$(Configuration)</_LocalConfig>
+      <_PublishOut>$(BsafeArtifactRoot)\bin\bsafe_flashback\x64\$(_LocalConfig)\net8.0-windows\win-x64</_PublishOut>
+    </PropertyGroup>
+    <Exec Command="dotnet publish &quot;$(MSBuildThisFileDirectory)..\bsafe_flashback\bsafe_flashback.csproj&quot; -c $(_LocalConfig) -p:Platform=x64 -r win-x64 --self-contained true -o &quot;$(_PublishOut)&quot;" />
+  </Target>
+  <Target Name="CleanInstallerOutputs" BeforeTargets="Clean">
+    <ItemGroup>
+      <InstallerArtifacts Include="$(MSBuildThisFileDirectory)bin\**\*.msi" />
+      <InstallerArtifacts Include="$(MSBuildThisFileDirectory)bin\**\*.wixpdb" />
+      <InstallerArtifacts Include="$(BsafeArtifactRoot)\installers\bsafe_flashback\**\*.msi" />
+      <InstallerArtifacts Include="$(BsafeArtifactRoot)\installers\bsafe_flashback\**\*.wixpdb" />
+    </ItemGroup>
+    <Delete Files="@(InstallerArtifacts)" />
+  </Target>
+</Project>

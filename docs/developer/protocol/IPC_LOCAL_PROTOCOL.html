@@ -256,7 +256,22 @@ recovery-kit</pre>
       </table>
 
       <h3>Additional local-only verbs</h3>
-      <p>The service also handles these verbs on the named pipe (not listed in <code>ipc_verbs.h</code>, which covers WebSocket query allowlist only): <code>health</code>, <code>metrics</code>, <code>browse_manifest</code>, <code>recover_repo_preview</code>, <code>test_destination</code>, <code>browse_filesystem</code>, <code>create_directory</code>, <code>find_bsafe_bst</code>, <code>run_cli</code>, <code>shutdown_service</code>, <code>update_check</code>, <code>update_apply</code>, <code>update_rollback</code>. See <code>service_main.cpp</code> <code>handle_request</code> for the authoritative list.</p>
+      <p>The service also handles these verbs on the named pipe (not listed in <code>ipc_verbs.h</code>, which covers WebSocket query allowlist only): <code>health</code>, <code>metrics</code>, <code>browse_manifest</code>, <code>recover_repo_preview</code>, <code>test_destination</code>, <code>browse_filesystem</code>, <code>create_directory</code>, <code>find_bsafe_bst</code>, <code>run_cli</code>, <code>shutdown_service</code>, <code>update_check</code>, <code>update_apply</code>, <code>update_rollback</code>, <code>recover_self_probe</code>. See <code>service_main.cpp</code> <code>handle_request</code> for the authoritative list.</p>
+
+      <h3>Planned — self-service recover</h3>
+      <p>Architecture: <a href="../SHELL_SELF_SERVICE_RECOVER_PLAN.md">SHELL_SELF_SERVICE_RECOVER_PLAN.md</a>. Phase 1 ships <code>recover_self_probe</code>. The <strong>BSAFE Flashback</strong> MSI installs <code>bsafe_flashback.exe</code> and <code>HKLM\Software\bsafe\Flashback\Installed</code> (that marker enables the feature; uninstall clears it). Local IPC trust: only <code>bsafe_flashback.exe</code> under Program Files may call self-service verbs without Admin/SYSTEM; exact verb allowlist (not a prefix). Live write AccessCheck (with SD read under impersonation) remains the authZ gate. Self-service error codes include <code>error.recover.rate_limited</code>. Remaining verbs:</p>
+      <table>
+        <thead><tr><th>Verb</th><th>Status</th><th>Purpose</th></tr></thead>
+        <tbody>
+          <tr><td><code>recover_self_probe</code></td><td>Phase 1</td><td>Impersonate caller; AccessCheck write/create on <code>path</code>; map live path to volume + NTFS path. Fields: <code>allowed</code>, <code>canonicalPath</code>, <code>ntfsPath</code>, <code>volumeRoot</code>, <code>volumeGuid</code>, <code>driveLetter</code>, <code>targetExists</code>, <code>checkedAsCreate</code>.</td></tr>
+          <tr><td><code>recover_self_list</code></td><td>Planned</td><td>List snapshots containing the path after AccessCheck.</td></tr>
+          <tr><td><code>recover_self_browse</code></td><td>Planned</td><td>Directory children at a pinned snapshot.</td></tr>
+          <tr><td><code>recover_self_get</code></td><td>Planned</td><td>Enqueue extract to destination (job id).</td></tr>
+          <tr><td><code>recover_self_job_status</code></td><td>Planned</td><td>Poll job owned by caller SID.</td></tr>
+          <tr><td><code>recover_self_job_cancel</code></td><td>Planned</td><td>Cancel own job.</td></tr>
+        </tbody>
+      </table>
+      <p>Self-service error codes: <code>error.recover.disabled</code>, <code>error.recover.access_denied</code>, <code>error.recover.path_invalid</code>, <code>error.recover.token_failed</code>, <code>error.repo.busy</code> (planned), <code>error.recover.quota</code> (planned), <code>error.recover.too_large</code> (planned).</p>
 
       <h2>Related documentation</h2>
       <ul>

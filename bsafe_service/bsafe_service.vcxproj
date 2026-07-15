@@ -98,6 +98,10 @@
     <ClCompile Include="src\manager_session.cpp" />
     <ClCompile Include="src\manager_transport.cpp" />
     <ClCompile Include="src\manager_ws_client.cpp" />
+    <ClCompile Include="src\recover_authz.cpp" />
+    <ClCompile Include="src\recover_job_queue.cpp" />
+    <ClCompile Include="src\recover_path_map.cpp" />
+    <ClCompile Include="src\recover_policy.cpp" />
     <ClCompile Include="src\registry_settings.cpp" />
     <ClCompile Include="src\updater_service.cpp" />
     <ClCompile Include="src\updater_state.cpp" />
@@ -116,6 +120,10 @@
     <ClInclude Include="src\manager_session.h" />
     <ClInclude Include="src\manager_transport.h" />
     <ClInclude Include="src\manager_ws_client.h" />
+    <ClInclude Include="src\recover_authz.h" />
+    <ClInclude Include="src\recover_job_queue.h" />
+    <ClInclude Include="src\recover_path_map.h" />
+    <ClInclude Include="src\recover_policy.h" />
     <ClInclude Include="src\registry_settings.h" />
     <ClInclude Include="src\update_status_tracker.h" />
     <ClInclude Include="src\updater_service.h" />

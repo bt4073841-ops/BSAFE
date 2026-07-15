@@ -495,7 +495,7 @@ bsafe.exe backup --repo &lt;path&gt; --disk &lt;N&gt; [--resume] [--rescue] [--t
           <tr><td><code>quit</code> / <code>exit</code></td><td>Exit the browser</td></tr>
         </tbody>
       </table>
-      <div class="note"><code>browse</code> uses the catalog only (fast, no pack reads; supports <code>--list-dir</code> for the Repo browser). <code>mount</code> runs the interactive CLI shell for browsing and extracting.</div>
+      <div class="note"><code>browse</code> uses the catalog only (fast, no pack reads; supports <code>--list-dir</code> for the Repo browser). <code>mount</code> runs the interactive CLI shell for browsing and extracting. Optional <a href="USER_FLASHBACK.html">BSAFE Flashback</a> (<code>bsafe_flashback.msi</code>) adds an Explorer right-click entry that checks live write permission and maps the path for self-service recover (snapshot list/extract from Explorer is a later phase).</div>
 
       <h3>restore</h3>
       <pre><code>bsafe.exe restore --repo &lt;path&gt; (--latest | --manifest &lt;file&gt; | --at &lt;prefix&gt;) --out &lt;path&gt; [--password ...] [--format raw|vhd|vhd-dynamic|vhdx|vhdx-dynamic] [--out-size &lt;size&gt;]</code></pre>

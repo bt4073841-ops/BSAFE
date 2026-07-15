@@ -63,6 +63,7 @@ Build outputs are **not** scattered under each project’s **`bin`** for shippin
 | Agent MSI | **`artifacts/installers/bsafe_agent/<Debug|Release>/en-us/bsafe_agent.msi`** |
 | Manager MSI | **`artifacts/installers/bsafe_manager/<Debug|Release>/bsafe_manager.msi`** |
 | PE Builder MSI | **`artifacts/installers/bsafe_pe_builder/<Debug|Release>/bsafe_pe_builder.msi`** |
+| Flashback MSI | **`artifacts/installers/bsafe_flashback/<Debug|Release>/bsafe_flashback.msi`** (may also land under `en-us\`) |
 
 **Note:** The agent MSI lands under **`en-us\`** because the WiX project builds a localized package (`Package.en-us.wxl`). The filename is still **`bsafe_agent.msi`**.
 
@@ -80,8 +81,9 @@ Build outputs are **not** scattered under each project’s **`bin`** for shippin
 | Project | MSI | Installs (summary) |
 |---------|-----|---------------------|
 | `bsafe_installer` | `bsafe_agent.msi` | Agent CLI, service, self-contained WPF UI, drivers path, etc. |
-| `bsafe_manager_installer` | `bsafe_manager.msi` | Manager exe + service |
+| `bsafe_manager_installer` | `bsafe_manager.msi` | Manager exe + service + HTTPS dashboard |
 | `bsafe_pe_builder_installer` | `bsafe_pe_builder.msi` | Self-contained **BSAFE.PeBuilder.exe** plus **`StagePeBuilderBundle`** payload (`tools/`, `bsafe_ui/RecoveryMedia/`, `dist/recovery-publish/`, etc.) |
+| `bsafe_flashback_installer` | `bsafe_flashback.msi` | **BSAFE Flashback** — Explorer previous-versions UI + shell verbs (requires Agent with self-service recover) |
 
 Building **`bsafe_pe_builder_installer`** runs **`dotnet publish`** with **`StagePeBuilderBundle`** and can take noticeably longer (Recovery native + recovery UI publish).
 
