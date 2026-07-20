@@ -40,10 +40,10 @@
          Microsoft.NET.Test.Sdk and the xunit pair must move together;
          xunit.runner.visualstudio in particular is sensitive to
          Microsoft.NET.Test.Sdk's testhost contract. -->
-    <PackageVersion Include="Microsoft.NET.Test.Sdk" Version="17.11.1" />
-    <PackageVersion Include="xunit" Version="2.9.2" />
-    <PackageVersion Include="xunit.runner.visualstudio" Version="2.8.2" />
-    <PackageVersion Include="Xunit.SkippableFact" Version="1.5.23" />
+    <PackageVersion Include="Microsoft.NET.Test.Sdk" Version="18.8.1" />
+    <PackageVersion Include="xunit" Version="2.9.3" />
+    <PackageVersion Include="xunit.runner.visualstudio" Version="3.1.5" />
+    <PackageVersion Include="Xunit.SkippableFact" Version="1.5.61" />
 
     <!-- Runtime libs used by the WPF agent UI. -->
     <PackageVersion Include="System.Management" Version="8.0.0" />
