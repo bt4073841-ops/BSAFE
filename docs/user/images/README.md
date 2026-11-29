@@ -23,9 +23,10 @@ BSAFE Agent (`bsafe_ui.exe`)
 | `agent-reports-selections.png` | **Reports > Report Selections**: notification event checkboxes. |
 | `agent-logs-tab.png` | **Logs**: default view (events or raw). |
 | `agent-logs-events.png` | **Logs > Events**: event timeline cards, Status/Successes/Errors/Log folder buttons. |
-| `agent-logs-raw.png` | **Logs > Raw**: detailed text output. |
 
 Do **not** publish Manage / License / About agent screenshots in the community tree (they often show private server URLs or commercial site links). Capture those only in the private working tree if needed.
+
+**Removed from community tree:** `agent-logs-raw.png` — prior capture showed a commercial license-server URL and a real machine ID. Recapture only with synthetic `https://license.example.com` / machine labels before republishing.
 
 fleet manager (removed) (browser, `bsafe_manager`)
 -----------------------------------------

@@ -67,7 +67,7 @@ Set by the installer (system env) or for dev/testing.
 | Variable | Description |
 |----------|-------------|
 | `BSAFE_LOCAL_IPC_TRUST_MODE` | Overrides registry `LocalIpcTrustMode` (e.g. `permissive` for dev). |
-| `BSAFE_BRAND_DOMAIN` | Branding domain (e.g. ``). |
+| `BSAFE_BRAND_DOMAIN` | Branding domain (e.g. `example.com`). |
 | `BSAFE_PORTAL_URL` | Portal URL (installer default). |
 | `BSAFE_LICENSE_SERVER_URL` | License server URL (installer). |
 | `BSAFE_INSTALL_DIR` | Install directory (installer adds to Path and sets this). |

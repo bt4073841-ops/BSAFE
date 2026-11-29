@@ -27,7 +27,7 @@ gi.require_version("WebKit2", "4.1")
 from gi.repository import GLib, Gdk, Gtk, WebKit2  # type: ignore[import-not-found]  # noqa: E402
 
 DEFAULT_URL = "http://127.0.0.1:8765/"
-APP_ID = "com.bsafesoft.recovery.Kiosk"
+APP_ID = "com.bsafe.recovery.Kiosk"
 ALLOWED_KIOSK_HOSTS = {"127.0.0.1", "localhost", "::1"}
 
 

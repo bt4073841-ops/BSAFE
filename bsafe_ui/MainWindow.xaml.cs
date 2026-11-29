@@ -406,8 +406,6 @@ public partial class MainWindow : Window
     {
         var env = Environment.GetEnvironmentVariable("BSAFE_LICENSE_SERVER_URL");
         var baseUrl = string.IsNullOrWhiteSpace(env) ? $"https://www.{BrandDomain}" : env.Trim();
-        if (baseUrl.Contains("bsafesfsoft.", StringComparison.OrdinalIgnoreCase))
-            baseUrl = baseUrl.Replace("bsafesfsoft.", "bsafesoft.", StringComparison.OrdinalIgnoreCase);
         while (baseUrl.EndsWith("/", StringComparison.Ordinal) || baseUrl.EndsWith("\\", StringComparison.Ordinal)) baseUrl = baseUrl[..^1];
         return baseUrl;
     }

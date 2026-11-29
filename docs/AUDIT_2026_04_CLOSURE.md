@@ -158,7 +158,7 @@ Commit alias key:
 |---|-----------|--------------------------|
 | 1 | Threat model | W12. `docs/SECURITY_THREAT_MODEL.md`. |
 | 2 | SOC2/ISO27001/CE+ | **Residual.** Named in `SECURITY_THREAT_MODEL.md` section 6 row 1. Out of engineering scope. |
-| 3 | Licensing API SLA | **Partial.** Named in threat model row 5. Status page is hosted at `https://status.`. Formal SLA contract is on the SaaS-tier roadmap. |
+| 3 | Licensing API SLA | **Partial.** Named in threat model row 5. Status page hosting is on the SaaS-tier roadmap (no public status URL in this community tree). Formal SLA contract is on the SaaS-tier roadmap. |
 | 4 | DPA template | W13.B. `docs/legal/DPA_TEMPLATE.md`. |
 | 5 | Public security disclosure | W12. `SECURITY.md` (root) + `licensing-php/public/.well-known/security.txt`. |
 | 6 | ISO/WinPE bills of materials | W3 (manager+agent) + W13.C (recovery ISO + WinPE). See `docs/operations/SBOM_GENERATION.md`. |
