@@ -3,21 +3,20 @@ using Xunit;
 namespace BSAFE.BuildIntegrity.Tests;
 
 /// <summary>
-/// Ensures the merged customer launch checklist exists and companion docs are still present.
+/// Ensures the public customer launch checklist exists and companion docs are still present.
+/// Shop / licensing-php companions are intentionally out of this tree.
 /// </summary>
 public sealed class CustomerLaunchDocsTests
 {
     private static readonly string[] RequiredLaunchDocMarkers =
     [
         "Customer launch checklist",
-        "## A. Trust and commercial readiness",
-        "## B. Licensing portal (production)",
-        "## C. Money path:",
-        "## D. Top embarrassment-risk scenarios",
-        "## E. Extended product checklist",
-        "## F. Security verification each release",
-        "## G. Automation in CI",
-        "## H. Recovery media (hardware)"
+        "## A. Trust and release readiness",
+        "## B. Product embarrassment-risk scenarios",
+        "## C. Extended product checklist",
+        "## D. Security verification each release",
+        "## E. Automation in CI",
+        "## F. Recovery media (hardware)"
     ];
 
     [Fact]
@@ -34,6 +33,7 @@ public sealed class CustomerLaunchDocsTests
                 text.Contains(marker, StringComparison.Ordinal),
                 $"CUSTOMER_LAUNCH_CHECKLIST.md should contain `{marker}`.");
         }
+
     }
 
     [Fact]
@@ -43,8 +43,6 @@ public sealed class CustomerLaunchDocsTests
         var required = new[]
         {
             Path.Combine(repoRoot, "docs", "developer", "RELEASE_READINESS.md"),
-            Path.Combine(repoRoot, "docs", "developer", "licensing-php", "GO_LIVE_CHECKLIST.md"),
-            Path.Combine(repoRoot, "docs", "developer", "ops", "RUNTIME_SMOKE_CHECKLIST.html"),
             Path.Combine(repoRoot, "docs", "developer", "ops", "SECURITY_CHECKLIST.html"),
             Path.Combine(repoRoot, "docs", "operations", "RECOVERY_HARDWARE_VALIDATION.md"),
             Path.Combine(repoRoot, "tools", "Verify-PeBootScriptParity.ps1")

@@ -43,14 +43,18 @@
     </PropertyGroup>
     <Exec Command="dotnet publish &quot;$(MSBuildThisFileDirectory)..\bsafe_liveguard\bsafe_liveguard.csproj&quot; -c $(_LocalConfig) -p:Platform=x64 -r win-x64 --self-contained true -o &quot;$(_PublishOut)&quot;" />
   </Target>
-  <Target Name="BuildLiveGuardShell" Condition="'$(BuildingSolutionFile)' != 'true'">
+  <!-- Build shell whenever the DLL is missing. Solution ProjectDependencies
+       normally order bsafe_shell first; this covers races and standalone
+       wixproj builds where BuildingSolutionFile skipped the old gate. -->
+  <Target Name="BuildLiveGuardShell" Condition="!Exists('$(BsafeShellDll)')">
     <PropertyGroup>
       <_LocalConfig Condition="'$(Configuration)' == '' or '$(Configuration)' == 'Recovery'">Release</_LocalConfig>
       <_LocalConfig Condition="'$(_LocalConfig)' == ''">$(Configuration)</_LocalConfig>
     </PropertyGroup>
     <Exec Command="powershell -NoProfile -ExecutionPolicy Bypass -Command &quot;$pf86 = (Get-Item Env:\ProgramFiles`(x86`)).Value; $msb = &amp; (Join-Path $pf86 'Microsoft Visual Studio\Installer\vswhere.exe') -latest -requires Microsoft.Component.MSBuild -find 'MSBuild\**\Bin\MSBuild.exe' | Select-Object -First 1; if (-not $msb) { throw 'MSBuild not found' }; &amp; $msb '$(MSBuildThisFileDirectory)..\bsafe_shell\bsafe_shell.vcxproj' /p:Configuration=$(_LocalConfig) /p:Platform=x64 /v:minimal&quot;" />
   </Target>
-  <Target Name="PrepareSparsePackage">
+  <Target Name="PrepareSparsePackage" DependsOnTargets="BuildLiveGuardShell">
+    <Error Text="bsafe_shell.dll missing at $(BsafeShellDll). Build bsafe_shell (Release|x64) before the LiveGuard MSI." Condition="!Exists('$(BsafeShellDll)')" />
     <MakeDir Directories="$(MSBuildThisFileDirectory)sparse\Assets" />
     <Exec Command="powershell -NoProfile -ExecutionPolicy Bypass -File &quot;$(MSBuildThisFileDirectory)scripts\BuildSparseMsix.ps1&quot; -SparseDir &quot;$(MSBuildThisFileDirectory)sparse&quot; -ShellDll &quot;$(BsafeShellDll)&quot;" />
   </Target>

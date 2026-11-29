@@ -135,9 +135,17 @@ jobs:
       - name: Restore (solution)
         run: msbuild BSAFE.sln /t:Restore /p:Configuration=Release /p:Platform=x64 /v:minimal
 
-      - name: MSBuild (Release x64)
-        run: msbuild BSAFE.sln /m /p:Configuration=Release /p:Platform=x64 /v:minimal
-
+      # PE Builder MSI (bsafe_pe_builder_installer) stages via
+      # StagePeBuilderBundleCopyOnly and needs Recovery + recovery UI
+      # before the Release solution build. Same order as release.yml.
+      #
+      # LiveGuard minifilter: bsafe_liveguard_filter.vcxproj builds
+      # bsafe_liveguard.sys only when WDK km headers (fltKernel.h) exist.
+      # GitHub-hosted windows-latest typically has the WDK MSBuild toolset
+      # stubs but not the kit headers; the project skips cleanly and the
+      # agent MSI omits the .sys (RDCW fallback). Do not install full WDK
+      # on GHA for default CI — too heavy; local/dev machines with WDK
+      # still produce the driver.
       - name: MSBuild (Recovery x64, WinPE bsafe_recovery.exe)
         shell: cmd
         run: msbuild bsafe\bsafe.vcxproj /m /p:Configuration=Recovery /p:Platform=x64 /p:SolutionDir=%GITHUB_WORKSPACE%\ /v:minimal
@@ -151,6 +159,7 @@ jobs:
         shell: pwsh
         run: |
           $PublishDir = "artifacts\staging\pe-builder-recovery-publish"
+          New-Item -ItemType Directory -Force -Path $PublishDir | Out-Null
           dotnet publish bsafe_ui\bsafe_ui.csproj -c Release -r win-x64 --self-contained true -o $PublishDir -v minimal
           if ($LASTEXITCODE -ne 0) { throw "dotnet publish failed." }
           $uiSrc = Join-Path $PublishDir "bsafe_ui.exe"
@@ -166,9 +175,15 @@ jobs:
             Move-Item -LiteralPath $pdbSrc -Destination $pdbDst -Force
           }
           if (-not (Test-Path -LiteralPath $uiDst)) { throw "Recovery rename failed: $uiDst" }
+          $recoveryExe = "artifacts\native\x64\Recovery\bsafe_recovery.exe"
+          if (-not (Test-Path -LiteralPath $recoveryExe)) { throw "Missing $recoveryExe after Recovery build." }
+          Copy-Item -Force -LiteralPath $recoveryExe -Destination (Join-Path $PublishDir "bsafe_recovery.exe")
           foreach ($name in @('LoadUsbDrivers.cmd', 'LaunchRecoveryUi.vbs', 'BootHidden.vbs', 'LoadUsbDrivers.vbs')) {
             Copy-Item -Force -LiteralPath (Join-Path 'bsafe_ui\RecoveryMedia' $name) -Destination (Join-Path $PublishDir $name)
           }
+
+      - name: MSBuild (Release x64)
+        run: msbuild BSAFE.sln /m /p:Configuration=Release /p:Platform=x64 /v:minimal
 
       - name: dotnet test (BuildIntegrity + Agent UI wizard)
         run: dotnet test tests\BSAFE.BuildIntegrity.Tests\BSAFE.BuildIntegrity.Tests.csproj -c Release --verbosity normal --results-directory "${{ github.workspace }}/artifacts/ci-test-results" --logger "trx;LogFileName=windows-msbuild.trx" && dotnet test tests\BSAFE.BsafeUi.Wizard.Tests\BSAFE.BsafeUi.Wizard.Tests.csproj -c Release --verbosity normal --results-directory "${{ github.workspace }}/artifacts/ci-test-results" --logger "trx;LogFileName=bsafe-ui-wizard.trx"

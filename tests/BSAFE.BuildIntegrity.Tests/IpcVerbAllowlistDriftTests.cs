@@ -84,6 +84,27 @@ public sealed class IpcVerbAllowlistDriftTests
         "update_apply",
         "update_check",
         "update_rollback",
+
+        // LiveGuard: local Agent UI / Explorer helper only. Manager must
+        // never relay capture/restore of open-file crash copies.
+        "liveguard_capture",
+        "liveguard_configure",
+        "liveguard_get_config",
+        "liveguard_list",
+        "liveguard_list_versions",
+        "liveguard_purge",
+        "liveguard_restore",
+        "liveguard_status",
+        "liveguard_track",
+        "liveguard_untrack",
+
+        // Self-service recover (SHELL_SELF_SERVICE_RECOVER): local GUI
+        // drives probe/list/get/job control on this machine only.
+        "recover_self_get",
+        "recover_self_job_cancel",
+        "recover_self_job_status",
+        "recover_self_list",
+        "recover_self_probe",
     };
 
     [Fact]
