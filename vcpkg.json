@@ -1,7 +1,7 @@
 {
   "$schema": "https://raw.githubusercontent.com/microsoft/vcpkg-tool/main/docs/vcpkg.schema.json",
   "name": "bsafe",
-  "version-string": "0.1.0",
+  "version-string": "0.0.1",
   "description": "BSAFE backup engine, agent service, manager, and recovery tooling. This vcpkg manifest pins the third-party C/C++ dependencies used by the Windows build (libcurl with SChannel TLS for SMTP/HTTP from the agent, and zlib for libcurl).",
   "homepage": "",
   "supports": "windows & x64",

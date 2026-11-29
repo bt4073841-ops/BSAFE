@@ -1,0 +1,58 @@
+name: Linux recovery CLI
+
+on:
+  push:
+    paths:
+      - 'bsafe_recovery_linux/**'
+      - '.github/workflows/linux-recovery-cli.yml'
+  pull_request:
+    paths:
+      - 'bsafe_recovery_linux/**'
+      - '.github/workflows/linux-recovery-cli.yml'
+
+jobs:
+  build-and-test:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        openssl: [on, off]
+    steps:
+      # Audit W10.7 / 3.7 P2: pin actions to commit SHAs.
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5  # v4
+
+      - name: Install OpenSSL dev (encrypted repos, full verify SHA-256)
+        if: matrix.openssl == 'on'
+        run: sudo apt-get update -qq && sudo apt-get install -y libssl-dev
+
+      - name: Configure and build
+        run: |
+          CMAKE_EXTRA=""
+          if [ "${{ matrix.openssl }}" = "off" ]; then
+            CMAKE_EXTRA="-DBSAFE_LINUX_OPENSSL=OFF"
+          fi
+          cmake -S bsafe_recovery_linux -B build-linux-recovery -DCMAKE_BUILD_TYPE=Release ${CMAKE_EXTRA}
+          cmake --build build-linux-recovery --parallel
+
+      - name: CTest
+        working-directory: build-linux-recovery
+        run: ctest --output-on-failure -C Release
+
+      - name: Human-readable list output
+        run: |
+          build-linux-recovery/bsafe-recovery list --repo bsafe_recovery_linux/testdata/minimal_repo | grep -q demo-2026
+
+      - name: repo-preview JSON
+        run: |
+          build-linux-recovery/bsafe-recovery repo-preview --repo bsafe_recovery_linux/testdata/minimal_repo | grep -q '"ok":true'
+
+      - name: browse list-dir
+        run: |
+          build-linux-recovery/bsafe-recovery browse --repo bsafe_recovery_linux/testdata/minimal_repo \
+            --manifest demo-2026-04-05T12-00-00Z.bsm --list-dir | grep -q Users
+
+      - name: get (missing path)
+        run: |
+          build-linux-recovery/bsafe-recovery get --repo bsafe_recovery_linux/testdata/minimal_repo \
+            --manifest demo-2026-04-05T12-00-00Z.bsm --path '\\NoSuch.bin' \
+            --out /tmp/bsafe-get-test.out 2>&1 | grep -q 'Path not found'

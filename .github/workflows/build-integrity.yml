@@ -1,0 +1,47 @@
+name: Build integrity
+
+on:
+  push:
+    paths:
+      - 'bsafe_ui/RecoveryMedia/**'
+      - 'bsafe_ui/Flows/**'
+      - 'bsafe_manager/static/**'
+      - 'build/**'
+      - 'Directory.Build.props'
+      - 'tools/Verify-PeBootScriptParity.ps1'
+      - 'tools/Build-RecoveryIso.ps1'
+      - 'tools/Stage-PeBuilderBundle.ps1'
+      - 'tools/Build-Bsafe.ps1'
+      - 'docs/operations/**'
+      - 'tests/BSAFE.BuildIntegrity.Tests/**'
+      - 'tests/BSAFE.BsafeUi.Wizard.Tests/**'
+      - '.github/workflows/build-integrity.yml'
+  pull_request:
+    paths:
+      - 'bsafe_ui/RecoveryMedia/**'
+      - 'bsafe_ui/Flows/**'
+      - 'bsafe_manager/static/**'
+      - 'build/**'
+      - 'Directory.Build.props'
+      - 'tools/Verify-PeBootScriptParity.ps1'
+      - 'tools/Build-RecoveryIso.ps1'
+      - 'tools/Stage-PeBuilderBundle.ps1'
+      - 'tools/Build-Bsafe.ps1'
+      - 'docs/operations/**'
+      - 'tests/BSAFE.BuildIntegrity.Tests/**'
+      - 'tests/BSAFE.BsafeUi.Wizard.Tests/**'
+      - '.github/workflows/build-integrity.yml'
+
+jobs:
+  pe-boot-script-parity:
+    runs-on: windows-latest
+    steps:
+      # Audit W10.7 / 3.7 P2: pin actions to commit SHAs (SOC2 / supply
+      # chain). Tag comments are advisory; Dependabot bumps the SHA and
+      # updates the comment in lockstep.
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5  # v4
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9  # v4
+        with:
+          dotnet-version: '8.0.x'
+      - name: dotnet test (BuildIntegrity + Agent UI wizard)
+        run: dotnet test "tests/BSAFE.BuildIntegrity.Tests/BSAFE.BuildIntegrity.Tests.csproj" -c Release --verbosity normal && dotnet test "tests/BSAFE.BsafeUi.Wizard.Tests/BSAFE.BsafeUi.Wizard.Tests.csproj" -c Release --verbosity normal

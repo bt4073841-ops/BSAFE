@@ -26,6 +26,12 @@ Typical outputs land under `artifacts/` (gitignored).
 
 From the repo root you can also run `tools/Build-Bsafe.ps1`.
 
+## Self-update
+
+Tagged GitHub Releases (`v0.0.1` and newer) can ship `bsafe_agent.msi`. The
+agent service checks the latest release by default. See
+`docs/developer/UPDATES_GITHUB.md`.
+
 ## License
 
 MIT. See [LICENSE](LICENSE).

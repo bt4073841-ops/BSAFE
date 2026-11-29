@@ -9,14 +9,14 @@
             .github/workflows/windows-msbuild.yml; the value is derived from the
             release tag for tagged pushes, otherwise 0.0.<runNumber>.<runAttempt>
             so every CI artifact has a unique, traceable VERSIONINFO).
-         3. The fallback "0.1.0.0" below, which is what local "F5 in Visual
+         3. The fallback "0.0.1.0" below, which is what local "F5 in Visual
             Studio" builds get. The audit (3.7 P2) flagged that this fallback
             was always shipping in CI as well; that is fixed by the env var
             in step 2.
   -->
   <PropertyGroup>
     <BsafeVersion Condition="'$(BsafeVersion)' == ''">$(BSAFE_VERSION_OVERRIDE)</BsafeVersion>
-    <BsafeVersion Condition="'$(BsafeVersion)' == ''">0.1.0.0</BsafeVersion>
+    <BsafeVersion Condition="'$(BsafeVersion)' == ''">0.0.1.0</BsafeVersion>
   </PropertyGroup>
 
   <!-- Native C++: one flat output dir per platform+configuration under artifacts\native\ -->

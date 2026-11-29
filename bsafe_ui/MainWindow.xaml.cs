@@ -112,7 +112,7 @@ public partial class MainWindow : Window
     // BsafeUiMode gate without dragging the conditional surface
     // back across MainWindow.Manage.cs.
     private static readonly string PortalWebsite = BuildPortalUrl();
-    private static readonly string SupportDocsUrl = "https://www." + BrandDomain + "/docs";
+    private static readonly string SupportDocsUrl = "https://github.com/bt4073841-ops/BSAFE";
     private static readonly string ManagedApiServerUrl = BuildManagedServerUrl();
     private bool _serviceUnreachableShown;
 

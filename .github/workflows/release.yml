@@ -1,0 +1,226 @@
+# Release workflow - audit W3.11.
+#
+# Builds the full Windows product (agent + PE Builder MSIs and
+# the loose CLI/service binaries), optionally signs every shippable PE/MSI
+# with Authenticode using credentials from a protected GitHub Environment,
+# generates SHA256 manifests + a CycloneDX SBOM (audit "next quarter"), and
+# uploads everything as workflow artifacts. Tag a release commit (e.g.
+# v0.2.0) or run manually via workflow_dispatch.
+#
+# Signing is fully gated:
+#   - If the "release-signing" Environment supplies the secrets below, the
+#     job uses signtool.exe.
+#   - If the secrets are absent, the job logs a loud warning and produces
+#     UNSIGNED artifacts (still useful for testing/preview releases). It
+#     never silently produces unsigned binaries from a tagged release.
+#
+# Required Environment secrets (configure once in repo settings under
+# Environments > release-signing):
+#   SIGNING_CERTIFICATE_BASE64  - base64-encoded PFX
+#   SIGNING_CERTIFICATE_PASSWORD - PFX password
+#   SIGNING_TIMESTAMP_URL       - RFC 3161 timestamp URL
+#                                 (e.g. http://timestamp.digicert.com)
+#
+# Without those, the workflow will warn and skip signing rather than fail,
+# so contributors can still iterate on the release plumbing.
+
+name: Release (Windows, signed)
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Override version (e.g. 0.2.0). Leaves Directory.Build.props default if blank.'
+        required: false
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build, sign, and package Windows release
+    runs-on: windows-latest
+    timeout-minutes: 120
+
+    # release-signing is a GitHub Environment with the signing secrets
+    # listed above. Required reviewers / branch protection live there.
+    environment:
+      name: release-signing
+
+    permissions:
+      contents: write
+
+    steps:
+      # Audit W10.7 / 3.7 P2: pin actions to commit SHAs (SOC2 / supply
+      # chain). Tag comments are advisory only; Dependabot manages the
+      # bumps and rewrites both the SHA and the comment.
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5  # v4
+
+      - name: Setup .NET 8
+        uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9  # v4
+        with:
+          dotnet-version: '8.0.x'
+
+      - name: Setup MSBuild
+        uses: microsoft/setup-msbuild@6fb02220983dee41ce7ae257b6f4d8f9bf5ed4ce  # v2
+        with:
+          msbuild-architecture: x64
+
+      - name: Resolve release version
+        id: ver
+        shell: pwsh
+        run: |
+          $tag = "${{ github.ref_name }}"
+          $manual = "${{ github.event.inputs.version }}"
+          if ($manual) {
+            $v = $manual
+          } elseif ($tag -match '^v(.+)$') {
+            $v = $Matches[1]
+          } else {
+            $v = '0.0.1.0'
+          }
+          if ($v -notmatch '^[0-9]+(\.[0-9]+){0,3}([+-].*)?$') {
+            Write-Warning "Version '$v' is not a strict 1-4 part number; WiX needs N.N.N.N - falling back to 0.0.1.0."
+            $v = '0.0.1.0'
+          }
+          # Pad to 4-part for WiX
+          $parts = $v.Split('-')[0].Split('+')[0].Split('.')
+          while ($parts.Length -lt 4) { $parts += '0' }
+          $wix = ($parts[0..3] -join '.')
+          "version=$v" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          "wix_version=$wix" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          Write-Host "Release version: $v (WiX: $wix)"
+
+      - name: vcpkg manifest install (cached)
+        shell: pwsh
+        run: |
+          if (-not (Test-Path "$env:USERPROFILE\vcpkg")) {
+            git clone --depth 1 https://github.com/microsoft/vcpkg.git "$env:USERPROFILE\vcpkg"
+          }
+          & "$env:USERPROFILE\vcpkg\bootstrap-vcpkg.bat" -disableMetrics
+          & "$env:USERPROFILE\vcpkg\vcpkg.exe" install --triplet x64-windows-static --x-manifest-root="${{ github.workspace }}" --x-install-root="${{ github.workspace }}\vcpkg_installed"
+
+      - name: Restore (solution)
+        run: msbuild BSAFE.sln /t:Restore /p:Configuration=Release /p:Platform=x64 /p:BsafeVersion=${{ steps.ver.outputs.wix_version }} /v:minimal
+
+      - name: Build solution (Release x64)
+        run: msbuild BSAFE.sln /m /p:Configuration=Release /p:Platform=x64 /p:BsafeVersion=${{ steps.ver.outputs.wix_version }} /v:minimal
+
+      - name: Build Recovery flavor of bsafe.exe
+        shell: cmd
+        run: msbuild bsafe\bsafe.vcxproj /m /p:Configuration=Recovery /p:Platform=x64 /p:SolutionDir=%GITHUB_WORKSPACE%\ /p:BsafeVersion=${{ steps.ver.outputs.wix_version }} /v:minimal
+
+      - name: Decide signing policy
+        id: sign
+        shell: pwsh
+        env:
+          PFX_B64: ${{ secrets.SIGNING_CERTIFICATE_BASE64 }}
+          PFX_PWD: ${{ secrets.SIGNING_CERTIFICATE_PASSWORD }}
+          TS_URL:  ${{ secrets.SIGNING_TIMESTAMP_URL }}
+        run: |
+          if ($env:PFX_B64 -and $env:PFX_PWD -and $env:TS_URL) {
+            "enabled=true" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+            Write-Host "::notice::Authenticode signing ENABLED (cert + password + timestamp configured)"
+          } else {
+            "enabled=false" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+            Write-Host "::warning::Authenticode signing DISABLED for this run. Configure the release-signing Environment secrets (SIGNING_CERTIFICATE_BASE64, SIGNING_CERTIFICATE_PASSWORD, SIGNING_TIMESTAMP_URL) to produce a signed release."
+          }
+
+      - name: Sign Windows binaries
+        if: steps.sign.outputs.enabled == 'true'
+        shell: pwsh
+        env:
+          PFX_B64: ${{ secrets.SIGNING_CERTIFICATE_BASE64 }}
+          PFX_PWD: ${{ secrets.SIGNING_CERTIFICATE_PASSWORD }}
+          TS_URL:  ${{ secrets.SIGNING_TIMESTAMP_URL }}
+        run: |
+          $pfx = Join-Path $env:RUNNER_TEMP 'bsafe-release.pfx'
+          [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:PFX_B64))
+          $signtool = (Get-ChildItem -Path "C:\Program Files (x86)\Windows Kits\10\bin" -Recurse -Filter signtool.exe |
+                       Where-Object { $_.FullName -match 'x64\\signtool.exe$' } |
+                       Sort-Object FullName -Descending |
+                       Select-Object -First 1).FullName
+          if (-not $signtool) { throw "signtool.exe not found on the runner." }
+          Write-Host "Using signtool: $signtool"
+
+          $targets = @(
+            'artifacts\native\x64\Release\bsafe.exe',
+            'artifacts\native\x64\Release\bsafe_service.exe',
+            'artifacts\native\x64\Recovery\bsafe_recovery.exe',
+            'artifacts\installers\bsafe_agent\Release\en-us\bsafe_agent.msi',
+            'artifacts\installers\bsafe_pe_builder\Release\bsafe_pe_builder.msi'
+          )
+          foreach ($t in $targets) {
+            if (-not (Test-Path $t)) {
+              Write-Warning "Skipping missing artifact: $t"
+              continue
+            }
+            Write-Host "Signing $t"
+            & $signtool sign /f $pfx /p $env:PFX_PWD /tr $env:TS_URL /td SHA256 /fd SHA256 /v $t
+            if ($LASTEXITCODE -ne 0) { throw "signtool failed on $t" }
+            & $signtool verify /pa /v $t
+            if ($LASTEXITCODE -ne 0) { throw "signtool verify failed on $t" }
+          }
+          Remove-Item $pfx -Force
+
+      - name: Compute SHA256 manifest
+        shell: pwsh
+        run: |
+          $stage = Join-Path $env:RUNNER_TEMP 'release-stage'
+          New-Item -ItemType Directory -Force -Path $stage | Out-Null
+          $artifacts = @(
+            'artifacts\installers\bsafe_agent\Release\en-us\bsafe_agent.msi',
+            'artifacts\installers\bsafe_pe_builder\Release\bsafe_pe_builder.msi',
+            'artifacts\native\x64\Release\bsafe.exe',
+            'artifacts\native\x64\Release\bsafe_service.exe',
+            'artifacts\native\x64\Recovery\bsafe_recovery.exe'
+          ) | Where-Object { Test-Path $_ }
+          $hash = foreach ($f in $artifacts) {
+            $h = (Get-FileHash -Algorithm SHA256 $f).Hash
+            "$h  $((Resolve-Path $f).Path)"
+            Copy-Item $f $stage
+          }
+          $hash | Set-Content (Join-Path $stage 'SHA256SUMS.txt')
+          Write-Host "SHA256SUMS:"
+          Get-Content (Join-Path $stage 'SHA256SUMS.txt')
+
+      - name: Generate SBOM (CycloneDX, best-effort)
+        shell: pwsh
+        continue-on-error: true
+        run: |
+          $stage = Join-Path $env:RUNNER_TEMP 'release-stage'
+          $sbom  = Join-Path $stage 'sbom.cyclonedx.json'
+          $syft = Get-Command syft -ErrorAction SilentlyContinue
+          if (-not $syft) {
+            Write-Host "syft not installed on runner; installing via Chocolatey."
+            choco install -y --no-progress syft 2>$null
+            $syft = Get-Command syft -ErrorAction SilentlyContinue
+          }
+          if ($syft) {
+            & $syft.Source dir:. -o cyclonedx-json="$sbom"
+          } else {
+            Write-Warning "syft unavailable; SBOM not generated."
+          }
+
+      - name: Upload release artifacts
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4
+        with:
+          name: bsafe-release-${{ steps.ver.outputs.version }}
+          path: ${{ runner.temp }}\release-stage\**
+          if-no-files-found: error
+
+      - name: Attach to GitHub Release (only on tag push)
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65  # v2
+        with:
+          files: |
+            ${{ runner.temp }}/release-stage/*.msi
+            ${{ runner.temp }}/release-stage/*.exe
+            ${{ runner.temp }}/release-stage/SHA256SUMS.txt
+            ${{ runner.temp }}/release-stage/sbom.cyclonedx.json
+          draft: false
+          generate_release_notes: true

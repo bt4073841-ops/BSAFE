@@ -2931,6 +2931,7 @@ struct UpdateServerConfig {
   std::string apiKey;
   std::string licenseKey;
   bool managed = false;
+  bool github = false;
   bool valid = false;
 };
 
@@ -2947,29 +2948,14 @@ static bool update_server_urls_equal(const std::string& a, const std::string& b)
                   normalize_update_server_url(b).c_str()) == 0;
 }
 
-// Map a concrete update-server URL to credentials (Manager vs licensing cache).
+// Community builds use GitHub Releases. Override with UpdateServerUrl registry.
 static UpdateServerConfig config_for_update_server_url(std::string serverUrl) {
   UpdateServerConfig cfg;
   cfg.url = normalize_update_server_url(std::move(serverUrl));
   if (cfg.url.empty()) return cfg;
-
-  const std::string managerUrl = normalize_update_server_url(
-      get_registry_string(HKEY_LOCAL_MACHINE, L"SOFTWARE\\bsafe\\Config", L"ManagerServerUrl", ""));
-  const std::string apiKey = trim_copy(get_registry_string(
-      HKEY_LOCAL_MACHINE, L"SOFTWARE\\bsafe\\Config", L"ManagerApiKey", ""));
-  if (!managerUrl.empty() && !apiKey.empty() && update_server_urls_equal(cfg.url, managerUrl)) {
-    cfg.apiKey = apiKey;
-    cfg.managed = true;
-    cfg.valid = true;
-    return cfg;
-  }
-
-  const std::string licUrl = normalize_update_server_url(get_registry_string(
-      HKEY_LOCAL_MACHINE, L"SOFTWARE\\bsafe\\LicenseCache\\Machine", L"ServerUrl", ""));
-  const std::string licKey = trim_copy(get_registry_string(
-      HKEY_LOCAL_MACHINE, L"SOFTWARE\\bsafe\\LicenseCache\\Machine", L"LicenseKey", ""));
-  if (!licUrl.empty() && !licKey.empty() && update_server_urls_equal(cfg.url, licUrl)) {
-    cfg.licenseKey = licKey;
+  const std::string lower = lower_ascii_copy(cfg.url);
+  if (lower.find("api.github.com/repos/") != std::string::npos) {
+    cfg.github = true;
     cfg.managed = false;
     cfg.valid = true;
   }
@@ -2977,28 +2963,137 @@ static UpdateServerConfig config_for_update_server_url(std::string serverUrl) {
 }
 
 static UpdateServerConfig resolve_update_server_config() {
-  const std::string managerUrl = trim_copy(get_registry_string(
-      HKEY_LOCAL_MACHINE, L"SOFTWARE\\bsafe\\Config", L"ManagerServerUrl", ""));
-  const std::string apiKey = trim_copy(get_registry_string(
-      HKEY_LOCAL_MACHINE, L"SOFTWARE\\bsafe\\Config", L"ManagerApiKey", ""));
-  if (!managerUrl.empty() && !apiKey.empty())
-    return config_for_update_server_url(managerUrl);
+  std::string updateUrl = trim_copy(get_registry_string(
+      HKEY_LOCAL_MACHINE, L"SOFTWARE\\bsafe\\Config", L"UpdateServerUrl", ""));
+  if (updateUrl.empty())
+    updateUrl = "https://api.github.com/repos/bt4073841-ops/BSAFE";
+  return config_for_update_server_url(updateUrl);
+}
 
-  const std::string licUrl = trim_copy(get_registry_string(
-      HKEY_LOCAL_MACHINE, L"SOFTWARE\\bsafe\\LicenseCache\\Machine", L"ServerUrl", ""));
-  const std::string licKey = trim_copy(get_registry_string(
-      HKEY_LOCAL_MACHINE, L"SOFTWARE\\bsafe\\LicenseCache\\Machine", L"LicenseKey", ""));
-  if (!licUrl.empty() && !licKey.empty())
-    return config_for_update_server_url(licUrl);
+static bool version_newer_than(const std::string& candidate, const std::string& current) {
+  auto parts = [](std::string v) {
+    while (!v.empty() && (v[0] == 'v' || v[0] == 'V')) v.erase(v.begin());
+    const size_t cut = v.find_first_of("-+");
+    if (cut != std::string::npos) v = v.substr(0, cut);
+    std::vector<int> out;
+    size_t i = 0;
+    while (i < v.size()) {
+      size_t j = i;
+      while (j < v.size() && v[j] >= '0' && v[j] <= '9') ++j;
+      if (j == i) break;
+      out.push_back(atoi(v.substr(i, j - i).c_str()));
+      i = j;
+      if (i < v.size() && v[i] == '.') ++i;
+    }
+    while (out.size() < 4) out.push_back(0);
+    return out;
+  };
+  const auto a = parts(candidate);
+  const auto b = parts(current);
+  for (size_t i = 0; i < 4; ++i) {
+    if (a[i] > b[i]) return true;
+    if (a[i] < b[i]) return false;
+  }
+  return false;
+}
 
-  return UpdateServerConfig{};
+static bool github_find_agent_msi_asset(const std::string& releaseJson, std::string& urlOut) {
+  urlOut.clear();
+  const char* keys[] = {"bsafe_agent.msi", "BSAFE_Installer_"};
+  for (const char* key : keys) {
+    size_t pos = 0;
+    while ((pos = releaseJson.find(key, pos)) != std::string::npos) {
+      size_t urlKey = releaseJson.rfind("\"browser_download_url\"", pos);
+      size_t urlFwd = releaseJson.find("\"browser_download_url\"", pos);
+      size_t useUrl = std::string::npos;
+      if (urlKey != std::string::npos && pos >= urlKey && pos - urlKey < 500) useUrl = urlKey;
+      else if (urlFwd != std::string::npos && urlFwd - pos < 500) useUrl = urlFwd;
+      if (useUrl == std::string::npos) { pos += 4; continue; }
+      size_t q1 = releaseJson.find('"', releaseJson.find(':', useUrl) + 1);
+      size_t q2 = (q1 == std::string::npos) ? std::string::npos : releaseJson.find('"', q1 + 1);
+      if (q1 == std::string::npos || q2 == std::string::npos) { pos += 4; continue; }
+      urlOut = releaseJson.substr(q1 + 1, q2 - q1 - 1);
+      if (urlOut.find("http") == 0) return true;
+      pos += 4;
+    }
+  }
+  return false;
+}
+
+static bool github_releases_update_check(const UpdateServerConfig& cfg,
+                                         const std::string& currentVersion,
+                                         const std::string& channel,
+                                         const std::string& source,
+                                         std::string& errOut,
+                                         bool* outAvailable) {
+  errOut.clear();
+  if (outAvailable) *outAvailable = false;
+  if (!cfg.valid || !cfg.github || cfg.url.empty()) {
+    errOut = "GitHub updates API not configured.";
+    return false;
+  }
+  std::string latestUrl = cfg.url;
+  while (!latestUrl.empty() && latestUrl.back() == '/') latestUrl.pop_back();
+  if (latestUrl.find("/releases/latest") == std::string::npos) {
+    if (latestUrl.find("/releases") == std::string::npos) latestUrl += "/releases/latest";
+    else latestUrl += "/latest";
+  }
+  std::string resp, err;
+  const std::string headers =
+      "Accept: application/vnd.github+json\r\nUser-Agent: BSAFE-Agent\r\nX-GitHub-Api-Version: 2022-11-28\r\n";
+  if (!get_json(latestUrl, resp, err, headers)) {
+    errOut = err.empty() ? "GitHub releases request failed" : err;
+    return false;
+  }
+  using bsafe::jsonhelp::json_field;
+  std::string tag = json_field(resp, "tag_name");
+  if (tag.empty()) tag = json_field(resp, "name");
+  if (tag.empty()) {
+    errOut = "GitHub release missing tag_name";
+    return false;
+  }
+  std::string assetUrl;
+  if (!github_find_agent_msi_asset(resp, assetUrl)) {
+    errOut = "GitHub release has no bsafe_agent.msi asset yet";
+    return false;
+  }
+  const bool newer = version_newer_than(tag, currentVersion);
+  UpdateState st;
+  read_update_state(st);
+  if (newer) {
+    st.pendingVersion = tag;
+    while (!st.pendingVersion.empty() && (st.pendingVersion[0] == 'v' || st.pendingVersion[0] == 'V'))
+      st.pendingVersion.erase(st.pendingVersion.begin());
+    st.pendingChannel = channel.empty() ? "stable" : channel;
+    st.pendingUrl = assetUrl;
+    st.pendingSha256.clear();
+    st.pendingNotes = json_field(resp, "body");
+    st.lastPolicyMode = "github_releases";
+    st.lastScheduleUtc.clear();
+  } else {
+    st.pendingVersion.clear();
+    st.pendingUrl.clear();
+    st.pendingSha256.clear();
+    st.pendingNotes.clear();
+  }
+  write_update_state(st);
+  if (outAvailable) *outAvailable = newer;
+  if (newer) {
+    const std::string previousStatus = get_update_status();
+    set_update_status("update_available");
+    if (previousStatus != "update_available")
+      notify_update_available(currentVersion, st, st.pendingChannel, source);
+  } else {
+    set_update_status("up_to_date");
+  }
+  return true;
 }
 
 static void post_update_install_report(const UpdateServerConfig& cfg,
                                        const std::string& fromVersion,
                                        const std::string& toVersion,
                                        const std::string& correlationId) {
-  if (!cfg.valid || cfg.url.empty()) return;
+  if (!cfg.valid || cfg.url.empty() || cfg.github) return;
   std::ostringstream b;
   b << "{\"licenseKey\":\"" << json_escape(cfg.managed ? std::string() : cfg.licenseKey)
     << "\",\"machineId\":\"" << json_escape(get_machine_id())
@@ -3082,6 +3177,19 @@ static bsafe::service::UpdaterService& updater_service() {
 // update_check_loop and the future "manual trigger" code path) don't
 // need to know about the UpdaterService singleton.
 static void perform_manager_update_check(const std::string& source) {
+  UpdateServerConfig cfg = resolve_update_server_config();
+  if (cfg.github) {
+    const std::string currentVersion = get_registry_string(
+        HKEY_LOCAL_MACHINE, L"SOFTWARE\\bsafe\\Config", L"InstalledVersion", BSAFE_VERSION_DEFAULT);
+    const std::string channel = get_registry_string(
+        HKEY_LOCAL_MACHINE, L"SOFTWARE\\bsafe\\Config", L"UpdateChannel", "stable");
+    std::string err;
+    bool available = false;
+    if (!github_releases_update_check(cfg, currentVersion, channel, source, err, &available)) {
+      append_audit_log("auto update check failed: " + err, BsafeStructuredLog::Level::Warn);
+    }
+    return;
+  }
   (void)updater_service().PerformCheck(source);
 }
 
@@ -5911,74 +6019,27 @@ static BsafeIpc::Message handle_request(const BsafeIpc::Message& req, HANDLE pip
     cfg = config_for_update_server_url(server);
     if (!cfg.valid) {
       return make_result(false,
-                         "Update server URL is not configured for this machine (missing Connection Key or license).",
+                         "Update server URL is not configured (expected GitHub repo API URL).",
                          "", 2, "error.update.no_credentials");
     }
-    std::string licenseKey = BsafeIpc::get(req, "licenseKey");
-    if (licenseKey.empty()) licenseKey = cfg.licenseKey;
-    std::string machineId = BsafeIpc::get(req, "machineId", get_machine_id());
     std::string currentVersion = BsafeIpc::get(req, "currentVersion", BSAFE_VERSION_DEFAULT);
     std::string channel = BsafeIpc::get(req, "channel");
     if (channel.empty()) channel = get_registry_string(HKEY_LOCAL_MACHINE, L"SOFTWARE\\bsafe\\Config", L"UpdateChannel", "stable");
-    std::string managedField = BsafeIpc::get(req, "managed");
-    const bool managed = managedField.empty() ? cfg.managed : (managedField == "1");
-    if (managed && cfg.apiKey.empty()) {
-      return make_result(false, "Manager Connection Key required for managed update check.", "", 2,
-                         "error.update.no_credentials");
-    }
-    if (!managed && licenseKey.empty()) {
-      return make_result(false, "License key required for standalone update check.", "", 2,
-                         "error.update.no_credentials");
-    }
-    std::ostringstream b;
-    b << "{\"licenseKey\":\"" << json_escape(managed ? std::string() : licenseKey) << "\",\"machineId\":\"" << json_escape(machineId)
-      << "\",\"currentVersion\":\"" << json_escape(currentVersion) << "\",\"channel\":\"" << json_escape(channel)
-      << "\",\"managed\":" << (managed ? "true" : "false")
-      << ",\"apiVersion\":\"" << json_escape(kUpdateApiVersion) << "\"}";
-    std::string resp, err;
     set_update_status("checking");
-    std::string updateCheckHeaders;
-    if (managed && !cfg.apiKey.empty()) updateCheckHeaders = build_agent_header_bundle(cfg.apiKey);
-    if (!post_json(server + "/api/updates/check", b.str(), resp, err, updateCheckHeaders)) {
-      set_update_status("check_failed");
-      return make_result(false, "update check failed: " + err, resp, 2, "error.update.check_failed");
+    if (cfg.github) {
+      std::string err;
+      bool available = false;
+      if (!github_releases_update_check(cfg, currentVersion, channel, "manual", err, &available)) {
+        set_update_status("check_failed");
+        return make_result(false, "update check failed: " + err, "", 2, "error.update.check_failed");
+      }
+      BsafeIpc::Message out = make_result(true, available ? "update available" : "up to date", "", 0);
+      out.fields["correlationId"] = requestId;
+      out.fields["updateAvailable"] = available ? "1" : "0";
+      return out;
     }
-    const std::string status = json_field(resp, "status");
-    if (!status.empty() && status != "ok") {
-      const std::string bodyErrorCode = json_field(resp, "errorCode");
-      const std::string bodyMessage = json_field(resp, "message");
-      set_update_status("check_failed");
-      return make_result(false,
-                         bodyMessage.empty() ? "update check rejected by server" : bodyMessage,
-                         resp,
-                         2,
-                         bodyErrorCode.empty() ? "error.update.check_rejected" : bodyErrorCode);
-    }
-    const std::string apiVersion = json_field(resp, "apiVersion");
-    const std::string contract = json_field(resp, "contract");
-    if (apiVersion != kUpdateApiVersion || contract != kUpdateCheckContract) {
-      set_update_status("check_failed");
-      return make_result(false, "update check protocol mismatch", resp, 2, "error.update.protocol_mismatch");
-    }
-    UpdateState st;
-    read_update_state(st);
-    st.pendingVersion = json_field(resp, "version");
-    st.pendingChannel = channel;
-    st.pendingUrl = json_field(resp, "downloadUrl");
-    st.pendingSha256 = json_field(resp, "sha256");
-    st.pendingNotes = json_field(resp, "notes");
-    st.lastPolicyMode = json_field(resp, "mode");
-    st.lastScheduleUtc = json_field(resp, "scheduleUtc");
-    write_update_state(st);
-    const bool updateAvailable = (json_field(resp, "updateAvailable") == "true" || json_field(resp, "updateAvailable") == "1");
-    const std::string previousStatus = get_update_status();
-    set_update_status(updateAvailable ? "update_available" : "up_to_date");
-    if (updateAvailable && previousStatus != "update_available") {
-      notify_update_available(currentVersion, st, channel, "manual");
-    }
-    BsafeIpc::Message out = make_result(true, "update check complete", resp, 0);
-    out.fields["correlationId"] = requestId;
-    return out;
+    return make_result(false, "Only GitHub Releases update checks are supported in community builds.", "", 2,
+                       "error.update.unsupported");
   }
   if (req.verb == "update_apply") {
     std::string server = BsafeIpc::get(req, "server");
