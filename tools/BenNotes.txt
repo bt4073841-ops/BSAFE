@@ -1,1 +1,0 @@
-.\tools\Build-RecoveryIso.ps1 -UsbDrive F -UsbVolumeLabel "BSAFE PE" -ForceMedia
