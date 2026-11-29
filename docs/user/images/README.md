@@ -33,23 +33,13 @@ fleet manager (removed) (browser, `bsafe_manager`)
 | Filename | What to capture |
 |----------|-----------------|
 | `manager-login.png` | Sign-in page |
-| `manager-dashboard-overview.png` | Dashboard: summary cards, fleet alerts, live activity, agent list |
-| `manager-agents-list.png` | **Agents** panel: agent cards, bulk bar, filter |
 | `manager-reports-tab.png` | **Reports** panel: recent reports table, Export CSV |
 | `manager-commands-tab.png` | **Commands** panel: scheduled/queued commands, filters |
-| `manager-sites-tab.png` | **Sites** panel: site management and machine assignment |
-| `manager-audit-log.png` | **Audit Log**: sign-in and admin action history |
 | `manager-users-tab.png` | **Users**: operator accounts, roles, password management |
-| `manager-machine-overview.png` | Machine detail **Overview**: metric cards, recent reports |
-| `manager-machine-backup-home.png` | Machine detail **Backup**: locations, plan, list cards, scheduler status |
-| `manager-machine-recover-tab.png` | Machine detail **Recover**: repo path, action cards, snapshot browser |
-| `manager-machine-reports-tab.png` | Machine detail **Reports**: email notification settings |
-| `manager-machine-commands-tab.png` | Machine detail **Commands**: queue command, command table |
-| `manager-machine-logs-tab.png` | Machine detail **Logs**: event timeline |
-| `manager-remote-fs-modal.png` | **Browse agent computer** modal: drive/folder list |
-| `manager-manifest-browse.png` | Recover: snapshot file catalog table (manual capture) |
 
-Do **not** publish Manager Settings / licensing-portal / machine License card shots or Portal (`licensing-php`) page shots in the community tree.
+**Removed from community tree (recapture with synthetic names only):** dashboard overview, agents list, sites, audit log, all machine-detail tabs, remote FS modal, and manifest browse. Prior captures showed real customer hostnames.
+
+Do **not** publish Manager Settings / licensing-portal / machine License card shots or Portal (`licensing-php`) page shots in the community tree. Never publish screenshots that show real customer, school, or organization hostnames, SSIDs, or site names.
 
 CLI (`bsafe.exe`, PowerShell or cmd)
 ------------------------------------

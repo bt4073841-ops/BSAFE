@@ -15,7 +15,7 @@ BSS 00:11:22:33:44:55(on wlan0)
 \tcapability: ESS Privacy ShortSlotTime (0x0411)
 \tRSN:\t * Version: 1
 \t\t * Authentication suites: 802.1x
-\tSSID: Yirara Staff
+\tSSID: Corp Staff
 BSS aa:bb:cc:dd:ee:ff(on wlan0)
 \tsignal: -72.00 dBm
 \tcapability: ESS Privacy ShortSlotTime (0x0411)
@@ -27,7 +27,7 @@ BSS 11:22:33:44:55:66(on wlan0)
 \tcapability: ESS Privacy ShortSlotTime (0x0411)
 \tRSN:\t * Version: 1
 \t\t * Authentication suites: 802.1x
-\tSSID: Yirara Staff
+\tSSID: Corp Staff
 """
 
 
@@ -51,8 +51,8 @@ def test_iw_scan_parser_dedupes_and_sorts_signal():
         server.shutil.which = orig_which  # type: ignore[method-assign]
 
     ssids = {n["ssid"] for n in nets}
-    assert ssids == {"Yirara Staff", "HomeNet"}
-    staff = next(n for n in nets if n["ssid"] == "Yirara Staff")
+    assert ssids == {"Corp Staff", "HomeNet"}
+    staff = next(n for n in nets if n["ssid"] == "Corp Staff")
     assert staff["signal"] == "****"
     assert staff["security"] == "8021x"
     home = next(n for n in nets if n["ssid"] == "HomeNet")
