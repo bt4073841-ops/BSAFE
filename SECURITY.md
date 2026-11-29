@@ -2,7 +2,7 @@
 
 ## Supported versions
 
-Community builds of the BSAFE agent, service, UI, and recovery tools on the
+Builds of the BSAFE agent, service, UI, and recovery tools on the
 default branch and tagged releases.
 
 ## Reporting a vulnerability

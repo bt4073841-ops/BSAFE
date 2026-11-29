@@ -678,7 +678,7 @@ public partial class MainWindow
 
     private bool RequireLicense(string operation = "This operation")
     {
-        // Open-source / community: no license portal. All features unlocked.
+        // Open-source BSAFE: no license portal. All features unlocked.
         _ = operation;
         _licenseActive = true;
         return true;
@@ -694,7 +694,7 @@ public partial class MainWindow
 
     private async Task<bool> ExecuteIpcAsync(string verb, Dictionary<string, string>? fields = null, bool allowDuringBusy = false, bool silent = false)
     {
-        // Community build: never call license portal IPC verbs.
+        // BSAFE build: never call license portal IPC verbs.
         if (verb == "license_activate" || verb == "license_refresh" || verb == "license_status" || verb == "license_clear")
         {
             _licenseActive = true;

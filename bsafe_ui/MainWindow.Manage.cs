@@ -79,7 +79,7 @@ public partial class MainWindow
     private DispatcherTimer? _licenseRefreshTimer;
     private readonly TextBlock _licensePlanText = new()
     {
-        Text = "Community build: all features unlocked. No license portal required.",
+        Text = "BSAFE build: all features unlocked. No license portal required.",
         FontSize = 12,
         Foreground = new SolidColorBrush(System.Windows.Media.Color.FromArgb(200, 160, 170, 195)),
         TextWrapping = TextWrapping.Wrap
@@ -198,7 +198,7 @@ public partial class MainWindow
         sp.Children.Add(SectionTitle("Manage"));
         sp.Children.Add(new TextBlock
         {
-            Text = "Recovery kit and offline escrow. Fleet Manager is not part of this community build.",
+            Text = "Recovery kit and offline escrow. Fleet Manager is not part of this BSAFE build.",
             FontSize = 12,
             TextWrapping = TextWrapping.Wrap,
             Margin = new Thickness(0, 0, 0, 12),
@@ -473,7 +473,7 @@ public partial class MainWindow
     private StackPanel BuildLicenseSection()
     {
         _licenseActive = true;
-        _licensePlanText.Text = "Community - all features unlocked. No license server or key required.";
+        _licensePlanText.Text = "BSAFE - all features unlocked. No license server or key required.";
         ApplyLicenseStatusVisual("active");
         var sp = new StackPanel();
         sp.Children.Add(SectionTitle("License"));
@@ -485,7 +485,7 @@ public partial class MainWindow
                 _licensePlanText,
                 new TextBlock
                 {
-                    Text = "This build is standalone / community. There is no license portal and no fleet Manager in this tree. Backup, restore, encryption, delta, and bare-metal features are fully available.",
+                    Text = "This is open-source BSAFE. There is no license portal. Backup, restore, encryption, delta, bare-metal, and optional Manager fleets are available.",
                     FontSize = 12,
                     TextWrapping = TextWrapping.Wrap,
                     Margin = new Thickness(0, 8, 0, 0),
@@ -770,7 +770,7 @@ public partial class MainWindow
                     new TextBlock { Margin = new Thickness(0, 12, 0, 0) },
                     new TextBlock
                     {
-                        Text = "Standalone / community build. No license portal. Updates come from GitHub Releases.",
+                        Text = "Standalone / BSAFE build. No license portal. Updates come from GitHub Releases.",
                         FontSize = 12,
                         Foreground = mutedBrush,
                         TextWrapping = TextWrapping.Wrap
@@ -1296,14 +1296,14 @@ public partial class MainWindow
 
         UpdateLicensePlanDisplay(ok ? resp : null);
 
-        // Community: never schedule portal refresh from IPC responses.
+        // Never schedule portal refresh from IPC responses.
         _ = ok;
     }
 
     /// <summary>Wake for refresh at the licensing site's nextCheckAt (from activate/refresh API → registry → IPC).</summary>
     private void ScheduleLicenseRefresh(string? nextCheckAtUtc)
     {
-        // Community build: never schedule portal refresh.
+        // BSAFE build: never schedule portal refresh.
         _ = nextCheckAtUtc;
         _licenseRefreshTimer?.Stop();
         _licenseRefreshTimer = null;
@@ -1328,7 +1328,7 @@ public partial class MainWindow
     {
         if (resp == null)
         {
-            _licensePlanText.Text = "Community build: all features unlocked. No license portal required.";
+            _licensePlanText.Text = "BSAFE build: all features unlocked. No license portal required.";
             _canRemoteCommand = false;
             _canBareMetal = false;
             _managerPlanNoteText.Visibility = Visibility.Collapsed;
@@ -1347,7 +1347,7 @@ public partial class MainWindow
 
         if (!activated || string.IsNullOrWhiteSpace(planName))
         {
-            _licensePlanText.Text = "Community build: all features unlocked. No license portal required.";
+            _licensePlanText.Text = "BSAFE build: all features unlocked. No license portal required.";
             _managerPlanNoteText.Visibility = Visibility.Collapsed;
             UpdateTrialBanner(planId, licenseExpiresAt, false);
             return;
@@ -1691,7 +1691,7 @@ public partial class MainWindow
             _topBarLicenseBadge.Background = new SolidColorBrush(bg);
             _topBarLicenseBadge.BorderBrush = new SolidColorBrush(border);
         }
-        SetBoth("Community", System.Windows.Media.Color.FromArgb(245, 110, 231, 183), System.Windows.Media.Color.FromArgb(255, 20, 32, 38), System.Windows.Media.Color.FromArgb(180, 52, 211, 153));
+        SetBoth("BSAFE", System.Windows.Media.Color.FromArgb(245, 110, 231, 183), System.Windows.Media.Color.FromArgb(255, 20, 32, 38), System.Windows.Media.Color.FromArgb(180, 52, 211, 153));
         UpdateLicenseGateVisuals();
         UpdateTopBarNavBudget();
     }
@@ -1835,12 +1835,12 @@ public partial class MainWindow
         await RefreshLicenseStatusAsync();
     }
 
-    /// <summary>Community build: no portal status probe.</summary>
+    /// <summary>BSAFE build: no portal status probe.</summary>
     private async Task RefreshLicenseStatusAsync()
     {
         _licenseActive = true;
         ApplyLicenseStatusVisual("active");
-        _licensePlanText.Text = "Community - all features unlocked. No license server or key required.";
+        _licensePlanText.Text = "BSAFE - all features unlocked. No license server or key required.";
         await Task.CompletedTask;
     }
 

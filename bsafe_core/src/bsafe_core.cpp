@@ -432,7 +432,7 @@ ExecResult LicenseActivate(const std::wstring& repo, const std::wstring& serverU
   (void)dontVerifyCert;
   ExecResult r;
   r.exitCode = 0;
-  r.output = "License activated.\nPlan: Community (community)\nNote: open-source / community build; no license portal.\n";
+  r.output = "License activated.\nPlan: BSAFE (bsafe)\nNote: open-source BSAFE; no license portal.\n";
   return r;
 }
 
@@ -444,7 +444,7 @@ ExecResult LicenseRefresh(const std::wstring& repo, const std::wstring& serverUr
   if (outServerRejected) *outServerRejected = false;
   ExecResult r;
   r.exitCode = 0;
-  r.output = "License refreshed.\nPlan: Community (community)\nNote: open-source / community build; no license portal.\n";
+  r.output = "License refreshed.\nPlan: BSAFE (bsafe)\nNote: open-source BSAFE; no license portal.\n";
   return r;
 }
 
@@ -455,7 +455,7 @@ ExecResult LicenseStatus(const std::wstring& repo) {
   r.output =
       "License status\n"
       "  Activated: yes\n"
-      "  Plan: Community (community)\n"
+      "  Plan: BSAFE (bsafe)\n"
       "  Server: (none - open source / no portal)\n"
       "  Machine ID: (n/a)\n"
       "  Max repo bytes: unlimited\n"
@@ -465,11 +465,11 @@ ExecResult LicenseStatus(const std::wstring& repo) {
 
 LicensePolicySnapshot GetLicensePolicy(const std::wstring& repo) {
   (void)repo;
-  // Open-source / community: no portal. Always fully unlocked.
+  // Open-source BSAFE: no portal. Always fully unlocked.
   LicensePolicySnapshot s;
   s.activated = true;
-  s.planId = "community";
-  s.planName = "Community";
+  s.planId = "bsafe";
+  s.planName = "BSAFE";
   s.canRemoteCommand = true;
   s.canBareMetal = true;
   s.canDelta = true;

@@ -61,7 +61,7 @@ The script captures public pages (store, login, signup, reset-password, all docs
 
 Use `--skip-gated` to only capture public pages without logging in.
 
-## fleet manager (removed) (browser)
+## BSAFE Manager (browser)
 
 1. Install Playwright + Chromium (same as Portal above).
 

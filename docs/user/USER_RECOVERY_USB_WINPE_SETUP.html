@@ -90,7 +90,7 @@
         <li>In <strong>Create media</strong>, read the summary, then click <strong>Start build (UAC)</strong> and approve the UAC prompt. If Setup shows that your ADK Oscdimg version is not on the BSAFE-tested list, you get a second confirm; Continue passes <code>-RequiredAdkVersion any</code> so the build can proceed.</li>
         <li>Watch the <strong>live build output</strong> in the same window (WinPE steps can take many minutes). When finished, the app updates status; a full transcript is kept under your user <code>AppData</code> BSAFE folder (see <strong>Advanced → Copy last build log path</strong>).</li>
       </ol>
-      <p>WinPE media creation is <strong>not</strong> started from BSAFE Agent or fleet manager (removed). Use PE Builder (or run <code>tools\Build-RecoveryIso.ps1</code> from a developer checkout on a machine that has the script and tools).</p>
+      <p>WinPE media creation is <strong>not</strong> started from BSAFE Agent or BSAFE Manager. Use PE Builder (or run <code>tools\Build-RecoveryIso.ps1</code> from a developer checkout on a machine that has the script and tools).</p>
       <h2>Operator folder on the USB</h2>
       <p>After a USB build, the stick has a <strong>BSAFE</strong> folder on the volume root. Copy notes or extra files there; you can open it from Windows before you boot, and from WinPE using the USB drive letter (not <code>X:\</code>). Put Windows driver packages in <strong>BSAFE-PE-Drivers</strong>, not in <strong>BSAFE</strong>.</p>
 
@@ -109,6 +109,6 @@
       </ul>
     </div>
   </div>
-  <footer class="doc-footer"><a href="https://github.com/bt4073841-ops/bsafe-backup">BSAFE on GitHub</a> &nbsp;&ndash;&nbsp; Community documentation.</footer>
+  <footer class="doc-footer"><a href="https://github.com/bt4073841-ops/bsafe-backup">BSAFE on GitHub</a> &nbsp;&ndash;&nbsp; BSAFE documentation.</footer>
 </body>
 </html>

@@ -12,9 +12,9 @@ struct Policy {
   std::string licenseKey;
   std::string serverUrl;
   std::string machineId;
-  // Open-source / community: no portal. All features unlocked, no size cap.
-  std::string planId = "community";
-  std::string planName = "Community";
+  // Open-source BSAFE: no portal. All features unlocked, no size cap.
+  std::string planId = "bsafe";
+  std::string planName = "BSAFE";
   uint64_t maxRepoBytes = 0;
   bool canRemoteCommand = true;
   bool canBareMetal = true;

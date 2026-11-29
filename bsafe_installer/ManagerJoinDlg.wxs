@@ -59,7 +59,7 @@
         <Control Id="BannerLine" Type="Line" X="0" Y="44" Width="370" Height="0" />
         <Control Id="Title" Type="Text" X="15" Y="6" Width="340" Height="15" Transparent="yes" NoPrefix="yes" Text="{\BsafeTitleFont}Select a Management Option" />
 
-        <Control Id="MgrTlsIntro" Type="Text" X="25" Y="44" Width="320" Height="28" NoPrefix="yes" Text="Install standalone (recommended for community builds). Joining a Manager is optional and only for operators who run their own Manager elsewhere. For HTTPS Managers on internal networks, use the TLS option below when the certificate is not from a public CA." />
+        <Control Id="MgrTlsIntro" Type="Text" X="25" Y="44" Width="320" Height="28" NoPrefix="yes" Text="Install standalone, or optionally join a BSAFE Manager you operate on your network. For HTTPS Managers with a private or self-signed certificate, use the TLS option below." />
 
         <Control Id="JoinGroup" Type="RadioButtonGroup" X="25" Y="76" Width="320" Height="40" Property="MANAGER_JOIN">
           <RadioButtonGroup Property="MANAGER_JOIN">

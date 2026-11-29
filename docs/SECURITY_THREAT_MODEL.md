@@ -1,14 +1,14 @@
 # BSAFE security threat model
 
 > **Status:** v1, published 2026-04-27 as audit residual W12.E.
-> Owner: community maintainers of this repository.
+> Owner: maintainers of this repository.
 > Next review: at every minor release, and on any change to the
 > components in section 1.
 >
 > Audience: contributors and external researchers reporting through
 > [SECURITY.md](../SECURITY.md).
 >
-> **Community note:** this public tree ships the standalone agent /
+> **Note:** this public tree ships the standalone agent /
 > recovery components only. Manager fleet product and any license
 > portal / SaaS rows below are historical context from the original
 > audit model; they are **not** present in this repository.

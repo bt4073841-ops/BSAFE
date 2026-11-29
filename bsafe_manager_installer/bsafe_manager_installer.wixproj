@@ -1,0 +1,62 @@
+<Project Sdk="WixToolset.Sdk/5.0.2">
+  <PropertyGroup>
+    <Configuration Condition=" '$(Configuration)' == '' ">Release</Configuration>
+    <Platform Condition=" '$(Platform)' == '' ">x64</Platform>
+    <OutputName>bsafe_manager</OutputName>
+    <OutputType>Package</OutputType>
+    <InstallerPlatform>x64</InstallerPlatform>
+    <SuppressIces>ICE61;ICE03</SuppressIces>
+    <!-- ICE validation policy: see bsafe_installer.wixproj (audit W3.13). -->
+    <SuppressValidation Condition=" '$(SuppressValidation)' == '' and '$(Configuration)' != 'Release' ">true</SuppressValidation>
+    <SuppressValidation Condition=" '$(SuppressValidation)' == '' ">false</SuppressValidation>
+    <BsafeWebsite Condition="'$(BsafeWebsite)' == ''">https://github.com/bt4073841-ops/BSAFE</BsafeWebsite>
+    <BsafeBinDir>$(BsafeArtifactRoot)\native\x64\$(Configuration)\</BsafeBinDir>
+    <BsafeManagerExe>$(BsafeBinDir)bsafe_manager.exe</BsafeManagerExe>
+  </PropertyGroup>
+  <!-- Recovery|x64: manager exe is still under native\x64\Release\ -->
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Recovery|x64' Or '$(Configuration)|$(Platform)'=='Recovery|ARM64'">
+    <BsafeBinDir>$(BsafeArtifactRoot)\native\x64\Release\</BsafeBinDir>
+    <BsafeManagerExe>$(BsafeBinDir)bsafe_manager.exe</BsafeManagerExe>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">
+    <OutputPath>$(BsafeArtifactRoot)\installers\bsafe_manager\Debug\</OutputPath>
+    <IntermediateOutputPath>$(BsafeArtifactRoot)\obj\installer\bsafe_manager\Debug\</IntermediateOutputPath>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Release|x64' Or '$(Configuration)|$(Platform)'=='Recovery|x64'">
+    <OutputPath>$(BsafeArtifactRoot)\installers\bsafe_manager\Release\</OutputPath>
+    <IntermediateOutputPath>$(BsafeArtifactRoot)\obj\installer\bsafe_manager\Release\</IntermediateOutputPath>
+  </PropertyGroup>
+  <PropertyGroup>
+    <DefineConstants>$(DefineConstants);BSAFE_VERSION=$(BsafeVersion);BSAFE_MANAGER_EXE=$(BsafeManagerExe);BSAFE_WEBSITE=$(BsafeWebsite)</DefineConstants>
+  </PropertyGroup>
+  <PropertyGroup>
+    <CoreCompileDependsOn>BuildManagerPrereq;$(CoreCompileDependsOn)</CoreCompileDependsOn>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="..\bsafe_installer\BsafeFriendlyProgressText.wxs" />
+    <!-- Audit W8.7: aligned with WixToolset.Sdk (5.0.2) and Util.wixext.
+         W10.6: versions now centralised in Directory.Packages.props. -->
+    <PackageReference Include="WixToolset.UI.wixext" />
+    <PackageReference Include="WixToolset.Util.wixext" />
+  </ItemGroup>
+  <!-- When building the wixproj alone, build bsafe_manager if the exe is missing. -->
+  <Target Name="BuildManagerPrereq" Condition="'$(BuildingSolutionFile)' != 'true' and '$(SolutionDir)' == '' and !Exists('$(BsafeArtifactRoot)\native\x64\Release\bsafe_manager.exe') and '$(Configuration)' != 'Debug'">
+    <PropertyGroup>
+      <_InstallerSolutionDir Condition="'$(SolutionDir)' != ''">$(SolutionDir)</_InstallerSolutionDir>
+      <_InstallerSolutionDir Condition="'$(_InstallerSolutionDir)' == ''">$([System.IO.Path]::GetFullPath('$(MSBuildProjectDirectory)\..\'))\</_InstallerSolutionDir>
+      <_NativeMsBuild Condition="'$(MSBuildBinPath)' != ''">$(MSBuildBinPath)MSBuild.exe</_NativeMsBuild>
+      <_NativeMsBuild Condition="'$(_NativeMsBuild)' == ''">$(MSBuildToolsPath)MSBuild.exe</_NativeMsBuild>
+    </PropertyGroup>
+    <Exec Condition="'$(_NativeMsBuild)' != ''" Command="&quot;$(_NativeMsBuild)&quot; &quot;$(MSBuildThisFileDirectory)..\bsafe_manager\bsafe_manager.vcxproj&quot; /p:Configuration=Release /p:Platform=x64 /p:SolutionDir=$(_InstallerSolutionDir) /t:Build /v:minimal" />
+    <Error Condition="'$(_NativeMsBuild)' == ''" Text="BuildManagerPrereq: MSBuild not found. Build bsafe_manager (x64 Release) first, then build this installer." />
+  </Target>
+  <Target Name="CleanInstallerOutputs" BeforeTargets="Clean">
+    <ItemGroup>
+      <InstallerArtifacts Include="$(MSBuildThisFileDirectory)bin\**\*.msi" />
+      <InstallerArtifacts Include="$(MSBuildThisFileDirectory)bin\**\*.wixpdb" />
+      <InstallerArtifacts Include="$(BsafeArtifactRoot)\installers\bsafe_manager\**\*.msi" />
+      <InstallerArtifacts Include="$(BsafeArtifactRoot)\installers\bsafe_manager\**\*.wixpdb" />
+    </ItemGroup>
+    <Delete Files="@(InstallerArtifacts)" />
+  </Target>
+</Project>

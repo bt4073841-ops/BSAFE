@@ -16,7 +16,7 @@
     <div class="card">
       <div class="crumbs"><a href="../README.html">Docs home</a> / <a href="index.html">User docs</a> / Manager guide</div>
       <h1>BSAFE User Guide - Local Manager</h1>
-      <p class="lead">This page explains how to use the fleet manager (removed) dashboard to monitor clients and run safe remote actions.</p>
+      <p class="lead">This page explains how to use the BSAFE Manager dashboard to monitor clients and run safe remote actions.</p>
 
       <h2>At a glance</h2>
       <ul>
@@ -35,7 +35,7 @@
       </ul>
 
       <h2>Recovery kit and escrow (not on this dashboard)</h2>
-      <p>fleet manager (removed) does not have a dedicated page for exporting recovery kits or creating <code>.bsescrow</code> files. Operators use the <strong>BSAFE Agent</strong> <strong>Manage</strong> tab on each machine (or <code>bsafe.exe recovery-kit</code> at the console). Outputs default under <code>%ProgramData%\BSAFE\Agent\Escrow</code>. See <a href="USER_RECOVERY_KIT_AND_ESCROW.html">Recovery kit and escrow</a>.</p>
+      <p>BSAFE Manager does not have a dedicated page for exporting recovery kits or creating <code>.bsescrow</code> files. Operators use the <strong>BSAFE Agent</strong> <strong>Manage</strong> tab on each machine (or <code>bsafe.exe recovery-kit</code> at the console). Outputs default under <code>%ProgramData%\BSAFE\Agent\Escrow</code>. See <a href="USER_RECOVERY_KIT_AND_ESCROW.html">Recovery kit and escrow</a>.</p>
 
       <h2>Recover, remote browsing, and commands</h2>
       <p>From a machine&apos;s <strong>Recover</strong> tab you can open the agent&apos;s backup repository, browse packs, load snapshot catalogs, and queue extract operations. The <strong>Browse agent computer</strong> modal lists drives and folders on the agent over the dashboard connection. See <a href="USER_MANAGER_RECOVER_REMOTE.html">Manager recover and remote browsing</a> for the full workflow and how it compares to BSAFE Agent on the desktop.</p>
@@ -47,7 +47,7 @@
         <li>If first login uses default admin credentials, change password immediately.</li>
       </ol>
       <figure class="doc-screenshot">
-        <img src="images/manager-login.png" alt="fleet manager (removed) sign-in page" loading="lazy">
+        <img src="images/manager-login.png" alt="BSAFE Manager sign-in page" loading="lazy">
         <figcaption>Manager sign-in (example; use your real host and credentials).</figcaption>
       </figure>
 
@@ -64,7 +64,7 @@
 
       <h2>Daily monitoring workflow</h2>
       <p>The dashboard summarizes health and lists registered machines. Use it as your first stop each day.</p>
-      <p class="detail">Dashboard overview screenshot omitted from community docs (prior capture contained customer hostnames).</p>
+      <p class="detail">Dashboard overview screenshot omitted from the docs (prior capture contained customer hostnames).</p>
       <ol>
         <li>Open dashboard and check overall status cards.</li>
         <li>Review machine list for warning/error indicators.</li>
@@ -79,7 +79,7 @@
         <li>Licensing actions where available: activate, refresh, status, clear-cache.</li>
         <li>Disconnect actions when retiring clients.</li>
       </ul>
-      <p>Machine detail views expose those actions on the relevant tabs (layout varies by version). Community docs omit dedicated licensing-card screenshots.</p>
+      <p>Machine detail views expose those actions on the relevant tabs (layout varies by version). Docs omit dedicated licensing-card screenshots.</p>
       <p>Tip: avoid repeated clicks while a command is in progress. The UI includes in-flight guards, but operator discipline still helps reduce queue noise.</p>
 
       <h2>Troubleshooting Manager connectivity</h2>
@@ -91,7 +91,7 @@
 
       <h2>Audit log</h2>
       <p>The audit log helps you review who did what on the dashboard. Filter or scan for sign-ins, setting changes, and command activity.</p>
-      <p class="detail">Audit log screenshot omitted from community docs (prior capture contained customer hostnames).</p>
+      <p class="detail">Audit log screenshot omitted from the docs (prior capture contained customer hostnames).</p>
 
       <h2>Security basics for operators</h2>
       <ul>
@@ -112,6 +112,6 @@
       </ul>
     </div>
   </div>
-  <footer class="doc-footer"><a href="https://github.com/bt4073841-ops/bsafe-backup">BSAFE on GitHub</a> &nbsp;&ndash;&nbsp; Community documentation.</footer>
+  <footer class="doc-footer"><a href="https://github.com/bt4073841-ops/bsafe-backup">BSAFE on GitHub</a> &nbsp;&ndash;&nbsp; BSAFE documentation.</footer>
 </body>
 </html>

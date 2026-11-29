@@ -2948,7 +2948,7 @@ static bool update_server_urls_equal(const std::string& a, const std::string& b)
                   normalize_update_server_url(b).c_str()) == 0;
 }
 
-// Community builds use GitHub Releases. Override with UpdateServerUrl registry.
+// BSAFE builds use GitHub Releases. Override with UpdateServerUrl registry.
 static UpdateServerConfig config_for_update_server_url(std::string serverUrl) {
   UpdateServerConfig cfg;
   cfg.url = normalize_update_server_url(std::move(serverUrl));
@@ -4570,7 +4570,7 @@ static void set_service_state(DWORD state, DWORD win32Exit = NO_ERROR, DWORD wai
 }
 
 static bool check_license_active(const std::wstring& repo, std::string& errOut) {
-  // Open-source / community: no license portal. Always allowed.
+  // Open-source BSAFE: no license portal. Always allowed.
   (void)repo;
   errOut.clear();
   return true;
@@ -6038,7 +6038,7 @@ static BsafeIpc::Message handle_request(const BsafeIpc::Message& req, HANDLE pip
       out.fields["updateAvailable"] = available ? "1" : "0";
       return out;
     }
-    return make_result(false, "Only GitHub Releases update checks are supported in community builds.", "", 2,
+    return make_result(false, "Only GitHub Releases update checks are supported in this build.", "", 2,
                        "error.update.unsupported");
   }
   if (req.verb == "update_apply") {
@@ -6430,15 +6430,15 @@ static BsafeIpc::Message handle_request(const BsafeIpc::Message& req, HANDLE pip
   }
   if (req.verb == "license_activate" || req.verb == "license_refresh" ||
       req.verb == "license_status" || req.verb == "license_clear") {
-    // Community build: licensing portal removed. Always report unlocked Community.
+    // Open-source BSAFE: no licensing portal. Always report unlocked.
     BsafeCore::ExecResult r;
     r.exitCode = 0;
     if (req.verb == "license_activate")
-      r.output = "License activated.\nPlan: Community (community)\n";
+      r.output = "License activated.\nPlan: BSAFE (bsafe)\n";
     else if (req.verb == "license_refresh")
-      r.output = "License refreshed.\nPlan: Community (community)\n";
+      r.output = "License refreshed.\nPlan: BSAFE (bsafe)\n";
     else if (req.verb == "license_clear")
-      r.output = "License cache clear ignored (community build).\n";
+      r.output = "License cache clear ignored (BSAFE build).\n";
     else
       r.output = BsafeCore::LicenseStatus(L"").output;
     auto resp = make_result(true, "ok", r.output, 0);

@@ -177,8 +177,10 @@ jobs:
           $targets = @(
             'artifacts\native\x64\Release\bsafe.exe',
             'artifacts\native\x64\Release\bsafe_service.exe',
+            'artifacts\native\x64\Release\bsafe_manager.exe',
             'artifacts\native\x64\Recovery\bsafe_recovery.exe',
             'artifacts\installers\bsafe_agent\Release\en-us\bsafe_agent.msi',
+            'artifacts\installers\bsafe_manager\Release\bsafe_manager.msi',
             'artifacts\installers\bsafe_pe_builder\Release\bsafe_pe_builder.msi',
             'artifacts\installers\bsafe_flashback\Release\bsafe_flashback.msi',
             'artifacts\installers\bsafe_liveguard\Release\bsafe_liveguard.msi'
@@ -203,11 +205,13 @@ jobs:
           New-Item -ItemType Directory -Force -Path $stage | Out-Null
           $artifacts = @(
             'artifacts\installers\bsafe_agent\Release\en-us\bsafe_agent.msi',
+            'artifacts\installers\bsafe_manager\Release\bsafe_manager.msi',
             'artifacts\installers\bsafe_pe_builder\Release\bsafe_pe_builder.msi',
             'artifacts\installers\bsafe_flashback\Release\bsafe_flashback.msi',
             'artifacts\installers\bsafe_liveguard\Release\bsafe_liveguard.msi',
             'artifacts\native\x64\Release\bsafe.exe',
             'artifacts\native\x64\Release\bsafe_service.exe',
+            'artifacts\native\x64\Release\bsafe_manager.exe',
             'artifacts\native\x64\Recovery\bsafe_recovery.exe'
           ) | Where-Object { Test-Path $_ }
           $hash = foreach ($f in $artifacts) {

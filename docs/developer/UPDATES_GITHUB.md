@@ -1,6 +1,6 @@
 # Agent self-update (GitHub Releases)
 
-Community builds check GitHub Releases for newer agent MSIs.
+BSAFE builds check GitHub Releases for newer agent MSIs.
 
 ## Default feed
 

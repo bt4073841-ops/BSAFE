@@ -67,9 +67,9 @@ Set by the installer (system env) or for dev/testing.
 | Variable | Description |
 |----------|-------------|
 | `BSAFE_LOCAL_IPC_TRUST_MODE` | Overrides registry `LocalIpcTrustMode` (e.g. `permissive` for dev). |
-| `BSAFE_BRAND_DOMAIN` | Optional branding domain (e.g. `example.com`). Community installer does **not** set this. |
-| `BSAFE_PORTAL_URL` | Optional portal URL. Community installer does **not** set this. |
-| `BSAFE_LICENSE_SERVER_URL` | Optional license server URL. Community installer does **not** set this (no portal). |
+| `BSAFE_BRAND_DOMAIN` | Optional branding domain (e.g. `example.com`). Installer does **not** set this. |
+| `BSAFE_PORTAL_URL` | Optional portal URL. Installer does **not** set this. |
+| `BSAFE_LICENSE_SERVER_URL` | Optional license server URL. Installer does **not** set this (no portal). |
 | `BSAFE_INSTALL_DIR` | Install directory (installer adds to Path and sets this). |
 | `BSAFE_ENROLLMENT_POLICY` | **Manager only** (not in this public tree). `pairing-required` (or `strict`): new agents must present a one-time secret from `POST /api/agents/enroll` (or MSI `MANAGER_PAIRING_SECRET`). |
 
@@ -79,6 +79,6 @@ Set by the installer (system env) or for dev/testing.
 
 **`Directory.Build.props`** at the repo root sets `<BsafeVersion>` (four parts: `major.minor.patch.build`, e.g. `0.0.1.0`). That value flows to C++ `bsafe_version.h`, `BSAFE_VERSION_STR` / `BSAFE_VERSION_DEFAULT`, `bsafe_ui` assembly metadata, and WiX `BSAFE_VERSION`. **Release workflow:** bump `<BsafeVersion>` before you tag or publish; for CI builds use `msbuild /p:BsafeVersion=1.2.3.4` if the pipeline computes the number. The agent MSI is still named **`bsafe_agent.msi`**; file properties show the version.
 
-### Updates (community)
+### Updates
 
-The Windows build produces **`bsafe_agent.msi`**. Community self-update uses GitHub Releases (`bsafe_agent.msi` asset). See [UPDATES_GITHUB.md](UPDATES_GITHUB.md). There is no licensing portal in this repository.
+The Windows build produces **`bsafe_agent.msi`**. Self-update uses GitHub Releases (`bsafe_agent.msi` asset). See [UPDATES_GITHUB.md](UPDATES_GITHUB.md). There is no licensing portal in this repository.

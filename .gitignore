@@ -447,5 +447,3 @@ dist/
 .env
 .env.*
 licensing-php/
-bsafe_manager/
-bsafe_manager_installer/

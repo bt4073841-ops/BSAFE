@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#101224">
+<meta name="color-scheme" content="dark">
+<title>BSAFE - Login</title>
+<link rel="stylesheet" href="/static/css/manager.css">
+</head>
+<body class="login-page">
+<div id="bsafe-bg-layer" aria-hidden="true"></div>
+<div class="login-box">
+  <div style="text-align:center;margin-bottom:.5rem"><img src="/static/images/banner-main.png" alt="BSAFE" style="height:64px;width:auto"></div>
+  <div class="sub">Management Server Login</div>
+  <div class="error" id="err"></div>
+  <div id="loginForm">
+    <label>Username</label>
+    <input type="text" id="user" autofocus>
+    <label>Password</label>
+    <div class="pw-wrap"><input type="password" id="pass"></div>
+    <button type="button" class="btn btn-primary" id="btnLoginSignIn">Sign In</button>
+  </div>
+  <div class="change-pw" id="changePwForm">
+    <div class="sub" style="color:var(--accent)">You must change your password before continuing.</div>
+    <label>New Password</label>
+    <div class="pw-wrap"><input type="password" id="newPw1"></div>
+    <label>Confirm New Password</label>
+    <div class="pw-wrap"><input type="password" id="newPw2"></div>
+    <button type="button" class="btn btn-primary" id="btnLoginChangePw">Change Password</button>
+    <button type="button" class="btn btn-secondary" id="btnLoginBack">Back to Login</button>
+  </div>
+</div>
+<script src="/static/js/login.js"></script>
+</body>
+</html>

@@ -30,8 +30,8 @@ ExecResult LicenseRefresh(const std::wstring& repo, const std::wstring& serverUr
 ExecResult LicenseStatus(const std::wstring& repo);
 struct LicensePolicySnapshot {
   bool activated = true;
-  std::string planId = "community";
-  std::string planName = "Community";
+  std::string planId = "bsafe";
+  std::string planName = "BSAFE";
   bool canRemoteCommand = true;
   bool canBareMetal = true;
   bool canDelta = true;

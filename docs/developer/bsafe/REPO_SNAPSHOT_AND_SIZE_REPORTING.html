@@ -16,7 +16,7 @@
     <div class="card">
       <div class="crumbs"><a href="../../README.html">Docs index</a> / <a href="../index.html">Developer</a> / BSAFE</div>
       <h1>Repository snapshot listing and backup size reporting</h1>
-      <p class="lead">How BSAFE exposes <strong>source size</strong> (protected volume or disk capacity from manifest metadata) versus <strong>backup size</strong> (bytes stored in pack files for the chunks that restore that snapshot), across CLI, local IPC, WinPE recovery, BSAFE Agent UI, and fleet manager (removed).</p>
+      <p class="lead">How BSAFE exposes <strong>source size</strong> (protected volume or disk capacity from manifest metadata) versus <strong>backup size</strong> (bytes stored in pack files for the chunks that restore that snapshot), across CLI, local IPC, WinPE recovery, BSAFE Agent UI, and BSAFE Manager.</p>
 
       <h2>Definitions</h2>
       <dl>
@@ -65,7 +65,7 @@
           <tr><td>Local IPC <code>list_snapshots</code></td><td>Core <code>ListSnapshots</code> text in the <code>output</code> field. See <a href="../protocol/IPC_LOCAL_PROTOCOL.html">IPC local protocol</a>.</td></tr>
           <tr><td>Local IPC <code>list_disk_volumes</code> (with <code>bdm</code>)</td><td>Core <code>ListDiskVolumes</code>. The <code>bdm</code> parameter must be a bare <code>.bdm</code> filename; path components are stripped for safety.</td></tr>
           <tr><td>BSAFE Agent Recover</td><td>Parses <code>ENTRY</code> / <code>DISK</code> from service IPC or CLI fallback. Snapshot grid: <strong>Source size</strong>, <strong>Backup size</strong>. Disk volume picker: same columns per <code>VOL</code> line.</td></tr>
-          <tr><td>fleet manager (removed) Recover tab</td><td>Same parsing as agent; tables show <strong>Source size</strong> and <strong>Backup size</strong>.</td></tr>
+          <tr><td>BSAFE Manager Recover tab</td><td>Same parsing as agent; tables show <strong>Source size</strong> and <strong>Backup size</strong>.</td></tr>
         </tbody>
       </table>
 
@@ -87,6 +87,6 @@
       </ul>
     </div>
   </div>
-  <footer class="doc-footer"><a href="https://github.com/bt4073841-ops/bsafe-backup">BSAFE on GitHub</a> &nbsp;&ndash;&nbsp; Community documentation.</footer>
+  <footer class="doc-footer"><a href="https://github.com/bt4073841-ops/bsafe-backup">BSAFE on GitHub</a> &nbsp;&ndash;&nbsp; BSAFE documentation.</footer>
 </body>
 </html>

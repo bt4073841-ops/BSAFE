@@ -24,11 +24,11 @@ BSAFE Agent (`bsafe_ui.exe`)
 | `agent-logs-tab.png` | **Logs**: default view (events or raw). |
 | `agent-logs-events.png` | **Logs > Events**: event timeline cards, Status/Successes/Errors/Log folder buttons. |
 
-Do **not** publish Manage / License / About agent screenshots in the community tree (they often show private server URLs or commercial site links). Capture those only in the private working tree if needed.
+Do **not** publish Manage / License / About agent screenshots in the public docs (they often show private server URLs or commercial site links). Capture those only in the private working tree if needed.
 
-**Removed from community tree:** `agent-logs-raw.png` — prior capture showed a commercial license-server URL and a real machine ID. Recapture only with synthetic `https://license.example.com` / machine labels before republishing.
+**Removed from public docs:** `agent-logs-raw.png` — prior capture showed a commercial license-server URL and a real machine ID. Recapture only with synthetic `https://license.example.com` / machine labels before republishing.
 
-fleet manager (removed) (browser, `bsafe_manager`)
+BSAFE Manager (browser, `bsafe_manager`)
 -----------------------------------------
 
 | Filename | What to capture |
@@ -38,9 +38,9 @@ fleet manager (removed) (browser, `bsafe_manager`)
 | `manager-commands-tab.png` | **Commands** panel: scheduled/queued commands, filters |
 | `manager-users-tab.png` | **Users**: operator accounts, roles, password management |
 
-**Removed from community tree (recapture with synthetic names only):** dashboard overview, agents list, sites, audit log, all machine-detail tabs, remote FS modal, and manifest browse. Prior captures showed real customer hostnames.
+**Removed from public docs (recapture with synthetic names only):** dashboard overview, agents list, sites, audit log, all machine-detail tabs, remote FS modal, and manifest browse. Prior captures showed real customer hostnames.
 
-Do **not** publish Manager Settings / licensing-portal / machine License card shots or Portal (`licensing-php`) page shots in the community tree. Never publish screenshots that show real customer, school, or organization hostnames, SSIDs, or site names.
+Do **not** publish Manager Settings / licensing-portal / machine License card shots or Portal (`licensing-php`) page shots in the public docs. Never publish screenshots that show real customer, school, or organization hostnames, SSIDs, or site names.
 
 CLI (`bsafe.exe`, PowerShell or cmd)
 ------------------------------------

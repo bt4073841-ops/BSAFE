@@ -397,7 +397,7 @@ public partial class MainWindow : Window
     private static string BuildPortalUrl()
     {
         var env = Environment.GetEnvironmentVariable("BSAFE_PORTAL_URL");
-        // Community / standalone: no brand domain and no portal env → empty (do not invent https://www.).
+        // Standalone: no brand domain and no portal env → empty (do not invent https://www.).
         string baseUrl;
         if (!string.IsNullOrWhiteSpace(env))
             baseUrl = env.Trim();
@@ -412,7 +412,7 @@ public partial class MainWindow : Window
     private static string BuildManagedServerUrl()
     {
         var env = Environment.GetEnvironmentVariable("BSAFE_LICENSE_SERVER_URL");
-        // Community / standalone: no license server URL when unset (do not invent https://www.).
+        // Standalone: no license server URL when unset (do not invent https://www.).
         string baseUrl;
         if (!string.IsNullOrWhiteSpace(env))
             baseUrl = env.Trim();

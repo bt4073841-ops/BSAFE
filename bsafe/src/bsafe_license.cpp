@@ -785,11 +785,11 @@ bool ReadCachedPolicy(const fs::path& repoRoot, Policy& out, bool allowExpired) 
   return false;
 }
 
-static Policy CommunityPolicy() {
+static Policy OpenPolicy() {
   Policy p;
   p.activated = true;
-  p.planId = "community";
-  p.planName = "Community";
+  p.planId = "bsafe";
+  p.planName = "BSAFE";
   p.maxRepoBytes = 0;
   p.canRemoteCommand = true;
   p.canBareMetal = true;
@@ -802,7 +802,7 @@ bool ActivateAndCache(const fs::path& repoRoot, const std::string& serverUrl,
                       const std::string& licenseKey, const std::string& machineId,
                       const std::string& machineName, bool skipCertVerify,
                       std::string& errorOut, Policy* outPolicy) {
-  // Open-source / community: no license portal. Treat activate as a no-op success.
+  // Open-source BSAFE: no license portal. Treat activate as a no-op success.
   (void)repoRoot;
   (void)serverUrl;
   (void)licenseKey;
@@ -810,20 +810,20 @@ bool ActivateAndCache(const fs::path& repoRoot, const std::string& serverUrl,
   (void)machineName;
   (void)skipCertVerify;
   errorOut.clear();
-  if (outPolicy) *outPolicy = CommunityPolicy();
+  if (outPolicy) *outPolicy = OpenPolicy();
   return true;
 }
 
 bool RefreshAndCache(const fs::path& repoRoot, const std::string& serverUrlOverride,
                      bool skipCertVerify, std::string& errorOut, Policy* outPolicy,
                      bool* outServerSaidExpired) {
-  // Open-source / community: no license portal. Refresh is a no-op success.
+  // Open-source BSAFE: no license portal. Refresh is a no-op success.
   (void)repoRoot;
   (void)serverUrlOverride;
   (void)skipCertVerify;
   if (outServerSaidExpired) *outServerSaidExpired = false;
   errorOut.clear();
-  if (outPolicy) *outPolicy = CommunityPolicy();
+  if (outPolicy) *outPolicy = OpenPolicy();
   return true;
 }
 
@@ -843,10 +843,10 @@ bool IsRefreshDue(const fs::path& repoRoot) {
 std::string FormatEpochUtc(uint64_t epoch) { return epoch_to_iso_utc(epoch); }
 
 bool EnforceCommandPolicy(const Args& args, std::string& errorOut, Policy* outPolicy) {
-  // Open-source / community build: no license portal. All features unlocked.
+  // Open-source BSAFE: no license portal. All features unlocked.
   (void)args;
   errorOut.clear();
-  if (outPolicy) *outPolicy = CommunityPolicy();
+  if (outPolicy) *outPolicy = OpenPolicy();
   return true;
 }
 

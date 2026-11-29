@@ -24,7 +24,7 @@ Test on non-critical machines. **No warranty** (see [LICENSE](LICENSE)).
 
 For a multi-machine fleet, also install **`bsafe_manager.msi`**, open the
 dashboard (default `https://127.0.0.1:8443/`), then optionally join agents via
-the Agent installer “join a Manager” step or `bsafe set-server`.
+the Agent installer "join a Manager" step or `bsafe set-server`.
 
 Step-by-step:
 [docs/user/USER_GETTING_STARTED.html](docs/user/USER_GETTING_STARTED.html).

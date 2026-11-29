@@ -1,0 +1,904 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#101224">
+<meta name="color-scheme" content="dark">
+<title>BSAFE Dashboard</title>
+<link rel="stylesheet" href="/static/css/manager.css">
+</head>
+<body>
+<div id="bsafe-bg-layer" aria-hidden="true"></div>
+<div class="toast-container" id="toastContainer"></div>
+
+<!-- Remote filesystem (browse_filesystem IPC over dashboard WS; agent canonicalizes paths, 10 req/s limit) -->
+<div id="remoteFsModal" class="remote-fs-modal" style="display:none" aria-hidden="true" role="dialog" aria-modal="true" aria-labelledby="remoteFsModalTitle">
+  <div class="remote-fs-modal-inner">
+    <div class="remote-fs-modal-backdrop" onclick="closeRemoteFsModal()" aria-hidden="true"></div>
+    <div class="remote-fs-modal-card panel-card">
+      <div style="display:flex;align-items:flex-start;justify-content:space-between;gap:.75rem;flex-wrap:wrap;margin-bottom:.35rem">
+        <div>
+          <h3 id="remoteFsModalTitle" style="margin:0;font-size:1.05rem">Browse agent computer</h3>
+          <p class="detail" style="margin:.35rem 0 0;max-width:42rem">Opens at <strong>This PC</strong> on the agent: all drives (C:, D:, ...) are listed first; double-click a drive to open it. You can also type or paste a full path and press Go. Listing uses the manager WebSocket (HTTP fallback); the agent resolves paths; capped at 1000 entries per folder; 10 requests per second per machine. For UNC paths that need different credentials, expand <strong>SMB sign-in</strong> below.</p>
+        </div>
+        <button type="button" class="btn btn-ghost btn-sm" onclick="closeRemoteFsModal()">Close</button>
+      </div>
+      <div class="recover-browser-toolbar" style="margin-top:.65rem">
+        <button type="button" class="btn btn-ghost btn-sm" id="remoteFsUpBtn" onclick="remoteFsGoUp()">Up</button>
+        <input type="text" id="remoteFsPathInput" class="recover-path-input" style="flex:1;min-width:140px" autocomplete="off" placeholder="This PC - pick a drive below, or type a path" title="Empty = all drives on the agent; open C:, D:, UNC, etc.">
+        <button type="button" class="btn btn-ghost btn-sm" onclick="remoteFsGoOpen()">Go</button>
+        <button type="button" class="btn btn-ghost btn-sm" onclick="remoteFsRefresh()">Refresh</button>
+        <button type="button" class="btn btn-ghost btn-sm" onclick="remoteFsCreateFolderHere()" title="Create a new folder in the current directory on the agent">New folder…</button>
+        <button type="button" class="btn btn-ghost btn-sm" onclick="remoteFsFindBst()" title="Recursive search below this folder for bsafe.bst or bsafe.bse (encrypted)">Find repo database</button>
+      </div>
+      <details id="remoteFsUncDetails" class="remote-fs-unc-details" style="margin-top:.65rem">
+        <summary class="detail" style="cursor:pointer;user-select:none">SMB sign-in (for UNC paths)</summary>
+        <div class="form-grid" style="margin-top:.5rem">
+          <div class="form-row"><label for="remoteFsUncUser">Username</label><input id="remoteFsUncUser" type="text" autocomplete="off" placeholder="DOMAIN\\user"></div>
+          <div class="form-row"><label for="remoteFsUncPass">Password</label><div class="pw-wrap"><input id="remoteFsUncPass" type="password" autocomplete="off" placeholder="If the share requires different credentials"></div></div>
+        </div>
+      </details>
+      <div id="remoteFsTableWrap" class="recover-table-wrap" style="max-height:min(42dvh,340px);margin-top:.5rem"></div>
+      <div id="remoteFsMsg" class="detail" style="margin-top:.5rem"></div>
+      <div style="display:flex;gap:.5rem;flex-wrap:wrap;margin-top:.75rem;padding-top:.75rem;border-top:1px solid var(--border)">
+        <button type="button" class="btn btn-primary btn-sm" id="remoteFsApplyFolderBtn" onclick="remoteFsApplyCurrentFolder()">Use this folder</button>
+        <button type="button" class="btn btn-primary btn-sm" id="remoteFsApplyFileBtn" style="display:none" onclick="remoteFsApplySelected()">Use selected file / path</button>
+        <button type="button" class="btn btn-ghost btn-sm" onclick="closeRemoteFsModal()">Cancel</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="layout">
+<div class="sidebar-overlay" id="sidebarOverlay" onclick="closeSidebar()"></div>
+<!-- Sidebar -->
+<aside class="sidebar" id="sidebar">
+  <a class="sidebar-brand" href="/">
+    <img src="/static/images/banner-main.png" alt="BSAFE" style="height:28px;width:auto">
+    <span class="ver" id="sidebarVer">v0.1.0.0</span>
+  </a>
+  <nav class="sidebar-nav">
+    <div class="nav-section">Fleet</div>
+    <a href="#" class="active" data-panel="dashboard" onclick="showTab('dashboard',this)">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg>
+      <span>Dashboard</span>
+    </a>
+    <a href="#" data-panel="agents" onclick="showTab('agents',this)">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg>
+      <span>Agents</span>
+    </a>
+    <a href="#" data-panel="reports" onclick="showTab('reports',this)">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
+      <span>Reports</span>
+    </a>
+    <a href="#" data-panel="commands" onclick="showTab('commands',this)">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>
+      <span>Commands</span>
+    </a>
+    <div class="nav-section">Manage</div>
+    <a href="#" data-panel="groups" onclick="showTab('groups',this)">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M17 21v-2a4 4 0 00-4-4H5a4 4 0 00-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 00-3-3.87"/><path d="M16 3.13a4 4 0 010 7.75"/></svg>
+      <span>Sites</span>
+    </a>
+    <a href="#" data-panel="settings" onclick="showTab('settings',this)">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 01-2.83 2.83l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 01-4 0v-.09A1.65 1.65 0 009 19.4a1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 01-2.83-2.83l.06-.06A1.65 1.65 0 004.68 15a1.65 1.65 0 00-1.51-1H3a2 2 0 010-4h.09A1.65 1.65 0 004.6 9a1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 012.83-2.83l.06.06A1.65 1.65 0 009 4.68a1.65 1.65 0 001-1.51V3a2 2 0 014 0v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 012.83 2.83l-.06.06A1.65 1.65 0 0019.4 9a1.65 1.65 0 001.51 1H21a2 2 0 010 4h-.09a1.65 1.65 0 00-1.51 1z"/></svg>
+      <span>Settings</span>
+    </a>
+    <a href="#" data-panel="audit" onclick="showTab('audit',this)" id="navAudit" style="display:none">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+      <span>Audit Log</span>
+    </a>
+    <a href="#" data-panel="users" onclick="showTab('users',this)" id="navUsers" style="display:none">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M20 21v-2a4 4 0 00-4-4H8a4 4 0 00-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
+      <span>Users</span>
+    </a>
+    <!-- Machine detail tab (hidden, shown on click) -->
+    <a href="#" data-panel="machine" onclick="showTab('machine',this)" id="navMachine" style="display:none">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg>
+      <span id="navMachineLabel">Machine</span>
+    </a>
+  </nav>
+  <div class="sidebar-footer">
+    <span id="userInfo"></span>
+    <button onclick="doLogout()">Logout</button>
+  </div>
+</aside>
+
+<!-- Main content -->
+<div class="main-wrap">
+<div class="topbar">
+  <button class="hamburger" id="hamburgerBtn" onclick="toggleSidebar()" aria-label="Menu">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/></svg>
+  </button>
+  <div class="topbar-title" id="topbarTitle">Dashboard</div>
+  <div class="topbar-spacer"></div>
+  <input class="topbar-search" id="globalSearch" type="text" placeholder="Search agents, machines...">
+
+  <div class="topbar-info" id="refreshInfo">Loading...</div>
+  <button class="btn btn-ghost btn-sm" onclick="refresh()" title="Refresh now">Refresh</button>
+</div>
+<div class="content">
+
+<!-- Dashboard Panel -->
+<div class="panel active" id="panelDashboard">
+  <div id="managerSetupBox" class="setup-box" style="display:none"></div>
+  <div class="cards" id="summaryCards"></div>
+  <div id="activitySection" style="display:none">
+    <div class="section-header" style="margin-bottom:.75rem"><h2>Live Activity</h2></div>
+    <div id="activityGrid" class="grid"></div>
+  </div>
+</div>
+
+<!-- Fleet Alerts Panel (opened from the red dashboard alert card) -->
+<div class="panel" id="panelAlerts">
+  <div id="fleetAlertsSection" style="display:none;margin-bottom:1rem"></div>
+</div>
+
+<!-- Agents Panel -->
+<div class="panel" id="panelAgents">
+  <div class="section-header">
+    <h2>Registered Agents</h2>
+    <div style="display:flex;gap:.5rem;align-items:center">
+      <div id="bulkBar" class="bulk-bar" style="display:none">
+        <span class="count" id="bulkCount">0 selected</span>
+        <button class="btn btn-primary btn-sm" onclick="bulkCommand('backup')">Backup All</button>
+        <button class="btn btn-ghost btn-sm" onclick="bulkCommand('status')">Status All</button>
+        <button class="btn btn-sm btn-outline-danger" onclick="clearBulk()">Clear</button>
+      </div>
+    </div>
+  </div>
+  <div class="filter-row">
+    <input id="agentSearch" type="text" class="topbar-search filter-input" placeholder="Filter agents (machine, plan, repo, os, version)">
+    <button class="btn btn-ghost btn-sm" onclick="clearAgentSearch()">Clear</button>
+  </div>
+  <div class="grid" id="agentGrid"></div>
+</div>
+
+<!-- Reports Panel -->
+<div class="panel" id="panelReports">
+  <div class="section-header">
+    <h2>Recent Reports</h2>
+    <button class="btn btn-ghost btn-sm" onclick="exportReports()">Export CSV</button>
+  </div>
+  <div id="reportTable"></div>
+</div>
+
+<!-- Commands Panel (scheduled jobs) -->
+<div class="panel" id="panelCommands">
+  <div class="section-header"><h2>Scheduled &amp; Queued Commands</h2></div>
+  <div class="inline-form" style="margin-bottom:.75rem">
+    <div class="form-row"><label>Machine filter</label><input id="schedFilterMachine" type="text" placeholder="All machines"></div>
+    <div class="form-row"><label>Status</label>
+      <select id="schedFilterStatus"><option value="">All</option><option value="pending">Pending</option><option value="running">Running</option><option value="completed">Completed</option><option value="failed">Failed</option><option value="expired">Expired</option></select></div>
+    <div class="inline-form-actions">
+      <button class="btn btn-primary btn-sm" onclick="renderScheduledJobs()">Apply</button>
+      <button class="btn btn-ghost btn-sm" onclick="loadScheduledJobs()">Refresh</button>
+    </div>
+  </div>
+  <div id="scheduledJobsTable"></div>
+</div>
+
+<!-- Sites (stored as groups server-side; agents are unaware) -->
+<div class="panel" id="panelGroups">
+  <div class="section-header"><h2>Sites</h2></div>
+  <p class="detail" style="margin:-.25rem 0 1rem;max-width:48rem">Organize servers into sites for the dashboard only. New agents are placed in the <strong>Default</strong> site until you move them. Use <strong>default</strong> as the site name when moving a server back.</p>
+  <div id="sitesAdminForms">
+  <div class="panel-card">
+    <h3>Create / Update Site</h3>
+    <div class="inline-form">
+      <div class="form-row"><label>Site name</label><input id="newGroupName" type="text" placeholder="e.g. Chicago DC"></div>
+      <div class="form-row"><label>Description</label><input id="newGroupDesc" type="text" placeholder="Optional"></div>
+      <div class="inline-form-actions"><button class="btn btn-primary btn-sm" onclick="addGroup()">Save Site</button></div>
+    </div>
+  </div>
+  <div class="panel-card">
+    <h3>Move Server to Site</h3>
+    <div class="inline-form">
+      <div class="form-row"><label>Site</label><input id="newGroupMemberGroup" type="text" placeholder="Site name (use default for Default)"></div>
+      <div class="form-row"><label>Machine</label><input id="newGroupMemberMachine" type="text" placeholder="Registered machine name"></div>
+      <div class="inline-form-actions"><button class="btn btn-primary btn-sm" onclick="addGroupMember()">Move</button></div>
+    </div>
+  </div>
+  </div>
+  <div id="groupTableWrap"></div>
+</div>
+
+<!-- Settings Panel -->
+<div class="panel" id="panelSettings">
+  <div class="section-header"><h2>Manager Settings</h2></div>
+  <div class="panel-card">
+    <h3>Agent Enrollment</h3>
+    <div class="detail">Agents connect using the Connection Key and server URL shown below. The full key is hidden by default; click <em>Reveal</em> (admin only, audited) to display it.</div>
+    <div class="form-grid">
+      <div class="form-row">
+        <label>Connection Key</label>
+        <input id="settingsApiKey" type="text" readonly style="flex:1;min-width:0;">
+        <button type="button" class="btn btn-ghost btn-sm" id="settingsApiKeyRevealBtn" onclick="revealSettingsApiKey()" style="margin-left:.5rem;">Reveal</button>
+      </div>
+      <div class="form-row"><label>Join Command</label><input id="settingsJoinCmd" type="text" readonly></div>
+    </div>
+  </div>
+  <div class="panel-card">
+    <h3>Display</h3>
+    <div class="detail">Dates show as <strong>12th of Oct 2026</strong> so the day is never confused with the month. The clock (12- or 24-hour) follows the locale you choose; pick <strong>Browser default</strong> for your browser language.</div>
+    <div class="form-grid" style="margin-top:.5rem">
+      <div class="form-row"><label for="settingsDisplayLocale">Date and time locale</label>
+        <select id="settingsDisplayLocale">
+          <option value="">Browser default</option>
+          <option value="en-US">English (United States)</option>
+          <option value="en-GB">English (United Kingdom)</option>
+          <option value="en-AU">English (Australia)</option>
+          <option value="de-DE">German (Germany)</option>
+          <option value="fr-FR">French (France)</option>
+          <option value="es-ES">Spanish (Spain)</option>
+          <option value="it-IT">Italian (Italy)</option>
+          <option value="nl-NL">Dutch (Netherlands)</option>
+          <option value="pl-PL">Polish (Poland)</option>
+          <option value="pt-BR">Portuguese (Brazil)</option>
+          <option value="sv-SE">Swedish (Sweden)</option>
+          <option value="da-DK">Danish (Denmark)</option>
+          <option value="nb-NO">Norwegian Bokmal (Norway)</option>
+          <option value="fi-FI">Finnish (Finland)</option>
+          <option value="ja-JP">Japanese (Japan)</option>
+          <option value="ko-KR">Korean (Korea)</option>
+          <option value="zh-CN">Chinese (China)</option>
+        </select>
+      </div>
+    </div>
+  </div>
+  <div class="panel-card">
+    <h3>Server Info</h3>
+    <div class="form-grid">
+      <div class="form-row"><label>Version</label><input id="settingsVersion" type="text" readonly></div>
+      <div class="form-row"><label>Data Directory</label><input id="settingsDataDir" type="text" readonly></div>
+      <div class="form-row"><label>TLS</label><input id="settingsTls" type="text" readonly></div>
+      <div class="form-row"><label>Agents Connected</label><input id="settingsAgentCount" type="text" readonly></div>
+    </div>
+  </div>
+</div>
+
+<!-- Audit Panel -->
+<div class="panel" id="panelAudit">
+  <div class="section-header"><h2>Audit Log</h2></div>
+  <div id="auditTable"></div>
+</div>
+
+<!-- Users Panel -->
+<div class="panel" id="panelUsers">
+  <div class="section-header"><h2>User Management</h2></div>
+  <div class="panel-card">
+    <h3>Add User</h3>
+    <div class="form-grid">
+      <div class="form-row"><label>Username</label><input id="newUser" type="text"></div>
+      <div class="form-row"><label>Password</label><div class="pw-wrap"><input id="newUserPw" type="password"></div></div>
+      <div class="form-row"><label>Role</label><select id="newUserRole"><option value="readonly">ReadOnly</option><option value="auditor">Auditor</option><option value="operator">Operator</option><option value="user">User</option><option value="admin">Admin</option><option value="superadmin">SuperAdmin</option></select></div>
+      <div class="form-row"><label>Machine scope (CSV)</label><input id="newUserScopeMachines" type="text" placeholder="MACHINE1,MACHINE2"></div>
+      <div class="form-row"><label>Group scope (CSV)</label><input id="newUserScopeGroups" type="text" placeholder="prod,branch-office"></div>
+    </div>
+    <button class="btn btn-primary btn-sm" onclick="addUser()" style="margin-top:.5rem">Add User</button>
+    <div id="userMsg"></div>
+  </div>
+  <div id="userTableWrap"></div>
+  <div class="panel-card" style="margin-top:1.25rem">
+    <h3>Change My Password</h3>
+    <div class="inline-form">
+      <div class="form-row"><label>Current</label><div class="pw-wrap"><input id="cpCur" type="password"></div></div>
+      <div class="form-row"><label>New</label><div class="pw-wrap"><input id="cpNew" type="password"></div></div>
+      <div class="form-row"><label>Confirm</label><div class="pw-wrap"><input id="cpConf" type="password"></div></div>
+      <div class="inline-form-actions"><button class="btn btn-primary btn-sm" onclick="changeMyPw()">Change</button></div>
+    </div>
+    <div id="cpMsg"></div>
+  </div>
+</div>
+
+<!-- Machine Detail Panel -->
+<div class="panel" id="panelMachine">
+  <div class="machine-detail-head">
+    <div class="machine-detail-head-row">
+      <button type="button" onclick="showTab('agents')" class="btn btn-ghost btn-sm">&#8249; Back</button>
+      <h2 id="machTitle" class="machine-detail-title">Machine</h2>
+      <span id="machStatusBadge"></span>
+    </div>
+  </div>
+  <!-- Sub-tabs -->
+  <div class="mtabs">
+    <button class="mtab active" data-mtab="overview" onclick="showMachineTab('overview',this)">Overview</button>
+    <button class="mtab" data-mtab="backup" onclick="showMachineTab('backup',this)">Backup</button>
+    <button class="mtab" data-mtab="destinations" onclick="showMachineTab('destinations',this)">Destinations</button>
+    <button class="mtab" data-mtab="recover" onclick="showMachineTab('recover',this)">Recover</button>
+    <button class="mtab" data-mtab="reports" onclick="showMachineTab('reports',this)">Reports</button>
+    <button class="mtab" data-mtab="commands" onclick="showMachineTab('commands',this)">Commands</button>
+    <button class="mtab" data-mtab="logs" onclick="showMachineTab('logs',this)">Logs</button>
+  </div>
+
+  <!-- Overview sub-tab -->
+  <div class="mtab-panel active" id="mtabOverview">
+    <h3 class="agent-landing-title">Overview</h3>
+    <p class="agent-landing-sub">Machine identity, repo path, live activity, and last backup outcome.</p>
+    <div class="cards" id="machInfoCards"></div>
+    <div id="machLiveActivity" style="margin-bottom:1.25rem"></div>
+    <div id="machAgentActions" style="margin-bottom:1.25rem"></div>
+    <div id="machAgentMsg" style="margin-bottom:1rem"></div>
+  </div>
+
+  <!-- Backup sub-tab with sub-navigation -->
+  <div class="mtab-panel" id="mtabBackup">
+    <div class="agent-breadcrumb-bar" aria-label="Backup navigation"><span id="bkCrumb"><span class="bc-current">Backup</span></span></div>
+    <div id="backupWsBanner" class="panel-card" style="display:none;margin-bottom:1rem" role="status" aria-live="polite"></div>
+
+    <!-- Backup wizard: intro -->
+    <div id="bkHome">
+      <h3 class="agent-landing-title">Back up this agent</h3>
+      <p class="agent-landing-sub">Use <strong>Next</strong> below to choose where backups are stored, what to include (and optional encryption), when they run, then finish on the plan list to start or stop a job. If you do not run a backup manually, the first run happens at the next scheduled time.</p>
+      <p class="detail" style="margin-bottom:1rem"><a href="#" class="bc-link" onclick="bkWizardSkipToPlans();return false">Skip to saved plans</a></p>
+      <div class="panel-card" style="margin-top:1.25rem">
+        <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:.75rem;flex-wrap:wrap;gap:.5rem">
+          <h3 style="margin:0">Scheduler Status</h3>
+          <div style="display:flex;gap:.35rem;flex-wrap:wrap;align-items:center">
+            <button class="btn btn-ghost btn-sm" onclick="loadRemoteScheduler()">Refresh</button>
+            <span class="detail" style="font-size:.75rem;color:var(--dim)">Use the wizard <strong>Next</strong> steps to configure plans; run jobs from <strong>Plans</strong>.</span>
+          </div>
+        </div>
+        <div id="remoteSchedulerContent" class="detail" style="color:var(--muted)">Click Refresh to load scheduler from agent.</div>
+        <div class="detail" style="margin-top:.85rem;padding-top:.85rem;border-top:1px solid var(--border)">Active backup session (same as agent GUI):</div>
+        <div style="display:flex;gap:.5rem;flex-wrap:wrap;margin-top:.5rem">
+          <button class="btn btn-ghost btn-sm" onclick="pauseRemoteBackup()">Pause</button>
+          <button class="btn btn-ghost btn-sm" onclick="resumeRemoteBackup()">Resume</button>
+          <button class="btn btn-outline-danger btn-sm" onclick="cancelRemoteBackup()">Cancel</button>
+        </div>
+        <div id="backupMsg" style="margin-top:.4rem"></div>
+      </div>
+    </div>
+
+    <!-- Locations view -->
+    <div id="bkDest" style="display:none">
+      <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:.75rem;flex-wrap:wrap;gap:.5rem">
+        <h3 class="agent-landing-title" style="margin:0">Where to back up</h3>
+        <div style="display:flex;gap:.5rem">
+          <button class="btn btn-ghost btn-sm" onclick="loadRemoteDestinations()">Refresh</button>
+        </div>
+      </div>
+      <p class="agent-landing-sub" style="margin-bottom:12px">Add or edit local and UNC locations. For UNC paths, store credentials and test read/write access before saving plans.</p>
+      <div id="remoteDestContent" class="detail" style="color:var(--muted);margin-bottom:1rem">Loading...</div>
+      <div class="panel-card">
+        <h3 id="destFormTitle">Add Location</h3>
+        <div class="form-grid">
+          <div class="form-row"><label>Name</label><input id="destAddName" type="text" placeholder="my-dest" oninput="bkWizardUpdateFooter()"></div>
+          <div class="form-row"><label>Path / UNC</label>
+            <div class="input-with-browse">
+              <input id="destAddRepo" type="text" placeholder="\\\\server\\share or D:\\Backup" autocomplete="off" oninput="bkWizardUpdateFooter()">
+              <button type="button" class="btn btn-ghost btn-sm" onclick="openRemoteFsBrowser('destAddRepo',{pick:'any',uncUserInputId:'destAddUser',uncPassInputId:'destAddPass'})" title="Browse folders on the agent (WebSocket IPC)">Browse...</button>
+            </div></div>
+          <div class="form-row"><label>Username (UNC)</label><input id="destAddUser" type="text" placeholder="DOMAIN\\user"></div>
+          <div class="form-row"><label>Password (UNC)</label><div class="pw-wrap"><input id="destAddPass" type="password"></div></div>
+        </div>
+        <div style="display:flex;gap:.5rem;flex-wrap:wrap;margin-top:.75rem">
+          <button class="btn btn-primary btn-sm" onclick="saveDestination()">Save</button>
+          <button class="btn btn-ghost btn-sm" onclick="clearDestForm()">Clear / New</button>
+        </div>
+        <div id="destMsg" style="margin-top:.4rem"></div>
+      </div>
+    </div>
+
+    <!-- Plan List view -->
+    <div id="bkPlanList" style="display:none">
+      <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:.75rem;flex-wrap:wrap;gap:.5rem">
+        <h3 class="agent-landing-title" style="margin:0">Backup Plans</h3>
+        <div style="display:flex;gap:.5rem">
+          <button class="btn btn-ghost btn-sm" onclick="loadRemotePlans()">Refresh</button>
+          <button class="btn btn-primary btn-sm" onclick="bkNewPlan()">New Plan</button>
+        </div>
+      </div>
+      <p class="detail" style="margin-bottom:.75rem">Start or stop backups here. If you do not run one now, the agent runs at the next scheduled time.</p>
+      <div id="remotePlansContent" class="detail" style="color:var(--muted)">Loading...</div>
+    </div>
+
+    <!-- Plan Create/Edit form (wizard steps: what / when) -->
+    <div id="bkPlanForm" style="display:none">
+      <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:.75rem;flex-wrap:wrap;gap:.5rem">
+        <h3 class="agent-landing-title" style="margin:0" id="planFormTitle">What to back up</h3>
+      </div>
+      <p class="agent-landing-sub" id="planFormSub" style="margin-bottom:12px">Pick the repository, retention, volumes, and optional encryption.</p>
+      <div class="panel-card">
+        <div id="bkPlanStepWhat">
+        <div class="form-grid">
+          <div class="form-row"><label>Backup repository</label><select id="planDest"></select><div class="detail" style="margin-top:.25rem;line-height:1.35">Destination for backup data (local path or UNC). This is not a source volume.</div></div>
+          <div class="form-row"><label>Plan Name</label><input id="planName" type="text" value="default" placeholder="default"></div>
+          <div class="form-row"><label>Plan Type</label><select id="planType"><option value="incremental">Incremental</option><option value="bare_metal">Bare Metal</option></select></div>
+          <div class="form-row"><label>Keep Days</label><input id="planKeepDays" type="number" value="7" placeholder="7" style="width:100px"></div>
+          <div class="form-row"><label style="display:flex;align-items:center;gap:.4rem;text-transform:none"><input id="planEncrypt" type="checkbox"> Encrypt backup (AES-256-GCM)</label></div>
+          <div class="form-row" id="planEncryptPwRow" style="display:none"><label>Encryption Password</label><div class="pw-wrap"><input id="planEncryptPw" type="password" placeholder="Min 8 characters"></div></div>
+          <div class="form-row"><label style="display:flex;align-items:center;gap:.4rem;text-transform:none"><input id="planTransient" type="checkbox"> Include transient OS files</label></div>
+        </div>
+        <div style="margin-top:1rem">
+          <h4 style="margin:0 0 .5rem 0">Sources (volumes)</h4>
+          <p class="detail" style="margin:0 0 .5rem 0;line-height:1.35">Incremental plans need at least one drive to back up. Load volumes from the agent, then add them to the list. Bare metal plans need a physical disk instead.</p>
+          <div class="plan-volumes-toolbar">
+            <select id="planVolumeSelect" class="plan-volume-select" aria-label="Volume or disk to add"></select>
+            <button class="btn btn-ghost btn-sm" onclick="planAddVolume()">Add</button>
+            <button class="btn btn-ghost btn-sm" onclick="planRemoveVolume()">Remove Selected</button>
+            <button class="btn btn-ghost btn-sm" onclick="loadPlanDiskVolumes()">Load Volumes</button>
+          </div>
+          <div id="planVolumeList" style="margin-top:.5rem;min-height:2rem;border:1px solid var(--border);border-radius:6px;padding:.4rem"></div>
+        </div>
+        </div>
+        <div id="bkPlanStepWhen" style="display:none;margin-top:1rem;padding-top:1rem;border-top:1px solid var(--border)">
+          <h4 style="margin:0 0 .5rem 0">Schedule</h4>
+          <div class="form-grid">
+            <div class="form-row">
+              <label>Days</label>
+              <div style="display:flex;gap:.5rem;flex-wrap:wrap">
+                <label style="font-size:.82rem;display:flex;align-items:center;gap:.25rem;text-transform:none"><input type="checkbox" class="sched-day" value="mon"> Mon</label>
+                <label style="font-size:.82rem;display:flex;align-items:center;gap:.25rem;text-transform:none"><input type="checkbox" class="sched-day" value="tue"> Tue</label>
+                <label style="font-size:.82rem;display:flex;align-items:center;gap:.25rem;text-transform:none"><input type="checkbox" class="sched-day" value="wed"> Wed</label>
+                <label style="font-size:.82rem;display:flex;align-items:center;gap:.25rem;text-transform:none"><input type="checkbox" class="sched-day" value="thu"> Thu</label>
+                <label style="font-size:.82rem;display:flex;align-items:center;gap:.25rem;text-transform:none"><input type="checkbox" class="sched-day" value="fri"> Fri</label>
+                <label style="font-size:.82rem;display:flex;align-items:center;gap:.25rem;text-transform:none"><input type="checkbox" class="sched-day" value="sat"> Sat</label>
+                <label style="font-size:.82rem;display:flex;align-items:center;gap:.25rem;text-transform:none"><input type="checkbox" class="sched-day" value="sun"> Sun</label>
+                <button type="button" class="btn btn-ghost btn-sm" onclick="schedSelectAll()" style="font-size:.75rem">Every Day</button>
+              </div>
+            </div>
+            <div class="form-row"><label>Interval</label><select id="schedInterval">
+              <option value="1h">Every 1 hour</option>
+              <option value="2h">Every 2 hours</option>
+              <option value="4h">Every 4 hours</option>
+              <option value="6h">Every 6 hours</option>
+              <option value="12h">Every 12 hours</option>
+              <option value="daily" selected>Daily (once)</option>
+            </select></div>
+            <div class="form-row"><label>Start Time</label><input id="schedStart" type="time" value="02:00"></div>
+            <div class="form-row"><label>End Time</label><input id="schedEnd" type="time" value="06:00"></div>
+          </div>
+          <div style="display:flex;gap:.5rem;flex-wrap:wrap;margin-top:1rem">
+            <button type="button" class="btn btn-ghost btn-sm" onclick="runPlanFromForm()" title="Starts backup using the plan already saved on the agent. Use Save plan first if you changed volumes or encryption.">Run Now</button>
+          </div>
+        </div>
+        <div id="planFormMsg" style="margin-top:.4rem"></div>
+      </div>
+    </div>
+
+    <div id="bkWizardFooter" class="panel-card" style="margin-top:1rem;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:.75rem">
+      <button type="button" class="btn btn-ghost btn-sm" id="bkWizardBackBtn" onclick="bkWizardBack()">Back</button>
+      <div style="flex:1"></div>
+      <button type="button" class="btn btn-primary btn-sm" id="bkWizardNextBtn" onclick="bkWizardNext()">Next</button>
+    </div>
+  </div>
+
+  <!-- Recover sub-tab (agent-style wizard: landing + browse / image / bare metal) -->
+  <div class="mtab-panel" id="mtabRecover">
+    <div class="agent-breadcrumb-bar" aria-label="Recovery navigation"><span id="recoverCrumb"><span class="bc-current">Recover</span></span></div>
+    <div id="recoverWsBanner" class="panel-card" style="display:none;margin-bottom:1rem" role="status" aria-live="polite"></div>
+    <div id="recoverFlowBanner" class="recover-flow-banner panel-card" style="display:none;margin-bottom:1rem" role="navigation" aria-label="Recovery progress"></div>
+    <p id="recoverFlowStatus" class="recover-flow-status detail" style="display:none;margin:-0.5rem 0 1rem" aria-live="polite"></p>
+
+    <div id="recoverUnlockPanel" class="recover-unlock-panel panel-card" style="display:none;margin-bottom:1rem" role="region" aria-labelledby="recoverUnlockTitle">
+      <h3 id="recoverUnlockTitle" style="margin:0 0 .35rem">Encrypted repository</h3>
+      <p class="detail" style="margin-bottom:.75rem">This folder contains <code>bsafe.bse</code>. Enter the backup encryption password to browse files and extract data. Snapshot names may appear before unlock; file browse needs the password.</p>
+      <div class="form-grid" style="max-width:36rem">
+        <div class="form-row"><label for="recoverBrowseEncryptPw">Repository password</label><div class="pw-wrap"><input type="password" id="recoverBrowseEncryptPw" autocomplete="off" placeholder="Same password as the backup plan" onkeydown="if(event.key==='Enter'){event.preventDefault();recoverTryUnlockPassword();}"></div></div>
+      </div>
+      <div style="display:flex;gap:.5rem;flex-wrap:wrap;margin-top:.75rem;align-items:center">
+        <button type="button" class="btn btn-primary btn-sm" onclick="recoverTryUnlockPassword()">Unlock &amp; continue</button>
+        <button type="button" class="btn btn-ghost btn-sm" onclick="recoverSaveEncryptPasswordToAgent()" title="Store in Windows Credential Manager on the agent">Save to agent</button>
+      </div>
+      <p id="recoverRepoEncryptCredNote" class="detail" style="margin:.65rem 0 0;line-height:1.45;display:none"></p>
+      <div id="recoverUnlockMsg" style="margin-top:.5rem"></div>
+      <div class="recover-escrow-block" style="margin-top:1rem;padding-top:1rem;border-top:1px solid var(--border)">
+        <h4 style="margin:0 0 .35rem;font-size:.95rem">Lost repository password? Use recovery escrow</h4>
+        <p class="detail" style="margin-bottom:.65rem">From the agent: <strong>Manage &gt; Recovery kit</strong> or <code>recovery-kit escrow-create</code>. You need the offline <code>.bsescrow</code> file and the separate <strong>recovery passphrase</strong> (not the repo password).</p>
+        <div class="form-grid" style="max-width:42rem">
+          <div class="form-row"><label for="recoverEscrowPath">Escrow file on agent</label>
+            <div style="display:flex;gap:.4rem;flex-wrap:wrap;align-items:center">
+              <input type="text" id="recoverEscrowPath" class="recover-path-input" style="flex:1;min-width:160px" autocomplete="off" placeholder="Path on the agent, e.g. D:\Escrow\repo.bsescrow">
+              <button type="button" class="btn btn-ghost btn-sm" onclick="recoverBrowseEscrowOnAgent()">Browse agent</button>
+            </div>
+          </div>
+          <div class="form-row"><label>Escrow file on this PC</label>
+            <div style="display:flex;gap:.4rem;flex-wrap:wrap;align-items:center">
+              <input type="file" id="recoverEscrowFileUpload" accept=".bsescrow,application/octet-stream" onchange="recoverOnEscrowFileUpload(this)">
+              <button type="button" class="btn btn-ghost btn-sm" onclick="recoverClearEscrowUpload()">Clear upload</button>
+              <span id="recoverEscrowUploadLabel" class="detail" style="margin:0"></span>
+            </div>
+          </div>
+          <div class="form-row"><label for="recoverEscrowRecoveryPw">Recovery passphrase</label><div class="pw-wrap"><input type="password" id="recoverEscrowRecoveryPw" autocomplete="off" placeholder="From escrow-create (envelope passphrase)" onkeydown="if(event.key==='Enter'){event.preventDefault();recoverTryUnlockPassword();}"></div></div>
+          <div class="form-row"><label for="recoverEscrowBinding">Binding path override (optional)</label><input type="text" id="recoverEscrowBinding" autocomplete="off" placeholder="Credential-normalized repo key from recovery_kit.txt if path changed"></div>
+        </div>
+        <p class="detail" style="margin:.65rem 0 0">Escrow unlock is sent with each browse request for this session (it is not stored on the agent like the repo password).</p>
+      </div>
+    </div>
+
+    <div id="rcvHome">
+      <div class="panel-card" style="margin-bottom:1.25rem">
+        <h3 style="margin:0 0 .5rem">Repository</h3>
+        <p class="detail" style="margin-bottom:.65rem">Defaults to the agent's registered backup path. Change to open a different backup location.</p>
+        <div style="display:flex;gap:.5rem;flex-wrap:wrap;align-items:center">
+          <input type="text" id="recoverRepoInput" class="recover-path-input" style="flex:1;min-width:200px" placeholder="e.g. D:\Backup or \\server\share" autocomplete="off">
+          <button type="button" class="btn btn-ghost btn-sm" onclick="recoverApplyRepoInput()" title="Load this repo">Open</button>
+          <button type="button" class="btn btn-ghost btn-sm" onclick="recoverBrowseForRepo()" title="Browse folders on the agent">Browse</button>
+          <button type="button" class="btn btn-ghost btn-sm" onclick="recoverFindBst()" title="Search for bsafe.bst or bsafe.bse (encrypted) files on the agent">Find repo database</button>
+          <button type="button" class="btn btn-ghost btn-sm" onclick="recoverResetRepo()" title="Reset to agent default">Reset</button>
+        </div>
+        <div id="recoverRepoPreview" style="margin-top:.75rem"></div>
+      </div>
+
+      <h3 class="agent-landing-title">Choose Recovery Action</h3>
+      <p class="agent-landing-sub">Start by choosing what you want to do. Then select the backup location and snapshot to open or restore. Operations run on the agent through the Manager.</p>
+      <div class="agent-action-card-grid">
+        <div class="agent-action-card" role="button" tabindex="0" onclick="rcvShowView('browse')" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();rcvShowView('browse');}">
+          <div class="agent-action-card-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8z"/><path d="M14 2v6h6M16 13H8M16 17H8M10 9H8"/></svg></div>
+          <div class="agent-action-card-title">Browse Files</div>
+          <div class="agent-action-card-desc">Open a snapshot in the Repo Browser so you can explore folders and extract files.</div>
+        </div>
+        <div class="agent-action-card" role="button" tabindex="0" onclick="rcvShowView('image')" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();rcvShowView('image');}">
+          <div class="agent-action-card-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="2" y="6" width="20" height="12" rx="2"/><path d="M6 10h4M6 14h8"/><path d="M18 6V4a2 2 0 00-2-2h-4"/></svg></div>
+          <div class="agent-action-card-title">Restore to Image</div>
+          <div class="agent-action-card-desc">Recover a snapshot into a virtual disk image such as VHDX, VHD, IMG, or WIM. Queue a restore on the agent with the right target options.</div>
+        </div>
+        <div class="agent-action-card" role="button" tabindex="0" onclick="rcvShowView('baremetal')" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();rcvShowView('baremetal');}">
+          <div class="agent-action-card-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4"/></svg></div>
+          <div class="agent-action-card-title">Bare Metal Recovery</div>
+          <div class="agent-action-card-desc">Restore a snapshot directly to a physical disk. Use a disk snapshot (.bdm) and set the target path on the agent.</div>
+        </div>
+      </div>
+    </div>
+
+    <div id="rcvBrowse" style="display:none">
+    <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:.5rem;margin-bottom:.75rem">
+      <h3 class="agent-landing-title" style="margin:0">Browse &amp; snapshot</h3>
+      <button type="button" class="btn btn-ghost btn-sm" onclick="rcvShowView('home')">Back</button>
+    </div>
+    <p class="agent-landing-sub" style="margin-bottom:1rem">Use <strong>Browse repository</strong> to pick the backup folder (or <code>bsafe.bst</code> / <code>bsafe.bse</code>). The steps banner shows progress. For UNC paths, use <strong>SMB sign-in</strong> in the browse dialog.</p>
+
+    <div class="panel-card" style="margin-bottom:1rem">
+      <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:.5rem">
+        <h3 style="margin:0">Backup locations (optional)</h3>
+        <button type="button" class="btn btn-ghost btn-sm" id="recoverAddLocToggleBtn" onclick="toggleRecoverAddLocation()">Advanced: backup locations</button>
+      </div>
+      <p class="detail">Primary workflow: <strong>Browse repository</strong> below. Expand this only to register a named location on the agent from the Manager (same as <strong>Backup &gt; Locations</strong>).</p>
+      <div id="recoverAddLocPanel" style="display:none;margin-top:1rem;padding-top:1rem;border-top:1px solid var(--border)">
+        <h4 style="margin:0 0 .5rem;font-size:1rem">New location</h4>
+        <p class="detail" style="margin-bottom:.75rem">For UNC shares, enter SMB user and password, then Save.</p>
+        <div class="form-grid">
+          <div class="form-row"><label>Name</label><input id="recoverAddLocName" type="text" placeholder="my-share"></div>
+          <div class="form-row"><label>Path / UNC</label>
+            <div class="input-with-browse">
+              <input id="recoverAddLocRepo" type="text" placeholder="\\\\server\\share or D:\\Backup" autocomplete="off">
+              <button type="button" class="btn btn-ghost btn-sm" onclick="openRemoteFsBrowser('recoverAddLocRepo',{pick:'any',uncUserInputId:'recoverAddLocUser',uncPassInputId:'recoverAddLocPass'})" title="Browse on the agent">Browse...</button>
+            </div></div>
+          <div class="form-row"><label>Username (UNC)</label><input id="recoverAddLocUser" type="text" placeholder="DOMAIN\\user"></div>
+          <div class="form-row"><label>Password (UNC)</label><div class="pw-wrap"><input id="recoverAddLocPass" type="password" autocomplete="off"></div></div>
+        </div>
+        <div style="display:flex;gap:.5rem;flex-wrap:wrap;margin-top:.75rem">
+          <button type="button" class="btn btn-primary btn-sm" onclick="recoverSaveAddLocation()">Save</button>
+          <button type="button" class="btn btn-ghost btn-sm" onclick="recoverClearAddLocationForm()">Clear</button>
+        </div>
+        <div id="recoverAddLocMsg" style="margin-top:.4rem"></div>
+      </div>
+    </div>
+
+    <div class="panel-card recover-browser-card">
+      <h3>Backups on this agent</h3>
+      <p class="detail">After you open a repository, snapshots load here automatically. Click a <strong>volume</strong> row (.bsm) to open the file browser below, or a <strong>disk</strong> row (.bdm) to see volumes inside it.</p>
+      <div class="recover-toolbar" style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:.5rem">
+        <div style="display:flex;align-items:center;gap:.5rem;flex-wrap:wrap">
+          <button type="button" class="btn btn-primary btn-sm" onclick="recoverBrowsePickRepository()" title="Browse drives and shares on the agent; set repo from bsafe.bst, bsafe.bse, or backup folder">Browse repository…</button>
+          <span id="recoverSnapHint" class="detail" style="color:var(--muted)"></span>
+        </div>
+        <button type="button" class="btn btn-ghost btn-sm" onclick="loadRemoteSnapshots()">Refresh list</button>
+      </div>
+      <div id="remoteSnapshotsContent" class="recover-table-wrap detail"><span class="detail" style="color:var(--muted)">Open a repository to load snapshots.</span></div>
+    </div>
+
+    <div class="panel-card recover-browser-card" id="diskVolumesPanel" style="display:none">
+      <h3>Disk snapshot volumes</h3>
+      <p class="detail">This disk snapshot contains multiple volume backups. Select a volume to open its file browser, or use the disk manifest directly for a full-disk restore.</p>
+      <div id="diskVolumesContent"></div>
+    </div>
+
+    <div class="panel-card recover-browser-card">
+      <h3>Snapshot file browser</h3>
+      <p class="detail">Navigate folders, filter by name, double-click a folder to open. Select a file and use <strong>Extract on agent</strong> to run <code>get</code> on the machine.</p>
+      <div class="recover-browser-toolbar">
+        <button type="button" class="btn btn-ghost btn-sm" id="manifestUpBtn" onclick="manifestBrowseUp()" disabled>Up</button>
+        <input type="text" id="manifestPathDisplay" class="recover-path-input" readonly value="" placeholder="Select a volume snapshot above">
+        <input type="text" id="manifestFilterBox" class="recover-filter-input" placeholder="Filter by name" oninput="renderManifestBrowseTable()">
+        <button type="button" class="btn btn-ghost btn-sm" onclick="refreshManifestBrowse()">Refresh</button>
+      </div>
+      <div class="form-grid" style="margin-top:.75rem">
+        <div class="form-row"><label>Location (stored credentials)</label>
+          <select id="recoverBrowseDestSelect"><option value="">Default repo path</option></select></div>
+        <div class="form-row"><label for="recoverExtractOutPath">Extract to (on agent)</label>
+          <div class="input-with-browse">
+            <input type="text" id="recoverExtractOutPath" class="recover-path-input" style="max-width:none;width:100%" placeholder="e.g. C:\\Temp\\restored-file.docx" autocomplete="off">
+            <button type="button" class="btn btn-ghost btn-sm" onclick="openRemoteFsBrowser('recoverExtractOutPath',{pick:'any'})" title="Pick folder or full file path on the agent">Browse...</button>
+          </div></div>
+      </div>
+      <div id="manifestBrowseContent" class="recover-table-wrap"></div>
+      <div class="recover-browser-actions">
+        <button type="button" class="btn btn-primary btn-sm" onclick="fillRestoreFromBrowser()">Use snapshot for restore</button>
+        <button type="button" class="btn btn-ghost btn-sm" onclick="extractSelectedOnAgent()">Extract selected on agent</button>
+      </div>
+      <div id="manifestBrowseMsg" class="detail" style="margin-top:.4rem"></div>
+    </div>
+
+    <div class="panel-card recover-browser-card">
+      <h3>Repository folder browser</h3>
+      <p class="detail">Browse files and folders on the backup location disk (raw layout), similar to browsing the repo directory in Explorer.</p>
+      <div class="recover-browser-toolbar">
+        <button type="button" class="btn btn-ghost btn-sm" id="repoBrowseUpBtn" onclick="repoBrowseUp()" disabled>Up</button>
+        <input type="text" id="repoBrowsePath" class="recover-path-input" placeholder="Sub-path under repo (empty = root)">
+        <button type="button" class="btn btn-ghost btn-sm" onclick="openRemoteRepoSubpathBrowser()" title="Browse folders on the agent; path must be under the agent default backup repository">Browse...</button>
+        <button type="button" class="btn btn-ghost btn-sm" onclick="browseRepo()">Open / Refresh</button>
+      </div>
+      <div id="repoBrowseContent" class="recover-table-wrap"></div>
+    </div>
+    </div>
+
+    <div id="rcvImage" style="display:none">
+      <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:.5rem;margin-bottom:.75rem">
+        <h3 class="agent-landing-title" style="margin:0">Restore to Image</h3>
+        <button type="button" class="btn btn-ghost btn-sm" onclick="rcvShowView('home')">Back</button>
+      </div>
+      <p class="agent-landing-sub" style="margin-bottom:1rem">Queue <code>restore</code> on the agent for VHDX, VHD, IMG, or WIM targets. Set manifest and optional output path. Fine-grained image options are also available in the BSAFE Agent Recover flow on the machine.</p>
+    </div>
+
+    <div id="rcvBareMetal" style="display:none">
+      <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:.5rem;margin-bottom:.75rem">
+        <h3 class="agent-landing-title" style="margin:0">Bare Metal Recovery</h3>
+        <button type="button" class="btn btn-ghost btn-sm" onclick="rcvShowView('home')">Back</button>
+      </div>
+      <p class="agent-landing-sub" style="margin-bottom:1rem">Restore to a physical disk using a disk snapshot (.bdm). Set the manifest and target path for the agent. Use <strong>Browse Files</strong> first if you need to confirm snapshot names.</p>
+    </div>
+
+    <div id="rcvRestoreVerifyWrap" style="display:none">
+    <div class="panel-card">
+      <h3>Restore</h3>
+      <p class="detail">Uses this agent's <strong>default backup repository</strong> from registration or heartbeat. Queue a <code>restore</code> on the agent. Set manifest to a .bsm/.bdm name or path. From <strong>Browse Files</strong>, use <strong>Use snapshot for restore</strong> to copy the selected snapshot name.</p>
+      <div class="form-grid" style="margin-top:.75rem">
+        <div class="form-row"><label>Manifest (.bsm / .bdm)</label>
+          <div class="input-with-browse">
+            <input id="restoreManifest" type="text" placeholder="e.g. backup-2024.bsm or full path on agent" autocomplete="off">
+            <button type="button" class="btn btn-ghost btn-sm" onclick="openRemoteFsBrowser('restoreManifest',{pick:'file'})" title="Pick a file on the agent">Browse...</button>
+          </div></div>
+        <div class="form-row"><label>Target path (optional)</label>
+          <div class="input-with-browse">
+            <input id="restoreTo" type="text" placeholder="e.g. C:\\RestoreTarget" autocomplete="off">
+            <button type="button" class="btn btn-ghost btn-sm" onclick="openRemoteFsBrowser('restoreTo',{pick:'any'})" title="Pick folder or file on the agent">Browse...</button>
+          </div></div>
+      </div>
+      <div style="display:flex;gap:.5rem;flex-wrap:wrap;margin-top:.75rem">
+        <button class="btn btn-primary" onclick="runRemoteRestore()">Queue restore</button>
+      </div>
+      <div id="restoreMsg" style="margin-top:.4rem"></div>
+    </div>
+    <div class="panel-card">
+      <h3>Verify</h3>
+      <div class="detail">Verify backup integrity for this agent.</div>
+      <div style="display:flex;gap:.5rem;flex-wrap:wrap;margin-top:.5rem">
+        <button class="btn btn-primary btn-sm" onclick="runRemoteVerify()">Verify Latest</button>
+      </div>
+      <div id="verifyMsg" style="margin-top:.4rem"></div>
+    </div>
+    </div>
+  </div>
+
+  <!-- Reports sub-tab -->
+  <div class="mtab-panel" id="mtabReports">
+    <h3 class="agent-landing-title">Reports &amp; email</h3>
+    <p class="agent-landing-sub">Backup history for this machine and email notification settings.</p>
+    <div class="section-header" style="margin-top:0"><h3>Backup history</h3></div>
+    <div id="machReportTable" style="margin-bottom:1.25rem"></div>
+    <div class="panel-card">
+      <h3>Report Event Selection</h3>
+      <div class="detail">Choose which events trigger email reports for this agent.</div>
+      <div style="display:flex;gap:1rem;flex-wrap:wrap;margin-top:.75rem">
+        <label style="display:flex;align-items:center;gap:.35rem;font-size:.85rem;text-transform:none"><input type="checkbox" id="reportEvtSuccess" checked> Successful backups</label>
+        <label style="display:flex;align-items:center;gap:.35rem;font-size:.85rem;text-transform:none"><input type="checkbox" id="reportEvtFailure" checked> Failed backups</label>
+        <label style="display:flex;align-items:center;gap:.35rem;font-size:.85rem;text-transform:none"><input type="checkbox" id="reportEvtWarning" checked> Warnings</label>
+        <label style="display:flex;align-items:center;gap:.35rem;font-size:.85rem;text-transform:none"><input type="checkbox" id="reportEvtRestore"> Restore operations</label>
+        <label style="display:flex;align-items:center;gap:.35rem;font-size:.85rem;text-transform:none"><input type="checkbox" id="reportEvtVerify"> Verify operations</label>
+        <label style="display:flex;align-items:center;gap:.35rem;font-size:.85rem;text-transform:none"><input type="checkbox" id="reportEvtSchedule"> Schedule changes</label>
+      </div>
+    </div>
+    <div class="panel-card" id="machReportEmailSection">
+      <h3>Report Email (notifications)</h3>
+      <div class="detail">Configure backup/restore report email for this machine.</div>
+      <div style="display:flex;gap:.5rem;flex-wrap:wrap;margin:.75rem 0">
+        <button class="btn btn-ghost btn-sm" onclick="loadRemoteEmailConfig()">Load from Agent</button>
+      </div>
+      <div class="form-grid">
+        <div class="form-row"><label>Email To</label><input id="reportEmailTo" type="text" placeholder="admin@example.com"></div>
+        <div class="form-row"><label>From (optional)</label><input id="reportEmailFrom" type="text" placeholder="bsafe@localhost"></div>
+        <div class="form-row"><label>SMTP host</label><input id="reportSmtpHost" type="text" placeholder="smtp.office365.com"></div>
+        <div class="form-row"><label>SMTP port</label><input id="reportSmtpPort" type="number" placeholder="587" value="587"></div>
+        <div class="form-row"><label style="display:flex;align-items:center;gap:.4rem;text-transform:none"><input id="reportSmtpUseTls" type="checkbox" checked> Use TLS</label></div>
+        <div class="form-row"><label>Authentication</label>
+          <select id="reportSmtpAuth" onchange="toggleOAuthFields()">
+            <option value="password">Password</option>
+            <option value="oauth2">OAuth2 (M365 / Google)</option>
+          </select>
+        </div>
+        <div class="form-row"><label>SMTP user (email)</label><input id="reportSmtpUser" type="text" placeholder="user@contoso.com"></div>
+        <div class="form-row" id="reportSmtpPassRow"><label>SMTP password</label><div class="pw-wrap"><input id="reportSmtpPass" type="password"></div></div>
+        <div id="oauthFieldsSection" style="display:none">
+          <div class="form-row"><label>Provider</label>
+            <select id="reportOAuthProvider">
+              <option value="microsoft">Microsoft 365</option>
+              <option value="google">Google Workspace</option>
+            </select>
+          </div>
+          <div class="form-row"><label>Client ID</label><input id="reportOAuthClientId" type="text" placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx"></div>
+          <div class="form-row"><label>Client Secret</label><div class="pw-wrap"><input id="reportOAuthClientSecret" type="password"></div></div>
+          <div class="form-row"><label>Tenant ID (M365)</label><input id="reportOAuthTenantId" type="text" placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx"></div>
+          <div class="detail" style="font-size:.78rem;margin-top:.25rem">Register an app in Azure AD or Google Cloud Console with SMTP send permissions. Use Client Credentials grant (no user interaction needed).</div>
+        </div>
+      </div>
+      <div style="display:flex;gap:.5rem;flex-wrap:wrap;margin-top:.5rem">
+        <button class="btn btn-primary btn-sm" onclick="saveRemoteEmailConfig()">Save to Agent</button>
+        <button class="btn btn-ghost btn-sm" onclick="testRemoteEmail()">Send Test</button>
+        <button class="btn btn-outline-danger btn-sm" onclick="clearRemoteEmailConfig()">Clear</button>
+      </div>
+      <div id="reportEmailMsg" style="margin-top:.4rem"></div>
+    </div>
+    <div class="panel-card">
+      <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:.75rem">
+        <h3 style="margin:0">Scheduler Catch-up</h3>
+        <button class="btn btn-ghost btn-sm" onclick="loadRemoteCatchup()">Load from Agent</button>
+      </div>
+      <div class="inline-form">
+        <div class="form-row"><label>Minutes</label><input id="catchupMinutes" type="number" placeholder="60" style="max-width:120px"></div>
+        <div class="inline-form-actions"><button class="btn btn-primary btn-sm" onclick="saveRemoteCatchup()">Save</button></div>
+      </div>
+      <div id="catchupMsg" style="margin-top:.4rem"></div>
+    </div>
+  </div>
+
+  <!-- Commands sub-tab -->
+  <div class="mtab-panel" id="mtabCommands">
+    <h3 class="agent-landing-title">Remote commands</h3>
+    <p class="agent-landing-sub">Queue work on the agent. The table shows status, output, and delivery. Press Enter in the form to queue immediately.</p>
+    <div class="panel-card cmd-compose-card" id="machCmdSection">
+      <div class="cmd-compose-head">
+        <h3>Queue a command</h3>
+        <button type="button" class="btn btn-ghost btn-sm" onclick="resetCmdForm()" title="Clear args, schedule, and message">Reset form</button>
+      </div>
+      <form class="cmd-compose-form" action="#" onsubmit="event.preventDefault();sendCmd();return false;">
+        <div class="cmd-compose-grid">
+          <div class="form-row cmd-compose-field cmd-compose-op">
+            <label for="cmdOp">Operation</label>
+            <select id="cmdOp" onchange="updateCmdArgsHint()">
+              <optgroup label="Backup and restore">
+                <option value="backup">Backup</option>
+                <option value="restore">Restore</option>
+                <option value="verify">Verify</option>
+              </optgroup>
+              <optgroup label="Maintenance">
+                <option value="gc">GC (garbage collect)</option>
+                <option value="repack">Repack</option>
+                <option value="status">Status</option>
+              </optgroup>
+              <optgroup label="Diagnostics and inventory">
+                <option value="diag">Diagnostics</option>
+                <option value="put-details">Put details</option>
+                <option value="get-details">Get details</option>
+                <option value="store-bitlocker">Store BitLocker keys</option>
+              </optgroup>
+              <optgroup label="Plans (agent repo)">
+                <option value="plan-add">Plan add</option>
+                <option value="plan-update">Plan update</option>
+                <option value="plan-delete">Plan delete</option>
+                <option value="plan-list">Plan list</option>
+                <option value="plan-run">Plan run</option>
+              </optgroup>
+            </select>
+          </div>
+          <div class="form-row cmd-compose-field cmd-compose-schedule">
+            <label for="cmdScheduleLocal">Run at <span class="label-hint">(optional)</span></label>
+            <input id="cmdScheduleLocal" type="datetime-local" step="60" title="Leave empty to run as soon as the agent picks up the command">
+            <p class="field-hint">Empty = run now</p>
+          </div>
+          <div class="form-row cmd-compose-field cmd-compose-args">
+            <label for="cmdArgs">Arguments</label>
+            <input id="cmdArgs" type="text" placeholder="CLI-style flags, e.g. --volume C:" autocomplete="off">
+            <p id="cmdArgsHint" class="field-hint" role="status"></p>
+          </div>
+        </div>
+        <div class="cmd-compose-actions">
+          <button type="submit" class="btn btn-primary btn-sm">Queue command</button>
+          <span class="cmd-compose-kbd-hint" title="Shortcut">Enter</span>
+        </div>
+      </form>
+      <div id="cmdMsg" class="cmd-compose-msg"></div>
+    </div>
+    <div class="panel-card cmd-queue-card">
+      <div class="cmd-queue-toolbar">
+        <h3 class="cmd-queue-title">Command queue</h3>
+        <div class="cmd-queue-toolbar-actions">
+          <input type="search" id="cmdQueueFilter" class="cmd-queue-filter" placeholder="Filter by command, args, status..." autocomplete="off" oninput="onCmdQueueFilterInput()" aria-label="Filter command queue">
+          <button type="button" class="btn btn-ghost btn-sm" onclick="loadMachineCommands()" title="Reload queue from server">Refresh</button>
+          <button type="button" class="btn btn-outline-danger btn-sm" onclick="clearAllCommands()" id="clearCmdsBtn" style="display:none" title="Delete all queued rows for this machine">Clear all</button>
+        </div>
+      </div>
+      <div id="machCmdTable" class="cmd-queue-table-wrap"></div>
+    </div>
+  </div>
+
+  <!-- Logs sub-tab (activity, reports, and command outcomes for this machine) -->
+  <!-- Destinations sub-tab: first-class location management with service-account access test -->
+  <div class="mtab-panel" id="mtabDestinations">
+    <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:.75rem;flex-wrap:wrap;gap:.5rem">
+      <h3 class="agent-landing-title" style="margin:0">Backup Destinations</h3>
+      <button type="button" class="btn btn-ghost btn-sm" onclick="loadDestTab()">Refresh</button>
+    </div>
+    <p class="agent-landing-sub" style="margin-bottom:12px">Manage the local folders and network (UNC) shares where this agent stores backups. <strong>Test access</strong> runs on the agent as the backup service account, so it confirms scheduled backups will actually work - and verifies encrypted repositories can be unlocked.</p>
+    <div id="destTabList" class="detail" style="color:var(--muted);margin-bottom:1rem">Loading...</div>
+    <div class="panel-card">
+      <h3 id="destTabFormTitle">Add or edit a destination</h3>
+      <div class="form-grid">
+        <div class="form-row"><label>Name</label><input id="destTabName" type="text" placeholder="my-nas"></div>
+        <div class="form-row"><label>Path / UNC</label>
+          <div class="input-with-browse">
+            <input id="destTabRepo" type="text" placeholder="\\\\server\\share or D:\\Backup" autocomplete="off">
+            <button type="button" class="btn btn-ghost btn-sm" onclick="openRemoteFsBrowser('destTabRepo',{pick:'any',uncUserInputId:'destTabUser',uncPassInputId:'destTabPass'})" title="Browse folders on the agent">Browse...</button>
+          </div></div>
+        <div class="form-row"><label>Username (UNC)</label><input id="destTabUser" type="text" placeholder="DOMAIN\\user"></div>
+        <div class="form-row"><label>Password (UNC)</label><div class="pw-wrap"><input id="destTabPass" type="password"></div></div>
+        <div class="form-row"><label>Encryption password (for encrypted repos)</label><div class="pw-wrap"><input id="destTabEncrypt" type="password"></div></div>
+      </div>
+      <div style="display:flex;gap:.5rem;flex-wrap:wrap;margin-top:.75rem">
+        <button class="btn btn-ghost btn-sm" onclick="testDestTab()">Test access</button>
+        <button class="btn btn-primary btn-sm" onclick="saveDestTab()">Save destination</button>
+        <button class="btn btn-ghost btn-sm" onclick="saveDestTabEncrypt()">Save encryption password</button>
+        <button class="btn btn-ghost btn-sm" onclick="clearDestTabForm()">Clear / New</button>
+      </div>
+      <div id="destTabMsg" style="margin-top:.5rem"></div>
+    </div>
+  </div>
+
+  <div class="mtab-panel" id="mtabLogs">
+    <h3 class="agent-landing-title">Logs</h3>
+    <p class="agent-landing-sub">Timeline of live activity, finished reports, remote command results, and <strong>stored agent logs</strong> (scheduled backups, cleanup/GC, verify, and other events the agent pushed to the Manager). Use <strong>Refresh</strong> in the top bar to pull the latest.</p>
+    <div class="section-header" style="margin-bottom:.75rem">
+      <h3 style="margin:0">Event timeline</h3>
+      <button type="button" class="btn btn-ghost btn-sm" onclick="refresh()">Refresh</button>
+    </div>
+    <div id="machLogsTable"></div>
+  </div>
+
+</div>
+
+</div><!-- /content -->
+</div><!-- /main-wrap -->
+</div><!-- /layout -->
+
+<!-- Schedule edit modal -->
+<div class="modal-overlay" id="schedEditModal" onclick="if(event.target===this)closeSchedEditModal()">
+  <div class="modal-card">
+    <div class="modal-title">Edit Scheduled Time</div>
+    <div class="form-row"><label>New schedule (local time)</label><input id="schedEditWhen" type="datetime-local" step="60"></div>
+    <div id="schedEditMsg"></div>
+    <div class="modal-actions">
+      <button class="btn btn-ghost btn-sm" onclick="closeSchedEditModal()">Cancel</button>
+      <button class="btn btn-primary btn-sm" onclick="saveSchedEditModal()">Save</button>
+    </div>
+  </div>
+</div>
+
+<!-- Save plan progress modal: shown while plan_add / plan_update is in flight on the agent. -->
+<div class="modal-overlay" id="savePlanModal" role="dialog" aria-modal="true" aria-labelledby="savePlanModalTitle" aria-busy="true">
+  <div class="modal-card save-plan-modal-card">
+    <div class="modal-title" id="savePlanModalTitle">Saving plan</div>
+    <div class="save-plan-modal-body">
+      <span class="recover-spinner" aria-hidden="true"></span>
+      <div class="save-plan-modal-text">
+        <div id="savePlanModalMsg">Saving plan to destination...</div>
+        <div class="detail save-plan-modal-dest" id="savePlanModalDest"></div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script src="/static/js/manager.js"></script>
+</body>
+</html>

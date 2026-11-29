@@ -33,7 +33,7 @@
         <li>Installer: <a href="https://github.com/bt4073841-ops/bsafe-backup/releases/latest">GitHub Releases → latest</a> → asset <code>bsafe_agent.msi</code> (also on tag <code>v0.0.1</code>).</li>
         <li>No separate .NET install is required for <strong>BSAFE Agent</strong> when you use the official Windows installer; the GUI ships its own runtime under the BSAFE program folder.</li>
         <li>On <strong>Windows Server Core</strong>, the installer skips the desktop Agent UI by default (service and <code>bsafe.exe</code> still install). Use the CLI, or force the GUI with <code>msiexec /i bsafe_agent.msi BSAFE_INSTALL_AGENT_GUI=1</code>.</li>
-        <li>This community build is fully unlocked. You do <strong>not</strong> need a license key or portal URL.</li>
+        <li>This BSAFE build is fully unlocked. You do <strong>not</strong> need a license key or portal URL.</li>
       </ul>
 
       <h2>Step 1 - Download and install</h2>
@@ -56,7 +56,7 @@
         <img src="images/agent-backup-landing.png" alt="BSAFE Agent Backup section showing Choose Backup Action with Destination, Plan, and List cards" loading="lazy">
         <figcaption>Typical first screen: <strong>Backup</strong> and <strong>Choose Backup Action</strong> (example UI; yours may differ slightly by version).</figcaption>
       </figure>
-      <p>The <strong>License</strong> tab explains that this is a community build (all features unlocked). You can ignore license server / key fields.</p>
+      <p>The <strong>License</strong> tab explains that this is a BSAFE build (all features unlocked). You can ignore license server / key fields.</p>
 
       <h2>Step 3 - Verify service state</h2>
       <p>The Windows service <strong>BSAFEService</strong> must be running for backups and IPC.</p>
@@ -102,6 +102,6 @@
       </ul>
     </div>
   </div>
-  <footer class="doc-footer"><a href="https://github.com/bt4073841-ops/bsafe-backup">BSAFE on GitHub</a> &nbsp;&ndash;&nbsp; Community documentation.</footer>
+  <footer class="doc-footer"><a href="https://github.com/bt4073841-ops/bsafe-backup">BSAFE on GitHub</a> &nbsp;&ndash;&nbsp; BSAFE documentation.</footer>
 </body>
 </html>

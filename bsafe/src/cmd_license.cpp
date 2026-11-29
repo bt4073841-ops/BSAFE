@@ -37,11 +37,11 @@ int cmd_license_activate(const Args& args) {
   try {
     (void)args;
     std::cout << "License activated.\n"
-              << "  Plan: Community (community)\n"
+              << "  Plan: BSAFE (bsafe)\n"
               << "  Machine ID: (n/a)\n"
               << "  Max repo bytes: unlimited\n"
               << "  Features: remote=yes bare_metal=yes delta=yes encryption=yes\n"
-              << "  Note: open-source / community build; no license portal.\n";
+              << "  Note: open-source BSAFE; no license portal.\n";
     return 0;
   } catch (const std::exception& ex) {
     Log::Error("license-activate", ex.what());
@@ -54,8 +54,8 @@ int cmd_license_refresh(const Args& args) {
   try {
     (void)args;
     std::cout << "License refreshed.\n"
-              << "  Plan: Community (community)\n"
-              << "  Note: open-source / community build; no license portal.\n";
+              << "  Plan: BSAFE (bsafe)\n"
+              << "  Note: open-source BSAFE; no license portal.\n";
     return 0;
   } catch (const std::exception& ex) {
     Log::Error("license-refresh", ex.what());
@@ -69,7 +69,7 @@ int cmd_license_status(const Args& args) {
     (void)args;
     std::cout << "License status\n"
               << "  Activated: yes\n"
-              << "  Plan: Community (community)\n"
+              << "  Plan: BSAFE (bsafe)\n"
               << "  Server: (none - open source / no portal)\n"
               << "  Machine ID: (n/a)\n"
               << "  Max repo bytes: unlimited\n"

@@ -1,6 +1,6 @@
-# fleet manager (removed) Complete Refresh Plan
+# BSAFE Manager Complete Refresh Plan
 
-A plan to modernize the fleet manager (removed) dashboard so it matches the BSAFE design language (licensing site, GUI), adds full fleet management capabilities, and ensures solid WebSocket handling with consistent global error handling.
+A plan to modernize the BSAFE Manager dashboard so it matches the BSAFE design language (licensing site, GUI), adds full fleet management capabilities, and ensures solid WebSocket handling with consistent global error handling.
 
 ---
 
